@@ -47,7 +47,10 @@ function LocalhostPreviewFrame({ session, proxyUrl, label, bindings, onReady, on
       <iframe
         ref={frameRef} title={label} src={initialProxyUrl} sandbox={SANDBOX} allow={ALLOW}
         referrerPolicy="no-referrer"
-        onLoad={() => { setFrameLoaded(true); handleFrameLoad() }}
+        onLoad={() => {
+          setFrameLoaded(true)
+          handleFrameLoad()
+        }}
         className="block size-full min-h-0 flex-1 border-0 bg-background"
       />
     </>

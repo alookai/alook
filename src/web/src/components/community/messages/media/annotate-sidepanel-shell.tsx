@@ -181,20 +181,32 @@ export function AnnotateSidepanelShell({
     }
     setCopying(true)
     void copyTextWithFeedback(`${formatInlineQuote(target, resolvedRef) || target} ${comment}`, {
-      onSuccess: () => { toast.success("Copied note to clipboard"); done("clipboard") },
+      onSuccess: () => {
+        toast.success("Copied note to clipboard")
+        done("clipboard")
+      },
       onError: () => toast.error("Couldn't copy note"),
     }).finally(() => setCopying(false))
   }
   const dismissOneLevel = (): boolean => {
-    if (pendingPick) { clearPending(true); return true }
+    if (pendingPick) {
+      clearPending(true)
+      return true
+    }
     if (!annotating) return false
     setAnnotating(false)
     rootEl?.focus({ preventScroll: true })
     return true
   }
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (isImeKey(e)) { if (e.key === "Escape") e.stopPropagation(); return }
-    if (e.key === "Escape" && !e.repeat && dismissOneLevel()) { e.preventDefault(); e.stopPropagation() }
+    if (isImeKey(e)) {
+      if (e.key === "Escape") e.stopPropagation()
+      return
+    }
+    if (e.key === "Escape" && !e.repeat && dismissOneLevel()) {
+      e.preventDefault()
+      e.stopPropagation()
+    }
   }
 
   const canInsert = activeComposer !== null
@@ -241,10 +253,16 @@ export function AnnotateSidepanelShell({
           <>
             <div
               data-slot="html-annotate-backdrop" aria-hidden="true" className="absolute inset-0 z-20"
-              onPointerDown={(e) => { e.preventDefault(); clearPending(true) }}
+              onPointerDown={(e) => {
+                e.preventDefault()
+                clearPending(true)
+              }}
             />
             <form
-              onSubmit={(e) => { e.preventDefault(); submitNote() }}
+              onSubmit={(e) => {
+                e.preventDefault()
+                submitNote()
+              }}
               data-slot="html-annotate-popover" data-placement={popoverPos.placement}
               role="dialog" aria-label={m.community_messages_annotate_note_aria()}
               style={{ top: popoverPos.top, left: popoverPos.left, width: popoverPos.width }}

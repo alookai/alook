@@ -29,7 +29,10 @@ const pickPayload = (overrides: Record<string, unknown> = {}) => ({
 })
 
 describe("useHtmlPreviewBridge annotation security, origin/token, navigation, and cleanup", () => {
-  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
 
   it("enforces origin==='null', source, annotating gate, sanitization, components/source, and cleanup", () => {
     const [onPick, onEscape, onReset] = [vi.fn(), vi.fn(), vi.fn()]

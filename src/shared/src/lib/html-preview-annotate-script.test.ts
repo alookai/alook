@@ -212,54 +212,48 @@ describe("HTML_PREVIEW_ANNOTATE_SCRIPT single-source contract and behavior", () 
       .map((id) => h.win.document.getElementById(id)!)
     for (const el of [r1, r2, r3, r4, r5, r6, r7, r8]) stubRect(el)
 
-    function SaveButton() {}
-    function ActionBar() {}
-    function PricingCard() {}
-    function PricingSection() {}
-    function AppShell() {}
-    function Fragment() {}
-    function a() {}
-    const rootFiber = { type: AppShell, return: null }
-    const sectionFiber = { type: PricingSection, return: rootFiber }
-    const cardFiber = { type: { render: PricingCard }, return: sectionFiber }
-    const skippedFiber = { type: Fragment, return: cardFiber }
-    const minifiedFiber = { type: a, return: skippedFiber }
-    const barFiber = { type: { type: ActionBar }, return: minifiedFiber }
-    const dupBtnFiber = { type: { displayName: "SaveButton" }, return: barFiber }
-    const btnFiber = {
-      type: SaveButton,
-      return: dupBtnFiber,
-      _debugSource: { fileName: "/Users/alice/Desktop/secret/src/components/PricingCard.tsx", lineNumber: 42 },
-    }
-    ;(r1 as unknown as Record<string, unknown>).__reactFiber$test1 = { type: "button", return: btnFiber }
-
-    const react19Fiber = {
-      type: { displayName: "RetryButton" },
-      return: null,
-      _debugStack: {
-        stack: [
-          "Error: react-stack-top-frame",
-          "    at http://localhost:5173/node_modules/react-dom/cjs/react-dom.js:99:1",
-          "http://localhost:5173/@fs/C%3A/Users/bob/Widget.tsx?t=9:18:7",
-        ].join("\n"),
+    const mkFn = (name: string) => Object.defineProperty(() => {}, "name", { value: name })
+    const chain = [
+      mkFn("AppShell"), mkFn("PricingSection"), { render: mkFn("PricingCard") },
+      mkFn("Fragment"), mkFn("a"), { type: mkFn("ActionBar") }, { displayName: "SaveButton" },
+    ].reduce<Record<string, unknown> | null>((ret, type) => ({ type, return: ret }), null)
+    ;(r1 as unknown as Record<string, unknown>).__reactFiber$test1 = {
+      type: "button",
+      return: {
+        type: mkFn("SaveButton"),
+        return: chain,
+        _debugSource: { fileName: "/Users/alice/Desktop/secret/src/components/PricingCard.tsx", lineNumber: 42 },
       },
     }
-    ;(r2 as unknown as Record<string, unknown>).__reactFiber$test2 = { type: "button", return: react19Fiber }
+
+    ;(r2 as unknown as Record<string, unknown>).__reactFiber$test2 = {
+      type: "button",
+      return: {
+        type: { displayName: "RetryButton" },
+        return: null,
+        _debugStack: {
+          stack: [
+            "Error: react-stack-top-frame",
+            "    at http://localhost:5173/node_modules/react-dom/cjs/react-dom.js:99:1",
+            "http://localhost:5173/@fs/C%3A/Users/bob/Widget.tsx?t=9:18:7",
+          ].join("\n"),
+        },
+      },
+    }
     ;(r3 as unknown as Record<string, unknown>).__reactFiber$bad = {
       type: "button",
       get return() { throw new Error("hostile getter") },
     }
-    const setDebugFile = (el: Element, fileName: string, lineNumber: number) => {
+    for (const [el, fileName, lineNumber] of [
+      [r4, "/private/Users/alice/Widget.tsx", 7], [r5, "/mnt/c/Users/alice/Widget.tsx", 8],
+      [r6, "/var/home/alice/Widget.tsx", 9], [r7, "src/components/home/Hero.tsx", 12],
+      [r8, "/System/Volumes/Data/Users/alice", 15],
+    ] as const) {
       ;(el as unknown as Record<string, unknown>).__reactFiber$p = {
         type: "button",
         return: { type: { displayName: "Card" }, return: null, _debugSource: { fileName, lineNumber } },
       }
     }
-    setDebugFile(r4, "/private/Users/alice/Widget.tsx", 7)
-    setDebugFile(r5, "/mnt/c/Users/alice/Widget.tsx", 8)
-    setDebugFile(r6, "/var/home/alice/Widget.tsx", 9)
-    setDebugFile(r7, "src/components/home/Hero.tsx", 12)
-    setDebugFile(r8, "/System/Volumes/Data/Users/alice", 15)
 
     h.sendFromParent({ type: "alook-html-annotate-mode", enabled: true })
     for (const el of [r1, r2, r3, r4, r5, r6, r7, r8]) h.clickAt(el)
@@ -297,15 +291,11 @@ describe("HTML_PREVIEW_ANNOTATE_SCRIPT single-source contract and behavior", () 
     )
     const [sec, a, hid, vis, b, ic, p, edIn, edSp] = ["sec", "a", "hid", "vis", "b", "ic", "p", "ed-in", "ed-sp"]
       .map((id) => h.win.document.getElementById(id)!)
-    stubRect(sec, 10, 10, 300, 120)
-    stubRect(a, 20, 20, 60, 24)
-    stubRect(hid, 0, 0, 0, 0)
-    stubRect(vis, 50, 20, 30, 24)
-    stubRect(b, 90, 20, 60, 24)
-    stubRect(ic, 160, 20, 24, 24)
-    stubRect(p, 162, 22, 10, 10)
-    stubRect(edIn, 10, 140, 120, 24)
-    stubRect(edSp, 10, 170, 120, 24)
+    for (const [el, l, t, w, ht] of [
+      [sec, 10, 10, 300, 120], [a, 20, 20, 60, 24], [hid, 0, 0, 0, 0], [vis, 50, 20, 30, 24],
+      [b, 90, 20, 60, 24], [ic, 160, 20, 24, 24], [p, 162, 22, 10, 10],
+      [edIn, 10, 140, 120, 24], [edSp, 10, 170, 120, 24],
+    ] as const) stubRect(el, l, t, w, ht)
     const sh = h.win.document.createElement("div")
     sh.id = "sh"
     stubRect(sh, 200, 20, 40, 24)
@@ -324,17 +314,10 @@ describe("HTML_PREVIEW_ANNOTATE_SCRIPT single-source contract and behavior", () 
     h.sendFromParent({ type: "alook-html-annotate-mode", enabled: true })
     expect(key("ArrowDown", { metaKey: true }).defaultPrevented).toBe(false)
     expect(key("ArrowDown", { shiftKey: true }).defaultPrevented).toBe(false)
-    expect(key("ArrowDown").defaultPrevented).toBe(true) // seeds #sec
-    expect(key("ArrowDown").defaultPrevented).toBe(true) // -> #a
-    expect(key("ArrowRight").defaultPrevented).toBe(true) // skips script, zero-rect #hid & hidden #vis -> #b
-    expect(key("ArrowRight").defaultPrevented).toBe(true) // -> #ic (<svg>)
-    expect(key("ArrowDown").defaultPrevented).toBe(true) // stays on #ic (never enters <path>)
-    expect(key("ArrowRight").defaultPrevented).toBe(true) // -> #sh (shadow host)
-    expect(key("ArrowDown").defaultPrevented).toBe(true) // enters open shadow -> #sh-in
-    expect(key("Enter").defaultPrevented).toBe(true) // picks #sh-in
-    expect(key("ArrowUp").defaultPrevented).toBe(true) // exits shadow -> #sh
-    expect(key("ArrowLeft").defaultPrevented).toBe(true) // -> #ic
-    expect(key("ArrowLeft").defaultPrevented).toBe(true) // -> #b
+    for (const k of [
+      "ArrowDown", "ArrowDown", "ArrowRight", "ArrowRight", "ArrowDown",
+      "ArrowRight", "ArrowDown", "Enter", "ArrowUp", "ArrowLeft", "ArrowLeft",
+    ]) expect(key(k).defaultPrevented).toBe(true)
     ;(edIn as HTMLInputElement).focus()
     expect(key("ArrowRight").defaultPrevented).toBe(false) // focused <input> never hijacked
     expect(key("Enter").defaultPrevented).toBe(false)
@@ -343,10 +326,7 @@ describe("HTML_PREVIEW_ANNOTATE_SCRIPT single-source contract and behavior", () 
     edSp.dispatchEvent(ceEv)
     expect(ceEv.defaultPrevented).toBe(false) // contenteditable descendant never hijacked
     expect(key("Enter", { isComposing: true }).defaultPrevented).toBe(false)
-    expect(key("Enter").defaultPrevented).toBe(true) // picks #b
-    expect(key("ArrowUp").defaultPrevented).toBe(true) // -> #sec
-    expect(key("ArrowUp").defaultPrevented).toBe(true) // stays on #sec (never body/html)
-    expect(key("Enter").defaultPrevented).toBe(true) // picks #sec
+    for (const k of ["Enter", "ArrowUp", "ArrowUp", "Enter"]) expect(key(k).defaultPrevented).toBe(true)
     ;(edIn as HTMLInputElement).focus()
     expect(key("Escape").defaultPrevented).toBe(true) // Escape still exits even from focused <input>
     expect(h.messages.filter((m) => m.data.type === "alook-html-annotate-escape")).toHaveLength(1)

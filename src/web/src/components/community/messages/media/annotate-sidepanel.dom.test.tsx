@@ -100,8 +100,16 @@ const assertCleanTelemetry = (forbidden: RegExp) => {
   }
 }
 
-beforeEach(() => { vi.clearAllMocks(); m.registry.mockReturnValue(null) })
-afterEach(() => { act(() => { while (unsubs.length) unsubs.pop()?.() }); vi.clearAllMocks() })
+beforeEach(() => {
+  vi.clearAllMocks()
+  m.registry.mockReturnValue(null)
+})
+afterEach(() => {
+  act(() => {
+    while (unsubs.length) unsubs.pop()?.()
+  })
+  vi.clearAllMocks()
+})
 
 describe("formatAnnotateTarget, popover positioning, and AnnotateSidepanelShell", () => {
   it("formats single-line attachment/localhost targets and computes clamped popover positions", () => {
@@ -227,7 +235,10 @@ describe("formatAnnotateTarget, popover positioning, and AnnotateSidepanelShell"
     const onOuterEscape = vi.fn()
     let resolveCopy!: (ok: boolean) => void
     m.copy.mockImplementationOnce((_t: string, o?: { onSuccess?: () => void }) => new Promise<boolean>((r) => {
-      resolveCopy = (ok) => { if (ok) o?.onSuccess?.(); r(ok) }
+      resolveCopy = (ok) => {
+        if (ok) o?.onSuccess?.()
+        r(ok)
+      }
     }))
     renderInPane(<HtmlPaneHarness />, { slot: "slot_readonly", onOuterEscape })
     clickBtn("Annotate")

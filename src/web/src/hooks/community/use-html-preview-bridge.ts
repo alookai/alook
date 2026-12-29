@@ -718,7 +718,11 @@ export function useLocalPreviewSession(
         setSettled({ key: requestKey, state: { status: "error", session: null, errorKind } })
       },
     )
-    return () => { cancelled = true; if (activeSessionId) closeLocal(activeSessionId); activeSessionId = null }
+    return () => {
+      cancelled = true
+      if (activeSessionId) closeLocal(activeSessionId)
+      activeSessionId = null
+    }
   }, [enabled, requestKey, targetUrl])
 
   return !enabled ? IDLE_LOCAL : settled?.key === requestKey ? settled.state : LOADING_LOCAL
