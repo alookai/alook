@@ -187,16 +187,15 @@ export async function flushPendingClearedStatuses(
   let droppedAny = false
   if (sync) {
     for (const [botId, status] of [...sync.pendingStatusUpdates.entries()]) {
+      if (opts.deferBotIds?.has(botId)) continue
       const isActive = isBotActivityActive(status.statusEmoji, status.statusText)
       const dropForReady = opts.dropBotIds !== undefined && (
-        opts.dropBotIds.has(botId)
-          ? !isActive
-          : isActive && !opts.deferBotIds?.has(botId)
+        opts.dropBotIds.has(botId) ? !isActive : isActive
       )
       if (dropForReady) {
         sync.pendingStatusUpdates.delete(botId)
         droppedAny = true
-      } else if (!opts.deferBotIds?.has(botId) && !extraIds.has(botId)) {
+      } else if (!extraIds.has(botId)) {
         pendingStatusIds.add(botId)
         pendingToBroadcast.push({
           botUserId: botId,
@@ -206,14 +205,11 @@ export async function flushPendingClearedStatuses(
       }
     }
     for (const botId of [...sync.pendingClearedStatusBotIds]) {
+      if (opts.deferBotIds?.has(botId)) continue
       if (opts.dropBotIds?.has(botId)) {
         sync.pendingClearedStatusBotIds.delete(botId)
         droppedAny = true
-      } else if (
-        !opts.deferBotIds?.has(botId)
-        && !extraIds.has(botId)
-        && !pendingStatusIds.has(botId)
-      ) {
+      } else if (!extraIds.has(botId) && !pendingStatusIds.has(botId)) {
         pendingToBroadcast.push({
           botUserId: botId,
           statusEmoji: null,
@@ -268,15 +264,19 @@ export async function flushPendingClearedStatuses(
         if (sync.pendingClearedStatusBotIds.delete(botUserId)) changed = true
         if (sync.pendingStatusUpdates.delete(botUserId)) changed = true
       }
-    } else if (extraUpdates.length > 0) {
-      for (const { botUserId, statusEmoji, statusText } of extraUpdates) {
+    } else {
+      const isLifecycleChanged = (botUserId: string): boolean => {
         const snapGen = lifecycleGens?.get(botUserId)
-        if (
-          snapGen !== undefined
+        return snapGen !== undefined
           && context.telemetryCache?.getAgentLifecycleGeneration(botUserId) !== snapGen
-        ) {
-          continue
-        }
+      }
+      for (const { botUserId } of statusUpdates) {
+        if (!isLifecycleChanged(botUserId)) continue
+        if (sync.pendingClearedStatusBotIds.delete(botUserId)) changed = true
+        if (sync.pendingStatusUpdates.delete(botUserId)) changed = true
+      }
+      for (const { botUserId, statusEmoji, statusText } of extraUpdates) {
+        if (isLifecycleChanged(botUserId)) continue
         setPendingStatusUpdate(sync, botUserId, { statusEmoji, statusText })
         changed = true
       }

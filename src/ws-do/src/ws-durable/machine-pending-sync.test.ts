@@ -1734,4 +1734,198 @@ describe("WebSocketDurableObject — machine pending sync, runtimeSynced, and fo
     expect(readyUpdates.some((b) => b.userId === "bot-stopped-working")).toBe(false)
     expect(readyNonRunning.store.has("machine_pending_sync")).toBe(false)
   })
+
+  it(
+    "preserves deferred pending statuses on superseded ready and drops removed pre-existing pending on 503",
+    async () => {
+    const startMs = Date.UTC(2026, 11, 28, 19, 30, 0)
+    mockListVisibleServerIdsForBot.mockResolvedValue(["srv_1"])
+
+    // Part A: superseded ready with deferBotIds preserves both pending Idle and clearedStatusBotIds.
+    const deferred = setupReadyRace("hash-ready-defer-preserve", true)
+    deferred.ws.serializeAttachment({
+      ...(deferred.ws.deserializeAttachment() as Record<string, unknown>),
+      controlHeartbeat: true,
+      lastHeartbeatAckAt: startMs,
+    })
+    deferred.store.set("machine_pending_sync", {
+      pendingStatusUpdates: {
+        "bot-defer-idle": { statusEmoji: "💤", statusText: "Idle" },
+      },
+      clearedStatusBotIds: ["bot-defer-cleared"],
+    })
+    deferred.setLiveSockets([deferred.ws])
+    let releaseUpsert!: () => void
+    mockUpsertMachineByMachineId.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        releaseUpsert = () => resolve(raceReadyResult())
+      }),
+    )
+    mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([])
+    mockGetBotBinding.mockResolvedValue(null)
+    mockStubFetch.mockResolvedValue(
+      new Response(JSON.stringify({ sent: 1, ok: true }), { status: 200 }),
+    )
+    mockStubFetch.mockClear()
+
+    const readyPromise = sendWsJson(
+      deferred.durable,
+      deferred.ws,
+      makeReadyFrame({ runningAgents: ["bot-defer-idle", "bot-defer-cleared"] }),
+    )
+    await vi.waitFor(() => expect(releaseUpsert).toBeTypeOf("function"))
+
+    // Newer activity frames bump latestActivitySeqByBotId > readySeq before ready reconciles.
+    const act1 = sendWsJson(deferred.durable, deferred.ws, {
+      type: "agent_activity",
+      agentId: "bot-defer-idle",
+      state: "idle",
+    })
+    const act2 = sendWsJson(deferred.durable, deferred.ws, {
+      type: "agent_activity",
+      agentId: "bot-defer-cleared",
+      state: "idle",
+    })
+    releaseUpsert()
+    await Promise.all([readyPromise, act1, act2])
+
+    expect(deferred.store.get("machine_pending_sync")).toEqual({
+      pendingStatusUpdates: {
+        "bot-defer-idle": { statusEmoji: "💤", statusText: "Idle" },
+      },
+      clearedStatusBotIds: ["bot-defer-cleared"],
+    })
+
+    // Part B: pre-existing pendingStatusUpdates + clearedStatusBotIds hit 503 while bot:removed
+    // lands mid-await (even if /push hydration fails) -> lifecycle check purges removed bot.
+    const purged = setupReadyRace("hash-preexisting-removed-mid-503", true)
+    purged.ws.serializeAttachment({
+      ...(purged.ws.deserializeAttachment() as Record<string, unknown>),
+      controlHeartbeat: true,
+      lastHeartbeatAckAt: startMs,
+    })
+    purged.store.set("machine_pending_sync", {
+      pendingStatusUpdates: {
+        "bot-pre-removed": { statusEmoji: "💤", statusText: "Idle" },
+        "bot-pre-kept": { statusEmoji: "💤", statusText: "Idle" },
+      },
+      clearedStatusBotIds: ["bot-cleared-removed"],
+    })
+    purged.setLiveSockets([purged.ws])
+    mockUpsertMachineByMachineId.mockResolvedValueOnce(raceReadyResult())
+    mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([])
+    let release503!: () => void
+    let intercepted = false
+    mockStubFetch.mockImplementation(async (req: Request) => {
+      const path = new URL(req.url).pathname
+      const isBroadcast =
+        path === "/room/server-broadcast"
+        || path === "/community-broadcast"
+        || path === "/community-broadcast-batch"
+      if (isBroadcast && !intercepted) {
+        intercepted = true
+        await new Promise<void>((resolve) => { release503 = resolve })
+        return new Response("room down", { status: 503 })
+      }
+      if (isBroadcast) return new Response("room down", { status: 503 })
+      return new Response(JSON.stringify({ sent: 1, ok: true }), { status: 200 })
+    })
+
+    const readyPurge = sendWsJson(purged.durable, purged.ws, makeReadyFrame({ runningAgents: [] }))
+    await vi.waitFor(() => expect(release503).toBeTypeOf("function"))
+    // Simulate /push bot:removed bumping lifecycle gen while storage.get fails for /push hydration.
+    const origGet = purged.storage.get.getMockImplementation()
+    let failPushHydration = true
+    purged.storage.get.mockImplementation(async (key: string) => {
+      if (key === "machine_pending_sync" && failPushHydration) {
+        throw new Error("transient storage error")
+      }
+      return origGet ? origGet(key) : purged.store.get(key)
+    })
+    await purged.durable.fetch(
+      new Request("http://internal/push", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "bot:removed", botId: "bot-pre-removed", reason: "deleted" }),
+      }),
+    )
+    await purged.durable.fetch(
+      new Request("http://internal/push", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "bot:removed", botId: "bot-cleared-removed", reason: "deleted" }),
+      }),
+    )
+    failPushHydration = false
+    release503()
+    await readyPurge
+
+    expect(purged.store.get("machine_pending_sync")).toEqual({
+      onlinePresence: true,
+      pendingStatusUpdates: {
+        "bot-pre-kept": { statusEmoji: "💤", statusText: "Idle" },
+      },
+    })
+  })
+
+  it("fences bot:removed mid-disconnect clearBotActivityPresetsOnDisconnect via lifecycle seq", async () => {
+    mockListVisibleServerIdsForBot.mockResolvedValue(["srv_1"])
+    const offline = setupReadyRace("hash-removed-mid-disconnect", true)
+    mockMarkMachineOffline.mockReset()
+    mockMarkMachineOffline.mockResolvedValueOnce(makeOfflineRow())
+    let releaseClear!: () => void
+    mockClearBotActivityPresetsOnDisconnect.mockReset()
+    mockClearBotActivityPresetsOnDisconnect.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        releaseClear = () => resolve([
+          { botUserId: "bot-del-disc", statusEmoji: null, statusText: null },
+          { botUserId: "bot-keep-disc", statusEmoji: null, statusText: null },
+        ])
+      }),
+    )
+    mockStubFetch.mockImplementation(async (req: Request) => {
+      const path = new URL(req.url).pathname
+      const isBroadcast =
+        path === "/room/server-broadcast"
+        || path === "/community-broadcast"
+        || path === "/community-broadcast-batch"
+      if (isBroadcast) return new Response("room down", { status: 503 })
+      return new Response(JSON.stringify({ sent: 1, ok: true }), { status: 200 })
+    })
+    mockStubFetch.mockClear()
+
+    offline.setLiveSockets([])
+    const closePromise = offline.durable.webSocketClose(
+      offline.ws as unknown as WebSocket,
+      1006,
+      "drop",
+      false,
+    )
+    await vi.waitFor(() => expect(releaseClear).toBeTypeOf("function"))
+
+    await offline.durable.fetch(
+      new Request("http://internal/push", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "bot:removed", botId: "bot-del-disc", reason: "deleted" }),
+      }),
+    )
+    releaseClear()
+    await closePromise
+
+    const statusBodies = (await readStubFetchBodies<{
+      type?: string
+      userId?: string
+    }>()).filter((b) => b.type === "community:status.update")
+    expect(statusBodies).toContainEqual(expect.objectContaining({
+      type: "community:status.update",
+      userId: "bot-keep-disc",
+    }))
+    expect(statusBodies.some((b) => b.userId === "bot-del-disc")).toBe(false)
+    expect(offline.store.get("machine_pending_sync")).toEqual({
+      clearedStatusBotIds: ["bot-keep-disc"],
+      offlineLastSeenAt: "2026-07-06T00:00:00.000Z",
+      offlineRetryCount: 1,
+    })
+  })
 })
