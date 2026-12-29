@@ -48,28 +48,19 @@ function subscribeHtmlPreviewMessage(listener: FrameMessageListener): () => void
 }
 
 type HtmlPreviewColorScheme = "dark" | "light"
+export type HtmlPreviewAnnotateRect = { top: number; left: number; width: number; height: number }
 export type HtmlPreviewAnnotatePick = {
-  id: number
-  tag: string
-  selector: string
-  text: string
-  components?: string
-  source?: string
+  id: number; tag: string; selector: string; text: string
+  components?: string; source?: string; rect?: HtmlPreviewAnnotateRect
 }
-type HtmlPreviewAnnotatePins = { ids: readonly number[]; activeId: number | null }
 export type HtmlPreviewAnnotateBindings = {
-  annotating: boolean
-  annotatePins: HtmlPreviewAnnotatePins
+  annotating: boolean; activePinId: number | null
   onAnnotatePick: (pick: HtmlPreviewAnnotatePick) => void
-  onAnnotateEscape: () => void
-  onAnnotateReset: () => void
+  onAnnotateEscape: () => void; onAnnotateReset: () => void
 }
 type AnnotateBridgeOptions = Partial<HtmlPreviewAnnotateBindings> & {
-  onFrameNavigate?: (path: string) => void
-  expectedOrigin?: string
-  targetOrigin?: string
-  bridgeToken?: string | null
-  skipReadyTimeout?: boolean
+  onFrameNavigate?: (path: string) => void; expectedOrigin?: string; targetOrigin?: string
+  bridgeToken?: string | null; skipReadyTimeout?: boolean
 }
 
 export function cleanAnnotateField(raw: unknown, maxLen: number): string {
@@ -85,17 +76,26 @@ function cleanFramePath(raw: unknown): string | null {
     ? trimmed.slice(0, 512) : null
 }
 
+function parseAnnotateRect(raw: unknown): HtmlPreviewAnnotateRect | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined
+  const { top, left, width, height } = raw as Record<string, unknown>
+  const vals = [top, left, width, height]
+  if (!vals.every((v): v is number => typeof v === "number" && Number.isFinite(v))) return undefined
+  return width as number >= 0 && height as number >= 0
+    ? { top: top as number, left: left as number, width: width as number, height: height as number }
+    : undefined
+}
+
 function parseHtmlPreviewAnnotatePick(data: Record<string, unknown>): HtmlPreviewAnnotatePick | null {
   if (typeof data.id !== "number" || !Number.isInteger(data.id) || data.id <= 0) return null
-  const tag = cleanAnnotateField(data.tag, 32).toLowerCase()
-  const selector = cleanAnnotateField(data.selector, 200)
+  const [tag, selector] = [cleanAnnotateField(data.tag, 32).toLowerCase(), cleanAnnotateField(data.selector, 200)]
   if (!tag || !selector) return null
-  const components = cleanAnnotateField(data.components, 200)
-  const source = cleanAnnotateField(data.source, 200)
+  const [components, source, rect] = [
+    cleanAnnotateField(data.components, 200), cleanAnnotateField(data.source, 200), parseAnnotateRect(data.rect),
+  ]
   return {
     id: data.id, tag, selector, text: cleanAnnotateField(data.text, 160),
-    ...(components ? { components } : {}),
-    ...(source ? { source } : {}),
+    ...(components ? { components } : {}), ...(source ? { source } : {}), ...(rect ? { rect } : {}),
   }
 }
 
@@ -146,7 +146,7 @@ export function useHtmlPreviewBridge({
 } & AnnotateBridgeOptions) {
   const {
     annotating = false,
-    annotatePins,
+    activePinId,
     expectedOrigin = "null",
     targetOrigin = "*",
     bridgeToken = null,
@@ -460,8 +460,9 @@ export function useHtmlPreviewBridge({
         if (!skipTheme) postTheme()
         if (ann.annotating) {
           postToFrame({ type: "alook-html-annotate-mode", enabled: true })
-          const pins = !wasReady ? ann.annotatePins : undefined
-          if (pins) postToFrame({ type: "alook-html-annotate-pins", ids: pins.ids, activeId: pins.activeId })
+          if (!wasReady && ann.activePinId !== undefined) {
+            postToFrame({ type: "alook-html-annotate-pins", activeId: ann.activePinId })
+          }
         }
         if (!skipTheme && !themeAppliedRef.current && revealFallbackTimer === null) {
           revealFallbackTimer = setTimeout(() => {
@@ -614,9 +615,9 @@ export function useHtmlPreviewBridge({
   }, [active, annotating, postToFrame])
 
   useEffect(() => {
-    if (!active || !frameListeningRef.current || !annotatePins) return
-    postToFrame({ type: "alook-html-annotate-pins", ids: annotatePins.ids, activeId: annotatePins.activeId })
-  }, [active, annotatePins, postToFrame])
+    if (!active || !frameListeningRef.current || activePinId === undefined) return
+    postToFrame({ type: "alook-html-annotate-pins", activeId: activePinId })
+  }, [active, activePinId, postToFrame])
 
   const handleFrameLoad = useCallback(() => {
     if (sandboxMode && !shellReadyRef.current && !readyRef.current) {
@@ -666,11 +667,7 @@ export function useHtmlPreviewBridge({
 }
 
 export type LocalPreviewSession = {
-  sessionId: string
-  proxyUrl: string
-  proxyOrigin: string
-  targetUrl: string
-  bridgeToken: string
+  sessionId: string; proxyUrl: string; proxyOrigin: string; targetUrl: string; bridgeToken: string
 }
 type LocalPreviewState = {
   status: "idle" | "loading" | "ready" | "error"
@@ -684,17 +681,12 @@ const closeLocal = (sessionId: string) =>
   void tauriInvoke<void>("local_preview_close", { sessionId }).catch(() => undefined)
 
 export function useLocalPreviewSession(
-  targetUrl: string,
-  attempt: number,
-  enabled: boolean,
-  onUnsupported: () => void,
+  targetUrl: string, attempt: number, enabled: boolean, onUnsupported: () => void,
 ): LocalPreviewState {
   const requestKey = `${targetUrl}\0${attempt}`
   const [settled, setSettled] = useState<{ key: string; state: LocalPreviewState } | null>(null)
   const onUnsupportedRef = useRef(onUnsupported)
-  useLayoutEffect(() => {
-    onUnsupportedRef.current = onUnsupported
-  }, [onUnsupported])
+  useLayoutEffect(() => { onUnsupportedRef.current = onUnsupported }, [onUnsupported])
 
   useEffect(() => {
     if (!enabled) return
@@ -726,11 +718,7 @@ export function useLocalPreviewSession(
         setSettled({ key: requestKey, state: { status: "error", session: null, errorKind } })
       },
     )
-    return () => {
-      cancelled = true
-      if (activeSessionId) closeLocal(activeSessionId)
-      activeSessionId = null
-    }
+    return () => { cancelled = true; if (activeSessionId) closeLocal(activeSessionId); activeSessionId = null }
   }, [enabled, requestKey, targetUrl])
 
   return !enabled ? IDLE_LOCAL : settled?.key === requestKey ? settled.state : LOADING_LOCAL

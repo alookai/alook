@@ -2,7 +2,6 @@ export const HTML_PREVIEW_ANNOTATE_SCRIPT = String.raw`// @alook-annotate-script
   let annotating = false;
   let nextPickId = 0;
   const pickedEls = new Map();
-  let pinIds = [];
   let activePinId = null;
   let hoveredEl = null;
   let overlayHost = null;
@@ -27,16 +26,8 @@ export const HTML_PREVIEW_ANNOTATE_SCRIPT = String.raw`// @alook-annotate-script
     ".hv,.hl{position:fixed;box-sizing:border-box;border-radius:4px;pointer-events:none}" +
     ".hv{display:none;border:2px solid var(--alook-annotate-accent,#2563eb);" +
     "background:color-mix(in oklab,var(--alook-annotate-accent,#2563eb) 10%,transparent)}" +
-    ".hl{border:1.5px solid var(--alook-annotate-accent,#2563eb);" +
-    "background:color-mix(in oklab,var(--alook-annotate-accent,#2563eb) 6%,transparent)}" +
-    ".hl.on{border-width:2px;" +
-    "background:color-mix(in oklab,var(--alook-annotate-accent,#2563eb) 14%,transparent)}" +
-    ".pin{position:fixed;display:flex;align-items:center;justify-content:center;min-width:18px;height:18px;" +
-    "padding:0 5px;border-radius:999px;background:var(--alook-annotate-accent,#2563eb);" +
-    "color:var(--alook-annotate-fg,#fff);" +
-    "font:600 11px/1 system-ui,-apple-system,sans-serif;box-shadow:0 1px 3px rgb(0 0 0 / 28%);" +
-    "pointer-events:none}" +
-    ".pin.on{transform:scale(1.12);outline:2px solid var(--alook-annotate-ring,#fff)}";
+    ".hl{border:2px solid var(--alook-annotate-accent,#2563eb);" +
+    "background:color-mix(in oklab,var(--alook-annotate-accent,#2563eb) 14%,transparent)}";
   const BLOCKED_EVENTS = ["pointerdown", "mousedown", "pointerup", "mouseup", "dblclick", "contextmenu", "submit"];
   const SRC_ROOTS = new Set(["src", "app", "pages", "components", "lib", "packages", "features", "views", "routes"]);
   const SKIP_NAV_TAGS = new Set(["SCRIPT", "STYLE", "LINK", "META", "NOSCRIPT", "TEMPLATE", "HEAD", "BR", "WBR"]);
@@ -284,26 +275,10 @@ export const HTML_PREVIEW_ANNOTATE_SCRIPT = String.raw`// @alook-annotate-script
   function renderPins() {
     if (!pinsLayer) return;
     pinsLayer.textContent = "";
+    if (activePinId === null) return;
+    const r = rectOf(pickedEls.get(activePinId));
     const [viewW, viewH] = viewSize();
-    const drawn = new Set();
-    for (let i = 0; i < pinIds.length; i += 1) {
-      const id = pinIds[i];
-      const r = rectOf(pickedEls.get(id));
-      if (!r || !isInViewport(r, viewW, viewH)) continue;
-      drawn.add(id);
-      const isActive = id === activePinId;
-      pinsLayer.appendChild(makeBox(isActive ? "hl on" : "hl", r));
-      const badge = document.createElement("div");
-      badge.className = isActive ? "pin on" : "pin";
-      badge.textContent = String(i + 1);
-      badge.style.left = Math.max(2, Math.min(Math.max(2, viewW - 22), r.left - 8)) + "px";
-      badge.style.top = Math.max(2, Math.min(Math.max(2, viewH - 22), r.top - 8)) + "px";
-      pinsLayer.appendChild(badge);
-    }
-    if (activePinId !== null && !drawn.has(activePinId)) {
-      const r = rectOf(pickedEls.get(activePinId));
-      if (r && isInViewport(r, viewW, viewH)) pinsLayer.appendChild(makeBox("hl on", r));
-    }
+    if (r && isInViewport(r, viewW, viewH)) pinsLayer.appendChild(makeBox("hl", r));
   }
   function scheduleAnnotateRedraw() {
     if (!annotating || redrawRaf) return;
@@ -381,10 +356,16 @@ export const HTML_PREVIEW_ANNOTATE_SCRIPT = String.raw`// @alook-annotate-script
     if (pickedEls.size > 32) {
       for (const k of pickedEls.keys()) {
         if (pickedEls.size <= 32) break;
-        if (k !== id && k !== activePinId && !pinIds.includes(k)) pickedEls.delete(k);
+        if (k !== id && k !== activePinId) pickedEls.delete(k);
       }
     }
     const payload = { id, tag, selector, text: extractElementText(el) };
+    const r = rectOf(el);
+    if (r && [r.top, r.left, r.width, r.height].every(Number.isFinite)) {
+      payload.rect = {
+        top: Math.round(r.top), left: Math.round(r.left), width: Math.round(r.width), height: Math.round(r.height),
+      };
+    }
     const reactCtx = extractReactContext(el);
     if (reactCtx && reactCtx.components) payload.components = reactCtx.components;
     if (reactCtx && reactCtx.source) payload.source = reactCtx.source;
@@ -475,7 +456,7 @@ export const HTML_PREVIEW_ANNOTATE_SCRIPT = String.raw`// @alook-annotate-script
       toggleAnnotateListeners(true);
       renderHoverBox();
       renderPins();
-      if (pinIds.length > 0 || activePinId !== null) triggerRepaintFlush(root);
+      if (activePinId !== null) triggerRepaintFlush(root);
       return;
     }
     toggleAnnotateListeners(false);
@@ -494,17 +475,10 @@ export const HTML_PREVIEW_ANNOTATE_SCRIPT = String.raw`// @alook-annotate-script
     if (root) root.removeAttribute("data-alook-annotating");
     triggerRepaintFlush(root);
   }
-  function setAnnotatePins(rawIds, rawActiveId) {
-    pinIds = Array.isArray(rawIds) ? rawIds.filter(isPosInt) : [];
+  function setAnnotatePins(_rawIds, rawActiveId) {
     activePinId = isPosInt(rawActiveId) ? rawActiveId : null;
-    const keep = new Set(pinIds);
-    if (activePinId !== null) keep.add(activePinId);
-    let maxKeep = 0;
-    for (const k of keep) {
-      if (k > maxKeep) maxKeep = k;
-    }
     for (const k of pickedEls.keys()) {
-      if (!keep.has(k) && (keep.size === 0 || k <= maxKeep)) pickedEls.delete(k);
+      if (k !== activePinId && (activePinId === null || k < activePinId)) pickedEls.delete(k);
     }
     if (annotating) {
       renderPins();

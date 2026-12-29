@@ -425,13 +425,28 @@ export function insertQuoteChip(editor: Editor, input: ComposerQuoteInput): bool
   })
 
   const { state } = editor
-  const { from, to } = state.selection
+  const { from, to, $from } = state.selection
   const spacing = quoteCaretBoundarySpacing(state)
-  const nodes: ProseMirrorNode[] = [
-    ...(spacing.leading ? [editor.schema.text(" ")] : []),
-    chipNode,
-    ...(spacing.trailing ? [editor.schema.text(" ")] : []),
-  ]
+  const trailingText = typeof input.trailingText === "string"
+    ? input.trailingText.replace(/[\r\n]+/g, " ").trim()
+    : ""
+  const hardBreak = editor.schema.nodes.hardBreak
+  const hasPriorContent = $from.parentOffset > 0
+    && $from.parent.textBetween(0, $from.parentOffset, "\n", (n) => (n.type.name === "hardBreak" ? "" : "\uFFFC"))
+      .trim().length > 0
+  const nodes: ProseMirrorNode[] = trailingText
+    ? [
+        ...(hasPriorContent && $from.nodeBefore?.type.name !== "hardBreak" && hardBreak
+          ? [hardBreak.create()]
+          : spacing.leading ? [editor.schema.text(" ")] : []),
+        chipNode,
+        editor.schema.text(` ${trailingText}`),
+      ]
+    : [
+        ...(spacing.leading ? [editor.schema.text(" ")] : []),
+        chipNode,
+        ...(spacing.trailing ? [editor.schema.text(" ")] : []),
+      ]
 
   const tr = state.tr.replaceWith(from, to, nodes)
   const caretPos = tr.mapping.map(to, 1)

@@ -100,7 +100,8 @@ deferredComposerShell.displayName = "DeferredComposerShell"
 
 function fallbackCopyQuote(quote: ComposerQuoteInput): void {
   const what = quote.kind === "html" ? "notes" : "quote"
-  void copyTextWithFeedback(quote.quotedText, {
+  const text = quote.trailingText ? `${quote.quotedText} — ${quote.trailingText}` : quote.quotedText
+  void copyTextWithFeedback(text, {
     onSuccess: () => toast.success(`Copied ${what} to clipboard`),
     onError: () => toast.error(`Couldn't copy ${what}`),
   })

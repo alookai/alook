@@ -6,43 +6,32 @@ import { ExternalLink, LoaderCircle, RefreshCw } from "@/components/icons/lucide
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import {
-  useHtmlPreviewBridge,
-  useLocalPreviewSession,
-  type HtmlPreviewAnnotateBindings,
-  type LocalPreviewSession,
+  useHtmlPreviewBridge, useLocalPreviewSession,
+  type HtmlPreviewAnnotateBindings, type LocalPreviewSession,
 } from "@/hooks/community/use-html-preview-bridge"
 import {
-  buildLocalPreviewProxyUrl,
-  extractLocalPreviewPath,
-  formatLocalPreviewLabel,
-  formatLocalPreviewOrigin,
-  resolveLocalPreviewNavigatedUrl,
+  buildLocalPreviewProxyUrl, formatLocalPreviewLabel,
+  formatLocalPreviewOrigin, resolveLocalPreviewNavigatedUrl,
 } from "@/lib/community/media/local-preview-url"
 import { openExternalLink } from "@/lib/external-link"
 import { AnnotateSidepanelShell } from "./annotate-sidepanel-shell"
 
-const LOCAL_PREVIEW_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-modals"
-const LOCAL_PREVIEW_ALLOW =
-  "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
-const CENTER_BOX_CLS = "flex size-full flex-col items-center justify-center text-center"
-const OVERLAY_SPINNER_CLS =
-  "pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-background/70 text-muted-foreground"
-const FULL_SPINNER_CLS = "flex size-full items-center justify-center text-muted-foreground"
-const ADDRESS_PILL_CLS = "max-w-full truncate rounded-md bg-muted/60 px-2 py-1 font-mono text-xs text-muted-foreground"
+const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-modals"
+const ALLOW = "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
+const CENTER_CLS = "flex size-full flex-col items-center justify-center text-center"
+const SPINNER_BASE = "flex items-center justify-center text-muted-foreground"
+const SPINNER_OVERLAY = "pointer-events-none absolute inset-0 z-10 bg-background/70"
+const PILL_CLS = "max-w-full truncate rounded-md bg-muted/60 px-2 py-1 font-mono text-xs text-muted-foreground"
 
-const LocalPreviewSpinner = ({ label, overlay = false }: { label: string; overlay?: boolean }) => (
-  <div role="status" aria-label={label} className={overlay ? OVERLAY_SPINNER_CLS : FULL_SPINNER_CLS}>
+const LocalPreviewSpinner = ({ label, overlay }: { label: string; overlay?: boolean }) => (
+  <div role="status" aria-label={label} className={`${SPINNER_BASE} ${overlay ? SPINNER_OVERLAY : "size-full"}`}>
     <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
   </div>
 )
 
 function LocalhostPreviewFrame({ session, proxyUrl, label, bindings, onReady, onFrameNavigate }: {
-  session: LocalPreviewSession
-  proxyUrl: string
-  label: string
-  bindings: HtmlPreviewAnnotateBindings
-  onReady: () => void
-  onFrameNavigate: (path: string) => void
+  session: LocalPreviewSession; proxyUrl: string; label: string
+  bindings: HtmlPreviewAnnotateBindings; onReady: () => void; onFrameNavigate: (path: string) => void
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null)
   const [initialProxyUrl] = useState(proxyUrl)
@@ -56,12 +45,9 @@ function LocalhostPreviewFrame({ session, proxyUrl, label, bindings, onReady, on
     <>
       {!frameLoaded && <LocalPreviewSpinner label={m.community_messages_local_preview_loading()} overlay />}
       <iframe
-        ref={frameRef} title={label} src={initialProxyUrl}
-        sandbox={LOCAL_PREVIEW_SANDBOX} allow={LOCAL_PREVIEW_ALLOW} referrerPolicy="no-referrer"
-        onLoad={() => {
-          setFrameLoaded(true)
-          handleFrameLoad()
-        }}
+        ref={frameRef} title={label} src={initialProxyUrl} sandbox={SANDBOX} allow={ALLOW}
+        referrerPolicy="no-referrer"
+        onLoad={() => { setFrameLoaded(true); handleFrameLoad() }}
         className="block size-full min-h-0 flex-1 border-0 bg-background"
       />
     </>
@@ -69,12 +55,10 @@ function LocalhostPreviewFrame({ session, proxyUrl, label, bindings, onReady, on
 }
 
 export function LocalhostSidepanelPane({
-  targetUrl, sourceMessageId = null, sourceChannelId = null, onClose,
+  targetUrl, sourceMessageId = null, sourceMessageSeq = null, sourceChannelId = null, onClose,
 }: {
-  targetUrl: string
-  sourceMessageId?: string | null
-  sourceChannelId?: string | null
-  onClose: () => void
+  targetUrl: string; sourceMessageId?: string | null; sourceMessageSeq?: number | null
+  sourceChannelId?: string | null; onClose: () => void
 }) {
   const [confirmedUrl, setConfirmedUrl] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -96,10 +80,9 @@ export function LocalhostSidepanelPane({
 
   return (
     <AnnotateSidepanelShell
-      targetRef={currentUrl} pillLabel={label} telemetrySurface="local_preview"
+      targetRef={currentUrl} telemetrySurface="local_preview"
       resetKey={resetKey} canAnnotate={Boolean(resetKey && readyKey === resetKey)}
-      currentPath={extractLocalPreviewPath(currentUrl)}
-      sourceMessageId={sourceMessageId} sourceChannelId={sourceChannelId}
+      sourceMessageId={sourceMessageId} sourceMessageSeq={sourceMessageSeq} sourceChannelId={sourceChannelId}
       toolbarLeading={(
         <div
           data-slot="local-preview-address"
@@ -118,9 +101,8 @@ export function LocalhostSidepanelPane({
             <RefreshCw className="size-3.5" aria-hidden="true" />
           </IconButton>
           <IconButton
-            type="button" variant="ghost" size="icon-xs"
-            tooltip={m.community_messages_local_preview_action_open_browser()} tooltipSide="bottom"
-            onClick={openExternally}
+            type="button" variant="ghost" size="icon-xs" tooltipSide="bottom"
+            tooltip={m.community_messages_local_preview_action_open_browser()} onClick={openExternally}
           >
             <ExternalLink className="size-3.5" aria-hidden="true" />
           </IconButton>
@@ -130,16 +112,14 @@ export function LocalhostSidepanelPane({
       {(bindings) => (
         <div className="relative flex size-full min-h-0 flex-1 flex-col overflow-hidden">
           {!confirmed && (
-            <div data-slot="local-preview-confirm" className={`${CENTER_BOX_CLS} gap-3 p-6`}>
+            <div data-slot="local-preview-confirm" className={`${CENTER_CLS} gap-3 p-6`}>
               <div className="flex max-w-xs flex-col items-center gap-1.5">
                 <p className="text-sm font-medium text-foreground">
                   {`Preview ${formatLocalPreviewOrigin(targetUrl)} in Alook?`}
                 </p>
-                <p className="text-xs text-muted-foreground">
-                  {m.community_messages_local_preview_confirm_desc()}
-                </p>
+                <p className="text-xs text-muted-foreground">{m.community_messages_local_preview_confirm_desc()}</p>
               </div>
-              <span className={ADDRESS_PILL_CLS}>{label}</span>
+              <span className={PILL_CLS}>{label}</span>
               <div className="flex items-center gap-2 pt-1">
                 <Button type="button" size="sm" onClick={() => setConfirmedUrl(targetUrl)}>
                   {m.community_messages_local_preview_action_open()}
@@ -154,7 +134,7 @@ export function LocalhostSidepanelPane({
             <LocalPreviewSpinner label={m.community_messages_local_preview_opening()} />
           )}
           {confirmed && preview.status === "error" && (
-            <div role="alert" className={`${CENTER_BOX_CLS} gap-2 p-4 text-sm text-muted-foreground`}>
+            <div role="alert" className={`${CENTER_CLS} gap-2 p-4 text-sm text-muted-foreground`}>
               <span>
                 {preview.errorKind === "limit"
                   ? "Too many local preview panels open (max 4)."

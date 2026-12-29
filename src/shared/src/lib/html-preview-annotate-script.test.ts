@@ -119,8 +119,7 @@ describe("HTML_PREVIEW_ANNOTATE_SCRIPT single-source contract and behavior", () 
     expect(css).toContain("z-index:2147483647!important}")
     expect(css).not.toMatch(/var\(--(?:primary|primary-foreground|background)\b/)
     expect(css).toContain("var(--alook-annotate-accent,#2563eb)")
-    expect(css).toContain("var(--alook-annotate-fg,#fff)")
-    expect(css).toContain("var(--alook-annotate-ring,#fff)")
+    expect(css).not.toContain(".pin")
 
     h.clickAt(btn, 50, 40, btn)
     expect(btnClick).toHaveBeenCalledOnce()
@@ -129,41 +128,49 @@ describe("HTML_PREVIEW_ANNOTATE_SCRIPT single-source contract and behavior", () 
     h.clickAt(btn, 600, 40)
     h.clickAt(h.win.document.body, 50, 40)
     expect(h.messages.filter((m) => m.data.type === "alook-html-annotate-pick").map((m) => m.data)).toEqual([
-      { type: "alook-html-annotate-pick", id: 1, tag: "button", selector: "#save-btn", text: "Save changes" },
-      { type: "alook-html-annotate-pick", id: 2, tag: "span", selector: "span.badge-chip", text: "A".repeat(160) },
+      {
+        type: "alook-html-annotate-pick", id: 1, tag: "button", selector: "#save-btn", text: "Save changes",
+        rect: { top: 20, left: 20, width: 80, height: 30 },
+      },
+      {
+        type: "alook-html-annotate-pick", id: 2, tag: "span", selector: "span.badge-chip", text: "A".repeat(160),
+        rect: { top: 60, left: 20, width: 80, height: 30 },
+      },
       { type: "alook-html-annotate-pick", id: 3, tag: "svg", selector: "#chart-icon", text: "Trend icon" },
     ])
 
-    h.sendFromParent({ type: "alook-html-annotate-pins", ids: [], activeId: 1 })
-    h.sendFromParent({ type: "alook-html-annotate-pins", ids: [1, 2], activeId: null })
-    expect([...h.shadows.at(-1)!.querySelectorAll(".pin")].map((n) => n.textContent)).toEqual(["1", "2"])
-    h.sendFromParent({ type: "alook-html-annotate-pins", ids: [2], activeId: null })
+    h.sendFromParent({ type: "alook-html-annotate-pins", activeId: 2 })
+    expect(h.shadows.at(-1)!.querySelectorAll(".hl")).toHaveLength(1)
+    expect(h.shadows.at(-1)!.querySelectorAll(".pin")).toHaveLength(0)
     for (let i = 0; i < 35; i += 1) h.clickAt(btn, 40, 40)
-    h.sendFromParent({ type: "alook-html-annotate-pins", ids: [1, 2], activeId: null })
-    expect([...h.shadows.at(-1)!.querySelectorAll(".pin")].map((n) => n.textContent)).toEqual(["2"])
+    h.sendFromParent({ type: "alook-html-annotate-pins", activeId: 2 })
+    expect(h.shadows.at(-1)!.querySelectorAll(".hl")).toHaveLength(1)
+    h.sendFromParent({ type: "alook-html-annotate-pins", activeId: 1 })
+    expect(h.shadows.at(-1)!.querySelectorAll(".hl")).toHaveLength(0)
   })
 
-  it("preserves pins across Done->Annotate, skips offscreen pins (P2-8), flushes repaint, handles Esc", async () => {
+  it("preserves active highlight across Done->Annotate, skips offscreen, flushes repaint, handles Esc", async () => {
     const h = mountPreview(
-      '<button id="first">One</button><button id="second">Two</button>'
-      + '<button id="above">A</button><button id="below">B</button><button id="right">R</button>',
+      '<button id="first">One</button><button id="above">A</button><button id="below">B</button>',
     )
     const root = h.win.document.documentElement
     root.style.setProperty("opacity", "0.9")
-    const [first, second, above, below, right] = ["first", "second", "above", "below", "right"]
+    const [first, above, below] = ["first", "above", "below"]
       .map((id) => h.win.document.getElementById(id)!)
     stubRect(first, 20, 20)
-    stubRect(second, 20, 80)
     stubRect(above, 20, -60)
     stubRect(below, 20, 800)
-    stubRect(right, 600, 120)
     const baseHeightMsgs = h.messages.filter((m) => m.data.type === "alook-html-height").length
 
     h.sendFromParent({ type: "alook-html-annotate-mode", enabled: true })
-    for (const el of [first, second, above, below, right]) h.clickAt(el)
-    h.sendFromParent({ type: "alook-html-annotate-pins", ids: [1, 2, 3, 4], activeId: 5 })
-    expect([...h.shadows.at(-1)!.querySelectorAll(".pin")].map((n) => n.textContent)).toEqual(["1", "2"])
-    expect(h.shadows.at(-1)!.querySelectorAll(".hl")).toHaveLength(2)
+    for (const el of [first, above, below]) h.clickAt(el)
+    h.sendFromParent({ type: "alook-html-annotate-pins", activeId: 2 })
+    expect(h.shadows.at(-1)!.querySelectorAll(".hl")).toHaveLength(0)
+    h.sendFromParent({ type: "alook-html-annotate-pins", activeId: 3 })
+    expect(h.shadows.at(-1)!.querySelectorAll(".hl")).toHaveLength(0)
+    h.clickAt(first)
+    h.sendFromParent({ type: "alook-html-annotate-pins", activeId: 4 })
+    expect(h.shadows.at(-1)!.querySelectorAll(".hl")).toHaveLength(1)
 
     const hostEl = h.win.document.querySelector('alook-annotate-overlay[data-alook-annotator="1"]') as HTMLElement
     h.sendFromParent({ type: "alook-html-annotate-mode", enabled: false })
@@ -174,7 +181,7 @@ describe("HTML_PREVIEW_ANNOTATE_SCRIPT single-source contract and behavior", () 
     expect(root.style.getPropertyValue("opacity")).toBe("0.9")
 
     h.sendFromParent({ type: "alook-html-annotate-mode", enabled: true })
-    expect([...h.shadows.at(-1)!.querySelectorAll(".pin")].map((n) => n.textContent)).toEqual(["1", "2"])
+    expect(h.shadows.at(-1)!.querySelectorAll(".hl")).toHaveLength(1)
     h.win.dispatchEvent(new h.win.KeyboardEvent("keydown", { key: "Escape", isComposing: true, cancelable: true }))
     const ime = new h.win.KeyboardEvent("keydown", { key: "Escape", cancelable: true })
     Object.defineProperty(ime, "keyCode", { value: 229 })
@@ -186,10 +193,10 @@ describe("HTML_PREVIEW_ANNOTATE_SCRIPT single-source contract and behavior", () 
     expect(h.messages.filter((m) => m.data.type === "alook-html-annotate-escape")).toHaveLength(1)
 
     h.sendFromParent({ type: "alook-html-annotate-mode", enabled: false })
-    h.sendFromParent({ type: "alook-html-annotate-pins", ids: [], activeId: null })
+    h.sendFromParent({ type: "alook-html-annotate-pins", activeId: null })
     h.sendFromParent({ type: "alook-html-annotate-mode", enabled: true })
-    h.sendFromParent({ type: "alook-html-annotate-pins", ids: [1, 2], activeId: null })
-    expect(h.shadows.at(-1)!.querySelectorAll(".pin").length).toBe(0)
+    h.sendFromParent({ type: "alook-html-annotate-pins", activeId: 4 })
+    expect(h.shadows.at(-1)!.querySelectorAll(".hl").length).toBe(0)
     await Promise.resolve()
     h.flushRafs()
     expect(h.messages.filter((m) => m.data.type === "alook-html-height").length).toBe(baseHeightMsgs)
@@ -256,26 +263,27 @@ describe("HTML_PREVIEW_ANNOTATE_SCRIPT single-source contract and behavior", () 
 
     h.sendFromParent({ type: "alook-html-annotate-mode", enabled: true })
     for (const el of [r1, r2, r3, r4, r5, r6, r7, r8]) h.clickAt(el)
+    const defRect = { top: 20, left: 20, width: 80, height: 30 }
     expect(h.messages.filter((m) => m.data.type === "alook-html-annotate-pick").map((m) => m.data)).toEqual([
       {
-        type: "alook-html-annotate-pick", id: 1, tag: "button", selector: "#r1", text: "Pay",
+        type: "alook-html-annotate-pick", id: 1, tag: "button", selector: "#r1", text: "Pay", rect: defRect,
         components: "PricingSection > PricingCard > ActionBar > SaveButton",
         source: "src/components/PricingCard.tsx:42",
       },
       {
-        type: "alook-html-annotate-pick", id: 2, tag: "button", selector: "#r2", text: "Retry",
+        type: "alook-html-annotate-pick", id: 2, tag: "button", selector: "#r2", text: "Retry", rect: defRect,
         components: "RetryButton", source: "Widget.tsx:18",
       },
-      { type: "alook-html-annotate-pick", id: 3, tag: "button", selector: "#r3", text: "Raw" },
-      { type: "alook-html-annotate-pick", id: 4, tag: "button", selector: "#r4", text: "Mac",
+      { type: "alook-html-annotate-pick", id: 3, tag: "button", selector: "#r3", text: "Raw", rect: defRect },
+      { type: "alook-html-annotate-pick", id: 4, tag: "button", selector: "#r4", text: "Mac", rect: defRect,
         components: "Card", source: "Widget.tsx:7" },
-      { type: "alook-html-annotate-pick", id: 5, tag: "button", selector: "#r5", text: "Wsl",
+      { type: "alook-html-annotate-pick", id: 5, tag: "button", selector: "#r5", text: "Wsl", rect: defRect,
         components: "Card", source: "Widget.tsx:8" },
-      { type: "alook-html-annotate-pick", id: 6, tag: "button", selector: "#r6", text: "Lin",
+      { type: "alook-html-annotate-pick", id: 6, tag: "button", selector: "#r6", text: "Lin", rect: defRect,
         components: "Card", source: "Widget.tsx:9" },
-      { type: "alook-html-annotate-pick", id: 7, tag: "button", selector: "#r7", text: "Home",
+      { type: "alook-html-annotate-pick", id: 7, tag: "button", selector: "#r7", text: "Home", rect: defRect,
         components: "Card", source: "src/components/home/Hero.tsx:12" },
-      { type: "alook-html-annotate-pick", id: 8, tag: "button", selector: "#r8", text: "Bare",
+      { type: "alook-html-annotate-pick", id: 8, tag: "button", selector: "#r8", text: "Bare", rect: defRect,
         components: "Card" },
     ])
   })

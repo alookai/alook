@@ -61,6 +61,7 @@ export type ComposerQuoteInput = BlockQuotePayload & {
   sourceRef?: string | null
   sourceSeq?: number | null
   sourceChannelId?: string | null
+  trailingText?: string | null
 }
 
 export type QuoteChipJumpTarget = {
@@ -251,8 +252,8 @@ export function formatQuotedBlockquote(
   return bodyLines.join("\n")
 }
 
-export function resolveSafeBacktickFence(source: string, minRun = 2): string {
-  let longest = minRun
+function resolveSafeBacktickFence(source: string): string {
+  let longest = 2
   for (const match of source.matchAll(/`+/g)) {
     if (match[0].length > longest) longest = match[0].length
   }

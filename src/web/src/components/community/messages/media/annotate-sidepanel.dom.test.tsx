@@ -1,25 +1,21 @@
 import React from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
-import { MAX_MESSAGE_CONTENT_LENGTH } from "@alook/shared"
 import { parseAnalyticsEvent } from "@alook/shared/analytics"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { DesktopSlotContext } from "@/contexts/community/desktop-tabs"
 import type { HtmlPreviewAnnotatePick, useHtmlPreviewBridge } from "@/hooks/community/use-html-preview-bridge"
 import { readComposerDraft } from "@/lib/community/messages/composer-draft"
-import { maxQuoteCharsForKind } from "@/lib/community/messages/quote-chip-extension"
 import { registerSlotComposer } from "@/lib/community/messages/slot-composer"
+import { MessageBody } from "../markdown/message-body"
+import { MessagePaneNavigationProvider } from "../message-pane-navigation"
 
 const m = vi.hoisted(() => ({
-  track: vi.fn(),
-  copy: vi.fn(async (_text: string, opts?: { onSuccess?: () => void; onError?: () => void }) => (
-    opts?.onSuccess?.(), true
-  )),
-  openExt: vi.fn(async (_url: string, _opts?: unknown) => {}),
-  invoke: vi.fn(),
+  track: vi.fn(), openExt: vi.fn(async (_u: string, _o?: unknown) => {}), invoke: vi.fn(),
+  copy: vi.fn(async (_t: string, o?: { onSuccess?: () => void; onError?: () => void }) => (o?.onSuccess?.(), true)),
   toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }),
-  bridgeCalls: vi.fn(),
+  bridgeCalls: vi.fn(), registry: vi.fn<() => unknown>(() => null),
 }))
-
 vi.mock("sonner", () => ({ toast: m.toast }))
 vi.mock("@alook/shared/mode", () => ({
   isTauri: () => true, isDesktop: () => true, isMobile: () => false,
@@ -31,21 +27,23 @@ vi.mock("@/lib/analytics-foundation", () => ({
 vi.mock("@/lib/clipboard", () => ({
   copyTextWithFeedback: (t: string, o?: { onSuccess?: () => void; onError?: () => void }) => m.copy(t, o),
 }))
-vi.mock("@/lib/external-link", () => ({ openExternalLink: (u: string, o?: unknown) => m.openExt(u, o) }))
-vi.mock("@/hooks/community/use-html-preview-bridge", async () => {
-  const actual = await vi.importActual<typeof import("@/hooks/community/use-html-preview-bridge")>(
-    "@/hooks/community/use-html-preview-bridge",
-  )
-  return {
-    ...actual,
-    useHtmlPreviewBridge: (opts: unknown) => (m.bridgeCalls(opts), {
-      attempt: 0, status: "ready", showLoadingSpinner: false, themeApplied: true,
-      frameColorScheme: "light", handleFrameLoad: vi.fn(), error: false, retry: vi.fn(),
-    }),
-  }
-})
+vi.mock("@/lib/external-link", async (orig) => ({
+  ...(await orig<object>()), openExternalLink: (u: string, o?: unknown) => m.openExt(u, o),
+}))
+vi.mock("@/lib/community-db/projections", async (orig) => ({
+  ...(await orig<object>()), useOptionalCommunityDbRegistry: () => m.registry(),
+}))
+vi.mock("@/hooks/community/use-html-preview-bridge", async (orig) => ({
+  ...(await orig<object>()),
+  useHtmlPreviewBridge: (opts: unknown) => (m.bridgeCalls(opts), {
+    attempt: 0, status: "ready", showLoadingSpinner: false, themeApplied: true,
+    frameColorScheme: "light", handleFrameLoad: vi.fn(), error: false, retry: vi.fn(),
+  }),
+}))
 
-import { AnnotateSidepanelShell, formatAnnotateMarkdown } from "./annotate-sidepanel-shell"
+import {
+  AnnotateSidepanelShell, computeAnnotatePopoverPosition, formatAnnotateTarget,
+} from "./annotate-sidepanel-shell"
 import { LocalhostSidepanelPane } from "./localhost-sidepanel-pane"
 
 type BridgeCall = Partial<Parameters<typeof useHtmlPreviewBridge>[0]>
@@ -56,47 +54,44 @@ const makeSession = (id = "sess_1", port = 49152, path = "/app") => ({
 })
 const unsubs: Array<() => void> = []
 const registerSlot = (channelId: string | null = "ch_same", slot = "home") => {
-  const quotes: Array<{ messageId: string | null; kind: string; preview: string; quotedText: string }> = []
-  unsubs.push(registerSlotComposer(slot, { channelId, insertQuote: (q) => (quotes.push(q), true) }))
+  const quotes: Array<Record<string, unknown>> = []
+  let unsub!: () => void
+  act(() => { unsub = registerSlotComposer(slot, { channelId, insertQuote: (q) => (quotes.push(q), true) }) })
+  unsubs.push(() => act(() => { unsub() }))
   return quotes
 }
-const HtmlPaneHarness = ({ sourceMessageId = null, sourceChannelId = null }: {
-  sourceMessageId?: string | null; sourceChannelId?: string | null
+const HtmlPaneHarness = (props: {
+  sourceMessageId?: string | null; sourceMessageSeq?: number | null; sourceChannelId?: string | null
 }) => (
   <AnnotateSidepanelShell
-    targetRef="attachment:att_42" pillLabel="release-overview.html" telemetrySurface="html_sidepanel"
-    resetKey="https://preview.alook.page/_att/token" canAnnotate
-    sourceMessageId={sourceMessageId} sourceChannelId={sourceChannelId}
+    targetRef="attachment:att_42" telemetrySurface="html_sidepanel"
+    resetKey="https://preview.alook.page/_att/token" canAnnotate {...props}
   >
     {(b) => (m.bridgeCalls(b), <div data-testid="mock-html-frame" data-annotating={String(b.annotating)} />)}
   </AnnotateSidepanelShell>
 )
-const renderInPane = (pane: React.ReactNode, { slot = null, onOuterEscape }: {
-  slot?: string | null; onOuterEscape?: () => void
-} = {}) => render(
-  <DesktopSlotContext.Provider value={slot}>
-    <div
-      data-desktop-side-pane=""
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && !e.defaultPrevented) onOuterEscape?.()
-      }}
-    >
-      {pane}
-    </div>
-  </DesktopSlotContext.Provider>,
-)
+const renderInPane = (pane: React.ReactNode, opts: { slot?: string | null; onOuterEscape?: () => void } = {}) =>
+  render(
+    <DesktopSlotContext.Provider value={opts.slot ?? null}>
+      <div
+        data-desktop-side-pane=""
+        onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) opts.onOuterEscape?.() }}
+      >
+        {pane}
+      </div>
+    </DesktopSlotContext.Provider>,
+  )
 const expectAlert = (msg: string) => waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(msg))
 const firePick = (pick: HtmlPreviewAnnotatePick) => act(() => { latestBridge().onAnnotatePick?.(pick) })
 const clickBtn = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }))
-const noteInput = () => screen.getByLabelText("Note for selected element")
+const noteInput = () => screen.getByRole("textbox", { name: "Note for selected element" })
 const frameEl = () => document.querySelector("iframe")!
 const annotateBtn = () => screen.getByRole("button", { name: "Annotate" })
-const pickAndAdd = (pick: HtmlPreviewAnnotatePick, comment: string, submit = false) => {
+const pickAndSubmit = (pick: HtmlPreviewAnnotatePick, comment: string, action: "enter" | string = "Add") => {
   firePick(pick)
-  const input = noteInput()
-  fireEvent.change(input, { target: { value: comment } })
-  if (submit) clickBtn(/Insert into chat|Copy notes/)
-  else fireEvent.keyDown(input, { key: "Enter" })
+  fireEvent.change(noteInput(), { target: { value: comment } })
+  if (action === "enter") fireEvent.keyDown(noteInput(), { key: "Enter" })
+  else clickBtn(action)
 }
 const assertCleanTelemetry = (forbidden: RegExp) => {
   for (const [evt] of m.track.mock.calls) {
@@ -105,132 +100,167 @@ const assertCleanTelemetry = (forbidden: RegExp) => {
   }
 }
 
-beforeEach(() => { vi.clearAllMocks() })
-afterEach(() => {
-  act(() => { while (unsubs.length) unsubs.pop()?.() })
-  vi.clearAllMocks()
-})
+beforeEach(() => { vi.clearAllMocks(); m.registry.mockReturnValue(null) })
+afterEach(() => { act(() => { while (unsubs.length) unsubs.pop()?.() }); vi.clearAllMocks() })
 
-describe("formatAnnotateMarkdown & AnnotateSidepanelShell", () => {
-  it("formats attachment:<id>, localhost paths, components/source, backticks, and 20-pick budget", () => {
-    expect(formatAnnotateMarkdown("attachment:att_42", [
-      { id: 1, tag: "button", selector: "#hero > button.cta", text: "Start `now`", comment: "Make larger" },
-    ])).toBe("Notes on `attachment:att_42`\n1. `<button>` `#hero > button.cta` (`` Start `now` ``) — Make larger")
-    expect(formatAnnotateMarkdown("http://localhost:80/app", [
-      { id: 2, tag: "h1", selector: "main > h1", text: "", comment: "Tighten" },
-    ])).toBe("Notes on `http://localhost:80/app`\n1. `<h1>` `main > h1` — Tighten")
-    expect(formatAnnotateMarkdown("http://localhost:3000/pricing", [
-      { id: 1, tag: "h1", selector: "h1", text: "", path: "/", comment: "Hero" },
-      { id: 2, tag: "button", selector: "#buy", text: "", path: "/pricing", comment: "CTA" },
-    ])).toBe("Notes on `http://localhost:3000`\n1. `/` `<h1>` `h1` — Hero\n2. `/pricing` `<button>` `#buy` — CTA")
-    expect(formatAnnotateMarkdown("http://localhost:3000/pricing", [{
-      id: 3, tag: "button", selector: "#buy", text: "Save",
-      components: "PricingSection > PricingCard > SaveButton",
-      source: "src/components/PricingCard.tsx:42", comment: "Make primary",
-    }])).toBe(
-      "Notes on `http://localhost:3000/pricing`\n1. `<button>` `#buy` "
-      + "in `PricingSection > PricingCard > SaveButton` at `src/components/PricingCard.tsx:42` "
-      + "(`Save`) — Make primary",
+describe("formatAnnotateTarget, popover positioning, and AnnotateSidepanelShell", () => {
+  it("formats single-line attachment/localhost targets and computes clamped popover positions", () => {
+    expect(formatAnnotateTarget("attachment:att_42", { tag: "button", selector: "#hero > button.cta", text: "Start" }))
+      .toBe("<button> Start (#hero > button.cta · attachment:att_42)")
+    expect(formatAnnotateTarget("http://localhost:3000/pricing", {
+      tag: "button", selector: "#buy", text: "Save",
+      components: "PricingSection > PricingCard > SaveButton", source: "src/components/PricingCard.tsx:42",
+    })).toBe(
+      "<button> Save (#buy · PricingSection > PricingCard > SaveButton · "
+      + "src/components/PricingCard.tsx:42 · http://localhost:3000/pricing)",
     )
-    const budgeted = formatAnnotateMarkdown("http://localhost:3000/pricing", Array.from({ length: 20 }, (_, i) => ({
-      id: i + 1, tag: "button", selector: `#s${i} > ${"div.card > ".repeat(15)}button.cta`,
-      text: `Click ${"word ".repeat(30)}`,
-      ...(i > 0 ? {
-        components: `App > Page${i} > ${"Card > ".repeat(25)}SaveButton`,
-        source: `src/features/billing/${"nested/".repeat(20)}PricingCard${i}.tsx:${i + 10}`,
-      } : {}),
-      path: i % 2 === 0 ? "/pricing?plan=enterprise" : "/checkout/confirm",
-      comment: `Adjust padding for item ${i + 1}: ${"detail ".repeat(80)}`,
-    })))
-    expect(budgeted.length).toBeLessThanOrEqual(maxQuoteCharsForKind("html"))
-    expect(budgeted.length).toBeLessThanOrEqual(MAX_MESSAGE_CONTENT_LENGTH)
-    expect(budgeted).toContain("\n1. ")
-    expect(budgeted).toContain("\n20. ")
+    expect(formatAnnotateTarget("http://localhost:80/app", { tag: "h1", selector: "main > h1", text: "" }))
+      .toBe("<h1> main > h1 (http://localhost:80/app)")
+    const longTarget = formatAnnotateTarget(`http://localhost:3000/${"a".repeat(200)}`, {
+      tag: "div", selector: "b".repeat(180), text: "c".repeat(64),
+      components: "d".repeat(160), source: "e".repeat(160),
+    })
+    expect(longTarget.length).toBeLessThanOrEqual(800)
+    expect(longTarget.endsWith(` · http://localhost:3000/${"a".repeat(200)})`)).toBe(true)
+
+    const [stage, frame] = [{ left: 100, top: 50, width: 420, height: 500 }, { left: 100, top: 60 }]
+    expect(computeAnnotatePopoverPosition(stage, frame, { top: 40, left: 20, width: 80, height: 30 }))
+      .toEqual({ top: 88, left: 8, width: 280, placement: "bottom" })
+    expect(computeAnnotatePopoverPosition(stage, frame, { top: 430, left: 360, width: 50, height: 30 }))
+      .toEqual({ top: 388, left: 132, width: 280, placement: "top" })
+    expect(computeAnnotatePopoverPosition({ left: 0, top: 0, width: 420, height: 110 }, null, {
+      top: 40, left: 10, width: 60, height: 50,
+    }).placement).toBe("top")
+    for (const r of [undefined, { top: 0, left: 0, width: 0, height: 0 }]) {
+      expect(computeAnnotatePopoverPosition(stage, frame, r).placement).toBe("fallback")
+    }
   })
 
-  it("preserves button data-slot (P1-2), dock footer (P2-3), draft across picks (P2-4), and inserts notes", () => {
-    const quotes = registerSlot("ch_same")
-    renderInPane(<HtmlPaneHarness sourceMessageId="msg_source" sourceChannelId="ch_same" />)
+  it("opens inline popover, inserts pill + plain comment immediately, stays annotating, and resolves sourceRef", () => {
+    m.registry.mockReturnValue({
+      collections: {
+        servers: new Map([["srv_1", { name: "Alook", discriminator: "5620" }]]),
+        channels: new Map([
+          ["ch_parent", { id: "ch_parent", serverId: "srv_1", name: "gus-issues", type: "text" }],
+          ["ch_thread", {
+            id: "ch_thread", serverId: "srv_1", name: "534", type: "thread",
+            parentChannelId: "ch_parent", openerSeq: 534,
+          }],
+          ["ch_dm", { id: "ch_dm", serverId: null, name: "dm", type: "dm" }],
+        ]),
+        messages: new Map(),
+      },
+    })
+    const quotes = registerSlot("ch_thread")
+    const view = renderInPane(
+      <HtmlPaneHarness sourceMessageId="msg_1" sourceMessageSeq={107} sourceChannelId="ch_thread" />,
+    )
     expect(annotateBtn()).toHaveAttribute("data-slot", "button")
     expect(annotateBtn()).toHaveAttribute("data-annotate-toggle", "")
+    expect(document.querySelector('[data-slot="html-sidepanel-toolbar"]')?.firstElementChild?.firstElementChild)
+      .toBe(annotateBtn())
     clickBtn("Annotate")
-
-    firePick({ id: 1, tag: "button", selector: "#hero > button.cta", text: "Start" })
-    const submitBtn = screen.getByRole("button", { name: "Insert into chat" })
-    expect(submitBtn).toBeDisabled()
+    firePick({
+      id: 1, tag: "button", selector: "#buy", text: "Save",
+      components: "PricingCard > SaveButton", source: "src/PricingCard.tsx:42",
+      rect: { top: 40, left: 30, width: 90, height: 32 },
+    })
+    expect(document.querySelector('[data-slot="html-annotate-dock"]')).toBeNull()
+    expect(document.querySelector('[data-slot="html-annotate-popover"] [data-slot="community-composer-base"]'))
+      .not.toBeNull()
+    expect(screen.getByRole("button", { name: "Add" })).toHaveAttribute("data-composer-send-size", "sm")
+    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled()
     fireEvent.change(noteInput(), { target: { value: "Increase contrast" } })
-    expect(submitBtn).toBeEnabled()
-    firePick({ id: 2, tag: "h2", selector: "section > h2", text: "" })
-    expect(noteInput()).toHaveValue("Increase contrast")
     fireEvent.keyDown(noteInput(), { key: "Enter" })
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(screen.getByRole("button", { name: "Done" })).toHaveAttribute("aria-pressed", "true")
+    pickAndSubmit({ id: 2, tag: "h2", selector: "section > h2", text: "" }, "Tighten")
+    expect(quotes).toEqual([
+      {
+        messageId: "msg_1", sourceRef: "/Alook#5620/gus-issues/#534#107", sourceSeq: 107, sourceChannelId: "ch_thread",
+        kind: "html", preview: "<button> Save", trailingText: "Increase contrast",
+        quotedText: "<button> Save (#buy · PricingCard > SaveButton · src/PricingCard.tsx:42 · attachment:att_42)",
+      },
+      {
+        messageId: "msg_1", sourceRef: "/Alook#5620/gus-issues/#534#107", sourceSeq: 107, sourceChannelId: "ch_thread",
+        kind: "html", preview: "<h2> section > h2", quotedText: "<h2> section > h2 (attachment:att_42)",
+        trailingText: "Tighten",
+      },
+    ])
+    assertCleanTelemetry(/Increase contrast|Tighten|PricingCard/)
+    view.unmount()
 
-    firePick({ id: 2, tag: "h2", selector: "#dup", text: "Dup" })
-    expect(screen.queryByLabelText("Note for selected element")).toBeNull()
-    pickAndAdd({ id: 9, tag: "span", selector: "#drop", text: "" }, "Temp")
-    clickBtn("Remove note 2")
-    pickAndAdd({ id: 3, tag: "p", selector: "main > p", text: "Copy" }, "Tighten")
-    fireEvent.keyDown(document.querySelector('[data-slot="html-sidepanel-pane"]')!, { key: "Enter", metaKey: true })
-
-    expect(quotes).toEqual([{
-      messageId: "msg_source", kind: "html", preview: "2 notes · release-overview.html",
-      quotedText: "Notes on `attachment:att_42`\n1. `<h2>` `section > h2` — Increase contrast\n"
-        + "2. `<p>` `main > p` (`Copy`) — Tighten",
-    }])
-    assertCleanTelemetry(/release-overview|Increase contrast|Tighten/)
+    for (const [ch, activeCh, slot, seq, sourceRef, expectMsgId] of [
+      ["ch_dm", "ch_dm", "slot_dm", 42, "#42", "msg_ch_dm"],
+      ["ch_parent", "ch_thread", "slot_ch", 88, "/Alook#5620/gus-issues#88", null],
+    ] as const) {
+      const slotQuotes = registerSlot(activeCh, slot)
+      const sub = renderInPane(
+        <HtmlPaneHarness sourceMessageId={`msg_${ch}`} sourceMessageSeq={seq} sourceChannelId={ch} />, { slot },
+      )
+      clickBtn("Annotate")
+      pickAndSubmit({ id: seq, tag: "p", selector: "p", text: "Hi" }, "Fix")
+      expect(slotQuotes[0]).toMatchObject({ sourceRef, messageId: expectMsgId, trailingText: "Fix" })
+      sub.unmount()
+    }
   })
 
-  it("supports task/* & cross-channel guards (P1-6), clipboard fallback, and copy guard (P2-2/P2-7)", async () => {
-    const taskQuotes = registerSlot(null, "tab_task")
-    renderInPane(<HtmlPaneHarness sourceMessageId="msg_src" sourceChannelId="ch_same" />, { slot: "tab_task" })
-    clickBtn("Annotate")
-    pickAndAdd({ id: 1, tag: "p", selector: "main > p", text: "Hi" }, "Fix typo", true)
-    expect(taskQuotes).toEqual([{
-      messageId: null, kind: "html", preview: "1 note · release-overview.html", quotedText: expect.any(String),
-    }])
+  it("renders sent annotation message as collapsed inline pill + plain comment (zero blockquote)", () => {
+    const view = render(
+      <TooltipProvider delay={0}>
+        <MessagePaneNavigationProvider channelId="dm-1" jumpToSeq={vi.fn()}>
+          <MessageBody
+            messageId="m-sent"
+            text={'[[> #42 "<button> Save (#buy · PricingCard > SaveButton · attachment:att_42)"]] Make primary'}
+          />
+        </MessagePaneNavigationProvider>
+      </TooltipProvider>,
+    )
+    const pill = view.container.querySelector<HTMLElement>('[data-slot="inline-quote-pill"]')
+    expect(pill).toHaveAttribute("data-source-ref", "#42")
+    expect(pill).toHaveTextContent("<button> Save (#buy")
+    expect(view.container.querySelector("blockquote")).toBeNull()
+    expect(view.container).toHaveTextContent("Make primary")
+  })
 
+  it("supports backdrop/Cancel/Esc dismiss (ignoring IME) and clipboard fallback with copy guard", async () => {
+    const onOuterEscape = vi.fn()
     let resolveCopy!: (ok: boolean) => void
-    m.copy.mockImplementationOnce((_t: string, opts?: { onSuccess?: () => void }) => new Promise<boolean>((r) => {
-      resolveCopy = (ok) => {
-        if (ok) opts?.onSuccess?.()
-        r(ok)
-      }
+    m.copy.mockImplementationOnce((_t: string, o?: { onSuccess?: () => void }) => new Promise<boolean>((r) => {
+      resolveCopy = (ok) => { if (ok) o?.onSuccess?.(); r(ok) }
     }))
-    const view = renderInPane(<HtmlPaneHarness />, { slot: "slot_readonly" })
-    fireEvent.click(view.getAllByRole("button", { name: "Annotate" }).at(-1)!)
-    firePick({ id: 2, tag: "div", selector: "#card", text: "Plan" })
-    fireEvent.change(noteInput(), { target: { value: "Add shadow" } })
-    clickBtn("Copy notes")
-    clickBtn("Copy notes")
+    renderInPane(<HtmlPaneHarness />, { slot: "slot_readonly", onOuterEscape })
+    clickBtn("Annotate")
+
+    for (const [id, dismiss] of [
+      [1, () => fireEvent.pointerDown(document.querySelector('[data-slot="html-annotate-backdrop"]')!)],
+      [2, () => {
+        fireEvent.keyDown(noteInput(), { key: "Escape", keyCode: 229 })
+        expect(screen.getByRole("dialog")).toBeInTheDocument()
+        fireEvent.keyDown(noteInput(), { key: "Escape" })
+      }],
+    ] as const) {
+      firePick({ id, tag: "div", selector: `#card${id}`, text: "Plan" })
+      dismiss()
+      expect(screen.queryByRole("dialog")).toBeNull()
+    }
+
+    pickAndSubmit({ id: 4, tag: "div", selector: "#card", text: "Plan" }, "Add shadow", "Copy note")
+    clickBtn("Copy note")
     expect(m.copy).toHaveBeenCalledOnce()
+    expect(m.copy).toHaveBeenCalledWith(
+      '[[> "<div> Plan (#card · attachment:att_42)"]] Add shadow', expect.any(Object),
+    )
     await act(async () => { resolveCopy(true) })
     expect(readComposerDraft("acct_1:srv_1/ch_same")).toBeNull()
 
-    m.copy.mockImplementationOnce(async (_t: string, opts?: { onError?: () => void }) => (opts?.onError?.(), false))
-    fireEvent.click(view.getAllByRole("button", { name: "Annotate" }).at(-1)!)
-    pickAndAdd({ id: 3, tag: "div", selector: "#card2", text: "" }, "Retry copy", true)
-    await waitFor(() => expect(m.toast.error).toHaveBeenCalledWith("Couldn't copy notes"))
-  })
-
-  it("enforces 3-level Esc priority, Clear queue, and 20-note cap while ignoring IME", () => {
-    const onOuterEscape = vi.fn()
-    renderInPane(<HtmlPaneHarness />, { onOuterEscape })
-    clickBtn("Annotate")
-    for (let i = 1; i <= 20; i += 1) {
-      pickAndAdd({ id: i, tag: "li", selector: `li:nth-of-type(${i})`, text: "" }, `N${i}`)
-    }
-    firePick({ id: 21, tag: "li", selector: "li:last", text: "" })
-    expect(m.toast).toHaveBeenCalledWith("Up to 20 notes at a time")
-    clickBtn("Clear")
-
-    pickAndAdd({ id: 30, tag: "h1", selector: "h1", text: "Title" }, "Keep this note")
-    firePick({ id: 31, tag: "p", selector: "p", text: "Sub" })
-    fireEvent.keyDown(noteInput(), { key: "Escape", keyCode: 229 })
-    expect(noteInput()).toBeInTheDocument()
+    m.copy.mockImplementationOnce(async (_t: string, o?: { onError?: () => void }) => (o?.onError?.(), false))
+    pickAndSubmit({ id: 5, tag: "div", selector: "#card5", text: "" }, "Retry copy", "Copy note")
+    await waitFor(() => expect(m.toast.error).toHaveBeenCalledWith("Couldn't copy note"))
     fireEvent.keyDown(noteInput(), { key: "Escape" })
-    expect(screen.queryByLabelText("Note for selected element")).toBeNull()
+
     const root = document.querySelector('[data-slot="html-sidepanel-pane"]')!
     fireEvent.keyDown(root, { key: "Escape" })
-    expect(screen.getByText("Keep this note")).toBeInTheDocument()
     expect(onOuterEscape).not.toHaveBeenCalled()
     fireEvent.keyDown(root, { key: "Escape" })
     expect(onOuterEscape).toHaveBeenCalledOnce()
@@ -238,12 +268,13 @@ describe("formatAnnotateMarkdown & AnnotateSidepanelShell", () => {
 })
 
 describe("LocalhostSidepanelPane", () => {
-  it("gates proxy behind confirm (P1-8), shows status cue (P1-3), tracks SPA nav & reload (P1-7)", async () => {
+  it("gates proxy behind confirm, shows status cue, freezes SPA URL per pick, and reloads navigated path", async () => {
     m.invoke.mockImplementation(async (cmd: string) => (cmd === "local_preview_open" ? makeSession() : undefined))
     const quotes = registerSlot("ch_same")
     const view = renderInPane(
       <LocalhostSidepanelPane
-        targetUrl="http://localhost:3000/app" sourceMessageId="msg_local" sourceChannelId="ch_same" onClose={vi.fn()}
+        targetUrl="http://localhost:3000/app" sourceMessageId="msg_local"
+        sourceMessageSeq={9} sourceChannelId="ch_same" onClose={vi.fn()}
       />,
     )
     expect(m.invoke).not.toHaveBeenCalled()
@@ -256,14 +287,12 @@ describe("LocalhostSidepanelPane", () => {
       expectedOrigin: "http://127.0.0.1:49152", targetOrigin: "http://127.0.0.1:49152",
       bridgeToken: "tok_sess_1", skipReadyTimeout: true,
     })
-    expect(screen.getByRole("status", { name: "Loading local preview" })).toBeInTheDocument()
     fireEvent.load(frameEl())
-    expect(screen.queryByRole("status", { name: "Loading local preview" })).toBeNull()
     expect(annotateBtn()).toBeDisabled()
     act(() => { latestBridge().onReady?.() })
-    expect(annotateBtn()).toBeEnabled()
     clickBtn("Annotate")
     expect(screen.getByText("Click any element to add a note")).toBeInTheDocument()
+
     firePick({ id: 1, tag: "header", selector: "header", text: "Top" })
     act(() => {
       latestBridge().onFrameNavigate?.("//localhost:9999/admin")
@@ -272,23 +301,30 @@ describe("LocalhostSidepanelPane", () => {
     fireEvent.change(noteInput(), { target: { value: "Fix pad" } })
     fireEvent.keyDown(noteInput(), { key: "Enter" })
     expect(frameEl()).toHaveAttribute("src", "http://127.0.0.1:49152/app")
-    pickAndAdd({ id: 2, tag: "main", selector: "main", text: "Body" }, "Align grid", true)
-    expect(quotes).toEqual([{
-      messageId: "msg_local", kind: "html", preview: "2 notes · localhost:3000/pricing?plan=pro",
-      quotedText: "Notes on `http://localhost:3000`\n1. `/app` `<header>` `header` (`Top`) — Fix pad\n"
-        + "2. `/pricing?plan=pro` `<main>` `main` (`Body`) — Align grid",
-    }])
+    pickAndSubmit({ id: 2, tag: "main", selector: "main", text: "Body" }, "Align grid")
+    expect(quotes).toEqual([
+      {
+        messageId: "msg_local", sourceRef: null, sourceSeq: 9, sourceChannelId: "ch_same", kind: "html",
+        preview: "<header> Top",
+        quotedText: "<header> Top (header · http://localhost:3000/app)", trailingText: "Fix pad",
+      },
+      {
+        messageId: "msg_local", sourceRef: null, sourceSeq: 9, sourceChannelId: "ch_same", kind: "html",
+        preview: "<main> Body", quotedText: "<main> Body (main · http://localhost:3000/pricing?plan=pro)",
+        trailingText: "Align grid",
+      },
+    ])
     clickBtn("Reload preview")
     expect(frameEl()).toHaveAttribute("src", "http://127.0.0.1:49152/pricing?plan=pro")
     expect(annotateBtn()).toBeDisabled()
-    const openEvt = m.track.mock.calls.map(([e]) => e).find((e) => e.name === "local_preview.open")
-    expect(typeof openEvt?.durationMs).toBe("number")
+    expect(typeof m.track.mock.calls.map(([e]) => e).find((e) => e.name === "local_preview.open")?.durationMs)
+      .toBe("number")
     view.unmount()
     expect(m.invoke).toHaveBeenCalledWith("local_preview_close", { sessionId: "sess_1" })
     assertCleanTelemetry(/localhost|3000|tok_sess_1/)
   })
 
-  it("handles outdated native, max-4 limit vs unreachable errors (P2-6/P2-7), and late session unmount", async () => {
+  it("handles outdated native, max-4 limit vs unreachable errors, and late session unmount", async () => {
     m.invoke.mockRejectedValueOnce(new Error("Command local_preview_open not found"))
     const onClose = vi.fn()
     renderInPane(<LocalhostSidepanelPane targetUrl="http://localhost:5173/" onClose={onClose} />)
@@ -296,12 +332,12 @@ describe("LocalhostSidepanelPane", () => {
     await waitFor(() => expect(m.openExt).toHaveBeenCalledWith("http://localhost:5173/", { tauri: true }))
     expect(onClose).toHaveBeenCalledOnce()
 
-    m.invoke.mockRejectedValueOnce(new Error("Too many local preview sessions active (max 4)"))
+    m.invoke
+      .mockRejectedValueOnce(new Error("Too many local preview sessions active (max 4)"))
+      .mockRejectedValueOnce(new Error("Connection refused"))
     const view = renderInPane(<LocalhostSidepanelPane targetUrl="http://localhost:3000/" onClose={vi.fn()} />)
     fireEvent.click(view.getAllByRole("button", { name: "Open preview" }).at(-1)!)
     await expectAlert("Too many local preview panels open (max 4).")
-
-    m.invoke.mockRejectedValueOnce(new Error("Connection refused"))
     clickBtn("Retry")
     await expectAlert("Couldn't reach this local server.")
 

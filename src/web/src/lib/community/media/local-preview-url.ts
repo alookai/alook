@@ -15,7 +15,7 @@ export function parseLocalPreviewUrl(href: string | undefined): string | null {
   return `${url.protocol}//${url.hostname}:${port}${url.pathname}${url.search}${url.hash}`
 }
 
-export function splitHttpOriginPath(ref: string): { origin: string; path: string } | null {
+function splitHttpOriginPath(ref: string): { origin: string; path: string } | null {
   const url = safeUrl(ref)
   if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) return null
   const explicitPort = /^https?:\/\/[^/]+:(\d+)/i.exec(ref)?.[1]
@@ -26,7 +26,7 @@ export function splitHttpOriginPath(ref: string): { origin: string; path: string
 export const formatLocalPreviewOrigin = (targetUrl: string): string =>
   splitHttpOriginPath(targetUrl)?.origin.replace(/^https?:\/\//, "") ?? targetUrl
 
-export const extractLocalPreviewPath = (targetUrl: string): string =>
+const extractLocalPreviewPath = (targetUrl: string): string =>
   splitHttpOriginPath(targetUrl)?.path ?? "/"
 
 export function formatLocalPreviewLabel(targetUrl: string): string {

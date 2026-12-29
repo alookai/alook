@@ -100,6 +100,9 @@ type IndexedInlineNode = {
 
 function isInlineEligibleQuoteChip(node: ProseMirrorNode): boolean {
   if (node.type.name !== "quoteChip") return false
+  if (node.attrs.kind === "html") {
+    return normalizeQuotedSelectionText(String(node.attrs.quotedText ?? ""), maxQuoteCharsForKind("html")).length > 0
+  }
   if (node.attrs.kind !== "text") return false
   const normalized = normalizeQuotedSelectionText(String(node.attrs.quotedText ?? ""))
   return normalized.length > 0 && !normalized.includes("\n")
@@ -115,7 +118,12 @@ function formatBlockQuoteChip(node: ProseMirrorNode): string {
 }
 
 function formatInlineQuoteChip(node: ProseMirrorNode): string {
-  const normalized = normalizeQuotedSelectionText(String(node.attrs.quotedText ?? ""))
+  const isHtml = node.attrs.kind === "html"
+  const raw = normalizeQuotedSelectionText(
+    String(node.attrs.quotedText ?? ""),
+    maxQuoteCharsForKind(isHtml ? "html" : "text"),
+  )
+  const normalized = isHtml ? raw.replace(/\s*\n+\s*/g, " ").trim() : raw
   if (!normalized || normalized.includes("\n")) return ""
   return formatInlineQuote(
     normalized,
@@ -232,12 +240,15 @@ export function serializeComposerDocument(editor: Editor): string {
 
         const hasQuoteInSegment = part.items.some((item) => item.node.type.name === "quoteChip")
         if (hasQuoteInSegment && !segmentHasNonQuoteProse(part.items)) {
-          // Standalone quoteChip(s) with no sibling prose on this line -> Markdown blockquote card(s).
+          // Standalone quoteChip(s) with no sibling prose on this line -> Markdown blockquote card(s)
+          // (except html quoteChips, which stay compact inline quote pills).
           flushPendingInlineLines()
           for (const item of part.items) {
             if (item.node.type.name !== "quoteChip") continue
-            const blockquote = formatBlockQuoteChip(item.node)
-            if (blockquote) emittedBlocks.push(blockquote)
+            const rendered = item.node.attrs.kind === "html"
+              ? formatInlineQuoteChip(item.node)
+              : formatBlockQuoteChip(item.node)
+            if (rendered) emittedBlocks.push(rendered)
           }
           continue
         }

@@ -100,8 +100,10 @@ export function ThreadOpener({
   const blockActions = useMemo<MessageBlockActionsContextValue>(() => ({
     enabled: true,
     ...(openerMsgId ? { messageId: openerMsgId } : {}),
+    ...(typeof openerMsgSeq === "number" ? { messageSeq: openerMsgSeq } : {}),
+    ...(parentChannelId ? { channelId: parentChannelId } : {}),
     ...(onQuoteBlock && openerMsgId ? { onQuoteBlock: handleQuoteBlock } : {}),
-  }), [handleQuoteBlock, onQuoteBlock, openerMsgId])
+  }), [handleQuoteBlock, onQuoteBlock, openerMsgId, openerMsgSeq, parentChannelId])
 
   if (isLoading && !msg) return <ThreadOpenerSkeleton />
 

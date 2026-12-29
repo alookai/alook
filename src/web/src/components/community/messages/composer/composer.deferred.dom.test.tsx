@@ -203,18 +203,16 @@ describe("Composer deferred mobile mount", () => {
     expect(registered?.channelId).toBe("ch_cold")
     let dispatched = false
     act(() => {
-      dispatched = registered?.insertQuote(
-        mkQuote("1 note · overview.html", "Notes on `attachment:a1`\n1. `<button>` `#go` — Fix", "m1"),
-      ) ?? false
+      dispatched = registered?.insertQuote(mkQuote("<button> #go", "attachment:a1 <button> #go", "m1")) ?? false
     })
     expect(dispatched).toBe(true)
     await waitFor(() => {
-      expect(view.container.querySelector('[data-quote-preview="1 note · overview.html"]')).not.toBeNull()
+      expect(view.container.querySelector('[data-quote-preview="<button> #go"]')).not.toBeNull()
     })
     flushComposerDraft(scopedKey)
     expect(onDirty).toHaveBeenCalledWith(true)
     expect(onDraftChange).toHaveBeenCalled()
-    expect(JSON.stringify(readComposerDraft(scopedKey))).toContain("1 note · overview.html")
+    expect(JSON.stringify(readComposerDraft(scopedKey))).toContain("<button> #go")
     clearComposerDraft(scopedKey)
     view.unmount()
 
@@ -240,16 +238,18 @@ describe("Composer deferred mobile mount", () => {
     expect(getActiveSlotComposer(slot)?.channelId).toBe("ch_primary")
     inboxView.unmount()
 
-    const toastOk = vi.spyOn(toast, "success").mockImplementation(() => "")
-    const toastErr = vi.spyOn(toast, "error").mockImplementation(() => "")
+    const [toastOk, toastErr] = [
+      vi.spyOn(toast, "success").mockImplementation(() => ""),
+      vi.spyOn(toast, "error").mockImplementation(() => ""),
+    ]
     const abandonView = inSlot(<Composer {...baseProps({ deferEditorMount: true, draftKey: "srv_1/ch_abandon" })} />)
     act(() => {
-      getActiveSlotComposer(slot)?.insertQuote(
-        mkQuote("1 note · lost.html", "Notes on `attachment:lost`\n1. `<div>` `#x` — Keep", null),
-      )
+      getActiveSlotComposer(slot)?.insertQuote({
+        ...mkQuote("<div> #x", "attachment:lost <div> #x", null), trailingText: "Keep",
+      })
       abandonView.unmount()
     })
-    expect(copySpy).toHaveBeenCalledWith("Notes on `attachment:lost`\n1. `<div>` `#x` — Keep", expect.any(Object))
+    expect(copySpy).toHaveBeenCalledWith("attachment:lost <div> #x — Keep", expect.any(Object))
     const copyOpts = copySpy.mock.calls.at(-1)?.[1]
     copyOpts?.onSuccess?.()
     copyOpts?.onError?.(new Error("clipboard denied"))

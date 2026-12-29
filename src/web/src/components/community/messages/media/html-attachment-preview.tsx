@@ -356,20 +356,22 @@ const LazyAnnotateSidepanelShell = createPreloadableLazy(
   { label: "HTML preview" },
 ).Component
 
-function HtmlPaneDocument({ attachment, initialAttempt, sourceMessageId = null, sourceChannelId = null }: {
+function HtmlPaneDocument({
+  attachment, initialAttempt, sourceMessageId = null, sourceMessageSeq = null, sourceChannelId = null,
+}: {
   attachment: FileAttachment & { id: string }
   initialAttempt: string | number
   sourceMessageId?: string | null
+  sourceMessageSeq?: number | null
   sourceChannelId?: string | null
 }) {
   const src = usePreviewSource(attachment, true, initialAttempt)
   const [readyUrl, setReadyUrl] = useState<string | null>(null)
   return (
     <LazyAnnotateSidepanelShell
-      targetRef={`attachment:${attachment.id}`} pillLabel={attachment.name || "HTML preview"}
-      telemetrySurface="html_sidepanel" resetKey={src.url}
+      targetRef={`attachment:${attachment.id}`} telemetrySurface="html_sidepanel" resetKey={src.url}
       canAnnotate={Boolean(src.url && readyUrl === src.url && !src.tokenError)}
-      sourceMessageId={sourceMessageId} sourceChannelId={sourceChannelId}
+      sourceMessageId={sourceMessageId} sourceMessageSeq={sourceMessageSeq} sourceChannelId={sourceChannelId}
     >
       {(bindings) => (
         <HtmlPreviewFullscreenFrame
@@ -389,7 +391,7 @@ export function HtmlAttachmentPreview({ attachment }: { attachment: FileAttachme
 
 function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id: string } }) {
   const owner = useApplicationOwner()
-  const { onQuoteBlock, messageId } = useMessageBlockActions()
+  const { onQuoteBlock, messageId, messageSeq, channelId } = useMessageBlockActions()
   const selectionQuoteHost = useMessageSelectionQuoteHost()
   const openPane = useOpenDesktopPane()
   const id = attachment.id
@@ -472,16 +474,16 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
   const openFullscreen = () => {
     const initialAttempt = ensureFresh(!!openPane)
     if (openPane) {
-      const sourceChannelId = root.current
-        ?.closest<HTMLElement>("[data-channel-id]")
-        ?.getAttribute("data-channel-id") ?? null
+      const sourceChannelId = channelId
+        ?? root.current?.closest<HTMLElement>("[data-channel-id]")?.getAttribute("data-channel-id") ?? null
       openPane({
         key: `attachment:${id}`, title: attachment.name, icon: "html",
         body: (
           <HtmlPaneDocument
             key={JSON.stringify([id, attachment.url, initialAttempt])}
             attachment={attachment} initialAttempt={initialAttempt}
-            sourceMessageId={messageId ?? null} sourceChannelId={sourceChannelId}
+            sourceMessageId={messageId ?? null} sourceMessageSeq={messageSeq ?? null}
+            sourceChannelId={sourceChannelId}
           />
         ),
       })

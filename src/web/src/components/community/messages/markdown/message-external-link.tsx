@@ -98,6 +98,7 @@ export function tryOpenLocalPreviewLink(
   options: {
     openPane: ((content: DesktopPaneContent) => void) | null
     sourceMessageId?: string | null
+    sourceMessageSeq?: number | null
     sourceChannelId?: string | null
     tauri?: boolean
     desktop?: boolean
@@ -118,6 +119,7 @@ export function tryOpenLocalPreviewLink(
     body: (close) => (
       <LazyLocalhostSidepanelPane
         targetUrl={targetUrl} sourceMessageId={options.sourceMessageId ?? null}
+        sourceMessageSeq={options.sourceMessageSeq ?? null}
         sourceChannelId={options.sourceChannelId ?? null} onClose={close}
       />
     ),
@@ -132,7 +134,7 @@ export function MessageExternalLink({
   ...props
 }: ComponentPropsWithoutRef<"a">) {
   const openPane = useOpenDesktopPane()
-  const { messageId } = useMessageBlockActions()
+  const { messageId, messageSeq, channelId } = useMessageBlockActions()
   const safeHref = sanitizeMessageLinkHref(href)
   if (!safeHref) {
     return (
@@ -157,11 +159,11 @@ export function MessageExternalLink({
       data-message-external-link
       onClick={(event) => {
         onClick?.(event)
-        const sourceChannelId = event.currentTarget
-          .closest<HTMLElement>("[data-channel-id]")?.getAttribute("data-channel-id") ?? null
-        if (tryOpenLocalPreviewLink(
-          event, safeHref, { openPane, sourceMessageId: messageId ?? null, sourceChannelId },
-        )) return
+        const sourceChannelId = channelId
+          ?? event.currentTarget.closest<HTMLElement>("[data-channel-id]")?.getAttribute("data-channel-id") ?? null
+        if (tryOpenLocalPreviewLink(event, safeHref, {
+          openPane, sourceMessageId: messageId ?? null, sourceMessageSeq: messageSeq ?? null, sourceChannelId,
+        })) return
         void handleMessageExternalLinkClick(event, safeHref)
       }}
     >
