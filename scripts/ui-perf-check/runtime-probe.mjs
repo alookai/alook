@@ -34,6 +34,10 @@ import {
 } from './probes/overlay-and-route-probes.mjs'
 import { analyzeDocsSheetProbe, DOCS_SHEET_BUDGET, runDocsSheetProbe } from './probes/docs-sheet-probe.mjs'
 import { runFeedbackPopoverProbe } from './probes/feedback-popover-probe.mjs'
+import {
+  createLiveBotTaskFixture,
+  runTasksRailPopoverProbe,
+} from './probes/tasks-rail-popover-probe.mjs'
 import { runInboxChannelJumpProbe, runThreadFirstOpenAndCreateProbe } from './probes/thread-and-inbox-jump-probes.mjs'
 import { analyzeThemeSwitchFloor } from './probes/journey-floor-analyzers.mjs'
 
@@ -45,6 +49,7 @@ export {
   analyzeThemeSwitchFloor,
   collectCommunityBootJsChunks,
   createLiveActiveSessionsFixture,
+  createLiveBotTaskFixture,
   DOCS_SHEET_BUDGET,
   HOME_MODULE_ROUTE_PATHS,
   MOBILE_CPU_THROTTLE_RATE,
@@ -58,6 +63,7 @@ export {
   runOfflineMachineAlertProbe,
   runQuickSwitcherProbe,
   runServerRailFolderProbe,
+  runTasksRailPopoverProbe,
   runThemeSwitchProbe,
 }
 
@@ -180,6 +186,15 @@ export async function runRuntimeProbe({ root, webUrl }) {
       cdp,
       baseUrl,
       replaceMachineId: dataset.offlineMachineId ?? null,
+      coveredSurfaces,
+      scenarioTraces,
+      leakProbes,
+    })
+    await runTasksRailPopoverProbe({
+      page,
+      cdp,
+      baseUrl,
+      dataset,
       coveredSurfaces,
       scenarioTraces,
       leakProbes,

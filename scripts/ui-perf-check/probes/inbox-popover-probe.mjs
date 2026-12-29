@@ -1,4 +1,8 @@
-import { INBOX_COLD_OPEN_FLOOR_BUDGET, INBOX_TOGGLE_FLOOR_BUDGET } from '../config.mjs'
+import {
+  INBOX_COLD_OPEN_FLOOR_BUDGET,
+  INBOX_TOGGLE_FLOOR_BUDGET,
+  MOBILE_INBOX_DRAWER_FLOOR_BUDGET,
+} from '../config.mjs'
 import {
   analyzeInboxToggleFloor,
   INBOX_ERROR_SELECTOR,
@@ -7,15 +11,33 @@ import {
   stopDomSelectorObserver,
 } from './journey-floor-analyzers.mjs'
 
-async function triggerInboxAndMeasureWallClock(page, inboxBtn) {
+function classifyInboxRequest(req) {
+  if (req.method() !== 'GET') return null
+  try {
+    const parsed = new URL(req.url())
+    if (parsed.pathname === '/api/community/users/me/attention') {
+      return { kind: 'attention', path: `${parsed.pathname}${parsed.search}` }
+    }
+    if (/^\/api\/community\/channels\/[^/]+\/messages$/.test(parsed.pathname)) {
+      return { kind: 'messages', path: `${parsed.pathname}${parsed.search}` }
+    }
+  } catch {}
+  return null
+}
+
+export async function triggerInboxAndMeasureWallClock(page, inboxBtn, { mode = 'desktop' } = {}) {
   if (typeof page.evaluate !== 'function') {
     await inboxBtn.click()
     return { firstVisibleMotionMs: null, messagesPaintedMs: null }
   }
   try {
-    const wallClock = await page.evaluate(() => {
+    const wallClock = await page.evaluate(({ surfaceMode }) => {
       return new Promise((resolve) => {
-        const trigger = document.querySelector('[data-testid="community-inbox-trigger"]')
+        const triggers = Array.from(document.querySelectorAll('[data-testid="community-inbox-trigger"]'))
+        const trigger = triggers.find((el) => {
+          const rect = el.getBoundingClientRect()
+          return rect.width > 0 && rect.height > 0
+        }) ?? triggers[0]
         if (!trigger || typeof trigger.dispatchEvent !== 'function') {
           resolve({ firstVisibleMotionMs: null, messagesPaintedMs: null })
           return
@@ -37,13 +59,25 @@ async function triggerInboxAndMeasureWallClock(page, inboxBtn) {
           if (settled) return
           const now = performance.now()
           const elapsed = Math.max(0, now - startMs)
-          const card = document.querySelector('[data-alook-userbar-card]')
-          const positioner = card?.closest('[data-slot="popover-positioner"]')
-          const positionerVisible = !positioner || positioner.style.opacity !== '0'
-          if (firstVisibleMotionMs === null && card && positionerVisible) {
-            const anims = typeof card.getAnimations === 'function' ? card.getAnimations() : []
-            if (anims.length > 0 || Boolean(positioner?.hasAttribute('data-open'))) {
-              firstVisibleMotionMs = elapsed
+          if (firstVisibleMotionMs === null) {
+            if (surfaceMode === 'mobile') {
+              const drawer = document.querySelector('[data-slot="user-bar-swipe"][data-inbox="true"]')
+              if (drawer && !drawer.hasAttribute('inert')) {
+                const anims = typeof drawer.getAnimations === 'function' ? drawer.getAnimations() : []
+                if (anims.length > 0 || drawer.hasAttribute('data-open')) {
+                  firstVisibleMotionMs = elapsed
+                }
+              }
+            } else {
+              const card = document.querySelector('[data-alook-userbar-card]')
+              const positioner = card?.closest('[data-slot="popover-positioner"]')
+              const positionerVisible = !positioner || positioner.style.opacity !== '0'
+              if (card && positionerVisible) {
+                const anims = typeof card.getAnimations === 'function' ? card.getAnimations() : []
+                if (anims.length > 0 || Boolean(positioner?.hasAttribute('data-open'))) {
+                  firstVisibleMotionMs = elapsed
+                }
+              }
             }
           }
           if (messagesPaintedMs === null) {
@@ -78,7 +112,7 @@ async function triggerInboxAndMeasureWallClock(page, inboxBtn) {
           cancelable: true,
           button: 0,
           buttons: 1,
-          pointerType: 'mouse',
+          pointerType: surfaceMode === 'mobile' ? 'touch' : 'mouse',
         }))
         requestAnimationFrame(sample)
         window.setTimeout(() => {
@@ -87,7 +121,7 @@ async function triggerInboxAndMeasureWallClock(page, inboxBtn) {
             cancelable: true,
             button: 0,
             buttons: 0,
-            pointerType: 'mouse',
+            pointerType: surfaceMode === 'mobile' ? 'touch' : 'mouse',
           }))
           trigger.dispatchEvent(new MouseEvent('click', {
             bubbles: true,
@@ -97,7 +131,7 @@ async function triggerInboxAndMeasureWallClock(page, inboxBtn) {
           }))
         }, 12)
       })
-    })
+    }, { surfaceMode: mode })
     return {
       firstVisibleMotionMs: wallClock?.firstVisibleMotionMs ?? null,
       messagesPaintedMs: wallClock?.messagesPaintedMs ?? null,
@@ -105,6 +139,64 @@ async function triggerInboxAndMeasureWallClock(page, inboxBtn) {
   } catch {
     return { firstVisibleMotionMs: null, messagesPaintedMs: null }
   }
+}
+
+async function observeInboxOpenAttempt(page, keyPrefix, runFn, { trackInFlight = false } = {}) {
+  const canObserve = typeof page.evaluate === 'function'
+  const canListen = typeof page.on === 'function' && typeof page.off === 'function'
+  const attentionRequests = []
+  const messageRequests = []
+  let inFlight = 0
+  let resolveIdle = null
+  const onReq = req => {
+    const matched = classifyInboxRequest(req)
+    if (!matched) return
+    if (trackInFlight) inFlight += 1
+    if (matched.kind === 'attention') attentionRequests.push(matched.path)
+    else if (matched.kind === 'messages') messageRequests.push(matched.path)
+  }
+  const onDone = req => {
+    if (!classifyInboxRequest(req)) return
+    inFlight = Math.max(0, inFlight - 1)
+    if (inFlight === 0 && resolveIdle) resolveIdle()
+  }
+  const waitForIdle = async (timeoutMs = 5000) => {
+    if (inFlight <= 0) return
+    await Promise.race([
+      new Promise(r => { resolveIdle = r }),
+      page.waitForTimeout(timeoutMs),
+    ])
+  }
+  if (canObserve) {
+    await startDomSelectorObserver(page, `${keyPrefix}-error`, INBOX_ERROR_SELECTOR)
+    await startDomSelectorObserver(page, `${keyPrefix}-skeleton`, INBOX_SKELETON_SELECTOR)
+  }
+  if (canListen) {
+    page.on('request', onReq)
+    if (trackInFlight) {
+      page.on('requestfinished', onDone)
+      page.on('requestfailed', onDone)
+    }
+  }
+  let loadErrorCount = 0
+  let skeletonCount = 0
+  let wallClock = { firstVisibleMotionMs: null, messagesPaintedMs: null }
+  try {
+    wallClock = await runFn({ waitForIdle })
+  } finally {
+    if (canListen) {
+      page.off('request', onReq)
+      if (trackInFlight) {
+        page.off('requestfinished', onDone)
+        page.off('requestfailed', onDone)
+      }
+    }
+    if (canObserve) {
+      loadErrorCount = await stopDomSelectorObserver(page, `${keyPrefix}-error`)
+      skeletonCount = await stopDomSelectorObserver(page, `${keyPrefix}-skeleton`)
+    }
+  }
+  return { canObserve, loadErrorCount, skeletonCount, attentionRequests, messageRequests, wallClock }
 }
 
 export async function runInboxPopoverProbes({
@@ -116,7 +208,11 @@ export async function runInboxPopoverProbes({
   settleFramesFn,
 }) {
   const inboxBtn = page.locator('[data-testid="community-inbox-trigger"]').first()
-  if (!(await inboxBtn.count())) return
+  if ((await inboxBtn.count()) === 0) {
+    throw new Error(
+      'Expected [data-testid="community-inbox-trigger"] for inbox_popover probe (fail-closed)',
+    )
+  }
 
   coveredSurfaces.add('inbox_popover')
   const tabList = page.locator('[data-testid="community-inbox-tab-list"]')
@@ -133,63 +229,31 @@ export async function runInboxPopoverProbes({
     page,
     'popover_inbox_cold_open',
     async () => {
-      let warmInboxInFlight = 0
-      let resolveWarmInboxIdle = null
-      const isWarmInboxReq = req => {
-        if (req.method() !== 'GET') return false
-        try {
-          const { pathname } = new URL(req.url())
-          return (
-            pathname === '/api/community/users/me/attention'
-            || /^\/api\/community\/channels\/[^/]+\/messages$/.test(pathname)
-          )
-        } catch { return false }
-      }
-      const onWarmInboxReq = req => {
-        if (isWarmInboxReq(req)) warmInboxInFlight += 1
-      }
-      const onWarmInboxDone = req => {
-        if (!isWarmInboxReq(req)) return
-        warmInboxInFlight = Math.max(0, warmInboxInFlight - 1)
-        if (warmInboxInFlight === 0 && resolveWarmInboxIdle) resolveWarmInboxIdle()
-      }
-      await startDomSelectorObserver(page, 'inbox-cold-error', INBOX_ERROR_SELECTOR)
-      page.on('request', onWarmInboxReq)
-      page.on('requestfinished', onWarmInboxDone)
-      page.on('requestfailed', onWarmInboxDone)
-      let coldLoadErrorCount = 0
-      let wallClock = { firstVisibleMotionMs: null, messagesPaintedMs: null }
-      try {
-        // First un-opened Inbox open (precedes inbox_channel_jump, no hover prefetch;
-        // boot chunk idle warmup may have run during earlier boot probes).
-        wallClock = await triggerInboxAndMeasureWallClock(page, inboxBtn)
-        await tabList.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
-        await settleFramesFn(page, 2)
-        await page.locator(INBOX_SKELETON_SELECTOR).first()
-          .waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {})
-        if (warmInboxInFlight > 0) {
-          await Promise.race([
-            new Promise(r => { resolveWarmInboxIdle = r }),
-            page.waitForTimeout(5000),
-          ])
-        }
-        await page.locator(INBOX_SKELETON_SELECTOR).first()
-          .waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {})
-        await settleFramesFn(page, 2)
-      } finally {
-        page.off('request', onWarmInboxReq)
-        page.off('requestfinished', onWarmInboxDone)
-        page.off('requestfailed', onWarmInboxDone)
-        coldLoadErrorCount = await stopDomSelectorObserver(page, 'inbox-cold-error')
-      }
+      const obs = await observeInboxOpenAttempt(
+        page,
+        'inbox-cold',
+        async ({ waitForIdle }) => {
+          const wallClock = await triggerInboxAndMeasureWallClock(page, inboxBtn)
+          await tabList.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
+          await settleFramesFn(page, 2)
+          await page.locator(INBOX_SKELETON_SELECTOR).first()
+            .waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {})
+          await waitForIdle(5000)
+          await page.locator(INBOX_SKELETON_SELECTOR).first()
+            .waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {})
+          await settleFramesFn(page, 2)
+          return wallClock
+        },
+        { trackInFlight: true },
+      )
       return analyzeInboxToggleFloor({
         scenario: 'popover_inbox_cold_open',
-        loadErrorCount: coldLoadErrorCount,
-        skeletonCount: 0,
-        attentionRequests: [],
-        messageRequests: [],
-        firstVisibleMotionMs: wallClock.firstVisibleMotionMs,
-        messagesPaintedMs: wallClock.messagesPaintedMs,
+        loadErrorCount: obs.loadErrorCount,
+        skeletonCount: obs.skeletonCount,
+        attentionRequests: obs.attentionRequests,
+        messageRequests: obs.messageRequests,
+        firstVisibleMotionMs: obs.wallClock.firstVisibleMotionMs,
+        messagesPaintedMs: obs.wallClock.messagesPaintedMs,
         requireWallClock: true,
         budget: INBOX_COLD_OPEN_FLOOR_BUDGET,
       })
@@ -209,44 +273,22 @@ export async function runInboxPopoverProbes({
     page,
     'popover_inbox_toggle',
     async () => {
-      const attentionRequests = []
-      const messageRequests = []
-      const onInboxReq = req => {
-        if (req.method() !== 'GET') return
-        try {
-          const parsed = new URL(req.url())
-          if (parsed.pathname === '/api/community/users/me/attention') {
-            attentionRequests.push(`${parsed.pathname}${parsed.search}`)
-          } else if (/^\/api\/community\/channels\/[^/]+\/messages$/.test(parsed.pathname)) {
-            messageRequests.push(`${parsed.pathname}${parsed.search}`)
-          }
-        } catch {}
-      }
-      await startDomSelectorObserver(page, 'inbox-error', INBOX_ERROR_SELECTOR)
-      await startDomSelectorObserver(page, 'inbox-skeleton', INBOX_SKELETON_SELECTOR)
-      page.on('request', onInboxReq)
-      let loadErrorCount = 0
-      let skeletonCount = 0
-      let wallClock = { firstVisibleMotionMs: null, messagesPaintedMs: null }
-      try {
-        wallClock = await triggerInboxAndMeasureWallClock(page, inboxBtn)
+      const obs = await observeInboxOpenAttempt(page, 'inbox', async () => {
+        const wallClock = await triggerInboxAndMeasureWallClock(page, inboxBtn)
         await tabList.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
         await settleFramesFn(page, 2)
         await page.keyboard.press('Escape')
         await tabList.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
-      } finally {
-        page.off('request', onInboxReq)
-        loadErrorCount = await stopDomSelectorObserver(page, 'inbox-error')
-        skeletonCount = await stopDomSelectorObserver(page, 'inbox-skeleton')
-      }
+        return wallClock
+      })
       const inboxFloor = analyzeInboxToggleFloor({
         scenario: 'popover_inbox_toggle',
-        loadErrorCount,
-        skeletonCount,
-        attentionRequests,
-        messageRequests,
-        firstVisibleMotionMs: wallClock.firstVisibleMotionMs,
-        messagesPaintedMs: wallClock.messagesPaintedMs,
+        loadErrorCount: obs.loadErrorCount,
+        skeletonCount: obs.skeletonCount,
+        attentionRequests: obs.attentionRequests,
+        messageRequests: obs.messageRequests,
+        firstVisibleMotionMs: obs.wallClock.firstVisibleMotionMs,
+        messagesPaintedMs: obs.wallClock.messagesPaintedMs,
         requireWallClock: true,
         budget: INBOX_TOGGLE_FLOOR_BUDGET,
       })
@@ -264,4 +306,63 @@ export async function runInboxPopoverProbes({
     analysis.hazards.push(...selectedInboxFloor.hazards)
   }
   scenarioTraces.push(analysis)
+}
+
+export async function runMobileInboxDrawerProbe({
+  page,
+  cdp,
+  scenarioTraces,
+  withCdpTraceFn,
+  settleFramesFn,
+}) {
+  const mobileInboxBtn = page.locator('[data-testid="community-inbox-trigger"]:visible').first()
+  if ((await mobileInboxBtn.count()) === 0) {
+    throw new Error(
+      'Expected [data-testid="community-inbox-trigger"]:visible for mobile_inbox_drawer_open probe (fail-closed)',
+    )
+  }
+
+  const mobileTabList = page.locator('[data-testid="community-inbox-tab-list"]')
+  const ensureMobileInboxClosed = async () => {
+    if (await mobileTabList.isVisible?.().catch(() => false)) {
+      await page.keyboard?.press('Escape')
+      await mobileTabList.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+      await settleFramesFn(page, 2)
+    }
+  }
+
+  const { result: drawerFloor, analysis: drawerAnalysis } = await withCdpTraceFn(
+    cdp,
+    page,
+    'mobile_inbox_drawer_open',
+    async () => {
+      const obs = await observeInboxOpenAttempt(page, 'mobile-inbox', async () => {
+        const wallClock = await triggerInboxAndMeasureWallClock(page, mobileInboxBtn, { mode: 'mobile' })
+        await mobileTabList.waitFor({ state: 'visible', timeout: 8000 })
+        await settleFramesFn(page, 2)
+        await page.keyboard?.press('Escape')
+        await mobileTabList.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+        await settleFramesFn(page, 2)
+        return wallClock
+      })
+      return analyzeInboxToggleFloor({
+        scenario: 'mobile_inbox_drawer_open',
+        loadErrorCount: obs.loadErrorCount,
+        skeletonCount: obs.skeletonCount,
+        attentionRequests: obs.attentionRequests,
+        messageRequests: obs.messageRequests,
+        firstVisibleMotionMs: obs.wallClock.firstVisibleMotionMs,
+        messagesPaintedMs: obs.wallClock.messagesPaintedMs,
+        requireWallClock: obs.canObserve,
+        budget: MOBILE_INBOX_DRAWER_FLOOR_BUDGET,
+      })
+    },
+    { beforeRetry: ensureMobileInboxClosed },
+  )
+  if (drawerFloor && typeof drawerFloor === 'object' && Array.isArray(drawerFloor.hazards)) {
+    drawerAnalysis.inboxFloor = drawerFloor
+    drawerAnalysis.hazards.push(...drawerFloor.hazards)
+  }
+  scenarioTraces.push(drawerAnalysis)
+  await ensureMobileInboxClosed()
 }

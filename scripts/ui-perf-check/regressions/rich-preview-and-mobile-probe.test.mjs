@@ -257,7 +257,8 @@ test('runWarmSwitchWithFloor wires preview skeleton, preview-token requests, ifr
     ],
   )
 
-  // 3. Pre-PR #2597 calibrated baseline (skeletonCount === maxSkeletonFlashes, 0 remounts, 0 blocking fetches) passes
+  // 3. Tightened strict baseline (maxSkeletonFlashes === 0, 0 remounts, 0 blocking fetches) passes
+  assert.equal(RICH_PREVIEW_REVISIT_FLOOR_BUDGET.maxSkeletonFlashes, 0)
   const baselinePage = makeInstrumentedPage({
     previewSkeletonCount: RICH_PREVIEW_REVISIT_FLOOR_BUDGET.maxSkeletonFlashes,
     iframeRemountCount: 0,
@@ -832,6 +833,7 @@ test('runChannelInteractionProbes warms betaCh rich preview, waits before switch
       coveredSurfaces: new Set(),
       scenarioTraces,
       leakProbes: [],
+      includeInboxProbes: false,
       settleChannelWarmVisitFn: async (_page, channelId, triggerFn, _waitFn, opts = {}) => {
         warmCalls.push({ channelId, opts })
         await triggerFn()

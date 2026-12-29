@@ -17,7 +17,11 @@ export async function runFeedbackPopoverProbe({
   sampleCdpMetricsFn = sampleCdpMetrics,
 }) {
   const triggerBtn = page.locator('[data-testid="community-server-rail-feedback"]:visible').first()
-  if ((await triggerBtn.count()) === 0) return
+  if ((await triggerBtn.count()) === 0) {
+    throw new Error(
+      'Expected [data-testid="community-server-rail-feedback"]:visible for feedback_popover probe (fail-closed)',
+    )
+  }
 
   const popover = page.locator('[data-testid="community-server-rail-feedback-popover"]').first()
   const textarea = popover.locator('textarea').first()

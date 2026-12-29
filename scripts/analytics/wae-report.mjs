@@ -37,19 +37,61 @@ export function buildWaeReportQueries({ dataset = "alook_analytics", since, unti
   const isFail = "blob9 IN ('error', 'timeout')";
   const notFail = "blob9 NOT IN ('error', 'timeout')";
   const uniqFail = distinctIf(`${isFail} AND blob3 != ''`, `${notFail} OR blob3 = ''`);
-  const q = (p, alias) => `ROUND(quantileExactWeighted(${p})(double1, _sample_interval), 1) AS ${alias}`;
+  const q = (p, alias, col = "double1") =>
+    `ROUND(quantileExactWeighted(${p})(${col}, _sample_interval), 1) AS ${alias}`;
+  const lifecycleColsA = "blob2 AS event_name, blob7 AS surface, blob8 AS target, blob9 AS outcome";
+  const lifecycleColsB = "blob10 AS error_code, blob4 AS client_type, blob6 AS app_version";
+  const worstFrameCols = `${q(0.9, "worst_frame_p90_ms", "double2")},
+    ${q(0.99, "worst_frame_p99_ms", "double2")}, ROUND(MAX(double2), 1) AS worst_frame_max_ms`;
   const queries = {
     dauByClientVersion: `SELECT ${day} AS day_utc8, blob4 AS client_type, blob6 AS app_version, COUNT(DISTINCT blob3) AS dau, SUM(_sample_interval) AS pings, MAX(_sample_interval) AS max_sample_interval FROM ${dataset} WHERE ${dauWhere} GROUP BY day_utc8, client_type, app_version ORDER BY day_utc8 DESC, dau DESC LIMIT ${lim} FORMAT JSON`,
     dailyUserActivity: `SELECT ${day} AS day_utc8, blob3 AS actor_id, blob4 AS client_type, blob6 AS app_version FROM ${dataset} WHERE ${dauWhere} GROUP BY day_utc8, actor_id, client_type, app_version ORDER BY day_utc8 ASC, client_type ASC, app_version ASC LIMIT ${DAILY_ACTIVITY_LIMIT} FORMAT JSON`,
     interactions: `SELECT blob2 AS event_name, blob7 AS surface, blob8 AS target, blob4 AS client_type, blob5 AS platform, SUM(_sample_interval) AS events, ${uniq} AS unique_actors, ${uniqReg} AS registered_users, ${uniqAnon} AS anon_actors FROM ${dataset} WHERE ${where} AND blob1 = 'interaction' GROUP BY event_name, surface, target, client_type, platform ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
-    operations: `SELECT blob2 AS op_name, blob7 AS surface, blob4 AS client_type, blob6 AS app_version, SUM(_sample_interval) AS total, ${uniqReg} AS registered_users, SUM(if(${isFail}, _sample_interval, 0)) AS failures, ROUND(100.0 * SUM(if(${isFail}, _sample_interval, 0)) / SUM(_sample_interval), 2) AS fail_pct, SUM(if(blob9 = 'cancelled', _sample_interval, 0)) AS cancelled, ${uniqFail} AS affected_actors, ${q(0.5, "p50_ms")}, ${q(0.95, "p95_ms")}, ${q(0.99, "p99_ms")} FROM ${dataset} WHERE ${where} AND blob1 = 'operation' GROUP BY op_name, surface, client_type, app_version ORDER BY total DESC LIMIT ${lim} FORMAT JSON`,
+    operations: `SELECT blob2 AS op_name, blob7 AS surface, blob4 AS client_type, blob6 AS app_version,
+      SUM(_sample_interval) AS total, ${uniqReg} AS registered_users,
+      SUM(if(${isFail}, _sample_interval, 0)) AS failures,
+      ROUND(100.0 * SUM(if(${isFail}, _sample_interval, 0)) / SUM(_sample_interval), 2) AS fail_pct,
+      SUM(if(blob9 = 'cancelled', _sample_interval, 0)) AS cancelled, ${uniqFail} AS affected_actors,
+      ${q(0.5, "p50_ms")}, ${q(0.9, "p90_ms")}, ${q(0.95, "p95_ms")}, ${q(0.99, "p99_ms")},
+      ${worstFrameCols}
+      FROM ${dataset} WHERE ${where} AND blob1 = 'operation'
+      GROUP BY op_name, surface, client_type, app_version ORDER BY total DESC LIMIT ${lim} FORMAT JSON`,
+    uiSpans: `SELECT blob7 AS parent_op, blob2 AS span_name, blob8 AS phase, blob4 AS client_type,
+      blob6 AS app_version, SUM(_sample_interval) AS spans, ${uniqReg} AS registered_users,
+      ${q(0.5, "p50_ms")}, ${q(0.9, "p90_ms")}, ${q(0.95, "p95_ms")}, ${q(0.99, "p99_ms")},
+      ${worstFrameCols}
+      FROM ${dataset} WHERE ${where} AND blob1 = 'operation' AND blob2 LIKE 'ui.span.%'
+      GROUP BY parent_op, span_name, phase, client_type, app_version
+      ORDER BY parent_op ASC, spans DESC LIMIT ${lim} FORMAT JSON`,
     topOperationErrors: `SELECT blob2 AS op_name, blob10 AS error_code, blob4 AS client_type, blob6 AS app_version, SUM(_sample_interval) AS failures, ${uniq} AS affected_actors, ${uniqReg} AS affected_registered_users FROM ${dataset} WHERE ${where} AND blob1 = 'operation' AND ${isFail} GROUP BY op_name, error_code, client_type, app_version ORDER BY failures DESC LIMIT ${lim} FORMAT JSON`,
-    upgradeRecovery: `SELECT blob8 AS target, blob9 AS outcome, blob10 AS error_code, blob4 AS client_type, blob6 AS app_version, SUM(_sample_interval) AS events, ${uniq} AS unique_actors, ${q(0.5, "p50_ms")}, ${q(0.95, "p95_ms")} FROM ${dataset} WHERE ${where} AND blob1 = 'lifecycle' AND blob2 = 'upgrade.recovery' GROUP BY target, outcome, error_code, client_type, app_version ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
-    desktopOnboarding: `SELECT blob7 AS stage, blob8 AS target, blob9 AS outcome, blob10 AS error_code, blob6 AS app_version, SUM(_sample_interval) AS events, ${uniq} AS unique_actors, ${q(0.5, "p50_ms")}, ${q(0.95, "p95_ms")} FROM ${dataset} WHERE ${where} AND blob1 = 'lifecycle' AND blob2 = 'desktop.onboarding' GROUP BY stage, target, outcome, error_code, app_version ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
-    lifecycleEvents: `SELECT blob2 AS event_name, blob7 AS surface, blob8 AS target, blob9 AS outcome, blob10 AS error_code, blob4 AS client_type, blob6 AS app_version, SUM(_sample_interval) AS events, ${uniq} AS unique_actors, ${q(0.5, "p50_ms")}, ${q(0.95, "p95_ms")} FROM ${dataset} WHERE ${where} AND blob1 = 'lifecycle' GROUP BY event_name, surface, target, outcome, error_code, client_type, app_version ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
+    upgradeRecovery: `SELECT blob8 AS target, blob9 AS outcome, blob10 AS error_code, blob4 AS client_type,
+      blob6 AS app_version, SUM(_sample_interval) AS events, ${uniq} AS unique_actors,
+      ${q(0.5, "p50_ms")}, ${q(0.9, "p90_ms")}, ${q(0.95, "p95_ms")}
+      FROM ${dataset} WHERE ${where} AND blob1 = 'lifecycle' AND blob2 = 'upgrade.recovery'
+      GROUP BY target, outcome, error_code, client_type, app_version ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
+    desktopOnboarding: `SELECT blob7 AS stage, blob8 AS target, blob9 AS outcome, blob10 AS error_code,
+      blob6 AS app_version, SUM(_sample_interval) AS events, ${uniq} AS unique_actors,
+      ${q(0.5, "p50_ms")}, ${q(0.9, "p90_ms")}, ${q(0.95, "p95_ms")}
+      FROM ${dataset} WHERE ${where} AND blob1 = 'lifecycle' AND blob2 = 'desktop.onboarding'
+      GROUP BY stage, target, outcome, error_code, app_version ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
+    lifecycleEvents: `SELECT ${lifecycleColsA}, ${lifecycleColsB},
+      SUM(_sample_interval) AS events, ${uniq} AS unique_actors,
+      ${q(0.5, "p50_ms")}, ${q(0.9, "p90_ms")}, ${q(0.95, "p95_ms")}
+      FROM ${dataset} WHERE ${where} AND blob1 = 'lifecycle' GROUP BY event_name, surface, target,
+      outcome, error_code, client_type, app_version ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
     featureAdoption: `SELECT blob2 AS event_name, blob8 AS feature, blob7 AS surface, blob4 AS client_type, blob6 AS app_version, SUM(_sample_interval) AS uses, ${uniq} AS unique_actors FROM ${dataset} WHERE ${where} AND blob1 = 'feature' GROUP BY event_name, feature, surface, client_type, app_version ORDER BY uses DESC LIMIT ${lim} FORMAT JSON`,
   };
-  if (compare) queries.versionCompare = `SELECT blob6 AS app_version, blob1 AS kind, blob2 AS name, blob4 AS client_type, SUM(_sample_interval) AS events, ${uniq} AS unique_actors, SUM(if(blob1 = 'operation' AND ${isFail}, _sample_interval, 0)) AS failures, SUM(if(blob1 = 'operation' AND blob9 = 'cancelled', _sample_interval, 0)) AS cancelled, ${q(0.5, "p50_ms")}, ${q(0.95, "p95_ms")} FROM ${dataset} WHERE ${timeWhere} AND blob6 IN ('${compare[0]}', '${compare[1]}') GROUP BY app_version, kind, name, client_type ORDER BY kind ASC, name ASC, app_version ASC LIMIT ${lim} FORMAT JSON`;
+  if (compare) {
+    queries.versionCompare = `SELECT blob6 AS app_version, blob1 AS kind, blob2 AS name,
+      blob4 AS client_type, SUM(_sample_interval) AS events, ${uniq} AS unique_actors,
+      SUM(if(blob1 = 'operation' AND ${isFail}, _sample_interval, 0)) AS failures,
+      SUM(if(blob1 = 'operation' AND blob9 = 'cancelled', _sample_interval, 0)) AS cancelled,
+      ${q(0.5, "p50_ms")}, ${q(0.9, "p90_ms")}, ${q(0.95, "p95_ms")}, ${q(0.99, "p99_ms")},
+      ${q(0.9, "worst_frame_p90_ms", "double2")}
+      FROM ${dataset} WHERE ${timeWhere} AND blob6 IN ('${compare[0]}', '${compare[1]}')
+      GROUP BY app_version, kind, name, client_type
+      ORDER BY kind ASC, name ASC, app_version ASC LIMIT ${lim} FORMAT JSON`;
+  }
   return queries;
 }
 
@@ -155,14 +197,28 @@ const formatTable = (rows) => !rows?.length ? "_No rows in window._" : [`| ${Obj
 
 export async function runWaeReport(opts, runner = queryWaeSql) {
   const q = buildWaeReportQueries(opts);
-  const [dauByClientVersion, dailyUserActivity, interactions, operations, topOperationErrors, upgradeRecovery, desktopOnboarding, lifecycleEvents, featureAdoption, versionCompare] = await Promise.all([
-    runner(q.dauByClientVersion), runner(q.dailyUserActivity), runner(q.interactions), runner(q.operations),
-    runner(q.topOperationErrors), runner(q.upgradeRecovery), runner(q.desktopOnboarding), runner(q.lifecycleEvents), runner(q.featureAdoption), q.versionCompare ? runner(q.versionCompare) : Promise.resolve(null),
+  const [
+    dauByClientVersion, dailyUserActivity, interactions, operations, uiSpans,
+    topOperationErrors, upgradeRecovery, desktopOnboarding, lifecycleEvents, featureAdoption, versionCompare,
+  ] = await Promise.all([
+    runner(q.dauByClientVersion), runner(q.dailyUserActivity), runner(q.interactions),
+    runner(q.operations), runner(q.uiSpans), runner(q.topOperationErrors),
+    runner(q.upgradeRecovery), runner(q.desktopOnboarding), runner(q.lifecycleEvents),
+    runner(q.featureAdoption), q.versionCompare ? runner(q.versionCompare) : Promise.resolve(null),
   ]);
   const maxSampleInterval = dauByClientVersion.reduce((m, r) => Math.max(m, Number(r.max_sample_interval) || 1), 1);
   const retentionSummary = computeRetentionFromDailyActivity(dailyUserActivity);
-  const channelRetention = (opts.withD1 || opts.sqlitePath) ? joinD1AttributionRetention(dailyUserActivity, readD1Attribution(opts)) : null;
-  return { window: { dataset: opts.dataset, since: opts.since, until: opts.until, version: opts.version, compare: opts.compare }, maxSampleInterval, dauByClientVersion, retentionSummary, interactions, operations, topOperationErrors, upgradeRecovery, desktopOnboarding, lifecycleEvents, featureAdoption, ...(versionCompare ? { versionCompare } : {}), ...(channelRetention ? { channelRetention } : {}) };
+  const channelRetention = opts.withD1 || opts.sqlitePath
+    ? joinD1AttributionRetention(dailyUserActivity, readD1Attribution(opts))
+    : null;
+  const { dataset, since, until, version, compare } = opts;
+  return {
+    window: { dataset, since, until, version, compare },
+    maxSampleInterval, dauByClientVersion, retentionSummary, interactions, operations, uiSpans,
+    topOperationErrors, upgradeRecovery, desktopOnboarding, lifecycleEvents, featureAdoption,
+    ...(versionCompare ? { versionCompare } : {}),
+    ...(channelRetention ? { channelRetention } : {}),
+  };
 }
 
 export function formatWaeReportMarkdown(r) {
@@ -171,18 +227,26 @@ export function formatWaeReportMarkdown(r) {
     ["2. Cohort Retention (UTC+8)", r.retentionSummary.retention],
     ...(r.channelRetention ? [["2b. Channel & Landing Page Retention (D1 Join)", r.channelRetention]] : []),
     ["3. Key Page & CTA Interactions", r.interactions],
-    ["4. Operation Latency (p50/p95/p99) & Failure Rate", r.operations],
+    ["4. Operation Latency (p50/p90/p95/p99, worstFrameMs) & Failure Rate", r.operations],
     ["4b. Top Operation Error Codes", r.topOperationErrors],
+    ["4c. UI Breakdown Spans (ui.span.*, p50/p90/p95/p99 & worstFrameMs)", r.uiSpans],
     ["5. Upgrade Self-Healing", r.upgradeRecovery],
     ["5b. Desktop Onboarding Funnel", r.desktopOnboarding],
     ["5c. All Lifecycle Events", r.lifecycleEvents],
     ["6. Feature Adoption", r.featureAdoption],
     ...(r.versionCompare ? [["7. Version Release Diff", r.versionCompare]] : []),
   ];
+  const ver = r.window.version ? `, v${r.window.version}` : "";
+  const trunc = r.retentionSummary.truncated ? ", WARNING: daily activity hit 100k row cap" : "";
+  const note =
+    `_Note: Counts, p50/p90/p95/p99, and worstFrameMs (\`double2\`) are weighted by \`_sample_interval\` ` +
+    `(max=${r.maxSampleInterval}); \`COUNT(DISTINCT actor_id)\` is a lower bound when \`max_sample_interval > 1\`._`;
   return [
-    `# WAE Product & Ops Report (${r.window.since} .. ${r.window.until}${r.window.version ? `, v${r.window.version}` : ""})\n\nWAU: **${r.retentionSummary.wau}** | MAU: **${r.retentionSummary.mau}** (latest UTC+8 day: ${r.retentionSummary.latestDayUtc8 ?? "none"}${r.retentionSummary.truncated ? ", WARNING: daily activity hit 100k row cap" : ""})`,
+    `# WAE Product & Ops Report (${r.window.since} .. ${r.window.until}${ver})\n\n` +
+      `WAU: **${r.retentionSummary.wau}** | MAU: **${r.retentionSummary.mau}** ` +
+      `(latest UTC+8 day: ${r.retentionSummary.latestDayUtc8 ?? "none"}${trunc})`,
     ...sections.map(([title, rows]) => `## ${title}\n${formatTable(rows)}`),
-    `_Note: Counts and p50/p95/p99 are weighted by \`_sample_interval\` (max=${r.maxSampleInterval}); \`COUNT(DISTINCT actor_id)\` is a lower bound when \`max_sample_interval > 1\`._`,
+    note,
   ].join("\n\n");
 }
 
