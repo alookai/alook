@@ -31,7 +31,17 @@ import {
   makeFanoutDeps,
   parseJsonBody,
   requireBotActor,
+  tryGetExecutionCtx,
 } from "../route-helpers"
+
+function makeMobilePushDismissDeps(c: Context<AppEnv>) {
+  const execCtx = tryGetExecutionCtx(c)
+  return {
+    env: c.env,
+    headers: c.req.raw.headers,
+    ...(execCtx ? { waitUntil: (promise: Promise<unknown>) => execCtx.waitUntil(promise) } : {}),
+  }
+}
 
 async function broadcastInboxChangedIfNeeded(
   c: Context<AppEnv>,
@@ -607,7 +617,10 @@ export const usersInboxRoutes = new Hono<AppEnv>()
     const result = await queries.communityReadState.markAllDmsRead(db, auth.userId)
     await broadcastInboxChangedIfNeeded(c, db, auth.userId, result.changed, result.revision, "read_all")
     if (result.changed) {
-      enqueueMobilePushDismissBestEffort(c, { viewerUserId: auth.userId, scope: "dm" })
+      enqueueMobilePushDismissBestEffort(makeMobilePushDismissDeps(c), {
+        viewerUserId: auth.userId,
+        scope: "dm",
+      })
     }
     return c.json({ ok: true, ...result }, 200)
   })
@@ -681,7 +694,10 @@ export const usersInboxRoutes = new Hono<AppEnv>()
     )
     await broadcastInboxChangedIfNeeded(c, db, auth.userId, result.changed, result.revision, "read_all")
     if (result.changed) {
-      enqueueMobilePushDismissBestEffort(c, { viewerUserId: auth.userId, scope: "server" })
+      enqueueMobilePushDismissBestEffort(makeMobilePushDismissDeps(c), {
+        viewerUserId: auth.userId,
+        scope: "server",
+      })
     }
     return c.json({ ok: true, ...result }, 200)
   })

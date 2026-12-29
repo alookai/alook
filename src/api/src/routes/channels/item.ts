@@ -679,11 +679,19 @@ export const channelItemRoutes = new Hono<AppEnv>()
         revision,
         inboxChanged: true,
       })
-      enqueueMobilePushDismissBestEffort(c, {
-        viewerUserId: userId,
-        targetId: channelId,
-        readThroughSeq: target.seq,
-      })
+      const execCtx = tryGetExecutionCtx(c)
+      enqueueMobilePushDismissBestEffort(
+        {
+          env: c.env,
+          headers: c.req.raw.headers,
+          ...(execCtx ? { waitUntil: (promise) => execCtx.waitUntil(promise) } : {}),
+        },
+        {
+          viewerUserId: userId,
+          targetId: channelId,
+          readThroughSeq: target.seq,
+        },
+      )
     }
 
     const contract = COMMUNITY_RESOURCE_CONTRACT_VERSION

@@ -3,14 +3,11 @@ import {
   type MobilePushDismissQueueTaskV1,
   type MobilePushDismissScope,
 } from "@alook/shared"
-import type { Context } from "hono"
 import {
   notificationDeviceInstallationIdSchema,
   PUSH_INSTALLATION_ID_HEADER,
 } from "./misc-domain"
-import { enqueueQueueTasks } from "./queue-producer"
-import { tryGetExecutionCtx } from "../routes/route-helpers"
-import type { AppEnv } from "../types"
+import { enqueueQueueTasks, type ApiQueueEnv } from "./queue-producer"
 
 const log = createLogger({ service: "api-mobile-push-dismiss" })
 const LEGACY_INSTALLATION_ID_HEADER = "X-Alook-Installation-Id"
@@ -27,17 +24,23 @@ type EnqueueMobilePushDismissInput =
   | { viewerUserId: string; targetId: string; readThroughSeq: number }
   | { viewerUserId: string; scope: MobilePushDismissScope }
 
+type EnqueueMobilePushDismissDeps = {
+  env: ApiQueueEnv
+  headers: Headers
+  waitUntil?: (promise: Promise<unknown>) => void
+}
+
 export function enqueueMobilePushDismissBestEffort(
-  c: Context<AppEnv>,
+  deps: EnqueueMobilePushDismissDeps,
   input: EnqueueMobilePushDismissInput,
 ): void {
   if (
     process.env.NODE_ENV !== "development"
-    && (!c.env.TASK_QUEUE || typeof c.env.TASK_QUEUE.sendBatch !== "function")
+    && (!deps.env.TASK_QUEUE || typeof deps.env.TASK_QUEUE.sendBatch !== "function")
   ) {
     return
   }
-  const excludeInstallationId = readExcludeInstallationId(c.req.raw.headers)
+  const excludeInstallationId = readExcludeInstallationId(deps.headers)
   const task: MobilePushDismissQueueTaskV1 = {
     version: 1,
     kind: "mobile-push-dismiss",
@@ -48,7 +51,7 @@ export function enqueueMobilePushDismissBestEffort(
     issuedAtMs: Date.now(),
     ...(excludeInstallationId ? { excludeInstallationId } : {}),
   }
-  const delivery = enqueueQueueTasks(c.env, [task]).catch((error) => {
+  const delivery = enqueueQueueTasks(deps.env, [task]).catch((error) => {
     log.warn("mobile_push_dismiss_enqueue_failed", {
       viewerUserId: task.viewerUserId,
       targetId: task.targetId ?? null,
@@ -56,8 +59,5 @@ export function enqueueMobilePushDismissBestEffort(
       errorName: error instanceof Error ? error.name : "unknown",
     })
   })
-  const execCtx = tryGetExecutionCtx(c)
-  if (execCtx) {
-    execCtx.waitUntil(delivery)
-  }
+  deps.waitUntil?.(delivery)
 }

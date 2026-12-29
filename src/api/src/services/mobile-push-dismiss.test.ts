@@ -1,6 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { Context } from "hono"
-import type { AppEnv } from "../types"
 
 const mockEnqueueQueueTasks = vi.hoisted(() =>
   vi.fn(async (_env: unknown, _tasks: Array<Record<string, unknown>>) => undefined),
@@ -48,18 +46,18 @@ describe("mobile-push-dismiss API service", () => {
   it("enqueues channel and scoped dismiss tasks via waitUntil without throwing on queue failures", async () => {
     const pending: Promise<unknown>[] = []
     const sendBatch = vi.fn(async () => undefined)
-    const makeCtx = (headers: HeadersInit = {}, withExec = true) => ({
-      env: { TASK_QUEUE: { sendBatch } },
-      req: { raw: new Request("https://alook.ai/api/community/channels/ch-1/read", { headers }) },
-      ...(withExec ? { executionCtx: { waitUntil: (p: Promise<unknown>) => { pending.push(p) } } } : {}),
-    }) as unknown as Context<AppEnv>
+    const makeDeps = (headers: HeadersInit = {}, withWaitUntil = true) => ({
+      env: { TASK_QUEUE: { sendBatch } as unknown as Queue },
+      headers: new Headers(headers),
+      ...(withWaitUntil ? { waitUntil: (p: Promise<unknown>) => { pending.push(p) } } : {}),
+    })
 
-    enqueueMobilePushDismissBestEffort(makeCtx({ "X-Alook-Push-Installation-Id": VALID_ID }), {
+    enqueueMobilePushDismissBestEffort(makeDeps({ "X-Alook-Push-Installation-Id": VALID_ID }), {
       viewerUserId: "u-1",
       targetId: "ch-1",
       readThroughSeq: 42,
     })
-    enqueueMobilePushDismissBestEffort(makeCtx(), {
+    enqueueMobilePushDismissBestEffort(makeDeps(), {
       viewerUserId: "u-1",
       scope: "dm",
     })
@@ -88,7 +86,7 @@ describe("mobile-push-dismiss API service", () => {
 
     // Queue failure is swallowed and logged rather than breaking mark-read responses
     mockEnqueueQueueTasks.mockRejectedValueOnce(new Error("queue down"))
-    enqueueMobilePushDismissBestEffort(makeCtx({}, false), {
+    enqueueMobilePushDismissBestEffort(makeDeps({}, false), {
       viewerUserId: "u-2",
       scope: "server",
     })
@@ -104,9 +102,9 @@ describe("mobile-push-dismiss API service", () => {
     mockEnqueueQueueTasks.mockClear()
     enqueueMobilePushDismissBestEffort(
       {
-        env: { TASK_QUEUE: {} },
-        req: { raw: new Request("https://alook.ai/api/community/channels/ch-1/read") },
-      } as unknown as Context<AppEnv>,
+        env: { TASK_QUEUE: {} as unknown as Queue },
+        headers: new Headers(),
+      },
       { viewerUserId: "u-3", scope: "all" },
     )
     expect(mockEnqueueQueueTasks).not.toHaveBeenCalled()
