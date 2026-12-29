@@ -237,16 +237,16 @@ export function waitAnimationFrames(count = 2): Promise<void> {
   })
 }
 
+const VIEWPORT_SETTLE_MIN_FRAMES = 3
+const VIEWPORT_SETTLE_MAX_FRAMES = 15
+const VIEWPORT_SETTLE_STABLE_FRAMES = 2
+
 export type AuditQueryRoot = {
   querySelector<E extends Element = Element>(selectors: string): E | null
   querySelectorAll<E extends Element = Element>(selectors: string): NodeListOf<E>
 }
 
-export function checkVirtualRowOverlaps(
-  root: AuditQueryRoot,
-  stage: string,
-): VirtualRowOverlapViolation[] {
-  const violations: VirtualRowOverlapViolation[] = []
+function collectVirtualRowContainers(root: AuditQueryRoot): Set<HTMLElement> {
   const containers = new Set<HTMLElement>()
   for (const el of root.querySelectorAll<HTMLElement>("[data-message-rows]")) {
     containers.add(el)
@@ -257,6 +257,62 @@ export function checkVirtualRowOverlaps(
       containers.add(parent)
     }
   }
+  return containers
+}
+
+function snapshotVirtualRowGeometry(root: AuditQueryRoot): string | null {
+  const containers = collectVirtualRowContainers(root)
+  if (containers.size === 0) return null
+  const parts: string[] = []
+  for (const container of containers) {
+    if (!isElementVisible(container)) continue
+    const rows = Array.from(container.children)
+      .filter((child): child is HTMLElement => child instanceof HTMLElement && child.hasAttribute("data-index"))
+      .sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index))
+      .map((el) => {
+        const rect = el.getBoundingClientRect()
+        return `${el.dataset.index}:${Math.round(rect.top)}:${Math.round(rect.bottom)}`
+      })
+    parts.push(rows.join(","))
+  }
+  return parts.join("|")
+}
+
+export async function settleViewportLayout(
+  root: AuditQueryRoot,
+  targetWidth?: number,
+): Promise<void> {
+  let prevSignature: string | null = null
+  let stableFrames = 0
+  for (let frame = 1; frame <= VIEWPORT_SETTLE_MAX_FRAMES; frame += 1) {
+    await waitAnimationFrames(1)
+    const widthReady = targetWidth === undefined
+      || typeof window === "undefined"
+      || Math.abs(window.innerWidth - targetWidth) <= 1
+      || frame >= VIEWPORT_SETTLE_MIN_FRAMES + VIEWPORT_SETTLE_STABLE_FRAMES
+    const signature = snapshotVirtualRowGeometry(root)
+    if (signature === null) {
+      if (frame >= VIEWPORT_SETTLE_MIN_FRAMES && widthReady) return
+      continue
+    }
+    if (prevSignature !== null && signature === prevSignature) {
+      stableFrames += 1
+    } else {
+      stableFrames = 0
+      prevSignature = signature
+    }
+    if (frame >= VIEWPORT_SETTLE_MIN_FRAMES && widthReady && stableFrames >= VIEWPORT_SETTLE_STABLE_FRAMES) {
+      return
+    }
+  }
+}
+
+export function checkVirtualRowOverlaps(
+  root: AuditQueryRoot,
+  stage: string,
+): VirtualRowOverlapViolation[] {
+  const violations: VirtualRowOverlapViolation[] = []
+  const containers = collectVirtualRowContainers(root)
 
   for (const container of containers) {
     if (!isElementVisible(container)) continue
@@ -819,7 +875,7 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
       if (Math.abs(width - initialWidth) < 8) continue
       const targetHeight = width <= 420 ? 844 : initialHeight
       await options.setViewport(width, targetHeight)
-      await waitAnimationFrames(3)
+      await settleViewportLayout(root, width)
       const stageLabel = `viewport:${width}x${targetHeight}`
       await inspectStage(stageLabel, false)
       if (width <= 420) {
@@ -828,7 +884,7 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
       }
     }
     await options.setViewport(initialWidth, initialHeight)
-    await waitAnimationFrames(3)
+    await settleViewportLayout(root, initialWidth)
     await inspectStage("viewport:restore", false)
   }
 

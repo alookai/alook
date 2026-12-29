@@ -15,6 +15,7 @@ import {
   inspectTriggersRegularFileIo,
   inspectTunnelReqAuth,
   inspectUserRunnerEnvScrub,
+  mayContainUserRunnerSpawn,
 } from "./daemon-security-contract"
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..")
@@ -1244,5 +1245,105 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
     expect(
       inspectTriggersRegularFileIo("src/daemon/src/triggers/bad-r2i-io.ts", badR2iIo).map((v) => v.line),
     ).toEqual([6, 9, 11, 13])
+  })
+
+  it("keeps the Rule B pre-filter lossless across escaped specifiers, comments, workerOnly, and clean files", () => {
+    const adversarialCases: ReadonlyArray<{ name: string; workerOnly: boolean; source: string }> = [
+      {
+        name: "unicode-child-process-import",
+        workerOnly: false,
+        source: 'import { spawn } from "node:child\\u005fprocess"\nexport const run = () => spawn("sh", [], { env: process.env })',
+      },
+      {
+        name: "hex-child-process-require",
+        workerOnly: false,
+        source: 'export const run = () => require("child\\x5fprocess").execFile("sh", [], { env: process.env })',
+      },
+      {
+        name: "line-continuation-worker-import",
+        workerOnly: true,
+        source: 'import { Worker } from "node:worker_\\\nthreads"\nexport const run = () => new Worker("./w.js", { env: process.env })',
+      },
+      {
+        name: "comment-escaped-worker-require",
+        workerOnly: true,
+        source: 'export const run = () => new (require/*c*/("worker\\u005fthreads")).Worker("./w.js", { env: process.env })',
+      },
+      {
+        name: "escaped-worker-dynamic-import",
+        workerOnly: true,
+        source: 'export const run = async () => new (await import(`node:worker\\u005fthreads`)).Worker("./w.js", { env: process.env })',
+      },
+      {
+        name: "unicode-escaped-spawnAgentProcess",
+        workerOnly: false,
+        source: 'import { \\u0073pawnAgentProcess as runAgent } from "@alook/agent-driver/host"\nexport const run = () => runAgent("sh", [], { env: process.env })',
+      },
+      {
+        name: "multiline-import-worker-threads",
+        workerOnly: true,
+        source: 'import {\n  Worker,\n} from\n  "node:worker_threads"\nexport const run = () => new Worker("./w.js", { env: process.env })',
+      },
+    ]
+
+    for (const tc of adversarialCases) {
+      expect(mayContainUserRunnerSpawn(tc.source, tc.workerOnly), tc.name).toBe(true)
+      const file = `src/daemon/src/triggers/${tc.name}.ts`
+      const filtered = inspectUserRunnerEnvScrub(file, tc.source, DAEMON_STRICT_SCRUBBERS, {
+        workerOnly: tc.workerOnly,
+      })
+      const unfiltered = inspectUserRunnerEnvScrub(file, tc.source, DAEMON_STRICT_SCRUBBERS, {
+        workerOnly: tc.workerOnly,
+        skipPreFilter: true,
+      })
+      expect(filtered.length, tc.name).toBeGreaterThan(0)
+      expect(filtered, tc.name).toEqual(unfiltered)
+    }
+
+    const cleanCases: ReadonlyArray<{ name: string; workerOnly: boolean; source: string }> = [
+      {
+        name: "plain-module",
+        workerOnly: false,
+        source: 'export function greet(name: string) { return `hello\\n${name}` }',
+      },
+      {
+        name: "new-map-without-worker-threads",
+        workerOnly: true,
+        source: 'export const cache = new Map<string, string>()\nexport const msg = "line1\\nline2"',
+      },
+      {
+        name: "ansi-unicode-string-without-spawn",
+        workerOnly: false,
+        source: 'export const stripAnsi = (s: string) => s.replace(/\\u001b\\[[0-9;]*m/g, "")',
+      },
+      {
+        name: "worker-threads-comment-without-new",
+        workerOnly: true,
+        source: '// worker_threads is not instantiated here\nexport const value = "worker_threads"',
+      },
+    ]
+
+    for (const tc of cleanCases) {
+      expect(mayContainUserRunnerSpawn(tc.source, tc.workerOnly), tc.name).toBe(false)
+      const file = `src/daemon/src/${tc.name}.ts`
+      expect(
+        inspectUserRunnerEnvScrub(file, tc.source, DAEMON_STRICT_SCRUBBERS, { workerOnly: tc.workerOnly }),
+        tc.name,
+      ).toEqual([])
+      expect(
+        inspectUserRunnerEnvScrub(file, tc.source, DAEMON_STRICT_SCRUBBERS, {
+          workerOnly: tc.workerOnly,
+          skipPreFilter: true,
+        }),
+        tc.name,
+      ).toEqual([])
+    }
+
+    const allDaemonFiles = walkRepoFiles(REPO_ROOT, ["src/daemon/src"], isProdTs)
+    const workerCandidates = allDaemonFiles.filter((f) => mayContainUserRunnerSpawn(f.source, true))
+    expect(workerCandidates.length).toBeLessThanOrEqual(10)
+    const strictDirFiles = walkRepoFiles(REPO_ROOT, [...DAEMON_STRICT_ENV_DIRS], isProdTs)
+    const strictCandidates = strictDirFiles.filter((f) => mayContainUserRunnerSpawn(f.source, false))
+    expect(strictCandidates.length).toBeLessThanOrEqual(12)
   })
 })

@@ -671,12 +671,30 @@ function exprUsesScrubber(
   )
 }
 
+const MODULE_SPEC_ESCAPE_RE =
+  /(?:from|require(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*\(|import(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*\()(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*["'`][^"'`]*\\/
+const IMPORT_UNICODE_IDENT_ESCAPE_RE =
+  /import(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*\{[^}]*\\u(?:[0-9a-fA-F]{4}|\{[0-9a-fA-F]+\})/
+
+export function mayContainUserRunnerSpawn(source: string, workerOnly = false): boolean {
+  if (workerOnly) {
+    if (!/\bnew\b/.test(source)) return false
+    return source.includes("worker_threads") || MODULE_SPEC_ESCAPE_RE.test(source)
+  }
+  return source.includes("child_process")
+    || source.includes("worker_threads")
+    || source.includes("spawnAgentProcess")
+    || MODULE_SPEC_ESCAPE_RE.test(source)
+    || IMPORT_UNICODE_IDENT_ESCAPE_RE.test(source)
+}
+
 export function inspectUserRunnerEnvScrub(
   relPath: string,
   source: string,
   allowedScrubbers: ReadonlySet<string>,
-  options: { workerOnly?: boolean; requireRedactPatterns?: boolean } = {},
+  options: { workerOnly?: boolean; requireRedactPatterns?: boolean; skipPreFilter?: boolean } = {},
 ): DaemonSecurityViolation[] {
+  if (!options.skipPreFilter && !mayContainUserRunnerSpawn(source, Boolean(options.workerOnly))) return []
   const sf = parseSource(relPath, source)
   const ctx = makeCtx(sf)
   const childBindings = collectModuleBindings(sf, CHILD_SPECS, CHILD_METHODS)

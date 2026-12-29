@@ -186,6 +186,7 @@ export function useMessageListVirtualizer({
   const heightCacheRef = useRef<MessageListHeightCacheAdapter>(heightCache)
   const lastTotalSizeRef = useRef<number>(-1)
   const prevWidthBucketRef = useRef<number | undefined>(undefined)
+  const prevNarrowViewportRef = useRef<boolean | null>(null)
   const hasObservedInitialRectRef = useRef(false)
   const prevRemeasureRevisionRef = useRef(0)
   const prevItemsRef = useRef<FlatItem[]>(items)
@@ -391,8 +392,7 @@ export function useMessageListVirtualizer({
   const observeRect = useCallback(
     (instance: Virtualizer<HTMLDivElement, HTMLElement>, cb: (rect: { width: number; height: number }) => void) => {
       const handleRawRect = (rawRect: { width: number; height: number }) => {
-        const isVisible = rawRect.width > 0 && rawRect.height > 0
-        if (!isVisible) {
+        if (rawRect.width <= 0 || rawRect.height <= 0) {
           wasHiddenRef.current = true
           return
         }
@@ -402,6 +402,10 @@ export function useMessageListVirtualizer({
         hasObservedInitialRectRef.current = true
         const prevBucket = viewportWidthBucketRef.current
         viewportWidthBucketRef.current = nextBucket
+        const nextNarrow = typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth < 640 : null
+        const prevNarrow = prevNarrowViewportRef.current
+        if (nextNarrow !== null) prevNarrowViewportRef.current = nextNarrow
+        const breakpointChanged = prevNarrow !== null && nextNarrow !== null && prevNarrow !== nextNarrow
         let willRemeasure = false
         if (isInitialObservation) {
           const allItemsMounted = instance.getVirtualItems().length >= itemsRef.current.length
@@ -411,7 +415,7 @@ export function useMessageListVirtualizer({
             if (prevBucket !== undefined) prevWidthBucketRef.current = prevBucket
             willRemeasure = true
           }
-        } else if (prevBucket !== nextBucket) {
+        } else if (prevBucket !== nextBucket || breakpointChanged) {
           willRemeasure = true
         }
         const needsVisibilityRemeasure = wasHiddenRef.current || hasUnmeasuredMountedRef.current
