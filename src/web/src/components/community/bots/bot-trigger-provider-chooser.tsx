@@ -193,7 +193,7 @@ export function BotTriggerProviderChooser({
               <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-medium text-foreground">
                 <span>{m.community_bots_local_trigger_title()}</span>
                 <Badge variant="secondary" className="font-normal text-muted-foreground">
-                  {m.community_bots_local_trigger_badge()}
+                  {m.community_bots_local_triggers_info_local_only()}
                 </Badge>
               </span>
               <span className="block text-xs text-muted-foreground">

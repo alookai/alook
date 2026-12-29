@@ -1,6 +1,7 @@
 import React from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { privacyHref } from "@/lib/community/navigation/community-route"
 import { tid } from "@/lib/community/testids"
 import {
   BOT_WEBHOOK_MAX_PER_BOT,
@@ -1499,6 +1500,7 @@ describe("BotWebhooksSheet", () => {
     })
     expect(mocks.cancelPendingNavigation).toHaveBeenCalledTimes(1)
     expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(mocks.routerPush).toHaveBeenCalledWith(privacyHref("bot_1", undefined, { tab: "triggers" }))
     expect(mocks.routerPush).toHaveBeenCalledWith("/c/me/privacy?tab=triggers&bot=bot_1")
   })
 

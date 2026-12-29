@@ -18,6 +18,7 @@ import { useCommunityRouter } from "@/contexts/community/module-route"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useStartBotChat } from "@/hooks/community/use-start-bot-chat"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import { privacyHref } from "@/lib/community/navigation/community-route"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { useUiHandlers } from "@/stores/community"
@@ -105,7 +106,7 @@ export function BotLocalTriggerCreateCard({
           >
             <Badge variant="secondary" className="gap-1 max-sm:px-1.5!">
               <Monitor aria-hidden="true" className="size-3" />
-              {m.community_bots_local_trigger_computer()}
+              {m.community_bots_local_triggers_info_computer()}
             </Badge>
             <span className="inline-flex items-center gap-1 sm:gap-1.5">
               <ArrowRight
@@ -124,7 +125,7 @@ export function BotLocalTriggerCreateCard({
               />
               <Badge variant="secondary" className="gap-1 max-sm:px-1.5!">
                 <Bot aria-hidden="true" className="size-3" />
-                {m.community_bots_local_trigger_wake_bot()}
+                {m.community_bots_local_triggers_info_wake_bot()}
               </Badge>
             </span>
           </div>
@@ -153,7 +154,7 @@ export function BotLocalTriggerCreateCard({
             })
             uiHandlers.cancelPendingNavigation?.()
             onCloseSheet()
-            router.push(`/c/me/privacy?tab=triggers&bot=${encodeURIComponent(bot.id)}`)
+            router.push(privacyHref(bot.id, undefined, { tab: "triggers" }))
           }}
         >
           <span>{m.community_bots_local_trigger_view_privacy()}</span>
