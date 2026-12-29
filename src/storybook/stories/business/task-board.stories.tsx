@@ -539,7 +539,10 @@ export const DesktopSidePanelTabDark: Story = {
       if (!el?.querySelector('[data-slot="task-progress-event"]')) throw new Error("Waiting for TaskDetailView")
       return el
     })
-    await expect(document.documentElement.classList.contains("dark") || Boolean(canvasElement.closest('[data-tn-mode="dark"]'))).toBe(true)
+    await expect(
+      document.documentElement.classList.contains("dark")
+      || Boolean(canvasElement.closest('[data-tn-mode="dark"]')),
+    ).toBe(true)
     await assertTaskDetailOptionBGeometry(detail)
   },
 }
@@ -781,7 +784,10 @@ export const MobileTaskSheetDark: Story = {
       return el
     })
     await expect(window.innerWidth).toBeLessThan(640)
-    await expect(document.documentElement.classList.contains("dark") || Boolean(canvasElement.closest('[data-tn-mode="dark"]'))).toBe(true)
+    await expect(
+      document.documentElement.classList.contains("dark")
+      || Boolean(canvasElement.closest('[data-tn-mode="dark"]')),
+    ).toBe(true)
     await assertTaskDetailOptionBGeometry(detail)
   },
 }
