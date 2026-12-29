@@ -7,6 +7,7 @@ import { useQuery, useMutation } from "@tanstack/react-query"
 import { z } from "zod"
 import { useAutoReloadBlocker, useAutoReloadCleanlinessProbe } from "@/hooks/use-auto-reload-blocker"
 import { PublicQueryProvider, applicationKey, runApplicationRequest } from "@/lib/application-owner"
+import { useBrandCjkFont } from "@/hooks/use-brand-cjk-font"
 import { useApplicationViewSource } from "@/hooks/use-application-view-source"
 import { useRouter, useSearchParams } from "next/navigation"
 import { toast } from "sonner"
@@ -177,6 +178,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
     }
   }, [source, mutateJoin, router, encodedToken, canJoin, autojoinIntent])
   const autojoin = searchParams.get("autojoin") === "1"
+  useBrandCjkFont(info?.serverName)
   useEffect(() => {
     if (autojoin && info && canJoin && !autojoinIntent.get()) {
       void handleJoin()

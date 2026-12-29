@@ -382,3 +382,23 @@ export function parseSlideInline(text: string): SlideInlineToken[] {
 export function countSlideClicks(slide: SlideItem): number {
   return slide.clicks ? parseSlideBlocks(slide.body).reduce((n, b) => n + (b.type === "list" ? b.items.length : 0), 0) : 0;
 }
+
+export function extractSlideBrandAccentTexts(
+  deck: SlidesDeck,
+  hasCustomTheme = false,
+): string[] {
+  if (hasCustomTheme) {
+    return deck.slides.flatMap((slide) => (slide.kicker ? [slide.kicker, slide.body] : [slide.body]));
+  }
+  if (deck.theme !== "alook-light" && deck.theme !== "alook-dark") return [];
+  const accents: string[] = [];
+  for (const slide of deck.slides) {
+    for (const block of parseSlideBlocks(slide.body)) {
+      if (block.type !== "heading" && block.type !== "quote") continue;
+      for (const token of parseSlideInline(block.text)) {
+        if (token.type === "italic") accents.push(token.text);
+      }
+    }
+  }
+  return accents;
+}

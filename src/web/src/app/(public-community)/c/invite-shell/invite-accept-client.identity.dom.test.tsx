@@ -234,4 +234,28 @@ describe("real public invitation identity boundary", () => {
     await complete(posts[0]!)
     await waitFor(() => expect(mocks.push).toHaveBeenCalledExactlyOnceWith("/c/channels/joined-server"))
   })
+
+  it("loads Ma Shan Zheng directly for CJK serverName even when serverIcon is uploaded", async () => {
+    document.getElementById("alook-brand-cjk-font")?.remove()
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const path = String(input)
+      if (path.endsWith("/info")) {
+        return Promise.resolve(current({
+          serverId: "cjk-server",
+          serverName: "\u8bbe\u8ba1\u56e2\u961f",
+          serverIcon: "/icons/custom-server.png",
+          serverDescription: "CJK invite test",
+          memberCount: 3,
+          memberPreview: [],
+          inviter: null,
+        }))
+      }
+      throw new Error(`Unexpected request: ${path}`)
+    }))
+    token = "cjk-invite"
+    mount(guest)
+    await screen.findByRole("heading", { name: "\u8bbe\u8ba1\u56e2\u961f" })
+    expect(document.getElementById("alook-brand-cjk-font")).not.toBeNull()
+    document.getElementById("alook-brand-cjk-font")?.remove()
+  })
 })

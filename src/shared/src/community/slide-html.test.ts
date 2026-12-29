@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { renderSlideCoverHtml, renderSlideSectionHtml } from "./slide-html"
-import { parseSlidesDeck } from "./slide-markdown"
+import { extractSlideBrandAccentTexts, parseSlidesDeck } from "./slide-markdown"
+import { SLIDE_BUILTIN_THEME_CSS } from "./slide-theme-css"
 
 describe("renderSlideSectionHtml", () => {
   it("renders split, two-col with click numbering, quote, code, inline formatting, and eager/lazy images", () => {
@@ -123,5 +124,33 @@ describe("renderSlideCoverHtml", () => {
     expect(html).not.toContain("evil.example")
     expect(html).not.toContain("@font-face")
     expect(html).not.toContain("javascript:")
+  })
+
+  it("uses --font-brand fallback in builtin theme CSS and extracts brand-accent texts only when active", () => {
+    expect(SLIDE_BUILTIN_THEME_CSS).toContain('var(--font-brand,"Caveat","Ma Shan Zheng",cursive)')
+    expect(SLIDE_BUILTIN_THEME_CSS).not.toContain("--font-caveat")
+
+    const alookDeck = parseSlidesDeck([
+      "<!-- theme: alook-light -->",
+      "",
+      "# 2026 *\u8def\u7ebf\u56fe*",
+      "",
+      "Body *ignored* paragraph.",
+      "",
+      "> Keep *\u6838\u5fc3* tight.",
+    ].join("\n"))
+    expect(extractSlideBrandAccentTexts(alookDeck)).toEqual(["\u8def\u7ebf\u56fe", "\u6838\u5fc3"])
+
+    const swissDeck = parseSlidesDeck("<!-- theme: swiss -->\n\n# 2026 *\u8def\u7ebf\u56fe*")
+    expect(extractSlideBrandAccentTexts(swissDeck)).toEqual([])
+
+    const customDeck = parseSlidesDeck(
+      "<!-- kicker: \u5b63\u5ea6 -->\n\n# \u8def\u7ebf\u56fe\n\n---\n\n## Second",
+    )
+    expect(extractSlideBrandAccentTexts(customDeck, true)).toEqual([
+      "\u5b63\u5ea6",
+      "# \u8def\u7ebf\u56fe",
+      "## Second",
+    ])
   })
 })

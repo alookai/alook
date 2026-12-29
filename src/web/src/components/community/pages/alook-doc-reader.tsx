@@ -5,6 +5,7 @@ import { Check, Copy } from "@/components/icons/lucide"
 import { MessageExternalLink } from "@/components/community/messages/markdown/message-external-link"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
+import { useBrandCjkFont } from "@/hooks/use-brand-cjk-font"
 import { useAnimationFrameStage } from "@/hooks/use-deferred-mount"
 import { copyTextWithFeedback } from "@/lib/clipboard"
 import {
@@ -250,6 +251,16 @@ function formatDocUpdatedMeta(updatedAt?: string): string {
   return `Updated ${parsed.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`
 }
 
+function collectDocCodeLanguages(node: DocNode, out: string[] = []): string[] {
+  if (node.type === "codeBlock" && typeof node.attrs?.language === "string" && node.attrs.language.trim()) {
+    out.push(node.attrs.language)
+  }
+  if (node.content) {
+    for (const child of node.content) collectDocCodeLanguages(child, out)
+  }
+  return out
+}
+
 function scrollToDocHeading(id: string): void {
   const el = document.getElementById(id)
   if (el) {
@@ -289,6 +300,8 @@ export function AlookDocReader({
   }, [externalDoc, markdown, externalHeadings])
 
   const totalBlocks = parsed.doc.content?.length ?? 0
+  const codeLanguages = useMemo(() => collectDocCodeLanguages(parsed.doc), [parsed.doc])
+  useBrandCjkFont(codeLanguages)
   const { stage: revealStage, settleNow: revealNow } = useAnimationFrameStage(
     parsed.doc,
     1,

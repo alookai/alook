@@ -6,7 +6,17 @@ import type { CSSProperties } from "react"
 
 const INK = "#1f1a15"
 
-export function Mac({ className, style, label = "hello", labelFont = "var(--font-caveat), cursive" }: { className?: string; style?: CSSProperties; label?: string; labelFont?: string }) {
+export function Mac({
+  className,
+  style,
+  label = "hello",
+  labelFont = "var(--font-brand)",
+}: {
+  className?: string
+  style?: CSSProperties
+  label?: string
+  labelFont?: string
+}) {
   return (
     <svg viewBox="0 0 272 280" className={className} style={style} aria-hidden>
       <g stroke={INK} strokeWidth="3.5" strokeLinejoin="round">

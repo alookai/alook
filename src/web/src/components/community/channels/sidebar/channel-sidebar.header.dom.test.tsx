@@ -237,3 +237,45 @@ it("renders Partner and Official badges in the channel sidebar server header", a
   expect(officialBadge).toHaveAttribute("src", "/official-server-badge-flat.svg")
   officialView.unmount()
 })
+
+it("loads Ma Shan Zheng for CJK category headers on an English server without any ServerIcon", async () => {
+  document.getElementById("alook-brand-cjk-font")?.remove()
+  const { client, registry } = await createCommunityQueryOwner()
+  function Sidebar({ serverName, categoryName }: { serverName: string; categoryName: string }) {
+    const tree = useChannelTree([
+      {
+        id: "cat-1",
+        name: categoryName,
+        private: false,
+        channels: [],
+      },
+    ])
+    return (
+      <ChannelSidebar
+        tree={tree}
+        serverName={serverName}
+        serverId="srv-cjk"
+        activeChannel="ch-1"
+        setActiveChannel={vi.fn()}
+      />
+    )
+  }
+  const wrap = (serverName: string, categoryName: string) => (
+    <CommunityTestProvider client={client} registry={registry}>
+      <CurrentUserProvider
+        initialUser={{ id: "viewer", email: "viewer@example.test", name: "Viewer", avatar: "V" }}
+      >
+        <Sidebar serverName={serverName} categoryName={categoryName} />
+      </CurrentUserProvider>
+    </CommunityTestProvider>
+  )
+
+  const latinView = render(wrap("Alook", "Engineering"))
+  expect(document.getElementById("alook-brand-cjk-font")).toBeNull()
+  latinView.unmount()
+
+  const cjkCategoryView = render(wrap("Alook", "\u5f00\u53d1\u7ec4"))
+  expect(document.getElementById("alook-brand-cjk-font")).not.toBeNull()
+  cjkCategoryView.unmount()
+  document.getElementById("alook-brand-cjk-font")?.remove()
+})

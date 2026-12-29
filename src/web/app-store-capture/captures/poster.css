@@ -164,7 +164,7 @@
 .play-feature-copy>button>span{font-size:56px;line-height:1}
 .play-feature-copy h1{margin:27px 0 0;font-size:60px;line-height:1.04;letter-spacing:-2.8px;font-weight:850}
 .play-feature-copy h1 span{color:#b94f13}
-.play-feature-copy p{margin:20px 0 0;font-family:var(--font-caveat),cursive;font-size:37px;line-height:1.1}
+.play-feature-copy p{margin:20px 0 0;font-family:var(--font-brand);font-size:37px;line-height:1.1}
 .play-feature-faces{position:absolute;right:65px;top:90px;width:300px;height:310px}
 .play-face{position:absolute;width:160px;height:160px;object-fit:contain}
 .play-face-red{left:0;top:0;transform:rotate(-14deg)}

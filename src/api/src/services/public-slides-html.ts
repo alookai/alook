@@ -1,7 +1,7 @@
 import { escapeHtmlText } from "@alook/shared/doc-markdown-ast"
 import { PUBLIC_PAGE_TESTIDS } from "@alook/shared/public-share-constants"
 import { renderSlideSectionHtml } from "@alook/shared/slide-html"
-import { parseSlidesDeck } from "@alook/shared/slide-markdown"
+import { extractSlideBrandAccentTexts, parseSlidesDeck } from "@alook/shared/slide-markdown"
 import { SLIDE_BUILTIN_THEME_CSS, scopeSlideThemeCss } from "@alook/shared/slide-theme-css"
 import {
   CAVEAT_FONT_FACE_CSS,
@@ -55,6 +55,9 @@ ${PUBLIC_BADGE_CSS}
 const SLIDES_SCRIPT = `(function(){var st=document.getElementById('s-stage'),wr=document.getElementById('s-wrap'),sl=[].slice.call(document.querySelectorAll('.slide')),dt=[].slice.call(document.querySelectorAll('.dot')),pr=document.getElementById('s-prev'),nx=document.getElementById('s-next'),ct=document.getElementById('s-count'),idx=0,step=0,tx=null;function fit(){if(!st||!wr)return;st.style.transform='scale('+Math.max(0.2,Math.min(wr.clientWidth/960,wr.clientHeight/540))+')';}function sync(){sl.forEach(function(el,i){el.dataset.active=i===idx?'true':'false';if(i===idx)el.querySelectorAll('[data-click]').forEach(function(li){li.dataset.hidden=Number(li.dataset.click)>step?'true':'false';});});dt.forEach(function(d,i){d.dataset.active=i===idx?'true':'false';});if(ct)ct.textContent=String(idx+1).padStart(2,'0')+' / '+String(sl.length).padStart(2,'0');if(pr)pr.disabled=idx===0&&step===0;if(nx)nx.disabled=idx===sl.length-1&&step>=Number(sl[idx]&&sl[idx].dataset.clicks||0);}function next(){var mc=Number(sl[idx]&&sl[idx].dataset.clicks||0);if(step<mc){step++;sync();return;}if(idx<sl.length-1){idx++;step=0;sync();}}function prev(){if(step>0){step--;sync();return;}if(idx>0){idx--;step=Number(sl[idx]&&sl[idx].dataset.clicks||0);sync();}}if(pr)pr.addEventListener('click',prev);if(nx)nx.addEventListener('click',next);dt.forEach(function(d,i){d.addEventListener('click',function(){idx=i;step=0;sync();});});document.addEventListener('keydown',function(e){if(e.key==='ArrowRight'||e.key===' '){e.preventDefault();next();}else if(e.key==='ArrowLeft'){e.preventDefault();prev();}else if(e.key==='Home'){idx=0;step=0;sync();}else if(e.key==='End'){idx=sl.length-1;step=0;sync();}});if(wr){wr.addEventListener('touchstart',function(e){if(e.touches[0])tx=e.touches[0].clientX;},{passive:true});wr.addEventListener('touchend',function(e){if(tx===null||!e.changedTouches[0])return;var dx=e.changedTouches[0].clientX-tx;tx=null;if(dx<-40)next();else if(dx>40)prev();},{passive:true});}window.addEventListener('resize',fit);fit();sync();})();${PUBLIC_BADGE_SCRIPT}`
 
 const SLIDES_SCRIPT_HASH = cspSha256(SLIDES_SCRIPT)
+const BRAND_CJK_STYLESHEET_URL = "https://alook.ai/fonts/ma-shan-zheng/5.3.2/400.css"
+const BRAND_CJK_CHAR_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\u3000-\u303F\uFF00-\uFFEF]/u
 
 export function renderPublicSlidesResponse(input: ApiPublicSlidesHtmlInput): Response {
   const deck = parseSlidesDeck(input.markdown)
@@ -68,11 +71,19 @@ export function renderPublicSlidesResponse(input: ApiPublicSlidesHtmlInput): Res
   const scopedTheme = input.themeCss ? scopeSlideThemeCss(input.themeCss, '[data-slide-scope="public"]', assetBase) : ""
   if (scopedTheme) extraCss.push(scopedTheme)
   const activeTheme = scopedTheme ? "custom" : deck.theme
+  const needsBrandCjk = extractSlideBrandAccentTexts(deck, Boolean(scopedTheme))
+    .some((text) => BRAND_CJK_CHAR_RE.test(text))
+  const brandCjkLinkHtml = needsBrandCjk
+    ? `<link rel="stylesheet" href="${BRAND_CJK_STYLESHEET_URL}">`
+    : ""
   const fullCss = extraCss.length > 0 ? `${SLIDES_CSS}\n${extraCss.join("\n")}` : SLIDES_CSS
+  const styleSrc = needsBrandCjk
+    ? `style-src ${cspSha256(fullCss)} https://alook.ai`
+    : `style-src ${cspSha256(fullCss)}`
   const csp = [
     "default-src 'none'",
     `script-src ${SLIDES_SCRIPT_HASH}`,
-    `style-src ${cspSha256(fullCss)}`,
+    styleSrc,
     "font-src 'self' https://alook.ai",
     "img-src 'self' https: data: blob:",
     "form-action 'none'",
@@ -80,7 +91,22 @@ export function renderPublicSlidesResponse(input: ApiPublicSlidesHtmlInput): Res
     "frame-ancestors 'none'",
   ].join("; ")
 
-  const html = `<!doctype html><html lang="en" data-theme="${activeTheme}" data-font="${deck.font}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow">${PUBLIC_FAVICON_HTML}<title>${escapedTitle} · Alook</title><style>${fullCss}</style></head><body><main class="deck alook-slide-stage" data-slide-scope="public" data-testid="${PUBLIC_PAGE_TESTIDS.publicSlidesDeck}" data-theme="${activeTheme}" data-font="${deck.font}"><div id="s-wrap" class="stage-wrap"><div id="s-stage" class="stage alook-slide-card">${slidesHtml}</div></div><nav class="nav" aria-label="Slide navigation"><button id="s-prev" type="button" aria-label="Previous slide">&lsaquo;</button><span class="dots">${dotsHtml}</span><span id="s-count" class="count">01 / ${String(deck.slides.length).padStart(2, "0")}</span><button id="s-next" type="button" aria-label="Next slide">&rsaquo;</button></nav></main>${PUBLIC_BADGE_HTML}<script>${SLIDES_SCRIPT}</script></body></html>`
+  const html = [
+    `<!doctype html><html lang="en" data-theme="${activeTheme}" data-font="${deck.font}"><head>`,
+    '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
+    '<meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow">',
+    `${PUBLIC_FAVICON_HTML}<title>${escapedTitle} · Alook</title>${brandCjkLinkHtml}`,
+    `<style>${fullCss}</style></head><body>`,
+    `<main class="deck alook-slide-stage" data-slide-scope="public" `,
+    `data-testid="${PUBLIC_PAGE_TESTIDS.publicSlidesDeck}" data-theme="${activeTheme}" data-font="${deck.font}">`,
+    `<div id="s-wrap" class="stage-wrap"><div id="s-stage" class="stage alook-slide-card">${slidesHtml}</div></div>`,
+    '<nav class="nav" aria-label="Slide navigation">',
+    '<button id="s-prev" type="button" aria-label="Previous slide">&lsaquo;</button>',
+    `<span class="dots">${dotsHtml}</span>`,
+    `<span id="s-count" class="count">01 / ${String(deck.slides.length).padStart(2, "0")}</span>`,
+    '<button id="s-next" type="button" aria-label="Next slide">&rsaquo;</button>',
+    `</nav></main>${PUBLIC_BADGE_HTML}<script>${SLIDES_SCRIPT}</script></body></html>`,
+  ].join("")
 
   return new Response(html, {
     status: 200,

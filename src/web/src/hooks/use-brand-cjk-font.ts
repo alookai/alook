@@ -1,10 +1,11 @@
 "use client"
 
 import { useEffect } from "react"
-import { ensureBrandCjkFontLoaded } from "@/lib/brand-cjk-font"
+import { containsCjkBrandChar, ensureBrandCjkFontLoaded, type BrandCjkTextInput } from "@/lib/brand-cjk-font"
 
-export function useBrandCjkFont(text: string): void {
+export function useBrandCjkFont(text: BrandCjkTextInput): void {
+  const needsCjk = containsCjkBrandChar(text)
   useEffect(() => {
-    if (text) ensureBrandCjkFontLoaded(text)
-  }, [text])
+    if (needsCjk) ensureBrandCjkFontLoaded()
+  }, [needsCjk])
 }

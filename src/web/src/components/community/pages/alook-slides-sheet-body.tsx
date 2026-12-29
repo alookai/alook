@@ -15,12 +15,18 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import {
-  countSlideClicks, defaultSlideFontForTheme, normalizeSlideHexColor, parseSlidesDeck, serializeSlidesDeck,
+  countSlideClicks,
+  defaultSlideFontForTheme,
+  extractSlideBrandAccentTexts,
+  normalizeSlideHexColor,
+  parseSlidesDeck,
+  serializeSlidesDeck,
   SLIDE_ACCENT_SWATCHES, SLIDE_FONTS, SLIDE_LAYOUTS, SLIDE_THEMES, SLIDE_TONES,
   type SlideItem, type SlideLayout, type SlidesDeck, type SlideTheme, type SlideTone,
 } from "@alook/shared/slide-markdown"
 import { SLIDE_BUILTIN_THEME_CSS, scopeSlideThemeCss } from "@alook/shared/slide-theme-css"
 import { AlookDocConflictError, classifyPageViewerError, saveDocContent, uploadPageAsset, type AlookDocConflictSnapshot, type AlookDocPayload, type AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
+import { useBrandCjkFont } from "@/hooks/use-brand-cjk-font"
 import { useAlookDocQuery } from "@/hooks/community/use-page-viewer-prefetch"
 import { useSlideKeyboardNav } from "@/hooks/community/use-slides-stage"
 import { tid } from "@/lib/community/testids"
@@ -81,6 +87,11 @@ export function AlookSlidesSheetSurface({
   const currentSlide = deck.slides[safeIdx] ?? deck.slides[0]!
   const maxClicks = countSlideClicks(currentSlide)
   const activeThemeCss = editing ? (useCustomTheme ? (doc?.themeCss ?? null) : null) : (doc?.themeCss ?? null)
+  const slideBrandAccentTexts = useMemo(
+    () => extractSlideBrandAccentTexts(deck, Boolean(activeThemeCss)),
+    [deck, activeThemeCss],
+  )
+  useBrandCjkFont(slideBrandAccentTexts)
   const isDirty = editing && doc !== null && (draftMarkdown !== doc.markdown || useCustomTheme !== Boolean(doc.themeCss))
   useDesktopPaneGuard(isDirty, saving || uploadingImg)
   const paneItem = useDesktopPaneItem()

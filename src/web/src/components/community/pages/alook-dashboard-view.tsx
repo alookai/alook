@@ -31,6 +31,7 @@ import {
   type DashboardDataset, type DashboardMetricWidget, type DashboardSpan, type DashboardTableWidget,
 } from "@alook/shared/dashboard"
 import { isSafeDocUrl } from "@alook/shared/doc-markdown-ast"
+import { useBrandCjkFont } from "@/hooks/use-brand-cjk-font"
 import { cjk } from "@/lib/streamdown-cjk"
 import { cn } from "@/lib/utils"
 import docStyles from "./alook-doc-editorial.module.css"
@@ -422,6 +423,7 @@ function DashboardBody({
   const freshness = updatedLabel ?? Object.values(content.datasets).find((d) => d.asOf)?.asOf
   const words = title.trim().split(/\s+/)
   const [titleLead, titleAccent] = words.length <= 1 ? ["", title] : [`${words.slice(0, -1).join(" ")} `, words[words.length - 1]!]
+  useBrandCjkFont(titleAccent)
   const updateFilter = (id: string, val: string, kind: DashboardFilterChangeKind) => {
     setFilterState((prev) => ({ ...prev, [id]: val }))
     onFilterChange?.(kind)

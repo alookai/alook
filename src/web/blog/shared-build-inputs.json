@@ -23,6 +23,7 @@
     "src/components/theme/theme-color-sync.tsx",
     "src/components/theme/theme-provider.tsx",
     "src/components/theme/theme-toggle.tsx",
+    "src/hooks/use-brand-cjk-font.ts",
     "src/hooks/use-client-error-telemetry.ts",
     "src/hooks/use-download-catalog.ts",
     "src/hooks/use-download-environment.ts",

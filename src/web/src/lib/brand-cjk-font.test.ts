@@ -5,6 +5,7 @@ import {
   BRAND_CJK_FONT_FAMILY,
   BRAND_CJK_FONT_LINK_ID,
   BRAND_CJK_FONT_STYLESHEET_HREF,
+  containsCjkBrandChar,
   ensureBrandCjkFontLoaded,
   isCjkBrandInitial,
   matchesUnicodeRange,
@@ -67,6 +68,14 @@ describe("self-hosted Ma Shan Zheng brand CJK fallback", () => {
     for (const nonCjk of ["A", "a", "Z", "0", "?", "\u00c9", ""]) {
       expect(isCjkBrandInitial(nonCjk), nonCjk).toBe(false)
     }
+
+    expect(containsCjkBrandChar(null)).toBe(false)
+    expect(containsCjkBrandChar(undefined)).toBe(false)
+    expect(containsCjkBrandChar("")).toBe(false)
+    expect(containsCjkBrandChar("Alook")).toBe(false)
+    expect(containsCjkBrandChar(["Alook", null, undefined, "General"])).toBe(false)
+    expect(containsCjkBrandChar(new Set(["Alook", "\u5f00\u53d1\u7ec4"]))).toBe(true)
+    expect(containsCjkBrandChar(["Alook", null, "\u4ea7\u54c1\u8ba8\u8bba"])).toBe(true)
   })
 
   it("loads the stylesheet on demand only for CJK initials via media=print -> all and is idempotent", () => {
@@ -93,11 +102,13 @@ describe("self-hosted Ma Shan Zheng brand CJK fallback", () => {
       },
     } as unknown as Pick<Document, "getElementById" | "createElement" | "head">
 
+    expect(ensureBrandCjkFontLoaded("\u798f")).toBe(false)
     expect(ensureBrandCjkFontLoaded("A", fakeDocument)).toBe(false)
     expect(ensureBrandCjkFontLoaded("", fakeDocument)).toBe(false)
+    expect(ensureBrandCjkFontLoaded(["Alook", null, "General"], fakeDocument)).toBe(false)
     expect(appended).toHaveLength(0)
 
-    expect(ensureBrandCjkFontLoaded("\u798f", fakeDocument)).toBe(true)
+    expect(ensureBrandCjkFontLoaded(["Alook", "\u798f"], fakeDocument)).toBe(true)
     expect(ensureBrandCjkFontLoaded("\u4e2d", fakeDocument)).toBe(true)
     expect(appended).toHaveLength(1)
     expect(appended[0]).toMatchObject({
