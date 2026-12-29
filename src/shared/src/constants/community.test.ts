@@ -112,8 +112,10 @@ describe("truncateChannelTitle and MAX_THREAD_NAME_LENGTH", () => {
   })
 
   it("falls back to grapheme-safe slicing for CJK without spaces and long unbroken tokens", () => {
-    const cjk = truncateChannelTitle("修复克隆体对话标题莫名截断的问题验证测试长标题", 10) // cjk-fixture
-    expect(cjk).toBe("修复克隆体对话标题…") // cjk-fixture
+    // cjk-fixture
+    const cjk = truncateChannelTitle("修复克隆体对话标题莫名截断的问题验证测试长标题", 10)
+    // cjk-fixture
+    expect(cjk).toBe("修复克隆体对话标题…")
     expect(cjk.length).toBe(10)
 
     const longWord = truncateChannelTitle(`hi ${"x".repeat(30)}`, 20)
