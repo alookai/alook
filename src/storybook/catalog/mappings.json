@@ -3613,16 +3613,6 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/home/hero-scroll-cue.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-pages-public-pages--home",
-        "region": "Original current homepage; scroll to the matching hero/feature/interactive workspace/testimonial/FAQ/footer section and use its real controls"
-      }
-    ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-  },
   "src/web/src/components/home/hero-download-cta.tsx": {
     "kind": "composition",
     "examples": [

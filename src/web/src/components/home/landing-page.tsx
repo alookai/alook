@@ -143,7 +143,6 @@ export function LandingPageShell({
         onReady={handleHeroReady}
         staticPaper
         desktopSplit
-        nextSectionId="workspace"
         isLoggedIn={isLoggedIn}
         headline={heroHeadline}
         subline={hero ? hero.subline : LANDING_HERO.subline}

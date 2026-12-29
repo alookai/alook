@@ -797,43 +797,74 @@ test("homepage enforces composited animations, offscreen pause, single-theme LCP
   })).toContain("/typewriter-workspace.webp")
 })
 
-test("homepage mobile hero fills viewport without overlapping intro, typewriter, CTAs, or next section", async ({ page }) => {
+test("homepage hero keeps non-overlapping typewriter, inline CTAs, no scroll cue, and mobile flurry hidden across short and desktop viewports", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" })
-  for (const viewport of [{ width: 390, height: 844 }, { width: 430, height: 932 }]) {
-    await page.setViewportSize(viewport)
+  const viewports = [
+    { width: 430, height: 740, mobile: true },
+    { width: 430, height: 932, mobile: true },
+    { width: 390, height: 844, mobile: true },
+    { width: 390, height: 580, mobile: true },
+    { width: 375, height: 550, mobile: true },
+    { width: 1440, height: 900, mobile: false },
+  ] as const
+
+  for (const viewport of viewports) {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height })
     await page.goto("/")
     await page.waitForSelector(".hero-section")
+    await page.evaluate(() => document.fonts.ready)
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    }))
+
     const g = await page.evaluate(() => {
       const hero = document.querySelector(".hero-section")!
       const box = (el: Element | null) => el?.getBoundingClientRect() ?? null
       const heroB = box(hero)!
-      const introB = box(hero.querySelector(".hero-intro"))!
+      const sublineB = box(hero.querySelector(".hero-intro p"))!
       const paperB = box(hero.querySelector(".tw-paper, .tw-workspace-frame, .tw-paper-workspace"))!
       const machineB = box(hero.querySelector(".tw-machine"))!
-      const ctasB = box(hero.querySelector(".hero-ctas"))!
-      const cueB = box(hero.querySelector(":scope > a"))!
+      const ctaLinks = Array.from(hero.querySelectorAll(".hero-cta-row a"))
+      const downloadB = box(ctaLinks[0] ?? null)!
+      const webB = box(ctaLinks[1] ?? null)!
+      const badgeB = box(hero.querySelector('.hero-cta-row [data-slot="badge"]'))!
       const s2B = box(document.getElementById("workspace-heading")?.closest("section") ?? null)!
+      const flurry = hero.querySelector('.hero-artwork > [aria-hidden="true"]')
       return {
+        vw: window.innerWidth,
         vh: window.innerHeight,
         overflow: document.documentElement.scrollWidth - window.innerWidth,
         heroHeight: heroB.height,
-        heroBottom: heroB.bottom,
-        introBottom: introB.bottom,
+        sublineBottom: sublineB.bottom,
         paperTop: paperB.top,
         machineBottom: machineB.bottom,
-        ctasTop: ctasB.top,
-        ctasBottom: ctasB.bottom,
-        cueTop: cueB.top,
-        cueBottom: cueB.bottom,
+        badgeTop: badgeB.top,
+        downloadTop: downloadB.top,
+        downloadLeft: downloadB.left,
+        webTop: webB.top,
+        webRight: webB.right,
+        hasScrollCue: hero.querySelector(":scope > a") !== null,
+        flurryDisplay: flurry ? getComputedStyle(flurry).display : null,
         section2Top: s2B.top,
       }
     })
-    expect(g.overflow).toBe(0)
-    expect(g.heroHeight).toBeGreaterThanOrEqual(g.vh)
-    expect(g.section2Top).toBeGreaterThanOrEqual(g.vh)
-    expect(g.paperTop).toBeGreaterThan(g.introBottom)
-    expect(g.ctasTop).toBeGreaterThan(g.machineBottom)
-    expect(g.cueTop).toBeGreaterThan(g.ctasBottom)
-    expect(g.cueBottom).toBeLessThanOrEqual(g.heroBottom)
+
+    const tag = `${viewport.width}x${viewport.height}`
+    expect(g.overflow, `${tag} horizontal overflow`).toBe(0)
+    expect(g.hasScrollCue, `${tag} scroll cue removed`).toBe(false)
+    expect(Math.abs(g.downloadTop - g.webTop), `${tag} inline CTAs`).toBeLessThanOrEqual(4)
+    expect(g.downloadLeft, `${tag} download CTA inside left edge`).toBeGreaterThanOrEqual(0)
+    expect(g.webRight, `${tag} web CTA inside right edge`).toBeLessThanOrEqual(g.vw)
+
+    if (viewport.mobile) {
+      expect(g.heroHeight, `${tag} hero fills viewport`).toBeGreaterThanOrEqual(g.vh - 1)
+      expect(g.heroHeight, `${tag} hero fits inside viewport`).toBeLessThanOrEqual(g.vh + 2)
+      expect(g.section2Top, `${tag} section 2 below hero`).toBeGreaterThanOrEqual(g.vh - 1)
+      expect(g.paperTop - g.sublineBottom, `${tag} paper clearance below subline`).toBeGreaterThanOrEqual(12)
+      expect(g.badgeTop, `${tag} Less setup badge below machine`).toBeGreaterThanOrEqual(g.machineBottom)
+      expect(g.flurryDisplay, `${tag} mobile flurry hidden`).toBe("none")
+    } else {
+      expect(g.flurryDisplay, `${tag} desktop flurry visible`).not.toBe("none")
+    }
   }
 })

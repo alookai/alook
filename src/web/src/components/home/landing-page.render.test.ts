@@ -236,20 +236,26 @@ describe("standalone interactive second screen", () => {
     }
   })
 
-  it("keeps mobile hero full-screen without translateY(-12%) yank or 100svh-120px squeeze while preserving desktop 100svh", () => {
+  it("reserves true mobile typewriter height, keeps CTAs inline, hides mobile flurry, and omits scroll cue", () => {
     const landingCss = readFileSync(fileURLToPath(new URL("./landing-page.module.css", import.meta.url)), "utf8")
-    const cueCss = readFileSync(fileURLToPath(new URL("./hero-scroll-cue.module.css", import.meta.url)), "utf8")
+    const skyCss = readFileSync(fileURLToPath(new URL("./landing-sky.module.css", import.meta.url)), "utf8")
+    const heroSource = readFileSync(fileURLToPath(new URL("./hero-section.tsx", import.meta.url)), "utf8")
     const desktopHeroIdx = landingCss.indexOf(".page :global(.hero-section) {\n  height: 100svh;\n  min-height: 100svh;")
     const mobileHeroIdx = landingCss.indexOf(
-      ".page :global(.hero-section) {\n    height: auto;\n    min-height: 100vh;\n    min-height: 100lvh;",
+      ".page :global(.hero-section) {\n    height: auto;\n    min-height: 100vh;\n    min-height: 100svh;",
     )
     expect(desktopHeroIdx).toBeGreaterThan(-1)
     expect(mobileHeroIdx).toBeGreaterThan(desktopHeroIdx)
-    expect(landingCss).toContain("flex: 1 1 auto;\n    min-height: 100vh;\n    min-height: 100dvh;")
+    expect(landingCss).toContain("flex: 1 1 auto;\n    min-height: 100vh;\n    min-height: 100svh;")
+    expect(landingCss).toContain("height: calc(var(--hero-tw-scale) * 430px + var(--hero-tw-gap));")
+    expect(landingCss).toContain("scale: var(--hero-tw-scale);")
     expect(landingCss).not.toContain("translateY(-12%)")
     expect(landingCss).not.toContain("calc(100svh - 120px)")
-    expect(landingCss).toContain("height: auto !important;\n    flex: 1 1 auto;\n    container-type: normal;")
-    expect(cueCss).toContain("bottom: max(12px, env(safe-area-inset-bottom));")
+    expect(landingCss).toContain("height: auto !important;\n    flex: 1 1 auto;\n    justify-content: center;\n    container-type: normal;")
+    expect(skyCss).toMatch(/@media \(max-width: 639px\)\s*\{\s*\.flurry\s*\{\s*display:\s*none;\s*\}\s*\}/)
+    expect(heroSource).not.toContain("HeroScrollCue")
+    expect(heroSource).not.toContain("hero-section-scrollable")
+    expect(heroSource).toContain("hero-cta-row flex items-center justify-center")
   })
 
   it("renders PaperFlurry with decorative photo and generated avatars without community-avatar", () => {
