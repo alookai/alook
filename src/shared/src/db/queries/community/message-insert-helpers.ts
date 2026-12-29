@@ -1,8 +1,5 @@
-import { canonicalCommunityUserImage } from "../../../community/actor-egress";
-import {
-  CommunityResourceProfileSchema,
-  type CommunityResourceProfile,
-} from "../../../community/resources";
+import { projectCommunityResourceProfile } from "../../../community/actor-egress";
+import type { CommunityResourceProfile } from "../../../community/resources";
 
 export type InsertedMessageAuthorProfile = {
   name: string;
@@ -84,21 +81,21 @@ export function parseInsertedAuthorProfile(
     email: author.email,
     image: author.image,
     avatarVersion: author.avatarVersion,
-    resourceProfile: CommunityResourceProfileSchema.parse({
+    resourceProfile: projectCommunityResourceProfile({
       id: author.id,
       name: author.name,
       discriminator: author.discriminator,
-      ...(author.profileUserId !== null
-        ? {
-            aboutMe: author.aboutMe,
-            bannerColor: author.bannerColor,
-            statusEmoji: author.statusEmoji,
-            statusText: author.statusText,
-          }
-        : {}),
-      avatar: canonicalCommunityUserImage(author.id, author.image, author.avatarVersion),
+      image: author.image,
       avatarVersion: author.avatarVersion,
-      ...(author.isBot ? { kind: "bot" as const, ownerUserId: author.ownerUserId ?? null } : {}),
+      isBot: author.isBot,
+      revealBot: author.isBot,
+      ownerUserId: author.ownerUserId,
+      includeOwnerForAll: true,
+      aboutMe: author.aboutMe,
+      bannerColor: author.bannerColor,
+      statusEmoji: author.statusEmoji,
+      statusText: author.statusText,
+      includeProfileFields: true,
     }),
   };
 }

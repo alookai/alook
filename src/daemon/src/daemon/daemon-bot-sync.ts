@@ -3,6 +3,7 @@ import type { CredentialBroker } from "../credentials/index.js";
 import type { Logger } from "../logger.js";
 import type { AgentProcessManager } from "../manager/index.js";
 import { BotEnrollFailedError, UnknownBotError } from "../manager/agent-router.js";
+import { runtimeModelName, type RuntimeConfig } from "../runtime-config.js";
 import type { HostCommand } from "../server/contract.js";
 import type { WsControlChannel } from "../server/ws-control-channel.js";
 import type { createTimelineRecorder } from "../timeline/index.js";
@@ -46,6 +47,7 @@ export interface DaemonBotSyncController {
   listMyBotsHttp: (includeInactive?: boolean) => Promise<DaemonBot[]>;
   refreshBotCache: () => Promise<void>;
   ensureBotRuntime: (agentId: string) => Promise<void>;
+  seedBotRuntimeFallback: (agentId: string, config: RuntimeConfig) => void;
   coldStartWarmup: () => Promise<boolean>;
   enrollAgent: (agentId: string) => Promise<string>;
   ensureBotEnrolled: (agentId: string) => Promise<void>;
@@ -384,6 +386,21 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     }
   }
 
+  function seedBotRuntimeFallback(agentId: string, config: RuntimeConfig): void {
+    const current = botsById.get(agentId);
+    if (!current || current.runtime || !config.runtime) return;
+    const modelName = runtimeModelName(config);
+    botsById.set(agentId, {
+      ...current,
+      runtime: config.runtime,
+      ...(modelName !== undefined ? { modelName } : {}),
+      ...(config.reasoningEffort !== undefined ? { reasoningEffort: config.reasoningEffort } : {}),
+      ...(config.runtimeConfigRevision !== undefined
+        ? { runtimeConfigRevision: config.runtimeConfigRevision }
+        : {}),
+    });
+  }
+
   async function coldStartWarmup(): Promise<boolean> {
     const start = Date.now();
     let attempt = 0;
@@ -566,6 +583,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     listMyBotsHttp,
     refreshBotCache,
     ensureBotRuntime,
+    seedBotRuntimeFallback,
     coldStartWarmup,
     enrollAgent,
     ensureBotEnrolled: async (agentId) => {

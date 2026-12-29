@@ -325,6 +325,10 @@ async function handleHumanFriendRemove(
   if (friendship.status === "pending" && friendship.needsOwnerApproval != null) {
     const { row, broadcasts } = await queries.communityFriendship.cancelPendingRequest(db, id)
     if (row) {
+      void broadcastToUserSafe(broadcastDeps, actor.userId, {
+        type: WS_EVENTS.FRIEND_REMOVE,
+        friendshipId: id,
+      })
       for (const b of broadcasts) void broadcastToUserSafe(broadcastDeps, b.userId, b.event)
     }
     return new Response(null, { status: 204 })

@@ -106,6 +106,7 @@ describe("Hide My Bots cross-surface visibility property invariants", () => {
               statusText: tc.secretStatus,
               ownerUserId: tc.ownerId,
               viewerId: tc.viewerId,
+              includeProfileFields: true,
             })
             expect(profile.kind).toBe("human")
             expect(profile.aboutMe).toBe("")
@@ -113,6 +114,43 @@ describe("Hide My Bots cross-surface visibility property invariants", () => {
             expect(profile.ownedByViewer).toBeUndefined()
             expect(profile.statusEmoji).toBe(expectedMasked.statusEmoji)
             expect(profile.statusText).toBe(expectedMasked.statusText)
+
+            const humanFull = projectCommunityResourceProfile({
+              id: tc.viewerId,
+              name: tc.botName,
+              discriminator: tc.disc,
+              isBot: false,
+              image: null,
+              avatarVersion: 0,
+              includeProfileFields: true,
+            })
+            expect(Object.keys(profile).sort()).toEqual(Object.keys(humanFull).sort())
+
+            const compactHidden = projectCommunityResourceProfile({
+              id: tc.botId,
+              name: tc.botName,
+              discriminator: tc.disc,
+              isBot: true,
+              revealBot: false,
+              image,
+              avatarVersion: tc.avatarVersion,
+              aboutMe: tc.secretBio,
+              statusEmoji: tc.secretEmoji,
+              statusText: tc.secretStatus,
+              includeStatus: true,
+            })
+            const compactHuman = projectCommunityResourceProfile({
+              id: tc.viewerId,
+              name: tc.botName,
+              discriminator: tc.disc,
+              isBot: false,
+              image: null,
+              avatarVersion: 0,
+              includeStatus: true,
+            })
+            expect(Object.keys(compactHidden).sort()).toEqual(Object.keys(compactHuman).sort())
+            expect("aboutMe" in compactHidden).toBe(false)
+            expect("bannerColor" in compactHidden).toBe(false)
 
             const cliMember = projectCliMember(
               {

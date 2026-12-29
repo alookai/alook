@@ -762,7 +762,7 @@ export function parseResourceProfileRows(
       bannerColor: row.bannerColor,
       statusEmoji: row.statusEmoji,
       statusText: row.statusText,
-      includeProfileFields: row.profileUserId != null,
+      includeProfileFields: true,
     }),
   );
 }

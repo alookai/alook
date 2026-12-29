@@ -36,6 +36,8 @@ export interface CreateDaemonLocalClonesRuntimeDeps {
   workdirFor: (agentId: string) => string;
   daemonSessionFactory: SessionFactory;
   getBot: (agentId: string) => Omit<DaemonBot, "id"> | undefined;
+  ensureBotRuntime?: (agentId: string) => Promise<void>;
+  isStopping?: () => boolean;
   getEnrolledKey: (agentId: string) => string | undefined;
   deliverLocalMessage: (agentId: string, message: AgentMsg) => Promise<boolean>;
   getManager: () => AgentProcessManager | null;
@@ -139,11 +141,28 @@ export function createDaemonLocalCloneRuntime(
       };
     },
     openSession: async ({ agentId, clone, voucher, workingDirectory, standingPrompt, resumeSessionId }) => {
-      const botMeta = deps.getBot(agentId);
-      const runnerKey = deps.getEnrolledKey(agentId);
-      const manager = deps.getManager();
-      const liveRuntimeConfig = manager?.agentRuntimeConfig(agentId);
-      const fallbackBackend = manager?.agentBackendId(agentId);
+      let botMeta = deps.getBot(agentId);
+      let runnerKey = deps.getEnrolledKey(agentId);
+      let manager = deps.getManager();
+      let liveRuntimeConfig = manager?.agentRuntimeConfig(agentId);
+      let fallbackBackend = manager?.agentBackendId(agentId);
+      if (
+        !liveRuntimeConfig
+        && !fallbackBackend
+        && !botMeta?.runtime
+        && !clone.override
+        && deps.ensureBotRuntime
+      ) {
+        await deps.ensureBotRuntime(agentId);
+        if (deps.isStopping?.()) {
+          throw new Error(`daemon stopping while opening local clone ${clone.handle}`);
+        }
+        botMeta = deps.getBot(agentId);
+        runnerKey = deps.getEnrolledKey(agentId);
+        manager = deps.getManager();
+        liveRuntimeConfig = manager?.agentRuntimeConfig(agentId);
+        fallbackBackend = manager?.agentBackendId(agentId);
+      }
       const parentRuntime =
         liveRuntimeConfig
         ?? (fallbackBackend
