@@ -25,6 +25,7 @@ export interface WebCopyHygieneReport {
 }
 
 const PARAGLIDE_MESSAGES_SPECIFIER = "#paraglide/messages"
+const PARAGLIDE_MESSAGE_MODULE_PREFIX = "#paraglide/messages/"
 const EXPECTED_SCHEMA_URL = "https://inlang.com/schema/inlang-message-format"
 const MESSAGE_KEY_RE =
   /^(?:brand|common|nav|errors|seo|auth|home|pricing|download|security|contact|legal|agents|campaign|changelog|tools|community_(?:shell|messages|channels|bots|settings|machines|social|pages|schedule|billing|onboarding|members))_[a-z0-9]+(?:_[a-z0-9]+)*$/
@@ -323,7 +324,30 @@ export function scanParaglideUsageAndIsolationInSource(
       }
     }
 
-    if (spec !== PARAGLIDE_MESSAGES_SPECIFIER || isTypeOnly || !clause?.namedBindings) continue
+    const isBarrelImport = spec === PARAGLIDE_MESSAGES_SPECIFIER
+    const isDirectMessageImport = spec.startsWith(PARAGLIDE_MESSAGE_MODULE_PREFIX)
+    if ((!isBarrelImport && !isDirectMessageImport) || isTypeOnly || !clause?.namedBindings) continue
+    if (isDirectMessageImport) {
+      const moduleKey = spec.slice(PARAGLIDE_MESSAGE_MODULE_PREFIX.length)
+      if (!ts.isNamedImports(clause.namedBindings)) {
+        violations.push(
+          `${file}:${lineOf(sf, stmt)} must use named import \`import { ${moduleKey} } from "${spec}"\`.`,
+        )
+        continue
+      }
+      for (const el of clause.namedBindings.elements) {
+        if (el.isTypeOnly) continue
+        const importedName = el.propertyName ? el.propertyName.text : el.name.text
+        if (importedName !== moduleKey) {
+          violations.push(
+            `${file}:${lineOf(sf, el)} imports "${importedName}" from "${spec}"; expected "${moduleKey}".`,
+          )
+        } else {
+          usedKeys.add(importedName)
+        }
+      }
+      continue
+    }
     if (ts.isNamespaceImport(clause.namedBindings)) {
       namespaceLocals.add(clause.namedBindings.name.text)
     } else if (ts.isNamedImports(clause.namedBindings)) {

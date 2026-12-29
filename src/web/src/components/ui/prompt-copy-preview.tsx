@@ -1,6 +1,7 @@
 "use client"
 
-import * as m from "#paraglide/messages"
+import { common_copy_prompt } from "#paraglide/messages/common_copy_prompt"
+import { common_prompt_copied } from "#paraglide/messages/common_prompt_copied"
 import { Check, Copy } from "@/components/icons/lucide";
 import { IconButton } from "./icon-button"
 
@@ -36,8 +37,8 @@ export function PromptCopyPreview({ value, label, onCopy, onManualCopy, copied =
       type="button"
       variant="ghost"
       size="icon"
-      tooltip={copied ? m.common_prompt_copied() : m.common_copy_prompt()}
-      aria-label={m.common_copy_prompt()}
+      tooltip={copied ? common_prompt_copied() : common_copy_prompt()}
+      aria-label={common_copy_prompt()}
       className="absolute top-2 right-2 size-11"
       onClick={onCopy}
     >

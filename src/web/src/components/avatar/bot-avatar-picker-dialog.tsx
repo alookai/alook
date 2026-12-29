@@ -2,7 +2,13 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useRef } from "react";
-import * as m from "#paraglide/messages";
+import { common_action_done } from "#paraglide/messages/common_action_done";
+import { community_bots_avatar_change_photo } from "#paraglide/messages/community_bots_avatar_change_photo";
+import { community_bots_avatar_dialog_title } from "#paraglide/messages/community_bots_avatar_dialog_title";
+import { community_bots_avatar_shuffle } from "#paraglide/messages/community_bots_avatar_shuffle";
+import { community_bots_avatar_tab_photo } from "#paraglide/messages/community_bots_avatar_tab_photo";
+import { community_bots_avatar_upload_photo } from "#paraglide/messages/community_bots_avatar_upload_photo";
+import { tools_agents_md_mode_generate } from "#paraglide/messages/tools_agents_md_mode_generate";
 import { Camera, Shuffle } from "@/components/icons/lucide";
 import {
   Dialog,
@@ -104,7 +110,7 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
             contentClassName="flex flex-col gap-4 p-4"
           >
           <DialogHeader>
-            <DialogTitle>{m.community_bots_avatar_dialog_title()}</DialogTitle>
+            <DialogTitle>{community_bots_avatar_dialog_title()}</DialogTitle>
           </DialogHeader>
           <Tabs
             value={picker.tab}
@@ -113,8 +119,8 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
             }}
           >
             <TabsList className="mx-auto">
-              <TabsTrigger value="generate">{m.tools_agents_md_mode_generate()}</TabsTrigger>
-              <TabsTrigger value="photo">{m.community_bots_avatar_tab_photo()}</TabsTrigger>
+              <TabsTrigger value="generate">{tools_agents_md_mode_generate()}</TabsTrigger>
+              <TabsTrigger value="photo">{community_bots_avatar_tab_photo()}</TabsTrigger>
             </TabsList>
             <TabsContent value="generate">
               <div className="flex flex-col items-center gap-3 py-6">
@@ -123,7 +129,7 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
                 </span>
                 <Button type="button" variant="secondary" size="sm" onClick={picker.shuffle}>
                   <Shuffle className="size-3.5" />
-                  {m.community_bots_avatar_shuffle()}
+                  {community_bots_avatar_shuffle()}
                 </Button>
               </div>
             </TabsContent>
@@ -149,8 +155,8 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
                 </button>
                 <Button type="button" variant="secondary" size="sm" onClick={pickPhoto}>
                   {picker.photoDraft
-                    ? m.community_bots_avatar_change_photo()
-                    : m.community_bots_avatar_upload_photo()}
+                    ? community_bots_avatar_change_photo()
+                    : community_bots_avatar_upload_photo()}
                 </Button>
               </div>
             </TabsContent>
@@ -161,7 +167,7 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
               onClick={picker.close}
               className="h-11 w-full rounded-xl"
             >
-              {m.common_action_done()}
+              {common_action_done()}
             </Button>
           )}
           </ScrollArea>

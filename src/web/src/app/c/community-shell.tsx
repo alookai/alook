@@ -1,6 +1,8 @@
 "use client"
 
-import * as m from "#paraglide/messages"
+import { common_action_try_again } from "#paraglide/messages/common_action_try_again"
+import { community_bots_local_triggers_reload } from "#paraglide/messages/community_bots_local_triggers_reload"
+import { errors_profile_load_failed } from "#paraglide/messages/errors_profile_load_failed"
 import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
 import { CommunitySelfProfileReadSchema, parseCommunitySelfProfileRead } from "@alook/shared"
 import { measureAnalyticsOperation, trackDailyActivePing } from "@/lib/analytics-foundation"
@@ -285,19 +287,19 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
       {runtimeBootBlocking ? null : !selfReady ? (
         <CommunitySessionPendingFrame pathname={pathname}>
           {bootstrapFailed ? <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-8" role="alert">
-            <p>{m.errors_profile_load_failed()}</p>
+            <p>{errors_profile_load_failed()}</p>
             {projection.isError
-              ? <Button size="lg" onClick={handleReload}>{m.community_bots_local_triggers_reload()}</Button>
+              ? <Button size="lg" onClick={handleReload}>{community_bots_local_triggers_reload()}</Button>
               : stalled && !isError
                 ? <div className="flex items-center gap-2">
-                    <Button size="lg" onClick={handleRetry}>{m.common_action_try_again()}</Button>
+                    <Button size="lg" onClick={handleRetry}>{common_action_try_again()}</Button>
                     <Button size="lg" variant="outline" onClick={handleReload}>
-                      {m.community_bots_local_triggers_reload()}
+                      {community_bots_local_triggers_reload()}
                     </Button>
                   </div>
                 : (
                   <Button size="lg" disabled={isFetching} onClick={handleRetry}>
-                    {m.common_action_try_again()}
+                    {common_action_try_again()}
                   </Button>
                 )}
           </div> : undefined}

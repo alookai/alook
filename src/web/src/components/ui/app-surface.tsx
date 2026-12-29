@@ -1,5 +1,5 @@
 import * as React from "react"
-import * as m from "#paraglide/messages"
+import { common_nav_aria } from "#paraglide/messages/common_nav_aria"
 import { cn } from "@/lib/utils"
 
 function AppBackground({ className, ...props }: React.ComponentProps<"div">) {
@@ -30,7 +30,7 @@ function AppSurface({ className, ...props }: React.ComponentProps<"main">) {
 function AppRail({ className, ...props }: React.ComponentProps<"nav">) {
   return (
     <nav
-      aria-label={m.common_nav_aria()}
+      aria-label={common_nav_aria()}
       className={cn(
         "flex h-full w-14 flex-col items-center pt-1 pb-2 gap-1",
         className,

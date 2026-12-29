@@ -140,13 +140,15 @@ interface ParaglideBindings {
 }
 
 const PARAGLIDE_MESSAGES_SPECIFIER = "#paraglide/messages"
+const PARAGLIDE_MESSAGE_MODULE_PREFIX = "#paraglide/messages/"
 
 function collectParaglideBindings(sf: ts.SourceFile): ParaglideBindings {
   const namespaces = new Set<string>()
   const namedKeys = new Set<string>()
   for (const stmt of sf.statements) {
     if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
-    if (stmt.moduleSpecifier.text !== PARAGLIDE_MESSAGES_SPECIFIER) continue
+    const spec = stmt.moduleSpecifier.text
+    if (spec !== PARAGLIDE_MESSAGES_SPECIFIER && !spec.startsWith(PARAGLIDE_MESSAGE_MODULE_PREFIX)) continue
     const clause = stmt.importClause
     if (!clause?.namedBindings || clause.phaseModifier === ts.SyntaxKind.TypeKeyword) continue
     if (ts.isNamespaceImport(clause.namedBindings)) {

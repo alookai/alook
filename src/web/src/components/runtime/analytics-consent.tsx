@@ -4,7 +4,11 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { GoogleTagManager } from "@next/third-parties/google"
 import { isMobile, isTauri } from "@alook/shared/mode"
 import { usePathname } from "next/navigation"
-import * as m from "#paraglide/messages"
+import { legal_analytics_ahrefs_title } from "#paraglide/messages/legal_analytics_ahrefs_title"
+import { legal_analytics_eyebrow } from "#paraglide/messages/legal_analytics_eyebrow"
+import { legal_analytics_google_ads_note } from "#paraglide/messages/legal_analytics_google_ads_note"
+import { legal_analytics_heading } from "#paraglide/messages/legal_analytics_heading"
+import { legal_analytics_save_error } from "#paraglide/messages/legal_analytics_save_error"
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react"
 import {
   ANALYTICS_CONSENT_CHANGE_EVENT,
@@ -346,7 +350,7 @@ export function AnalyticsConsent() {
       {allowed ? (
         <iframe
           key={pathname}
-          title={m.legal_analytics_ahrefs_title()}
+          title={legal_analytics_ahrefs_title()}
           data-testid={publicTid.ahrefsAnalyticsFrame}
           className="hidden"
           hidden aria-hidden="true"
@@ -375,18 +379,18 @@ export function AnalyticsPreferenceControl() {
     >
       <div className="min-w-0 flex-1">
         <p className="m-0 mb-1 font-sans text-xs leading-snug font-semibold tracking-widest text-muted-foreground">
-          {m.legal_analytics_eyebrow()}
+          {legal_analytics_eyebrow()}
         </p>
         <h2 className="m-0 font-sans text-3xl leading-tight font-semibold tracking-normal text-foreground">
-          {m.legal_analytics_heading()}
+          {legal_analytics_heading()}
         </h2>
         <p className="m-0 mt-1.5 font-sans text-sm leading-relaxed text-muted-foreground">
           {ready ? status : "Reading this browser’s choice…"}
-          {m.legal_analytics_google_ads_note()}
+          {legal_analytics_google_ads_note()}
         </p>
         {error ? (
           <p className="m-0 mt-1.5 font-sans text-sm leading-relaxed text-destructive" role="alert">
-            {m.legal_analytics_save_error()}
+            {legal_analytics_save_error()}
           </p>
         ) : null}
       </div>

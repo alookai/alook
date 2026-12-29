@@ -1,7 +1,10 @@
 "use client";
 
 import type { ReactNode } from "react";
-import * as m from "#paraglide/messages";
+import { common_discard } from "#paraglide/messages/common_discard";
+import { common_discard_unsaved_desc } from "#paraglide/messages/common_discard_unsaved_desc";
+import { common_discard_unsaved_title } from "#paraglide/messages/common_discard_unsaved_title";
+import { common_keep_editing } from "#paraglide/messages/common_keep_editing";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -149,10 +152,10 @@ export function UnsavedChangesDialog({
       onOpenChange={(nextOpen) => {
         if (!nextOpen) onKeepEditing();
       }}
-      title={m.common_discard_unsaved_title()}
-      description={m.common_discard_unsaved_desc()}
-      cancelLabel={m.common_keep_editing()}
-      confirmLabel={m.common_discard()}
+      title={common_discard_unsaved_title()}
+      description={common_discard_unsaved_desc()}
+      cancelLabel={common_keep_editing()}
+      confirmLabel={common_discard()}
       confirmVariant="destructive"
       onConfirm={onDiscard}
     />

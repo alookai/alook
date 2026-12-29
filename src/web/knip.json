@@ -68,6 +68,7 @@
     "#blog-discovery-manifest": ["./blog/blog-discovery-manifest.d.ts"],
     "#blog-og-routes": ["./blog/blog-og-routes.d.ts"],
     "#paraglide/messages": ["./.cache/paraglide/messages.d.ts"],
+    "#paraglide/messages/*": ["./.cache/paraglide/messages/*.d.ts"],
     "#paraglide/runtime": ["./.cache/paraglide/runtime.d.ts"]
   },
   "vitest": {

@@ -1,7 +1,11 @@
 "use client"
 
 import type { RefObject } from "react"
-import * as m from "#paraglide/messages"
+import { common_action_try_again } from "#paraglide/messages/common_action_try_again"
+import { errors_reload_now } from "#paraglide/messages/errors_reload_now"
+import { errors_update_failed } from "#paraglide/messages/errors_update_failed"
+import { errors_update_progress_aria } from "#paraglide/messages/errors_update_progress_aria"
+import { errors_updating } from "#paraglide/messages/errors_updating"
 import { AlookLoading } from "@/components/brand/alook-loading/alook-loading"
 import { RefreshCwIcon as RefreshCw } from "@/components/icons/animateicons/refresh-cw"
 import { Button } from "@/components/ui/button"
@@ -67,10 +71,10 @@ function BusinessSchemaUpdateProgress({
 
   return (
     <>
-      <p className={TITLE_CLASS}>{m.errors_updating()}</p>
+      <p className={TITLE_CLASS}>{errors_updating()}</p>
       <div
         role="progressbar"
-        aria-label={m.errors_update_progress_aria()}
+        aria-label={errors_update_progress_aria()}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(progress)}
@@ -118,7 +122,7 @@ function BusinessSchemaUpdateProgress({
           )}
         >
           {showReloadAction && onReload ? (
-            <OverlayActionButton label={m.errors_reload_now()} onClick={onReload} />
+            <OverlayActionButton label={errors_reload_now()} onClick={onReload} />
           ) : null}
         </span>
       </div>
@@ -160,14 +164,14 @@ export function BusinessSchemaUpdateOverlayContent({
         />
       ) : (
         <>
-          <p className={TITLE_CLASS}>{m.errors_update_failed()}</p>
+          <p className={TITLE_CLASS}>{errors_update_failed()}</p>
           <p className={REASSURANCE_CLASS}>
             {budgetExhausted
               ? "Automatic retries paused to prevent a loop. Try again when ready."
               : "We’ll keep checking in the background, or you can try again."}
           </p>
           <div className="flex h-12 w-full items-center justify-center">
-            <OverlayActionButton label={m.common_action_try_again()} onClick={onRetry} />
+            <OverlayActionButton label={common_action_try_again()} onClick={onRetry} />
           </div>
         </>
       )}

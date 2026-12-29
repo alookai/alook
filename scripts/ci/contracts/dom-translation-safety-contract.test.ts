@@ -97,12 +97,13 @@ describe("DOM reconciliation & browser translation safety contract", () => {
     const badSource = [
       'import * as m from "#paraglide/messages"',
       'import { common_open_alook } from "#paraglide/messages"',
+      'import { brand_hermes_alt } from "#paraglide/messages/brand_hermes_alt"',
       "function FragileParaglide({ show, copied }: { show: boolean; copied: boolean }) {",
       "  return (",
       "    <div>",
       "      <span>{show && m.common_action_try_again()}</span>",
       "      <button>{copied ? <Check /> : common_open_alook()}</button>",
-      "      <button>{copied ? <Check /> : <Copy />}{copied ? m.common_action_try_again() : common_open_alook()}</button>",
+      "      <button>{copied ? <Check /> : <Copy />}{copied ? m.common_done() : brand_hermes_alt()}</button>",
       "      <span>{m.common_action_try_again()}{show && <Badge />}</span>",
       "    </div>",
       "  )",
@@ -111,10 +112,10 @@ describe("DOM reconciliation & browser translation safety contract", () => {
 
     const badViolations = findDomTranslationSafetyViolationsInSource("src/web/src/fragile-pg.tsx", badSource)
     expect(badViolations.map((v) => ({ line: v.line, rule: v.rule }))).toEqual([
-      { line: 6, rule: "no-conditional-bare-text" },
-      { line: 7, rule: "no-mixed-element-text-ternary" },
-      { line: 8, rule: "no-bare-text-after-dynamic-jsx" },
-      { line: 9, rule: "no-bare-text-before-conditional-jsx" },
+      { line: 7, rule: "no-conditional-bare-text" },
+      { line: 8, rule: "no-mixed-element-text-ternary" },
+      { line: 9, rule: "no-bare-text-after-dynamic-jsx" },
+      { line: 10, rule: "no-bare-text-before-conditional-jsx" },
     ])
 
     const safeSource = [

@@ -89,12 +89,29 @@ describe("web copy hygiene, Paraglide tree-shaking, seo-guides isolation, and ha
       [
         'import * as m from "#paraglide/messages"',
         'import { common_open_alook } from "#paraglide/messages"',
+        'import { brand_hermes_alt } from "#paraglide/messages/brand_hermes_alt"',
         "export const a = m.common_action_try_again()",
         "export const b = common_open_alook()",
+        "export const c = brand_hermes_alt()",
       ].join("\n"),
     )
     expect(good.violations).toEqual([])
-    expect([...good.usedKeys].sort()).toEqual(["common_action_try_again", "common_open_alook"])
+    expect([...good.usedKeys].sort()).toEqual([
+      "brand_hermes_alt",
+      "common_action_try_again",
+      "common_open_alook",
+    ])
+
+    const badSubpath = scanParaglideUsageAndIsolationInSource(
+      "src/web/src/components/bad-subpath.tsx",
+      [
+        'import * as h from "#paraglide/messages/brand_hermes_alt"',
+        'import { wrong_key } from "#paraglide/messages/brand_hermes_alt"',
+        "export const x = [h, wrong_key]",
+      ].join("\n"),
+    )
+    expect(badSubpath.violations.some((v) => v.includes("must use named import"))).toBe(true)
+    expect(badSubpath.violations.some((v) => v.includes('expected "brand_hermes_alt"'))).toBe(true)
   })
 
   it("blocks seo-guides imports in client components and outside approved server SEO modules", () => {
