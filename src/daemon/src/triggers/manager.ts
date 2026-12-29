@@ -548,9 +548,13 @@ export class LocalTriggerManager {
     record.nextDueAt = new Date(targetAtMs).toISOString();
     this.persistRecordOrRollback(agentId, record, prev);
     this.setSlotRunning(slot, true);
-    slot.generation += 1;
-    slot.pendingImmediate = slot.inFlight !== null && opts?.immediate === true;
-    if (slot.inFlight === null) this.armTargetAt(agentId, record, slot, targetAtMs);
+    if (slot.inFlight !== null) {
+      slot.pendingImmediate = opts?.immediate === true;
+    } else {
+      slot.generation += 1;
+      slot.pendingImmediate = false;
+      this.armTargetAt(agentId, record, slot, targetAtMs);
+    }
     return this.toSummary(agentId, record);
   }
 
