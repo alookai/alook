@@ -45,7 +45,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
   return <>
     <div className={styles.status} aria-live="polite">{c.message}</div>
     {c.error && <div className={styles.status} role="alert">{c.error} <Button variant="ghost" size="sm" type="button" onClick={c.retry}>Try again</Button></div>}
-    <section className={styles.plans} aria-label="AmeyaTeams plans">
+    <section className={styles.plans} aria-label="cojoin.app plans">
       <article className={`${styles.plan} ${styles.freePlan}`}>
         <Image
           className={styles.ghostMark}
@@ -87,7 +87,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
             {c.label("studio")}
             </Button>
             <div className={styles.tagFooter}>
-              <span>ALO-STD-010</span>
+              <span>COJ-STD-010</span>
               <PlanBarcode className={styles.barcode} />
             </div>
           </div>
@@ -98,7 +98,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
         <div className={styles.ticketMain}>
           <div className={styles.ticketTopline}>
             <h2>House</h2>
-            <span>ALO · 040</span>
+            <span>COJ · 040</span>
           </div>
           <PricingPrice offer={c.offer("house")} className={styles.price} inverse />
 
@@ -133,7 +133,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
       </article>
     </section>
 
-    <p className={styles.sharedLine}>Core AmeyaTeams features are available on every plan.</p>
+    <p className={styles.sharedLine}>Core cojoin.app features are available on every plan.</p>
 
     <section className={styles.faq} aria-labelledby="pricing-faq-title">
       <h2 id="pricing-faq-title">Questions, <HandAccent>answered</HandAccent>.</h2>
@@ -156,7 +156,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
         <div className={styles.faqItem}>
           <dt>What happens if I downgrade?</dt>
           <dd>
-            AmeyaTeams keeps your oldest active bots Active up to the new allowance and makes the rest Inactive. They
+            cojoin.app keeps your oldest active bots Active up to the new allowance and makes the rest Inactive. They
             aren&apos;t deleted, but you can&apos;t create another bot until your owned total is below your plan’s limit.
           </dd>
         </div>
@@ -176,9 +176,9 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
           <dd>Yes. Choose which bots are Active or Inactive from My Bots.</dd>
         </div>
         <div className={styles.faqItem}>
-          <dt>Does AmeyaTeams include AI model or runtime costs?</dt>
+          <dt>Does cojoin.app include AI model or runtime costs?</dt>
           <dd>
-            No. AmeyaTeams does not supply AI models. You connect a supported local runtime, and any model or
+            No. cojoin.app does not supply AI models. You connect a supported local runtime, and any model or
             runtime charges are separate.
           </dd>
         </div>

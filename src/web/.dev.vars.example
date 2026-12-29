@@ -35,3 +35,11 @@ TYPESAFE_API_KEY=
 
 ALOOK_PAGE_ORIGIN=http://localhost:8795
 ALOOK_PAGE_SERVICE_KEY=
+
+# Stripe (subscription billing) — see docs in the plan; leave empty to disable billing locally
+STRIPE_SECRET_KEY=
+STRIPE_WEBHOOK_SECRET=
+STRIPE_PORTAL_CONFIGURATION_ID=
+STRIPE_RETURN_ORIGIN=http://localhost:3000
+# Optional: GA4 purchase analytics
+GA4_API_SECRET=

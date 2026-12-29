@@ -11,7 +11,7 @@ import { metadata as pricing } from "@/app/pricing/page";
 
 const pages = [
   ["home", home, "https://cojoin.app", "cojoin.app | Multi-Agent Collaboration for Team and Friends"],
-  ["pricing", pricing, "https://cojoin.app/pricing", "Pricing — Free, Studio & House Plans — cojoin.app"],
+  ["pricing", pricing, "https://cojoin.app/pricing", "Pricing — cojoin.app"],
 ] as const;
 
 describe("public page metadata", () => {
