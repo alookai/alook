@@ -14,7 +14,8 @@ import { serverProjectedQueryFn } from "@/hooks/community/use-servers"
 import { communityKeys } from "@/lib/query-keys"
 import { communityScopeAllowsAccess } from "@/stores/community/ws-store"
 
-const INBOX_IDLE_WARMUP_DELAY_MS = 1_000
+const INBOX_CHUNK_WARMUP_DELAY_MS = 1_000
+const INBOX_MESSAGES_WARMUP_DELAY_MS = 4_000
 const INBOX_IDLE_WARMUP_TIMEOUT_MS = 1_500
 
 type InboxWarmupTarget = { channelId: string; throughSeq: number; serverId?: string }
@@ -65,18 +66,26 @@ export function useInboxWarmup(
 
   useEffect(() => {
     if (isDataSaverEnabled() || typeof window === "undefined") return
-    let cancelIdle: (() => void) | undefined
-    const delayTimer = window.setTimeout(() => {
+    let cancelChunkIdle: (() => void) | undefined
+    let cancelMessagesIdle: (() => void) | undefined
+    const chunkTimer = window.setTimeout(() => {
       if (isDataSaverEnabled()) return
-      cancelIdle = scheduleIdleTask(() => {
+      cancelChunkIdle = scheduleIdleTask(() => {
         preloadChunk()
+      }, INBOX_IDLE_WARMUP_TIMEOUT_MS)
+    }, INBOX_CHUNK_WARMUP_DELAY_MS)
+    const messagesTimer = window.setTimeout(() => {
+      if (isDataSaverEnabled()) return
+      cancelMessagesIdle = scheduleIdleTask(() => {
         const topTarget = targetsRef.current[0]
         if (topTarget) prefetchInboxUnreadTargets(queryClient, [topTarget])
       }, INBOX_IDLE_WARMUP_TIMEOUT_MS)
-    }, INBOX_IDLE_WARMUP_DELAY_MS)
+    }, INBOX_MESSAGES_WARMUP_DELAY_MS)
     return () => {
-      window.clearTimeout(delayTimer)
-      cancelIdle?.()
+      window.clearTimeout(chunkTimer)
+      window.clearTimeout(messagesTimer)
+      cancelChunkIdle?.()
+      cancelMessagesIdle?.()
     }
   }, [preloadChunk, queryClient])
 

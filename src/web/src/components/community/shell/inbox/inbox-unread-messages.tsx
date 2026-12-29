@@ -150,7 +150,7 @@ export function InboxUnreadMessages({
   const messagesContainerRef = useRef<HTMLDivElement | null>(null)
   const { visibleCount, hasHiddenEarlier } = useInboxProgressiveTail(channelId, flattened.length, messagesContainerRef)
   const visibleFlattened = useMemo(
-    () => (hasHiddenEarlier ? flattened.slice(flattened.length - visibleCount) : flattened),
+    () => (hasHiddenEarlier ? flattened.slice(0, visibleCount) : flattened),
     [flattened, hasHiddenEarlier, visibleCount],
   )
   useInboxArrivalMotion(channelId, messageKeys, messagesContainerRef)
@@ -232,7 +232,7 @@ export function InboxUnreadMessages({
         </Button>
       </div>
     )}
-    {query.hasEarlierUnread && !hasHiddenEarlier && (
+    {query.hasEarlierUnread && (
       <div
         data-slot="inbox-earlier-unread-banner"
         className="cursor-pointer rounded-lg bg-muted/60 px-2.5 py-1.5 text-center text-xs font-medium text-muted-foreground transition-colors hover:bg-muted"

@@ -142,7 +142,7 @@ afterEach(() => {
 })
 
 describe("Desktop Inbox open performance regressions", () => {
-  it("mounts only the latest 8 unread messages first and hydrates 30 while preserving scroll", async () => {
+  it("mounts only the first 8 unread messages first and appends the remaining 22 with 0 scroll shift", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     const rafCallbacks: FrameRequestCallback[] = []
     const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
@@ -170,16 +170,12 @@ describe("Desktop Inbox open performance regressions", () => {
 
       const initialRows = view.container.querySelectorAll("[data-inbox-message-key]")
       expect(initialRows).toHaveLength(INBOX_INITIAL_TAIL_ITEMS)
-      expect(initialRows[0]).toHaveAttribute("data-inbox-message-key", "msg:id:m-23")
-      expect(initialRows[initialRows.length - 1]).toHaveAttribute("data-inbox-message-key", "msg:id:m-30")
-      expect(view.container.querySelector('[data-slot="inbox-earlier-unread-banner"]')).toBeNull()
+      expect(initialRows[0]).toHaveAttribute("data-inbox-message-key", "msg:id:m-1")
+      expect(initialRows[initialRows.length - 1]).toHaveAttribute("data-inbox-message-key", "msg:id:m-8")
+      expect(view.container.querySelector('[data-slot="inbox-earlier-unread-banner"]')).not.toBeNull()
 
       const viewport = view.getByTestId("inbox-viewport")
       let mockScrollTop = 80
-      Object.defineProperty(viewport, "scrollHeight", {
-        configurable: true,
-        get: () => view.container.querySelectorAll("[data-inbox-message-key]").length * 50,
-      })
       Object.defineProperty(viewport, "scrollTop", {
         configurable: true,
         get: () => mockScrollTop,
@@ -191,16 +187,19 @@ describe("Desktop Inbox open performance regressions", () => {
       act(() => {
         for (const cb of rafCallbacks.splice(0)) cb(16)
       })
+      act(() => {
+        for (const cb of rafCallbacks.splice(0)) cb(32)
+      })
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(450)
+        await vi.advanceTimersByTimeAsync(150)
       })
 
       const hydratedRows = view.container.querySelectorAll("[data-inbox-message-key]")
       expect(hydratedRows).toHaveLength(30)
       expect(hydratedRows[0]).toHaveAttribute("data-inbox-message-key", "msg:id:m-1")
-      expect(view.container.querySelector('[data-slot="inbox-earlier-unread-banner"]')).not.toBeNull()
-      // Scroll anchor preserved: 22 prepended rows * 50px = +1100px shift (80 -> 1180).
-      expect(mockScrollTop).toBe(1180)
+      expect(hydratedRows[29]).toHaveAttribute("data-inbox-message-key", "msg:id:m-30")
+      // Appending below the initial 8 preserves restored scrollTop with exact 0px shift.
+      expect(mockScrollTop).toBe(80)
       view.unmount()
     } finally {
       rafSpy.mockRestore()
@@ -209,7 +208,7 @@ describe("Desktop Inbox open performance regressions", () => {
     }
   })
 
-  it("hydrates earlier unread messages immediately when user scrolls near the top of the card", async () => {
+  it("hydrates remaining unread messages immediately when user scrolls the card viewport", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 1)
     const qc = new QueryClient()

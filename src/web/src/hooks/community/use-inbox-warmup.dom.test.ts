@@ -65,7 +65,13 @@ describe("useInboxWarmup", () => {
       expect(preloadChunk).not.toHaveBeenCalled()
       expect(apiFetchMock).not.toHaveBeenCalled()
 
+      // JS chunk preloads after 1s + idle without prematurely fetching unread /messages
       await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+      expect(preloadChunk).toHaveBeenCalledTimes(1)
+      expect(apiFetchMock).not.toHaveBeenCalled()
+
+      // Top-1 unread /messages prefetches after 4s + idle
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
       expect(preloadChunk).toHaveBeenCalledTimes(1)
       expect(apiFetchMock).toHaveBeenCalledTimes(1)
       expect(apiFetchMock).toHaveBeenCalledWith(
