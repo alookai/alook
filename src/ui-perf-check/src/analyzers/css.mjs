@@ -603,11 +603,17 @@ function extractTargetCompoundSelector(selector) {
   for (let i = 0; i < selector.length; i++) {
     const ch = selector[i]
     if (quote) {
-      if (ch === '\\') { i += 1; continue }
+      if (ch === '\\') {
+        i += 1
+        continue
+      }
       if (ch === quote) quote = null
       continue
     }
-    if (ch === '"' || ch === "'") { quote = ch; continue }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      continue
+    }
     if (ch === '(') depthParen += 1
     else if (ch === ')') depthParen = Math.max(0, depthParen - 1)
     else if (ch === '[') depthBracket += 1

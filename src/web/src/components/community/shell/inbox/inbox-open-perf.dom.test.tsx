@@ -698,6 +698,7 @@ describe("Inbox open perf & rear card lazy-mount contracts", () => {
     view.rerender(<MorphHarness open={false} mountPortal={false} positionerOpacity="0" />)
     view.rerender(<MorphHarness open={true} mountPortal={true} positionerOpacity="0" />)
     await Promise.resolve()
+    await Promise.resolve()
     expect(rafQueue.length).toBeGreaterThan(0)
     const pendingId = rafQueue[0]!.id
     view.rerender(<MorphHarness open={false} mountPortal={false} positionerOpacity="0" />)

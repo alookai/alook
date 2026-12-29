@@ -1313,9 +1313,10 @@ it("clears desktop tab bridge and triggers document update discovery when LazyDe
   mocks.currentHref.current = "/c/channels/s1/c1"
   const view = render(createElement(ShellFrame, { ...baseProps, frameHref: "/c/channels/s1/c1" }))
   try {
-    expect(mocks.desktopTabsLoadControl.current?.onFailure).toBeTypeOf("function")
+    const loadControl = mocks.desktopTabsLoadControl.current as { onFailure?: () => void } | null
+    expect(loadControl?.onFailure).toBeTypeOf("function")
     act(() => {
-      mocks.desktopTabsLoadControl.current?.onFailure?.()
+      loadControl?.onFailure?.()
     })
     expect(mocks.discoverDocumentUpdate).toHaveBeenCalledWith({ reloadIfClean: true, force: true })
   } finally {

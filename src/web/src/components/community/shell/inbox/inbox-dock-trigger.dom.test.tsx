@@ -364,16 +364,16 @@ describe("selectInboxPinnedDms", () => {
         />,
       )
       fireEvent.pointerDown(view.getByTestId(tid.inboxTrigger), { button: 0, pointerType: "mouse" })
-      const addedPointerUp = addSpy.mock.calls.filter(([type]) => type === "pointerup").length
-      const addedPointerCancel = addSpy.mock.calls.filter(([type]) => type === "pointercancel").length
+      const addedPointerUp = addSpy.mock.calls.filter(([type]) => String(type) === "pointerup").length
+      const addedPointerCancel = addSpy.mock.calls.filter(([type]) => String(type) === "pointercancel").length
       expect(addedPointerUp).toBeGreaterThanOrEqual(1)
       expect(addedPointerCancel).toBeGreaterThanOrEqual(1)
 
       view.unmount()
-      expect(removeSpy.mock.calls.filter(([type]) => type === "pointerup").length).toBeGreaterThanOrEqual(
+      expect(removeSpy.mock.calls.filter(([type]) => String(type) === "pointerup").length).toBeGreaterThanOrEqual(
         addedPointerUp,
       )
-      expect(removeSpy.mock.calls.filter(([type]) => type === "pointercancel").length).toBeGreaterThanOrEqual(
+      expect(removeSpy.mock.calls.filter(([type]) => String(type) === "pointercancel").length).toBeGreaterThanOrEqual(
         addedPointerCancel,
       )
 
