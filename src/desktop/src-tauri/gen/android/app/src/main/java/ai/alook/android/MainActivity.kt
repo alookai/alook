@@ -217,6 +217,8 @@ class MainActivity : TauriActivity() {
         mainWebView = webView
         val ipcGeneration = ipcDispatcher.invalidate()
         webView.setBackgroundColor(Color.TRANSPARENT)
+        webView.settings.javaScriptCanOpenWindowsAutomatically = false
+        webView.settings.setSupportMultipleWindows(false)
         webView.addOnLayoutChangeListener(gestureLayoutListener)
         ViewCompat.setOnApplyWindowInsetsListener(webView) { _, insets ->
             val chromeTypes = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()

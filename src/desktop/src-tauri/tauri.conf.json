@@ -23,7 +23,7 @@
   },
   "app": {
     "withGlobalTauri": true,
-    "macOSPrivateApi": true,
+    "macOSPrivateApi": false,
     "windows": [
       {
         "label": "main",
@@ -46,6 +46,7 @@
       }
     ],
     "security": {
+      "csp": "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'",
       "capabilities": [
         "desktop-capability",
         "native-geometry",

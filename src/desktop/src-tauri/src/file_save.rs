@@ -213,6 +213,100 @@ fn valid_mime(mime: &str) -> bool {
         })
 }
 
+pub(crate) fn ensure_non_symlink_dir(dir: &Path) -> Result<(), String> {
+    if let Ok(meta) = fs::symlink_metadata(dir) {
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err("Save storage unavailable".into());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+            if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0) != 0 {
+                return Err("Save storage unavailable".into());
+            }
+        }
+    } else {
+        fs::create_dir_all(dir).map_err(|_| "Save storage unavailable")?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+            .map_err(|_| "Save storage unavailable")?;
+    }
+    Ok(())
+}
+
+pub(crate) fn ensure_regular_single_link_path(path: &Path) -> Result<(), String> {
+    let meta = fs::symlink_metadata(path).map_err(|_| "Save storage unavailable")?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("Invalid file link".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return Err("Invalid file link".into());
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0) != 0 {
+            return Err("Invalid file link".into());
+        }
+        let file = File::open(path).map_err(|_| "Invalid file link")?;
+        ensure_single_link_handle(&file, path)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn ensure_single_link_handle(file: &File, path: &Path) -> Result<(), String> {
+    let handle_meta = file.metadata().map_err(|_| "Save storage unavailable")?;
+    if !handle_meta.is_file() {
+        return Err("Invalid file link".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let path_meta = fs::symlink_metadata(path).map_err(|_| "Save storage unavailable")?;
+        if path_meta.file_type().is_symlink()
+            || handle_meta.nlink() != 1
+            || path_meta.nlink() != 1
+            || handle_meta.dev() != path_meta.dev()
+            || handle_meta.ino() != path_meta.ino()
+        {
+            return Err("Invalid file link".into());
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT,
+        };
+        let path_meta = fs::symlink_metadata(path).map_err(|_| "Save storage unavailable")?;
+        if path_meta.file_type().is_symlink()
+            || (path_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0) != 0
+        {
+            return Err("Invalid file link".into());
+        }
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }
+            .map_err(|_| "Save storage unavailable")?;
+        if info.nNumberOfLinks != 1
+            || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0) != 0
+        {
+            return Err("Invalid file link".into());
+        }
+    }
+    Ok(())
+}
+
 pub struct Transfer {
     pub metadata: Begin,
     pub path: PathBuf,
@@ -241,13 +335,7 @@ impl Transfer {
         {
             return Err("Invalid file metadata".into());
         }
-        fs::create_dir_all(root).map_err(|_| "Save storage unavailable")?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(root, fs::Permissions::from_mode(0o700))
-                .map_err(|_| "Save storage unavailable")?;
-        }
+        ensure_non_symlink_dir(root)?;
         let path = root.join(format!("{}.partial", metadata.attempt_id));
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
@@ -259,6 +347,11 @@ impl Transfer {
         let file = options
             .open(&path)
             .map_err(|_| "Save storage unavailable")?;
+        if let Err(err) = ensure_single_link_handle(&file, &path) {
+            drop(file);
+            let _ = fs::remove_file(&path);
+            return Err(err);
+        }
         Ok(Self {
             metadata,
             path,
@@ -405,6 +498,33 @@ mod tests {
             url: None,
         })
         .is_err());
+    }
+    #[test]
+    fn rejects_hardlinks_and_symlinked_staging_directories() {
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random).unwrap();
+        let root = std::env::temp_dir().join(format!("alook-link-test-{:x?}", random));
+        fs::create_dir_all(&root).unwrap();
+        let file_a = root.join("a.bin");
+        let file_b = root.join("b.bin");
+        fs::write(&file_a, b"data").unwrap();
+        assert!(ensure_regular_single_link_path(&file_a).is_ok());
+
+        fs::hard_link(&file_a, &file_b).unwrap();
+        assert!(ensure_regular_single_link_path(&file_a).is_err());
+        let handle = File::open(&file_a).unwrap();
+        assert!(ensure_single_link_handle(&handle, &file_a).is_err());
+        drop(handle);
+
+        #[cfg(unix)]
+        {
+            let real_dir = root.join("real");
+            let sym_dir = root.join("sym");
+            fs::create_dir_all(&real_dir).unwrap();
+            std::os::unix::fs::symlink(&real_dir, &sym_dir).unwrap();
+            assert!(ensure_non_symlink_dir(&sym_dir).is_err());
+        }
+        let _ = fs::remove_dir_all(&root);
     }
     fn transfer(size: Option<u64>) -> Transfer {
         let mut random = [0u8; 16];
