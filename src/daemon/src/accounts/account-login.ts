@@ -173,8 +173,11 @@ export class AccountLoginManager {
       let execArgs = spec.args;
       if (spec.shell) {
         assertSafeWindowsShellArgs(spec.command, spec.args);
+        if (spec.args.some((arg) => arg.includes('"'))) return undefined;
         command = quoteWindowsShimCommand(spec.command, this.platform);
-        execArgs = spec.args.map((arg) => (/\s/.test(arg) ? `"${arg.replace(/(\\+)$/, "$1$1")}"` : arg));
+        execArgs = spec.args.map((arg) =>
+          arg.length === 0 || /[\s(),;=]/.test(arg) ? `"${arg.replace(/(\\+)$/, "$1$1")}"` : arg,
+        );
       }
       const res = await (this.opts.execStatusCommand ?? execFileAsync)(command, execArgs, {
         encoding: "utf8",
@@ -289,7 +292,8 @@ export class AccountLoginManager {
 
       const baseArgs = pool === "claude" ? ["auth", "login", "--claudeai"]
         : pool === "codex" ? ["login", "-c", "cli_auth_credentials_store=file", "--device-auth"]
-        : pool === "agy" ? ["--gemini_dir", prep.stagingDir!, "--app_data_dir", "antigravity-cli", "login", "--no-browser"]
+        : pool === "agy"
+          ? ["--gemini_dir", prep.stagingDir!, "--app_data_dir", agyAppDataDir(prep.env), "login", "--no-browser"]
         : pool === "devin" ? ["auth", "login", "--force-manual-token-flow"]
         : ["auth", "list"];
       const spawnSpec = this.resolvePoolSpawn(pool, baseArgs);

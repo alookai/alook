@@ -9,11 +9,12 @@ const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const ANSI_ESCAPE_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 const LOGIN_CODE_INVALID_RE = /(?:invalid_grant|malformed auth code|invalid(?: authorization)? code|code.*(?:expired|invalid|rejected)|bad verification code)/i;
 const LOGIN_NETWORK_ERROR_RE = /(?:network error|\beof\b|econnrefused|econnreset|etimedout|enotfound|ehostunreach|enetunreach|proxyconnect|tls:|x509:|fetch failed|dial tcp|socket hang up|connection reset)/i;
+const DEFAULT_AGY_APP_DIR = agyAppDataDir({});
 const AGY_SEEDED_FILES = new Set([
   "settings.json",
   "AGENTS.md",
-  "antigravity-cli/settings.json",
-  "antigravity-cli/installation_id",
+  `${DEFAULT_AGY_APP_DIR}/settings.json`,
+  `${DEFAULT_AGY_APP_DIR}/installation_id`,
   ".gemini/settings.json",
   ".gemini/AGENTS.md",
 ]);

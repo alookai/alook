@@ -389,8 +389,19 @@ describe("default account email credential readers", () => {
       execStatusCommand: winExecSpy,
     });
     await expect(winMgr.readDefaultAgyLoginEmail({ GEMINI_HOME: "~/bad&calc.exe" })).resolves.toBeUndefined();
-    await expect(winMgr.readDefaultAgyLoginEmail({ AGY_APP_DATA_DIR: "slot|whoami" })).resolves.toBeUndefined();
-    await expect(winMgr.readDefaultAgyLoginEmail({ AGY_APP_DATA_DIR: 'bad"quote' })).resolves.toBeUndefined();
+    for (const badVal of [
+      "slot|whoami",
+      'bad"quote',
+      '{"fastMode":true}',
+      "%COMSPEC%",
+      "!PATH!",
+      "a^b",
+      "a<b",
+      "a>b",
+      "line1\r\nline2",
+    ]) {
+      await expect(winMgr.readDefaultAgyLoginEmail({ AGY_APP_DATA_DIR: badVal })).resolves.toBeUndefined();
+    }
     expect(winExecSpy).not.toHaveBeenCalled();
 
     const unsafeCmdWinMgr = new AccountLoginManager({
@@ -405,7 +416,7 @@ describe("default account email credential readers", () => {
 
     await expect(winMgr.readDefaultAgyLoginEmail({
       GEMINI_HOME: "~/My Gemini",
-      AGY_APP_DATA_DIR: "my app data",
+      AGY_APP_DATA_DIR: "C:\\Users\\alice\\My Dir\\",
     })).resolves.toBe("win@agy.test");
     expect(winExecSpy).toHaveBeenCalledTimes(1);
     expect(winExecSpy.mock.calls[0]?.[0]).toBe('"C:\\Program Files\\Antigravity\\agy.cmd"');
@@ -413,10 +424,33 @@ describe("default account email credential readers", () => {
       "--gemini_dir",
       `"${join(dir, "My Gemini")}"`,
       "--app_data_dir",
-      '"my app data"',
+      '"C:\\Users\\alice\\My Dir\\\\"',
       "login",
       "--status",
     ]);
     expect(winExecSpy.mock.calls[0]?.[2]).toMatchObject({ shell: true });
+
+    // Delimiters ( ) ; , = without spaces are quoted on both command and args
+    const delimCmdWinMgr = new AccountLoginManager({
+      store,
+      hostHomeDir: dir,
+      platform: "win32",
+      resolveCommand: () => "C:\\Tools(x86)\\a;b,c=d\\agy.cmd",
+      execStatusCommand: winExecSpy,
+    });
+    await expect(delimCmdWinMgr.readDefaultAgyLoginEmail({
+      GEMINI_HOME: "~/dir(1);x,y=z",
+      AGY_APP_DATA_DIR: "slot(2);a,b=c",
+    })).resolves.toBe("win@agy.test");
+    expect(winExecSpy).toHaveBeenCalledTimes(2);
+    expect(winExecSpy.mock.calls[1]?.[0]).toBe('"C:\\Tools(x86)\\a;b,c=d\\agy.cmd"');
+    expect(winExecSpy.mock.calls[1]?.[1]).toEqual([
+      "--gemini_dir",
+      `"${join(dir, "dir(1);x,y=z")}"`,
+      "--app_data_dir",
+      '"slot(2);a,b=c"',
+      "login",
+      "--status",
+    ]);
   });
 });
