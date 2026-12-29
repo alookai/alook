@@ -491,10 +491,7 @@ function buildPillarMirrorMd({
   ].join("\n");
 }
 
-function buildCampaignLandingMd(
-  variant: CampaignLandingVariant,
-  siteUrl: string = MARKDOWN_SITE_URL,
-): string {
+function buildCampaignLandingMd(variant: CampaignLandingVariant): string {
   const page = CAMPAIGN_LANDING_PAGES[variant];
   return buildPillarMirrorMd({
     title: page.meta.title,
@@ -503,7 +500,7 @@ function buildCampaignLandingMd(
     highlightsHeading: m.seo_md_campaign_highlights_heading(),
     values: page.values,
     pillar: CAMPAIGN_PILLAR_CONTENT[variant],
-    siteUrl,
+    siteUrl: MARKDOWN_SITE_URL,
   });
 }
 

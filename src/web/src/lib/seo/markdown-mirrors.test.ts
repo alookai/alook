@@ -28,6 +28,7 @@ import {
   buildAgentRuntimeMd,
   buildAgentsMd,
   buildCompareMd,
+  buildDiscordAlternativeMd,
   buildIndexMd,
   buildPricingMd,
   buildSecurityMd,
@@ -176,5 +177,8 @@ describe("markdown mirror builders and static-export routes", () => {
       expect(discordBody).toContain(`### ${faq.question}`);
       expect(discordBody).toContain(faq.answer);
     }
+    expect(buildDiscordAlternativeMd("http://localhost:3000")).toContain(
+      "http://localhost:3000/discord-alternative",
+    );
   });
 });
