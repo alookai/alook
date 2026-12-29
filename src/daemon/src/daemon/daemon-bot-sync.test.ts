@@ -1315,7 +1315,9 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       expect(await recovery.deliverLocalMessage("bot_same_rev_rec", { id: "sr_1", text: "wake" })).toBe(true);
       expect(manager.agentRuntimeConfig("bot_same_rev_rec")?.runtime).toBe("codex");
 
-      // 3h. Remove -> immediate re-add before live stopWork settles clears pre-removal config without clobbering new.
+      // 3h. Remove -> immediate re-add before live stopWork settles clears state/activeSpawnState synchronously:
+      //     (a) zero zombie status:"running" or old sessionId, (b) updateRuntimeConfig returns "saved_for_start",
+      //     (c) old stop settling never strips the re-added bot's unread wake.
       const slowStopGate = makeDeferred<void>();
       const slowStopSession = fakeSession({ immediateStart: true, closeOnStop: false });
       const origStop = slowStopSession.stop.bind(slowStopSession);
@@ -1323,6 +1325,9 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         await slowStopGate.promise;
         return origStop(input);
       };
+      const newWakeGate = makeDeferred<DaemonAgentSession>();
+      const droppedLaunchIds: string[] = [];
+      let spawnTurn = 0;
       const readdMgr = new AgentProcessManager({
         driverFor: (_agentId, cfg) => ({ id: cfg?.runtime ?? "claude" }) as never,
         baseContextFor: (agentId) => ({
@@ -1330,7 +1335,15 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
           workingDirectory: tmpDir,
           credentialProxy: { broker, proxyUrl: "http://127.0.0.1:1", runnerKey: "crk_readd", capabilities: ["read"] },
         }),
-        sessionFactory: () => slowStopSession as unknown as DaemonAgentSession,
+        sessionFactory: () => {
+          spawnTurn += 1;
+          return spawnTurn === 1
+            ? (slowStopSession as unknown as DaemonAgentSession)
+            : newWakeGate.promise;
+        },
+        onUnreadDropped: (_agentId, launchId) => {
+          if (launchId) droppedLaunchIds.push(launchId);
+        },
         logger: taggedStubLogger(),
       });
       const readdSync = createDaemonBotSync({
@@ -1352,15 +1365,21 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         sessionId: "old_resume_sid",
         launchId: "l_old_live",
       });
-      readdMgr.deliver("bot_readd_live", { id: "m_old", text: "wake" });
+      readdMgr.deliver("bot_readd_live", {
+        id: "m_old",
+        text: "wake",
+        includeWakeFooter: true,
+        unreadLaunchId: "old_unread_1",
+      });
       await vi.waitFor(() => expect(readdMgr.hasLiveSession("bot_readd_live")).toBe(true));
 
-      // Remove while live -> pre-removal config is cleared synchronously before stop settles.
+      // Remove while live -> state.agents, activeSpawnState, and pre-removal config cleared synchronously.
       readdSync.handleBotFrame({ type: "bot:removed", botId: "bot_readd_live" });
+      expect(readdMgr.snapshot().agents.bot_readd_live).toBeUndefined();
       expect(readdMgr.agentRuntimeConfig("bot_readd_live")).toBeNull();
       expect(readdMgr.hasLiveSession("bot_readd_live")).toBe(false);
 
-      // Immediately re-add with a DIFFERENT runtime at the SAME revision before stopWork resolves.
+      // Immediately re-add and push runtime_config_update before old stopWork resolves -> "saved_for_start".
       readdSync.handleBotFrame({
         type: "bot:added",
         botId: "bot_readd_live",
@@ -1369,15 +1388,112 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         ownerName: "Owner",
         ownerDiscriminator: "0001",
       });
-      readdMgr.register("bot_readd_live", {
-        runtimeConfig: makeRuntimeConfig({ runtime: "codex", runtimeConfigRevision: 1 }),
-        launchId: "l_new_live",
+      const cfgRes = await readdMgr.updateRuntimeConfig(
+        "bot_readd_live",
+        makeRuntimeConfig({ runtime: "codex", runtimeConfigRevision: 1 }),
+      );
+      expect(cfgRes).toBe("saved_for_start");
+      readdMgr.register("bot_readd_live", { launchId: "l_new_live" });
+      expect(readdMgr.snapshot().agents.bot_readd_live?.status).toBe("idle");
+      expect(readdMgr.snapshot().agents.bot_readd_live?.sessionId).toBeNull();
+      readdMgr.deliver("bot_readd_live", {
+        id: "m_new_unread",
+        text: "new wake",
+        includeWakeFooter: true,
+        unreadLaunchId: "new_unread_1",
       });
+      expect(readdMgr.snapshot().agents.bot_readd_live?.status).toBe("starting");
+
+      // Settling old stop & exit must NOT drop new_unread_1 or clobber new config/state.
       slowStopGate.resolve();
+      await slowStopSession.fire("exit", { reason: "requested", code: 0 });
       await Promise.resolve();
       await Promise.resolve();
       expect(readdMgr.agentRuntimeConfig("bot_readd_live")?.runtime).toBe("codex");
-      await slowStopSession.fire("exit", { reason: "requested", code: 0 });
+      expect(readdMgr.snapshot().agents.bot_readd_live?.status).toBe("starting");
+      expect(droppedLaunchIds).not.toContain("new_unread_1");
+
+      // 3i. Local/IM delivery while bot is status:"starting" delivers directly without forgetAgent/register,
+      //     preventing Conflicting runtime config throws and launchId overwrite.
+      const startGate = makeDeferred<DaemonAgentSession>();
+      const startMgr = new AgentProcessManager({
+        driverFor: (_agentId, cfg) => ({ id: cfg?.runtime ?? "claude" }) as never,
+        baseContextFor: (agentId) => ({
+          agentId,
+          workingDirectory: tmpDir,
+          credentialProxy: { broker, proxyUrl: "http://127.0.0.1:1", runnerKey: "crk_start", capabilities: ["read"] },
+        }),
+        sessionFactory: () => startGate.promise,
+        logger: taggedStubLogger(),
+      });
+      startMgr.register("bot_starting_im", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "claude", runtimeConfigRevision: 1 }),
+        launchId: "l_orig_start",
+      });
+      startMgr.deliver("bot_starting_im", { id: "boot_1", text: "boot" });
+      expect(startMgr.snapshot().agents.bot_starting_im?.status).toBe("starting");
+      expect(startMgr.hasLiveSession("bot_starting_im")).toBe(false);
+
+      const startBot: DaemonBot = {
+        ...makeBot("bot_starting_im"),
+        runtime: "codex",
+        modelName: "gpt-5",
+        runtimeConfigRevision: 1,
+      };
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+        if (String(input).endsWith("/enroll-agent")) {
+          return new Response(JSON.stringify({ runnerKey: "crk_start" }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ bots: [startBot] }), { status: 200 });
+      }));
+      await botSync.refreshBotCache();
+
+      const startIm = createDaemonImConnectorManager({
+        stateRootDir: tmpDir,
+        serverUrl: "http://daemon-bot-sync.test",
+        machineKey: "cmk_test",
+        stopSignal: new AbortController().signal,
+        log: taggedStubLogger(),
+        isStopping: () => false,
+        getChannel: () => null,
+        getManager: () => startMgr,
+        getRouter: () => null,
+        getBotSync: () => botSync,
+      });
+      const deliverStartIm = (
+        startIm as unknown as {
+          opts: { onDeliverImEvent: (botId: string, promptLine: string) => Promise<void> };
+        }
+      ).opts.onDeliverImEvent;
+      await expect(deliverStartIm("bot_starting_im", "[IM] while starting")).resolves.toBeUndefined();
+
+      const startRecovery = createDaemonRecovery({
+        serverUrl: "http://daemon-bot-sync.test",
+        machineKey: "cmk_test",
+        stopSignal: new AbortController().signal,
+        log: taggedStubLogger(),
+        botSync,
+        isStopping: () => false,
+        getManager: () => startMgr,
+        cancelFollowHydrationRetry: vi.fn(),
+        getFollowMutationGeneration: () => 0,
+        fetchBotFollowsHttp: async () => ({ ok: true, follows: {} }),
+        applyFollowSnapshot: vi.fn(),
+        scheduleFollowHydrationRetry: vi.fn(),
+      });
+      expect(
+        await startRecovery.deliverLocalMessage("bot_starting_im", { id: "loc_start_1", text: "[Local] starting" }),
+      ).toBe(true);
+      expect(startMgr.auditContext("bot_starting_im").launchId).toBe("l_orig_start");
+      expect(startMgr.agentRuntimeConfig("bot_starting_im")?.runtime).toBe("claude");
+      expect(startMgr.snapshot().agents.bot_starting_im?.inbox.map((m) => m.text)).toEqual([
+        "[IM] while starting",
+        "[Local] starting",
+      ]);
+
+      newWakeGate.resolve(fakeSession({ immediateStart: true, closeOnStop: true }) as unknown as DaemonAgentSession);
+      startGate.resolve(fakeSession({ immediateStart: true, closeOnStop: true }) as unknown as DaemonAgentSession);
+      await startMgr.stopAll();
       await readdMgr.stopAll();
       await manager.stopAll();
     } finally {

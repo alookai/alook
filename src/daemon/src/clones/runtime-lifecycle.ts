@@ -317,42 +317,6 @@ export function syncOwnerDmThreadTitleInHost(
   return true;
 }
 
-export async function recoverCloneOwnerDm(
-  host: CloneLifecycleHost, agentId: string, runnerKey: string, record: LocalCloneRecord,
-): Promise<void> {
-  if (record.ownerDmChannelId || !runnerKey) return;
-  if (host.isClosing() || !host.resolveMainAgent(agentId)) return;
-  const startEpoch = host.clearEpochs.get(agentId) ?? 0;
-  const freshDm = await createOwnerDmThread(
-    host.broker.upstreamBaseUrl,
-    agentId,
-    runnerKey,
-    record.purpose,
-    host.ownerDmHttp,
-  );
-  if (!freshDm) return;
-  if (host.isClosing()) {
-    host.store.addPendingOwnerDmDelete(agentId, freshDm.channelId);
-    return;
-  }
-  const hasMain = Boolean(host.resolveMainAgent(agentId));
-  if ((host.clearEpochs.get(agentId) ?? 0) !== startEpoch || !hasMain) {
-    if (hasMain) {
-      host.store.addPendingOwnerDmDelete(agentId, freshDm.channelId);
-      void host.drainPendingOwnerDmDeletes?.(agentId);
-    }
-    return;
-  }
-  const bound = host.store.setCloneOwnerDm(agentId, record.handle, freshDm);
-  if (!bound) {
-    host.store.addPendingOwnerDmDelete(agentId, freshDm.channelId);
-    void host.drainPendingOwnerDmDeletes?.(agentId);
-    return;
-  }
-  record.ownerDmChannelId = bound.ownerDmChannelId;
-  record.ownerDmRef = bound.ownerDmRef;
-}
-
 export async function recoverCloneInHost(
   host: CloneLifecycleHost,
   agentId: string,

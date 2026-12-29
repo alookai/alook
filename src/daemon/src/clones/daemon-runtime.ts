@@ -8,6 +8,7 @@ import type { MemoryTokenTelemetryEvent } from "../memory/size-reminder.js";
 import type { CredentialBroker } from "../credentials/credential-broker.js";
 import {
   buildBotRuntimeConfig,
+  hasLiveOrStartingSession,
   shouldKeepExistingRuntimeConfig,
   type DaemonBot,
 } from "../daemon/daemon-types.js";
@@ -82,7 +83,7 @@ export function createDaemonLocalCloneRuntime(
 
   const deliverLocalPromptToMain = async (agentId: string, message: AgentMsg): Promise<boolean> => {
     const manager = deps.getManager();
-    if (manager?.hasLiveSession(agentId)) {
+    if (manager && hasLiveOrStartingSession(manager, agentId)) {
       try {
         return (
           manager.deliver(agentId, message)
@@ -134,7 +135,7 @@ export function createDaemonLocalCloneRuntime(
       const runnerKey = deps.getEnrolledKey(agentId);
       if (!botMeta || !runnerKey) return null;
       const manager = deps.getManager();
-      const hasLiveMain = manager?.hasLiveSession(agentId) ?? false;
+      const hasLiveMain = hasLiveOrStartingSession(manager, agentId);
       const agentState = hasLiveMain ? manager?.snapshot().agents[agentId] : undefined;
       const working = agentState ? isActivelyWorking(agentState) : false;
       const idle =
@@ -170,7 +171,7 @@ export function createDaemonLocalCloneRuntime(
       let botMeta = deps.getBot(agentId);
       let runnerKey = deps.getEnrolledKey(agentId);
       let manager = deps.getManager();
-      let hasLiveMain = manager?.hasLiveSession(agentId) ?? false;
+      let hasLiveMain = hasLiveOrStartingSession(manager, agentId);
       if (
         !hasLiveMain
         && !botMeta?.runtime
@@ -184,7 +185,7 @@ export function createDaemonLocalCloneRuntime(
         botMeta = deps.getBot(agentId);
         runnerKey = deps.getEnrolledKey(agentId);
         manager = deps.getManager();
-        hasLiveMain = manager?.hasLiveSession(agentId) ?? false;
+        hasLiveMain = hasLiveOrStartingSession(manager, agentId);
       }
       const liveRuntimeConfig = pickManagerRuntimeConfig(manager, agentId, botMeta, hasLiveMain);
       const fallbackBackend = hasLiveMain ? manager?.agentBackendId(agentId) : null;

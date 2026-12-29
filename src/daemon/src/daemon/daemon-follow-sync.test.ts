@@ -90,6 +90,13 @@ describe("daemon-follow-sync A2-P1-5 removal fencing & live-session delivery", (
             pendingAdmissions: [],
             inbox: [],
           },
+          bot_starting: {
+            status: "starting",
+            resetting: false,
+            execution: { sessionInstanceId: null, lease: { state: "detached" } },
+            pendingAdmissions: [],
+            inbox: [],
+          },
           bot_idle: {
             status: "idle",
             resetting: false,
@@ -183,10 +190,16 @@ describe("daemon-follow-sync A2-P1-5 removal fencing & live-session delivery", (
     releaseMidFetch(Response.json({ follows: { bot_mid_gone: [makeFollowEntry("ch_m", "/S#1/m")] } }));
     expect(await midSyncPromise).toEqual([]);
 
-    // 5. Direct watchdog deliver when stopping returns false without touching manager or local delivery.
+    // 5. Starting (non-live) session delivers directly via manager.deliver without falling back to deliverLocalMessage.
+    activeBots.add("bot_starting");
+    expect(watchdog.options.deliver("bot_starting", { id: "m_start", text: "follow while starting" })).toBe(true);
+    expect(managerDeliver).toHaveBeenCalledTimes(2);
+    expect(deliverLocalMessage).toHaveBeenCalledTimes(1);
+
+    // 6. Direct watchdog deliver when stopping returns false without touching manager or local delivery.
     stopping = true;
     expect(watchdog.options.deliver("bot_live", { id: "m1", text: "hi" })).toBe(false);
-    expect(managerDeliver).toHaveBeenCalledTimes(1);
+    expect(managerDeliver).toHaveBeenCalledTimes(2);
 
     followSync.stop();
   });

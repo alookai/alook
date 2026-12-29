@@ -59,6 +59,7 @@ import { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
 import { createDaemonTelemetry } from "./daemon-telemetry.js";
 import {
   createBuiltinDaemonSessionFactory,
+  hasLiveOrStartingSession,
   resolveDaemonAccountStoreOptions,
   type CreateDaemonOptions,
   type EmitBotAuditEventFn,
@@ -430,8 +431,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     deliver: (agentId, message) => (
       !botSync.hasBot(agentId)
         ? false
-        : managerRef?.hasLiveSession(agentId)
-          ? deliverToRegisteredAgent(managerRef, agentId, message)
+        : hasLiveOrStartingSession(managerRef, agentId)
+          ? deliverToRegisteredAgent(managerRef!, agentId, message)
           : recovery.deliverLocalMessage(agentId, message)
     ),
     onTelemetry: (event) => telemetry.recordOpTelemetry({ kind: "operation", name: "daemon.liveness_reminder", ...event }),

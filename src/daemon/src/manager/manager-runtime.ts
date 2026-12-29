@@ -389,26 +389,7 @@ export class AgentProcessManager {
       owner.discardEvents = true;
       this.activeSpawnState.delete(agentId);
     }
-    if (agentId in this.state.agents) {
-      const { [agentId]: _removed, ...restAgents } = this.state.agents;
-      this.state = {
-        ...this.state,
-        agents: restAgents,
-        activeDailyReset: this.state.activeDailyReset?.agentId === agentId
-          ? null
-          : this.state.activeDailyReset,
-      };
-    }
-    this.runtimeConfigs.delete(agentId);
-    this.appliedRuntimeConfigs.delete(agentId);
-    this.pendingRuntimeConfigUpdates.delete(agentId);
-    this.pendingAccountRollover.delete(agentId);
-    this.resumeSessions.delete(agentId);
-    this.launchIds.delete(agentId);
-    this.liveSessions.delete(agentId);
-    this.liveBackendIds.delete(agentId);
-    this.publishedAgentActivity.delete(agentId);
-    this.nonCleanEndMarker.delete(agentId);
+    configOps.clearAgentStateInHost(this.host, agentId);
     return true;
   }
   interrupt(agentId: string): Promise<void> { return configOps.interruptAgent(this.host, agentId); }

@@ -11,7 +11,6 @@ import { LocalCloneRuntime, type CloneManagedSession } from "./runtime.js";
 import {
   createOwnerDmThread,
   deleteOwnerDmThread,
-  recoverCloneOwnerDm,
   type OwnerDmHttpOptions,
 } from "./runtime-lifecycle.js";
 import { LocalClonesStore } from "./store.js";
@@ -1186,33 +1185,53 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     await slowDrain;
     expect(hRace.clones.store.listPendingOwnerDmDeletes("bot-1")).toEqual([]);
 
-    // P2-2: recoverCloneOwnerDm enqueues pending delete when clone is concurrently removed before setCloneOwnerDm
-    const hRec = await startHarness({
-      ownerDmHttp: { retryDelaysMs: [0, 0] },
-      upstreamHandler: (req, res) => {
-        if (req.method === "POST" && req.url === "/api/community/channels") {
-          res.writeHead(201, { "content-type": "application/json" });
-          res.end(JSON.stringify({ id: "ch_orphan_recover", ref: "/.dm/owner#1001/#14" }));
-          return true;
-        }
-        if (req.method === "DELETE" && req.url === "/api/community/channels/ch_orphan_recover") {
-          res.writeHead(503);
-          res.end();
-          return true;
-        }
-        return false;
+    // P2-2: recoverClone enqueues pending delete for newly created Owner DM when store.recoverClone throws
+    const recLimDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-clone-reclim-"));
+    cleanups.push(() => fs.rmSync(recLimDir, { recursive: true, force: true }));
+    const recLimMain = path.join(recLimDir, "main");
+    fs.mkdirSync(recLimMain, { recursive: true });
+    let limCall = 0;
+    const rtLim = new LocalCloneRuntime({
+      stateDir: path.join(recLimDir, "state"),
+      broker: new CredentialBroker({
+        upstreamBaseUrl: "http://127.0.0.1:1",
+        voucherDir: path.join(recLimDir, "vouchers"),
+      }),
+      storeOptions: { maxClonesPerAgent: 1 },
+      resolveMainAgent: () => ({
+        handle: "Elwira#8700",
+        name: "Elwira",
+        runnerKey: "rk_main",
+        online: true,
+        workingDirectory: recLimMain,
+      }),
+      openSession: async () => ({
+        backendId: "claude",
+        configuredModel: "claude-opus-4-6",
+        send: async () => {},
+        onEvent: () => () => {},
+        close: async () => {},
+      }),
+      deliverToMain: () => true,
+      ownerDmHttp: {
+        retryDelaysMs: [],
+        fetchImpl: async (_input, init) => {
+          if (init?.method === "DELETE") return new Response(null, { status: 503 });
+          limCall += 1;
+          if (limCall <= 2) return new Response(null, { status: 404 });
+          return new Response(
+            JSON.stringify({ id: "ch_orphan_recover", ref: "/.dm/owner#1001/#14" }),
+            { status: 201 },
+          );
+        },
       },
     });
-    const ghostRec = {
-      handle: "Elwira#8700#9999",
-      purpose: "Gone clone",
-      status: "idle" as const,
-      createdAt: "2026-12-27T00:00:00.000Z",
-      lastSpokeAt: Date.now(),
-    };
-    const host = (hRec.clones as unknown as { lifecycleHost: Parameters<typeof recoverCloneOwnerDm>[0] }).lifecycleHost;
-    await recoverCloneOwnerDm(host, "bot-1", "rk_main", ghostRec);
-    expect(hRec.clones.store.listPendingOwnerDmDeletes("bot-1")).toEqual(["ch_orphan_recover"]);
+    cleanups.push(() => rtLim.closeAll());
+    const cOld = await rtLim.createClone("bot-1", "First clone");
+    await rtLim.deleteClone("bot-1", cOld.handle);
+    await rtLim.createClone("bot-1", "Fills maxClonesPerAgent=1");
+    await expect(rtLim.recoverClone("bot-1", cOld.handle)).rejects.toThrow(/maximum concurrent clones/);
+    expect(rtLim.store.listPendingOwnerDmDeletes("bot-1")).toEqual(["ch_orphan_recover"]);
   });
 
   it(
