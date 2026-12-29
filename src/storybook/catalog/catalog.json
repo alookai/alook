@@ -2405,6 +2405,7 @@
       "application": "Web",
       "candidates": [
         "AgentHelpGallery",
+        "BotWebhooksSheet",
         "CreateBotSheet",
         "EditBotSheet"
       ],
@@ -2462,6 +2463,29 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/bots/bot-local-trigger-create-card.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotLocalTriggerCreateCard"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-bot-local-trigger-option--local-trigger-selected-light",
+          "region": "Triggers sheet > Local trigger panel (light)"
+        },
+        {
+          "story": "web-business-bot-local-trigger-option--local-trigger-selected-dark",
+          "region": "Triggers sheet > Local trigger panel (dark)"
+        },
+        {
+          "story": "web-business-bot-local-trigger-option--interactive-real-sheet",
+          "region": "Triggers sheet > Apps chooser > Local trigger"
+        }
+      ],
+      "reason": "Direct stories render BotLocalTriggerCreateCard in light, dark, and interactive BotWebhooksSheet flows."
     },
     {
       "source": "src/web/src/components/community/bots/bot-local-triggers-list.tsx",
@@ -2852,6 +2876,21 @@
       "reason": "Extracted shared UI primitives composed directly inside BotTokenUsagePanel and BotUsageDetailDialogs."
     },
     {
+      "source": "src/web/src/components/community/bots/bot-trigger-history-panel.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotTriggerHistoryPanel"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-bot-webhook-payload-filter--interactive-sheet",
+          "region": "Triggers sheet > Trigger row > History"
+        }
+      ],
+      "reason": "Extracted trigger delivery history wrapper rendered inside BotWebhooksSheet when a trigger row expands History."
+    },
+    {
       "source": "src/web/src/components/community/bots/bot-trigger-provider-chooser.tsx",
       "application": "Web",
       "candidates": [
@@ -2961,7 +3000,6 @@
         "BotWebhooksSheetContent",
         "CredentialsReveal",
         "TriggerForm",
-        "TriggerHistoryPanel",
         "WeChatQrPanel"
       ],
       "kind": "composition",
@@ -13184,6 +13222,30 @@
       "title": "Web/Business/BotErrorCard",
       "name": "Consecutive Errors With Unread Divider",
       "source": "src/storybook/stories/business/bot-error-card.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-local-trigger-option--apps-chooser-light",
+      "title": "Web/Business/Bot Local Trigger Option",
+      "name": "Apps Chooser Light",
+      "source": "src/storybook/stories/business/bot-local-trigger-option.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-local-trigger-option--local-trigger-selected-light",
+      "title": "Web/Business/Bot Local Trigger Option",
+      "name": "Local Trigger Selected Light",
+      "source": "src/storybook/stories/business/bot-local-trigger-option.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-local-trigger-option--local-trigger-selected-dark",
+      "title": "Web/Business/Bot Local Trigger Option",
+      "name": "Local Trigger Selected Dark",
+      "source": "src/storybook/stories/business/bot-local-trigger-option.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-local-trigger-option--interactive-real-sheet",
+      "title": "Web/Business/Bot Local Trigger Option",
+      "name": "Interactive Real Sheet",
+      "source": "src/storybook/stories/business/bot-local-trigger-option.stories.tsx"
     },
     {
       "id": "web-business-bot-model--all-states",

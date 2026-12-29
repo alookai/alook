@@ -1,8 +1,14 @@
 import React from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { privacyHref } from "@/lib/community/navigation/community-route"
 import { tid } from "@/lib/community/testids"
-import type { BotImQrStatusResponse, BotWebhookDelivery, BotWebhookSummary } from "@alook/shared"
+import {
+  BOT_WEBHOOK_MAX_PER_BOT,
+  type BotImQrStatusResponse,
+  type BotWebhookDelivery,
+  type BotWebhookSummary,
+} from "@alook/shared"
 
 const mocks = vi.hoisted(() => ({
   webhooks: [] as BotWebhookSummary[],
@@ -26,6 +32,11 @@ const mocks = vi.hoisted(() => ({
   deliveriesRefetch: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
+  startBotChat: vi.fn(),
+  startBotChatPending: false,
+  routerPush: vi.fn(),
+  cancelPendingNavigation: vi.fn(),
+  trackAnalyticsEvent: vi.fn(),
 }))
 
 vi.mock("sonner", () => ({
@@ -87,6 +98,30 @@ vi.mock("@/hooks/community/use-community-view-source", () => ({
   useCommunityViewSource: () => ({
     capture: () => Object.assign(() => {}, { signal: new AbortController().signal }),
   }),
+}))
+
+vi.mock("@/hooks/community/use-start-bot-chat", () => ({
+  useStartBotChat: () => ({
+    start: mocks.startBotChat,
+    pending: mocks.startBotChatPending,
+  }),
+}))
+
+vi.mock("@/contexts/community/module-route", () => ({
+  useCommunityRouter: () => ({
+    push: mocks.routerPush,
+    replace: vi.fn(),
+  }),
+}))
+
+vi.mock("@/stores/community", () => ({
+  useUiHandlers: () => ({
+    cancelPendingNavigation: mocks.cancelPendingNavigation,
+  }),
+}))
+
+vi.mock("@/lib/analytics-foundation", () => ({
+  trackAnalyticsEvent: (...args: unknown[]) => mocks.trackAnalyticsEvent(...args),
 }))
 
 vi.mock("../shell/community-sheet", () => ({
@@ -160,6 +195,7 @@ vi.mock("@/components/ui/confirm-dialog", () => ({
     ) : null,
 }))
 
+import { BotTriggerProviderChooser } from "./bot-trigger-provider-chooser"
 import { BotWebhooksSheet } from "./bot-webhooks-sheet"
 
 const webhookItem = (overrides: Partial<BotWebhookSummary> = {}): BotWebhookSummary => ({
@@ -235,6 +271,7 @@ describe("BotWebhooksSheet", () => {
     mocks.deliveries = []
     mocks.deliveriesPending = false
     mocks.deliveriesError = false
+    mocks.startBotChatPending = false
   })
 
   it("renders Triggers dual tabs (IM | Webhooks), separates Slack into IM, and supports GitHub webhook creation", async () => {
@@ -1395,5 +1432,181 @@ describe("BotWebhooksSheet", () => {
     fireEvent.change(encryptInput, { target: { value: "encrypt-key-456" } })
     expect(verifyInput).toHaveValue("verify-tok-123")
     expect(encryptInput).toHaveValue("encrypt-key-456")
+  })
+
+  it("shows Local trigger in Apps chooser even at cloud limit and starts bot chat or opens Privacy", async () => {
+    mocks.webhooks = Array.from({ length: BOT_WEBHOOK_MAX_PER_BOT }, (_, index) =>
+      webhookItem({ id: `wh_cap_${index}`, name: `Hook ${index}`, category: "im", provider: "telegram" }),
+    )
+    mocks.startBotChat.mockImplementationOnce(({ onAccepted }: { onAccepted?: () => void }) => {
+      onAccepted?.()
+      return Promise.resolve()
+    })
+    const onOpenChange = vi.fn()
+    const view = render(
+      <BotWebhooksSheet bot={{ id: "bot_1", name: "Maia", image: null }} open onOpenChange={onOpenChange} />,
+    )
+
+    expect(view.queryByTestId(tid.botWebhookProviderSelect("local"))).not.toBeInTheDocument()
+    fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
+
+    expect(view.getByTestId(tid.botWebhookProviderSelect("github"))).toBeDisabled()
+    const localOption = view.getByTestId(tid.botWebhookProviderSelect("local"))
+    expect(localOption).toBeEnabled()
+    expect(localOption).toHaveTextContent("Local trigger")
+    expect(localOption).toHaveTextContent("Local only")
+
+    fireEvent.click(localOption)
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+      kind: "interaction",
+      name: "bot_triggers.local_option_open",
+      surface: "bot_triggers_sheet",
+      target: "local_trigger",
+    })
+    expect(await view.findByTestId(tid.botLocalTriggerPanel)).toBeInTheDocument()
+    expect(
+      view.getByText(
+        "Watch local files, logs, or tools on your computer and wake Maia only on matches.",
+      ),
+    ).toBeInTheDocument()
+
+    fireEvent.click(view.getByTestId(tid.botWebhookChangeProvider))
+    expect(view.getByTestId(tid.botWebhookProviderSelect("local"))).toBeInTheDocument()
+
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("local")))
+    fireEvent.click(await view.findByTestId(tid.botLocalTriggerAskBot))
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+      kind: "interaction",
+      name: "bot_triggers.local_ask_bot",
+      surface: "bot_triggers_sheet",
+      target: "ask_bot",
+    })
+    expect(mocks.startBotChat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        botId: "bot_1",
+        content: "Help me add a local trigger.",
+        errorMessage: "Couldn’t open chat with this bot. Try again.",
+      }),
+    )
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+
+    onOpenChange.mockClear()
+    fireEvent.click(view.getByTestId(tid.botLocalTriggerOpenPrivacy))
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+      kind: "interaction",
+      name: "bot_triggers.local_view_privacy",
+      surface: "bot_triggers_sheet",
+      target: "privacy_local_triggers",
+    })
+    expect(mocks.cancelPendingNavigation).toHaveBeenCalledTimes(1)
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(mocks.routerPush).toHaveBeenCalledWith(privacyHref("bot_1", undefined, { tab: "triggers" }))
+    expect(mocks.routerPush).toHaveBeenCalledWith("/c/me/privacy?tab=triggers&bot=bot_1")
+  })
+
+  it("opens Local trigger from Connect an app chooser, returns to chooser on Back, and reflects pending state", async () => {
+    mocks.webhooks = [webhookItem({ id: "wh_existing", name: "GitHub CI", provider: "github" })]
+    mocks.startBotChatPending = true
+    const view = render(
+      <BotWebhooksSheet bot={{ id: "bot_2", name: "Maia", image: null }} open onOpenChange={() => {}} />,
+    )
+
+    fireEvent.click(view.getByTestId(tid.botWebhookDeliveriesToggle("wh_existing")))
+    fireEvent.click(view.getByRole("button", { name: "Refresh history" }))
+    expect(mocks.deliveriesRefetch).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("local")))
+
+    const askBtn = await view.findByTestId(tid.botLocalTriggerAskBot)
+    expect(askBtn).toBeDisabled()
+    expect(askBtn).toHaveTextContent("Opening chat…")
+    expect(view.getByTestId(tid.botLocalTriggerOpenPrivacy)).toBeDisabled()
+
+    mocks.startBotChatPending = false
+    view.rerender(
+      <BotWebhooksSheet bot={{ id: "bot_2", name: "Maia", image: null }} open onOpenChange={() => {}} />,
+    )
+    fireEvent.click(view.getByTestId(tid.botWebhookChangeProvider))
+    const backToTriggers = view.getByRole("button", { name: "Triggers" })
+    expect(backToTriggers).toBeInTheDocument()
+    expect(view.getByTestId(tid.botWebhookProviderSelect("local"))).toBeInTheDocument()
+
+    fireEvent.click(backToTriggers)
+    expect(view.getByTestId(tid.botWebhooksCreateOpen)).toBeInTheDocument()
+  })
+
+  it("omits Local trigger row when chooser does not wire onSelectLocalTrigger", () => {
+    const view = render(
+      <BotTriggerProviderChooser
+        category="webhook"
+        canGoBack={false}
+        onSelect={() => {}}
+        onCancel={() => {}}
+      />,
+    )
+    expect(view.getByTestId(tid.botWebhookProviderSelect("generic"))).toBeInTheDocument()
+    expect(view.queryByTestId(tid.botWebhookProviderSelect("local"))).not.toBeInTheDocument()
+  })
+
+  it("keeps Connect an app and Local trigger reachable at cloud limit when app triggers exist", async () => {
+    mocks.webhooks = Array.from({ length: BOT_WEBHOOK_MAX_PER_BOT }, (_, index) =>
+      webhookItem({ id: `wh_app_${index}`, name: `App ${index}`, category: "webhook", provider: "github" }),
+    )
+    const view = render(
+      <BotWebhooksSheet bot={{ id: "bot_3", name: "Maia", image: null }} open onOpenChange={() => {}} />,
+    )
+
+    const connectAppBtn = view.getByTestId(tid.botWebhooksCreateOpen)
+    expect(connectAppBtn).toBeEnabled()
+    fireEvent.click(connectAppBtn)
+
+    expect(view.getByTestId(tid.botWebhookProviderSelect("github"))).toBeDisabled()
+    expect(view.getByTestId(tid.botWebhookProviderSelect("generic"))).toBeDisabled()
+    const localOption = view.getByTestId(tid.botWebhookProviderSelect("local"))
+    expect(localOption).toBeEnabled()
+
+    fireEvent.click(localOption)
+    expect(await view.findByTestId(tid.botLocalTriggerPanel)).toBeInTheDocument()
+  })
+
+  it("disables Connect messaging at cloud limit when messaging triggers exist", () => {
+    mocks.webhooks = Array.from({ length: BOT_WEBHOOK_MAX_PER_BOT }, (_, index) =>
+      webhookItem({ id: `wh_im_${index}`, name: `IM ${index}`, category: "im", provider: "telegram" }),
+    )
+    const view = render(
+      <BotWebhooksSheet bot={{ id: "bot_4", name: "Maia", image: null }} open onOpenChange={() => {}} />,
+    )
+
+    expect(view.getByTestId(tid.botWebhooksCreateOpen)).toBeDisabled()
+  })
+
+  it("guards rapid same-frame double-clicks on Ask bot against duplicate analytics and starts", async () => {
+    let resolveStart: (() => void) | undefined
+    mocks.startBotChat.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { resolveStart = resolve }),
+    )
+    const view = render(
+      <BotWebhooksSheet bot={{ id: "bot_5", name: "Maia", image: null }} open onOpenChange={() => {}} />,
+    )
+
+    fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("local")))
+
+    const askBtn = await view.findByTestId(tid.botLocalTriggerAskBot)
+    fireEvent.click(askBtn)
+    fireEvent.click(askBtn)
+
+    const askEvents = mocks.trackAnalyticsEvent.mock.calls.filter(
+      ([payload]) => (payload as { name?: string })?.name === "bot_triggers.local_ask_bot",
+    )
+    expect(askEvents).toHaveLength(1)
+    expect(mocks.startBotChat).toHaveBeenCalledTimes(1)
+
+    resolveStart?.()
+    await waitFor(() => {
+      fireEvent.click(askBtn)
+      expect(mocks.startBotChat).toHaveBeenCalledTimes(2)
+    })
   })
 })
