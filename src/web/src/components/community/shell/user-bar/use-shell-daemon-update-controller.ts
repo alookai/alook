@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, type Dispatch } from "react"
+import { useLatestRef } from "@/hooks/use-latest-ref"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
 import { parseReleaseVersion } from "@alook/shared"
@@ -223,12 +224,13 @@ export function useShellDaemonUpdateController({
     })
   }, [dispatch, eligibleMachineIds, extensionState.active, latestDaemonVersion, liveNpmVersionQuery.isPending, machinesQualified, shouldCheckLiveNpm, update, userId])
 
+  const extensionActiveRef = useLatestRef(extensionState.active)
   const hasTargets = extensionState.updateTargetMachineIds.length > 0
   const collapse = useCallback(() => {
     if (hasTargets && latestDaemonVersion) writeCollapsed(userId, latestDaemonVersion, true)
-    if (!hasTargets && extensionState.active !== "update") return
+    if (!hasTargets && extensionActiveRef.current !== "update") return
     dispatch({ type: "update.collapse" })
-  }, [dispatch, extensionState.active, hasTargets, latestDaemonVersion, userId])
+  }, [dispatch, extensionActiveRef, hasTargets, latestDaemonVersion, userId])
 
   const open = useCallback(() => {
     if (hasTargets && latestDaemonVersion) writeCollapsed(userId, latestDaemonVersion, false)
@@ -277,12 +279,12 @@ export function useShellDaemonUpdateController({
     }
   }, [dispatch, machines.machines, onlineEligibleMachineIds, origin, queryClient, requestUpdate, update])
 
-  return {
+  return useMemo(() => ({
     eligibleMachines,
     eligibleMachineIds,
     update,
     collapse,
     open,
     request,
-  }
+  }), [collapse, eligibleMachineIds, eligibleMachines, open, request, update])
 }

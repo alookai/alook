@@ -1,6 +1,6 @@
 "use client"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { useLayoutEffect, useMemo, type ComponentProps, type ReactNode, type Ref } from "react"
+import { useLayoutEffect, useMemo, type ComponentProps, type CSSProperties, type ReactNode, type Ref } from "react"
 
 
 import { ArrowUpRight, Inbox } from "@/components/icons/lucide"
@@ -131,6 +131,14 @@ export function InboxIdentityBadge({
   )
 }
 
+const REAR_PREVIEW_SILHOUETTES = [
+  { opacity: 0.94, toneVar: "var(--r-w)", nameWidth: "34%", lines: ["94%", "78%"] },
+  { opacity: 0.8, toneVar: "var(--r-c)", nameWidth: "28%", lines: ["90%", "96%", "66%"] },
+  { opacity: 0.64, toneVar: "var(--r-s)", nameWidth: "38%", lines: ["92%", "82%"] },
+  { opacity: 0.44, toneVar: "var(--r-w)", nameWidth: "30%", lines: ["88%", "72%"] },
+  { opacity: 0.24, toneVar: "var(--r-c)", nameWidth: "36%", lines: ["94%", "60%"] },
+] as const
+
 export function InboxDeckCardScrollPreview({
   isActive,
   isPreviewOnly,
@@ -152,8 +160,37 @@ export function InboxDeckCardScrollPreview({
         data-slot="inbox-card-preview"
         data-preview-frosted="true"
         aria-hidden="true"
-        className={cn("min-h-0 flex-1 overflow-hidden", popoverStyles.deckCardFrostedBody)}
-      />
+        className={cn("min-h-0 flex-1 overflow-hidden px-3.5 pt-2.5", popoverStyles.deckCardFrostedBody)}
+      >
+        <div className="flex flex-col gap-4">
+          {REAR_PREVIEW_SILHOUETTES.map((row, index) => (
+            <div
+              key={index}
+              data-row-index={index}
+              className="flex items-start gap-2.5"
+              style={{ opacity: row.opacity }}
+            >
+              <span
+                className={cn("size-8 shrink-0 rounded-full", popoverStyles.rearSilhouetteAvatar)}
+                style={{ "--r-at": row.toneVar } as CSSProperties}
+              />
+              <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <span
+                  className={cn("block h-3 rounded-full", popoverStyles.rearSilhouetteBar)}
+                  style={{ width: row.nameWidth, "--r-bi": "var(--r-i)" } as CSSProperties}
+                />
+                {row.lines.map((width, lineIndex) => (
+                  <span
+                    key={lineIndex}
+                    className={cn("block h-3 rounded-full", popoverStyles.rearSilhouetteBar)}
+                    style={{ width }}
+                  />
+                ))}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
     )
   }
   return (

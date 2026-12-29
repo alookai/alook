@@ -3,7 +3,7 @@ import {
   sampleCdpMetrics,
   settleFrames,
 } from '../lib.mjs'
-import { LEAK_PROBE_STEADY_BUDGET } from '../config.mjs'
+import { LEAK_PROBE_STEADY_BUDGET, MOBILE_INBOX_DRAWER_FLOOR_BUDGET } from '../config.mjs'
 import { communityHeaders, HttpClient, OWNER_EMAIL } from './dataset-seeder.mjs'
 import {
   analyzeInboxToggleFloor,
@@ -846,6 +846,7 @@ export async function runMobileViewportNavigation({
               skeletonCount: 0,
               attentionRequests: [],
               messageRequests: [],
+              budget: MOBILE_INBOX_DRAWER_FLOOR_BUDGET,
             })
           },
           { beforeRetry: ensureMobileInboxClosed },

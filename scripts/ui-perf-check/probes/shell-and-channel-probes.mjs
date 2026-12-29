@@ -34,6 +34,8 @@ export {
 } from './boot-and-cold-switch-probes.mjs'
 import { runInboxPopoverProbes } from './inbox-popover-probe.mjs'
 
+export { runInboxPopoverProbes }
+
 export {
   analyzeColdChannelSwitchFloor,
   analyzeComposerAutocompleteFloor,
@@ -153,6 +155,7 @@ export async function runChannelInteractionProbes({
   coveredSurfaces,
   scenarioTraces,
   leakProbes,
+  includeInboxProbes = true,
   withCdpTraceFn = withAlookCdpTrace,
   waitForPaintedFn = waitForPainted,
   settleFramesFn = settleFrames,
@@ -384,14 +387,16 @@ export async function runChannelInteractionProbes({
     }
   }
 
-  await runInboxPopoverProbes({
-    page,
-    cdp,
-    coveredSurfaces,
-    scenarioTraces,
-    withCdpTraceFn,
-    settleFramesFn,
-  })
+  if (includeInboxProbes) {
+    await runInboxPopoverProbes({
+      page,
+      cdp,
+      coveredSurfaces,
+      scenarioTraces,
+      withCdpTraceFn,
+      settleFramesFn,
+    })
+  }
 
   {
     const settingsBtn = page.locator('[data-testid="community-user-settings-open"]').first()

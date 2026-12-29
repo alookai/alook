@@ -1,9 +1,10 @@
 "use client"
 
-import { memo, useId, type Ref } from "react"
+import { memo, useCallback, useId, type Ref } from "react"
 import { Inbox } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
 import { NumberTicker } from "@/components/ui/number-ticker"
+import { useDesktopPrimaryPointerToggle } from "@/hooks/community/use-desktop-primary-pointer-toggle"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
@@ -60,6 +61,15 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
 }) {
   const descriptionId = useId()
   const mobile = breakpoint === "mobile"
+  const toggleInbox = useCallback(() => {
+    onRequestFocus?.()
+    onOpenChange?.(!open && !opening)
+  }, [onOpenChange, onRequestFocus, open, opening])
+  const { onPointerDown: handlePointerDown, onClick: handleClick } = useDesktopPrimaryPointerToggle({
+    disabled: mobile,
+    onPrefetch,
+    onToggle: toggleInbox,
+  })
   const effectiveUnreadCount = Math.max(0, unreadCount ?? (hasUnread ? 1 : 0))
   const effectivePartial = unreadCountPartial || (unreadCount === undefined && hasUnread)
   const effectiveTodoCount = Math.max(0, todoCount)
@@ -105,13 +115,10 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
       aria-expanded={open}
       aria-pressed={mobile ? open : undefined}
       onPointerEnter={onPrefetch}
-      onPointerDown={onPrefetch}
+      onPointerDown={handlePointerDown}
       onTouchStart={onPrefetch}
       onFocus={onPrefetch}
-      onClick={() => {
-        onRequestFocus?.()
-        onOpenChange?.(!open && !opening)
-      }}
+      onClick={handleClick}
       className={cn(
         styles.trigger,
         "w-auto gap-0 rounded-full border-0 bg-transparent p-0 hover:bg-transparent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none dark:hover:bg-transparent",

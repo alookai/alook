@@ -275,4 +275,189 @@ describe("selectInboxPinnedDms", () => {
     fireEvent.focus(trigger)
     expect(onPrefetch).toHaveBeenCalledTimes(4)
   })
+
+  it("opens on desktop primary pointerDown without click double-toggle, preserving keyboard/mobile", async () => {
+    const onOpenChange = vi.fn()
+    const onRequestFocus = vi.fn()
+    const view = render(
+      <InboxDockTrigger
+        breakpoint="desktop"
+        hasUnread
+        unreadCount={3}
+        onRequestFocus={onRequestFocus}
+        onOpenChange={onOpenChange}
+      />,
+    )
+    const trigger = view.getByTestId(tid.inboxTrigger)
+
+    // Primary mouse pointerdown opens immediately; trailing click is suppressed (no double-toggle)
+    fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" })
+    expect(onOpenChange).toHaveBeenCalledTimes(1)
+    expect(onOpenChange).toHaveBeenLastCalledWith(true)
+    expect(onRequestFocus).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(trigger, { detail: 1 })
+    expect(onOpenChange).toHaveBeenCalledTimes(1)
+
+    // Keyboard activation (click with detail: 0 without prior pointerDown) works cleanly
+    fireEvent.click(trigger, { detail: 0 })
+    expect(onOpenChange).toHaveBeenCalledTimes(2)
+
+    // Secondary button, modifier key, and touch pointerDown do not toggle early
+    fireEvent.pointerDown(trigger, { button: 2, pointerType: "mouse" })
+    fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse", ctrlKey: true })
+    fireEvent.pointerDown(trigger, { button: 0, pointerType: "touch" })
+    expect(onOpenChange).toHaveBeenCalledTimes(2)
+
+    // Delayed click across macrotasks after pointerup (WKWebView heavy frame) stays suppressed
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" })
+      expect(onOpenChange).toHaveBeenCalledTimes(3)
+      fireEvent.pointerUp(window)
+      vi.advanceTimersByTime(50)
+      fireEvent.click(trigger, { detail: 1 })
+      expect(onOpenChange).toHaveBeenCalledTimes(3)
+
+      // Drag-away pointerup without click clears suppression after fallback window
+      fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" })
+      expect(onOpenChange).toHaveBeenCalledTimes(4)
+      fireEvent.pointerUp(window)
+      vi.advanceTimersByTime(300)
+
+      // pointercancel immediately clears suppression so subsequent click works
+      fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" })
+      expect(onOpenChange).toHaveBeenCalledTimes(5)
+      fireEvent.pointerCancel(window)
+      fireEvent.click(trigger, { detail: 1 })
+      expect(onOpenChange).toHaveBeenCalledTimes(6)
+    } finally {
+      vi.useRealTimers()
+    }
+
+    // Mobile breakpoint defers to click rather than pointerDown
+    view.rerender(
+      <InboxDockTrigger
+        breakpoint="mobile"
+        hasUnread
+        unreadCount={3}
+        onOpenChange={onOpenChange}
+      />,
+    )
+    fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" })
+    expect(onOpenChange).toHaveBeenCalledTimes(6)
+    fireEvent.click(trigger)
+    expect(onOpenChange).toHaveBeenCalledTimes(7)
+  })
+
+  it("cleans up window pointer listeners and fallback timer on unmount mid-press", () => {
+    const addSpy = vi.spyOn(window, "addEventListener")
+    const removeSpy = vi.spyOn(window, "removeEventListener")
+    const clearTimeoutSpy = vi.spyOn(window, "clearTimeout")
+    try {
+      const view = render(
+        <InboxDockTrigger
+          breakpoint="desktop"
+          hasUnread
+          unreadCount={2}
+          onOpenChange={vi.fn()}
+        />,
+      )
+      fireEvent.pointerDown(view.getByTestId(tid.inboxTrigger), { button: 0, pointerType: "mouse" })
+      const addedPointerUp = addSpy.mock.calls.filter(([type]) => String(type) === "pointerup").length
+      const addedPointerCancel = addSpy.mock.calls.filter(([type]) => String(type) === "pointercancel").length
+      expect(addedPointerUp).toBeGreaterThanOrEqual(1)
+      expect(addedPointerCancel).toBeGreaterThanOrEqual(1)
+
+      view.unmount()
+      expect(removeSpy.mock.calls.filter(([type]) => String(type) === "pointerup").length).toBeGreaterThanOrEqual(
+        addedPointerUp,
+      )
+      expect(removeSpy.mock.calls.filter(([type]) => String(type) === "pointercancel").length).toBeGreaterThanOrEqual(
+        addedPointerCancel,
+      )
+
+      // Unmount after pointerup clears the pending fallback timeout
+      const view2 = render(
+        <InboxDockTrigger
+          breakpoint="desktop"
+          hasUnread
+          unreadCount={2}
+          onOpenChange={vi.fn()}
+        />,
+      )
+      fireEvent.pointerDown(view2.getByTestId(tid.inboxTrigger), { button: 0, pointerType: "mouse" })
+      fireEvent.pointerUp(window)
+      clearTimeoutSpy.mockClear()
+      view2.unmount()
+      expect(clearTimeoutSpy).toHaveBeenCalled()
+    } finally {
+      addSpy.mockRestore()
+      removeSpy.mockRestore()
+      clearTimeoutSpy.mockRestore()
+    }
+  })
+
+  it("resets suppression on disabled transition (desktop -> mobile) and on touch/modifier pointerDown", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const removeSpy = vi.spyOn(window, "removeEventListener")
+    try {
+      const onOpenChange = vi.fn()
+      const view = render(
+        <InboxDockTrigger
+          breakpoint="desktop"
+          hasUnread
+          unreadCount={2}
+          onOpenChange={onOpenChange}
+        />,
+      )
+      const trigger = view.getByTestId(tid.inboxTrigger)
+
+      // Switching desktop -> mobile mid-press cleans listeners and never swallows the next mobile click
+      fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" })
+      expect(onOpenChange).toHaveBeenCalledTimes(1)
+      removeSpy.mockClear()
+      view.rerender(
+        <InboxDockTrigger
+          breakpoint="mobile"
+          hasUnread
+          unreadCount={2}
+          onOpenChange={onOpenChange}
+        />,
+      )
+      expect(removeSpy.mock.calls.some(([type]) => String(type) === "pointerup")).toBe(true)
+      fireEvent.click(trigger, { detail: 1 })
+      expect(onOpenChange).toHaveBeenCalledTimes(2)
+
+      // Switch back to desktop: touch or modifier press inside 250ms window clears suppression
+      view.rerender(
+        <InboxDockTrigger
+          breakpoint="desktop"
+          hasUnread
+          unreadCount={2}
+          onOpenChange={onOpenChange}
+        />,
+      )
+      fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" })
+      fireEvent.pointerUp(window)
+      expect(onOpenChange).toHaveBeenCalledTimes(3)
+
+      // Touch press within 250ms window clears suppression so its click fires cleanly
+      fireEvent.pointerDown(trigger, { button: 0, pointerType: "touch" })
+      fireEvent.click(trigger, { detail: 1 })
+      expect(onOpenChange).toHaveBeenCalledTimes(4)
+
+      // Modifier press within 250ms window clears suppression so its click fires cleanly
+      fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" })
+      fireEvent.pointerUp(window)
+      expect(onOpenChange).toHaveBeenCalledTimes(5)
+      fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse", ctrlKey: true })
+      fireEvent.click(trigger, { detail: 1 })
+      expect(onOpenChange).toHaveBeenCalledTimes(6)
+      view.unmount()
+    } finally {
+      removeSpy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
 })

@@ -74,12 +74,16 @@ describe("inbox-open-telemetry", () => {
       if (idx !== -1) rafQueue.splice(idx, 1)
     })
 
-    // 1. Warm desktop open
+    // 1. Warm desktop open waits 2 consecutive rAFs so post-paint/compositor stalls are captured
     expect(beginInboxOpenTelemetry("desktop", false)).toBeGreaterThan(0)
     expect(isInboxOpenTelemetryPending()).toBe(true)
     now = 1_042
     expect(completeInboxOpenTelemetry("ok")).toBe(true)
     now = 1_076
+    flushQueuedRafs(rafQueue, now)
+    expect(isInboxOpenTelemetryPending()).toBe(true)
+    expect(rafQueue).toHaveLength(1)
+    now = 1_196
     flushQueuedRafs(rafQueue, now)
     expect(isInboxOpenTelemetryPending()).toBe(false)
 
@@ -92,6 +96,8 @@ describe("inbox-open-telemetry", () => {
     completeInboxOpenTelemetry("error")
     now = 3_620
     flushQueuedRafs(rafQueue, now)
+    now = 3_636
+    flushQueuedRafs(rafQueue, now)
 
     // 3. Warm chunk, cold messages desktop open
     now = 4_000
@@ -100,6 +106,8 @@ describe("inbox-open-telemetry", () => {
     now = 4_085
     completeInboxOpenTelemetry("ok")
     now = 4_102
+    flushQueuedRafs(rafQueue, now)
+    now = 4_118
     flushQueuedRafs(rafQueue, now)
 
     flushAnalyticsEvents()
@@ -112,8 +120,8 @@ describe("inbox-open-telemetry", () => {
       surface: "desktop",
       target: "warm",
       outcome: "ok",
-      durationMs: 76,
-      value: 76,
+      durationMs: 196,
+      value: 120,
     })
     expect(events[1]).toMatchObject({
       kind: "operation",
@@ -129,6 +137,7 @@ describe("inbox-open-telemetry", () => {
       surface: "desktop",
       target: "cold_messages",
       outcome: "ok",
+      durationMs: 118,
       value: 102,
     })
     for (const event of events) {
@@ -162,7 +171,27 @@ describe("inbox-open-telemetry", () => {
     beginInboxOpenTelemetry("mobile", true)
     expect(completeInboxOpenTelemetry("ok")).toBe(true)
     cancelInboxOpenTelemetry()
+    expect(rafQueue).toHaveLength(0)
     flushQueuedRafs(rafQueue, 50)
+
+    // Close between rAF 1 and rAF 2 cancels the second rAF handle cleanly
+    beginInboxOpenTelemetry("desktop", false)
+    expect(completeInboxOpenTelemetry("ok")).toBe(true)
+    flushQueuedRafs(rafQueue, 16)
+    expect(isInboxOpenTelemetryPending()).toBe(true)
+    expect(rafQueue).toHaveLength(1)
+    cancelInboxOpenTelemetry()
+    expect(isInboxOpenTelemetryPending()).toBe(false)
+    expect(rafQueue).toHaveLength(0)
+
+    // Visibility hidden before rAF 1 cancels without queuing rAF 2
+    beginInboxOpenTelemetry("desktop", false)
+    expect(completeInboxOpenTelemetry("ok")).toBe(true)
+    setDocumentVisibility("hidden")
+    flushQueuedRafs(rafQueue, 32)
+    expect(isInboxOpenTelemetryPending()).toBe(false)
+    expect(rafQueue).toHaveLength(0)
+    setDocumentVisibility("visible")
 
     flushAnalyticsEvents()
     expect(payloads.flatMap((batch) => batch.events)).toHaveLength(0)

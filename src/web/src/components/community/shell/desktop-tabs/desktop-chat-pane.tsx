@@ -1,6 +1,16 @@
 "use client"
 
-import { useCallback, useId, useMemo, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react"
+import {
+  memo,
+  useCallback,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+  type RefObject,
+} from "react"
 import { PanelRight, PanelRightClose } from "lucide-react"
 import { toast } from "sonner"
 import { ClipboardCheck, Code2Icon, File, FileSpreadsheet, FileText, Globe, MessageSquare, MessagesSquare, Network, Presentation, X } from "@/components/icons/lucide"
@@ -185,7 +195,13 @@ export function DesktopPaneTabs({
   )
 }
 
-export function DesktopChatPane({ children, slotId, guardSlotId, active = true, enablePane = true }: {
+export const DesktopChatPane = memo(function DesktopChatPane({
+  children,
+  slotId,
+  guardSlotId,
+  active = true,
+  enablePane = true,
+}: {
   children: ReactNode; slotId?: string; guardSlotId?: string; active?: boolean; enablePane?: boolean
 }) {
   const host = useRef<HTMLDivElement>(null), paneRef = useRef<HTMLDivElement>(null), paneWrapRef = useRef<HTMLDivElement>(null)
@@ -392,4 +408,4 @@ export function DesktopChatPane({ children, slotId, guardSlotId, active = true, 
       )}
     </div>
   )
-}
+})

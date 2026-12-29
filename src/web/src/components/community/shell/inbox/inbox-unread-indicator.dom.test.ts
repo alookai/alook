@@ -65,4 +65,30 @@ describe("Inbox unread indicator", () => {
     expect(viewport).toHaveClass("scroll-fade-y", "scroll-fade-4")
     expect(content).toHaveClass("px-3.5", "pb-4")
   })
+
+  it("renders static pure-CSS vellum message silhouettes on preview-only rear cards with zero skeleton slots", () => {
+    const ScrollPreviewHost = InboxDeckCardScrollPreview as React.ComponentType<{
+      isActive: boolean
+      isPreviewOnly: boolean
+      contentClassName?: string
+      children?: React.ReactNode
+    }>
+    const view = render(
+      createElement(
+        ScrollPreviewHost,
+        {
+          isActive: false,
+          isPreviewOnly: true,
+          contentClassName: "px-3.5",
+        },
+        createElement("div", null, "Hidden body"),
+      ),
+    )
+    const preview = view.container.querySelector('[data-slot="inbox-card-preview"]')!
+    expect(preview).toHaveAttribute("data-preview-frosted", "true")
+    expect(preview).toHaveAttribute("aria-hidden", "true")
+    expect(preview.querySelectorAll("[data-row-index]")).toHaveLength(5)
+    expect(preview.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0)
+    expect(preview.textContent).toBe("")
+  })
 })
