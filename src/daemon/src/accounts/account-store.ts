@@ -91,7 +91,7 @@ export function lstatIfExists(filePath: string): ReturnType<typeof lstatSync> | 
   }
 }
 
-export function resolveNearestRealpath(targetPath: string): string {
+function resolveNearestRealpath(targetPath: string): string {
   let cur = resolve(targetPath);
   const tail: string[] = [];
   for (;;) {

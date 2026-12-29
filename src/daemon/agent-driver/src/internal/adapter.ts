@@ -243,7 +243,7 @@ export interface BackendAdapter<Id extends string = BuiltinBackendId, Config = B
   probe(
     command?: string,
     includeModels?: boolean,
-    options?: { readonly env?: NodeJS.ProcessEnv },
+    options?: { readonly env?: Readonly<Record<string, string | undefined>> },
   ): ProbeResult | Promise<ProbeResult>;
   discoverRecentContext?(input: RecentContextDiscoveryRequest): Promise<RecentContextDiscoveryData>;
   openLane(
