@@ -35,8 +35,21 @@ export type MobileSystemNotificationActivation = {
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/
 const UUID = NOTIFICATION_UUID_RE
 const PENDING_UNREGISTRATION_STORAGE_KEY = "alook:mobile-push-pending-unregister:v1"
+const MOBILE_PUSH_INSTALLATION_ID_HEADER = "X-Alook-Push-Installation-Id"
 const registrationClient = new QueryClient()
 const registrationPolicy = createStore({ suppressed: false })
+let cachedMobileInstallationId: string | null = null
+
+export function withMobilePushInstallationHeader<T extends { headers?: HeadersInit }>(
+  options?: T,
+): T | undefined {
+  if (!cachedMobileInstallationId || !isTauri() || !isMobile()) return options
+  const headers = new Headers(options?.headers)
+  if (!headers.has(MOBILE_PUSH_INSTALLATION_ID_HEADER)) {
+    headers.set(MOBILE_PUSH_INSTALLATION_ID_HEADER, cachedMobileInstallationId)
+  }
+  return { ...(options ?? ({} as T)), headers }
+}
 
 export type PendingMobilePushUnregistration = {
   installationId?: string
@@ -276,6 +289,7 @@ export async function snapshotMobileSystemNotificationRegistration(): Promise<Mo
     await tauriInvoke<unknown>("mobile_system_notification_snapshot"),
   )
   if (!snapshot) throw new Error("invalid_native_response")
+  cachedMobileInstallationId = snapshot.installationId
   return snapshot
 }
 

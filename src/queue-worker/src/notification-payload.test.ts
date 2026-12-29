@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   buildPushNotificationPayload,
+  deriveDismissCollapseId,
   deriveNotificationId,
 } from "./notification-payload"
 
@@ -55,6 +56,7 @@ describe("mobile notification payload", () => {
         notificationId: payload.notificationId,
         messageId: "message-1",
         targetId: "channel-1",
+        targetKind: "dm",
         viewerUserId: "user-1",
       },
     })
@@ -116,6 +118,7 @@ describe("mobile notification payload", () => {
       notificationId: payload.notificationId,
       messageId: "message-1",
       targetId: "channel-1",
+      targetKind: input.conversationKind === "channel" || input.conversationKind === "thread" ? "server" : "dm",
       viewerUserId: "user-1",
     })
   })
@@ -160,12 +163,16 @@ describe("mobile notification payload", () => {
     expect(payload.body).toBe("Alice: Photo")
   })
 
-  it("includes positive integer seq and serverId in payload.route when present on the target", async () => {
-    const payload = await buildPushNotificationPayload(target({ serverId: "server-1", seq: 42 }), "user-1")
+  it("includes positive integer seq, targetKind, and serverId in payload.route when present", async () => {
+    const payload = await buildPushNotificationPayload(
+      target({ conversationKind: "channel", serverId: "server-1", seq: 42 }),
+      "user-1",
+    )
     expect(payload.route).toEqual({
       notificationId: payload.notificationId,
       messageId: "message-1",
       targetId: "channel-1",
+      targetKind: "server",
       viewerUserId: "user-1",
       serverId: "server-1",
       seq: 42,
@@ -210,5 +217,16 @@ describe("mobile notification payload", () => {
     }), "user-1")
     expect(stickerPayload.title).toBe("Alice · Release prep")
     expect(stickerPayload.body).toBe("Sticker")
+    expect(stickerPayload.route.targetKind).toBe("dm")
+  })
+
+  it("derives compact deterministic <= 64-byte collapse IDs per viewer/target/scope", async () => {
+    const a = await deriveDismissCollapseId({ viewerUserId: "user-1", targetId: "ch-1" })
+    const b = await deriveDismissCollapseId({ viewerUserId: "user-1", targetId: "ch-1" })
+    const c = await deriveDismissCollapseId({ viewerUserId: "user-1", scope: "dm" })
+    expect(a).toBe(b)
+    expect(a).not.toBe(c)
+    expect(a.length).toBeLessThanOrEqual(64)
+    expect(a).toMatch(/^dismiss-[0-9a-f]{32}$/)
   })
 })

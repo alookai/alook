@@ -1,5 +1,5 @@
 import { base64Url, pemToBytes, type PushProviderResult } from "./token-encoding"
-import type { PushNotificationPayload } from "../notification-payload"
+import type { PushDismissPayload, PushNotificationPayload } from "../notification-payload"
 import {
   PushProviderError,
   runPushProviderStage,
@@ -27,6 +27,14 @@ export interface ApnsSendInput {
   providerToken: string
   providerEnvironment: "sandbox" | "production"
   payload: PushNotificationPayload
+  config: ApnsConfig
+}
+
+interface ApnsDismissInput {
+  providerToken: string
+  providerEnvironment: "sandbox" | "production"
+  collapseId: string
+  payload: PushDismissPayload
   config: ApnsConfig
 }
 
@@ -103,44 +111,8 @@ const defaultDependencies: ApnsDependencies = {
   getProviderToken: getApnsProviderToken,
 }
 
-export async function sendApnsNotification(
-  input: ApnsSendInput,
-  dependencies: ApnsDependencies = defaultDependencies,
-): Promise<PushProviderResult> {
-  const authorization = await dependencies.getProviderToken(input.config)
-  const host = input.providerEnvironment === "sandbox"
-    ? "https://api.sandbox.push.apple.com"
-    : "https://api.push.apple.com"
-  const response = await runPushProviderStage("apns", "provider_send", async () => (
-    dependencies.fetch(
-      `${host}/3/device/${encodeURIComponent(input.providerToken)}`,
-      {
-        method: "POST",
-        headers: {
-          authorization: `bearer ${authorization}`,
-          "content-type": "application/json",
-          "apns-topic": input.config.topic,
-          "apns-push-type": "alert",
-          "apns-priority": "10",
-          "apns-id": input.payload.notificationId,
-          "apns-collapse-id": input.payload.notificationId,
-        },
-        body: JSON.stringify({
-          aps: {
-            alert: {
-              title: input.payload.title,
-              body: input.payload.body,
-            },
-            sound: "default",
-            "thread-id": input.payload.route.targetId,
-          },
-          ...input.payload.route,
-        }),
-      },
-    )
-  ))
+async function classifyApnsResponse(response: Response): Promise<PushProviderResult> {
   if (response.ok) return { outcome: "sent" }
-
   const body = await response.json().catch(() => null) as { reason?: unknown } | null
   const reason = typeof body?.reason === "string" ? body.reason : "unknown"
   if (
@@ -151,4 +123,79 @@ export async function sendApnsNotification(
     return { outcome: "invalid-token" }
   }
   throw new PushProviderError("apns", "provider_send", response.status, reason)
+}
+
+async function sendApnsRequest(
+  input: {
+    providerToken: string
+    providerEnvironment: "sandbox" | "production"
+    config: ApnsConfig
+    headers: Record<string, string>
+    body: Record<string, unknown>
+  },
+  dependencies: ApnsDependencies,
+): Promise<PushProviderResult> {
+  const authorization = await dependencies.getProviderToken(input.config)
+  const host = input.providerEnvironment === "sandbox"
+    ? "https://api.sandbox.push.apple.com"
+    : "https://api.push.apple.com"
+  const response = await runPushProviderStage("apns", "provider_send", async () => (
+    dependencies.fetch(`${host}/3/device/${encodeURIComponent(input.providerToken)}`, {
+      method: "POST",
+      headers: {
+        authorization: `bearer ${authorization}`,
+        "content-type": "application/json",
+        "apns-topic": input.config.topic,
+        ...input.headers,
+      },
+      body: JSON.stringify(input.body),
+    })
+  ))
+  return classifyApnsResponse(response)
+}
+
+export async function sendApnsNotification(
+  input: ApnsSendInput,
+  dependencies: ApnsDependencies = defaultDependencies,
+): Promise<PushProviderResult> {
+  return sendApnsRequest({
+    ...input,
+    headers: {
+      "apns-push-type": "alert",
+      "apns-priority": "10",
+      "apns-id": input.payload.notificationId,
+      "apns-collapse-id": input.payload.notificationId,
+    },
+    body: {
+      aps: {
+        alert: { title: input.payload.title, body: input.payload.body },
+        sound: "default",
+        "thread-id": input.payload.route.targetId,
+      },
+      ...input.payload.route,
+    },
+  }, dependencies)
+}
+
+export async function sendApnsDismissNotification(
+  input: ApnsDismissInput,
+  dependencies: ApnsDependencies = defaultDependencies,
+): Promise<PushProviderResult> {
+  return sendApnsRequest({
+    ...input,
+    headers: {
+      "apns-push-type": "background",
+      "apns-priority": "5",
+      "apns-collapse-id": input.collapseId,
+    },
+    body: {
+      aps: { "content-available": 1 },
+      kind: "dismiss",
+      viewerUserId: input.payload.viewerUserId,
+      ...(input.payload.targetId ? { targetId: input.payload.targetId } : {}),
+      ...(input.payload.scope ? { scope: input.payload.scope } : {}),
+      ...(input.payload.readThroughSeq !== undefined ? { readThroughSeq: input.payload.readThroughSeq } : {}),
+      issuedAtMs: input.payload.issuedAtMs,
+    },
+  }, dependencies)
 }

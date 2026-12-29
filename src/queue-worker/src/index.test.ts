@@ -720,4 +720,49 @@ describe("queue-worker development HTTP entrypoint", () => {
       ["queue.dlq_exhausted", "", queueWorkerPkg.version, "unknown", "error", "dlq_exhausted"],
     ])
   })
+
+  it("handles mobile-push-dismiss batches with coalesced context, analytics, DLQ fields, and dev HTTP retries", async () => {
+    const writeDataPoint = vi.fn()
+    const analyticsEnv = { ...env, ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset }
+    const dismissA = {
+      version: 1 as const,
+      kind: "mobile-push-dismiss" as const,
+      viewerUserId: "user-1",
+      targetId: "ch-1",
+      readThroughSeq: 12,
+      issuedAtMs: 1_700_000_000_000,
+    }
+    const dismissB = {
+      version: 1 as const,
+      kind: "mobile-push-dismiss" as const,
+      viewerUserId: "user-1",
+      scope: "dm" as const,
+      issuedAtMs: 1_700_000_000_001,
+    }
+    const okMsg = makeMessage(dismissA)
+    const errMsg = makeMessage(dismissB)
+    mockExecuteQueueTask.mockImplementation(async (_db, _env, task) => {
+      if (task.kind === "mobile-push-dismiss" && task.scope === "dm") throw new Error("apns down")
+    })
+
+    await handler.queue({ queue: "alook-queue", messages: [okMsg, errMsg] } as never, analyticsEnv)
+    expect(okMsg.ack).toHaveBeenCalledTimes(1)
+    expect(errMsg.retry).toHaveBeenCalledTimes(1)
+    const firstOpts = mockExecuteQueueTask.mock.calls[0]?.[4] as { mobilePushDismissBatchContext?: unknown }
+    expect(firstOpts?.mobilePushDismissBatchContext).toBeDefined()
+
+    const dlqMsg = makeMessage(dismissA)
+    await handler.queue({ queue: "alook-queue-dlq", messages: [dlqMsg] } as never, analyticsEnv)
+    expect(dlqMsg.ack).toHaveBeenCalledTimes(1)
+    expect(mockRecordQueueDlqMessage).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      id: expect.any(String),
+      kind: "mobile-push-dismiss",
+      messageId: "ch-1",
+      targetId: "user-1",
+    }))
+    expect(writeDataPoint.mock.calls.slice(0, 2).map((c) => [c[0].blobs[2], c[0].blobs[6], c[0].blobs[8]])).toEqual([
+      ["user-1", "mobile_push_dismiss", "ok"],
+      ["user-1", "mobile_push_dismiss", "error"],
+    ])
+  })
 })

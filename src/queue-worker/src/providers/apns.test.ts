@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   createApnsProviderTokenProvider,
   PushProviderError,
+  sendApnsDismissNotification,
   sendApnsNotification,
 } from "./apns"
 
@@ -362,5 +363,66 @@ describe("APNs adapter", () => {
     expect(tokens[0]).toBe(tokens[2])
     expect(new Set(tokens).size).toBe(4)
     expect(createProviderToken).toHaveBeenCalledTimes(4)
+  })
+
+  it("sends zero-PII background silent dismiss pushes with priority 5 and collapse id", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => (
+      new Response(null, { status: 200 })
+    ))
+    await expect(sendApnsDismissNotification({
+      providerToken: "provider-token",
+      providerEnvironment: "sandbox",
+      collapseId: "dismiss-0123456789abcdef0123456789abcdef",
+      payload: {
+        viewerUserId: "user-1",
+        targetId: "channel-1",
+        readThroughSeq: 42,
+        issuedAtMs: 1_700_000_000_000,
+      },
+      config: input().config,
+    }, {
+      fetch: fetchMock as typeof fetch,
+      getProviderToken: vi.fn(async () => "signed-token"),
+    })).resolves.toEqual({ outcome: "sent" })
+
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe("https://api.sandbox.push.apple.com/3/device/provider-token")
+    expect(init?.headers).toMatchObject({
+      "apns-push-type": "background",
+      "apns-priority": "5",
+      "apns-collapse-id": "dismiss-0123456789abcdef0123456789abcdef",
+      "apns-topic": "app.test",
+    })
+    const parsed = JSON.parse(String(init?.body)) as Record<string, unknown>
+    expect(parsed).toEqual({
+      aps: { "content-available": 1 },
+      kind: "dismiss",
+      viewerUserId: "user-1",
+      targetId: "channel-1",
+      readThroughSeq: 42,
+      issuedAtMs: 1_700_000_000_000,
+    })
+
+    const invalidFetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => (
+      Response.json({ reason: "Unregistered" }, { status: 410 })
+    ))
+    await expect(sendApnsDismissNotification({
+      providerToken: "stale-token",
+      providerEnvironment: "production",
+      collapseId: "dismiss-0123456789abcdef0123456789abcdef",
+      payload: { viewerUserId: "user-1", scope: "dm", issuedAtMs: 1_700_000_000_001 },
+      config: input().config,
+    }, {
+      fetch: invalidFetch as typeof fetch,
+      getProviderToken: vi.fn(async () => "signed-token"),
+    })).resolves.toEqual({ outcome: "invalid-token" })
+    const [, scopeInit] = invalidFetch.mock.calls[0]!
+    expect(JSON.parse(String(scopeInit?.body))).toEqual({
+      aps: { "content-available": 1 },
+      kind: "dismiss",
+      viewerUserId: "user-1",
+      scope: "dm",
+      issuedAtMs: 1_700_000_000_001,
+    })
   })
 })
