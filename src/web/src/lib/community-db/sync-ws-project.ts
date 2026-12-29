@@ -201,7 +201,10 @@ export function projectCommunityWsEventToDb(
       deleteRows(registry, "attentionItems", (row) => row.kind === "friend_request" && row.sourceId === event.friendshipId)
       removeSettledCommunityFriendCommands(queryClient, [event.friendshipId])
       if (targetUserId) reconcileNonServerFriendBotVisibility(registry, targetUserId, "hide")
-      else if (event.type === "community:friend.remove") scrubCachedDirectBotsForUnloadedFriendRemove(registry)
+      else if (
+        event.type === "community:friend.remove"
+        && (queryClient.getQueryState(communityKeys.friends())?.dataUpdatedAt ?? 0) === 0
+      ) scrubCachedDirectBotsForUnloadedFriendRemove(registry)
       return
     }
     case "community:friend.block": {

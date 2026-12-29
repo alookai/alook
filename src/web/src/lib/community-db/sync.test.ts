@@ -3882,15 +3882,13 @@ describe("revision tracking and typing membership lookup", () => {
     const invSpy = vi.spyOn(db.queryClient, "invalidateQueries")
 
     // 3. Cold-boot publishCommunityFriendships with only u_human_cold accepted:
-    //    - downgrades BOTH bot_unloaded (from pending unloaded remove) AND bot_offline (from cached direct surfaces)
-    //    - causes ZERO invalidations on u_human_cold!
+    //    - downgrades bot_offline (from cached direct surfaces) to human + clears botActivityById
+    //    - causes ZERO invalidations on u_human_cold and preserves bot_own!
     await publishCommunityFriendships(
       db.queryClient,
       [{ id: "fr_h", userId: "u_human_cold", kind: "accepted" }],
       { token: captureCommunityLiveSnapshotToken(db.queryClient) },
     )
-    expect(db.collections.profiles.get("bot_unloaded")).toMatchObject({ kind: "human", aboutMe: "" })
-    expect(db.runtime.ws.get().botActivityById.get("bot_unloaded")).toBeNull()
     expect(db.collections.profiles.get("bot_offline")).toMatchObject({ kind: "human", aboutMe: "" })
     expect(db.runtime.ws.get().botActivityById.get("bot_offline")).toBeNull()
     expect(db.queryClient.getQueryState(cardOfflineKey)).toBeUndefined()
@@ -3902,6 +3900,51 @@ describe("revision tracking and typing membership lookup", () => {
       expect.anything(),
     )
     expect(db.collections.profiles.get("bot_own")?.kind).toBe("bot")
+    invSpy.mockRestore()
+  })
+
+  it(
+    "R8 R2 P1-1: loaded friendships optimistic remove WS echo does NOT scrub legitimate friend bots in Group DMs",
+    async () => {
+    const db = await registry()
+    await db.preload()
+    await writeCommunityCollectionChanges(db, "channels", [
+      canonicalChannelRow(channelResourceFixture({ id: "gdm_legit", serverId: null, type: "group_dm", name: "G" })),
+    ])
+    await writeCommunityCollectionChanges(db, "friendships", [
+      { id: "fr_legit_bot", userId: "bot_legit", kind: "accepted" },
+    ])
+    await writeCommunityCollectionChanges(db, "profiles", [
+      {
+        id: "bot_legit", name: "LegitBot", discriminator: "0001", avatar: null, avatarVersion: 0,
+        aboutMe: "friend bot", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+        kind: "bot", ownerUserId: "u_bob",
+      },
+    ])
+    // Mark communityKeys.friends() as loaded (as in production after useFriends has loaded):
+    db.queryClient.setQueryData(communityKeys.friends(), { ids: ["fr_legit_bot"] })
+    const gdmKey = communityKeys.channelMembers("gdm_legit", "access")
+    const botCardKey = communityKeys.profile("bot_legit")
+    db.queryClient.setQueryData(gdmKey, {
+      serverId: null,
+      observed: true,
+      members: [{ userId: "bot_legit", isBot: true, statusEmoji: "⚡", statusText: "Working" }],
+    })
+    db.queryClient.setQueryData(botCardKey, {
+      id: "bot_legit", name: "LegitBot", discriminator: "0001", image: null, avatarVersion: 0,
+      aboutMe: "friend bot", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+      mutualServers: 0, kind: "bot", ownedByViewer: false,
+    })
+    const invSpy = vi.spyOn(db.queryClient, "invalidateQueries")
+
+    // Optimistic removal already deleted fr_human from collections.friendships; WS echo arrives for fr_human:
+    projectCommunityWsEventToDb(db.queryClient, { type: "community:friend.remove", friendshipId: "fr_human" })
+
+    expect(
+      (db.queryClient.getQueryData<{ members: Array<Record<string, unknown>> }>(gdmKey))?.members,
+    ).toEqual([{ userId: "bot_legit", isBot: true, statusEmoji: "⚡", statusText: "Working" }])
+    expect(db.queryClient.getQueryData(botCardKey)).toMatchObject({ kind: "bot", aboutMe: "friend bot" })
+    expect(invSpy).not.toHaveBeenCalled()
     invSpy.mockRestore()
   })
 })

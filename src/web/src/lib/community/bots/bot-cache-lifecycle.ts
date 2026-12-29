@@ -84,24 +84,18 @@ export function scrubBotMembersByPredicate(
 ): boolean {
   let changed = false
   if (isServer) {
-    qc.setQueryData<PagedMembersData & { members?: CachedMember[] }>(key, (prev) => {
-      if (!prev) return prev
-      if (prev.pages) {
-        let any = false
-        const pages = prev.pages.map((p) => {
-          const next = maskMemberListBy(p.members, shouldMask)
-          if (!next) return p
-          any = true
-          return { ...p, members: next }
-        })
-        if (!any) return prev
-        changed = true
-        return { ...prev, pages }
-      }
-      const next = maskMemberListBy(prev.members, shouldMask)
-      if (!next) return prev
+    qc.setQueryData<PagedMembersData>(key, (prev) => {
+      if (!prev?.pages) return prev
+      let any = false
+      const pages = prev.pages.map((p) => {
+        const next = maskMemberListBy(p.members, shouldMask)
+        if (!next) return p
+        any = true
+        return { ...p, members: next }
+      })
+      if (!any) return prev
       changed = true
-      return { ...prev, members: next }
+      return { ...prev, pages }
     })
   } else {
     qc.setQueryData<ChannelMembersData>(key, (prev) => {
@@ -112,6 +106,13 @@ export function scrubBotMembersByPredicate(
     })
   }
   return changed
+}
+export function scrubServerMemberBotInCache(qc: QueryClient, serverId: string, userId: string): void {
+  for (const query of qc.getQueryCache().findAll({ queryKey: communityKeys.members(serverId) })) {
+    if (isServerScopedKey(query.queryKey, "members", { serverId, allowExtra: true })) {
+      scrubBotMembersByPredicate(qc, query.queryKey, true, (uid) => uid === userId)
+    }
+  }
 }
 export function collectCachedDirectBotTargets(registry: CommunityDbRegistry): {
   userIds: Set<string>

@@ -9,9 +9,9 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import {
   assertCommunityLiveSnapshotTokenCurrent,
   captureCommunityLiveSnapshotToken,
-  downgradeBotsWithoutVisibleSource,
+  hadPriorScopePresence,
   publishCommunityMembersSnapshot,
-  wasPreviouslyObservedBotScope,
+  reconcileDemotedServerBots,
 } from "@/lib/community-db/sync"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { communityRequestOptions, seedBotActivityFromPatches } from "@/lib/community/account-cache-lifecycle"
@@ -53,7 +53,7 @@ export async function publishProjectedServerMembers(
       const existing = registry.collections.profiles.get(member.userId)
       return existing?.kind === "bot"
         && !isViewerOwnedBotProfile(existing, registry.accountId)
-        && wasPreviouslyObservedBotScope(registry, member.userId, serverId)
+        && hadPriorScopePresence(registry, member.userId, serverId)
     })
     .map((member) => member.userId)
   const patches = members.map((member) => {
@@ -74,7 +74,7 @@ export async function publishProjectedServerMembers(
     token: options.token,
     signal: options.signal,
   })
-  if (demotedUserIds.length > 0) downgradeBotsWithoutVisibleSource(registry, demotedUserIds, serverId)
+  reconcileDemotedServerBots(registry, demotedUserIds, serverId)
   return members.map((member) => ({
     id: member.id,
     userId: member.userId,

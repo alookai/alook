@@ -7,7 +7,7 @@ import {
   scrubBotMembersByPredicate,
   scrubSurfaceByPredicate,
 } from "@/lib/community/bots/bot-cache-lifecycle"
-import { communityKeys, isChannelScopedKey, isProfileCardKey, isServerScopedKey } from "@/lib/query-keys"
+import { isChannelScopedKey, isProfileCardKey, isServerScopedKey } from "@/lib/query-keys"
 
 function nonOwnedBotPredicate(queryClient: QueryClient, viewerUserId?: string | null): (userId: string) => boolean {
   const registry = getCommunityDbRegistry(queryClient)
@@ -31,49 +31,37 @@ export function scrubReconnectProfileCards(
   }
 }
 
-export function scrubReconnectServerBotCaches(
+export function scrubInactiveReconnectServerBotCaches(
   queryClient: QueryClient,
-  serverId: string,
-  viewerUserId?: string | null,
-): void {
-  const shouldMask = nonOwnedBotPredicate(queryClient, viewerUserId)
-  for (const query of queryClient.getQueryCache().findAll({ queryKey: communityKeys.members(serverId) })) {
-    if (isServerScopedKey(query.queryKey, "members", { serverId, allowExtra: true })) {
-      scrubBotMembersByPredicate(queryClient, query.queryKey, true, shouldMask)
-    }
-  }
-  const bansKey = communityKeys.bans(serverId)
-  const bansQuery = queryClient.getQueryCache().find({ queryKey: bansKey, exact: true })
-  if (bansQuery) {
-    const scrubbed = scrubSurfaceByPredicate("bans", bansQuery.state.data, shouldMask)
-    if (scrubbed !== null) queryClient.setQueryData(bansKey, scrubbed)
-  }
-}
-
-export function scrubReconnectChannelRosterBotCaches(
-  queryClient: QueryClient,
-  targets: {
-    memberChannelIds: ReadonlySet<string>
-    parentNotifyChannelIds: ReadonlySet<string>
-    addableChannelIds: ReadonlySet<string>
-    postersChannelIds: ReadonlySet<string>
-    permissionsChannelIds: ReadonlySet<string>
-  },
   viewerUserId?: string | null,
 ): void {
   const shouldMask = nonOwnedBotPredicate(queryClient, viewerUserId)
   for (const query of queryClient.getQueryCache().getAll()) {
+    if (query.isActive()) continue
     const key = query.queryKey
-    if (isChannelScopedKey(key, "members", true)) {
-      if (targets.memberChannelIds.has(key[2]) || (targets.parentNotifyChannelIds.has(key[2]) && key[4] === "notify")) {
-        scrubBotMembersByPredicate(queryClient, key, false, shouldMask)
-      }
-    } else if (isChannelScopedKey(key, "addable-members", true) && targets.addableChannelIds.has(key[2])) {
+    if (isServerScopedKey(key, "members", { allowExtra: true })) {
+      scrubBotMembersByPredicate(queryClient, key, true, shouldMask)
+    } else if (isServerScopedKey(key, "bans")) {
+      const scrubbed = scrubSurfaceByPredicate("bans", query.state.data, shouldMask)
+      if (scrubbed !== null) queryClient.setQueryData(key, scrubbed)
+    }
+  }
+}
+
+export function scrubInactiveReconnectChannelBotCaches(
+  queryClient: QueryClient,
+  viewerUserId?: string | null,
+): void {
+  const shouldMask = nonOwnedBotPredicate(queryClient, viewerUserId)
+  for (const query of queryClient.getQueryCache().getAll()) {
+    if (query.isActive()) continue
+    const key = query.queryKey
+    if (isChannelScopedKey(key, "members", true) || isChannelScopedKey(key, "addable-members", true)) {
       scrubBotMembersByPredicate(queryClient, key, false, shouldMask)
-    } else if (isChannelScopedKey(key, "posters") && targets.postersChannelIds.has(key[2])) {
+    } else if (isChannelScopedKey(key, "posters")) {
       const scrubbed = scrubSurfaceByPredicate("posters", query.state.data, shouldMask)
       if (scrubbed !== null) queryClient.setQueryData(key, scrubbed)
-    } else if (isChannelScopedKey(key, "permissions") && targets.permissionsChannelIds.has(key[2])) {
+    } else if (isChannelScopedKey(key, "permissions")) {
       const scrubbed = scrubSurfaceByPredicate("permissions", query.state.data, shouldMask)
       if (scrubbed !== null) queryClient.setQueryData(key, scrubbed)
     }

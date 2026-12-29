@@ -37,9 +37,9 @@ import {
   reuseOrRunForegroundTask,
 } from "./foreground-reconcile-runs"
 import {
-  scrubReconnectChannelRosterBotCaches,
+  scrubInactiveReconnectChannelBotCaches,
+  scrubInactiveReconnectServerBotCaches,
   scrubReconnectProfileCards,
-  scrubReconnectServerBotCaches,
 } from "./reconnect-bot-scrub"
 import {
   type CommunityWsReconcilePolicy,
@@ -271,9 +271,7 @@ function reconcileCachedServer(
   queryClient: QueryClient,
   serverId: string,
   eager: boolean,
-  viewerUserId?: string | null,
 ) {
-  if (!eager) scrubReconnectServerBotCaches(queryClient, serverId, viewerUserId)
   const refetchType = eager ? "active" : "none"
   const exactKeys: QueryKey[] = [
     communityKeys.server(serverId),
@@ -649,17 +647,7 @@ function policyExecutors(
           inactiveCachedPermissionsChannelIds.add(key[2])
         }
       }
-      scrubReconnectChannelRosterBotCaches(
-        queryClient,
-        {
-          memberChannelIds: inactiveCachedMemberChannelIds,
-          parentNotifyChannelIds: inactiveParentNotifyMemberChannelIds,
-          addableChannelIds: inactiveCachedAddableChannelIds,
-          postersChannelIds: inactiveCachedPostersChannelIds,
-          permissionsChannelIds: inactiveCachedPermissionsChannelIds,
-        },
-        viewerUserId,
-      )
+      scrubInactiveReconnectChannelBotCaches(queryClient, viewerUserId)
       return settleOrThrow([
         ...channelIds.flatMap((id) => [
           invalidateQueryKey(queryClient, communityKeys.channelMembers(id), "active"),
@@ -778,6 +766,7 @@ function policyExecutors(
       const hasAllServerPrefs = Boolean(
         queryClient.getQueryCache().find({ queryKey: communityKeys.allServerMyPreferences(), exact: true }),
       )
+      scrubInactiveReconnectServerBotCaches(queryClient, viewerUserId)
       return settleOrThrow([
         skipServersListInvalidation
           ? (reusableRail!.completedAt === null ? reusableRail!.promise : Promise.resolve())
@@ -794,7 +783,7 @@ function policyExecutors(
           if (serverId === activeServerId && reusableActiveServer) {
             return reusableActiveServer.completedAt === null ? reusableActiveServer.promise : Promise.resolve()
           }
-          return reconcileCachedServer(queryClient, serverId, serverId === activeServerId, viewerUserId)
+          return reconcileCachedServer(queryClient, serverId, serverId === activeServerId)
         }),
       ], "cached server reconciliation failed")
     },
@@ -811,7 +800,7 @@ function policyExecutors(
         (query.queryKey[0] === "community" && query.queryKey[1] === "self-profile")
         || (isProfileCardKey(query.queryKey)
           && (!viewerUserId || query.queryKey[2] !== viewerUserId)
-          && (!canFetchFocusedDmPeer || query.queryKey[2] !== focusedDmPeerId))
+          && (!canFetchFocusedDmPeer || query.queryKey.length !== 3 || query.queryKey[2] !== focusedDmPeerId))
       )
       const tasks: Promise<unknown>[] = []
       if (canFetchFocusedDmPeer && focusedDmPeerId) {

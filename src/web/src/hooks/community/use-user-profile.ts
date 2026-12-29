@@ -12,8 +12,7 @@ import { ApiError } from "@/lib/errors"
 import {
   assertCommunityLiveSnapshotTokenCurrent,
   captureCommunityLiveSnapshotToken,
-  downgradeBotsWithoutVisibleSource,
-  wasPreviouslyObservedBotScope,
+  reconcileDemotedServerBots,
 } from "@/lib/community-db/sync"
 
 /**
@@ -35,8 +34,7 @@ export const userProfileQueryFn = (userId: string, serverId?: string | null) => 
     serverId
     && registry
     && existingProfile?.kind === "bot"
-    && !isViewerOwnedBotProfile(existingProfile, registry.accountId)
-    && wasPreviouslyObservedBotScope(registry, userId, serverId),
+    && !isViewerOwnedBotProfile(existingProfile, registry.accountId),
   )
   try {
     const profile = await loadAndSeedProfiles(
@@ -88,7 +86,7 @@ export const userProfileQueryFn = (userId: string, serverId?: string | null) => 
       token,
     )
     if (serverId && wasNonOwnedBot && profile.kind !== "bot" && registry) {
-      downgradeBotsWithoutVisibleSource(registry, [userId], serverId)
+      reconcileDemotedServerBots(registry, [userId], serverId)
     }
     return profile
   } catch (error) {

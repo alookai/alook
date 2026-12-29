@@ -8,7 +8,7 @@ import { takeMessageIdsForAccessScope } from "./message-access-scope"
 import { clearLastChannel, getLastChannel } from "@/lib/community/navigation/last-channel"
 import { clearLastMeLocation, getLastMeLeaf } from "@/lib/community/navigation/last-me-location"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
-import { serverMembershipKey } from "./schema"
+import { channelMembershipKey, serverMembershipKey } from "./schema"
 import {
   applyBotVisibilityTransition,
   collectCachedDirectBotTargets,
@@ -19,6 +19,7 @@ import {
   retireBotCaches,
   scrubBotMembersByPredicate,
   scrubProfileCards,
+  scrubServerMemberBotInCache,
 } from "@/lib/community/bots/bot-cache-lifecycle"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
@@ -153,24 +154,44 @@ export function retireCommunityNotificationScope(registry: CommunityDbRegistry, 
   }
 }
 
-const unloadedFriendRemoveHideCandidates = new WeakMap<QueryClient, Set<string>>()
+function unblockedAcceptedFriendIds(registry: CommunityDbRegistry): Set<string> {
+  const friendships = collectionRows(registry, "friendships")
+  const blockedIds = new Set(friendships.filter((r) => r.kind === "blocked").map((r) => r.userId))
+  return new Set(
+    friendships.filter((r) => r.kind === "accepted" && !blockedIds.has(r.userId)).map((r) => r.userId),
+  )
+}
 
-export function wasPreviouslyObservedBotScope(
+export function hadPriorScopePresence(
   registry: CommunityDbRegistry,
   userId: string,
   serverId: string | null,
   channelId?: string,
 ): boolean {
   if (serverId) {
-    if (registry.collections.serverMemberships.has(serverMembershipKey(serverId, userId))) return true
-    const card = registry.queryClient.getQueryData<{ kind?: string }>(communityKeys.profile(userId, serverId))
-    return card?.kind === "bot"
+    return registry.collections.serverMemberships.has(serverMembershipKey(serverId, userId))
+      || registry.queryClient.getQueryData(communityKeys.profile(userId, serverId)) !== undefined
   }
   if (!channelId) return false
-  const win = registry.queryClient.getQueryData<{ members?: Array<{ userId: string; isBot?: boolean }> }>(
-    communityKeys.channelMembers(channelId),
-  )
-  return win?.members?.some((m) => m.userId === userId && m.isBot === true) === true
+  return registry.collections.channelMemberships.has(channelMembershipKey(channelId, userId, "access"))
+    || registry.collections.channelMemberships.has(channelMembershipKey(channelId, userId, "notify"))
+    || registry.queryClient.getQueryCache().findAll({
+      queryKey: communityKeys.channelMembers(channelId),
+    }).some((q) => (
+      q.state.data as { members?: Array<{ userId: string }> } | undefined
+    )?.members?.some((m) => m.userId === userId))
+}
+
+export function reconcileDemotedServerBots(
+  registry: CommunityDbRegistry,
+  userIds: readonly string[],
+  serverId: string | null,
+): void {
+  if (userIds.length === 0) return
+  if (serverId) {
+    for (const uid of userIds) scrubServerMemberBotInCache(registry.queryClient, serverId, uid)
+  }
+  downgradeBotsWithoutVisibleSource(registry, userIds, serverId)
 }
 
 export function downgradeBotsWithoutVisibleSource(
@@ -178,11 +199,7 @@ export function downgradeBotsWithoutVisibleSource(
   candidateUserIds?: Iterable<string>,
   excludeServerId?: string | null,
 ): string[] {
-  const friendships = collectionRows(registry, "friendships")
-  const blockedIds = new Set(friendships.filter((r) => r.kind === "blocked").map((r) => r.userId))
-  const acceptedIds = new Set(
-    friendships.filter((r) => r.kind === "accepted" && !blockedIds.has(r.userId)).map((r) => r.userId),
-  )
+  const acceptedIds = unblockedAcceptedFriendIds(registry)
   const wsState = registry.runtime.ws.get()
   const rawIds = candidateUserIds ?? [
     ...collectionRows(registry, "profiles").filter((p) => p.kind === "bot").map((p) => p.id),
@@ -209,20 +226,19 @@ export function downgradeBotsWithoutVisibleSource(
 
 export function scrubCachedDirectBotsForUnloadedFriendRemove(registry: CommunityDbRegistry): void {
   const { userIds, memberKeys, profileKeys } = collectCachedDirectBotTargets(registry)
-  if (userIds.size === 0) return
-  let pending = unloadedFriendRemoveHideCandidates.get(registry.queryClient)
-  if (!pending) {
-    pending = new Set<string>()
-    unloadedFriendRemoveHideCandidates.set(registry.queryClient, pending)
-  }
-  for (const uid of userIds) pending.add(uid)
+  const acceptedIds = unblockedAcceptedFriendIds(registry)
+  const targetIds = new Set([...userIds].filter((uid) => !acceptedIds.has(uid)))
+  if (targetIds.size === 0) return
   for (const key of memberKeys) {
-    scrubBotMembersByPredicate(registry.queryClient, key, false, (uid) => userIds.has(uid))
-    void registry.queryClient.invalidateQueries({ queryKey: key, exact: true }, { cancelRefetch: true })
+    if (scrubBotMembersByPredicate(registry.queryClient, key, false, (uid) => targetIds.has(uid))) {
+      void registry.queryClient.invalidateQueries({ queryKey: key, exact: true }, { cancelRefetch: true })
+    }
   }
-  for (const key of profileKeys) scrubProfileCards(registry.queryClient, key, true)
+  for (const key of profileKeys) {
+    if (typeof key[2] === "string" && targetIds.has(key[2])) scrubProfileCards(registry.queryClient, key, true)
+  }
   const scopes = collectionRows(registry, "channelMemberships")
-    .filter((r) => userIds.has(r.userId) && registry.collections.channels.get(r.channelId)?.serverId === null)
+    .filter((r) => targetIds.has(r.userId) && registry.collections.channels.get(r.channelId)?.serverId === null)
     .map((r) => ({ kind: "channel-member" as const, channelId: r.channelId, userId: r.userId, relation: r.relation }))
   if (scopes.length > 0) {
     void registry.retireAuxiliaryDisk(scopes)
@@ -235,11 +251,6 @@ export function collectDirectBotHideCandidatesForFriendships(
   nextAccepted: ReadonlySet<string>,
 ): Set<string> {
   const { userIds } = collectCachedDirectBotTargets(registry)
-  const pending = unloadedFriendRemoveHideCandidates.get(registry.queryClient)
-  if (pending) {
-    unloadedFriendRemoveHideCandidates.delete(registry.queryClient)
-    for (const uid of pending) userIds.add(uid)
-  }
   const result = new Set<string>()
   for (const uid of userIds) {
     if (!nextAccepted.has(uid) && uid !== registry.accountId && !isViewerOwnedBotId(registry, uid)) {

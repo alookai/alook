@@ -675,4 +675,51 @@ describe("useChannelMembers", () => {
       }
     },
   )
+
+  it(
+    "R8 R2 P0-2: Group DM (serverId=null) 5-seg channelMembers pre-scrubbed then refetched downgrades global bot",
+    async () => {
+      const { useChannelMembers } = await import("./use-channel-members")
+      const { writeCommunityCollectionChanges } = await import("@/lib/community-db/write")
+      const owner = await createCommunityQueryOwner()
+      await writeCommunityCollectionChanges(owner.registry, "profiles", [
+        {
+          id: "bot_gdm_scrub", name: "GdmBot", discriminator: "0001", avatar: null, avatarVersion: 0,
+          aboutMe: "secret", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+          kind: "bot", ownerUserId: "u_bob",
+        },
+      ])
+      owner.runtime.ws.actions.setBotActivity("bot_gdm_scrub", "⚡", "Working")
+      // 5-segment production key already pre-scrubbed (isBot: false, observed: false so mount refetches):
+      owner.client.setQueryData(communityKeys.channelMembers("gdm_scrub", "access"), {
+        serverId: null,
+        relation: "access",
+        creatorIds: [],
+        members: [{ id: "bot_gdm_scrub", userId: "bot_gdm_scrub", isBot: false }],
+        observed: false,
+      })
+
+      apiFetchMock.mockResolvedValueOnce(roster(
+        "gdm_scrub",
+        "access",
+        [relationRow("gdm_scrub", "bot_gdm_scrub", "access", "explicit", null, null)],
+        [{ ...profile("bot_gdm_scrub", "GdmBot"), kind: "human" as const }],
+      ))
+      const wrapper = ({ children }: PropsWithChildren) =>
+        createElement(QueryClientProvider, { client: owner.client }, children)
+      const rendered = renderHook(
+        () => useChannelMembers("gdm_scrub", true, null, "access"),
+        { wrapper },
+      )
+      try {
+        await waitFor(() => expect(rendered.result.current.observed).toBe(true))
+        expect(owner.registry.collections.profiles.get("bot_gdm_scrub")).toMatchObject({
+          kind: "human", aboutMe: "", ownerUserId: null, statusEmoji: null, statusText: null,
+        })
+        expect(owner.runtime.ws.get().botActivityById.get("bot_gdm_scrub")).toBeNull()
+      } finally {
+        rendered.unmount()
+      }
+    },
+  )
 })

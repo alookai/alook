@@ -251,9 +251,9 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
     }
     if (hint === "schedules") {
       const win = scheduleWindow(includeSchedules)
-      return win
-        ? commit(g, { ...snapshot, schedules: await client.schedule.listEvents(win, { signal }) }, startHydrateSeq)
-        : undefined
+      if (!win) return
+      const schedules = await client.schedule.listEvents(win, { signal })
+      return commit(g, { ...snapshot, schedules }, startHydrateSeq)
     }
     if (hint === "friends") {
       if (!includeFriends) return

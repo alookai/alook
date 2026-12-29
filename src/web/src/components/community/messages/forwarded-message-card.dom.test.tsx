@@ -10,6 +10,7 @@ import type { Attachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import type { ForwardedMessagesPreviewTarget } from "@/stores/community"
 import { InboxMessagePreview } from "../shell/inbox/inbox-message-preview"
+import { Message } from "./message"
 import { ForwardedMessageCard } from "./forwarded-message-card"
 import { ForwardedMessagesSheet } from "./forwarded-messages-sheet"
 
@@ -30,12 +31,15 @@ const mocks = vi.hoisted(() => ({
     channel: { id: string; name: string }
   } | null,
   channelRefSeq: 42 as number | undefined,
+  messagesById: new Map<string, { channelId: string }>(),
+  channelsById: new Map<string, { serverId: string | null }>(),
 }))
 
 vi.mock("@/lib/community-db/projections", () => ({
   useOptionalCommunityDbRegistry: () => (mocks.hasCommunityDb
     ? {
         owner: { userId: "owner-1" },
+        collections: { messages: mocks.messagesById, channels: mocks.channelsById },
         runtime: { ui: { get: () => ({ uiHandlers: { navigatePath: mocks.navigatePath } }) } },
       }
     : null),
@@ -655,6 +659,50 @@ describe("ForwardedMessageCard", () => {
 
       runCase("serverA")
       runCase(null)
+    },
+  )
+
+  it(
+    "R8 R2 P0-3: Message resolves forwarded scopeServerId via canonical registry when prop is omitted",
+    () => {
+      mocks.messagesById.clear()
+      mocks.channelsById.clear()
+      mocks.messagesById.set("msg-chan-fwd", { channelId: "ch-srvA" })
+      mocks.channelsById.set("ch-srvA", { serverId: "serverA" })
+      mocks.messagesById.set("msg-dm-fwd", { channelId: "dm-null" })
+      mocks.channelsById.set("dm-null", { serverId: null })
+      const card: ForwardedMessageEmbed = {
+        kind: "forwarded_message",
+        sourceKind: "channel",
+        sourceLabel: "#general",
+        items: [{ authorId: "u1", authorName: "Alice", content: "Hi", createdAt: "2026-12-29T10:00:00.000Z" }],
+      }
+      const owner = createApplicationOwner("test-msg-fwd-registry")
+      try {
+        for (const [id, expected] of [["msg-chan-fwd", "serverA"], ["msg-dm-fwd", null]] as const) {
+          mocks.previewForwardedMessages.mockClear()
+          const view = render(
+            <ApplicationOwnerProvider owner={owner}>
+              <Message
+                m={{
+                  id, type: "chat", authorId: "u1", authorName: "Alice",
+                  content: "", createdAt: "2026-12-29T10:01:00.000Z", grouped: false, forwarded: card,
+                }}
+              />
+            </ApplicationOwnerProvider>,
+          )
+          fireEvent.click(view.getByTestId(tid.forwardMessageCardTrigger))
+          const target = mocks.previewForwardedMessages.mock.calls[0]?.[0] as
+            | ForwardedMessagesPreviewTarget
+            | undefined
+          expect(target?.scopeServerId).toBe(expected)
+          view.unmount()
+        }
+      } finally {
+        mocks.messagesById.clear()
+        mocks.channelsById.clear()
+        retireApplicationOwner(owner)
+      }
     },
   )
 })

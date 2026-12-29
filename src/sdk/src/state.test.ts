@@ -2768,6 +2768,45 @@ describe("applyStreamEvent reducer", () => {
       } finally {
         live.close()
       }
+
+      // 3. R8 R2 P2-2: runRefresh("schedules") does not roll back mid-flight updates and discards pre-hydrate data.
+      let schedCalls = 0
+      let resolveSlowSched!: (res: Response) => void
+      const slowSchedPromise = new Promise<Response>((resolve) => { resolveSlowSched = resolve })
+      const schedWin = createMockFetch({
+        "/api/community/schedule/events": () => {
+          schedCalls += 1
+          if (schedCalls === 2) return slowSchedPromise
+          return jsonRes({ events: [{ id: `ev_${schedCalls}` }], occurrences: [], creators: {} })
+        },
+      })
+      const liveSched = mkClient(schedWin.fetcher).createState({
+        includeSchedules: true,
+        stream: { WebSocket: FakeSocket },
+      })
+      try {
+        await liveSched.start()
+        await flush()
+        const ws = FakeSocket.instances.at(-1)!
+        ws.emitAuthOk()
+        ws.emitEvent({ type: "community:schedule.changed" })
+        await flush()
+        expect(schedCalls).toBe(2)
+
+        // Mid-flight server rename happens while schedules request is in flight:
+        ws.emitEvent({ type: "community:server.update", serverId: "s1", changes: { name: "RenamedLive" } })
+        await flush()
+        expect(liveSched.getSnapshot().servers.s1?.name).toBe("RenamedLive")
+
+        // Schedules resolves: MUST commit schedules WITHOUT rolling back RenamedLive!
+        resolveSlowSched(jsonRes({ events: [{ id: "ev_2" }], occurrences: [], creators: {} }))
+        await flush()
+        await flush()
+        expect(liveSched.getSnapshot().servers.s1?.name).toBe("RenamedLive")
+        expect(liveSched.getSnapshot().schedules?.events).toEqual([{ id: "ev_2" }])
+      } finally {
+        liveSched.close()
+      }
     },
   )
 })
