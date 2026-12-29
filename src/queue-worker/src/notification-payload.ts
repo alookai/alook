@@ -56,6 +56,8 @@ export function buildPushNotificationCopy(
     attachments: target.attachments,
     approval: target.approval,
     botCreation: target.botCreation,
+    serverSetup: target.serverSetup,
+    botTrigger: target.botTrigger,
     systemKind: target.systemKind,
     embeds: target.embeds,
     serverName: target.serverName,

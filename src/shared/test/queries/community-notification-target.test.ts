@@ -221,4 +221,60 @@ describe("community notification target query", () => {
     expect(batch.get("message-channel")).toEqual(await getPushNotificationTarget(db, "message-channel"));
     expect(batch.get("missing")).toBeNull();
   });
+
+  it("loads sticker displayMode and maps DM side-threads to dm_thread with topic preserved", async () => {
+    await seedChannels(db, [
+      { id: "dm-thread-1", type: "thread", parentChannelId: "dm-1", name: "Fix OAuth" },
+    ]);
+    await seedMessages(db, [
+      { id: "message-dm-thread", authorId: "author-1", content: "", channelId: "dm-thread-1", seq: 3 },
+    ]);
+    await db.insert(communityAttachment).values({
+      id: "attachment-sticker",
+      uploaderId: "author-1",
+      r2Key: "memes/author-1/st.webp",
+      filename: "raw_sticker_99.webp",
+      contentType: "image/webp",
+      displayMode: "sticker",
+      createdAt: "2026-09-12T00:00:02.000Z",
+    });
+    await db.insert(communityMessageAttachment).values({
+      messageId: "message-dm-thread",
+      attachmentId: "attachment-sticker",
+      position: 0,
+    });
+
+    const target = await getPushNotificationTarget(db, "message-dm-thread");
+    expect(target).toMatchObject({
+      messageId: "message-dm-thread",
+      channelId: "dm-thread-1",
+      conversationKind: "dm_thread",
+      channelName: "Fix OAuth",
+      attachments: [{
+        id: "attachment-sticker",
+        name: "raw_sticker_99.webp",
+        contentType: "image/webp",
+        sizeBytes: null,
+        displayMode: "sticker",
+      }],
+    });
+    expect(buildCommunityNotificationCopy(target!)).toEqual({
+      title: "Alice · Fix OAuth",
+      body: "Sticker",
+    });
+
+    await seedChannels(db, [
+      { id: "group-dm-1", type: "group_dm", name: "Launch Crew" },
+      { id: "group-dm-thread-1", type: "thread", parentChannelId: "group-dm-1", name: "QA" },
+    ]);
+    await seedMessages(db, [
+      { id: "message-group-thread", authorId: "author-1", content: "Ship it", channelId: "group-dm-thread-1", seq: 2 },
+    ]);
+    const groupTarget = await getPushNotificationTarget(db, "message-group-thread");
+    expect(groupTarget?.conversationKind).toBe("group_dm_thread");
+    expect(buildCommunityNotificationCopy(groupTarget!)).toEqual({
+      title: "Launch Crew · QA",
+      body: "Alice: Ship it",
+    });
+  });
 });

@@ -50,6 +50,17 @@ describe("semantic message previews", () => {
       .toBe("Photo: photo_one.png Video: clip.mp4 Audio: voice.wav Attachment: file_name.zip")
   })
 
+  it("renders sticker attachments as Sticker without leaking the raw filename", () => {
+    expect(messagePreviewText({
+      attachments: [{
+        id: "st1",
+        name: "secret_meme_99.webp",
+        contentType: "image/webp",
+        displayMode: "sticker",
+      }],
+    })).toBe("Sticker")
+  })
+
   it("summarizes structured cards from their canonical metadata", () => {
     expect(messagePreviewText({ content: '{"internal":"data"}', approval: { friendshipId: "f1" } })).toBe("Friend request")
     expect(messagePreviewText({ botCreation: { requestId: "b1" } })).toBe("Bot creation request")

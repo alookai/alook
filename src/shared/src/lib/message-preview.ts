@@ -20,7 +20,7 @@ import {
   formatForwardedMessagePreview,
   type ForwardedMessageEmbed,
 } from "../community/forward"
-import { truncateMessagePreview } from "../constants/community"
+import { ATTACHMENT_DISPLAY_MODE_STICKER, truncateMessagePreview } from "../constants/community"
 import { chatMarkdownProcessor } from "./chat-markdown"
 import {
   AUTOLINK_START_RE,
@@ -48,12 +48,24 @@ import {
   MAX_GENUI_BYTES,
   replaceGenUiMarkers,
 } from "./genui-preview"
+import {
+  stripHtmlMarkupForNotification,
+  stripOrphanPreviewMarkers,
+} from "./notification-preview"
 import { REDACTED } from "./redaction"
+
+export type MessagePreviewAttachment = HtmlPreviewAttachment & {
+  displayMode?: string | null
+}
+
+export type MessagePreviewOptions = {
+  forNotification?: boolean
+}
 
 export type MessagePreviewInput = Partial<Pick<CommunityMessageResource,
   "content" | "type" | "systemKind" | "embeds"
 >> & {
-  attachments?: readonly HtmlPreviewAttachment[]
+  attachments?: readonly MessagePreviewAttachment[]
   approval?: Pick<NonNullable<CommunityMessageResource["approval"]>, "friendshipId">
   botCreation?: Pick<NonNullable<CommunityMessageResource["botCreation"]>, "requestId">
   serverSetup?: Pick<NonNullable<CommunityMessageResource["serverSetup"]>, "requestId" | "name">
@@ -320,13 +332,22 @@ function unwrapKatexStyledText(raw: string): string | null {
   return text || null
 }
 
-function readableNode(node: TextNode): string {
-  const children = () => (node.children ?? []).map(readableNode)
+function isPreviewMarkerLink(node: TextNode): boolean {
+  if (node.type !== "link" || node.children?.length !== 1) return false
+  const child = node.children[0]
+  return child?.type === "text"
+    && (child.value === "alook-html-preview" || child.value === "alook-ui")
+}
+
+function readableNode(node: TextNode, forNotification = false): string {
+  const children = () => (node.children ?? []).map((child) => readableNode(child, forNotification))
   switch (node.type) {
     case "spoiler": return "[Spoiler]"
     case "inlineQuote": return node.value ? `“${node.value}”` : ""
+    case "html": return ""
     case "htmlPreview": return "Web preview"
     case "genuiPreview": return "Interactive card"
+    case "link": return forNotification && isPreviewMarkerLink(node) ? "" : children().join("")
     case "image":
     case "imageReference": return node.alt ? `Photo: ${node.alt}` : "Photo"
     case "mention": return `${node.value ?? ""}${node.discriminator ? `#${node.discriminator}` : ""}`
@@ -350,7 +371,8 @@ function readableNode(node: TextNode): string {
   }
 }
 
-function attachmentText(attachment: HtmlPreviewAttachment): string {
+function attachmentText(attachment: MessagePreviewAttachment): string {
+  if (attachment.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER) return "Sticker"
   const type = attachment.contentType?.toLowerCase() ?? ""
   const label = type.startsWith("image/") ? "Photo" : type.startsWith("video/") ? "Video" : type.startsWith("audio/") ? "Audio" : "Attachment"
   return attachment.name ? `${label}: ${attachment.name}` : label
@@ -652,10 +674,17 @@ function projectInlineFast(text: string): string | null {
 
 function projectMarkdownPreviewFast(
   content: string,
-  attachments?: readonly HtmlPreviewAttachment[],
+  attachments?: readonly MessagePreviewAttachment[],
+  forNotification = false,
 ): string | null {
   if (content.length === 0) return ""
   if (content.includes("\0")) return null
+  if (
+    forNotification
+    && (content.includes("[alook-html-preview]") || content.includes(GENUI_PREVIEW_MARKER))
+  ) {
+    return null
+  }
   if (
     (content.includes("[alook-html-preview]")
       && attachments?.some((a) => Boolean(a.id) && isHtmlPreviewFile(a.name, a.contentType) && (a.sizeBytes == null || a.sizeBytes <= MAX_HTML_PREVIEW_BYTES)))
@@ -800,7 +829,11 @@ function projectMarkdownPreviewFast(
   return out.join(" ")
 }
 
-export function messagePreviewText(message: MessagePreviewInput): string {
+export function messagePreviewText(
+  message: MessagePreviewInput,
+  options?: MessagePreviewOptions,
+): string {
+  const forNotification = options?.forNotification === true
   if (message.approval) return "Friend request"
   if (message.botCreation) return "Bot creation request"
   if (message.serverSetup) return message.serverSetup.name ? `Server setup request: ${message.serverSetup.name}` : "Server setup request"
@@ -818,10 +851,11 @@ export function messagePreviewText(message: MessagePreviewInput): string {
     return formatBotMemoryUpdateFallbackContent(botMemoryUpdate).replace(REDACTED, "[redacted]").replace(/\s+/gu, " ").trim()
   }
   const forwarded = message.forwarded ?? extractForwardedMessageFromEmbeds(message.embeds).card
-  const content = message.content ?? ""
-  const fastText = projectMarkdownPreviewFast(content, message.attachments)
+  const rawContent = message.content ?? ""
+  const content = forNotification ? stripHtmlMarkupForNotification(rawContent) : rawContent
+  const fastText = projectMarkdownPreviewFast(content, message.attachments, forNotification)
   let text: string
-  let selected: Map<string, HtmlPreviewAttachment>
+  let selected: Map<string, MessagePreviewAttachment>
   if (fastText !== null) {
     text = fastText
     selected = new Map()
@@ -831,7 +865,10 @@ export function messagePreviewText(message: MessagePreviewInput): string {
     for (const [id, attachment] of replaceGenUiMarkers(tree, { text: content, attachments: message.attachments })) {
       selected.set(id, attachment)
     }
-    text = readableNode(tree as TextNode)
+    text = readableNode(tree as TextNode, forNotification)
+  }
+  if (forNotification) {
+    text = stripOrphanPreviewMarkers(text)
   }
   if (forwarded) {
     const cleanComment = text.replace(REDACTED, "[redacted]").replace(/\s+/gu, " ").trim()
