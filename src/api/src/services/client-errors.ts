@@ -23,6 +23,8 @@ import {
   MOBILE_PUSH_WAKE_SOURCES,
   NATIVE_CLIENT_ERROR_KINDS,
   NATIVE_CLIENT_ERROR_PLATFORMS,
+  NOTIF_PIPELINE_OUTCOMES,
+  NOTIF_PIPELINE_STAGES,
   isLowSeverityClientErrorKind,
   normalizeClientErrorEvent,
   sanitizeClientErrorAssetPath,
@@ -77,6 +79,8 @@ const clientErrorStateSchema = z.strictObject({
   ipcFailureReason: z.enum(BOOT_IPC_FAILURE_REASONS).optional(),
   wakeSource: z.enum(MOBILE_PUSH_WAKE_SOURCES).optional(),
   wakeOutcome: z.enum(MOBILE_PUSH_WAKE_OUTCOMES).optional(),
+  notifStage: z.enum(NOTIF_PIPELINE_STAGES).optional(),
+  notifOutcome: z.enum(NOTIF_PIPELINE_OUTCOMES).optional(),
 })
 
 const clientErrorEventSchema = z.strictObject({

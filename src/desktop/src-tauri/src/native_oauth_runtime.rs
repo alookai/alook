@@ -51,11 +51,32 @@ pub struct NativeOauthState {
     notifications: Mutex<CurrentListener<Channel<NativeOauthSignal>>>,
 }
 
+fn oauth_failure_telemetry_message(stage: &str, code: &str) -> String {
+    format!("Native OAuth {stage} failed: {code}")
+}
+
+fn report_oauth_failure(stage: &str, code: &str) {
+    let message = oauth_failure_telemetry_message(stage, code);
+    let surface_url = format!("{}/sign-in", crate::app_origin::PRODUCTION_ORIGIN);
+    crate::native_telemetry::report_non_fatal(
+        "native_exception",
+        "native_oauth",
+        "NativeOauthError",
+        code,
+        &message,
+        Some(&surface_url),
+        None,
+    );
+}
+
 fn oauth_state(window: &WebviewWindow) -> Result<tauri::State<'_, NativeOauthState>, &'static str> {
     window
         .app_handle()
         .try_state::<NativeOauthState>()
-        .ok_or("store_unavailable")
+        .ok_or_else(|| {
+            report_oauth_failure("state", "store_unavailable");
+            "store_unavailable"
+        })
 }
 
 fn now() -> u64 {
@@ -84,17 +105,27 @@ impl NativeOauthState {
         &self,
         action: impl FnOnce(&mut Record) -> Result<T, &'static str>,
     ) -> Result<T, &'static str> {
-        let mut current = self.record.lock().map_err(|_| "store_unavailable")?;
+        let mut current = self.record.lock().map_err(|_| {
+            report_oauth_failure("store", "store_unavailable");
+            "store_unavailable"
+        })?;
         commit_record(&mut current, now(), action, |next, prior| {
             self.store.set(
                 "record",
-                serde_json::to_value(next).map_err(|_| "store_unavailable")?,
+                serde_json::to_value(next).map_err(|_| {
+                    report_oauth_failure("store", "store_unavailable");
+                    "store_unavailable"
+                })?,
             );
             if self.store.save().is_err() {
                 self.store.set(
                     "record",
-                    serde_json::to_value(prior).map_err(|_| "store_unavailable")?,
+                    serde_json::to_value(prior).map_err(|_| {
+                        report_oauth_failure("store", "store_unavailable");
+                        "store_unavailable"
+                    })?,
                 );
+                report_oauth_failure("store", "store_unavailable");
                 return Err("store_unavailable");
             }
             Ok(())
@@ -129,15 +160,18 @@ fn intake(app: &AppHandle, url: &url::Url) {
     let Some(state) = app.try_state::<NativeOauthState>() else {
         return;
     };
-    if state
-        .transact(|record| record.intake(url, now()))
-        .unwrap_or(false)
-    {
-        #[cfg(target_os = "ios")]
-        ios_bridge::cancel_session(None);
-        #[cfg(desktop)]
-        crate::commands::show_main_window(app);
-        state.notify(NativeOauthSignal::CandidateReady);
+    match state.transact(|record| record.intake(url, now())) {
+        Ok(true) => {
+            #[cfg(target_os = "ios")]
+            ios_bridge::cancel_session(None);
+            #[cfg(desktop)]
+            crate::commands::show_main_window(app);
+            state.notify(NativeOauthSignal::CandidateReady);
+        }
+        Ok(false) => {}
+        Err(code) => {
+            report_oauth_failure("callback", code);
+        }
     }
 }
 
@@ -339,6 +373,7 @@ fn run_optional_deep_link_registration<E: std::fmt::Display>(
         Ok(()) => true,
         Err(error) => {
             eprintln!("linux deep-link registration unavailable: {error}");
+            report_oauth_failure("deep_link", "deep_link_register_failed");
             false
         }
     }
@@ -456,6 +491,7 @@ pub fn native_oauth_open_start(
         .open_url(start_url, None::<&str>)
         .map_err(|_| "browser_unavailable");
     if opened.is_err() {
+        report_oauth_failure("open_start", "browser_unavailable");
         let _ = state.transact(|record| {
             record.rollback_open(&attempt_id);
             Ok(())
@@ -716,5 +752,13 @@ mod tests {
         assert!(!run_optional_deep_link_registration(|| Err(
             "xdg-mime unavailable"
         )));
+    }
+
+    #[test]
+    fn oauth_failure_telemetry_message_uses_only_static_stage_and_code() {
+        let msg = oauth_failure_telemetry_message("open_start", "browser_unavailable");
+        assert_eq!(msg, "Native OAuth open_start failed: browser_unavailable");
+        assert!(!msg.contains("://"));
+        report_oauth_failure("open_start", "browser_unavailable");
     }
 }

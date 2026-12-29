@@ -1552,4 +1552,105 @@ describe("current native conversation",()=>{
     rendered.unmount()
   })
 
+  it("emits zero-PII notification_pipeline telemetry on web tap outcomes and dismiss errors", async () => {
+    hookMocks.desktop = false
+    hookMocks.mobile = false
+    hookMocks.reportClientError.mockReset()
+    let activateHandler: ((
+      data: {
+        version: 1
+        notificationId: string
+        viewerUserId: string
+        targetId: string
+        messageId: string
+        href: string
+        pathname: string
+      },
+      reply: (result: { accepted: boolean; reason?: string }) => void,
+    ) => void) | null = null
+    hookMocks.webListen.mockImplementation((handler) => {
+      activateHandler = handler
+      return vi.fn()
+    })
+    hookMocks.webDismissConversation.mockRejectedValueOnce(new Error("sw unavailable"))
+    setRoute("/c/me")
+    const owner = await createCommunityQueryOwner("viewer")
+    const wrapped = ({ children }: PropsWithChildren) => createElement(
+      CommunityTestProvider,
+      { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
+      createElement(wrapper, null, children),
+    )
+    const rendered = renderOwnedHook(useNotifications, { wrapper: wrapped })
+    await waitFor(() => expect(activateHandler).toBeTypeOf("function"))
+
+    const mismatchReply = vi.fn()
+    activateHandler!(
+      {
+        version: 1,
+        notificationId: "v1:other:m1",
+        viewerUserId: "other_viewer",
+        targetId: "dm_1",
+        messageId: "m1",
+        href: "/c/me/dm_1",
+        pathname: "/c/me/dm_1",
+      },
+      mismatchReply,
+    )
+    expect(mismatchReply).toHaveBeenCalledWith({ accepted: false, reason: "viewer-mismatch" })
+    expect(hookMocks.reportClientError).toHaveBeenCalledWith(
+      "Notification tap: stale",
+      expect.objectContaining({
+        kind: "notification_pipeline",
+        state: { notifStage: "tap", notifOutcome: "stale" },
+      }),
+    )
+
+    const okReply = vi.fn()
+    activateHandler!(
+      {
+        version: 1,
+        notificationId: "v1:viewer:m2",
+        viewerUserId: "viewer",
+        targetId: "dm_2",
+        messageId: "m2",
+        href: "/c/me/dm_2",
+        pathname: "/c/me/dm_2",
+      },
+      okReply,
+    )
+    expect(okReply).toHaveBeenCalledWith({ accepted: true })
+    await waitFor(() => {
+      expect(hookMocks.reportClientError).toHaveBeenCalledWith(
+        "Notification dismiss: error",
+        expect.objectContaining({
+          kind: "notification_pipeline",
+          state: { notifStage: "dismiss", notifOutcome: "error" },
+        }),
+      )
+    })
+    expect(hookMocks.reportClientError).toHaveBeenCalledWith(
+      "Notification tap: ok",
+      expect.objectContaining({
+        kind: "notification_pipeline",
+        state: { notifStage: "tap", notifOutcome: "ok" },
+      }),
+    )
+
+    rendered.unmount()
+    const staleReply = vi.fn()
+    activateHandler!(
+      {
+        version: 1,
+        notificationId: "v1:viewer:m3",
+        viewerUserId: "viewer",
+        targetId: "dm_3",
+        messageId: "m3",
+        href: "/c/me/dm_3",
+        pathname: "/c/me/dm_3",
+      },
+      staleReply,
+    )
+    expect(staleReply).toHaveBeenCalledWith({ accepted: false, reason: "unavailable" })
+  })
+
 })

@@ -20,6 +20,8 @@ import {
   type ClientErrorState,
   type MobilePushWakeOutcome,
   type MobilePushWakeSource,
+  type NotifPipelineOutcome,
+  type NotifPipelineStage,
 } from "./client-core"
 import { collectorState } from "./collector-state"
 
@@ -57,6 +59,8 @@ export {
   type ClientErrorState,
   type MobilePushWakeOutcome,
   type MobilePushWakeSource,
+  type NotifPipelineOutcome,
+  type NotifPipelineStage,
   type SafeExtractedErrorFields,
 } from "./client-core"
 
@@ -99,6 +103,7 @@ export const CLIENT_ERROR_KINDS = [
   "external_bridge_reused",
   "api_request_failed",
   "mobile_push_wake",
+  "notification_pipeline",
 ] as const satisfies readonly ClientErrorKind[]
 
 export const LOW_SEVERITY_CLIENT_ERROR_KINDS = [
@@ -109,7 +114,29 @@ export const LOW_SEVERITY_CLIENT_ERROR_KINDS = [
   "daemon_update_outcome",
   "external_bridge_reused",
   "mobile_push_wake",
+  "notification_pipeline",
 ] as const satisfies readonly ClientErrorKind[]
+
+export const NOTIF_PIPELINE_STAGES = [
+  "permission",
+  "register",
+  "present",
+  "tap",
+  "dismiss",
+  "badge",
+] as const satisfies readonly NotifPipelineStage[]
+
+export const NOTIF_PIPELINE_OUTCOMES = [
+  "ok",
+  "suppressed",
+  "denied",
+  "error",
+  "timeout",
+  "stale",
+] as const satisfies readonly NotifPipelineOutcome[]
+
+const NOTIF_PIPELINE_STAGE_SET = new Set<string>(NOTIF_PIPELINE_STAGES)
+const NOTIF_PIPELINE_OUTCOME_SET = new Set<string>(NOTIF_PIPELINE_OUTCOMES)
 
 export const MOBILE_PUSH_WAKE_SOURCES = [
   "channel",
@@ -180,6 +207,7 @@ export const NATIVE_CLIENT_ERROR_KINDS = [
   "native_boot_failed",
   "updater_failed",
   "daemon_lifecycle_event",
+  "notification_pipeline",
 ] as const satisfies readonly ClientErrorKind[]
 
 export const CLIENT_ERROR_NATIVE_CLIENT_HEADER = "X-Alook-Client"
@@ -320,6 +348,18 @@ export function normalizeClientErrorEvent(
     ) {
       state.wakeOutcome = rawState.wakeOutcome as MobilePushWakeOutcome
     }
+    if (
+      typeof rawState.notifStage === "string"
+      && NOTIF_PIPELINE_STAGE_SET.has(rawState.notifStage)
+    ) {
+      state.notifStage = rawState.notifStage as NotifPipelineStage
+    }
+    if (
+      typeof rawState.notifOutcome === "string"
+      && NOTIF_PIPELINE_OUTCOME_SET.has(rawState.notifOutcome)
+    ) {
+      state.notifOutcome = rawState.notifOutcome as NotifPipelineOutcome
+    }
   }
   const hasState = Object.keys(state).length > 0
   const fingerprint = typeof input.fingerprint === "string" && /^[a-z0-9_-]{4,48}$/.test(input.fingerprint)
@@ -372,6 +412,16 @@ export function toClientErrorWaeDataPoint(e: NormalizedClientErrorEvent): Client
     point.doubles.push(e.state?.durationMs ?? 0)
   } else if (e.kind === "mobile_push_wake") {
     point.blobs.push("", "", e.state?.wakeSource ?? "", e.state?.wakeOutcome ?? "")
+    point.doubles.push(e.state?.durationMs ?? 0)
+  } else if (e.kind === "notification_pipeline") {
+    point.blobs.push(
+      "",
+      "",
+      "",
+      "",
+      e.state?.notifStage ?? "",
+      e.state?.notifOutcome ?? "",
+    )
     point.doubles.push(e.state?.durationMs ?? 0)
   }
   return point

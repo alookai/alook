@@ -95,6 +95,7 @@ targets:
           APS_ENVIRONMENT: production
           CODE_SIGN_STYLE: Manual
           CODE_SIGN_IDENTITY: Apple Distribution
+          DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
           DEVELOPMENT_TEAM: 5RF24VHDQB
           PROVISIONING_PROFILE_SPECIFIER: Alook iOS App Store Connect
       groups: [app]
@@ -167,6 +168,7 @@ targets:
         release:
           CODE_SIGN_STYLE: Manual
           CODE_SIGN_IDENTITY: Apple Distribution
+          DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
           DEVELOPMENT_TEAM: 5RF24VHDQB
           PROVISIONING_PROFILE_SPECIFIER: Alook iOS Share Extension App Store Connect
     dependencies:

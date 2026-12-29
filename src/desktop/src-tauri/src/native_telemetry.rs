@@ -52,17 +52,24 @@ static CRASH_DIR: OnceLock<PathBuf> = OnceLock::new();
 static APP_VERSION: OnceLock<String> = OnceLock::new();
 static SESSION_DEDUP: OnceLock<Mutex<SessionDedup>> = OnceLock::new();
 static ANALYTICS_DEDUP: OnceLock<Mutex<SessionDedup>> = OnceLock::new();
+static NOTIF_DEDUP: OnceLock<Mutex<SessionDedup>> = OnceLock::new();
 static TMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[cfg(any(target_os = "android", test))]
 static JSONL_QUEUE_LOCK: Mutex<()> = Mutex::new(());
 #[cfg(desktop)]
 static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NativeErrorState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recovery_attempt: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notif_stage: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notif_outcome: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -362,7 +369,12 @@ fn strip_urls_and_queries(input: &str) -> String {
             || bytes_start_with_ascii_ci(rest_bytes, b"http://")
             || bytes_start_with_ascii_ci(rest_bytes, b"wss://")
             || bytes_start_with_ascii_ci(rest_bytes, b"ws://")
-            || bytes_start_with_ascii_ci(rest_bytes, b"file://");
+            || bytes_start_with_ascii_ci(rest_bytes, b"file://")
+            || bytes_start_with_ascii_ci(rest_bytes, b"ai.alook://")
+            || bytes_start_with_ascii_ci(rest_bytes, b"ai.alook.desktop://")
+            || bytes_start_with_ascii_ci(rest_bytes, b"alook-recovery://")
+            || bytes_start_with_ascii_ci(rest_bytes, b"tauri://")
+            || bytes_start_with_ascii_ci(rest_bytes, b"intent://");
         if is_url {
             let mut end = i;
             while end < bytes.len() {
@@ -437,7 +449,16 @@ fn looks_like_email(word: &str) -> bool {
 
 fn looks_like_query_secret(word: &str) -> bool {
     let lower = word.to_ascii_lowercase();
-    lower.contains("token=") || lower.contains("target=") || lower.contains("secret=")
+    lower.contains("token=")
+        || lower.contains("target=")
+        || lower.contains("secret=")
+        || lower.contains("code=")
+        || lower.contains("state=")
+        || lower.contains("attempt=")
+        || lower.contains("ticket=")
+        || lower.contains("nonce=")
+        || lower.contains("verifier=")
+        || lower.contains("ott=")
 }
 
 pub(crate) fn redact_text(raw: &str, max_chars: usize) -> String {
@@ -975,9 +996,14 @@ pub(crate) fn report_non_fatal_with_dedup_key(
         stack: Vec::new(),
         state: recovery_attempt.map(|attempt| NativeErrorState {
             recovery_attempt: Some(attempt),
+            ..NativeErrorState::default()
         }),
     };
 
+    dispatch_error_event(event);
+}
+
+fn dispatch_error_event(event: NativeErrorEvent) {
     #[cfg(desktop)]
     {
         tauri::async_runtime::spawn(async move {
@@ -992,6 +1018,58 @@ pub(crate) fn report_non_fatal_with_dedup_key(
     if let (Some(dir), Ok(json)) = (CRASH_DIR.get(), serde_json::to_string(&event)) {
         let _ = append_bounded_jsonl_to(dir, PENDING_NON_FATAL_FILENAME, &json);
     }
+}
+
+pub(crate) fn build_notification_pipeline_event(
+    stage: &str,
+    outcome: &str,
+    duration_ms: Option<u64>,
+) -> Option<NativeErrorEvent> {
+    if !matches!(
+        stage,
+        "permission" | "register" | "present" | "tap" | "dismiss" | "badge"
+    ) || !matches!(
+        outcome,
+        "ok" | "suppressed" | "denied" | "error" | "timeout" | "stale"
+    ) {
+        return None;
+    }
+    Some(NativeErrorEvent {
+        platform: current_platform().to_string(),
+        kind: "notification_pipeline".to_string(),
+        app_version: current_app_version(),
+        surface: "/c".to_string(),
+        boundary: "notification_pipeline".to_string(),
+        name: "NotificationPipeline".to_string(),
+        code: format!("{stage}_{outcome}"),
+        message: format!("Notification {stage}: {outcome}"),
+        stack: Vec::new(),
+        state: Some(NativeErrorState {
+            notif_stage: Some(stage.to_string()),
+            notif_outcome: Some(outcome.to_string()),
+            duration_ms: duration_ms.map(|ms| ms.min(86_400_000)),
+            ..NativeErrorState::default()
+        }),
+    })
+}
+
+pub(crate) fn report_notification_pipeline(stage: &str, outcome: &str, duration_ms: Option<u64>) {
+    if !telemetry_enabled() {
+        return;
+    }
+    let Some(event) = build_notification_pipeline_event(stage, outcome, duration_ms) else {
+        return;
+    };
+    let dedup_key = format!("notification_pipeline:{stage}:{outcome}");
+    let allowed = NOTIF_DEDUP
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .allow_analytics(&dedup_key, outcome, Instant::now());
+    if !allowed {
+        return;
+    }
+    dispatch_error_event(event);
 }
 
 pub(crate) fn sanitize_analytics_slug(raw: &str) -> String {
@@ -1537,5 +1615,49 @@ mod tests {
         let first = shared_http_client().expect("cached client must initialize");
         let second = shared_http_client().expect("cached client must remain available");
         assert!(std::ptr::eq(first, second));
+    }
+
+    #[test]
+    fn redacts_custom_schemes_and_oauth_query_secrets() {
+        let raw = "callback ai.alook://auth/native/return?code=sec1&state=st1&ott=o1 \
+            ai.alook.desktop://notification/open?ticket=t1 alook-recovery://boot?nonce=n1 \
+            tauri://localhost/c?verifier=v1 intent://open#Intent;end \
+            code=rawCode state=rawState attempt=rawAttempt ticket=rawTicket \
+            nonce=rawNonce verifier=rawVerifier ott=rawOtt";
+        let clean = redact_text(raw, 512);
+        for forbidden in [
+            "sec1",
+            "st1",
+            "o1",
+            "t1",
+            "n1",
+            "v1",
+            "rawCode",
+            "rawState",
+            "rawAttempt",
+            "rawTicket",
+            "rawNonce",
+            "rawVerifier",
+            "rawOtt",
+            "ai.alook://",
+            "alook-recovery://",
+            "intent://",
+        ] {
+            assert!(!clean.contains(forbidden), "leaked {forbidden} in: {clean}");
+        }
+    }
+
+    #[test]
+    fn notification_pipeline_event_emits_zero_pii_enums_and_rejects_unknown_values() {
+        let event = build_notification_pipeline_event("present", "ok", Some(35)).unwrap();
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["kind"], "notification_pipeline");
+        assert_eq!(json["boundary"], "notification_pipeline");
+        assert_eq!(json["state"]["notifStage"], "present");
+        assert_eq!(json["state"]["notifOutcome"], "ok");
+        assert_eq!(json["state"]["durationMs"], 35);
+        assert!(json.get("userId").is_none());
+        assert!(build_notification_pipeline_event("bad_stage", "ok", None).is_none());
+        assert!(build_notification_pipeline_event("present", "bad_outcome", None).is_none());
     }
 }

@@ -451,4 +451,143 @@ class AlookCrashTelemetryTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun redactsCustomSchemesAndOauthQuerySecrets() {
+        val raw = "OAuth failed ai.alook://auth/native/return?code=secret123&state=st99&ott=ott42 " +
+            "ai.alook.desktop://notification/open?ticket=tk1 alook-recovery://boot?nonce=nn1 " +
+            "tauri://localhost/c?verifier=vf1 intent://open#Intent;end wss://ws.alook.ai/s?attempt=at1 " +
+            "ws://127.0.0.1:8080/x code=rawCode state=rawState attempt=rawAttempt ticket=rawTicket " +
+            "nonce=rawNonce verifier=rawVerifier ott=rawOtt"
+        val clean = AlookCrashTelemetry.redactText(raw, 512)
+        for (forbidden in listOf(
+            "secret123",
+            "st99",
+            "ott42",
+            "tk1",
+            "nn1",
+            "vf1",
+            "at1",
+            "rawCode",
+            "rawState",
+            "rawAttempt",
+            "rawTicket",
+            "rawNonce",
+            "rawVerifier",
+            "rawOtt",
+            "ai.alook://",
+            "intent://",
+        )) {
+            assertFalse("leaked $forbidden in: $clean", clean.contains(forbidden))
+        }
+    }
+
+    @Test
+    fun exitInfoFiltersAbnormalReasonsRedactsTraceAndOrdersWatermarkSafely() {
+        assertEquals("crash", AlookCrashTelemetry.classifyAbnormalExitReason(AlookCrashTelemetry.EXIT_REASON_CRASH))
+        assertEquals(
+            "crash_native",
+            AlookCrashTelemetry.classifyAbnormalExitReason(AlookCrashTelemetry.EXIT_REASON_CRASH_NATIVE),
+        )
+        assertEquals("anr", AlookCrashTelemetry.classifyAbnormalExitReason(AlookCrashTelemetry.EXIT_REASON_ANR))
+        assertEquals(
+            "low_memory",
+            AlookCrashTelemetry.classifyAbnormalExitReason(AlookCrashTelemetry.EXIT_REASON_LOW_MEMORY),
+        )
+        assertEquals(
+            "excessive_resource_usage",
+            AlookCrashTelemetry.classifyAbnormalExitReason(AlookCrashTelemetry.EXIT_REASON_EXCESSIVE_RESOURCE_USAGE),
+        )
+        // Normal exits (EXIT_SELF=1, USER_REQUESTED=10, USER_STOPPED=11, PACKAGE_UPDATED=16) are skipped.
+        for (normal in listOf(1, 10, 11, 16)) {
+            assertNull(AlookCrashTelemetry.classifyAbnormalExitReason(normal))
+        }
+
+        val rawTrace = (1..12).joinToString("\n") { idx ->
+            "frame#$idx at ai.alook://callback?code=sec$idx /Users/alice/app.kt alice@example.com"
+        }
+        val redactedLines = AlookCrashTelemetry.extractRedactedTraceLines(rawTrace.byteInputStream())
+        assertEquals(AlookCrashTelemetry.MAX_STACK_FRAMES, redactedLines.size)
+        redactedLines.forEach { line ->
+            assertFalse(line.contains("alice"))
+            assertFalse(line.contains("sec"))
+            assertTrue(line.length <= AlookCrashTelemetry.MAX_FRAME_CHARS)
+        }
+
+        val dir = createTempDir("alook-exit-info-watermark")
+        try {
+            val records = listOf(
+                AlookCrashTelemetry.ExitReasonRecord(2000L, 200, AlookCrashTelemetry.EXIT_REASON_ANR, 0, 100, 180_000, 260_000, redactedLines),
+                AlookCrashTelemetry.ExitReasonRecord(1000L, 100, AlookCrashTelemetry.EXIT_REASON_CRASH_NATIVE, 11, 100, 90_000, 140_000, listOf("libapp.so +0x10")),
+                AlookCrashTelemetry.ExitReasonRecord(1500L, 150, 10, 0, 100, 0, 0),
+            )
+            // First launch: oldest (1000) succeeds, newer (2000) hits 503 -> watermark stops at 1000!
+            val firstPosted = mutableListOf<String>()
+            val firstCount = AlookCrashTelemetry.collectAndUploadExitReasons(dir, "26.12.2901", records) { batch ->
+                firstPosted.add(batch)
+                if (firstPosted.size == 1) 204 else 503
+            }
+            assertEquals(1, firstCount)
+            assertEquals(2, firstPosted.size)
+            assertTrue(firstPosted[0].contains("\"code\":\"exit_crash_native\""))
+            assertTrue(firstPosted[0].contains("\"boundary\":\"android_exit_info\""))
+            assertTrue(firstPosted[0].contains("pss=64-128m rss=128-256m"))
+
+            // Second launch: only 2000 is uploaded; 1000 is never re-uploaded.
+            val secondPosted = mutableListOf<String>()
+            val secondCount = AlookCrashTelemetry.collectAndUploadExitReasons(dir, "26.12.2901", records) { batch ->
+                secondPosted.add(batch)
+                204
+            }
+            assertEquals(1, secondCount)
+            assertEquals(1, secondPosted.size)
+            assertTrue(secondPosted[0].contains("\"code\":\"exit_anr\""))
+
+            // Third launch: watermark covers 2000 -> zero uploads.
+            val thirdCount = AlookCrashTelemetry.collectAndUploadExitReasons(dir, "26.12.2901", records) { 204 }
+            assertEquals(0, thirdCount)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun exitInfoRejectsBinaryProtobufTracesAndBoundsOversizedBatches() {
+        // Android 12+ native tombstone protobuf payloads contain NUL/control/non-UTF-8 bytes.
+        val protoBytes = byteArrayOf(
+            0x08, 0x01, 0x12, 0x04, 0x00, 0x61, 0x62, 0x63,
+            0xFF.toByte(), 0xFE.toByte(),
+        )
+        assertTrue(AlookCrashTelemetry.extractRedactedTraceLines(protoBytes.inputStream()).isEmpty())
+
+        val invalidUtf8Bytes = "main thread\n".toByteArray(Charsets.UTF_8) + byteArrayOf(0xC3.toByte(), 0x28)
+        assertTrue(AlookCrashTelemetry.extractRedactedTraceLines(invalidUtf8Bytes.inputStream()).isEmpty())
+
+        // Valid UTF-8 plain-text ANR/Java trace still extracts <= 8 redacted lines.
+        val validAnrTrace = "DALVIK THREADS (4):\n\"main\" prio=5\n  at ai.alook.android.App.run(App.kt:42)\n"
+        val extracted = AlookCrashTelemetry.extractRedactedTraceLines(validAnrTrace.byteInputStream())
+        assertEquals(3, extracted.size)
+        assertTrue(extracted[2].contains("ai.alook.android.App.run"))
+
+        // Heavily escaped/multi-byte traces trim 8 -> 4 -> 0 frames to stay <= MAX_BATCH_BYTES (4 KiB).
+        val heavyFrame = "\"\\".repeat(120) + "\u4e2d".repeat(120)
+        val oversizedEvent = AlookCrashTelemetry.TelemetryEvent(
+            kind = "native_exception",
+            appVersion = "26.12.2901",
+            boundary = "android_exit_info",
+            name = "ApplicationExitInfo",
+            code = "exit_anr",
+            message = "reason=anr status=0 importance=100 pss=64-128m rss=128-256m",
+            stack = List(8) { heavyFrame },
+        )
+        val rawSize = AlookCrashTelemetry.serializeBatch(
+            AlookCrashTelemetry.serializeEvent(oversizedEvent),
+        ).toByteArray(Charsets.UTF_8).size
+        assertTrue("fixture should exceed 4 KiB before trimming", rawSize > AlookCrashTelemetry.MAX_BATCH_BYTES)
+
+        val bounded = AlookCrashTelemetry.serializeBoundedBatch(oversizedEvent)
+        assertNotNull(bounded)
+        assertTrue(bounded!!.toByteArray(Charsets.UTF_8).size <= AlookCrashTelemetry.MAX_BATCH_BYTES)
+        assertTrue(bounded.contains("\"code\":\"exit_anr\""))
+    }
 }

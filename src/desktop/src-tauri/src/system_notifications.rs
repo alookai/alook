@@ -812,6 +812,7 @@ fn activate_with_fallback(
         return;
     };
     crate::commands::show_main_window(app);
+    crate::native_telemetry::report_notification_pipeline("tap", "ok", None);
     state.notify();
 }
 
@@ -918,12 +919,14 @@ pub async fn desktop_system_notification_show(
     let Some(notification_id) = claimed? else {
         return Ok(());
     };
+    let started = std::time::Instant::now();
     let displayed = display_notification(
         window.app_handle(),
         &notification_id,
         &candidate,
     )
     .await;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
     notification_diagnostic!(
         diagnostics,
         "native.show.return",
@@ -932,6 +935,11 @@ pub async fn desktop_system_notification_show(
         })
     );
     if displayed.is_err() {
+        crate::native_telemetry::report_notification_pipeline(
+            "present",
+            "error",
+            Some(elapsed_ms),
+        );
         let rolled_back = state.transact(|record| {
             record.rollback(&notification_id);
             Ok(())
@@ -946,6 +954,7 @@ pub async fn desktop_system_notification_show(
         rolled_back?;
         return Err("notification_unavailable");
     }
+    crate::native_telemetry::report_notification_pipeline("present", "ok", Some(elapsed_ms));
     #[cfg(any(windows, target_os = "linux"))]
     state.notify();
     Ok(())
@@ -1032,9 +1041,17 @@ pub async fn desktop_system_notification_dismiss(
     if !valid {
         return Err("notification_invalid");
     }
+    let started = std::time::Instant::now();
     dismiss_notifications_confirmed(&[notification_id.clone()], diagnostics)
         .await
-        .map_err(|_| "notification_unavailable")?;
+        .map_err(|_| {
+            crate::native_telemetry::report_notification_pipeline(
+                "dismiss",
+                "error",
+                Some(started.elapsed().as_millis() as u64),
+            );
+            "notification_unavailable"
+        })?;
     let completed = state.transact(|record| {
         record.complete_dismissals(&[notification_id]);
         Ok(())
@@ -1086,6 +1103,7 @@ pub async fn desktop_system_notification_dismiss_conversation(
         );
         ids
     };
+    let started = std::time::Instant::now();
     let notification_ids = dismiss_conversation_os(
         &viewer_user_id,
         &target,
@@ -1093,7 +1111,14 @@ pub async fn desktop_system_notification_dismiss_conversation(
         diagnostics,
     )
     .await
-    .map_err(|_| "notification_unavailable")?;
+    .map_err(|_| {
+        crate::native_telemetry::report_notification_pipeline(
+            "dismiss",
+            "error",
+            Some(started.elapsed().as_millis() as u64),
+        );
+        "notification_unavailable"
+    })?;
     notification_diagnostic!(
         diagnostics,
         "native.conversation.select",
@@ -1758,9 +1783,23 @@ async fn display_notification(
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .record(result.is_ok(), std::time::Instant::now());
+                    if result.is_err() {
+                        crate::native_telemetry::report_notification_pipeline(
+                            "permission",
+                            "denied",
+                            None,
+                        );
+                    }
                     result
                 }
-                Err(()) => Err(()),
+                Err(()) => {
+                    crate::native_telemetry::report_notification_pipeline(
+                        "permission",
+                        "timeout",
+                        None,
+                    );
+                    Err(())
+                }
             }
         }
     };
