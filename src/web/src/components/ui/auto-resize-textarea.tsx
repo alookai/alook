@@ -10,7 +10,7 @@ const resize = (el: HTMLTextAreaElement | null) => {
 const AutoResizeTextarea = React.forwardRef<
   HTMLTextAreaElement,
   React.ComponentProps<"textarea">
->(({ className, onChange, onCompositionStart, onCompositionEnd, ...props }, forwardedRef) => {
+>(({ className, onBlur, onChange, onCompositionStart, onCompositionEnd, ...props }, forwardedRef) => {
   const innerRef = React.useRef<HTMLTextAreaElement | null>(null)
   const composingRef = React.useRef(false)
   const isControlled = props.value !== undefined
@@ -44,6 +44,13 @@ const AutoResizeTextarea = React.forwardRef<
         composingRef.current = false
         resize(e.currentTarget)
         onCompositionEnd?.(e)
+      }}
+      onBlur={(e) => {
+        if (composingRef.current) {
+          composingRef.current = false
+          resize(e.currentTarget)
+        }
+        onBlur?.(e)
       }}
       onChange={(e) => {
         if (!isControlled && !composingRef.current) resize(e.target)

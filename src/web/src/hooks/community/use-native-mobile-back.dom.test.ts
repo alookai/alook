@@ -208,9 +208,10 @@ describe("Tauri public Android Back entry", () => {
     renderer.unmount()
   })
 
-  it("causes 0 host re-renders on Desktop when native-back-layer owners toggle during IME composition", async () => {
+  it("causes 0 host re-renders and 0 composition listeners on Desktop during IME composition", async () => {
     const { register } = installBridge()
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh")
+    const docAddSpy = vi.spyOn(document, "addEventListener")
     const onRender = vi.fn()
     function CountingHarness(props: Parameters<typeof useNativeMobileBack>[0] & { onRender: () => void }) {
       props.onRender()
@@ -220,6 +221,7 @@ describe("Tauri public Android Back entry", () => {
     const baseProps = { dismissShellOverlay: () => false, parentPath: null, replacePath: vi.fn(), onRender }
     const renderer = render(createElement("div", null, createElement(CountingHarness, baseProps)))
     expect(register).not.toHaveBeenCalled()
+    expect(docAddSpy.mock.calls.filter(([type]) => type === "compositionstart")).toHaveLength(0)
     const initialRenders = onRender.mock.calls.length
 
     renderer.rerender(createElement("div", null,

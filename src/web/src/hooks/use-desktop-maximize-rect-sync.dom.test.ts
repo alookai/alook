@@ -8,7 +8,7 @@ describe("useDesktopMaximizeRectSync", () => {
     document.body.innerHTML = ""
   })
 
-  it("observes only direct document.body children, ignores chat subtree mutations, and coalesces overlay/resize updates via rAF", async () => {
+  it("observes body children + portal hosts, ignores chat subtree mutations, coalesces via rAF", async () => {
     const observedCalls: Array<{ target: Node; options?: MutationObserverInit }> = []
     const origObserve = MutationObserver.prototype.observe
     vi.spyOn(MutationObserver.prototype, "observe").mockImplementation(function (
@@ -93,6 +93,56 @@ describe("useDesktopMaximizeRectSync", () => {
     })
     act(() => { rafQueue.shift()!(40) })
     expect(rectSpy).not.toHaveBeenCalled()
+
+    // Dynamic [data-alook-theme-portal-host] gets a scoped observer covering childList + data-open/role toggles.
+    const portalHost = document.createElement("div")
+    portalHost.setAttribute("data-alook-theme-portal-host", "server-1")
+    await act(async () => {
+      document.body.appendChild(portalHost)
+      await Promise.resolve()
+    })
+    act(() => { rafQueue.shift()!(44) })
+    expect(observedCalls).toContainEqual({
+      target: portalHost,
+      options: { childList: true, subtree: true, attributes: true, attributeFilter: ["data-open", "role"] },
+    })
+
+    // Child overlay mounted inside portal host suppresses Snap Layout rect.
+    const portalDialog = document.createElement("div")
+    portalDialog.setAttribute("role", "dialog")
+    await act(async () => {
+      portalHost.appendChild(portalDialog)
+      await Promise.resolve()
+    })
+    act(() => { rafQueue.shift()!(46) })
+    expect(reportRect).toHaveBeenLastCalledWith(null)
+
+    portalDialog.remove()
+    await act(async () => { await Promise.resolve() })
+    act(() => { rafQueue.shift()!(47) })
+    expect(reportRect).toHaveBeenLastCalledWith({ x: 100, y: 10, width: 32, height: 28 })
+
+    // keepMounted popover toggling data-open inside portal host suppresses and restores rect.
+    const keepMountedPopover = document.createElement("div")
+    keepMountedPopover.setAttribute("data-slot", "popover-content")
+    portalHost.appendChild(keepMountedPopover)
+    await act(async () => { await Promise.resolve() })
+    while (rafQueue.length) act(() => { rafQueue.shift()!(48) })
+
+    keepMountedPopover.setAttribute("data-open", "")
+    await act(async () => { await Promise.resolve() })
+    act(() => { rafQueue.shift()!(49) })
+    expect(reportRect).toHaveBeenLastCalledWith(null)
+
+    keepMountedPopover.removeAttribute("data-open")
+    await act(async () => { await Promise.resolve() })
+    act(() => { rafQueue.shift()!(50) })
+    expect(reportRect).toHaveBeenLastCalledWith({ x: 100, y: 10, width: 32, height: 28 })
+
+    // Removing the portal host cleanly disconnects its scoped observer.
+    portalHost.remove()
+    await act(async () => { await Promise.resolve() })
+    while (rafQueue.length) act(() => { rafQueue.shift()!(51) })
 
     // Window resize re-measures immediately; zero-sized rect reports null.
     rectSpy.mockClear()

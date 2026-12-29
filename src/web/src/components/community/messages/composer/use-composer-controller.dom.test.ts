@@ -1717,7 +1717,7 @@ describe("useComposerController", () => {
     view.unmount()
   })
 
-  it("triggers 0 re-renders and 0 draft serializations during non-empty IME composition, flushing once on compositionend or blur", async () => {
+  it("triggers 0 renders and 0 draft writes during IME, flushing on compositionend/blur/deactivation", async () => {
     const onRender = vi.fn()
     const CountingHarness = forwardRef<ComposerHandle, ComposerProps>(function CountingHarness(props, ref) {
       onRender()
@@ -1776,12 +1776,18 @@ describe("useComposerController", () => {
       editorOptions = opts
       return mockEditor
     })
-    const view = render(createElement(CountingHarness, {
-      ...acceptedProps(vi.fn(() => true)),
-      draftKey: "channel/c-ime",
-      onDirty,
-      onDraftChange,
-    }))
+    const view = render(
+      createElement(
+        ConversationActivityContext.Provider,
+        { value: true },
+        createElement(CountingHarness, {
+          ...acceptedProps(vi.fn(() => true)),
+          draftKey: "channel/c-ime",
+          onDirty,
+          onDraftChange,
+        }),
+      ),
+    )
     await act(async () => { editorOptions.onCreate?.({ editor: mockEditor }) })
     const baselineRenders = onRender.mock.calls.length
     getJSON.mockClear()
@@ -1825,6 +1831,48 @@ describe("useComposerController", () => {
     })
     expect(getJSON).toHaveBeenCalledTimes(1)
     expect(mocks.writeDraft).toHaveBeenCalledTimes(1)
+
+    // Keep-alive deactivation (active: false) mid-composition flushes pending draft with zero loss.
+    getJSON.mockClear()
+    mocks.writeDraft.mockClear()
+    onDraftChange.mockClear()
+    await act(async () => {
+      editorOptions.editorProps.handleDOMEvents.compositionstart()
+      mockEditor.view.composing = true
+      editorOptions.onUpdate({ editor: mockEditor })
+    })
+    expect(getJSON).not.toHaveBeenCalled()
+    await act(async () => {
+      mockEditor.view.composing = false
+      view.rerender(
+        createElement(
+          ConversationActivityContext.Provider,
+          { value: false },
+          createElement(CountingHarness, {
+            ...acceptedProps(vi.fn(() => true)),
+            draftKey: "channel/c-ime",
+            onDirty,
+            onDraftChange,
+          }),
+        ),
+      )
+    })
+    expect(getJSON).toHaveBeenCalledTimes(1)
+    expect(mocks.writeDraft).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      view.rerender(
+        createElement(
+          ConversationActivityContext.Provider,
+          { value: true },
+          createElement(CountingHarness, {
+            ...acceptedProps(vi.fn(() => true)),
+            draftKey: "channel/c-ime",
+            onDirty,
+            onDraftChange,
+          }),
+        ),
+      )
+    })
 
     // Empty composer: composition hides placeholder, commit updates sendable state cleanly.
     docEmpty = true

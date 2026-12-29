@@ -132,6 +132,13 @@ describe("createComposerDomKeyDownGuard", () => {
     const composingKey = event({ key, isComposing: true })
     expect(guard.onKeyDown(idleView, composingKey)).toBe(true)
     expect(composingKey.preventDefault).not.toHaveBeenCalled()
+    const keyCode229Key = event({ key, isComposing: false })
+    Object.defineProperty(keyCode229Key, "keyCode", { value: 229 })
+    expect(guard.onKeyDown(idleView, keyCode229Key)).toBe(true)
+    expect(keyCode229Key.preventDefault).not.toHaveBeenCalled()
+    const processKey = event({ key: "Process", isComposing: false })
+    expect(guard.onKeyDown(idleView, processKey)).toBe(true)
+    expect(processKey.preventDefault).not.toHaveBeenCalled()
     guard.onCompositionEnd()
     clock += 40
     const suppressed = event({ key })

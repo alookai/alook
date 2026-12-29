@@ -3,7 +3,7 @@ import { act, fireEvent, renderHook, waitFor } from "@/test/react-dom-harness"
 import { useAlookDocEditor } from "./use-alook-doc-editor"
 
 describe("useAlookDocEditor IME composition stability", () => {
-  it("keeps extensions and editorProps stable across rerenders, guards composition keys/updates, and syncs on compositionend", async () => {
+  it("keeps extensions/editorProps stable, guards composition keys/updates, and syncs on compositionend", async () => {
     const onDirtyChange = vi.fn()
     const onSave = vi.fn()
     const article = document.createElement("div")

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
-import { isMobile } from "@alook/shared/mode"
+import { getClientPlatform, isMobile } from "@alook/shared/mode"
 import {
   hasNativeBackOwner,
   requestNativeBack,
@@ -49,6 +49,7 @@ export function useNativeMobileBack({
   }, [dismissShellOverlay, parentPath, replacePath])
   useAndroidTauriBackListener(shouldIntercept, dispatchNativeMobileBack)
   useEffect(() => {
+    if (getClientPlatform() === "desktop") return
     const start = (event: CompositionEvent) => { composing.current = event.target }
     const end = () => { composing.current = null }
     const onVisibility = () => { if (document.visibilityState === "hidden") end() }

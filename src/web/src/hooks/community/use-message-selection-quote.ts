@@ -1,6 +1,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, type RefObject } from "react"
 import { useLatestRef } from "@/hooks/use-latest-ref"
+import { isImeConfirming } from "@/lib/ime"
 import { MESSAGE_ID_SELECTOR } from "@/lib/community/navigation/conversation-dom-contract"
 import {
   resolveIframeSelectionQuote,
@@ -433,7 +434,7 @@ export function useMessageSelectionQuote({
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return
+      if (event.key !== "Escape" || isImeConfirming(event)) return
       if (quoteAtom.get() === null) return
       event.preventDefault()
       event.stopPropagation()

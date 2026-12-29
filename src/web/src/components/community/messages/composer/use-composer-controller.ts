@@ -460,6 +460,12 @@ export function useComposerController(
     if (!active) {
       clearTypingTimer()
       setComposing(false)
+      if (dirtyDuringCompositionRef.current && editor && !editor.isDestroyed) {
+        dirtyDuringCompositionRef.current = false
+        const nextState = readDocState(editor)
+        syncDocState(editor, nextState)
+        if (!protocol.get().suppress) syncCommittedDraft(editor, nextState.sendable)
+      }
       if (editor?.isFocused) {
         editor.commands.blur()
       }
@@ -482,7 +488,17 @@ export function useComposerController(
       editor?.off("destroy", onDestroy)
       resetPopups(editor)
     }
-  }, [active, clearTypingTimer, editor, isForumThreadBody, protocol, resetPopups, setComposing])
+  }, [
+    active,
+    clearTypingTimer,
+    editor,
+    isForumThreadBody,
+    protocol,
+    resetPopups,
+    setComposing,
+    syncCommittedDraft,
+    syncDocState,
+  ])
   useEffect(() => {
     const currentEditable = editor?.options?.editable ?? editor?.isEditable
     if (!editor || currentEditable === active) return

@@ -346,7 +346,7 @@ describe("CreateForumThread — copy + structure", () => {
     }
   })
 
-  it("ignores Escape during IME composition (keyCode 229) and skips title sessionStorage writes until compositionend", () => {
+  it("ignores Escape during IME (keyCode 229) and defers title draft writes until compositionend or blur", () => {
     const setItemSpy = vi.spyOn(Storage.prototype, "setItem")
     const renderer = renderDom(createElement(
       CommunityTestProvider,
@@ -375,6 +375,15 @@ describe("CreateForumThread — copy + structure", () => {
       fireEvent.compositionEnd(titleInput)
       fireEvent.blur(titleInput)
       expect(setItemSpy).toHaveBeenCalledTimes(1)
+
+      // Abrupt blur mid-composition without compositionend still resets state and persists draft.
+      setItemSpy.mockClear()
+      fireEvent.compositionStart(titleInput)
+      fireEvent.change(titleInput, { target: { value: "abrupt-ime-title" } })
+      expect(setItemSpy).not.toHaveBeenCalled()
+      fireEvent.blur(titleInput)
+      expect(setItemSpy).toHaveBeenCalledTimes(1)
+      expect(sessionStorage.getItem("c-forum-title:cha_forum_ime")).toBe("abrupt-ime-title")
     } finally {
       setItemSpy.mockRestore()
       renderer.unmount()

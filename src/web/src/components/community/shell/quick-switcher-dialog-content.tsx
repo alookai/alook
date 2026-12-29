@@ -14,6 +14,7 @@ import { messagePreviewText } from "@alook/shared"
 import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/react-query"
 import { useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
+import { isImeConfirming } from "@/lib/ime"
 import {
   Bot,
   CalendarDays,
@@ -416,8 +417,7 @@ function QuickSwitcherPaletteBody({
               setNavigatingList(false)
             }}
             onKeyDown={(event) => {
-              const legacyKeyCode = (event.nativeEvent as unknown as { keyCode?: number }).keyCode
-              if (event.nativeEvent.isComposing || event.key === "Process" || legacyKeyCode === 229) return
+              if (isImeConfirming(event)) return
               if (event.key === "ArrowDown") {
                 event.preventDefault()
                 setNavigatingList(true)

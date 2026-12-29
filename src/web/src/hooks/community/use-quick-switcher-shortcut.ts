@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect } from "react"
+import { isImeConfirming } from "@/lib/ime"
 
 export type QuickSwitcherOpenOptions = {
   openInNewTab?: boolean
@@ -30,7 +31,7 @@ export function useQuickSwitcherShortcut(
     const handleOpen = onOpen ?? (() => onToggle())
     quickSwitcherOpenListeners.add(handleOpen)
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.altKey || event.shiftKey) return
+      if (isImeConfirming(event) || event.altKey || event.shiftKey) return
       if (!(event.metaKey || event.ctrlKey)) return
       if (event.key.toLowerCase() !== "k") return
       event.preventDefault()

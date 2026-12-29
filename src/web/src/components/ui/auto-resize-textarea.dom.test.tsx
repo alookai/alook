@@ -32,6 +32,23 @@ describe("AutoResizeTextarea IME & single-reflow hygiene", () => {
         fireEvent.compositionEnd(textarea)
       })
       expect(scrollHeightSpy).toHaveBeenCalledTimes(1)
+
+      // Abrupt blur mid-composition resets composing state and resizes cleanly.
+      scrollHeightSpy.mockClear()
+      act(() => {
+        fireEvent.compositionStart(textarea)
+        fireEvent.change(textarea, { target: { value: "abrupt blur" } })
+      })
+      expect(scrollHeightSpy).not.toHaveBeenCalled()
+      act(() => {
+        fireEvent.blur(textarea)
+      })
+      expect(scrollHeightSpy).toHaveBeenCalledTimes(1)
+      scrollHeightSpy.mockClear()
+      act(() => {
+        fireEvent.change(textarea, { target: { value: "after blur" } })
+      })
+      expect(scrollHeightSpy).toHaveBeenCalledTimes(1)
       view.unmount()
     } finally {
       scrollHeightSpy.mockRestore()

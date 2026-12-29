@@ -227,7 +227,14 @@ export function CreateForumThread({
               titleComposingRef.current = false
               scheduleForumTitleDraftWrite(forumChannelId, e.currentTarget.value)
             }}
-            onBlur={() => flushForumTitleDraft(forumChannelId)}
+            onBlur={(e) => {
+              if (titleComposingRef.current) {
+                titleComposingRef.current = false
+                writeForumTitleDraft(forumChannelId, e.currentTarget.value)
+              } else {
+                flushForumTitleDraft(forumChannelId)
+              }
+            }}
             onChange={(e) => setTitle(e.target.value)}
             onKeyDown={(event) => onEnterSubmit(focusBody, { onEscape: onCancelGuarded })(event)}
             placeholder="New post"

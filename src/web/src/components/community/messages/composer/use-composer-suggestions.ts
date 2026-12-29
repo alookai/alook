@@ -31,7 +31,6 @@ type ComposerSuggestionsOptions = {
   editorRef: { current: Editor | null }
   canSuggest: (editor: Editor) => boolean
   scope: string
-  isComposing?: boolean
   isComposingRef?: { current: boolean }
   members: Member[]
   context: MentionContext
@@ -84,8 +83,7 @@ export function useComposerSuggestions({
   editorRef,
   canSuggest,
   scope,
-  isComposing = false,
-  isComposingRef: externalComposingRef,
+  isComposingRef,
   members,
   context,
   mentionCandidates,
@@ -216,12 +214,11 @@ export function useComposerSuggestions({
     exitIfActive(channelRefExtension.options.suggestion.pluginKey)
   }, [editorRef, mentionExtension, channelRefExtension, publishMention, publishChannelRef])
 
-  const isComposingRef = useRef(isComposing)
   const retiredBackEditor = useRef<Editor | null>(null)
   const popupOpen = Boolean(mentionPopup.command || channelRefPopup.command)
   const isCurrentlyComposing = useCallback(
-    (editor: Editor) => Boolean(externalComposingRef?.current || isComposingRef.current || editor.view.composing),
-    [externalComposingRef],
+    (editor: Editor) => Boolean(isComposingRef?.current || editor.view.composing),
+    [isComposingRef],
   )
   const readBackEditor = useCallback(() => {
     const editor = editorRef.current
@@ -243,9 +240,8 @@ export function useComposerSuggestions({
     setBoundEditor(next)
   }, [setBoundEditor])
   useLayoutEffect(() => {
-    isComposingRef.current = isComposing
     refreshBackOwner()
-  }, [isComposing, scope, refreshBackOwner])
+  }, [scope, refreshBackOwner])
   useEffect(() => {
     const editor = boundEditor ?? editorRef.current
     refreshBackOwner()

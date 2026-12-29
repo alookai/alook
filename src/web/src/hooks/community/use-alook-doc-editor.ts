@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { isImeConfirming } from "@/lib/ime"
 import { useEditor, type Editor } from "@tiptap/react"
 import StarterKit from "@tiptap/starter-kit"
 import {
@@ -293,7 +294,7 @@ export function useAlookDocEditor({
         spellcheck: "true",
       },
       handleDOMEvents: {
-        keydown: (view, event) => Boolean(event.isComposing || view.composing),
+        keydown: (view, event) => Boolean(isImeConfirming(event) || view.composing),
         compositionend: () => {
           const current = stateRef.current.editor
           if (current && !current.isDestroyed) syncAfterDocEdit(current)

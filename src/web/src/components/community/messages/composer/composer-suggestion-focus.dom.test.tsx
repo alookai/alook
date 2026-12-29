@@ -1240,7 +1240,7 @@ describe("composer suggestion focus with installed TipTap", () => {
     view.unmount()
   })
 
-  it("pauses mention/channel-ref suggestion opening, re-ranking, and remote search during IME composition", async () => {
+  it("pauses mention/channel-ref suggestion open, re-rank, and remote search during IME composition", async () => {
     const search = vi.fn()
     const probeRef: Probe = { current: null }
     const view = render(

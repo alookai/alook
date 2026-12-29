@@ -15,6 +15,14 @@ const TOP_LAYER_OVERLAY_SELECTOR = [
   '[data-slot="sheet-content"][data-open]',
 ].join(", ")
 
+const PORTAL_HOST_SELECTOR = "[data-alook-theme-portal-host]"
+const PORTAL_HOST_OBSERVER_OPTIONS: MutationObserverInit = {
+  childList: true,
+  subtree: true,
+  attributes: true,
+  attributeFilter: ["data-open", "role"],
+}
+
 function hasOpenTopLayerOverlay(): boolean {
   if (typeof document === "undefined") return false
   return document.querySelector(TOP_LAYER_OVERLAY_SELECTOR) !== null
@@ -100,12 +108,34 @@ export function useDesktopMaximizeRectSync({
       resizeObserver.observe(buttonRef.current)
     }
 
-    // Observe only direct body children (top-layer portals) so chat/IME/streaming
-    // mutations inside the app subtree never trigger sync or forced reflow.
-    let mutationObserver: MutationObserver | null = null
+    // Observe direct document.body children (top-layer portals + portal hosts)
+    // and attach scoped observers only to [data-alook-theme-portal-host] nodes
+    // so chat/IME/streaming mutations in the app subtree never trigger sync.
+    let bodyObserver: MutationObserver | null = null
+    const portalHostObservers = new Map<Element, MutationObserver>()
+    const syncPortalHostObservers = () => {
+      if (typeof MutationObserver === "undefined") return
+      const liveHosts = new Set(document.querySelectorAll(PORTAL_HOST_SELECTOR))
+      for (const [host, observer] of portalHostObservers) {
+        if (!liveHosts.has(host) || !host.isConnected) {
+          observer.disconnect()
+          portalHostObservers.delete(host)
+        }
+      }
+      for (const host of liveHosts) {
+        if (portalHostObservers.has(host)) continue
+        const observer = new MutationObserver(onOverlayMutation)
+        observer.observe(host, PORTAL_HOST_OBSERVER_OPTIONS)
+        portalHostObservers.set(host, observer)
+      }
+    }
     if (typeof MutationObserver !== "undefined" && document.body) {
-      mutationObserver = new MutationObserver(onOverlayMutation)
-      mutationObserver.observe(document.body, { childList: true, subtree: false })
+      syncPortalHostObservers()
+      bodyObserver = new MutationObserver(() => {
+        syncPortalHostObservers()
+        onOverlayMutation()
+      })
+      bodyObserver.observe(document.body, { childList: true, subtree: false })
     }
 
     window.addEventListener("resize", onResize)
@@ -114,7 +144,9 @@ export function useDesktopMaximizeRectSync({
     return () => {
       cancelScheduledSync()
       resizeObserver?.disconnect()
-      mutationObserver?.disconnect()
+      bodyObserver?.disconnect()
+      for (const observer of portalHostObservers.values()) observer.disconnect()
+      portalHostObservers.clear()
       window.removeEventListener("resize", onResize)
       window.removeEventListener("alook:geometry-change", onResize)
       reportRect(null)

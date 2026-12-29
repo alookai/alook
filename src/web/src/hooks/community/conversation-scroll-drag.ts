@@ -1,3 +1,4 @@
+import { attachOnDemandTouchPointerDrag } from "@/lib/community/on-demand-pointer-drag"
 import {
   TOUCH_DRAG_THRESHOLD_PX,
   isInteractiveScrollTarget,
@@ -58,41 +59,28 @@ export function bindConversationDragListeners({
     setTouch(null)
     if (prev && (prev.draggedUp || prev.draggedDown)) onDragEnd(prev.draggedDown)
   }
-  let attached = false
-  const onMove = (ev: PointerEvent) => applyDragMove(activePointers.get(ev.pointerId), ev.clientY)
-  const detach = () => {
-    if (!attached) return
-    attached = false
-    root.ownerDocument.removeEventListener("pointermove", onMove)
-    root.ownerDocument.removeEventListener("pointerup", onUp)
-    root.ownerDocument.removeEventListener("pointercancel", onUp)
-  }
-  const onUp = (ev: PointerEvent) => {
-    const entry = activePointers.get(ev.pointerId)
-    if (!entry) return
-    activePointers.delete(ev.pointerId)
-    if (activePointers.size === 0) detach()
-    if ((entry.draggedUp || entry.draggedDown) && activePointers.size === 0) onDragEnd(entry.draggedDown)
-  }
-  const onDown = (ev: PointerEvent) => {
-    if (ev.pointerType !== "touch" && ev.pointerType !== "pen") return
-    activePointers.set(ev.pointerId, makeDrag(ev.clientY, ev.target))
-    if (!attached) {
-      attached = true
-      root.ownerDocument.addEventListener("pointermove", onMove, passive)
-      root.ownerDocument.addEventListener("pointerup", onUp, opts)
-      root.ownerDocument.addEventListener("pointercancel", onUp, opts)
-    }
-  }
-  const onBlur = () => {
-    setTouch(null)
-    activePointers.clear()
-    detach()
-  }
   root.addEventListener("touchstart", onTouchStart, passive)
   root.addEventListener("touchmove", onTouchMove, passive)
   root.addEventListener("touchend", onTouchEnd, passive)
   root.addEventListener("touchcancel", onTouchEnd, passive)
-  root.addEventListener("pointerdown", onDown, opts)
-  root.ownerDocument.defaultView?.addEventListener("blur", onBlur, opts)
+  attachOnDemandTouchPointerDrag({
+    root,
+    signal: opts.signal,
+    onDown: (ev) => {
+      activePointers.set(ev.pointerId, makeDrag(ev.clientY, ev.target))
+      return true
+    },
+    onMove: (ev) => applyDragMove(activePointers.get(ev.pointerId), ev.clientY),
+    onUp: (ev) => {
+      const entry = activePointers.get(ev.pointerId)
+      if (!entry) return activePointers.size === 0
+      activePointers.delete(ev.pointerId)
+      if ((entry.draggedUp || entry.draggedDown) && activePointers.size === 0) onDragEnd(entry.draggedDown)
+      return activePointers.size === 0
+    },
+    onBlur: () => {
+      setTouch(null)
+      activePointers.clear()
+    },
+  })
 }

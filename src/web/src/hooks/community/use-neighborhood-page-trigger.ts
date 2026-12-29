@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react"
 import type { MessageRequest } from "@/lib/community/messages/message-position"
+import { attachOnDemandTouchPointerDrag } from "@/lib/community/on-demand-pointer-drag"
 import {
   MESSAGE_ID_SELECTOR,
   MESSAGE_LIST_CONTENT_SELECTOR,
@@ -190,39 +191,28 @@ function attachGateUserIntentListeners(root: HTMLDivElement, gate: Bidirectional
     touchFired = false
   }
 
-  let docPointerAttached = false
-  const detachDocPointer = () => {
-    if (!docPointerAttached) return
-    docPointerAttached = false
-    root.ownerDocument?.removeEventListener("pointermove", onPointerMove)
-    root.ownerDocument?.removeEventListener("pointerup", onPointerUp)
-    root.ownerDocument?.removeEventListener("pointercancel", onPointerUp)
-  }
-
-  const onPointerMove = (ev: PointerEvent) => {
-    const entry = pointerStarts.get(ev.pointerId)
-    if (!entry || entry.fired) return
-    const dy = ev.clientY - entry.startY
-    if (Math.abs(dy) < USER_DRAG_INTENT_THRESHOLD_PX) return
-    entry.fired = true
-    onUserDirection(dy > 0 ? "older" : "newer")
-  }
-
-  const onPointerUp = (ev: PointerEvent) => {
-    pointerStarts.delete(ev.pointerId)
-    if (pointerStarts.size === 0) detachDocPointer()
-  }
-
-  const onPointerDown = (ev: PointerEvent) => {
-    if (ev.pointerType !== "touch" && ev.pointerType !== "pen") return
-    pointerStarts.set(ev.pointerId, { startY: ev.clientY, fired: false })
-    if (!docPointerAttached) {
-      docPointerAttached = true
-      root.ownerDocument?.addEventListener("pointermove", onPointerMove, { passive: true })
-      root.ownerDocument?.addEventListener("pointerup", onPointerUp, { passive: true })
-      root.ownerDocument?.addEventListener("pointercancel", onPointerUp, { passive: true })
-    }
-  }
+  const detachPointerDrag = attachOnDemandTouchPointerDrag({
+    root,
+    onDown: (ev) => {
+      pointerStarts.set(ev.pointerId, { startY: ev.clientY, fired: false })
+      return true
+    },
+    onMove: (ev) => {
+      const entry = pointerStarts.get(ev.pointerId)
+      if (!entry || entry.fired) return
+      const dy = ev.clientY - entry.startY
+      if (Math.abs(dy) < USER_DRAG_INTENT_THRESHOLD_PX) return
+      entry.fired = true
+      onUserDirection(dy > 0 ? "older" : "newer")
+    },
+    onUp: (ev) => {
+      pointerStarts.delete(ev.pointerId)
+      return pointerStarts.size === 0
+    },
+    onBlur: () => {
+      pointerStarts.clear()
+    },
+  })
 
   const onKeyDown = (ev: KeyboardEvent) => {
     if (ev.defaultPrevented || isEditableKeyboardTarget(ev.target)) return
@@ -238,7 +228,6 @@ function attachGateUserIntentListeners(root: HTMLDivElement, gate: Bidirectional
   root.addEventListener("touchmove", onTouchMove, { passive: true })
   root.addEventListener("touchend", onTouchEnd, { passive: true })
   root.addEventListener("touchcancel", onTouchEnd, { passive: true })
-  root.addEventListener("pointerdown", onPointerDown, { passive: true })
   root.addEventListener("keydown", onKeyDown)
 
   return () => {
@@ -247,8 +236,7 @@ function attachGateUserIntentListeners(root: HTMLDivElement, gate: Bidirectional
     root.removeEventListener("touchmove", onTouchMove)
     root.removeEventListener("touchend", onTouchEnd)
     root.removeEventListener("touchcancel", onTouchEnd)
-    root.removeEventListener("pointerdown", onPointerDown)
-    detachDocPointer()
+    detachPointerDrag()
     root.removeEventListener("keydown", onKeyDown)
     pointerStarts.clear()
   }

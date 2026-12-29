@@ -623,7 +623,8 @@ test.describe("Mobile WebKit real touch core stability", () => {
     })
 
     const committed = "\u4f60\u597d\u4e16\u754c"
-    // Simulate CJK IME compositionstart -> pinyin update -> Enter during composition -> commit.
+    // Simulate CJK IME compositionstart -> pinyin update -> Enter (isComposing,
+    // keyCode 229, key "Process") and Escape during composition -> commit.
     await editable.evaluate((el) => {
       el.focus()
       el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, cancelable: true, data: "" }))
@@ -636,6 +637,32 @@ test.describe("Mobile WebKit real touch core stability", () => {
       })
       Object.defineProperty(composingEnter, "isComposing", { value: true })
       el.dispatchEvent(composingEnter)
+
+      const keyCode229Enter = new KeyboardEvent("keydown", {
+        key: "Enter",
+        code: "Enter",
+        bubbles: true,
+        cancelable: true,
+      })
+      Object.defineProperty(keyCode229Enter, "keyCode", { value: 229 })
+      el.dispatchEvent(keyCode229Enter)
+
+      const processKey = new KeyboardEvent("keydown", {
+        key: "Process",
+        code: "Enter",
+        bubbles: true,
+        cancelable: true,
+      })
+      el.dispatchEvent(processKey)
+
+      const composingEscape = new KeyboardEvent("keydown", {
+        key: "Escape",
+        code: "Escape",
+        bubbles: true,
+        cancelable: true,
+      })
+      Object.defineProperty(composingEscape, "keyCode", { value: 229 })
+      el.dispatchEvent(composingEscape)
     })
     await page.keyboard.insertText(committed)
     await editable.evaluate((el, text) => {

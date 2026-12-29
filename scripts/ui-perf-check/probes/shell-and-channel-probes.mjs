@@ -36,6 +36,37 @@ import { runInboxPopoverProbes } from './inbox-popover-probe.mjs'
 
 export { runInboxPopoverProbes }
 
+export function evaluateCjkImeProbeResult(imeCheck, expectedText) {
+  const hazards = []
+  if (!imeCheck || !imeCheck.present) {
+    hazards.push({
+      ruleId: 'runtime-cjk-ime-editor-missing',
+      severity: 'error',
+      scenario: 'composer_cjk_ime',
+      reason: 'Composer .ProseMirror editor was missing during CJK IME probe',
+    })
+    return hazards
+  }
+  if (imeCheck.text !== expectedText) {
+    hazards.push({
+      ruleId: 'runtime-cjk-ime-text-integrity',
+      severity: 'error',
+      scenario: 'composer_cjk_ime',
+      reason:
+        `CJK IME commit corrupted text (got ${imeCheck.text.length} chars, expected ${expectedText.length})`,
+    })
+  }
+  if (imeCheck.supportsAutospace && imeCheck.textAutospace !== 'no-autospace') {
+    hazards.push({
+      ruleId: 'runtime-cjk-ime-autospace-enabled',
+      severity: 'error',
+      scenario: 'composer_cjk_ime',
+      reason: `.ProseMirror text-autospace is "${imeCheck.textAutospace || 'unset'}" (expected "no-autospace")`,
+    })
+  }
+  return hazards
+}
+
 export {
   analyzeColdChannelSwitchFloor,
   analyzeComposerAutocompleteFloor,
@@ -310,10 +341,32 @@ export async function runChannelInteractionProbes({
     }
   }
 
-  coveredSurfaces.add('composer_cjk_ime')
   {
     const editor = page.locator('[data-testid="community-composer-input"]').first()
-    if (await editor.count()) {
+    if (!(await editor.count())) {
+      scenarioTraces.push({
+        scenario: 'composer_cjk_ime',
+        metrics: {
+          totalDomNodes: 0,
+          recalcCount: 0,
+          recalcTotalMs: 0,
+          recalcMaxElements: 0,
+          layoutCount: 0,
+          layoutTotalMs: 0,
+          layoutMaxDirtyObjects: 0,
+          layoutMaxTotalObjects: 0,
+          forcedReflowSites: 0,
+          forcedLayoutTotalMs: 0,
+          timerFireCount: 0,
+          loafCount: 0,
+          maxLoafMs: 0,
+          clsScore: 0,
+        },
+        loafs: [],
+        forcedReflowDiagnostics: [],
+        hazards: evaluateCjkImeProbeResult(null, ''),
+      })
+    } else {
       const selectAllKey = process.platform === 'darwin' ? 'Meta+A' : 'Control+A'
       const clearComposer = async () => {
         await editor.click()
@@ -367,23 +420,8 @@ export async function runChannelInteractionProbes({
         }
       })
       const expectedText = cjkWords.map(w => w.commit).join('')
-      if (imeCheck.present && imeCheck.text !== expectedText) {
-        analysis.hazards.push({
-          ruleId: 'runtime-cjk-ime-text-integrity',
-          severity: 'error',
-          scenario: 'composer_cjk_ime',
-          reason:
-            `CJK IME commit corrupted text (got ${imeCheck.text.length} chars, expected ${expectedText.length})`,
-        })
-      }
-      if (imeCheck.supportsAutospace && imeCheck.textAutospace !== 'no-autospace') {
-        analysis.hazards.push({
-          ruleId: 'runtime-cjk-ime-autospace-enabled',
-          severity: 'error',
-          scenario: 'composer_cjk_ime',
-          reason: `.ProseMirror text-autospace is "${imeCheck.textAutospace || 'unset'}" (expected "no-autospace")`,
-        })
-      }
+      analysis.hazards.push(...evaluateCjkImeProbeResult(imeCheck, expectedText))
+      if (imeCheck.present) coveredSurfaces.add('composer_cjk_ime')
       await clearComposer()
       scenarioTraces.push(analysis)
     }
