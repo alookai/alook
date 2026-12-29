@@ -8,6 +8,7 @@ import { toast } from "sonner"
 import { useDesktopPaneItem } from "@/contexts/community/desktop-pane-context"
 import { useDesktopSlotId } from "@/contexts/community/desktop-tabs"
 import { useConversationActivity } from "@/contexts/view-activity"
+import { useConversationFooterSlot } from "./conversation-footer-shell"
 import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useDeferredHandleReplay, useDeferredMount } from "@/hooks/use-deferred-mount"
@@ -138,9 +139,14 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
 
     const active = useConversationActivity()
     const inSidePane = Boolean(useDesktopPaneItem())
+    const footerSlot = useConversationFooterSlot()
     const slotId = useDesktopSlotId()
     const canAcceptSlotQuotes =
-      active && !inSidePane && !props.disableSlotQuoteTarget && props.mode !== "forumThreadBody"
+      active
+      && !inSidePane
+      && !footerSlot?.selectionActive
+      && !props.disableSlotQuoteTarget
+      && props.mode !== "forumThreadBody"
     useRegisterSlotComposer(
       slotId, canAcceptSlotQuotes, channelIdFromDraftKey(props.draftKey), insertQuote, drainPendingQuotes,
     )

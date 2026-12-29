@@ -11,6 +11,10 @@ import {
   type QuotableMessageSnapshot,
   type ResolvedMessageSelectionQuote,
 } from "@/lib/community/messages/message-selection-quote"
+import {
+  claimActiveSelectionQuoteOverlay,
+  subscribeSelectionQuoteExclusivity,
+} from "@/lib/community/messages/sidepane-selection-quote"
 
 const SELECTION_QUOTE_SELECTOR = `[${SELECTION_QUOTE_ATTR}]`
 const IFRAME_BLUR_DISMISS_DELAY_MS = 250
@@ -56,6 +60,7 @@ export function useMessageSelectionQuote({
   const [selectionQuote, setSelectionQuote] = useAtom(quoteAtom)
   const activeSelectionIdAtom = useCreateAtom<string | null>(null)
   const [activeSelectionMessageId] = useAtom(activeSelectionIdAtom)
+  const instanceIdRef = useRef<symbol>(Symbol("message-selection-quote"))
   const pointerDownInsideRef = useRef(false)
   const activeIframeSourceRef = useRef<ActiveIframeSelectionSource | null>(null)
   const blurDismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -132,6 +137,7 @@ export function useMessageSelectionQuote({
       pendingIframeDismissRef.current = false
       activeIframeSourceRef.current = null
       previousIframe?.clearSelection()
+      claimActiveSelectionQuoteOverlay(instanceIdRef.current)
       quoteAtom.set(resolved)
       return
     }
@@ -198,6 +204,7 @@ export function useMessageSelectionQuote({
     } catch {
       // Ignore selection clear errors in detached frames.
     }
+    claimActiveSelectionQuoteOverlay(instanceIdRef.current)
     quoteAtom.set(resolved)
   }, [
     clearActiveIframeQuote,
@@ -221,6 +228,13 @@ export function useMessageSelectionQuote({
   }), [clearIframeSelection, reportIframeSelection])
 
   const prevScopeKeyRef = useRef(scopeKey)
+  useEffect(() => {
+    return subscribeSelectionQuoteExclusivity(instanceIdRef.current, () => {
+      clearActiveIframeQuote()
+      if (quoteAtom.get() !== null) quoteAtom.set(null)
+    })
+  }, [clearActiveIframeQuote, quoteAtom])
+
   useEffect(() => {
     if (prevScopeKeyRef.current === scopeKey) return
     prevScopeKeyRef.current = scopeKey

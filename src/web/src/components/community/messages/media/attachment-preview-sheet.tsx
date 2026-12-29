@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useCallback, useMemo, useState } from "react"
 import { EmptyState } from "../../empty-state"
 import { useQuery } from "@tanstack/react-query"
 import { applicationKey, assertApplicationOwner, captureApplicationOwner, invalidateApplicationAuthentication, useApplicationOwner } from "@/lib/application-owner"
@@ -12,7 +12,21 @@ import { CircleCheck, Download, Loader2, RefreshCw, Share2 } from "@/components/
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
+import { useDesktopPaneItem } from "@/contexts/community/desktop-pane-context"
+import { useDesktopSlotId } from "@/contexts/community/desktop-tabs"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import type { BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
+import {
+  buildSidepaneBlockQuote,
+  resolveSidepaneQuoteTarget,
+  type DesktopPaneQuoteSource,
+} from "@/lib/community/messages/sidepane-selection-quote"
+import { useActiveSlotComposer } from "@/lib/community/messages/slot-composer"
 import { cn } from "@/lib/utils"
+import {
+  MessageBlockActionsContext,
+  type MessageBlockActionsContextValue,
+} from "../markdown/message-block-action-bar"
 import { MessageBody } from "../markdown/message-body"
 import type { FileAttachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
@@ -222,15 +236,49 @@ export async function readAttachmentBytes(
 export function AttachmentPreviewSheet({
   embedded = false,
   attachment,
+  quoteSource,
   open,
   onOpenChange,
 }: {
   embedded?: boolean
   attachment: FileAttachment | null
+  quoteSource?: DesktopPaneQuoteSource
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
   const owner = useApplicationOwner()
+  const registry = useOptionalCommunityDbRegistry()
+  const paneItem = useDesktopPaneItem()
+  const activeComposer = useActiveSlotComposer(useDesktopSlotId())
+  const quoteTarget = useMemo(
+    () => (embedded && paneItem?.active && activeComposer
+      ? resolveSidepaneQuoteTarget({
+          registry,
+          quoteSource,
+          activeChannelId: activeComposer.channelId,
+        })
+      : null),
+    [activeComposer, embedded, paneItem?.active, quoteSource, registry],
+  )
+  const handleQuoteBlock = useCallback(
+    (block: BlockQuotePayload) => {
+      if (!quoteTarget || !activeComposer) return
+      activeComposer.insertQuote(buildSidepaneBlockQuote(quoteTarget, block))
+    },
+    [activeComposer, quoteTarget],
+  )
+  const markdownBlockActions = useMemo<MessageBlockActionsContextValue>(() => {
+    if (!quoteTarget || !activeComposer) return false
+    return {
+      enabled: true,
+      messageId: quoteTarget.messageId,
+      ...(quoteTarget.seq !== null ? { messageSeq: quoteTarget.seq } : {}),
+      channelId: quoteTarget.channelId,
+      ...(quoteTarget.authorId ? { authorId: quoteTarget.authorId } : {}),
+      ...(quoteTarget.authorName ? { authorName: quoteTarget.authorName } : {}),
+      onQuoteBlock: handleQuoteBlock,
+    }
+  }, [activeComposer, handleQuoteBlock, quoteTarget])
   const [retained, setRetained] = useState<FileAttachment | null>(null)
   const [retainedData, setRetainedData] = useState<PreviewState | null>(null)
   if (open && attachment && retained !== attachment) {
@@ -354,7 +402,14 @@ export function AttachmentPreviewSheet({
         <div role="alert" className="flex flex-1 flex-col px-4"><EmptyState icon={FileWarning} label="Preview unavailable" description={preview.error} /></div>
       )}
       {preview.status === "ready" && preview.kind === "text" && presentation?.previewKind === "markdown" && (
-        <MessageBody text={preview.content} />
+        <div data-sidepane-quote-body="markdown">
+          <MessageBlockActionsContext value={markdownBlockActions}>
+            <MessageBody
+              messageId={selected?.id ? `attachment:${selected.id}` : undefined}
+              text={preview.content}
+            />
+          </MessageBlockActionsContext>
+        </div>
       )}
       {preview.status === "ready" && preview.kind === "text" && presentation?.previewKind !== "markdown" && (
         <CodePreview loadControl={{ active: open }} content={preview.content} language={presentation?.shikiLanguage ?? null} />

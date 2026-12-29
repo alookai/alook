@@ -107,8 +107,10 @@ function MessageRowImpl(props: MessageRowProps) {
     enabled: true,
     messageId: id,
     ...(typeof m.seq === "number" ? { messageSeq: m.seq } : {}),
+    ...(m.authorId ? { authorId: m.authorId } : {}),
+    ...(m.authorName ? { authorName: m.authorName } : {}),
     ...(onQuoteBlockId && !selectMode && !m.failed ? { onQuoteBlock } : {}),
-  }), [id, m.failed, m.seq, onQuoteBlock, onQuoteBlockId, selectMode])
+  }), [id, m.authorId, m.authorName, m.failed, m.seq, onQuoteBlock, onQuoteBlockId, selectMode])
 
   // Map an absent id-based source to `undefined` so `Message` sees the same
   // "feature off" signal it used to (its interactive/menu logic keys off which

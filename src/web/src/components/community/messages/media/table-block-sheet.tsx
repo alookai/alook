@@ -121,6 +121,7 @@ export function TableBlockSheetBody({
       ref={hostRef}
       data-testid={tid.tablePreview}
       data-table-block-sheet="true"
+      data-sidepane-quote-body="table"
       data-table-wrap={wrap ? "true" : "false"}
       data-pin-first-col={pinFirstColumn ? "true" : "false"}
       className="group/table-sheet relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background"

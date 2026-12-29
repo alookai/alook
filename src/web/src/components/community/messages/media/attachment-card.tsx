@@ -17,6 +17,8 @@ import {
 } from "@/components/icons/lucide"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { FileAttachment } from "@/lib/community/models/message"
+import type { DesktopPaneQuoteSource } from "@/lib/community/messages/sidepane-selection-quote"
+import { useMessageBlockActions } from "../markdown/message-block-action-bar"
 import { attachmentImageFrameStyle } from "./attachment-layout"
 import { MediaAttachmentBlock } from "./media-attachment-block"
 import { AttachmentContextMenu } from "./attachment-context-menu"
@@ -188,8 +190,9 @@ function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: 
   )
 }
 
-export function AttachmentCard({ attachment, onPreview, contextMenuDisabled }: {
+export function AttachmentCard({ attachment, quoteSource, onPreview, contextMenuDisabled }: {
   attachment: FileAttachment
+  quoteSource?: DesktopPaneQuoteSource
   onPreview?: (attachment: FileAttachment) => void
   contextMenuDisabled?: boolean
 }) {
@@ -202,30 +205,69 @@ export function AttachmentCard({ attachment, onPreview, contextMenuDisabled }: {
   if (hasUrl && presentation.category === "audio") {
     return <MediaAttachmentBlock attachment={attachment} mediaKind="audio" contextMenuDisabled={contextMenuDisabled} />
   }
-  return <FileAttachmentCard attachment={attachment} onPreview={onPreview} contextMenuDisabled={contextMenuDisabled} />
+  return (
+    <FileAttachmentCard
+      attachment={attachment}
+      quoteSource={quoteSource}
+      onPreview={onPreview}
+      contextMenuDisabled={contextMenuDisabled}
+    />
+  )
 }
 
 function FileAttachmentCard({
   embedded = false,
   attachment,
+  quoteSource,
   onPreview,
   contextMenuDisabled,
 }: {
   embedded?: boolean
   attachment: FileAttachment
+  quoteSource?: DesktopPaneQuoteSource
   onPreview?: (attachment: FileAttachment) => void
   contextMenuDisabled?: boolean
 }) {
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const blockActions = useMessageBlockActions()
   const openPane = useOpenDesktopPane()
   const preloadMediaOverlays = useOptionalMediaOverlaysPreload()
   const presentation = resolveAttachmentPresentation(attachment.name, attachment.contentType)
   const preview = onPreview && openPane && attachment.id
-    ? (file: FileAttachment) => openPane({
-        key: `attachment:${file.id}`,
-        title: file.name,
-        icon: presentation.category === "code" ? "code" : "file",
-        body: close => <PanePreview embedded open attachment={file} onOpenChange={next => { if (!next) close() }} />,
-      })
+    ? (file: FileAttachment) => {
+        const channelId = quoteSource?.channelId
+          ?? blockActions.channelId
+          ?? buttonRef.current?.closest<HTMLElement>("[data-channel-id]")?.getAttribute("data-channel-id")
+          ?? null
+        const resolvedSource: DesktopPaneQuoteSource | undefined = (
+          quoteSource?.messageId ?? blockActions.messageId
+        )
+          ? {
+              messageId: quoteSource?.messageId ?? blockActions.messageId ?? null,
+              messageSeq: quoteSource?.messageSeq ?? blockActions.messageSeq ?? null,
+              channelId,
+              serverId: quoteSource?.serverId ?? null,
+              sourceRef: quoteSource?.sourceRef ?? null,
+              authorId: quoteSource?.authorId ?? blockActions.authorId ?? null,
+              authorName: quoteSource?.authorName ?? blockActions.authorName ?? null,
+            }
+          : undefined
+        openPane({
+          key: `attachment:${file.id}`,
+          title: file.name,
+          icon: presentation.category === "code" ? "code" : "file",
+          ...(resolvedSource ? { quoteSource: resolvedSource } : {}),
+          body: (close) => (
+            <PanePreview
+              embedded
+              open
+              attachment={file}
+              quoteSource={resolvedSource}
+              onOpenChange={(next) => { if (!next) close() }}
+            />
+          ),
+        })
+      }
     : onPreview
   const download = useFileDownload(attachment)
   const transfer = useMediaTransfer({
@@ -236,7 +278,7 @@ function FileAttachmentCard({
   })
   const Icon = CATEGORY_ICONS[presentation.category]
   const hasUrl = attachment.url.trim().length > 0
-  const canPreview = hasUrl && presentation.previewKind !== null && !!preview
+  const canPreview = hasUrl && presentation.previewKind !== null && Boolean(onPreview)
   const isUnavailable = !hasUrl
   const statusText = canPreview ? null : fileDownloadStatusText(download.state)
   const ActionIcon = canPreview
@@ -259,7 +301,7 @@ function FileAttachmentCard({
   const detailText = statusText ?? attachment.size ?? ""
   const handlePrimaryAction = () => (
     canPreview
-      ? preview(attachment)
+      ? preview?.(attachment)
       : hasUrl
         ? (download.state.status === "downloading" ? download.cancel() : void download.start())
         : undefined
@@ -274,6 +316,7 @@ function FileAttachmentCard({
     : undefined
   const card = (
     <button
+      ref={buttonRef}
       type="button"
       disabled={isUnavailable}
       data-testid={tid.attachmentCard(attachment.name)}
@@ -318,7 +361,7 @@ function FileAttachmentCard({
       attachmentName={attachment.name}
       trigger={card}
       disabled={contextMenuDisabled || isUnavailable}
-      onOpen={canPreview ? () => preview(attachment) : undefined}
+      onOpen={canPreview ? () => preview?.(attachment) : undefined}
       onDownload={() => { if (hasUrl) void download.start() }}
       downloading={download.state.status === "downloading"}
       downloadLabel={transfer.preferSaveToFilesLabel ? "Save file" : "Download"}
