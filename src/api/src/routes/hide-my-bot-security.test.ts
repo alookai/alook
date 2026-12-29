@@ -1928,14 +1928,18 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
     }
   })
 
-  it("preserves 1:1 DM sidechat bot visibility on real-time WS MESSAGE_CREATE while masking stranger DM and group_dm sidechats", async () => {
-    const { loadCommittedMessageCore, hydrateBrowserMessage } = await import(
-      "../services/message-dispatcher-core"
-    )
-    const db = createDb(env.DB)
-    const stamp = "2026-12-28T00:00:00Z"
-    sqlite.exec(`
-      INSERT OR REPLACE INTO community_channel (id, server_id, parent_channel_id, name, type, creator_id, created_at) VALUES
+  it(
+    "preserves 1:1 DM sidechat bot visibility on WS MESSAGE_CREATE while masking other sidechats",
+    async () => {
+      const { loadCommittedMessageCore, hydrateBrowserMessage } = await import(
+        "../services/message-dispatcher-core"
+      )
+      const db = createDb(env.DB)
+      const stamp = "2026-12-28T00:00:00Z"
+      sqlite.exec(`
+        INSERT OR REPLACE INTO community_channel (
+          id, server_id, parent_channel_id, name, type, creator_id, created_at
+        ) VALUES
         ('dm_own_sc', NULL, NULL, '', 'dm', 'owner_u', '${stamp}'),
         ('dm_own_sc_th', NULL, 'dm_own_sc', 'Owner Sidechat', 'thread', 'owner_u', '${stamp}'),
         ('dm_str_sc', NULL, NULL, '', 'dm', 'outsider_u', '${stamp}'),
@@ -2008,10 +2012,15 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       })
     } finally {
       sqlite.exec(`
-        DELETE FROM community_message WHERE id IN ('msg_dm_own_sc_root', 'msg_dm_own_sc_bot', 'msg_dm_str_sc_bot', 'msg_gdm_sc_bot');
+        DELETE FROM community_message WHERE id IN (
+          'msg_dm_own_sc_root', 'msg_dm_own_sc_bot', 'msg_dm_str_sc_bot', 'msg_gdm_sc_bot'
+        );
         DELETE FROM community_channel_member WHERE id LIKE 'sc_%';
-        DELETE FROM community_channel WHERE id IN ('dm_own_sc_th', 'dm_own_sc', 'dm_str_sc_th', 'dm_str_sc', 'gdm_sc_th', 'gdm_sc');
+        DELETE FROM community_channel WHERE id IN (
+          'dm_own_sc_th', 'dm_own_sc', 'dm_str_sc_th', 'dm_str_sc', 'gdm_sc_th', 'gdm_sc'
+        );
       `)
     }
-  })
+    },
+  )
 })

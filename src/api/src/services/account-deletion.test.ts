@@ -34,7 +34,9 @@ describe("executeAccountDeletion post-commit fanout", () => {
         ('gdm_peer', 'gdm@del.test', 'GdmPeer', '0005', NULL, 0, 0, NULL, NULL, '${STAMP}', '${STAMP}'),
         ('bot_friend', 'bf@del.test', 'BotFriend', '0006', NULL, 0, 0, NULL, NULL, '${STAMP}', '${STAMP}'),
         ('bot_dm_peer', 'bdm@del.test', 'BotDmPeer', '0007', NULL, 0, 0, NULL, NULL, '${STAMP}', '${STAMP}'),
-        ('owner_friend', 'of@del.test', 'OwnerFriend', '0008', NULL, 0, 0, NULL, NULL, '${STAMP}', '${STAMP}');
+        ('owner_friend', 'of@del.test', 'OwnerFriend', '0008', NULL, 0, 0, NULL, NULL, '${STAMP}', '${STAMP}'),
+        ('peer_owner', 'po@del.test', 'PeerOwner', '0009', NULL, 0, 0, NULL, NULL, '${STAMP}', '${STAMP}'),
+        ('peer_bot', 'pb@del.test', 'PeerBot', '0010', NULL, 0, 1, 'peer_owner', NULL, '${STAMP}', '${STAMP}');
 
       INSERT INTO community_machine (id, user_id, display_name, status, created_at, updated_at)
       VALUES ('m_del', 'owner_del', 'Mac', 'online', '${STAMP}', '${STAMP}');
@@ -57,18 +59,31 @@ describe("executeAccountDeletion post-commit fanout", () => {
 
       INSERT INTO community_channel (id, server_id, name, type, topic, position, creator_id, created_at) VALUES
         ('gdm_1', NULL, 'Group', 'group_dm', '', 0, 'gdm_peer', '${STAMP}'),
-        ('dm_bot_peer', NULL, NULL, 'dm', '', 0, 'bot_dm_peer', '${STAMP}');
+        ('dm_bot_peer', NULL, NULL, 'dm', '', 0, 'bot_dm_peer', '${STAMP}'),
+        ('dm_peer_owner_bot', NULL, NULL, 'dm', '', 0, 'peer_owner', '${STAMP}');
 
       INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
         ('cm_g_p', 'gdm_1', 'gdm_peer', 'access', '${STAMP}'),
         ('cm_g_o', 'gdm_1', 'owner_del', 'access', '${STAMP}'),
         ('cm_g_b', 'gdm_1', 'bot_del', 'access', '${STAMP}'),
         ('cm_d_p', 'dm_bot_peer', 'bot_dm_peer', 'access', '${STAMP}'),
-        ('cm_d_b', 'dm_bot_peer', 'bot_del', 'access', '${STAMP}');
+        ('cm_d_b', 'dm_bot_peer', 'bot_del', 'access', '${STAMP}'),
+        ('cm_po_1', 'dm_peer_owner_bot', 'peer_owner', 'access', '${STAMP}'),
+        ('cm_po_2', 'dm_peer_owner_bot', 'peer_bot', 'access', '${STAMP}');
 
-      INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at) VALUES
-        ('fr_bf', 'bot_friend', 'bot_del', 'accepted', '${STAMP}', '${STAMP}'),
-        ('fr_of', 'owner_friend', 'owner_del', 'accepted', '${STAMP}', '${STAMP}');
+      INSERT INTO community_friendship (
+        id, requester_id, addressee_id, status, needs_owner_approval, created_at, updated_at
+      ) VALUES
+        ('fr_bf', 'bot_friend', 'bot_del', 'accepted', NULL, '${STAMP}', '${STAMP}'),
+        ('fr_of', 'owner_friend', 'owner_del', 'accepted', NULL, '${STAMP}', '${STAMP}'),
+        ('fr_pend_bot', 'bot_del', 'peer_bot', 'pending', 'peer_owner', '${STAMP}', '${STAMP}');
+
+      INSERT INTO community_message (
+        id, channel_id, author_id, content, type, seq, friendship_id, created_at
+      ) VALUES (
+        'msg_pend_card', 'dm_peer_owner_bot', 'peer_bot',
+        'DelBot wants to be friends with PeerBot. Approve?', 'chat', 1, 'fr_pend_bot', '${STAMP}'
+      );
 
       INSERT INTO community_schedule_event (
         id, owner_user_id, created_by_user_id, title, description, start_at_ms, duration_minutes,
@@ -218,6 +233,33 @@ describe("executeAccountDeletion post-commit fanout", () => {
         statusEmoji: null,
         statusText: null,
         isBot: true,
+      }),
+    })
+    expect(deliveries).toContainEqual({
+      userId: "bot_friend",
+      event: expect.objectContaining({
+        type: WS_EVENTS.FRIEND_REMOVE,
+        friendshipId: "fr_bf",
+      }),
+    })
+    expect(deliveries).toContainEqual({
+      userId: "peer_owner",
+      event: expect.objectContaining({
+        type: WS_EVENTS.FRIEND_REMOVE,
+        friendshipId: "fr_pend_bot",
+      }),
+    })
+    expect(deliveries).toContainEqual({
+      userId: "peer_owner",
+      event: expect.objectContaining({
+        type: WS_EVENTS.MESSAGE_UPDATED,
+        channelId: "dm_peer_owner_bot",
+        messageId: "msg_pend_card",
+        approval: expect.objectContaining({
+          friendshipId: "fr_pend_bot",
+          status: "cancelled",
+          waitingOn: null,
+        }),
       }),
     })
     expect(

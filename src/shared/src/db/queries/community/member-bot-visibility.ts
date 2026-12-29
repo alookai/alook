@@ -10,6 +10,7 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import { reachIsParticipantSet } from "../../../lib/community-roles";
 import { normalizeAccessMode, type AccessMode } from "../../../lib/community-capabilities";
+import { mapWithConcurrency } from "../../../lib/concurrency";
 import { runBatch } from "../../batch";
 import { jsonTextSet } from "../json-set";
 import { resolveAndAuthorize } from "../../../community/kernel/authorize";
@@ -560,7 +561,7 @@ export async function cleanupTightenedServerBotPreferences(
       and(
         eq(communityChannel.serverId, serverId),
         isNull(communityChannel.parentChannelId),
-        sql`NOT ${plan.where}`,
+        sql`COALESCE(${plan.where}, 0) = 0`,
       ),
     );
   if (rows.length === 0) return emptyDroppedPermissionResult();
@@ -570,10 +571,11 @@ export async function cleanupTightenedServerBotPreferences(
     if (list) list.push(row.botId);
     else byChannel.set(row.channelId, [row.botId]);
   }
-  const results = await Promise.all(
-    [...byChannel.entries()].map(([channelId, droppedBotIds]) =>
+  const results = await mapWithConcurrency(
+    [...byChannel.entries()],
+    4,
+    ([channelId, droppedBotIds]) =>
       cleanupDroppedNonePermissionState(db, channelId, droppedBotIds, true),
-    ),
   );
   return {
     removedFollows: results.flatMap((res) => res.removedFollows),

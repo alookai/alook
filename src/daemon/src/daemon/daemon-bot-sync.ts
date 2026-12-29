@@ -45,6 +45,7 @@ export interface DaemonBotSyncController {
   getEnrolledKey: (agentId: string) => string | undefined;
   listMyBotsHttp: (includeInactive?: boolean) => Promise<DaemonBot[]>;
   refreshBotCache: () => Promise<void>;
+  ensureBotRuntime: (agentId: string) => Promise<void>;
   coldStartWarmup: () => Promise<boolean>;
   enrollAgent: (agentId: string) => Promise<string>;
   ensureBotEnrolled: (agentId: string) => Promise<void>;
@@ -350,12 +351,21 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
   }
 
   async function hydrateAddedBot(botId: string, addedEpoch: number): Promise<void> {
-    if (deps.isStopping() || inFlightBotCacheRefresh) return;
+    if (inFlightBotCacheRefresh) {
+      await inFlightBotCacheRefresh.catch(() => {});
+    }
+    if (
+      deps.isStopping()
+      || botMutationEpochs.get(botId) !== addedEpoch
+      || Boolean(botsById.get(botId)?.runtime)
+    ) {
+      return;
+    }
     const bots = await listMyBotsHttp();
     if (deps.isStopping() || botMutationEpochs.get(botId) !== addedEpoch) return;
     const matched = bots.find((bot) => bot.id === botId);
     const current = botsById.get(botId);
-    if (!matched || !current) return;
+    if (!matched || !current || current.runtime) return;
     botsById.set(botId, {
       ...current,
       runtime: matched.runtime,
@@ -363,6 +373,15 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
       reasoningEffort: matched.reasoningEffort,
       runtimeConfigRevision: matched.runtimeConfigRevision,
     });
+  }
+
+  async function ensureBotRuntime(agentId: string): Promise<void> {
+    if (botsById.get(agentId)?.runtime) return;
+    const joinedInFlight = inFlightBotCacheRefresh !== null;
+    await refreshBotCache();
+    if (!botsById.get(agentId)?.runtime && joinedInFlight && !deps.isStopping()) {
+      await refreshBotCache();
+    }
   }
 
   async function coldStartWarmup(): Promise<boolean> {
@@ -546,6 +565,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     getEnrolledKey: (agentId) => enrolledKeys.get(agentId),
     listMyBotsHttp,
     refreshBotCache,
+    ensureBotRuntime,
     coldStartWarmup,
     enrollAgent,
     ensureBotEnrolled: async (agentId) => {

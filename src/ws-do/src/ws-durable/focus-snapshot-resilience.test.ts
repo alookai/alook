@@ -181,7 +181,9 @@ describe("handleClientFocusSet transient D1 / DO failure resilience", () => {
     }
   })
 
-  it("passes state.userId to listServerBotPresenceAndStatuses so owner retains own hidden bot Working status on server focus", async () => {
+  it(
+    "passes state.userId to listServerBotPresenceAndStatuses on server focus",
+    async () => {
     const { context, getWebSockets } = createFocusContext()
     const ws = createUserSocket({ userId: "owner_1", communityContract: BUSINESS_SCHEMA_VERSION })
     getWebSockets.mockReturnValue([ws])

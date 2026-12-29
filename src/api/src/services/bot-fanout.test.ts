@@ -860,7 +860,9 @@ describe("unified lifecycle fanout exits", () => {
     ).resolves.toBeUndefined()
   })
 
-  it("snapshotBotSoftDeleteTargets + buildBotSoftDeleteFanoutTasks fan out STATUS_UPDATE(null, null, isBot: true), FRIEND_REMOVE, and cancelled pending cards", async () => {
+  it(
+    "snapshotBotSoftDeleteTargets + buildBotSoftDeleteFanoutTasks fan out status, friend remove, and cards",
+    async () => {
     mocks.listBotServerMemberships.mockResolvedValueOnce(["srv_1"])
     mocks.listBotChannelFollowTargets.mockResolvedValueOnce([])
     mocks.listGroupDmChannelIdsForUser.mockResolvedValueOnce([])
@@ -973,7 +975,7 @@ describe("unified lifecycle fanout exits", () => {
       }),
     )
 
-    // With skipOwnerDeliveries: true (account deletion), owner deliveries are omitted while peers still receive updates.
+    // With skipOwnerDeliveries: true, owner deliveries are omitted while peers receive updates.
     vi.clearAllMocks()
     const skipTasks = buildBotSoftDeleteFanoutTasks(deps, {
       botId: "bot_1",

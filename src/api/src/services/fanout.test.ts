@@ -282,7 +282,9 @@ describe("fanout service behavioral baseline", () => {
     )
   })
 
-  it("includes non-friend 1:1 DM peers in splitBotProfileAudience.hiddenOnly and broadcasts hiddenProfile to them", async () => {
+  it(
+    "includes non-friend 1:1 DM peers in splitBotProfileAudience.hiddenOnly",
+    async () => {
     const { deps } = makeDeps()
     q.communityMember.getBotCoMemberAudienceSplit.mockResolvedValueOnce({
       visibleCoMembers: ["u_vis_member"],

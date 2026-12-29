@@ -45,8 +45,10 @@ import { resolveWakeTypingTargets } from "./ws-actor-egress"
 import {
   clearMachinePendingSync,
   HANDLE_KEY,
+  hydrateMachinePendingSync,
   IDENTITY_KEY,
   isMachineSocketOpen,
+  persistMachinePendingSync,
   RUNTIME_ERROR_KEY,
 } from "./internal"
 import type {
@@ -248,8 +250,29 @@ export async function handleMachineControlFetch(
           const isLifecycle = parsed.type === "bot:added" || parsed.type === "bot:removed"
           context.telemetryCache?.invalidateAgent(targetId, isLifecycle ? { lifecycle: true } : undefined)
           if (parsed.type === "bot:removed") {
+            const sync = context.machineRuntimeSync
+            if (sync) {
+              try {
+                await hydrateMachinePendingSync(context)
+                const removedStatus = sync.pendingStatusUpdates.delete(targetId)
+                const removedCleared = sync.pendingClearedStatusBotIds.delete(targetId)
+                if (removedStatus || removedCleared) {
+                  await persistMachinePendingSync(context)
+                }
+              } catch (err) {
+                context.log.warn("bot_removed_pending_sync_clear_failed", {
+                  botId: targetId,
+                  err: String(err),
+                })
+              }
+            }
             const handle = await context.ctx.storage?.get?.<CommunityMachineHandle>(HANDLE_KEY)
-            if (handle?.userId) await notifyUserOwnedBotRuntime(context, handle.userId, { op: "remove_bot", botId: targetId })
+            if (handle?.userId) {
+              await notifyUserOwnedBotRuntime(context, handle.userId, {
+                op: "remove_bot",
+                botId: targetId,
+              })
+            }
           }
         } else {
           context.telemetryCache?.clear()

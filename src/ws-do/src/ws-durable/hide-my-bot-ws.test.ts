@@ -267,7 +267,9 @@ describe("Hide My Bots WS-DO security regression suite", () => {
     expect(JSON.stringify(sentPayloads)).not.toContain('"ownerUserId"')
   })
 
-  it("Maia R4 P1-1: bot owner receives live STATUS_UPDATE (with isBot: true and ownerUserId stripped) even with 0 visible servers and 0 friends", async () => {
+  it(
+    "Maia R4 P1-1: bot owner receives live STATUS_UPDATE (isBot: true, no ownerUserId) with 0 servers/friends",
+    async () => {
     const { durable, env } = createDO()
     mockListVisibleServerIdsForBot.mockResolvedValue([])
     mockGetFriendUserIds.mockResolvedValue([])

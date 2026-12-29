@@ -1302,7 +1302,9 @@ describe("WebSocketDurableObject — machine pending sync, runtimeSynced, and fo
     expect(store.has("machine_pending_sync")).toBe(false)
   })
 
-  it("retries failed stopping/reconcile STATUS_UPDATE on alarm, clears on newer running broadcast or ready runningAgents, and bounds map size", async () => {
+  it(
+    "retries failed status updates on alarm, keeps active on ready, and clears on bot:removed",
+    async () => {
     vi.useFakeTimers()
     const startMs = Date.UTC(2026, 11, 28, 19, 0, 0)
     vi.setSystemTime(startMs)
@@ -1352,7 +1354,11 @@ describe("WebSocketDurableObject — machine pending sync, runtimeSynced, and fo
     ])
     mockStubFetch.mockImplementation(async (req: Request) => {
       const path = new URL(req.url).pathname
-      if (path === "/room/server-broadcast" || path === "/community-broadcast" || path === "/community-broadcast-batch") {
+      const isBroadcast =
+        path === "/room/server-broadcast"
+        || path === "/community-broadcast"
+        || path === "/community-broadcast-batch"
+      if (isBroadcast) {
         return new Response("room down", { status: 503 })
       }
       return new Response(JSON.stringify({ sent: 1, ok: true }), { status: 200 })
@@ -1362,11 +1368,105 @@ describe("WebSocketDurableObject — machine pending sync, runtimeSynced, and fo
       "bot-reconcile": { statusEmoji: "💤", statusText: "Idle" },
     })
 
-    // 3b. Ready frame reporting bot-reconcile as running drops its stale pending Idle update.
+    // 3b. Ready frame reporting runningAgents drops stale Idle,
+    //     but keeps & flushes a pending Working status update (P1-2).
+    store.set("machine_pending_sync", {
+      pendingStatusUpdates: {
+        "bot-reconcile": { statusEmoji: "💤", statusText: "Idle" },
+        "bot-working-pending": { statusEmoji: "⚡", statusText: "Working on it" },
+      },
+    })
+    const keepRunning = setupReadyRace("hash-keep-working", true)
+    keepRunning.ws.serializeAttachment({
+      ...(keepRunning.ws.deserializeAttachment() as Record<string, unknown>),
+      controlHeartbeat: true,
+      lastHeartbeatAckAt: startMs,
+    })
+    keepRunning.store.set("machine_pending_sync", {
+      pendingStatusUpdates: {
+        "bot-reconcile": { statusEmoji: "💤", statusText: "Idle" },
+        "bot-working-pending": { statusEmoji: "⚡", statusText: "Working on it" },
+      },
+    })
+    keepRunning.setLiveSockets([keepRunning.ws])
+    mockStubFetch.mockResolvedValue(
+      new Response(JSON.stringify({ sent: 1, ok: true }), { status: 200 }),
+    )
+    mockStubFetch.mockClear()
+    await sendWsJson(
+      keepRunning.durable,
+      keepRunning.ws,
+      makeReadyFrame({ runningAgents: ["bot-reconcile", "bot-working-pending"] }),
+    )
+    const readyFlushed = (await readStubFetchBodies<{
+      type?: string
+      userId?: string
+      statusEmoji?: string | null
+      statusText?: string | null
+      isBot?: boolean
+    }>()).filter((b) => b.type === "community:status.update")
+    expect(readyFlushed).toContainEqual(expect.objectContaining({
+      type: "community:status.update",
+      userId: "bot-working-pending",
+      statusEmoji: "⚡",
+      statusText: "Working on it",
+      isBot: true,
+    }))
+    expect(readyFlushed.some((b) => b.userId === "bot-reconcile")).toBe(false)
+    expect(keepRunning.store.has("machine_pending_sync")).toBe(false)
+
+    // 3c. P1-1: /push bot:removed clears pending Working so alarm never resurrects zombie status.
+    const removed = setupReadyRace("hash-bot-removed-clear", true)
+    removed.ws.serializeAttachment({
+      ...(removed.ws.deserializeAttachment() as Record<string, unknown>),
+      controlHeartbeat: true,
+      lastHeartbeatAckAt: startMs,
+    })
+    removed.store.set("machine_pending_sync", {
+      pendingStatusUpdates: {
+        "bot-zombie": { statusEmoji: "⚡", statusText: "Working on it" },
+      },
+      clearedStatusBotIds: ["bot-zombie"],
+    })
+    removed.setLiveSockets([removed.ws])
+    mockStubFetch.mockResolvedValue(
+      new Response(JSON.stringify({ sent: 1, ok: true }), { status: 200 }),
+    )
+    await removed.durable.fetch(
+      new Request("http://internal/push", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "bot:removed", botId: "bot-zombie", reason: "deleted" }),
+      }),
+    )
+    expect(removed.store.has("machine_pending_sync")).toBe(false)
+    mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({
+      machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T19:00:15.000Z" },
+      priorStatus: "online",
+    }))
+    mockStubFetch.mockClear()
+    await removed.durable.alarm()
+    const zombieBodies = (await readStubFetchBodies<{
+      type?: string
+      userId?: string
+    }>()).filter((b) => b.type === "community:status.update" && b.userId === "bot-zombie")
+    expect(zombieBodies).toEqual([])
+
+    // 3d. Re-trigger failed reconcile broadcast and verify heartbeat alarm retries & clears it.
+    mockStubFetch.mockImplementation(async (req: Request) => {
+      const path = new URL(req.url).pathname
+      const isBroadcast =
+        path === "/room/server-broadcast"
+        || path === "/community-broadcast"
+        || path === "/community-broadcast-batch"
+      if (isBroadcast) {
+        return new Response("room down", { status: 503 })
+      }
+      return new Response(JSON.stringify({ sent: 1, ok: true }), { status: 200 })
+    })
     await sendWsJson(durable, ws, makeReadyFrame({ runningAgents: ["bot-reconcile"] }))
     expect((store.get("machine_pending_sync") as Record<string, unknown>)?.pendingStatusUpdates).toBeUndefined()
 
-    // 3c. Re-trigger failed reconcile broadcast and verify heartbeat alarm retries & clears it.
     mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([
       { botUserId: "bot-reconcile-2", statusEmoji: "💤", statusText: "Idle" },
     ])

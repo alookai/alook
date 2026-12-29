@@ -649,7 +649,9 @@ describe("block", () => {
     }
   })
 
-  it("masks hidden bot avatar URLs and owner identity in J3 friend approval cards and snapshots active/cancelled bot friendships", async () => {
+  it(
+    "masks hidden bot avatar URLs and owner identity in J3 friend approval cards",
+    async () => {
     const { db, sqlite } = createMigratedDb()
     try {
       await db.insert(user).values([

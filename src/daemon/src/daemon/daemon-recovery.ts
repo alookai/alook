@@ -130,7 +130,7 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
       if (deps.isStopping() || !bot || localMessageEpochs.get(agentId) !== epoch) return false;
       let existing = manager.snapshot().agents[agentId];
       if (!existing && !bot.runtime) {
-        await botSync.refreshBotCache();
+        await botSync.ensureBotRuntime(agentId);
         bot = botSync.getBot(agentId);
         if (deps.isStopping() || !bot || localMessageEpochs.get(agentId) !== epoch) return false;
         existing = manager.snapshot().agents[agentId];

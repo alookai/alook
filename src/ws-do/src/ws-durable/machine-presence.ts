@@ -1,5 +1,11 @@
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
-import { WS_EVENTS, validateCommunityWsEvent, type CommunityMachineStatus, type CommunityMachineUpdated } from "@alook/shared"
+import {
+  isBotActivityActive,
+  WS_EVENTS,
+  validateCommunityWsEvent,
+  type CommunityMachineStatus,
+  type CommunityMachineUpdated,
+} from "@alook/shared"
 import { logCommunityBrowserEventRejected } from "../community-browser-event-ingress"
 import { settleInBatches } from "../settle-in-batches"
 import {
@@ -181,7 +187,10 @@ export async function flushPendingClearedStatuses(
   let droppedAny = false
   if (sync) {
     for (const [botId, status] of [...sync.pendingStatusUpdates.entries()]) {
-      if (opts.dropBotIds?.has(botId)) {
+      if (
+        opts.dropBotIds?.has(botId)
+        && !isBotActivityActive(status.statusEmoji, status.statusText)
+      ) {
         sync.pendingStatusUpdates.delete(botId)
         droppedAny = true
       } else if (!opts.deferBotIds?.has(botId) && !extraIds.has(botId)) {

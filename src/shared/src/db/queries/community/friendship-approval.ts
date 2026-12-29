@@ -8,6 +8,7 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import { canonicalCommunityUserImage } from "../../../community/actor-egress";
 import { communityMessageProfileIds } from "../../../community/resources";
+import { mapWithConcurrency } from "../../../lib/concurrency";
 import { WS_EVENTS } from "../../../community/ws-events";
 import type {
   CommunityWsEvent,
@@ -263,17 +264,22 @@ export async function buildCardUpdateBroadcasts(
     .filter((entry): entry is { ref: (typeof refs)[number]; ownerId: string } =>
       Boolean(entry.ownerId),
     );
-  const candidateBots = botCandidatesFromProfiles(profiles);
-  const uniqueOwnerIds = [...new Set(ownerEntries.map((entry) => entry.ownerId))];
-  const hiddenEntries = await Promise.all(
-    uniqueOwnerIds.map(async (ownerId) => [
-      ownerId,
-      await resolveHiddenBotIdsForViewer(db, ownerId, candidateBots, {
-        alwaysHideNonFriends: true,
-      }),
-    ] as const),
-  );
-  const hiddenByOwner = new Map<string, Set<string>>(hiddenEntries);
+  const hiddenByOwner = new Map<string, Set<string>>();
+  if (friendship.status === "pending") {
+    const candidateBots = botCandidatesFromProfiles(profiles);
+    const uniqueOwnerIds = [...new Set(ownerEntries.map((entry) => entry.ownerId))];
+    const hiddenEntries = await mapWithConcurrency(
+      uniqueOwnerIds,
+      4,
+      async (ownerId) => [
+        ownerId,
+        await resolveHiddenBotIdsForViewer(db, ownerId, candidateBots, {
+          alwaysHideNonFriends: true,
+        }),
+      ] as const,
+    );
+    for (const [ownerId, hiddenIds] of hiddenEntries) hiddenByOwner.set(ownerId, hiddenIds);
+  }
 
   const broadcasts: FriendshipBroadcast[] = [];
   for (const { ref, ownerId } of ownerEntries) {
@@ -299,14 +305,12 @@ export async function buildCancelledCardBroadcastsForFriendships(
 ): Promise<FriendshipBroadcast[]> {
   const pending = friendships.filter((friendship) => friendship.status === "pending");
   if (pending.length === 0) return [];
-  const batches = await Promise.all(
-    pending.map((friendship) =>
-      buildCardUpdateBroadcasts(db, {
-        ...friendship,
-        status: "cancelled",
-        needsOwnerApproval: null,
-      }),
-    ),
+  const batches = await mapWithConcurrency(pending, 4, (friendship) =>
+    buildCardUpdateBroadcasts(db, {
+      ...friendship,
+      status: "cancelled",
+      needsOwnerApproval: null,
+    }),
   );
   return batches.flat();
 }
@@ -375,12 +379,14 @@ export async function hydrateApprovalsForDmMessages(
     ])
     .filter((id): id is string => !!id);
   const profiles = await loadProfiles(db, profileIds);
-  const hiddenBotIds = await resolveHiddenBotIdsForViewer(
-    db,
-    viewerUserId,
-    botCandidatesFromProfiles(profiles),
-    { alwaysHideNonFriends: true },
-  );
+  const hiddenBotIds = rows.some((r) => r.status === "pending")
+    ? await resolveHiddenBotIdsForViewer(
+        db,
+        viewerUserId,
+        botCandidatesFromProfiles(profiles),
+        { alwaysHideNonFriends: true },
+      )
+    : new Set<string>();
 
   for (const r of rows) {
     const peerIds = peersByChannel.get(r.channelId) ?? [];

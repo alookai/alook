@@ -392,7 +392,9 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     expect(h.removedDirs).toEqual([]);
   });
 
-  it("hydrates runtime asynchronously on bot:added and refreshes missing runtime in IM delivery and local recovery", async () => {
+  it(
+    "hydrates runtime on bot:added and refreshes missing runtime in IM and local recovery",
+    async () => {
     const h = makeBotSyncHarness();
     let serverBots: DaemonBot[] = [
       {
@@ -550,5 +552,75 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     );
     expect(await fencedPromise).toBe(false);
     expect(registerRec).not.toHaveBeenCalled();
+
+    // 5. P1-3: hydrateAddedBot awaits in-flight refreshBotCache, then hydrates runtime once settled.
+    const inFlightGate = makeDeferred<Response>();
+    let fetchStep = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      fetchStep += 1;
+      if (fetchStep === 1) return inFlightGate.promise;
+      return new Response(
+        JSON.stringify({ bots: [{ ...makeBot("bot_mid_add"), runtime: "claude" }] }),
+        { status: 200 },
+      );
+    }));
+    const refreshInFlight = h.botSync.refreshBotCache();
+    await Promise.resolve();
+    h.botSync.handleBotFrame({
+      type: "bot:added",
+      botId: "bot_mid_add",
+      name: "MidAdd",
+      discriminator: "8888",
+      ownerName: "Owner",
+      ownerDiscriminator: "0001",
+    });
+    inFlightGate.resolve(new Response(JSON.stringify({ bots: [] }), { status: 200 }));
+    await refreshInFlight;
+    await vi.waitFor(() => expect(h.botSync.getBot("bot_mid_add")?.runtime).toBe("claude"));
+
+    // 6. P1-3: ensureBotRuntime retries once if it joined a stale in-flight refresh.
+    const staleGate = makeDeferred<Response>();
+    let ensureStep = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      ensureStep += 1;
+      if (ensureStep === 1) return staleGate.promise;
+      return new Response(
+        JSON.stringify({ bots: [{ ...makeBot("bot_retry_rt"), runtime: "codex" }] }),
+        { status: 200 },
+      );
+    }));
+    const staleRefresh = h.botSync.refreshBotCache();
+    const ensurePromise = h.botSync.ensureBotRuntime("bot_retry_rt");
+    staleGate.resolve(new Response(JSON.stringify({ bots: [] }), { status: 200 }));
+    await Promise.all([staleRefresh, ensurePromise]);
+    expect(h.botSync.getBot("bot_retry_rt")?.runtime).toBe("codex");
+
+    // 7. P1-3: IM delivery aborts without registering if bot is removed during enrollAgent.
+    const enrollGate = makeDeferred<Response>();
+    vi.stubGlobal("fetch", vi.fn((input: string | URL | Request) => {
+      if (String(input).endsWith("/enroll-agent")) return enrollGate.promise;
+      return Promise.resolve(
+        new Response(JSON.stringify({ bots: [makeBot("bot_removed_im")] }), { status: 200 }),
+      );
+    }));
+    await h.botSync.refreshBotCache();
+    registerIm.mockClear();
+    const imRace = deliverIm("bot_removed_im", "[IM] mid-removal");
+    await Promise.resolve();
+    h.botSync.handleBotFrame({ type: "bot:removed", botId: "bot_removed_im", reason: "deleted" });
+    enrollGate.resolve(
+      new Response(JSON.stringify({ runnerKey: "crk_removed" }), { status: 200 }),
+    );
+    await expect(imRace).rejects.toThrow();
+    expect(registerIm).not.toHaveBeenCalled();
+
+    // 8. IM delivery rejects when bot is still unbound after ensureBotRuntime.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ bots: [] }), { status: 200 })),
+    );
+    await expect(deliverIm("bot_never_bound", "[IM] ghost")).rejects.toThrow(
+      "is not bound to this machine",
+    );
   });
 });

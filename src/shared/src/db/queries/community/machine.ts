@@ -958,13 +958,12 @@ export async function listServerBotPresenceAndStatuses(
   const botStatuses: BotSnapshotStatus[] = [];
   for (const row of rows) {
     botUserIds.push(row.userId);
-    const isOwnedByViewer = viewerId !== undefined && row.ownerUserId === viewerId;
-    const isVisibleBot = isOwnedByViewer
-      || (row.ownerHideMyBots === false
-        && row.ownerUserId !== null
-        && row.ownerUserId !== row.userId
-        && row.ownerActiveId !== null
-        && row.ownerMemberId !== null);
+    const hasValidOwner = row.ownerUserId !== null
+      && row.ownerUserId !== row.userId
+      && row.ownerActiveId !== null
+      && row.ownerMemberId !== null;
+    const isVisibleBot = hasValidOwner
+      && (row.ownerHideMyBots === false || (viewerId !== undefined && row.ownerUserId === viewerId));
     if (isVisibleBot) visibleBotUserIds.push(row.userId);
     if (row.deletedAt === null && row.isActive === true && row.status !== null && isPresenceOnline(row.status)) {
       onlineBotUserIds.push(row.userId);

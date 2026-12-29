@@ -401,7 +401,9 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
     expect(q.session.getSessionWithUserByToken).not.toHaveBeenCalled()
   })
 
-  it("cleans up dropped channel state and fans out unfollow/task-done when PATCH /my-preferences tightens hideMyBots or allowBotInPrivateWithoutOwner 1->0", async () => {
+  it(
+    "cleans up dropped state and fans out updates on PATCH /my-preferences 1->0 tighten",
+    async () => {
     const wsCalls: Array<{ url: string; body: Record<string, unknown> }> = []
     const wsFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
