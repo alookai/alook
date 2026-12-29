@@ -58,6 +58,9 @@ function waitStartRetryDelay<Specs, Id extends BackendId<Specs>>(
 export function enterStopping<Specs, Id extends BackendId<Specs>>(
   ctx: LogicalSessionContext<Specs, Id>,
 ): string {
+  const openAbort = ctx.openAbort;
+  ctx.openAbort = undefined;
+  openAbort?.abort();
   const cancelStartRetry = ctx.cancelStartRetry;
   ctx.cancelStartRetry = undefined;
   cancelStartRetry?.();
@@ -91,6 +94,7 @@ export function isStartCurrent<Specs, Id extends BackendId<Specs>>(
 function buildInternalContext<Specs, Id extends BackendId<Specs>>(
   ctx: LogicalSessionContext<Specs, Id>,
   prompt: string,
+  abortSignal?: AbortSignal,
 ): AdapterLaunchContext<Id, ConfigOf<Specs, Id>> {
   return {
     backend: ctx.backend,
@@ -103,6 +107,7 @@ function buildInternalContext<Specs, Id extends BackendId<Specs>>(
     prompt,
     inputs: inputReferences(ctx.turnAdmission?.messages ?? []),
     prepared: ctx.prepared,
+    ...(abortSignal ? { abortSignal } : {}),
     config: {
       sessionId: ctx.backendSessionId ?? ctx.launch.resumeSessionId,
       runtimeConfig: ctx.config,
@@ -161,15 +166,25 @@ async function openPhysicalLaneOnce<Specs, Id extends BackendId<Specs>>(
   effectivePrompt: string,
   generation: number,
 ): Promise<LaneAdmission | null> {
-  const launchCtx = buildInternalContext(ctx, effectivePrompt);
-  const lane = await ctx.adapter.openLane(launchCtx, {
-    onRawStdoutLine: (text) => ctx.host.onRawOutput({
-      backend: ctx.backend,
-      launchId: ctx.launch.launchId,
-      stream: "stdout",
-      text,
-    }),
-  });
+  const openAbort = new AbortController();
+  ctx.openAbort = openAbort;
+  const launchCtx = buildInternalContext(ctx, effectivePrompt, openAbort.signal);
+  let lane: RuntimeLane;
+  try {
+    lane = await ctx.adapter.openLane(launchCtx, {
+      onRawStdoutLine: (text) => ctx.host.onRawOutput({
+        backend: ctx.backend,
+        launchId: ctx.launch.launchId,
+        stream: "stdout",
+        text,
+      }),
+    });
+  } catch (error) {
+    if (ctx.openAbort === openAbort) ctx.openAbort = undefined;
+    if (!isOpenCurrent(ctx, generation)) return null;
+    throw error;
+  }
+  if (ctx.openAbort === openAbort) ctx.openAbort = undefined;
   ctx.physicalOpenCount += 1;
   ctx.lane = lane;
   attachPhysicalLane(ctx, lane, generation);

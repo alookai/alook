@@ -75,6 +75,7 @@ export interface PendingBotStatusUpdate {
 interface PersistedMachinePendingSync {
   onlinePresence?: boolean
   ownedBotRuntime?: boolean
+  ownedBotRuntimeClearStale?: boolean
   offlineLastSeenAt?: string | null
   clearedStatusBotIds?: string[]
   pendingStatusUpdates?: Record<string, PendingBotStatusUpdate>
@@ -96,6 +97,7 @@ export interface MachineRuntimeSyncState {
   pendingSyncPersisted: boolean
   pendingOnlinePresenceBroadcast: boolean
   pendingOwnedBotRuntimeSync: boolean
+  pendingOwnedBotRuntimeClearStale: boolean
   pendingOfflineLastSeenAt: string | null
   pendingClearedStatusBotIds: Set<string>
   pendingStatusUpdates: Map<string, PendingBotStatusUpdate>
@@ -118,6 +120,7 @@ export function createMachineRuntimeSyncState(): MachineRuntimeSyncState {
     pendingSyncPersisted: false,
     pendingOnlinePresenceBroadcast: false,
     pendingOwnedBotRuntimeSync: false,
+    pendingOwnedBotRuntimeClearStale: false,
     pendingOfflineLastSeenAt: null,
     pendingClearedStatusBotIds: new Set(),
     pendingStatusUpdates: new Map(),
@@ -164,6 +167,7 @@ function mergeStoredPendingSync(
 ): void {
   if (stored.onlinePresence) sync.pendingOnlinePresenceBroadcast = true
   if (stored.ownedBotRuntime) sync.pendingOwnedBotRuntimeSync = true
+  if (stored.ownedBotRuntimeClearStale) sync.pendingOwnedBotRuntimeClearStale = true
   if (
     typeof stored.offlineLastSeenAt === "string"
     && stored.offlineLastSeenAt.length > 0
@@ -239,6 +243,9 @@ export function persistMachinePendingSync(context: WsDurableContext): Promise<vo
     const record: PersistedMachinePendingSync = {}
     if (sync.pendingOnlinePresenceBroadcast) record.onlinePresence = true
     if (sync.pendingOwnedBotRuntimeSync) record.ownedBotRuntime = true
+    if (sync.pendingOwnedBotRuntimeSync && sync.pendingOwnedBotRuntimeClearStale) {
+      record.ownedBotRuntimeClearStale = true
+    }
     if (sync.pendingOfflineLastSeenAt) record.offlineLastSeenAt = sync.pendingOfflineLastSeenAt
     if (sync.pendingClearedStatusBotIds.size > 0) {
       record.clearedStatusBotIds = [...sync.pendingClearedStatusBotIds]
@@ -269,6 +276,7 @@ export function clearMachinePendingSync(context: WsDurableContext): Promise<void
   sync.pendingSyncHydration = null
   sync.pendingOnlinePresenceBroadcast = false
   sync.pendingOwnedBotRuntimeSync = false
+  sync.pendingOwnedBotRuntimeClearStale = false
   sync.pendingOfflineLastSeenAt = null
   sync.pendingClearedStatusBotIds.clear()
   sync.pendingStatusUpdates.clear()

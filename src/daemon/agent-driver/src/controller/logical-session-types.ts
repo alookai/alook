@@ -201,6 +201,7 @@ export interface LogicalSessionContext<Specs, Id extends BackendId<Specs>> {
   processTurnEnded: boolean;
   preparingTurn: boolean;
   retiringLane: RuntimeLane | null;
+  openAbort?: AbortController;
   cancelStartRetry?: () => void;
   laneCleanupFailure?: Extract<HostCleanupResult, { status: "failed" | "timed_out" }>;
   stopRequestId?: string;

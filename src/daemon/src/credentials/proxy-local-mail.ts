@@ -107,12 +107,14 @@ export interface LocalMailRouteContext {
   piiErrorAlertCooldownMs?: number;
   sendOwnerApprovalCard?: SendOwnerApprovalCardFn;
   log?: PiiLogSink;
+  assertWriteAlive?: () => boolean;
 }
 
 type MailOutboundDeps = Omit<LocalMailRouteContext, "req" | "res" | "method" | "requestUrl" | "matched">;
 type OutboundFailure = { ok: false; status: number; code: string; error: string; piiError?: unknown; retryAfterMs?: number };
 
 export function writeOutboundFailure(res: ServerResponse, fail: OutboundFailure): void {
+  if (res.destroyed || res.writableEnded) return;
   if (fail.piiError) {
     writePiiError(res, fail.piiError);
     return;
@@ -285,6 +287,9 @@ async function prepareEmailOutbound(
 
   const pii = await enforceEmailPii(ctx.piiProxy, ctx.reg.agentId, { ...targetRes.target, text: input.text, attachments: owned.attachments }, ctx);
   if (!pii.ok) return { ok: false, status: 422, code: "pii_blocked", error: "Blocked by local PII filter", piiError: pii.error };
+  if (ctx.assertWriteAlive && !ctx.assertWriteAlive()) {
+    return { ok: false, status: 403, code: "bot_inactive", error: "Bot is no longer active on this machine" };
+  }
 
   const rl = ctx.rateLimiter.consume(`${ctx.reg.agentId}:${connector.triggerConfig.triggerId}`);
   if (!rl.ok) return { ok: false, status: 429, code: "rate_limited", error: "Email outbound rate limit exceeded; retry later", retryAfterMs: rl.retryAfterMs };
@@ -543,6 +548,7 @@ export async function handleLocalMailRoute(ctx: LocalMailRouteContext): Promise<
     }
     if (method === "POST" && pathname === `${LOCAL_MAIL_PATH}/drafts`) {
       const parsed = MailDraftCreateRequestSchema.safeParse(await readBoundedJsonBody(req, MAIL_BODY_MAX_BYTES));
+      if (ctx.assertWriteAlive && !ctx.assertWriteAlive()) return;
       if (!parsed.success) { writeJson(res, 400, { error: parsed.error.issues[0]?.message ?? "Invalid draft request", code: "invalid_request" }); return; }
       const prep = await prepareEmailOutbound(ctx, { ...parsed.data, requireRecipient: false });
       if (!prep.ok) { writeOutboundFailure(res, prep); return; }
@@ -559,6 +565,7 @@ export async function handleLocalMailRoute(ctx: LocalMailRouteContext): Promise<
     }
     if (method === "POST" && pathname === `${LOCAL_MAIL_PATH}/send`) {
       const parsed = MailSendRequestSchema.safeParse(await readBoundedJsonBody(req, MAIL_BODY_MAX_BYTES));
+      if (ctx.assertWriteAlive && !ctx.assertWriteAlive()) return;
       if (!parsed.success) { writeJson(res, 400, { error: parsed.error.issues[0]?.message ?? "Invalid send request", code: "invalid_request" }); return; }
       const result = await executeEmailSend(ctx, parsed.data);
       if (!result.ok) { writeOutboundFailure(res, result); return; }

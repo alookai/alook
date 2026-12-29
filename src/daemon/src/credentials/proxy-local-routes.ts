@@ -2,6 +2,7 @@ import { isEmailReplyRef } from "@alook/shared";
 import type * as http from "http";
 import type * as https from "https";
 import type { URL } from "url";
+import type { BotWriteFence, BotWriteFenceToken } from "../daemon/daemon-bot-sync.js";
 import type { DaemonLocalServices } from "../daemon/local-services.js";
 import type { ImConnectorManager } from "../im/im-connector-manager.js";
 import { handleLocalMemoryCommit, type LocalCommitResult } from "../memory/proxy.js";
@@ -49,6 +50,28 @@ import {
 
 const LOCAL_MACHINE_DISCOVERY_BODY_MAX_BYTES = 4 * 1024;
 
+function assertLocalWriteAlive(
+  res: http.ServerResponse,
+  broker: Pick<CredentialBroker, "check"> | undefined,
+  authHeader: string | undefined,
+  botWriteFence: BotWriteFence | undefined,
+  fence: BotWriteFenceToken | undefined,
+): boolean {
+  if (res.destroyed || res.writableEnded) return false;
+  if (broker) {
+    const recheck = broker.check(authHeader);
+    if (!recheck.ok) {
+      writeJson(res, recheck.status, { error: recheck.error, code: recheck.code });
+      return false;
+    }
+  }
+  if (fence && botWriteFence && botWriteFence.check(fence, { requireNotStopped: true }) !== "ok") {
+    writeJson(res, 403, { error: "Bot is no longer active on this machine", code: "bot_inactive" });
+    return false;
+  }
+  return true;
+}
+
 export interface LocalOnlyRouteContext {
   req: http.IncomingMessage;
   res: http.ServerResponse;
@@ -76,6 +99,7 @@ export interface LocalOnlyRouteContext {
   sendOwnerApprovalCard?: SendOwnerApprovalCardFn;
   onOpTelemetry?: (event: DaemonOpEvent) => void;
   log?: PiiLogSink;
+  botWriteFence?: BotWriteFence;
   emitProxyRequestObservation?: (
     agentId: string,
     method: string,
@@ -115,6 +139,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     sendOwnerApprovalCard,
     onOpTelemetry,
     log,
+    botWriteFence,
     emitProxyRequestObservation,
     observeOutboundSendResponse,
   } = ctx;
@@ -170,12 +195,16 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     emitProxyRequestObservation?.(localVerdict.reg.agentId, method, requestUrl.pathname, matched);
   }
   observeOutboundSendResponse?.(res, localVerdict.reg, matched);
+  const authHeader = req.headers["authorization"];
+  const writeFenceToken = botWriteFence?.capture(localVerdict.reg.agentId);
+  const assertWriteAlive = () =>
+    assertLocalWriteAlive(res, broker, authHeader, botWriteFence, writeFenceToken);
   switch (matched.spec.locality.handler) {
     case "memoryCommit":
       await handleLocalMemoryCommit(req, res, localVerdict.reg, memoryCommit, memoryCommitResetError);
       return;
     case "piiLocal":
-      await handleLocalPii(req, res, localVerdict.reg.agentId, piiProxy, log);
+      await handleLocalPii(req, res, localVerdict.reg.agentId, piiProxy, log, assertWriteAlive);
       return;
     case "clonesManage":
       await handleClonesManageRoute({
@@ -186,6 +215,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
         matched,
         reg: localVerdict.reg,
         clonesService,
+        assertWriteAlive,
       });
       return;
     case "clonesChat":
@@ -198,6 +228,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
         reg: localVerdict.reg,
         clonesService,
         pullSendAlignmentGuard,
+        assertWriteAlive,
       });
       return;
     case "computerLocal":
@@ -209,6 +240,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
         serverBaseUrl: broker.upstreamBaseUrl,
         onOpTelemetry,
         log,
+        assertWriteAlive,
         onPiiError: createBotPiiErrorReporter({
           broker,
           reg: localVerdict.reg,
@@ -237,10 +269,19 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
         piiErrorAlertCooldownMs,
         sendOwnerApprovalCard,
         log,
+        assertWriteAlive,
       });
       return;
     case "triggersLocal":
-      await handleLocalTriggersRoute({ req, res, requestUrl, matched, reg: localVerdict.reg, localTriggers });
+      await handleLocalTriggersRoute({
+        req,
+        res,
+        requestUrl,
+        matched,
+        reg: localVerdict.reg,
+        localTriggers,
+        assertWriteAlive,
+      });
       return;
     default:
       writeJson(res, 404, { error: "unknown local route", code: "not_found" });
@@ -284,6 +325,8 @@ export interface LocalFirstRouteContext {
   piiErrorAlertCooldownMs?: number;
   sendOwnerApprovalCard?: SendOwnerApprovalCardFn;
   log?: PiiLogSink;
+  botWriteFence?: BotWriteFence;
+  writeFenceToken?: BotWriteFenceToken;
   extFiltered: Awaited<ReturnType<typeof filterPiiExternalSendRequest>> | undefined;
   emitProxyRequestObservation: (
     agentId: string,
@@ -319,6 +362,8 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
     piiErrorAlertCooldownMs,
     sendOwnerApprovalCard,
     log,
+    botWriteFence,
+    writeFenceToken,
     extFiltered,
     emitProxyRequestObservation,
   } = ctx;
@@ -343,6 +388,10 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
         writeJson(res, 400, { error: "invalid external send request" });
         return true;
       }
+      const authHeader = req.headers["authorization"];
+      const assertWriteAlive = () =>
+        assertLocalWriteAlive(res, broker, authHeader, botWriteFence, writeFenceToken);
+      if (!assertWriteAlive()) return true;
       if (isEmailReplyRef(extFiltered.externalRef)) {
         const mailResult = await handleLocalMailExternalSend(
           {
@@ -357,6 +406,7 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
             piiErrorAlertCooldownMs,
             sendOwnerApprovalCard,
             log,
+            assertWriteAlive,
           },
           {
             externalRef: extFiltered.externalRef,
@@ -419,6 +469,7 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
           }
           return true;
         }
+        if (!assertWriteAlive()) return true;
         const resolvedAttachments = resolved.attachments;
         const localResult = await localExternalSend({
           agentId: reg.agentId,

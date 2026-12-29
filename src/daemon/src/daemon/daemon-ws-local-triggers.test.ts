@@ -308,4 +308,181 @@ describe("daemon WS local_triggers:manage handler", () => {
     expect(warmup.localTriggers!.start).toHaveBeenCalledWith("bot-1", "lt_abcdef");
     expect(warmup.localTriggers!.runNow).toHaveBeenCalledWith("bot-1", "lt_abcdef");
   });
+
+  it(
+    "P1-3: fences local_triggers:manage TOCTOU against mid-await bot:removed, warm cache miss, and stopping",
+    async () => {
+    const rootDir = mkdtempSync(join(tmpdir(), "alook-lt-toctou-"));
+    const manager = new LocalTriggerManager({
+      stateRootDir: rootDir,
+      workdirFor: (agentId) => join(rootDir, "bots", agentId),
+      deliverWake: async () => false,
+    });
+    const created = manager.add("bot-1", {
+      name: "Race trigger",
+      intervalSec: 60,
+      source: 'export default () => ({ fire: false });',
+      start: false,
+    });
+
+    const listeners: Array<(cmd: HostCommand) => unknown> = [];
+    const reported: LocalTriggerResultFrame[] = [];
+    let active = true;
+    let epoch = 0;
+    let deletedEpoch = 0;
+    let cacheReady = true;
+    let stopping = false;
+    const clearBotStopped = vi.fn();
+    let releaseHttp!: (bots: Array<{ id: string; isActive?: boolean }>) => void;
+    const listMyBotsHttp = vi.fn(
+      () => new Promise<Array<{ id: string; isActive?: boolean }>>((resolve) => { releaseHttp = resolve; }),
+    );
+    const noop = vi.fn();
+    registerDaemonWsHandlers({
+      opts: { serverUrl: "https://alook.ai", machineKey: "k" },
+      channel: {
+        onCommand: (cb: (cmd: HostCommand) => unknown) => { listeners.push(cb); },
+        onWakeDesiredAdvance: noop,
+        onOpen: noop,
+        onClose: noop,
+        reportLocalTriggersResult: (frame: LocalTriggerResultFrame) => { reported.push(frame); },
+        reportPiiResult: noop,
+        reportAccountsResult: noop,
+        reportImStatus: noop,
+        reportEmailConnectResult: noop,
+        reportEmailApproveSendResult: noop,
+        reportRuntimeModels: noop,
+        reportMachineUpdateStatus: noop,
+        sendTunnelRes: noop,
+        invalidateAgentWakeCoverage: noop,
+      },
+      imConnectorManager: { applyConfigSync: noop, startQrLogin: noop, connectEmail: noop, approveEmailSend: noop },
+      localPiiStore: { manage: noop },
+      localTriggers: manager,
+      inboxAckBeacons: { clearAgent: noop },
+      selfSleepScheduler: null,
+      botSync: {
+        listMyBotsHttp,
+        hasBot: (id: string) => id === "bot-1" && active,
+        isBotCacheReady: () => cacheReady,
+        clearBotStopped,
+        writeFence: {
+          capture: (botId: string) => ({ botId, lifecycleEpoch: epoch, deletedEpoch }),
+          check: (
+            token: { botId: string; lifecycleEpoch: number; deletedEpoch?: number },
+            opts?: { requireCached?: boolean },
+          ) => {
+            if (stopping) return "stopped";
+            if (token.deletedEpoch !== undefined && deletedEpoch !== token.deletedEpoch) return "removed";
+            if (opts?.requireCached !== false && !active) return "removed";
+            if (epoch !== token.lifecycleEpoch) return active ? "stopped" : "removed";
+            return "ok";
+          },
+          wasDeletedSince: (token: { deletedEpoch?: number }) =>
+            token.deletedEpoch !== undefined && deletedEpoch !== token.deletedEpoch,
+        },
+        handleBotFrame: (cmd: HostCommand) => {
+          if (cmd.type === "bot:removed" && cmd.botId === "bot-1") {
+            active = false;
+            epoch += 1;
+            if (cmd.reason === "deleted") deletedEpoch += 1;
+            void manager.stopForAgent("bot-1");
+          }
+        },
+      },
+      recovery: { bumpLocalMessageEpoch: noop, clearInterruptedTurnBestEffort: noop },
+      stopSignal: new AbortController().signal,
+      log: { info: noop, warn: noop, error: noop, debug: noop, child: noop },
+      isStopping: () => stopping,
+      getFollowWatchdog: () => null,
+      invalidateAgentUnreadBoundary: noop,
+      refreshMachineQuotas: noop,
+    } as unknown as RegisterDaemonWsHandlersDeps);
+
+    const dispatch = (cmd: HostCommand) => {
+      for (const fn of listeners) {
+        if (fn(cmd) === WS_CONTROL_COMMAND_CONSUMED) break;
+      }
+    };
+
+    try {
+      // 1. Mid-await bot:removed (deactivated) while listMyBotsHttp(true) returns stale isActive: true -> BOT_INACTIVE.
+      dispatch({
+        type: "local_triggers:manage",
+        requestId: "r-race-1",
+        botId: "bot-1",
+        operation: { action: "setEnabled", triggerId: created.id, enabled: true },
+      });
+      await Promise.resolve();
+      dispatch({ type: "bot:removed", botId: "bot-1" });
+      releaseHttp([{ id: "bot-1", isActive: true }]);
+      await vi.waitFor(() => expect(reported).toHaveLength(1));
+      expect(reported[0]?.result).toEqual({ status: "error", code: "BOT_INACTIVE" });
+      expect(manager.activeTriggerCount()).toBe(0);
+
+      // 2. Warm cache miss (!hasBot while isBotCacheReady=true) with stale HTTP isActive=true -> BOT_INACTIVE.
+      dispatch({
+        type: "local_triggers:manage",
+        requestId: "r-race-2",
+        botId: "bot-1",
+        operation: { action: "runNow", triggerId: created.id },
+      });
+      await Promise.resolve();
+      releaseHttp([{ id: "bot-1", isActive: true }]);
+      await vi.waitFor(() => expect(reported).toHaveLength(2));
+      expect(reported[1]?.result).toEqual({ status: "error", code: "BOT_INACTIVE" });
+      expect(manager.activeTriggerCount()).toBe(0);
+
+      // 3. P2-2: Mid-await bot:removed(deleted) fails with BOT_NOT_FOUND for ALL actions (incl. list/stop/delete).
+      active = true;
+      for (const [idx, op] of ([
+        { action: "list" },
+        { action: "setEnabled", triggerId: created.id, enabled: false },
+        { action: "delete", triggerId: created.id },
+      ] as const).entries()) {
+        active = true;
+        const countBefore = reported.length;
+        dispatch({ type: "local_triggers:manage", requestId: `r-del-${idx}`, botId: "bot-1", operation: op });
+        await Promise.resolve();
+        dispatch({ type: "bot:removed", botId: "bot-1", reason: "deleted" });
+        releaseHttp([{ id: "bot-1", isActive: true }]);
+        await vi.waitFor(() => expect(reported).toHaveLength(countBefore + 1));
+        expect(reported[countBefore]?.result).toEqual({ status: "error", code: "BOT_NOT_FOUND" });
+      }
+      expect(manager.status("bot-1")).toMatchObject({ triggers: [expect.objectContaining({ id: created.id })] });
+
+      // 4. P1-A: Successful setEnabled(true) clears stoppedBots so future refreshBotCache includes bot.
+      active = true;
+      clearBotStopped.mockClear();
+      const beforeEnable = reported.length;
+      dispatch({
+        type: "local_triggers:manage",
+        requestId: "r-enable-clear",
+        botId: "bot-1",
+        operation: { action: "setEnabled", triggerId: created.id, enabled: true },
+      });
+      await Promise.resolve();
+      releaseHttp([{ id: "bot-1", isActive: true }]);
+      await vi.waitFor(() => expect(reported).toHaveLength(beforeEnable + 1));
+      expect(reported[beforeEnable]?.result?.status).toBe("complete");
+      expect(clearBotStopped).toHaveBeenCalledWith("bot-1");
+
+      // 5. Daemon stopping mid-await -> TRIGGER_UNAVAILABLE.
+      const beforeStop = reported.length;
+      dispatch({
+        type: "local_triggers:manage",
+        requestId: "r-race-3",
+        botId: "bot-1",
+        operation: { action: "list" },
+      });
+      await Promise.resolve();
+      stopping = true;
+      releaseHttp([{ id: "bot-1", isActive: true }]);
+      await vi.waitFor(() => expect(reported).toHaveLength(beforeStop + 1));
+      expect(reported[beforeStop]?.result).toEqual({ status: "error", code: "TRIGGER_UNAVAILABLE" });
+    } finally {
+      await manager.stopAll();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -121,6 +121,7 @@ export abstract class AcpLaneBase<
   TOptions extends AcpLaneBaseOptions = AcpLaneBaseOptions,
 > implements RuntimeLane {
   protected readonly events = new EventEmitter();
+  private readonly spawnAbort = new AbortController();
   protected readonly pending = new Map<number, PendingAcpRequest<TPrompt>>();
   private readonly pendingPermissions = new Map<string, PendingAcpPermission>();
   private permissionSeq = 0;
@@ -168,6 +169,9 @@ export abstract class AcpLaneBase<
       ...this.ctx,
       prompt: input.text,
       config: { ...this.ctx.config, sessionId: input.sessionId ?? this.ctx.config.sessionId },
+      abortSignal: this.ctx.abortSignal
+        ? AbortSignal.any([this.ctx.abortSignal, this.spawnAbort.signal])
+        : this.spawnAbort.signal,
     };
     try {
       this.spawnPromise = this.factory.spawn(launchCtx).then((spawned) => {
@@ -263,6 +267,7 @@ export abstract class AcpLaneBase<
 
   stop(input: LaneStopInput = {}): Promise<void> {
     this.requestedStopReason ??= input.reason ?? "requested_stop";
+    this.spawnAbort.abort();
     this.cancelPendingPermissions(true);
     this.clearActiveTurnState();
     this.onStopReset();

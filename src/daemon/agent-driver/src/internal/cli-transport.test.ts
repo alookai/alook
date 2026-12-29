@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import * as fs from "node:fs";
@@ -509,5 +509,31 @@ describe("prepareCliTransport", () => {
     expect(spawnEnv).not.toHaveProperty("Path");
     expect(injectedEnv).not.toHaveProperty("Path");
     expect(injectedEnv).not.toHaveProperty("MY_SECRET_KEY");
+  });
+
+  it("aborts before or during mkdir when abortSignal is aborted", async () => {
+    const wd = mkTmp();
+    const ac = new AbortController();
+    ac.abort();
+    const ctx = baseCtx(wd, { abortSignal: ac.signal });
+    await expect(prepareCliTransport(ctx, {}, undefined, "linux")).rejects.toThrow(/aborted/i);
+    expect(fs.existsSync(path.join(wd, ".alook"))).toBe(false);
+
+    const wd2 = mkTmp();
+    const ac2 = new AbortController();
+    const origMkdir = fs.promises.mkdir.bind(fs.promises);
+    const mkdirSpy = vi.spyOn(fs.promises, "mkdir").mockImplementationOnce(async (...args) => {
+      const res = await origMkdir(...args);
+      ac2.abort();
+      return res;
+    });
+    try {
+      await expect(
+        prepareCliTransport(baseCtx(wd2, { abortSignal: ac2.signal }), {}, undefined, "linux"),
+      ).rejects.toThrow(/aborted/i);
+      expect(fs.existsSync(path.join(wd2, ".alook", "proxy-config.json"))).toBe(false);
+    } finally {
+      mkdirSpy.mockRestore();
+    }
   });
 });

@@ -509,21 +509,23 @@ describe("ProcessLane interrupt", () => {
   });
 
   it("settles every waiter false when the lane stops before process spawn", async () => {
-    const { driver, releaseSpawn, interrupt } = createGatedSpawnDriver();
+    const { driver, releaseSpawn, interrupt, kill } = createGatedSpawnDriver();
     const session = new ProcessLane(driver, minimalCtx());
 
     const starting = session.start({ text: "go" });
     await Promise.resolve();
     const firstInterrupt = session.interrupt({ requestId: "before-stop" });
     const secondInterrupt = session.interrupt({ requestId: "retry-before-stop" });
-    await session.stop({ reason: "shutdown" });
+    const stopping = session.stop({ reason: "shutdown" });
 
     await expect(firstInterrupt).resolves.toBe(false);
     await expect(secondInterrupt).resolves.toBe(false);
     expect(interrupt).not.toHaveBeenCalled();
     releaseSpawn();
-    await expect(starting).resolves.toMatchObject({ ok: true });
-    await session.stop({ reason: "shutdown" });
+    await stopping;
+    await expect(starting).resolves.toMatchObject({ ok: false, reason: "closed" });
+    expect(kill).toHaveBeenCalledOnce();
+    expect(interrupt).not.toHaveBeenCalled();
   });
 
   it("does not signal the process when the adapter declines the interrupt", async () => {
@@ -591,5 +593,133 @@ describe("ProcessLane stop", () => {
 
     expect(killProcessTree).not.toHaveBeenCalled();
     expect(kill).not.toHaveBeenCalled();
+  });
+
+  it("P1-6: stop() waits for in-flight async spawn, aborts signal, and kills late child process", async () => {
+    const { driver, process: proc, kill } = controllableDriver(() => []);
+    Object.defineProperty(proc, "pid", { value: 42_007, configurable: true });
+    let capturedSignal: AbortSignal | undefined;
+    let releaseSpawn!: () => void;
+    driver.spawn = async (ctx) => {
+      capturedSignal = ctx.abortSignal;
+      await new Promise<void>((resolve) => { releaseSpawn = resolve; });
+      return { process: proc };
+    };
+    const session = new ProcessLane(driver, minimalCtx());
+    const startPromise = session.start({ text: "go" });
+    await Promise.resolve();
+
+    let stopResolved = false;
+    const stopPromise = session.stop({ reason: "bot_removed", forceAfterMs: 0 }).then(() => {
+      stopResolved = true;
+    });
+    await Promise.resolve();
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(stopResolved).toBe(false);
+
+    releaseSpawn();
+    await stopPromise;
+    expect(stopResolved).toBe(true);
+    expect(killProcessTree).toHaveBeenCalledWith(42_007, { graceMs: 0 });
+    expect(kill).not.toHaveBeenCalled();
+    await expect(startPromise).resolves.toMatchObject({ ok: false, reason: "closed" });
+
+    // Also verify stop() before spawn returns closed immediately without invoking driver.spawn.
+    const spawnSpy = vi.fn();
+    const preStoppedDriver = { ...controllableDriver(() => []).driver, spawn: spawnSpy };
+    const preStopped = new ProcessLane(preStoppedDriver, minimalCtx());
+    await preStopped.stop({ reason: "pre_stop" });
+    await expect(preStopped.start({ text: "go" })).resolves.toMatchObject({ ok: false, reason: "closed" });
+    expect(spawnSpy).not.toHaveBeenCalled();
+
+    // Also verify abort-throwing adapter settles stop() cleanly and returns closed from start().
+    let releaseAbortSpawn!: () => void;
+    const abortDriver = controllableDriver(() => []).driver;
+    abortDriver.spawn = async (ctx) => {
+      await new Promise<void>((resolve) => { releaseAbortSpawn = resolve; });
+      if (ctx.abortSignal?.aborted) throw new Error("spawn aborted");
+      return { process: proc };
+    };
+    const abortLane = new ProcessLane(abortDriver, minimalCtx());
+    const abortStart = abortLane.start({ text: "go" });
+    await Promise.resolve();
+    const abortStop = abortLane.stop({ reason: "bot_deleted", forceAfterMs: 0 });
+    releaseAbortSpawn();
+    await abortStop;
+    await expect(abortStart).resolves.toMatchObject({ ok: false, reason: "closed" });
+
+    // P2-3: synchronous throw from driver.spawn settles pendingPromptAdmission without leaking.
+    const syncThrowDriver = controllableDriver(() => [], {
+      execution: {
+        lifetime: "session",
+        transport: { kind: "stdio_stream", protocol: "test" },
+        wakeStart: "immediate",
+        terminalOwnership: "vendor_message",
+      },
+    }).driver;
+    syncThrowDriver.spawn = () => { throw new Error("sync spawn boom"); };
+    const syncThrowLane = new ProcessLane(syncThrowDriver, minimalCtx());
+    await expect(syncThrowLane.start({ text: "go" })).rejects.toThrow("sync spawn boom");
+    expect((syncThrowLane as unknown as { pendingPromptAdmission?: unknown }).pendingPromptAdmission).toBeUndefined();
+
+    // P2-3: sibling lanes (AcpLaneBase & OpenCodeServiceLane) wire abortSignal on stop().
+    const { AcpLaneBase } = await import("../internal/acp-lane-base.js");
+    let acpSignal: AbortSignal | undefined;
+    let releaseAcpSpawn!: () => void;
+    class TestAcpLane extends AcpLaneBase<never> {
+      constructor(
+        factory: { spawn: (ctx: AdapterLaunchContext) => Promise<never> },
+        ctx: AdapterLaunchContext,
+      ) {
+        super({ label: "test-acp", sessionErrorScope: "session" } as never, factory, ctx, {});
+      }
+      override async send() { return { ok: false as const, reason: "closed" }; }
+      protected override async handshake() {}
+      protected override admitInitialPrompt() { return { ok: false as const, reason: "closed" }; }
+      protected override onStopReset() {}
+      protected override onProcessTerminalCleanup() {}
+      protected override completePrompt() {}
+      protected override failPrompt() {}
+      protected override handleSessionUpdate() {}
+    }
+    const acpLane = new TestAcpLane(
+      {
+        spawn: async (ctx) => {
+          acpSignal = ctx.abortSignal;
+          await new Promise<void>((resolve) => { releaseAcpSpawn = resolve; });
+          throw new Error("acp aborted");
+        },
+      },
+      minimalCtx(),
+    );
+    const acpStartP = acpLane.start({ text: "hi" });
+    await Promise.resolve();
+    const acpStopP = acpLane.stop({ reason: "bot_removed", forceAfterMs: 0 });
+    expect(acpSignal?.aborted).toBe(true);
+    releaseAcpSpawn();
+    await acpStopP;
+    await expect(acpStartP).rejects.toThrow("acp aborted");
+
+    const { OpenCodeServiceLane } = await import("../adapters/opencode/service-lane.js");
+    let ocSignal: AbortSignal | undefined;
+    let releaseOcSpawn!: () => void;
+    const ocLane = new OpenCodeServiceLane(
+      {
+        spawnService: async (ctx) => {
+          ocSignal = ctx.abortSignal;
+          await new Promise<void>((resolve) => { releaseOcSpawn = resolve; });
+          throw new Error("oc aborted");
+        },
+      },
+      minimalCtx(),
+      { allocatePort: async () => 45123, password: "pw" },
+    );
+    const ocStartP = ocLane.start({ text: "hi" });
+    await vi.waitFor(() => expect(ocSignal).toBeDefined());
+    const ocStopP = ocLane.stop({ reason: "bot_removed", forceAfterMs: 0 });
+    expect(ocSignal?.aborted).toBe(true);
+    releaseOcSpawn();
+    await ocStopP;
+    await expect(ocStartP).rejects.toThrow("oc aborted");
   });
 });

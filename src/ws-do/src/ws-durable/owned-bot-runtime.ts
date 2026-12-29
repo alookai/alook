@@ -53,7 +53,7 @@ export type OwnedBotRuntimeMutation =
         online: boolean
         state: OwnedBotRuntimeState
         clones?: readonly BotCloneSummary[]
-        preserveExistingClones?: boolean
+        preserveExistingClones?: boolean | "idle_only"
         preserveExistingContextUsage?: boolean
         preserveOnlineState?: boolean
       }>
@@ -437,8 +437,12 @@ async function applyMutation(
         : bot.state
       const clones = bot.clones !== undefined
         ? bot.clones
-        : bot.preserveExistingClones && sameOnlineMachine && bot.online
-          ? existing.clones
+        : sameOnlineMachine && bot.online
+          ? bot.preserveExistingClones === true
+            ? existing.clones
+            : bot.preserveExistingClones === "idle_only"
+              ? existing.clones.filter((clone) => clone.status !== "working")
+              : []
           : []
       const nextEntry = normalizeEntry({
         botId: bot.botId,
@@ -534,14 +538,19 @@ export async function applyOwnedBotRuntimeBroadcastBatch(
     return { ok: true, changed: events.map(() => false), sdkChanged: events.map(() => false) }
   }
 
-  let anyChanged = false
+  let anyStorageChanged = false
   let contextChanged = false
+  const seenRemovedBotIds = new Set<string>()
   const sdkChanged: boolean[] = []
   const changed = events.map((event) => {
     let eventChanged = false
     let sdkEventChanged = false
+    let storageChanged = false
     for (const botId of event.removedBotIds ?? []) {
-      if (runtimeState.byBotId.delete(botId)) {
+      const deleted = runtimeState.byBotId.delete(botId)
+      if (deleted) storageChanged = true
+      if (deleted || !seenRemovedBotIds.has(botId)) {
+        seenRemovedBotIds.add(botId)
         eventChanged = true
         sdkEventChanged = true
       }
@@ -549,21 +558,23 @@ export async function applyOwnedBotRuntimeBroadcastBatch(
     }
     for (const entry of event.bots) {
       const normalized = normalizeEntry(entry)
+      seenRemovedBotIds.delete(normalized.botId)
       if (!normalized.online && runtimeState.contextUsageByBotId.delete(normalized.botId)) {
         contextChanged = true
       }
       const prev = runtimeState.byBotId.get(normalized.botId)
       if (!areEntriesEqual(prev, normalized)) {
         setBoundedMapEntry(runtimeState.byBotId, normalized.botId, normalized, MAX_OWNED_BOT_RUNTIME_ENTRIES)
+        storageChanged = true
         eventChanged = true
         if (!areSdkEntriesEqual(prev, normalized)) sdkEventChanged = true
       }
     }
-    if (eventChanged) anyChanged = true
+    if (storageChanged) anyStorageChanged = true
     sdkChanged.push(sdkEventChanged)
     return eventChanged
   })
-  if (anyChanged) await persist(context, runtimeState)
+  if (anyStorageChanged) await persist(context, runtimeState)
   if (contextChanged) await persistContextUsage(context, runtimeState)
   return { ok: true, changed, sdkChanged }
 }

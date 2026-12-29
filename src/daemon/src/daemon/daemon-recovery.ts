@@ -169,6 +169,7 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
         "Bot runtime unavailable for local recovery",
       );
       const delivered = deliverToRegisteredAgent(manager, agentId, message);
+      if (delivered) botSync.clearBotStopped?.(agentId);
       if (kind === "marked_reconnect" && delivered) lastMarkedReconnectAt.set(agentId, now());
       return delivered;
     } finally {

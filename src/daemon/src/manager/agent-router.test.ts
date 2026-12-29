@@ -1745,4 +1745,275 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
     });
     expect(discoverSpy).toHaveBeenLastCalledWith("opencode", { refresh: true });
   });
+
+  it("P1-5 (1/3): fences agent:event on stop/removal without dropping on modelSeenGen rollover bumps", async () => {
+    let alive = true;
+    let epoch = 0;
+    let modelSeen = 1;
+    let releaseEnroll!: () => void;
+    let releaseCtx!: () => void;
+    const registerSpy = vi.fn();
+    const onBeforeAgent = vi.fn(() => new Promise<void>((resolve) => { releaseEnroll = resolve; }));
+    const { mgr, delivers } = fakeManager();
+    const origRegister = mgr.register.bind(mgr);
+    mgr.register = (id, opts) => {
+      registerSpy(id);
+      origRegister(id, opts);
+    };
+    const { fire } = await startRouter({
+      manager: mgr,
+      botWriteFence: {
+        capture: (botId) => ({ botId, lifecycleEpoch: epoch, modelSeenGen: modelSeen }),
+        check: (token, opts) => {
+          if (!alive) return "removed";
+          if (token.lifecycleEpoch !== epoch) return "stopped";
+          if (opts?.checkModelSeen && token.modelSeenGen !== modelSeen) return "stopped";
+          return "ok";
+        },
+      },
+      onBeforeAgent,
+      appendRecentContext: async (prompt) => {
+        await new Promise<void>((resolve) => { releaseCtx = resolve; });
+        return `${prompt}\n[ctx]`;
+      },
+    });
+
+    // 1. CRITICAL P1: modelSeenGen bump (e.g. account rollover) MUST NOT drop agent:event!
+    const pRollover = fire({
+      type: "agent:event",
+      agentId: "a1",
+      launchId: "ev-rollover",
+      config: DEFAULT_CFG,
+      prompt: "schedule during rollover",
+    });
+    await Promise.resolve();
+    modelSeen = 2;
+    releaseEnroll();
+    await pRollover;
+    expect(delivers).toHaveLength(1);
+    expect(delivers[0]?.text).toBe("schedule during rollover");
+
+    // 2. Stopped during onBeforeAgent -> zero new register, zero new deliver
+    registerSpy.mockClear();
+    const pStop = fire({
+      type: "agent:event",
+      agentId: "a1",
+      launchId: "ev-stop",
+      config: DEFAULT_CFG,
+      prompt: "schedule tick",
+    });
+    await Promise.resolve();
+    epoch += 1;
+    releaseEnroll();
+    await pStop;
+    expect(registerSpy).not.toHaveBeenCalled();
+    expect(delivers).toHaveLength(1);
+
+    // 3. P2-1: queued agent:event stopped BEFORE its turn skips onBeforeAgent completely
+    onBeforeAgent.mockClear();
+    const pFirst = fire({
+      type: "agent:event",
+      agentId: "a1",
+      launchId: "ev-head",
+      config: DEFAULT_CFG,
+      prompt: "head",
+    });
+    const pQueued = fire({
+      type: "agent:event",
+      agentId: "a1",
+      launchId: "ev-queued",
+      config: DEFAULT_CFG,
+      prompt: "queued",
+    });
+    await Promise.resolve();
+    epoch += 1;
+    releaseEnroll();
+    await Promise.all([pFirst, pQueued]);
+    expect(onBeforeAgent).toHaveBeenCalledTimes(1);
+
+    // 4. Removed during appendRecentContext -> zero register, zero deliver (no zombie entry)
+    const pRm = fire({
+      type: "agent:event",
+      agentId: "a1",
+      launchId: "ev-rm",
+      config: DEFAULT_CFG,
+      prompt: "ctx tick",
+      includeRecentContext: true,
+    });
+    await Promise.resolve();
+    releaseEnroll();
+    await vi.waitFor(() => expect(releaseCtx).toBeTypeOf("function"));
+    alive = false;
+    epoch += 1;
+    releaseCtx();
+    await pRm;
+    expect(registerSpy).not.toHaveBeenCalled();
+    expect(delivers).toHaveLength(1);
+  });
+
+  it("P1-5 (2/3) & P1-D: fences wake before routeWakeToClone and handles clone_cancelled on stop/removal", async () => {
+    let modelSeen = 1;
+    let alive = true;
+    let epoch = 0;
+    let releaseEnroll!: () => void;
+    let rejectClone!: (err: Error) => void;
+    const { createSidechatWakeRouter } = await import("../daemon/daemon-manager-wiring.js");
+    const wakeOrCreateSidechatClone = vi.fn(
+      () => new Promise<boolean>((_resolve, reject) => { rejectClone = reject; }),
+    );
+    const routeWakeToClone = createSidechatWakeRouter({
+      botSync: {
+        getBot: () => ({ name: "A", discriminator: "0001", runtime: "claude" }),
+        ensureBotRuntime: vi.fn(async () => {}),
+        seedBotRuntimeFallback: vi.fn(),
+      },
+      localClones: { wakeOrCreateSidechatClone },
+      isOwnerDmWake: () => true,
+    });
+    const { ch, delivers, fire } = await startRouter({
+      botWriteFence: {
+        capture: (botId) => ({ botId, lifecycleEpoch: epoch, modelSeenGen: modelSeen }),
+        check: (token, opts) => {
+          if (!alive) return "removed";
+          if (token.lifecycleEpoch !== epoch) return "stopped";
+          if (opts?.checkModelSeen && token.modelSeenGen !== modelSeen) return "stopped";
+          return "ok";
+        },
+      },
+      onBeforeAgent: () => new Promise<void>((resolve) => { releaseEnroll = resolve; }),
+      routeWakeToClone,
+    });
+    const wakeAck = vi.spyOn(ch, "reportWakeAck");
+
+    // 1. modelSeenGen bump during enroll -> skipped BEFORE routeWakeToClone, acks ok.
+    const wakeP = fire(makeWakeCmd({
+      launchId: "l_sidechat_stop",
+      unreadNotice: { kind: "unread_notice", channel: "/.dm/gus#1813/#9", channelId: "ch_9", latestSeq: 2 },
+    }));
+    await vi.waitFor(() => expect(releaseEnroll).toBeTypeOf("function"));
+    modelSeen = 2;
+    releaseEnroll();
+    releaseEnroll = undefined as never;
+    await wakeP;
+    expect(wakeOrCreateSidechatClone).not.toHaveBeenCalled();
+    expect(delivers).toEqual([]);
+    expect(wakeAck).toHaveBeenCalledWith({ agentId: "a1", launchId: "l_sidechat_stop", status: "ok" });
+
+    // 2. P1-D: clone_cancelled while stopped -> acks ok (no false error).
+    wakeAck.mockClear();
+    const stopCloneP = fire(makeWakeCmd({
+      launchId: "l_clone_stop",
+      unreadNotice: { kind: "unread_notice", channel: "/.dm/gus#1813/#9", channelId: "ch_9", latestSeq: 3 },
+    }));
+    await vi.waitFor(() => expect(releaseEnroll).toBeTypeOf("function"));
+    releaseEnroll();
+    releaseEnroll = undefined as never;
+    await vi.waitFor(() => expect(wakeOrCreateSidechatClone).toHaveBeenCalledTimes(1));
+    epoch += 1;
+    rejectClone(new Error("clone_cancelled"));
+    await stopCloneP;
+    expect(wakeAck).toHaveBeenCalledWith({ agentId: "a1", launchId: "l_clone_stop", status: "ok" });
+    expect(delivers).toEqual([]);
+
+    // 3. P1-D: clone_cancelled while removed -> throws UnknownBotError -> bot_unknown error ack.
+    wakeAck.mockClear();
+    const rmCloneP = fire(makeWakeCmd({
+      launchId: "l_clone_rm",
+      unreadNotice: { kind: "unread_notice", channel: "/.dm/gus#1813/#9", channelId: "ch_9", latestSeq: 4 },
+    }));
+    await vi.waitFor(() => expect(releaseEnroll).toBeTypeOf("function"));
+    releaseEnroll();
+    releaseEnroll = undefined as never;
+    await vi.waitFor(() => expect(wakeOrCreateSidechatClone).toHaveBeenCalledTimes(2));
+    alive = false;
+    epoch += 1;
+    rejectClone(new Error("clone_cancelled"));
+    await rmCloneP;
+    expect(wakeAck).toHaveBeenCalledWith(expect.objectContaining({
+      agentId: "a1",
+      launchId: "l_clone_rm",
+      status: "error",
+      error: expect.objectContaining({ code: "bot_unknown" }),
+    }));
+  });
+
+  it(
+    "P1-5 (3/3) & P2-1: fences agent:reset, machine:reset_all, and agent:model_switch before/after enroll without modelSeenGen drops",
+    async () => {
+    const alive = new Set(["a1", "a2"]);
+    const epochs = new Map<string, number>();
+    let modelSeen = 1;
+    const gates = new Map<string, () => void>();
+    const onBeforeAgent = vi.fn((agentId: string) => new Promise<void>((resolve) => { gates.set(agentId, resolve); }));
+    const { ch, resets, switches, fire, router } = await startRouter({
+      botWriteFence: {
+        capture: (botId) => ({ botId, lifecycleEpoch: epochs.get(botId) ?? 0, modelSeenGen: modelSeen }),
+        check: (token, opts) => {
+          if (opts?.requireCached !== false && !alive.has(token.botId)) return "removed";
+          if ((epochs.get(token.botId) ?? 0) !== token.lifecycleEpoch) {
+            return alive.has(token.botId) ? "stopped" : "removed";
+          }
+          if (opts?.checkModelSeen && token.modelSeenGen !== modelSeen) return "stopped";
+          return "ok";
+        },
+      },
+      onBeforeAgent,
+    });
+    const wakeAck = vi.spyOn(ch, "reportWakeAck");
+
+    // 1. agent:reset fenced by concurrent agent:stop -> no resetSession, not added to runningAgents.
+    const resetP = fire({ type: "agent:reset", agentId: "a1", launchId: "r-stop", config: DEFAULT_CFG });
+    await vi.waitFor(() => expect(gates.has("a1")).toBe(true));
+    epochs.set("a1", 1);
+    gates.get("a1")!();
+    gates.delete("a1");
+    await resetP;
+    expect(resets).toEqual([]);
+    expect(router.buildReady().runningAgents).toEqual([]);
+
+    // 2. agent:reset survives modelSeenGen bump (rollover) without dropping.
+    const resetRolloverP = fire({ type: "agent:reset", agentId: "a1", launchId: "r-rollover", config: DEFAULT_CFG });
+    await vi.waitFor(() => expect(gates.has("a1")).toBe(true));
+    modelSeen = 2;
+    gates.get("a1")!();
+    gates.delete("a1");
+    await resetRolloverP;
+    expect(resets.map((r) => r.launchId)).toEqual(["r-rollover"]);
+
+    // 3. agent:model_switch fenced by concurrent bot:removed -> bot_unknown ack, no switchModel.
+    const swP = fire({ type: "agent:model_switch", agentId: "a1", launchId: "sw-rm", config: DEFAULT_CFG });
+    await vi.waitFor(() => expect(gates.has("a1")).toBe(true));
+    alive.delete("a1");
+    epochs.set("a1", 2);
+    gates.get("a1")!();
+    gates.delete("a1");
+    await swP;
+    expect(switches).toEqual([]);
+    expect(wakeAck).toHaveBeenCalledWith(expect.objectContaining({
+      agentId: "a1",
+      launchId: "sw-rm",
+      status: "error",
+      error: expect.objectContaining({ code: "bot_unknown" }),
+    }));
+
+    // 4. P2-1: machine:reset_all checks capturedFence BEFORE onBeforeAgent so stopping a2 while a1 resets
+    //    skips a2's onBeforeAgent completely!
+    alive.add("a1");
+    onBeforeAgent.mockClear();
+    const batchP = fire({
+      type: "machine:reset_all",
+      resets: [
+        { agentId: "a1", launchId: "b-1", config: DEFAULT_CFG },
+        { agentId: "a2", launchId: "b-2", config: DEFAULT_CFG },
+      ],
+    });
+    await vi.waitFor(() => expect(gates.has("a1")).toBe(true));
+    epochs.set("a2", 1);
+    gates.get("a1")!();
+    gates.delete("a1");
+    await batchP;
+    expect(onBeforeAgent).toHaveBeenCalledTimes(1);
+    expect(onBeforeAgent).toHaveBeenCalledWith("a1");
+    expect(resets.map((r) => r.launchId)).toEqual(["r-rollover", "b-1"]);
+  });
 });

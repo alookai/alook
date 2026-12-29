@@ -111,8 +111,14 @@ export async function prepareCliTransport(
   cli: CliTransportConfig = DEFAULT_CLI_CONFIG,
   platform: NodeJS.Platform = process.platform,
 ): Promise<PreparedCliTransport> {
+  if (ctx.abortSignal?.aborted) {
+    throw Object.assign(new Error("CLI transport preparation aborted"), { code: "ABORT_ERR" });
+  }
   const stateDir = resolveTransportStateDir(ctx, cli);
   await fs.promises.mkdir(stateDir, { recursive: true });
+  if (ctx.abortSignal?.aborted) {
+    throw Object.assign(new Error("CLI transport preparation aborted"), { code: "ABORT_ERR" });
+  }
   assertNonSymlinkDir(stateDir);
   const hostCliPath = cli.hostCliPath ?? ctx.prepared.executablePath;
   const resource = ctx.prepared.environmentLayers;

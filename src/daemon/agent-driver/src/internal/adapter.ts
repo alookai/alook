@@ -188,6 +188,7 @@ export interface AdapterLaunchContext<Id extends string = BuiltinBackendId, Conf
   prompt: string;
   prepared: PreparedExecutionResource;
   config: AdapterLaunchConfig<Config>;
+  readonly abortSignal?: AbortSignal;
 }
 
 interface ProcessOutputStream {

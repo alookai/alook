@@ -13,6 +13,7 @@ import {
   type WsDurableContext,
 } from "./internal"
 import { handleReadyFrame } from "./machine-ready"
+import { getWakeTypingSeq } from "./machine-wake-typing"
 import {
   handleDiagnosticCommandAck,
   handleMachineHeartbeatAck,
@@ -56,6 +57,7 @@ export async function handleCommunityMachineMessage(
   if (frameType === "ready" || frameType === "agent_activity") {
     const sync = context.machineRuntimeSync
     const ingressSeq = sync ? ++sync.ingressSeq : 0
+    const readyWakeSeq = frameType === "ready" ? getWakeTypingSeq(context.ctx) : 0
     if (sync && frameType === "ready") {
       sync.latestReadySeq = ingressSeq
       sync.latestReadySocket = ws
@@ -72,7 +74,7 @@ export async function handleCommunityMachineMessage(
         return
       }
       if (frameType === "ready") {
-        await handleReadyFrame(context, parsed, identity, ws, ingressSeq)
+        await handleReadyFrame(context, parsed, identity, ws, ingressSeq, readyWakeSeq)
       } else {
         await handleActivityFrame(context, parsed, identity, ingressSeq)
       }

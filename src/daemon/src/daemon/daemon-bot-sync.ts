@@ -35,12 +35,36 @@ export interface DaemonBotSyncDeps {
   onSchedulesStatus?: (hasActiveSchedules: boolean) => void;
 }
 
+export interface BotWriteFenceToken {
+  readonly botId: string;
+  readonly lifecycleEpoch: number;
+  readonly deletedEpoch?: number;
+  readonly modelSeenGen?: number;
+}
+
+export type BotWriteFenceStatus = "ok" | "stopped" | "removed";
+
+interface BotWriteFenceCheckOptions {
+  readonly requireCached?: boolean;
+  readonly requireNotStopped?: boolean;
+  readonly checkModelSeen?: boolean;
+}
+
+export interface BotWriteFence {
+  capture: (botId: string) => BotWriteFenceToken;
+  check: (token: BotWriteFenceToken, opts?: BotWriteFenceCheckOptions) => BotWriteFenceStatus;
+  wasDeletedSince?: (token: BotWriteFenceToken) => boolean;
+}
+
 export interface DaemonBotSyncController {
   hasBot: (agentId: string) => boolean;
   getBot: (agentId: string) => Omit<DaemonBot, "id"> | undefined;
   listBotIds: () => string[];
   botCount: () => number;
   isBotCacheReady: () => boolean;
+  writeFence: BotWriteFence;
+  markBotStopped: (agentId: string) => void;
+  clearBotStopped: (agentId: string) => void;
   isAllowedRemoteBot: (agentId: string) => Promise<boolean>;
   isAllowedPeerMachine?: (machineId: string) => Promise<boolean>;
   revokeRemoteBot: (agentId: string) => void;
@@ -61,6 +85,9 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
   const inFlightEnrollments = new Map<string, Promise<string>>();
   const enrollEpochs = new Map<string, number>();
   const botMutationEpochs = new Map<string, number>();
+  const botLifecycleEpochs = new Map<string, number>();
+  const botDeletedEpochs = new Map<string, number>();
+  const stoppedBots = new Set<string>();
 
   // ── Bot cache ──────────────────────────────────────────────────────────
   // `botsById` holds the minimum info the daemon needs to assemble system
@@ -243,6 +270,11 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
   ): void {
     const manager = deps.getManager();
     botsById.delete(botId);
+    stoppedBots.delete(botId);
+    botLifecycleEpochs.set(botId, (botLifecycleEpochs.get(botId) ?? 0) + 1);
+    if (opts.deleted) {
+      botDeletedEpochs.set(botId, (botDeletedEpochs.get(botId) ?? 0) + 1);
+    }
     const clonesWipe = Promise.resolve(deps.getLocalClones?.()?.onBotCommand(botId, "removed"));
     revokeRemoteBot(botId);
     enrolledKeys.delete(botId);
@@ -357,7 +389,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
       teardownRemovedBot(priorId, { deleted: false, fromCacheSync: true });
     }
     botCacheReady = true;
-    deps.onBotsReady?.([...botsById.keys()]);
+    deps.onBotsReady?.([...botsById.keys()].filter((id) => !stoppedBots.has(id)));
   }
 
   async function fetchAndApplyBotSnapshot(expectedWarmupEpoch?: number): Promise<boolean> {
@@ -627,6 +659,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
       case "bot:added": {
         const addedEpoch = (botMutationEpochs.get(cmd.botId) ?? 0) + 1;
         botMutationEpochs.set(cmd.botId, addedEpoch);
+        stoppedBots.delete(cmd.botId);
         botsById.set(cmd.botId, {
           name: cmd.name,
           discriminator: cmd.discriminator,
@@ -695,12 +728,52 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     }
   }
 
+  const writeFence: BotWriteFence = {
+    capture: (botId) => {
+      const modelSeenGen = deps.getChannel()?.modelSeenGeneration?.(botId);
+      return {
+        botId,
+        lifecycleEpoch: botLifecycleEpochs.get(botId) ?? 0,
+        deletedEpoch: botDeletedEpochs.get(botId) ?? 0,
+        ...(modelSeenGen !== undefined ? { modelSeenGen } : {}),
+      };
+    },
+    check: (token, opts) => {
+      if (deps.isStopping() || deps.stopSignal.aborted) return "stopped";
+      if (token.deletedEpoch !== undefined && (botDeletedEpochs.get(token.botId) ?? 0) !== token.deletedEpoch) {
+        return "removed";
+      }
+      if (opts?.requireCached !== false && !botsById.has(token.botId)) return "removed";
+      if ((botLifecycleEpochs.get(token.botId) ?? 0) !== token.lifecycleEpoch) {
+        return botsById.has(token.botId) ? "stopped" : "removed";
+      }
+      if (opts?.requireNotStopped && stoppedBots.has(token.botId)) return "stopped";
+      if (opts?.checkModelSeen && token.modelSeenGen !== undefined) {
+        const currentModelSeenGen = deps.getChannel()?.modelSeenGeneration?.(token.botId);
+        if (currentModelSeenGen !== undefined && currentModelSeenGen !== token.modelSeenGen) {
+          return "stopped";
+        }
+      }
+      return "ok";
+    },
+    wasDeletedSince: (token) =>
+      token.deletedEpoch !== undefined && (botDeletedEpochs.get(token.botId) ?? 0) !== token.deletedEpoch,
+  };
+
   return {
     hasBot: (agentId) => botsById.has(agentId),
     getBot: (agentId) => botsById.get(agentId),
     listBotIds: () => [...botsById.keys()],
     botCount: () => botsById.size,
     isBotCacheReady: () => botCacheReady,
+    writeFence,
+    markBotStopped: (agentId) => {
+      stoppedBots.add(agentId);
+      botLifecycleEpochs.set(agentId, (botLifecycleEpochs.get(agentId) ?? 0) + 1);
+    },
+    clearBotStopped: (agentId) => {
+      stoppedBots.delete(agentId);
+    },
     isAllowedRemoteBot,
     isAllowedPeerMachine,
     revokeRemoteBot,

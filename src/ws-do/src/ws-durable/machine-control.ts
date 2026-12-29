@@ -469,6 +469,7 @@ export async function acceptCommunityMachineWebSocket(
   }
   if (evictedExisting) {
     clearPendingTunnels(context)
+    await clearWakeTypingState(context, undefined, { emitStop: true })
   }
 
   const identity: CommunityMachineIdentity = {

@@ -132,20 +132,29 @@ async function syncIdleMachineOwnedBotRuntime(
   bots: ReadonlyArray<{ id: string }>,
   shouldContinue?: () => boolean,
 ): Promise<boolean> {
+  const sync = context.machineRuntimeSync
+  const clearStale = Boolean(sync?.pendingOwnedBotRuntimeClearStale)
   const synced = await notifyUserOwnedBotRuntime(context, userId, {
     op: "replace_machine",
     machineId,
-    bots: bots.map((bot) => ({
-      botId: bot.id,
-      online: true,
-      state: "idle",
-      preserveExistingClones: true,
-      preserveExistingContextUsage: true,
-      preserveOnlineState: true,
-    })),
+    bots: bots.map((bot) => {
+      const hasNewerActivity = Boolean(
+        sync && (sync.latestActivitySeqByBotId.get(bot.id) ?? 0) > sync.latestReadySeq,
+      )
+      const preserve = !clearStale || hasNewerActivity
+      return {
+        botId: bot.id,
+        online: true,
+        state: "idle",
+        preserveExistingClones: preserve,
+        preserveExistingContextUsage: preserve,
+        preserveOnlineState: preserve,
+      }
+    }),
   })
-  if (context.machineRuntimeSync && shouldContinue?.() !== false) {
-    context.machineRuntimeSync.pendingOwnedBotRuntimeSync = !synced
+  if (sync && shouldContinue?.() !== false) {
+    sync.pendingOwnedBotRuntimeSync = !synced
+    if (synced) sync.pendingOwnedBotRuntimeClearStale = false
     await persistMachinePendingSync(context)
   }
   return synced

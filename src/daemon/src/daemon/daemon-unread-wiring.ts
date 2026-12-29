@@ -40,6 +40,7 @@ import type { Cursor, InboxPullResponse, Message } from "../server/contract.js";
 import type { WsControlChannel } from "../server/ws-control-channel.js";
 import type { createTimelineRecorder } from "../timeline/index.js";
 import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
+import type { BotWriteFence } from "./daemon-bot-sync.js";
 import type { DaemonInstallSource } from "../cli/daemon-install-source.js";
 import type { EmitBotAuditEventFn } from "./daemon-types.js";
 import type { LocalMachineService } from "./local-machine-service.js";
@@ -59,6 +60,7 @@ export interface DaemonLocalServicesDeps {
   localMachineService: LocalMachineService;
   localClones?: LocalCloneRuntime;
   localTriggers?: LocalTriggerManager;
+  botWriteFence?: BotWriteFence;
   localPiiStore: PiiStore;
   imConnectorManager: ImConnectorManager;
   localFollowService: LocalChannelFollowService;
@@ -92,6 +94,7 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
     machine: deps.localMachineService,
     ...(deps.localClones ? { clones: deps.localClones } : {}),
     ...(deps.localTriggers ? { localTriggers: deps.localTriggers } : {}),
+    ...(deps.botWriteFence ? { botWriteFence: deps.botWriteFence } : {}),
     pii: deps.localPiiStore,
     im: {
       sendExternalReply: ({ agentId, externalRef, text, attachments }) =>

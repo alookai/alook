@@ -15,6 +15,7 @@ import type { PeerKeyPinStore } from "../clones/e2ee-trust.js";
 import type { LocalMachineService } from "./local-machine-service.js";
 import type { LocalSelfUploadCache, CachedSelfUploadAttachment } from "./local-self-upload-cache.js";
 import type { LocalTriggerManager } from "../triggers/manager.js";
+import type { BotWriteFence } from "./daemon-bot-sync.js";
 import type { RuntimeReprobeResult } from "./runtime-self-heal.js";
 
 interface LocalMemoryService {
@@ -60,6 +61,7 @@ export interface DaemonLocalServices {
   memory: LocalMemoryService;
   clones?: LocalCloneRuntime;
   localTriggers?: LocalTriggerManager;
+  botWriteFence?: BotWriteFence;
   selfUploads: LocalSelfUploadCache;
   ackBeacons?: InboxAckBeaconStore;
   e2eeKey?: MachineE2eeKeyPair;

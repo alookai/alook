@@ -11,16 +11,39 @@ const MAX_WAKE_TYPING_BOTS = 64
 const MAX_WAKE_TYPING_CHANNELS_PER_BOT = 32
 
 type WakeTarget = { agentId: string; channelId: string; name?: string; discriminator?: string }
-type RoutedTarget = WakeTarget & ({ route: "channel_room" } | { route: "owner_unicast"; ownerUserId: string })
-type BotState = { mainWorking: boolean; channels: Map<string, number>; working: Set<string>; known: Set<string> }
-type DoStore = { bots: Map<string, BotState>; gen: Map<string, number>; resetGen: number }
+type WakeRoute = { route: "channel_room" } | { route: "owner_unicast"; ownerUserId: string }
+type RoutedTarget = WakeTarget & WakeRoute
+type TrackedChannel = { exp: number; route: WakeRoute; wakeSeq: number }
+type BotState = {
+  mainWorking: boolean
+  channels: Map<string, TrackedChannel>
+  working: Set<string>
+  known: Set<string>
+}
+type ReadyReconcileSnapshot = {
+  maxWakeSeq: number
+  running: ReadonlySet<string>
+  runningMain: ReadonlySet<string> | null
+  superseded?: ReadonlySet<string>
+}
+type DoStore = {
+  bots: Map<string, BotState>
+  gen: Map<string, number>
+  resetGen: number
+  wakeSeq: number
+  lastReadyReconcile?: ReadyReconcileSnapshot
+}
 
 const wakeTypingByDo = new WeakMap<DurableObjectState, DoStore>()
 
 function getStore(ctx: DurableObjectState): DoStore {
   let store = wakeTypingByDo.get(ctx)
-  if (!store) wakeTypingByDo.set(ctx, (store = { bots: new Map(), gen: new Map(), resetGen: 0 }))
+  if (!store) wakeTypingByDo.set(ctx, (store = { bots: new Map(), gen: new Map(), resetGen: 0, wakeSeq: 0 }))
   return store
+}
+
+export function getWakeTypingSeq(ctx: DurableObjectState): number {
+  return wakeTypingByDo.get(ctx)?.wakeSeq ?? 0
 }
 
 function ensureBot(store: DoStore, agentId: string): BotState {
@@ -32,8 +55,8 @@ function ensureBot(store: DoStore, agentId: string): BotState {
   return state
 }
 
-function pruneExpired(channels: Map<string, number>, nowMs: number): void {
-  for (const [ch, exp] of channels) if (exp <= nowMs) channels.delete(ch)
+function pruneExpired(channels: Map<string, TrackedChannel>, nowMs: number): void {
+  for (const [ch, entry] of channels) if (entry.exp <= nowMs) channels.delete(ch)
 }
 
 const isTracked = (ctx: DurableObjectState, agentId: string, channelId: string): boolean =>
@@ -75,11 +98,10 @@ async function deliverWakeTyping(
   }, context.subrequestBatchSize)
 }
 
-async function emitStop(context: WsDurableContext, targets: readonly WakeTarget[]): Promise<void> {
+async function emitStop(context: WsDurableContext, targets: readonly RoutedTarget[]): Promise<void> {
   if (targets.length === 0) return
-  const routed = (await resolveWakeTypingTargets(context, targets))
-    .filter((t) => !isTracked(context.ctx, t.agentId, t.channelId))
-  if (routed.length > 0) await deliverWakeTyping(context, routed, "stop")
+  const pending = targets.filter((t) => !isTracked(context.ctx, t.agentId, t.channelId))
+  if (pending.length > 0) await deliverWakeTyping(context, pending, "stop")
 }
 
 export async function clearWakeTypingState(
@@ -97,13 +119,72 @@ export async function clearWakeTypingState(
     store.resetGen += 1
     store.bots.clear()
     store.gen.clear()
+    store.lastReadyReconcile = undefined
   }
   if (!options?.emitStop || entries.length === 0) return
   const nowMs = Date.now()
-  const toStop = entries.flatMap(([agentId, state]) => {
+  const toStop: RoutedTarget[] = entries.flatMap(([agentId, state]) => {
     pruneExpired(state.channels, nowMs)
-    return [...state.channels.keys()].map((channelId) => ({ agentId, channelId }))
+    return [...state.channels.entries()].map(([channelId, entry]) => ({ agentId, channelId, ...entry.route }))
   })
+  await emitStop(context, toStop)
+}
+
+export async function reconcileWakeTypingFromReady(
+  context: WsDurableContext,
+  input: {
+    runningAgents: readonly string[]
+    runningMainAgents?: readonly string[]
+    supersededBotIds?: ReadonlySet<string>
+    maxWakeSeq?: number
+    nowMs?: number
+  },
+): Promise<void> {
+  const store = input.maxWakeSeq !== undefined ? getStore(context.ctx) : wakeTypingByDo.get(context.ctx)
+  if (!store) return
+  const runningSet = new Set(input.runningAgents)
+  const runningMainSet = input.runningMainAgents !== undefined ? new Set(input.runningMainAgents) : null
+  if (
+    input.maxWakeSeq !== undefined
+    && (!store.lastReadyReconcile || input.maxWakeSeq >= store.lastReadyReconcile.maxWakeSeq)
+  ) {
+    store.lastReadyReconcile = {
+      maxWakeSeq: input.maxWakeSeq,
+      running: runningSet,
+      runningMain: runningMainSet,
+      ...(input.supersededBotIds?.size ? { superseded: new Set(input.supersededBotIds) } : {}),
+    }
+  }
+  if (store.bots.size === 0) return
+  const nowMs = input.nowMs ?? Date.now()
+  const canReconcile = (entry: TrackedChannel): boolean =>
+    input.maxWakeSeq === undefined || entry.wakeSeq <= input.maxWakeSeq
+  const toStop: RoutedTarget[] = []
+  for (const [agentId, state] of [...store.bots.entries()]) {
+    if (input.supersededBotIds?.has(agentId)) continue
+    pruneExpired(state.channels, nowMs)
+    if (!runningSet.has(agentId)) {
+      for (const [channelId, entry] of [...state.channels.entries()]) {
+        if (canReconcile(entry) && state.channels.delete(channelId)) {
+          toStop.push({ agentId, channelId, ...entry.route })
+        }
+      }
+      state.mainWorking = false
+      state.working.clear()
+      state.known.clear()
+      if (state.channels.size === 0) store.bots.delete(agentId)
+      continue
+    }
+    if (runningMainSet !== null && !runningMainSet.has(agentId)) {
+      state.mainWorking = false
+      for (const [channelId, entry] of [...state.channels.entries()]) {
+        if (!state.known.has(channelId) && canReconcile(entry) && state.channels.delete(channelId)) {
+          toStop.push({ agentId, channelId, ...entry.route })
+        }
+      }
+      if (state.channels.size === 0 && state.known.size === 0) store.bots.delete(agentId)
+    }
+  }
   await emitStop(context, toStop)
 }
 
@@ -139,21 +220,25 @@ export async function reconcileWakeTypingOnActivity(
     state = ensureBot(store, input.agentId)
   }
   pruneExpired(state.channels, nowMs)
-  const toStop = new Set<string>()
-  for (const ch of prevWorking ?? []) if (!nextWorking.has(ch) && state.channels.delete(ch)) toStop.add(ch)
+  const toStop: RoutedTarget[] = []
+  const stopChannel = (ch: string) => {
+    const entry = state!.channels.get(ch)
+    if (entry && state!.channels.delete(ch)) toStop.push({ agentId: input.agentId, channelId: ch, ...entry.route })
+  }
+  for (const ch of prevWorking ?? []) if (!nextWorking.has(ch)) stopChannel(ch)
   if (prevMain && !input.mainWorking) {
     for (const ch of [...state.channels.keys()]) {
-      if (!nextKnown.has(ch) && !prevKnown?.has(ch) && state.channels.delete(ch)) toStop.add(ch)
+      if (!nextKnown.has(ch) && !prevKnown?.has(ch)) stopChannel(ch)
     }
   }
   for (const ch of input.clones !== undefined && prevKnown ? prevKnown : []) {
-    if (!nextKnown.has(ch) && state.channels.delete(ch)) toStop.add(ch)
+    if (!nextKnown.has(ch)) stopChannel(ch)
   }
   state.mainWorking = input.mainWorking
   state.working = nextWorking
   state.known = nextKnown
   if (state.channels.size === 0 && !state.mainWorking && state.known.size === 0) store.bots.delete(input.agentId)
-  await emitStop(context, [...toStop].map((channelId) => ({ agentId: input.agentId, channelId })))
+  await emitStop(context, toStop)
 }
 
 export async function broadcastWakeTyping(context: WsDurableContext, commands: readonly unknown[]): Promise<void> {
@@ -181,20 +266,41 @@ export async function broadcastWakeTyping(context: WsDurableContext, commands: r
     })
   }
   if (dedup.size === 0) return
+  const wakeSeq = ++store.wakeSeq
   const routed = await resolveWakeTypingTargets(context, [...dedup.values()])
   const nowMs = Date.now()
   const active = routed.filter((t) => {
+    const s = store.bots.get(t.agentId)
+    const rec = store.lastReadyReconcile
+    if (
+      rec
+      && wakeSeq <= rec.maxWakeSeq
+      && !rec.superseded?.has(t.agentId)
+      && (
+        !rec.running.has(t.agentId)
+        || (rec.runningMain !== null && !rec.runningMain.has(t.agentId) && !s?.known.has(t.channelId))
+      )
+    ) {
+      return false
+    }
     if (store.resetGen === startResetGen && (store.gen.get(t.agentId) ?? 0) === (startGen.get(t.agentId) ?? 0)) {
       return true
     }
-    const s = store.bots.get(t.agentId)
     return s !== undefined && (s.known.has(t.channelId) ? s.working.has(t.channelId) : s.mainWorking)
   })
   if (active.length === 0) return
-  for (const { agentId, channelId } of active) {
-    const state = ensureBot(store, agentId)
+  for (const t of active) {
+    const state = ensureBot(store, t.agentId)
     pruneExpired(state.channels, nowMs)
-    setBoundedMapEntry(state.channels, channelId, nowMs + BOT_WAKE_TYPING_TTL_MS, MAX_WAKE_TYPING_CHANNELS_PER_BOT)
+    const route: WakeRoute = t.route === "channel_room"
+      ? { route: "channel_room" }
+      : { route: "owner_unicast", ownerUserId: t.ownerUserId }
+    setBoundedMapEntry(
+      state.channels,
+      t.channelId,
+      { exp: nowMs + BOT_WAKE_TYPING_TTL_MS, route, wakeSeq },
+      MAX_WAKE_TYPING_CHANNELS_PER_BOT,
+    )
   }
   await deliverWakeTyping(context, active, "start")
 }

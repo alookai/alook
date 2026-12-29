@@ -238,6 +238,7 @@ export async function startCredentialProxy(
           sendOwnerApprovalCard: options.sendOwnerApprovalCard,
           onOpTelemetry: options.onOpTelemetry,
           log: options.log,
+          botWriteFence: options.localServices?.botWriteFence,
           emitProxyRequestObservation,
           observeOutboundSendResponse,
         });
@@ -311,6 +312,10 @@ export async function startCredentialProxy(
         cooldownMs: options.piiErrorAlertCooldownMs,
         log: options.log,
       });
+      const localFirstFenceToken =
+        matched.spec.locality.kind === "local_first"
+          ? options.localServices?.botWriteFence?.capture(reg.agentId)
+          : undefined;
       const prepared = await prepareRequestBodyAndAckState({
         req,
         res,
@@ -431,6 +436,8 @@ export async function startCredentialProxy(
           piiErrorAlertCooldownMs: options.piiErrorAlertCooldownMs,
           sendOwnerApprovalCard: options.sendOwnerApprovalCard,
           log: options.log,
+          botWriteFence: options.localServices?.botWriteFence,
+          writeFenceToken: localFirstFenceToken,
           extFiltered,
           emitProxyRequestObservation,
         });
