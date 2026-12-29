@@ -9,8 +9,10 @@ import {
 import { logCommunityBrowserEventRejected } from "../community-browser-event-ingress"
 import { settleInBatches } from "../settle-in-batches"
 import {
+  clearPendingStaleClearState,
   enqueueMachineRuntimeTask,
   persistMachinePendingSync,
+  resolvePendingStaleClearMode,
   setPendingStatusUpdate,
   type WsDurableContext,
 } from "./internal"
@@ -133,7 +135,7 @@ async function syncIdleMachineOwnedBotRuntime(
   shouldContinue?: () => boolean,
 ): Promise<boolean> {
   const sync = context.machineRuntimeSync
-  const clearSet = sync?.pendingClearStaleBotIds
+  const startGen = sync?.pendingSyncMutationGen ?? 0
   const synced = await notifyUserOwnedBotRuntime(context, userId, {
     op: "replace_machine",
     machineId,
@@ -141,20 +143,24 @@ async function syncIdleMachineOwnedBotRuntime(
       const hasNewerActivity = Boolean(
         sync && (sync.latestActivitySeqByBotId.get(bot.id) ?? 0) > sync.latestReadySeq,
       )
-      const preserve = !clearSet?.has(bot.id) || hasNewerActivity
+      const clearMode = hasNewerActivity ? null : resolvePendingStaleClearMode(sync, bot.id)
       return {
         botId: bot.id,
         online: true,
         state: "idle",
-        preserveExistingClones: preserve,
-        preserveExistingContextUsage: preserve,
-        preserveOnlineState: preserve,
+        preserveExistingClones:
+          clearMode === "full" ? false : clearMode === "idle_only" ? "idle_only" : true,
+        preserveExistingContextUsage: clearMode !== "full",
+        preserveOnlineState: clearMode === null,
       }
     }),
   })
   if (sync && shouldContinue?.() !== false) {
+    if (synced && sync.pendingSyncMutationGen !== startGen) {
+      return false
+    }
     sync.pendingOwnedBotRuntimeSync = !synced
-    if (synced) sync.pendingClearStaleBotIds.clear()
+    if (synced) clearPendingStaleClearState(sync)
     await persistMachinePendingSync(context)
   }
   return synced

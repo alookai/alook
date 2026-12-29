@@ -1416,4 +1416,129 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       code: "sender_not_allowed",
     });
   });
+
+  it("Round 12 P1-4: connectWithAppPassword and pollOnce abort before disk writes when stop(true) races", async () => {
+    // 1. connectWithAppPassword racing stop(true) during SMTP verify -> 0 credentials written to disk!
+    const imapState = makeImapState(4101, new Map([
+      [1, { flags: ["\\Seen"], raw: makeEmailBuf("boss@example.test", "Anchor", "Anchor") }],
+      [2, {
+        flags: [],
+        threadId: "thr-stop-2",
+        raw: makeEmailBuf("boss@example.test", "StopRace", "Body", {
+          extra: "Date: Tue, 22 Dec 2026 06:00:00 GMT\r\nMessage-ID: <m-stop2@example.test>\r\n",
+        }),
+      }],
+    ]));
+    const imaps = await startMockImapsServer(certPair, imapState);
+    const smtps = await startMockSmtpsServer(certPair, { commands: [], rawWireData: [] });
+    let releaseSmtp!: () => void;
+    let smtpEntered = false;
+    const origVerify = GmailSmtpClient.prototype.verifyCredentials;
+    const verifySpy = vi.spyOn(GmailSmtpClient.prototype, "verifyCredentials").mockImplementationOnce(
+      async function (this: GmailSmtpClient, email: string, pw: string) {
+        smtpEntered = true;
+        await new Promise<void>((resolve) => { releaseSmtp = resolve; });
+        return origVerify.call(this, email, pw);
+      },
+    );
+    try {
+      const { stateDir: cDir, connector: cConn } = makeConnector("connect-stop-race", {
+        triggerId: "bwh_csr",
+        botId: "bot_csr",
+        imapPort: imaps.port,
+        smtpPort: smtps.port,
+      });
+      const connectP = cConn.connectWithAppPassword("owner@example.test", "abcdefghijklmnop");
+      await vi.waitFor(() => expect(smtpEntered).toBe(true));
+      cConn.stop(true);
+      releaseSmtp();
+      const connectRes = await connectP;
+      expect(connectRes).toMatchObject({ ok: false, code: "connection_failed" });
+      expect(
+        fs.existsSync(path.join(cDir, "email", "bot_csr", "bwh_csr", "credentials.json")),
+      ).toBe(false);
+      // Already-stopped connector also short-circuits immediately before opening IMAP/SMTP.
+      expect(await cConn.connectWithAppPassword("owner@example.test", "abcdefghijklmnop")).toMatchObject({
+        ok: false,
+        code: "connection_failed",
+      });
+
+      // 2. pollOnce racing stop(true) during onInboundEmail -> 0 cursor writes resurrected after clearAll!
+      let inboundCalls = 0;
+      let connRef!: GmailConnector;
+      const { stateDir: pDir, connector: pConn } = makeConnector("poll-stop-race", {
+        triggerId: "bwh_psr",
+        botId: "bot_psr",
+        imapPort: imaps.port,
+        onInboundEmail: async () => {
+          inboundCalls += 1;
+          connRef.stop(true);
+        },
+      });
+      connRef = pConn;
+      pConn.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
+      pConn.store.saveCursor({ uidValidity: 4101, lastUid: 1, updatedAt: "2026-12-22T00:00:00.000Z" });
+      await pConn.pollOnce();
+      expect(inboundCalls).toBe(1);
+      expect(fs.existsSync(path.join(pDir, "email", "bot_psr", "bwh_psr", "cursor.json"))).toBe(false);
+      expect(fs.existsSync(path.join(pDir, "email", "bot_psr", "bwh_psr", "credentials.json"))).toBe(false);
+
+      // 3. Round 12 R2 P1-C: listMessages, createDraft, and sendDirect guard against stop(true) -> 0 disk files!
+      const { stateDir: lDir, connector: lConn } = makeConnector("list-stop-race", {
+        triggerId: "bwh_lsr",
+        botId: "bot_lsr",
+        imapPort: imaps.port,
+        smtpPort: smtps.port,
+      });
+      lConn.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
+      const origSendMsg = GmailSmtpClient.prototype.sendMessage;
+      const sendSpy = vi.spyOn(GmailSmtpClient.prototype, "sendMessage").mockImplementationOnce(
+        async function (this: GmailSmtpClient, ...args) {
+          const out = await origSendMsg.apply(this, args);
+          lConn.stop(true);
+          return out;
+        },
+      );
+      try {
+        // listMessages raced mid-IMAP searchUids by stop(true) -> 0 reply-refs.json flushed!
+        const { stateDir: lmDir, connector: lmConn } = makeConnector("list-mid-stop", {
+          triggerId: "bwh_lms",
+          botId: "bot_lms",
+          imapPort: imaps.port,
+        });
+        lmConn.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
+        const origSearch = GmailImapClient.prototype.searchUids;
+        const searchSpy = vi.spyOn(GmailImapClient.prototype, "searchUids").mockImplementationOnce(
+          async function (this: GmailImapClient, criteria: string) {
+            const uids = await origSearch.call(this, criteria);
+            lmConn.stop(true);
+            return uids;
+          },
+        );
+        try {
+          expect(await lmConn.listMessages({ limit: 10 })).toEqual({ messages: [] });
+          expect(fs.existsSync(path.join(lmDir, "email", "bot_lms", "bwh_lms", "reply-refs.json"))).toBe(false);
+        } finally {
+          searchSpy.mockRestore();
+        }
+
+        await lConn.sendDirect({ to: ["boss@example.test"], cc: [], bcc: [], subject: "Race", text: "Hi" });
+        expect(fs.existsSync(path.join(lDir, "email", "bot_lsr", "bwh_lsr", "sent-ids.json"))).toBe(false);
+        expect(await lConn.listMessages({ limit: 10 })).toEqual({ messages: [] });
+        expect(fs.existsSync(path.join(lDir, "email", "bot_lsr", "bwh_lsr", "reply-refs.json"))).toBe(false);
+        await expect(
+          lConn.createDraft({ to: ["boss@example.test"], cc: [], bcc: [], subject: "D", text: "Body" }),
+        ).rejects.toThrow(/stopped/i);
+        await expect(
+          lConn.sendDirect({ to: ["boss@example.test"], cc: [], bcc: [], subject: "S", text: "Body" }),
+        ).rejects.toThrow(/stopped/i);
+      } finally {
+        sendSpy.mockRestore();
+      }
+    } finally {
+      verifySpy.mockRestore();
+      await imaps.close();
+      await smtps.close();
+    }
+  });
 });

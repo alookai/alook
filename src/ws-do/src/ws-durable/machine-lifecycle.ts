@@ -15,6 +15,7 @@ import { readMachineSocketAnalyticsDefaults, recordWsDoAnalyticsEvent } from "./
 import {
   addPendingClearedStatusBotId,
   clearMachinePendingSync,
+  clearPendingStaleClearState,
   DIAGNOSTIC_ALARM_HINT_KEY,
   enqueueMachineRuntimeTask,
   HANDLE_KEY,
@@ -281,7 +282,7 @@ async function runMarkIdentityOffline(
       sync.pendingOfflineLastSeenAt = lastSeenAt
       sync.pendingOnlinePresenceBroadcast = false
       sync.pendingOwnedBotRuntimeSync = false
-      sync.pendingClearStaleBotIds.clear()
+      clearPendingStaleClearState(sync)
       await persistMachinePendingSync(context)
     }
   }

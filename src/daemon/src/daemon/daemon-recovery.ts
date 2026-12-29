@@ -122,7 +122,10 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
     kind: "default" | "interrupted_turn" | "marked_reconnect" = "default",
   ): Promise<boolean> {
     const manager = deps.getManager();
-    if (deps.isStopping() || !botSync.hasBot(agentId) || !manager) return false;
+    const fence = botSync.writeFence?.capture(agentId);
+    const isFenced = (): boolean =>
+      Boolean(fence && botSync.writeFence.check(fence, { requireNotStopped: true }) !== "ok");
+    if (deps.isStopping() || !botSync.hasBot(agentId) || !manager || isFenced()) return false;
     if (kind === "marked_reconnect") {
       const lastSentAt = lastMarkedReconnectAt.get(agentId);
       if (lastSentAt !== undefined && now() - lastSentAt < MARKED_RECONNECT_COOLDOWN_MS) return false;
@@ -134,7 +137,7 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
       const wakeEpoch = serverWakeEpochs.get(agentId);
       await botSync.enrollAgent(agentId);
       let bot = botSync.getBot(agentId);
-      if (deps.isStopping() || !bot || localMessageEpochs.get(agentId) !== epoch) return false;
+      if (deps.isStopping() || !bot || localMessageEpochs.get(agentId) !== epoch || isFenced()) return false;
       let isActiveSession = hasLiveOrStartingSession(manager, agentId);
       if (!isActiveSession && !bot.runtime) {
         try {
@@ -143,7 +146,7 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
           if (!botSync.getBot(agentId) || !manager.agentRuntimeConfig?.(agentId)) throw err;
         }
         bot = botSync.getBot(agentId);
-        if (deps.isStopping() || !bot || localMessageEpochs.get(agentId) !== epoch) return false;
+        if (deps.isStopping() || !bot || localMessageEpochs.get(agentId) !== epoch || isFenced()) return false;
         isActiveSession = hasLiveOrStartingSession(manager, agentId);
       }
       const existing = manager.snapshot().agents[agentId];
@@ -169,7 +172,6 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
         "Bot runtime unavailable for local recovery",
       );
       const delivered = deliverToRegisteredAgent(manager, agentId, message);
-      if (delivered) botSync.clearBotStopped?.(agentId);
       if (kind === "marked_reconnect" && delivered) lastMarkedReconnectAt.set(agentId, now());
       return delivered;
     } finally {

@@ -73,6 +73,7 @@ export interface DaemonLocalServicesDeps {
   workdirFor: (agentId: string) => string;
   log: Logger;
   hasBot: (agentId: string) => boolean;
+  isBotCacheReady?: () => boolean;
   getManager: () => AgentProcessManager | null;
   getRouter: () => AgentRouter | null;
   getChannel: () => WsControlChannel | null;
@@ -82,9 +83,24 @@ export interface DaemonLocalServicesDeps {
 
 export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): DaemonLocalServices {
   const piiLog = typeof deps.log.child === "function" ? deps.log.child("pii") : deps.log;
-  deps.imConnectorManager?.setEmailApproveSendExecutor?.((command) =>
-    executeEmailApproveSendCommand(deps.imConnectorManager, deps.localPiiStore, command, undefined, { log: piiLog }),
-  );
+  deps.imConnectorManager?.setEmailApproveSendExecutor?.((command) => {
+    const fence = deps.botWriteFence?.capture(command.botId);
+    const checkWriteAlive = () => (
+      fence && deps.botWriteFence
+        ? deps.botWriteFence.check(fence, {
+            requireCached: deps.isBotCacheReady?.() ?? false,
+            requireNotStopped: true,
+          })
+        : "ok"
+    );
+    return executeEmailApproveSendCommand(
+      deps.imConnectorManager,
+      deps.localPiiStore,
+      command,
+      undefined,
+      { log: piiLog, checkWriteAlive },
+    );
+  });
   return {
     ...(deps.machineId ? { machineId: deps.machineId } : {}),
     ...(deps.machineApiKey ? { machineApiKey: deps.machineApiKey } : {}),

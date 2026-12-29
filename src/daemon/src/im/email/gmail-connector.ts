@@ -182,6 +182,10 @@ export class GmailConnector {
     return allowlist.length > 0 && recipients.every((addr) => isEmailSenderAllowed(addr, allowlist));
   }
 
+  get isStopped(): boolean {
+    return this.stopped;
+  }
+
   start(): void {
     this.stopped = false;
     if (this.config.enabled && !this.opts.disableBackgroundLoop && this.store.loadCredentials()) this.scheduleNextPoll(0);
@@ -256,6 +260,7 @@ export class GmailConnector {
   }
 
   private advanceCursor(uidValidity: number, uid: number): void {
+    if (this.stopped) return;
     this.store.saveCursor({ uidValidity, lastUid: uid, updatedAt: new Date().toISOString() });
   }
 
@@ -263,6 +268,9 @@ export class GmailConnector {
     accountEmail: string,
     appPassword: string,
   ): Promise<{ ok: true; accountEmail: string } | { ok: false; code: EmailConnectErrorCode; error: string }> {
+    if (this.stopped) {
+      return { ok: false, code: "connection_failed", error: "Email connector is stopped." };
+    }
     const email = normalizeStrictEmailAddress(accountEmail);
     if (!email) return { ok: false, code: "invalid_request", error: "Invalid email address." };
 
@@ -282,17 +290,23 @@ export class GmailConnector {
     } finally {
       await imap.logout();
     }
+    if (this.stopped) {
+      return { ok: false, code: "connection_failed", error: "Email connector stopped during verification." };
+    }
 
     try {
       await this.smtpClient().verifyCredentials(email, appPassword);
     } catch (err) {
       return fail(err);
     }
+    if (this.stopped) {
+      return { ok: false, code: "connection_failed", error: "Email connector stopped before saving credentials." };
+    }
 
     this.store.saveCredentials(email, appPassword);
     this.config = { ...this.config, accountEmail: email };
     this.lastError = null;
-    if (!this.stopped && this.config.enabled && !this.opts.disableBackgroundLoop) this.scheduleNextPoll(0);
+    if (this.config.enabled && !this.opts.disableBackgroundLoop) this.scheduleNextPoll(0);
     return { ok: true, accountEmail: email };
   }
 
@@ -303,9 +317,11 @@ export class GmailConnector {
     this.polling = true;
     try {
       return await this.withImapSession(async (client, info) => {
+        if (this.stopped) return { reanchored: false, delivered: 0, blocked: 0 };
         const maxMailboxUid = Math.max(0, info.uidNext - 1);
         const reconciled = reconcileImapCursor(this.store.loadCursor(), info.uidValidity, maxMailboxUid, new Date().toISOString());
         if (reconciled.reanchored) {
+          if (this.stopped) return { reanchored: false, delivered: 0, blocked: 0 };
           this.store.saveCursor(reconciled.cursor);
           this.lastError = null;
           return { reanchored: true, delivered: 0, blocked: 0 };
@@ -323,6 +339,7 @@ export class GmailConnector {
           lo <= maxMailboxUid && newUids.length < LIST_SCAN_WINDOW_UIDS && windowsScanned < MAX_SCAN_WINDOWS;
           lo += LIST_SCAN_WINDOW_UIDS
         ) {
+          if (this.stopped) return { reanchored: false, delivered: 0, blocked: 0 };
           const hi = Math.min(maxMailboxUid, lo + LIST_SCAN_WINDOW_UIDS - 1);
           windowsScanned += 1;
           highestScannedUid = hi;
@@ -331,6 +348,7 @@ export class GmailConnector {
             if (u > lastUid && u <= hi) newUids.push(u);
           }
         }
+        if (this.stopped) return { reanchored: false, delivered: 0, blocked: 0 };
         const batchUids = [...new Set(newUids)].sort((a, b) => a - b).slice(0, LIST_SCAN_WINDOW_UIDS);
         if (!batchUids.length) {
           if (highestScannedUid > lastUid) this.advanceCursor(info.uidValidity, highestScannedUid);
@@ -339,6 +357,7 @@ export class GmailConnector {
         }
 
         const headers = (await client.fetchHeaders(batchUids)).sort((a, b) => a.uid - b.uid);
+        if (this.stopped) return { reanchored: false, delivered: 0, blocked: 0 };
         let delivered = 0;
         let blocked = 0;
         let pendingSkippedUid: number | null = null;
@@ -346,6 +365,7 @@ export class GmailConnector {
         const folderScope = this.isFolderScope();
         const ownAccountEmail = this.getAccountEmail();
         const blockEmail = async (parsed: ParsedEmailHeaders, deliveryId: string, uid: number): Promise<void> => {
+          if (this.stopped) return;
           await this.opts.onBlockedEmail({
             trigger: this.config,
             senderAddress: parsed.from.address,
@@ -353,6 +373,7 @@ export class GmailConnector {
             subject: parsed.subject,
             externalDeliveryId: deliveryId,
           });
+          if (this.stopped) return;
           blocked += 1;
           this.advanceCursor(info.uidValidity, uid);
           pendingSkippedUid = null;
@@ -411,8 +432,10 @@ export class GmailConnector {
             : await client.fetchMessages(chunkEntries.map((e) => e.uid));
 
           for (const entry of chunkEntries) {
+            if (this.stopped) return { kind: "missing" };
             let fetched = batch.byUid.get(entry.uid) ?? null;
             if (!fetched && batch.hadUnkeyed) fetched = await client.fetchMessage(entry.uid);
+            if (this.stopped) return { kind: "missing" };
             if (!fetched) {
               preparedBodies.set(entry.uid, { kind: "missing" });
               continue;
@@ -449,6 +472,7 @@ export class GmailConnector {
               preparedBodies.set(entry.uid, { kind: "poison" });
             }
           }
+          if (this.stopped) return { kind: "missing" };
           // Flush all reply-refs for this chunk once BEFORE delivering or advancing cursor.
           this.store.flushReplyRefs();
           return preparedBodies.get(current.uid) ?? { kind: "missing" };
@@ -456,6 +480,7 @@ export class GmailConnector {
 
         try {
           for (let idx = 0; idx < headers.length; idx += 1) {
+            if (this.stopped) break;
             const hdr = headers[idx]!;
             const cls = classifyHeaderAt(idx);
             const deliveryId = `imap:${info.uidValidity}:${hdr.uid}`;
@@ -477,6 +502,7 @@ export class GmailConnector {
               continue;
             }
             const prepared = await prepareBodyChunk(idx);
+            if (this.stopped) break;
             if (prepared.kind === "missing" || prepared.kind === "poison") {
               if (prepared.kind === "poison") {
                 this.opts.logger?.warn("skipping unparseable inbound email poison pill", {
@@ -496,6 +522,7 @@ export class GmailConnector {
               payload: prepared.payload,
               externalDeliveryId: deliveryId,
             });
+            if (this.stopped) break;
             delivered += 1;
             this.advanceCursor(info.uidValidity, hdr.uid);
             pendingSkippedUid = null;
@@ -504,7 +531,7 @@ export class GmailConnector {
           loopFailed = true;
           throw err;
         } finally {
-          if (pendingSkippedUid !== null) {
+          if (pendingSkippedUid !== null && !this.stopped) {
             if (loopFailed) {
               try { this.advanceCursor(info.uidValidity, pendingSkippedUid); } catch { /* keep primary error */ }
             } else {
@@ -524,12 +551,14 @@ export class GmailConnector {
   }
 
   async listMessages(query: MailMessagesQuery): Promise<MailMessagesResponse> {
+    if (this.stopped) return { messages: [] };
     const limit = Math.min(EMAIL_MESSAGE_LIST_MAX_LIMIT, Math.max(1, query.limit ?? EMAIL_MESSAGE_LIST_DEFAULT_LIMIT));
     const beforeUid = query.cursor?.match(/^uid:(\d+)$/) ? Number.parseInt(query.cursor.slice(4), 10) : null;
     const needle = query.query?.trim().toLowerCase() ?? "";
     const folderScope = this.isFolderScope();
 
     return this.withImapSession(async (client, info) => {
+      if (this.stopped) return { messages: [] };
       const maxMailboxUid = Math.max(0, info.uidNext - 1);
       let hi = beforeUid !== null ? Math.min(beforeUid - 1, maxMailboxUid) : maxMailboxUid;
       if (hi < 1) return { messages: [] };
@@ -541,18 +570,21 @@ export class GmailConnector {
 
       try {
         while (hi >= 1 && messages.length < limit && scannedUids < LIST_SCAN_WINDOW_UIDS && windowsScanned < MAX_SCAN_WINDOWS) {
+          if (this.stopped) return { messages: [] };
           const lo = Math.max(1, hi - LIST_SCAN_WINDOW_UIDS + 1);
           windowsScanned += 1;
           const criteria = query.unread ? `UID ${lo}:${hi} UNSEEN` : `UID ${lo}:${hi}`;
           const chunkUids = (await client.searchUids(criteria))
             .filter((u) => u >= lo && u <= hi)
             .sort((a, b) => b - a);
+          if (this.stopped) return { messages: [] };
           lowestScannedUid = lo;
           if (chunkUids.length > 0) {
             const remaining = LIST_SCAN_WINDOW_UIDS - scannedUids;
             const toFetch = chunkUids.slice(0, remaining);
             scannedUids += toFetch.length;
             const fetched = (await client.fetchHeaders(toFetch)).sort((a, b) => b.uid - a.uid);
+            if (this.stopped) return { messages: [] };
             for (const hdr of fetched) {
               lowestScannedUid = hdr.uid;
               const parsed = parseEmailHeaderBlock(hdr.rawHeaders);
@@ -580,7 +612,7 @@ export class GmailConnector {
           hi = lo - 1;
         }
       } finally {
-        this.store.flushReplyRefs();
+        if (!this.stopped) this.store.flushReplyRefs();
       }
 
       return { messages, ...(lowestScannedUid > 1 ? { nextCursor: `uid:${lowestScannedUid}` } : {}) };
@@ -663,7 +695,9 @@ export class GmailConnector {
   }
 
   async createDraft(input: GmailOutboundBody): Promise<{ draftId: string; accountEmail: string }> {
+    if (this.stopped) throw new Error("Email connector is stopped");
     return this.withImapSession(async (client, _info, creds) => {
+      if (this.stopped) throw new Error("Email connector is stopped");
       const { raw, messageId } = buildRfc5322Message({ ...input, from: creds.accountEmail, includeBccHeader: true });
       const res = await client.appendDraft(raw, GMAIL_DRAFTS_MAILBOX);
       return { draftId: res.draftUid ? `draft_uid_${res.draftUid}` : messageId.replace(/[<>]/g, ""), accountEmail: creds.accountEmail };
@@ -671,10 +705,11 @@ export class GmailConnector {
   }
 
   async sendDirect(input: GmailOutboundBody): Promise<{ messageId: string; accountEmail: string }> {
+    if (this.stopped) throw new Error("Email connector is stopped");
     const creds = this.store.loadCredentials();
     if (!creds) throw new Error("Gmail account is not connected");
     const res = await this.smtpClient().sendMessage(creds.accountEmail, creds.appPassword, { ...input, from: creds.accountEmail, includeBccHeader: false });
-    this.store.recordSentMessageId(res.messageId);
+    if (!this.stopped) this.store.recordSentMessageId(res.messageId);
     return { messageId: res.messageId, accountEmail: creds.accountEmail };
   }
 }
