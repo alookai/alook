@@ -1375,7 +1375,7 @@ body[data-tn-page-mode="dark"] {
 [data-slot="community-server-rail-tasks"][data-open="true"] [data-slot="rail-tasks-glyph"] { transform: translateY(-1px) scale(1.06); }
 [data-slot="community-server-rail-tasks"]:active [data-slot="rail-tasks-glyph"] { transform: scale(0.96); }
 
-.alook-tn :is([data-slot="active-sessions-live-header"], [data-slot="bot-tasks-overview-header"]) {
+.alook-tn [data-slot="active-sessions-live-header"] {
   border-bottom: 1px dashed color-mix(in oklab, var(--tn-line) 85%, transparent) !important;
 }
 
@@ -1386,6 +1386,11 @@ body[data-tn-page-mode="dark"] {
   line-height: 1.2 !important;
   letter-spacing: -0.01em !important;
   color: var(--foreground) !important;
+}
+
+.alook-tn [data-slot="bot-tasks-overview-heading"] {
+  font-size: 1.25rem !important;
+  line-height: 1.15 !important;
 }
 
 .alook-tn [data-community-rail] > nav,

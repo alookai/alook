@@ -92,18 +92,16 @@
   .taskChip:hover .taskChipArrow { transform: translate3d(2px, -2px, 0); color: var(--foreground); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .taskChip, .taskChipArrow, .overviewGroupToggleBar, .overviewRow, .overviewGroupChevron { transition: none !important; }
+  .taskChip, .taskChipArrow, .overviewRow { transition: none !important; }
   .taskChip:active { transform: none; }
 }
 
-/* ── Tasks Overview Card (Technostalgia sibling of ActiveSessions Live card) ── */
+/* ── Tasks Overview Card (Borderless header + 3-tab Switch Group + flat rows) ── */
 .overviewRoot {
   --tb-amber-text: #92400e;
-  --tb-tab-bg: color-mix(in oklab, var(--foreground) 2.6%, transparent);
-  --tb-tab-border: color-mix(in oklab, var(--tn-line, var(--border)) 58%, transparent);
   --tb-focal-bg: color-mix(in oklab, var(--tb-amber) 7%, transparent);
-  --tb-focal-hover-bg: color-mix(in oklab, var(--tb-amber) 12%, transparent);
-  --tb-hover-bg: color-mix(in oklab, var(--sidebar-accent) 65%, transparent);
+  --tb-focal-hover-bg: color-mix(in oklab, var(--tb-amber) 11.5%, transparent);
+  --tb-hover-bg: color-mix(in oklab, var(--sidebar-accent) 62%, transparent);
   --tb-avatar-ring: var(--tn-paper-raised, var(--popover));
   --tb-focal-avatar-ring: color-mix(in oklab, var(--tb-amber) 7%, var(--tn-paper-raised, var(--popover)));
 }
@@ -112,129 +110,98 @@
 :global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .overviewRoot,
 :global(.dark) .overviewRoot {
   --tb-amber-text: #fbbf24;
-  --tb-tab-bg: color-mix(in oklab, var(--foreground) 3.2%, transparent);
-  --tb-tab-border: color-mix(in oklab, var(--foreground) 8%, transparent);
   --tb-focal-bg: rgb(245 158 11 / 0.085);
-  --tb-focal-hover-bg: rgb(245 158 11 / 0.11);
+  --tb-focal-hover-bg: rgb(245 158 11 / 0.13);
+  --tb-hover-bg: rgb(255 255 255 / 0.055);
+  --tb-focal-avatar-ring: color-mix(in oklab, rgb(245 158 11) 8.5%, var(--tn-paper-raised, var(--popover)));
 }
 
-.overviewStatusDot {
+.overviewHeader {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.875rem 0.75rem 0.625rem;
+}
+
+.overviewSwitchWrap {
+  flex-shrink: 0;
+  min-width: 0;
+  padding: 0 0.75rem 0.375rem;
+}
+
+.overviewSwitchList {
+  display: grid !important;
+  width: 100% !important;
+  max-width: 100%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: center;
+  gap: 0.125rem;
+  padding: 0.1875rem;
+}
+
+.overviewSwitchTrigger {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3125rem;
+  padding: 0 0.375rem !important;
+  font-size: 0.75rem !important;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.overviewSwitchDot {
   width: 0.375rem;
   height: 0.375rem;
   flex-shrink: 0;
   border-radius: 9999px;
-}
-[data-task-group="blocked_by_you"] .overviewStatusDot {
   background: var(--tb-dot-bg);
-  box-shadow: var(--tb-dot-shadow);
-}
-[data-task-group="blocked"] .overviewStatusDot {
-  background: var(--tb-amber);
-  opacity: 0.72;
-}
-[data-task-group="running"] .overviewStatusDot {
-  background: var(--status-online);
-}
-[data-task-group="hold"] .overviewStatusDot {
-  background: color-mix(in oklab, var(--muted-foreground) 65%, transparent);
 }
 
-.overviewGroupRows {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  padding-bottom: 0.375rem;
-}
-
-.overviewGroupToggle,
-.overviewRow {
-  display: flex;
-  width: 100%;
-  min-height: 2.75rem;
-  border: 0;
-  border-radius: 0.5rem;
-  cursor: pointer;
-  background: transparent;
-}
-
-.overviewGroupToggle {
-  align-items: center;
-  padding: 0.5rem 0;
-  color: var(--muted-foreground);
-}
-
-.overviewGroupToggleBar {
-  display: flex;
-  width: 100%;
-  min-height: 1.75rem;
-  align-items: center;
-  gap: 0.375rem;
-  border-radius: 0.5rem;
-  border: 1px solid transparent;
-  padding: 0 0.625rem 0 0.375rem;
-  background: transparent;
-  transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out;
-}
-@media (min-width: 640px) {
-  .overviewGroupToggle {
-    min-height: 0;
-    padding: 0;
-  }
-  .overviewGroupToggleBar { min-height: 1.5rem; }
-  .overviewGroupToggle[aria-expanded="false"] .overviewGroupToggleBar { min-height: 1.75rem; }
-}
-.overviewGroupToggle[aria-expanded="false"] .overviewGroupToggleBar {
-  border-color: var(--tb-tab-border);
-  background: var(--tb-tab-bg);
-}
-
-.overviewGroupTitle {
-  font-size: 0.75rem;
-  font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: -0.005em;
-}
-
-.overviewGroupCount,
-.overviewRowTime {
+.overviewSwitchCount {
   flex-shrink: 0;
   font-family: var(--font-sans);
   font-size: 0.6875rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.overviewGroupCount {
-  margin-left: auto;
   font-weight: 500;
   line-height: 1;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.68;
 }
 
-[data-task-group="blocked_by_you"] :is(.overviewGroupTitle, .overviewGroupCount) {
+.overviewSwitchCountUrgent {
   color: var(--tb-amber-text);
+  font-weight: 600;
+  opacity: 1;
 }
 
-.overviewGroupChevron {
-  width: 0.875rem;
-  height: 0.875rem;
-  flex-shrink: 0;
-  color: color-mix(in oklab, var(--muted-foreground) 72%, transparent);
-  transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.overviewGroupToggle[aria-expanded="true"] .overviewGroupChevron {
-  transform: rotate(90deg);
+.overviewList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
 }
 
 .overviewRow {
+  display: flex;
+  width: 100%;
   min-width: 0;
+  min-height: 2.75rem;
   align-items: flex-start;
   gap: 0.625rem;
-  padding: 0.5625rem 0.5rem;
+  border: 0;
+  border-radius: 0.625rem;
+  padding: 0.5625rem 0.625rem;
   text-align: left;
+  cursor: pointer;
+  background: transparent;
   transition: background-color 140ms ease-out;
 }
 @media (min-width: 640px) {
   .overviewRow {
-    padding: 0.4375rem 0.375rem;
+    min-height: 0;
+    padding: 0.5rem;
   }
 }
 .overviewRow[data-blocked-by-you="true"] {
@@ -242,19 +209,12 @@
   --tb-avatar-ring: var(--tb-focal-avatar-ring);
 }
 .overviewRow[data-task-status="hold"] .overviewRowTitle {
-  color: color-mix(in oklab, var(--foreground) 78%, transparent);
+  color: color-mix(in oklab, var(--foreground) 76%, transparent);
 }
 .overviewRow[data-task-status="hold"] .overviewRowAvatar {
-  opacity: 0.78;
+  opacity: 0.76;
 }
 @media (hover: hover) and (pointer: fine) {
-  .overviewGroupToggle:hover .overviewGroupToggleBar {
-    background: var(--tb-hover-bg);
-    color: var(--foreground);
-  }
-  .overviewGroupToggle[aria-expanded="false"]:hover .overviewGroupToggleBar {
-    border-color: var(--tn-line, var(--border));
-  }
   .overviewRow:hover {
     background: var(--tb-hover-bg);
   }
@@ -268,7 +228,6 @@
     opacity: 1;
   }
 }
-.overviewGroupToggle:focus-visible,
 .overviewRow:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--ring);
@@ -296,14 +255,21 @@
   flex-direction: column;
 }
 
-/* Cluster 1 — Source Message (tight 1px gap; matches 32px sender avatar height) */
+/* Cluster 1 — Source Message (channel + participating bots left, time right) */
 .overviewRowKicker {
   display: flex;
   width: 100%;
   min-width: 0;
-  align-items: baseline;
-  justify-content: space-between;
+  align-items: center;
   gap: 0.5rem;
+}
+
+.overviewRowKickerMain {
+  display: inline-flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 0.375rem;
 }
 
 .overviewRowTitle,
@@ -315,20 +281,24 @@
 }
 
 .overviewRowLocation {
-  flex: 1 1 auto;
   font-size: 0.6875rem;
   line-height: 1.25;
   color: color-mix(in oklab, var(--muted-foreground) 80%, transparent);
 }
 
 .overviewRowTime {
+  margin-left: auto;
+  flex-shrink: 0;
   white-space: nowrap;
+  font-family: var(--font-sans);
+  font-size: 0.6875rem;
   line-height: 1.25;
-  color: color-mix(in oklab, var(--muted-foreground) 80%, transparent);
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in oklab, var(--muted-foreground) 72%, transparent);
 }
 
 .overviewRowTitle {
-  margin-top: 0.0625rem;
+  margin-top: 0.125rem;
   width: 100%;
   font-size: 0.8125rem;
   font-weight: 500;
@@ -336,7 +306,7 @@
   color: var(--foreground);
 }
 
-/* Inter-cluster gap (7px) -> Cluster 2 — Bot Execution (tight 3px gap) */
+/* Inter-cluster gap (7px) -> Cluster 2 — Bot Execution */
 .overviewRowProgress {
   margin-top: 0.4375rem;
   width: 100%;
@@ -359,13 +329,12 @@
 }
 
 .overviewRowActors {
-  margin-top: 0.1875rem;
+  margin-top: 0.25rem;
   display: flex;
   width: 100%;
   min-width: 0;
   min-height: 1rem;
   align-items: center;
-  justify-content: space-between;
   gap: 0.5rem;
   font-size: 0.6875rem;
   line-height: 1.3;
@@ -379,7 +348,6 @@
 }
 
 .overviewRowBots {
-  margin-left: auto;
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
@@ -392,13 +360,13 @@
 }
 
 .overviewRowBotItem + .overviewRowBotItem {
-  margin-left: -0.3125rem;
+  margin-left: -0.25rem;
 }
 
 .overviewRowBotExtra {
   margin-left: 0.1875rem;
   font-family: var(--font-sans);
-  font-size: 0.65625rem;
+  font-size: 0.625rem;
   font-weight: 500;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;

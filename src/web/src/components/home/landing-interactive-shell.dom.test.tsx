@@ -234,8 +234,8 @@ describe("interactive landing workspace", () => {
 
     await user.click(tasksTrigger)
     expect(await screen.findByTestId("community-server-rail-tasks-popover")).toBeVisible()
-    expect(await screen.findByText("Blocked by you")).toBeVisible()
-    await user.click(screen.getByTestId("overview-group-toggle-hold"))
+    expect(await screen.findByTestId("overview-tab-needs_you")).toBeVisible()
+    await user.click(screen.getByTestId("overview-tab-hold"))
     expect(screen.getByText("Held by")).toBeVisible()
     await user.click(screen.getByTestId("overview-task-row-demo-task-coffee-pins"))
     expect(screen.queryByTestId("community-server-rail-tasks-popover")).toBeNull()

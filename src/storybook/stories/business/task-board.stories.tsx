@@ -517,27 +517,45 @@ export const DesktopTasksCardLight: Story = {
       return el
     })
     const header = popover.querySelector<HTMLElement>('[data-slot="bot-tasks-overview-header"]')!
-    const closeBtn = popover.querySelector<HTMLElement>('[data-slot="bot-tasks-overview-close"]')!
-    const byYouToggle = popover.querySelector<HTMLElement>('[data-testid="overview-group-toggle-blocked_by_you"]')!
-    const blockedToggle = popover.querySelector<HTMLElement>('[data-testid="overview-group-toggle-blocked"]')!
-    const runningToggle = popover.querySelector<HTMLElement>('[data-testid="overview-group-toggle-running"]')!
-    const chevron = byYouToggle.querySelector<SVGElement>("svg")!
+    const heading = popover.querySelector<HTMLElement>('[data-slot="bot-tasks-overview-heading"]')!
+    const tabsList = popover.querySelector<HTMLElement>('[data-testid="overview-status-tabs"]')!
+    const needsYouTab = popover.querySelector<HTMLElement>('[data-testid="overview-tab-needs_you"]')!
+    const activeTab = popover.querySelector<HTMLElement>('[data-testid="overview-tab-active"]')!
+    const holdTab = popover.querySelector<HTMLElement>('[data-testid="overview-tab-hold"]')!
     await expect(popover.offsetWidth).toBe(320)
     await expect(header.textContent?.trim()).toBe("Tasks")
+    await expect(getComputedStyle(header).borderBottomWidth).toBe("0px")
+    await expect(needsYouTab.getAttribute("aria-selected")).toBe("true")
+    await expect(tabsList.scrollWidth).toBeLessThanOrEqual(tabsList.clientWidth + 1)
+
+    // Verify 0.5px optical left alignment between Tasks heading, Switch Group track, and first task row
     await waitFor(async () => {
-      const closeCenter = closeBtn.getBoundingClientRect().left + closeBtn.getBoundingClientRect().width / 2
-      const chevronCenter = chevron.getBoundingClientRect().left + chevron.getBoundingClientRect().width / 2
-      await expect(Math.abs(closeCenter - chevronCenter)).toBeLessThanOrEqual(0.5)
+      const firstRow = popover.querySelector<HTMLElement>('[data-slot="overview-task-row"]')!
+      const headingLeft = heading.getBoundingClientRect().left
+      const trackLeft = tabsList.getBoundingClientRect().left
+      const rowLeft = firstRow.getBoundingClientRect().left
+      await expect(Math.abs(headingLeft - trackLeft)).toBeLessThanOrEqual(0.5)
+      await expect(Math.abs(rowLeft - trackLeft)).toBeLessThanOrEqual(0.5)
     })
 
-    // Verify v4 layout invariants: kicker above title, flush-left Note Line 2, and +1 bot overflow
-    const multiBotRow = popover.querySelector<HTMLElement>('[data-testid="overview-task-row-msg-standup"]')!
+    // Switch to Active tab and verify #10099 layout: bots right after channel in kicker, no lonely actors footer on Running
+    activeTab.click()
+    const multiBotRow = await waitFor(() => {
+      const row = popover.querySelector<HTMLElement>('[data-testid="overview-task-row-msg-standup"]')
+      if (!row) throw new Error("Waiting for Active tab rows")
+      return row
+    })
     const locEl = multiBotRow.querySelector<HTMLElement>('[data-slot="overview-task-location"]')!
+    const botsEl = multiBotRow.querySelector<HTMLElement>('[data-slot="overview-task-bots"]')!
     const titleEl = multiBotRow.querySelector<HTMLElement>('[data-slot="overview-task-title"]')!
     const locRect = locEl.getBoundingClientRect()
+    const botsRect = botsEl.getBoundingClientRect()
     const titleRect = titleEl.getBoundingClientRect()
     const progressEl = multiBotRow.querySelector<HTMLElement>('[data-slot="overview-task-progress"]')!
     await expect(locRect.bottom).toBeLessThanOrEqual(titleRect.top + 1)
+    await expect(botsRect.left).toBeGreaterThanOrEqual(locRect.right - 1)
+    await expect(botsRect.bottom).toBeLessThanOrEqual(titleRect.top + 2)
+    await expect(multiBotRow.querySelector('[data-slot="overview-task-actors"]')).toBeNull()
     await expect(
       multiBotRow.querySelector<HTMLElement>('[data-slot="overview-task-bots-extra"]')?.textContent,
     ).toBe("+1")
@@ -549,26 +567,15 @@ export const DesktopTasksCardLight: Story = {
       await expect(Math.abs(line2Rect.left - titleRect.left)).toBeLessThanOrEqual(0.5)
     }
 
-    // Verify tight collapsed drawer stacking with zero hollow gap, then restore expanded state
-    byYouToggle.click()
-    blockedToggle.click()
-    runningToggle.click()
+    // Switch to On hold and back to Needs you
+    holdTab.click()
     await waitFor(async () => {
-      await expect(byYouToggle.getAttribute("aria-expanded")).toBe("false")
-      await expect(blockedToggle.getAttribute("aria-expanded")).toBe("false")
-      await expect(runningToggle.getAttribute("aria-expanded")).toBe("false")
+      await expect(holdTab.getAttribute("aria-selected")).toBe("true")
+      await expect(popover.querySelector('[data-testid="overview-task-row-msg-hold-billing"]')).not.toBeNull()
     })
-    const gap1 = blockedToggle.getBoundingClientRect().top - byYouToggle.getBoundingClientRect().bottom
-    const gap2 = runningToggle.getBoundingClientRect().top - blockedToggle.getBoundingClientRect().bottom
-    await expect(gap1).toBeGreaterThanOrEqual(2)
-    await expect(gap1).toBeLessThanOrEqual(6)
-    await expect(gap2).toBeGreaterThanOrEqual(2)
-    await expect(gap2).toBeLessThanOrEqual(6)
-    byYouToggle.click()
-    blockedToggle.click()
-    runningToggle.click()
+    needsYouTab.click()
     await waitFor(async () => {
-      await expect(byYouToggle.getAttribute("aria-expanded")).toBe("true")
+      await expect(needsYouTab.getAttribute("aria-selected")).toBe("true")
     })
   },
 }
@@ -579,7 +586,7 @@ export const DesktopTasksCardDark: Story = {
   play: async ({ canvasElement }) => {
     await waitFor(async () => {
       await expect(document.documentElement.classList.contains("dark") || Boolean(canvasElement.closest('[data-tn-mode="dark"]'))).toBe(true)
-      await expect(document.querySelector('[data-task-group="blocked_by_you"]')).not.toBeNull()
+      await expect(document.querySelector('[data-testid="overview-tab-needs_you"]')).not.toBeNull()
     })
   },
 }
@@ -605,38 +612,29 @@ export const MobileTasksCardDark: Story = {
       || Boolean(canvasElement.closest('[data-tn-mode="dark"]')),
     ).toBe(true)
 
-    const byYou = popover.querySelector<HTMLElement>('[data-testid="overview-group-toggle-blocked_by_you"]')!
-    const blocked = popover.querySelector<HTMLElement>('[data-testid="overview-group-toggle-blocked"]')!
+    const tabsList = popover.querySelector<HTMLElement>('[data-testid="overview-status-tabs"]')!
+    const needsYouTab = popover.querySelector<HTMLElement>('[data-testid="overview-tab-needs_you"]')!
+    const activeTab = popover.querySelector<HTMLElement>('[data-testid="overview-tab-active"]')!
     const rows = [...popover.querySelectorAll<HTMLElement>('[data-slot="overview-task-row"]')]
     const firstRow = rows[0]!
-    const byYouRect = byYou.getBoundingClientRect()
+    const tabsRect = tabsList.getBoundingClientRect()
     const rowRect = firstRow.getBoundingClientRect()
-    await expect(byYouRect.height).toBeGreaterThanOrEqual(44)
-    await expect(byYouRect.bottom).toBeLessThanOrEqual(rowRect.top + 0.5)
+    await expect(tabsRect.height).toBeGreaterThanOrEqual(44)
+    await expect(tabsList.scrollWidth).toBeLessThanOrEqual(tabsList.clientWidth + 1)
+    await expect(tabsRect.bottom).toBeLessThanOrEqual(rowRect.top + 0.5)
     await expect(rowRect.bottom).toBeLessThanOrEqual(rows[1]!.getBoundingClientRect().top + 0.5)
     const rowTopHit = document.elementFromPoint(rowRect.left + 24, rowRect.top + 2)
     await expect(rowTopHit?.closest('[data-slot="overview-task-row"]')).toBe(firstRow)
 
-    // Adjacent collapsed headers must keep >=44px non-overlapping hit boxes
-    byYou.click()
-    blocked.click()
+    // Switch between tabs cleanly on mobile touch viewport
+    activeTab.click()
     await waitFor(async () => {
-      await expect(byYou.getAttribute("aria-expanded")).toBe("false")
-      await expect(blocked.getAttribute("aria-expanded")).toBe("false")
+      await expect(activeTab.getAttribute("aria-selected")).toBe("true")
+      await expect(popover.querySelector('[data-testid="overview-task-row-msg-standup"]')).not.toBeNull()
     })
-    const c1 = byYou.getBoundingClientRect()
-    const c2 = blocked.getBoundingClientRect()
-    await expect(c1.height).toBeGreaterThanOrEqual(44)
-    await expect(c2.height).toBeGreaterThanOrEqual(44)
-    await expect(c2.top).toBeGreaterThanOrEqual(c1.bottom - 0.5)
-    await expect(document.elementFromPoint(c1.left + 24, c1.bottom - 2)?.closest("button")).toBe(byYou)
-    await expect(document.elementFromPoint(c2.left + 24, c2.top + 2)?.closest("button")).toBe(blocked)
-
-    byYou.click()
-    blocked.click()
+    needsYouTab.click()
     await waitFor(async () => {
-      await expect(byYou.getAttribute("aria-expanded")).toBe("true")
-      await expect(blocked.getAttribute("aria-expanded")).toBe("true")
+      await expect(needsYouTab.getAttribute("aria-selected")).toBe("true")
     })
   },
 }
