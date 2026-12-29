@@ -73,35 +73,23 @@
 
 .cardHalo {
   --h-t: color-mix(in oklab, var(--background) 84%, rgb(198 182 154));
-  --h-x: 50%;
-  --h-gx: 48%;
-  --h-ga: rgb(46 34 20 / 0.06);
-  --h-gb: rgb(46 34 20 / 0.025);
+  --h-g: rgb(46 34 20 / 0.06);
   --h-0: 86%;
-  --h-1: 82%;
-  --h-2: 58%;
-  --h-3: 30%;
-  --h-4: 10%;
-  --h-5: 2%;
+  --h-1: 58%;
+  --h-2: 24%;
+  --h-3: 6%;
   position: absolute;
   inset: -44px -40px -32px -40px;
   z-index: -1;
   pointer-events: none;
   background:
+    radial-gradient(42% 40% at 48% 50%, var(--h-g), transparent 86%),
     radial-gradient(
-      42% 40% at var(--h-gx) 50%,
-      var(--h-ga) 0%,
-      var(--h-gb) 56%,
-      transparent 86%
-    ),
-    radial-gradient(
-      49% 48% at var(--h-x) 51%,
-      color-mix(in oklab, var(--h-t) var(--h-0), transparent) 0%,
-      color-mix(in oklab, var(--h-t) var(--h-1), transparent) 52%,
-      color-mix(in oklab, var(--h-t) var(--h-2), transparent) 66%,
-      color-mix(in oklab, var(--h-t) var(--h-3), transparent) 78%,
-      color-mix(in oklab, var(--h-t) var(--h-4), transparent) 89%,
-      color-mix(in oklab, var(--h-t) var(--h-5), transparent) 95%,
+      49% 48% at 50% 51%,
+      color-mix(in oklab, var(--h-t) var(--h-0), transparent) 0% 52%,
+      color-mix(in oklab, var(--h-t) var(--h-1), transparent) 66%,
+      color-mix(in oklab, var(--h-t) var(--h-2), transparent) 81%,
+      color-mix(in oklab, var(--h-t) var(--h-3), transparent) 92%,
       transparent 100%
     );
 }
@@ -112,10 +100,6 @@
 
 @media (min-width: 640px) {
   .cardHalo {
-    --h-x: 49%;
-    --h-gx: 47%;
-    --h-ga: rgb(46 34 20 / 0.065);
-    --h-gb: rgb(46 34 20 / 0.028);
     inset: -64px -76px -44px -64px;
   }
 }
@@ -123,25 +107,11 @@
 :global(.dark) .cardHalo,
 :global([data-theme-mode="dark"]) .cardHalo {
   --h-t: rgb(4 4 6);
-  --h-ga: transparent;
-  --h-gb: transparent;
-  --h-0: 90%;
-  --h-1: 86%;
-  --h-2: 66%;
-  --h-3: 36%;
-  --h-4: 13%;
-  --h-5: 3%;
-}
-
-@media (min-width: 640px) {
-  :global(.dark) .cardHalo,
-  :global([data-theme-mode="dark"]) .cardHalo {
-    --h-0: 92%;
-    --h-1: 88%;
-    --h-2: 68%;
-    --h-3: 38%;
-    --h-4: 14%;
-  }
+  --h-g: transparent;
+  --h-0: 91%;
+  --h-1: 67%;
+  --h-2: 32%;
+  --h-3: 9%;
 }
 
 .mobileInboxSlot {
@@ -1024,22 +994,15 @@
 
 .rearSilhouetteAvatar {
   background: radial-gradient(
-    circle at 50% 50%,
-    var(--r-at, var(--r-w)) 0%,
-    var(--r-at, var(--r-w)) 44%,
-    color-mix(in oklab, var(--r-at, var(--r-w)) 42%, transparent) 72%,
-    transparent 100%
+    circle,
+    var(--r-at) 0% 44%,
+    color-mix(in oklab, var(--r-at) 42%, transparent) 72%,
+    transparent
   );
 }
 
 .rearSilhouetteBar {
-  background: linear-gradient(
-    to bottom,
-    transparent 0%,
-    var(--r-bi, var(--r-is)) 33%,
-    var(--r-bi, var(--r-is)) 67%,
-    transparent 100%
-  );
+  background: linear-gradient(transparent, var(--r-bi, var(--r-is)) 33% 67%, transparent);
 }
 
 .deckCardRearFooter {
