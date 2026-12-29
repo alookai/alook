@@ -166,7 +166,7 @@ export function renderAlookBadgeSvg(left: string, right: string): string {
 
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${totalWidth}" height="${BADGE_HEIGHT}" `,
-    `role="img" aria-label="${accessibleLabel}">`,
+    `viewBox="0 0 ${totalWidth} ${BADGE_HEIGHT}" role="img" aria-label="${accessibleLabel}">`,
     `<title>${accessibleLabel}</title>`,
     `<linearGradient id="alook-badge-gloss" x2="0" y2="100%">`,
     `<stop offset="0" stop-color="#bbb" stop-opacity=".1"/>`,
@@ -201,22 +201,45 @@ export function buildAlookBadgeDataUri(labels: AlookBadgeLabels = {}): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(renderAlookBadgeSvg(left, right))}`
 }
 
-function encodeBadgePathSegment(segment: string): string {
+function encodeBadgeComponent(segment: string): string {
   return encodeURIComponent(segment)
     .replaceAll("(", "%28")
     .replaceAll(")", "%29")
 }
 
+function needsBadgeQueryForm(label: string): boolean {
+  return label === "." || label === ".." || label.includes("/") || label.includes("\\")
+}
+
+function sanitizeSafeInviteUrl(rawUrl: string): string {
+  let cleaned = ""
+  for (const ch of rawUrl) {
+    const cp = ch.codePointAt(0)!
+    if (cp <= 0x20 || (cp >= 0x7f && cp <= 0x9f) || ch.trim() === "") continue
+    cleaned += ch
+  }
+  if ((cleaned.startsWith("/") && !cleaned.startsWith("//")) || /^https?:\/\//i.test(cleaned)) {
+    return cleaned
+  }
+  throw new Error("Unsupported invite URL scheme")
+}
+
 export function buildAlookBadgeUrl(origin: string, labels: AlookBadgeLabels = {}): string {
   const base = origin.replace(/\/+$/, "")
   const { left, right } = resolveBadgeLabels(labels)
+  if (needsBadgeQueryForm(left) || needsBadgeQueryForm(right)) {
+    return (
+      `${base}${BADGE_PATH_PREFIX}`
+      + `?left=${encodeBadgeComponent(left)}&right=${encodeBadgeComponent(right)}`
+    )
+  }
   if (left === DEFAULT_BADGE_LEFT_LABEL && right === DEFAULT_BADGE_RIGHT_LABEL) {
     return `${base}${BADGE_PATH_PREFIX}`
   }
   if (left === DEFAULT_BADGE_LEFT_LABEL) {
-    return `${base}${BADGE_PATH_PREFIX}/${encodeBadgePathSegment(right)}`
+    return `${base}${BADGE_PATH_PREFIX}/${encodeBadgeComponent(right)}`
   }
-  return `${base}${BADGE_PATH_PREFIX}/${encodeBadgePathSegment(left)}/${encodeBadgePathSegment(right)}`
+  return `${base}${BADGE_PATH_PREFIX}/${encodeBadgeComponent(left)}/${encodeBadgeComponent(right)}`
 }
 
 export function buildInviteBadgeMarkdown(
@@ -226,11 +249,16 @@ export function buildInviteBadgeMarkdown(
 ): string {
   const { left, right } = resolveBadgeLabels(labels)
   const badgeUrl = buildAlookBadgeUrl(origin, { left, right })
+  const safeInviteUrl = sanitizeSafeInviteUrl(inviteUrl)
+    .replaceAll("(", "%28")
+    .replaceAll(")", "%29")
+    .replaceAll("|", "%7C")
   const alt = `${left}: ${right}`
     .replaceAll("\\", "\\\\")
     .replaceAll("[", "\\[")
     .replaceAll("]", "\\]")
-  return `[![${alt}](${badgeUrl})](${inviteUrl})`
+    .replaceAll("|", "\\|")
+  return `[![${alt}](${badgeUrl})](${safeInviteUrl})`
 }
 
 export function buildInviteBadgeHtml(
@@ -240,6 +268,7 @@ export function buildInviteBadgeHtml(
 ): string {
   const { left, right } = resolveBadgeLabels(labels)
   const badgeUrl = buildAlookBadgeUrl(origin, { left, right })
+  const safeInviteUrl = sanitizeSafeInviteUrl(inviteUrl)
   const alt = escapeXml(`${left}: ${right}`)
-  return `<a href="${escapeXml(inviteUrl)}"><img src="${escapeXml(badgeUrl)}" alt="${alt}" /></a>`
+  return `<a href="${escapeXml(safeInviteUrl)}"><img src="${escapeXml(badgeUrl)}" alt="${alt}" /></a>`
 }

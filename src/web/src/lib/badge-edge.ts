@@ -20,7 +20,7 @@ export const BADGE_CACHE_PATH_PREFIX = "/__badge-edge-cache"
 export const MAX_HOT_BADGE_CACHE = 256
 
 // Bump on any SVG markup, favicon, palette, or glyph-width change to bust cached ETags/PoP entries.
-const BADGE_CACHE_VERSION = "v1"
+const BADGE_CACHE_VERSION = "v2"
 
 const MAX_RAW_LABEL_CHARS = 1024
 const MAX_QUERY_KEY_CHARS = 15

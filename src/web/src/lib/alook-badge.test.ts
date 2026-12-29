@@ -82,6 +82,18 @@ describe("alook-badge", () => {
     expect(svg).toContain(`fill="${BADGE_RIGHT_BG}"`)
     expect(svg).toContain(ALOOK_FAVICON_32_PNG_BASE64)
     expect(svg).toContain('aria-label="A &amp; &lt;B&gt;: &quot;Join&quot; &apos;us&apos;"')
+    const dims = svg.match(/width="(\d+)" height="20" viewBox="0 0 (\d+) 20"/)
+    expect(dims).not.toBeNull()
+    expect(dims?.[1]).toBe(dims?.[2])
+
+    const longSvg = renderAlookBadgeSvg(
+      "W".repeat(MAX_BADGE_LABEL_CODE_POINTS),
+      "J".repeat(MAX_BADGE_LABEL_CODE_POINTS),
+    )
+    const longDims = longSvg.match(/width="(\d+)" height="20" viewBox="0 0 (\d+) 20"/)
+    expect(longDims).not.toBeNull()
+    expect(longDims?.[1]).toBe(longDims?.[2])
+    expect(Number(longDims?.[1])).toBeGreaterThan(390)
 
     const uri = buildAlookBadgeDataUri({ left: "Preview studio", right: "Join" })
     expect(uri.startsWith("data:image/svg+xml;charset=utf-8,")).toBe(true)
@@ -110,24 +122,84 @@ describe("alook-badge", () => {
     ).toBe("https://alook.ai/badge/%E7%A0%94%E7%A9%B6%E7%A4%BE/%E5%8A%A0%E5%85%A5%20%F0%9F%9A%80")
   })
 
-  it("escapes Markdown alt brackets/backslashes and keeps parentheses safe in URLs", () => {
+  it("switches to canonical query form for dot-segments, slashes, and backslashes", () => {
+    const cases: Array<{ left: string; right: string; expected: string }> = [
+      {
+        left: ".",
+        right: "Join",
+        expected: "https://alook.ai/badge?left=.&right=Join",
+      },
+      {
+        left: "..",
+        right: "Join",
+        expected: "https://alook.ai/badge?left=..&right=Join",
+      },
+      {
+        left: "Alook",
+        right: "..",
+        expected: "https://alook.ai/badge?left=Alook&right=..",
+      },
+      {
+        left: "CI/CD",
+        right: "Join (Now)",
+        expected: "https://alook.ai/badge?left=CI%2FCD&right=Join%20%28Now%29",
+      },
+      {
+        left: "a\\b",
+        right: "Join",
+        expected: "https://alook.ai/badge?left=a%5Cb&right=Join",
+      },
+      {
+        left: "Foo/..",
+        right: "Alook\\Edge",
+        expected: "https://alook.ai/badge?left=Foo%2F..&right=Alook%5CEdge",
+      },
+    ]
+
+    for (const item of cases) {
+      const built = buildAlookBadgeUrl("https://alook.ai", { left: item.left, right: item.right })
+      expect(built).toBe(item.expected)
+      const parsed = new URL(built)
+      expect(parsed.pathname).toBe("/badge")
+      expect(parsed.searchParams.get("left")).toBe(item.left)
+      expect(parsed.searchParams.get("right")).toBe(item.right)
+    }
+  })
+
+  it("escapes Markdown alt brackets, pipes, backslashes, and sanitizes invite URLs", () => {
     const invite = "https://alook.ai/c/invite/nC7ax53lwm"
     expect(
       buildInviteBadgeMarkdown(invite, "https://alook.ai", {
-        left: "A & B [Dev] (1)\\x",
-        right: "Join [Now]",
+        left: "A | B [Dev] (1)\\x",
+        right: "Join | [Now]",
       }),
     ).toBe(
-      "[![A & B \\[Dev\\] (1)\\\\x: Join \\[Now\\]]"
-        + "(https://alook.ai/badge/A%20%26%20B%20%5BDev%5D%20%281%29%5Cx/Join%20%5BNow%5D)]"
+      "[![A \\| B \\[Dev\\] (1)\\\\x: Join \\| \\[Now\\]]"
+        + "(https://alook.ai/badge?left=A%20%7C%20B%20%5BDev%5D%20%281%29%5Cx&right=Join%20%7C%20%5BNow%5D)]"
         + "(https://alook.ai/c/invite/nC7ax53lwm)",
+    )
+    expect(
+      buildInviteBadgeMarkdown(
+        "  https://alook.ai/c/invite/tok(1)\r\n\t|extra ",
+        "https://alook.ai",
+        { left: "Alook | Team", right: "Join" },
+      ),
+    ).toBe(
+      "[![Alook \\| Team: Join](https://alook.ai/badge/Alook%20%7C%20Team/Join)]"
+        + "(https://alook.ai/c/invite/tok%281%29%7Cextra)",
     )
     expect(buildInviteBadgeMarkdown(invite, "https://alook.ai")).toBe(
       "[![Alook: Join us](https://alook.ai/badge)](https://alook.ai/c/invite/nC7ax53lwm)",
     )
+    expect(buildInviteBadgeMarkdown("/c/invite/rel123", "https://alook.ai")).toBe(
+      "[![Alook: Join us](https://alook.ai/badge)](/c/invite/rel123)",
+    )
+    expect(() => buildInviteBadgeMarkdown("javascript:alert(1)", "https://alook.ai")).toThrow(
+      "Unsupported invite URL scheme",
+    )
   })
 
-  it("produces XSS-safe HTML snippets with escaped href, src, and alt attributes", () => {
+  it("produces XSS-safe HTML snippets and rejects unsafe invite URL schemes", () => {
     const html = buildInviteBadgeHtml(
       'https://alook.ai/c/invite/tok?x="><script>',
       "https://alook.ai",
@@ -143,5 +215,22 @@ describe("alook-badge", () => {
       '<a href="https://alook.ai/c/invite/tok">'
         + '<img src="https://alook.ai/badge" alt="Alook: Join us" /></a>',
     )
+    expect(buildInviteBadgeHtml(" /c/invite/rel\n123 ", "https://alook.ai")).toBe(
+      '<a href="/c/invite/rel123">'
+        + '<img src="https://alook.ai/badge" alt="Alook: Join us" /></a>',
+    )
+
+    for (const unsafe of [
+      "javascript:alert(1)",
+      "  Java\n\tScript:alert(1) ",
+      "data:text/html,<script>alert(1)</script>",
+      "vbscript:msgbox(1)",
+      "//evil.example/c/invite/tok",
+      "",
+    ]) {
+      expect(() => buildInviteBadgeHtml(unsafe, "https://alook.ai")).toThrow(
+        "Unsupported invite URL scheme",
+      )
+    }
   })
 })

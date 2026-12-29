@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { extractPngIcon } from "../../../../scripts/generate-readme-badges.mjs"
+import { buildAlookBadgeUrl } from "./alook-badge"
 import {
   ALOOK_FAVICON_32_PNG_BASE64,
   clearBadgeEdgeMemoryCacheForTest,
@@ -50,6 +51,7 @@ describe("badge-edge", () => {
     const svg = renderAlookBadgeSvg("Alook", "Join us")
     expect(svg).toContain('xmlns="http://www.w3.org/2000/svg"')
     expect(svg).toContain('height="20"')
+    expect(svg).toMatch(/width="(\d+)" height="20" viewBox="0 0 \1 20"/)
     expect(svg).toContain('role="img" aria-label="Alook: Join us"')
     expect(svg).toContain("<title>Alook: Join us</title>")
     expect(svg).toContain('fill="#1F1B18"')
@@ -139,7 +141,7 @@ describe("badge-edge", () => {
 
     expect(mock.put).toHaveBeenCalledTimes(1)
     expect((mock.put.mock.calls[0]?.[0] as Request).url).toBe(
-      "https://alook.ai/__badge-edge-cache/v1?l=Alook&r=Join%20us",
+      "https://alook.ai/__badge-edge-cache/v2?l=Alook&r=Join%20us",
     )
 
     // Subsequent equivalent URLs hit the Tier-1 in-isolate LRU without calling cache.match again.
@@ -178,6 +180,24 @@ describe("badge-edge", () => {
     )
     expect(slashRes.status).toBe(200)
     expect(await slashRes.text()).toContain('aria-label="CI/CD: Alook/Edge"')
+
+    // Round-trip parity: buildAlookBadgeUrl query form for dot-segments, slashes, and backslashes.
+    for (const [left, right] of [
+      [".", "Join"],
+      ["..", "Join"],
+      ["Alook", ".."],
+      ["CI/CD", "Join (Now)"],
+      ["a\\b", "Join"],
+      ["Foo/..", "Alook\\Edge"],
+    ] as const) {
+      const builtUrl = buildAlookBadgeUrl("https://alook.ai", { left, right })
+      const builtRes = await handleBadgeEdgeRequest(new Request(builtUrl), undefined, {
+        cache: null,
+      })
+      expect(builtRes.status, builtUrl).toBe(200)
+      expect(builtRes.headers.get("ETag")).toBe(computeBadgeEtag(left, right))
+      expect(await builtRes.text()).toContain(`aria-label="${left}: ${right}"`)
+    }
 
     // Literal "+" stays "+" in path segments, while query "+" decodes to space and "%2B" to "+".
     const pathPlus = await handleBadgeEdgeRequest(
@@ -343,7 +363,7 @@ describe("badge-edge", () => {
 
     // Concurrent PoP hits for the same key refresh LRU without duplicating entries.
     const mock = createMockCache()
-    mock.entries.set("https://alook.ai/__badge-edge-cache/v1?l=Alook&r=item-0", {
+    mock.entries.set("https://alook.ai/__badge-edge-cache/v2?l=Alook&r=item-0", {
       bytes: new TextEncoder().encode("<svg/>"),
       status: 200,
       headers: [],

@@ -214,7 +214,7 @@ describe("Web thin edge Worker workerd runtime", () => {
   it("blocks direct external requests to /__badge-edge-cache paths with 404 no-store", async () => {
     for (const blockedUrl of [
       "https://alook.ai/__badge-edge-cache",
-      "https://alook.ai/__badge-edge-cache/v1?l=Alook&r=Join%20us",
+      "https://alook.ai/__badge-edge-cache/v2?l=Alook&r=Join%20us",
     ]) {
       const blocked = await worker.fetch(new Request(blockedUrl))
       expect(blocked.status).toBe(404)
@@ -238,9 +238,9 @@ describe("Web thin edge Worker workerd runtime", () => {
     expect(svg).toContain('aria-label="Alook: Join us"')
     expect(svg).toContain('<image x="5" y="3" width="14" height="14" href="data:image/png;base64,')
     const etag = first.headers.get("ETag")!
-    expect(etag).toMatch(/^"v1-[0-9a-f]{16}"$/)
+    expect(etag).toMatch(/^"v2-[0-9a-f]{16}"$/)
 
-    const cacheUrl = "https://alook.ai/__badge-edge-cache/v1?l=Alook&r=Join%20us"
+    const cacheUrl = "https://alook.ai/__badge-edge-cache/v2?l=Alook&r=Join%20us"
     await vi.waitFor(async () => {
       const defaultCache = (caches as CacheStorage & { default: Cache }).default
       const cached = await defaultCache.match(new Request(cacheUrl))

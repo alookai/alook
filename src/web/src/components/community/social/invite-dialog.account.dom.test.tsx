@@ -8,7 +8,7 @@ import { channelResourceFixture } from "@/test/community-resource-fixtures"
 import { canonicalChannelMembershipRow, canonicalChannelRow } from "@/lib/community-db/schema"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 import { communityKeys } from "@/lib/query-keys"
-import { isValidAnalyticsSlug } from "@alook/shared/analytics"
+import { parseAnalyticsEvent } from "@alook/shared/analytics"
 import type { Friend } from "@/lib/community/models/people"
 import { ApiError } from "@/lib/errors"
 
@@ -26,7 +26,13 @@ const mocks = vi.hoisted(() => ({
   friendsData: { friends: [] as Friend[] } as { friends: Friend[] } | undefined,
   friendsIsError: false,
   friendsError: null as unknown,
-  invites: [] as Array<{ code: string; uses?: number; maxUses?: number | null; expiresAt?: string | null }>,
+  invites: [] as Array<{
+    code: string
+    uses?: number
+    maxUses?: number | null
+    expiresAt?: string | null
+    creatorId?: string | null
+  }>,
   invitesIsError: false,
   invitesError: null as unknown,
   invitesRefetch: vi.fn(),
@@ -328,6 +334,11 @@ it("uses toastApiError on send/add failures and shows classified error on custom
     expect(screen.getByRole("alert")).toHaveTextContent("You don't have permission."),
   )
   expect(screen.queryByText(/Ref:/)).toBeNull()
+
+  // Closing and reopening New link options clears the stale custom-link error
+  fireEvent.click(screen.getByRole("button", { name: "New link options" }))
+  fireEvent.click(screen.getByRole("button", { name: "New link options" }))
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument()
 })
 
 it("shows inline Copied on Copy without toast and uses toast.error / toast.success", async () => {
@@ -456,11 +467,10 @@ it("switches to Badge tab with defaults, live preview, Markdown/HTML copy, and W
     expect((await screen.findByLabelText("Left") as HTMLInputElement).value).toBe("Design Lab")
     expect((screen.getByLabelText("Right") as HTMLInputElement).value).toBe("Join")
 
-    // Verify every tracked WAE slug matches strict SLUG_RE
+    // Verify every tracked WAE event passes full parseAnalyticsEvent validation
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalled()
     for (const [evt] of mocks.trackAnalyticsEvent.mock.calls) {
-      expect(isValidAnalyticsSlug(evt.name)).toBe(true)
-      expect(isValidAnalyticsSlug(evt.surface)).toBe(true)
-      if (evt.target !== undefined) expect(isValidAnalyticsSlug(evt.target)).toBe(true)
+      expect(parseAnalyticsEvent(evt)).not.toBeNull()
     }
   } finally {
     if (prevClipboard) Object.defineProperty(navigator, "clipboard", prevClipboard)
@@ -468,13 +478,25 @@ it("switches to Badge tab with defaults, live preview, Markdown/HTML copy, and W
   }
 })
 
-it("shows expiring/limited badge guardrail and supports 1-click Use permanent with error recovery", async () => {
+it("shows expiring/limited badge guardrail and surfaces Use permanent errors without leaking state", async () => {
   const owner = await createCommunityQueryOwner()
   const futureExpiry = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
-  mocks.invites = [{ code: "exp-1", uses: 0, maxUses: 10, expiresAt: futureExpiry }]
+  const permErr = new ApiError(
+    "You don't have permission.",
+    403,
+    undefined,
+    "/api/community/servers/:id/invites",
+    { kind: "permission", code: "not_allowed", retryable: false, isJson: true, traceId: "req-perm-403" },
+  )
+  mocks.invites = [
+    { code: "exp-1", uses: 0, maxUses: 10, expiresAt: futureExpiry, creatorId: "viewer" },
+    { code: "other-perm", uses: 0, maxUses: null, expiresAt: null, creatorId: "other-admin" },
+  ]
   mocks.resolveInvite
     .mockResolvedValueOnce({ token: "exp-1" })
-    .mockRejectedValueOnce(new Error("transient"))
+    .mockRejectedValueOnce(permErr)
+    .mockRejectedValueOnce(new DOMException("aborted", "AbortError"))
+    .mockRejectedValueOnce(permErr)
     .mockResolvedValueOnce({ token: "perm-1" })
 
   const view = render(
@@ -488,21 +510,43 @@ it("shows expiring/limited badge guardrail and supports 1-click Use permanent wi
   fireEvent.click(await screen.findByRole("tab", { name: "Badge" }))
   expect(await screen.findByText("This link expires — use a permanent link.")).toBeInTheDocument()
 
-  // First attempt fails -> recovers cleanly without firing use_permanent analytics
+  // First attempt fails (does not reuse other-admin's permanent invite) -> toast + visible Badge alert
   fireEvent.click(screen.getByRole("button", { name: "Use permanent" }))
   await waitFor(() => expect(mocks.resolveInvite).toHaveBeenCalledTimes(2))
   expect(mocks.resolveInvite).toHaveBeenLastCalledWith(
     expect.objectContaining({ forceNew: true }),
     expect.any(Object),
   )
+  await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("You don't have permission."))
+  expect(screen.getByRole("alert")).toHaveTextContent("You don't have permission.")
+  expect(screen.queryByText(/Ref:/)).toBeNull()
   expect(mocks.trackAnalyticsEvent).not.toHaveBeenCalledWith(
     expect.objectContaining({ name: "invite_dialog.use_permanent" }),
   )
 
-  // Second attempt succeeds -> switches to permanent invite and hides guardrail
+  // Opening New link options clears the Badge error and never leaks it into custom options
+  fireEvent.click(screen.getByRole("button", { name: "New link options" }))
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole("button", { name: "New link options" }))
+
+  // Aborted request stays silent without toast or alert
+  mocks.toastError.mockClear()
+  fireEvent.click(screen.getByRole("button", { name: "Use permanent" }))
+  await waitFor(() => expect(mocks.resolveInvite).toHaveBeenCalledTimes(3))
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+  expect(mocks.toastError).not.toHaveBeenCalled()
+
+  // Switching tabs clears a visible Badge error cleanly
+  fireEvent.click(screen.getByRole("button", { name: "Use permanent" }))
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("You don't have permission."))
+  fireEvent.click(screen.getByRole("tab", { name: "Link" }))
+  fireEvent.click(screen.getByRole("tab", { name: "Badge" }))
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+
+  // Retry succeeds -> switches to newly created permanent invite and hides guardrail
   mocks.invites = [
-    { code: "perm-1", uses: 0, maxUses: null, expiresAt: null },
-    { code: "exp-1", uses: 0, maxUses: 10, expiresAt: futureExpiry },
+    { code: "perm-1", uses: 0, maxUses: null, expiresAt: null, creatorId: "viewer" },
+    { code: "exp-1", uses: 0, maxUses: 10, expiresAt: futureExpiry, creatorId: "viewer" },
   ]
   fireEvent.click(screen.getByRole("button", { name: "Use permanent" }))
   await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Switched to a permanent link"))
@@ -522,7 +566,7 @@ it("shows expiring/limited badge guardrail and supports 1-click Use permanent wi
   await waitFor(() => expect(screen.queryByText(/use a permanent link/)).not.toBeInTheDocument())
 
   // Limited-uses-only invite shows the limited hint variant
-  mocks.invites = [{ code: "lim-1", uses: 2, maxUses: 5, expiresAt: null }]
+  mocks.invites = [{ code: "lim-1", uses: 2, maxUses: 5, expiresAt: null, creatorId: "viewer" }]
   mocks.resolveInvite.mockResolvedValue({ token: "lim-1" })
   view.rerender(
     <CommunityTestProvider client={owner.client} registry={owner.registry}>
@@ -533,4 +577,48 @@ it("shows expiring/limited badge guardrail and supports 1-click Use permanent wi
   )
   fireEvent.click(await screen.findByRole("tab", { name: "Badge" }))
   expect(await screen.findByText("Limited uses — use a permanent link.")).toBeInTheDocument()
+
+  for (const [evt] of mocks.trackAnalyticsEvent.mock.calls) {
+    expect(parseAnalyticsEvent(evt)).not.toBeNull()
+  }
+})
+
+it("reuses an existing viewer-owned permanent invite on Use permanent with zero network calls", async () => {
+  const owner = await createCommunityQueryOwner()
+  const futureExpiry = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
+  mocks.invites = [
+    { code: "exp-only", uses: 0, maxUses: null, expiresAt: futureExpiry, creatorId: "viewer" },
+    { code: "perm-reused", uses: 4, maxUses: null, expiresAt: null, creatorId: "viewer" },
+  ]
+  mocks.resolveInvite.mockResolvedValue({ token: "exp-only" })
+
+  render(
+    <CommunityTestProvider client={owner.client} registry={owner.registry}>
+      <CurrentUserProvider initialUser={{ id: "viewer", email: "viewer@example.test", name: "Viewer" }}>
+        <InviteDialog open onOpenChange={() => {}} serverId="s4" serverName="Studio" />
+      </CurrentUserProvider>
+    </CommunityTestProvider>,
+  )
+
+  fireEvent.click(await screen.findByRole("tab", { name: "Badge" }))
+  expect(await screen.findByText("This link expires — use a permanent link.")).toBeInTheDocument()
+  expect(mocks.resolveInvite).toHaveBeenCalledTimes(1)
+
+  fireEvent.click(screen.getByRole("button", { name: "Use permanent" }))
+  await waitFor(() => expect(screen.queryByText(/use a permanent link/)).not.toBeInTheDocument())
+  expect(mocks.resolveInvite).toHaveBeenCalledTimes(1)
+  expect(mocks.toastSuccess).toHaveBeenCalledWith("Switched to a permanent link")
+  expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+    kind: "interaction",
+    name: "invite_dialog.use_permanent",
+    surface: "invite_dialog",
+  })
+
+  // Link tab immediately reflects the reused permanent invite code
+  fireEvent.click(screen.getByRole("tab", { name: "Link" }))
+  expect(screen.getByDisplayValue(/\/c\/invite\/perm-reused$/)).toBeInTheDocument()
+
+  for (const [evt] of mocks.trackAnalyticsEvent.mock.calls) {
+    expect(parseAnalyticsEvent(evt)).not.toBeNull()
+  }
 })

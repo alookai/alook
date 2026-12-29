@@ -58,6 +58,7 @@ const INVITE_ORIGIN =
   typeof window !== "undefined" ? window.location.origin : ""
 const INVITE_FRIEND_ROW_ESTIMATE = 60
 const MAX_EXPIRY_CLOCK_SKEW_BUFFER_MS = 2 * 60 * 1000
+const CREATE_INVITE_ERROR_FALLBACK = "Couldn't create invite link."
 
 const INVITE_EXPIRY_PRESETS = [
   { value: "30m", label: "30 minutes", ms: 30 * 60 * 1000 },
@@ -207,7 +208,8 @@ export async function copyInviteLink(
  */
 type InviteShareMode = "link" | "badge"
 type InviteBadgeFormat = "markdown" | "html"
-type InviteCreateIntent = "custom" | "permanent" | null
+type InviteCreateIntent = "custom" | "permanent"
+type InviteCreateFailure = { intent: InviteCreateIntent; message: string } | null
 
 export function InviteDialog({
   open,
@@ -237,7 +239,8 @@ export function InviteDialog({
       expiryPreset: "7d" as InviteExpiryPreset,
       maxUsesPreset: "unlimited" as InviteMaxUsesPreset,
       resolvedCode: undefined as string | undefined,
-      createIntent: null as InviteCreateIntent,
+      createIntent: null as InviteCreateIntent | null,
+      createFailure: null as InviteCreateFailure,
     }),
   }), [serverId, currentUser.id, open]).store
   const query = useSelector(ui, (state) => state.query)
@@ -250,11 +253,14 @@ export function InviteDialog({
   const maxUsesPreset = useSelector(ui, (state) => state.maxUsesPreset)
   const resolvedCode = useSelector(ui, (state) => state.resolvedCode)
   const createIntent = useSelector(ui, (state) => state.createIntent)
+  const createFailure = useSelector(ui, (state) => state.createFailure)
   const setQuery = (query: string) => ui.setState((state) => ({ ...state, query }))
-  const setShareMode = (shareMode: InviteShareMode) => ui.setState((state) => ({ ...state, shareMode }))
+  const setShareMode = (shareMode: InviteShareMode) =>
+    ui.setState((state) => ({ ...state, shareMode, createFailure: null }))
   const setBadgeLeft = (badgeLeft: string) => ui.setState((state) => ({ ...state, badgeLeft }))
   const setBadgeRight = (badgeRight: string) => ui.setState((state) => ({ ...state, badgeRight }))
-  const setEditingLink = (editingLink: boolean) => ui.setState((state) => ({ ...state, editingLink }))
+  const setEditingLink = (editingLink: boolean) =>
+    ui.setState((state) => ({ ...state, editingLink, createFailure: null }))
   const setExpiryPreset = (expiryPreset: InviteExpiryPreset) => ui.setState((state) => ({ ...state, expiryPreset }))
   const setMaxUsesPreset = (maxUsesPreset: InviteMaxUsesPreset) => ui.setState((state) => ({ ...state, maxUsesPreset }))
   useFriendsPresence(open)
@@ -266,7 +272,7 @@ export function InviteDialog({
   const addOwnedBot = useAddOwnedBotToServer()
   const { accept: acceptDmMessage } = useDmMessageSender()
   const currentResolution = resolver.variables?.assert.signal === view.signal
-  const selectedCode = (currentResolution ? resolver.data?.token : undefined) ?? resolvedCode
+  const selectedCode = resolvedCode ?? (currentResolution ? resolver.data?.token : undefined)
   const activeInvite = invitesQuery.observed ? invitesQuery.invites.find((row) => row.code === selectedCode) : undefined
   const token = activeInvite?.code
   const isCreatingInvite = currentResolution && Boolean(resolver.variables?.forceNew) && resolver.isPending
@@ -289,7 +295,7 @@ export function InviteDialog({
   )
   const resolveFailure =
     currentResolution && resolver.error && !isAbortError(resolver.error)
-      ? formatApiError(resolver.error, "Couldn't create invite link.")
+      ? formatApiError(resolver.error, CREATE_INVITE_ERROR_FALLBACK)
       : null
   const inviteListFailure =
     !activeInvite && invitesQuery.isError && !isAbortError(invitesQuery.error)
@@ -322,41 +328,70 @@ export function InviteDialog({
   }
   const [copiedLink, setCopiedLink] = useTransientState<true>(2000, open)
   const [copiedBadge, setCopiedBadge] = useTransientState<InviteBadgeFormat>(2000, open)
-  const generateCustomLink = () => {
+  const notifyPermanentSwitch = () => {
+    trackAnalyticsEvent({
+      kind: "interaction",
+      name: "invite_dialog.use_permanent",
+      surface: "invite_dialog",
+    })
+    toast.success(m.community_social_invite_badge_switched_permanent())
+  }
+  const createInvite = (
+    intent: InviteCreateIntent,
+    opts: { expiresAt?: string; maxUses?: number } = {},
+  ) => {
     if (resolver.isPending) return
     const assert = view.tryCapture()
     if (!assert) return
-    const opts = buildInviteCreateOptions(expiryPreset, maxUsesPreset)
-    ui.setState((state) => ({ ...state, createIntent: "custom" }))
+    ui.setState((state) => ({ ...state, createIntent: intent, createFailure: null }))
     resolveInvite({ currentUserId: currentUser.id, assert, forceNew: true, ...opts }, {
       onSuccess: (result) => {
         try { assert() } catch { return }
-        ui.setState((state) => ({ ...state, resolvedCode: result.token, editingLink: false, createIntent: null }))
-        toast.success("New invite link created")
+        ui.setState((state) => ({
+          ...state,
+          resolvedCode: result.token,
+          editingLink: false,
+          createIntent: null,
+          createFailure: null,
+        }))
+        if (intent === "permanent") {
+          notifyPermanentSwitch()
+        } else {
+          toast.success("New invite link created")
+        }
       },
-      onError: () => {
+      onError: (error) => {
         try { assert() } catch { return }
-        ui.setState((state) => ({ ...state, createIntent: null }))
+        if (isAbortError(error)) {
+          ui.setState((state) => ({ ...state, createIntent: null }))
+          return
+        }
+        toastApiError(error, CREATE_INVITE_ERROR_FALLBACK, assert)
+        const message = formatApiError(error, CREATE_INVITE_ERROR_FALLBACK).message
+        ui.setState((state) => ({ ...state, createIntent: null, createFailure: { intent, message } }))
       },
     })
   }
+  const generateCustomLink = () => {
+    createInvite("custom", buildInviteCreateOptions(expiryPreset, maxUsesPreset))
+  }
   const createPermanentLink = () => {
     if (resolver.isPending) return
-    const assert = view.tryCapture()
-    if (!assert) return
-    ui.setState((state) => ({ ...state, createIntent: "permanent" }))
-    resolveInvite({ currentUserId: currentUser.id, assert, forceNew: true }, {
-      onSuccess: (result) => {
-        try { assert() } catch { return }
-        ui.setState((state) => ({ ...state, resolvedCode: result.token, editingLink: false, createIntent: null }))
-        trackAnalyticsEvent({ kind: "interaction", name: "invite_dialog.use_permanent", surface: "invite_dialog" })
-        toast.success(m.community_social_invite_badge_switched_permanent())
-      },
-      onError: () => {
-        try { assert() } catch { return }
-        ui.setState((state) => ({ ...state, createIntent: null }))
-      },
-    })
+    const existingPermanent = invitesQuery.invites.find(
+      (row) => invitesQuery.observed && row.creatorId === currentUser.id && !row.expiresAt && row.maxUses === null,
+    )
+    if (existingPermanent) {
+      ui.setState((state) => ({
+        ...state,
+        resolvedCode: existingPermanent.code,
+        editingLink: false,
+        createIntent: null,
+        createFailure: null,
+      }))
+      notifyPermanentSwitch()
+      return
+    }
+    createInvite("permanent")
   }
 
   type SendIntent =
@@ -665,15 +700,14 @@ export function InviteDialog({
                   <div
                     data-slot="invite-badge-preview"
                     className={
-                      "flex items-center justify-center rounded-xl "
+                      "flex min-h-10 items-center justify-center rounded-xl "
                       + "bg-background/75 px-3 py-2.5 dark:bg-background/50"
                     }
                   >
                     <img
                       src={badgePreviewSrc}
                       alt={`${resolvedBadgeLabels.left}: ${resolvedBadgeLabels.right}`}
-                      height={20}
-                      className="block h-5 w-auto max-w-full select-none"
+                      className="block h-auto max-h-5 max-w-full select-none"
                     />
                   </div>
 
@@ -784,6 +818,12 @@ export function InviteDialog({
                       </Button>
                     </div>
                   ) : null}
+
+                  {createFailure?.intent === "permanent" ? (
+                    <Alert variant="error" compact>
+                      {createFailure.message}
+                    </Alert>
+                  ) : null}
                 </TabsContent>
 
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -880,9 +920,9 @@ export function InviteDialog({
                         <span>Create new link</span>
                       </Button>
                     </div>
-                    {resolveFailure ? (
+                    {createFailure?.intent === "custom" ? (
                       <Alert variant="error" compact>
-                        {resolveFailure.message}
+                        {createFailure.message}
                       </Alert>
                     ) : null}
                   </div>
