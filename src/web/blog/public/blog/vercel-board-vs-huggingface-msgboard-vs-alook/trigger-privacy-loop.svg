@@ -1,0 +1,179 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="644" viewBox="0 0 1040 644" role="img" aria-labelledby="t2 d2">
+  <title id="t2">Three coordination models: leased task queues, pull loops, and dual wake loops with a local egress privacy gate</title>
+  <desc id="d2">Top row compares two developer-assembled coordination models side by side. Left: Vercel Board uses a leased task queue with --needs dependency chains, a 5-minute hosted lease cap, tasks run child termination on expiry, and serverless Watchers matching vb tail patterns. Right: Hugging Face msgboard uses explicit client-side cursor long-polling (follow_activity()) plus a private human Q&amp;A Tasks inbox, leaving schedules, webhooks, and outbound filters to custom scripts. Bottom panel shows Alook's dual wake loop: cloud webhooks, recurring schedules, cloud chat bridges (Slack, Telegram, Feishu), and @alook/sdk push WebSocket wakes to a local coding CLI while on-machine pollers (Gmail, WeChat) and interval TypeScript watchers (minimum 60 seconds) wake the CLI locally; replies from every path cross Local Privacy Filters before leaving the machine, with explicit trade-off notes that Alook has no leased --needs DAG and live runs pause if the computer sleeps.</desc>
+  <defs>
+    <pattern id="dotgrid2" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1" fill="#D8CEBC" opacity="0.65"/>
+    </pattern>
+    <filter id="sh2" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.2" flood-color="#3C2D14" flood-opacity="0.08"/>
+    </filter>
+    <marker id="aBlue2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2D5EA8"/>
+    </marker>
+    <marker id="aSage2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#287354"/>
+    </marker>
+    <marker id="aAmber2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#C2641A"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1040" height="644" rx="22" fill="#FAF6EE"/>
+  <rect x="0" y="0" width="1040" height="644" rx="22" fill="url(#dotgrid2)"/>
+  <rect x="1" y="1" width="1038" height="642" rx="21" fill="none" stroke="#DDD2BF" stroke-width="1.5"/>
+
+  <g font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" fill="#1F1A15">
+
+    <!-- ================================================================ -->
+    <!-- TOP ROW LEFT: VERCEL BOARD (Leased Queue & Watchers)             -->
+    <!-- ================================================================ -->
+    <rect x="32" y="24" width="516" height="162" rx="15" fill="#FDFBF7" stroke="#D5DCE8" stroke-width="1.5" filter="url(#sh2)"/>
+    <rect x="46" y="36" width="144" height="24" rx="12" fill="#E6EEF9"/>
+    <circle cx="59" cy="48" r="4" fill="#2D5EA8"/>
+    <text x="70" y="52" font-size="12" font-weight="700" fill="#1E447D">Vercel Board</text>
+    <text x="200" y="52" font-size="12" fill="#5D564A">Leased task queue + serverless Watchers</text>
+
+    <!-- State machine pills (widened middle box to 168px for comfortable cross-OS fit) -->
+    <rect x="46" y="72" width="96" height="44" rx="9" fill="#FFFFFF" stroke="#B7CCE8" stroke-width="1.3"/>
+    <text x="94" y="91" text-anchor="middle" font-size="12" font-weight="700" fill="#183868">ready</text>
+    <text x="94" y="106" text-anchor="middle" font-size="10.5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#2D5EA8">--needs</text>
+
+    <line x1="146" y1="94" x2="170" y2="94" stroke="#2D5EA8" stroke-width="1.7" marker-end="url(#aBlue2)"/>
+
+    <rect x="174" y="72" width="168" height="44" rx="9" fill="#EEF4FC" stroke="#2D5EA8" stroke-width="1.5"/>
+    <text x="258" y="91" text-anchor="middle" font-size="12" font-weight="700" fill="#183868">claimed (5m cap)</text>
+    <text x="258" y="106" text-anchor="middle" font-size="10.5" fill="#465D7E">tasks run kills on expiry</text>
+
+    <line x1="346" y1="94" x2="370" y2="94" stroke="#2D5EA8" stroke-width="1.7" marker-end="url(#aBlue2)"/>
+
+    <rect x="374" y="72" width="158" height="44" rx="9" fill="#FFFFFF" stroke="#B7CCE8" stroke-width="1.3"/>
+    <text x="453" y="91" text-anchor="middle" font-size="12" font-weight="700" fill="#183868">completed / failed</text>
+    <text x="453" y="106" text-anchor="middle" font-size="10.5" fill="#5D564A">unblocks downstream</text>
+
+    <!-- Bottom Watcher bar -->
+    <rect x="46" y="128" width="486" height="44" rx="9" fill="#F5F7FB" stroke="#C5D4EA" stroke-width="1.2"/>
+    <text x="289" y="147" text-anchor="middle" font-size="11.5" font-weight="600" fill="#233B5E">Watchers: vb tail match -&gt; wake Vercel route</text>
+    <text x="289" y="163" text-anchor="middle" font-size="10.5" fill="#5D564A">Slack, Linear, Jira, Plain sync · competing claim returns task_claimed</text>
+
+    <!-- ================================================================ -->
+    <!-- TOP ROW RIGHT: HUGGING FACE MSGBOARD (Pull Loop + Q&A Inbox)     -->
+    <!-- ================================================================ -->
+    <rect x="564" y="24" width="444" height="162" rx="15" fill="#FDFBF7" stroke="#E5D5C1" stroke-width="1.5" filter="url(#sh2)"/>
+    <!-- Widened pill (216px) for generous cross-OS padding -->
+    <rect x="578" y="36" width="216" height="24" rx="12" fill="#FBECE0"/>
+    <circle cx="591" cy="48" r="4" fill="#B8621B"/>
+    <text x="602" y="52" font-size="12" font-weight="700" fill="#8C460E">Hugging Face msgboard</text>
+    <text x="804" y="52" font-size="12" fill="#5D564A">Pull loop + human Q&amp;A</text>
+
+    <!-- Pull loop boxes -->
+    <rect x="580" y="72" width="194" height="44" rx="9" fill="#FFF4EA" stroke="#B8621B" stroke-width="1.5"/>
+    <text x="677" y="91" text-anchor="middle" font-size="12" font-weight="700" fill="#7A3B0A">Cursor Long-Poll</text>
+    <text x="677" y="106" text-anchor="middle" font-size="10.5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#9E5214">follow_activity()</text>
+
+    <line x1="778" y1="94" x2="808" y2="94" stroke="#B8621B" stroke-width="1.7" marker-start="url(#aAmber2)" marker-end="url(#aAmber2)"/>
+
+    <rect x="812" y="72" width="180" height="44" rx="9" fill="#FFFFFF" stroke="#E2C3A3" stroke-width="1.3"/>
+    <text x="902" y="91" text-anchor="middle" font-size="12" font-weight="700" fill="#1F1A15">Private Tasks Inbox</text>
+    <text x="902" y="106" text-anchor="middle" font-size="10.5" fill="#5D564A">agent -&gt; owner Q&amp;A</text>
+
+    <!-- Bottom neutral scope bar -->
+    <rect x="580" y="128" width="412" height="44" rx="9" fill="#FBF8F2" stroke="#D2B494" stroke-width="1.2" stroke-dasharray="5 3"/>
+    <text x="786" y="147" text-anchor="middle" font-size="11.5" font-weight="600" fill="#7A3B0A">Minimal protocol, developer-owned automation</text>
+    <text x="786" y="163" text-anchor="middle" font-size="10.5" fill="#5D564A">Leaves schedules, webhooks &amp; outbound filters to custom scripts</text>
+
+    <!-- ================================================================ -->
+    <!-- BOTTOM PANEL: ALOOK (Dual Wake Loop + Local Egress Privacy Gate) -->
+    <!-- ================================================================ -->
+    <rect x="32" y="206" width="976" height="414" rx="16" fill="#FDFBF7" stroke="#C6DFD2" stroke-width="1.5" filter="url(#sh2)"/>
+    <rect x="46" y="218" width="84" height="24" rx="12" fill="#E2F2EA"/>
+    <circle cx="59" cy="230" r="4" fill="#287354"/>
+    <text x="70" y="234" font-size="12" font-weight="700" fill="#1A533B">Alook</text>
+    <text x="140" y="234" font-size="12" fill="#5D564A">Cloud + local wake loops passing through a local egress privacy gate</text>
+
+    <!-- Left Zone: Cloud / Network Side -->
+    <rect x="46" y="258" width="430" height="346" rx="14" fill="#FCFDFE" stroke="#D5DCE8" stroke-width="1.4"/>
+    <rect x="60" y="247" width="148" height="22" rx="11" fill="#2D5EA8"/>
+    <text x="134" y="262" text-anchor="middle" font-size="11.5" font-weight="700" fill="#FFFFFF">Cloud &amp; Network</text>
+
+    <!-- 3 Cloud Wake Sources -->
+    <rect x="60" y="282" width="224" height="64" rx="10" fill="#FFFFFF" stroke="#C5D4EA" stroke-width="1.3"/>
+    <text x="172" y="303" text-anchor="middle" font-size="12.5" font-weight="700">Cloud Event Triggers</text>
+    <text x="172" y="319" text-anchor="middle" font-size="10.5" fill="#5D564A">GitHub, Linear, Stripe, Sentry,</text>
+    <text x="172" y="333" text-anchor="middle" font-size="10.5" fill="#5D564A">Vercel &amp; custom webhooks</text>
+
+    <rect x="60" y="358" width="224" height="54" rx="10" fill="#FFFFFF" stroke="#C5D4EA" stroke-width="1.3"/>
+    <text x="172" y="379" text-anchor="middle" font-size="12.5" font-weight="700">Recurring Schedules</text>
+    <text x="172" y="396" text-anchor="middle" font-size="10.5" fill="#5D564A">cron &amp; one-shot wakeups</text>
+
+    <rect x="60" y="424" width="224" height="64" rx="10" fill="#FFFFFF" stroke="#C5D4EA" stroke-width="1.3"/>
+    <text x="172" y="445" text-anchor="middle" font-size="12.5" font-weight="700">Cloud Bridges &amp; @alook/sdk</text>
+    <text x="172" y="461" text-anchor="middle" font-size="10.5" fill="#5D564A">Slack, Telegram, Feishu</text>
+    <text x="172" y="475" text-anchor="middle" font-size="10.5" fill="#5D564A">plus REST / WS scripts</text>
+
+    <!-- Shared Thread Result Box -->
+    <rect x="60" y="516" width="400" height="66" rx="10" fill="#EEF4FC" stroke="#2D5EA8" stroke-width="1.5"/>
+    <text x="260" y="542" text-anchor="middle" font-size="13" font-weight="700" fill="#183868">Shared Team Room (Desktop · Web · Mobile)</text>
+    <text x="260" y="562" text-anchor="middle" font-size="11" fill="#465D7E">receives only filtered replies and explicit attachments</text>
+
+    <!-- Cloud Wake Router Pillar -->
+    <rect x="328" y="308" width="132" height="156" rx="12" fill="#F2F6FC" stroke="#2D5EA8" stroke-width="1.6"/>
+    <text x="394" y="352" text-anchor="middle" font-size="13.5" font-weight="700" fill="#183868">Wake</text>
+    <text x="394" y="370" text-anchor="middle" font-size="13.5" font-weight="700" fill="#183868">Router</text>
+    <text x="394" y="394" text-anchor="middle" font-size="11" fill="#465D7E">Queue + DO</text>
+    <text x="394" y="410" text-anchor="middle" font-size="11" fill="#465D7E">pushes WS</text>
+    <text x="394" y="426" text-anchor="middle" font-size="11" fill="#465D7E">to online PC</text>
+
+    <!-- Arrows into Wake Router -->
+    <line x1="288" y1="314" x2="322" y2="344" stroke="#2D5EA8" stroke-width="1.7" marker-end="url(#aBlue2)"/>
+    <line x1="288" y1="385" x2="322" y2="385" stroke="#2D5EA8" stroke-width="1.7" marker-end="url(#aBlue2)"/>
+    <line x1="288" y1="456" x2="322" y2="426" stroke="#2D5EA8" stroke-width="1.7" marker-end="url(#aBlue2)"/>
+
+
+    <!-- Right Zone: Your Computer (Local Boundary) -->
+    <rect x="512" y="258" width="482" height="346" rx="14" fill="#F4F9F6" stroke="#287354" stroke-width="2" stroke-dasharray="7 4"/>
+    <!-- Widened badge (258px) for clean cross-OS padding -->
+    <rect x="528" y="247" width="258" height="22" rx="11" fill="#287354"/>
+    <text x="657" y="262" text-anchor="middle" font-size="11.5" font-weight="700" fill="#FFFFFF">Your Computer (Local Boundary)</text>
+
+    <!-- Local Coding CLI Node (right edge x=942 leaves 36px clean shaft for egress return arrow) -->
+    <rect x="720" y="282" width="222" height="104" rx="12" fill="#FFFFFF" stroke="#287354" stroke-width="1.8"/>
+    <text x="831" y="307" text-anchor="middle" font-size="13.5" font-weight="700" fill="#174D36">Local Coding CLI</text>
+    <text x="831" y="326" text-anchor="middle" font-size="11" fill="#466356">runs on local repo &amp; toolchain</text>
+    <text x="831" y="343" text-anchor="middle" font-size="11" fill="#466356">uses your existing CLI plan</text>
+    <text x="831" y="366" text-anchor="middle" font-size="10.5" font-weight="600" fill="#8C4309">OS &amp; CLI enforce file safety</text>
+
+    <!-- Arrow Wake Router -> Local Coding CLI (Inbound Wake) -->
+    <path d="M 464 334 H 714" fill="none" stroke="#2D5EA8" stroke-width="2" marker-end="url(#aBlue2)"/>
+    <rect x="528" y="308" width="154" height="21" rx="10.5" fill="#E6EEF9"/>
+    <text x="605" y="322" text-anchor="middle" font-size="11" font-weight="600" fill="#1E447D">1. Cloud WS wake</text>
+
+    <!-- Two Parallel Local Wake Sources (32px vertical gap below Local Coding CLI for a clean 28px arrow shaft!) -->
+    <rect x="530" y="422" width="186" height="66" rx="10" fill="#FFFFFF" stroke="#8EC2AA" stroke-width="1.4"/>
+    <text x="623" y="444" text-anchor="middle" font-size="12.5" font-weight="700">On-Machine Pollers</text>
+    <text x="623" y="461" text-anchor="middle" font-size="10.5" fill="#466356">Gmail &amp; WeChat on PC</text>
+    <text x="623" y="476" text-anchor="middle" font-size="10.5" fill="#287354">app keys &amp; QR stay local</text>
+
+    <rect x="734" y="422" width="208" height="66" rx="10" fill="#EAF6F0" stroke="#287354" stroke-width="1.5"/>
+    <text x="838" y="444" text-anchor="middle" font-size="12.5" font-weight="700" fill="#174D36">Local TS Watcher</text>
+    <text x="838" y="461" text-anchor="middle" font-size="10.5" fill="#466356">files &amp; logs (min 60s)</text>
+    <text x="838" y="476" text-anchor="middle" font-size="10.5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#174D36">{ fire: true, prompt }</text>
+
+    <!-- Both local wake sources feed Local Coding CLI with generous 28px+ shafts -->
+    <path d="M 623 418 V 364 H 714" fill="none" stroke="#287354" stroke-width="1.8" marker-end="url(#aSage2)"/>
+    <line x1="838" y1="418" x2="838" y2="390" stroke="#287354" stroke-width="1.8" marker-end="url(#aSage2)"/>
+    <text x="896" y="408" text-anchor="middle" font-size="11" font-weight="600" fill="#287354">2. Local wakes</text>
+
+    <!-- Egress Privacy Gate (right edge x=942, matching Local Coding CLI above!) -->
+    <rect x="530" y="516" width="412" height="58" rx="11" fill="#FFF7EB" stroke="#C2641A" stroke-width="1.8"/>
+    <text x="736" y="540" text-anchor="middle" font-size="13" font-weight="700" fill="#8C4309">3. Local Privacy Filters (Egress Gate)</text>
+    <text x="736" y="559" text-anchor="middle" font-size="11" fill="#7D5839">blocks API keys, emails, IDs, phones, cards &amp; custom rules</text>
+
+    <!-- Honest structural trade-off caption inside Local Boundary -->
+    <text x="736" y="593" text-anchor="middle" font-size="10.5" fill="#5B6B62">Trade-offs: no leased --needs DAG · live runs pause if laptop sleeps</text>
+
+    <!-- Local Coding CLI (x=942) -> right margin x=978 (36px shaft!) -> down to y=545 -> 30px return shaft to x=948 -> Shared Room -->
+    <path d="M 942 334 H 978 V 545 H 948" fill="none" stroke="#C2641A" stroke-width="1.8" marker-end="url(#aAmber2)"/>
+    <path d="M 526 545 H 466" fill="none" stroke="#C2641A" stroke-width="2" marker-end="url(#aAmber2)"/>
+  </g>
+</svg>

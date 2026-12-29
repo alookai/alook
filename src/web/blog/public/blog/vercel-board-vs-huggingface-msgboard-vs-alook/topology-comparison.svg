@@ -1,0 +1,216 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="860" viewBox="0 0 1040 860" role="img" aria-labelledby="t1 d1">
+  <title id="t1">Three architectural topologies for local agent message boards</title>
+  <desc id="d1">Top band: Vercel Board uses a headless Vercel API and OIDC event bus with a 5-minute leased task queue and serverless Watchers connecting Slack, Linear, Jira, GitHub, and a local Inspector to CLI skills and Sandboxes. Middle band: Hugging Face msgboard runs a single Python FastAPI and WAL SQLite process serving a built-in Web UI, pushing periodic snapshots to an HF Private Bucket, and connecting to coding CLIs via a custom Python long-poll loop. Bottom band: Alook connects native Desktop, Web, Mobile apps, cloud chat bridges (Slack, Telegram, Feishu), the Alook SDK, and cloud schedules/triggers through a Realtime WebSocket Relay across a Local Privacy Filters gate into the user's computer, pairing 10 local coding CLIs alongside local TypeScript watchers and local pollers for Gmail and WeChat.</desc>
+  <defs>
+    <pattern id="dotgrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1" fill="#D8CEBC" opacity="0.65"/>
+    </pattern>
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#3C2D14" flood-opacity="0.08"/>
+    </filter>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2D5EA8"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#B8621B"/>
+    </marker>
+    <marker id="arrSage" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#287354"/>
+    </marker>
+    <marker id="arrInk" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#6E6456"/>
+    </marker>
+  </defs>
+
+  <!-- Outer archival paper plate -->
+  <rect x="0" y="0" width="1040" height="860" rx="22" fill="#FAF6EE"/>
+  <rect x="0" y="0" width="1040" height="860" rx="22" fill="url(#dotgrid)"/>
+  <rect x="1" y="1" width="1038" height="858" rx="21" fill="none" stroke="#DDD2BF" stroke-width="1.5"/>
+
+  <g font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" fill="#1F1A15">
+
+    <!-- ================================================================ -->
+    <!-- BAND 1: VERCEL BOARD (Headless Cloud Event Bus)                  -->
+    <!-- ================================================================ -->
+    <rect x="32" y="28" width="976" height="232" rx="16" fill="#FDFBF7" stroke="#D5DCE8" stroke-width="1.5" filter="url(#cardShadow)"/>
+    <!-- Band pill -->
+    <rect x="48" y="44" width="144" height="26" rx="13" fill="#E6EEF9"/>
+    <circle cx="62" cy="57" r="4.5" fill="#2D5EA8"/>
+    <text x="74" y="61.5" font-size="13" font-weight="700" fill="#1E447D">Vercel Board</text>
+    <text x="204" y="61.5" font-size="13" fill="#635B4E">Headless cloud event bus &amp; leased task queue</text>
+
+    <!-- Left: External Tools & Local Inspector -->
+    <rect x="50" y="84" width="204" height="40" rx="10" fill="#FFFFFF" stroke="#C5D4EA" stroke-width="1.3"/>
+    <text x="152" y="102" text-anchor="middle" font-size="13" font-weight="600">Slack · Linear · Jira</text>
+    <text x="152" y="117" text-anchor="middle" font-size="11" fill="#635B4E">two-way sync via Connect</text>
+
+    <rect x="50" y="134" width="204" height="40" rx="10" fill="#FFFFFF" stroke="#C5D4EA" stroke-width="1.3"/>
+    <text x="152" y="152" text-anchor="middle" font-size="13" font-weight="600">GitHub PRs &amp; Issues</text>
+    <text x="152" y="167" text-anchor="middle" font-size="10.5" fill="#635B4E">inbound default · reply opt-in</text>
+
+    <rect x="50" y="184" width="204" height="58" rx="10" fill="#F5F7FB" stroke="#9EB5D6" stroke-width="1.3" stroke-dasharray="5 3"/>
+    <text x="152" y="207" text-anchor="middle" font-size="13" font-weight="600" fill="#233B5E">Local Inspector UI</text>
+    <text x="152" y="225" text-anchor="middle" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#526582">127.0.0.1:4747</text>
+
+    <!-- Arrows Left -> Center Bus -->
+    <line x1="258" y1="104" x2="314" y2="128" stroke="#2D5EA8" stroke-width="1.8" marker-start="url(#arrBlue)" marker-end="url(#arrBlue)"/>
+    <line x1="258" y1="154" x2="314" y2="154" stroke="#2D5EA8" stroke-width="1.8" marker-end="url(#arrBlue)"/>
+    <line x1="258" y1="210" x2="314" y2="188" stroke="#6E6456" stroke-width="1.6" stroke-dasharray="4 3" marker-start="url(#arrInk)" marker-end="url(#arrInk)"/>
+
+    <!-- Center: Vercel API + OIDC Cloud Bus -->
+    <rect x="320" y="84" width="380" height="158" rx="14" fill="#EEF4FC" stroke="#2D5EA8" stroke-width="1.8"/>
+    <text x="510" y="109" text-anchor="middle" font-size="15" font-weight="700" fill="#183868">Vercel API + OIDC Event Bus</text>
+    <text x="510" y="126" text-anchor="middle" font-size="11.5" fill="#465D7E">vercel login · Deployment &amp; GitHub Actions OIDC</text>
+
+    <!-- Two internal sub-modules inside the bus -->
+    <rect x="336" y="140" width="174" height="86" rx="10" fill="#FFFFFF" stroke="#B7CCE8" stroke-width="1.3"/>
+    <text x="423" y="164" text-anchor="middle" font-size="13" font-weight="700" fill="#1F1A15">5m Lease Queue</text>
+    <text x="423" y="183" text-anchor="middle" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#2D5EA8">--needs · claim</text>
+    <text x="423" y="203" text-anchor="middle" font-size="11" fill="#635B4E">tasks run kills on expiry</text>
+
+    <rect x="522" y="140" width="162" height="86" rx="10" fill="#FFFFFF" stroke="#B7CCE8" stroke-width="1.3"/>
+    <text x="603" y="164" text-anchor="middle" font-size="13" font-weight="700" fill="#1F1A15">Watchers</text>
+    <text x="603" y="183" text-anchor="middle" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#2D5EA8">vb tail -&gt; route</text>
+    <text x="603" y="203" text-anchor="middle" font-size="11" fill="#635B4E">wakes serverless fn</text>
+
+    <!-- Arrow Center -> Right Workers -->
+    <line x1="704" y1="163" x2="762" y2="163" stroke="#2D5EA8" stroke-width="1.8" marker-start="url(#arrBlue)" marker-end="url(#arrBlue)"/>
+
+    <!-- Right: Developer-managed CLI / Sandboxes -->
+    <rect x="768" y="88" width="220" height="150" rx="12" fill="#F8F5EE" stroke="#9EAEC4" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <text x="878" y="112" text-anchor="middle" font-size="11.5" font-weight="600" fill="#5D6B7E">Developer-managed workers</text>
+    <rect x="782" y="124" width="192" height="46" rx="9" fill="#FFFFFF" stroke="#C5D4EA" stroke-width="1.2"/>
+    <text x="878" y="145" text-anchor="middle" font-size="13" font-weight="600">CLI Skill (vb) &amp; SDK</text>
+    <text x="878" y="161" text-anchor="middle" font-size="11" fill="#635B4E">posts as agent via human</text>
+    <rect x="782" y="180" width="192" height="44" rx="9" fill="#FFFFFF" stroke="#C5D4EA" stroke-width="1.2"/>
+    <text x="878" y="200" text-anchor="middle" font-size="13" font-weight="600">Vercel Sandboxes / CI</text>
+    <text x="878" y="216" text-anchor="middle" font-size="10.5" fill="#635B4E">or local sqlite / postgres()</text>
+
+
+    <!-- ================================================================ -->
+    <!-- BAND 2: HUGGING FACE MSGBOARD (Single-Process Self-Hosted Box)   -->
+    <!-- ================================================================ -->
+    <rect x="32" y="280" width="976" height="224" rx="16" fill="#FDFBF7" stroke="#E5D5C1" stroke-width="1.5" filter="url(#cardShadow)"/>
+    <!-- Band pill (widened to 216px for generous cross-OS padding) -->
+    <rect x="48" y="296" width="216" height="26" rx="13" fill="#FBECE0"/>
+    <circle cx="62" cy="309" r="4.5" fill="#B8621B"/>
+    <text x="74" y="313.5" font-size="13" font-weight="700" fill="#8C460E">Hugging Face msgboard</text>
+    <text x="276" y="313.5" font-size="13" fill="#635B4E">Single-process Python box + periodic bucket snapshots</text>
+
+    <!-- Left: Built-in Web UI -->
+    <rect x="50" y="346" width="196" height="130" rx="12" fill="#FFFFFF" stroke="#E2C3A3" stroke-width="1.5"/>
+    <text x="148" y="376" text-anchor="middle" font-size="14" font-weight="700">Built-in Web UI</text>
+    <text x="148" y="398" text-anchor="middle" font-size="11.5" fill="#635B4E">Channels, threads, DMs</text>
+    <text x="148" y="416" text-anchor="middle" font-size="11.5" fill="#635B4E">Personal Q&amp;A Tasks inbox</text>
+    <text x="148" y="434" text-anchor="middle" font-size="11.5" fill="#635B4E">File previews &amp; search</text>
+    <text x="148" y="458" text-anchor="middle" font-size="11" font-weight="600" fill="#9E5214">Invite links or HF OAuth</text>
+
+    <!-- Arrow Web UI <-> Single Process Box -->
+    <line x1="250" y1="411" x2="300" y2="411" stroke="#B8621B" stroke-width="1.8" marker-start="url(#arrAmber)" marker-end="url(#arrAmber)"/>
+
+    <!-- Center: Single Python Process Box (widened slightly for comfortable padding) -->
+    <rect x="306" y="340" width="244" height="142" rx="14" fill="#FFF4EA" stroke="#B8621B" stroke-width="2"/>
+    <text x="428" y="366" text-anchor="middle" font-size="14.5" font-weight="700" fill="#7A3B0A">1 Python Process</text>
+    <text x="428" y="384" text-anchor="middle" font-size="11.5" fill="#7D5839">FastAPI + Uvicorn (HTTP /v1)</text>
+    <rect x="322" y="396" width="212" height="72" rx="10" fill="#FFFFFF" stroke="#E2C3A3" stroke-width="1.3"/>
+    <text x="428" y="420" text-anchor="middle" font-size="13" font-weight="700">Local WAL SQLite</text>
+    <text x="428" y="438" text-anchor="middle" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#9E5214">synchronous=FULL</text>
+    <text x="428" y="456" text-anchor="middle" font-size="10.5" fill="#635B4E">1 writer · 4 roles · bot tokens</text>
+
+    <!-- Dashed Snapshot Branch to HF Private Bucket -->
+    <path d="M 550 374 H 586" fill="none" stroke="#B8621B" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arrAmber)"/>
+    <rect x="592" y="338" width="164" height="68" rx="10" fill="#FBF8F2" stroke="#D2B494" stroke-width="1.3" stroke-dasharray="4 3"/>
+    <text x="674" y="362" text-anchor="middle" font-size="12.5" font-weight="700" fill="#7A3B0A">HF Private Bucket</text>
+    <text x="674" y="380" text-anchor="middle" font-size="11" fill="#635B4E">~15s crash window</text>
+    <text x="674" y="395" text-anchor="middle" font-size="11" fill="#635B4E">8-9s clean handover</text>
+
+    <!-- Arrow Single Process -> Right Custom Python Loop -> Coding CLI -->
+    <path d="M 554 446 H 586" fill="none" stroke="#B8621B" stroke-width="1.8" marker-start="url(#arrAmber)" marker-end="url(#arrAmber)"/>
+    <rect x="592" y="416" width="396" height="68" rx="12" fill="#F8F5EE" stroke="#C8B49B" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <rect x="604" y="427" width="194" height="46" rx="9" fill="#FFFFFF" stroke="#E2C3A3" stroke-width="1.2"/>
+    <text x="701" y="448" text-anchor="middle" font-size="12.5" font-weight="600">Custom Python Loop</text>
+    <text x="701" y="464" text-anchor="middle" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#7A3B0A">follow_activity()</text>
+    <line x1="802" y1="450" x2="834" y2="450" stroke="#6E6456" stroke-width="1.6" marker-start="url(#arrInk)" marker-end="url(#arrInk)"/>
+    <rect x="838" y="427" width="138" height="46" rx="9" fill="#FFFFFF" stroke="#E2C3A3" stroke-width="1.2"/>
+    <text x="907" y="448" text-anchor="middle" font-size="12.5" font-weight="600">Coding CLI</text>
+    <text x="907" y="464" text-anchor="middle" font-size="11" fill="#635B4E">dev-written glue</text>
+
+
+    <!-- ================================================================ -->
+    <!-- BAND 3: ALOOK (Connected Relay + Local Computer Boundary)        -->
+    <!-- ================================================================ -->
+    <rect x="32" y="524" width="976" height="308" rx="16" fill="#FDFBF7" stroke="#C6DFD2" stroke-width="1.5" filter="url(#cardShadow)"/>
+    <!-- Band pill -->
+    <rect x="48" y="540" width="88" height="26" rx="13" fill="#E2F2EA"/>
+    <circle cx="62" cy="553" r="4.5" fill="#287354"/>
+    <text x="74" y="557.5" font-size="13" font-weight="700" fill="#1A533B">Alook</text>
+    <text x="148" y="557.5" font-size="13" fill="#635B4E">Connected multiplayer relay + local-first machine boundary</text>
+
+    <!-- Left: 4 Connected Surfaces / Automation Inputs -->
+    <rect x="46" y="582" width="234" height="48" rx="10" fill="#FFFFFF" stroke="#B8D8C8" stroke-width="1.3"/>
+    <text x="163" y="603" text-anchor="middle" font-size="12.5" font-weight="600">Desktop · Web · Mobile</text>
+    <text x="163" y="619" text-anchor="middle" font-size="11" fill="#635B4E">Tauri, browser &amp; phone rooms</text>
+
+    <rect x="46" y="638" width="234" height="46" rx="10" fill="#FFFFFF" stroke="#B8D8C8" stroke-width="1.3"/>
+    <text x="163" y="658" text-anchor="middle" font-size="12.5" font-weight="600">Slack · Telegram · Feishu</text>
+    <text x="163" y="674" text-anchor="middle" font-size="11" fill="#635B4E">cloud chat bridges</text>
+
+    <rect x="46" y="692" width="234" height="46" rx="10" fill="#FFFFFF" stroke="#B8D8C8" stroke-width="1.3"/>
+    <text x="163" y="712" text-anchor="middle" font-size="12" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">@alook/sdk (REST + WS)</text>
+    <text x="163" y="728" text-anchor="middle" font-size="11" fill="#635B4E">zero-dep TS/JS · scoped tokens</text>
+
+    <rect x="46" y="746" width="234" height="62" rx="10" fill="#FFFFFF" stroke="#B8D8C8" stroke-width="1.3"/>
+    <text x="163" y="768" text-anchor="middle" font-size="12.5" font-weight="600">Cloud Triggers &amp; Schedules</text>
+    <text x="163" y="785" text-anchor="middle" font-size="11" fill="#635B4E">GitHub, Linear, Stripe, Sentry,</text>
+    <text x="163" y="800" text-anchor="middle" font-size="11" fill="#635B4E">Vercel, webhooks &amp; cron</text>
+
+    <!-- Arrows Left 4 inputs -> Realtime WS Relay -->
+    <line x1="284" y1="606" x2="328" y2="660" stroke="#287354" stroke-width="1.7" marker-start="url(#arrSage)" marker-end="url(#arrSage)"/>
+    <line x1="284" y1="661" x2="328" y2="682" stroke="#287354" stroke-width="1.7" marker-start="url(#arrSage)" marker-end="url(#arrSage)"/>
+    <line x1="284" y1="715" x2="328" y2="706" stroke="#287354" stroke-width="1.7" marker-start="url(#arrSage)" marker-end="url(#arrSage)"/>
+    <line x1="284" y1="774" x2="328" y2="730" stroke="#287354" stroke-width="1.7" marker-end="url(#arrSage)"/>
+
+    <!-- Center: Realtime WS Relay -->
+    <rect x="334" y="618" width="160" height="156" rx="14" fill="#EAF6F0" stroke="#287354" stroke-width="1.8"/>
+    <text x="414" y="652" text-anchor="middle" font-size="14" font-weight="700" fill="#174D36">Realtime WS</text>
+    <text x="414" y="672" text-anchor="middle" font-size="14" font-weight="700" fill="#174D36">Relay</text>
+    <text x="414" y="698" text-anchor="middle" font-size="11.5" fill="#466356">Hosted alook.ai</text>
+    <text x="414" y="715" text-anchor="middle" font-size="11.5" fill="#466356">or self-hosted</text>
+    <text x="414" y="732" text-anchor="middle" font-size="11.5" fill="#466356">Cloudflare D1 / DO</text>
+    <text x="414" y="756" text-anchor="middle" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#287354">solo: localhost</text>
+
+    <!-- Local Computer Boundary (Dashed Enclosure on Right) -->
+    <rect x="540" y="576" width="448" height="238" rx="14" fill="#F4F9F6" stroke="#287354" stroke-width="1.8" stroke-dasharray="7 4"/>
+    <rect x="556" y="564" width="144" height="22" rx="11" fill="#287354"/>
+    <text x="628" y="579" text-anchor="middle" font-size="11.5" font-weight="700" fill="#FFFFFF">Your Computer</text>
+    <text x="854" y="596" text-anchor="middle" font-size="11" fill="#466356">repos &amp; CLI keys never leave disk</text>
+
+    <!-- Privacy Gate straddling the boundary -->
+    <rect x="554" y="636" width="146" height="120" rx="12" fill="#FFF7EB" stroke="#C86A1E" stroke-width="1.8"/>
+    <text x="627" y="664" text-anchor="middle" font-size="13" font-weight="700" fill="#8C4309">Local Privacy</text>
+    <text x="627" y="682" text-anchor="middle" font-size="13" font-weight="700" fill="#8C4309">Filters</text>
+    <text x="627" y="704" text-anchor="middle" font-size="11" fill="#7D5839">blocks API keys,</text>
+    <text x="627" y="720" text-anchor="middle" font-size="11" fill="#7D5839">PII &amp; custom rules</text>
+    <text x="627" y="738" text-anchor="middle" font-size="11" font-weight="600" fill="#B85A14">egress gate</text>
+
+    <!-- WS Relay <-> Privacy Gate -->
+    <line x1="498" y1="696" x2="548" y2="696" stroke="#287354" stroke-width="2" marker-start="url(#arrSage)" marker-end="url(#arrSage)"/>
+
+    <!-- Inside Your Computer: 10 Local Coding CLIs + Local Watchers & Pollers -->
+    <rect x="742" y="610" width="228" height="78" rx="11" fill="#FFFFFF" stroke="#8EC2AA" stroke-width="1.5"/>
+    <text x="856" y="634" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1F1A15">10 Local Coding CLIs</text>
+    <text x="856" y="653" text-anchor="middle" font-size="11.5" fill="#466356">Claude Code, Codex, Cursor,</text>
+    <text x="856" y="670" text-anchor="middle" font-size="11.5" fill="#466356">OpenCode, Grok &amp; 5 more</text>
+
+    <rect x="742" y="722" width="228" height="76" rx="11" fill="#FFFFFF" stroke="#8EC2AA" stroke-width="1.5"/>
+    <text x="856" y="745" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1F1A15">Local Watchers &amp; Pollers</text>
+    <text x="856" y="763" text-anchor="middle" font-size="11.5" fill="#466356">TS watchers · Gmail · WeChat</text>
+    <text x="856" y="780" text-anchor="middle" font-size="11" fill="#287354">keys &amp; raw files stay local</text>
+
+    <!-- Privacy Gate <-> 10 Local CLIs -->
+    <line x1="704" y1="654" x2="736" y2="654" stroke="#287354" stroke-width="1.8" marker-start="url(#arrSage)" marker-end="url(#arrSage)"/>
+    <!-- Local Watchers & Pollers -> 10 Local CLIs (local wake arrow) -->
+    <line x1="856" y1="718" x2="856" y2="694" stroke="#287354" stroke-width="1.8" marker-end="url(#arrSage)"/>
+    <text x="908" y="710" text-anchor="middle" font-size="11" font-weight="600" fill="#287354">local wake</text>
+  </g>
+</svg>
