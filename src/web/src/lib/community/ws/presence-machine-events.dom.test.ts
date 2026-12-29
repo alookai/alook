@@ -982,6 +982,63 @@ describe("useCommunityWs — machines", () => {
       expect(presenceOf("bot_known")).toBe("online")
       expect(botActivityOf("bot_known")).toBeNull()
 
+      // Custom-status bot: transitioning working -> idle-with-working-clone preserves wake typing,
+      // while transitioning to fully idle (no working clones) clears ephemeral wake typing immediately.
+      const workingClone = {
+        id: "c_0123456789abcdef",
+        purpose: "Task",
+        status: "working" as const,
+        createdAt: "2026-12-28T00:00:00.000Z",
+      }
+      await dispatchMachine({
+        type: "community:bot.runtime_update",
+        bots: [
+          {
+            botId: "bot_known",
+            machineId: "m_1",
+            online: true,
+            state: "working",
+            clones: [workingClone],
+          },
+        ],
+      })
+      applyTypingIndicator(capturedQueryClient, "dm:dm_known", "bot_known", "KnownBot", 30_000)
+      await dispatchMachine({
+        type: "community:bot.runtime_update",
+        bots: [
+          {
+            botId: "bot_known",
+            machineId: "m_1",
+            online: true,
+            state: "idle",
+            clones: [workingClone],
+          },
+        ],
+      })
+      expect(getCapturedRuntime().ui.get().typingByScope.get("dm:dm_known")?.has("bot_known")).toBe(true)
+
+      await dispatchMachine({
+        type: "community:bot.runtime_update",
+        bots: [
+          {
+            botId: "bot_known",
+            machineId: "m_1",
+            online: true,
+            state: "idle",
+            clones: [{ ...workingClone, status: "idle" }],
+          },
+        ],
+      })
+      expect(getCapturedRuntime().ui.get().typingByScope.get("dm:dm_known")?.has("bot_known")).toBeFalsy()
+
+      // Already-idle bot receiving an idle metadata update does not wipe a freshly arrived wake typing indicator.
+      applyTypingIndicator(capturedQueryClient, "dm:dm_known", "bot_known", "KnownBot", 30_000)
+      await dispatchMachine({
+        type: "community:bot.runtime_update",
+        bots: [{ botId: "bot_known", machineId: "m_1", online: true, state: "idle", clones: [] }],
+      })
+      expect(getCapturedRuntime().ui.get().typingByScope.get("dm:dm_known")?.has("bot_known")).toBe(true)
+
       // Subsequent snapshot dropping bot_known marks it offline + clears typing/activity
       // AND invalidates botTasks/friends/dms/profile(bot_known) (P2-1).
       let droppedTasks = 0

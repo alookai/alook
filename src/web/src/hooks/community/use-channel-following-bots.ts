@@ -144,9 +144,16 @@ function isFollowingBotWorking(
   botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntry>,
   botRuntimeHydrated: boolean,
   viewerId: string | null | undefined,
+  channelAccessScopes: ReadonlyMap<string, { revoked?: boolean }>,
 ): boolean {
   const ownedHydrated = botRuntimeHydrated && isViewerOwnedBotProfile(profile, viewerId)
-  return deriveBotRuntimeState(profile, profile?.presence, botRuntimeById.get(botId), ownedHydrated).isWorking
+  return deriveBotRuntimeState(
+    profile,
+    profile?.presence,
+    botRuntimeById.get(botId),
+    ownedHydrated,
+    channelAccessScopes,
+  ).isWorking
 }
 
 function useLiveFollowingBotInputs(botIds: readonly string[], enabled: boolean) {
@@ -156,7 +163,14 @@ function useLiveFollowingBotInputs(botIds: readonly string[], enabled: boolean) 
   const liveProfiles = useCanonicalProfilesByUserId(botIds, hasBots)
   const botRuntimeById = useCommunityWsSelector(ws, (s) => s.botRuntimeById, { enabled: hasBots })
   const botRuntimeHydrated = useCommunityWsSelector(ws, (s) => s.botRuntimeHydrated, { enabled: hasBots })
-  return { liveProfiles, botRuntimeById, botRuntimeHydrated, viewerId: registry?.accountId }
+  const channelAccessScopes = useCommunityWsSelector(ws, (s) => s.channelAccessScopes, { enabled: hasBots })
+  return {
+    liveProfiles,
+    botRuntimeById,
+    botRuntimeHydrated,
+    channelAccessScopes,
+    viewerId: registry?.accountId,
+  }
 }
 
 function useCanonicalSidebarFollowingBots(
@@ -171,7 +185,13 @@ function useCanonicalSidebarFollowingBots(
     }
     return ids.size > 0 ? [...ids] : EMPTY_IDS
   }, [rawChannels])
-  const { liveProfiles, botRuntimeById, botRuntimeHydrated, viewerId } = useLiveFollowingBotInputs(botIds, active)
+  const {
+    liveProfiles,
+    botRuntimeById,
+    botRuntimeHydrated,
+    channelAccessScopes,
+    viewerId,
+  } = useLiveFollowingBotInputs(botIds, active)
 
   return useMemo(() => {
     if (!rawChannels) return EMPTY_SIDEBAR_MAP
@@ -185,14 +205,21 @@ function useCanonicalSidebarFollowingBots(
             name: profile?.name || bot.name,
             discriminator: profile?.discriminator || bot.discriminator,
             avatar: profile && profile.avatar !== undefined ? profile.avatar : bot.avatar,
-            running: isFollowingBotWorking(bot.id, profile, botRuntimeById, botRuntimeHydrated, viewerId),
+            running: isFollowingBotWorking(
+              bot.id,
+              profile,
+              botRuntimeById,
+              botRuntimeHydrated,
+              viewerId,
+              channelAccessScopes,
+            ),
             lastActivityAt: bot.lastActivityAt,
           }
         }),
       )
     }
     return next
-  }, [botRuntimeById, botRuntimeHydrated, liveProfiles, rawChannels, viewerId])
+  }, [botRuntimeById, botRuntimeHydrated, channelAccessScopes, liveProfiles, rawChannels, viewerId])
 }
 
 function normalizeFollowingBotsResponse(data: SidebarFollowingBotsResponse): SidebarFollowingBotsResponse {
@@ -277,7 +304,13 @@ export function useFollowedWorkingBotsInChannel(channelId: string | null): Reado
 
   const relations = useSyncExternalStore(subscribe, getSnapshot, () => EMPTY_RELATIONS)
   const botIds = useMemo(() => (relations.length > 0 ? relations.map((bot) => bot.id) : EMPTY_IDS), [relations])
-  const { liveProfiles, botRuntimeById, botRuntimeHydrated, viewerId } = useLiveFollowingBotInputs(
+  const {
+    liveProfiles,
+    botRuntimeById,
+    botRuntimeHydrated,
+    channelAccessScopes,
+    viewerId,
+  } = useLiveFollowingBotInputs(
     botIds,
     Boolean(channelId),
   )
@@ -291,8 +324,9 @@ export function useFollowedWorkingBotsInChannel(channelId: string | null): Reado
         botRuntimeById,
         botRuntimeHydrated,
         viewerId,
+        channelAccessScopes,
       ))
       .map((bot) => ({ id: bot.id, name: liveProfiles.get(bot.id)?.name || bot.name }))
     return working.length > 0 ? working : EMPTY_WORKING_BOTS
-  }, [botRuntimeById, botRuntimeHydrated, liveProfiles, relations, viewerId])
+  }, [botRuntimeById, botRuntimeHydrated, channelAccessScopes, liveProfiles, relations, viewerId])
 }

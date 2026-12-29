@@ -44,7 +44,7 @@ import {
 
 export { resolveAuditPreviewPlacement }
 
-const EMPTY_OWNED_BOT_TUPLE = [undefined, false] as const
+const EMPTY_OWNED_BOT_TUPLE = [undefined, false, undefined] as const
 
 // Live cards resolve status from the global profile map. Seed props are used
 // only by static, id-less showcase cards.
@@ -181,14 +181,14 @@ function ProfileCardContent({
     && (Boolean(botIdentity?.ownedByViewer) || isViewerOwnedBotProfile(globalProfile, registry?.accountId))
     ? data.userId
     : null
-  const [ownedBotRuntime, ownedBotRuntimeHydrated] = useCommunityWsSelector(
+  const [ownedBotRuntime, ownedBotRuntimeHydrated, channelAccessScopes] = useCommunityWsSelector(
     registry?.runtime.ws,
     (state) => (
       ownedBotId
-        ? ([state.botRuntimeById.get(ownedBotId), state.botRuntimeHydrated] as const)
+        ? ([state.botRuntimeById.get(ownedBotId), state.botRuntimeHydrated, state.channelAccessScopes] as const)
         : EMPTY_OWNED_BOT_TUPLE
     ),
-    { enabled: Boolean(ownedBotId), compare: (a, b) => a[0] === b[0] && a[1] === b[1] },
+    { enabled: Boolean(ownedBotId), compare: (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2] },
   )
   const liveStatus = isScopedHidden
     ? {
@@ -217,18 +217,21 @@ function ProfileCardContent({
     scopedStatus: cardStatusFields,
     ownedRuntime: ownedBotRuntime,
     ownedRuntimeHydrated: Boolean(ownedBotId) && ownedBotRuntimeHydrated,
+    channelAccessScopes,
     presence: botPresence,
   })
-  const activityIdle = !(botRuntimeState?.isWorking)
+  const mainIdle = ownedBotRuntime
+    ? (!isOwnedBotRuntimeOnline(ownedBotRuntime) || ownedBotRuntime.state !== "working")
+    : !(botRuntimeState?.isWorking)
   useEffect(() => {
     if (!interruptPending) return
-    if (activityIdle) {
+    if (mainIdle) {
       setInterruptPending(false)
       return
     }
     const timer = globalThis.setTimeout(() => setInterruptPending(false), 10_000)
     return () => globalThis.clearTimeout(timer)
-  }, [activityIdle, interruptPending, setInterruptPending])
+  }, [interruptPending, mainIdle, setInterruptPending])
   const name = data.userId
     ? (globalProfile?.name ?? data.name ?? "Deleted user")
     : (data.name ?? "Deleted user")
@@ -673,7 +676,7 @@ function ProfileCardContent({
           botId={data.userId}
           active={Boolean(botRuntimeState?.isWorking)}
           showStop={Boolean(botRuntimeState?.canStop)
-            || (interruptPending && !activityIdle)}
+            || (interruptPending && !mainIdle)}
           stopPending={interruptPending}
           onStop={interruptAgent}
         />
