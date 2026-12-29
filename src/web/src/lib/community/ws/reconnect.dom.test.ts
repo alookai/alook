@@ -1722,9 +1722,10 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
       { id: "fr_dm_bot", userId: "bot_dm_peer", kind: "accepted" },
     ])
     await writeCommunityCollectionChanges(registry, "channels", [
-      canonicalChannelRow(channelResourceFixture({
-        id: "dm_peer_ch", serverId: null, name: "PeerDM", type: "dm", otherUserId: "bot_dm_peer",
-      })),
+      canonicalChannelRow({
+        ...channelResourceFixture({ id: "dm_peer_ch", serverId: null, name: "PeerDM", type: "dm" }),
+        otherUserId: "bot_dm_peer",
+      }),
     ])
     await writeCommunityCollectionChanges(registry, "profiles", [
       {
