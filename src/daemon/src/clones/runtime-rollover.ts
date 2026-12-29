@@ -40,16 +40,13 @@ function cancelCloneRolloverOnActiveAccount(host: CloneLifecycleHost, entry: Act
   const key = host.entryKey(entry.agentId, entry.handle);
   const rec = host.eventHost.rateLimitRecovery?.get(key);
   const hasInterruptedSwitch = rec?.reason === "account_switch" && rec.phase !== "attempted";
-  const canResumeLive = !entry.stopping && !entry.busy && !entry.steeringInFlight;
   if (hasInterruptedSwitch) {
-    if (canResumeLive) {
-      rec.phase = "pending_prompt";
-    } else {
-      host.eventHost.rateLimitRecovery?.delete(key);
-    }
+    rec.phase = "pending_prompt";
+    if (entry.steeringInFlight) entry.dirty = true;
   }
   if (
-    canResumeLive
+    !entry.busy
+    && !entry.steeringInFlight
     && (
       hasInterruptedSwitch
       || entry.dirty
@@ -104,13 +101,7 @@ function forceCloneAccountRollover(
     || !entry.pendingAccountRollover
     || host.entries.get(host.entryKey(entry.agentId, entry.handle)) !== entry
     || (host.clearEpochs.get(entry.agentId) ?? 0) !== startEpoch
-  ) {
-    return;
-  }
-  if (!host.store.getClone(entry.agentId, entry.handle) || !host.resolveMainAgent(entry.agentId)) {
-    entry.pendingAccountRollover = false;
-    return;
-  }
+  ) return;
   if (isCloneOnActiveAccount(host, entry)) {
     cancelCloneRolloverOnActiveAccount(host, entry);
     return;
@@ -121,7 +112,7 @@ function forceCloneAccountRollover(
   const recoveryKey = host.entryKey(entry.agentId, entry.handle);
   if (host.eventHost.rateLimitRecovery?.get(recoveryKey)?.phase === "attempted") {
     host.eventHost.rateLimitRecovery.delete(recoveryKey);
-  } else if (hadActiveWork && !hasQueued && !recover) {
+  } else if (hadActiveWork && !hasQueued && !recover && host.resolveMainAgent(entry.agentId)) {
     recover = armCloneRecovery(host.eventHost, entry, "pending_prompt", "account_switch");
   }
   hibernateEntryForRollover(host, entry, recover);

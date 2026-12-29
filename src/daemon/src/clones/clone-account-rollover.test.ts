@@ -1148,8 +1148,9 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
         expect(rt.rolloverIdleSessions(["agy"])).toEqual({ rolledOver: 0, deferred: 0, recovered: 0 });
         expect(sessions.get(cBounce.handle)).toHaveLength(2);
 
-        // (c) Bounce-back while steeringInFlight after turn_completed { interrupted: true } clears stale
-        // account_switch pending_switch without stranding or falsely waking after hibernate.
+        // (c) Reminder-only steer in-flight (hasUndeliveredForClone=false) + turn_completed { interrupted: true }
+        // + bounce-back sets pending_prompt & dirty=true so steer exit immediately resumes the interrupted turn,
+        // and subsequent hibernate + later switch does NOT falsely rewake.
         midTurnDelivery = "steer";
         const cSteerBounce = await rt.createClone("bot-f", "Steer bounce");
         midTurnDelivery = undefined;
@@ -1159,8 +1160,9 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
         sb1.emit({ type: "turn_started" });
         let resSteer!: (r: { delivered: boolean }) => void;
         sb1.onSteer = () => new Promise((r) => { resSteer = r; });
-        rt.sendMessage("bot-f", { isMain: true }, { threadSeq: null, text: `@${cSteerBounce.handle} in-flight` });
+        sb1.emit({ type: "token_usage", usage: { input: 200_000, output: 0, cache: 0 } });
         await vi.advanceTimersByTimeAsync(0);
+        expect(resSteer).toBeTypeOf("function");
         acct = "acc_18";
         rt.rolloverIdleSessions(["agy"], { immediate: true, graceMs: 500 });
         sb1.emit({ type: "turn_completed", interrupted: true });
@@ -1169,7 +1171,13 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
         resSteer({ delivered: false });
         await vi.advanceTimersByTimeAsync(0);
         expect(sb1.closed).toBe(false);
-        expect(sb1.sent.at(-1)).toContain("in-flight");
+        expect(sb1.sent.at(-1)).toContain("interrupted (account_switch)");
+        sb1.emit({ type: "turn_started" });
+        sb1.emit({ type: "turn_completed" });
+        await rt.hibernateAgentClones("bot-f");
+        acct = "acc_19";
+        expect(rt.rolloverIdleSessions(["agy"])).toEqual({ rolledOver: 0, deferred: 0, recovered: 0 });
+        expect(sessions.get(cSteerBounce.handle)).toHaveLength(1);
       } finally {
         await rt.closeAll();
         vi.useRealTimers();
@@ -1263,6 +1271,20 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
         await hibP;
         await vi.advanceTimersByTimeAsync(300);
         expect(sessions.get(cStop.handle)).toHaveLength(1);
+
+        // Main disappearing BEFORE timer fires still hibernates the old-account busy clone without arming recovery.
+        const cNoMainPre = await rt.createClone("bot-nomain-pre", "Main vanished pre-fire");
+        rt.sendMessage("bot-nomain-pre", { isMain: true }, { threadSeq: null, text: `@${cNoMainPre.handle} work` });
+        await vi.advanceTimersByTimeAsync(0);
+        const sNoMainPre = sessions.get(cNoMainPre.handle)![0]!;
+        sNoMainPre.emit({ type: "turn_started" });
+        acct = "acc_5a";
+        rt.rolloverIdleSessions(["agy"]);
+        mainAvailable = false;
+        await vi.advanceTimersByTimeAsync(200);
+        expect(sNoMainPre.closed).toBe(true);
+        expect(sessions.get(cNoMainPre.handle)).toHaveLength(1);
+        mainAvailable = true;
 
         // Main disappearing mid-close during forced rollover skips rewake & cleans up pending_prompt.
         let releaseClose2!: () => void;
