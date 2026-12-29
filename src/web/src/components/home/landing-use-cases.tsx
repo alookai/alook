@@ -207,7 +207,7 @@ export function LandingUseCases({ isLoggedIn }: { isLoggedIn: boolean }) {
                       <CornerDownLeft size={15} strokeWidth={2.4} aria-hidden="true" />
                     </span>
                     <span className={styles.keycapLabel}>
-                      {isLoggedIn ? m.common_open_alook() : m.home_use_cases_cta_try()}
+                      {isLoggedIn ? m.common_open_alook() : m.common_action_try_alook()}
                     </span>
                   </DocumentNavigationLink>
                 </div>

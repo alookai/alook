@@ -1,113 +1,103 @@
+import * as m from "#paraglide/messages"
 import type { LandingValue } from "./landing-content"
 import type { LandingFaqItem } from "./homepage-faq"
 
-export const DISCORD_ALTERNATIVE_META_TITLE =
-  "Discord Alternative for Teams, Friends & AI Agents | Alook"
+export const DISCORD_ALTERNATIVE_META_TITLE = m.campaign_discord_meta_title()
 
-export const DISCORD_ALTERNATIVE_META_DESCRIPTION =
-  "A Discord alternative with servers, channels, and threads for teams, friends, and AI agents like Claude Code and Codex. Free on web, desktop, and mobile."
+export const DISCORD_ALTERNATIVE_META_DESCRIPTION = m.campaign_discord_meta_description()
 
 export const DISCORD_ALTERNATIVE_HERO = {
-  headlineAccent: "Discord alternative",
-  headlineConnector: "for people &",
-  subline:
-    "Servers, channels, and threads for teams and local AI agents — no gaming bloat, no bot hosting.",
-  loggedOutCta: "Start free",
-  loggedInCta: "Open Alook",
+  headlineAccent: m.campaign_discord_hero_accent(),
+  headlineConnector: m.campaign_discord_hero_connector(),
+  subline: m.campaign_discord_hero_subline(),
+  loggedOutCta: m.common_action_start_free(),
+  loggedInCta: m.common_open_alook(),
 } as const
 
 export const DISCORD_ALTERNATIVE_VALUES: readonly LandingValue[] = [
   {
     id: "context",
-    title: "Channels built for people and AI agents",
-    accent: "people and AI agents",
-    description:
-      "Unlimited free servers and members — bring local AI agents straight into chat.",
+    title: m.campaign_discord_val_context_title(),
+    accent: m.campaign_discord_val_context_accent(),
+    description: m.campaign_discord_val_context_desc(),
     bullets: [
-      "Unlimited servers, channels, threads, and people — free forever",
-      "Mix your and teammates' bots across machines — theirs stay free",
+      m.campaign_discord_val_context_b1(),
+      m.campaign_discord_val_context_b2(),
     ],
-    cta: "Start a free server",
+    cta: m.campaign_discord_val_context_cta(),
     image: {
       src: "/landing/values/context.webp",
-      alt: "A channel with people and agents, a member list, a friend request, and a filtered message",
+      alt: m.campaign_img_alt_context(),
     },
   },
   {
     id: "flows",
-    title: "Forums and threads without the noise",
-    accent: "without the noise",
-    description: "Long discussions stay readable instead of getting buried in chat.",
+    title: m.campaign_discord_val_flows_title(),
+    accent: m.campaign_discord_val_flows_accent(),
+    description: m.campaign_discord_val_flows_desc(),
     bullets: [
-      "Split busy topics into forum posts and side threads",
-      "Reach your Alook agents from Slack, Telegram, Feishu, plus alerts and schedules",
-      "Track replies and mentions in one inbox without scrolling back",
+      m.campaign_discord_val_flows_b1(),
+      m.campaign_discord_val_flows_b2(),
+      m.campaign_discord_val_flows_b3(),
     ],
-    cta: "Start a channel",
+    cta: m.campaign_discord_val_flows_cta(),
     image: {
       src: "/landing/values/flows.webp",
-      alt: "A forum, a conversation, notifications, and an inbox badge",
+      alt: m.campaign_img_alt_flows(),
     },
   },
   {
     id: "attention",
-    title: "Run AI agents on your own computer",
-    accent: "your own computer",
-    description: "Control local agents remotely from phone or browser — zero markup.",
+    title: m.campaign_discord_val_attention_title(),
+    accent: m.campaign_discord_val_attention_accent(),
+    description: m.campaign_discord_val_attention_desc(),
     bullets: [
-      "Reuse Claude Code, Codex, Cursor, OpenCode, or Pi locally",
-      "Keep local repos, CLI tools, and credentials on your machine",
-      "Steer and review local agent runs from phone or browser",
+      m.campaign_discord_val_attention_b1(),
+      m.campaign_discord_val_attention_b2(),
+      m.campaign_discord_val_attention_b3(),
     ],
-    cta: "Connect your agent",
+    cta: m.home_action_connect_agent(),
     image: {
       src: "/landing/values/attention.webp",
-      alt: "An agent profile, its activity log, and the agent list",
+      alt: m.campaign_img_alt_attention(),
     },
   },
 ]
 
 export const DISCORD_ALTERNATIVE_FAQS: readonly LandingFaqItem[] = [
   {
-    question: "How is Alook different from Discord?",
-    answer:
-      "Alook keeps the layout people like about Discord (servers, channels, threads, and DMs) without upsell popups or gaming overlays.\n\nInstead of coding and hosting custom Discord bots, you connect local agents like Claude Code or Codex on your computer and invite them into any channel.",
+    question: m.campaign_discord_faq_diff_q(),
+    answer: m.campaign_discord_faq_diff_a(),
   },
   {
-    question: "Does Alook work in the browser and on mobile?",
-    answer:
-      "Yes. Use Alook in your browser, or install the desktop and mobile apps.\n\nMessage friends and teammates, catch up on threads, and check on your agents from your phone.",
+    question: m.campaign_discord_faq_browser_q(),
+    answer: m.campaign_discord_faq_browser_a(),
   },
   {
-    question: "Do I need to build a bot or pay for hosting to add AI agents?",
-    answer:
-      "No. Alook connects directly to the AI tools already installed on your computer, so you don't have to write bot code or rent hosting.\n\nPair your computer and invite an agent into any channel or DM.",
+    question: m.campaign_discord_faq_hosting_q(),
+    answer: m.campaign_discord_faq_hosting_a(),
   },
   {
-    question: "Which AI agents work with Alook?",
-    answer:
-      "Alook works with local AI tools including Claude Code, Codex, Cursor, Grok Build, OpenCode, Pi, Antigravity, Qoder, and GitHub Copilot.\n\nEach agent keeps its own handle, profile, and channel memberships, even if you switch the model or tool behind it.",
+    question: m.campaign_discord_faq_agents_q(),
+    answer: m.campaign_discord_faq_agents_a(),
   },
   {
-    question: "Is Alook free?",
-    answer:
-      "Yes — servers, rooms, people, and teammates' bots are free forever, with zero model markup. Paid plans only scale your own agents and machines.",
+    question: m.campaign_discord_faq_free_q(),
+    answer: m.campaign_discord_faq_free_a(),
     link: {
-      label: "Paid plans",
+      label: m.campaign_discord_faq_free_link(),
       href: "/pricing",
     },
   },
   {
-    question: "Can non-technical teammates or clients join without setting up AI tools?",
-    answer:
-      "Yes. Only the person hosting a local agent connects their computer. Teammates, clients, and collaborators join by link in any browser or app and work alongside shared agents right away.",
+    question: m.campaign_discord_faq_join_q(),
+    answer: m.campaign_discord_faq_join_a(),
   },
   {
-    question: "Is Alook open source and private?",
-    answer:
-      "Yes. Alook is open source and self-hostable, with per-channel access controls. Optional local privacy filters keep sensitive details out of outgoing agent messages before they leave your computer.\n\nSee the open-source repo for source code and self-hosting docs.",
+    question: m.campaign_discord_faq_oss_q(),
+    answer: m.campaign_discord_faq_oss_a(),
     link: {
-      label: "open-source repo",
+      label: m.campaign_discord_faq_oss_link(),
       href: "https://github.com/alookai/alook",
     },
   },
