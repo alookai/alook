@@ -1,10 +1,12 @@
 import ts from "typescript"
 import {
-  bindingNameMentions, canonicalCallee, collectImportAliases, collectModuleBindings,
-  enclosingFunctionOrFile, findCallNodes, findFunctionByName, hasObjectMutationInScope,
-  isAssignmentOp, isIdent, isMemberExpr, isModuleLoad, isObjectMutatorCall,
-  isReassignedInScope, lineOf, memberAccess, type ModuleBindings, objectExprWiresProperty,
-  propName, scriptKindFor, unwrap, walkAst, walkWithLoop,
+  bindingNameMentions, canonicalCallee, collectAssignedExprs, collectImportAliases,
+  collectModuleBindings, declScopeOf, enclosingFunctionOrFile, findCallNodes,
+  findFunctionByName, hasObjectMutationInScope, isAssignmentOp, isIdent, isMemberExpr,
+  isModuleLoad, isObjectMutatorCall, isReassignedInScope, isShadowedByEnclosingHeader,
+  isStmtListContainer, lineOf, memberAccess, type ModuleBindings,
+  objectExprWiresProperty, propName, scriptKindFor, stmtAlwaysExits, unwrap,
+  walkAst, walkWithLoop,
 } from "./ast-scan-helpers"
 
 export const MAX_SAFE_TIMEOUT_MS = 2_147_483_647
@@ -48,45 +50,6 @@ interface LocalBindingResult {
   scope?: ts.Node
 }
 
-function isShadowedByEnclosingHeader(node: ts.Node, name: string): boolean {
-  if (ts.isFunctionLike(node)) return node.parameters.some((p) => bindingNameMentions(p.name, name))
-  if (ts.isCatchClause(node) && node.variableDeclaration) {
-    return bindingNameMentions(node.variableDeclaration.name, name)
-  }
-  if (
-    (ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node))
-    && node.initializer && ts.isVariableDeclarationList(node.initializer)
-  ) {
-    return node.initializer.declarations.some((d) => bindingNameMentions(d.name, name))
-  }
-  return false
-}
-
-function collectAssignedExprs(fromNode: ts.Node, name: string): Array<{ expr: ts.Expression; atNode: ts.Node }> {
-  const out: Array<{ expr: ts.Expression; atNode: ts.Node }> = []
-  for (let cur: ts.Node | undefined = fromNode.parent; cur; cur = cur.parent) {
-    if (isShadowedByEnclosingHeader(cur, name)) return out
-    if (!ts.isBlock(cur) && !ts.isSourceFile(cur)) continue
-    for (let i = cur.statements.length - 1; i >= 0; i -= 1) {
-      const stmt = cur.statements[i]!
-      if (stmt.pos >= fromNode.pos || !ts.isVariableStatement(stmt)) continue
-      const decl = stmt.declarationList.declarations.find((d) => bindingNameMentions(d.name, name))
-      if (!decl) continue
-      if (ts.isIdentifier(decl.name) && decl.initializer) out.push({ expr: unwrap(decl.initializer), atNode: stmt })
-      const scope = (stmt.declarationList.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) !== 0
-        ? cur
-        : enclosingFunctionOrFile(cur)
-      walkAst(scope, (n) => {
-        if (ts.isBinaryExpression(n) && isAssignmentOp(n.operatorToken.kind) && isIdent(n.left, name)) {
-          out.push({ expr: unwrap(n.right), atNode: n })
-        }
-      })
-      return out
-    }
-  }
-  return out
-}
-
 function isModuleNamespaceExpr(
   expr: ts.Expression,
   fromNode: ts.Node,
@@ -101,9 +64,14 @@ function isModuleNamespaceExpr(
   if (ts.isIdentifier(u)) {
     const local = findLocalBinding(fromNode, u.text, { specs, bindings, allowPromises, requireImmutable: false })
     if (allowPromises && local?.imported === "promises") return true
-    if (local?.expr) {
-      return isModuleNamespaceExpr(local.expr, local.atNode ?? fromNode, bindings, specs, allowPromises, depth + 1)
-    }
+    if (
+      local?.expr
+      && isModuleNamespaceExpr(local.expr, local.atNode ?? fromNode, bindings, specs, allowPromises, depth + 1)
+    ) return true
+    if (
+      collectAssignedExprs(fromNode, u.text)
+        .some((a) => isModuleNamespaceExpr(a.expr, a.atNode, bindings, specs, allowPromises, depth + 1))
+    ) return true
     return local === undefined && bindings.namespaces.has(u.text)
   }
   const m = allowPromises ? memberAccess(u) : null
@@ -119,29 +87,31 @@ function findLocalBinding(
   const { specs, bindings, allowPromises = false, requireImmutable = true } = opts
   for (let cur: ts.Node | undefined = fromNode.parent; cur; cur = cur.parent) {
     if (isShadowedByEnclosingHeader(cur, name)) return {}
-    if (!ts.isBlock(cur) && !ts.isSourceFile(cur)) continue
+    if (!isStmtListContainer(cur)) continue
     for (let i = cur.statements.length - 1; i >= 0; i -= 1) {
       const stmt = cur.statements[i]!
-      if (stmt.pos >= fromNode.pos) continue
-      if (ts.isFunctionDeclaration(stmt) && stmt.name?.text === name) return {}
+      if (stmt.pos > fromNode.pos) continue
+      if (stmt.pos < fromNode.pos && ts.isFunctionDeclaration(stmt) && stmt.name?.text === name) return {}
       if (!ts.isVariableStatement(stmt)) continue
       const isConst = (stmt.declarationList.flags & ts.NodeFlags.Const) !== 0
-      const isLet = (stmt.declarationList.flags & ts.NodeFlags.Let) !== 0
-      const scope = isConst || isLet ? cur : enclosingFunctionOrFile(cur)
+      const scope = declScopeOf(cur, stmt.declarationList.flags)
       const isMut = () => requireImmutable && !isConst && isReassignedInScope(scope, name)
-      for (const decl of stmt.declarationList.declarations) {
+      const decls = stmt.declarationList.declarations
+      for (let j = decls.length - 1; j >= 0; j -= 1) {
+        const decl = decls[j]!
+        if (decl.pos >= fromNode.pos) continue
         if (ts.isIdentifier(decl.name) && decl.name.text === name) {
-          return isMut() || !decl.initializer ? {} : { expr: unwrap(decl.initializer), atNode: stmt, scope }
+          return isMut() || !decl.initializer ? {} : { expr: unwrap(decl.initializer), atNode: decl, scope }
         }
         if (ts.isObjectBindingPattern(decl.name) && decl.initializer && specs) {
           const isNs = bindings
-            ? isModuleNamespaceExpr(decl.initializer, stmt, bindings, specs, allowPromises)
+            ? isModuleNamespaceExpr(decl.initializer, decl, bindings, specs, allowPromises)
             : isModuleLoad(decl.initializer, specs)
           if (isNs) {
             const el = decl.name.elements.find((e) => ts.isIdentifier(e.name) && e.name.text === name)
             if (el && ts.isIdentifier(el.name)) {
               const orig = el.propertyName ? (propName(el.propertyName) ?? el.name.text) : el.name.text
-              return isMut() ? {} : { imported: orig, atNode: stmt, scope }
+              return isMut() ? {} : { imported: orig, atNode: decl, scope }
             }
           }
         }
@@ -399,7 +369,7 @@ function nodeMentionsIdent(root: ts.Node, target: string): boolean {
   let found = false
   walkAst(root, (n) => {
     if (found) return false
-    if ((ts.isIdentifier(n) && n.text === target) || (ts.isPropertyAccessExpression(n) && n.name.text === target)) {
+    if (ts.isIdentifier(n) && n.text === target) {
       found = true
       return false
     }
@@ -457,7 +427,7 @@ function openCallChecksFstatIsFile(openCall: ts.CallExpression, sf: ts.SourceFil
     if (start <= openCall.end) return
     const name = calleeName(n.expression)
     const isFdFstat = (name === "fstat" || name === "fstatSync")
-      && Boolean(n.arguments[0] && nodeMentionsIdent(n.arguments[0], fdVar))
+      && Boolean(n.arguments[0] && isIdent(n.arguments[0], fdVar))
     const isHandleStat = method === "open" && isMemberExpr(n.expression, fdVar, "stat")
     if (start < reassignedAt && (isFdFstat || isHandleStat)) {
       let p: ts.Node = n
@@ -478,7 +448,7 @@ function openCallChecksFstatIsFile(openCall: ts.CallExpression, sf: ts.SourceFil
     }
   })
   return directOk || isFileRecvs.some(
-    (r) => [...fstatVars].some(([v, s]) => r.pos > s.end && r.pos < s.reassignedAt && nodeMentionsIdent(r.recv, v)),
+    (r) => [...fstatVars].some(([v, s]) => r.pos > s.end && r.pos < s.reassignedAt && isIdent(r.recv, v)),
   )
 }
 
@@ -606,6 +576,18 @@ function isValidRedactPatternsExpr(expr: ts.Expression | undefined, fromNode: ts
     || ts.isVoidExpression(u)
     || (ts.isArrayLiteralExpression(u) && u.elements.length === 0)
   ) return false
+  if (ts.isConditionalExpression(u)) {
+    return isValidRedactPatternsExpr(u.whenTrue, fromNode, depth + 1)
+      && isValidRedactPatternsExpr(u.whenFalse, fromNode, depth + 1)
+  }
+  if (
+    ts.isBinaryExpression(u)
+    && (u.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken
+      || u.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+  ) {
+    return isValidRedactPatternsExpr(u.left, fromNode, depth + 1)
+      && isValidRedactPatternsExpr(u.right, fromNode, depth + 1)
+  }
   if (ts.isIdentifier(u)) {
     const local = findLocalBinding(fromNode, u.text)
     if (local === undefined) return true
@@ -623,7 +605,8 @@ function localScrubberWrapperSafe(
   depth: number,
 ): boolean {
   if (!fn.body) return false
-  if (!ts.isBlock(fn.body)) return exprUsesScrubber(fn.body, fn, sf, allowed, requireRedactPatterns, depth + 1)
+  if (!ts.isBlock(fn.body)) return exprUsesScrubber(fn.body, fn, sf, allowed, requireRedactPatterns, depth + 1, true)
+  if (!stmtAlwaysExits(fn.body)) return false
   const returns: Array<{ expr: ts.Expression; node: ts.ReturnStatement }> = []
   let hasBareReturn = false
   let mutatesProps = false
@@ -640,7 +623,7 @@ function localScrubberWrapperSafe(
   }
   visit(fn.body, false)
   return !mutatesProps && !hasBareReturn && returns.length > 0
-    && returns.every((r) => exprUsesScrubber(r.expr, r.node, sf, allowed, requireRedactPatterns, depth + 1))
+    && returns.every((r) => exprUsesScrubber(r.expr, r.node, sf, allowed, requireRedactPatterns, depth + 1, true))
 }
 
 function exprUsesScrubber(
@@ -650,6 +633,7 @@ function exprUsesScrubber(
   allowed: ReadonlySet<string>,
   requireRedactPatterns = false,
   depth = 0,
+  allowDelete = false,
 ): boolean {
   if (!expr || depth > 4) return false
   const u = unwrap(expr)
@@ -665,8 +649,10 @@ function exprUsesScrubber(
   }
   if (!ts.isIdentifier(u)) return false
   const local = findLocalBinding(fromNode, u.text)
-  if (!local?.expr || (local.scope && hasObjectMutationInScope(local.scope, u.text))) return false
-  return exprUsesScrubber(local.expr, local.atNode ?? fromNode, sf, allowed, requireRedactPatterns, depth + 1)
+  if (!local?.expr || (local.scope && hasObjectMutationInScope(local.scope, u.text, { allowDelete }))) return false
+  return exprUsesScrubber(
+    local.expr, local.atNode ?? fromNode, sf, allowed, requireRedactPatterns, depth + 1, allowDelete,
+  )
 }
 
 export function inspectUserRunnerEnvScrub(
@@ -759,6 +745,7 @@ function evalConstNumber(expr: ts.Expression, fromNode: ts.Node, depth = 0): num
   if (ts.isNumericLiteral(u)) return Number(u.text)
   if (isIdent(u, "Infinity") || isMemberExpr(u, "Number", "POSITIVE_INFINITY")) return Number.POSITIVE_INFINITY
   if (isMemberExpr(u, "Number", "MAX_SAFE_INTEGER")) return Number.MAX_SAFE_INTEGER
+  if (isMemberExpr(u, "Number", "MAX_VALUE")) return Number.MAX_VALUE
   if (ts.isPrefixUnaryExpression(u)) {
     const inner = evalConstNumber(u.operand, fromNode, depth + 1)
     return inner === null ? null
@@ -813,6 +800,11 @@ function resolveDelayIdentRisk(
   const local = findLocalBinding(fromNode, id.text)
   if (local?.expr) return findUnclampedArithRisk(local.expr, local.atNode ?? fromNode, sf, depth + 1)
   for (const a of collectAssignedExprs(fromNode, id.text)) {
+    if (
+      a.op === ts.SyntaxKind.PlusEqualsToken
+      || a.op === ts.SyntaxKind.AsteriskEqualsToken
+      || a.op === ts.SyntaxKind.AsteriskAsteriskEqualsToken
+    ) return `unclamped compound assignment (${id.text})`
     const hit = findUnclampedArithRisk(a.expr, a.atNode, sf, depth + 1)
     if (hit) return hit
   }
@@ -881,12 +873,15 @@ function isConfigLongDelay(expr: ts.Expression, fromNode: ts.Node, sf: ts.Source
     if (local?.expr) return isConfigLongDelay(local.expr, local.atNode ?? fromNode, sf, depth + 1)
     return collectAssignedExprs(fromNode, u.text).some((a) => isConfigLongDelay(a.expr, a.atNode, sf, depth + 1))
   }
-  if (
-    ts.isBinaryExpression(u)
-    && (u.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken
-      || u.operatorToken.kind === ts.SyntaxKind.BarBarToken)
-  ) {
-    return isConfigLongDelay(u.left, fromNode, sf, depth + 1) || isConfigLongDelay(u.right, fromNode, sf, depth + 1)
+  if (ts.isBinaryExpression(u)) {
+    const op = u.operatorToken.kind
+    if (
+      op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.BarBarToken
+      || op === ts.SyntaxKind.PlusToken || op === ts.SyntaxKind.MinusToken
+      || op === ts.SyntaxKind.AsteriskToken || op === ts.SyntaxKind.SlashToken
+    ) {
+      return isConfigLongDelay(u.left, fromNode, sf, depth + 1) || isConfigLongDelay(u.right, fromNode, sf, depth + 1)
+    }
   }
   if (ts.isConditionalExpression(u)) {
     return isConfigLongDelay(u.whenTrue, fromNode, sf, depth + 1)

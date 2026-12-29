@@ -264,8 +264,11 @@ const OBJECT_MUTATOR_METHODS: ReadonlyArray<readonly [string, string]> = [
   ["Object", "setPrototypeOf"],
   ["Reflect", "set"],
   ["Reflect", "defineProperty"],
+  ["Reflect", "deleteProperty"],
   ["Reflect", "setPrototypeOf"],
 ]
+
+const ARRAY_MUTATOR_METHODS = new Set(["splice", "pop", "shift", "push", "unshift", "fill", "copyWithin"])
 
 export function isObjectMutatorCall(node: ts.CallExpression): boolean {
   return OBJECT_MUTATOR_METHODS.some(([obj, prop]) => isMemberExpr(node.expression, obj, prop))
@@ -277,7 +280,11 @@ function rootObjectIdent(expr: ts.Expression): ts.Identifier | null {
   return ts.isIdentifier(cur) ? cur : null
 }
 
-export function hasObjectMutationInScope(scope: ts.Node, name: string): boolean {
+export function hasObjectMutationInScope(
+  scope: ts.Node,
+  name: string,
+  opts: { allowDelete?: boolean } = {},
+): boolean {
   let mutated = false
   walkAst(scope, (n) => {
     if (mutated) return false
@@ -304,9 +311,20 @@ export function hasObjectMutationInScope(scope: ts.Node, name: string): boolean 
         return false
       }
     }
-    if (ts.isCallExpression(n) && isObjectMutatorCall(n) && n.arguments[0] && isIdent(n.arguments[0], name)) {
+    if (!opts.allowDelete && ts.isDeleteExpression(n) && rootObjectIdent(n.expression)?.text === name) {
       mutated = true
       return false
+    }
+    if (ts.isCallExpression(n)) {
+      if (isObjectMutatorCall(n) && n.arguments[0] && rootObjectIdent(n.arguments[0])?.text === name) {
+        mutated = true
+        return false
+      }
+      const m = memberAccess(n.expression)
+      if (m && ARRAY_MUTATOR_METHODS.has(m.prop) && rootObjectIdent(m.obj)?.text === name) {
+        mutated = true
+        return false
+      }
     }
   })
   return mutated
@@ -400,4 +418,82 @@ export function collectModuleBindings(
     }
   }
   return { direct, namespaces }
+}
+
+export function isShadowedByEnclosingHeader(node: ts.Node, name: string): boolean {
+  if (ts.isFunctionLike(node)) return node.parameters.some((p) => bindingNameMentions(p.name, name))
+  if (ts.isCatchClause(node) && node.variableDeclaration) {
+    return bindingNameMentions(node.variableDeclaration.name, name)
+  }
+  if (
+    (ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node))
+    && node.initializer && ts.isVariableDeclarationList(node.initializer)
+  ) {
+    return node.initializer.declarations.some((d) => bindingNameMentions(d.name, name))
+  }
+  return false
+}
+
+export const isStmtListContainer = (
+  node: ts.Node,
+): node is ts.Block | ts.SourceFile | ts.CaseClause | ts.DefaultClause =>
+  ts.isBlock(node) || ts.isSourceFile(node) || ts.isCaseClause(node) || ts.isDefaultClause(node)
+
+export const declScopeOf = (
+  cur: ts.Block | ts.SourceFile | ts.CaseClause | ts.DefaultClause,
+  flags: ts.NodeFlags,
+): ts.Node =>
+  (flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) !== 0
+    ? (ts.isCaseOrDefaultClause(cur) ? cur.parent : cur)
+    : enclosingFunctionOrFile(cur)
+
+export function collectAssignedExprs(
+  fromNode: ts.Node,
+  name: string,
+): Array<{ expr: ts.Expression; atNode: ts.Node; op?: ts.SyntaxKind }> {
+  const out: Array<{ expr: ts.Expression; atNode: ts.Node; op?: ts.SyntaxKind }> = []
+  for (let cur: ts.Node | undefined = fromNode.parent; cur; cur = cur.parent) {
+    if (isShadowedByEnclosingHeader(cur, name)) return out
+    if (!isStmtListContainer(cur)) continue
+    for (let i = cur.statements.length - 1; i >= 0; i -= 1) {
+      const stmt = cur.statements[i]!
+      if (stmt.pos > fromNode.pos || !ts.isVariableStatement(stmt)) continue
+      const decls = stmt.declarationList.declarations
+      let decl: ts.VariableDeclaration | undefined
+      for (let j = decls.length - 1; j >= 0; j -= 1) {
+        const d = decls[j]!
+        if (d.pos < fromNode.pos && bindingNameMentions(d.name, name)) {
+          decl = d
+          break
+        }
+      }
+      if (!decl) continue
+      if (ts.isIdentifier(decl.name) && decl.initializer) out.push({ expr: unwrap(decl.initializer), atNode: decl })
+      const scope = declScopeOf(cur, stmt.declarationList.flags)
+      walkAst(scope, (n) => {
+        if (ts.isBinaryExpression(n) && isAssignmentOp(n.operatorToken.kind) && isIdent(n.left, name)) {
+          out.push({ expr: unwrap(n.right), atNode: n, op: n.operatorToken.kind })
+        }
+      })
+      return out
+    }
+  }
+  return out
+}
+
+export function stmtAlwaysExits(stmt: ts.Statement): boolean {
+  if (ts.isReturnStatement(stmt) || ts.isThrowStatement(stmt)) return true
+  if (ts.isBlock(stmt)) return stmt.statements.some(stmtAlwaysExits)
+  if (ts.isIfStatement(stmt)) {
+    return Boolean(stmt.elseStatement && stmtAlwaysExits(stmt.thenStatement) && stmtAlwaysExits(stmt.elseStatement))
+  }
+  if (ts.isTryStatement(stmt)) {
+    if (stmt.finallyBlock && stmtAlwaysExits(stmt.finallyBlock)) return true
+    return stmtAlwaysExits(stmt.tryBlock) && (!stmt.catchClause || stmtAlwaysExits(stmt.catchClause.block))
+  }
+  if (ts.isSwitchStatement(stmt)) {
+    const clauses = stmt.caseBlock.clauses
+    return clauses.some(ts.isDefaultClause) && clauses.every((c) => c.statements.some(stmtAlwaysExits))
+  }
+  return false
 }
