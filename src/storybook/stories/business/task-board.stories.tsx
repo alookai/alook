@@ -493,15 +493,54 @@ export const DesktopComboAndSidePanelLight: Story = {
   args: { breakpoint: "desktop", themeMode: "light", initialComboOpen: true, initialTasksOpen: false, initialTaskId: "msg-header-audit" },
   render: (args) => <TaskBoardScene {...args} />,
 }
+async function assertTaskDetailOptionBGeometry(root: HTMLElement) {
+  const header = root.querySelector<HTMLElement>('[data-slot="task-detail-header"]')!
+  await expect(header).not.toBeNull()
+  await expect(getComputedStyle(header).borderBottomWidth).toBe("0px")
+  await expect(header.querySelector("h2")).toBeNull()
+
+  const rootRect = root.getBoundingClientRect()
+  for (const timeEl of root.querySelectorAll<HTMLElement>("time")) {
+    const tr = timeEl.getBoundingClientRect()
+    await expect(tr.right).toBeLessThanOrEqual(rootRect.right + 1)
+    await expect(getComputedStyle(timeEl).fontFamily.toLowerCase()).not.toContain("mono")
+  }
+
+  const sourceAuthor = root.querySelector<HTMLElement>(
+    '[data-slot="task-source-message"] [data-message-author-line]',
+  )!
+  await expect(sourceAuthor).not.toBeNull()
+  const sourceLeft = sourceAuthor.getBoundingClientRect().left
+
+  const events = [...root.querySelectorAll<HTMLElement>('[data-slot="task-progress-event"]')]
+  await expect(events.length).toBeGreaterThanOrEqual(3)
+  for (const ev of events) {
+    const statusLane = ev.querySelector<HTMLElement>('[data-slot="task-event-status"]')!
+    const evHeader = ev.querySelector<HTMLElement>('[data-slot="task-event-header"]')!
+    const evNote = ev.querySelector<HTMLElement>('[data-slot="task-event-note"]')!
+    await expect(statusLane.querySelector("[data-task-status-glyph]")).not.toBeNull()
+    await expect(statusLane.querySelector('[data-slot="task-event-bot-avatar"]')).toBeNull()
+    await expect(evHeader.querySelector('[data-slot="task-event-bot-avatar"]')).not.toBeNull()
+    await expect(Math.abs(evHeader.getBoundingClientRect().left - sourceLeft)).toBeLessThanOrEqual(1)
+    await expect(Math.abs(evNote.getBoundingClientRect().left - sourceLeft)).toBeLessThanOrEqual(1)
+    const verticalGap = evNote.getBoundingClientRect().top - evHeader.getBoundingClientRect().bottom
+    await expect(verticalGap).toBeGreaterThanOrEqual(1)
+    await expect(verticalGap).toBeLessThanOrEqual(8)
+  }
+}
+
 export const DesktopSidePanelTabDark: Story = {
   globals: { theme: "dark" },
   args: { breakpoint: "desktop", themeMode: "dark", initialComboOpen: false, initialTasksOpen: false, initialTaskId: "msg-header-audit" },
   render: (args) => <TaskBoardScene {...args} />,
   play: async ({ canvasElement }) => {
-    await waitFor(async () => {
-      await expect(document.documentElement.classList.contains("dark") || Boolean(canvasElement.closest('[data-tn-mode="dark"]'))).toBe(true)
-      await expect(document.querySelector('[data-slot="task-detail-view"]')).not.toBeNull()
+    const detail = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-slot="task-detail-view"]')
+      if (!el?.querySelector('[data-slot="task-progress-event"]')) throw new Error("Waiting for TaskDetailView")
+      return el
     })
+    await expect(document.documentElement.classList.contains("dark") || Boolean(canvasElement.closest('[data-tn-mode="dark"]'))).toBe(true)
+    await assertTaskDetailOptionBGeometry(detail)
   },
 }
 export const DesktopIdleTasksLight: Story = {
@@ -732,13 +771,17 @@ export const DesktopOverflowingRailLight: Story = {
   },
 }
 export const MobileTaskSheetDark: Story = {
-  globals: { theme: "dark" },
+  globals: { theme: "dark", viewport: { value: "mobile2" } },
   args: { breakpoint: "mobile", themeMode: "dark", initialComboOpen: false, initialTasksOpen: false, initialTaskId: "msg-header-audit" },
   render: (args) => <TaskBoardScene {...args} />,
   play: async ({ canvasElement }) => {
-    await waitFor(async () => {
-      await expect(document.documentElement.classList.contains("dark") || Boolean(canvasElement.closest('[data-tn-mode="dark"]'))).toBe(true)
-      await expect(document.querySelector('[data-slot="task-detail-view"]')).not.toBeNull()
+    const detail = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-slot="task-detail-view"]')
+      if (!el?.querySelector('[data-slot="task-progress-event"]')) throw new Error("Waiting for mobile TaskDetailView")
+      return el
     })
+    await expect(window.innerWidth).toBeLessThan(640)
+    await expect(document.documentElement.classList.contains("dark") || Boolean(canvasElement.closest('[data-tn-mode="dark"]'))).toBe(true)
+    await assertTaskDetailOptionBGeometry(detail)
   },
 }
