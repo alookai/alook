@@ -9,7 +9,10 @@ import {
   ALLOWED_ICON_SOURCE_MIME_TYPES,
   MAX_ATTACHMENT_THUMBNAIL_EDGE_PX,
   MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
+  MAX_CHANNEL_NAME_LENGTH,
+  MAX_THREAD_NAME_LENGTH,
   MESSAGE_PREVIEW_LENGTH,
+  truncateChannelTitle,
   truncateMessagePreview,
 } from "./community"
 
@@ -76,5 +79,53 @@ describe("truncateMessagePreview", () => {
 
   it("round-trips through the @alook/shared index re-export", () => {
     expect(alook.truncateMessagePreview).toBe(truncateMessagePreview)
+  })
+})
+
+describe("truncateChannelTitle and MAX_THREAD_NAME_LENGTH", () => {
+  it("exports MAX_THREAD_NAME_LENGTH = 500 while keeping MAX_CHANNEL_NAME_LENGTH = 100", () => {
+    expect(MAX_CHANNEL_NAME_LENGTH).toBe(100)
+    expect(MAX_THREAD_NAME_LENGTH).toBe(500)
+    expect(alook.MAX_THREAD_NAME_LENGTH).toBe(500)
+    expect(alook.truncateChannelTitle).toBe(truncateChannelTitle)
+  })
+
+  it("keeps trimmed titles within maxChars unchanged and handles <= 1 bounds", () => {
+    const exact = "a".repeat(100)
+    expect(truncateChannelTitle(`  ${exact}  `, 100)).toBe(exact)
+    expect(truncateChannelTitle("short", 100)).toBe("short")
+    expect(truncateChannelTitle("anything", 0)).toBe("")
+    expect(truncateChannelTitle("anything", 1)).toBe("…")
+  })
+
+  it("breaks cleanly on an ASCII word boundary in the last 25% without mid-word cuts", () => {
+    const input = "Fix clones DM thread title BEFORE and AFTER screenshot comparison"
+    const result = truncateChannelTitle(input, 30)
+    expect(result).toBe("Fix clones DM thread title…")
+    expect(result.length).toBeLessThanOrEqual(30)
+  })
+
+  it("keeps the complete final word when a space sits right at the truncation boundary", () => {
+    const result = truncateChannelTitle("Fix clones DM a bad BEFORE", 20)
+    expect(result).toBe("Fix clones DM a bad…")
+    expect(result.length).toBe(20)
+  })
+
+  it("falls back to grapheme-safe slicing for CJK without spaces and long unbroken tokens", () => {
+    const cjk = truncateChannelTitle("修复克隆体对话标题莫名截断的问题验证测试长标题", 10)
+    expect(cjk).toBe("修复克隆体对话标题…")
+    expect(cjk.length).toBe(10)
+
+    const longWord = truncateChannelTitle(`hi ${"x".repeat(30)}`, 20)
+    expect(longWord).toBe(`hi ${"x".repeat(16)}…`)
+    expect(longWord.length).toBe(20)
+  })
+
+  it("never splits emoji surrogate pairs or grapheme clusters at the truncation boundary", () => {
+    const emoji = truncateChannelTitle(`${"a".repeat(18)}😀tail`, 20)
+    expect(emoji).toBe(`${"a".repeat(18)}…`)
+    expect(emoji.length).toBeLessThanOrEqual(20)
+    const beforeEllipsis = emoji.charCodeAt(emoji.length - 2)
+    expect(beforeEllipsis < 0xd800 || beforeEllipsis > 0xdbff).toBe(true)
   })
 })

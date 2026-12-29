@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { BuiltinBackendId } from "@alook/agent-driver";
+import { MAX_CHANNEL_NAME_LENGTH, MAX_THREAD_NAME_LENGTH, truncateChannelTitle }
+  from "@alook/shared/constants/community";
 import { clearTimerMapByPrefix, computeCloneExpiryAt } from "./clone-snapshots.js";
 import type { CredentialBroker, VoucherRegistration } from "../credentials/credential-broker.js";
 import { buildCloneSystemPrompt } from "./prompt.js";
@@ -130,14 +132,13 @@ export async function createOwnerDmThread(
 ): Promise<{ channelId: string; ref: string } | undefined> {
   if (!baseUrl || !runnerKey) return undefined;
   const trimmed = name.trim();
-  const safeName = trimmed.length > 100 && trimmed.charCodeAt(99) >= 0xd800 && trimmed.charCodeAt(99) <= 0xdbff
-    ? trimmed.slice(0, 99)
-    : trimmed.slice(0, 100);
-  const idempotencyKey = randomUUID();
+  let candidateName = truncateChannelTitle(trimmed, MAX_THREAD_NAME_LENGTH);
+  let idempotencyKey = randomUUID();
   const timeoutMs = opts?.timeoutMs ?? OWNER_DM_HTTP_TIMEOUT_MS;
   const retryDelays = opts?.retryDelaysMs ?? OWNER_DM_HTTP_RETRY_DELAYS_MS;
   const fetchFn = opts?.fetchImpl ?? fetch;
-  const body = JSON.stringify({ type: "thread", botId: agentId, name: safeName });
+  let body = JSON.stringify({ type: "thread", botId: agentId, name: candidateName });
+  let usedLegacyFallback = false;
   for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
     let delayOverrideMs: number | null = null;
     try {
@@ -164,6 +165,13 @@ export async function createOwnerDmThread(
         const retryAfterMs = parseRetryAfterMs(res.headers.get("retry-after"));
         if (retryAfterMs === null) return undefined;
         delayOverrideMs = retryAfterMs;
+      } else if (res.status === 400 && !usedLegacyFallback && candidateName.length > MAX_CHANNEL_NAME_LENGTH) {
+        usedLegacyFallback = true;
+        candidateName = truncateChannelTitle(trimmed, MAX_CHANNEL_NAME_LENGTH);
+        idempotencyKey = randomUUID();
+        body = JSON.stringify({ type: "thread", botId: agentId, name: candidateName });
+        attempt = -1;
+        continue;
       } else if (!isTransientHttpStatus(res.status)) {
         return undefined;
       }

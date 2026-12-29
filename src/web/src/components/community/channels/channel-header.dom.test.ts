@@ -629,4 +629,37 @@ describe("ChannelHeader — overflow Delete action & secondaryTopic ellipsis", (
     expect(screen.getByRole("button", { name: "Chat notifications" })).toBeVisible()
     chatView.unmount()
   })
+
+  it("allows sidechat topic rename up to 500 chars while keeping group DM rename capped at 64 chars", async () => {
+    const user = setupUser()
+    const onRenameTopic = vi.fn()
+    const longTopic = "Fix clones DM thread title ".repeat(6).trim()
+    const topicView = renderHeader({
+      channel: "Evan You",
+      kind: "thread",
+      secondaryTopic: { value: longTopic, placeholder: "Untitled" },
+      allowFreeformRename: true,
+      renameValue: longTopic,
+      renameTitle: "Rename chat",
+      onRename: onRenameTopic,
+    })
+    const topicBtn = topicView.container.querySelector('[data-slot="channel-header-topic"]')!
+    expect(topicBtn).toHaveAttribute("title", longTopic)
+    await user.click(topicBtn)
+    const input = screen.getByTestId(tid.groupDmRenameInput)
+    expect(input).toHaveAttribute("maxlength", "500")
+    await user.type(input, " updated")
+    await user.click(screen.getByTestId(tid.groupDmRenameSubmit))
+    await waitFor(() => expect(onRenameTopic).toHaveBeenCalledWith(`${longTopic} updated`))
+    topicView.unmount()
+
+    const groupView = renderHeader({
+      channel: "Launch Crew",
+      allowFreeformRename: true,
+      onRename: vi.fn(),
+    })
+    await user.click(screen.getByTestId(tid.groupDmHeaderRename))
+    expect(screen.getByTestId(tid.groupDmRenameInput)).toHaveAttribute("maxlength", "64")
+    groupView.unmount()
+  })
 })

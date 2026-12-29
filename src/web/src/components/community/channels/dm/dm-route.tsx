@@ -26,10 +26,12 @@ import { useNotificationSettings } from "@/hooks/community/use-notification-sett
 import { useSetChannelNotif } from "@/hooks/community/mutations"
 import { useChannelPresence } from "@/hooks/community/use-server-panels"
 import { consumeVoluntaryGroupDmExit } from "@/hooks/community/use-group-dm-mutations"
-import { closeDesktopSlotTab } from "@/lib/community/channels/dm-cache"
+import { closeDesktopSlotTab, resolveSidechatDisplayTitle } from "@/lib/community/channels/dm-cache"
 import {
-  useCanonicalCommunityProfile, useChannelRosterRows, useDmProjection, useRouteChannelProjection,
+  useCanonicalCommunityProfile, useChannelRosterRows, useDmProjection,
+  useOptionalCommunityDbRegistry, useRouteChannelProjection,
 } from "@/lib/community-db/projections"
+import { useCommunityWsSelector } from "@/stores/community/ws-store"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import type { DM } from "@/lib/community/models/people"
 import { useCurrentUser } from "@/contexts/community/current-user"
@@ -103,7 +105,26 @@ function GroupDmThreadPane({
   })
   useChannelPresence(parentGroupDmId, true)
 
-  const resolvedName = routeChannel?.name ?? channelName
+  const registry = useOptionalCommunityDbRegistry()
+  const liveClonePurpose = useCommunityWsSelector(
+    registry?.runtime.ws,
+    (state) => {
+      if (!isDmSidechat) return null
+      if (rosterPeerId) {
+        const direct = state.botRuntimeById.get(rosterPeerId)?.clones.find((c) => c.id === threadId)?.purpose
+        if (direct) return direct
+      }
+      for (const entry of state.botRuntimeById.values()) {
+        const match = entry.clones.find((c) => c.id === threadId)
+        if (match) return match.purpose
+      }
+      return null
+    },
+    { enabled: isDmSidechat },
+  )
+
+  const rawName = routeChannel?.name ?? channelName
+  const resolvedName = isDmSidechat ? resolveSidechatDisplayTitle(rawName, liveClonePurpose) : rawName
   const resolvedParentMessageId = routeChannel?.parentMessageId ?? parentMessageId
   const resolvedCreatorId = routeChannel?.creatorId ?? creatorId
   const channelMeta = useMemo(() => ({

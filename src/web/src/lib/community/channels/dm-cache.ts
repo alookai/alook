@@ -1,3 +1,4 @@
+import { MAX_CHANNEL_NAME_LENGTH } from "@alook/shared"
 import type { QueryClient } from "@tanstack/react-query"
 import type { DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -86,12 +87,33 @@ export function normalizeSidechatTopic(topic: string | null | undefined): string
   return /^(new chat|sidechat)$/i.test(clean) ? "" : clean
 }
 
+export function resolveSidechatDisplayTitle(
+  channelName: string,
+  clonePurpose?: string | null,
+): string {
+  const purpose = clonePurpose?.trim() ?? ""
+  const name = channelName.trim()
+  if (!purpose || !name || purpose.length <= name.length) return channelName
+  const isLegacySlice =
+    name === purpose.slice(0, MAX_CHANNEL_NAME_LENGTH).trimEnd()
+    || name === purpose.slice(0, MAX_CHANNEL_NAME_LENGTH - 1).trimEnd()
+  if (isLegacySlice) return purpose
+  const stem = name.endsWith("…") ? name.slice(0, -1).trimEnd() : ""
+  const isEllipsisPrefix =
+    stem.length >= Math.floor((MAX_CHANNEL_NAME_LENGTH - 1) * 0.75)
+    && name.length <= MAX_CHANNEL_NAME_LENGTH
+    && purpose.startsWith(stem)
+  return isEllipsisPrefix ? purpose : channelName
+}
+
 export function resolveBotClonePurpose(
   task: { id: string; purpose: string },
   channelName?: string | null,
 ): string {
   if (isSyntheticCloneId(task.id)) return task.purpose
-  return normalizeSidechatTopic(channelName) || normalizeSidechatTopic(task.purpose) || "New chat"
+  const normalizedChannel = normalizeSidechatTopic(channelName)
+  if (normalizedChannel) return resolveSidechatDisplayTitle(normalizedChannel, task.purpose)
+  return normalizeSidechatTopic(task.purpose) || "New chat"
 }
 
 export function formatDirectThreadTitle(parentName: string, topic: string | null | undefined, isDmThread: boolean): string {

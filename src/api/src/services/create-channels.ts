@@ -14,9 +14,11 @@ import {
   isNullableChannelDefaultNotificationLevel,
   MAX_CHANNEL_NAME_LENGTH,
   MAX_CHANNEL_TOPIC_LENGTH,
+  MAX_THREAD_NAME_LENGTH,
   normalizeServerPolicy,
   PARTICIPANT_SOURCE,
   slugify,
+  truncateChannelTitle,
   WS_EVENTS,
   type ChannelBotDefaultPermission,
   type ChannelDefaultNotificationLevel,
@@ -377,11 +379,11 @@ export async function createThreadForUser(
       return { ok: false, status: 400, error: "name is required" }
     }
     name = params.name.trim()
-    if (!name || name.length > MAX_CHANNEL_NAME_LENGTH) {
+    if (!name || name.length > MAX_THREAD_NAME_LENGTH) {
       return {
         ok: false,
         status: 400,
-        error: `name must be 1-${MAX_CHANNEL_NAME_LENGTH} characters`,
+        error: `name must be 1-${MAX_THREAD_NAME_LENGTH} characters`,
       }
     }
   }
@@ -518,8 +520,8 @@ export async function createMessageWithThread(
   const content = typeof params.body.content === "string" ? params.body.content : ""
   const explicitThreadName = params.threadName?.trim()
   const threadName = explicitThreadName
-    ? explicitThreadName.slice(0, MAX_CHANNEL_NAME_LENGTH)
-    : deriveThreadName(content, "thread", 16, MAX_CHANNEL_NAME_LENGTH)
+    ? truncateChannelTitle(explicitThreadName, MAX_THREAD_NAME_LENGTH)
+    : deriveThreadName(content, "thread", 16, MAX_THREAD_NAME_LENGTH)
   const threadId = generateApiId()
   const threadExtraStatements = params.extraStatementsForThread?.(threadId) ?? []
   const extraStatementsForMessage =
@@ -603,8 +605,8 @@ export async function createDmThreadForOwnerBot(
   body: { parentChannelId?: unknown; botId?: unknown; name?: unknown },
 ) {
   const name = body.name === undefined ? "New chat" : typeof body.name === "string" ? body.name.trim() : ""
-  if (!name || name.length > MAX_CHANNEL_NAME_LENGTH) {
-    return { ok: false as const, status: 400 as const, error: `name must be 1-${MAX_CHANNEL_NAME_LENGTH} characters` }
+  if (!name || name.length > MAX_THREAD_NAME_LENGTH) {
+    return { ok: false as const, status: 400 as const, error: `name must be 1-${MAX_THREAD_NAME_LENGTH} characters` }
   }
   const parentId = typeof body.parentChannelId === "string" ? body.parentChannelId.trim() : ""
   const reqBotId = typeof body.botId === "string" ? body.botId.trim() : ""
