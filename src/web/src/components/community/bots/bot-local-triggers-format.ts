@@ -2,53 +2,62 @@ import type { LocalTriggerSummary } from "@alook/shared"
 import * as m from "#paraglide/messages"
 import { Database, FileText, Folder, Globe } from "@/components/icons/lucide"
 import { formatRelativeTime } from "@/lib/community/format-time"
-import type { PrivacyStarterPreset } from "./bot-privacy-panel-shell"
+import type { PrivacyStarterPreset } from "./bot-pii-starter-presets"
+
+const preset = (
+  id: string,
+  title: string,
+  description: string,
+  icon: PrivacyStarterPreset["icon"],
+  action: string,
+  ask: string,
+): PrivacyStarterPreset => ({
+  id,
+  title,
+  description,
+  icon,
+  prompt: `Help me set up a local trigger on my computer to ${action}. First ask me ${ask}.`,
+})
 
 export function buildLocalTriggerStarterPresets(): readonly PrivacyStarterPreset[] {
   return [
-    {
-      id: "watch-folder",
-      title: m.community_bots_local_triggers_preset_folder_title(),
-      description: m.community_bots_local_triggers_preset_folder_desc(),
-      icon: Folder,
-      prompt:
-        "Help me set up a local trigger on my computer to watch a folder and wake you up "
-        + "when files are added or changed. First ask me which folder and what changes matter.",
-    },
-    {
-      id: "check-file-log",
-      title: m.community_bots_local_triggers_preset_file_title(),
-      description: m.community_bots_local_triggers_preset_file_desc(),
-      icon: FileText,
-      prompt:
-        "Help me set up a local trigger on my computer to check a local file or log on a schedule "
-        + "and wake you up when something needs attention. First ask me which file to watch.",
-    },
-    {
-      id: "monitor-database",
-      title: m.community_bots_local_triggers_preset_db_title(),
-      description: m.community_bots_local_triggers_preset_db_desc(),
-      icon: Database,
-      prompt:
-        "Help me set up a local trigger on my computer to check a local database on a schedule "
-        + "and wake you up when a condition matches. First ask me what to check.",
-    },
-    {
-      id: "poll-custom-api",
-      title: m.community_bots_local_triggers_preset_tool_title(),
-      description: m.community_bots_local_triggers_preset_tool_desc(),
-      icon: Globe,
-      prompt:
-        "Help me set up a local trigger on my computer to poll a custom tool or API on a schedule "
-        + "and wake you up when something changes. First ask me what endpoint or command to check.",
-    },
+    preset(
+      "watch-folder",
+      m.community_bots_local_triggers_preset_folder_title(),
+      m.community_bots_local_triggers_preset_folder_desc(),
+      Folder,
+      "watch a folder and wake you up when files are added or changed",
+      "which folder and what changes matter",
+    ),
+    preset(
+      "check-file-log",
+      m.community_bots_local_triggers_preset_file_title(),
+      m.community_bots_local_triggers_preset_file_desc(),
+      FileText,
+      "check a local file or log on a schedule and wake you up when something needs attention",
+      "which file to watch",
+    ),
+    preset(
+      "monitor-database",
+      m.community_bots_local_triggers_preset_db_title(),
+      m.community_bots_local_triggers_preset_db_desc(),
+      Database,
+      "check a local database on a schedule and wake you up when a condition matches",
+      "what to check",
+    ),
+    preset(
+      "poll-custom-api",
+      m.community_bots_local_triggers_preset_tool_title(),
+      m.community_bots_local_triggers_preset_tool_desc(),
+      Globe,
+      "poll a custom tool or API on a schedule and wake you up when something changes",
+      "what endpoint or command to check",
+    ),
   ]
 }
 
 export function formatLocalTriggerInterval(intervalSec: number): string {
-  if (intervalSec < 60) {
-    return m.community_bots_local_triggers_every_sec({ count: String(intervalSec) })
-  }
+  if (intervalSec < 60) return m.community_bots_local_triggers_every_sec({ count: String(intervalSec) })
   if (intervalSec === 60) return m.community_bots_local_triggers_every_minute()
   if (intervalSec < 3600) {
     return m.community_bots_local_triggers_every_min({ count: String(Math.round(intervalSec / 60)) })
@@ -72,16 +81,10 @@ export function formatNextRunLabel(nextRunAt: string | null, nowMs: number): str
   if (mins < 60) return m.community_bots_local_triggers_next_mins({ count: String(mins) })
   const hours = Math.round(mins / 60)
   if (hours < 24) return m.community_bots_local_triggers_next_hours({ count: String(hours) })
-  const days = Math.round(hours / 24)
-  return m.community_bots_local_triggers_next_days({ count: String(days) })
+  return m.community_bots_local_triggers_next_days({ count: String(Math.round(hours / 24)) })
 }
 
-export function resolveTriggerStatus(trigger: LocalTriggerSummary): {
-  label: string
-  dotClass: string
-  textClass: string
-  pulsing?: boolean
-} {
+export function resolveTriggerStatus(trigger: LocalTriggerSummary) {
   if (trigger.inFlight) {
     return {
       label: m.community_bots_local_triggers_status_checking(),
@@ -113,14 +116,10 @@ export function resolveTriggerStatus(trigger: LocalTriggerSummary): {
 
 export function formatLastActivity(trigger: LocalTriggerSummary, nowMs: number): string {
   if (trigger.lastFiredAt) {
-    return m.community_bots_local_triggers_last_woke({
-      time: formatRelativeTime(trigger.lastFiredAt, nowMs),
-    })
+    return m.community_bots_local_triggers_last_woke({ time: formatRelativeTime(trigger.lastFiredAt, nowMs) })
   }
   if (trigger.lastRunAt) {
-    return m.community_bots_local_triggers_checked_ago({
-      time: formatRelativeTime(trigger.lastRunAt, nowMs),
-    })
+    return m.community_bots_local_triggers_checked_ago({ time: formatRelativeTime(trigger.lastRunAt, nowMs) })
   }
   return m.community_bots_local_triggers_not_checked()
 }

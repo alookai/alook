@@ -216,3 +216,22 @@ it("launches starter presets via bot chat and shows Reconnect machine only when 
   expect(screen.getByText("Fetching from your computer…")).toBeVisible()
   expect(screen.getByRole("status", { name: "Loading filters" })).toBeVisible()
 })
+
+it("dismisses old bot filterKey on bot switch so toggling back does not re-highlight", async () => {
+  const user = setupUser()
+  state.bots = [
+    { id: "b1", name: "Alli", machineId: "m1" },
+    { id: "b2", name: "Moose", machineId: "m1" },
+  ]
+  state.snapshot = {
+    revision: 0,
+    plugins: [{ id: "f1", name: "Secret filter", description: "Blocks secrets", enabled: true }],
+  }
+  render(<BotPiiView requestedBotId="b1" requestedFilterId="f1" />)
+  expect(screen.getByTestId("pii-plugin-f1")).toHaveAttribute("data-highlighted", "true")
+  await user.click(screen.getByTestId("pii-bot-select"))
+  await user.click(await screen.findByRole("option", { name: "Moose" }))
+  await user.click(screen.getByTestId("pii-bot-select"))
+  await user.click(await screen.findByRole("option", { name: "Alli" }))
+  expect(screen.getByTestId("pii-plugin-f1")).not.toHaveAttribute("data-highlighted")
+})

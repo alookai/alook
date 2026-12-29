@@ -514,7 +514,7 @@ export async function acceptCommunityMachineWebSocket(
   }
   if (evictedExisting) {
     clearPendingTunnels(context)
-  failPendingLocalTriggerWaiters()
+    failPendingLocalTriggerWaiters()
   }
 
   const identity: CommunityMachineIdentity = {

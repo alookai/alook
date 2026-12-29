@@ -8,7 +8,7 @@ const command = {
   botId: "bot-1",
   operation: { action: "list" },
 }
-const makeRequest = (body: unknown = command, path = "/community-machine/by-id/machine-1/local-triggers") =>
+const makeReq = (body: unknown = command, path = "/community-machine/by-id/machine-1/local-triggers") =>
   new Request(`http://localhost${path}`, { method: "POST", body: JSON.stringify(body) })
 
 describe("local triggers control routing", () => {
@@ -26,8 +26,7 @@ describe("local triggers control routing", () => {
       result: { status: "complete", triggers: [] },
     }
     doMock.stubFetch.mockResolvedValue(Response.json({ ok: true, frame }))
-
-    const response = await (await loadRouter()).fetch(makeRequest(), { ...env, DB: {} as D1Database })
+    const response = await (await loadRouter()).fetch(makeReq(), { ...env, DB: {} as D1Database })
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ ok: true, frame })
     expect(doMock.idFromName).toHaveBeenCalledWith("community-machine:cred-1")
@@ -38,60 +37,43 @@ describe("local triggers control routing", () => {
 
   it("rejects malformed payloads and invalid machineId with 400", async () => {
     const { env, doMock } = createRouterTestContext()
-    const badBody = await (await loadRouter()).fetch(
-      makeRequest({ ...command, extra: "nope" }),
-      { ...env, DB: {} as D1Database },
-    )
-    expect(badBody.status).toBe(400)
-    const badPath = await (await loadRouter()).fetch(
-      makeRequest(command, "/community-machine/by-id/%E0%A4%A/local-triggers"),
-      { ...env, DB: {} as D1Database },
-    )
-    expect(badPath.status).toBe(400)
+    const router = await loadRouter()
+    const ctx = { ...env, DB: {} as D1Database }
+    expect((await router.fetch(makeReq({ ...command, extra: "nope" }), ctx)).status).toBe(400)
+    expect(
+      (await router.fetch(makeReq(command, "/community-machine/by-id/%E0%A4%A/local-triggers"), ctx)).status,
+    ).toBe(400)
     expect(doMock.stubFetch).not.toHaveBeenCalled()
   })
 
   it("maps unsupported (409), offline (409), timeout (504), and dispatch errors (503)", async () => {
     const { env, doMock } = createRouterTestContext()
+    const router = await loadRouter()
+    const ctx = { ...env, DB: {} as D1Database }
 
-    doMock.stubFetch.mockResolvedValueOnce(Response.json({ ok: false, code: "unsupported" }))
-    const unsupported = await (await loadRouter()).fetch(makeRequest(), { ...env, DB: {} as D1Database })
-    expect(unsupported.status).toBe(409)
-    expect(await unsupported.json()).toEqual({ ok: false, code: "unsupported" })
-
-    doMock.stubFetch.mockResolvedValueOnce(Response.json({ ok: false, code: "machine_offline" }))
-    const offline = await (await loadRouter()).fetch(makeRequest(), { ...env, DB: {} as D1Database })
-    expect(offline.status).toBe(409)
-    expect(await offline.json()).toEqual({ ok: false, code: "machine_offline" })
-
-    doMock.stubFetch.mockResolvedValueOnce(Response.json({ ok: false, code: "timeout" }))
-    const timedOut = await (await loadRouter()).fetch(makeRequest(), { ...env, DB: {} as D1Database })
-    expect(timedOut.status).toBe(504)
-    expect(await timedOut.json()).toEqual({ ok: false, code: "timeout" })
-
-    doMock.stubFetch.mockResolvedValueOnce(new Response("boom", { status: 500 }))
-    const doError = await (await loadRouter()).fetch(makeRequest(), { ...env, DB: {} as D1Database })
-    expect(doError.status).toBe(503)
-    expect(await doError.json()).toEqual({ ok: false, code: "unavailable" })
+    for (const [resp, status, code] of [
+      [Response.json({ ok: false, code: "unsupported" }), 409, "unsupported"],
+      [Response.json({ ok: false, code: "machine_offline" }), 409, "machine_offline"],
+      [Response.json({ ok: false, code: "timeout" }), 504, "timeout"],
+      [new Response("boom", { status: 500 }), 503, "unavailable"],
+    ] as const) {
+      doMock.stubFetch.mockResolvedValueOnce(resp)
+      const res = await router.fetch(makeReq(), ctx)
+      expect(res.status).toBe(status)
+      expect(await res.json()).toEqual({ ok: false, code })
+    }
 
     mocks.getActiveDoNamesForMachine.mockRejectedValueOnce(new Error("db down"))
-    const unavailable = await (await loadRouter()).fetch(makeRequest(), { ...env, DB: {} as D1Database })
-    expect(unavailable.status).toBe(503)
+    expect((await router.fetch(makeReq(), ctx)).status).toBe(503)
   })
 
   it("fans out synchronous IM wait requests via shared fanOutSyncMachineRpc", async () => {
     const { env, doMock } = createRouterTestContext()
     doMock.stubFetch.mockResolvedValueOnce(Response.json({ ok: true, frame: { type: "im_status" } }))
-    const req = new Request("http://localhost/community-machine/by-id/machine-1/im?wait=1", {
-      method: "POST",
-      body: JSON.stringify({
-        type: "im:qr_start",
-        requestId: "req-1",
-        triggerId: "trg-1",
-        botId: "bot-1",
-        provider: "wechat",
-      }),
-    })
+    const req = makeReq(
+      { type: "im:qr_start", requestId: "req-1", triggerId: "trg-1", botId: "bot-1", provider: "wechat" },
+      "/community-machine/by-id/machine-1/im?wait=1",
+    )
     const res = await (await loadRouter()).fetch(req, { ...env, DB: {} as D1Database })
     expect(res.status).toBe(200)
     await expect(res.json()).resolves.toEqual({ ok: true, frame: { type: "im_status" } })

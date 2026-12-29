@@ -1132,43 +1132,29 @@
     ],
     "reason": "Mounted inside BotLocalTriggersWorkspace in the Privacy Local Triggers tab stories."
   },
-  "src/web/src/components/community/bots/bot-local-triggers-panel.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-bot-privacy--local-triggers-desktop-light",
-        "region": "Privacy Local Triggers tab panel with Local only popover, bot selector, and single-column workspace"
-      },
-      {
-        "story": "web-business-bot-privacy--local-triggers-desktop-dark",
-        "region": "Dark mode Privacy Local Triggers panel"
-      }
-    ],
-    "reason": "Mounted directly in the Privacy Local Triggers Storybook showcase stories."
-  },
   "src/web/src/components/community/bots/bot-local-triggers-view.tsx": {
     "kind": "composition",
     "examples": [
       {
-        "story": "web-pages-community-shell--privacy-empty",
-        "region": "Wired into MePrivacyPage triggersContent alongside BotPiiView; populated states are covered in Bot Privacy Local Triggers stories"
+        "story": "web-business-bot-privacy--local-triggers-desktop-light",
+        "region": "Local Triggers tab workspace, info popover, and bot-scoped container"
       }
     ],
-    "reason": "Container view wired into MePrivacyPage for the Local Triggers tab; visual states are covered through BotLocalTriggersPanel and BotLocalTriggersList stories."
+    "reason": "Container view wired into MePrivacyPage for the Local Triggers tab; visual states are covered in Bot Privacy Local Triggers stories."
   },
   "src/web/src/components/community/bots/bot-privacy-panel-shell.tsx": {
     "kind": "composition",
     "examples": [
       {
-        "story": "web-business-bot-privacy--local-triggers-loading-light",
-        "region": "Shared bot-scoped privacy shell and zero-divider LocalMachineFetchingState banner with skeletons"
+        "story": "web-business-bot-privacy--local-triggers-desktop-light",
+        "region": "Shared bot-scoped privacy panel shell wrapping Local Triggers"
       },
       {
         "story": "web-business-bot-privacy--desktop-light-blocked",
         "region": "Shared BotPrivacyPanelShell wrapping Local Filters"
       }
     ],
-    "reason": "Shared privacy panel shell and live-fetch loading state reused by both Local Filters and Local Triggers."
+    "reason": "Shared bot-scoped privacy panel shell reused by both Local Filters and Local Triggers."
   },
   "src/web/src/components/community/bots/bot-pii-chat-action.tsx": {
     "kind": "composition",

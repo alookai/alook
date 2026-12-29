@@ -1,23 +1,23 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
+import { RefreshCw } from "@/components/icons/lucide";
+import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
+import { useConversationActivity } from "@/contexts/view-activity"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import * as m from "#paraglide/messages"
-import { RefreshCw } from "@/components/icons/lucide"
-import { Button } from "@/components/ui/button"
-import { useConversationActivity } from "@/contexts/view-activity"
 import { useBotPii } from "@/hooks/community/use-bot-pii"
-import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
-import { BotPiiChatAction, useBotPiiChatStarter } from "./bot-pii-chat-action"
-import { BotPiiList } from "./bot-pii-list"
-import { BotPiiPanel, BotPiiWorkspace } from "./bot-pii-panel"
-import { BotPiiPlayground } from "./bot-pii-playground"
+import { Button } from "@/components/ui/button"
+import { BotPiiWorkspace, buildPiiPrivacyShellConfig } from "./bot-pii-panel"
 import {
   BotPrivacyManagedPanel,
   LocalMachineFetchingState,
   PrivacyReconnectMachineButton,
   PrivacyStatusBanner,
 } from "./bot-privacy-panel-shell"
+import { BotPiiList } from "./bot-pii-list"
+import { BotPiiChatAction, useBotPiiChatStarter } from "./bot-pii-chat-action"
+import { BotPiiPlayground } from "./bot-pii-playground"
 
 function BotPipeline({
   botId,
@@ -44,89 +44,36 @@ function BotPipeline({
   const listRevealRef = useRef<HTMLDivElement>(null)
   const loadingFilters = !pii.snapshot && !pii.unavailable && !pii.error
   useSkeletonRevealMotion({ ref: listRevealRef, loading: loadingFilters })
-  useEffect(() => {
-    if (!active) {
-      setInput("")
-      clearPreview()
-    }
-  }, [active, setInput, clearPreview])
-
+  useEffect(() => { if (!active) { setInput(""); clearPreview() } }, [active, setInput, clearPreview])
   const showReconnect = Boolean(pii.machineOffline && (pii.unavailable || pii.error))
   const reconnectAction = showReconnect ? (
     <PrivacyReconnectMachineButton machineId={machineId} onReconnectMachine={onReconnectMachine} />
   ) : undefined
   const enabledFilterCount = pii.snapshot
-    ? pii.snapshot.plugins.filter((plugin) => plugin.enabled).length
+    ? pii.snapshot.plugins.filter(plugin => plugin.enabled).length
     : undefined
-
   return (
     <BotPiiWorkspace
       action={<BotPiiChatAction botId={botId} />}
-      reload={(
-        <Button
-          variant="outline"
-          className="gap-2"
-          aria-busy={pii.pending && !pii.previewPending}
-          disabled={pii.pending || !online}
-          onClick={() => {
-            void pii.reload()
-          }}
-        >
-          <RefreshCw
-            aria-hidden="true"
-            className={pii.pending && !pii.previewPending ? "animate-spin motion-reduce:animate-none" : undefined}
-          />
-          Reload filters
-        </Button>
-      )}
-      playground={(
-        <BotPiiPlayground
-          value={input}
-          onValueChange={(value) => {
-            setInput(value)
-            pii.clearPreview()
-          }}
-          result={pii.output}
-          triggeredFilters={pii.triggeredFilters}
-          enabledFilterCount={enabledFilterCount}
-          pending={pii.previewPending}
-          error={pii.previewError ?? pii.unavailable}
-          disabled={pii.pending || !pii.snapshot || Boolean(pii.unavailable)}
-          onRun={() => {
-            void pii.preview(input)
-          }}
-        />
-      )}
+      reload={<Button variant="outline" className="gap-2" aria-busy={pii.pending && !pii.previewPending} disabled={pii.pending || !online} onClick={() => { void pii.reload() }}><RefreshCw aria-hidden="true" className={pii.pending && !pii.previewPending ? "animate-spin motion-reduce:animate-none" : undefined} />Reload filters</Button>}
+      playground={<BotPiiPlayground value={input} onValueChange={value => { setInput(value); pii.clearPreview() }}
+        result={pii.output} triggeredFilters={pii.triggeredFilters} enabledFilterCount={enabledFilterCount} pending={pii.previewPending} error={pii.previewError ?? pii.unavailable}
+        disabled={pii.pending || !pii.snapshot || Boolean(pii.unavailable)} onRun={() => { void pii.preview(input) }} />}
     >
-      {pii.snapshot ? (
-        <div ref={listRevealRef}>
-          <BotPiiList
-            botName={botName}
-            plugins={pii.snapshot.plugins}
-            pending={pii.pending}
-            error={pii.error}
-            unavailable={pii.unavailable}
-            machineOffline={pii.machineOffline}
-            reconnectAction={reconnectAction}
-            onStartPreset={startPrompt}
-            startingPreset={startingPreset}
-            highlightedFilterId={highlightedFilterId}
-            onDismissHighlight={onDismissFilterHighlight}
-            onSetEnabled={(id, enabled) => {
-              void pii.setEnabled(id, enabled)
-            }}
-            onDelete={pii.remove}
+      {pii.snapshot ? <div ref={listRevealRef}><BotPiiList botName={botName} plugins={pii.snapshot.plugins} pending={pii.pending} error={pii.error} unavailable={pii.unavailable}
+        machineOffline={pii.machineOffline}
+        reconnectAction={reconnectAction}
+        onStartPreset={startPrompt} startingPreset={startingPreset}
+        highlightedFilterId={highlightedFilterId} onDismissHighlight={onDismissFilterHighlight}
+        onSetEnabled={(id, enabled) => { void pii.setEnabled(id, enabled) }} onDelete={pii.remove} /></div>
+        : pii.unavailable || pii.error ? (
+          <PrivacyStatusBanner
+            role={pii.error ? "alert" : "status"}
+            message={pii.unavailable ?? pii.error ?? ""}
+            action={reconnectAction}
           />
-        </div>
-      ) : pii.unavailable || pii.error ? (
-        <PrivacyStatusBanner
-          role={pii.error ? "alert" : "status"}
-          message={pii.unavailable ?? pii.error ?? ""}
-          action={reconnectAction}
-        />
-      ) : (
-        <LocalMachineFetchingState label={m.community_bots_pii_loading_label()} />
-      )}
+        )
+        : <LocalMachineFetchingState label={m.community_bots_pii_loading_label()} />}
     </BotPiiWorkspace>
   )
 }
@@ -154,14 +101,14 @@ export function BotPiiView({
   return (
     <BotPrivacyManagedPanel
       requestedBotId={requestedBotId}
-      onSelectBot={(nextId) => {
-        if (requestedFilterId) setDismissedFilterKey(`${nextId}:${requestedFilterId}`)
+      onSelectBot={(nextId, prevId) => {
+        if (requestedFilterId && prevId) setDismissedFilterKey(`${prevId}:${requestedFilterId}`)
         onSelectBot?.(nextId)
       }}
       onReconnectMachine={onReconnectMachine}
       embedded={embedded}
       errorSource="bot_pii"
-      renderShell={(shellProps) => <BotPiiPanel {...shellProps} />}
+      shell={buildPiiPrivacyShellConfig()}
       renderPipeline={({ owner, bot, online, onReconnectMachine: reconnect }) => {
         const matchesRequestedBot = !requestedBotId || bot.id === requestedBotId
         const filterKey = requestedFilterId && matchesRequestedBot ? `${bot.id}:${requestedFilterId}` : null

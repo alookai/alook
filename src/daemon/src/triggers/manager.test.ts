@@ -939,4 +939,37 @@ describe("LocalTriggerManager black-box lifecycle & execution", () => {
     });
     await manager.stopAll();
   });
+
+  it("arms periodic scheduling when start() is called while a paused runNow() tick is in-flight", async () => {
+    const { manager } = createSandbox({ scheduleDelayMsForTest: () => 25 });
+    const slowSrc = `export default async () => {
+      await new Promise((r) => setTimeout(r, 60));
+      return { fire: false, summary: "tick ok" };
+    };`;
+    const paused = manager.add("bot_race", {
+      name: "Paused then started",
+      intervalSec: 300,
+      source: slowSrc,
+      start: false,
+    });
+
+    const first = manager.runNow("bot_race", paused.id);
+    expect(first.inFlight).toBe(true);
+    expect(first.running).toBe(false);
+
+    const started = manager.start("bot_race", paused.id);
+    expect(started.enabled).toBe(true);
+    expect(started.running).toBe(true);
+
+    await vi.waitFor(() => {
+      const snap = manager.status("bot_race", paused.id);
+      if ("trigger" in snap) {
+        expect(snap.trigger.runCount).toBeGreaterThanOrEqual(1);
+        expect(snap.trigger.enabled).toBe(true);
+        expect(snap.trigger.running).toBe(true);
+        expect(snap.trigger.nextRunAt).not.toBeNull();
+      }
+    });
+    await manager.stopAll();
+  });
 });

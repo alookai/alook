@@ -6,19 +6,16 @@ import {
 } from "@alook/shared"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import {
+  createMachineRpcWaiterMap,
   failAllMachineRpcWaiters,
   resolveMachineRpcWaiter,
   waitForMachineRpcFrame,
-  type PendingRpcWaiter,
   type RpcWaiterOutcome,
 } from "./machine-rpc-waiter"
 
 const LOCAL_TRIGGERS_WAIT_TIMEOUT_MS = 12_000
 
-const pendingLocalTriggerWaiters = new Map<
-  string,
-  PendingRpcWaiter<LocalTriggerResultFrame>
->()
+const pendingLocalTriggerWaiters = createMachineRpcWaiterMap<LocalTriggerResultFrame>()
 
 function waiterKey(botId: string, requestId: string): string {
   return `${botId}:${requestId}`
@@ -38,7 +35,7 @@ export function waitForLocalTriggers(
 }
 
 export function failPendingLocalTriggerWaiters(): void {
-  failAllMachineRpcWaiters(pendingLocalTriggerWaiters, "machine_offline")
+  failAllMachineRpcWaiters("machine_offline")
 }
 
 export async function handleLocalTriggersResultFrame(

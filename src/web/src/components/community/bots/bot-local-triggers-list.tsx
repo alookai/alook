@@ -25,7 +25,8 @@ import {
   formatNextRunLabel,
   resolveTriggerStatus,
 } from "./bot-local-triggers-format"
-import { PrivacyStarterPresets, PrivacyStatusBanner } from "./bot-privacy-panel-shell"
+import { PrivacyStarterPresets } from "./bot-pii-starter-presets"
+import { PrivacyStatusBanner } from "./bot-privacy-panel-shell"
 
 function TriggerRowMenu({
   trigger,
@@ -50,7 +51,6 @@ function TriggerRowMenu({
       data-testid={`local-trigger-${trigger.id}-menu`}
     />
   )
-
   return (
     <DropdownMenu>
       {hoverCapable ? (
@@ -61,9 +61,7 @@ function TriggerRowMenu({
           <TooltipContent>{m.community_bots_local_triggers_actions_tooltip()}</TooltipContent>
         </Tooltip>
       ) : (
-        <DropdownMenuTrigger render={triggerButton}>
-          <MoreHorizontal className="size-4" />
-        </DropdownMenuTrigger>
+        <DropdownMenuTrigger render={triggerButton}><MoreHorizontal className="size-4" /></DropdownMenuTrigger>
       )}
       <DropdownMenuContent align="end">
         {onRunNow ? (
@@ -88,6 +86,8 @@ function TriggerRowMenu({
     </DropdownMenu>
   )
 }
+
+const ERROR_STATUSES = new Set<LocalTriggerSummary["lastStatus"]>(["error", "timeout", "paused_failures"])
 
 export function BotLocalTriggersList({
   botName,
@@ -146,21 +146,14 @@ export function BotLocalTriggersList({
             const active = trigger.running || trigger.enabled
             const status = resolveTriggerStatus(trigger)
             const bodyCopy = trigger.description?.trim() || trigger.lastSummary?.trim() || null
-            const showError =
-              Boolean(trigger.lastError)
-              && (trigger.lastStatus === "error"
-                || trigger.lastStatus === "timeout"
-                || trigger.lastStatus === "paused_failures")
-            const nextRun =
-              active && !trigger.inFlight ? formatNextRunLabel(trigger.nextRunAt, nowMs) : null
+            const showError = Boolean(trigger.lastError) && ERROR_STATUSES.has(trigger.lastStatus)
+            const nextRun = active && !trigger.inFlight ? formatNextRunLabel(trigger.nextRunAt, nowMs) : null
             const metaParts = [
               formatLocalTriggerInterval(trigger.intervalSec),
               nextRun,
               formatLastActivity(trigger, nowMs),
             ].filter((part): part is string => Boolean(part))
-            const cardTone = active
-              ? "bg-card shadow-xs ring-1 ring-border"
-              : "bg-muted/30 ring-1 ring-border/50"
+            const cardTone = active ? "bg-card shadow-xs ring-1 ring-border" : "bg-muted/30 ring-1 ring-border/50"
 
             return (
               <li
@@ -262,16 +255,14 @@ export function BotLocalTriggersList({
       <ConfirmDialog
         alert
         open={Boolean(deleting)}
-        onOpenChange={(open) => {
-          if (!open && !pending) setDeletingId(null)
-        }}
+        onOpenChange={(open) => { if (!open && !pending) setDeletingId(null) }}
         title={m.community_bots_local_triggers_delete_title({ name: deleting?.name ?? "" })}
         description={m.community_bots_local_triggers_delete_desc({ botName })}
         error={error}
         status={unavailable}
         confirmLabel={m.community_bots_local_triggers_delete_confirm()}
         loadingLabel={m.community_bots_local_triggers_delete_loading()}
-        confirmDisabled={Boolean(unavailable)}
+        confirmDisabled={disabled}
         loading={pending}
         onConfirm={async () => {
           if (!deleting) return

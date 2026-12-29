@@ -2,21 +2,17 @@ import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
 import type { LocalTriggerSummary, PiiPlugin } from "@alook/shared"
-import { EyeOff, Plus, RefreshCw, Shield } from "@/components/icons/lucide"
+import { Plus, RefreshCw } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
-import { ScrollArea } from "@/components/ui/scroll-area"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { HomeMobileHeader } from "@/components/community/home-mobile-header"
-import { HOME_TAB_COLUMN_CLASS } from "@/components/community/home-tab-layout"
 import { BotLocalTriggersList } from "@/components/community/bots/bot-local-triggers-list"
-import {
-  BotLocalTriggersPanel,
-  BotLocalTriggersWorkspace,
-} from "@/components/community/bots/bot-local-triggers-panel"
 import { BotPiiList } from "@/components/community/bots/bot-pii-list"
-import { BotPiiPanel, BotPiiWorkspace } from "@/components/community/bots/bot-pii-panel"
+import {
+  BotPiiPanel,
+  BotPiiWorkspace,
+  BotPrivacyPanelShell,
+} from "@/components/community/bots/bot-pii-panel"
 import { BotPiiPlayground } from "@/components/community/bots/bot-pii-playground"
-import { LocalMachineFetchingState } from "@/components/community/bots/bot-privacy-panel-shell"
 import {
   BotVisibilityPanel,
   type BotVisibilityServerItem,
@@ -267,12 +263,14 @@ function BotVisibilityShowcase({
   initialTab = "visibility",
   initialServerId = "srv-alook",
   empty = false,
+  triggersProps,
 }: {
   mode?: "light" | "dark"
   mobile?: boolean
   initialTab?: PrivacyTab
   initialServerId?: string
   empty?: boolean
+  triggersProps?: { initialTriggers?: LocalTriggerSummary[]; offline?: boolean }
 }) {
   const [tab, setTab] = useState<PrivacyTab>(initialTab)
   const [serverId, setServerId] = useState<string>(initialServerId)
@@ -290,7 +288,7 @@ function BotVisibilityShowcase({
         onBack={fn()}
         showMobileHeader={mobile}
         filtersContent={<DemoLocalFiltersContent embedded />}
-        triggersContent={<DemoLocalTriggersContent embedded />}
+        triggersContent={<DemoLocalTriggersContent {...triggersProps} />}
         visibilityContent={(
           <BotVisibilityPanel
             servers={servers}
@@ -390,346 +388,138 @@ export const BotVisibilityServerDark: Story = {
 export const BotVisibilityServerMobile390: Story = {
   render: () => <BotVisibilityShowcase mode="light" mobile initialTab="visibility" initialServerId="srv-alook" />,
 }
+function makeDemoTrigger(
+  overrides: Partial<LocalTriggerSummary> & Pick<LocalTriggerSummary, "id" | "name" | "description">,
+): LocalTriggerSummary {
+  const ago = (mins: number) => new Date(Date.now() - mins * 60_000).toISOString()
+  return {
+    intervalSec: 300,
+    timeoutSec: 30,
+    enabled: true,
+    nextDueAt: null,
+    createdAt: ago(10_080),
+    updatedAt: ago(2),
+    running: true,
+    inFlight: false,
+    nextRunAt: null,
+    lastRunAt: ago(2),
+    lastFiredAt: null,
+    lastStatus: "silent",
+    lastDurationMs: 240,
+    lastError: null,
+    lastSummary: null,
+    runCount: 14,
+    fireCount: 2,
+    consecutiveFailures: 0,
+    skippedOverlaps: 0,
+    ...overrides,
+  }
+}
+
 function makeDemoLocalTriggers(): LocalTriggerSummary[] {
-  const now = Date.now()
-  const ago = (mins: number) => new Date(now - mins * 60_000).toISOString()
-  const inMins = (mins: number) => new Date(now + mins * 60_000).toISOString()
-  const createdAt = ago(10_080)
+  const ago = (mins: number) => new Date(Date.now() - mins * 60_000).toISOString()
+  const due = new Date(Date.now() + 3 * 60_000).toISOString()
   return [
-    {
+    makeDemoTrigger({
       id: "lt_build_watch",
       name: "Build output watcher",
       description: "Checks the local build log for failed compiles and wakes Evan with the first error.",
-      intervalSec: 300,
-      timeoutSec: 30,
-      enabled: true,
-      nextDueAt: inMins(3),
-      createdAt,
-      updatedAt: ago(2),
-      running: true,
-      inFlight: false,
-      nextRunAt: inMins(3),
-      lastRunAt: ago(2),
+      nextDueAt: due,
+      nextRunAt: due,
       lastFiredAt: ago(18),
       lastStatus: "fired",
-      lastDurationMs: 420,
-      lastError: null,
-      lastSummary: null,
-      runCount: 42,
-      fireCount: 7,
-      consecutiveFailures: 0,
-      skippedOverlaps: 0,
-    },
-    {
+    }),
+    makeDemoTrigger({
       id: "lt_release_folder",
       name: "Release notes folder",
       description: "Watches /workspace/alook/releases for new markdown drafts ready to summarize.",
       intervalSec: 600,
-      timeoutSec: 30,
-      enabled: true,
-      nextDueAt: null,
-      createdAt,
-      updatedAt: ago(10),
-      running: true,
       inFlight: true,
-      nextRunAt: null,
-      lastRunAt: ago(10),
-      lastFiredAt: ago(125),
-      lastStatus: "silent",
-      lastDurationMs: 180,
-      lastError: null,
-      lastSummary: null,
-      runCount: 19,
-      fireCount: 2,
-      consecutiveFailures: 0,
-      skippedOverlaps: 0,
-    },
-    {
+    }),
+    makeDemoTrigger({
       id: "lt_local_db",
       name: "Local database health",
       description: "Checks local Postgres queue backlog and alerts when jobs stall.",
       intervalSec: 900,
-      timeoutSec: 30,
       enabled: false,
-      nextDueAt: null,
-      createdAt,
-      updatedAt: ago(42),
       running: false,
-      inFlight: false,
-      nextRunAt: null,
-      lastRunAt: ago(42),
-      lastFiredAt: null,
       lastStatus: "paused_failures",
-      lastDurationMs: 3000,
-      lastError: "Could not reach localhost:5432 after 5 tries. Fix the connection, then turn it back on.",
-      lastSummary: null,
-      runCount: 14,
-      fireCount: 0,
       consecutiveFailures: 5,
-      skippedOverlaps: 0,
-    },
-    {
-      id: "lt_nightly_backup",
-      name: "Nightly backup check",
-      description: "Verifies the local archive completed and stayed under 2 GB.",
-      intervalSec: 86_400,
-      timeoutSec: 60,
-      enabled: false,
-      nextDueAt: null,
-      createdAt,
-      updatedAt: ago(1440),
-      running: false,
-      inFlight: false,
-      nextRunAt: null,
-      lastRunAt: ago(1440),
-      lastFiredAt: ago(2880),
-      lastStatus: "silent",
-      lastDurationMs: 610,
-      lastError: null,
-      lastSummary: null,
-      runCount: 12,
-      fireCount: 4,
-      consecutiveFailures: 0,
-      skippedOverlaps: 0,
-    },
+      lastError: "Could not reach localhost:5432 after 5 tries. Fix the connection, then turn it back on.",
+    }),
   ]
 }
 
 function DemoLocalTriggersContent({
-  embedded = true,
   initialTriggers,
   offline = false,
-  loading = false,
 }: {
-  embedded?: boolean
   initialTriggers?: LocalTriggerSummary[]
   offline?: boolean
-  loading?: boolean
 }) {
-  const [selectedId, setSelectedId] = useState(DEMO_BOTS[0]!.id)
-  const [triggers, setTriggers] = useState<LocalTriggerSummary[]>(
-    () => initialTriggers ?? makeDemoLocalTriggers(),
-  )
-  const selected = DEMO_BOTS.find((bot) => bot.id === selectedId) ?? DEMO_BOTS[0]!
-  const unavailable = offline
-    ? "Machine is offline. Reconnect to view local triggers."
-    : undefined
+  const selected = DEMO_BOTS[0]!
+  const triggers = initialTriggers ?? makeDemoLocalTriggers()
+  const unavailable = offline ? "This computer is offline. Reconnect to view local triggers." : undefined
 
+  const reconnect = offline ? (
+    <Button type="button" variant="outline" size="sm" onClick={fn()}>Reconnect machine</Button>
+  ) : undefined
   return (
-    <BotLocalTriggersPanel
-      embedded={embedded}
+    <BotPrivacyPanelShell
+      intro="Runs completely on your computer. Watches local files or tools and wakes this bot on matches."
+      emptyDescription="Triggers belong to a bot. Create one in My Bots, then view and manage its local triggers here."
+      headingId="local-triggers-heading"
+      botLabelId="local-triggers-bot-label"
+      selectTestId="local-triggers-bot-select"
+      embedded
       bots={DEMO_BOTS}
-      selectedId={selectedId}
-      onSelect={setSelectedId}
+      selectedId={selected.id}
+      onSelect={fn()}
     >
-      <BotLocalTriggersWorkspace
-        action={(
-          <Button type="button" className="max-w-full gap-2 whitespace-normal px-4" onClick={fn()}>
-            <Plus aria-hidden="true" className="size-4" />
-            Add trigger with bot
-          </Button>
-        )}
-        reload={(
-          <Button
-            type="button"
-            variant="outline"
-            className="gap-2"
-            disabled={offline || loading}
-            aria-busy={loading}
-            onClick={fn()}
-          >
-            <RefreshCw
-              aria-hidden="true"
-              className={loading ? "size-4 animate-spin motion-reduce:animate-none" : "size-4"}
-            />
-            Reload
-          </Button>
-        )}
-      >
-        {loading ? (
-          <LocalMachineFetchingState label="Loading local triggers" />
-        ) : (
-          <BotLocalTriggersList
-            botName={selected.name}
-            triggers={offline ? [] : triggers}
-            pending={false}
-            unavailable={unavailable}
-            machineOffline={offline}
-            reconnectAction={
-              offline ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="min-h-11 shrink-0 sm:min-h-8"
-                  onClick={fn()}
-                >
-                  Reconnect machine
-                </Button>
-              ) : undefined
-            }
-            onStartPreset={fn()}
-            onSetEnabled={(id, enabled) => {
-              setTriggers((prev) =>
-                prev.map((item) =>
-                  item.id === id
-                    ? {
-                        ...item,
-                        enabled,
-                        running: enabled,
-                        inFlight: false,
-                        lastStatus: enabled && item.lastStatus === "paused_failures" ? "never" : item.lastStatus,
-                        lastError: enabled ? null : item.lastError,
-                      }
-                    : item,
-                ),
-              )
-            }}
-            onRunNow={(id) => {
-              setTriggers((prev) =>
-                prev.map((item) => (item.id === id ? { ...item, inFlight: true } : item)),
-              )
-            }}
-            onDelete={async (id) => {
-              setTriggers((prev) => prev.filter((item) => item.id !== id))
-              return true
-            }}
-          />
-        )}
-      </BotLocalTriggersWorkspace>
-    </BotLocalTriggersPanel>
-  )
-}
-
-function PrivacyBeforeTwoTabsShowcase({
-  mode = "light",
-  mobile = false,
-}: {
-  mode?: "light" | "dark"
-  mobile?: boolean
-}) {
-  return (
-    <div
-      data-alook="app-shell"
-      data-tn-mode={mode}
-      className={`${technostalgia.theme} ${mode === "dark" ? "dark" : ""} flex h-screen w-full flex-col bg-background text-foreground`}
-    >
-      {mobile ? <HomeMobileHeader title="Privacy" onBack={fn()} /> : null}
-      <ScrollArea
-        className="@container flex min-h-0 flex-1 flex-col"
-        viewportClassName="scroll-fade-y scroll-fade-4"
-        contentClassName="flex min-h-full flex-col p-4 sm:p-8"
-      >
-        <section
-          aria-labelledby="privacy-before-heading"
-          data-slot="home-tab-column"
-          className={`${HOME_TAB_COLUMN_CLASS} flex flex-1 flex-col gap-6 sm:gap-8`}
-        >
-          <header className="max-sm:sr-only">
-            <h1 id="privacy-before-heading" className="text-xl font-medium text-foreground">Privacy</h1>
-          </header>
-          <Tabs value="filters" className="flex flex-1 flex-col gap-6">
-            <TabsList scrollable aria-label="Privacy sections" scrollClassName="shrink-0">
-              <TabsTrigger value="filters" className="px-4">
-                <Shield aria-hidden="true" className="size-4" />
-                Local Filters
-              </TabsTrigger>
-              <TabsTrigger value="visibility" className="px-4">
-                <EyeOff aria-hidden="true" className="size-4" />
-                Bot Visibility
-              </TabsTrigger>
-            </TabsList>
-            <TabsContent value="filters" className="flex flex-1 flex-col">
-              <DemoLocalFiltersContent embedded />
-            </TabsContent>
-          </Tabs>
-        </section>
-      </ScrollArea>
-    </div>
-  )
-}
-
-function LocalTriggersPrivacyShowcase({
-  mode = "light",
-  mobile = false,
-  initialTriggers,
-  offline = false,
-  loading = false,
-}: {
-  mode?: "light" | "dark"
-  mobile?: boolean
-  initialTriggers?: LocalTriggerSummary[]
-  offline?: boolean
-  loading?: boolean
-}) {
-  const [tab, setTab] = useState<PrivacyTab>("triggers")
-  const [serverId, setServerId] = useState("srv-alook")
-
-  return (
-    <div
-      data-alook="app-shell"
-      data-tn-mode={mode}
-      className={`${technostalgia.theme} ${mode === "dark" ? "dark" : ""} flex h-screen w-full flex-col bg-background text-foreground`}
-    >
-      <PrivacyPageShell
-        activeTab={tab}
-        onTabChange={setTab}
-        onBack={fn()}
-        showMobileHeader={mobile}
-        filtersContent={<DemoLocalFiltersContent embedded />}
-        triggersContent={(
-          <DemoLocalTriggersContent
-            embedded
-            initialTriggers={initialTriggers}
-            offline={offline}
-            loading={loading}
-          />
-        )}
-        visibilityContent={(
-          <BotVisibilityPanel
-            servers={DEMO_SERVERS}
-            bots={DEMO_BOTS}
-            selectedServerId={serverId}
-            onSelectServer={setServerId}
-            onToggle={fn()}
-          />
-        )}
-      />
-    </div>
+      <section className="flex min-w-0 w-full max-w-2xl flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-medium">Local triggers</h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" className="gap-2 px-4" onClick={fn()}>
+              <Plus aria-hidden="true" className="size-4" />
+              Add trigger with bot
+            </Button>
+            <Button type="button" variant="outline" className="gap-2" disabled={offline} onClick={fn()}>
+              <RefreshCw aria-hidden="true" className="size-4" />
+              Reload
+            </Button>
+          </div>
+        </div>
+        <BotLocalTriggersList
+          botName={selected.name}
+          triggers={offline ? [] : triggers}
+          pending={false}
+          unavailable={unavailable}
+          machineOffline={offline}
+          reconnectAction={reconnect}
+          onStartPreset={fn()}
+          onSetEnabled={fn()}
+          onRunNow={fn()}
+          onDelete={async () => true}
+        />
+      </section>
+    </BotPrivacyPanelShell>
   )
 }
 
 export const BotVisibilityEmptyLight: Story = {
   render: () => <BotVisibilityShowcase mode="light" initialTab="visibility" empty />,
 }
-export const PrivacyBeforeTwoTabsLight: Story = {
-  render: () => <PrivacyBeforeTwoTabsShowcase mode="light" />,
-}
 export const LocalTriggersDesktopLight: Story = {
-  render: () => <LocalTriggersPrivacyShowcase mode="light" />,
+  render: () => <BotVisibilityShowcase mode="light" initialTab="triggers" />,
 }
 export const LocalTriggersDesktopDark: Story = {
   globals: { theme: "dark" },
-  render: () => <LocalTriggersPrivacyShowcase mode="dark" />,
-}
-export const LocalTriggersMobileLight: Story = {
-  render: () => <LocalTriggersPrivacyShowcase mode="light" mobile />,
-}
-export const LocalTriggersMobileDark: Story = {
-  globals: { theme: "dark" },
-  render: () => <LocalTriggersPrivacyShowcase mode="dark" mobile />,
-}
-export const LocalTriggersLoadingLight: Story = {
-  render: () => <LocalTriggersPrivacyShowcase mode="light" loading />,
+  render: () => <BotVisibilityShowcase mode="dark" initialTab="triggers" />,
 }
 export const LocalTriggersEmptyLight: Story = {
-  render: () => (
-    <LocalTriggersPrivacyShowcase
-      mode="light"
-      initialTriggers={[]}
-    />
-  ),
+  render: () => <BotVisibilityShowcase mode="light" initialTab="triggers" triggersProps={{ initialTriggers: [] }} />,
 }
 export const LocalTriggersOfflineLight: Story = {
-  render: () => <LocalTriggersPrivacyShowcase mode="light" offline />,
+  render: () => <BotVisibilityShowcase mode="light" initialTab="triggers" triggersProps={{ offline: true }} />,
 }

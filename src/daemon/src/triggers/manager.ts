@@ -401,7 +401,7 @@ export class LocalTriggerManager {
     } finally {
       this.activeRuns.delete(activeRun);
       if (slot.inFlight === runPromise) slot.inFlight = null;
-      if (!oneShot && slot.running && !slot.timer && !this.stopping && this.hasRecord(agentId, triggerId)) {
+      if (slot.running && !slot.timer && !this.stopping && this.hasRecord(agentId, triggerId)) {
         const delayMs = slot.pendingImmediate ? 0 : this.computeDelayMs(record.intervalSec);
         slot.pendingImmediate = false;
         const targetAtMs = this.nowMs() + delayMs;

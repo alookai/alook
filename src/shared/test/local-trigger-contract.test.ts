@@ -34,7 +34,7 @@ const sampleTrigger: LocalTriggerSummary = {
 }
 
 describe("local trigger contract", () => {
-  it("validates all local trigger operations and rejects malformed ids or extra fields", () => {
+  it("validates operations, bounds result frames, and rejects malformed ids or source fields", () => {
     for (const operation of [
       { action: "list" },
       { action: "setEnabled", triggerId: "lt_abc123", enabled: true },
@@ -60,31 +60,23 @@ describe("local trigger contract", () => {
     ]) {
       expect(LocalTriggerRequestSchema.safeParse({ operation: badOp }).success).toBe(false)
     }
-  })
 
-  it("bounds trigger result frames and strips script source fields via strictObject", () => {
-    const completeFrame = {
-      type: "local_triggers_result",
-      botId: "bot_1",
-      requestId: "lt_req_1",
-      result: { status: "complete", triggers: [sampleTrigger] },
-    }
-    expect(LocalTriggerResultFrameSchema.safeParse(completeFrame).success).toBe(true)
+    const base = { type: "local_triggers_result", botId: "bot_1", requestId: "lt_req_1" }
+    expect(
+      LocalTriggerResultFrameSchema.safeParse({ ...base, result: { status: "complete", triggers: [sampleTrigger] } })
+        .success,
+    ).toBe(true)
     expect(LocalTriggersResponseSchema.safeParse({ triggers: [sampleTrigger] }).success).toBe(true)
-
-    const errorFrame = {
-      type: "local_triggers_result",
-      botId: "bot_1",
-      requestId: "lt_req_1",
-      result: { status: "error", code: "TRIGGER_NOT_FOUND", triggers: [] },
-    }
-    expect(LocalTriggerResultFrameSchema.safeParse(errorFrame).success).toBe(true)
-
-    const withSource = { ...sampleTrigger, source: "export default () => null" }
     expect(
       LocalTriggerResultFrameSchema.safeParse({
-        ...completeFrame,
-        result: { status: "complete", triggers: [withSource] },
+        ...base,
+        result: { status: "error", code: "TRIGGER_NOT_FOUND", triggers: [] },
+      }).success,
+    ).toBe(true)
+    expect(
+      LocalTriggerResultFrameSchema.safeParse({
+        ...base,
+        result: { status: "complete", triggers: [{ ...sampleTrigger, source: "export default () => null" }] },
       }).success,
     ).toBe(false)
 

@@ -6,7 +6,11 @@ export * from "../contracts/machine-update-contract";
 import { MachineUpdateRuntimeCommandSchema, type MachineUpdateRuntimeCommand, type RuntimeInstallMethod, type RuntimeUpdateCapability } from "../contracts/runtime-update-contract";
 export * from "../contracts/runtime-update-contract";
 import { PiiCommandSchema, type PiiCommand, type PiiResultFrame } from "../contracts/pii-contract";
-import { LocalTriggerCommandSchema, type LocalTriggerCommand, type LocalTriggerResultFrame } from "../contracts/local-trigger-contract";
+import {
+  LocalTriggerCommandSchema,
+  type LocalTriggerCommand,
+  type LocalTriggerResultFrame,
+} from "../contracts/local-trigger-contract";
 import { MachineAccountsManageCommandSchema, type MachineAccountsManageCommand, type MachineAccountsResultFrame } from "../contracts/machine-accounts-contract";
 export * from "../contracts/machine-accounts-contract";
 import { UntrustedRuntimeConfigSchema } from "./runtime-config-schema";
@@ -23,13 +27,8 @@ import type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest,
 import type { AlookDocPageKind, AlookDocPageResult, AlookDocUpdate, AlookPageEmbed, AlookPageStateServerApi } from "./page";
 import type { ScheduleCreateRequest, ScheduleEvent, ScheduleListResponse, ScheduleUpdateRequest } from "./schedule";
 /**
- * Server API contract — the agent ⇄ server boundary.
- *
- * This is the single shared contract that BOTH sides implement against:
- *   - the **agent CLI** (the client) calls these methods;
- *   - a **server** (real Alook, or the local mock for tests) answers them.
- *
- * Shared agent ⇄ server contract re-exported by `src/daemon/src/server/contract.ts`.
+ * Server API contract — shared agent ⇄ server boundary re-exported by
+ * `src/daemon/src/server/contract.ts`.
  *
  * Domain model (Alook is Discord-like):
  *   User ──< Agent ──< (participates in) Server/workspace ──< Channel ──< Message

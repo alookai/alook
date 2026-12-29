@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { HostCommand, LocalTriggerResultFrame, LocalTriggerSummary } from "@alook/shared";
+import type { HostCommand, LocalTriggerOperation, LocalTriggerResultFrame, LocalTriggerSummary } from "@alook/shared";
 import { WS_CONTROL_COMMAND_CONSUMED } from "../server/ws-control-channel.js";
 import { LocalTriggerError } from "../triggers/types.js";
 import { registerDaemonWsHandlers, type RegisterDaemonWsHandlersDeps } from "./daemon-ws-handlers.js";
@@ -35,116 +35,83 @@ function setupHarness(overrides: {
 } = {}) {
   const listeners: Array<(cmd: HostCommand) => unknown> = [];
   const reported: LocalTriggerResultFrame[] = [];
-  const listMyBotsHttp = vi.fn(async () =>
-    (overrides.boundBotIds ?? ["bot-1"]).map((id) => ({ id })),
-  );
-  const localTriggers = "localTriggers" in overrides
-    ? overrides.localTriggers
-    : {
-      status: vi.fn(() => ({ triggers: [triggerItem] })),
-      start: vi.fn(() => triggerItem),
-      stop: vi.fn(async () => ({ ...triggerItem, enabled: false, running: false })),
-      runNow: vi.fn(() => ({ ...triggerItem, inFlight: true })),
-      delete: vi.fn(async () => ({ deleted: true as const, id: "lt_abcdef" })),
-    };
+  const listMyBotsHttp = vi.fn(async () => (overrides.boundBotIds ?? ["bot-1"]).map((id) => ({ id })));
+  const makeTriggers = (item: LocalTriggerSummary = triggerItem) => ({
+    status: vi.fn(() => ({ triggers: [item] })),
+    start: vi.fn(() => item),
+    stop: vi.fn(async () => ({ ...item, enabled: false, running: false })),
+    runNow: vi.fn(() => ({ ...item, inFlight: true })),
+    delete: vi.fn(async () => ({ deleted: true as const, id: "lt_abcdef" })),
+  });
+  const localTriggers = "localTriggers" in overrides ? overrides.localTriggers : makeTriggers();
 
-  const deps = {
+  const noop = vi.fn();
+  registerDaemonWsHandlers({
     opts: { serverUrl: "https://alook.ai", machineKey: "k" },
     channel: {
       onCommand: (cb: (cmd: HostCommand) => unknown) => { listeners.push(cb); },
-      onWakeDesiredAdvance: vi.fn(),
-      onOpen: vi.fn(),
-      onClose: vi.fn(),
+      onWakeDesiredAdvance: noop,
+      onOpen: noop,
+      onClose: noop,
       reportLocalTriggersResult: (frame: LocalTriggerResultFrame) => { reported.push(frame); },
-      reportPiiResult: vi.fn(),
-      reportAccountsResult: vi.fn(),
-      reportImStatus: vi.fn(),
-      reportEmailConnectResult: vi.fn(),
-      reportEmailApproveSendResult: vi.fn(),
-      reportRuntimeModels: vi.fn(),
-      reportMachineUpdateStatus: vi.fn(),
-      sendTunnelRes: vi.fn(),
-      invalidateAgentWakeCoverage: vi.fn(),
+      reportPiiResult: noop,
+      reportAccountsResult: noop,
+      reportImStatus: noop,
+      reportEmailConnectResult: noop,
+      reportEmailApproveSendResult: noop,
+      reportRuntimeModels: noop,
+      reportMachineUpdateStatus: noop,
+      sendTunnelRes: noop,
+      invalidateAgentWakeCoverage: noop,
     },
-    imConnectorManager: {
-      applyConfigSync: vi.fn(),
-      startQrLogin: vi.fn(),
-      connectEmail: vi.fn(),
-      approveEmailSend: vi.fn(),
-    },
-    localPiiStore: { manage: vi.fn() },
+    imConnectorManager: { applyConfigSync: noop, startQrLogin: noop, connectEmail: noop, approveEmailSend: noop },
+    localPiiStore: { manage: noop },
     localTriggers,
-    inboxAckBeacons: { clearAgent: vi.fn() },
+    inboxAckBeacons: { clearAgent: noop },
     selfSleepScheduler: null,
-    botSync: { listMyBotsHttp, handleBotFrame: vi.fn() },
+    botSync: { listMyBotsHttp, handleBotFrame: noop },
     recovery: {},
     stopSignal: new AbortController().signal,
-    log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), child: vi.fn() },
+    log: { info: noop, warn: noop, error: noop, debug: noop, child: noop },
     isStopping: () => false,
     getFollowWatchdog: () => null,
-    invalidateAgentUnreadBoundary: vi.fn(),
-    refreshMachineQuotas: vi.fn(),
-  } as unknown as RegisterDaemonWsHandlersDeps;
+    invalidateAgentUnreadBoundary: noop,
+    refreshMachineQuotas: noop,
+  } as unknown as RegisterDaemonWsHandlersDeps);
 
-  registerDaemonWsHandlers(deps);
-
-  const dispatch = async (cmd: HostCommand) => {
+  const sendOp = async (requestId: string, operation: LocalTriggerOperation) => {
+    const cmd: HostCommand = { type: "local_triggers:manage", requestId, botId: "bot-1", operation };
     for (const fn of listeners) {
       if (fn(cmd) === WS_CONTROL_COMMAND_CONSUMED) break;
     }
     await new Promise((r) => setTimeout(r, 10));
+    return reported.at(-1);
   };
 
-  return { dispatch, reported, localTriggers, listMyBotsHttp };
+  return { sendOp, localTriggers };
 }
 
 describe("daemon WS local_triggers:manage handler", () => {
   it("executes list, setEnabled (start/stop), runNow, and delete for bound bots", async () => {
-    const { dispatch, reported, localTriggers } = setupHarness();
+    const { sendOp, localTriggers } = setupHarness();
 
-    await dispatch({
-      type: "local_triggers:manage",
-      requestId: "r1",
-      botId: "bot-1",
-      operation: { action: "list" },
-    });
-    expect(reported.at(-1)).toEqual({
+    expect(await sendOp("r1", { action: "list" })).toEqual({
       type: "local_triggers_result",
       botId: "bot-1",
       requestId: "r1",
       result: { status: "complete", triggers: [triggerItem] },
     });
 
-    await dispatch({
-      type: "local_triggers:manage",
-      requestId: "r2",
-      botId: "bot-1",
-      operation: { action: "setEnabled", triggerId: "lt_abcdef", enabled: true },
-    });
+    await sendOp("r2", { action: "setEnabled", triggerId: "lt_abcdef", enabled: true });
     expect(localTriggers!.start).toHaveBeenCalledWith("bot-1", "lt_abcdef");
 
-    await dispatch({
-      type: "local_triggers:manage",
-      requestId: "r3",
-      botId: "bot-1",
-      operation: { action: "setEnabled", triggerId: "lt_abcdef", enabled: false },
-    });
+    await sendOp("r3", { action: "setEnabled", triggerId: "lt_abcdef", enabled: false });
     expect(localTriggers!.stop).toHaveBeenCalledWith("bot-1", "lt_abcdef");
 
-    await dispatch({
-      type: "local_triggers:manage",
-      requestId: "r4",
-      botId: "bot-1",
-      operation: { action: "runNow", triggerId: "lt_abcdef" },
-    });
+    await sendOp("r4", { action: "runNow", triggerId: "lt_abcdef" });
     expect(localTriggers!.runNow).toHaveBeenCalledWith("bot-1", "lt_abcdef");
 
-    await dispatch({
-      type: "local_triggers:manage",
-      requestId: "r5",
-      botId: "bot-1",
-      operation: { action: "delete", triggerId: "lt_abcdef" },
-    });
+    await sendOp("r5", { action: "delete", triggerId: "lt_abcdef" });
     expect(localTriggers!.delete).toHaveBeenCalledWith("bot-1", "lt_abcdef");
   });
 
@@ -156,23 +123,17 @@ describe("daemon WS local_triggers:manage handler", () => {
       lastError: `Authorization: Bearer sk-secret-token-1234567890 ${"E".repeat(1_500)}`,
       lastSummary: `token=ghp_abcdefghijklmnopqrstuvwxyz123456 ${"S".repeat(1_500)}`,
     };
-    const { dispatch, reported } = setupHarness({
+    const { sendOp } = setupHarness({
       localTriggers: {
         status: vi.fn(() => ({ triggers: [poisoned] })),
-        start: vi.fn(() => poisoned),
-        stop: vi.fn(async () => poisoned),
-        runNow: vi.fn(() => poisoned),
-        delete: vi.fn(async () => ({ deleted: true as const, id: "lt_abcdef" })),
-      },
+        start: vi.fn(),
+        stop: vi.fn(),
+        runNow: vi.fn(),
+        delete: vi.fn(),
+      } as unknown as RegisterDaemonWsHandlersDeps["localTriggers"],
     });
 
-    await dispatch({
-      type: "local_triggers:manage",
-      requestId: "r-sanitize",
-      botId: "bot-1",
-      operation: { action: "list" },
-    });
-    const res = reported.at(-1)?.result;
+    const res = (await sendOp("r-sanitize", { action: "list" }))?.result;
     expect(res?.status).toBe("complete");
     if (res?.status === "complete") {
       const out = res.triggers[0]!;
@@ -185,55 +146,35 @@ describe("daemon WS local_triggers:manage handler", () => {
     }
   });
 
-  it("returns BOT_NOT_FOUND for unbound bots, TRIGGER_NOT_FOUND with snapshot, and TRIGGER_UNAVAILABLE on failure", async () => {
+  it("handles unbound bots, missing service, TRIGGER_NOT_FOUND, and generic errors", async () => {
     const unbound = setupHarness({ boundBotIds: ["other-bot"] });
-    await unbound.dispatch({
-      type: "local_triggers:manage",
-      requestId: "r-unbound",
-      botId: "bot-1",
-      operation: { action: "list" },
+    expect((await unbound.sendOp("r-unbound", { action: "list" }))?.result).toEqual({
+      status: "error",
+      code: "BOT_NOT_FOUND",
     });
-    expect(unbound.reported.at(-1)?.result).toEqual({ status: "error", code: "BOT_NOT_FOUND" });
 
     const missingService = setupHarness({ localTriggers: undefined });
-    await missingService.dispatch({
-      type: "local_triggers:manage",
-      requestId: "r-nosvc",
-      botId: "bot-1",
-      operation: { action: "list" },
+    expect((await missingService.sendOp("r-nosvc", { action: "list" }))?.result).toEqual({
+      status: "error",
+      code: "TRIGGER_UNAVAILABLE",
     });
-    expect(missingService.reported.at(-1)?.result).toEqual({ status: "error", code: "TRIGGER_UNAVAILABLE" });
 
     const notFound = setupHarness({
       localTriggers: {
         status: vi.fn(() => ({ triggers: [] })),
-        start: vi.fn(() => { throw new LocalTriggerError("not_found", 404, "missing"); }),
+        start: vi.fn(),
         stop: vi.fn(async () => { throw new Error("boom"); }),
         runNow: vi.fn(() => { throw new LocalTriggerError("not_found", 404, "missing"); }),
-        delete: vi.fn(async () => ({ deleted: true as const, id: "lt_abcdef" })),
-      },
+        delete: vi.fn(),
+      } as unknown as RegisterDaemonWsHandlersDeps["localTriggers"],
     });
-    await notFound.dispatch({
-      type: "local_triggers:manage",
-      requestId: "r-nf",
-      botId: "bot-1",
-      operation: { action: "runNow", triggerId: "lt_abcdef" },
-    });
-    expect(notFound.reported.at(-1)?.result).toEqual({
+    expect((await notFound.sendOp("r-nf", { action: "runNow", triggerId: "lt_abcdef" }))?.result).toEqual({
       status: "error",
       code: "TRIGGER_NOT_FOUND",
       triggers: [],
     });
-
-    await notFound.dispatch({
-      type: "local_triggers:manage",
-      requestId: "r-err",
-      botId: "bot-1",
-      operation: { action: "setEnabled", triggerId: "lt_abcdef", enabled: false },
-    });
-    expect(notFound.reported.at(-1)?.result).toEqual({
-      status: "error",
-      code: "TRIGGER_UNAVAILABLE",
-    });
+    expect(
+      (await notFound.sendOp("r-err", { action: "setEnabled", triggerId: "lt_abcdef", enabled: false }))?.result,
+    ).toEqual({ status: "error", code: "TRIGGER_UNAVAILABLE" });
   });
 });

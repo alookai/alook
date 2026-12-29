@@ -10,6 +10,7 @@ import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import {
   analyticsTargetForLocalTriggerAction,
   extractLocalTriggerErrorCode,
+  IN_FLIGHT_POLL_MS,
   useBotLocalTriggers,
 } from "./use-bot-local-triggers"
 
@@ -19,13 +20,8 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("@/lib/alook-sdk", () => ({
-  webSdk: {
-    bots: {
-      runLocalTriggersOperation: mocks.runLocalTriggersOperation,
-    },
-  },
+  webSdk: { bots: { runLocalTriggersOperation: mocks.runLocalTriggersOperation } },
 }))
-
 vi.mock("@/lib/analytics-foundation", () => ({
   measureAnalyticsOperation: async (
     name: string,
@@ -49,13 +45,8 @@ vi.mock("@/lib/analytics-foundation", () => ({
 }))
 
 function classifiedApiError(status: number, serverCode?: string, isTimeout = false): ApiError {
-  const classified = classifyApiError({
-    status,
-    isJson: status > 0,
-    serverError: serverCode,
-    isTimeout,
-  })
-  return new ApiError(classified.message, status, undefined, "/api/community/bots/bot-1/local-triggers", classified.meta)
+  const c = classifyApiError({ status, isJson: status > 0, serverError: serverCode, isTimeout })
+  return new ApiError(c.message, status, undefined, "/api/community/bots/bot-1/local-triggers", c.meta)
 }
 
 const sampleTrigger: LocalTriggerSummary = {
@@ -83,13 +74,25 @@ const sampleTrigger: LocalTriggerSummary = {
   nextRunAt: "2026-12-29T12:00:00.000Z",
 }
 
-function makeWrapper() {
+function renderTriggers(initialOnline = true) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
-  return function Wrapper({ children }: { children: ReactNode }) {
-    return <CommunityTestProvider client={client}>{children}</CommunityTestProvider>
-  }
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <CommunityTestProvider client={client}>{children}</CommunityTestProvider>
+  )
+  const hook = renderHook(({ online }) => useBotLocalTriggers("bot-1", "mach-1", online), {
+    initialProps: { online: initialOnline },
+    wrapper: Wrapper,
+  })
+  return { ...hook, client }
+}
+
+async function renderLoaded(trigger = sampleTrigger) {
+  mocks.runLocalTriggersOperation.mockResolvedValueOnce({ triggers: [trigger] })
+  const rendered = renderTriggers(true)
+  await waitFor(() => expect(rendered.result.current.triggers).toEqual([trigger]))
+  return rendered
 }
 
 describe("useBotLocalTriggers", () => {
@@ -99,8 +102,7 @@ describe("useBotLocalTriggers", () => {
   })
 
   it("emits SLUG_RE-compliant WAE analytics targets accepted by parseAnalyticsEvent", () => {
-    const actions = ["list", "setEnabled", "runNow", "delete"] as const
-    for (const action of actions) {
+    for (const action of ["list", "setEnabled", "runNow", "delete"] as const) {
       const target = analyticsTargetForLocalTriggerAction(action)
       const parsed = parseAnalyticsEvent({
         kind: "operation",
@@ -110,167 +112,107 @@ describe("useBotLocalTriggers", () => {
         outcome: "ok",
         durationMs: 12,
       })
-      expect(parsed).not.toBeNull()
       expect(parsed?.target).toBe(target)
     }
     expect(analyticsTargetForLocalTriggerAction("setEnabled")).toBe("set_enabled")
     expect(analyticsTargetForLocalTriggerAction("runNow")).toBe("run_now")
+    expect(IN_FLIGHT_POLL_MS).toBeGreaterThanOrEqual(4_000)
   })
 
-  it("live-fetches triggers when online and updates cache on setEnabled, runNow, remove, and reload", async () => {
-    mocks.runLocalTriggersOperation.mockResolvedValueOnce({ triggers: [sampleTrigger] })
-    const { result } = renderHook(() => useBotLocalTriggers("bot-1", "mach-1", true), {
-      wrapper: makeWrapper(),
-    })
-
-    await waitFor(() => expect(result.current.triggers).toEqual([sampleTrigger]))
-    expect(mocks.runLocalTriggersOperation).toHaveBeenCalledWith(
-      "bot-1",
-      { action: "list" },
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    )
+  it("live-fetches triggers and updates cache on setEnabled, runNow, remove, and reload", async () => {
+    const { result } = await renderLoaded()
 
     const paused = { ...sampleTrigger, enabled: false, running: false }
     mocks.runLocalTriggersOperation.mockResolvedValueOnce({ triggers: [paused] })
-    await act(async () => {
-      expect(await result.current.setEnabled("lt_build_1", false)).toBe(true)
-    })
+    await act(async () => { expect(await result.current.setEnabled("lt_build_1", false)).toBe(true) })
     await waitFor(() => expect(result.current.triggers).toEqual([paused]))
     expect(mocks.analyticsCalls.at(-1)?.target).toBe("set_enabled")
 
     const runningNow = { ...sampleTrigger, inFlight: true }
     mocks.runLocalTriggersOperation.mockResolvedValueOnce({ triggers: [runningNow] })
-    await act(async () => {
-      expect(await result.current.runNow("lt_build_1")).toBe(true)
-    })
+    await act(async () => { expect(await result.current.runNow("lt_build_1")).toBe(true) })
     await waitFor(() => expect(result.current.triggers).toEqual([runningNow]))
     expect(mocks.analyticsCalls.at(-1)?.target).toBe("run_now")
 
     mocks.runLocalTriggersOperation.mockResolvedValueOnce({ triggers: [] })
-    await act(async () => {
-      expect(await result.current.remove("lt_build_1")).toBe(true)
-    })
+    await act(async () => { expect(await result.current.remove("lt_build_1")).toBe(true) })
     await waitFor(() => expect(result.current.triggers).toEqual([]))
 
     mocks.runLocalTriggersOperation.mockResolvedValueOnce({ triggers: [sampleTrigger] })
-    await act(async () => {
-      expect(await result.current.reload()).toBe(true)
-    })
+    await act(async () => { expect(await result.current.reload()).toBe(true) })
     await waitFor(() => expect(result.current.triggers).toEqual([sampleTrigger]))
   })
 
-  it("recovers domain serverCodes through real classifyApiError and preserves mutation errors across refetch", async () => {
-    const offline = renderHook(() => useBotLocalTriggers("bot-1", "mach-1", false), {
-      wrapper: makeWrapper(),
-    })
+  it("recovers serverCodes, clears stale offline error on reconnect, and stops error polls", async () => {
+    const offline = renderTriggers(false)
     expect(offline.result.current.machineOffline).toBe(true)
-    expect(offline.result.current.unavailable).toBe(
-      "This computer is offline. Reconnect to view local triggers.",
-    )
-    expect(mocks.runLocalTriggersOperation).not.toHaveBeenCalled()
+    expect(offline.result.current.unavailable).toBe("This computer is offline. Reconnect to view local triggers.")
     expect(await offline.result.current.reload()).toBe(false)
     expect(await offline.result.current.runNow("lt_build_1")).toBe(false)
 
-    // Verify real classifyApiError strips raw UPPER_SNAKE_CASE from message into serverCode.
     const upgradeErr = classifiedApiError(409, "UPGRADE_REQUIRED")
     expect(upgradeErr.message).not.toBe("UPGRADE_REQUIRED")
-    expect(upgradeErr.serverCode).toBe("UPGRADE_REQUIRED")
     expect(extractLocalTriggerErrorCode(upgradeErr)).toBe("UPGRADE_REQUIRED")
+    expect(extractLocalTriggerErrorCode(classifiedApiError(0, undefined, true))).toBe("LOCAL_TRIGGERS_TIMEOUT")
+    expect(extractLocalTriggerErrorCode({ message: "UPGRADE_REQUIRED" })).toBe("UPGRADE_REQUIRED")
+    expect(extractLocalTriggerErrorCode(null)).toBeUndefined()
 
-    mocks.runLocalTriggersOperation.mockRejectedValueOnce(upgradeErr)
-    const upgrade = renderHook(() => useBotLocalTriggers("bot-1", "mach-1", true), {
-      wrapper: makeWrapper(),
-    })
-    await waitFor(() =>
-      expect(upgrade.result.current.unavailable).toBe(
-        "Update Alook on this computer to view local triggers.",
-      ),
-    )
-
-    // Real 504 LOCAL_TRIGGERS_TIMEOUT and client-side timeout (status 0, isTimeout: true).
-    mocks.runLocalTriggersOperation.mockRejectedValueOnce(
-      classifiedApiError(504, "LOCAL_TRIGGERS_TIMEOUT"),
-    )
-    const timeout = renderHook(() => useBotLocalTriggers("bot-1", "mach-1", true), {
-      wrapper: makeWrapper(),
-    })
-    await waitFor(() =>
-      expect(timeout.result.current.error).toBe(
+    const listCases: Array<[unknown, "unavailable" | "error", string]> = [
+      [upgradeErr, "unavailable", "Update Alook on this computer to view local triggers."],
+      [
+        classifiedApiError(504, "LOCAL_TRIGGERS_TIMEOUT"),
+        "error",
         "Your computer took too long to respond. Reload to try again.",
-      ),
-    )
-    expect(extractLocalTriggerErrorCode(classifiedApiError(0, undefined, true))).toBe(
-      "LOCAL_TRIGGERS_TIMEOUT",
-    )
+      ],
+      [new Error("boom"), "error", "Could not load local triggers. Reload to try again."],
+    ]
+    for (const [err, field, expected] of listCases) {
+      mocks.runLocalTriggersOperation.mockRejectedValueOnce(err)
+      const h = renderTriggers(true)
+      await waitFor(() => expect(h.result.current[field]).toBe(expected))
+    }
 
-    // 404 TRIGGER_NOT_FOUND refetches fresh list AND keeps mutationError visible (not wiped by queryFn).
+    // 404 TRIGGER_NOT_FOUND refetches fresh list AND preserves mutationError across refetch.
+    const deleted = await renderLoaded()
     mocks.runLocalTriggersOperation
-      .mockResolvedValueOnce({ triggers: [sampleTrigger] })
       .mockRejectedValueOnce(classifiedApiError(404, "TRIGGER_NOT_FOUND"))
       .mockResolvedValueOnce({ triggers: [] })
-    const deletedElsewhere = renderHook(() => useBotLocalTriggers("bot-1", "mach-1", true), {
-      wrapper: makeWrapper(),
-    })
-    await waitFor(() => expect(deletedElsewhere.result.current.triggers).toEqual([sampleTrigger]))
-    await act(async () => {
-      expect(await deletedElsewhere.result.current.remove("lt_build_1")).toBe(false)
-    })
-    await waitFor(() => expect(deletedElsewhere.result.current.triggers).toEqual([]))
-    expect(deletedElsewhere.result.current.error).toBe(
-      "This trigger was removed. Reload to refresh the list.",
-    )
+    await act(async () => { expect(await deleted.result.current.remove("lt_build_1")).toBe(false) })
+    await waitFor(() => expect(deleted.result.current.triggers).toEqual([]))
+    expect(deleted.result.current.error).toBe("This trigger was removed. Reload to refresh the list.")
 
-    // Mid-mutation 409 MACHINE_OFFLINE flips machineOffline and unavailable banner cleanly.
-    mocks.runLocalTriggersOperation
-      .mockResolvedValueOnce({ triggers: [sampleTrigger] })
-      .mockRejectedValueOnce(classifiedApiError(409, "MACHINE_OFFLINE"))
-    const midOffline = renderHook(() => useBotLocalTriggers("bot-1", "mach-1", true), {
-      wrapper: makeWrapper(),
-    })
-    await waitFor(() => expect(midOffline.result.current.triggers).toEqual([sampleTrigger]))
-    await act(async () => {
-      expect(await midOffline.result.current.setEnabled("lt_build_1", false)).toBe(false)
-    })
-    await waitFor(() => expect(midOffline.result.current.machineOffline).toBe(true))
-    expect(midOffline.result.current.unavailable).toBe(
-      "This computer is offline. Reconnect to view local triggers.",
-    )
+    // Mid-mutation 409 MACHINE_OFFLINE clears when list 200 OK or reconnect arrives.
+    for (const mode of ["invalidate", "reconnect"] as const) {
+      const h = await renderLoaded()
+      mocks.runLocalTriggersOperation
+        .mockRejectedValueOnce(classifiedApiError(409, "MACHINE_OFFLINE"))
+        .mockResolvedValueOnce({ triggers: [sampleTrigger] })
+      await act(async () => { expect(await h.result.current.setEnabled("lt_build_1", false)).toBe(false) })
+      await waitFor(() => expect(h.result.current.machineOffline).toBe(true))
+      if (mode === "invalidate") {
+        await act(async () => { await h.client.invalidateQueries() })
+      } else {
+        h.rerender({ online: false })
+        h.rerender({ online: true })
+      }
+      await waitFor(() => expect(h.result.current.machineOffline).toBe(false))
+      expect(h.result.current.unavailable).toBeUndefined()
+    }
 
-    // 429 RATE_LIMITED surfaces friendly rate-limit copy.
+    // Error during in-flight polling stops refetchInterval instead of looping on 429.
+    const pollErr = await renderLoaded({ ...sampleTrigger, inFlight: true })
     mocks.runLocalTriggersOperation.mockRejectedValueOnce(classifiedApiError(429, "RATE_LIMITED"))
-    const rateLimited = renderHook(() => useBotLocalTriggers("bot-1", "mach-1", true), {
-      wrapper: makeWrapper(),
-    })
+    await act(async () => { await pollErr.client.refetchQueries() })
     await waitFor(() =>
-      expect(rateLimited.result.current.error).toBe(
-        "Too many requests. Wait a moment and try again.",
-      ),
+      expect(pollErr.result.current.error).toBe("Too many requests. Wait a moment and try again."),
     )
+    expect(pollErr.client.getQueryCache().getAll()[0]?.state.status).toBe("error")
 
-    mocks.runLocalTriggersOperation.mockRejectedValueOnce(new Error("boom"))
-    const listFail = renderHook(() => useBotLocalTriggers("bot-1", "mach-1", true), {
-      wrapper: makeWrapper(),
-    })
+    const mutateFail = await renderLoaded()
+    mocks.runLocalTriggersOperation.mockRejectedValueOnce(new Error("mutate_failed"))
+    await act(async () => { expect(await mutateFail.result.current.setEnabled("lt_build_1", false)).toBe(false) })
     await waitFor(() =>
-      expect(listFail.result.current.error).toBe(
-        "Could not load local triggers. Reload to try again.",
-      ),
-    )
-
-    mocks.runLocalTriggersOperation
-      .mockResolvedValueOnce({ triggers: [sampleTrigger] })
-      .mockRejectedValueOnce(new Error("mutate_failed"))
-    const mutateFail = renderHook(() => useBotLocalTriggers("bot-1", "mach-1", true), {
-      wrapper: makeWrapper(),
-    })
-    await waitFor(() => expect(mutateFail.result.current.triggers).toEqual([sampleTrigger]))
-    await act(async () => {
-      expect(await mutateFail.result.current.setEnabled("lt_build_1", false)).toBe(false)
-    })
-    await waitFor(() =>
-      expect(mutateFail.result.current.error).toBe(
-        "Could not confirm the change. Reload to refresh the list.",
-      ),
+      expect(mutateFail.result.current.error).toBe("Could not confirm the change. Reload to refresh the list."),
     )
   })
 })

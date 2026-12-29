@@ -10,13 +10,12 @@ import {
 import * as m from "#paraglide/messages"
 import { webSdk } from "@/lib/alook-sdk"
 import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
-import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
 
 const DOMAIN_CODE_RE = /^[A-Z][A-Z0-9_]{2,63}$/
-const IN_FLIGHT_POLL_MS = 2_000
+export const IN_FLIGHT_POLL_MS = 4_500
 
 const ANALYTICS_TARGET_BY_ACTION: Record<LocalTriggerOperation["action"], string> = {
   list: "list",
@@ -25,28 +24,20 @@ const ANALYTICS_TARGET_BY_ACTION: Record<LocalTriggerOperation["action"], string
   delete: "delete",
 }
 
+const isUnavailableCode = (code: string | undefined) =>
+  code === "UPGRADE_REQUIRED" || code === "MACHINE_OFFLINE"
+
 export function extractLocalTriggerErrorCode(error: unknown): string | undefined {
-  if (error instanceof ApiError) {
-    if (error.serverCode) return error.serverCode
-    if (error.kind === "timeout") return "LOCAL_TRIGGERS_TIMEOUT"
-    if (error.status === 429) return "RATE_LIMITED"
-    if (DOMAIN_CODE_RE.test(error.message)) return error.message
-    return undefined
-  }
-  if (typeof error === "object" && error !== null) {
-    const rec = error as { serverCode?: unknown; kind?: unknown; status?: unknown; message?: unknown }
-    if (typeof rec.serverCode === "string" && rec.serverCode) return rec.serverCode
-    if (rec.kind === "timeout") return "LOCAL_TRIGGERS_TIMEOUT"
-    if (rec.status === 429) return "RATE_LIMITED"
-    if (typeof rec.message === "string" && DOMAIN_CODE_RE.test(rec.message)) return rec.message
-  }
+  if (typeof error !== "object" || error === null) return undefined
+  const rec = error as { serverCode?: unknown; kind?: unknown; status?: unknown; message?: unknown }
+  if (typeof rec.serverCode === "string" && rec.serverCode) return rec.serverCode
+  if (rec.kind === "timeout") return "LOCAL_TRIGGERS_TIMEOUT"
+  if (rec.status === 429) return "RATE_LIMITED"
+  if (typeof rec.message === "string" && DOMAIN_CODE_RE.test(rec.message)) return rec.message
   return undefined
 }
 
-function formatLocalTriggersError(
-  action: LocalTriggerOperation["action"],
-  code: string | undefined,
-): string {
+function formatLocalTriggersError(action: LocalTriggerOperation["action"], code: string | undefined): string {
   if (code === "UPGRADE_REQUIRED") return m.community_bots_local_triggers_error_upgrade()
   if (code === "MACHINE_OFFLINE") return m.community_bots_local_triggers_error_offline()
   if (code === "LOCAL_TRIGGERS_TIMEOUT") return m.community_bots_local_triggers_error_timeout()
@@ -57,9 +48,7 @@ function formatLocalTriggersError(
     : m.community_bots_local_triggers_error_mutate()
 }
 
-export function analyticsTargetForLocalTriggerAction(
-  action: LocalTriggerOperation["action"],
-): string {
+export function analyticsTargetForLocalTriggerAction(action: LocalTriggerOperation["action"]): string {
   return ANALYTICS_TARGET_BY_ACTION[action]
 }
 
@@ -68,8 +57,16 @@ export function useBotLocalTriggers(botId: string, machineId: string, online: bo
   const origin = useCommunityMutationOrigin()
   const source = useCommunityViewSource(`local-triggers:${machineId}:${botId}`, online)
   const key = useMemo(() => communityKeys.botLocalTriggers(machineId, botId), [machineId, botId])
-  const [mutationError, setMutationError] = useState<string | undefined>(undefined)
-  const [mutationErrorCode, setMutationErrorCode] = useState<string | undefined>(undefined)
+  const [mutationFailure, setMutationFailure] = useState<{ code?: string; message: string } | undefined>()
+  const [prevOnline, setPrevOnline] = useState(online)
+
+  if (prevOnline !== online) {
+    setPrevOnline(online)
+    if (online && isUnavailableCode(mutationFailure?.code)) setMutationFailure(undefined)
+  }
+
+  const unavailableMutation = isUnavailableCode(mutationFailure?.code)
+  const errorCode = (err: unknown) => extractLocalTriggerErrorCode(err)?.toLowerCase()
 
   const query = useQuery<LocalTriggerSummary[]>({
     queryKey: key,
@@ -77,24 +74,25 @@ export function useBotLocalTriggers(botId: string, machineId: string, online: bo
     gcTime: 0,
     staleTime: 0,
     retry: false,
-    refetchInterval: (q) => (q.state.data?.some((t) => t.inFlight) ? IN_FLIGHT_POLL_MS : false),
+    refetchInterval: (q) => {
+      if (q.state.status === "error" || unavailableMutation) return false
+      return q.state.data?.some((t) => t.inFlight) ? IN_FLIGHT_POLL_MS : false
+    },
     queryFn: async ({ signal }) => {
       const view = source.capture()
       view()
       const raw = await measureAnalyticsOperation(
         "privacy.local_triggers.load",
-        () =>
-          origin.run(
-            (options) => webSdk.bots.runLocalTriggersOperation(botId, { action: "list" }, options),
-            { signal: AbortSignal.any([signal, view.signal]), assertActive: view },
-          ),
-        {
-          surface: "privacy",
-          errorCode: (err) => extractLocalTriggerErrorCode(err)?.toLowerCase(),
-        },
+        () => origin.run(
+          (options) => webSdk.bots.runLocalTriggersOperation(botId, { action: "list" }, options),
+          { signal: AbortSignal.any([signal, view.signal]), assertActive: view },
+        ),
+        { surface: "privacy", errorCode },
       )
       view()
-      return LocalTriggersResponseSchema.parse(raw).triggers
+      const triggers = LocalTriggersResponseSchema.parse(raw).triggers
+      setMutationFailure((prev) => (isUnavailableCode(prev?.code) ? undefined : prev))
+      return triggers
     },
   })
 
@@ -106,16 +104,11 @@ export function useBotLocalTriggers(botId: string, machineId: string, online: bo
       view()
       const raw = await measureAnalyticsOperation(
         "privacy.local_triggers.mutate",
-        () =>
-          origin.run(
-            (options) => webSdk.bots.runLocalTriggersOperation(botId, operation, options),
-            { signal: view.signal, assertActive: view },
-          ),
-        {
-          surface: "privacy",
-          target: analyticsTargetForLocalTriggerAction(operation.action),
-          errorCode: (err) => extractLocalTriggerErrorCode(err)?.toLowerCase(),
-        },
+        () => origin.run(
+          (options) => webSdk.bots.runLocalTriggersOperation(botId, operation, options),
+          { signal: view.signal, assertActive: view },
+        ),
+        { surface: "privacy", target: analyticsTargetForLocalTriggerAction(operation.action), errorCode },
       )
       view()
       const triggers = LocalTriggersResponseSchema.parse(raw).triggers
@@ -123,57 +116,43 @@ export function useBotLocalTriggers(botId: string, machineId: string, online: bo
       client.setQueryData<LocalTriggerSummary[]>(key, triggers)
       return triggers
     },
-    onMutate: () => {
-      setMutationError(undefined)
-      setMutationErrorCode(undefined)
-    },
+    onMutate: () => setMutationFailure(undefined),
     onError: (err, operation) => {
       const code = extractLocalTriggerErrorCode(err)
       if (code === "TRIGGER_NOT_FOUND") {
         void client.invalidateQueries({ queryKey: key, exact: true }).catch(() => undefined)
       }
-      setMutationErrorCode(code)
-      setMutationError(formatLocalTriggersError(operation.action, code))
+      setMutationFailure({ code, message: formatLocalTriggersError(operation.action, code) })
     },
   })
 
   const queryErrorCode = query.isError ? extractLocalTriggerErrorCode(query.error) : undefined
-  const activeUnavailableCode =
-    mutationErrorCode === "UPGRADE_REQUIRED" || mutationErrorCode === "MACHINE_OFFLINE"
-      ? mutationErrorCode
-      : queryErrorCode === "UPGRADE_REQUIRED" || queryErrorCode === "MACHINE_OFFLINE"
-        ? queryErrorCode
-        : undefined
+  const activeUnavailableCode = unavailableMutation
+    ? mutationFailure?.code
+    : isUnavailableCode(queryErrorCode) ? queryErrorCode : undefined
   const machineOffline = !online || activeUnavailableCode === "MACHINE_OFFLINE"
   const unavailable = !online
     ? m.community_bots_local_triggers_error_offline()
-    : activeUnavailableCode
-      ? formatLocalTriggersError("list", activeUnavailableCode)
-      : undefined
+    : activeUnavailableCode ? formatLocalTriggersError("list", activeUnavailableCode) : undefined
   const error = unavailable
     ? undefined
-    : mutationError ?? (query.isError ? formatLocalTriggersError("list", queryErrorCode) : undefined)
+    : mutationFailure?.message ?? (query.isError ? formatLocalTriggersError("list", queryErrorCode) : undefined)
 
   const reload = useCallback(async (): Promise<boolean> => {
     if (!online) return false
-    setMutationError(undefined)
-    setMutationErrorCode(undefined)
-    const res = await query.refetch()
-    return !res.isError
+    setMutationFailure(undefined)
+    return !(await query.refetch()).isError
   }, [online, query])
 
-  const runMutation = useCallback(
-    async (operation: LocalTriggerOperation): Promise<boolean> => {
-      if (!online || mutation.isPending) return false
-      try {
-        await mutation.mutateAsync(operation)
-        return true
-      } catch {
-        return false
-      }
-    },
-    [online, mutation],
-  )
+  const runMutation = useCallback(async (operation: LocalTriggerOperation): Promise<boolean> => {
+    if (!online || mutation.isPending) return false
+    try {
+      await mutation.mutateAsync(operation)
+      return true
+    } catch {
+      return false
+    }
+  }, [online, mutation])
 
   return {
     triggers: query.data,
@@ -183,8 +162,7 @@ export function useBotLocalTriggers(botId: string, machineId: string, online: bo
     error,
     machineOffline,
     reload,
-    setEnabled: (triggerId: string, enabled: boolean) =>
-      runMutation({ action: "setEnabled", triggerId, enabled }),
+    setEnabled: (triggerId: string, enabled: boolean) => runMutation({ action: "setEnabled", triggerId, enabled }),
     runNow: (triggerId: string) => runMutation({ action: "runNow", triggerId }),
     remove: (triggerId: string) => runMutation({ action: "delete", triggerId }),
   }

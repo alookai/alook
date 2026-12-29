@@ -349,7 +349,7 @@ async function runMarkIdentityOffline(
     if (presenceOk && statusOk) {
       if (!hasReplacement()) {
         clearPendingTunnels(context)
-  failPendingLocalTriggerWaiters()
+        failPendingLocalTriggerWaiters()
         await clearLocalMachineLifecycle(context, { clearCaches: true })
       } else if (sync) {
         sync.pendingOfflineLastSeenAt = null
@@ -358,7 +358,7 @@ async function runMarkIdentityOffline(
       }
     } else if (!hasReplacement()) {
       clearPendingTunnels(context)
-  failPendingLocalTriggerWaiters()
+      failPendingLocalTriggerWaiters()
       const nextRetry = (sync?.offlineRetryCount ?? 0) + 1
       if (sync && nextRetry <= MAX_OFFLINE_SYNC_RETRIES) {
         sync.offlineRetryCount = nextRetry
@@ -576,7 +576,7 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
             }
             if (!hasLiveMachineSocket(context, machine.userId, machine.machineId, expiredSockets)) {
               clearPendingTunnels(context)
-  failPendingLocalTriggerWaiters()
+              failPendingLocalTriggerWaiters()
             }
             continue
           }
@@ -661,7 +661,7 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
       context.log.warn("session expiry transition failed", { err: String(err) })
       if (!hasLiveMachineSocket(context, identity.userId, identity.machineId, expiredSockets)) {
         clearPendingTunnels(context)
-  failPendingLocalTriggerWaiters()
+        failPendingLocalTriggerWaiters()
       }
       await scheduleAlarmIfLive(now + COMMUNITY_MACHINE_HEARTBEAT_MS)
       return

@@ -19,9 +19,9 @@ import {
 } from "@alook/shared"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import {
+  createMachineRpcWaiterMap,
   resolveMachineRpcWaiter,
   waitForMachineRpcFrame,
-  type PendingRpcWaiter,
 } from "./machine-rpc-waiter"
 import { notifyUserDO } from "./presence-typing"
 
@@ -49,8 +49,8 @@ interface PendingWaiter<T> {
 }
 
 const pendingQrWaiters = new Map<string, PendingWaiter<ImStatusFrame>>()
-const pendingEmailConnectWaiters = new Map<string, PendingRpcWaiter<EmailConnectResultFrame>>()
-const pendingEmailApproveWaiters = new Map<string, PendingRpcWaiter<EmailApproveSendResultFrame>>()
+const pendingEmailConnectWaiters = createMachineRpcWaiterMap<EmailConnectResultFrame>()
+const pendingEmailApproveWaiters = createMachineRpcWaiterMap<EmailApproveSendResultFrame>()
 
 const EMAIL_CONNECT_ERROR_MESSAGES: Record<EmailConnectErrorCode, string> = {
   invalid_credentials: "Gmail rejected the email address or App Password.",

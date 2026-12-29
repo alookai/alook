@@ -8,6 +8,13 @@ export type RpcWaiterOutcome<T> =
   | { ok: false; code: "machine_offline" | "unsupported" | "timeout" }
 
 const MAX_PENDING_RPC_WAITERS = 64
+const registeredWaiterMaps = new Set<Map<string, PendingRpcWaiter<never>>>()
+
+export function createMachineRpcWaiterMap<T>(): Map<string, PendingRpcWaiter<T>> {
+  const map = new Map<string, PendingRpcWaiter<T>>()
+  registeredWaiterMaps.add(map as unknown as Map<string, PendingRpcWaiter<never>>)
+  return map
+}
 
 export function waitForMachineRpcFrame<T>(
   waiters: Map<string, PendingRpcWaiter<T>>,
@@ -64,13 +71,14 @@ export function resolveMachineRpcWaiter<T>(
   waiter.resolve({ ok: true, frame })
 }
 
-export function failAllMachineRpcWaiters<T>(
-  waiters: Map<string, PendingRpcWaiter<T>>,
+export function failAllMachineRpcWaiters(
   code: "machine_offline" | "timeout" = "machine_offline",
 ): void {
-  for (const [key, waiter] of [...waiters.entries()]) {
-    clearTimeout(waiter.timer)
-    waiters.delete(key)
-    waiter.resolve({ ok: false, code })
+  for (const waiters of registeredWaiterMaps) {
+    for (const [key, waiter] of [...waiters.entries()]) {
+      clearTimeout(waiter.timer)
+      waiters.delete(key)
+      waiter.resolve({ ok: false, code })
+    }
   }
 }
