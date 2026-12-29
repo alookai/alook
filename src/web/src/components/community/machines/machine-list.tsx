@@ -1,4 +1,5 @@
 "use client"
+import { auth_mobile_button_label, auth_mobile_dialog_title } from "#paraglide/messages"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { getCommunityRuntime } from "@/stores/community/runtime"
@@ -14,7 +15,7 @@ import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import type { AlookMode } from "@alook/shared"
-import { isDesktop, isTauri } from "@alook/shared/mode"
+import { isDesktop, isMobile, isTauri } from "@alook/shared/mode"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import { useDesktopLocalReconnect, useLocalDaemonState } from "@/hooks/community/use-desktop-local-daemon"
 import {
@@ -26,7 +27,7 @@ import { DesktopPlatformIcon } from "@/components/home/hero-download-cta"
 import { useDownloadEnvironment } from "@/hooks/use-download-environment"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useTransientState } from "@/hooks/use-transient-state"
-import { ArrowRight, ArrowUpRight, Check, Copy, HelpCircle, Share } from "@/components/icons/lucide"
+import { ArrowRight, ArrowUpRight, Check, Copy, HelpCircle, Share, Smartphone } from "@/components/icons/lucide"
 import {
   canNativeShareDesktopLink,
   isMobileMachinePairingContext,
@@ -36,6 +37,7 @@ import {
 import { isPresenceOnline, isSelfHostedPlan } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { overlayLoad } from "@/lib/overlay-load"
 import { handleMessageExternalLinkClick } from "@/components/community/messages/markdown/message-external-link"
@@ -94,9 +96,15 @@ const MACHINE_LIST_HEADING_COPY_CLASS = "flex min-w-0 flex-1 flex-col gap-1"
 const MACHINE_LIST_HEADING_ACTION_CLASS = "flex w-fit shrink-0 items-center gap-1"
 
 const MachineHelpGallery = createPreloadableLazy(
-  () => import("@/components/community/onboarding-tiles/machine-help-gallery").then((m) => m.MachineHelpGallery),
+  () => import("@/components/community/onboarding-tiles/machine-help-gallery").then((mod) => mod.MachineHelpGallery),
 ).Component
 Object.assign(MachineHelpGallery, { displayName: "MachineHelpGallery" })
+
+const mobileSignInDialogLazy = createPreloadableLazy(
+  () => import("./mobile-sign-in-dialog").then((mod) => mod.MobileSignInDialog),
+)
+const MobileSignInDialog = mobileSignInDialogLazy.Component
+Object.assign(MobileSignInDialog, { displayName: "MobileSignInDialog" })
 
 const MachineConnectTile = createPreloadableLazy(
   () => import("@/components/community/onboarding-tiles/machine-connect-tile").then((m) => m.MachineConnectTile),
@@ -177,6 +185,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const acceptedPairing = useAcceptedMachinePairing()
   const [pairOpen, setPairOpen] = useAtom(useCreateAtom(false))
   const [helpOpen, setHelpOpen] = useAtom(useCreateAtom(false))
+  const [mobileSignInOpen, setMobileSignInOpen] = useAtom(useCreateAtom(false))
   const [pairMode, setPairMode] = useAtom(useCreateAtom<PairMachineSheetMode>({ kind: "pair" }))
   const [pendingTokenId, setPendingTokenId] = useAtom(useCreateAtom<string | null>(null))
   const [connectedHostname, setConnectedHostname] = useAtom(useCreateAtom<string | null>(null))
@@ -481,6 +490,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   }
 
   const isDesktopApp = hydratedClient && isTauri() && isDesktop()
+  const showMobileSignIn = hydratedClient && !isMobile()
   const isMobilePairing = isMobileMachinePairingContext({
     hydrated: hydratedClient,
     isMobileViewport,
@@ -540,6 +550,23 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
               >
                 <HelpCircle className="size-5" />
               </IconButton>
+              {showMobileSignIn ? (
+                <Tooltip>
+                  <TooltipTrigger render={
+                    <Button
+                      type="button" variant="outline" className="whitespace-nowrap"
+                      aria-label={auth_mobile_dialog_title()} data-testid={tid.machineMobileSignInOpen}
+                      onPointerEnter={() => mobileSignInDialogLazy.preload()}
+                      onFocus={() => mobileSignInDialogLazy.preload()}
+                      onClick={() => setMobileSignInOpen(true)}
+                    />
+                  }>
+                    <Smartphone className="size-4" aria-hidden="true" />
+                    <span>{auth_mobile_button_label()}</span>
+                  </TooltipTrigger>
+                  <TooltipContent>{auth_mobile_dialog_title()}</TooltipContent>
+                </Tooltip>
+              ) : null}
               {!isEmpty ? (
                 <div data-onboarding-target="connect-machine" className="w-fit">
                   <Button
@@ -740,6 +767,11 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         loadControl={overlayLoad(() => setHelpOpen(false), helpOpen)}
         open={helpOpen}
         onOpenChange={setHelpOpen}
+      />
+      <MobileSignInDialog
+        loadControl={overlayLoad(() => setMobileSignInOpen(false), mobileSignInOpen)}
+        open={mobileSignInOpen}
+        onOpenChange={setMobileSignInOpen}
       />
       <PairMachineSheet
         onLimitReached={onLimitReached}

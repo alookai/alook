@@ -1516,4 +1516,19 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     await submitOtp("123456")
     expectOtpError("That code didn't work. Check the 6-digit code or request a new one.")
   })
+
+  it("opens lazy 6-digit mobile code pane and returns cleanly on Back", async () => {
+    const user = setupUser()
+    renderSignIn()
+
+    const trigger = screen.getByTestId("sign-in-mobile-code-open")
+    fireEvent.pointerEnter(trigger)
+    fireEvent.focus(trigger)
+    await user.click(trigger)
+    expect(await screen.findByTestId("sign-in-mobile-code-pane")).toBeVisible()
+    expect(screen.getByText("Enter 6-digit code")).toBeVisible()
+
+    await user.click(getButton("Back"))
+    expect(screen.getByTestId("sign-in-mobile-code-open")).toBeVisible()
+  })
 })

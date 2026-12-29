@@ -906,6 +906,24 @@ export async function runHomeModuleRoutesProbe({
     await settleFramesFn(page, 2)
   }
 
+  const exerciseMobileSignInDialog = async () => {
+    const trigger = page.locator('[data-testid="community-machine-mobile-sign-in-open"]:visible').first()
+    if ((await trigger.count()) === 0) return
+    const dialog = page.locator('[data-testid="community-machine-mobile-sign-in-dialog"]').first()
+    await trigger.click()
+    if (typeof dialog.waitFor === 'function') {
+      await dialog.waitFor({ state: 'visible', timeout: 8000 })
+    }
+    await settleFramesFn(page, 2)
+    if (page.keyboard) {
+      await page.keyboard.press('Escape')
+    }
+    if (typeof dialog.waitFor === 'function') {
+      await dialog.waitFor({ state: 'hidden', timeout: 5000 })
+    }
+    await settleFramesFn(page, 2)
+  }
+
   const navigateRoute = async ({ href, loc }) => {
     await loc.click()
     await page.waitForFunction(
@@ -916,6 +934,7 @@ export async function runHomeModuleRoutesProbe({
     await settleFramesFn(page, 2)
     if (href === '/c/me/machines') {
       await exerciseMachineHelpGallery()
+      await exerciseMobileSignInDialog()
     }
   }
 

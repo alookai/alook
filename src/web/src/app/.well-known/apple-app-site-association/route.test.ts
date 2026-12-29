@@ -8,18 +8,36 @@ describe("GET /.well-known/apple-app-site-association", () => {
     expect(response.headers.get("Content-Type")).toBe("application/json");
   });
 
-  it("returns valid applinks structure", async () => {
+  it("returns scoped applinks without placeholders or wildcards", async () => {
     const response = await GET();
     const body = (await response.json()) as {
-      applinks: { apps: unknown[]; details: Array<{ appIDs: string[]; paths: string[] }> };
+      applinks: {
+        apps: unknown[];
+        details: Array<{
+          appID: string;
+          components: Array<{ "/": string; comment: string }>;
+        }>;
+      };
     };
-    expect(body).toHaveProperty("applinks");
-    expect(body.applinks).toHaveProperty("apps", []);
-    expect(body.applinks).toHaveProperty("details");
-    expect(body.applinks.details).toHaveLength(1);
-    expect(body.applinks.details[0]).toEqual({
-      appIDs: ["TEAM_ID.ai.alook.app"],
-      paths: ["*"],
+    const serialized = JSON.stringify(body);
+    expect(serialized).not.toContain("TEAM_ID");
+    expect(serialized).not.toContain("ai.alook.app");
+    expect(serialized).not.toContain('"*"');
+    expect(body).toEqual({
+      applinks: {
+        apps: [],
+        details: [
+          {
+            appID: "5RF24VHDQB.ai.alook.ios",
+            components: [
+              {
+                "/": "/sign-in/mobile",
+                comment: "Desktop-to-mobile QR sign-in handoff",
+              },
+            ],
+          },
+        ],
+      },
     });
   });
 });
