@@ -254,4 +254,159 @@ test.describe("channel following bots sidebar indicator", () => {
     await machine.close()
     await expect(alice.page.getByTestId(tid.channelRowFollowingBots(dmId))).toHaveCount(0, { timeout: 15_000 })
   })
+
+  test(
+    "lights up channel and DM sidebar following and bottom typing for clone-only work and clears on stop",
+    async ({ caseActors, caseResources }) => {
+      test.setTimeout(120_000)
+
+      const actors = await caseActors(["alice"])
+      const { asUser } = actors
+      const { seedChannel, seedServer } = actors.seed
+      const { headersFor, jsonRequest, pairMachine, createBot, joinBotToServer } = await prepareCase(
+        actors,
+        caseResources,
+      )
+
+      const suffix = Date.now().toString(36)
+      const serverId = await seedServer("alice", `clone-ssot-srv-${suffix}`)
+      const channelName = `clone-ssot-ch-${suffix}`
+      const channelId = await seedChannel("alice", serverId, channelName)
+
+      const { credential, machineId } = await pairMachine()
+      const machine = connectMachine(credential, caseResources, { machineId, headers: headersFor("alice") })
+      await machine.opened
+
+      const botName = `CloneBot-${suffix}`
+      const botId = await createBot(machineId, botName)
+      const runnerKey = await enrollBot(credential, botId)
+      await joinBotToServer(runnerKey, botId, serverId)
+
+      // Keep main session explicitly idle from the start.
+      machine.socket.send(JSON.stringify({
+        type: "agent_activity",
+        agentId: botId,
+        state: "idle",
+        mainState: "idle",
+        clones: [],
+      }))
+
+      const { servers } = await jsonRequest<{
+        servers: Array<{ id: string; name: string; discriminator: string }>
+      }>("alice", "/api/community/servers")
+      const server = servers.find((candidate) => candidate.id === serverId)
+      expect(server).toBeTruthy()
+      const channelRef = `/${server!.name}#${server!.discriminator}/${channelName}`
+
+      const alice = await asUser("alice")
+      const initialServerFollowingHydrated = alice.page.waitForResponse(
+        (res) =>
+          res.request().method() === "GET"
+          && res.url().includes(`/api/community/servers/${serverId}/following-bots`)
+          && res.status() === 200,
+        { timeout: 20_000 },
+      )
+      await gotoAfterUserWsAuth(alice.page, `/c/channels/${serverId}/${channelId}`)
+      await initialServerFollowingHydrated
+
+      await sendBotFollowMessage(runnerKey, channelRef, "Standing by", { follow: "start" })
+      const channelIndicator = alice.page.getByTestId(tid.channelRowFollowingBots(channelId))
+      const typingIndicator = alice.page.getByTestId(tid.typingIndicator)
+      await expect(channelIndicator).toHaveCount(0)
+      await expect(typingIndicator).toHaveCount(0)
+
+      // 1. Main stays idle while a parallel clone starts working -> sidebar and bottom typing light up.
+      const nowIso = new Date().toISOString()
+      const workingClone = {
+        handle: `@${botName}#0001#9001`,
+        purpose: "Verify clone-only aggregate running state",
+        status: "working" as const,
+        createdAt: nowIso,
+        workingSince: nowIso,
+      }
+      machine.socket.send(JSON.stringify({
+        type: "agent_activity",
+        agentId: botId,
+        state: "idle",
+        mainState: "idle",
+        clones: [workingClone],
+      }))
+
+      await expect(channelIndicator).toBeVisible({ timeout: 15_000 })
+      await expect(channelIndicator).toHaveAttribute("aria-label", `${botName} is running`)
+      await expect(channelIndicator.locator('[data-slot="following-bots-working"]')).toBeVisible()
+      await expect(typingIndicator).toBeVisible({ timeout: 15_000 })
+      await expect(typingIndicator).toContainText(botName)
+      await expect(typingIndicator).toContainText("is typing")
+
+      // 2. Clone transitions to idle -> both indicators clear immediately (no 30s TTL wait).
+      const channelStopStartedAt = Date.now()
+      machine.socket.send(JSON.stringify({
+        type: "agent_activity",
+        agentId: botId,
+        state: "idle",
+        mainState: "idle",
+        clones: [{ ...workingClone, status: "idle", workingSince: null }],
+      }))
+      await expect(channelIndicator).toHaveCount(0, { timeout: 10_000 })
+      await expect(typingIndicator).toHaveCount(0, { timeout: 10_000 })
+      expect(Date.now() - channelStopStartedAt).toBeLessThan(15_000)
+
+      // 3. Same clone-only aggregate behavior in 1:1 DM, clearing immediately when clones: [] arrives.
+      const createdDm = await jsonRequest<{ conversation: { id: string } }>(
+        "alice",
+        "/api/community/channels",
+        {
+          method: "POST",
+          body: JSON.stringify({ type: "dm", userId: botId }),
+        },
+      )
+      const dmId = createdDm.conversation.id
+      const aliceProfile = await jsonRequest<{ name: string; discriminator: string }>(
+        "alice",
+        "/api/community/users/me/profile",
+      )
+      const dmRef = `/.dm/${aliceProfile.name}#${aliceProfile.discriminator}`
+      const dmSidebarFollowingHydrated = alice.page.waitForResponse(
+        (res) =>
+          res.request().method() === "GET"
+          && res.url().includes("/api/community/users/me/dms/following-bots")
+          && res.status() === 200,
+        { timeout: 20_000 },
+      )
+      await gotoAfterUserWsAuth(alice.page, `/c/me/${dmId}`)
+      await dmSidebarFollowingHydrated
+      await expect(alice.page.getByTestId(tid.dmHeader)).toBeVisible({ timeout: 15_000 })
+
+      await sendBotFollowMessage(runnerKey, dmRef, "Standing by in DM", { follow: "start" })
+      const dmIndicator = alice.page.getByTestId(tid.channelRowFollowingBots(dmId))
+      await expect(dmIndicator).toHaveCount(0)
+      await expect(typingIndicator).toHaveCount(0)
+
+      machine.socket.send(JSON.stringify({
+        type: "agent_activity",
+        agentId: botId,
+        state: "idle",
+        mainState: "idle",
+        clones: [workingClone],
+      }))
+      await expect(dmIndicator).toBeVisible({ timeout: 15_000 })
+      await expect(dmIndicator.locator('[data-slot="following-bots-working"]')).toBeVisible()
+      await expect(typingIndicator).toBeVisible({ timeout: 15_000 })
+      await expect(typingIndicator).toContainText(botName)
+      await expect(typingIndicator).toContainText("is typing")
+
+      const dmStopStartedAt = Date.now()
+      machine.socket.send(JSON.stringify({
+        type: "agent_activity",
+        agentId: botId,
+        state: "idle",
+        mainState: "idle",
+        clones: [],
+      }))
+      await expect(dmIndicator).toHaveCount(0, { timeout: 10_000 })
+      await expect(typingIndicator).toHaveCount(0, { timeout: 10_000 })
+      expect(Date.now() - dmStopStartedAt).toBeLessThan(15_000)
+    },
+  )
 })
