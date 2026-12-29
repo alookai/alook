@@ -82,6 +82,7 @@ import {
   TasksRailTriggerView,
   resolveTasksRailGlyphState,
 } from "./tasks-rail-trigger"
+import taskStyles from "@/components/community/tasks/message-task-pill.module.css"
 
 function makeTask(overrides: Partial<BotTask> = {}): BotTask {
   return {
@@ -370,6 +371,10 @@ describe("TasksRailGlyph & TasksRailTriggerView", () => {
         />
       </TooltipProvider>,
     )
+    const skeleton = view.queryByRole("status", { name: "Bot tasks" })
+    if (skeleton) {
+      expect(skeleton.className).toContain(taskStyles.overviewFixedHeight)
+    }
     await waitFor(() => expect(view.getByTestId("overview-task-row-t-you")).toBeTruthy())
     fireEvent.click(view.getByTestId("overview-task-row-t-you"))
     expect(onSelectTask).toHaveBeenCalledWith(BLOCKED_BY_YOU_TASK)

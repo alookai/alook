@@ -2,6 +2,7 @@
 
 import { useCallback, useId, useState, type CSSProperties } from "react"
 import { TASK_RAIL_GLYPH_CLASS } from "@/components/community/tasks/task-status-indicator"
+import taskStyles from "@/components/community/tasks/message-task-pill.module.css"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { useOptionalCurrentUserId } from "@/contexts/community/current-user"
@@ -94,15 +95,27 @@ const TASK_SKELETON_WIDTHS = ["w-36", "w-28", "w-32"] as const
 
 function TasksPopoverSkeleton() {
   return (
-    <SkeletonGroup role="status" aria-label="Bot tasks" aria-busy="true" className="flex flex-col p-3">
-      <div aria-hidden="true" className="flex min-h-7 items-center px-1">
-        <Skeleton className="h-3.5 w-14 rounded" />
+    <SkeletonGroup
+      role="status"
+      aria-label="Bot tasks"
+      aria-busy="true"
+      className={cn(taskStyles.overviewFixedHeight, "flex flex-col overflow-hidden px-3 pt-3.5 pb-3")}
+    >
+      <div aria-hidden="true" className="flex min-h-5 items-center">
+        <Skeleton className="h-4 w-14 rounded" />
       </div>
-      <div aria-hidden="true" className="mt-2 flex flex-col gap-2">
+      <div aria-hidden="true" className="mt-2.5 flex justify-center">
+        <Skeleton className="h-7 w-56 rounded-full" />
+      </div>
+      <div aria-hidden="true" className="mt-3 flex flex-col gap-2.5">
         {TASK_SKELETON_WIDTHS.map((width, index) => (
-          <div key={index} className="space-y-1.5 rounded-xl px-2 py-2">
-            <Skeleton className={cn("h-3.5 rounded", width)} />
-            <Skeleton className="h-3 w-24 rounded opacity-70" />
+          <div key={index} className="flex items-start gap-2.5 px-2 py-2">
+            <Skeleton className="size-8 shrink-0 rounded-full" />
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <Skeleton className="h-2.5 w-24 rounded opacity-70" />
+              <Skeleton className={cn("h-3.5 rounded", width)} />
+              <Skeleton className="h-3 w-40 rounded opacity-75" />
+            </div>
           </div>
         ))}
       </div>

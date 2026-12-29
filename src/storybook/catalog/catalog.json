@@ -15635,6 +15635,12 @@
       "source": "src/storybook/stories/business/task-board.stories.tsx"
     },
     {
+      "id": "web-business-task-board--desktop-tasks-card-fixed-height-empty-tab-light",
+      "title": "Web/Business/Task board",
+      "name": "Desktop Tasks Card Fixed Height Empty Tab Light",
+      "source": "src/storybook/stories/business/task-board.stories.tsx"
+    },
+    {
       "id": "web-business-task-board--desktop-tasks-card-two-digit-counts-light",
       "title": "Web/Business/Task board",
       "name": "Desktop Tasks Card Two Digit Counts Light",

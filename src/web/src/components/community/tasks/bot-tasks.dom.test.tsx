@@ -46,6 +46,7 @@ import { LazyTaskDetailSheet } from "./lazy-task-detail-sheet"
 import { MessageTaskPill } from "./message-task-pill"
 import { TaskDetailSheet } from "./task-detail-sheet"
 import { TaskDetailView } from "./task-detail-view"
+import taskStyles from "./message-task-pill.module.css"
 
 const apiFetchMock = vi.hoisted(() => vi.fn())
 const toastApiErrorMock = vi.hoisted(() => vi.fn())
@@ -3031,5 +3032,71 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(disabledNotice?.textContent).toBe("You can't reply in this conversation.")
     expect(disabledNotice?.className).not.toMatch(/border-t|border-b|divide-y/)
     view.unmount()
+  })
+
+  it("locks Task Card fixed height, pure centered TabsList size='sm', canonical dot-grid EmptyState, and zero Needs-you tint or dividers", () => {
+    const needsYou = makeTask({
+      id: "fh_you",
+      status: "blocked",
+      blockedBy: [{ id: "owner_1", name: "Owner" }],
+      latestNote: "Need quick visual check",
+    })
+    const active = makeTask({ id: "fh_active", status: "running", latestNote: "Building bundle" })
+    const view = render(
+      <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
+        <BotTasksOverview tasks={[needsYou, active]} onSelectTask={vi.fn()} />
+      </CurrentUserProvider>,
+    )
+
+    const root = view.getByTestId("bot-tasks-overview")
+    expect(root.className).toContain(taskStyles.overviewFixedHeight)
+    expect(root.className.split(/\s+/)).not.toContain("flex-1")
+    expect(root.querySelectorAll('hr, [data-slot="separator"]')).toHaveLength(0)
+
+    const tabsList = view.getByTestId("overview-status-tabs")
+    expect(tabsList.getAttribute("data-size")).toBe("sm")
+    expect(tabsList.closest('[data-slot="tabs-list-scroll"]')).not.toBeNull()
+    expect(tabsList.className).not.toMatch(/overviewSwitchList|h-11|h-8/)
+    const triggers = [...tabsList.querySelectorAll<HTMLElement>('[role="tab"]')]
+    expect(triggers).toHaveLength(3)
+    for (const trigger of triggers) {
+      expect(trigger.className).toContain("alook-tab-touch")
+      expect(trigger.className).not.toMatch(/overviewSwitchTrigger/)
+    }
+
+    // Empty tab reuses canonical compact dot-grid EmptyState
+    fireEvent.click(view.getByTestId("overview-tab-hold"))
+    const tabEmpty = root.querySelector<HTMLElement>('[data-slot="bot-tasks-overview-tab-empty"]')
+    const emptyState = tabEmpty?.querySelector<HTMLElement>('[data-slot="empty-state"][data-compact]')
+    expect(emptyState).not.toBeNull()
+    expect(emptyState?.querySelector('[data-slot="empty-state-icon"]')).not.toBeNull()
+    expect(emptyState?.textContent).toContain("No tasks on hold.")
+
+    // Overall empty overview also reuses canonical compact EmptyState inside the fixed-height root
+    view.rerender(
+      <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
+        <BotTasksOverview tasks={[]} onSelectTask={vi.fn()} />
+      </CurrentUserProvider>,
+    )
+    const allEmpty = view.getByTestId("bot-tasks-overview").querySelector<HTMLElement>(
+      '[data-slot="bot-tasks-overview-empty"] [data-slot="empty-state"][data-compact]',
+    )
+    expect(allEmpty).not.toBeNull()
+    expect(allEmpty?.querySelector('[data-slot="empty-state-icon"]')).not.toBeNull()
+    view.unmount()
+
+    // CSS module contract: fixed height, centered tabs wrap, zero stretched overrides or Needs-you focal bg
+    const cssPath = resolve(dirname(fileURLToPath(import.meta.url)), "message-task-pill.module.css")
+    const css = readFileSync(cssPath, "utf8")
+    expect(css).toContain(".overviewFixedHeight")
+    expect(css).toContain("min(26rem, calc(100dvh - 11rem))")
+    expect(css).toContain("min(27.5rem, calc(100dvh - 10rem))")
+    expect(css).toMatch(/\.overviewSwitchWrap\s*\{[^}]*justify-content:\s*center/)
+    expect(css).not.toContain(".overviewSwitchList")
+    expect(css).not.toContain(".overviewSwitchTrigger")
+    expect(css).not.toContain("--tb-focal-bg")
+    expect(css).not.toContain("--tb-focal-hover-bg")
+    expect(css).not.toContain("--tb-focal-avatar-ring")
+    expect(css).not.toMatch(/\.overviewRow\[data-blocked-by-you="true"\]\s*\{/)
   })
 })
