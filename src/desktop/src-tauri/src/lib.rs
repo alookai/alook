@@ -399,6 +399,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         zoom::restore(app)?;
         commands::setup_tray(app)?;
         updater::auto_check_updates(app.handle().clone());
+        daemon_coordinator::register_resource_dir(app.handle());
         daemon_coordinator::spawn_startup_prewarm(app.handle().clone());
         #[cfg(target_os = "macos")]
         macos_app_install::schedule_dmg_auto_eject(app.handle());

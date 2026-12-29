@@ -1310,28 +1310,108 @@ pub(crate) fn verify_no_symlink_segments(
 }
 
 #[cfg(all(desktop, target_os = "macos"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HelperSigningPolicy<'a> {
+    AllowUnsignedDev,
+    RequireCodesign(&'a str),
+    Reject,
+}
+
+#[cfg(all(desktop, target_os = "macos"))]
+pub(crate) fn is_valid_apple_team_id(value: &str) -> bool {
+    value.len() == 10
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
+#[cfg(all(desktop, target_os = "macos"))]
+pub(crate) fn macos_helper_signing_policy<'a>(
+    dev_mode: bool,
+    expected_team_id: &'a str,
+) -> HelperSigningPolicy<'a> {
+    let trimmed = expected_team_id.trim();
+    if dev_mode {
+        if trimmed.is_empty() {
+            return HelperSigningPolicy::AllowUnsignedDev;
+        }
+        return if is_valid_apple_team_id(trimmed) {
+            HelperSigningPolicy::RequireCodesign(trimmed)
+        } else {
+            HelperSigningPolicy::Reject
+        };
+    }
+    if is_valid_apple_team_id(trimmed) {
+        HelperSigningPolicy::RequireCodesign(trimmed)
+    } else {
+        HelperSigningPolicy::Reject
+    }
+}
+
+#[cfg(all(desktop, target_os = "macos"))]
+pub(crate) fn build_macos_helper_codesign_requirement(team_id: &str) -> String {
+    format!(
+        "=anchor apple generic and identifier \"ai.alook.computer-use\" and certificate leaf[subject.OU] = \"{team_id}\""
+    )
+}
+
+#[cfg(all(desktop, target_os = "macos"))]
+fn codesign_line_has_hardened_runtime(line: &str) -> bool {
+    if !line.starts_with("CodeDirectory ") {
+        return false;
+    }
+    line.split_whitespace().any(|token| {
+        let Some(rest) = token.strip_prefix("flags=") else {
+            return false;
+        };
+        let Some(start) = rest.find('(') else {
+            return false;
+        };
+        let Some(end) = rest[start + 1..].find(')') else {
+            return false;
+        };
+        rest[start + 1..start + 1 + end]
+            .split(',')
+            .any(|flag| flag.trim() == "runtime")
+    })
+}
+
+#[cfg(all(desktop, target_os = "macos"))]
 pub(crate) fn verify_codesign_identity_output(
     codesign_dvvv_output: &str,
     expected_identifier: &str,
     expected_team_id: &str,
 ) -> bool {
+    if !is_valid_apple_team_id(expected_team_id) {
+        return false;
+    }
     let mut saw_id = false;
     let mut saw_team = false;
+    let mut saw_runtime = false;
     for raw_line in codesign_dvvv_output.lines() {
         let line = raw_line.trim();
+        if line == "Signature=adhoc" || line == "TeamIdentifier=not set" {
+            return false;
+        }
         if line == format!("Identifier={expected_identifier}") {
             saw_id = true;
         } else if line == format!("TeamIdentifier={expected_team_id}") {
             saw_team = true;
+        } else if codesign_line_has_hardened_runtime(line) {
+            saw_runtime = true;
         }
     }
-    saw_id && saw_team
+    saw_id && saw_team && saw_runtime
 }
 
 #[cfg(all(desktop, target_os = "macos"))]
 fn verify_macos_helper_codesign(helper_app: &std::path::Path, expected_team_id: &str) -> bool {
+    if !is_valid_apple_team_id(expected_team_id) {
+        return false;
+    }
+    let requirement = build_macos_helper_codesign_requirement(expected_team_id);
     let mut verify_cmd = Command::new("/usr/bin/codesign");
-    verify_cmd.args(["--verify", "--deep", "--strict"]);
+    verify_cmd.args(["--verify", "--deep", "--strict", "-R", &requirement]);
     verify_cmd.arg(helper_app);
     let Ok(verify_out) = run_process_with_timeout(
         verify_cmd,
@@ -1362,7 +1442,22 @@ fn verify_macos_helper_codesign(helper_app: &std::path::Path, expected_team_id: 
 }
 
 #[cfg(all(desktop, target_os = "macos"))]
-pub(crate) fn resolve_bundled_computer_helper(current_exe: &std::path::Path) -> Option<PathBuf> {
+pub(crate) fn verify_macos_helper_app_if_required(helper_app: &std::path::Path) -> bool {
+    let expected_team_id = option_env!("ALOOK_APPLE_TEAM_ID").unwrap_or("");
+    match macos_helper_signing_policy(crate::app_origin::is_dev_mode(), expected_team_id) {
+        HelperSigningPolicy::AllowUnsignedDev => true,
+        HelperSigningPolicy::Reject => false,
+        HelperSigningPolicy::RequireCodesign(team_id) => {
+            verify_macos_helper_codesign(helper_app, team_id)
+        }
+    }
+}
+
+#[cfg(all(desktop, target_os = "macos"))]
+fn resolve_bundled_computer_helper_with(
+    current_exe: &std::path::Path,
+    verify_app: impl FnOnce(&std::path::Path) -> bool,
+) -> Option<PathBuf> {
     let contents_dir = current_exe.parent()?.parent()?;
     verify_no_symlink_segments(
         contents_dir,
@@ -1382,14 +1477,16 @@ pub(crate) fn resolve_bundled_computer_helper(current_exe: &std::path::Path) -> 
         true,
         true,
     )?;
-    let expected_team_id = option_env!("ALOOK_APPLE_TEAM_ID").unwrap_or("").trim();
-    if !expected_team_id.is_empty() && !crate::app_origin::is_dev_mode() {
-        let helper_app = contents_dir.join("Helpers").join("Alook Computer Use.app");
-        if !verify_macos_helper_codesign(&helper_app, expected_team_id) {
-            return None;
-        }
+    let helper_app = contents_dir.join("Helpers").join("Alook Computer Use.app");
+    if !verify_app(&helper_app) {
+        return None;
     }
     Some(helper_bin)
+}
+
+#[cfg(all(desktop, target_os = "macos"))]
+pub(crate) fn resolve_bundled_computer_helper(current_exe: &std::path::Path) -> Option<PathBuf> {
+    resolve_bundled_computer_helper_with(current_exe, verify_macos_helper_app_if_required)
 }
 
 /// Spawn a detached managed daemon launcher without wrapping it in a `KILL_ON_JOB_CLOSE`
@@ -2814,12 +2911,19 @@ mod tests {
         std::fs::create_dir_all(helper.parent().unwrap()).unwrap();
         std::fs::write(&helper, b"#!/bin/sh\n").unwrap();
         // Missing Info.plist or non-executable binary must be rejected.
-        assert!(resolve_bundled_computer_helper(&exe).is_none());
+        assert!(resolve_bundled_computer_helper_with(&exe, |_| true).is_none());
         std::fs::write(&plist, b"<plist/>").unwrap();
         std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(resolve_bundled_computer_helper(&exe).is_none());
+        assert!(resolve_bundled_computer_helper_with(&exe, |_| true).is_none());
         std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(resolve_bundled_computer_helper(&exe).as_deref(), Some(helper.as_path()));
+        assert_eq!(
+            resolve_bundled_computer_helper_with(&exe, |_| true).as_deref(),
+            Some(helper.as_path())
+        );
+        // Non-dev builds without a configured Apple Team ID must fail closed.
+        if !crate::app_origin::is_dev_mode() && option_env!("ALOOK_APPLE_TEAM_ID").unwrap_or("").trim().is_empty() {
+            assert!(resolve_bundled_computer_helper(&exe).is_none());
+        }
 
         // Leaf symlink helper must be rejected.
         let real_bin = root.join("outside-helper");
@@ -2827,7 +2931,7 @@ mod tests {
         std::fs::set_permissions(&real_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::remove_file(&helper).unwrap();
         symlink(&real_bin, &helper).unwrap();
-        assert!(resolve_bundled_computer_helper(&exe).is_none());
+        assert!(resolve_bundled_computer_helper_with(&exe, |_| true).is_none());
 
         // Intermediate Helpers directory symlink must be rejected.
         let real_helpers = root.join("RealHelpers");
@@ -2839,7 +2943,7 @@ mod tests {
         let helpers_dir = root.join("Alook.app/Contents/Helpers");
         std::fs::remove_dir_all(&helpers_dir).unwrap();
         symlink(&real_helpers, &helpers_dir).unwrap();
-        assert!(resolve_bundled_computer_helper(&exe).is_none());
+        assert!(resolve_bundled_computer_helper_with(&exe, |_| true).is_none());
 
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -2847,7 +2951,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn verifies_macos_helper_codesign_identifier_and_team_id() {
-        let valid = "Executable=/Applications/Alook.app/Contents/Helpers/Alook Computer Use.app/Contents/MacOS/Alook Computer Use\nIdentifier=ai.alook.computer-use\nTeamIdentifier=5RF24VHDQB\n";
+        let valid = "Executable=/Applications/Alook.app/Contents/Helpers/Alook Computer Use.app/Contents/MacOS/Alook Computer Use\nIdentifier=ai.alook.computer-use\nCodeDirectory v=20500 size=577 flags=0x10000(runtime) hashes=12+7 location=embedded\nTeamIdentifier=5RF24VHDQB\n";
         assert!(verify_codesign_identity_output(
             valid,
             "ai.alook.computer-use",
@@ -2859,10 +2963,55 @@ mod tests {
             "WRONGTEAM1"
         ));
         assert!(!verify_codesign_identity_output(
-            "Identifier=ai.alook.other\nTeamIdentifier=5RF24VHDQB\n",
+            valid,
+            "ai.alook.computer-use",
+            "short"
+        ));
+        assert!(!verify_codesign_identity_output(
+            "Identifier=ai.alook.other\nCodeDirectory v=20500 size=577 flags=0x10000(runtime) hashes=12+7\nTeamIdentifier=5RF24VHDQB\n",
             "ai.alook.computer-use",
             "5RF24VHDQB"
         ));
+        // Missing hardened runtime flag, ad-hoc signature, and unset TeamIdentifier must fail closed.
+        assert!(!verify_codesign_identity_output(
+            "Identifier=ai.alook.computer-use\nCodeDirectory v=20400 size=577 flags=0x0(none) hashes=12+7\nTeamIdentifier=5RF24VHDQB\n",
+            "ai.alook.computer-use",
+            "5RF24VHDQB"
+        ));
+        assert!(!verify_codesign_identity_output(
+            "Identifier=ai.alook.computer-use\nCodeDirectory v=20500 size=577 flags=0x10000(runtime) hashes=12+7\nSignature=adhoc\nTeamIdentifier=5RF24VHDQB\n",
+            "ai.alook.computer-use",
+            "5RF24VHDQB"
+        ));
+        assert!(!verify_codesign_identity_output(
+            "Identifier=ai.alook.computer-use\nCodeDirectory v=20500 size=577 flags=0x10000(runtime) hashes=12+7\nTeamIdentifier=not set\n",
+            "ai.alook.computer-use",
+            "5RF24VHDQB"
+        ));
+
+        // Non-dev signing policy fails closed on empty or invalid team IDs.
+        assert_eq!(macos_helper_signing_policy(false, ""), HelperSigningPolicy::Reject);
+        assert_eq!(macos_helper_signing_policy(false, "bad-id"), HelperSigningPolicy::Reject);
+        assert_eq!(
+            macos_helper_signing_policy(false, "5RF24VHDQB"),
+            HelperSigningPolicy::RequireCodesign("5RF24VHDQB")
+        );
+        assert_eq!(
+            macos_helper_signing_policy(true, ""),
+            HelperSigningPolicy::AllowUnsignedDev
+        );
+        assert_eq!(
+            macos_helper_signing_policy(true, "5RF24VHDQB"),
+            HelperSigningPolicy::RequireCodesign("5RF24VHDQB")
+        );
+        assert_eq!(
+            macos_helper_signing_policy(true, "bad-id"),
+            HelperSigningPolicy::Reject
+        );
+        assert_eq!(
+            build_macos_helper_codesign_requirement("5RF24VHDQB"),
+            "=anchor apple generic and identifier \"ai.alook.computer-use\" and certificate leaf[subject.OU] = \"5RF24VHDQB\""
+        );
     }
 
     #[cfg(unix)]
