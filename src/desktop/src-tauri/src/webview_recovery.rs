@@ -218,6 +218,7 @@ fn flush_deferred_reload_with(
     if is_background {
         return None;
     }
+    set_ios_background_suspended(false);
     let target = state.take_deferred_reload()?;
     taint.clear();
     Some(target)
@@ -4635,7 +4636,7 @@ assert.equal(netStore.has('alook:recovery-retry-step'), false);
         state.record_allowed_url(&room);
         taint.observe_page_load(&preview, false);
 
-        // Suspended flag tracks iOS background transitions and resets cleanly on foreground focus.
+        // Suspended flag tracks iOS background transitions until returning to foreground.
         set_ios_background_suspended(true);
         assert!(IOS_BACKGROUND_SUSPENDED.load(Ordering::Acquire));
 
@@ -4646,19 +4647,24 @@ assert.equal(netStore.has('alook:recovery-retry-step'), false);
         assert_eq!(deferred2, room);
         assert_eq!(state.consecutive_crashes, 0);
 
-        // Flushing while still backgrounded is a no-op and preserves the deferred URL.
+        // Flushing while still backgrounded is a no-op and preserves suspended flag + deferred URL.
         assert_eq!(flush_deferred_reload_with(&mut state, &taint, true), None);
+        assert!(IOS_BACKGROUND_SUSPENDED.load(Ordering::Acquire));
         assert!(taint.is_tainted());
 
-        // Returning to foreground flushes once and clears taint.
-        set_ios_background_suspended(false);
-        assert!(!IOS_BACKGROUND_SUSPENDED.load(Ordering::Acquire));
+        // Returning to foreground (e.g. Resumed in Inactive state) clears suspended, flushes, and clears taint.
         assert_eq!(
             flush_deferred_reload_with(&mut state, &taint, false),
             Some(room.clone())
         );
+        assert!(!IOS_BACKGROUND_SUSPENDED.load(Ordering::Acquire));
         assert!(!taint.is_tainted());
         assert_eq!(flush_deferred_reload_with(&mut state, &taint, false), None);
+
+        // Resuming without a deferred reload still clears the suspended flag so foreground crashes recover.
+        set_ios_background_suspended(true);
+        assert_eq!(flush_deferred_reload_with(&mut state, &taint, false), None);
+        assert!(!IOS_BACKGROUND_SUSPENDED.load(Ordering::Acquire));
 
         // A real foreground page load clears any stale deferred reload.
         state.defer_background_termination(Some(room.as_str()), false);
