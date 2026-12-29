@@ -4738,16 +4738,37 @@ describe("Release external-boundary idempotent retry contract", () => {
 const RUST_LEX_TOKENS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\/\/[^\n]*/y, ""],
   [/b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[^}]*\}|.)|[^'\\])'/y, "''"],
-  [/b?r(#*)"[\s\S]*?"\1/y, '""'],
-  [/b?"(?:\\[\s\S]|[^"\\])*"/y, '""'],
+  [/[bc]?r(#*)"[\s\S]*?"\1/y, '""'],
+  [/[bc]?"(?:\\[\s\S]|[^"\\])*"/y, '""'],
 ]
 const RUST_PATH_PREFIX = "(?:(?:::\\s*)?[A-Za-z_][A-Za-z0-9_]*\\s*::\\s*)*"
-const RUST_ATTR_HEAD = "#\\s*(?:!\\s*)?\\[\\s*"
-const RUST_IGNORE_PATH = `${RUST_PATH_PREFIX}ignore\\b`
-const RUST_DIRECT_IGNORE_RE = new RegExp(`^${RUST_ATTR_HEAD}${RUST_IGNORE_PATH}`)
-const RUST_CFG_ATTR_IGNORE_RE = new RegExp(
-  `^${RUST_ATTR_HEAD}${RUST_PATH_PREFIX}cfg_attr\\s*\\([\\s\\S]*?,\\s*${RUST_IGNORE_PATH}`,
-)
+const RUST_IGNORE_BODY_RE = new RegExp(`^${RUST_PATH_PREFIX}ignore(?:\\s*(?:=|\\(|$))`)
+const RUST_CFG_ATTR_HEAD_RE = new RegExp(`^${RUST_PATH_PREFIX}cfg_attr\\s*\\(`)
+
+function splitTopLevelCommas(text: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!
+    if (ch === "(" || ch === "[" || ch === "{") depth += 1
+    else if (ch === ")" || ch === "]" || ch === "}") depth = Math.max(0, depth - 1)
+    else if (ch === "," && depth === 0) {
+      parts.push(text.slice(start, i))
+      start = i + 1
+    }
+  }
+  parts.push(text.slice(start))
+  return parts
+}
+
+function isRustIgnoreAttrBody(raw: string): boolean {
+  const body = raw.trim()
+  if (RUST_IGNORE_BODY_RE.test(body)) return true
+  const cfgHead = RUST_CFG_ATTR_HEAD_RE.exec(body)
+  if (!cfgHead || !body.endsWith(")")) return false
+  return splitTopLevelCommas(body.slice(cfgHead[0].length, -1)).slice(1).some(isRustIgnoreAttrBody)
+}
 
 function stripRustCommentsAndStringBodies(source: string): string {
   let out = ""
@@ -4805,7 +4826,7 @@ function findRustIgnoreAttributes(source: string): string[] {
       else if (stripped[j] === "]" && --depth === 0) break
     }
     const attr = stripped.slice(i, j + 1)
-    if (RUST_DIRECT_IGNORE_RE.test(attr) || RUST_CFG_ATTR_IGNORE_RE.test(attr)) found.push(attr)
+    if (isRustIgnoreAttrBody(stripped.slice(open + 1, j))) found.push(attr)
     i = j
   }
   return found
@@ -4829,11 +4850,15 @@ describe("Desktop Rust loopback preview proxy matrix contract", () => {
     ])
     expect(findRustIgnoreAttributes("#[cfg_attr(a, cfg_attr(b, ignore))]\nfn a() {}")).toHaveLength(1)
     expect(findRustIgnoreAttributes("#[cfg_attr(not(ignore), allow(dead_code))]\nfn a() {}")).toEqual([])
+    expect(findRustIgnoreAttributes("#[cfg_attr(all(unix, ignore), allow(dead_code))]\nfn a() {}")).toEqual([])
+    expect(findRustIgnoreAttributes('#[cfg_attr(test, serde(rename = "x", ignore))]\nfn a() {}')).toEqual([])
+    expect(findRustIgnoreAttributes("#[ignore::foo]\nfn a() {}")).toEqual([])
     expect(findRustIgnoreAttributes('#[cfg_attr(\n  all(unix, not(windows)),\n  ignore = "todo"\n)]\nfn a() {}'))
       .toHaveLength(1)
     expect(
       findRustIgnoreAttributes(
-        '// #[ignore]\n/* #[cfg_attr(unix, ignore)] */\nlet s = "#[ignore]";\nlet r = r#"#[ignore]"#;\n',
+        '// #[ignore]\n/* #[cfg_attr(unix, ignore)] */\nlet s = "#[ignore]";\n'
+        + 'let r = r#"#[ignore]"#;\nlet c1 = c"#[ignore]";\nlet c2 = cr#"#[ignore]"#;\n',
       ),
     ).toEqual([])
 
@@ -4863,7 +4888,7 @@ describe("Desktop Rust loopback preview proxy matrix contract", () => {
       activeTestCount += tests.length
     }
     expect(activeTestCount).toBeGreaterThanOrEqual(4)
-    expect(desktopRustEntry).toContain("mod local_preview_proxy;")
+    expect(stripRustCommentsAndStringBodies(desktopRustEntry)).toContain("mod local_preview_proxy;")
     const proxySrc = readFileSync(resolve(repositoryRoot, "src/desktop/src-tauri/src/local_preview_proxy.rs"), "utf8")
     expect(proxySrc).toContain('#[path = "local_preview_proxy_tests.rs"]')
   })

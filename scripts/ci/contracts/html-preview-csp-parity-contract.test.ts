@@ -48,17 +48,43 @@ function findForbiddenCssVars(css: string): string[] {
 }
 
 function executeAnnotateShadowCss(scriptBody: string): string {
-  type FakeNode = { tagName: string; textContent: string; children: FakeNode[] }
+  type FakeNode = {
+    tagName: string
+    textContent: string
+    innerHTML: string
+    inlineCss: string[]
+    children: FakeNode[]
+  }
   const shadowRoots: FakeNode[] = []
   const noop = () => {}
   const empty = () => ""
   const makeNode = (tag: string): FakeNode & Record<string, unknown> => {
+    const inlineCss: string[] = []
+    const styleTarget: Record<string | symbol, unknown> = {
+      setProperty(_name: string, val: unknown) {
+        if (typeof val === "string") inlineCss.push(val)
+      },
+      getPropertyValue: empty,
+      getPropertyPriority: empty,
+      removeProperty: noop,
+    }
+    const style = new Proxy(styleTarget, {
+      set(target, prop, val) {
+        if (typeof val === "string") inlineCss.push(val)
+        target[prop] = val
+        return true
+      },
+    })
     const node: FakeNode & Record<string, unknown> = {
       tagName: tag.toUpperCase(),
       textContent: "",
+      innerHTML: "",
+      inlineCss,
       children: [],
-      style: { setProperty: noop, getPropertyValue: empty, getPropertyPriority: empty, removeProperty: noop },
-      setAttribute: noop,
+      style,
+      setAttribute(name: string, val: unknown) {
+        if (name.toLowerCase() === "style" && typeof val === "string") inlineCss.push(val)
+      },
       removeAttribute: noop,
       append(...items: FakeNode[]) {
         node.children.push(...items)
@@ -89,7 +115,11 @@ function executeAnnotateShadowCss(scriptBody: string): string {
   vm.runInNewContext(`(() => {\nfunction send() {}\n${scriptBody}\nsetAnnotateMode(true);\n})()`, ctx)
   const css: string[] = []
   const collect = (node: FakeNode) => {
-    if (node.tagName === "STYLE" && typeof node.textContent === "string") css.push(node.textContent)
+    if (node.tagName === "STYLE") {
+      if (typeof node.textContent === "string" && node.textContent) css.push(node.textContent)
+      if (typeof node.innerHTML === "string" && node.innerHTML) css.push(node.innerHTML)
+    }
+    css.push(...node.inlineCss)
     for (const child of node.children) collect(child)
   }
   for (const root of shadowRoots) collect(root)
@@ -245,10 +275,11 @@ describe("untrusted HTML preview CSP parity contract", () => {
         exactRes.headers.get("content-security-policy"),
       )
 
+      const upperVersion = HTML_PREVIEW_SANDBOX_VERSION.toUpperCase()
       const rejected: ReadonlyArray<string | null | undefined> = [
         undefined, null, "", "stale-version", `${HTML_PREVIEW_SANDBOX_VERSION}x`,
         `${HTML_PREVIEW_SANDBOX_VERSION} `, ` ${HTML_PREVIEW_SANDBOX_VERSION}`,
-        HTML_PREVIEW_SANDBOX_VERSION.toUpperCase(),
+        ...(upperVersion !== HTML_PREVIEW_SANDBOX_VERSION ? [upperVersion] : []),
       ]
       for (const badVersion of rejected) {
         const res = serveHtmlPreviewSandboxShell(
@@ -299,8 +330,12 @@ describe("untrusted HTML preview CSP parity contract", () => {
         continue
       }
       if (currentRoute && headersRouteMatchesSandbox(currentRoute)) {
-        expect(trimmed, `_headers "${currentRoute}"`).not.toMatch(/\bimmutable\b/i)
-        expect(trimmed, `_headers "${currentRoute}"`).not.toMatch(/^cache-control\s*:.*\b(?:public|s-maxage)\b/i)
+        const label = `_headers "${currentRoute}"`
+        expect(trimmed, label).not.toMatch(/^(?:cloudflare-)?cdn-cache-control\s*:/i)
+        if (/^cache-control\s*:/i.test(trimmed)) {
+          expect(trimmed, label).not.toMatch(/\b(?:immutable|public|s-maxage)\b/i)
+          expect(trimmed, label).toMatch(/\b(?:private|no-store|no-cache)\b/i)
+        }
       }
     }
   })

@@ -593,15 +593,17 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     expect(await headRes.text()).toBe("")
 
     // Missing or mismatched ?v= MUST NOT receive immutable or public caching
-    for (const [method, query] of [
+    const upperVersion = HTML_PREVIEW_SANDBOX_VERSION.toUpperCase()
+    const badSandboxCases: ReadonlyArray<readonly ["GET" | "HEAD", string]> = [
       ["GET", ""],
       ["GET", "?v="],
       ["GET", "?v=stale-version"],
       ["GET", `?v=${HTML_PREVIEW_SANDBOX_VERSION}x`],
-      ["GET", `?v=${HTML_PREVIEW_SANDBOX_VERSION.toUpperCase()}`],
+      ...(upperVersion !== HTML_PREVIEW_SANDBOX_VERSION ? ([["GET", `?v=${upperVersion}`]] as const) : []),
       ["HEAD", ""],
       ["HEAD", "?v=stale-version"],
-    ] as const) {
+    ]
+    for (const [method, query] of badSandboxCases) {
       const badRes = await fetchIsolated(`https://preview.alook.page/_sandbox${query}`, {
         method,
         headers: IFRAME_CROSS_SITE,
