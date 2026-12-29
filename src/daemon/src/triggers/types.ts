@@ -19,7 +19,6 @@ export const LOCAL_TRIGGER_LIMITS = {
 } as const;
 
 export const TRIGGER_ID_RE = /^lt_[a-zA-Z0-9_-]{6,64}$/;
-export const AGENT_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
 type LastStatus = "never" | "silent" | "fired" | "deduped" | "error" | "timeout" | "paused_failures";
 

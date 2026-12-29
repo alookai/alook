@@ -75,7 +75,9 @@ describe("removeManagedBotDirectory", () => {
     fs.writeFileSync(path.join(botDir, "memory.md"), "# mem\n");
     fs.writeFileSync(path.join(botDir, ".commits.jsonl"), "{}\n");
 
-    const reservedDirs = ["daemons", ".telemetry", "session-runners", "guides", "pii", "local-clones"];
+    const reservedDirs = [
+      "daemons", ".telemetry", "session-runners", "guides", "pii", "local-clones", "machine", "work_threads",
+    ];
     for (const reserved of reservedDirs) {
       fs.mkdirSync(path.join(baseDir, reserved), { recursive: true });
       fs.writeFileSync(path.join(baseDir, reserved, "sentinel.txt"), "keep\n");
@@ -97,6 +99,7 @@ describe("removeManagedBotDirectory", () => {
       "", ".", "..", "../escape", "a/b", "a\\b", "bot\r\n",
       "daemons", "DAEMONS", "Daemons", "daemons.", "daemons ",
       "pii", "PII", "Local-Clones", ".telemetry", "session-runners", "guides",
+      "machine", "Machine", "MACHINE", "work_threads", "WORK_THREADS",
       "CON", "NUL", "com1", "nul.txt",
     ]) {
       expect(removeManagedBotDirectory(baseDir, unsafe), unsafe).toBe(false);

@@ -4,9 +4,10 @@ import { join } from "node:path";
 import {
   readPrivateRegularFile, writePrivateJsonAtomic, writePrivateTextAtomic,
 } from "../cli/private-json-file.js";
+import { isValidBotPiiId } from "../pii/store.js";
 import { compileTriggerSource } from "./runner.js";
 import {
-  AGENT_ID_RE, EMPTY_TRIGGER_STATS, isPlainObject, LOCAL_TRIGGER_LIMITS as L, LocalTriggerError, TRIGGER_ID_RE,
+  EMPTY_TRIGGER_STATS, isPlainObject, LOCAL_TRIGGER_LIMITS as L, LocalTriggerError, TRIGGER_ID_RE,
   type LocalTriggerRecord,
 } from "./types.js";
 
@@ -56,7 +57,7 @@ export class LocalTriggerStore {
   constructor(private readonly stateRootDir: string) {}
 
   assertAgentId(agentId: string): string {
-    if (!AGENT_ID_RE.test(agentId)) throw new LocalTriggerError("invalid_argument", 400, "Invalid agent ID");
+    if (!isValidBotPiiId(agentId)) throw new LocalTriggerError("invalid_argument", 400, "Invalid agent ID");
     return agentId;
   }
 

@@ -98,7 +98,21 @@ describe("remote computer tunnel auth, TOFU ordering, bot sync & machine PII", (
       expect(res.envelope).toBeUndefined();
       expect(pinB.get(workAgentId, "cm_A")).toBeUndefined();
     }
-    expect(pinB.get(MACHINE_INHERITED_PII_ID, "cm_A")).toBeUndefined();
+    for (const reservedId of [MACHINE_INHERITED_PII_ID, "Machine", "work_threads", "WORK_THREADS", "../escape"]) {
+      const isAllowedRemoteBot = vi.fn(() => true);
+      const { res } = await sendSealedTunnelReq({
+        srcKey: kA,
+        dstKey: kB,
+        agentId: reservedId,
+        requestId: `reserved_${reservedId}`,
+        inner: HOST_INFO_RPC,
+        ctx: { ...baseSecCtx, isAllowedRemoteBot, isAllowedPeerMachine: () => true },
+      });
+      expect(res).toMatchObject({ status: 403, code: "REMOTE_BOT_FORBIDDEN" });
+      expect(res.envelope).toBeUndefined();
+      expect(isAllowedRemoteBot).not.toHaveBeenCalled();
+      expect(pinB.get(reservedId, "cm_A")).toBeUndefined();
+    }
 
     // 3. Per-bot PII rules enforced alongside MACHINE_INHERITED_PII_ID without creating stray PII dirs for unconfigured remote bots
     const piiDir = path.join(dir, "pii");
