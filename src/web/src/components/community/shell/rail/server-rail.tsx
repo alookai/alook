@@ -39,6 +39,7 @@ import { SortableServer } from "./sortable-server"
 import { RailFolder } from "./rail-folder"
 import { RailMegaFolderChildren } from "./rail-mega-folder-children"
 import { ServerRailDragPreview } from "./server-rail-drag-preview"
+import { FeedbackRailTrigger } from "./feedback-rail-trigger"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { RailIndicator, ServerRailActiveTab } from "./rail-indicator"
 import {
@@ -831,6 +832,7 @@ function ServerRailContent({
               onClick={openQuickSwitcher}
             />
           )}
+          {!isPreview && <FeedbackRailTrigger />}
           {showDownload && (
             <RailIcon
               label={<Download className="size-5" />}

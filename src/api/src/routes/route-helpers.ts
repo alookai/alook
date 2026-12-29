@@ -30,6 +30,7 @@ import { resolveTargetForMember } from "../services/resolve-ref"
 import type {
   ApiBotActor,
   ApiCommunityActor,
+  ApiHumanActor,
   AppEnv,
 } from "../types"
 
@@ -177,6 +178,18 @@ export function rejectBotResponse(actor: ApiCommunityActor): Response | null {
     return Response.json({ error: "forbidden: not available to bots" }, { status: 403 })
   }
   return null
+}
+
+export function requireHumanActor(
+  actor: ApiCommunityActor,
+): { ok: true; human: ApiHumanActor } | { ok: false; response: Response } {
+  if (actor.kind !== "human" || actor.isBot) {
+    return {
+      ok: false,
+      response: Response.json({ error: "forbidden: human-only endpoint" }, { status: 403 }),
+    }
+  }
+  return { ok: true, human: actor }
 }
 
 export function requireBotActor(

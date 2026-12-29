@@ -93,6 +93,8 @@ export const tid = {
   serverAdd: "community-server-add",
   serverRailThreads: "community-server-rail-threads",
   serverRailDownload: "community-server-rail-download",
+  serverRailFeedback: "community-server-rail-feedback",
+  serverRailFeedbackPopover: "community-server-rail-feedback-popover",
   serverRailQuickSwitcher: "community-server-rail-quick-switcher",
   serverRailOfflineMachines: "community-server-rail-offline-machines",
   serverRailOfflineMachinesPopover: "community-server-rail-offline-machines-popover",

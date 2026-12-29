@@ -1,5 +1,5 @@
 import { mockMessagingKernelFromLegacyQueries } from "../../test/messaging-kernel-v2/legacy-route-mock"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_ACTOR_HEADER, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 
 const WORK_THREAD_HEADER = "X-Work-Thread-Id"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -51,6 +51,8 @@ const m = vi.hoisted(() => ({
   getDiagnosticReportForOwner: vi.fn(),
   timeoutPendingDiagnosticReport: vi.fn(),
   submitFeedback: vi.fn(),
+  submitUserFeedback: vi.fn(),
+  authenticateSdkAccessCode: vi.fn(),
   listMemberUserIds: vi.fn(),
 }))
 
@@ -134,7 +136,13 @@ vi.mock("@alook/shared/db", () =>
       getDiagnosticReportForOwner: m.getDiagnosticReportForOwner,
       timeoutPendingDiagnosticReport: m.timeoutPendingDiagnosticReport,
     },
-    communityFeedback: { submitFeedback: m.submitFeedback },
+    communityFeedback: {
+      submitFeedback: m.submitFeedback,
+      submitUserFeedback: m.submitUserFeedback,
+    },
+    automation: {
+      authenticateSdkAccessCode: m.authenticateSdkAccessCode,
+    },
   }),
 )
 
@@ -689,5 +697,108 @@ describe("community misc routes (invites, devices, schedule, channel-ref, share-
     })
     expect(wtFeedback.status).toBe(403)
     expect(m.submitFeedback).not.toHaveBeenCalled()
+  })
+
+  it("handles human-only POST /api/community/platform/user-feedback with auth, size, validation, and rate limits", async () => {
+    const env = makeEnv()
+
+    expect((await req.raw("POST", "/api/community/platform/user-feedback", {
+      headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+      body: { text: "Unauthenticated feedback" },
+      env,
+    })).status).toBe(401)
+
+    expect((await req.bot("POST", "/api/community/platform/user-feedback", {
+      bearer: "crk_valid",
+      body: { text: "Bot feedback rejected" },
+      env,
+    })).status).toBe(403)
+
+    expect((await req.raw("POST", "/api/community/platform/user-feedback", {
+      headers: { Authorization: "Bearer cmk_valid", [WORK_THREAD_HEADER]: "wt_1" },
+      body: { text: "Machine feedback rejected" },
+      env,
+    })).status).toBe(403)
+
+    m.authenticateSdkAccessCode.mockResolvedValueOnce({
+      codeId: "code_rw",
+      userId: "u_alice",
+      email: "alice@example.test",
+      name: "Alice",
+      discriminator: "0001",
+      expiresAt: null,
+      canRead: true,
+      canWrite: true,
+    })
+    expect((await req.raw("POST", "/api/community/platform/user-feedback", {
+      headers: {
+        Authorization: `Bearer aac_${"a".repeat(64)}`,
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+      },
+      body: { text: "SDK access code rejected" },
+      env,
+    })).status).toBe(403)
+
+    expect((await req.human("POST", "/api/community/platform/user-feedback", {
+      headers: { [COMMUNITY_BOT_ACTOR_HEADER]: "b_1" },
+      body: { text: "Delegated bot rejected" },
+      env,
+    })).status).toBe(403)
+
+    expect((await req.human("POST", "/api/community/platform/user-feedback", {
+      body: { text: "   " },
+      env,
+    })).status).toBe(400)
+
+    expect((await req.human("POST", "/api/community/platform/user-feedback", {
+      body: { text: "Valid", userId: "u_other" },
+      env,
+    })).status).toBe(400)
+
+    expect((await req.human("POST", "/api/community/platform/user-feedback", {
+      body: { text: "a".repeat(11 * 1024) },
+      env,
+    })).status).toBe(413)
+
+    expect((await req.human("POST", "/api/community/platform/user-feedback", {
+      rawBody: "x".repeat(70 * 1024),
+      env,
+    })).status).toBe(413)
+
+    const limitedEnv = makeEnv({
+      WS_DO_WORKER: {
+        fetch: async () => Response.json({ allowed: false, retryAfterSec: 120 }),
+      } as unknown as Fetcher,
+    })
+    const limitedRes = await req.human("POST", "/api/community/platform/user-feedback", {
+      body: { text: "Rate limited" },
+      env: limitedEnv,
+    })
+    expect(limitedRes.status).toBe(429)
+    expect(limitedRes.headers.get("Retry-After")).toBe("120")
+    await expect(limitedRes.json()).resolves.toMatchObject({
+      error: {
+        code: "rate_limited",
+        message: "Feedback limit reached (10 submissions per hour)",
+      },
+    })
+
+    expect(m.submitUserFeedback).not.toHaveBeenCalled()
+
+    m.submitUserFeedback.mockResolvedValue({ createdAt: "2026-12-29T12:00:00.000Z" })
+    const okRes = await req.human("POST", "/api/community/platform/user-feedback", {
+      body: { text: "Love the calm rail!" },
+      env,
+    })
+    expect(okRes.status).toBe(201)
+    await expect(okRes.json()).resolves.toEqual({
+      kind: "user_feedback",
+      createdAt: "2026-12-29T12:00:00.000Z",
+    })
+    expect(m.submitUserFeedback).toHaveBeenCalledWith(
+      { kind: "primary-db" },
+      "u_alice",
+      { text: "Love the calm rail!" },
+    )
   })
 })

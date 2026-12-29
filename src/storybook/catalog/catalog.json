@@ -7841,6 +7841,48 @@
       "reason": "Shared embedded server rail shell reused directly by ForwardMessageDialog and BotVisibilityPanel."
     },
     {
+      "source": "src/web/src/components/community/shell/rail/feedback-rail-popover-body.tsx",
+      "application": "Web",
+      "candidates": [
+        "FeedbackDotMatrix",
+        "FeedbackRailPopover",
+        "ZenFeedbackCardBody"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-server-rail-zen-feedback--dot-matrix-light",
+          "region": "Frameless ZenFeedbackCardBody across 0/28 to 28/28 7x4 dot-matrix states and 7x7 Sent confirmation"
+        },
+        {
+          "story": "web-business-server-rail-zen-feedback--dot-matrix-dark",
+          "region": "Dark theme 7x4 dot-matrix progression and 41px 7x7 Sent confirmation"
+        }
+      ],
+      "reason": "Direct stories mount ZenFeedbackCardBody and FeedbackDotMatrix across all progression and Sent confirmation states in light and dark themes."
+    },
+    {
+      "source": "src/web/src/components/community/shell/rail/feedback-rail-trigger.tsx",
+      "application": "Web",
+      "candidates": [
+        "FeedbackRailTrigger",
+        "FeedbackRailTriggerView",
+        "LazyFeedbackPopover"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-server-rail-zen-feedback--desktop-light",
+          "region": "ServerRail feedback trigger below Add a Server and Quick Switcher with open Zen popover in desktop light shell"
+        },
+        {
+          "story": "web-business-server-rail-zen-feedback--mobile-dark",
+          "region": "Mobile dark ServerRail feedback trigger and popover layout"
+        }
+      ],
+      "reason": "Direct stories mount FeedbackRailTriggerView inside realistic desktop and mobile ServerRail shells in both light and dark themes."
+    },
+    {
       "source": "src/web/src/components/community/shell/rail/gentle-reminders-rail-alert.tsx",
       "application": "Web",
       "candidates": [
@@ -15195,6 +15237,42 @@
       "title": "Web/Business/RailActiveSessionsCounter",
       "name": "Digit Motion Showcase",
       "source": "src/storybook/stories/business/rail-active-sessions-counter.stories.tsx"
+    },
+    {
+      "id": "web-business-server-rail-zen-feedback--desktop-light",
+      "title": "Web/Business/Server Rail Zen Feedback",
+      "name": "Desktop Light",
+      "source": "src/storybook/stories/business/rail-zen-feedback.stories.tsx"
+    },
+    {
+      "id": "web-business-server-rail-zen-feedback--desktop-dark",
+      "title": "Web/Business/Server Rail Zen Feedback",
+      "name": "Desktop Dark",
+      "source": "src/storybook/stories/business/rail-zen-feedback.stories.tsx"
+    },
+    {
+      "id": "web-business-server-rail-zen-feedback--dot-matrix-light",
+      "title": "Web/Business/Server Rail Zen Feedback",
+      "name": "Dot Matrix Light",
+      "source": "src/storybook/stories/business/rail-zen-feedback.stories.tsx"
+    },
+    {
+      "id": "web-business-server-rail-zen-feedback--dot-matrix-dark",
+      "title": "Web/Business/Server Rail Zen Feedback",
+      "name": "Dot Matrix Dark",
+      "source": "src/storybook/stories/business/rail-zen-feedback.stories.tsx"
+    },
+    {
+      "id": "web-business-server-rail-zen-feedback--mobile-light",
+      "title": "Web/Business/Server Rail Zen Feedback",
+      "name": "Mobile Light",
+      "source": "src/storybook/stories/business/rail-zen-feedback.stories.tsx"
+    },
+    {
+      "id": "web-business-server-rail-zen-feedback--mobile-dark",
+      "title": "Web/Business/Server Rail Zen Feedback",
+      "name": "Mobile Dark",
+      "source": "src/storybook/stories/business/rail-zen-feedback.stories.tsx"
     },
     {
       "id": "web-business-reference-links--channel",

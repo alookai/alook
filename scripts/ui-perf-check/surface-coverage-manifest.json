@@ -60,6 +60,12 @@
     "overlay:src/web/src/components/community/shell/rail/daemon-update-rail-alert.tsx": [
       "offline_machine_alert"
     ],
+    "overlay:src/web/src/components/community/shell/rail/feedback-rail-popover-body.tsx": [
+      "feedback_popover"
+    ],
+    "overlay:src/web/src/components/community/shell/rail/feedback-rail-trigger.tsx": [
+      "feedback_popover"
+    ],
     "overlay:src/web/src/components/community/shell/rail/gentle-reminders-rail-alert.tsx": [
       "offline_machine_alert"
     ],
@@ -178,6 +184,13 @@
     "overlay:src/web/src/components/community/shell/rail/active-sessions-rail-counter.tsx": [
       "[data-testid=\"community-server-rail-active-sessions\"]",
       "[data-testid=\"community-server-rail-active-sessions-popover\"]"
+    ],
+    "overlay:src/web/src/components/community/shell/rail/feedback-rail-popover-body.tsx": [
+      "[data-testid=\"community-server-rail-feedback-popover\"]"
+    ],
+    "overlay:src/web/src/components/community/shell/rail/feedback-rail-trigger.tsx": [
+      "[data-testid=\"community-server-rail-feedback\"]",
+      "[data-testid=\"community-server-rail-feedback-popover\"]"
     ],
     "overlay:src/web/src/components/community/shell/rail/offline-machine-rail-alert.tsx": [
       "[data-testid=\"community-server-rail-offline-machines-popover\"]"

@@ -1,4 +1,16 @@
-import { BOT_FEEDBACK_BODY_MAX_BYTES, BOT_FEEDBACK_MAX_BYTES, BotFeedbackSchema, DiagnosticReportIdSchema, RecordFirstHumanMessageSchema, RecordUserAttributionSchema, readBoundedJsonRequest } from "@alook/shared"
+import {
+  BOT_FEEDBACK_BODY_MAX_BYTES,
+  BOT_FEEDBACK_MAX_BYTES,
+  BotFeedbackSchema,
+  DiagnosticReportIdSchema,
+  RecordFirstHumanMessageSchema,
+  RecordUserAttributionSchema,
+  USER_FEEDBACK_BODY_MAX_BYTES,
+  USER_FEEDBACK_MAX_BYTES,
+  UserFeedbackSchema,
+  readBoundedJsonRequest,
+  type BotFeedbackInput,
+} from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import apiPkg from "../../package.json"
@@ -17,7 +29,7 @@ import {
 import { checkRateLimit } from "../services/rate-limit"
 import { resolveChannelRefTarget } from "../services/channel-ref-target"
 import type { AppEnv } from "../types"
-import { requireBotActor } from "./route-helpers"
+import { requireBotActor, requireHumanActor } from "./route-helpers"
 
 export const channelRefRoutes = new Hono<AppEnv>().get("/", requireHumanAuth(), async (c) => {
   const auth = c.get("humanAuth")!
@@ -174,6 +186,55 @@ export const diagnosticsRoutes = new Hono<AppEnv>().get(
   },
 )
 
+async function parseFeedbackRequestBody(
+  request: Request,
+  bodyMaxBytes: number,
+  textMaxBytes: number,
+  schema: typeof BotFeedbackSchema,
+): Promise<{ ok: true; data: BotFeedbackInput } | { ok: false; response: Response }> {
+  const raw = await readBoundedJsonRequest(request, bodyMaxBytes)
+  if (!raw.ok && raw.reason === "oversized") {
+    return {
+      ok: false,
+      response: Response.json(
+        { error: "Feedback request is too large", code: "REQUEST_TOO_LARGE" },
+        { status: 413 },
+      ),
+    }
+  }
+  if (
+    raw.ok
+    && typeof raw.value === "object"
+    && raw.value !== null
+    && "text" in raw.value
+    && typeof raw.value.text === "string"
+    && new TextEncoder().encode(raw.value.text).byteLength > textMaxBytes
+  ) {
+    return {
+      ok: false,
+      response: Response.json(
+        { error: "Feedback must be at most 10 KiB of UTF-8 text", code: "FEEDBACK_TOO_LARGE" },
+        { status: 413 },
+      ),
+    }
+  }
+
+  const parsed = schema.safeParse(raw.ok ? raw.value : null)
+  if (!parsed.success) {
+    return {
+      ok: false,
+      response: Response.json(
+        {
+          error: "Provide non-empty feedback text only (max 10 KiB UTF-8)",
+          code: "INVALID_FEEDBACK",
+        },
+        { status: 400 },
+      ),
+    }
+  }
+  return { ok: true, data: parsed.data }
+}
+
 export const platformRoutes = new Hono<AppEnv>().post(
   "/feedback",
   requireCommunityActor(),
@@ -193,37 +254,13 @@ export const platformRoutes = new Hono<AppEnv>().post(
       )
     }
 
-    const raw = await readBoundedJsonRequest(c.req.raw, BOT_FEEDBACK_BODY_MAX_BYTES)
-    if (!raw.ok && raw.reason === "oversized") {
-      return c.json(
-        { error: "Feedback request is too large", code: "REQUEST_TOO_LARGE" },
-        413,
-      )
-    }
-    if (
-      raw.ok
-      && typeof raw.value === "object"
-      && raw.value !== null
-      && "text" in raw.value
-      && typeof raw.value.text === "string"
-      && new TextEncoder().encode(raw.value.text).byteLength > BOT_FEEDBACK_MAX_BYTES
-    ) {
-      return c.json(
-        { error: "Feedback must be at most 10 KiB of UTF-8 text", code: "FEEDBACK_TOO_LARGE" },
-        413,
-      )
-    }
-
-    const parsed = BotFeedbackSchema.safeParse(raw.ok ? raw.value : null)
-    if (!parsed.success) {
-      return c.json(
-        {
-          error: "Provide non-empty feedback text only (max 10 KiB UTF-8)",
-          code: "INVALID_FEEDBACK",
-        },
-        400,
-      )
-    }
+    const parsed = await parseFeedbackRequestBody(
+      c.req.raw,
+      BOT_FEEDBACK_BODY_MAX_BYTES,
+      BOT_FEEDBACK_MAX_BYTES,
+      BotFeedbackSchema,
+    )
+    if (!parsed.ok) return parsed.response
 
     const result = await queries.communityFeedback.submitFeedback(
       getPrimaryDb(c.env.DB),
@@ -232,5 +269,39 @@ export const platformRoutes = new Hono<AppEnv>().post(
       parsed.data,
     )
     return c.json({ kind: "bot_feedback", createdAt: result.createdAt }, 201)
+  },
+).post(
+  "/user-feedback",
+  requireCommunityActor(),
+  async (c) => {
+    const gate = requireHumanActor(c.get("actor")!)
+    if (!gate.ok) return gate.response
+
+    const rate = await checkRateLimit(c.env, "community:user-feedback", gate.human.userId)
+    if (!rate.allowed) {
+      return Response.json(
+        {
+          error: "Feedback limit reached (10 submissions per hour)",
+          code: "RATE_LIMIT_EXCEEDED",
+          hint: `Try again in ${rate.retryAfterSec} seconds.`,
+        },
+        { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } },
+      )
+    }
+
+    const parsed = await parseFeedbackRequestBody(
+      c.req.raw,
+      USER_FEEDBACK_BODY_MAX_BYTES,
+      USER_FEEDBACK_MAX_BYTES,
+      UserFeedbackSchema,
+    )
+    if (!parsed.ok) return parsed.response
+
+    const result = await queries.communityFeedback.submitUserFeedback(
+      getPrimaryDb(c.env.DB),
+      gate.human.userId,
+      parsed.data,
+    )
+    return c.json({ kind: "user_feedback", createdAt: result.createdAt }, 201)
   },
 )

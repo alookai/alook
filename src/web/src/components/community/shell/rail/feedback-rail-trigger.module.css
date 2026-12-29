@@ -1,0 +1,125 @@
+/* Zen stationery card, ambient phosphor aura, and 7x4 hardware LED dot-matrix. */
+
+.card.card.card {
+  padding: 20px 22px 18px;
+  border-radius: 22px;
+  --tn-line: #68563a24;
+  border: 1px solid var(--tn-line);
+  background: linear-gradient(180deg, #fffefb, #faf5ea);
+  box-shadow: 0 24px 54px -14px #2a201238, 0 8px 20px -6px #2a20121a, inset 0 1px 0 #fffffffa;
+  --a1: #e8983024;
+  --a2: #3d67a821;
+  --a3: #2e8e6226;
+  --o: #5c4b3829;
+  --c1: #cf7d28;
+  --p1: #f59e0b;
+  --c2: var(--tn-blue, #3d67a8);
+  --p2: #5b87cc;
+  --c3: #2c865e;
+  --p3: #34a875;
+}
+
+.card[data-feedback-popover] {
+  width: min(calc(100vw - 1.5rem), 372px);
+}
+
+:global(:is(.dark, [data-tn-mode="dark"], [data-color-mode="dark"])) .card.card.card {
+  --tn-line: #ffffff1a;
+  background: linear-gradient(180deg, #17181c, #111215);
+  box-shadow: 0 28px 64px -12px #000000db, 0 8px 22px -6px #0000008f, inset 0 1px 0 #ffffff14;
+  --a1: #f5a6382e;
+  --a2: #5b7cff38;
+  --a3: #5eead436;
+  --o: #ffffff24;
+  --c1: #f59e0b;
+  --p1: #fde047;
+  --c2: #6c8eff;
+  --p2: #a5bfff;
+  --c3: #5eead4;
+  --p3: #a7f3d0;
+}
+
+.card.card.card:focus-within {
+  --tn-line: color-mix(in oklab, var(--tn-blue, #3d67a8) 38%, transparent);
+}
+
+.aura {
+  transition: opacity 420ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.card .paperField,
+.card .paperField:is(:focus, :focus-visible) {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  --tw-ring-shadow: 0 0 #0000;
+  outline: none;
+  caret-color: var(--tn-blue);
+}
+
+.dot,
+.spark {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes fb-ignite {
+  0% { transform: scale(0.75); }
+  45% { transform: scale(1.36); }
+  100% { transform: scale(1); }
+}
+
+.dotIgnite {
+  animation: fb-ignite 220ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+@keyframes fb-spark {
+  0% { opacity: 0; transform: translate3d(0, 2px, 0) scale(0.7); }
+  22% {
+    opacity: 0.9;
+    transform: translate3d(calc(var(--dx) * 0.26), calc(var(--dy) * 0.24), 0) scale(1.12);
+  }
+  72% {
+    opacity: 0.65;
+    transform: translate3d(calc(var(--dx) * 0.78), calc(var(--dy) * 0.76), 0) scale(0.9);
+  }
+  100% { opacity: 0; transform: translate3d(var(--dx), var(--dy), 0) scale(0.5); }
+}
+
+.spark {
+  animation: fb-spark var(--t, 2.2s) ease-out var(--d, 0s) infinite;
+}
+
+@keyframes fb-flash {
+  0%, 100% { opacity: 0; }
+  22% { opacity: 0.92; }
+  46% { opacity: 0.88; }
+}
+
+@keyframes fb-enter {
+  from { opacity: 0; transform: translate3d(0, 5px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+.sentEnter {
+  animation: fb-enter 240ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.matrixFlash {
+  animation: fb-flash 620ms ease-in-out backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aura,
+  .dot {
+    transition: none;
+  }
+  .dotIgnite,
+  .spark,
+  .sentEnter,
+  .matrixFlash {
+    animation: none;
+  }
+}

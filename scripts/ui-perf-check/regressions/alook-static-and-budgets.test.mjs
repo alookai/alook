@@ -230,7 +230,7 @@ export function ThreadRow({ showLeave, isDragging }: { showLeave: boolean; isDra
 })
 
 test('Alook surface-inventory enforces community overlays, /c routes, and frozen ceilings', () => {
-  assert.equal(ALL_DECLARED_SURFACES.length, 28)
+  assert.equal(ALL_DECLARED_SURFACES.length, 29)
   assert.equal(LEGACY_BACKLOG_HARD_CEILING, 47)
   assert.equal(PRIMITIVE_WRAPPER_HARD_CEILING, 6)
   assert.equal(UNEXERCISED_OVERLAY_BACKLOG_HARD_CEILING, 16)

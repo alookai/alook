@@ -74,6 +74,9 @@ export const RATE_LIMITS = {
   "community:inviteMediaIp": { windowMs: 60_000, max: 60, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
   "community:serverCreate": { windowMs: 3_600_000, max: 5, failClosed: true, auth: "authenticated", keyKind: "user", storage: "durable" },
   "community:feedback": { windowMs: 3_600_000, max: 10, failClosed: true, auth: "authenticated", keyKind: "user", storage: "durable" },
+  "community:user-feedback": {
+    windowMs: 3_600_000, max: 10, failClosed: true, auth: "authenticated", keyKind: "user", storage: "durable",
+  },
   "community:upload": { windowMs: 60_000, max: 30, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded" },
   "community:transferTicket": { windowMs: 60_000, max: 60, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded" },
   "community:machinePair": { windowMs: 60_000, max: 20, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded" },

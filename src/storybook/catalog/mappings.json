@@ -4349,6 +4349,34 @@
     ],
     "reason": "Direct stories mount DaemonUpdateRailAlert and DaemonUpdatePanel across available, updating, retry, and stacked ServerRail footer states."
   },
+  "src/web/src/components/community/shell/rail/feedback-rail-popover-body.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-server-rail-zen-feedback--dot-matrix-light",
+        "region": "Frameless ZenFeedbackCardBody across 0/28 to 28/28 7x4 dot-matrix states and 7x7 Sent confirmation"
+      },
+      {
+        "story": "web-business-server-rail-zen-feedback--dot-matrix-dark",
+        "region": "Dark theme 7x4 dot-matrix progression and 41px 7x7 Sent confirmation"
+      }
+    ],
+    "reason": "Direct stories mount ZenFeedbackCardBody and FeedbackDotMatrix across all progression and Sent confirmation states in light and dark themes."
+  },
+  "src/web/src/components/community/shell/rail/feedback-rail-trigger.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-server-rail-zen-feedback--desktop-light",
+        "region": "ServerRail feedback trigger below Add a Server and Quick Switcher with open Zen popover in desktop light shell"
+      },
+      {
+        "story": "web-business-server-rail-zen-feedback--mobile-dark",
+        "region": "Mobile dark ServerRail feedback trigger and popover layout"
+      }
+    ],
+    "reason": "Direct stories mount FeedbackRailTriggerView inside realistic desktop and mobile ServerRail shells in both light and dark themes."
+  },
   "src/web/src/components/community/shell/rail/gentle-reminders-rail-alert.tsx": {
     "kind": "environment",
     "examples": [],
