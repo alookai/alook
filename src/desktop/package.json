@@ -1,6 +1,6 @@
 {
   "name": "@alook/desktop",
-  "version": "26.12.2901",
+  "version": "26.12.2902",
   "private": true,
   "scripts": {
     "dev": "tauri dev --config src-tauri/tauri.dev.conf.json",
