@@ -781,7 +781,11 @@ function policyExecutors(
           : []),
         ...serverIds.map((serverId) => {
           if (serverId === activeServerId && reusableActiveServer) {
-            return reusableActiveServer.completedAt === null ? reusableActiveServer.promise : Promise.resolve()
+            return settleOrThrow([
+              reusableActiveServer.completedAt === null ? reusableActiveServer.promise : Promise.resolve(),
+              invalidateQueryKey(queryClient, communityKeys.members(serverId), "active", false),
+              invalidateQueryKey(queryClient, communityKeys.bans(serverId), "active", true),
+            ], "active server bot reconciliation failed")
           }
           return reconcileCachedServer(queryClient, serverId, serverId === activeServerId)
         }),

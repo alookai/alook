@@ -1844,11 +1844,11 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
   })
 
   it(
-    "R9 B-P1-1: scrubs ACTIVE server/channel bot caches before refetch completes and invalidates in-flight fg runs",
+    "R9 B-P1-1: scrubs ACTIVE server/channel bot caches and refetches members/bans even with reusable active-server",
     async () => {
     const { QueryObserver } = await import("@tanstack/react-query")
     const { reconcileCommunityWsReconnect, noteCommunityWsDisconnect } = await import("./reconnect")
-    const { recordForegroundRun, findReusableForegroundRun } = await import("./foreground-reconcile-runs")
+    const { recordForegroundRun } = await import("./foreground-reconcile-runs")
     const { communityWsReconnectPolicies } = await import("./registry")
     const { writeCommunityCollectionChanges } = await import("@/lib/community-db/write")
     const { getCommunityDbRegistry } = await import("@/lib/community-db/collections")
@@ -1864,7 +1864,7 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     getCapturedRuntime().ui.actions.setCurrentServerId("srv_live")
     getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_live" })
 
-    // 1. Pre-disconnect in-flight foreground run must be invalidated by noteCommunityWsDisconnect.
+    // Simulate long-suspend wake: foreground active-server run started right before disconnect.
     let resolveFg!: () => void
     const fgPromise = recordForegroundRun(
       capturedQueryClient,
@@ -1872,15 +1872,13 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
       "srv_live",
       () => new Promise<void>((resolve) => { resolveFg = resolve }),
     )
-    expect(findReusableForegroundRun(capturedQueryClient, "active-server", "srv_live")).not.toBeNull()
     noteCommunityWsDisconnect(capturedQueryClient)
-    expect(findReusableForegroundRun(capturedQueryClient, "active-server", "srv_live")).toBeNull()
     resolveFg()
     await fgPromise
-    expect(findReusableForegroundRun(capturedQueryClient, "active-server", "srv_live")).toBeNull()
 
-    // 2. ACTIVE server members & ACTIVE channel permissions must be scrubbed in-place BEFORE refetch resolves!
+    // ACTIVE server members/bans & ACTIVE channel permissions must scrub in-place and refetch post-reconnect!
     const liveMembersKey = communityKeys.members("srv_live")
+    const liveBansKey = communityKeys.bans("srv_live")
     const livePermsKey = communityKeys.channelPermissions("ch_live")
     capturedQueryClient.setQueryData(communityKeys.server("srv_live"), { id: "srv_live" })
     capturedQueryClient.setQueryData(liveMembersKey, {
@@ -1890,6 +1888,9 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
           { id: "m2", userId: "bot_own", isBot: true, statusEmoji: "⚡", statusText: "Working" },
         ],
       }],
+    })
+    capturedQueryClient.setQueryData(liveBansKey, {
+      bans: [{ userId: "bot_ext", isBot: true }],
     })
     capturedQueryClient.setQueryData(livePermsKey, {
       postingPolicy: "everyone",
@@ -1903,10 +1904,25 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     })
 
     let resolveMembers!: (v: unknown) => void
+    let resolveBans!: (v: unknown) => void
     let resolvePerms!: (v: unknown) => void
+    let membersFetchCount = 0
+    let bansFetchCount = 0
     const memObs = new QueryObserver(capturedQueryClient, {
       queryKey: liveMembersKey,
-      queryFn: () => new Promise((r) => { resolveMembers = r }),
+      queryFn: () => {
+        membersFetchCount += 1
+        return new Promise((r) => { resolveMembers = r })
+      },
+      staleTime: Infinity,
+      enabled: true,
+    })
+    const banObs = new QueryObserver(capturedQueryClient, {
+      queryKey: liveBansKey,
+      queryFn: () => {
+        bansFetchCount += 1
+        return new Promise((r) => { resolveBans = r })
+      },
       staleTime: Infinity,
       enabled: true,
     })
@@ -1917,7 +1933,8 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
       enabled: true,
     })
     const u1 = memObs.subscribe(() => undefined)
-    const u2 = permObs.subscribe(() => undefined)
+    const u2 = banObs.subscribe(() => undefined)
+    const u3 = permObs.subscribe(() => undefined)
     try {
       const keep = new Set(["all-cached-servers", "focused-channel-roster"])
       const p = reconcileCommunityWsReconnect(capturedQueryClient, 0, {
@@ -1945,12 +1962,19 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
             ],
           }],
         })
+        expect(capturedQueryClient.getQueryData(liveBansKey)).toEqual({
+          bans: [{ userId: "bot_ext", isBot: false }],
+        })
       })
+      expect(membersFetchCount).toBe(1)
+      expect(bansFetchCount).toBe(1)
       resolveMembers({ pages: [{ members: [{ id: "m1", userId: "bot_ext", isBot: false }] }] })
+      resolveBans({ bans: [{ userId: "bot_ext", isBot: false }] })
       await p
     } finally {
       u1()
       u2()
+      u3()
     }
   })
 })
