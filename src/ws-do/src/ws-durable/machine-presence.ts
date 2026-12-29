@@ -10,10 +10,8 @@ import { logCommunityBrowserEventRejected } from "../community-browser-event-ing
 import { settleInBatches } from "../settle-in-batches"
 import {
   enqueueMachineRuntimeTask,
-  isMachineSocketOpen,
   persistMachinePendingSync,
   setPendingStatusUpdate,
-  type ConnectionState,
   type WsDurableContext,
 } from "./internal"
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
@@ -146,22 +144,6 @@ async function syncIdleMachineOwnedBotRuntime(
       preserveOnlineState: true,
     })),
   })
-  if (synced && shouldContinue?.() !== false) {
-    for (const ws of context.ctx.getWebSockets()) {
-      if (!isMachineSocketOpen(ws)) continue
-      const s = ws.deserializeAttachment() as ConnectionState
-      if (
-        s?.type === "community-machine"
-        && s.authenticated
-        && s.userId === userId
-        && s.machineId === machineId
-        && s.controlHeartbeat === true
-        && s.runtimeSynced !== true
-      ) {
-        ws.serializeAttachment({ ...s, runtimeSynced: true })
-      }
-    }
-  }
   if (context.machineRuntimeSync && shouldContinue?.() !== false) {
     context.machineRuntimeSync.pendingOwnedBotRuntimeSync = !synced
     await persistMachinePendingSync(context)

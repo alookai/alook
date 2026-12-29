@@ -63,6 +63,7 @@ export const LocalTriggerCommandSchema = z.strictObject({
 export const LocalTriggerRpcErrorCodeSchema = z.enum([
   "TRIGGER_NOT_FOUND",
   "BOT_NOT_FOUND",
+  "BOT_INACTIVE",
   "TRIGGER_UNAVAILABLE",
   "INVALID_REQUEST",
 ]);

@@ -77,7 +77,7 @@ const TRACKED_CALL_SINKS = new Set([
   "enqueuePrivateInboxEvent", "createBotWebhookDelivery", "dispatchBotWebhookDelivery",
   "dispatchBotPrivateInboxEvent", "dispatchBotPrivateInboxEventsBatch",
   "resyncBotPrivateInboxForBots", "resyncSystemPrivateInboxForBots",
-  "broadcastWakeTyping", "forwardMachineWakeRequest",
+  "broadcastWakeTyping", "deliverWakeTyping", "forwardMachineWakeRequest",
   "pushMachineInternal", "pushAgentEventToMachine",
   "createScheduleEvent", "updateScheduleEvent",
 ])
@@ -248,12 +248,16 @@ export const BOT_WAKE_SITE_ALLOWLIST: Readonly<Record<string, BotWakeAllowlistEn
     "cond:sdkReadOnly", "call:allowAgentInterrupt", "call:getBotBindingWithOwner", "cond:isActive", "cond:ownerUserId",
   ]),
   ...sites("src/ws-do/src/ws-durable/machine-control.ts", {
-    "broadcastWakeTyping#typing-start-emit": s(["call:resolveWakeTypingTargets"]),
-    "broadcastWakeTyping#room-typing-fetch": s(["call:resolveWakeTypingTargets"]),
     "handleMachineControlFetch[/forward-agent-wake]#broadcastWakeTyping": s(["pos:attempted"]),
     "handleMachineControlFetch[/forward-agent-wake-batch]#broadcastWakeTyping": s([
       "pos:attempted", "call:readBoundedJsonRequest", "call:parseAgentWakeBatchBody",
     ]),
+  }),
+  ...sites("src/ws-do/src/ws-durable/machine-wake-typing.ts", {
+    "broadcastWakeTyping#deliverWakeTyping": s(["call:resolveWakeTypingTargets"]),
+    "emitStop#deliverWakeTyping": s(["call:resolveWakeTypingTargets"]),
+    "deliverWakeTyping#typing-start-emit": s([]),
+    "deliverWakeTyping#room-typing-fetch": s([]),
   }),
   ...sites("src/ws-do/src/ws-durable/typing-fanout.ts", {
     "fanOutClientTyping#room-typing-fetch": s(["call:normalizeBrowserPayload", "call:authorizeTypingSender"]),
@@ -319,6 +323,12 @@ export const BOT_WAKE_GATE_GUARD_RULES: readonly BotWakeGateGuardRule[] = [
   ]),
   gate("src/ws-do/src/ws-durable/ws-actor-egress.ts", "resolveWakeTypingTargets", [
     "call:resolveHiddenBotChannelKeys",
+  ]),
+  gate("src/ws-do/src/ws-durable/machine-wake-typing.ts", "broadcastWakeTyping", [
+    "call:resolveWakeTypingTargets",
+  ]),
+  gate("src/ws-do/src/ws-durable/machine-wake-typing.ts", "emitStop", [
+    "call:resolveWakeTypingTargets",
   ]),
   gate("src/api/src/services/webhooks/bot-webhook-ingest.ts", "ingestBotWebhookInner", [
     "call:hashBotWebhookToken", "call:getBotWebhookByTokenHash", "cond:enabled",

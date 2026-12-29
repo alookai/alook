@@ -70,11 +70,12 @@ impl<T> WindowLifecycleCore<T> {
         &mut self,
         suspended: bool,
         send: impl FnOnce(&T, WindowLifecycleEvent) -> bool,
-    ) {
+    ) -> bool {
         if self.suspended == suspended {
-            return;
+            return false;
         }
         self.record(suspended, send);
+        true
     }
 
     fn record_network_changed_at(
@@ -124,13 +125,19 @@ pub fn record_lifecycle(app: &AppHandle, suspended: bool) {
 }
 
 pub fn record_network_changed(app: &AppHandle) {
-    if let Some(state) = app.try_state::<WindowLifecycleState>() {
-        if let Ok(mut core) = state.core.lock() {
+    let emitted = app.try_state::<WindowLifecycleState>().is_some_and(|state| {
+        state.core.lock().ok().is_some_and(|mut core| {
             core.record_network_changed_at(Instant::now(), |channel, event| {
                 channel.send(event).is_ok()
-            });
-        }
+            })
+        })
+    });
+    #[cfg(desktop)]
+    if emitted {
+        crate::updater::trigger_wake_or_reconnect_check(app);
     }
+    #[cfg(not(desktop))]
+    let _ = emitted;
 }
 
 pub fn notify_network_changed() {
@@ -156,10 +163,13 @@ pub extern "system" fn Java_ai_alook_android_StartupLog_networkChanged(
 
 #[cfg(desktop)]
 pub fn record_transition(app: &AppHandle, suspended: bool) {
-    if let Some(state) = app.try_state::<WindowLifecycleState>() {
-        if let Ok(mut core) = state.core.lock() {
-            core.record_transition(suspended, |channel, event| channel.send(event).is_ok());
-        }
+    let transitioned = app.try_state::<WindowLifecycleState>().is_some_and(|state| {
+        state.core.lock().ok().is_some_and(|mut core| {
+            core.record_transition(suspended, |channel, event| channel.send(event).is_ok())
+        })
+    });
+    if transitioned && !suspended {
+        crate::updater::trigger_wake_or_reconnect_check(app);
     }
 }
 
@@ -258,28 +268,28 @@ mod tests {
         core.listen(events.clone());
 
         // Redundant resumed while already active is ignored.
-        core.record_transition(false, |sink, event| {
+        assert!(!core.record_transition(false, |sink, event| {
             sink.borrow_mut().push(event);
             true
-        });
+        }));
         assert!(events.borrow().is_empty());
 
         // Active -> suspended emits once; repeated suspended is ignored.
-        core.record_transition(true, |sink, event| {
+        assert!(core.record_transition(true, |sink, event| {
             sink.borrow_mut().push(event);
             true
-        });
-        core.record_transition(true, |sink, event| {
+        }));
+        assert!(!core.record_transition(true, |sink, event| {
             sink.borrow_mut().push(event);
             true
-        });
+        }));
         assert_eq!(*events.borrow(), vec![WindowLifecycleEvent::Suspended]);
 
         // Suspended -> resumed emits once.
-        core.record_transition(false, |sink, event| {
+        assert!(core.record_transition(false, |sink, event| {
             sink.borrow_mut().push(event);
             true
-        });
+        }));
         assert_eq!(
             *events.borrow(),
             vec![

@@ -114,13 +114,6 @@ describe("Bot Wake, TYPING_START & Private-Inbox AST contract", () => {
       singleFileOverride: {
         file: "src/ws-do/src/ws-durable/machine-control.ts",
         source: `
-          export async function broadcastWakeTyping(context: any) {
-            const event = { type: "community:typing.start", channelId: "c1", userId: "b1" }
-            await context.env.WS_DO.fetch("http://internal/room/typing", {
-              method: "POST",
-              body: JSON.stringify(event),
-            })
-          }
           export async function handleMachineControlFetch(context: any, request: Request, url: URL) {
             if (url.pathname === "/forward-agent-wake") {
               await broadcastWakeTyping(context)
@@ -137,12 +130,47 @@ describe("Bot Wake, TYPING_START & Private-Inbox AST contract", () => {
     })
     expect(branchLeak.violations.map((v) => v.detail)).toEqual(
       expect.arrayContaining([
-        expect.stringContaining('"call:resolveWakeTypingTargets"'),
         expect.stringContaining('"pos:attempted"'),
         expect.stringContaining('"call:readBoundedJsonRequest"'),
         expect.stringContaining('"call:parseAgentWakeBatchBody"'),
       ]),
     )
+
+    const wakeTypingLeak = scanBotWakeContracts(REPO_ROOT, {
+      singleFileOverride: {
+        file: "src/ws-do/src/ws-durable/machine-wake-typing.ts",
+        source: `
+          async function deliverWakeTyping(context: any) {
+            const event = { type: "community:typing.start", channelId: "c1", userId: "b1" }
+            await context.env.WS_DO.fetch("http://internal/room/typing", {
+              method: "POST",
+              body: JSON.stringify(event),
+            })
+          }
+          async function emitStop(context: any) {
+            await deliverWakeTyping(context)
+          }
+          export async function broadcastWakeTyping(context: any) {
+            await deliverWakeTyping(context)
+          }
+          export async function rogueDirectDeliver(context: any) {
+            await deliverWakeTyping(context)
+          }
+        `,
+      },
+    })
+    expect(wakeTypingLeak.violations.map((v) => `${v.kind}:${v.key}`)).toEqual(
+      expect.arrayContaining([
+        "missing-wake-guard:src/ws-do/src/ws-durable/machine-wake-typing.ts#broadcastWakeTyping#deliverWakeTyping",
+        "missing-wake-guard:src/ws-do/src/ws-durable/machine-wake-typing.ts#emitStop#deliverWakeTyping",
+        "missing-wake-guard:src/ws-do/src/ws-durable/machine-wake-typing.ts#broadcastWakeTyping",
+        "missing-wake-guard:src/ws-do/src/ws-durable/machine-wake-typing.ts#emitStop",
+        "unaudited-wake-site:src/ws-do/src/ws-durable/machine-wake-typing.ts#rogueDirectDeliver#deliverWakeTyping",
+      ]),
+    )
+    expect(
+      wakeTypingLeak.violations.filter((v) => v.detail.includes('"call:resolveWakeTypingTargets"')),
+    ).toHaveLength(4)
   })
 
   it("rejects non-conditional guard reads (e.g. console.log) and missing options in PR #2952 gate functions", () => {

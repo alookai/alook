@@ -806,23 +806,21 @@ export async function getBotWakeContext(db: Database, botUserId: string): Promis
 }
 
 export async function listBotsForMachine(
-  db: Database,
-  machineId: string,
+  db: Database, machineId: string,
   options: { includeInactive?: boolean } = {}
-): Promise<
-  Array<{
-    id: string;
-    name: string;
-    discriminator: string;
-    description: string;
-    ownerName: string;
-    ownerDiscriminator: string;
-    runtime: string;
-    modelName: string | null;
-    reasoningEffort: ReasoningEffort | null;
-    runtimeConfigRevision: number;
-  }>
-> {
+): Promise<Array<{
+  id: string;
+  name: string;
+  discriminator: string;
+  description: string;
+  ownerName: string;
+  ownerDiscriminator: string;
+  runtime: string;
+  modelName: string | null;
+  reasoningEffort: ReasoningEffort | null;
+  runtimeConfigRevision: number;
+  isActive: boolean;
+}>> {
   // Guard against orphaned bots: if a future flow soft-deletes an owner user
   // without cascading their bots, don't hand them to the daemon for warmup.
   const owner = aliasedTable(user, "owner");
@@ -834,6 +832,7 @@ export async function listBotsForMachine(
       description: communityUserProfile.aboutMe,
       ownerName: owner.name,
       ownerDiscriminator: owner.discriminator,
+      isActive: communityBotBinding.isActive,
       ...BOT_RUNTIME_COLUMNS,
     })
     .from(communityBotBinding)
@@ -858,6 +857,7 @@ export async function listBotsForMachine(
     ownerName: r.ownerName,
     ownerDiscriminator: r.ownerDiscriminator,
     runtime: r.runtime,
+    isActive: Boolean(r.isActive),
     ...normalizeRuntimeConfigFields(r),
   }));
 }

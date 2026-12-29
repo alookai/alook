@@ -7,6 +7,7 @@ import {
 } from "./machine-presence"
 import { clearAllPendingRestarts, pruneExpiredPendingRestarts } from "./machine-restart"
 import { clearPendingTunnels } from "./machine-control"
+import { clearWakeTypingState } from "./machine-wake-typing"
 import { notifyUserDO } from "./presence-typing"
 import { COMMUNITY_MACHINE_HEARTBEAT_MS, COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS, DiagnosticCommandAckMessageSchema, MachineHeartbeatAckMessageSchema, MachineUpdateStatusFrameSchema, WS_EVENTS } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
@@ -197,6 +198,7 @@ export async function clearLocalMachineLifecycle(
   options?: { readonly clearCaches?: boolean; readonly deleteIdentity?: boolean },
 ): Promise<void> {
   clearPendingTunnels(context)
+  await clearWakeTypingState(context)
   await context.ctx.storage.delete(HANDLE_KEY)
   if (options?.deleteIdentity !== false) {
     await context.ctx.storage.delete(IDENTITY_KEY)

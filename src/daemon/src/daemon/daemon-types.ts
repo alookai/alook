@@ -41,6 +41,7 @@ export type DaemonBot = {
   modelName?: string | null;
   reasoningEffort?: string | null;
   runtimeConfigRevision?: number;
+  isActive?: boolean;
 };
 
 type DaemonBotAuditEvent =

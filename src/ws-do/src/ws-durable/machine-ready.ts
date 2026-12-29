@@ -229,12 +229,7 @@ export async function handleReadyFrame(
   const controlHeartbeat = ready.capabilities.includes(CONTROL_HEARTBEAT_CAPABILITY)
   const state = ws.deserializeAttachment() as ConnectionState
   const isSteadyStateReady = state?.type === "community-machine" && state.controlHeartbeat === true
-  const hasCompletedRuntimeSync = state?.type === "community-machine"
-    && (state.runtimeSynced === true
-      || (state.runtimeSynced === undefined && state.controlHeartbeat === true))
-  const patchAttachment = (
-    buildPatch: (current: CommunityMachineConnectionState) => Partial<CommunityMachineConnectionState>,
-  ): void => {
+  const patchAttachment = (patch: Partial<CommunityMachineConnectionState>): void => {
     if (!isMachineSocketOpen(ws)) return
     const current = ws.deserializeAttachment() as ConnectionState
     if (
@@ -245,13 +240,10 @@ export async function handleReadyFrame(
     ) {
       return
     }
-    ws.serializeAttachment({ ...current, ...buildPatch(current) })
+    ws.serializeAttachment({ ...current, ...patch })
   }
   const writeSocketAttachment = (heartbeatEnabled: boolean): void => {
-    if (heartbeatEnabled && sync && !sync.firstReadySeqBySocket.has(ws)) {
-      sync.firstReadySeqBySocket.set(ws, isSteadyStateReady ? 0 : readySeq)
-    }
-    patchAttachment((current) => ({
+    patchAttachment({
       controlHeartbeat: heartbeatEnabled,
       pii: ready.capabilities.includes(PII_CAPABILITY),
       localTriggers: ready.capabilities.includes(LOCAL_TRIGGERS_CAPABILITY),
@@ -264,17 +256,11 @@ export async function handleReadyFrame(
       machineStop: ready.capabilities.includes(MACHINE_STOP_CAPABILITY),
       machineRefresh: ready.capabilities.includes(MACHINE_REFRESH_CAPABILITY),
       remoteComputer: ready.capabilities.includes(REMOTE_COMPUTER_CAPABILITY),
-      ...(heartbeatEnabled
-        ? {
-            runtimeSynced: current.runtimeSynced === true
-              || (current.runtimeSynced === undefined && current.controlHeartbeat === true),
-            lastHeartbeatAckAt: Date.now(),
-          }
-        : {}),
+      ...(heartbeatEnabled ? { lastHeartbeatAckAt: Date.now() } : {}),
       pendingHeartbeatNonce: undefined,
       platform: normalizeAnalyticsPlatform(ready.platform),
       ...(ready.daemonVersion ? { daemonVersion: ready.daemonVersion } : {}),
-    }))
+    })
   }
   if (!controlHeartbeat) {
     writeSocketAttachment(false)
@@ -535,19 +521,16 @@ export async function handleReadyFrame(
         const runningMainAgentSet = ready.runningMainAgents !== undefined
           ? new Set(ready.runningMainAgents)
           : null
-        const baselineReadySeq = sync?.firstReadySeqBySocket.get(ws) ?? (isSteadyStateReady ? 0 : readySeq)
         ownedRuntimeSynced = await notifyUserOwnedBotRuntime(context, identity.userId, {
           op: "replace_machine",
           machineId: machine.id,
           bots: liveBoundBots.map((bot) => {
             const latestActivitySeq = sync?.latestActivitySeqByBotId.get(bot.id) ?? 0
             const hasNewerActivity = readySeq > 0 && latestActivitySeq > readySeq
-            const hasLiveActivitySinceConnect =
-              (baselineReadySeq > 0 || isSteadyStateReady) && latestActivitySeq > baselineReadySeq
             const isWorking = runningMainAgentSet !== null
               ? runningMainAgentSet.has(bot.id)
               : runningAgentSet.has(bot.id)
-            const preserveExisting = hasCompletedRuntimeSync || hasLiveActivitySinceConnect
+            const preserveExisting = priorStatus === "online" || hasNewerActivity
             return {
               botId: bot.id,
               online: true,
@@ -560,9 +543,7 @@ export async function handleReadyFrame(
             }
           }),
         })
-        if (ownedRuntimeSynced) {
-          patchAttachment(() => ({ runtimeSynced: true }))
-        } else {
+        if (!ownedRuntimeSynced) {
           context.log.warn("machine_ready_owned_bot_runtime_failed", {
             machineId: machine.id,
             userId: identity.userId,
@@ -604,7 +585,7 @@ export async function handleReadyFrame(
         await persistMachinePendingSync(context)
       }
       if (published && becameOnline && ownedRuntimeSynced) {
-        patchAttachment(() => ({ presenceRenewedAt: Date.now() }))
+        patchAttachment({ presenceRenewedAt: Date.now() })
       }
     }
 

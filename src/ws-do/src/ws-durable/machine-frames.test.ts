@@ -1,11 +1,14 @@
-import { BUSINESS_SCHEMA_VERSION, type ProviderQuotaSnapshot } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, SDK_WS_SESSION_PREFIX, WS_EVENTS, type ProviderQuotaSnapshot } from "@alook/shared"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { createMockCtx } from "../__mocks__/cf"
+import { createMockCtx, createMockWebSocket } from "../__mocks__/cf"
+import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
 import {
   cleanupHarness,
   createConnectedMachineDO,
+  createDO,
   createMachineSocket,
+  flushAsyncWork,
   makeMachineTransition,
   makeReadyFrame,
   mockD1Batch,
@@ -24,6 +27,7 @@ import {
   mockUpdateProfile,
   mockUpsertMachineByMachineId,
   mockWithD1Retry,
+  readSentFrames,
   readStubFetchBodies,
   readStubFetchCalls,
   resetHarness,
@@ -1143,16 +1147,16 @@ describe("WebSocketDurableObject", () => {
             botId: "bot-custom-status",
             online: true,
             state: "idle",
-            preserveExistingClones: false,
-            preserveExistingContextUsage: false,
+            preserveExistingClones: true,
+            preserveExistingContextUsage: true,
             preserveOnlineState: false,
           },
           {
             botId: "bot-running",
             online: true,
             state: "working",
-            preserveExistingClones: false,
-            preserveExistingContextUsage: false,
+            preserveExistingClones: true,
+            preserveExistingContextUsage: true,
             preserveOnlineState: true,
           },
         ],
@@ -1373,11 +1377,15 @@ describe("WebSocketDurableObject", () => {
         expect(userContext.ownedBotRuntime.byBotId.get("bot-idle")).toMatchObject(expectedIdleBot)
         expect(userContext.ownedBotRuntime.byBotId.get("bot-working")).toMatchObject({ online: true, state: "working", clones: [expectedSanitizedClone] })
 
-        // 3b. Overlapping reconnect on a fresh socket (controlHeartbeat not yet true) clears stale clones immediately.
+        // 3b. Overlapping reconnect on a fresh socket for the same online machine preserves clones.
         const freshWs = createMachineSocket({ userId: "u_owner", machineId: "cm_1", credentialHash: "hash_1", authenticated: true })
         await sendWsJson(durable, freshWs, makeReadyFrame({ runningAgents: ["bot-working"], daemonVersion: "0.1.79" }))
-        expect(userContext.ownedBotRuntime.byBotId.get("bot-idle")).toMatchObject({ online: true, state: "idle", clones: [] })
-        expect(userContext.ownedBotRuntime.byBotId.get("bot-working")).toMatchObject({ online: true, state: "working", clones: [] })
+        expect(userContext.ownedBotRuntime.byBotId.get("bot-idle")).toMatchObject(expectedIdleBot)
+        expect(userContext.ownedBotRuntime.byBotId.get("bot-working")).toMatchObject({
+          online: true,
+          state: "working",
+          clones: [expectedSanitizedClone],
+        })
 
         // 4. Cold reconnect after machine offline still restores bot-working to working and bot-idle to idle.
         const offlineResp = await handleOwnedBotRuntimeRequest(userContext, new Request("http://internal/owned-bot-runtime", {
@@ -1648,6 +1656,223 @@ describe("WebSocketDurableObject", () => {
           },
         ],
       }])
+    })
+
+    it(
+      "P1-2: preserves clones and contextUsage on same-machine reconnect ready while clearing on offline/new machine",
+      async () => {
+      const userDo = createDO()
+      const browserWs = createMockWebSocket()
+      browserWs.serializeAttachment({
+        type: "user",
+        authenticated: true,
+        userId: "u_1",
+        sessionId: "sess-browser",
+        sessionValidUntil: Date.now() + 60_000,
+        communityContract: BUSINESS_SCHEMA_VERSION,
+      })
+      const sdkWs = createMockWebSocket()
+      sdkWs.serializeAttachment({
+        type: "user",
+        authenticated: true,
+        userId: "u_1",
+        sessionId: `${SDK_WS_SESSION_PREFIX}code_1`,
+        sessionValidUntil: Date.now() + 60_000,
+        communityContract: BUSINESS_SCHEMA_VERSION,
+      })
+      userDo.getWebSockets.mockReturnValue([browserWs, sdkWs])
+
+      const workingClone = {
+        id: "c_0123456789abcdef",
+        purpose: "Sidechat task",
+        status: "working" as const,
+        createdAt: "2026-12-29T10:00:00.000Z",
+        workingSince: "2026-12-29T10:01:00.000Z",
+      }
+      await userDo.durable.fetch(new Request("http://internal/owned-bot-runtime", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", [INTERNAL_USER_TARGET_HEADER]: "u_1" },
+        body: JSON.stringify({
+          op: "upsert_bot",
+          botId: "bot-clone-only",
+          machineId: "cm_1",
+          online: true,
+          state: "idle",
+          clones: [workingClone],
+          contextUsage: { used: 42_000, limit: 200_000 },
+        }),
+      }))
+      browserWs.send.mockClear()
+      sdkWs.send.mockClear()
+
+      mockStubFetch.mockImplementation(async (req: Request) => {
+        if (new URL(req.url).pathname === "/owned-bot-runtime") {
+          return userDo.durable.fetch(req)
+        }
+        return new Response("ok")
+      })
+
+      try {
+        // 1. Same online machine reconnects on a fresh WS socket and sends ready before resyncActivities().
+        const machineDo = createConnectedMachineDO()
+        const reconnectWs = createMachineSocket({ userId: "u_1", machineId: "cm_1", authenticated: true })
+        machineDo.getWebSockets.mockReturnValue([reconnectWs])
+        mockUpsertMachineByMachineId.mockResolvedValueOnce(makeMachineTransition({
+          machine: { id: "cm_1", status: "online", daemonVersion: "0.2.0" },
+          priorStatus: "online",
+          priorDaemonVersion: "0.2.0",
+        }))
+        mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([])
+        mockListBotsForMachine.mockResolvedValueOnce([
+          { id: "bot-clone-only", name: "CloneBot", discriminator: "0001", description: "" },
+        ])
+
+        await sendWsJson(machineDo.durable, reconnectWs, makeReadyFrame({
+          runningAgents: ["bot-clone-only"],
+          runningMainAgents: [],
+          daemonVersion: "0.2.0",
+        }))
+
+        // Zero transient idle/empty-clones or null contextUsage broadcasts emitted to browser or SDK.
+        expect(browserWs.send).not.toHaveBeenCalled()
+        expect(sdkWs.send).not.toHaveBeenCalled()
+
+        // Resync confirms both working clone and contextUsage survived intact.
+        await sendWsJson(userDo.durable, browserWs, {
+          type: "community:bot.runtime_resync",
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+        })
+        await flushAsyncWork()
+        const browserFrames = readSentFrames(browserWs)
+        expect(browserFrames).toContainEqual(expect.objectContaining({
+          type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT,
+          bots: [expect.objectContaining({
+            botId: "bot-clone-only",
+            machineId: "cm_1",
+            online: true,
+            state: "idle",
+            clones: [workingClone],
+          })],
+        }))
+        expect(browserFrames).toContainEqual(expect.objectContaining({
+          type: WS_EVENTS.BOT_CONTEXT_USAGE,
+          snapshot: true,
+          bots: [{ botId: "bot-clone-only", contextUsage: { used: 42_000, limit: 200_000 } }],
+        }))
+
+        // 2. Same machine reconnecting after offline (priorStatus: "offline", e.g. missed offline_machine)
+        //    clears stale pre-offline clones & contextUsage cleanly.
+        browserWs.send.mockClear()
+        sdkWs.send.mockClear()
+        mockUpsertMachineByMachineId.mockResolvedValueOnce(makeMachineTransition({
+          machine: { id: "cm_1", status: "online", daemonVersion: "0.2.0" },
+          priorStatus: "offline",
+          priorDaemonVersion: "0.2.0",
+        }))
+        mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([])
+        mockListBotsForMachine.mockResolvedValueOnce([
+          { id: "bot-clone-only", name: "CloneBot", discriminator: "0001", description: "" },
+        ])
+
+        const offlineReconnectWs = createMachineSocket({ userId: "u_1", machineId: "cm_1", authenticated: true })
+        machineDo.getWebSockets.mockReturnValue([offlineReconnectWs])
+        await sendWsJson(machineDo.durable, offlineReconnectWs, makeReadyFrame({
+          runningAgents: [],
+          runningMainAgents: [],
+          daemonVersion: "0.2.0",
+        }))
+
+        const offlineClearedBrowserFrames = readSentFrames(browserWs)
+        expect(offlineClearedBrowserFrames).toContainEqual(expect.objectContaining({
+          type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+          bots: [expect.objectContaining({
+            botId: "bot-clone-only",
+            machineId: "cm_1",
+            online: true,
+            state: "idle",
+            clones: [],
+          })],
+        }))
+        expect(offlineClearedBrowserFrames).toContainEqual(expect.objectContaining({
+          type: WS_EVENTS.BOT_CONTEXT_USAGE,
+          bots: [{ botId: "bot-clone-only", contextUsage: null }],
+        }))
+        expect(readSentFrames(sdkWs)).toContainEqual(expect.objectContaining({
+          type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+          bots: [expect.objectContaining({
+            botId: "bot-clone-only",
+            machineId: "cm_1",
+            online: true,
+            state: "idle",
+            clones: [],
+          })],
+        }))
+
+        // Re-seed working clone & contextUsage on cm_1 before verifying different-machine takeover.
+        await userDo.durable.fetch(new Request("http://internal/owned-bot-runtime", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", [INTERNAL_USER_TARGET_HEADER]: "u_1" },
+          body: JSON.stringify({
+            op: "upsert_bot",
+            botId: "bot-clone-only",
+            machineId: "cm_1",
+            online: true,
+            state: "idle",
+            clones: [workingClone],
+            contextUsage: { used: 42_000, limit: 200_000 },
+          }),
+        }))
+
+        // 3. Different machine (sameOnlineMachine === false) clears stale clones & contextUsage cleanly.
+        browserWs.send.mockClear()
+        sdkWs.send.mockClear()
+        const newMachineDo = createConnectedMachineDO({ machineId: "cm_2" })
+        const newMachineWs = createMachineSocket({ userId: "u_1", machineId: "cm_2", authenticated: true })
+        newMachineDo.getWebSockets.mockReturnValue([newMachineWs])
+        mockUpsertMachineByMachineId.mockResolvedValueOnce(makeMachineTransition({
+          machine: { id: "cm_2", status: "online", daemonVersion: "0.2.0" },
+          priorStatus: "offline",
+          priorDaemonVersion: "0.2.0",
+        }))
+        mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([])
+        mockListBotsForMachine.mockResolvedValueOnce([
+          { id: "bot-clone-only", name: "CloneBot", discriminator: "0001", description: "" },
+        ])
+
+        await sendWsJson(newMachineDo.durable, newMachineWs, makeReadyFrame({
+          runningAgents: [],
+          runningMainAgents: [],
+          daemonVersion: "0.2.0",
+        }))
+
+        const clearedBrowserFrames = readSentFrames(browserWs)
+        expect(clearedBrowserFrames).toContainEqual(expect.objectContaining({
+          type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+          bots: [expect.objectContaining({
+            botId: "bot-clone-only",
+            machineId: "cm_2",
+            online: true,
+            state: "idle",
+            clones: [],
+          })],
+        }))
+        expect(clearedBrowserFrames).toContainEqual(expect.objectContaining({
+          type: WS_EVENTS.BOT_CONTEXT_USAGE,
+          bots: [{ botId: "bot-clone-only", contextUsage: null }],
+        }))
+        expect(readSentFrames(sdkWs)).toContainEqual(expect.objectContaining({
+          type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+          bots: [expect.objectContaining({
+            botId: "bot-clone-only",
+            machineId: "cm_2",
+            online: true,
+            state: "idle",
+            clones: [],
+          })],
+        }))
+      } finally {
+        mockStubFetch.mockReset().mockResolvedValue(new Response("ok"))
+      }
     })
 
     it("fences stale in-flight agent_activity after webSocketClose so offline machines are never resurrected", async () => {
