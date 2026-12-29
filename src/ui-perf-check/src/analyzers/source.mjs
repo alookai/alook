@@ -7,7 +7,7 @@ import {
   matchesFilePatterns,
   NON_COMPOSITED_TRANSITION_PROPERTIES,
 } from './css.mjs'
-import { inspectWillChangeClassItem } from './source-will-change.mjs'
+import { inspectInlineGpuStyleEntry, inspectWillChangeClassItem } from './source-will-change.mjs'
 
 export function isProductionUiSourceFile(relPath) {
   return !/(?:^|\/)(?:node_modules|dist|\.next|out|test|tests|__tests__|test-runtime|test-integration|e2e|e2e-ui|__mocks__|fixtures|stories)(?:\/|$)|\.(?:test|spec|dom\.test|stories|d)\.[cm]?[jt]sx?$/i.test(relPath)
@@ -311,7 +311,13 @@ function collectInlineStyleTransitions(expr, out) {
       }
       if (!ts.isPropertyAssignment(prop)) continue
       const key = ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name) ? prop.name.text : null
-      if (key !== 'transition' && key !== 'transitionProperty') continue
+      if (
+        key !== 'transition' &&
+        key !== 'transitionProperty' &&
+        key !== 'willChange' &&
+        key !== 'backdropFilter' &&
+        key !== 'WebkitBackdropFilter'
+      ) continue
       const values = []
       collectStaticStringValues(prop.initializer, values)
       for (const item of values) {
@@ -624,6 +630,7 @@ export function analyzeSourceContent(filePath, content, options = {}) {
   const hazards = []
   const seenClassHazards = new Set()
   const isListRowFile = matchesFilePatterns(filePath, options.listRowFilePatterns ?? [])
+  const isScrollListCardFile = matchesFilePatterns(filePath, options.scrollListCardFilePatterns ?? [])
   const mutationObservers = []
   const resizeObservers = []
   const layoutReadSites = []
@@ -824,30 +831,43 @@ export function analyzeSourceContent(filePath, content, options = {}) {
     }
 
     if (ts.isJsxAttribute(node) && node.name.getText() === 'style' && node.initializer) {
-      const styleTransitions = []
-      collectInlineStyleTransitions(node.initializer, styleTransitions)
-      for (const entry of styleTransitions) {
-        reportTransitionProperties({
-          filePath,
-          line: lineOf(sf, entry.node),
-          classToken: `style:${entry.propName}=${entry.value}`,
-          label: 'Inline style',
-          props: extractTransitionProperties(entry.cssProperty, entry.value),
-          hazards,
-          seenAll: seenClassHazards,
-          legacyTransitionClassBudget,
-        })
+      const styleEntries = []
+      collectInlineStyleTransitions(node.initializer, styleEntries)
+      for (const entry of styleEntries) {
+        const line = lineOf(sf, entry.node)
+        if (entry.propName === 'transition' || entry.propName === 'transitionProperty') {
+          reportTransitionProperties({
+            filePath,
+            line,
+            classToken: `style:${entry.propName}=${entry.value}`,
+            label: 'Inline style',
+            props: extractTransitionProperties(entry.cssProperty, entry.value),
+            hazards,
+            seenAll: seenClassHazards,
+            legacyTransitionClassBudget,
+          })
+        } else {
+          inspectInlineGpuStyleEntry({
+            entry,
+            filePath,
+            line,
+            hazards,
+            seen: seenClassHazards,
+            isListRowFile,
+            isScrollListCardFile,
+          })
+        }
       }
     }
 
     if (ts.isJsxAttribute(node) && node.name.getText() === 'className' && node.initializer) {
       const classStrings = []
       collectClassStringsFromExpr(node.initializer, classStrings)
-      inspectClassStrings(filePath, sf, classStrings, hazards, seenClassHazards, isListRowFile)
+      inspectClassStrings(filePath, sf, classStrings, hazards, seenClassHazards, isListRowFile, isScrollListCardFile)
     } else if (ts.isCallExpression(node) && /^(?:cva|cn|clsx|twMerge)$/.test(node.expression.getText())) {
       const classStrings = []
       for (const arg of node.arguments) collectClassStringsFromExpr(arg, classStrings)
-      inspectClassStrings(filePath, sf, classStrings, hazards, seenClassHazards, isListRowFile)
+      inspectClassStrings(filePath, sf, classStrings, hazards, seenClassHazards, isListRowFile, isScrollListCardFile)
     } else if (
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
@@ -856,7 +876,7 @@ export function analyzeSourceContent(filePath, content, options = {}) {
     ) {
       const classStrings = []
       collectClassStringsFromExpr(node.initializer, classStrings)
-      inspectClassStrings(filePath, sf, classStrings, hazards, seenClassHazards, isListRowFile)
+      inspectClassStrings(filePath, sf, classStrings, hazards, seenClassHazards, isListRowFile, isScrollListCardFile)
     }
 
     ts.forEachChild(node, visit)
@@ -883,7 +903,15 @@ export function analyzeSourceContent(filePath, content, options = {}) {
   }
 }
 
-function inspectClassStrings(filePath, sf, classStrings, hazards, seen, isListRowFile = false) {
+function inspectClassStrings(
+  filePath,
+  sf,
+  classStrings,
+  hazards,
+  seen,
+  isListRowFile = false,
+  isScrollListCardFile = false,
+) {
   for (const item of classStrings) {
     const line = lineOf(sf, item.node)
     for (const match of item.text.matchAll(TAILWIND_TRANSITION_ALL_RE)) {
@@ -901,7 +929,7 @@ function inspectClassStrings(filePath, sf, classStrings, hazards, seen, isListRo
         reason: `Tailwind "${token}" transitions all CSS properties including layout geometry (width/height/top/left/margin/padding) on unrelated reflows; specify explicit properties instead.`,
       })
     }
-    inspectWillChangeClassItem({ filePath, item, line, hazards, seen, isListRowFile })
+    inspectWillChangeClassItem({ filePath, item, line, hazards, seen, isListRowFile, isScrollListCardFile })
   }
 }
 

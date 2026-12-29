@@ -309,19 +309,31 @@ export function DynamicProp({ prop, dur }: { prop: string; dur: string }) {
   )
 })
 
-test('catches resting list-row will-change, ! modifiers, negated/false-branch bypasses, and arbitrary layout will-change', () => {
+test('catches resting list-row will-change, ! modifiers, bypasses, inline willChange, and TSX scroll-list blur', () => {
   const tsx = `
-export function Row({ isDragging, isOpen }: { isDragging: boolean; isOpen: boolean }) {
+export function Row({
+  isDragging,
+  isOpen,
+  prefersReducedMotion,
+}: {
+  isDragging: boolean
+  isOpen: boolean
+  prefersReducedMotion: boolean
+}) {
   return (
     <div>
       <div className={isDragging && "will-change-transform"} />
       <div className={isDragging ? "will-change-transform" : "opacity-100"} />
       <div className={!isDragging ? "opacity-100" : "will-change-transform"} />
-      <div className="hover:will-change-transform data-[dragging=true]:will-change-transform" />
+      <div className="hover:will-change-transform data-[dragging=true]:will-change-transform will-change-[auto]" />
+      <div style={{ willChange: "auto" }} />
       <div className={!isDragging && "will-change-transform"} />
       <div className={isDragging ? "opacity-50" : "will-change-opacity"} />
+      <div className={prefersReducedMotion && "will-change-transform"} />
+      <div className="data-[slot=row]:will-change-transform data-[dragging=false]:will-change-transform" />
       <div className={isOpen && "!will-change-transform"} />
       <div className="will-change-transform! will-change-[transform,height]" />
+      <div style={{ willChange: "transform, padding-block" }} />
     </div>
   )
 }
@@ -334,10 +346,40 @@ export function Row({ isDragging, isOpen }: { isDragging: boolean; isOpen: boole
     [
       ['css-list-row-permanent-will-change', 'will-change-transform', null],
       ['css-list-row-permanent-will-change', 'will-change-opacity', null],
+      ['css-list-row-permanent-will-change', 'will-change-transform', null],
+      ['css-list-row-permanent-will-change', 'data-[slot=row]:will-change-transform', null],
+      ['css-list-row-permanent-will-change', 'data-[dragging=false]:will-change-transform', null],
       ['css-list-row-permanent-will-change', '!will-change-transform', null],
       ['css-list-row-permanent-will-change', 'will-change-transform!', null],
       ['css-will-change-layout-prop', 'will-change-[transform,height]', ['height']],
       ['css-list-row-permanent-will-change', 'will-change-[transform,height]', null],
+      ['css-will-change-layout-prop', 'style:willChange=transform, padding-block', ['padding-block']],
+      ['css-list-row-permanent-will-change', 'style:willChange=transform, padding-block', null],
+    ],
+  )
+
+  const cardTsx = `
+export function Card() {
+  return (
+    <div>
+      <div className="rounded-xl backdrop-blur-md" />
+      <div className="rounded-xl backdrop-blur-[12px]" />
+      <div className="rounded-xl backdrop-blur-none backdrop-blur-[0px]" />
+      <div className="fixed inset-0 backdrop-blur-lg" />
+      <div style={{ backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(0px)" }} />
+    </div>
+  )
+}
+`
+  const cardRes = analyzeSourceContent('ui/messages/media/artifact-card.tsx', cardTsx, {
+    scrollListCardFilePatterns: ['ui/messages/media/'],
+  })
+  assert.deepEqual(
+    cardRes.hazards.map(h => [h.ruleId, h.classToken]),
+    [
+      ['css-scroll-list-backdrop-blur', 'backdrop-blur-md'],
+      ['css-scroll-list-backdrop-blur', 'backdrop-blur-[12px]'],
+      ['css-scroll-list-backdrop-blur', 'style:backdropFilter=blur(14px)'],
     ],
   )
 })

@@ -449,11 +449,11 @@ export function useMermaidDiagram(
       : { key: null, svg: null, error: null }
   ))
 
-  useEffect(() => (
-    subscribeThemeSignature((next) => {
-      setThemeSignature((prev) => (prev === next ? prev : next))
-    })
-  ), [])
+  useEffect(() => {
+    const sync = (next: string) => setThemeSignature((prev) => (prev === next ? prev : next))
+    sync(readThemeSignature())
+    return subscribeThemeSignature(sync)
+  }, [])
 
   useEffect(() => {
     if (!plugin) return

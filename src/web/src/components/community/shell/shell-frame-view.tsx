@@ -242,18 +242,10 @@ export function ShellFrameView({
   const mainHref = checkpoint.main.kind === "keep" ? "" : checkpoint.main.href
   const mainDmId = checkpoint.main.kind === "dm-route" ? checkpoint.main.dmId : ""
   const mainModule = checkpoint.main.kind === "module-route" ? checkpoint.main.module : null
-  const mainSurfaceKey = useMemo(
-    () => resolveMainSurfaceKey(checkpoint.targetHref, modulePlan, communityDb),
-    [checkpoint.targetHref, communityDb, modulePlan],
-  )
-  const mainOrderIndex = useMemo(
-    () => (
-      breakpoint === "desktop"
-        ? resolveMainSurfaceOrderIndex(modulePlan, sidebarRailOrderIndex, communityDb)
-        : undefined
-    ),
-    [breakpoint, communityDb, modulePlan, sidebarRailOrderIndex],
-  )
+  const mainSurfaceKey = resolveMainSurfaceKey(checkpoint.targetHref, modulePlan, communityDb)
+  const mainOrderIndex = breakpoint === "desktop"
+    ? resolveMainSurfaceOrderIndex(modulePlan, sidebarRailOrderIndex, communityDb)
+    : undefined
   useSurfaceContinuityMotion({
     ref: sidebarMotionRef,
     surfaceKey: sidebarSurfaceKey,

@@ -160,9 +160,9 @@ export const alookConfig = defineUiPerfCheckConfig({
       '[data-streamdown=',
     ],
     scrollListCardFilePatterns: [
-      'src/web/src/components/community/messages/media/',
+      /src\/web\/src\/components\/community\/messages\/media\/(?!.*(?:sheet|lightbox|sidepanel)).*\.(?:css|tsx?)$/i,
       'src/web/src/components/community/messages/cards/',
-      /src\/web\/src\/components\/community\/messages\/.*card.*\.css$/i,
+      /src\/web\/src\/components\/community\/messages\/.*card.*\.(?:css|tsx?)$/i,
     ],
     listRowSelectorPatterns: [
       '[data-index]',

@@ -20,7 +20,7 @@ import {
   useProfilesLiveOverlay,
   useSingleProfileLive,
 } from "./profile-live-overlay"
-import { projectDmRows } from "./dm-projection"
+import { collectDmPeerUserIds, projectDmRows } from "./dm-projection"
 import {
   projectForumSidebarStructure,
   applyForumSidebarAttention,
@@ -418,30 +418,10 @@ export function useDmProjection(options?: {
   ).data
   const channelIds = useMemo(() => (channels ?? []).map((channel) => channel.id), [channels])
   const channelMemberships = useChannelMembershipRows(channelIds, active && channelIds.length > 0)
-  const peerUserIds = useMemo(() => {
-    const seen = new Set<string>()
-    const result: string[] = []
-    for (const membership of channelMemberships ?? []) {
-      if (membership.relation === "access" && membership.userId !== registry?.accountId && !seen.has(membership.userId)) {
-        seen.add(membership.userId)
-        result.push(membership.userId)
-      }
-    }
-    for (const channel of channels ?? []) {
-      if (channel.type !== "group_dm") continue
-      if (registry?.accountId && !seen.has(registry.accountId)) {
-        seen.add(registry.accountId)
-        result.push(registry.accountId)
-      }
-      for (const previewId of channel.memberPreviewIds ?? []) {
-        if (!seen.has(previewId)) {
-          seen.add(previewId)
-          result.push(previewId)
-        }
-      }
-    }
-    return result
-  }, [channelMemberships, channels, registry?.accountId])
+  const peerUserIds = useMemo(
+    () => collectDmPeerUserIds(channels, channelMemberships, registry?.accountId),
+    [channelMemberships, channels, registry?.accountId],
+  )
   const stablePeerUserIds = useStableIds(peerUserIds) ?? []
   const profiles = useCollectionQuery(
     "profiles",
@@ -516,6 +496,28 @@ function useCollectionById<N extends "categories" | "channels" | "servers">(name
   const rows = useCollectionRows(name)
   return useMemo(() => new Map((rows ?? []).map((row) => [row.id, row])), [rows])
 }
+
+function useCollectionByIds<N extends "channels" | "servers" | "attentionScopes">(
+  name: N,
+  ids: readonly string[],
+  enabled = true,
+  keyField: "id" | "scopeId" = "id",
+  filter?: (row: CommunityCollectionRows[N]) => boolean,
+): ReadonlyMap<string, CommunityCollectionRows[N]> {
+  const stableIds = useStableIds(ids) ?? []
+  const { data } = useCollectionQuery(
+    name,
+    ({ row }) => inArray((row as unknown as Record<string, unknown>)[keyField] as string, [...stableIds]),
+    enabled && stableIds.length > 0,
+    ["by-ids", stableIds.join("\0")],
+  )
+  return useMemo(() => {
+    const rows = filter ? (data ?? []).filter(filter) : (data ?? [])
+    return new Map(rows.map((row) => [String((row as unknown as Record<string, unknown>)[keyField]), row]))
+  }, [data, filter, keyField])
+}
+const isNonWorkThreadScope = (row: AttentionScopeRow) => (row as { kind?: string }).kind !== "work_thread"
+
 export function useCanonicalChannelsById(): ReadonlyMap<string, ChannelRow> { return useCollectionById("channels") }
 export function useChildChannelsByParentId(parentChannelId: string | null | undefined, enabled = true): ReadonlyMap<string, ChannelRow> {
   const { data } = useCollectionQuery("channels", ({ row }) => eq(row.parentChannelId, parentChannelId ?? ""), enabled && !!parentChannelId, ["by-parent", parentChannelId ?? ""])
@@ -528,9 +530,7 @@ export function useDmChildThreadRows(enabled = true): readonly ChannelRow[] {
   return data ?? EMPTY_CHANNELS
 }
 export function useChannelsByIds(channelIds: readonly string[], enabled = true): ReadonlyMap<string, ChannelRow> {
-  const stableIds = useStableIds(channelIds) ?? []
-  const { data } = useCollectionQuery("channels", ({ row }) => inArray(row.id, [...stableIds]), enabled && stableIds.length > 0, ["by-ids", stableIds.join("\0")])
-  return useMemo(() => new Map((data ?? []).map((row) => [row.id, row])), [data])
+  return useCollectionByIds("channels", channelIds, enabled)
 }
 
 export function useCanonicalCategoriesById() { return useCollectionById("categories") }
@@ -551,34 +551,14 @@ export function useFriendshipRows(ids?: readonly string[], enabled = true) {
 export function useCanonicalServersById(): ReadonlyMap<string, ServerRow> { return useCollectionById("servers") }
 
 export function useServersByIds(serverIds: readonly string[], enabled = true): ReadonlyMap<string, ServerRow> {
-  const stableIds = useStableIds(serverIds) ?? []
-  const { data } = useCollectionQuery(
-    "servers",
-    ({ row }) => inArray(row.id, [...stableIds]),
-    enabled && stableIds.length > 0,
-    ["by-ids", stableIds.join("\0")],
-  )
-  return useMemo(() => new Map((data ?? []).map((row) => [row.id, row])), [data])
+  return useCollectionByIds("servers", serverIds, enabled)
 }
 
 export function useAttentionScopesByIds(
   scopeIds: readonly string[],
   enabled = true,
 ): ReadonlyMap<string, AttentionScopeRow> {
-  const stableIds = useStableIds(scopeIds) ?? []
-  const { data } = useCollectionQuery(
-    "attentionScopes",
-    ({ row }) => inArray(row.scopeId, [...stableIds]),
-    enabled && stableIds.length > 0,
-    ["by-ids", stableIds.join("\0")],
-  )
-  return useMemo(() => {
-    const map = new Map<string, AttentionScopeRow>()
-    for (const row of data ?? []) {
-      if ((row as { kind?: string }).kind !== "work_thread") map.set(row.scopeId, row)
-    }
-    return map
-  }, [data])
+  return useCollectionByIds("attentionScopes", scopeIds, enabled, "scopeId", isNonWorkThreadScope)
 }
 
 export function materializeCanonicalMessage(

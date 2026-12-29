@@ -62,6 +62,9 @@ export function defineUiPerfCheckConfig(config) {
     roots: [...(config.source?.roots ?? [])],
     extraRootContainerRefs: [...(config.source?.extraRootContainerRefs ?? [])],
     listRowFilePatterns: [...(config.source?.listRowFilePatterns ?? [])],
+    scrollListCardFilePatterns: [
+      ...(config.source?.scrollListCardFilePatterns ?? config.css?.scrollListCardFilePatterns ?? []),
+    ],
     legacyNonCompositedTransitionClasses: [...(config.source?.legacyNonCompositedTransitionClasses ?? [])],
   }
   const surfaceInventory = {

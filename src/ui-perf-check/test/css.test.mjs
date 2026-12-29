@@ -364,6 +364,7 @@ test('detects css-will-change-layout-prop, css-scroll-list-backdrop-blur, and cs
   const layoutCss = `
 .indicator { will-change: transform, height; }
 .box { will-change: width, top, left; }
+.logical { will-change: padding-block, margin-inline, inset-block-start; }
 .ok { will-change: transform, opacity; }
 .reset { will-change: auto; }
 @media (prefers-reduced-motion: reduce) {
@@ -376,6 +377,7 @@ test('detects css-will-change-layout-prop, css-scroll-list-backdrop-blur, and cs
     [
       ['css-will-change-layout-prop', '.indicator', ['height']],
       ['css-will-change-layout-prop', '.box', ['left', 'top', 'width']],
+      ['css-will-change-layout-prop', '.logical', ['inset-block-start', 'margin-inline', 'padding-block']],
     ],
   )
 
@@ -404,6 +406,11 @@ test('detects css-will-change-layout-prop, css-scroll-list-backdrop-blur, and cs
 .following-bots-working-bar { will-change: transform, opacity; }
 [data-index] { will-change: transform; }
 [data-folder-motion="true"] > [data-index] { will-change: transform; }
+[data-folder-motion="false"] > [data-index] { will-change: transform; }
+.list-row[data-active="false"] { will-change: transform; }
+.list-row[data-open="false"] { will-change: transform; }
+.list-row[data-visible="false"] { will-change: transform; }
+.list-row[data-reduced-motion="true"] { will-change: transform; }
 .list-row:active { will-change: transform; }
 `
   const rowRes = analyzeCssContent('ui/sidebar.css', rowCss, {
@@ -414,6 +421,11 @@ test('detects css-will-change-layout-prop, css-scroll-list-backdrop-blur, and cs
     [
       ['css-list-row-permanent-will-change', '.following-bots-working-bar'],
       ['css-list-row-permanent-will-change', '[data-index]'],
+      ['css-list-row-permanent-will-change', '[data-folder-motion="false"] > [data-index]'],
+      ['css-list-row-permanent-will-change', '.list-row[data-active="false"]'],
+      ['css-list-row-permanent-will-change', '.list-row[data-open="false"]'],
+      ['css-list-row-permanent-will-change', '.list-row[data-visible="false"]'],
+      ['css-list-row-permanent-will-change', '.list-row[data-reduced-motion="true"]'],
     ],
   )
 })

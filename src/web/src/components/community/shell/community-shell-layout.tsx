@@ -468,6 +468,7 @@ export function CommunityShellLayout({
     focused,
     breakpoint,
     resizeHandleRef,
+    sidebarPanelRef,
     shellBodyRef,
     persistDoubleClickReset,
     setDesktopSidebarResizing,

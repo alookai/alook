@@ -196,6 +196,26 @@ export function ThreadRow({ showLeave, isDragging }: { showLeave: boolean; isDra
       ['css-list-row-permanent-will-change', 'will-change-transform'],
     ],
   )
+
+  const cardTsxRes = analyzeSourceContent(
+    'src/web/src/components/community/messages/media/open-artifact-card.tsx',
+    'export const C = () => <div className="backdrop-blur-md" style={{ willChange: "height" }} />',
+    alookConfig.source,
+  )
+  assert.deepEqual(
+    cardTsxRes.hazards.map(h => [h.ruleId, h.classToken]),
+    [
+      ['css-scroll-list-backdrop-blur', 'backdrop-blur-md'],
+      ['css-will-change-layout-prop', 'style:willChange=height'],
+    ],
+  )
+
+  const sheetTsxRes = analyzeSourceContent(
+    'src/web/src/components/community/messages/media/open-artifact-sheet.tsx',
+    'export const S = () => <div className="backdrop-blur-xs" />',
+    alookConfig.source,
+  )
+  assert.deepEqual(sheetTsxRes.hazards, [])
 })
 
 test('Alook surface-inventory enforces community overlays, /c routes, and frozen ceilings', () => {

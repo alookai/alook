@@ -105,13 +105,18 @@
 }
 
 .shadowCloakVeil[data-cloak-phase="cloak"] {
-  will-change: transform, opacity;
   animation: shadowCloakSweep 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .shadowCloakVeil[data-cloak-phase="uncloak"] {
-  will-change: transform, opacity;
   animation: shadowUncloakSweep 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .shadowCloakVeil[data-cloak-phase="cloak"],
+  .shadowCloakVeil[data-cloak-phase="uncloak"] {
+    will-change: transform, opacity;
+  }
 }
 
 .bannerCloakVignette {
@@ -125,7 +130,6 @@
 
 .bannerCloakVignette[data-active="true"] {
   opacity: 1;
-  will-change: opacity;
 }
 
 .cloakStatusMorph {

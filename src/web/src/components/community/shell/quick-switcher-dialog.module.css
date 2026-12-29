@@ -168,7 +168,12 @@
 
 .activeIndicator[data-visible="true"] {
   opacity: 1;
-  will-change: transform;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .activeIndicator[data-visible="true"] {
+    will-change: transform;
+  }
 }
 
 .activeIndicator[data-instant="true"] {

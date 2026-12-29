@@ -1,4 +1,4 @@
-export const LAYOUT_WILL_CHANGE_PROPERTIES = new Set([
+export const LAYOUT_PROPERTIES = new Set([
   'height',
   'width',
   'min-height',
@@ -11,26 +11,41 @@ export const LAYOUT_WILL_CHANGE_PROPERTIES = new Set([
   'max-block-size',
   'min-inline-size',
   'max-inline-size',
-  'top',
-  'right',
-  'bottom',
-  'left',
-  'inset',
-  'inset-block',
-  'inset-inline',
-  'margin',
-  'margin-top',
-  'margin-right',
-  'margin-bottom',
-  'margin-left',
+  'grid-template-rows',
+  'grid-template-columns',
   'padding',
   'padding-top',
   'padding-right',
   'padding-bottom',
   'padding-left',
-  'border-width',
-  'font-size',
-  'line-height',
+  'padding-block',
+  'padding-block-start',
+  'padding-block-end',
+  'padding-inline',
+  'padding-inline-start',
+  'padding-inline-end',
+  'margin',
+  'margin-top',
+  'margin-right',
+  'margin-bottom',
+  'margin-left',
+  'margin-block',
+  'margin-block-start',
+  'margin-block-end',
+  'margin-inline',
+  'margin-inline-start',
+  'margin-inline-end',
+  'inset',
+  'inset-block',
+  'inset-block-start',
+  'inset-block-end',
+  'inset-inline',
+  'inset-inline-start',
+  'inset-inline-end',
+  'top',
+  'right',
+  'bottom',
+  'left',
   'flex',
   'flex-basis',
   'flex-grow',
@@ -38,16 +53,44 @@ export const LAYOUT_WILL_CHANGE_PROPERTIES = new Set([
   'gap',
   'row-gap',
   'column-gap',
-  'grid-template-rows',
-  'grid-template-columns',
+  'border-width',
+  'border-top-width',
+  'border-right-width',
+  'border-bottom-width',
+  'border-left-width',
+  'border-block-width',
+  'border-inline-width',
+  'font-size',
+  'line-height',
+  'letter-spacing',
 ])
 
-const FULLSCREEN_OVERLAY_SELECTOR_RE = /fullscreen|lightbox|\.fixed\.inset-0/i
-const TRANSIENT_MOTION_SELECTOR_RE =
-  /\[data-[a-z-]*(?:motion|drag|dragging|swiping|animating|active|open|phase|visible)\b|:active\b|:hover\b|:focus-visible\b/i
-const WILL_CHANGE_RESET_RE = /^(?:auto|initial|unset|inherit|revert|revert-layer)$/i
+export const LAYOUT_WILL_CHANGE_PROPERTIES = LAYOUT_PROPERTIES
+
+export const FULLSCREEN_OVERLAY_SELECTOR_RE = /fullscreen|lightbox|\.fixed\.inset-0/i
+const TRANSIENT_PSEUDO_RE = /:active\b|:hover\b|:focus-visible\b/i
+const DATA_ATTR_RE = /\[data-([a-z0-9-]+)(?:\s*[~|^$*]?=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]]+)))?[^\]]*\]/gi
+const TRANSIENT_DATA_NAME_RE = /(?:^|-)(?:motion|drag|dragging|swiping|animating|active|open|phase|visible)(?:-|$)/i
+const NON_TRANSIENT_DATA_NAME_RE = /reduced-motion/i
+const FALSY_DATA_VALUE_RE = /^(?:false|0|none|idle|closed|hidden|)$/i
+export const WILL_CHANGE_RESET_RE = /^(?:auto|initial|unset|inherit|revert|revert-layer)$/i
 const BACKDROP_BLUR_CALL_RE = /\bblur\s*\(([^)]*)\)/gi
 const ZERO_BLUR_ARG_RE = /^\s*0(?:px|rem|em|%)?\s*$/i
+
+export function isTransientDataAttr(attrName, rawValue) {
+  if (!TRANSIENT_DATA_NAME_RE.test(attrName) || NON_TRANSIENT_DATA_NAME_RE.test(attrName)) return false
+  if (rawValue === undefined) return true
+  return !FALSY_DATA_VALUE_RE.test(String(rawValue).trim())
+}
+
+function isTransientMotionSelector(selector) {
+  if (TRANSIENT_PSEUDO_RE.test(selector)) return true
+  for (const match of String(selector ?? '').matchAll(DATA_ATTR_RE)) {
+    const val = match[2] ?? match[3] ?? match[4]
+    if (isTransientDataAttr(match[1], val)) return true
+  }
+  return false
+}
 
 export function matchesFilePatterns(filePath, patterns = []) {
   if (!patterns || patterns.length === 0) return false
@@ -63,7 +106,7 @@ export function matchesFilePatterns(filePath, patterns = []) {
   return false
 }
 
-function hasNonZeroBackdropBlur(value) {
+export function hasNonZeroBackdropBlur(value) {
   for (const match of String(value ?? '').matchAll(BACKDROP_BLUR_CALL_RE)) {
     if (!ZERO_BLUR_ARG_RE.test(match[1])) return true
   }
@@ -86,7 +129,7 @@ export function collectGpuCssDeclHazards({
     const cleanWillChange = stripImportantSuffix(decl.value)
     if (cleanWillChange && !WILL_CHANGE_RESET_RE.test(cleanWillChange)) {
       const props = cleanWillChange.split(',').map(p => p.trim().toLowerCase()).filter(Boolean)
-      const layoutProps = [...new Set(props.filter(p => LAYOUT_WILL_CHANGE_PROPERTIES.has(p)))].sort()
+      const layoutProps = [...new Set(props.filter(p => LAYOUT_PROPERTIES.has(p)))].sort()
       if (layoutProps.length > 0) {
         hazards.push({
           ruleId: 'css-will-change-layout-prop',
@@ -103,7 +146,7 @@ export function collectGpuCssDeclHazards({
         })
       }
       const isRestingListRowRule = rule.selectors.some(
-        s => matchesSelector(s.selector, listRowSelectorPatterns) && !TRANSIENT_MOTION_SELECTOR_RE.test(s.selector),
+        s => matchesSelector(s.selector, listRowSelectorPatterns) && !isTransientMotionSelector(s.selector),
       )
       if (isRestingListRowRule) {
         hazards.push({

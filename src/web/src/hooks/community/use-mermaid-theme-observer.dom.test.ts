@@ -91,4 +91,26 @@ describe("useMermaidDiagram shared theme MutationObserver", () => {
     h3.unmount()
     expect(observers[0]!.disconnected).toBe(true)
   })
+
+  it("reconciles theme changes cleanly and stays safe when MutationObserver is unavailable", async () => {
+    vi.stubGlobal("MutationObserver", undefined)
+    const plugin: DiagramPlugin = {
+      name: "mermaid",
+      type: "diagram",
+      language: "mermaid",
+      getMermaid: () => ({
+        initialize: vi.fn(),
+        render: vi.fn(async (_id: string, chart: string) => ({
+          svg: `<svg data-dark="${document.documentElement.classList.contains("dark")}">${chart}</svg>`,
+        })),
+      }),
+    }
+    const hook = renderHook(() => useMermaidDiagram(plugin, "graph TD; X-->Y"))
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(hook.result.current.svg).toContain('data-dark="false"')
+    hook.unmount()
+  })
 })

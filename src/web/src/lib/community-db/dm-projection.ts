@@ -18,6 +18,35 @@ import type {
   ProfileRow,
 } from "./schema"
 
+export function collectDmPeerUserIds(
+  channels: readonly ChannelRow[] | undefined,
+  memberships: readonly ChannelMembershipRow[] | undefined,
+  viewerId: string | null | undefined,
+): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const membership of memberships ?? []) {
+    if (membership.relation === "access" && membership.userId !== viewerId && !seen.has(membership.userId)) {
+      seen.add(membership.userId)
+      result.push(membership.userId)
+    }
+  }
+  for (const channel of channels ?? []) {
+    if (channel.type !== "group_dm") continue
+    if (viewerId && !seen.has(viewerId)) {
+      seen.add(viewerId)
+      result.push(viewerId)
+    }
+    for (const previewId of channel.memberPreviewIds ?? []) {
+      if (!seen.has(previewId)) {
+        seen.add(previewId)
+        result.push(previewId)
+      }
+    }
+  }
+  return result
+}
+
 export function projectDmRows({
   viewerId,
   channels,

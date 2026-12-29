@@ -19,17 +19,10 @@ function makeRect(left: number, right: number, top = 0, bottom = 800): DOMRect {
 }
 
 describe("useDesktopSidebarResizeHandle", () => {
-  let rafQueue: Array<FrameRequestCallback> = []
   let resizeObservers: Array<{ cb: ResizeObserverCallback; targets: Element[]; disconnected: boolean }> = []
 
   beforeEach(() => {
-    rafQueue = []
     resizeObservers = []
-    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-      rafQueue.push(cb)
-      return rafQueue.length
-    })
-    vi.stubGlobal("cancelAnimationFrame", vi.fn())
     vi.stubGlobal(
       "ResizeObserver",
       class {
@@ -58,21 +51,33 @@ describe("useDesktopSidebarResizeHandle", () => {
 
   function setupDom(rect: DOMRect = makeRect(240, 244, 0, 800)) {
     const shellBody = document.createElement("div")
+    const sidebarPanel = document.createElement("div")
     const handle = document.createElement("div")
     const mainChild = document.createElement("div")
+    shellBody.appendChild(sidebarPanel)
     shellBody.appendChild(handle)
     shellBody.appendChild(mainChild)
     document.body.appendChild(shellBody)
     const getRectSpy = vi.spyOn(handle, "getBoundingClientRect").mockReturnValue(rect)
     const shellBodyRef = createRef<HTMLDivElement>()
+    const sidebarPanelRef = createRef<HTMLDivElement>()
     const resizeHandleRef = createRef<HTMLDivElement>()
     shellBodyRef.current = shellBody
+    sidebarPanelRef.current = sidebarPanel
     resizeHandleRef.current = handle
-    return { shellBody, handle, mainChild, getRectSpy, shellBodyRef, resizeHandleRef }
+    return { shellBody, sidebarPanel, handle, mainChild, getRectSpy, shellBodyRef, sidebarPanelRef, resizeHandleRef }
   }
 
-  it("lazily caches handle rect on first interaction and skips getBoundingClientRect for subsequent distant clicks", () => {
-    const { mainChild, getRectSpy, shellBodyRef, resizeHandleRef } = setupDom()
+  it("observes sidebarPanelRef so panel width changes invalidate cached handle X for drag-lock and dblclick", () => {
+    const {
+      sidebarPanel,
+      shellBody,
+      mainChild,
+      getRectSpy,
+      shellBodyRef,
+      sidebarPanelRef,
+      resizeHandleRef,
+    } = setupDom(makeRect(240, 244, 0, 800))
     const persistDoubleClickReset = vi.fn()
     const setDesktopSidebarResizing = vi.fn()
 
@@ -81,6 +86,7 @@ describe("useDesktopSidebarResizeHandle", () => {
         focused: false,
         breakpoint: "desktop",
         resizeHandleRef,
+        sidebarPanelRef,
         shellBodyRef,
         persistDoubleClickReset,
         setDesktopSidebarResizing,
@@ -88,32 +94,37 @@ describe("useDesktopSidebarResizeHandle", () => {
     )
 
     expect(resizeObservers).toHaveLength(1)
-    expect(resizeObservers[0]!.targets).toHaveLength(2)
+    expect(resizeObservers[0]!.targets).toEqual([sidebarPanel, shellBody])
     expect(getRectSpy).toHaveBeenCalledTimes(0)
-    expect(rafQueue).toHaveLength(0)
 
-    // First distant interaction lazily populates cached rect
+    // First distant interaction caches handle rect at x=240..244
     fireEvent.pointerDown(mainChild, { clientX: 600, clientY: 200, pointerType: "mouse" })
     expect(getRectSpy).toHaveBeenCalledTimes(1)
 
-    // Subsequent distant interactions are culled without reading layout
+    // Subsequent distant clicks/dblclicks (both X and Y outside coarse bounds) skip getBoundingClientRect()
     fireEvent.pointerDown(mainChild, { clientX: 620, clientY: 200, pointerType: "mouse" })
+    fireEvent.pointerDown(mainChild, { clientX: 242, clientY: 900, pointerType: "mouse" })
     fireEvent.doubleClick(mainChild, { clientX: 620, clientY: 200 })
     expect(getRectSpy).toHaveBeenCalledTimes(1)
     expect(setDesktopSidebarResizing).not.toHaveBeenCalled()
     expect(persistDoubleClickReset).not.toHaveBeenCalled()
 
-    // Invalidate via ResizeObserver -> next near interaction re-reads handle rect
+    // Sidebar panel resizes (handle moves from x=240..244 to x=360..364)
+    getRectSpy.mockReturnValue(makeRect(360, 364, 0, 800))
     resizeObservers[0]!.cb([], {} as ResizeObserver)
-    fireEvent.pointerDown(mainChild, { clientX: 248, clientY: 200, pointerType: "mouse" })
+
+    // Near-handle pointerdown and dblclick at the NEW x=366..368 must hit cleanly
+    fireEvent.pointerDown(mainChild, { clientX: 368, clientY: 200, pointerType: "mouse" })
     expect(getRectSpy).toHaveBeenCalledTimes(2)
     expect(setDesktopSidebarResizing).toHaveBeenCalledWith(true)
-
     fireEvent(window, new Event("pointerup"))
     expect(setDesktopSidebarResizing).toHaveBeenCalledWith(false)
 
-    // Touch padding (16px) hits at 258px
-    fireEvent.pointerDown(mainChild, { clientX: 258, clientY: 200, pointerType: "touch" })
+    fireEvent.doubleClick(mainChild, { clientX: 370, clientY: 200 })
+    expect(persistDoubleClickReset).toHaveBeenCalledTimes(1)
+
+    // Touch padding (16px) hits at 378px
+    fireEvent.pointerDown(mainChild, { clientX: 378, clientY: 200, pointerType: "touch" })
     expect(setDesktopSidebarResizing).toHaveBeenLastCalledWith(true)
     fireEvent(window, new Event("blur"))
     expect(setDesktopSidebarResizing).toHaveBeenLastCalledWith(false)
@@ -122,9 +133,16 @@ describe("useDesktopSidebarResizeHandle", () => {
     expect(resizeObservers[0]!.disconnected).toBe(true)
   })
 
-  it("handles direct and near-handle double clicks and keyboard resize timeouts", () => {
+  it("handles direct clicks, hidden handle (height=0), non-arrow keys, and repeated keyboard resize timers", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
-    const { handle, mainChild, shellBodyRef, resizeHandleRef } = setupDom()
+    const {
+      handle,
+      mainChild,
+      getRectSpy,
+      shellBodyRef,
+      sidebarPanelRef,
+      resizeHandleRef,
+    } = setupDom()
     const persistDoubleClickReset = vi.fn()
     const setDesktopSidebarResizing = vi.fn()
 
@@ -133,6 +151,7 @@ describe("useDesktopSidebarResizeHandle", () => {
         focused: false,
         breakpoint: "desktop",
         resizeHandleRef,
+        sidebarPanelRef,
         shellBodyRef,
         persistDoubleClickReset,
         setDesktopSidebarResizing,
@@ -142,10 +161,13 @@ describe("useDesktopSidebarResizeHandle", () => {
     fireEvent.doubleClick(handle, { clientX: 242, clientY: 100 })
     expect(persistDoubleClickReset).toHaveBeenCalledTimes(1)
 
-    fireEvent.doubleClick(mainChild, { clientX: 250, clientY: 100 })
-    expect(persistDoubleClickReset).toHaveBeenCalledTimes(2)
+    // Non-resize key does not trigger resizing state
+    fireEvent.keyDown(handle, { key: "Enter" })
+    expect(setDesktopSidebarResizing).not.toHaveBeenCalled()
 
+    // Repeated resize keys reset the pending 150ms timer
     fireEvent.keyDown(handle, { key: "ArrowRight" })
+    fireEvent.keyDown(handle, { key: "ArrowLeft" })
     expect(setDesktopSidebarResizing).toHaveBeenCalledWith(true)
     act(() => {
       vi.advanceTimersByTime(150)
@@ -156,11 +178,22 @@ describe("useDesktopSidebarResizeHandle", () => {
     fireEvent.blur(handle)
     expect(setDesktopSidebarResizing).toHaveBeenLastCalledWith(false)
 
+    // Zero-height handle is ignored without caching
+    getRectSpy.mockReturnValue(makeRect(240, 244, 0, 0))
+    fireEvent.pointerDown(mainChild, { clientX: 242, clientY: 0, pointerType: "mouse" })
+    expect(setDesktopSidebarResizing).toHaveBeenLastCalledWith(false)
+
     unmount()
   })
 
   it("skips pointer/keyboard listeners on mobile and skips all listeners when focused", () => {
-    const { handle, mainChild, shellBodyRef, resizeHandleRef } = setupDom()
+    const {
+      handle,
+      mainChild,
+      shellBodyRef,
+      sidebarPanelRef,
+      resizeHandleRef,
+    } = setupDom()
     const persistDoubleClickReset = vi.fn()
     const setDesktopSidebarResizing = vi.fn()
 
@@ -170,6 +203,7 @@ describe("useDesktopSidebarResizeHandle", () => {
           focused,
           breakpoint,
           resizeHandleRef,
+          sidebarPanelRef,
           shellBodyRef,
           persistDoubleClickReset,
           setDesktopSidebarResizing,
