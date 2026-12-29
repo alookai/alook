@@ -86,6 +86,7 @@ const sleepMs = (ms: number) =>
 export interface InFlightCloneStart {
   readonly pinned: boolean;
   cancelled: boolean;
+  preservedBySoftDelete?: boolean;
   pendingWake: boolean;
   rewakeAfterCancel: boolean;
   done: Promise<void>;
@@ -461,6 +462,8 @@ export async function launchCloneSession(
     done: new Promise<void>((r) => { resolveDone = r; }),
   };
   host.inFlightStarts.set(key, inFlight);
+  const isPreservedSoftDelete = (): boolean =>
+    Boolean(inFlight.preservedBySoftDelete && host.store.hasAnyPersistedClone(agentId, record.handle));
 
   try {
     if (!isCreate) {
@@ -542,7 +545,7 @@ export async function launchCloneSession(
         break;
       } catch (openErr) {
         if (voucher) { host.broker.revoke(voucher.voucher); voucher = null; }
-        if (isCreate && !(inFlight.cancelled && host.store.hasAnyPersistedClone(agentId, record.handle))) {
+        if (isCreate && !isPreservedSoftDelete()) {
           cleanupCloneWorkspace(ephemeralWorkDir);
         }
         ephemeralWorkDir = null;
@@ -648,9 +651,12 @@ export async function launchCloneSession(
     if (voucher && host.entries.get(key)?.voucher === voucher.voucher) host.entries.delete(key);
     if (voucher) host.broker.revoke(voucher.voucher);
     if (isCreate) {
-      if (!(inFlight.cancelled && host.store.hasAnyPersistedClone(agentId, record.handle))) {
+      if (!isPreservedSoftDelete()) {
         host.store.deleteClone(agentId, record.handle);
         cleanupCloneWorkspace(ephemeralWorkDir);
+        if (!host.isClosing() && host.resolveMainAgent(agentId)) {
+          host.onClonesChanged?.(agentId);
+        }
       }
       throw err;
     }

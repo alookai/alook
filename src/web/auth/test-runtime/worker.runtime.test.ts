@@ -11,6 +11,21 @@ const ATTEMPT = "attempt_1234567890123456";
 const CODE = "c".repeat(32);
 
 describe("alook-auth workerd runtime", () => {
+  it("serves non-cacheable GET and HEAD /health without bindings", async () => {
+    const getRes = await worker.fetch(new Request("https://auth.alook.ai/health"));
+    expect(getRes.status).toBe(200);
+    expect(getRes.headers.get("Cache-Control")).toBe("no-store, max-age=0");
+    expect(getRes.headers.get("Pragma")).toBe("no-cache");
+    const body = (await getRes.json()) as Record<string, unknown>;
+    expect(body).toEqual({ ok: true });
+    expect(Object.keys(body)).toEqual(["ok"]);
+
+    const headRes = await worker.fetch(new Request("https://auth.alook.ai/health", { method: "HEAD" }));
+    expect(headRes.status).toBe(200);
+    expect(headRes.headers.get("Cache-Control")).toBe("no-store, max-age=0");
+    expect(await headRes.text()).toBe("");
+  });
+
   it("serves exact cacheable association resources without bindings", async () => {
     const aasa = await worker.fetch(new Request(
       "https://auth.alook.ai/.well-known/apple-app-site-association",

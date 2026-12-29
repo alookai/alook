@@ -7,5 +7,14 @@
     "replacement": "community_user_profile.about_me",
     "mode": "zero-refs",
     "allowedWriteFiles": []
+  },
+  {
+    "table": "community_server",
+    "drizzleTable": "communityServer",
+    "column": "official",
+    "drizzleProperty": "official",
+    "replacement": "community_server.badge",
+    "mode": "zero-refs",
+    "allowedWriteFiles": []
   }
 ]

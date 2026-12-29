@@ -1,8 +1,15 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import type { HostCommand, LocalTriggerOperation, LocalTriggerResultFrame, LocalTriggerSummary } from "@alook/shared";
+import type {
+  HostCommand,
+  LocalTriggerOperation,
+  LocalTriggerResultFrame,
+  LocalTriggerSummary,
+  PiiOperation,
+} from "@alook/shared";
+import { MACHINE_INHERITED_PII_ID, PiiStore } from "../pii/store.js";
 import { WS_CONTROL_COMMAND_CONSUMED } from "../server/ws-control-channel.js";
 import { LocalTriggerManager } from "../triggers/manager.js";
 import { LocalTriggerError } from "../triggers/types.js";
@@ -71,10 +78,10 @@ function setupHarness(overrides: {
       reportEmailApproveSendResult: noop,
       reportRuntimeModels: noop,
       reportMachineUpdateStatus: noop,
-      sendTunnelRes: noop,
+      reportMachineTunnelRes: noop,
       invalidateAgentWakeCoverage: noop,
     },
-    imConnectorManager: { applyConfigSync: noop, startQrLogin: noop, connectEmail: noop, approveEmailSend: noop },
+    imConnectorManager: { handleCommand: vi.fn(async () => {}), hasTrigger: () => false, syncTriggers: noop },
     localPiiStore: { manage: noop },
     localTriggers,
     inboxAckBeacons: { clearAgent: noop },
@@ -361,16 +368,13 @@ describe("daemon WS local_triggers:manage handler", () => {
         reportEmailApproveSendResult: (frame: Record<string, unknown>) => { emailApproveReported.push(frame); },
         reportRuntimeModels: noop,
         reportMachineUpdateStatus: noop,
-        sendTunnelRes: noop,
+        reportMachineTunnelRes: noop,
         invalidateAgentWakeCoverage: noop,
       },
       imConnectorManager: {
         handleCommand: imHandleCommand,
         hasTrigger: () => true,
-        applyConfigSync: noop,
-        startQrLogin: noop,
-        connectEmail: noop,
-        approveEmailSend: noop,
+        syncTriggers: noop,
       },
       localPiiStore: { manage: piiManage },
       localTriggers: manager,
@@ -616,6 +620,210 @@ describe("daemon WS local_triggers:manage handler", () => {
       expect(emailApproveReported.at(-1)).toMatchObject({ requestId: "ea-dstop", ok: false, code: "machine_offline" });
     } finally {
       await manager.stopAll();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("daemon WS reserved machine ID and invalid botId guards", () => {
+  it("short-circuits pii:manage, local_triggers:manage, IM/email, syncImTriggers, and bot:* frames", async () => {
+    const rootDir = mkdtempSync(join(tmpdir(), "alook-ws-pii-guard-"));
+    const piiStore = new PiiStore(rootDir);
+    try {
+      const seeded = await piiStore.local(MACHINE_INHERITED_PII_ID, {
+        action: "add",
+        name: "MachineWsRule",
+        description: "Blocks MACHINE_WS_SECRET",
+        source: 'export default (text: string): boolean => text.includes("MACHINE_WS_SECRET");',
+      });
+      const customId = seeded.plugins.find((plugin) => plugin.name === "MachineWsRule")!.id;
+
+      const listeners: Array<(cmd: HostCommand) => unknown> = [];
+      const openHooks: Array<(info: { isInitialConnect: boolean }) => void> = [];
+      const piiReported: Array<{
+        type: string;
+        botId: string;
+        requestId: string;
+        result: { status: string; code?: string };
+      }> = [];
+      const ltReported: LocalTriggerResultFrame[] = [];
+      const emailConnectReported: Array<Record<string, unknown>> = [];
+      const emailApproveReported: Array<Record<string, unknown>> = [];
+      const invalidIds = [MACHINE_INHERITED_PII_ID, "Machine", "work_threads", "WORK_THREADS", "../escape"] as const;
+      const listMyBotsHttp = vi.fn(async () => [
+        ...invalidIds.map((id) => ({ id })),
+        { id: "bot-1" },
+      ]);
+      const manageSpy = vi.spyOn(piiStore, "manage");
+      const imHandleCommand = vi.fn(async () => {});
+      const imSyncTriggers = vi.fn();
+      const ltStatus = vi.fn(() => ({ triggers: [triggerItem] }));
+      const onBotRemoved = vi.fn();
+      const clearBeacon = vi.fn();
+      const bumpLocalEpoch = vi.fn();
+      const noop = vi.fn();
+
+      registerDaemonWsHandlers({
+        opts: { serverUrl: "https://alook.ai", machineKey: "k" },
+        channel: {
+          onCommand: (cb: (cmd: HostCommand) => unknown) => { listeners.push(cb); },
+          onWakeDesiredAdvance: noop,
+          onOpen: (cb: (info: { isInitialConnect: boolean }) => void) => { openHooks.push(cb); },
+          onClose: noop,
+          reportLocalTriggersResult: (frame: LocalTriggerResultFrame) => { ltReported.push(frame); },
+          reportPiiResult: (frame: (typeof piiReported)[number]) => { piiReported.push(frame); },
+          reportAccountsResult: noop,
+          reportImStatus: noop,
+          reportEmailConnectResult: (frame: Record<string, unknown>) => { emailConnectReported.push(frame); },
+          reportEmailApproveSendResult: (frame: Record<string, unknown>) => { emailApproveReported.push(frame); },
+          reportRuntimeModels: noop,
+          reportMachineUpdateStatus: noop,
+          reportMachineTunnelRes: noop,
+          invalidateAgentWakeCoverage: noop,
+        },
+        imConnectorManager: { handleCommand: imHandleCommand, hasTrigger: () => false, syncTriggers: imSyncTriggers },
+        localPiiStore: piiStore,
+        localTriggers: { status: ltStatus, start: noop, stop: noop, runNow: noop, delete: noop },
+        inboxAckBeacons: { clearAgent: clearBeacon },
+        selfSleepScheduler: null,
+        botSync: { listMyBotsHttp, hasBot: () => true, handleBotFrame: noop },
+        recovery: {
+          restoreLocalWork: vi.fn(async () => {}),
+          resyncPendingDiagnostics: vi.fn(async () => {}),
+          bumpLocalMessageEpoch: bumpLocalEpoch,
+          clearInterruptedTurnBestEffort: noop,
+        },
+        stopSignal: new AbortController().signal,
+        log: { info: noop, warn: noop, error: noop, debug: noop, child: noop },
+        isStopping: () => false,
+        getFollowWatchdog: () => null,
+        onBotRemoved,
+        invalidateAgentUnreadBoundary: noop,
+        refreshMachineQuotas: noop,
+      } as unknown as RegisterDaemonWsHandlersDeps);
+
+      const dispatch = (cmd: HostCommand) => {
+        for (const fn of listeners) {
+          if (fn(cmd) === WS_CONTROL_COMMAND_CONSUMED) break;
+        }
+      };
+
+      // 1. pii:manage short-circuits reserved, case-variant, and invalid IDs before listMyBotsHttp/manage.
+      const ops: PiiOperation[] = [
+        { action: "list" },
+        { action: "preview", text: "MACHINE_WS_SECRET", expectedRevision: seeded.revision },
+        { action: "setEnabled", pluginId: "builtin.emails", enabled: false, expectedRevision: seeded.revision },
+        { action: "remove", pluginId: customId, expectedRevision: seeded.revision },
+      ];
+      for (const badId of invalidIds) {
+        for (const [idx, operation] of ops.entries()) {
+          const requestId = `pii-${badId}-${idx}`;
+          dispatch({ type: "pii:manage", botId: badId, requestId, operation });
+          expect(piiReported.at(-1)).toEqual({
+            type: "pii_result",
+            botId: badId,
+            requestId,
+            result: { status: "error", code: "PII_BOT_NOT_FOUND" },
+          });
+        }
+      }
+
+      // 2. local_triggers:manage short-circuits before listMyBotsHttp/localTriggers.
+      for (const badId of invalidIds) {
+        dispatch({
+          type: "local_triggers:manage",
+          botId: badId,
+          requestId: `lt-${badId}`,
+          operation: { action: "list" },
+        });
+        expect(ltReported.at(-1)).toEqual({
+          type: "local_triggers_result",
+          botId: badId,
+          requestId: `lt-${badId}`,
+          result: { status: "error", code: "BOT_NOT_FOUND" },
+        });
+      }
+
+      // 3. IM/email WS commands short-circuit invalid/reserved botIds without invoking handleCommand.
+      const digest = "b".repeat(64);
+      for (const badId of invalidIds) {
+        dispatch({ type: "im:qr_start", requestId: `qr-${badId}`, botId: badId, triggerId: "t1", provider: "wechat" });
+        dispatch({
+          type: "im:config_sync", botId: badId, triggerId: "t1", provider: "gmail", action: "delete",
+        });
+        dispatch({
+          type: "email:connect",
+          requestId: `ec-${badId}`,
+          botId: badId,
+          triggerId: "t1",
+          provider: "gmail",
+          accountEmail: "bot@example.test",
+          appPassword: "abcd efgh ijkl mnop",
+        });
+        expect(emailConnectReported.at(-1)).toMatchObject({ requestId: `ec-${badId}`, ok: false });
+        dispatch({
+          type: "email:approve_send",
+          requestId: `ea-${badId}`,
+          botId: badId,
+          approvalId: "ap-1",
+          decision: "approve",
+          digest,
+        });
+        expect(emailApproveReported.at(-1)).toMatchObject({ requestId: `ea-${badId}`, ok: false, code: "not_found" });
+      }
+
+      // 4. Pre-handleBotFrame WS listener ignores invalid/reserved bot:added and bot:removed frames.
+      const fetchSpy = vi.fn(async () => new Response(JSON.stringify({
+        triggers: [
+          { botId: "bot-1", triggerId: "t-ok", provider: "wechat", enabled: true },
+          ...invalidIds.map((botId, idx) => ({ botId, triggerId: `t-${idx}`, provider: "wechat", enabled: true })),
+        ],
+      }), { status: 200 }));
+      vi.stubGlobal("fetch", fetchSpy);
+      try {
+        for (const badId of invalidIds) {
+          dispatch({
+            type: "bot:added",
+            botId: badId,
+            name: "Injected",
+            discriminator: "0001",
+            ownerName: "Owner",
+            ownerDiscriminator: "0001",
+          });
+          dispatch({ type: "bot:removed", botId: badId, reason: "deleted" });
+        }
+        expect(onBotRemoved).not.toHaveBeenCalled();
+        expect(clearBeacon).not.toHaveBeenCalled();
+        expect(bumpLocalEpoch).not.toHaveBeenCalled();
+        expect(fetchSpy).not.toHaveBeenCalled();
+
+        // 5. syncImTriggers filters out reserved/case-variant/invalid botIds before passing to imConnectorManager.
+        openHooks[0]!({ isInitialConnect: true });
+        await vi.waitFor(() => expect(imSyncTriggers).toHaveBeenCalledTimes(1));
+        expect(imSyncTriggers).toHaveBeenCalledWith([
+          expect.objectContaining({ botId: "bot-1", triggerId: "t-ok" }),
+        ]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+
+      expect(listMyBotsHttp).not.toHaveBeenCalled();
+      expect(manageSpy).not.toHaveBeenCalled();
+      expect(ltStatus).not.toHaveBeenCalled();
+      expect(imHandleCommand).not.toHaveBeenCalled();
+      expect(existsSync(join(rootDir, "work_threads"))).toBe(false);
+      expect(await piiStore.filter(MACHINE_INHERITED_PII_ID, "MACHINE_WS_SECRET")).toBe(true);
+      expect(await piiStore.filter(MACHINE_INHERITED_PII_ID, "alice@example.com")).toBe(true);
+
+      // Positive control: legitimate bound bot still resolves normally.
+      dispatch({ type: "pii:manage", botId: "bot-1", requestId: "pii-valid-bot", operation: { action: "list" } });
+      await vi.waitFor(() =>
+        expect(piiReported.some((frame) => frame.requestId === "pii-valid-bot")).toBe(true),
+      );
+      expect(piiReported.at(-1)?.result.status).toBe("complete");
+      expect(listMyBotsHttp).toHaveBeenCalledExactlyOnceWith(true);
+    } finally {
+      await piiStore.close();
       rmSync(rootDir, { recursive: true, force: true });
     }
   });

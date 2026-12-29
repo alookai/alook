@@ -756,6 +756,88 @@ describe("CredentialProxy local triggers routes", () => {
       });
       await getAllowed.done;
       expect(getAllowed.cap.getStatus()).toBe(200);
+
+      // Round 13 P1-2: mid-localExternalSend agent:stop trips passed isWriteAlive() -> 403 bot_inactive.
+      const extTokenMid = fence.capture("bot_fenced");
+      let sawAliveBefore = false;
+      let sawAliveAfter = true;
+      const extCapMid = makeCapturedRes();
+      const handledMid = await tryHandleLocalFirstRoute({
+        req: { headers: { authorization: "Bearer v_tok" } } as unknown as IncomingMessage,
+        res: extCapMid.res as unknown as ServerResponse,
+        method: "POST",
+        pathname: "/api/community/messages/external-send",
+        requestUrl: new URL("http://127.0.0.1/api/community/messages/external-send"),
+        matched: extMatched,
+        reg: makeReg("bot_fenced"),
+        broker: liveBroker as unknown as CredentialBroker,
+        upstream: new URL("http://127.0.0.1:1"),
+        upstreamClient: {} as never,
+        upstreamAgent: {} as never,
+        upstreamTimeoutMs: 5_000,
+        selfMachineId: "cm_1",
+        machineService: undefined,
+        selfUploads: undefined,
+        localExternalSend: async (_input, opts) => {
+          sawAliveBefore = opts?.isWriteAlive?.() ?? false;
+          epoch += 1;
+          sawAliveAfter = opts?.isWriteAlive?.() ?? true;
+          return { ok: false, status: 403, error: "stopped" };
+        },
+        emailRateLimiter: new EmailOutboundRateLimiter(),
+        botWriteFence: fence,
+        writeFenceToken: extTokenMid,
+        extFiltered: {
+          body: Buffer.from("{}"),
+          externalRef: "ext_wx_mid",
+          text: "hi mid",
+          attachments: [],
+        },
+        emitProxyRequestObservation: vi.fn(),
+      });
+      expect(handledMid).toBe(true);
+      expect(sawAliveBefore).toBe(true);
+      expect(sawAliveAfter).toBe(false);
+      expect(extCapMid.getStatus()).toBe(403);
+      expect(extCapMid.getBody().code).toBe("bot_inactive");
+
+      // Round 13 R2 P2-2: post-fence throw inside localExternalSend returns 403 bot_inactive (not 502).
+      const extTokenThrow = fence.capture("bot_fenced");
+      const extCapThrow = makeCapturedRes();
+      const handledThrow = await tryHandleLocalFirstRoute({
+        req: { headers: { authorization: "Bearer v_tok" } } as unknown as IncomingMessage,
+        res: extCapThrow.res as unknown as ServerResponse,
+        method: "POST",
+        pathname: "/api/community/messages/external-send",
+        requestUrl: new URL("http://127.0.0.1/api/community/messages/external-send"),
+        matched: extMatched,
+        reg: makeReg("bot_fenced"),
+        broker: liveBroker as unknown as CredentialBroker,
+        upstream: new URL("http://127.0.0.1:1"),
+        upstreamClient: {} as never,
+        upstreamAgent: {} as never,
+        upstreamTimeoutMs: 5_000,
+        selfMachineId: "cm_1",
+        machineService: undefined,
+        selfUploads: undefined,
+        localExternalSend: async () => {
+          epoch += 1;
+          throw new Error("aborted mid-send");
+        },
+        emailRateLimiter: new EmailOutboundRateLimiter(),
+        botWriteFence: fence,
+        writeFenceToken: extTokenThrow,
+        extFiltered: {
+          body: Buffer.from("{}"),
+          externalRef: "ext_wx_throw",
+          text: "hi throw",
+          attachments: [],
+        },
+        emitProxyRequestObservation: vi.fn(),
+      });
+      expect(handledThrow).toBe(true);
+      expect(extCapThrow.getStatus()).toBe(403);
+      expect(extCapThrow.getBody().code).toBe("bot_inactive");
     } finally {
       await localTriggers.stopAll();
       rmSync(dir, { recursive: true, force: true });

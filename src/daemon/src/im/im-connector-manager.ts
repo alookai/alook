@@ -381,10 +381,24 @@ export class ImConnectorManager {
     externalRef: string,
     text: string,
     attachments: readonly WeChatOutboundAttachment[] = [],
+    opts?: { isWriteAlive?: () => boolean },
   ): Promise<{ ok: true; response: ExternalSendResponse } | { ok: false; status: number; error: string }> {
     const adapter = this.wechats(botId).find((a) => a.hasReplyRef(externalRef));
     if (!adapter) return { ok: false, status: 404, error: "WeChat reply ref not found for this bot" };
-    const result = await adapter.sendMessage(externalRef, text, attachments);
+    const isAlive = (): boolean =>
+      !this.stopped
+      && !adapter.isStopped
+      && this.connectors.get(this.key(botId, adapter.triggerConfig.triggerId)) === adapter
+      && (opts?.isWriteAlive ? opts.isWriteAlive() : true);
+    if (!isAlive()) {
+      return { ok: false, status: 403, error: "Bot or WeChat connector is no longer active" };
+    }
+    const result = await adapter.sendMessage(externalRef, text, attachments, opts);
+    if (!isAlive()) {
+      return result.ok
+        ? { ok: false, status: 403, error: "Bot or WeChat connector is no longer active" }
+        : result;
+    }
     this.report({
       triggerId: adapter.triggerConfig.triggerId, botId, direction: "outbound", status: result.ok ? "dispatched" : "failed",
       eventType: "im.reply", summary: summarizeWeChat(text, attachments.map((a) => a.filename)),

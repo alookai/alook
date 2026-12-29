@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MACHINE_INHERITED_PII_ID, PiiStore } from "./store.js";
+import { isReservedMachinePiiId, isValidBotPiiId, MACHINE_INHERITED_PII_ID, PiiStore } from "./store.js";
 import { compilePiiSource, evaluatePii, PiiRunner } from "./evaluator.js";
 import { LEGACY_BUILTIN_SOURCE_SHA256, PII_DEFAULTS } from "./defaults.js";
 import { PHONE_NUMBER_PLANS } from "./phone-number-plans.js";
@@ -891,5 +891,61 @@ describe("machine local-machine custom PII inheritance", () => {
     } finally {
       await runner.close();
     }
+  });
+
+  it("rejects remote manage() on reserved machine PII IDs without mutating machine pipeline", async () => {
+    expect(isReservedMachinePiiId(MACHINE_INHERITED_PII_ID)).toBe(true);
+    expect(isReservedMachinePiiId("Machine")).toBe(true);
+    expect(isReservedMachinePiiId("work_threads")).toBe(true);
+    expect(isReservedMachinePiiId("WORK_THREADS")).toBe(true);
+    expect(isReservedMachinePiiId("bot_1")).toBe(false);
+    expect(isValidBotPiiId("bot_1")).toBe(true);
+    for (const invalidId of [MACHINE_INHERITED_PII_ID, "Machine", "work_threads", "WORK_THREADS", "../escape"]) {
+      expect(isValidBotPiiId(invalidId), invalidId).toBe(false);
+    }
+
+    // Fresh store: manage() on reserved/case-variant/invalid IDs fails closed without touching disk.
+    const fresh = create();
+    for (const reservedId of [MACHINE_INHERITED_PII_ID, "Machine", "work_threads", "WORK_THREADS", "../escape"]) {
+      expect(await fresh.store.manage(reservedId, { action: "list" }))
+        .toEqual({ status: "error", code: "PII_INVALID_REQUEST" });
+    }
+    expect(existsSync(fresh.path)).toBe(false);
+
+    // Configured machine pipeline: manage() rejects all operations without mutating disk or filters.
+    const { store, path } = create();
+    const added = await store.local(MACHINE_INHERITED_PII_ID, {
+      action: "add",
+      name: "MachineGuardRule",
+      description: "Blocks MACHINE_GUARD_SECRET",
+      source: 'export default (text: string): boolean => text.includes("MACHINE_GUARD_SECRET");',
+    });
+    const customId = added.plugins.find((plugin) => plugin.name === "MachineGuardRule")!.id;
+    const machineFile = fileFor(path, MACHINE_INHERITED_PII_ID);
+    const beforeBytes = readFileSync(machineFile, "utf8");
+
+    const operations = [
+      { action: "list" as const },
+      { action: "preview" as const, text: "MACHINE_GUARD_SECRET", expectedRevision: added.revision },
+      {
+        action: "setEnabled" as const,
+        pluginId: "builtin.emails",
+        enabled: false,
+        expectedRevision: added.revision,
+      },
+      { action: "remove" as const, pluginId: customId, expectedRevision: added.revision },
+    ];
+    for (const reservedId of [MACHINE_INHERITED_PII_ID, "Machine", "work_threads", "WORK_THREADS"]) {
+      for (const operation of operations) {
+        expect(await store.manage(reservedId, operation))
+          .toEqual({ status: "error", code: "PII_INVALID_REQUEST" });
+      }
+    }
+
+    expect(existsSync(join(path, "work_threads"))).toBe(false);
+    expect(readFileSync(machineFile, "utf8")).toBe(beforeBytes);
+    expect(store.list(MACHINE_INHERITED_PII_ID)).toEqual(added);
+    expect(await store.filter(MACHINE_INHERITED_PII_ID, "MACHINE_GUARD_SECRET")).toBe(true);
+    expect(await store.filter(MACHINE_INHERITED_PII_ID, "alice@example.com")).toBe(true);
   });
 });

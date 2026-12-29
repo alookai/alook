@@ -72,8 +72,8 @@ describe("POST /api/community/messages/forward (real migrated SQLite D1 integrat
     const seedServer = (id: string, name: string, disc: string, owner: string) =>
       execSql(
         `INSERT INTO community_server (
-          id, name, discriminator, description, owner_id, icon, official, created_at
-        ) VALUES (?, ?, ?, '', ?, NULL, 0, ?)`,
+          id, name, discriminator, description, owner_id, icon, created_at
+        ) VALUES (?, ?, ?, '', ?, NULL, ?)`,
         id,
         name,
         disc,

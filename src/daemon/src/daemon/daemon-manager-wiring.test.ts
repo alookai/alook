@@ -545,6 +545,50 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     expect(fakeConnector.store.tryClaimApproval).not.toHaveBeenCalled();
   });
 
+  it("Round 13 P1-2: createDaemonLocalServices forwards isWriteAlive opts to imConnectorManager", async () => {
+    const sendExternalReply = vi.fn(async () => ({
+      ok: true as const,
+      response: {
+        state: "sent" as const,
+        externalRef: "ext_wx_wire_1",
+        platform: "wechat" as const,
+        messageId: "wx_wire_1",
+      },
+    }));
+    const services = createDaemonLocalServices({
+      localMachineService: {} as never,
+      localPiiStore: {} as never,
+      imConnectorManager: {
+        setEmailApproveSendExecutor: vi.fn(),
+        sendExternalReply,
+      } as never,
+      localFollowService: {} as never,
+      localSelfUploadCache: {} as never,
+      inboxAckBeacons: {} as never,
+      timeline: {} as never,
+      workdirFor: () => "/tmp",
+      log: makeLog() as never,
+      hasBot: () => true,
+      getManager: () => null,
+      getRouter: () => null,
+      getChannel: () => null,
+      emitBotAuditEvent: vi.fn(),
+    });
+    const isWriteAlive = () => true;
+    const res = await services.im.sendExternalReply(
+      { agentId: "bot-1", externalRef: "ext_wx_wire_1", text: "hello" },
+      { isWriteAlive },
+    );
+    expect(res).toMatchObject({ ok: true });
+    expect(sendExternalReply).toHaveBeenCalledWith(
+      "bot-1",
+      "ext_wx_wire_1",
+      "hello",
+      undefined,
+      { isWriteAlive },
+    );
+  });
+
   it(
     "returns generic internal error on machine:tunnel_req rpc rejection while logging scrubbed error locally",
     async () => {

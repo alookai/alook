@@ -15,15 +15,22 @@ const botBindingEntry = manifest.find(
   (entry) => entry.table === "community_bot_binding" && entry.column === "instruction",
 )!
 
+const serverOfficialEntry = manifest.find(
+  (entry) => entry.table === "community_server" && entry.column === "official",
+)!
+
 describe("D1 deprecated column contract", () => {
   it("reports zero violations across the live repository under the active manifest", () => {
     const violations = scanDeprecatedColumnViolations(root, manifest)
     expect(violations).toEqual([])
   })
 
-  it("enforces zero-refs mode with empty allowedWriteFiles for community_bot_binding.instruction", () => {
+  it("enforces zero-refs mode with empty allowedWriteFiles for retired deprecated columns", () => {
     expect(botBindingEntry.mode).toBe("zero-refs")
     expect(botBindingEntry.allowedWriteFiles).toEqual([])
+    expect(serverOfficialEntry.mode).toBe("zero-refs")
+    expect(serverOfficialEntry.allowedWriteFiles).toEqual([])
+    expect(serverOfficialEntry.replacement).toBe("community_server.badge")
   })
 
   it("Rule A1: rejects direct, aliased, namespace, aliasedTable, element-access, and destructured reads even in allowedWriteFiles", () => {

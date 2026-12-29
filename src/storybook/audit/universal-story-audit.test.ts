@@ -867,5 +867,70 @@ describe("universal-story-audit probe", () => {
       })
       expect(optOutReport.themeParity.parityViolations).toEqual([])
     })
+
+    it("waits for bounded viewport-resize virtual row quiescence while still failing permanent overlaps", async () => {
+      const host = createHost()
+      host.innerHTML = `
+        <div data-message-rows style="position: relative; width: 390px; height: 240px;">
+          <div data-index="0" style="position: absolute; top: 0px; left: 0; width: 100%; height: 120px;">row 0</div>
+          <div data-index="1" style="position: absolute; top: 120px; left: 0; width: 100%; height: 60px;">row 1</div>
+        </div>
+      `
+      const row1 = host.querySelector<HTMLElement>('[data-index="1"]')!
+
+      // Transient mid-resize overlap on frames 1..4 that converges on frame 5 must pass cleanly.
+      const transientReport = await runUniversalStoryAudit({
+        storyId: "viewport-settle-transient",
+        root: host,
+        initialViewport: { width: 1200, height: 800 },
+        perturbationWidths: [390],
+        setViewport: async (width) => {
+          if (width !== 390) return
+          row1.style.top = "60px"
+          let ticks = 0
+          const converge = () => {
+            ticks += 1
+            if (ticks < 4) {
+              row1.style.top = `${60 + ticks * 12}px`
+              requestAnimationFrame(converge)
+            } else {
+              row1.style.top = "120px"
+            }
+          }
+          requestAnimationFrame(converge)
+        },
+        skipThemeParity: true,
+        skipKeyboardFocusGeometryCheck: true,
+        skipBrokenImageCheck: true,
+        skipRoundedChildCornerClipCheck: true,
+        skipHorizontalOverflowCheck: true,
+      })
+      expect(transientReport.geometry.virtualRowOverlaps).toEqual([])
+
+      // Permanent overlap after viewport resize must still fail deterministically with zero weakening.
+      const permanentReport = await runUniversalStoryAudit({
+        storyId: "viewport-settle-permanent",
+        root: host,
+        initialViewport: { width: 1200, height: 800 },
+        perturbationWidths: [390],
+        setViewport: async (width) => {
+          if (width === 390) row1.style.top = "60px"
+          else row1.style.top = "120px"
+        },
+        skipThemeParity: true,
+        skipKeyboardFocusGeometryCheck: true,
+        skipBrokenImageCheck: true,
+        skipRoundedChildCornerClipCheck: true,
+        skipHorizontalOverflowCheck: true,
+      })
+      expect(permanentReport.geometry.virtualRowOverlaps).toEqual([
+        expect.objectContaining({
+          stage: "viewport:390x844",
+          prevIndex: 0,
+          nextIndex: 1,
+          overlapPx: 60,
+        }),
+      ])
+    })
   })
 })

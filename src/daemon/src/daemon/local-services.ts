@@ -31,12 +31,15 @@ export interface LocalChannelFollowService {
 }
 
 interface LocalImService {
-  sendExternalReply: (input: {
-    agentId: string;
-    externalRef: string;
-    text: string;
-    attachments?: CachedSelfUploadAttachment[];
-  }) => Promise<
+  sendExternalReply: (
+    input: {
+      agentId: string;
+      externalRef: string;
+      text: string;
+      attachments?: CachedSelfUploadAttachment[];
+    },
+    opts?: { isWriteAlive?: () => boolean },
+  ) => Promise<
     | { ok: true; response: ExternalSendResponse }
     | { ok: false; status: number; error: string }
   >;

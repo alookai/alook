@@ -164,8 +164,27 @@ describe("alook-api workerd runtime", () => {
 
     const response = await apiGet("/api/health")
     expect(response.status).toBe(200)
+    expect(response.headers.get("Cache-Control")).toBe("no-store")
     await expect(response.json()).resolves.toEqual({ status: "ok" })
     expect(response.headers.get("X-Request-ID")).toBeTruthy()
+
+    for (const probe of ["core", "realtime", "auth", "messaging"] as const) {
+      const subRes = await apiGet(`/api/health/${probe}`)
+      expect(subRes.status).toBe(200)
+      expect(subRes.headers.get("Cache-Control")).toBe("no-store")
+      const subBody = (await subRes.json()) as Record<string, unknown>
+      expect(subBody).toEqual({ ok: true })
+      expect(Object.keys(subBody)).toEqual(["ok"])
+
+      const subHead = await apiFetch(`/api/health/${probe}`, { method: "HEAD" })
+      expect(subHead.status).toBe(200)
+      expect(subHead.headers.get("Cache-Control")).toBe("no-store")
+      expect(await subHead.text()).toBe("")
+    }
+
+    const blockedCore = await apiGet("https://alook.page/api/health/core")
+    expect(blockedCore.status).toBe(404)
+    expect(blockedCore.headers.get("Cache-Control")).toBe("no-store")
 
     const ready = await apiGet("/api/health/ready")
     expect(ready.status).toBe(200)

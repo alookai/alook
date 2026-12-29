@@ -2816,5 +2816,200 @@ describe("WebSocketDurableObject", () => {
         mockStubFetch.mockReset().mockResolvedValue(new Response("ok"))
       }
     })
+
+    it(
+      "Round 13 P1-1: steady-state idle/stopping User DO 503 retries via alarm without clearing working clones",
+      async () => {
+        const doObj = createConnectedMachineDO()
+        doObj.ws.serializeAttachment({
+          ...(doObj.ws.deserializeAttachment() as Record<string, unknown>),
+          controlHeartbeat: true,
+          lastHeartbeatAckAt: Date.now(),
+        })
+        const retryPayloads: Array<Record<string, unknown>> = []
+        let failOwnedRuntime = true
+        mockStubFetch.mockImplementation(async (req: Request) => {
+          if (new URL(req.url).pathname === "/owned-bot-runtime") {
+            if (failOwnedRuntime) return new Response("unavailable", { status: 503 })
+            retryPayloads.push((await req.clone().json()) as Record<string, unknown>)
+            return new Response("ok")
+          }
+          return new Response("ok")
+        })
+        try {
+          mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "claude", isActive: true })
+          mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: null })
+          doObj.storage.setAlarm.mockClear()
+
+          // 1. Aggregate running with mainState=idle (clone still working!) OR inconsistent
+          //    state=idle with a working clone hitting 503 MUST NOT schedule idle_only clear.
+          await sendWsJson(doObj.durable, doObj.ws, {
+            type: "agent_activity",
+            agentId: "bot-clone-working",
+            state: "running",
+            mainState: "idle",
+          })
+          await sendWsJson(doObj.durable, doObj.ws, {
+            type: "agent_activity",
+            agentId: "bot-clone-working",
+            state: "idle",
+            mainState: "idle",
+            clones: [{
+              handle: "c_work",
+              purpose: "Working clone",
+              status: "working",
+              createdAt: "2026-12-30T02:00:00.000Z",
+            }],
+          })
+          expect(doObj.store.get("machine_pending_sync")).toBeUndefined()
+          expect(doObj.storage.setAlarm).not.toHaveBeenCalled()
+
+          // 2. Steady-state aggregate idle (pendingOwnedBotRuntimeSync was false) hitting 503
+          //    MUST set ownedBotRuntime=true, upgrade bot-a to "idle_only", persist, and schedule alarm.
+          await sendWsJson(doObj.durable, doObj.ws, {
+            type: "agent_activity",
+            agentId: "bot-a",
+            state: "idle",
+            mainState: "idle",
+            clones: [],
+          })
+          expect(doObj.store.get("machine_pending_sync")).toEqual({
+            ownedBotRuntime: true,
+            pendingStaleClearByBotId: { "bot-a": "idle_only" },
+          })
+          expect(doObj.storage.setAlarm).toHaveBeenCalled()
+
+          // 3. Aggregate stopping hitting 503 also schedules idle_only recovery for bot-stop.
+          await sendWsJson(doObj.durable, doObj.ws, {
+            type: "agent_activity",
+            agentId: "bot-stop",
+            state: "stopping",
+            mainState: "stopping",
+          })
+          expect(doObj.store.get("machine_pending_sync")).toEqual({
+            ownedBotRuntime: true,
+            pendingStaleClearByBotId: { "bot-a": "idle_only", "bot-stop": "idle_only" },
+          })
+
+          // 4. Alarm retry clears stale working on bot-a & bot-stop while keeping bot-clone-working untouched.
+          failOwnedRuntime = false
+          mockListBotsForMachine.mockResolvedValue([
+            { id: "bot-a", name: "A", discriminator: "0001", description: "" },
+            { id: "bot-stop", name: "Stop", discriminator: "0002", description: "" },
+            { id: "bot-clone-working", name: "CloneWorking", discriminator: "0003", description: "" },
+          ])
+          mockTouchMachineHeartbeat.mockResolvedValueOnce({
+            type: "online",
+            machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-30T02:00:00.000Z" },
+            priorStatus: "online",
+          })
+          await doObj.durable.alarm()
+          expect(retryPayloads).toContainEqual({
+            op: "replace_machine",
+            machineId: "cm_1",
+            bots: [
+              {
+                botId: "bot-a",
+                online: true,
+                state: "idle",
+                preserveExistingClones: "idle_only",
+                preserveExistingContextUsage: true,
+                preserveOnlineState: false,
+              },
+              {
+                botId: "bot-stop",
+                online: true,
+                state: "idle",
+                preserveExistingClones: "idle_only",
+                preserveExistingContextUsage: true,
+                preserveOnlineState: false,
+              },
+              {
+                botId: "bot-clone-working",
+                online: true,
+                state: "idle",
+                preserveExistingClones: true,
+                preserveExistingContextUsage: true,
+                preserveOnlineState: true,
+              },
+            ],
+          })
+          expect(doObj.store.has("machine_pending_sync")).toBe(false)
+
+          // 5. Round 13 R2 P1-1: when wasPending===true and bot-a is ALREADY "idle_only"
+          //    (upgraded===false), an in-flight agent_activity(idle) hitting 503 MUST STILL bump
+          //    pendingSyncMutationGen so an overlapping alarm that saw hasNewerActivity=true and
+          //    skipped bot-a does NOT clear machine_pending_sync!
+          const raceDo = createConnectedMachineDO()
+          raceDo.ws.serializeAttachment({
+            ...(raceDo.ws.deserializeAttachment() as Record<string, unknown>),
+            controlHeartbeat: true,
+            lastHeartbeatAckAt: Date.now(),
+          })
+          raceDo.store.set("machine_pending_sync", {
+            ownedBotRuntime: true,
+            pendingStaleClearByBotId: { "bot-a": "idle_only" },
+          })
+          let releaseIdle503!: () => void
+          const racePayloads: Array<Record<string, unknown>> = []
+          mockStubFetch.mockImplementation(async (req: Request) => {
+            if (new URL(req.url).pathname === "/owned-bot-runtime") {
+              const body = (await req.clone().json()) as Record<string, unknown>
+              if (body.op === "upsert_bot") {
+                await new Promise<void>((resolve) => { releaseIdle503 = resolve })
+                return new Response("unavailable", { status: 503 })
+              }
+              racePayloads.push(body)
+              return new Response("ok")
+            }
+            return new Response("ok")
+          })
+          mockListBotsForMachine.mockResolvedValue([
+            { id: "bot-a", name: "A", discriminator: "0001", description: "" },
+          ])
+          const idleP = sendWsJson(raceDo.durable, raceDo.ws, {
+            type: "agent_activity",
+            agentId: "bot-a",
+            state: "idle",
+            mainState: "idle",
+            clones: [],
+          })
+          await vi.waitFor(() => expect(releaseIdle503).toBeTypeOf("function"))
+          mockTouchMachineHeartbeat.mockResolvedValueOnce({
+            type: "online",
+            machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-30T02:05:00.000Z" },
+            priorStatus: "online",
+          })
+          const alarmP = raceDo.durable.alarm()
+          // Wait until alarm has called listBotsForMachine and queued replace_machine on rpcQueue
+          // (snapshotting hasNewerActivity=true -> preserveOnlineState=true before upsert_bot resolves).
+          await vi.waitFor(() => expect(mockListBotsForMachine).toHaveBeenCalled())
+          await new Promise((r) => setTimeout(r, 10))
+          releaseIdle503()
+          await idleP
+          await alarmP
+          // Alarm's first replace_machine skipped bot-a (preserveOnlineState: true)...
+          expect(racePayloads[0]).toEqual({
+            op: "replace_machine",
+            machineId: "cm_1",
+            bots: [{
+              botId: "bot-a",
+              online: true,
+              state: "idle",
+              preserveExistingClones: true,
+              preserveExistingContextUsage: true,
+              preserveOnlineState: true,
+            }],
+          })
+          // ...so machine_pending_sync MUST remain intact for the next alarm!
+          expect(raceDo.store.get("machine_pending_sync")).toEqual({
+            ownedBotRuntime: true,
+            pendingStaleClearByBotId: { "bot-a": "idle_only" },
+          })
+        } finally {
+          mockStubFetch.mockReset().mockResolvedValue(new Response("ok"))
+        }
+      },
+    )
   })
 })

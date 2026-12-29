@@ -113,8 +113,8 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
     ...(deps.botWriteFence ? { botWriteFence: deps.botWriteFence } : {}),
     pii: deps.localPiiStore,
     im: {
-      sendExternalReply: ({ agentId, externalRef, text, attachments }) =>
-        deps.imConnectorManager.sendExternalReply(agentId, externalRef, text, attachments),
+      sendExternalReply: ({ agentId, externalRef, text, attachments }, opts) =>
+        deps.imConnectorManager.sendExternalReply(agentId, externalRef, text, attachments, opts),
     },
     imConnectorManager: deps.imConnectorManager,
     follow: deps.localFollowService,

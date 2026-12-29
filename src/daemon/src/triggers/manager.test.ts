@@ -747,7 +747,9 @@ describe("LocalTriggerManager black-box lifecycle & execution", () => {
         },
       });
 
-      expect(() => manager.status("../bad")).toThrow(/Invalid agent ID/);
+      for (const badAgentId of ["../bad", "machine", "Machine", "work_threads", "WORK_THREADS"]) {
+        expect(() => manager.status(badAgentId), badAgentId).toThrow(/Invalid agent ID/);
+      }
       expect(() => manager.status("bot_edge", "../bad")).toThrow(/not found/);
       expect(() => manager.update("bot_edge", "lt_missing", { name: "x" })).toThrow(/not found/);
       await expect(manager.delete("bot_edge", "lt_missing")).rejects.toThrow(/not found/);

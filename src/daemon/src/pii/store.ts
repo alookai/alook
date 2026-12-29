@@ -11,8 +11,13 @@ export const MACHINE_INHERITED_PII_ID = "machine";
 const LEGACY_MACHINE_PII_ID = "work_threads";
 const BOT_ID_SEGMENT_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
-const isReservedMachinePiiId = (id: string): boolean =>
-  id === MACHINE_INHERITED_PII_ID || id === LEGACY_MACHINE_PII_ID;
+export const isReservedMachinePiiId = (id: string): boolean => {
+  const lower = id.toLowerCase();
+  return lower === MACHINE_INHERITED_PII_ID || lower === LEGACY_MACHINE_PII_ID;
+};
+
+export const isValidBotPiiId = (id: string): boolean =>
+  BOT_ID_SEGMENT_RE.test(id) && !isReservedMachinePiiId(id);
 
 const storedPlugin = PiiPluginSchema.extend({ source: z.string().min(1).max(PII_SOURCE_MAX_BYTES) });
 const storedPipeline = z.strictObject({ version: z.literal(1), revision: z.number().int().nonnegative(), plugins: z.array(storedPlugin).max(PII_MAX_PLUGINS) });
@@ -154,7 +159,7 @@ export class PiiStore {
   private scanOnDiskBotIds(): string[] {
     if (!existsSync(this.directory)) return [];
     return readdirSync(this.directory, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && !isReservedMachinePiiId(e.name) && BOT_ID_SEGMENT_RE.test(e.name))
+      .filter((e) => e.isDirectory() && isValidBotPiiId(e.name))
       .map((e) => e.name)
       .sort();
   }
@@ -166,7 +171,7 @@ export class PiiStore {
         return {
           ready: true,
           botIds: [...new Set(active)]
-            .filter((id) => !isReservedMachinePiiId(id) && BOT_ID_SEGMENT_RE.test(id))
+            .filter((id) => isValidBotPiiId(id))
             .sort(),
         };
       }
@@ -322,6 +327,9 @@ export class PiiStore {
   }
 
   async manage(botId: string, operation: PiiOperation): Promise<PiiResult> {
+    if (!isValidBotPiiId(botId)) {
+      return { status: "error", code: "PII_INVALID_REQUEST" };
+    }
     try {
       const pipeline = this.readOwn(botId, operation.action === "list");
       if (operation.action === "list") return { status: "complete", snapshot: this.snapshot(pipeline) };
