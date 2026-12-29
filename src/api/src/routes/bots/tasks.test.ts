@@ -1315,7 +1315,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     await vi.waitFor(() => expect(wsEvents).toHaveLength(7))
   })
 
-  it("keeps canReply=true for archived forum post tasks (opener and reply) while rejecting archived non-forum and read-only targets", async () => {
+  it("keeps canReply=true for archived forum post tasks while rejecting archived non-forum targets", async () => {
     const env = makeApiEnv(SECRET)
     const ownedBots = [{ id: "bot_1", name: "Alli", image: null, avatarVersion: 0 }]
     const activeMark = {

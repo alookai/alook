@@ -2873,7 +2873,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     }
   })
 
-  it("auto-focuses TaskDetailView composer in desktop pane, inherits ConversationActivityContext across tab switches, preserves focus on send, and renders a borderless notice when replies are unavailable", async () => {
+  it("auto-focuses TaskDetailView composer, inherits activity context, and shows read-only notice", async () => {
     const onAcceptSend = vi.fn(() => true)
     const paneItem = { active: true, close: vi.fn(), guard: vi.fn(() => () => {}) }
     const task = makeTask({

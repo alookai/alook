@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useState } from "react"
+import { useCallback, useRef, useState } from "react"
 import * as m from "#paraglide/messages"
 import { FORUM_ARCHIVE_TAG } from "@alook/shared"
 import { Archive, ChevronRight } from "@/components/icons/lucide"
@@ -8,56 +8,52 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { useUpdatePostTags } from "@/hooks/community/mutations/forum"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import { toastApiError } from "@/lib/api/client"
 import { tid } from "@/lib/community/testids"
-import { isAbortError } from "@/lib/errors"
+import { getErrorMessage, isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
 
 export function ArchivedPostNotice({
   canRestore = false,
   onRestore,
-  inline = false,
 }: {
   canRestore?: boolean
   onRestore?: () => Promise<void> | void
-  inline?: boolean
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [restoring, setRestoring] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const restoringRef = useRef(false)
   const canClickRestore = Boolean(canRestore && onRestore)
 
   const handleConfirm = async () => {
-    if (!onRestore || restoring) return
+    if (!onRestore || restoringRef.current) return
+    restoringRef.current = true
     setRestoring(true)
     setError(null)
-    trackAnalyticsEvent({
-      kind: "feature",
-      name: "feature.use",
-      surface: "thread",
-      target: "forum_post_restore",
-    })
     try {
       await onRestore()
+      trackAnalyticsEvent({
+        kind: "feature",
+        name: "feature.use",
+        surface: "thread",
+        target: "forum_post_restore",
+      })
       setConfirmOpen(false)
     } catch (err) {
       if (!isAbortError(err)) {
-        setError(m.community_channels_archived_post_restore_error())
+        const fallback = m.community_channels_archived_post_restore_error()
+        toastApiError(err, fallback)
+        setError(getErrorMessage(err, fallback))
       }
     } finally {
+      restoringRef.current = false
       setRestoring(false)
     }
   }
 
   return (
-    <div
-      data-testid={tid.archivedPostNotice}
-      className={cn(
-        "flex items-center justify-end",
-        inline
-          ? "h-full shrink-0"
-          : "pl-(--community-composer-inline-start) pr-(--community-composer-inline-end) pt-1 pb-1.5",
-      )}
-    >
+    <div data-testid={tid.archivedPostNotice} className="flex h-full shrink-0 items-center justify-end">
       {canClickRestore ? (
         <>
           <button
@@ -69,13 +65,11 @@ export function ArchivedPostNotice({
             }}
             aria-label={m.community_channels_archived_post_restore_aria()}
             className={cn(
-              "inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/80 px-2.5",
-              "text-xs font-medium leading-none text-foreground/90 transition-colors",
-              "hover:border-border hover:bg-muted hover:text-foreground",
+              "inline-flex h-full cursor-pointer items-center gap-1 rounded-full border border-border/80",
+              "bg-popover px-2.5 text-xs font-medium leading-none text-foreground/90 shadow-(--e2)",
+              "transition-colors hover:border-border hover:bg-muted hover:text-foreground",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              inline
-                ? "h-full bg-popover shadow-(--e2) dark:bg-popover dark:hover:bg-accent"
-                : "bg-muted/45 py-1",
+              "dark:bg-popover dark:hover:bg-accent",
             )}
           >
             <Archive className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -85,7 +79,7 @@ export function ArchivedPostNotice({
           <ConfirmDialog
             open={confirmOpen}
             onOpenChange={(nextOpen) => {
-              if (!restoring) setConfirmOpen(nextOpen)
+              if (!restoringRef.current) setConfirmOpen(nextOpen)
             }}
             title={m.community_channels_archived_post_restore_title()}
             description={m.community_channels_archived_post_restore_description()}
@@ -103,8 +97,8 @@ export function ArchivedPostNotice({
       ) : (
         <span
           className={cn(
-            "inline-flex items-center gap-1 text-xs leading-none text-muted-foreground",
-            inline ? "h-full rounded-full bg-background px-2.5" : "px-1 py-1",
+            "inline-flex h-full items-center gap-1 rounded-full bg-background px-2.5",
+            "text-xs leading-none text-muted-foreground",
           )}
         >
           <Archive className="size-3 shrink-0" aria-hidden="true" />
@@ -122,7 +116,6 @@ export function ArchivedForumPostNotice({
   openerMessageId,
   previousTags,
   canRestore,
-  inline = true,
 }: {
   serverId: string | null
   forumChannelId: string | null
@@ -130,7 +123,6 @@ export function ArchivedForumPostNotice({
   openerMessageId: string | null
   previousTags?: string[]
   canRestore: boolean
-  inline?: boolean
 }) {
   const updatePostTags = useUpdatePostTags()
   const restoreView = useCommunityViewSource(JSON.stringify(["thread-restore", serverId, threadId]))
@@ -138,22 +130,19 @@ export function ArchivedForumPostNotice({
   const handleRestore = useCallback(async () => {
     if (!serverId || !forumChannelId || !openerMessageId) return
     const assertActive = restoreView.capture()
-    const currentTags = previousTags ?? [FORUM_ARCHIVE_TAG]
-    const nextTags = currentTags.filter((tag) => tag !== FORUM_ARCHIVE_TAG)
     await updatePostTags.mutateAsync({
       assertActive,
       serverId,
       forumChannelId,
       threadId,
       openerMessageId,
-      previousTags: currentTags,
-      tags: nextTags,
+      previousTags: previousTags ?? [FORUM_ARCHIVE_TAG],
+      removeTag: FORUM_ARCHIVE_TAG,
     })
   }, [forumChannelId, openerMessageId, previousTags, restoreView, serverId, threadId, updatePostTags])
 
   return (
     <ArchivedPostNotice
-      inline={inline}
       canRestore={canExecuteRestore}
       onRestore={canExecuteRestore ? handleRestore : undefined}
     />

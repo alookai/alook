@@ -2,7 +2,6 @@ import {
   COMMUNITY_CONTRACT_HEADER,
   COMMUNITY_RESOURCE_CONTRACT_VERSION,
   CommunityMessagePostedSchema,
-  FORUM_ARCHIVE_TAG,
   MAX_LOCAL_WAKE_FRAMES,
   WS_EVENTS,
   communityChannelResourceFromStorage,
@@ -62,6 +61,30 @@ async function resolveConfirmationProfiles(
     }
   }
   return readCommunityMessageProfiles(db, allMessages, profileScope)
+}
+
+function buildAutoUnarchiveBroadcast(
+  deps: ApiMessageSendDeps,
+  archivedForumPost: { parent: { id: string } } | undefined,
+  channelId: string,
+  unarchivedForumTags: string[] | undefined,
+): (() => Promise<void>) | undefined {
+  if (!archivedForumPost || !unarchivedForumTags) return undefined
+  return async () => {
+    try {
+      await fanOutToChannel(deps, archivedForumPost.parent.id, {
+        type: WS_EVENTS.CHILD_CHANNEL_UPDATE,
+        parentChannelId: archivedForumPost.parent.id,
+        channelId,
+        changes: { tags: unarchivedForumTags, archived: false },
+      })
+    } catch (err) {
+      log.error("human_auto_unarchive_broadcast_failed", {
+        channelId,
+        err: String(err),
+      })
+    }
+  }
 }
 
 function collectConfirmationProfiles(
@@ -483,7 +506,6 @@ export async function handleHumanSend(
     resolvedChannel && archivedForumPost ? { ...resolvedChannel, archived: 0 } : resolvedChannel
   const resolvedChannelAccess =
     resolved.value.access.surface === "channel" ? resolved.value.access : undefined
-  let autoUnarchivedTags: string[] | null = null
   const result = await createCommunityMessage(deps, {
     authorId: userId,
     authorKind: "human",
@@ -494,6 +516,7 @@ export async function handleHumanSend(
     skipNoncePrecheck: true,
     deferBroadcast: true,
     ...(effectiveResolvedChannel ? { resolvedChannel: effectiveResolvedChannel } : {}),
+    ...(archivedForumPost ? { unarchiveForumOpenerMessageId: archivedForumPost.opener.id } : {}),
     ...(resolvedChannelAccess?.isPrivate !== undefined
       ? { resolvedChannelIsPrivate: resolvedChannelAccess.isPrivate }
       : {}),
@@ -512,21 +535,7 @@ export async function handleHumanSend(
       ? { authorAlreadyThreadParticipant: true }
       : {}),
     beforeHeavyReads: checkSettledRateLimit,
-    beforeWrite: async () => {
-      const blocked = toRateLimitBlocked(await rateLimitPromise)
-      if (blocked) return blocked
-      if (archivedForumPost) {
-        const removed = await queries.communityMessageTag.removeMessageTagsBatch(db, {
-          messageId: archivedForumPost.opener.id,
-          threadId: target.channelId,
-          tags: [FORUM_ARCHIVE_TAG],
-        })
-        if (removed.changed) {
-          autoUnarchivedTags = removed.tags.sort()
-        }
-      }
-      return null
-    },
+    beforeWrite: async () => toRateLimitBlocked(await rateLimitPromise),
     ...(prefetchedSeq !== undefined ? { initialSeq: prefetchedSeq } : {}),
     attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
     ...(preserveReadState ? { preserveReadState: true } : {}),
@@ -584,24 +593,12 @@ export async function handleHumanSend(
     confirmationProfileScope,
     collectConfirmationProfiles(result.deduped, result.authorResourceProfile, mapped),
   )
-  const unarchiveBroadcast =
-    autoUnarchivedTags && archivedForumPost && !result.deduped
-      ? async () => {
-          try {
-            await fanOutToChannel(deps, archivedForumPost.parent.id, {
-              type: WS_EVENTS.CHILD_CHANNEL_UPDATE,
-              parentChannelId: archivedForumPost.parent.id,
-              channelId: target.channelId,
-              changes: { tags: autoUnarchivedTags!, archived: false },
-            })
-          } catch (err) {
-            log.error("human_auto_unarchive_broadcast_failed", {
-              channelId: target.channelId,
-              err: String(err),
-            })
-          }
-        }
-      : undefined
+  const unarchiveBroadcast = buildAutoUnarchiveBroadcast(
+    deps,
+    archivedForumPost,
+    target.channelId,
+    result.deduped ? undefined : result.unarchivedForumTags,
+  )
   const combinedBroadcast =
     unarchiveBroadcast || result.broadcast
       ? async () => {
@@ -624,11 +621,13 @@ export async function sendHumanForwardedMessage(
     extraStatementsForMessage?: (messageId: string) => unknown[]
     clientNonce?: string
     contract: CommunityContract
+    archivedForumPost?: { parent: { id: string }; opener: { id: string } }
   },
 ): Promise<Response> {
   if (params.clientNonce?.startsWith("srv:")) {
     return Response.json({ error: "invalid clientNonce" }, { status: 400 })
   }
+  const archivedForumPost = params.archivedForumPost
   const created = await createCommunityMessage(deps, {
     authorId: params.authorId,
     authorKind: "human",
@@ -640,6 +639,9 @@ export async function sendHumanForwardedMessage(
     extraStatementsForMessage: params.extraStatementsForMessage,
     embeds: params.embeds,
     allowEmbedOnly: true,
+    ...(archivedForumPost
+      ? { deferBroadcast: true, unarchiveForumOpenerMessageId: archivedForumPost.opener.id }
+      : {}),
   })
   if (!created.ok) {
     return Response.json({ error: created.error }, { status: created.status })
@@ -663,7 +665,7 @@ export async function sendHumanForwardedMessage(
     prefetchedProfiles?: CommunityResourceProfile[]
   }
 
-  return humanMessageConfirmation(
+  const response = await humanMessageConfirmation(
     deps.db,
     params.contract,
     params.target.channelId,
@@ -672,4 +674,21 @@ export async function sendHumanForwardedMessage(
     forwardProfileScope,
     collectConfirmationProfiles(created.deduped, created.authorResourceProfile, mapped),
   )
+  if (archivedForumPost) {
+    const unarchiveBroadcast = buildAutoUnarchiveBroadcast(
+      deps,
+      archivedForumPost,
+      params.target.channelId,
+      created.deduped ? undefined : created.unarchivedForumTags,
+    )
+    const combinedBroadcast =
+      unarchiveBroadcast || created.broadcast
+        ? async () => {
+            if (unarchiveBroadcast) await unarchiveBroadcast()
+            if (created.broadcast) await created.broadcast()
+          }
+        : undefined
+    await scheduleDeferredBroadcast(deps.executionCtx, created.row.id, combinedBroadcast)
+  }
+  return response
 }

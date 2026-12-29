@@ -698,7 +698,7 @@ describe("Phase 2 side panel width cap, t3code tabs, isolation, and exit motion"
     expect(tryCloseFocusedDesktopSidePane()).toBe(false)
   })
 
-  it("focuses the visible composer inside an opened side panel tab even when opened from serverRailScroll, while non-composer tabs still focus the tab button", () => {
+  it("focuses the visible composer inside an opened side panel tab even from serverRailScroll", () => {
     const frames: FrameRequestCallback[] = []
     vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => {
       frames.push(cb)

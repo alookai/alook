@@ -304,7 +304,6 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
       hero={hero}
       composerAccessoryEnd={parentIsForum && isArchivedForumPost ? (
         <ArchivedForumPostNotice
-          inline
           serverId={serverId}
           forumChannelId={parentChannelId}
           threadId={channelId}

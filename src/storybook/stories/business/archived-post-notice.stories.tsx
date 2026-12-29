@@ -40,7 +40,6 @@ function ArchivedPostNoticeShowcase({ canRestore = true }: { canRestore?: boolea
               onOpenThread={fn()}
               composerAccessoryEnd={
                 <ArchivedPostNotice
-                  inline
                   canRestore={canRestore}
                   onRestore={canRestore ? fn() : undefined}
                 />
