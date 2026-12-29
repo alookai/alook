@@ -1687,6 +1687,9 @@ main.page > .footer {
     --hero-tw-gap: 16px;
     --hero-pad-bottom: 16px;
     --hero-ctas-mt: 20px;
+    --hero-h1-size: clamp(26px, 7.6vw, 34px);
+    --hero-h1-lh: 1.08;
+    --hero-subline-size: 14px;
   }
 
   .page :global(.hero-section .hero-brand) {
@@ -1698,13 +1701,7 @@ main.page > .footer {
     padding-top: 4px;
   }
 
-  .page :global(.hero-section .hero-intro h1) {
-    font-size: clamp(26px, 7.6vw, 34px) !important;
-    line-height: 1.08 !important;
-  }
-
   .page :global(.hero-section .hero-intro p) {
-    font-size: 14px !important;
     line-height: 1.4;
   }
 
@@ -1725,6 +1722,9 @@ main.page > .footer {
     --hero-tw-gap: 14px;
     --hero-pad-bottom: 14px;
     --hero-ctas-mt: 19px;
+    --hero-h1-size: clamp(24px, 7vw, 30px);
+    --hero-h1-lh: 1.08;
+    --hero-subline-size: 13px;
   }
 
   .page :global(.hero-section .hero-brand) {
@@ -1737,13 +1737,10 @@ main.page > .footer {
   }
 
   .page :global(.hero-section .hero-intro h1) {
-    font-size: clamp(24px, 7vw, 30px) !important;
-    line-height: 1.08 !important;
     margin-bottom: 2px;
   }
 
   .page :global(.hero-section .hero-intro p) {
-    font-size: 13px !important;
     line-height: 1.38;
   }
 

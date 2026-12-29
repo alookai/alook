@@ -232,7 +232,7 @@ export function HeroSection({
                 style={{
                   fontFamily: "var(--font-heading)",
                   color: "var(--landing-text-muted)",
-                  fontSize: "clamp(15px, 3.6vw, 20px)",
+                  fontSize: "var(--hero-subline-size, clamp(15px, 3.6vw, 20px))",
                 }}
               >
                 {subline === undefined ? m.home_hero_default_subline() : subline}

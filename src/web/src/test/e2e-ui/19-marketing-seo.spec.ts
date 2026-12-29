@@ -827,7 +827,7 @@ test("homepage hero keeps non-overlapping typewriter, inline CTAs, no scroll cue
       const ctaLinks = Array.from(hero.querySelectorAll(".hero-cta-row a"))
       const downloadB = box(ctaLinks[0] ?? null)!
       const webB = box(ctaLinks[1] ?? null)!
-      const badgeB = box(hero.querySelector('.hero-cta-row [data-slot="badge"]'))!
+      const badgeB = box(hero.querySelector('.hero-cta-row [data-slot="gold-badge"]'))!
       const s2B = box(document.getElementById("workspace-heading")?.closest("section") ?? null)!
       const flurry = hero.querySelector('.hero-artwork > [aria-hidden="true"]')
       return {
