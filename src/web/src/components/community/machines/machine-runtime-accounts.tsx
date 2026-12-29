@@ -118,11 +118,12 @@ function AccountStatusLine({ account, isActive, autoSwitchEnabled, canAutoSwitch
   ) : null
   const limit = accountPrimaryLimit(account)
   if (!limit) {
-    if (!planPrefix) return <span className="truncate text-xs text-muted-foreground">Quota unavailable</span>
+    const unavailable = <span className="truncate text-xs text-muted-foreground">Quota unavailable</span>
+    if (!planPrefix) return unavailable
     return (
       <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
         {planPrefix}
-        <span className="truncate">Quota unavailable</span>
+        {unavailable}
       </span>
     )
   }
