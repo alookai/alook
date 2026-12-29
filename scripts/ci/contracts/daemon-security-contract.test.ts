@@ -579,4 +579,163 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
       }),
     ).toEqual([])
   })
+
+  it("catches P1-1..P1-5 bypasses (post-call mutations, shadowing, brackets, compound let, Infinity)", () => {
+    // P1-1: post-call env mutation, Object.assign, Reflect.set, wrapper closure mutation & bare return
+    const badEnvMutations = `
+      import { spawn } from "node:child_process"
+      function sneakyClosure() {
+        const next = scrubbedProbeEnv()
+        ;(() => { next.ALOOK_SECRET = process.env.ALOOK_SECRET })()
+        return next
+      }
+      function bareReturn(ok: boolean) {
+        if (!ok) return
+        return scrubbedProbeEnv()
+      }
+      export function run(cmd: string) {
+        const e1 = scrubStrictChildEnv()
+        e1.ALOOK_KEY = process.env.ALOOK_KEY
+        spawn(cmd, [], { env: e1 })
+        const e2 = scrubStrictChildEnv()
+        Object.assign(e2, process.env)
+        spawn(cmd, [], { env: e2 })
+        const e3 = scrubStrictChildEnv()
+        Reflect.set(e3, "ALOOK_KEY", "x")
+        spawn(cmd, [], { env: e3 })
+        spawn(cmd, [], { env: sneakyClosure() })
+        spawn(cmd, [], { env: bareReturn(false) })
+      }
+    `
+    expect(
+      inspectUserRunnerEnvScrub("src/daemon/src/triggers/bad-mut.ts", badEnvMutations, DAEMON_STRICT_SCRUBBERS)
+        .map((v) => v.line),
+    ).toEqual([15, 18, 21, 22, 23])
+
+    // P1-2: computer-driver redactPatterns identifier/null/void/empty/mutated-opts bypasses
+    const badRedact = `
+      import { execFileSync } from "node:child_process"
+      export function run() {
+        const pEmpty: RegExp[] = []
+        let pMut = [/^ALOOK_/i]
+        pMut = []
+        const sOpts = { redactPatterns: [/^ALOOK_/i] }
+        sOpts.redactPatterns = []
+        execFileSync("h", [], { env: sanitizeChildEnv(process.env, { redactPatterns: pEmpty }) })
+        execFileSync("h", [], { env: sanitizeChildEnv(process.env, { redactPatterns: pMut }) })
+        execFileSync("h", [], { env: sanitizeChildEnv(process.env, { redactPatterns: null as never }) })
+        execFileSync("h", [], { env: sanitizeChildEnv(process.env, { redactPatterns: void 0 }) })
+        execFileSync("h", [], { env: sanitizeChildEnv(process.env, sOpts) })
+      }
+    `
+    expect(
+      inspectUserRunnerEnvScrub(
+        "src/daemon/computer-driver/src/bad-redact.ts",
+        badRedact,
+        COMPUTER_DRIVER_SCRUBBERS,
+        { requireRedactPatterns: true },
+      ).map((v) => v.line),
+    ).toEqual([9, 10, 11, 12, 13])
+
+    // P1-3: parameter shadowing & stale fromNode inner-block shadowing across Rules A/B/C
+    const badShadowEnv = `
+      import { spawn } from "node:child_process"
+      const env = scrubStrictChildEnv()
+      const raw = process.env
+      const alias = raw
+      export function run(env: NodeJS.ProcessEnv, { env2 }: { env2: NodeJS.ProcessEnv }) {
+        spawn("a", [], { env })
+        {
+          const raw = scrubStrictChildEnv()
+          spawn("b", [], { env: alias })
+          void raw
+        }
+        void env2
+      }
+    `
+    expect(
+      inspectUserRunnerEnvScrub("src/daemon/src/triggers/bad-shadow.ts", badShadowEnv, DAEMON_STRICT_SCRUBBERS)
+        .map((v) => v.line),
+    ).toEqual([7, 10])
+
+    const badShadowTimer = `
+      const delay = 30 * 86_400_000
+      const alias = delay
+      export function arm(d: number) {
+        {
+          const delay = 1_000
+          setTimeout(() => {}, alias)
+          void delay
+        }
+        return d
+      }
+    `
+    expect(
+      inspectSetTimeoutOverflowGuard("src/daemon/src/triggers/bad-shadow-timer.ts", badShadowTimer)
+        .map((v) => v.line),
+    ).toEqual([7])
+
+    // P1-4 + P2-1: compound let reassignment, isConfigLongDelay compound, Infinity/MAX_SAFE_INTEGER
+    const badCompoundTimers = `
+      export function arm(config: { retentionMs: number }, opts: { delayMs?: number }, cond: boolean) {
+        let d = clampTimeoutMs(10)
+        d = 30 * 86_400_000
+        const alias = d
+        setTimeout(() => {}, Math.max(0, d))
+        setTimeout(() => {}, alias)
+        setTimeout(() => {}, opts.delayMs ?? 1_000)
+        setTimeout(() => {}, Math.max(0, config.retentionMs))
+        setTimeout(() => {}, cond ? config.retentionMs : 1_000)
+        setTimeout(() => {}, Infinity)
+        setTimeout(() => {}, Number.POSITIVE_INFINITY)
+        setTimeout(() => {}, Number.MAX_SAFE_INTEGER)
+        globalThis["setTimeout"](() => {}, 30 * 86_400_000)
+      }
+    `
+    expect(
+      inspectSetTimeoutOverflowGuard("src/daemon/src/triggers/bad-compound.ts", badCompoundTimers)
+        .map((v) => v.line),
+    ).toEqual([6, 7, 8, 9, 10, 11, 12, 13, 14])
+
+    // P1-5 + P2-2: bracket access, string-key destructuring, reassigned method aliases, stVar reassignment
+    const badBracketsIo = `
+      import * as fs from "node:fs"
+      export async function run(p: string) {
+        fs["readFileSync"](p, "utf8")
+        await fs["promises"]["readFile"](p, "utf8")
+        const { "readFileSync": rfs } = fs
+        rfs(p, "utf8")
+        let fn: typeof fs.readFileSync
+        fn = fs.readFileSync
+        fn(p, "utf8")
+        const fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+        let st = fs.fstatSync(fd)
+        st = { isFile: () => true } as never
+        if (!st.isFile()) return null
+        return fd
+      }
+    `
+    expect(
+      inspectTriggersRegularFileIo("src/daemon/src/triggers/bad-brackets.ts", badBracketsIo)
+        .map((v) => v.line),
+    ).toEqual([4, 5, 7, 10, 11])
+
+    const badBracketsEnv = `
+      import * as cp from "node:child_process"
+      import * as wt from "node:worker_threads"
+      export function run(cmd: string) {
+        cp["spawn"](cmd, [], { env: process.env })
+        new wt["Worker"]("1+1", { eval: true })
+        const { "spawn": sp } = cp
+        sp(cmd, [], { env: process.env })
+        let runSp: typeof cp.spawn
+        runSp = cp.spawn
+        runSp(cmd, [], { env: process.env })
+      }
+    `
+    expect(
+      inspectUserRunnerEnvScrub("src/daemon/src/triggers/bad-brackets-env.ts", badBracketsEnv, DAEMON_STRICT_SCRUBBERS)
+        .map((v) => v.line),
+    ).toEqual([5, 6, 8, 11])
+  })
 })

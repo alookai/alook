@@ -164,6 +164,240 @@ export function collectImportAliases(sf: ts.SourceFile): Map<string, string> {
 export function canonicalCallee(expr: ts.Expression, aliases: ReadonlyMap<string, string>): string | null {
   const inner = unwrap(expr)
   if (ts.isIdentifier(inner)) return aliases.get(inner.text) ?? inner.text
-  if (ts.isPropertyAccessExpression(inner)) return inner.name.text
+  const member = memberAccess(inner)
+  return member ? member.prop : null
+}
+
+export function walkAst(root: ts.Node, fn: (node: ts.Node) => boolean | void): void {
+  const visit = (node: ts.Node) => {
+    if (fn(node) === false) return
+    ts.forEachChild(node, visit)
+  }
+  visit(root)
+}
+
+export function walkWithLoop(root: ts.Node, fn: (node: ts.Node, inLoop: boolean) => void): void {
+  const visit = (node: ts.Node, inLoop: boolean) => {
+    fn(node, inLoop)
+    const next = inLoop || ts.isWhileStatement(node) || ts.isForStatement(node) || ts.isDoStatement(node)
+    ts.forEachChild(node, (c) => visit(c, next))
+  }
+  visit(root, false)
+}
+
+export function isIdent(expr: ts.Expression, name: string): boolean {
+  const u = unwrap(expr)
+  return ts.isIdentifier(u) && u.text === name
+}
+
+export function memberAccess(expr: ts.Expression): { obj: ts.Expression; prop: string } | null {
+  const u = unwrap(expr)
+  if (ts.isPropertyAccessExpression(u)) return { obj: u.expression, prop: u.name.text }
+  if (ts.isElementAccessExpression(u)) {
+    const prop = strLit(u.argumentExpression)
+    if (prop !== null) return { obj: u.expression, prop }
+  }
   return null
+}
+
+export function isMemberExpr(expr: ts.Expression, obj: string, prop: string): boolean {
+  const m = memberAccess(expr)
+  return Boolean(m && m.prop === prop && isIdent(m.obj, obj))
+}
+
+export const isAssignmentOp = (kind: ts.SyntaxKind): boolean =>
+  kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment
+
+export function bindingNameMentions(node: ts.Node, name: string): boolean {
+  const u = ts.isExpression(node) ? unwrap(node) : node
+  if (ts.isIdentifier(u)) return u.text === name
+  if (ts.isBindingElement(u)) return bindingNameMentions(u.name, name)
+  if (ts.isObjectBindingPattern(u) || ts.isArrayBindingPattern(u)) {
+    return u.elements.some((el) => !ts.isOmittedExpression(el) && bindingNameMentions(el, name))
+  }
+  if (ts.isObjectLiteralExpression(u)) {
+    return u.properties.some((p) =>
+      (ts.isShorthandPropertyAssignment(p) && p.name.text === name)
+      || (ts.isPropertyAssignment(p) && bindingNameMentions(p.initializer, name))
+      || (ts.isSpreadAssignment(p) && bindingNameMentions(p.expression, name)),
+    )
+  }
+  if (ts.isArrayLiteralExpression(u)) return u.elements.some((el) => bindingNameMentions(el, name))
+  if (ts.isSpreadElement(u)) return bindingNameMentions(u.expression, name)
+  if (ts.isBinaryExpression(u) && u.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    return bindingNameMentions(u.left, name)
+  }
+  return false
+}
+
+export function enclosingFunctionOrFile(node: ts.Node): ts.Node {
+  for (let cur: ts.Node | undefined = node; cur; cur = cur.parent) {
+    if (ts.isFunctionLike(cur) || ts.isSourceFile(cur)) return cur
+  }
+  return node
+}
+
+export function isReassignedInScope(scope: ts.Node, name: string): boolean {
+  let mutated = false
+  walkAst(scope, (n) => {
+    if (mutated) return false
+    const isAssign = ts.isBinaryExpression(n)
+      && isAssignmentOp(n.operatorToken.kind)
+      && bindingNameMentions(n.left, name)
+    const isIncDec = (ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n))
+      && (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)
+      && isIdent(n.operand, name)
+    const isForTarget = (ts.isForInStatement(n) || ts.isForOfStatement(n))
+      && !ts.isVariableDeclarationList(n.initializer) && bindingNameMentions(n.initializer, name)
+    if (isAssign || isIncDec || isForTarget) {
+      mutated = true
+      return false
+    }
+  })
+  return mutated
+}
+
+const OBJECT_MUTATOR_METHODS: ReadonlyArray<readonly [string, string]> = [
+  ["Object", "assign"],
+  ["Object", "defineProperty"],
+  ["Object", "defineProperties"],
+  ["Object", "setPrototypeOf"],
+  ["Reflect", "set"],
+  ["Reflect", "defineProperty"],
+  ["Reflect", "setPrototypeOf"],
+]
+
+export function isObjectMutatorCall(node: ts.CallExpression): boolean {
+  return OBJECT_MUTATOR_METHODS.some(([obj, prop]) => isMemberExpr(node.expression, obj, prop))
+}
+
+function rootObjectIdent(expr: ts.Expression): ts.Identifier | null {
+  let cur = unwrap(expr)
+  while (ts.isPropertyAccessExpression(cur) || ts.isElementAccessExpression(cur)) cur = unwrap(cur.expression)
+  return ts.isIdentifier(cur) ? cur : null
+}
+
+export function hasObjectMutationInScope(scope: ts.Node, name: string): boolean {
+  let mutated = false
+  walkAst(scope, (n) => {
+    if (mutated) return false
+    if (ts.isBinaryExpression(n) && isAssignmentOp(n.operatorToken.kind)) {
+      const left = unwrap(n.left)
+      if (
+        (ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left))
+        && rootObjectIdent(left)?.text === name
+      ) {
+        mutated = true
+        return false
+      }
+    }
+    if (
+      (ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n))
+      && (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)
+    ) {
+      const op = unwrap(n.operand)
+      if (
+        (ts.isPropertyAccessExpression(op) || ts.isElementAccessExpression(op))
+        && rootObjectIdent(op)?.text === name
+      ) {
+        mutated = true
+        return false
+      }
+    }
+    if (ts.isCallExpression(n) && isObjectMutatorCall(n) && n.arguments[0] && isIdent(n.arguments[0], name)) {
+      mutated = true
+      return false
+    }
+  })
+  return mutated
+}
+
+export function findFunctionByName(sf: ts.SourceFile, targetName: string): ts.FunctionLikeDeclaration | null {
+  let found: ts.FunctionLikeDeclaration | null = null
+  walkAst(sf, (node) => {
+    if (found) return false
+    if (ts.isFunctionDeclaration(node) && node.name?.text === targetName) {
+      found = node
+      return false
+    }
+    if (
+      ts.isVariableDeclaration(node)
+      && ts.isIdentifier(node.name) && node.name.text === targetName && node.initializer
+    ) {
+      const init = unwrap(node.initializer)
+      if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) found = init
+      return false
+    }
+  })
+  return found
+}
+
+export function findCallNodes(
+  root: ts.Node,
+  targetNames: ReadonlySet<string>,
+  aliases: ReadonlyMap<string, string>,
+): ts.CallExpression[] {
+  const calls: ts.CallExpression[] = []
+  walkAst(root, (node) => {
+    if (ts.isCallExpression(node)) {
+      const name = canonicalCallee(node.expression, aliases)
+      if (name && targetNames.has(name)) calls.push(node)
+    }
+  })
+  return calls.sort((a, b) => a.getStart() - b.getStart())
+}
+
+export function objectExprWiresProperty(expr: ts.Expression, targetProp: string): boolean {
+  const u = unwrap(expr)
+  if (ts.isObjectLiteralExpression(u)) {
+    return u.properties.some((p) =>
+      ((ts.isPropertyAssignment(p) || ts.isMethodDeclaration(p)) && propName(p.name) === targetProp)
+      || (ts.isShorthandPropertyAssignment(p) && p.name.text === targetProp)
+      || (ts.isSpreadAssignment(p) && objectExprWiresProperty(p.expression, targetProp)),
+    )
+  }
+  if (ts.isConditionalExpression(u)) {
+    return objectExprWiresProperty(u.whenTrue, targetProp) || objectExprWiresProperty(u.whenFalse, targetProp)
+  }
+  if (ts.isBinaryExpression(u)) {
+    return objectExprWiresProperty(u.left, targetProp) || objectExprWiresProperty(u.right, targetProp)
+  }
+  return false
+}
+
+export function isModuleLoad(expr: ts.Expression, specs: ReadonlySet<string>): boolean {
+  const u = unwrap(expr)
+  if (ts.isAwaitExpression(u)) return isModuleLoad(u.expression, specs)
+  if (!ts.isCallExpression(u) || u.arguments.length !== 1) return false
+  const spec = strLit(u.arguments[0])
+  if (!spec || !specs.has(spec)) return false
+  return u.expression.kind === ts.SyntaxKind.ImportKeyword || isIdent(u.expression, "require")
+}
+
+export interface ModuleBindings { direct: Map<string, string>; namespaces: Set<string> }
+
+export function collectModuleBindings(
+  sf: ts.SourceFile,
+  specs: ReadonlySet<string>,
+  filterNames?: ReadonlySet<string>,
+  namespaceExports?: ReadonlySet<string>,
+): ModuleBindings {
+  const direct = new Map<string, string>()
+  const namespaces = new Set<string>()
+  for (const stmt of sf.statements) {
+    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
+    if (!specs.has(stmt.moduleSpecifier.text) || !stmt.importClause || stmt.importClause.isTypeOnly) continue
+    if (stmt.importClause.name) namespaces.add(stmt.importClause.name.text)
+    const b = stmt.importClause.namedBindings
+    if (b && ts.isNamespaceImport(b)) namespaces.add(b.name.text)
+    if (b && ts.isNamedImports(b)) {
+      for (const el of b.elements) {
+        if (el.isTypeOnly) continue
+        const orig = el.propertyName?.text ?? el.name.text
+        if (namespaceExports?.has(orig)) namespaces.add(el.name.text)
+        else if (!filterNames || filterNames.has(orig)) direct.set(el.name.text, orig)
+      }
+    }
+  }
+  return { direct, namespaces }
 }

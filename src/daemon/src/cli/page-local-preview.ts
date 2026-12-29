@@ -325,7 +325,7 @@ export function waitForDevToolsPort(
     let pollAttempts = 0;
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
     const activePortPath = options?.userDataDir ? join(options.userDataDir, DEVTOOLS_ACTIVE_PORT_FILENAME) : null;
-    const pollIntervalMs = Math.max(10, options?.pollIntervalMs ?? DEVTOOLS_ACTIVE_PORT_POLL_MS);
+    const pollIntervalMs = clampTimeoutMs(Math.max(10, options?.pollIntervalMs ?? DEVTOOLS_ACTIVE_PORT_POLL_MS));
 
     const formatEarlyExitError = (code: number | null, signal: NodeJS.Signals | null): Error => {
       const elapsedMs = Math.max(0, Date.now() - startedAt);
