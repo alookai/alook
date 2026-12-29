@@ -541,7 +541,17 @@ describe("MemberList deferred scroll-element attachment", () => {
       defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
     })
     const roster: Member[] = [
-      { id: "m-1", userId: "u-1", name: "Alice", discriminator: "0001", avatar: "A", avatarVersion: 1, role: "owner", status: "online", sub: "" },
+      {
+        id: "m-1",
+        userId: "u-1",
+        name: "Alice",
+        discriminator: "0001",
+        avatar: "A",
+        avatarVersion: 1,
+        role: "owner",
+        status: "online",
+        sub: "",
+      },
     ]
     const view = render(
       <CommunityTestProvider client={client} registry={registry} retainOwner>

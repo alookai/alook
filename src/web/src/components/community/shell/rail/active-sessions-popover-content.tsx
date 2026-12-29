@@ -126,7 +126,10 @@ function ActiveSessionsLiveList({
                               <span className="flex min-w-0 items-center gap-1">
                                 <InlineModelIcon provider={group.modelProvider} />
                                 {displayModel && (
-                                  <span data-slot="active-sessions-bot-model" className="min-w-0 truncate font-mono leading-snug">
+                                  <span
+                                    data-slot="active-sessions-bot-model"
+                                    className="min-w-0 truncate font-mono leading-snug"
+                                  >
                                     {displayModel}
                                   </span>
                                 )}

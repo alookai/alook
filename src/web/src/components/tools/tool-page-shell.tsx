@@ -252,7 +252,12 @@ export function ToolSecretBanner({ secretCount, actionLabel, onAction, actionTes
       </div>
     )
   }
-  return done ? <div className="flex items-center gap-1.5 bg-primary/8 px-4 py-2 font-mono text-xs text-foreground"><Check className="size-3.5 text-primary" aria-hidden="true" />{doneText}</div> : null
+  return done ? (
+    <div className="flex items-center gap-1.5 bg-primary/8 px-4 py-2 font-mono text-xs text-foreground">
+      <Check className="size-3.5 text-primary" aria-hidden="true" />
+      {doneText}
+    </div>
+  ) : null
 }
 
 type OutputPanelProps = {

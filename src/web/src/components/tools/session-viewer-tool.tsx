@@ -180,7 +180,9 @@ export function SessionViewerWorkbench() {
               {visibleTurns.length === 0 ? (
                 <div className="p-5 text-sm text-muted-foreground">{parsed.turns.length === 0 ? "Paste a Claude Code or Codex .jsonl log on the left, drop a file, or pick a preset from Load sample." : "No turns match the current filter. Switch back to All to inspect the full transcript."}</div>
               ) : (
-                <div className="flex flex-col gap-3 p-3" data-testid="session-timeline">{visibleTurns.map((turn, idx) => <SessionTurnRow key={turn.id} turn={turn} index={idx} />)}</div>
+                <div className="flex flex-col gap-3 p-3" data-testid="session-timeline">
+                  {visibleTurns.map((turn, idx) => <SessionTurnRow key={turn.id} turn={turn} index={idx} />)}
+                </div>
               )}
             </ScrollArea>
             {!isEmbed ? (

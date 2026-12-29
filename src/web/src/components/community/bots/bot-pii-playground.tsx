@@ -44,7 +44,16 @@ export function BotPiiPlayground({
             </Button>
           </div>
         </form>
-        <div className={cn("bg-muted/25 px-4", phase === "idle" ? "py-2.5" : phase === "running" ? "py-3" : "py-4", (phase === "blocked" || phase === "error") && styles.verdictBlocked, phase === "allowed" && styles.verdictAllowed)} aria-live="polite" aria-busy={pending}>
+        <div
+          className={cn(
+            "bg-muted/25 px-4",
+            phase === "idle" ? "py-2.5" : phase === "running" ? "py-3" : "py-4",
+            (phase === "blocked" || phase === "error") && styles.verdictBlocked,
+            phase === "allowed" && styles.verdictAllowed,
+          )}
+          aria-live="polite"
+          aria-busy={pending}
+        >
           {pending ? (
             <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
               <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" /><span>Checking on your computer…</span>

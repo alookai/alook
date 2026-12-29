@@ -112,7 +112,11 @@ export function ClaudeContextCalculatorWorkbench() {
                 <div className="flex h-5 w-full overflow-hidden rounded-lg bg-muted" role="progressbar" aria-label="Context window utilization" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.round(wf.usedPct))}>
                   {wf.segments.map((seg) => <div key={seg.id} className={`h-full ${seg.tokens > 0 ? "min-w-1.5" : ""} ${seg.barClass}`} style={{ width: `${seg.pct}%` }} title={`${seg.label}: ${formatTokens(seg.tokens)} tokens`} />)}
                 </div>
-                <span className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-destructive/80" style={{ left: `${wf.model.compactPct}%` }} aria-hidden="true" />
+                <span
+                  className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-destructive/80"
+                  style={{ left: `${wf.model.compactPct}%` }}
+                  aria-hidden="true"
+                />
               </div>
               <div className="flex items-center justify-between font-mono text-xs text-muted-foreground"><span>0%</span><span className="text-destructive">{wf.model.compactPct}% /compact ({formatTokens(wf.compactThreshold)})</span><span>100%</span></div>
             </div>
@@ -128,7 +132,11 @@ export function ClaudeContextCalculatorWorkbench() {
 
             <div className="grid grid-cols-3 gap-2.5 px-4 py-3 text-center sm:px-5">
               {[["Pre-turn tax", `${wf.overheadPct}%`, `${formatTokens(wf.fixedOverhead)} tok`], ["Est. turns left", wf.isCompactionZone ? "0" : `~${wf.remainingTurns}`, "to /compact"], ["Bloat score", `${audit.score}/100`, `Grade ${audit.grade}`]].map(([label, val, sub]) => (
-                <div key={label} className="rounded-xl bg-muted/30 px-2 py-3"><span className="block text-xs text-muted-foreground">{label}</span><span className="mt-0.5 block font-heading text-lg font-semibold tabular-nums">{val}</span><span className="block font-mono text-xs text-muted-foreground">{sub}</span></div>
+                <div key={label} className="rounded-xl bg-muted/30 px-2 py-3">
+                  <span className="block text-xs text-muted-foreground">{label}</span>
+                  <span className="mt-0.5 block font-heading text-lg font-semibold tabular-nums">{val}</span>
+                  <span className="block font-mono text-xs text-muted-foreground">{sub}</span>
+                </div>
               ))}
             </div>
 
@@ -163,10 +171,19 @@ export function ClaudeContextCalculatorWorkbench() {
           </ToolSteps>
 
           <div className="flex min-w-0 flex-col">
-            <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/20 px-4 py-3"><span className="font-heading text-sm font-semibold">5-min vs. 1-hour cache break-even</span><Badge variant="secondary" className="font-mono text-xs" data-testid="cache-winner-badge">Best fit: {cache.winner === "1h" ? "1-hour TTL" : cache.winner === "5m" ? "5-min TTL" : "No cache"}</Badge></div>
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/20 px-4 py-3">
+              <span className="font-heading text-sm font-semibold">5-min vs. 1-hour cache break-even</span>
+              <Badge variant="secondary" className="font-mono text-xs" data-testid="cache-winner-badge">
+                Best fit: {cache.winner === "1h" ? "1-hour TTL" : cache.winner === "5m" ? "5-min TTL" : "No cache"}
+              </Badge>
+            </div>
             <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-3">
               {cacheCards.map((c) => (
-                <div key={c.id} className={`flex flex-col gap-1.5 rounded-xl p-4 ${c.active ? "bg-primary/8" : "bg-muted/30"}`} data-testid={`cache-card-${c.id}`}>
+                <div
+                  key={c.id}
+                  className={`flex flex-col gap-1.5 rounded-xl p-4 ${c.active ? "bg-primary/8" : "bg-muted/30"}`}
+                  data-testid={`cache-card-${c.id}`}
+                >
                   <div className="flex items-center justify-between gap-1.5"><span className="font-heading text-sm font-semibold">{c.title}</span>{c.active ? <Badge variant="secondary" className="font-mono text-xs">Lowest</Badge> : null}</div>
                   <span className="font-mono text-xs text-muted-foreground">{c.badge}</span>
                   <span className="font-heading text-2xl font-semibold tabular-nums">${c.data.usd.toFixed(3)}</span>

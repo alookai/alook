@@ -35,7 +35,9 @@ describe("semantic message previews", () => {
   it("uses exact HTML marker binding and includes attachment-only messages", () => {
     const html = { id: "html1", name: "page.html", contentType: "text/html", sizeBytes: 50 }
     expect(messagePreviewText({ content: "[alook-html-preview](html1)", attachments: [html] })).toBe("Web preview")
-    expect(messagePreviewText({ content: "[alook-html-preview](html1)\n\n[alook-html-preview](html1)", attachments: [html] })).toBe("Web preview")
+    expect(
+      messagePreviewText({ content: "[alook-html-preview](html1)\n\n[alook-html-preview](html1)", attachments: [html] }),
+    ).toBe("Web preview")
     for (const content of ["[alook-html-preview](missing)", "[alook-html-preview](html1 \"title\")", "x[alook-html-preview](html1)"]) {
       expect(messagePreviewText({ content, attachments: [html] })).toContain("alook-html-preview")
     }

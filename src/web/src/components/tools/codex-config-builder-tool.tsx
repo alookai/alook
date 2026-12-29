@@ -127,7 +127,20 @@ export function CodexConfigBuilderWorkbench() {
                 <label htmlFor="codex-history-save" className="flex min-h-8 cursor-pointer items-center gap-2 text-xs"><Checkbox id="codex-history-save" checked={config.historyPersistence === "save-all"} onCheckedChange={(v) => updateConfig((p) => ({ ...p, historyPersistence: v ? "save-all" : "none" }))} /><span>Save <code>[history]</code></span></label>
                 {CODEX_FALLBACK_CHOICES.map((f) => <label key={f} htmlFor={`codex-fb-${f}`} className="flex min-h-8 cursor-pointer items-center gap-1.5 font-mono text-xs"><Checkbox id={`codex-fb-${f}`} checked={config.fallbackFilenames.includes(f)} onCheckedChange={() => toggleFallback(f)} /><span>{f}</span></label>)}
               </div>
-              <label htmlFor="codex-custom-provider" className="mt-1 flex min-h-8 cursor-pointer items-center gap-2 text-xs font-medium"><Checkbox id="codex-custom-provider" checked={config.useCustomProvider} onCheckedChange={(v) => updateConfig((p) => ({ ...p, useCustomProvider: Boolean(v) }))} /><span>Custom <code>[model_providers.&lt;id&gt;]</code> (<code>wire_api = &quot;responses&quot;</code> + <code>env_key</code>)</span></label>
+              <label
+                htmlFor="codex-custom-provider"
+                className="mt-1 flex min-h-8 cursor-pointer items-center gap-2 text-xs font-medium"
+              >
+                <Checkbox
+                  id="codex-custom-provider"
+                  checked={config.useCustomProvider}
+                  onCheckedChange={(v) => updateConfig((p) => ({ ...p, useCustomProvider: Boolean(v) }))}
+                />
+                <span>
+                  Custom <code>[model_providers.&lt;id&gt;]</code> (<code>wire_api = &quot;responses&quot;</code>
+                  {" + "}<code>env_key</code>)
+                </span>
+              </label>
               {config.useCustomProvider ? (
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <div className="flex flex-col gap-1"><Label htmlFor="codex-prov-id" className="text-xs">Provider ID</Label><Input id="codex-prov-id" value={config.providerId} onChange={(e) => updateConfig((p) => ({ ...p, providerId: e.target.value }))} className="h-8 font-mono text-xs" /></div>
@@ -162,7 +175,11 @@ export function CodexConfigBuilderWorkbench() {
             footer={splitProfiles.length > 0 ? (
               <div className="flex flex-col gap-3 p-4">
                 {splitProfiles.map((prof) => (
-                  <div key={prof.name} className="flex flex-col gap-2 rounded-xl bg-muted/25 p-4" data-testid="codex-split-profile-card">
+                  <div
+                    key={prof.name}
+                    className="flex flex-col gap-2 rounded-xl bg-muted/25 p-4"
+                    data-testid="codex-split-profile-card"
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-mono text-xs font-semibold">Extracted standalone profile: {prof.path}</span>
                       <Button type="button" variant="outline" size="sm" className={TOOL_ACTION_BTN} onClick={() => { void copyTextToClipboard(prof.content).then(() => setCopiedProfile(prof.name)).catch(() => {}) }}>{copiedProfile === prof.name ? <><Check className="size-3.5" aria-hidden="true" />Copied</> : <><Copy className="size-3.5" aria-hidden="true" />Copy profile</>}</Button>
@@ -177,7 +194,10 @@ export function CodexConfigBuilderWorkbench() {
       ) : (
         <div className={TOOL_SPLIT_CLASS}>
           <div className="flex min-w-0 flex-col">
-            <div className="flex items-center justify-between gap-2 bg-muted/20 px-4 py-2.5"><span className="font-heading text-sm font-semibold">7-layer Codex CLI precedence</span><Badge variant="secondary" className="font-mono text-xs">Layer 7 wins</Badge></div>
+            <div className="flex items-center justify-between gap-2 bg-muted/20 px-4 py-2.5">
+              <span className="font-heading text-sm font-semibold">7-layer Codex CLI precedence</span>
+              <Badge variant="secondary" className="font-mono text-xs">Layer 7 wins</Badge>
+            </div>
             <ol className="m-0 flex list-none flex-col gap-2 p-2" data-testid="codex-precedence-list">
               {CODEX_PRECEDENCE_LAYERS.map((layer) => (
                 <li key={layer.rank} className="flex items-start gap-2.5 px-4 py-2.5">

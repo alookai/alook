@@ -139,7 +139,7 @@ test.describe("actionable Inbox friend requests", () => {
 
       await open.click()
       await expect(bob.page).toHaveURL(/\/c\/me\/friends\?tab=new$/)
-      await expect(bob.page.getByRole("tab", { name: /New/ })).toHaveAttribute("aria-selected", "true")
+      await expect(bob.page.getByRole("tab", { name: /Requests/ })).toHaveAttribute("aria-selected", "true")
     } finally {
       await seedCancelFriendRequest("alice", friendshipId)
     }
@@ -287,7 +287,7 @@ test.describe("actionable Inbox friend requests", () => {
       const relation = acceptedBody.friends.find(friend => friend.userId === userId("alice"))
       const alice = acceptedBody.resources.profiles.find(profile => profile.id === relation?.userId)
       expect(alice).toBeDefined()
-      const allFriends = bob.page.getByRole("tabpanel", { name: "All", exact: true })
+      const allFriends = bob.page.getByRole("tabpanel", { name: "Friends", exact: true })
         .getByText("All friends — 1", { exact: true }).locator("..")
       await expect(allFriends).toHaveCount(1)
       const aliceRow = allFriends.getByRole("button", { name: `${alice!.name}#${alice!.discriminator}`, exact: true })

@@ -935,7 +935,10 @@ export function SettingsNotifications({
       {serverBots.length > 0 && (
         <Tabs value={botId ?? "__self__"} onValueChange={(v) => setSelectedBotId(v === "__self__" ? null : v)} className="mb-4 max-w-full">
           <div className="max-w-full overflow-x-auto scrollbar-none py-2 -my-2">
-            <TabsList size="sm" aria-label="Choose who to set notifications for" className="w-max max-w-none flex-nowrap">
+            <TabsList
+              size="sm" aria-label="Choose who to set notifications for"
+              className="w-max max-w-none flex-nowrap"
+            >
               <TabsTrigger value="__self__">You</TabsTrigger>
               {serverBots.map((bot) => <TabsTrigger key={bot.id} value={bot.id}>{bot.name}</TabsTrigger>)}
             </TabsList>
