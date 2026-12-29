@@ -19,13 +19,14 @@ import {
   DEFAULT_PERSONAL_STYLE_PACK,
   PERSONAL_PRESET_ATTR,
   PERSONAL_STYLE_ATTR,
+  THEME_PORTAL_HOST_ATTR,
   type PersonalPalettePresetId,
   type PersonalStylePack,
 } from "./registry-core"
 import { getLoadedThemePackBodyClass, isThemePackLoaded } from "./pack-registry-runtime"
 
 export const THEME_SCOPE_MODE_ATTR = "data-theme-mode"
-export const THEME_PORTAL_HOST_ATTR = "data-theme-portal-host"
+export { THEME_PORTAL_HOST_ATTR }
 
 const IMMUTABLE_THEME_TOKEN_SET: ReadonlySet<string> = new Set(IMMUTABLE_THEME_TOKENS)
 const SURFACE_ONLY_PALETTE_TOKENS: ReadonlySet<string> = new Set([

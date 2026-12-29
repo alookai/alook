@@ -2,7 +2,7 @@
 
 import { useEffect, type RefObject } from "react"
 import type { DesktopMaximizeButtonRect } from "@/lib/desktop-chrome/types"
-import { THEME_PORTAL_HOST_ATTR } from "@/lib/theme/pack-contract"
+import { THEME_PORTAL_HOST_ATTR } from "@/lib/theme/registry-core"
 
 const TOP_LAYER_OVERLAY_SELECTOR = [
   '[role="dialog"]',

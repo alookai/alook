@@ -17,7 +17,10 @@ const ROOT = resolve(import.meta.dirname, "../../..")
 const WEB_SRC = resolve(ROOT, "src/web/src")
 const MAXIMIZE_RECT_SYNC_PATH = "src/web/src/hooks/use-desktop-maximize-rect-sync.ts"
 const THEME_COLOR_SYNC_PATH = "src/web/src/components/theme/theme-color-sync.tsx"
-const PACK_CONTRACT_SPEC = "@/lib/theme/pack-contract"
+const PORTAL_HOST_ATTR_SPECS = new Set([
+  "@/lib/theme/registry-core",
+  "@/lib/theme/pack-contract",
+])
 const PORTAL_HOST_ATTR_SYMBOL = "THEME_PORTAL_HOST_ATTR"
 const ALLOWED_BODY_SUBTREE_ATTR_FILTER = new Set([
   "data-community-mobile-surface",
@@ -130,7 +133,8 @@ function verifyThemePortalHostAttrUsage(sf: ts.SourceFile, relPath: string): str
   let importedLocalName: string | null = null
   for (const stmt of sf.statements) {
     if (!ts.isImportDeclaration(stmt) || stmt.importClause?.isTypeOnly) continue
-    if (strLit(stmt.moduleSpecifier) !== PACK_CONTRACT_SPEC) continue
+    const spec = strLit(stmt.moduleSpecifier)
+    if (!spec || !PORTAL_HOST_ATTR_SPECS.has(spec)) continue
     const named = stmt.importClause?.namedBindings
     if (!named || !ts.isNamedImports(named)) continue
     for (const el of named.elements) {
@@ -149,7 +153,7 @@ function verifyThemePortalHostAttrUsage(sf: ts.SourceFile, relPath: string): str
     if (ts.isStringLiteralLike(node) && /data-(?:alook-)?theme-portal-host/.test(node.text)) {
       violations.push(
         `${relPath}:${lineOf(sf, node)} hardcodes portal host attribute string; `
-        + `use ${PORTAL_HOST_ATTR_SYMBOL} from "${PACK_CONTRACT_SPEC}"`,
+        + `use ${PORTAL_HOST_ATTR_SYMBOL} from "@/lib/theme/registry-core"`,
       )
     }
     if (
@@ -167,7 +171,7 @@ function verifyThemePortalHostAttrUsage(sf: ts.SourceFile, relPath: string): str
 
   if (!importedLocalName || !referencedInValueExpr) {
     violations.push(
-      `${relPath}: must import and reference ${PORTAL_HOST_ATTR_SYMBOL} from "${PACK_CONTRACT_SPEC}"`,
+      `${relPath}: must import and reference ${PORTAL_HOST_ATTR_SYMBOL} from "@/lib/theme/registry-core"`,
     )
   }
   return violations
@@ -408,7 +412,7 @@ describe("desktop keep-alive and idle-listener hygiene contract", () => {
     ).toBeGreaterThanOrEqual(2)
 
     const goodPortalHostAttr = `
-      import { THEME_PORTAL_HOST_ATTR } from "@/lib/theme/pack-contract"
+      import { THEME_PORTAL_HOST_ATTR } from "@/lib/theme/registry-core"
       const SEL = \`[\${THEME_PORTAL_HOST_ATTR}]\`
       export const x = SEL
     `

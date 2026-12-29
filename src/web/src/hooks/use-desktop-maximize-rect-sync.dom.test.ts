@@ -1,4 +1,4 @@
-import { createElement } from "react"
+import { createElement, type ComponentProps } from "react"
 import { createPortal } from "react-dom"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, render, renderHook } from "@/test/react-dom-harness"
@@ -228,11 +228,11 @@ describe("useDesktopMaximizeRectSync", () => {
 
     function Harness({ open }: { open: boolean }) {
       useDesktopMaximizeRectSync({ enabled: true, buttonRef, reportRect })
-      return createElement(
-        ThemeScopeProvider,
-        { scope },
-        createElement(ScopedModal, { open }),
-      )
+      const providerProps: ComponentProps<typeof ThemeScopeProvider> = {
+        scope,
+        children: createElement(ScopedModal, { open }),
+      }
+      return createElement(ThemeScopeProvider, providerProps)
     }
 
     const view = render(createElement(Harness, { open: false }))
