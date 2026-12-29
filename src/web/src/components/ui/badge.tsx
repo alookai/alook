@@ -16,6 +16,7 @@ const badgeVariants = cva(
           "bg-control-destructive text-destructive focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 [a]:hover:bg-control-destructive-hover",
         outline:
           "border-border text-foreground [a]:hover:bg-muted [a]:hover:text-muted-foreground",
+        gold: "relative border-warning/35 bg-warning/15 text-warning",
         ghost:
           "hover:bg-muted hover:text-muted-foreground",
         link: "text-primary underline-offset-4 hover:underline",
@@ -43,7 +44,7 @@ function Badge({
     ),
     render,
     state: {
-      slot: "badge",
+      slot: variant === "gold" ? "gold-badge" : "badge",
       variant,
     },
   })

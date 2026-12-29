@@ -32,6 +32,7 @@ export function HeroSection({
   webCtaLabel,
   secondaryCta,
   desktopBenefitNote,
+  desktopBenefitBadgeClassName,
   ctaFootnote,
   headlineClassName,
   headlineStyle,
@@ -59,6 +60,7 @@ export function HeroSection({
   webCtaLabel?: string;
   secondaryCta?: HeroSecondaryCta | null;
   desktopBenefitNote?: ReactNode;
+  desktopBenefitBadgeClassName?: string;
   ctaFootnote?: ReactNode;
   headlineClassName?: string;
   headlineStyle?: CSSProperties;
@@ -300,29 +302,16 @@ export function HeroSection({
         {/* CTA */}
         <div className="hero-ctas mt-8 shrink-0 flex flex-wrap items-center justify-center gap-3">
           {primaryCtaMode === "download" ? (
-            <div
-              className={cn(
-                "flex flex-col items-center gap-2 sm:flex-row sm:gap-3",
-                desktopBenefitNote ? "sm:items-end" : "sm:items-center",
-              )}
-            >
-              <div className="inline-flex flex-col items-center gap-1.5">
-                {desktopBenefitNote && (
-                  <p
-                    data-testid="hero-desktop-benefit-note"
-                    className="px-1 text-center text-xs font-medium leading-none tracking-tight"
-                    style={{ color: "var(--landing-text-muted)" }}
-                  >
-                    {desktopBenefitNote}
-                  </p>
-                )}
-                <HeroDownloadCta
-                  fallbackLabel={primaryCtaLabel ?? m.home_hero_download_cta()}
-                  highlight={highlightPrimaryCta}
-                  className={ctaSizingClassName}
-                  {...primaryHoverHandlers}
-                />
-              </div>
+            <div className="flex flex-col items-center gap-2 sm:flex-row sm:items-center sm:gap-3">
+              <HeroDownloadCta
+                fallbackLabel={primaryCtaLabel ?? m.home_hero_download_cta()}
+                highlight={highlightPrimaryCta}
+                benefitBadge={desktopBenefitNote}
+                benefitBadgeClassName={desktopBenefitBadgeClassName}
+                benefitBadgeTestId="hero-desktop-benefit-note"
+                className={ctaSizingClassName}
+                {...primaryHoverHandlers}
+              />
               {appEntranceCta}
             </div>
           ) : (
