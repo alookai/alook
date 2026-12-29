@@ -13984,6 +13984,18 @@
       "source": "src/storybook/stories/business/invite-dialog.stories.tsx"
     },
     {
+      "id": "web-business-invite-dialog--permanent-invite-open",
+      "title": "Web/Business/Invite dialog",
+      "name": "Permanent Invite Open",
+      "source": "src/storybook/stories/business/invite-dialog.stories.tsx"
+    },
+    {
+      "id": "web-business-invite-dialog--expiring-invite-open",
+      "title": "Web/Business/Invite dialog",
+      "name": "Expiring Invite Open",
+      "source": "src/storybook/stories/business/invite-dialog.stories.tsx"
+    },
+    {
       "id": "web-business-loading-and-errors--resolving",
       "title": "Web/Business/Loading and errors",
       "name": "Resolving",
