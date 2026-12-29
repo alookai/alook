@@ -4,6 +4,8 @@
 @source "../stories/**/*.{ts,tsx}";
 @source "../../web/src/**/*.{ts,tsx}";
 @source "../../web/blog/src/**/*.{ts,tsx}";
+@source "../../web/blog/src/content/**/*.mdx";
+@source "../../web/blog/mdx-components.tsx";
 
 body {
   color: var(--foreground);

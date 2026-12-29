@@ -1,8 +1,11 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { compile } from "@tailwindcss/node"
+import ts from "typescript"
 import { describe, expect, it } from "vitest"
+import { parseTsFixture } from "./ts-scan-utils"
 
 const webRoot = path.resolve(import.meta.dirname, "../../..")
 const srcRoot = path.join(webRoot, "src")
@@ -675,12 +678,29 @@ describe("Tailwind v4 @source coverage contract", () => {
     ).toBeGreaterThan(0)
   })
 
-  it("aliases every route *-utilities.css sheet to preview/empty.css in Storybook", () => {
+  it("stubs every route *-utilities.css sheet via shared Vite resolveId plugin in Storybook", async () => {
     const storybookRoot = path.resolve(webRoot, "../storybook")
-    const configFiles = [
-      path.join(storybookRoot, ".storybook/main.ts"),
-      path.join(storybookRoot, "vitest.config.ts"),
-    ]
+    const pluginModulePath = path.join(storybookRoot, "preview/zone-utilities-alias.ts")
+    const expectedEmptyCss = path.join(storybookRoot, "preview/empty.css").replaceAll("\\", "/")
+
+    const { storybookResolveAliases, stubStorybookZoneUtilitiesPlugin } = (await import(
+      pathToFileURL(pluginModulePath).href
+    )) as {
+      storybookResolveAliases: Array<{ find: string; replacement: string }>
+      stubStorybookZoneUtilitiesPlugin: () => {
+        enforce: string
+        resolveId: (id: string, importer?: string) => string | null
+      }
+    }
+
+    expect(storybookResolveAliases).toEqual([
+      { find: "@", replacement: srcRoot },
+      { find: "@blog", replacement: blogSrcRoot },
+    ])
+
+    const plugin = stubStorybookZoneUtilitiesPlugin()
+    expect(plugin.enforce).toBe("pre")
+
     const utilityImports = [
       "@/app/public-utilities.css",
       "@/app/community-utilities.css",
@@ -688,31 +708,68 @@ describe("Tailwind v4 @source coverage contract", () => {
       "./blog-utilities.css",
       "./blog/blog-utilities.css",
       "../guides-utilities.css",
+      "..\\guides-utilities.css",
     ]
-    const aliasRe =
-      /\{\s*find:\s*(?:"([^"]+)"|\/((?:\\\/|[^/])+)\/),\s*replacement:\s*resolve\([^)]*empty\.css"\),?\s*\}/g
-
-    for (const configPath of configFiles) {
-      const source = readFileSync(configPath, "utf8")
-      const matchers: Array<(specifier: string) => boolean> = []
-      for (const match of source.matchAll(aliasRe)) {
-        if (match[1]) {
-          const exact = match[1]
-          matchers.push((specifier) => specifier === exact)
-        } else if (match[2]) {
-          const re = new RegExp(match[2])
-          matchers.push(
-            (specifier) => re.test(specifier) && specifier.replace(re, "/empty.css") === "/empty.css",
-          )
-        }
-      }
-      const relConfig = path.relative(path.resolve(webRoot, "../.."), configPath)
-      for (const specifier of utilityImports) {
-        expect(
-          matchers.some((fn) => fn(specifier)),
-          `${relConfig} must alias ${specifier} to preview/empty.css`,
-        ).toBe(true)
-      }
+    for (const specifier of utilityImports) {
+      expect(plugin.resolveId(specifier), specifier).toBe(expectedEmptyCss)
+      expect(plugin.resolveId(`${specifier}?inline`), `${specifier}?inline`).toBe(
+        `${expectedEmptyCss}?inline`,
+      )
+      expect(plugin.resolveId(`${specifier}?t=123`), `${specifier}?t=123`).toBe(
+        `${expectedEmptyCss}?t=123`,
+      )
     }
+
+    const nonZoneImports = [
+      "tailwindcss/utilities.css",
+      "@/app/community-globals.css",
+      "@/app/community-preview.css",
+      "./settings-shell.module.css",
+      "node_modules/pkg/foo-utilities.css",
+    ]
+    for (const specifier of nonZoneImports) {
+      expect(plugin.resolveId(specifier), specifier).toBeNull()
+    }
+    expect(plugin.resolveId("./foo-utilities.css", "/repo/node_modules/pkg/index.js")).toBeNull()
+
+    const configFiles = [
+      path.join(storybookRoot, ".storybook/main.ts"),
+      path.join(storybookRoot, "vitest.config.ts"),
+    ]
+    for (const configPath of configFiles) {
+      const sf = parseTsFixture(readFileSync(configPath, "utf8"), configPath)
+      const importedFromSsot = new Set<string>()
+      let callsPlugin = false
+      const visit = (node: ts.Node): void => {
+        if (
+          ts.isImportDeclaration(node)
+          && ts.isStringLiteral(node.moduleSpecifier)
+          && node.moduleSpecifier.text.endsWith("preview/zone-utilities-alias.ts")
+          && node.importClause?.namedBindings
+          && ts.isNamedImports(node.importClause.namedBindings)
+        ) {
+          for (const el of node.importClause.namedBindings.elements) {
+            importedFromSsot.add(el.name.text)
+          }
+        }
+        if (
+          ts.isCallExpression(node)
+          && ts.isIdentifier(node.expression)
+          && node.expression.text === "stubStorybookZoneUtilitiesPlugin"
+        ) {
+          callsPlugin = true
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(sf)
+      const relConfig = path.relative(path.resolve(webRoot, "../.."), configPath)
+      expect(importedFromSsot.has("stubStorybookZoneUtilitiesPlugin"), relConfig).toBe(true)
+      expect(importedFromSsot.has("storybookResolveAliases"), relConfig).toBe(true)
+      expect(callsPlugin, `${relConfig} must invoke stubStorybookZoneUtilitiesPlugin()`).toBe(true)
+    }
+
+    const stylesCss = readFileSync(path.join(storybookRoot, "preview/styles.css"), "utf8")
+    expect(stylesCss).toContain('@source "../../web/blog/src/content/**/*.mdx";')
+    expect(stylesCss).toContain('@source "../../web/blog/mdx-components.tsx";')
   })
 })
