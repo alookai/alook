@@ -39,8 +39,8 @@ import { app } from "../../app"
 
 const SECRET = "bots-session-test-secret"
 const req = createRouteRequester(app, SECRET, { token: "tok_sess" })
-const envWithWs = (payload: Record<string, unknown>) =>
-  makeApiEnv(SECRET, { wsFetch: vi.fn(async () => Response.json(payload)) })
+const envWithWs = (payload: Record<string, unknown>, status = 200) =>
+  makeApiEnv(SECRET, { wsFetch: vi.fn(async () => Response.json(payload, { status })) })
 
 const READY_WAKE_CTX = {
   state: "ready",

@@ -286,6 +286,10 @@ test('runHomeModuleRoutesProbe warms all five /c/me/* module routes and exercise
   assert.ok(traced.includes('click:[data-testid="machine-help-gallery"] button:has-text("Next")'))
   assert.ok(traced.includes('press:Escape'))
   assert.ok(traced.includes('waitFor:[data-testid="machine-help-gallery"]:hidden'))
+  assert.ok(traced.includes('click:[data-testid="privacy-tab-triggers"]:visible'))
+  assert.ok(traced.includes('click:[data-testid="local-triggers-info-trigger"]:visible'))
+  assert.ok(traced.includes('waitFor:[data-testid="local-triggers-info-popover"]:visible'))
+  assert.ok(traced.includes('waitFor:[data-testid="local-triggers-info-popover"]:hidden'))
 })
 
 test('runDocsSheetProbe opens 50KB Doc card, verifies 0 cover/iframe/Tiptap/micromark leaks, and returns to largeCh', async () => {

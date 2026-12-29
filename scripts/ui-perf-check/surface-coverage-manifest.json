@@ -5,6 +5,9 @@
   "maxPrimitiveWrapperCount": 6,
   "maxUnexercisedOverlayBacklogCount": 16,
   "runtimeMapped": {
+    "overlay:src/web/src/components/community/bots/bot-local-triggers-panel.tsx": [
+      "home_module_routes"
+    ],
     "overlay:src/web/src/components/community/channels/channel-pinned-bar.tsx": [
       "mobile_viewport"
     ],
@@ -141,6 +144,10 @@
     ]
   },
   "runtimeOverlaySelectors": {
+    "overlay:src/web/src/components/community/bots/bot-local-triggers-panel.tsx": [
+      "[data-testid=\"local-triggers-info-trigger\"]",
+      "[data-testid=\"local-triggers-info-popover\"]"
+    ],
     "overlay:src/web/src/components/community/channels/channel-pinned-bar.tsx": [
       "[data-channel-pinned-dialog]"
     ],

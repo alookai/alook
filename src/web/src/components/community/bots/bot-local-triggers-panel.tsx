@@ -15,6 +15,7 @@ function LocalTriggersInfoPopover() {
         openOnHover
         delay={150}
         render={<Button variant="ghost" size="sm" type="button" />}
+        data-testid="local-triggers-info-trigger"
         className="max-sm:-ml-2 min-h-11 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:min-h-7 sm:h-7"
       >
         <Monitor aria-hidden="true" className="size-3.5 shrink-0" />
@@ -23,6 +24,7 @@ function LocalTriggersInfoPopover() {
       <PopoverContent
         side="bottom"
         align="start"
+        data-testid="local-triggers-info-popover"
         className="flex w-[min(22rem,calc(var(--app-safe-width)-2rem))] flex-col gap-3 p-4"
       >
         <PopoverTitle className="text-sm font-semibold leading-tight">

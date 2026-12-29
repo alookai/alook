@@ -60,21 +60,21 @@ export const LocalTriggerCommandSchema = z.strictObject({
   operation: LocalTriggerOperationSchema,
 });
 
-export const LocalTriggerErrorCodeSchema = z.enum([
+export const LocalTriggerRpcErrorCodeSchema = z.enum([
   "TRIGGER_NOT_FOUND",
   "BOT_NOT_FOUND",
   "TRIGGER_UNAVAILABLE",
   "INVALID_REQUEST",
 ]);
 
-export const LocalTriggerResultSchema = z.discriminatedUnion("status", [
+export const LocalTriggerRpcResultSchema = z.discriminatedUnion("status", [
   z.strictObject({
     status: z.literal("complete"),
     triggers: z.array(LocalTriggerSummarySchema).max(LOCAL_TRIGGERS_MAX_PER_BOT),
   }),
   z.strictObject({
     status: z.literal("error"),
-    code: LocalTriggerErrorCodeSchema,
+    code: LocalTriggerRpcErrorCodeSchema,
     triggers: z.array(LocalTriggerSummarySchema).max(LOCAL_TRIGGERS_MAX_PER_BOT).optional(),
   }),
 ]);
@@ -83,7 +83,7 @@ export const LocalTriggerResultFrameSchema = z.strictObject({
   type: z.literal("local_triggers_result"),
   botId: z.string().min(1).max(128),
   requestId: z.string().min(1).max(128),
-  result: LocalTriggerResultSchema,
+  result: LocalTriggerRpcResultSchema,
 });
 
 export const LocalTriggersResponseSchema = z.strictObject({
@@ -95,7 +95,7 @@ export type LocalTriggerSummary = z.infer<typeof LocalTriggerSummarySchema>;
 export type LocalTriggerOperation = z.infer<typeof LocalTriggerOperationSchema>;
 export type LocalTriggerRequest = z.infer<typeof LocalTriggerRequestSchema>;
 export type LocalTriggerCommand = z.infer<typeof LocalTriggerCommandSchema>;
-export type LocalTriggerErrorCode = z.infer<typeof LocalTriggerErrorCodeSchema>;
-export type LocalTriggerResult = z.infer<typeof LocalTriggerResultSchema>;
+export type LocalTriggerRpcErrorCode = z.infer<typeof LocalTriggerRpcErrorCodeSchema>;
+export type LocalTriggerRpcResult = z.infer<typeof LocalTriggerRpcResultSchema>;
 export type LocalTriggerResultFrame = z.infer<typeof LocalTriggerResultFrameSchema>;
 export type LocalTriggersResponse = z.infer<typeof LocalTriggersResponseSchema>;

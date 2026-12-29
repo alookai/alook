@@ -3,7 +3,7 @@ import {
   assertNever,
   type DaemonImTriggerConfig,
   type LocalTriggerOperation,
-  type LocalTriggerResult,
+  type LocalTriggerRpcResult,
 } from "@alook/shared";
 import type { MachineAccountsService } from "../accounts/account-service.js";
 import type { DaemonLocalClonesRuntime } from "../clones/daemon-runtime.js";
@@ -178,11 +178,11 @@ async function executeLocalTriggersOperation(
   localTriggers: Pick<LocalTriggerManager, "status" | "start" | "stop" | "delete">,
   botId: string,
   operation: LocalTriggerOperation,
-): Promise<LocalTriggerResult> {
-  const listNow = () =>
-    (localTriggers.status(botId) as {
-      triggers: Extract<LocalTriggerResult, { status: "complete" }>["triggers"];
-    }).triggers;
+): Promise<LocalTriggerRpcResult> {
+  const listNow = () => {
+    const snap = localTriggers.status(botId);
+    return "triggers" in snap ? snap.triggers : [];
+  };
   try {
     switch (operation.action) {
       case "list":

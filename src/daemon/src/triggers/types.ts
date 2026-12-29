@@ -102,11 +102,7 @@ export const EMPTY_TRIGGER_STATS: Pick<
   skippedOverlaps: 0,
 };
 
-export type LocalTriggerSummary = Omit<LocalTriggerRecord, "sourceSha256" | "sourceBytes" | "lastFiredDedupeKey"> & {
-  running: boolean;
-  inFlight: boolean;
-  nextRunAt: string | null;
-};
+export type { LocalTriggerSummary } from "@alook/shared";
 
 export type LocalTriggerDetail = LocalTriggerRecord & {
   running: boolean;

@@ -4,7 +4,7 @@ import friendsPageSource from "../social/friends-page.tsx?raw"
 import friendsSkeletonSource from "../social/friends-page-skeleton.tsx?raw"
 import botListViewSource from "../bots/bot-list-view.tsx?raw"
 import machineListSource from "../machines/machine-list.tsx?raw"
-import botPiiPanelSource from "../bots/bot-pii-panel.tsx?raw"
+import botPrivacyPanelShellSource from "../bots/bot-privacy-panel-shell.tsx?raw"
 import serverRailSource from "./rail/server-rail.tsx?raw"
 import communityPreviewCss from "../../../app/community-preview.css?raw"
 import memberListSource from "../members/member-list.tsx?raw"
@@ -17,7 +17,7 @@ describe("Community scrollable list edge fade contract", () => {
     ["Friends skeleton", friendsSkeletonSource],
     ["My Bots list", botListViewSource],
     ["Machines list", machineListSource],
-    ["Privacy panel", botPiiPanelSource],
+    ["Privacy panel", botPrivacyPanelShellSource],
     ["Channel sidebar", channelSidebarSource],
     ["Member list", memberListSource],
   ])("applies vertical scroll fade to %s", (_label, source) => {

@@ -906,6 +906,28 @@ export async function runHomeModuleRoutesProbe({
     await settleFramesFn(page, 2)
   }
 
+  const exerciseLocalTriggersPopover = async () => {
+    const tab = page.locator('[data-testid="privacy-tab-triggers"]:visible').first()
+    if ((await tab.count()) === 0) return
+    await tab.click()
+    await settleFramesFn(page, 2)
+    const trigger = page.locator('[data-testid="local-triggers-info-trigger"]:visible').first()
+    if ((await trigger.count()) === 0) return
+    const popover = page.locator('[data-testid="local-triggers-info-popover"]').first()
+    await trigger.click()
+    if (typeof popover.waitFor === 'function') {
+      await popover.waitFor({ state: 'visible', timeout: 8000 })
+    }
+    await settleFramesFn(page, 2)
+    if (page.keyboard) {
+      await page.keyboard.press('Escape')
+    }
+    if (typeof popover.waitFor === 'function') {
+      await popover.waitFor({ state: 'hidden', timeout: 5000 })
+    }
+    await settleFramesFn(page, 2)
+  }
+
   const navigateRoute = async ({ href, loc }) => {
     await loc.click()
     await page.waitForFunction(
@@ -916,6 +938,9 @@ export async function runHomeModuleRoutesProbe({
     await settleFramesFn(page, 2)
     if (href === '/c/me/machines') {
       await exerciseMachineHelpGallery()
+    }
+    if (href === '/c/me/privacy') {
+      await exerciseLocalTriggersPopover()
     }
   }
 
