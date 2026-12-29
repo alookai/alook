@@ -621,18 +621,10 @@ pub(crate) fn rollback_managed_current_pointer_to_previous(
     })
 }
 
-pub(crate) fn write_managed_current_pointer_floor_only(managed_root: &Path, pointer: &ManagedCurrentPointer) -> Result<(), String> {
-    write_managed_current_pointer_with_floor(managed_root, pointer, false)
-}
-
 pub(crate) fn write_managed_current_pointer(managed_root: &Path, pointer: &ManagedCurrentPointer) -> Result<(), String> {
-    write_managed_current_pointer_with_floor(managed_root, pointer, true)
-}
-
-fn write_managed_current_pointer_with_floor(managed_root: &Path, pointer: &ManagedCurrentPointer, enforce_floor: bool) -> Result<(), String> {
     if pointer.schema_version != 1 { return Err("current.json schemaVersion must be 1".to_string()); }
     if parse_managed_semver(&pointer.current_slot).is_none() || parse_managed_semver(&pointer.min_security_version).is_none() { return Err("invalid semver in current.json".to_string()); }
-    if enforce_floor && !managed_semver_gte(&pointer.current_slot, &pointer.min_security_version)? { return Err("currentSlot cannot be below minSecurityVersion".to_string()); }
+    if !managed_semver_gte(&pointer.current_slot, &pointer.min_security_version)? { return Err("currentSlot cannot be below minSecurityVersion".to_string()); }
     let mut bytes = serde_json::to_vec_pretty(pointer).map_err(|err| format!("failed serializing current.json: {err}"))?;
     bytes.push(b'\n');
     write_private_bytes_atomic(&managed_current_json_path(managed_root), &bytes)
@@ -2038,7 +2030,6 @@ pub(crate) fn build_no_redirect_http_client() -> Result<reqwest::Client, String>
         .map_err(|err| format!("failed constructing HTTP client: {err}"))
 }
 
-#[cfg(any(windows, test))]
 pub(crate) fn sha256_file_hex(path: &Path) -> Result<String, String> {
     let mut file = File::open(path)
         .map_err(|err| format!("failed opening {} for hashing: {err}", path.display()))?;
@@ -2062,92 +2053,38 @@ pub(crate) fn sha256_file_hex(path: &Path) -> Result<String, String> {
     Ok(hex)
 }
 
-/// Write space-free POSIX wrapper `<managedRoot>/bin/alook` (`0755`).
-/// Returns `(wrapper_path, changed)` where `changed` is `false` on an unchanged warm re-run.
-#[cfg(any(not(windows), test))]
-pub(crate) fn install_posix_cli_wrapper(managed_root: &Path) -> Result<(PathBuf, bool), String> {
+pub(crate) const BUNDLED_CLI_SHIM_NAME: &str = if cfg!(windows) {
+    "alook-cli-shim.exe"
+} else {
+    "alook-cli-shim"
+};
+
+pub(crate) const DEPLOYED_CLI_SHIM_NAME: &str = if cfg!(windows) {
+    "alook.exe"
+} else {
+    "alook"
+};
+
+/// Deploy and verify the bundled `alook-cli-shim` binary into `<managedRoot>/bin/alook[.exe]`.
+/// Atomically replaces legacy shell wrappers or outdated shims and verifies SHA-256 + `0755` on Unix.
+/// Returns `(deployed_path, changed)` where `changed` is `false` on an unchanged warm re-run.
+pub(crate) fn install_and_verify_cli_shim(
+    bundled_shim: &Path,
+    managed_root: &Path,
+) -> Result<(PathBuf, bool), String> {
+    let bundled_meta = fs::symlink_metadata(bundled_shim)
+        .map_err(|err| format!("bundled {BUNDLED_CLI_SHIM_NAME} missing: {err}"))?;
+    if bundled_meta.file_type().is_symlink() || !bundled_meta.is_file() {
+        return Err(format!(
+            "bundled {BUNDLED_CLI_SHIM_NAME} must be a regular non-symlink file"
+        ));
+    }
+    let expected_hash = sha256_file_hex(bundled_shim)?;
     let bin_dir = managed_bin_dir(managed_root);
     ensure_private_dir(&bin_dir)?;
-    let wrapper_path = bin_dir.join("alook");
-    let script = r#"#!/bin/sh
-set -eu
-ROOT="${ALOOK_MANAGED_ROOT:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)}"
-PTR="$ROOT/current.json"
-if [ ! -f "$PTR" ]; then
-  echo "alook: missing managed runtime pointer: $PTR" >&2
-  exit 1
-fi
-unset NODE_OPTIONS NODE_PATH NODE_INSPECT NODE_INSPECT_RESUME_ON_START LD_PRELOAD LD_LIBRARY_PATH APPDIR APPIMAGE
-for var in $(env | awk -F= '/^DYLD_/{print $1}'); do
-  unset "$var"
-done
-if [ -n "${NODE_EXTRA_CA_CERTS:-}" ]; then
-  if [ -L "$NODE_EXTRA_CA_CERTS" ] || [ ! -f "$NODE_EXTRA_CA_CERTS" ]; then
-    unset NODE_EXTRA_CA_CERTS
-  fi
-fi
-NODE_VER=$(sed -n 's/.*"nodeVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$PTR" | head -n 1)
-CUR_SLOT=$(sed -n 's/.*"currentSlot"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$PTR" | head -n 1)
-PREV_SLOT=$(sed -n 's/.*"previousSlot"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$PTR" | head -n 1)
-MIN_SEC=$(sed -n 's/.*"minSecurityVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$PTR" | head -n 1)
-semver_ge() {
-  a="${1#v}"; b="${2#v}"
-  [ -z "$b" ] && return 1
-  [ -z "$a" ] && return 1
-  a="${a%%+*}"; b="${b%%+*}"
-  a_main="${a%%-*}"; b_main="${b%%-*}"
-  a_pre=""; b_pre=""
-  [ "$a" != "$a_main" ] && a_pre="${a#*-}"
-  [ "$b" != "$b_main" ] && b_pre="${b#*-}"
-  IFS=.; set -- $a_main; a1="${1:-0}"; a2="${2:-0}"; a3="${3:-0}"
-  set -- $b_main; b1="${1:-0}"; b2="${2:-0}"; b3="${3:-0}"; unset IFS
-  case "$a1$a2$a3$b1$b2$b3" in *[!0-9]*) return 1 ;; esac
-  [ "$a1" -gt "$b1" ] && return 0; [ "$a1" -lt "$b1" ] && return 1
-  [ "$a2" -gt "$b2" ] && return 0; [ "$a2" -lt "$b2" ] && return 1
-  [ "$a3" -gt "$b3" ] && return 0; [ "$a3" -lt "$b3" ] && return 1
-  [ -z "$a_pre" ] && return 0
-  [ -z "$b_pre" ] && return 1
-  while [ -n "$a_pre" ] || [ -n "$b_pre" ]; do
-    [ -z "$a_pre" ] && return 1
-    [ -z "$b_pre" ] && return 0
-    ap="${a_pre%%.*}"; bp="${b_pre%%.*}"
-    if [ "$ap" = "$a_pre" ]; then a_pre=""; else a_pre="${a_pre#*.}"; fi
-    if [ "$bp" = "$b_pre" ]; then b_pre=""; else b_pre="${b_pre#*.}"; fi
-    [ "$ap" = "$bp" ] && continue
-    case "$ap" in *[!0-9]*|"") a_num=0 ;; *) a_num=1 ;; esac
-    case "$bp" in *[!0-9]*|"") b_num=0 ;; *) b_num=1 ;; esac
-    if [ "$a_num" -eq 1 ] && [ "$b_num" -eq 1 ]; then
-      [ "$ap" -gt "$bp" ] && return 0 || return 1
-    elif [ "$a_num" -eq 1 ]; then
-      return 1
-    elif [ "$b_num" -eq 1 ]; then
-      return 0
-    else
-      [ "$(printf '%s\n%s\n' "$ap" "$bp" | LC_ALL=C sort | head -n 1)" = "$bp" ] && return 0 || return 1
-    fi
-  done
-  return 0
-}
-NODE_BIN="$ROOT/node/v${NODE_VER#v}/bin/node"
-SLOT_ID=""
-ENTRY=""
-if [ -n "$CUR_SLOT" ] && semver_ge "$CUR_SLOT" "$MIN_SEC" && [ -f "$ROOT/slots/$CUR_SLOT/dist/cli/index.js" ]; then
-  SLOT_ID="$CUR_SLOT"
-  ENTRY="$ROOT/slots/$SLOT_ID/dist/cli/index.js"
-elif [ -n "$PREV_SLOT" ] && semver_ge "$PREV_SLOT" "$MIN_SEC" && [ -f "$ROOT/slots/$PREV_SLOT/dist/cli/index.js" ]; then
-  SLOT_ID="$PREV_SLOT"
-  ENTRY="$ROOT/slots/$SLOT_ID/dist/cli/index.js"
-fi
-if [ ! -x "$NODE_BIN" ] || [ ! -f "$ENTRY" ]; then
-  echo "alook: managed runtime slot unavailable under $ROOT" >&2
-  exit 1
-fi
-export ALOOK_INSTALL_SOURCE="managed-slot"
-export ALOOK_MANAGED_ROOT="$ROOT"
-export ALOOK_DAEMON_SLOT_ID="$SLOT_ID"
-exec "$NODE_BIN" --use-system-ca "$ENTRY" "$@"
-"#;
-    let already_up_to_date = match fs::symlink_metadata(&wrapper_path) {
+    let target = bin_dir.join(DEPLOYED_CLI_SHIM_NAME);
+
+    let already_up_to_date = match fs::symlink_metadata(&target) {
         Ok(meta) if !meta.file_type().is_symlink() && meta.is_file() => {
             let perms_ok = {
                 #[cfg(unix)]
@@ -2160,56 +2097,28 @@ exec "$NODE_BIN" --use-system-ca "$ENTRY" "$@"
                     true
                 }
             };
-            perms_ok && fs::read(&wrapper_path).ok().as_deref() == Some(script.as_bytes())
+            perms_ok && sha256_file_hex(&target).ok().as_deref() == Some(expected_hash.as_str())
         }
         _ => false,
     };
-    if already_up_to_date {
-        return Ok((wrapper_path, false));
-    }
-    write_private_bytes_atomic(&wrapper_path, script.as_bytes())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&wrapper_path, fs::Permissions::from_mode(0o755))
-            .map_err(|err| format!("failed setting 0755 on {}: {err}", wrapper_path.display()))?;
-    }
-    Ok((wrapper_path, true))
-}
-
-/// Deploy and verify the bundled Windows `alook-cli-shim.exe` into `<managedRoot>/bin/alook.exe`.
-/// Returns `(deployed_path, changed)` where `changed` is `false` when target already matched SHA-256.
-#[cfg(any(windows, test))]
-pub(crate) fn install_and_verify_windows_cli_shim(
-    bundled_shim: &Path,
-    managed_root: &Path,
-) -> Result<(PathBuf, bool), String> {
-    let bundled_meta = fs::symlink_metadata(bundled_shim)
-        .map_err(|err| format!("bundled alook-cli-shim.exe missing: {err}"))?;
-    if bundled_meta.file_type().is_symlink() || !bundled_meta.is_file() {
-        return Err("bundled alook-cli-shim.exe must be a regular non-symlink file".to_string());
-    }
-    let expected_hash = sha256_file_hex(bundled_shim)?;
-    let bin_dir = managed_bin_dir(managed_root);
-    ensure_private_dir(&bin_dir)?;
-    let target = bin_dir.join("alook.exe");
-
-    let needs_copy = match fs::symlink_metadata(&target) {
-        Ok(meta) if !meta.file_type().is_symlink() && meta.is_file() => {
-            sha256_file_hex(&target).ok().as_deref() != Some(expected_hash.as_str())
-        }
-        _ => true,
-    };
-    if needs_copy {
+    if !already_up_to_date {
         let bytes = fs::read(bundled_shim)
-            .map_err(|err| format!("failed reading bundled alook-cli-shim.exe: {err}"))?;
+            .map_err(|err| format!("failed reading bundled {BUNDLED_CLI_SHIM_NAME}: {err}"))?;
         write_private_bytes_atomic(&target, &bytes)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o755))
+                .map_err(|err| format!("failed setting 0755 on {}: {err}", target.display()))?;
+        }
     }
     let deployed_hash = sha256_file_hex(&target)?;
     if deployed_hash != expected_hash {
-        return Err("deployed alook.exe failed SHA-256 verification".to_string());
+        return Err(format!(
+            "deployed {DEPLOYED_CLI_SHIM_NAME} failed SHA-256 verification"
+        ));
     }
-    Ok((target, needs_copy))
+    Ok((target, !already_up_to_date))
 }
 
 #[cfg(windows)]
@@ -2552,38 +2461,31 @@ mod tests {
         assert_eq!(keys, vec!["NODE_EXTRA_CA_CERTS", "PATH"]);
 
         let managed = root.join("runtime");
-        let (posix_wrapper, posix_changed_first) = install_posix_cli_wrapper(&managed).unwrap();
-        assert!(posix_wrapper.is_file());
-        assert!(posix_changed_first);
-        let (posix_wrapper_again, posix_changed_second) =
-            install_posix_cli_wrapper(&managed).unwrap();
-        assert_eq!(posix_wrapper_again, posix_wrapper);
-        assert!(!posix_changed_second);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&posix_wrapper, fs::Permissions::from_mode(0o644)).unwrap();
-            let (_, posix_changed_after_chmod) = install_posix_cli_wrapper(&managed).unwrap();
-            assert!(posix_changed_after_chmod);
-            assert_eq!(
-                fs::metadata(&posix_wrapper).unwrap().permissions().mode() & 0o777,
-                0o755
-            );
-        }
-
-        let fake_bundled = root.join("alook-cli-shim.exe");
-        fs::write(&fake_bundled, b"MZ-signed-shim-payload").unwrap();
-        let (deployed, win_changed_first) =
-            install_and_verify_windows_cli_shim(&fake_bundled, &managed).unwrap();
-        assert!(win_changed_first);
+        let fake_bundled = root.join(BUNDLED_CLI_SHIM_NAME);
+        fs::write(&fake_bundled, b"\x7fELF-signed-shim-payload").unwrap();
+        let (deployed, changed_first) =
+            install_and_verify_cli_shim(&fake_bundled, &managed).unwrap();
+        assert!(changed_first);
         assert_eq!(
             sha256_file_hex(&deployed).unwrap(),
             sha256_file_hex(&fake_bundled).unwrap()
         );
-        let (deployed_again, win_changed_second) =
-            install_and_verify_windows_cli_shim(&fake_bundled, &managed).unwrap();
+        let (deployed_again, changed_second) =
+            install_and_verify_cli_shim(&fake_bundled, &managed).unwrap();
         assert_eq!(deployed_again, deployed);
-        assert!(!win_changed_second);
+        assert!(!changed_second);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&deployed, fs::Permissions::from_mode(0o644)).unwrap();
+            let (_, changed_after_chmod) =
+                install_and_verify_cli_shim(&fake_bundled, &managed).unwrap();
+            assert!(changed_after_chmod);
+            assert_eq!(
+                fs::metadata(&deployed).unwrap().permissions().mode() & 0o777,
+                0o755
+            );
+        }
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -2658,76 +2560,50 @@ mod tests {
         server.abort();
     }
 
-    #[cfg(unix)]
     #[test]
-    #[allow(clippy::disallowed_methods)]
-    fn posix_cli_wrapper_enforces_min_security_version_and_preserves_args() {
-        use std::os::unix::fs::PermissionsExt;
-        use std::process::Command;
+    fn install_and_verify_cli_shim_upgrades_legacy_shell_wrapper_and_rejects_symlinks() {
+        let root = make_temp_root("cli-shim-upgrade");
+        let bin_dir = managed_bin_dir(&root);
+        fs::create_dir_all(&bin_dir).unwrap();
+        let legacy_path = bin_dir.join(DEPLOYED_CLI_SHIM_NAME);
+        fs::write(&legacy_path, b"#!/bin/sh\necho legacy wrapper\n").unwrap();
 
-        let root = make_temp_root("posix-wrapper-minsec");
-        let (wrapper, _) = install_posix_cli_wrapper(&root).unwrap();
-        let fake_node = root.join("node/v22.24.0/bin/node");
-        fs::create_dir_all(fake_node.parent().unwrap()).unwrap();
-        fs::write(
-            &fake_node,
-            "#!/bin/sh\nprintf '%s|%s|%s' \"$ALOOK_DAEMON_SLOT_ID\" \"$3\" \"$4\"\n",
-        )
-        .unwrap();
-        fs::set_permissions(&fake_node, fs::Permissions::from_mode(0o755)).unwrap();
+        let bundled = root.join(BUNDLED_CLI_SHIM_NAME);
+        let shim_bytes = b"\xcf\xfa\xed\xfe-unified-rust-cli-shim-binary";
+        fs::write(&bundled, shim_bytes).unwrap();
 
-        for ver in ["0.1.114", "0.1.116"] {
-            let entry = root.join(format!("slots/{ver}/dist/cli/index.js"));
-            fs::create_dir_all(entry.parent().unwrap()).unwrap();
-            fs::write(&entry, b"export {};").unwrap();
+        let (deployed, changed) = install_and_verify_cli_shim(&bundled, &root).unwrap();
+        assert!(changed);
+        assert_eq!(deployed, legacy_path);
+        assert_eq!(fs::read(&deployed).unwrap(), shim_bytes);
+        assert_eq!(
+            sha256_file_hex(&deployed).unwrap(),
+            sha256_file_hex(&bundled).unwrap()
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{symlink, PermissionsExt};
+            assert_eq!(
+                fs::metadata(&deployed).unwrap().permissions().mode() & 0o777,
+                0o755
+            );
+            let sym_bundled = root.join("symlink-shim");
+            symlink(&bundled, &sym_bundled).unwrap();
+            assert!(install_and_verify_cli_shim(&sym_bundled, &root).is_err());
         }
 
-        // Missing currentSlot + previousSlot (0.1.114) < minSecurityVersion (0.1.115) -> rejected.
-        write_managed_current_pointer(
-            &root,
-            &ManagedCurrentPointer {
-                schema_version: 1,
-                node_version: Some("22.24.0".to_string()),
-                current_slot: "0.1.120".to_string(),
-                previous_slot: Some("0.1.114".to_string()),
-                min_security_version: "0.1.115".to_string(),
-                highest_manifest_timestamp: 1_798_000_000,
-                updated_at: "2026-12-23T00:00:00Z".to_string(),
-            },
-        )
-        .unwrap();
-        let rejected_prev = Command::new(&wrapper).arg("status").output().unwrap();
-        assert!(!rejected_prev.status.success());
-
-        // Present currentSlot (0.1.114) < minSecurityVersion (0.1.115) in tampered current.json -> rejected.
-        fs::write(
-            root.join("current.json"),
-            r#"{"schemaVersion":1,"nodeVersion":"22.24.0","currentSlot":"0.1.114","minSecurityVersion":"0.1.115","highestManifestTimestamp":1798000000,"updatedAt":"2026-12-23T00:00:00Z"}"#,
-        )
-        .unwrap();
-        let rejected_cur = Command::new(&wrapper).arg("status").output().unwrap();
-        assert!(!rejected_cur.status.success());
-
-        // Missing currentSlot + previousSlot (0.1.116) >= minSecurityVersion (0.1.115) -> allowed with verbatim args.
-        write_managed_current_pointer(
-            &root,
-            &ManagedCurrentPointer {
-                schema_version: 1,
-                node_version: Some("22.24.0".to_string()),
-                current_slot: "0.1.120".to_string(),
-                previous_slot: Some("0.1.116".to_string()),
-                min_security_version: "0.1.115".to_string(),
-                highest_manifest_timestamp: 1_798_000_000,
-                updated_at: "2026-12-23T00:00:00Z".to_string(),
-            },
-        )
-        .unwrap();
-        let ok = Command::new(&wrapper)
-            .args(["hello world", "a&b"])
-            .output()
-            .unwrap();
-        assert!(ok.status.success(), "stderr: {}", String::from_utf8_lossy(&ok.stderr));
-        assert_eq!(String::from_utf8_lossy(&ok.stdout), "0.1.116|hello world|a&b");
+        // Security floor invariant: currentSlot below minSecurityVersion is strictly rejected.
+        let invalid_ptr = ManagedCurrentPointer {
+            schema_version: 1,
+            node_version: Some("22.24.0".to_string()),
+            current_slot: "0.1.114".to_string(),
+            previous_slot: None,
+            min_security_version: "0.1.115".to_string(),
+            highest_manifest_timestamp: 1_798_000_000,
+            updated_at: "2026-12-23T00:00:00Z".to_string(),
+        };
+        assert!(write_managed_current_pointer(&root, &invalid_ptr).is_err());
 
         let _ = fs::remove_dir_all(&root);
     }

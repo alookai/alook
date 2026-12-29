@@ -28,21 +28,18 @@ use crate::managed_runtime::{
     build_no_redirect_http_client, detect_windows_arm64_host,
     download_verified_file_with_progress, ensure_private_daemon_data_dirs, ensure_private_dir,
     extract_managed_slot_targz_to_staging, extract_minimal_node_targz_to_staging,
-    extract_minimal_node_zip_to_staging, fetch_small_text, managed_node_args_for_entry,
-    managed_node_dir, managed_slot_dir, managed_staging_dir, publish_staged_managed_node,
-    publish_staged_managed_slot, random_hex, read_managed_current_pointer,
-    read_managed_current_pointer_classified, resolve_default_managed_root,
-    resolve_short_path_if_available, rollback_managed_current_pointer_to_previous,
-    sanitize_managed_daemon_env, with_managed_current_lock, write_managed_current_pointer,
-    write_managed_current_pointer_floor_only, ManagedCurrentPointer, ManagedCurrentPointerRead,
-    VerifiedDownloadSpec, ALOOK_DAEMON_SLOT_ID_ENV, ALOOK_MANAGED_ROOT_ENV,
-    ALOOK_RELEASE_BASE_URL_ENV, ALOOK_RELEASE_CHANNEL_ENV, NODE_MAX_COMPRESSED_BYTES,
+    extract_minimal_node_zip_to_staging, fetch_small_text, install_and_verify_cli_shim,
+    managed_node_args_for_entry, managed_node_dir, managed_slot_dir, managed_staging_dir,
+    publish_staged_managed_node, publish_staged_managed_slot, random_hex,
+    read_managed_current_pointer, read_managed_current_pointer_classified,
+    resolve_default_managed_root, resolve_short_path_if_available,
+    rollback_managed_current_pointer_to_previous, sanitize_managed_daemon_env,
+    with_managed_current_lock, write_managed_current_pointer, ManagedCurrentPointer,
+    ManagedCurrentPointerRead, VerifiedDownloadSpec, ALOOK_DAEMON_SLOT_ID_ENV,
+    ALOOK_MANAGED_ROOT_ENV, ALOOK_RELEASE_BASE_URL_ENV, ALOOK_RELEASE_CHANNEL_ENV,
+    BUNDLED_CLI_SHIM_NAME, DEPLOYED_CLI_SHIM_NAME, NODE_MAX_COMPRESSED_BYTES,
     SLOT_MAX_COMPRESSED_BYTES,
 };
-#[cfg(windows)]
-use crate::managed_runtime::install_and_verify_windows_cli_shim;
-#[cfg(not(windows))]
-use crate::managed_runtime::install_posix_cli_wrapper;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering as CmpOrdering;
 use std::collections::HashSet;
@@ -1237,30 +1234,79 @@ fn resolve_existing_managed_launch(managed_root: &Path) -> Option<ManagedLaunchP
     resolve_existing_managed_launch_checked(managed_root, false)
 }
 
+static APP_RESOURCE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub(crate) fn register_resource_dir(app: &AppHandle) {
+    if let Ok(dir) = app.path().resource_dir() {
+        let _ = APP_RESOURCE_DIR.set(dir);
+    }
+}
+
+pub(crate) fn resolve_bundled_cli_shim_from(
+    exe_path: Option<&Path>,
+    resource_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    let mut candidates = Vec::<PathBuf>::new();
+    if let Some(exe_dir) = exe_path.and_then(Path::parent) {
+        candidates.push(exe_dir.join(BUNDLED_CLI_SHIM_NAME));
+        if let Some(parent) = exe_dir.parent() {
+            candidates.push(parent.join("Resources").join(BUNDLED_CLI_SHIM_NAME));
+            candidates.push(parent.join("lib").join("Alook").join(BUNDLED_CLI_SHIM_NAME));
+            candidates.push(
+                parent
+                    .join("share")
+                    .join("alook-desktop")
+                    .join(BUNDLED_CLI_SHIM_NAME),
+            );
+        }
+    }
+    if let Some(res_dir) = resource_dir {
+        candidates.push(res_dir.join(BUNDLED_CLI_SHIM_NAME));
+    }
+    candidates
+        .into_iter()
+        .find(|cand| is_regular_non_symlink_file(cand))
+}
+
+pub(crate) fn resolve_bundled_cli_shim_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok();
+    resolve_bundled_cli_shim_from(exe.as_deref(), APP_RESOURCE_DIR.get().map(PathBuf::as_path))
+}
+
 fn ensure_cli_wrapper_path(managed_root: &Path) -> Result<(PathBuf, bool), String> {
-    #[cfg(windows)]
-    {
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(exe_dir) = exe.parent() {
-                let bundled = exe_dir.join("alook-cli-shim.exe");
-                if bundled.is_file() {
-                    let (deployed, changed) =
-                        install_and_verify_windows_cli_shim(&bundled, managed_root)?;
-                    return Ok((resolve_short_path_if_available(&deployed), changed));
-                }
-            }
-        }
-        let existing = managed_root.join("bin").join("alook.exe");
-        if existing.is_file() {
-            return Ok((resolve_short_path_if_available(&existing), false));
-        }
-        Err("alook-cli-shim.exe not bundled in current installation".to_string())
+    if let Some(bundled) = resolve_bundled_cli_shim_path() {
+        let (deployed, changed) = install_and_verify_cli_shim(&bundled, managed_root)?;
+        return Ok((resolve_short_path_if_available(&deployed), changed));
     }
-    #[cfg(not(windows))]
-    {
-        let (wrapper, changed) = install_posix_cli_wrapper(managed_root)?;
-        Ok((resolve_short_path_if_available(&wrapper), changed))
+    let existing = managed_root.join("bin").join(DEPLOYED_CLI_SHIM_NAME);
+    if is_regular_non_symlink_file(&existing) {
+        return Ok((resolve_short_path_if_available(&existing), false));
     }
+    Err(format!("{BUNDLED_CLI_SHIM_NAME} not bundled in current installation"))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BackgroundManifestAction {
+    UpgradeSlotForSecurityFloor,
+    PersistMetadataOnly,
+    NoOp,
+}
+
+pub(crate) fn background_manifest_action(
+    current: Option<&ManagedCurrentPointer>,
+    manifest: &SignedDaemonManifest,
+    manifest_timestamp: u64,
+) -> BackgroundManifestAction {
+    let Some(current) = current else {
+        return BackgroundManifestAction::NoOp;
+    };
+    if !slot_meets_security_floor(&current.current_slot, &manifest.daemon.min_security_version) {
+        return BackgroundManifestAction::UpgradeSlotForSecurityFloor;
+    }
+    if should_persist_manifest_metadata(current, manifest, manifest_timestamp) {
+        return BackgroundManifestAction::PersistMetadataOnly;
+    }
+    BackgroundManifestAction::NoOp
 }
 
 fn should_persist_manifest_metadata(
@@ -1329,7 +1375,7 @@ pub(crate) fn persist_manifest_security_floor(
             highest_manifest_timestamp: next_ts,
             updated_at: published_at.to_string(),
         };
-        write_managed_current_pointer_floor_only(managed_root, &updated)?;
+        write_managed_current_pointer(managed_root, &updated)?;
         Ok(Some(updated))
     })
 }
@@ -1579,18 +1625,33 @@ async fn provision_or_upgrade_managed_runtime(
     })?;
 
     if background_upgrade_only {
-        if prev_ptr.as_ref().is_some_and(|c| should_persist_manifest_metadata(c, &verified.manifest, verified.trusted.timestamp)) {
-            let (root_c, min_sec_ver, ts, published_at) = (
-                managed_root.to_path_buf(),
-                verified.manifest.daemon.min_security_version.clone(),
-                verified.trusted.timestamp,
-                verified.manifest.published_at.clone(),
-            );
-            let _ = run_blocking(move || persist_manifest_security_floor(&root_c, &min_sec_ver, ts, &published_at))
+        match background_manifest_action(
+            prev_ptr.as_ref(),
+            &verified.manifest,
+            verified.trusted.timestamp,
+        ) {
+            BackgroundManifestAction::NoOp => return Ok(None),
+            BackgroundManifestAction::PersistMetadataOnly => {
+                let (root_c, min_sec_ver, ts, published_at) = (
+                    managed_root.to_path_buf(),
+                    verified.manifest.daemon.min_security_version.clone(),
+                    verified.trusted.timestamp,
+                    verified.manifest.published_at.clone(),
+                );
+                let _ = run_blocking(move || {
+                    persist_manifest_security_floor(&root_c, &min_sec_ver, ts, &published_at)
+                })
                 .await
-                .map_err(|err| BootProvisionFailure::new(NativeBootFailureStage::CurrentPointer, None, err))?;
+                .map_err(|err| {
+                    BootProvisionFailure::new(NativeBootFailureStage::CurrentPointer, None, err)
+                })?;
+                return Ok(None);
+            }
+            BackgroundManifestAction::UpgradeSlotForSecurityFloor => {
+                // Upgrade and verify the target slot BEFORE raising minSecurityVersion in
+                // current.json so a failed download or health check never bricks existing CLI use.
+            }
         }
-        return Ok(None);
     }
 
     let node_rt = verified.manifest.node_runtime.as_ref().ok_or_else(|| {
@@ -1968,12 +2029,13 @@ async fn provision_or_upgrade_managed_runtime(
         raw_error: err,
     })?;
 
+    let cli_source = if background_upgrade_only { "background" } else { "foreground" };
     let root_c = managed_root.to_path_buf();
     let alook_cli = run_blocking(move || ensure_cli_wrapper_path(&root_c))
         .await
         .map(|(path, _)| path)
         .map_err(|err| {
-            BootTelemetryContext::new("cli_shim", "foreground", NativeBootFailureStage::CliShim, 0)
+            BootTelemetryContext::new("cli_shim", cli_source, NativeBootFailureStage::CliShim, 0)
                 .versions(prev_ptr.as_ref().map(|p| p.current_slot.as_str()), Some(&daemon.version), Some(&daemon.version))
                 .report(coordinator, &format!("shim_install_failed: {err}"));
         })
@@ -1985,7 +2047,7 @@ async fn provision_or_upgrade_managed_runtime(
         spawn_cli_shim_smoke_check(
             cli_path,
             managed_root.to_path_buf(),
-            "foreground",
+            cli_source,
             (
                 prev_ptr.as_ref().map(|p| p.current_slot.clone()),
                 Some(daemon.version.clone()),
@@ -3466,8 +3528,9 @@ mod tests {
             persisted
         );
 
-        // Background floor persistence above currentSlot keeps currentSlot unchanged on disk
-        // (never swaps under a live daemon) while foreground cache lookup rejects the non-compliant slot.
+        // Attempting to persist a security floor above currentSlot MUST fail closed without
+        // mutating current.json, so existing CLI/slot remains runnable until an upgraded slot is
+        // verified and committed atomically.
         let node_dir = managed_node_dir(&managed, "22.24.0").unwrap();
         let node_bin = if cfg!(windows) { node_dir.join("node.exe") } else { node_dir.join("bin").join("node") };
         let slot_entry = managed_slot_dir(&managed, "0.1.122").unwrap().join("dist").join("cli").join("index.js");
@@ -3476,17 +3539,90 @@ mod tests {
         fs::write(&node_bin, "fake-node").unwrap();
         fs::write(&slot_entry, "// slot").unwrap();
         assert!(resolve_existing_managed_launch_checked(&managed, false).is_some());
-        let raised = persist_manifest_security_floor(
+
+        let floor_err = persist_manifest_security_floor(
             &managed,
             "0.1.125",
             1_798_000_500,
             "2026-12-23T04:00:00Z",
         )
-        .unwrap()
+        .unwrap_err();
+        assert!(floor_err.contains("below minSecurityVersion"), "unexpected err: {floor_err}");
+        assert_eq!(read_managed_current_pointer(&managed).unwrap().unwrap(), persisted);
+        assert!(resolve_existing_managed_launch_checked(&managed, false).is_some());
+
+        // Background manifest policy:
+        // 1) Security floor above currentSlot -> UpgradeSlotForSecurityFloor.
+        let sec_upgrade_manifest = make_manifest("0.1.126", "0.1.125", "22.24.0");
+        assert_eq!(
+            background_manifest_action(Some(&persisted), &sec_upgrade_manifest, 1_798_000_500),
+            BackgroundManifestAction::UpgradeSlotForSecurityFloor
+        );
+        // 2) Ordinary non-security update (newer daemon, floor <= currentSlot, same timestamp) -> NoOp.
+        let ordinary_manifest = make_manifest("0.1.123", "0.1.121", "22.24.0");
+        assert_eq!(
+            background_manifest_action(Some(&persisted), &ordinary_manifest, 1_798_000_400),
+            BackgroundManifestAction::NoOp
+        );
+        // 3) Metadata bump with floor <= currentSlot -> PersistMetadataOnly.
+        assert_eq!(
+            background_manifest_action(Some(&persisted), &ordinary_manifest, 1_798_000_450),
+            BackgroundManifestAction::PersistMetadataOnly
+        );
+        // 4) No installed slot -> NoOp in background mode.
+        assert_eq!(
+            background_manifest_action(None, &sec_upgrade_manifest, 1_798_000_500),
+            BackgroundManifestAction::NoOp
+        );
+        // 5) Failed health check during security-floor upgrade leaves current.json untouched.
+        let health_fail = commit_managed_slot_pointer_with_health(
+            &managed,
+            Some(&persisted),
+            "22.24.0",
+            "0.1.126",
+            "0.1.125",
+            1_798_000_500,
+            "2026-12-23T04:00:00Z",
+            || Err("health check failed".to_string()),
+        );
+        assert!(health_fail.is_err());
+        assert_eq!(read_managed_current_pointer(&managed).unwrap().unwrap(), persisted);
+
+        // 6) Successful security-floor upgrade commits currentSlot + raised floor atomically and prunes old slot.
+        let upgraded = commit_managed_slot_pointer_with_health(
+            &managed,
+            Some(&persisted),
+            "22.24.0",
+            "0.1.126",
+            "0.1.125",
+            1_798_000_500,
+            "2026-12-23T04:00:00Z",
+            || Ok(()),
+        )
         .unwrap();
-        assert_eq!(raised.current_slot, "0.1.122");
-        assert_eq!(raised.min_security_version, "0.1.125");
-        assert!(resolve_existing_managed_launch_checked(&managed, false).is_none());
+        assert_eq!(upgraded.current_slot, "0.1.126");
+        assert_eq!(upgraded.min_security_version, "0.1.125");
+        assert_eq!(upgraded.previous_slot, None);
+
+        // Bundled CLI shim lookup prefers executable directory, then Linux/macOS resource directories.
+        let bundle_dir = make_temp_dir("shim-lookup");
+        let exe_path = bundle_dir.join("Contents/MacOS/alook-desktop");
+        let res_dir = bundle_dir.join("custom-resources");
+        fs::create_dir_all(exe_path.parent().unwrap()).unwrap();
+        fs::create_dir_all(&res_dir).unwrap();
+        let res_shim = res_dir.join(BUNDLED_CLI_SHIM_NAME);
+        fs::write(&res_shim, b"res-shim").unwrap();
+        assert_eq!(
+            resolve_bundled_cli_shim_from(Some(&exe_path), Some(&res_dir)),
+            Some(res_shim.clone())
+        );
+        let exe_shim = exe_path.parent().unwrap().join(BUNDLED_CLI_SHIM_NAME);
+        fs::write(&exe_shim, b"exe-shim").unwrap();
+        assert_eq!(
+            resolve_bundled_cli_shim_from(Some(&exe_path), Some(&res_dir)),
+            Some(exe_shim)
+        );
+        let _ = fs::remove_dir_all(&bundle_dir);
 
         let _ = fs::remove_dir_all(&managed);
     }
@@ -4376,14 +4512,18 @@ mod tests {
         assert_eq!(attempt_err.telemetry_reason, Some("slot_changed_concurrently"));
         assert_eq!(attempt_err.telemetry_detail, None);
 
-        // Concurrent security floor bump above current_slot also blocks before spawn().
+        // Externally modified current.json with security floor above current_slot also blocks before spawn().
         let ptr_revoked = ManagedCurrentPointer {
             current_slot: "0.2.0".into(),
             previous_slot: None,
             min_security_version: "0.2.5".into(),
             ..ptr_v1
         };
-        write_managed_current_pointer_floor_only(&root, &ptr_revoked).unwrap();
+        fs::write(
+            root.join("current.json"),
+            serde_json::to_vec(&ptr_revoked).unwrap(),
+        )
+        .unwrap();
         let attempt_err2 = run_managed_daemon_command_once(
             &launch_stale, &["daemon".into(), "start".into()], None, &root, None, None, None, None,
         )

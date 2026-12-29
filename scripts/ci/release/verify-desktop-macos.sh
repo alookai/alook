@@ -80,6 +80,33 @@ assert_app() {
   architectures=$(lipo -archs "$app_path/Contents/MacOS/$executable")
   [[ "$architectures" == "$binary_arch" ]] || { echo "$label has unexpected architecture: $architectures" >&2; return 1; }
 
+  local cli_shim="$app_path/Contents/MacOS/alook-cli-shim"
+  [[ -f "$cli_shim" && ! -L "$cli_shim" && -x "$cli_shim" ]] || {
+    echo "$label is missing regular executable Contents/MacOS/alook-cli-shim" >&2
+    return 1
+  }
+  local shim_archs shim_sig shim_ent
+  shim_archs=$(lipo -archs "$cli_shim")
+  [[ "$shim_archs" == "$binary_arch" ]] || {
+    echo "$label alook-cli-shim has unexpected architecture: $shim_archs" >&2
+    return 1
+  }
+  codesign --verify --strict --verbose=2 "$cli_shim"
+  shim_sig=$(codesign -dvvv "$cli_shim" 2>&1)
+  grep -Fq "TeamIdentifier=${EXPECTED_TEAM_ID}" <<<"$shim_sig"
+  grep -Fq "Authority=${EXPECTED_SIGNING_IDENTITY}" <<<"$shim_sig"
+  grep -Eq 'flags=.*runtime' <<<"$shim_sig"
+  grep -Eq '^Timestamp=.+$' <<<"$shim_sig"
+  if grep -Eq '^Timestamp=(none|)$' <<<"$shim_sig"; then
+    echo "$label alook-cli-shim is missing a secure timestamp" >&2
+    return 1
+  fi
+  shim_ent="$work_dir/${label}-cli-shim.entitlements.plist"
+  codesign -d --entitlements :- "$cli_shim" >"$shim_ent" 2>/dev/null || true
+  if value=$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.get-task-allow' "$shim_ent" 2>/dev/null); then
+    [[ "$value" != "true" ]] || { echo "$label alook-cli-shim enables get-task-allow" >&2; return 1; }
+  fi
+
   local app_icon_name app_icon_file app_icon_path app_assets_car
   app_icon_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app_path/Contents/Info.plist")
   [[ "$app_icon_name" == "Alook" ]] || {

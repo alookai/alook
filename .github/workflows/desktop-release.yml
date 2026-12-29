@@ -124,6 +124,7 @@ jobs:
         shell: bash
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          TARGET: ${{ matrix.target }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
@@ -132,6 +133,10 @@ jobs:
           helper_app="$helper_dir/Alook Computer Use.app"
           tauri_helper_config="$RUNNER_TEMP/tauri.macos-helper.conf.json"
           rm -rf "$icons_dir" "$helper_dir" "$tauri_helper_config"
+          cargo build --locked --release --target "$TARGET" -p alook-cli-shim --manifest-path src/desktop/src-tauri/Cargo.toml
+          shim_bin="$PWD/src/desktop/src-tauri/target/${TARGET}/release/alook-cli-shim"
+          codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$shim_bin"
+          codesign --verify --strict --verbose=2 "$shim_bin"
           node scripts/ci/release/compile-macos-icon.mjs \
             --input src/desktop/src-tauri/icons/Alook.icon \
             --app-icon Alook \
@@ -159,8 +164,10 @@ jobs:
             const root = process.argv[1];
             const out = process.argv[2];
             const alookAssetsCar = process.argv[3];
+            const shimBin = process.argv[4];
             const files = {
               "Resources/Assets.car": alookAssetsCar,
+              "MacOS/alook-cli-shim": shimBin,
             };
             function walk(dir) {
               for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -174,7 +181,7 @@ jobs:
             }
             walk(root);
             fs.writeFileSync(out, JSON.stringify({ bundle: { macOS: { files } } }, null, 2));
-          ' "$helper_app" "$tauri_helper_config" "$icons_dir/alook/Assets.car"
+          ' "$helper_app" "$tauri_helper_config" "$icons_dir/alook/Assets.car" "$shim_bin"
           {
             echo "ALOOK_MACOS_ICONS_DIR=$icons_dir"
             echo "ALOOK_MACOS_HELPER_DIR=$helper_dir"
@@ -197,6 +204,26 @@ jobs:
           projectPath: src/desktop
           args: --target ${{ matrix.target }} --config ${{ env.ALOOK_MACOS_HELPER_TAURI_CONFIG }}
 
+      - name: Build Linux CLI shim
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --target "$TARGET" -p alook-cli-shim --manifest-path src/desktop/src-tauri/Cargo.toml
+          shim_bin="$PWD/src/desktop/src-tauri/target/${TARGET}/release/alook-cli-shim"
+          test -x "$shim_bin"
+          linux_shim_config="$RUNNER_TEMP/tauri.linux-shim.conf.json"
+          node -e '
+            const fs = require("node:fs");
+            fs.writeFileSync(
+              process.argv[1],
+              JSON.stringify({ bundle: { resources: { [process.argv[2]]: "alook-cli-shim" } } }, null, 2),
+            );
+          ' "$linux_shim_config" "$shim_bin"
+          echo "ALOOK_LINUX_SHIM_TAURI_CONFIG=$linux_shim_config" >> "$GITHUB_ENV"
+
       - name: Build Linux app
         if: runner.os == 'Linux'
         uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
@@ -206,7 +233,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: src/desktop
-          args: --target ${{ matrix.target }}
+          args: --target ${{ matrix.target }} --config ${{ env.ALOOK_LINUX_SHIM_TAURI_CONFIG }}
 
       - name: Notarize and staple final macOS DMG
         if: runner.os == 'macOS'

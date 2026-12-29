@@ -3,7 +3,7 @@ use std::cmp::Ordering;
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, Stdio};
 
 const MANAGED_ROOT_ENV: &str = "ALOOK_MANAGED_ROOT";
 const EXTRA_CA_CERTS_ENV: &str = "NODE_EXTRA_CA_CERTS";
@@ -122,6 +122,43 @@ fn is_safe_version_segment(value: &str) -> bool {
         && !value.starts_with('-')
 }
 
+fn strip_windows_verbatim_prefix(path: PathBuf, is_windows: bool) -> PathBuf {
+    if !is_windows {
+        return path;
+    }
+    let Some(raw) = path.to_str() else {
+        return path;
+    };
+    let bytes = raw.as_bytes();
+    if bytes.get(..8).is_some_and(|h| h.eq_ignore_ascii_case(br"\\?\UNC\")) {
+        let rest = &raw[8..];
+        if !rest.is_empty() {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        return path;
+    }
+    if bytes.get(..4) == Some(br"\\?\")
+        && bytes.get(4).is_some_and(u8::is_ascii_alphabetic)
+        && bytes.get(5) == Some(&b':')
+        && matches!(bytes.get(6), None | Some(b'\\') | Some(b'/'))
+    {
+        return PathBuf::from(&raw[4..]);
+    }
+    path
+}
+
+fn managed_root_from_bin_exe(exe: &Path) -> Option<PathBuf> {
+    let bin_dir = exe.parent()?;
+    if !bin_dir
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("bin"))
+    {
+        return None;
+    }
+    let root = bin_dir.parent()?;
+    root.join("current.json").is_file().then(|| root.to_path_buf())
+}
+
 fn resolve_managed_root_from(
     env_override: Option<&OsStr>,
     exe_path: Option<&Path>,
@@ -137,16 +174,13 @@ fn resolve_managed_root_from(
         }
     }
     if let Some(exe) = exe_path {
-        if let Some(bin_dir) = exe.parent() {
-            if bin_dir
-                .file_name()
-                .is_some_and(|name| name.eq_ignore_ascii_case("bin"))
-            {
-                if let Some(root) = bin_dir.parent() {
-                    if root.join("current.json").is_file() {
-                        return Some(root.to_path_buf());
-                    }
-                }
+        if let Some(root) = managed_root_from_bin_exe(exe) {
+            return Some(root);
+        }
+        if let Ok(canon) = std::fs::canonicalize(exe) {
+            let normalized = strip_windows_verbatim_prefix(canon, is_windows);
+            if let Some(root) = managed_root_from_bin_exe(&normalized) {
+                return Some(root);
             }
         }
     }
@@ -374,7 +408,20 @@ fn build_command(target: &LaunchTarget, args: &[OsString], env: &[(OsString, OsS
     cmd
 }
 
-// `alook-cli-shim.exe` is itself a CLI console wrapper that must inherit
+fn exec_error_exit_code(kind: std::io::ErrorKind) -> i32 {
+    match kind {
+        std::io::ErrorKind::PermissionDenied => 126,
+        std::io::ErrorKind::NotFound => 127,
+        _ => 1,
+    }
+}
+
+#[cfg_attr(unix, allow(dead_code))]
+fn normalize_exit_code(code: Option<i32>) -> i32 {
+    code.unwrap_or(1)
+}
+
+// `alook-cli-shim` is itself a CLI console wrapper that must inherit
 // parent stdio directly without creating a hidden window.
 #[allow(clippy::disallowed_methods)]
 fn run_shim() -> i32 {
@@ -409,21 +456,33 @@ fn run_shim() -> i32 {
     let sanitized_env = sanitize_environment(std::env::vars_os());
     let mut cmd = build_command(&target, &args, &sanitized_env);
 
-    match cmd.status() {
-        Ok(status) => status.code().unwrap_or(1),
-        Err(err) => {
-            eprintln!(
-                "alook-cli-shim: failed to launch {}: {err}",
-                target.node_bin.display()
-            );
-            1
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let err = cmd.exec();
+        eprintln!(
+            "alook-cli-shim: failed to exec {}: {err}",
+            target.node_bin.display()
+        );
+        exec_error_exit_code(err.kind())
+    }
+    #[cfg(not(unix))]
+    {
+        match cmd.status() {
+            Ok(status) => normalize_exit_code(status.code()),
+            Err(err) => {
+                eprintln!(
+                    "alook-cli-shim: failed to launch {}: {err}",
+                    target.node_bin.display()
+                );
+                exec_error_exit_code(err.kind())
+            }
         }
     }
 }
 
-fn main() -> ExitCode {
-    let code = run_shim();
-    ExitCode::from(u8::try_from(code).unwrap_or(1))
+fn main() {
+    std::process::exit(run_shim());
 }
 
 #[cfg(test)]
@@ -721,5 +780,55 @@ mod tests {
         assert!(resolve_launch_target(&root, false).is_err());
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn preserves_full_32_bit_exit_and_crash_codes_without_u8_truncation() {
+        assert_eq!(normalize_exit_code(Some(0)), 0);
+        assert_eq!(normalize_exit_code(Some(42)), 42);
+        assert_eq!(normalize_exit_code(Some(300)), 300);
+        // STATUS_ACCESS_VIOLATION (0xC0000005) as signed i32.
+        let access_violation = 0xC000_0005_u32 as i32;
+        assert_eq!(normalize_exit_code(Some(access_violation)), -1_073_741_819);
+        assert_eq!(normalize_exit_code(None), 1);
+        assert_eq!(exec_error_exit_code(std::io::ErrorKind::PermissionDenied), 126);
+        assert_eq!(exec_error_exit_code(std::io::ErrorKind::NotFound), 127);
+        assert_eq!(exec_error_exit_code(std::io::ErrorKind::Other), 1);
+    }
+
+    #[test]
+    fn resolves_managed_root_across_symlinked_shim_and_strips_windows_verbatim_prefix() {
+        assert_eq!(
+            strip_windows_verbatim_prefix(PathBuf::from(r"\\?\C:\Users\Alice\alook.exe"), true),
+            PathBuf::from(r"C:\Users\Alice\alook.exe")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(PathBuf::from(r"\\?\UNC\server\share\alook.exe"), true),
+            PathBuf::from(r"\\server\share\alook.exe")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(PathBuf::from(r"\\?\C:\Users\Alice\alook.exe"), false),
+            PathBuf::from(r"\\?\C:\Users\Alice\alook.exe")
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let root = make_temp_dir("symlink-root");
+            let managed = root.join("managed-runtime");
+            let bin_exe = managed.join("bin").join("alook");
+            std::fs::create_dir_all(bin_exe.parent().unwrap()).unwrap();
+            std::fs::write(&bin_exe, b"stub").unwrap();
+            std::fs::write(managed.join("current.json"), "{}").unwrap();
+
+            let user_bin = root.join("usr-local-bin");
+            std::fs::create_dir_all(&user_bin).unwrap();
+            let linked_exe = user_bin.join("alook");
+            symlink(&bin_exe, &linked_exe).unwrap();
+
+            let resolved = resolve_managed_root_from(None, Some(&linked_exe), None, None, false);
+            assert_eq!(resolved, Some(std::fs::canonicalize(&managed).unwrap()));
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 }

@@ -1,6 +1,7 @@
 use crate::daemon_commands::{spawn_detached_managed_process, DaemonRuntimeCapability};
-use crate::daemon_coordinator::ManagedLaunchPaths;
+use crate::daemon_coordinator::{resolve_bundled_cli_shim_path, ManagedLaunchPaths};
 use crate::daemon_manifest::{parse_loose_semver, parse_managed_semver};
+use crate::managed_runtime::{sha256_file_hex, DEPLOYED_CLI_SHIM_NAME};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
@@ -216,22 +217,259 @@ fn extract_npm_shim_entry(shim: &Path) -> Option<PathBuf> {
     }
     None
 }
-fn resolve_external_cli_entry(cand: &Path, managed_root: Option<&Path>, env: &[(String, String)], allow_temp: bool) -> Option<PathBuf> {
-    let name = cand.file_name()?.to_str()?;
-    let valid = if cfg!(windows) { name.eq_ignore_ascii_case("alook-daemon.cmd") || name.eq_ignore_ascii_case("alook-daemon") } else { name == "alook-daemon" };
-    if !valid || !is_trusted_absolute_path(cand, managed_root, env, allow_temp) { return None; }
-    let canon = canonicalize_for_launch(cand).ok()?;
-    if !is_trusted_absolute_path(&canon, managed_root, env, allow_temp) { return None; }
-    if has_js_ext(&canon) { verify_daemon_package_entry(&canon, managed_root, env, allow_temp) } else { extract_npm_shim_entry(&canon).and_then(|e| verify_daemon_package_entry(&e, managed_root, env, allow_temp)) }
+fn is_safe_relative_subpath(raw: &str) -> Option<PathBuf> {
+    let norm = raw.trim().replace('\\', "/");
+    let stripped = norm.trim_start_matches("./");
+    if stripped.is_empty()
+        || stripped.starts_with('/')
+        || stripped.bytes().any(|b| b < 0x20 || b == 0x7f)
+        || (stripped.len() >= 2
+            && stripped.as_bytes()[0].is_ascii_alphabetic()
+            && stripped.as_bytes()[1] == b':')
+    {
+        return None;
+    }
+    let mut out = PathBuf::new();
+    for seg in stripped.split('/').filter(|s| !s.is_empty() && *s != ".") {
+        if seg == ".." {
+            return None;
+        }
+        out.push(seg);
+    }
+    (!out.as_os_str().is_empty()).then_some(out)
 }
-fn resolve_external_node_candidates(shim_dir: &Path, managed_root: Option<&Path>, env: &[(String, String)], allow_temp: bool) -> Vec<PathBuf> {
+
+fn read_small_regular_json(path: &Path) -> Option<serde_json::Value> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() == 0 || meta.len() > 65536 {
+        return None;
+    }
+    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
+}
+
+fn detect_volta_home_for_bin_dir(bin_dir: &Path) -> Option<PathBuf> {
+    let name = bin_dir.file_name()?.to_str()?;
+    if !name.eq_ignore_ascii_case("bin") {
+        return None;
+    }
+    let volta_home = bin_dir.parent()?;
+    if volta_home.join("tools").join("image").join("node").is_dir()
+        || volta_home.join("tools").join("user").join("bins").is_dir()
+    {
+        return Some(volta_home.to_path_buf());
+    }
+    None
+}
+
+fn volta_node_binary_for_version(
+    volta_home: &Path,
+    raw_version: &str,
+    managed_root: Option<&Path>,
+    env: &[(String, String)],
+    allow_temp: bool,
+) -> Option<PathBuf> {
+    let ver = raw_version.trim().trim_start_matches('v');
+    if ver.is_empty() || ver.contains('/') || ver.contains('\\') || ver.contains("..") {
+        return None;
+    }
+    if !parse_loose_semver(ver)?.meets_floor(MIN_EXTERNAL_NODE) {
+        return None;
+    }
+    let node_dir = volta_home.join("tools").join("image").join("node").join(ver);
+    let candidate = if cfg!(windows) {
+        node_dir.join("node.exe")
+    } else {
+        node_dir.join("bin").join("node")
+    };
+    let canon = canonicalize_for_launch(&candidate).ok()?;
+    (is_trusted_absolute_path(&canon, managed_root, env, allow_temp) && is_executable_file(&canon))
+        .then_some(canon)
+}
+
+fn resolve_volta_node_binary(
+    volta_home: &Path,
+    preferred_version: Option<&str>,
+    managed_root: Option<&Path>,
+    env: &[(String, String)],
+    allow_temp: bool,
+) -> Option<PathBuf> {
+    if let Some(ver) = preferred_version {
+        if let Some(bin) = volta_node_binary_for_version(volta_home, ver, managed_root, env, allow_temp) {
+            return Some(bin);
+        }
+    }
+    if let Some(platform) = read_small_regular_json(&volta_home.join("tools").join("user").join("platform.json")) {
+        if let Some(ver) = platform
+            .get("node")
+            .and_then(|n| n.as_str().or_else(|| n.get("runtime").and_then(|v| v.as_str())))
+        {
+            if let Some(bin) = volta_node_binary_for_version(volta_home, ver, managed_root, env, allow_temp) {
+                return Some(bin);
+            }
+        }
+    }
+    let node_images = volta_home.join("tools").join("image").join("node");
+    let mut versions = Vec::<((u64, u64, u64), String)>::new();
+    for entry in fs::read_dir(&node_images).ok()?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(parsed) = parse_loose_semver(&name) {
+            if parsed.meets_floor(MIN_EXTERNAL_NODE) {
+                versions.push(((parsed.major, parsed.minor, parsed.patch), name));
+            }
+        }
+    }
+    versions.sort_by(|a, b| b.0.cmp(&a.0));
+    versions.into_iter().find_map(|(_, ver)| {
+        volta_node_binary_for_version(volta_home, &ver, managed_root, env, allow_temp)
+    })
+}
+
+fn resolve_volta_daemon_target(
+    cand: &Path,
+    managed_root: Option<&Path>,
+    env: &[(String, String)],
+    allow_temp: bool,
+) -> Option<(PathBuf, Option<PathBuf>)> {
+    let bin_dir = cand.parent()?;
+    let volta_home = detect_volta_home_for_bin_dir(bin_dir)?;
+    if !is_trusted_absolute_path(&volta_home, managed_root, env, allow_temp) {
+        return None;
+    }
+    let bin_cfg = read_small_regular_json(
+        &volta_home
+            .join("tools")
+            .join("user")
+            .join("bins")
+            .join("alook-daemon.json"),
+    )?;
+    if bin_cfg.get("package").and_then(|v| v.as_str()) != Some("@alook/daemon") {
+        return None;
+    }
+    let pkg_root = volta_home
+        .join("tools")
+        .join("image")
+        .join("packages")
+        .join("@alook")
+        .join("daemon");
+    let pkg_dirs = [
+        pkg_root
+            .join("lib")
+            .join("node_modules")
+            .join("@alook")
+            .join("daemon"),
+        pkg_root.join("node_modules").join("@alook").join("daemon"),
+        pkg_root
+            .join("5")
+            .join("node_modules")
+            .join("@alook")
+            .join("daemon"),
+        pkg_root,
+    ];
+    let entry = if let Some(raw_path) = bin_cfg.get("path") {
+        let bin_rel = is_safe_relative_subpath(raw_path.as_str()?)?;
+        pkg_dirs
+            .iter()
+            .find_map(|dir| verify_daemon_package_entry(&dir.join(&bin_rel), managed_root, env, allow_temp))?
+    } else {
+        pkg_dirs.iter().find_map(|dir| {
+            let pkg = read_small_regular_json(&dir.join("package.json"))?;
+            if pkg.get("name").and_then(|v| v.as_str()) != Some("@alook/daemon") {
+                return None;
+            }
+            let bin_rel = is_safe_relative_subpath(
+                pkg.get("bin")?.get("alook-daemon")?.as_str()?,
+            )?;
+            verify_daemon_package_entry(&dir.join(&bin_rel), managed_root, env, allow_temp)
+        })?
+    };
+    let preferred_node_ver = bin_cfg
+        .get("platform")
+        .and_then(|p| p.get("node"))
+        .and_then(|n| n.as_str().or_else(|| n.get("runtime").and_then(|v| v.as_str())));
+    let node_bin = resolve_volta_node_binary(
+        &volta_home,
+        preferred_node_ver,
+        managed_root,
+        env,
+        allow_temp,
+    );
+    Some((entry, node_bin))
+}
+
+fn resolve_external_cli_target(
+    cand: &Path,
+    managed_root: Option<&Path>,
+    env: &[(String, String)],
+    allow_temp: bool,
+) -> Option<(PathBuf, Option<PathBuf>)> {
+    let name = cand.file_name()?.to_str()?;
+    let valid = if cfg!(windows) {
+        name.eq_ignore_ascii_case("alook-daemon.cmd")
+            || name.eq_ignore_ascii_case("alook-daemon.exe")
+            || name.eq_ignore_ascii_case("alook-daemon")
+    } else {
+        name == "alook-daemon"
+    };
+    if !valid || !is_trusted_absolute_path(cand, managed_root, env, allow_temp) {
+        return None;
+    }
+    let canon = canonicalize_for_launch(cand).ok()?;
+    if !is_trusted_absolute_path(&canon, managed_root, env, allow_temp) {
+        return None;
+    }
+    if has_js_ext(&canon) {
+        return verify_daemon_package_entry(&canon, managed_root, env, allow_temp)
+            .map(|entry| (entry, None));
+    }
+    if let Some(entry) = extract_npm_shim_entry(&canon)
+        .and_then(|e| verify_daemon_package_entry(&e, managed_root, env, allow_temp))
+    {
+        return Some((entry, None));
+    }
+    resolve_volta_daemon_target(cand, managed_root, env, allow_temp)
+}
+
+#[cfg(test)]
+fn resolve_external_cli_entry(cand: &Path, managed_root: Option<&Path>, env: &[(String, String)], allow_temp: bool) -> Option<PathBuf> {
+    resolve_external_cli_target(cand, managed_root, env, allow_temp).map(|(entry, _)| entry)
+}
+
+fn resolve_external_node_candidates(
+    shim_dir: &Path,
+    preferred_node: Option<&Path>,
+    managed_root: Option<&Path>,
+    env: &[(String, String)],
+    allow_temp: bool,
+) -> Vec<PathBuf> {
     let node_name = if cfg!(windows) { "node.exe" } else { "node" };
+    let mut out = Vec::<PathBuf>::new();
+    if let Some(pref) = preferred_node {
+        if let Ok(c) = canonicalize_for_launch(pref) {
+            if is_trusted_absolute_path(&c, managed_root, env, allow_temp) && is_executable_file(&c)
+            {
+                out.push(c);
+            }
+        }
+    }
     let mut dirs = Vec::<PathBuf>::new();
     if let Some(p) = path_env_value(env) { dirs.extend(std::env::split_paths(p)); }
     dirs.push(shim_dir.to_path_buf());
-    let mut out = Vec::<PathBuf>::new();
     for d in dirs.into_iter().filter(|d| is_trusted_absolute_path(d, managed_root, env, allow_temp)) {
         if out.len() >= MAX_EXTERNAL_NODE_CANDIDATES { break; }
+        // Never invoke Volta's `bin/node` shim under a stripped probe env; unwrap directly to the
+        // offline image binary under `<volta_home>/tools/image/node/<ver>/`.
+        if let Some(volta_home) = detect_volta_home_for_bin_dir(&d) {
+            if volta_home.join("tools").join("image").join("node").is_dir() {
+                if let Some(real_node) =
+                    resolve_volta_node_binary(&volta_home, None, managed_root, env, allow_temp)
+                {
+                    if !out.contains(&real_node) {
+                        out.push(real_node);
+                    }
+                }
+                continue;
+            }
+        }
         let Ok(c) = canonicalize_for_launch(&d.join(node_name)) else { continue };
         if is_trusted_absolute_path(&c, managed_root, env, allow_temp) && is_executable_file(&c) && !out.contains(&c) {
             out.push(c);
@@ -271,10 +509,51 @@ fn probe_external_candidate(
 pub(crate) fn resolve_external_daemon_outcome_in(managed_root: Option<&Path>, env: &[(String, String)]) -> ExternalDaemonProbeOutcome {
     resolve_external_daemon_outcome_internal(managed_root, env, false)
 }
+fn file_matches_reference_binary(cand: &Path, cand_len: u64, reference: &Path) -> bool {
+    let Ok(ref_meta) = fs::metadata(reference) else { return false };
+    if !ref_meta.is_file() || ref_meta.len() != cand_len {
+        return false;
+    }
+    matches!(
+        (sha256_file_hex(cand), sha256_file_hex(reference)),
+        (Ok(a), Ok(b)) if a == b
+    )
+}
+
 fn is_managed_or_desktop_shim(cand: &Path, managed_root: Option<&Path>) -> bool {
-    if managed_root.is_some_and(|r| is_inside_dir(cand, r)) { return true; }
-    fs::metadata(cand).ok().is_some_and(|m| m.is_file() && m.len() <= 8192)
-        && fs::read_to_string(cand).ok().is_some_and(|t| t.contains("ALOOK_MANAGED_ROOT") || t.contains("current.json"))
+    if managed_root.is_some_and(|r| is_inside_dir(cand, r)) {
+        return true;
+    }
+    if let Ok(canon) = canonicalize_for_launch(cand) {
+        if managed_root.is_some_and(|r| is_inside_dir(&canon, r)) {
+            return true;
+        }
+    }
+    let Ok(meta) = fs::metadata(cand) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    if meta.len() <= 8192
+        && fs::read_to_string(cand)
+            .ok()
+            .is_some_and(|t| t.contains("ALOOK_MANAGED_ROOT") || t.contains("current.json"))
+    {
+        return true;
+    }
+    if let Some(root) = managed_root {
+        let deployed = root.join("bin").join(DEPLOYED_CLI_SHIM_NAME);
+        if file_matches_reference_binary(cand, meta.len(), &deployed) {
+            return true;
+        }
+    }
+    if let Some(bundled) = resolve_bundled_cli_shim_path() {
+        if file_matches_reference_binary(cand, meta.len(), &bundled) {
+            return true;
+        }
+    }
+    false
 }
 fn resolve_external_daemon_outcome_internal(managed_root: Option<&Path>, env: &[(String, String)], allow_temp: bool) -> ExternalDaemonProbeOutcome {
     let Some(path_val) = path_env_value(env).filter(|v| !v.trim().is_empty()) else {
@@ -282,7 +561,11 @@ fn resolve_external_daemon_outcome_internal(managed_root: Option<&Path>, env: &[
             reason: "shell_path_missing: Shell PATH is unavailable for external Alook CLI lookup.".into(),
         };
     };
-    let bin_names: &[&str] = if cfg!(windows) { &["alook-daemon.cmd", "alook-daemon"] } else { &["alook-daemon"] };
+    let bin_names: &[&str] = if cfg!(windows) {
+        &["alook-daemon.cmd", "alook-daemon.exe", "alook-daemon"]
+    } else {
+        &["alook-daemon"]
+    };
     let probe_env = minimal_probe_env(env);
     let mut node_cache = HashMap::<PathBuf, Option<String>>::new();
     let (mut seen, mut found_candidate) = (Vec::<(PathBuf, PathBuf)>::new(), false);
@@ -295,8 +578,18 @@ fn resolve_external_daemon_outcome_internal(managed_root: Option<&Path>, env: &[
                 Ok(_) if is_managed_or_desktop_shim(&cand, managed_root) => continue,
                 Ok(_) => found_candidate = true,
             }
-            let Some(entry) = resolve_external_cli_entry(&cand, managed_root, env, allow_temp) else { continue };
-            for node in resolve_external_node_candidates(&dir, managed_root, env, allow_temp) {
+            let Some((entry, preferred_node)) =
+                resolve_external_cli_target(&cand, managed_root, env, allow_temp)
+            else {
+                continue;
+            };
+            for node in resolve_external_node_candidates(
+                &dir,
+                preferred_node.as_deref(),
+                managed_root,
+                env,
+                allow_temp,
+            ) {
                 if seen.iter().any(|(n, e)| n == &node && e == &entry) { continue; }
                 seen.push((node.clone(), entry.clone()));
                 let Some(node_ver) = probe_node_version_cached(&node, &probe_env, &mut node_cache) else { continue };
@@ -629,7 +922,7 @@ mod tests {
             cli_entry.display()
         );
 
-        let nodes = resolve_external_node_candidates(&npm_dir, Some(&managed), &env, true);
+        let nodes = resolve_external_node_candidates(&npm_dir, None, Some(&managed), &env, true);
         assert!(!nodes.is_empty(), "expected node.exe candidate");
         for node_bin in &nodes {
             assert!(node_bin.is_file());
@@ -676,6 +969,234 @@ mod tests {
             }
             other => panic!("expected Unavailable for broken candidate, got: {other:?}"),
         }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn recognizes_copied_and_symlinked_binary_cli_shims_as_managed() {
+        let root = make_temp_dir("binary-shim-detect");
+        let managed = root.join("managed");
+        let managed_shim = managed.join("bin").join(DEPLOYED_CLI_SHIM_NAME);
+        fs::create_dir_all(managed_shim.parent().unwrap()).unwrap();
+        let binary_payload = vec![0x7f, b'E', b'L', b'F', 0x00, 0x01, 0xff];
+        let mut big_payload = Vec::with_capacity(16 * 1024);
+        while big_payload.len() < 16 * 1024 {
+            big_payload.extend_from_slice(&binary_payload);
+        }
+        fs::write(&managed_shim, &big_payload).unwrap();
+
+        let user_bin = root.join("local-bin");
+        fs::create_dir_all(&user_bin).unwrap();
+        let copied = user_bin.join("alook-daemon");
+        fs::write(&copied, &big_payload).unwrap();
+        assert!(is_managed_or_desktop_shim(&copied, Some(&managed)));
+
+        // Non-matching binary is NOT misclassified as managed shim.
+        let other = user_bin.join("other-daemon");
+        fs::write(&other, b"\x7fELF-unrelated-binary").unwrap();
+        assert!(!is_managed_or_desktop_shim(&other, Some(&managed)));
+
+        #[cfg(unix)]
+        {
+            let linked = user_bin.join("linked-alook-daemon");
+            std::os::unix::fs::symlink(&managed_shim, &linked).unwrap();
+            assert!(is_managed_or_desktop_shim(&linked, Some(&managed)));
+        }
+
+        // Copied Rust shim on PATH must produce Absent (not false Unavailable).
+        let env = vec![("PATH".to_string(), user_bin.to_string_lossy().into_owned())];
+        assert_eq!(
+            resolve_external_daemon_outcome_internal(Some(&managed), &env, true),
+            ExternalDaemonProbeOutcome::Absent
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolves_volta_installation_offline_without_spawning_volta_shim() {
+        let root = make_temp_dir("volta-offline");
+        let managed = root.join("managed");
+        let volta_home = root.join(".volta");
+        let volta_bin = volta_home.join("bin");
+        fs::create_dir_all(&volta_bin).unwrap();
+
+        // Simulate compiled native volta-shim binaries (non-UTF-8 > 8 KiB) that would fail if executed.
+        let shim_name = if cfg!(windows) { "alook-daemon.exe" } else { "alook-daemon" };
+        let node_shim_name = if cfg!(windows) { "node.exe" } else { "node" };
+        let fake_volta_shim = vec![0x00u8; 16 * 1024];
+        let daemon_shim = volta_bin.join(shim_name);
+        let node_shim = volta_bin.join(node_shim_name);
+        fs::write(&daemon_shim, &fake_volta_shim).unwrap();
+        fs::write(&node_shim, &fake_volta_shim).unwrap();
+
+        // Real @alook/daemon package under Volta image dir.
+        let pkg_dir = volta_home
+            .join("tools/image/packages/@alook/daemon")
+            .join(if cfg!(windows) { "node_modules/@alook/daemon" } else { "lib/node_modules/@alook/daemon" });
+        let entry = write_mock_pkg(
+            &pkg_dir,
+            "@alook/daemon",
+            "alook-daemon",
+            "dist/cli/index.js",
+            "console.log('0.1.124');\n",
+        );
+
+        // Volta bin metadata JSON.
+        let bins_meta = volta_home.join("tools/user/bins");
+        fs::create_dir_all(&bins_meta).unwrap();
+        fs::write(
+            bins_meta.join("alook-daemon.json"),
+            serde_json::json!({
+                "name": "alook-daemon",
+                "package": "@alook/daemon",
+                "version": "0.1.124",
+                "path": "dist/cli/index.js",
+                "platform": { "node": { "runtime": "22.14.0" } }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        // Real Node binary under Volta image dir.
+        let real_node = if cfg!(windows) {
+            volta_home.join("tools/image/node/22.14.0/node.exe")
+        } else {
+            volta_home.join("tools/image/node/22.14.0/bin/node")
+        };
+        fs::create_dir_all(real_node.parent().unwrap()).unwrap();
+        #[cfg(unix)]
+        {
+            fs::write(
+                &real_node,
+                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo v22.14.0; exit 0; fi\nif [ \"$2\" = \"--version\" ]; then echo 0.1.124; exit 0; fi\nif [ \"$2\" = \"daemon\" ]; then echo '--credential-stdin --startup-receipt --install-source'; exit 0; fi\nexit 1\n",
+            )
+            .unwrap();
+            make_executable(&real_node);
+            make_executable(&node_shim);
+        }
+        #[cfg(not(unix))]
+        fs::write(&real_node, b"MZ").unwrap();
+
+        let env = vec![("PATH".to_string(), volta_bin.to_string_lossy().into_owned())];
+        let (resolved_entry, resolved_node) =
+            resolve_external_cli_target(&daemon_shim, Some(&managed), &env, true)
+                .expect("Volta daemon shim should resolve offline");
+        assert_eq!(resolved_entry, canonicalize_for_launch(&entry).unwrap());
+        assert_eq!(resolved_node, Some(canonicalize_for_launch(&real_node).unwrap()));
+
+        // Node candidate unwrapping returns the real image binary, NEVER volta_bin/node shim.
+        let node_cands =
+            resolve_external_node_candidates(&volta_bin, None, Some(&managed), &env, true);
+        assert_eq!(node_cands, vec![canonicalize_for_launch(&real_node).unwrap()]);
+
+        #[cfg(unix)]
+        {
+            let outcome = resolve_external_daemon_outcome_internal(Some(&managed), &env, true);
+            match outcome {
+                ExternalDaemonProbeOutcome::Verified(v) => {
+                    assert_eq!(v.node_bin, canonicalize_for_launch(&real_node).unwrap());
+                    assert_eq!(v.node_version, "22.14.0");
+                    assert_eq!(v.cli_entry, canonicalize_for_launch(&entry).unwrap());
+                    assert_eq!(v.daemon_version, "0.1.124");
+                }
+                other => panic!("expected Verified Volta external launch, got: {other:?}"),
+            }
+        }
+
+        // Real volta-core BinConfig JSON (string platform.node, no "path" field) selects the pinned
+        // Node version even when a newer Node image is also installed.
+        let newer_node = if cfg!(windows) {
+            volta_home.join("tools/image/node/22.20.0/node.exe")
+        } else {
+            volta_home.join("tools/image/node/22.20.0/bin/node")
+        };
+        fs::create_dir_all(newer_node.parent().unwrap()).unwrap();
+        fs::write(&newer_node, b"#!/bin/sh\necho v22.20.0\n").unwrap();
+        #[cfg(unix)]
+        make_executable(&newer_node);
+
+        fs::write(
+            bins_meta.join("alook-daemon.json"),
+            serde_json::json!({
+                "name": "alook-daemon",
+                "package": "@alook/daemon",
+                "version": "0.1.124",
+                "platform": { "node": "22.14.0", "npm": null, "yarn": null },
+                "loader": null
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let (resolved_bin_cfg_entry, resolved_bin_cfg_node) =
+            resolve_external_cli_target(&daemon_shim, Some(&managed), &env, true)
+                .expect("real Volta BinConfig with string platform.node should resolve");
+        assert_eq!(resolved_bin_cfg_entry, canonicalize_for_launch(&entry).unwrap());
+        assert_eq!(
+            resolved_bin_cfg_node,
+            Some(canonicalize_for_launch(&real_node).unwrap())
+        );
+
+        // Volta pnpm layout (`5/node_modules/@alook/daemon`) with string platform.node & no "path".
+        let pnpm_volta = root.join(".volta-pnpm");
+        let pnpm_bin = pnpm_volta.join("bin");
+        fs::create_dir_all(&pnpm_bin).unwrap();
+        let pnpm_shim = pnpm_bin.join(shim_name);
+        fs::write(&pnpm_shim, &fake_volta_shim).unwrap();
+        let pnpm_pkg_dir = pnpm_volta.join("tools/image/packages/@alook/daemon/5/node_modules/@alook/daemon");
+        let pnpm_entry = write_mock_pkg(
+            &pnpm_pkg_dir,
+            "@alook/daemon",
+            "alook-daemon",
+            "dist/cli/index.js",
+            "console.log('0.1.124');\n",
+        );
+        let pnpm_bins_meta = pnpm_volta.join("tools/user/bins");
+        fs::create_dir_all(&pnpm_bins_meta).unwrap();
+        fs::write(
+            pnpm_bins_meta.join("alook-daemon.json"),
+            serde_json::json!({
+                "name": "alook-daemon",
+                "package": "@alook/daemon",
+                "version": "0.1.124",
+                "platform": { "node": "22.16.0", "npm": null, "yarn": null },
+                "loader": null
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let pnpm_node = if cfg!(windows) {
+            pnpm_volta.join("tools/image/node/22.16.0/node.exe")
+        } else {
+            pnpm_volta.join("tools/image/node/22.16.0/bin/node")
+        };
+        fs::create_dir_all(pnpm_node.parent().unwrap()).unwrap();
+        fs::write(&pnpm_node, b"#!/bin/sh\necho v22.16.0\n").unwrap();
+        #[cfg(unix)]
+        make_executable(&pnpm_node);
+        let pnpm_env = vec![("PATH".to_string(), pnpm_bin.to_string_lossy().into_owned())];
+        let (resolved_pnpm_entry, resolved_pnpm_node) =
+            resolve_external_cli_target(&pnpm_shim, Some(&managed), &pnpm_env, true)
+                .expect("Volta pnpm 5/node_modules layout should resolve offline");
+        assert_eq!(resolved_pnpm_entry, canonicalize_for_launch(&pnpm_entry).unwrap());
+        assert_eq!(
+            resolved_pnpm_node,
+            Some(canonicalize_for_launch(&pnpm_node).unwrap())
+        );
+
+        // Spoofed package name or path traversal in Volta metadata fails closed.
+        fs::write(
+            bins_meta.join("alook-daemon.json"),
+            r#"{"package":"@evil/daemon","path":"dist/cli/index.js"}"#,
+        )
+        .unwrap();
+        assert!(resolve_external_cli_target(&daemon_shim, Some(&managed), &env, true).is_none());
+        fs::write(
+            bins_meta.join("alook-daemon.json"),
+            r#"{"package":"@alook/daemon","path":"../../escape.js"}"#,
+        )
+        .unwrap();
+        assert!(resolve_external_cli_target(&daemon_shim, Some(&managed), &env, true).is_none());
+
         let _ = fs::remove_dir_all(&root);
     }
 }

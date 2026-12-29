@@ -330,6 +330,18 @@ fn should_report_stage_fallback(reported: &std::sync::atomic::AtomicBool, staged
     !reported.swap(true, std::sync::atomic::Ordering::Relaxed)
 }
 
+fn select_verified_staged_helper(
+    staged: PathBuf,
+    verify_app: impl FnOnce(&Path) -> bool,
+) -> Option<PathBuf> {
+    let app_bundle = staged.parent()?.parent()?.parent()?;
+    if verify_app(app_bundle) {
+        Some(staged)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn resolve_computer_helper() -> Option<PathBuf> {
     let bundled = std::env::current_exe()
         .ok()
@@ -355,8 +367,25 @@ pub(crate) fn resolve_computer_helper() -> Option<PathBuf> {
         return Some(bundled);
     };
     if let Some(staged) = stage_macos_computer_helper(&bundled, &stage_root) {
-        should_report_stage_fallback(&STAGE_FALLBACK_REPORTED, true);
-        return Some(staged);
+        if let Some(verified) = select_verified_staged_helper(
+            staged,
+            crate::daemon_commands::verify_macos_helper_app_if_required,
+        ) {
+            should_report_stage_fallback(&STAGE_FALLBACK_REPORTED, true);
+            return Some(verified);
+        }
+        if should_report_stage_fallback(&STAGE_FALLBACK_REPORTED, false) {
+            crate::native_telemetry::report_analytics_event(
+                "operation",
+                "native.permissions",
+                "computer_use",
+                "stage_fallback",
+                "error",
+                Some("stage_codesign_failed"),
+                Some(started.elapsed().as_millis() as u64),
+            );
+        }
+        return None;
     }
     if should_report_stage_fallback(&STAGE_FALLBACK_REPORTED, false) {
         crate::native_telemetry::report_analytics_event(
@@ -422,6 +451,11 @@ mod tests {
         let staged_app = stage_root.join(STAGED_HELPER_APP_NAME);
         let stamp_path = stage_root.join(STAGED_HELPER_STAMP_NAME);
         assert_eq!(staged_bin, staged_app.join("Contents/MacOS/Alook Computer Use"));
+        assert_eq!(
+            select_verified_staged_helper(staged_bin.clone(), |app| app == staged_app.as_path()),
+            Some(staged_bin.clone())
+        );
+        assert!(select_verified_staged_helper(staged_bin.clone(), |_| false).is_none());
         assert_eq!(std::fs::read_to_string(&stamp_path).unwrap().trim(), GOLDEN_STAMP);
         assert_eq!(
             std::fs::symlink_metadata(&stamp_path).unwrap().permissions().mode() & 0o777,
