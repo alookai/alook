@@ -46,14 +46,14 @@ describe("blogTopics", () => {
     expect(registrySlugs).toEqual(publishedSlugs);
   });
 
-  it("covers all 72 published slugs exactly once", () => {
+  it("covers all 73 published slugs exactly once", () => {
     const orderedSlugs = blogTopics.map((topic) =>
       topic.entries.map((entry) => entry.slug)
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(72);
-    expect(new Set(slugs).size).toBe(72);
+    expect(slugs).toHaveLength(73);
+    expect(new Set(slugs).size).toBe(73);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -115,6 +115,7 @@ describe("blogTopics", () => {
         "remote-control-claude-code-and-codex-from-phone",
         "multiple-ai-agents-edit-same-repository",
         "prevent-coding-agents-duplicating-work",
+        "parallel-coding-agents",
       ],
       [
         "ai-agent-communication",
@@ -249,6 +250,8 @@ describe("blogTopics", () => {
         "Run parallel agents on one repo without conflicts",
       "prevent-coding-agents-duplicating-work":
         "Stop agents from redoing each other's work",
+      "parallel-coding-agents":
+        "Compare 7 parallel coding agent tools from solo local worktree apps to team cloud sandboxes and shared rooms",
       "ai-agent-communication":
         "Choose the right communication layer for agents, protocols, and teams",
       "how-to-make-ai-agents-talk-to-each-other":

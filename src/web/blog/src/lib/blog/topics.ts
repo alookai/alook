@@ -124,6 +124,10 @@ export const blogTopics = [
         slug: "prevent-coding-agents-duplicating-work",
         userJob: "Stop agents from redoing each other's work",
       },
+      {
+        slug: "parallel-coding-agents",
+        userJob: "Compare 7 parallel coding agent tools from solo local worktree apps to team cloud sandboxes and shared rooms",
+      },
     ],
   },
   {
