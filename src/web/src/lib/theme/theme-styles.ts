@@ -29,6 +29,11 @@ type LazyPackLoader = () => Promise<{ default: ThemePackRuntimeBundle }>
  * pack CSS into initial route `<link rel="stylesheet">` manifests.
  */
 const LAZY_PACK_LOADERS: Partial<Record<ThemePackId, LazyPackLoader>> = {
+  studio: () => import("./packs/studio"),
+  forest: () => import("./packs/forest"),
+  terminal: () => import("./packs/terminal"),
+  nordic: () => import("./packs/nordic"),
+  terracotta: () => import("./packs/terracotta"),
   shipmas: () => import("./packs/shipmas"),
   "ai-builders": () => import("./packs/ai-builders"),
 }

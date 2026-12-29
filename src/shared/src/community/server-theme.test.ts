@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   IMMUTABLE_THEME_TOKENS,
+  KNOWN_SERVER_THEME_PACK_IDS,
   MAX_SERVER_THEME_JSON_BYTES,
   ServerThemeConfigSchema,
   THEME_PALETTE_PRESETS,
@@ -62,6 +63,15 @@ describe("server theme config schema", () => {
       mode: "inherit",
     })
     expect(parseServerThemeConfig("a".repeat(65))).toBeNull()
+  })
+
+  it("includes and round-trips all five general native Light+Dark server theme pack ids", () => {
+    for (const id of ["studio", "forest", "terminal", "nordic", "terracotta"] as const) {
+      expect(KNOWN_SERVER_THEME_PACK_IDS).toContain(id)
+      expect(parseServerThemeConfig(id)).toEqual({ v: 1, pack: id, mode: "inherit" })
+      const raw = serializeServerThemeConfig({ v: 1, pack: id, mode: "inherit" })
+      expect(parseServerThemeConfig(raw)).toEqual({ v: 1, pack: id, mode: "inherit" })
+    }
   })
 
   it("parses and serializes full versioned json configs with preset, surface, customPalette, tokens, and layout", () => {

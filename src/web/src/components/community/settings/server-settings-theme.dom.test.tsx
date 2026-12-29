@@ -174,22 +174,106 @@ describe("ServerSettings theme & personal appearance", () => {
     fireEvent.pointerUp(previewFrame, { pointerId: 1 })
 
     const defaultOption = screen.getByRole("radio", { name: /^Default$/i })
-    const shipmasOption = screen.getByRole("radio", { name: /^Shipmas$/i })
-    const aiBuildersOption = screen.getByRole("radio", { name: /^AI Builders$/i })
+    const studioOption = screen.getByRole("radio", { name: /^Studio$/i })
+    const forestOption = screen.getByRole("radio", { name: /^Forest$/i })
+    const terminalOption = screen.getByRole("radio", { name: /^Terminal$/i })
+    const nordicOption = screen.getByRole("radio", { name: /^Nordic$/i })
+    const terracottaOption = screen.getByRole("radio", { name: /^Terracotta$/i })
     expect(defaultOption).toHaveClass("stagger-fade")
-    expect(shipmasOption).toHaveClass("stagger-fade")
-    expect(aiBuildersOption).toHaveClass("stagger-fade")
+    expect(studioOption).toHaveClass("stagger-fade")
     expect(defaultOption).toHaveAttribute("aria-checked", "true")
-    expect(shipmasOption).toHaveAttribute("aria-checked", "false")
-    expect(aiBuildersOption).toHaveAttribute("aria-checked", "false")
+    expect(defaultOption.style.getPropertyValue("--orb-light")).toBe("#3d67a8")
+    expect(defaultOption.style.getPropertyValue("--orb-dark")).toBe("#5b7cff")
+    expect(studioOption.style.getPropertyValue("--orb-light")).toBe("#27272a")
+    expect(studioOption.style.getPropertyValue("--orb-dark")).toBe("#e4e4e7")
+    expect(defaultOption.querySelector('[style*="--swatch-bg"]')).toBeNull()
+    for (const opt of [studioOption, forestOption, terminalOption, nordicOption, terracottaOption]) {
+      expect(opt).toHaveAttribute("aria-checked", "false")
+      expect(opt.style.getPropertyValue("--orb-light")).toMatch(/^#[0-9a-f]{6}$/)
+      expect(opt.style.getPropertyValue("--orb-dark")).toMatch(/^#[0-9a-f]{6}$/)
+    }
     expect(screen.queryByText(/Follows each member/i)).toBeNull()
     expect(screen.queryByText(/Members keep their own rail/i)).toBeNull()
+
+    const partnerToggle = screen.getByTestId(tid.serverThemePartnerToggle)
+    expect(partnerToggle).toHaveTextContent("Partner")
+    expect(partnerToggle).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByRole("radio", { name: /^Shipmas$/i })).toBeNull()
+    expect(screen.queryByRole("radio", { name: /^AI Builders$/i })).toBeNull()
+
+    await user.click(defaultOption)
+    expect(onUpdateTheme).not.toHaveBeenCalled()
+
+    fireEvent.pointerEnter(studioOption)
+    fireEvent.focus(studioOption)
+    await user.click(studioOption)
+    expect(onUpdateTheme).toHaveBeenCalledWith("studio")
+
+    await user.click(partnerToggle)
+    expect(partnerToggle).toHaveAttribute("aria-expanded", "true")
+
+    const shipmasOption = screen.getByRole("radio", { name: /^Shipmas$/i })
+    const aiBuildersOption = screen.getByRole("radio", { name: /^AI Builders$/i })
+    expect(shipmasOption).toHaveClass("stagger-fade")
+    expect(aiBuildersOption).toHaveClass("stagger-fade")
+    expect(shipmasOption).toHaveAttribute("aria-checked", "false")
+    expect(aiBuildersOption).toHaveAttribute("aria-checked", "false")
+    expect(shipmasOption.querySelector('[style*="--swatch-bg"]')).not.toBeNull()
+    expect(aiBuildersOption.querySelector('[style*="--swatch-bg"]')).not.toBeNull()
 
     await user.click(aiBuildersOption)
     expect(onUpdateTheme).toHaveBeenCalledWith("ai-builders")
 
     await user.click(shipmasOption)
     expect(onUpdateTheme).toHaveBeenCalledWith("shipmas")
+
+    await user.click(partnerToggle)
+    expect(partnerToggle).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByRole("radio", { name: /^Shipmas$/i })).toBeNull()
+  })
+
+  it("auto-expands Partner when serverTheme switches to a partner pack and stays collapsible", async () => {
+    const user = userEvent.setup()
+    const onUpdateTheme = vi.fn()
+    const view = renderCommunity(
+      <SettingsHarness
+        isAdmin
+        initialSection="overview"
+        serverTheme={null}
+        onUpdateTheme={onUpdateTheme}
+      />,
+    )
+
+    await user.click(screen.getByRole("tab", { name: /^Theme$/i }))
+    expect(screen.getByTestId(tid.serverThemePartnerToggle)).toHaveAttribute("aria-expanded", "false")
+
+    view.rerender(
+      <SettingsHarness
+        isAdmin
+        initialSection="overview"
+        serverTheme="ai-builders"
+        onUpdateTheme={onUpdateTheme}
+      />,
+    )
+    expect(screen.getByTestId(tid.serverThemePartnerToggle)).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByRole("radio", { name: /^AI Builders$/i })).toHaveAttribute("aria-checked", "true")
+
+    await user.click(screen.getByTestId(tid.serverThemePartnerToggle))
+    expect(screen.getByTestId(tid.serverThemePartnerToggle)).toHaveAttribute("aria-expanded", "false")
+
+    view.rerender(
+      <SettingsHarness
+        isAdmin
+        initialSection="overview"
+        serverTheme="forest"
+        onUpdateTheme={onUpdateTheme}
+      />,
+    )
+    const previewFrame = document.querySelector<HTMLElement>('[data-slot="server-theme-split-preview"]')!
+    expect(previewFrame.querySelector('[data-preview-pane="light"]')?.getAttribute("data-alook-theme")).toBe("forest")
+    expect(previewFrame.querySelector('[data-preview-pane="dark"]')?.getAttribute("data-alook-theme")).toBe("forest")
+    expect(screen.getByRole("radio", { name: /^Forest$/i })).toHaveAttribute("aria-checked", "true")
+    view.unmount()
   })
 
   it("lets admins reset Shipmas back to null (Default) inside Overview -> Theme and updates live preview panes", async () => {
@@ -210,6 +294,7 @@ describe("ServerSettings theme & personal appearance", () => {
     expect(previewFrame.querySelector('[data-preview-pane="light"]')?.getAttribute("data-alook-theme")).toBe("shipmas")
     expect(previewFrame.querySelector('[data-preview-pane="dark"]')?.getAttribute("data-alook-theme")).toBe("shipmas")
 
+    expect(screen.getByTestId(tid.serverThemePartnerToggle)).toHaveAttribute("aria-expanded", "true")
     const defaultOption = screen.getByRole("radio", { name: /^Default$/i })
     const shipmasOption = screen.getByRole("radio", { name: /^Shipmas$/i })
     expect(shipmasOption).toHaveAttribute("aria-checked", "true")
@@ -374,6 +459,7 @@ describe("ServerSettings theme & personal appearance", () => {
     await user.click(screen.getByRole("tab", { name: /^Theme$/i }))
     expect(screen.getByRole("tab", { name: /^Theme$/i })).toHaveAttribute("aria-selected", "true")
 
+    await user.click(screen.getByTestId(tid.serverThemePartnerToggle))
     await user.click(screen.getByRole("radio", { name: /^Shipmas$/i }))
     expect(dialogBodyMounts).toBe(1)
     expect(dialogBodyUnmounts).toBe(0)

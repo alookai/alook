@@ -2,6 +2,7 @@
 
 import {
   useCallback,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -9,8 +10,10 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react"
+import * as m from "#paraglide/messages"
 import { parseServerThemeConfig } from "@alook/shared/server-theme"
-import { Check, ChevronLeft, ChevronRight, Eye } from "@/components/icons/lucide"
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Eye } from "@/components/icons/lucide"
+import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { SURFACE_TONAL_CLASS } from "@/components/ui/surface"
 import { getThemeScopeDomProps } from "@/lib/theme/pack-contract"
@@ -19,6 +22,7 @@ import {
   THEME_PACKS,
   getThemePack,
   packSupportsMode,
+  type ThemePackDefinition,
   type ThemePackId,
   type ThemePackSwatchSpec,
 } from "@/lib/theme/registry"
@@ -35,6 +39,7 @@ import {
 import { tid } from "@/lib/community/testids"
 import { preloadThemePack } from "@/lib/theme/theme-styles"
 import { cn } from "@/lib/utils"
+import appearanceStyles from "./appearance-settings.module.css"
 import styles from "./server-settings-theme.module.css"
 
 function clampSplit(value: number): number {
@@ -293,6 +298,100 @@ function ServerThemeSplitPreview({
   )
 }
 
+const DEFAULT_CATEGORY_PACKS = THEME_PACKS.filter((pack) => pack.category === "default")
+const PARTNER_CATEGORY_PACKS = THEME_PACKS.filter((pack) => pack.category === "partner")
+
+function GeneralThemePaletteCard({
+  pack,
+  selected,
+  disabled,
+  onSelect,
+}: {
+  pack: ThemePackDefinition
+  selected: boolean
+  disabled: boolean
+  onSelect: () => void
+}) {
+  const orbVars = {
+    "--orb-light": pack.swatch.cta,
+    "--orb-dark": pack.darkSwatch.cta,
+  } as CSSProperties
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={selected}
+      disabled={disabled}
+      data-theme-pack-option={pack.id}
+      onPointerEnter={() => preloadThemePack(pack.id)}
+      onFocus={() => preloadThemePack(pack.id)}
+      onClick={onSelect}
+      style={orbVars}
+      className={cn(
+        appearanceStyles.tileCard,
+        appearanceStyles.paletteCard,
+        "stagger-fade focus-visible:outline-none disabled:pointer-events-none disabled:opacity-60",
+      )}
+    >
+      <span aria-hidden="true" className={appearanceStyles.orbPair}>
+        <span className={cn(appearanceStyles.orb, appearanceStyles.orbLight)} />
+        <span className={cn(appearanceStyles.orb, appearanceStyles.orbDark)} />
+      </span>
+      <span className={appearanceStyles.paletteName}>
+        {pack.id === DEFAULT_THEME_PACK_ID ? m.community_settings_server_theme_default() : pack.label}
+      </span>
+    </button>
+  )
+}
+
+function ThemePackOptionCard({
+  pack,
+  selected,
+  disabled,
+  onSelect,
+}: {
+  pack: ThemePackDefinition
+  selected: boolean
+  disabled: boolean
+  onSelect: () => void
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={selected}
+      disabled={disabled}
+      data-theme-pack-option={pack.id}
+      onPointerEnter={() => preloadThemePack(pack.id)}
+      onFocus={() => preloadThemePack(pack.id)}
+      onClick={onSelect}
+      className={cn(
+        "stagger-fade flex flex-col gap-2.5 rounded-xl border p-2.5 text-left transition-colors",
+        "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        "disabled:pointer-events-none disabled:opacity-60",
+        selected
+          ? "border-primary bg-accent/55"
+          : "border-border bg-card hover:bg-accent/35",
+      )}
+    >
+      <ThemePackSwatch swatch={pack.swatch} splitRight={pack.darkSwatch} />
+      <div className="flex items-center justify-between gap-2 px-0.5">
+        <span className="truncate text-sm font-medium text-foreground">
+          {pack.label}
+        </span>
+        {selected && (
+          <span
+            aria-hidden="true"
+            className="grid size-4.5 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"
+          >
+            <Check className="size-3" />
+          </span>
+        )}
+      </div>
+    </button>
+  )
+}
+
 export function ServerSettingsAdminTheme({
   serverName,
   serverTheme,
@@ -305,6 +404,21 @@ export function ServerSettingsAdminTheme({
   onUpdateTheme?: (theme: string | null) => void
 }) {
   const activePackId = resolveServerThemePackId(serverTheme)
+  const isPartnerActive = getThemePack(activePackId).category === "partner"
+  const [partnerOpenOverride, setPartnerOpenOverride] = useState<boolean | null>(null)
+  const [prevPartnerActive, setPrevPartnerActive] = useState(isPartnerActive)
+  if (isPartnerActive !== prevPartnerActive) {
+    setPrevPartnerActive(isPartnerActive)
+    if (isPartnerActive) setPartnerOpenOverride(true)
+  }
+  const partnerExpanded = partnerOpenOverride ?? isPartnerActive
+  const partnerPanelId = useId()
+  const disabled = saving || !onUpdateTheme
+
+  const handleSelectPack = (packId: ThemePackId) => {
+    if (packId === activePackId || saving) return
+    onUpdateTheme?.(packId === DEFAULT_THEME_PACK_ID ? null : packId)
+  }
 
   return (
     <div className="space-y-4">
@@ -312,50 +426,60 @@ export function ServerSettingsAdminTheme({
 
       <div
         role="radiogroup"
-        aria-label="Server theme"
-        className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+        aria-label={m.community_settings_server_theme_group_label()}
+        className="space-y-4"
       >
-        {THEME_PACKS.map((pack) => {
-          const selected = pack.id === activePackId
-          const nextValue = pack.id === DEFAULT_THEME_PACK_ID ? null : pack.id
-          return (
-            <button
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          {DEFAULT_CATEGORY_PACKS.map((pack) => (
+            <GeneralThemePaletteCard
               key={pack.id}
+              pack={pack}
+              selected={pack.id === activePackId}
+              disabled={disabled}
+              onSelect={() => handleSelectPack(pack.id)}
+            />
+          ))}
+        </div>
+
+        {PARTNER_CATEGORY_PACKS.length > 0 && (
+          <div className="space-y-3 border-t border-border/60 pt-2">
+            <Button
               type="button"
-              role="radio"
-              aria-checked={selected}
-              disabled={saving || !onUpdateTheme}
-              data-theme-pack-option={pack.id}
-              onPointerEnter={() => preloadThemePack(pack.id)}
-              onFocus={() => preloadThemePack(pack.id)}
-              onClick={() => {
-                if (selected || saving) return
-                onUpdateTheme?.(nextValue)
-              }}
-              className={cn(
-                "stagger-fade flex flex-col gap-2.5 rounded-xl border p-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-60",
-                selected
-                  ? "border-primary bg-accent/55"
-                  : "border-border bg-card hover:bg-accent/35",
-              )}
+              variant="ghost"
+              size="sm"
+              data-testid={tid.serverThemePartnerToggle}
+              aria-expanded={partnerExpanded}
+              aria-controls={partnerPanelId}
+              onClick={() => setPartnerOpenOverride(!partnerExpanded)}
+              className="-ml-2 gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
             >
-              <ThemePackSwatch swatch={pack.swatch} splitRight={pack.darkSwatch} />
-              <div className="flex items-center justify-between gap-2 px-0.5">
-                <span className="truncate text-sm font-medium text-foreground">
-                  {pack.id === DEFAULT_THEME_PACK_ID ? "Default" : pack.label}
-                </span>
-                {selected && (
-                  <span
-                    aria-hidden="true"
-                    className="grid size-4.5 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"
-                  >
-                    <Check className="size-3" />
-                  </span>
+              <ChevronDown
+                aria-hidden="true"
+                className={cn(
+                  "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                  partnerExpanded ? "rotate-0" : "-rotate-90",
                 )}
+              />
+              <span>{m.community_settings_server_theme_partner()}</span>
+            </Button>
+            {partnerExpanded && (
+              <div
+                id={partnerPanelId}
+                className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+              >
+                {PARTNER_CATEGORY_PACKS.map((pack) => (
+                  <ThemePackOptionCard
+                    key={pack.id}
+                    pack={pack}
+                    selected={pack.id === activePackId}
+                    disabled={disabled}
+                    onSelect={() => handleSelectPack(pack.id)}
+                  />
+                ))}
               </div>
-            </button>
-          )
-        })}
+            )}
+          </div>
+        )}
       </div>
     </div>
   )
