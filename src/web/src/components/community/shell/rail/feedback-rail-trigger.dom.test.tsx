@@ -1,4 +1,7 @@
-import type { ReactNode } from "react"
+import { readFileSync } from "node:fs"
+import { dirname, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { StrictMode, type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as m from "#paraglide/messages"
 import { USER_FEEDBACK_MAX_BYTES } from "@alook/shared"
@@ -377,5 +380,44 @@ describe("ServerRail Zen Feedback", () => {
       vi.doUnmock("./feedback-rail-popover-body")
       vi.resetModules()
     }
+  })
+
+  it("keeps .matrixFlash transparent after sweep and under reduced motion, and avoids double-tracking in StrictMode", async () => {
+    const css = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), "./feedback-rail-trigger.module.css"),
+      "utf8",
+    )
+    const matrixFlashRule = css.match(/\.matrixFlash\s*\{([^}]*)\}/)?.[1] ?? ""
+    expect(matrixFlashRule).toMatch(/\bopacity\s*:\s*0\s*;/)
+    expect(matrixFlashRule).toMatch(/\banimation\s*:\s*fb-flash\s+620ms\s+ease-in-out\s+both\s*;/)
+    expect(css).toMatch(/caret-color\s*:\s*var\(--tn-blue,\s*#3d67a8\)\s*;/)
+
+    const { getByTestId } = render(
+      <StrictMode>
+        <FeedbackRailTriggerView />
+      </StrictMode>,
+    )
+    fireEvent.click(getByTestId(tid.serverRailFeedback))
+    await waitFor(() => { expect(composerEl()).not.toBeNull() })
+    await waitFor(() => {
+      const openCalls = mocks.trackAnalyticsEvent.mock.calls.filter(
+        (call) => (call[0] as { name?: string }).name === "feedback.open",
+      )
+      expect(openCalls).toHaveLength(1)
+    })
+
+    fireEvent.change(composerTextarea()!, { target: { value: "Crisp checkmark check" } })
+    fireEvent.click(composerEl()!.querySelector("button")!)
+    expect(sentEl()).not.toBeNull()
+    expect(sentEl()!.querySelectorAll('svg circle[class*="matrixFlash"]')).toHaveLength(37)
+
+    // Analytics failure during open must be swallowed cleanly without blocking the popover
+    fireEvent.click(getByTestId(tid.serverRailFeedback))
+    await waitFor(() => { expect(popoverEl()).toBeNull() })
+    mocks.trackAnalyticsEvent.mockImplementationOnce(() => {
+      throw new Error("analytics unavailable")
+    })
+    fireEvent.click(getByTestId(tid.serverRailFeedback))
+    await waitFor(() => { expect(composerEl()).not.toBeNull() })
   })
 })

@@ -56,7 +56,7 @@
   box-shadow: none;
   --tw-ring-shadow: 0 0 #0000;
   outline: none;
-  caret-color: var(--tn-blue);
+  caret-color: var(--tn-blue, #3d67a8);
 }
 
 .dot,
@@ -108,7 +108,8 @@
 }
 
 .matrixFlash {
-  animation: fb-flash 620ms ease-in-out backwards;
+  opacity: 0;
+  animation: fb-flash 620ms ease-in-out both;
 }
 
 @media (prefers-reduced-motion: reduce) {

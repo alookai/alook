@@ -15264,6 +15264,12 @@
       "source": "src/storybook/stories/business/rail-zen-feedback.stories.tsx"
     },
     {
+      "id": "web-business-server-rail-zen-feedback--submitted-light",
+      "title": "Web/Business/Server Rail Zen Feedback",
+      "name": "Submitted Light",
+      "source": "src/storybook/stories/business/rail-zen-feedback.stories.tsx"
+    },
+    {
       "id": "web-business-server-rail-zen-feedback--dot-matrix-light",
       "title": "Web/Business/Server Rail Zen Feedback",
       "name": "Dot Matrix Light",
