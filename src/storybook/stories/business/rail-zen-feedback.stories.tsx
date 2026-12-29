@@ -3,6 +3,7 @@ import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn, userEvent, waitFor } from "storybook/test"
 import { AccountFixtures } from "../../preview/business-fixtures"
 import { CommunityShellLayout } from "@/components/community/shell/community-shell-layout"
+import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { ServerRail } from "@/components/community/shell/rail/server-rail"
 import { RailStatusDockView } from "@/components/community/shell/rail/rail-status-dock"
 import {
@@ -177,26 +178,28 @@ function RailFeedbackShellPreview({
           shellThemeScope={shellThemeScope}
           userBarClearancePx={clearancePx}
           rail={(
-            <ServerRail
-              servers={servers}
-              folders={[]}
-              activeServerId="demo-studio"
-              view="server"
-              homeUnread
-              homeUnreadCount={3}
-              bottomInset={clearancePx}
-              onHome={fn()}
-              onServer={fn()}
-              onServerNavigate={fn()}
-              footer={(
-                <RailStatusDockView
-                  snapshot={DEMO_SNAPSHOT}
-                  tasks={DEMO_TASKS}
-                  showCombo
-                  showTasks
-                />
-              )}
-            />
+            <CommunityPreviewNavigation value={false}>
+              <ServerRail
+                servers={servers}
+                folders={[]}
+                activeServerId="demo-studio"
+                view="server"
+                homeUnread
+                homeUnreadCount={3}
+                bottomInset={clearancePx}
+                onHome={fn()}
+                onServer={fn()}
+                onServerNavigate={fn()}
+                footer={(
+                  <RailStatusDockView
+                    snapshot={DEMO_SNAPSHOT}
+                    tasks={DEMO_TASKS}
+                    showCombo
+                    showTasks
+                  />
+                )}
+              />
+            </CommunityPreviewNavigation>
           )}
           sidebar={(
             <ChannelSidebarTreeOwner
