@@ -311,19 +311,7 @@ describe("PROXY_ROUTE_TABLE write-route PII classification contract", () => {
       }
     }
 
-    const triggerHit = [{ id: "builtin.emails", name: "Email addresses" }]
-    const blockingPiiProxy: PiiProxy = {
-      async filterWithResult(_botId, text) {
-        return { text, triggeredFilters: text.includes("alice@example.com") ? triggerHit : [] }
-      },
-      async filterBatchWithResult(_botId, texts) {
-        const hit = texts.some((value) => value.includes("alice@example.com"))
-        return { texts: [...texts], triggeredFilters: hit ? triggerHit : [] }
-      },
-      async local() {
-        throw new Error("unused in contract test")
-      },
-    }
+    const blockingPiiProxy = createBlockingEmailPiiProxy()
 
     const reg = {
       agentId: "bot_contract",

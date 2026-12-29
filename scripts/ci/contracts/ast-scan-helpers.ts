@@ -328,6 +328,14 @@ export function hasObjectMutationInScope(
       mutated = true
       return false
     }
+    if (
+      (ts.isForInStatement(n) || ts.isForOfStatement(n))
+      && !ts.isVariableDeclarationList(n.initializer)
+      && assignTargetHasMemberWrite(n.initializer, name)
+    ) {
+      mutated = true
+      return false
+    }
     if (ts.isCallExpression(n)) {
       if (isObjectMutatorCall(n) && n.arguments[0] && rootObjectIdent(n.arguments[0])?.text === name) {
         mutated = true
@@ -470,11 +478,24 @@ export function collectAssignedExprs(
   }
   for (let cur: ts.Node | undefined = fromNode.parent; cur; cur = cur.parent) {
     if (isShadowedByEnclosingHeader(cur, name)) {
-      const body = ts.isFunctionDeclaration(cur) || ts.isFunctionExpression(cur)
-        || ts.isArrowFunction(cur) || ts.isMethodDeclaration(cur)
-        ? cur.body
-        : cur
-      if (body) collectIn(body)
+      if (ts.isFunctionLike(cur)) {
+        for (const p of cur.parameters) {
+          if (ts.isIdentifier(p.name) && p.name.text === name && p.initializer) {
+            out.push({ expr: unwrap(p.initializer), atNode: p })
+          }
+        }
+        const body = "body" in cur && cur.body ? cur.body : undefined
+        if (body) collectIn(body)
+      } else {
+        if (ts.isForStatement(cur) && cur.initializer && ts.isVariableDeclarationList(cur.initializer)) {
+          for (const d of cur.initializer.declarations) {
+            if (ts.isIdentifier(d.name) && d.name.text === name && d.initializer) {
+              out.push({ expr: unwrap(d.initializer), atNode: d })
+            }
+          }
+        }
+        collectIn(cur)
+      }
       return out
     }
     const stmts = containerStmts(cur)
@@ -500,7 +521,7 @@ export function collectAssignedExprs(
   return out
 }
 
-function hasEscapingBreakOrContinue(root: ts.Node, includeContinue: boolean): boolean {
+function hasEscapingBreakOrContinue(root: ts.Node): boolean {
   let found = false
   const visit = (n: ts.Node, inLoop: boolean, inSwitch: boolean) => {
     if (found || ts.isFunctionLike(n)) return
@@ -508,7 +529,7 @@ function hasEscapingBreakOrContinue(root: ts.Node, includeContinue: boolean): bo
       found = true
       return
     }
-    if (includeContinue && ts.isContinueStatement(n) && (n.label || !inLoop)) {
+    if (ts.isContinueStatement(n) && (n.label || !inLoop)) {
       found = true
       return
     }
@@ -528,7 +549,7 @@ export function stmtAlwaysExits(stmt: ts.Statement): boolean {
   }
   if (ts.isTryStatement(stmt)) {
     if (stmt.finallyBlock) {
-      if (hasEscapingBreakOrContinue(stmt.finallyBlock, true)) return false
+      if (hasEscapingBreakOrContinue(stmt.finallyBlock)) return false
       if (stmtAlwaysExits(stmt.finallyBlock)) return true
     }
     return stmtAlwaysExits(stmt.tryBlock) && (!stmt.catchClause || stmtAlwaysExits(stmt.catchClause.block))
@@ -540,7 +561,7 @@ export function stmtAlwaysExits(stmt: ts.Statement): boolean {
     for (let i = clauses.length - 1; i >= 0; i -= 1) {
       let exits = false
       for (const s of clauses[i]!.statements) {
-        if (hasEscapingBreakOrContinue(s, true)) return false
+        if (hasEscapingBreakOrContinue(s)) return false
         if (stmtAlwaysExits(s)) {
           exits = true
           break
@@ -550,6 +571,52 @@ export function stmtAlwaysExits(stmt: ts.Statement): boolean {
       nextExits = true
     }
     return true
+  }
+  return false
+}
+
+export function climbAwaitOrParen(node: ts.Node): ts.Node {
+  let cur = node
+  while (cur.parent && (ts.isAwaitExpression(cur.parent) || ts.isParenthesizedExpression(cur.parent))) {
+    cur = cur.parent
+  }
+  return cur
+}
+
+export function varDeclScope(fromNode: ts.Node, varName: string): ts.Node {
+  const cur = climbAwaitOrParen(fromNode)
+  if (cur.parent && ts.isVariableDeclaration(cur.parent) && ts.isVariableDeclarationList(cur.parent.parent)) {
+    const flags = cur.parent.parent.flags
+    for (let p: ts.Node | undefined = cur.parent.parent.parent; p; p = p.parent) {
+      if (containerStmts(p)) return declScopeOf(p, flags)
+    }
+  }
+  for (let p: ts.Node | undefined = fromNode.parent; p; p = p.parent) {
+    if (isShadowedByEnclosingHeader(p, varName)) return p
+    const stmts = containerStmts(p)
+    if (!stmts) continue
+    for (let i = stmts.length - 1; i >= 0; i -= 1) {
+      const stmt = stmts[i]!
+      if (stmt.pos > fromNode.pos || !ts.isVariableStatement(stmt)) continue
+      if (stmt.declarationList.declarations.some((d) => d.pos < fromNode.pos && bindingNameMentions(d.name, varName))) {
+        return declScopeOf(p, stmt.declarationList.flags)
+      }
+    }
+  }
+  return enclosingFunctionOrFile(fromNode)
+}
+
+export function isShadowedBetween(node: ts.Node, scope: ts.Node, varName: string): boolean {
+  for (let p: ts.Node | undefined = node.parent; p && p !== scope; p = p.parent) {
+    if (isShadowedByEnclosingHeader(p, varName)) return true
+    const stmts = containerStmts(p)
+    if (!stmts) continue
+    for (const stmt of stmts) {
+      if (stmt.pos > node.pos || !ts.isVariableStatement(stmt)) continue
+      if (stmt.declarationList.declarations.some((d) => d.pos < node.pos && bindingNameMentions(d.name, varName))) {
+        return true
+      }
+    }
   }
   return false
 }

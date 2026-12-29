@@ -1,12 +1,13 @@
 import ts from "typescript"
 import {
-  assignTargetHasMemberWrite, bindingNameMentions, canonicalCallee, collectAssignedExprs,
-  collectImportAliases, collectModuleBindings, containerStmts, declScopeOf,
-  enclosingFunctionOrFile, findCallNodes, findFunctionByName, hasObjectMutationInScope,
-  isAssignmentOp, isIdent, isMemberExpr, isModuleLoad, isObjectMutatorCall,
-  isReassignedInScope, isShadowedByEnclosingHeader, lineOf, memberAccess,
-  type ModuleBindings, objectExprWiresProperty, propName, scriptKindFor,
-  stmtAlwaysExits, unwrap, walkAst, walkWithLoop,
+  assignTargetHasMemberWrite, bindingNameMentions, canonicalCallee, climbAwaitOrParen,
+  collectAssignedExprs, collectImportAliases, collectModuleBindings, containerStmts,
+  declScopeOf, enclosingFunctionOrFile, findCallNodes, findFunctionByName,
+  hasObjectMutationInScope, isAssignmentOp, isIdent, isMemberExpr, isModuleLoad,
+  isObjectMutatorCall, isReassignedInScope, isShadowedBetween,
+  isShadowedByEnclosingHeader, lineOf, memberAccess, type ModuleBindings,
+  objectExprWiresProperty, propName, scriptKindFor, stmtAlwaysExits, unwrap,
+  varDeclScope, walkAst, walkWithLoop,
 } from "./ast-scan-helpers"
 
 export const MAX_SAFE_TIMEOUT_MS = 2_147_483_647
@@ -387,8 +388,7 @@ function exprMentionsFlag(expr: ts.Expression | undefined, fromNode: ts.Node, fl
 }
 
 function assignedVarName(expr: ts.Node): string | null {
-  let cur = expr
-  while (cur.parent && (ts.isAwaitExpression(cur.parent) || ts.isParenthesizedExpression(cur.parent))) cur = cur.parent
+  const cur = climbAwaitOrParen(expr)
   if (cur.parent && ts.isVariableDeclaration(cur.parent) && ts.isIdentifier(cur.parent.name)) {
     return cur.parent.name.text
   }
@@ -414,39 +414,25 @@ function earliestReassignPos(scope: ts.Node, sf: ts.SourceFile, varName: string,
   return pos
 }
 
-function openCallDeclScope(openCall: ts.CallExpression): ts.Node {
-  let cur: ts.Node = openCall
-  while (cur.parent && (ts.isAwaitExpression(cur.parent) || ts.isParenthesizedExpression(cur.parent))) {
-    cur = cur.parent
-  }
-  if (cur.parent && ts.isVariableDeclaration(cur.parent) && ts.isVariableDeclarationList(cur.parent.parent)) {
-    const flags = cur.parent.parent.flags
-    for (let p: ts.Node | undefined = cur.parent.parent.parent; p; p = p.parent) {
-      if (containerStmts(p)) return declScopeOf(p, flags)
-    }
-  }
-  return enclosingFunctionOrFile(openCall)
-}
-
 function openCallChecksFstatIsFile(openCall: ts.CallExpression, sf: ts.SourceFile, method = "openSync"): boolean {
   const fdVar = assignedVarName(openCall)
   if (!fdVar) return false
-  const scope = openCallDeclScope(openCall)
+  const scope = varDeclScope(openCall, fdVar)
   const reassignedAt = earliestReassignPos(scope, sf, fdVar, openCall.end)
-  const fstatVars = new Map<string, { end: number; reassignedAt: number }>()
-  const isFileRecvs: Array<{ recv: ts.Expression; pos: number }> = []
+  const fstatVars = new Map<string, { end: number; reassignedAt: number; stScope: ts.Node }>()
+  const isFileRecvs: Array<{ recv: ts.Expression; pos: number; node: ts.CallExpression }> = []
   let directOk = false
   walkAst(scope, (n) => {
-    if (directOk || !ts.isCallExpression(n)) return directOk ? false : undefined
+    if (directOk || (n !== scope && ts.isFunctionLike(n))) return false
+    if (!ts.isCallExpression(n)) return
     const start = n.getStart(sf)
     if (start <= openCall.end) return
     const name = calleeName(n.expression)
     const isFdFstat = (name === "fstat" || name === "fstatSync")
       && Boolean(n.arguments[0] && isIdent(n.arguments[0], fdVar))
     const isHandleStat = method === "open" && isMemberExpr(n.expression, fdVar, "stat")
-    if (start < reassignedAt && (isFdFstat || isHandleStat)) {
-      let p: ts.Node = n
-      while (p.parent && (ts.isAwaitExpression(p.parent) || ts.isParenthesizedExpression(p.parent))) p = p.parent
+    if (start < reassignedAt && (isFdFstat || isHandleStat) && !isShadowedBetween(n, scope, fdVar)) {
+      const p = climbAwaitOrParen(n)
       if (
         p.parent && ts.isPropertyAccessExpression(p.parent) && p.parent.name.text === "isFile"
         && p.parent.parent && ts.isCallExpression(p.parent.parent) && p.parent.parent.expression === p.parent
@@ -456,14 +442,18 @@ function openCallChecksFstatIsFile(openCall: ts.CallExpression, sf: ts.SourceFil
       }
       const stVar = assignedVarName(n)
       if (stVar && !fstatVars.has(stVar)) {
-        fstatVars.set(stVar, { end: n.end, reassignedAt: earliestReassignPos(scope, sf, stVar, n.end) })
+        const stScope = varDeclScope(n, stVar)
+        fstatVars.set(stVar, { end: n.end, reassignedAt: earliestReassignPos(stScope, sf, stVar, n.end), stScope })
       }
     } else if (ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === "isFile") {
-      isFileRecvs.push({ recv: n.expression.expression, pos: start })
+      isFileRecvs.push({ recv: n.expression.expression, pos: start, node: n })
     }
   })
   return directOk || isFileRecvs.some(
-    (r) => [...fstatVars].some(([v, s]) => r.pos > s.end && r.pos < s.reassignedAt && isIdent(r.recv, v)),
+    (r) => [...fstatVars].some(([v, s]) =>
+      r.pos > s.end && r.pos < s.reassignedAt && r.pos <= s.stScope.end
+      && isIdent(r.recv, v) && !isShadowedBetween(r.node, s.stScope, v),
+    ),
   )
 }
 
@@ -588,15 +578,25 @@ function isValidRedactPatternsExpr(expr: ts.Expression | undefined, fromNode: ts
   if (
     isIdent(u, "undefined")
     || u.kind === ts.SyntaxKind.NullKeyword
+    || u.kind === ts.SyntaxKind.FalseKeyword
     || ts.isVoidExpression(u)
-    || (ts.isArrayLiteralExpression(u) && u.elements.length === 0)
+    || (ts.isNumericLiteral(u) && Number(u.text) === 0)
+    || (ts.isStringLiteralLike(u) && u.text === "")
   ) return false
+  if (ts.isArrayLiteralExpression(u)) {
+    return u.elements.some((el) =>
+      ts.isSpreadElement(el)
+        ? isValidRedactPatternsExpr(el.expression, fromNode, depth + 1)
+        : !ts.isOmittedExpression(el),
+    )
+  }
   if (ts.isConditionalExpression(u)) {
     return isValidRedactPatternsExpr(u.whenTrue, fromNode, depth + 1)
       && isValidRedactPatternsExpr(u.whenFalse, fromNode, depth + 1)
   }
   if (ts.isBinaryExpression(u)) {
     const op = u.operatorToken.kind
+    if (op === ts.SyntaxKind.CommaToken) return isValidRedactPatternsExpr(u.right, fromNode, depth + 1)
     if (op === ts.SyntaxKind.AmpersandAmpersandToken) return false
     if (op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.BarBarToken) {
       return isValidRedactPatternsExpr(u.left, fromNode, depth + 1)
@@ -634,7 +634,10 @@ function localScrubberWrapperSafe(
     const propAssign = ts.isBinaryExpression(n)
       && isAssignmentOp(n.operatorToken.kind)
       && assignTargetHasMemberWrite(n.left)
-    if (propAssign || (ts.isCallExpression(n) && isObjectMutatorCall(n))) mutatesProps = true
+    const forPropWrite = (ts.isForInStatement(n) || ts.isForOfStatement(n))
+      && !ts.isVariableDeclarationList(n.initializer)
+      && assignTargetHasMemberWrite(n.initializer)
+    if (propAssign || forPropWrite || (ts.isCallExpression(n) && isObjectMutatorCall(n))) mutatesProps = true
     ts.forEachChild(n, (c) => visit(c, nested))
   }
   visit(fn.body, false)

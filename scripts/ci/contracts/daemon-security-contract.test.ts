@@ -872,5 +872,84 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
     expect(
       inspectTriggersRegularFileIo("src/daemon/src/triggers/bad-r2b-io.ts", badR2bIo).map((v) => v.line),
     ).toEqual([6, 7, 11])
+
+    // R2d P1-1..P1-3 + P2-1: sibling let fd, nested fn & inner-block shadow in openCallChecksFstatIsFile,
+    // default-param & for-header initializers, for..of member-write, falsy/comma/spread redactPatterns
+    const badR2dIo = `
+      import * as fs from "node:fs"
+      export function run(p: string, p2: string, rfs = fs.readFileSync) {
+        rfs(p, "utf8")
+        {
+          let fd: number
+          fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+          const unused = (fd: number) => fs.fstatSync(fd).isFile()
+          void [fd, unused]
+        }
+        {
+          let fd: number
+          fd = fs.openSync(p2, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+          if (!fs.fstatSync(fd).isFile()) return null
+        }
+        const fd2 = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+        {
+          const fd2 = 0
+          if (!fs.fstatSync(fd2).isFile()) return null
+        }
+        return fd2
+      }
+    `
+    expect(
+      inspectTriggersRegularFileIo("src/daemon/src/triggers/bad-r2d-io.ts", badR2dIo).map((v) => v.line),
+    ).toEqual([4, 7, 16])
+
+    const badR2dEnv = `
+      import * as cp from "node:child_process"
+      function forOfMutate() {
+        const next = scrubbedProbeEnv()
+        for (next.ALOOK_SECRET of ["x"]) {}
+        return next
+      }
+      export function run(cmd: string, sp = cp.spawn) {
+        sp(cmd, [], { env: process.env })
+        const e1 = scrubStrictChildEnv()
+        for (e1.ALOOK_SECRET of ["x"]) {}
+        cp.spawn(cmd, [], { env: e1 })
+        cp.spawn(cmd, [], { env: forOfMutate() })
+      }
+    `
+    expect(
+      inspectUserRunnerEnvScrub("src/daemon/src/triggers/bad-r2d-env.ts", badR2dEnv, DAEMON_STRICT_SCRUBBERS)
+        .map((v) => v.line),
+    ).toEqual([9, 12, 13])
+
+    const badR2dRedact = `
+      import { execFileSync } from "node:child_process"
+      export function run() {
+        const empty: RegExp[] = []
+        execFileSync("h", [], { env: sanitizeChildEnv(process.env, { redactPatterns: false as never }) })
+        execFileSync("h", [], { env: sanitizeChildEnv(process.env, { redactPatterns: (1, []) }) })
+        execFileSync("h", [], { env: sanitizeChildEnv(process.env, { redactPatterns: [...empty] }) })
+      }
+    `
+    expect(
+      inspectUserRunnerEnvScrub(
+        "src/daemon/computer-driver/src/bad-r2d-redact.ts",
+        badR2dRedact,
+        COMPUTER_DRIVER_SCRUBBERS,
+        { requireRedactPatterns: true },
+      ).map((v) => v.line),
+    ).toEqual([5, 6, 7])
+
+    const badR2dTimers = `
+      export function arm(config: { retentionMs: number }, delayMs = 30 * 86_400_000) {
+        setTimeout(() => {}, delayMs)
+        for (let d = config.retentionMs; d > 0; d = 0) {
+          setTimeout(() => {}, d)
+        }
+      }
+    `
+    expect(
+      inspectSetTimeoutOverflowGuard("src/daemon/src/triggers/bad-r2d-timers.ts", badR2dTimers).map((v) => v.line),
+    ).toEqual([3, 5])
   })
 })
