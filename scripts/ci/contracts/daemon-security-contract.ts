@@ -1,12 +1,12 @@
 import ts from "typescript"
 import {
-  bindingNameMentions, canonicalCallee, collectAssignedExprs, collectImportAliases,
-  collectModuleBindings, declScopeOf, enclosingFunctionOrFile, findCallNodes,
-  findFunctionByName, hasObjectMutationInScope, isAssignmentOp, isIdent, isMemberExpr,
-  isModuleLoad, isObjectMutatorCall, isReassignedInScope, isShadowedByEnclosingHeader,
-  isStmtListContainer, lineOf, memberAccess, type ModuleBindings,
-  objectExprWiresProperty, propName, scriptKindFor, stmtAlwaysExits, unwrap,
-  walkAst, walkWithLoop,
+  assignTargetHasMemberWrite, bindingNameMentions, canonicalCallee, collectAssignedExprs,
+  collectImportAliases, collectModuleBindings, containerStmts, declScopeOf,
+  enclosingFunctionOrFile, findCallNodes, findFunctionByName, hasObjectMutationInScope,
+  isAssignmentOp, isIdent, isMemberExpr, isModuleLoad, isObjectMutatorCall,
+  isReassignedInScope, isShadowedByEnclosingHeader, lineOf, memberAccess,
+  type ModuleBindings, objectExprWiresProperty, propName, scriptKindFor,
+  stmtAlwaysExits, unwrap, walkAst, walkWithLoop,
 } from "./ast-scan-helpers"
 
 export const MAX_SAFE_TIMEOUT_MS = 2_147_483_647
@@ -87,9 +87,10 @@ function findLocalBinding(
   const { specs, bindings, allowPromises = false, requireImmutable = true } = opts
   for (let cur: ts.Node | undefined = fromNode.parent; cur; cur = cur.parent) {
     if (isShadowedByEnclosingHeader(cur, name)) return {}
-    if (!isStmtListContainer(cur)) continue
-    for (let i = cur.statements.length - 1; i >= 0; i -= 1) {
-      const stmt = cur.statements[i]!
+    const stmts = containerStmts(cur)
+    if (!stmts) continue
+    for (let i = stmts.length - 1; i >= 0; i -= 1) {
+      const stmt = stmts[i]!
       if (stmt.pos > fromNode.pos) continue
       if (stmt.pos < fromNode.pos && ts.isFunctionDeclaration(stmt) && stmt.name?.text === name) return {}
       if (!ts.isVariableStatement(stmt)) continue
@@ -413,10 +414,24 @@ function earliestReassignPos(scope: ts.Node, sf: ts.SourceFile, varName: string,
   return pos
 }
 
+function openCallDeclScope(openCall: ts.CallExpression): ts.Node {
+  let cur: ts.Node = openCall
+  while (cur.parent && (ts.isAwaitExpression(cur.parent) || ts.isParenthesizedExpression(cur.parent))) {
+    cur = cur.parent
+  }
+  if (cur.parent && ts.isVariableDeclaration(cur.parent) && ts.isVariableDeclarationList(cur.parent.parent)) {
+    const flags = cur.parent.parent.flags
+    for (let p: ts.Node | undefined = cur.parent.parent.parent; p; p = p.parent) {
+      if (containerStmts(p)) return declScopeOf(p, flags)
+    }
+  }
+  return enclosingFunctionOrFile(openCall)
+}
+
 function openCallChecksFstatIsFile(openCall: ts.CallExpression, sf: ts.SourceFile, method = "openSync"): boolean {
   const fdVar = assignedVarName(openCall)
   if (!fdVar) return false
-  const scope = enclosingFunctionOrFile(openCall)
+  const scope = openCallDeclScope(openCall)
   const reassignedAt = earliestReassignPos(scope, sf, fdVar, openCall.end)
   const fstatVars = new Map<string, { end: number; reassignedAt: number }>()
   const isFileRecvs: Array<{ recv: ts.Expression; pos: number }> = []
@@ -580,13 +595,13 @@ function isValidRedactPatternsExpr(expr: ts.Expression | undefined, fromNode: ts
     return isValidRedactPatternsExpr(u.whenTrue, fromNode, depth + 1)
       && isValidRedactPatternsExpr(u.whenFalse, fromNode, depth + 1)
   }
-  if (
-    ts.isBinaryExpression(u)
-    && (u.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken
-      || u.operatorToken.kind === ts.SyntaxKind.BarBarToken)
-  ) {
-    return isValidRedactPatternsExpr(u.left, fromNode, depth + 1)
-      && isValidRedactPatternsExpr(u.right, fromNode, depth + 1)
+  if (ts.isBinaryExpression(u)) {
+    const op = u.operatorToken.kind
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken) return false
+    if (op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.BarBarToken) {
+      return isValidRedactPatternsExpr(u.left, fromNode, depth + 1)
+        && isValidRedactPatternsExpr(u.right, fromNode, depth + 1)
+    }
   }
   if (ts.isIdentifier(u)) {
     const local = findLocalBinding(fromNode, u.text)
@@ -616,8 +631,9 @@ function localScrubberWrapperSafe(
       if (n.expression) returns.push({ expr: n.expression, node: n })
       else hasBareReturn = true
     }
-    const propAssign = ts.isBinaryExpression(n) && isAssignmentOp(n.operatorToken.kind)
-      && (ts.isPropertyAccessExpression(unwrap(n.left)) || ts.isElementAccessExpression(unwrap(n.left)))
+    const propAssign = ts.isBinaryExpression(n)
+      && isAssignmentOp(n.operatorToken.kind)
+      && assignTargetHasMemberWrite(n.left)
     if (propAssign || (ts.isCallExpression(n) && isObjectMutatorCall(n))) mutatesProps = true
     ts.forEachChild(n, (c) => visit(c, nested))
   }

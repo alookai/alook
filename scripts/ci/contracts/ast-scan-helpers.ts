@@ -280,6 +280,25 @@ function rootObjectIdent(expr: ts.Expression): ts.Identifier | null {
   return ts.isIdentifier(cur) ? cur : null
 }
 
+export function assignTargetHasMemberWrite(node: ts.Node, name?: string): boolean {
+  const u = ts.isExpression(node) ? unwrap(node) : node
+  if (ts.isPropertyAccessExpression(u) || ts.isElementAccessExpression(u)) {
+    return name === undefined || rootObjectIdent(u)?.text === name
+  }
+  if (ts.isObjectLiteralExpression(u)) {
+    return u.properties.some((p) =>
+      (ts.isPropertyAssignment(p) && assignTargetHasMemberWrite(p.initializer, name))
+      || (ts.isSpreadAssignment(p) && assignTargetHasMemberWrite(p.expression, name)),
+    )
+  }
+  if (ts.isArrayLiteralExpression(u)) return u.elements.some((el) => assignTargetHasMemberWrite(el, name))
+  if (ts.isSpreadElement(u)) return assignTargetHasMemberWrite(u.expression, name)
+  if (ts.isBinaryExpression(u) && u.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    return assignTargetHasMemberWrite(u.left, name)
+  }
+  return false
+}
+
 export function hasObjectMutationInScope(
   scope: ts.Node,
   name: string,
@@ -288,15 +307,9 @@ export function hasObjectMutationInScope(
   let mutated = false
   walkAst(scope, (n) => {
     if (mutated) return false
-    if (ts.isBinaryExpression(n) && isAssignmentOp(n.operatorToken.kind)) {
-      const left = unwrap(n.left)
-      if (
-        (ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left))
-        && rootObjectIdent(left)?.text === name
-      ) {
-        mutated = true
-        return false
-      }
+    if (ts.isBinaryExpression(n) && isAssignmentOp(n.operatorToken.kind) && assignTargetHasMemberWrite(n.left, name)) {
+      mutated = true
+      return false
     }
     if (
       (ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n))
@@ -434,29 +447,40 @@ export function isShadowedByEnclosingHeader(node: ts.Node, name: string): boolea
   return false
 }
 
-export const isStmtListContainer = (
-  node: ts.Node,
-): node is ts.Block | ts.SourceFile | ts.CaseClause | ts.DefaultClause =>
-  ts.isBlock(node) || ts.isSourceFile(node) || ts.isCaseClause(node) || ts.isDefaultClause(node)
+export function containerStmts(node: ts.Node): readonly ts.Statement[] | null {
+  if (ts.isBlock(node) || ts.isSourceFile(node)) return node.statements
+  if (ts.isCaseBlock(node)) return node.clauses.flatMap((c) => [...c.statements])
+  return null
+}
 
-export const declScopeOf = (
-  cur: ts.Block | ts.SourceFile | ts.CaseClause | ts.DefaultClause,
-  flags: ts.NodeFlags,
-): ts.Node =>
-  (flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) !== 0
-    ? (ts.isCaseOrDefaultClause(cur) ? cur.parent : cur)
-    : enclosingFunctionOrFile(cur)
+export const declScopeOf = (cur: ts.Node, flags: ts.NodeFlags): ts.Node =>
+  (flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) !== 0 ? cur : enclosingFunctionOrFile(cur)
 
 export function collectAssignedExprs(
   fromNode: ts.Node,
   name: string,
 ): Array<{ expr: ts.Expression; atNode: ts.Node; op?: ts.SyntaxKind }> {
   const out: Array<{ expr: ts.Expression; atNode: ts.Node; op?: ts.SyntaxKind }> = []
+  const collectIn = (scope: ts.Node) => {
+    walkAst(scope, (n) => {
+      if (ts.isBinaryExpression(n) && isAssignmentOp(n.operatorToken.kind) && isIdent(n.left, name)) {
+        out.push({ expr: unwrap(n.right), atNode: n, op: n.operatorToken.kind })
+      }
+    })
+  }
   for (let cur: ts.Node | undefined = fromNode.parent; cur; cur = cur.parent) {
-    if (isShadowedByEnclosingHeader(cur, name)) return out
-    if (!isStmtListContainer(cur)) continue
-    for (let i = cur.statements.length - 1; i >= 0; i -= 1) {
-      const stmt = cur.statements[i]!
+    if (isShadowedByEnclosingHeader(cur, name)) {
+      const body = ts.isFunctionDeclaration(cur) || ts.isFunctionExpression(cur)
+        || ts.isArrowFunction(cur) || ts.isMethodDeclaration(cur)
+        ? cur.body
+        : cur
+      if (body) collectIn(body)
+      return out
+    }
+    const stmts = containerStmts(cur)
+    if (!stmts) continue
+    for (let i = stmts.length - 1; i >= 0; i -= 1) {
+      const stmt = stmts[i]!
       if (stmt.pos > fromNode.pos || !ts.isVariableStatement(stmt)) continue
       const decls = stmt.declarationList.declarations
       let decl: ts.VariableDeclaration | undefined
@@ -469,16 +493,31 @@ export function collectAssignedExprs(
       }
       if (!decl) continue
       if (ts.isIdentifier(decl.name) && decl.initializer) out.push({ expr: unwrap(decl.initializer), atNode: decl })
-      const scope = declScopeOf(cur, stmt.declarationList.flags)
-      walkAst(scope, (n) => {
-        if (ts.isBinaryExpression(n) && isAssignmentOp(n.operatorToken.kind) && isIdent(n.left, name)) {
-          out.push({ expr: unwrap(n.right), atNode: n, op: n.operatorToken.kind })
-        }
-      })
+      collectIn(declScopeOf(cur, stmt.declarationList.flags))
       return out
     }
   }
   return out
+}
+
+function hasEscapingBreakOrContinue(root: ts.Node, includeContinue: boolean): boolean {
+  let found = false
+  const visit = (n: ts.Node, inLoop: boolean, inSwitch: boolean) => {
+    if (found || ts.isFunctionLike(n)) return
+    if (ts.isBreakStatement(n) && (n.label || (!inLoop && !inSwitch))) {
+      found = true
+      return
+    }
+    if (includeContinue && ts.isContinueStatement(n) && (n.label || !inLoop)) {
+      found = true
+      return
+    }
+    const nextLoop = inLoop || ts.isIterationStatement(n, false)
+    const nextSwitch = inSwitch || ts.isSwitchStatement(n)
+    ts.forEachChild(n, (c) => visit(c, nextLoop, nextSwitch))
+  }
+  visit(root, false, false)
+  return found
 }
 
 export function stmtAlwaysExits(stmt: ts.Statement): boolean {
@@ -488,12 +527,29 @@ export function stmtAlwaysExits(stmt: ts.Statement): boolean {
     return Boolean(stmt.elseStatement && stmtAlwaysExits(stmt.thenStatement) && stmtAlwaysExits(stmt.elseStatement))
   }
   if (ts.isTryStatement(stmt)) {
-    if (stmt.finallyBlock && stmtAlwaysExits(stmt.finallyBlock)) return true
+    if (stmt.finallyBlock) {
+      if (hasEscapingBreakOrContinue(stmt.finallyBlock, true)) return false
+      if (stmtAlwaysExits(stmt.finallyBlock)) return true
+    }
     return stmtAlwaysExits(stmt.tryBlock) && (!stmt.catchClause || stmtAlwaysExits(stmt.catchClause.block))
   }
   if (ts.isSwitchStatement(stmt)) {
     const clauses = stmt.caseBlock.clauses
-    return clauses.some(ts.isDefaultClause) && clauses.every((c) => c.statements.some(stmtAlwaysExits))
+    if (!clauses.some(ts.isDefaultClause)) return false
+    let nextExits = false
+    for (let i = clauses.length - 1; i >= 0; i -= 1) {
+      let exits = false
+      for (const s of clauses[i]!.statements) {
+        if (hasEscapingBreakOrContinue(s, true)) return false
+        if (stmtAlwaysExits(s)) {
+          exits = true
+          break
+        }
+      }
+      if (!exits && !nextExits) return false
+      nextExits = true
+    }
+    return true
   }
   return false
 }
