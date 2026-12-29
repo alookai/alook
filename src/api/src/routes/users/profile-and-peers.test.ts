@@ -658,6 +658,21 @@ describe("community/users profile, avatar, peers, search, rail & directory route
     expect(q.communityUserProfile.getPublicProfileForViewer).not.toHaveBeenCalled()
     expect(q.communityMember.listMemberServerIds).not.toHaveBeenCalled()
 
+    q.communityUserProfile.getPublicProfileCardInputs.mockClear()
+    const unauthRes = await req.raw("GET", "/api/community/users/b_own/profile", {
+      headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+      env,
+    })
+    expect(unauthRes.status).toBe(401)
+    expect(q.communityUserProfile.getPublicProfileCardInputs).not.toHaveBeenCalled()
+
+    const botActorRes = await req.human("GET", "/api/community/users/b_own/profile", {
+      headers: { "x-alook-bot-id": "b_1" },
+      env,
+    })
+    expect(botActorRes.status).toBe(403)
+    expect(q.communityUserProfile.getPublicProfileCardInputs).not.toHaveBeenCalled()
+
     q.communityUserProfile.getPublicProfileCardInputs.mockResolvedValueOnce({
       profile: null,
       viewerServerIds: ["s1"],

@@ -1578,6 +1578,21 @@ describe("useShellProfileController", () => {
           mocks.query.mock.calls.some(([p]) => String(p).includes("/servers/s1/my-preferences")),
         ).toBe(true)
 
+        // Falls back to plain owner name when currentUser.discriminator is absent before /profile settles.
+        const savedDiscriminator = mocks.currentUser.discriminator
+        try {
+          mocks.currentUser = { ...mocks.currentUser, discriminator: "" }
+          await hook.rerender()
+          expect(hook.current.profile?.data.identity).toMatchObject({
+            kind: "bot",
+            ownerProfile: { id: "self", handle: "Self" },
+            ownedByViewer: true,
+          })
+        } finally {
+          mocks.currentUser = { ...mocks.currentUser, discriminator: savedDiscriminator }
+          await hook.rerender()
+        }
+
         // When server later resolves with human (e.g. bot deleted/revoked), scopedCard takes precedence.
         await act(async () => {
           resolveProfile({

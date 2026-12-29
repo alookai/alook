@@ -996,11 +996,18 @@ describe("hide my bots D1 queries & security invariants", () => {
     },
   )
 
-  it("batches getPublicProfileCardInputs with aliased owner columns for owner, non-owner, self, and missing targets", async () => {
-    const { sqlite, db } = openMigratedSqlite()
-    seedFixture(sqlite)
+  it(
+    "batches getPublicProfileCardInputs with aliased owner columns and covers listMemberServerIds",
+    async () => {
+      const { sqlite, db } = openMigratedSqlite()
+      seedFixture(sqlite)
 
-    const ownerView = await userProfile.getPublicProfileCardInputs(db, "bot_a1", "owner_a")
+      expect((await memberQueries.listMemberServerIds(db, "owner_a")).sort()).toEqual([
+        "srv_hidden",
+        "srv_open",
+      ])
+
+      const ownerView = await userProfile.getPublicProfileCardInputs(db, "bot_a1", "owner_a")
     expect(ownerView.profile).toMatchObject({
       id: "bot_a1",
       name: "Stealth",
