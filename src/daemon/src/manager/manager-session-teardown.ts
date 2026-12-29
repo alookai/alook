@@ -16,6 +16,7 @@ export interface SessionLifecycleHandlers {
   onEvent: (event: ManagedEvent) => void;
   failedOpen: (error: unknown) => void;
   prepareDeliveryBatch: DeliveryBatchPreparer | undefined;
+  tryArmResetRequiredRecovery: (reason: string | undefined) => boolean;
 }
 
 export function createSessionLifecycleHandlers(
@@ -25,9 +26,44 @@ export function createSessionLifecycleHandlers(
     driverId: BuiltinBackendId;
     state: ActiveSpawnState;
     first: AgentMsg & { preparedInput: NonNullable<AgentMsg["preparedInput"]> };
+    resumeSessionId?: string;
+    canRecoverResetRequired?: boolean;
   },
 ): SessionLifecycleHandlers {
-  const { agentId, driverId, state, first } = params;
+  const { agentId, driverId, state, first, resumeSessionId, canRecoverResetRequired = false } = params;
+  let resetRecovery: "none" | "armed" | "failed" = "none";
+
+  const tryArmResetRequiredRecovery = (reason: string | undefined): boolean => {
+    if (resetRecovery === "armed") return true;
+    if (resetRecovery === "failed") return false;
+    if (
+      !canRecoverResetRequired
+      || resumeSessionId === undefined
+      || reason !== "reset_required"
+      || state.hasEstablished
+      || state.superseded
+      || state.terminationSemantics !== null
+      || host.shuttingDown
+      || host.activeSpawnState.get(agentId) !== state
+    ) {
+      return false;
+    }
+    const fenced = !host.opts.timeline
+      || host.opts.timeline.forgetSession(agentId, "stall_recovery", resumeSessionId);
+    if (!fenced) {
+      resetRecovery = "failed";
+      return false;
+    }
+    resetRecovery = "armed";
+    host.log.warn("stale session rejected with reset_required; retrying once with fresh session", {
+      agentId,
+      runtime: driverId,
+      sessionId: resumeSessionId,
+    });
+    state.suppressExitLog = true;
+    state.hasReportedSpawnFailure = true;
+    return true;
+  };
 
   const clearHandshakeTimer = () => {
     if (state.handshakeTimer) clearTimeout(state.handshakeTimer);
@@ -85,6 +121,69 @@ export function createSessionLifecycleHandlers(
       return;
     }
     const failedStart = result.outcome === "failed_to_start";
+    const recoveringResetRequired = !host.shuttingDown
+      && !state.superseded
+      && state.terminationSemantics === null
+      && (resetRecovery === "armed" || (failedStart && tryArmResetRequiredRecovery(result.error.code)));
+    if (recoveringResetRequired) {
+      host.closeTurn(state, state.activeSpan, { event: "turn_abort", abortCause: "start_rejected" });
+      const unreadHook = state.unreadHooks.get(first.id!);
+      const pendingUnread = state.pendingUnreadMessages.get(first.id!);
+      const unreadLaunchId = unreadHook?.launchId ?? pendingUnread?.unreadLaunchId ?? first.unreadLaunchId;
+      host.clearCommandHooks(state, first.id!);
+      host.settlePendingDelivery(state, first.id!, "skipped");
+      if (first.includeWakeFooter) {
+        if (unreadHook?.onReturned) {
+          try { unreadHook.onReturned(true); } catch {}
+        } else if (unreadHook?.onRejected) {
+          try { unreadHook.onRejected(true); } catch {}
+        } else {
+          host.notifyUnreadDropped(agentId, unreadLaunchId, true);
+        }
+      } else if (!first.ephemeral) {
+        host.dispatch({ type: "queue_delivery", agentId, messages: [first] }, state);
+      }
+      host.resumeSessions.delete(agentId);
+      host.liveSessions.delete(agentId);
+      host.dispatch({ type: "reset_session", agentId }, state);
+      host.opts.onSessionBoundaryReset?.(agentId, { preservePending: true, sessionForgotten: true });
+      if (state.sessionInstanceId) {
+        host.dispatch({ type: "session_closed", agentId, sessionInstanceId: state.sessionInstanceId }, state);
+      }
+      host.dropPendingUnreadForState(agentId, state);
+      state.pendingDeliverySpans.clear();
+      state.pendingUnreadMessages.clear();
+      state.unreadHooks.clear();
+      state.acceptedCallbacks.clear();
+      state.pendingTimelineInboxPulls.clear();
+      state.retriedCommandIds.clear();
+      if (state.session && host.sessions.get(agentId) === state.session) host.sessions.delete(agentId);
+      host.liveBackendIds.delete(agentId);
+      host.appliedRuntimeConfigs.delete(agentId);
+      host.activeSpawnState.delete(agentId);
+      host.nonCleanEndMarker.delete(agentId);
+      host.pendingAccountRollover.delete(agentId);
+      const strippedInboxUnread = (host.state.agents[agentId]?.inbox ?? [])
+        .filter((m) => m.includeWakeFooter && m.unreadLaunchId)
+        .map((m) => m.unreadLaunchId!);
+      try {
+        host.dispatch({
+          type: "exit",
+          agentId,
+          exitCode: null,
+          exitSignal: null,
+          abnormal: false,
+          spawnFailureReason: null,
+          terminationSemantics: null,
+          interrupted: false,
+          stripInboxUnread: true,
+          nowMs: host.now(),
+        }, state);
+      } finally {
+        for (const launchId of strippedInboxUnread) host.notifyUnreadDropped(agentId, launchId, true);
+      }
+      return;
+    }
     const requested = "requested" in result && result.requested === true;
     const cleanStop = requested || host.shuttingDown || state.superseded
       || state.terminationSemantics === "owner_request"
@@ -245,7 +344,15 @@ export function createSessionLifecycleHandlers(
       host.onAgentEvent(agentId, event, driverId, state);
       return;
     }
+    if (
+      event.type === "command_failed"
+      && event.commandId === first.id
+      && tryArmResetRequiredRecovery(event.error?.code)
+    ) {
+      return;
+    }
     if (event.type === "session_failed") {
+      if (tryArmResetRequiredRecovery(event.error.code)) return;
       if (host.state.agents[agentId]?.turnActive) state.hadActiveTurnAtInterrupt = true;
       if (!state.hasEstablished) {
         reportSpawnFailure(event.error.code || "failed_to_start", { message: event.error.message });
@@ -416,5 +523,5 @@ export function createSessionLifecycleHandlers(
       }
     : undefined;
 
-  return { reportSpawnFailure, teardown, onEvent, failedOpen, prepareDeliveryBatch };
+  return { reportSpawnFailure, teardown, onEvent, failedOpen, prepareDeliveryBatch, tryArmResetRequiredRecovery };
 }

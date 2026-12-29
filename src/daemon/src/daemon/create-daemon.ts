@@ -59,6 +59,7 @@ import { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
 import { createDaemonTelemetry } from "./daemon-telemetry.js";
 import {
   createBuiltinDaemonSessionFactory,
+  resolveDaemonAccountStoreOptions,
   type CreateDaemonOptions,
   type EmitBotAuditEventFn,
   type RunningDaemon,
@@ -155,9 +156,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     ? workingDirectoryBase
     : undefined;
 
-  const accountsDir = opts.accountsDir
-    ?? (opts.workingDirectoryBase ? join(opts.daemonDir ?? opts.workingDirectoryBase, "accounts") : undefined);
-  const accountStore = new AccountStore({ ...(accountsDir ? { accountsDir } : {}) });
+  const accountStore = new AccountStore(resolveDaemonAccountStoreOptions(opts));
   let localMachineServiceRef: LocalMachineService | null = null;
   const getLiveRuntime = (id: string) =>
     localMachineServiceRef?.getRuntime(id) ?? opts.runtimeReport.find((r) => r.id === id);

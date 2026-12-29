@@ -317,6 +317,8 @@ describe("agy native session activity", () => {
     expect(resolvedSlot).toBe(join(root, ".alook", "runtime-homes", "agy", "default"));
     expect(agyAppDataRoot(geminiDir, "sessions/alook-default"))
       .toBe(join(geminiDir, "sessions", "alook-default"));
+    // Matches agy 1.6.4 Go filepath.Join(geminiDir, appDataDir) semantics for absolute values too
+    expect(agyAppDataRoot(geminiDir, "/abs/path")).toBe(join(geminiDir, "/abs/path"));
 
     if (Number(process.versions.node.split(".")[0]) < 22) return;
     const module = "node:sqlite";

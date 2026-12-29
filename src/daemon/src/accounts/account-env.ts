@@ -10,11 +10,11 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
+import { dirname, join, posix, win32 } from "node:path";
 import type { BuiltinBackendId } from "@alook/agent-driver";
 import { isAgyVersionAtLeast } from "@alook/agent-driver/host";
 import {
-  AccountStoreError, backendToAccountPool, lstatIfExists, resolveNearestRealpath,
+  AccountStoreError, backendToAccountPool, isSafeContainedPath, lstatIfExists,
   type AccountEnvPatch, type AccountPool, type AccountStore, type ResolveAccountEnvFn,
 } from "./account-store.js";
 
@@ -333,23 +333,6 @@ export function computeDefaultAgyAppDataDir(
   };
 }
 
-function isSafeContainedPath(baseDir: string, targetPath: string): boolean {
-  const base = resolve(baseDir);
-  const target = resolve(targetPath);
-  const rel = relative(base, target);
-  if (rel !== "" && (rel.startsWith("..") || isAbsolute(rel))) return false;
-  if (lstatIfExists(base)?.isSymbolicLink()) return false;
-  let cur = base;
-  for (const seg of rel.split(sep).filter(Boolean)) {
-    cur = join(cur, seg);
-    if (lstatIfExists(cur)?.isSymbolicLink()) return false;
-  }
-  const rb = resolveNearestRealpath(base);
-  const rt = resolveNearestRealpath(target);
-  const realRel = relative(rb, rt);
-  return realRel === "" || (!realRel.startsWith("..") && !isAbsolute(realRel));
-}
-
 function seedAgyDefaultSlotConfig(
   hostGeminiDir: string,
   slotDir: string,
@@ -489,6 +472,7 @@ export const createAccountEnvResolver = (
 ): ResolveAccountEnvFn => (backend, launchOpts) =>
   resolveAccountEnvPatch(store, backend, {
     ...options,
+    ...(launchOpts?.baseEnv !== undefined ? { baseEnv: launchOpts.baseEnv } : {}),
     hasCustomEndpoint: launchOpts?.hasCustomEndpoint,
     userEnv: launchOpts?.userEnv,
   });

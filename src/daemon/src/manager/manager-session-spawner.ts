@@ -184,12 +184,15 @@ export function spawnAgentSession(
   }
   host.activeSpawnState.set(agentId, state);
 
-  const { reportSpawnFailure, teardown, onEvent, failedOpen, prepareDeliveryBatch } =
+  const { reportSpawnFailure, teardown, onEvent, failedOpen, prepareDeliveryBatch, tryArmResetRequiredRecovery } =
     createSessionLifecycleHandlers(host, {
       agentId,
       driverId: driver.id,
       state,
       first,
+      resumeSessionId: sessionId,
+      canRecoverResetRequired: sessionId !== undefined
+        && (host.opts.timeline !== undefined || base.config?.sessionId !== sessionId),
     });
 
   const attach = (session: DaemonAgentSession) => {
@@ -311,40 +314,13 @@ export function spawnAgentSession(
           return;
         }
         if (receipt?.status === "rejected") {
+          const reason = receipt.error?.code ?? receipt.reason;
+          if (tryArmResetRequiredRecovery(reason)) {
+            void host.stopManagedSession(lifecycle);
+            return;
+          }
           const rejectUnread = host.takeUnreadRejecter(agentId, state, commandId);
           host.settlePendingDelivery(state, commandId);
-          const reason = receipt.error?.code ?? receipt.reason;
-          const canRecoverResetRequired =
-            reason === "reset_required"
-            && sessionId !== undefined
-            && !state.hasEstablished
-            && !host.shuttingDown
-            && (host.opts.timeline !== undefined || base.config?.sessionId !== sessionId);
-          if (canRecoverResetRequired) {
-            const fenced = !host.opts.timeline
-              || host.opts.timeline.forgetSession(agentId, "stall_recovery", sessionId);
-            if (fenced) {
-              host.log.warn("stale session rejected with reset_required; retrying once with fresh session", {
-                agentId,
-                runtime: driver.id,
-                sessionId,
-              });
-              host.closeTurn(state, startedSpan ?? state.activeSpan, {
-                event: "turn_abort",
-                abortCause: "start_rejected",
-              });
-              state.suppressExitLog = true;
-              state.hasReportedSpawnFailure = true;
-              if (first.includeWakeFooter) {
-                if (rejectUnread) rejectUnread(true);
-                else host.notifyUnreadDropped(agentId, first.unreadLaunchId, true);
-              } else if (!first.ephemeral) {
-                host.dispatch({ type: "queue_delivery", agentId, messages: [first] });
-              }
-              void host.restartForRuntimeConfig(agentId, session, { forgetSession: true });
-              return;
-            }
-          }
           rejectUnread?.(false);
           reportSpawnFailure(reason, { message: receipt.error?.message });
           void session.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });

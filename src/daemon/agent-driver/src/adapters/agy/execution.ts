@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readEnvCaseInsensitive } from "../../internal/utils.js";
 
@@ -122,7 +122,7 @@ export function agyAppDataDir(env: NodeJS.ProcessEnv): string {
 
 export function agyAppDataRoot(home: string, appDataDir = DEFAULT_AGY_APP_DATA_DIR): string {
   const normalized = appDataDir.trim() || DEFAULT_AGY_APP_DATA_DIR;
-  return isAbsolute(normalized) ? normalized : join(home, normalized);
+  return join(home, normalized);
 }
 
 function utf8PrefixSlice(bytes: Uint8Array, maxBytes: number): Uint8Array {

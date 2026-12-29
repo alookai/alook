@@ -341,6 +341,7 @@ describe("MachineAccountsService & WS contract", () => {
       capabilities: [],
       workingDirectoryBase: join(root, "work"),
       accountsDir,
+      hostHomeDir: root,
       logger: stubLogger(),
     });
 

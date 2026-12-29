@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeRuntimeConfig } from "@alook/shared";
 import { CredentialBroker } from "../credentials/credential-proxy.js";
 import { createDaemonTelemetry } from "../daemon/daemon-telemetry.js";
+import { resolveDaemonAccountStoreOptions } from "../daemon/daemon-types.js";
 import { LocalMachineService } from "../daemon/local-machine-service.js";
 import { discoverModelsForRuntime } from "../discovery.js";
 import * as drivers from "../drivers/index.js";
@@ -257,6 +258,30 @@ describe("account-env & dual launch injection", () => {
       expect(discoveredEnvs[0]?.AGY_APP_DATA_DIR).toBe(expectedSlot);
       expect(discoveredEnvs[0]?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
 
+      // discoverModelsForRuntime evaluates resolveAccountEnv against options.baseEnv, not ambient process.env
+      const resolverCapturingProcessEnv = createAccountEnvResolver(store, {
+        hostHomeDir: root,
+        platform: "darwin",
+      });
+      vi.stubEnv("GEMINI_HOME", "/ambient/gemini");
+      const isolatedDespiteAmbient = await discoverModelsForRuntime("agy", resolverCapturingProcessEnv, {
+        platform: "darwin",
+        baseEnv: {},
+        detectSystemProxy: async () => ({}),
+      });
+      expect(isolatedDespiteAmbient.status).toBe("healthy");
+      expect(discoveredEnvs.at(-1)?.AGY_APP_DATA_DIR).toBe(expectedSlot);
+
+      vi.stubEnv("GEMINI_HOME", undefined);
+      const optedOutViaBaseEnv = await discoverModelsForRuntime("agy", resolverCapturingProcessEnv, {
+        platform: "darwin",
+        baseEnv: { GEMINI_HOME: "/explicit/base-env-gemini" },
+        detectSystemProxy: async () => ({}),
+      });
+      expect(optedOutViaBaseEnv.status).toBe("healthy");
+      expect(discoveredEnvs.at(-1)?.AGY_APP_DATA_DIR).toBeUndefined();
+      expect(discoveredEnvs.at(-1)?.GEMINI_HOME).toBe("/explicit/base-env-gemini");
+
       // LocalMachineService routes discoverRuntimeModels through discoverModelsForRuntime with resolveAccountEnv
       const machineService = new LocalMachineService({
         runtimeReport: [{ id: "agy", status: "healthy" }],
@@ -264,7 +289,7 @@ describe("account-env & dual launch injection", () => {
       });
       const svcResult = await machineService.discoverRuntimeModels("agy", { refresh: true });
       expect(svcResult.status).toBe("ok");
-      expect(discoveredEnvs[1]?.AGY_APP_DATA_DIR).toBe(expectedSlot);
+      expect(discoveredEnvs.at(-1)?.AGY_APP_DATA_DIR).toBe(expectedSlot);
 
       // Managed account version failure surfaces as configuration error in discoverModels too
       const blocked = await discoverModelsForRuntime("agy", () => {
@@ -299,6 +324,34 @@ describe("account-env & dual launch injection", () => {
       expect(quotaTarget.readOptions?.env?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
       expect(quotaTarget.readOptions?.accountKey).toBeUndefined();
     }
+
+    // 4. Test-host hygiene: temp workingDirectoryBase without accountsDir isolates hostHomeDir from os.homedir(),
+    // while production (explicit accountsDir) preserves os.homedir() default unless hostHomeDir is overridden.
+    expect(resolveDaemonAccountStoreOptions({ workingDirectoryBase: join(root, "tmp-work") })).toEqual({
+      accountsDir: join(root, "tmp-work", "accounts"),
+      hostHomeDir: join(root, "tmp-work", ".host-home"),
+    });
+    expect(resolveDaemonAccountStoreOptions({
+      workingDirectoryBase: join(root, "tmp-work"),
+      daemonDir: join(root, "tmp-daemon"),
+    })).toEqual({
+      accountsDir: join(root, "tmp-daemon", "accounts"),
+      hostHomeDir: join(root, "tmp-daemon", ".host-home"),
+    });
+    expect(resolveDaemonAccountStoreOptions({
+      workingDirectoryBase: join(root, "prod-work"),
+      accountsDir: join(root, ".alook", "accounts"),
+    })).toEqual({
+      accountsDir: join(root, ".alook", "accounts"),
+    });
+    expect(resolveDaemonAccountStoreOptions({
+      workingDirectoryBase: join(root, "prod-work"),
+      accountsDir: join(root, ".alook", "accounts"),
+      hostHomeDir: join(root, "custom-home"),
+    })).toEqual({
+      accountsDir: join(root, ".alook", "accounts"),
+      hostHomeDir: join(root, "custom-home"),
+    });
   });
 
   it("injects Claude account env into agent-driver-host, strips CLAUDE_CODE_OAUTH_TOKEN case-insensitively, and yields to custom_endpoint", async () => {

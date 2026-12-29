@@ -1,9 +1,9 @@
 import { chmodSync, existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, join } from "node:path";
 import { claudeKeychainServiceName, decodeMacKeychainSecret } from "@alook/agent-driver/host";
 import type { MachineAccountsErrorCode } from "@alook/shared";
 import { writePrivateFileAtomic } from "./account-env.js";
-import { lstatIfExists, resolveNearestRealpath } from "./account-store.js";
+import { isSafeContainedPath, lstatIfExists } from "./account-store.js";
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const ANSI_ESCAPE_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
@@ -82,34 +82,17 @@ const readClaudeEmail = (homeDir: string): string | undefined => {
   }
 };
 
-function isSafeStagingPath(rootDir: string, targetPath: string): boolean {
-  const base = resolve(rootDir);
-  const target = resolve(targetPath);
-  const rel = relative(base, target);
-  if (rel.startsWith("..") || isAbsolute(rel)) return false;
-  if (lstatIfExists(base)?.isSymbolicLink()) return false;
-  let cur = base;
-  for (const seg of rel.split(sep).filter(Boolean)) {
-    cur = join(cur, seg);
-    if (lstatIfExists(cur)?.isSymbolicLink()) return false;
-  }
-  const rb = resolveNearestRealpath(base);
-  const rt = resolveNearestRealpath(target);
-  const realRel = relative(rb, rt);
-  return !realRel.startsWith("..") && !isAbsolute(realRel);
-}
-
 function restrictPrivateFile(filePath: string, platform: NodeJS.Platform): void {
   if (platform !== "win32") { try { chmodSync(filePath, 0o600); } catch {} }
 }
 
 export function writePrivateAtomic(rootDir: string, filePath: string, content: string, platform: NodeJS.Platform): void {
-  if (!isSafeStagingPath(rootDir, filePath)) throw new Error("Unsafe staging path");
+  if (!isSafeContainedPath(rootDir, filePath)) throw new Error("Unsafe staging path");
   writePrivateFileAtomic(filePath, content, platform);
 }
 
 function isSafeCredentialFile(rootDir: string, filePath: string): boolean {
-  if (!isSafeStagingPath(rootDir, filePath)) return false;
+  if (!isSafeContainedPath(rootDir, filePath)) return false;
   const st = lstatIfExists(filePath);
   return Boolean(st && !st.isSymbolicLink() && st.isFile() && st.size > 0 && st.size <= MAX_CREDENTIAL_FILE_BYTES);
 }

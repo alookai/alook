@@ -27,6 +27,7 @@ export interface ProbeDeps {
   homeDir?: string;
   which?: (cmd: string) => string | null;
   env?: NodeJS.ProcessEnv;
+  baseEnv?: NodeJS.ProcessEnv;
   existsSync?: (filePath: string) => boolean;
   readFileSync?: (filePath: string, encoding: "utf8") => string;
   timeoutMs?: number;
@@ -174,12 +175,13 @@ function setEnvCaseInsensitive(
 function mergeProbePathOverrides(
   overrides?: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
+  baseEnv: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
   let merged: NodeJS.ProcessEnv;
   if (platform === "win32") {
     merged = {};
     const keyByUpper = new Map<string, string>();
-    for (const [key, value] of Object.entries(process.env)) {
+    for (const [key, value] of Object.entries(baseEnv)) {
       setEnvCaseInsensitive(merged, keyByUpper, key, value);
     }
     if (overrides) {
@@ -188,7 +190,7 @@ function mergeProbePathOverrides(
       }
     }
   } else {
-    merged = { ...process.env, ...overrides };
+    merged = { ...baseEnv, ...overrides };
   }
   const withFallback = appendFallbackPathDir(merged, path.dirname(process.execPath), platform);
   const pathKey = platform === "win32"
@@ -567,7 +569,8 @@ async function runAsyncProbeCommand(
       return { ok: false, error: String(code) };
     }
   }
-  const env = scrubbedProbeEnv(mergeProbePathOverrides(deps.env, platform));
+  const envSource = deps.baseEnv ?? process.env;
+  const env = scrubbedProbeEnv(mergeProbePathOverrides(deps.env, platform, envSource), envSource);
   const timeoutMs = deps.timeoutMs ?? probeTimeoutMs(platform);
   const teardownGraceMs = Math.max(1, deps.teardownGraceMs ?? PROBE_TEARDOWN_GRACE_MS);
   const taskkillTimeoutMs = Math.max(1, deps.taskkillTimeoutMs ?? PROBE_TASKKILL_TIMEOUT_MS);

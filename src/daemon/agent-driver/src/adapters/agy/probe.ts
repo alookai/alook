@@ -159,13 +159,16 @@ async function readAgyHelp(
   });
 }
 
+const TRUTHY_ENV_FLAG_RE = /^(?:1|true|yes|on)$/i;
+
 function hasExplicitAgyProbeEnv(env: NodeJS.ProcessEnv): boolean {
+  const forceFileStorage = readEnvCaseInsensitive(env, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE");
   return Boolean(
     readEnvCaseInsensitive(env, "GEMINI_HOME")
     || readEnvCaseInsensitive(env, "AGY_GEMINI_DIR")
     || readEnvCaseInsensitive(env, "GEMINI_DIR")
     || readEnvCaseInsensitive(env, "AGY_APP_DATA_DIR")
-    || readEnvCaseInsensitive(env, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"),
+    || (forceFileStorage && TRUTHY_ENV_FLAG_RE.test(forceFileStorage)),
   );
 }
 
@@ -305,9 +308,10 @@ export async function probeAgy(
   includeModels = false,
   options: ProbeAgyOptions = {},
 ): Promise<ProbeResult> {
-  const spec = agySpawnSpec(command);
+  const spec = agySpawnSpec(command, options.env ? { env: options.env } : {});
   const version = await probeCommandVersionAsync(spec.command, spec.args, {
-    env: { ...(options.env ?? {}), AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
+    ...(options.env ? { baseEnv: options.env } : {}),
+    env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
   });
   if (!version.ok) return { status: "unhealthy", lastError: version.error };
   if (!isAgyVersionAtLeast(version.version, MIN_AGY_VERSION)) {

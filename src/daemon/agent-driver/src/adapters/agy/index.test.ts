@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdapterEvent, SpawnedProcessHandle } from "../../internal/adapter.js";
+import { readEnvCaseInsensitive } from "../../internal/utils.js";
 import {
   createFakeAcpProcess,
   failJsonRpc,
@@ -1490,7 +1491,7 @@ describe("Antigravity CLI native ACP", () => {
       config: { runtimeConfig: { model: { kind: "default" }, command: process.execPath } },
       prepared: {
         environmentLayers: {
-          base: { HOME: root, USERPROFILE: root, PATH: process.env.PATH },
+          base: { HOME: root, USERPROFILE: root, PATH: readEnvCaseInsensitive(process.env, "PATH") },
           hostStatic: { AGY_APP_DATA_DIR: slotRel },
           identityProtected: {},
           platformProtected: {},

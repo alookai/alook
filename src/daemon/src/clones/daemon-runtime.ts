@@ -189,6 +189,7 @@ export function createDaemonLocalCloneRuntime(
                 model: overrideModel,
                 mode: parentRuntime.mode,
                 ...(parentRuntime.provider ? { provider: parentRuntime.provider } : {}),
+                ...(parentRuntime.envVars ? { envVars: parentRuntime.envVars } : {}),
               });
             }
             return makeRuntimeConfig({
@@ -210,6 +211,7 @@ export function createDaemonLocalCloneRuntime(
       const pinned = pinLaunchAccountEnv({
         backendId,
         hasCustomEndpoint,
+        ...(activeRuntime.envVars ? { userEnv: activeRuntime.envVars } : {}),
         resolveAccountEnv: deps.resolveAccountEnv,
         activeAccountIdFor: deps.activeAccountIdFor,
       });

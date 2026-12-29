@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BuiltinBackendId } from "@alook/agent-driver";
 import { makeRuntimeConfig } from "@alook/shared";
+import { createAccountEnvResolver } from "../accounts/account-env.js";
+import { AccountStore } from "../accounts/account-store.js";
 import { CredentialBroker } from "../credentials/credential-broker.js";
 import { fakeSession, type FakeSession } from "../test-utils/daemon-test-harness.js";
 import { createDaemonLocalCloneRuntime } from "./daemon-runtime.js";
@@ -434,6 +436,80 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       await vi.waitFor(() => expect(sentCount).toBe(2));
       expect(spawnCount).toBe(1);
       expect(stopCount).toBe(0);
+    } finally {
+      await daemonClones.runtime.closeAll();
+    }
+  });
+
+  it(
+    "threads parent runtimeConfig.envVars into pinLaunchAccountEnv for default-AGY clones and same-runtime overrides",
+    async () => {
+    const hostHome = makeTmp("clone-agy-home-");
+    const mainDir = makeTmp("clone-agy-main-");
+    const store = new AccountStore({ alookHome: join(hostHome, ".alook"), hostHomeDir: hostHome });
+    const resolveAccountEnv = createAccountEnvResolver(store, {
+      hostHomeDir: hostHome,
+      platform: "darwin",
+      baseEnv: {},
+    });
+    const observedPatches: Array<Record<string, string>> = [];
+    const observedUserEnvs: Array<Record<string, string> | undefined> = [];
+    const observedModels: unknown[] = [];
+    const daemonClones = createDaemonLocalCloneRuntime({
+      stateRootDir: makeTmp("clone-agy-state-"),
+      broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: makeTmp("clone-agy-vch-") }),
+      capabilities: ["read"],
+      agentCliPath: "/usr/local/bin/alook",
+      log: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as never,
+      getBot: () => ({ name: "Maia", discriminator: "6751", runtime: "agy" } as never),
+      getEnrolledKey: () => "rk_agy",
+      workdirFor: () => mainDir,
+      deliverLocalMessage: async () => true,
+      getManager: () => ({
+        agentRuntimeConfig: () => makeRuntimeConfig({
+          runtime: "agy",
+          envVars: { GEMINI_HOME: "/custom/gemini" },
+        }),
+        agentBackendId: () => "agy",
+        agentCurrentModel: () => null,
+        snapshot: () => ({ agents: {} }),
+        deliver: () => true,
+      }) as never,
+      activeAccountIdFor: () => null,
+      resolveAccountEnv,
+      daemonSessionFactory: ({ ctx, runtimeConfig }) => {
+        observedUserEnvs.push(runtimeConfig.envVars);
+        observedModels.push(runtimeConfig.model);
+        observedPatches.push({ ...(ctx.resolveAccountEnv?.("agy")?.env ?? {}) });
+        const s: FakeSession = fakeSession({ closeOnStop: true, immediateStart: true });
+        return s as never;
+      },
+    });
+    daemonClones.setProxyUrl("http://127.0.0.1:1");
+    try {
+      const inherited = await daemonClones.runtime.createClone("bot-agy", "Inherited AGY");
+      daemonClones.runtime.sendMessage(
+        "bot-agy",
+        { isMain: true },
+        { threadSeq: null, text: `@${inherited.handle} hi` },
+      );
+      await vi.waitFor(() => expect(observedPatches).toHaveLength(1));
+      expect(observedUserEnvs[0]).toEqual({ GEMINI_HOME: "/custom/gemini" });
+      expect(observedPatches[0]?.AGY_APP_DATA_DIR).toBeUndefined();
+
+      const sameRuntimeOverride = await daemonClones.runtime.createClone("bot-agy", "Same Runtime Override", {
+        backend: "agy",
+        model: "gemini-3-pro",
+      });
+      daemonClones.runtime.sendMessage(
+        "bot-agy",
+        { isMain: true },
+        { threadSeq: null, text: `@${sameRuntimeOverride.handle} hi` },
+      );
+      await vi.waitFor(() => expect(observedPatches).toHaveLength(2));
+      expect(observedModels[1]).toEqual({ kind: "named", name: "gemini-3-pro" });
+      expect(observedUserEnvs[1]).toEqual({ GEMINI_HOME: "/custom/gemini" });
+      expect(observedPatches[1]?.AGY_APP_DATA_DIR).toBeUndefined();
     } finally {
       await daemonClones.runtime.closeAll();
     }

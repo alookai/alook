@@ -88,7 +88,8 @@ export class AccountAutoSwitchCoordinator {
     this.now = opts.now ?? (() => Date.now());
   }
 
-  private resolveDefaultAgyQuotaEnv(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv | null {
+  private resolveDefaultQuotaEnv(pool: AccountPool, baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv | null {
+    if (pool !== "agy") return null;
     const patch = resolveAgyDefaultEnvPatch({
       hostHomeDir: this.opts.store.hostHomeDir,
       alookDataDir: this.opts.store.alookDataDir,
@@ -101,11 +102,7 @@ export class AccountAutoSwitchCoordinator {
   buildQuotaReadOptions(pool: AccountPool, accountId: string | null): QuotaReadOptions {
     const baseEnv = sanitizeChildEnv(process.env);
     if (!accountId || accountId === DEFAULT_ACCOUNT_ID) {
-      if (pool === "agy") {
-        const isolatedEnv = this.resolveDefaultAgyQuotaEnv(baseEnv);
-        if (isolatedEnv) return { env: isolatedEnv };
-      }
-      return { env: baseEnv };
+      return { env: this.resolveDefaultQuotaEnv(pool, baseEnv) ?? baseEnv };
     }
     if (pool === "agy") assertAgyIsolationSupported(this.opts.getAgyVersion);
     return {
@@ -125,11 +122,8 @@ export class AccountAutoSwitchCoordinator {
     if (!pool || isReactiveOnlyAccountPool(pool)) return { kind: "unmanaged" };
     const activeId = this.opts.store.getActiveAccount(pool).accountId;
     if (!activeId) {
-      if (pool === "agy") {
-        const isolatedEnv = this.resolveDefaultAgyQuotaEnv(sanitizeChildEnv(process.env));
-        if (isolatedEnv) return { kind: "active", accountId: null, readOptions: { env: isolatedEnv } };
-      }
-      return { kind: "active", accountId: null };
+      const env = this.resolveDefaultQuotaEnv(pool, sanitizeChildEnv(process.env));
+      return env ? { kind: "active", accountId: null, readOptions: { env } } : { kind: "active", accountId: null };
     }
     try { return { kind: "active", accountId: activeId, readOptions: this.buildQuotaReadOptions(pool, activeId) }; }
     catch { return { kind: "blocked" }; }

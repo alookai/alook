@@ -1,9 +1,21 @@
+import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as drainEventTasks } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BuiltinBackendId } from "@alook/agent-driver";
+import {
+  getBuiltinBackendCapabilities,
+  type BuiltinBackendId,
+  type BuiltinBackendSpecs,
+} from "@alook/agent-driver";
+import {
+  createAgentDriverRegistry,
+  createAgentDriverSdkWithRegistry,
+  type BackendAdapter,
+  type RuntimeLane,
+} from "@alook/agent-driver/adapter-author";
+import { createFakeAgentDriverHost } from "@alook/agent-driver/testing";
 import { makeRuntimeConfig } from "@alook/shared";
 import { CredentialBroker } from "../credentials/credential-broker.js";
 import { createDaemonAgentDriverHost } from "../manager/agent-driver-host.js";
@@ -878,6 +890,251 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
       await vi.waitFor(() => expect(mgr.snapshot().agents.bot_fresh_fail.status).toBe("idle"));
       expect(spawns.bot_fresh_fail).toEqual([undefined]);
       expect(auditErrors).toContainEqual({ agentId: "bot_fresh_fail", code: "reset_required" });
+    } finally {
+      await mgr.stopAll().catch(() => {});
+    }
+  });
+
+  it(
+    "recovers once on reset_required against real LogicalAgentSession preserving FIFO order and batch unread hooks",
+    async () => {
+    const workRoot = makeTmp("real-logical-reset-");
+    const botIds = ["bot_fifo", "bot_batch_hook", "bot_batch_fallback", "bot_fresh", "bot_unfenced"] as const;
+    for (const id of botIds) mkdirSync(join(workRoot, id), { recursive: true });
+    const timeline = createTimelineRecorder({
+      timelineDirFor: (id) => join(workRoot, id, ".context_timeline"),
+      providerFor: () => "agy",
+    });
+    for (const [id, sid] of [
+      ["bot_fifo", "sess-stale-fifo"],
+      ["bot_batch_hook", "sess-stale-hook"],
+      ["bot_batch_fallback", "sess-stale-fb"],
+      ["bot_unfenced", "sess-stale-unfence"],
+    ] as const) {
+      timeline.setSession(id, sid, undefined, null);
+      timeline.recordInboxPull(id, null, [SEED_MSG]);
+    }
+    const origForget = timeline.forgetSession.bind(timeline);
+    const wrappedTimeline = {
+      ...timeline,
+      forgetSession: (
+        agentId: string,
+        barrierType?: Parameters<typeof origForget>[1],
+        forgottenSessionId?: string,
+      ) => (agentId === "bot_unfenced" ? false : origForget(agentId, barrierType, forgottenSessionId)),
+    };
+
+    const spawns: Record<string, Array<string | undefined>> = {};
+    const deliveredTexts: Record<string, string[]> = {};
+    const auditErrors: Array<{ agentId: string; code: string }> = [];
+    const runtimeErrors: Array<{ agentId: string; code: string }> = [];
+    const boundaryResets: Array<{
+      agentId: string;
+      preservePending: boolean;
+      dropLaunchId?: string;
+      sessionForgotten?: boolean;
+    }> = [];
+    const unreadReturns: Array<{ agentId: string; retryable: boolean }> = [];
+    const unreadDrops: Array<{ agentId: string; launchId?: string; retryable?: boolean }> = [];
+    let holdFifoStart!: () => void;
+    const fifoStartGate = new Promise<void>((resolve) => { holdFifoStart = resolve; });
+    let heldFifoOnce = false;
+
+    const makeAdapter = (agentId: string): BackendAdapter<"agy", BuiltinBackendSpecs["agy"]["config"]> => ({
+      id: "agy",
+      instructionDelivery: { kind: "native" },
+      execution: {
+        lifetime: "session",
+        transport: { kind: "stdio_rpc", protocol: "acp" },
+        wakeStart: "immediate",
+        terminalOwnership: "prompt_invocation",
+      },
+      probe: () => ({ status: "healthy", version: "1.6.4" }),
+      openLane: async () => {
+        const emitter = new EventEmitter();
+        let seq = 0;
+        const lane: RuntimeLane = {
+          currentSessionId: null,
+          start: async (input) => {
+            if (agentId === "bot_fifo" && input.sessionId && !heldFifoOnce) {
+              heldFifoOnce = true;
+              await fifoStartGate;
+            }
+            if (input.sessionId !== undefined || agentId === "bot_fresh") {
+              return { ok: false, reason: "reset_required", error: "missing session" };
+            }
+            const receipt = `r-${++seq}`;
+            (deliveredTexts[agentId] ??= []).push(input.text);
+            emitter.emit("runtime_event", { kind: "session_init", sessionId: `fresh-${agentId}` });
+            queueMicrotask(() => {
+              emitter.emit("runtime_event", {
+                kind: "turn_end",
+                sessionId: `fresh-${agentId}`,
+                turnOwner: receipt,
+                outcome: "success",
+              });
+            });
+            return { ok: true, acceptedAs: "prompt", receipt };
+          },
+          send: async (input) => {
+            const receipt = `r-${++seq}`;
+            (deliveredTexts[agentId] ??= []).push(input.text);
+            queueMicrotask(() => {
+              emitter.emit("runtime_event", {
+                kind: "turn_end",
+                sessionId: `fresh-${agentId}`,
+                turnOwner: receipt,
+                outcome: "success",
+              });
+            });
+            return { ok: true, acceptedAs: "prompt", receipt };
+          },
+          interrupt: async () => false,
+          stop: async () => {},
+          on: (event, listener) => { emitter.on(event, listener as (...args: unknown[]) => void); },
+        };
+        return lane;
+      },
+    });
+
+    const mgr = new AgentProcessManager({
+      driverFor: () => fakeDriver("agy"),
+      baseContextFor: (agentId) => ({
+        agentId,
+        workingDirectory: join(workRoot, agentId),
+      }),
+      activeAccountIdFor: () => null,
+      timeline: wrappedTimeline,
+      sessionSupportsBatchPreparation: true,
+      prepareUnreadDelivery: async (agentId) => {
+        if (agentId === "bot_batch_hook") {
+          return {
+            kind: "deliver",
+            text: "inlined unread",
+            includeWakeFooter: false,
+            onReturned: (retryable) => { unreadReturns.push({ agentId, retryable }); },
+          };
+        }
+        return { kind: "deliver", text: "fallback unread", includeWakeFooter: true };
+      },
+      onBotAuditEvent: (agentId, event) => {
+        if (event.kind === "error") auditErrors.push({ agentId, code: event.payload.code });
+      },
+      onRuntimeError: (info) => {
+        runtimeErrors.push({ agentId: info.agentId, code: info.code });
+      },
+      onSessionBoundaryReset: (agentId, opts) => {
+        boundaryResets.push({ agentId, ...opts });
+      },
+      onUnreadDropped: (agentId, launchId, retryable) => {
+        unreadDrops.push({ agentId, launchId, retryable });
+      },
+      sessionFactory: async ({ agentId, ctx, prepareDeliveryBatch }) => {
+        (spawns[agentId] ??= []).push(ctx.config.sessionId);
+        const host = {
+          ...createFakeAgentDriverHost(),
+          ...(prepareDeliveryBatch ? { prepareDeliveryBatch } : {}),
+        };
+        const sdk = createAgentDriverSdkWithRegistry<BuiltinBackendSpecs>({
+          host,
+          registry: createAgentDriverRegistry([{
+            id: "agy",
+            contractVersion: 2,
+            capabilities: getBuiltinBackendCapabilities("agy"),
+            createAdapter: () => makeAdapter(agentId),
+          }] as never),
+        });
+        const opened = await sdk.open({
+          backend: "agy",
+          launch: {
+            workingDirectory: ctx.workingDirectory,
+            launchId: ctx.launchId ?? agentId,
+            resumeSessionId: ctx.config.sessionId,
+            instructions: { format: "markdown", content: "" },
+          },
+          config: { model: { kind: "default" } },
+        });
+        if (!opened.ok) throw new Error(opened.error.message);
+        return opened.session as never;
+      },
+    });
+
+    try {
+      // 1. Non-unread stale session + queued M2 while starting -> recovers on real LogicalAgentSession in FIFO order
+      mgr.register("bot_fifo", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }), sessionId: "sess-stale-fifo" });
+      mgr.deliver("bot_fifo", { id: "m-1", text: "first msg" });
+      await vi.waitFor(() => expect(heldFifoOnce).toBe(true));
+      mgr.deliver("bot_fifo", { id: "m-2", text: "second msg" });
+      holdFifoStart();
+      await vi.waitFor(() => expect(deliveredTexts.bot_fifo).toEqual(["first msg", "second msg"]));
+      expect(spawns.bot_fifo).toEqual(["sess-stale-fifo", undefined]);
+      expect(auditErrors.filter((e) => e.agentId === "bot_fifo")).toEqual([]);
+      expect(runtimeErrors.filter((e) => e.agentId === "bot_fifo")).toEqual([]);
+      expect(readResumeControlState(join(workRoot, "bot_fifo", ".context_timeline"))).toMatchObject({
+        kind: "state",
+        state: { fencedSessionId: "sess-stale-fifo" },
+      });
+
+      // 2. Batch-prepared unread wake with onReturned hook -> returns retryable: true, no dropLaunchId, no audit error
+      mgr.register("bot_batch_hook", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "agy" }),
+        sessionId: "sess-stale-hook",
+      });
+      mgr.deliver("bot_batch_hook", {
+        id: "w-hook-1",
+        text: "wake hook",
+        includeWakeFooter: true,
+        unreadLaunchId: "launch-hook-1",
+      });
+      await vi.waitFor(() => expect(unreadReturns).toContainEqual({ agentId: "bot_batch_hook", retryable: true }));
+      await vi.waitFor(() => expect(mgr.snapshot().agents.bot_batch_hook.status).toBe("idle"));
+      expect(auditErrors.filter((e) => e.agentId === "bot_batch_hook")).toEqual([]);
+      expect(runtimeErrors.filter((e) => e.agentId === "bot_batch_hook")).toEqual([]);
+      expect(boundaryResets.filter((b) => b.agentId === "bot_batch_hook")).toEqual([
+        { agentId: "bot_batch_hook", preservePending: true, sessionForgotten: true },
+      ]);
+      mgr.deliver("bot_batch_hook", {
+        id: "w-hook-2",
+        text: "wake hook retry",
+        includeWakeFooter: true,
+        unreadLaunchId: "launch-hook-2",
+      });
+      await vi.waitFor(() => expect(spawns.bot_batch_hook).toEqual(["sess-stale-hook", undefined]));
+
+      // 3. Batch-prepared unread wake without hooks -> falls back to retryable notifyUnreadDropped with launchId
+      mgr.register("bot_batch_fallback", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "agy" }),
+        sessionId: "sess-stale-fb",
+      });
+      mgr.deliver("bot_batch_fallback", {
+        id: "w-fb-1",
+        text: "wake fb",
+        includeWakeFooter: true,
+        unreadLaunchId: "launch-fb-1",
+      });
+      await vi.waitFor(() => expect(unreadDrops).toContainEqual({
+        agentId: "bot_batch_fallback",
+        launchId: "launch-fb-1",
+        retryable: true,
+      }));
+      await vi.waitFor(() => expect(mgr.snapshot().agents.bot_batch_fallback.status).toBe("idle"));
+      expect(auditErrors.filter((e) => e.agentId === "bot_batch_fallback")).toEqual([]);
+
+      // 4. Fresh launch & unfenceable timeline both fail closed without looping
+      mgr.register("bot_fresh", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+      mgr.deliver("bot_fresh", { id: "fr-1", text: "fresh fail" });
+      await vi.waitFor(() => expect(mgr.snapshot().agents.bot_fresh.status).toBe("idle"));
+      expect(spawns.bot_fresh).toEqual([undefined]);
+      expect(auditErrors).toContainEqual({ agentId: "bot_fresh", code: "reset_required" });
+
+      mgr.register("bot_unfenced", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "agy" }),
+        sessionId: "sess-stale-unfence",
+      });
+      mgr.deliver("bot_unfenced", { id: "uf-1", text: "unfenceable" });
+      await vi.waitFor(() => expect(mgr.snapshot().agents.bot_unfenced.status).toBe("idle"));
+      expect(spawns.bot_unfenced).toEqual(["sess-stale-unfence"]);
+      expect(auditErrors).toContainEqual({ agentId: "bot_unfenced", code: "reset_required" });
     } finally {
       await mgr.stopAll().catch(() => {});
     }

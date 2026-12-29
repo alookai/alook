@@ -213,7 +213,10 @@ export async function discoverModelsForRuntime(
   if (!resolveAccountEnv) return driver.discoverModels();
   let patch;
   try {
-    patch = resolveAccountEnv(driver.id);
+    patch = resolveAccountEnv(
+      driver.id,
+      options?.baseEnv !== undefined ? { baseEnv: options.baseEnv } : undefined,
+    );
   } catch (err) {
     if (err instanceof AccountStoreError) {
       return {
