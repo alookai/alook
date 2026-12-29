@@ -655,8 +655,9 @@ export async function materializeRemoteScreenshotsAsync(
     tempDir?: string;
     downloadOverflow?: RemoteScreenshotOverflowDownloader;
     scanBytes?: ScreenshotBytesPiiScanner;
+    assertWriteAlive?: () => boolean;
   },
-): Promise<void> {
+): Promise<boolean> {
   const tempDir = opts?.tempDir ?? path.join(os.homedir(), ".alook", "cache", "remote-computer");
   const dirState = { ready: false };
   const shots: Record<string, unknown>[] = [];
@@ -685,6 +686,7 @@ export async function materializeRemoteScreenshotsAsync(
         && typeof rawBlob.bytes === "number"
         && typeof rawBlob.sha256 === "string"
       ) {
+        if (opts.assertWriteAlive && !opts.assertWriteAlive()) return false;
         const downloaded = await opts.downloadOverflow({
           transferId: rawBlob.transferId,
           bytes: rawBlob.bytes,
@@ -695,11 +697,14 @@ export async function materializeRemoteScreenshotsAsync(
     }
     if (!buf) continue;
     if (opts?.scanBytes) {
+      if (opts.assertWriteAlive && !opts.assertWriteAlive()) return false;
       const ext = shot.format === "jpeg" ? "jpg" : "png";
       await opts.scanBytes(buf, `screenshot.${ext}`);
     }
+    if (opts?.assertWriteAlive && !opts.assertWriteAlive()) return false;
     shot.bytes = buf.byteLength;
     shot.sha256 = sha256Hex(buf);
     shot.path = writeScreenshotTempFile(tempDir, dirState, shot.format, buf);
   }
+  return true;
 }

@@ -1,13 +1,21 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import type * as http from "node:http";
+import { Readable } from "node:stream";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadOrCreateMachineE2eeKey, openAndSealTunnel, openTunnelRes } from "../clones/e2ee.js";
 import { PeerKeyPinStore, TunnelReplayGuard } from "../clones/e2ee-trust.js";
 import { inlineRemoteScreenshots } from "./computer-host-ops.js";
 import { CredentialBroker, startCredentialProxy } from "./credential-proxy.js";
-import { createLazyComputerDriverController, handleRemoteComputerTunnelReq } from "./proxy-local-computer.js";
-import { createRemoteTunnelClient } from "./proxy-remote-tunnel.js";
+import {
+  createLazyComputerDriverController,
+  handleLocalComputerRoute,
+  handleRemoteComputerTunnelReq,
+} from "./proxy-local-computer.js";
+import { createRemoteTunnelClient, type RemoteTunnelClient } from "./proxy-remote-tunnel.js";
+import { sealAndUploadBlob, sha256Hex } from "./remote-transfer.js";
+import { PiiError } from "../pii/evaluator.js";
 import type { PiiProxy } from "../pii/proxy.js";
 import type { E2eeEnvelope } from "@alook/shared";
 import {
@@ -844,4 +852,600 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
     expect(abortedOpened.status).toBe(408);
     expect(abortedOpened.body).toMatchObject({ code: "action_timeout" });
   });
+
+  it(
+    "Round 14 P1-2: fences remote push, pull, and screenshot-ticket run across async boundaries with blob cleanup",
+    async () => {
+      const workDir = mkTmp("alook-r14-comp-");
+      const srcFile = path.join(workDir, "src.bin");
+      fs.writeFileSync(srcFile, Buffer.from("push-payload-bytes", "utf8"));
+
+      const broker = new CredentialBroker({
+        upstreamBaseUrl: "http://127.0.0.1:1",
+        voucherDir: path.join(workDir, "vouchers"),
+      });
+      const minted = broker.mint("bot_r14", "l_r14", ["read", "send"], "rk_r14");
+      const checked = broker.check(`Bearer ${minted.voucher}`);
+      if (!checked.ok) throw new Error("expected valid voucher");
+      const reg = checked.reg;
+      const controller = createLazyComputerDriverController(() => makeMacDriver(() => ({ ok: true })));
+      cleanups.push(() => controller.dispose());
+
+      const runRoute = async (opts: {
+        body: unknown;
+        remoteTunnel: RemoteTunnelClient;
+        fetchBlob: typeof fetch;
+        piiProxy?: PiiProxy;
+        onPiiError?: (error: unknown) => void;
+        isAlive: () => boolean;
+      }) => {
+        const req = Object.assign(
+          Readable.from([Buffer.from(JSON.stringify(opts.body), "utf8")]),
+          { headers: {} },
+        ) as unknown as http.IncomingMessage;
+        let status = 0;
+        let rawBody = "";
+        let ended = false;
+        const res = {
+          destroyed: false,
+          get writableEnded() { return ended; },
+          setHeader() {},
+          once() { return res; },
+          off() { return res; },
+          writeHead(code: number) {
+            status = code;
+            return res;
+          },
+          end(chunk?: string | Buffer) {
+            if (chunk) rawBody += String(chunk);
+            ended = true;
+          },
+        } as unknown as http.ServerResponse;
+        await handleLocalComputerRoute(req, res, reg, controller, {
+          requestUrl: new URL("http://127.0.0.1/__alook/local/computer?machine=cm_B"),
+          selfMachineId: "cm_A",
+          remoteTunnel: opts.remoteTunnel,
+          serverBaseUrl: "http://blob.local",
+          fetchBlob: opts.fetchBlob,
+          piiProxy: opts.piiProxy,
+          onPiiError: opts.onPiiError,
+          assertWriteAlive: () => {
+            if (opts.isAlive()) return true;
+            if (!ended) {
+              status = 403;
+              rawBody = JSON.stringify({ code: "bot_inactive", error: "Bot is no longer active" });
+              ended = true;
+            }
+            return false;
+          },
+        });
+        return { status, body: rawBody ? JSON.parse(rawBody) : null };
+      };
+
+      const makeBlobEnv = () => {
+        const blobs = new Map<string, Buffer>();
+        const deletes: string[] = [];
+        const fetchBlob: typeof fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+          const url = new URL(String(input));
+          const id = url.pathname.split("/").pop() ?? "";
+          if (init?.method === "PUT") {
+            const buf = Buffer.from(init.body as Uint8Array);
+            blobs.set(id, buf);
+            return new Response(null, { status: 204 });
+          }
+          if (init?.method === "DELETE") {
+            deletes.push(id);
+            blobs.delete(id);
+            return new Response(null, { status: 204 });
+          }
+          const found = blobs.get(id);
+          return found ? new Response(new Uint8Array(found), { status: 200 }) : new Response("gone", { status: 404 });
+        }) as typeof fetch;
+        return { blobs, deletes, fetchBlob };
+      };
+
+      const tidOf = (n: number) => `tr_${n.toString(16).padStart(32, "0")}`;
+      const ticket = (n: number) => {
+        const id = tidOf(n);
+        return {
+          ok: true as const,
+          ticket: {
+            transferId: id,
+            uploadToken: `up_${id}`,
+            downloadToken: `dl_${id}`,
+            maxBytes: 1024 * 1024,
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          },
+        };
+      };
+
+      // 1. push fenced during requestTransferTicket -> 403, 0 R2 uploads, 0 RPCs.
+      {
+        const env = makeBlobEnv();
+        let alive = true;
+        const rpcSpy = vi.fn();
+        const res = await runRoute({
+          body: { op: "push", params: { path: "/remote/out.bin", fromPath: srcFile } },
+          remoteTunnel: {
+            requestTransferTicket: async () => {
+              alive = false;
+              return ticket(1);
+            },
+            sendTunnelRpc: rpcSpy,
+          },
+          fetchBlob: env.fetchBlob,
+          isAlive: () => alive,
+        });
+        expect(res.status).toBe(403);
+        expect(res.body).toMatchObject({ code: "bot_inactive" });
+        expect(env.blobs.size).toBe(0);
+        expect(rpcSpy).not.toHaveBeenCalled();
+      }
+
+      // 2. push fenced during sealAndUploadBlob -> 403, uploaded R2 blob deleted, 0 file_push RPCs.
+      {
+        const env = makeBlobEnv();
+        let alive = true;
+        const rpcSpy = vi.fn();
+        const gatedFetch: typeof fetch = vi.fn(async (input, init) => {
+          const r = await env.fetchBlob(input, init);
+          if (init?.method === "PUT") alive = false;
+          return r;
+        }) as typeof fetch;
+        const res = await runRoute({
+          body: { op: "push", params: { path: "/remote/out.bin", fromPath: srcFile } },
+          remoteTunnel: {
+            requestTransferTicket: async () => ticket(2),
+            sendTunnelRpc: rpcSpy,
+          },
+          fetchBlob: gatedFetch,
+          isAlive: () => alive,
+        });
+        expect(res.status).toBe(403);
+        expect(env.deletes).toContain(tidOf(2));
+        expect(env.blobs.size).toBe(0);
+        expect(rpcSpy).not.toHaveBeenCalled();
+      }
+
+      // 3. pull fenced during requestTransferTicket -> 403, 0 file_pull RPCs.
+      {
+        const env = makeBlobEnv();
+        let alive = true;
+        const rpcSpy = vi.fn();
+        const res = await runRoute({
+          body: { op: "pull", params: { path: "/remote/in.bin", saveTo: path.join(workDir, "never1.bin") } },
+          remoteTunnel: {
+            requestTransferTicket: async () => {
+              alive = false;
+              return ticket(3);
+            },
+            sendTunnelRpc: rpcSpy,
+          },
+          fetchBlob: env.fetchBlob,
+          isAlive: () => alive,
+        });
+        expect(res.status).toBe(403);
+        expect(rpcSpy).not.toHaveBeenCalled();
+      }
+
+      // 4. pull fenced during downloadAndOpenBlob -> 403, R2 blob deleted, 0 PII scans/errors, 0 disk write!
+      {
+        const env = makeBlobEnv();
+        let alive = true;
+        const pullDest = path.join(workDir, "never-written.bin");
+        const pullBytes = Buffer.from("pulled-secret", "utf8");
+        const filterSpy = vi.fn(async (_s: string, text: string) => ({
+          text,
+          blocked: false,
+          triggeredFilters: [],
+        }));
+        const onPiiError = vi.fn();
+        let callsAtDownload = -1;
+        const gatedFetch: typeof fetch = vi.fn(async (input, init) => {
+          const r = await env.fetchBlob(input, init);
+          if (!init?.method || init.method === "GET") {
+            alive = false;
+            callsAtDownload = filterSpy.mock.calls.length;
+          }
+          return r;
+        }) as typeof fetch;
+        const res = await runRoute({
+          body: { op: "pull", params: { path: "/remote/in.bin", saveTo: pullDest } },
+          remoteTunnel: {
+            requestTransferTicket: async () => ticket(4),
+            sendTunnelRpc: async (_m, _r, inner) => {
+              const t = (inner as { transfer: Parameters<typeof sealAndUploadBlob>[1] }).transfer;
+              await sealAndUploadBlob("http://blob.local", t, pullBytes, env.fetchBlob);
+              return {
+                status: 200,
+                body: {
+                  success: {
+                    path: "/remote/in.bin",
+                    bytes: pullBytes.byteLength,
+                    sha256: sha256Hex(pullBytes),
+                  },
+                },
+              };
+            },
+          },
+          fetchBlob: gatedFetch,
+          piiProxy: { filterWithResult: filterSpy, local: () => [] } as unknown as PiiProxy,
+          onPiiError,
+          isAlive: () => alive,
+        });
+        expect(res.status).toBe(403);
+        expect(env.deletes).toContain(tidOf(4));
+        expect(fs.existsSync(pullDest)).toBe(false);
+        expect(callsAtDownload).toBeGreaterThan(0);
+        expect(filterSpy.mock.calls.length).toBe(callsAtDownload);
+        expect(onPiiError).not.toHaveBeenCalled();
+      }
+
+      // 5. Screenshot-ticket run fenced during requestTransferTicket -> 403, 0 computer RPCs.
+      {
+        const env = makeBlobEnv();
+        let alive = true;
+        const rpcSpy = vi.fn();
+        const res = await runRoute({
+          body: { op: "run", params: { code: "return await c.captureDisplay();" } },
+          remoteTunnel: {
+            requestTransferTicket: async () => {
+              alive = false;
+              return ticket(5);
+            },
+            sendTunnelRpc: rpcSpy,
+          },
+          fetchBlob: env.fetchBlob,
+          isAlive: () => alive,
+        });
+        expect(res.status).toBe(403);
+        expect(rpcSpy).not.toHaveBeenCalled();
+      }
+
+      // 6. Screenshot-ticket run fenced during downloadOverflow -> 403, R2 blob deleted, 0 PNG written.
+      {
+        const env = makeBlobEnv();
+        let alive = true;
+        const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+        const gatedFetch: typeof fetch = vi.fn(async (input, init) => {
+          const r = await env.fetchBlob(input, init);
+          if (!init?.method || init.method === "GET") alive = false;
+          return r;
+        }) as typeof fetch;
+        const res = await runRoute({
+          body: { op: "run", params: { code: "return await c.captureDisplay();" } },
+          remoteTunnel: {
+            requestTransferTicket: async () => ticket(6),
+            sendTunnelRpc: async (_m, _r, inner) => {
+              const st = (inner as { screenshotTransfer: Parameters<typeof sealAndUploadBlob>[1] }).screenshotTransfer;
+              await sealAndUploadBlob("http://blob.local", st, pngBytes, env.fetchBlob);
+              return {
+                status: 200,
+                body: {
+                  success: {
+                    result: {
+                      screenshot: {
+                        format: "png",
+                        transferBlob: {
+                          transferId: st.transferId,
+                          bytes: pngBytes.byteLength,
+                          sha256: sha256Hex(pngBytes),
+                        },
+                      },
+                    },
+                  },
+                },
+              };
+            },
+          },
+          fetchBlob: gatedFetch,
+          isAlive: () => alive,
+        });
+        expect(res.status).toBe(403);
+        expect(env.deletes).toContain(tidOf(6));
+      }
+
+      // 7. pull fenced during sendTunnelRpc -> 403, R2 blob deleted, 0 download/disk write.
+      {
+        const env = makeBlobEnv();
+        let alive = true;
+        const pullDest = path.join(workDir, "never-rpc.bin");
+        const res = await runRoute({
+          body: { op: "pull", params: { path: "/remote/in.bin", saveTo: pullDest } },
+          remoteTunnel: {
+            requestTransferTicket: async () => ticket(7),
+            sendTunnelRpc: async () => {
+              alive = false;
+              return { status: 200, body: { success: { path: "/remote/in.bin", bytes: 4, sha256: "0".repeat(64) } } };
+            },
+          },
+          fetchBlob: env.fetchBlob,
+          isAlive: () => alive,
+        });
+        expect(res.status).toBe(403);
+        expect(env.deletes).toContain(tidOf(7));
+        expect(fs.existsSync(pullDest)).toBe(false);
+      }
+
+      // 8. Screenshot-ticket run fenced during sendTunnelRpc -> 403, R2 blob deleted.
+      {
+        const env = makeBlobEnv();
+        let alive = true;
+        const res = await runRoute({
+          body: { op: "run", params: { code: "return await c.captureDisplay();" } },
+          remoteTunnel: {
+            requestTransferTicket: async () => ticket(8),
+            sendTunnelRpc: async () => {
+              alive = false;
+              return { status: 200, body: { success: { result: { ok: true } } } };
+            },
+          },
+          fetchBlob: env.fetchBlob,
+          isAlive: () => alive,
+        });
+        expect(res.status).toBe(403);
+        expect(env.deletes).toContain(tidOf(8));
+      }
+
+      // 9. Screenshot-ticket run fenced during scanLocalPiiResponse -> 403, R2 blob deleted.
+      {
+        const env = makeBlobEnv();
+        let alive = true;
+        let scanCount = 0;
+        const res = await runRoute({
+          body: { op: "run", params: { code: "return await c.captureDisplay();" } },
+          remoteTunnel: {
+            requestTransferTicket: async () => ticket(9),
+            sendTunnelRpc: async () => ({
+              status: 200,
+              body: { success: { result: { text: "response-text-to-scan" } } },
+            }),
+          },
+          fetchBlob: env.fetchBlob,
+          piiProxy: {
+            filterWithResult: async (_s: string, text: string) => {
+              scanCount += 1;
+              if (scanCount >= 2) alive = false;
+              return { text, blocked: false, triggeredFilters: [] };
+            },
+            local: () => [],
+          } as unknown as PiiProxy,
+          isAlive: () => alive,
+        });
+        expect(res.status).toBe(403);
+        expect(env.deletes).toContain(tidOf(9));
+      }
+
+      // 10. Round 14 R2 P1-3: pull catch when fenced during post-download PII scan suppresses onPiiError -> 403.
+      {
+        const env = makeBlobEnv();
+        let alive = true;
+        let rpcDone = false;
+        const pullDest = path.join(workDir, "never-catch.bin");
+        const pullBytes = Buffer.from("pulled-body", "utf8");
+        const onPiiError = vi.fn();
+        const res = await runRoute({
+          body: { op: "pull", params: { path: "/remote/in.bin", saveTo: pullDest } },
+          remoteTunnel: {
+            requestTransferTicket: async () => ticket(10),
+            sendTunnelRpc: async (_m, _r, inner) => {
+              const t = (inner as { transfer: Parameters<typeof sealAndUploadBlob>[1] }).transfer;
+              await sealAndUploadBlob("http://blob.local", t, pullBytes, env.fetchBlob);
+              rpcDone = true;
+              return {
+                status: 200,
+                body: {
+                  success: {
+                    path: "/remote/in.bin",
+                    bytes: pullBytes.byteLength,
+                    sha256: sha256Hex(pullBytes),
+                  },
+                },
+              };
+            },
+          },
+          fetchBlob: env.fetchBlob,
+          piiProxy: {
+            filterWithResult: async (_s: string, text: string) => {
+              if (rpcDone) {
+                alive = false;
+                throw new PiiError("PII_BLOCKED");
+              }
+              return { text, blocked: false, triggeredFilters: [] };
+            },
+            local: () => [],
+          } as unknown as PiiProxy,
+          onPiiError,
+          isAlive: () => alive,
+        });
+        expect(res.status).toBe(403);
+        expect(env.deletes).toContain(tidOf(10));
+        expect(fs.existsSync(pullDest)).toBe(false);
+        expect(onPiiError).not.toHaveBeenCalled();
+      }
+
+      // 11. Round 14 R2 P1-3: push read catch when fenced suppresses onPiiError and returns 403.
+      {
+        const env = makeBlobEnv();
+        let alive = true;
+        const onPiiError = vi.fn();
+        const res = await runRoute({
+          body: { op: "push", params: { path: "/remote/out.bin", fromPath: srcFile } },
+          remoteTunnel: {
+            requestTransferTicket: vi.fn(),
+            sendTunnelRpc: vi.fn(),
+          },
+          fetchBlob: env.fetchBlob,
+          piiProxy: {
+            filterWithResult: async (_s: string, text: string) => {
+              if (text.includes("push-payload-bytes")) {
+                alive = false;
+                throw new PiiError("PII_BLOCKED");
+              }
+              return { text, blocked: false, triggeredFilters: [] };
+            },
+            local: () => [],
+          } as unknown as PiiProxy,
+          onPiiError,
+          isAlive: () => alive,
+        });
+        expect(res.status).toBe(403);
+        expect(onPiiError).not.toHaveBeenCalled();
+      }
+
+      // 12. Round 14 R2 P1-3: screenshot materialize catch when fenced deletes blob, 0 onPiiError, returns 403.
+      {
+        const env = makeBlobEnv();
+        let alive = true;
+        let downloaded = false;
+        const onPiiError = vi.fn();
+        const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 8, 7, 6]);
+        const trackFetch: typeof fetch = vi.fn(async (input, init) => {
+          const r = await env.fetchBlob(input, init);
+          if (!init?.method || init.method === "GET") downloaded = true;
+          return r;
+        }) as typeof fetch;
+        const res = await runRoute({
+          body: { op: "run", params: { code: "return await c.captureDisplay();" } },
+          remoteTunnel: {
+            requestTransferTicket: async () => ticket(12),
+            sendTunnelRpc: async (_m, _r, inner) => {
+              const st = (inner as { screenshotTransfer: Parameters<typeof sealAndUploadBlob>[1] }).screenshotTransfer;
+              await sealAndUploadBlob("http://blob.local", st, pngBytes, env.fetchBlob);
+              return {
+                status: 200,
+                body: {
+                  success: {
+                    result: {
+                      screenshot: {
+                        format: "png",
+                        transferBlob: {
+                          transferId: st.transferId,
+                          bytes: pngBytes.byteLength,
+                          sha256: sha256Hex(pngBytes),
+                        },
+                      },
+                    },
+                  },
+                },
+              };
+            },
+          },
+          fetchBlob: trackFetch,
+          piiProxy: {
+            filterWithResult: async (_s: string, text: string) => {
+              if (downloaded) {
+                alive = false;
+                throw new PiiError("PII_BLOCKED");
+              }
+              return { text, blocked: false, triggeredFilters: [] };
+            },
+            local: () => [],
+          } as unknown as PiiProxy,
+          onPiiError,
+          isAlive: () => alive,
+        });
+        expect(res.status).toBe(403);
+        expect(env.deletes).toContain(tidOf(12));
+        expect(onPiiError).not.toHaveBeenCalled();
+      }
+
+      // 13. Round 14 R3 P1: pull non-200 RPC error fenced during checkResp PII scan returns 403 bot_inactive.
+      {
+        const env = makeBlobEnv();
+        let alive = true;
+        let rpcReturned = false;
+        const res = await runRoute({
+          body: { op: "pull", params: { path: "/remote/in.bin", saveTo: path.join(workDir, "err-pull.bin") } },
+          remoteTunnel: {
+            requestTransferTicket: async () => ticket(13),
+            sendTunnelRpc: async () => {
+              rpcReturned = true;
+              return { status: 500, body: { error: "remote read failed", code: "helper_unavailable" } };
+            },
+          },
+          fetchBlob: env.fetchBlob,
+          piiProxy: {
+            filterWithResult: async (_s: string, text: string) => {
+              if (rpcReturned) alive = false;
+              return { text, blocked: false, triggeredFilters: [] };
+            },
+            local: () => [],
+          } as unknown as PiiProxy,
+          isAlive: () => alive,
+        });
+        expect(res.status).toBe(403);
+        expect(res.body).toMatchObject({ code: "bot_inactive" });
+        expect(env.deletes).toContain(tidOf(13));
+      }
+
+      // 14. Round 14 R3: pull fenced during checkTextsForPii (before scanAttachmentForPii) and during
+      //     scanAttachmentForPii both delete R2 blob, skip disk write, and return 403.
+      for (const [idx, tripOnPostCall] of [[14, 1], [15, 2]] as const) {
+        const env = makeBlobEnv();
+        let alive = true;
+        let rpcDone = false;
+        let postCalls = 0;
+        const pullDest = path.join(workDir, `never-pii-${idx}.bin`);
+        const pullBytes = Buffer.from("pulled-pii-body", "utf8");
+        const res = await runRoute({
+          body: { op: "pull", params: { path: "/remote/in.bin", saveTo: pullDest } },
+          remoteTunnel: {
+            requestTransferTicket: async () => ticket(idx),
+            sendTunnelRpc: async (_m, _r, inner) => {
+              const t = (inner as { transfer: Parameters<typeof sealAndUploadBlob>[1] }).transfer;
+              await sealAndUploadBlob("http://blob.local", t, pullBytes, env.fetchBlob);
+              rpcDone = true;
+              return {
+                status: 200,
+                body: {
+                  success: {
+                    path: "/remote/in.bin",
+                    bytes: pullBytes.byteLength,
+                    sha256: sha256Hex(pullBytes),
+                  },
+                },
+              };
+            },
+          },
+          fetchBlob: env.fetchBlob,
+          piiProxy: {
+            filterWithResult: async (_s: string, text: string) => {
+              if (rpcDone) {
+                postCalls += 1;
+                if (postCalls === tripOnPostCall) alive = false;
+              }
+              return { text, blocked: false, triggeredFilters: [] };
+            },
+            local: () => [],
+          } as unknown as PiiProxy,
+          isAlive: () => alive,
+        });
+        expect(res.status).toBe(403);
+        expect(env.deletes).toContain(tidOf(idx));
+        expect(fs.existsSync(pullDest)).toBe(false);
+      }
+
+      // 15. Round 14 R3: push upload/RPC catch when fenced deletes uploaded R2 blob and returns 403.
+      {
+        const env = makeBlobEnv();
+        let alive = true;
+        const res = await runRoute({
+          body: { op: "push", params: { path: "/remote/out.bin", fromPath: srcFile } },
+          remoteTunnel: {
+            requestTransferTicket: async () => ticket(16),
+            sendTunnelRpc: async () => {
+              alive = false;
+              throw new Error("tunnel disconnected mid-push");
+            },
+          },
+          fetchBlob: env.fetchBlob,
+          isAlive: () => alive,
+        });
+        expect(res.status).toBe(403);
+        expect(env.deletes).toContain(tidOf(16));
+        expect(env.blobs.size).toBe(0);
+      }
+    },
+  );
 });

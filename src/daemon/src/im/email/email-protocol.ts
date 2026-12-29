@@ -22,6 +22,34 @@ const MSG_ID_RE = /^<[^\s<>@]+@[^\s<>@]+>$/;
 export const isValidMimeContentType = (value: string): boolean => MIME_TYPE_RE.test(value.trim());
 export const isValidEmailMessageId = (value: string): boolean => MSG_ID_RE.test(value.trim());
 
+export const createEmailFencedError = (): Error & { code: "email_fenced" } =>
+  Object.assign(new Error("Email connector is stopped"), { code: "email_fenced" as const });
+
+export class EmailSocketFence {
+  private abortListener: (() => void) | null = null;
+  constructor(private readonly signal?: AbortSignal, private readonly isWriteAlive?: () => boolean) {}
+  isFenced(): boolean {
+    return Boolean(this.signal?.aborted || (this.isWriteAlive && !this.isWriteAlive()));
+  }
+  assertAlive(socket?: Duplex | null): void {
+    if (!this.isFenced()) return;
+    try { socket?.destroy(); } catch { /* ignore */ }
+    throw createEmailFencedError();
+  }
+  attach(socket: Duplex, abortMessage = "Email operation aborted"): void {
+    this.detach();
+    if (!this.signal) return;
+    this.abortListener = () => {
+      try { socket.destroy(new Error(abortMessage)); } catch { /* ignore */ }
+    };
+    this.signal.addEventListener("abort", this.abortListener, { once: true });
+  }
+  detach(): void {
+    if (this.abortListener && this.signal) this.signal.removeEventListener("abort", this.abortListener);
+    this.abortListener = null;
+  }
+}
+
 export class BoundedSocketReader {
   private readonly chunks: Buffer[] = [];
   private buffered = 0;

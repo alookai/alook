@@ -108,6 +108,7 @@ export interface LocalMailRouteContext {
   sendOwnerApprovalCard?: SendOwnerApprovalCardFn;
   log?: PiiLogSink;
   assertWriteAlive?: () => boolean;
+  isWriteAlive?: () => boolean;
 }
 
 type MailOutboundDeps = Omit<LocalMailRouteContext, "req" | "res" | "method" | "requestUrl" | "matched">;
@@ -252,6 +253,16 @@ function resolveOwnedAttachments(
   return { ok: true, attachments };
 }
 
+function checkMailOutboundFence(ctx: MailOutboundDeps, connector: GmailConnector): OutboundFailure | null {
+  if (ctx.assertWriteAlive && !ctx.assertWriteAlive()) {
+    return { ok: false, status: 403, code: "bot_inactive", error: "Bot is no longer active on this machine" };
+  }
+  if (connector.isStopped || !connector.triggerConfig.enabled) {
+    return { ok: false, status: 409, code: "trigger_paused", error: "This email trigger is paused." };
+  }
+  return null;
+}
+
 async function prepareEmailOutbound(
   ctx: MailOutboundDeps,
   input: { account?: string; replyRef?: string; to?: readonly string[]; cc?: readonly string[]; bcc?: readonly string[]; subject?: string; text: string; attachmentIds?: readonly string[]; requireRecipient: boolean },
@@ -287,9 +298,8 @@ async function prepareEmailOutbound(
 
   const pii = await enforceEmailPii(ctx.piiProxy, ctx.reg.agentId, { ...targetRes.target, text: input.text, attachments: owned.attachments }, ctx);
   if (!pii.ok) return { ok: false, status: 422, code: "pii_blocked", error: "Blocked by local PII filter", piiError: pii.error };
-  if (ctx.assertWriteAlive && !ctx.assertWriteAlive()) {
-    return { ok: false, status: 403, code: "bot_inactive", error: "Bot is no longer active on this machine" };
-  }
+  const postPiiFenced = checkMailOutboundFence(ctx, connector);
+  if (postPiiFenced) return postPiiFenced;
 
   const rl = ctx.rateLimiter.consume(`${ctx.reg.agentId}:${connector.triggerConfig.triggerId}`);
   if (!rl.ok) return { ok: false, status: 429, code: "rate_limited", error: "Email outbound rate limit exceeded; retry later", retryAfterMs: rl.retryAfterMs };
@@ -306,11 +316,23 @@ async function executeEmailSend(
 
   const { connector, accountEmail, target, attachments } = prep;
   if (connector.canAutoSendTo([...target.to, ...target.cc, ...target.bcc])) {
-    const sent = await connector.sendDirect({
-      ...target,
-      text: input.text,
-      attachments: attachments.map(({ filename, contentType, data }) => ({ filename, contentType, data })),
-    });
+    let sent: { messageId: string; accountEmail: string };
+    try {
+      sent = await connector.sendDirect(
+        {
+          ...target,
+          text: input.text,
+          attachments: attachments.map(({ filename, contentType, data }) => ({ filename, contentType, data })),
+        },
+        ctx.isWriteAlive ? { isWriteAlive: ctx.isWriteAlive } : undefined,
+      );
+    } catch (err) {
+      const fenced = checkMailOutboundFence(ctx, connector);
+      if (fenced) return fenced;
+      throw err;
+    }
+    const postFenced = checkMailOutboundFence(ctx, connector);
+    if (postFenced) return postFenced;
     ctx.imConnectorManager!.reportEmailOutboundDelivery({
       botId: ctx.reg.agentId,
       triggerId: connector.triggerConfig.triggerId,
@@ -345,9 +367,8 @@ async function executeEmailSend(
     expiresAt,
   };
   const digest = await computeEmailApprovalPayloadDigest(payload);
-  if (connector.isStopped || (ctx.assertWriteAlive && !ctx.assertWriteAlive())) {
-    return { ok: false, status: 403, code: "bot_inactive", error: "Bot is no longer active on this machine" };
-  }
+  const preSaveFenced = checkMailOutboundFence(ctx, connector);
+  if (preSaveFenced) return preSaveFenced;
   connector.store.saveApproval({ approvalId, payload, digest, attachments });
 
   const normalizedBody = input.text.replace(/\s+/g, " ").trim();
@@ -376,6 +397,12 @@ async function executeEmailSend(
     expiresAt,
     summary,
   };
+  const cardDeliveryFailure: OutboundFailure = {
+    ok: false,
+    status: 502,
+    code: "approval_card_delivery_failed",
+    error: "Could not deliver the approval confirmation card to the owner's DM. Please try again.",
+  };
   let approvalRef: string | undefined;
   try {
     if (ctx.sendOwnerApprovalCard) {
@@ -385,24 +412,16 @@ async function executeEmailSend(
       const card = await postOwnerApprovalCard(ctx.broker, ctx.reg, cardInput);
       if (!card.ok) {
         connector.store.deleteApproval(approvalId);
-        return {
-          ok: false,
-          status: 502,
-          code: "approval_card_delivery_failed",
-          error: "Could not deliver the approval confirmation card to the owner's DM. Please try again.",
-        };
+        return checkMailOutboundFence(ctx, connector) ?? cardDeliveryFailure;
       }
       approvalRef = card.approvalRef;
     }
   } catch {
     connector.store.deleteApproval(approvalId);
-    return {
-      ok: false,
-      status: 502,
-      code: "approval_card_delivery_failed",
-      error: "Could not deliver the approval confirmation card to the owner's DM. Please try again.",
-    };
+    return checkMailOutboundFence(ctx, connector) ?? cardDeliveryFailure;
   }
+  const postCardFenced = checkMailOutboundFence(ctx, connector);
+  if (postCardFenced) return postCardFenced;
   return {
     ok: true,
     response: {
@@ -431,11 +450,14 @@ export async function executeEmailApproveSendCommand(
 
   const connector = manager.findGmailConnectorByApproval(command.botId, command.approvalId);
   if (!connector) return fail("not_found", "Pending email approval not found.");
-  const fenceFailure = (): EmailApproveSendResultFrame | null => {
+  const fenceFailure = (requireEnabled = false): EmailApproveSendResultFrame | null => {
     const status = opts?.checkWriteAlive?.() ?? "ok";
     if (status === "removed") return fail("not_found", "Bot is no longer bound to this computer.");
     if (status === "stopped" || connector.isStopped) {
       return fail("trigger_paused", "Bot or email trigger is stopped.");
+    }
+    if (requireEnabled && !connector.triggerConfig.enabled) {
+      return fail("trigger_paused", "This email trigger is paused.");
     }
     return null;
   };
@@ -455,14 +477,11 @@ export async function executeEmailApproveSendCommand(
       } as const;
       return fail(verified.code, msgs[verified.code]);
     }
-    const postVerifyFenced = fenceFailure();
+    const postVerifyFenced = fenceFailure(command.decision !== "reject");
     if (postVerifyFenced) return postVerifyFenced;
     if (command.decision === "reject") {
       connector.store.markApprovalConsumed(command.approvalId, true);
       return { ...base, ok: true, status: "rejected" };
-    }
-    if (!connector.triggerConfig.enabled) {
-      return fail("trigger_paused", "This email trigger is paused.");
     }
 
     const { payload } = verified.approval;
@@ -474,11 +493,8 @@ export async function executeEmailApproveSendCommand(
       const suffix = piiCode !== "PII_BLOCKED" ? ` (${piiCode})` : "";
       return fail("pii_blocked", `Blocked by local privacy filter before sending${suffix}.`);
     }
-    const postPiiFenced = fenceFailure();
+    const postPiiFenced = fenceFailure(true);
     if (postPiiFenced) return postPiiFenced;
-    if (!connector.triggerConfig.enabled) {
-      return fail("trigger_paused", "This email trigger is paused.");
-    }
 
     const targetRes = connector.resolveOutboundTarget({
       ...(payload.replyRef ? { replyRef: payload.replyRef } : {}),
@@ -487,12 +503,20 @@ export async function executeEmailApproveSendCommand(
     if (!targetRes.ok) return fail("send_failed", "Blocked outbound email target.");
 
     connector.store.markApprovalConsumed(command.approvalId, false);
+    const isWriteAlive = (): boolean => fenceFailure(true) === null;
     try {
-      const sent = await connector.sendDirect({
-        to: payload.to, cc: payload.cc, bcc: payload.bcc, subject: payload.subject, text: payload.body,
-        inReplyTo: targetRes.target.inReplyTo, references: targetRes.target.references,
-        attachments: verified.attachments.map(({ filename, contentType, data }) => ({ filename, contentType, data })),
-      });
+      const sent = await connector.sendDirect(
+        {
+          to: payload.to, cc: payload.cc, bcc: payload.bcc, subject: payload.subject, text: payload.body,
+          inReplyTo: targetRes.target.inReplyTo, references: targetRes.target.references,
+          attachments: verified.attachments.map(({ filename, contentType, data }) => ({
+            filename, contentType, data,
+          })),
+        },
+        { isWriteAlive },
+      );
+      const postFenced = fenceFailure(true);
+      if (postFenced) return postFenced;
       manager.reportEmailOutboundDelivery({
         botId: command.botId, triggerId: connector.triggerConfig.triggerId, ok: true,
         summary: `Approved email sent to ${payload.to.join(", ")}: ${payload.subject || "(no subject)"}`,
@@ -502,6 +526,8 @@ export async function executeEmailApproveSendCommand(
         ...(targetRes.target.replyRef?.threadId ? { threadId: targetRes.target.replyRef.threadId } : {}),
       };
     } catch (err) {
+      const catchFenced = fenceFailure(true);
+      if (catchFenced) return catchFenced;
       const safeError = sanitizeEmailTransportError(err);
       manager.reportEmailOutboundDelivery({
         botId: command.botId, triggerId: connector.triggerConfig.triggerId, ok: false,
@@ -572,11 +598,29 @@ export async function handleLocalMailRoute(ctx: LocalMailRouteContext): Promise<
       if (!parsed.success) { writeJson(res, 400, { error: parsed.error.issues[0]?.message ?? "Invalid draft request", code: "invalid_request" }); return; }
       const prep = await prepareEmailOutbound(ctx, { ...parsed.data, requireRecipient: false });
       if (!prep.ok) { writeOutboundFailure(res, prep); return; }
-      const draft = await prep.connector.createDraft({
-        ...prep.target,
-        text: parsed.data.text,
-        attachments: prep.attachments.map(({ filename, contentType, data }) => ({ filename, contentType, data })),
-      });
+      let draft: { draftId: string; accountEmail: string };
+      try {
+        draft = await prep.connector.createDraft(
+          {
+            ...prep.target,
+            text: parsed.data.text,
+            attachments: prep.attachments.map(({ filename, contentType, data }) => ({ filename, contentType, data })),
+          },
+          ctx.isWriteAlive ? { isWriteAlive: ctx.isWriteAlive } : undefined,
+        );
+      } catch (err) {
+        const fenced = checkMailOutboundFence(ctx, prep.connector);
+        if (fenced) {
+          writeOutboundFailure(res, fenced);
+          return;
+        }
+        throw err;
+      }
+      const postDraftFenced = checkMailOutboundFence(ctx, prep.connector);
+      if (postDraftFenced) {
+        writeOutboundFailure(res, postDraftFenced);
+        return;
+      }
       const response: MailDraftCreateResponse = {
         state: "draft_created", draftId: draft.draftId, accountEmail: draft.accountEmail, triggerId: prep.connector.triggerConfig.triggerId,
       };
@@ -594,6 +638,7 @@ export async function handleLocalMailRoute(ctx: LocalMailRouteContext): Promise<
     }
     writeJson(res, 404, { error: "unknown mail route", code: "not_found" });
   } catch (err) {
+    if (ctx.assertWriteAlive && !ctx.assertWriteAlive()) return;
     writeJson(res, 502, { error: sanitizeEmailTransportError(err), code: "mail_operation_failed" });
   }
 }

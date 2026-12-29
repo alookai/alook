@@ -365,6 +365,7 @@ export class ImConnectorManager {
   }
 
   reportEmailOutboundDelivery(input: { botId: string; triggerId: string; ok: boolean; summary: string; lastError?: string | null }): void {
+    if (this.stopped) return;
     this.report({
       triggerId: input.triggerId, botId: input.botId, direction: "outbound", status: input.ok ? "dispatched" : "failed",
       eventType: "email.reply", summary: summarize(input.summary), lastError: input.lastError ? truncate(input.lastError, 240) : null,

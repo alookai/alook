@@ -23,6 +23,7 @@ import type { DaemonImTriggerConfig } from "../../server/contract.js";
 import { clampTimeoutMs } from "../../util/security.js";
 import {
   GMAIL_DRAFTS_MAILBOX,
+  createEmailFencedError,
   extractStrictAddrSpec,
   isEmailSenderAllowed,
   reconcileImapCursor,
@@ -133,6 +134,7 @@ export class GmailConnector {
   readonly store: EmailStore;
   private config: DaemonImTriggerConfig;
   private stopped = false;
+  private stopAbort = new AbortController();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private polling = false;
   private lastError: string | null = null;
@@ -188,11 +190,15 @@ export class GmailConnector {
 
   start(): void {
     this.stopped = false;
+    if (this.stopAbort.signal.aborted) {
+      this.stopAbort = new AbortController();
+    }
     if (this.config.enabled && !this.opts.disableBackgroundLoop && this.store.loadCredentials()) this.scheduleNextPoll(0);
   }
 
   stop(clearState = false): void {
     this.stopped = true;
+    this.stopAbort.abort();
     this.clearTimer();
     if (clearState) this.store.clearAll();
   }
@@ -213,20 +219,33 @@ export class GmailConnector {
     this.timer.unref?.();
   }
 
-  private imapClient(): GmailImapClient {
-    return new GmailImapClient(this.opts.imapTestTransport ? { testTransport: this.opts.imapTestTransport } : undefined);
+  private isOutboundAlive(opts?: { isWriteAlive?: () => boolean }): boolean {
+    return !this.stopped && this.config.enabled && (opts?.isWriteAlive ? opts.isWriteAlive() : true);
   }
 
-  private smtpClient(): GmailSmtpClient {
-    return new GmailSmtpClient(this.opts.smtpTestTransport ? { testTransport: this.opts.smtpTestTransport } : undefined);
+  private imapClient(opts?: { isWriteAlive?: () => boolean }): GmailImapClient {
+    return new GmailImapClient({
+      ...(this.opts.imapTestTransport ? { testTransport: this.opts.imapTestTransport } : {}),
+      signal: this.stopAbort.signal,
+      ...(opts?.isWriteAlive ? { isWriteAlive: opts.isWriteAlive } : {}),
+    });
+  }
+
+  private smtpClient(opts?: { isWriteAlive?: () => boolean }): GmailSmtpClient {
+    return new GmailSmtpClient({
+      ...(this.opts.smtpTestTransport ? { testTransport: this.opts.smtpTestTransport } : {}),
+      signal: this.stopAbort.signal,
+      ...(opts?.isWriteAlive ? { isWriteAlive: opts.isWriteAlive } : {}),
+    });
   }
 
   private async withImapSession<T>(
     fn: (client: GmailImapClient, info: ImapSelectInfo, creds: StoredEmailCredentials) => Promise<T>,
+    opts?: { isWriteAlive?: () => boolean },
   ): Promise<T> {
     const creds = this.store.loadCredentials();
     if (!creds) throw new Error("Gmail account is not connected");
-    const client = this.imapClient();
+    const client = this.imapClient(opts);
     try {
       await client.connect();
       await client.login(creds.accountEmail, creds.appPassword);
@@ -694,21 +713,36 @@ export class GmailConnector {
     return { ok: true, target: { to, cc, bcc, subject, ...(ref?.messageIdHeader ? { inReplyTo: ref.messageIdHeader } : {}), references, replyRef: ref } };
   }
 
-  async createDraft(input: GmailOutboundBody): Promise<{ draftId: string; accountEmail: string }> {
-    if (this.stopped) throw new Error("Email connector is stopped");
+  async createDraft(
+    input: GmailOutboundBody,
+    opts?: { isWriteAlive?: () => boolean },
+  ): Promise<{ draftId: string; accountEmail: string }> {
+    const isWriteAlive = () => this.isOutboundAlive(opts);
+    if (!isWriteAlive()) throw createEmailFencedError();
     return this.withImapSession(async (client, _info, creds) => {
-      if (this.stopped) throw new Error("Email connector is stopped");
+      if (!isWriteAlive()) throw createEmailFencedError();
       const { raw, messageId } = buildRfc5322Message({ ...input, from: creds.accountEmail, includeBccHeader: true });
       const res = await client.appendDraft(raw, GMAIL_DRAFTS_MAILBOX);
-      return { draftId: res.draftUid ? `draft_uid_${res.draftUid}` : messageId.replace(/[<>]/g, ""), accountEmail: creds.accountEmail };
-    });
+      return {
+        draftId: res.draftUid ? `draft_uid_${res.draftUid}` : messageId.replace(/[<>]/g, ""),
+        accountEmail: creds.accountEmail,
+      };
+    }, { isWriteAlive });
   }
 
-  async sendDirect(input: GmailOutboundBody): Promise<{ messageId: string; accountEmail: string }> {
-    if (this.stopped) throw new Error("Email connector is stopped");
+  async sendDirect(
+    input: GmailOutboundBody,
+    opts?: { isWriteAlive?: () => boolean },
+  ): Promise<{ messageId: string; accountEmail: string }> {
+    const isWriteAlive = () => this.isOutboundAlive(opts);
+    if (!isWriteAlive()) throw createEmailFencedError();
     const creds = this.store.loadCredentials();
     if (!creds) throw new Error("Gmail account is not connected");
-    const res = await this.smtpClient().sendMessage(creds.accountEmail, creds.appPassword, { ...input, from: creds.accountEmail, includeBccHeader: false });
+    const res = await this.smtpClient({ isWriteAlive }).sendMessage(
+      creds.accountEmail,
+      creds.appPassword,
+      { ...input, from: creds.accountEmail, includeBccHeader: false },
+    );
     if (!this.stopped) this.store.recordSentMessageId(res.messageId);
     return { messageId: res.messageId, accountEmail: creds.accountEmail };
   }
