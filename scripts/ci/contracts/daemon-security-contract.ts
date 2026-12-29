@@ -37,6 +37,9 @@ const calleeName = (expr: ts.Expression): string | null => canonicalCallee(expr,
 const parseSource = (relPath: string, source: string) =>
   ts.createSourceFile(relPath, source, ts.ScriptTarget.Latest, true, scriptKindFor(relPath))
 
+interface ScanCtx { sf: ts.SourceFile; aliases: ReadonlyMap<string, string> }
+const makeCtx = (sf: ts.SourceFile): ScanCtx => ({ sf, aliases: collectImportAliases(sf) })
+
 interface BindingLookupOpts {
   specs?: ReadonlySet<string>
   bindings?: ModuleBindings
@@ -101,7 +104,7 @@ function findLocalBinding(
   const { specs, bindings, allowPromises = false, requireImmutable = true } = opts
   const found = resolveLexicalDecl(fromNode, name)
   if (!found) return undefined
-  if (found.kind !== "var" || found.afterUse) return {}
+  if (found.kind !== "var" || (requireImmutable && found.afterUse)) return {}
   const isConst = (found.flags & ts.NodeFlags.Const) !== 0
   if (requireImmutable && !isConst && isReassignedInScope(found.scope, name)) return {}
   const { decl, scope } = found
@@ -142,7 +145,10 @@ function resolveBoundMember(
     const local = findLocalBinding(fromNode, u.text, {
       specs, bindings, allowPromises: allowPromisesSubprop, requireImmutable: false,
     })
-    if (local?.imported) return allow(local.imported)
+    if (local?.imported) {
+      const hit = allow(local.imported)
+      if (hit) return hit
+    }
     if (local?.expr) {
       const hit = resolveBoundMember(
         local.expr, local.atNode ?? fromNode, bindings, specs, allowed, allowPromisesSubprop, depth + 1,
@@ -153,7 +159,8 @@ function resolveBoundMember(
       const hit = resolveBoundMember(a.expr, a.atNode, bindings, specs, allowed, allowPromisesSubprop, depth + 1)
       if (hit) return hit
     }
-    return local === undefined ? (bindings.direct.get(u.text) ?? null) : null
+    const direct = local === undefined ? bindings.direct.get(u.text) : undefined
+    return direct ? allow(direct) : null
   }
   const m = memberAccess(u)
   if (m) return isModuleNamespaceExpr(m.obj, fromNode, bindings, specs, allowPromisesSubprop) ? allow(m.prop) : null
@@ -444,10 +451,11 @@ export function inspectTriggersRegularFileIo(relPath: string, source: string): D
   const bindings = collectModuleBindings(sf, FS_SPECS, undefined, FS_NS_EXPORTS)
   const violations: DaemonSecurityViolation[] = []
   const rule: DaemonSecurityRule = "triggers-nofollow-regular-file-io"
+  const trackedFs = new Set([...UNSAFE_TRIGGER_FS, ...OPEN_FS])
 
   walkAst(sf, (node) => {
     if (!ts.isCallExpression(node)) return
-    const method = resolveBoundMember(node.expression, node, bindings, FS_SPECS, undefined, true)
+    const method = resolveBoundMember(node.expression, node, bindings, FS_SPECS, trackedFs, true)
     if (method && UNSAFE_TRIGGER_FS.has(method)) {
       pushV(violations, relPath, sf, node, rule, `Raw fs.${method}() is forbidden in triggers/.`)
     } else if (method && OPEN_FS.has(method)) {
@@ -522,6 +530,22 @@ const CHILD_SPECS = new Set(["child_process", "node:child_process"])
 const WORKER_SPECS = new Set(["worker_threads", "node:worker_threads"])
 const CHILD_METHODS = new Set(["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"])
 const WORKER_NAMES = new Set(["Worker"])
+const CANONICAL_SCRUBBER_FILES: Readonly<Record<string, string>> = {
+  "src/daemon/computer-driver/src/host-process.ts": "sanitizeChildEnv",
+  "src/daemon/agent-driver/src/internal/probe.ts": "scrubbedProbeEnv",
+  "src/daemon/src/util/security.ts": "scrubStrictChildEnv",
+}
+
+function isSpoofedImport(ctx: ScanCtx, name: string): boolean {
+  if (ctx.aliases.has(name) && ctx.aliases.get(name) !== name) return true
+  return ctx.sf.statements.some((s) =>
+    ts.isImportDeclaration(s) && !s.importClause?.isTypeOnly && (
+      s.importClause?.name?.text === name
+      || Boolean(s.importClause?.namedBindings && ts.isNamespaceImport(s.importClause.namedBindings)
+        && s.importClause.namedBindings.name.text === name)
+    ),
+  )
+}
 
 function extractObjectProp(
   optsArg: ts.Expression | undefined,
@@ -547,6 +571,9 @@ function extractObjectProp(
       propExpr = prop.name
     } else if (ts.isSpreadAssignment(prop)) {
       propExpr = undefined
+    } else if (ts.isAccessor(prop) || ts.isMethodDeclaration(prop)) {
+      const name = propName(prop.name)
+      if (name === targetProp || name === undefined) propExpr = undefined
     }
   }
   return propExpr ? { expr: propExpr, atNode } : undefined
@@ -592,14 +619,14 @@ function isValidRedactPatternsExpr(expr: ts.Expression | undefined, fromNode: ts
 
 function localScrubberWrapperSafe(
   fn: ts.FunctionLikeDeclaration,
-  sf: ts.SourceFile,
+  ctx: ScanCtx,
   allowed: ReadonlySet<string>,
   requireRedactPatterns: boolean,
   depth: number,
 ): boolean {
   if (!fn.body) return false
   if (!ts.isBlock(fn.body)) {
-    return exprUsesScrubber(fn.body, fn.body, sf, allowed, requireRedactPatterns, depth + 1, true)
+    return exprUsesScrubber(fn.body, fn.body, ctx, allowed, requireRedactPatterns, depth + 1, true)
   }
   if (!stmtAlwaysExits(fn.body)) return false
   const returns: Array<{ expr: ts.Expression; node: ts.ReturnStatement }> = []
@@ -622,13 +649,13 @@ function localScrubberWrapperSafe(
   }
   visit(fn.body, false)
   return !mutatesProps && !hasBareReturn && returns.length > 0
-    && returns.every((r) => exprUsesScrubber(r.expr, r.node, sf, allowed, requireRedactPatterns, depth + 1, true))
+    && returns.every((r) => exprUsesScrubber(r.expr, r.node, ctx, allowed, requireRedactPatterns, depth + 1, true))
 }
 
 function exprUsesScrubber(
   expr: ts.Expression | undefined,
   fromNode: ts.Node,
-  sf: ts.SourceFile,
+  ctx: ScanCtx,
   allowed: ReadonlySet<string>,
   requireRedactPatterns = false,
   depth = 0,
@@ -642,13 +669,15 @@ function exprUsesScrubber(
     const name = callee.text
     const shadowed = resolveLexicalDecl(fromNode, name)
     const isExportedCanonical = allowed.has(name)
-      && shadowed?.kind === "fn" && shadowed.scope === sf && !shadowed.duplicate
+      && CANONICAL_SCRUBBER_FILES[ctx.sf.fileName] === name
+      && shadowed?.kind === "fn" && shadowed.scope === ctx.sf && !shadowed.duplicate
+      && !isReassignedInScope(ctx.sf, name)
       && Boolean(ts.getModifiers(shadowed.decl)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword))
     if (shadowed && !isExportedCanonical) {
       const fn = findLexicalFunction(fromNode, name)
-      return fn ? localScrubberWrapperSafe(fn, sf, allowed, requireRedactPatterns, depth) : false
+      return fn ? localScrubberWrapperSafe(fn, ctx, allowed, requireRedactPatterns, depth) : false
     }
-    if (allowed.has(name)) {
+    if (allowed.has(name) && !isSpoofedImport(ctx, name) && !isReassignedInScope(ctx.sf, name)) {
       if (!requireRedactPatterns) return true
       const redact = extractObjectProp(u.arguments[1], u, "redactPatterns")
       return Boolean(redact && isValidRedactPatternsExpr(redact.expr, redact.atNode))
@@ -659,7 +688,7 @@ function exprUsesScrubber(
   const local = findLocalBinding(fromNode, u.text)
   if (!local?.expr || (local.scope && hasObjectMutationInScope(local.scope, u.text, { allowDelete }))) return false
   return exprUsesScrubber(
-    local.expr, local.atNode ?? fromNode, sf, allowed, requireRedactPatterns, depth + 1, allowDelete,
+    local.expr, local.atNode ?? fromNode, ctx, allowed, requireRedactPatterns, depth + 1, allowDelete,
   )
 }
 
@@ -670,6 +699,7 @@ export function inspectUserRunnerEnvScrub(
   options: { workerOnly?: boolean; requireRedactPatterns?: boolean } = {},
 ): DaemonSecurityViolation[] {
   const sf = parseSource(relPath, source)
+  const ctx = makeCtx(sf)
   const childBindings = collectModuleBindings(sf, CHILD_SPECS, CHILD_METHODS)
   const workerBindings = collectModuleBindings(sf, WORKER_SPECS, WORKER_NAMES)
   const allowedSpawnKinds = new Set([...CHILD_METHODS, "spawnAgentProcess"])
@@ -697,14 +727,14 @@ export function inspectUserRunnerEnvScrub(
         ? node.arguments[1]
         : (node.arguments[2] ?? (node.arguments.length === 2 ? node.arguments[1] : undefined))
       const env = extractObjectProp(optsArg, node, "env")
-      if (!env || !exprUsesScrubber(env.expr, env.atNode, sf, allowedScrubbers, options.requireRedactPatterns)) {
+      if (!env || !exprUsesScrubber(env.expr, env.atNode, ctx, allowedScrubbers, options.requireRedactPatterns)) {
         const suffix = options.requireRedactPatterns ? " with explicit redactPatterns" : ""
         pushV(violations, relPath, sf, node, rule, `${kind}() must scrub env via ${scrubberList}${suffix}.`)
       }
     } else if (ts.isNewExpression(node)) {
       const worker = resolveBoundMember(node.expression, node, workerBindings, WORKER_SPECS, WORKER_NAMES)
       const env = extractObjectProp(node.arguments?.[1], node, "env")
-      const ok = env && exprUsesScrubber(env.expr, env.atNode, sf, allowedScrubbers, options.requireRedactPatterns)
+      const ok = env && exprUsesScrubber(env.expr, env.atNode, ctx, allowedScrubbers, options.requireRedactPatterns)
       if (worker && !ok) {
         pushV(violations, relPath, sf, node, rule, `new Worker() must scrub env via ${scrubberList}.`)
       }
@@ -781,57 +811,61 @@ function evalConstNumber(expr: ts.Expression, fromNode: ts.Node, depth = 0): num
   return null
 }
 
-function isClampedDelay(expr: ts.Expression, fromNode: ts.Node, depth = 0): boolean {
+function isClampedDelay(expr: ts.Expression, fromNode: ts.Node, ctx: ScanCtx, depth = 0): boolean {
   if (depth > 4) return false
   const u = unwrap(expr)
   if (ts.isCallExpression(u)) {
-    if (isIdent(u.expression, "clampTimeoutMs")) return true
+    if (isIdent(u.expression, "clampTimeoutMs") && !isSpoofedImport(ctx, "clampTimeoutMs")) {
+      const local = resolveLexicalDecl(fromNode, "clampTimeoutMs")
+      const isCanonical = ctx.sf.fileName === "src/daemon/src/util/security.ts"
+        && local?.kind === "fn" && local.scope === ctx.sf && !local.duplicate
+      if ((!local || isCanonical) && !isReassignedInScope(ctx.sf, "clampTimeoutMs")) return true
+    }
     if (isMemberExpr(u.expression, "Math", "min")) {
       return u.arguments.some((arg) => {
         const a = unwrap(arg)
         const c = evalConstNumber(a, fromNode, depth + 1)
+        const unshadowedMax = isIdent(a, "MAX_TIMEOUT_MS")
+          && !isSpoofedImport(ctx, "MAX_TIMEOUT_MS")
+          && !resolveLexicalDecl(fromNode, "MAX_TIMEOUT_MS")
+          && !isReassignedInScope(ctx.sf, "MAX_TIMEOUT_MS")
         return (c !== null && c >= 0 && c <= MAX_SAFE_TIMEOUT_MS)
-          || isIdent(a, "MAX_TIMEOUT_MS")
+          || unshadowedMax
           || (ts.isCallExpression(a) && calleeName(a.expression) === "maxTimerDelayMs")
       })
     }
   }
   const local = ts.isIdentifier(u) ? findLocalBinding(fromNode, u.text) : undefined
-  return local?.expr ? isClampedDelay(local.expr, local.atNode ?? fromNode, depth + 1) : false
+  return local?.expr ? isClampedDelay(local.expr, local.atNode ?? fromNode, ctx, depth + 1) : false
 }
 
-function resolveDelayIdentRisk(
-  id: ts.Identifier,
-  fromNode: ts.Node,
-  sf: ts.SourceFile,
-  depth: number,
-): string | null {
+function resolveDelayIdentRisk(id: ts.Identifier, fromNode: ts.Node, ctx: ScanCtx, depth: number): string | null {
   const local = findLocalBinding(fromNode, id.text)
-  if (local?.expr) return findUnclampedArithRisk(local.expr, local.atNode ?? fromNode, sf, depth + 1)
+  if (local?.expr) return findUnclampedArithRisk(local.expr, local.atNode ?? fromNode, ctx, depth + 1)
   for (const a of collectAssignedExprs(fromNode, id.text)) {
     if (
       a.op === ts.SyntaxKind.PlusEqualsToken
       || a.op === ts.SyntaxKind.AsteriskEqualsToken
       || a.op === ts.SyntaxKind.AsteriskAsteriskEqualsToken
     ) return `unclamped compound assignment (${id.text})`
-    const hit = findUnclampedArithRisk(a.expr, a.atNode, sf, depth + 1)
+    const hit = findUnclampedArithRisk(a.expr, a.atNode, ctx, depth + 1)
     if (hit) return hit
   }
   return null
 }
 
-function findUnclampedArithRisk(expr: ts.Expression, fromNode: ts.Node, sf: ts.SourceFile, depth = 0): string | null {
+function findUnclampedArithRisk(expr: ts.Expression, fromNode: ts.Node, ctx: ScanCtx, depth = 0): string | null {
   if (depth > 4) return null
   const u = unwrap(expr)
-  if (isClampedDelay(u, fromNode, depth)) return null
-  if (ts.isIdentifier(u)) return resolveDelayIdentRisk(u, fromNode, sf, depth)
+  if (isClampedDelay(u, fromNode, ctx, depth)) return null
+  if (ts.isIdentifier(u)) return resolveDelayIdentRisk(u, fromNode, ctx, depth)
   let risk: string | null = null
   walkAst(u, (n) => {
-    if (risk || (ts.isCallExpression(n) && isClampedDelay(n, fromNode, depth + 1))) return false
+    if (risk || (ts.isCallExpression(n) && isClampedDelay(n, fromNode, ctx, depth + 1))) return false
     if (ts.isExpression(n)) {
       const c = evalConstNumber(n, fromNode, depth + 1)
       if (c !== null) {
-        if (c > MAX_SAFE_TIMEOUT_MS) risk = `unclamped constant > ${MAX_SAFE_TIMEOUT_MS}ms (${n.getText(sf)})`
+        if (c > MAX_SAFE_TIMEOUT_MS) risk = `unclamped constant > ${MAX_SAFE_TIMEOUT_MS}ms (${n.getText(ctx.sf)})`
         return false
       }
       const isObjBase = (ts.isPropertyAccessExpression(n.parent) || ts.isElementAccessExpression(n.parent))
@@ -842,7 +876,7 @@ function findUnclampedArithRisk(expr: ts.Expression, fromNode: ts.Node, sf: ts.S
         && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)
         && !(ts.isCallExpression(n.parent) && n.parent.expression === n)
       ) {
-        const sub = resolveDelayIdentRisk(n, fromNode, sf, depth)
+        const sub = resolveDelayIdentRisk(n, fromNode, ctx, depth)
         if (sub) {
           risk = sub
           return false
@@ -856,10 +890,12 @@ function findUnclampedArithRisk(expr: ts.Expression, fromNode: ts.Node, sf: ts.S
         const l = evalConstNumber(n.left, fromNode, depth + 1)
         const r = evalConstNumber(n.right, fromNode, depth + 1)
         if ((l !== null && l >= 1_000 && r === null) || (r !== null && r >= 1_000 && l === null)) {
-          risk = `unclamped large-unit multiplication (${n.getText(sf)})`
+          risk = `unclamped large-unit multiplication (${n.getText(ctx.sf)})`
         }
-      } else if (op === ts.SyntaxKind.MinusToken && /\b(?:Date\.now|nowMs|now)\s*\(\s*\)/.test(n.right.getText(sf))) {
-        risk = `unclamped timestamp diff (${n.getText(sf)})`
+      } else if (
+        op === ts.SyntaxKind.MinusToken && /\b(?:Date\.now|nowMs|now)\s*\(\s*\)/.test(n.right.getText(ctx.sf))
+      ) {
+        risk = `unclamped timestamp diff (${n.getText(ctx.sf)})`
       }
     } else if (ts.isCallExpression(n) && isMemberExpr(n.expression, "Math", "pow")) {
       risk = "unclamped Math.pow() delay"
@@ -869,18 +905,18 @@ function findUnclampedArithRisk(expr: ts.Expression, fromNode: ts.Node, sf: ts.S
   return risk
 }
 
-function isConfigLongDelay(expr: ts.Expression, fromNode: ts.Node, sf: ts.SourceFile, depth = 0): boolean {
+function isConfigLongDelay(expr: ts.Expression, fromNode: ts.Node, ctx: ScanCtx, depth = 0): boolean {
   if (depth > 4) return false
   const u = unwrap(expr)
-  if (isClampedDelay(u, fromNode, depth)) return false
+  if (isClampedDelay(u, fromNode, ctx, depth)) return false
   const m = memberAccess(u)
-  if (m && LONG_DELAY_PROP_RE.test(m.prop) && CONFIG_RECEIVER_RE.test(m.obj.getText(sf))) return true
+  if (m && LONG_DELAY_PROP_RE.test(m.prop) && CONFIG_RECEIVER_RE.test(m.obj.getText(ctx.sf))) return true
   if (ts.isIdentifier(u)) {
     const local = findLocalBinding(fromNode, u.text, { requireImmutable: false })
-    if (local?.expr) return isConfigLongDelay(local.expr, local.atNode ?? fromNode, sf, depth + 1)
+    if (local?.expr && isConfigLongDelay(local.expr, local.atNode ?? fromNode, ctx, depth + 1)) return true
     const p = local?.prop
-    if (p && LONG_DELAY_PROP_RE.test(p.key) && CONFIG_RECEIVER_RE.test(p.from.getText(sf))) return true
-    return collectAssignedExprs(fromNode, u.text).some((a) => isConfigLongDelay(a.expr, a.atNode, sf, depth + 1))
+    if (p && LONG_DELAY_PROP_RE.test(p.key) && CONFIG_RECEIVER_RE.test(p.from.getText(ctx.sf))) return true
+    return collectAssignedExprs(fromNode, u.text).some((a) => isConfigLongDelay(a.expr, a.atNode, ctx, depth + 1))
   }
   if (ts.isBinaryExpression(u)) {
     const op = u.operatorToken.kind
@@ -888,14 +924,14 @@ function isConfigLongDelay(expr: ts.Expression, fromNode: ts.Node, sf: ts.Source
       op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.BarBarToken
       || op === ts.SyntaxKind.PlusToken || op === ts.SyntaxKind.MinusToken
       || op === ts.SyntaxKind.AsteriskToken || op === ts.SyntaxKind.SlashToken
-    ) return isConfigLongDelay(u.left, fromNode, sf, depth + 1) || isConfigLongDelay(u.right, fromNode, sf, depth + 1)
+    ) return isConfigLongDelay(u.left, fromNode, ctx, depth + 1) || isConfigLongDelay(u.right, fromNode, ctx, depth + 1)
   }
   if (ts.isConditionalExpression(u)) {
-    return isConfigLongDelay(u.whenTrue, fromNode, sf, depth + 1)
-      || isConfigLongDelay(u.whenFalse, fromNode, sf, depth + 1)
+    return isConfigLongDelay(u.whenTrue, fromNode, ctx, depth + 1)
+      || isConfigLongDelay(u.whenFalse, fromNode, ctx, depth + 1)
   }
   return ts.isCallExpression(u) && isMemberExpr(u.expression, "Math", "max")
-    && u.arguments.some((arg) => isConfigLongDelay(arg, fromNode, sf, depth + 1))
+    && u.arguments.some((arg) => isConfigLongDelay(arg, fromNode, ctx, depth + 1))
 }
 
 export function inspectSetTimeoutOverflowGuard(
@@ -905,6 +941,7 @@ export function inspectSetTimeoutOverflowGuard(
 ): DaemonSecurityViolation[] {
   if (!source.includes("setTimeout") && !source.includes("MAX_TIMEOUT_MS")) return []
   const sf = parseSource(relPath, source)
+  const ctx = makeCtx(sf)
   const violations: DaemonSecurityViolation[] = []
   const rule: DaemonSecurityRule = "settimeout-32bit-overflow-guard"
 
@@ -923,9 +960,9 @@ export function inspectSetTimeoutOverflowGuard(
     const constVal = evalConstNumber(delay, node)
     if (constVal !== null && constVal > MAX_SAFE_TIMEOUT_MS) {
       pushV(violations, relPath, sf, node, rule, `setTimeout delay (${constVal}ms) exceeds ${MAX_SAFE_TIMEOUT_MS}ms.`)
-    } else if (!isClampedDelay(delay, node)) {
-      const arith = findUnclampedArithRisk(delay, node, sf)
-      const isConfigProp = isConfigLongDelay(delay, node, sf)
+    } else if (!isClampedDelay(delay, node, ctx)) {
+      const arith = findUnclampedArithRisk(delay, node, ctx)
+      const isConfigProp = isConfigLongDelay(delay, node, ctx)
       if (arith) pushV(violations, relPath, sf, node, rule, `Raw setTimeout with ${arith}; clamp via clampTimeoutMs().`)
       else if (isConfigProp) {
         pushV(violations, relPath, sf, node, rule, `Raw setTimeout(${delay.getText(sf)}); clamp it.`)

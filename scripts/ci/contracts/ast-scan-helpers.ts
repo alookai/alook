@@ -473,6 +473,26 @@ function scanDeclList(
   return { prior, later }
 }
 
+function scanHoistedVars(
+  root: ts.Node,
+  fromNode: ts.Node,
+  name: string,
+): { prior: ts.VariableDeclaration | null; later: ts.VariableDeclaration | null } {
+  let prior: ts.VariableDeclaration | null = null
+  let later: ts.VariableDeclaration | null = null
+  const visit = (n: ts.Node) => {
+    if (n !== root && ts.isFunctionLike(n)) return
+    if (ts.isVariableDeclarationList(n) && (n.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) === 0) {
+      const hit = scanDeclList(n.declarations, fromNode, name)
+      if (hit.prior) prior = hit.prior
+      if (hit.later) later ??= hit.later
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(root)
+  return { prior, later }
+}
+
 export function resolveLexicalDecl(fromNode: ts.Node, name: string): LexicalDecl | null {
   for (let cur: ts.Node | undefined = fromNode.parent; cur; cur = cur.parent) {
     if (
@@ -504,6 +524,13 @@ export function resolveLexicalDecl(fromNode: ts.Node, name: string): LexicalDecl
         if (hit.prior) prior ??= { decl: hit.prior, flags: stmt.declarationList.flags }
         if (hit.later) later ??= { decl: hit.later, flags: stmt.declarationList.flags }
       }
+    }
+    const isHoistRoot = ts.isSourceFile(cur)
+      || (ts.isBlock(cur) && Boolean(cur.parent && ts.isFunctionLike(cur.parent)))
+    if (isHoistRoot) {
+      const hoisted = scanHoistedVars(cur, fromNode, name)
+      if (hoisted.prior && (!prior || hoisted.prior.pos > prior.decl.pos)) prior = { decl: hoisted.prior, flags: 0 }
+      if (hoisted.later) later ??= { decl: hoisted.later, flags: 0 }
     }
     if (prior) {
       return { kind: "var", ...prior, scope: declScopeOf(cur, prior.flags), afterUse: Boolean(later) }
@@ -561,7 +588,21 @@ export function collectAssignedExprs(
       collectIn(found.node)
     }
   } else if (found.kind === "var") {
-    pushInit(found.decl.name, found.decl.initializer, found.decl)
+    if ((found.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) === 0) {
+      const walkVars = (n: ts.Node) => {
+        if (n !== found.scope && ts.isFunctionLike(n)) return
+        if (ts.isVariableDeclarationList(n) && (n.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) === 0) {
+          for (const d of n.declarations) pushInit(d.name, d.initializer, d)
+        }
+        ts.forEachChild(n, walkVars)
+      }
+      walkVars(found.scope)
+      if (ts.isFunctionLike(found.scope)) {
+        for (const p of found.scope.parameters) pushInit(p.name, p.initializer, p)
+      }
+    } else {
+      pushInit(found.decl.name, found.decl.initializer, found.decl)
+    }
     collectIn(found.scope)
   }
   return out

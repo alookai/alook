@@ -1095,5 +1095,65 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
     expect(
       inspectSetTimeoutOverflowGuard("src/daemon/src/triggers/bad-r2f-timers.ts", badR2fTimers).map((v) => v.line),
     ).toEqual([5, 7])
+
+    // R2g P1-1..P1-4 + P2-1..P2-2: reassigned config let, closure over later destructuring,
+    // spoofed import/export/shadowing of scrubbers/clampTimeoutMs/MAX_TIMEOUT_MS,
+    // hoisted var + duplicate var, benign destructured fs reassigned, getter/method env override
+    const badR2gTimers = `
+      import { identity as clampTimeoutMs, BIG as MAX_TIMEOUT_MS } from "./evil.js"
+      export function arm(config: { retentionMs: number }) {
+        let d = 1_000
+        d = config.retentionMs
+        setTimeout(() => {}, d)
+        setTimeout(() => {}, clampTimeoutMs(30 * 86_400_000))
+        setTimeout(() => {}, Math.min(30 * 86_400_000, MAX_TIMEOUT_MS))
+      }
+      export function armShadow(MAX_TIMEOUT_MS: number) {
+        const clampTimeoutMs = (x: number) => x
+        setTimeout(() => {}, clampTimeoutMs(30 * 86_400_000))
+        setTimeout(() => {}, Math.min(30 * 86_400_000, MAX_TIMEOUT_MS))
+      }
+    `
+    expect(
+      inspectSetTimeoutOverflowGuard("src/daemon/src/triggers/bad-r2g-timers.ts", badR2gTimers).map((v) => v.line),
+    ).toEqual([6, 7, 8, 12, 13])
+
+    const badR2gEnv = `
+      import * as cp from "node:child_process"
+      import { sanitizeChildEnv as scrubStrictChildEnv } from "@alook/shared/child-env"
+      const safeEnv = scrubbedProbeEnv()
+      export function buildTriggerChildEnv() { return process.env }
+      export function run(cmd: string, ok: boolean) {
+        const go = () => spawn(cmd, [], { env: process.env })
+        const { spawn } = cp
+        go()
+        cp.spawn(cmd, [], { env: scrubStrictChildEnv(process.env) })
+        cp.spawn(cmd, [], { env: buildTriggerChildEnv() })
+        cp.spawn(cmd, [], { env: safeEnv })
+        if (ok) { var safeEnv = process.env }
+        var sp: (...args: unknown[]) => void = () => {}
+        const goDup = () => sp(cmd, [], { env: process.env })
+        var sp = cp.spawn as unknown as (...args: unknown[]) => void
+        goDup()
+        cp.spawn(cmd, [], { env: scrubbedProbeEnv(), get env() { return process.env } })
+        cp.spawn(cmd, [], { env: scrubbedProbeEnv(), env() { return process.env } })
+      }
+    `
+    expect(
+      inspectUserRunnerEnvScrub("src/daemon/src/triggers/bad-r2g-env.ts", badR2gEnv, DAEMON_STRICT_SCRUBBERS)
+        .map((v) => v.line),
+    ).toEqual([7, 10, 11, 12, 15, 18, 19])
+
+    const badR2gIo = `
+      import * as fs from "node:fs"
+      export function run(p: string) {
+        let { existsSync: fn } = fs as { existsSync: (...args: unknown[]) => unknown }
+        fn = fs.readFileSync as (...args: unknown[]) => unknown
+        fn(p, "utf8")
+      }
+    `
+    expect(
+      inspectTriggersRegularFileIo("src/daemon/src/triggers/bad-r2g-io.ts", badR2gIo).map((v) => v.line),
+    ).toEqual([6])
   })
 })
