@@ -46,10 +46,7 @@ interface BindingLookupOpts {
 interface ModCtx extends BindingLookupOpts {
   specs: ReadonlySet<string>; bindings: ModuleBindings; allowed?: ReadonlySet<string>
 }
-interface LocalBindingResult {
-  expr?: ts.Expression; imported?: string; prop?: { key: string; from: ts.Expression }
-  atNode?: ts.Node; scope?: ts.Node
-}
+interface LocalBindingResult { expr?: ts.Expression; imported?: string; atNode?: ts.Node; scope?: ts.Node }
 
 const importedFromPath = (path: string[], allowPromises?: boolean): string | null =>
   path.length === 1 ? path[0]! : (allowPromises && path.length === 2 && path[0] === "promises" ? path[1]! : null)
@@ -57,7 +54,7 @@ const importedFromPath = (path: string[], allowPromises?: boolean): string | nul
 function isModuleNamespaceExpr(expr: ts.Expression, fromNode: ts.Node, mod: ModCtx, depth = 0): boolean {
   if (depth > 3) return false
   const u = unwrap(expr)
-  if (isModuleLoad(u, mod.specs)) return true
+  if (!mod.requireImmutable && isModuleLoad(u, mod.specs)) return true
   const noProm = { ...mod, allowPromises: false }
   if (ts.isIdentifier(u)) {
     const local = findLocalBinding(fromNode, u.text, mod)
@@ -94,14 +91,13 @@ function findLocalBinding(
     return decl.initializer ? { expr: unwrap(decl.initializer), atNode: decl, scope } : {}
   }
   if (ts.isObjectBindingPattern(decl.name) && decl.initializer) {
-    const path = findBindingPath(decl.name, name)
+    const path = findBindingPath(decl.name, name, requireImmutable)
     if (path) {
       const isNs = specs && (bindings
         ? isModuleNamespaceExpr(decl.initializer, decl, { specs, bindings, allowPromises, requireImmutable })
-        : isModuleLoad(decl.initializer, specs))
+        : (!requireImmutable && isModuleLoad(decl.initializer, specs)))
       const imported = isNs ? importedFromPath(path, allowPromises) : null
       if (imported) return { imported, atNode: decl, scope }
-      return { prop: { key: path[path.length - 1]!, from: unwrap(decl.initializer) }, atNode: decl, scope }
     }
   }
   return {}
@@ -146,7 +142,7 @@ function resolveBoundMember(expr: ts.Expression, fromNode: ts.Node, mod: ModCtx,
     return resolveBoundMember(u.right, fromNode, mod, depth + 1)
       ?? resolveBoundMember(u.left, fromNode, mod, depth + 1)
   }
-  if (ts.isCallExpression(u) && u.arguments[0] && calleeName(u.expression) === "promisify") {
+  if (!mod.requireImmutable && ts.isCallExpression(u) && u.arguments[0] && calleeName(u.expression) === "promisify") {
     return resolveBoundMember(u.arguments[0], fromNode, mod, depth + 1)
   }
   return null
@@ -319,6 +315,7 @@ export function inspectRemoteTransferFileRead(relPath: string, source: string): 
 // Rule A: O_NOFOLLOW + fstat.isFile() in triggers/** & private file helpers
 // ---------------------------------------------------------------------------
 
+const FS_SYNC_SPECS = new Set(["fs", "node:fs"])
 const FS_SPECS = new Set(["fs", "node:fs", "fs/promises", "node:fs/promises"])
 const FS_NS_EXPORTS = new Set(["promises"])
 const UNSAFE_TRIGGER_FS = new Set([
@@ -370,11 +367,17 @@ function earliestReassignPos(scope: ts.Node, sf: ts.SourceFile, varName: string,
 function openCallChecksFstatIsFile(
   openCall: ts.CallExpression,
   sf: ts.SourceFile,
-  bindings: ModuleBindings,
   method = "openSync",
 ): boolean {
   const fdVar = assignedVarName(openCall)
   if (!fdVar) return false
+  const fstatMod: ModCtx = {
+    bindings: collectModuleBindings(sf, FS_SYNC_SPECS),
+    specs: FS_SYNC_SPECS,
+    allowed: new Set(["fstat", "fstatSync"]),
+    allowPromises: false,
+    requireImmutable: true,
+  }
   const fnScope = enclosingFunctionOrFile(openCall)
   const clampScope = (n: ts.Node, v: string) => {
     const s = varDeclScope(n, v)
@@ -390,9 +393,7 @@ function openCallChecksFstatIsFile(
     if (!ts.isCallExpression(n)) return
     const start = n.getStart(sf)
     if (start <= openCall.end) return
-    const fsCallee = resolveBoundMember(n.expression, n, {
-      bindings, specs: FS_SPECS, allowed: new Set(["fstat", "fstatSync"]), allowPromises: true, requireImmutable: true,
-    })
+    const fsCallee = resolveBoundMember(n.expression, n, fstatMod)
     const isFdFstat = (fsCallee === "fstat" || fsCallee === "fstatSync")
       && Boolean(n.arguments[0] && isIdent(n.arguments[0], fdVar))
     const isHandleStat = method === "open" && isMemberExpr(n.expression, fdVar, "stat")
@@ -438,7 +439,7 @@ export function inspectTriggersRegularFileIo(relPath: string, source: string): D
     } else if (method && OPEN_FS.has(method)) {
       if (
         !exprMentionsFlag(node.arguments[1], node, "O_NOFOLLOW")
-        || !openCallChecksFstatIsFile(node, sf, bindings, method)
+        || !openCallChecksFstatIsFile(node, sf, method)
       ) {
         pushV(violations, relPath, sf, node, rule, `fs.${method}() must pass O_NOFOLLOW + fstatSync(fd).isFile().`)
       }
@@ -483,7 +484,7 @@ export function inspectPrivateFileHelpers(
     const allOpensSafe = openCalls.length > 0 && openCalls.every((c) =>
       exprMentionsFlag(c.node.arguments[1], c.node, "O_NOFOLLOW")
       && exprMentionsFlag(c.node.arguments[1], c.node, extraFlag)
-      && openCallChecksFstatIsFile(c.node, sf, bindings, c.name),
+      && openCallChecksFstatIsFile(c.node, sf, c.name),
     )
     if (isWriteExcl) {
       if (!allOpensSafe) {
@@ -901,10 +902,6 @@ function isConfigLongDelay(expr: ts.Expression, fromNode: ts.Node, ctx: ScanCtx,
   const m = memberAccess(u)
   if (m && LONG_DELAY_PROP_RE.test(m.prop) && CONFIG_RECEIVER_RE.test(m.obj.getText(ctx.sf))) return true
   if (ts.isIdentifier(u)) {
-    const local = findLocalBinding(fromNode, u.text, { requireImmutable: false })
-    if (local?.expr && isConfigLongDelay(local.expr, local.atNode ?? fromNode, ctx, depth + 1)) return true
-    const p = local?.prop
-    if (p && LONG_DELAY_PROP_RE.test(p.key) && CONFIG_RECEIVER_RE.test(p.from.getText(ctx.sf))) return true
     return collectAssignedExprs(fromNode, u.text).some((a) =>
       a.propPath
         ? LONG_DELAY_PROP_RE.test(a.propPath[a.propPath.length - 1]!)
@@ -945,7 +942,7 @@ export function inspectSetTimeoutOverflowGuard(
       && node.name.text === "MAX_TIMEOUT_MS" && node.initializer
     ) {
       const val = evalConstNumber(node.initializer, node)
-      if (val === null || val <= 0 || val > MAX_SAFE_TIMEOUT_MS) {
+      if (val === null || !Number.isFinite(val) || val <= 0 || val > MAX_SAFE_TIMEOUT_MS) {
         pushV(violations, relPath, sf, node, rule, `MAX_TIMEOUT_MS must be <= ${MAX_SAFE_TIMEOUT_MS}.`)
       }
     }

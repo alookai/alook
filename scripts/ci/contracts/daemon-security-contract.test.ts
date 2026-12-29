@@ -1222,5 +1222,27 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
     expect(
       inspectSetTimeoutOverflowGuard("src/daemon/src/triggers/ok-r2h-type-alias.ts", okTypeOnlyAlias),
     ).toEqual([])
+
+    // R2i P1-1..P1-2: reject promisify/default-destructure/require/fs-promises spoofs in openCallChecksFstatIsFile
+    const badR2iIo = `
+      import * as fs from "node:fs"
+      import * as fsp from "node:fs/promises"
+      export function run(p: string, fake: { fstatSync(n: number): { isFile(): boolean } }) {
+        const promisify = () => fake.fstatSync
+        const fd1 = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+        if (!promisify(fs.fstatSync)(fd1).isFile()) return null
+        const { fstatSync: fsDef = fake.fstatSync } = fs
+        const fd2 = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+        if (!fsDef(fd2).isFile()) return null
+        const fd3 = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+        if (!require("node:fs").fstatSync(fd3).isFile()) return null
+        const fd4 = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+        if (!(fsp as unknown as typeof fs).fstatSync(fd4).isFile()) return null
+        return [fd1, fd2, fd3, fd4]
+      }
+    `
+    expect(
+      inspectTriggersRegularFileIo("src/daemon/src/triggers/bad-r2i-io.ts", badR2iIo).map((v) => v.line),
+    ).toEqual([6, 9, 11, 13])
   })
 })

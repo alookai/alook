@@ -205,7 +205,7 @@ export function isMemberExpr(expr: ts.Expression, obj: string, prop: string): bo
 export const isAssignmentOp = (kind: ts.SyntaxKind): boolean =>
   kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment
 
-export function bindingNameMentions(node: ts.Node, name: string): boolean {
+function bindingNameMentions(node: ts.Node, name: string): boolean {
   const u = ts.isExpression(node) ? unwrap(node) : node
   if (ts.isIdentifier(u)) return u.text === name
   if (ts.isBindingElement(u)) return bindingNameMentions(u.name, name)
@@ -399,7 +399,7 @@ export function collectModuleBindings(
   return { direct, namespaces }
 }
 
-export function isShadowedByEnclosingHeader(node: ts.Node, name: string): boolean {
+function isShadowedByEnclosingHeader(node: ts.Node, name: string): boolean {
   if (ts.isFunctionLike(node)) return node.parameters.some((p) => bindingNameMentions(p.name, name))
   if (ts.isCatchClause(node)) {
     return Boolean(node.variableDeclaration && bindingNameMentions(node.variableDeclaration.name, name))
@@ -409,12 +409,12 @@ export function isShadowedByEnclosingHeader(node: ts.Node, name: string): boolea
       && node.initializer.declarations.some((d) => bindingNameMentions(d.name, name)))
 }
 
-export function containerStmts(node: ts.Node): readonly ts.Statement[] | null {
+function containerStmts(node: ts.Node): readonly ts.Statement[] | null {
   if (ts.isBlock(node) || ts.isSourceFile(node)) return node.statements
   return ts.isCaseBlock(node) ? node.clauses.flatMap((c) => [...c.statements]) : null
 }
 
-export const declScopeOf = (cur: ts.Node, flags: ts.NodeFlags): ts.Node =>
+const declScopeOf = (cur: ts.Node, flags: ts.NodeFlags): ts.Node =>
   (flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) !== 0 ? cur : enclosingFunctionOrFile(cur)
 
 function patternDefaultInit(node: ts.Node, name: string): { expr: ts.Expression; atNode: ts.Node } | null {
@@ -450,7 +450,7 @@ function patternDefaultInit(node: ts.Node, name: string): { expr: ts.Expression;
   return null
 }
 
-export type LexicalDecl =
+type LexicalDecl =
   | { kind: "header"; node: ts.Node }
   | { kind: "var"; decl: ts.VariableDeclaration; flags: ts.NodeFlags; scope: ts.Node; afterUse: boolean }
   | { kind: "fn"; decl: ts.FunctionDeclaration; scope: ts.Node; duplicate: boolean }
@@ -542,17 +542,20 @@ export function resolveLexicalDecl(fromNode: ts.Node, name: string): LexicalDecl
   return null
 }
 
-export function findBindingPath(node: ts.Node, target: string): string[] | null {
+export function findBindingPath(node: ts.Node, target: string, rejectDefaults = false): string[] | null {
   const u = ts.isExpression(node) ? unwrap(node) : node
   if (ts.isObjectBindingPattern(u)) {
     for (const el of u.elements) {
+      if (el.dotDotDotToken) continue
       const key = el.propertyName
         ? (propName(el.propertyName) ?? null)
         : (ts.isIdentifier(el.name) ? el.name.text : null)
       if (!key) continue
-      if (ts.isIdentifier(el.name) && el.name.text === target) return [key]
-      const sub = findBindingPath(el.name, target)
-      if (sub) return [key, ...sub]
+      if (ts.isIdentifier(el.name) && el.name.text === target) {
+        return rejectDefaults && el.initializer ? null : [key]
+      }
+      const sub = findBindingPath(el.name, target, rejectDefaults)
+      if (sub) return rejectDefaults && el.initializer ? null : [key, ...sub]
     }
   } else if (ts.isObjectLiteralExpression(u)) {
     for (const p of u.properties) {
