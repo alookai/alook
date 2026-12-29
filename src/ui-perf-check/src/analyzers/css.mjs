@@ -3,11 +3,10 @@ import { relative, resolve } from 'node:path'
 import {
   collectGpuCssDeclHazards,
   LAYOUT_PROPERTIES,
-  LAYOUT_WILL_CHANGE_PROPERTIES,
   matchesFilePatterns,
 } from './css-gpu-rules.mjs'
 
-export { LAYOUT_PROPERTIES, LAYOUT_WILL_CHANGE_PROPERTIES, matchesFilePatterns }
+export { LAYOUT_PROPERTIES, matchesFilePatterns }
 
 export function isProductionCssFile(relPath) {
   return !/(?:^|\/)(?:node_modules|dist|\.next|out|test|tests|__tests__|test-runtime|test-integration|e2e|e2e-ui|__mocks__|fixtures|stories)(?:\/|$)|\.(?:test|spec|stories)\.css$/i.test(relPath)

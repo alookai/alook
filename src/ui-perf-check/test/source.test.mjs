@@ -363,9 +363,11 @@ export function Card() {
   return (
     <div>
       <div className="rounded-xl backdrop-blur-md" />
+      <div className="rounded-xl backdrop-blur-4xl backdrop-blur-glass" />
       <div className="rounded-xl backdrop-blur-[12px]" />
-      <div className="rounded-xl backdrop-blur-none backdrop-blur-[0px]" />
-      <div className="fixed inset-0 backdrop-blur-lg" />
+      <div className="rounded-xl [backdrop-filter:blur(12px)] [-webkit-backdrop-filter:blur(12px)]" />
+      <div className="rounded-xl backdrop-blur-none backdrop-blur-[0px] [backdrop-filter:blur(0px)]" />
+      <div className="fixed inset-0 backdrop-blur-lg [backdrop-filter:blur(12px)]" />
       <div style={{ backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(0px)" }} />
     </div>
   )
@@ -378,8 +380,73 @@ export function Card() {
     cardRes.hazards.map(h => [h.ruleId, h.classToken]),
     [
       ['css-scroll-list-backdrop-blur', 'backdrop-blur-md'],
+      ['css-scroll-list-backdrop-blur', 'backdrop-blur-4xl'],
+      ['css-scroll-list-backdrop-blur', 'backdrop-blur-glass'],
       ['css-scroll-list-backdrop-blur', 'backdrop-blur-[12px]'],
+      ['css-scroll-list-backdrop-blur', '[backdrop-filter:blur(12px)]'],
+      ['css-scroll-list-backdrop-blur', '[-webkit-backdrop-filter:blur(12px)]'],
       ['css-scroll-list-backdrop-blur', 'style:backdropFilter=blur(14px)'],
+    ],
+  )
+})
+
+test('blocks arbitrary [will-change:*] and boolean/comparison guard bypasses while preserving valid guards', () => {
+  const tsx = `
+export function GuardedRow({
+  isDragging,
+  isSwiping,
+  isReady,
+  showRow,
+  swipeState,
+  dragState,
+}: {
+  isDragging: boolean
+  isSwiping: boolean
+  isReady: boolean
+  showRow: boolean
+  swipeState: { phase: string }
+  dragState: object | null
+}) {
+  return (
+    <div>
+      <div className="motion-reduce:will-change-transform motion-reduce:[will-change:height]" />
+      <div className="hover:[will-change:transform] [will-change:auto]" />
+      <div className={isDragging && showRow && "will-change-transform"} />
+      <div className={(isDragging || isSwiping) && "will-change-transform"} />
+      <div className={swipeState.phase !== "idle" && "will-change-transform"} />
+      <div className={swipeState.phase === "idle" ? "opacity-100" : "will-change-transform"} />
+      <div className={isDragging === true && "will-change-transform"} />
+      <div className={dragState !== null && "will-change-transform"} />
+      <div className={!isDragging && !isSwiping ? "opacity-100" : "will-change-transform"} />
+      <div className="rounded [will-change:height]" />
+      <div className="rounded [will-change:transform]" />
+      <div className={!isDragging && showRow && "will-change-transform"} />
+      <div className={(isDragging || isReady) && "will-change-transform"} />
+      <div className={swipeState.phase === "idle" && "will-change-transform"} />
+      <div className={isDragging === false && "will-change-transform"} />
+      <div className={dragState === null && "will-change-transform"} />
+      <div className={!(isDragging || isReady) ? "opacity-100" : "will-change-transform"} />
+      <div className={!isDragging && !isReady ? "opacity-100" : "will-change-transform"} />
+    </div>
+  )
+}
+`
+  const res = analyzeSourceContent('ui/sidebar/guarded-row.tsx', tsx, {
+    listRowFilePatterns: ['ui/sidebar/'],
+  })
+  assert.deepEqual(
+    res.hazards.map(h => [h.ruleId, h.classToken, h.offendingProperties ?? null]),
+    [
+      ['css-will-change-layout-prop', '[will-change:height]', ['height']],
+      ['css-list-row-permanent-will-change', '[will-change:height]', null],
+      ['css-list-row-permanent-will-change', '[will-change:transform]', null],
+      ['css-list-row-permanent-will-change', 'will-change-transform', null],
+      ['css-list-row-permanent-will-change', 'will-change-transform', null],
+      ['css-list-row-permanent-will-change', 'will-change-transform', null],
+      ['css-list-row-permanent-will-change', 'will-change-transform', null],
+      ['css-list-row-permanent-will-change', 'will-change-transform', null],
+      ['css-list-row-permanent-will-change', 'will-change-transform', null],
+      ['css-list-row-permanent-will-change', 'will-change-transform', null],
     ],
   )
 })

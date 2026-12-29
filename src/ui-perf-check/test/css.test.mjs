@@ -411,6 +411,12 @@ test('detects css-will-change-layout-prop, css-scroll-list-backdrop-blur, and cs
 .list-row[data-open="false"] { will-change: transform; }
 .list-row[data-visible="false"] { will-change: transform; }
 .list-row[data-reduced-motion="true"] { will-change: transform; }
+.list-row:not(:hover) { will-change: transform; }
+.list-row:not([data-dragging="true"]) { will-change: transform; }
+.list-row:not(:is(.x, [data-dragging="true"])) { will-change: transform; }
+.list-row:not([data-label="a)b"]) { will-change: transform; }
+.list-row:not(.disabled):hover { will-change: transform; }
+.list-row:not(.disabled)[data-dragging="true"] { will-change: transform; }
 .list-row:active { will-change: transform; }
 `
   const rowRes = analyzeCssContent('ui/sidebar.css', rowCss, {
@@ -426,6 +432,39 @@ test('detects css-will-change-layout-prop, css-scroll-list-backdrop-blur, and cs
       ['css-list-row-permanent-will-change', '.list-row[data-open="false"]'],
       ['css-list-row-permanent-will-change', '.list-row[data-visible="false"]'],
       ['css-list-row-permanent-will-change', '.list-row[data-reduced-motion="true"]'],
+      ['css-list-row-permanent-will-change', '.list-row:not(:hover)'],
+      ['css-list-row-permanent-will-change', '.list-row:not([data-dragging="true"])'],
+      ['css-list-row-permanent-will-change', '.list-row:not(:is(.x, [data-dragging="true"]))'],
+      ['css-list-row-permanent-will-change', '.list-row:not([data-label="a)b"])'],
+    ],
+  )
+
+  const nestedCss = `
+.list-row {
+  & > span { will-change: transform; }
+  &:not(:hover) > em { will-change: opacity; }
+  .child { will-change: transform; }
+  &:hover > strong { will-change: transform; }
+}
+.list-row[data-dragging="true"] {
+  & > span { will-change: transform; }
+}
+@media (hover: hover) {
+  .other, .list-row {
+    & > b { will-change: transform; }
+  }
+}
+`
+  const nestedRes = analyzeCssContent('ui/sidebar-nested.css', nestedCss, {
+    listRowSelectorPatterns: ['list-row'],
+  })
+  assert.deepEqual(
+    nestedRes.hazards.map(h => [h.ruleId, h.selector]),
+    [
+      ['css-list-row-permanent-will-change', '.list-row > span'],
+      ['css-list-row-permanent-will-change', '.list-row:not(:hover) > em'],
+      ['css-list-row-permanent-will-change', '.list-row .child'],
+      ['css-list-row-permanent-will-change', '.other > b, .list-row > b'],
     ],
   )
 })

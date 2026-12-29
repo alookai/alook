@@ -7,7 +7,14 @@ import {
   matchesFilePatterns,
   NON_COMPOSITED_TRANSITION_PROPERTIES,
 } from './css.mjs'
-import { inspectInlineGpuStyleEntry, inspectWillChangeClassItem } from './source-will-change.mjs'
+import {
+  inspectInlineGpuStyleEntry,
+  inspectWillChangeClassItem,
+  isReducedMotionPrefix,
+  splitTailwindVariantPrefix,
+  stripImportantModifier,
+  unwrapExpression,
+} from './source-will-change.mjs'
 
 export function isProductionUiSourceFile(relPath) {
   return !/(?:^|\/)(?:node_modules|dist|\.next|out|test|tests|__tests__|test-runtime|test-integration|e2e|e2e-ui|__mocks__|fixtures|stories)(?:\/|$)|\.(?:test|spec|dom\.test|stories|d)\.[cm]?[jt]sx?$/i.test(relPath)
@@ -161,77 +168,6 @@ function collectClassStringsFromExpr(expr, out) {
 }
 
 const TAILWIND_TRANSITION_ALL_RE = /(?:^|\s)(?:[a-z0-9_[\]:/-]+:)?transition-all(?=\s|$)/g
-
-function splitTailwindVariantPrefix(token) {
-  let depth = 0
-  let lastColon = -1
-  for (let i = 0; i < token.length; i++) {
-    const ch = token[i]
-    if (ch === '[') depth += 1
-    else if (ch === ']') {
-      if (depth === 0) return null
-      depth -= 1
-    } else if (ch === ':' && depth === 0) {
-      lastColon = i
-    }
-  }
-  if (depth !== 0) return null
-  const prefix = lastColon >= 0 ? token.slice(0, lastColon + 1) : ''
-  const utility = lastColon >= 0 ? token.slice(lastColon + 1) : token
-  if (prefix && !isValidVariantPrefix(prefix)) return null
-  return { prefix, utility }
-}
-
-function isValidVariantPrefix(prefix) {
-  let depth = 0
-  for (let i = 0; i < prefix.length; i++) {
-    const ch = prefix[i]
-    if (ch === '[') {
-      depth += 1
-      continue
-    }
-    if (ch === ']') {
-      depth -= 1
-      continue
-    }
-    if (depth === 0) {
-      const code = ch.charCodeAt(0)
-      const isAlnum =
-        (code >= 97 && code <= 122) ||
-        (code >= 65 && code <= 90) ||
-        (code >= 48 && code <= 57)
-      if (!isAlnum && ch !== '_' && ch !== ':' && ch !== '/' && ch !== '-' && ch !== '*' && ch !== '@') {
-        return false
-      }
-    }
-  }
-  return true
-}
-
-function stripImportantModifier(utility) {
-  let core = utility
-  if (core.startsWith('!')) core = core.slice(1)
-  if (core.endsWith('!')) core = core.slice(0, -1)
-  return core
-}
-
-function isReducedMotionPrefix(prefix) {
-  return prefix.length > 0 && prefix.toLowerCase().split(':').includes('motion-reduce')
-}
-
-function unwrapExpression(expr) {
-  let cur = expr
-  while (
-    cur &&
-    (ts.isParenthesizedExpression(cur) ||
-      ts.isAsExpression(cur) ||
-      ts.isSatisfiesExpression(cur) ||
-      ts.isNonNullExpression(cur))
-  ) {
-    cur = cur.expression
-  }
-  return cur
-}
 
 function collectStaticStringValues(expr, out) {
   const cur = unwrapExpression(expr)

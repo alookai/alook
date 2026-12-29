@@ -65,8 +65,6 @@ export const LAYOUT_PROPERTIES = new Set([
   'letter-spacing',
 ])
 
-export const LAYOUT_WILL_CHANGE_PROPERTIES = LAYOUT_PROPERTIES
-
 export const FULLSCREEN_OVERLAY_SELECTOR_RE = /fullscreen|lightbox|\.fixed\.inset-0/i
 const TRANSIENT_PSEUDO_RE = /:active\b|:hover\b|:focus-visible\b/i
 const DATA_ATTR_RE = /\[data-([a-z0-9-]+)(?:\s*[~|^$*]?=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]]+)))?[^\]]*\]/gi
@@ -83,9 +81,100 @@ export function isTransientDataAttr(attrName, rawValue) {
   return !FALSY_DATA_VALUE_RE.test(String(rawValue).trim())
 }
 
+function stripNotPseudo(selector) {
+  const input = String(selector ?? '')
+  let out = ''
+  let i = 0
+  while (i < input.length) {
+    if (input.slice(i, i + 5).toLowerCase() === ':not(') {
+      let depth = 1
+      let quote = null
+      let j = i + 5
+      while (j < input.length && depth > 0) {
+        const ch = input[j]
+        if (quote) {
+          if (ch === '\\') {
+            j += 2
+            continue
+          }
+          if (ch === quote) quote = null
+        } else if (ch === '"' || ch === "'") {
+          quote = ch
+        } else if (ch === '(') {
+          depth += 1
+        } else if (ch === ')') {
+          depth -= 1
+        }
+        j += 1
+      }
+      i = j
+      continue
+    }
+    out += input[i]
+    i += 1
+  }
+  return out
+}
+
+function splitTopLevelCommas(selectorList) {
+  const parts = []
+  let depthParen = 0
+  let depthBracket = 0
+  let quote = null
+  let start = 0
+  for (let i = 0; i < selectorList.length; i++) {
+    const ch = selectorList[i]
+    if (quote) {
+      if (ch === '\\') {
+        i += 1
+        continue
+      }
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '"' || ch === "'") quote = ch
+    else if (ch === '(') depthParen += 1
+    else if (ch === ')') depthParen = Math.max(0, depthParen - 1)
+    else if (ch === '[') depthBracket += 1
+    else if (ch === ']') depthBracket = Math.max(0, depthBracket - 1)
+    else if (ch === ',' && depthParen === 0 && depthBracket === 0) {
+      const part = selectorList.slice(start, i).trim().replace(/\s+/g, ' ')
+      if (part) parts.push(part)
+      start = i + 1
+    }
+  }
+  const tail = selectorList.slice(start).trim().replace(/\s+/g, ' ')
+  if (tail) parts.push(tail)
+  return parts
+}
+
+function resolveEffectiveSelectors(rule) {
+  const parentPreludes = (rule.atContext ?? []).filter(ctx => !String(ctx).trim().startsWith('@'))
+  const leafSelectors = rule.selectors.map(s => s.selector)
+  if (parentPreludes.length === 0) return leafSelectors
+  let current = splitTopLevelCommas(parentPreludes[0])
+  for (let idx = 1; idx < parentPreludes.length; idx++) {
+    const nextParts = splitTopLevelCommas(parentPreludes[idx])
+    current = combineNestedSelectors(current, nextParts)
+  }
+  return combineNestedSelectors(current, leafSelectors)
+}
+
+function combineNestedSelectors(parents, children) {
+  const out = []
+  for (const parent of parents) {
+    for (const child of children) {
+      const combined = child.includes('&') ? child.replaceAll('&', parent) : `${parent} ${child}`
+      out.push(combined.replace(/\s+/g, ' ').trim())
+    }
+  }
+  return out
+}
+
 function isTransientMotionSelector(selector) {
-  if (TRANSIENT_PSEUDO_RE.test(selector)) return true
-  for (const match of String(selector ?? '').matchAll(DATA_ATTR_RE)) {
+  const stripped = stripNotPseudo(selector)
+  if (TRANSIENT_PSEUDO_RE.test(stripped)) return true
+  for (const match of stripped.matchAll(DATA_ATTR_RE)) {
     const val = match[2] ?? match[3] ?? match[4]
     if (isTransientDataAttr(match[1], val)) return true
   }
@@ -145,8 +234,9 @@ export function collectGpuCssDeclHazards({
             'which cannot be composited and forces per-frame layout/paint; restrict will-change to transform/opacity.',
         })
       }
-      const isRestingListRowRule = rule.selectors.some(
-        s => matchesSelector(s.selector, listRowSelectorPatterns) && !isTransientMotionSelector(s.selector),
+      const effectiveSelectors = resolveEffectiveSelectors(rule)
+      const isRestingListRowRule = effectiveSelectors.some(
+        sel => matchesSelector(sel, listRowSelectorPatterns) && !isTransientMotionSelector(sel),
       )
       if (isRestingListRowRule) {
         hazards.push({
@@ -155,7 +245,7 @@ export function collectGpuCssDeclHazards({
           severity: 'error',
           file: filePath,
           line: decl.line,
-          selector: ruleSelector,
+          selector: effectiveSelectors.join(', ') || ruleSelector,
           declaration: `${decl.property}: ${decl.value}`,
           reason:
             'Permanent resting will-change on repeated list/sidebar rows multiplies GPU backing layers; ' +
@@ -168,10 +258,11 @@ export function collectGpuCssDeclHazards({
     (decl.property === 'backdrop-filter' || decl.property === '-webkit-backdrop-filter') &&
     hasNonZeroBackdropBlur(decl.value)
   ) {
-    const isScrollListBackdropRule = rule.selectors.some(
-      s =>
-        !FULLSCREEN_OVERLAY_SELECTOR_RE.test(s.selector) &&
-        (isScrollListCardFile || matchesSelector(s.selector, hotListPatterns)),
+    const effectiveSelectors = resolveEffectiveSelectors(rule)
+    const isScrollListBackdropRule = effectiveSelectors.some(
+      sel =>
+        !FULLSCREEN_OVERLAY_SELECTOR_RE.test(sel) &&
+        (isScrollListCardFile || matchesSelector(sel, hotListPatterns)),
     )
     if (isScrollListBackdropRule) {
       hazards.push({
@@ -180,7 +271,7 @@ export function collectGpuCssDeclHazards({
         severity: 'error',
         file: filePath,
         line: decl.line,
-        selector: ruleSelector,
+        selector: effectiveSelectors.join(', ') || ruleSelector,
         declaration: `${decl.property}: ${decl.value}`,
         reason:
           'backdrop-filter: blur(...) inside a message scroll-list card forces per-frame offscreen ' +

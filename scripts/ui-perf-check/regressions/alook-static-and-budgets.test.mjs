@@ -168,10 +168,14 @@ test('Alook WKWebView GPU rules catch will-change layout props, scroll-list blur
 
   const badRowCss = `
 .following-bots-working-bar { will-change: transform, opacity; }
+.following-bots-working-bar:not(:hover) { will-change: transform; }
 [data-folder-motion="true"] > [data-index] { will-change: transform; }
 `
   const rowCssRes = analyzeCssContent('src/web/src/app/community-preview.css', badRowCss, alookConfig.css)
-  assert.deepEqual(rowCssRes.hazards.map(h => h.ruleId), ['css-list-row-permanent-will-change'])
+  assert.deepEqual(rowCssRes.hazards.map(h => h.ruleId), [
+    'css-list-row-permanent-will-change',
+    'css-list-row-permanent-will-change',
+  ])
 
   const badRowTsx = `
 export function ThreadRow({ showLeave, isDragging }: { showLeave: boolean; isDragging: boolean }) {
@@ -179,7 +183,8 @@ export function ThreadRow({ showLeave, isDragging }: { showLeave: boolean; isDra
   return (
     <div className={isDragging && "will-change-transform"}>
       <span className={trailingClass} />
-      <button className="isolate will-change-transform" />
+      <button className="isolate will-change-transform [will-change:height]" />
+      <em className={!isDragging && showLeave && "will-change-transform"} />
     </div>
   )
 }
@@ -194,18 +199,24 @@ export function ThreadRow({ showLeave, isDragging }: { showLeave: boolean; isDra
     [
       ['css-list-row-permanent-will-change', 'will-change-[opacity]'],
       ['css-list-row-permanent-will-change', 'will-change-transform'],
+      ['css-will-change-layout-prop', '[will-change:height]'],
+      ['css-list-row-permanent-will-change', '[will-change:height]'],
+      ['css-list-row-permanent-will-change', 'will-change-transform'],
     ],
   )
 
   const cardTsxRes = analyzeSourceContent(
     'src/web/src/components/community/messages/media/open-artifact-card.tsx',
-    'export const C = () => <div className="backdrop-blur-md" style={{ willChange: "height" }} />',
+    'export const C = () => (\n' +
+      '  <div className="backdrop-blur-md [backdrop-filter:blur(12px)]" style={{ willChange: "height" }} />\n' +
+      ')',
     alookConfig.source,
   )
   assert.deepEqual(
     cardTsxRes.hazards.map(h => [h.ruleId, h.classToken]),
     [
       ['css-scroll-list-backdrop-blur', 'backdrop-blur-md'],
+      ['css-scroll-list-backdrop-blur', '[backdrop-filter:blur(12px)]'],
       ['css-will-change-layout-prop', 'style:willChange=height'],
     ],
   )

@@ -7,7 +7,7 @@ import {
 } from './css-gpu-rules.mjs'
 
 const WILL_CHANGE_UTILITY_RE = /^will-change-(transform|opacity|contents|scroll|\[[^\]]+\])$/i
-const BACKDROP_BLUR_UTILITY_RE = /^backdrop-blur(?:-(xs|sm|md|lg|xl|2xl|3xl|\[[^\]]+\]))?$/i
+const BACKDROP_BLUR_UTILITY_RE = /^backdrop-blur(?:-(?!none$)([a-z0-9-]+|\[[^\]]+\]))?$/i
 const TRANSIENT_SIMPLE_VARIANTS = new Set([
   'hover',
   'active',
@@ -16,30 +16,102 @@ const TRANSIENT_SIMPLE_VARIANTS = new Set([
   'group-hover',
   'group-active',
 ])
-const TRANSIENT_MOTION_EXPR_RE = /drag|swipe|anim|motion|throw|resiz/i
+const TRANSIENT_MOTION_EXPR_RE = /drag|swip|anim|motion|throw|resiz/i
 const NON_TRANSIENT_MOTION_EXPR_RE = /reduced|disable|no[-_]?motion/i
+const RESTING_LITERAL_RE = /^(?:false|0|none|idle|closed|hidden|)$/i
 const FULLSCREEN_CLASS_RE = /\bfixed\b.*\binset-0\b|\binset-0\b.*\bfixed\b|fullscreen|lightbox/i
 const ZERO_BLUR_ARBITRARY_RE = /^0(?:px|rem|em|%)?$/i
 
-function splitVariants(token) {
-  const parts = []
+export function splitTailwindVariantPrefix(token) {
   let depth = 0
-  let start = 0
+  let lastColon = -1
   for (let i = 0; i < token.length; i++) {
     const ch = token[i]
     if (ch === '[') depth += 1
+    else if (ch === ']') {
+      if (depth === 0) return null
+      depth -= 1
+    } else if (ch === ':' && depth === 0) {
+      lastColon = i
+    }
+  }
+  if (depth !== 0) return null
+  const prefix = lastColon >= 0 ? token.slice(0, lastColon + 1) : ''
+  const utility = lastColon >= 0 ? token.slice(lastColon + 1) : token
+  if (prefix && !isValidVariantPrefix(prefix)) return null
+  return { prefix, utility }
+}
+
+function isValidVariantPrefix(prefix) {
+  let depth = 0
+  for (let i = 0; i < prefix.length; i++) {
+    const ch = prefix[i]
+    if (ch === '[') {
+      depth += 1
+      continue
+    }
+    if (ch === ']') {
+      depth -= 1
+      continue
+    }
+    if (depth === 0) {
+      const code = ch.charCodeAt(0)
+      const isAlnum =
+        (code >= 97 && code <= 122) ||
+        (code >= 65 && code <= 90) ||
+        (code >= 48 && code <= 57)
+      if (!isAlnum && ch !== '_' && ch !== ':' && ch !== '/' && ch !== '-' && ch !== '*' && ch !== '@') {
+        return false
+      }
+    }
+  }
+  return true
+}
+
+function splitVariantPrefixParts(prefix) {
+  const parts = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < prefix.length; i++) {
+    const ch = prefix[i]
+    if (ch === '[') depth += 1
     else if (ch === ']') depth = Math.max(0, depth - 1)
     else if (ch === ':' && depth === 0) {
-      parts.push(token.slice(start, i))
+      parts.push(prefix.slice(start, i))
       start = i + 1
     }
   }
-  return { variants: parts, utility: token.slice(start) }
+  return parts
 }
 
-function isTransientTailwindVariant(token) {
-  const { variants } = splitVariants(token)
-  for (const variant of variants) {
+export function stripImportantModifier(utility) {
+  let core = utility
+  if (core.startsWith('!')) core = core.slice(1)
+  if (core.endsWith('!')) core = core.slice(0, -1)
+  return core
+}
+
+export function isReducedMotionPrefix(prefix) {
+  return prefix.length > 0 && splitVariantPrefixParts(prefix).some(p => p.toLowerCase() === 'motion-reduce')
+}
+
+export function unwrapExpression(expr) {
+  let cur = expr
+  while (
+    cur &&
+    (ts.isParenthesizedExpression(cur) ||
+      ts.isAsExpression(cur) ||
+      ts.isSatisfiesExpression(cur) ||
+      ts.isNonNullExpression(cur))
+  ) {
+    cur = cur.expression
+  }
+  return cur
+}
+
+function isTransientTailwindVariant(prefix) {
+  if (!prefix) return false
+  for (const variant of splitVariantPrefixParts(prefix)) {
     const lower = variant.toLowerCase()
     if (TRANSIENT_SIMPLE_VARIANTS.has(lower)) return true
     const dataMatch = /^(?:group-|peer-)?data-\[([^\]]+)\](?:\/[a-z0-9-]+)?$/i.exec(variant)
@@ -54,26 +126,67 @@ function isTransientTailwindVariant(token) {
   return false
 }
 
-function unwrapNegation(expr) {
-  let cur = expr
-  let negated = false
-  while (cur) {
-    if (ts.isParenthesizedExpression(cur)) {
-      cur = cur.expression
-    } else if (ts.isPrefixUnaryExpression(cur) && cur.operator === ts.SyntaxKind.ExclamationToken) {
-      negated = !negated
-      cur = cur.operand
-    } else {
-      break
-    }
+function readStaticLiteralPolarity(expr) {
+  const cur = unwrapExpression(expr)
+  if (!cur) return null
+  if (
+    cur.kind === ts.SyntaxKind.FalseKeyword ||
+    cur.kind === ts.SyntaxKind.NullKeyword ||
+    (ts.isIdentifier(cur) && cur.text === 'undefined')
+  ) {
+    return 'falsy'
   }
-  return { expr: cur, negated }
+  if (cur.kind === ts.SyntaxKind.TrueKeyword) return 'truthy'
+  if (ts.isNumericLiteral(cur)) return Number(cur.text) === 0 ? 'falsy' : 'truthy'
+  if (ts.isStringLiteral(cur) || ts.isNoSubstitutionTemplateLiteral(cur)) {
+    return RESTING_LITERAL_RE.test(cur.text.trim()) ? 'falsy' : 'truthy'
+  }
+  return null
 }
 
-function isTransientMotionExpr(expr) {
+function isSimpleTransientMotionLeaf(expr) {
   if (!expr) return false
   const text = expr.getText()
   return TRANSIENT_MOTION_EXPR_RE.test(text) && !NON_TRANSIENT_MOTION_EXPR_RE.test(text)
+}
+
+function evalTransientMotionCondition(expr, wantPositive = true) {
+  const cur = unwrapExpression(expr)
+  if (!cur) return false
+  if (ts.isPrefixUnaryExpression(cur) && cur.operator === ts.SyntaxKind.ExclamationToken) {
+    return evalTransientMotionCondition(cur.operand, !wantPositive)
+  }
+  if (ts.isBinaryExpression(cur)) {
+    const op = cur.operatorToken.kind
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
+      return wantPositive
+        ? evalTransientMotionCondition(cur.left, true) || evalTransientMotionCondition(cur.right, true)
+        : evalTransientMotionCondition(cur.left, false) && evalTransientMotionCondition(cur.right, false)
+    }
+    if (op === ts.SyntaxKind.BarBarToken) {
+      return wantPositive
+        ? evalTransientMotionCondition(cur.left, true) && evalTransientMotionCondition(cur.right, true)
+        : evalTransientMotionCondition(cur.left, false) || evalTransientMotionCondition(cur.right, false)
+    }
+    if (
+      op === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+      op === ts.SyntaxKind.EqualsEqualsToken ||
+      op === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+      op === ts.SyntaxKind.ExclamationEqualsToken
+    ) {
+      const isEq = op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken
+      const leftLit = readStaticLiteralPolarity(cur.left)
+      const rightLit = readStaticLiteralPolarity(cur.right)
+      if (leftLit && rightLit) return false
+      const litPolarity = leftLit ?? rightLit
+      const otherExpr = leftLit ? cur.right : rightLit ? cur.left : null
+      if (!litPolarity || !otherExpr) return false
+      const effectivePositive = litPolarity === 'falsy' ? !isEq : isEq
+      return evalTransientMotionCondition(otherExpr, wantPositive ? effectivePositive : !effectivePositive)
+    }
+    return false
+  }
+  return wantPositive && isSimpleTransientMotionLeaf(cur)
 }
 
 function isGuardedByTransientMotionExpr(node) {
@@ -83,15 +196,14 @@ function isGuardedByTransientMotionExpr(node) {
     if (
       ts.isBinaryExpression(cur) &&
       cur.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
-      cur.right === prev
+      cur.right === prev &&
+      evalTransientMotionCondition(cur.left, true)
     ) {
-      const { expr, negated } = unwrapNegation(cur.left)
-      if (!negated && isTransientMotionExpr(expr)) return true
+      return true
     }
     if (ts.isConditionalExpression(cur)) {
-      const { expr, negated } = unwrapNegation(cur.condition)
-      const activeBranch = negated ? cur.whenFalse : cur.whenTrue
-      if (activeBranch === prev && isTransientMotionExpr(expr)) return true
+      if (cur.whenTrue === prev && evalTransientMotionCondition(cur.condition, true)) return true
+      if (cur.whenFalse === prev && evalTransientMotionCondition(cur.condition, false)) return true
     }
   }
   return false
@@ -153,11 +265,21 @@ function pushWillChangeHazards({
   })
 }
 
-function stripImportant(utility) {
-  let core = utility
-  if (core.startsWith('!')) core = core.slice(1)
-  if (core.endsWith('!')) core = core.slice(0, -1)
-  return core
+function pushBackdropBlurHazard({ filePath, line, token, label = 'Tailwind', hazards, seen }) {
+  const key = `${line}:backdrop-blur:${token}`
+  if (seen.has(key)) return
+  seen.add(key)
+  hazards.push({
+    ruleId: 'css-scroll-list-backdrop-blur',
+    category: 'compositor-pipeline',
+    severity: 'error',
+    file: filePath,
+    line,
+    classToken: token,
+    reason:
+      `${label} "${token}" inside a message scroll-list card forces per-frame offscreen WebKit/Blink ` +
+      'backdrop resampling while scrolling; use an opaque or subtle-gradient surface instead.',
+  })
 }
 
 export function inspectWillChangeClassItem({
@@ -172,8 +294,9 @@ export function inspectWillChangeClassItem({
   const tokens = item.text.split(/\s+/).filter(Boolean)
   const isFullscreenClass = FULLSCREEN_CLASS_RE.test(item.text)
   for (const token of tokens) {
-    const { utility } = splitVariants(token)
-    const core = stripImportant(utility)
+    const parts = splitTailwindVariantPrefix(token)
+    if (!parts || isReducedMotionPrefix(parts.prefix)) continue
+    const core = stripImportantModifier(parts.utility)
     const wcMatch = WILL_CHANGE_UTILITY_RE.exec(core)
     if (wcMatch) {
       const arg = wcMatch[1]
@@ -185,31 +308,49 @@ export function inspectWillChangeClassItem({
         rawProps,
         node: item.node,
         isListRowFile,
-        isTransientVariant: isTransientTailwindVariant(token),
+        isTransientVariant: isTransientTailwindVariant(parts.prefix),
         hazards,
         seen,
       })
       continue
+    }
+    if (core.startsWith('[') && core.endsWith(']') && core.length > 2) {
+      const inner = core.slice(1, -1)
+      const colonIdx = inner.indexOf(':')
+      if (colonIdx > 0) {
+        const cssProp = inner.slice(0, colonIdx).trim().toLowerCase()
+        const rawValue = inner.slice(colonIdx + 1).replaceAll('_', ' ')
+        if (cssProp === 'will-change') {
+          pushWillChangeHazards({
+            filePath,
+            line,
+            token,
+            rawProps: rawValue,
+            node: item.node,
+            isListRowFile,
+            isTransientVariant: isTransientTailwindVariant(parts.prefix),
+            hazards,
+            seen,
+          })
+          continue
+        }
+        if (
+          (cssProp === 'backdrop-filter' || cssProp === '-webkit-backdrop-filter') &&
+          isScrollListCardFile &&
+          !isFullscreenClass &&
+          hasNonZeroBackdropBlur(rawValue)
+        ) {
+          pushBackdropBlurHazard({ filePath, line, token, hazards, seen })
+          continue
+        }
+      }
     }
     if (!isScrollListCardFile || isFullscreenClass) continue
     const blurMatch = BACKDROP_BLUR_UTILITY_RE.exec(core)
     if (!blurMatch) continue
     const size = blurMatch[1]
     if (size && size.startsWith('[') && ZERO_BLUR_ARBITRARY_RE.test(size.slice(1, -1).trim())) continue
-    const key = `${line}:backdrop-blur:${token}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    hazards.push({
-      ruleId: 'css-scroll-list-backdrop-blur',
-      category: 'compositor-pipeline',
-      severity: 'error',
-      file: filePath,
-      line,
-      classToken: token,
-      reason:
-        `Tailwind "${token}" inside a message scroll-list card forces per-frame offscreen WebKit/Blink ` +
-        'backdrop resampling while scrolling; use an opaque or subtle-gradient surface instead.',
-    })
+    pushBackdropBlurHazard({ filePath, line, token, hazards, seen })
   }
 }
 
@@ -241,20 +382,13 @@ export function inspectInlineGpuStyleEntry({
     (entry.propName === 'backdropFilter' || entry.propName === 'WebkitBackdropFilter') &&
     hasNonZeroBackdropBlur(entry.value)
   ) {
-    const token = `style:${entry.propName}=${entry.value}`
-    const key = `${line}:backdrop-blur:${token}`
-    if (seen.has(key)) return
-    seen.add(key)
-    hazards.push({
-      ruleId: 'css-scroll-list-backdrop-blur',
-      category: 'compositor-pipeline',
-      severity: 'error',
-      file: filePath,
+    pushBackdropBlurHazard({
+      filePath,
       line,
-      classToken: token,
-      reason:
-        `Inline "${token}" inside a message scroll-list card forces per-frame offscreen WebKit/Blink ` +
-        'backdrop resampling while scrolling; use an opaque or subtle-gradient surface instead.',
+      token: `style:${entry.propName}=${entry.value}`,
+      label: 'Inline',
+      hazards,
+      seen,
     })
   }
 }
