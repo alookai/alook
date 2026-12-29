@@ -11,6 +11,7 @@ import {
   type DaemonAgentSession,
   type ManagerTraceRecord,
 } from "../manager/index.js";
+import { UnknownBotError } from "../manager/agent-router.js";
 import { fakeSession, taggedStubLogger } from "../test-utils/daemon-test-harness.js";
 import { createDaemonBotSync } from "./daemon-bot-sync.js";
 import { createDaemonRecovery } from "./daemon-recovery.js";
@@ -2361,4 +2362,86 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
 
       await mgr.stopAll();
     }));
+
+  it("drops reserved machine PII IDs and invalid bot IDs across HTTP sync, WS bot frames, and enrollment", async () => {
+    const seededMemories: Array<{ botId: string; content: string }> = [];
+    const readyBatches: string[][] = [];
+    const removedDirs: string[] = [];
+    const teardownCalls: Array<{ botId: string; deleted: boolean }> = [];
+    const stopCalls: string[] = [];
+    const botSync = makeBotSync({
+      getManager: () => ({
+        snapshot: () => ({ agents: {} }),
+        stop: vi.fn(async (botId: string) => { stopCalls.push(botId); }),
+      }) as unknown as AgentProcessManager,
+      removeManagedBotDirectory: (botId) => removedDirs.push(botId),
+      onBotRemovedTeardown: async (botId, deleted) => { teardownCalls.push({ botId, deleted }); },
+      onBotsReady: (botIds) => readyBatches.push([...botIds]),
+      seedBotMemory: (botId, seedMemoryMd) => seededMemories.push({ botId, content: seedMemoryMd }),
+    });
+
+    const badIds = ["machine", "Machine", "work_threads", "WORK_THREADS", "../escape"] as const;
+    let nonArrayBotsOnce = false;
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      if (String(input).endsWith("/enroll-agent")) return jsonRes({ runnerKey: "crk_unexpected" });
+      if (nonArrayBotsOnce) {
+        nonArrayBotsOnce = false;
+        return jsonRes({ bots: null });
+      }
+      return botsRes(
+        [makeBot("bot_valid"), ...badIds.map((id) => makeBot(id))],
+        { allowedRemoteBotIds: ["bot_remote_valid", ...badIds] },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // 1. listMyBotsHttp / fetchMyBotsPayload filters out reserved, case-variant & invalid bot IDs.
+    const listed = await botSync.listMyBotsHttp(true);
+    expect(listed.map((bot) => bot.id)).toEqual(["bot_valid"]);
+    nonArrayBotsOnce = true;
+    expect(await botSync.listMyBotsHttp(true)).toEqual([]);
+
+    // 2. coldStartWarmup & isAllowedRemoteBot retain only valid IDs and short-circuit invalid IDs.
+    expect(await botSync.coldStartWarmup()).toBe(true);
+    expect(botSync.listBotIds()).toEqual(["bot_valid"]);
+    expect(botSync.hasBot("bot_valid")).toBe(true);
+    expect(await botSync.isAllowedRemoteBot("bot_remote_valid")).toBe(true);
+
+    const fetchesBeforeRejects = fetchMock.mock.calls.length;
+    for (const badId of badIds) {
+      expect(botSync.hasBot(badId)).toBe(false);
+      expect(await botSync.isAllowedRemoteBot(badId)).toBe(false);
+    }
+    expect(fetchMock.mock.calls.length).toBe(fetchesBeforeRejects);
+
+    // 3. handleBotFrame ignores bot:added / bot:updated / bot:removed for reserved & invalid IDs.
+    readyBatches.length = 0;
+    botSync.handleBotFrame({ type: "machine:refresh" });
+    for (const badId of badIds) {
+      botSync.handleBotFrame({
+        type: "bot:added",
+        botId: badId,
+        name: "Injected",
+        discriminator: "0001",
+        ownerName: "Owner",
+        ownerDiscriminator: "0001",
+        seedMemoryMd: "# injected",
+      });
+      emitBotUpdated(botSync, badId, { name: "Updated", discriminator: "0002" });
+      emitBotRemoved(botSync, badId, "deleted");
+      expect(botSync.hasBot(badId)).toBe(false);
+    }
+    expect(readyBatches).toEqual([]);
+    expect(seededMemories).toEqual([]);
+    expect(removedDirs).toEqual([]);
+    expect(teardownCalls).toEqual([]);
+    expect(stopCalls).toEqual([]);
+
+    // 4. ensureBotEnrolled & enrollAgent immediately throw UnknownBotError without touching fetch.
+    for (const badId of badIds) {
+      await expect(botSync.ensureBotEnrolled(badId)).rejects.toBeInstanceOf(UnknownBotError);
+      await expect(botSync.enrollAgent(badId)).rejects.toBeInstanceOf(UnknownBotError);
+    }
+    expect(fetchMock.mock.calls.length).toBe(fetchesBeforeRejects);
+  });
 });

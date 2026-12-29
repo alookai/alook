@@ -24,6 +24,8 @@ const RESERVED_MANAGED_BOT_DIRS = new Set([
   "vouchers",
   "pii",
   "local-clones",
+  "machine",
+  "work_threads",
 ]);
 const SAFE_BOT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const WINDOWS_RESERVED_DEVICE_PATTERN = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;

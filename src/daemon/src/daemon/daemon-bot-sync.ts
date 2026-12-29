@@ -3,6 +3,7 @@ import type { CredentialBroker } from "../credentials/index.js";
 import type { Logger } from "../logger.js";
 import type { AgentProcessManager } from "../manager/index.js";
 import { BotEnrollFailedError, UnknownBotError } from "../manager/agent-router.js";
+import { isValidBotPiiId } from "../pii/store.js";
 import { runtimeModelName, type RuntimeConfig } from "../runtime-config.js";
 import type { HostCommand } from "../server/contract.js";
 import type { WsControlChannel } from "../server/ws-control-channel.js";
@@ -160,8 +161,11 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
       allowedPeerMachineIds?: unknown;
       hasActiveSchedules?: unknown;
     };
+    const bots = Array.isArray(json.bots)
+      ? json.bots.filter((bot) => typeof bot?.id === "string" && isValidBotPiiId(bot.id))
+      : [];
     const fetchedRemoteBotIds = Array.isArray(json.allowedRemoteBotIds)
-      ? json.allowedRemoteBotIds.filter((id): id is string => typeof id === "string" && id.length > 0)
+      ? json.allowedRemoteBotIds.filter((id): id is string => typeof id === "string" && isValidBotPiiId(id))
       : undefined;
     const fetchedPeerMachineIds = Array.isArray(json.allowedPeerMachineIds)
       ? json.allowedPeerMachineIds.filter((id): id is string => typeof id === "string" && id.length > 0)
@@ -169,7 +173,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     const hasActiveSchedules =
       typeof json.hasActiveSchedules === "boolean" ? json.hasActiveSchedules : undefined;
     return {
-      bots: json.bots ?? [],
+      bots,
       ...(fetchedRemoteBotIds !== undefined ? { allowedRemoteBotIds: fetchedRemoteBotIds } : {}),
       ...(fetchedPeerMachineIds !== undefined ? { allowedPeerMachineIds: fetchedPeerMachineIds } : {}),
       ...(hasActiveSchedules !== undefined ? { hasActiveSchedules } : {}),
@@ -205,7 +209,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
   }
 
   async function isAllowedRemoteBot(agentId: string): Promise<boolean> {
-    if (!agentId) return false;
+    if (!isValidBotPiiId(agentId)) return false;
     if (
       remoteBotAuthReady
       && allowedRemoteBotIds.has(agentId)
@@ -581,6 +585,9 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
   }
 
   const enrollAgent = (agentId: string): Promise<string> => {
+    if (!isValidBotPiiId(agentId)) {
+      return Promise.reject(new UnknownBotError(agentId));
+    }
     const existing = enrolledKeys.get(agentId);
     if (existing) return Promise.resolve(existing);
     if (deps.isStopping() || deps.stopSignal.aborted) {
@@ -653,6 +660,16 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
 
   // Cache-side handler for bot:* frames. Runs BEFORE AgentRouter sees them.
   function handleBotFrame(cmd: HostCommand): void {
+    if (cmd.type !== "bot:added" && cmd.type !== "bot:updated" && cmd.type !== "bot:removed") {
+      return;
+    }
+    if (!isValidBotPiiId(cmd.botId)) {
+      log.warn("ignored bot frame with invalid or reserved botId", {
+        type: cmd.type,
+        botId: cmd.botId,
+      });
+      return;
+    }
     const manager = deps.getManager();
     const channel = deps.getChannel();
     switch (cmd.type) {
@@ -723,8 +740,6 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
         });
         break;
       }
-      default:
-        break;
     }
   }
 
@@ -785,6 +800,9 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     coldStartWarmup,
     enrollAgent,
     ensureBotEnrolled: async (agentId) => {
+      if (!isValidBotPiiId(agentId)) {
+        throw new UnknownBotError(agentId);
+      }
       const refreshBotCacheOnce = async () => {
         try {
           await refreshBotCache();
