@@ -237,19 +237,23 @@ export function enclosingFunctionOrFile(node: ts.Node): ts.Node {
   return node
 }
 
+export function isReassignExpr(n: ts.Node, name: string): boolean {
+  const isAssign = ts.isBinaryExpression(n)
+    && isAssignmentOp(n.operatorToken.kind)
+    && bindingNameMentions(n.left, name)
+  const isIncDec = (ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n))
+    && (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)
+    && isIdent(n.operand, name)
+  const isForTarget = (ts.isForInStatement(n) || ts.isForOfStatement(n))
+    && !ts.isVariableDeclarationList(n.initializer) && bindingNameMentions(n.initializer, name)
+  return isAssign || isIncDec || isForTarget
+}
+
 export function isReassignedInScope(scope: ts.Node, name: string): boolean {
   let mutated = false
   walkAst(scope, (n) => {
     if (mutated) return false
-    const isAssign = ts.isBinaryExpression(n)
-      && isAssignmentOp(n.operatorToken.kind)
-      && bindingNameMentions(n.left, name)
-    const isIncDec = (ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n))
-      && (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)
-      && isIdent(n.operand, name)
-    const isForTarget = (ts.isForInStatement(n) || ts.isForOfStatement(n))
-      && !ts.isVariableDeclarationList(n.initializer) && bindingNameMentions(n.initializer, name)
-    if (isAssign || isIncDec || isForTarget) {
+    if (isReassignExpr(n, name)) {
       mutated = true
       return false
     }
@@ -464,6 +468,56 @@ export function containerStmts(node: ts.Node): readonly ts.Statement[] | null {
 export const declScopeOf = (cur: ts.Node, flags: ts.NodeFlags): ts.Node =>
   (flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) !== 0 ? cur : enclosingFunctionOrFile(cur)
 
+function bindingDefaultInit(node: ts.Node, name: string): { expr: ts.Expression; atNode: ts.Node } | null {
+  if (ts.isBindingElement(node)) {
+    if (ts.isIdentifier(node.name) && node.name.text === name) {
+      return node.initializer ? { expr: unwrap(node.initializer), atNode: node } : null
+    }
+    return bindingDefaultInit(node.name, name)
+  }
+  if (ts.isObjectBindingPattern(node) || ts.isArrayBindingPattern(node)) {
+    for (const el of node.elements) {
+      if (ts.isOmittedExpression(el)) continue
+      const hit = bindingDefaultInit(el, name)
+      if (hit) return hit
+    }
+  }
+  return null
+}
+
+export function findLexicalFunction(fromNode: ts.Node, name: string): ts.FunctionLikeDeclaration | null {
+  for (let cur: ts.Node | undefined = fromNode.parent; cur; cur = cur.parent) {
+    if (isShadowedByEnclosingHeader(cur, name)) return null
+    const stmts = containerStmts(cur)
+    if (!stmts) continue
+    let fnDecl: ts.FunctionDeclaration | null = null
+    let fnDeclCount = 0
+    for (const s of stmts) {
+      if (ts.isFunctionDeclaration(s) && s.name?.text === name) {
+        fnDecl = s
+        fnDeclCount += 1
+      }
+    }
+    for (let i = stmts.length - 1; i >= 0; i -= 1) {
+      const stmt = stmts[i]!
+      if (stmt.pos > fromNode.pos || !ts.isVariableStatement(stmt)) continue
+      const isConst = (stmt.declarationList.flags & ts.NodeFlags.Const) !== 0
+      const scope = declScopeOf(cur, stmt.declarationList.flags)
+      const decls = stmt.declarationList.declarations
+      for (let j = decls.length - 1; j >= 0; j -= 1) {
+        const decl = decls[j]!
+        if (decl.pos >= fromNode.pos || !bindingNameMentions(decl.name, name)) continue
+        if (!ts.isIdentifier(decl.name) || !decl.initializer) return null
+        if (!isConst && isReassignedInScope(scope, name)) return null
+        const init = unwrap(decl.initializer)
+        return ts.isArrowFunction(init) || ts.isFunctionExpression(init) ? init : null
+      }
+    }
+    if (fnDeclCount > 0) return fnDeclCount === 1 && !isReassignedInScope(cur, name) ? fnDecl : null
+  }
+  return null
+}
+
 export function collectAssignedExprs(
   fromNode: ts.Node,
   name: string,
@@ -476,23 +530,25 @@ export function collectAssignedExprs(
       }
     })
   }
+  const pushBindingInit = (target: ts.BindingName, init: ts.Expression | undefined, atNode: ts.Node) => {
+    if (ts.isIdentifier(target) && target.text === name && init) out.push({ expr: unwrap(init), atNode })
+    else {
+      const def = bindingDefaultInit(target, name)
+      if (def) out.push(def)
+    }
+  }
   for (let cur: ts.Node | undefined = fromNode.parent; cur; cur = cur.parent) {
     if (isShadowedByEnclosingHeader(cur, name)) {
       if (ts.isFunctionLike(cur)) {
-        for (const p of cur.parameters) {
-          if (ts.isIdentifier(p.name) && p.name.text === name && p.initializer) {
-            out.push({ expr: unwrap(p.initializer), atNode: p })
-          }
-        }
+        for (const p of cur.parameters) pushBindingInit(p.name, p.initializer, p)
         const body = "body" in cur && cur.body ? cur.body : undefined
         if (body) collectIn(body)
       } else {
-        if (ts.isForStatement(cur) && cur.initializer && ts.isVariableDeclarationList(cur.initializer)) {
-          for (const d of cur.initializer.declarations) {
-            if (ts.isIdentifier(d.name) && d.name.text === name && d.initializer) {
-              out.push({ expr: unwrap(d.initializer), atNode: d })
-            }
-          }
+        if (
+          (ts.isForStatement(cur) || ts.isForInStatement(cur) || ts.isForOfStatement(cur))
+          && cur.initializer && ts.isVariableDeclarationList(cur.initializer)
+        ) {
+          for (const d of cur.initializer.declarations) pushBindingInit(d.name, d.initializer, d)
         }
         collectIn(cur)
       }
@@ -513,7 +569,7 @@ export function collectAssignedExprs(
         }
       }
       if (!decl) continue
-      if (ts.isIdentifier(decl.name) && decl.initializer) out.push({ expr: unwrap(decl.initializer), atNode: decl })
+      pushBindingInit(decl.name, decl.initializer, decl)
       collectIn(declScopeOf(cur, stmt.declarationList.flags))
       return out
     }
@@ -587,7 +643,14 @@ export function varDeclScope(fromNode: ts.Node, varName: string): ts.Node {
   const cur = climbAwaitOrParen(fromNode)
   if (cur.parent && ts.isVariableDeclaration(cur.parent) && ts.isVariableDeclarationList(cur.parent.parent)) {
     const flags = cur.parent.parent.flags
-    for (let p: ts.Node | undefined = cur.parent.parent.parent; p; p = p.parent) {
+    const listParent = cur.parent.parent.parent
+    if (
+      (ts.isForStatement(listParent) || ts.isForInStatement(listParent) || ts.isForOfStatement(listParent))
+      && listParent.initializer === cur.parent.parent
+    ) {
+      return declScopeOf(listParent, flags)
+    }
+    for (let p: ts.Node | undefined = listParent; p; p = p.parent) {
       if (containerStmts(p)) return declScopeOf(p, flags)
     }
   }

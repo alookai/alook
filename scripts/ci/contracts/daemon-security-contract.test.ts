@@ -951,5 +951,81 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
     expect(
       inspectSetTimeoutOverflowGuard("src/daemon/src/triggers/bad-r2d-timers.ts", badR2dTimers).map((v) => v.line),
     ).toEqual([3, 5])
+
+    // R2e P1-1..P1-3 + P2-1..P2-3: destructured default inits, lexical local wrapper shadowing,
+    // for-header fd & closure-captured fd, fake.fstatSync, assign/NaN/-0 redactPatterns, destructured config delay
+    const badR2eIo = `
+      import * as fs from "node:fs"
+      export function run(
+        p: string,
+        fake: { fstatSync(n: number): { isFile(): boolean } },
+        { rfs = fs.readFileSync } = {},
+      ) {
+        rfs(p, "utf8")
+        const fd1 = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+        if (!fake.fstatSync(fd1).isFile()) return null
+        for (let fd2 = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); false;) { void fd2 }
+        let fd3 = 0
+        const openLater = () => { fd3 = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW) }
+        openLater()
+        if (!fs.fstatSync(fd3).isFile()) return null
+        return fd1
+      }
+    `
+    expect(
+      inspectTriggersRegularFileIo("src/daemon/src/triggers/bad-r2e-io.ts", badR2eIo).map((v) => v.line),
+    ).toEqual([8, 9, 11, 13])
+
+    const badR2eEnv = `
+      import * as cp from "node:child_process"
+      function mkEnv() { return scrubStrictChildEnv() }
+      export function run(cmd: string, { sp = cp.spawn } = {}) {
+        sp(cmd, [], { env: process.env })
+        {
+          function mkEnv() { return process.env }
+          cp.spawn(cmd, [], { env: mkEnv() })
+        }
+        let dynEnv = () => scrubStrictChildEnv()
+        dynEnv = () => process.env
+        cp.spawn(cmd, [], { env: dynEnv() })
+      }
+    `
+    expect(
+      inspectUserRunnerEnvScrub("src/daemon/src/triggers/bad-r2e-env.ts", badR2eEnv, DAEMON_STRICT_SCRUBBERS)
+        .map((v) => v.line),
+    ).toEqual([5, 8, 12])
+
+    const badR2eRedact = `
+      import { execFileSync } from "node:child_process"
+      export function run(opts: { pats?: RegExp[] }) {
+        execFileSync("h", [], { env: sanitizeChildEnv(process.env, { redactPatterns: (opts.pats = []) }) })
+        execFileSync("h", [], { env: sanitizeChildEnv(process.env, { redactPatterns: NaN as never }) })
+        execFileSync("h", [], { env: sanitizeChildEnv(process.env, { redactPatterns: -0 as never }) })
+      }
+    `
+    expect(
+      inspectUserRunnerEnvScrub(
+        "src/daemon/computer-driver/src/bad-r2e-redact.ts",
+        badR2eRedact,
+        COMPUTER_DRIVER_SCRUBBERS,
+        { requireRedactPatterns: true },
+      ).map((v) => v.line),
+    ).toEqual([4, 5, 6])
+
+    const badR2eTimers = `
+      export function arm(config: { retentionMs: number }, { delayMs = 30 * 86_400_000 } = {}) {
+        setTimeout(() => {}, delayMs)
+        const { d = 30 * 86_400_000 } = {} as { d?: number }
+        setTimeout(() => {}, d)
+        const { retentionMs } = config
+        setTimeout(() => {}, retentionMs)
+        for (let { x = config.retentionMs } = {} as { x?: number }; false;) {
+          setTimeout(() => {}, x)
+        }
+      }
+    `
+    expect(
+      inspectSetTimeoutOverflowGuard("src/daemon/src/triggers/bad-r2e-timers.ts", badR2eTimers).map((v) => v.line),
+    ).toEqual([3, 5, 7, 9])
   })
 })
