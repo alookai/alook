@@ -9,10 +9,23 @@ import { isPlainObject, LOCAL_TRIGGER_LIMITS as L, LocalTriggerError } from "./t
 
 const KILL_GRACE_MS = 2_000;
 const SOFT_ABORT_LEAD_MS = 500;
+const WINDOWS_SOFT_ABORT_LEAD_MS = 1_500;
+const MIN_SOFT_ABORT_DELAY_MS = 50;
 const MAX_RESULT_FILE_BYTES = 256 * 1024;
 const MAX_ERROR_CHARS = 1_000;
 const invalidResult = (msg: string, hint?: string) => new LocalTriggerError("invalid_result", 422, msg, hint);
 const writePrivate = (p: string, data: string) => writePrivateTextExclusive(p, data);
+
+export function computeSoftAbortDeadlineMs(
+  startedAtMs: number,
+  timeoutMs: number,
+  platform: NodeJS.Platform = process.platform,
+): number {
+  const effectiveTimeoutMs = clampTimeoutMs(timeoutMs);
+  const rawLead = platform === "win32" ? WINDOWS_SOFT_ABORT_LEAD_MS : SOFT_ABORT_LEAD_MS;
+  const lead = Math.min(rawLead, Math.floor(effectiveTimeoutMs / 2));
+  return startedAtMs + Math.max(MIN_SOFT_ABORT_DELAY_MS, effectiveTimeoutMs - lead);
+}
 
 export interface ValidatedTriggerOutcome {
   fire: boolean;
@@ -196,7 +209,7 @@ const quit = (c) => {
 (async () => {
   const m = JSON.parse(readFileSync(mf, "utf8"));
   const ac = new AbortController();
-  const soft = setTimeout(() => ac.abort(new Error("Trigger timeout")), Math.max(50, m.timeoutMs - m.lead));
+  let soft;
   try {
     const mod = await import(pathToFileURL(m.scriptPath).href);
     if (typeof mod?.default !== "function") {
@@ -204,6 +217,8 @@ const quit = (c) => {
       return quit(0);
     }
     const { triggerId, name, now, cwd, manual, state } = m;
+    const softDelay = Math.max(${MIN_SOFT_ABORT_DELAY_MS}, m.softDeadlineMs - Date.now());
+    soft = setTimeout(() => ac.abort(new Error("Trigger timeout")), softDelay);
     const value = await mod.default(Object.freeze({ triggerId, name, now, cwd, manual, state, signal: ac.signal }));
     if (typeof value === "function" || typeof value === "symbol") {
       save({
@@ -245,6 +260,12 @@ function collectCapped(stream: NodeJS.ReadableStream | null | undefined, maxByte
 type ResultEnvelope =
   | { ok: true; value: unknown }
   | { ok: false; kind: "timeout" | "runtime_error" | "invalid_result"; error: string };
+
+export function resolveTimedOutError(timeoutMs: number, envelope: ResultEnvelope | null): string {
+  return envelope && !envelope.ok && envelope.kind === "timeout"
+    ? envelope.error
+    : `Trigger timed out after ${timeoutMs}ms`;
+}
 
 function readResultEnvelope(resultFile: string): ResultEnvelope | null {
   const file = readPrivateRegularFile(resultFile, MAX_RESULT_FILE_BYTES);
@@ -290,8 +311,7 @@ export async function executeTriggerScript(input: ExecuteTriggerScriptInput): Pr
       cwd: input.cwd,
       manual: input.manual,
       state: input.state,
-      timeoutMs: input.timeoutMs,
-      lead: SOFT_ABORT_LEAD_MS,
+      softDeadlineMs: computeSoftAbortDeadlineMs(startedAt, input.timeoutMs),
       now: input.nowIso ?? new Date(startedAt).toISOString(),
     }));
     const env = buildTriggerChildEnv(input.baseEnv, {
@@ -337,7 +357,7 @@ export async function executeTriggerScript(input: ExecuteTriggerScriptInput): Pr
       ok: false, kind, error: error.slice(0, MAX_ERROR_CHARS), durationMs, stdout, stderr,
     });
     if (aborted || input.signal?.aborted) return fail("aborted", "Trigger execution cancelled");
-    if (timedOut) return fail("timeout", `Trigger timed out after ${input.timeoutMs}ms`);
+    if (timedOut) return fail("timeout", resolveTimedOutError(input.timeoutMs, readResultEnvelope(resultPath)));
     if (exitInfo.spawnErr) return fail("runtime_error", `Failed to start trigger: ${exitInfo.spawnErr.message}`);
     const envelope = readResultEnvelope(resultPath);
     if (!envelope) {
