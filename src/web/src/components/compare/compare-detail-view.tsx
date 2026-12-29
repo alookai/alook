@@ -1,5 +1,6 @@
 import Image from "next/image"
 import Link from "next/link"
+import * as m from "#paraglide/messages"
 import { ArrowRight, ArrowUpRight, Check, ChevronRight } from "lucide-react"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { ProviderLogo } from "@/components/brand/provider-logo"
@@ -26,15 +27,18 @@ function buildDetailSchema(page: ComparisonPage) {
     "@graph": [
       {
         "@type": "WebPage",
-        name: `Alook vs ${page.competitorName}`,
+        name: m.agents_detail_compare_title({ name: page.competitorName }),
         url: `https://alook.ai/compare/${page.slug}`,
         description: page.metaDescription ?? page.heroDescription,
         dateModified: page.reviewedDate,
       },
       buildBreadcrumbSchema([
-        { name: "Home", item: "https://alook.ai/" },
-        { name: "Compare", item: "https://alook.ai/compare" },
-        { name: `Alook vs ${page.competitorName}`, item: `https://alook.ai/compare/${page.slug}` },
+        { name: m.seo_home_breadcrumb(), item: "https://alook.ai/" },
+        { name: m.nav_compare(), item: "https://alook.ai/compare" },
+        {
+          name: m.agents_detail_compare_title({ name: page.competitorName }),
+          item: `https://alook.ai/compare/${page.slug}`,
+        },
       ]),
       buildFaqSchema(page.faqs),
     ],
@@ -50,19 +54,20 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
   return (
     <DirectoryPageShell currentPath="/compare" schemaJson={buildDetailSchema(page)}>
       <div className={styles.heroBand}>
-        <nav aria-label="Breadcrumb" className={`${styles.inner} ${styles.breadcrumb}`}>
-          <Link href="/">Home</Link>
+        <nav aria-label={m.common_breadcrumb_aria()} className={`${styles.inner} ${styles.breadcrumb}`}>
+          <Link href="/">{m.seo_home_breadcrumb()}</Link>
           <ChevronRight size={14} aria-hidden="true" />
-          <Link href="/compare">Compare</Link>
+          <Link href="/compare">{m.nav_compare()}</Link>
           <ChevronRight size={14} aria-hidden="true" />
-          <span aria-current="page">Alook vs {page.competitorName}</span>
+          <span aria-current="page">{m.agents_detail_compare_title({ name: page.competitorName })}</span>
         </nav>
 
         <section className={`${styles.inner} ${styles.detailHero}`} aria-labelledby="compare-hero-heading">
           <div className={styles.detailHeroCopy}>
-            <p className={editorial.eyebrow}>Side-by-side comparison</p>
+            <p className={editorial.eyebrow}>{m.campaign_pillar_comparison_eyebrow_side_by_side()}</p>
             <h1 id="compare-hero-heading">
-              <HandAccent>Alook</HandAccent> vs {page.competitorName}
+              <HandAccent>{m.brand_name()}</HandAccent>{" "}
+              {m.seo_compare_vs_short({ name: page.competitorName })}
             </h1>
             <p className={styles.detailLead}>{page.heroDescription}</p>
             <div className={styles.heroActions}>
@@ -71,14 +76,14 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
                 data-variant="default"
                 className={cn(buttonVariants({ size: "lg" }), "h-11 gap-2 px-6")}
               >
-                Get started free <ArrowRight size={16} aria-hidden="true" />
+                {m.agents_hub_closing_cta_start()} <ArrowRight size={16} aria-hidden="true" />
               </DocumentNavigationLink>
               <Link
                 href="/pricing"
                 data-variant="secondary"
                 className={cn(buttonVariants({ variant: "secondary", size: "lg" }), "h-11 px-5")}
               >
-                See pricing
+                {m.seo_compare_detail_see_pricing()}
               </Link>
             </div>
             <ul className={styles.factorLine}>
@@ -90,14 +95,14 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
 
           <div
             className={styles.vsSnapshot}
-            aria-label={`Architecture snapshot comparing Alook and ${page.competitorName}`}
+            aria-label={m.seo_compare_detail_snapshot_aria({ name: page.competitorName })}
           >
             <div className={styles.vsHeader}>
               <span className={styles.vsBrandPair}>
                 <Image src="/alook.svg" alt="" width={20} height={20} />
-                <span>Alook</span>
+                <span>{m.brand_name()}</span>
               </span>
-              <span className={styles.vsLabel}>vs</span>
+              <span className={styles.vsLabel}>{m.seo_compare_vs_word()}</span>
               <span className={styles.vsBrandPair}>
                 <CompetitorMark mark={page.competitorMark} className="h-4 w-4" />
                 <span>{page.competitorName}</span>
@@ -155,7 +160,7 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
 
             <div className={styles.verdictSplit}>
               <div className={`${styles.verdictCol} ${styles.verdictColAlook}`}>
-                <p className={styles.verdictTag}>Choose Alook when</p>
+                <p className={styles.verdictTag}>{m.campaign_claude_pillar_split_right_tag()}</p>
                 <h3>{page.chooseAlook.title}</h3>
                 <p className={styles.verdictSummary}>{page.chooseAlook.summary}</p>
                 <ul className={styles.verdictPoints}>
@@ -169,7 +174,9 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
               </div>
 
               <div className={`${styles.verdictCol} ${styles.verdictColOther}`}>
-                <p className={styles.verdictTag}>Choose {page.competitorName} when</p>
+                <p className={styles.verdictTag}>
+                  {m.seo_compare_detail_choose_when({ name: page.competitorName })}
+                </p>
                 <h3>{page.chooseCompetitor.title}</h3>
                 <p className={styles.verdictSummary}>{page.chooseCompetitor.summary}</p>
                 <ul className={styles.verdictPoints}>
@@ -186,15 +193,15 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
 
           <section className={editorial.section} aria-labelledby="compare-table-heading">
             <div className={editorial.sectionHeader}>
-              <p className={editorial.eyebrow}>Side-by-side breakdown</p>
+              <p className={editorial.eyebrow}>{m.seo_compare_detail_table_eyebrow()}</p>
               <h2 id="compare-table-heading" className={styles.sectionHeadingSpaced}>{page.tableHeading}</h2>
               <p className={editorial.sectionLead}>{page.tableSubtitle}</p>
             </div>
 
             <EmbeddedMockShell
               className={styles.mockShellWrap}
-              title={`Alook shared room preview — ${page.competitorName} comparison`}
-              caption="Only the person connecting an AI runs the local connector — teammates and external clients join free in any browser, with zero per-seat fees."
+              title={m.seo_compare_detail_mock_title({ name: page.competitorName })}
+              caption={m.seo_compare_detail_mock_caption()}
             />
 
             <div className={styles.tableWrap}>
@@ -202,11 +209,11 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
                 <table className={styles.compareTable}>
                   <thead>
                     <tr>
-                      <th scope="col">Decision factor</th>
+                      <th scope="col">{m.campaign_pillar_comparison_col_decision_factor()}</th>
                       <th scope="col" className={styles.alookCol}>
                         <span className={styles.alookColHeader}>
                           <Image src="/alook.svg" alt="" width={16} height={16} />
-                          <span>Alook</span>
+                          <span>{m.brand_name()}</span>
                         </span>
                       </th>
                       <th scope="col">{page.competitorName}</th>
@@ -216,7 +223,7 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
                     {page.rows.map((row) => (
                       <tr key={row.factor}>
                         <td className={cn(styles.factorCell, "wrap-break-word")}>{row.factor}</td>
-                        <td className={cn(styles.alookCol, "wrap-break-word")} data-label="Alook">
+                        <td className={cn(styles.alookCol, "wrap-break-word")} data-label={m.brand_name()}>
                           {row.alook}
                         </td>
                         <td className={cn(styles.competitorCell, "wrap-break-word")} data-label={page.competitorName}>
@@ -230,7 +237,7 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
             </div>
 
             <div className={styles.sourceBar}>
-              <span>Reviewed {page.reviewedDate} · Product capabilities and pricing can change.</span>
+              <span>{m.seo_compare_detail_reviewed_note({ date: page.reviewedDate })}</span>
               <div className={styles.sourceLinks}>
                 {page.sources.map((source) =>
                   source.href.startsWith("http") ? (
@@ -267,13 +274,12 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
 
           <section className={editorial.section} aria-labelledby="compare-agents-heading">
             <div className={editorial.sectionHeader}>
-              <p className={editorial.eyebrow}>Supported AI agents</p>
+              <p className={editorial.eyebrow}>{m.agents_hub_eyebrow()}</p>
               <h2 id="compare-agents-heading" className={styles.sectionHeadingSpaced}>
-                Bring the agents you already <HandAccent>run</HandAccent>
+                {m.seo_compare_detail_agents_heading_prefix()}
+                <HandAccent>{m.seo_compare_detail_agents_heading_accent()}</HandAccent>
               </h2>
-              <p className={editorial.sectionLead}>
-                Connect local AI agents from your computer — mix and swap models without rebuilding your rooms, while teammates join in a browser.
-              </p>
+              <p className={editorial.sectionLead}>{m.seo_compare_detail_agents_lead()}</p>
             </div>
 
             <div className={styles.agentsGrid}>
@@ -286,7 +292,8 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
                     <h3>{agent.name}</h3>
                     <p>{agent.shortSummary}</p>
                     <span className={styles.agentRowCta}>
-                      Explore {agent.name} <ArrowRight size={14} aria-hidden="true" />
+                      {m.seo_compare_detail_explore_agent({ name: agent.name })}{" "}
+                      <ArrowRight size={14} aria-hidden="true" />
                     </span>
                   </div>
                 </Link>
@@ -297,9 +304,10 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
           <section className={editorial.section} aria-labelledby="compare-faq-heading">
             <div className={editorial.faqLayout}>
               <div className={editorial.faqIntro}>
-                <p className={editorial.eyebrow}>Questions</p>
+                <p className={editorial.eyebrow}>{m.seo_compare_detail_faq_eyebrow()}</p>
                 <h2 id="compare-faq-heading" className={styles.sectionHeadingSpaced}>
-                  Alook vs {page.competitorName}, <HandAccent>answered</HandAccent>
+                  {m.seo_compare_detail_faq_heading_prefix({ name: page.competitorName })}
+                  <HandAccent>{m.common_faq_heading_accent()}</HandAccent>
                 </h2>
               </div>
 
@@ -316,40 +324,42 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
               </div>
             </div>
 
-            <nav className={styles.siblingStrip} aria-label="More comparisons">
-              <span className={styles.siblingLabel}>More comparisons</span>
+            <nav className={styles.siblingStrip} aria-label={m.seo_compare_detail_more_comparisons()}>
+              <span className={styles.siblingLabel}>{m.seo_compare_detail_more_comparisons()}</span>
               {siblingComparisons.map((item) => (
                 <Link key={item.slug} href={`/compare/${item.slug}`} className={styles.siblingLink}>
                   <CompetitorMark mark={item.competitorMark} className="h-3.5 w-3.5" />
-                  <span>vs {item.competitorName}</span>
+                  <span>{m.seo_compare_vs_short({ name: item.competitorName })}</span>
                 </Link>
               ))}
             </nav>
           </section>
 
-          <section className={`${editorial.section} ${styles.closingSection}`} aria-label="Start with Alook">
+          <section
+            className={`${editorial.section} ${styles.closingSection}`}
+            aria-label={m.seo_compare_detail_closing_aria()}
+          >
             <div className={styles.closingCopy}>
-              <p className={editorial.eyebrow}>Free to start · Local &amp; open source</p>
+              <p className={editorial.eyebrow}>{m.seo_compare_detail_closing_eyebrow()}</p>
               <h2>
-                Keep your machines, share your <HandAccent>agents</HandAccent>
+                {m.seo_compare_detail_closing_heading_prefix()}
+                <HandAccent>{m.agents_hub_heading_accent()}</HandAccent>
               </h2>
-              <p>
-                Only the person hosting an AI pairs a computer — invite teammates and external clients free in any browser.
-              </p>
+              <p>{m.seo_compare_detail_closing_desc()}</p>
               <div className={styles.heroActions}>
                 <DocumentNavigationLink
                   href="/sign-in"
                   data-variant="default"
                   className={cn(buttonVariants({ size: "lg" }), "h-11 gap-2 px-6")}
                 >
-                  Get started free <ArrowRight size={16} aria-hidden="true" />
+                  {m.agents_hub_closing_cta_start()} <ArrowRight size={16} aria-hidden="true" />
                 </DocumentNavigationLink>
                 <Link
                   href="/compare"
                   data-variant="secondary"
                   className={cn(buttonVariants({ variant: "secondary", size: "lg" }), "h-11 px-5")}
                 >
-                  All comparisons
+                  {m.seo_compare_detail_all_comparisons()}
                 </Link>
               </div>
             </div>
