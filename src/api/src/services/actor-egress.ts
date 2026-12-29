@@ -517,11 +517,20 @@ export function createActorEgress(db: Database, viewerId: string) {
       )
       return serializeGroupDmConversation(row, viewerId, hiddenBotIds, opts)
     },
-    async projectUserCard(profile: PublicViewerProfile, opts: { serverId: string | null; includeRuntime: boolean }) {
-      const [viewerServerIds, targetServerIds] = await Promise.all([
-        getViewerServerIds(),
-        queries.communityMember.listMemberServerIds(db, profile.id),
-      ])
+    async projectUserCard(
+      profile: PublicViewerProfile,
+      opts: {
+        serverId: string | null
+        includeRuntime: boolean
+        preloadedServerIds?: { viewerServerIds: string[]; targetServerIds: string[] }
+      },
+    ) {
+      const [viewerServerIds, targetServerIds] = opts.preloadedServerIds
+        ? [opts.preloadedServerIds.viewerServerIds, opts.preloadedServerIds.targetServerIds]
+        : await Promise.all([
+            getViewerServerIds(),
+            queries.communityMember.listMemberServerIds(db, profile.id),
+          ])
       const viewerSet = new Set(viewerServerIds)
       const targetSet = new Set(targetServerIds)
       const mutualServers = targetServerIds.filter((sid) => viewerSet.has(sid)).length

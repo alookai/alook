@@ -328,8 +328,15 @@ export async function getMembersByUserIds(
   ).flat();
 }
 
+export function buildListMemberServerIdsQuery(db: Database, userId: string) {
+  return db
+    .select({ serverId: communityServerMember.serverId })
+    .from(communityServerMember)
+    .where(eq(communityServerMember.userId, userId));
+}
+
 export async function listMemberServerIds(db: Database, userId: string) {
-  return (await db.select({ serverId: communityServerMember.serverId }).from(communityServerMember).where(eq(communityServerMember.userId, userId))).map((r) => r.serverId);
+  return (await buildListMemberServerIdsQuery(db, userId)).map((r) => r.serverId);
 }
 
 export async function listServerIdsForUsers(db: Database, userIds: readonly string[]): Promise<Map<string, string[]>> {
