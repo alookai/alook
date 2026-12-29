@@ -112,7 +112,7 @@ describe("Tabs nested orientation isolation", () => {
     const reducedMotionBlock = css.match(
       /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*)\}\s*$/,
     )?.[1] ?? ""
-    expect(reducedMotionBlock).toContain('[data-slot="tabs-trigger"] svg')
+    expect(reducedMotionBlock).toContain('[data-slot="tabs-trigger"] > svg')
   })
 
   it("wraps horizontal TabsList in a glow-safe scroller when scrollable is set and skips vertical tabs", () => {

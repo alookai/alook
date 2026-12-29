@@ -599,7 +599,7 @@
   transition: color 160ms ease-out, background-color 160ms ease-out, transform 90ms ease-out;
 }
 
-.alook-tn [data-slot="tabs-trigger"] svg {
+.alook-tn [data-slot="tabs-trigger"] > svg {
   opacity: 0.82;
   transition: opacity 160ms ease-out;
 }
@@ -618,7 +618,7 @@
     [data-active],
     :disabled,
     [aria-disabled="true"]
-  ):hover svg {
+  ):hover > svg {
     opacity: 1;
   }
 
@@ -648,7 +648,7 @@
   box-shadow: none !important;
 }
 
-.alook-tn [data-slot="tabs-trigger"][data-active] svg {
+.alook-tn [data-slot="tabs-trigger"][data-active] > svg {
   opacity: 1;
 }
 
@@ -952,7 +952,7 @@ body[data-landing-page] {
   .alook-tn :is(input, textarea)[class~="border-0"]::placeholder,
   .alook-tn :is(
     [data-slot="tabs-trigger"],
-    [data-slot="tabs-trigger"] svg,
+    [data-slot="tabs-trigger"] > svg,
     [data-slot="tabs-indicator"],
     [data-slot="kbd"]
   ),
