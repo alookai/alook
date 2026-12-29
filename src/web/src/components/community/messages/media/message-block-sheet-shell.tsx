@@ -148,7 +148,7 @@ export function HighlightedCodeScrollArea({
   )
 }
 
-function useCopyFeedback(sourceKey: string) {
+export function useCopyFeedback(sourceKey: string) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle")
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const source = useCommunityViewSource(sourceKey)

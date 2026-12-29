@@ -21,6 +21,7 @@ function isValidHtmlPreviewSource(value: unknown): value is string {
     typeof value === "string"
     && value.trim().length > 0
     && !value.includes("\0")
+    && value.length <= MAX_CACHED_HTML_PREVIEW_BYTES
     && textEncoder.encode(value).byteLength <= MAX_CACHED_HTML_PREVIEW_BYTES
     && !hasForbiddenHtmlPreviewViewportHeight(value)
   )

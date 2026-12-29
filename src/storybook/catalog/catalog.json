@@ -5436,7 +5436,7 @@
         "HtmlPreviewDocument",
         "HtmlPreviewErrorState",
         "HtmlPreviewFullscreenFrame",
-        "HtmlSourcePane",
+        "HtmlSourceView",
         "LazyAnnotateSidepanelShell"
       ],
       "kind": "composition",

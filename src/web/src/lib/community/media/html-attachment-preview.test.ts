@@ -37,7 +37,10 @@ import {
   isHtmlPreviewSandboxUnavailable,
   markHtmlPreviewSandboxUnavailable,
   MAX_HTML_PREVIEW_BYTES,
+  MAX_HTML_SOURCE_PREVIEW_BYTES,
+  readHtmlSourcePreview,
   resolveHtmlPreviewSandboxOrigin,
+  truncateHtmlSourcePreview,
   verifyHtmlPreviewUrl,
 } from "./html-preview-policy"
 import { MAX_SELECTION_QUOTE_CHARS } from "../messages/message-selection-quote"
@@ -1191,5 +1194,76 @@ describe("generated HTML bootstrap", () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it("bounds HTML source preview via encodeInto and streaming reader cancellation", async () => {
+    expect(truncateHtmlSourcePreview("<p>hi</p>", 32)).toEqual({ text: "<p>hi</p>", truncated: false })
+    expect(truncateHtmlSourcePreview("abcdef", 10)).toEqual({ text: "abcdef", truncated: false })
+    expect(truncateHtmlSourcePreview("a€b", 3)).toEqual({ text: "a", truncated: true })
+    expect(truncateHtmlSourcePreview("x".repeat(MAX_HTML_SOURCE_PREVIEW_BYTES + 16))).toEqual({
+      text: "x".repeat(MAX_HTML_SOURCE_PREVIEW_BYTES),
+      truncated: true,
+    })
+
+    // Streamed body <= limit reads cleanly without truncation
+    expect(await readHtmlSourcePreview(new Response("<p>ok</p>"), undefined, 32)).toEqual({
+      text: "<p>ok</p>",
+      truncated: false,
+    })
+
+    // Streamed body > limit cancels reader early instead of buffering full payload
+    let chunksPulled = 0
+    let cancelled = false
+    const chunk = new Uint8Array(6).fill(97)
+    const bigStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksPulled += 1
+        controller.enqueue(chunk)
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    expect(await readHtmlSourcePreview(new Response(bigStream), undefined, 10)).toEqual({
+      text: "aaaaaaaaaa",
+      truncated: true,
+    })
+    expect(cancelled).toBe(true)
+    expect(chunksPulled).toBeLessThanOrEqual(3)
+
+    // Exact-boundary first chunk followed by a second chunk still detects truncation
+    const exactBoundary = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("1234"))
+        controller.enqueue(new TextEncoder().encode("5"))
+        controller.close()
+      },
+    })
+    expect(await readHtmlSourcePreview(new Response(exactBoundary), undefined, 4)).toEqual({
+      text: "1234",
+      truncated: true,
+    })
+
+    // Aborted signal cancels streaming reader and rejects
+    let abortCancelled = false
+    const ac = new AbortController()
+    const pendingStream = new ReadableStream<Uint8Array>({
+      cancel() {
+        abortCancelled = true
+      },
+    })
+    const pendingRead = readHtmlSourcePreview(new Response(pendingStream), ac.signal, 32)
+    ac.abort()
+    await expect(pendingRead).rejects.toThrow()
+    expect(abortCancelled).toBe(true)
+
+    // Bodyless Response fallback handles both bounded and truncated arrayBuffer()
+    const smallShim = {
+      ok: true,
+      body: null,
+      arrayBuffer: async () => new TextEncoder().encode("abcd").buffer,
+    } as unknown as Response
+    expect(await readHtmlSourcePreview(smallShim, undefined, 4)).toEqual({ text: "abcd", truncated: false })
+    expect(await readHtmlSourcePreview(smallShim, undefined, 3)).toEqual({ text: "abc", truncated: true })
   })
 })

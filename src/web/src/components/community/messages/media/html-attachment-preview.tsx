@@ -11,8 +11,8 @@ import { useThemeScope } from "@/lib/theme/theme-scope"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { copyTextWithFeedback } from "@/lib/clipboard"
-import { useFileDownload } from "@/lib/file-download"
+import { copyTextToClipboard } from "@/lib/clipboard"
+import { fileDownloadStatusText, useFileDownload } from "@/lib/file-download"
 import { fetchAttachmentResponse } from "@/lib/file-save"
 import { collectHtmlPreviewFonts, loadHtmlPreviewFonts } from "@/lib/community/media/html-preview-fonts"
 import {
@@ -38,9 +38,11 @@ import {
   isStaticFixtureHtmlPreviewUrl,
   markHtmlPreviewSandboxUnavailable,
   markKnownLoadedHtmlPreviewUrl,
+  readHtmlSourcePreview,
   resolveHtmlPreviewPreconnectOrigin,
   resolveHtmlPreviewSandboxOrigin,
   staticFixtureHtmlPreviewUrl,
+  truncateHtmlSourcePreview,
 } from "@/lib/community/media/html-preview-policy"
 import {
   loadHtmlPreviewSource,
@@ -70,28 +72,35 @@ import {
 } from "../markdown/message-block-action-bar"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { MessageBlockFullscreenModal } from "../markdown/message-block-fullscreen-modal"
+import { useCopyFeedback } from "./message-block-sheet-shell"
 
 const MAX_FULLSCREEN_HTML_PREVIEW_HEIGHT = 20_000
 const MIN_FULLSCREEN_HTML_PREVIEW_HEIGHT = 80
 const FULLSCREEN_GROWTH_LOOP_WINDOW_MS = 250
 const FULLSCREEN_MAX_CONSECUTIVE_GROWTHS = 4
 
-function HtmlSourcePane({
+function HtmlSourceView({
   attachment,
   initialSource,
+  modal,
 }: {
   attachment: FileAttachment & { id: string }
   initialSource?: string | null
+  modal?: { open: boolean; onOpenChange: (open: boolean) => void }
 }) {
   const owner = useApplicationOwner()
   const download = useFileDownload(attachment)
-  const [copied, setCopied] = useState(false)
+  const { copyState, runCopy } = useCopyFeedback(`html-source:${attachment.id}:${attachment.url}`)
+  const initialPreview = useMemo(
+    () => (initialSource ? truncateHtmlSourcePreview(initialSource) : undefined),
+    [initialSource],
+  )
   const sourceQuery = useQuery({
     queryKey: applicationKey(owner, "html-preview-raw-source", attachment.id, attachment.url),
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
-    initialData: initialSource ?? undefined,
+    initialData: initialPreview,
     queryFn: async ({ signal }) => {
       const token = captureApplicationOwner(owner)
       const assert = () => assertApplicationOwner(token, signal)
@@ -104,53 +113,94 @@ function HtmlSourcePane({
       })
       assert()
       if (!res.ok) throw new Error(`Failed to fetch HTML source (${res.status})`)
-      const text = new TextDecoder().decode(await res.arrayBuffer())
+      const preview = await readHtmlSourcePreview(res, signal)
       assert()
-      return text
+      return preview
     },
   }, owner.queryClient)
 
-  const content = sourceQuery.data
+  const preview = sourceQuery.data
   const downloading = download.state.status === "downloading"
-  const handleCopy = () => {
-    if (content === undefined) return
-    void copyTextWithFeedback(content, { onSuccess: () => setCopied(true) })
-  }
-
-  return (
-    <div className="flex size-full min-h-0 flex-1 flex-col overflow-hidden bg-background">
-      <div className="flex shrink-0 items-center justify-end gap-2 border-b border-border/60 px-3 py-2">
-        {content !== undefined && (
-          <Button type="button" variant="ghost" size="sm" onClick={handleCopy}>
-            {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-            <span>{copied ? m.common_state_copied() : m.common_action_copy()}</span>
-          </Button>
-        )}
+  const downloadLabel = downloading
+    ? m.common_action_cancel()
+    : (fileDownloadStatusText(download.state) ?? m.nav_download())
+  const copyLabel = copyState === "copied"
+    ? m.common_state_copied()
+    : copyState === "failed"
+      ? m.community_messages_html_preview_copy_failed()
+      : m.common_action_copy()
+  const actions = (
+    <>
+      {preview && (
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
           size="sm"
-          onClick={() => downloading ? download.cancel() : void download.start()}
+          onClick={() => void runCopy(() => copyTextToClipboard(preview.text))}
         >
-          {downloading
-            ? <LoaderCircle aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
-            : <Download className="size-3.5" />}
-          <span>{downloading ? m.common_action_cancel() : m.nav_download()}</span>
+          {copyState === "copied" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+          <span>{copyLabel}</span>
         </Button>
-      </div>
-      {sourceQuery.isPending ? (
+      )}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => downloading ? download.cancel() : void download.start()}
+      >
+        {downloading
+          ? <LoaderCircle aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
+          : <Download className="size-3.5" />}
+        <span>{downloadLabel}</span>
+      </Button>
+    </>
+  )
+  const loading = preview === undefined && (sourceQuery.isPending || sourceQuery.isFetching)
+  const content = (
+    <div className={cn("flex size-full min-h-0 flex-1 flex-col overflow-hidden bg-background", modal && "pt-20")}>
+      {!modal && (
+        <div className="flex shrink-0 items-center justify-end gap-2 px-3 py-2">
+          {actions}
+        </div>
+      )}
+      {loading ? (
         <div role="status" className="flex flex-1 items-center justify-center p-4 text-muted-foreground">
           <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
         </div>
       ) : sourceQuery.isError ? (
-        <HtmlPreviewErrorState onRetry={() => void sourceQuery.refetch()} />
+        <HtmlPreviewErrorState
+          message={m.community_messages_html_preview_source_failed()}
+          onRetry={() => void sourceQuery.refetch()}
+        />
       ) : (
-        <ScrollArea orientation="both" className="min-h-0 flex-1 bg-background font-mono text-xs leading-relaxed">
-          <pre className="p-4 whitespace-pre select-text text-foreground">{content}</pre>
-        </ScrollArea>
+        <>
+          {preview?.truncated && (
+            <p role="status" className="shrink-0 bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
+              {m.community_messages_html_preview_source_truncated()}
+            </p>
+          )}
+          <ScrollArea orientation="both" className="min-h-0 flex-1 bg-background font-mono text-xs leading-relaxed">
+            <pre className="p-4 whitespace-pre select-text text-foreground">{preview?.text}</pre>
+          </ScrollArea>
+        </>
       )}
     </div>
   )
+
+  if (modal) {
+    return (
+      <MessageBlockFullscreenModal
+        open={modal.open}
+        onOpenChange={modal.onOpenChange}
+        title={attachment.name}
+        blockKind="code"
+        toolbarControls={actions}
+      >
+        {content}
+      </MessageBlockFullscreenModal>
+    )
+  }
+  return content
 }
 
 function openHtmlSourcePane(
@@ -162,15 +212,17 @@ function openHtmlSourcePane(
     key: `attachment:${attachment.id}:source`,
     title: attachment.name,
     icon: "code",
-    body: <HtmlSourcePane attachment={attachment} initialSource={initialSource} />,
+    body: <HtmlSourceView attachment={attachment} initialSource={initialSource} />,
   })
 }
 
 function HtmlPreviewErrorState({
+  message,
   onRetry,
   onViewSource,
   inline,
 }: {
+  message?: string
   onRetry: () => void
   onViewSource?: () => void
   inline?: boolean
@@ -185,7 +237,7 @@ function HtmlPreviewErrorState({
           : "flex size-full flex-wrap items-center justify-center gap-3 p-4 text-sm text-muted-foreground",
       )}
     >
-      <span>{m.community_messages_html_preview_failed()}</span>
+      <span>{message ?? m.community_messages_html_preview_failed()}</span>
       <div className="flex items-center gap-2">
         {onViewSource && (
           <Button type="button" variant="ghost" size="sm" onClick={onViewSource}>
@@ -396,7 +448,7 @@ function usePreviewSource(attachment: FileAttachment & { id: string }, mounted: 
     queryKey: applicationKey(owner, "html-preview-source", id, attachment.url),
     enabled: mounted && useSandbox,
     staleTime: Infinity,
-    gcTime: HTML_PREVIEW_SOURCE_GC_TIME_MS,
+    gcTime: workerFallbackAllowed ? HTML_PREVIEW_SOURCE_GC_TIME_MS : 0,
     retry: false,
     initialData: memorySource,
     queryFn: ({ signal }) => {
@@ -493,20 +545,22 @@ const LazyAnnotateSidepanelShell = createPreloadableLazy(
 ).Component
 
 function HtmlPaneDocument({
-  attachment, initialAttempt, sourceMessageId = null, sourceMessageSeq = null, sourceChannelId = null,
+  attachment,
+  initialAttempt,
+  openPane,
+  sourceMessageId = null,
+  sourceMessageSeq = null,
+  sourceChannelId = null,
 }: {
   attachment: FileAttachment & { id: string }
   initialAttempt: string | number
+  openPane: NonNullable<ReturnType<typeof useOpenDesktopPane>>
   sourceMessageId?: string | null
   sourceMessageSeq?: number | null
   sourceChannelId?: string | null
 }) {
-  const openPane = useOpenDesktopPane()
   const src = usePreviewSource(attachment, true, initialAttempt)
   const [readyUrl, setReadyUrl] = useState<string | null>(null)
-  const openSource = openPane && attachment.url.trim()
-    ? () => openHtmlSourcePane(openPane, attachment, src.renderHtml)
-    : undefined
   return (
     <LazyAnnotateSidepanelShell
       targetRef={`attachment:${attachment.id}`} telemetrySurface="html_sidepanel" resetKey={src.url}
@@ -517,7 +571,7 @@ function HtmlPaneDocument({
         <HtmlPreviewFullscreenFrame
           name={attachment.name} source={src} onRetry={src.refresh}
           onReadyChange={(ready) => setReadyUrl(ready ? src.url : null)} annotate={bindings}
-          onViewSource={openSource}
+          onViewSource={() => openHtmlSourcePane(openPane, attachment, src.renderHtml)}
         />
       )}
     </LazyAnnotateSidepanelShell>
@@ -634,7 +688,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
         body: (
           <HtmlPaneDocument
             key={JSON.stringify([id, attachment.url, initialAttempt])}
-            attachment={attachment} initialAttempt={initialAttempt}
+            attachment={attachment} initialAttempt={initialAttempt} openPane={openPane}
             sourceMessageId={messageId ?? null} sourceMessageSeq={messageSeq ?? null}
             sourceChannelId={sourceChannelId}
           />
@@ -779,14 +833,11 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
         )}
       </MessageBlockFullscreenModal>
       {sourceOpen && (
-        <MessageBlockFullscreenModal
-          open={sourceOpen}
-          onOpenChange={setSourceOpen}
-          title={attachment.name}
-          blockKind="code"
-        >
-          <HtmlSourcePane attachment={attachment} initialSource={renderHtml} />
-        </MessageBlockFullscreenModal>
+        <HtmlSourceView
+          attachment={attachment}
+          initialSource={renderHtml}
+          modal={{ open: sourceOpen, onOpenChange: setSourceOpen }}
+        />
       )}
     </div>
   )
