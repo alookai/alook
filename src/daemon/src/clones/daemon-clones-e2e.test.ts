@@ -289,6 +289,7 @@ interface CloneDaemonOptions {
   parentWakeConfig?: ReturnType<typeof makeRuntimeConfig>;
   getFollows?: () => Record<string, DaemonFollowedChannelEntry[]> | unknown[];
   getMarkedBotIds?: () => string[];
+  handleBotsHttp?: (res: http.ServerResponse) => void;
   channelFollowClock?: CreateDaemonOptions["channelFollowClock"];
   beforeSessionOpen?: (args: { runtimeConfig?: ReturnType<typeof makeRuntimeConfig> }) => void;
   onSessionCreated?: (info: {
@@ -326,7 +327,10 @@ async function setupManualCloneDaemon(options?: CloneDaemonOptions) {
   };
   const server = http.createServer((req, res) => {
     req.resume();
-    if (req.url === "/api/community/daemon/bots") return jsonRes(res, { bots: [{ ...bot, runtime, modelName }] });
+    if (req.url === "/api/community/daemon/bots") {
+      if (options?.handleBotsHttp) return options.handleBotsHttp(res);
+      return jsonRes(res, { bots: [{ ...bot, runtime, modelName }] });
+    }
     if (req.url === "/api/community/daemon/enroll-agent") {
       return jsonRes(res, { runnerKey: options?.runnerKey ?? "rk_parent" });
     }
@@ -1846,5 +1850,304 @@ describe("createDaemon — merge local clones working status and token usage int
       expect(bound.sentPrompts.some((p) => p.includes("/.dm/renamed#0001/#7"))).toBe(true),
     );
     expect(mainPromptCount()).toBe(mainPromptsAfterCreate);
+  });
+
+  it("A-P1-2: hydrates bot:added runtime via ensureBotRuntime or cmd.config fallback on sidechat wake", async () => {
+    let botsMode: "initial" | "fail_hydrate" | "hydrated" | "always_500" = "initial";
+    let botsRequests = 0;
+    const baseBot = {
+      id: "bot-parent",
+      name: "HelperBot",
+      discriminator: "0001",
+      description: "Parent bot",
+      ownerName: "owner",
+      ownerDiscriminator: "0001",
+      runtime: "codex-cli",
+      modelName: "gpt-5",
+    };
+    const freshBot = {
+      id: "bot-fresh",
+      name: "FreshBot",
+      discriminator: "0002",
+      description: "Added online",
+      ownerName: "owner",
+      ownerDiscriminator: "0001",
+      runtime: "codex-cli",
+      modelName: "gpt-5",
+    };
+    const { currentWs, sessions } = await setupManualCloneDaemon({
+      handleBotsHttp: (res) => {
+        botsRequests += 1;
+        if (botsMode === "fail_hydrate") {
+          botsMode = "hydrated";
+          res.writeHead(500, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "transient_hydrate_error" }));
+          return;
+        }
+        if (botsMode === "always_500") {
+          res.writeHead(500, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "bots_endpoint_down" }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            bots: botsMode === "hydrated" ? [baseBot, freshBot] : [baseBot],
+          }),
+        );
+      },
+    });
+
+    // 1. bot:added arrives while hydrateAddedBot fails once (HTTP 500) -> runtime stays undefined.
+    const reqsBeforeAdd = botsRequests;
+    botsMode = "fail_hydrate";
+    currentWs().pushFrame({
+      type: "bot:added",
+      botId: "bot-fresh",
+      name: "FreshBot",
+      discriminator: "0002",
+      description: "Added online",
+      ownerName: "owner",
+      ownerDiscriminator: "0001",
+    });
+    await vi.waitFor(() => expect(botsRequests).toBeGreaterThan(reqsBeforeAdd));
+
+    // Sidechat wake arrives: ensureBotRuntime re-fetches /bots, hydrates runtime, opens clone cleanly.
+    currentWs().pushFrame({
+      type: "agent:wake",
+      agentId: "bot-fresh",
+      launchId: "l-fresh-sc-1",
+      config: makeRuntimeConfig({ runtime: "codex-cli" }),
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/.dm/owner#0001/#42",
+        channelId: "ch_dm_fresh_42",
+        latestSeq: 1,
+      },
+    });
+    await vi.waitFor(() =>
+      expect(
+        sessions.some((s) => s.isClone && s.sentPrompts[0]?.includes("/.dm/owner#0001/#42")),
+      ).toBe(true),
+    );
+    await vi.waitFor(() =>
+      expect(currentWs().sent).toContainEqual(
+        expect.objectContaining({
+          type: "agent_wake_ack",
+          agentId: "bot-fresh",
+          launchId: "l-fresh-sc-1",
+          status: "ok",
+        }),
+      ),
+    );
+
+    // 2. Second bot:added while /bots stays 500 -> cmd.config fallback still opens sidechat clone!
+    botsMode = "always_500";
+    currentWs().pushFrame({
+      type: "bot:added",
+      botId: "bot-fallback",
+      name: "FallbackBot",
+      discriminator: "0003",
+      description: "Fallback online",
+      ownerName: "owner",
+      ownerDiscriminator: "0001",
+    });
+    currentWs().pushFrame({
+      type: "agent:wake",
+      agentId: "bot-fallback",
+      launchId: "l-fallback-sc-1",
+      config: makeRuntimeConfig({
+        runtime: "codex-cli",
+        model: { kind: "named", name: "gpt-5" },
+      }),
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/.dm/owner#0001/#43",
+        channelId: "ch_dm_fallback_43",
+        latestSeq: 1,
+      },
+    });
+    await vi.waitFor(() =>
+      expect(
+        sessions.some((s) => s.isClone && s.sentPrompts[0]?.includes("/.dm/owner#0001/#43")),
+      ).toBe(true),
+    );
+    await vi.waitFor(() =>
+      expect(currentWs().sent).toContainEqual(
+        expect.objectContaining({
+          type: "agent_wake_ack",
+          agentId: "bot-fallback",
+          launchId: "l-fallback-sc-1",
+          status: "ok",
+        }),
+      ),
+    );
+  });
+
+  it(
+    "A-P1-2: direct createDaemonLocalCloneRuntime openSession invokes ensureBotRuntime and honors isStopping",
+    async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-clone-ensure-rt-"));
+    try {
+      const broker = new CredentialBroker({
+        upstreamBaseUrl: "http://127.0.0.1:1",
+        voucherDir: path.join(tmpDir, "vouchers"),
+      });
+      let hydrated = false;
+      let stopping = false;
+      const ensureBotRuntime = vi.fn(async () => {
+        hydrated = true;
+      });
+      const opened: string[] = [];
+      const localClones = createDaemonLocalCloneRuntime({
+        stateRootDir: tmpDir,
+        broker,
+        capabilities: ["read", "send"],
+        agentCliPath: undefined,
+        workdirFor: (id) => path.join(tmpDir, "workdirs", id),
+        daemonSessionFactory: async ({ agentId, ctx, runtimeConfig }) => {
+          opened.push(`${agentId}:${runtimeConfig?.runtime ?? "none"}`);
+          fs.mkdirSync(ctx.workingDirectory, { recursive: true });
+          const preMinted = ctx.credentialProxy!.preMintedVoucher!;
+          return new ManualDaemonSession({
+            id: `direct-${opened.length}`,
+            workingDirectory: ctx.workingDirectory,
+            voucherFile: preMinted.voucherFile,
+            isClone: true,
+            autoComplete: true,
+          }) as unknown as DaemonAgentSession;
+        },
+        getBot: () => ({
+          name: "DirectBot",
+          discriminator: "0009",
+          description: "Direct",
+          ownerName: "owner",
+          ownerDiscriminator: "0001",
+          ...(hydrated ? { runtime: "codex-cli", modelName: "gpt-5" } : {}),
+        }),
+        ensureBotRuntime,
+        isStopping: () => stopping,
+        getEnrolledKey: () => "rk_direct",
+        deliverLocalMessage: async () => true,
+        getManager: () => null,
+        log: {
+          debug: () => {},
+          info: () => {},
+          warn: () => {},
+          error: () => {},
+          child: function child() { return this; },
+        },
+      });
+      localClones.setProxyUrl("http://127.0.0.1:1");
+
+      // 1. Unhydrated bot triggers ensureBotRuntime inside openSession and succeeds.
+      const ok = await localClones.runtime.wakeOrCreateSidechatClone(
+        "bot-direct",
+        "ch_direct_1",
+        "/.dm/owner#0001/#99",
+        1,
+      );
+      expect(ok).toBe(true);
+      expect(ensureBotRuntime).toHaveBeenCalledWith("bot-direct");
+      expect(opened).toEqual(["bot-direct:codex-cli"]);
+
+      // 2. Stopping while ensureBotRuntime is awaiting aborts cleanly without opening a session.
+      hydrated = false;
+      ensureBotRuntime.mockImplementationOnce(async () => {
+        stopping = true;
+      });
+      await expect(
+        localClones.runtime.wakeOrCreateSidechatClone(
+          "bot-direct",
+          "ch_direct_2",
+          "/.dm/owner#0001/#100",
+          1,
+        ),
+      ).rejects.toThrow(/daemon stopping while opening local clone/);
+      expect(opened).toHaveLength(1);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("R1 P1-1: bot:removed mid-ensureBotRuntime fails sidechat wake with bot_unknown and 0 main fallback", async () => {
+    let botsMode: "initial" | "fail_hydrate" | "hold_ensure" = "initial";
+    let releaseHeldEnsure: (() => void) | null = null;
+    let botsRequests = 0;
+    const baseBot = {
+      id: "bot-parent",
+      name: "HelperBot",
+      discriminator: "0001",
+      description: "Parent bot",
+      ownerName: "owner",
+      ownerDiscriminator: "0001",
+      runtime: "codex-cli",
+      modelName: "gpt-5",
+    };
+    const { currentWs, sessions } = await setupManualCloneDaemon({
+      handleBotsHttp: (res) => {
+        botsRequests += 1;
+        if (botsMode === "fail_hydrate") {
+          botsMode = "hold_ensure";
+          res.writeHead(500, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "hydrate_failed" }));
+          return;
+        }
+        if (botsMode === "hold_ensure") {
+          releaseHeldEnsure = () => {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ bots: [baseBot] }));
+          };
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ bots: [baseBot] }));
+      },
+    });
+
+    const reqsBeforeAdd = botsRequests;
+    botsMode = "fail_hydrate";
+    currentWs().pushFrame({
+      type: "bot:added",
+      botId: "bot-doomed",
+      name: "DoomedBot",
+      discriminator: "0004",
+      description: "Removed mid-ensure",
+      ownerName: "owner",
+      ownerDiscriminator: "0001",
+    });
+    await vi.waitFor(() => expect(botsRequests).toBeGreaterThan(reqsBeforeAdd));
+
+    const sessionsBeforeWake = sessions.length;
+    currentWs().pushFrame({
+      type: "agent:wake",
+      agentId: "bot-doomed",
+      launchId: "l-doomed-sc-1",
+      config: makeRuntimeConfig({ runtime: "codex-cli" }),
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/.dm/owner#0001/#77",
+        channelId: "ch_dm_doomed_77",
+        latestSeq: 1,
+      },
+    });
+    await vi.waitFor(() => expect(releaseHeldEnsure).not.toBeNull());
+
+    // Remove the bot while ensureBotRuntime is in-flight, then release /bots response.
+    currentWs().pushFrame({ type: "bot:removed", botId: "bot-doomed", reason: "deleted" });
+    releaseHeldEnsure!();
+
+    await vi.waitFor(() =>
+      expect(currentWs().sent).toContainEqual(
+        expect.objectContaining({
+          type: "agent_wake_ack",
+          agentId: "bot-doomed",
+          launchId: "l-doomed-sc-1",
+          status: "error",
+          error: expect.objectContaining({ code: "bot_unknown" }),
+        }),
+      ),
+    );
+    expect(sessions).toHaveLength(sessionsBeforeWake);
   });
 });

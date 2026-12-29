@@ -30,7 +30,7 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import { createBatchPlan, runBatch } from "../../batch";
 import { buildChannelIdAuthQuery } from "../../../community/kernel/authorize";
-import { jsonTextSet } from "../json-set";
+import { inJsonTextSetSql, jsonTextSet } from "../json-set";
 import { applyFlatChannelReadableFilter, createAuthorVisibleBotPlan } from "./channel-readable-sql";
 import { serializeBlockedByIds } from "./mark";
 
@@ -122,17 +122,21 @@ export function buildDeleteBotTaskEventsForUsersInServerChannels(
 
 export function buildDeleteBotTaskEventsForUsersInChannelTree(
   db: Database,
-  channelId: string,
+  channelId: string | readonly string[],
   childIds: SQLWrapper,
   userId: string,
   removedUserIds: readonly string[],
   cascadeGuards: readonly SQL[],
 ) {
+  const topIds = Array.isArray(channelId) ? channelId : [channelId];
   return db.delete(communityBotTaskEvent).where(and(
     removedUserIds.length > 1
       ? inArray(communityBotTaskEvent.botId, jsonTextSet(db, removedUserIds))
       : eq(communityBotTaskEvent.botId, userId),
-    or(eq(communityBotTaskEvent.channelId, channelId), inArray(communityBotTaskEvent.channelId, childIds)),
+    or(
+      inJsonTextSetSql(communityBotTaskEvent.channelId, topIds),
+      inArray(communityBotTaskEvent.channelId, childIds),
+    ),
     ...cascadeGuards,
   ));
 }

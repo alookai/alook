@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_CONTRACT_HEADER,
+  encodeCommunityUserTargetPathSegment,
   HUMAN_STATUS_PRESETS,
   parseMessageDeliveryBatch,
   pickMaskedBotStatus,
@@ -1140,17 +1141,25 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       VALUES ('msg_gdm_th_bot_1', 'bot_stealth', 'hello group thread', 'gdm_th_egress', 'default', 1, '2026-12-16T00:07:00Z');
     `)
 
-    const assertBotProfileMasked = (profiles: Array<Record<string, unknown>>, label: string) => {
+    const assertBotProfileMasked = (
+      profiles: Array<Record<string, unknown>>,
+      label: string,
+      opts?: { compact?: boolean },
+    ) => {
       const botProfile = profiles.find((p) => p.id === "bot_stealth")
       expect(botProfile, `${label}: bot_stealth profile present`).toBeDefined()
       expect(botProfile, `${label}: masked human fields`).toMatchObject({
         id: "bot_stealth",
         kind: "human",
-        aboutMe: "",
+        ...(opts?.compact ? {} : { aboutMe: "" }),
         avatar: "/api/community/users/bot_stealth/avatar?v=3",
         statusEmoji: preset.statusEmoji,
         statusText: preset.statusText,
       })
+      if (opts?.compact) {
+        expect("aboutMe" in botProfile!, `${label}: compact omits aboutMe`).toBe(false)
+        expect("bannerColor" in botProfile!, `${label}: compact omits bannerColor`).toBe(false)
+      }
       expect(botProfile?.ownerUserId, `${label}: no ownerUserId`).toBeUndefined()
       expect(botProfile?.botRuntime, `${label}: no botRuntime`).toBeUndefined()
     }
@@ -1208,6 +1217,7 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
     assertBotProfileMasked(
       projectedForOutsider.memberPreviews as unknown as Array<Record<string, unknown>>,
       "projectGroupDmConversation(outsider_u)",
+      { compact: true },
     )
 
     // 3. GET /channels/:id/posters: hidden bot masks as "human" for non-owners, reveals as "bot" for owner,
@@ -2021,6 +2031,360 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         );
       `)
     }
+    },
+  )
+
+  it(
+    "A-P0-1: real humans (with/without profile row) and hidden bots emit byte-identical profile key sets",
+    async () => {
+      const db = createDb(d1Wrap.d1)
+      const stamp = new Date().toISOString()
+      sqlite.exec(`
+        INSERT OR REPLACE INTO user (
+          id, name, email, emailVerified, image, avatarVersion,
+          createdAt, updatedAt, discriminator, isBot, ownerUserId, deletedAt
+        ) VALUES
+          ('human_noprofile', 'NoProfHuman', 'noprof@hmb.test', 1, NULL, 0,
+           '${stamp}', '${stamp}', '2101', 0, NULL, NULL),
+          ('human_withprofile', 'WithProfHuman', 'withprof@hmb.test', 1, NULL, 1,
+           '${stamp}', '${stamp}', '2102', 0, NULL, NULL);
+        DELETE FROM community_user_profile WHERE user_id = 'human_noprofile';
+        INSERT OR REPLACE INTO community_user_profile (
+          user_id, about_me, banner_color, status_emoji, status_text
+        ) VALUES
+          ('human_withprofile', 'Human bio', '#224466', '☕', 'Coffee');
+        INSERT OR REPLACE INTO community_server_member (
+          id, server_id, user_id, role, hide_my_bots, joined_at
+        ) VALUES
+          ('sm_np', 'srv_hidden', 'human_noprofile', 'member', 1, '${stamp}'),
+          ('sm_wp', 'srv_hidden', 'human_withprofile', 'member', 1, '${stamp}');
+        INSERT OR REPLACE INTO community_channel (
+          id, server_id, category_id, name, type, created_at
+        ) VALUES
+          ('ch_iso_srv', 'srv_hidden', 'cat_priv', 'iso-srv', 'text', '${stamp}'),
+          ('dm_iso_np', NULL, NULL, NULL, 'dm', '${stamp}'),
+          ('dm_iso_wp', NULL, NULL, NULL, 'dm', '${stamp}'),
+          ('dm_iso_bot', NULL, NULL, NULL, 'dm', '${stamp}'),
+          ('gdm_iso', NULL, NULL, 'iso-group', 'group_dm', '${stamp}');
+        INSERT OR REPLACE INTO community_channel_member (
+          id, channel_id, user_id, relation, added_at
+        ) VALUES
+          ('cm_iso_0', 'ch_iso_srv', 'stranger_u', 'access', '${stamp}'),
+          ('cm_iso_0a', 'ch_iso_srv', 'human_noprofile', 'access', '${stamp}'),
+          ('cm_iso_0b', 'ch_iso_srv', 'human_withprofile', 'access', '${stamp}'),
+          ('cm_iso_0c', 'ch_iso_srv', 'bot_stealth', 'access', '${stamp}'),
+          ('cm_iso_1', 'dm_iso_np', 'stranger_u', 'access', '${stamp}'),
+          ('cm_iso_2', 'dm_iso_np', 'human_noprofile', 'access', '${stamp}'),
+          ('cm_iso_3', 'dm_iso_wp', 'stranger_u', 'access', '${stamp}'),
+          ('cm_iso_4', 'dm_iso_wp', 'human_withprofile', 'access', '${stamp}'),
+          ('cm_iso_5', 'dm_iso_bot', 'stranger_u', 'access', '${stamp}'),
+          ('cm_iso_6', 'dm_iso_bot', 'bot_stealth', 'access', '${stamp}'),
+          ('cm_iso_7', 'gdm_iso', 'stranger_u', 'access', '${stamp}'),
+          ('cm_iso_8', 'gdm_iso', 'human_noprofile', 'access', '${stamp}'),
+          ('cm_iso_9', 'gdm_iso', 'human_withprofile', 'access', '${stamp}'),
+          ('cm_iso_10', 'gdm_iso', 'bot_stealth', 'access', '${stamp}');
+        INSERT OR REPLACE INTO community_message (
+          id, author_id, content, channel_id, type, seq, created_at
+        ) VALUES
+          ('msg_iso_np', 'human_noprofile', 'hi np', 'ch_iso_srv', 'default', 1, '${stamp}'),
+          ('msg_iso_wp', 'human_withprofile', 'hi wp', 'ch_iso_srv', 'default', 2, '${stamp}'),
+          ('msg_iso_bot', 'bot_stealth', 'hi bot', 'ch_iso_srv', 'default', 3, '${stamp}');
+      `)
+
+      const keysOf = (obj: Record<string, unknown>) => Object.keys(obj).sort()
+      try {
+        // 1. GET /channels/:id/members (server channel & Group DM)
+        for (const channelId of ["ch_iso_srv", "gdm_iso"]) {
+          const body = await expectJson<{ profiles: Array<Record<string, unknown>> }>(
+            await humanReq(
+              "tok-stranger",
+              `/api/community/channels/${channelId}/members?relation=access`,
+            ),
+          )
+          const np = body.profiles.find((p) => p.id === "human_noprofile")!
+          const wp = body.profiles.find((p) => p.id === "human_withprofile")!
+          const hb = body.profiles.find((p) => p.id === "bot_stealth")!
+          expect(np).toBeDefined()
+          expect(wp).toBeDefined()
+          expect(hb).toBeDefined()
+          expect(keysOf(hb)).toEqual(keysOf(np))
+          expect(keysOf(hb)).toEqual(keysOf(wp))
+          expect("aboutMe" in hb).toBe(false)
+          expect("bannerColor" in hb).toBe(false)
+        }
+
+        // 2. GET /users/me/dms (1:1 DM & Group DM memberPreviews)
+        const dmsBody = await expectJson<{
+          conversations: Array<{
+            id: string
+            kind?: string
+            profile?: Record<string, unknown>
+            memberPreviews?: Array<Record<string, unknown>>
+          }>
+        }>(await humanReq("tok-stranger", "/api/community/users/me/dms"))
+        const dmNp = dmsBody.conversations.find((c) => c.id === "dm_iso_np")?.profile
+        const dmWp = dmsBody.conversations.find((c) => c.id === "dm_iso_wp")?.profile
+        const dmHb = dmsBody.conversations.find((c) => c.id === "dm_iso_bot")?.profile
+        expect(dmNp).toBeDefined()
+        expect(dmWp).toBeDefined()
+        expect(dmHb).toBeDefined()
+        expect(keysOf(dmHb!)).toEqual(keysOf(dmNp!))
+        expect(keysOf(dmHb!)).toEqual(keysOf(dmWp!))
+        expect("aboutMe" in dmHb!).toBe(false)
+        expect("bannerColor" in dmHb!).toBe(false)
+
+        const gdm = dmsBody.conversations.find((c) => c.id === "gdm_iso")
+        const gpNp = gdm?.memberPreviews?.find((p) => p.id === "human_noprofile")
+        const gpWp = gdm?.memberPreviews?.find((p) => p.id === "human_withprofile")
+        const gpHb = gdm?.memberPreviews?.find((p) => p.id === "bot_stealth")
+        expect(gpNp).toBeDefined()
+        expect(gpWp).toBeDefined()
+        expect(gpHb).toBeDefined()
+        expect(keysOf(gpHb!)).toEqual(keysOf(gpNp!))
+        expect(keysOf(gpHb!)).toEqual(keysOf(gpWp!))
+        expect("aboutMe" in gpHb!).toBe(false)
+        expect("bannerColor" in gpHb!).toBe(false)
+
+        // 3. GET /channels/:id/messages
+        const msgsBody = await expectJson<{ profiles: Array<Record<string, unknown>> }>(
+          await humanReq("tok-stranger", "/api/community/channels/ch_iso_srv/messages"),
+        )
+        const mNp = msgsBody.profiles.find((p) => p.id === "human_noprofile")!
+        const mWp = msgsBody.profiles.find((p) => p.id === "human_withprofile")!
+        const mHb = msgsBody.profiles.find((p) => p.id === "bot_stealth")!
+        expect(keysOf(mHb)).toEqual(keysOf(mNp))
+        expect(keysOf(mHb)).toEqual(keysOf(mWp))
+
+        // 4. Real-time MESSAGE_CREATE (slow path hydrateBrowserMessage + fast path authorResourceProfile)
+        const slowProfiles = await Promise.all(
+          ["msg_iso_np", "msg_iso_wp", "msg_iso_bot"].map(async (mid) => {
+            const core = await loadCommittedMessageCore(db, mid, {})
+            const built = await hydrateBrowserMessage(db, core, 26)
+            return built.messageEvent.profiles[0] as unknown as Record<string, unknown>
+          }),
+        )
+        expect(keysOf(slowProfiles[2]!)).toEqual(keysOf(slowProfiles[0]!))
+        expect(keysOf(slowProfiles[2]!)).toEqual(keysOf(slowProfiles[1]!))
+
+        const fastProfiles = await Promise.all(
+          [
+            { id: "human_noprofile", kind: "human" as const },
+            { id: "human_withprofile", kind: "human" as const },
+            { id: "bot_stealth", kind: "bot" as const },
+          ].map(async ({ id, kind }) => {
+            const created = await queries.communityMessage.createMessage(db, {
+              authorId: id,
+              authorKind: kind,
+              channelId: "ch_iso_srv",
+              content: `fast ${id}`,
+              includeAuthorProfile: true,
+            })
+            const projected = await createActorEgress(db, "").projectCommittedMessageProfiles({
+              channel: { serverId: "srv_hidden", type: "text" },
+              authorId: id,
+              authorResourceProfile: created.authorProfile!.resourceProfile,
+              requiredProfileIds: [id],
+              contentUserIds: ["stranger_u", id],
+            })
+            return projected[0] as unknown as Record<string, unknown>
+          }),
+        )
+        expect(keysOf(fastProfiles[2]!)).toEqual(keysOf(fastProfiles[0]!))
+        expect(keysOf(fastProfiles[2]!)).toEqual(keysOf(fastProfiles[1]!))
+        expect(keysOf(fastProfiles[2]!)).toEqual(keysOf(slowProfiles[0]!))
+      } finally {
+        sqlite.exec(`
+          DELETE FROM community_message WHERE channel_id = 'ch_iso_srv';
+          DELETE FROM community_channel_member WHERE id LIKE 'cm_iso_%';
+          DELETE FROM community_channel WHERE id IN (
+            'ch_iso_srv', 'dm_iso_np', 'dm_iso_wp', 'dm_iso_bot', 'gdm_iso'
+          );
+          DELETE FROM community_server_member WHERE id IN ('sm_np', 'sm_wp');
+          DELETE FROM community_user_profile WHERE user_id IN ('human_noprofile', 'human_withprofile');
+          DELETE FROM user WHERE id IN ('human_noprofile', 'human_withprofile');
+        `)
+      }
+    },
+  )
+
+  it(
+    "A-P0-2: POST /users/:userId/block emits zero PROFILE_UPDATE/STATUS_UPDATE for non-friend hidden bot",
+    async () => {
+      const stamp = new Date().toISOString()
+      sqlite.exec(`
+        INSERT OR REPLACE INTO user (
+          id, name, email, emailVerified, image, avatarVersion,
+          createdAt, updatedAt, discriminator, isBot, ownerUserId, deletedAt
+        ) VALUES (
+          'blk_iso_u', 'BlkTester', 'blkiso@hmb.test', 1, NULL, 0,
+          '${stamp}', '${stamp}', '2201', 0, NULL, NULL
+        );
+        INSERT OR REPLACE INTO session (
+          id, token, userId, expiresAt, createdAt, updatedAt, ipAddress, userAgent
+        ) VALUES (
+          's-blk-iso', 'tok-blk-iso', 'blk_iso_u', '${futureIso}', '${stamp}', '${stamp}', NULL, NULL
+        );
+      `)
+      const extractEventTypesForUser = (userId: string) => {
+        const userSeg = encodeCommunityUserTargetPathSegment(userId)
+        return getWsPayloads()
+          .flatMap((entry) => {
+            const b = entry.body as {
+              deliveries?: Array<{ userId: string; event: { type?: string } }>
+              userIds?: string[]
+              message?: { type?: string }
+              type?: string
+            } | null
+            if (b && Array.isArray(b.deliveries)) {
+              return b.deliveries
+                .filter((d) => d.userId === userId)
+                .map((d) => d.event.type ?? "")
+            }
+            if (b && Array.isArray(b.userIds) && b.userIds.includes(userId) && b.message?.type) {
+              return [b.message.type]
+            }
+            if (entry.url.endsWith(`/${userSeg}`) && b?.type) {
+              return [b.type]
+            }
+            return []
+          })
+          .sort()
+      }
+
+      try {
+        // 1. Block stranger human -> ONLY friend.block
+        getWsPayloads().length = 0
+        await expectJson(
+          await humanReq("tok-blk-iso", "/api/community/users/stranger_u/block", "POST"),
+          200,
+        )
+        const strangerHumanEvents = extractEventTypesForUser("blk_iso_u")
+        expect(strangerHumanEvents).toEqual([WS_EVENTS.FRIEND_BLOCK])
+
+        // 2. Block stranger hidden bot -> ONLY friend.block (identical to stranger human)
+        getWsPayloads().length = 0
+        await expectJson(
+          await humanReq("tok-blk-iso", "/api/community/users/bot_stealth/block", "POST"),
+          200,
+        )
+        const strangerBotEvents = extractEventTypesForUser("blk_iso_u")
+        expect(strangerBotEvents).toEqual(strangerHumanEvents)
+        expect(strangerBotEvents).not.toContain(WS_EVENTS.PROFILE_UPDATE)
+        expect(strangerBotEvents).not.toContain(WS_EVENTS.STATUS_UPDATE)
+
+        // 2b. Idempotent already-blocked retry -> STILL ONLY friend.block
+        getWsPayloads().length = 0
+        await expectJson(
+          await humanReq("tok-blk-iso", "/api/community/users/bot_stealth/block", "POST"),
+          200,
+        )
+        const reblockBotEvents = extractEventTypesForUser("blk_iso_u")
+        expect(reblockBotEvents).toEqual([WS_EVENTS.FRIEND_BLOCK])
+
+        // Clean up blocks before pending-request and accepted-friend tests
+        await expectJson(
+          await humanReq("tok-blk-iso", "/api/community/users/stranger_u/unblock", "POST"),
+          200,
+        )
+        await expectJson(
+          await humanReq("tok-blk-iso", "/api/community/users/bot_stealth/unblock", "POST"),
+          200,
+        )
+
+        // 2c. Block hidden bot with pending owner-approval request -> STILL ONLY friend.block
+        sqlite.exec(`
+          INSERT INTO community_friendship (
+            id, requester_id, addressee_id, status, needs_owner_approval, created_at, updated_at
+          ) VALUES (
+            'fr_blk_pend', 'blk_iso_u', 'bot_stealth', 'pending', 'owner_u', '${stamp}', '${stamp}'
+          );
+        `)
+        getWsPayloads().length = 0
+        await expectJson(
+          await humanReq("tok-blk-iso", "/api/community/users/bot_stealth/block", "POST"),
+          200,
+        )
+        const pendingBotEvents = extractEventTypesForUser("blk_iso_u")
+        expect(pendingBotEvents).toEqual([WS_EVENTS.FRIEND_BLOCK])
+        await expectJson(
+          await humanReq("tok-blk-iso", "/api/community/users/bot_stealth/unblock", "POST"),
+          200,
+        )
+
+        // 3. Block accepted-friend hidden bot -> STILL emits scrubbed PROFILE_UPDATE + STATUS_UPDATE
+        sqlite.exec(`
+          INSERT INTO community_friendship (
+            id, requester_id, addressee_id, status, created_at, updated_at
+          ) VALUES ('fr_blk_acc', 'blk_iso_u', 'bot_stealth', 'accepted', '${stamp}', '${stamp}');
+        `)
+        getWsPayloads().length = 0
+        await expectJson(
+          await humanReq("tok-blk-iso", "/api/community/users/bot_stealth/block", "POST"),
+          200,
+        )
+        const acceptedBotEvents = extractEventTypesForUser("blk_iso_u")
+        expect(acceptedBotEvents).toContain(WS_EVENTS.FRIEND_BLOCK)
+        expect(acceptedBotEvents).toContain(WS_EVENTS.PROFILE_UPDATE)
+        expect(acceptedBotEvents).toContain(WS_EVENTS.STATUS_UPDATE)
+      } finally {
+        sqlite.exec(`
+          DELETE FROM community_friendship
+          WHERE requester_id = 'blk_iso_u' OR addressee_id = 'blk_iso_u';
+          DELETE FROM session WHERE id = 's-blk-iso';
+          DELETE FROM user WHERE id = 'blk_iso_u';
+        `)
+      }
+    },
+  )
+
+  it(
+    "A-P0-3: DELETE /friends/:id emits identical FRIEND_REMOVE to requester for pending hidden bot vs human",
+    async () => {
+      const stamp = new Date().toISOString()
+      const friendRemoveEventsFor = (userId: string) => {
+        const userSeg = encodeCommunityUserTargetPathSegment(userId)
+        return getWsPayloads()
+          .filter((entry) => entry.url.endsWith(`/${userSeg}`))
+          .map((entry) => entry.body as Record<string, unknown> | null)
+          .filter((ev): ev is Record<string, unknown> => ev?.type === WS_EVENTS.FRIEND_REMOVE)
+      }
+
+      sqlite.exec(`
+        INSERT INTO community_friendship (
+          id, requester_id, addressee_id, status, needs_owner_approval, created_at, updated_at
+        ) VALUES
+          ('fr_cancel_human', 'outsider_u', 'stranger_u', 'pending', NULL, '${stamp}', '${stamp}'),
+          ('fr_cancel_bot', 'outsider_u', 'bot_stealth', 'pending', 'owner_u', '${stamp}', '${stamp}');
+      `)
+
+      try {
+        getWsPayloads().length = 0
+        const humanRes = await humanReq("tok-outsider", "/api/community/friends/fr_cancel_human", "DELETE")
+        expect(humanRes.status).toBe(204)
+        const humanRemoves = friendRemoveEventsFor("outsider_u")
+        expect(humanRemoves).toEqual([
+          expect.objectContaining({
+            type: WS_EVENTS.FRIEND_REMOVE,
+            friendshipId: "fr_cancel_human",
+          }),
+        ])
+
+        getWsPayloads().length = 0
+        const botRes = await humanReq("tok-outsider", "/api/community/friends/fr_cancel_bot", "DELETE")
+        expect(botRes.status).toBe(204)
+        const botRemoves = friendRemoveEventsFor("outsider_u")
+        expect(botRemoves).toEqual([
+          expect.objectContaining({
+            type: WS_EVENTS.FRIEND_REMOVE,
+            friendshipId: "fr_cancel_bot",
+          }),
+        ])
+        expect(Object.keys(botRemoves[0]!).sort()).toEqual(Object.keys(humanRemoves[0]!).sort())
+      } finally {
+        sqlite.exec(`
+          DELETE FROM community_friendship WHERE id IN ('fr_cancel_human', 'fr_cancel_bot');
+        `)
+      }
     },
   )
 })

@@ -594,7 +594,24 @@ export function createActorEgress(db: Database, viewerId: string) {
         && requiredProfileIds.length === 1
         && requiredProfileIds[0] === authorResourceProfile.id
       ) {
-        if (authorResourceProfile.kind !== "bot") return [authorResourceProfile]
+        if (authorResourceProfile.kind !== "bot") {
+          return [
+            projectCommunityResourceProfile({
+              id: authorResourceProfile.id,
+              name: authorResourceProfile.name,
+              discriminator: authorResourceProfile.discriminator,
+              image: authorResourceProfile.avatar,
+              avatarVersion: authorResourceProfile.avatarVersion,
+              isBot: false,
+              revealBot: false,
+              aboutMe: authorResourceProfile.aboutMe ?? null,
+              bannerColor: authorResourceProfile.bannerColor ?? null,
+              statusEmoji: authorResourceProfile.statusEmoji ?? null,
+              statusText: authorResourceProfile.statusText ?? null,
+              includeProfileFields: true,
+            }),
+          ]
+        }
         let fastScope: ActorVisibilityScope
         if (isOneToOneDmScope) {
           const dmPeerId =
@@ -621,6 +638,7 @@ export function createActorEgress(db: Database, viewerId: string) {
             isBot: true,
             revealBot: false,
             bannerColor: authorResourceProfile.bannerColor ?? null,
+            includeProfileFields: true,
           }),
         ]
       }

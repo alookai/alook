@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import { HUMAN_STATUS_PRESETS } from "../../src/community/status-presets"
 import { pickMaskedBotStatus } from "../../src/community/actor-egress"
 import * as botFollow from "../../src/db/queries/community/bot-follow"
+import { filterAndMergeRemovedBotFollows } from "../../src/db/queries/community/channel-permission-cleanup"
 import * as inviteQueries from "../../src/db/queries/community/invite"
 import * as machineQueries from "../../src/db/queries/community/machine"
 import * as markQueries from "../../src/db/queries/community/mark"
@@ -10,6 +11,8 @@ import * as memberQueries from "../../src/db/queries/community/member"
 import * as membersResolver from "../../src/db/queries/community/members-resolver"
 import * as threadQueries from "../../src/db/queries/community/thread"
 import * as userProfile from "../../src/db/queries/community/user-profile"
+import { createDb } from "../../src/db"
+import { createBudgetedD1, createMigratedBudgetSqlite } from "../helpers/budget-d1"
 import { createMigratedDb } from "../helpers/migrated-db"
 
 const openMigratedSqlite = () => createMigratedDb()
@@ -783,6 +786,213 @@ describe("hide my bots D1 queries & security invariants", () => {
       expect(remainingPins).toEqual([])
 
       sqlite.close()
+    },
+  )
+
+  it(
+    "A-P1-1: cleanupTightenedServerBotPreferences stays O(1) across 60 unrelated private channels",
+    async () => {
+      const sqlite = createMigratedBudgetSqlite()
+      try {
+        seedFixture(sqlite as unknown as Sqlite.Database)
+        const budgeted = createBudgetedD1(sqlite)
+        const db = createDb(budgeted.d1)
+        const nowIso = "2026-12-29T00:00:00.000Z"
+
+        sqlite.exec(`
+          INSERT INTO community_category (id, server_id, name, position, private) VALUES
+            ('cat_p1', 'srv_hidden', 'Private60', 2, 1);
+        `)
+        const insertChannel = sqlite.prepare(
+          `INSERT INTO community_channel (
+            id, server_id, category_id, name, type, position,
+            creator_id, bot_default_permission, created_at
+          ) VALUES (?, 'srv_hidden', 'cat_p1', ?, 'text', ?, ?, 'write', ?)`,
+        )
+        for (let i = 0; i < 60; i += 1) {
+          insertChannel.run(`ch_unrelated_${i}`, `unrelated-${i}`, i + 10, "admin_u", nowIso)
+        }
+        insertChannel.run("ch_active_1", "active-priv-1", 100, "admin_u", nowIso)
+        insertChannel.run("ch_active_null", "active-priv-null", 101, null, nowIso)
+        insertChannel.run("ch_active_owner", "active-priv-owner", 102, "admin_u", nowIso)
+
+        sqlite.exec(`
+          INSERT INTO community_channel (
+            id, server_id, category_id, parent_channel_id, name, type, position,
+            creator_id, bot_default_permission, created_at
+          ) VALUES
+            ('th_active_1', 'srv_hidden', 'cat_p1', 'ch_active_1', 'child-1',
+             'thread', 0, 'admin_u', 'write', '${nowIso}'),
+            ('th_active_proj', 'srv_hidden', 'cat_p1', 'ch_active_1', 'proj-1',
+             'thread', 0, 'admin_u', 'write', '${nowIso}'),
+            ('th_active_null', 'srv_hidden', 'cat_p1', 'ch_active_null', 'child-null',
+             'thread', 0, 'admin_u', 'write', '${nowIso}'),
+            ('th_active_null_proj', 'srv_hidden', 'cat_p1', 'ch_active_null', 'proj-null',
+             'thread', 0, 'admin_u', 'write', '${nowIso}');
+          INSERT INTO community_message (id, channel_id, author_id, content, seq, created_at) VALUES
+            ('msg_a1', 'ch_active_1', 'admin_u', 'hi', 1, '${nowIso}'),
+            ('msg_a1_th', 'th_active_1', 'admin_u', 'child hi', 1, '${nowIso}'),
+            ('msg_anull', 'ch_active_null', 'admin_u', 'null creator', 1, '${nowIso}'),
+            ('msg_aown', 'ch_active_owner', 'admin_u', 'owner present', 1, '${nowIso}');
+          UPDATE community_channel SET parent_message_id = 'msg_a1' WHERE id = 'th_active_proj';
+          UPDATE community_channel SET parent_message_id = 'msg_anull' WHERE id = 'th_active_null_proj';
+          INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+            ('cm_a1_b', 'ch_active_1', 'bot_a1', 'access', '${nowIso}'),
+            ('cm_an_b', 'ch_active_null', 'bot_a1', 'access', '${nowIso}'),
+            ('cm_ao_b', 'ch_active_owner', 'bot_a1', 'access', '${nowIso}'),
+            ('cm_ao_o', 'ch_active_owner', 'owner_a', 'access', '${nowIso}'),
+            ('cm_th1_n', 'th_active_1', 'bot_a1', 'notify', '${nowIso}'),
+            ('cm_thn_n', 'th_active_null', 'bot_a1', 'notify', '${nowIso}');
+          INSERT INTO community_bot_channel_follow (
+            bot_id, channel_id, server_id, created_at, updated_at
+          ) VALUES
+            ('bot_a1', 'ch_active_1', 'srv_hidden', '${nowIso}', '${nowIso}'),
+            ('bot_a1', 'ch_active_null', 'srv_hidden', '${nowIso}', '${nowIso}'),
+            ('bot_a1', 'ch_active_owner', 'srv_hidden', '${nowIso}', '${nowIso}');
+          INSERT INTO community_message_mark (
+            id, user_id, message_id, channel_id, following, created_at, updated_at
+          ) VALUES
+            ('mk_a1', 'bot_a1', 'msg_a1', 'ch_active_1', 1, '${nowIso}', '${nowIso}'),
+            ('mk_anull', 'bot_a1', 'msg_anull', 'ch_active_null', 1, '${nowIso}', '${nowIso}'),
+            ('mk_aown', 'bot_a1', 'msg_aown', 'ch_active_owner', 1, '${nowIso}', '${nowIso}');
+          INSERT INTO community_bot_task_event (
+            id, owner_user_id, bot_id, channel_id, message_id, kind, created_at
+          ) VALUES
+            ('ev_a1', 'owner_a', 'bot_a1', 'th_active_1', 'msg_a1_th', 'marked', '${nowIso}'),
+            ('ev_anull', 'owner_a', 'bot_a1', 'ch_active_null', 'msg_anull', 'marked', '${nowIso}'),
+            ('ev_aown', 'owner_a', 'bot_a1', 'ch_active_owner', 'msg_aown', 'marked', '${nowIso}');
+          INSERT INTO account_channel_cursor (
+            account_id, channel_id, participating, floor_seq, read_seq, has_unread, updated_rev
+          ) VALUES
+            ('bot_a1', 'th_active_1', 1, 0, 1, 0, 1),
+            ('bot_a1', 'th_active_null', 1, 0, 1, 0, 1);
+          INSERT INTO community_channel_pin (channel_id, user_id, pinned_at) VALUES
+            ('th_active_1', 'bot_a1', '${nowIso}'),
+            ('th_active_null', 'bot_a1', '${nowIso}');
+        `)
+
+        await memberQueries.setServerBotPreferences(db, {
+          serverId: "srv_hidden",
+          userId: "owner_a",
+          botId: "bot_a1",
+          hideMyBots: false,
+          allowBotInPrivateWithoutOwner: false,
+        })
+
+        budgeted.reset()
+        const dropped = await memberQueries.cleanupTightenedServerBotPreferences(
+          db,
+          "srv_hidden",
+          ["bot_a1"],
+        )
+
+        // Strictly O(1): 1 candidate batch + 1 readability query + 1 multi-channel cleanup batch
+        // (+ 1 projected-thread visibility check because msg_a1 has a side-thread).
+        expect(budgeted.counters.d1Batches).toBe(2)
+        expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
+        expect(dropped.removedFollows.map((f) => f.channelId).sort()).toEqual([
+          "ch_active_1",
+          "ch_active_null",
+        ])
+        expect(dropped.removedMarks.map((m) => m.messageId).sort()).toEqual([
+          "msg_a1",
+          "msg_anull",
+        ])
+
+        const leftTasks = sqlite
+          .prepare("SELECT id FROM community_bot_task_event WHERE bot_id = 'bot_a1' ORDER BY id")
+          .all() as Array<{ id: string }>
+        expect(leftTasks.map((r) => r.id)).toEqual(["ev_aown"])
+
+        const leftNotify = sqlite
+          .prepare(
+            "SELECT channel_id FROM community_channel_member"
+            + " WHERE user_id = 'bot_a1' AND relation = 'notify'",
+          )
+          .all()
+        expect(leftNotify).toEqual([])
+
+        const leftCursors = sqlite
+          .prepare(
+            "SELECT channel_id, participating FROM account_channel_cursor"
+            + " WHERE account_id = 'bot_a1' ORDER BY channel_id",
+          )
+          .all() as Array<{ channel_id: string; participating: number }>
+        expect(leftCursors).toEqual([
+          { channel_id: "th_active_1", participating: 0 },
+          { channel_id: "th_active_null", participating: 0 },
+        ])
+
+        const leftPins = sqlite
+          .prepare("SELECT channel_id FROM community_channel_pin WHERE user_id = 'bot_a1'")
+          .all()
+        expect(leftPins).toEqual([])
+
+        const leftFollows = sqlite
+          .prepare(
+            "SELECT channel_id FROM community_bot_channel_follow"
+            + " WHERE bot_id = 'bot_a1' ORDER BY channel_id",
+          )
+          .all() as Array<{ channel_id: string }>
+        expect(leftFollows.map((r) => r.channel_id)).toEqual([
+          "ch_active_owner",
+          "ch_dm",
+          "ch_hidden",
+        ])
+
+        // Second run with zero remaining unreadable state: 1 candidate batch + 1 readability check, 0 cleanup!
+        budgeted.reset()
+        const noop = await memberQueries.cleanupTightenedServerBotPreferences(
+          db,
+          "srv_hidden",
+          ["bot_a1"],
+        )
+        expect(budgeted.counters.d1Batches).toBe(1)
+        expect(budgeted.counters.d1Rpcs).toBe(2)
+        expect(noop).toEqual({ removedFollows: [], removedMarks: [] })
+
+        // Bot with zero rows in srv_hidden exits after 1 batch without running readability SQL.
+        sqlite.exec("DELETE FROM community_message_mark WHERE user_id = 'bot_a2';")
+        budgeted.reset()
+        const emptyBot = await memberQueries.cleanupTightenedServerBotPreferences(
+          db,
+          "srv_hidden",
+          ["bot_a2"],
+        )
+        expect(budgeted.counters.d1Batches).toBe(1)
+        expect(budgeted.counters.d1Rpcs).toBe(1)
+        expect(emptyBot).toEqual({ removedFollows: [], removedMarks: [] })
+
+        // R2 P1: multi-owner x single-channel projected side-thread filter runs in 1 single D1 query.
+        budgeted.reset()
+        const mergedMultiOwner = await filterAndMergeRemovedBotFollows(
+          db,
+          "ch_active_owner",
+          [],
+          [
+            {
+              botId: "bot_a1",
+              ownerUserId: "owner_a",
+              channelId: "th_proj_a",
+              parentChannelId: "ch_active_owner",
+              serverId: "srv_hidden",
+            },
+            {
+              botId: "bot_b1",
+              ownerUserId: "owner_b",
+              channelId: "th_proj_b",
+              parentChannelId: "ch_active_owner",
+              serverId: "srv_hidden",
+            },
+          ],
+        )
+        expect(budgeted.counters.d1Rpcs).toBe(1)
+        expect(mergedMultiOwner).toEqual([
+          { botId: "bot_a1", channelId: "th_proj_a", serverId: "srv_hidden" },
+        ])
+      } finally {
+        sqlite.close()
+      }
     },
   )
 })

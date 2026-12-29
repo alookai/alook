@@ -1,9 +1,14 @@
-import { and, eq, exists, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, exists, inArray, isNotNull, isNull, ne, or, sql, type SQLWrapper } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
+  accountChannelCursor,
+  communityBotChannelFollow,
+  communityBotTaskEvent,
   communityChannel,
   communityChannelMember,
+  communityChannelPin,
   communityFriendship,
+  communityMessageMark,
   communityServerMember,
 } from "../../community-schema";
 import { user } from "../../schema";
@@ -12,7 +17,7 @@ import { reachIsParticipantSet } from "../../../lib/community-roles";
 import { normalizeAccessMode, type AccessMode } from "../../../lib/community-capabilities";
 import { mapWithConcurrency } from "../../../lib/concurrency";
 import { runBatch } from "../../batch";
-import { jsonTextSet } from "../json-set";
+import { inJsonTextSetSql, jsonTextSet } from "../json-set";
 import { resolveAndAuthorize } from "../../../community/kernel/authorize";
 import { CHANNEL_COLUMNS, channelReadableSql } from "./channel";
 import {
@@ -535,10 +540,72 @@ export async function cleanupTightenedServerBotPreferences(
 ): Promise<{ removedFollows: RemovedBotFollowRow[]; removedMarks: RemovedMessageMarkRow[] }> {
   const uniqueBotIds = [...new Set(botIds.filter((id) => id.length > 0))];
   if (uniqueBotIds.length === 0) return emptyDroppedPermissionResult();
-  const botMatcher =
-    uniqueBotIds.length === 1
-      ? eq(user.id, uniqueBotIds[0]!)
-      : inArray(user.id, jsonTextSet(db, uniqueBotIds));
+
+  const matchBot = (col: SQLWrapper) => inJsonTextSetSql(col, uniqueBotIds);
+  const sameServer = sql`+${communityChannel.serverId} = ${serverId}`;
+  const topChannelExpr = sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`
+    .as("top_channel_id");
+
+  // Wave 1 (1 D1 batch): discover only top-level channels in `serverId` where these
+  // bots hold cleanup-relevant state, keeping subrequests O(1) on large private servers.
+  const [followRows, markRows, taskRows, notifyRows, cursorRows, pinRows] = await runBatch(db, [
+    db
+      .select({ botId: communityBotChannelFollow.botId, channelId: topChannelExpr })
+      .from(communityBotChannelFollow)
+      .innerJoin(communityChannel, eq(communityChannel.id, communityBotChannelFollow.channelId))
+      .where(and(matchBot(communityBotChannelFollow.botId), sameServer)),
+    db
+      .select({ botId: communityMessageMark.userId, channelId: topChannelExpr })
+      .from(communityMessageMark)
+      .innerJoin(communityChannel, eq(communityChannel.id, communityMessageMark.channelId))
+      .where(and(matchBot(communityMessageMark.userId), sameServer)),
+    db
+      .select({ botId: communityBotTaskEvent.botId, channelId: topChannelExpr })
+      .from(communityBotTaskEvent)
+      .innerJoin(communityChannel, eq(communityChannel.id, communityBotTaskEvent.channelId))
+      .where(and(matchBot(communityBotTaskEvent.botId), sameServer)),
+    db
+      .select({ botId: communityChannelMember.userId, channelId: communityChannel.parentChannelId })
+      .from(communityChannelMember)
+      .innerJoin(communityChannel, eq(communityChannel.id, communityChannelMember.channelId))
+      .where(and(
+        matchBot(communityChannelMember.userId),
+        eq(communityChannelMember.relation, "notify"),
+        sameServer,
+        isNotNull(communityChannel.parentChannelId),
+      )),
+    db
+      .select({ botId: accountChannelCursor.accountId, channelId: communityChannel.parentChannelId })
+      .from(accountChannelCursor)
+      .innerJoin(communityChannel, eq(communityChannel.id, accountChannelCursor.channelId))
+      .where(and(
+        matchBot(accountChannelCursor.accountId),
+        eq(accountChannelCursor.participating, 1),
+        sameServer,
+        isNotNull(communityChannel.parentChannelId),
+      )),
+    db
+      .select({ botId: communityChannelPin.userId, channelId: communityChannel.parentChannelId })
+      .from(communityChannelPin)
+      .innerJoin(communityChannel, eq(communityChannel.id, communityChannelPin.channelId))
+      .where(and(
+        matchBot(communityChannelPin.userId),
+        sameServer,
+        isNotNull(communityChannel.parentChannelId),
+      )),
+  ]);
+
+  const activePairs = new Set<string>();
+  const candidateChannelIds = new Set<string>();
+  const candidateBotIds = new Set<string>();
+  for (const row of [...followRows, ...markRows, ...taskRows, ...notifyRows, ...cursorRows, ...pinRows]) {
+    if (!row.channelId) continue;
+    activePairs.add(`${row.channelId}\0${row.botId}`);
+    candidateChannelIds.add(row.channelId);
+    candidateBotIds.add(row.botId);
+  }
+  if (candidateChannelIds.size === 0) return emptyDroppedPermissionResult();
+
   const plan = createFlatChannelReadablePlan("pref_unreadable", user.id, {
     viewerUser: {
       id: user.id,
@@ -555,27 +622,47 @@ export async function cleanupTightenedServerBotPreferences(
           botId: user.id,
         })
         .from(communityChannel)
-        .innerJoin(user, and(botMatcher, sql`+${user.isBot} = 1`, isNull(user.deletedAt))),
+        .innerJoin(
+          user,
+          and(
+            inArray(user.id, jsonTextSet(db, [...candidateBotIds])),
+            sql`+${user.isBot} = 1`,
+            isNull(user.deletedAt),
+          ),
+        ),
     )
     .where(
       and(
-        eq(communityChannel.serverId, serverId),
-        isNull(communityChannel.parentChannelId),
+        inJsonTextSetSql(communityChannel.id, [...candidateChannelIds]),
+        sameServer,
+        sql`+${communityChannel.parentChannelId} IS NULL`,
         sql`COALESCE(${plan.where}, 0) = 0`,
       ),
     );
   if (rows.length === 0) return emptyDroppedPermissionResult();
-  const byChannel = new Map<string, string[]>();
+
+  const botsByChannel = new Map<string, string[]>();
   for (const row of rows) {
-    const list = byChannel.get(row.channelId);
+    if (!activePairs.has(`${row.channelId}\0${row.botId}`)) continue;
+    const list = botsByChannel.get(row.channelId);
     if (list) list.push(row.botId);
-    else byChannel.set(row.channelId, [row.botId]);
+    else botsByChannel.set(row.channelId, [row.botId]);
+  }
+  if (botsByChannel.size === 0) return emptyDroppedPermissionResult();
+
+  const channelsByBotGroup = new Map<string, { botIds: string[]; channelIds: string[] }>();
+  for (const [channelId, droppedBotIds] of botsByChannel) {
+    const sortedBots = [...droppedBotIds].sort();
+    const key = sortedBots.join("\0");
+    const group = channelsByBotGroup.get(key);
+    if (group) group.channelIds.push(channelId);
+    else channelsByBotGroup.set(key, { botIds: sortedBots, channelIds: [channelId] });
   }
   const results = await mapWithConcurrency(
-    [...byChannel.entries()],
+    [...channelsByBotGroup.values()],
     4,
-    ([channelId, droppedBotIds]) =>
-      cleanupDroppedNonePermissionState(db, channelId, droppedBotIds, true),
+    ({ channelIds, botIds: groupBotIds }) =>
+      cleanupDroppedNonePermissionState(db, channelIds, groupBotIds, true),
   );
   return {
     removedFollows: results.flatMap((res) => res.removedFollows),

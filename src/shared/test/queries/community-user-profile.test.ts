@@ -343,8 +343,12 @@ describe("getResourceProfiles", () => {
         id: "human_1",
         name: "Human",
         discriminator: "0002",
+        kind: "human",
+        aboutMe: "",
+        bannerColor: null,
+        statusEmoji: null,
+        statusText: null,
       });
-      expect(profiles.find((p) => p.id === "human_1")).not.toHaveProperty("aboutMe");
     });
   });
 });

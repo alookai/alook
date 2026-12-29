@@ -169,7 +169,7 @@ export function projectCommunityResourceProfile(
   },
 ): CommunityResourceProfile {
   const projected = projectActorFields(input)
-  const withFullProfile = projected.isMaskedBot || input.includeProfileFields === true
+  const withFullProfile = input.includeProfileFields === true
   const withStatus = withFullProfile || input.includeStatus === true
   return CommunityResourceProfileSchema.parse({
     id: input.id,

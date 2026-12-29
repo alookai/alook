@@ -568,7 +568,11 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
       ...result.broadcasts.map((b) => ({ userId: b.userId, event: b.event })),
     ]
     void broadcastDeliveriesSafe(fanoutDeps, deliveries)
-    if (target.isBot === true && target.ownerUserId !== auth.userId) {
+    if (
+      result.removedFriendshipId !== null
+      && target.isBot === true
+      && target.ownerUserId !== auth.userId
+    ) {
       void fanOutMaskedBotProfileToViewerIfHidden(fanoutDeps, auth.userId, target)
     }
 

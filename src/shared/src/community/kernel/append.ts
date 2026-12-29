@@ -314,7 +314,6 @@ async function commitAppendBatch(
           avatarVersion: user.avatarVersion,
           isBot: user.isBot,
           ownerUserId: user.ownerUserId,
-          profileUserId: communityUserProfile.userId,
           aboutMe: communityUserProfile.aboutMe,
           bannerColor: communityUserProfile.bannerColor,
           statusEmoji: communityUserProfile.statusEmoji,
