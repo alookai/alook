@@ -36,7 +36,7 @@ Review the `release: vYY.M.DDR` commit, then `git push origin main` (triggers fu
 
 ## CI, Testing & QA
 - `.github/workflows/ci.yml` and `scripts/ci/change-scope-manifest.json` own the canonical affected-check plan (see [CONTRIBUTING.md](CONTRIBUTING.md#ci-trigger-and-test-responsibilities)).
-- Locally, run package scripts (`pnpm --dir src/web typecheck`, `pnpm --dir src/web build`, `pnpm --dir src/web build:blog`) instead of bare `pnpm --filter @alook/web exec tsc --noEmit` or bare `next build` so `withLocalCheckSlot` (`scripts/ci/runners/local-resource-guard.mjs`) is never bypassed.
+- Locally, run package scripts (`pnpm --filter @alook/web typecheck`, `pnpm --filter @alook/web build`, `pnpm --filter @alook/web build:blog`) instead of bare `pnpm --filter @alook/web exec tsc --noEmit` or bare `next build` so `withLocalCheckSlot` (`scripts/ci/runners/local-resource-guard.mjs`) is never bypassed.
 - Browser E2E specs live in `src/web/src/test/e2e-ui/` (1 worker, 0 retries, zone-aware build-once). Do not add a new `.spec.ts` file per bugfix — prove logic/DOM regressions in fast Vitest suites, or fold genuine browser-boundary assertions into an existing domain spec.
 - Hosted CI enforces a blocking `>=95%` changed-line patch-coverage gate via `report-changed-patch-coverage.mjs --min-pct 95` alongside test, instrumentation, report, and contract checks; Codecov (`codecov.yml`) statuses remain informational.
 - Test at the lowest real boundary that proves the risk. Preserve distinct negative, concurrency, failure, auth, and cleanup cases. Never read source files as plain text to assert regex/substring matches in place of behavioral tests; static checks belong in AST contracts under `scripts/ci/contracts/`.

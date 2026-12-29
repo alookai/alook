@@ -450,6 +450,7 @@ describe("local-resource-guard", () => {
 
     await withTempDir("alook-web-pkg-guard-", async (slotDir) => {
       const lockPath = join(slotDir, "slot-0.lock")
+      let firstArgv: string[] = []
       for (const item of cases) {
         const tokens = (webPkg.scripts?.[item.name] ?? "").trim().split(/\s+/)
         expect(tokens.slice(0, 2)).toEqual([
@@ -457,6 +458,7 @@ describe("local-resource-guard", () => {
           "../../scripts/ci/runners/local-resource-guard.mjs",
         ])
         const argv = tokens.slice(2)
+        if (firstArgv.length === 0) firstArgv = argv
         let sawLock = false
         let lockLabel: string | null = null
         let sawHeldEnv: string | undefined
@@ -490,37 +492,104 @@ describe("local-resource-guard", () => {
         expect(sawHeldEnv).toBe("1")
         expect(localEnv.ALOOK_LOCAL_CHECK_SLOT_HELD).toBeUndefined()
         expect(existsSync(lockPath)).toBe(false)
+      }
 
-        const busyLock = JSON.stringify({
-          pid: process.pid,
-          token: "busy-holder",
-          startedAt: Date.now(),
-          label: "parent",
+      const busyLock = JSON.stringify({
+        pid: process.pid,
+        token: "busy-holder",
+        startedAt: Date.now(),
+        label: "parent",
+      })
+      writeFileSync(lockPath, busyLock)
+      try {
+        for (const bypassEnv of [
+          { ALOOK_LOCAL_CHECK_SLOT_HELD: "1", ALOOK_LOCAL_GUARD_MEMORY: "0" },
+          { CI: "true" },
+          { CI: "1" },
+          { ALOOK_LOCAL_CHECK_SLOTS: "0" },
+        ]) {
+          const bypassExec = vi.fn().mockReturnValue({ status: 0, signal: null })
+          expect(
+            await runGuardCli(firstArgv, {
+              env: bypassEnv,
+              execute: bypassExec,
+              platform: "darwin",
+              slotDir,
+              slots: 1,
+            }),
+          ).toEqual({ signal: null, status: 0 })
+          expect(bypassExec).toHaveBeenCalledTimes(1)
+        }
+      } finally {
+        rmSync(lockPath, { force: true })
+      }
+    })
+  })
+
+  it("forwards SIGTERM to --run children, awaits exit before unlocking, and surfaces spawn errors", async () => {
+    await withTempDir("alook-guard-run-sigterm-", async (slotDir) => {
+      expect(
+        await runGuardCli(["--run", "ok-child", "--", process.execPath, "-e", "process.exit(0)"], {
+          env: { CI: "true" },
+        }),
+      ).toEqual({ signal: null, status: 0 })
+
+      await expect(
+        runGuardCli(["--run", "missing-bin", "--", join(slotDir, "nonexistent-alook-guard-bin")], {
+          env: { CI: "true" },
+        }),
+      ).rejects.toThrow()
+
+      if (process.platform === "win32") return
+
+      const childCode = [
+        'const fs = require("node:fs");',
+        'process.on("SIGTERM", () => {',
+        "  setTimeout(() => {",
+        "    fs.writeFileSync(process.env.CHILD_DONE_PATH, String(fs.existsSync(process.env.LOCK_PATH)));",
+        "    process.exit(0);",
+        "  }, 80);",
+        "});",
+        'fs.writeFileSync(process.env.CHILD_READY_PATH, String(process.pid));',
+        "setInterval(() => {}, 1000);",
+      ].join("\n")
+
+      const runSignalCase = async (name: string, extraEnv: Record<string, string | undefined>) => {
+        const readyPath = join(slotDir, `${name}-ready`)
+        const donePath = join(slotDir, `${name}-done`)
+        const lockPath = join(slotDir, "slot-0.lock")
+        const script = [
+          `import { runMain } from ${JSON.stringify(GUARD_URL)};`,
+          "await runMain(",
+          `  ["--run", ${JSON.stringify(name)}, "--", process.execPath, "-e", ${JSON.stringify(childCode)}],`,
+          `  { slotDir: ${JSON.stringify(slotDir)}, slots: 1 },`,
+          ");",
+        ].join("\n")
+        const worker = spawnGuardWorker(script, {
+          ...extraEnv,
+          CHILD_READY_PATH: readyPath,
+          CHILD_DONE_PATH: donePath,
+          LOCK_PATH: lockPath,
         })
-        writeFileSync(lockPath, busyLock)
         try {
-          for (const bypassEnv of [
-            { ALOOK_LOCAL_CHECK_SLOT_HELD: "1", ALOOK_LOCAL_GUARD_MEMORY: "0" },
-            { CI: "true" },
-            { CI: "1" },
-            { ALOOK_LOCAL_CHECK_SLOTS: "0" },
-          ]) {
-            const bypassExec = vi.fn().mockReturnValue({ status: 0, signal: null })
-            expect(
-              await runGuardCli(argv, {
-                env: bypassEnv,
-                execute: bypassExec,
-                platform: "darwin",
-                slotDir,
-                slots: 1,
-              }),
-            ).toEqual({ signal: null, status: 0 })
-            expect(bypassExec).toHaveBeenCalledTimes(1)
-          }
+          await waitForFile(readyPath)
+          if (!extraEnv.CI) expect(existsSync(lockPath)).toBe(true)
+          worker.child.kill("SIGTERM")
+          const outcome = await worker.done
+          expect(outcome.signal).toBe("SIGTERM")
+          expect(existsSync(donePath)).toBe(true)
+          if (!extraEnv.CI) expect(readFileSync(donePath, "utf8")).toBe("true")
+          expect(existsSync(lockPath)).toBe(false)
         } finally {
-          rmSync(lockPath, { force: true })
+          if (worker.child.exitCode === null && worker.child.signalCode === null) {
+            worker.child.kill("SIGTERM")
+            await Promise.allSettled([worker.done])
+          }
         }
       }
+
+      await runSignalCase("guarded-sigterm", {})
+      await runSignalCase("bypass-sigterm", { CI: "true" })
     })
   })
 

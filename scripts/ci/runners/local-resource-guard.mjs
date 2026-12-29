@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { mkdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs"
 import { availableParallelism, constants, freemem, getPriority, setPriority, tmpdir, totalmem } from "node:os"
@@ -203,6 +203,7 @@ export async function withLocalCheckSlot(
     staleCorruptMs = 5_000,
     probeMemory = probeLocalMemoryPressure,
     maxPressureWaitMs = DEFAULT_MAX_PRESSURE_WAIT_MS,
+    manageSignals = false,
   } = {},
 ) {
   if (!isLocalGuardActive(env)) return await fn()
@@ -293,7 +294,9 @@ export async function withLocalCheckSlot(
     if (process.listenerCount(signal) === 0) rethrowSignal(signal)
   }
   process.once("exit", release)
-  for (const signal of CLEANUP_SIGNALS) process.on(signal, onSignal)
+  if (!manageSignals) {
+    for (const signal of CLEANUP_SIGNALS) process.on(signal, onSignal)
+  }
 
   const prevHeld = env[SLOT_HELD_ENV]
   env[SLOT_HELD_ENV] = "1"
@@ -303,7 +306,9 @@ export async function withLocalCheckSlot(
     if (prevHeld === undefined) delete env[SLOT_HELD_ENV]
     else env[SLOT_HELD_ENV] = prevHeld
     process.off("exit", release)
-    for (const signal of CLEANUP_SIGNALS) process.off(signal, onSignal)
+    if (!manageSignals) {
+      for (const signal of CLEANUP_SIGNALS) process.off(signal, onSignal)
+    }
     release()
   }
 }
@@ -313,9 +318,35 @@ function normalizeSpawnOutcome(result) {
   return result.signal ? { signal: result.signal, status: null } : { signal: null, status: result.status ?? 1 }
 }
 
-function slotOptions(label, options) {
+function spawnChild(file, args, options) {
+  return new Promise((resolveOutcome) => {
+    const child = spawn(file, args, options)
+    let forwardedSignal = null
+    const forward = (signal) => {
+      forwardedSignal ??= signal
+      try { child.kill(signal) } catch {}
+    }
+    const finish = (outcome) => {
+      for (const signal of CLEANUP_SIGNALS) process.off(signal, forward)
+      resolveOutcome(outcome)
+    }
+    for (const signal of CLEANUP_SIGNALS) process.on(signal, forward)
+    child.once("error", (error) => finish({ error, status: null, signal: null }))
+    child.once("close", (status, signal) => finish({ status, signal: signal ?? forwardedSignal }))
+  })
+}
+
+function slotOptions(label, options, manageSignals = false) {
   const { env = process.env, slotDir, slots, probeMemory, maxPressureWaitMs, pressurePollMs } = options
-  return { label, env, slotDir, slots, probeMemory, maxPressureWaitMs, pressurePollMs }
+  return { label, env, slotDir, slots, probeMemory, maxPressureWaitMs, pressurePollMs, manageSignals }
+}
+
+async function runGuardedChild(label, file, args, spawnOpts, options) {
+  const execute = options.execute ?? spawnChild
+  return await withLocalCheckSlot(
+    async () => normalizeSpawnOutcome(await execute(file, args, spawnOpts)),
+    slotOptions(label, options, execute === spawnChild),
+  )
 }
 
 function resolveGuardCommand(cmd, args, { env, platform = process.platform }) {
@@ -340,17 +371,14 @@ export async function runEslintCli(argv = process.argv.slice(2), options = {}) {
   if (argv[0] !== "--eslint" || !argv[1]) {
     throw new Error("Usage: local-resource-guard.mjs --eslint <eslint-bin> [args...]")
   }
-  const { env = process.env, execute = spawnSync } = options
+  const { env = process.env } = options
   const [, eslintBin, ...rest] = argv
-  return await withLocalCheckSlot(
-    () => normalizeSpawnOutcome(
-      execute(
-        process.execPath,
-        ["--max-old-space-size=4096", eslintBin, "--concurrency", localEslintConcurrency(env), ...rest],
-        { env, stdio: "inherit" },
-      ),
-    ),
-    slotOptions("eslint", options),
+  return await runGuardedChild(
+    "eslint",
+    process.execPath,
+    ["--max-old-space-size=4096", eslintBin, "--concurrency", localEslintConcurrency(env), ...rest],
+    { env, stdio: "inherit" },
+    options,
   )
 }
 
@@ -361,15 +389,16 @@ export async function runGuardCli(argv = process.argv.slice(2), options = {}) {
       "Usage: local-resource-guard.mjs --eslint <eslint-bin> [args...] | --run <label> -- <cmd> [args...]",
     )
   }
-  const { env = process.env, execute = spawnSync, platform = process.platform } = options
+  const { env = process.env, platform = process.platform } = options
   const label = argv[1]
   const [cmd, ...args] = argv.slice(3)
-  return await withLocalCheckSlot(
-    () => {
-      const target = resolveGuardCommand(cmd, args, { env, platform })
-      return normalizeSpawnOutcome(execute(target.file, target.args, { env, stdio: "inherit", shell: target.shell }))
-    },
-    slotOptions(label, options),
+  const target = resolveGuardCommand(cmd, args, { env, platform })
+  return await runGuardedChild(
+    label,
+    target.file,
+    target.args,
+    { env, stdio: "inherit", shell: target.shell },
+    options,
   )
 }
 
