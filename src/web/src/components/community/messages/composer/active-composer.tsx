@@ -14,10 +14,11 @@ export type ActiveComposerProps = ComposerProps & {
   pendingActionsRef: RefObject<PendingComposerAction[]>
   editorReadyRef: RefObject<boolean>
   onReady?: () => void
+  onEarlyInputPointerDown?: () => void
 }
 
 export const ActiveComposer = forwardRef<ComposerHandle, ActiveComposerProps>(
-  ({ activeHandleRef, pendingActionsRef, editorReadyRef, onReady, ...props }, ref) => {
+  ({ activeHandleRef, pendingActionsRef, editorReadyRef, onReady, onEarlyInputPointerDown, ...props }, ref) => {
     const viewProps = useComposerController(props as ComposerProps, ref)
     const handleReady = useCallback(() => {
       onReady?.()
@@ -30,7 +31,7 @@ export const ActiveComposer = forwardRef<ComposerHandle, ActiveComposerProps>(
       editorReadyRef,
       handleReady,
     )
-    return <ComposerView {...viewProps} />
+    return <ComposerView {...viewProps} onEarlyInputPointerDown={onEarlyInputPointerDown} />
   },
 )
 ActiveComposer.displayName = "ActiveComposer"

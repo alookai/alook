@@ -255,7 +255,15 @@ export function useDeferredKeyCapture<THandle extends {
         detach()
         return
       }
-      if (target instanceof Node && containerRef.current?.contains(target)) return
+      if (
+        target instanceof Node
+        && (
+          containerRef.current?.contains(target)
+          || (target instanceof Element && Boolean(target.closest('[data-alook="composer"]')))
+        )
+      ) {
+        return
+      }
       state.cancelled = true
       detach()
     }

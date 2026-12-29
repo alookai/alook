@@ -208,6 +208,7 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
       pendingActionsRef,
       editorReadyRef,
       onReady: detachEarlyKeyCapture,
+      onEarlyInputPointerDown: () => handleDeferredActivate(true),
       loadControl: { active: true, fallback: shellFallback },
     })
   },

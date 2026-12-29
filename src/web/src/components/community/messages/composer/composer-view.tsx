@@ -248,6 +248,7 @@ export type ComposerViewProps = {
   onSend: () => void
   onUploadFile: () => void
   onSelectMeme?: (meme: SelectedMeme) => void
+  onEarlyInputPointerDown?: () => void
 }
 
 export function ComposerView({
@@ -289,6 +290,7 @@ export function ComposerView({
   onSend,
   onUploadFile,
   onSelectMeme,
+  onEarlyInputPointerDown,
 }: ComposerViewProps) {
   const hydratedClient = useHydratedClient()
   const imeTelemetry = useComposerImeTelemetry()
@@ -492,6 +494,7 @@ export function ComposerView({
                   : showSend ? (showMemesSlot ? "pl-12 pr-25 sm:pr-24" : "pl-12 pr-16 sm:pr-14") : "px-12"
               }`}
               data-testid={inputTestId ?? tid.composerInput}
+              onPointerDown={!editor && onEarlyInputPointerDown ? onEarlyInputPointerDown : undefined}
               onCompositionStart={imeTelemetry.onCompositionStart}
               onCompositionEnd={imeTelemetry.onCompositionEnd}
               onBlur={imeTelemetry.onBlur}
