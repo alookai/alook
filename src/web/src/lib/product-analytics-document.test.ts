@@ -267,6 +267,8 @@ it.each([
   ["/multiplayer-ai", "https://alook.ai/multiplayer-ai"],
   ["/chatgpt-group-chat", "https://alook.ai/chatgpt-group-chat"],
   ["/claude-group-chat", "https://alook.ai/claude-group-chat"],
+  ["/ai-team-chat", "https://alook.ai/ai-team-chat"],
+  ["/slack-alternative", "https://alook.ai/slack-alternative"],
   ["/blog/introducing-alook", "https://alook.ai/blog/introducing-alook"],
   ["/blog/post?token=private", "https://alook.ai/analytics/product"],
   ["/c/private", "https://alook.ai/analytics/product"],

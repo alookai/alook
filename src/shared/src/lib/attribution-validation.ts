@@ -65,7 +65,7 @@ export type FirstTouchRecord = {
 };
 
 const PUBLIC_ANALYTICS_PATH_RE =
-  /^\/(?:download|pricing|security|changelog|contact|privacy|terms|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|tools(?:\/[^/]+)?|compare(?:\/[^/]+)?|agents(?:\/[^/]+)?|tutorials(?:\/[^/]+)?|usecases(?:\/[^/]+)?|blog(?:\/.*)?)?$/;
+  /^\/(?:download|pricing|security|changelog|contact|privacy|terms|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|ai-team-chat|slack-alternative|tools(?:\/[^/]+)?|compare(?:\/[^/]+)?|agents(?:\/[^/]+)?|tutorials(?:\/[^/]+)?|usecases(?:\/[^/]+)?|blog(?:\/.*)?)?$/;
 const REFERRER_HOST_RE =
   /^(?=.{1,255}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 const IPV4_HOST_RE = /^\d+(?:\.\d+){3}$/;

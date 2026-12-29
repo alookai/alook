@@ -43,6 +43,8 @@ describe("sitemap", () => {
     expect(urls).toContain("https://alook.ai/multiplayer-ai");
     expect(urls).toContain("https://alook.ai/chatgpt-group-chat");
     expect(urls).toContain("https://alook.ai/claude-group-chat");
+    expect(urls).toContain("https://alook.ai/ai-team-chat");
+    expect(urls).toContain("https://alook.ai/slack-alternative");
     expect(urls).not.toContain("https://alook.ai/templates");
     expect(urls.some((url) => url.startsWith("https://alook.ai/templates/"))).toBe(false);
     expect(urls).toContain("https://alook.ai/pricing");
@@ -101,6 +103,8 @@ describe("sitemap", () => {
       "https://alook.ai/multiplayer-ai",
       "https://alook.ai/chatgpt-group-chat",
       "https://alook.ai/claude-group-chat",
+      "https://alook.ai/ai-team-chat",
+      "https://alook.ai/slack-alternative",
       "https://alook.ai/changelog",
       "https://alook.ai/blog",
       "https://alook.ai/blog/revised",
@@ -115,6 +119,8 @@ describe("sitemap", () => {
       ["https://alook.ai/multiplayer-ai", "2026-12-21"],
       ["https://alook.ai/chatgpt-group-chat", "2026-12-29"],
       ["https://alook.ai/claude-group-chat", "2026-12-21"],
+      ["https://alook.ai/ai-team-chat", "2026-12-29"],
+      ["https://alook.ai/slack-alternative", "2026-12-29"],
     ] as const) {
       expect(entries.find((entry) => entry.url === pillarUrl))
         .toHaveProperty("lastModified", expectedDate);

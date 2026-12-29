@@ -22,6 +22,7 @@ const require = createRequire(import.meta.url);
 
 export const TRIMMED_MARKETING_ROUTES = [
   "agents",
+  "ai-team-chat",
   "brand-visual",
   "changelog",
   "chatgpt-group-chat",
@@ -33,6 +34,7 @@ export const TRIMMED_MARKETING_ROUTES = [
   "pricing",
   "privacy",
   "security",
+  "slack-alternative",
   "terms",
   "tools",
 ] as const;

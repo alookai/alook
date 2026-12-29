@@ -92,11 +92,51 @@ describe("analytics consent browser contract", () => {
     expect(Reflect.get(browser, "ga-disable-G-STBCL8F4ZY")).toBe(true)
   })
 
-  it.each(["/", "/download", "/pricing", "/security", "/changelog", "/tools", "/tools/agents-md-generator", "/tools/claude-code-session-viewer", "/tools/mcp-config-converter", "/tools/skill-md-generator", "/contact", "/privacy", "/discord-alternative", "/multiplayer-ai", "/chatgpt-group-chat", "/claude-group-chat", "/usecases", "/usecases/public", "/blog", "/blog/public/child"])("retains public path %s", path => {
+  it.each([
+    "/",
+    "/download",
+    "/pricing",
+    "/security",
+    "/changelog",
+    "/tools",
+    "/tools/agents-md-generator",
+    "/tools/claude-code-session-viewer",
+    "/tools/mcp-config-converter",
+    "/tools/skill-md-generator",
+    "/contact",
+    "/privacy",
+    "/discord-alternative",
+    "/multiplayer-ai",
+    "/chatgpt-group-chat",
+    "/claude-group-chat",
+    "/ai-team-chat",
+    "/slack-alternative",
+    "/usecases",
+    "/usecases/public",
+    "/blog",
+    "/blog/public/child",
+  ])("retains public path %s", path => {
     expect(isPublicAnalyticsPath(path)).toBe(true)
   })
 
-  it.each(["/c", "/c/me", "/sign-in", "/auth/callback", "/templates", "/templates/public", "/usecases/public/child", "/pricing/extra", "/security/extra", "/changelog/extra", "/discord-alternative/extra", "/multiplayer-ai/extra", "/chatgpt-group-chat/extra", "/claude-group-chat/extra"])("retains private path %s", path => {
+  it.each([
+    "/c",
+    "/c/me",
+    "/sign-in",
+    "/auth/callback",
+    "/templates",
+    "/templates/public",
+    "/usecases/public/child",
+    "/pricing/extra",
+    "/security/extra",
+    "/changelog/extra",
+    "/discord-alternative/extra",
+    "/multiplayer-ai/extra",
+    "/chatgpt-group-chat/extra",
+    "/claude-group-chat/extra",
+    "/ai-team-chat/extra",
+    "/slack-alternative/extra",
+  ])("retains private path %s", path => {
     expect(isPublicAnalyticsPath(path)).toBe(false)
   })
 
@@ -141,6 +181,8 @@ describe("analytics consent browser contract", () => {
     ["/multiplayer-ai", "TestGclid_456", "multiplayer_ai"],
     ["/chatgpt-group-chat", "TestGclid_789", "chatgpt_group_chat"],
     ["/claude-group-chat", "TestGclid_901", "claude_group_chat"],
+    ["/ai-team-chat", "TestGclid_902", "ai_team_chat"],
+    ["/slack-alternative", "TestGclid_903", "slack_alternative"],
   ])("preserves gclid and utm fields on %s", (path, gclid, campaign) => {
     const browser = { location: new URL(`https://alook.ai${path}`), dataLayer: [] as unknown[] }
     vi.stubGlobal("window", browser)

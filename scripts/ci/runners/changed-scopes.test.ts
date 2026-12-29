@@ -353,6 +353,8 @@ describe("canonical execution plan", () => {
     ["src/web/src/app/multiplayer-ai/page.tsx", false],
     ["src/web/src/app/chatgpt-group-chat/page.tsx", false],
     ["src/web/src/app/claude-group-chat/page.tsx", false],
+    ["src/web/src/app/ai-team-chat/page.tsx", false],
+    ["src/web/src/app/slack-alternative/page.tsx", false],
     ["src/web/src/lib/seo/public-page-metadata.ts", false],
     ["src/web/src/lib/root-sitemap.ts", false],
     ["src/web/src/lib/analytics-consent.ts", false],
@@ -495,6 +497,8 @@ describe("canonical execution plan", () => {
     ["src/web/src/app/multiplayer-ai/page.tsx", "19-marketing-seo.spec.ts"],
     ["src/web/src/app/chatgpt-group-chat/page.tsx", "19-marketing-seo.spec.ts"],
     ["src/web/src/app/claude-group-chat/page.tsx", "19-marketing-seo.spec.ts"],
+    ["src/web/src/app/ai-team-chat/page.tsx", "19-marketing-seo.spec.ts"],
+    ["src/web/src/app/slack-alternative/page.tsx", "19-marketing-seo.spec.ts"],
     ["src/web/src/lib/root-sitemap.ts", "19-marketing-seo.spec.ts"],
   ])("scopes %s without full E2E or backend E2E", (path, expectedSpec) => {
     const result = plan([path])

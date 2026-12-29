@@ -106,6 +106,8 @@ describe("native app route allowlist", () => {
       "/multiplayer-ai",
       "/chatgpt-group-chat",
       "/claude-group-chat",
+      "/ai-team-chat",
+      "/slack-alternative",
       "/templates",
       "/c-fake",
       "/c/preview",

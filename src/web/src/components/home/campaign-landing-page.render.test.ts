@@ -34,6 +34,8 @@ const VARIANTS: readonly CampaignLandingVariant[] = [
   "multiplayer-ai",
   "chatgpt-group-chat",
   "claude-group-chat",
+  "ai-team-chat",
+  "slack-alternative",
 ]
 
 const HOME_FAQ_QUESTIONS = new Set(HOME_FAQS.map((item) => item.question))
@@ -169,6 +171,10 @@ describe("CampaignPillarRoute & CampaignLandingPage render", () => {
         expect(bodyText).not.toMatch(/\bscrub\b/i)
         expect(bodyText).not.toMatch(/folder sandbox/i)
         expect(bodyText).not.toMatch(/approval cards/i)
+        expect(bodyText).not.toMatch(/decision cards/i)
+        expect(bodyText).not.toMatch(/alook pages/i)
+        expect(bodyText).not.toMatch(/paul graham/i)
+        expect(bodyText).not.toMatch(/no need to switch/i)
         expect(bodyText).toMatch(/hard-block/i)
         expect(doc.querySelector(".uppercase")).toBeNull()
       },
@@ -182,6 +188,8 @@ describe("CampaignPillarRoute & CampaignLandingPage render", () => {
     expect(CAMPAIGN_LANDING_PAGES["claude-group-chat"].meta.title.length).toBe(56)
     expect(CAMPAIGN_LANDING_PAGES["multiplayer-ai"].meta.title.length).toBeLessThanOrEqual(60)
     expect(CAMPAIGN_LANDING_PAGES["chatgpt-group-chat"].meta.title.length).toBeLessThanOrEqual(60)
+    expect(CAMPAIGN_LANDING_PAGES["ai-team-chat"].meta.title.length).toBeLessThanOrEqual(60)
+    expect(CAMPAIGN_LANDING_PAGES["slack-alternative"].meta.title.length).toBeLessThanOrEqual(60)
     for (const variant of VARIANTS) {
       const descLen = CAMPAIGN_LANDING_PAGES[variant].meta.description.length
       expect(descLen).toBeGreaterThanOrEqual(145)
@@ -236,7 +244,7 @@ describe("CampaignPillarRoute & CampaignLandingPage render", () => {
           }
 
           const stepLabels = Array.from(doc.querySelectorAll('section[aria-labelledby="pillar-setup-heading"] span.font-mono'))
-          if (variant === "claude-group-chat" || variant === "chatgpt-group-chat") {
+          if (variant !== "multiplayer-ai") {
             expect(stepLabels.length).toBeGreaterThan(0)
           }
           for (const label of stepLabels) {

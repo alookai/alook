@@ -13,6 +13,7 @@ import {
 } from "@/components/home/campaign-pillar-content";
 import { DISCORD_ALTERNATIVE_FAQS } from "@/components/home/discord-alternative-content";
 import { GET as getAgentsMd } from "@/app/agents.md/route";
+import { GET as getAiTeamChatMd } from "@/app/ai-team-chat.md/route";
 import { GET as getChatgptGroupChatMd } from "@/app/chatgpt-group-chat.md/route";
 import { GET as getClaudeGroupChatMd } from "@/app/claude-group-chat.md/route";
 import { GET as getDiscordAlternativeMd } from "@/app/discord-alternative.md/route";
@@ -20,6 +21,7 @@ import { GET as getIndexMd } from "@/app/index.md/route";
 import { GET as getMultiplayerAiMd } from "@/app/multiplayer-ai.md/route";
 import { GET as getPricingMd } from "@/app/pricing.md/route";
 import { GET as getSecurityMd } from "@/app/security.md/route";
+import { GET as getSlackAlternativeMd } from "@/app/slack-alternative.md/route";
 import { GET as getChatgptDotsCompareMd } from "@/app/compare/alook-vs-chatgpt-dots.md/route";
 import { GET as getClaudeDuetCompareMd } from "@/app/compare/alook-vs-claude-duet.md/route";
 import { GET as getSlackCompareMd } from "@/app/compare/alook-vs-slack.md/route";
@@ -71,6 +73,8 @@ describe("markdown mirror builders and static-export routes", () => {
     const indexBody = await getIndexMd().text();
     expect(indexBody).toContain("# Alook");
     expect(indexBody).toContain("https://alook.ai/agents.md");
+    expect(indexBody).toContain("https://alook.ai/ai-team-chat.md");
+    expect(indexBody).toContain("https://alook.ai/slack-alternative.md");
     expect(buildIndexMd("http://localhost:3000")).toContain("http://localhost:3000/pricing.md");
 
     const pricingBody = await getPricingMd().text();
@@ -123,11 +127,13 @@ describe("markdown mirror builders and static-export routes", () => {
     expect(createAgentRuntimeMarkdownResponse("unknown").status).toBe(404);
   });
 
-  it("renders all 4 root pillar .md mirror routes with canonical headers and full FAQ parity", async () => {
+  it("renders all 6 root pillar .md mirror routes with canonical headers and full FAQ parity", async () => {
     const campaignRoutes = [
       ["multiplayer-ai", getMultiplayerAiMd],
       ["claude-group-chat", getClaudeGroupChatMd],
       ["chatgpt-group-chat", getChatgptGroupChatMd],
+      ["ai-team-chat", getAiTeamChatMd],
+      ["slack-alternative", getSlackAlternativeMd],
     ] as const;
 
     for (const [variant, handler] of campaignRoutes) {
@@ -158,6 +164,18 @@ describe("markdown mirror builders and static-export routes", () => {
     const chatgptBody = await getChatgptGroupChatMd().text();
     expect(chatgptBody).toContain("Last updated: 2026-12-29");
     expect(chatgptBody).toContain("https://alook.ai/blog/chatgpt-group-chat-retired-alternatives");
+
+    const aiTeamChatBody = await getAiTeamChatMd().text();
+    expect(aiTeamChatBody).toContain("Last updated: 2026-12-29");
+    expect(aiTeamChatBody).toContain("https://alook.ai/blog/ai-team-chat-apps");
+    expect(aiTeamChatBody).toContain("hard-block");
+
+    const slackAlternativeBody = await getSlackAlternativeMd().text();
+    expect(slackAlternativeBody).toContain("Last updated: 2026-12-29");
+    expect(slackAlternativeBody).toContain("https://alook.ai/compare/alook-vs-slack");
+    expect(slackAlternativeBody).toContain("https://alook.ai/blog/open-source-slack-alternatives");
+    expect(slackAlternativeBody).toContain("Slack Bridge");
+    expect(slackAlternativeBody).not.toMatch(/no need to switch/i);
 
     const discordRes = getDiscordAlternativeMd();
     expect(discordRes.status).toBe(200);

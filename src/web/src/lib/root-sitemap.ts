@@ -50,6 +50,18 @@ export function buildRootSitemap(manifest: BlogDiscoveryManifestV1 | null): Meta
 			priority: 0.9,
 		},
 		{ url: `${SITE_URL}/claude-group-chat`, lastModified: PILLAR_PAGE_LASTMOD, changeFrequency: "weekly", priority: 0.9 },
+		{
+			url: `${SITE_URL}/ai-team-chat`,
+			lastModified: GEO_BATCH1_PILLAR_LASTMOD,
+			changeFrequency: "weekly",
+			priority: 0.9,
+		},
+		{
+			url: `${SITE_URL}/slack-alternative`,
+			lastModified: GEO_BATCH1_PILLAR_LASTMOD,
+			changeFrequency: "weekly",
+			priority: 0.9,
+		},
 		{ url: `${SITE_URL}/download`, changeFrequency: "weekly", priority: 0.8 },
 		{ url: `${SITE_URL}/pricing`, changeFrequency: "monthly", priority: 0.8 },
 		{ url: `${SITE_URL}/security`, changeFrequency: "monthly", priority: 0.7 },

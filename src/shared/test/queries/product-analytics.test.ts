@@ -26,12 +26,18 @@ function seedUser(sqlite: ReturnType<typeof createMigratedDb>["sqlite"], id: str
 describe("attribution validation helpers", () => {
   it("normalizes trailing slashes, blocks private/invite-token paths, and rejects internal/IP/single-label referrers", () => {
     expect(isPublicAnalyticsPath("/pricing/")).toBe(true);
+    expect(isPublicAnalyticsPath("/ai-team-chat")).toBe(true);
+    expect(isPublicAnalyticsPath("/slack-alternative/")).toBe(true);
+    expect(isPublicAnalyticsPath("/ai-team-chat/extra")).toBe(false);
+    expect(isPublicAnalyticsPath("/slack-alternative/extra")).toBe(false);
     expect(isPublicAnalyticsPath("/blog/my-post/")).toBe(true);
     expect(isPublicAnalyticsPath("/pricing/extra")).toBe(false);
     expect(isPublicAnalyticsPath("/c/me")).toBe(false);
     expect(normalizePublicLandingPage("/c/invite/")).toBe("/c/invite");
     expect(normalizePublicLandingPage("/c/invite/secret-token")).toBeNull();
     expect(normalizePublicLandingPage("/pricing/")).toBe("/pricing");
+    expect(normalizePublicLandingPage("/ai-team-chat/")).toBe("/ai-team-chat");
+    expect(normalizePublicLandingPage("/slack-alternative")).toBe("/slack-alternative");
     expect(normalizePublicLandingPage("/blog/../c/me")).toBeNull();
 
     expect(normalizeExternalReferrerHost("www.alook.ai")).toBeNull();
