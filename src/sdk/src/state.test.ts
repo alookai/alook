@@ -2671,4 +2671,103 @@ describe("applyStreamEvent reducer", () => {
       }
     },
   )
+
+  it(
+    "R8 B-P2-1 & B-P2-2: runRefresh fences stale pre-hydrate responses and profile.update excludes blocked friends",
+    async () => {
+      const { fx } = createMockFetch()
+      // 1. B-P2-2: blocked bot present in stale friends.accepted CANNOT be promoted back to bot on DM/friend surfaces.
+      const blockedBot: CommunityResourceProfile = {
+        ...mkProfile("b_blk", "BlockedBot"),
+        kind: "human", ownerUserId: null, aboutMe: "", statusEmoji: null, statusText: null,
+      }
+      const s0: AlookStateSnapshot = {
+        ...baseState(),
+        channels: { c1: fx.ch1, dm1: fx.dmCh },
+        friends: {
+          accepted: [{ id: "fr_blk", userId: "b_blk", sub: "" }],
+          pending: [],
+          blocked: [{ id: "blk_b", userId: "b_blk" }],
+          profiles: { b_blk: blockedBot },
+        },
+        dms: [{ ...fx.dm, id: "dm1", userId: "b_blk", profile: blockedBot }],
+        messagesByChannel: {
+          dm1: {
+            messages: [mkMsg("m_dm1", "dm1", 1)],
+            profiles: { b_blk: blockedBot },
+            hasMoreOlder: false, hasMoreNewer: false, olderCursor: null, newerCursor: null, latestSeq: 1,
+          },
+        },
+      }
+      const afterProfileUpdate = apply(s0, {
+        type: "community:profile.update",
+        userId: "b_blk",
+        name: "BlockedBot",
+        discriminator: "0001",
+        aboutMe: "leaked bio",
+        bannerColor: "#111",
+        kind: "bot",
+        ownerUserId: "u_bob",
+      }).state
+      expect(afterProfileUpdate.friends.profiles.b_blk).toMatchObject({ kind: "human", aboutMe: "" })
+      expect(afterProfileUpdate.messagesByChannel.dm1?.profiles.b_blk).toMatchObject({ kind: "human", aboutMe: "" })
+      const dmAfter = afterProfileUpdate.dms[0]!
+      expect("kind" in dmAfter ? null : dmAfter.profile).toMatchObject({ kind: "human", aboutMe: "" })
+
+      // 2. B-P2-1: slow runRefresh("friends") started BEFORE hydrate() MUST NOT overwrite newer hydrated friends.
+      let friendsCall = 0
+      let resolveSlowRefresh!: (res: Response) => void
+      const slowFriendsPromise = new Promise<Response>((resolve) => { resolveSlowRefresh = resolve })
+      const friendStale = mkProfile("u_stale", "StaleFriend")
+      const friendFresh = mkProfile("u_fresh", "FreshFriend")
+      const { fetcher } = createMockFetch({
+        "/api/community/friends/accepted": () => {
+          friendsCall += 1
+          if (friendsCall === 1) {
+            return jsonRes({
+              contractVersion: C,
+              friends: [{ id: "fr_init", userId: "u_stale", sub: "" }],
+              resources: { ...fx.bundle, profiles: [friendStale] },
+            })
+          }
+          if (friendsCall === 2) return slowFriendsPromise
+          return jsonRes({
+            contractVersion: C,
+            friends: [{ id: "fr_fresh", userId: "u_fresh", sub: "" }],
+            resources: { ...fx.bundle, profiles: [friendFresh] },
+          })
+        },
+        "/api/community/friends/blocked": () => jsonRes({
+          contractVersion: C, blocked: [], resources: { ...fx.bundle, profiles: [] },
+        }),
+      })
+      const live = mkClient(fetcher).createState({ stream: { WebSocket: FakeSocket } })
+      try {
+        await live.start()
+        await flush()
+        const ws = FakeSocket.instances.at(-1)!
+        ws.emitAuthOk()
+        // Trigger slow runRefresh("friends") via friend.unblock event:
+        ws.emitEvent({ type: "community:friend.unblock", userId: "other" })
+        await flush()
+        expect(friendsCall).toBe(2)
+
+        // Newer hydrate() runs and commits fresh friend list before slow refresh resolves:
+        await live.hydrate()
+        expect(live.getSnapshot().friends.accepted.map((f) => f.userId)).toEqual(["u_fresh"])
+
+        // Now resolve the pre-hydrate slow refresh with stale data; hydrateSeq fence must discard it:
+        resolveSlowRefresh(jsonRes({
+          contractVersion: C,
+          friends: [{ id: "fr_stale_late", userId: "u_stale", sub: "" }],
+          resources: { ...fx.bundle, profiles: [friendStale] },
+        }))
+        await flush()
+        await flush()
+        expect(live.getSnapshot().friends.accepted.map((f) => f.userId)).toEqual(["u_fresh"])
+      } finally {
+        live.close()
+      }
+    },
+  )
 })

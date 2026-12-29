@@ -162,6 +162,7 @@ function MarkedDeckCard({
           <div data-slot="inbox-card-messages" className="min-w-0">
             <InboxMessagePreview
               message={{ ...mk.m, grouped: false }}
+              scopeServerId={mk.serverId ?? null}
               continuation={continuation}
               first
               onOpen={open}

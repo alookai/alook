@@ -468,7 +468,7 @@ function UnreadsTab({
                     ?? item.m.authorName
                     ?? "Unknown user"
                   return <InboxMessagePreview key={mention?.id ?? item.key} message={item.m}
-                    continuation={input.continuation}
+                    scopeServerId={input.serverId ?? null} continuation={input.continuation}
                     first={index === 0}
                     viewerUserId={input.viewerUserId}
                     onSubmitDecisionCard={input.onSubmitDecisionCard
@@ -709,7 +709,7 @@ function UnreadsTab({
         mentions={mentionsByChannel.get(item.channelId) ?? EMPTY_MENTIONS}
         isActive={meta.isActive}
         isPreviewOnly={meta.isPreviewOnly}
-        renderUnreadMessages={(input) => renderCardMessages(input, messageExtra)}
+        renderUnreadMessages={(input) => renderCardMessages(input, { serverId: serverId ?? null, ...messageExtra })}
         onMarkChannelRead={handleMarkChannelRead}
         onToggleReaction={onToggleReactionMessage ? (messageId, emoji) => onToggleReactionMessage(item.channelId, isDm, messageId, emoji) : undefined}
         onReact={onReactMessage ? (messageId, emoji) => onReactMessage(item.channelId, isDm, messageId, emoji) : undefined}

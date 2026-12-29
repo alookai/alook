@@ -142,6 +142,19 @@ export function ForwardedMessagesSheet({
     onPreviewImage?.(withImageGallery(image, rows))
   }, [onPreviewImage, rows])
 
+  const handleOpenProfile = useCallback<OpenProfile>(
+    (name, event, discriminator, userId, scopeServerId) => {
+      onOpenProfile?.(
+        name,
+        event,
+        discriminator,
+        userId,
+        scopeServerId !== undefined ? scopeServerId : activeTarget?.scopeServerId,
+      )
+    },
+    [activeTarget?.scopeServerId, onOpenProfile],
+  )
+
   const card = activeTarget?.card
   const isBundle = (card?.items.length ?? 0) > 1
   const countText = isBundle ? `${card?.items.length ?? 0} messages` : "1 message"
@@ -189,7 +202,7 @@ export function ForwardedMessagesSheet({
                   m={m}
                   hoverCapable={hoverCapable}
                   onOpenThread={() => {}}
-                  onOpenProfile={activeTarget?.readOnly ? undefined : onOpenProfile}
+                  onOpenProfile={activeTarget?.readOnly || !onOpenProfile ? undefined : handleOpenProfile}
                   onCopyId={onCopyId}
                   onPreviewImage={onPreviewImage ? handlePreviewImage : undefined}
                   onPreviewAttachment={onPreviewAttachment}

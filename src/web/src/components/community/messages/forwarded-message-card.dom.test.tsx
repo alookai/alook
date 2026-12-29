@@ -9,6 +9,7 @@ import { ApplicationOwnerProvider, createApplicationOwner, retireApplicationOwne
 import type { Attachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import type { ForwardedMessagesPreviewTarget } from "@/stores/community"
+import { InboxMessagePreview } from "../shell/inbox/inbox-message-preview"
 import { ForwardedMessageCard } from "./forwarded-message-card"
 import { ForwardedMessagesSheet } from "./forwarded-messages-sheet"
 
@@ -576,4 +577,86 @@ describe("ForwardedMessageCard", () => {
     }
   })
 
+  it(
+    "R8 B-P0-1: Inbox ForwardedMessagesSheet propagates scopeServerId ('serverA' / null) on author & @mention click",
+    () => {
+      mocks.currentChannelId = "ch-serverB"
+      const openProfile = vi.fn()
+      let capturedTarget: ForwardedMessagesPreviewTarget | null = null
+      mocks.previewForwardedMessages.mockImplementation((target: ForwardedMessagesPreviewTarget) => {
+        capturedTarget = target
+      })
+      const forwardedCard: ForwardedMessageEmbed = {
+        kind: "forwarded_message",
+        sourceKind: "channel",
+        sourceLabel: "#general",
+        items: [
+          {
+            authorId: "b_hidden",
+            authorName: "HiddenBot",
+            content: "Ping @HiddenBot#0001 for status",
+            createdAt: "2026-12-29T10:00:00.000Z",
+          },
+        ],
+      }
+
+      const runCase = (scopeServerId: string | null) => {
+        capturedTarget = null
+        openProfile.mockReset()
+        mocks.previewForwardedMessages.mockClear()
+        const owner = createApplicationOwner(`test-fwd-scope-${String(scopeServerId)}`)
+        const view = render(
+          <ApplicationOwnerProvider owner={owner}>
+            <InboxMessagePreview
+              scopeServerId={scopeServerId}
+              message={{
+                id: `msg-inbox-${String(scopeServerId)}`,
+                type: "chat",
+                authorId: "u_sender",
+                authorName: "Sender",
+                content: "",
+                createdAt: "2026-12-29T10:01:00.000Z",
+                grouped: false,
+                forwarded: forwardedCard,
+              }}
+              onCopy={vi.fn()}
+            />
+          </ApplicationOwnerProvider>,
+        )
+        try {
+          fireEvent.click(view.getByTestId(tid.forwardMessageCardTrigger))
+          expect(mocks.previewForwardedMessages).toHaveBeenCalledTimes(1)
+          expect(capturedTarget?.scopeServerId).toBe(scopeServerId)
+
+          const sheetView = render(
+            <ApplicationOwnerProvider owner={owner}>
+              <ForwardedMessagesSheet
+                target={capturedTarget}
+                open
+                onOpenChange={vi.fn()}
+                onOpenProfile={openProfile}
+              />
+            </ApplicationOwnerProvider>,
+          )
+          try {
+            const sheet = sheetView.getByTestId(tid.forwardMessagesSheet)
+            fireEvent.click(within(sheet).getByText("HiddenBot"))
+            fireEvent.click(within(sheet).getByText("@HiddenBot"))
+            expect(openProfile).toHaveBeenCalledTimes(2)
+            expect(openProfile.mock.calls[0]?.[4]).toBe(scopeServerId)
+            expect(openProfile.mock.calls[1]?.[2]).toBe("0001")
+            expect(openProfile.mock.calls[1]?.[4]).toBe(scopeServerId)
+          } finally {
+            sheetView.unmount()
+          }
+        } finally {
+          view.unmount()
+          retireApplicationOwner(owner)
+        }
+      }
+
+      runCase("serverA")
+      runCase(null)
+    },
+  )
 })

@@ -606,4 +606,73 @@ describe("useChannelMembers", () => {
       vi.useRealTimers()
     }
   })
+
+  it(
+    "R8 B-P1-1: useChannelMembers downgrades single-server hidden bot profiles while preserving cross-server bots",
+    async () => {
+      const { useChannelMembers } = await import("./use-channel-members")
+      const { writeCommunityCollectionChanges } = await import("@/lib/community-db/write")
+      const owner = await createCommunityQueryOwner()
+      await writeCommunityCollectionChanges(owner.registry, "serverMemberships", [
+        { id: "srv_a:bot_ch_s", serverId: "srv_a", userId: "bot_ch_s", memberId: "ms", role: "member", viewer: false },
+        { id: "srv_a:bot_ch_c", serverId: "srv_a", userId: "bot_ch_c", memberId: "mca", role: "member", viewer: false },
+        { id: "srv_b:bot_ch_c", serverId: "srv_b", userId: "bot_ch_c", memberId: "mcb", role: "member", viewer: false },
+      ])
+      await writeCommunityCollectionChanges(owner.registry, "profiles", [
+        {
+          id: "bot_ch_s", name: "BotChS", discriminator: "0001", avatar: null, avatarVersion: 0,
+          aboutMe: "secret", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+          kind: "bot", ownerUserId: "u_bob",
+        },
+        {
+          id: "bot_ch_c", name: "BotChC", discriminator: "0002", avatar: null, avatarVersion: 0,
+          aboutMe: "secret2", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+          kind: "bot", ownerUserId: "u_bob",
+        },
+      ])
+      owner.runtime.ws.actions.setBotActivity("bot_ch_s", "⚡", "Working")
+      owner.runtime.ws.actions.setBotActivity("bot_ch_c", "⚡", "Working")
+      owner.client.setQueryData(communityKeys.members("srv_a"), {
+        pages: [{
+          members: [
+            { id: "ms", userId: "bot_ch_s", isBot: true },
+            { id: "mca", userId: "bot_ch_c", isBot: true },
+          ],
+        }],
+      })
+      owner.client.setQueryData(communityKeys.members("srv_b"), {
+        pages: [{ members: [{ id: "mcb", userId: "bot_ch_c", isBot: true }] }],
+      })
+
+      apiFetchMock.mockResolvedValueOnce(roster(
+        "ch_a_priv",
+        "access",
+        [
+          relationRow("ch_a_priv", "bot_ch_s", "access", "explicit", "member", "ms"),
+          relationRow("ch_a_priv", "bot_ch_c", "access", "explicit", "member", "mca"),
+        ],
+        [
+          { ...profile("bot_ch_s", "BotChS"), kind: "human" as const },
+          { ...profile("bot_ch_c", "BotChC"), kind: "human" as const },
+        ],
+      ))
+      const wrapper = ({ children }: PropsWithChildren) =>
+        createElement(QueryClientProvider, { client: owner.client }, children)
+      const rendered = renderHook(
+        () => useChannelMembers("ch_a_priv", true, "srv_a", "access"),
+        { wrapper },
+      )
+      try {
+        await waitFor(() => expect(rendered.result.current.observed).toBe(true))
+        expect(owner.registry.collections.profiles.get("bot_ch_s")).toMatchObject({ kind: "human", aboutMe: "" })
+        expect(owner.runtime.ws.get().botActivityById.get("bot_ch_s")).toBeNull()
+        expect(owner.registry.collections.profiles.get("bot_ch_c")?.kind).toBe("bot")
+        expect(owner.runtime.ws.get().botActivityById.get("bot_ch_c")).toEqual({
+          statusEmoji: "⚡", statusText: "Working",
+        })
+      } finally {
+        rendered.unmount()
+      }
+    },
+  )
 })

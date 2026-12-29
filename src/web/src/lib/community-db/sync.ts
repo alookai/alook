@@ -22,6 +22,8 @@ export type {
 } from "./sync-internal"
 
 export {
+  downgradeBotsWithoutVisibleSource,
+  wasPreviouslyObservedBotScope,
   purgeCommunityServer,
   reconcileNonServerFriendBotVisibility,
   collectChannelScopeIds,

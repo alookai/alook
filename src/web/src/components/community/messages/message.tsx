@@ -259,6 +259,7 @@ type MessageProps = {
   compact?: boolean
   pinned?: boolean
   readOnly?: boolean
+  scopeServerId?: string | null
   avatarSize?: number
   hideAvatar?: boolean
   hideAuthorName?: boolean
@@ -312,7 +313,8 @@ function useMessageRowView({
   standaloneOverlay?: StandaloneMessageOverlayController
 }) {
   const {
-    m, bodyKey, compact, pinned, readOnly, avatarSize = 40, hideAvatar = false, hideAuthorName = false, onOpenThread, onOpenProfile, onJumpReply,
+    m, bodyKey, compact, pinned, readOnly, scopeServerId, avatarSize = 40,
+    hideAvatar = false, hideAuthorName = false, onOpenThread, onOpenProfile, onJumpReply,
     onToggleReaction, onReact, onReply, onMentionAuthor, onPin, onMark, onCreateThread, onCopy, onDelete, canModerateDelete, onRetry, onDismiss,
     onPreviewImage, onPreviewAttachment, onOpenPage, pageSourceMessageId, highlighted, resolveUserName, onImageLoad,
     selectMode, selected, onToggleSelect, onEnterSelect, onShareSingle,
@@ -613,6 +615,11 @@ function useMessageRowView({
                     attachments={m.attachments}
                     readOnly={readOnly}
                     selectMode={selectMode}
+                    scopeServerId={
+                      scopeServerId !== undefined
+                        ? scopeServerId
+                        : (m.channelId ? registry?.collections.channels.get(m.channelId)?.serverId : undefined)
+                    }
                   />
                 )}
               </>

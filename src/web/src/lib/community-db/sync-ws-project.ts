@@ -35,6 +35,7 @@ import {
   purgeCommunityChannel,
   purgeCommunityForumPost,
   reconcileNonServerFriendBotVisibility,
+  scrubCachedDirectBotsForUnloadedFriendRemove,
 } from "./sync-retire"
 import { ingestMessages, validateCommunityMessagePublication } from "./sync-messages"
 import { removeSettledCommunityFriendCommands } from "./sync-structure"
@@ -200,6 +201,7 @@ export function projectCommunityWsEventToDb(
       deleteRows(registry, "attentionItems", (row) => row.kind === "friend_request" && row.sourceId === event.friendshipId)
       removeSettledCommunityFriendCommands(queryClient, [event.friendshipId])
       if (targetUserId) reconcileNonServerFriendBotVisibility(registry, targetUserId, "hide")
+      else if (event.type === "community:friend.remove") scrubCachedDirectBotsForUnloadedFriendRemove(registry)
       return
     }
     case "community:friend.block": {

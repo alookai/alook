@@ -33,6 +33,7 @@ function ForwardedPane({ target, close }: { target: ForwardedMessagesPreviewTarg
       open
       target={target}
       onOpenChange={next => { if (!next) close() }}
+      onOpenProfile={ui.openProfile}
       onPreviewImage={ui.previewImage}
       onPreviewAttachment={ui.previewAttachment}
       onOpenPage={ui.openPage}

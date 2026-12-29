@@ -26,6 +26,7 @@ export function InboxMessagePreview({
   message,
   rowKey,
   testId,
+  scopeServerId,
   continuation,
   first,
   onOpen,
@@ -49,6 +50,7 @@ export function InboxMessagePreview({
   message: RenderMsg
   rowKey?: string
   testId?: string
+  scopeServerId?: string | null
   continuation?: boolean
   first?: boolean
   onOpen?: () => void
@@ -103,6 +105,7 @@ export function InboxMessagePreview({
       <div className="relative z-1 flow-root">
         <Message
           m={message}
+          scopeServerId={scopeServerId}
           onOpenThread={onOpenThread}
           onJumpReply={onJumpReply}
           viewerUserId={viewerUserId ?? undefined}

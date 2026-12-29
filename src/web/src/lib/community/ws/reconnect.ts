@@ -37,6 +37,11 @@ import {
   reuseOrRunForegroundTask,
 } from "./foreground-reconcile-runs"
 import {
+  scrubReconnectChannelRosterBotCaches,
+  scrubReconnectProfileCards,
+  scrubReconnectServerBotCaches,
+} from "./reconnect-bot-scrub"
+import {
   type CommunityWsReconcilePolicy,
 } from "@/lib/community/ws/ws-connection-types"
 
@@ -266,7 +271,9 @@ function reconcileCachedServer(
   queryClient: QueryClient,
   serverId: string,
   eager: boolean,
+  viewerUserId?: string | null,
 ) {
+  if (!eager) scrubReconnectServerBotCaches(queryClient, serverId, viewerUserId)
   const refetchType = eager ? "active" : "none"
   const exactKeys: QueryKey[] = [
     communityKeys.server(serverId),
@@ -642,6 +649,17 @@ function policyExecutors(
           inactiveCachedPermissionsChannelIds.add(key[2])
         }
       }
+      scrubReconnectChannelRosterBotCaches(
+        queryClient,
+        {
+          memberChannelIds: inactiveCachedMemberChannelIds,
+          parentNotifyChannelIds: inactiveParentNotifyMemberChannelIds,
+          addableChannelIds: inactiveCachedAddableChannelIds,
+          postersChannelIds: inactiveCachedPostersChannelIds,
+          permissionsChannelIds: inactiveCachedPermissionsChannelIds,
+        },
+        viewerUserId,
+      )
       return settleOrThrow([
         ...channelIds.flatMap((id) => [
           invalidateQueryKey(queryClient, communityKeys.channelMembers(id), "active"),
@@ -776,12 +794,13 @@ function policyExecutors(
           if (serverId === activeServerId && reusableActiveServer) {
             return reusableActiveServer.completedAt === null ? reusableActiveServer.promise : Promise.resolve()
           }
-          return reconcileCachedServer(queryClient, serverId, serverId === activeServerId)
+          return reconcileCachedServer(queryClient, serverId, serverId === activeServerId, viewerUserId)
         }),
       ], "cached server reconciliation failed")
     },
     "friends": () => invalidateQueryKey(queryClient, communityKeys.friends(), "active"),
     "status-overlay": () => {
+      scrubReconnectProfileCards(queryClient, viewerUserId)
       const focusedDmPeerId = resolveFocusedDmPeerId(queryClient, sub.dmConversationId)
       const canFetchFocusedDmPeer = Boolean(
         focusedDmPeerId
