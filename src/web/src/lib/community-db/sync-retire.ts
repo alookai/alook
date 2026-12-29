@@ -149,7 +149,7 @@ export function retireCommunityNotificationScope(registry: CommunityDbRegistry, 
   }
 }
 
-export function downgradeBotsWithoutVisibleSource(
+function downgradeBotsWithoutVisibleSource(
   registry: CommunityDbRegistry,
   candidateUserIds?: Iterable<string>,
 ): string[] {
