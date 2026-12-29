@@ -254,6 +254,9 @@ describe("useBotLocalTriggers", () => {
       mocks.runLocalTriggersOperation
         .mockRejectedValueOnce(classifiedApiError(409, "BOT_INACTIVE"))
         .mockResolvedValueOnce({ triggers: [sampleTrigger] })
+      if (clearMode === "bot_active_change") {
+        mocks.runLocalTriggersOperation.mockResolvedValueOnce({ triggers: [sampleTrigger] })
+      }
       await act(async () => {
         expect(await stale.result.current.runNow("lt_build_1")).toBe(false)
       })
@@ -266,5 +269,47 @@ describe("useBotLocalTriggers", () => {
       }
       await waitFor(() => expect(stale.result.current.error).toBeUndefined())
     }
+  })
+
+  it("refetches when botActive changes while online without duplicate mount or offline fetches", async () => {
+    const staleInFlight: LocalTriggerSummary = { ...sampleTrigger, inFlight: true, running: true }
+    const inactiveFresh: LocalTriggerSummary = {
+      ...sampleTrigger,
+      inFlight: false,
+      running: false,
+      nextRunAt: null,
+    }
+    const reactivatedFresh: LocalTriggerSummary = {
+      ...sampleTrigger,
+      inFlight: false,
+      running: true,
+      nextRunAt: "2026-12-29T12:15:00.000Z",
+    }
+
+    mocks.runLocalTriggersOperation.mockResolvedValueOnce({ triggers: [staleInFlight] })
+    const rendered = renderTriggers(true, true)
+    await waitFor(() => expect(rendered.result.current.triggers).toEqual([staleInFlight]))
+    expect(mocks.runLocalTriggersOperation).toHaveBeenCalledTimes(1)
+
+    // Same botActive rerender does not trigger a duplicate fetch.
+    rendered.rerender({ online: true, botActive: true })
+    expect(mocks.runLocalTriggersOperation).toHaveBeenCalledTimes(1)
+
+    // active -> inactive while online refetches fresh triggers.
+    mocks.runLocalTriggersOperation.mockResolvedValueOnce({ triggers: [inactiveFresh] })
+    rendered.rerender({ online: true, botActive: false })
+    await waitFor(() => expect(rendered.result.current.triggers).toEqual([inactiveFresh]))
+    expect(mocks.runLocalTriggersOperation).toHaveBeenCalledTimes(2)
+
+    // inactive -> active while online refetches resumed triggers.
+    mocks.runLocalTriggersOperation.mockResolvedValueOnce({ triggers: [reactivatedFresh] })
+    rendered.rerender({ online: true, botActive: true })
+    await waitFor(() => expect(rendered.result.current.triggers).toEqual([reactivatedFresh]))
+    expect(mocks.runLocalTriggersOperation).toHaveBeenCalledTimes(3)
+
+    // Going offline and changing botActive does not fetch while offline.
+    rendered.rerender({ online: false, botActive: true })
+    rendered.rerender({ online: false, botActive: false })
+    expect(mocks.runLocalTriggersOperation).toHaveBeenCalledTimes(3)
   })
 })

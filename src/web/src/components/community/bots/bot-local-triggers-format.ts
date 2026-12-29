@@ -84,8 +84,12 @@ export function formatNextRunLabel(nextRunAt: string | null, nowMs: number): str
   return m.community_bots_local_triggers_next_days({ count: String(Math.round(hours / 24)) })
 }
 
-export function resolveTriggerStatus(trigger: LocalTriggerSummary) {
-  if (trigger.inFlight) {
+export function resolveTriggerStatus(
+  trigger: LocalTriggerSummary,
+  options?: { botInactive?: boolean },
+) {
+  const botInactive = options?.botInactive === true
+  if (!botInactive && trigger.inFlight) {
     return {
       label: m.community_bots_local_triggers_status_checking(),
       dotClass: "bg-primary",
@@ -93,14 +97,14 @@ export function resolveTriggerStatus(trigger: LocalTriggerSummary) {
       pulsing: true,
     }
   }
-  if (trigger.lastStatus === "paused_failures" && !trigger.running) {
+  if (trigger.lastStatus === "paused_failures" && (botInactive || !trigger.running)) {
     return {
       label: m.community_bots_local_triggers_status_paused_errors(),
       dotClass: "bg-warning",
       textClass: "text-warning",
     }
   }
-  if (trigger.running || trigger.enabled) {
+  if (!botInactive && (trigger.running || trigger.enabled)) {
     return {
       label: m.community_bots_tasks_running(),
       dotClass: "bg-approval-pass",
