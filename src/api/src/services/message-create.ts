@@ -63,7 +63,6 @@ type CreatedThreadRow = NonNullable<Awaited<ReturnType<typeof queries.communityC
 export interface ApiMentionResolution {
   mentionedHandles: Array<{ name: string; discriminator: string }>
   matchedMembers: Array<{ userId: string; userName: string; discriminator: string }>
-  audienceIds: ReadonlySet<string> | null
   mentionTargets: ReadonlySet<string>
 }
 
@@ -481,7 +480,7 @@ export async function createCommunityMessage(
       explicitMentionTargets.add(uid)
     }
     if (authorKind === "bot" && mentionedHandles.length > 0) {
-      mentionResolution = { mentionedHandles, matchedMembers, audienceIds, mentionTargets }
+      mentionResolution = { mentionedHandles, matchedMembers, mentionTargets }
     }
     if (mentionType === "everyone") {
       for (const uid of rawEveryoneIds) {
