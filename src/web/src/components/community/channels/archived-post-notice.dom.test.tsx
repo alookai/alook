@@ -61,6 +61,18 @@ describe("ArchivedPostNotice & ArchivedForumPostNotice", () => {
     expect(onRestore).toHaveBeenCalledTimes(2)
   })
 
+  it("supports standalone (non-inline) pill layout and closes ConfirmDialog via Cancel", async () => {
+    const onRestore = vi.fn(async () => {})
+    render(<ArchivedPostNotice canRestore onRestore={onRestore} />)
+
+    fireEvent.click(screen.getByTestId(tid.archivedPostRestorePill))
+    expect(await screen.findByText("Restore this post?")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+    await waitFor(() => expect(screen.queryByText("Restore this post?")).toBeNull())
+    expect(onRestore).not.toHaveBeenCalled()
+  })
+
   it("strips only the archived tag via useUpdatePostTags when confirming ArchivedForumPostNotice", async () => {
     mockMutateAsync.mockResolvedValue({ tags: ["roadmap"] })
 

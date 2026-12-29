@@ -105,7 +105,11 @@ vi.mock("@/components/community/messages/composer/composer", () => ({
         {replyingTo && (
           <div data-testid="mock-reply-banner">
             Replying to {replyingTo.authorName} · {replyingTo.text}
-            {onCancelReply && <button type="button" data-testid="mock-cancel-reply" onClick={onCancelReply}>Cancel</button>}
+            {onCancelReply && (
+              <button type="button" data-testid="mock-cancel-reply" onClick={onCancelReply}>
+                Cancel
+              </button>
+            )}
           </div>
         )}
         <input type="text" aria-label={placeholder ?? "Reply"} placeholder={placeholder} />
