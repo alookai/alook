@@ -387,4 +387,30 @@ describe("web system notification service worker bridge", () => {
 
     stop()
   })
+
+  it("handles showWebSystemNotification cleanly when no active service worker is available", async () => {
+    stubBrowserNotificationEnv({
+      permission: "granted",
+      serviceWorker: {
+        getRegistration: vi.fn(async () => undefined),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        controller: null,
+      },
+    })
+    window.localStorage.setItem("alook:web-notifications:enabled:v1:viewer_1", "1")
+    await expect(
+      showWebSystemNotification({
+        viewerUserId: "viewer_1",
+        title: "Alook",
+        body: "Hello",
+        target: {
+          kind: "dm",
+          channelId: "dm_1",
+          messageId: "msg_missing_sw",
+          seq: 1,
+        },
+      }),
+    ).resolves.toBeUndefined()
+  })
 })

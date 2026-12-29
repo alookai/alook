@@ -115,6 +115,27 @@ static NSString *alookSanitizeBinaryName(NSString * _Nullable raw) {
     return clean.length > 0 ? clean : @"unknown";
 }
 
+static NSString * _Nullable alookSanitizeBinaryUUID(NSString * _Nullable raw) {
+    if (raw.length < 16 || raw.length > 40) {
+        return nil;
+    }
+    NSMutableString *clean = [NSMutableString stringWithCapacity:raw.length];
+    NSUInteger hexCount = 0;
+    for (NSUInteger i = 0; i < raw.length; i++) {
+        unichar ch = [raw characterAtIndex:i];
+        BOOL isHex = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+        if (isHex) {
+            hexCount += 1;
+            [clean appendFormat:@"%C", ch];
+        } else if (ch == '-') {
+            [clean appendString:@"-"];
+        } else {
+            return nil;
+        }
+    }
+    return hexCount >= 16 ? [clean uppercaseString] : nil;
+}
+
 static NSString *alookRedactText(NSString * _Nullable raw, NSUInteger maxChars) {
     if (raw.length == 0 || maxChars == 0) {
         return @"";
@@ -124,8 +145,7 @@ static NSString *alookRedactText(NSString * _Nullable raw, NSUInteger maxChars) 
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         NSArray<NSString *> *patterns = @[
-            @"https?://\\S+",
-            @"file://\\S+",
+            @"(?:https?|wss?|file|tauri|intent|ai\\.alook(?:\\.desktop)?|alook-recovery)://\\S+",
             @"/var/mobile/Containers/\\S+",
             @"/private/var/mobile/\\S+",
             @"/Users/[^/\\s\"'\\)>,;]+",
@@ -136,7 +156,7 @@ static NSString *alookRedactText(NSString * _Nullable raw, NSUInteger maxChars) 
             @"(?i)\\bbearer\\s+\\S+",
             @"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}",
             @"\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b",
-            @"(?i)(?:token|target|secret)=[^&\\s]+",
+            @"(?i)(?:token|target|secret|code|state|attempt|ticket|nonce|verifier|ott)=[^&\\s]+",
         ];
         NSMutableArray<NSRegularExpression *> *compiled = [NSMutableArray arrayWithCapacity:patterns.count];
         for (NSString *pattern in patterns) {
@@ -236,13 +256,21 @@ static NSArray<NSString *> *alookExtractCallStackFrames(MXCallStackTree * _Nulla
         NSString *binaryName = [rawBinary isKindOfClass:[NSString class]]
             ? alookSanitizeBinaryName((NSString *)rawBinary)
             : @"unknown";
+        id rawUuid = frameDict[@"binaryUUID"];
+        NSString *binaryUuid = [rawUuid isKindOfClass:[NSString class]]
+            ? alookSanitizeBinaryUUID((NSString *)rawUuid)
+            : nil;
         id rawOffset = frameDict[@"offsetIntoBinaryTextSegment"];
         NSString *formatted = nil;
         if ([rawOffset isKindOfClass:[NSNumber class]]) {
             unsigned long long offset = [(NSNumber *)rawOffset unsignedLongLongValue];
-            formatted = [NSString stringWithFormat:@"%@ +0x%llx", binaryName, offset];
+            formatted = binaryUuid != nil
+                ? [NSString stringWithFormat:@"%@ [%@] +0x%llx", binaryName, binaryUuid, offset]
+                : [NSString stringWithFormat:@"%@ +0x%llx", binaryName, offset];
         } else {
-            formatted = binaryName;
+            formatted = binaryUuid != nil
+                ? [NSString stringWithFormat:@"%@ [%@]", binaryName, binaryUuid]
+                : binaryName;
         }
         NSString *cleanFrame = alookTruncateString(formatted, kAlookMaxFrameChars);
         if (cleanFrame.length > 0) {

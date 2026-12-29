@@ -11,8 +11,15 @@ import {
   type ClientErrorState,
   type MobilePushWakeOutcome,
   type MobilePushWakeSource,
+  type NotifPipelineOutcome,
+  type NotifPipelineStage,
 } from "./client-core"
-export type { MobilePushWakeOutcome, MobilePushWakeSource }
+export type {
+  MobilePushWakeOutcome,
+  MobilePushWakeSource,
+  NotifPipelineOutcome,
+  NotifPipelineStage,
+}
 import { collectorState as cs } from "./collector-state"
 
 const ENDPOINT = "/api/client-errors"

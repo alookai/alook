@@ -77,11 +77,20 @@ pub async fn mobile_system_notification_check_permission(
 ) -> Result<PermissionResponse, MobileSystemNotificationError> {
     guard(&window)
         .map_err(|code| MobileSystemNotificationError::new(code, "Caller is not trusted"))?;
+    let started = std::time::Instant::now();
     let native = window
         .app_handle()
         .mobile_push()
         .check_permissions()
-        .await?;
+        .await
+        .map_err(|error| {
+            crate::native_telemetry::report_notification_pipeline(
+                "permission",
+                "error",
+                Some(started.elapsed().as_millis() as u64),
+            );
+            MobileSystemNotificationError::from(error)
+        })?;
     validate_permission(PermissionResponse {
         permission_state: native.permission_state,
     })
@@ -93,14 +102,34 @@ pub async fn mobile_system_notification_request_permission(
 ) -> Result<PermissionResponse, MobileSystemNotificationError> {
     guard(&window)
         .map_err(|code| MobileSystemNotificationError::new(code, "Caller is not trusted"))?;
+    let started = std::time::Instant::now();
     let native = window
         .app_handle()
         .mobile_push()
         .request_permissions()
-        .await?;
-    validate_permission(PermissionResponse {
+        .await
+        .map_err(|error| {
+            crate::native_telemetry::report_notification_pipeline(
+                "permission",
+                "error",
+                Some(started.elapsed().as_millis() as u64),
+            );
+            MobileSystemNotificationError::from(error)
+        })?;
+    let validated = validate_permission(PermissionResponse {
         permission_state: native.permission_state,
-    })
+    })?;
+    let outcome = match validated.permission_state.as_str() {
+        "granted" => "ok",
+        "denied" => "denied",
+        _ => "suppressed",
+    };
+    crate::native_telemetry::report_notification_pipeline(
+        "permission",
+        outcome,
+        Some(started.elapsed().as_millis() as u64),
+    );
+    Ok(validated)
 }
 
 #[tauri::command]
@@ -128,11 +157,25 @@ pub async fn mobile_system_notification_acknowledge_registration(
     guard(&window)
         .map_err(|code| MobileSystemNotificationError::new(code, "Caller is not trusted"))?;
     validate_provider_token(&provider_token)?;
+    let started = std::time::Instant::now();
     window
         .app_handle()
         .mobile_push()
         .acknowledge_registration(provider_token)
-        .await?;
+        .await
+        .map_err(|error| {
+            crate::native_telemetry::report_notification_pipeline(
+                "register",
+                "error",
+                Some(started.elapsed().as_millis() as u64),
+            );
+            MobileSystemNotificationError::from(error)
+        })?;
+    crate::native_telemetry::report_notification_pipeline(
+        "register",
+        "ok",
+        Some(started.elapsed().as_millis() as u64),
+    );
     Ok(())
 }
 
@@ -194,11 +237,20 @@ pub async fn mobile_system_notification_dismiss(
     guard(&window)
         .map_err(|code| MobileSystemNotificationError::new(code, "Caller is not trusted"))?;
     validate_notification_id(&notification_id)?;
+    let started = std::time::Instant::now();
     window
         .app_handle()
         .mobile_push()
         .dismiss_notification(notification_id)
-        .await?;
+        .await
+        .map_err(|error| {
+            crate::native_telemetry::report_notification_pipeline(
+                "dismiss",
+                "error",
+                Some(started.elapsed().as_millis() as u64),
+            );
+            MobileSystemNotificationError::from(error)
+        })?;
     Ok(())
 }
 
@@ -212,11 +264,20 @@ pub async fn mobile_system_notification_dismiss_conversation(
         .map_err(|code| MobileSystemNotificationError::new(code, "Caller is not trusted"))?;
     validate_target_id(&viewer_user_id)?;
     validate_target_id(&target_id)?;
+    let started = std::time::Instant::now();
     window
         .app_handle()
         .mobile_push()
         .dismiss_conversation(viewer_user_id, target_id)
-        .await?;
+        .await
+        .map_err(|error| {
+            crate::native_telemetry::report_notification_pipeline(
+                "dismiss",
+                "error",
+                Some(started.elapsed().as_millis() as u64),
+            );
+            MobileSystemNotificationError::from(error)
+        })?;
     Ok(())
 }
 

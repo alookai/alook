@@ -496,10 +496,12 @@ describe("@alook/shared/client-errors", () => {
     expect(CLIENT_ERROR_KINDS).toContain("daemon_lifecycle_event")
     expect(CLIENT_ERROR_KINDS).toContain("daemon_update_outcome")
     expect(CLIENT_ERROR_KINDS).toContain("external_bridge_reused")
+    expect(CLIENT_ERROR_KINDS).toContain("notification_pipeline")
     expect(NATIVE_CLIENT_ERROR_KINDS).not.toContain("boot_timing")
     expect(NATIVE_CLIENT_ERROR_KINDS).not.toContain("daemon_update_outcome")
     expect(NATIVE_CLIENT_ERROR_KINDS).not.toContain("external_bridge_reused")
     expect(NATIVE_CLIENT_ERROR_KINDS).toContain("daemon_lifecycle_event")
+    expect(NATIVE_CLIENT_ERROR_KINDS).toContain("notification_pipeline")
     expect(LOW_SEVERITY_CLIENT_ERROR_KINDS).toEqual([
       "agent_runtime_error",
       "sync_online_reconciled",
@@ -508,6 +510,7 @@ describe("@alook/shared/client-errors", () => {
       "daemon_update_outcome",
       "external_bridge_reused",
       "mobile_push_wake",
+      "notification_pipeline",
     ])
     expect(isLowSeverityClientErrorKind("agent_runtime_error")).toBe(true)
     expect(isLowSeverityClientErrorKind("sync_online_reconciled")).toBe(true)
@@ -515,6 +518,7 @@ describe("@alook/shared/client-errors", () => {
     expect(isLowSeverityClientErrorKind("daemon_lifecycle_event")).toBe(true)
     expect(isLowSeverityClientErrorKind("daemon_update_outcome")).toBe(true)
     expect(isLowSeverityClientErrorKind("external_bridge_reused")).toBe(true)
+    expect(isLowSeverityClientErrorKind("notification_pipeline")).toBe(true)
     expect(isLowSeverityClientErrorKind("js_error")).toBe(false)
     expect(isLowSeverityClientErrorKind("ui_load_failed")).toBe(false)
     expect(isLowSeverityClientErrorKind("rust_panic")).toBe(false)
@@ -763,6 +767,54 @@ describe("@alook/shared/client-errors", () => {
       state: {
         wakeSource: "channel_123" as never,
         wakeOutcome: "/c/me/dm_secret" as never,
+      },
+    })
+    expect(poisoned.state).toBeUndefined()
+  })
+
+  it("normalizes notification_pipeline and tail-appends WAE blobs[18..19] + doubles[3] without shifting", () => {
+    const valid = normalizeClientErrorEvent({
+      platform: "desktop_macos",
+      kind: "notification_pipeline",
+      appVersion: "26.12.2901",
+      surface: "/c",
+      boundary: "notification_pipeline",
+      code: "present_ok",
+      message: "Notification present: ok",
+      state: {
+        notifStage: "present",
+        notifOutcome: "ok",
+        durationMs: 42,
+      },
+    })
+    expect(valid.state).toEqual({
+      notifStage: "present",
+      notifOutcome: "ok",
+      durationMs: 42,
+    })
+
+    const point = toClientErrorWaeDataPoint(valid)
+    expect(point.indexes[0]).toBe("desktop_macos:26.12.2901:notification_pipeline")
+    expect(point.blobs).toHaveLength(19)
+    expect(point.blobs[5]).toBe("notification_pipeline")
+    expect(point.blobs.slice(13, 17)).toEqual(["", "", "", ""])
+    expect(point.blobs[17]).toBe("present")
+    expect(point.blobs[18]).toBe("ok")
+    expect(point.doubles).toEqual([1, 0, 42])
+
+    const emptyNotif = toClientErrorWaeDataPoint(
+      normalizeClientErrorEvent({ platform: "web", kind: "notification_pipeline" }),
+    )
+    expect(emptyNotif.blobs).toHaveLength(19)
+    expect(emptyNotif.blobs.slice(13)).toEqual(["", "", "", "", "", ""])
+    expect(emptyNotif.doubles).toEqual([1, 0, 0])
+
+    const poisoned = normalizeClientErrorEvent({
+      platform: "ios",
+      kind: "notification_pipeline",
+      state: {
+        notifStage: "raw_channel_123" as never,
+        notifOutcome: "secret_body" as never,
       },
     })
     expect(poisoned.state).toBeUndefined()

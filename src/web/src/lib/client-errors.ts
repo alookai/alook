@@ -6,10 +6,17 @@ import {
   reportClientError as reportSharedClientError,
   type MobilePushWakeOutcome,
   type MobilePushWakeSource,
+  type NotifPipelineOutcome,
+  type NotifPipelineStage,
   type ReportClientErrorOptions,
 } from "@alook/shared/client-errors/collector"
 
-export type { MobilePushWakeOutcome, MobilePushWakeSource }
+export type {
+  MobilePushWakeOutcome,
+  MobilePushWakeSource,
+  NotifPipelineOutcome,
+  NotifPipelineStage,
+}
 
 export function reportClientError(error: unknown, options?: ReportClientErrorOptions): boolean {
   const raw = typeof window !== "undefined"

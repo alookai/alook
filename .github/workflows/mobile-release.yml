@@ -351,6 +351,40 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Package iOS dSYM symbols
+        id: dsym
+        shell: bash
+        run: |
+          set -euo pipefail
+          dsym_stage=$(mktemp -d "$RUNNER_TEMP/alook-ios-dsym.XXXXXX")
+          trap 'rm -rf "$dsym_stage"' EXIT
+          dsym_count=0
+          while IFS= read -r -d '' dsym_dir; do
+            dsym_count=$((dsym_count + 1))
+            base_name=$(basename "$dsym_dir")
+            dest_name="${base_name}"
+            if [ -e "$dsym_stage/$dest_name" ]; then
+              dest_name="${dsym_count}-${base_name}"
+            fi
+            cp -R "$dsym_dir" "$dsym_stage/$dest_name"
+          done < <(find src/desktop/src-tauri/gen/apple/build -type d -name '*.dSYM' -print0)
+          if [ "$dsym_count" -eq 0 ]; then
+            echo "::error::No iOS .dSYM bundles found under src/desktop/src-tauri/gen/apple/build"
+            exit 1
+          fi
+          archive_path="$RUNNER_TEMP/alook-ios-dsym-${GITHUB_RUN_ID}.zip"
+          ditto -c -k --sequesterRsrc "$dsym_stage" "$archive_path"
+          test -s "$archive_path"
+          echo "path=$archive_path" >> "$GITHUB_OUTPUT"
+
+      - name: Upload iOS dSYM artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: alook-ios-dsym-${{ github.run_id }}
+          path: ${{ steps.dsym.outputs.path }}
+          if-no-files-found: error
+          retention-days: 90
+
   publish-ios:
     name: Upload signed iOS IPA to App Store Connect
     needs: [build-ios, verify-upgrade-gate]
@@ -694,6 +728,14 @@ jobs:
             ${{ steps.aab.outputs.receipt }}
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload Android R8 mapping artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: alook-android-mapping-${{ github.run_id }}
+          path: src/desktop/src-tauri/gen/android/app/build/outputs/mapping/universalRelease/mapping.txt
+          if-no-files-found: error
+          retention-days: 90
 
   publish-android:
     name: Publish Android APK and Google Play draft

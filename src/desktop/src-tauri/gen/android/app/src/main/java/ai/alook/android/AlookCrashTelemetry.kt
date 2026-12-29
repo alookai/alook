@@ -1,13 +1,19 @@
 package ai.alook.android
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Build
+import androidx.annotation.RequiresApi
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -23,12 +29,22 @@ internal object AlookCrashTelemetry {
     internal const val PENDING_RUST_CRASH_FILENAME = "pending-rust-crash.json"
     internal const val PENDING_RUST_NONFATAL_FILENAME = "pending-rust-nonfatal.jsonl"
     internal const val PENDING_RUST_ANALYTICS_FILENAME = "pending-rust-analytics.jsonl"
+    internal const val LAST_EXIT_WATERMARK_FILENAME = "last-exit-info.txt"
+
+    internal const val EXIT_REASON_LOW_MEMORY = 3
+    internal const val EXIT_REASON_CRASH = 4
+    internal const val EXIT_REASON_CRASH_NATIVE = 5
+    internal const val EXIT_REASON_ANR = 6
+    internal const val EXIT_REASON_EXCESSIVE_RESOURCE_USAGE = 9
+    internal const val MAX_EXIT_TRACE_READ_BYTES = 16 * 1024
+    internal const val MAX_EXIT_EVENTS_PER_LAUNCH = 5
 
     internal const val MAX_STACK_FRAMES = 8
     internal const val MAX_FRAME_CHARS = 160
     internal const val MAX_MESSAGE_CHARS = 256
     internal const val MAX_NAME_CHARS = 48
     internal const val MAX_PENDING_WRITE_BYTES = 4 * 1024
+    internal const val MAX_BATCH_BYTES = MAX_PENDING_WRITE_BYTES
     internal const val MAX_PENDING_READ_BYTES = 8 * 1024L
     internal const val MAX_ANALYTICS_READ_BYTES = 16 * 1024L
     internal const val MAX_CLIENT_ERROR_BATCH_EVENTS = 5
@@ -74,6 +90,22 @@ internal object AlookCrashTelemetry {
         val createdAtEpochSecs: Long,
         val attempts: Int,
         val eventJson: String,
+    )
+
+    internal data class ExitWatermark(
+        val timestampMs: Long,
+        val pid: Int,
+    )
+
+    internal data class ExitReasonRecord(
+        val timestampMs: Long,
+        val pid: Int,
+        val reason: Int,
+        val status: Int,
+        val importance: Int,
+        val pssKb: Long,
+        val rssKb: Long,
+        val traceLines: List<String> = emptyList(),
     )
 
     internal enum class UploadDisposition {
@@ -145,6 +177,7 @@ internal object AlookCrashTelemetry {
                         postBatch(batchJson, version, androidRelease, endpoint, maxBytesForEndpoint(endpoint))
                     },
                 )
+                collectHistoricalExitReasonsFromSystem(appContext, filesDirectory, version, androidRelease)
             }
         }
     }
@@ -453,8 +486,15 @@ internal object AlookCrashTelemetry {
         while (i < len) {
             val isUrl = regionMatchesAsciiCi(input, i, "https://") ||
                 regionMatchesAsciiCi(input, i, "http://") ||
+                regionMatchesAsciiCi(input, i, "wss://") ||
+                regionMatchesAsciiCi(input, i, "ws://") ||
                 regionMatchesAsciiCi(input, i, "file://") ||
-                regionMatchesAsciiCi(input, i, "content://")
+                regionMatchesAsciiCi(input, i, "content://") ||
+                regionMatchesAsciiCi(input, i, "ai.alook://") ||
+                regionMatchesAsciiCi(input, i, "ai.alook.desktop://") ||
+                regionMatchesAsciiCi(input, i, "alook-recovery://") ||
+                regionMatchesAsciiCi(input, i, "tauri://") ||
+                regionMatchesAsciiCi(input, i, "intent://")
             if (isUrl) {
                 var end = i
                 while (end < len && !isPathTerminator(input[end])) {
@@ -520,7 +560,213 @@ internal object AlookCrashTelemetry {
 
     private fun looksLikeQuerySecret(word: String): Boolean {
         val lower = word.lowercase()
-        return lower.contains("token=") || lower.contains("target=") || lower.contains("secret=")
+        return lower.contains("token=") ||
+            lower.contains("target=") ||
+            lower.contains("secret=") ||
+            lower.contains("code=") ||
+            lower.contains("state=") ||
+            lower.contains("attempt=") ||
+            lower.contains("ticket=") ||
+            lower.contains("nonce=") ||
+            lower.contains("verifier=") ||
+            lower.contains("ott=")
+    }
+
+    internal fun classifyAbnormalExitReason(reason: Int): String? = when (reason) {
+        EXIT_REASON_CRASH -> "crash"
+        EXIT_REASON_CRASH_NATIVE -> "crash_native"
+        EXIT_REASON_ANR -> "anr"
+        EXIT_REASON_LOW_MEMORY -> "low_memory"
+        EXIT_REASON_EXCESSIVE_RESOURCE_USAGE -> "excessive_resource_usage"
+        else -> null
+    }
+
+    internal fun bucketMemoryKb(kb: Long): String = when {
+        kb <= 0L -> "0"
+        kb < 64L * 1024L -> "<64m"
+        kb < 128L * 1024L -> "64-128m"
+        kb < 256L * 1024L -> "128-256m"
+        kb < 512L * 1024L -> "256-512m"
+        kb < 1024L * 1024L -> "512m-1g"
+        else -> ">=1g"
+    }
+
+    internal fun parseExitWatermark(raw: String?): ExitWatermark? {
+        val parts = raw?.trim()?.split(':') ?: return null
+        if (parts.size != 2) return null
+        val timestampMs = parts[0].toLongOrNull()?.takeIf { it > 0L } ?: return null
+        val pid = parts[1].toIntOrNull()?.takeIf { it >= 0 } ?: return null
+        return ExitWatermark(timestampMs, pid)
+    }
+
+    internal fun isAfterExitWatermark(
+        timestampMs: Long,
+        pid: Int,
+        watermark: ExitWatermark?,
+    ): Boolean {
+        if (timestampMs <= 0L) return false
+        if (watermark == null) return true
+        return timestampMs > watermark.timestampMs ||
+            (timestampMs == watermark.timestampMs && pid > watermark.pid)
+    }
+
+    internal fun extractRedactedTraceLines(
+        stream: InputStream?,
+        maxBytes: Int = MAX_EXIT_TRACE_READ_BYTES,
+        maxLines: Int = MAX_STACK_FRAMES,
+    ): List<String> {
+        if (stream == null || maxBytes <= 0 || maxLines <= 0) return emptyList()
+        var truncated = false
+        val rawBytes = runCatching {
+            stream.use { input ->
+                val out = ByteArrayOutputStream(minOf(maxBytes, 4096))
+                val buf = ByteArray(2048)
+                var remaining = maxBytes
+                while (remaining > 0) {
+                    val read = input.read(buf, 0, minOf(buf.size, remaining))
+                    if (read <= 0) break
+                    out.write(buf, 0, read)
+                    remaining -= read
+                }
+                if (remaining == 0 && input.read() != -1) {
+                    truncated = true
+                }
+                out.toByteArray()
+            }
+        }.getOrNull() ?: return emptyList()
+        if (rawBytes.isEmpty()) return emptyList()
+
+        // Reject binary streams (e.g. Android 12+ tombstone.proto) containing NUL,
+        // non-whitespace ASCII control bytes, or DEL before decoding.
+        for (byte in rawBytes) {
+            val value = byte.toInt() and 0xFF
+            if (value == 0x00 ||
+                (value < 0x20 && value != 0x09 && value != 0x0A && value != 0x0D) ||
+                value == 0x7F
+            ) {
+                return emptyList()
+            }
+        }
+
+        // If truncated at maxBytes, trim to the last newline so multi-byte UTF-8 lines stay intact.
+        val decodeLength = if (truncated) {
+            val lastNewline = rawBytes.indexOfLast { it == '\n'.code.toByte() }
+            if (lastNewline > 0) lastNewline else rawBytes.size
+        } else {
+            rawBytes.size
+        }
+        val rawText = runCatching {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(rawBytes, 0, decodeLength))
+                .toString()
+        }.getOrNull() ?: return emptyList()
+        if (rawText.indexOf('\uFFFD') >= 0) return emptyList()
+
+        val lines = ArrayList<String>(maxLines)
+        for (rawLine in rawText.lineSequence()) {
+            if (lines.size >= maxLines) break
+            val clean = redactText(rawLine.trim(), MAX_FRAME_CHARS)
+            if (clean.isNotEmpty()) {
+                lines.add(clean)
+            }
+        }
+        return lines
+    }
+
+    internal fun buildExitInfoEvent(version: String, record: ExitReasonRecord): TelemetryEvent? {
+        val reasonSlug = classifyAbnormalExitReason(record.reason) ?: return null
+        val message = "reason=$reasonSlug status=${record.status} importance=${record.importance} " +
+            "pss=${bucketMemoryKb(record.pssKb)} rss=${bucketMemoryKb(record.rssKb)}"
+        return TelemetryEvent(
+            platform = "android",
+            kind = "native_exception",
+            appVersion = version,
+            surface = "/other",
+            boundary = "android_exit_info",
+            name = "ApplicationExitInfo",
+            code = "exit_$reasonSlug",
+            message = truncateCodePoints(message, MAX_MESSAGE_CHARS),
+            stack = record.traceLines.take(MAX_STACK_FRAMES),
+        )
+    }
+
+    internal fun collectAndUploadExitReasons(
+        dir: File,
+        version: String,
+        records: List<ExitReasonRecord>,
+        poster: (String) -> Int?,
+    ): Int {
+        val watermarkFile = File(dir, LAST_EXIT_WATERMARK_FILENAME)
+        var watermark = runCatching {
+            if (watermarkFile.isFile && watermarkFile.length() <= 128L) {
+                parseExitWatermark(watermarkFile.readText(Charsets.UTF_8))
+            } else {
+                null
+            }
+        }.getOrNull()
+
+        val pending = records
+            .filter {
+                classifyAbnormalExitReason(it.reason) != null &&
+                    isAfterExitWatermark(it.timestampMs, it.pid, watermark)
+            }
+            .sortedWith(compareBy<ExitReasonRecord> { it.timestampMs }.thenBy { it.pid })
+            .takeLast(MAX_EXIT_EVENTS_PER_LAUNCH)
+
+        var uploaded = 0
+        for (record in pending) {
+            val event = buildExitInfoEvent(version, record) ?: continue
+            val batchJson = serializeBoundedBatch(event) ?: continue
+            val status = runCatching { poster(batchJson) }.getOrNull()
+            if (classifyUploadStatus(status) == UploadDisposition.DELETE) {
+                watermark = ExitWatermark(record.timestampMs, record.pid)
+                writeAtomic(watermarkFile, "${watermark.timestampMs}:${watermark.pid}".toByteArray(Charsets.UTF_8))
+                uploaded += 1
+            } else {
+                break
+            }
+        }
+        return uploaded
+    }
+
+    private fun collectHistoricalExitReasonsFromSystem(
+        context: Context,
+        dir: File,
+        version: String,
+        release: String,
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val records = runCatching { readHistoricalExitRecordsApi30(context) }.getOrDefault(emptyList())
+        if (records.isEmpty()) return
+        collectAndUploadExitReasons(dir, version, records) { batchJson ->
+            postBatch(batchJson, version, release)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun readHistoricalExitRecordsApi30(context: Context): List<ExitReasonRecord> {
+        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return emptyList()
+        val historical = manager.getHistoricalProcessExitReasons(context.packageName, 0, 16)
+        val records = ArrayList<ExitReasonRecord>(historical.size)
+        for (info in historical) {
+            if (classifyAbnormalExitReason(info.reason) == null) continue
+            val trace = runCatching { extractRedactedTraceLines(info.traceInputStream) }.getOrDefault(emptyList())
+            records.add(
+                ExitReasonRecord(
+                    timestampMs = info.timestamp,
+                    pid = info.pid,
+                    reason = info.reason,
+                    status = info.status,
+                    importance = info.importance,
+                    pssKb = info.pss,
+                    rssKb = info.rss,
+                    traceLines = trace,
+                ),
+            )
+        }
+        return records
     }
 
     private fun truncateCodePoints(text: String, maxCodePoints: Int): String {
@@ -582,6 +828,26 @@ internal object AlookCrashTelemetry {
     }
 
     internal fun serializeBatch(eventJson: String): String = "{\"events\":[$eventJson]}"
+
+    internal fun serializeBoundedBatch(
+        event: TelemetryEvent,
+        maxBytes: Int = MAX_BATCH_BYTES,
+    ): String? {
+        var current = event.copy(stack = event.stack.take(MAX_STACK_FRAMES))
+        var batch = serializeBatch(serializeEvent(current))
+        if (batch.toByteArray(Charsets.UTF_8).size <= maxBytes) return batch
+
+        current = current.copy(stack = current.stack.take(4))
+        batch = serializeBatch(serializeEvent(current))
+        if (batch.toByteArray(Charsets.UTF_8).size <= maxBytes) return batch
+
+        current = current.copy(
+            stack = emptyList(),
+            message = truncateCodePoints(current.message, 128),
+        )
+        batch = serializeBatch(serializeEvent(current))
+        return if (batch.toByteArray(Charsets.UTF_8).size <= maxBytes) batch else null
+    }
 
     internal fun serializePendingRecord(
         createdAtEpochSecs: Long,

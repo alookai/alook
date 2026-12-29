@@ -28,6 +28,7 @@ export type ClientErrorKind =
   | "external_bridge_reused"
   | "api_request_failed"
   | "mobile_push_wake"
+  | "notification_pipeline"
 
 export const CLIENT_ERROR_MAX_CLIENT_PAYLOAD_BYTES = 4 * 1024
 export const CLIENT_ERROR_MAX_STACK_FRAMES = 8
@@ -62,6 +63,22 @@ export type MobilePushWakeOutcome =
   | "navigate_failed"
   | "ack_failed"
 
+export type NotifPipelineStage =
+  | "permission"
+  | "register"
+  | "present"
+  | "tap"
+  | "dismiss"
+  | "badge"
+
+export type NotifPipelineOutcome =
+  | "ok"
+  | "suppressed"
+  | "denied"
+  | "error"
+  | "timeout"
+  | "stale"
+
 export interface ClientErrorState {
   swState?: string
   online?: boolean
@@ -95,6 +112,8 @@ export interface ClientErrorState {
   ipcFailureReason?: BootIpcFailureReason
   wakeSource?: MobilePushWakeSource
   wakeOutcome?: MobilePushWakeOutcome
+  notifStage?: NotifPipelineStage
+  notifOutcome?: NotifPipelineOutcome
 }
 
 export interface ClientErrorEventInput {

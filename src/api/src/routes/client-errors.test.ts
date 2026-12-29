@@ -975,4 +975,64 @@ describe("POST /api/client-errors", () => {
       expect(badRes.status, JSON.stringify(badState)).toBe(400)
     }
   })
+
+  it("ingests zero-PII low-severity notification_pipeline across native and web with tail WAE blobs[18..19]", async () => {
+    const { warnSpy, infoSpy, errSpy } = spyLogs()
+    const state = {
+      notifStage: "present",
+      notifOutcome: "ok",
+      durationMs: 19,
+    }
+    const nativeRes = await postNativeEvents(
+      [
+        {
+          platform: "desktop_macos",
+          kind: "notification_pipeline",
+          appVersion: "26.12.2901",
+          surface: "/c",
+          boundary: "notification_pipeline",
+          name: "NotificationPipeline",
+          code: "present_ok",
+          message: "Notification present: ok",
+          state,
+        },
+      ],
+      {
+        "X-Alook-Client": "native",
+        "Content-Type": "application/json",
+        "User-Agent": "AlookNative/26.12.2901 (macOS 15)",
+      },
+    )
+    expect(nativeRes.status).toBe(204)
+    expect(warnSpy).not.toHaveBeenCalled()
+    expect(errSpy).not.toHaveBeenCalled()
+    expect(infoSpy).toHaveBeenCalledTimes(1)
+    expect(writeDataPoint).toHaveBeenCalledTimes(1)
+
+    const waePoint = writeDataPoint.mock.calls[0]?.[0] as { blobs: string[]; doubles: number[] }
+    expect(waePoint.blobs).toHaveLength(19)
+    expect(waePoint.blobs[5]).toBe("notification_pipeline")
+    expect(waePoint.blobs.slice(13, 17)).toEqual(["", "", "", ""])
+    expect(waePoint.blobs[17]).toBe("present")
+    expect(waePoint.blobs[18]).toBe("ok")
+    expect(waePoint.doubles).toEqual([1, 0, 19])
+    expect(parseLoggedJson(infoSpy, 0)).toMatchObject({
+      event: "client_error_info",
+      kind: "notification_pipeline",
+      state,
+    })
+
+    for (const badState of [
+      { notifStage: "unknown_stage", notifOutcome: "ok" },
+      { notifStage: "present", notifOutcome: "unknown_outcome" },
+      { notifStage: "present", notifOutcome: "ok", channelId: "ch_leak" },
+      { notifStage: "present", notifOutcome: "ok", userId: "usr_leak" },
+      { notifStage: "present", notifOutcome: "ok", durationMs: -1 },
+    ]) {
+      const badRes = await postEvents([
+        { platform: "web", kind: "notification_pipeline", state: badState },
+      ])
+      expect(badRes.status, JSON.stringify(badState)).toBe(400)
+    }
+  })
 })

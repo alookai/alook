@@ -310,17 +310,19 @@ fn apply_tray_indicator(app: &AppHandle, show_unread: bool) {
 #[cfg(desktop)]
 fn apply_window_badge(window: &WebviewWindow, state: UnreadBadgeState) {
     #[cfg(target_os = "macos")]
-    {
-        let _ = window.set_badge_label(macos_dock_badge_label(state));
+    if window.set_badge_label(macos_dock_badge_label(state)).is_err() {
+        crate::native_telemetry::report_notification_pipeline("badge", "error", None);
     }
     #[cfg(target_os = "windows")]
     {
         let icon = render_windows_overlay_rgba(state).map(|rgba| Image::new_owned(rgba, 16, 16));
-        let _ = window.set_overlay_icon(icon);
+        if window.set_overlay_icon(icon).is_err() {
+            crate::native_telemetry::report_notification_pipeline("badge", "error", None);
+        }
     }
     #[cfg(target_os = "linux")]
-    {
-        let _ = window.set_badge_count(linux_badge_count(state));
+    if window.set_badge_count(linux_badge_count(state)).is_err() {
+        crate::native_telemetry::report_notification_pipeline("badge", "error", None);
     }
 }
 
@@ -379,6 +381,7 @@ async fn apply_mobile_badge(app: &AppHandle, state: UnreadBadgeState) {
         .await
     {
         eprintln!("mobile unread badge sync unavailable: {error}");
+        crate::native_telemetry::report_notification_pipeline("badge", "error", None);
     }
 }
 

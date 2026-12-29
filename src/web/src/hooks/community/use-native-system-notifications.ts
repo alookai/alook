@@ -65,10 +65,19 @@ import {
   clearWebSystemNotificationsForViewer,
   dismissWebSystemNotificationConversation,
   listenWebSystemNotificationActivations,
+  reportNotificationPipeline,
 } from "@/lib/community/notifications/web-system-notification"
 
 export type RequestNativeConversationDismissal = (viewerUserId: string, target: NativeSystemNotificationConversation) => void
 const nativeRetryDelays = [1_000, 5_000, 30_000, 60_000] as const
+const MOBILE_WAKE_TO_NOTIF_OUTCOME = {
+  navigated: "ok",
+  viewer_mismatch: "stale",
+  aborted: "suppressed",
+  peek_failed: "error",
+  navigate_failed: "error",
+  ack_failed: "error",
+} as const
 function toOwnerGuard(assertOwner: () => void, signal: AbortSignal): ActiveViewGuard {
   return Object.assign(() => assertOwner(), { signal })
 }
@@ -583,10 +592,12 @@ export function useNativeSystemNotifications(
         try {
           original()
         } catch {
+          reportNotificationPipeline("tap", "stale")
           reply({ accepted: false, reason: "unavailable" })
           return
         }
         if (data.viewerUserId !== viewerUserId) {
+          reportNotificationPipeline("tap", "stale")
           reply({ accepted: false, reason: "viewer-mismatch" })
           return
         }
@@ -597,7 +608,10 @@ export function useNativeSystemNotifications(
           ...(data.seq !== undefined ? { seq: data.seq } : {}),
         })
         currentRoute.current.navigation.pushImmediate(data.href)
-        void dismissWebSystemNotificationConversation(viewerUserId, data.targetId).catch(() => undefined)
+        void dismissWebSystemNotificationConversation(viewerUserId, data.targetId).catch(() => {
+          reportNotificationPipeline("dismiss", "error")
+        })
+        reportNotificationPipeline("tap", "ok")
         reply({ accepted: true })
       })
       return () => {
@@ -696,6 +710,11 @@ export function useNativeSystemNotifications(
             durationMs: Math.round(event.durationMs),
           },
         })
+        reportNotificationPipeline(
+          "tap",
+          MOBILE_WAKE_TO_NOTIF_OUTCOME[event.outcome],
+          event.durationMs,
+        )
       },
     })
     let disposed = false

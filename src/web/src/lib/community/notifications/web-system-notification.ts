@@ -1,6 +1,11 @@
 import { isTauri } from "@alook/shared/mode"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import {
+  reportClientError,
+  type NotifPipelineOutcome,
+  type NotifPipelineStage,
+} from "@/lib/client-errors"
+import {
   WEB_NOTIFICATION_ACTIVATE,
   WEB_NOTIFICATION_CLEAR_VIEWER,
   WEB_NOTIFICATION_DISMISS_CONVERSATION,
@@ -39,6 +44,29 @@ const SERVER_SNAPSHOT: WebNotificationSettingsSnapshot = Object.freeze({
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
 const settingsListeners = new Set<() => void>()
 const snapshotCache = new Map<string, WebNotificationSettingsSnapshot>()
+
+export function reportNotificationPipeline(
+  stage: NotifPipelineStage,
+  outcome: NotifPipelineOutcome,
+  durationMs?: number,
+): void {
+  const safeDuration =
+    typeof durationMs === "number" && Number.isFinite(durationMs)
+      ? Math.max(0, Math.min(86_400_000, Math.round(durationMs)))
+      : undefined
+  reportClientError(`Notification ${stage}: ${outcome}`, {
+    kind: "notification_pipeline",
+    boundary: "notification_pipeline",
+    code: `${stage}_${outcome}`,
+    noStack: true,
+    breadcrumbs: [],
+    state: {
+      notifStage: stage,
+      notifOutcome: outcome,
+      ...(safeDuration !== undefined ? { durationMs: safeDuration } : {}),
+    },
+  })
+}
 
 function isValidViewerId(viewerUserId: string | null | undefined): viewerUserId is string {
   return typeof viewerUserId === "string" && SAFE_ID_RE.test(viewerUserId)
@@ -183,12 +211,18 @@ export async function enableWebNotifications(
   if (!isValidViewerId(viewerUserId) || getWebNotificationSupportStatus() !== "supported") {
     return "unsupported"
   }
+  const started = performance.now()
   let permission = getWebNotificationPermission()
   if (permission === "default") {
     permission = await window.Notification.requestPermission()
   }
   writeWebNotificationPreference(viewerUserId, permission === "granted")
   notifySettingsChanged()
+  reportNotificationPipeline(
+    "permission",
+    permission === "granted" ? "ok" : permission === "denied" ? "denied" : "suppressed",
+    performance.now() - started,
+  )
   return permission
 }
 
@@ -217,6 +251,7 @@ export async function showWebSystemNotification(
 ): Promise<void> {
   if (!isWebNotificationsEnabled(candidate.viewerUserId)) return
   if (typeof window === "undefined") return
+  const started = performance.now()
   const presentation = (window as Window & {
     alookNativeNotificationPresentationV1?: (identity: unknown) => boolean
   }).alookNativeNotificationPresentationV1
@@ -230,12 +265,16 @@ export async function showWebSystemNotification(
       targetId: candidate.target.channelId,
     }) === true
   ) {
+    reportNotificationPipeline("present", "suppressed", performance.now() - started)
     return
   }
 
   const registration = await getActiveServiceWorkerRegistration()
   const activeWorker = registration?.active ?? navigator.serviceWorker.controller
-  if (!activeWorker || typeof activeWorker.postMessage !== "function") return
+  if (!activeWorker || typeof activeWorker.postMessage !== "function") {
+    reportNotificationPipeline("present", "error", performance.now() - started)
+    return
+  }
 
   const payload: WebNotificationShowPayload = {
     title: candidate.title,
@@ -253,6 +292,7 @@ export async function showWebSystemNotification(
     },
   }
   activeWorker.postMessage({ type: WEB_NOTIFICATION_SHOW, payload })
+  reportNotificationPipeline("present", "ok", performance.now() - started)
 }
 
 export async function dismissWebSystemNotificationConversation(
