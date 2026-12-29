@@ -25,7 +25,6 @@ export const communityServer = sqliteTable(
     discriminator: text("discriminator").notNull().default("0000"),
     description: text("description").default(""),
     icon: text("icon"),
-    official: integer("official", { mode: "boolean" }).notNull().default(false),
     badge: text("badge").$type<ServerBadge>(),
     ownerId: text("owner_id")
       .notNull()

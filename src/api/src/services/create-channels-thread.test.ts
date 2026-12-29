@@ -125,8 +125,8 @@ describe("createThreadForUser 3-wave D1 collapse, permission parity, and m.threa
         ('sess_poster', 'tok_poster', 'u_poster', '${futureIso}', '${nowIso}', '${nowIso}', NULL, NULL),
         ('sess_outsider', 'tok_outsider', 'u_outsider', '${futureIso}', '${nowIso}', '${nowIso}', NULL, NULL);
 
-      INSERT INTO community_server (id, name, discriminator, description, owner_id, icon, official, created_at) VALUES
-        ('srv_1', 'lab', '1234', '', 'u_owner', NULL, 0, '${nowIso}');
+      INSERT INTO community_server (id, name, discriminator, description, owner_id, icon, created_at) VALUES
+        ('srv_1', 'lab', '1234', '', 'u_owner', NULL, '${nowIso}');
 
       INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES
         ('sm_owner', 'srv_1', 'u_owner', 'owner', '${nowIso}'),

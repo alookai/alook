@@ -25,8 +25,12 @@ import { channelReadableSql } from "./channel";
 import { buildServerRailSnapshotStatements, projectServerRailSnapshot } from "./server-rail";
 import { sortServerRailRows } from "../../../community/server-rail";
 
-function withDerivedOfficial<T extends { badge: unknown; official: boolean }>(row: T): T {
-  if (!("badge" in row)) return row;
+type CommunityServerRow = typeof communityServer.$inferSelect & {
+  official: boolean;
+};
+
+function withDerivedOfficial<T extends { badge: unknown }>(row: T): T & { official: boolean } {
+  if (!("badge" in row)) return row as T & { official: boolean };
   return {
     ...row,
     official: row.badge === "official",
@@ -37,7 +41,7 @@ export async function createServer(
   db: Database,
   data: { name: string; description?: string; ownerId: string }
 ): Promise<{
-  server: typeof communityServer.$inferSelect;
+  server: CommunityServerRow;
   ownerMember: {
     id: string;
     userId: string;
@@ -173,7 +177,7 @@ export async function updateServer(
 export type TransferServerOwnershipResult =
   | {
       ok: true;
-      server: typeof communityServer.$inferSelect;
+      server: CommunityServerRow;
       oldOwnerMember: { id: string; userId: string; role: string | null };
       newOwnerMember: { id: string; userId: string; role: string | null };
     }
