@@ -8,9 +8,9 @@ use crate::current_listener::CurrentListener;
 #[cfg(desktop)]
 use crate::native_command_guard::guard;
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub const CLOSE_TAB_MENU_ID: &str = "desktop-close-tab";
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub const CLOSE_WINDOW_MENU_ID: &str = "desktop-close-window";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,7 +55,7 @@ impl ClientRect {
     }
 }
 
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux", test)), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DesktopTabCloseEvent {
@@ -95,7 +95,7 @@ impl<T> TabCloseCore<T> {
         self.listeners.retire();
     }
 
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", target_os = "linux", test))]
     fn dispatch_close_tab(&mut self, send: impl FnOnce(&T, DesktopTabCloseEvent) -> bool) -> bool {
         let mut delivered = false;
         self.listeners.notify(|channel| {
@@ -107,10 +107,19 @@ impl<T> TabCloseCore<T> {
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn is_close_window_predefined_label(text: &str) -> bool {
     let normalized = text.replace('&', "");
     matches!(normalized.trim(), "Close Window" | "Close")
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+fn close_menu_accelerators(target_os: &str) -> (&'static str, &'static str) {
+    if target_os == "macos" {
+        ("Cmd+W", "Cmd+Shift+W")
+    } else {
+        ("Ctrl+W", "Ctrl+Shift+W")
+    }
 }
 
 #[cfg(desktop)]
@@ -182,9 +191,12 @@ pub fn desktop_window_set_maximize_rect(
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub fn extend_app_menu(handle: &AppHandle, menu: &tauri::menu::Menu<tauri::Wry>) -> tauri::Result<()> {
-    use tauri::menu::{MenuItemBuilder, MenuItemKind, WINDOW_SUBMENU_ID};
+    use tauri::menu::{MenuItemBuilder, MenuItemKind, Submenu, WINDOW_SUBMENU_ID};
+
+    let (close_tab_accel, close_window_accel) = close_menu_accelerators(std::env::consts::OS);
+    let mut file_menu_updated = false;
 
     for item in menu.items()? {
         let Some(submenu) = item.as_submenu() else {
@@ -218,20 +230,32 @@ pub fn extend_app_menu(handle: &AppHandle, menu: &tauri::menu::Menu<tauri::Wry>)
         if is_file_menu {
             let insert_at = first_removed_index.unwrap_or(0);
             let close_tab = MenuItemBuilder::with_id(CLOSE_TAB_MENU_ID, "Close Tab")
-                .accelerator("Cmd+W")
+                .accelerator(close_tab_accel)
                 .build(handle)?;
             let close_window = MenuItemBuilder::with_id(CLOSE_WINDOW_MENU_ID, "Close Window")
-                .accelerator("Cmd+Shift+W")
+                .accelerator(close_window_accel)
                 .build(handle)?;
             submenu.insert(&close_window, insert_at)?;
             submenu.insert(&close_tab, insert_at)?;
+            file_menu_updated = true;
         }
+    }
+
+    if !file_menu_updated {
+        let close_tab = MenuItemBuilder::with_id(CLOSE_TAB_MENU_ID, "Close Tab")
+            .accelerator(close_tab_accel)
+            .build(handle)?;
+        let close_window = MenuItemBuilder::with_id(CLOSE_WINDOW_MENU_ID, "Close Window")
+            .accelerator(close_window_accel)
+            .build(handle)?;
+        let file_submenu = Submenu::with_items(handle, "File", true, &[&close_tab, &close_window])?;
+        menu.insert(&file_submenu, 0)?;
     }
 
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub fn handle_menu_event(handle: &AppHandle, id: &str) -> bool {
     match id {
         CLOSE_TAB_MENU_ID => {
@@ -246,13 +270,13 @@ pub fn handle_menu_event(handle: &AppHandle, id: &str) -> bool {
                     })
                 });
             if !delivered {
-                let _ = main.hide();
+                crate::commands::close_or_hide_main_window(&main);
             }
             true
         }
         CLOSE_WINDOW_MENU_ID => {
             if let Some(main) = handle.get_webview_window("main") {
-                let _ = main.hide();
+                crate::commands::close_or_hide_main_window(&main);
             }
             true
         }
@@ -260,7 +284,7 @@ pub fn handle_menu_event(handle: &AppHandle, id: &str) -> bool {
     }
 }
 
-#[cfg(all(desktop, not(target_os = "macos")))]
+#[cfg(all(desktop, not(any(target_os = "macos", target_os = "linux"))))]
 pub fn handle_menu_event(_handle: &AppHandle, _id: &str) -> bool {
     false
 }
@@ -369,6 +393,8 @@ mod tests {
         assert!(is_close_window_predefined_label("Close"));
         assert!(!is_close_window_predefined_label("Close Tab"));
         assert!(!is_close_window_predefined_label("Minimize"));
+        assert_eq!(close_menu_accelerators("macos"), ("Cmd+W", "Cmd+Shift+W"));
+        assert_eq!(close_menu_accelerators("linux"), ("Ctrl+W", "Ctrl+Shift+W"));
     }
 
     #[cfg(desktop)]

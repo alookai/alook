@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { fireEvent, renderHook } from "@/test/react-dom-harness"
-import { useDesktopTabShortcuts } from "./use-desktop-tab-shortcuts"
+import { createDesktopCloseTabDeduper, useDesktopTabShortcuts } from "./use-desktop-tab-shortcuts"
 
 describe("useDesktopTabShortcuts", () => {
   it("uses Meta on macOS while preserving Ctrl+T and Ctrl+W for text editing, and Ctrl+Tab for cycling", () => {
@@ -70,5 +70,37 @@ describe("useDesktopTabShortcuts", () => {
     fireEvent.keyDown(window, { key: "w", ctrlKey: true })
     expect(handlers.onNewTab).toHaveBeenCalledTimes(1)
     expect(handlers.onCloseTab).toHaveBeenCalledTimes(1)
+  })
+
+  it("deduplicates cross-source native and keydown close-tab events only on Linux within the window", () => {
+    let now = 1_000
+    const linuxDeduper = createDesktopCloseTabDeduper("linux", () => now)
+
+    // Native Ctrl+W menu event followed immediately by Web keydown suppresses the duplicate.
+    expect(linuxDeduper("native")).toBe(true)
+    now += 20
+    expect(linuxDeduper("keydown")).toBe(false)
+
+    // Next press after dedup reset succeeds (even within 150ms) and reverse order also deduplicates.
+    now += 20
+    expect(linuxDeduper("keydown")).toBe(true)
+    now += 40
+    expect(linuxDeduper("native")).toBe(false)
+
+    // Same-source rapid taps and events outside the 150ms window are never suppressed.
+    now += 10
+    expect(linuxDeduper("native")).toBe(true)
+    now += 10
+    expect(linuxDeduper("native")).toBe(true)
+    now += 200
+    expect(linuxDeduper("keydown")).toBe(true)
+
+    // Windows and macOS are untouched.
+    const winDeduper = createDesktopCloseTabDeduper("windows", () => 1_000)
+    expect(winDeduper("native")).toBe(true)
+    expect(winDeduper("keydown")).toBe(true)
+    const macDeduper = createDesktopCloseTabDeduper("macos", () => 1_000)
+    expect(macDeduper("native")).toBe(true)
+    expect(macDeduper("keydown")).toBe(true)
   })
 })

@@ -23,7 +23,8 @@ pub struct WindowLifecycleListenResult {
 }
 
 struct WindowLifecycleCore<T> {
-    suspended: bool,
+    window_suspended: bool,
+    os_suspended: bool,
     listeners: CurrentListener<T>,
     last_network_changed_at: Option<Instant>,
 }
@@ -31,7 +32,8 @@ struct WindowLifecycleCore<T> {
 impl<T> Default for WindowLifecycleCore<T> {
     fn default() -> Self {
         Self {
-            suspended: false,
+            window_suspended: false,
+            os_suspended: false,
             listeners: CurrentListener::default(),
             last_network_changed_at: None,
         }
@@ -39,11 +41,15 @@ impl<T> Default for WindowLifecycleCore<T> {
 }
 
 impl<T> WindowLifecycleCore<T> {
+    fn is_suspended(&self) -> bool {
+        self.window_suspended || self.os_suspended
+    }
+
     fn listen(&mut self, channel: T) -> WindowLifecycleListenResult {
         let registration_id = self.listeners.install(channel);
         WindowLifecycleListenResult {
             registration_id,
-            suspended: self.suspended,
+            suspended: self.is_suspended(),
         }
     }
 
@@ -55,8 +61,7 @@ impl<T> WindowLifecycleCore<T> {
         self.listeners.retire();
     }
 
-    fn record(&mut self, suspended: bool, send: impl FnOnce(&T, WindowLifecycleEvent) -> bool) {
-        self.suspended = suspended;
+    fn emit_state(&mut self, suspended: bool, send: impl FnOnce(&T, WindowLifecycleEvent) -> bool) {
         let event = if suspended {
             WindowLifecycleEvent::Suspended
         } else {
@@ -65,17 +70,45 @@ impl<T> WindowLifecycleCore<T> {
         self.listeners.notify(|channel| send(channel, event));
     }
 
+    #[cfg(any(mobile, test))]
+    fn record(&mut self, suspended: bool, send: impl FnOnce(&T, WindowLifecycleEvent) -> bool) {
+        self.window_suspended = suspended;
+        self.os_suspended = false;
+        self.emit_state(suspended, send);
+    }
+
     #[cfg(any(desktop, test))]
     fn record_transition(
         &mut self,
         suspended: bool,
         send: impl FnOnce(&T, WindowLifecycleEvent) -> bool,
     ) -> bool {
-        if self.suspended == suspended {
+        let prev = self.is_suspended();
+        self.window_suspended = suspended;
+        let next = self.is_suspended();
+        if prev == next {
             return false;
         }
-        self.record(suspended, send);
+        self.emit_state(next, send);
         true
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    fn record_os_transition(
+        &mut self,
+        os_suspended: bool,
+        send: impl FnOnce(&T, WindowLifecycleEvent) -> bool,
+    ) -> (bool, bool) {
+        let os_resumed = self.os_suspended && !os_suspended;
+        let prev = self.is_suspended();
+        self.os_suspended = os_suspended;
+        let next = self.is_suspended();
+        if prev != next {
+            self.emit_state(next, send);
+            (true, os_resumed)
+        } else {
+            (false, os_resumed)
+        }
     }
 
     fn record_network_changed_at(
@@ -169,6 +202,20 @@ pub fn record_transition(app: &AppHandle, suspended: bool) {
         })
     });
     if transitioned && !suspended {
+        crate::updater::trigger_wake_or_reconnect_check(app);
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn record_os_transition(app: &AppHandle, os_suspended: bool) {
+    let os_resumed = app.try_state::<WindowLifecycleState>().is_some_and(|state| {
+        state.core.lock().ok().is_some_and(|mut core| {
+            let (_emitted, resumed) =
+                core.record_os_transition(os_suspended, |channel, event| channel.send(event).is_ok());
+            resumed
+        })
+    });
+    if os_resumed {
         crate::updater::trigger_wake_or_reconnect_check(app);
     }
 }
@@ -364,5 +411,54 @@ mod tests {
             t0 + NETWORK_CHANGE_DEBOUNCE,
             |_, _| panic!("retired channel must not be called")
         ));
+    }
+
+    #[test]
+    fn os_lock_and_sleep_compose_with_hidden_window_without_false_resume() {
+        let mut core = WindowLifecycleCore::<Rc<RefCell<Vec<WindowLifecycleEvent>>>>::default();
+        let events = Rc::new(RefCell::new(Vec::new()));
+        core.listen(events.clone());
+
+        // Visible window + OS lock -> Suspended.
+        assert_eq!(
+            core.record_os_transition(true, |sink, event| {
+                sink.borrow_mut().push(event);
+                true
+            }),
+            (true, false)
+        );
+        assert_eq!(*events.borrow(), vec![WindowLifecycleEvent::Suspended]);
+
+        // Window hides while locked -> still Suspended, no duplicate event.
+        assert!(!core.record_transition(true, |sink, event| {
+            sink.borrow_mut().push(event);
+            true
+        }));
+        assert_eq!(events.borrow().len(), 1);
+
+        // OS unlocks while window is still hidden -> os_resumed=true (updater wake),
+        // but effective state stays Suspended (no false Web Resumed).
+        assert_eq!(
+            core.record_os_transition(false, |sink, event| {
+                sink.borrow_mut().push(event);
+                true
+            }),
+            (false, true)
+        );
+        assert_eq!(events.borrow().len(), 1);
+        assert!(core.is_suspended());
+
+        // Showing the window now emits Resumed.
+        assert!(core.record_transition(false, |sink, event| {
+            sink.borrow_mut().push(event);
+            true
+        }));
+        assert_eq!(
+            *events.borrow(),
+            vec![
+                WindowLifecycleEvent::Suspended,
+                WindowLifecycleEvent::Resumed
+            ]
+        );
     }
 }

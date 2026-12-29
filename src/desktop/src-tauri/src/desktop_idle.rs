@@ -107,7 +107,7 @@ fn read_os_idle_snapshot() -> DesktopSystemIdleSnapshot {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 fn read_os_idle_snapshot() -> DesktopSystemIdleSnapshot {
     DesktopSystemIdleSnapshot {
         idle_seconds: None,
@@ -116,11 +116,18 @@ fn read_os_idle_snapshot() -> DesktopSystemIdleSnapshot {
 }
 
 #[tauri::command]
-pub fn desktop_system_idle_snapshot(
+pub async fn desktop_system_idle_snapshot(
     window: WebviewWindow,
 ) -> Result<DesktopSystemIdleSnapshot, &'static str> {
     crate::native_command_guard::guard(&window)?;
-    Ok(read_os_idle_snapshot())
+    #[cfg(target_os = "linux")]
+    {
+        Ok(crate::linux_dbus::read_idle_snapshot().await)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Ok(read_os_idle_snapshot())
+    }
 }
 
 #[cfg(test)]

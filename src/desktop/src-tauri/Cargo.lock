@@ -92,6 +92,7 @@ dependencies = [
  "webkit2gtk",
  "webview2-com",
  "windows",
+ "zbus 5.16.0",
  "zeroize",
  "zip",
 ]
