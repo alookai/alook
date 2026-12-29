@@ -345,6 +345,16 @@ export function ShellFrameView({
     else daemonUpdateHandlersRef.current.collapse?.()
   }, [daemonUpdateHandlersRef])
   const daemonUpdateOpen = userBarExtension.active === "update" && !(breakpoint === "mobile" && surface === "detail")
+  const [prevDaemonUpdateOpen, setPrevDaemonUpdateOpen] = useState(daemonUpdateOpen)
+  const [railDockCloseSignal, setRailDockCloseSignal] = useState(0)
+  if (daemonUpdateOpen !== prevDaemonUpdateOpen) {
+    setPrevDaemonUpdateOpen(daemonUpdateOpen)
+    if (daemonUpdateOpen) setRailDockCloseSignal((n) => n + 1)
+  }
+  const collapseDaemonUpdate = useCallback(
+    () => onRailDaemonUpdateOpenChange(false),
+    [onRailDaemonUpdateOpenChange],
+  )
   const userBarActiveExtension: "none" | "inbox" | "profile" =
     userBarExtension.active === "inbox" || userBarExtension.active === "profile"
       ? userBarExtension.active
@@ -389,7 +399,10 @@ export function ShellFrameView({
   const daemonUpdateMachines = daemonUpdate.update ? daemonUpdate.eligibleMachines : undefined
   const railFooter = useMemo(() => (
     <>
-      <OfflineMachineRailAlert onOpenMachines={rail.onOpenMachines} />
+      <OfflineMachineRailAlert
+        onOpenMachines={rail.onOpenMachines}
+        onPopoverOpen={collapseDaemonUpdate}
+      />
       {daemonUpdate.update ? (
         <DaemonUpdateRailAlert
           update={daemonUpdate.update}
@@ -399,10 +412,17 @@ export function ShellFrameView({
           onRequestUpdate={onRequestDaemonUpdate}
         />
       ) : null}
-      <GentleRemindersRailAlert onNavigate={rail.onOpenHref} />
-      <RailStatusDock />
+      <GentleRemindersRailAlert
+        onNavigate={rail.onOpenHref}
+        onPopoverOpen={collapseDaemonUpdate}
+      />
+      <RailStatusDock
+        closeSignal={railDockCloseSignal}
+        onPopoverOpen={collapseDaemonUpdate}
+      />
     </>
   ), [
+    collapseDaemonUpdate,
     daemonUpdate.update,
     daemonUpdateMachines,
     daemonUpdateOpen,
@@ -410,6 +430,7 @@ export function ShellFrameView({
     onRequestDaemonUpdate,
     rail.onOpenHref,
     rail.onOpenMachines,
+    railDockCloseSignal,
   ])
   const sidebarKind = checkpoint.sidebar.kind
   const sidebarSkeletonServerId = checkpoint.sidebar.kind === "server-skeleton"

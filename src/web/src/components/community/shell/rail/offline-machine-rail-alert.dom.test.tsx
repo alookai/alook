@@ -254,4 +254,20 @@ describe("OfflineMachineRailAlert", () => {
       "2 offline machines (bots offline)",
     )
   })
+
+  it("invokes onPopoverOpen only when opening the popover", () => {
+    const onPopoverOpen = vi.fn()
+    const { getByTestId } = renderWithState(
+      [makeMachine({ id: "m1", displayName: "Work MacBook", status: "offline" })],
+      [makeBot({ id: "b1", machineId: "m1", isActive: true })],
+      <OfflineMachineRailAlert onOpenMachines={vi.fn()} onPopoverOpen={onPopoverOpen} />,
+    )
+
+    const trigger = getByTestId(tid.serverRailOfflineMachines)
+    fireEvent.click(trigger)
+    expect(onPopoverOpen).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(trigger)
+    expect(onPopoverOpen).toHaveBeenCalledTimes(1)
+  })
 })

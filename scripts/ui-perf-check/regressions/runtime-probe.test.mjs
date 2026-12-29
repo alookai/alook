@@ -1,6 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { CURRENT_DAEMON_VERSION, readCurrentDaemonVersion } from '../probes/dataset-seeder.mjs'
 import {
   createLiveActiveSessionsFixture,
   HOME_MODULE_ROUTE_PATHS,
@@ -368,6 +372,11 @@ test(
   assert.deepEqual(fulfilled[0], { bots: [], observed: true })
   assert.equal(fulfilled[1].machines.length, 1)
   assert.equal(fulfilled[1].machines[0].status, 'online')
+  const liveDaemonVersion = JSON.parse(
+    readFileSync(resolve(import.meta.dirname, '../../../src/daemon/package.json'), 'utf8'),
+  ).version
+  assert.equal(fulfilled[1].machines[0].daemonVersion, liveDaemonVersion)
+  assert.notEqual(fulfilled[1].machines[0].daemonVersion, '0.1.84')
   assert.ok(events.includes('route:bots-and-machines'))
   assert.ok(events.includes('goto:http://localhost:3000/c/me/bots'))
   assert.ok(events.includes('unroute:bots-and-machines'))
@@ -1168,9 +1177,26 @@ test('createLiveActiveSessionsFixture connects WS, reports working bot+clone, an
     pollDelayMs: 0,
   })
 
+  const liveDaemonVersion = JSON.parse(
+    readFileSync(resolve(import.meta.dirname, '../../../src/daemon/package.json'), 'utf8'),
+  ).version
+  assert.equal(CURRENT_DAEMON_VERSION, liveDaemonVersion)
+  assert.notEqual(CURRENT_DAEMON_VERSION, '0.1.84')
+
+  const badRoot = mkdtempSync(join(tmpdir(), 'alook-ui-perf-daemon-ver-'))
+  try {
+    mkdirSync(join(badRoot, 'src/daemon'), { recursive: true })
+    writeFileSync(join(badRoot, 'src/daemon/package.json'), '{"name":"@alook/daemon","version":"  "}\n')
+    assert.throws(() => readCurrentDaemonVersion(badRoot), /Missing non-empty daemon version/)
+  } finally {
+    rmSync(badRoot, { recursive: true, force: true })
+  }
+
   assert.equal(fixture.botId, 'bot_1')
   assert.equal(fixture.machineId, 'm_1')
   assert.equal(sentFrames[0].type, 'ready')
+  assert.equal(sentFrames[0].daemonVersion, liveDaemonVersion)
+  assert.notEqual(sentFrames[0].daemonVersion, '0.1.84')
   assert.equal(sentFrames[1].type, 'agent_activity')
   assert.equal(sentFrames[1].agentId, 'bot_1')
   assert.equal(sentFrames[1].state, 'running')

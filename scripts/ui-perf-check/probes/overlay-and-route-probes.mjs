@@ -4,7 +4,7 @@ import {
   settleFrames,
 } from '../lib.mjs'
 import { LEAK_PROBE_STEADY_BUDGET, MOBILE_INBOX_DRAWER_FLOOR_BUDGET } from '../config.mjs'
-import { communityHeaders, HttpClient, OWNER_EMAIL } from './dataset-seeder.mjs'
+import { communityHeaders, CURRENT_DAEMON_VERSION, HttpClient, OWNER_EMAIL } from './dataset-seeder.mjs'
 import {
   analyzeInboxToggleFloor,
   analyzeThemeSwitchFloor,
@@ -254,7 +254,7 @@ export async function createLiveActiveSessionsFixture({
       platform: 'darwin',
       arch: 'arm64',
       osRelease: '24.0',
-      daemonVersion: '0.1.84',
+      daemonVersion: CURRENT_DAEMON_VERSION,
       runtimeReport: [{ id: 'codex-cli', status: 'healthy' }],
       runningAgents: [],
       capabilities: ['control-heartbeat-v1'],
@@ -943,7 +943,7 @@ export async function runHomeModuleRoutesProbe({
   const ts = '2026-01-01T00:00:00.000Z'
   const fallbackMachine = {
     id: 'perf-roles-machine', hostname: 'perf-roles-host', displayName: 'Perf Roles Host',
-    platform: 'darwin', arch: 'arm64', osRelease: '24.0', daemonVersion: '0.1.84',
+    platform: 'darwin', arch: 'arm64', osRelease: '24.0', daemonVersion: CURRENT_DAEMON_VERSION,
     lastSeenAt: null, status: 'online', availableRuntimes: [], createdAt: ts, updatedAt: ts,
   }
   const isEmptyBotsOverrideUrl = (url) =>

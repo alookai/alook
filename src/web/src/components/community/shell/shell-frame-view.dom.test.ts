@@ -1479,6 +1479,82 @@ describe("ShellFrameView", () => {
     expect(renderForSurface("list", { daemonUpdate: extensionProps.daemonUpdate })).toBeUndefined()
   })
 
+  it("coordinates bidirectional mutual exclusion between DaemonUpdateRailAlert and sibling rail popovers", () => {
+    const collapse = vi.fn()
+    const activeUpdate = {
+      ...extensionProps.daemonUpdate,
+      collapse,
+      update: {
+        phase: "available" as const,
+        targetMachineIds: ["m1"],
+        pendingMachineIds: [],
+        acceptedMachineIds: [],
+        failedMachineIds: [],
+      },
+    }
+    const baseProps = {
+      ...extensionProps,
+      daemonUpdate: activeUpdate,
+      breakpoint: "desktop" as const,
+      routeCommitted: true,
+      checkpoint: committedCheckpoint("/c/me", "list"),
+      sidebar: () => createElement("sidebar-content"),
+      rail,
+      profile,
+      inbox,
+    }
+    type RailFooterChild = {
+      type: { name?: string }
+      props?: { closeSignal?: number; onPopoverOpen?: () => void }
+    } | null
+    const readFooterChild = (name: string) => {
+      const footer = latestProps(mocks.railProps).footer as { props: { children: RailFooterChild[] } }
+      return footer.props.children.find((child) => child?.type.name === name)
+    }
+
+    mocks.railProps.mockClear()
+    const view = render(createElement(
+      ShellFrameView,
+      { ...baseProps, userBarExtension: { ...extensionProps.userBarExtension, active: "none" } },
+      createElement("main-content"),
+    ))
+    try {
+      expect(readFooterChild("RailStatusDock")?.props?.closeSignal).toBe(0)
+
+      // Opening RailStatusDock, OfflineMachineRailAlert, or GentleRemindersRailAlert collapses daemon update
+      readFooterChild("RailStatusDock")?.props?.onPopoverOpen?.()
+      readFooterChild("OfflineMachineRailAlert")?.props?.onPopoverOpen?.()
+      readFooterChild("GentleRemindersRailAlert")?.props?.onPopoverOpen?.()
+      expect(collapse).toHaveBeenCalledTimes(3)
+
+      // Transitioning daemonUpdateOpen false -> true increments railDockCloseSignal
+      view.rerender(createElement(
+        ShellFrameView,
+        { ...baseProps, userBarExtension: { ...extensionProps.userBarExtension, active: "update" } },
+        createElement("main-content"),
+      ))
+      expect(readFooterChild("RailStatusDock")?.props?.closeSignal).toBe(1)
+
+      // Transitioning true -> false does not increment railDockCloseSignal
+      view.rerender(createElement(
+        ShellFrameView,
+        { ...baseProps, userBarExtension: { ...extensionProps.userBarExtension, active: "none" } },
+        createElement("main-content"),
+      ))
+      expect(readFooterChild("RailStatusDock")?.props?.closeSignal).toBe(1)
+
+      // Subsequent false -> true increments railDockCloseSignal again
+      view.rerender(createElement(
+        ShellFrameView,
+        { ...baseProps, userBarExtension: { ...extensionProps.userBarExtension, active: "update" } },
+        createElement("main-content"),
+      ))
+      expect(readFooterChild("RailStatusDock")?.props?.closeSignal).toBe(2)
+    } finally {
+      view.unmount()
+    }
+  })
+
   it("unmounts and clears an open Home Side Panel immediately when switching accounts", async () => {
     const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
       matches: false,

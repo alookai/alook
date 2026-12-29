@@ -12,6 +12,7 @@ import { useIsMobile } from "@/hooks/use-mobile"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import type { UserBarUpdateState } from "../user-bar/user-bar-extension-state"
+import { useRailLowerMenuOpen } from "./rail-status-dock"
 
 function updateDisplay(update: UserBarUpdateState) {
   const retry = update.phase === "retry"
@@ -216,8 +217,14 @@ export function DaemonUpdateRailAlert({
   onRequestUpdate: () => void
 }) {
   const isMobile = useIsMobile()
+  const menuOpen = useRailLowerMenuOpen()
   if (!update) return null
 
+  const effectiveOpen = open && !menuOpen
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (menuOpen && nextOpen) return
+    onOpenChange(nextOpen)
+  }
   const { retry, updating, Icon } = updateDisplay(update)
   const label = retry
     ? "Retry machine update"
@@ -226,8 +233,8 @@ export function DaemonUpdateRailAlert({
       : "Open machine update"
 
   return (
-    <Popover open={open} onOpenChange={onOpenChange} modal={false} dismissOutside={isMobile}>
-      <Tooltip disabled={open}>
+    <Popover open={effectiveOpen} onOpenChange={handleOpenChange} modal={false} dismissOutside={isMobile}>
+      <Tooltip disabled={effectiveOpen}>
         <TooltipTrigger
           render={(
             <div className="relative flex w-full justify-center">

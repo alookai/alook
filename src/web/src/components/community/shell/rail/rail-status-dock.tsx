@@ -29,6 +29,10 @@ import { TasksRailTriggerView } from "./tasks-rail-trigger"
 
 const RailLowerMenuContext = createContext({ menuOpen: false, closeSignal: 0 })
 
+export function useRailLowerMenuOpen(): boolean {
+  return useContext(RailLowerMenuContext).menuOpen
+}
+
 function dispatchContextMenuAtTarget(event: ReactMouseEvent<HTMLButtonElement>): void {
   const rect = event.currentTarget.getBoundingClientRect()
   event.currentTarget.dispatchEvent(new MouseEvent("contextmenu", {
@@ -167,6 +171,8 @@ export function RailStatusDockView({
   viewerUserId,
   onOpenBot,
   onSelectTask,
+  closeSignal: externalCloseSignal = 0,
+  onPopoverOpen,
   initialComboOpen = false,
   initialTasksOpen = false,
 }: {
@@ -178,14 +184,22 @@ export function RailStatusDockView({
   viewerUserId?: string | null
   onOpenBot?: (botId: string) => void
   onSelectTask?: (task: BotTask) => void
+  closeSignal?: number
+  onPopoverOpen?: () => void
   initialComboOpen?: boolean
   initialTasksOpen?: boolean
 }) {
-  const { menuOpen, closeSignal } = useContext(RailLowerMenuContext)
+  const { menuOpen, closeSignal: menuCloseSignal } = useContext(RailLowerMenuContext)
   const [botsCloseToken, setBotsCloseToken] = useState(0)
   const [tasksCloseToken, setTasksCloseToken] = useState(0)
-  const handleOpenBots = useCallback(() => setTasksCloseToken((n) => n + 1), [])
-  const handleOpenTasks = useCallback(() => setBotsCloseToken((n) => n + 1), [])
+  const handleOpenBots = useCallback(() => {
+    setTasksCloseToken((n) => n + 1)
+    onPopoverOpen?.()
+  }, [onPopoverOpen])
+  const handleOpenTasks = useCallback(() => {
+    setBotsCloseToken((n) => n + 1)
+    onPopoverOpen?.()
+  }, [onPopoverOpen])
   const showComboVisible = showCombo && snapshot.total > 0
   const showTasksVisible = showTasks && countOpenBotTasks(tasks) > 0
 
@@ -211,7 +225,7 @@ export function RailStatusDockView({
             snapshot={snapshot}
             live={live}
             popoverSuppressed={menuOpen}
-            closeSignal={closeSignal + botsCloseToken}
+            closeSignal={menuCloseSignal + externalCloseSignal + botsCloseToken}
             onOpen={handleOpenBots}
             initialOpen={initialComboOpen}
             onOpenBot={onOpenBot}
@@ -222,7 +236,7 @@ export function RailStatusDockView({
             tasks={tasks}
             viewerUserId={viewerUserId}
             popoverSuppressed={menuOpen}
-            closeSignal={closeSignal + tasksCloseToken}
+            closeSignal={menuCloseSignal + externalCloseSignal + tasksCloseToken}
             onOpen={handleOpenTasks}
             initialOpen={initialTasksOpen}
             onSelectTask={onSelectTask}
@@ -233,7 +247,13 @@ export function RailStatusDockView({
   )
 }
 
-export function RailStatusDock() {
+export function RailStatusDock({
+  closeSignal = 0,
+  onPopoverOpen,
+}: {
+  closeSignal?: number
+  onPopoverOpen?: () => void
+} = {}) {
   const isPreview = useCommunityPreviewNavigation()
   const hydratedClient = useHydratedClient()
   const registry = useOptionalCommunityDbRegistry()
@@ -256,6 +276,8 @@ export function RailStatusDock() {
       showTasks={showTasks}
       live
       viewerUserId={currentUserId}
+      closeSignal={closeSignal}
+      onPopoverOpen={onPopoverOpen}
       onSelectTask={handleSelectTask}
     />
   )
