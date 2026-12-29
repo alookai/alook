@@ -856,7 +856,7 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
         state: "idle",
         clones: [{ id: "ch_side", purpose: "Task", status: "working", createdAt: "2026-12-28T00:00:00.000Z" }],
       },
-    )).toEqual({ state: "idle", isWorking: false, canStop: false, statusEmoji: "⚡", statusText: "Working on it" })
+    )).toEqual({ state: "running", isWorking: true, canStop: false, statusEmoji: "⚡", statusText: "Working on it" })
 
     expect(resolveOwnedBotOnlineState({ isActive: false }, "online", {
       botId: "b1", machineId: "m1", online: true, state: "idle", clones: [],
@@ -912,14 +912,29 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
         { id: "bot_clone_only", name: "CloneOnlyBot", discriminator: "2020" },
       ],
     })
+    qc.setQueryData(communityKeys.dmFollowingBots(), {
+      channels: {
+        dm_ssot: [
+          {
+            id: "bot_clone_only",
+            name: "CloneOnlyBot",
+            discriminator: "2020",
+            avatar: null,
+            lastActivityAt: "2026-12-11T10:00:00.000Z",
+          },
+        ],
+      },
+    })
 
     const hooks = renderHook(() => ({
       ownedRunning: useRunningOwnedBots(),
       serverFollowing: useServerFollowingBots("srv_ssot"),
+      dmFollowing: useDmFollowingBots(),
       customBadge: useBotWorkingBadgeState("bot_custom"),
       cloneOnlyBadge: useBotWorkingBadgeState("bot_clone_only"),
     }), { wrapper })
     const rail = renderRail("ssot-rail", "ch:ch_ssot")
+    const dmRail = renderRail("ssot-dm-rail", "dm:dm_ssot")
 
     expect(hooks.result.current.ownedRunning.runningBots.map((b) => b.id)).toEqual([
       "bot_custom",
@@ -937,11 +952,13 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
       isWorking: true, statusEmoji: null, statusLabel: "Working", activeTaskCount: 1, ownedByViewer: true,
     })
     expect(hooks.result.current.serverFollowing.ch_ssot?.find((b) => b.id === "bot_custom")?.running).toBe(true)
-    expect(hooks.result.current.serverFollowing.ch_ssot?.find((b) => b.id === "bot_clone_only")?.running).toBe(false)
+    expect(hooks.result.current.serverFollowing.ch_ssot?.find((b) => b.id === "bot_clone_only")?.running).toBe(true)
+    expect(hooks.result.current.dmFollowing.dm_ssot?.find((b) => b.id === "bot_clone_only")?.running).toBe(true)
     expect(rail.getByTestId("ssot-rail").textContent).toContain("CustomBot")
-    expect(rail.getByTestId("ssot-rail").textContent).not.toContain("CloneOnlyBot")
+    expect(rail.getByTestId("ssot-rail").textContent).toContain("CloneOnlyBot")
+    expect(dmRail.getByTestId("ssot-dm-rail").textContent).toContain("CloneOnlyBot")
 
-    // Revoking the deleted sidechat removes bot_clone_only from useRunningOwnedBots & badge immediately.
+    // Revoking the deleted sidechat removes bot_clone_only across running list, badge, following, and typing.
     act(() => {
       runtime.ws.actions.revokeChannelAccess(null, "ch_side_1")
     })
@@ -951,10 +968,15 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
         "bot_no_status",
       ])
       expect(hooks.result.current.cloneOnlyBadge.isWorking).toBe(false)
+      expect(hooks.result.current.serverFollowing.ch_ssot?.find((b) => b.id === "bot_clone_only")?.running).toBe(false)
+      expect(hooks.result.current.dmFollowing.dm_ssot?.find((b) => b.id === "bot_clone_only")?.running).toBe(false)
+      expect(rail.getByTestId("ssot-rail").textContent).not.toContain("CloneOnlyBot")
+      expect(dmRail.getByTestId("ssot-dm-rail").textContent).not.toContain("CloneOnlyBot")
     })
 
     hooks.unmount()
     rail.unmount()
+    dmRail.unmount()
     qc.clear()
   })
 

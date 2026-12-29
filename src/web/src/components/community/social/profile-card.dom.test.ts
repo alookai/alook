@@ -45,11 +45,13 @@ vi.mock("@/hooks/community/use-community-ws", () => ({
 vi.mock("./bot-mark-sticker", () => ({
   BotMarkSticker: ({
     botId,
+    active,
     showStop,
     stopPending,
     onStop,
   }: {
     botId: string
+    active: boolean
     showStop: boolean
     stopPending: boolean
     onStop: () => void
@@ -57,7 +59,11 @@ vi.mock("./bot-mark-sticker", () => ({
     mocks.stop = onStop
     return createElement(
       "section",
-      { "data-testid": "community-bot-mark-sticker", "data-bot-id": botId },
+      {
+        "data-testid": "community-bot-mark-sticker",
+        "data-bot-id": botId,
+        "data-active": active ? "true" : "false",
+      },
       showStop
         ? createElement("button", {
             type: "button",
@@ -760,8 +766,10 @@ describe("ProfileCard owned-bot botRuntimeById SSOT & Hide My Bots isolation", (
     expect(stopBtn).not.toBeNull()
     fireEvent.click(stopBtn!)
     expect(mocks.interruptAgent).toHaveBeenCalledWith(runtime, "agent_1")
+    expect(findInterruptButton(view.container)).toBeDisabled()
 
-    // 2. Idle main + working clone with rolled-up running profile preset MUST NOT enable main Stop.
+    // 2. Idle main + working clone keeps BotMarkSticker active while withholding main Stop
+    //    AND immediately clears interruptPending once main stops even though the clone keeps running.
     mocks.profile = {
       presence: "online",
       statusEmoji: "⚡",
@@ -781,6 +789,14 @@ describe("ProfileCard owned-bot botRuntimeById SSOT & Hide My Bots isolation", (
     })
     view.rerender(renderOwnedCard())
     expect(findInterruptButton(view.container)).toBeNull()
+    expect(view.getByTestId("community-bot-mark-sticker")).toHaveAttribute("data-active", "true")
+
+    // 2a. Revoking the clone's sidechat flips BotMarkSticker inactive immediately.
+    act(() => {
+      runtime.ws.actions.revokeChannelAccess(null, "ch_side_1")
+    })
+    view.rerender(renderOwnedCard())
+    expect(view.getByTestId("community-bot-mark-sticker")).toHaveAttribute("data-active", "false")
 
     // 2b. Hydrated empty botRuntimeById resolves missing owned bot offline despite stale profile presence.
     act(() => {

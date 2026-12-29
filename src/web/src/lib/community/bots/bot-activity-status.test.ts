@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { BOT_ACTIVITY_PRESETS, pickMaskedBotStatus, type OwnedBotRuntimeEntry } from "@alook/shared"
 import {
+  deriveBotRuntimeState,
   resolveScopedMemberBotState,
   runtimeSuppressesBotActivity,
 } from "./bot-activity-status"
@@ -225,6 +226,137 @@ describe("runtimeSuppressesBotActivity", () => {
     expect(runtimeSuppressesBotActivity({
       botId: "b", machineId: "m", online: true, state: "working", clones: [],
     })).toBe(false)
+
+    // Revoked sidechat clones suppress activity while synthetic local clones stay live.
+    const revokedScopes = new Map([["ch_side_revoked", { revoked: true }]])
+    expect(runtimeSuppressesBotActivity(
+      {
+        botId: "b",
+        machineId: "m",
+        online: true,
+        state: "idle",
+        clones: [
+          {
+            id: "ch_side_revoked",
+            purpose: "Deleted chat",
+            status: "working",
+            createdAt: "2026-12-28T00:00:00.000Z",
+          },
+        ],
+      },
+      false,
+      revokedScopes,
+    )).toBe(true)
+    expect(runtimeSuppressesBotActivity(
+      {
+        botId: "b",
+        machineId: "m",
+        online: true,
+        state: "idle",
+        clones: [
+          {
+            id: "c_0123456789abcdef",
+            purpose: "Local task",
+            status: "working",
+            createdAt: "2026-12-28T00:00:00.000Z",
+          },
+        ],
+      },
+      false,
+      revokedScopes,
+    )).toBe(false)
+  })
+
+  it("derives aggregate working state from main or live working clones while keeping canStop main-only", () => {
+    const cloneOnlyRuntime: OwnedBotRuntimeEntry = {
+      botId: "b",
+      machineId: "m",
+      online: true,
+      state: "idle",
+      clones: [
+        {
+          id: "ch_side_live",
+          purpose: "Task",
+          status: "working",
+          createdAt: "2026-12-28T00:00:00.000Z",
+        },
+      ],
+    }
+
+    // Clone-only working clears stale idle preset and sets isWorking=true, canStop=false.
+    expect(deriveBotRuntimeState(
+      {
+        presence: "online",
+        statusEmoji: BOT_ACTIVITY_PRESETS.idle.emoji,
+        statusText: BOT_ACTIVITY_PRESETS.idle.text,
+      },
+      "online",
+      cloneOnlyRuntime,
+    )).toEqual({
+      state: "running",
+      isWorking: true,
+      canStop: false,
+      statusEmoji: null,
+      statusText: null,
+    })
+
+    // Custom status survives while clone works.
+    expect(deriveBotRuntimeState(
+      { presence: "online", statusEmoji: "🎨", statusText: "Designing" },
+      "online",
+      cloneOnlyRuntime,
+    )).toEqual({
+      state: "running",
+      isWorking: true,
+      canStop: false,
+      statusEmoji: "🎨",
+      statusText: "Designing",
+    })
+
+    // Revoking the sidechat clone drops aggregate state back to idle and clears active preset.
+    const revokedScopes = new Map([["ch_side_live", { revoked: true }]])
+    expect(deriveBotRuntimeState(
+      { presence: "online", statusEmoji: "⚡", statusText: "Working on it" },
+      "online",
+      cloneOnlyRuntime,
+      true,
+      revokedScopes,
+    )).toEqual({
+      state: "idle",
+      isWorking: false,
+      canStop: false,
+      statusEmoji: null,
+      statusText: null,
+    })
+
+    // Synthetic local clone IDs are never filtered by channelAccessScopes.
+    const syntheticCloneRuntime: OwnedBotRuntimeEntry = {
+      botId: "b",
+      machineId: "m",
+      online: true,
+      state: "idle",
+      clones: [
+        {
+          id: "c_fedcba9876543210",
+          purpose: "Parallel task",
+          status: "working",
+          createdAt: "2026-12-28T00:00:00.000Z",
+        },
+      ],
+    }
+    expect(deriveBotRuntimeState(
+      { presence: "online", statusEmoji: null, statusText: null },
+      "online",
+      syntheticCloneRuntime,
+      true,
+      new Map([["c_fedcba9876543210", { revoked: true }]]),
+    )).toEqual({
+      state: "running",
+      isWorking: true,
+      canStop: false,
+      statusEmoji: null,
+      statusText: null,
+    })
   })
 
   it(

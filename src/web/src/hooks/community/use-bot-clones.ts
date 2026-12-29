@@ -2,10 +2,9 @@
 
 import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react"
 import { QueryClientContext } from "@tanstack/react-query"
-import {
-  BOT_ACTIVITY_PRESETS,
-  type BotCloneSummary,
-  type OwnedBotRuntimeEntry,
+import type {
+  BotCloneSummary,
+  OwnedBotRuntimeEntry,
 } from "@alook/shared"
 import {
   useCanonicalCommunityProfile,
@@ -135,21 +134,21 @@ export function useBotWorkingBadgeState(
     }
   }
 
+  const effectiveOwnedRuntime = ownedRuntime && tasks !== ownedRuntime.clones
+    ? { ...ownedRuntime, clones: [...tasks] }
+    : ownedRuntime
   const runtimeState = deriveBotRuntimeState(
     profile,
     profile?.presence,
-    ownedRuntime,
+    effectiveOwnedRuntime,
     ownedByViewer && ownedRuntimeHydrated,
   )
   const activeTaskCount = ownedByViewer
     ? tasks.reduce((count, task) => (task.status === "working" ? count + 1 : count), 0)
     : 0
-  const isWorking = runtimeState.isWorking || activeTaskCount > 0
-  const hideIdlePreset = isWorking
-    && runtimeState.statusEmoji === BOT_ACTIVITY_PRESETS.idle.emoji
-    && runtimeState.statusText === BOT_ACTIVITY_PRESETS.idle.text
-  const statusEmoji = hideIdlePreset ? null : (runtimeState.statusEmoji?.trim() || null)
-  const statusLabel = hideIdlePreset ? "Working" : (runtimeState.statusText?.trim() || "Working")
+  const isWorking = runtimeState.isWorking
+  const statusEmoji = runtimeState.statusEmoji?.trim() || null
+  const statusLabel = runtimeState.statusText?.trim() || "Working"
 
   return {
     isBot: true,

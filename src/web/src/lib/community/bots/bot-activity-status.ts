@@ -3,9 +3,27 @@ import {
   isBotActivityActive,
   isBotActivityRunning,
   pickMaskedBotStatus,
+  type BotCloneSummary,
   type OwnedBotRuntimeEntry,
 } from "@alook/shared"
 import type { CommunityProfile } from "@/lib/community/models/people"
+
+type ChannelAccessScopes = ReadonlyMap<string, { revoked?: boolean }>
+
+export const isSyntheticCloneId = (id: string) => /^c_[0-9a-f]{16}$/.test(id)
+
+export function filterLiveBotClones(
+  clones: readonly BotCloneSummary[],
+  scopes: ChannelAccessScopes,
+): readonly BotCloneSummary[] {
+  if (clones.length === 0 || scopes.size === 0) return clones
+  const hasRevoked = clones.some(
+    (task) => !isSyntheticCloneId(task.id) && Boolean(scopes.get(task.id)?.revoked),
+  )
+  return hasRevoked
+    ? clones.filter((task) => isSyntheticCloneId(task.id) || !scopes.get(task.id)?.revoked)
+    : clones
+}
 
 export { isBotActivityActive, isBotActivityRunning }
 
@@ -27,11 +45,12 @@ function runtimeResult(
   statusEmoji: string | null,
   statusText: string | null,
   clearStatus = false,
+  canStop = state === "running",
 ): DerivedBotRuntimeState {
   return {
     state,
     isWorking: state !== "offline" && state !== "idle",
-    canStop: state === "running",
+    canStop,
     statusEmoji: clearStatus ? null : statusEmoji,
     statusText: clearStatus ? null : statusText,
   }
@@ -43,13 +62,25 @@ export function isOwnedBotRuntimeOnline(
   return Boolean(entry && entry.online && entry.state !== "offline")
 }
 
+function hasWorkingOwnedBotClone(
+  entry: OwnedBotRuntimeEntry | null | undefined,
+  channelAccessScopes?: ChannelAccessScopes,
+): boolean {
+  if (!isOwnedBotRuntimeOnline(entry) || !entry.clones?.length) return false
+  const clones = channelAccessScopes
+    ? filterLiveBotClones(entry.clones, channelAccessScopes)
+    : entry.clones
+  return clones.some((clone) => clone.status === "working")
+}
+
 export function runtimeSuppressesBotActivity(
   entry: OwnedBotRuntimeEntry | null | undefined,
   hydrated?: boolean,
+  channelAccessScopes?: ChannelAccessScopes,
 ): boolean {
   if (!entry) return Boolean(hydrated)
   return !isOwnedBotRuntimeOnline(entry)
-    || (entry.state === "idle" && !entry.clones?.some((clone) => clone.status === "working"))
+    || (entry.state === "idle" && !hasWorkingOwnedBotClone(entry, channelAccessScopes))
 }
 
 export function resolveWsLivePresence(
@@ -67,6 +98,7 @@ export function deriveBotRuntimeState(
   online?: boolean | "online" | "offline" | null,
   ownedRuntime?: OwnedBotRuntimeEntry | null,
   ownedRuntimeHydrated?: boolean,
+  channelAccessScopes?: ChannelAccessScopes,
 ): DerivedBotRuntimeState {
   const statusEmoji = profile?.statusEmoji ?? null
   const statusText = profile?.statusText ?? null
@@ -78,15 +110,18 @@ export function deriveBotRuntimeState(
       : null
   if (ownedRuntime) {
     if (!isOwnedBotRuntimeOnline(ownedRuntime)) return runtimeResult("offline", statusEmoji, statusText, isActive)
-    if (ownedRuntime.state === "working") {
+    const mainWorking = ownedRuntime.state === "working"
+    if (mainWorking || hasWorkingOwnedBotClone(ownedRuntime, channelAccessScopes)) {
+      const effectiveState = presetState ?? "running"
       return runtimeResult(
-        presetState ?? "running",
+        effectiveState,
         statusEmoji,
         statusText,
         matchesStatus(statusEmoji, statusText, BOT_ACTIVITY_PRESETS.idle),
+        mainWorking && effectiveState === "running",
       )
     }
-    return runtimeResult("idle", statusEmoji, statusText, runtimeSuppressesBotActivity(ownedRuntime) && isActive)
+    return runtimeResult("idle", statusEmoji, statusText, isActive)
   }
   const isOnline = !ownedRuntimeHydrated && (
     online === true || online === "online" || (online == null && profile?.presence === "online")
@@ -128,6 +163,7 @@ export function resolveScopedMemberBotState(input: {
   scopedStatus?: StatusFields | null
   ownedRuntime?: OwnedBotRuntimeEntry | null
   ownedRuntimeHydrated?: boolean
+  channelAccessScopes?: ChannelAccessScopes
   presence?: "online" | "offline" | null
 }): ScopedMemberBotState {
   if (input.isScopedBot === true) {
@@ -136,6 +172,7 @@ export function resolveScopedMemberBotState(input: {
       input.presence ?? input.liveProfile?.presence,
       input.ownedRuntime,
       input.ownedRuntimeHydrated,
+      input.channelAccessScopes,
     )
     return {
       kind: "bot",

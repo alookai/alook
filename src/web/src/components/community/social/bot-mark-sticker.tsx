@@ -98,10 +98,6 @@ export function BotMarkStickerView({
 
   const showTabs = parallelTasks !== undefined
   const orderedTasks = parallelTasks ? sortParallelTasks(parallelTasks) : []
-  const activeTaskCount = orderedTasks.reduce(
-    (count, task) => (task.status === "working" ? count + 1 : count),
-    0,
-  )
   const countStampText = showTabs && activeTab === "tasks"
     ? (orderedTasks.length > 0 ? `${orderedTasks.length} ${orderedTasks.length === 1 ? "task" : "tasks"}` : null)
     : (marks.length > 0 ? `${marks.length} ${marks.length === 1 ? "mark" : "marks"}` : null)
@@ -279,7 +275,7 @@ export function BotMarkStickerView({
       className={styles.card}
     >
       <header className={styles.header}>
-        <FollowingBotsWorkingIndicator active={active || activeTaskCount > 0} size="sm" />
+        <FollowingBotsWorkingIndicator active={active} size="sm" />
         <span className={`${styles.brandTitle} shrink-0`}>
           Bot activity
         </span>
