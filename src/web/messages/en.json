@@ -690,6 +690,7 @@
   "community_bots_local_triggers_due_now": "Due now",
   "community_bots_local_triggers_empty_desc": "Ask {botName} to watch files, logs, or local tools on your computer and wake up when something changes.",
   "community_bots_local_triggers_empty_title": "No local triggers yet",
+  "community_bots_local_triggers_error_bot_inactive": "This bot is turned off. Activate it in My Bots to turn triggers on or run checks.",
   "community_bots_local_triggers_error_load": "Could not load local triggers. Reload to try again.",
   "community_bots_local_triggers_error_mutate": "Could not confirm the change. Reload to refresh the list.",
   "community_bots_local_triggers_error_not_found": "This trigger was removed. Reload to refresh the list.",

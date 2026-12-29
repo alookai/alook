@@ -73,11 +73,18 @@ export function clearTypingIndicatorForChannel(
   clearTypingIndicator(queryClient, `dm:${channelId}`, userId)
 }
 
-export function clearTypingIndicatorForUser(queryClient: QueryClient, userId: string) {
+export function clearTypingIndicatorForUser(
+  queryClient: QueryClient,
+  userId: string,
+  preserveChannelIds?: ReadonlySet<string>,
+) {
   const ui = getCommunityRuntime(queryClient).ui
   const scopes: string[] = []
   for (const [scopeKey, users] of ui.get().typingByScope) {
-    if (users.has(userId)) scopes.push(scopeKey)
+    if (!users.has(userId)) continue
+    const sep = scopeKey.indexOf(":")
+    if (sep !== -1 && preserveChannelIds?.has(scopeKey.slice(sep + 1))) continue
+    scopes.push(scopeKey)
   }
   for (const scopeKey of scopes) clearTypingIndicator(queryClient, scopeKey, userId)
 }

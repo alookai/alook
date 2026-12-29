@@ -1,5 +1,10 @@
 import type { OwnedBotRuntimeEntry } from "@alook/shared"
-import { applyLiveBotRuntimeToProfile, resolveWsLivePresence } from "@/lib/community/bots/bot-activity-status"
+import {
+  applyLiveBotRuntimeToProfile,
+  resolveWsLivePresence,
+  runtimeSuppressesBotActivity,
+  type ChannelAccessScopes,
+} from "@/lib/community/bots/bot-activity-status"
 import type { CommunityProfile, Presence } from "@/lib/community/models/people"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { useCommunityWsSelector } from "@/stores/community/ws-store"
@@ -12,6 +17,7 @@ type DmLivePresenceSelection = {
 }
 type ProfilesLiveSelection = {
   hydrated: boolean
+  channelAccessScopes: ChannelAccessScopes
   entries: ReadonlyArray<
     readonly [string, Presence | undefined, LiveBotActivity | null | undefined, OwnedBotRuntimeEntry | undefined]
   >
@@ -21,6 +27,7 @@ type SingleProfileLiveTuple = readonly [
   LiveBotActivity | null | undefined,
   OwnedBotRuntimeEntry | undefined,
   boolean,
+  ChannelAccessScopes,
 ]
 
 function sameTuple(left: readonly unknown[] | undefined, right: readonly unknown[] | undefined): boolean {
@@ -30,6 +37,16 @@ function sameTuple(left: readonly unknown[] | undefined, right: readonly unknown
     && left!.length === right!.length
     && left!.every((value, index) => value === right![index])
   )
+}
+
+function sameRuntimeSuppression(
+  runtime: OwnedBotRuntimeEntry | undefined,
+  leftScopes: ChannelAccessScopes,
+  rightScopes: ChannelAccessScopes,
+): boolean {
+  if (!runtime || runtime.clones.length === 0 || leftScopes === rightScopes) return true
+  return runtimeSuppressesBotActivity(runtime, false, leftScopes)
+    === runtimeSuppressesBotActivity(runtime, false, rightScopes)
 }
 
 function sameSelection<T extends readonly unknown[]>(
@@ -42,6 +59,35 @@ function sameSelection<T extends readonly unknown[]>(
     && left!.hydrated === right!.hydrated
     && left!.entries.length === right!.entries.length
     && left!.entries.every((tuple, index) => sameTuple(tuple, right!.entries[index]))
+  )
+}
+
+function sameProfilesSelection(
+  left: ProfilesLiveSelection | null,
+  right: ProfilesLiveSelection | null,
+): boolean {
+  return left === right || (
+    sameSelection(left, right)
+    && Boolean(left)
+    && Boolean(right)
+    && left!.entries.every((tuple) =>
+      sameRuntimeSuppression(tuple[3], left!.channelAccessScopes, right!.channelAccessScopes),
+    )
+  )
+}
+
+function sameSingleProfileLive(
+  left: SingleProfileLiveTuple | undefined,
+  right: SingleProfileLiveTuple | undefined,
+): boolean {
+  return left === right || (
+    Boolean(left)
+    && Boolean(right)
+    && left![0] === right![0]
+    && left![1] === right![1]
+    && left![2] === right![2]
+    && left![3] === right![3]
+    && sameRuntimeSuppression(left![2], left![4], right![4])
   )
 }
 
@@ -78,7 +124,7 @@ export function mergeProfilesWithLiveOverlay(
       && isViewerOwnedBotProfile(existing, viewerId)
     if (presence === undefined && botActivity === undefined && !ownedRuntime && !missingHydratedOwned) continue
     const value = applyLiveBotRuntimeToProfile(
-      existing, userId, presence, botActivity, ownedRuntime, missingHydratedOwned,
+      existing, userId, presence, botActivity, ownedRuntime, missingHydratedOwned, liveWs?.channelAccessScopes,
     )
     if (value) merged.set(userId, value)
   }
@@ -129,6 +175,7 @@ export function useProfilesLiveOverlay(
       ]
       return {
         hydrated: state.botRuntimeHydrated,
+        channelAccessScopes: state.channelAccessScopes,
         entries: ids.map((id) => [
           id,
           state.presenceByUserId.get(id),
@@ -137,7 +184,7 @@ export function useProfilesLiveOverlay(
         ] as const),
       }
     },
-    { enabled, compare: sameSelection },
+    { enabled, compare: sameProfilesSelection },
   )
 }
 
@@ -152,7 +199,8 @@ export function useSingleProfileLive(
       state.botActivityById.get(userId),
       state.botRuntimeById.get(userId),
       state.botRuntimeHydrated,
+      state.channelAccessScopes,
     ] as const : undefined),
-    { enabled: Boolean(userId), compare: sameTuple },
+    { enabled: Boolean(userId), compare: sameSingleProfileLive },
   )
 }

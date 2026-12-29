@@ -8,7 +8,7 @@ import {
 } from "@alook/shared"
 import type { CommunityProfile } from "@/lib/community/models/people"
 
-type ChannelAccessScopes = ReadonlyMap<string, { revoked?: boolean }>
+export type ChannelAccessScopes = ReadonlyMap<string, { revoked?: boolean }>
 
 export const isSyntheticCloneId = (id: string) => /^c_[0-9a-f]{16}$/.test(id)
 
@@ -208,13 +208,18 @@ export function applyLiveBotRuntimeToProfile(
   botActivity: { statusEmoji: string | null; statusText: string | null } | null | undefined,
   ownedRuntime?: OwnedBotRuntimeEntry | null,
   ownedRuntimeHydrated?: boolean,
+  channelAccessScopes?: ChannelAccessScopes,
 ): CommunityProfile | undefined {
   const effectivePresence = ownedRuntime
     ? (isOwnedBotRuntimeOnline(ownedRuntime) ? "online" : "offline")
     : ownedRuntimeHydrated
       ? "offline"
       : presence
-  const effectiveActivity = runtimeSuppressesBotActivity(ownedRuntime, ownedRuntimeHydrated)
+  const effectiveActivity = runtimeSuppressesBotActivity(
+    ownedRuntime,
+    ownedRuntimeHydrated,
+    channelAccessScopes,
+  )
     ? null
     : botActivity
   if (!profile && effectivePresence === undefined && !effectiveActivity) return undefined

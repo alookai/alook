@@ -20,12 +20,18 @@ function defaultLiveState() {
 }
 
 const mocks = vi.hoisted(() => ({
-  bots: [{ id: "bot-1", name: "Evan", machineId: "mach-1" }] as Array<{ id: string; name: string; machineId: string }>,
+  bots: [{ id: "bot-1", name: "Evan", machineId: "mach-1", isActive: true }] as Array<{
+    id: string
+    name: string
+    machineId: string
+    isActive?: boolean
+  }>,
   botsPending: false,
   botsError: false,
   machines: [{ id: "mach-1", status: "online" }] as Array<{ id: string; status?: string }>,
   machinesPending: false,
   liveState: {} as ReturnType<typeof defaultLiveState>,
+  useBotLocalTriggersCalls: [] as Array<[string, string, boolean, boolean | undefined]>,
   startChat: vi.fn(),
   routerPush: vi.fn(),
   navigatePath: vi.fn(),
@@ -61,7 +67,12 @@ vi.mock("@/hooks/community/use-bots", () => ({
 vi.mock("@/hooks/community/use-machines", () => ({
   useMachines: () => ({ machines: mocks.machines, isPending: mocks.machinesPending, refetch: mocks.machinesRefetch }),
 }))
-vi.mock("@/hooks/community/use-bot-local-triggers", () => ({ useBotLocalTriggers: () => mocks.liveState }))
+vi.mock("@/hooks/community/use-bot-local-triggers", () => ({
+  useBotLocalTriggers: (botId: string, machineId: string, online: boolean, botActive?: boolean) => {
+    mocks.useBotLocalTriggersCalls.push([botId, machineId, online, botActive])
+    return mocks.liveState
+  },
+}))
 vi.mock("@/hooks/community/use-community-view-source", () => ({ useCommunityViewSource: () => ({}) }))
 vi.mock("@/hooks/community/use-start-bot-chat", () => ({
   useStartBotChat: () => ({ start: mocks.startChat, pending: false }),
@@ -101,7 +112,7 @@ function makeTrigger(overrides: Partial<LocalTriggerSummary> = {}): LocalTrigger
 describe("BotLocalTriggersView", () => {
   beforeEach(() => {
     Object.assign(mocks, {
-      bots: [{ id: "bot-1", name: "Evan", machineId: "mach-1" }],
+      bots: [{ id: "bot-1", name: "Evan", machineId: "mach-1", isActive: true }],
       botsPending: false,
       botsError: false,
       machines: [{ id: "mach-1", status: "online" }],
@@ -109,6 +120,7 @@ describe("BotLocalTriggersView", () => {
       hoverCapable: false,
       liveState: defaultLiveState(),
     })
+    mocks.useBotLocalTriggersCalls.length = 0
     mocks.startChat.mockReset()
     mocks.routerPush.mockReset()
     mocks.navigatePath.mockReset()
@@ -235,5 +247,40 @@ describe("BotLocalTriggersView", () => {
     }
     await user.click(screen.getByRole("button", { name: "Reconnect machine" }))
     expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/machines?reconnect=mach-1")
+  })
+
+  it("disables enabling and Run check now for inactive bots while keeping disable and delete available", async () => {
+    const user = setupUser()
+    mocks.bots = [{ id: "bot-1", name: "Evan", machineId: "mach-1", isActive: false }]
+    mocks.liveState.triggers = [
+      makeTrigger({ id: "lt_on", name: "Active watcher", enabled: true, running: false }),
+      makeTrigger({ id: "lt_off", name: "Paused watcher", enabled: false, running: false }),
+    ]
+    render(<BotLocalTriggersView embedded />)
+
+    expect(mocks.useBotLocalTriggersCalls.at(-1)).toEqual(["bot-1", "mach-1", true, false])
+    expect(
+      screen.getByText("This bot is turned off. Activate it in My Bots to turn triggers on or run checks."),
+    ).toBeVisible()
+
+    const offSwitch = screen.getByTestId("local-trigger-lt_off-switch")
+    expect(offSwitch).toHaveAttribute("aria-disabled", "true")
+    await user.click(offSwitch)
+    expect(mocks.liveState.setEnabled).not.toHaveBeenCalled()
+
+    const onSwitch = screen.getByTestId("local-trigger-lt_on-switch")
+    expect(onSwitch).not.toHaveAttribute("aria-disabled", "true")
+    await user.click(onSwitch)
+    expect(mocks.liveState.setEnabled).toHaveBeenCalledWith("lt_on", false)
+
+    await user.click(screen.getByTestId("local-trigger-lt_on-menu"))
+    const runNowItem = await screen.findByRole("menuitem", { name: "Run check now" })
+    expect(runNowItem).toHaveAttribute("aria-disabled", "true")
+    await user.click(runNowItem)
+    expect(mocks.liveState.runNow).not.toHaveBeenCalled()
+
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }))
+    await user.click(await screen.findByRole("button", { name: "Delete trigger" }))
+    expect(mocks.liveState.remove).toHaveBeenCalledWith("lt_on")
   })
 })

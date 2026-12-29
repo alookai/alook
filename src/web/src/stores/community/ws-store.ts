@@ -338,7 +338,9 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
     const presencePatches: Array<[string, CommunityPresence]> = removedIds.map((id) => [id, "offline"])
     for (const entry of bots) {
       presencePatches.push([entry.botId, isOwnedBotRuntimeOnline(entry) ? "online" : "offline"])
-      if (runtimeSuppressesBotActivity(entry)) clearActivityIds.push(entry.botId)
+      if (runtimeSuppressesBotActivity(entry, false, state.channelAccessScopes)) {
+        clearActivityIds.push(entry.botId)
+      }
     }
     const nextBotActivity = clearActivityIds.length > 0
       ? writeBotActivityEntries(state.botActivityById, [], { coveredUserIds: clearActivityIds })
@@ -672,7 +674,19 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       scopes.set(id, { serverId, ...prior, generation: (previous?.generation ?? 0) + (previous?.revoked ? 0 : 1), revoked: true,
         ...(denialCode ? { denialCode } : {}) })
     }
-    setState((state) => ({ ...state, ...{ channelAccessScopes: scopes } }))
+    const state = get()
+    const suppressedIds: string[] = []
+    for (const entry of state.botRuntimeById.values()) {
+      if (runtimeSuppressesBotActivity(entry, false, scopes)) suppressedIds.push(entry.botId)
+    }
+    const nextBotActivity = suppressedIds.length > 0
+      ? writeBotActivityEntries(state.botActivityById, [], { coveredUserIds: suppressedIds })
+      : null
+    setState((prev) => ({
+      ...prev,
+      channelAccessScopes: scopes,
+      ...(nextBotActivity ? { botActivityById: nextBotActivity } : {}),
+    }))
     return [...affected]
   },
 
