@@ -5,6 +5,7 @@ import type { URL } from "url";
 import type { BotWriteFence, BotWriteFenceToken } from "../daemon/daemon-bot-sync.js";
 import type { DaemonLocalServices } from "../daemon/local-services.js";
 import type { ImConnectorManager } from "../im/im-connector-manager.js";
+import { sanitizeEmailTransportError } from "../im/email/email-protocol.js";
 import { handleLocalMemoryCommit, type LocalCommitResult } from "../memory/proxy.js";
 import {
   createBotPiiErrorReporter,
@@ -49,6 +50,23 @@ import {
 } from "./route-policy.js";
 
 const LOCAL_MACHINE_DISCOVERY_BODY_MAX_BYTES = 4 * 1024;
+
+function createLocalWriteAliveCheck(
+  res: http.ServerResponse,
+  broker: Pick<CredentialBroker, "check"> | undefined,
+  authHeader: string | undefined,
+  botWriteFence: BotWriteFence | undefined,
+  fence: BotWriteFenceToken | undefined,
+): () => boolean {
+  return () => {
+    if (res.destroyed || res.writableEnded) return false;
+    if (broker && !broker.check(authHeader).ok) return false;
+    if (fence && botWriteFence && botWriteFence.check(fence, { requireNotStopped: true }) !== "ok") {
+      return false;
+    }
+    return true;
+  };
+}
 
 export function assertLocalWriteAlive(
   res: http.ServerResponse,
@@ -276,6 +294,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
         sendOwnerApprovalCard,
         log,
         assertWriteAlive,
+        isWriteAlive: createLocalWriteAliveCheck(res, broker, authHeader, botWriteFence, writeFenceToken),
       });
       return;
     case "triggersLocal":
@@ -399,35 +418,45 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
       const authHeader = req.headers["authorization"];
       const assertWriteAlive = () =>
         assertLocalWriteAlive(res, broker, authHeader, botWriteFence, writeFenceToken);
+      const isWriteAlive = createLocalWriteAliveCheck(res, broker, authHeader, botWriteFence, writeFenceToken);
       if (!assertWriteAlive()) return true;
       if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
       if (isEmailReplyRef(extFiltered.externalRef)) {
-        const mailResult = await handleLocalMailExternalSend(
-          {
-            reg,
-            broker,
-            imConnectorManager,
-            piiProxy,
-            selfUploads,
-            rateLimiter: emailRateLimiter,
-            resolveOwnerHandle,
-            piiAlertCooldowns,
-            piiErrorAlertCooldownMs,
-            sendOwnerApprovalCard,
-            log,
-            assertWriteAlive,
-          },
-          {
-            externalRef: extFiltered.externalRef,
-            text: extFiltered.text,
-            ...(extFiltered.attachments.length > 0 ? { attachmentIds: extFiltered.attachments } : {}),
-          },
-        );
-        if (!mailResult.ok) {
-          writeOutboundFailure(res, mailResult);
-          return true;
+        try {
+          const mailResult = await handleLocalMailExternalSend(
+            {
+              reg,
+              broker,
+              imConnectorManager,
+              piiProxy,
+              selfUploads,
+              rateLimiter: emailRateLimiter,
+              resolveOwnerHandle,
+              piiAlertCooldowns,
+              piiErrorAlertCooldownMs,
+              sendOwnerApprovalCard,
+              log,
+              assertWriteAlive,
+              isWriteAlive,
+            },
+            {
+              externalRef: extFiltered.externalRef,
+              text: extFiltered.text,
+              ...(extFiltered.attachments.length > 0 ? { attachmentIds: extFiltered.attachments } : {}),
+            },
+          );
+          if (!assertWriteAlive()) return true;
+          if (!mailResult.ok) {
+            writeOutboundFailure(res, mailResult);
+            return true;
+          }
+          writeJson(res, 200, mailResult.response);
+        } catch (err) {
+          if (!assertWriteAlive()) return true;
+          writeJson(res, 502, {
+            error: sanitizeEmailTransportError(err, "Local email send failed"),
+          });
         }
-        writeJson(res, 200, mailResult.response);
         return true;
       }
       if (!localExternalSend) {
@@ -480,18 +509,6 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
         }
         if (!assertWriteAlive()) return true;
         const resolvedAttachments = resolved.attachments;
-        const isWriteAlive = (): boolean => {
-          if (res.destroyed || res.writableEnded) return false;
-          if (!broker.check(authHeader).ok) return false;
-          if (
-            writeFenceToken
-            && botWriteFence
-            && botWriteFence.check(writeFenceToken, { requireNotStopped: true }) !== "ok"
-          ) {
-            return false;
-          }
-          return true;
-        };
         const localResult = await localExternalSend(
           {
             agentId: reg.agentId,

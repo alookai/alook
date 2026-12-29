@@ -1541,4 +1541,94 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       await smtps.close();
     }
   });
+
+  it("Round 14 P1-1: mid-SMTP and mid-IMAP stop/isWriteAlive abort destroys socket before DATA/APPEND", async () => {
+    const imapsState = {
+      uidValidity: 4201,
+      messages: new Map(),
+      appendedDrafts: [] as Array<{ mailbox: string; raw: string }>,
+    };
+    const smtpsState = { commands: [] as string[], rawWireData: [] as string[] };
+    const imaps = await startMockImapsServer(certPair, imapsState);
+    const smtps = await startMockSmtpsServer(certPair, smtpsState);
+    try {
+      const { connector } = makeConnector("r14-mid-fence", {
+        triggerId: "bwh_r14",
+        botId: "bot_r14",
+        imapPort: imaps.port,
+        smtpPort: smtps.port,
+      });
+      connector.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
+
+      // 1. Mid-SMTP isWriteAlive flip after connectAndAuth (before DATA) -> rejects, 0 DATA sent.
+      let smtpChecks = 0;
+      await expect(
+        connector.sendDirect(
+          { to: ["boss@example.test"], cc: [], bcc: [], subject: "Fence SMTP", text: "Secret" },
+          { isWriteAlive: () => ++smtpChecks <= 5 },
+        ),
+      ).rejects.toMatchObject({ code: "email_fenced" });
+      expect(smtpsState.rawWireData).toHaveLength(0);
+      expect(smtpsState.commands.some((c) => c.toUpperCase() === "DATA")).toBe(false);
+
+      // 2. Mid-SMTP connector.stop(false) aborts socket before DATA; connector.start() resets stopAbort.
+      smtpsState.commands.length = 0;
+      let stopTriggered = false;
+      const origConnect = GmailSmtpClient.prototype.connectAndAuth;
+      const stopSpy = vi.spyOn(GmailSmtpClient.prototype, "connectAndAuth").mockImplementationOnce(
+        async function (this: GmailSmtpClient, email: string, pass: string) {
+          await origConnect.call(this, email, pass);
+          stopTriggered = true;
+          connector.stop(false);
+        },
+      );
+      try {
+        await expect(
+          connector.sendDirect({ to: ["boss@example.test"], cc: [], bcc: [], subject: "Stop SMTP", text: "No" }),
+        ).rejects.toThrow(/stopped/i);
+      } finally {
+        stopSpy.mockRestore();
+      }
+      expect(stopTriggered).toBe(true);
+      expect(smtpsState.rawWireData).toHaveLength(0);
+
+      // Restarting connector resets stopAbort so subsequent sendDirect succeeds cleanly.
+      connector.start();
+      const sentOk = await connector.sendDirect({
+        to: ["boss@example.test"], cc: [], bcc: [], subject: "After restart", text: "Ok",
+      });
+      expect(sentOk.messageId).toContain("@example.test>");
+      expect(smtpsState.rawWireData).toHaveLength(1);
+
+      // 3. Mid-IMAP isWriteAlive flip after selectMailbox (before APPEND) -> rejects, 0 drafts appended.
+      let imapChecks = 0;
+      await expect(
+        connector.createDraft(
+          { to: ["boss@example.test"], cc: [], bcc: [], subject: "Fence Draft", text: "No draft" },
+          { isWriteAlive: () => ++imapChecks <= 6 },
+        ),
+      ).rejects.toMatchObject({ code: "email_fenced" });
+      expect(imapsState.appendedDrafts).toHaveLength(0);
+
+      // 4. Mid-IMAP connector.stop(false) during connect destroys socket cleanly with 0 drafts appended.
+      const origImapLogin = GmailImapClient.prototype.login;
+      const imapStopSpy = vi.spyOn(GmailImapClient.prototype, "login").mockImplementationOnce(
+        async function (this: GmailImapClient, email: string, pass: string) {
+          await origImapLogin.call(this, email, pass);
+          connector.stop(false);
+        },
+      );
+      try {
+        await expect(
+          connector.createDraft({ to: ["boss@example.test"], cc: [], bcc: [], subject: "Stop Draft", text: "No" }),
+        ).rejects.toThrow(/stopped/i);
+      } finally {
+        imapStopSpy.mockRestore();
+      }
+      expect(imapsState.appendedDrafts).toHaveLength(0);
+    } finally {
+      await imaps.close();
+      await smtps.close();
+    }
+  });
 });

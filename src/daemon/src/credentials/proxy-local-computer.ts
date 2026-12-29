@@ -73,6 +73,7 @@ async function scanLocalPiiResponse(
   log?: PiiLogSink,
   onPiiError?: (error: unknown) => void,
   skipInlinedScreenshotData = false,
+  isFenced?: () => boolean,
 ): Promise<ComputerHttpResult | null> {
   if (!piiProxy) return null;
   const texts = collectComputerPiiTexts(body, { skipInlinedScreenshotData });
@@ -81,6 +82,7 @@ async function scanLocalPiiResponse(
     await checkTextsForPii(piiProxy, agentId, texts);
     return null;
   } catch (err) {
+    if (isFenced?.()) return null;
     logPiiFailure(err, { botId: agentId, route, log });
     onPiiError?.(err);
     return errorToHttpResult(err instanceof PiiError ? err : new PiiError("PII_UNAVAILABLE"));
@@ -378,12 +380,16 @@ async function handleRemoteBinaryTransfer(params: {
   fetchBlob?: typeof fetch;
   log?: PiiLogSink;
   onPiiError?: (error: unknown) => void;
-}): Promise<ComputerHttpResult> {
-  const { mode, remoteMachineId, stepParams, reg, remoteTunnel, piiProxy, fetchBlob } = params;
+  assertWriteAlive?: () => boolean;
+}): Promise<ComputerHttpResult | null> {
+  const { mode, remoteMachineId, stepParams, reg, remoteTunnel, piiProxy, fetchBlob, assertWriteAlive } = params;
+  const isFenced = (): boolean => Boolean(assertWriteAlive && !assertWriteAlive());
   const op = mode === "pull" ? "readFile" : "writeFile";
   const route = `local.computer.file_${mode}`;
   const checkResp = async (result: ComputerHttpResult): Promise<ComputerHttpResult> =>
-    (await scanLocalPiiResponse(result.body, piiProxy, reg.agentId, route, params.log, params.onPiiError)) ?? result;
+    (await scanLocalPiiResponse(
+      result.body, piiProxy, reg.agentId, route, params.log, params.onPiiError, false, isFenced,
+    )) ?? result;
   const common = validateRemoteTransferCommon(op, stepParams, params.serverBaseUrl);
   if (!common.ok) return common.result;
 
@@ -393,7 +399,9 @@ async function handleRemoteBinaryTransfer(params: {
     } catch (err) {
       return errorToHttpResult(err);
     }
+    if (isFenced()) return null;
     const ticketRes = await remoteTunnel.requestTransferTicket(remoteMachineId, reg);
+    if (isFenced()) return null;
     if (!ticketRes.ok) return normalizeTransferRpcError(ticketRes, "transfer ticket unavailable", remoteMachineId);
     const { ticket } = ticketRes;
     const keyMat = generateTransferKey();
@@ -402,6 +410,10 @@ async function handleRemoteBinaryTransfer(params: {
       path: common.remotePath,
       transfer: { transferId: ticket.transferId, uploadToken: ticket.uploadToken, ...keyMat, maxBytes: ticket.maxBytes },
     });
+    if (isFenced()) {
+      await deleteTransferBlobBestEffort(common.serverBaseUrl, ticket.transferId, ticket.downloadToken, fetchBlob);
+      return null;
+    }
     if (rpcRes.status !== 200) {
       void deleteTransferBlobBestEffort(common.serverBaseUrl, ticket.transferId, ticket.downloadToken, fetchBlob);
       return checkResp(normalizeTransferRpcError(rpcRes, "remote file pull failed", remoteMachineId));
@@ -424,17 +436,27 @@ async function handleRemoteBinaryTransfer(params: {
           fetchBlob,
         );
       }
+      if (isFenced()) {
+        await deleteTransferBlobBestEffort(common.serverBaseUrl, ticket.transferId, ticket.downloadToken, fetchBlob);
+        return null;
+      }
       if (piiProxy) {
         await checkTextsForPii(piiProxy, reg.agentId, [s.path]);
         await scanAttachmentForPii(piiProxy, reg.agentId, {
           bytes: plaintext,
           filename: sanitizeTransferFilename(s.path),
         });
+        if (isFenced()) {
+          await deleteTransferBlobBestEffort(common.serverBaseUrl, ticket.transferId, ticket.downloadToken, fetchBlob);
+          return null;
+        }
       }
       const written = await atomicWriteBinaryFile(stepParams.saveTo, plaintext, "saveTo", "readFile", { sourceFilename: sanitizeTransferFilename(s.path), mkdirp: common.mkdirp, defaultMode: 0o600 });
+      if (isFenced()) return null;
       return { status: 200, body: { success: { path: s.path, savedTo: written.path, bytes: written.bytesWritten, sha256: s.sha256 } } };
     } catch (err) {
       await deleteTransferBlobBestEffort(common.serverBaseUrl, ticket.transferId, ticket.downloadToken, fetchBlob);
+      if (isFenced()) return null;
       if (err instanceof PiiError) {
         logPiiFailure(err, { botId: reg.agentId, route: "local.computer.file_pull", log: params.log });
         params.onPiiError?.(err);
@@ -447,6 +469,7 @@ async function handleRemoteBinaryTransfer(params: {
   try {
     src = await readBinaryFileForTransfer(stepParams.fromPath, "fromPath", "writeFile", REMOTE_TRANSFER_MAX_BYTES, piiProxy ? { proxy: piiProxy, subjectId: reg.agentId } : undefined);
   } catch (err) {
+    if (isFenced()) return null;
     if (err instanceof PiiError) {
       logPiiFailure(err, {
         botId: reg.agentId,
@@ -457,11 +480,13 @@ async function handleRemoteBinaryTransfer(params: {
     }
     return errorToHttpResult(err);
   }
+  if (isFenced()) return null;
   let uploaded: { transferId: string; uploadToken: string } | undefined;
   let transfer: RemoteBlobDownloadSpec | undefined;
   try {
     if (src.bytes.byteLength > 0) {
       const ticketRes = await remoteTunnel.requestTransferTicket(remoteMachineId, reg);
+      if (isFenced()) return null;
       if (!ticketRes.ok) return normalizeTransferRpcError(ticketRes, "transfer ticket unavailable", remoteMachineId);
       const { ticket } = ticketRes;
       if (src.bytes.byteLength > ticket.maxBytes) return { status: 400, body: { error: `writeFile: file size (${src.bytes.byteLength} bytes) exceeds ${ticket.maxBytes} byte transfer limit.`, code: "invalid_argument" } };
@@ -469,6 +494,10 @@ async function handleRemoteBinaryTransfer(params: {
       await sealAndUploadBlob(common.serverBaseUrl, { transferId: ticket.transferId, uploadToken: ticket.uploadToken, ...keyMat, maxBytes: ticket.maxBytes }, src.bytes, fetchBlob);
       uploaded = { transferId: ticket.transferId, uploadToken: ticket.uploadToken };
       transfer = { transferId: ticket.transferId, downloadToken: ticket.downloadToken, ...keyMat };
+      if (isFenced()) {
+        await deleteTransferBlobBestEffort(common.serverBaseUrl, uploaded.transferId, uploaded.uploadToken, fetchBlob);
+        return null;
+      }
     }
     const rpcRes = await remoteTunnel.sendTunnelRpc(remoteMachineId, reg, {
       kind: "file_push",
@@ -481,11 +510,16 @@ async function handleRemoteBinaryTransfer(params: {
       ...(transfer ? { transfer } : {}),
     });
     if (rpcRes.status !== 200) {
-      if (uploaded) void deleteTransferBlobBestEffort(common.serverBaseUrl, uploaded.transferId, uploaded.uploadToken, fetchBlob);
-      return checkResp(normalizeTransferRpcError(rpcRes, "remote file push failed", remoteMachineId));
+      if (uploaded) {
+        await deleteTransferBlobBestEffort(common.serverBaseUrl, uploaded.transferId, uploaded.uploadToken, fetchBlob);
+      }
+      if (isFenced()) return null;
+      const errResp = await checkResp(normalizeTransferRpcError(rpcRes, "remote file push failed", remoteMachineId));
+      return isFenced() ? null : errResp;
     }
+    if (isFenced()) return null;
     const s = isPlainObject(rpcRes.body) && isPlainObject(rpcRes.body.success) ? rpcRes.body.success : null;
-    return checkResp({
+    const okResp = await checkResp({
       status: 200,
       body: {
         success: {
@@ -496,8 +530,12 @@ async function handleRemoteBinaryTransfer(params: {
         },
       },
     });
+    return isFenced() ? null : okResp;
   } catch (err) {
-    if (uploaded) void deleteTransferBlobBestEffort(common.serverBaseUrl, uploaded.transferId, uploaded.uploadToken, fetchBlob);
+    if (uploaded) {
+      await deleteTransferBlobBestEffort(common.serverBaseUrl, uploaded.transferId, uploaded.uploadToken, fetchBlob);
+    }
+    if (isFenced()) return null;
     return errorToHttpResult(err);
   }
 }
@@ -520,8 +558,9 @@ export async function handleLocalComputerRoute(
     assertWriteAlive?: () => boolean;
   },
 ): Promise<void> {
-  const fail = (status: number, code: string, error: string, extra?: Record<string, unknown>) =>
-    writeJson(res, status, { error, code, ...extra });
+  const fail = (status: number, code: string, error: string, extra?: Record<string, unknown>) => {
+    if (!res.destroyed && !res.writableEnded) writeJson(res, status, { error, code, ...extra });
+  };
 
   const machineValues = deps?.requestUrl?.searchParams.getAll("machine") ?? [];
   if (machineValues.length > 1) {
@@ -563,6 +602,7 @@ export async function handleLocalComputerRoute(
         try {
           await checkTextsForPii(deps.piiProxy, subjectId, piiTexts);
         } catch (err) {
+          if (deps.assertWriteAlive && !deps.assertWriteAlive()) return;
           logPiiFailure(err, { botId: subjectId, route: "local.computer", log: deps.log });
           writePiiError(res, err);
           deps.onPiiError?.(err);
@@ -585,8 +625,9 @@ export async function handleLocalComputerRoute(
         fetchBlob: deps.fetchBlob,
         log: deps.log,
         onPiiError: deps.onPiiError,
+        assertWriteAlive: deps.assertWriteAlive,
       });
-      if (!res.destroyed && !res.writableEnded) writeJson(res, result.status, result.body);
+      if (result && !res.destroyed && !res.writableEnded) writeJson(res, result.status, result.body);
       return;
     }
 
@@ -600,8 +641,18 @@ export async function handleLocalComputerRoute(
 
     let screenshotTransfer: RemoteBlobUploadSpec | undefined;
     let screenshotDownload: (RemoteBlobDownloadSpec & { maxBytes: number }) | undefined;
+    const cleanupScreenshotBlob = async (): Promise<void> => {
+      if (!screenshotDownload || !deps.serverBaseUrl) return;
+      await deleteTransferBlobBestEffort(
+        deps.serverBaseUrl,
+        screenshotDownload.transferId,
+        screenshotDownload.downloadToken,
+        deps.fetchBlob,
+      );
+    };
     if (deps.serverBaseUrl && mightCaptureScreenshotInCode(validated.code)) {
       const ticketRes = await deps.remoteTunnel.requestTransferTicket(remoteMachineId, reg);
+      if (deps.assertWriteAlive && !deps.assertWriteAlive()) return;
       if (ticketRes.ok) {
         const keyMat = generateTransferKey();
         screenshotTransfer = { transferId: ticketRes.ticket.transferId, uploadToken: ticketRes.ticket.uploadToken, ...keyMat, maxBytes: ticketRes.ticket.maxBytes };
@@ -630,10 +681,8 @@ export async function handleLocalComputerRoute(
     } finally {
       res.off("close", onRemoteClose);
     }
-    if (res.destroyed || res.writableEnded) {
-      if (screenshotDownload && deps.serverBaseUrl) {
-        void deleteTransferBlobBestEffort(deps.serverBaseUrl, screenshotDownload.transferId, screenshotDownload.downloadToken, deps.fetchBlob);
-      }
+    if (res.destroyed || res.writableEnded || (deps.assertWriteAlive && !deps.assertWriteAlive())) {
+      await cleanupScreenshotBlob();
       return;
     }
     const hasScriptTrace = isPlainObject(out.body) && isPlainObject(out.body.details) && Array.isArray(out.body.details.trace);
@@ -644,20 +693,28 @@ export async function handleLocalComputerRoute(
       };
     }
     const piiBlocked = await scanLocalPiiResponse(
-      out.body, deps.piiProxy, reg.agentId, "local.computer.remote_response", deps.log, deps.onPiiError, out.status === 200,
+      out.body,
+      deps.piiProxy,
+      reg.agentId,
+      "local.computer.remote_response",
+      deps.log,
+      deps.onPiiError,
+      out.status === 200,
+      () => Boolean(deps.assertWriteAlive && !deps.assertWriteAlive()),
     );
+    if (deps.assertWriteAlive && !deps.assertWriteAlive()) {
+      await cleanupScreenshotBlob();
+      return;
+    }
     if (piiBlocked) {
-      if (screenshotDownload && deps.serverBaseUrl) {
-        await deleteTransferBlobBestEffort(
-          deps.serverBaseUrl, screenshotDownload.transferId, screenshotDownload.downloadToken, deps.fetchBlob,
-        );
-      }
+      await cleanupScreenshotBlob();
       if (!res.destroyed && !res.writableEnded) writeJson(res, piiBlocked.status, piiBlocked.body);
       return;
     }
     if (out.status === 200) {
       try {
-        await materializeRemoteScreenshotsAsync(out.body, {
+        const materialized = await materializeRemoteScreenshotsAsync(out.body, {
+          ...(deps.assertWriteAlive ? { assertWriteAlive: deps.assertWriteAlive } : {}),
           ...(deps.piiProxy
             ? {
                 scanBytes: async (bytes, filename) => {
@@ -685,15 +742,13 @@ export async function handleLocalComputerRoute(
               }
             : {}),
         });
-      } catch (err) {
-        if (screenshotDownload && deps.serverBaseUrl) {
-          void deleteTransferBlobBestEffort(
-            deps.serverBaseUrl,
-            screenshotDownload.transferId,
-            screenshotDownload.downloadToken,
-            deps.fetchBlob,
-          );
+        if (!materialized) {
+          await cleanupScreenshotBlob();
+          return;
         }
+      } catch (err) {
+        await cleanupScreenshotBlob();
+        if (deps.assertWriteAlive && !deps.assertWriteAlive()) return;
         if (err instanceof PiiError) {
           logPiiFailure(err, { botId: reg.agentId, route: "local.computer.remote_screenshot", log: deps.log });
           deps.onPiiError?.(err);
@@ -706,10 +761,10 @@ export async function handleLocalComputerRoute(
           `Failed to save remote screenshot locally (${err instanceof Error ? err.message : "disk error"}).`,
         );
       }
-    } else if (screenshotDownload && deps.serverBaseUrl) {
-      void deleteTransferBlobBestEffort(deps.serverBaseUrl, screenshotDownload.transferId, screenshotDownload.downloadToken, deps.fetchBlob);
+    } else {
+      void cleanupScreenshotBlob();
     }
-    writeJson(res, out.status, out.body as Record<string, unknown>);
+    if (!res.destroyed && !res.writableEnded) writeJson(res, out.status, out.body as Record<string, unknown>);
     return;
   }
 
