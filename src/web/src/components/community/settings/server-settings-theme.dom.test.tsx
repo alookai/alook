@@ -528,4 +528,14 @@ describe("ServerSettings theme & personal appearance", () => {
       window.matchMedia = origMatchMedia
     }
   })
+
+  it("shows default Alook theme notice when server has no custom theme", () => {
+    const view = renderCommunity(
+      <SettingsHarness isAdmin={false} initialSection="appearance" serverTheme={null} />,
+    )
+    expect(
+      screen.getByText(/currently uses the default Alook theme\. If an admin sets a custom/i),
+    ).toBeInTheDocument()
+    view.unmount()
+  })
 })

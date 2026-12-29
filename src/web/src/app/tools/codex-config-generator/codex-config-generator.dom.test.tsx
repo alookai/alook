@@ -92,4 +92,12 @@ describe("CodexConfigGeneratorPage", () => {
       attributionHref: "https://alook.ai/tools/codex-config-generator",
     })
   })
+
+  it("reveals custom provider fields when toggling the custom model_providers checkbox", () => {
+    render(<CodexConfigGeneratorPage />)
+    fireEvent.click(screen.getByText(/Customize model, tools & provider/i))
+    const checkbox = screen.getByRole("checkbox", { name: /Custom/i })
+    fireEvent.click(checkbox)
+    expect(screen.getByLabelText("Provider ID")).toBeInTheDocument()
+  })
 })

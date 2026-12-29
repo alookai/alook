@@ -177,4 +177,17 @@ describe("meme-media", () => {
     expect(transparent.file.type).toBe("image/png")
     expect(transparent.file.name).toBe("logo.png")
   })
+
+  it("rejects static images that remain over 2 MB after shrinking", async () => {
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 2048, height: 2048, close: vi.fn() })))
+    const stillTooLarge = new Blob([new Uint8Array(MAX_MEME_SIZE_BYTES + 1)], { type: "image/webp" })
+    class OversizedOffscreenCanvas {
+      getContext() { return { drawImage: vi.fn(), clearRect: vi.fn() } }
+      convertToBlob() { return Promise.resolve(stillTooLarge) }
+    }
+    vi.stubGlobal("OffscreenCanvas", OversizedOffscreenCanvas)
+
+    const hugeStatic = makeFileWithBytes(new Uint8Array(MAX_MEME_SIZE_BYTES + 100), "huge.png", "image/png")
+    await expect(prepareMemeUpload(hugeStatic)).rejects.toThrow(/still over 2 MB after shrinking/i)
+  })
 })

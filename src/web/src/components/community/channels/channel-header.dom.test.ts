@@ -609,4 +609,24 @@ describe("ChannelHeader — overflow Delete action & secondaryTopic ellipsis", (
     expect(innerSpan).toHaveTextContent(longTopic)
     view.unmount()
   })
+
+  it("scopes leave dialog title for group chats and notification label for chat scope", async () => {
+    const user = setupUser()
+    const groupView = renderHeader({
+      channel: "Launch Crew",
+      conversationKind: "group",
+      onLeave: vi.fn(),
+    })
+    await user.click(screen.getByRole("button", { name: "More options" }))
+    await user.click(await screen.findByRole("menuitem", { name: "Leave" }))
+    expect(await screen.findByText("Leave Launch Crew?")).toBeVisible()
+    groupView.unmount()
+
+    const chatView = renderHeader({
+      channel: "Direct Chat",
+      conversationKind: "chat",
+    })
+    expect(screen.getByRole("button", { name: "Chat notifications" })).toBeVisible()
+    chatView.unmount()
+  })
 })

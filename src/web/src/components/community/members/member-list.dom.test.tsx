@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render } from "@/test/react-dom-harness"
+import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
@@ -577,6 +577,53 @@ describe("MemberList deferred scroll-element attachment", () => {
     expect(tablist).not.toHaveClass("grid-cols-3")
     expect(tablist.closest('[data-slot="tabs-list-scroll"]')).not.toBeNull()
     expect(view.container.querySelectorAll(".border-b")).toHaveLength(0)
+    view.unmount()
+  })
+
+  it.each([
+    ["group", "Leave Launch Crew?"],
+    ["thread", 'Leave "Launch Crew"?'],
+    ["channel", "Leave /Launch Crew?"],
+  ] as const)("formats self-leave confirmation title for %s manageContext", async (unitKind, expectedTitle) => {
+    const { client, registry } = await createCommunityQueryOwner("viewer", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    })
+    const roster: Member[] = [
+      {
+        id: "m-1",
+        userId: "u-1",
+        name: "Alice",
+        discriminator: "0001",
+        avatar: "A",
+        avatarVersion: 1,
+        role: "member",
+        status: "online",
+        sub: "",
+      },
+    ]
+    const view = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId={`leave-title-${unitKind}`}
+            members={roster}
+            currentUserId="u-1"
+            manageContext={{
+              viewerUserId: "u-1",
+              viewerIsCreator: false,
+              unitLabel: "Launch Crew",
+              unitKind,
+              onLeave: vi.fn(),
+            }}
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+    const row = view.getByTestId(tid.memberRow("u-1"))
+    fireEvent.contextMenu(row)
+    const leaveItem = await waitFor(() => screen.getByRole("menuitem", { name: "Leave" }))
+    fireEvent.click(leaveItem)
+    expect(await waitFor(() => screen.getByText(expectedTitle))).toBeVisible()
     view.unmount()
   })
 })

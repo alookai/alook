@@ -597,4 +597,17 @@ describe("BotTokenUsagePanel", () => {
     fireEvent.click(renderer.getByRole("button", { name: /custom-unpriced-local-v1/i }))
     expect(renderer.getByText("No pay-as-you-go price available for this model")).toBeTruthy()
   })
+
+  it("shows empty AI agent breakdown copy when no agent breakdowns exist", () => {
+    const renderer = rtlRender(React.createElement(BotTokenUsagePanel, {
+      groups: [{ machineId: "m1", machine: null, bots: [botOne] }],
+      machineName: () => "MacBook",
+      windowDays: 30,
+      onWindowDaysChange: vi.fn(),
+    }))
+    fireEvent.click(renderer.getByRole("tab", { name: /By AI agent/ }))
+    expect(renderer.getByTestId(tid.botUsagePanel)).toHaveTextContent(
+      "No AI agent breakdown recorded yet",
+    )
+  })
 })
