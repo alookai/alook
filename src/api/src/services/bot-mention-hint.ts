@@ -52,18 +52,13 @@ export function resolveBotSendMentionHint(params: {
     ?? (target.kind === "dm" && content.includes("@") ? extractChatMentionHandles(content) : [])
   if (mentionedHandles.length === 0) return undefined
 
-  const isDmScope =
-    target.kind === "dm" || (target.kind === "thread" && Boolean(target.dmOtherUserId))
-  const dmPeerKey = isDmScope ? extractDmPeerHandleKey(canonicalRef) : null
+  const dmOtherUserId =
+    target.kind === "dm" ? target.otherUserId : target.kind === "thread" ? target.dmOtherUserId : undefined
+  const dmPeerKey = dmOtherUserId ? extractDmPeerHandleKey(canonicalRef) : null
   if (target.kind === "dm" && (!dmPeerKey || !authorHandle)) return undefined
 
   const mentionTargets = mentionResolution?.mentionTargets
-  const dmOtherUserId =
-    target.kind === "dm"
-      ? target.otherUserId
-      : target.kind === "thread"
-        ? target.dmOtherUserId
-        : undefined
+  const suppressedHiddenIds = mentionResolution?.suppressedHiddenMentionIds
   const skipKeys = new Set<string>()
   if (authorHandle) skipKeys.add(handleKey(authorHandle.name, authorHandle.discriminator))
   if (dmPeerKey) skipKeys.add(dmPeerKey)
@@ -72,6 +67,7 @@ export function resolveBotSendMentionHint(params: {
       m.userId === authorId
       || m.userId === dmOtherUserId
       || mentionTargets?.has(m.userId)
+      || suppressedHiddenIds?.has(m.userId)
     ) {
       skipKeys.add(handleKey(m.userName, m.discriminator))
     }

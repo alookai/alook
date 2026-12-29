@@ -260,7 +260,6 @@ async function executeBotMessageDelivery(
   }): string | undefined => {
     if (args.deduped || args.skip || authorKind !== "bot") return undefined
     try {
-      const startedAt = performance.now()
       const outcome = resolveBotSendMentionHint({
         authorId: botUserId,
         authorHandle: args.authorProfile,
@@ -270,7 +269,6 @@ async function executeBotMessageDelivery(
         mentionResolution: args.mentionResolution,
       })
       if (!outcome) return undefined
-      const durationMs = Math.max(0, performance.now() - startedAt)
       recordAnalyticsEvent(env, {
         kind: "operation",
         name: "message.mention_hint",
@@ -278,7 +276,7 @@ async function executeBotMessageDelivery(
         surface: "bot_send",
         target: target.kind,
         outcome: "ok",
-        durationMs,
+        durationMs: args.mentionResolution?.durationMs ?? 0,
         value: outcome.count,
       })
       return outcome.hint
@@ -326,6 +324,7 @@ async function executeBotMessageDelivery(
     createMessageWithThread(deps, {
       authorId: botUserId,
       authorKind,
+      ...(options.ownerUserId ? { authorOwnerUserId: options.ownerUserId } : {}),
       parentChannelId: channelId,
       serverId,
       body: { content: body.text },
@@ -761,6 +760,7 @@ async function executeBotMessageDelivery(
     createCommunityMessage(deps, {
       authorId: botUserId,
       authorKind,
+      ...(options.ownerUserId ? { authorOwnerUserId: options.ownerUserId } : {}),
       target,
       body: { content: effectiveContent, replyToId },
       source: "cli",

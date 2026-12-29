@@ -1,5 +1,6 @@
 import { aliasedTable, and, eq, isNotNull, isNull, ne, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
+import type { Database } from "../..";
 import {
   communityCategory,
   communityChannel,
@@ -8,6 +9,7 @@ import {
   communityServerMember,
 } from "../../community-schema";
 import { user } from "../../schema";
+import { inJsonTextSetSql } from "../json-set";
 
 const mapNullableBool = (value: unknown): boolean | null =>
   value === null || value === undefined ? null : value === true || value === 1;
@@ -21,6 +23,33 @@ export function effectiveBotFlagSql(ownerMemberId: SQLWrapper, botFlag: SQLWrapp
   return sql<boolean | null>`
     CASE WHEN ${ownerMemberId} IS NULL THEN NULL ELSE ${botFlag} END
   `.mapWith(mapNullableBool);
+}
+
+function buildUnattendedPrivateBotGuardSql(refs: {
+  anchorType: SQLWrapper;
+  anchorServerId: SQLWrapper;
+  anchorCreatorId: SQLWrapper;
+  anchorCategoryPrivate: SQLWrapper;
+  viewerIsBot: SQLWrapper;
+  viewerOwnerUserId: SQLWrapper;
+  botOwnerAllowInPrivate: SQLWrapper;
+  botOwnerAccessId: SQLWrapper;
+  botOwnerMemberId?: SQLWrapper;
+}): SQL<boolean> {
+  const ownerValidGuard = refs.botOwnerMemberId ? sql`${refs.botOwnerMemberId} IS NOT NULL AND ` : sql``;
+  return sql<boolean>`(
+    (${refs.anchorServerId} IS NULL OR +${refs.viewerIsBot} = 0)
+    OR (COALESCE(${refs.anchorCategoryPrivate}, 0) = 0 OR ${refs.viewerOwnerUserId} IS NULL)
+    OR (
+      COALESCE(${refs.botOwnerAllowInPrivate}, 0) = 1
+      OR (
+        ${refs.anchorType} NOT IN ('group_dm', 'dm')
+        AND ${ownerValidGuard}${refs.anchorCreatorId} IS NOT NULL
+        AND ${refs.anchorCreatorId} = ${refs.viewerOwnerUserId}
+      )
+    )
+    OR ${refs.botOwnerAccessId} IS NOT NULL
+  )`;
 }
 
 /** Shared flat-join server/side-thread readability predicate for `channelReadableSql` & `attachmentReadableSql`. */
@@ -45,17 +74,10 @@ export function buildServerAnchorReadableWhereSql(refs: {
   botOwnerHideMyBots: SQLWrapper;
   botOwnerAllowInPrivate: SQLWrapper;
   botOwnerAccessId?: SQLWrapper;
+  botOwnerMemberId?: SQLWrapper;
 }) {
   const unattendedGuard = refs.botOwnerAccessId
-    ? sql`AND (
-        (${refs.anchorServerId} IS NULL OR +${refs.viewerIsBot} = 0)
-        OR (COALESCE(${refs.anchorCategoryPrivate}, 0) = 0 OR ${refs.viewerOwnerUserId} IS NULL)
-        OR (
-          COALESCE(${refs.botOwnerAllowInPrivate}, 0) = 1
-          OR (${refs.anchorType} NOT IN ('group_dm', 'dm') AND ${refs.anchorCreatorId} = ${refs.viewerOwnerUserId})
-        )
-        OR ${refs.botOwnerAccessId} IS NOT NULL
-      )`
+    ? sql`AND ${buildUnattendedPrivateBotGuardSql({ ...refs, botOwnerAccessId: refs.botOwnerAccessId })}`
     : sql``;
   return sql<boolean>`(
     ${refs.anchorId} IS NOT NULL
@@ -211,13 +233,17 @@ export function createFlatChannelReadablePlan(
       channel: ReturnType<typeof aliasedTable<typeof communityChannel>>;
       category: ReturnType<typeof alias<typeof communityCategory, string>>;
     };
+    validateBotOwner?: boolean;
   },
 ) {
   const anchorCh = opts?.prefetchedAnchor?.channel ?? aliasedTable(communityChannel, `${prefix}_anchor`);
   const anchorCat = opts?.prefetchedAnchor?.category ?? alias(communityCategory, `${prefix}_cat`);
   const viewerU = opts?.viewerUser ?? alias(user, `${prefix}_u`);
   const selfSm = alias(communityServerMember, `${prefix}_sm`);
-  const botOwnerSm = alias(communityServerMember, `${prefix}_owner_sm`);
+  const ownerPlan = opts?.validateBotOwner
+    ? createBotOwnerMemberJoinPlan(prefix, { botUser: viewerU, serverId: anchorCh.serverId })
+    : null;
+  const botOwnerSm = ownerPlan?.ownerMember ?? alias(communityServerMember, `${prefix}_owner_sm`);
   const selfAccess = alias(communityChannelMember, `${prefix}_access`);
   const botOwnerAccess = alias(communityChannelMember, `${prefix}_owner_access`);
   const permNone = alias(communityChannelMember, `${prefix}_pnone`);
@@ -235,18 +261,37 @@ export function createFlatChannelReadablePlan(
     if (!opts?.viewerUser) {
       joined = joined.leftJoin(viewerU, and(eq(viewerU.id, userId), isNull(viewerU.deletedAt)));
     }
-    return joined
+    joined = joined
       .leftJoin(selfSm, and(eq(selfSm.serverId, effectiveServerExpr), eq(selfSm.userId, userId)))
       .leftJoin(selfAccess, and(eq(selfAccess.channelId, anchorCh.id), eq(selfAccess.userId, userId), eq(selfAccess.relation, "access")))
       .leftJoin(permNone, and(eq(permNone.channelId, anchorCh.id), eq(permNone.userId, viewerU.id), eq(permNone.relation, "perm_none")))
       .leftJoin(permPoster, and(sql`+${viewerU.isBot} = 1`, eq(permPoster.channelId, anchorCh.id), eq(permPoster.userId, viewerU.id), eq(permPoster.relation, "poster")))
-      .leftJoin(permRead, and(sql`+${viewerU.isBot} = 1`, eq(permRead.channelId, anchorCh.id), eq(permRead.userId, viewerU.id), eq(permRead.relation, "perm_read")))
-      .leftJoin(botOwnerSm, and(sql`+${viewerU.isBot} = 1`, eq(botOwnerSm.serverId, anchorCh.serverId), eq(botOwnerSm.userId, viewerU.ownerUserId)))
+      .leftJoin(
+        permRead,
+        and(
+          sql`+${viewerU.isBot} = 1`,
+          eq(permRead.channelId, anchorCh.id),
+          eq(permRead.userId, viewerU.id),
+          eq(permRead.relation, "perm_read"),
+        ),
+      );
+    joined = ownerPlan
+      ? ownerPlan.apply(joined)
+      : joined.leftJoin(
+          botOwnerSm,
+          and(
+            sql`+${viewerU.isBot} = 1`,
+            eq(botOwnerSm.serverId, anchorCh.serverId),
+            eq(botOwnerSm.userId, viewerU.ownerUserId),
+          ),
+        );
+    return joined
       .leftJoin(
         botOwnerAccess,
         and(
           sql`+${viewerU.isBot} = 1`,
           eq(anchorCat.private, 1),
+          ...(ownerPlan ? [isNotNull(botOwnerSm.id)] : []),
           eq(botOwnerAccess.channelId, anchorCh.id),
           eq(botOwnerAccess.userId, viewerU.ownerUserId),
           eq(botOwnerAccess.relation, "access"),
@@ -255,49 +300,65 @@ export function createFlatChannelReadablePlan(
   };
 
   const activeUserGuard = opts?.viewerUser ? sql`AND +${viewerU.deletedAt} IS NULL` : sql``;
+  const directWhere = sql<boolean>`(
+    ${buildDirectChannelReadableWhereSql({
+      viewerId: viewerU.id,
+      selfAccessChannelId: selfAccess.channelId,
+    })}
+    ${activeUserGuard}
+  )`;
+  const serverRefs = {
+    channelServerId: effectiveServerExpr,
+    anchorId: anchorCh.id,
+    anchorType: anchorCh.type,
+    anchorServerId: anchorCh.serverId,
+    anchorCreatorId: anchorCh.creatorId,
+    anchorBotDefaultPermission: anchorCh.botDefaultPermission,
+    anchorCategoryPrivate: anchorCat.private,
+    userId,
+    viewerId: viewerU.id,
+    viewerIsBot: viewerU.isBot,
+    viewerOwnerUserId: viewerU.ownerUserId,
+    selfMemberId: selfSm.id,
+    selfMemberRole: selfSm.role,
+    selfAccessId: selfAccess.id,
+    permNoneId: permNone.id,
+    permPosterId: permPoster.id,
+    permReadId: permRead.id,
+    botOwnerHideMyBots: sql`
+      CASE WHEN ${botOwnerSm.id} IS NULL THEN NULL ELSE ${selfSm.hideMyBots} END
+    `,
+    botOwnerAllowInPrivate: sql`
+      CASE WHEN ${botOwnerSm.id} IS NULL THEN NULL ELSE ${selfSm.allowBotInPrivateWithoutOwner} END
+    `,
+    ...(ownerPlan ? { botOwnerMemberId: botOwnerSm.id } : {}),
+  };
+  const unattendedGuard = buildUnattendedPrivateBotGuardSql({
+    ...serverRefs,
+    botOwnerAccessId: botOwnerAccess.id,
+  });
+  const readableWithoutUnattended = buildServerAnchorReadableWhereSql(serverRefs);
   const where = sql<boolean>`(
     CASE
-      WHEN ${communityChannel.type} IN ('dm', 'group_dm') THEN (
-        ${buildDirectChannelReadableWhereSql({
-          viewerId: viewerU.id,
-          selfAccessChannelId: selfAccess.channelId,
-        })}
-        ${activeUserGuard}
-      )
+      WHEN ${communityChannel.type} IN ('dm', 'group_dm') THEN ${directWhere}
       ELSE (
         ${viewerU.id} IS NOT NULL
         ${activeUserGuard}
-        AND ${buildServerAnchorReadableWhereSql({
-          channelServerId: effectiveServerExpr,
-          anchorId: anchorCh.id,
-          anchorType: anchorCh.type,
-          anchorServerId: anchorCh.serverId,
-          anchorCreatorId: anchorCh.creatorId,
-          anchorBotDefaultPermission: anchorCh.botDefaultPermission,
-          anchorCategoryPrivate: anchorCat.private,
-          userId,
-          viewerId: viewerU.id,
-          viewerIsBot: viewerU.isBot,
-          viewerOwnerUserId: viewerU.ownerUserId,
-          selfMemberId: selfSm.id,
-          selfMemberRole: selfSm.role,
-          selfAccessId: selfAccess.id,
-          permNoneId: permNone.id,
-          permPosterId: permPoster.id,
-          permReadId: permRead.id,
-          botOwnerHideMyBots: sql`
-            CASE WHEN ${botOwnerSm.id} IS NULL THEN NULL ELSE ${selfSm.hideMyBots} END
-          `,
-          botOwnerAllowInPrivate: sql`
-            CASE WHEN ${botOwnerSm.id} IS NULL THEN NULL ELSE ${selfSm.allowBotInPrivateWithoutOwner} END
-          `,
-          botOwnerAccessId: botOwnerAccess.id,
-        })}
+        AND ${buildServerAnchorReadableWhereSql({ ...serverRefs, botOwnerAccessId: botOwnerAccess.id })}
       )
     END
   )`;
 
-  return { apply, where, anchorChannel: anchorCh };
+  return {
+    apply,
+    where,
+    directWhere,
+    unattendedGuard,
+    readableWithoutUnattended,
+    selfSm,
+    ownerMemberId: botOwnerSm.id,
+    anchorChannel: anchorCh,
+  };
 }
 
 export function applyFlatChannelReadableFilter<TQuery extends { leftJoin: (...args: any[]) => any }>(
@@ -534,3 +595,81 @@ export const VIEWER_BOT_VISIBILITY_COLUMNS = {
   ).as("viewer_bot_allow_private"),
   botOwnerAccessId: sql<string | null>`${VIEWER_BOT_OWNER_ACCESS.id}`.as("viewer_bot_owner_access_id"),
 } as const;
+
+async function queryChannelVisibleUsers(
+  db: Database,
+  channelId: string,
+  candidateUserIds: readonly string[],
+  suppressionViewerId?: string,
+): Promise<{ visibleIds: Set<string>; suppressedHiddenIds: Set<string> }> {
+  const uniqueIds = [...new Set(candidateUserIds.filter((id) => id.length > 0))];
+  if (uniqueIds.length === 0) return { visibleIds: new Set(), suppressedHiddenIds: new Set() };
+
+  const plan = createFlatChannelReadablePlan("vis", user.id, { viewerUser: user, validateBotOwner: true });
+  const isHiddenToViewer = suppressionViewerId !== undefined
+    ? sql<boolean>`(
+        NOT (
+          (
+            ${suppressionViewerId} <> ''
+            AND (${user.id} = ${suppressionViewerId} OR COALESCE(${user.ownerUserId}, '') = ${suppressionViewerId})
+          )
+          OR (${plan.ownerMemberId} IS NOT NULL AND COALESCE(${plan.selfSm.hideMyBots}, 1) = 0)
+        )
+      )`
+    : null;
+  const wherePred = isHiddenToViewer
+    ? sql<boolean>`(
+        CASE
+          WHEN ${communityChannel.type} IN ('dm', 'group_dm') THEN ${plan.directWhere}
+          ELSE (
+            +${user.deletedAt} IS NULL
+            AND ${plan.readableWithoutUnattended}
+            AND (${plan.unattendedGuard} OR ${isHiddenToViewer})
+          )
+        END
+      )`
+    : plan.where;
+  const suppressedHidden = isHiddenToViewer
+    ? sql<number>`
+        CASE WHEN ${communityChannel.type} IN ('dm', 'group_dm') OR ${plan.unattendedGuard} THEN 0 ELSE 1 END
+      `
+    : sql<number>`0`;
+  const rows = await plan
+    .apply(
+      db
+        .select({ userId: user.id, suppressedHidden })
+        .from(communityChannel)
+        .innerJoin(user, inJsonTextSetSql(user.id, uniqueIds)),
+    )
+    .where(and(eq(communityChannel.id, channelId), wherePred));
+
+  const visibleIds = new Set<string>();
+  const suppressedHiddenIds = new Set<string>();
+  for (const row of rows) {
+    if (row.suppressedHidden) suppressedHiddenIds.add(row.userId);
+    else visibleIds.add(row.userId);
+  }
+  return { visibleIds, suppressedHiddenIds };
+}
+
+export async function filterChannelVisibleUserIds(
+  db: Database,
+  channelId: string,
+  candidateUserIds: readonly string[],
+): Promise<Set<string>> {
+  return (await queryChannelVisibleUsers(db, channelId, candidateUserIds)).visibleIds;
+}
+
+/**
+ * Single-query channel visibility filter that also projects whether an otherwise-readable
+ * candidate was suppressed solely by the private-channel unattended-bot guard while hidden
+ * from `viewerId` (`Hide My Bots` anti-oracle; 0 extra D1 queries).
+ */
+export function filterChannelVisibleUserIdsWithSuppression(
+  db: Database,
+  channelId: string,
+  candidateUserIds: readonly string[],
+  viewerId: string,
+): Promise<{ visibleIds: Set<string>; suppressedHiddenIds: Set<string> }> {
+  return queryChannelVisibleUsers(db, channelId, candidateUserIds, viewerId);
+}

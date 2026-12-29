@@ -43,16 +43,7 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
       .map((call) => call[0] as { blobs: string[]; doubles: number[] })
       .filter((dp) => dp.blobs[1] === "message.mention_hint")
 
-  const expectNoUnattendedHintFilterCalls = (spy: { mock: { calls: unknown[][] } }) => {
-    const calls = spy.mock.calls.filter(
-      (call) => (call[3] as { includeUnattendedPrivateBots?: boolean } | undefined)?.includeUnattendedPrivateBots,
-    )
-    expect(calls).toHaveLength(0)
-  }
-
   it("warns on private-channel non-member mention with 0 extra D1 queries and emits durationMs WAE", async () => {
-    const filterReadableSpy = vi.spyOn(queries.communityChannel, "filterChannelReadableUserIds")
-
     // Baseline: reachable private-channel member mention -> NO hint.
     h.resetCounters()
     const reachableRes = await postBot(h.tokens.botRwBearer, {
@@ -62,7 +53,6 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
     expect(reachableRes.status).toBe(200)
     expect(((await reachableRes.json()) as { hint?: string }).hint).toBeUndefined()
     const reachableQueries = h.counters.d1Queries
-    expectNoUnattendedHintFilterCalls(filterReadableSpy)
 
     // Non-member mention -> hint + WAE with durationMs >= 0 and <= reachable D1 query count.
     h.resetCounters()
@@ -76,7 +66,6 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
     expect(json.message.seq).toBe("#3")
     expect(json.hint).toBe("@BotRO#1002 is not in this channel and cannot see your message.")
     expect(h.counters.d1Queries).toBeLessThanOrEqual(reachableQueries)
-    expectNoUnattendedHintFilterCalls(filterReadableSpy)
 
     // Nonexistent handle -> identical uniform hint & identical D1 query count to non-member!
     const nonMemberQueries = h.counters.d1Queries
@@ -90,7 +79,6 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
       "@Nobody#9999 is not in this channel and cannot see your message.",
     )
     expect(h.counters.d1Queries).toBe(nonMemberQueries)
-    expectNoUnattendedHintFilterCalls(filterReadableSpy)
 
     const events = mentionHintEvents()
     expect(events).toHaveLength(2)
@@ -109,7 +97,6 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
 
   it("checks the parent channel for side threads and forum posts with 0 extra D1 queries", async () => {
     const oldIso = new Date(Date.now() - 120_000).toISOString()
-    const filterReadableSpy = vi.spyOn(queries.communityChannel, "filterChannelReadableUserIds")
 
     // Seed a side thread under private /Kernel#0001/secret (#1 -> ch-priv-thread).
     h.sqlite.prepare(
@@ -221,7 +208,6 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
     expect(forumOpenJson.state).toBe("sent")
     expect(forumOpenJson.threadId).toBeTruthy()
     expect(forumOpenJson.hint).toBe("@Bob#0002 is not in this channel and cannot see your message.")
-    expectNoUnattendedHintFilterCalls(filterReadableSpy)
 
     const forumEvent = mentionHintEvents().find((ev) => ev.blobs[7] === "forum")
     expect(forumEvent).toBeDefined()
@@ -280,7 +266,6 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
 
   it("returns uniform non-oracle hint with 0 extra D1 across perm_none, bot defaults, and hidden bots", async () => {
     const oldIso = new Date(Date.now() - 120_000).toISOString()
-    const filterReadableSpy = vi.spyOn(queries.communityChannel, "filterChannelReadableUserIds")
 
     // 1. Public channel valid member -> NO hint.
     const pubValid = await postBot(h.tokens.botRwBearer, {
@@ -332,8 +317,8 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
       "@BotRO#1002, @Nobody#9999 are not in this channel and cannot see your message.",
     )
 
-    // 4. Private channel unattended matrix:
-    //    Foreign hidden unattended bot, non-member, and nonexistent all produce identical hint with 0 extra D1.
+    // 4. Private channel unattended matrix (0 extra D1 queries via single-query SQL projection):
+    //    4a. Foreign hidden bot (bot-hidden, hide_my_bots=1, owner bob leaves) -> SUPPRESSED (anti-oracle!).
     h.sqlite.prepare(
       `INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
        VALUES ('cm-priv-hidden', 'ch-priv', 'bot-hidden', 'access', 'added', ?, 0)`,
@@ -354,44 +339,119 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
     h.resetCounters()
     const foreignHiddenUnattended = await postBot(h.tokens.botRwBearer, {
       channel: "/Kernel#0001/secret",
-      content: { text: "@bothidden#1004 ping in secret" },
+      content: { text: "@BotHidden#1004 ping in secret" },
     })
     expect(foreignHiddenUnattended.status).toBe(200)
-    expect(((await foreignHiddenUnattended.json()) as { hint?: string }).hint).toBe(
+    expect(((await foreignHiddenUnattended.json()) as { hint?: string }).hint).toBeUndefined()
+    expect(h.counters.d1Queries).toBeLessThanOrEqual(reachablePrivateQueries)
+
+    // Lowercase mention of the same foreign hidden member is also silently suppressed (no casing/existence oracle).
+    h.resetCounters()
+    const foreignHiddenLower = await postBot(h.tokens.botRwBearer, {
+      channel: "/Kernel#0001/secret",
+      content: { text: "@bothidden#1004 ping lowercase in secret" },
+    })
+    expect(foreignHiddenLower.status).toBe(200)
+    expect(((await foreignHiddenLower.json()) as { hint?: string }).hint).toBeUndefined()
+    expect(h.counters.d1Queries).toBeLessThanOrEqual(reachablePrivateQueries)
+
+    //    4b. Foreign VISIBLE bot (hide_my_bots=0, owner bob absent) -> hint MUST appear!
+    h.sqlite.prepare(
+      `UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv-kernel' AND user_id = 'bot-hidden'`,
+    ).run()
+    h.resetCounters()
+    const foreignVisibleUnattended = await postBot(h.tokens.botRwBearer, {
+      channel: "/Kernel#0001/secret",
+      content: { text: "@BotHidden#1004 ping visible unattended" },
+    })
+    expect(foreignVisibleUnattended.status).toBe(200)
+    expect(((await foreignVisibleUnattended.json()) as { hint?: string }).hint).toBe(
+      "@BotHidden#1004 is not in this channel and cannot see your message.",
+    )
+    expect(h.counters.d1Queries).toBeLessThanOrEqual(reachablePrivateQueries)
+
+    //    4c. Foreign HIDDEN bot with explicit perm_none -> hint MUST appear (matches human perm_none)!
+    h.sqlite.prepare(
+      `UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'srv-kernel' AND user_id = 'bot-hidden'`,
+    ).run()
+    h.sqlite.prepare(
+      `INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
+       VALUES ('cm-priv-hidden-pnone', 'ch-priv', 'bot-hidden', 'perm_none', 'added', ?, 0)`,
+    ).run(oldIso)
+    const foreignHiddenPermNone = await postBot(h.tokens.botRwBearer, {
+      channel: "/Kernel#0001/secret",
+      content: { text: "@BotHidden#1004 ping hidden perm_none" },
+    })
+    expect(foreignHiddenPermNone.status).toBe(200)
+    expect(((await foreignHiddenPermNone.json()) as { hint?: string }).hint).toBe(
+      "@BotHidden#1004 is not in this channel and cannot see your message.",
+    )
+
+    //    4d. Same-owner household HIDDEN bot (bot-ro, owner=alice, hide_my_bots=1) in a private
+    //        channel created by bob where alice is NOT a member -> unattended sibling -> hint MUST appear!
+    h.sqlite.prepare(
+      `INSERT INTO community_channel (
+        id, server_id, category_id, name, type, topic, position, parent_channel_id, creator_id,
+        message_count, archived, parent_message_id, last_message_at, created_at, posting_policy,
+        bot_default_permission, last_seq, last_visible_seq
+      ) VALUES (
+        'ch-bob-priv', 'srv-kernel', 'cat-priv', 'bob-vault', 'text', '', 6, NULL, 'bob',
+        0, 0, NULL, ?, ?, 'everyone', 'write', 0, 0
+      )`,
+    ).run(oldIso, oldIso)
+    h.sqlite.prepare(
+      `UPDATE community_server_member
+       SET allow_bot_in_private_without_owner = 1
+       WHERE server_id = 'srv-kernel' AND user_id = 'bot-rw'`,
+    ).run()
+    h.sqlite.prepare(
+      `UPDATE community_server_member
+       SET hide_my_bots = 1, allow_bot_in_private_without_owner = 0
+       WHERE server_id = 'srv-kernel' AND user_id = 'bot-ro'`,
+    ).run()
+    h.sqlite.prepare(
+      `INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
+       VALUES ('cm-bp-rw', 'ch-bob-priv', 'bot-rw', 'access', 'added', ?, 0),
+              ('cm-bp-ro', 'ch-bob-priv', 'bot-ro', 'access', 'added', ?, 0)`,
+    ).run(oldIso, oldIso)
+    const ownHouseholdUnattended = await postBot(h.tokens.botRwBearer, {
+      channel: "/Kernel#0001/bob-vault",
+      content: { text: "@BotRO#1002 ping own unattended sibling" },
+    })
+    expect(ownHouseholdUnattended.status).toBe(200)
+    expect(((await ownHouseholdUnattended.json()) as { hint?: string }).hint).toBe(
+      "@BotRO#1002 is not in this channel and cannot see your message.",
+    )
+
+    //    4e. Foreign hidden bot NOT in channel (no access row in ch-bob-priv) -> uniform caller-casing
+    //        hint identical to non-member & nonexistent handle, with identical D1 query count.
+    h.resetCounters()
+    const hiddenNonMemberRes = await postBot(h.tokens.botRwBearer, {
+      channel: "/Kernel#0001/bob-vault",
+      content: { text: "@bothidden#1004 ping outside vault" },
+    })
+    expect(hiddenNonMemberRes.status).toBe(200)
+    expect(((await hiddenNonMemberRes.json()) as { hint?: string }).hint).toBe(
       "@bothidden#1004 is not in this channel and cannot see your message.",
     )
-    const hiddenQueries = h.counters.d1Queries
-
-    h.resetCounters()
-    const nonMemberRes = await postBot(h.tokens.botRwBearer, {
-      channel: "/Kernel#0001/secret",
-      content: { text: "@botro#1002 ping in secret" },
-    })
-    expect(nonMemberRes.status).toBe(200)
-    expect(((await nonMemberRes.json()) as { hint?: string }).hint).toBe(
-      "@botro#1002 is not in this channel and cannot see your message.",
-    )
-    const nonMemberQueries = h.counters.d1Queries
+    const hiddenNonMemberQueries = h.counters.d1Queries
 
     h.resetCounters()
     const nonexistentRes = await postBot(h.tokens.botRwBearer, {
-      channel: "/Kernel#0001/secret",
-      content: { text: "@nobody#9999 ping in secret" },
+      channel: "/Kernel#0001/bob-vault",
+      content: { text: "@nobody#9999 ping outside vault" },
     })
     expect(nonexistentRes.status).toBe(200)
     expect(((await nonexistentRes.json()) as { hint?: string }).hint).toBe(
       "@nobody#9999 is not in this channel and cannot see your message.",
     )
-    expect(hiddenQueries).toBeLessThanOrEqual(reachablePrivateQueries)
-    expect(h.counters.d1Queries).toBe(nonMemberQueries)
-    expectNoUnattendedHintFilterCalls(filterReadableSpy)
+    expect(h.counters.d1Queries).toBe(hiddenNonMemberQueries)
 
     await h.flushWaitUntil()
   })
 
   it("handles 1:1 DM, DM side thread, Group DM, and Group DM thread with 0 extra D1", async () => {
     const oldIso = new Date(Date.now() - 120_000).toISOString()
-    const filterReadableSpy = vi.spyOn(queries.communityChannel, "filterChannelReadableUserIds")
 
     // 1. 1:1 DM (/.dm/Alice#0001): plain vs peer/self vs non-member/nonexistent ALL incur IDENTICAL D1 query count!
     h.resetCounters()
@@ -494,7 +554,6 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
     expect(((await gdmThreadMissing.json()) as { hint?: string }).hint).toBe(
       "@Carol#0003, @Nobody#9999 are not in this group and cannot see your message.",
     )
-    expectNoUnattendedHintFilterCalls(filterReadableSpy)
 
     await h.flushWaitUntil()
   })
@@ -589,19 +648,55 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
     expect(fwdEvent!.doubles[0]).toBeGreaterThanOrEqual(0)
     expect(fwdEvent!.doubles[1]).toBe(1)
 
-    // Graceful degradation: unexpected throw inside hint timing never breaks message delivery.
-    vi.spyOn(performance, "now").mockImplementationOnce(() => {
-      throw new Error("clock unavailable")
+    // Verify durationMs reflects real I/O-bounded Date.now() elapsed time across mention resolution.
+    let fakeNow = 1_700_000_000_000
+    const origFindByHandles = queries.communityMember.findServerMembersByHandles
+    vi.spyOn(Date, "now").mockImplementation(() => fakeNow)
+    vi.spyOn(queries.communityMember, "findServerMembersByHandles").mockImplementationOnce(
+      async (...args) => {
+        fakeNow += 17
+        return origFindByHandles(...args)
+      },
+    )
+    const timedRes = await postBot(h.tokens.botRwBearer, {
+      channel: "/Kernel#0001/secret",
+      content: { text: "Timing check for @BotRO#1002" },
     })
-    const resilientRes = await postBot(h.tokens.botRwBearer, {
-      channel: "/.dm/Alice#0001",
-      content: { text: "Hey @BotRO#1002" },
-    })
-    expect(resilientRes.status).toBe(200)
-    const resilientJson = (await resilientRes.json()) as { state: string; hint?: string }
-    expect(resilientJson.state).toBe("sent")
-    expect(resilientJson.hint).toBeUndefined()
+    expect(timedRes.status).toBe(200)
+    expect(((await timedRes.json()) as { hint?: string }).hint).toBe(
+      "@BotRO#1002 is not in this channel and cannot see your message.",
+    )
+    const timedEvent = mentionHintEvents().at(-1)
+    expect(timedEvent?.doubles[0]).toBe(17)
     vi.restoreAllMocks()
+
+    // Graceful degradation: unexpected throw inside hint/telemetry never breaks message delivery.
+    const origAnalyticsDescriptor = Object.getOwnPropertyDescriptor(h.env, "ANALYTICS")
+    let analyticsThrew = false
+    Object.defineProperty(h.env, "ANALYTICS", {
+      configurable: true,
+      get() {
+        if (!analyticsThrew) {
+          analyticsThrew = true
+          throw new Error("analytics unavailable")
+        }
+        return { writeDataPoint } as unknown as AnalyticsEngineDataset
+      },
+    })
+    try {
+      const resilientRes = await postBot(h.tokens.botRwBearer, {
+        channel: "/.dm/Alice#0001",
+        content: { text: "Hey @BotRO#1002" },
+      })
+      expect(resilientRes.status).toBe(200)
+      const resilientJson = (await resilientRes.json()) as { state: string; hint?: string }
+      expect(resilientJson.state).toBe("sent")
+      expect(resilientJson.hint).toBeUndefined()
+    } finally {
+      if (origAnalyticsDescriptor) {
+        Object.defineProperty(h.env, "ANALYTICS", origAnalyticsDescriptor)
+      }
+    }
 
     // Direct unit boundary checks: empty handles, bad DM ref, DM thread without canonicalRef, max 50 cap.
     expect(

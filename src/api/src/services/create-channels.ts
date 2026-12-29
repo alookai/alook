@@ -493,6 +493,7 @@ export async function createMessageWithThread(
   params: {
     authorId: string
     authorKind: "human" | "bot"
+    authorOwnerUserId?: string
     parentChannelId: string
     serverId: string | null
     body: ApiIncomingMessageBody
@@ -532,6 +533,7 @@ export async function createMessageWithThread(
   const created = await createCommunityMessage(deps, {
     authorId,
     authorKind: params.authorKind,
+    ...(params.authorOwnerUserId ? { authorOwnerUserId: params.authorOwnerUserId } : {}),
     target: params.dmOtherUserId
       ? { kind: "dm", channelId: parentChannelId, otherUserId: params.dmOtherUserId }
       : { kind: "forum", channelId: parentChannelId, serverId: serverId! },
