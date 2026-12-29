@@ -490,15 +490,23 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
           });
           return;
         }
+        const requiresActive =
+          command.operation.action === "runNow"
+          || (command.operation.action === "setEnabled" && command.operation.enabled);
         const bots = await botSync.listMyBotsHttp(true);
-        const bound = bots.some((bot) => bot.id === command.botId);
+        const matched = bots.find((bot) => bot.id === command.botId);
+        const isInactive = matched?.isActive === false
+          || (matched?.isActive === undefined && !botSync.hasBot(command.botId));
+        const result: LocalTriggerRpcResult = !matched
+          ? { status: "error", code: "BOT_NOT_FOUND" }
+          : requiresActive && isInactive
+            ? { status: "error", code: "BOT_INACTIVE" }
+            : await executeLocalTriggersOperation(deps.localTriggers, command.botId, command.operation);
         channel.reportLocalTriggersResult({
           type: "local_triggers_result",
           botId: command.botId,
           requestId: command.requestId,
-          result: bound
-            ? await executeLocalTriggersOperation(deps.localTriggers, command.botId, command.operation)
-            : { status: "error", code: "BOT_NOT_FOUND" },
+          result,
         });
       } catch {
         channel.reportLocalTriggersResult({

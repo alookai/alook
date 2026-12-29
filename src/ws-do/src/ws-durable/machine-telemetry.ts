@@ -37,6 +37,7 @@ import {
   type PendingBotStatusUpdate,
   type WsDurableContext,
 } from "./internal"
+import { reconcileWakeTypingOnActivity } from "./machine-wake-typing"
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
 import { notifyUserDO } from "./presence-typing"
 import { broadcastBotStatusUpdate } from "./ws-actor-egress"
@@ -582,6 +583,15 @@ export async function handleActivityFrame(
       } catch (err) {
         context.log.warn("agent runtime owner notify failed", { agentId, err: String(err) })
       }
+    }
+    if (!isAborted()) {
+      await reconcileWakeTypingOnActivity(context, {
+        agentId,
+        aggregateState: state,
+        mainWorking: runtimeState === "working",
+        ...(validClones !== undefined ? { clones: validClones } : {}),
+        nowMs: frameNowMs,
+      })
     }
   }
   if (

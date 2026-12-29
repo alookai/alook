@@ -1964,10 +1964,13 @@ describe("current socket frame version admission", () => {
       expect(sdkWs.send).not.toHaveBeenCalled()
     })
 
-    it("withholds owned-bot runtime snapshots and machine telemetry from authenticated aac:* sockets", async () => {
+    it(
+      "delivers projected BOT_RUNTIME_SNAPSHOT and withholds clones/context/tasks/telemetry from aac:* sockets",
+      async () => {
       const browserWs = createTargetSocket("user-42", { sessionId: "sess-browser" })
       const sdkUnauthWs = createUnauthSocket("user-42")
-      const { durable } = setupSdkDO([browserWs, sdkUnauthWs])
+      const sdkReconnectWs = createUnauthSocket("user-42")
+      const { durable, getWebSockets } = setupSdkDO([browserWs, sdkUnauthWs])
       const sentContains = (ws: { send: ReturnType<typeof vi.fn> }, needle: string) =>
         ws.send.mock.calls.some(([raw]) => String(raw).includes(needle))
       const clone = (id: string, purpose: string) => ({
@@ -1976,29 +1979,83 @@ describe("current socket frame version admission", () => {
         status: "working" as const,
         createdAt: "2026-12-26T10:00:00.000Z",
       })
-      const upsertOwnerBot = (clones: ReturnType<typeof clone>[]) =>
-        upsertBotRuntime(durable, "bot-1", { machineId: "cm_owner_1", clones }, "user-42")
-      const expectBrowserOnly = (needle: string) => {
+      const upsertOwnerBot = (
+        clones: ReturnType<typeof clone>[],
+        extra: Record<string, unknown> = {},
+      ) =>
+        upsertBotRuntime(
+          durable,
+          "bot-1",
+          { machineId: "cm_owner_1", state: "idle", clones, ...extra },
+          "user-42",
+        )
+      const expectBrowserOnly = (needle: string, sdkSocket: MockWebSocket = sdkReconnectWs) => {
         expect(sentContains(browserWs, needle)).toBe(true)
-        expect(sentContains(sdkUnauthWs, needle)).toBe(false)
+        expect(sentContains(sdkSocket, needle)).toBe(false)
       }
 
-      await expectStatus(upsertOwnerBot([clone("c_1", "PRIVATE_CLONE_SECRET")]), 200)
+      mockHasOwnerBotTasks.mockResolvedValue(true)
+      await expectStatus(
+        upsertOwnerBot([clone("c_1", "PRIVATE_CLONE_SECRET")], {
+          contextUsage: { used: 33_000, limit: 200_000 },
+        }),
+        200,
+      )
 
+      // Initial SDK connect receives projected BOT_RUNTIME_SNAPSHOT (folded state="working", clones=[])
+      // while skipping BOT_CONTEXT_USAGE and BOT_TASK_UPDATE sync hints.
+      mockHasOwnerBotTasks.mockClear()
       mockGetActiveSdkAccessCode.mockResolvedValueOnce(sdkCode("code_ro", false))
       const ticket = await signTestSdkTicket("code_ro", false)
       await sendAuthAndFlush(durable, sdkUnauthWs, { token: ticket! })
       expect(sdkUnauthWs.close).not.toHaveBeenCalled()
       expectAttachment(sdkUnauthWs, { authenticated: true, sessionId: "aac:code_ro" })
-      expect(readSentFrames(sdkUnauthWs).some((f) => f.type === "auth.ok")).toBe(true)
+      const sdkAuthFrames = readSentFrames(sdkUnauthWs)
+      expect(sdkAuthFrames.some((f) => f.type === "auth.ok")).toBe(true)
+      expect(sdkAuthFrames).toContainEqual({
+        type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT,
+        bots: [{ botId: "bot-1", machineId: "cm_owner_1", online: true, state: "working", clones: [] }],
+        snapshotAt: expect.any(String),
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      })
+      expect(sdkAuthFrames.some((f) => f.type === WS_EVENTS.BOT_CONTEXT_USAGE)).toBe(false)
+      expect(sdkAuthFrames.some((f) => f.type === WS_EVENTS.BOT_TASK_UPDATE)).toBe(false)
+      expect(mockHasOwnerBotTasks).not.toHaveBeenCalled()
       expect(sentContains(sdkUnauthWs, "PRIVATE_CLONE_SECRET")).toBe(false)
 
-      // Resync snapshot delivers to browser socket but is withheld from authenticated SDK socket
+      // SDK disconnect + reconnect receives projected BOT_RUNTIME_SNAPSHOT without clones/context/tasks.
+      await closeSocket(durable, sdkUnauthWs)
+      getWebSockets.mockReturnValue([browserWs, sdkReconnectWs])
+      mockGetActiveSdkAccessCode.mockResolvedValueOnce(sdkCode("code_ro", false))
+      await sendAuthAndFlush(durable, sdkReconnectWs, { token: ticket! })
+      const sdkReconnectFrames = readSentFrames(sdkReconnectWs)
+      expect(sdkReconnectFrames).toContainEqual({
+        type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT,
+        bots: [{ botId: "bot-1", machineId: "cm_owner_1", online: true, state: "working", clones: [] }],
+        snapshotAt: expect.any(String),
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      })
+      expect(sdkReconnectFrames.some((f) => f.type === WS_EVENTS.BOT_CONTEXT_USAGE)).toBe(false)
+      expect(sdkReconnectFrames.some((f) => f.type === WS_EVENTS.BOT_TASK_UPDATE)).toBe(false)
+      expect(sentContains(sdkReconnectWs, "PRIVATE_CLONE_SECRET")).toBe(false)
+
+      // Resync snapshot delivers full clones/context/tasks to browser and projected snapshot to SDK.
+      browserWs.send.mockClear()
+      sdkReconnectWs.send.mockClear()
       await sendRuntimeResync(durable, browserWs)
-      await sendRuntimeResync(durable, sdkUnauthWs)
+      await sendRuntimeResync(durable, sdkReconnectWs)
       await flushAsyncWork()
-      expect(sdkUnauthWs.close).not.toHaveBeenCalled()
+      expect(sdkReconnectWs.close).not.toHaveBeenCalled()
       expectBrowserOnly("PRIVATE_CLONE_SECRET")
+      const sdkResyncFrames = readSentFrames(sdkReconnectWs)
+      expect(sdkResyncFrames).toEqual([{
+        type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT,
+        bots: [{ botId: "bot-1", machineId: "cm_owner_1", online: true, state: "working", clones: [] }],
+        snapshotAt: expect.any(String),
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      }])
+      expect(readSentFrames(browserWs).some((f) => f.type === WS_EVENTS.BOT_CONTEXT_USAGE)).toBe(true)
+      expect(readSentFrames(browserWs).some((f) => f.type === WS_EVENTS.BOT_TASK_UPDATE)).toBe(true)
 
       // Live clone update delivers to browser socket only
       await expectStatus(upsertOwnerBot([clone("c_2", "LIVE_PRIVATE_CLONE_SECRET")]), 200)

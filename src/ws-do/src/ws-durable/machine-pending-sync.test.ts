@@ -79,7 +79,7 @@ function setupReadyRace(credentialHash: string, handle = true) {
   }
 }
 
-describe("WebSocketDurableObject — machine pending sync, runtimeSynced, and force-close fencing", () => {
+describe("WebSocketDurableObject — machine pending sync and force-close fencing", () => {
   beforeEach(() => resetHarness())
   afterEach(() => cleanupHarness())
 
@@ -698,7 +698,7 @@ describe("WebSocketDurableObject — machine pending sync, runtimeSynced, and fo
   })
 
   it(
-    "wipes ghost clones/context on back-to-back ready#2 and preserves live post-connect/post-hibernation activity",
+    "preserves clones/context on same-machine ready across back-to-back, retry, alarm, N-1, and hibernation",
     async () => {
     vi.useFakeTimers()
     const startMs = Date.UTC(2026, 11, 28, 18, 0, 0)
@@ -754,11 +754,10 @@ describe("WebSocketDurableObject — machine pending sync, runtimeSynced, and fo
         op: "replace_machine",
         bots: [expect.objectContaining({
           botId: "bot-1",
-          preserveExistingClones: false,
-          preserveExistingContextUsage: false,
+          preserveExistingClones: true,
+          preserveExistingContextUsage: true,
         })],
       }))
-      expect((ws2._attachment as { runtimeSynced?: boolean } | null)?.runtimeSynced).toBe(true)
 
       // Steady-state ready#3 preserves clones & context.
       runtimeBodies.length = 0
@@ -799,9 +798,6 @@ describe("WebSocketDurableObject — machine pending sync, runtimeSynced, and fo
       }))
 
       await sendWsJson(durable, ws, makeReadyFrame({ runningAgents: [], daemonVersion: "0.2.0" }))
-      expect((ws._attachment as { runtimeSynced?: boolean; firstReadySeq?: number } | null)).toMatchObject({
-        runtimeSynced: false,
-      })
       expect((ws._attachment as { firstReadySeq?: number } | null)?.firstReadySeq).toBeUndefined()
 
       mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "claude", isActive: true })
@@ -824,24 +820,25 @@ describe("WebSocketDurableObject — machine pending sync, runtimeSynced, and fo
         preserveExistingContextUsage: true,
       })
       expect(runtimeBodies[0]?.bots?.find((b) => b.botId === "bot-idle")).toMatchObject({
-        preserveExistingClones: false,
-        preserveExistingContextUsage: false,
+        preserveExistingClones: true,
+        preserveExistingContextUsage: true,
       })
 
+      runtimeBodies.length = 0
       failRuntime = false
       mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({
         machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T18:00:30.000Z" },
         priorStatus: "online",
       }))
       await durable.alarm()
-      expect((ws._attachment as { runtimeSynced?: boolean } | null)?.runtimeSynced).toBe(true)
+      expect(runtimeBodies).toEqual([expect.objectContaining({ op: "replace_machine" })])
 
       runtimeBodies.length = 0
       await sendWsJson(durable, ws, makeReadyFrame({ runningAgents: [], daemonVersion: "0.2.0" }))
       expect(runtimeBodies[0]?.bots?.every((b) => b.preserveExistingClones && b.preserveExistingContextUsage))
         .toBe(true)
 
-      // N-1 rolling-deploy socket (controlHeartbeat: true, runtimeSynced: undefined).
+      // N-1 rolling-deploy socket (controlHeartbeat: true).
       const legacyWs = createMachineSocket({
         userId: "u_1",
         machineId: "cm_1",
@@ -853,16 +850,14 @@ describe("WebSocketDurableObject — machine pending sync, runtimeSynced, and fo
       await sendWsJson(durable, legacyWs, makeReadyFrame({ runningAgents: [], daemonVersion: "0.2.0" }))
       expect(runtimeBodies[0]?.bots?.every((b) => b.preserveExistingClones && b.preserveExistingContextUsage))
         .toBe(true)
-      expect((legacyWs._attachment as { runtimeSynced?: boolean } | null)?.runtimeSynced).toBe(true)
 
-      // Post-hibernation fresh isolate with { controlHeartbeat: true, runtimeSynced: false }.
+      // Post-hibernation fresh isolate with { controlHeartbeat: true }.
       const { durable: wokenDo, getWebSockets: wokenGetWs } = createConnectedMachineDO()
       const wokenWs = createMachineSocket({
         userId: "u_1",
         machineId: "cm_1",
         authenticated: true,
         controlHeartbeat: true,
-        runtimeSynced: false,
       })
       wokenGetWs.mockReturnValue([wokenWs])
       await sendWsJson(wokenDo, wokenWs, {
@@ -877,8 +872,8 @@ describe("WebSocketDurableObject — machine pending sync, runtimeSynced, and fo
         preserveExistingContextUsage: true,
       })
       expect(runtimeBodies[0]?.bots?.find((b) => b.botId === "bot-idle")).toMatchObject({
-        preserveExistingClones: false,
-        preserveExistingContextUsage: false,
+        preserveExistingClones: true,
+        preserveExistingContextUsage: true,
       })
     }
   })

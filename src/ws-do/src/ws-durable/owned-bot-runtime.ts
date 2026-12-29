@@ -623,13 +623,6 @@ export async function sendOwnedBotRuntimeSnapshot(
   userId: string,
   options?: { source?: "auth" | "resync" },
 ): Promise<void> {
-  const initialAttachment = ws.deserializeAttachment?.() as ConnectionState | null | undefined
-  if (
-    initialAttachment?.type === "user"
-    && initialAttachment.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)
-  ) {
-    return
-  }
   let socketState = socketSnapshotStates.get(ws)
   if (!socketState) {
     socketState = { seq: 0, lastResyncAt: -Infinity, inFlight: false }
@@ -658,13 +651,16 @@ export async function sendOwnedBotRuntimeSnapshot(
       attachment?.type !== "user"
       || !attachment.authenticated
       || attachment.userId !== userId
-      || attachment.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)
     ) {
       return
     }
-
+    const isSdk = Boolean(attachment.sessionId?.startsWith(SDK_WS_SESSION_PREFIX))
     const bots: OwnedBotRuntimeEntry[] = runtimeState
-      ? [...runtimeState.byBotId.values()].map((entry) => ({ ...entry, clones: [...entry.clones] }))
+      ? [...runtimeState.byBotId.values()].map((entry) =>
+          isSdk
+            ? projectSdkBotRuntimeEntry(entry)
+            : { ...entry, clones: [...entry.clones] },
+        )
       : []
     const sendContextSnapshot = () => {
       const contextBots: BotContextUsageItem[] = []
@@ -680,6 +676,7 @@ export async function sendOwnedBotRuntimeSnapshot(
     const encoded = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT, bots, snapshotAt })
     if (encoded.ok) {
       try { ws.send(encoded.body) } catch { return }
+      if (isSdk) return
       if (!sendContextSnapshot()) return
       await sendBotTasksSyncHint(context, ws, userId, bots, socketState, mySeq, nowMs, snapshotAt)
       return
@@ -693,6 +690,7 @@ export async function sendOwnedBotRuntimeSnapshot(
           if (!update.ok) continue
           try { ws.send(update.body) } catch { break }
         }
+        if (isSdk) return
         if (!sendContextSnapshot()) return
         await sendBotTasksSyncHint(context, ws, userId, bots, socketState, mySeq, nowMs, snapshotAt)
         return

@@ -157,7 +157,7 @@ describe("community bots session, pii, and diagnostics routes", () => {
     q.communityBot.getBotOwnedBy.mockResolvedValueOnce(null)
     expect((await postLt()).status).toBe(404)
 
-    q.communityBot.getBotOwnedBy.mockResolvedValue({ id: "bot-1", machineId: "mach-1" })
+    q.communityBot.getBotOwnedBy.mockResolvedValue({ id: "bot-1", machineId: "mach-1", isActive: true })
     q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce({ id: "mach-1", status: "offline" })
     const offlineDb = await postLt()
     expect(offlineDb.status).toBe(409)
@@ -203,6 +203,58 @@ describe("community bots session, pii, and diagnostics routes", () => {
     expect(ok.status).toBe(200)
     expect(ok.headers.get("Cache-Control")).toContain("no-store")
     await expect(ok.json()).resolves.toEqual({ triggers: [] })
+
+    const daemonInactive = await postLt(
+      { action: "runNow", triggerId: "lt_abcdef" },
+      { env: resultFrame("lt_inact", { status: "error", code: "BOT_INACTIVE" }) },
+    )
+    expect(daemonInactive.status).toBe(409)
+    await expect(daemonInactive.json()).resolves.toMatchObject({ error: { message: "BOT_INACTIVE" } })
+  })
+
+  it(
+    "rejects setEnabled(true) and runNow with 409 BOT_INACTIVE on inactive bots while allowing list/delete/disable",
+    async () => {
+    q.communityBot.getBotOwnedBy.mockResolvedValue({ id: "bot-1", machineId: "mach-1", isActive: false })
+    q.communityMachine.getMachineByIdForUser.mockResolvedValue({ id: "mach-1", status: "online" })
+    const wsFetch = vi.fn(async () =>
+      Response.json({
+        ok: true,
+        frame: {
+          type: "local_triggers_result",
+          botId: "bot-1",
+          requestId: "lt_ok",
+          result: { status: "complete", triggers: [] },
+        },
+      }),
+    )
+    const env = makeApiEnv(SECRET, { wsFetch })
+    const postLt = (operation: Record<string, unknown>) =>
+      req.human("POST", "/api/community/bots/bot-1/local-triggers", {
+        headers: { Origin: "https://alook.ai" },
+        body: { operation },
+        env,
+      })
+
+    const enableRes = await postLt({ action: "setEnabled", triggerId: "lt_abcdef", enabled: true })
+    expect(enableRes.status).toBe(409)
+    await expect(enableRes.json()).resolves.toMatchObject({ error: { message: "BOT_INACTIVE" } })
+
+    const runNowRes = await postLt({ action: "runNow", triggerId: "lt_abcdef" })
+    expect(runNowRes.status).toBe(409)
+    await expect(runNowRes.json()).resolves.toMatchObject({ error: { message: "BOT_INACTIVE" } })
+    expect(wsFetch).not.toHaveBeenCalled()
+
+    for (const op of [
+      { action: "list" },
+      { action: "setEnabled", triggerId: "lt_abcdef", enabled: false },
+      { action: "delete", triggerId: "lt_abcdef" },
+    ]) {
+      const res = await postLt(op)
+      expect(res.status).toBe(200)
+      await expect(res.json()).resolves.toEqual({ triggers: [] })
+    }
+    expect(wsFetch).toHaveBeenCalledTimes(3)
   })
 
   it("handles POST /:id/diagnostics rate limit 429, attempted 202, and offline auto-fail 200", async () => {

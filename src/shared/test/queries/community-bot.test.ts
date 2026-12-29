@@ -498,13 +498,21 @@ describe("listBotsForMachine", () => {
     const db = drizzleSqlite(sqlite) as unknown as Parameters<typeof q.listBotsForMachine>[0]
     try {
       const activeOnly = await q.listBotsForMachine(db, "machine")
-      expect(activeOnly.map(bot => ({ id: bot.id, description: bot.description }))).toEqual([
-        { id: "active", description: "canonical bio" },
+      expect(activeOnly.map(bot => ({
+        id: bot.id,
+        description: bot.description,
+        isActive: bot.isActive,
+      }))).toEqual([
+        { id: "active", description: "canonical bio", isActive: true },
       ])
       const withInactive = await q.listBotsForMachine(db, "machine", { includeInactive: true })
-      expect(withInactive.map(bot => ({ id: bot.id, description: bot.description }))).toEqual([
-        { id: "active", description: "canonical bio" },
-        { id: "inactive", description: "" },
+      expect(withInactive.map(bot => ({
+        id: bot.id,
+        description: bot.description,
+        isActive: bot.isActive,
+      }))).toEqual([
+        { id: "active", description: "canonical bio", isActive: true },
+        { id: "inactive", description: "", isActive: false },
       ])
       sqlite.prepare("UPDATE user SET deletedAt = 'deleted' WHERE id = 'owner'").run()
       expect(await q.listBotsForMachine(db, "machine", { includeInactive: true })).toEqual([])
@@ -536,6 +544,7 @@ describe("listBotsForMachine", () => {
         modelName: "claude-opus-4-6",
         reasoningEffort: null,
         runtimeConfigRevision: 0,
+        isActive: true,
       },
     ])
     const result = await q.listBotsForMachine(chain, "machine_1")
@@ -551,6 +560,7 @@ describe("listBotsForMachine", () => {
         modelName: "claude-opus-4-6",
         reasoningEffort: null,
         runtimeConfigRevision: 0,
+        isActive: true,
       },
     ])
   })
