@@ -3,15 +3,10 @@ import {
   sampleCdpMetrics,
   settleFrames,
 } from '../lib.mjs'
-import { LEAK_PROBE_STEADY_BUDGET, MOBILE_INBOX_DRAWER_FLOOR_BUDGET } from '../config.mjs'
+import { LEAK_PROBE_STEADY_BUDGET } from '../config.mjs'
 import { communityHeaders, CURRENT_DAEMON_VERSION, HttpClient, OWNER_EMAIL } from './dataset-seeder.mjs'
-import {
-  analyzeInboxToggleFloor,
-  analyzeThemeSwitchFloor,
-  INBOX_ERROR_SELECTOR,
-  startDomSelectorObserver,
-  stopDomSelectorObserver,
-} from './journey-floor-analyzers.mjs'
+import { runMobileInboxDrawerProbe } from './inbox-popover-probe.mjs'
+import { analyzeThemeSwitchFloor } from './journey-floor-analyzers.mjs'
 import { waitForPainted, withAlookCdpTrace } from './shell-and-channel-probes.mjs'
 
 export const HOME_MODULE_ROUTE_PATHS = [
@@ -162,14 +157,22 @@ export async function runOfflineMachineAlertProbe({
   )
 }
 
-export async function createLiveActiveSessionsFixture({
+export async function createLiveBotFixture({
   baseUrl,
+  hostname,
+  botName,
   replaceMachineId = null,
   httpClientFactory = url => new HttpClient(url),
   webSocketFactory = (url, opts) => new globalThis.WebSocket(url, opts),
   fetchFn = globalThis.fetch,
   pollDelayMs = 100,
+  failClosed = false,
+  onBotReady,
 }) {
+  const fail = msg => {
+    if (failClosed) throw new Error(msg)
+    return null
+  }
   const owner = httpClientFactory(baseUrl)
   await owner.auth(OWNER_EMAIL, 'PerfCheck Owner')
 
@@ -187,33 +190,30 @@ export async function createLiveActiveSessionsFixture({
     await owner.req('DELETE', `/api/community/machines/${encodeURIComponent(victimId)}`, { cascade: true })
     pair = await owner.req('POST', '/api/community/machines/pair')
   }
-  if (!pair?.tokenId) return null
+  if (!pair?.tokenId) return fail(`Machine pair did not return tokenId for ${botName}`)
 
   const activateRes = await fetchFn(`${baseUrl}/api/community/daemon/activate`, {
     method: 'POST',
-    headers: {
-      authorization: `Bearer ${pair.tokenId}`,
-      ...communityHeaders(baseUrl),
-    },
+    headers: { authorization: `Bearer ${pair.tokenId}`, ...communityHeaders(baseUrl) },
     body: JSON.stringify({
-      hostname: 'perf-active-host',
+      hostname,
       platform: 'darwin',
       arch: 'arm64',
       runtimeReport: [{ id: 'codex-cli', status: 'healthy' }],
     }),
   })
-  if (!activateRes.ok) return null
+  if (!activateRes.ok) return fail(`Daemon activate failed (${activateRes.status}) for ${botName}`)
   const activated = await activateRes.json()
   const machineId = activated?.machineId ?? null
   const credential = activated?.credential ?? null
-  if (!machineId || !credential) return null
+  if (!machineId || !credential) return fail(`Daemon activate missing credentials for ${botName}`)
 
   const wsUrl = `${baseUrl.replace(/^http/, 'ws')}/api/ws/community-machine`
-  const socket = webSocketFactory(wsUrl, {
-    headers: { authorization: `Bearer ${credential}` },
-  })
+  const socket = webSocketFactory(wsUrl, { headers: { authorization: `Bearer ${credential}` } })
   let botId = null
+  let extraCleanup = null
   const cleanup = async () => {
+    if (extraCleanup) await extraCleanup().catch(() => {})
     try {
       if (socket.readyState === 0 || socket.readyState === 1) {
         const closed = new Promise(resolveClose => {
@@ -227,9 +227,7 @@ export async function createLiveActiveSessionsFixture({
         await closed
       }
     } catch {}
-    if (botId) {
-      await owner.req('DELETE', `/api/community/bots/${encodeURIComponent(botId)}`).catch(() => {})
-    }
+    if (botId) await owner.req('DELETE', `/api/community/bots/${encodeURIComponent(botId)}`).catch(() => {})
     await owner
       .req('DELETE', `/api/community/machines/${encodeURIComponent(machineId)}`, { cascade: true })
       .catch(() => {})
@@ -237,20 +235,19 @@ export async function createLiveActiveSessionsFixture({
 
   try {
     await new Promise((resolveOpen, rejectOpen) => {
-      const timer = setTimeout(() => rejectOpen(new Error('Active sessions WS open timeout')), 10000)
+      const timer = setTimeout(() => rejectOpen(new Error(`${botName} WS open timeout`)), 10000)
       socket.addEventListener('open', () => {
         clearTimeout(timer)
         resolveOpen()
       }, { once: true })
       socket.addEventListener('error', err => {
         clearTimeout(timer)
-        rejectOpen(err instanceof Error ? err : new Error('Active sessions WS error'))
+        rejectOpen(err instanceof Error ? err : new Error(`${botName} WS error`))
       }, { once: true })
     })
-
     socket.send(JSON.stringify({
       type: 'ready',
-      hostname: 'perf-active-host',
+      hostname,
       platform: 'darwin',
       arch: 'arm64',
       osRelease: '24.0',
@@ -259,104 +256,107 @@ export async function createLiveActiveSessionsFixture({
       runningAgents: [],
       capabilities: ['control-heartbeat-v1'],
     }))
-
     for (let i = 0; i < 30; i += 1) {
       const current = await owner.req('GET', '/api/community/machines?view=list').catch(() => ({ machines: [] }))
       if ((current?.machines ?? []).some(m => m.id === machineId && m.status === 'online')) break
       if (pollDelayMs > 0) await new Promise(r => setTimeout(r, pollDelayMs))
     }
-
     const createdBot = await owner.req('POST', '/api/community/bots', {
-      name: 'PerfActiveBot',
+      name: botName,
       machineId,
       runtime: 'codex-cli',
     })
     botId = createdBot?.bot?.id ?? null
     if (!botId) {
       await cleanup()
-      return null
+      return fail(`Bot creation did not return bot.id for ${botName}`)
     }
-
-    const nowIso = new Date().toISOString()
-    socket.send(JSON.stringify({
-      type: 'agent_activity',
-      agentId: botId,
-      state: 'running',
-      mainState: 'running',
-      clones: [
-        {
-          handle: 'PerfActiveBot#0001',
-          purpose: 'PerfCheck active task',
-          status: 'working',
-          createdAt: nowIso,
-          workingSince: nowIso,
-          backend: 'codex-cli',
-        },
-      ],
-    }))
-    return { botId, machineId, cleanup }
+    const extra = onBotReady ? await onBotReady({ owner, socket, botId, machineId, credential }) : null
+    if (typeof extra?.cleanup === 'function') extraCleanup = extra.cleanup
+    return { ...(extra ?? {}), botId, machineId, cleanup }
   } catch (err) {
     await cleanup()
     throw err
   }
 }
 
-export async function runActiveSessionsPopoverProbe({
+export async function createLiveActiveSessionsFixture(opts) {
+  return createLiveBotFixture({
+    ...opts,
+    hostname: 'perf-active-host',
+    botName: 'PerfActiveBot',
+    onBotReady: ({ socket, botId }) => {
+      const nowIso = new Date().toISOString()
+      socket.send(JSON.stringify({
+        type: 'agent_activity',
+        agentId: botId,
+        state: 'running',
+        mainState: 'running',
+        clones: [{
+          handle: 'PerfActiveBot#0001',
+          purpose: 'PerfCheck active task',
+          status: 'working',
+          createdAt: nowIso,
+          workingSince: nowIso,
+          backend: 'codex-cli',
+        }],
+      }))
+    },
+  })
+}
+
+export async function runRailMeterPopoverProbe({
   page,
   cdp,
-  baseUrl,
-  replaceMachineId = null,
+  fixture,
+  surface,
+  scenario,
+  leakCycleName,
+  triggerSelector,
+  popoverSelector,
+  closeSelector,
+  bodySelector = null,
   coveredSurfaces,
   scenarioTraces,
   leakProbes,
-  setupActiveSessionFn = createLiveActiveSessionsFixture,
   settleFramesFn = settleFrames,
   withCdpTraceFn = withAlookCdpTrace,
   sampleCdpMetricsFn = sampleCdpMetrics,
 }) {
-  const fixture = await setupActiveSessionFn({ baseUrl, replaceMachineId })
-  if (!fixture) return
-
-  const triggerBtn = page.locator('[data-testid="community-server-rail-active-sessions"]').first()
-  const popover = page.locator('[data-testid="community-server-rail-active-sessions-popover"]').first()
-  const closeBtn = page.locator('[data-testid="community-server-rail-active-sessions-close"]').first()
+  const triggerBtn = page.locator(triggerSelector).first()
+  const popover = page.locator(popoverSelector).first()
+  const body = bodySelector ? page.locator(bodySelector).first() : null
+  const closeBtn = page.locator(closeSelector).first()
 
   const closePopover = async () => {
-    if (await closeBtn.isVisible().catch(() => false)) {
-      await closeBtn.click()
-    } else if (await popover.isVisible().catch(() => false)) {
-      await triggerBtn.click().catch(() => {})
-    }
+    if (await closeBtn.isVisible().catch(() => false)) await closeBtn.click()
+    else if (await popover.isVisible().catch(() => false)) await triggerBtn.click().catch(() => {})
     await popover.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
     if (page.mouse?.move) await page.mouse.move(4, 4)
     await settleFramesFn(page, 2)
   }
-
   const openPopover = async () => {
     await triggerBtn.click()
     await popover.waitFor({ state: 'visible', timeout: 8000 })
+    if (body) await body.waitFor({ state: 'visible', timeout: 8000 })
     await closeBtn.waitFor({ state: 'visible', timeout: 8000 })
     await settleFramesFn(page, 2)
   }
-
   const ensureClosed = async () => {
-    if (await popover.isVisible().catch(() => false)) {
-      await closePopover()
-    }
+    if (await popover.isVisible().catch(() => false)) await closePopover()
   }
 
   try {
     await triggerBtn.waitFor({ state: 'visible', timeout: 15000 })
     await settleFramesFn(page, 2)
-
     await openPopover()
     await closePopover()
 
-    coveredSurfaces.add('active_sessions_popover')
+    coveredSurfaces.add(surface)
     const { analysis } = await withCdpTraceFn(
       cdp,
       page,
-      'active_sessions_popover_toggle',
+      scenario,
       async () => {
         await openPopover()
         await closePopover()
@@ -365,26 +365,40 @@ export async function runActiveSessionsPopoverProbe({
     )
     scenarioTraces.push(analysis)
 
-    const sessionSamples = []
+    const samples = []
     for (let c = 1; c <= 4; c += 1) {
       await openPopover()
       await closePopover()
       const m = await sampleCdpMetricsFn(cdp)
-      sessionSamples.push({ cycle: c, ...m })
+      samples.push({ cycle: c, ...m })
     }
-    leakProbes.push(
-      analyzeNavigationLeak({
-        cycleName: 'active_sessions_popover_open_close',
-        samples: sessionSamples,
-        budget: LEAK_PROBE_STEADY_BUDGET,
-      }),
-    )
+    leakProbes.push(analyzeNavigationLeak({ cycleName: leakCycleName, samples, budget: LEAK_PROBE_STEADY_BUDGET }))
   } finally {
     await ensureClosed().catch(() => {})
     await fixture.cleanup().catch(() => {})
     await triggerBtn.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
     await settleFramesFn(page, 2)
   }
+}
+
+export async function runActiveSessionsPopoverProbe({
+  baseUrl,
+  replaceMachineId = null,
+  setupActiveSessionFn = createLiveActiveSessionsFixture,
+  ...rest
+}) {
+  const fixture = await setupActiveSessionFn({ baseUrl, replaceMachineId })
+  if (!fixture) return
+  await runRailMeterPopoverProbe({
+    ...rest,
+    fixture,
+    surface: 'active_sessions_popover',
+    scenario: 'active_sessions_popover_toggle',
+    leakCycleName: 'active_sessions_popover_open_close',
+    triggerSelector: '[data-testid="community-server-rail-active-sessions"]',
+    popoverSelector: '[data-testid="community-server-rail-active-sessions-popover"]',
+    closeSelector: '[data-testid="community-server-rail-active-sessions-close"]',
+  })
 }
 
 export async function runThemeSwitchProbe({
@@ -808,56 +822,13 @@ export async function runMobileViewportNavigation({
       await backBtn.click()
       await betaMobileRow.waitFor({ state: 'visible', timeout: 15000 })
       await settleFramesFn(page, 2)
-      const mobileInboxBtn = page.locator('[data-testid="community-inbox-trigger"]:visible').first()
-      if (await mobileInboxBtn.count()) {
-        const mobileTabList = page.locator('[data-testid="community-inbox-tab-list"]')
-        const ensureMobileInboxClosed = async () => {
-          if (await mobileTabList.isVisible?.().catch(() => false)) {
-            await page.keyboard?.press('Escape')
-            await mobileTabList.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
-            await settleFramesFn(page, 2)
-          }
-        }
-        const { result: drawerFloor, analysis: drawerAnalysis } = await withCdpTraceFn(
-          cdp,
-          page,
-          'mobile_inbox_drawer_open',
-          async () => {
-            const canObserve = typeof page.evaluate === 'function'
-            if (canObserve) {
-              await startDomSelectorObserver(page, 'mobile-inbox-error', INBOX_ERROR_SELECTOR)
-            }
-            let loadErrorCount = 0
-            try {
-              await mobileInboxBtn.click()
-              await mobileTabList.waitFor({ state: 'visible', timeout: 8000 })
-              await settleFramesFn(page, 2)
-              await page.keyboard?.press('Escape')
-              await mobileTabList.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
-              await settleFramesFn(page, 2)
-            } finally {
-              if (canObserve) {
-                loadErrorCount = await stopDomSelectorObserver(page, 'mobile-inbox-error')
-              }
-            }
-            return analyzeInboxToggleFloor({
-              scenario: 'mobile_inbox_drawer_open',
-              loadErrorCount,
-              skeletonCount: 0,
-              attentionRequests: [],
-              messageRequests: [],
-              budget: MOBILE_INBOX_DRAWER_FLOOR_BUDGET,
-            })
-          },
-          { beforeRetry: ensureMobileInboxClosed },
-        )
-        if (drawerFloor && typeof drawerFloor === 'object' && Array.isArray(drawerFloor.hazards)) {
-          drawerAnalysis.inboxFloor = drawerFloor
-          drawerAnalysis.hazards.push(...drawerFloor.hazards)
-        }
-        scenarioTraces.push(drawerAnalysis)
-        await ensureMobileInboxClosed()
-      }
+      await runMobileInboxDrawerProbe({
+        page,
+        cdp,
+        scenarioTraces,
+        withCdpTraceFn,
+        settleFramesFn,
+      })
     }
   } finally {
     if (hasCdpSend) {

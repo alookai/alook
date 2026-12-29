@@ -4,10 +4,16 @@ import { EventEmitter } from 'node:events'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import {
+  INBOX_COLD_OPEN_FLOOR_BUDGET,
+  MOBILE_INBOX_DRAWER_FLOOR_BUDGET,
+} from '../config.mjs'
 import { CURRENT_DAEMON_VERSION, readCurrentDaemonVersion } from '../probes/dataset-seeder.mjs'
 import {
+  closeRuntimeProbeBrowser,
   createLiveActiveSessionsFixture,
   HOME_MODULE_ROUTE_PATHS,
+  installOfflineMachineBackdateRoute,
   runActiveSessionsPopoverProbe,
   runDocsSheetProbe,
   runFeedbackPopoverProbe,
@@ -297,6 +303,24 @@ test('runFeedbackPopoverProbe warms up, traces open/type/close, and runs a 4-cyc
   assert.ok(traced.includes('click:[data-testid="community-server-rail-feedback"]:visible'))
   assert.ok(traced.includes('type:Crisp rail feel'))
   assert.ok(traced.includes('press:Escape'))
+
+  // Fail-closed when feedback trigger is missing from DOM
+  const missingPage = {
+    locator: () => ({
+      first() { return this },
+      async count() { return 0 },
+    }),
+  }
+  await assert.rejects(
+    runFeedbackPopoverProbe({
+      page: missingPage,
+      cdp: {},
+      coveredSurfaces: new Set(),
+      scenarioTraces: [],
+      leakProbes: [],
+    }),
+    /community-server-rail-feedback.*fail-closed/,
+  )
 })
 
 test(
@@ -908,12 +932,140 @@ test('runChannelInteractionProbes traces cold open before warm toggle and flags 
     brokenToggle.hazards.map(h => h.ruleId),
     ['runtime-inbox-first-visible-motion-missing', 'runtime-inbox-messages-painted-missing'],
   )
+
+  // Real measurements in popover_inbox_cold_open (no hardcoded 0 / [] / [])
+  const coldMeasuredEmitter = new EventEmitter()
+  coldMeasuredEmitter.locator = makeLoc
+  coldMeasuredEmitter.keyboard = { async press() {} }
+  coldMeasuredEmitter.mouse = { async move() {}, async click() {}, async wheel() {} }
+  coldMeasuredEmitter.waitForTimeout = async () => {}
+  coldMeasuredEmitter.evaluate = async (fn, arg) => {
+    if (arg === 'inbox-cold-error') return 0
+    if (arg === 'inbox-cold-skeleton') return INBOX_COLD_OPEN_FLOOR_BUDGET.maxSkeletonFlashes + 1
+    if (typeof arg === 'string') {
+      if (arg.startsWith('warm-switch-iframe:')) {
+        return { disconnectedCount: 0, connectedCount: 0, remountCount: 0, observedPreviewCount: 1 }
+      }
+      return 0
+    }
+    if (arg && typeof arg === 'object' && 'observerKey' in arg) return undefined
+    if (fn.toString().includes('community-inbox-trigger')) {
+      coldMeasuredEmitter.emit('request', {
+        method: () => 'GET',
+        url: () => 'http://localhost:3000/api/community/users/me/attention?limit=50',
+      })
+      coldMeasuredEmitter.emit('request', {
+        method: () => 'GET',
+        url: () => 'http://localhost:3000/api/community/channels/ch-beta/messages?entry=1',
+      })
+      coldMeasuredEmitter.emit('requestfinished', {
+        method: () => 'GET',
+        url: () => 'http://localhost:3000/api/community/users/me/attention?limit=50',
+      })
+      coldMeasuredEmitter.emit('requestfinished', {
+        method: () => 'GET',
+        url: () => 'http://localhost:3000/api/community/channels/ch-beta/messages?entry=1',
+      })
+      return { firstVisibleMotionMs: 65, messagesPaintedMs: 140 }
+    }
+    return fn.toString().includes('return null') ? null : []
+  }
+  const coldMeasuredTraces = []
+  await runChannelInteractionProbes({
+    page: coldMeasuredEmitter,
+    cdp: {},
+    dataset: { serverA: { id: 'srv-a', betaCh: 'ch-beta', largeCh: 'ch-large', threadAnchorMsgId: null } },
+    coveredSurfaces: new Set(),
+    scenarioTraces: coldMeasuredTraces,
+    leakProbes: [],
+    settleChannelWarmVisitFn: async () => {},
+    waitForPaintedFn: async () => {},
+    waitForRichPreviewReadyFn: async () => true,
+    settleFramesFn: async () => {},
+    withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
+      const result = await fn()
+      return { result, analysis: { scenario, metrics: {}, hazards: [] } }
+    },
+  })
+  const coldMeasured = coldMeasuredTraces.find(t => t.scenario === 'popover_inbox_cold_open')
+  assert.equal(coldMeasured.inboxFloor.skeletonCount, INBOX_COLD_OPEN_FLOOR_BUDGET.maxSkeletonFlashes + 1)
+  assert.deepEqual(
+    coldMeasured.inboxFloor.attentionRequests,
+    ['/api/community/users/me/attention?limit=50'],
+  )
+  assert.deepEqual(
+    coldMeasured.inboxFloor.messageRequests,
+    ['/api/community/channels/ch-beta/messages?entry=1'],
+  )
+  assert.deepEqual(
+    coldMeasured.hazards.map(h => h.ruleId),
+    ['runtime-inbox-skeleton-flash', 'runtime-inbox-cached-reopen-attention-fetch'],
+  )
+
+  // Fail-closed when community-inbox-trigger is absent
+  const missingInboxEmitter = new EventEmitter()
+  missingInboxEmitter.locator = selector => ({
+    first() { return this },
+    locator(child) { return missingInboxEmitter.locator(`${selector} ${child}`) },
+    async count() { return selector.includes('community-channel-row-') ? 1 : 0 },
+    async click() {},
+    async waitFor() {},
+    async isVisible() { return false },
+    async evaluate() { return false },
+    async boundingBox() { return null },
+  })
+  missingInboxEmitter.keyboard = { async press() {} }
+  missingInboxEmitter.mouse = { async move() {}, async click() {}, async wheel() {} }
+  missingInboxEmitter.evaluate = async (fn, arg) => {
+    if (typeof arg === 'string') {
+      if (arg.startsWith('warm-switch-iframe:')) {
+        return { disconnectedCount: 0, connectedCount: 0, remountCount: 0, observedPreviewCount: 1 }
+      }
+      return 0
+    }
+    if (arg && typeof arg === 'object' && 'observerKey' in arg) return undefined
+    return fn.toString().includes('return null') ? null : []
+  }
+  await assert.rejects(
+    runChannelInteractionProbes({
+      page: missingInboxEmitter,
+      cdp: {},
+      dataset: { serverA: { id: 'srv-a', betaCh: 'ch-beta', largeCh: 'ch-large', threadAnchorMsgId: null } },
+      coveredSurfaces: new Set(),
+      scenarioTraces: [],
+      leakProbes: [],
+      settleChannelWarmVisitFn: async () => {},
+      waitForPaintedFn: async () => {},
+      waitForRichPreviewReadyFn: async () => true,
+      settleFramesFn: async () => {},
+      withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
+        const result = await fn()
+        return { result, analysis: { scenario, metrics: {}, hazards: [] } }
+      },
+    }),
+    /community-inbox-trigger.*fail-closed/,
+  )
 })
 
-test('runMobileViewportNavigation flags load errors during mobile_inbox_drawer_open', async () => {
+test(
+  'runMobileViewportNavigation flags load errors and wall-clock breaches during mobile_inbox_drawer_open',
+  async () => {
   const events = []
   const page = createFakePage(events)
-  page.evaluate = async (_fn, arg) => (arg === 'mobile-inbox-error' ? 1 : undefined)
+  page.evaluate = async (fn, arg) => {
+    if (arg === 'mobile-inbox-error') return 1
+    if (arg === 'mobile-inbox-skeleton') return 0
+    if (arg && typeof arg === 'object' && 'surfaceMode' in arg) {
+      assert.equal(arg.surfaceMode, 'mobile')
+      events.push('install:mobile-inbox-wall-clock')
+      return undefined
+    }
+    if (fn.toString().includes('__alookMobileInboxWallClockPromise')) {
+      events.push('read:mobile-inbox-wall-clock')
+      return { firstVisibleMotionMs: 210, messagesPaintedMs: 520 }
+    }
+    return undefined
+  }
   const scenarioTraces = []
 
   await runMobileViewportNavigation({
@@ -931,13 +1083,68 @@ test('runMobileViewportNavigation flags load errors during mobile_inbox_drawer_o
     },
   })
 
+  const installIdx = events.indexOf('install:mobile-inbox-wall-clock')
+  const clickIdx = events.indexOf('click:[data-testid="community-inbox-trigger"]:visible')
+  const readIdx = events.indexOf('read:mobile-inbox-wall-clock')
+  assert.ok(installIdx >= 0 && clickIdx > installIdx && readIdx > clickIdx)
+
   const drawerTrace = scenarioTraces.find(t => t.scenario === 'mobile_inbox_drawer_open')
   assert.ok(drawerTrace, 'expected mobile_inbox_drawer_open trace')
-  assert.equal(drawerTrace.inboxFloor.budget.maxFirstVisibleMotionMs, null)
-  assert.equal(drawerTrace.inboxFloor.budget.maxMessagesPaintedMs, null)
+  assert.equal(
+    drawerTrace.inboxFloor.budget.maxFirstVisibleMotionMs,
+    MOBILE_INBOX_DRAWER_FLOOR_BUDGET.maxFirstVisibleMotionMs,
+  )
+  assert.equal(
+    drawerTrace.inboxFloor.budget.maxMessagesPaintedMs,
+    MOBILE_INBOX_DRAWER_FLOOR_BUDGET.maxMessagesPaintedMs,
+  )
+  assert.equal(drawerTrace.inboxFloor.firstVisibleMotionMs, 210)
+  assert.equal(drawerTrace.inboxFloor.messagesPaintedMs, 520)
   assert.deepEqual(
     drawerTrace.hazards.map(h => h.ruleId),
     ['runtime-inbox-load-error-flash'],
+  )
+
+  // Wall-clock breach + skeleton flash on mobile drawer are flagged
+  const slowPage = createFakePage([])
+  slowPage.evaluate = async (fn, arg) => {
+    if (arg === 'mobile-inbox-error') return 0
+    if (arg === 'mobile-inbox-skeleton') return 1
+    if (arg && typeof arg === 'object' && 'surfaceMode' in arg) {
+      assert.equal(arg.surfaceMode, 'mobile')
+      return undefined
+    }
+    if (fn.toString().includes('__alookMobileInboxWallClockPromise')) {
+      return {
+        firstVisibleMotionMs: MOBILE_INBOX_DRAWER_FLOOR_BUDGET.maxFirstVisibleMotionMs + 50,
+        messagesPaintedMs: MOBILE_INBOX_DRAWER_FLOOR_BUDGET.maxMessagesPaintedMs + 80,
+      }
+    }
+    return undefined
+  }
+  const slowTraces = []
+  await runMobileViewportNavigation({
+    page: slowPage,
+    cdp: {},
+    baseUrl: 'http://localhost:3000',
+    dataset: { serverA: { id: 'srv-a', largeCh: 'ch-large', betaCh: 'ch-beta' } },
+    coveredSurfaces: new Set(),
+    scenarioTraces: slowTraces,
+    waitForPaintedFn: async () => {},
+    settleFramesFn: async () => {},
+    withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
+      const result = await fn()
+      return { result, analysis: { scenario, metrics: { clsScore: 0 }, hazards: [] } }
+    },
+  })
+  const slowDrawer = slowTraces.find(t => t.scenario === 'mobile_inbox_drawer_open')
+  assert.deepEqual(
+    slowDrawer.hazards.map(h => h.ruleId),
+    [
+      'runtime-inbox-skeleton-flash',
+      'runtime-inbox-first-visible-motion-budget',
+      'runtime-inbox-messages-painted-budget',
+    ],
   )
 })
 
@@ -1517,4 +1724,67 @@ test(
   )
   assert.equal(thrownMode, 'light')
   assert.equal(thrownSettingsOpen, false)
+})
+
+test('installOfflineMachineBackdateRoute handles teardown races fail-closed and closeRuntimeProbeBrowser unroutes before close', async () => {
+  let handler = null
+  let closed = false
+  const events = []
+  const page = {
+    isClosed: () => closed,
+    async route(pattern, fn) {
+      events.push(`route:${pattern}`)
+      handler = fn
+    },
+    async unrouteAll(opts) {
+      events.push(`unrouteAll:${opts?.behavior}`)
+    },
+  }
+
+  await installOfflineMachineBackdateRoute(page, 'm-offline')
+  assert.equal(events[0], 'route:**/api/community/machines?view=list')
+  assert.equal(typeof handler, 'function')
+
+  // Happy path backdates only the matching offline machine
+  const fulfilled = []
+  await handler({
+    fetch: async () => ({
+      ok: () => true,
+      json: async () => ({
+        machines: [
+          { id: 'm-offline', status: 'offline', lastSeenAt: '2099-01-01T00:00:00.000Z' },
+          { id: 'm-online', status: 'online', lastSeenAt: '2099-01-01T00:00:00.000Z' },
+        ],
+      }),
+    }),
+    fulfill: async arg => { fulfilled.push(arg.json) },
+  })
+  assert.notEqual(fulfilled[0].machines[0].lastSeenAt, '2099-01-01T00:00:00.000Z')
+  assert.equal(fulfilled[0].machines[1].lastSeenAt, '2099-01-01T00:00:00.000Z')
+
+  // Teardown race errors are ignored cleanly
+  const disposedErr = new Error('route.fetch: Request context disposed')
+  disposedErr.name = 'TargetClosedError2'
+  await handler({ fetch: async () => { throw disposedErr }, fulfill: async () => {} })
+
+  closed = true
+  await handler({ fetch: async () => { throw new Error('Target page has been closed') }, fulfill: async () => {} })
+
+  // Non-teardown errors while page is open still fail closed
+  closed = false
+  await assert.rejects(
+    handler({ fetch: async () => { throw new Error('ECONNREFUSED') }, fulfill: async () => {} }),
+    /ECONNREFUSED/,
+  )
+
+  // closeRuntimeProbeBrowser unroutes with ignoreErrors before closing browser, even if unrouteAll rejects
+  await closeRuntimeProbeBrowser(page, { async close() { events.push('browser.close') } })
+  assert.deepEqual(events.slice(-2), ['unrouteAll:ignoreErrors', 'browser.close'])
+
+  let closedAfterReject = false
+  await closeRuntimeProbeBrowser(
+    { async unrouteAll() { throw new Error('already disposed') } },
+    { async close() { closedAfterReject = true } },
+  )
+  assert.equal(closedAfterReject, true)
 })

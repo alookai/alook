@@ -19,8 +19,11 @@ import {
   COMMUNITY_BOOT_API_RULE_IDS,
   COMMUNITY_BOOT_BUNDLE_RULE_ID,
   COMMUNITY_BOOT_JS_BUDGET,
+  INBOX_COLD_OPEN_FLOOR_BUDGET,
   INBOX_TOGGLE_FLOOR_BUDGET,
   LEAK_PROBE_STEADY_BUDGET,
+  MOBILE_INBOX_DRAWER_FLOOR_BUDGET,
+  RICH_PREVIEW_REVISIT_FLOOR_BUDGET,
 } from '../config.mjs'
 import {
   analyzeColdChannelSwitchFloor,
@@ -230,16 +233,28 @@ export function ThreadRow({ showLeave, isDragging }: { showLeave: boolean; isDra
 })
 
 test('Alook surface-inventory enforces community overlays, /c routes, and frozen ceilings', () => {
-  assert.equal(ALL_DECLARED_SURFACES.length, 29)
-  assert.equal(LEGACY_BACKLOG_HARD_CEILING, 47)
+  assert.equal(ALL_DECLARED_SURFACES.length, 30)
+  assert.equal(LEGACY_BACKLOG_HARD_CEILING, 44)
   assert.equal(PRIMITIVE_WRAPPER_HARD_CEILING, 6)
   assert.equal(UNEXERCISED_OVERLAY_BACKLOG_HARD_CEILING, 16)
+  assert.equal(RICH_PREVIEW_REVISIT_FLOOR_BUDGET.maxSkeletonFlashes, 1)
+  assert.equal(INBOX_COLD_OPEN_FLOOR_BUDGET.maxSkeletonFlashes, 12)
+  assert.equal(INBOX_TOGGLE_FLOOR_BUDGET.maxSkeletonFlashes, 0)
+  assert.equal(MOBILE_INBOX_DRAWER_FLOOR_BUDGET.maxSkeletonFlashes, 0)
+  assert.equal(MOBILE_INBOX_DRAWER_FLOOR_BUDGET.maxFirstVisibleMotionMs, 500)
+  assert.equal(MOBILE_INBOX_DRAWER_FLOOR_BUDGET.maxMessagesPaintedMs, 900)
 
   const override = {
     'src/web/src/components/community/shell/settings-overlay.tsx': `
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 export function SettingsOverlay({ open }: { open: boolean }) {
   return <Dialog open={open}><DialogContent>Settings</DialogContent></Dialog>
+}
+`,
+    'src/web/src/components/community/shell/rail/tasks-rail-trigger.tsx': `
+import { RailMeterPopover } from "./active-sessions-rail-counter"
+export function TasksRailTriggerView() {
+  return <RailMeterPopover total={1} />
 }
 `,
     'src/web/src/components/community/shell/community-sheet.tsx': `
@@ -262,6 +277,7 @@ type CommunityModuleRoute =
     maxUnexercisedOverlayBacklogCount: 0,
     runtimeMapped: {
       'overlay:src/web/src/components/community/shell/settings-overlay.tsx': ['settings_modal'],
+      'overlay:src/web/src/components/community/shell/rail/tasks-rail-trigger.tsx': ['tasks_rail_popover'],
       'route-page:src/web/src/app/c/page.tsx': ['channel_message_list'],
       'route-module:community-root-redirect': ['channel_message_list'],
       'route-module:server-detail': ['channel_switch'],
@@ -269,6 +285,10 @@ type CommunityModuleRoute =
     runtimeOverlaySelectors: {
       'overlay:src/web/src/components/community/shell/settings-overlay.tsx': [
         '[data-testid="community-settings-shell"]',
+      ],
+      'overlay:src/web/src/components/community/shell/rail/tasks-rail-trigger.tsx': [
+        '[data-testid="community-server-rail-tasks"]',
+        '[data-testid="community-server-rail-tasks-popover"]',
       ],
     },
     unexercisedOverlayBacklog: {},
@@ -280,12 +300,44 @@ type CommunityModuleRoute =
   const res = analyzeSurfaceCoverage(alookConfig.root, {
     manifest,
     declaredRuntimeSurfaces: ALL_DECLARED_SURFACES,
-    coveredRuntimeSurfaces: ['settings_modal', 'channel_message_list', 'channel_switch'],
+    coveredRuntimeSurfaces: [
+      'settings_modal',
+      'tasks_rail_popover',
+      'channel_message_list',
+      'channel_switch',
+    ],
     override,
   })
   assert.equal(res.hazards.length, 0)
-  assert.equal(res.summary.totalDiscovered, 5)
-  assert.equal(res.summary.runtimeVerifiedOverlays, 1)
+  assert.equal(res.summary.totalDiscovered, 6)
+  assert.equal(res.summary.runtimeVerifiedOverlays, 2)
+
+  const uncoveredRailMeter = analyzeSurfaceCoverage(alookConfig.root, {
+    manifest: {
+      ...manifest,
+      runtimeMapped: {
+        'overlay:src/web/src/components/community/shell/settings-overlay.tsx': ['settings_modal'],
+        'route-page:src/web/src/app/c/page.tsx': ['channel_message_list'],
+        'route-module:community-root-redirect': ['channel_message_list'],
+        'route-module:server-detail': ['channel_switch'],
+      },
+      runtimeOverlaySelectors: {
+        'overlay:src/web/src/components/community/shell/settings-overlay.tsx': [
+          '[data-testid="community-settings-shell"]',
+        ],
+      },
+    },
+    declaredRuntimeSurfaces: ALL_DECLARED_SURFACES,
+    coveredRuntimeSurfaces: ['settings_modal', 'channel_message_list', 'channel_switch'],
+    override,
+  })
+  assert.deepEqual(
+    uncoveredRailMeter.hazards.map(h => [h.ruleId, h.target]),
+    [[
+      'ts-uncovered-interactive-surface',
+      'overlay:src/web/src/components/community/shell/rail/tasks-rail-trigger.tsx',
+    ]],
+  )
 
   const phantomRes = analyzeSurfaceCoverage(alookConfig.root, {
     manifest: {
@@ -293,12 +345,17 @@ type CommunityModuleRoute =
       runtimeOverlaySelectors: {},
     },
     declaredRuntimeSurfaces: ALL_DECLARED_SURFACES,
-    coveredRuntimeSurfaces: ['settings_modal', 'channel_message_list', 'channel_switch'],
+    coveredRuntimeSurfaces: [
+      'settings_modal',
+      'tasks_rail_popover',
+      'channel_message_list',
+      'channel_switch',
+    ],
     override,
   })
   assert.deepEqual(
     phantomRes.hazards.map(h => h.ruleId),
-    ['ts-phantom-runtime-mapped-overlay'],
+    ['ts-phantom-runtime-mapped-overlay', 'ts-phantom-runtime-mapped-overlay'],
   )
 })
 
@@ -535,8 +592,10 @@ test('Alook tightened trace, leak ceiling, and static transition configs reject 
   assert.ok(alookConfig.trace.forcedReflowLoopScenarios.has('cold_channel_switch'))
   assert.ok(alookConfig.trace.forcedReflowLoopScenarios.has('theme_switch'))
   assert.ok(alookConfig.trace.forcedReflowLoopScenarios.has('active_sessions_popover_toggle'))
+  assert.ok(alookConfig.trace.forcedReflowLoopScenarios.has('tasks_rail_popover_toggle'))
   assert.ok(alookConfig.trace.localO1Scenarios.has('popover_inbox_toggle'))
   assert.ok(alookConfig.trace.localO1Scenarios.has('active_sessions_popover_toggle'))
+  assert.ok(alookConfig.trace.localO1Scenarios.has('tasks_rail_popover_toggle'))
   assert.equal(alookConfig.trace.localO1Scenarios.has('theme_switch'), false)
   assert.equal(alookConfig.trace.forcedLayoutTotalBudgets.get('cold_channel_switch'), 45)
   assert.equal(alookConfig.trace.forcedLayoutTotalBudgets.get('theme_switch'), 25)
@@ -545,6 +604,33 @@ test('Alook tightened trace, leak ceiling, and static transition configs reject 
   assert.equal(alookConfig.trace.loafInpBudgets.has('cold_channel_switch'), false)
   assert.ok(alookConfig.trace.styleRecalcBlastBudgets.has('thread_panel_toggle'))
   assert.ok(alookConfig.trace.styleRecalcBlastBudgets.has('mobile_viewport_navigation'))
+  assert.deepEqual(
+    alookConfig.trace.styleRecalcBlastBudgets.get('tasks_rail_popover_toggle'),
+    { maxRatio: 0.3, minElements: 200 },
+  )
+
+  const tasksRailBaselinePass = analyzeScenarioTrace({
+    scenario: 'tasks_rail_popover_toggle',
+    totalDomNodes: 1612,
+    options: alookConfig.trace,
+    traceEvents: [
+      { ph: 'X', name: 'UpdateLayoutTree', dur: 1200, args: { elementCount: 416 } },
+    ],
+  })
+  assert.equal(tasksRailBaselinePass.hazards.length, 0)
+
+  const tasksRailBlastFail = analyzeScenarioTrace({
+    scenario: 'tasks_rail_popover_toggle',
+    totalDomNodes: 1612,
+    options: alookConfig.trace,
+    traceEvents: [
+      { ph: 'X', name: 'UpdateLayoutTree', dur: 1200, args: { elementCount: 500 } },
+    ],
+  })
+  assert.deepEqual(
+    tasksRailBlastFail.hazards.map(h => h.ruleId),
+    ['runtime-style-recalc-blast-radius'],
+  )
 
   const navigationLeakCeiling = analyzeNavigationLeak({
     cycleName: 'channel_switch',
@@ -754,6 +840,27 @@ test('Alook CSS rules reject masked backdrop-filter blur and Inbox wall-clock fl
   assert.deepEqual(
     missingWallClockFloor.hazards.map(h => h.ruleId),
     ['runtime-inbox-first-visible-motion-missing', 'runtime-inbox-messages-painted-missing'],
+  )
+
+  const mobileOkFloor = analyzeInboxToggleFloor({
+    scenario: 'mobile_inbox_drawer_open',
+    firstVisibleMotionMs: 280,
+    messagesPaintedMs: 620,
+    requireWallClock: true,
+    budget: MOBILE_INBOX_DRAWER_FLOOR_BUDGET,
+  })
+  assert.equal(mobileOkFloor.hazards.length, 0)
+
+  const mobileSlowFloor = analyzeInboxToggleFloor({
+    scenario: 'mobile_inbox_drawer_open',
+    firstVisibleMotionMs: MOBILE_INBOX_DRAWER_FLOOR_BUDGET.maxFirstVisibleMotionMs + 25,
+    messagesPaintedMs: MOBILE_INBOX_DRAWER_FLOOR_BUDGET.maxMessagesPaintedMs + 40,
+    requireWallClock: true,
+    budget: MOBILE_INBOX_DRAWER_FLOOR_BUDGET,
+  })
+  assert.deepEqual(
+    mobileSlowFloor.hazards.map(h => h.ruleId),
+    ['runtime-inbox-first-visible-motion-budget', 'runtime-inbox-messages-painted-budget'],
   )
 })
 

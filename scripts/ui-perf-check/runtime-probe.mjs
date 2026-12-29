@@ -34,6 +34,10 @@ import {
 } from './probes/overlay-and-route-probes.mjs'
 import { analyzeDocsSheetProbe, DOCS_SHEET_BUDGET, runDocsSheetProbe } from './probes/docs-sheet-probe.mjs'
 import { runFeedbackPopoverProbe } from './probes/feedback-popover-probe.mjs'
+import {
+  createLiveBotTaskFixture,
+  runTasksRailPopoverProbe,
+} from './probes/tasks-rail-popover-probe.mjs'
 import { runInboxChannelJumpProbe, runThreadFirstOpenAndCreateProbe } from './probes/thread-and-inbox-jump-probes.mjs'
 import { analyzeThemeSwitchFloor } from './probes/journey-floor-analyzers.mjs'
 
@@ -45,6 +49,7 @@ export {
   analyzeThemeSwitchFloor,
   collectCommunityBootJsChunks,
   createLiveActiveSessionsFixture,
+  createLiveBotTaskFixture,
   DOCS_SHEET_BUDGET,
   HOME_MODULE_ROUTE_PATHS,
   MOBILE_CPU_THROTTLE_RATE,
@@ -58,7 +63,45 @@ export {
   runOfflineMachineAlertProbe,
   runQuickSwitcherProbe,
   runServerRailFolderProbe,
+  runTasksRailPopoverProbe,
   runThemeSwitchProbe,
+}
+
+export async function installOfflineMachineBackdateRoute(page, targetMachineId) {
+  await page.route('**/api/community/machines?view=list', async route => {
+    try {
+      const response = await route.fetch()
+      if (!response.ok()) {
+        await route.fulfill({ response })
+        return
+      }
+      const body = await response.json()
+      const backdated = new Date(Date.now() - 4 * 60 * 1000).toISOString()
+      if (Array.isArray(body?.machines)) {
+        body.machines = body.machines.map(machine => (
+          machine?.id === targetMachineId && machine.status === 'offline'
+            ? { ...machine, lastSeenAt: backdated }
+            : machine
+        ))
+      }
+      await route.fulfill({ response, json: body })
+    } catch (err) {
+      if (
+        page.isClosed?.()
+        || /Target closed|Request context disposed/i.test(String(err?.message ?? err))
+      ) {
+        return
+      }
+      throw err
+    }
+  })
+}
+
+export async function closeRuntimeProbeBrowser(page, browser) {
+  if (typeof page.unrouteAll === 'function') {
+    await page.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {})
+  }
+  await browser.close()
 }
 
 export async function runRuntimeProbe({ root, webUrl }) {
@@ -92,24 +135,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
   page.on('pageerror', err => runtimeErrors.push(`pageerror: ${err.message}`))
 
   if (dataset.offlineMachineId) {
-    const targetMachineId = dataset.offlineMachineId
-    await page.route('**/api/community/machines?view=list', async route => {
-      const response = await route.fetch()
-      if (!response.ok()) {
-        await route.fulfill({ response })
-        return
-      }
-      const body = await response.json()
-      const backdated = new Date(Date.now() - 4 * 60 * 1000).toISOString()
-      if (Array.isArray(body?.machines)) {
-        body.machines = body.machines.map(machine => (
-          machine?.id === targetMachineId && machine.status === 'offline'
-            ? { ...machine, lastSeenAt: backdated }
-            : machine
-        ))
-      }
-      await route.fulfill({ response, json: body })
-    })
+    await installOfflineMachineBackdateRoute(page, dataset.offlineMachineId)
   }
 
   try {
@@ -184,6 +210,15 @@ export async function runRuntimeProbe({ root, webUrl }) {
       scenarioTraces,
       leakProbes,
     })
+    await runTasksRailPopoverProbe({
+      page,
+      cdp,
+      baseUrl,
+      dataset,
+      coveredSurfaces,
+      scenarioTraces,
+      leakProbes,
+    })
     await runThemeSwitchProbe({ page, cdp, coveredSurfaces, scenarioTraces })
     await runServerRailFolderProbe({ page, cdp, dataset, coveredSurfaces, scenarioTraces })
 
@@ -221,7 +256,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
       scenarioTraces,
     })
   } finally {
-    await browser.close()
+    await closeRuntimeProbeBrowser(page, browser)
   }
 
   const uncoveredSurfaces = ALL_DECLARED_SURFACES.filter(s => !coveredSurfaces.has(s))

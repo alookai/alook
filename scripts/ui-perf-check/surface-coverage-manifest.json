@@ -72,6 +72,9 @@
     "overlay:src/web/src/components/community/shell/rail/offline-machine-rail-alert.tsx": [
       "offline_machine_alert"
     ],
+    "overlay:src/web/src/components/community/shell/rail/tasks-rail-trigger.tsx": [
+      "tasks_rail_popover"
+    ],
     "overlay:src/web/src/components/community/shell/desktop-tabs/desktop-pane-sheet.tsx": [
       "docs_sheet"
     ],
@@ -194,6 +197,10 @@
     ],
     "overlay:src/web/src/components/community/shell/rail/offline-machine-rail-alert.tsx": [
       "[data-testid=\"community-server-rail-offline-machines-popover\"]"
+    ],
+    "overlay:src/web/src/components/community/shell/rail/tasks-rail-trigger.tsx": [
+      "[data-testid=\"community-server-rail-tasks\"]",
+      "[data-testid=\"community-server-rail-tasks-popover\"]"
     ],
     "overlay:src/web/src/components/community/shell/share-in-target-picker-dialog.tsx": [
       "[data-testid=\"community-share-in-dialog\"]"
