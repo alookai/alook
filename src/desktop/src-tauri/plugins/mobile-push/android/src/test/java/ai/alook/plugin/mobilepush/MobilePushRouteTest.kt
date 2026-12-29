@@ -196,6 +196,82 @@ class MobilePushRouteTest {
             "messageId" to "message_1",
             "targetId" to "channel_2",
         ))?.viewerUserId)
+        val dmRoute = MobilePushRoute.fromMap(mapOf(
+            "notificationId" to "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+            "messageId" to "message_1",
+            "targetId" to "dm_2",
+            "viewerUserId" to "viewer_1",
+            "targetKind" to "dm",
+            "seq" to "9",
+        ))
+        assertEquals("dm", dmRoute?.targetKind)
+        assertNull(dmRoute?.serverId)
+        assertEquals(9L, dmRoute?.seq)
+        assertNull(MobilePushRoute.fromMap(mapOf(
+            "notificationId" to "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+            "messageId" to "message_1",
+            "targetId" to "channel_2",
+            "targetKind" to "invalid",
+        )))
+        assertNull(MobilePushRoute.fromMap(mapOf(
+            "notificationId" to "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+            "messageId" to "message_1",
+            "targetId" to "channel_2",
+            "targetKind" to "dm",
+            "serverId" to "server_1",
+        )))
+    }
+
+    @Test
+    fun pendingQueueSupportsLegacySevenPartAndEightPartWithNewestFirstPeek() {
+        val t0 = 1_700_000_000_000L
+        val older = MobilePushRoute(
+            "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+            "message_1",
+            "dm_1",
+            "viewer_a",
+            null,
+            5L,
+            "dm",
+        )
+        val newer = MobilePushRoute(
+            "5f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+            "message_2",
+            "channel_2",
+            "viewer_a",
+            "server_1",
+            12L,
+            "server",
+        )
+        val queued = mobilePushPendingQueueEnqueue(
+            mobilePushPendingQueueEnqueue(emptyList(), older, t0),
+            newer,
+            t0 + 5_000L,
+        )
+        val encoded = mobilePushPendingQueueEncode(queued)
+        val decoded = mobilePushPendingQueueDecode(encoded, t0 + 10_000L)
+        assertFalse(decoded.pruned)
+        assertEquals(newer, mobilePushPendingQueuePeekNewest(decoded.live))
+        assertEquals("dm", decoded.live.first().route.targetKind)
+
+        // Tie-breaker picks newer insertion; refreshing older moves it to newest.
+        val tied = mobilePushPendingQueueEnqueue(
+            mobilePushPendingQueueEnqueue(emptyList(), older, t0),
+            newer,
+            t0,
+        )
+        assertEquals(newer, mobilePushPendingQueuePeekNewest(tied))
+        val refreshedOlder = mobilePushPendingQueueEnqueue(tied, older, t0 + 1_000L)
+        assertEquals(older, mobilePushPendingQueuePeekNewest(refreshedOlder))
+
+        // Backward-compatible 7-part legacy line decodes cleanly with targetKind == null.
+        val legacySevenPart =
+            "6f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e|message_3|channel_3|viewer_c|server_1|7|$t0"
+        val legacyDecoded = mobilePushPendingQueueDecode(legacySevenPart, t0 + 1_000L)
+        assertFalse(legacyDecoded.pruned)
+        assertEquals(1, legacyDecoded.live.size)
+        assertNull(legacyDecoded.live.single().route.targetKind)
+        assertEquals("server_1", legacyDecoded.live.single().route.serverId)
     }
 
     @Test
@@ -328,6 +404,16 @@ class MobilePushRouteTest {
                 route,
             ),
         )
+        assertTrue(
+            mobilePushLaunchIntentAuthorized(
+                "ai.alook.android",
+                null,
+                secret,
+                null,
+                route,
+                componentMatchesLauncher = true,
+            ),
+        )
         assertFalse(
             mobilePushLaunchIntentAuthorized(
                 "ai.alook.android",
@@ -335,6 +421,7 @@ class MobilePushRouteTest {
                 secret,
                 secret,
                 route,
+                componentMatchesLauncher = true,
             ),
         )
         assertFalse(
@@ -346,6 +433,14 @@ class MobilePushRouteTest {
                 route,
             ),
         )
+    }
+
+    @Test
+    fun foregroundPresentationRequiresResumedNonFinishingNonDestroyedActivity() {
+        assertTrue(mobilePushCanEvaluateForegroundPresentation(true, false, false))
+        assertFalse(mobilePushCanEvaluateForegroundPresentation(false, false, false))
+        assertFalse(mobilePushCanEvaluateForegroundPresentation(true, true, false))
+        assertFalse(mobilePushCanEvaluateForegroundPresentation(true, false, true))
     }
 
     @Test

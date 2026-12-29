@@ -11,6 +11,7 @@ import android.os.Looper
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
 import app.tauri.PermissionState
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -179,6 +180,9 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
             response.put("targetId", route.targetId)
             if (route.viewerUserId != null) {
                 response.put("viewerUserId", route.viewerUserId)
+            }
+            if (route.targetKind != null) {
+                response.put("targetKind", route.targetKind)
             }
             if (route.serverId != null) {
                 response.put("serverId", route.serverId)
@@ -358,20 +362,32 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
             intent.getStringExtra("viewerUserId"),
             intent.getStringExtra("serverId"),
             seqRaw,
+            intent.getStringExtra("targetKind"),
         ) ?: return
         val secret = intent.getStringExtra(EXTRA_INTENT_SECRET)
-        intent.removeExtra("notificationId")
-        intent.removeExtra("messageId")
-        intent.removeExtra("targetId")
-        intent.removeExtra("viewerUserId")
-        intent.removeExtra("serverId")
-        intent.removeExtra("seq")
-        intent.removeExtra(EXTRA_INTENT_SECRET)
+        val componentMatchesLauncher = intent.component?.let {
+            it.packageName == activity.packageName && it.className == activity.componentName.className
+        } == true
         try {
-            if (!store.verifyLaunchIntent(activity.packageName, intent.action, secret, route)) {
+            if (!store.verifyLaunchIntent(
+                    activity.packageName,
+                    intent.action,
+                    secret,
+                    route,
+                    componentMatchesLauncher,
+                )
+            ) {
                 return
             }
             store.saveActivation(route)
+            intent.removeExtra("notificationId")
+            intent.removeExtra("messageId")
+            intent.removeExtra("targetId")
+            intent.removeExtra("viewerUserId")
+            intent.removeExtra("targetKind")
+            intent.removeExtra("serverId")
+            intent.removeExtra("seq")
+            intent.removeExtra(EXTRA_INTENT_SECRET)
             scheduleSignal()
         } catch (_: Exception) {
             return
@@ -379,6 +395,18 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     private fun shouldSuppressForeground(route: MobilePushRoute): Boolean {
+        val isResumed = (activity as? AppCompatActivity)
+            ?.lifecycle
+            ?.currentState
+            ?.isAtLeast(Lifecycle.State.RESUMED) == true
+        if (!mobilePushCanEvaluateForegroundPresentation(
+                isResumed,
+                activity.isFinishing,
+                activity.isDestroyed,
+            )
+        ) {
+            return false
+        }
         val script = mobilePushPresentationScript(route) ?: return false
         val webView = presentationWebView?.get() ?: return false
         val latch = CountDownLatch(1)

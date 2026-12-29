@@ -71,6 +71,7 @@ class MobilePushStore(
         action: String?,
         providedSecret: String?,
         route: MobilePushRoute,
+        componentMatchesLauncher: Boolean = false,
     ): Boolean = synchronized(lock) {
         val secret = preferences.getString(INTENT_SECRET, null).orEmpty()
         mobilePushLaunchIntentAuthorized(
@@ -79,6 +80,7 @@ class MobilePushStore(
             expectedSecret = secret,
             providedSecret = providedSecret,
             route = route,
+            componentMatchesLauncher = componentMatchesLauncher,
         )
     }
 
@@ -89,7 +91,7 @@ class MobilePushStore(
     }
 
     fun peekActivation(): MobilePushRoute? = synchronized(lock) {
-        readPendingUnlocked(nowMs()).firstOrNull()?.route
+        mobilePushPendingQueuePeekNewest(readPendingUnlocked(nowMs()))
     }
 
     fun ackActivation(notificationId: String): Boolean = synchronized(lock) {
@@ -101,11 +103,52 @@ class MobilePushStore(
     }
 
     fun clearViewerPending(viewerUserId: String) = synchronized(lock) {
-        val current = readPendingUnlocked(nowMs())
+        val now = nowMs()
+        val current = readPendingUnlocked(now)
         val next = mobilePushPendingQueueClearViewer(current, viewerUserId)
         if (next.size != current.size) {
             writePendingUnlocked(next)
         }
+        val ledger = readDismissalLedgerUnlocked(now)
+        val nextLedger = pushDismissalLedgerClearViewer(ledger, viewerUserId)
+        if (nextLedger.size != ledger.size) {
+            writeDismissalLedgerUnlocked(nextLedger)
+        }
+    }
+
+    fun recordDismissal(dismissal: MobilePushDismissal) = synchronized(lock) {
+        val now = nowMs()
+        val current = readDismissalLedgerUnlocked(now)
+        val next = pushDismissalLedgerRecord(current, dismissal, now)
+        if (next != current) {
+            writeDismissalLedgerUnlocked(next)
+        }
+    }
+
+    fun shouldSuppressAlert(route: MobilePushRoute): Boolean = synchronized(lock) {
+        val now = nowMs()
+        pushDismissalLedgerShouldSuppressAlert(readDismissalLedgerUnlocked(now), route, now)
+    }
+
+    private fun readDismissalLedgerUnlocked(now: Long): List<PushDismissalLedgerEntry> {
+        val decoded = pushDismissalLedgerDecode(
+            preferences.getString(DISMISSAL_LEDGER, null),
+            now,
+        )
+        if (decoded.pruned) {
+            writeDismissalLedgerUnlocked(decoded.live)
+        }
+        return decoded.live
+    }
+
+    private fun writeDismissalLedgerUnlocked(entries: List<PushDismissalLedgerEntry>) {
+        val editor = preferences.edit()
+        if (entries.isEmpty()) {
+            editor.remove(DISMISSAL_LEDGER)
+        } else {
+            editor.putString(DISMISSAL_LEDGER, pushDismissalLedgerEncode(entries))
+        }
+        check(editor.commit())
     }
 
     private fun readPendingUnlocked(now: Long): List<PendingMobilePushActivation> {
@@ -143,6 +186,7 @@ class MobilePushStore(
         private const val CURRENT_TOKEN = "currentToken"
         private const val ACKNOWLEDGED_TOKEN = "acknowledgedToken"
         private const val PENDING_ACTIVATIONS = "pendingActivations"
+        private const val DISMISSAL_LEDGER = "dismissalLedger"
         private const val PENDING_NOTIFICATION_ID = "pendingNotificationId"
         private const val PENDING_MESSAGE_ID = "pendingMessageId"
         private const val PENDING_TARGET_ID = "pendingTargetId"
