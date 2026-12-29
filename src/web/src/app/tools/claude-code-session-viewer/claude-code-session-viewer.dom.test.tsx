@@ -218,4 +218,36 @@ describe("ClaudeCodeSessionViewerPage", () => {
     })
     expect(screen.queryByTestId("session-inspect-bridge")).toBeNull()
   })
+
+  it("supports mode tab switching, file upload, clearing to empty hint, and no-match filter empty state", async () => {
+    const { container } = render(<ClaudeCodeSessionViewerPage />)
+
+    // Switch mode via top tabs
+    fireEvent.click(screen.getByRole("tab", { name: "Export for Team" }))
+    expect(screen.getByTestId("session-export-preview")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("tab", { name: "Inspect & Redact" }))
+
+    // Upload a .jsonl session file
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement
+    const clickSpy = vi.spyOn(fileInput, "click")
+    fireEvent.click(screen.getByRole("button", { name: /Upload \.jsonl/i }))
+    expect(clickSpy).toHaveBeenCalledTimes(1)
+
+    const line = JSON.stringify({
+      type: "user",
+      message: { role: "user", content: "Uploaded prompt check" },
+    })
+    const file = new File([line], "trace.jsonl", { type: "text/plain" })
+    Object.defineProperty(file, "text", { value: async () => line })
+    fireEvent.change(fileInput, { target: { files: [file] } })
+    await waitFor(() => expect(screen.getByTestId("session-timeline")).toHaveTextContent("Uploaded prompt check"))
+
+    // Filter to Redacted when zero redactions exist -> no-match empty message
+    fireEvent.click(screen.getByRole("tab", { name: "Redacted" }))
+    expect(screen.getByText(/No turns match the current filter/i)).toBeInTheDocument()
+
+    // Clear resets editor and displays no-input hint
+    fireEvent.click(screen.getByRole("button", { name: /^Clear$/i }))
+    expect(screen.getByText(/Paste a Claude Code or Codex \.jsonl log on the left/i)).toBeInTheDocument()
+  })
 })

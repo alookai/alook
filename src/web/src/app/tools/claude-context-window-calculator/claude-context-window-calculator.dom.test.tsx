@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   expectClosedAdvancedDetails,
   expectEmbedModeHiddenChrome,
@@ -6,7 +6,11 @@ import {
   expectToolJsonLd,
   resetToolDomTestState,
 } from "@/test/tool-dom-test-helpers"
-import { fireEvent, render, screen } from "@/test/react-dom-harness"
+import { fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
+import {
+  DEFAULT_CONTEXT_CONFIG,
+  encodeContextConfigToHash,
+} from "@/lib/tools/claude-context-calculator"
 import { CONTEXT_CALCULATOR_FAQS } from "@/lib/tools/claude-context-guide"
 import ClaudeContextWindowCalculatorPage, { metadata } from "./page"
 
@@ -67,5 +71,49 @@ describe("ClaudeContextWindowCalculatorPage", () => {
       attributionName: /Powered by Alook Context Window Calculator/i,
       attributionHref: "https://alook.ai/tools/claude-context-window-calculator",
     })
+  })
+
+  it("supports preset reset, text inputs, summary copy/export, and 5m/none caching winners", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
+    const createObjectURL = vi.fn(() => "blob:mock-context-md")
+    const revokeObjectURL = vi.fn()
+    vi.stubGlobal("URL", { ...URL, createObjectURL, revokeObjectURL })
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+
+    const { unmount } = render(<ClaudeContextWindowCalculatorPage />)
+
+    // Switch preset then Reset, and edit workspace + CLAUDE.md textareas
+    fireEvent.click(screen.getByRole("button", { name: "Lean Repo" }))
+    fireEvent.click(screen.getByRole("button", { name: /Reset/i }))
+    fireEvent.change(screen.getByLabelText("Prompt, code files, or PR diff"), {
+      target: { value: "export const demo = 1\n" },
+    })
+    fireEvent.change(screen.getByLabelText("CLAUDE.md / AGENTS.md / MEMORY.md"), {
+      target: { value: "# Rules\nAlways test.\n" },
+    })
+
+    // Copy summary & Export .md
+    fireEvent.click(screen.getByTestId("context-copy-btn"))
+    await waitFor(() => expect(screen.getByTestId("context-copy-btn")).toHaveTextContent("Copied"))
+    fireEvent.click(screen.getByRole("button", { name: /Export \.md/i }))
+    expect(createObjectURL).toHaveBeenCalledTimes(1)
+    expect(clickSpy).toHaveBeenCalledTimes(1)
+    unmount()
+
+    // 5-min TTL winner via #cfg= hash (many turns, zero >5m pauses)
+    const hash5m = encodeContextConfigToHash({ ...DEFAULT_CONTEXT_CONFIG, cacheTurns: 10, longPauses: 0 })
+    window.history.replaceState({}, "", `/tools/claude-context-window-calculator${hash5m}`)
+    const view5m = render(<ClaudeContextWindowCalculatorPage />)
+    fireEvent.click(screen.getByRole("tab", { name: "Caching" }))
+    expect(screen.getByTestId("cache-winner-badge")).toHaveTextContent("Best fit: 5-min TTL")
+    view5m.unmount()
+
+    // No cache winner via #cfg= hash (single turn)
+    const hashNone = encodeContextConfigToHash({ ...DEFAULT_CONTEXT_CONFIG, cacheTurns: 1, longPauses: 0 })
+    window.history.replaceState({}, "", `/tools/claude-context-window-calculator${hashNone}`)
+    render(<ClaudeContextWindowCalculatorPage />)
+    fireEvent.click(screen.getByRole("tab", { name: "Caching" }))
+    expect(screen.getByTestId("cache-winner-badge")).toHaveTextContent("Best fit: No cache")
   })
 })
