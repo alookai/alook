@@ -12,7 +12,12 @@ import { quotaSource, type QuotaReadOptions } from "../../internal/quota-reader.
 import { asRecord, jsonRpcRequest, tryParseJsonLine } from "../../internal/utils.js";
 import { resolveCodexCommand, type CodexBackendId } from "./command.js";
 import { codexAppServerArgs, resolveCodexHomeRootFromEnv } from "./home.js";
-import { codexAccountFingerprint, getCodexQuotaScopeGeneration } from "./normalizer.js";
+import {
+  codexAccountFingerprint,
+  getCodexQuotaScopeGeneration,
+  getObservedCodexAccountEmail,
+  setObservedCodexAccountEmail,
+} from "./normalizer.js";
 import { mapCodexQuotaSnapshots } from "./telemetry.js";
 
 export type CodexQuotaReadOptions = QuotaReadOptions & DiscoveryProcessDependencies & {
@@ -61,6 +66,8 @@ export async function readCodexQuota(options: CodexQuotaReadOptions = {}): Promi
   const auth = await inspectCodexAuth(codexHome, options.readCredentialsFile);
   if (auth.kind === "api_key") return null;
   if (typeof env.CODEX_HOME === "string" && env.CODEX_HOME.trim() && auth.kind === "missing") {
+    setObservedCodexAccountEmail(codexHome, null);
+    options.onAccountObserved?.({});
     return quotaSource(providerKey, `${codexHome}\0unauthorized`).error("unauthorized", false);
   }
   const command = resolveCodexCommand(options.command, { ...options.probeDeps, homeDir: home }, platform, options.backend ?? "codex-cli");
@@ -86,6 +93,12 @@ export async function readCodexQuota(options: CodexQuotaReadOptions = {}): Promi
     control.finish(mapped.kind === "telemetry" && mapped.name === "rate_limits" ? mapped.quota : null);
   };
 
+  const finishUnauthorized = () => {
+    setObservedCodexAccountEmail(codexHome, null);
+    options.onAccountObserved?.({});
+    return control.finish(quotaSource(providerKey, `${codexHome}\0unauthorized`).error("unauthorized", false));
+  };
+
   try {
     return await runBoundedDiscoveryProcess<ProviderQuotaObservation | null>({
       process: proc,
@@ -105,10 +118,13 @@ export async function readCodexQuota(options: CodexQuotaReadOptions = {}): Promi
         if (msg.id === 2) {
           sawAccount = true;
           if (msg.error) {
-            if (isUnauthorizedRpc(asRecord(msg.error))) return control.finish(quotaSource(providerKey, `${codexHome}\0unauthorized`).error("unauthorized", false));
+            if (isUnauthorizedRpc(asRecord(msg.error))) return finishUnauthorized();
           } else {
             const acct = asRecord(asRecord(msg.result)?.account);
-            if (!acct) return control.finish(quotaSource(providerKey, `${codexHome}\0unauthorized`).error("unauthorized", false));
+            if (!acct) return finishUnauthorized();
+            setObservedCodexAccountEmail(codexHome, acct.email);
+            const observedEmail = getObservedCodexAccountEmail(codexHome);
+            options.onAccountObserved?.(observedEmail ? { email: observedEmail } : {});
             identity = `${codexAccountFingerprint(acct)}\0${scopeGen()}`;
           }
           if (quotaMsg) finishQuota(quotaMsg);

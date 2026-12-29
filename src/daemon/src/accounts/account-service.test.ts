@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -30,10 +30,11 @@ afterEach(() => {
   for (const dir of tmpDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function quotaWithRemaining(remainingPercent: number): ProviderQuotaObservation {
+function quotaWithRemaining(remainingPercent: number, planName?: string): ProviderQuotaObservation {
   return {
     status: "available",
     sourceEpoch: "A".repeat(22),
+    ...(planName ? { planName } : {}),
     freshForSeconds: 300,
     limits: [
       {
@@ -370,5 +371,192 @@ describe("MachineAccountsService & WS contract", () => {
     } finally {
       await daemon.stop();
     }
+  });
+
+  it("exposes managed email after rename, resolves default emails with caches, and omits Devin/OpenCode", async () => {
+    const root = makeTmp();
+    const customClaudeDir = join(root, "custom-claude");
+    const codexDir = join(root, ".codex");
+    const geminiDir = join(root, ".gemini");
+    mkdirSync(customClaudeDir, { recursive: true });
+    mkdirSync(codexDir, { recursive: true });
+    mkdirSync(join(geminiDir, "antigravity-cli"), { recursive: true });
+    mkdirSync(join(root, ".local", "share", "devin"), { recursive: true });
+    mkdirSync(join(root, ".local", "share", "opencode"), { recursive: true });
+
+    const claudeFile = join(root, ".claude.json");
+    writeFileSync(claudeFile, JSON.stringify({ oauthAccount: { emailAddress: "default@claude.test" } }));
+    writeFileSync(
+      join(customClaudeDir, ".claude.json"),
+      JSON.stringify({ oauthAccount: { emailAddress: "custom@claude.test" } }),
+    );
+    const jwtPayload = Buffer.from(JSON.stringify({ email: "file@codex.test" }), "utf8").toString("base64url");
+    const codexAuthFile = join(codexDir, "auth.json");
+    writeFileSync(
+      codexAuthFile,
+      JSON.stringify({ tokens: { access_token: "tok", id_token: `h.${jwtPayload}.s` } }),
+    );
+    writeFileSync(
+      join(root, ".local", "share", "devin", "credentials.toml"),
+      'windsurf_api_key = "sk-devin-secret"\n',
+    );
+    writeFileSync(
+      join(root, ".local", "share", "opencode", "auth.json"),
+      JSON.stringify({ opencode: { type: "api", key: "sk-opencode-secret" } }),
+    );
+
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    store.addOrUpdateAccount("claude", { id: "acc_work", label: "work@claude.test", email: "work@claude.test" });
+    store.rename("claude", "acc_work", "Work Primary");
+
+    let env: NodeJS.ProcessEnv = {};
+    let nowMs = 1_000_000;
+    let resolveAgyEmail!: (email: string | undefined) => void;
+    const agyReader = vi.fn(
+      () => new Promise<string | undefined>((resolve) => { resolveAgyEmail = resolve; }),
+    );
+    const unsolicited: MachineAccountsResultFrame[] = [];
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      probeQuota: async (pool, _id, opts) => {
+        if (pool === "codex") opts.onAccountObserved?.({ email: "keychain@codex.test" });
+        return quotaWithRemaining(82, "Pro");
+      },
+      isPoolInstalled: (pool) => pool === "claude" || pool === "codex" || pool === "agy",
+    });
+    const loginManager = new AccountLoginManager({ store, hostHomeDir: root, spawn: () => fakeLoginChild() });
+    const service = new MachineAccountsService({
+      store,
+      coordinator,
+      loginManager,
+      env: () => env,
+      now: () => nowMs,
+      readDefaultAgyEmail: agyReader,
+      agyStatusTtlMs: 30_000,
+      onUnsolicitedResult: (frame) => { unsolicited.push(MachineAccountsResultFrameSchema.parse(frame)); },
+    });
+
+    // Initial snapshot: Claude & Codex file emails + renamed managed email; AGY non-blocking; Devin/OpenCode undefined
+    const snap1 = MachineAccountsResultFrameSchema.parse({
+      type: "accounts_result",
+      snapshot: service.buildSnapshot(),
+    }).snapshot;
+    const claude1 = snap1.pools.find((p) => p.poolId === "claude")!;
+    expect(claude1.accounts.find((a) => a.isDefault)?.email).toBe("default@claude.test");
+    expect(claude1.accounts.find((a) => a.id === "acc_work")).toMatchObject({
+      label: "Work Primary",
+      email: "work@claude.test",
+    });
+    expect(snap1.pools.find((p) => p.poolId === "codex")?.accounts[0]?.email).toBe("file@codex.test");
+    expect(snap1.pools.find((p) => p.poolId === "agy")?.accounts[0]?.email).toBeUndefined();
+    expect(snap1.pools.find((p) => p.poolId === "devin")?.accounts[0]?.email).toBeUndefined();
+    expect(snap1.pools.find((p) => p.poolId === "opencode")?.accounts[0]?.email).toBeUndefined();
+    expect(agyReader).toHaveBeenCalledTimes(1);
+
+    // Concurrent buildSnapshot coalesces single-flight AGY status read
+    service.buildSnapshot();
+    expect(agyReader).toHaveBeenCalledTimes(1);
+
+    // Resolving Keychain AGY email emits unsolicited snapshot and caches within TTL
+    resolveAgyEmail("keychain@agy.test");
+    await vi.waitFor(() => {
+      expect(unsolicited).toHaveLength(1);
+      expect(unsolicited[0]?.snapshot.pools.find((p) => p.poolId === "agy")?.accounts[0]?.email)
+        .toBe("keychain@agy.test");
+    });
+    nowMs += 10_000;
+    expect(service.resolveDefaultAccountEmail("agy")).toBe("keychain@agy.test");
+    expect(agyReader).toHaveBeenCalledTimes(1);
+
+    // AGY file-first token slot overrides Keychain without calling agyReader again
+    nowMs += 60_000;
+    writeFileSync(
+      join(geminiDir, "antigravity-cli", "antigravity-oauth-token-unified"),
+      JSON.stringify({ access_token: "ya29.tok", email: "file@agy.test" }),
+    );
+    expect(service.resolveDefaultAccountEmail("agy")).toBe("file@agy.test");
+    expect(agyReader).toHaveBeenCalledTimes(1);
+
+    // Claude mtime invalidation, CLAUDE_CONFIG_DIR override, and ANTHROPIC_API_KEY suppression
+    writeFileSync(claudeFile, JSON.stringify({ oauthAccount: { emailAddress: "updated@claude.test" } }));
+    const futureDate = new Date(Date.now() + 5_000);
+    utimesSync(claudeFile, futureDate, futureDate);
+    expect(service.resolveDefaultAccountEmail("claude")).toBe("updated@claude.test");
+    env = { CLAUDE_CONFIG_DIR: customClaudeDir };
+    expect(service.resolveDefaultAccountEmail("claude")).toBe("custom@claude.test");
+    env = { ANTHROPIC_API_KEY: "sk-ant-key" };
+    expect(service.resolveDefaultAccountEmail("claude")).toBeUndefined();
+
+    // Codex OPENAI_API_KEY suppression (env & auth.json) and Keychain RPC fallback when auth.json is absent
+    env = { OPENAI_API_KEY: "sk-openai-key" };
+    expect(service.resolveDefaultAccountEmail("codex")).toBeUndefined();
+    env = {};
+    writeFileSync(codexAuthFile, JSON.stringify({ OPENAI_API_KEY: "sk-file-key" }));
+    utimesSync(codexAuthFile, futureDate, futureDate);
+    await coordinator.probeAccount("codex", null, { force: true });
+    expect(service.resolveDefaultAccountEmail("codex")).toBeUndefined();
+
+    rmSync(codexAuthFile);
+    expect(service.resolveDefaultAccountEmail("codex")).toBe("keychain@codex.test");
+  });
+
+  it("auto-probes missing active/default quotas on list without blocking and coalesces opens", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    store.addOrUpdateAccount("claude", { id: "acc_alt", label: "Alt", email: "alt@claude.test" });
+    store.switchAccount("claude", "acc_alt");
+
+    const resolvers = new Map<string, () => void>();
+    const probeQuota = vi.fn(
+      async (pool: string, accountId: string | null, opts: { onAccountObserved?: (i: { email?: string }) => void }) => {
+        const key = `${pool}:${accountId ?? "default"}`;
+        await new Promise<void>((resolve) => { resolvers.set(key, resolve); });
+        if (pool === "codex") opts.onAccountObserved?.({ email: "rpc@codex.test" });
+        return quotaWithRemaining(88, pool === "codex" ? "Plus" : "Max");
+      },
+    );
+    const unsolicited: MachineAccountsResultFrame[] = [];
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      probeQuota: probeQuota as never,
+      isPoolInstalled: (pool) => pool === "claude" || pool === "codex",
+    });
+    const loginManager = new AccountLoginManager({ store, hostHomeDir: root, spawn: () => fakeLoginChild() });
+    const service = new MachineAccountsService({
+      store,
+      coordinator,
+      loginManager,
+      onUnsolicitedResult: (frame) => { unsolicited.push(MachineAccountsResultFrameSchema.parse(frame)); },
+    });
+
+    // Two concurrent list opens return immediately and coalesce into a single probe per missing active/default slot
+    const listOp = { type: "list" as const, refreshQuota: false };
+    const [r1, r2] = await Promise.all([
+      service.handleManage({ type: "accounts:manage", requestId: "req_1", operation: listOp }),
+      service.handleManage({ type: "accounts:manage", requestId: "req_2", operation: listOp }),
+    ]);
+    expect(r1.requestId).toBe("req_1");
+    expect(r2.requestId).toBe("req_2");
+    // claude:acc_alt, claude:default, codex:default (agy uninstalled, devin/opencode reactive)
+    expect(probeQuota).toHaveBeenCalledTimes(3);
+
+    for (const resolve of resolvers.values()) resolve();
+    await vi.waitFor(() => {
+      expect(unsolicited.length).toBeGreaterThanOrEqual(1);
+      const latest = unsolicited.at(-1)!.snapshot;
+      const claude = latest.pools.find((p) => p.poolId === "claude")!;
+      const codex = latest.pools.find((p) => p.poolId === "codex")!;
+      expect(claude.accounts.find((a) => a.isDefault)?.quota).toMatchObject({ status: "available", planName: "Max" });
+      expect(claude.accounts.find((a) => a.id === "acc_alt")?.quota).toMatchObject({
+        status: "available",
+        planName: "Max",
+      });
+      expect(codex.accounts[0]?.email).toBe("rpc@codex.test");
+      expect(codex.accounts[0]?.quota).toMatchObject({ status: "available", planName: "Plus" });
+    });
+
+    // Subsequent list open with warm cache does not re-probe
+    await service.handleManage({ type: "accounts:manage", requestId: "req_3", operation: listOp });
+    expect(probeQuota).toHaveBeenCalledTimes(3);
   });
 });

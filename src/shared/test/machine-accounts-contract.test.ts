@@ -125,6 +125,9 @@ describe("machine-accounts-contract", () => {
 
     for (const invalid of [
       { ...valid, label: "x".repeat(65) },
+      { ...valid, email: "" },
+      { ...valid, email: "   " },
+      { ...valid, email: "a".repeat(321) },
       { ...valid, order: -1 },
       { ...valid, order: 101 },
       { ...valid, status: "expired" },
@@ -145,11 +148,13 @@ describe("machine-accounts-contract", () => {
 
     const strippedSummary = MachineAccountSummarySchema.parse({
       ...sampleSnapshot.pools[0]!.accounts[0]!,
+      email: "  user@example.com  ",
       accessToken: "must-strip",
-      email: "future@example.com",
+      futureSummaryField: "strip-me",
     })
+    expect(strippedSummary.email).toBe("user@example.com")
     expect(strippedSummary).not.toHaveProperty("accessToken")
-    expect(strippedSummary).not.toHaveProperty("email")
+    expect(strippedSummary).not.toHaveProperty("futureSummaryField")
 
     const strippedFlow = MachineAccountLoginFlowSchema.parse({
       flowId: "flow_1",

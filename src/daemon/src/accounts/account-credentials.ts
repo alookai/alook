@@ -17,7 +17,8 @@ const AGY_SEEDED_FILES = new Set([
   ".gemini/settings.json",
   ".gemini/AGENTS.md",
 ]);
-const AGY_TOKEN_SLOTS = ["antigravity-oauth-token-unified", "antigravity-oauth-token"] as const;
+export const AGY_TOKEN_SLOTS = ["antigravity-oauth-token-unified", "antigravity-oauth-token"] as const;
+const AGY_SIGNED_IN_EMAIL_RE = /Signed in as\s+([^\s()]+@[^\s()]+)/i;
 const AGY_CRED_CONTAINER_KEYS = ["token", "oauth", "credentials", "accounts"] as const;
 const DEVIN_API_KEY_RE = /^\s*windsurf_api_key\s*=\s*(?:"([^"\\]*(?:\\.[^"\\]*)*)"|'([^']*)')/m;
 const OPENCODE_PROVIDER_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
@@ -57,10 +58,29 @@ const tryParseObj = (raw: string | null | undefined): Record<string, unknown> | 
   } catch { return null; }
 };
 
+export function sanitizeAccountEmail(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (
+    !trimmed
+    || trimmed.length > 320
+    || !trimmed.includes("@")
+    || CONTROL_CHAR_RE.test(trimmed)
+    || /\s/.test(trimmed)
+  ) {
+    return undefined;
+  }
+  return trimmed;
+}
+
+export function parseAgySignedInEmail(raw: string): string | undefined {
+  return sanitizeAccountEmail(AGY_SIGNED_IN_EMAIL_RE.exec(raw)?.[1]);
+}
+
 const parseJwtEmail = (jwt: unknown): string | undefined => {
   const part = typeof jwt === "string" ? jwt.split(".")[1] : undefined;
   const email = part ? tryParseObj(Buffer.from(part, "base64url").toString("utf8"))?.email : undefined;
-  return typeof email === "string" && email.includes("@") ? email.trim() : undefined;
+  return sanitizeAccountEmail(email);
 };
 
 const hasClaudeToken = (raw: string | null | undefined): boolean => {
@@ -69,14 +89,14 @@ const hasClaudeToken = (raw: string | null | undefined): boolean => {
   return typeof oauth?.accessToken === "string" && oauth.accessToken.trim().length > 0;
 };
 
-const readClaudeEmail = (homeDir: string): string | undefined => {
+export const readClaudeEmail = (homeDir: string): string | undefined => {
   const statePath = join(homeDir, ".claude.json");
   if (!isSafeCredentialFile(homeDir, statePath)) return undefined;
   try {
-    const oauthAccount = tryParseObj(readFileSync(statePath, "utf8"))?.oauthAccount as { emailAddress?: unknown } | undefined;
-    return typeof oauthAccount?.emailAddress === "string" && oauthAccount.emailAddress.includes("@")
-      ? oauthAccount.emailAddress.trim()
-      : undefined;
+    const oauthAccount = tryParseObj(readFileSync(statePath, "utf8"))?.oauthAccount as
+      | { emailAddress?: unknown }
+      | undefined;
+    return sanitizeAccountEmail(oauthAccount?.emailAddress);
   } catch {
     return undefined;
   }
@@ -119,18 +139,37 @@ export async function validateClaudeAuth(
   return { ok: true, ...(email ? { email } : {}) };
 }
 
+export type CodexAuthFileInfo = { kind: "oauth"; email?: string } | { kind: "api_key" | "missing" };
+
+function inspectCodexAuthObject(p: Record<string, unknown>): CodexAuthFileInfo {
+  const t = p.tokens && typeof p.tokens === "object" ? (p.tokens as Record<string, unknown>) : undefined;
+  if ([t?.access_token, t?.id_token, p.access_token].some((v) => typeof v === "string" && v.trim())) {
+    const email = sanitizeAccountEmail(parseJwtEmail(t?.id_token) ?? p.email);
+    return { kind: "oauth", ...(email ? { email } : {}) };
+  }
+  if (typeof p.OPENAI_API_KEY === "string" && p.OPENAI_API_KEY.trim()) {
+    return { kind: "api_key" };
+  }
+  return { kind: "missing" };
+}
+
+export function readCodexAuthFile(dir: string): CodexAuthFileInfo {
+  const authPath = join(dir, "auth.json");
+  if (!isSafeCredentialFile(dir, authPath)) return { kind: "missing" };
+  let parsed: Record<string, unknown> | null = null;
+  try { parsed = tryParseObj(readFileSync(authPath, "utf8")); } catch {}
+  return parsed ? inspectCodexAuthObject(parsed) : { kind: "missing" };
+}
+
 export function validateCodexAuth(dir: string): CredCheck {
   const authPath = join(dir, "auth.json");
   if (!existsSync(authPath)) return { ok: false, error: "Codex login finished without creating auth.json" };
   let p: Record<string, unknown> | null = null;
   try { p = tryParseObj(readFileSync(authPath, "utf8")); } catch {}
   if (!p) return { ok: false, error: "Codex auth.json is unreadable or malformed" };
-  const t = p.tokens && typeof p.tokens === "object" ? (p.tokens as Record<string, unknown>) : undefined;
-  if (![t?.access_token, t?.id_token, p.access_token].some((v) => typeof v === "string" && v.trim())) {
-    return { ok: false, error: "Codex auth.json does not contain OAuth tokens" };
-  }
-  const email = parseJwtEmail(t?.id_token) ?? (typeof p.email === "string" && p.email.includes("@") ? p.email.trim() : undefined);
-  return { ok: true, ...(email ? { email } : {}) };
+  const info = inspectCodexAuthObject(p);
+  if (info.kind !== "oauth") return { ok: false, error: "Codex auth.json does not contain OAuth tokens" };
+  return { ok: true, ...(info.email ? { email: info.email } : {}) };
 }
 
 function hasNonEmptyCredValue(value: unknown, depth = 0): boolean {
@@ -160,7 +199,7 @@ function extractAgyCredObject(parsed: Record<string, unknown>): { valid: boolean
   return { valid: true, ...(email ? { email } : {}) };
 }
 
-export function validateAgyCreds(dir: string): CredCheck {
+export function readAgyTokenSlots(dir: string): { found: boolean; email?: string } {
   const cliDir = join(dir, "antigravity-cli");
   for (const name of AGY_TOKEN_SLOTS) {
     const slotPath = join(cliDir, name);
@@ -169,8 +208,17 @@ export function validateAgyCreds(dir: string): CredCheck {
     try { parsed = tryParseObj(readFileSync(slotPath, "utf8")); } catch {}
     if (!parsed) continue;
     const extracted = extractAgyCredObject(parsed);
-    if (extracted.valid) return { ok: true, ...(extracted.email ? { email: extracted.email } : {}) };
+    if (extracted.valid) {
+      const email = sanitizeAccountEmail(extracted.email);
+      return { found: true, ...(email ? { email } : {}) };
+    }
   }
+  return { found: false };
+}
+
+export function validateAgyCreds(dir: string): CredCheck {
+  const slot = readAgyTokenSlots(dir);
+  if (slot.found) return { ok: true, ...(slot.email ? { email: slot.email } : {}) };
 
   let found = false;
   let email: string | undefined;

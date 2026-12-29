@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CodexEventNormalizer } from "./normalizer.js";
+import { CodexEventNormalizer, getObservedCodexAccountEmail } from "./normalizer.js";
 import { readCodexQuota } from "./quota.js";
 
 const tmpDirs: string[] = [];
@@ -93,13 +93,18 @@ describe("readCodexQuota", () => {
       });
     });
 
+    const observedEmails: Array<{ email?: string }> = [];
     const result = await readCodexQuota({
       command: "/usr/local/bin/codex",
       env: { CODEX_HOME: codexHome },
       accountKey: "codex:acc_1",
       spawn: spawn as never,
       cleanup,
+      onAccountObserved: (info) => { observedEmails.push(info); },
     });
+
+    expect(observedEmails).toEqual([{ email: "a@example.test" }]);
+    expect(getObservedCodexAccountEmail(codexHome)).toBe("a@example.test");
 
     expect(result).toMatchObject({
       status: "available",
@@ -206,6 +211,9 @@ describe("readCodexQuota", () => {
 
     if (live?.kind !== "telemetry" || live.name !== "rate_limits") throw new Error("missing live");
     expect(probed?.sourceEpoch).toBe(live.quota.sourceEpoch);
+    expect(getObservedCodexAccountEmail(codexHome)).toBe("sync@example.test");
+    normalizer.normalizeLine(JSON.stringify({ method: "account/updated", params: {} }));
+    expect(getObservedCodexAccountEmail(codexHome)).toBeUndefined();
   });
 
   it("handles auth.json API key, RPC unauthorized/provider errors, and premature exit cleanly", async () => {
@@ -216,7 +224,8 @@ describe("readCodexQuota", () => {
     const oauthHome = makeTmp();
     writeFileSync(join(oauthHome, "auth.json"), JSON.stringify({ tokens: { access_token: "tok-err" } }));
 
-    // Unauthorized RPC error on account/read
+    // Unauthorized RPC error on account/read clears cached observed email
+    const clearedEvents: Array<{ email?: string }> = [];
     const unauth = await readCodexQuota({
       command: "/usr/local/bin/codex",
       env: { CODEX_HOME: oauthHome },
@@ -225,8 +234,11 @@ describe("readCodexQuota", () => {
         else if (msg.method === "account/read") emitStdout({ id: msg.id, error: { code: 401, message: "unauthorized" } });
       })) as never,
       cleanup: async () => {},
+      onAccountObserved: (info) => { clearedEvents.push(info); },
     });
     expect(unauth).toMatchObject({ status: "error", code: "unauthorized", retryable: false });
+    expect(clearedEvents).toEqual([{}]);
+    expect(getObservedCodexAccountEmail(oauthHome)).toBeUndefined();
 
     // Provider error on account/rateLimits/read
     const provErr = await readCodexQuota({

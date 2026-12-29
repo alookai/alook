@@ -21,6 +21,8 @@ export {
 export { killProcessTree, spawnAgentProcess } from "./internal/kill-tree.js";
 export { resolveClaudeCommand, resolveCliBinary, resolveSpawnSpec, scrubbedProbeEnv } from "./internal/probe.js";
 export { resolveCodexCommand } from "./adapters/codex/command.js";
+export { resolveCodexHomeRootFromEnv } from "./adapters/codex/home.js";
+export { getObservedCodexAccountEmail } from "./adapters/codex/normalizer.js";
 export { agySpawnSpec } from "./adapters/agy/probe.js";
 export { isAgyVersionAtLeast } from "./adapters/agy/execution.js";
 export { classifyDevinRateLimitError } from "./adapters/devin/rate-limit.js";

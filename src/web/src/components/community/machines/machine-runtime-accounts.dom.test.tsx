@@ -38,10 +38,11 @@ vi.mock("@/components/community/messages/markdown/message-external-link", () => 
   handleMessageExternalLinkClick: (...args: unknown[]) => mocks.handleExternalLink(...args),
 }))
 
-function quota(remainingPct: number, resetMins = 121): ProviderQuotaObservation {
+function quota(remainingPct: number, resetMins = 121, planName?: string): ProviderQuotaObservation {
   return {
     status: "available",
     sourceEpoch: `epoch-${remainingPct}`,
+    ...(planName ? { planName } : {}),
     freshForSeconds: 300,
     limits: [{
       bucket: {
@@ -643,5 +644,117 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     } finally {
       rectSpy.mockRestore()
     }
+  })
+
+  it("renders distinct truncated emails, inline planName, deduplicates label, and omits reactive email", async () => {
+    const longEmail = "very.long.account.identifier.for.truncation@enterprise-workspace.example.com"
+    const richMachine: MachineWithOptionalCapabilities = {
+      ...BASE_MACHINE,
+      availableRuntimes: [
+        ...BASE_MACHINE.availableRuntimes!,
+        { id: "devin", version: "0.16.0", status: "healthy", installMethod: "native", updateCapability: "manual" },
+        { id: "opencode", version: "2.0.28", status: "healthy", installMethod: "native", updateCapability: "manual" },
+      ],
+    }
+    const richSnapshot: MachineAccountsSnapshot = {
+      revision: 10,
+      pools: [
+        {
+          poolId: "claude",
+          activeAccountId: null,
+          autoSwitchEnabled: true,
+          switchThresholdPercent: 5,
+          accounts: [
+            {
+              id: "default",
+              label: "Default",
+              email: "owner@example.com",
+              isDefault: true,
+              order: 0,
+              status: "ready",
+              quota: quota(82, 121, "Pro"),
+            },
+            {
+              id: "same",
+              label: "same@example.com",
+              email: "  SAME@EXAMPLE.COM  ",
+              isDefault: false,
+              order: 1,
+              status: "ready",
+              quota: quota(64, 181, "Max"),
+            },
+            {
+              id: "renamed",
+              label: "Work",
+              email: longEmail,
+              isDefault: false,
+              order: 2,
+              status: "ready",
+              quota: {
+                status: "available",
+                sourceEpoch: "P".repeat(22),
+                planName: "Team",
+                freshForSeconds: 300,
+                limits: [],
+              },
+            },
+          ],
+        },
+        {
+          poolId: "devin",
+          activeAccountId: null,
+          autoSwitchEnabled: false,
+          switchThresholdPercent: 5,
+          accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready" }],
+        },
+        {
+          poolId: "opencode",
+          activeAccountId: null,
+          autoSwitchEnabled: false,
+          switchThresholdPercent: 5,
+          accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready" }],
+        },
+      ],
+    }
+
+    const view = renderWithClient(richMachine, { snapshot: richSnapshot })
+    wireAutoAck(view.client, richSnapshot)
+    fireEvent.click(view.getByTestId(tid.machineActions("m1")))
+    fireEvent.click(await view.findByTestId(tid.machineManageAccounts("m1")))
+    await view.findByTestId(tid.machineManageAccountsDialog("m1"))
+
+    // Default row shows muted email + inline planName with remaining quota
+    const defaultRow = view.getByTestId(tid.machineRuntimeAccountRow("m1", "claude", "default"))
+    const defaultEmail = defaultRow.querySelector('[data-slot="runtime-account-email"]')
+    expect(defaultEmail).toHaveTextContent("owner@example.com")
+    expect(defaultEmail).toHaveClass("min-w-0", "truncate")
+    expect(defaultRow.querySelector('[data-slot="runtime-account-plan"]')).toHaveTextContent("Pro")
+    expect(defaultRow).toHaveTextContent("82% left")
+
+    // Managed row where email === label (case-insensitive trimmed) does not duplicate email
+    const sameRow = view.getByTestId(tid.machineRuntimeAccountRow("m1", "claude", "same"))
+    expect(sameRow.querySelector('[data-slot="runtime-account-email"]')).toBeNull()
+    expect(sameRow).toHaveTextContent("same@example.com")
+    expect(sameRow.querySelector('[data-slot="runtime-account-plan"]')).toHaveTextContent("Max")
+
+    // Renamed managed row shows both label + truncated long email and planName + Quota unavailable when limits empty
+    const renamedRow = view.getByTestId(tid.machineRuntimeAccountRow("m1", "claude", "renamed"))
+    const renamedEmail = renamedRow.querySelector('[data-slot="runtime-account-email"]')
+    expect(renamedRow).toHaveTextContent("Work")
+    expect(renamedEmail).toHaveTextContent(longEmail)
+    expect(renamedEmail).toHaveClass("min-w-0", "truncate")
+    expect(renamedRow.querySelector('[data-slot="runtime-account-plan"]')).toHaveTextContent("Team")
+    expect(renamedRow).toHaveTextContent("Quota unavailable")
+
+    // Devin & OpenCode omit email cleanly
+    fireEvent.click(screen.getByRole("tab", { name: /Devin/ }))
+    const devinRow = view.getByTestId(tid.machineRuntimeAccountRow("m1", "devin", "default"))
+    expect(devinRow.querySelector('[data-slot="runtime-account-email"]')).toBeNull()
+    expect(devinRow).toHaveTextContent("Ready")
+
+    fireEvent.click(screen.getByRole("tab", { name: /OpenCode/ }))
+    const opencodeRow = view.getByTestId(tid.machineRuntimeAccountRow("m1", "opencode", "default"))
+    expect(opencodeRow.querySelector('[data-slot="runtime-account-email"]')).toBeNull()
+    expect(opencodeRow).toHaveTextContent("Ready")
   })
 })

@@ -3,7 +3,16 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { classifyLoginExitError, sanitizeLoginDiagnostic, validateAgyCreds } from "./account-credentials.js";
+import {
+  classifyLoginExitError,
+  parseAgySignedInEmail,
+  readAgyTokenSlots,
+  readClaudeEmail,
+  readCodexAuthFile,
+  sanitizeAccountEmail,
+  sanitizeLoginDiagnostic,
+  validateAgyCreds,
+} from "./account-credentials.js";
 import { AccountLoginManager, type LoginChildProcess } from "./account-login.js";
 import { AccountStore } from "./account-store.js";
 
@@ -228,5 +237,51 @@ describe("AccountLoginManager R2 concurrency & env hardening", () => {
     expect((await claudeWinMgr.startLogin("claude")).ok).toBe(true);
     expect(claudeWinEnv.BROWSER).toBeUndefined();
     await claudeWinMgr.cancelAll();
+  });
+});
+
+describe("default account email credential readers", () => {
+  it("reads Claude, Codex, and AGY credential files safely and rejects invalid emails", async () => {
+    const dir = makeTmp();
+    writeFileSync(
+      join(dir, ".claude.json"),
+      JSON.stringify({ oauthAccount: { emailAddress: " claude@example.com " } }),
+    );
+    expect(readClaudeEmail(dir)).toBe("claude@example.com");
+
+    const jwtPayload = Buffer.from(JSON.stringify({ email: "jwt@codex.test" }), "utf8").toString("base64url");
+    writeFileSync(
+      join(dir, "auth.json"),
+      JSON.stringify({ tokens: { access_token: "tok", id_token: `hdr.${jwtPayload}.sig` } }),
+    );
+    expect(readCodexAuthFile(dir)).toEqual({ kind: "oauth", email: "jwt@codex.test" });
+
+    writeFileSync(join(dir, "auth.json"), JSON.stringify({ OPENAI_API_KEY: "sk-key" }));
+    expect(readCodexAuthFile(dir)).toEqual({ kind: "api_key" });
+
+    mkdirSync(join(dir, "antigravity-cli"), { recursive: true });
+    writeFileSync(
+      join(dir, "antigravity-cli", "antigravity-oauth-token-unified"),
+      JSON.stringify({ access_token: "ya29.ok", email: "agy@example.com" }),
+    );
+    expect(readAgyTokenSlots(dir)).toEqual({ found: true, email: "agy@example.com" });
+
+    expect(parseAgySignedInEmail("Signed in as agy-cli@example.com (active)\n")).toBe("agy-cli@example.com");
+    expect(parseAgySignedInEmail("Not signed in")).toBeUndefined();
+    expect(sanitizeAccountEmail("not-an-email")).toBeUndefined();
+    expect(sanitizeAccountEmail("has space@example.com")).toBeUndefined();
+    expect(sanitizeAccountEmail("bad\n@example.com")).toBeUndefined();
+    expect(sanitizeAccountEmail(`${"a".repeat(315)}@ex.co`)).toBeUndefined();
+
+    const store = new AccountStore({ alookHome: join(dir, ".alook"), hostHomeDir: dir });
+    const mgr = new AccountLoginManager({ store, hostHomeDir: dir });
+    await expect(mgr.readDefaultAgyLoginEmail({})).resolves.toBeUndefined();
+
+    const customMgr = new AccountLoginManager({
+      store,
+      hostHomeDir: dir,
+      readDefaultAgyLoginEmail: async () => "hook@agy.test",
+    });
+    await expect(customMgr.readDefaultAgyLoginEmail({})).resolves.toBe("hook@agy.test");
   });
 });

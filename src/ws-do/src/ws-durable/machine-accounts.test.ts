@@ -58,7 +58,7 @@ describe("machine accounts_result uplink", () => {
     expect(mocks.notify).not.toHaveBeenCalled()
   })
 
-  it("renews epoch, strips N+1 unknown fields, and relays solicited accounts_result only to the owner", async () => {
+  it("renews epoch, preserves email, strips unknown N+1 fields, and relays solicited result to owner", async () => {
     const nPlus1Frame = {
       ...solicitedFrame,
       futureTopField: "strip-me",
@@ -72,8 +72,9 @@ describe("machine accounts_result uplink", () => {
             accounts: [
               {
                 ...snapshot.pools[0]!.accounts[0]!,
+                email: "owner@example.com",
                 accessToken: "must-strip",
-                email: "future@example.com",
+                futureSummaryField: "strip-me",
               },
             ],
           },
@@ -86,7 +87,15 @@ describe("machine accounts_result uplink", () => {
       type: "community:machine_accounts",
       machineId: "mach_1",
       requestId: "req_1",
-      snapshot,
+      snapshot: {
+        ...snapshot,
+        pools: [
+          {
+            ...snapshot.pools[0]!,
+            accounts: [{ ...snapshot.pools[0]!.accounts[0]!, email: "owner@example.com" }],
+          },
+        ],
+      },
     })
   })
 
@@ -149,6 +158,7 @@ describe("machine accounts_result uplink", () => {
         accounts: Array.from({ length: 20 }, (_, i) => ({
           id: `acct_${i}`,
           label: `Account ${i}`,
+          email: `acct${i}@example.com`,
           isDefault: i === 0,
           order: i,
           status: "ready" as const,
@@ -177,9 +187,12 @@ describe("machine accounts_result uplink", () => {
       { machineId: "mach_1", stage: 1 },
     )
     expect(mocks.notify).toHaveBeenCalledTimes(1)
-    const relayed = mocks.notify.mock.calls[0]![2] as { snapshot: { pools: Array<{ accounts: Array<{ quota?: unknown }> }> } }
+    const relayed = mocks.notify.mock.calls[0]![2] as {
+      snapshot: { pools: Array<{ accounts: Array<{ email?: string; quota?: unknown }> }> }
+    }
     expect(relayed.snapshot.pools).toHaveLength(3)
     expect(relayed.snapshot.pools[0]!.accounts[0]).not.toHaveProperty("quota")
+    expect(relayed.snapshot.pools[0]!.accounts[0]?.email).toBe("acct0@example.com")
     const degradedEncoded = encodeCommunityBrowserEvent(relayed)
     expect(degradedEncoded.ok).toBe(true)
     if (degradedEncoded.ok) expect(degradedEncoded.byteLength).toBeLessThan(COMMUNITY_BROWSER_EVENT_MAX_BYTES)
@@ -204,6 +217,7 @@ describe("machine accounts_result uplink", () => {
         accounts: Array.from({ length: 32 }, (_, i) => ({
           id: `acct_${i}_${"k".repeat(40)}`,
           label: cjkLabel,
+          email: `acct_${i}@example.com`,
           isDefault: i === 0,
           order: i,
           status: "ready" as const,
@@ -233,6 +247,7 @@ describe("machine accounts_result uplink", () => {
       expect(pool.loginFlow).toBeUndefined()
       expect(pool.accounts.some((a) => a.isDefault)).toBe(true)
       expect(pool.accounts.some((a) => a.id.startsWith("acct_1_"))).toBe(true)
+      expect(pool.accounts[0]).not.toHaveProperty("email")
     }
 
     // Stage 3 fallback: if even Stage 2 exceeds wire budget, retain only default + active accounts per pool

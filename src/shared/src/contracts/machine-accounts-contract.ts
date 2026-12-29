@@ -43,6 +43,7 @@ const uniqueBy = <T>(items: readonly T[], key: (item: T) => string) => new Set(i
 export const MachineAccountSummarySchema = z.object({
   id: accountIdSchema,
   label: z.string().min(1).max(64),
+  email: z.string().trim().min(1).max(320).optional(),
   isDefault: z.boolean(),
   order: z.number().int().min(0).max(100),
   status: z.enum(["ready", "auth_required", "logging_in", "error"]),

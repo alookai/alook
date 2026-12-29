@@ -30,7 +30,7 @@ function compactSnapshotStage2(event: CommunityMachineAccounts): CommunityMachin
       ...event.snapshot,
       pools: event.snapshot.pools.map(({ loginFlow: _loginFlow, ...pool }) => ({
         ...pool,
-        accounts: pool.accounts.map((summary) => ({
+        accounts: pool.accounts.map(({ email: _email, ...summary }) => ({
           ...summary,
           label: truncateLabel(summary.label, COMPACT_LABEL_MAX_CHARS),
         })),
