@@ -3,13 +3,13 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readEnvCaseInsensitive } from "@alook/agent-driver/host";
 import {
   classifyLoginExitError,
   parseAgySignedInEmail,
   readAgyTokenSlots,
   readClaudeEmail,
   readCodexAuthFile,
-  readEnvCaseInsensitive,
   resolveHomeSubdir,
   sanitizeAccountEmail,
   sanitizeLoginDiagnostic,
@@ -268,13 +268,14 @@ describe("default account email credential readers", () => {
     );
     expect(readAgyTokenSlots(dir)).toEqual({ found: true, email: "agy@example.com" });
 
-    // P2-2: unsanitized @ string does not shadow valid JWT email
+    // P1-1 + P2-2: unsanitized / half-empty @ strings like "@default" do not shadow valid JWT email
     const agyJwtPayload = Buffer.from(JSON.stringify({ email: "jwt@agy.test" }), "utf8").toString("base64url");
     writeFileSync(
       join(dir, "antigravity-cli", "antigravity-oauth-token-unified"),
       JSON.stringify({
         access_token: "ya29.ok",
         id_token_email: "bad space@agy.test",
+        active: "@default",
         id_token: `hdr.${agyJwtPayload}.sig`,
       }),
     );
@@ -287,10 +288,15 @@ describe("default account email credential readers", () => {
     expect(readClaudeEmail(join(blockedDir, "antigravity-cli"))).toBeUndefined();
 
     expect(parseAgySignedInEmail("Signed in as agy-cli@example.com (active)\n")).toBe("agy-cli@example.com");
+    expect(parseAgySignedInEmail("Signed in as \u001b[32malice@example.com\u001b[0m (active)\n"))
+      .toBe("alice@example.com");
     expect(parseAgySignedInEmail("Not signed in")).toBeUndefined();
-    expect(sanitizeAccountEmail("not-an-email")).toBeUndefined();
-    expect(sanitizeAccountEmail("has space@example.com")).toBeUndefined();
-    expect(sanitizeAccountEmail("bad\n@example.com")).toBeUndefined();
+    const badEmails = [
+      "not-an-email", "has space@example.com", "bad\n@example.com", "@default", "@example.com", "user@", "@",
+    ];
+    for (const bad of badEmails) {
+      expect(sanitizeAccountEmail(bad)).toBeUndefined();
+    }
     expect(sanitizeAccountEmail(`${"a".repeat(315)}@ex.co`)).toBeUndefined();
     expect(readEnvCaseInsensitive({ gemini_home: " ~/g " }, "GEMINI_HOME")).toBe("~/g");
     expect(resolveHomeSubdir("~/g", dir)).toBe(join(dir, "g"));

@@ -6,14 +6,14 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { EventEmitter } from "node:events";
 import {
-  agySpawnSpec, isAgyVersionAtLeast, killProcessTree,
+  agySpawnSpec, isAgyVersionAtLeast, killProcessTree, readEnvCaseInsensitive,
   resolveClaudeCommand, resolveCliBinary, resolveCodexCommand,
   resolveSpawnSpec, scrubbedProbeEnv, spawnAgentProcess,
 } from "@alook/agent-driver/host";
 import type { MachineAccountLoginFlow, MachineAccountsErrorCode } from "@alook/shared";
 import { readPathEnv, sanitizeChildEnv } from "@alook/shared/child-env";
 import {
-  classifyLoginExitError, parseAgySignedInEmail, parseOpenCodeCredentialInput, readEnvCaseInsensitive,
+  classifyLoginExitError, parseAgySignedInEmail, parseOpenCodeCredentialInput,
   resolveHomeSubdir, sanitizeLoginDiagnostic, validateAgyCreds, validateClaudeAuth, validateCodexAuth,
   validateDevinAuth, validateOpenCodeAuthJson, writePrivateAtomic,
 } from "./account-credentials.js";

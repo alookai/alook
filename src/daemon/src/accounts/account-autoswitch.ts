@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
 import type { BuiltinBackendId, ProviderQuotaObservation } from "@alook/agent-driver";
 import { classifyDevinRateLimitError, readBuiltinProviderQuota, readCodexQuota, type QuotaReadOptions } from "@alook/agent-driver/host";
 import { isReactiveOnlyAccountPool } from "@alook/shared";
@@ -102,7 +104,10 @@ export class AccountAutoSwitchCoordinator {
   buildQuotaReadOptions(pool: AccountPool, accountId: string | null): QuotaReadOptions {
     const baseEnv = sanitizeChildEnv(process.env);
     if (!accountId || accountId === DEFAULT_ACCOUNT_ID) {
-      return { env: this.resolveDefaultQuotaEnv(pool, baseEnv) ?? baseEnv, home: this.opts.store.hostHomeDir };
+      const env = this.resolveDefaultQuotaEnv(pool, baseEnv) ?? baseEnv;
+      return resolve(this.opts.store.hostHomeDir) !== resolve(homedir())
+        ? { env, home: this.opts.store.hostHomeDir }
+        : { env };
     }
     if (pool === "agy") assertAgyIsolationSupported(this.opts.getAgyVersion);
     return {

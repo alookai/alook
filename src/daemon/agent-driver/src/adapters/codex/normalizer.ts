@@ -13,13 +13,12 @@ type CodexQuotaScopeState = {
 
 const codexQuotaScopes = new Map<string, CodexQuotaScopeState>();
 
+const ACCOUNT_EMAIL_RE = /^[^\s\u0000-\u001f\u007f]+@[^\s\u0000-\u001f\u007f]+$/;
+
 function normalizeCodexAccountEmail(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
-  if (!trimmed || trimmed.length > 320 || !trimmed.includes("@") || /[\s\u0000-\u001f\u007f]/.test(trimmed)) {
-    return null;
-  }
-  return trimmed;
+  return trimmed.length <= 320 && ACCOUNT_EMAIL_RE.test(trimmed) ? trimmed : null;
 }
 
 export function getObservedCodexAccountEmail(scopeKey: string): string | undefined {

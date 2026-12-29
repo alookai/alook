@@ -23,6 +23,7 @@ export { resolveClaudeCommand, resolveCliBinary, resolveSpawnSpec, scrubbedProbe
 export { resolveCodexCommand } from "./adapters/codex/command.js";
 export { resolveCodexHomeRootFromEnv } from "./adapters/codex/home.js";
 export { getObservedCodexAccountEmail } from "./adapters/codex/normalizer.js";
+export { readEnvCaseInsensitive } from "./internal/utils.js";
 export { agySpawnSpec } from "./adapters/agy/probe.js";
 export { isAgyVersionAtLeast } from "./adapters/agy/execution.js";
 export { classifyDevinRateLimitError } from "./adapters/devin/rate-limit.js";

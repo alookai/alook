@@ -1,6 +1,10 @@
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
-import { getObservedCodexAccountEmail, resolveCodexHomeRootFromEnv } from "@alook/agent-driver/host";
+import {
+  getObservedCodexAccountEmail,
+  readEnvCaseInsensitive,
+  resolveCodexHomeRootFromEnv,
+} from "@alook/agent-driver/host";
 import {
   isReactiveOnlyAccountPool,
   MachineAccountsErrorCodeSchema,
@@ -17,7 +21,6 @@ import {
   readAgyTokenSlots,
   readClaudeEmail,
   readCodexAuthFile,
-  readEnvCaseInsensitive,
   resolveHomeSubdir,
   sanitizeAccountEmail,
   type CodexAuthFileInfo,
@@ -38,25 +41,15 @@ const MAX_EMAIL_CACHE_ENTRIES = 32;
 function fileStatSig(filePath: string): string {
   try {
     const st = lstatSync(filePath, { bigint: true });
-    if (st.isSymbolicLink()) return "symlink";
+    if (st.isSymbolicLink() || !st.isFile()) return "";
     return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException)?.code === "ENOENT" ? "missing" : "error";
+  } catch {
+    return "";
   }
 }
 
-function isReadableFileSig(sig: string): boolean {
-  return sig !== "missing" && sig !== "symlink" && sig !== "error";
-}
-
-function setBounded<K, V>(map: Map<K, V>, key: K, value: V): void {
-  if (!map.has(key) && map.size >= MAX_EMAIL_CACHE_ENTRIES) map.clear();
-  map.set(key, value);
-}
-
 export class MachineAccountsService {
-  private readonly fileEmailCache = new Map<string, { sig: string; email?: string }>();
-  private readonly codexAuthCache = new Map<string, { sig: string; info: CodexAuthFileInfo }>();
+  private readonly statCache = new Map<string, { sig: string; value: unknown }>();
   private agyStatusCache: { geminiRoot: string; email?: string; fetchedAt: number } | null = null;
   private agyStatusInFlight: { geminiRoot: string; promise: Promise<string | undefined> } | null = null;
   private readonly pendingListProbes = new Set<string>();
@@ -88,16 +81,21 @@ export class MachineAccountsService {
     return resolveHomeSubdir(readEnvCaseInsensitive(env, "GEMINI_HOME"), this.opts.store.hostHomeDir, ".gemini");
   }
 
+  private readCachedByStat<T>(key: string, paths: readonly string[], read: () => T, missing: T): T {
+    const sigs = paths.map(fileStatSig);
+    const sig = sigs.join("|");
+    const cached = this.statCache.get(key);
+    if (cached && cached.sig === sig) return cached.value as T;
+    const value = sigs.some(Boolean) ? read() : missing;
+    if (!this.statCache.has(key) && this.statCache.size >= MAX_EMAIL_CACHE_ENTRIES) this.statCache.clear();
+    this.statCache.set(key, { sig, value });
+    return value;
+  }
+
   private readAgyFileEmailCached(geminiRoot: string): string | undefined {
     const cliDir = join(geminiRoot, "antigravity-cli");
-    const sigs = AGY_TOKEN_SLOTS.map((slot) => fileStatSig(join(cliDir, slot)));
-    const sig = sigs.join("|");
-    const key = `agy:${geminiRoot}`;
-    const cached = this.fileEmailCache.get(key);
-    if (cached && cached.sig === sig) return cached.email;
-    const email = sigs.some(isReadableFileSig) ? readAgyTokenSlots(geminiRoot).email : undefined;
-    setBounded(this.fileEmailCache, key, { sig, ...(email ? { email } : {}) });
-    return email;
+    const paths = AGY_TOKEN_SLOTS.map((slot) => join(cliDir, slot));
+    return this.readCachedByStat(`agy:${geminiRoot}`, paths, () => readAgyTokenSlots(geminiRoot).email, undefined);
   }
 
   private emitSnapshotUpdate(): void {
@@ -152,13 +150,7 @@ export class MachineAccountsService {
       }
       const claudeDir = resolveHomeSubdir(readEnvCaseInsensitive(env, "CLAUDE_CONFIG_DIR"), hostHome);
       const statePath = join(claudeDir, ".claude.json");
-      const sig = fileStatSig(statePath);
-      const key = `claude:${statePath}`;
-      const cached = this.fileEmailCache.get(key);
-      if (cached && cached.sig === sig) return cached.email;
-      const email = isReadableFileSig(sig) ? readClaudeEmail(claudeDir) : undefined;
-      setBounded(this.fileEmailCache, key, { sig, ...(email ? { email } : {}) });
-      return email;
+      return this.readCachedByStat(`claude:${statePath}`, [statePath], () => readClaudeEmail(claudeDir), undefined);
     }
 
     if (pool === "codex") {
@@ -167,15 +159,14 @@ export class MachineAccountsService {
       }
       const codexHome = resolveCodexHomeRootFromEnv(env, { defaultHomeDir: hostHome });
       const authPath = join(codexHome, "auth.json");
-      const sig = fileStatSig(authPath);
-      let entry = this.codexAuthCache.get(authPath);
-      if (!entry || entry.sig !== sig) {
-        const info: CodexAuthFileInfo = isReadableFileSig(sig) ? readCodexAuthFile(codexHome) : { kind: "missing" };
-        entry = { sig, info };
-        setBounded(this.codexAuthCache, authPath, entry);
-      }
-      if (entry.info.kind === "api_key") return undefined;
-      if (entry.info.kind === "oauth" && entry.info.email) return entry.info.email;
+      const info = this.readCachedByStat<CodexAuthFileInfo>(
+        `codex:${authPath}`,
+        [authPath],
+        () => readCodexAuthFile(codexHome),
+        { kind: "missing" },
+      );
+      if (info.kind === "api_key") return undefined;
+      if (info.kind === "oauth" && info.email) return info.email;
       return sanitizeAccountEmail(getObservedCodexAccountEmail(codexHome));
     }
 

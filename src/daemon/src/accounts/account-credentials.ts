@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { claudeKeychainServiceName, decodeMacKeychainSecret } from "@alook/agent-driver/host";
-import type { MachineAccountsErrorCode } from "@alook/shared";
+import { ACCOUNT_EMAIL_RE, type MachineAccountsErrorCode } from "@alook/shared";
 import { writePrivateFileAtomic } from "./account-env.js";
 import { isSafeContainedPath, lstatIfExists } from "./account-store.js";
 
@@ -58,14 +58,6 @@ const tryParseObj = (raw: string | null | undefined): Record<string, unknown> | 
   } catch { return null; }
 };
 
-export function readEnvCaseInsensitive(env: NodeJS.ProcessEnv, name: string): string | undefined {
-  const upper = name.toUpperCase();
-  for (const [key, value] of Object.entries(env)) {
-    if (key.toUpperCase() === upper && value?.trim()) return value.trim();
-  }
-  return undefined;
-}
-
 export function resolveHomeSubdir(
   rawPath: string | undefined,
   hostHomeDir: string,
@@ -78,20 +70,11 @@ export function resolveHomeSubdir(
 export function sanitizeAccountEmail(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const trimmed = raw.trim();
-  if (
-    !trimmed
-    || trimmed.length > 320
-    || !trimmed.includes("@")
-    || CONTROL_CHAR_RE.test(trimmed)
-    || /\s/.test(trimmed)
-  ) {
-    return undefined;
-  }
-  return trimmed;
+  return trimmed.length <= 320 && ACCOUNT_EMAIL_RE.test(trimmed) ? trimmed : undefined;
 }
 
 export function parseAgySignedInEmail(raw: string): string | undefined {
-  return sanitizeAccountEmail(AGY_SIGNED_IN_EMAIL_RE.exec(raw)?.[1]);
+  return sanitizeAccountEmail(AGY_SIGNED_IN_EMAIL_RE.exec(raw.replace(ANSI_ESCAPE_RE, ""))?.[1]);
 }
 
 const parseJwtEmail = (jwt: unknown): string | undefined => {

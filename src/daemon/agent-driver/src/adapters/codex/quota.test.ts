@@ -156,8 +156,10 @@ describe("readCodexQuota", () => {
       .toBe(join(codexHome, "custom-codex"));
     expect(resolveCodexHomeRootFromEnv({}, { defaultHomeDir: codexHome }))
       .toBe(join(codexHome, ".codex"));
-    setObservedCodexAccountEmail(codexHome, "invalid email");
-    expect(getObservedCodexAccountEmail(codexHome)).toBeUndefined();
+    for (const bad of ["invalid email", "@default", "@example.com", "user@", "@"]) {
+      setObservedCodexAccountEmail(codexHome, bad);
+      expect(getObservedCodexAccountEmail(codexHome)).toBeUndefined();
+    }
   });
 
   it("isolates sourceEpoch across distinct CODEX_HOME accounts", async () => {
