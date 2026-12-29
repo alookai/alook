@@ -1301,13 +1301,22 @@ describe("HTML preview full message compositions", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(writeText).toHaveBeenCalledWith(rawHtml)
     expect(sourcePaneView.getByRole("button", { name: "Copied" })).toBeInTheDocument()
+
+    // Download starts a fetch, shows Cancel while in-flight, and cancels cleanly
+    let resolveDownload!: (res: Response) => void
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveDownload = resolve }))
+    fireEvent.click(sourcePaneView.getByRole("button", { name: "Download" }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    fireEvent.click(sourcePaneView.getByRole("button", { name: "Cancel" }))
+    resolveDownload(new Response(rawHtml, { status: 200 }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(sourcePaneView.getByRole("button", { name: "Download" })).toBeInTheDocument()
     sourcePaneView.unmount()
     view.unmount()
 
-    // Non-pane modal fallback fetches raw source when initialSource is unavailable (e.g. forbidden vh)
+    // Non-pane modal fallback retries failed raw source fetch and displays raw HTML
     const invalidVhHtml = "<!doctype html><style>body{height:100vh}</style><p>vh source</p>"
-    let rawFailsOnce = true
+    let rawFailuresLeft = 2
     const rawFile = {
       ...largeFile,
       id: "a-vh-large",
@@ -1320,8 +1329,8 @@ describe("HTML preview full message compositions", () => {
         tokenSpy(url)
         return new Response(JSON.stringify({ error: "HTML exceeds the preview limit" }), { status: 422 })
       }
-      if (url === rawFile.url && rawFailsOnce) {
-        rawFailsOnce = false
+      if (url === rawFile.url && rawFailuresLeft > 0) {
+        rawFailuresLeft -= 1
         return new Response("err", { status: 500 })
       }
       return new Response(invalidVhHtml, { status: 200, headers: { "content-type": "text/html" } })
@@ -1337,9 +1346,100 @@ describe("HTML preview full message compositions", () => {
     expect(webView.getByRole("alert")).toHaveTextContent("Preview didn't finish loading.")
     fireEvent.click(webView.getByRole("button", { name: "View source" }))
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    const modalRetryButtons = Array.from(document.querySelectorAll("button"))
+      .filter((btn) => btn.textContent === "Retry")
+    fireEvent.click(modalRetryButtons[modalRetryButtons.length - 1]!)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(document.querySelector("pre")?.textContent).toBe(invalidVhHtml)
     expect(tokenSpy).not.toHaveBeenCalled()
     webView.unmount()
+
+    // Desktop side panel document also offers View source when its preview errors
+    await import("./annotate-sidepanel-shell")
+    const paneOwner = createApplicationOwner("large-pane-viewer")
+    owners.push(paneOwner)
+    const paneOpenSpy = vi.fn()
+    const paneFile = {
+      ...largeFile,
+      id: "a-pane-large",
+      name: "pane-report.html",
+      url: "/api/community/channels/c1/attachments/a-pane-large",
+    }
+    fetchMock.mockResolvedValue(new Response(rawHtml, { status: 200, headers: { "content-type": "text/html" } }))
+    const inlineHost = render(
+      <ApplicationOwnerProvider owner={paneOwner}>
+        <DesktopPaneContext value={paneOpenSpy}>
+          <MessageBlockActionsContext value={true}>
+            <HtmlAttachmentPreview attachment={paneFile} />
+          </MessageBlockActionsContext>
+        </DesktopPaneContext>
+      </ApplicationOwnerProvider>,
+    )
+    const inlineFrame = inlineHost.getByTestId(tid.htmlPreviewFrame(paneFile.id)) as HTMLIFrameElement
+    frameMessage(inlineFrame, { type: "alook-html-shell-ready" })
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    frameMessage(inlineFrame, { type: "alook-html-ready" })
+    frameMessage(inlineFrame, { type: "alook-html-theme-applied", colorScheme: "light" })
+    fireEvent.click(inlineHost.getByRole("button", { name: "Open in side panel" }))
+    const sidePaneBody = (paneOpenSpy.mock.calls[0]?.[0] as { body: React.ReactElement }).body
+    const sidePaneView = render(
+      <ApplicationOwnerProvider owner={paneOwner}>
+        <DesktopPaneContext value={paneOpenSpy}>{sidePaneBody}</DesktopPaneContext>
+      </ApplicationOwnerProvider>,
+    )
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    const sideFrame = sidePaneView.container.querySelector("iframe") as HTMLIFrameElement
+    fireEvent.load(sideFrame)
+    await act(async () => { await vi.advanceTimersByTimeAsync(650) })
+    fireEvent.click(sidePaneView.getByRole("button", { name: "View source" }))
+    expect(paneOpenSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+      key: `attachment:${paneFile.id}:source`,
+      title: paneFile.name,
+      icon: "code",
+    }))
+    sidePaneView.unmount()
+    inlineHost.unmount()
+
+    // Blank attachment URL omits View source button on error
+    const blankFile = { ...largeFile, id: "a-blank-url", url: "" }
+    const blankView = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <MessageBlockActionsContext value={true}>
+          <HtmlAttachmentPreview attachment={blankFile} />
+        </MessageBlockActionsContext>
+      </ApplicationOwnerProvider>,
+    )
+    expect(blankView.getByRole("alert")).toHaveTextContent("Preview didn't finish loading.")
+    expect(blankView.queryByRole("button", { name: "View source" })).toBeNull()
+    blankView.unmount()
+
+    // 401 while fetching raw source invalidates application authentication
+    const authOwner = createApplicationOwner("source-401-viewer")
+    owners.push(authOwner)
+    const authFile = {
+      ...largeFile,
+      id: "a-auth-401",
+      url: "/api/community/channels/c1/attachments/a-auth-401",
+    }
+    let authCalls = 0
+    fetchMock.mockImplementation(async () => {
+      authCalls += 1
+      return authCalls === 1
+        ? new Response("err", { status: 500 })
+        : new Response("unauthorized", { status: 401 })
+    })
+    const authView = render(
+      <ApplicationOwnerProvider owner={authOwner}>
+        <MessageBlockActionsContext value={true}>
+          <HtmlAttachmentPreview attachment={authFile} />
+        </MessageBlockActionsContext>
+      </ApplicationOwnerProvider>,
+    )
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    fireEvent.click(authView.getByRole("button", { name: "View source" }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(authOwner.lifecycle.get().active).toBe(false)
+    authView.unmount()
     clearHtmlPreviewSandboxUnavailable()
   })
 })
