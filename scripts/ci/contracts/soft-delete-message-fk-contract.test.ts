@@ -164,6 +164,7 @@ describe("softDeleteBot user.id foreign-key exhaustive contract", () => {
       "community_diagnostic_report.agent_id",
       "community_diagnostic_report.owner_user_id",
       "deviceCode.userId",
+      "mobile_signin_handoff.user_id",
     ])
     expect(Object.keys(INTENTIONAL_SOFT_DELETE_BOT_FK_ALLOWLIST).length).toBeGreaterThan(0)
     const handledSet = new Set(audit.handledColumns)

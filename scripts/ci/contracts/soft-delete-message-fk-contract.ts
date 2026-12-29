@@ -140,6 +140,8 @@ export const INTENTIONAL_SOFT_DELETE_BOT_NON_FK_ALLOWLIST: Readonly<Record<strin
     "Historical 7-day diagnostic bundle owned by owner_user_id; expires and cleaned on account deletion.",
   "community_diagnostic_report.owner_user_id": "Human owner of diagnostic report bundles.",
   "deviceCode.userId": "Human-only Better-Auth OAuth device-code flow.",
+  "mobile_signin_handoff.user_id":
+    "Human-only desktop-to-mobile QR/code sign-in handoff; bots are rejected by requireCookieHumanAuth.",
 }
 
 const DB_DIR_REL = "src/shared/src/db"
