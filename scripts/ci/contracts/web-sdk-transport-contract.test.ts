@@ -1,6 +1,11 @@
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
-import { validateWebSdkTransportContract, WEB_SDK_EXEMPT_FILES } from "./web-sdk-transport-contract"
+import {
+  mayContainWebSdkTransportTarget,
+  scanFileCommunityFetches,
+  validateWebSdkTransportContract,
+  WEB_SDK_EXEMPT_FILES,
+} from "./web-sdk-transport-contract"
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..")
 const has = (list: string[], needle: string) => list.some((v) => v.includes(needle))
@@ -171,5 +176,51 @@ describe("web-sdk-transport-contract", () => {
     expect(violations.filter((v) => v.includes("ws8.ts"))).toHaveLength(2)
     expect(violations.filter((v) => v.includes("ws9.ts"))).toHaveLength(2)
     expect(violations.filter((v) => v.includes("ws10.ts"))).toHaveLength(2)
+  })
+
+  it("keeps the lossless pre-filter in 100% parity across splits, escapes, exact endpoints, and clean files", () => {
+    const adversarialCases: ReadonlyArray<readonly [string, string]> = [
+      ["exact-community", 'export const f = () => fetch("/api/community")'],
+      ["exact-ws-token", 'export const f = () => fetch("/api/ws/token")'],
+      [
+        "reused-const-1char-split",
+        'const s = "/"; export const f = () => fetch(s + "a" + "p" + "i" + s + "community")',
+      ],
+      ["multi-part-split", 'export const f = () => fetch("/a" + "pi/com" + "munity")'],
+      ["template-split", 'export const f = () => fetch(`/${"api"}/${"ws"}/token`)'],
+      ["unicode-url-escape", 'export const f = () => fetch("\\u002fapi/community")'],
+      ["unicode-ws-escape", 'export const f = () => new window["\\u0057ebSocket"]("wss://a.test")'],
+      ["hex-url-escape", 'export const f = () => fetch("\\x2fapi/ws/token")'],
+      ["octal-url-escape", 'export const f = () => fetch("\\57api/community")'],
+      ["octal-ws-escape", 'export const f = () => new window["\\127ebSocket"]("wss://a.test")'],
+      ["line-continuation-escape", 'export const f = () => fetch("/a\\\npi/community")'],
+      ["quoted-slash-identity-escape", 'export const f = () => fetch("\\/api/community")'],
+      ["quoted-letter-identity-escape", 'export const f = () => fetch("/a\\pi/community")'],
+      ["quoted-ws-identity-escape", 'export const f = () => new window["\\WebSocket"]("wss://a.test")'],
+      ["multiline-template-identity-escape", 'export const f = () => fetch(`\n/a\\pi/community`)'],
+    ]
+
+    for (const [name, source] of adversarialCases) {
+      const file = `src/web/src/lib/${name}.ts`
+      expect(mayContainWebSdkTransportTarget(source), name).toBe(true)
+      const filtered = scanFileCommunityFetches(file, source)
+      const unfiltered = scanFileCommunityFetches(file, source, { skipPreFilter: true })
+      expect(filtered.length, name).toBeGreaterThan(0)
+      expect(filtered, name).toEqual(unfiltered)
+    }
+
+    const cleanCases: ReadonlyArray<readonly [string, string]> = [
+      ["no-callee", 'export const label = "/api/community/servers"'],
+      ["unrelated-url", 'export const f = () => fetch("/api/health")'],
+      ["unrelated-split", 'export const f = (id: string) => fetch("/api/public/" + id)'],
+      ["standard-escapes-only", 'export const f = () => fetch("/api/health?q=a\\nb\\tc")'],
+    ]
+
+    for (const [name, source] of cleanCases) {
+      const file = `src/web/src/lib/${name}.ts`
+      expect(mayContainWebSdkTransportTarget(source), name).toBe(false)
+      expect(scanFileCommunityFetches(file, source), name).toEqual([])
+      expect(scanFileCommunityFetches(file, source, { skipPreFilter: true }), name).toEqual([])
+    }
   })
 })
