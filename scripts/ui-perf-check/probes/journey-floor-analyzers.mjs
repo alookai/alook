@@ -261,6 +261,7 @@ export function analyzeInboxToggleFloor({
   messageRequests = [],
   firstVisibleMotionMs = null,
   messagesPaintedMs = null,
+  requireWallClock = false,
   budget = INBOX_TOGGLE_FLOOR_BUDGET,
 }) {
   const hazards = []
@@ -310,7 +311,18 @@ export function analyzeInboxToggleFloor({
   const roundedMessagesMs = messagesPaintedMs != null && Number.isFinite(Number(messagesPaintedMs))
     ? Math.round(Number(messagesPaintedMs) * 100) / 100
     : null
-  if (
+  if (requireWallClock && Number.isFinite(budget.maxFirstVisibleMotionMs) && roundedMotionMs === null) {
+    hazards.push({
+      ruleId: 'runtime-inbox-first-visible-motion-missing',
+      category: 'inbox-floor',
+      severity: 'error',
+      scenario,
+      maxFirstVisibleMotionMs: budget.maxFirstVisibleMotionMs,
+      reason:
+        `Inbox open "${scenario}" did not record pointerdown->first-visible-motion timing ` +
+        `(fail-closed; check selector drift or open timeout).`,
+    })
+  } else if (
     roundedMotionMs !== null
     && Number.isFinite(budget.maxFirstVisibleMotionMs)
     && roundedMotionMs > budget.maxFirstVisibleMotionMs
@@ -327,7 +339,18 @@ export function analyzeInboxToggleFloor({
         `(budget: <= ${budget.maxFirstVisibleMotionMs}ms).`,
     })
   }
-  if (
+  if (requireWallClock && Number.isFinite(budget.maxMessagesPaintedMs) && roundedMessagesMs === null) {
+    hazards.push({
+      ruleId: 'runtime-inbox-messages-painted-missing',
+      category: 'inbox-floor',
+      severity: 'error',
+      scenario,
+      maxMessagesPaintedMs: budget.maxMessagesPaintedMs,
+      reason:
+        `Inbox open "${scenario}" did not record pointerdown->messages-painted timing ` +
+        `(fail-closed; check selector drift or open timeout).`,
+    })
+  } else if (
     roundedMessagesMs !== null
     && Number.isFinite(budget.maxMessagesPaintedMs)
     && roundedMessagesMs > budget.maxMessagesPaintedMs

@@ -73,25 +73,35 @@
 
 .cardHalo {
   --card-halo-tint: color-mix(in oklab, var(--background) 84%, rgb(198 182 154));
+  --card-halo-x: 50%;
+  --card-halo-ground-x: 48%;
+  --card-halo-ground-a: rgb(46 34 20 / 0.06);
+  --card-halo-ground-b: rgb(46 34 20 / 0.025);
+  --card-halo-s0: 86%;
+  --card-halo-s1: 82%;
+  --card-halo-s2: 58%;
+  --card-halo-s3: 30%;
+  --card-halo-s4: 10%;
+  --card-halo-s5: 2%;
   position: absolute;
   inset: -44px -40px -32px -40px;
   z-index: -1;
   pointer-events: none;
   background:
     radial-gradient(
-      42% 40% at 48% 50%,
-      rgb(46 34 20 / 0.06) 0%,
-      rgb(46 34 20 / 0.025) 56%,
+      42% 40% at var(--card-halo-ground-x) 50%,
+      var(--card-halo-ground-a) 0%,
+      var(--card-halo-ground-b) 56%,
       transparent 86%
     ),
     radial-gradient(
-      49% 48% at 50% 51%,
-      color-mix(in oklab, var(--card-halo-tint) 86%, transparent) 0%,
-      color-mix(in oklab, var(--card-halo-tint) 82%, transparent) 52%,
-      color-mix(in oklab, var(--card-halo-tint) 58%, transparent) 66%,
-      color-mix(in oklab, var(--card-halo-tint) 30%, transparent) 78%,
-      color-mix(in oklab, var(--card-halo-tint) 10%, transparent) 89%,
-      color-mix(in oklab, var(--card-halo-tint) 2%, transparent) 95%,
+      49% 48% at var(--card-halo-x) 51%,
+      color-mix(in oklab, var(--card-halo-tint) var(--card-halo-s0), transparent) 0%,
+      color-mix(in oklab, var(--card-halo-tint) var(--card-halo-s1), transparent) 52%,
+      color-mix(in oklab, var(--card-halo-tint) var(--card-halo-s2), transparent) 66%,
+      color-mix(in oklab, var(--card-halo-tint) var(--card-halo-s3), transparent) 78%,
+      color-mix(in oklab, var(--card-halo-tint) var(--card-halo-s4), transparent) 89%,
+      color-mix(in oklab, var(--card-halo-tint) var(--card-halo-s5), transparent) 95%,
       transparent 100%
     );
 }
@@ -102,54 +112,35 @@
 
 @media (min-width: 640px) {
   .cardHalo {
+    --card-halo-x: 49%;
+    --card-halo-ground-x: 47%;
+    --card-halo-ground-a: rgb(46 34 20 / 0.065);
+    --card-halo-ground-b: rgb(46 34 20 / 0.028);
     inset: -64px -76px -44px -64px;
-    background:
-      radial-gradient(
-        42% 40% at 47% 50%,
-        rgb(46 34 20 / 0.065) 0%,
-        rgb(46 34 20 / 0.028) 58%,
-        transparent 86%
-      ),
-      radial-gradient(
-        49% 48% at 49% 51%,
-        color-mix(in oklab, var(--card-halo-tint) 86%, transparent) 0%,
-        color-mix(in oklab, var(--card-halo-tint) 82%, transparent) 52%,
-        color-mix(in oklab, var(--card-halo-tint) 58%, transparent) 66%,
-        color-mix(in oklab, var(--card-halo-tint) 30%, transparent) 78%,
-        color-mix(in oklab, var(--card-halo-tint) 10%, transparent) 89%,
-        color-mix(in oklab, var(--card-halo-tint) 2%, transparent) 95%,
-        transparent 100%
-      );
   }
 }
 
 :global(.dark) .cardHalo,
 :global([data-theme-mode="dark"]) .cardHalo {
-  background: radial-gradient(
-    49% 48% at 50% 51%,
-    rgb(4 4 6 / 0.9) 0%,
-    rgb(4 4 6 / 0.86) 52%,
-    rgb(4 4 6 / 0.66) 66%,
-    rgb(4 4 6 / 0.36) 78%,
-    rgb(4 4 6 / 0.13) 89%,
-    rgb(4 4 6 / 0.03) 95%,
-    transparent 100%
-  );
+  --card-halo-tint: rgb(4 4 6);
+  --card-halo-ground-a: transparent;
+  --card-halo-ground-b: transparent;
+  --card-halo-s0: 90%;
+  --card-halo-s1: 86%;
+  --card-halo-s2: 66%;
+  --card-halo-s3: 36%;
+  --card-halo-s4: 13%;
+  --card-halo-s5: 3%;
 }
 
 @media (min-width: 640px) {
   :global(.dark) .cardHalo,
   :global([data-theme-mode="dark"]) .cardHalo {
-    background: radial-gradient(
-      49% 48% at 49% 51%,
-      rgb(4 4 6 / 0.92) 0%,
-      rgb(4 4 6 / 0.88) 52%,
-      rgb(4 4 6 / 0.68) 66%,
-      rgb(4 4 6 / 0.38) 78%,
-      rgb(4 4 6 / 0.14) 89%,
-      rgb(4 4 6 / 0.03) 95%,
-      transparent 100%
-    );
+    --card-halo-s0: 92%;
+    --card-halo-s1: 88%;
+    --card-halo-s2: 68%;
+    --card-halo-s3: 38%;
+    --card-halo-s4: 14%;
   }
 }
 
@@ -1027,37 +1018,13 @@
   --rear-avatar-sage: rgb(104 188 150 / 0.3);
 }
 
-.rearSilhouetteList {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-.rearSilhouetteRow {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-}
-
-.rearSilhouetteRow[data-row-index="0"] {
-  opacity: 0.94;
-}
-
-.rearSilhouetteRow[data-row-index="1"] {
-  opacity: 0.8;
-}
-
-.rearSilhouetteRow[data-row-index="2"] {
-  opacity: 0.64;
-}
-
-.rearSilhouetteRow[data-row-index="3"] {
-  opacity: 0.44;
-}
-
-.rearSilhouetteRow[data-row-index="4"] {
-  opacity: 0.24;
-}
+.rearSilhouetteList { display: flex; flex-direction: column; gap: 18px; }
+.rearSilhouetteRow { display: flex; align-items: flex-start; gap: 10px; }
+.rearSilhouetteRow[data-row-index="0"] { opacity: 0.94; }
+.rearSilhouetteRow[data-row-index="1"] { opacity: 0.8; }
+.rearSilhouetteRow[data-row-index="2"] { opacity: 0.64; }
+.rearSilhouetteRow[data-row-index="3"] { opacity: 0.44; }
+.rearSilhouetteRow[data-row-index="4"] { opacity: 0.24; }
 
 .rearSilhouetteAvatar {
   flex: none;
@@ -1073,41 +1040,12 @@
     transparent 100%
   );
 }
+.rearSilhouetteAvatar[data-tone="warm"] { --rear-avatar-tone: var(--rear-avatar-warm); }
+.rearSilhouetteAvatar[data-tone="cool"] { --rear-avatar-tone: var(--rear-avatar-cool); }
+.rearSilhouetteAvatar[data-tone="sage"] { --rear-avatar-tone: var(--rear-avatar-sage); }
 
-.rearSilhouetteAvatar[data-tone="warm"] {
-  --rear-avatar-tone: var(--rear-avatar-warm);
-}
-
-.rearSilhouetteAvatar[data-tone="cool"] {
-  --rear-avatar-tone: var(--rear-avatar-cool);
-}
-
-.rearSilhouetteAvatar[data-tone="sage"] {
-  --rear-avatar-tone: var(--rear-avatar-sage);
-}
-
-.rearSilhouetteText {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 5px;
-  padding-top: 1px;
-}
-
-.rearSilhouetteAuthor {
-  display: block;
-  height: 12px;
-  border-radius: 999px;
-  background: linear-gradient(
-    to bottom,
-    transparent 0%,
-    var(--rear-ink) 34%,
-    var(--rear-ink) 66%,
-    transparent 100%
-  );
-}
-
+.rearSilhouetteText { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 5px; padding-top: 1px; }
+.rearSilhouetteAuthor,
 .rearSilhouetteLine {
   display: block;
   height: 12px;
@@ -1115,11 +1053,13 @@
   background: linear-gradient(
     to bottom,
     transparent 0%,
-    var(--rear-ink-soft) 32%,
-    var(--rear-ink-soft) 68%,
+    var(--rear-bar-ink) 33%,
+    var(--rear-bar-ink) 67%,
     transparent 100%
   );
 }
+.rearSilhouetteAuthor { --rear-bar-ink: var(--rear-ink); }
+.rearSilhouetteLine { --rear-bar-ink: var(--rear-ink-soft); }
 
 .deckCardRearFooter {
   pointer-events: none;
@@ -1294,6 +1234,9 @@
   .deckViewport[data-deck-phase="dragging"] .deckSlot[data-deck-slot="1"] .deckCardRear::after,
   .deckViewport[data-deck-phase="dragging"] .deckSlot[data-deck-slot="-1"] .deckCardRear::after {
     opacity: 0;
+  }
+  .deckCardRear::after {
+    will-change: auto;
   }
 }
 

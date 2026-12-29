@@ -309,11 +309,31 @@ describe("selectInboxPinnedDms", () => {
     fireEvent.pointerDown(trigger, { button: 0, pointerType: "touch" })
     expect(onOpenChange).toHaveBeenCalledTimes(2)
 
-    // Drag-away pointerup clears suppression cleanly on the next tick so subsequent clicks work
-    fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" })
-    expect(onOpenChange).toHaveBeenCalledTimes(3)
-    fireEvent.pointerUp(window)
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    // Delayed click across macrotasks after pointerup (WKWebView heavy frame) stays suppressed
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" })
+      expect(onOpenChange).toHaveBeenCalledTimes(3)
+      fireEvent.pointerUp(window)
+      vi.advanceTimersByTime(50)
+      fireEvent.click(trigger, { detail: 1 })
+      expect(onOpenChange).toHaveBeenCalledTimes(3)
+
+      // Drag-away pointerup without click clears suppression after fallback window
+      fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" })
+      expect(onOpenChange).toHaveBeenCalledTimes(4)
+      fireEvent.pointerUp(window)
+      vi.advanceTimersByTime(300)
+
+      // pointercancel immediately clears suppression so subsequent click works
+      fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" })
+      expect(onOpenChange).toHaveBeenCalledTimes(5)
+      fireEvent.pointerCancel(window)
+      fireEvent.click(trigger, { detail: 1 })
+      expect(onOpenChange).toHaveBeenCalledTimes(6)
+    } finally {
+      vi.useRealTimers()
+    }
 
     // Mobile breakpoint defers to click rather than pointerDown
     view.rerender(
@@ -325,8 +345,56 @@ describe("selectInboxPinnedDms", () => {
       />,
     )
     fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" })
-    expect(onOpenChange).toHaveBeenCalledTimes(3)
+    expect(onOpenChange).toHaveBeenCalledTimes(6)
     fireEvent.click(trigger)
-    expect(onOpenChange).toHaveBeenCalledTimes(4)
+    expect(onOpenChange).toHaveBeenCalledTimes(7)
+  })
+
+  it("cleans up window pointer listeners and fallback timer on unmount mid-press", () => {
+    const addSpy = vi.spyOn(window, "addEventListener")
+    const removeSpy = vi.spyOn(window, "removeEventListener")
+    const clearTimeoutSpy = vi.spyOn(window, "clearTimeout")
+    try {
+      const view = render(
+        <InboxDockTrigger
+          breakpoint="desktop"
+          hasUnread
+          unreadCount={2}
+          onOpenChange={vi.fn()}
+        />,
+      )
+      fireEvent.pointerDown(view.getByTestId(tid.inboxTrigger), { button: 0, pointerType: "mouse" })
+      const addedPointerUp = addSpy.mock.calls.filter(([type]) => type === "pointerup").length
+      const addedPointerCancel = addSpy.mock.calls.filter(([type]) => type === "pointercancel").length
+      expect(addedPointerUp).toBeGreaterThanOrEqual(1)
+      expect(addedPointerCancel).toBeGreaterThanOrEqual(1)
+
+      view.unmount()
+      expect(removeSpy.mock.calls.filter(([type]) => type === "pointerup").length).toBeGreaterThanOrEqual(
+        addedPointerUp,
+      )
+      expect(removeSpy.mock.calls.filter(([type]) => type === "pointercancel").length).toBeGreaterThanOrEqual(
+        addedPointerCancel,
+      )
+
+      // Unmount after pointerup clears the pending fallback timeout
+      const view2 = render(
+        <InboxDockTrigger
+          breakpoint="desktop"
+          hasUnread
+          unreadCount={2}
+          onOpenChange={vi.fn()}
+        />,
+      )
+      fireEvent.pointerDown(view2.getByTestId(tid.inboxTrigger), { button: 0, pointerType: "mouse" })
+      fireEvent.pointerUp(window)
+      clearTimeoutSpy.mockClear()
+      view2.unmount()
+      expect(clearTimeoutSpy).toHaveBeenCalled()
+    } finally {
+      addSpy.mockRestore()
+      removeSpy.mockRestore()
+      clearTimeoutSpy.mockRestore()
+    }
   })
 })

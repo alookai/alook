@@ -7,10 +7,10 @@ import {
   stopDomSelectorObserver,
 } from './journey-floor-analyzers.mjs'
 
-async function triggerInboxAndMeasureWallClock(page, inboxBtn, { skipHoverPrefetch = false } = {}) {
+async function triggerInboxAndMeasureWallClock(page, inboxBtn) {
   if (typeof page.evaluate !== 'function') {
     await inboxBtn.click()
-    return { firstVisibleMotionMs: null, messagesPaintedMs: null }
+    return { firstVisibleMotionMs: null, messagesPaintedMs: null, measured: false }
   }
   const hasRealDomTrigger = await page.evaluate(() => {
     const trigger = document.querySelector('[data-testid="community-inbox-trigger"]')
@@ -18,14 +18,14 @@ async function triggerInboxAndMeasureWallClock(page, inboxBtn, { skipHoverPrefet
   }).catch(() => false)
   if (!hasRealDomTrigger) {
     await inboxBtn.click()
-    return { firstVisibleMotionMs: null, messagesPaintedMs: null }
+    return { firstVisibleMotionMs: null, messagesPaintedMs: null, measured: false }
   }
 
-  return page.evaluate(({ skipHover }) => {
+  return page.evaluate(() => {
     return new Promise((resolve) => {
       const trigger = document.querySelector('[data-testid="community-inbox-trigger"]')
       if (!trigger) {
-        resolve({ firstVisibleMotionMs: null, messagesPaintedMs: null })
+        resolve({ firstVisibleMotionMs: null, messagesPaintedMs: null, measured: true })
         return
       }
       const startMs = performance.now()
@@ -37,7 +37,7 @@ async function triggerInboxAndMeasureWallClock(page, inboxBtn, { skipHoverPrefet
       const finish = () => {
         if (settled) return
         settled = true
-        resolve({ firstVisibleMotionMs, messagesPaintedMs })
+        resolve({ firstVisibleMotionMs, messagesPaintedMs, measured: true })
       }
 
       const sample = () => {
@@ -46,11 +46,10 @@ async function triggerInboxAndMeasureWallClock(page, inboxBtn, { skipHoverPrefet
         const elapsed = Math.max(0, now - startMs)
         const card = document.querySelector('[data-alook-userbar-card]')
         const positioner = card?.closest('[data-slot="popover-positioner"]')
-        const positionerVisible = !positioner || getComputedStyle(positioner).opacity !== '0'
+        const positionerVisible = !positioner || positioner.style.opacity !== '0'
         if (firstVisibleMotionMs === null && card && positionerVisible) {
           const anims = typeof card.getAnimations === 'function' ? card.getAnimations() : []
-          const cardOpacity = Number.parseFloat(getComputedStyle(card).opacity || '1')
-          if (anims.length > 0 || cardOpacity > 0) {
+          if (anims.length > 0 || card.style.opacity !== '0') {
             firstVisibleMotionMs = elapsed
           }
         }
@@ -77,10 +76,6 @@ async function triggerInboxAndMeasureWallClock(page, inboxBtn, { skipHoverPrefet
         requestAnimationFrame(sample)
       }
 
-      requestAnimationFrame(sample)
-      if (!skipHover) {
-        trigger.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true, pointerType: 'mouse' }))
-      }
       trigger.dispatchEvent(new PointerEvent('pointerdown', {
         bubbles: true,
         cancelable: true,
@@ -88,21 +83,24 @@ async function triggerInboxAndMeasureWallClock(page, inboxBtn, { skipHoverPrefet
         buttons: 1,
         pointerType: 'mouse',
       }))
-      trigger.dispatchEvent(new PointerEvent('pointerup', {
-        bubbles: true,
-        cancelable: true,
-        button: 0,
-        buttons: 0,
-        pointerType: 'mouse',
-      }))
-      trigger.dispatchEvent(new MouseEvent('click', {
-        bubbles: true,
-        cancelable: true,
-        button: 0,
-        detail: 1,
-      }))
+      requestAnimationFrame(sample)
+      window.setTimeout(() => {
+        trigger.dispatchEvent(new PointerEvent('pointerup', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 0,
+          pointerType: 'mouse',
+        }))
+        trigger.dispatchEvent(new MouseEvent('click', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          detail: 1,
+        }))
+      }, 12)
     })
-  }, { skipHover: skipHoverPrefetch })
+  })
 }
 
 export async function runInboxPopoverProbes({
@@ -156,9 +154,11 @@ export async function runInboxPopoverProbes({
       page.on('requestfinished', onWarmInboxDone)
       page.on('requestfailed', onWarmInboxDone)
       let coldLoadErrorCount = 0
-      let wallClock = { firstVisibleMotionMs: null, messagesPaintedMs: null }
+      let wallClock = { firstVisibleMotionMs: null, messagesPaintedMs: null, measured: false }
       try {
-        wallClock = await triggerInboxAndMeasureWallClock(page, inboxBtn, { skipHoverPrefetch: true })
+        // First un-opened Inbox open (precedes inbox_channel_jump, no hover prefetch;
+        // boot chunk idle warmup may have run during earlier boot probes).
+        wallClock = await triggerInboxAndMeasureWallClock(page, inboxBtn)
         await tabList.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
         await settleFramesFn(page, 2)
         await page.locator(INBOX_SKELETON_SELECTOR).first()
@@ -186,6 +186,7 @@ export async function runInboxPopoverProbes({
         messageRequests: [],
         firstVisibleMotionMs: wallClock.firstVisibleMotionMs,
         messagesPaintedMs: wallClock.messagesPaintedMs,
+        requireWallClock: wallClock.measured,
         budget: INBOX_COLD_OPEN_FLOOR_BUDGET,
       })
     },
@@ -222,9 +223,9 @@ export async function runInboxPopoverProbes({
       page.on('request', onInboxReq)
       let loadErrorCount = 0
       let skeletonCount = 0
-      let wallClock = { firstVisibleMotionMs: null, messagesPaintedMs: null }
+      let wallClock = { firstVisibleMotionMs: null, messagesPaintedMs: null, measured: false }
       try {
-        wallClock = await triggerInboxAndMeasureWallClock(page, inboxBtn, { skipHoverPrefetch: true })
+        wallClock = await triggerInboxAndMeasureWallClock(page, inboxBtn)
         await tabList.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
         await settleFramesFn(page, 2)
         await page.keyboard.press('Escape')
@@ -242,6 +243,7 @@ export async function runInboxPopoverProbes({
         messageRequests,
         firstVisibleMotionMs: wallClock.firstVisibleMotionMs,
         messagesPaintedMs: wallClock.messagesPaintedMs,
+        requireWallClock: wallClock.measured,
         budget: INBOX_TOGGLE_FLOOR_BUDGET,
       })
       attemptInboxFloors.push(inboxFloor)

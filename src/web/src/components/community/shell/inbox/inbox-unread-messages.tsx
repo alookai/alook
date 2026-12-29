@@ -5,7 +5,7 @@ import { FORUM_ARCHIVE_TAG, messagePreview, messagePreviewText } from "@alook/sh
 import { useInboxMessagesOpenTelemetry } from "@/lib/community/inbox/inbox-open-telemetry"
 import { useInboxArrivalMotion } from "@/hooks/community/use-inbox-arrival-motion"
 import { useInboxChannelMessages } from "@/hooks/community/use-inbox-channel-messages"
-import { useInboxProgressiveTail } from "@/hooks/community/use-inbox-progressive-tail"
+import { useInboxProgressiveBatch } from "@/hooks/community/use-inbox-progressive-tail"
 import { createRememberedFoldStore, useRememberedFoldGroups } from "@/hooks/community/use-remembered-fold-groups"
 import { useCanonicalIdentitiesByUserId, useCanonicalMessagesById, useChannelsByIds } from "@/lib/community-db/projections"
 import { projectForumThread } from "@/lib/community/channels/forum-feed-window"
@@ -146,14 +146,23 @@ export function InboxUnreadMessages({
     [messageChainFoldConfig, messages, unfoldableMessageIds, viewerUserId],
   )
   const effectiveAvatarSize = continuation ? 0 : 32
-  const messageKeys = useMemo(() => flattened.map(item => item.key), [flattened])
   const messagesContainerRef = useRef<HTMLDivElement | null>(null)
-  const { visibleCount, hasHiddenEarlier } = useInboxProgressiveTail(channelId, flattened.length, messagesContainerRef)
-  const visibleFlattened = useMemo(
-    () => (hasHiddenEarlier ? flattened.slice(0, visibleCount) : flattened),
-    [flattened, hasHiddenEarlier, visibleCount],
+  const { visibleCount, hasDeferredItems } = useInboxProgressiveBatch(
+    channelId,
+    flattened.length,
+    messagesContainerRef,
   )
-  useInboxArrivalMotion(channelId, messageKeys, messagesContainerRef)
+  const visibleFlattened = useMemo(
+    () => (hasDeferredItems ? flattened.slice(0, visibleCount) : flattened),
+    [flattened, hasDeferredItems, visibleCount],
+  )
+  const visibleMessageKeys = useMemo(
+    () => visibleFlattened.map((item) => item.key),
+    [visibleFlattened],
+  )
+  useInboxArrivalMotion(channelId, visibleMessageKeys, messagesContainerRef, {
+    deferredBatch: hasDeferredItems,
+  })
   useInboxMessagesOpenTelemetry({
     accessAllowed: query.accessAllowed,
     loading: query.loading,

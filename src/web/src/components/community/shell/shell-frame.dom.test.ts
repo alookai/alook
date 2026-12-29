@@ -37,6 +37,8 @@ const mocks = vi.hoisted(() => {
     desktopTabsMounts: 0,
     desktopTabsUnmounts: 0,
     desktopTabsPortalHost: { current: null as HTMLElement | null },
+    desktopTabsLoadControl: { current: null as { onFailure?: () => void } | null },
+    discoverDocumentUpdate: vi.fn(),
     lifecycle: false,
     viewerId: "viewer",
     openChanges: vi.fn(),
@@ -98,6 +100,29 @@ vi.mock("@alook/shared/mode", async (importOriginal) => ({
   ...await importOriginal<typeof import("@alook/shared/mode")>(),
   isTauri: () => mocks.desktopNative,
   isDesktop: () => mocks.desktopNative,
+}))
+vi.mock("@/lib/preloadable-lazy", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/preloadable-lazy")>()
+  return {
+    ...actual,
+    createPreloadableLazy: (...args: Parameters<typeof actual.createPreloadableLazy>) => {
+      const created = actual.createPreloadableLazy(...args)
+      const Original = created.Component
+      return {
+        ...created,
+        Component: (props: Record<string, unknown>) => {
+          if (typeof props.onBridgeChange === "function" && props.loadControl) {
+            mocks.desktopTabsLoadControl.current = props.loadControl as { onFailure?: () => void }
+          }
+          return createElement(Original as React.ComponentType<Record<string, unknown>>, props)
+        },
+      }
+    },
+  }
+})
+vi.mock("@/lib/business-schema-lifecycle", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/business-schema-lifecycle")>(),
+  discoverDocumentUpdate: (...args: unknown[]) => mocks.discoverDocumentUpdate(...args),
 }))
 vi.mock("./desktop-tabs/desktop-tabs-bundle", () => ({
   DesktopTabsHost: ({ frameHref }: { frameHref: string }) => {
@@ -1242,5 +1267,61 @@ it("registers openUserSettings uiHandler that dismisses an active Inbox extensio
   }
 })
 
+it("toggles Inbox on Cmd+I without a focused desktop slot and preserves CommunityRouteContext identity", () => {
+  const inboxState = { open: false }
+  const onInboxOpenChange = vi.fn((next: boolean) => { inboxState.open = next })
+  const prevInbox = mocks.inbox
+  mocks.inbox = {
+    get open() { return inboxState.open },
+    onOpenChange: onInboxOpenChange,
+  }
+  mocks.breakpoint.current = "desktop"
+  mocks.currentHref.current = "/c/channels/s1/c1"
+  const capturedContexts: unknown[] = []
+  function RouteContextProbe() {
+    capturedContexts.push(useCommunityRouteFrame())
+    return null
+  }
+  const view = render(
+    createElement(ShellFrame, { ...baseProps, frameHref: "/c/channels/s1/c1" }, createElement(RouteContextProbe)),
+  )
+  try {
+    const initialContext = capturedContexts.at(-1)
+    act(() => {
+      fireEvent.keyDown(window, { key: "i", metaKey: true })
+    })
+    expect(onInboxOpenChange).toHaveBeenLastCalledWith(true)
+    expect((mocks.viewProps.current.userBarExtension as { active: string }).active).toBe("inbox")
+
+    act(() => {
+      fireEvent.keyDown(window, { key: "i", metaKey: true })
+    })
+    expect(onInboxOpenChange).toHaveBeenLastCalledWith(false)
+    expect((mocks.viewProps.current.userBarExtension as { active: string }).active).toBe("none")
+    expect(capturedContexts.at(-1)).toBe(initialContext)
+  } finally {
+    view.unmount()
+    mocks.inbox = prevInbox
+  }
+})
+
+it("clears desktop tab bridge and triggers document update discovery when LazyDesktopTabsHost fails", async () => {
+  mocks.desktopNative = true
+  mocks.desktopTabsLoadControl.current = null
+  mocks.discoverDocumentUpdate.mockClear()
+  mocks.breakpoint.current = "desktop"
+  mocks.currentHref.current = "/c/channels/s1/c1"
+  const view = render(createElement(ShellFrame, { ...baseProps, frameHref: "/c/channels/s1/c1" }))
+  try {
+    expect(mocks.desktopTabsLoadControl.current?.onFailure).toBeTypeOf("function")
+    act(() => {
+      mocks.desktopTabsLoadControl.current?.onFailure?.()
+    })
+    expect(mocks.discoverDocumentUpdate).toHaveBeenCalledWith({ reloadIfClean: true, force: true })
+  } finally {
+    view.unmount()
+    mocks.desktopNative = false
+  }
+})
 
 })

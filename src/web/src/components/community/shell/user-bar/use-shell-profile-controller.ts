@@ -223,11 +223,17 @@ export function useShellProfileController({
     return peers.length === 1 ? peers[0] : null
   }, [activeDmAccess, activeDmId, currentUser.id])
   const profileUserId = profileTarget?.data.userId ?? (lookupHandle ? lookup.data?.ids[0] : undefined)
-  const isCurrentLookup = () => {
+  const lookupData = lookup.data
+  const isCurrentLookup = useCallback(() => {
     if (!lookupHandle) return true
-    const state = queryClient.getQueryState<typeof lookup.data>(["community", "user-search", lookupHandle])
-    return state?.status === "success" && !state.isInvalidated && state.data === lookup.data && state.data?.observed === true
-  }
+    const state = queryClient.getQueryState<typeof lookupData>(["community", "user-search", lookupHandle])
+    return (
+      state?.status === "success"
+      && !state.isInvalidated
+      && state.data === lookupData
+      && state.data?.observed === true
+    )
+  }, [lookupData, lookupHandle, queryClient])
   const relationshipKnown = !!profileUserId && profileUserId !== currentUser.id
     && isCurrentLookup()
     && friendsQuery.data !== undefined
@@ -237,23 +243,32 @@ export function useShellProfileController({
   const pendingRelationship = relationshipKnown && !isFriend
     ? pending.find((row) => row.userId === profileUserId)
     : undefined
-  const friendAction: ProfileFriendAction | null = !relationshipKnown || isFriend
-    ? null
-    : pendingRelationship
-      ? pendingRelationship.kind === "incoming" && !pendingRelationship.needsOwnerApproval
-        ? {
-            status: "incoming",
-            friendshipId: pendingRelationship.id,
-            pending: acceptingFriendshipId === pendingRelationship.id,
-          }
+  const friendAction = useMemo<ProfileFriendAction | null>(() => (
+    !relationshipKnown || isFriend
+      ? null
+      : pendingRelationship
+        ? pendingRelationship.kind === "incoming" && !pendingRelationship.needsOwnerApproval
+          ? {
+              status: "incoming",
+              friendshipId: pendingRelationship.id,
+              pending: acceptingFriendshipId === pendingRelationship.id,
+            }
+          : {
+              status: "outgoing",
+              friendshipId: pendingRelationship.id,
+            }
         : {
-            status: "outgoing",
-            friendshipId: pendingRelationship.id,
+            status: "none",
+            pending: sendingFriendUserId === profileUserId,
           }
-      : {
-          status: "none",
-          pending: sendingFriendUserId === profileUserId,
-        }
+  ), [
+    acceptingFriendshipId,
+    isFriend,
+    pendingRelationship,
+    profileUserId,
+    relationshipKnown,
+    sendingFriendUserId,
+  ])
   const canonicalProfile = useCanonicalCommunityProfile(profileUserId)
   const isBlockedProfile = Boolean(profileUserId && blocked.some((user) => user.userId === profileUserId))
   const isKnownOwnedBot = Boolean(
@@ -489,17 +504,23 @@ export function useShellProfileController({
     [setActivePage],
   )
 
-  const updateOwnStatus = async (statusEmoji: string | null, statusText: string | null) => {
+  const updateProfileAsync = updateProfile.mutateAsync
+  const createOrGetDmAsync = createOrGetDm.mutateAsync
+  const uploadUserAvatarMutate = uploadUserAvatar.mutate
+  const sendFriendRequestMutate = sendFriendRequest.mutate
+  const acceptFriendRequestMutate = acceptFriendRequest.mutate
+
+  const updateOwnStatus = useCallback(async (statusEmoji: string | null, statusText: string | null) => {
     const assert = source.capture()
     try {
-      await updateProfile.mutateAsync({ statusEmoji, statusText, assertActive: assert })
+      await updateProfileAsync({ statusEmoji, statusText, assertActive: assert })
       assert()
     } catch (error) {
       toastApiError(error, "Failed to update status", assert)
     }
-  }
+  }, [source, updateProfileAsync])
 
-  const profileMessage = async (userId: string, text: string) => {
+  const profileMessage = useCallback(async (userId: string, text: string) => {
     const assert = source.capture()
     assert()
     if (lookupHandle && userId === profileUserId && !isCurrentLookup()) return
@@ -519,7 +540,7 @@ export function useShellProfileController({
     let dmId = findCachedActiveDmId(queryClient, userId)
     if (!dmId) {
       try {
-        const data = await createOrGetDm.mutateAsync({ userId, assertActive: assert })
+        const data = await createOrGetDmAsync({ userId, assertActive: assert })
         assertUi()
         dmId = data.conversation.id
       } catch (error) {
@@ -546,9 +567,22 @@ export function useShellProfileController({
       void receipt.committed
     }
     router.push(`/c/me/${dmId}`)
-  }
+  }, [
+    acceptDmMessage,
+    cancelPendingNavigation,
+    createOrGetDmAsync,
+    currentUser.avatar,
+    currentUser.id,
+    currentUser.name,
+    isCurrentLookup,
+    lookupHandle,
+    profileUserId,
+    queryClient,
+    router,
+    source,
+  ])
 
-  const onUploadAvatar = () => {
+  const onUploadAvatar = useCallback(() => {
     const assert = source.capture()
     const input = document.createElement("input")
     input.type = "file"
@@ -566,15 +600,15 @@ export function useShellProfileController({
       setPendingAvatarCrop({ ...check.source, assertActive: assert })
     }
     input.click()
-  }
+  }, [avatarCropTask, setPendingAvatarCrop, source])
 
-  const onSaveProfile: ComponentProps<typeof UserSettings>["onSave"] = async (data) => {
+  const onSaveProfile = useCallback<ComponentProps<typeof UserSettings>["onSave"]>(async (data) => {
     const assert = source.capture()
-    await updateProfile.mutateAsync({ ...data, assertActive: assert })
+    await updateProfileAsync({ ...data, assertActive: assert })
     assert()
-  }
+  }, [source, updateProfileAsync])
 
-  const clearVolatileAccountState = () => {
+  const clearVolatileAccountState = useCallback(() => {
     cancelPendingNavigation()
     communityRuntime.ui.actions.reset()
     communityRuntime.ws.actions.reset()
@@ -582,24 +616,41 @@ export function useShellProfileController({
     disposeReadCoordinator(queryClient)
     disposeAccountReadStateReconciliation(queryClient)
     queryClient.clear()
-  }
+  }, [cancelPendingNavigation, communityRuntime, queryClient])
 
   const logout = useAccountSignOut()
-  const onLogout = async () => {
+  const logoutAsync = logout.mutateAsync
+  const onLogout = useCallback(() => {
     const token = captureCommunityLiveSnapshotToken(queryClient)
-    try { if (await logout.mutateAsync()) globalThis.location.replace(SIGN_OUT_ENTRY_PATH) }
-    catch (error) { toastApiError(error, "Failed to log out", () => assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined)) }
-  }
+    void logoutAsync()
+      .then((ok) => { if (ok) globalThis.location.replace(SIGN_OUT_ENTRY_PATH) })
+      .catch((error) => {
+        toastApiError(
+          error,
+          "Failed to log out",
+          () => assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined),
+        )
+      })
+  }, [logoutAsync, queryClient])
 
-  const onAccountDeleted = async () => {
+  const onAccountDeleted = useCallback(async () => {
     clearVolatileAccountState()
     setUserSettingsDirty(false)
     setEditingProfile(false)
     setRequestedSettingsTab(null)
-  }
+  }, [clearVolatileAccountState, setEditingProfile, setRequestedSettingsTab, setUserSettingsDirty])
 
-  const userSettingsProps: ComponentProps<typeof UserSettings> = {
-    onClose: () => userSettingsCloseGuard.requestClose(),
+  const {
+    confirmOpen: settingsConfirmOpen,
+    requestClose: requestSettingsClose,
+    onOpenChange: onUserSettingsOpenChange,
+    confirmDiscard: confirmSettingsDiscard,
+    cancelDiscard: cancelSettingsDiscard,
+  } = userSettingsCloseGuard
+  const onCloseUserSettings = useCallback(() => requestSettingsClose(), [requestSettingsClose])
+
+  const userSettingsProps = useMemo<ComponentProps<typeof UserSettings>>(() => ({
+    onClose: onCloseUserSettings,
     onDirtyChange: setUserSettingsDirty,
     initialTab: requestedSettingsTab ?? (billingRequested ? "billing" : "profile"),
     billingReturn,
@@ -612,13 +663,30 @@ export function useShellProfileController({
     statusText: currentUser.statusText,
     onUploadAvatar,
     onSave: onSaveProfile,
-    onLogout: () => { void onLogout() },
+    onLogout,
     onAccountDeleted,
-  }
+  }), [
+    billingRequested,
+    billingReturn,
+    currentUser.aboutMe,
+    currentUser.avatar,
+    currentUser.email,
+    currentUser.id,
+    currentUser.name,
+    currentUser.statusEmoji,
+    currentUser.statusText,
+    onAccountDeleted,
+    onCloseUserSettings,
+    onLogout,
+    onSaveProfile,
+    onUploadAvatar,
+    requestedSettingsTab,
+    setUserSettingsDirty,
+  ])
 
-  let pendingAvatarCropProps: Omit<ComponentProps<typeof ImageCropDialog>, "maskShape"> | null = null
-  if (pendingAvatarCrop) {
-    pendingAvatarCropProps = {
+  const pendingAvatarCropProps = useMemo<Omit<ComponentProps<typeof ImageCropDialog>, "maskShape"> | null>(() => {
+    if (!pendingAvatarCrop) return null
+    return {
       imageSrc: pendingAvatarCrop.src,
       originalFileName: pendingAvatarCrop.fileName,
       onCropped: (file) => {
@@ -626,7 +694,7 @@ export function useShellProfileController({
         const assert = task.assertActive
         if (avatarCropTask.get() !== task) { task.release(); return }
         try { assert() } catch { finishAvatarCrop(task); return }
-        uploadUserAvatar.mutate(
+        uploadUserAvatarMutate(
           { file, assertActive: assert },
           {
             onSuccess: () => {
@@ -642,11 +710,11 @@ export function useShellProfileController({
         finishAvatarCrop(pendingAvatarCrop)
       },
     }
-  }
+  }, [avatarCropTask, finishAvatarCrop, pendingAvatarCrop, uploadUserAvatarMutate])
 
   const addProfileFriend = useCallback((userId: string) => {
     setSendingFriendUserId(userId)
-    sendFriendRequest.mutate(
+    sendFriendRequestMutate(
       { userId },
       {
         onSuccess: () => toast("Friend request sent"),
@@ -654,11 +722,11 @@ export function useShellProfileController({
         onSettled: () => setSendingFriendUserId((current) => (current === userId ? null : current)),
       },
     )
-  }, [sendFriendRequest, setSendingFriendUserId])
+  }, [sendFriendRequestMutate, setSendingFriendUserId])
 
   const acceptProfileFriend = useCallback((friendshipId: string) => {
     setAcceptingFriendshipId(friendshipId)
-    acceptFriendRequest.mutate(
+    acceptFriendRequestMutate(
       { friendshipId },
       {
         onSuccess: () => toast("Friend request accepted"),
@@ -666,7 +734,7 @@ export function useShellProfileController({
         onSettled: () => setAcceptingFriendshipId((current) => (current === friendshipId ? null : current)),
       },
     )
-  }, [acceptFriendRequest, setAcceptingFriendshipId])
+  }, [acceptFriendRequestMutate, setAcceptingFriendshipId])
 
   const closeProfile = useCallback(() => setProfile(null), [setProfile])
   const closePreview = useCallback(() => setPreview(null), [setPreview])
@@ -683,16 +751,17 @@ export function useShellProfileController({
     setRequestedSettingsTab(typeof initialTab === "string" ? initialTab : null)
     setEditingProfile(true)
   }, [setEditingProfile, setRequestedSettingsTab])
-  const onUserSettingsOpenChange = userSettingsCloseGuard.onOpenChange
-  const userSettingsDiscardDialog = userSettingsDirty || userSettingsCloseGuard.confirmOpen
-    ? {
-        open: userSettingsCloseGuard.confirmOpen,
-        onKeepEditing: userSettingsCloseGuard.cancelDiscard,
-        onDiscard: userSettingsCloseGuard.confirmDiscard,
-      }
-    : null
+  const userSettingsDiscardDialog = useMemo(() => (
+    userSettingsDirty || settingsConfirmOpen
+      ? {
+          open: settingsConfirmOpen,
+          onKeepEditing: cancelSettingsDiscard,
+          onDiscard: confirmSettingsDiscard,
+        }
+      : null
+  ), [cancelSettingsDiscard, confirmSettingsDiscard, settingsConfirmOpen, userSettingsDirty])
 
-  return {
+  return useMemo(() => ({
     currentUser,
     openProfile,
     openOwnerProfile,
@@ -724,5 +793,37 @@ export function useShellProfileController({
     userSettingsProps,
     userSettingsDiscardDialog,
     pendingAvatarCrop: pendingAvatarCropProps,
-  }
+  }), [
+    acceptProfileFriend,
+    activePage,
+    addProfileFriend,
+    attachmentPreview,
+    canMessage,
+    closePreview,
+    closeProfile,
+    currentUser,
+    forwardedPreview,
+    friendAction,
+    onActivePageOpenChange,
+    onAttachmentPreviewOpenChange,
+    onForwardedPreviewOpenChange,
+    onUserSettingsOpenChange,
+    openOwnerProfile,
+    openPage,
+    openProfile,
+    openUserSettings,
+    pendingAvatarCropProps,
+    preview,
+    previewAttachment,
+    previewForwardedMessages,
+    previewImage,
+    profile,
+    profileHiddenScope,
+    profileMaskedStatus,
+    profileMessage,
+    updateOwnStatus,
+    userSettingsDiscardDialog,
+    userSettingsOpen,
+    userSettingsProps,
+  ])
 }

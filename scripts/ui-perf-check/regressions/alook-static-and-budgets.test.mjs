@@ -652,10 +652,23 @@ test('Alook CSS rules reject masked backdrop-filter blur and Inbox wall-clock fl
     scenario: 'popover_inbox_toggle',
     firstVisibleMotionMs: 120,
     messagesPaintedMs: 260,
+    requireWallClock: true,
     budget: INBOX_TOGGLE_FLOOR_BUDGET,
   })
   assert.deepEqual(
     slowFloor.hazards.map(h => h.ruleId),
     ['runtime-inbox-first-visible-motion-budget', 'runtime-inbox-messages-painted-budget'],
+  )
+
+  const missingWallClockFloor = analyzeInboxToggleFloor({
+    scenario: 'popover_inbox_toggle',
+    firstVisibleMotionMs: null,
+    messagesPaintedMs: null,
+    requireWallClock: true,
+    budget: INBOX_TOGGLE_FLOOR_BUDGET,
+  })
+  assert.deepEqual(
+    missingWallClockFloor.hazards.map(h => h.ruleId),
+    ['runtime-inbox-first-visible-motion-missing', 'runtime-inbox-messages-painted-missing'],
   )
 })

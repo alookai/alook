@@ -5,7 +5,7 @@ import { act, fireEvent, render } from "@/test/react-dom-harness"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import type { Msg } from "@/lib/community/models/message"
-import { INBOX_INITIAL_TAIL_ITEMS } from "@/hooks/community/use-inbox-progressive-tail"
+import { INBOX_INITIAL_VISIBLE_ITEMS } from "@/hooks/community/use-inbox-progressive-tail"
 import { InboxUnreadMessages } from "./inbox-unread-messages"
 import { ShellFrameView } from "../shell-frame-view"
 import { initialUserBarExtensionState, userBarExtensionReducer } from "../user-bar/user-bar-extension-state"
@@ -15,6 +15,12 @@ const mocks = vi.hoisted(() => ({
   hasEarlierUnread: false,
   profiles: new Map<string, { id: string; name: string; kind: "human" | "bot" }>(),
   channels: new Map<string, { id: string; serverId: string | null; type: "text" | "dm" }>(),
+  overlayCommits: 0,
+  arrivalMotion: vi.fn(),
+}))
+
+vi.mock("@/lib/community/messages/message-arrival-motion", () => ({
+  playMessageArrivalMotion: (...args: unknown[]) => mocks.arrivalMotion(...args),
 }))
 
 vi.mock("@/hooks/community/use-inbox-channel-messages", () => ({
@@ -61,7 +67,10 @@ vi.mock("../community-shell-layout", () => ({
 vi.mock("../dm-sidebar-slot", () => ({ DmSidebarSlot: () => <div data-testid="mock-dm-slot" /> }))
 vi.mock("../server-sidebar-slot", () => ({ ServerSidebarSlot: () => <div data-testid="mock-server-slot" /> }))
 vi.mock("../shell-frame-overlays", () => ({
-  ShellFrameOverlays: () => <div data-testid="mock-overlays" />,
+  ShellFrameOverlays: () => {
+    mocks.overlayCommits += 1
+    return <div data-testid="mock-overlays" />
+  },
 }))
 vi.mock("../desktop-tabs/desktop-chat-pane", () => ({
   DesktopChatPane: ({ children }: { children: React.ReactNode }) => (
@@ -135,6 +144,8 @@ beforeEach(() => {
   mocks.hasEarlierUnread = true
   mocks.profiles = new Map([["u-peer", { id: "u-peer", name: "Aria", kind: "human" }]])
   mocks.channels = new Map([["ch-heavy", { id: "ch-heavy", serverId: "srv-1", type: "text" }]])
+  mocks.overlayCommits = 0
+  mocks.arrivalMotion.mockClear()
 })
 
 afterEach(() => {
@@ -169,7 +180,7 @@ describe("Desktop Inbox open performance regressions", () => {
       )
 
       const initialRows = view.container.querySelectorAll("[data-inbox-message-key]")
-      expect(initialRows).toHaveLength(INBOX_INITIAL_TAIL_ITEMS)
+      expect(initialRows).toHaveLength(INBOX_INITIAL_VISIBLE_ITEMS)
       expect(initialRows[0]).toHaveAttribute("data-inbox-message-key", "msg:id:m-1")
       expect(initialRows[initialRows.length - 1]).toHaveAttribute("data-inbox-message-key", "msg:id:m-8")
       expect(view.container.querySelector('[data-slot="inbox-earlier-unread-banner"]')).not.toBeNull()
@@ -198,8 +209,30 @@ describe("Desktop Inbox open performance regressions", () => {
       expect(hydratedRows).toHaveLength(30)
       expect(hydratedRows[0]).toHaveAttribute("data-inbox-message-key", "msg:id:m-1")
       expect(hydratedRows[29]).toHaveAttribute("data-inbox-message-key", "msg:id:m-30")
-      // Appending below the initial 8 preserves restored scrollTop with exact 0px shift.
+      // Appending below the initial 8 preserves restored scrollTop with exact 0px shift
+      // and does not trigger arrival motion on the initial 22 hydrated rows.
       expect(mockScrollTop).toBe(80)
+      expect(mocks.arrivalMotion).not.toHaveBeenCalled()
+
+      // Subsequent live WS message (#31) after hydration animates cleanly.
+      mocks.messages = buildUnreadBurst(31)
+      view.rerender(
+        <QueryClientProvider client={qc}>
+          <CommunityDbProvider registry={registry}>
+            <div data-slot="scroll-area-viewport" data-testid="inbox-viewport">
+              <InboxUnreadMessages
+                channelId="ch-heavy"
+                channelType="text"
+                throughSeq={31}
+                mentions={[]}
+                viewerUserId="u-viewer"
+              />
+            </div>
+          </CommunityDbProvider>
+        </QueryClientProvider>,
+      )
+      expect(view.container.querySelectorAll("[data-inbox-message-key]")).toHaveLength(31)
+      expect(mocks.arrivalMotion).toHaveBeenCalledTimes(1)
       view.unmount()
     } finally {
       rafSpy.mockRestore()
@@ -230,7 +263,7 @@ describe("Desktop Inbox open performance regressions", () => {
         </QueryClientProvider>,
       )
 
-      expect(view.container.querySelectorAll("[data-inbox-message-key]")).toHaveLength(INBOX_INITIAL_TAIL_ITEMS)
+      expect(view.container.querySelectorAll("[data-inbox-message-key]")).toHaveLength(INBOX_INITIAL_VISIBLE_ITEMS)
       const viewport = view.getByTestId("inbox-viewport")
       Object.defineProperty(viewport, "scrollTop", { configurable: true, value: 0 })
       fireEvent.scroll(viewport)
@@ -243,8 +276,46 @@ describe("Desktop Inbox open performance regressions", () => {
     }
   })
 
+  it("never crops live WS messages crossing 8 -> 9 and preserves arrival motion", async () => {
+    mocks.messages = buildUnreadBurst(INBOX_INITIAL_VISIBLE_ITEMS)
+    mocks.hasEarlierUnread = false
+    const qc = new QueryClient()
+    const registry = createCommunityDbRegistry(qc, "u-viewer")
+    try {
+      const renderTree = (throughSeq: number) => (
+        <QueryClientProvider client={qc}>
+          <CommunityDbProvider registry={registry}>
+            <div data-slot="scroll-area-viewport">
+              <InboxUnreadMessages
+                channelId="ch-heavy"
+                channelType="text"
+                throughSeq={throughSeq}
+                mentions={[]}
+                viewerUserId="u-viewer"
+              />
+            </div>
+          </CommunityDbProvider>
+        </QueryClientProvider>
+      )
+      const view = render(renderTree(8))
+      expect(view.container.querySelectorAll("[data-inbox-message-key]")).toHaveLength(8)
+      expect(mocks.arrivalMotion).not.toHaveBeenCalled()
+
+      mocks.messages = buildUnreadBurst(9)
+      view.rerender(renderTree(9))
+      const rows = view.container.querySelectorAll("[data-inbox-message-key]")
+      expect(rows).toHaveLength(9)
+      expect(rows[8]).toHaveAttribute("data-inbox-message-key", "msg:id:m-9")
+      expect(mocks.arrivalMotion).toHaveBeenCalledTimes(1)
+      view.unmount()
+    } finally {
+      await registry.cleanup()
+      qc.clear()
+    }
+  })
+
   it("triggers 0 React commits on main, sidebar, and overlays when opening and closing Desktop Inbox", () => {
-    const commits = { main: 0, sidebar: 0, overlays: 0 }
+    const commits = { main: 0, sidebar: 0 }
     const onMainRender = () => { commits.main += 1 }
     const onSidebarRender = () => { commits.sidebar += 1 }
 
@@ -356,16 +427,19 @@ describe("Desktop Inbox open performance regressions", () => {
     const view = render(<Harness />)
     expect(commits.main).toBe(1)
     expect(commits.sidebar).toBe(1)
+    expect(mocks.overlayCommits).toBe(1)
 
     fireEvent.click(view.getByTestId("toggle-inbox-btn"))
     expect(view.getByTestId("mock-lazy-inbox-popover")).toBeInTheDocument()
     expect(commits.main).toBe(1)
     expect(commits.sidebar).toBe(1)
+    expect(mocks.overlayCommits).toBe(1)
 
     fireEvent.click(view.getByTestId("toggle-inbox-btn"))
     expect(view.queryByTestId("mock-lazy-inbox-popover")).toBeNull()
     expect(commits.main).toBe(1)
     expect(commits.sidebar).toBe(1)
+    expect(mocks.overlayCommits).toBe(1)
     view.unmount()
   })
 })

@@ -6,13 +6,16 @@ import { playMessageArrivalMotion } from "@/lib/community/messages/message-arriv
 type InboxArrivalSnapshot = {
   channelId: string
   seenKeys: Set<string>
+  wasDeferred: boolean
 }
 
 export function useInboxArrivalMotion(
   channelId: string,
   messageKeys: readonly string[],
   containerRef: RefObject<HTMLDivElement | null>,
+  options?: { deferredBatch?: boolean },
 ) {
+  const deferredBatch = options?.deferredBatch === true
   const snapshotRef = useRef<InboxArrivalSnapshot | null>(null)
   const runningRef = useRef(new Set<Animation>())
 
@@ -38,7 +41,14 @@ export function useInboxArrivalMotion(
       snapshotRef.current = {
         channelId,
         seenKeys: new Set(messageKeys),
+        wasDeferred: deferredBatch,
       }
+      return
+    }
+
+    if (deferredBatch || previous.wasDeferred) {
+      for (const key of messageKeys) previous.seenKeys.add(key)
+      previous.wasDeferred = deferredBatch
       return
     }
 
@@ -57,5 +67,5 @@ export function useInboxArrivalMotion(
       const visual = row.querySelector<HTMLElement>("[data-message-renderer]") ?? row
       playMessageArrivalMotion(visual, runningRef.current)
     }
-  }, [channelId, containerRef, messageKeys])
+  }, [channelId, containerRef, deferredBatch, messageKeys])
 }

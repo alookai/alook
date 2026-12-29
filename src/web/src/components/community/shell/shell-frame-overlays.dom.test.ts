@@ -416,32 +416,45 @@ describe("ShellFrameOverlays", () => {
     view.unmount()
   })
 
-  it("skips re-rendering when controller object identity churns with unchanged overlay fields", () => {
+  it("skips re-render on same controller ref while propagating billingReturn and callback updates", () => {
+    const initialSave = vi.fn()
+    const nextSave = vi.fn()
+    const firstController = makeController({
+      userSettingsProps: {
+        ...controllerData.userSettingsProps,
+        billingReturn: null,
+        onSave: initialSave,
+      },
+    })
     const view = render(createElement(ShellFrameOverlays, {
-      controller: { ...controller },
+      controller: firstController,
       breakpoint: "desktop",
     }))
-    hostProps.delete("dialog-root")
-    // Fresh controller wrapper with identical overlay state bails out cleanly.
-    view.rerender(createElement(ShellFrameOverlays, {
-      controller: { ...controller },
-      breakpoint: "desktop",
-    }))
-    expect(hostProps.has("dialog-root")).toBe(false)
+    expect(hostProps.get("user-settings")?.billingReturn).toBeNull()
+    expect(hostProps.get("user-settings")?.onSave).toBe(initialSave)
 
-    // Same controller reference also bails out.
-    const sameRef = { ...controller, editingProfile: false }
+    // Same memoized controller reference bails out cleanly via plain React.memo.
+    hostProps.delete("user-settings")
     view.rerender(createElement(ShellFrameOverlays, {
-      controller: sameRef,
+      controller: firstController,
       breakpoint: "desktop",
     }))
-    expect(hostProps.get("dialog-root")?.open).toBe(false)
-    hostProps.delete("dialog-root")
+    expect(hostProps.has("user-settings")).toBe(false)
+
+    // Updated billingReturn and refreshed source-bound onSave callback propagate immediately.
+    const nextController = makeController({
+      userSettingsProps: {
+        ...controllerData.userSettingsProps,
+        billingReturn: { status: "success" },
+        onSave: nextSave,
+      },
+    })
     view.rerender(createElement(ShellFrameOverlays, {
-      controller: sameRef,
+      controller: nextController,
       breakpoint: "desktop",
     }))
-    expect(hostProps.has("dialog-root")).toBe(false)
+    expect(hostProps.get("user-settings")?.billingReturn).toEqual({ status: "success" })
+    expect(hostProps.get("user-settings")?.onSave).toBe(nextSave)
     view.unmount()
   })
 })

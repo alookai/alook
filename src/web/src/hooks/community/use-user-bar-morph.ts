@@ -107,14 +107,7 @@ export function useUserBarMorph({
   }, [detachResizeObserver])
 
   const triggerMorph = useCallback((target: HTMLDivElement | null) => {
-    if (!openRef.current) {
-      clearWaitRaf()
-      stopActiveMorph()
-      animatedOpenRef.current = false
-      prevRectRef.current = null
-      return
-    }
-    if (!target || typeof target.animate !== "function") return
+    if (!openRef.current || !target || typeof target.animate !== "function") return
 
     const currentMode = modeKeyRef.current
     if (animatedOpenRef.current && prevModeRef.current === currentMode) {
@@ -261,14 +254,22 @@ export function useUserBarMorph({
       const waitToken = ++pendingWaitTokenRef.current
       pendingWaitTargetRef.current = target
       pendingWaitModeRef.current = currentMode
-      let remaining = MAX_POSITIONER_WAIT_FRAMES
+      let remainingMicrotasks = 1
+      let remainingFrames = MAX_POSITIONER_WAIT_FRAMES
       const step = () => {
         pendingWaitRafRef.current = null
         if (pendingWaitTokenRef.current !== waitToken || !openRef.current || cardRef.current !== target) return
-        if (remaining > 0 && isPositionerHidden(target) && typeof requestAnimationFrame === "function") {
-          remaining -= 1
-          pendingWaitRafRef.current = requestAnimationFrame(step)
-          return
+        if (isPositionerHidden(target)) {
+          if (remainingMicrotasks > 0) {
+            remainingMicrotasks -= 1
+            queueMicrotask(step)
+            return
+          }
+          if (remainingFrames > 0 && typeof requestAnimationFrame === "function") {
+            remainingFrames -= 1
+            pendingWaitRafRef.current = requestAnimationFrame(step)
+            return
+          }
         }
         pendingWaitTargetRef.current = null
         pendingWaitModeRef.current = null

@@ -595,6 +595,30 @@ function splitTopLevelWhitespace(str) {
   return tokens
 }
 
+function extractTargetCompoundSelector(selector) {
+  let depthParen = 0
+  let depthBracket = 0
+  let quote = null
+  let lastSplit = -1
+  for (let i = 0; i < selector.length; i++) {
+    const ch = selector[i]
+    if (quote) {
+      if (ch === '\\') { i += 1; continue }
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue }
+    if (ch === '(') depthParen += 1
+    else if (ch === ')') depthParen = Math.max(0, depthParen - 1)
+    else if (ch === '[') depthBracket += 1
+    else if (ch === ']') depthBracket = Math.max(0, depthBracket - 1)
+    else if (depthParen === 0 && depthBracket === 0 && /[\s>+~]/.test(ch)) {
+      lastSplit = i
+    }
+  }
+  return selector.slice(lastSplit + 1).trim() || selector.trim()
+}
+
 export function extractTransitionProperties(property, value) {
   const cleanValue = stripImportantSuffix(value)
   if (
@@ -780,28 +804,31 @@ export function analyzeCssContent(filePath, content, options = {}) {
       }
       if (ruleBlurDecl || ruleMaskDecl) {
         for (const sel of rule.selectors) {
-          if (ruleBlurDecl && !selectorBackdropBlur.has(sel.selector)) {
-            selectorBackdropBlur.set(sel.selector, ruleBlurDecl)
+          const targetKey = extractTargetCompoundSelector(sel.selector)
+          if (ruleBlurDecl && !selectorBackdropBlur.has(targetKey)) {
+            selectorBackdropBlur.set(targetKey, { decl: ruleBlurDecl, selector: sel.selector })
           }
-          if (ruleMaskDecl && !selectorMaskImage.has(sel.selector)) {
-            selectorMaskImage.set(sel.selector, ruleMaskDecl)
+          if (ruleMaskDecl && !selectorMaskImage.has(targetKey)) {
+            selectorMaskImage.set(targetKey, { decl: ruleMaskDecl, selector: sel.selector })
           }
         }
       }
     }
   }
 
-  for (const [selector, blurDecl] of selectorBackdropBlur.entries()) {
-    const maskDecl = selectorMaskImage.get(selector)
-    if (!maskDecl) continue
+  for (const [targetKey, blurEntry] of selectorBackdropBlur.entries()) {
+    const maskEntry = selectorMaskImage.get(targetKey)
+    if (!maskEntry) continue
     hazards.push({
       ruleId: 'css-masked-backdrop-blur',
       category: 'compositor-pipeline',
       severity: 'error',
       file: filePath,
-      line: Math.min(blurDecl.line, maskDecl.line),
-      selector,
-      declaration: `${blurDecl.property}: ${blurDecl.value}; ${maskDecl.property}: ${maskDecl.value}`,
+      line: Math.min(blurEntry.decl.line, maskEntry.decl.line),
+      selector: blurEntry.selector,
+      declaration:
+        `${blurEntry.decl.property}: ${blurEntry.decl.value}; `
+        + `${maskEntry.decl.property}: ${maskEntry.decl.value}`,
       reason:
         'Combining backdrop-filter: blur(...) with mask-image triggers offscreen masked backdrop '
         + 'rasterization on WebKit/Retina compositors; use a pure radial-gradient veil instead.',
