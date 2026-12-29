@@ -154,6 +154,103 @@ describe("ordinary message page",()=>{
     await act(async()=>release({id:"channel_1",type:"text",serverId:"server_1"}))
     expect(navigation.replace).not.toHaveBeenCalled()
   })
+
+  it("recovers and redirects when accessEpoch bumps after resolution before effect runs", async () => {
+    api.read
+      .mockResolvedValueOnce(currentMessageRead("channel_1"))
+      .mockResolvedValueOnce({ id: "channel_1", type: "dm", serverId: null, archived: false })
+      .mockResolvedValueOnce(currentMessageRead("channel_1"))
+      .mockResolvedValueOnce({ id: "channel_1", type: "dm", serverId: null, archived: false })
+
+    const unsubscribe = owner.client.getQueryCache().subscribe((event) => {
+      if (event.type === "updated" && event.action.type === "success") {
+        unsubscribe()
+        owner.registry.runtime.ws.actions.revokeServerAccess("unrelated_server")
+      }
+    })
+
+    try {
+      render(<MessageRoute messageId="message_1" />, { wrapper })
+      await waitFor(() => {
+        expect(navigation.replace).toHaveBeenCalledExactlyOnceWith("/c/me/channel_1?seq=1")
+      })
+      expect(api.read).toHaveBeenCalledTimes(4)
+      expect(screen.queryByRole("alert")).toBeNull()
+    } finally {
+      unsubscribe()
+    }
+  })
+
+  it("does not refetch or redirect when the account retires after resolution before effect runs", async () => {
+    api.read
+      .mockResolvedValueOnce(currentMessageRead("channel_1"))
+      .mockResolvedValueOnce({ id: "channel_1", type: "dm", serverId: null, archived: false })
+
+    const unsubscribe = owner.client.getQueryCache().subscribe((event) => {
+      if (event.type === "updated" && event.action.type === "success") {
+        unsubscribe()
+        owner.registry.runtime.lifecycle.setState((state) => ({
+          active: false,
+          generation: state.generation + 1,
+        }))
+      }
+    })
+
+    try {
+      render(<MessageRoute messageId="message_1" />, { wrapper })
+      await waitFor(() => expect(api.read).toHaveBeenCalledTimes(2))
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(api.read).toHaveBeenCalledTimes(2)
+      expect(navigation.replace).not.toHaveBeenCalled()
+    } finally {
+      unsubscribe()
+    }
+  })
+
+  it("recovers when an unrelated channelAccessScopes update lands mid-flight", async () => {
+    let releaseMessage!: (value: unknown) => void
+    api.read
+      .mockReturnValueOnce(new Promise((resolve) => { releaseMessage = resolve }))
+      .mockResolvedValueOnce(currentMessageRead("channel_1"))
+      .mockResolvedValueOnce({ id: "channel_1", type: "dm", serverId: null, archived: false })
+
+    render(<MessageRoute messageId="message_1" />, { wrapper })
+    await waitFor(() => expect(api.read).toHaveBeenCalledTimes(1))
+
+    act(() => {
+      owner.registry.runtime.ws.actions.revokeChannelAccess("other_server", "other_channel")
+    })
+    await act(async () => {
+      releaseMessage(currentMessageRead("channel_1"))
+    })
+
+    await waitFor(() => {
+      expect(navigation.replace).toHaveBeenCalledExactlyOnceWith("/c/me/channel_1?seq=1")
+    })
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("fails closed when accessEpoch bumps mid-flight and re-check returns 403", async () => {
+    let releaseMessage!: (value: unknown) => void
+    api.read
+      .mockReturnValueOnce(new Promise((resolve) => { releaseMessage = resolve }))
+      .mockRejectedValueOnce(new ApiError("Denied", 403))
+
+    render(<MessageRoute messageId="message_1" />, { wrapper })
+    await waitFor(() => expect(api.read).toHaveBeenCalledTimes(1))
+
+    act(() => {
+      owner.registry.runtime.ws.actions.revokeServerAccess("server_1")
+    })
+    await act(async () => {
+      releaseMessage(currentMessageRead("channel_1"))
+    })
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("This conversation is unavailable")
+    expect(navigation.replace).not.toHaveBeenCalled()
+  })
 })
 
 afterEach(() => { vi.unstubAllGlobals() })

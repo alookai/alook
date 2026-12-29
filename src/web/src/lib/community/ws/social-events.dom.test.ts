@@ -652,7 +652,15 @@ describe("useCommunityWs — friend + mention → invalidate", () => {
 
     fetchMock.mockImplementation((...args: unknown[]) => {
       if (String(args[0]).startsWith("/api/community/users/me/read-state")) {
-        return Promise.resolve({ revision: 7, readStates: [] })
+        return Promise.resolve({
+          revision: 7,
+          readStates: [{
+            channelId: "dm_web_2",
+            lastReadMessageId: "m_web_2",
+            lastReadAt: "2026-10-01T00:01:00.000Z",
+            lastReadSeq: 4,
+          }],
+        })
       }
       return original(...args)
     })
@@ -662,6 +670,111 @@ describe("useCommunityWs — friend + mention → invalidate", () => {
       inboxChanged: true,
       reason: "read_all",
     }))
-    await vi.waitFor(() => expect(notificationMocks.clearWeb).toHaveBeenCalledWith("u_me"))
+    await vi.waitFor(() => {
+      expect(notificationMocks.dismissWebConversation).toHaveBeenCalledWith("u_me", "dm_web_2")
+    })
+    expect(notificationMocks.clearWeb).not.toHaveBeenCalled()
+  })
+
+  it("dismisses uncached Desktop notifications via attentionScopes and DM fallback", async () => {
+    await mountHook({ viewerUserId: "u_me" })
+    const registry = getCommunityDbRegistry(capturedQueryClient)!
+    await registry.collections.attentionScopes.utils.writeUpsert({
+      scopeId: "ch_uncached_srv",
+      channelId: "ch_uncached_srv",
+      serverId: "srv_uncached",
+      parentChannelId: null,
+      ordinaryUnread: true,
+      lastUnreadSeq: 5,
+      unreadCount: 1,
+      attentionCount: 0,
+      lastAttentionSeq: null,
+    })
+    const fetchMock = getCommunityApiFetchMock()
+    const original = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((...args: unknown[]) => {
+      if (String(args[0]).startsWith("/api/community/users/me/read-state")) {
+        return Promise.resolve({
+          revision: 8,
+          readStates: [
+            {
+              channelId: "ch_uncached_srv",
+              lastReadMessageId: "m_5",
+              lastReadAt: "2026-10-01T00:00:00.000Z",
+              lastReadSeq: 5,
+            },
+            {
+              channelId: "dm_uncached",
+              lastReadMessageId: "m_2",
+              lastReadAt: "2026-10-01T00:00:00.000Z",
+              lastReadSeq: 2,
+            },
+          ],
+        })
+      }
+      return original(...args)
+    })
+
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:read_state.advanced",
+      revision: 8,
+      inboxChanged: true,
+    }))
+
+    await vi.waitFor(() => {
+      expect(notificationMocks.dismissConversation).toHaveBeenCalledWith("u_me", {
+        kind: "server",
+        serverId: "srv_uncached",
+        channelId: "ch_uncached_srv",
+      })
+      expect(notificationMocks.dismissConversation).toHaveBeenCalledWith("u_me", {
+        kind: "dm",
+        channelId: "dm_uncached",
+      })
+    })
+  })
+
+  it("reconciles and dismisses scoped read_all even when readStateClock already passed revision", async () => {
+    await mountHook({ viewerUserId: "u_me" })
+    const registry = getCommunityDbRegistry(capturedQueryClient)!
+    await registry.collections.readStateClock.utils.writeUpsert({ id: "account", revision: 9 })
+    ingestDms(registry, {
+      conversations: [dmListRowFixture({ id: "dm_stale_race", userId: "u_peer", name: "Race Peer" }, "u_me")],
+    })
+    const fetchMock = getCommunityApiFetchMock()
+    const original = fetchMock.getMockImplementation()!
+    const requestedUrls: string[] = []
+    fetchMock.mockImplementation((...args: unknown[]) => {
+      const url = String(args[0])
+      if (url.startsWith("/api/community/users/me/read-state")) {
+        requestedUrls.push(url)
+        return Promise.resolve({
+          revision: 9,
+          readStates: [{
+            channelId: "dm_stale_race",
+            lastReadMessageId: "m_12",
+            lastReadAt: "2026-10-01T00:02:00.000Z",
+            lastReadSeq: 12,
+          }],
+        })
+      }
+      return original(...args)
+    })
+
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:inbox.changed",
+      revision: 8,
+      inboxChanged: true,
+      reason: "read_all",
+    }))
+
+    await vi.waitFor(() => {
+      expect(notificationMocks.dismissConversation).toHaveBeenCalledWith("u_me", {
+        kind: "dm",
+        channelId: "dm_stale_race",
+      })
+    })
+    expect(requestedUrls).toContain("/api/community/users/me/read-state?sinceRevision=7")
+    expect(notificationMocks.clearDesktop).not.toHaveBeenCalled()
   })
 })

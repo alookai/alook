@@ -1517,4 +1517,39 @@ describe("current native conversation",()=>{
     },
   )
 
+  it("routes a cold mobile DM tap directly and triggers prewarm when targetKind is dm", async () => {
+    hookMocks.desktop = false
+    hookMocks.mobile = true
+    setRoute("/c/me/friends")
+    const owner = await createCommunityQueryOwner("viewer")
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: "offline" }), { status: 503 }))
+    vi.stubGlobal("fetch", fetchMock)
+    const clicked = {
+      notificationId: activation.notificationId,
+      messageId: "m_cold_dm",
+      targetId: "dm_cold",
+      targetKind: "dm" as const,
+      viewerUserId: "viewer",
+      seq: 9,
+    }
+    hookMocks.mobilePeek.mockResolvedValueOnce(clicked).mockResolvedValueOnce(null)
+    const wrapped = ({ children }: PropsWithChildren) => createElement(
+      CommunityTestProvider,
+      { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
+      createElement(wrapper, null, children),
+    )
+
+    const rendered = renderOwnedHook(useNotifications, { wrapper: wrapped })
+    await waitFor(() => {
+      expect(route.navigation.pushImmediate).toHaveBeenCalledExactlyOnceWith("/c/me/dm_cold?seq=9")
+    })
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining("/api/community/channels/dm_cold/messages?entry=1"),
+        expect.anything(),
+      )
+    })
+    rendered.unmount()
+  })
+
 })

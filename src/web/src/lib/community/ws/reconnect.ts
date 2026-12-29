@@ -451,10 +451,10 @@ async function reconcileForegroundReadState(
   const attentionCoveredByCoreLists = hasActiveQuery(queryClient, communityKeys.accountAttention())
   await joinOrStartForegroundRun(queryClient, "cached-read-state", "cached-read-state", async () => {
     if (!attentionCoveredByCoreLists) {
-      await reconcileAccountReadState(queryClient)
+      await reconcileAccountReadState(queryClient, { dismissAdvanced: true })
       return
     }
-    await reconcileAccountReadState(queryClient, { reconcileAttention: false })
+    await reconcileAccountReadState(queryClient, { reconcileAttention: false, dismissAdvanced: true })
     await coreListsPromise.catch(() => undefined)
     const registry = getCommunityDbRegistry(queryClient)
     if (
@@ -742,7 +742,7 @@ function policyExecutors(
       ),
     "cached-read-state": () => settleOrThrow([
       reuseOrRunForegroundTask(queryClient, "cached-read-state", "cached-read-state", async () => {
-        await reconcileAccountReadState(queryClient, { reconcileAttention: false })
+        await reconcileAccountReadState(queryClient, { reconcileAttention: false, dismissAdvanced: true })
       }),
       reconcileNotificationSettings(queryClient),
     ], "cached read-state reconciliation failed"),

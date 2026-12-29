@@ -20,10 +20,13 @@ export type MobileSystemNotificationRegistration = {
   appVersion?: string
 }
 
+type MobileSystemNotificationTargetKind = "dm" | "server"
+
 export type MobileSystemNotificationActivation = {
   notificationId: string
   messageId: string
   targetId: string
+  targetKind?: MobileSystemNotificationTargetKind
   serverId?: string
   viewerUserId?: string
   seq?: number
@@ -213,6 +216,7 @@ export function parseMobileSystemNotificationActivation(
     "notificationId",
     "messageId",
     "targetId",
+    "targetKind",
     "serverId",
     "viewerUserId",
     "seq",
@@ -228,8 +232,14 @@ export function parseMobileSystemNotificationActivation(
   }
   if (typeof value.notificationId !== "string" || !UUID.test(value.notificationId)) return null
   if (!isSafeId(value.messageId) || !isSafeId(value.targetId)) return null
+  let targetKind: MobileSystemNotificationTargetKind | undefined
+  if (value.targetKind !== undefined && value.targetKind !== null) {
+    if (value.targetKind !== "dm" && value.targetKind !== "server") return null
+    targetKind = value.targetKind
+  }
   const serverId = optionalString(value.serverId, isSafeId)
   if (serverId === false) return null
+  if (targetKind === "dm" && serverId !== undefined) return null
   const viewerUserId = optionalString(value.viewerUserId, isSafeId)
   if (viewerUserId === false) return null
   const seq = parseOptionalPositiveSeq(value.seq)
@@ -238,6 +248,7 @@ export function parseMobileSystemNotificationActivation(
     notificationId: value.notificationId.toLowerCase(),
     messageId: value.messageId,
     targetId: value.targetId,
+    ...(targetKind === undefined ? {} : { targetKind }),
     ...(serverId === undefined ? {} : { serverId }),
     ...(viewerUserId === undefined ? {} : { viewerUserId }),
     ...(seq === undefined ? {} : { seq }),

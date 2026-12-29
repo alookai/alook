@@ -149,6 +149,37 @@ describe("mobile notification native value parsing", () => {
       serverId: null,
       seq: null,
     })).toEqual(activation)
+    expect(parseMobileSystemNotificationActivation({
+      ...activation,
+      targetKind: "dm",
+      seq: 9,
+    })).toEqual({
+      ...activation,
+      targetKind: "dm",
+      seq: 9,
+    })
+    expect(parseMobileSystemNotificationActivation({
+      ...activation,
+      targetKind: "server",
+      serverId: "server_1",
+      seq: 9,
+    })).toEqual({
+      ...activation,
+      targetKind: "server",
+      serverId: "server_1",
+      seq: 9,
+    })
+    expect(parseMobileSystemNotificationActivation({
+      ...activation,
+      targetKind: null,
+    })).toEqual(activation)
+    expect(parseMobileSystemNotificationActivation({
+      ...activation,
+      targetKind: "dm",
+      serverId: "server_1",
+    })).toBeNull()
+    expect(parseMobileSystemNotificationActivation({ ...activation, targetKind: "channel" })).toBeNull()
+    expect(parseMobileSystemNotificationActivation({ ...activation, targetKind: 123 })).toBeNull()
     expect(parseMobileSystemNotificationActivation({ ...activation, serverId: "../server" })).toBeNull()
     expect(parseMobileSystemNotificationActivation({ ...activation, serverId: "" })).toBeNull()
     expect(parseMobileSystemNotificationActivation({ ...activation, serverId: 123 })).toBeNull()
