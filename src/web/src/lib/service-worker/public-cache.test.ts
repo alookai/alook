@@ -145,7 +145,17 @@ describe("public service worker cache boundary", () => {
     expect(isPublicAssetResponse(request(path), response())).toBe(false)
   })
 
-  it.each([script, "/_next/static/chunks/styles123.css", "/_next/static/media/font123.woff2", "/alook.svg", "/official-server-badge-flat.svg", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png"])("allows a public asset: %s", path => {
+  it.each([
+    script,
+    "/_next/static/chunks/styles123.css",
+    "/_next/static/media/font123.woff2",
+    "/alook.svg",
+    "/official-server-badge-flat.svg",
+    "/partner-server-badge-flat.svg",
+    "/apple-touch-icon.png",
+    "/icon-192.png",
+    "/icon-512.png",
+  ])("allows a public asset: %s", path => {
     expect(isPublicAssetPath(path)).toBe(true)
     expect(isPublicAssetRequest(request(path), origin)).toBe(true)
   })

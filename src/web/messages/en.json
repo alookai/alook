@@ -782,6 +782,8 @@
   "community_onboarding_no_agents_troubleshoot_reopen": "If you installed it while Alook was open, reopen Alook and click Refresh.",
   "community_settings_storage_saved_images_desc": "Images saved on this device so they open faster.",
   "community_settings_storage_temp_files_desc": "App data saved on this device to load chats faster.",
+  "community_shell_server_badge_official": "Official server",
+  "community_shell_server_badge_partner": "Partner server",
   "community_social_invite_badge_copy_html": "Copy HTML",
   "community_social_invite_badge_copy_markdown": "Copy Markdown",
   "community_social_invite_badge_expiring_hint": "This link expires — use a permanent link.",

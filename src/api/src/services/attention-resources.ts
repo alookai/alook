@@ -447,7 +447,8 @@ export async function readCommunityResourceBundle(
         description: row.description,
         ownerId: row.ownerId,
         icon: serverIconUrl(row),
-        official: row.official,
+        official: row.badge !== undefined ? row.badge === "official" : row.official,
+        ...("badge" in row && row.badge !== undefined ? { badge: row.badge } : {}),
         isOwner: isServerOwner(row.role),
         ...("invitePolicy" in row && row.invitePolicy ? { invitePolicy: row.invitePolicy } : {}),
         ...("privateChannelCreatePolicy" in row && row.privateChannelCreatePolicy

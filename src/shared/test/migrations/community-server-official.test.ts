@@ -6,6 +6,10 @@ import type { Database } from "../../src/db"
 import { getServer } from "../../src/db/queries/community/server"
 
 const migration = readFileSync(new URL("../../../web/migrations/0100_community_server_official.sql", import.meta.url), "utf8")
+const badgeMigration = readFileSync(
+  new URL("../../../web/migrations/0183_community_server_badge.sql", import.meta.url),
+  "utf8",
+)
 
 describe("official server migration and reads", () => {
   let sqlite: Sqlite.Database
@@ -25,6 +29,7 @@ describe("official server migration and reads", () => {
       INSERT INTO community_server (id, name, owner_id, created_at) VALUES ('existing', 'Alook', 'owner', '2026-09-10');
     `)
     sqlite.exec(migration)
+    sqlite.exec(badgeMigration)
     db = drizzle(sqlite) as unknown as Database
   })
 
@@ -36,10 +41,10 @@ describe("official server migration and reads", () => {
     expect((await getServer(db, "new"))?.official).toBe(false)
   })
 
-  it("reads manual admin updates as booleans and supports removing official status", async () => {
-    sqlite.exec("UPDATE community_server SET official = 1 WHERE id = 'existing'")
+  it("reads manual admin badge updates as official booleans and supports removing official status", async () => {
+    sqlite.exec("UPDATE community_server SET badge = 'official' WHERE id = 'existing'")
     expect((await getServer(db, "existing"))?.official).toBe(true)
-    sqlite.exec("UPDATE community_server SET official = 0 WHERE id = 'existing'")
+    sqlite.exec("UPDATE community_server SET badge = NULL WHERE id = 'existing'")
     expect((await getServer(db, "existing"))?.official).toBe(false)
   })
 

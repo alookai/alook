@@ -90,6 +90,9 @@
 /official-server-badge-flat.svg
   Cache-Control: public, max-age=300, must-revalidate
 
+/partner-server-badge-flat.svg
+  Cache-Control: public, max-age=300, must-revalidate
+
 /apple-touch-icon.png
   Cache-Control: public, max-age=300, must-revalidate
 

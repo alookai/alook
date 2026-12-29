@@ -4,6 +4,7 @@ import type {
   ChannelPostingPolicy,
   ChannelType,
   CommunityRole,
+  ServerBadge,
   ServerDefaultNotificationLevel,
   ServerPolicyScope,
   ServerRailEntry,
@@ -27,6 +28,7 @@ export type NavigationServer = {
   /** Exact direct-mention sources behind the numeric rail badge. */
   mentionSources?: Array<{ channelId: string; count: number; lastSeq: number }>
   official?: boolean
+  badge?: ServerBadge | null
   isOwner?: boolean
   role?: CommunityRole
   memberId?: string
@@ -89,6 +91,7 @@ export type ServerDetail = {
   description: string
   icon: string | null
   official?: boolean
+  badge?: ServerBadge | null
   ownerId: string
   invitePolicy?: ServerPolicyScope
   privateChannelCreatePolicy?: ServerPolicyScope

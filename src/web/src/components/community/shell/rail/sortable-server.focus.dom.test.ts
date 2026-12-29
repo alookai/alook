@@ -105,11 +105,19 @@ describe("SortableServer stable menu trigger", () => {
     expect(current.activate).toHaveBeenCalledTimes(1)
   })
 
-  it("announces official status without changing ordinary server labels", () => {
+  it("announces official and partner badges without changing ordinary server labels", () => {
     const ordinary = renderServer()
     expect(ordinary.button()).toHaveAccessibleName("A")
     const official = renderServer(false, 0, true)
     expect(official.button()).toHaveAccessibleName("A, Official server")
+    const partner = renderServer(false, 0, false, {
+      server: { ...server, badge: "partner" as const },
+    })
+    expect(partner.button()).toHaveAccessibleName("A, Partner server")
+    const cleared = renderServer(false, 0, true, {
+      server: { ...server, official: true, badge: null },
+    })
+    expect(cleared.button()).toHaveAccessibleName("A")
   })
 
   it("keeps the exact icon button focused when first focus activates menu content", () => {

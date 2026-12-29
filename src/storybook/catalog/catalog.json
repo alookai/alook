@@ -14744,6 +14744,12 @@
       "source": "src/storybook/stories/business/navigation.stories.tsx"
     },
     {
+      "id": "web-business-navigation--server-badges",
+      "title": "Web/Business/Navigation",
+      "name": "Server Badges",
+      "source": "src/storybook/stories/business/navigation.stories.tsx"
+    },
+    {
       "id": "web-business-open-artifact--cards",
       "title": "Web/Business/Open Artifact",
       "name": "Cards",

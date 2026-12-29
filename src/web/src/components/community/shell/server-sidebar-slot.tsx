@@ -502,6 +502,7 @@ function ServerSidebar({
     serverName: currentServer?.name ?? "",
     serverIcon: currentServer?.icon ?? null,
     official: currentServer?.official ?? false,
+    badge: currentServer?.badge ?? null,
     activeChannel: currentChannelMeta?.parentChannelId ?? currentChannelId ?? "",
     isAdmin,
     canInvite,

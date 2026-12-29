@@ -12,6 +12,10 @@ export function RailServerIcon({ server, active }: { server: NavigationServer; a
           ? active ? "bg-primary text-primary-foreground" : "bg-card group-hover/server:bg-primary group-hover/server:text-primary-foreground"
           : "text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.35)] group-hover/server:brightness-110",
       ].join(" ")} />
-    <OfficialServerBadge official={server.official} className="absolute -left-1 -top-1 z-2" />
+    <OfficialServerBadge
+      badge={server.badge}
+      official={server.official}
+      className="absolute -left-1 -top-1 z-2"
+    />
   </>
 }

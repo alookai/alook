@@ -186,3 +186,54 @@ it("renders role-gated empty server state and empty category interior Add channe
   expect(memberEmptyCategory.queryByRole("button", { name: "Add channel" })).toBeNull()
   memberEmptyCategory.unmount()
 })
+
+it("renders Partner and Official badges in the channel sidebar server header", async () => {
+  const { client, registry } = await createCommunityQueryOwner()
+  function BadgedSidebar({
+    badge,
+    official,
+  }: {
+    badge?: "official" | "partner" | null
+    official?: boolean
+  }) {
+    const tree = useChannelTree([])
+    return (
+      <ChannelSidebar
+        tree={tree}
+        serverName="Partner HQ"
+        serverId="srv_partner"
+        badge={badge}
+        official={official}
+        activeChannel=""
+        setActiveChannel={vi.fn()}
+        isAdmin={false}
+      />
+    )
+  }
+
+  const partnerView = render(
+    <CommunityTestProvider client={client} registry={registry}>
+      <CurrentUserProvider
+        initialUser={{ id: "viewer", email: "viewer@example.test", name: "Viewer", avatar: "V" }}
+      >
+        <BadgedSidebar badge="partner" />
+      </CurrentUserProvider>
+    </CommunityTestProvider>,
+  )
+  const partnerBadge = partnerView.getByRole("img", { name: "Partner server" })
+  expect(partnerBadge).toHaveAttribute("src", "/partner-server-badge-flat.svg")
+  partnerView.unmount()
+
+  const officialView = render(
+    <CommunityTestProvider client={client} registry={registry}>
+      <CurrentUserProvider
+        initialUser={{ id: "viewer", email: "viewer@example.test", name: "Viewer", avatar: "V" }}
+      >
+        <BadgedSidebar badge="official" official />
+      </CurrentUserProvider>
+    </CommunityTestProvider>,
+  )
+  const officialBadge = officialView.getByRole("img", { name: "Official server" })
+  expect(officialBadge).toHaveAttribute("src", "/official-server-badge-flat.svg")
+  officialView.unmount()
+})

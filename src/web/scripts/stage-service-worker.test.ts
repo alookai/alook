@@ -82,6 +82,7 @@ describe("complete build shell and worker staging", () => {
       "public/contact/gus-photo.jpeg",
       "public/alook.svg",
       "public/official-server-badge-flat.svg",
+      "public/partner-server-badge-flat.svg",
       "public/apple-touch-icon.png",
       "public/icon-192.png",
       "public/icon-512.png",

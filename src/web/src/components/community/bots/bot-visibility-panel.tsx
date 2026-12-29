@@ -23,6 +23,7 @@ import {
 } from "@/hooks/community/use-server-preferences"
 import { useServers } from "@/hooks/community/use-servers"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import type { ServerBadge } from "@alook/shared/community-resources"
 import { tid } from "@/lib/community/testids"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 
@@ -32,6 +33,7 @@ export interface BotVisibilityServerItem {
   readonly initial: string
   readonly icon?: string | null
   readonly official?: boolean
+  readonly badge?: ServerBadge | null
   readonly hideMyBots: boolean
   readonly allowBotInPrivateWithoutOwner: boolean
   readonly botAccessMode?: BotAccessMode
@@ -92,6 +94,7 @@ export function BotVisibilityPanel({
         initial: server.initial,
         icon: server.icon,
         official: server.official,
+        badge: server.badge,
         tooltip: formatServerTooltip(server),
       })),
     [servers],
@@ -204,6 +207,7 @@ export function BotVisibilityView({
           initial: server.initial,
           icon: server.icon,
           official: server.official,
+          badge: server.badge,
           hideMyBots: pref?.hideMyBots ?? true,
           allowBotInPrivateWithoutOwner: pref?.allowBotInPrivateWithoutOwner ?? false,
           botAccessMode: pref?.botAccessMode ?? "read_write",
