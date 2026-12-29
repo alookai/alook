@@ -1,5 +1,6 @@
 import {
   canonicalCommunityUserImage,
+  messagePreviewCoreText,
   messagePreviewText,
   stripPiiRedactionEmbeds,
   type CommunityMessageAttachment,
@@ -103,8 +104,8 @@ function clip(text: string | null | undefined, max: number): string | null {
 }
 
 function extractTitle(content: string | null | undefined): string {
-  const firstLine = (content ?? "").split(/\r?\n/).map((line) => line.trim()).find(Boolean)
-  return clip(firstLine, 120) ?? "Untitled task"
+  const preview = messagePreviewCoreText({ content }, { multiline: true, maxLines: 1, maxLineLength: 120 })
+  return preview || "Untitled task"
 }
 
 function formatAvatar(u: UserAvatarInput): string {

@@ -705,4 +705,27 @@ describe("ForwardedMessageCard", () => {
       }
     },
   )
+
+  it("sanitizes custom syntax and markdown inside forwarded compact preview rows", () => {
+    const leakyCard: ForwardedMessageEmbed = {
+      kind: "forwarded_message",
+      sourceKind: "channel",
+      sourceLabel: "#general",
+      items: [
+        {
+          authorId: "u1",
+          authorName: "Alice",
+          content: '<!-- c --> **Ship** [[> #12 "quote"]] ||secret|| [alook-ui](x) @Bob#1234 $$a + b$$',
+          createdAt: "2026-12-29T10:00:00.000Z",
+        },
+      ],
+    }
+    const view = render(<ForwardedMessageCard card={leakyCard} />)
+    const row = view.container.querySelector('[data-slot="forwarded-preview-row"]')
+    expect(row?.textContent).toContain("Ship “quote” [Spoiler] @Bob Math: a + b")
+    expect(row?.textContent).not.toContain("secret")
+    expect(row?.textContent).not.toContain("alook-ui")
+    expect(row?.textContent).not.toContain("#1234")
+    view.unmount()
+  })
 })

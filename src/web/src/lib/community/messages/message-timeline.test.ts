@@ -380,6 +380,27 @@ describe("selectTimelineTailReplies & preview formatting", () => {
     expect(formatTimelineMessagePreview(makeMsg("empty", { content: "   " }))).toEqual({
       text: "Referenced message",
     })
+    const sixSyntaxPreview = formatTimelineMessagePreview(
+      makeMsg("six", {
+        content: [
+          '[[> #7 "quoted"]]',
+          "||secret|| <!-- hidden --> [alook-html-preview](missing) [alook-ui](missing)",
+          "Ping @Alice#1234 $$x + y$$",
+        ].join("\n"),
+      }),
+    )
+    expect(sixSyntaxPreview.text).toBe("“quoted”\n[Spoiler]\nPing @Alice Math: x + y")
+    expect(sixSyntaxPreview.text).not.toContain("secret")
+    expect(sixSyntaxPreview.text).not.toContain("hidden")
+    expect(sixSyntaxPreview.text).not.toContain("alook-")
+    expect(
+      formatTimelineMessagePreview(
+        makeMsg("page_only", {
+          content: "",
+          pages: [{ kind: "alook_page", id: "p1", type: "docs", title: "Design Doc" }],
+        }),
+      ),
+    ).toEqual({ text: "Design Doc" })
   })
 
   it("shows all replies on short chains with 0 hidden, separates inline vs thread counts, and hides oldest middle replies first under max height", () => {

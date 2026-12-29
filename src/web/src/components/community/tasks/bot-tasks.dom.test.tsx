@@ -280,6 +280,18 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(
       formatTaskPlainText('@Alli#6011 [[> #14560 "Ship **bold** `pill`"]]', ["Alli"]),
     ).toBe("“Ship bold pill”")
+    expect(
+      formatTaskPreviewText(
+        "@Alli#6011 <!-- note --> **Bold** ||secret|| [alook-ui](m1) [alook-html-preview](m2) $$x + y$$ `code`",
+        ["Alli"],
+      ),
+    ).toBe("**Bold** [Spoiler] Math: x + y `code`")
+    expect(
+      formatTaskPlainText(
+        "@Alli#6011 <!-- note --> **Bold** ||secret|| [alook-ui](m1) $$x + y$$ `code`",
+        ["Alli"],
+      ),
+    ).toBe("Bold [Spoiler] Math: x + y code")
     expect(formatTaskBlockerLabel([])).toBe("")
     expect(formatTaskBlockerLabel([{ name: "Gus" }])).toBe("Gus")
     expect(formatTaskBlockerLabel([{ name: "Gus" }, { name: "Jordan" }])).toBe("Gus +1")

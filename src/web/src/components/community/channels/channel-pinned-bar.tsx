@@ -49,8 +49,7 @@ function trackPinned(action: "open" | "jump" | "unpin") {
 }
 
 function pinnedPreview(message: Msg): string {
-  const text = messagePreviewText(message.content?.trim() ? { content: message.content } : message)
-  return text || message.pages?.[0]?.title || "Pinned message"
+  return messagePreviewText(message) || "Pinned message"
 }
 
 function authorOf(message: Msg, profiles: ReadonlyMap<string, CommunityProfile>) {

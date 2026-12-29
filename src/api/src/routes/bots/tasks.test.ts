@@ -602,7 +602,13 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
         {
           botId: "bot_1", channelId: "ch_1", messageId: "msg_hold", messageAuthorIsVisibleBot: 0, note: "Deferred to Q2", blocked: 0, hold: 1, holdBy: '["owner_1"]',
           createdAt: "2026-12-22T01:01:00.000Z", updatedAt: "2026-12-22T01:09:00.000Z",
-          messageContent: "Deferred billing export", messageSeq: 43, messageCreatedAt: "2026-12-22T00:59:00.000Z",
+          messageContent: [
+            "<!-- hidden -->",
+            '||secret|| [[> #7 "ship"]] @Alice#1234 [alook-ui](x) $$a + b$$',
+            "Second line",
+          ].join("\n"),
+          messageSeq: 43,
+          messageCreatedAt: "2026-12-22T00:59:00.000Z",
           authorId: "u_nina", authorName: null, authorImage: null, authorAvatarVersion: null,
           channelName: "design-review", channelType: "text", serverId: "srv_1", parentChannelId: null,
         },
@@ -709,6 +715,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     expect(listBody.tasks[0]!.title.length).toBeLessThanOrEqual(120)
     expect(listBody.tasks[0]!.latestNote!.length).toBeLessThanOrEqual(280)
     expect(listBody.tasks[2]!.title).toBe("Untitled task")
+    expect(listBody.tasks[3]!.title).toBe("[Spoiler] “ship” @Alice Math: a + b")
     // Owned bots ONLY: bot_1 (blocked) + bot_2 (done via recentDoneEvents); foreign peer excluded
     expect(listBody.tasks[0]!.participants.map((p) => [p.botId, p.status])).toEqual([["bot_1", "blocked"], ["bot_2", "done"]])
     expect(listBody.tasks[0]!.participants.some((p) => p.botId === "bot_foreign_peer")).toBe(false)

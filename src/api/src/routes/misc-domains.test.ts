@@ -117,7 +117,12 @@ vi.mock("@alook/shared/db", () =>
     communityAgentInbox: { resolveUnreadNoticeChannel: vi.fn(async () => "/Studio#0042/general") },
     communityMessage: {
       getMessageIdentityByChannelAndSeq: m.getMessageIdentityByChannelAndSeq,
-      getMessagesByIdsInChannels: vi.fn(async () => [{ id: "msg_1", channelId: "ch_1", seq: 1, content: "Hello" }]),
+      getMessagesByIdsInChannels: vi.fn(async () => [{
+        id: "msg_1",
+        channelId: "ch_1",
+        seq: 1,
+        content: '<!-- c --> ||secret|| [[> #4 "ship"]] @Alice#1234 [alook-ui](x) $$a + b$$',
+      }]),
     },
     communityUserProfile: { getPublicProfileForViewer: m.getPublicProfileForViewer },
     communityFunnelAnalytics: { claimPendingEvents: m.claimPendingEvents },
@@ -339,7 +344,10 @@ describe("community misc routes (invites, devices, schedule, channel-ref, share-
     ])
 
     m.getScheduleEventById.mockResolvedValue({ event: storedEvent, latestRun: null })
-    expect((await req.bot("GET", "/api/community/schedule/events/ev_1", { bearer: "crk_valid", env })).status).toBe(200)
+    const getEventRes = await req.bot("GET", "/api/community/schedule/events/ev_1", { bearer: "crk_valid", env })
+    expect(getEventRes.status).toBe(200)
+    const getEventBody = (await getEventRes.json()) as { event: { sourceMessage: { preview: string | null } } }
+    expect(getEventBody.event.sourceMessage.preview).toBe("[Spoiler] “ship” @Alice Math: a + b")
 
     m.updateScheduleEvent.mockResolvedValue({ ok: true, event: storedEvent, latestRun: null })
     expect((await req.bot("PATCH", "/api/community/schedule/events/ev_1", {

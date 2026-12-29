@@ -1,4 +1,23 @@
-import { expandScheduleOccurrences, formatCanonicalMessageRef, formatHandle, isValidIanaTimeZone, normalizeRecurrence, parseFullMessageRef, SCHEDULE_DEFAULT_DURATION_MINUTES, SCHEDULE_MAX_RANGE_MS, type ScheduleActorSummary, type ScheduleEvent, type ScheduleLastExecution, type ScheduleOccurrence, type ScheduleOccurrenceRunMeta, type ScheduleRecurrence, type ScheduleSourceMessage, type StoredScheduleEvent, type StoredScheduleRun } from "@alook/shared"
+import {
+  expandScheduleOccurrences,
+  formatCanonicalMessageRef,
+  formatHandle,
+  isValidIanaTimeZone,
+  messagePreviewCoreText,
+  normalizeRecurrence,
+  parseFullMessageRef,
+  SCHEDULE_DEFAULT_DURATION_MINUTES,
+  SCHEDULE_MAX_RANGE_MS,
+  type ScheduleActorSummary,
+  type ScheduleEvent,
+  type ScheduleLastExecution,
+  type ScheduleOccurrence,
+  type ScheduleOccurrenceRunMeta,
+  type ScheduleRecurrence,
+  type ScheduleSourceMessage,
+  type StoredScheduleEvent,
+  type StoredScheduleRun,
+} from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import type { ApiCommunityActor } from "../types"
 import { requireChannelMember, requireDMAccess } from "./permissions"
@@ -74,9 +93,7 @@ function toLastExecution(
 
 function summarizeMessagePreview(content: string | null | undefined): string | null {
   if (!content) return null
-  const compact = content.replace(/\s+/g, " ").trim()
-  if (!compact) return null
-  return compact.length > 140 ? `${compact.slice(0, 140)}…` : compact
+  return messagePreviewCoreText({ content }, { maxLineLength: 140 }) || null
 }
 
 export async function hydrateScheduleEvents(

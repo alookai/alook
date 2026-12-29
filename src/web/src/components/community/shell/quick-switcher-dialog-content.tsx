@@ -10,6 +10,7 @@ import {
   useSyncExternalStore,
   type RefObject,
 } from "react"
+import { messagePreviewText } from "@alook/shared"
 import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/react-query"
 import { useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
@@ -724,7 +725,7 @@ function ConnectedQuickSwitcherBody({
           const opener = channel.parentMessageId
             ? registry.collections.messages.get(channel.parentMessageId)
             : undefined
-          const title = (channel.name?.trim() || opener?.content?.replace(/\s+/g, " ").trim().slice(0, 72) || "")
+          const title = channel.name?.trim() || (opener ? messagePreviewText(opener, { maxLineLength: 72 }) : "")
           if (!title) continue
           seenChannels.add(channel.id)
           out.push({
