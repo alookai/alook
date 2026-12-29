@@ -191,6 +191,9 @@ const AppearancePaletteSection = memo(function AppearancePaletteSection({
   )
 })
 
+const SETTINGS_ROW_CLASS =
+  "flex min-h-12 flex-col items-start gap-2 px-2.5 py-2 @md:flex-row @md:items-center @md:justify-between @md:gap-3 @md:px-4"
+
 const AppearanceSettingsForm = memo(function AppearanceSettingsForm({
   mounted,
   activeStyle,
@@ -202,27 +205,22 @@ const AppearanceSettingsForm = memo(function AppearanceSettingsForm({
   const activeScaleId: TextScaleId = mounted ? scaleId : "default"
 
   return (
-    <Card className="gap-0 bg-card/40 py-1.5" data-slot="appearance-settings-group">
-      <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-2.5 py-2 sm:px-4">
-        <Label id="appearance-text-size-label">Text size</Label>
+    <Card className="@container gap-0 bg-card/40 py-1.5" data-slot="appearance-settings-group">
+      <div className={SETTINGS_ROW_CLASS}>
+        <Label id="appearance-text-size-label" className="shrink-0">Text size</Label>
         <Tabs
           value={activeScaleId}
           onValueChange={(nextValue) => setScaleId(nextValue as TextScaleId)}
-          className="max-sm:w-full"
+          className="max-w-full"
         >
           <TabsList
             scrollable
             size="sm"
             aria-labelledby="appearance-text-size-label"
-            scrollClassName="max-sm:w-full"
-            className="min-w-full sm:min-w-0 max-sm:justify-between max-sm:gap-0"
+            scrollClassName="max-w-full"
           >
             {textScaleOptions.map((option) => (
-              <TabsTrigger
-                key={option.id}
-                value={option.id}
-                className="max-sm:flex-auto max-sm:group-data-[size=sm]/tabs-list:px-1"
-              >
+              <TabsTrigger key={option.id} value={option.id}>
                 {option.label}
               </TabsTrigger>
             ))}
@@ -230,8 +228,8 @@ const AppearanceSettingsForm = memo(function AppearanceSettingsForm({
         </Tabs>
       </div>
 
-      <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-2.5 py-2 sm:px-4">
-        <Label id="appearance-style-label">Style</Label>
+      <div className={SETTINGS_ROW_CLASS}>
+        <Label id="appearance-style-label" className="shrink-0">Style</Label>
         <Tabs
           value={activeStyle}
           onValueChange={(nextValue) => {
@@ -242,8 +240,14 @@ const AppearanceSettingsForm = memo(function AppearanceSettingsForm({
               syncThemeColorToVisibleBackground()
             })
           }}
+          className="max-w-full"
         >
-          <TabsList size="sm" aria-labelledby="appearance-style-label">
+          <TabsList
+            scrollable
+            size="sm"
+            aria-labelledby="appearance-style-label"
+            scrollClassName="max-w-full"
+          >
             {STYLE_OPTIONS.map((option) => (
               <TabsTrigger
                 key={option.id}

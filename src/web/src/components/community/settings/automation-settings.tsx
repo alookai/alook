@@ -186,7 +186,7 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
         <Button type="button" variant="ghost" className={`${control} -ml-2 justify-start gap-2 px-2`} aria-expanded={advanced} aria-controls="automation-rate-limits" onClick={() => setAdvanced(!advanced)} disabled={pending}>
           <ChevronDown className={`size-4 transition-transform ${advanced ? "rotate-180" : ""}`} />Advanced
         </Button>
-        {advanced ? <fieldset id="automation-rate-limits" className="space-y-4" disabled={pending}>
+        {advanced ? <fieldset id="automation-rate-limits" className="@container space-y-4" disabled={pending}>
           <legend className="mb-2 text-sm font-medium">Request limits</legend>
           <p className="text-xs leading-5 text-muted-foreground">
             Cap how often a script can run each action (default {AUTOMATION_PERMISSION_LIMITS.hour}/hour). Full app access
@@ -196,14 +196,14 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
             const policy = policies[index]
             if (!policy.enabled) return null
             if (fixedPerMinute !== undefined) {
-              return <div key={permission} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+              return <div key={permission} className="flex flex-col gap-1.5 @md:flex-row @md:items-center @md:justify-between @md:gap-3">
                 <span className="min-w-0 flex-1 text-sm">{label}</span>
                 <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
                   {`Fixed ${fixedPerMinute}/min`}
                 </span>
               </div>
             }
-            return <div key={permission} className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-4">
+            return <div key={permission} className="flex flex-col gap-1.5 @md:flex-row @md:items-center @md:justify-between @md:gap-3">
               <span className="min-w-0 flex-1 text-sm">{label}</span>
               <div className="flex shrink-0 items-center gap-2">
                 <Input type="number" aria-label={`${label} request limit`} className={`${control} w-24 font-mono tabular-nums`} min={1} max={AUTOMATION_PERMISSION_LIMITS[policy.period]} step={1} required value={policy.limit} onChange={(event) => updatePolicy(index, { limit: event.target.value })} />
