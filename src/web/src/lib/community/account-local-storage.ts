@@ -1,6 +1,7 @@
 import { notifyAccountStorageReset } from "@/lib/account-storage-reset"
 import { mediaCache } from "@/lib/media-cache"
 import { clearAnalyticsAccountState } from "@/lib/analytics-foundation"
+import { clearFirstTouchAttribution } from "@/lib/first-touch-attribution"
 import { clearPendingComposerDrafts } from "./messages/composer-draft"
 import { lastCommunityRouteKey } from "./navigation/last-community-route"
 import { resetNavigationMemoryCache } from "./navigation/navigation-memory"
@@ -139,6 +140,7 @@ function readSessionStorage(): Storage | null {
 
 export function clearAccountLocalStorage(accountId?: string | null): void {
   clearPendingComposerDrafts()
+  clearFirstTouchAttribution()
   const storage = readLocalStorage()
   const session = readSessionStorage()
   if (!storage && !session) return

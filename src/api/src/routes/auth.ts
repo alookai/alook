@@ -23,6 +23,7 @@ import { getPrimaryDb } from "../services/db"
 import { extractNormalizedEmailDomain } from "../services/disposable-email"
 import {
   copySetCookieHeaders,
+  nativeClientType,
   nativeOauthExchangeSchema,
   nativeOauthJson,
   nativeOauthProofSchema,
@@ -514,7 +515,8 @@ export const authRoutes = new Hono<AppEnv>()
     }
 
     const MOBILE_SIGNIN_RETRY_ATTRIBUTION_WINDOW_MS = 30 * 60 * 1000
-    const isMobilePlatform = consumed.platform === "ios" || consumed.platform === "android"
+    const nativeClient = nativeClientType(consumed.platform)
+    const isMobilePlatform = nativeClient === "mobile"
     if (verifiedUserId && (consumed.authKind === "signup" || isMobilePlatform)) {
       const isSignup = consumed.authKind === "signup"
       const createdAtMs = verifiedUserCreatedAt instanceof Date
@@ -526,7 +528,6 @@ export const authRoutes = new Hono<AppEnv>()
         || !Number.isFinite(createdAtMs)
         || Date.now() - createdAtMs <= MOBILE_SIGNIN_RETRY_ATTRIBUTION_WINDOW_MS
       if (withinMobileRetryWindow) {
-        const nativeClient = isMobilePlatform ? "mobile" : "desktop"
         try {
           await queries.productAnalytics.enrichUserAttribution(db, {
             userId: verifiedUserId,

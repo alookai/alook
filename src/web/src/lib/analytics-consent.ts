@@ -220,6 +220,7 @@ export function applyGoogleConsent(
 let pendingConsentSave = Promise.resolve()
 
 export function persistAnalyticsConsent(decision: AnalyticsConsentDecision): Promise<void> {
+  if (decision === "denied") clearLandingAttribution()
   const save = pendingConsentSave.then(async () => {
     const response = await fetch("/api/privacy/analytics-consent", {
       method: "POST",
@@ -236,6 +237,7 @@ export function persistAnalyticsConsent(decision: AnalyticsConsentDecision): Pro
 
 export function announceAnalyticsConsent(decision: AnalyticsConsentDecision): void {
   if (typeof window === "undefined") return
+  if (decision === "denied") clearLandingAttribution()
   window.dispatchEvent(new CustomEvent<AnalyticsConsentDecision>(
     ANALYTICS_CONSENT_CHANGE_EVENT,
     { detail: decision },

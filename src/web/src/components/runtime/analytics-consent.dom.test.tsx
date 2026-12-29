@@ -374,6 +374,7 @@ describe("AnalyticsConsent", () => {
   ])("skips consent POST and scripts inside $label", async ({ url, readTop }) => {
     route.pathname = url.split("?", 1)[0]!
     window.history.replaceState({}, "", url)
+    clearCookies()
     const fetcher = vi.fn(successfulFetch("granted"))
     vi.stubGlobal("fetch", fetcher)
     await withWindowTopOverride(readTop, async () => {

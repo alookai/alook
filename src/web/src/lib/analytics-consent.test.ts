@@ -403,4 +403,30 @@ describe("embedded analytics context gating", () => {
       },
     ])
   })
+
+  it("synchronously clears first-touch storage and expires alook_ft when consent switches to denied", async () => {
+    const local = createMemoryStorage()
+    const session = createMemoryStorage()
+    const cookieWrites: string[] = []
+    local.setItem("alook:first-touch-v1", JSON.stringify({ firstLandingPage: "/pricing" }))
+    vi.stubGlobal("window", {
+      location: new URL("https://alook.ai/privacy"),
+      localStorage: local,
+      sessionStorage: session,
+      dispatchEvent: vi.fn(),
+    })
+    vi.stubGlobal("document", {
+      get cookie() { return cookieWrites.at(-1) ?? "alook_ft=existing" },
+      set cookie(value: string) { cookieWrites.push(value) },
+    })
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(
+      JSON.stringify({ decision: "denied" }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    )))
+
+    const pending = persistAnalyticsConsent("denied")
+    expect(local.getItem("alook:first-touch-v1")).toBeNull()
+    expect(cookieWrites).toContain("alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure")
+    await pending
+  })
 })

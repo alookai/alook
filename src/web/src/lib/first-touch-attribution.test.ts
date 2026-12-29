@@ -1,4 +1,9 @@
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
+import {
+  FIRST_TOUCH_COOKIE,
+  extractRawCookieValue,
+  parseFirstTouchCookie,
+} from "@alook/shared/attribution-validation"
 import { COMMUNITY_CONTRACT_HEADER } from "@alook/shared/community-contract"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { postFirstHumanMessage, postSignupAttribution } from "./alook-sdk-keepalive"
@@ -25,10 +30,20 @@ function createMemoryStorage(): Storage {
 
 describe("first-touch-attribution", () => {
   let storage: Storage
+  let cookieWrites: string[]
 
   beforeEach(() => {
     storage = createMemoryStorage()
-    vi.stubGlobal("window", { localStorage: storage })
+    cookieWrites = []
+    vi.stubGlobal("window", {
+      localStorage: storage,
+      location: { protocol: "https:" },
+    })
+    const doc = {
+      get cookie() { return cookieWrites.at(-1) ?? "" },
+      set cookie(value: string) { cookieWrites.push(value) },
+    }
+    vi.stubGlobal("document", doc)
   })
 
   afterEach(() => {
@@ -119,6 +134,66 @@ describe("first-touch-attribution", () => {
       consentDenied: true,
     })
     expect(readFirstTouchAttribution()).toBeNull()
+    expect(cookieWrites.at(-1)).toBe("alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure")
+  })
+
+  it(
+    "mirrors alook_ft cookie on valid first-touch, suppresses on native/denied/invalid path, and expires on clear",
+    () => {
+    recordFirstTouchAttribution({
+      pathname: "/blog/openclaw/",
+      isPublicPath: true,
+      searchParams: new URLSearchParams("utm_source=chatgpt&utm_medium=referral"),
+      referrer: "https://chatgpt.com/c/private",
+      origin: "https://alook.ai",
+    })
+    expect(cookieWrites).toHaveLength(1)
+    expect(cookieWrites[0]).toMatch(
+      /^alook_ft=[^;]+; Path=\/; Max-Age=7776000; SameSite=Lax; Secure$/,
+    )
+    const raw = extractRawCookieValue(cookieWrites[0]!.split(";", 1)[0]!, FIRST_TOUCH_COOKIE)
+    expect(parseFirstTouchCookie(raw)).toEqual(readFirstTouchAttribution())
+
+    clearFirstTouchAttribution()
+    expect(cookieWrites.at(-1)).toBe("alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure")
+
+    cookieWrites.length = 0
+    recordFirstTouchAttribution({
+      pathname: "/blog/bad\r\npath",
+      isPublicPath: true,
+      referrer: "https://google.com",
+      origin: "https://alook.ai",
+    })
+    expect(readFirstTouchAttribution()).toBeNull()
+    expect(cookieWrites).toEqual([])
+
+    recordFirstTouchAttribution({
+      pathname: "/pricing",
+      isPublicPath: true,
+      referrer: "https://google.com",
+      origin: "https://alook.ai",
+    })
+    recordFirstTouchAttribution({
+      pathname: "/pricing",
+      isPublicPath: true,
+      referrer: "https://google.com",
+      origin: "https://alook.ai",
+      isNative: true,
+    })
+    expect(readFirstTouchAttribution()).toBeNull()
+    expect(cookieWrites.at(-1)).toBe("alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure")
+
+    cookieWrites.length = 0
+    vi.stubGlobal("window", { localStorage: storage, location: { protocol: "http:" } })
+    recordFirstTouchAttribution({
+      pathname: "/pricing",
+      isPublicPath: true,
+      referrer: "https://google.com",
+      origin: "http://localhost:3000",
+    })
+    expect(cookieWrites[0]).toMatch(/^alook_ft=[^;]+; Path=\/; Max-Age=7776000; SameSite=Lax$/)
+    clearFirstTouchAttribution()
+    expect(cookieWrites.at(-1)).toBe("alook_ft=; Path=/; Max-Age=0; SameSite=Lax")
   })
 
   it("sends COMMUNITY_CONTRACT_HEADER on signup attribution & first_human_message and clears storage on 2xx or 4xx (not 5xx)", async () => {

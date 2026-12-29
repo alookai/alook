@@ -1,7 +1,9 @@
+import { createHmac } from "node:crypto"
+import { formatFirstTouchSetCookie } from "@alook/shared/attribution-validation"
 import { AUTH_STATUS_PAGE_CSP } from "@alook/shared/auth-status-page"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
-import { makeMockDbServices, mockSharedDbQueries } from "./route-test-helpers"
+import { makeHumanSession, makeMockDbServices, mockSharedDbQueries } from "./route-test-helpers"
 
 const mocks = vi.hoisted(() => ({
   getAuth: vi.fn(),
@@ -9,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   getOpenedAttempt: vi.fn(),
   attachHandoff: vi.fn(),
   failOpenedAttempt: vi.fn(),
+  getSessionWithUserByToken: vi.fn(),
+  enrichUserAttribution: vi.fn(),
 }))
 
 vi.mock("../services/db", () => makeMockDbServices())
@@ -23,6 +27,12 @@ vi.mock("@alook/shared/db", () =>
       getOpenedAttempt: (...args: unknown[]) => mocks.getOpenedAttempt(...args),
       attachHandoff: (...args: unknown[]) => mocks.attachHandoff(...args),
       failOpenedAttempt: (...args: unknown[]) => mocks.failOpenedAttempt(...args),
+    },
+    session: {
+      getSessionWithUserByToken: (...args: unknown[]) => mocks.getSessionWithUserByToken(...args),
+    },
+    productAnalytics: {
+      enrichUserAttribution: (...args: unknown[]) => mocks.enrichUserAttribution(...args),
     },
   }),
 )
@@ -305,6 +315,163 @@ describe("GET /auth/native/start and /auth/native/callback", () => {
       "alook_native_oauth_bind=; Max-Age=0; Path=/auth/native/callback; HttpOnly; SameSite=Lax; Secure",
       "is_new_signup=; Max-Age=0; Path=/; SameSite=Lax; Secure",
       "is_sign_in=; Max-Age=0; Path=/; SameSite=Lax; Secure",
+      "alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
     ])
+  })
+
+  it(
+    "enriches first-touch on signup only, guards denied consent and bad cookies, and fails open on DB error",
+    async () => {
+    const token = "u".repeat(48)
+    const nowIso = new Date().toISOString()
+    const validFtSetCookie = formatFirstTouchSetCookie({
+      firstLandingPage: "/blog/openclaw",
+      firstReferrerHost: "chatgpt.com",
+      utmSource: "chatgpt",
+      utmMedium: "referral",
+      utmCampaign: "launch",
+      utmContent: null,
+      utmTerm: null,
+      firstTouchAt: nowIso,
+    }, true)!
+    const validFtPair = validFtSetCookie.split(";", 1)[0]!
+    const sig = createHmac("sha256", "secret-key").update("tok_signup").digest("base64")
+    const sessionPair = `__Secure-better-auth.session_token=${encodeURIComponent(`tok_signup.${sig}`)}`
+    const setupCallback = async () => {
+      const started = await startNativeOauth(validAttemptId)
+      mocks.getOpenedAttempt.mockResolvedValueOnce({
+        id: validAttemptId,
+        platform: "macos",
+        provider: "google",
+      })
+      mocks.attachHandoff.mockResolvedValueOnce(true)
+      mocks.getAuth.mockReturnValueOnce({
+        api: {
+          generateOneTimeToken: vi.fn(async () => ({
+            response: { token },
+            headers: new Headers(),
+          })),
+        },
+      })
+      return started
+    }
+
+    // 1) signup + valid alook_ft + authenticated session -> writes attribution and clears alook_ft
+    const s1 = await setupCallback()
+    mocks.getSessionWithUserByToken.mockResolvedValueOnce(
+      makeHumanSession({ userId: "u_desktop_new", email: "new@alook.ai" }),
+    )
+    mocks.enrichUserAttribution.mockResolvedValueOnce({ updated: true })
+    const signupOk = await app.request(
+      s1.urls.signup,
+      { headers: { Cookie: `${s1.bindCookie}; ${sessionPair}; ${validFtPair}` } },
+      makeEnv(),
+    )
+    expect(signupOk.status).toBe(302)
+    expect(signupOk.headers.get("location")).toBe(
+      `ai.alook.desktop://auth/native/return?attempt=${validAttemptId}&code=${token}`,
+    )
+    expect(signupOk.headers.getSetCookie()).toContain(
+      "alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
+    )
+    expect(mocks.enrichUserAttribution).toHaveBeenCalledWith(
+      { kind: "primary-db" },
+      expect.objectContaining({
+        userId: "u_desktop_new",
+        entrySource: "desktop",
+        clientType: "desktop",
+        signupMethod: "google",
+        firstLandingPage: "/blog/openclaw",
+        firstReferrerHost: "chatgpt.com",
+        utmSource: "chatgpt",
+        utmMedium: "referral",
+        utmCampaign: "launch",
+        firstTouchAt: nowIso,
+      }),
+    )
+
+    // 2) signin -> NEVER writes attribution, still clears alook_ft
+    mocks.enrichUserAttribution.mockClear()
+    mocks.getSessionWithUserByToken.mockClear()
+    const s2 = await setupCallback()
+    const signinRes = await app.request(
+      s2.urls.signin,
+      { headers: { Cookie: `${s2.bindCookie}; ${sessionPair}; ${validFtPair}` } },
+      makeEnv(),
+    )
+    expect(signinRes.status).toBe(302)
+    expect(signinRes.headers.getSetCookie()).toContain(
+      "alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
+    )
+    expect(mocks.enrichUserAttribution).not.toHaveBeenCalled()
+    expect(mocks.getSessionWithUserByToken).not.toHaveBeenCalled()
+
+    // 3) consent=denied -> skips write, still clears alook_ft
+    const s3 = await setupCallback()
+    const deniedRes = await app.request(
+      s3.urls.signup,
+      {
+        headers: {
+          Cookie: `${s3.bindCookie}; ${sessionPair}; alook_analytics_consent=v1.denied; ${validFtPair}`,
+        },
+      },
+      makeEnv(),
+    )
+    expect(deniedRes.status).toBe(302)
+    expect(deniedRes.headers.getSetCookie()).toContain(
+      "alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
+    )
+    expect(mocks.enrichUserAttribution).not.toHaveBeenCalled()
+
+    // 4) malformed, oversized, and invalid-path alook_ft -> ignored safely without failing callback
+    const badCookies = [
+      "alook_ft=%E0%A4%A",
+      `alook_ft=${"a".repeat(2060)}`,
+      `alook_ft=${encodeURIComponent(JSON.stringify({ firstLandingPage: "/c/me", firstTouchAt: nowIso }))}`,
+      `alook_ft=${encodeURIComponent(JSON.stringify({ firstLandingPage: "/c/invite/secret", firstTouchAt: nowIso }))}`,
+      "alook_ft=%7Bnot-json",
+    ]
+    for (const badFt of badCookies) {
+      const sb = await setupCallback()
+      const res = await app.request(
+        sb.urls.signup,
+        { headers: { Cookie: `${sb.bindCookie}; ${sessionPair}; ${badFt}` } },
+        makeEnv(),
+      )
+      expect(res.status).toBe(302)
+      expect(res.headers.getSetCookie()).toContain(
+        "alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
+      )
+    }
+    expect(mocks.enrichUserAttribution).not.toHaveBeenCalled()
+
+    // 5) missing session -> skips write cleanly without failing callback
+    const s5 = await setupCallback()
+    const noSessionRes = await app.request(
+      s5.urls.signup,
+      { headers: { Cookie: `${s5.bindCookie}; ${validFtPair}` } },
+      makeEnv(),
+    )
+    expect(noSessionRes.status).toBe(302)
+    expect(mocks.enrichUserAttribution).not.toHaveBeenCalled()
+
+    // 6) DB error in enrichUserAttribution -> fails open without breaking callback
+    const s6 = await setupCallback()
+    mocks.getSessionWithUserByToken.mockResolvedValueOnce(
+      makeHumanSession({ userId: "u_desktop_err", email: "err@alook.ai" }),
+    )
+    mocks.enrichUserAttribution.mockRejectedValueOnce(new Error("D1_ERROR: busy"))
+    const dbErrRes = await app.request(
+      s6.urls.signup,
+      { headers: { Cookie: `${s6.bindCookie}; ${sessionPair}; ${validFtPair}` } },
+      makeEnv(),
+    )
+    expect(dbErrRes.status).toBe(302)
+    expect(dbErrRes.headers.get("location")).toBe(
+      `ai.alook.desktop://auth/native/return?attempt=${validAttemptId}&code=${token}`,
+    )
+    expect(dbErrRes.headers.getSetCookie()).toContain(
+      "alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
+    )
   })
 })

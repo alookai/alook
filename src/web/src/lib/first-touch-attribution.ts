@@ -1,51 +1,51 @@
 import {
+  FIRST_TOUCH_COOKIE,
   extractExternalReferrerHost,
-  normalizeExternalReferrerHost,
+  extractRawCookieValue,
+  formatFirstTouchClearSetCookie,
+  formatFirstTouchSetCookie,
   normalizePublicLandingPage,
+  parseFirstTouchRecord,
   sanitizeUtmValue,
+  type FirstTouchRecord,
 } from "@alook/shared/attribution-validation"
 import { postFirstHumanMessage, postSignupAttribution } from "./alook-sdk-keepalive"
 
 export const FIRST_TOUCH_ATTRIBUTION_KEY = "alook:first-touch-v1"
-const FIRST_TOUCH_TTL_MS = 90 * 24 * 60 * 60 * 1000
-
-export type FirstTouchRecord = {
-  firstLandingPage: string
-  firstReferrerHost: string | null
-  utmSource: string | null
-  utmMedium: string | null
-  utmCampaign: string | null
-  utmContent: string | null
-  utmTerm: string | null
-  firstTouchAt: string
-}
+export type { FirstTouchRecord }
 
 function safeStorage(): Storage | null {
   try { return typeof window === "undefined" ? null : window.localStorage } catch { return null }
 }
 
+function isSecureCookieContext(origin?: string): boolean {
+  try {
+    const protocol = typeof window !== "undefined" ? window.location?.protocol : undefined
+    if (protocol) return protocol === "https:"
+  } catch {}
+  return typeof origin === "string" && origin.startsWith("https://")
+}
+
+function writeFirstTouchCookie(setCookieValue: string): void {
+  try {
+    if (typeof document !== "undefined") document.cookie = setCookieValue
+  } catch {}
+}
+
 export function clearFirstTouchAttribution(): void {
   try { safeStorage()?.removeItem(FIRST_TOUCH_ATTRIBUTION_KEY) } catch {}
+  try {
+    if (typeof document === "undefined") return
+    if (extractRawCookieValue(document.cookie ?? "", FIRST_TOUCH_COOKIE) === null) return
+    document.cookie = formatFirstTouchClearSetCookie(isSecureCookieContext())
+  } catch {}
 }
 
 export function readFirstTouchAttribution(): FirstTouchRecord | null {
   const raw = safeStorage()?.getItem(FIRST_TOUCH_ATTRIBUTION_KEY)
   if (!raw) return null
-  try {
-    const p = JSON.parse(raw) as Partial<FirstTouchRecord> | null
-    const ts = typeof p?.firstTouchAt === "string" ? Date.parse(p.firstTouchAt) : Number.NaN
-    const landing = typeof p?.firstLandingPage === "string" ? normalizePublicLandingPage(p.firstLandingPage) : null
-    if (p && landing && Number.isFinite(ts) && Date.now() - ts <= FIRST_TOUCH_TTL_MS) {
-      const str = (v: unknown) => (typeof v === "string" ? v : null)
-      return {
-        firstLandingPage: landing,
-        firstReferrerHost: normalizeExternalReferrerHost(str(p.firstReferrerHost)),
-        utmSource: sanitizeUtmValue(str(p.utmSource)), utmMedium: sanitizeUtmValue(str(p.utmMedium)),
-        utmCampaign: sanitizeUtmValue(str(p.utmCampaign)), utmContent: sanitizeUtmValue(str(p.utmContent)),
-        utmTerm: sanitizeUtmValue(str(p.utmTerm)), firstTouchAt: p.firstTouchAt!,
-      }
-    }
-  } catch {}
+  const parsed = parseFirstTouchRecord(raw)
+  if (parsed) return parsed
   clearFirstTouchAttribution()
   return null
 }
@@ -61,18 +61,19 @@ export function recordFirstTouchAttribution(input: {
     ? "/c/invite"
     : input.isPublicPath ? normalizePublicLandingPage(input.pathname) : null
   if (!landing) return
-  try {
-    storage.setItem(FIRST_TOUCH_ATTRIBUTION_KEY, JSON.stringify({
-      firstLandingPage: landing,
-      firstReferrerHost: extractExternalReferrerHost(input.referrer, input.origin),
-      utmSource: sanitizeUtmValue(input.searchParams?.get("utm_source")),
-      utmMedium: sanitizeUtmValue(input.searchParams?.get("utm_medium")),
-      utmCampaign: sanitizeUtmValue(input.searchParams?.get("utm_campaign")),
-      utmContent: sanitizeUtmValue(input.searchParams?.get("utm_content")),
-      utmTerm: sanitizeUtmValue(input.searchParams?.get("utm_term")),
-      firstTouchAt: new Date().toISOString(),
-    } satisfies FirstTouchRecord))
-  } catch {}
+  const record: FirstTouchRecord = {
+    firstLandingPage: landing,
+    firstReferrerHost: extractExternalReferrerHost(input.referrer, input.origin),
+    utmSource: sanitizeUtmValue(input.searchParams?.get("utm_source")),
+    utmMedium: sanitizeUtmValue(input.searchParams?.get("utm_medium")),
+    utmCampaign: sanitizeUtmValue(input.searchParams?.get("utm_campaign")),
+    utmContent: sanitizeUtmValue(input.searchParams?.get("utm_content")),
+    utmTerm: sanitizeUtmValue(input.searchParams?.get("utm_term")),
+    firstTouchAt: new Date().toISOString(),
+  }
+  try { storage.setItem(FIRST_TOUCH_ATTRIBUTION_KEY, JSON.stringify(record)) } catch {}
+  const cookie = formatFirstTouchSetCookie(record, isSecureCookieContext(input.origin))
+  if (cookie) writeFirstTouchCookie(cookie)
 }
 
 export async function syncSignupAttribution(input: {

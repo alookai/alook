@@ -362,6 +362,24 @@ describe("misc Phase 3 routes (releases, daemon, marketing, privacy, internal)",
     const verified = await verifyAnalyticsConsentProof(proofVal, SECRET)
     expect(verified?.decision).toBe("granted")
 
+    const deniedRes = await app.request(
+      "https://alook.ai/api/privacy/analytics-consent",
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://alook.ai",
+          Cookie: humanCookie(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ decision: "denied" }),
+      },
+      env,
+    )
+    expect(deniedRes.status).toBe(200)
+    expect(deniedRes.headers.getSetCookie()).toContain(
+      "alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
+    )
+
     const noInternalHeader = await app.request(
       "https://alook.ai/api/internal/account-maintenance",
       { method: "POST" },

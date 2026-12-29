@@ -1,14 +1,23 @@
+import type { NativeOauthPlatform, NativeOauthProvider } from "@alook/shared"
+import {
+  FIRST_TOUCH_COOKIE,
+  extractRawCookieValue,
+  parseFirstTouchCookie,
+} from "@alook/shared/attribution-validation"
 import { createLogger } from "@alook/shared/logger"
-import { queries } from "@alook/shared/db"
+import { queries, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { getCookie } from "hono/cookie"
+import apiPkg from "../../package.json"
 import { getAuth, runWithAuthExecutionContext } from "../services/better-auth"
 import { bytesToHex, constantTimeStringEqual } from "../services/bot-webhook-crypto"
 import { getPrimaryDb } from "../services/db"
+import { readAnalyticsConsent } from "../services/misc-domain"
 import {
   expireBrowserAnalyticsCookies,
   isNativeOauthAttemptId,
   isNativeOauthRequestTarget,
+  nativeClientType,
   nativeOauthCallbackUrls,
   nativeOauthErrorPage,
   nativeOauthRedirect,
@@ -17,6 +26,7 @@ import {
   sha256Hex,
   type NativeOauthCallbackKind,
 } from "../services/native-oauth"
+import { resolveHumanSession } from "../services/session-auth"
 import type { AppEnv } from "../types"
 import { tryGetExecutionCtx } from "./route-helpers"
 
@@ -85,6 +95,46 @@ function redirectClearingBindCookie(
     expireBrowserAnalyticsCookies(headers, expireAnalyticsSecure)
   }
   return nativeOauthRedirect(location, headers)
+}
+
+async function maybeEnrichNativeSignupFirstTouch(
+  request: Request,
+  db: Database,
+  secret: string,
+  attempt: { platform: NativeOauthPlatform; provider: NativeOauthProvider },
+): Promise<void> {
+  try {
+    const cookieHeader = request.headers.get("cookie") ?? ""
+    if (readAnalyticsConsent(cookieHeader) === "denied") return
+    const firstTouch = parseFirstTouchCookie(extractRawCookieValue(cookieHeader, FIRST_TOUCH_COOKIE))
+    if (!firstTouch) return
+
+    const session = await resolveHumanSession(request, {
+      primaryDb: db,
+      secret,
+      disableCookieCache: false,
+    })
+    if (session.kind !== "ok") return
+
+    const nativeClient = nativeClientType(attempt.platform)
+    await queries.productAnalytics.enrichUserAttribution(db, {
+      userId: session.user.id,
+      entrySource: nativeClient,
+      clientType: nativeClient,
+      signupMethod: attempt.provider,
+      appVersion: apiPkg.version,
+      firstLandingPage: firstTouch.firstLandingPage,
+      firstReferrerHost: firstTouch.firstReferrerHost,
+      utmSource: firstTouch.utmSource,
+      utmMedium: firstTouch.utmMedium,
+      utmCampaign: firstTouch.utmCampaign,
+      utmContent: firstTouch.utmContent,
+      utmTerm: firstTouch.utmTerm,
+      firstTouchAt: firstTouch.firstTouchAt,
+    })
+  } catch {
+    callbackLog.warn("native OAuth first-touch attribution enrichment skipped")
+  }
 }
 
 export const nativeOauthWebRoutes = new Hono<AppEnv>()
@@ -200,6 +250,10 @@ export const nativeOauthWebRoutes = new Hono<AppEnv>()
           authKind: kind,
         })
         if (!attached) return nativeOauthErrorPage(410)
+
+        if (kind === "signup") {
+          await maybeEnrichNativeSignupFirstTouch(c.req.raw, db, secret, attempt)
+        }
 
         return redirectClearingBindCookie(
           nativeOauthReturnUrl(attempt.platform, attempt.id, { code: handoffCode }),
