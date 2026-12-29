@@ -48,26 +48,34 @@ function findForbiddenCssVars(css: string): string[] {
 }
 
 function executeAnnotateShadowCss(scriptBody: string): string {
-  const shadowStyles: string[] = []
+  type FakeNode = { tagName: string; textContent: string; children: FakeNode[] }
+  const shadowRoots: FakeNode[] = []
   const noop = () => {}
   const empty = () => ""
-  const makeNode = (tag: string) => ({
-    tagName: tag.toUpperCase(),
-    textContent: "",
-    style: { setProperty: noop, getPropertyValue: empty, getPropertyPriority: empty, removeProperty: noop },
-    setAttribute: noop,
-    removeAttribute: noop,
-    append: noop,
-    appendChild: noop,
-    remove: noop,
-    attachShadow: () => ({
-      append(...items: Array<{ tagName?: string; textContent?: string }>) {
-        for (const item of items) {
-          if (item.tagName === "STYLE" && typeof item.textContent === "string") shadowStyles.push(item.textContent)
-        }
+  const makeNode = (tag: string): FakeNode & Record<string, unknown> => {
+    const node: FakeNode & Record<string, unknown> = {
+      tagName: tag.toUpperCase(),
+      textContent: "",
+      children: [],
+      style: { setProperty: noop, getPropertyValue: empty, getPropertyPriority: empty, removeProperty: noop },
+      setAttribute: noop,
+      removeAttribute: noop,
+      append(...items: FakeNode[]) {
+        node.children.push(...items)
       },
-    }),
-  })
+      appendChild(item: FakeNode) {
+        node.children.push(item)
+        return item
+      },
+      remove: noop,
+      attachShadow() {
+        const root = makeNode("#shadow-root")
+        shadowRoots.push(root)
+        return root
+      },
+    }
+    return node
+  }
   const ctx: Record<string, unknown> = {
     document: { documentElement: makeNode("html"), body: makeNode("body"), createElement: makeNode },
     addEventListener: noop,
@@ -79,14 +87,23 @@ function executeAnnotateShadowCss(scriptBody: string): string {
   }
   ctx.window = ctx
   vm.runInNewContext(`(() => {\nfunction send() {}\n${scriptBody}\nsetAnnotateMode(true);\n})()`, ctx)
-  return shadowStyles.join("\n")
+  const css: string[] = []
+  const collect = (node: FakeNode) => {
+    if (node.tagName === "STYLE" && typeof node.textContent === "string") css.push(node.textContent)
+    for (const child of node.children) collect(child)
+  }
+  for (const root of shadowRoots) collect(root)
+  return css.join("\n")
 }
 
 function headersRouteMatchesSandbox(rawRoute: string): boolean {
   const pathPattern = rawRoute.replace(/^https?:\/\/[^/]+/i, "")
   const regexSource = pathPattern
     .split("/")
-    .map((seg) => (seg.startsWith(":") ? "[^/]+" : seg.split("*").map(escapeRegExp).join(".*")))
+    .map((seg) => seg
+      .split(/(\*|:[A-Za-z_][A-Za-z0-9_]*)/)
+      .map((part) => (part === "*" ? ".*" : part.startsWith(":") ? "[^/]+" : escapeRegExp(part)))
+      .join(""))
     .join("/")
   return new RegExp(`^${regexSource}$`).test("/_sandbox")
 }
@@ -263,10 +280,13 @@ describe("untrusted HTML preview CSP parity contract", () => {
     expect(apiReexport).toContain("serveHtmlPreviewSandboxShell")
     expect(apiReexport).toContain('"@alook/shared/html-attachment-preview"')
 
-    for (const pat of ["/*", "/_*", "/:slug", "/_sandbox", "/_sandbox*", "https://preview.alook.page/_sandbox"]) {
+    const matchedRoutes = [
+      "/*", "/_*", "/_:slug", "/:slug", "/_sandbox", "/_sandbox*", "https://preview.alook.page/_sandbox",
+    ]
+    for (const pat of matchedRoutes) {
       expect(headersRouteMatchesSandbox(pat), pat).toBe(true)
     }
-    for (const pat of ["/_next/static/*", "/fonts/*", "/*.md", "/c"]) {
+    for (const pat of ["/_next/static/*", "/fonts/*", "/*.md", "/:slug.md", "/c"]) {
       expect(headersRouteMatchesSandbox(pat), pat).toBe(false)
     }
     const webHeaders = readFileSync(resolve(REPO_ROOT, "src/web/public/_headers"), "utf8").replace(/\r\n/g, "\n")
@@ -280,7 +300,7 @@ describe("untrusted HTML preview CSP parity contract", () => {
       }
       if (currentRoute && headersRouteMatchesSandbox(currentRoute)) {
         expect(trimmed, `_headers "${currentRoute}"`).not.toMatch(/\bimmutable\b/i)
-        expect(trimmed, `_headers "${currentRoute}"`).not.toMatch(/^cache-control\s*:.*\bpublic\b/i)
+        expect(trimmed, `_headers "${currentRoute}"`).not.toMatch(/^cache-control\s*:.*\b(?:public|s-maxage)\b/i)
       }
     }
   })

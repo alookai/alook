@@ -4741,10 +4741,12 @@ const RUST_LEX_TOKENS: ReadonlyArray<readonly [RegExp, string]> = [
   [/b?r(#*)"[\s\S]*?"\1/y, '""'],
   [/b?"(?:\\[\s\S]|[^"\\])*"/y, '""'],
 ]
-const RUST_IGNORE_PATH = "(?:(?:::)?[A-Za-z_][A-Za-z0-9_]*::)*ignore\\b"
-const RUST_DIRECT_IGNORE_RE = new RegExp(`^#!?\\[\\s*${RUST_IGNORE_PATH}`)
+const RUST_PATH_PREFIX = "(?:(?:::\\s*)?[A-Za-z_][A-Za-z0-9_]*\\s*::\\s*)*"
+const RUST_ATTR_HEAD = "#\\s*(?:!\\s*)?\\[\\s*"
+const RUST_IGNORE_PATH = `${RUST_PATH_PREFIX}ignore\\b`
+const RUST_DIRECT_IGNORE_RE = new RegExp(`^${RUST_ATTR_HEAD}${RUST_IGNORE_PATH}`)
 const RUST_CFG_ATTR_IGNORE_RE = new RegExp(
-  `^#!?\\[\\s*(?:(?:::)?[A-Za-z_][A-Za-z0-9_]*::)*cfg_attr\\s*\\([\\s\\S]*?(?:,|\\()\\s*${RUST_IGNORE_PATH}`,
+  `^${RUST_ATTR_HEAD}${RUST_PATH_PREFIX}cfg_attr\\s*\\([\\s\\S]*?,\\s*${RUST_IGNORE_PATH}`,
 )
 
 function stripRustCommentsAndStringBodies(source: string): string {
@@ -4789,8 +4791,13 @@ function findRustIgnoreAttributes(source: string): string[] {
   const found: string[] = []
   for (let i = 0; i < stripped.length; i += 1) {
     if (stripped[i] !== "#") continue
-    const open = stripped[i + 1] === "[" ? i + 1 : stripped[i + 1] === "!" && stripped[i + 2] === "[" ? i + 2 : -1
-    if (open < 0) continue
+    let open = i + 1
+    while (open < stripped.length && /\s/.test(stripped[open]!)) open += 1
+    if (stripped[open] === "!") {
+      open += 1
+      while (open < stripped.length && /\s/.test(stripped[open]!)) open += 1
+    }
+    if (stripped[open] !== "[") continue
     let depth = 0
     let j = open
     for (; j < stripped.length; j += 1) {
@@ -4807,14 +4814,21 @@ function findRustIgnoreAttributes(source: string): string[] {
 describe("Desktop Rust loopback preview proxy matrix contract", () => {
   it("enforces zero #[ignore] attributes across local_preview*.rs and active test registration", () => {
     expect(findRustIgnoreAttributes("#[ignore]\n#[test]\nfn a() {}")).toEqual(["#[ignore]"])
+    expect(findRustIgnoreAttributes("# [ignore]\nfn a() {}")).toEqual(["# [ignore]"])
+    expect(findRustIgnoreAttributes("# ! [ignore]\nfn a() {}")).toEqual(["# ! [ignore]"])
     expect(findRustIgnoreAttributes('#[ignore = "flaky"]\nfn a() {}')).toEqual(['#[ignore = ""]'])
     expect(findRustIgnoreAttributes("const Q: char = '\"';\n#[ignore]\nfn a() {}")).toEqual(["#[ignore]"])
     expect(findRustIgnoreAttributes("#[::core::prelude::v1::ignore]\nfn a() {}")).toEqual([
       "#[::core::prelude::v1::ignore]",
     ])
+    expect(findRustIgnoreAttributes("#[core :: prelude :: v1 :: ignore]\nfn a() {}")).toEqual([
+      "#[core :: prelude :: v1 :: ignore]",
+    ])
     expect(findRustIgnoreAttributes("#[cfg_attr(all(), ::core::prelude::v1::ignore)]\nfn a() {}")).toEqual([
       "#[cfg_attr(all(), ::core::prelude::v1::ignore)]",
     ])
+    expect(findRustIgnoreAttributes("#[cfg_attr(a, cfg_attr(b, ignore))]\nfn a() {}")).toHaveLength(1)
+    expect(findRustIgnoreAttributes("#[cfg_attr(not(ignore), allow(dead_code))]\nfn a() {}")).toEqual([])
     expect(findRustIgnoreAttributes('#[cfg_attr(\n  all(unix, not(windows)),\n  ignore = "todo"\n)]\nfn a() {}'))
       .toHaveLength(1)
     expect(
@@ -4867,19 +4881,19 @@ describe("Desktop Rust loopback preview proxy matrix contract", () => {
         }>
       }>
     }
+    const isContinueDisabled = (val: unknown) => val === undefined || val === false
     const parsedCi = sharedYaml.parse(ciWorkflow, { uniqueKeys: true }) as ParsedCiWorkflow
     for (const jobName of ["desktop-rust-linux", "desktop-apple"] as const) {
       const job = parsedCi.jobs?.[jobName]
       expect(job, `${jobName}: missing job`).toBeDefined()
-      expect(job?.["continue-on-error"] !== true && job?.["continue-on-error"] !== "true", jobName).toBe(true)
+      expect(isContinueDisabled(job?.["continue-on-error"]), jobName).toBe(true)
       const jobWorkdir = job?.defaults?.run?.["working-directory"]
       const cargoTestSteps = (job?.steps ?? []).filter((step) => /\bcargo\s+test\b/.test(step.run ?? ""))
       expect(cargoTestSteps.length, `${jobName}: missing cargo test step`).toBeGreaterThan(0)
       const hasFullSuiteRun = cargoTestSteps.some((step) => {
-        if (step.if !== undefined) return false
-        if (step["continue-on-error"] === true || step["continue-on-error"] === "true") return false
+        if (step.if !== undefined || !isContinueDisabled(step["continue-on-error"])) return false
         if ((step["working-directory"] ?? jobWorkdir) !== "src/desktop/src-tauri") return false
-        return (step.run ?? "").split("\n").some((line) => line.trim() === "cargo test --locked")
+        return (step.run ?? "").trim() === "cargo test --locked"
       })
       expect(
         hasFullSuiteRun,
