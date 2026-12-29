@@ -1,8 +1,13 @@
 import { buildDecisionCardEmbed, DecisionCardInputSchema } from "@alook/shared"
-import { describe, expect, it, vi } from "vitest"
+import { beforeAll, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { Message } from "./message"
+import { preloadMessageRichBlocks } from "./message-rich-blocks-lazy"
+
+beforeAll(async () => {
+  await preloadMessageRichBlocks()
+})
 
 vi.mock("@/lib/community-db/projections", async (original) => ({
   ...await original<typeof import("@/lib/community-db/projections")>(),

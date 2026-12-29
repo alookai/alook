@@ -2,6 +2,7 @@
 
 import { forwardRef, useCallback, useContext, useMemo, useState, type ReactNode } from "react"
 import { InboxDeckStaggerContext } from "@/hooks/use-deferred-mount"
+import { usePreloadWhen } from "@/hooks/use-preload-when"
 import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/react-query"
 import type { CommunityChannelResource, MentionType } from "@alook/shared"
 import { ConversationActivityContext } from "@/contexts/view-activity"
@@ -14,7 +15,7 @@ import type { InboxChannelReplyOptions, InboxMessageReplyTarget } from "@/lib/co
 import type { SendAttachment } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 import { cn } from "@/lib/utils"
-import { Composer, type ComposerHandle } from "../../messages/composer/composer"
+import { Composer, preloadComposer, type ComposerHandle } from "../../messages/composer/composer"
 import { formatInlineReplyError, generateReplyNonce } from "./inbox-inline-reply"
 
 function EnsureQueryClient({ children }: { children: ReactNode }) {
@@ -148,6 +149,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
         : undefined
     ), [replyingTo])
     const draftKey = channelId ? `inbox/${channelId}` : undefined
+    usePreloadWhen(true, preloadComposer)
 
     return (
       <ConversationActivityContext.Provider value={!disabled}>

@@ -352,4 +352,73 @@ describe("ServerRail folder expand and collapse displacement motion", () => {
     expect(items).not.toHaveAttribute("data-folder-motion")
     expect(Number.parseFloat(items.style.height)).toBe(collapsedHeight)
   })
+
+  it("uses analytical add-slot displacement without getBoundingClientRect when viewport height is known", () => {
+    vi.useFakeTimers()
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
+
+    const animateCalls: Array<{
+      slot: string | null
+      keyframes: Keyframe[] | PropertyIndexedKeyframes | null
+    }> = []
+    const originalAnimate = HTMLElement.prototype.animate
+    HTMLElement.prototype.animate = function mockAnimate(
+      keyframes: Keyframe[] | PropertyIndexedKeyframes | null,
+    ) {
+      animateCalls.push({ slot: this.getAttribute("data-slot"), keyframes })
+      return { cancel: () => {} } as unknown as Animation
+    }
+
+    try {
+      const { container, getByTestId } = render(
+        createElement(ServerRail, {
+          servers: SERVERS,
+          folders: FOLDERS,
+          topOrder: TOP_ORDER,
+          activeServerId: "srv-1",
+          view: "server",
+          onHome: vi.fn(),
+        }),
+      )
+
+      const viewportRoot = container.querySelector<HTMLElement>('[data-slot="community-server-rail-viewport"]')!
+      const items = container.querySelector<HTMLElement>('[data-slot="community-server-rail-items"]')!
+      const addSlot = container.querySelector<HTMLElement>('[data-slot="community-server-rail-add"]')!
+      const folderBtn = getByTestId(tid.serverRailFolder("folder-projects"))
+
+      Object.defineProperty(viewportRoot, "clientHeight", { configurable: true, value: 800 })
+      Object.defineProperty(addSlot, "offsetHeight", { configurable: true, value: 96 })
+      const rectSpy = vi.spyOn(addSlot, "getBoundingClientRect")
+      const collapsedHeight = Number.parseFloat(items.style.height)
+
+      fireEvent.click(folderBtn)
+      const expandedHeight = Number.parseFloat(items.style.height)
+
+      expect(rectSpy).not.toHaveBeenCalled()
+      const expandAddAnim = animateCalls.find((call) => call.slot === "community-server-rail-add")
+      expect(expandAddAnim?.keyframes).toEqual([
+        { transform: `translate3d(0, ${collapsedHeight - expandedHeight}px, 0)` },
+        { transform: "translate3d(0, 0px, 0)" },
+      ])
+
+      // Mid-flight rapid collapse while animation is active falls back to live getBoundingClientRect.
+      rectSpy.mockReturnValue({
+        top: 380,
+        bottom: 476,
+        left: 0,
+        right: 56,
+        width: 56,
+        height: 96,
+        x: 0,
+        y: 380,
+        toJSON: () => ({}),
+      } as DOMRect)
+      animateCalls.length = 0
+      fireEvent.click(folderBtn)
+      expect(rectSpy).toHaveBeenCalled()
+      expect(animateCalls.some((call) => call.slot === "community-server-rail-add")).toBe(true)
+    } finally {
+      HTMLElement.prototype.animate = originalAnimate
+    }
+  })
 })

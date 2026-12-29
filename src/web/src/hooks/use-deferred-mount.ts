@@ -1,6 +1,7 @@
 "use client"
 
 import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
+import { isImeConfirming } from "@/lib/ime"
 
 export function useDeferredMount(defer: boolean, delayMs = 0) {
   const [mounted, setMounted] = useState(!defer)
@@ -212,4 +213,124 @@ export function useStaggeredMobileBackground(isMobileDetail: boolean): {
   return isNarrow
     ? { railHidden: state.rail, sidebarHidden: state.sidebar }
     : { railHidden: isMobileDetail, sidebarHidden: isMobileDetail }
+}
+
+// Synchronously captures printable keystrokes and Enter typed after clicking a
+// deferred static composer shell before the lazy editor chunk finishes mounting.
+export function useDeferredKeyCapture<THandle extends {
+  restoreDraft: (text: string) => void
+  insertTextAtCaret: (text: string) => void
+  focusEditor: () => void
+  submitNow: () => void
+  isEmpty: () => boolean
+}>(
+  editorReadyRef: RefObject<boolean>,
+  containerRef: RefObject<HTMLElement | null>,
+  pendingActionsRef: RefObject<Array<(handle: THandle) => void>>,
+  onQueued?: () => void,
+) {
+  const cleanupRef = useRef<(() => void) | null>(null)
+  const detach = useCallback(() => {
+    cleanupRef.current?.()
+    cleanupRef.current = null
+  }, [])
+
+  const arm = useCallback(() => {
+    if (editorReadyRef.current || cleanupRef.current || typeof window === "undefined") return
+    const state = { text: "", cancelled: false }
+    pendingActionsRef.current.push((handle) => {
+      if (state.cancelled) return
+      handle.focusEditor()
+      if (!state.text) return
+      if (handle.isEmpty()) {
+        handle.restoreDraft(state.text)
+        handle.focusEditor()
+      } else {
+        handle.insertTextAtCaret(state.text)
+      }
+    })
+    onQueued?.()
+    const isInsideComposer = (target: EventTarget | null) =>
+      target instanceof Node
+      && (
+        Boolean(containerRef.current?.contains(target))
+        || (target instanceof Element && Boolean(target.closest('[data-alook="composer"]')))
+      )
+    const handleExternalPointerDown = (event: PointerEvent) => {
+      if (editorReadyRef.current) {
+        detach()
+        return
+      }
+      if (isInsideComposer(event.target)) return
+      state.cancelled = true
+      detach()
+    }
+    const handleExternalFocusIn = (event: FocusEvent) => {
+      if (editorReadyRef.current) {
+        detach()
+        return
+      }
+      if (isInsideComposer(event.target)) return
+      // Clicking a non-focusable deferred shell focuses its nearest focusable
+      // ancestor (e.g. <main id="community-main-content" tabIndex={-1}>); do
+      // not treat that ancestor focusin as leaving the composer.
+      const composerNode = containerRef.current ?? document.querySelector('[data-alook="composer"]')
+      if (event.target instanceof Node && composerNode && event.target.contains(composerNode)) {
+        return
+      }
+      state.cancelled = true
+      detach()
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (editorReadyRef.current) {
+        detach()
+        return
+      }
+      if (event.defaultPrevented || isImeConfirming(event) || event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target
+      if (
+        target instanceof HTMLElement
+        && (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA")
+      ) {
+        return
+      }
+      if (event.key.length === 1) {
+        event.preventDefault()
+        state.text += event.key
+      } else if (event.key === "Backspace" && state.text.length > 0) {
+        event.preventDefault()
+        state.text = state.text.slice(0, -1)
+      } else if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault()
+        pendingActionsRef.current.push((handle) => {
+          if (!state.cancelled) handle.submitNow()
+        })
+        onQueued?.()
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown, true)
+    window.addEventListener("pointerdown", handleExternalPointerDown, true)
+    window.addEventListener("focusin", handleExternalFocusIn, true)
+    cleanupRef.current = () => {
+      window.removeEventListener("keydown", handleKeyDown, true)
+      window.removeEventListener("pointerdown", handleExternalPointerDown, true)
+      window.removeEventListener("focusin", handleExternalFocusIn, true)
+    }
+  }, [containerRef, detach, editorReadyRef, onQueued, pendingActionsRef])
+
+  useEffect(() => detach, [detach])
+  return { arm, detach }
+}
+
+export function useSyncBlockingFlag(
+  blocking: boolean,
+  onBlockingChange: (blocking: boolean) => void,
+): void {
+  useEffect(() => {
+    onBlockingChange(blocking)
+  }, [blocking, onBlockingChange])
+
+  useEffect(() => () => {
+    onBlockingChange(false)
+  }, [onBlockingChange])
 }

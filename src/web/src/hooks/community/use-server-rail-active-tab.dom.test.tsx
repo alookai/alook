@@ -264,9 +264,9 @@ describe("useServerRailActiveTab", () => {
     const scroll = view.getByTestId("scroll")
     const boxBelow = view.getByTestId("box-below")
 
-    vi.spyOn(nav, "getBoundingClientRect").mockReturnValue(rect(0, 0, 56, 600))
-    vi.spyOn(scroll, "getBoundingClientRect").mockReturnValue(rect(117, 0, 56, 360))
-    vi.spyOn(boxBelow, "getBoundingClientRect").mockReturnValue(rect(221, 8, 40, 40))
+    const navRectSpy = vi.spyOn(nav, "getBoundingClientRect").mockReturnValue(rect(0, 0, 56, 600))
+    const scrollRectSpy = vi.spyOn(scroll, "getBoundingClientRect").mockReturnValue(rect(117, 0, 56, 360))
+    const boxRectSpy = vi.spyOn(boxBelow, "getBoundingClientRect").mockReturnValue(rect(221, 8, 40, 40))
 
     act(() => {
       window.dispatchEvent(new Event("resize"))
@@ -274,8 +274,15 @@ describe("useServerRailActiveTab", () => {
     expect(latest).toMatchObject({ top: 217, left: 4, height: 48, visible: true, animate: false })
 
     // On frame 0 of folder expand, boxBelow is still mid-transition at 221px in DOM,
-    // yet analytical offset (248px) immediately targets 117 + 8 + 248 - 4 = 369px with folderTransition.
+    // yet analytical offset (248px) immediately targets 117 + 8 + 248 - 4 = 369px with
+    // folderTransition and zero synchronous DOM geometry reads (no forced layout).
+    navRectSpy.mockClear()
+    scrollRectSpy.mockClear()
+    boxRectSpy.mockClear()
     view.rerender(<Harness offset={248} motionActive={true} layoutKey="f1:4:1:248" />)
+    expect(navRectSpy).not.toHaveBeenCalled()
+    expect(scrollRectSpy).not.toHaveBeenCalled()
+    expect(boxRectSpy).not.toHaveBeenCalled()
     expect(latest).toMatchObject({
       top: 369,
       left: 4,
@@ -284,5 +291,26 @@ describe("useServerRailActiveTab", () => {
       animate: true,
       folderTransition: true,
     })
+
+    // Scrolling updates cachedScrollTop and keeps analytical position aligned.
+    scroll.scrollTop = 20
+    act(() => {
+      scroll.dispatchEvent(new Event("scroll"))
+    })
+    expect(latest).toMatchObject({ top: 349, left: 4, height: 48, visible: true })
+
+    // Initial mount with folderMotionActive=true seeds cachedNavGeometry via the cold analytical path.
+    view.unmount()
+    const coldView = render(<Harness offset={96} motionActive={true} layoutKey="f1:4:1:96" />)
+    const coldNav = coldView.getByTestId("nav")
+    const coldScroll = coldView.getByTestId("scroll")
+    const coldBox = coldView.getByTestId("box-below")
+    vi.spyOn(coldNav, "getBoundingClientRect").mockReturnValue(rect(0, 0, 56, 600))
+    vi.spyOn(coldScroll, "getBoundingClientRect").mockReturnValue(rect(117, 0, 56, 360))
+    vi.spyOn(coldBox, "getBoundingClientRect").mockReturnValue(rect(221, 8, 40, 40))
+    act(() => {
+      window.dispatchEvent(new Event("resize"))
+    })
+    expect(latest).toMatchObject({ top: 217, left: 4, height: 48, visible: true })
   })
 })

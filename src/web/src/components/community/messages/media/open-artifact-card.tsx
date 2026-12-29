@@ -3,6 +3,7 @@
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { useState } from "react"
 import { preconnect } from "react-dom"
+import { usePreloadWhen } from "@/hooks/use-preload-when"
 import { ArrowUpRight, BarChart3, File, FileText, MinusIcon, Presentation, TrendingDown, TrendingUp } from "@/components/icons/lucide"
 import { parseDashboardCardExcerpt } from "@alook/shared/dashboard"
 import {
@@ -204,6 +205,8 @@ export function OpenArtifactCard({
     }
     onPrefetch?.()
   }
+  usePreloadWhen(!disabled, preloadOpenArtifactSheet)
+  usePreloadWhen(!disabled && isDoc, preloadAlookDocSheetSurface)
   const openPane = useOpenDesktopPane()
   const { schedule: schedulePrefetch, cancel: cancelPrefetch } = useDebouncedIntentCallback(
     onPrefetch || isNativeMarkdown || isDashboard ? triggerImmediatePrefetch : undefined,

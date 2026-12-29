@@ -36,7 +36,6 @@ import {
   registerMediaCacheAdapter,
   type MediaCacheAdapter,
 } from "@/components/remote-image/remote-image-attempt"
-import { clearDesktopOnboardingSetupReplies } from "@/lib/community/desktop-onboarding"
 import { isCommunityAccountCleanForAutoReload } from "@/lib/community/auto-reload-cleanliness"
 import { bindAccountLocalStorageOwner } from "@/lib/community/account-local-storage"
 import {
@@ -66,7 +65,6 @@ registerAccountCacheResetHook(clearKnownLoadedHtmlPreviewUrls)
 registerAccountCacheResetHook(clearHtmlPreviewSandboxUnavailable)
 registerAccountCacheResetHook(invalidateHtmlPreviewSourceMemoryCache)
 registerAccountCacheResetHook(invalidateGenUiSourceMemoryCache)
-registerAccountCacheResetHook(clearDesktopOnboardingSetupReplies)
 registerAccountCacheResetHook(() => mediaCache.evictMemoryUrls())
 
 const COMMUNITY_DEHYDRATE_OPTIONS = {

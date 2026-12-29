@@ -2,7 +2,7 @@ import { createRef, type ReactElement } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { act, render, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { Composer, type ComposerHandle, type ComposerProps } from "./composer"
 import { ComposerStaticShell } from "./composer-static-shell"
 import { ConversationActivityContext } from "@/contexts/view-activity"
@@ -14,6 +14,7 @@ import {
   clearComposerDraft,
   flushComposerDraft,
   readComposerDraft,
+  writeComposerDraft,
 } from "@/lib/community/messages/composer-draft"
 import {
   channelIdFromDraftKey,
@@ -64,7 +65,7 @@ describe("Composer deferred mobile mount", () => {
 
     await waitFor(() => {
       expect(view.getByTestId(tid.composerInput).querySelector('[contenteditable="true"]')).not.toBeNull()
-    })
+    }, { timeout: 5_000 })
     view.unmount()
   })
 
@@ -208,7 +209,7 @@ describe("Composer deferred mobile mount", () => {
     expect(dispatched).toBe(true)
     await waitFor(() => {
       expect(view.container.querySelector('[data-quote-preview="<button> #go"]')).not.toBeNull()
-    })
+    }, { timeout: 5_000 })
     flushComposerDraft(scopedKey)
     expect(onDirty).toHaveBeenCalledWith(true)
     expect(onDraftChange).toHaveBeenCalled()
@@ -255,5 +256,216 @@ describe("Composer deferred mobile mount", () => {
     copyOpts?.onError?.(new Error("clipboard denied"))
     expect(toastOk).toHaveBeenCalledWith("Copied notes to clipboard")
     expect(toastErr).toHaveBeenCalledWith("Couldn't copy notes")
+  })
+
+  it("buffers early keystrokes typed after clicking the deferred shell and detaches once ready without hijacking external buttons", async () => {
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 1)
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
+    const onAcceptSend = vi.fn(() => true)
+
+    const view = renderWithQueryClient(
+      <>
+        <input aria-label="External field" />
+        <button type="button">Channel item</button>
+        <Composer
+          {...baseProps({ deferEditorMount: true, deferEditorDelayMs: 250, onAcceptSend })}
+        />
+      </>,
+    )
+
+    const shell = view.getByTestId(tid.composerInput)
+    const externalInput = view.getByRole("textbox", { name: "External field" })
+    const externalButton = view.getByRole("button", { name: "Channel item" })
+    expect(shell.querySelector('[contenteditable="true"]')).toBeNull()
+
+    act(() => {
+      fireEvent.pointerDown(shell)
+      fireEvent.keyDown(externalInput, { key: "X" })
+      fireEvent.keyDown(window, { key: "H" })
+      fireEvent.keyDown(window, { key: "z" })
+      fireEvent.keyDown(window, { key: "Backspace" })
+      fireEvent.keyDown(window, { key: "i" })
+      fireEvent.keyDown(window, { key: "Enter" })
+    })
+
+    await waitFor(() => {
+      expect(onAcceptSend).toHaveBeenCalledWith("Hi", undefined, undefined)
+    }, { timeout: 5_000 })
+    onAcceptSend.mockClear()
+
+    // Once editor is ready, capture must be detached: pressing Space/Enter on an external
+    // button must never insert text into the composer or submit a draft.
+    act(() => {
+      externalButton.focus()
+    })
+    const spaceEvt = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })
+    const enterEvt = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+    act(() => {
+      externalButton.dispatchEvent(spaceEvt)
+      externalButton.dispatchEvent(enterEvt)
+    })
+    expect(spaceEvt.defaultPrevented).toBe(false)
+    expect(enterEvt.defaultPrevented).toBe(false)
+    expect(onAcceptSend).not.toHaveBeenCalled()
+    const editorEl = view.getByTestId(tid.composerInput).querySelector<HTMLElement>('[contenteditable="true"]')
+    expect(editorEl?.textContent ?? "").toBe("")
+    view.unmount()
+  })
+
+  it("detaches early key capture on external pointerdown/focusin before mount and preserves early keystrokes alongside an existing draft", async () => {
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 1)
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
+    vi.spyOn(communityDbProjections, "useOptionalCommunityDbRegistry").mockReturnValue(
+      { accountId: "acct_p02" } as ReturnType<typeof communityDbProjections.useOptionalCommunityDbRegistry>,
+    )
+
+    // (a) External pointerdown/focusin disarms capture before the editor mounts
+    const onSendExternal = vi.fn(() => true)
+    const externalView = renderWithQueryClient(
+      <>
+        <button type="button">Outside action</button>
+        <Composer
+          {...baseProps({ deferEditorMount: true, deferEditorDelayMs: 250, onAcceptSend: onSendExternal })}
+        />
+      </>,
+    )
+    const outsideBtn = externalView.getByRole("button", { name: "Outside action" })
+    act(() => {
+      fireEvent.pointerDown(externalView.getByTestId(tid.composerInput))
+      fireEvent.pointerDown(outsideBtn)
+      outsideBtn.focus()
+    })
+    const spaceOnOutside = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })
+    const enterOnOutside = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+    act(() => {
+      outsideBtn.dispatchEvent(spaceOnOutside)
+      outsideBtn.dispatchEvent(enterOnOutside)
+    })
+    expect(spaceOnOutside.defaultPrevented).toBe(false)
+    expect(enterOnOutside.defaultPrevented).toBe(false)
+    expect(onSendExternal).not.toHaveBeenCalled()
+    await waitFor(() => {
+      expect(externalView.getByTestId(tid.composerInput).querySelector('[contenteditable="true"]')).not.toBeNull()
+    }, { timeout: 5_000 })
+    expect(document.activeElement).toBe(outsideBtn)
+    externalView.unmount()
+
+    // (a2) Clicking the deferred shell inside a focusable <main tabIndex={-1}> ancestor
+    // must keep capture alive when Chromium focuses <main> on mousedown, and focus editor on mount.
+    const onSendInMain = vi.fn(() => true)
+    const clickFocusView = renderWithQueryClient(
+      <main id="community-main-content" tabIndex={-1}>
+        <Composer
+          {...baseProps({
+            deferEditorMount: true,
+            deferEditorDelayMs: 250,
+            onAcceptSend: onSendInMain,
+          })}
+        />
+      </main>,
+    )
+    const mainEl = clickFocusView.container.querySelector<HTMLElement>("main")!
+    act(() => {
+      fireEvent.pointerDown(clickFocusView.getByTestId(tid.composerInput))
+      // Simulate Chromium mousedown focusing nearest focusable ancestor <main tabIndex={-1}>
+      mainEl.focus()
+      fireEvent.keyDown(mainEl, { key: "R" })
+      fireEvent.keyDown(mainEl, { key: "e" })
+      fireEvent.keyDown(mainEl, { key: "l" })
+      fireEvent.keyDown(mainEl, { key: "Enter" })
+    })
+    await waitFor(() => {
+      expect(onSendInMain).toHaveBeenCalledWith("Rel", undefined, undefined)
+      const editorEl = clickFocusView
+        .getByTestId(tid.composerInput)
+        .querySelector<HTMLElement>('[contenteditable="true"]')
+      expect(editorEl).not.toBeNull()
+      expect(document.activeElement).toBe(editorEl)
+    }, { timeout: 5_000 })
+    clickFocusView.unmount()
+
+    // (b) Existing draft + early keystrokes typed before editor mounts: both preserved
+    const scopedDraftKey = "acct_p02:srv_1/ch_existing_draft"
+    writeComposerDraft(scopedDraftKey, {
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text: "Saved draft" }] }],
+    })
+    try {
+      const onSendDraft = vi.fn(() => true)
+      const draftView = renderWithQueryClient(
+        <Composer
+          {...baseProps({
+            deferEditorMount: true,
+            deferEditorDelayMs: 250,
+            draftKey: "srv_1/ch_existing_draft",
+            onAcceptSend: onSendDraft,
+          })}
+        />,
+      )
+      const shell = draftView.getByTestId(tid.composerInput)
+      expect(shell.querySelector('[contenteditable="true"]')).toBeNull()
+      act(() => {
+        fireEvent.pointerDown(shell)
+        fireEvent.keyDown(window, { key: "!" })
+        fireEvent.keyDown(window, { key: "2" })
+      })
+      await waitFor(() => {
+        const editorEl = draftView.getByTestId(tid.composerInput).querySelector<HTMLElement>('[contenteditable="true"]')
+        expect(editorEl).not.toBeNull()
+        expect(editorEl?.textContent).toContain("Saved draft")
+        expect(editorEl?.textContent).toContain("!2")
+      }, { timeout: 5_000 })
+      draftView.unmount()
+    } finally {
+      clearComposerDraft(scopedDraftKey)
+    }
+  })
+
+  it("does not steal focus from an open dialog when a deferred autoFocus composer mounts", async () => {
+    const view = renderWithQueryClient(
+      <>
+        <div role="dialog" aria-label="Quick Switcher">
+          <input aria-label="Jump" />
+        </div>
+        <Composer
+          {...baseProps({ autoFocus: true, deferEditorMount: true, deferEditorDelayMs: 0 })}
+        />
+      </>,
+    )
+
+    const combobox = view.getByRole("textbox", { name: "Jump" })
+    act(() => {
+      combobox.focus()
+    })
+    expect(document.activeElement).toBe(combobox)
+
+    await waitFor(() => {
+      expect(view.getByTestId(tid.composerInput).querySelector('[contenteditable="true"]')).not.toBeNull()
+    }, { timeout: 5_000 })
+    expect(document.activeElement).toBe(combobox)
+    view.unmount()
+
+    // Also skip autoFocus while a message selection Quote pill is active (zero getSelection() layout cost).
+    const quoteView = renderWithQueryClient(
+      <>
+        <div data-testid={tid.messageSelectionQuotePill}>
+          <button type="button">Quote</button>
+        </div>
+        <Composer
+          {...baseProps({ autoFocus: true, deferEditorMount: true, deferEditorDelayMs: 0 })}
+        />
+      </>,
+    )
+    const quoteBtn = quoteView.getByRole("button", { name: "Quote" })
+    act(() => {
+      quoteBtn.focus()
+    })
+    await waitFor(() => {
+      expect(
+        quoteView.getByTestId(tid.composerInput).querySelector('[contenteditable="true"]'),
+      ).not.toBeNull()
+    }, { timeout: 5_000 })
+    expect(document.activeElement).toBe(quoteBtn)
+    quoteView.unmount()
   })
 })

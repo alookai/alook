@@ -1,7 +1,12 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import React from "react"
 import { act, fireEvent, type RenderResult } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
+import { preloadMessageRichBlocks } from "./message-rich-blocks-lazy"
+
+beforeAll(async () => {
+  await preloadMessageRichBlocks()
+})
 
 const defaultActors = [
   { userId: "user_1", profile: { id: "user_1", name: "Alice", discriminator: "0001", avatar: "A", avatarVersion: 0 } },

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { Message } from "../messages/message"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { preloadMessageRichBlocks } from "../messages/message-rich-blocks-lazy"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { render, fireEvent } from "@/test/react-dom-harness"
 import { botCreationFixture } from "@/test/bot-creation-fixtures"
 import { tid } from "@/lib/community/testids"
@@ -15,6 +16,7 @@ vi.mock("@/lib/mobile-haptics", async (original) => ({
   triggerMobileHaptic,
 }))
 vi.mock("@/lib/community-db/projections", async (original) => ({ ...await original<typeof import("@/lib/community-db/projections")>(), useCanonicalCommunityProfile: (id?: string) => id ? profiles.get(id) : undefined }))
+beforeAll(async () => { await preloadMessageRichBlocks() })
 beforeEach(() => {
   profiles.clear()
   command.mutate.mockReset()

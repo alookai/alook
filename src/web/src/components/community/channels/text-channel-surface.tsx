@@ -188,6 +188,7 @@ export function TextChannelSurface(props: SharedChannelSurfaceProps & {
       hero={soloPrivateHero}
       autoFocusComposer={breakpoint === "desktop" && !embedded && !secondary}
       deferEditorMount={breakpoint !== "unknown" || embedded || secondary}
+      deferEditorDelayMs={250}
       draftKey={`${serverId}/${channelId}`}
     />
   )

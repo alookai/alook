@@ -26,13 +26,58 @@ type MeasuredActiveTab = Omit<RailActiveTabGeometry, "animate" | "folderTransiti
   readonly kind: string
 }
 
+type CachedNavGeometry = {
+  readonly scrollTopInNav: number
+  readonly scrollBottomInNav: number
+  readonly boxLeftInNav: number
+}
+
+function computeAnalyticalActiveTab(
+  cached: CachedNavGeometry,
+  analyticalOffset: number,
+  scrollTop: number,
+  kind: string,
+): MeasuredActiveTab {
+  const targetBoxTop = cached.scrollTopInNav + RAIL_VIEWPORT_PADDING_Y + analyticalOffset - scrollTop
+  const top = snapDevicePixel(targetBoxTop - TAB_PADDING)
+  const left = snapDevicePixel(Math.max(0, cached.boxLeftInNav - TAB_PADDING))
+  const height = snapDevicePixel(RAIL_ICON_SIZE + TAB_PADDING * 2)
+  const visible =
+    targetBoxTop + RAIL_ICON_SIZE > cached.scrollTopInNav + 8
+    && targetBoxTop < cached.scrollBottomInNav - 8
+  return { top, left, height, flushTop: kind === "home", visible, kind }
+}
+
 function measureActiveTab(
   nav: HTMLElement,
   scrollEl: HTMLElement | null,
   analyticalOffset?: number,
+  cachedNavGeometryRef?: RefObject<CachedNavGeometry | null>,
+  cachedScrollTopRef?: RefObject<number | null>,
 ): MeasuredActiveTab | null {
   const target = nav.querySelector<HTMLElement>("[data-rail-active-tab-target]")
   if (!target) return null
+  const kind = target.dataset.railActiveTabTarget ?? "server"
+
+  // Analytical fast path during folder motion: zero DOM geometry reads
+  // (avoids UpdateLayoutTree/Layout forced reflow right after React mutates folder DOM).
+  if (
+    analyticalOffset !== undefined
+    && analyticalOffset >= 0
+    && scrollEl
+    && scrollEl.contains(target)
+    && cachedNavGeometryRef?.current
+    && cachedScrollTopRef
+    && cachedScrollTopRef.current !== null
+  ) {
+    return computeAnalyticalActiveTab(
+      cachedNavGeometryRef.current,
+      analyticalOffset,
+      cachedScrollTopRef.current,
+      kind,
+    )
+  }
+
   const iconBox = target.querySelector<HTMLElement>("[data-rail-active-tab-box]")
     ?? target.querySelector<HTMLElement>(
       "[data-rail-drag-preview], [data-testid='community-home-button'], [data-slot='community-rail-folder-backdrop']",
@@ -44,7 +89,6 @@ function measureActiveTab(
   const scaleX = nav.offsetWidth > 0 && navRect.width > 0 ? navRect.width / nav.offsetWidth : 1
   const scaleY = nav.offsetHeight > 0 && navRect.height > 0 ? navRect.height / nav.offsetHeight : 1
 
-  const kind = target.dataset.railActiveTabTarget ?? "server"
   const flushTop = kind === "home"
 
   if (
@@ -57,16 +101,21 @@ function measureActiveTab(
     const boxRect = iconBox.getBoundingClientRect()
     const scrollTopInNav = (scrollRect.top - navRect.top) / scaleY
     const scrollBottomInNav = (scrollRect.bottom - navRect.top) / scaleY
-    const targetBoxTop = scrollTopInNav + RAIL_VIEWPORT_PADDING_Y + analyticalOffset - scrollEl.scrollTop
     const fallbackLeft = nav.offsetWidth > 0 ? (nav.offsetWidth - RAIL_ICON_SIZE) / 2 : 8
     const boxLeftInNav = boxRect.width > 0 ? (boxRect.left - navRect.left) / scaleX : fallbackLeft
-    const top = snapDevicePixel(targetBoxTop - TAB_PADDING)
-    const left = snapDevicePixel(Math.max(0, boxLeftInNav - TAB_PADDING))
-    const height = snapDevicePixel(RAIL_ICON_SIZE + TAB_PADDING * 2)
-    const visible =
-      targetBoxTop + RAIL_ICON_SIZE > scrollTopInNav + 8
-      && targetBoxTop < scrollBottomInNav - 8
-    return { top, left, height, flushTop, visible, kind }
+    const scrollTop = scrollEl.scrollTop
+    if (cachedNavGeometryRef) {
+      cachedNavGeometryRef.current = { scrollTopInNav, scrollBottomInNav, boxLeftInNav }
+    }
+    if (cachedScrollTopRef) {
+      cachedScrollTopRef.current = scrollTop
+    }
+    return computeAnalyticalActiveTab(
+      { scrollTopInNav, scrollBottomInNav, boxLeftInNav },
+      analyticalOffset,
+      scrollTop,
+      kind,
+    )
   }
 
   let boxRect = iconBox.getBoundingClientRect()
@@ -99,6 +148,16 @@ function measureActiveTab(
     const effectiveBottom = effectiveTop + boxRect.height
     const margin = 8 * scaleY
     visible = effectiveBottom > scrollRect.top + margin && effectiveTop < scrollRect.bottom - margin
+    if (cachedNavGeometryRef) {
+      cachedNavGeometryRef.current = {
+        scrollTopInNav: (scrollRect.top - navRect.top) / scaleY,
+        scrollBottomInNav: (scrollRect.bottom - navRect.top) / scaleY,
+        boxLeftInNav: (boxRect.left - navRect.left) / scaleX,
+      }
+    }
+    if (cachedScrollTopRef) {
+      cachedScrollTopRef.current = scrollEl.scrollTop
+    }
   }
 
   return { top, left, height, flushTop, visible, kind }
@@ -129,6 +188,8 @@ export function useServerRailActiveTab({
 }): RailActiveTabGeometry | null {
   const [geometry, setGeometry] = useState<RailActiveTabGeometry | null>(null)
   const prevStateRef = useRef<{ activeKey: string; layoutKey: string; kind: string; offset?: number } | null>(null)
+  const cachedNavGeometryRef = useRef<CachedNavGeometry | null>(null)
+  const cachedScrollTopRef = useRef<number | null>(null)
 
   useIsomorphicLayoutEffect(() => {
     const nav = navRef.current
@@ -140,7 +201,13 @@ export function useServerRailActiveTab({
     let didInitialSync = false
     const syncInitial = () => {
       didInitialSync = true
-      const next = measureActiveTab(nav, scrollEl, analyticalOffset)
+      const next = measureActiveTab(
+        nav,
+        scrollEl,
+        analyticalOffset,
+        cachedNavGeometryRef,
+        cachedScrollTopRef,
+      )
       const prev = prevStateRef.current
       const activeChanged = prev !== null && prev.activeKey !== activeKey
       const layoutChanged = prev !== null && prev.layoutKey !== layoutKey
@@ -172,12 +239,21 @@ export function useServerRailActiveTab({
       })
     }
 
-    const syncStatic = () => {
+    const syncStatic = (invalidateCache = false) => {
+      if (invalidateCache) {
+        cachedNavGeometryRef.current = null
+      }
       if (!didInitialSync) {
         syncInitial()
         return
       }
-      const next = measureActiveTab(nav, scrollEl, analyticalOffset)
+      const next = measureActiveTab(
+        nav,
+        scrollEl,
+        analyticalOffset,
+        invalidateCache ? cachedNavGeometryRef : undefined,
+        invalidateCache ? cachedScrollTopRef : undefined,
+      )
       if (!next) return
       setGeometry((current) => {
         const visible = next.visible && !hidden
@@ -203,12 +279,24 @@ export function useServerRailActiveTab({
       })
     }
 
-    scrollEl?.addEventListener("scroll", syncStatic, { passive: true })
-    window.addEventListener("resize", syncStatic, { passive: true })
-    window.addEventListener("alook:geometry-change", syncStatic)
-    window.visualViewport?.addEventListener("resize", syncStatic)
+    const handleScroll = () => {
+      if (scrollEl) cachedScrollTopRef.current = scrollEl.scrollTop
+      syncStatic(false)
+    }
+    const handleViewportResize = () => {
+      syncStatic(true)
+    }
+    const handleResizeEntries = (entries: readonly ResizeObserverEntry[]) => {
+      const navOrScrollResized = entries.some((entry) => entry.target === nav || entry.target === scrollEl)
+      syncStatic(navOrScrollResized)
+    }
+
+    scrollEl?.addEventListener("scroll", handleScroll, { passive: true })
+    window.addEventListener("resize", handleViewportResize, { passive: true })
+    window.addEventListener("alook:geometry-change", handleViewportResize)
+    window.visualViewport?.addEventListener("resize", handleViewportResize)
     const target = nav.querySelector<HTMLElement>("[data-rail-active-tab-target]")
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(syncStatic) : null
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(handleResizeEntries) : null
     if (observer) {
       if (folderMotionActive) {
         syncInitial()
@@ -226,10 +314,10 @@ export function useServerRailActiveTab({
       syncInitial()
     }
     return () => {
-      scrollEl?.removeEventListener("scroll", syncStatic)
-      window.removeEventListener("resize", syncStatic)
-      window.removeEventListener("alook:geometry-change", syncStatic)
-      window.visualViewport?.removeEventListener("resize", syncStatic)
+      scrollEl?.removeEventListener("scroll", handleScroll)
+      window.removeEventListener("resize", handleViewportResize)
+      window.removeEventListener("alook:geometry-change", handleViewportResize)
+      window.visualViewport?.removeEventListener("resize", handleViewportResize)
       observer?.disconnect()
     }
   }, [activeEntityOffset, activeKey, folderMotionActive, hidden, layoutKey, navRef, scrollRef])

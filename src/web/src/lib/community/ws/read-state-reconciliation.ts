@@ -234,6 +234,7 @@ export async function reconcileAccountReadState(
   options: {
     targetRevision?: number
     reconcileAttention?: boolean
+    deferAttention?: boolean
     dismissAdvanced?: boolean
     minSinceRevision?: number
   } = {},
@@ -278,19 +279,20 @@ export async function reconcileAccountReadState(
   const currentClock = token.registry?.collections.readStateClock.get("account")?.revision
   const hasReadClock = currentClock !== undefined
   const expectsRevisionAdvance = (options.targetRevision ?? -1) > (currentClock ?? -1)
-  const initialAttention = hasReadClock && !expectsRevisionAdvance
+  const deferAttention = Boolean(options.deferAttention)
+  const initialAttention = hasReadClock && !expectsRevisionAdvance && !deferAttention
     ? reconcileAccountAttention(token.registry!)
     : Promise.resolve(undefined)
   const qualifiedRead = pending.then(
     async snapshot => {
       assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined)
-      if (!hasReadClock || !accountAttentionMatchesReadState(token.registry!)) {
+      if (!hasReadClock || deferAttention || !accountAttentionMatchesReadState(token.registry!)) {
         await reconcileAccountAttention(token.registry!)
       }
       return snapshot
     },
     async error => {
-      if (!hasReadClock && token.registry) {
+      if ((!hasReadClock || deferAttention) && token.registry) {
         try {
           assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined)
           await reconcileAccountAttention(token.registry)

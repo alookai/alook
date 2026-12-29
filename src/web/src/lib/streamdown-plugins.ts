@@ -1,5 +1,12 @@
 import type { DiagramPlugin, MermaidConfig, MermaidInstance, MermaidPluginOptions } from "@streamdown/mermaid";
+import {
+  ALOOK_DEFAULT_MERMAID_PLUGIN,
+  MERMAID_SECURE_KEYS,
+  MERMAID_SECURITY_CONFIG,
+} from "./mermaid-security-config";
 import { sanitizeMermaidSvg } from "./mermaid-svg-sanitizer";
+
+export { MERMAID_SECURITY_CONFIG };
 
 const LIGHT_MERMAID_VARS = {
   primaryColor: "#eceae6",
@@ -71,27 +78,6 @@ function toMermaidColor(raw: string, fallback: string): string {
     return fallback
   }
 }
-
-const MERMAID_SECURE_KEYS = [
-  "secure",
-  "securityLevel",
-  "startOnLoad",
-  "maxTextSize",
-  "suppressErrorRendering",
-  "maxEdges",
-  "themeCSS",
-  "htmlLabels",
-  "flowchart",
-  "class",
-  "fontFamily",
-  "altFontFamily",
-] as const
-
-export const MERMAID_SECURITY_CONFIG = {
-  securityLevel: "strict" as const,
-  htmlLabels: false as const,
-  secure: [...MERMAID_SECURE_KEYS] as string[],
-} satisfies MermaidConfig
 
 function withPinnedMermaidSecurity(config: MermaidConfig): MermaidConfig {
   const pinned: MermaidConfig = {
@@ -276,7 +262,8 @@ export async function renderMermaidForShare(id: string, source: string) {
   return { ...rendered, svg: sanitizeMermaidSvg(rendered.svg) }
 }
 
-export const mermaid: DiagramPlugin = {
+export const mermaid: DiagramPlugin & { [ALOOK_DEFAULT_MERMAID_PLUGIN]: true } = {
+  [ALOOK_DEFAULT_MERMAID_PLUGIN]: true,
   name: "mermaid",
   type: "diagram",
   language: "mermaid",

@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import * as genUiParserMod from "@alook/shared/genui-parser"
 import { MAX_GENUI_BYTES } from "@alook/shared/genui-preview"
 import { keys } from "idb-keyval"
@@ -21,6 +21,8 @@ import * as evaluatorMod from "@alook/shared/genui-evaluator"
 import type { FileAttachment, RenderMsg } from "@/lib/community/models/message"
 import { BotApprovalCard } from "../../social/bot-approval-card"
 import { Message } from "../message"
+import { preloadMessageRichBlocks } from "../message-rich-blocks-lazy"
+import { preloadMessageBodyExtras } from "../markdown/message-body-extras-lazy"
 import { MessageOverlayHostProvider } from "../message-overlay-host"
 import { shouldIgnoreMessageSwipeReplyTarget } from "../message-interaction-helpers"
 import { isInteractiveSwipeExclusion } from "../../shell/inbox/inbox-deck-gesture"
@@ -41,6 +43,9 @@ const preloadMocks = vi.hoisted(() => ({
 }))
 
 vi.mock("sonner", () => ({ toast: toastMocks }))
+beforeAll(async () => {
+  await Promise.all([preloadMessageRichBlocks(), preloadMessageBodyExtras()])
+})
 vi.mock("@/lib/preloadable-lazy", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/preloadable-lazy")>()
   return {

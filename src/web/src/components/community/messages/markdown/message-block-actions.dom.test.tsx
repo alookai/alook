@@ -14,6 +14,7 @@ import {
   usePersistedBlockExpanded,
 } from "@/hooks/community/use-message-block-actions"
 import { sanitizeMermaidSvg } from "@/lib/mermaid-svg-sanitizer"
+import * as streamdownPlugins from "@/lib/streamdown-plugins"
 import { mermaid as defaultMermaidPlugin } from "@/lib/streamdown-plugins"
 import { ShareImageRenderContext } from "@/components/remote-image/share-image-context"
 import { tid } from "@/lib/community/testids"
@@ -25,7 +26,12 @@ import {
   MessageBlockActionsContext,
 } from "./message-block-action-bar"
 import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
+import { preloadMessageBodyExtras } from "./message-body-extras-lazy"
 import { CodeBlockSheetBody } from "../media/code-block-sheet"
+
+beforeAll(async () => {
+  await preloadMessageBodyExtras()
+})
 import {
   classifyInlineTableOneLineColumns,
   formatTableDimensions,
@@ -1596,5 +1602,34 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
       expect(failed.getByTestId("mermaid-error")).toHaveTextContent("Couldn't display this diagram.")
     })
     failed.unmount()
+  })
+
+  it("dynamically loads renderMermaidForShare when useMermaidDiagram runs in shareMode with default plugin", async () => {
+    const shareSpy = vi
+      .spyOn(streamdownPlugins, "renderMermaidForShare")
+      .mockResolvedValue({ svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>Shared</text></svg>' })
+
+    function ShareMermaidProbe() {
+      const { svg, error } = useMermaidDiagram(defaultMermaidPlugin, "graph TD\nA-->B", true)
+      return (
+        <div>
+          <div data-testid="share-svg">{svg ?? ""}</div>
+          <div data-testid="share-err">{error ?? ""}</div>
+        </div>
+      )
+    }
+
+    clearMermaidSvgCache()
+    const view = renderCommunity(<ShareMermaidProbe />)
+    try {
+      await waitFor(() => {
+        expect(shareSpy).toHaveBeenCalledWith(expect.stringMatching(/^alook-mermaid-/), "graph TD\nA-->B")
+        expect(view.getByTestId("share-svg")).toHaveTextContent("<svg")
+      })
+      expect(view.getByTestId("share-err")).toHaveTextContent("")
+    } finally {
+      view.unmount()
+      shareSpy.mockRestore()
+    }
   })
 })

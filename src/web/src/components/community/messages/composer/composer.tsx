@@ -1,8 +1,6 @@
 "use client"
 
-import {
-  createElement, forwardRef, memo, useCallback, useImperativeHandle, useRef, type RefObject,
-} from "react"
+import { createElement, forwardRef, memo, useCallback, useImperativeHandle, useRef } from "react"
 import { isMobile } from "@alook/shared"
 import { toast } from "sonner"
 import { useDesktopPaneItem } from "@/contexts/community/desktop-pane-context"
@@ -11,19 +9,19 @@ import { useConversationActivity } from "@/contexts/view-activity"
 import { useConversationFooterSlot } from "./conversation-footer-shell"
 import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
-import { useDeferredHandleReplay, useDeferredMount } from "@/hooks/use-deferred-mount"
+import { useDeferredKeyCapture, useDeferredMount } from "@/hooks/use-deferred-mount"
 import { copyTextWithFeedback } from "@/lib/clipboard"
 import {
   channelIdFromDraftKey,
   useRegisterSlotComposer,
 } from "@/lib/community/messages/slot-composer"
 import type { ComposerQuoteInput } from "@/lib/community/messages/message-selection-quote"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { notifyAutoReloadBlockerChanged } from "@/lib/service-worker/auto-reload-guard"
 import { tid } from "@/lib/community/testids"
 import type { SendAttachment } from "@/lib/community/models/message"
-import { ComposerStaticShell } from "./composer-static-shell"
-import { ComposerView, ComposerSkeleton } from "./composer-view"
-import { useComposerController } from "./use-composer-controller"
+import { ComposerSkeleton, ComposerStaticShell } from "./composer-static-shell"
+import type { PendingComposerAction } from "./active-composer"
 import type { ComposerHandle, ComposerProps } from "./composer-types"
 
 export type { SendAttachment }
@@ -34,22 +32,17 @@ export {
 } from "./composer-file-utils"
 export { ComposerSkeleton }
 
-type PendingComposerAction = (handle: ComposerHandle) => void
-
-type ActiveComposerInternalProps = ComposerProps & {
-  activeHandleRef: RefObject<ComposerHandle | null>
-  pendingActionsRef: RefObject<PendingComposerAction[]>
-  editorReadyRef: RefObject<boolean>
-}
-
-const activeComposer = forwardRef<ComposerHandle, ActiveComposerInternalProps>(
-  ({ activeHandleRef, pendingActionsRef, editorReadyRef, ...props }, ref) => {
-    const viewProps = useComposerController(props as ComposerProps, ref)
-    useDeferredHandleReplay(Boolean(viewProps.editor), activeHandleRef, pendingActionsRef, editorReadyRef, notifyAutoReloadBlockerChanged)
-    return <ComposerView {...viewProps} />
-  },
+const activeComposerLazy = createPreloadableLazy(
+  () => import("./active-composer").then((mod) => mod.ActiveComposer),
+  undefined,
+  { label: "message composer" },
 )
-activeComposer.displayName = "ActiveComposer"
+
+const LazyActiveComposer = activeComposerLazy.Component
+
+export function preloadComposer(): Promise<void> {
+  return activeComposerLazy.preload().then(() => undefined, () => undefined)
+}
 
 const deferredComposerShell = forwardRef<
   HTMLDivElement,
@@ -111,7 +104,9 @@ function fallbackCopyQuote(quote: ComposerQuoteInput): void {
 export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
   function Composer(props, ref) {
     const shouldDefer = Boolean(props.deferEditorMount) && !props.replyingTo
-    const { mounted, focusRequested, activateNow } = useDeferredMount(shouldDefer, props.deferEditorDelayMs ?? 0)
+    const deferDelayMs = activeComposerLazy.isLoaded() ? 0 : (props.deferEditorDelayMs ?? 0)
+    const { mounted, focusRequested, activateNow } = useDeferredMount(shouldDefer, deferDelayMs)
+    const shellContainerRef = useRef<HTMLDivElement | null>(null)
     const activeHandleRef = useRef<ComposerHandle | null>(null)
     const pendingActionsRef = useRef<PendingComposerAction[]>([])
     const pendingQuotesRef = useRef<ComposerQuoteInput[]>([])
@@ -151,6 +146,17 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
       slotId, canAcceptSlotQuotes, channelIdFromDraftKey(props.draftKey), insertQuote, drainPendingQuotes,
     )
 
+    const { arm: armEarlyKeyCapture, detach: detachEarlyKeyCapture } = useDeferredKeyCapture(
+      editorReadyRef,
+      shellContainerRef,
+      pendingActionsRef,
+      notifyAutoReloadBlockerChanged,
+    )
+    const handleDeferredActivate = useCallback((requestFocus = false) => {
+      if (requestFocus) armEarlyKeyCapture()
+      activateNow(requestFocus)
+    }, [activateNow, armEarlyKeyCapture])
+
     useImperativeHandle(
       ref,
       () => {
@@ -186,16 +192,24 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
       [activateNow, insertQuote],
     )
 
+    const shellFallback = createElement(deferredComposerShell, {
+      ...props,
+      ref: shellContainerRef,
+      onActivate: handleDeferredActivate,
+    })
     if (!mounted) {
-      return createElement(deferredComposerShell, { ...props, onActivate: activateNow })
+      return shellFallback
     }
-    return createElement(activeComposer, {
+    return createElement(LazyActiveComposer, {
       ...props,
       autoFocus: props.autoFocus || focusRequested,
       ref: activeHandleRef,
       activeHandleRef,
       pendingActionsRef,
       editorReadyRef,
+      onReady: detachEarlyKeyCapture,
+      onEarlyInputPointerDown: () => handleDeferredActivate(true),
+      loadControl: { active: true, fallback: shellFallback },
     })
   },
 ))

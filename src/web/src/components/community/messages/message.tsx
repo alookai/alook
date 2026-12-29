@@ -19,13 +19,14 @@ import { messageExternalLinkTargetFromEventTarget } from "./markdown/message-ext
 import {
   LazyBotApprovalCard as BotApprovalCard,
   LazyBotCreationRequestCard as BotCreationRequestCard,
+  LazyBotErrorCard as BotErrorCard,
   LazyBotTriggerRequestCard as BotTriggerRequestCard,
+  LazyDecisionCard as DecisionCard,
   LazyEmailSendApprovalCard as EmailSendApprovalCard,
+  LazyForwardedMessageCard as ForwardedMessageCard,
+  LazyMessageEmbedList as MessageEmbedList,
   LazyServerSetupRequestCard as ServerSetupRequestCard,
 } from "./message-rich-blocks-lazy"
-import { BotErrorCard } from "./bot-error-card"
-import { ForwardedMessageCard } from "./forwarded-message-card"
-import { DecisionCard } from "./decision-card"
 import { MessageTaskPill } from "../tasks/message-task-pill"
 import type { BotTask } from "@/lib/community/models/bot-task"
 import { EmojiPickerPopover } from "./emoji-picker"
@@ -38,7 +39,6 @@ import {
   useMessageOverlayHost,
   type MessageOverlayHost,
 } from "./message-overlay-host"
-import { MessageEmbedList } from "./message-embed-list"
 import { MessageReactions } from "./message-reactions"
 import { useMessageReactionMotion } from "./list/message-update-motion"
 import { useMobileAvatarMention } from "./use-mobile-avatar-mention"
@@ -665,16 +665,18 @@ function useMessageRowView({
               </>
             )}
 
-            <MessageEmbedList
-              message={m}
-              visibleAttachments={visibleAttachments}
-              pageSourceMessageId={pageSourceMessageId}
-              selectMode={selectMode}
-              onPreviewImage={onPreviewImage}
-              onPreviewAttachment={onPreviewAttachment}
-              onOpenPage={onOpenPage}
-              onImageLoad={onImageLoad}
-            />
+            {(visibleAttachments.length > 0 || Boolean(m.pages?.length) || Boolean(m.embeds?.length)) && (
+              <MessageEmbedList
+                message={m}
+                visibleAttachments={visibleAttachments}
+                pageSourceMessageId={pageSourceMessageId}
+                selectMode={selectMode}
+                onPreviewImage={onPreviewImage}
+                onPreviewAttachment={onPreviewAttachment}
+                onOpenPage={onOpenPage}
+                onImageLoad={onImageLoad}
+              />
+            )}
           </>,
           footer: <>
             {m.reactions && (

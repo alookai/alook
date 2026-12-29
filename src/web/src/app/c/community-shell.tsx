@@ -40,10 +40,15 @@ import { CommunityWsReconnectBoundary } from "@/components/community/shell/commu
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { OwnerServerDeleteRouteGuard } from "@/components/community/shell/owner-server-delete-route-guard"
 import { CommunityRestoreBoundary } from "@/components/community/shell/community-restore-bootstrap"
-import { CommunityAccountPendingFrame } from "@/components/community/shell/community-account-pending-frame"
+import { isDesktop } from "@alook/shared/mode"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { CommunitySessionPendingFrame } from "@/components/community/shell/community-session-pending-frame"
-import { DesktopRuntimeBootScreen } from "@/components/community/shell/desktop-runtime-boot-screen"
-import { useDesktopRuntimeBoot } from "@/hooks/community/use-desktop-local-daemon"
+
+const LazyDesktopRuntimeBootHost = createPreloadableLazy(
+  () => import("@/components/community/shell/desktop-runtime-boot-host").then(m => m.DesktopRuntimeBootHost),
+  undefined,
+  { label: "desktop runtime" },
+).Component
 
 const canonicalSelfProfileSchema = CommunitySelfProfileReadSchema.strip()
 const SELF_PROFILE_FETCH_TIMEOUT_MS = 15_000
@@ -113,10 +118,9 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   const selfReady = projection.isReady && !projection.isError && projectedSelf.success && projectedSelf.data.id === viewerId
   const canonicalSelf = canonicalSelfProfileSchema.safeParse(registry?.collections.profiles.get(viewerId))
   const hasCanonicalSelf = canonicalSelf.success && canonicalSelf.data.id === viewerId
-  const runtimeBoot = useDesktopRuntimeBoot({
-    accountId: viewerId,
-    onlineAccount,
-  })
+  const desktopHostEnabled = isDesktop()
+  const [desktopBootBlocking, setDesktopBootBlocking] = useState(desktopHostEnabled)
+  const runtimeBootBlocking = desktopHostEnabled && desktopBootBlocking
   const [stallRetry, setStallRetry] = useState(0)
   const bootMeasuredRef = useRef(false)
   const { isSuccess, isFetching, isError, error: selfProfileError, fetchStatus, refetch } = useQuery({
@@ -197,7 +201,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   })
   const schemaUpdating = selfProfileError instanceof BusinessSchemaMismatch
   const stalled = useBootGateTimeout(
-    !runtimeBoot.blocking && !selfReady && !projection.isError && !isError && !schemaUpdating,
+    !runtimeBootBlocking && !selfReady && !projection.isError && !isError && !schemaUpdating,
     SELF_PROFILE_BOOT_STALL_TIMEOUT_MS,
     stallRetry,
   )
@@ -211,21 +215,21 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
       ...(stalled ? { elapsedMs: SELF_PROFILE_BOOT_STALL_TIMEOUT_MS } : {}),
     },
   }
-  useCommunityBootStageSignal("profile_bootstrap", !runtimeBoot.blocking && bootstrapFailed, selfReady)
+  useCommunityBootStageSignal("profile_bootstrap", !runtimeBootBlocking && bootstrapFailed, selfReady)
   useOnlineErrorSurfaceTelemetry(
-    !runtimeBoot.blocking && !selfReady && bootstrapFailed,
+    !runtimeBootBlocking && !selfReady && bootstrapFailed,
     "community_shell_bootstrap",
     stalled ? "profile_stall" : projection.isError ? "projection_error" : "profile_load_failed",
     bootstrapContext,
   )
 
-  const wasRuntimeBootBlockingRef = useRef(runtimeBoot.blocking)
+  const wasRuntimeBootBlockingRef = useRef(runtimeBootBlocking)
   useEffect(() => {
     const wasBlocking = wasRuntimeBootBlockingRef.current
-    wasRuntimeBootBlockingRef.current = runtimeBoot.blocking
+    wasRuntimeBootBlockingRef.current = runtimeBootBlocking
     if (
       wasBlocking
-      && !runtimeBoot.blocking
+      && !runtimeBootBlocking
       && !selfReady
       && isError
       && !isFetching
@@ -246,64 +250,60 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
     projection.isError,
     projection.isReady,
     refetch,
-    runtimeBoot.blocking,
+    runtimeBootBlocking,
     selfProfileError,
     selfReady,
   ])
 
-  if (runtimeBoot.blocking) {
-    return (
-      <CommunityAccountPendingFrame pathname={pathname} startupSurface>
-        <DesktopRuntimeBootScreen
-          phase={runtimeBoot.phase}
-          downloadedBytes={runtimeBoot.downloadedBytes}
-          totalBytes={runtimeBoot.totalBytes}
-          offline={runtimeBoot.offline}
-          errorMessage={runtimeBoot.errorMessage}
-          checkingRevealed={runtimeBoot.checkingRevealed}
-          startingStage={runtimeBoot.startingStage}
-          startingElapsedMs={runtimeBoot.startingElapsedMs}
-          onRetry={runtimeBoot.onRetry}
-        />
-      </CommunityAccountPendingFrame>
-    )
-  }
+  const desktopBootHost = desktopHostEnabled ? (
+    <LazyDesktopRuntimeBootHost
+      accountId={viewerId}
+      onlineAccount={onlineAccount}
+      pathname={pathname}
+      onBlockingChange={setDesktopBootBlocking}
+      loadControl={{
+        active: true,
+        fallback: <CommunitySessionPendingFrame pathname={pathname} />,
+      }}
+    />
+  ) : null
 
-  if (!selfReady) {
-    const failed = bootstrapFailed
-    const handleReload = () => {
-      reportOnlineRetryAction("community_shell_bootstrap", "reload", bootstrapContext)
-      window.location.reload()
-    }
-    const handleRetry = () => {
-      reportOnlineRetryAction("community_shell_bootstrap", "try_again", bootstrapContext)
-      setStallRetry(value => value + 1)
-      void refetch()
-    }
-    return (
-      <CommunitySessionPendingFrame pathname={pathname}>
-        {failed ? <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-8" role="alert">
-          <p>Could not load your profile.</p>
-          {projection.isError
-            ? <Button size="lg" onClick={handleReload}>Reload</Button>
-            : stalled && !isError
-              ? <div className="flex items-center gap-2">
-                  <Button size="lg" onClick={handleRetry}>Try again</Button>
-                  <Button size="lg" variant="outline" onClick={handleReload}>Reload</Button>
-                </div>
-              : <Button size="lg" disabled={isFetching} onClick={handleRetry}>Try again</Button>}
-        </div> : undefined}
-      </CommunitySessionPendingFrame>
-    )
+  const handleReload = () => {
+    reportOnlineRetryAction("community_shell_bootstrap", "reload", bootstrapContext)
+    window.location.reload()
+  }
+  const handleRetry = () => {
+    reportOnlineRetryAction("community_shell_bootstrap", "try_again", bootstrapContext)
+    setStallRetry(value => value + 1)
+    void refetch()
   }
 
   return (
     <>
-      <PerfTraceBootstrap />
-      <CommunityWsReconnectBoundary>
-        <OwnerServerDeleteRouteGuard />
-        {children}
-      </CommunityWsReconnectBoundary>
+      {desktopBootHost}
+      {runtimeBootBlocking ? null : !selfReady ? (
+        <CommunitySessionPendingFrame pathname={pathname}>
+          {bootstrapFailed ? <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-8" role="alert">
+            <p>Could not load your profile.</p>
+            {projection.isError
+              ? <Button size="lg" onClick={handleReload}>Reload</Button>
+              : stalled && !isError
+                ? <div className="flex items-center gap-2">
+                    <Button size="lg" onClick={handleRetry}>Try again</Button>
+                    <Button size="lg" variant="outline" onClick={handleReload}>Reload</Button>
+                  </div>
+                : <Button size="lg" disabled={isFetching} onClick={handleRetry}>Try again</Button>}
+          </div> : undefined}
+        </CommunitySessionPendingFrame>
+      ) : (
+        <>
+          <PerfTraceBootstrap />
+          <CommunityWsReconnectBoundary>
+            <OwnerServerDeleteRouteGuard />
+            {children}
+          </CommunityWsReconnectBoundary>
+        </>
+      )}
     </>
   )
 }

@@ -20,8 +20,10 @@ import { useMessage } from "@/hooks/community/use-message"
 import { tid } from "@/lib/community/testids"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
 import type { OpenProfile } from "@/components/community/social/profile-types"
-import { AttachmentCard } from "./media/attachment-card"
-import { MessageImageAttachment } from "./media/message-image-attachment"
+import {
+  LazyAttachmentCard as AttachmentCard,
+  LazyMessageImageAttachment as MessageImageAttachment,
+} from "./message-rich-blocks-lazy"
 import { useMobileAvatarMention } from "./use-mobile-avatar-mention"
 import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
 import { useHoverCapable } from "@/hooks/use-hover-capable"

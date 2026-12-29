@@ -1,12 +1,17 @@
 import React from "react"
 import { QueryClient } from "@tanstack/react-query"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { buildBotErrorEmbed, formatBotErrorFallbackContent, formatBotErrorFixPrompt } from "@alook/shared"
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { tid } from "@/lib/community/testids"
 import { BotErrorCard, BotErrorFoldRow, formatBotErrorTitle } from "./bot-error-card"
 import { Message } from "./message"
+import { preloadMessageRichBlocks } from "./message-rich-blocks-lazy"
+
+beforeAll(async () => {
+  await preloadMessageRichBlocks()
+})
 
 const navMocks = vi.hoisted(() => ({
   cancelPendingNavigation: vi.fn(),

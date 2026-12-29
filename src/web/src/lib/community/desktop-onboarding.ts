@@ -1,4 +1,3 @@
-import { useSyncExternalStore } from "react"
 import {
   AuditLogErrorPayloadSchema,
   classifyBotErrorAlert,
@@ -10,16 +9,26 @@ import {
 import { isValidAnalyticsSlug, type AnalyticsEventOutcome } from "@alook/shared/analytics"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import { registerAccountCacheResetHook } from "@/lib/community/account-cache-lifecycle"
+import {
+  DESKTOP_ONBOARDING_COMPLETED_PREFIX,
+  desktopOnboardingCompletedKey,
+  isDesktopOnboardingCompleted,
+  markDesktopOnboardingCompleted,
+  registerDesktopOnboardingHandlers,
+  useDesktopOnboardingCompleted,
+} from "@/lib/community/desktop-onboarding-bridge"
 import { randomBeamAvatar } from "@/lib/avatar/seed-url"
 import { normalizeRuntimes } from "./bots/machines"
 import { compactRuntimeLabel, visibleRuntimes } from "./bots/runtime-label"
-import {
-  readNavigationMemory,
-  subscribeNavigationMemory,
-  writeNavigationMemory,
-} from "./navigation/navigation-memory"
 
-export const DESKTOP_ONBOARDING_COMPLETED_PREFIX = "community:desktopOnboardingCompleted:"
+export {
+  DESKTOP_ONBOARDING_COMPLETED_PREFIX,
+  desktopOnboardingCompletedKey,
+  isDesktopOnboardingCompleted,
+  markDesktopOnboardingCompleted,
+  useDesktopOnboardingCompleted,
+}
 
 export const DESKTOP_ONBOARDING_PROGRESS_MILESTONES_SEC = [5, 10, 20, 30] as const
 
@@ -310,28 +319,6 @@ export function extractHealthyDesktopAgents(
   }))
 }
 
-export function desktopOnboardingCompletedKey(accountId: string): string {
-  return `${DESKTOP_ONBOARDING_COMPLETED_PREFIX}${accountId}`
-}
-
-export function isDesktopOnboardingCompleted(accountId: string): boolean {
-  if (!accountId) return true
-  return readNavigationMemory(desktopOnboardingCompletedKey(accountId)) === "1"
-}
-
-export function markDesktopOnboardingCompleted(accountId: string): void {
-  if (!accountId) return
-  writeNavigationMemory(desktopOnboardingCompletedKey(accountId), "1")
-}
-
-export function useDesktopOnboardingCompleted(accountId: string): boolean {
-  return useSyncExternalStore(
-    subscribeNavigationMemory,
-    () => isDesktopOnboardingCompleted(accountId),
-    () => true,
-  )
-}
-
 export type DesktopOnboardingStage =
   | "connect"
   | "agents"
@@ -598,3 +585,9 @@ export function clearDesktopOnboardingSetupReplies(): void {
     clearPendingSetupReplyEntry(channelId, entry)
   }
 }
+
+registerAccountCacheResetHook(clearDesktopOnboardingSetupReplies)
+registerDesktopOnboardingHandlers({
+  observeSetupReplies: observeDesktopOnboardingSetupReplyMessages,
+  handleBotAuditError: handleDesktopOnboardingBotAuditError,
+})

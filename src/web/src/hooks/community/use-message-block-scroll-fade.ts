@@ -118,9 +118,48 @@ function syncElementScrollFade(element: HTMLElement): ScrollFadeAxes {
   return axes
 }
 
-// Batch initial mount scroll-fade syncs across all mounted message blocks so
-// Chromium performs one layout read pass followed by one attribute write pass
-// instead of N interleaved Read-Write forced layouts across message rows.
+function syncScrollFadeBatch(elements: Iterable<HTMLElement>): void {
+  const batch: Array<{ element: HTMLElement; axes: ScrollFadeAxes }> = []
+  for (const target of elements) {
+    if (!target.isConnected) continue
+    batch.push({ element: target, axes: readElementScrollFade(target) })
+  }
+  for (let i = 0; i < batch.length; i += 1) {
+    const entry = batch[i]!
+    writeElementScrollFade(entry.element, entry.axes)
+  }
+}
+
+// Single shared ResizeObserver across all mounted message blocks so Chromium
+// delivers every resized code/table block in one callback (1 pure read pass
+// followed by 1 pure write pass, eliminating interleaved Read-Write forced
+// layouts across rows during virtualized scrolling).
+let sharedObserverCtor: typeof ResizeObserver | null = null
+let sharedResizeObserver: ResizeObserver | null = null
+const sharedOwnerByObserved = new Map<Element, HTMLElement>()
+const sharedObservedTargets = new Set<HTMLElement>()
+
+function getSharedScrollFadeResizeObserver(): ResizeObserver | null {
+  if (typeof ResizeObserver === "undefined") return null
+  if (!sharedResizeObserver || sharedObserverCtor !== ResizeObserver) {
+    sharedResizeObserver?.disconnect()
+    sharedOwnerByObserved.clear()
+    sharedObservedTargets.clear()
+    sharedObserverCtor = ResizeObserver
+    sharedResizeObserver = new ResizeObserver((entries) => {
+      const toSync = new Set<HTMLElement>()
+      for (const entry of entries) {
+        const owner = sharedOwnerByObserved.get(entry.target)
+        if (owner) toSync.add(owner)
+      }
+      if (entries.length > 0 && toSync.size === 0) return
+      syncScrollFadeBatch(toSync.size === 0 ? sharedObservedTargets : toSync)
+    })
+  }
+  return sharedResizeObserver
+}
+
+// Batch initial mount scroll-fade syncs when ResizeObserver is unavailable.
 const pendingInitialFadeSync = new Set<HTMLElement>()
 let initialFadeFlushScheduled = false
 
@@ -130,16 +169,9 @@ function scheduleInitialScrollFadeSync(element: HTMLElement): void {
   initialFadeFlushScheduled = true
   queueMicrotask(() => {
     initialFadeFlushScheduled = false
-    const batch: Array<{ element: HTMLElement; axes: ScrollFadeAxes }> = []
-    for (const target of pendingInitialFadeSync) {
-      if (!target.isConnected) continue
-      batch.push({ element: target, axes: readElementScrollFade(target) })
-    }
+    const targets = Array.from(pendingInitialFadeSync)
     pendingInitialFadeSync.clear()
-    for (let i = 0; i < batch.length; i += 1) {
-      const entry = batch[i]!
-      writeElementScrollFade(entry.element, entry.axes)
-    }
+    syncScrollFadeBatch(targets)
   })
 }
 
@@ -153,32 +185,9 @@ export function useMessageBlockScrollFade(
     const targets = collectMessageScrollableBlocks(root)
     if (targets.length === 0) return
 
+    const resizeObserver = getSharedScrollFadeResizeObserver()
     const observedChildren = new Map<HTMLElement, Element | null>()
-    const ownerByObserved = new Map<Element, HTMLElement>()
     const scrollListeners = new Map<HTMLElement, () => void>()
-
-    const syncBatch = (elements: Iterable<HTMLElement>) => {
-      const batch: Array<{ element: HTMLElement; axes: ScrollFadeAxes }> = []
-      for (const target of elements) {
-        if (!target.isConnected) continue
-        batch.push({ element: target, axes: readElementScrollFade(target) })
-      }
-      for (let i = 0; i < batch.length; i += 1) {
-        const entry = batch[i]!
-        writeElementScrollFade(entry.element, entry.axes)
-      }
-    }
-
-    const resizeObserver = typeof ResizeObserver !== "undefined"
-      ? new ResizeObserver((entries) => {
-          const toSync = new Set<HTMLElement>()
-          for (const entry of entries) {
-            const owner = ownerByObserved.get(entry.target)
-            if (owner) toSync.add(owner)
-          }
-          syncBatch(toSync.size === 0 ? targets : toSync)
-        })
-      : null
 
     const bindChild = (target: HTMLElement) => {
       if (!resizeObserver) return
@@ -187,11 +196,11 @@ export function useMessageBlockScrollFade(
       if (previous === next) return
       if (previous) {
         resizeObserver.unobserve(previous)
-        ownerByObserved.delete(previous)
+        sharedOwnerByObserved.delete(previous)
       }
       observedChildren.set(target, next)
       if (next) {
-        ownerByObserved.set(next, target)
+        sharedOwnerByObserved.set(next, target)
         resizeObserver.observe(next)
       }
     }
@@ -218,7 +227,8 @@ export function useMessageBlockScrollFade(
       scrollListeners.set(target, handleScroll)
       target.addEventListener("scroll", handleScroll, { passive: true })
       if (resizeObserver) {
-        ownerByObserved.set(target, target)
+        sharedObservedTargets.add(target)
+        sharedOwnerByObserved.set(target, target)
         resizeObserver.observe(target)
         bindChild(target)
       } else {
@@ -231,8 +241,21 @@ export function useMessageBlockScrollFade(
       for (const [target, handleScroll] of scrollListeners) {
         pendingInitialFadeSync.delete(target)
         target.removeEventListener("scroll", handleScroll)
+        if (resizeObserver) {
+          resizeObserver.unobserve(target)
+          sharedOwnerByObserved.delete(target)
+          sharedObservedTargets.delete(target)
+          const child = observedChildren.get(target)
+          if (child) {
+            resizeObserver.unobserve(child)
+            sharedOwnerByObserved.delete(child)
+          }
+        }
       }
-      resizeObserver?.disconnect()
+      if (sharedResizeObserver && sharedObservedTargets.size === 0) {
+        sharedResizeObserver.disconnect()
+        sharedResizeObserver = null
+      }
       mutationObserver?.disconnect()
     }
   }, [rootRef, contentKey])

@@ -1,5 +1,10 @@
 import React from "react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { preloadMessageRichBlocks } from "@/components/community/messages/message-rich-blocks-lazy"
+
+beforeAll(async () => {
+  await preloadMessageRichBlocks()
+})
 import { fireEvent, screen, waitFor, within } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import type { FileAttachment, Msg } from "@/lib/community/models/message"

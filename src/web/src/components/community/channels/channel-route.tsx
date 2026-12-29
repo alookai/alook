@@ -32,7 +32,7 @@ import {
 import { resolveChannelInheritedNotification } from "@/lib/community/channels/default-notification-options"
 import { commitCommunityChannelRoute } from "@/lib/community/navigation/last-community-route"
 import { resolveChannelDisplayName } from "@/lib/community/channels/channel-display-name"
-import { toChannelRefCandidate } from "@/lib/community/messages/channel-ref-extension"
+import { toChannelRefCandidate } from "@/lib/community/messages/composer-candidate-helpers"
 import type { ChannelRefCandidateSource } from "@/components/community/messages/composer/composer-types"
 import { useCurrentChannelId, useUiHandlers } from "@/stores/community"
 import { useCurrentUser } from "@/contexts/community/current-user"

@@ -811,4 +811,78 @@ describe("ScrollArea", () => {
       view.unmount()
     })
   })
+
+  it("does not cancel a surviving sibling ScrollArea batch timer when another ScrollArea unmounts after rAF snapshot", async () => {
+    vi.useFakeTimers()
+    installResizeObserverTracker()
+
+    let readsA = 0
+    let readsB = 0
+    let showA = true
+    const renderPair = () => (
+      <>
+        {showA ? (
+          <ScrollArea className="h-50 w-40" viewportProps={{ "data-testid": "sib-vp-a" }}>
+            <div>A</div>
+          </ScrollArea>
+        ) : null}
+        <ScrollArea className="h-50 w-40" viewportProps={{ "data-testid": "sib-vp-b" }}>
+          <div>B</div>
+        </ScrollArea>
+      </>
+    )
+
+    const view = render(renderPair())
+    const vpA = view.getByTestId("sib-vp-a")
+    const vpB = view.getByTestId("sib-vp-b")
+    const rootB = vpB.closest('[data-slot="scroll-area"]')!
+    defineViewportSize(vpA, {
+      scrollHeight: () => {
+        readsA += 1
+        return 800
+      },
+    })
+    defineViewportSize(vpB, {
+      scrollHeight: () => {
+        readsB += 1
+        return 800
+      },
+    })
+
+    // Queue both A and B into the same rAF frame, let rAF snapshot them into setTimeout(0),
+    // then unmount A BEFORE setTimeout(0) fires. B must still flush cleanly.
+    const rafQueue: FrameRequestCallback[] = []
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
+
+    await act(async () => {
+      vpA.scrollTop = 30
+      vpB.scrollTop = 60
+      fireEvent.scroll(vpA)
+      fireEvent.scroll(vpB)
+    })
+    // Run the nextFrame rAF + frame-flush rAF so tasks are snapshotted into setTimeout(0).
+    await act(async () => {
+      while (rafQueue.length > 0) {
+        const next = rafQueue.shift()!
+        next(16)
+      }
+    })
+    expect([readsA, readsB]).toEqual([0, 0])
+
+    // Unmount A while the shared setTimeout(0) batch is still pending.
+    showA = false
+    view.rerender(renderPair())
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(readsA).toBe(0)
+    expect(readsB).toBe(1)
+    expect(rootB).toHaveAttribute("data-overflow-y-start")
+    view.unmount()
+  })
 })

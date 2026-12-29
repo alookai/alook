@@ -2,8 +2,11 @@ import "./streamdown-message.css"
 import { createContext, useContext, useMemo, useRef, type ComponentProps } from "react"
 import { Code2Icon } from "@/components/icons/lucide"
 import { useIsShareImage } from "@/components/remote-image/share-image-context"
-import { HtmlAttachmentPreview } from "../media/html-attachment-preview"
-import { GenUiAttachmentPreview } from "../genui/genui-attachment-preview"
+import {
+  LazyCommunityInviteCard as CommunityInviteCard,
+  LazyGenUiAttachmentPreview as GenUiAttachmentPreview,
+  LazyHtmlAttachmentPreview as HtmlAttachmentPreview,
+} from "./message-body-extras-lazy"
 import { useMessageBlockScrollFade } from "@/hooks/community/use-message-block-scroll-fade"
 import type { Attachment, FileAttachment } from "@/lib/community/models/message"
 import { htmlPreviewPlugin, selectHtmlPreviews } from "@/lib/community/media/html-preview-markdown"
@@ -29,7 +32,6 @@ import {
 } from "./message-markdown-blocks"
 import { localFileLinkPlugin } from "./local-file-link"
 import { CachedStaticMarkdownBlock } from "./static-markdown-cache"
-import { CommunityInviteCard } from "../../social/community-invite-card"
 import type { MessagePerspective } from "@/components/community/messages/message-presentation-types"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import { cn } from "@/lib/utils"

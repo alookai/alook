@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode, type RefObject } from "react"
 import { createStore, useSelector, type Store } from "@tanstack/react-store"
-import { useMessageMarked } from "@/hooks/community/use-inbox"
+import { useMessageMarked } from "@/hooks/community/use-message-marked"
 import { useScrollHoverSuppression } from "@/hooks/community/use-scroll-hover-suppression"
 import { DropdownMenu, DropdownMenuContent } from "@/components/ui/dropdown-menu"
 import {

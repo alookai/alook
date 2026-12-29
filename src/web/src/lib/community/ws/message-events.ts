@@ -43,7 +43,7 @@ import {
 } from "@/hooks/community/use-channel-following-bots"
 import { channelMetadataOptions } from "@/lib/community/channels/channel-metadata"
 import { projectCommunityWsEventToDb } from "@/lib/community-db/sync"
-import { observeDesktopOnboardingSetupReplyMessages } from "@/lib/community/desktop-onboarding"
+import { observeDesktopOnboardingSetupReplies } from "@/lib/community/desktop-onboarding-bridge"
 
 function warmLiveForumChildOwner(
   queryClient: CommunityWsHandlerContext["queryClient"],
@@ -298,7 +298,7 @@ export function handleMessageCreate(
     && matchesFocus(event)
   const projected = projectCommunityWsEventToDb(queryClient, event, contract)
   if (!projected) return
-  observeDesktopOnboardingSetupReplyMessages(event.channelId, [projected])
+  observeDesktopOnboardingSetupReplies(event.channelId, [projected])
   const appendedToWindow = appendContiguousTailMessageToWindow(queryClient, event.channelId, projected)
   if (isForeignFocused && !hasSeenMessage) {
     armInboxReadReservationCandidate(queryClient, {

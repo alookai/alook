@@ -435,8 +435,7 @@ export function useSubmitInboxDecisionCard() {
           (item) => item.kind === "question" && item.messageId === messageId,
         )
         await commitAttentionOptimisticSnapshot(registry, snapshot)
-        void reconcileAccountReadState(queryClient).catch(() => undefined)
-        void reconcileAccountAttention(registry).catch(() => undefined)
+        void reconcileAccountReadState(queryClient, { deferAttention: true }).catch(() => undefined)
       }
       toast(toastMessage ?? "Answer sent")
     },
@@ -556,8 +555,7 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
           dismissInboxConversationIfCleared(registry, channelId, data.seq, dismissConversation, { minUnreadSeqExclusive: clearedThroughSeq })
           await commitConfirmedAttentionScopeRead(registry, channelId, data.seq)
         }
-        void reconcileAccountReadState(queryClient).catch(() => undefined)
-        void reconcileAccountAttention(registry).catch(() => undefined)
+        void reconcileAccountReadState(queryClient, { deferAttention: true }).catch(() => undefined)
       }
       toast("Reply sent")
     },
@@ -575,8 +573,7 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
             dismissInboxConversationIfCleared(registry, channelId, confirmed.seq, dismissConversation, { minUnreadSeqExclusive: clearedThroughSeq })
             void commitConfirmedAttentionScopeRead(registry, channelId, confirmed.seq)
           }
-          void reconcileAccountReadState(queryClient).catch(() => undefined)
-          void reconcileAccountAttention(registry).catch(() => undefined)
+          void reconcileAccountReadState(queryClient, { deferAttention: true }).catch(() => undefined)
         }
         return
       }

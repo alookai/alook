@@ -54,12 +54,12 @@ import { useUiHandlers } from "@/stores/community"
 import { ChannelRefPill } from "./channel-ref-pill"
 import { LazyCodeBlockSheet as CodeBlockSheet, LazyTableBlockSheet as TableBlockSheet } from "../media/markdown-block-sheets-lazy"
 import { classifyInlineTableOneLineColumns } from "../media/table-block-layout"
+import { LazyMessageBlockFullscreenModal } from "./message-body-extras-lazy"
 import {
   MessageBlockActionBar,
   MessageBlockActionButton,
   useMessageBlockActions,
 } from "./message-block-action-bar"
-import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
 import { useMessagePaneNavigation } from "../message-pane-navigation"
 
 const START_LINE_RE = /startLine=(\d+)/
@@ -776,7 +776,7 @@ function MermaidPaneView({ svg }: { svg: string }) {
         <IconButton variant="ghost" size="icon-sm" className="size-8" tooltip="Expand to full screen" onClick={() => setFullscreenOpen(true)}><Maximize2 className="size-4" /></IconButton>
       </div>
       <MermaidZoomCanvas svg={svg} zoom={zoom} />
-      <MermaidFullscreenCanvas svg={svg} open={fullscreenOpen} onOpenChange={setFullscreenOpen} />
+      {fullscreenOpen && <MermaidFullscreenCanvas svg={svg} open onOpenChange={setFullscreenOpen} />}
     </div>
   )
 }
@@ -784,7 +784,8 @@ function MermaidPaneView({ svg }: { svg: string }) {
 function MermaidFullscreenCanvas({ svg, onOpenChange, open }: { svg: string; open: boolean; onOpenChange: (open: boolean) => void }) {
   const zoom = useDiagramZoom()
   return (
-    <MessageBlockFullscreenModal
+    <LazyMessageBlockFullscreenModal
+      loadControl={{ active: open }}
       open={open}
       onOpenChange={(nextOpen) => { if (!nextOpen) zoom.reset(); onOpenChange(nextOpen) }}
       title="Diagram"
@@ -800,7 +801,7 @@ function MermaidFullscreenCanvas({ svg, onOpenChange, open }: { svg: string; ope
       )}
     >
       <MermaidZoomCanvas svg={svg} zoom={zoom} onBackdropClick={() => onOpenChange(false)} />
-    </MessageBlockFullscreenModal>
+    </LazyMessageBlockFullscreenModal>
   )
 }
 

@@ -65,7 +65,7 @@ import { useMessageUnreadCount } from "@/hooks/community/use-message-unread-coun
 import { useTimelineReadObserver } from "@/hooks/community/use-read-observer"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useCrossServerChannelRefCandidates } from "@/hooks/community/use-channel-ref-directory"
-import { orderMembersByRecentSpeakers } from "@/lib/community/messages/mention-extension"
+import { orderMembersByRecentSpeakers } from "@/lib/community/messages/composer-candidate-helpers"
 import {
   useAddReactionApi,
   useCreateThread,

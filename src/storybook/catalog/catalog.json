@@ -1197,6 +1197,7 @@
       "candidates": [
         "CommunityBootstrap",
         "CommunityShell",
+        "LazyDesktopRuntimeBootHost",
         "ProfileAccountBoundary"
       ],
       "kind": "environment",
@@ -3374,7 +3375,8 @@
       "source": "src/web/src/components/community/channels/channel-message-surface.tsx",
       "application": "Web",
       "candidates": [
-        "ChannelMessageSurfaceShell"
+        "ChannelMessageSurfaceShell",
+        "LazyChannelPinnedBar"
       ],
       "kind": "composition",
       "examples": [
@@ -4629,6 +4631,21 @@
       "reason": "Direct authored story mounting BotErrorCard in interactive, compact, read-only, and DM message states inside the shared Fixtures wrapper."
     },
     {
+      "source": "src/web/src/components/community/messages/composer/active-composer.tsx",
+      "application": "Web",
+      "candidates": [
+        "ActiveComposer"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-conversation-surfaces--text-channel",
+          "region": "Original text conversation: real TipTap editor and suggestion/accessory layers lazily mounted behind Composer."
+        }
+      ],
+      "reason": "The authored story mounts Composer which lazily delegates active editing to ActiveComposer."
+    },
+    {
       "source": "src/web/src/components/community/messages/composer/composer-accessory-rail.tsx",
       "application": "Web",
       "candidates": [
@@ -4688,6 +4705,7 @@
       "source": "src/web/src/components/community/messages/composer/composer-static-shell.tsx",
       "application": "Web",
       "candidates": [
+        "ComposerSkeleton",
         "ComposerStaticShell"
       ],
       "kind": "composition",
@@ -4723,7 +4741,6 @@
       "source": "src/web/src/components/community/messages/composer/composer-view.tsx",
       "application": "Web",
       "candidates": [
-        "ComposerSkeleton",
         "ComposerView",
         "MemesPopoverSkeleton",
         "PendingAttachmentChip",
@@ -4742,7 +4759,8 @@
       "source": "src/web/src/components/community/messages/composer/composer.tsx",
       "application": "Web",
       "candidates": [
-        "Composer"
+        "Composer",
+        "LazyActiveComposer"
       ],
       "kind": "composition",
       "examples": [
@@ -5239,6 +5257,24 @@
         }
       ],
       "reason": "The story mounts the fullscreen modal through each embedded block's Fullscreen action; keyboard and zoom interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/markdown/message-body-extras-lazy.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyCommunityInviteCard",
+        "LazyGenUiAttachmentPreview",
+        "LazyHtmlAttachmentPreview",
+        "LazyMessageBlockFullscreenModal"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-conversation-surfaces--text-channel",
+          "region": "Lazy code-split wrapper for HTML preview, GenUI preview, community invite card, and fullscreen diagram viewer inside MessageBody."
+        }
+      ],
+      "reason": "Code-split lazy wrapper for MessageBody optional rich blocks, covered via their underlying component stories."
     },
     {
       "source": "src/web/src/components/community/messages/markdown/message-body-full.tsx",
@@ -5803,12 +5839,26 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/messages/message-chain-fold-attachments.tsx",
+      "application": "Web",
+      "candidates": [
+        "FoldedAttachmentsShelf"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-message-chain-fold--desktop-light-comparison",
+          "region": "Folded image stack and file attachment shelf lazily mounted by MessageChainFoldRow when collapsed fold rows contain attachments."
+        }
+      ],
+      "reason": "The authored story mounts MessageChainFoldRow which lazily renders FoldedAttachmentsShelf for collapsed attachment chains."
+    },
+    {
       "source": "src/web/src/components/community/messages/message-chain-fold-row.tsx",
       "application": "Web",
       "candidates": [
         "ChainParticipantAvatar",
         "ChainRootReplyHeader",
-        "FoldedAttachmentsShelf",
         "MessageChainFoldRow"
       ],
       "kind": "direct",
@@ -5966,10 +6016,18 @@
       "source": "src/web/src/components/community/messages/message-rich-blocks-lazy.tsx",
       "application": "Web",
       "candidates": [
+        "LazyAttachmentCard",
         "LazyBotApprovalCard",
         "LazyBotCreationRequestCard",
+        "LazyBotErrorCard",
+        "LazyBotErrorFoldRow",
         "LazyBotTriggerRequestCard",
+        "LazyDecisionCard",
         "LazyEmailSendApprovalCard",
+        "LazyFoldedAttachmentsShelf",
+        "LazyForwardedMessageCard",
+        "LazyMessageEmbedList",
+        "LazyMessageImageAttachment",
         "LazyServerSetupRequestCard"
       ],
       "kind": "nonvisual",
@@ -7383,6 +7441,16 @@
         }
       ],
       "reason": "The authored story directly mounts DesktopOnboardingDialog across all four view states. Runtime verification is tracked separately."
+    },
+    {
+      "source": "src/web/src/components/community/shell/desktop-runtime-boot-host.tsx",
+      "application": "Web",
+      "candidates": [
+        "DesktopRuntimeBootHost"
+      ],
+      "kind": "environment",
+      "examples": [],
+      "reason": "Desktop-only lazy Tauri runtime boot host gating DesktopRuntimeBootScreen and useDesktopRuntimeBoot off web /c boot."
     },
     {
       "source": "src/web/src/components/community/shell/desktop-runtime-boot-screen.tsx",

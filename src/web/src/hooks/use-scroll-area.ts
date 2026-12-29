@@ -147,19 +147,29 @@ function scheduleScrollAreaIdleTask(task: ScrollAreaSyncTask) {
   armIdleTimer()
 }
 
+function flushScrollAreaTaskBatch(tasks: readonly ScrollAreaSyncTask[]) {
+  const active = tasks.filter((task) => !cancelledScrollAreaTasks.has(task))
+  for (const task of tasks) cancelledScrollAreaTasks.delete(task)
+  if (active.length === 0) return
+  const snapshots = active.map((task) => task.read())
+  for (let i = 0; i < active.length; i += 1) {
+    const snap = snapshots[i]
+    if (snap) active[i]!.write(snap)
+  }
+}
+
+const cancelledScrollAreaTasks = new WeakSet<ScrollAreaSyncTask>()
+
 function flushPendingScrollAreaRafTasks() {
   cancelScrollAreaPostFrame = null
   if (pendingScrollAreaRafTasks.size === 0) return
   const tasks = Array.from(pendingScrollAreaRafTasks)
   pendingScrollAreaRafTasks.clear()
-  const snapshots = tasks.map((task) => task.read())
-  for (let i = 0; i < tasks.length; i += 1) {
-    const snap = snapshots[i]
-    if (snap) tasks[i]!.write(snap)
-  }
+  flushScrollAreaTaskBatch(tasks)
 }
 
 function scheduleScrollAreaPostFrameTask(task: ScrollAreaSyncTask) {
+  cancelledScrollAreaTasks.delete(task)
   deleteIdleTask(task)
   pendingScrollAreaNextFrameTasks.delete(task)
   pendingScrollAreaRafTasks.add(task)
@@ -177,11 +187,19 @@ function armScrollAreaFrameFlush() {
   scrollAreaRafId = requestAnimationFrame(() => {
     scrollAreaRafId = null
     if (pendingScrollAreaRafTasks.size === 0) return
-    cancelScrollAreaPostFrame = schedulePostFrame(flushPendingScrollAreaRafTasks)
+    // Snapshot Frame-N tasks before yielding via setTimeout(0) so React's
+    // MessageChannel commits + Chromium's paint finish before reading scrollHeight,
+    // without blocking Frame N+1 promotions in the same rAF turn.
+    const tasks = Array.from(pendingScrollAreaRafTasks)
+    pendingScrollAreaRafTasks.clear()
+    setTimeout(() => {
+      flushScrollAreaTaskBatch(tasks)
+    }, 0)
   })
 }
 
 function scheduleScrollAreaRafTask(task: ScrollAreaSyncTask, nextFrame = false) {
+  cancelledScrollAreaTasks.delete(task)
   deleteIdleTask(task)
   if (typeof requestAnimationFrame !== "function") {
     pendingScrollAreaRafTasks.add(task)
@@ -206,6 +224,7 @@ function scheduleScrollAreaRafTask(task: ScrollAreaSyncTask, nextFrame = false) 
 }
 
 function cancelScrollAreaTask(task: ScrollAreaSyncTask) {
+  cancelledScrollAreaTasks.add(task)
   pendingScrollAreaRafTasks.delete(task)
   pendingScrollAreaNextFrameTasks.delete(task)
   if (pendingScrollAreaRafTasks.size === 0) {

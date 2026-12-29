@@ -3,14 +3,9 @@ import type { Editor } from "@tiptap/react"
 import { PluginKey } from "@tiptap/pm/state"
 import { formatHandle } from "@alook/shared"
 import { createSuggestionBridge, type SuggestionBridgePopupState } from "@/lib/community/messages/suggestion-bridge"
+import { toChannelRefCandidate, type ChannelRefCandidate } from "./composer-candidate-helpers"
 
-export type ChannelRefCandidate = {
-  id: string
-  name: string
-  serverId: string
-  serverName: string
-  serverDiscriminator: string // required public server identity suffix
-}
+export { toChannelRefCandidate, type ChannelRefCandidate }
 
 export type ChannelRefCommandProps = {
   id: string
@@ -18,19 +13,6 @@ export type ChannelRefCommandProps = {
   serverId: string
   serverName: string
   serverDiscriminator: string
-}
-
-export function toChannelRefCandidate(
-  server: { id: string; name: string; discriminator: string },
-  channel: { id: string; name: string },
-): ChannelRefCandidate {
-  return {
-    id: channel.id,
-    name: channel.name,
-    serverId: server.id,
-    serverName: server.name,
-    serverDiscriminator: server.discriminator,
-  }
 }
 
 export function toChannelRefCommandProps(item: ChannelRefCandidate): ChannelRefCommandProps {

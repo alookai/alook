@@ -1,5 +1,10 @@
 import React, { useLayoutEffect } from "react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { preloadComposer } from "./composer"
+
+beforeAll(async () => {
+  await preloadComposer()
+})
 import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import { renderCommunity as render } from "@/test/community-owner-harness"

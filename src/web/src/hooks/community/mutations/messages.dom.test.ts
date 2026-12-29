@@ -2075,6 +2075,69 @@ describe("useReplyInboxChannel", () => {
     expect(toastMock).toHaveBeenCalledWith("You're sending messages too quickly — wait a moment and try again.")
   })
 
+  it("recovers idempotently when POST fails after the reply was already confirmed via WS", async () => {
+    const mod = await loadMod()
+    const { ApiError } = await import("@/lib/errors")
+    await installCanonicalRegistry()
+    const { ingestAttentionSnapshot } = await import("@/lib/community-db/sync")
+    const canonical = makeMentionQuestionScenario("ch_idem", "m_idem_5", "m_idem_q1", "Confirm")
+    ingestAttentionSnapshot(canonicalRegistry!, canonical)
+
+    let rejectPost!: (reason: unknown) => void
+    const fetchedPaths: string[] = []
+    apiFetchMock.mockImplementation((path: string) => {
+      fetchedPaths.push(path)
+      if (path === "/api/community/channels/ch_idem/messages") {
+        return new Promise((_resolve, reject) => { rejectPost = reject })
+      }
+      if (path === "/api/community/users/me/read-state") {
+        return Promise.resolve({ revision: 13, readStates: [{ channelId: "ch_idem", lastReadSeq: 6 }] })
+      }
+      if (path === "/api/community/users/me/attention") {
+        return Promise.resolve({ revision: 13, scopes: [], items: [] })
+      }
+      throw new Error("unexpected " + path)
+    })
+
+    const dismissConversation = vi.fn()
+    mountHook(() => mod.useReplyInboxChannel(dismissConversation))
+    const pending = startMutation({
+      channelId: "ch_idem",
+      content: "Already landed",
+      nonce: "nonce-idem-confirm",
+    })
+
+    await waitFor(() => {
+      expect(rejectPost).toBeTypeOf("function")
+      expect(canonicalRegistry.collections.attentionScopes.get("ch_idem")).toBeUndefined()
+    })
+
+    // Simulate WS delivering the confirmed reply with matching clientNonce before the HTTP 502 arrives.
+    ingestMessages(canonicalRegistry, "ch_idem", messageSeedFixture("ch_idem", [{
+      id: "m_idem_6",
+      authorId: "u_me",
+      content: "Already landed",
+      seq: 6,
+      clientNonce: "nonce-idem-confirm",
+      type: "chat",
+    }]))
+
+    fetchedPaths.length = 0
+    await act(async () => {
+      rejectPost(new ApiError("bad_gateway", 502))
+      await pending
+    })
+
+    expect(canonicalRegistry.collections.attentionScopes.get("ch_idem")).toBeUndefined()
+    expect(toastMock).not.toHaveBeenCalled()
+    expect(dismissConversation).toHaveBeenCalledWith("u_me", {
+      channelId: "ch_idem",
+      kind: "server",
+      serverId: "s_1",
+    })
+    expect(fetchedPaths).toContain("/api/community/users/me/read-state")
+  })
+
   it("blocks auto-reload while an Inbox reply request is in flight and unblocks on settle", async () => {
     const mod = await loadMod()
     const { isDocumentCleanForAutoUpdate, registerAutoReloadCleanlinessProbe } = await import("@/lib/service-worker/auto-reload-guard")
