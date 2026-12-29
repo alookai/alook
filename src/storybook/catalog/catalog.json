@@ -7764,7 +7764,8 @@
       "application": "Web",
       "candidates": [
         "DaemonUpdatePanel",
-        "DaemonUpdateRailAlert"
+        "DaemonUpdateRailAlert",
+        "MachineRowStatus"
       ],
       "kind": "direct",
       "examples": [
@@ -15638,6 +15639,12 @@
       "id": "web-business-user-bar-machine-update--updating",
       "title": "Web/Business/User bar machine update",
       "name": "Updating",
+      "source": "src/storybook/stories/business/user-bar-update.stories.tsx"
+    },
+    {
+      "id": "web-business-user-bar-machine-update--updating-mixed",
+      "title": "Web/Business/User bar machine update",
+      "name": "Updating Mixed",
       "source": "src/storybook/stories/business/user-bar-update.stories.tsx"
     },
     {

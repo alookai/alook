@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import type { MachineSummary } from "@/hooks/community/use-machines"
 import { render, screen, setupUser } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import type { UserBarUpdateState } from "../user-bar/user-bar-extension-state"
@@ -38,62 +39,115 @@ const machines = [{
   updatedAt: "2026-01-01T00:00:00.000Z",
 }]
 
+function makeMachine(
+  id: string,
+  overrides: Partial<MachineSummary> = {},
+): MachineSummary {
+  return {
+    ...machines[0]!,
+    id,
+    ...overrides,
+  }
+}
+
 describe("DaemonUpdatePanel", () => {
   it.each([
     [["machine-1"], "Update Alook on your machine to get the latest improvements."],
     [["machine-1", "machine-2"], "Update Alook on your machines to get the latest improvements."],
-  ])("renders exact initial update copy for %o", (targetMachineIds, description) => {
+  ])("renders initial update copy and Ready machine entity rows for %o", (targetMachineIds, description) => {
+    const list = targetMachineIds.length === 1
+      ? machines
+      : [
+          machines[0]!,
+          makeMachine("machine-2", { hostname: "linux-build-box.local", displayName: "Linux Build Box" }),
+        ]
     render(
       <DaemonUpdatePanel
         update={makeUpdate({ targetMachineIds })}
-        eligibleMachines={machines}
+        eligibleMachines={list}
         onRequestUpdate={vi.fn()}
       />,
     )
 
-    expect(screen.getByText("Machine update available")).toBeInTheDocument()
-    expect(screen.getByText(description)).toBeInTheDocument()
+    const heading = screen.getByRole("heading", { name: "Machine update available" })
+    expect(heading.querySelector("svg")).toBeNull()
+    expect(screen.getByText(description)).toHaveClass("text-muted-foreground")
+
+    const rows = screen.getByTestId(tid.daemonUpdateNotice).querySelectorAll("[data-slot='daemon-update-machine-row']")
+    expect(rows).toHaveLength(list.length)
+    for (const row of rows) {
+      expect(row.querySelector("[data-slot='daemon-update-machine-name']")).toHaveClass("text-foreground")
+      expect(row.querySelector("[data-slot='daemon-update-machine-status']")).toHaveTextContent("Ready")
+    }
     expect(screen.getByText("Studio Mac")).toBeInTheDocument()
     expect(screen.getByTestId(tid.daemonUpdateAction)).toBeEnabled()
   })
 
-  it.each(["available", "updating", "retry"] as const)(
-    "renders 0 svg icons inside DaemonUpdatePanel for %s phase",
-    (phase) => {
-      render(
-        <DaemonUpdatePanel
-          update={makeUpdate({
-            phase,
-            acceptedMachineIds: phase === "updating" ? ["machine-1"] : [],
-            failedMachineIds: phase === "retry" ? ["machine-1"] : [],
-          })}
-          eligibleMachines={machines}
-          onRequestUpdate={vi.fn()}
-        />,
-      )
-
-      const notice = screen.getByTestId(tid.daemonUpdateNotice)
-      expect(notice.querySelectorAll("svg")).toHaveLength(0)
-    },
-  )
-
-  it("keeps accepted machines in Updating until live eligibility clears", () => {
+  it("renders a single updating hostname as a primary-foreground entity row with Updating status", () => {
+    const hostMachine = makeMachine("machine-host", {
+      displayName: "",
+      hostname: "Studio-MacBook-Pro.local",
+    })
     render(
       <DaemonUpdatePanel
-        update={makeUpdate({ phase: "updating", acceptedMachineIds: ["machine-1"] })}
-        eligibleMachines={machines}
+        update={makeUpdate({
+          phase: "updating",
+          targetMachineIds: [hostMachine.id],
+          acceptedMachineIds: [hostMachine.id],
+        })}
+        eligibleMachines={[hostMachine]}
         onRequestUpdate={vi.fn()}
       />,
     )
 
-    expect(screen.getByText("Updating machines")).toBeInTheDocument()
-    expect(screen.getByText(/disappear once finished/)).toBeInTheDocument()
+    const notice = screen.getByTestId(tid.daemonUpdateNotice)
+    const heading = screen.getByRole("heading", { name: "Updating machines" })
+    expect(heading.querySelector("svg")).toBeNull()
+    expect(screen.getByText(/disappear once finished/)).toHaveClass("text-muted-foreground")
+    const nameEl = notice.querySelector("[data-slot='daemon-update-machine-name']")
+    expect(nameEl).toHaveTextContent("Studio-MacBook-Pro.local")
+    expect(nameEl).toHaveClass("text-foreground", "font-medium")
+    expect(nameEl).not.toHaveClass("text-muted-foreground")
+    expect(notice.querySelector("[data-slot='daemon-update-machine-status']")).toHaveTextContent("Updating")
     expect(screen.queryByTestId(tid.daemonUpdateAction)).not.toBeInTheDocument()
   })
 
-  it("shows Updating and a failure-only Retry together after a partial dispatch (with or without specific reason)", async () => {
+  it("renders mixed Updating and Ready machine rows with an enabled Update button", () => {
+    const list = [
+      machines[0]!,
+      makeMachine("machine-2", { hostname: "linux-build-box.local", displayName: "Linux Build Box" }),
+    ]
+    render(
+      <DaemonUpdatePanel
+        update={makeUpdate({
+          phase: "updating",
+          targetMachineIds: ["machine-1", "machine-2"],
+          pendingMachineIds: ["machine-1"],
+        })}
+        eligibleMachines={list}
+        onRequestUpdate={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText("1 machine is updating. 1 machine is ready to update.")).toBeInTheDocument()
+    const rows = screen.getByTestId(tid.daemonUpdateNotice).querySelectorAll("[data-slot='daemon-update-machine-row']")
+    expect(rows[0]).toHaveTextContent("Studio Mac")
+    expect(rows[0]).toHaveTextContent("Updating")
+    expect(rows[1]).toHaveTextContent("Linux Build Box")
+    expect(rows[1]).toHaveTextContent("Ready")
+    expect(screen.getByTestId(tid.daemonUpdateAction)).toHaveTextContent("Update")
+    expect(screen.getByTestId(tid.daemonUpdateAction)).toBeEnabled()
+  })
+
+  it("attaches per-machine failureReasons to the failed row and falls back to header copy if unshown", async () => {
     const onRequestUpdate = vi.fn()
     const user = setupUser()
+    const linuxBox = makeMachine("machine-2", {
+      hostname: "linux-build-box.local",
+      displayName: "Linux Build Box",
+      status: "online",
+    })
+    const reason = "Permission denied — check folder permissions or update manually on this machine."
     const view = render(
       <DaemonUpdatePanel
         update={makeUpdate({
@@ -101,13 +155,20 @@ describe("DaemonUpdatePanel", () => {
           targetMachineIds: ["machine-1", "machine-2"],
           acceptedMachineIds: ["machine-1"],
           failedMachineIds: ["machine-2"],
+          failureReasons: { "machine-2": reason },
         })}
-        eligibleMachines={machines}
+        eligibleMachines={[machines[0]!, linuxBox]}
         onRequestUpdate={onRequestUpdate}
       />,
     )
 
     expect(screen.getByText("1 machine is updating. 1 update didn’t start.")).toBeInTheDocument()
+    const rows = screen.getByTestId(tid.daemonUpdateNotice).querySelectorAll("[data-slot='daemon-update-machine-row']")
+    expect(rows[0]).toHaveTextContent("Studio Mac")
+    expect(rows[0]).toHaveTextContent("Updating")
+    expect(rows[1]).toHaveTextContent("Linux Build Box")
+    expect(rows[1]).toHaveTextContent("Failed")
+    expect(rows[1]).toHaveTextContent(reason)
     const action = screen.getByTestId(tid.daemonUpdateAction)
     expect(action).toHaveTextContent("Retry")
     await user.click(action)
@@ -120,19 +181,17 @@ describe("DaemonUpdatePanel", () => {
           targetMachineIds: ["machine-1", "machine-2"],
           acceptedMachineIds: ["machine-1"],
           failedMachineIds: ["machine-2"],
-          failureReasons: { "machine-2": "Permission denied — check folder permissions or update manually on this machine." },
+          failureReasons: { "machine-2": reason },
         })}
         eligibleMachines={machines}
         onRequestUpdate={onRequestUpdate}
       />,
     )
-    expect(
-      screen.getByText("1 machine is updating. Permission denied — check folder permissions or update manually on this machine."),
-    ).toBeInTheDocument()
+    expect(screen.getByText(`1 machine is updating. ${reason}`)).toBeInTheDocument()
   })
 
-  it("disables Retry and indicates Machine is offline when all failed eligible machines are offline", () => {
-    render(
+  it("disables Retry and shows Offline status and reason when all failed eligible machines are offline", () => {
+    const view = render(
       <DaemonUpdatePanel
         update={makeUpdate({
           phase: "retry",
@@ -140,20 +199,69 @@ describe("DaemonUpdatePanel", () => {
           failedMachineIds: ["machine-1"],
           failureReasons: { "machine-1": "Update didn’t finish." },
         })}
-        eligibleMachines={[{ ...machines[0]!, status: "offline" }]}
+        eligibleMachines={[makeMachine("machine-1", { status: "offline" })]}
         onRequestUpdate={vi.fn()}
       />,
     )
 
-    expect(screen.getByText("Update didn’t finish. Machine is offline.")).toBeInTheDocument()
+    expect(screen.getByText("1 machine is offline.")).toBeInTheDocument()
+    const row = screen.getByTestId(tid.daemonUpdateNotice).querySelector("[data-slot='daemon-update-machine-row']")
+    expect(row).toHaveTextContent("Offline")
+    expect(row).toHaveTextContent("Update didn’t finish.")
     expect(screen.getByTestId(tid.daemonUpdateAction)).toBeDisabled()
+
+    view.rerender(
+      <DaemonUpdatePanel
+        update={makeUpdate({
+          phase: "retry",
+          targetMachineIds: ["machine-1", "machine-2"],
+          failedMachineIds: ["machine-1", "machine-2"],
+        })}
+        eligibleMachines={[
+          makeMachine("machine-1", { status: "offline" }),
+          makeMachine("machine-2", { displayName: "Linux Box", status: "offline" }),
+        ]}
+        onRequestUpdate={vi.fn()}
+      />,
+    )
+    expect(screen.getByText("2 machines are offline.")).toBeInTheDocument()
   })
 
-  it("keeps the Rail action enabled when a failed machine is offline while another outdated machine is online and unattempted, and disables when the other online machine is already updating", async () => {
+  it("wraps machine rows in ScrollArea only when more than 3 machines are listed", () => {
+    const fourMachines = [
+      makeMachine("m1", { displayName: "Studio Mac" }),
+      makeMachine("m2", { displayName: "Linux Build Box" }),
+      makeMachine("m3", { displayName: "Mini Server" }),
+      makeMachine("m4", { displayName: "Lab Desktop" }),
+    ]
+    const view = render(
+      <DaemonUpdatePanel
+        update={makeUpdate({ targetMachineIds: ["m1", "m2", "m3"] })}
+        eligibleMachines={fourMachines.slice(0, 3)}
+        onRequestUpdate={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId(tid.daemonUpdateNotice).querySelector("[data-slot='scroll-area']")).toBeNull()
+
+    view.rerender(
+      <DaemonUpdatePanel
+        update={makeUpdate({ targetMachineIds: ["m1", "m2", "m3", "m4"] })}
+        eligibleMachines={fourMachines}
+        onRequestUpdate={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId(tid.daemonUpdateNotice).querySelector("[data-slot='scroll-area']")).not.toBeNull()
+  })
+
+  it("keeps the Rail action enabled when an offline failed machine has an online unattempted sibling", async () => {
     const onRequestUpdate = vi.fn()
     const user = setupUser()
-    const offlineFailed = { ...machines[0]!, id: "machine-1", status: "offline" as const }
-    const onlineOutdated = { ...machines[0]!, id: "machine-2", hostname: "linux-box", displayName: "Linux Box", status: "online" as const }
+    const offlineFailed = makeMachine("machine-1", { status: "offline" })
+    const onlineOutdated = makeMachine("machine-2", {
+      hostname: "linux-box",
+      displayName: "Linux Box",
+      status: "online",
+    })
 
     const view = render(
       <DaemonUpdatePanel
@@ -170,6 +278,7 @@ describe("DaemonUpdatePanel", () => {
 
     const action = screen.getByTestId(tid.daemonUpdateAction)
     expect(action).toBeEnabled()
+    expect(action).toHaveTextContent("Update")
     await user.click(action)
     expect(onRequestUpdate).toHaveBeenCalledOnce()
 

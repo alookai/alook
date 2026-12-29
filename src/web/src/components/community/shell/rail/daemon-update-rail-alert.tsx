@@ -1,9 +1,11 @@
 "use client"
 
 import { isPresenceOnline } from "@alook/shared"
-import { CircleAlert, Download, LoaderCircle } from "@/components/icons/lucide"
+import * as m from "#paraglide/messages"
+import { CircleAlert, Download, LoaderCircle, Monitor } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -18,6 +20,64 @@ function updateDisplay(update: UserBarUpdateState) {
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+type MachineUpdateRowStatus = "updating" | "failed" | "offline" | "ready"
+
+function resolveMachineRowStatus(
+  machine: MachineSummary,
+  update: UserBarUpdateState,
+): MachineUpdateRowStatus {
+  if (update.acceptedMachineIds.includes(machine.id) || update.pendingMachineIds.includes(machine.id)) {
+    return "updating"
+  }
+  if (update.failedMachineIds.includes(machine.id)) {
+    return isPresenceOnline(machine.status) ? "failed" : "offline"
+  }
+  return "ready"
+}
+
+function MachineRowStatus({ status }: { status: MachineUpdateRowStatus }) {
+  if (status === "updating") {
+    return (
+      <span
+        data-slot="daemon-update-machine-status"
+        className="flex shrink-0 items-center gap-1 text-xs font-medium text-primary"
+      >
+        <LoaderCircle
+          size={12}
+          isAnimated={false}
+          className="size-3 shrink-0 animate-spin motion-reduce:animate-none"
+          aria-hidden
+        />
+        <span>{m.community_shell_daemon_update_status_updating()}</span>
+      </span>
+    )
+  }
+  if (status === "failed" || status === "offline") {
+    return (
+      <span
+        data-slot="daemon-update-machine-status"
+        className="flex shrink-0 items-center gap-1 text-xs font-medium text-warning"
+      >
+        <CircleAlert size={12} isAnimated={false} className="size-3 shrink-0" aria-hidden />
+        <span>
+          {status === "offline"
+            ? m.community_shell_daemon_update_status_offline()
+            : m.community_shell_daemon_update_status_failed()}
+        </span>
+      </span>
+    )
+  }
+  return (
+    <span
+      data-slot="daemon-update-machine-status"
+      className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-muted-foreground"
+    >
+      <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden />
+      <span>{m.community_shell_daemon_update_status_ready()}</span>
+    </span>
+  )
+}
 
 export function DaemonUpdatePanel({
   update, eligibleMachines, onRequestUpdate,
@@ -46,39 +106,90 @@ export function DaemonUpdatePanel({
     const machine = eligibleMachines.find((item) => item.id === id)
     return Boolean(machine && !isPresenceOnline(machine.status))
   })
-  const retryReason = retry
+  const eligibleIds = new Set(eligibleMachines.map((machine) => machine.id))
+  const unshownRetryReason = retry
     ? update.failedMachineIds
+      .filter((id) => !eligibleIds.has(id))
       .map((id) => update.failureReasons?.[id])
       .find((value): value is string => Boolean(value))
     : undefined
-  const offlineSuffix = allFailedOffline
-    ? retryCount === 1 ? "Machine is offline." : "Machines are offline."
-    : undefined
-  const baseRetryCopy = retryReason ?? `${plural(retryCount, "update", "updates")} didn’t start.`
-  const retryCopy = offlineSuffix ? `${baseRetryCopy} ${offlineSuffix}` : baseRetryCopy
+  const retryCopy = unshownRetryReason ?? (
+    allFailedOffline
+      ? plural(retryCount, "machine is offline.", "machines are offline.")
+      : `${plural(retryCount, "update", "updates")} didn’t start.`
+  )
   const description = retry
     ? updatingCount > 0
       ? `${plural(updatingCount, "machine is", "machines are")} updating. ${retryCopy}`
       : retryCopy
     : updating
       ? availableCount > 0
-        ? `${plural(updatingCount, "machine is", "machines are")} updating. ${plural(availableCount, "machine is", "machines are")} ready to update.`
-        : `${plural(updatingCount || initialCount, "machine is", "machines are")} updating. This notice will disappear once finished.`
+        ? `${plural(updatingCount, "machine is", "machines are")} updating. `
+          + `${plural(availableCount, "machine is", "machines are")} ready to update.`
+        : `${plural(updatingCount || initialCount, "machine is", "machines are")} updating. `
+          + "This notice will disappear once finished."
       : `Update Alook on your ${initialCount === 1 ? "machine" : "machines"} to get the latest improvements.`
 
+  const machineRows = (
+    <ul className="flex flex-col gap-1.5">
+      {eligibleMachines.map((machine) => {
+        const label = machine.displayName || machine.hostname
+        const status = resolveMachineRowStatus(machine, update)
+        const failureReason = status === "failed" || status === "offline"
+          ? update.failureReasons?.[machine.id]
+          : undefined
+        return (
+          <li
+            key={machine.id}
+            data-slot="daemon-update-machine-row"
+            className="rounded-lg bg-muted/50 px-2 py-2 dark:bg-white/5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <Monitor
+                  size={14}
+                  isAnimated={false}
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                  aria-hidden
+                />
+                <span
+                  data-slot="daemon-update-machine-name"
+                  title={label}
+                  className="truncate text-xs font-medium leading-snug text-foreground"
+                >
+                  {label}
+                </span>
+              </div>
+              <MachineRowStatus status={status} />
+            </div>
+            {failureReason && (
+              <p className="mt-1 text-xs leading-snug text-muted-foreground">
+                {failureReason}
+              </p>
+            )}
+          </li>
+        )
+      })}
+    </ul>
+  )
+
   return (
-    <div data-testid={tid.daemonUpdateNotice} className="flex flex-col gap-4 p-4">
-      <div className="min-w-0">
+    <div data-testid={tid.daemonUpdateNotice} className="flex flex-col gap-3 p-4">
+      <div data-slot="daemon-update-header" className="min-w-0">
         <h2 className="text-sm font-semibold leading-snug text-foreground">
           {retry ? "Machine update needs attention" : updating ? "Updating machines" : "Machine update available"}
         </h2>
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{description}</p>
-        {eligibleMachines.length > 0 && (
-          <p className="mt-2 truncate text-xs text-muted-foreground">
-            {eligibleMachines.map((machine) => machine.displayName || machine.hostname).join(", ")}
-          </p>
-        )}
       </div>
+      {eligibleMachines.length > 0 && (
+        eligibleMachines.length > 3
+          ? (
+            <ScrollArea className="max-h-48" viewportClassName="max-h-48">
+              {machineRows}
+            </ScrollArea>
+          )
+          : machineRows
+      )}
       {(!updating || retry || availableCount > 0) && (
         <Button
           type="button"
@@ -151,7 +262,7 @@ export function DaemonUpdateRailAlert({
         initialFocus={(openType) => openType === "keyboard"}
         finalFocus={false}
         data-testid={tid.serverRailDaemonUpdatePopover}
-        className="w-[calc(100vw-1.5rem)] max-w-80 p-0 sm:w-72"
+        className="w-[calc(100vw-1.5rem)] max-w-80 p-0 sm:w-80"
       >
         <DaemonUpdatePanel update={update} eligibleMachines={eligibleMachines} onRequestUpdate={onRequestUpdate} />
       </PopoverContent>
