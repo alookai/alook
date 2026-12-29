@@ -9,6 +9,7 @@ import {
   commit,
   drainInbox,
   enterStable,
+  hasRealWork,
   interruptedTurnMessage,
   leaseIsWorking,
   mutate,
@@ -36,6 +37,7 @@ export function onWake(state: ManagerState, agentId: string, message: AgentMsg):
   if (agent.status === "idle") {
     agent.status = "starting";
     const messages = drainInbox(agent);
+    agent.pendingRealWork = hasRealWork(messages);
     return commit(state, agent, [
       { type: "spawn", agentId, messages, resumeSessionId: agent.sessionId },
     ]);
@@ -45,6 +47,7 @@ export function onWake(state: ManagerState, agentId: string, message: AgentMsg):
     if (leaseIsWorking(agent.execution.lease) && agent.inbox.some((queued) => queued.preparedInput?.delivery === "next_turn")) return commit(state, agent, []);
     const messages = drainInbox(agent);
     const mode = leaseIsWorking(agent.execution.lease) || agent.pendingAdmissions.length > 0 ? "busy" : "idle";
+    if (mode === "idle") agent.pendingRealWork = agent.pendingRealWork || hasRealWork(messages);
     return commit(state, agent, messages.map((queued) => ({ type: "send", agentId, message: queued, mode })));
   }
 
@@ -62,6 +65,9 @@ export function onSpawned(
   syncExecutionProjection(agent);
   const mode = leaseIsWorking(agent.execution.lease) || agent.pendingAdmissions.length > 0 ? "busy" : "idle";
   const messages = drainInbox(agent);
+  if (mode === "idle" && messages.length > 0) {
+    agent.pendingRealWork = agent.pendingRealWork || hasRealWork(messages);
+  }
   return commit(state, agent, messages.map((message) => ({ type: "send", agentId: event.agentId, message, mode })));
 }
 
@@ -92,6 +98,10 @@ export function onResetSession(
     a.sessionStartedAtMs = null;
     a.stalledSessionId = null;
     a.idleSince = null;
+    a.memoryMaintenanceDirty = false;
+    a.memoryMaintenanceBlocked = false;
+    a.pendingRealWork = false;
+    a.activeTurnReal = false;
   });
   return state.activeDailyReset?.agentId === event.agentId
     ? { ...next, state: { ...next.state, activeDailyReset: null } }
@@ -157,6 +167,19 @@ export function onExit(state: ManagerState, event: Extract<ManagerEvent, { type:
   agent.runtimePhase = "idle";
   agent.backendTurnId = null;
   agent.stoppingSince = null;
+  agent.activeTurnReal = false;
+  agent.pendingRealWork = false;
+  const failedExit =
+    event.spawnFailureReason != null ||
+    event.abnormal === true ||
+    event.interrupted === true ||
+    event.commandFailed === true ||
+    event.terminationSemantics === "killed_stalled" ||
+    event.terminationSemantics === "force_exit";
+  if (failedExit) {
+    agent.memoryMaintenanceBlocked = true;
+    agent.memoryMaintenanceDirty = false;
+  }
   syncExecutionProjection(agent);
 
   agent.inbox = agent.inbox.filter((m) => !m.ephemeral);
@@ -172,6 +195,7 @@ export function onExit(state: ManagerState, event: Extract<ManagerEvent, { type:
   if (agent.inbox.length > 0) {
     agent.status = "starting";
     const messages = drainInbox(agent);
+    agent.pendingRealWork = hasRealWork(messages);
     return commit(state, agent, [
       ...effects,
       { type: "spawn", agentId, messages, resumeSessionId: agent.sessionId },

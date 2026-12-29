@@ -36,6 +36,10 @@ export function markedReconnectMessage(agentId: string, nowMs: number): AgentMsg
   };
 }
 
+export function hasRealWork(messages: readonly AgentMsg[]): boolean {
+  return messages.some((message) => !message.memoryMaintenance);
+}
+
 export function freshAgent(agentId: string): AgentState {
   return {
     agentId,
@@ -57,6 +61,10 @@ export function freshAgent(agentId: string): AgentState {
     turnSilence: DEFAULT_TURN_SILENCE_POLICY,
     lastDeliverAt: null,
     idleSince: null,
+    memoryMaintenanceDirty: false,
+    memoryMaintenanceBlocked: false,
+    pendingRealWork: false,
+    activeTurnReal: false,
     stoppingSince: null,
     resetting: false,
     resettingSince: null,

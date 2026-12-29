@@ -374,7 +374,7 @@ export function handleAgentEvent(
     }
     host.logSessionEnded(agentId, "turn_end");
     host.nonCleanEndMarker.delete(agentId);
-    const completionEvent: Extract<ManagerEvent, { type: "turn_completed" }> = marker !== undefined
+    const completionEvent: Extract<ManagerEvent, { type: "turn_completed" }> = !ok
       ? {
           type: "turn_completed",
           agentId,
@@ -382,16 +382,25 @@ export function handleAgentEvent(
           nowMs: host.now(),
           turnId: event.turnId,
           endReason: "errored",
-          terminationCause: marker.cause,
-          errorDetail: marker.detail,
+          terminationCause: marker?.cause ?? "runtime_error",
+          ...(marker?.detail !== undefined ? { errorDetail: marker.detail } : {}),
         }
-      : {
-          type: "turn_completed",
-          agentId,
-          sessionInstanceId: event.sessionInstanceId,
-          nowMs: host.now(),
-          turnId: event.turnId,
-        };
+      : interrupted
+        ? {
+            type: "turn_completed",
+            agentId,
+            sessionInstanceId: event.sessionInstanceId,
+            nowMs: host.now(),
+            turnId: event.turnId,
+            endReason: "interrupted",
+          }
+        : {
+            type: "turn_completed",
+            agentId,
+            sessionInstanceId: event.sessionInstanceId,
+            nowMs: host.now(),
+            turnId: event.turnId,
+          };
     const isCurrentOwner = () =>
       !host.shuttingDown
       && !owner.superseded

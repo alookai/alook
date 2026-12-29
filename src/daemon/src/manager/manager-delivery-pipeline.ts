@@ -312,6 +312,7 @@ export function handleFailedCommand(host: ManagerRuntimeHost, opts: FailedComman
     host.closeTurn(owner, opts.abortSpan ? opts.abortSpan(pending) : (pending?.span ?? null), { event: "turn_abort", abortCause: "send_threw" });
     host.emitErrorAudit(agentId, "runtime", code, detail);
     if (opts.stopSession) {
+      owner.commandFailed = true;
       const dropLaunchId = !owner.hasEstablished && owner.initialUnreadLaunchId ? owner.initialUnreadLaunchId : undefined;
       host.opts.onSessionBoundaryReset?.(agentId, {
         preservePending: true,

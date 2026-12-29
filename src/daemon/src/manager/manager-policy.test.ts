@@ -1795,3 +1795,387 @@ describe("daily 05:00-08:00 randomized serial auto-reset", () => {
     expect(exited.effects).toEqual([]);
   });
 });
+
+describe("idle memory maintenance dirty flag and circuit-breaker", () => {
+  const localMs = (year: number, month: number, day: number, hour: number, minute = 0) =>
+    new Date(year, month - 1, day, hour, minute, 0, 0).getTime();
+
+  it("does not trigger 3h maintenance on an unworked session or re-trigger after a maintenance turn", () => {
+    let unworked = register(createInitialManagerState(100_000, 0, 100_000, 100_000, 1_000), "a");
+    unworked = reduceManager(unworked, { type: "backend_session", agentId: "a", sessionId: "sess-1" }).state;
+    unworked = {
+      ...unworked,
+      agents: { ...unworked.agents, a: { ...unworked.agents.a, idleSince: 0 } },
+    };
+    expect(reduceManager(unworked, { type: "tick", nowMs: 1_000 }).effects).toEqual([]);
+
+    let s = bootRunningAgent({
+      state: createInitialManagerState(100_000, 100, 100_000, 100_000, 1_000),
+      sessionId: "sess-1",
+      completeAt: 0,
+    });
+    s = reduceManager(s, { type: "tick", nowMs: 100 }).state;
+    s = reduceManager(s, { type: "session_closed", agentId: "a", sessionInstanceId: SESSION_INSTANCE }).state;
+    s = reduceManager(s, { type: "exit", agentId: "a", terminationSemantics: "idle_stop" }).state;
+
+    const firstDue = reduceManager(s, { type: "tick", nowMs: 1_000 });
+    expect(firstDue.effects).toEqual([{ type: "maintain_idle_memory", agentId: "a", sessionId: "sess-1" }]);
+
+    // Deliver the maintenance turn and complete cleanly WITHOUT calling reset_session.
+    let afterMaint = reduceManager(firstDue.state, {
+      type: "wake",
+      agentId: "a",
+      message: { id: "a:memory-maintenance:1", text: "maintain", memoryMaintenance: true },
+      nowMs: 1_001,
+    }).state;
+    afterMaint = reduceManager(afterMaint, {
+      type: "attach_session",
+      agentId: "a",
+      sessionInstanceId: SESSION_INSTANCE,
+      nowMs: 1_002,
+    }).state;
+    afterMaint = reduceManager(afterMaint, {
+      type: "admission_started",
+      agentId: "a",
+      sessionInstanceId: SESSION_INSTANCE,
+      commandId: "a:memory-maintenance:1",
+      exactAgentMsg: { id: "a:memory-maintenance:1", text: "maintain", memoryMaintenance: true },
+      mode: "idle",
+      requeueOnFailure: false,
+      nowMs: 1_002,
+    }).state;
+    afterMaint = reduceManager(afterMaint, {
+      type: "turn_started",
+      agentId: "a",
+      sessionInstanceId: SESSION_INSTANCE,
+      turnId: "turn-maint",
+      commandIds: ["a:memory-maintenance:1"],
+      nowMs: 1_003,
+    }).state;
+    afterMaint = reduceManager(afterMaint, { type: "spawned", agentId: "a", nowMs: 1_003 }).state;
+    afterMaint = completeRoot(afterMaint, "turn-maint", 1_010).state;
+
+    // Even after hibernation and another 3h, maintenance must NOT fire again.
+    afterMaint = reduceManager(afterMaint, { type: "tick", nowMs: 1_110 }).state;
+    afterMaint = reduceManager(afterMaint, {
+      type: "session_closed",
+      agentId: "a",
+      sessionInstanceId: SESSION_INSTANCE,
+    }).state;
+    afterMaint = reduceManager(afterMaint, { type: "exit", agentId: "a", terminationSemantics: "idle_stop" }).state;
+    expect(reduceManager(afterMaint, { type: "tick", nowMs: 3_000 }).effects).toEqual([]);
+
+    // A subsequent clean real turn re-arms dirty and triggers maintenance once after 3h.
+    let rearmed = reduceManager(afterMaint, {
+      type: "wake",
+      agentId: "a",
+      message: { id: "real-2", text: "new task" },
+      nowMs: 3_001,
+    }).state;
+    rearmed = spawnRoot(rearmed, 3_002, "turn-real-2");
+    rearmed = completeRoot(rearmed, "turn-real-2", 3_010).state;
+    expect(reduceManager(rearmed, { type: "tick", nowMs: 4_010 }).effects).toEqual([
+      { type: "maintain_idle_memory", agentId: "a", sessionId: "sess-1" },
+    ]);
+  });
+
+  it("marks dirty when real work is steered into or queued behind a maintenance turn", () => {
+    let s = bootRunningAgent({
+      state: createInitialManagerState(100_000, 0, 100_000, 100_000, 100),
+      sessionId: "sess-1",
+      completeAt: 0,
+    });
+    s = reduceManager(s, { type: "tick", nowMs: 100 }).state;
+
+    // Start maintenance on the live running session.
+    s = reduceManager(s, {
+      type: "wake",
+      agentId: "a",
+      message: { id: "maint-1", text: "maintain", memoryMaintenance: true },
+      nowMs: 101,
+    }).state;
+    s = reduceManager(s, {
+      type: "admission_started",
+      agentId: "a",
+      sessionInstanceId: SESSION_INSTANCE,
+      commandId: "maint-1",
+      exactAgentMsg: { id: "maint-1", text: "maintain", memoryMaintenance: true },
+      mode: "idle",
+      requeueOnFailure: false,
+      nowMs: 101,
+    }).state;
+    s = reduceManager(s, {
+      type: "turn_started",
+      agentId: "a",
+      sessionInstanceId: SESSION_INSTANCE,
+      turnId: "turn-m1",
+      commandIds: ["maint-1"],
+      nowMs: 102,
+    }).state;
+
+    // Busy-steer a real user message and settle it accepted into the active turn.
+    s = reduceManager(s, {
+      type: "admission_started",
+      agentId: "a",
+      sessionInstanceId: SESSION_INSTANCE,
+      commandId: "steer-real",
+      exactAgentMsg: { id: "steer-real", text: "urgent question" },
+      mode: "busy",
+      requeueOnFailure: true,
+      nowMs: 103,
+    }).state;
+    s = reduceManager(s, {
+      type: "admission_settled",
+      agentId: "a",
+      sessionInstanceId: SESSION_INSTANCE,
+      commandId: "steer-real",
+      outcome: "accepted",
+      nowMs: 104,
+    }).state;
+    s = completeRoot(s, "turn-m1", 110).state;
+
+    expect(reduceManager(s, { type: "tick", nowMs: 210 }).effects).toEqual([
+      { type: "maintain_idle_memory", agentId: "a", sessionId: "sess-1" },
+    ]);
+
+    // Queued next-turn real message drained after maintenance marks dirty on its own clean turn.
+    let q = reduceManager(s, { type: "tick", nowMs: 210 }).state;
+    q = reduceManager(q, {
+      type: "wake",
+      agentId: "a",
+      message: { id: "maint-2", text: "maintain", memoryMaintenance: true },
+      nowMs: 211,
+    }).state;
+    q = reduceManager(q, {
+      type: "admission_started",
+      agentId: "a",
+      sessionInstanceId: SESSION_INSTANCE,
+      commandId: "maint-2",
+      exactAgentMsg: { id: "maint-2", text: "maintain", memoryMaintenance: true },
+      mode: "idle",
+      requeueOnFailure: false,
+      nowMs: 211,
+    }).state;
+    q = reduceManager(q, {
+      type: "turn_started",
+      agentId: "a",
+      sessionInstanceId: SESSION_INSTANCE,
+      turnId: "turn-m2",
+      commandIds: ["maint-2"],
+      nowMs: 212,
+    }).state;
+    q = reduceManager(q, {
+      type: "queue_delivery",
+      agentId: "a",
+      messages: [{ id: "queued-real", text: "after maintenance" }],
+    }).state;
+    const drained = reduceManager(q, {
+      type: "turn_completed",
+      agentId: "a",
+      sessionInstanceId: SESSION_INSTANCE,
+      turnId: "turn-m2",
+      nowMs: 215,
+    });
+    expect(drained.effects).toEqual([
+      { type: "send", agentId: "a", message: { id: "queued-real", text: "after maintenance" }, mode: "idle" },
+    ]);
+    let next = reduceManager(drained.state, {
+      type: "turn_started",
+      agentId: "a",
+      sessionInstanceId: SESSION_INSTANCE,
+      turnId: "turn-q",
+      commandIds: [],
+      nowMs: 216,
+    }).state;
+    next = completeRoot(next, "turn-q", 220).state;
+    expect(reduceManager(next, { type: "tick", nowMs: 320 }).effects).toEqual([
+      { type: "maintain_idle_memory", agentId: "a", sessionId: "sess-1" },
+    ]);
+  });
+
+  it("blocks maintenance after errored turns, stalls, admission timeouts, and failed exits until recovery", () => {
+    // 1. Errored turn (429 / /login / turn_failed) sets circuit-breaker even though idleSince is stamped.
+    let errored = bootRunningAgent({
+      state: createInitialManagerState(100_000, 0, 100_000, 100_000, 100),
+      sessionId: "sess-1",
+    });
+    errored = reduceManager(errored, {
+      type: "turn_completed",
+      agentId: "a",
+      sessionInstanceId: SESSION_INSTANCE,
+      turnId: "turn-a",
+      nowMs: 10,
+      endReason: "errored",
+      terminationCause: "runtime_error",
+    }).state;
+    expect(errored.agents.a.idleSince).toBe(10);
+    expect(reduceManager(errored, { type: "tick", nowMs: 200 }).effects).toEqual([]);
+
+    // Interrupted turn neither clears the breaker nor marks dirty.
+    let interrupted = reduceManager(errored, {
+      type: "wake",
+      agentId: "a",
+      message: { id: "int-1", text: "retry" },
+      nowMs: 201,
+    }).state;
+    interrupted = reduceManager(interrupted, {
+      type: "turn_started",
+      agentId: "a",
+      sessionInstanceId: SESSION_INSTANCE,
+      turnId: "turn-int",
+      commandIds: [],
+      nowMs: 202,
+    }).state;
+    interrupted = reduceManager(interrupted, {
+      type: "turn_completed",
+      agentId: "a",
+      sessionInstanceId: SESSION_INSTANCE,
+      turnId: "turn-int",
+      nowMs: 210,
+      endReason: "interrupted",
+    }).state;
+    expect(reduceManager(interrupted, { type: "tick", nowMs: 400 }).effects).toEqual([]);
+
+    // Next clean real turn clears the circuit-breaker and marks dirty.
+    let recovered = reduceManager(interrupted, {
+      type: "wake",
+      agentId: "a",
+      message: { id: "ok-1", text: "healthy again" },
+      nowMs: 401,
+    }).state;
+    recovered = reduceManager(recovered, {
+      type: "turn_started",
+      agentId: "a",
+      sessionInstanceId: SESSION_INSTANCE,
+      turnId: "turn-ok",
+      commandIds: [],
+      nowMs: 402,
+    }).state;
+    recovered = completeRoot(recovered, "turn-ok", 410).state;
+    expect(reduceManager(recovered, { type: "tick", nowMs: 510 }).effects).toEqual([
+      { type: "maintain_idle_memory", agentId: "a", sessionId: "sess-1" },
+    ]);
+
+    // 2. Failed exits (spawn failure, abnormal exit, killed_stalled, force_exit, commandFailed) trip breaker.
+    const failedExitCases: Array<Partial<Extract<Parameters<typeof reduceManager>[1], { type: "exit" }>>> = [
+      { spawnFailureReason: "failed_to_start" },
+      { spawnFailureReason: "reset_required" },
+      { abnormal: true, exitCode: 1 },
+      { terminationSemantics: "killed_stalled" },
+      { terminationSemantics: "force_exit" },
+      { commandFailed: true },
+    ];
+    for (const exitPatch of failedExitCases) {
+      let failed = bootRunningAgent({
+        state: createInitialManagerState(100_000, 0, 100_000, 100_000, 100),
+        sessionId: "sess-1",
+        completeAt: 0,
+      });
+      failed = reduceManager(failed, { type: "exit", agentId: "a", ...exitPatch }).state;
+      failed = {
+        ...failed,
+        agents: { ...failed.agents, a: { ...failed.agents.a, idleSince: 0 } },
+      };
+      expect(reduceManager(failed, { type: "tick", nowMs: 500 }).effects).toEqual([]);
+    }
+
+    // 3. Stall timeout & expire_admission trip breaker immediately on tick.
+    let stalled = bootRunningAgent({
+      state: createInitialManagerState(100, 0, 100_000, 100_000, 100),
+      sessionId: "sess-1",
+      turnSilence: {
+        nativeIdleTimeoutMs: 50,
+        daemonGraceMs: 0,
+        recoveryGraceMs: 50,
+        maxRecoveryExtensions: 0,
+        normalBudgetMs: 50,
+      },
+    });
+    stalled = reduceManager(stalled, { type: "tick", nowMs: 100 }).state;
+    expect(stalled.agents.a.memoryMaintenanceBlocked).toBe(true);
+    expect(stalled.agents.a.memoryMaintenanceDirty).toBe(false);
+
+    let expired = bootRunningAgent({
+      state: createInitialManagerState(50, 0, 100_000, 100_000, 100),
+      sessionId: "sess-1",
+      completeAt: 0,
+    });
+    expired = startAdmission(expired, "stuck-cmd", 10);
+    expired = reduceManager(expired, { type: "tick", nowMs: 100 }).state;
+    expect(expired.agents.a.memoryMaintenanceBlocked).toBe(true);
+    expect(expired.agents.a.memoryMaintenanceDirty).toBe(false);
+
+    // 4. Manual reset_session clears breaker and dirty (and keeps maintenance off until next clean turn).
+    const reset = reduceManager(errored, { type: "reset_session", agentId: "a" }).state;
+    expect(reset.agents.a).toMatchObject({
+      sessionId: null,
+      memoryMaintenanceBlocked: false,
+      memoryMaintenanceDirty: false,
+    });
+  });
+
+  it("skips daily 05:00-08:00 reset when circuit-broken while preserving healthy daily reset semantics", () => {
+    const prevNight = localMs(2026, 12, 9, 23, 0);
+    const slotA = dailyResetSlotMs(localMs(2026, 12, 10, 5, 0), "bot-broken")!;
+    const slotB = dailyResetSlotMs(localMs(2026, 12, 10, 5, 0), "bot-healthy")!;
+    const afterBothSlots = Math.max(slotA.slotMs, slotB.slotMs) + 1_000;
+
+    let s = register(
+      register(createInitialManagerState(100_000, 0), "bot-broken"),
+      "bot-healthy",
+    );
+    // Healthy bot has only backend_session (dirty = false, blocked = false) -> daily reset must still fire.
+    s = reduceManager(s, {
+      type: "backend_session",
+      agentId: "bot-healthy",
+      sessionId: "sess-healthy",
+      nowMs: prevNight,
+    }).state;
+
+    // Broken bot had a failed turn -> blocked = true -> daily reset must skip it.
+    s = reduceManager(s, {
+      type: "wake",
+      agentId: "bot-broken",
+      message: { id: "m-fail", text: "work" },
+      nowMs: prevNight,
+    }).state;
+    s = reduceManager(s, {
+      type: "attach_session",
+      agentId: "bot-broken",
+      sessionInstanceId: "si-broken",
+      nowMs: prevNight,
+    }).state;
+    s = reduceManager(s, {
+      type: "turn_started",
+      agentId: "bot-broken",
+      sessionInstanceId: "si-broken",
+      turnId: "t-broken",
+      commandIds: [],
+      nowMs: prevNight,
+    }).state;
+    s = reduceManager(s, { type: "spawned", agentId: "bot-broken", nowMs: prevNight }).state;
+    s = reduceManager(s, {
+      type: "backend_session",
+      agentId: "bot-broken",
+      sessionId: "sess-broken",
+      nowMs: prevNight,
+    }).state;
+    s = reduceManager(s, {
+      type: "turn_completed",
+      agentId: "bot-broken",
+      sessionInstanceId: "si-broken",
+      turnId: "t-broken",
+      nowMs: prevNight + 10_000,
+      endReason: "errored",
+    }).state;
+
+    const tick1 = reduceManager(s, { type: "tick", nowMs: afterBothSlots });
+    expect(tick1.effects).toEqual([
+      { type: "maintain_idle_memory", agentId: "bot-healthy", sessionId: "sess-healthy", reason: "daily" },
+    ]);
+
+    // After bot-healthy finishes daily reset, bot-broken is still skipped.
+    const doneHealthy = reduceManager(tick1.state, { type: "reset_session", agentId: "bot-healthy" }).state;
+    expect(reduceManager(doneHealthy, { type: "tick", nowMs: afterBothSlots + 10_000 }).effects).toEqual([]);
+  });
+});

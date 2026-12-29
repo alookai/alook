@@ -60,6 +60,10 @@ export function onTick(state: ManagerState, nowMs: number): ReduceResult {
         sessionId: repeatedSessionStall ? null : a.sessionId,
         stalledSessionId: repeatedSessionStall ? null : a.sessionId,
         idleSince: null,
+        memoryMaintenanceDirty: false,
+        memoryMaintenanceBlocked: true,
+        pendingRealWork: false,
+        activeTurnReal: false,
         stoppingSince: nowMs,
       };
       effects.push(forgetSessionId
@@ -79,6 +83,9 @@ export function onTick(state: ManagerState, nowMs: number): ReduceResult {
         pendingAdmissions: a.pendingAdmissions.filter((entry) => !expiredAdmission.includes(entry)),
         status: "stopping",
         idleSince: null,
+        memoryMaintenanceDirty: false,
+        memoryMaintenanceBlocked: true,
+        pendingRealWork: false,
         stoppingSince: nowMs,
       };
       effects.push(...recoveryEffects(a, expiredAdmission));
@@ -113,6 +120,8 @@ export function onTick(state: ManagerState, nowMs: number): ReduceResult {
 
     const idleResetEligible =
       !sessionBlocksIdleCleanup(a) &&
+      a.memoryMaintenanceDirty &&
+      !a.memoryMaintenanceBlocked &&
       a.idleSince !== null &&
       a.sessionId !== null &&
       a.inbox.length === 0 &&
@@ -129,6 +138,7 @@ export function onTick(state: ManagerState, nowMs: number): ReduceResult {
       agents[id] = {
         ...a,
         idleSince: nowMs,
+        memoryMaintenanceDirty: false,
         ...(dailySlot ? { lastDailyResetDayKey: dailySlot.dayKey } : {}),
       };
       effects.push({ type: "maintain_idle_memory", agentId: id, sessionId: a.sessionId! });
@@ -174,7 +184,7 @@ export function onTick(state: ManagerState, nowMs: number): ReduceResult {
     const dueDaily: Array<{ agentId: string; sessionId: string; dayKey: string; slotMs: number }> = [];
     for (const id of Object.keys(agents)) {
       const a = agents[id];
-      if (a.sessionId === null || a.resetting || a.status === "stopping") continue;
+      if (a.sessionId === null || a.resetting || a.status === "stopping" || a.memoryMaintenanceBlocked) continue;
       if (a.sessionStartedAtMs !== null && nowMs - a.sessionStartedAtMs < DAILY_RESET_MIN_SESSION_AGE_MS) continue;
       const slot = dailyResetSlotMs(nowMs, id);
       if (!slot || a.lastDailyResetDayKey === slot.dayKey || nowMs < slot.slotMs) continue;
@@ -184,7 +194,7 @@ export function onTick(state: ManagerState, nowMs: number): ReduceResult {
     const next = dueDaily[0];
     if (next) {
       const target = agents[next.agentId];
-      agents[next.agentId] = { ...target, lastDailyResetDayKey: next.dayKey };
+      agents[next.agentId] = { ...target, lastDailyResetDayKey: next.dayKey, memoryMaintenanceDirty: false };
       activeDailyReset = { agentId: next.agentId, startedAtMs: nowMs };
       effects.push({
         type: "maintain_idle_memory",

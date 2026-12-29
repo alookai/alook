@@ -388,6 +388,7 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
       host.deliver(effect.agentId, {
         id: `${effect.agentId}:memory-maintenance:${randomUUID()}`,
         text: MEMORY_MAINTENANCE_PROMPT,
+        memoryMaintenance: true,
       });
       break;
     }
