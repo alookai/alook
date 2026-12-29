@@ -627,6 +627,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     workdirFor,
     log,
     hasBot: botSync.hasBot,
+    isBotCacheReady: botSync.isBotCacheReady,
     getManager: () => managerRef,
     getRouter: () => router,
     getChannel: () => channelRef,

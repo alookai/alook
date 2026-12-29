@@ -47,7 +47,7 @@ import type {
   InboxPullObservationFailure,
   InboxPullObservationFailureReason,
 } from "./proxy-inbox-observer.js";
-import { handleLocalOnlyRoute, tryHandleLocalFirstRoute } from "./proxy-local-routes.js";
+import { assertLocalWriteAlive, handleLocalOnlyRoute, tryHandleLocalFirstRoute } from "./proxy-local-routes.js";
 import { disposeComputerScriptWorkerPool } from "./computer-script-runner.js";
 import { createLazyComputerDriverController } from "./proxy-local-computer.js";
 import { EmailOutboundRateLimiter } from "./proxy-local-mail.js";
@@ -266,8 +266,26 @@ export async function startCredentialProxy(
         req.resume();
         return;
       }
+      const authHeader = req.headers["authorization"];
+      const isMutatingMethod = method !== "GET" && method !== "HEAD";
+      const botWriteFence = options.localServices?.botWriteFence;
+      const writeFenceToken = isMutatingMethod ? botWriteFence?.capture(reg.agentId) : undefined;
+      const assertCloudWriteAlive = (): boolean =>
+        !isMutatingMethod
+        || assertLocalWriteAlive(res, broker, authHeader, botWriteFence, writeFenceToken);
       if (reg.clone && matched.spec.id === "users.inbox.pull" && !reg.clone.ownerDmChannelId) {
-        await dispatchLocalInboxPull({ req, res, reg, clonesService, pullSendAlignmentGuard });
+        if (!assertCloudWriteAlive()) {
+          req.resume();
+          return;
+        }
+        await dispatchLocalInboxPull({
+          req,
+          res,
+          reg,
+          clonesService,
+          pullSendAlignmentGuard,
+          assertWriteAlive: assertCloudWriteAlive,
+        });
         return;
       }
       if (reg.clone && (!reg.clone.ownerDmChannelId || !reg.clone.ownerDmRef) && method !== "GET") {
@@ -293,6 +311,11 @@ export async function startCredentialProxy(
         return;
       }
 
+      if (!assertCloudWriteAlive()) {
+        req.resume();
+        return;
+      }
+
       observeOutboundSendResponse(res, reg, matched);
 
       // ── 4. Request transforms (PII send / external-send / ack beacons) ───
@@ -312,10 +335,6 @@ export async function startCredentialProxy(
         cooldownMs: options.piiErrorAlertCooldownMs,
         log: options.log,
       });
-      const localFirstFenceToken =
-        matched.spec.locality.kind === "local_first"
-          ? options.localServices?.botWriteFence?.capture(reg.agentId)
-          : undefined;
       const prepared = await prepareRequestBodyAndAckState({
         req,
         res,
@@ -393,12 +412,17 @@ export async function startCredentialProxy(
 
       // Main-bot or bound-clone `inbox pull --ack <localBeacon>` is resolved locally.
       if (matched.spec.id === "users.inbox.pull" && rawPullAck) {
+        if (!assertCloudWriteAlive()) {
+          if (!filteredBody) req.resume();
+          return;
+        }
         const handled = await dispatchLocalInboxPull({
           req,
           res,
           reg,
           clonesService,
           pullSendAlignmentGuard,
+          assertWriteAlive: assertCloudWriteAlive,
           parsed: {
             ack: rawPullAck,
             max: pullMax,
@@ -436,8 +460,8 @@ export async function startCredentialProxy(
           piiErrorAlertCooldownMs: options.piiErrorAlertCooldownMs,
           sendOwnerApprovalCard: options.sendOwnerApprovalCard,
           log: options.log,
-          botWriteFence: options.localServices?.botWriteFence,
-          writeFenceToken: localFirstFenceToken,
+          botWriteFence,
+          writeFenceToken,
           extFiltered,
           emitProxyRequestObservation,
         });
@@ -565,19 +589,6 @@ export async function startCredentialProxy(
       const isInboxAck = observer === "inboxAck";
       const shouldObserveInboxPull = Boolean(isInboxPull && onPull && !reg.clone);
       const shouldTrackInboxPullStart = Boolean(isInboxPull && (onPull || onPullSettled) && !reg.clone);
-      let inboxPullObservationToken: unknown;
-      if (shouldTrackInboxPullStart) {
-        try {
-          inboxPullObservationToken = options.onInboxPullStart?.(reg.agentId);
-        } catch {
-          reportInboxPullObservationError({
-            agentId: reg.agentId,
-            reason: "observer_failed",
-            contentEncoding: "identity",
-          });
-        }
-      }
-      if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
 
       if (isOutboundCommunitySend) {
         const actorKey = localAlignmentActorKey(reg);
@@ -607,6 +618,24 @@ export async function startCredentialProxy(
       }
 
       if (res.destroyed) return;
+      if (!assertCloudWriteAlive()) {
+        if (!filteredBody) req.resume();
+        return;
+      }
+
+      let inboxPullObservationToken: unknown;
+      if (shouldTrackInboxPullStart) {
+        try {
+          inboxPullObservationToken = options.onInboxPullStart?.(reg.agentId);
+        } catch {
+          reportInboxPullObservationError({
+            agentId: reg.agentId,
+            reason: "observer_failed",
+            contentEncoding: "identity",
+          });
+        }
+      }
+      if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
 
       // ── 7–8. Response transforms & upstream forwarding ───────────────────
       forwardProxyRequest({

@@ -32,8 +32,11 @@ import { deliverBotErrorDmAlert, deliverBotMemoryUpdateDmMessage, recordBotHealt
 import {
   hydrateMachinePendingSync,
   persistMachinePendingSync,
+  resolvePendingStaleClearMode,
   safeSendWebSocket,
+  setPendingStaleClearOverride,
   setPendingStatusUpdate,
+  upgradePendingStaleClearForBot,
   type CommunityMachineIdentity,
   type PendingBotStatusUpdate,
   type WsDurableContext,
@@ -522,27 +525,19 @@ export async function handleActivityFrame(
     },
   })
   if ((boundActivityBinding as { isActive: boolean } | null)?.isActive && !isAborted()) {
-    const activitySync = context.machineRuntimeSync
-    const needsPendingSyncUpdate =
-      shouldClearPendingStatus
-      || failedBroadcastStatus !== null
-      || Boolean(
-        activitySync
-        && (!activitySync.pendingSyncHydrated || activitySync.pendingClearStaleBotIds.has(agentId)),
-      )
-    if (needsPendingSyncUpdate) {
+    if (shouldClearPendingStatus || failedBroadcastStatus !== null) {
       try {
         await hydrateMachinePendingSync(context)
         const sync = context.machineRuntimeSync
         if (!isAborted() && sync) {
-          let changed = sync.pendingClearStaleBotIds.delete(agentId)
+          let changed = false
           if (failedBroadcastStatus !== null) {
             setPendingStatusUpdate(sync, agentId, failedBroadcastStatus)
             changed = true
-          } else if (shouldClearPendingStatus) {
+          } else {
             const removedCleared = sync.pendingClearedStatusBotIds.delete(agentId)
             const removedStatus = sync.pendingStatusUpdates.delete(agentId)
-            changed = changed || removedCleared || removedStatus
+            changed = removedCleared || removedStatus
           }
           if (changed) await persistMachinePendingSync(context)
         }
@@ -571,7 +566,9 @@ export async function handleActivityFrame(
       ...(effectiveClones !== undefined ? { clones: effectiveClones } : {}),
       ...(effectiveContextUsage !== undefined ? { contextUsage: effectiveContextUsage } : {}),
     }
+    let runtimeDelivered = true
     if (!context.telemetryCache?.shouldSkipBotRuntime(identity.machineId, agentId, runtimeInput, frameNowMs)) {
+      runtimeDelivered = false
       try {
         const sanitizedClones = effectiveClones !== undefined
           ? (effectiveClones.length > 0 ? await sanitizeCloneSnapshots(agentId, effectiveClones) : [])
@@ -586,11 +583,45 @@ export async function handleActivityFrame(
           ...(sanitizedClones !== undefined ? { clones: sanitizedClones } : {}),
           ...(effectiveContextUsage !== undefined ? { contextUsage: effectiveContextUsage } : {}),
         })
+        runtimeDelivered = delivered
         if (delivered && !isAborted()) {
           context.telemetryCache?.recordBotRuntime(identity.machineId, agentId, runtimeInput, frameNowMs)
         }
       } catch (err) {
         context.log.warn("agent runtime owner notify failed", { agentId, err: String(err) })
+      }
+    }
+    const sync = context.machineRuntimeSync
+    if (!isAborted() && sync) {
+      if (runtimeDelivered) {
+        if (!sync.pendingSyncHydrated || resolvePendingStaleClearMode(sync, agentId) !== null) {
+          try {
+            await hydrateMachinePendingSync(context)
+            if (!isAborted() && setPendingStaleClearOverride(sync, agentId, null)) {
+              await persistMachinePendingSync(context)
+            }
+          } catch (err) {
+            context.log.warn("activity_stale_clear_exempt_failed", { agentId, err: String(err) })
+          }
+        }
+      } else {
+        if (activitySeq > 0 && sync.latestActivitySeqByBotId.get(agentId) === activitySeq) {
+          sync.latestActivitySeqByBotId.delete(agentId)
+        }
+        if (runtimeState === "idle") {
+          try {
+            await hydrateMachinePendingSync(context)
+            if (
+              !isAborted()
+              && sync.pendingOwnedBotRuntimeSync
+              && upgradePendingStaleClearForBot(sync, agentId, "idle_only")
+            ) {
+              await persistMachinePendingSync(context)
+            }
+          } catch (err) {
+            context.log.warn("activity_stale_clear_upgrade_failed", { agentId, err: String(err) })
+          }
+        }
       }
     }
     if (!isAborted()) {

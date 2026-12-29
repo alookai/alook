@@ -497,6 +497,54 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     }
   });
 
+  it("Round 12 P1-4: createDaemonLocalServices wires botWriteFence into setEmailApproveSendExecutor", async () => {
+    let executor: ((cmd: Record<string, unknown>) => Promise<Record<string, unknown>>) | undefined;
+    let status: "ok" | "stopped" | "removed" = "stopped";
+    const fakeConnector = {
+      isStopped: false,
+      store: { tryClaimApproval: vi.fn() },
+    };
+    const fakeImManager = {
+      setEmailApproveSendExecutor: (fn: (cmd: Record<string, unknown>) => Promise<Record<string, unknown>>) => {
+        executor = fn;
+      },
+      findGmailConnectorByApproval: () => fakeConnector,
+    };
+    createDaemonLocalServices({
+      localMachineService: {} as never,
+      localPiiStore: {} as never,
+      imConnectorManager: fakeImManager as never,
+      localFollowService: {} as never,
+      localSelfUploadCache: {} as never,
+      inboxAckBeacons: {} as never,
+      botWriteFence: {
+        capture: (botId) => ({ botId, lifecycleEpoch: 1 }),
+        check: () => status,
+      },
+      timeline: {} as never,
+      workdirFor: () => "/tmp",
+      log: makeLog() as never,
+      hasBot: () => true,
+      getManager: () => null,
+      getRouter: () => null,
+      getChannel: () => null,
+      emitBotAuditEvent: vi.fn(),
+    });
+    expect(executor).toBeTypeOf("function");
+    const cmd = {
+      type: "email:approve_send",
+      requestId: "req-wire-1",
+      botId: "bot-1",
+      approvalId: "ap-1",
+      decision: "approve",
+      digest: "b".repeat(64),
+    };
+    expect(await executor!(cmd)).toMatchObject({ ok: false, code: "trigger_paused" });
+    status = "removed";
+    expect(await executor!(cmd)).toMatchObject({ ok: false, code: "not_found" });
+    expect(fakeConnector.store.tryClaimApproval).not.toHaveBeenCalled();
+  });
+
   it(
     "returns generic internal error on machine:tunnel_req rpc rejection while logging scrubbed error locally",
     async () => {

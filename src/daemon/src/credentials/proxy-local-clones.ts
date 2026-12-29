@@ -533,8 +533,9 @@ export async function dispatchLocalInboxPull(params: {
   clonesService?: LocalCloneRuntime;
   pullSendAlignmentGuard: PullSendAlignmentGuard;
   parsed?: { ack?: string; max?: number; maxInvalid?: boolean; hasCloudBeacon?: boolean };
+  assertWriteAlive?: () => boolean;
 }): Promise<boolean> {
-  const { req, res, reg, clonesService, pullSendAlignmentGuard, parsed } = params;
+  const { req, res, reg, clonesService, pullSendAlignmentGuard, parsed, assertWriteAlive } = params;
   const sender = reg.clone ? { isMain: false, cloneHandle: reg.clone.cloneHandle } : { isMain: true };
   let ack = parsed?.ack;
   let max = parsed?.max;
@@ -543,6 +544,7 @@ export async function dispatchLocalInboxPull(params: {
   if (parsed === undefined) {
     const bodyObj = await readStrictJsonObject(req, res);
     if (!bodyObj) return true;
+    if (assertWriteAlive && !assertWriteAlive()) return true;
     ack = typeof bodyObj.ack === "string" ? bodyObj.ack : undefined;
     if (bodyObj.max !== undefined) {
       const m = parsePosInt(bodyObj.max as number);

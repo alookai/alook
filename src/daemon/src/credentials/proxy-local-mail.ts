@@ -345,6 +345,9 @@ async function executeEmailSend(
     expiresAt,
   };
   const digest = await computeEmailApprovalPayloadDigest(payload);
+  if (connector.isStopped || (ctx.assertWriteAlive && !ctx.assertWriteAlive())) {
+    return { ok: false, status: 403, code: "bot_inactive", error: "Bot is no longer active on this machine" };
+  }
   connector.store.saveApproval({ approvalId, payload, digest, attachments });
 
   const normalizedBody = input.text.replace(/\s+/g, " ").trim();
@@ -419,7 +422,7 @@ export async function executeEmailApproveSendCommand(
   piiProxy: PiiProxy | undefined,
   command: EmailApproveSendCommand,
   nowMs = Date.now(),
-  opts?: { log?: PiiLogSink },
+  opts?: { log?: PiiLogSink; checkWriteAlive?: () => "ok" | "stopped" | "removed" },
 ): Promise<EmailApproveSendResultFrame> {
   const base = { type: EMAIL_APPROVE_SEND_RESULT_FRAME_TYPE, requestId: command.requestId, botId: command.botId, approvalId: command.approvalId };
   const fail = (code: Extract<EmailApproveSendResultFrame, { ok: false }>["code"], error: string): EmailApproveSendResultFrame => ({
@@ -428,6 +431,16 @@ export async function executeEmailApproveSendCommand(
 
   const connector = manager.findGmailConnectorByApproval(command.botId, command.approvalId);
   if (!connector) return fail("not_found", "Pending email approval not found.");
+  const fenceFailure = (): EmailApproveSendResultFrame | null => {
+    const status = opts?.checkWriteAlive?.() ?? "ok";
+    if (status === "removed") return fail("not_found", "Bot is no longer bound to this computer.");
+    if (status === "stopped" || connector.isStopped) {
+      return fail("trigger_paused", "Bot or email trigger is stopped.");
+    }
+    return null;
+  };
+  const preClaimFenced = fenceFailure();
+  if (preClaimFenced) return preClaimFenced;
   if (!connector.store.tryClaimApproval(command.approvalId)) {
     return fail("already_consumed", "This email approval has already been decided.");
   }
@@ -442,6 +455,8 @@ export async function executeEmailApproveSendCommand(
       } as const;
       return fail(verified.code, msgs[verified.code]);
     }
+    const postVerifyFenced = fenceFailure();
+    if (postVerifyFenced) return postVerifyFenced;
     if (command.decision === "reject") {
       connector.store.markApprovalConsumed(command.approvalId, true);
       return { ...base, ok: true, status: "rejected" };
@@ -458,6 +473,11 @@ export async function executeEmailApproveSendCommand(
       const piiCode = pii.error instanceof PiiError ? pii.error.code : "PII_UNAVAILABLE";
       const suffix = piiCode !== "PII_BLOCKED" ? ` (${piiCode})` : "";
       return fail("pii_blocked", `Blocked by local privacy filter before sending${suffix}.`);
+    }
+    const postPiiFenced = fenceFailure();
+    if (postPiiFenced) return postPiiFenced;
+    if (!connector.triggerConfig.enabled) {
+      return fail("trigger_paused", "This email trigger is paused.");
     }
 
     const targetRes = connector.resolveOutboundTarget({

@@ -132,6 +132,12 @@ export interface ApiHealthResponse {
   status: "ok"
 }
 
+export type ApiPublicHealthProbe = "core" | "realtime" | "auth" | "messaging"
+
+export interface ApiPublicHealthResponse {
+  ok: boolean
+}
+
 interface ApiReadinessChecks {
   api: true
   wsDo: boolean

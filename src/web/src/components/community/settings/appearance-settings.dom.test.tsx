@@ -429,15 +429,33 @@ it("holds data-theme-switching across a palette switch double-rAF while a theme 
   }
 })
 
-it("keeps Text size options proportional on mobile so Extra Large never overflows at 125%", () => {
+it("keeps Appearance settings rows synchronized under one @container breakpoint with native tab sizing", () => {
   const view = render(<AppearanceSettings />)
-  const tablist = screen.getByRole("tablist", { name: "Text size" })
-  expect(tablist.className).toContain("max-sm:gap-0")
-  for (const label of ["Compact", "Default", "Large", "Extra Large"]) {
-    const tab = screen.getByRole("tab", { name: label })
-    expect(tab.className).toContain("max-sm:flex-auto")
-    expect(tab.className).not.toContain("max-sm:flex-1")
-    expect(tab.className).toContain("max-sm:group-data-[size=sm]/tabs-list:px-1")
+  const card = view.container.querySelector<HTMLElement>('[data-slot="appearance-settings-group"]')
+  expect(card).not.toBeNull()
+  expect(card!).toHaveClass("@container")
+
+  const rows = Array.from(card!.children) as HTMLElement[]
+  expect(rows).toHaveLength(2)
+  for (const row of rows) {
+    expect(row).toHaveClass("flex-col", "@md:flex-row")
+    expect(row).not.toHaveClass("flex-wrap")
+    expect(row.className).not.toMatch(/\bborder-[tb]\b|\bdivide-y\b/)
+  }
+
+  for (const listName of ["Text size", "Style"]) {
+    const tablist = screen.getByRole("tablist", { name: listName })
+    const tabsRoot = tablist.closest<HTMLElement>('[data-slot="tabs"]')
+    expect(tabsRoot).not.toBeNull()
+    expect(tabsRoot!).not.toHaveClass("w-full")
+    expect(tabsRoot!.className).not.toContain("max-sm:")
+    expect(tablist).not.toHaveClass("min-w-full", "w-full", "gap-0", "justify-between")
+    expect(tablist.className).not.toContain("max-sm:")
+    for (const tab of within(tablist).getAllByRole("tab")) {
+      expect(tab).not.toHaveClass("flex-1", "flex-auto", "px-1")
+      expect(tab.className).not.toMatch(/(?:^|\s|[:/])px-1(?:\s|$)/)
+      expect(tab.className).not.toContain("max-sm:")
+    }
   }
   view.unmount()
 })

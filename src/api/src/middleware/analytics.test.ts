@@ -15,6 +15,10 @@ describe("API global analytics middleware", () => {
     expect(normalizeApiRouteGroup("/api/client-errors")).toBeNull()
     expect(normalizeApiRouteGroup("/api/health")).toBeNull()
     expect(normalizeApiRouteGroup("/api/health/ready")).toBeNull()
+    expect(normalizeApiRouteGroup("/api/health/core")).toBeNull()
+    expect(normalizeApiRouteGroup("/api/health/realtime")).toBeNull()
+    expect(normalizeApiRouteGroup("/api/health/auth")).toBeNull()
+    expect(normalizeApiRouteGroup("/api/health/messaging")).toBeNull()
 
     expect(normalizeApiRouteGroup("/p/tok_abc")).toBe("public_share")
     expect(normalizeApiRouteGroup("/p")).toBe("public_share")

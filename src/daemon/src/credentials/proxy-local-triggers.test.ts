@@ -646,6 +646,46 @@ describe("CredentialProxy local triggers routes", () => {
       expect(extCap2.getBody().code).toBe("bot_inactive");
       expect(sendDirectSpy).not.toHaveBeenCalled();
 
+      // 4c. R2 P2-3: local_first machineDiscoverModels fenced AFTER readBoundedJsonBody -> 403, 0 handler/obs calls!
+      const discoverSpy = vi.fn();
+      const discoverObsSpy = vi.fn();
+      const discPath = "/api/community/machines/cm_1/discover-models";
+      const discMatched = matchProxyRoute("POST", discPath, discPath)!;
+      const discToken = fence.capture("bot_fenced");
+      const discReq = makePausedReq("POST", discPath, "{}", "Bearer v_tok");
+      const discCap = makeCapturedRes();
+      const discDone = tryHandleLocalFirstRoute({
+        req: discReq.req as unknown as IncomingMessage,
+        res: discCap.res as unknown as ServerResponse,
+        method: "POST",
+        pathname: discPath,
+        requestUrl: new URL(`http://127.0.0.1${discPath}`),
+        matched: discMatched,
+        reg: makeReg("bot_fenced"),
+        broker: liveBroker as unknown as CredentialBroker,
+        upstream: new URL("http://127.0.0.1:1"),
+        upstreamClient: {} as never,
+        upstreamAgent: {} as never,
+        upstreamTimeoutMs: 5_000,
+        selfMachineId: "cm_1",
+        machineService: { handleMachineDiscoverModels: discoverSpy } as never,
+        selfUploads: undefined,
+        localExternalSend: undefined,
+        emailRateLimiter: new EmailOutboundRateLimiter(),
+        botWriteFence: fence,
+        writeFenceToken: discToken,
+        extFiltered: undefined,
+        emitProxyRequestObservation: discoverObsSpy,
+      });
+      await Promise.resolve();
+      epoch += 1;
+      discReq.releaseBody();
+      expect(await discDone).toBe(true);
+      expect(discCap.getStatus()).toBe(403);
+      expect(discCap.getBody().code).toBe("bot_inactive");
+      expect(discoverSpy).not.toHaveBeenCalled();
+      expect(discoverObsSpy).not.toHaveBeenCalled();
+
       // 5. P1-2: Pre-switch write fence blocks ALL non-GET local_only routes (incl. body-less recover/delete/stop
       //    and memoryCommit) while stopped, without blocking read-only GET routes.
       const recoverSpy = vi.fn();

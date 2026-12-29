@@ -30,15 +30,20 @@ import { createDb, isTransientD1Error, queries, withD1Retry } from "@alook/share
 import { normalizeAnalyticsPlatform } from "@alook/shared/analytics"
 import type { CommunityMachineRuntime, CommunityMachineSummary } from "@alook/shared"
 import {
+  clearPendingStaleClearState,
   HANDLE_KEY,
   hydrateMachinePendingSync,
   IDENTITY_KEY,
   isWebSocketOpen,
-  MAX_OWNED_BOT_RUNTIME_ENTRIES,
   persistMachinePendingSync,
+  resolvePendingStaleClearMode,
   RUNTIME_ERROR_KEY,
   safeCloseWebSocket,
   safeSendWebSocket,
+  setPendingStaleClearOverride,
+  upgradePendingStaleClearAll,
+  upgradePendingStaleClearForBot,
+  type PendingStaleClearMode,
 } from "./internal"
 import type {
   CommunityMachineConnectionState,
@@ -544,10 +549,11 @@ export async function handleReadyFrame(
               ? runningMainAgentSet.has(bot.id)
               : isRunningAny
             const preserveActive = (priorStatus === "online" && isRunningAny) || hasNewerActivity
+            const pendingClearMode = resolvePendingStaleClearMode(sync, bot.id)
             const preserveIdleSteady =
               priorStatus === "online"
               && isSteadyStateReady
-              && !sync?.pendingClearStaleBotIds.has(bot.id)
+              && pendingClearMode !== "full"
             return {
               botId: bot.id,
               online: true,
@@ -574,15 +580,24 @@ export async function handleReadyFrame(
       if (sync && !isForceClosed()) {
         sync.pendingOwnedBotRuntimeSync = !ownedRuntimeSynced
         if (ownedRuntimeSynced) {
-          sync.pendingClearStaleBotIds.clear()
-        } else if (boundBots !== undefined) {
-          for (const botId of activeBotIds) sync.pendingClearStaleBotIds.delete(botId)
-          if (!isSteadyStateReady) {
-            for (const botId of staleBotIds) {
-              if (sync.pendingClearStaleBotIds.size < MAX_OWNED_BOT_RUNTIME_ENTRIES) {
-                sync.pendingClearStaleBotIds.add(botId)
-              }
+          clearPendingStaleClearState(sync)
+        } else {
+          sync.pendingSyncMutationGen += 1
+          const clearMode: PendingStaleClearMode =
+            !isSteadyStateReady || priorStatus !== "online" ? "full" : "idle_only"
+          if (boundBots !== undefined) {
+            const boundIdSet = new Set(boundBots.map((b) => b.id))
+            for (const botId of [...sync.pendingStaleClearByBotId.keys()]) {
+              if (!boundIdSet.has(botId)) sync.pendingStaleClearByBotId.delete(botId)
             }
+            for (const botId of activeBotIds) setPendingStaleClearOverride(sync, botId, null)
+            for (const botId of staleBotIds) upgradePendingStaleClearForBot(sync, botId, clearMode)
+          } else {
+            const activeSet = new Set(ready.runningAgents)
+            for (const [botId, seq] of sync.latestActivitySeqByBotId) {
+              if (readySeq > 0 && seq > readySeq) activeSet.add(botId)
+            }
+            upgradePendingStaleClearAll(sync, clearMode, activeSet)
           }
         }
         await persistMachinePendingSync(context)

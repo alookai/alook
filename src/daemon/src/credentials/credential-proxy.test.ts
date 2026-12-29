@@ -2812,4 +2812,144 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     expect((await post(mainReg.voucher, "/__alook/local/mail/send", { to: ["user@example.test"], subject: "Update", text: "email progress" })).status).toBe(200);
     expect(sentAgents).toEqual(["bot_1", "bot_1", "bot_1", "bot_1", "bot_1"]);
   });
+
+  it("Round 12 P1-3: fences cloud non-GET writes at entry and post-PII/waitForInFlightPulls against stop/remove", async () => {
+    let releasePull!: () => void;
+    let upstreamPosts = 0;
+    let upstreamGets = 0;
+    const server = await startTestServer(async (req, res) => {
+      if (req.method === "GET") {
+        upstreamGets += 1;
+        sendJson(res, { ok: true });
+        return;
+      }
+      if (req.url === "/api/community/users/me/inbox/pull") {
+        await new Promise<void>((resolve) => { releasePull = resolve; });
+        sendJson(res, { messages: [], hasMore: false });
+        return;
+      }
+      upstreamPosts += 1;
+      sendJson(res, { id: "msg_ok", seq: 1 });
+    });
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: server.url });
+    const reg = broker.mint("bot_cloud", "launch_1", ["read", "send"], "crk_cloud");
+    let stopped = false;
+    let epoch = 0;
+    let gatePii = false;
+    let releasePii!: () => void;
+    const botWriteFence = {
+      capture: (botId: string) => ({ botId, lifecycleEpoch: epoch }),
+      check: (token: { botId: string; lifecycleEpoch: number }, opts?: { requireNotStopped?: boolean }) => {
+        if (token.lifecycleEpoch !== epoch) return "removed" as const;
+        if (opts?.requireNotStopped && stopped) return "stopped" as const;
+        return "ok" as const;
+      },
+    };
+    const onInboxPullStart = vi.fn();
+    const onProxyRequest = vi.fn();
+    let gateBeforeForward = false;
+    let releaseBeforeForward!: () => void;
+    const proxy = await startCredentialProxy(broker, {
+      onInboxPullStart,
+      onProxyRequest,
+      beforeForwardRequest: async () => {
+        if (gateBeforeForward) {
+          gateBeforeForward = false;
+          await new Promise<void>((resolve) => { releaseBeforeForward = resolve; });
+        }
+      },
+      pii: {
+        filterWithResult: async (_botId: string, text: string) => {
+          if (gatePii) {
+            gatePii = false;
+            await new Promise<void>((resolve) => { releasePii = resolve; });
+          }
+          return { text, blocked: false, triggeredFilters: [] };
+        },
+        local: async () => ({ revision: 0, plugins: [] }),
+      },
+      localServices: { botWriteFence } as never,
+    });
+    registerCleanup(() => proxy.close());
+
+    // 1. Pre-request agent:stop blocks cloud POST (and unbound clone inbox/pull) with 403 bot_inactive while GET stays 200.
+    stopped = true;
+    const preStopPost = await proxyRequest(proxy.url, reg.voucher, "/api/community/channels/ch_1/messages", {
+      body: { channel: "/demo#1234/general", content: { text: "blocked at entry" } },
+    });
+    expect(preStopPost.status).toBe(403);
+    expect(JSON.parse(preStopPost.body)).toMatchObject({ code: "bot_inactive" });
+    expect(upstreamPosts).toBe(0);
+    expect(onProxyRequest).not.toHaveBeenCalled();
+    expect(onInboxPullStart).not.toHaveBeenCalled();
+
+    const unboundClone = broker.mintClone("bot_cloud", "Bot#0001#1111", "crk_cloud", ["read", "send"]);
+    const clonePullWhileStopped = await proxyRequest(
+      proxy.url,
+      unboundClone.voucher,
+      "/api/community/users/me/inbox/pull",
+      { body: {} },
+    );
+    expect(clonePullWhileStopped.status).toBe(403);
+    expect(JSON.parse(clonePullWhileStopped.body)).toMatchObject({ code: "bot_inactive" });
+
+    const getWhileStopped = await proxyRequest(proxy.url, reg.voucher, "/api/community/channels/ch_1/messages", {
+      method: "GET",
+    });
+    expect(getWhileStopped.status).toBe(200);
+    expect(upstreamGets).toBe(1);
+
+    // 2. Mid-PII agent:stop blocks cloud POST before forwardProxyRequest -> 403 bot_inactive, 0 upstream POSTs!
+    stopped = false;
+    gatePii = true;
+    const piiRacedP = proxyRequest(proxy.url, reg.voucher, "/api/community/channels/ch_1/messages", {
+      body: { channel: "/demo#1234/general", content: { text: "raced during pii" } },
+    });
+    await vi.waitFor(() => expect(releasePii).toBeTypeOf("function"));
+    stopped = true;
+    releasePii();
+    const piiRaced = await piiRacedP;
+    expect(piiRaced.status).toBe(403);
+    expect(JSON.parse(piiRaced.body)).toMatchObject({ code: "bot_inactive" });
+    expect(upstreamPosts).toBe(0);
+    expect(onProxyRequest).not.toHaveBeenCalledWith(
+      "bot_cloud",
+      "POST",
+      "/api/community/channels/ch_1/messages",
+      expect.anything(),
+      expect.anything(),
+    );
+
+    // 2b. R2 P1-D: mid-beforeForwardRequest stop on POST /inbox/pull skips onInboxPullStart & onProxyRequest!
+    stopped = false;
+    onInboxPullStart.mockClear();
+    onProxyRequest.mockClear();
+    gateBeforeForward = true;
+    const pullFencedP = proxyRequest(proxy.url, reg.voucher, "/api/community/users/me/inbox/pull", { body: {} });
+    await vi.waitFor(() => expect(releaseBeforeForward).toBeTypeOf("function"));
+    stopped = true;
+    releaseBeforeForward();
+    const pullFenced = await pullFencedP;
+    expect(pullFenced.status).toBe(403);
+    expect(JSON.parse(pullFenced.body)).toMatchObject({ code: "bot_inactive" });
+    expect(onInboxPullStart).not.toHaveBeenCalled();
+    expect(onProxyRequest).not.toHaveBeenCalled();
+
+    // 3. Mid-waitForInFlightPulls bot:removed (epoch bump) blocks cloud POST -> 403 bot_inactive, 0 upstream POSTs!
+    stopped = false;
+    const pullP = proxyRequest(proxy.url, reg.voucher, "/api/community/users/me/inbox/pull", { body: {} });
+    await vi.waitFor(() => expect(releasePull).toBeTypeOf("function"));
+    const sendWaitingPullP = proxyRequest(proxy.url, reg.voucher, "/api/community/channels/ch_1/messages", {
+      body: { channel: "/demo#1234/general", content: { text: "raced during pull wait" } },
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    epoch += 1;
+    releasePull();
+    await pullP;
+    const sendWaitingPull = await sendWaitingPullP;
+    expect(sendWaitingPull.status).toBe(403);
+    expect(JSON.parse(sendWaitingPull.body)).toMatchObject({ code: "bot_inactive" });
+    expect(upstreamPosts).toBe(0);
+  });
 });

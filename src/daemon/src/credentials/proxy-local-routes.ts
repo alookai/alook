@@ -50,7 +50,7 @@ import {
 
 const LOCAL_MACHINE_DISCOVERY_BODY_MAX_BYTES = 4 * 1024;
 
-function assertLocalWriteAlive(
+export function assertLocalWriteAlive(
   res: http.ServerResponse,
   broker: Pick<CredentialBroker, "check"> | undefined,
   authHeader: string | undefined,
@@ -191,10 +191,6 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     req.resume();
     return;
   }
-  if (!localVerdict.reg.clone && matched.auditOperation) {
-    emitProxyRequestObservation?.(localVerdict.reg.agentId, method, requestUrl.pathname, matched);
-  }
-  observeOutboundSendResponse?.(res, localVerdict.reg, matched);
   const authHeader = req.headers["authorization"];
   const writeFenceToken = botWriteFence?.capture(localVerdict.reg.agentId);
   const assertWriteAlive = () =>
@@ -203,6 +199,10 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     req.resume();
     return;
   }
+  if (!localVerdict.reg.clone && matched.auditOperation) {
+    emitProxyRequestObservation?.(localVerdict.reg.agentId, method, requestUrl.pathname, matched);
+  }
+  observeOutboundSendResponse?.(res, localVerdict.reg, matched);
   switch (matched.spec.locality.handler) {
     case "memoryCommit":
       await handleLocalMemoryCommit(
@@ -387,7 +387,6 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
   };
   if (!matched.spec.locality.shouldHandleLocally(predicateCtx)) return false;
 
-  if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
   switch (matched.spec.locality.handler) {
     case "localExternalSend": {
       if (!extFiltered) {
@@ -398,6 +397,7 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
       const assertWriteAlive = () =>
         assertLocalWriteAlive(res, broker, authHeader, botWriteFence, writeFenceToken);
       if (!assertWriteAlive()) return true;
+      if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
       if (isEmailReplyRef(extFiltered.externalRef)) {
         const mailResult = await handleLocalMailExternalSend(
           {
@@ -508,12 +508,14 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
         return true;
       }
       if (matched.spec.locality.handler === "machineInfo") {
+        if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
         const reply = machineService.handleMachineInfo(targetMachineId);
         writeJson(res, reply.status, reply.body);
         req.resume();
         return true;
       }
       if (matched.spec.locality.handler === "machineModels") {
+        if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
         const reply = machineService.handleMachineModels(targetMachineId, requestUrl);
         writeJson(res, reply.status, reply.body);
         req.resume();
@@ -521,6 +523,10 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
       }
       const body = await readBoundedJsonBody(req, LOCAL_MACHINE_DISCOVERY_BODY_MAX_BYTES);
       if (res.destroyed) return true;
+      if (!assertLocalWriteAlive(res, broker, req.headers["authorization"], botWriteFence, writeFenceToken)) {
+        return true;
+      }
+      if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
       const reply = await machineService.handleMachineDiscoverModels(targetMachineId, requestUrl, body);
       if (!res.destroyed && !res.writableEnded) {
         writeJson(res, reply.status, reply.body);

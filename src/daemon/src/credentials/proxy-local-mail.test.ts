@@ -776,6 +776,125 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
         text: "Revoked",
       });
       expect(extRevoked.status).toBe(404);
+
+      // 6. Round 12 P1-4: executeEmailApproveSendCommand fences after verifyApprovalForDecision AND enforceEmailPii
+      //    against agent:stop, bot:removed, and connector.stop -> 0 markApprovalConsumed & 0 sendDirect calls!
+      await manager.handleCommand({
+        type: "im:config_sync",
+        botId: "bot_real",
+        triggerId: "bwh_gm_real",
+        provider: "gmail",
+        action: "upsert",
+        outboundPolicy: "approval_required",
+        allowedSenders: ["recipient@example.test"],
+      });
+      const pendingFence = (await (await call("POST", LOCAL_MAIL_PROXY_ROUTES.send, {
+        to: ["recipient@example.test"], subject: "Fenced approval", text: "Clean fenced body",
+      })).json()) as { approvalId: string; digest: string };
+      const sendDirectSpy = vi.spyOn(connector, "sendDirect");
+      const markConsumedSpy = vi.spyOn(connector.store, "markApprovalConsumed");
+
+      // 6a. agent:stop flips write fence during verifyApprovalForDecision -> trigger_paused, 0 consume/send.
+      let fenceState: "ok" | "stopped" | "removed" = "ok";
+      const origVerify = connector.store.verifyApprovalForDecision.bind(connector.store);
+      vi.spyOn(connector.store, "verifyApprovalForDecision").mockImplementationOnce(async (...args) => {
+        const res = await origVerify(...args);
+        fenceState = "stopped";
+        return res;
+      });
+      const stopDuringVerify = await executeEmailApproveSendCommand(manager, piiStore, {
+        type: "email:approve_send",
+        requestId: "req-fence-verify",
+        botId: "bot_real",
+        approvalId: pendingFence.approvalId,
+        decision: "approve",
+        digest: pendingFence.digest,
+      }, undefined, { checkWriteAlive: () => fenceState });
+      expect(stopDuringVerify).toMatchObject({ ok: false, code: "trigger_paused" });
+      expect(markConsumedSpy).not.toHaveBeenCalled();
+      expect(sendDirectSpy).not.toHaveBeenCalled();
+
+      // 6b. bot:removed flips write fence during enforceEmailPii -> not_found, 0 consume/send.
+      fenceState = "ok";
+      const origFilterBatch = piiStore.filterBatchWithResult.bind(piiStore);
+      vi.spyOn(piiStore, "filterBatchWithResult").mockImplementationOnce(async (...args) => {
+        const res = await origFilterBatch(...args);
+        fenceState = "removed";
+        return res;
+      });
+      const removeDuringPii = await executeEmailApproveSendCommand(manager, piiStore, {
+        type: "email:approve_send",
+        requestId: "req-fence-pii-rm",
+        botId: "bot_real",
+        approvalId: pendingFence.approvalId,
+        decision: "approve",
+        digest: pendingFence.digest,
+      }, undefined, { checkWriteAlive: () => fenceState });
+      expect(removeDuringPii).toMatchObject({ ok: false, code: "not_found" });
+      expect(markConsumedSpy).not.toHaveBeenCalled();
+      expect(sendDirectSpy).not.toHaveBeenCalled();
+
+      // 6c. Round 12 R2 P2-1: im:config_sync(enabled: false) mid-enforceEmailPii -> trigger_paused, 0 consume/send.
+      fenceState = "ok";
+      vi.spyOn(piiStore, "filterBatchWithResult").mockImplementationOnce(async (...args) => {
+        const res = await origFilterBatch(...args);
+        await manager.handleCommand({
+          type: "im:config_sync",
+          botId: "bot_real",
+          triggerId: "bwh_gm_real",
+          provider: "gmail",
+          action: "upsert",
+          enabled: false,
+        });
+        return res;
+      });
+      const disabledDuringPii = await executeEmailApproveSendCommand(manager, piiStore, {
+        type: "email:approve_send",
+        requestId: "req-fence-pii-dis",
+        botId: "bot_real",
+        approvalId: pendingFence.approvalId,
+        decision: "approve",
+        digest: pendingFence.digest,
+      }, undefined, { checkWriteAlive: () => fenceState });
+      expect(disabledDuringPii).toMatchObject({ ok: false, code: "trigger_paused" });
+      expect(markConsumedSpy).not.toHaveBeenCalled();
+      expect(sendDirectSpy).not.toHaveBeenCalled();
+      await manager.handleCommand({
+        type: "im:config_sync",
+        botId: "bot_real",
+        triggerId: "bwh_gm_real",
+        provider: "gmail",
+        action: "upsert",
+        enabled: true,
+      });
+
+      // 6d. connector.stop(false) during enforceEmailPii -> trigger_paused, 0 consume/send.
+      fenceState = "ok";
+      vi.spyOn(piiStore, "filterBatchWithResult").mockImplementationOnce(async (...args) => {
+        const res = await origFilterBatch(...args);
+        connector.stop(false);
+        return res;
+      });
+      const connStopDuringPii = await executeEmailApproveSendCommand(manager, piiStore, {
+        type: "email:approve_send",
+        requestId: "req-fence-pii-conn",
+        botId: "bot_real",
+        approvalId: pendingFence.approvalId,
+        decision: "approve",
+        digest: pendingFence.digest,
+      }, undefined, { checkWriteAlive: () => fenceState });
+      expect(connStopDuringPii).toMatchObject({ ok: false, code: "trigger_paused" });
+      expect(markConsumedSpy).not.toHaveBeenCalled();
+      expect(sendDirectSpy).not.toHaveBeenCalled();
+
+      // 6e. R2 P2-1: executeEmailSend on a stopped connector aborts after digest with 403 and 0 saveApproval!
+      const saveApprovalSpy = vi.spyOn(connector.store, "saveApproval");
+      const stoppedSend = await call("POST", LOCAL_MAIL_PROXY_ROUTES.send, {
+        to: ["recipient@example.test"], subject: "Stopped send", text: "Clean stopped body",
+      });
+      expect(stoppedSend.status).toBe(403);
+      expect(await stoppedSend.json()).toMatchObject({ code: "bot_inactive" });
+      expect(saveApprovalSpy).not.toHaveBeenCalled();
     } finally {
       manager.stopAll();
       await proxy.close();

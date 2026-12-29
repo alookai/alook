@@ -72,10 +72,14 @@ export interface PendingBotStatusUpdate {
   statusText: string | null
 }
 
+export type PendingStaleClearMode = "full" | "idle_only"
+type PendingStaleClearEntry = PendingStaleClearMode | "none"
+
 interface PersistedMachinePendingSync {
   onlinePresence?: boolean
   ownedBotRuntime?: boolean
-  pendingClearStaleBotIds?: string[]
+  pendingStaleClearDefault?: PendingStaleClearMode
+  pendingStaleClearByBotId?: Record<string, PendingStaleClearEntry>
   offlineLastSeenAt?: string | null
   clearedStatusBotIds?: string[]
   pendingStatusUpdates?: Record<string, PendingBotStatusUpdate>
@@ -97,7 +101,9 @@ export interface MachineRuntimeSyncState {
   pendingSyncPersisted: boolean
   pendingOnlinePresenceBroadcast: boolean
   pendingOwnedBotRuntimeSync: boolean
-  pendingClearStaleBotIds: Set<string>
+  pendingSyncMutationGen: number
+  pendingStaleClearDefault: PendingStaleClearMode | null
+  pendingStaleClearByBotId: Map<string, PendingStaleClearEntry>
   pendingOfflineLastSeenAt: string | null
   pendingClearedStatusBotIds: Set<string>
   pendingStatusUpdates: Map<string, PendingBotStatusUpdate>
@@ -120,7 +126,9 @@ export function createMachineRuntimeSyncState(): MachineRuntimeSyncState {
     pendingSyncPersisted: false,
     pendingOnlinePresenceBroadcast: false,
     pendingOwnedBotRuntimeSync: false,
-    pendingClearStaleBotIds: new Set(),
+    pendingSyncMutationGen: 0,
+    pendingStaleClearDefault: null,
+    pendingStaleClearByBotId: new Map(),
     pendingOfflineLastSeenAt: null,
     pendingClearedStatusBotIds: new Set(),
     pendingStatusUpdates: new Map(),
@@ -130,6 +138,74 @@ export function createMachineRuntimeSyncState(): MachineRuntimeSyncState {
     rpcQueue: Promise.resolve(),
     pendingSyncQueue: Promise.resolve(),
   }
+}
+
+const mergeStaleClearMode = (
+  cur: PendingStaleClearMode | null,
+  next: PendingStaleClearMode,
+): PendingStaleClearMode => (cur === "full" || next === "full" ? "full" : "idle_only")
+
+export function resolvePendingStaleClearMode(
+  sync: MachineRuntimeSyncState | undefined,
+  botId: string,
+): PendingStaleClearMode | null {
+  const v = sync?.pendingStaleClearByBotId.get(botId)
+  return v === "none" ? null : (v ?? sync?.pendingStaleClearDefault ?? null)
+}
+
+export function clearPendingStaleClearState(sync: MachineRuntimeSyncState): void {
+  sync.pendingSyncMutationGen += 1
+  sync.pendingStaleClearDefault = null
+  sync.pendingStaleClearByBotId.clear()
+}
+
+export function setPendingStaleClearOverride(
+  sync: MachineRuntimeSyncState,
+  botId: string,
+  mode: PendingStaleClearMode | null,
+): boolean {
+  if (botId.length === 0) return false
+  const prev = sync.pendingStaleClearByBotId.get(botId)
+  const target: PendingStaleClearEntry | undefined =
+    mode === sync.pendingStaleClearDefault ? undefined : (mode ?? "none")
+  if (prev === target) return false
+  if (target === undefined) {
+    const deleted = sync.pendingStaleClearByBotId.delete(botId)
+    if (deleted) sync.pendingSyncMutationGen += 1
+    return deleted
+  }
+  if (prev === undefined && sync.pendingStaleClearByBotId.size >= MAX_OWNED_BOT_RUNTIME_ENTRIES) {
+    return false
+  }
+  sync.pendingStaleClearByBotId.set(botId, target)
+  sync.pendingSyncMutationGen += 1
+  return true
+}
+
+export function upgradePendingStaleClearForBot(
+  sync: MachineRuntimeSyncState,
+  botId: string,
+  mode: PendingStaleClearMode,
+): boolean {
+  return setPendingStaleClearOverride(
+    sync,
+    botId,
+    mergeStaleClearMode(resolvePendingStaleClearMode(sync, botId), mode),
+  )
+}
+
+export function upgradePendingStaleClearAll(
+  sync: MachineRuntimeSyncState,
+  mode: PendingStaleClearMode,
+  activeBotIds: ReadonlySet<string>,
+): void {
+  sync.pendingSyncMutationGen += 1
+  sync.pendingStaleClearDefault = mergeStaleClearMode(sync.pendingStaleClearDefault, mode)
+  for (const [botId, cur] of [...sync.pendingStaleClearByBotId.entries()]) {
+    if (activeBotIds.has(botId)) continue
+    setPendingStaleClearOverride(sync, botId, mergeStaleClearMode(cur === "none" ? null : cur, mode))
+  }
+  for (const botId of activeBotIds) setPendingStaleClearOverride(sync, botId, null)
 }
 
 export function addPendingClearedStatusBotId(sync: MachineRuntimeSyncState, botId: string): void {
@@ -167,14 +243,24 @@ function mergeStoredPendingSync(
 ): void {
   if (stored.onlinePresence) sync.pendingOnlinePresenceBroadcast = true
   if (stored.ownedBotRuntime) sync.pendingOwnedBotRuntimeSync = true
-  if (Array.isArray(stored.pendingClearStaleBotIds)) {
-    for (const id of stored.pendingClearStaleBotIds) {
+  const hadInMemoryDefault = sync.pendingStaleClearDefault !== null
+  if (stored.pendingStaleClearDefault === "full" || stored.pendingStaleClearDefault === "idle_only") {
+    sync.pendingStaleClearDefault = mergeStaleClearMode(
+      sync.pendingStaleClearDefault,
+      stored.pendingStaleClearDefault,
+    )
+  }
+  if (stored.pendingStaleClearByBotId && typeof stored.pendingStaleClearByBotId === "object") {
+    for (const [id, entry] of Object.entries(stored.pendingStaleClearByBotId)) {
       if (
-        typeof id === "string"
-        && id.length > 0
-        && sync.pendingClearStaleBotIds.size < MAX_OWNED_BOT_RUNTIME_ENTRIES
+        id.length > 0
+        && (entry === "full" || entry === "idle_only" || entry === "none")
+        && !(entry === "none" && hadInMemoryDefault)
+        && entry !== sync.pendingStaleClearDefault
+        && !sync.pendingStaleClearByBotId.has(id)
+        && sync.pendingStaleClearByBotId.size < MAX_OWNED_BOT_RUNTIME_ENTRIES
       ) {
-        sync.pendingClearStaleBotIds.add(id)
+        sync.pendingStaleClearByBotId.set(id, entry)
       }
     }
   }
@@ -252,9 +338,14 @@ export function persistMachinePendingSync(context: WsDurableContext): Promise<vo
     }
     const record: PersistedMachinePendingSync = {}
     if (sync.pendingOnlinePresenceBroadcast) record.onlinePresence = true
-    if (sync.pendingOwnedBotRuntimeSync) record.ownedBotRuntime = true
-    if (sync.pendingOwnedBotRuntimeSync && sync.pendingClearStaleBotIds.size > 0) {
-      record.pendingClearStaleBotIds = [...sync.pendingClearStaleBotIds]
+    if (sync.pendingOwnedBotRuntimeSync) {
+      record.ownedBotRuntime = true
+      if (sync.pendingStaleClearDefault !== null) {
+        record.pendingStaleClearDefault = sync.pendingStaleClearDefault
+      }
+      if (sync.pendingStaleClearByBotId.size > 0) {
+        record.pendingStaleClearByBotId = Object.fromEntries(sync.pendingStaleClearByBotId)
+      }
     }
     if (sync.pendingOfflineLastSeenAt) record.offlineLastSeenAt = sync.pendingOfflineLastSeenAt
     if (sync.pendingClearedStatusBotIds.size > 0) {
@@ -286,7 +377,7 @@ export function clearMachinePendingSync(context: WsDurableContext): Promise<void
   sync.pendingSyncHydration = null
   sync.pendingOnlinePresenceBroadcast = false
   sync.pendingOwnedBotRuntimeSync = false
-  sync.pendingClearStaleBotIds.clear()
+  clearPendingStaleClearState(sync)
   sync.pendingOfflineLastSeenAt = null
   sync.pendingClearedStatusBotIds.clear()
   sync.pendingStatusUpdates.clear()

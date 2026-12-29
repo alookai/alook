@@ -273,8 +273,8 @@ test('seed and GLOB teardown execute cleanly against real SQLite with all migrat
     INSERT INTO "user" ("id", "name", "email", "emailVerified", "avatarVersion", "createdAt", "updatedAt", "isBot", "discriminator") VALUES
       ('ltXscale_u_keep', 'keep-user', 'keep@example.test', 1, 0, '${now}', '${now}', 0, '0001'),
       ('lt_u_0001', 'broadcast-user', 'loadtest-0001@staging.alook.invalid', 1, 0, '${now}', '${now}', 0, '1000');
-    INSERT INTO "community_server" ("id", "name", "discriminator", "description", "official", "owner_id", "created_at") VALUES
-      ('ltXscale_srv_keep', 'keep-server', '0001', 'must survive', 0, 'ltXscale_u_keep', '${now}');
+    INSERT INTO "community_server" ("id", "name", "discriminator", "description", "owner_id", "created_at") VALUES
+      ('ltXscale_srv_keep', 'keep-server', '0001', 'must survive', 'ltXscale_u_keep', '${now}');
     INSERT INTO "community_channel" ("id", "server_id", "name", "type", "created_at") VALUES
       ('ltXscale_ch_keep', 'ltXscale_srv_keep', 'general', 'text', '${now}');
     INSERT INTO "community_message" ("id", "author_id", "content", "type", "created_at", "channel_id", "seq") VALUES

@@ -89,8 +89,8 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
     insertBinding.run("b-peer-hid", "m-ph", nowIso)
 
     sqlite.prepare(
-      `INSERT INTO community_server (id, name, discriminator, description, owner_id, icon, official, created_at)
-       VALUES ('srv-1', 'PerfLab', '0001', '', 'u-owner', NULL, 0, ?)`,
+      `INSERT INTO community_server (id, name, discriminator, description, owner_id, icon, created_at)
+       VALUES ('srv-1', 'PerfLab', '0001', '', 'u-owner', NULL, ?)`,
     ).run(nowIso)
     insertServerMember.run("sm-owner", "srv-1", "u-owner", "owner", nowIso, 0)
     insertServerMember.run("sm-pv", "srv-1", "u-peer-vis", "member", nowIso, 0)

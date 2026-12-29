@@ -1,11 +1,23 @@
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
-import type { ApiEnv, ApiHealthResponse, ApiReadinessFailureReason, ApiReadinessResponse } from "../types"
+import type {
+  ApiEnv,
+  ApiHealthResponse,
+  ApiPublicHealthProbe,
+  ApiPublicHealthResponse,
+  ApiReadinessFailureReason,
+  ApiReadinessResponse,
+} from "../types"
+import { getAuth, type ApiBetterAuthEnv } from "./better-auth"
 import { wsDoFetch } from "./ws-do-client"
 
 const API_READINESS_CACHE_TTL_MS = 1_000
 const API_READINESS_PROBE_TIMEOUT_MS = 3_000
+const AUTH_HEALTH_PROBE_URL = "https://alook.ai/api/auth/ok"
 
 type HealthyApiReadinessResponse = Extract<ApiReadinessResponse, { ok: true }>
+
+type ApiPublicHealthEnv = ApiBetterAuthEnv
+  & Pick<ApiEnv, "EMAIL_WORKER" | "QUEUE_WORKER">
 
 type WsDoReadyProbeResult =
   | {
@@ -21,6 +33,7 @@ type WsDoReadyProbeResult =
     }
 
 let cachedHealthyReadiness: { expiresAt: number; payload: HealthyApiReadinessResponse } | null = null
+const cachedHealthyProbes = new Map<ApiPublicHealthProbe, number>()
 
 export function getApiHealthPayload(): ApiHealthResponse {
   return { status: "ok" }
@@ -28,6 +41,28 @@ export function getApiHealthPayload(): ApiHealthResponse {
 
 export function resetApiReadinessCacheForTests(): void {
   cachedHealthyReadiness = null
+  cachedHealthyProbes.clear()
+}
+
+async function withProbeTimeout(
+  probe: (signal: AbortSignal) => Promise<boolean>,
+): Promise<boolean> {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const probePromise = Promise.resolve()
+      .then(() => probe(controller.signal))
+      .catch(() => false)
+    const timeoutPromise = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => {
+        controller.abort()
+        resolve(false)
+      }, API_READINESS_PROBE_TIMEOUT_MS)
+    })
+    return await Promise.race([probePromise, timeoutPromise])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
 }
 
 function normalizeVersionId(value: unknown): string | null {
@@ -118,23 +153,72 @@ async function probeWsDoReady(
   }
 }
 
-async function probeD1Ready(env: Pick<ApiEnv, "DB">): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
+function probeD1Ready(env: Pick<ApiEnv, "DB">): Promise<boolean> {
+  return withProbeTimeout(async () => {
     const db = env.DB.withSession?.("first-unconstrained") ?? env.DB
-    const queryPromise = Promise.resolve()
-      .then(() => db.prepare("SELECT 1 AS ok").first<{ ok: number }>())
-      .then((row) => row?.ok === 1)
-      .catch(() => false)
-    const timeoutPromise = new Promise<boolean>((resolve) => {
-      timer = setTimeout(() => resolve(false), API_READINESS_PROBE_TIMEOUT_MS)
-    })
-    return await Promise.race([queryPromise, timeoutPromise])
-  } catch {
-    return false
-  } finally {
-    if (timer !== undefined) clearTimeout(timer)
+    const row = await db.prepare("SELECT 1 AS ok").first<{ ok: number }>()
+    return row?.ok === 1
+  })
+}
+
+function probeAuthReady(env: ApiBetterAuthEnv): Promise<boolean> {
+  return withProbeTimeout(async (signal) => {
+    const res = await getAuth(env).handler(
+      new Request(AUTH_HEALTH_PROBE_URL, { method: "GET", signal }),
+    )
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined)
+      return false
+    }
+    const raw = (await res.json()) as { ok?: unknown }
+    return raw?.ok === true
+  })
+}
+
+function probeServiceBindingHealth(binding: Fetcher | undefined): Promise<boolean> {
+  if (!binding) return Promise.resolve(false)
+  return withProbeTimeout(async (signal) => {
+    const res = await binding.fetch("http://internal/health", { method: "GET", signal })
+    await res.body?.cancel().catch(() => undefined)
+    return res.ok
+  })
+}
+
+async function probeMessagingReady(
+  env: Pick<ApiEnv, "EMAIL_WORKER" | "QUEUE_WORKER">,
+): Promise<boolean> {
+  const [emailOk, queueOk] = await Promise.all([
+    probeServiceBindingHealth(env.EMAIL_WORKER),
+    probeServiceBindingHealth(env.QUEUE_WORKER),
+  ])
+  return emailOk && queueOk
+}
+
+const PUBLIC_HEALTH_PROBES: Readonly<
+  Record<ApiPublicHealthProbe, (env: ApiPublicHealthEnv) => Promise<boolean>>
+> = {
+  core: (env) => probeD1Ready(env),
+  realtime: async (env) => (await probeWsDoReady(env)).ok,
+  auth: (env) => probeAuthReady(env),
+  messaging: (env) => probeMessagingReady(env),
+}
+
+export async function getApiPublicProbe(
+  env: ApiPublicHealthEnv,
+  probe: ApiPublicHealthProbe,
+  nowMs = Date.now(),
+): Promise<{ status: 200 | 503; body: ApiPublicHealthResponse }> {
+  const cachedUntil = cachedHealthyProbes.get(probe)
+  if (cachedUntil !== undefined && nowMs < cachedUntil) {
+    return { status: 200, body: { ok: true } }
   }
+
+  const ok = await PUBLIC_HEALTH_PROBES[probe](env)
+  if (ok) {
+    cachedHealthyProbes.set(probe, nowMs + API_READINESS_CACHE_TTL_MS)
+    return { status: 200, body: { ok: true } }
+  }
+  return { status: 503, body: { ok: false } }
 }
 
 export async function getApiReadiness(
