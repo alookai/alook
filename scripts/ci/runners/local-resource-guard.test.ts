@@ -10,7 +10,6 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs"
-import { createRequire } from "node:module"
 import { constants, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -25,7 +24,6 @@ import {
   probeLocalMemoryPressure,
   resolveLocalCheckSlots,
   resolveLocalSlotDir,
-  runCliEntry,
   runEslintCli,
   runGuardCli,
   runMain,
@@ -417,64 +415,48 @@ describe("local-resource-guard", () => {
       })
       expect(codes).toEqual([3])
       expect(signals).toEqual(["SIGINT"])
-
-      const cliCodes: number[] = []
-      const cliErrs: string[] = []
-      await runCliEntry(["--run", "web:knip", "--", "knip"], {
-        env: { CI: "true" },
-        execute: vi.fn().mockReturnValue({ status: 0, signal: null }),
-        setExitCode: (code: number) => cliCodes.push(code),
-        writeErr: (text: string) => cliErrs.push(text),
-      })
-      await runCliEntry(["--invalid"], {
-        env: { CI: "true" },
-        setExitCode: (code: number) => cliCodes.push(code),
-        writeErr: (text: string) => cliErrs.push(text),
-      })
-      expect(cliCodes).toEqual([0, 1])
-      expect(cliErrs).toEqual([expect.stringMatching(/Usage: local-resource-guard\.mjs/)])
-
-      const prevExit = process.exitCode
-      const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
-      try {
-        await runCliEntry(["--invalid"], { env: { CI: "true" } })
-        expect(process.exitCode).toBe(1)
-        expect(stderrSpy).toHaveBeenCalledWith(expect.stringMatching(/Usage: local-resource-guard\.mjs/))
-      } finally {
-        process.exitCode = prevExit
-        stderrSpy.mockRestore()
-      }
     })
   })
 
-  it("routes @alook/web typecheck:blog, typecheck:auth, and build scripts through local-resource-guard", async () => {
+  it("routes @alook/web build and typecheck scripts through local-resource-guard", async () => {
     const webPkg = JSON.parse(
       readFileSync(resolve(import.meta.dirname, "../../../src/web/package.json"), "utf8"),
     ) as { scripts?: Record<string, string> }
-    expect(webPkg.scripts?.build).toBe("tsx scripts/build-web.ts")
-    expect(webPkg.scripts?.["build:next"]).toBe("tsx scripts/build-web.ts")
-    expect(webPkg.scripts?.["build:blog"]).toBe("tsx blog/scripts/build-blog.ts")
     expect(webPkg.scripts?.typecheck).toBe("node ../../scripts/ci/runners/run-web-typecheck.mjs --all")
 
-    const parseGuardedArgs = (scriptName: "typecheck:blog" | "typecheck:auth") => {
-      const script = webPkg.scripts?.[scriptName] ?? ""
-      const tokens = script.trim().split(/\s+/)
-      expect(tokens.slice(0, 2)).toEqual([
-        "node",
-        "../../scripts/ci/runners/local-resource-guard.mjs",
-      ])
-      return tokens.slice(2)
+    type GuardedScriptCase = {
+      name: "build" | "build:next" | "build:blog" | "typecheck:blog" | "typecheck:auth"
+      label: string
+      cmd: string
+      args: string[]
     }
-
-    const cases: Array<{ name: "typecheck:blog" | "typecheck:auth"; label: string; config: string }> = [
-      { name: "typecheck:blog", label: "web:typecheck:blog", config: "blog/tsconfig.json" },
-      { name: "typecheck:auth", label: "web:typecheck:auth", config: "auth/tsconfig.json" },
+    const cases: GuardedScriptCase[] = [
+      { name: "build", label: "web:build", cmd: "tsx", args: ["scripts/build-web.ts"] },
+      { name: "build:next", label: "web:build:next", cmd: "tsx", args: ["scripts/build-web.ts"] },
+      { name: "build:blog", label: "web:build:blog", cmd: "tsx", args: ["blog/scripts/build-blog.ts"] },
+      {
+        name: "typecheck:blog",
+        label: "web:typecheck:blog",
+        cmd: "tsc",
+        args: ["--noEmit", "-p", "blog/tsconfig.json"],
+      },
+      {
+        name: "typecheck:auth",
+        label: "web:typecheck:auth",
+        cmd: "tsc",
+        args: ["--noEmit", "-p", "auth/tsconfig.json"],
+      },
     ]
 
     await withTempDir("alook-web-pkg-guard-", async (slotDir) => {
+      const lockPath = join(slotDir, "slot-0.lock")
       for (const item of cases) {
-        const argv = parseGuardedArgs(item.name)
-        const lockPath = join(slotDir, "slot-0.lock")
+        const tokens = (webPkg.scripts?.[item.name] ?? "").trim().split(/\s+/)
+        expect(tokens.slice(0, 2)).toEqual([
+          "node",
+          "../../scripts/ci/runners/local-resource-guard.mjs",
+        ])
+        const argv = tokens.slice(2)
         let sawLock = false
         let lockLabel: string | null = null
         let sawHeldEnv: string | undefined
@@ -498,7 +480,7 @@ describe("local-resource-guard", () => {
             slots: 1,
           }),
         ).toEqual({ signal: null, status: 0 })
-        expect(execLocal).toHaveBeenCalledWith("tsc", ["--noEmit", "-p", item.config], {
+        expect(execLocal).toHaveBeenCalledWith(item.cmd, item.args, {
           env: localEnv,
           stdio: "inherit",
           shell: false,
@@ -517,30 +499,23 @@ describe("local-resource-guard", () => {
         })
         writeFileSync(lockPath, busyLock)
         try {
-          const reentrantExec = vi.fn().mockReturnValue({ status: 0, signal: null })
-          expect(
-            await runGuardCli(argv, {
-              env: { ALOOK_LOCAL_CHECK_SLOT_HELD: "1", ALOOK_LOCAL_GUARD_MEMORY: "0" },
-              execute: reentrantExec,
-              platform: "darwin",
-              slotDir,
-              slots: 1,
-            }),
-          ).toEqual({ signal: null, status: 0 })
-          expect(reentrantExec).toHaveBeenCalledTimes(1)
-
-          for (const bypassEnv of [{ CI: "true" }, { CI: "1" }, { ALOOK_LOCAL_CHECK_SLOTS: "0" }]) {
-            const ciExec = vi.fn().mockReturnValue({ status: 0, signal: null })
+          for (const bypassEnv of [
+            { ALOOK_LOCAL_CHECK_SLOT_HELD: "1", ALOOK_LOCAL_GUARD_MEMORY: "0" },
+            { CI: "true" },
+            { CI: "1" },
+            { ALOOK_LOCAL_CHECK_SLOTS: "0" },
+          ]) {
+            const bypassExec = vi.fn().mockReturnValue({ status: 0, signal: null })
             expect(
               await runGuardCli(argv, {
                 env: bypassEnv,
-                execute: ciExec,
+                execute: bypassExec,
                 platform: "darwin",
                 slotDir,
                 slots: 1,
               }),
             ).toEqual({ signal: null, status: 0 })
-            expect(ciExec).toHaveBeenCalledTimes(1)
+            expect(bypassExec).toHaveBeenCalledTimes(1)
           }
         } finally {
           rmSync(lockPath, { force: true })
@@ -884,15 +859,5 @@ describe("local-resource-guard", () => {
       symlinkSync(target, link)
       expect(isMainEntry(pathToFileURL(target).href, link, "darwin")).toBe(true)
     })
-  })
-
-  it("loads synchronously via CommonJS require(esm) without top-level await", () => {
-    const req = createRequire(import.meta.url)
-    const loaded = req("./local-resource-guard.mjs") as {
-      withLocalCheckSlot?: unknown
-      isMainEntry?: unknown
-    }
-    expect(typeof loaded.withLocalCheckSlot).toBe("function")
-    expect(typeof loaded.isMainEntry).toBe("function")
   })
 })

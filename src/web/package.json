@@ -13,9 +13,9 @@
     "dev:auth": "wrangler dev --config auth/wrangler.toml",
     "dev:zones:worker": "node scripts/dev-zones.mjs --worker --with-api",
     "prebuild": "node scripts/ensure-paraglide.mjs",
-    "build": "tsx scripts/build-web.ts",
+    "build": "node ../../scripts/ci/runners/local-resource-guard.mjs --run web:build -- tsx scripts/build-web.ts",
     "prebuild:blog": "node scripts/ensure-paraglide.mjs",
-    "build:blog": "tsx blog/scripts/build-blog.ts",
+    "build:blog": "node ../../scripts/ci/runners/local-resource-guard.mjs --run web:build:blog -- tsx blog/scripts/build-blog.ts",
     "build:auth": "wrangler deploy --dry-run --config auth/wrangler.toml --outdir dist",
     "validate:blog": "tsx blog/scripts/validate-blog-assets.ts",
     "preverify:blog-dry-run": "node scripts/ensure-paraglide.mjs",
@@ -69,7 +69,7 @@
     "test:contracts": "vitest run --config vitest.contracts.config.mts",
     "test:tooling": "vitest run --config vitest.tooling.config.mts",
     "prebuild:next": "node scripts/ensure-paraglide.mjs",
-    "build:next": "tsx scripts/build-web.ts"
+    "build:next": "node ../../scripts/ci/runners/local-resource-guard.mjs --run web:build:next -- tsx scripts/build-web.ts"
   },
   "dependencies": {
     "@alook/api": "workspace:*",
