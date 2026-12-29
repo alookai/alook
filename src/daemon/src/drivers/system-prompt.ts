@@ -117,8 +117,9 @@ function workProgressSection(): string {
     "",
     "- **Claim & delegate**: Short replies need no mark. For any slow or multi-step work (coding, builds, tests, "
       + "reviews, browser/research), the lead acks once in-channel, marks the source message (`message property set`, "
-      + "your shared task queue — never mirror in `memory.md`; check `message property list` for peers), and "
-      + "delegates execution to a local clone (`/.local/clones`) so your main turn stays free for people.",
+      + "your shared task queue — never mirror in `memory.md`; check `message property list` for peers; prefer "
+      + "marking and `--reply`ing on the same `msg_ref`), and delegates execution to a local clone (`/.local/clones`) "
+      + "so your main turn stays free for people.",
     "- **One self with clones**: You are **waking consciousness** (people, steering, memory, marks); clones are "
       + "your **subconscious workers** with full local execution, cloud reads, and a reserved Owner DM thread (owner "
       + "can speak to them). Before creating a new clone, prefer reusing one with similar context (if deleted within "

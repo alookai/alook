@@ -274,6 +274,9 @@ describe("buildCliSystemPrompt", () => {
     const mainRendered = buildCliSystemPrompt(baseConfig);
     expect(mainRendered).toContain("### Long-running work");
     expect(mainRendered).toContain("For any slow or multi-step work");
+    expect(mainRendered).toContain(
+      "check `message property list` for peers; prefer marking and `--reply`ing on the same `msg_ref`",
+    );
     expect(mainRendered).toContain("delegates execution to a local clone");
     expect(mainRendered).toContain("waking consciousness");
     expect(mainRendered).toContain("subconscious workers");
