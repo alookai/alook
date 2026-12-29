@@ -235,7 +235,7 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
     onFocusCapture={() => { setNearViewport(true); setFocused(true) }} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false) }}>
     <div className={styles.container} data-testid={publicTid.landingMainContainer}>
       <div className={styles.intro}>
-        <p className={styles.eyebrow}>{m.home_features_eyebrow()}</p>
+        <p className={styles.eyebrow}>{m.home_features_tabs_aria()}</p>
         <h2 id="features-heading" className={styles.sectionHeading}>
           {m.home_features_heading_prefix()}
           <HandAccent>{m.home_features_heading_accent()}</HandAccent>
