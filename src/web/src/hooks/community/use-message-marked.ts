@@ -16,7 +16,7 @@ import { communityKeys } from "@/lib/query-keys"
 
 export type MessageMarkedResponse = { marked: boolean }
 
-export class StaleReadError extends Error {
+class StaleReadError extends Error {
   constructor() {
     super("stale D1 read")
     this.name = "StaleReadError"

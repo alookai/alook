@@ -344,7 +344,29 @@ describe("Composer deferred mobile mount", () => {
     expect(spaceOnOutside.defaultPrevented).toBe(false)
     expect(enterOnOutside.defaultPrevented).toBe(false)
     expect(onSendExternal).not.toHaveBeenCalled()
+    await waitFor(() => {
+      expect(externalView.getByTestId(tid.composerInput).querySelector('[contenteditable="true"]')).not.toBeNull()
+    }, { timeout: 5_000 })
+    expect(document.activeElement).toBe(outsideBtn)
     externalView.unmount()
+
+    // (a2) Clicking the deferred shell without pre-mount keystrokes focuses editor synchronously on mount
+    const clickFocusView = renderWithQueryClient(
+      <Composer
+        {...baseProps({ deferEditorMount: true, deferEditorDelayMs: 250 })}
+      />,
+    )
+    act(() => {
+      fireEvent.pointerDown(clickFocusView.getByTestId(tid.composerInput))
+    })
+    await waitFor(() => {
+      const editorEl = clickFocusView
+        .getByTestId(tid.composerInput)
+        .querySelector<HTMLElement>('[contenteditable="true"]')
+      expect(editorEl).not.toBeNull()
+      expect(document.activeElement).toBe(editorEl)
+    }, { timeout: 5_000 })
+    clickFocusView.unmount()
 
     // (b) Existing draft + early keystrokes typed before editor mounts: both preserved
     const scopedDraftKey = "acct_p02:srv_1/ch_existing_draft"

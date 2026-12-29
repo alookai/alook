@@ -237,24 +237,26 @@ export function useDeferredKeyCapture<THandle extends {
 
   const arm = useCallback(() => {
     if (editorReadyRef.current || cleanupRef.current || typeof window === "undefined") return
-    const buffer = { text: "", queued: false }
-    const flushBufferedText = () => {
-      if (buffer.queued) return
-      buffer.queued = true
-      pendingActionsRef.current.push((handle) => {
+    const state = { text: "", cancelled: false }
+    pendingActionsRef.current.push((handle) => {
+      if (state.cancelled) return
+      handle.focusEditor()
+      if (!state.text) return
+      if (handle.isEmpty()) {
+        handle.restoreDraft(state.text)
         handle.focusEditor()
-        if (!buffer.text) return
-        if (handle.isEmpty()) {
-          handle.restoreDraft(buffer.text)
-          handle.focusEditor()
-        } else {
-          handle.insertTextAtCaret(buffer.text)
-        }
-      })
-      onQueued?.()
-    }
+      } else {
+        handle.insertTextAtCaret(state.text)
+      }
+    })
+    onQueued?.()
     const detachIfOutside = (target: EventTarget | null) => {
+      if (editorReadyRef.current) {
+        detach()
+        return
+      }
       if (target instanceof Node && containerRef.current?.contains(target)) return
+      state.cancelled = true
       detach()
     }
     const handleExternalPointerDown = (event: PointerEvent) => {
@@ -278,15 +280,15 @@ export function useDeferredKeyCapture<THandle extends {
       }
       if (event.key.length === 1) {
         event.preventDefault()
-        buffer.text += event.key
-        flushBufferedText()
-      } else if (event.key === "Backspace" && buffer.text.length > 0) {
+        state.text += event.key
+      } else if (event.key === "Backspace" && state.text.length > 0) {
         event.preventDefault()
-        buffer.text = buffer.text.slice(0, -1)
+        state.text = state.text.slice(0, -1)
       } else if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault()
-        flushBufferedText()
-        pendingActionsRef.current.push((handle) => handle.submitNow())
+        pendingActionsRef.current.push((handle) => {
+          if (!state.cancelled) handle.submitNow()
+        })
         onQueued?.()
       }
     }
