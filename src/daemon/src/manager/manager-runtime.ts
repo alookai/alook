@@ -76,6 +76,7 @@ export class AgentProcessManager {
   private readonly activeSpawnState = new Map<string, ActiveSpawnState>();
   private readonly sessionLifecycles = new Map<DaemonAgentSession, ManagedSessionLifecycle>();
   private readonly sessionFactories = new Set<Promise<void>>();
+  private readonly pendingSpawns = new Map<string, Set<Promise<void>>>();
   private readonly deliveryPreparationTails = new Map<string, Promise<void>>();
   private shuttingDown = false;
   private shutdownPromise?: Promise<void>;
@@ -129,6 +130,7 @@ export class AgentProcessManager {
       activeSpawnState: this.activeSpawnState,
       sessionLifecycles: this.sessionLifecycles,
       sessionFactories: this.sessionFactories,
+      pendingSpawns: this.pendingSpawns,
       deliveryPreparationTails: this.deliveryPreparationTails,
       publishedAgentActivity: this.publishedAgentActivity,
       nonCleanEndMarker: this.nonCleanEndMarker,
@@ -372,8 +374,16 @@ export class AgentProcessManager {
     }
   }
 
-  stop(agentId: string, opts?: { awaitPendingSpawn?: boolean; throwOnStopFailure?: boolean }): Promise<void> {
+  stop(
+    agentId: string,
+    opts?: { awaitPendingSpawn?: boolean; throwOnStopFailure?: boolean; clearAgentConfig?: boolean },
+  ): Promise<void> {
     return configOps.stopAgent(this.host, agentId, opts);
+  }
+  forgetAgent(agentId: string): boolean {
+    if (this.sessions.has(agentId) || this.activeSpawnState.has(agentId)) return false;
+    configOps.clearAgentStateInHost(this.host, agentId);
+    return true;
   }
   interrupt(agentId: string): Promise<void> { return configOps.interruptAgent(this.host, agentId); }
   stopAll(): Promise<void> {

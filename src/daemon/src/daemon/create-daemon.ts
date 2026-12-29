@@ -54,11 +54,13 @@ import {
   parseRuntimeRawTraceAgentIds,
   RUNTIME_RAW_TRACE_AGENT_IDS_ENV,
 } from "./daemon-raw-trace.js";
-import { createDaemonRecovery, deliverToRegisteredAgent } from "./daemon-recovery.js";
+import { createDaemonRecovery } from "./daemon-recovery.js";
 import { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
 import { createDaemonTelemetry } from "./daemon-telemetry.js";
 import {
   createBuiltinDaemonSessionFactory,
+  deliverToRegisteredAgent,
+  hasLiveOrStartingSession,
   resolveDaemonAccountStoreOptions,
   type CreateDaemonOptions,
   type EmitBotAuditEventFn,
@@ -358,6 +360,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     stopSignal: stopAbort.signal,
     log,
     isStopping: () => stopping,
+    hasBot: (agentId) => botSyncRef?.hasBot(agentId) ?? false,
     getRestoreEpoch: () => recovery.getRestoreEpoch(),
     getManager: () => managerRef,
     getLocalClones: () => localClonesRef?.runtime ?? null,
@@ -380,18 +383,12 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onSchedulesStatus: (active) => {
       selfSleepScheduler?.setHasActiveSchedules(active);
     },
-    removeManagedBotDirectory: (botId) => {
-      removeManagedBotDirectory(workingDirectoryBase, botId, log);
-    },
-    onBotCacheRemoved: (botId) => {
-      onBotCacheRemovedRef?.(botId);
-    },
+    removeManagedBotDirectory: (botId) => removeManagedBotDirectory(workingDirectoryBase, botId, log),
+    onBotCacheRemoved: (botId) => onBotCacheRemovedRef?.(botId),
     onBotRemovedTeardown: (botId, deleted) => (
       deleted ? localTriggersRef?.purgeAgent(botId) : localTriggersRef?.stopForAgent(botId)
     ) ?? Promise.resolve(),
-    onBotsReady: (botIds) => {
-      localTriggersRef?.resumePersistedAgents(botIds);
-    },
+    onBotsReady: (botIds) => localTriggersRef?.resumePersistedAgents(botIds),
   });
   botSyncRef = botSync;
 
@@ -427,9 +424,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       };
     },
     deliver: (agentId, message) => (
-      managerRef?.snapshot().agents[agentId]
-        ? deliverToRegisteredAgent(managerRef, agentId, message)
-        : recovery.deliverLocalMessage(agentId, message)
+      !botSync.hasBot(agentId)
+        ? false
+        : hasLiveOrStartingSession(managerRef, agentId)
+          ? deliverToRegisteredAgent(managerRef!, agentId, message)
+          : recovery.deliverLocalMessage(agentId, message)
     ),
     onTelemetry: (event) => telemetry.recordOpTelemetry({ kind: "operation", name: "daemon.liveness_reminder", ...event }),
     onLog: (level, msg, fields) => log[level](msg, fields),
@@ -865,6 +864,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   });
 
   const cleanupBotRemovedState = (agentId: string, reason?: "deleted"): void => {
+    try {
+      peerKeyPinStore.clear(agentId);
+    } catch (err) {
+      log.warn("failed to clear peer E2EE pins on bot removal", { agentId, error: String(err) });
+    }
     imConnectorManager.stopAndPurgeBot(agentId, reason === "deleted");
     prepareUnreadDelivery.clearAgent(agentId);
     memoryTurnTracker.clearAgent(agentId);
@@ -872,19 +876,14 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     telemetry.clearAgent(agentId);
     syncEffectiveActivity.clearAgent(agentId);
     livenessReminder.clearAgent(agentId);
+    followSync.clearAgent(agentId);
   };
   onBotCacheRemovedRef = (agentId) => {
-    try {
-      peerKeyPinStore.clear(agentId);
-    } catch (err) {
-      log.warn("failed to clear peer E2EE pins on bot removal", { agentId, error: String(err) });
-    }
     cleanupBotRemovedState(agentId);
     channelRef?.invalidateAgentWakeCoverage(agentId, false);
     inboxAckBeacons.clearAgent(agentId);
     recovery.bumpLocalMessageEpoch(agentId);
     recovery.clearInterruptedTurnBestEffort(agentId);
-    followSync.getWatchdog()?.clearAgent(agentId);
   };
 
   registerDaemonWsHandlers({

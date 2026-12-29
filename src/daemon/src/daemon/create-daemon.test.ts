@@ -8,6 +8,7 @@ import { setImmediate as drainEventTasks } from "node:timers/promises";
 import { ActiveRuntimeTracker } from "../telemetry/active-runtime-tracker.js";
 import { DailyTokenUsageStore } from "../telemetry/daily-token-usage.js";
 import { OpTelemetryBuffer } from "../telemetry/op-telemetry-buffer.js";
+import { PeerKeyPinStore } from "../clones/e2ee-trust.js";
 import { PiiStore } from "../pii/store.js";
 import {
   ALOOK_DOC_GUIDE_CONTENT,
@@ -5594,10 +5595,8 @@ describe("running liveness reminder integration", () => {
       h.event("boot", "launch_cold");
       await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
 
-      const origSnapshot = AgentProcessManager.prototype.snapshot;
-      vi.spyOn(AgentProcessManager.prototype, "snapshot")
-        .mockImplementationOnce(function (this: AgentProcessManager) { return origSnapshot.call(this); })
-        .mockImplementationOnce(() => ({ agents: {} } as never));
+      vi.spyOn(AgentProcessManager.prototype, "hasLiveSession")
+        .mockReturnValueOnce(false);
       h.fireAt(30 * 60_000);
       await vi.waitFor(() => expect(h.livenessDeliveries()).toHaveLength(1));
 
@@ -5612,6 +5611,30 @@ describe("running liveness reminder integration", () => {
       const beforeRemove = h.clock.activeTimers()[0]!;
       h.removeBot();
       await vi.waitFor(() => expect(beforeRemove.cancelled).toBe(true));
+    });
+  });
+
+  it(
+    "skips liveness delivery when !botSync.hasBot and logs fail-open if peerKeyPinStore.clear throws on bot:removed",
+    async () => {
+    const { logger, warnCalls } = makeWarnLogger();
+    await withReminderDaemon({ botId: "bot_rm_race", name: "RaceBot", discriminator: "3004", logger }, async (h) => {
+      h.event("boot", "launch_rm_race");
+      await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
+
+      vi.spyOn(PeerKeyPinStore.prototype, "clear").mockImplementationOnce(() => {
+        throw new Error("pin clear boom");
+      });
+      vi.spyOn(AgentProcessManager.prototype, "agentActivity").mockImplementationOnce(() => {
+        h.removeBot();
+        return "running";
+      });
+      h.fireAt(30 * 60_000);
+      await drainEventTasks();
+
+      expect(h.livenessDeliveries()).toHaveLength(0);
+      expect(warnCalls).toContain("failed to clear peer E2EE pins on bot removal");
+      expect(h.clock.activeTimers()).toHaveLength(0);
     });
   });
 });

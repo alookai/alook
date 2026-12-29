@@ -1452,4 +1452,32 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     recordSpy.mockRestore();
     await telemetry.sealAndDrain();
   });
+
+  it("A2-P2-2: activeMainAgentIds and activeAgentIds exclude removed bots", async () => {
+    const dir = makeTempDir("daemon-telemetry-active-filter-");
+    const activeBots = new Set(["bot-main-live", "bot-clone-live"]);
+    const { telemetry } = makeTelemetry({
+      workingDirectoryBase: dir,
+      header: "test-active-filter",
+      hasBot: (agentId) => activeBots.has(agentId),
+      getManager: () => makeClaudeManager({
+        agentActivity: () => "running",
+        liveAgentActivities: () => [
+          { agentId: "bot-main-live", state: "running" },
+          { agentId: "bot-main-removed", state: "starting" },
+        ],
+      }),
+      getLocalClones: () => ({
+        workingCloneAgentIds: () => ["bot-clone-live", "bot-clone-removed"],
+        loadedCloneAgentIds: () => [],
+        hasWorkingClones: () => true,
+        activeBackendId: () => "claude",
+        listCloneSnapshots: () => [],
+      }),
+    });
+
+    expect(telemetry.activeMainAgentIds()).toEqual(["bot-main-live"]);
+    expect(telemetry.activeAgentIds()).toEqual(["bot-main-live", "bot-clone-live"]);
+    await telemetry.sealAndDrain();
+  });
 });

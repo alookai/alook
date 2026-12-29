@@ -17,9 +17,9 @@ import type { AgentBackend } from "../drivers/index.js";
 import { syncWorkspaceGuides } from "../drivers/workspace-guides.js";
 import type { Logger } from "../logger.js";
 import { createDaemonAgentDriverHost } from "../manager/agent-driver-host.js";
-import type { SessionFactory } from "../manager/index.js";
-import { isActivelyWorking, type AgentState } from "../manager/manager-policy.js";
-import { toAgentBackendSelection, type RuntimeConfig } from "../runtime-config.js";
+import type { AgentProcessManager, SessionFactory } from "../manager/index.js";
+import { isActivelyWorking, type AgentMsg, type AgentState } from "../manager/manager-policy.js";
+import { runtimeModelName, toAgentBackendSelection, type RuntimeConfig } from "../runtime-config.js";
 import type { RotatingFileSink } from "../util/rotating-file-sink.js";
 import type { AuthRejectedInfo } from "../server/ws-control-channel.js";
 import type { DaemonInstallSource } from "../cli/daemon-install-source.js";
@@ -287,6 +287,77 @@ export function buildBotRuntimeConfig(bot: Omit<DaemonBot, "id"> & { runtime: st
     agentName: bot.name,
     agentHandle: `@${formatHandle(bot.name, bot.discriminator)}`,
   });
+}
+
+export function shouldKeepExistingRuntimeConfig(
+  existingConfig: RuntimeConfig | null | undefined,
+  nextConfig: RuntimeConfig,
+): boolean {
+  if (!existingConfig) return false;
+  const existingRev = existingConfig.runtimeConfigRevision ?? 0;
+  const nextRev = nextConfig.runtimeConfigRevision ?? 0;
+  if (existingRev > nextRev) return true;
+  if (existingRev < nextRev) return false;
+  return (
+    existingConfig.runtime === nextConfig.runtime
+    && runtimeModelName(existingConfig) === runtimeModelName(nextConfig)
+    && (existingConfig.reasoningEffort ?? null) === (nextConfig.reasoningEffort ?? null)
+  );
+}
+
+export function hasLiveOrStartingSession(
+  manager: Pick<AgentProcessManager, "hasLiveSession" | "snapshot"> | null | undefined,
+  agentId: string,
+): boolean {
+  return Boolean(
+    manager && (manager.hasLiveSession(agentId) || manager.snapshot().agents[agentId]?.status === "starting"),
+  );
+}
+
+export function deliverToRegisteredAgent(
+  manager: Pick<AgentProcessManager, "deliver" | "snapshot">,
+  agentId: string,
+  message: AgentMsg,
+): boolean {
+  return (
+    manager.deliver(agentId, message)
+    || Boolean(manager.snapshot().agents[agentId]?.inbox.some((m) => m.id === message.id))
+  );
+}
+
+export function registerInactiveBotForDelivery(
+  manager: Pick<
+    AgentProcessManager,
+    "hasLiveSession" | "snapshot" | "agentRuntimeConfig" | "forgetAgent" | "register"
+  >,
+  botId: string,
+  bot: Omit<DaemonBot, "id">,
+  launchId: string,
+  missingRuntimeError: string,
+): boolean {
+  if (hasLiveOrStartingSession(manager, botId)) return false;
+  const existingConfig = manager.agentRuntimeConfig?.(botId);
+  if (!bot.runtime) {
+    if (!existingConfig) throw new Error(missingRuntimeError);
+    manager.register(botId, { launchId });
+    return true;
+  }
+  const nextConfig = buildBotRuntimeConfig({ ...bot, runtime: bot.runtime });
+  const existing = manager.snapshot().agents[botId];
+  const keepExistingConfig = shouldKeepExistingRuntimeConfig(existingConfig, nextConfig);
+  const hasManagerState = Boolean(existing || existingConfig);
+  const cleared = !keepExistingConfig && hasManagerState
+    ? (manager.forgetAgent?.(botId) ?? false)
+    : true;
+  const hasHigherRevision =
+    (nextConfig.runtimeConfigRevision ?? 0) > (existingConfig?.runtimeConfigRevision ?? 0);
+  const passRuntimeConfig =
+    !keepExistingConfig && (!existingConfig || cleared || hasHigherRevision);
+  manager.register(botId, {
+    ...(passRuntimeConfig ? { runtimeConfig: nextConfig } : {}),
+    launchId,
+  });
+  return true;
 }
 
 export function createBuiltinDaemonSessionFactory(

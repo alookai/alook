@@ -30,7 +30,8 @@ import type { DaemonRecoveryController } from "./daemon-recovery.js";
 import type { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
 import type { RunningLivenessReminder } from "./running-liveness-reminder.js";
 import {
-  buildBotRuntimeConfig,
+  hasLiveOrStartingSession,
+  registerInactiveBotForDelivery,
   type CreateDaemonOptions,
 } from "./daemon-types.js";
 import type { RuntimeUpdater } from "./runtime-updater.js";
@@ -70,7 +71,14 @@ export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImC
         throw new Error("Daemon manager not ready for external IM delivery");
       }
       const botSync = deps.getBotSync();
-      await botSync.ensureBotRuntime(botId);
+      const skipHydration = Boolean(botSync.getBot(botId)) && hasLiveOrStartingSession(manager, botId);
+      if (!skipHydration) {
+        try {
+          await botSync.ensureBotRuntime(botId);
+        } catch (err) {
+          if (!botSync.getBot(botId) || !manager.agentRuntimeConfig?.(botId)) throw err;
+        }
+      }
       if (deps.isStopping() || !botSync.getBot(botId)) {
         throw new Error(`Bot ${botId} is not bound to this machine`);
       }
@@ -79,15 +87,15 @@ export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImC
       if (deps.isStopping() || !botMeta) {
         throw new Error(`Bot ${botId} is not bound to this machine`);
       }
-      const existing = manager.snapshot().agents[botId];
-      if (!existing) {
-        if (!botMeta.runtime) {
-          throw new Error(`Bot ${botId} runtime unavailable for external IM delivery`);
-        }
-        manager.register(botId, {
-          runtimeConfig: buildBotRuntimeConfig({ ...botMeta, runtime: botMeta.runtime }),
-          launchId: `im_${randomUUID()}`,
-        });
+      if (
+        registerInactiveBotForDelivery(
+          manager,
+          botId,
+          botMeta,
+          `im_${randomUUID()}`,
+          `Bot ${botId} runtime unavailable for external IM delivery`,
+        )
+      ) {
         deps.getRouter()?.markLocallyStarted(botId);
       }
       manager.deliver(botId, {
@@ -612,13 +620,9 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       void deps.getLocalClones?.()?.onBotCommand(agentId, "stop");
       deps.getLivenessReminder?.()?.clearAgent(agentId);
       deps.onBotStopped?.(agentId);
+      deps.getFollowWatchdog()?.clearAgent(agentId);
     } else {
       imCommandGeneration += 1;
-      try {
-        resolvePinStore()?.clear(agentId);
-      } catch (err) {
-        log.warn("failed to clear peer E2EE pins on bot removal", { agentId, error: String(err) });
-      }
       if (cmd.reason !== undefined) {
         deps.onBotRemoved?.(agentId, cmd.reason);
       } else {
@@ -628,7 +632,6 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     inboxAckBeacons.clearAgent(agentId);
     recovery.bumpLocalMessageEpoch(agentId);
     recovery.clearInterruptedTurnBestEffort(agentId);
-    deps.getFollowWatchdog()?.clearAgent(agentId);
   });
   channel.onCommand((cmd) => {
     botSync.handleBotFrame(cmd);

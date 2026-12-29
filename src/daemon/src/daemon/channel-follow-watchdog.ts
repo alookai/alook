@@ -396,7 +396,7 @@ export class ChannelFollowWatchdog {
             err: err instanceof Error ? err.message : String(err),
           });
         }
-        if (this.stopped) return;
+        if (this.stopped || this.agents.get(agentId) !== state) return;
         if (refreshed !== null) {
           this.applyServerSnapshotToAgent(agentId, state, refreshed, this.now());
         }
@@ -440,6 +440,7 @@ export class ChannelFollowWatchdog {
         id: `${agentId}:follow:${nowMs}`,
         text: prompt,
       });
+      if (this.stopped || this.agents.get(agentId) !== state) return;
       if (delivered === false) {
         state.awaitingFollowTurnOutcome = false;
         for (const item of dueItems) {
@@ -469,7 +470,14 @@ export class ChannelFollowWatchdog {
       });
     } finally {
       state.syncing = false;
-      if (!this.stopped && !state.busy && !state.pausedByError && state.channels.size > 0 && state.timer === null) {
+      if (
+        !this.stopped
+        && this.agents.get(agentId) === state
+        && !state.busy
+        && !state.pausedByError
+        && state.channels.size > 0
+        && state.timer === null
+      ) {
         this.armTimer(agentId, state);
       }
     }
