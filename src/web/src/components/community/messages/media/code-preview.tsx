@@ -85,6 +85,7 @@ export function CodePreview({
       <HighlightedCodeScrollArea
         content={content}
         highlight={highlight}
+        language={language}
         wrap={wrap}
         gridCols="grid-cols-[3.5rem_minmax(0,1fr)]"
         compactGridCols="grid-cols-[auto_minmax(0,1fr)]"

@@ -1,7 +1,6 @@
 "use client"
 
 import { useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
-import { formatHandle } from "@alook/shared"
 import { formatInlineQuote } from "@alook/shared/chat-syntax"
 import { MousePointerClick } from "lucide-react"
 import { toast } from "sonner"
@@ -15,7 +14,7 @@ import {
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { copyTextWithFeedback } from "@/lib/clipboard"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import { formatQuoteSourceRef } from "@/lib/community/messages/message-selection-quote"
+import { resolvePaneQuoteSourceRef } from "@/lib/community/messages/sidepane-selection-quote"
 import { useActiveSlotComposer } from "@/lib/community/messages/slot-composer"
 import { cn } from "@/lib/utils"
 import { ComposerSendButton } from "../composer/composer-send-button"
@@ -82,27 +81,6 @@ export function formatAnnotateTarget(targetRef: string, pick: Omit<HtmlPreviewAn
   return `${full.slice(0, MAX_TARGET_CHARS - tail.length - 1).trimEnd()}…${tail}`
 }
 
-function resolveAnnotateSourceRef(
-  registry: ReturnType<typeof useOptionalCommunityDbRegistry>,
-  channelId: string | null, seq: number | null, sameChannel: boolean,
-): string | null {
-  if (!registry || !channelId || typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 1) return null
-  const channel = registry.collections.channels.get(channelId)
-  if (!channel?.serverId) return sameChannel ? formatQuoteSourceRef({ kind: "dm", seq }) : null
-  const server = registry.collections.servers.get(channel.serverId)
-  const serverHandle = server?.name && server?.discriminator ? formatHandle(server.name, server.discriminator) : null
-  if (!serverHandle) return null
-  if (channel.type === "thread" || channel.parentChannelId) {
-    const parent = channel.parentChannelId ? registry.collections.channels.get(channel.parentChannelId) : undefined
-    const rootSeq = (typeof channel.openerSeq === "number" && channel.openerSeq >= 1 ? channel.openerSeq : undefined)
-      ?? (channel.parentMessageId ? registry.collections.messages.get(channel.parentMessageId)?.seq : undefined)
-    return formatQuoteSourceRef({
-      kind: "thread", serverHandle, parentChannelName: parent?.name ?? null, rootSeq: rootSeq ?? null, seq,
-    })
-  }
-  return formatQuoteSourceRef({ kind: "channel", serverHandle, channelName: channel.name, seq })
-}
-
 export function AnnotateSidepanelShell({
   targetRef, telemetrySurface, resetKey, canAnnotate,
   sourceMessageId = null, sourceMessageSeq = null, sourceChannelId = null, sourceRef = null,
@@ -160,7 +138,11 @@ export function AnnotateSidepanelShell({
     if (copying || !pendingPick || !comment) return
     const target = formatAnnotateTarget(pendingPick.targetRef, pendingPick)
     const sameChannel = Boolean(sourceChannelId && activeComposer?.channelId === sourceChannelId)
-    const resolvedRef = sourceRef ?? resolveAnnotateSourceRef(registry, sourceChannelId, sourceMessageSeq, sameChannel)
+    const resolvedRef = sourceRef ?? resolvePaneQuoteSourceRef(registry, {
+      channelId: sourceChannelId,
+      seq: sourceMessageSeq,
+      sameChannel,
+    })
     const summary = cleanAnnotateField(pendingPick.text || pendingPick.selector, 40)
     const done = (targetName: "composer" | "clipboard") => {
       trackAnalyticsEvent({

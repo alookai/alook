@@ -92,6 +92,7 @@ function HtmlPreviewFullscreenFrame({
     fontSheet,
   } = source
   const owner = useApplicationOwner()
+  const selectionQuoteHost = useMessageSelectionQuoteHost()
   const frameRef = useRef<HTMLIFrameElement>(null)
   const [heightEpoch, setHeightEpoch] = useState(0)
   const [heightState, setHeightState] = useState<{ key: string; height: number | null }>({ key: "", height: null })
@@ -168,6 +169,8 @@ function HtmlPreviewFullscreenFrame({
       forgetKnownLoadedHtmlPreviewUrl(owner.queryClient, knownLoadedUrl)
       onReadyChange?.(false)
     },
+    onSelectionChange: annotate?.annotating ? undefined : selectionQuoteHost?.reportIframeSelection,
+    onSelectionClear: selectionQuoteHost?.clearIframeSelection,
     ...annotate,
   })
   const frameKey = `${attempt}:${url ?? ""}`
@@ -188,7 +191,10 @@ function HtmlPreviewFullscreenFrame({
   const frameReadyToReveal = status === "ready" && themeApplied
 
   return (
-    <div className="relative flex size-full min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
+    <div
+      data-sidepane-quote-body="html"
+      className="relative flex size-full min-h-0 flex-1 flex-col overflow-hidden bg-transparent"
+    >
       {showLoadingSpinner && !error && (
         <div role="status" aria-label="Loading preview" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center text-muted-foreground">
           <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
@@ -391,7 +397,7 @@ export function HtmlAttachmentPreview({ attachment }: { attachment: FileAttachme
 
 function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id: string } }) {
   const owner = useApplicationOwner()
-  const { onQuoteBlock, messageId, messageSeq, channelId } = useMessageBlockActions()
+  const { onQuoteBlock, messageId, messageSeq, channelId, authorId, authorName } = useMessageBlockActions()
   const selectionQuoteHost = useMessageSelectionQuoteHost()
   const openPane = useOpenDesktopPane()
   const id = attachment.id
@@ -477,7 +483,16 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
       const sourceChannelId = channelId
         ?? root.current?.closest<HTMLElement>("[data-channel-id]")?.getAttribute("data-channel-id") ?? null
       openPane({
-        key: `attachment:${id}`, title: attachment.name, icon: "html",
+        key: `attachment:${id}`,
+        title: attachment.name,
+        icon: "html",
+        quoteSource: {
+          messageId: messageId ?? null,
+          messageSeq: messageSeq ?? null,
+          channelId: sourceChannelId,
+          authorId: authorId ?? null,
+          authorName: authorName ?? null,
+        },
         body: (
           <HtmlPaneDocument
             key={JSON.stringify([id, attachment.url, initialAttempt])}

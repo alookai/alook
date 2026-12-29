@@ -61,6 +61,7 @@ export function useCodeHighlightQuery(content: string, language: ShikiLanguage |
 export function HighlightedCodeScrollArea({
   content,
   highlight,
+  language,
   wrap,
   startLine = 1,
   showLineNumbers = true,
@@ -74,6 +75,7 @@ export function HighlightedCodeScrollArea({
 }: {
   content: string
   highlight: CodeHighlightResult
+  language?: string | null
   wrap: boolean
   startLine?: number
   showLineNumbers?: boolean
@@ -98,11 +100,18 @@ export function HighlightedCodeScrollArea({
       {useCompactPlainText ? (
         <div className={cn("grid min-h-full", innerPaddingClass, compactGridCols, !wrap && "w-max min-w-full")}>
           {showLineNumbers && (
-            <pre aria-hidden="true" data-code-preview-line-numbers className={compactGutterClassName ?? gutterClassName}>
+            <pre
+              aria-hidden="true"
+              data-code-preview-line-numbers
+              data-selection-quote-ignore=""
+              className={compactGutterClassName ?? gutterClassName}
+            >
               {Array.from({ length: fallbackLines.length }, (_, index) => String(startLine + index)).join("\n")}
             </pre>
           )}
           <pre
+            data-sidepane-quote-body="code"
+            data-code-language={language ?? ""}
             className={cn(
               "min-w-0 select-text text-foreground",
               codeClassName,
@@ -113,11 +122,20 @@ export function HighlightedCodeScrollArea({
           </pre>
         </div>
       ) : (
-        <div className={cn("select-text", innerPaddingClass, wrap ? "w-full min-w-0" : "min-w-max")}>
+        <div
+          data-sidepane-quote-body="code"
+          data-code-language={language ?? ""}
+          className={cn("select-text", innerPaddingClass, wrap ? "w-full min-w-0" : "min-w-max")}
+        >
           {lines.map((line, index) => (
-            <div key={index} className={cn("grid min-h-6 items-start", gridCols)}>
+            <div key={index} data-code-preview-line="" className={cn("grid min-h-6 items-start", gridCols)}>
               {showLineNumbers && (
-                <span aria-hidden="true" data-code-preview-line-numbers className={gutterClassName}>
+                <span
+                  aria-hidden="true"
+                  data-code-preview-line-numbers
+                  data-selection-quote-ignore=""
+                  className={gutterClassName}
+                >
                   {startLine + index}
                 </span>
               )}

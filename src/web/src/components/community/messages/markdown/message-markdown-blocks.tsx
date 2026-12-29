@@ -48,6 +48,7 @@ import {
   buildMermaidBlockQuote,
   buildTableBlockQuote,
 } from "@/lib/community/messages/message-selection-quote"
+import { buildBlockPaneQuoteSource } from "@/lib/community/messages/sidepane-selection-quote"
 import { cn } from "@/lib/utils"
 import { useUiHandlers } from "@/stores/community"
 import { ChannelRefPill } from "./channel-ref-pill"
@@ -493,7 +494,7 @@ export function MarkdownTableBlock({
   ...rest
 }: ComponentProps<"table"> & ExtraProps) {
   const { messageId, streaming } = useContext(MessageMarkdownContext)
-  const { enabled: actionsEnabled, onQuoteBlock } = useMessageBlockActions()
+  const actions = useMessageBlockActions()
   const shareMode = useIsShareImage()
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const tableRef = useRef<HTMLTableElement | null>(null)
@@ -510,7 +511,7 @@ export function MarkdownTableBlock({
     undefined,
     TABLE_COLLAPSED_MAX_HEIGHT_PX,
   )
-  const hasActionHeader = actionsEnabled && !shareMode
+  const hasActionHeader = actions.enabled && !shareMode
   const oneLineColumns = useMemo(
     () => (shareMode ? [] : classifyInlineTableOneLineColumns(node)),
     [node, shareMode],
@@ -525,12 +526,12 @@ export function MarkdownTableBlock({
   }
 
   const handleQuote = () => {
-    if (!onQuoteBlock) return
+    if (!actions.onQuoteBlock) return
     const table = tableRef.current
     if (!table) return
     const data = extractTableDataFromElement(table)
     const payload = buildTableBlockQuote(data)
-    if (payload) onQuoteBlock(payload)
+    if (payload) actions.onQuoteBlock(payload)
   }
 
   return (
@@ -545,7 +546,7 @@ export function MarkdownTableBlock({
         ariaLabel="Table actions"
         visible={copied}
       >
-        {onQuoteBlock && (
+        {actions.onQuoteBlock && (
           <MessageBlockActionButton
             label="Quote block"
             onClick={handleQuote}
@@ -570,9 +571,11 @@ export function MarkdownTableBlock({
         )}
         <MessageBlockActionButton
           label={openPane && storageKey ? "Open in side panel" : "View fullscreen"}
-          onClick={() => openPane && storageKey
-            ? openPane({ key: `block:${storageKey}`, title: "Table", icon: "table", body: close => <TableBlockSheet open onOpenChange={next => { if (!next) close() }}>{children}</TableBlockSheet> })
-            : setFullscreenOpen(true)}
+          onClick={() => openPane && storageKey ? openPane({
+            key: `block:${storageKey}`, title: "Table", icon: "table",
+            quoteSource: buildBlockPaneQuoteSource(actions, scrollRef.current, messageId),
+            body: (c) => <TableBlockSheet open onOpenChange={(n) => !n && c()}>{children}</TableBlockSheet>,
+          }) : setFullscreenOpen(true)}
         >
           <Maximize2 />
         </MessageBlockActionButton>
@@ -635,7 +638,7 @@ function MarkdownCodeBlock({
   storageKey: string | null
   rest: Record<string, unknown>
 }) {
-  const { enabled: actionsEnabled, onQuoteBlock } = useMessageBlockActions()
+  const actions = useMessageBlockActions()
   const shareMode = useIsShareImage()
   const wrapperRef = useRef<HTMLDivElement | null>(null)
   const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
@@ -643,14 +646,14 @@ function MarkdownCodeBlock({
   const openPane = useOpenDesktopPane()
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const { copied, copyText } = useCopyFeedback()
-  const hasActionHeader = actionsEnabled && !shareMode
+  const hasActionHeader = actions.enabled && !shareMode
+  const codeProps = { code, language, lineNumbers, startLine }
   const hasOverflow = useBlockVerticalOverflow(
     wrapperRef,
     effectiveExpanded,
     '[data-streamdown="code-block-body"]',
     `${language}\0${code}`,
   )
-
   return (
     <div
       ref={wrapperRef}
@@ -670,12 +673,12 @@ function MarkdownCodeBlock({
         data-streamdown="code-block-actions"
         visible={copied}
       >
-        {onQuoteBlock && (
+        {actions.onQuoteBlock && (
           <MessageBlockActionButton
             label="Quote block"
             onClick={() => {
               const payload = buildCodeBlockQuote(code, language)
-              if (payload) onQuoteBlock(payload)
+              if (payload) actions.onQuoteBlock?.(payload)
             }}
           >
             <Quote />
@@ -699,9 +702,11 @@ function MarkdownCodeBlock({
         )}
         <MessageBlockActionButton
           label={openPane && storageKey ? "Open in side panel" : "View fullscreen"}
-          onClick={() => openPane && storageKey
-            ? openPane({ key: `block:${storageKey}`, title: "Code", icon: "code", body: close => <CodeBlockSheet open onOpenChange={next => { if (!next) close() }} code={code} language={language} lineNumbers={lineNumbers} startLine={startLine} /> })
-            : setFullscreenOpen(true)}
+          onClick={() => openPane && storageKey ? openPane({
+            key: `block:${storageKey}`, title: "Code", icon: "code",
+            quoteSource: buildBlockPaneQuoteSource(actions, wrapperRef.current),
+            body: (c) => <CodeBlockSheet open onOpenChange={(n) => !n && c()} {...codeProps} />,
+          }) : setFullscreenOpen(true)}
         >
           <Maximize2 />
         </MessageBlockActionButton>
@@ -806,7 +811,7 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
   storageKey: string | null
 }) {
   const viewportRef = useRef<HTMLDivElement | null>(null)
-  const { onQuoteBlock } = useMessageBlockActions()
+  const actions = useMessageBlockActions()
   const openPane = useOpenDesktopPane()
   const shareMode = useIsShareImage()
   const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey, { defaultExpanded: true })
@@ -831,12 +836,12 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
         visible={copied}
         className="border-b border-border/60 bg-muted/35 px-3 pb-0"
       >
-        {onQuoteBlock && (
+        {actions.onQuoteBlock && (
           <MessageBlockActionButton
             label="Quote block"
             onClick={() => {
               const payload = buildMermaidBlockQuote(restoredChart)
-              if (payload) onQuoteBlock(payload)
+              if (payload) actions.onQuoteBlock?.(payload)
             }}
           >
             <Quote />
@@ -860,9 +865,11 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
         <MessageBlockActionButton
           label={openPane ? "Open in side panel" : "View fullscreen"}
           disabled={!svg}
-          onClick={() => openPane && svg
-            ? openPane({ key: `block:mermaid:${storageKey ?? restoredChart.slice(0, 80)}`, title: "Diagram", icon: "diagram", body: <MermaidPaneView svg={svg} /> })
-            : setFullscreenOpen(true)}
+          onClick={() => openPane && svg ? openPane({
+            key: `block:mermaid:${storageKey ?? restoredChart.slice(0, 80)}`, title: "Diagram", icon: "diagram",
+            quoteSource: buildBlockPaneQuoteSource(actions, viewportRef.current),
+            body: <MermaidPaneView svg={svg} />,
+          }) : setFullscreenOpen(true)}
         >
           <Maximize2 />
         </MessageBlockActionButton>
