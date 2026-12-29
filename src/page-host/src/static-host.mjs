@@ -384,9 +384,10 @@ async function deletePrefix(bucket, prefix) {
   }
 }
 
-async function handleImport(request, env, artifactId) {
+async function handleImport(request, env, artifactId, metrics = null) {
   const bucket = env.PAGES_BUCKET;
   const rawZip = await readBodyBytes(request, PAGE_ZIP_LIMITS.maxCompressedBytes);
+  if (metrics) metrics.compressedBytes = rawZip.byteLength;
   const { files } = unpackStaticPageZip(rawZip);
 
   const indexHtml = files.get("index.html");
@@ -414,24 +415,28 @@ async function handleImport(request, env, artifactId) {
 
   const headerTitle = decodeHeaderTitle(request.headers.get("x-alook-title"));
   const title = headerTitle ?? manifestTitle ?? extractTitleFromHtml(indexHtml) ?? "Alook Page";
-  const ver = createHash("sha256").update(rawZip).update(randomBytes(8)).digest("hex").slice(0, 12);
+  const ver = randomBytes(6).toString("hex");
   const stageOnly = request.headers.get("x-alook-stage") === "1";
-  const prevManifest = await readR2Json(bucket, `pages/${artifactId}/manifest.json`);
+  const manifestKey = `pages/${artifactId}/manifest.json`;
 
   const entries = [...files.entries()].filter(([relPath]) => relPath !== ".artifact.json");
-  try {
-    await runPool(entries, R2_WRITE_CONCURRENCY, async ([relPath, bytes]) => {
+  if (metrics) metrics.fileCount = entries.length;
+  const [manifestResult, writeResult] = await Promise.allSettled([
+    readR2Json(bucket, manifestKey),
+    runPool(entries, R2_WRITE_CONCURRENCY, async ([relPath, bytes]) => {
       await bucket.put(`pages/${artifactId}/${ver}/${relPath}`, bytes, {
         httpMetadata: { contentType: contentTypeForPath(relPath) },
       });
-    });
-  } catch (error) {
-    const latest = await readR2Json(bucket, `pages/${artifactId}/manifest.json`).catch(() => null);
+    }),
+  ]);
+  if (writeResult.status === "rejected" || manifestResult.status === "rejected") {
+    const latest = await readR2Json(bucket, manifestKey).catch(() => null);
     if (latest?.ver !== ver && latest?.previousVer !== ver) {
       await deletePrefix(bucket, `pages/${artifactId}/${ver}/`).catch(() => {});
     }
-    throw error;
+    throw writeResult.status === "rejected" ? writeResult.reason : manifestResult.reason;
   }
+  const prevManifest = manifestResult.value;
 
   if (stageOnly) {
     return json({
@@ -459,7 +464,7 @@ async function handleImport(request, env, artifactId) {
   return json({ artifactId, type: "page", title, ver });
 }
 
-async function handleCommitManifest(request, env, artifactId) {
+async function handleCommitManifest(request, env, artifactId, ctx) {
   const bucket = env.PAGES_BUCKET;
   const body = await readBodyJson(request, 4096);
   const ver = typeof body?.ver === "string" && VERSION_RE.test(body.ver) ? body.ver : null;
@@ -470,15 +475,14 @@ async function handleCommitManifest(request, env, artifactId) {
   if (!ver || !title || !fileCount) {
     return json({ error: "Invalid Page manifest payload" }, 400);
   }
-  const stagedIndex = await bucket.get(`pages/${artifactId}/${ver}/index.html`);
-  if (!stagedIndex) {
-    return json({ error: "Staged Page version not found" }, 404);
-  }
-  await stagedIndex.body?.cancel?.().catch?.(() => {});
-  const [prevManifest, pub] = await Promise.all([
+  const [stagedIndex, prevManifest, pub] = await Promise.all([
+    bucket.head(`pages/${artifactId}/${ver}/index.html`),
     readR2Json(bucket, `pages/${artifactId}/manifest.json`),
     readR2Json(bucket, `pages/${artifactId}/public.json`),
   ]);
+  if (!stagedIndex) {
+    return json({ error: "Staged Page version not found" }, 404);
+  }
   if (body && "expectedPreviousVer" in body && (prevManifest?.ver ?? null) !== body.expectedPreviousVer) {
     return json({ error: "Page was updated concurrently; retry" }, 409);
   }
@@ -513,7 +517,9 @@ async function handleCommitManifest(request, env, artifactId) {
     await purgeArtifactCache(artifactId);
   }
   if (evictedVer) {
-    await deletePrefix(bucket, `pages/${artifactId}/${evictedVer}/`).catch(() => {});
+    const cleanup = deletePrefix(bucket, `pages/${artifactId}/${evictedVer}/`).catch(() => {});
+    if (ctx?.waitUntil) ctx.waitUntil(cleanup);
+    else await cleanup;
   }
   return json({ artifactId, type: "page", title, ver, updatedAt: now });
 }
@@ -863,8 +869,16 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
     const importMatch = /^\/alook\/import\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);
     if (importMatch && request.method === "POST") {
       if (!serviceAuthorized(request, env.ALOOK_PAGE_SERVICE_KEY)) return json({ error: "Unauthorized" }, 401);
-      analyticsOp = { name: "page_host.import", surface: "import" };
-      return finishPageHostAnalytics(env, startedAt, analyticsOp.name, analyticsOp.surface, await handleImport(request, env, importMatch[1]));
+      const metrics = { fileCount: 0, compressedBytes: 0 };
+      analyticsOp = {
+        name: "page_host.import",
+        surface: "import",
+        extraDoubles: () => [metrics.fileCount, metrics.compressedBytes],
+      };
+      const res = await handleImport(request, env, importMatch[1], metrics);
+      return finishPageHostAnalytics(
+        env, startedAt, analyticsOp.name, analyticsOp.surface, res, analyticsOp.extraDoubles(),
+      );
     }
 
     const deleteMatch = /^\/alook\/resources\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);
@@ -876,7 +890,7 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
     const commitManifestMatch = /^\/alook\/resources\/(art_[a-z0-9]{10,40})\/manifest$/.exec(url.pathname);
     if (commitManifestMatch && request.method === "PUT") {
       if (!serviceAuthorized(request, env.ALOOK_PAGE_SERVICE_KEY)) return json({ error: "Unauthorized" }, 401);
-      return await handleCommitManifest(request, env, commitManifestMatch[1]);
+      return await handleCommitManifest(request, env, commitManifestMatch[1], ctx);
     }
 
     const deleteVersionMatch = /^\/alook\/resources\/(art_[a-z0-9]{10,40})\/versions\/([a-f0-9]{8,32})$/.exec(url.pathname);
@@ -966,6 +980,7 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
         outcome: "error",
         errorCode: `http_${status}`,
         durationMs: Date.now() - startedAt,
+        extraDoubles: analyticsOp.extraDoubles?.() ?? [],
       });
     }
     return json({ error: message }, status);

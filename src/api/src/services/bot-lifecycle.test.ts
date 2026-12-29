@@ -186,43 +186,11 @@ describe("createBotFromValidatedBody paywall telemetry", () => {
       expect(resA.status).toBe(201)
       expect((await resA.json() as { bot: { presence: string } }).bot.presence).toBe("offline")
       expect(fetchA.mock.calls.some((call) => String(call[1]?.body ?? "").includes("bot.runtime_update"))).toBe(false)
+      expect(peersSpy).not.toHaveBeenCalled()
+      expect(serversSpy).not.toHaveBeenCalled()
 
-      // Direction A (mid-fanout drop): bot online on first check, offline on re-check -> HTTP returns offline
-      machineSpy.mockResolvedValueOnce({
-        id: "m1",
-        status: "online",
-        availableRuntimes: [{ id: "claude", status: "healthy", models: [{ id: "claude-sonnet-4-6" }] }],
-      } as never)
-      createSpy.mockResolvedValueOnce({
-        botId: "b_mid",
-        name: "Helper",
-        discriminator: "0006",
-        description: "desc",
-        image: null,
-      } as never)
-      presenceSpy
-        .mockResolvedValueOnce({
-          botUserIds: new Set(["b_mid"]),
-          onlineBotUserIds: new Set(["b_mid"]),
-          botStatuses: [],
-        })
-        .mockResolvedValueOnce({
-          botUserIds: new Set(["b_mid"]),
-          onlineBotUserIds: new Set(),
-          botStatuses: [],
-        })
-      const fetchMid = vi.fn(async (_req: string | Request, _init?: RequestInit) => Response.json({ sent: 1 }))
-      const resMid = await createBotFromValidatedBody(
-        { WS_DO_WORKER: { fetch: fetchMid } as unknown as Fetcher },
-        {} as Database,
-        "u1",
-        body,
-      )
-      expect(resMid.status).toBe(201)
-      expect((await resMid.json() as { bot: { presence: string } }).bot.presence).toBe("offline")
-      expect(fetchMid.mock.calls.some((call) => String(call[1]?.body ?? "").includes("bot.runtime_update"))).toBe(false)
-
-      // Direction B: machine stays online -> live D1 confirms online + BOT_RUNTIME_UPDATE emitted
+      // Direction B: machine stays online -> 1 D1 presence check + batched presence & runtime in 1 deliveries RPC
+      presenceSpy.mockClear()
       machineSpy.mockResolvedValueOnce({
         id: "m1",
         status: "online",
@@ -235,7 +203,7 @@ describe("createBotFromValidatedBody paywall telemetry", () => {
         description: "desc",
         image: null,
       } as never)
-      presenceSpy.mockResolvedValue({
+      presenceSpy.mockResolvedValueOnce({
         botUserIds: new Set(["b_on"]),
         onlineBotUserIds: new Set(["b_on"]),
         botStatuses: [],
@@ -249,7 +217,15 @@ describe("createBotFromValidatedBody paywall telemetry", () => {
       )
       expect(resB.status).toBe(201)
       expect((await resB.json() as { bot: { presence: string } }).bot.presence).toBe("online")
-      expect(fetchB.mock.calls.some((call) => String(call[1]?.body ?? "").includes("bot.runtime_update"))).toBe(true)
+      expect(presenceSpy).toHaveBeenCalledTimes(1)
+      expect(peersSpy).not.toHaveBeenCalled()
+      expect(serversSpy).not.toHaveBeenCalled()
+      const deliveryCallsB = fetchB.mock.calls.filter((call) =>
+        String(call[0]).includes("/broadcast/community/deliveries"),
+      )
+      expect(deliveryCallsB).toHaveLength(1)
+      expect(String(deliveryCallsB[0]?.[1]?.body ?? "")).toContain("presence.update")
+      expect(String(deliveryCallsB[0]?.[1]?.body ?? "")).toContain("bot.runtime_update")
 
       // Direction B fallback: getBotPresenceStates fails -> HTTP falls back without dirty broadcast
       machineSpy.mockResolvedValueOnce({
@@ -307,4 +283,234 @@ describe("createBotFromValidatedBody paywall telemetry", () => {
       serversSpy.mockRestore()
     }
   })
+
+  it(
+    "parallelizes pre-flight and post-create waves, skips getBotWakeContext, and offloads greet via waitUntil",
+    async () => {
+      const deferred = <T>() => {
+        let resolve!: (value: T) => void
+        const promise = new Promise<T>((r) => {
+          resolve = r
+        })
+        return { promise, resolve }
+      }
+
+      const capGate = deferred<{
+        plan: { id: string; displayName: string }
+        isFounder: boolean
+        limit: number
+        ownedCount: number
+        activeCount: number
+      }>()
+      const machGate = deferred<{
+        id: string
+        status: string
+        availableRuntimes: Array<{ id: string; status: string; models: Array<{ id: string }> }>
+      }>()
+      const ownerGate = deferred<{ id: string; name: string; discriminator: string }>()
+      const friendGate = deferred<void>()
+      const dmGate = deferred<{ id: string }>()
+      const botAddedGate = deferred<Response>()
+      const greetGate = deferred<Response>()
+
+      const capacitySpy = vi
+        .spyOn(queries.productPlan, "getBotCapacitySummary")
+        .mockImplementationOnce(() => capGate.promise as never)
+      const machineSpy = vi
+        .spyOn(queries.communityBot, "getMachineForOwner")
+        .mockImplementationOnce(() => machGate.promise as never)
+      const userSpy = vi
+        .spyOn(queries.user, "getUserPublic")
+        .mockImplementationOnce(() => ownerGate.promise as never)
+      const createSpy = vi.spyOn(queries.communityBot, "createBot").mockResolvedValueOnce({
+        botId: "b_fast",
+        name: "FastBot",
+        discriminator: "0011",
+        description: "Quick helper",
+        image: null,
+      } as never)
+      const friendSpy = vi
+        .spyOn(queries.communityFriendship, "ensureNewSiblingBotFriendships")
+        .mockImplementationOnce(() => friendGate.promise as never)
+      const dmSpy = vi
+        .spyOn(queries.communityDm, "createOrGetDM")
+        .mockImplementationOnce(() => dmGate.promise as never)
+      const presenceSpy = vi.spyOn(queries.communityMachine, "getBotPresenceStates").mockResolvedValueOnce({
+        botUserIds: new Set(["b_fast"]),
+        onlineBotUserIds: new Set(["b_fast"]),
+        botStatuses: [],
+      })
+      const wakeSpy = vi.spyOn(queries.communityBot, "getBotWakeContext")
+
+      const pushedTypes: string[] = []
+      const wsFetch = vi.fn((_input: string | Request, init?: RequestInit) => {
+        const body = typeof init?.body === "string" ? (JSON.parse(init.body) as { type?: string }) : null
+        if (body?.type) pushedTypes.push(body.type)
+        if (body?.type === "bot:added") return botAddedGate.promise
+        if (body?.type === "agent:event") return greetGate.promise
+        return Promise.resolve(Response.json({ sent: 1 }))
+      })
+      const pendingWaitUntil: Promise<unknown>[] = []
+      const executionCtx = { waitUntil: vi.fn((p: Promise<unknown>) => { pendingWaitUntil.push(p) }) }
+
+      try {
+        const reqPromise = createBotFromValidatedBody(
+          { WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher },
+          {} as Database,
+          "u1",
+          {
+            name: "FastBot",
+            description: "Quick helper",
+            machineId: "m1",
+            runtime: "claude",
+            model: "claude-sonnet-4-6",
+            greet: true,
+          } as Parameters<typeof createBotFromValidatedBody>[3],
+          { executionCtx },
+        )
+
+        // All 3 pre-flight D1 reads start concurrently before any resolves
+        await Promise.resolve()
+        expect(capacitySpy).toHaveBeenCalledTimes(1)
+        expect(machineSpy).toHaveBeenCalledTimes(1)
+        expect(userSpy).toHaveBeenCalledTimes(1)
+        capGate.resolve({
+          plan: { id: "pro", displayName: "Pro" },
+          isFounder: false,
+          limit: 5,
+          ownedCount: 0,
+          activeCount: 0,
+        })
+        machGate.resolve({
+          id: "m1",
+          status: "online",
+          availableRuntimes: [{ id: "claude", status: "healthy", models: [{ id: "claude-sonnet-4-6" }] }],
+        })
+        ownerGate.resolve({ id: "u1", name: "Alice", discriminator: "0001" })
+
+        // Post-create wave: friendship, DM, and bot:added all start concurrently
+        for (let i = 0; i < 6; i++) await Promise.resolve()
+        expect(friendSpy).toHaveBeenCalledTimes(1)
+        expect(dmSpy).toHaveBeenCalledTimes(1)
+        expect(pushedTypes).toContain("bot:added")
+        friendGate.resolve(undefined)
+        dmGate.resolve({ id: "dm_fast" })
+        botAddedGate.resolve(Response.json({ sent: 1 }))
+
+        // HTTP 201 resolves BEFORE greet push settles because greet is offloaded via waitUntil
+        const res = await reqPromise
+        expect(res.status).toBe(201)
+        expect(await res.json()).toMatchObject({
+          bot: { id: "b_fast", presence: "online" },
+          dmId: "dm_fast",
+        })
+        expect(wakeSpy).not.toHaveBeenCalled()
+        expect(executionCtx.waitUntil).toHaveBeenCalled()
+        expect(pushedTypes).toContain("agent:event")
+
+        greetGate.resolve(Response.json({ sent: 1 }))
+        await Promise.all(pendingWaitUntil)
+
+        // Error precedence: 409 BOT_LIMIT_REACHED beats machine=null and rejected owner lookup
+        capacitySpy.mockResolvedValueOnce({
+          plan: { id: "free", displayName: "Free" },
+          isFounder: false,
+          limit: 1,
+          ownedCount: 1,
+          activeCount: 1,
+        })
+        machineSpy.mockResolvedValueOnce(null as never)
+        userSpy.mockRejectedValueOnce(new Error("owner_boom"))
+        const capRes = await createBotFromValidatedBody(
+          { WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher },
+          {} as Database,
+          "u1",
+          { name: "Blocked", machineId: "m1", runtime: "claude" } as Parameters<typeof createBotFromValidatedBody>[3],
+        )
+        expect(capRes.status).toBe(409)
+
+        // Error precedence: 404 machine not found beats owner=null
+        capacitySpy.mockResolvedValueOnce({
+          plan: { id: "pro", displayName: "Pro" },
+          isFounder: false,
+          limit: 5,
+          ownedCount: 0,
+          activeCount: 0,
+        })
+        machineSpy.mockResolvedValueOnce(null as never)
+        userSpy.mockResolvedValueOnce(null as never)
+        const noMachBody = {
+          name: "NoMach",
+          machineId: "m_none",
+          runtime: "claude",
+        } as Parameters<typeof createBotFromValidatedBody>[3]
+        const machRes = await createBotFromValidatedBody(
+          { WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher },
+          {} as Database,
+          "u1",
+          noMachBody,
+        )
+        expect(machRes.status).toBe(404)
+
+        // Multi-bot completeBotCreation without prefilled runtime batches wake contexts in 1 query
+        const wakeBatchSpy = vi.spyOn(queries.communityBot, "getBotWakeContexts").mockResolvedValueOnce(
+          new Map([
+            [
+              "b_m1",
+              {
+                state: "ready" as const,
+                botUserId: "b_m1",
+                name: "M1",
+                discriminator: "0021",
+                machineId: "m1",
+                runtime: "claude",
+                modelName: null,
+                reasoningEffort: null,
+                runtimeConfigRevision: 0,
+                ownerUserId: "u1",
+              },
+            ],
+            ["b_m2", { state: "bot_inactive" as const }],
+          ]),
+        )
+        friendSpy.mockResolvedValueOnce(undefined as never)
+        dmSpy.mockResolvedValue({ id: "dm_multi" } as never)
+        presenceSpy.mockResolvedValueOnce({
+          botUserIds: new Set(["b_m1", "b_m2"]),
+          onlineBotUserIds: new Set(["b_m1"]),
+          botStatuses: [],
+        })
+        const multiRes = await completeBotCreation(
+          { WS_DO_WORKER: { fetch: vi.fn(async () => Response.json({ sent: 1 })) } as unknown as Fetcher },
+          {} as Database,
+          "u1",
+          { name: "Alice", discriminator: "0001" },
+          [
+            { id: "b_m1", name: "M1", discriminator: "0021", description: "", machineId: "m1" },
+            { id: "b_m2", name: "M2", discriminator: "0022", description: "", machineId: "m1" },
+          ],
+          {
+            executionCtx: {
+              waitUntil: () => {
+                throw new Error("no_wait_until")
+              },
+            },
+          },
+        )
+        expect(wakeBatchSpy).toHaveBeenCalledWith(expect.anything(), ["b_m1", "b_m2"])
+        expect(multiRes.dmIds.get("b_m1")).toBe("dm_multi")
+        expect(multiRes.onlineBotIds).toEqual(new Set(["b_m1"]))
+        wakeBatchSpy.mockRestore()
+      } finally {
+        capacitySpy.mockRestore()
+        machineSpy.mockRestore()
+        userSpy.mockRestore()
+        createSpy.mockRestore()
+        friendSpy.mockRestore()
+        dmSpy.mockRestore()
+        presenceSpy.mockRestore()
+        wakeSpy.mockRestore()
+      }
+    },
+  )
 })

@@ -121,7 +121,9 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     const authUser = c.get("humanAuth")!
     const [rawBody, bodyErr] = await parseJsonBody<unknown>(c.req.raw)
     if (bodyErr) return bodyErr
-    return createBotForUser(c.env, getPrimaryDb(c.env.DB), authUser.userId, rawBody)
+    return createBotForUser(c.env, getPrimaryDb(c.env.DB), authUser.userId, rawBody, {
+      executionCtx: tryGetExecutionCtx(c),
+    })
   })
   .patch("/:id", requireHumanAuth(), validateJson(CommunityBotPatchRequestSchema), async (c) => {
     const body = c.req.valid("json")

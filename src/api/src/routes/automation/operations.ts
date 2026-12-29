@@ -188,6 +188,7 @@ export const automationOperationRoutes = new Hono<AppEnv>()
     const auth = c.get("automationAuth")!
     const response = await createBotForUser(c.req.raw, {
       env: c.env,
+      executionCtx: tryGetExecutionCtx(c),
       userId: auth.userId,
       beforeCreate: auth.beforeCreate,
     })
