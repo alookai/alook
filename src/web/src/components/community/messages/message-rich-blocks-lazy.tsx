@@ -49,7 +49,7 @@ const botErrorCardLazy = createPreloadableLazy(
 const botErrorFoldRowLazy = createPreloadableLazy(
   () => loadMessageRichBlocksBundle().then((m) => m.BotErrorFoldRow),
   undefined,
-  { label: "bot errors", silent: true },
+  { label: "bot errors" },
 )
 
 const forwardedMessageCardLazy = createPreloadableLazy(
@@ -61,25 +61,25 @@ const forwardedMessageCardLazy = createPreloadableLazy(
 const messageEmbedListLazy = createPreloadableLazy(
   () => loadMessageRichBlocksBundle().then((m) => m.MessageEmbedList),
   undefined,
-  { label: "attachments", silent: true },
+  { label: "attachments" },
 )
 
 const foldedAttachmentsShelfLazy = createPreloadableLazy(
   () => loadMessageRichBlocksBundle().then((m) => m.FoldedAttachmentsShelf),
   undefined,
-  { label: "folded attachments", silent: true },
+  { label: "folded attachments" },
 )
 
 const attachmentCardLazy = createPreloadableLazy(
   () => loadMessageRichBlocksBundle().then((m) => m.AttachmentCard),
   undefined,
-  { label: "attachment", silent: true },
+  { label: "attachment" },
 )
 
 const messageImageAttachmentLazy = createPreloadableLazy(
   () => loadMessageRichBlocksBundle().then((m) => m.MessageImageAttachment),
   undefined,
-  { label: "image", silent: true },
+  { label: "image" },
 )
 
 export const LazyBotApprovalCard = botApprovalCardLazy.Component

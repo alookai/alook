@@ -248,7 +248,6 @@ export type ComposerViewProps = {
   onSend: () => void
   onUploadFile: () => void
   onSelectMeme?: (meme: SelectedMeme) => void
-  onEarlyPointerDown?: () => void
 }
 
 export function ComposerView({
@@ -290,7 +289,6 @@ export function ComposerView({
   onSend,
   onUploadFile,
   onSelectMeme,
-  onEarlyPointerDown,
 }: ComposerViewProps) {
   const hydratedClient = useHydratedClient()
   const imeTelemetry = useComposerImeTelemetry()
@@ -380,7 +378,6 @@ export function ComposerView({
       onDragLeave={onDragLeave}
       onDragOver={onDragOver}
       onDrop={onDrop}
-      onPointerDownCapture={!editor && onEarlyPointerDown ? onEarlyPointerDown : undefined}
     >
       <CommunityMentionList
         state={mentionPopup}

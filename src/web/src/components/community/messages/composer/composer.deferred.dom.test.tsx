@@ -14,6 +14,7 @@ import {
   clearComposerDraft,
   flushComposerDraft,
   readComposerDraft,
+  writeComposerDraft,
 } from "@/lib/community/messages/composer-draft"
 import {
   channelIdFromDraftKey,
@@ -257,7 +258,7 @@ describe("Composer deferred mobile mount", () => {
     expect(toastErr).toHaveBeenCalledWith("Couldn't copy notes")
   })
 
-  it("buffers early keystrokes typed after clicking the deferred shell and replays them on mount", async () => {
+  it("buffers early keystrokes typed after clicking the deferred shell and detaches once ready without hijacking external buttons", async () => {
     vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 1)
     vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
     const onAcceptSend = vi.fn(() => true)
@@ -265,6 +266,7 @@ describe("Composer deferred mobile mount", () => {
     const view = renderWithQueryClient(
       <>
         <input aria-label="External field" />
+        <button type="button">Channel item</button>
         <Composer
           {...baseProps({ deferEditorMount: true, deferEditorDelayMs: 250, onAcceptSend })}
         />
@@ -273,6 +275,7 @@ describe("Composer deferred mobile mount", () => {
 
     const shell = view.getByTestId(tid.composerInput)
     const externalInput = view.getByRole("textbox", { name: "External field" })
+    const externalButton = view.getByRole("button", { name: "Channel item" })
     expect(shell.querySelector('[contenteditable="true"]')).toBeNull()
 
     act(() => {
@@ -288,20 +291,96 @@ describe("Composer deferred mobile mount", () => {
     await waitFor(() => {
       expect(onAcceptSend).toHaveBeenCalledWith("Hi", undefined, undefined)
     }, { timeout: 5_000 })
-    // Keystrokes arriving on window right after editor ready (before focus lands on contenteditable)
-    // must forward into the live editor instead of dropping, and detach once an editable target fires.
+    onAcceptSend.mockClear()
+
+    // Once editor is ready, capture must be detached: pressing Space/Enter on an external
+    // button must never insert text into the composer or submit a draft.
     act(() => {
-      fireEvent.keyDown(window, { key: "!" })
-      fireEvent.keyDown(window, { key: "Enter" })
+      externalButton.focus()
     })
-    await waitFor(() => {
-      expect(onAcceptSend).toHaveBeenCalledWith("!", undefined, undefined)
-    })
+    const spaceEvt = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })
+    const enterEvt = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
     act(() => {
-      fireEvent.keyDown(externalInput, { key: "a" })
-      fireEvent.keyDown(window, { key: "Escape" })
+      externalButton.dispatchEvent(spaceEvt)
+      externalButton.dispatchEvent(enterEvt)
     })
+    expect(spaceEvt.defaultPrevented).toBe(false)
+    expect(enterEvt.defaultPrevented).toBe(false)
+    expect(onAcceptSend).not.toHaveBeenCalled()
+    const editorEl = view.getByTestId(tid.composerInput).querySelector<HTMLElement>('[contenteditable="true"]')
+    expect(editorEl?.textContent ?? "").toBe("")
     view.unmount()
+  })
+
+  it("detaches early key capture on external pointerdown/focusin before mount and preserves early keystrokes alongside an existing draft", async () => {
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 1)
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
+    vi.spyOn(communityDbProjections, "useOptionalCommunityDbRegistry").mockReturnValue(
+      { accountId: "acct_p02" } as ReturnType<typeof communityDbProjections.useOptionalCommunityDbRegistry>,
+    )
+
+    // (a) External pointerdown/focusin disarms capture before the editor mounts
+    const onSendExternal = vi.fn(() => true)
+    const externalView = renderWithQueryClient(
+      <>
+        <button type="button">Outside action</button>
+        <Composer
+          {...baseProps({ deferEditorMount: true, deferEditorDelayMs: 250, onAcceptSend: onSendExternal })}
+        />
+      </>,
+    )
+    const outsideBtn = externalView.getByRole("button", { name: "Outside action" })
+    act(() => {
+      fireEvent.pointerDown(externalView.getByTestId(tid.composerInput))
+      fireEvent.pointerDown(outsideBtn)
+      outsideBtn.focus()
+    })
+    const spaceOnOutside = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })
+    const enterOnOutside = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+    act(() => {
+      outsideBtn.dispatchEvent(spaceOnOutside)
+      outsideBtn.dispatchEvent(enterOnOutside)
+    })
+    expect(spaceOnOutside.defaultPrevented).toBe(false)
+    expect(enterOnOutside.defaultPrevented).toBe(false)
+    expect(onSendExternal).not.toHaveBeenCalled()
+    externalView.unmount()
+
+    // (b) Existing draft + early keystrokes typed before editor mounts: both preserved
+    const scopedDraftKey = "acct_p02:srv_1/ch_existing_draft"
+    writeComposerDraft(scopedDraftKey, {
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text: "Saved draft" }] }],
+    })
+    try {
+      const onSendDraft = vi.fn(() => true)
+      const draftView = renderWithQueryClient(
+        <Composer
+          {...baseProps({
+            deferEditorMount: true,
+            deferEditorDelayMs: 250,
+            draftKey: "srv_1/ch_existing_draft",
+            onAcceptSend: onSendDraft,
+          })}
+        />,
+      )
+      const shell = draftView.getByTestId(tid.composerInput)
+      expect(shell.querySelector('[contenteditable="true"]')).toBeNull()
+      act(() => {
+        fireEvent.pointerDown(shell)
+        fireEvent.keyDown(window, { key: "!" })
+        fireEvent.keyDown(window, { key: "2" })
+      })
+      await waitFor(() => {
+        const editorEl = draftView.getByTestId(tid.composerInput).querySelector<HTMLElement>('[contenteditable="true"]')
+        expect(editorEl).not.toBeNull()
+        expect(editorEl?.textContent).toContain("Saved draft")
+        expect(editorEl?.textContent).toContain("!2")
+      }, { timeout: 5_000 })
+      draftView.unmount()
+    } finally {
+      clearComposerDraft(scopedDraftKey)
+    }
   })
 
   it("does not steal focus from an open dialog when a deferred autoFocus composer mounts", async () => {

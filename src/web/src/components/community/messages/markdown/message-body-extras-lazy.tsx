@@ -19,13 +19,13 @@ const genUiAttachmentPreviewLazy = createPreloadableLazy(
 const communityInviteCardLazy = createPreloadableLazy(
   () => loadMessageBodyExtrasBundle().then((m) => m.CommunityInviteCard),
   undefined,
-  { label: "invite card", silent: true },
+  { label: "invite card" },
 )
 
 const messageBlockFullscreenModalLazy = createPreloadableLazy(
   () => loadMessageBodyExtrasBundle().then((m) => m.MessageBlockFullscreenModal),
   undefined,
-  { label: "diagram viewer", silent: true },
+  { label: "diagram viewer" },
 )
 
 export const LazyHtmlAttachmentPreview = htmlAttachmentPreviewLazy.Component

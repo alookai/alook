@@ -355,8 +355,8 @@ export async function handleMachineRemoved(
   )
   void queryClient.invalidateQueries({ queryKey: communityKeys.bots(), exact: true, refetchType: "active" })
   if (isDesktop()) {
-    const daemon = await import("@/lib/community/desktop-local-daemon")
-    if (daemon.isDesktopLocalDaemonSupported()) {
+    const daemon = await import("@/lib/community/desktop-local-daemon").catch(() => null)
+    if (daemon?.isDesktopLocalDaemonSupported()) {
       const accountId = getCommunityDbRegistry(queryClient)?.accountId
       const localOwned = await daemon.findOwnedLocalMachine(event.machineId, accountId).catch(() => null)
       if (localOwned) {

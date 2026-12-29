@@ -18,6 +18,10 @@ const fixtures = vi.hoisted(() => ({
   pending: false, signedIn: true, sessionError: null as Error | null, refetch: vi.fn(async () => {}),
   fetch: vi.fn(), notifications: vi.fn(), ws: vi.fn(), attention: vi.fn(() => ({ isError: false, isSuccess: true, hasEmbeddedReadState: false })), projectionError: false,
   runtimeBootBlocking: false,
+  useInternalBootState: false,
+  setInternalBootBlocking: null as ((blocking: boolean) => void) | null,
+  bootHostMounts: 0,
+  bootHostUnmounts: 0,
 }))
 vi.mock("@/lib/auth-client", () => ({
   useSession: () => ({ data: fixtures.signedIn ? { user: fixtures.user } : null, isPending: fixtures.pending, error: fixtures.sessionError, refetch: fixtures.refetch }),
@@ -62,8 +66,18 @@ vi.mock("@/hooks/community/use-desktop-local-daemon", async (importOriginal) => 
   return {
     ...actual,
     useDesktopRuntimeBoot: (args: Parameters<typeof actual.useDesktopRuntimeBoot>[0]) => {
+      const [internalBlocking, setInternalBlocking] = React.useState(true)
+      React.useEffect(() => {
+        if (!fixtures.useInternalBootState) return
+        fixtures.bootHostMounts += 1
+        fixtures.setInternalBootBlocking = setInternalBlocking
+        return () => {
+          fixtures.bootHostUnmounts += 1
+        }
+      }, [])
       const actualState = actual.useDesktopRuntimeBoot(args)
-      if (!fixtures.runtimeBootBlocking) return actualState
+      const blocking = fixtures.useInternalBootState ? internalBlocking : fixtures.runtimeBootBlocking
+      if (!blocking) return { ...actualState, blocking: false }
       return {
         ...actualState,
         blocking: true,
@@ -681,6 +695,44 @@ it("P2-3: pauses the 20s profile stall timeout while Desktop runtime boot screen
     expect(selfProfileCalls()).toHaveLength(2)
     expect(view.getByText("content")).toBeDefined()
   } finally {
+    delete (window as unknown as Record<string, unknown>).__TAURI__
+    view.unmount()
+  }
+})
+
+it("keeps DesktopRuntimeBootHost mounted without remount loop across internal useState blocking true -> false", async () => {
+  await import("@/components/community/shell/desktop-runtime-boot-host")
+  ;(window as unknown as Record<string, unknown>).__TAURI__ = {}
+  fixtures.useInternalBootState = true
+  fixtures.setInternalBootBlocking = null
+  fixtures.bootHostMounts = 0
+  fixtures.bootHostUnmounts = 0
+  fixtures.fetch.mockReset().mockImplementation((path: string) => {
+    if (path === "/api/community/users/me/profile") return Promise.resolve(self(fixtures.user.id))
+    if (path === "/api/community/users/me/read-state") return Promise.resolve({ revision: 0, readStates: [] })
+    throw new Error(`Unexpected bootstrap endpoint: ${path}`)
+  })
+
+  const view = render(tree())
+  try {
+    await waitFor(() => expect(fixtures.setInternalBootBlocking).toBeTypeOf("function"))
+    await waitFor(() => expect(selfProfileCalls()).toHaveLength(1))
+    // Fail-closed initial state: shell content never flashes while Desktop boot is blocking.
+    expect(view.queryByText("content")).toBeNull()
+    expect(fixtures.bootHostMounts).toBe(1)
+    expect(fixtures.bootHostUnmounts).toBe(0)
+
+    act(() => {
+      fixtures.setInternalBootBlocking?.(false)
+    })
+
+    await waitFor(() => expect(view.getByText("content")).toBeDefined())
+    // Stable root Fragment shape keeps DesktopRuntimeBootHost mounted (0 unmounts, no loop back to true).
+    expect(fixtures.bootHostMounts).toBe(1)
+    expect(fixtures.bootHostUnmounts).toBe(0)
+  } finally {
+    fixtures.useInternalBootState = false
+    fixtures.setInternalBootBlocking = null
     delete (window as unknown as Record<string, unknown>).__TAURI__
     view.unmount()
   }

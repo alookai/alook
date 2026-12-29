@@ -40,18 +40,7 @@ captureCommunityLiveSnapshotToken,
 publishCommunityResourceBundle,
 } from "@/lib/community-db/sync"
 import { useAccountAttentionProjection } from "./use-account-attention"
-
-class StaleReadError extends Error {
-  constructor() {
-    super("stale D1 read")
-    this.name = "StaleReadError"
-  }
-}
-
-function throwIfStale<T extends { stale?: boolean }>(value: T): T {
-  if (value.stale) throw new StaleReadError()
-  return value
-}
+import { throwIfStale } from "./use-message-marked"
 
 const EMPTY_MARKED: readonly Marked[] = Object.freeze([])
 

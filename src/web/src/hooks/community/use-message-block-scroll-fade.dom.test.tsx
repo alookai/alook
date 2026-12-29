@@ -261,6 +261,14 @@ describe("useMessageBlockScrollFade — DOM lifecycle", () => {
       expect(firstWrite).toBeGreaterThan(lastRead)
       expect(codeA).toHaveAttribute("data-scroll-fade-x", "right")
       expect(codeB).toHaveAttribute("data-scroll-fade-x", "right")
+
+      // Stale unobserved entries must return early without scanning live targets.
+      ops.length = 0
+      const detached = document.createElement("div")
+      act(() => {
+        callbacks[0]!([{ target: detached } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+      })
+      expect(ops).toEqual([])
       view.unmount()
     } finally {
       vi.unstubAllGlobals()

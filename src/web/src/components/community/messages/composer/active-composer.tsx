@@ -1,6 +1,6 @@
 "use client"
 
-import { forwardRef, type RefObject } from "react"
+import { forwardRef, useCallback, type RefObject } from "react"
 import { useDeferredHandleReplay } from "@/hooks/use-deferred-mount"
 import { notifyAutoReloadBlockerChanged } from "@/lib/service-worker/auto-reload-guard"
 import { ComposerView } from "./composer-view"
@@ -13,20 +13,24 @@ export type ActiveComposerProps = ComposerProps & {
   activeHandleRef: RefObject<ComposerHandle | null>
   pendingActionsRef: RefObject<PendingComposerAction[]>
   editorReadyRef: RefObject<boolean>
-  onEarlyPointerDown?: () => void
+  onReady?: () => void
 }
 
 export const ActiveComposer = forwardRef<ComposerHandle, ActiveComposerProps>(
-  ({ activeHandleRef, pendingActionsRef, editorReadyRef, onEarlyPointerDown, ...props }, ref) => {
+  ({ activeHandleRef, pendingActionsRef, editorReadyRef, onReady, ...props }, ref) => {
     const viewProps = useComposerController(props as ComposerProps, ref)
+    const handleReady = useCallback(() => {
+      onReady?.()
+      notifyAutoReloadBlockerChanged()
+    }, [onReady])
     useDeferredHandleReplay(
       Boolean(viewProps.editor),
       activeHandleRef,
       pendingActionsRef,
       editorReadyRef,
-      notifyAutoReloadBlockerChanged,
+      handleReady,
     )
-    return <ComposerView {...viewProps} onEarlyPointerDown={onEarlyPointerDown} />
+    return <ComposerView {...viewProps} />
   },
 )
 ActiveComposer.displayName = "ActiveComposer"

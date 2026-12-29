@@ -152,6 +152,7 @@ function getSharedScrollFadeResizeObserver(): ResizeObserver | null {
         const owner = sharedOwnerByObserved.get(entry.target)
         if (owner) toSync.add(owner)
       }
+      if (entries.length > 0 && toSync.size === 0) return
       syncScrollFadeBatch(toSync.size === 0 ? sharedObservedTargets : toSync)
     })
   }

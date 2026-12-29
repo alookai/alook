@@ -106,6 +106,7 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
     const shouldDefer = Boolean(props.deferEditorMount) && !props.replyingTo
     const deferDelayMs = activeComposerLazy.isLoaded() ? 0 : (props.deferEditorDelayMs ?? 0)
     const { mounted, focusRequested, activateNow } = useDeferredMount(shouldDefer, deferDelayMs)
+    const shellContainerRef = useRef<HTMLDivElement | null>(null)
     const activeHandleRef = useRef<ComposerHandle | null>(null)
     const pendingActionsRef = useRef<PendingComposerAction[]>([])
     const pendingQuotesRef = useRef<ComposerQuoteInput[]>([])
@@ -145,9 +146,9 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
       slotId, canAcceptSlotQuotes, channelIdFromDraftKey(props.draftKey), insertQuote, drainPendingQuotes,
     )
 
-    const armEarlyKeyCapture = useDeferredKeyCapture(
+    const { arm: armEarlyKeyCapture, detach: detachEarlyKeyCapture } = useDeferredKeyCapture(
       editorReadyRef,
-      activeHandleRef,
+      shellContainerRef,
       pendingActionsRef,
       notifyAutoReloadBlockerChanged,
     )
@@ -191,7 +192,11 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
       [activateNow, insertQuote],
     )
 
-    const shellFallback = createElement(deferredComposerShell, { ...props, onActivate: handleDeferredActivate })
+    const shellFallback = createElement(deferredComposerShell, {
+      ...props,
+      ref: shellContainerRef,
+      onActivate: handleDeferredActivate,
+    })
     if (!mounted) {
       return shellFallback
     }
@@ -202,7 +207,7 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
       activeHandleRef,
       pendingActionsRef,
       editorReadyRef,
-      onEarlyPointerDown: () => handleDeferredActivate(true),
+      onReady: detachEarlyKeyCapture,
       loadControl: { active: true, fallback: shellFallback },
     })
   },

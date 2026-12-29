@@ -222,9 +222,10 @@ export function useDeferredKeyCapture<THandle extends {
   insertTextAtCaret: (text: string) => void
   focusEditor: () => void
   submitNow: () => void
+  isEmpty: () => boolean
 }>(
   editorReadyRef: RefObject<boolean>,
-  activeHandleRef: RefObject<THandle | null>,
+  containerRef: RefObject<HTMLElement | null>,
   pendingActionsRef: RefObject<Array<(handle: THandle) => void>>,
   onQueued?: () => void,
 ) {
@@ -241,34 +242,38 @@ export function useDeferredKeyCapture<THandle extends {
       if (buffer.queued) return
       buffer.queued = true
       pendingActionsRef.current.push((handle) => {
-        if (buffer.text) handle.restoreDraft(buffer.text)
         handle.focusEditor()
+        if (!buffer.text) return
+        if (handle.isEmpty()) {
+          handle.restoreDraft(buffer.text)
+          handle.focusEditor()
+        } else {
+          handle.insertTextAtCaret(buffer.text)
+        }
       })
       onQueued?.()
     }
+    const detachIfOutside = (target: EventTarget | null) => {
+      if (target instanceof Node && containerRef.current?.contains(target)) return
+      detach()
+    }
+    const handleExternalPointerDown = (event: PointerEvent) => {
+      detachIfOutside(event.target)
+    }
+    const handleExternalFocusIn = (event: FocusEvent) => {
+      detachIfOutside(event.target)
+    }
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (editorReadyRef.current) {
+        detach()
+        return
+      }
       if (event.defaultPrevented || isImeConfirming(event) || event.metaKey || event.ctrlKey || event.altKey) return
       const target = event.target
       if (
         target instanceof HTMLElement
         && (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA")
       ) {
-        if (editorReadyRef.current) detach()
-        return
-      }
-      if (editorReadyRef.current) {
-        const handle = activeHandleRef.current
-        if (handle && event.key.length === 1) {
-          event.preventDefault()
-          handle.insertTextAtCaret(event.key)
-          return
-        }
-        if (handle && event.key === "Enter" && !event.shiftKey) {
-          event.preventDefault()
-          handle.submitNow()
-          return
-        }
-        detach()
         return
       }
       if (event.key.length === 1) {
@@ -286,9 +291,28 @@ export function useDeferredKeyCapture<THandle extends {
       }
     }
     window.addEventListener("keydown", handleKeyDown, true)
-    cleanupRef.current = () => window.removeEventListener("keydown", handleKeyDown, true)
-  }, [activeHandleRef, detach, editorReadyRef, onQueued, pendingActionsRef])
+    window.addEventListener("pointerdown", handleExternalPointerDown, true)
+    window.addEventListener("focusin", handleExternalFocusIn, true)
+    cleanupRef.current = () => {
+      window.removeEventListener("keydown", handleKeyDown, true)
+      window.removeEventListener("pointerdown", handleExternalPointerDown, true)
+      window.removeEventListener("focusin", handleExternalFocusIn, true)
+    }
+  }, [containerRef, detach, editorReadyRef, onQueued, pendingActionsRef])
 
   useEffect(() => detach, [detach])
-  return arm
+  return { arm, detach }
+}
+
+export function useSyncBlockingFlag(
+  blocking: boolean,
+  onBlockingChange: (blocking: boolean) => void,
+): void {
+  useEffect(() => {
+    onBlockingChange(blocking)
+  }, [blocking, onBlockingChange])
+
+  useEffect(() => () => {
+    onBlockingChange(false)
+  }, [onBlockingChange])
 }

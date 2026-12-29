@@ -16,12 +16,21 @@ import { communityKeys } from "@/lib/query-keys"
 
 export type MessageMarkedResponse = { marked: boolean }
 
-class StaleMarkedReadError extends Error {
+export class StaleReadError extends Error {
   constructor() {
-    super("stale D1 inbox read")
+    super("stale D1 read")
     this.name = "StaleReadError"
   }
 }
+
+export function throwIfStale<T extends { stale?: boolean }>(value: T): T {
+  if (value.stale) throw new StaleReadError()
+  return value
+}
+
+const isPendingMarkFor = (messageId: string) =>
+  (mutation: { state: { variables: unknown } }) =>
+    (mutation.state.variables as { messageId: string }).messageId === messageId
 
 const messageMarkedQueryFn = (messageId: string) => async ({ client, signal }: QueryFunctionContext) => {
   const original = captureCommunityLiveSnapshotToken(client)
@@ -38,32 +47,29 @@ const messageMarkedQueryFn = (messageId: string) => async ({ client, signal }: Q
     }
   }
   assert()
-  const data = await webSdk.messages.getMarks<MessageMarkedResponse & { stale?: boolean }>(
+  const data = throwIfStale(await webSdk.messages.getMarks<MessageMarkedResponse & { stale?: boolean }>(
     messageId,
     communityRequestOptions(client, original, signal, assert),
-  )
-  if (data.stale) throw new StaleMarkedReadError()
+  ))
   assert()
-  const pendingCommands = client.getMutationCache().findAll({
+  if (client.getMutationCache().findAll({
     mutationKey: ["community", "mark-command"],
     status: "pending",
-    predicate: (mutation) => (mutation.state.variables as { messageId: string }).messageId === messageId,
-  })
-  if (pendingCommands.length) {
+    predicate: isPendingMarkFor(messageId),
+  }).length) {
     throw new DOMException("Personal Marked command is pending", "AbortError")
   }
   if (typeof data.marked !== "boolean") throw new Error("Invalid personal Marked response")
   const message = original.registry.collections.messages.get(messageId)
   const channel = message ? original.registry.collections.channels.get(message.channelId) : undefined
-  const scopeRef = message
-    ? {
-        channelId: message.channelId,
-        ...(channel ? { serverId: channel.serverId, parentChannelId: channel.parentChannelId } : {}),
-      }
-    : undefined
   return {
     marked: data.marked,
-    ...(scopeRef ? { scopeRef } : {}),
+    ...(message ? {
+      scopeRef: {
+        channelId: message.channelId,
+        ...(channel ? { serverId: channel.serverId, parentChannelId: channel.parentChannelId } : {}),
+      },
+    } : {}),
     observed: true,
     ...(auxiliaryReadEpoch ? { auxiliaryReadEpoch } : {}),
   }
@@ -83,7 +89,7 @@ export function useMessageMarked(
     filters: {
       mutationKey: ["community", "mark-command"],
       status: "pending",
-      predicate: (mutation) => (mutation.state.variables as { messageId: string }).messageId === messageId,
+      predicate: isPendingMarkFor(messageId),
     },
     select: (mutation) => mutation.options.mutationKey?.[2] === true,
   }).at(-1)

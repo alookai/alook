@@ -1072,7 +1072,7 @@ describe("useComposerController", () => {
           autoFocus: true,
         }))
       })
-      expect(focus).toHaveBeenCalledWith("end")
+      expect(focus).toHaveBeenCalledWith("end", { scrollIntoView: false })
     } finally {
       rail.remove()
     }
@@ -1090,7 +1090,7 @@ describe("useComposerController", () => {
         }),
       )
     })
-    expect(focus).toHaveBeenCalledWith("end")
+    expect(focus).toHaveBeenCalledWith("end", { scrollIntoView: false })
     focus.mockClear()
 
     await act(async () => {
@@ -1114,7 +1114,7 @@ describe("useComposerController", () => {
       )
     })
     expect(focus).toHaveBeenCalledTimes(1)
-    expect(focus).toHaveBeenLastCalledWith("end")
+    expect(focus).toHaveBeenLastCalledWith("end", { scrollIntoView: false })
 
     focus.mockClear()
     await act(async () => {

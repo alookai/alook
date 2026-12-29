@@ -29,7 +29,7 @@ const EMPTY_PINNED: Msg[] = []
 const channelPinnedBarLazy = createPreloadableLazy(
   () => import("./channel-pinned-bar").then((m) => m.ChannelPinnedBar),
   undefined,
-  { label: "pinned messages", silent: true },
+  { label: "pinned messages" },
 )
 const LazyChannelPinnedBar = channelPinnedBarLazy.Component
 

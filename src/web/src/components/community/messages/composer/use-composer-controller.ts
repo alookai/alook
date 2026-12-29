@@ -810,9 +810,7 @@ export function useComposerController(
     if (openDialog && !openDialog.contains(editor.view.dom)) return
     const activeOverlay = activeEl?.closest('[role="menu"], [role="listbox"]')
     if (activeOverlay && !activeOverlay.contains(editor.view.dom)) return
-    const selection = window.getSelection()
-    if (selection && !selection.isCollapsed && !editor.view.dom.contains(selection.anchorNode)) return
-    suppressSuggestions(() => editor.commands.focus("end"))
+    suppressSuggestions(() => editor.commands.focus("end", { scrollIntoView: false }))
   }, [active, autoFocus, editor, channel, isForumThreadBody, shouldAutoFocus, suppressSuggestions])
 
   useComposerReplyMention({ editor, channelType, isForumThreadBody, replyingTo, members, suppressSuggestions })

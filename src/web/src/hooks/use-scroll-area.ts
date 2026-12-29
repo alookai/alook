@@ -100,7 +100,6 @@ const pendingScrollAreaNextFrameTasks = new Set<ScrollAreaSyncTask>()
 let scrollAreaRafId: number | null = null
 let scrollAreaNextFrameRafId: number | null = null
 let cancelScrollAreaPostFrame: (() => void) | null = null
-const activeScrollAreaBatchTimers = new Set<ReturnType<typeof setTimeout>>()
 
 const idleTaskDeadlines = new Map<ScrollAreaSyncTask, number>()
 let scrollAreaIdleTimerId: ReturnType<typeof setTimeout> | null = null
@@ -193,11 +192,9 @@ function armScrollAreaFrameFlush() {
     // without blocking Frame N+1 promotions in the same rAF turn.
     const tasks = Array.from(pendingScrollAreaRafTasks)
     pendingScrollAreaRafTasks.clear()
-    const timerId = setTimeout(() => {
-      activeScrollAreaBatchTimers.delete(timerId)
+    setTimeout(() => {
       flushScrollAreaTaskBatch(tasks)
     }, 0)
-    activeScrollAreaBatchTimers.add(timerId)
   })
 }
 
@@ -237,10 +234,6 @@ function cancelScrollAreaTask(task: ScrollAreaSyncTask) {
     }
     cancelScrollAreaPostFrame?.()
     cancelScrollAreaPostFrame = null
-    if (pendingScrollAreaNextFrameTasks.size === 0) {
-      for (const timerId of activeScrollAreaBatchTimers) clearTimeout(timerId)
-      activeScrollAreaBatchTimers.clear()
-    }
   }
   if (pendingScrollAreaNextFrameTasks.size === 0 && scrollAreaNextFrameRafId !== null && typeof cancelAnimationFrame === "function") {
     cancelAnimationFrame(scrollAreaNextFrameRafId)

@@ -47,7 +47,7 @@ import { CommunitySessionPendingFrame } from "@/components/community/shell/commu
 const LazyDesktopRuntimeBootHost = createPreloadableLazy(
   () => import("@/components/community/shell/desktop-runtime-boot-host").then(m => m.DesktopRuntimeBootHost),
   undefined,
-  { silent: true },
+  { label: "desktop runtime" },
 ).Component
 
 const canonicalSelfProfileSchema = CommunitySelfProfileReadSchema.strip()
@@ -119,7 +119,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   const canonicalSelf = canonicalSelfProfileSchema.safeParse(registry?.collections.profiles.get(viewerId))
   const hasCanonicalSelf = canonicalSelf.success && canonicalSelf.data.id === viewerId
   const desktopHostEnabled = isDesktop()
-  const [desktopBootBlocking, setDesktopBootBlocking] = useState(false)
+  const [desktopBootBlocking, setDesktopBootBlocking] = useState(desktopHostEnabled)
   const runtimeBootBlocking = desktopHostEnabled && desktopBootBlocking
   const [stallRetry, setStallRetry] = useState(0)
   const bootMeasuredRef = useRef(false)
@@ -261,29 +261,29 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
       onlineAccount={onlineAccount}
       pathname={pathname}
       onBlockingChange={setDesktopBootBlocking}
+      loadControl={{
+        active: true,
+        fallback: <CommunitySessionPendingFrame pathname={pathname} />,
+      }}
     />
   ) : null
 
-  if (runtimeBootBlocking) {
-    return desktopBootHost
+  const handleReload = () => {
+    reportOnlineRetryAction("community_shell_bootstrap", "reload", bootstrapContext)
+    window.location.reload()
+  }
+  const handleRetry = () => {
+    reportOnlineRetryAction("community_shell_bootstrap", "try_again", bootstrapContext)
+    setStallRetry(value => value + 1)
+    void refetch()
   }
 
-  if (!selfReady) {
-    const failed = bootstrapFailed
-    const handleReload = () => {
-      reportOnlineRetryAction("community_shell_bootstrap", "reload", bootstrapContext)
-      window.location.reload()
-    }
-    const handleRetry = () => {
-      reportOnlineRetryAction("community_shell_bootstrap", "try_again", bootstrapContext)
-      setStallRetry(value => value + 1)
-      void refetch()
-    }
-    return (
-      <>
-        {desktopBootHost}
+  return (
+    <>
+      {desktopBootHost}
+      {runtimeBootBlocking ? null : !selfReady ? (
         <CommunitySessionPendingFrame pathname={pathname}>
-          {failed ? <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-8" role="alert">
+          {bootstrapFailed ? <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-8" role="alert">
             <p>Could not load your profile.</p>
             {projection.isError
               ? <Button size="lg" onClick={handleReload}>Reload</Button>
@@ -295,18 +295,15 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
                 : <Button size="lg" disabled={isFetching} onClick={handleRetry}>Try again</Button>}
           </div> : undefined}
         </CommunitySessionPendingFrame>
-      </>
-    )
-  }
-
-  return (
-    <>
-      {desktopBootHost}
-      <PerfTraceBootstrap />
-      <CommunityWsReconnectBoundary>
-        <OwnerServerDeleteRouteGuard />
-        {children}
-      </CommunityWsReconnectBoundary>
+      ) : (
+        <>
+          <PerfTraceBootstrap />
+          <CommunityWsReconnectBoundary>
+            <OwnerServerDeleteRouteGuard />
+            {children}
+          </CommunityWsReconnectBoundary>
+        </>
+      )}
     </>
   )
 }
