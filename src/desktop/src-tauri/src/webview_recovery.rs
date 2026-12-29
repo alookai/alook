@@ -2057,11 +2057,11 @@ mod platform {
     use super::{
         crash_recovery_state, handle_browser_process_exited_with, handle_process_terminated,
         recovery_url, windows_recovers, BrowserRecoveryAction, CrashRecoveryAction,
-        ProcessFailureKind, WINDOWS_MAIN_RECREATE_IN_PROGRESS,
+        ProcessFailureKind, Url, WINDOWS_MAIN_RECREATE_IN_PROGRESS,
     };
     use std::sync::atomic::Ordering;
     use std::time::Instant;
-    use tauri::{window::WindowBuilder, AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+    use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
     struct RecreateMainGuard;
 
@@ -2071,7 +2071,7 @@ mod platform {
         }
     }
 
-    struct KeeperWindowGuard(Option<tauri::Window>);
+    struct KeeperWindowGuard(Option<WebviewWindow>);
 
     impl Drop for KeeperWindowGuard {
         fn drop(&mut self) {
@@ -2128,29 +2128,32 @@ mod platform {
         let owner = app.clone();
         if app
             .run_on_main_thread(move || {
-                // Keep a hidden non-WebView window alive while destroying and rebuilding "main"
-                // so the event loop stays active without registering a global exit blocker.
+                // Clear dead environment first, then keep a hidden window alive during rebuild.
+                crate::windows_startup::clear_cached_environment();
+                let blank = WebviewUrl::External(Url::parse("about:blank").expect("blank url"));
                 let keeper = KeeperWindowGuard(
-                    WindowBuilder::new(&owner, "recovery-keeper")
+                    WebviewWindowBuilder::new(&owner, "recovery-keeper", blank)
                         .visible(false)
                         .skip_taskbar(true)
                         .decorations(false)
                         .inner_size(1.0, 1.0)
+                        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
                         .build()
                         .ok(),
                 );
-                let mut saved_pos = None;
-                let mut saved_size = None;
-                let mut was_maximized = false;
-                let mut was_visible = true;
-                if let Some(old) = owner.get_webview_window("main") {
-                    saved_pos = old.outer_position().ok();
-                    saved_size = old.inner_size().ok();
-                    was_maximized = old.is_maximized().unwrap_or(false);
-                    was_visible = old.is_visible().unwrap_or(true);
-                    let _ = old.destroy();
-                }
-                crate::windows_startup::clear_cached_environment();
+                let (saved_pos, saved_size, was_maximized, was_visible) = owner
+                    .get_webview_window("main")
+                    .map(|old| {
+                        let state = (
+                            old.outer_position().ok(),
+                            old.inner_size().ok(),
+                            old.is_maximized().unwrap_or(false),
+                            old.is_visible().unwrap_or(true),
+                        );
+                        let _ = old.destroy();
+                        state
+                    })
+                    .unwrap_or((None, None, false, true));
                 let rebuild_app = owner.clone();
                 tauri::async_runtime::spawn(async move {
                     for _ in 0..20 {
@@ -2172,7 +2175,7 @@ mod platform {
                                 .app
                                 .windows
                                 .iter()
-                                .find(|window| window.label == "main")
+                                .find(|w| w.label == "main")
                                 .cloned()
                             else {
                                 crate::commands::show_startup_initialization_error(&main_app);
@@ -2182,11 +2185,8 @@ mod platform {
                             config.url = WebviewUrl::External(target_url);
                             config.visible = was_visible;
                             let built = WebviewWindowBuilder::from_config(&main_app, &config)
-                                .and_then(|builder| {
-                                    builder
-                                        .on_new_window(|_, _| {
-                                            tauri::webview::NewWindowResponse::Deny
-                                        })
+                                .and_then(|b| {
+                                    b.on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
                                         .build()
                                 });
                             let Ok(window) = built else {

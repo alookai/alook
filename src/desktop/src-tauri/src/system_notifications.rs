@@ -180,9 +180,9 @@ const WINDOWS_AUMID_REG_SUBKEY: &str = r"Software\Classes\AppUserModelId\ai.aloo
 const WINDOWS_AUMID_DISPLAY_NAME: &str = "Alook";
 #[cfg(any(windows, test))]
 const MAX_WINDOWS_TOAST_HANDLES: usize = 64;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 const MACOS_AUTH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 const MACOS_OP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 #[cfg(any(target_os = "macos", test))]
 const MACOS_AUTH_GRANTED_TTL: std::time::Duration = std::time::Duration::from_secs(60);
