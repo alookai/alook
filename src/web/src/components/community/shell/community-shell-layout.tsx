@@ -26,6 +26,7 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
 import { useStaggeredMobileBackground } from "@/hooks/use-deferred-mount"
+import { useDesktopSidebarResizeHandle } from "@/hooks/community/use-desktop-sidebar-resize-handle"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import type { CommunitySurface } from "@/lib/community/navigation/community-route"
 import { cn } from "@/lib/utils"
@@ -463,78 +464,15 @@ export function CommunityShellLayout({
     })
   }, [applyDesktopSidebarWidth, onLayoutChanged, setDesktopSidebarResizing])
 
-  useLayoutEffect(() => {
-    if (focused) return
-    const onDoubleClick = (event: MouseEvent) => {
-      const resizeHandle = resizeHandleRef.current
-      if (!resizeHandle) return
-      const rect = resizeHandle.getBoundingClientRect()
-      const hitPadding = 10
-      if (
-        event.clientX >= rect.left - hitPadding
-        && event.clientX <= rect.right + hitPadding
-        && event.clientY >= rect.top
-        && event.clientY <= rect.bottom
-      ) persistDoubleClickReset()
-    }
-    document.addEventListener("dblclick", onDoubleClick, true)
-    const resizeHandle = breakpoint === "desktop" ? resizeHandleRef.current : null
-    if (!resizeHandle) {
-      return () => document.removeEventListener("dblclick", onDoubleClick, true)
-    }
-    let keyTimer: number | null = null
-    const endResize = () => {
-      if (keyTimer !== null) {
-        clearTimeout(keyTimer)
-        keyTimer = null
-      }
-      setDesktopSidebarResizing(false)
-    }
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target
-      let hit = target instanceof Node && resizeHandle.contains(target)
-      if (!hit && target instanceof Node && shellBodyRef.current?.contains(target)) {
-        const rect = resizeHandle.getBoundingClientRect()
-        const hitPadding = event.pointerType === "touch" ? 16 : 6
-        hit = rect.height > 0
-          && event.clientX >= rect.left - hitPadding
-          && event.clientX <= rect.right + hitPadding
-          && event.clientY >= rect.top
-          && event.clientY <= rect.bottom
-      }
-      if (!hit) return
-      setDesktopSidebarResizing(true)
-      window.addEventListener("pointerup", endResize, { once: true })
-      window.addEventListener("pointercancel", endResize, { once: true })
-      window.addEventListener("blur", endResize, { once: true })
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.key === "ArrowLeft"
-        || event.key === "ArrowRight"
-        || event.key === "Home"
-        || event.key === "End"
-      ) {
-        setDesktopSidebarResizing(true)
-        if (keyTimer !== null) clearTimeout(keyTimer)
-        keyTimer = window.setTimeout(endResize, 150)
-      }
-    }
-    document.addEventListener("pointerdown", onPointerDown, true)
-    resizeHandle.addEventListener("keydown", onKeyDown, true)
-    resizeHandle.addEventListener("blur", endResize)
-    return () => {
-      document.removeEventListener("dblclick", onDoubleClick, true)
-      if (keyTimer !== null) clearTimeout(keyTimer)
-      document.removeEventListener("pointerdown", onPointerDown, true)
-      resizeHandle.removeEventListener("keydown", onKeyDown, true)
-      resizeHandle.removeEventListener("blur", endResize)
-      window.removeEventListener("pointerup", endResize)
-      window.removeEventListener("pointercancel", endResize)
-      window.removeEventListener("blur", endResize)
-      setDesktopSidebarResizing(false)
-    }
-  }, [breakpoint, focused, persistDoubleClickReset, setDesktopSidebarResizing])
+  useDesktopSidebarResizeHandle({
+    focused,
+    breakpoint,
+    resizeHandleRef,
+    sidebarPanelRef,
+    shellBodyRef,
+    persistDoubleClickReset,
+    setDesktopSidebarResizing,
+  })
 
   useLayoutEffect(() => {
     if (focused) return

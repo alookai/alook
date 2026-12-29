@@ -6,6 +6,7 @@ import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import * as themeStyles from "@/lib/theme/theme-styles"
+import * as surfaceContinuityMotion from "@/hooks/use-surface-continuity-motion"
 import { resolveSidebarRailOrderIndex, ShellFrameView } from "./shell-frame-view"
 import { clearLoadedDmRoute, registerLoadedDmRoute } from "./dm-route-cache"
 import { DmRoute } from "@/components/community/channels/dm/dm-route"
@@ -1535,6 +1536,138 @@ describe("ShellFrameView", () => {
       view.unmount()
       rectSpy.mockRestore()
       matchMediaSpy.mockRestore()
+    }
+  })
+
+  it("isolates live home attention inside ShellServerRail when CommunityDbProvider is mounted", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const registry = createCommunityDbRegistry(client, "user-a")
+    await registry.preload()
+    const { writeCommunityCollectionRows } = await import("@/lib/community-db/write")
+    await writeCommunityCollectionRows(
+      registry,
+      "attentionScopes",
+      [{
+        scopeId: "dm-live",
+        channelId: "dm-live",
+        serverId: null,
+        parentChannelId: null,
+        ordinaryUnread: true,
+        lastUnreadSeq: 3,
+        lastAttentionSeq: 3,
+        attentionCount: 4,
+      }],
+      (row) => row.scopeId,
+    )
+    const baseProps = {
+      ...extensionProps,
+      breakpoint: "desktop" as const,
+      routeCommitted: true,
+      rail: {
+        ...rail,
+        railProps: {
+          ...rail.railProps,
+          servers: [],
+          homeUnread: false,
+          homeUnreadCount: 0,
+        },
+      },
+      inbox,
+      profile,
+      sidebar: () => createElement("sidebar-content"),
+      checkpoint: committedCheckpoint("/c/channels/s1/c1", "detail"),
+    }
+    const view = render(createElement(
+      QueryClientProvider,
+      { client },
+      createElement(
+        CommunityDbProvider,
+        { registry },
+        createElement(ShellFrameView, baseProps, createElement("main", null, "Channel")),
+      ),
+    ))
+    try {
+      await waitFor(() => {
+        const latest = latestProps(mocks.railProps)
+        expect(latest.homeUnread).toBe(true)
+        expect(latest.homeUnreadCount).toBe(4)
+      })
+    } finally {
+      view.unmount()
+      await registry.cleanup()
+      client.clear()
+    }
+  })
+
+  it("recomputes mainSurfaceKey after communityDb hydrates a thread parentChannelId without stale memoization", async () => {
+    const motionSpy = vi.spyOn(surfaceContinuityMotion, "useSurfaceContinuityMotion")
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const registry = createCommunityDbRegistry(client, "user-a")
+    await registry.preload()
+    const { writeCommunityCollectionRows } = await import("@/lib/community-db/write")
+    const { canonicalChannelRow } = await import("@/lib/community-db/schema")
+    const { channelResourceFixture } = await import("@/test/community-resource-fixtures")
+    const checkpoint = committedCheckpoint("/c/channels/s1/th-child", "detail")
+    const baseProps = {
+      ...extensionProps,
+      breakpoint: "desktop" as const,
+      routeCommitted: true,
+      rail,
+      inbox,
+      profile,
+      sidebar: () => createElement("sidebar-content"),
+      checkpoint,
+    }
+    const view = render(createElement(
+      QueryClientProvider,
+      { client },
+      createElement(
+        CommunityDbProvider,
+        { registry },
+        createElement(ShellFrameView, baseProps, createElement("main", null, "Thread")),
+      ),
+    ))
+    try {
+      const mainCallsBefore = motionSpy.mock.calls.filter(
+        ([opts]) => opts.surfaceKey.startsWith("server-conversation:"),
+      )
+      expect(mainCallsBefore.at(-1)?.[0].surfaceKey).toBe("server-conversation:s1:th-child")
+
+      await writeCommunityCollectionRows(
+        registry,
+        "channels",
+        [
+          canonicalChannelRow(channelResourceFixture({
+            id: "th-child",
+            type: "thread",
+            serverId: "s1",
+            parentChannelId: "ch-parent",
+            name: "Child Thread",
+          })),
+        ],
+        (row) => row.id,
+      )
+      motionSpy.mockClear()
+
+      view.rerender(createElement(
+        QueryClientProvider,
+        { client },
+        createElement(
+          CommunityDbProvider,
+          { registry },
+          createElement(ShellFrameView, baseProps, createElement("main", null, "Thread")),
+        ),
+      ))
+
+      const mainCallsAfter = motionSpy.mock.calls.filter(
+        ([opts]) => opts.surfaceKey.startsWith("server-conversation:"),
+      )
+      expect(mainCallsAfter.at(-1)?.[0].surfaceKey).toBe("server-conversation:s1:ch-parent")
+    } finally {
+      motionSpy.mockRestore()
+      view.unmount()
+      await registry.cleanup()
+      client.clear()
     }
   })
 })

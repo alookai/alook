@@ -1,5 +1,12 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
+import {
+  collectGpuCssDeclHazards,
+  LAYOUT_PROPERTIES,
+  matchesFilePatterns,
+} from './css-gpu-rules.mjs'
+
+export { LAYOUT_PROPERTIES, matchesFilePatterns }
 
 export function isProductionCssFile(relPath) {
   return !/(?:^|\/)(?:node_modules|dist|\.next|out|test|tests|__tests__|test-runtime|test-integration|e2e|e2e-ui|__mocks__|fixtures|stories)(?:\/|$)|\.(?:test|spec|stories)\.css$/i.test(relPath)
@@ -356,70 +363,7 @@ function parseDeclarations(bodyText, bodyStartOffset, fullClean) {
 
 const BROAD_TRANSITION_ALL_PROPS = new Set(['all'])
 export const NON_COMPOSITED_TRANSITION_PROPERTIES = new Set([
-  'height',
-  'width',
-  'min-height',
-  'max-height',
-  'min-width',
-  'max-width',
-  'block-size',
-  'inline-size',
-  'min-block-size',
-  'max-block-size',
-  'min-inline-size',
-  'max-inline-size',
-  'grid-template-rows',
-  'grid-template-columns',
-  'padding',
-  'padding-top',
-  'padding-right',
-  'padding-bottom',
-  'padding-left',
-  'padding-block',
-  'padding-block-start',
-  'padding-block-end',
-  'padding-inline',
-  'padding-inline-start',
-  'padding-inline-end',
-  'margin',
-  'margin-top',
-  'margin-right',
-  'margin-bottom',
-  'margin-left',
-  'margin-block',
-  'margin-block-start',
-  'margin-block-end',
-  'margin-inline',
-  'margin-inline-start',
-  'margin-inline-end',
-  'inset',
-  'inset-block',
-  'inset-block-start',
-  'inset-block-end',
-  'inset-inline',
-  'inset-inline-start',
-  'inset-inline-end',
-  'top',
-  'right',
-  'bottom',
-  'left',
-  'flex',
-  'flex-basis',
-  'flex-grow',
-  'flex-shrink',
-  'gap',
-  'row-gap',
-  'column-gap',
-  'border-width',
-  'border-top-width',
-  'border-right-width',
-  'border-bottom-width',
-  'border-left-width',
-  'border-block-width',
-  'border-inline-width',
-  'font-size',
-  'line-height',
-  'letter-spacing',
+  ...LAYOUT_PROPERTIES,
   'filter',
   '-webkit-filter',
   'backdrop-filter',
@@ -680,6 +624,9 @@ export function analyzeCssContent(filePath, content, options = {}) {
   const rootHasRe = buildRootHasRegex(options.extraRootHasSelectors ?? [])
   const hotListPatterns = options.hotListSelectorPatterns ?? []
   const hotListLabel = options.hotListLabel ?? 'hot virtualized list rows'
+  const scrollListCardFilePatterns = options.scrollListCardFilePatterns ?? []
+  const listRowSelectorPatterns = options.listRowSelectorPatterns ?? []
+  const isScrollListCardFile = matchesFilePatterns(filePath, scrollListCardFilePatterns)
   const legacyKeyframes = new Set(options.legacyNonCompositedKeyframes ?? [])
   const legacyTransitionBudget =
     options._legacyTransitionBudget instanceof Map
@@ -784,6 +731,18 @@ export function analyzeCssContent(filePath, content, options = {}) {
         ) {
           ruleMaskDecl = decl
         }
+        collectGpuCssDeclHazards({
+          decl,
+          filePath,
+          rule,
+          ruleSelector,
+          isScrollListCardFile,
+          hotListPatterns,
+          listRowSelectorPatterns,
+          matchesSelector: matchesHotListSelector,
+          stripImportantSuffix,
+          hazards,
+        })
         if (decl.property === 'transition' || decl.property === 'transition-property') {
           const props = extractTransitionProperties(decl.property, decl.value)
           const offendingAll = props.filter(p => BROAD_TRANSITION_ALL_PROPS.has(p))

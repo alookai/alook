@@ -359,3 +359,112 @@ test('detects css-masked-backdrop-blur across dark/attr splits without element f
     [['css-masked-backdrop-blur', '.cardHalo']],
   )
 })
+
+test('detects css-will-change-layout-prop, css-scroll-list-backdrop-blur, and css-list-row-permanent-will-change', () => {
+  const layoutCss = `
+.indicator { will-change: transform, height; }
+.box { will-change: width, top, left; }
+.logical { will-change: padding-block, margin-inline, inset-block-start; }
+.ok { will-change: transform, opacity; }
+.reset { will-change: auto; }
+@media (prefers-reduced-motion: reduce) {
+  .ignored { will-change: height; }
+}
+`
+  const layoutRes = analyzeCssContent('ui/dialog.module.css', layoutCss)
+  assert.deepEqual(
+    layoutRes.hazards.map(h => [h.ruleId, h.selector, h.offendingProperties]),
+    [
+      ['css-will-change-layout-prop', '.indicator', ['height']],
+      ['css-will-change-layout-prop', '.box', ['left', 'top', 'width']],
+      ['css-will-change-layout-prop', '.logical', ['inset-block-start', 'margin-inline', 'padding-block']],
+    ],
+  )
+
+  const blurCss = `
+.surface { backdrop-filter: blur(14px) saturate(135%); }
+.webkitSurface { -webkit-backdrop-filter: blur(8px); }
+.zeroBlur { backdrop-filter: blur(0px); }
+.mixedBlur { backdrop-filter: blur(0px) blur(12px); }
+.fullscreenBackdrop { backdrop-filter: blur(10px); }
+.fullscreenBackdrop, .sneakyCard { backdrop-filter: blur(10px); }
+`
+  const blurRes = analyzeCssContent('ui/messages/media/artifact-card.module.css', blurCss, {
+    scrollListCardFilePatterns: ['ui/messages/media/'],
+  })
+  assert.deepEqual(
+    blurRes.hazards.map(h => [h.ruleId, h.selector]),
+    [
+      ['css-scroll-list-backdrop-blur', '.surface'],
+      ['css-scroll-list-backdrop-blur', '.webkitSurface'],
+      ['css-scroll-list-backdrop-blur', '.mixedBlur'],
+      ['css-scroll-list-backdrop-blur', '.fullscreenBackdrop, .sneakyCard'],
+    ],
+  )
+
+  const rowCss = `
+.following-bots-working-bar { will-change: transform, opacity; }
+[data-index] { will-change: transform; }
+[data-folder-motion="true"] > [data-index] { will-change: transform; }
+[data-folder-motion="false"] > [data-index] { will-change: transform; }
+.list-row[data-active="false"] { will-change: transform; }
+.list-row[data-open="false"] { will-change: transform; }
+.list-row[data-visible="false"] { will-change: transform; }
+.list-row[data-reduced-motion="true"] { will-change: transform; }
+.list-row:not(:hover) { will-change: transform; }
+.list-row:not([data-dragging="true"]) { will-change: transform; }
+.list-row:not(:is(.x, [data-dragging="true"])) { will-change: transform; }
+.list-row:not([data-label="a)b"]) { will-change: transform; }
+.list-row:not(.disabled):hover { will-change: transform; }
+.list-row:not(.disabled)[data-dragging="true"] { will-change: transform; }
+.list-row:active { will-change: transform; }
+`
+  const rowRes = analyzeCssContent('ui/sidebar.css', rowCss, {
+    listRowSelectorPatterns: ['following-bots-working-bar', '[data-index]', 'list-row'],
+  })
+  assert.deepEqual(
+    rowRes.hazards.map(h => [h.ruleId, h.selector]),
+    [
+      ['css-list-row-permanent-will-change', '.following-bots-working-bar'],
+      ['css-list-row-permanent-will-change', '[data-index]'],
+      ['css-list-row-permanent-will-change', '[data-folder-motion="false"] > [data-index]'],
+      ['css-list-row-permanent-will-change', '.list-row[data-active="false"]'],
+      ['css-list-row-permanent-will-change', '.list-row[data-open="false"]'],
+      ['css-list-row-permanent-will-change', '.list-row[data-visible="false"]'],
+      ['css-list-row-permanent-will-change', '.list-row[data-reduced-motion="true"]'],
+      ['css-list-row-permanent-will-change', '.list-row:not(:hover)'],
+      ['css-list-row-permanent-will-change', '.list-row:not([data-dragging="true"])'],
+      ['css-list-row-permanent-will-change', '.list-row:not(:is(.x, [data-dragging="true"]))'],
+      ['css-list-row-permanent-will-change', '.list-row:not([data-label="a)b"])'],
+    ],
+  )
+
+  const nestedCss = `
+.list-row {
+  & > span { will-change: transform; }
+  &:not(:hover) > em { will-change: opacity; }
+  .child { will-change: transform; }
+  &:hover > strong { will-change: transform; }
+}
+.list-row[data-dragging="true"] {
+  & > span { will-change: transform; }
+}
+@media (hover: hover) {
+  .other, .list-row {
+    & > b { will-change: transform; }
+  }
+}
+`
+  const nestedRes = analyzeCssContent('ui/sidebar-nested.css', nestedCss, {
+    listRowSelectorPatterns: ['list-row'],
+  })
+  assert.deepEqual(
+    nestedRes.hazards.map(h => [h.ruleId, h.selector]),
+    [
+      ['css-list-row-permanent-will-change', '.list-row > span'],
+      ['css-list-row-permanent-will-change', '.list-row:not(:hover) > em'],
+      ['css-list-row-permanent-will-change', '.list-row .child'],
+      ['css-list-row-permanent-will-change', '.other > b, .list-row > b'],
+    ],
+  )
+})

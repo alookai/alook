@@ -45,6 +45,7 @@ import type { UserBarExtensionState } from "./user-bar/user-bar-extension-state"
 import { resolveCommunityUserBarClearancePx } from "./shell-frame-geometry"
 import type { OpenProfile } from "../social/profile-types"
 import { useRunningOwnedBots } from "@/hooks/community/use-running-owned-bots"
+import { useHomeRailAttentionProjection } from "@/lib/community-db/home-rail-projection"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { usePreloadServerThemePacks } from "@/hooks/use-preload-server-theme-packs"
 import { useServerThemeScope } from "@/lib/theme/theme-scope"
@@ -210,7 +211,7 @@ export function ShellFrameView({
   const desktopTabs = useOptionalDesktopTabActions()
   const focused = slotId !== null || awaitingDesktopSlot
   const contentHref = checkpoint.main.kind === "keep" ? checkpoint.targetHref : checkpoint.main.href
-  const modulePlan = resolveCommunityModulePlan(contentHref)
+  const modulePlan = useMemo(() => resolveCommunityModulePlan(contentHref), [contentHref])
   const targetSidebar = modulePlan.sidebar
   const sidebarMotionRef = useRef<HTMLDivElement>(null)
   const mainMotionRef = useRef<HTMLDivElement>(null)
@@ -263,7 +264,6 @@ export function ShellFrameView({
     startOpacity: 0.4,
     enabled: breakpoint === "desktop" && mainKind !== "target-skeleton",
   })
-  const { runningBots } = useRunningOwnedBots()
   const inboxActive = userBarExtension.active === "inbox"
   const inboxElement = useMemo(() => (
     inboxActive
@@ -297,8 +297,7 @@ export function ShellFrameView({
     id: profile.currentUser.id,
     name: profile.currentUser.name,
     avatar: profile.currentUser.avatar,
-    runningBotCount: runningBots.length,
-  }), [profile.currentUser.avatar, profile.currentUser.id, profile.currentUser.name, runningBots.length])
+  }), [profile.currentUser.avatar, profile.currentUser.id, profile.currentUser.name])
   const isInitial = breakpoint === "unknown"
   const profileInExtension = userBarExtension.active === "profile"
     && profile.profile?.data.userId === profile.currentUser.id
@@ -525,13 +524,12 @@ export function ShellFrameView({
       main={mainElement}
       userBarClearancePx={userBarClearancePx}
       userBar={(
-        <UserBar
+        <ShellUserBar
           breakpoint={breakpoint}
           user={user}
           onOpenProfile={onUserBarOpenProfile}
           onEditProfile={profile.openUserSettings}
           inboxBar={inboxBarElement}
-          hasUnread={false}
           inboxOpen={inboxActive}
           inboxOpening={inboxOpening}
           onInboxOpenChange={onUserBarInboxOpenChange}
@@ -548,6 +546,21 @@ export function ShellFrameView({
 const EMPTY_RAIL_SERVERS: ReturnType<typeof useShellRailController>["railProps"]["servers"] = []
 const wrapRailLowerSection = (content: React.ReactNode) => <RailLowerMenu>{content}</RailLowerMenu>
 
+const ShellUserBar = memo(function ShellUserBar({
+  user,
+  inboxBar,
+  ...props
+}: Omit<React.ComponentProps<typeof UserBar>, "hasUnread" | "user"> & {
+  user: { id: string; name: string; avatar: string }
+}) {
+  const { runningBots } = useRunningOwnedBots()
+  const userWithBots = useMemo(
+    () => ({ ...user, runningBotCount: runningBots.length }),
+    [runningBots.length, user],
+  )
+  return <UserBar {...props} user={userWithBots} inboxBar={inboxBar} hasUnread={false} />
+})
+
 const ShellServerRail = memo(function ShellServerRail({
   railProps,
   breakpoint,
@@ -559,13 +572,18 @@ const ShellServerRail = memo(function ShellServerRail({
   bottomInset?: number
   footer: React.ReactNode
 }) {
+  const communityDb = useOptionalCommunityDbRegistry()
   const hasServers = Array.isArray(railProps.servers)
+  const useLiveHomeAttention = hasServers && Boolean(communityDb)
   const liveHrefs = useCommunityRailHrefs(hasServers ? railProps.servers : EMPTY_RAIL_SERVERS, breakpoint, hasServers)
+  const liveHomeAttention = useHomeRailAttentionProjection(useLiveHomeAttention)
   return (
     <ServerRail
       {...railProps}
       homeHref={hasServers ? liveHrefs.homeHref : railProps.homeHref}
       serverHrefs={hasServers ? liveHrefs.serverHrefs : railProps.serverHrefs}
+      homeUnread={useLiveHomeAttention ? liveHomeAttention.unread : railProps.homeUnread}
+      homeUnreadCount={useLiveHomeAttention ? liveHomeAttention.count : railProps.homeUnreadCount}
       bottomInset={bottomInset}
       footer={footer}
       renderLowerSection={wrapRailLowerSection}

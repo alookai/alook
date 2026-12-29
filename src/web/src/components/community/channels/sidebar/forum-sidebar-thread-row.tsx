@@ -106,7 +106,7 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
     passive: thread.passiveUnread === true,
   })
   const trailingFadeClass = showLeaveButton
-    ? "isolate will-change-[opacity] opacity-100 transition-opacity duration-170 delay-40 ease-continuity group-hover/thread-row:opacity-0 group-hover/thread-row:duration-110 group-hover/thread-row:delay-0 group-focus-within/thread-row:opacity-0 group-focus-within/thread-row:duration-110 group-focus-within/thread-row:delay-0 motion-reduce:transition-none"
+    ? "isolate opacity-100 transition-opacity duration-170 delay-40 ease-continuity group-hover/thread-row:opacity-0 group-hover/thread-row:duration-110 group-hover/thread-row:delay-0 group-focus-within/thread-row:opacity-0 group-focus-within/thread-row:duration-110 group-focus-within/thread-row:delay-0 motion-reduce:transition-none"
     : undefined
   const rowProps = {
     style: { height: FORUM_SIDEBAR_ROW_HEIGHT },
@@ -187,9 +187,9 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
             data-slot="forum-sidebar-thread-leave"
             data-testid={tid.forumSidebarThreadLeave(thread.id)}
             onClick={handleLeaveClick}
-            className="pointer-events-none isolate will-change-[opacity] size-6 rounded-md text-muted-foreground opacity-0 transition-opacity duration-100 delay-0 ease-continuity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:duration-120 focus-visible:delay-0 group-hover/thread-row:pointer-events-auto group-hover/thread-row:opacity-100 group-hover/thread-row:duration-170 group-hover/thread-row:delay-35 group-focus-within/thread-row:pointer-events-auto group-focus-within/thread-row:opacity-100 group-focus-within/thread-row:duration-120 group-focus-within/thread-row:delay-0 max-sm:after:hidden motion-reduce:transition-none"
+            className="pointer-events-none isolate size-6 rounded-md text-muted-foreground opacity-0 transition-opacity duration-100 delay-0 ease-continuity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:duration-120 focus-visible:delay-0 group-hover/thread-row:pointer-events-auto group-hover/thread-row:opacity-100 group-hover/thread-row:duration-170 group-hover/thread-row:delay-35 group-focus-within/thread-row:pointer-events-auto group-focus-within/thread-row:opacity-100 group-focus-within/thread-row:duration-120 group-focus-within/thread-row:delay-0 max-sm:after:hidden motion-reduce:transition-none"
           >
-            <span className="inline-flex will-change-transform scale-85 transition-transform duration-100 delay-0 ease-continuity group-hover/thread-row:scale-100 group-hover/thread-row:duration-170 group-hover/thread-row:delay-35 group-focus-within/thread-row:scale-100 group-focus-within/thread-row:duration-120 group-focus-within/thread-row:delay-0 motion-reduce:scale-100 motion-reduce:transition-none">
+            <span className="inline-flex scale-85 transition-transform duration-100 delay-0 ease-continuity group-hover/thread-row:scale-100 group-hover/thread-row:duration-170 group-hover/thread-row:delay-35 group-focus-within/thread-row:scale-100 group-focus-within/thread-row:duration-120 group-focus-within/thread-row:delay-0 motion-reduce:scale-100 motion-reduce:transition-none">
               <X className="size-3.5" />
             </span>
           </IconButton>

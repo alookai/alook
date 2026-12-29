@@ -179,7 +179,6 @@
   pointer-events: none;
   transition: opacity 150ms ease;
   background: var(--popover) !important;
-  backdrop-filter: blur(4px);
   border: 1px solid var(--border) !important;
   border-radius: 0.5rem !important;
   color: var(--popover-foreground) !important;

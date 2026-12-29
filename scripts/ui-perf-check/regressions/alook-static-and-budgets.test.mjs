@@ -146,6 +146,89 @@ export function NewCard() {
   )
 })
 
+test('Alook WKWebView GPU rules catch will-change layout props, scroll-list blur, and permanent row will-change', () => {
+  const badIndicatorCss = `.activeIndicator { will-change: transform, height; }`
+  const indicatorRes = analyzeCssContent(
+    'src/web/src/components/community/shell/quick-switcher-dialog.module.css',
+    badIndicatorCss,
+    alookConfig.css,
+  )
+  assert.deepEqual(
+    indicatorRes.hazards.map(h => [h.ruleId, h.offendingProperties]),
+    [['css-will-change-layout-prop', ['height']]],
+  )
+
+  const badArtifactCss = `.surface { backdrop-filter: blur(14px) saturate(135%); }`
+  const artifactRes = analyzeCssContent(
+    'src/web/src/components/community/messages/media/open-artifact-card.module.css',
+    badArtifactCss,
+    alookConfig.css,
+  )
+  assert.deepEqual(artifactRes.hazards.map(h => h.ruleId), ['css-scroll-list-backdrop-blur'])
+
+  const badRowCss = `
+.following-bots-working-bar { will-change: transform, opacity; }
+.following-bots-working-bar:not(:hover) { will-change: transform; }
+[data-folder-motion="true"] > [data-index] { will-change: transform; }
+`
+  const rowCssRes = analyzeCssContent('src/web/src/app/community-preview.css', badRowCss, alookConfig.css)
+  assert.deepEqual(rowCssRes.hazards.map(h => h.ruleId), [
+    'css-list-row-permanent-will-change',
+    'css-list-row-permanent-will-change',
+  ])
+
+  const badRowTsx = `
+export function ThreadRow({ showLeave, isDragging }: { showLeave: boolean; isDragging: boolean }) {
+  const trailingClass = showLeave ? "isolate will-change-[opacity] opacity-100" : undefined
+  return (
+    <div className={isDragging && "will-change-transform"}>
+      <span className={trailingClass} />
+      <button className="isolate will-change-transform [will-change:height]" />
+      <em className={!isDragging && showLeave && "will-change-transform"} />
+    </div>
+  )
+}
+`
+  const rowTsRes = analyzeSourceContent(
+    'src/web/src/components/community/channels/sidebar/forum-sidebar-thread-row.tsx',
+    badRowTsx,
+    alookConfig.source,
+  )
+  assert.deepEqual(
+    rowTsRes.hazards.map(h => [h.ruleId, h.classToken]),
+    [
+      ['css-list-row-permanent-will-change', 'will-change-[opacity]'],
+      ['css-list-row-permanent-will-change', 'will-change-transform'],
+      ['css-will-change-layout-prop', '[will-change:height]'],
+      ['css-list-row-permanent-will-change', '[will-change:height]'],
+      ['css-list-row-permanent-will-change', 'will-change-transform'],
+    ],
+  )
+
+  const cardTsxRes = analyzeSourceContent(
+    'src/web/src/components/community/messages/media/open-artifact-card.tsx',
+    'export const C = () => (\n' +
+      '  <div className="backdrop-blur-md [backdrop-filter:blur(12px)]" style={{ willChange: "height" }} />\n' +
+      ')',
+    alookConfig.source,
+  )
+  assert.deepEqual(
+    cardTsxRes.hazards.map(h => [h.ruleId, h.classToken]),
+    [
+      ['css-scroll-list-backdrop-blur', 'backdrop-blur-md'],
+      ['css-scroll-list-backdrop-blur', '[backdrop-filter:blur(12px)]'],
+      ['css-will-change-layout-prop', 'style:willChange=height'],
+    ],
+  )
+
+  const sheetTsxRes = analyzeSourceContent(
+    'src/web/src/components/community/messages/media/open-artifact-sheet.tsx',
+    'export const S = () => <div className="backdrop-blur-xs" />',
+    alookConfig.source,
+  )
+  assert.deepEqual(sheetTsxRes.hazards, [])
+})
+
 test('Alook surface-inventory enforces community overlays, /c routes, and frozen ceilings', () => {
   assert.equal(ALL_DECLARED_SURFACES.length, 28)
   assert.equal(LEGACY_BACKLOG_HARD_CEILING, 47)
