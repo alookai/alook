@@ -106,7 +106,9 @@ function readConversationSummaryColumns(db: SqliteStatementDb): Set<string> {
   return columns;
 }
 
-export function agyConfiguredGeminiDir(env: NodeJS.ProcessEnv): string | undefined {
+export function agyConfiguredGeminiDir(
+  env: Readonly<Record<string, string | undefined>>,
+): string | undefined {
   return readEnvCaseInsensitive(env, "GEMINI_HOME")
     || readEnvCaseInsensitive(env, "AGY_GEMINI_DIR")
     || readEnvCaseInsensitive(env, "GEMINI_DIR");
@@ -121,7 +123,7 @@ export function agyStateHome(env: NodeJS.ProcessEnv, cwd: string, homeOverride?:
   return resolve(cwd, configured?.replace(/^~(?=[/\\]|$)/, home) || join(home, ".gemini"));
 }
 
-export function agyAppDataDir(env: NodeJS.ProcessEnv): string {
+export function agyAppDataDir(env: Readonly<Record<string, string | undefined>>): string {
   return readEnvCaseInsensitive(env, "AGY_APP_DATA_DIR") || DEFAULT_AGY_APP_DATA_DIR;
 }
 

@@ -66,6 +66,12 @@ function codeInputPrompt(poolId: MachineAccountPoolId) {
   return poolId === "devin" ? CODE_INPUT_PROMPTS.devin : poolId === "opencode" ? CODE_INPUT_PROMPTS.opencode : CODE_INPUT_PROMPTS.default
 }
 
+function distinctAccountEmail(account: MachineAccountSummary): string | null {
+  const email = account.email?.trim()
+  if (!email) return null
+  return email.toLowerCase() === account.label.trim().toLowerCase() ? null : email
+}
+
 function AccountStatusLine({ account, isActive, autoSwitchEnabled, canAutoSwitch, thresholdPercent, reactiveOnly }: {
   account: MachineAccountSummary; isActive: boolean; autoSwitchEnabled: boolean; canAutoSwitch: boolean; thresholdPercent: number; reactiveOnly: boolean
 }) {
@@ -102,14 +108,33 @@ function AccountStatusLine({ account, isActive, autoSwitchEnabled, canAutoSwitch
     }
     return <span className="truncate text-xs text-muted-foreground">Ready</span>
   }
+  const planName = account.quota?.status === "available" ? account.quota.planName?.trim() || null : null
+  const planPrefix = planName ? (
+    <>
+      <span data-slot="runtime-account-plan" className="max-w-32 shrink-0 truncate text-muted-foreground">
+        {planName}
+      </span>
+      <span aria-hidden="true" className="text-muted-foreground/55">·</span>
+    </>
+  ) : null
   const limit = accountPrimaryLimit(account)
-  if (!limit) return <span className="truncate text-xs text-muted-foreground">Quota unavailable</span>
+  if (!limit) {
+    const unavailable = <span className="truncate text-xs text-muted-foreground">Quota unavailable</span>
+    if (!planPrefix) return unavailable
+    return (
+      <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+        {planPrefix}
+        {unavailable}
+      </span>
+    )
+  }
   const pct = remainingPercent(limit)
   const switchingSoon = isAccountInCooldown(account) || (canAutoSwitch && autoSwitchEnabled && pct <= thresholdPercent && (isActive || pct <= Math.max(thresholdPercent, 5)))
   const rawReset = resetLabel(limit)
   const countdown = rawReset === "Reset unavailable" ? null : rawReset.replace(/^Resets/, "resets")
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-xs">
+      {planPrefix}
       <QuotaRing remainingPct={pct} className="size-3.5 shrink-0" />
       <span className={cn("shrink-0 font-medium tabular-nums", quotaTextTone(pct, thresholdPercent))}>
         <span className="font-mono">{pct}%</span> left
@@ -288,6 +313,7 @@ export function MachineRuntimeAccountsSection({
             const canMove = sortedAccounts.length > 1
             const isRenaming = renamingId === account.id
             const showMenu = canMove || !account.isDefault
+            const displayEmail = distinctAccountEmail(account)
             const menuButton = (
               <Button
                 type="button" variant="ghost" size="icon-xs" disabled={disabled}
@@ -352,7 +378,23 @@ export function MachineRuntimeAccountsSection({
                     </span>
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate text-sm font-medium text-foreground">{account.label}</span>
+                        <span
+                          className={cn(
+                            "truncate text-sm font-medium text-foreground",
+                            displayEmail && "shrink-0",
+                          )}
+                          style={displayEmail ? { maxWidth: "50%" } : undefined}
+                        >
+                          {account.label}
+                        </span>
+                        {displayEmail ? (
+                          <span
+                            data-slot="runtime-account-email"
+                            className="min-w-0 truncate text-xs text-muted-foreground"
+                          >
+                            {displayEmail}
+                          </span>
+                        ) : null}
                         {canAutoSwitch && pool.autoSwitchEnabled ? <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">#{index + 1}</span> : null}
                         {isActive && canMove ? <span className="shrink-0 rounded-full bg-primary/12 px-1.5 py-0.5 text-xs leading-none font-medium text-primary dark:bg-primary/25 dark:text-foreground">Active</span> : null}
                       </span>

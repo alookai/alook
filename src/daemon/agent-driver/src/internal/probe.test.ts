@@ -5,6 +5,7 @@ import { describe, it, expect, vi } from "vitest";
 import { execFileSync } from "child_process";
 import {
   assertSafeWindowsShellArgs,
+  quoteWindowsShimCommand,
   SAFE_MODEL_ARG_RE,
   extractWindowsShimTargets,
   resolveCommandOnPath,
@@ -706,6 +707,12 @@ describe("Windows shim paths with spaces", () => {
       expect(SAFE_MODEL_ARG_RE.test(bad)).toBe(false);
     }
     expect(() => assertSafeWindowsShellArgs("C:\\tools\\claude.cmd", ["--settings", '{"fastMode":true}'])).not.toThrow();
+    expect(quoteWindowsShimCommand("C:\\Program Files\\agy.cmd", "win32")).toBe('"C:\\Program Files\\agy.cmd"');
+    expect(quoteWindowsShimCommand("C:\\Tools(x86)\\a;b,c=d\\agy.bat", "win32"))
+      .toBe('"C:\\Tools(x86)\\a;b,c=d\\agy.bat"');
+    expect(quoteWindowsShimCommand("C:\\tools\\agy.cmd", "win32")).toBe("C:\\tools\\agy.cmd");
+    expect(quoteWindowsShimCommand("C:\\Tools(x86)\\agy.exe", "win32")).toBe("C:\\Tools(x86)\\agy.exe");
+    expect(quoteWindowsShimCommand("/opt/Tools(x86)/agy.cmd", "linux")).toBe("/opt/Tools(x86)/agy.cmd");
   });
 
   it("fails closed in probeCommandVersion and probeCommandOutput on win32 .cmd/.bat shims with shell metacharacters", () => {

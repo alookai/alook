@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CodexEventNormalizer } from "./normalizer.js";
+import { resolveCodexHomeRootFromEnv } from "./home.js";
+import { CodexEventNormalizer, getObservedCodexAccountEmail, setObservedCodexAccountEmail } from "./normalizer.js";
 import { readCodexQuota } from "./quota.js";
 
 const tmpDirs: string[] = [];
@@ -101,6 +102,8 @@ describe("readCodexQuota", () => {
       cleanup,
     });
 
+    expect(getObservedCodexAccountEmail(codexHome)).toBe("a@example.test");
+
     expect(result).toMatchObject({
       status: "available",
       planName: "Pro",
@@ -129,15 +132,34 @@ describe("readCodexQuota", () => {
     expect(spawn).not.toHaveBeenCalled();
   });
 
-  it("returns null when OPENAI_API_KEY is configured", async () => {
+  it("returns null and clears observed email when OPENAI_API_KEY or CODEX_API_KEY is configured", async () => {
+    const codexHome = makeTmp();
+    setObservedCodexAccountEmail(codexHome, "stale@example.test");
     const spawn = vi.fn();
     const result = await readCodexQuota({
       command: "/usr/local/bin/codex",
-      env: { OPENAI_API_KEY: "sk-api-key" },
+      env: { codex_home: codexHome, openai_api_key: "sk-api-key" },
       spawn: spawn as never,
     });
     expect(result).toBeNull();
     expect(spawn).not.toHaveBeenCalled();
+    expect(getObservedCodexAccountEmail(codexHome)).toBeUndefined();
+
+    setObservedCodexAccountEmail(codexHome, "stale2@example.test");
+    expect(await readCodexQuota({
+      command: "/usr/local/bin/codex",
+      env: { CODEX_HOME: codexHome, CODEX_API_KEY: "sk-codex-key" },
+      spawn: spawn as never,
+    })).toBeNull();
+    expect(getObservedCodexAccountEmail(codexHome)).toBeUndefined();
+    expect(resolveCodexHomeRootFromEnv({ codex_home: "~/custom-codex" }, { defaultHomeDir: codexHome }))
+      .toBe(join(codexHome, "custom-codex"));
+    expect(resolveCodexHomeRootFromEnv({}, { defaultHomeDir: codexHome }))
+      .toBe(join(codexHome, ".codex"));
+    for (const bad of ["invalid email", "@default", "@example.com", "user@", "@"]) {
+      setObservedCodexAccountEmail(codexHome, bad);
+      expect(getObservedCodexAccountEmail(codexHome)).toBeUndefined();
+    }
   });
 
   it("isolates sourceEpoch across distinct CODEX_HOME accounts", async () => {
@@ -206,17 +228,23 @@ describe("readCodexQuota", () => {
 
     if (live?.kind !== "telemetry" || live.name !== "rate_limits") throw new Error("missing live");
     expect(probed?.sourceEpoch).toBe(live.quota.sourceEpoch);
+    expect(getObservedCodexAccountEmail(codexHome)).toBe("sync@example.test");
+    normalizer.normalizeLine(JSON.stringify({ method: "account/updated", params: {} }));
+    expect(getObservedCodexAccountEmail(codexHome)).toBeUndefined();
   });
 
   it("handles auth.json API key, RPC unauthorized/provider errors, and premature exit cleanly", async () => {
     const apiKeyHome = makeTmp();
+    setObservedCodexAccountEmail(apiKeyHome, "stale-file@example.test");
     writeFileSync(join(apiKeyHome, "auth.json"), JSON.stringify({ OPENAI_API_KEY: "sk-file-key" }));
     await expect(readCodexQuota({ command: "/usr/local/bin/codex", env: { CODEX_HOME: apiKeyHome }, spawn: vi.fn() as never })).resolves.toBeNull();
+    expect(getObservedCodexAccountEmail(apiKeyHome)).toBeUndefined();
 
     const oauthHome = makeTmp();
     writeFileSync(join(oauthHome, "auth.json"), JSON.stringify({ tokens: { access_token: "tok-err" } }));
 
-    // Unauthorized RPC error on account/read
+    // Unauthorized RPC error on account/read clears cached observed email
+    setObservedCodexAccountEmail(oauthHome, "stale-rpc@example.test");
     const unauth = await readCodexQuota({
       command: "/usr/local/bin/codex",
       env: { CODEX_HOME: oauthHome },
@@ -227,6 +255,24 @@ describe("readCodexQuota", () => {
       cleanup: async () => {},
     });
     expect(unauth).toMatchObject({ status: "error", code: "unauthorized", retryable: false });
+    expect(getObservedCodexAccountEmail(oauthHome)).toBeUndefined();
+
+    // Unauthorized 401/403 on account/rateLimits/read also clears observed email
+    const rateLimitUnauth = await readCodexQuota({
+      command: "/usr/local/bin/codex",
+      env: { CODEX_HOME: oauthHome },
+      spawn: vi.fn(() => createFakeCodexProcess((msg, emitStdout) => {
+        if (msg.method === "initialize") emitStdout({ id: msg.id, result: {} });
+        else if (msg.method === "account/read") {
+          emitStdout({ id: msg.id, result: { account: { type: "chatgpt", email: "revoked@example.test" } } });
+        } else if (msg.method === "account/rateLimits/read") {
+          emitStdout({ id: msg.id, error: { code: 403, message: "forbidden" } });
+        }
+      })) as never,
+      cleanup: async () => {},
+    });
+    expect(rateLimitUnauth).toMatchObject({ status: "error", code: "unauthorized", retryable: false });
+    expect(getObservedCodexAccountEmail(oauthHome)).toBeUndefined();
 
     // Provider error on account/rateLimits/read
     const provErr = await readCodexQuota({

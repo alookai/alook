@@ -2435,13 +2435,15 @@ describe("createDaemon — terminal usage shutdown contract", () => {
 
   it("does not block daemon.stop() on a pending background provider quota poll", async () => {
     const quota = makeGate<null>();
-    const reader = vi.fn(() => quota.promise);
+    const reader = vi.fn((_backend: string) => quota.promise);
     try {
       await withContract(
         { runtimeReport: [{ id: "claude", status: "healthy" }], providerQuotaReader: reader },
         "claude",
         async (ctx) => {
-          await vi.waitFor(() => expect(reader).toHaveBeenCalledWith("claude"));
+          await vi.waitFor(() =>
+            expect(reader.mock.calls.some(([calledBackend]) => calledBackend === "claude")).toBe(true),
+          );
           await expect(Promise.race([
             ctx.daemon.stop().then(() => "stopped"),
             sleep(2_000).then(() => "timed_out"),

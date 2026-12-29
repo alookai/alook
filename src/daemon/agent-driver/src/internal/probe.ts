@@ -293,7 +293,7 @@ function needsWindowsShimShell(command: string, platform: NodeJS.Platform): bool
 }
 
 export function quoteWindowsShimCommand(command: string, platform: NodeJS.Platform = process.platform): string {
-  return needsWindowsShimShell(command, platform) && /\s/.test(command) ? `"${command}"` : command;
+  return needsWindowsShimShell(command, platform) && /[\s(),;=]/.test(command) ? `"${command}"` : command;
 }
 
 /**

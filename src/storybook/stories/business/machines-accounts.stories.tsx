@@ -48,10 +48,11 @@ const STUDIO_LINUX: MachineSummary = {
   ],
 }
 
-function quota(remainingPct: number, resetMins: number): ProviderQuotaObservation {
+function quota(remainingPct: number, resetMins: number, planName?: string): ProviderQuotaObservation {
   return {
     status: "available",
     sourceEpoch: `demo-${remainingPct}`,
+    ...(planName ? { planName } : {}),
     freshForSeconds: 300,
     limits: [{
       bucket: {
@@ -73,21 +74,92 @@ const SIGN_IN_FLOW: NonNullable<MachineAccountPoolState["loginFlow"]> = {
   userCode: "K7M9-4X2P",
 }
 
-function buildSnapshots(kind: "single" | "single-signin" | "multi-signin" | "multi" | "low-quota"): Record<string, MachineAccountsSnapshot> {
+function buildSnapshots(
+  kind: "single" | "single-signin" | "multi-signin" | "multi" | "low-quota",
+): Record<string, MachineAccountsSnapshot> {
   const studio: MachineAccountsSnapshot = {
     revision: 1,
-    pools: [{ poolId: "claude", activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(81, 211) }] }],
+    pools: [{
+      poolId: "claude",
+      activeAccountId: null,
+      autoSwitchEnabled: false,
+      switchThresholdPercent: 5,
+      accounts: [{
+        id: "default",
+        label: "Default",
+        email: "lin@acme.dev",
+        isDefault: true,
+        order: 0,
+        status: "ready",
+        quota: quota(81, 211, "Pro"),
+      }],
+    }],
   }
   if (kind === "single" || kind === "single-signin") {
     return {
       [WORK_MACBOOK.id]: {
         revision: 1,
         pools: [
-          { poolId: "claude", activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(74, 121) }], ...(kind === "single-signin" ? { loginFlow: SIGN_IN_FLOW } : {}) },
-          { poolId: "codex", activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(86, 181) }] },
-          { poolId: "agy", activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(85, 151) }] },
-          { poolId: "devin", activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready" }] },
-          { poolId: "opencode", activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready" }] },
+          {
+            poolId: "claude",
+            activeAccountId: null,
+            autoSwitchEnabled: false,
+            switchThresholdPercent: 5,
+            accounts: [{
+              id: "default",
+              label: "Default",
+              email: "lin@acme.dev",
+              isDefault: true,
+              order: 0,
+              status: "ready",
+              quota: quota(74, 121, "Max"),
+            }],
+            ...(kind === "single-signin" ? { loginFlow: SIGN_IN_FLOW } : {}),
+          },
+          {
+            poolId: "codex",
+            activeAccountId: null,
+            autoSwitchEnabled: false,
+            switchThresholdPercent: 5,
+            accounts: [{
+              id: "default",
+              label: "Default",
+              email: "lin.codex@acme.dev",
+              isDefault: true,
+              order: 0,
+              status: "ready",
+              quota: quota(86, 181, "Plus"),
+            }],
+          },
+          {
+            poolId: "agy",
+            activeAccountId: null,
+            autoSwitchEnabled: false,
+            switchThresholdPercent: 5,
+            accounts: [{
+              id: "default",
+              label: "Default",
+              email: "lin@gmail.com",
+              isDefault: true,
+              order: 0,
+              status: "ready",
+              quota: quota(85, 151),
+            }],
+          },
+          {
+            poolId: "devin",
+            activeAccountId: null,
+            autoSwitchEnabled: false,
+            switchThresholdPercent: 5,
+            accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready" }],
+          },
+          {
+            poolId: "opencode",
+            activeAccountId: null,
+            autoSwitchEnabled: false,
+            switchThresholdPercent: 5,
+            accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready" }],
+          },
         ],
       },
       [STUDIO_LINUX.id]: studio,
@@ -95,23 +167,116 @@ function buildSnapshots(kind: "single" | "single-signin" | "multi-signin" | "mul
   }
   const claudeAccounts: MachineAccountPoolState["accounts"] = kind === "low-quota"
     ? [
-        { id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(3, 35) },
-        { id: "work", label: "Work", isDefault: false, order: 1, status: "ready", quota: quota(84, 241) },
-        { id: "personal", label: "Personal", isDefault: false, order: 2, status: "auth_required" },
-        { id: "studio", label: "Studio", isDefault: false, order: 3, status: "error" },
+        {
+          id: "default",
+          label: "Default",
+          email: "lin@acme.dev",
+          isDefault: true,
+          order: 0,
+          status: "ready",
+          quota: quota(3, 35, "Max"),
+        },
+        {
+          id: "work",
+          label: "Work",
+          email: "work@acme.dev",
+          isDefault: false,
+          order: 1,
+          status: "ready",
+          quota: quota(84, 241, "Pro"),
+        },
+        {
+          id: "personal",
+          label: "personal@acme.dev",
+          email: "personal@acme.dev",
+          isDefault: false,
+          order: 2,
+          status: "auth_required",
+        },
+        { id: "studio", label: "Studio", email: "studio.ops@acme.dev", isDefault: false, order: 3, status: "error" },
       ]
     : [
-        { id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(74, 121) },
-        { id: "work", label: "Work", isDefault: false, order: 1, status: "ready", quota: quota(92, 241) },
-        { id: "personal", label: "Personal", isDefault: false, order: 2, status: "ready", quota: quota(48, 181) },
+        {
+          id: "default",
+          label: "Default",
+          email: "lin@acme.dev",
+          isDefault: true,
+          order: 0,
+          status: "ready",
+          quota: quota(74, 121, "Max"),
+        },
+        {
+          id: "work",
+          label: "Work",
+          email: "work@acme.dev",
+          isDefault: false,
+          order: 1,
+          status: "ready",
+          quota: quota(92, 241, "Pro"),
+        },
+        {
+          id: "personal",
+          label: "personal@acme.dev",
+          email: "personal@acme.dev",
+          isDefault: false,
+          order: 2,
+          status: "ready",
+          quota: quota(48, 181, "Pro"),
+        },
       ]
   return {
     [WORK_MACBOOK.id]: {
       revision: 3,
       pools: [
-        { poolId: "claude", activeAccountId: null, autoSwitchEnabled: true, switchThresholdPercent: 5, accounts: claudeAccounts, ...(kind === "multi-signin" ? { loginFlow: SIGN_IN_FLOW } : {}) },
-        { poolId: "codex", activeAccountId: null, autoSwitchEnabled: true, switchThresholdPercent: 10, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(61, 181) }, { id: "team", label: "Team", isDefault: false, order: 1, status: "ready", quota: quota(88, 271) }] },
-        { poolId: "agy", activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(85, 151) }] },
+        {
+          poolId: "claude",
+          activeAccountId: null,
+          autoSwitchEnabled: true,
+          switchThresholdPercent: 5,
+          accounts: claudeAccounts,
+          ...(kind === "multi-signin" ? { loginFlow: SIGN_IN_FLOW } : {}),
+        },
+        {
+          poolId: "codex",
+          activeAccountId: null,
+          autoSwitchEnabled: true,
+          switchThresholdPercent: 10,
+          accounts: [
+            {
+              id: "default",
+              label: "Default",
+              email: "lin.codex@acme.dev",
+              isDefault: true,
+              order: 0,
+              status: "ready",
+              quota: quota(61, 181, "Plus"),
+            },
+            {
+              id: "team",
+              label: "Team",
+              email: "team@acme.dev",
+              isDefault: false,
+              order: 1,
+              status: "ready",
+              quota: quota(88, 271, "Pro"),
+            },
+          ],
+        },
+        {
+          poolId: "agy",
+          activeAccountId: null,
+          autoSwitchEnabled: false,
+          switchThresholdPercent: 5,
+          accounts: [{
+            id: "default",
+            label: "Default",
+            email: "lin@gmail.com",
+            isDefault: true,
+            order: 0,
+            status: "ready",
+            quota: quota(85, 151),
+          }],
+        },
         {
           poolId: "devin", activeAccountId: "devin-work", autoSwitchEnabled: true, switchThresholdPercent: 5,
           accounts: [

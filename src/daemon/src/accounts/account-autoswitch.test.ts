@@ -482,8 +482,23 @@ describe("AccountAutoSwitchCoordinator", () => {
     await coordinator.notifyLoginCompleted("claude", "acc_1");
     expect(store.getState("claude").accounts[0]?.signedOutAt).toBeUndefined();
 
-    // Default-account quota read options omit accountKey to share cache/401 bucket with refreshMachineQuota
+    // Default-account quota read options omit accountKey to share cache/401 bucket with refreshMachineQuota,
+    // and only pass home when hostHomeDir differs from os.homedir() so real hosts keep builtin quota cache/backoff
     expect(coordinator.buildQuotaReadOptions("claude", null).accountKey).toBeUndefined();
+    expect(coordinator.buildQuotaReadOptions("claude", null).home).toBe(root);
+    store.switchAccount("claude", null);
+    expect(coordinator.resolveActiveQuotaReadTarget("claude")).toEqual({
+      kind: "active",
+      accountId: null,
+      readOptions: { home: root },
+    });
+    const defaultHostStore = new AccountStore({ alookHome: join(root, ".alook-host") });
+    const defaultHostCoordinator = new AccountAutoSwitchCoordinator({ store: defaultHostStore });
+    expect(defaultHostCoordinator.buildQuotaReadOptions("claude", null).home).toBeUndefined();
+    expect(defaultHostCoordinator.resolveActiveQuotaReadTarget("claude")).toEqual({
+      kind: "active",
+      accountId: null,
+    });
   });
 
   it("retries coalesced auto_rate_limit with unknown fallback when in-flight auto_threshold returns false", async () => {

@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
 import type { BuiltinBackendId, ProviderQuotaObservation } from "@alook/agent-driver";
 import { classifyDevinRateLimitError, readBuiltinProviderQuota, readCodexQuota, type QuotaReadOptions } from "@alook/agent-driver/host";
 import { isReactiveOnlyAccountPool } from "@alook/shared";
@@ -99,10 +101,18 @@ export class AccountAutoSwitchCoordinator {
     return Object.keys(patch.env).length > 0 ? applyAccountEnvToBase(baseEnv, patch) : null;
   }
 
+  private customHostHome(): string | undefined {
+    return resolve(this.opts.store.hostHomeDir) !== resolve(homedir())
+      ? this.opts.store.hostHomeDir
+      : undefined;
+  }
+
   buildQuotaReadOptions(pool: AccountPool, accountId: string | null): QuotaReadOptions {
     const baseEnv = sanitizeChildEnv(process.env);
     if (!accountId || accountId === DEFAULT_ACCOUNT_ID) {
-      return { env: this.resolveDefaultQuotaEnv(pool, baseEnv) ?? baseEnv };
+      const env = this.resolveDefaultQuotaEnv(pool, baseEnv) ?? baseEnv;
+      const home = this.customHostHome();
+      return home ? { env, home } : { env };
     }
     if (pool === "agy") assertAgyIsolationSupported(this.opts.getAgyVersion);
     return {
@@ -123,7 +133,13 @@ export class AccountAutoSwitchCoordinator {
     const activeId = this.opts.store.getActiveAccount(pool).accountId;
     if (!activeId) {
       const env = this.resolveDefaultQuotaEnv(pool, sanitizeChildEnv(process.env));
-      return env ? { kind: "active", accountId: null, readOptions: { env } } : { kind: "active", accountId: null };
+      const home = this.customHostHome();
+      const readOptions: QuotaReadOptions | undefined = env || home
+        ? { ...(env ? { env } : {}), ...(home ? { home } : {}) }
+        : undefined;
+      return readOptions
+        ? { kind: "active", accountId: null, readOptions }
+        : { kind: "active", accountId: null };
     }
     try { return { kind: "active", accountId: activeId, readOptions: this.buildQuotaReadOptions(pool, activeId) }; }
     catch { return { kind: "blocked" }; }
@@ -137,6 +153,10 @@ export class AccountAutoSwitchCoordinator {
   tagObservation(backend: BuiltinBackendId, raw: ProviderQuotaObservation, accountId?: string | null): ProviderQuotaObservation {
     const pool = backendToAccountPool(backend);
     return pool ? tagObservationForAccount(accountId !== undefined ? accountId : this.opts.store.getActiveAccount(pool).accountId, raw) : raw;
+  }
+
+  isPoolInstalled(pool: AccountPool): boolean {
+    return this.opts.isPoolInstalled ? this.opts.isPoolInstalled(pool) : true;
   }
 
   getCachedQuota(pool: AccountPool, accountId: string | null): CachedAccountQuota | null { return this.quotaCache.get(cacheKey(pool, accountId)) ?? null; }

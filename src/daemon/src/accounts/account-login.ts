@@ -1,20 +1,22 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { EventEmitter } from "node:events";
 import {
-  agySpawnSpec, isAgyVersionAtLeast, killProcessTree,
+  agyAppDataDir, agyConfiguredGeminiDir, agySpawnSpec, assertSafeWindowsShellArgs,
+  isAgyVersionAtLeast, killProcessTree, quoteWindowsShimCommand, readEnvCaseInsensitive,
   resolveClaudeCommand, resolveCliBinary, resolveCodexCommand,
   resolveSpawnSpec, scrubbedProbeEnv, spawnAgentProcess,
 } from "@alook/agent-driver/host";
 import type { MachineAccountLoginFlow, MachineAccountsErrorCode } from "@alook/shared";
-import { sanitizeChildEnv } from "@alook/shared/child-env";
+import { readPathEnv, sanitizeChildEnv } from "@alook/shared/child-env";
 import {
-  classifyLoginExitError, parseOpenCodeCredentialInput, sanitizeLoginDiagnostic,
-  validateAgyCreds, validateClaudeAuth, validateCodexAuth, validateDevinAuth,
-  validateOpenCodeAuthJson, writePrivateAtomic,
+  classifyLoginExitError, parseAgySignedInEmail, parseOpenCodeCredentialInput,
+  resolveHomeSubdir, sanitizeLoginDiagnostic, validateAgyCreds, validateClaudeAuth, validateCodexAuth,
+  validateDevinAuth, validateOpenCodeAuthJson, writePrivateAtomic,
 } from "./account-credentials.js";
 import {
   applyAccountEnvToBase, buildPoolIsolationEnv, linkClaudeUserExtras,
@@ -33,7 +35,6 @@ const DEVICE_CODE_RE = /(?<![A-Za-z0-9-])(?=[A-Z0-9-]*[A-Z])[A-Z0-9]{4}-[A-Z0-9]
 const NEEDS_CODE_RE = /(?:paste|enter|input|submit).{0,40}(?:code|token|api[ _-]?key|url|callback)|authorization code/i;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const OPENCODE_AUTH_URL = "https://opencode.ai/auth";
-const AGY_SIGNED_IN_EMAIL_RE = /Signed in as\s+([^\s()]+@[^\s()]+)/i;
 const MAX_STDERR_TAIL_CHARS = 2_048;
 
 export interface LoginChildProcess extends EventEmitter {
@@ -49,6 +50,11 @@ export interface LoginChildProcess extends EventEmitter {
 }
 
 type LoginSpawnFn = (command: string, args: string[], options: { cwd?: string; env: NodeJS.ProcessEnv; shell?: boolean }) => LoginChildProcess;
+type StatusCommandFn = (
+  command: string,
+  args: string[],
+  options: { encoding: "utf8"; timeout: number; shell: boolean; windowsHide: boolean; env: NodeJS.ProcessEnv },
+) => Promise<{ stdout: string; stderr: string }>;
 type LoginErr = { ok: false; code: MachineAccountsErrorCode; error: string };
 
 interface ActiveLogin {
@@ -99,6 +105,8 @@ export class AccountLoginManager {
     terminateProcess?: (child: LoginChildProcess) => Promise<void> | void;
     probeAgyVersion?: () => Promise<string | null> | string | null;
     readAgyLoginEmail?: (stagingDir: string, env: NodeJS.ProcessEnv) => Promise<string | undefined> | string | undefined;
+    readDefaultAgyLoginEmail?: (env: NodeJS.ProcessEnv) => Promise<string | undefined> | string | undefined;
+    execStatusCommand?: StatusCommandFn;
     readClaudeKeychain?: (serviceName: string) => Promise<string | null> | string | null;
     detectSystemProxy?: () => Promise<Record<string, string>>;
     resolveCommand?: (pool: AccountPool) => string | undefined;
@@ -141,20 +149,10 @@ export class AccountLoginManager {
     };
     this.readAgyLoginEmail = async (stagingDir, env) => {
       if (opts.readAgyLoginEmail) return opts.readAgyLoginEmail(stagingDir, env);
-      const spec = this.resolvePoolSpawn("agy", ["--gemini_dir", stagingDir, "--app_data_dir", "antigravity-cli", "login", "--status"]);
-      if (!spec) return undefined;
-      try {
-        const res = await execFileAsync(spec.command, spec.args, {
-          encoding: "utf8",
-          timeout: 3_000,
-          shell: spec.shell,
-          windowsHide: true,
-          env: scrubbedProbeEnv(undefined, env),
-        });
-        return AGY_SIGNED_IN_EMAIL_RE.exec(res.stdout)?.[1]?.trim();
-      } catch {
-        return undefined;
-      }
+      return this.runAgyLoginStatus(
+        ["--gemini_dir", stagingDir, "--app_data_dir", agyAppDataDir(env), "login", "--status"],
+        env,
+      );
     };
     this.readClaudeKeychain = opts.readClaudeKeychain ?? (async (service) => {
       try { return (await execFileAsync("security", ["find-generic-password", "-s", service, "-w"], { encoding: "utf8", timeout: 3_000, env: scrubbedProbeEnv() })).stdout.trim() || null; }
@@ -164,8 +162,61 @@ export class AccountLoginManager {
 
   probeAgyVersion(): Promise<string | null> { return this.probeAgy(); }
 
-  private resolvePoolSpawn(pool: AccountPool, args: string[]): { command: string; args: string[]; shell: boolean } | null {
-    const deps = { homeDir: this.hostHomeDir };
+  private async runAgyLoginStatus(args: string[], env: NodeJS.ProcessEnv): Promise<string | undefined> {
+    const safeEnv = sanitizeChildEnv(env);
+    const pathVal = readPathEnv(safeEnv);
+    const resolveEnv: NodeJS.ProcessEnv = pathVal !== undefined ? { ...safeEnv, PATH: pathVal } : safeEnv;
+    const spec = this.resolvePoolSpawn("agy", args, resolveEnv);
+    if (!spec) return undefined;
+    try {
+      let command = spec.command;
+      let execArgs = spec.args;
+      if (spec.shell) {
+        assertSafeWindowsShellArgs(spec.command, spec.args);
+        if (spec.args.some((arg) => arg.includes('"'))) return undefined;
+        command = quoteWindowsShimCommand(spec.command, this.platform);
+        execArgs = spec.args.map((arg) =>
+          arg.length === 0 || /[\s(),;=]/.test(arg) ? `"${arg.replace(/(\\+)$/, "$1$1")}"` : arg,
+        );
+      }
+      const res = await (this.opts.execStatusCommand ?? execFileAsync)(command, execArgs, {
+        encoding: "utf8",
+        timeout: 3_000,
+        shell: spec.shell,
+        windowsHide: true,
+        env: scrubbedProbeEnv({ AGY_CLI_DISABLE_AUTO_UPDATE: "true" }, resolveEnv),
+      });
+      return parseAgySignedInEmail(res.stdout) ?? parseAgySignedInEmail(res.stderr);
+    } catch {
+      return undefined;
+    }
+  }
+
+  async readDefaultAgyLoginEmail(env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {
+    if (this.opts.readDefaultAgyLoginEmail) return this.opts.readDefaultAgyLoginEmail(env);
+    const rawGeminiHome = agyConfiguredGeminiDir(env);
+    const rawAppDataDir = readEnvCaseInsensitive(env, "AGY_APP_DATA_DIR");
+    const hasExplicitSlot = Boolean(rawGeminiHome || rawAppDataDir);
+    if (!hasExplicitSlot && resolve(this.hostHomeDir) !== resolve(homedir())) return undefined;
+    const args = hasExplicitSlot
+      ? [
+          "--gemini_dir",
+          resolveHomeSubdir(rawGeminiHome, this.hostHomeDir, ".gemini"),
+          "--app_data_dir",
+          agyAppDataDir(env),
+          "login",
+          "--status",
+        ]
+      : ["login", "--status"];
+    return this.runAgyLoginStatus(args, env);
+  }
+
+  private resolvePoolSpawn(
+    pool: AccountPool,
+    args: string[],
+    env?: NodeJS.ProcessEnv,
+  ): { command: string; args: string[]; shell: boolean } | null {
+    const deps = { homeDir: this.hostHomeDir, ...(env ? { env } : {}) };
     if (this.opts.resolveCommand) {
       const custom = this.opts.resolveCommand(pool);
       return custom ? resolveSpawnSpec(pool, args, custom, deps, this.platform) : null;
@@ -241,7 +292,8 @@ export class AccountLoginManager {
 
       const baseArgs = pool === "claude" ? ["auth", "login", "--claudeai"]
         : pool === "codex" ? ["login", "-c", "cli_auth_credentials_store=file", "--device-auth"]
-        : pool === "agy" ? ["--gemini_dir", prep.stagingDir!, "--app_data_dir", "antigravity-cli", "login", "--no-browser"]
+        : pool === "agy"
+          ? ["--gemini_dir", prep.stagingDir!, "--app_data_dir", agyAppDataDir(prep.env), "login", "--no-browser"]
         : pool === "devin" ? ["auth", "login", "--force-manual-token-flow"]
         : ["auth", "list"];
       const spawnSpec = this.resolvePoolSpawn(pool, baseArgs);

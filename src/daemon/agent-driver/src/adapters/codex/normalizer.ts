@@ -8,9 +8,26 @@ import { tryParseJsonLine } from "../../internal/utils.js";
 type CodexQuotaScopeState = {
   generation: number;
   accountFingerprint: string | null;
+  accountEmail: string | null;
 };
 
 const codexQuotaScopes = new Map<string, CodexQuotaScopeState>();
+
+const ACCOUNT_EMAIL_RE = /^[^\s\u0000-\u001f\u007f]+@[^\s\u0000-\u001f\u007f]+$/;
+
+function normalizeCodexAccountEmail(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length <= 320 && ACCOUNT_EMAIL_RE.test(trimmed) ? trimmed : null;
+}
+
+export function getObservedCodexAccountEmail(scopeKey: string): string | undefined {
+  return codexQuotaScopes.get(scopeKey)?.accountEmail ?? undefined;
+}
+
+export function setObservedCodexAccountEmail(scopeKey: string, email: unknown): void {
+  getCodexQuotaScope(scopeKey).accountEmail = normalizeCodexAccountEmail(email);
+}
 
 export function codexAccountFingerprint(account: unknown): string {
   if (!account || typeof account !== "object") return "none";
@@ -25,7 +42,7 @@ export function getCodexQuotaScopeGeneration(scopeKey: string): number {
 function getCodexQuotaScope(scopeKey: string): CodexQuotaScopeState {
   let state = codexQuotaScopes.get(scopeKey);
   if (!state) {
-    state = { generation: 0, accountFingerprint: null };
+    state = { generation: 0, accountFingerprint: null, accountEmail: null };
     codexQuotaScopes.set(scopeKey, state);
   }
   return state;
@@ -81,6 +98,7 @@ function rotateCodexQuotaSource(scopeKey: string): void {
   const state = getCodexQuotaScope(scopeKey);
   state.generation += 1;
   state.accountFingerprint = null;
+  state.accountEmail = null;
 }
 
 function observeCodexAccount(scopeKey: string, result: any): void {
@@ -90,6 +108,7 @@ function observeCodexAccount(scopeKey: string, result: any): void {
     state.generation += 1;
   }
   state.accountFingerprint = fingerprint;
+  state.accountEmail = normalizeCodexAccountEmail(result?.account?.email);
 }
 
 function normalizeFileChangeInput(item: any): { path?: string } {
