@@ -1,9 +1,14 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { preconnect } from "react-dom"
 import { useQuery, type Query, type QueryClient } from "@tanstack/react-query"
-import { cancelAnalyticsTimer, startAnalyticsTimer, trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import {
+  cancelAnalyticsTimer,
+  markAnalyticsTimerPhase,
+  peekAnalyticsTimerToken,
+  trackAnalyticsEvent,
+} from "@/lib/analytics-foundation"
 import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import {
   applicationKey,
@@ -312,7 +317,10 @@ export function useAlookDocQuery(
       if (!pageId) throw new Error("No page selected")
       const inFlight = await consumeInFlightPrefetch(signal)
       assertApplicationOwner(token, signal)
-      if (inFlight) return inFlight
+      if (inFlight) {
+        markAnalyticsTimerPhase("page.open", "fetch_ready", pageId)
+        return inFlight
+      }
       const cached = options?.conditionalPoll ? owner.queryClient.getQueryData<AlookDocPayload>(queryKey) : undefined
       const result = await fetchDocContent(pageId, {
         signal,
@@ -320,17 +328,28 @@ export function useAlookDocQuery(
         ...(cached?.etag ? { ifNoneMatch: cached.etag, fallback: cached } : {}),
       })
       assertApplicationOwner(token, signal)
+      markAnalyticsTimerPhase("page.open", "fetch_ready", pageId)
       return result
     },
   }, owner.queryClient)
   useFinishAnalyticsTimerOnPaint("page.open", open && Boolean(query.data), pageId ?? undefined, {
+    matchId: pageId ?? undefined,
     waiting: open && !query.data && !query.isError,
+    chunkReady: open,
   })
-  useFinishAnalyticsTimerOnPaint("page.open", open && query.isError && !query.isFetching, pageId ?? undefined, { outcome: "error", errorCode: "doc_load_failed" })
+  useFinishAnalyticsTimerOnPaint("page.open", open && query.isError && !query.isFetching, pageId ?? undefined, {
+    matchId: pageId ?? undefined,
+    outcome: "error",
+    errorCode: "doc_load_failed",
+  })
   return query
 }
 
-export function useTrackPagePreview(activePageKey: string | null, pageType: string | undefined): void {
+export function useTrackPagePreview(
+  activePageKey: string | null,
+  pageType: string | undefined,
+  pageId?: string | null,
+): void {
   const trackedRef = useRef<string | null>(null)
   useEffect(() => {
     if (!activePageKey || !pageType) return
@@ -338,9 +357,13 @@ export function useTrackPagePreview(activePageKey: string | null, pageType: stri
       trackedRef.current = activePageKey
       trackAnalyticsEvent({ kind: "feature", name: "feature.use", surface: pageType, target: "page_preview" })
     }
-    startAnalyticsTimer("page.open", "page.open", { surface: pageType })
-    return () => cancelAnalyticsTimer("page.open")
   }, [activePageKey, pageType])
+  useLayoutEffect(() => {
+    if (!activePageKey) return
+    const token = peekAnalyticsTimerToken("page.open", pageId ?? undefined)
+    if (!token) return
+    return () => cancelAnalyticsTimer("page.open", token)
+  }, [activePageKey, pageId])
 }
 
 const validateSettledDirectViewer = (result: PageViewerTokenResponse) =>

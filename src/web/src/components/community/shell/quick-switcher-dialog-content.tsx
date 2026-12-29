@@ -863,7 +863,7 @@ export function QuickSwitcherDialogContent({
     "quick_switcher.open",
     open && rendered,
     openInNewTab ? "new_tab" : "palette",
-    { chunkReady: rendered },
+    { chunkReady: open && rendered },
   )
   const existingQueryClient = useContext(QueryClientContext)
   const [fallbackQueryClient] = useState(() => (existingQueryClient ? null : new QueryClient({ defaultOptions: { queries: { retry: false } } })))

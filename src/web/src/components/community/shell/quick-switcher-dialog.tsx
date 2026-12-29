@@ -46,10 +46,7 @@ function QuickSwitcherDialogLive({
       : null
   }, [])
 
-  useAnalyticsOpenTimer("quick_switcher.open", open, {
-    surface: openInNewTab ? "new_tab" : "palette",
-    target: quickSwitcherContentLazy.isLoaded() ? "warm" : "cold",
-  })
+  useAnalyticsOpenTimer("quick_switcher.open", open)
 
   const applyOpenChange = useCallback((nextOpen: boolean, nextOpenInNewTab = false) => {
     if (nextOpen) {

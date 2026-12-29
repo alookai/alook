@@ -23,7 +23,7 @@ import { preloadAlookSlidesSheetSurface } from "@/components/community/pages/alo
 import { preloadAlookDashboardSheetSurface } from "@/components/community/pages/alook-dashboard-sheet-lazy"
 import tn from "@/components/brand/technostalgia-community"
 import { cn } from "@/lib/utils"
-import { LazyOpenArtifactSheet, preloadOpenArtifactSheet } from "./open-artifact-lazy"
+import { LazyOpenArtifactSheet, preloadOpenArtifactSheet, startPageOpenTimer } from "./open-artifact-lazy"
 import styles from "./open-artifact-card.module.css"
 
 function PageFallbackSvg() {
@@ -229,6 +229,7 @@ export function OpenArtifactCard({
         cancelPrefetch()
         triggerImmediatePrefetch()
         const target = sourceMessageId ? { ...page, sourceMessageId } : page
+        if (onOpen) startPageOpenTimer(page)
         if (openPane && onOpen) {
           openPane({
             key: `page:${page.id}`,

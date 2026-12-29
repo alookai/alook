@@ -1,5 +1,7 @@
+import { useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { focusManager, onlineManager } from "@tanstack/react-query"
+import { parseAnalyticsEvent } from "@alook/shared/analytics"
 import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
@@ -13,7 +15,8 @@ import {
 import { HTML_PREVIEW_SANDBOX } from "@/lib/community/media/html-preview-policy"
 import { OPEN_ARTIFACT_SANDBOX } from "@/lib/community/media/open-artifact-policy"
 import { tid } from "@/lib/community/testids"
-import { MessageOpenArtifactCard } from "./open-artifact-card"
+import { MessageOpenArtifactCard, OpenArtifactCard } from "./open-artifact-card"
+import { startPageOpenTimer } from "./open-artifact-lazy"
 import { OpenArtifactSheet } from "./open-artifact-sheet"
 
 const themeState = vi.hoisted(() => ({ resolvedTheme: "light" as "light" | "dark" }))
@@ -773,6 +776,7 @@ describe("OpenArtifactSheet", () => {
     vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => { cb(0); return 1 }))
     vi.spyOn(apiClient, "apiFetch").mockResolvedValue(viewerTokenFixture("sig-open", { staticDirect: true }))
 
+    startPageOpenTimer(samplePage)
     const view = renderCommunity(<OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />)
     const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame))
     fireEvent.load(frame)
@@ -783,11 +787,14 @@ describe("OpenArtifactSheet", () => {
     })
 
     const slowPage = { ...samplePage, id: "pg_slow_timeout" }
+    startPageOpenTimer(slowPage)
     view.rerender(<OpenArtifactSheet page={slowPage} open onOpenChange={vi.fn()} />)
     await waitFor(() => screen.getByTestId(tid.openArtifactFrame))
     vi.useFakeTimers()
     try {
-      view.rerender(<OpenArtifactSheet page={{ ...slowPage, id: "pg_slow_timeout_2" }} open onOpenChange={vi.fn()} />)
+      const slowPage2 = { ...slowPage, id: "pg_slow_timeout_2" }
+      startPageOpenTimer(slowPage2)
+      view.rerender(<OpenArtifactSheet page={slowPage2} open onOpenChange={vi.fn()} />)
       await act(async () => { await vi.advanceTimersByTimeAsync(0) })
       await act(async () => { await vi.advanceTimersByTimeAsync(6_000) })
     } finally {
@@ -813,22 +820,28 @@ describe("OpenArtifactSheet", () => {
 
     const pageA = { ...samplePage, id: "pg_a" }
     const pageB = { ...samplePage, id: "pg_b" }
+    startPageOpenTimer(pageA)
     const view = renderCommunity(<OpenArtifactSheet page={pageA} open onOpenChange={vi.fn()} />)
     fireEvent.load(await waitFor(() => screen.getByTestId(tid.openArtifactFrame)))
 
+    startPageOpenTimer(pageB)
     view.rerender(<OpenArtifactSheet page={pageB} open onOpenChange={vi.fn()} />)
     await waitFor(() => expect((screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement).src).toContain("/b/"))
 
+    startPageOpenTimer(pageA)
     view.rerender(<OpenArtifactSheet page={pageA} open onOpenChange={vi.fn()} />)
     await waitFor(() => expect((screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement).src).toContain("/a/"))
     fireEvent.load(screen.getByTestId(tid.openArtifactFrame))
 
     view.rerender(<OpenArtifactSheet page={pageA} open={false} onOpenChange={vi.fn()} />)
+    startPageOpenTimer(pageA)
     view.rerender(<OpenArtifactSheet page={pageA} open onOpenChange={vi.fn()} />)
     fireEvent.load(await waitFor(() => screen.getByTestId(tid.openArtifactFrame)))
 
     apiSpy.mockRejectedValueOnce(new ApiError("Down", 503))
-    view.rerender(<OpenArtifactSheet page={{ ...samplePage, id: "pg_err" }} open onOpenChange={vi.fn()} />)
+    const errPage = { ...samplePage, id: "pg_err" }
+    startPageOpenTimer(errPage)
+    view.rerender(<OpenArtifactSheet page={errPage} open onOpenChange={vi.fn()} />)
     await waitFor(() => screen.getByTestId(tid.openArtifactRetry))
 
     flushAnalyticsEvents()
@@ -839,6 +852,63 @@ describe("OpenArtifactSheet", () => {
       ["ok", ""],
       ["error", "token_load_failed"],
     ])
+    resetAnalyticsFoundationForTests()
+  })
+
+  it("starts page.open synchronously on OpenArtifactCard click so child mount emits cold ui.span.fetch and ui.span.ui_paint", async () => {
+    resetAnalyticsFoundationForTests()
+    const sendBeacon = stubSendBeacon()
+    vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => { cb(0); return 1 }))
+    vi.spyOn(apiClient, "apiFetch").mockImplementation(async (url) => {
+      const id = String(url).includes("pg_card_b") ? "card-b" : "card-a"
+      return viewerTokenFixture(id, { staticDirect: true })
+    })
+
+    const pageA = { ...samplePage, id: "pg_card_a" }
+    const pageB = { ...samplePage, id: "pg_card_b" }
+
+    function CardToSheetHost() {
+      const [activePage, setActivePage] = useState<typeof samplePage | null>(null)
+      return (
+        <>
+          <OpenArtifactCard page={pageA} onOpen={(target) => setActivePage(target)} />
+          <OpenArtifactCard page={pageB} onOpen={(target) => setActivePage(target)} />
+          <OpenArtifactSheet
+            page={activePage}
+            open={Boolean(activePage)}
+            onOpenChange={(next) => { if (!next) setActivePage(null) }}
+          />
+        </>
+      )
+    }
+
+    const view = renderCommunity(<CardToSheetHost />)
+    fireEvent.click(screen.getByTestId(tid.openArtifactCard(pageA.id)))
+    fireEvent.load(await waitFor(() => screen.getByTestId(tid.openArtifactFrame)))
+    flushAnalyticsEvents()
+
+    const firstEvents = await readBeaconEvents(sendBeacon, 0)
+    const firstPerfNames = firstEvents
+      .filter((e) => e.name === "page.open" || String(e.name).startsWith("ui.span."))
+      .map((e) => e.name)
+    expect(firstPerfNames).toContain("page.open")
+    expect(firstPerfNames).toContain("ui.span.fetch")
+    expect(firstPerfNames).toContain("ui.span.ui_paint")
+    for (const evt of firstEvents) {
+      expect(parseAnalyticsEvent(evt)).not.toBeNull()
+    }
+
+    // Clicking page B while page A is mounted preserves page B's timer (page A cleanup must not cancel it).
+    sendBeacon.mockClear()
+    fireEvent.click(screen.getByTestId(tid.openArtifactCard(pageB.id)))
+    await waitFor(() => expect((screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement).src).toContain("/card-b/"))
+    fireEvent.load(screen.getByTestId(tid.openArtifactFrame))
+    flushAnalyticsEvents()
+    const secondEvents = await readBeaconEvents(sendBeacon)
+    expect(secondEvents.map((e) => e.name)).toEqual(
+      expect.arrayContaining(["page.open", "ui.span.fetch", "ui.span.ui_paint"]),
+    )
+    view.unmount()
     resetAnalyticsFoundationForTests()
   })
 

@@ -6,34 +6,21 @@ import {
   cancelAnalyticsTimer,
   finishAnalyticsTimer,
   markAnalyticsTimerPhase,
-  schedulePostPaintDoubleRaf,
-  startAnalyticsTimer,
+  peekAnalyticsTimerToken,
   trackAnalyticsEvent,
-  type AnalyticsTimerMeta,
 } from "@/lib/analytics-foundation"
 
-export function useAnalyticsOpenTimer(
-  key: string,
-  open: boolean,
-  meta?: AnalyticsTimerMeta,
-  enabled = true,
-): void {
+export function useAnalyticsOpenTimer(key: string, open: boolean, enabled = true): void {
   const prev = useRef(false)
-  const surface = meta?.surface
-  const target = meta?.target
   useLayoutEffect(() => {
     if (!enabled) {
       if (prev.current) cancelAnalyticsTimer(key)
       prev.current = false
       return
     }
-    if (open && !prev.current) {
-      startAnalyticsTimer(key, key, { surface, target, preserveIfPending: true })
-    } else if (!open && prev.current) {
-      cancelAnalyticsTimer(key)
-    }
+    if (!open && prev.current) cancelAnalyticsTimer(key)
     prev.current = open
-  }, [enabled, key, open, surface, target])
+  }, [enabled, key, open])
   useLayoutEffect(() => () => {
     if (enabled) cancelAnalyticsTimer(key)
   }, [enabled, key])
@@ -57,34 +44,26 @@ export function useFinishAnalyticsTimerOnPaint(
   const waiting = options?.waiting ?? false
   const chunkReady = options?.chunkReady ?? false
 
-  useEffect(() => {
-    if (chunkReady) markAnalyticsTimerPhase(key, "chunk_ready", matchId)
-  }, [chunkReady, key, matchId, depKey])
+  // Stamp phase readiness at render entry (before subtree render & DOM commit)
+  // so React render/commit cost is attributed to ui_paint rather than chunk/fetch.
+  if (chunkReady) markAnalyticsTimerPhase(key, "chunk_ready", matchId)
+  if (waiting) markAnalyticsTimerPhase(key, "fetch_start", matchId)
+  if (ready) markAnalyticsTimerPhase(key, "fetch_ready", matchId)
 
-  useEffect(() => {
-    if (waiting) markAnalyticsTimerPhase(key, "fetch_start", matchId)
-  }, [waiting, key, matchId, depKey])
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!ready) return
-    markAnalyticsTimerPhase(key, "fetch_ready", matchId)
+    const token = peekAnalyticsTimerToken(key, matchId)
+    if (!token) return
     const paintStartAt = analyticsNowMs()
-    const finish = (worstFrameMs?: number) => {
-      finishAnalyticsTimer(key, {
-        ...(outcome ? { outcome } : {}),
-        ...(errorCode ? { errorCode } : {}),
-        ...(matchId ? { matchId } : {}),
-        paintStartAt,
-        ...(worstFrameMs !== undefined ? { value: worstFrameMs } : {}),
-      })
-    }
-    try {
-      return schedulePostPaintDoubleRaf(({ worstFrameMs }) => {
-        finish(worstFrameMs)
-      }, paintStartAt)
-    } catch {
-      finish()
-    }
+    const claimed = finishAnalyticsTimer(key, {
+      ...(outcome ? { outcome } : {}),
+      ...(errorCode ? { errorCode } : {}),
+      ...(matchId ? { matchId } : {}),
+      afterPaint: true,
+      paintStartAt,
+    })
+    if (!claimed) return
+    return () => cancelAnalyticsTimer(key, token)
   }, [key, ready, depKey, outcome, errorCode, matchId])
 }
 export function useTrackPaywallHit(open: boolean, surface: "bot_limit" | "machine_limit"): void {

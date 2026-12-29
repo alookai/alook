@@ -46,7 +46,6 @@ export type AnalyticsTimerMeta = {
   target?: string
   entrySource?: string
   preserve?: string
-  preserveIfPending?: boolean
   matchId?: string
 }
 export type AnalyticsTimerPhase = "chunk_ready" | "fetch_start" | "fetch_ready"
@@ -64,10 +63,11 @@ type PendingTimer = {
   coldChunk?: boolean
   coldFetch?: boolean
 }
+type PendingRafEntry = { token: number; cancel: () => void }
 
 const buffer: NormalizedAnalyticsEvent[] = []
 const pendingTimers = new Map<string, PendingTimer>()
-const pendingRafs = new Map<string, () => void>()
+const pendingRafs = new Map<string, PendingRafEntry>()
 let timerSeq = 0
 let flushTimer: ReturnType<typeof setTimeout> | null = null
 let idleHandle: number | null = null
@@ -263,41 +263,44 @@ export function trackDailyActivePing(accountId: string, now?: number | Date): vo
 }
 
 function cancelPendingRaf(key: string): void {
-  const cancel = pendingRafs.get(key)
-  if (!cancel) return
+  const entry = pendingRafs.get(key)
+  if (!entry) return
   pendingRafs.delete(key)
   try {
-    cancel()
+    entry.cancel()
   } catch {}
 }
 
-export function schedulePostPaintDoubleRaf(
+function schedulePostPaintDoubleRaf(
   onPaint: (metrics: { frame1At: number; frame2At: number; worstFrameMs: number }) => void,
-  paintStartAt?: number,
+  onAbort: () => void,
+  paintStartAt: number,
 ): () => void {
-  const startAt = paintStartAt ?? analyticsNowMs()
-  if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
-    onPaint({ frame1At: startAt, frame2At: startAt, worstFrameMs: 0 })
-    return () => {}
-  }
   let raf1: number | null = null
   let raf2: number | null = null
   let cancelled = false
   raf1 = window.requestAnimationFrame(() => {
     raf1 = null
     if (cancelled) return
-    if (typeof document !== "undefined" && document.visibilityState === "hidden") return
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      onAbort()
+      return
+    }
     const frame1At = analyticsNowMs()
     try {
       raf2 = window.requestAnimationFrame(() => {
         raf2 = null
         if (cancelled) return
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+          onAbort()
+          return
+        }
         const frame2At = analyticsNowMs()
-        const worstFrameMs = Math.max(0, frame1At - startAt, frame2At - frame1At)
+        const worstFrameMs = Math.max(0, frame1At - paintStartAt, frame2At - frame1At)
         onPaint({ frame1At, frame2At, worstFrameMs })
       })
     } catch {
-      onPaint({ frame1At, frame2At: frame1At, worstFrameMs: Math.max(0, frame1At - startAt) })
+      onPaint({ frame1At, frame2At: frame1At, worstFrameMs: Math.max(0, frame1At - paintStartAt) })
     }
   })
   return () => {
@@ -322,6 +325,13 @@ function clampAnalyticsValue(raw: number | undefined): number | undefined {
   return Math.min(ANALYTICS_PUBLIC_MAX_VALUE, Math.max(0, Math.round(raw)))
 }
 
+export function peekAnalyticsTimerToken(key: string, matchId?: string): number {
+  const entry = pendingTimers.get(key)
+  if (!entry) return 0
+  if (entry.matchId && matchId !== entry.matchId) return 0
+  return entry.token
+}
+
 export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsTimerMeta): number {
   try {
     if (typeof window === "undefined" || !key || !name) return 0
@@ -330,10 +340,6 @@ export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsT
     const now = analyticsNowMs()
     for (const [k, e] of pendingTimers) if (now - e.startedAt > PENDING_TIMER_TTL_MS) pendingTimers.delete(k)
     const cur = pendingTimers.get(key)
-    if (cur && meta?.preserveIfPending && cur.name === name) {
-      if (meta.matchId && !cur.matchId) cur.matchId = meta.matchId
-      return cur.token
-    }
     if (meta?.preserve && cur?.name === name && cur.surface === meta.preserve) {
       if (meta.matchId && !cur.matchId) cur.matchId = meta.matchId
       return cur.token
@@ -362,29 +368,28 @@ export function markAnalyticsTimerPhase(
   phase: AnalyticsTimerPhase,
   matchId?: string,
 ): void {
-  try {
-    const entry = pendingTimers.get(key)
-    if (!entry) return
-    if (entry.matchId && matchId !== entry.matchId) return
-    const now = analyticsNowMs()
-    if (phase === "chunk_ready") {
-      entry.chunkReadyAt ??= now
-      if (entry.target === "cold") entry.coldChunk = true
-      return
-    }
-    if (phase === "fetch_start") {
-      entry.coldFetch = true
-      entry.fetchStartAt ??= now
-      if (!entry.target) entry.target = "cold"
-      return
-    }
-    if (entry.coldFetch) entry.fetchReadyAt ??= now
-  } catch {}
+  const entry = pendingTimers.get(key)
+  if (!entry) return
+  if (entry.matchId && matchId !== entry.matchId) return
+  const now = analyticsNowMs()
+  if (phase === "chunk_ready") {
+    entry.chunkReadyAt ??= now
+    if (entry.target === "cold") entry.coldChunk = true
+    return
+  }
+  if (phase === "fetch_start") {
+    entry.coldFetch = true
+    entry.fetchStartAt ??= now
+    if (!entry.target) entry.target = "cold"
+    return
+  }
+  if (entry.coldFetch) entry.fetchReadyAt ??= now
 }
 
 export function cancelAnalyticsTimer(key: string, token?: number): void {
   if (token !== undefined) {
     if (pendingTimers.get(key)?.token === token) pendingTimers.delete(key)
+    if (pendingRafs.get(key)?.token === token) cancelPendingRaf(key)
     return
   }
   pendingTimers.delete(key)
@@ -436,6 +441,9 @@ function emitTimerPhaseSpans(
     })
   }
   if (paintStartAt !== undefined) {
+    const uiStartAt = entry.coldFetch
+      ? (entry.fetchReadyAt ?? paintStartAt)
+      : (entry.chunkReadyAt ?? paintStartAt)
     trackAnalyticsEvent({
       kind: "operation",
       name: "ui.span.ui_paint",
@@ -443,7 +451,7 @@ function emitTimerPhaseSpans(
       surface: entry.name,
       target: "ui_paint",
       entrySource: entry.entrySource,
-      durationMs: Math.max(0, endAt - paintStartAt),
+      durationMs: Math.max(0, endAt - uiStartAt),
       ...(worstFrameValue !== undefined ? { value: worstFrameValue } : {}),
     })
   }
@@ -498,14 +506,20 @@ export function finishAnalyticsTimer(
     ) {
       const paintStartAt = options.paintStartAt ?? now
       cancelPendingRaf(key)
-      let cancelRaf: (() => void) | null = null
-      cancelRaf = schedulePostPaintDoubleRaf(({ frame2At, worstFrameMs }) => {
-        if (pendingRafs.get(key) === cancelRaf) pendingRafs.delete(key)
-        try {
-          emit(frame2At, paintStartAt, worstFrameMs)
-        } catch {}
-      }, paintStartAt)
-      pendingRafs.set(key, cancelRaf)
+      const clearIfOwn = () => {
+        if (pendingRafs.get(key)?.token === entry.token) pendingRafs.delete(key)
+      }
+      const cancel = schedulePostPaintDoubleRaf(
+        ({ frame2At, worstFrameMs }) => {
+          clearIfOwn()
+          try {
+            emit(frame2At, paintStartAt, worstFrameMs)
+          } catch {}
+        },
+        clearIfOwn,
+        paintStartAt,
+      )
+      pendingRafs.set(key, { token: entry.token, cancel })
     } else {
       emit(now, options?.paintStartAt)
     }

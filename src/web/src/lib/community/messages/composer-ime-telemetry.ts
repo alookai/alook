@@ -23,7 +23,7 @@ type ActiveCompositionSample = {
   lastFrameAt: number
   worstFrameMs: number
   rafId: number | null
-  visibilityListener: (() => void) | null
+  cleanupListeners: (() => void) | null
 }
 
 function stopSample(sample: ActiveCompositionSample): void {
@@ -33,15 +33,14 @@ function stopSample(sample: ActiveCompositionSample): void {
     } catch {}
     sample.rafId = null
   }
-  if (sample.visibilityListener && typeof document !== "undefined") {
-    document.removeEventListener("visibilitychange", sample.visibilityListener)
-    sample.visibilityListener = null
-  }
+  sample.cleanupListeners?.()
+  sample.cleanupListeners = null
 }
 
 export function useComposerImeTelemetry(): {
   onCompositionStart: () => void
   onCompositionEnd: () => void
+  onBlur: () => void
 } {
   const activeRef = useRef<ActiveCompositionSample | null>(null)
 
@@ -67,27 +66,30 @@ export function useComposerImeTelemetry(): {
       lastFrameAt: now,
       worstFrameMs: 0,
       rafId: null,
-      visibilityListener: null,
+      cleanupListeners: null,
     }
     activeRef.current = sample
 
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden" && activeRef.current === sample) clearActive()
+    }
+    const onCancel = () => {
+      if (activeRef.current === sample) clearActive()
+    }
     if (typeof document !== "undefined") {
-      const onVisibility = () => {
-        if (document.visibilityState === "hidden" && activeRef.current === sample) {
-          clearActive()
-        }
-      }
-      sample.visibilityListener = onVisibility
       document.addEventListener("visibilitychange", onVisibility)
+    }
+    window.addEventListener("compositioncancel", onCancel, true)
+    sample.cleanupListeners = () => {
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility)
+      }
+      window.removeEventListener("compositioncancel", onCancel, true)
     }
 
     const tick = () => {
       sample.rafId = null
       if (activeRef.current !== sample) return
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-        clearActive()
-        return
-      }
       const frameNow = analyticsNowMs()
       if (frameNow - sample.startedAt >= MAX_COMPOSER_IME_SAMPLE_MS) {
         clearActive()
@@ -137,5 +139,5 @@ export function useComposerImeTelemetry(): {
     })
   }, [])
 
-  return { onCompositionStart, onCompositionEnd }
+  return { onCompositionStart, onCompositionEnd, onBlur: clearActive }
 }

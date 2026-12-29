@@ -1,28 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { parseAnalyticsEvent } from "@alook/shared/analytics"
-import {
-  flushAnalyticsEvents,
-  resetAnalyticsFoundationForTests,
-} from "@/lib/analytics-foundation"
+import { captureAnalyticsBeaconEvents } from "@/test/analytics-test-helpers"
 import {
   attachSlowInteractionTelemetry,
   MAX_SLOW_INTERACTIONS_PER_SESSION,
   resetSlowInteractionTelemetryForTests,
   SLOW_INTERACTION_COOLDOWN_MS,
 } from "./slow-interaction-telemetry"
-
-async function readBeaconEvents(
-  sendBeacon: ReturnType<typeof vi.fn>,
-): Promise<Array<Record<string, unknown>>> {
-  const out: Array<Record<string, unknown>> = []
-  for (const [, body] of sendBeacon.mock.calls) {
-    const parsed = JSON.parse(await (body as Blob).text()) as {
-      events: Array<Record<string, unknown>>
-    }
-    out.push(...parsed.events)
-  }
-  return out
-}
 
 type FakeEntry = {
   name: string
@@ -32,28 +16,20 @@ type FakeEntry = {
 }
 
 describe("slow-interaction-telemetry (ui.slow_interaction)", () => {
-  let sendBeacon: ReturnType<typeof vi.fn>
+  let analytics: ReturnType<typeof captureAnalyticsBeaconEvents>
   let observedCallback: ((list: { getEntries: () => FakeEntry[] }) => void) | null
   let observeMock: ReturnType<typeof vi.fn>
   let disconnectMock: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
     vi.useFakeTimers()
-    document.cookie = "alook_analytics_consent=; Max-Age=0; Path=/"
     Object.defineProperty(document, "visibilityState", {
       configurable: true,
       value: "visible",
     })
     window.history.replaceState({}, "", "/c/channels/srv_secret/ch_private")
-    resetAnalyticsFoundationForTests()
+    analytics = captureAnalyticsBeaconEvents()
     resetSlowInteractionTelemetryForTests()
-
-    sendBeacon = vi.fn(() => true)
-    Object.defineProperty(navigator, "sendBeacon", {
-      configurable: true,
-      writable: true,
-      value: sendBeacon,
-    })
 
     observedCallback = null
     observeMock = vi.fn()
@@ -71,9 +47,8 @@ describe("slow-interaction-telemetry (ui.slow_interaction)", () => {
   })
 
   afterEach(() => {
-    resetAnalyticsFoundationForTests()
+    analytics.restore()
     resetSlowInteractionTelemetryForTests()
-    document.cookie = "alook_analytics_consent=; Max-Age=0; Path=/"
     Object.defineProperty(document, "visibilityState", {
       configurable: true,
       value: "visible",
@@ -88,7 +63,7 @@ describe("slow-interaction-telemetry (ui.slow_interaction)", () => {
     observedCallback?.({ getEntries: () => entries })
   }
 
-  it("records >=150ms discrete interactions with coarse surface, allowlisted target, and 0 PII", async () => {
+  it("records >=150ms discrete interactions, drops move/over without interactionId, and picks slowest entry in a batch", async () => {
     const detach = attachSlowInteractionTelemetry()
     expect(observeMock).toHaveBeenCalledWith({
       type: "event",
@@ -96,40 +71,58 @@ describe("slow-interaction-telemetry (ui.slow_interaction)", () => {
       buffered: false,
     })
 
-    // Below threshold or interactionId === 0 -> ignored.
+    // Below threshold, interactionId === 0, or non-discrete move/over without interactionId -> ignored.
     emitEntries([
       { name: "click", duration: 120, interactionId: 1 },
       { name: "pointermove", duration: 240, interactionId: 0 },
+      { name: "pointermove", duration: 260 },
+      { name: "mousemove", duration: 310 },
+      { name: "mouseover", duration: 280 },
     ])
+    expect(await analytics.flushAndRead()).toEqual([])
 
-    // Slow click with sensitive DOM target -> emitted with 0 PII and coarse surface.
+    // Multi-event single-click batch -> selects the slowest valid discrete entry (420ms click, not 160ms pointerdown).
     emitEntries([
+      { name: "pointerdown", duration: 160, interactionId: 2 },
       {
         name: "click",
-        duration: 214.6,
+        duration: 419.6,
         interactionId: 2,
         target: { id: "user-alice@example.com", textContent: "Private DM body" },
       },
+      { name: "pointerup", duration: 185, interactionId: 2 },
     ])
 
-    // Unknown interaction name on public route -> sanitized to "other" + surface "public".
+    // Allowlisted discrete entry without interactionId (e.g. older WebKit) IS accepted.
+    vi.advanceTimersByTime(SLOW_INTERACTION_COOLDOWN_MS + 10)
+    emitEntries([{ name: "keydown", duration: 175 }])
+
+    // Unknown interaction name with interactionId > 0 on public route -> sanitized to "other" + surface "public".
     vi.advanceTimersByTime(SLOW_INTERACTION_COOLDOWN_MS + 10)
     window.history.replaceState({}, "", "/pricing?email=secret@example.com")
     emitEntries([{ name: "custom_secret_selector", duration: 190, interactionId: 3 }])
 
-    flushAnalyticsEvents()
-    const events = await readBeaconEvents(sendBeacon)
-    expect(events).toHaveLength(2)
+    const events = await analytics.flushAndRead()
+    expect(events).toHaveLength(3)
     expect(events[0]).toMatchObject({
       kind: "operation",
       name: "ui.slow_interaction",
       surface: "community",
       target: "click",
       outcome: "ok",
-      durationMs: 215,
-      value: 215,
+      durationMs: 420,
+      value: 420,
     })
     expect(events[1]).toMatchObject({
+      kind: "operation",
+      name: "ui.slow_interaction",
+      surface: "community",
+      target: "keydown",
+      outcome: "ok",
+      durationMs: 175,
+      value: 175,
+    })
+    expect(events[2]).toMatchObject({
       kind: "operation",
       name: "ui.slow_interaction",
       surface: "public",
@@ -155,11 +148,10 @@ describe("slow-interaction-telemetry (ui.slow_interaction)", () => {
   it("enforces cooldown, per-session cap (auto-disconnect), consent opt-out, and hidden tab guard", async () => {
     const detach = attachSlowInteractionTelemetry()
 
-    // Same-window burst hits cooldown -> only 1 event emitted.
-    emitEntries([
-      { name: "keydown", duration: 200, interactionId: 10 },
-      { name: "keydown", duration: 220, interactionId: 11 },
-    ])
+    // Two batches inside the 1s cooldown window -> only 1 event emitted.
+    emitEntries([{ name: "keydown", duration: 200, interactionId: 10 }])
+    vi.advanceTimersByTime(200)
+    emitEntries([{ name: "keydown", duration: 220, interactionId: 11 }])
 
     // Hidden tab -> ignored.
     vi.advanceTimersByTime(SLOW_INTERACTION_COOLDOWN_MS + 5)
@@ -179,17 +171,19 @@ describe("slow-interaction-telemetry (ui.slow_interaction)", () => {
       emitEntries([{ name: "pointerdown", duration: 180, interactionId: 20 + i }])
     }
 
-    flushAnalyticsEvents()
-    const events = await readBeaconEvents(sendBeacon)
+    const events = await analytics.flushAndRead()
     expect(events).toHaveLength(MAX_SLOW_INTERACTIONS_PER_SESSION)
     expect(disconnectMock).toHaveBeenCalledTimes(1)
+    // Subsequent attach while already capped is a no-op.
+    observeMock.mockClear()
+    attachSlowInteractionTelemetry()()
+    expect(observeMock).not.toHaveBeenCalled()
     detach()
 
     // Consent denied before attach -> never observes.
     resetSlowInteractionTelemetryForTests()
     observeMock.mockClear()
     disconnectMock.mockClear()
-    sendBeacon.mockClear()
     document.cookie = "alook_analytics_consent=v1.denied; Path=/"
     const noopDetach = attachSlowInteractionTelemetry()
     expect(observeMock).not.toHaveBeenCalled()
@@ -202,17 +196,14 @@ describe("slow-interaction-telemetry (ui.slow_interaction)", () => {
     document.cookie = "alook_analytics_consent=v1.denied; Path=/"
     emitEntries([{ name: "click", duration: 250, interactionId: 99 }])
     expect(disconnectMock).toHaveBeenCalledTimes(1)
-    flushAnalyticsEvents()
-    expect(sendBeacon).not.toHaveBeenCalled()
+    expect(await analytics.flushAndRead()).toEqual([])
     liveDetach()
   })
 
   it("fails open cleanly when PerformanceObserver or event timing is unsupported or throws", () => {
-    // Missing PerformanceObserver
     vi.stubGlobal("PerformanceObserver", undefined)
     expect(() => attachSlowInteractionTelemetry()()).not.toThrow()
 
-    // Unsupported entry type (e.g. older WebKit)
     class UnsupportedObserver {
       static supportedEntryTypes = ["mark", "measure"]
       observe = vi.fn()
@@ -221,7 +212,6 @@ describe("slow-interaction-telemetry (ui.slow_interaction)", () => {
     vi.stubGlobal("PerformanceObserver", UnsupportedObserver)
     expect(() => attachSlowInteractionTelemetry()()).not.toThrow()
 
-    // observe() throws
     const throwDisconnect = vi.fn()
     class ThrowingObserver {
       static supportedEntryTypes = ["event"]

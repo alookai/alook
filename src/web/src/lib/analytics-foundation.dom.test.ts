@@ -8,11 +8,13 @@ import {
   flushAnalyticsEvents,
   markAnalyticsTimerPhase,
   measureAnalyticsOperation,
+  peekAnalyticsTimerToken,
   resetAnalyticsFoundationForTests,
   startAnalyticsTimer,
   trackAnalyticsEvent,
   trackDailyActivePing,
 } from "./analytics-foundation"
+import { stubFakeRafQueue } from "@/test/analytics-test-helpers"
 
 function clearCookies() {
   document.cookie = "alook_analytics_consent=; Max-Age=0; Path=/"
@@ -418,58 +420,58 @@ describe("analytics-foundation client SDK", () => {
     expect(Number(events[1]?.durationMs)).toBeGreaterThanOrEqual(25)
   })
 
-  it("cancels double-rAF between frame 1 and frame 2 and emits cold E2E + phase spans", async () => {
-    const rafMap = new Map<number, () => void>()
-    let nextId = 1
-    const cancelRaf = vi.fn((id: number) => {
-      rafMap.delete(id)
-    })
-    vi.stubGlobal(
-      "requestAnimationFrame",
-      vi.fn((cb: () => void) => {
-        const id = nextId++
-        rafMap.set(id, cb)
-        return id
-      }),
-    )
-    vi.stubGlobal("cancelAnimationFrame", cancelRaf)
-    const flushOneRaf = (ms: number) => {
-      vi.advanceTimersByTime(ms)
-      const list = [...rafMap.entries()]
-      rafMap.clear()
-      for (const [, cb] of list) cb()
-    }
+  it("cancels double-rAF between frame 1 and frame 2, guards hidden rAF1/rAF2 + throw fallback, and emits cold phase spans", async () => {
+    const raf = stubFakeRafQueue()
 
     // Cancel between rAF 1 and rAF 2 -> cancels rAF 2 and emits nothing.
     startAnalyticsTimer("page.open", "page.open", { surface: "page" })
     expect(finishAnalyticsTimer("page.open", { afterPaint: true })).toBe(true)
-    flushOneRaf(16)
-    expect(rafMap.size).toBe(1)
+    raf.flushNext(16)
+    expect(raf.rafQueue.size).toBe(1)
     cancelAnalyticsTimer("page.open")
-    expect(cancelRaf).toHaveBeenCalledTimes(1)
-    expect(rafMap.size).toBe(0)
+    expect(raf.cancelRafMock).toHaveBeenCalledTimes(1)
+    expect(raf.rafQueue.size).toBe(0)
     flushAnalyticsEvents()
     expect(sendBeaconMock).not.toHaveBeenCalled()
 
-    // Full cold multi-phase E2E + chunk/fetch/ui_paint spans with preserveIfPending.
+    // Hidden during rAF1 and hidden during rAF2 both abort cleanly without emitting.
+    startAnalyticsTimer("page.open", "page.open", { surface: "page" })
+    expect(finishAnalyticsTimer("page.open", { afterPaint: true })).toBe(true)
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+    raf.flushNext(16)
+    expect(raf.rafQueue.size).toBe(0)
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+
+    startAnalyticsTimer("page.open", "page.open", { surface: "page" })
+    expect(finishAnalyticsTimer("page.open", { afterPaint: true })).toBe(true)
+    raf.flushNext(16)
+    expect(raf.rafQueue.size).toBe(1)
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+    raf.flushNext(20)
+    expect(raf.rafQueue.size).toBe(0)
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+    flushAnalyticsEvents()
+    expect(sendBeaconMock).not.toHaveBeenCalled()
+
+    // Full cold multi-phase E2E + chunk/fetch/ui_paint spans + matchId peek/phase guards.
+    expect(peekAnalyticsTimerToken("page.open")).toBe(0)
+    markAnalyticsTimerPhase("page.open", "chunk_ready")
     const t1 = startAnalyticsTimer("page.open", "page.open", {
       surface: "doc",
       target: "cold",
+      matchId: "pg_1",
     })
+    expect(peekAnalyticsTimerToken("page.open", "pg_other")).toBe(0)
+    expect(peekAnalyticsTimerToken("page.open", "pg_1")).toBe(t1)
+    markAnalyticsTimerPhase("page.open", "chunk_ready", "pg_other")
     vi.advanceTimersByTime(40)
-    const t2 = startAnalyticsTimer("page.open", "page.open", {
-      surface: "doc",
-      target: "cold",
-      preserveIfPending: true,
-    })
-    expect(t2).toBe(t1)
-    markAnalyticsTimerPhase("page.open", "chunk_ready")
-    markAnalyticsTimerPhase("page.open", "fetch_start")
+    markAnalyticsTimerPhase("page.open", "chunk_ready", "pg_1")
+    markAnalyticsTimerPhase("page.open", "fetch_start", "pg_1")
     vi.advanceTimersByTime(110)
-    markAnalyticsTimerPhase("page.open", "fetch_ready")
-    expect(finishAnalyticsTimer("page.open", { afterPaint: true })).toBe(true)
-    flushOneRaf(15)
-    flushOneRaf(27)
+    markAnalyticsTimerPhase("page.open", "fetch_ready", "pg_1")
+    expect(finishAnalyticsTimer("page.open", { afterPaint: true, matchId: "pg_1" })).toBe(true)
+    raf.flushNext(15)
+    raf.flushNext(27)
     flushAnalyticsEvents()
 
     const payload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
@@ -488,6 +490,24 @@ describe("analytics-foundation client SDK", () => {
     expect(Number(payload.events[2]?.durationMs)).toBeGreaterThanOrEqual(110)
     expect(Number(payload.events[3]?.durationMs)).toBeGreaterThanOrEqual(42)
     expect(payload.events[3]?.value).toBe(27)
+
+    // rAF 2 throw falls back to frame1At without losing the event.
+    sendBeaconMock.mockClear()
+    let calls = 0
+    vi.stubGlobal("requestAnimationFrame", vi.fn((cb: () => void) => {
+      calls += 1
+      if (calls === 1) {
+        raf.rafQueue.set(1, cb)
+        return 1
+      }
+      throw new Error("raf2 boom")
+    }))
+    startAnalyticsTimer("page.open", "page.open", { surface: "page" })
+    expect(finishAnalyticsTimer("page.open", { afterPaint: true })).toBe(true)
+    raf.flushNext(19)
+    flushAnalyticsEvents()
+    const fallbackPayload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+    expect(fallbackPayload.events[0]).toMatchObject({ name: "page.open", outcome: "ok", value: 19 })
   })
 
   it("catches up cross-midnight dau.ping on visibilitychange visible and clears remembered account on account reset", async () => {

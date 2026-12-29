@@ -11,3 +11,4 @@ const alookSlidesSheetSurfaceLazy = createPreloadableLazy(
 
 export const LazyAlookSlidesSheetSurface = alookSlidesSheetSurfaceLazy.Component
 export const preloadAlookSlidesSheetSurface = alookSlidesSheetSurfaceLazy.preload
+export const isAlookSlidesSheetSurfaceLoaded = alookSlidesSheetSurfaceLazy.isLoaded

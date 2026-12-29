@@ -497,6 +497,7 @@ export function ComposerView({
               data-testid={inputTestId ?? tid.composerInput}
               onCompositionStart={imeTelemetry.onCompositionStart}
               onCompositionEnd={imeTelemetry.onCompositionEnd}
+              onBlur={imeTelemetry.onBlur}
               onClick={(event) => {
                 if (event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return
                 if (event.target.closest("button,a,input,textarea,select,[role='button'],[role='link'],[contenteditable='true']")) return

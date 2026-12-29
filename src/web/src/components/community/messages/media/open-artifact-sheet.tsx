@@ -301,7 +301,11 @@ export function OpenArtifactSheet({
     setOpenSession({ key: activeKey, nonce: openSession.nonce + 1 })
   }
   const activePageKey = activeKey ? `${activeKey}:${openSession.nonce}` : null
-  useTrackPagePreview(open && activeKey === openSession.key ? activePageKey : null, page?.type)
+  useTrackPagePreview(
+    open && activeKey === openSession.key ? activePageKey : null,
+    page?.type,
+    currentPageId,
+  )
   if (open && page && activePageKey && (
     retainedTarget?.page !== page
     || retainedTarget?.sourceMessageId !== resolvedSourceMessageId
@@ -502,26 +506,30 @@ function OpenArtifactSheetSurface({
     ? classifyPageViewerError(tokenQuery.error)
     : null
   const frameResetKey = verifiedEmbed?.ok ? `${verifiedEmbed.url}#${retryNonce}` : null
+  const pageId = page?.id
   const { visible: contentVisible, markLoaded: handleFrameLoad, reset: resetFrameReveal } = usePageFrameReveal(
     open,
     frameResetKey,
     useCallback((outcome: "ok" | "timeout") => {
-      if (outcome === "ok") markAnalyticsTimerPhase("page.open", "fetch_ready")
+      if (outcome === "ok") markAnalyticsTimerPhase("page.open", "fetch_ready", pageId)
       finishAnalyticsTimer("page.open", {
         outcome,
         errorCode: outcome === "timeout" ? "frame_reveal_timeout" : undefined,
+        matchId: pageId,
         afterPaint: outcome === "ok",
       })
-    }, []),
+    }, [pageId]),
   )
   useFinishAnalyticsTimerOnPaint(
     "page.open",
     open && (Boolean(errorInfo) || Boolean(verifiedEmbed && !verifiedEmbed.ok)),
-    `${page?.id ?? ""}:${retryNonce}`,
+    `${pageId ?? ""}:${retryNonce}`,
     {
       outcome: "error",
       errorCode: "token_load_failed",
+      matchId: pageId,
       waiting: open && !contentVisible && !errorInfo,
+      chunkReady: open,
     },
   )
 

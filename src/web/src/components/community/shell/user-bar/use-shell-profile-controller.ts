@@ -31,6 +31,8 @@ import { userProfileQueryFn, PROFILE_STALE_TIME_MS } from "@/hooks/community/use
 
 import { acquireIconCropSource, type IconCropSource } from "@/lib/community/media/image-crop"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
+import { startPageOpenTimer } from "@/components/community/messages/media/open-artifact-lazy"
+import { peekAnalyticsTimerToken } from "@/lib/analytics-foundation"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import type { ForwardedMessagesPreviewTarget } from "@/stores/community"
 import type {
@@ -485,7 +487,10 @@ export function useShellProfileController({
     [setForwardedPreview],
   )
   const openPage = useCallback(
-    (page: AlookPageOpenTarget) => setActivePage(page),
+    (page: AlookPageOpenTarget) => {
+      if (!peekAnalyticsTimerToken("page.open", page.id)) startPageOpenTimer(page)
+      setActivePage(page)
+    },
     [setActivePage],
   )
 

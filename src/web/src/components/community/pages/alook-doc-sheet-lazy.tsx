@@ -11,3 +11,4 @@ const alookDocSheetSurfaceLazy = createPreloadableLazy(
 
 export const LazyAlookDocSheetSurface = alookDocSheetSurfaceLazy.Component
 export const preloadAlookDocSheetSurface = alookDocSheetSurfaceLazy.preload
+export const isAlookDocSheetSurfaceLoaded = alookDocSheetSurfaceLazy.isLoaded
