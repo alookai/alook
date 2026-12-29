@@ -1105,7 +1105,7 @@ describe("HTML preview full message compositions", () => {
     frameMessage(frameA, { type: "alook-html-render-error", error: "fail" })
     expect(viewA.container.querySelector('[role="alert"]')).toHaveClass("mx-1")
     expect(viewB.container.querySelector('[role="status"][aria-label="Loading preview"]')).not.toBeNull()
-    fireEvent.click(viewA.container.querySelector("button")!)
+    fireEvent.click(viewA.getByRole("button", { name: "Retry" }))
     expect(viewB.container.querySelector('[role="status"][aria-label="Loading preview"]')).not.toBeNull()
 
     resolveB(new Response("<!doctype html><html><body><p>B</p></body></html>", { status: 200 }))
@@ -1204,7 +1204,9 @@ describe("HTML preview full message compositions", () => {
     // Manual Retry clears cooldown and re-attempts /_sandbox immediately
     await act(async () => { await vi.advanceTimersByTimeAsync(15_100) })
     expect(siblingView.container.querySelector('[role="alert"]')).toHaveClass("mx-1")
-    fireEvent.click(siblingView.container.querySelector("button")!)
+    const siblingRetry = Array.from(siblingView.container.querySelectorAll("button"))
+      .find((b) => b.textContent === "Retry")!
+    fireEvent.click(siblingRetry)
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(siblingView.getByTestId(tid.htmlPreviewFrame(siblingFile.id))).toHaveAttribute(
       "src",
@@ -1229,6 +1231,115 @@ describe("HTML preview full message compositions", () => {
       `http://preview.alook.page.localhost:3000/_sandbox?v=${HTML_PREVIEW_SANDBOX_VERSION}`,
     )
     recoveredView.unmount()
+    clearHtmlPreviewSandboxUnavailable()
+  })
+
+  it("never falls back to Worker preview-token for >2 MiB HTML and offers View source on failure", async () => {
+    vi.useFakeTimers()
+    clearHtmlPreviewSandboxUnavailable()
+    const tokenSpy = vi.fn()
+    const rawHtml = `<!doctype html><html><body><p>${"x".repeat(64)}</p></body></html>`
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      if (url.includes("/preview-token")) {
+        tokenSpy(url)
+        return new Response(JSON.stringify({ error: "HTML exceeds the preview limit" }), { status: 422 })
+      }
+      return new Response(rawHtml, { status: 200, headers: { "content-type": "text/html" } })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    // Even when sandbox origin is on cooldown for <=2 MiB siblings, >2 MiB stays on /_sandbox and never hits Worker
+    htmlPreviewPolicy.markHtmlPreviewSandboxUnavailable("http://preview.alook.page.localhost:3000")
+    const owner = createApplicationOwner("large-html-viewer")
+    owners.push(owner)
+    const largeFile = {
+      ...file,
+      id: "a-large",
+      name: "large-report.html",
+      size: "3.0 MB",
+      sizeBytes: 3 * 1024 * 1024,
+      url: "/api/community/channels/c1/attachments/a-large",
+    }
+    const openPane = vi.fn()
+    const view = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <DesktopPaneContext value={openPane}>
+          <MessageBlockActionsContext value={true}>
+            <HtmlAttachmentPreview attachment={largeFile} />
+          </MessageBlockActionsContext>
+        </DesktopPaneContext>
+      </ApplicationOwnerProvider>,
+    )
+    const frame = view.getByTestId(tid.htmlPreviewFrame(largeFile.id)) as HTMLIFrameElement
+    expect(frame).toHaveAttribute(
+      "src",
+      `http://preview.alook.page.localhost:3000/_sandbox?v=${HTML_PREVIEW_SANDBOX_VERSION}`,
+    )
+
+    // Sandbox shell failure transitions straight to error UI with Retry + View source and 0 preview-token calls
+    fireEvent.load(frame)
+    await act(async () => { await vi.advanceTimersByTimeAsync(650) })
+    expect(tokenSpy).not.toHaveBeenCalled()
+    expect(view.getByRole("alert")).toHaveTextContent("Preview didn't finish loading.")
+    expect(view.getByRole("button", { name: "Retry" })).toBeInTheDocument()
+    const viewSourceBtn = view.getByRole("button", { name: "View source" })
+    fireEvent.click(viewSourceBtn)
+    expect(openPane).toHaveBeenCalledWith(expect.objectContaining({
+      key: `attachment:${largeFile.id}:source`,
+      title: largeFile.name,
+      icon: "code",
+    }))
+    const paneEntry = openPane.mock.calls[0]?.[0] as { body: React.ReactElement }
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true })
+    const sourcePaneView = render(
+      <ApplicationOwnerProvider owner={owner}>{paneEntry.body}</ApplicationOwnerProvider>,
+    )
+    expect(sourcePaneView.container.querySelector("pre")?.textContent).toBe(rawHtml)
+    fireEvent.click(sourcePaneView.getByRole("button", { name: "Copy" }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(writeText).toHaveBeenCalledWith(rawHtml)
+    expect(sourcePaneView.getByRole("button", { name: "Copied" })).toBeInTheDocument()
+    expect(sourcePaneView.getByRole("button", { name: "Download" })).toBeInTheDocument()
+    sourcePaneView.unmount()
+    view.unmount()
+
+    // Non-pane modal fallback fetches raw source when initialSource is unavailable (e.g. forbidden vh)
+    const invalidVhHtml = "<!doctype html><style>body{height:100vh}</style><p>vh source</p>"
+    let rawFailsOnce = true
+    const rawFile = {
+      ...largeFile,
+      id: "a-vh-large",
+      name: "vh-report.html",
+      url: "/api/community/channels/c1/attachments/a-vh-large",
+    }
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      if (url.includes("/preview-token")) {
+        tokenSpy(url)
+        return new Response(JSON.stringify({ error: "HTML exceeds the preview limit" }), { status: 422 })
+      }
+      if (url === rawFile.url && rawFailsOnce) {
+        rawFailsOnce = false
+        return new Response("err", { status: 500 })
+      }
+      return new Response(invalidVhHtml, { status: 200, headers: { "content-type": "text/html" } })
+    })
+    const webView = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <MessageBlockActionsContext value={true}>
+          <HtmlAttachmentPreview attachment={rawFile} />
+        </MessageBlockActionsContext>
+      </ApplicationOwnerProvider>,
+    )
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(webView.getByRole("alert")).toHaveTextContent("Preview didn't finish loading.")
+    fireEvent.click(webView.getByRole("button", { name: "View source" }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(document.querySelector("pre")?.textContent).toBe(invalidVhHtml)
+    expect(tokenSpy).not.toHaveBeenCalled()
+    webView.unmount()
     clearHtmlPreviewSandboxUnavailable()
   })
 })

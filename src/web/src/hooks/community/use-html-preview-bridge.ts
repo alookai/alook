@@ -190,6 +190,7 @@ export function useHtmlPreviewBridge({
   const sandboxFallbackTriggeredRef = useRef(false)
   const shellFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const clearLoadTimersRef = useRef<(() => void) | null>(null)
+  const failSandboxRef = useRef<(() => void) | null>(null)
   const sentFontSheetRef = useRef<string | undefined>(undefined)
   const warmOnLoadRef = useRef(warmOnLoad)
   const annotateRef = useRef({
@@ -279,7 +280,11 @@ export function useHtmlPreviewBridge({
     if (sandboxFallbackTriggeredRef.current || shellReadyRef.current || readyRef.current) return
     sandboxFallbackTriggeredRef.current = true
     clearShellFallbackTimer()
-    latestRef.current.onSandboxUnavailable?.()
+    if (latestRef.current.onSandboxUnavailable) {
+      latestRef.current.onSandboxUnavailable()
+      return
+    }
+    failSandboxRef.current?.()
   }, [clearShellFallbackTimer])
 
   const trySendRenderHtml = useCallback(() => {
@@ -364,16 +369,19 @@ export function useHtmlPreviewBridge({
       const target = frameRef.current ?? lastFrame
       if (target) latestRef.current.onSelectionClear?.(target)
     }
-    const timeout = setTimeout(() => {
-      if (!readyRef.current) {
-        timedOut = true
-        clearWarmSpinnerTimer()
-        clearRevealFallback()
-        clearHostedSelection()
-        latestRef.current.onError?.()
-        setBridgeState((prev) => (prev.attempt === attempt ? { ...prev, status: "error" } : prev))
-      }
-    }, 15_000)
+    const markError = (force = false) => {
+      if ((!force && readyRef.current) || timedOut) return
+      timedOut = true
+      clearTimeout(timeout)
+      clearWarmSpinnerTimer()
+      clearRevealFallback()
+      clearShellFallbackTimer()
+      clearHostedSelection()
+      latestRef.current.onError?.()
+      setBridgeState((prev) => (prev.attempt === attempt ? { ...prev, status: "error" } : prev))
+    }
+    failSandboxRef.current = markError
+    const timeout = setTimeout(() => markError(), 15_000)
     if (skipReadyTimeout) clearTimeout(timeout)
     clearLoadTimersRef.current = () => {
       clearTimeout(timeout)
@@ -401,14 +409,7 @@ export function useHtmlPreviewBridge({
         return
       }
       if (sandboxMode && data.type === "alook-html-render-error") {
-        timedOut = true
-        clearTimeout(timeout)
-        clearWarmSpinnerTimer()
-        clearRevealFallback()
-        clearShellFallbackTimer()
-        clearHostedSelection()
-        latestRef.current.onError?.()
-        setBridgeState((prev) => (prev.attempt === attempt ? { ...prev, status: "error" } : prev))
+        markError(true)
         return
       }
       if (data.type === "alook-html-theme-request") {
@@ -540,6 +541,7 @@ export function useHtmlPreviewBridge({
       shellReadyRef.current = false
       renderHtmlSentRef.current = false
       sandboxFallbackTriggeredRef.current = false
+      failSandboxRef.current = null
       sentFontSheetRef.current = undefined
       clearTimeout(timeout)
       clearWarmSpinnerTimer()

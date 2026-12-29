@@ -119,7 +119,7 @@
     "src/web/src/components/community/messages/media/attachment-context-menu.tsx": 3,
     "src/web/src/components/community/messages/media/attachment-preview-sheet.tsx": 8,
     "src/web/src/components/community/messages/media/code-preview.tsx": 1,
-    "src/web/src/components/community/messages/media/html-attachment-preview.tsx": 7,
+    "src/web/src/components/community/messages/media/html-attachment-preview.tsx": 3,
     "src/web/src/components/community/messages/media/image-lightbox.tsx": 7,
     "src/web/src/components/community/messages/media/media-attachment-block.tsx": 4,
     "src/web/src/components/community/messages/media/open-artifact-card.tsx": 1,

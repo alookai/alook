@@ -1,19 +1,30 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useQuery } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
 import { useCallback, useMemo, useRef, useState } from "react"
 import { preconnect } from "react-dom"
 import { ChevronsDownUp, ChevronsUpDown, Quote } from "lucide-react"
-import { LoaderCircle, Maximize2 } from "@/components/icons/lucide";
+import { Check, Copy, Download, LoaderCircle, Maximize2 } from "@/components/icons/lucide"
 import { useThemeScope } from "@/lib/theme/theme-scope"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { copyTextWithFeedback } from "@/lib/clipboard"
+import { useFileDownload } from "@/lib/file-download"
+import { fetchAttachmentResponse } from "@/lib/file-save"
 import { collectHtmlPreviewFonts, loadHtmlPreviewFonts } from "@/lib/community/media/html-preview-fonts"
-import { applicationKey, assertApplicationOwner, captureApplicationOwner, useApplicationOwner } from "@/lib/application-owner"
+import {
+  applicationKey,
+  assertApplicationOwner,
+  captureApplicationOwner,
+  invalidateApplicationAuthentication,
+  useApplicationOwner,
+} from "@/lib/application-owner"
 import {
   buildHtmlPreviewSandboxUrl,
+  canFallbackToWorkerHtmlPreview,
   clearHtmlPreviewSandboxUnavailable,
   fetchHtmlPreviewSource,
   fetchHtmlPreviewToken,
@@ -65,6 +76,130 @@ const MIN_FULLSCREEN_HTML_PREVIEW_HEIGHT = 80
 const FULLSCREEN_GROWTH_LOOP_WINDOW_MS = 250
 const FULLSCREEN_MAX_CONSECUTIVE_GROWTHS = 4
 
+function HtmlSourcePane({
+  attachment,
+  initialSource,
+}: {
+  attachment: FileAttachment & { id: string }
+  initialSource?: string | null
+}) {
+  const owner = useApplicationOwner()
+  const download = useFileDownload(attachment)
+  const [copied, setCopied] = useState(false)
+  const sourceQuery = useQuery({
+    queryKey: applicationKey(owner, "html-preview-raw-source", attachment.id, attachment.url),
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+    initialData: initialSource ?? undefined,
+    queryFn: async ({ signal }) => {
+      const token = captureApplicationOwner(owner)
+      const assert = () => assertApplicationOwner(token, signal)
+      assert()
+      const res = await fetchAttachmentResponse(attachment.url, {
+        signal,
+        assertActive: assert,
+        authenticationAccount: owner.userId,
+        onUnauthorized: () => invalidateApplicationAuthentication(token, signal),
+      })
+      assert()
+      if (!res.ok) throw new Error(`Failed to fetch HTML source (${res.status})`)
+      const text = new TextDecoder().decode(await res.arrayBuffer())
+      assert()
+      return text
+    },
+  }, owner.queryClient)
+
+  const content = sourceQuery.data
+  const downloading = download.state.status === "downloading"
+  const handleCopy = () => {
+    if (content === undefined) return
+    void copyTextWithFeedback(content, { onSuccess: () => setCopied(true) })
+  }
+
+  return (
+    <div className="flex size-full min-h-0 flex-1 flex-col overflow-hidden bg-background">
+      <div className="flex shrink-0 items-center justify-end gap-2 border-b border-border/60 px-3 py-2">
+        {content !== undefined && (
+          <Button type="button" variant="ghost" size="sm" onClick={handleCopy}>
+            {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+            <span>{copied ? m.common_state_copied() : m.common_action_copy()}</span>
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => downloading ? download.cancel() : void download.start()}
+        >
+          {downloading
+            ? <LoaderCircle aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
+            : <Download className="size-3.5" />}
+          <span>{downloading ? m.common_action_cancel() : m.nav_download()}</span>
+        </Button>
+      </div>
+      {sourceQuery.isPending ? (
+        <div role="status" className="flex flex-1 items-center justify-center p-4 text-muted-foreground">
+          <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
+        </div>
+      ) : sourceQuery.isError ? (
+        <HtmlPreviewErrorState onRetry={() => void sourceQuery.refetch()} />
+      ) : (
+        <ScrollArea orientation="both" className="min-h-0 flex-1 bg-background font-mono text-xs leading-relaxed">
+          <pre className="p-4 whitespace-pre select-text text-foreground">{content}</pre>
+        </ScrollArea>
+      )}
+    </div>
+  )
+}
+
+function openHtmlSourcePane(
+  openPane: NonNullable<ReturnType<typeof useOpenDesktopPane>>,
+  attachment: FileAttachment & { id: string },
+  initialSource?: string | null,
+) {
+  openPane({
+    key: `attachment:${attachment.id}:source`,
+    title: attachment.name,
+    icon: "code",
+    body: <HtmlSourcePane attachment={attachment} initialSource={initialSource} />,
+  })
+}
+
+function HtmlPreviewErrorState({
+  onRetry,
+  onViewSource,
+  inline,
+}: {
+  onRetry: () => void
+  onViewSource?: () => void
+  inline?: boolean
+}) {
+  return (
+    <div
+      role="alert"
+      className={cn(
+        inline
+          ? "mx-1 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/60 "
+            + "bg-muted/30 px-3 py-2 text-sm text-muted-foreground"
+          : "flex size-full flex-wrap items-center justify-center gap-3 p-4 text-sm text-muted-foreground",
+      )}
+    >
+      <span>{m.community_messages_html_preview_failed()}</span>
+      <div className="flex items-center gap-2">
+        {onViewSource && (
+          <Button type="button" variant="ghost" size="sm" onClick={onViewSource}>
+            {m.community_messages_html_preview_view_source()}
+          </Button>
+        )}
+        <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+          {m.common_action_retry()}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 type PreviewSource = ReturnType<typeof usePreviewSource>
 
 function HtmlPreviewFullscreenFrame({
@@ -73,18 +208,21 @@ function HtmlPreviewFullscreenFrame({
   onRetry,
   onReadyChange,
   annotate,
+  onViewSource,
 }: {
   name: string
   source: PreviewSource
   onRetry: () => void
   onReadyChange?: (ready: boolean) => void
   annotate?: HtmlPreviewAnnotateBindings
+  onViewSource?: () => void
 }) {
   const {
     url,
     sandboxMode,
     renderHtml,
     warmSource,
+    workerFallbackAllowed,
     fallbackToToken,
     tokenError,
     resolvedTheme,
@@ -157,7 +295,7 @@ function HtmlPreviewFullscreenFrame({
     warm,
     sandboxMode,
     renderHtml,
-    onSandboxUnavailable: fallbackToToken,
+    onSandboxUnavailable: workerFallbackAllowed ? fallbackToToken : undefined,
     recordHeight: recordFullscreenHeight,
     reportScrollMetrics: reportFullscreenScroll,
     onReady: () => {
@@ -195,12 +333,7 @@ function HtmlPreviewFullscreenFrame({
         </div>
       )}
       {error ? (
-        <div role="alert" className="flex size-full items-center justify-center gap-3 p-4 text-sm text-muted-foreground">
-          <span>Preview didn&apos;t finish loading.</span>
-          <Button type="button" variant="outline" size="sm" onClick={retry}>
-            Retry
-          </Button>
-        </div>
+        <HtmlPreviewErrorState onRetry={retry} onViewSource={onViewSource} />
       ) : url ? (
         <ScrollArea
           className="size-full min-h-0 flex-1 bg-transparent"
@@ -240,14 +373,14 @@ function usePreviewSource(attachment: FileAttachment & { id: string }, mounted: 
   const appVersion = process.env.NEXT_PUBLIC_APP_VERSION ?? ""
   const isStaticFixture = isStaticFixtureHtmlPreviewUrl(attachment.url)
   const staticUrl = isStaticFixture ? staticFixtureHtmlPreviewUrl(attachment.url, appVersion) : null
+  const workerFallbackAllowed = isStaticFixture || canFallbackToWorkerHtmlPreview(attachment.sizeBytes)
   const sandboxOrigin = isStaticFixture ? null : resolveHtmlPreviewSandboxOrigin()
   const sandboxUrl = isStaticFixture ? null : buildHtmlPreviewSandboxUrl(attachment.url)
   const [sandboxFallback, setSandboxFallback] = useState(
-    () => Boolean(sandboxOrigin && isHtmlPreviewSandboxUnavailable(sandboxOrigin)),
+    () => workerFallbackAllowed && Boolean(sandboxOrigin && isHtmlPreviewSandboxUnavailable(sandboxOrigin)),
   )
   const useSandbox = Boolean(sandboxUrl)
-    && !sandboxFallback
-    && !isHtmlPreviewSandboxUnavailable(sandboxOrigin)
+    && (!workerFallbackAllowed || (!sandboxFallback && !isHtmlPreviewSandboxUnavailable(sandboxOrigin)))
   const [tokenAttempt, setTokenAttempt] = useState(initialAttempt)
   const preconnectOrigin = useMemo(
     () => (isStaticFixture ? null : resolveHtmlPreviewPreconnectOrigin()),
@@ -280,7 +413,7 @@ function usePreviewSource(attachment: FileAttachment & { id: string }, mounted: 
   }, owner.queryClient)
   const tokenQuery = useQuery({
     queryKey: applicationKey(owner, "html-preview-token", id, attachment.url, appVersion, tokenAttempt),
-    enabled: mounted && !isStaticFixture && !useSandbox,
+    enabled: mounted && !isStaticFixture && !useSandbox && workerFallbackAllowed,
     staleTime: HTML_PREVIEW_TOKEN_STALE_TIME_MS,
     gcTime: HTML_PREVIEW_TOKEN_GC_TIME_MS,
     retry: false,
@@ -311,7 +444,7 @@ function usePreviewSource(attachment: FileAttachment & { id: string }, mounted: 
   }, [sandboxOrigin])
   const refresh = () => {
     if (isStaticFixture) return
-    if (sandboxUrl && (sandboxFallback || isHtmlPreviewSandboxUnavailable(sandboxOrigin))) {
+    if (sandboxUrl && workerFallbackAllowed && (sandboxFallback || isHtmlPreviewSandboxUnavailable(sandboxOrigin))) {
       clearHtmlPreviewSandboxUnavailable(sandboxOrigin)
       setSandboxFallback(false)
       if (sourceQuery.isError) void sourceQuery.refetch()
@@ -321,10 +454,11 @@ function usePreviewSource(attachment: FileAttachment & { id: string }, mounted: 
       void sourceQuery.refetch()
       return
     }
+    if (!workerFallbackAllowed) return
     setTokenAttempt(prev => typeof prev === "number" ? prev + 1 : crypto.randomUUID())
   }
   const ensureFresh = (inPane: boolean) => {
-    if (!isStaticFixture && !useSandbox) {
+    if (!isStaticFixture && !useSandbox && workerFallbackAllowed) {
       const expiresAtMs = tokenQuery.data?.expiresAt ? Date.parse(tokenQuery.data.expiresAt) : NaN
       if (!Number.isFinite(expiresAtMs) || expiresAtMs - Date.now() < 60_000) {
         const next = inPane || typeof tokenAttempt === "string" ? crypto.randomUUID() : tokenAttempt + 1
@@ -334,7 +468,8 @@ function usePreviewSource(attachment: FileAttachment & { id: string }, mounted: 
     }
     return tokenAttempt
   }
-  const tokenError = !isStaticFixture && mounted && (useSandbox ? sourceQuery.isError : tokenQuery.isError)
+  const tokenError = !isStaticFixture && mounted
+    && (useSandbox ? sourceQuery.isError : (!workerFallbackAllowed || tokenQuery.isError))
   return {
     resolvedTheme,
     themeRevisionKey,
@@ -343,6 +478,7 @@ function usePreviewSource(attachment: FileAttachment & { id: string }, mounted: 
     sandboxMode: useSandbox,
     renderHtml,
     warmSource: Boolean(memorySource),
+    workerFallbackAllowed,
     fallbackToToken,
     refresh,
     ensureFresh,
@@ -351,7 +487,7 @@ function usePreviewSource(attachment: FileAttachment & { id: string }, mounted: 
 }
 
 const LazyAnnotateSidepanelShell = createPreloadableLazy(
-  () => import("./annotate-sidepanel-shell").then((m) => m.AnnotateSidepanelShell),
+  () => import("./annotate-sidepanel-shell").then((mod) => mod.AnnotateSidepanelShell),
   undefined,
   { label: "HTML preview" },
 ).Component
@@ -365,8 +501,12 @@ function HtmlPaneDocument({
   sourceMessageSeq?: number | null
   sourceChannelId?: string | null
 }) {
+  const openPane = useOpenDesktopPane()
   const src = usePreviewSource(attachment, true, initialAttempt)
   const [readyUrl, setReadyUrl] = useState<string | null>(null)
+  const openSource = openPane && attachment.url.trim()
+    ? () => openHtmlSourcePane(openPane, attachment, src.renderHtml)
+    : undefined
   return (
     <LazyAnnotateSidepanelShell
       targetRef={`attachment:${attachment.id}`} telemetrySurface="html_sidepanel" resetKey={src.url}
@@ -377,6 +517,7 @@ function HtmlPaneDocument({
         <HtmlPreviewFullscreenFrame
           name={attachment.name} source={src} onRetry={src.refresh}
           onReadyChange={(ready) => setReadyUrl(ready ? src.url : null)} annotate={bindings}
+          onViewSource={openSource}
         />
       )}
     </LazyAnnotateSidepanelShell>
@@ -400,6 +541,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
   const frame = useRef<HTMLIFrameElement>(null)
   const [expanded, setExpanded] = usePersistedBlockExpanded(`html:${id}`, { defaultExpanded: true })
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
+  const [sourceOpen, setSourceOpen] = useState(false)
   const {
     attachRoot,
     container,
@@ -430,6 +572,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
     sandboxMode,
     renderHtml,
     warmSource,
+    workerFallbackAllowed,
     fallbackToToken,
     refresh,
     tokenError,
@@ -456,7 +599,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
     warm,
     sandboxMode,
     renderHtml,
-    onSandboxUnavailable: fallbackToToken,
+    onSandboxUnavailable: workerFallbackAllowed ? fallbackToToken : undefined,
     recordHeight,
     reportScrollMetrics,
     onReady: () => markKnownLoadedHtmlPreviewUrl(owner.queryClient, knownLoadedUrl),
@@ -471,6 +614,16 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
     refresh()
     retryBridge()
   }
+  const openSource = attachment.url.trim()
+    ? () => {
+        setFullscreenOpen(false)
+        if (openPane) {
+          openHtmlSourcePane(openPane, attachment, renderHtml)
+          return
+        }
+        setSourceOpen(true)
+      }
+    : undefined
   const openFullscreen = () => {
     const initialAttempt = ensureFresh(!!openPane)
     if (openPane) {
@@ -563,20 +716,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
           <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
         </Skeleton>
       )}
-      {error && (
-        <div
-          role="alert"
-          className={cn(
-            "mx-1 flex items-center justify-between gap-3 rounded-md border border-border/60",
-            "bg-muted/30 px-3 py-2 text-sm text-muted-foreground",
-          )}
-        >
-          <span>Preview didn&apos;t finish loading.</span>
-          <Button type="button" variant="outline" size="sm" onClick={retry}>
-            Retry
-          </Button>
-        </div>
-      )}
+      {error && <HtmlPreviewErrorState inline onRetry={retry} onViewSource={openSource} />}
       {mounted && !error && url && <iframe
         key={attempt}
         ref={frame}
@@ -630,9 +770,24 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
         blockKind="html"
       >
         {fullscreenOpen && (
-          <HtmlPreviewFullscreenFrame name={attachment.name} source={source} onRetry={retry} />
+          <HtmlPreviewFullscreenFrame
+            name={attachment.name}
+            source={source}
+            onRetry={retry}
+            onViewSource={openSource}
+          />
         )}
       </MessageBlockFullscreenModal>
+      {sourceOpen && (
+        <MessageBlockFullscreenModal
+          open={sourceOpen}
+          onOpenChange={setSourceOpen}
+          title={attachment.name}
+          blockKind="code"
+        >
+          <HtmlSourcePane attachment={attachment} initialSource={renderHtml} />
+        </MessageBlockFullscreenModal>
+      )}
     </div>
   )
 }

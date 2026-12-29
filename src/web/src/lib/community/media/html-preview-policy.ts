@@ -3,14 +3,18 @@ import {
   hasForbiddenHtmlPreviewViewportHeight,
   HTML_PREVIEW_SANDBOX_VERSION,
   HTML_PREVIEW_VIEWPORT_HEIGHT_ERROR,
-  MAX_HTML_PREVIEW_BYTES,
+  MAX_WORKER_HTML_PREVIEW_BYTES,
   readHtmlPreview,
 } from "@alook/shared/html-preview-rules"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import { webSdk } from "@/lib/alook-sdk"
 import { createEpochScopedLruCache } from "./preview-cache-utils"
 
-export { MAX_HTML_PREVIEW_BYTES, isHtmlPreviewFile } from "@alook/shared/html-preview-rules"
+export {
+  MAX_HTML_PREVIEW_BYTES,
+  MAX_WORKER_HTML_PREVIEW_BYTES,
+  isHtmlPreviewFile,
+} from "@alook/shared/html-preview-rules"
 export { EMBED_THEME_VARIABLES as HTML_PREVIEW_THEME_VARIABLES } from "@/lib/theme/embed-theme"
 export { HTML_PREVIEW_SANDBOX } from "@alook/shared/html-preview-csp"
 
@@ -148,22 +152,15 @@ export function buildHtmlPreviewSandboxUrl(
   return `${origin}/_sandbox?v=${encodeURIComponent(HTML_PREVIEW_SANDBOX_VERSION)}`
 }
 
-async function readBoundedHtmlBody(res: Response, signal?: AbortSignal): Promise<string> {
-  const rawLength = res.headers?.get("content-length")
-  if (rawLength !== null && rawLength !== undefined) {
-    const contentLength = Number(rawLength)
-    if (Number.isFinite(contentLength) && contentLength > MAX_HTML_PREVIEW_BYTES) {
-      void res.body?.cancel?.().catch(() => undefined)
-      throw new Error("HTML exceeds the preview limit")
-    }
-  }
+export function canFallbackToWorkerHtmlPreview(sizeBytes?: number | null): boolean {
+  return sizeBytes == null || sizeBytes <= MAX_WORKER_HTML_PREVIEW_BYTES
+}
+
+async function readLocalHtmlBody(res: Response, signal?: AbortSignal): Promise<string> {
   if (res.body && typeof res.body.getReader === "function") {
-    return readHtmlPreview(res.body, signal)
+    return readHtmlPreview(res.body, signal, { maxBytes: null })
   }
   const buffer = await res.arrayBuffer()
-  if (buffer.byteLength > MAX_HTML_PREVIEW_BYTES) {
-    throw new Error("HTML exceeds the preview limit")
-  }
   const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(buffer)
   if (!text.trim() || text.includes("\0")) {
     throw new Error("Invalid HTML document")
@@ -182,7 +179,7 @@ export async function fetchHtmlPreviewSource(
   if (!res.ok) {
     throw new Error(`Failed to fetch HTML preview (${res.status})`)
   }
-  const text = await readBoundedHtmlBody(res, signal)
+  const text = await readLocalHtmlBody(res, signal)
   if (hasForbiddenHtmlPreviewViewportHeight(text)) {
     throw new Error(HTML_PREVIEW_VIEWPORT_HEIGHT_ERROR)
   }

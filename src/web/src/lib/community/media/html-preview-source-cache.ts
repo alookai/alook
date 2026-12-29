@@ -1,6 +1,6 @@
 import {
   hasForbiddenHtmlPreviewViewportHeight,
-  MAX_HTML_PREVIEW_BYTES,
+  MAX_WORKER_HTML_PREVIEW_BYTES,
 } from "@alook/shared/html-preview-rules"
 import { isHtmlPreviewSourceCacheKey } from "@/lib/persisted-account-store"
 import { createAttachmentChannelPreviewCache } from "./attachment-channel-preview-cache"
@@ -10,6 +10,7 @@ import {
 } from "./preview-cache-utils"
 export { isHtmlPreviewSourceCacheKey }
 
+const MAX_CACHED_HTML_PREVIEW_BYTES = MAX_WORKER_HTML_PREVIEW_BYTES
 const MAX_IDB_TOTAL_BYTES = 8 * 1024 * 1024
 const textEncoder = new TextEncoder()
 
@@ -20,7 +21,7 @@ function isValidHtmlPreviewSource(value: unknown): value is string {
     typeof value === "string"
     && value.trim().length > 0
     && !value.includes("\0")
-    && textEncoder.encode(value).byteLength <= MAX_HTML_PREVIEW_BYTES
+    && textEncoder.encode(value).byteLength <= MAX_CACHED_HTML_PREVIEW_BYTES
     && !hasForbiddenHtmlPreviewViewportHeight(value)
   )
 }

@@ -47,7 +47,7 @@ describe("semantic message previews", () => {
         content: "[alook-html-preview](html1)",
         attachments: [{ ...html, sizeBytes: 2 * 1024 * 1024 + 1 }],
       }),
-    ).not.toContain("alook-html-preview")
+    ).toBe("Web preview")
     const ui = { id: "ui1", name: "plan.jsx", contentType: "text/jsx", sizeBytes: 250 }
     expect(messagePreviewText({ content: "[alook-ui](ui1)", attachments: [ui] })).toBe("Interactive card")
     expect(messagePreviewText({ content: "Pick one:\n\n[alook-ui](ui1)\n\n[alook-ui](ui1)", attachments: [ui] })).toBe("Pick one: Interactive card")

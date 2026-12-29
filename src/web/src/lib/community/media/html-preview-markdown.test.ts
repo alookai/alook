@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { selectEmbeddedPreviewIds } from "./embedded-preview-attachments"
 import { selectHtmlPreviews } from "./html-preview-markdown"
-import { isHtmlPreviewFile, MAX_HTML_PREVIEW_BYTES } from "./html-preview-policy"
+import { isHtmlPreviewFile, MAX_WORKER_HTML_PREVIEW_BYTES } from "./html-preview-policy"
 import type { FileAttachment } from "../models/message"
 
 const file: FileAttachment = { id: "own-id", kind: "file", name: "page.html", contentType: "text/html", url: "/attachments/own-id", size: "1 KB" }
@@ -22,10 +22,18 @@ describe("HTML attachment selection", () => {
   ])("keeps code, escaped, nested and nonliteral markers inert: %s", (text) => {
     expect(selectHtmlPreviews(text, [file]).size).toBe(0)
   })
-  it("requires this message's canonical ID, applicable type and size", () => {
-    for (const attachments of [[], [{ ...file, id: undefined }], [{ ...file, id: "foreign" }], [{ ...file, name: "file.txt", contentType: "text/plain" }], [{ ...file, sizeBytes: MAX_HTML_PREVIEW_BYTES + 1 }]]) {
+  it("requires this message's canonical ID and applicable type, allowing >2 MiB HTML for local /_sandbox", () => {
+    const invalid = [
+      [],
+      [{ ...file, id: undefined }],
+      [{ ...file, id: "foreign" }],
+      [{ ...file, name: "file.txt", contentType: "text/plain" }],
+    ]
+    for (const attachments of invalid) {
       expect(selectHtmlPreviews(marker, attachments).size).toBe(0)
     }
+    const large = [{ ...file, sizeBytes: MAX_WORKER_HTML_PREVIEW_BYTES + 1 }]
+    expect([...selectHtmlPreviews(marker, large).keys()]).toEqual(["own-id"])
   })
   it.each([["x.html", null, true], ["x.htm", "application/octet-stream", true], ["x", "text/html; charset=utf-8", true], ["x.html", "image/png", false], ["x.xhtml", "application/xhtml+xml", false]])("classifies HTML without accepting conflicting types", (name, type, expected) => {
     expect(isHtmlPreviewFile(name as string, type as string | null)).toBe(expected)

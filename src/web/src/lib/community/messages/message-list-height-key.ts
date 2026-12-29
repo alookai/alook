@@ -4,7 +4,6 @@ import {
   isGenUiFile,
   isHtmlPreviewFile,
   MAX_GENUI_BYTES,
-  MAX_HTML_PREVIEW_BYTES,
 } from "@alook/shared/html-preview-rules"
 import {
   MESSAGE_ROW_VERTICAL_PADDING_PX,
@@ -118,7 +117,6 @@ export function summarizeMessageAttachments(message: RenderMsg): MessageAttachme
       checkHtmlPreviews
       && attachment.id
       && isHtmlPreviewFile(attachment.name, attachment.contentType)
-      && (attachment.sizeBytes == null || attachment.sizeBytes <= MAX_HTML_PREVIEW_BYTES)
       && content.includes(`${HTML_PREVIEW_MARKER}(${attachment.id})`)
     ) {
       if (!seenHtmlIds) seenHtmlIds = new Set()

@@ -1,6 +1,7 @@
-export const MAX_HTML_PREVIEW_BYTES = 2 * 1024 * 1024
+export const MAX_WORKER_HTML_PREVIEW_BYTES = 2 * 1024 * 1024
+export const MAX_HTML_PREVIEW_BYTES = MAX_WORKER_HTML_PREVIEW_BYTES
 export const HTML_PREVIEW_MARKER = "[alook-html-preview]"
-export const HTML_PREVIEW_SANDBOX_VERSION = "e5e22a3b15e8d7af"
+export const HTML_PREVIEW_SANDBOX_VERSION = "0ca36f21492f1735"
 export const MAX_GENUI_BYTES = 256 * 1024
 export const GENUI_PREVIEW_MARKER = "[alook-ui]"
 
@@ -20,7 +21,9 @@ export class HtmlPreviewValidationError extends Error {}
 export async function readHtmlPreview(
   body: ReadableStream<Uint8Array>,
   signal?: AbortSignal,
+  options?: { maxBytes?: number | null },
 ): Promise<string> {
+  const maxBytes = options?.maxBytes === undefined ? MAX_WORKER_HTML_PREVIEW_BYTES : options.maxBytes
   const reader = body.getReader()
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false })
   function decode(value?: Uint8Array, stream = false) {
@@ -47,7 +50,7 @@ export async function readHtmlPreview(
         break
       }
       size += value.byteLength
-      if (size > MAX_HTML_PREVIEW_BYTES) {
+      if (maxBytes !== null && size > maxBytes) {
         throw new HtmlPreviewValidationError("HTML exceeds the preview limit")
       }
       html += decode(value, true)
