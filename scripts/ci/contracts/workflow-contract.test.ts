@@ -4,6 +4,8 @@ import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { matchesGlob, resolve } from "node:path"
 import { describe, expect, it, vi } from "vitest"
+import { collectMatchingFiles } from "./ast-scan-helpers"
+import { loadScopeManifest, matchedCiContractTests } from "../runners/changed-scopes.mjs"
 import { resolvePlaywrightVersion } from "../runners/e2e-shards.mjs"
 import { filterPlanGroupTasks, stripPlanGroupArgs } from "../runners/run-turbo.mjs"
 import { WEB_TYPECHECK_SHARDS } from "../runners/run-web-typecheck.mjs"
@@ -4744,5 +4746,237 @@ describe("Release external-boundary idempotent retry contract", () => {
     expect(daemonReleaseCheckStep?.run).toContain("release not found|HTTP 404")
     expect(daemonReleaseCheckStep?.run).toContain("exit 1")
     expect(daemonReleaseCheckStep?.run).not.toContain("2>/dev/null")
+  })
+})
+
+const RUST_LEX_TOKENS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\/\/[^\n]*/y, ""],
+  [/b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[^}]*\}|.)|[^'\\])'/y, "''"],
+  [/[bc]?r(#*)"[\s\S]*?"\1/y, '""'],
+  [/[bc]?"(?:\\[\s\S]|[^"\\])*"/y, '""'],
+]
+const RUST_PATH_PREFIX = "(?:(?:::\\s*)?[A-Za-z_][A-Za-z0-9_]*\\s*::\\s*)*"
+const RUST_IGNORE_BODY_RE = new RegExp(`^${RUST_PATH_PREFIX}ignore(?:\\s*(?:=|\\(|$))`)
+const RUST_CFG_ATTR_HEAD_RE = new RegExp(`^${RUST_PATH_PREFIX}cfg_attr\\s*\\(`)
+
+function splitTopLevelCommas(text: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!
+    if (ch === "(" || ch === "[" || ch === "{") depth += 1
+    else if (ch === ")" || ch === "]" || ch === "}") depth = Math.max(0, depth - 1)
+    else if (ch === "," && depth === 0) {
+      parts.push(text.slice(start, i))
+      start = i + 1
+    }
+  }
+  parts.push(text.slice(start))
+  return parts
+}
+
+function isRustIgnoreAttrBody(raw: string): boolean {
+  const body = raw.trim()
+  if (RUST_IGNORE_BODY_RE.test(body)) return true
+  const cfgHead = RUST_CFG_ATTR_HEAD_RE.exec(body)
+  if (!cfgHead || !body.endsWith(")")) return false
+  return splitTopLevelCommas(body.slice(cfgHead[0].length, -1)).slice(1).some(isRustIgnoreAttrBody)
+}
+
+function stripRustCommentsAndStringBodies(source: string, stripStrings = true): string {
+  let out = ""
+  for (let i = 0; i < source.length;) {
+    if (source[i] === "/" && source[i + 1] === "*") {
+      let depth = 1
+      for (i += 2; i < source.length && depth > 0;) {
+        if (source[i] === "/" && source[i + 1] === "*") {
+          depth += 1
+          i += 2
+        } else if (source[i] === "*" && source[i + 1] === "/") {
+          depth -= 1
+          i += 2
+        } else {
+          if (source[i] === "\n") out += "\n"
+          i += 1
+        }
+      }
+      continue
+    }
+    let matched = false
+    for (const [re, replacement] of RUST_LEX_TOKENS) {
+      re.lastIndex = i
+      const hit = re.exec(source)
+      if (hit) {
+        out += stripStrings || replacement === "" ? replacement : hit[0]
+        i = re.lastIndex
+        matched = true
+        break
+      }
+    }
+    if (!matched) {
+      out += source[i]!
+      i += 1
+    }
+  }
+  return out
+}
+
+function findRustIgnoreAttributes(source: string): string[] {
+  const stripped = stripRustCommentsAndStringBodies(source)
+  const found: string[] = []
+  for (let i = 0; i < stripped.length; i += 1) {
+    if (stripped[i] !== "#") continue
+    let open = i + 1
+    while (open < stripped.length && /\s/.test(stripped[open]!)) open += 1
+    if (stripped[open] === "!") {
+      open += 1
+      while (open < stripped.length && /\s/.test(stripped[open]!)) open += 1
+    }
+    if (stripped[open] !== "[") continue
+    let depth = 0
+    let j = open
+    for (; j < stripped.length; j += 1) {
+      if (stripped[j] === "[") depth += 1
+      else if (stripped[j] === "]" && --depth === 0) break
+    }
+    const attr = stripped.slice(i, j + 1)
+    if (isRustIgnoreAttrBody(stripped.slice(open + 1, j))) found.push(attr)
+    i = j
+  }
+  return found
+}
+
+describe("Desktop Rust loopback preview proxy matrix contract", () => {
+  it("enforces zero #[ignore] attributes across local_preview*.rs and active test registration", () => {
+    expect(findRustIgnoreAttributes("#[ignore]\n#[test]\nfn a() {}")).toEqual(["#[ignore]"])
+    expect(findRustIgnoreAttributes("# [ignore]\nfn a() {}")).toEqual(["# [ignore]"])
+    expect(findRustIgnoreAttributes("# ! [ignore]\nfn a() {}")).toEqual(["# ! [ignore]"])
+    expect(findRustIgnoreAttributes('#[ignore = "flaky"]\nfn a() {}')).toEqual(['#[ignore = ""]'])
+    expect(findRustIgnoreAttributes("const Q: char = '\"';\n#[ignore]\nfn a() {}")).toEqual(["#[ignore]"])
+    expect(findRustIgnoreAttributes("#[::core::prelude::v1::ignore]\nfn a() {}")).toEqual([
+      "#[::core::prelude::v1::ignore]",
+    ])
+    expect(findRustIgnoreAttributes("#[core :: prelude :: v1 :: ignore]\nfn a() {}")).toEqual([
+      "#[core :: prelude :: v1 :: ignore]",
+    ])
+    expect(findRustIgnoreAttributes("#[cfg_attr(all(), ::core::prelude::v1::ignore)]\nfn a() {}")).toEqual([
+      "#[cfg_attr(all(), ::core::prelude::v1::ignore)]",
+    ])
+    expect(findRustIgnoreAttributes("#[cfg_attr(a, cfg_attr(b, ignore))]\nfn a() {}")).toHaveLength(1)
+    expect(findRustIgnoreAttributes("#[cfg_attr(not(ignore), allow(dead_code))]\nfn a() {}")).toEqual([])
+    expect(findRustIgnoreAttributes("#[cfg_attr(all(unix, ignore), allow(dead_code))]\nfn a() {}")).toEqual([])
+    expect(findRustIgnoreAttributes('#[cfg_attr(test, serde(rename = "x", ignore))]\nfn a() {}')).toEqual([])
+    expect(findRustIgnoreAttributes("#[ignore::foo]\nfn a() {}")).toEqual([])
+    expect(findRustIgnoreAttributes('#[cfg_attr(\n  all(unix, not(windows)),\n  ignore = "todo"\n)]\nfn a() {}'))
+      .toHaveLength(1)
+    expect(
+      findRustIgnoreAttributes(
+        '// #[ignore]\n/* #[cfg_attr(unix, ignore)] */\nlet s = "#[ignore]";\n'
+        + 'let r = r#"#[ignore]"#;\nlet c1 = c"#[ignore]";\nlet c2 = cr#"#[ignore]"#;\n',
+      ),
+    ).toEqual([])
+
+    const isLocalPreviewRs = (rel: string) => rel.endsWith(".rs") && /(?:^|\/)local_preview/.test(rel)
+    const localPreviewFiles = [
+      ...collectMatchingFiles(repositoryRoot, resolve(repositoryRoot, "src/desktop/src-tauri/src"), isLocalPreviewRs),
+      ...collectMatchingFiles(
+        repositoryRoot,
+        resolve(repositoryRoot, "src/desktop/src-tauri/tests"),
+        isLocalPreviewRs,
+      ),
+    ].sort()
+    expect(localPreviewFiles).toEqual(
+      expect.arrayContaining([
+        "src/desktop/src-tauri/src/local_preview_http.rs",
+        "src/desktop/src-tauri/src/local_preview_proxy.rs",
+        "src/desktop/src-tauri/src/local_preview_proxy_tests.rs",
+      ]),
+    )
+
+    let activeTestCount = 0
+    for (const rel of localPreviewFiles) {
+      const source = readFileSync(resolve(repositoryRoot, rel), "utf8")
+      expect(findRustIgnoreAttributes(source), `${rel} must have 0 #[ignore] attributes`).toEqual([])
+      const stripped = stripRustCommentsAndStringBodies(source)
+      const tests = stripped.match(/#\[\s*(?:(?:::)?[A-Za-z_][A-Za-z0-9_]*::)*test(?:\s*\([^)]*\))?\s*\]/g) ?? []
+      activeTestCount += tests.length
+    }
+    expect(activeTestCount).toBeGreaterThanOrEqual(4)
+    expect(stripRustCommentsAndStringBodies(desktopRustEntry)).toContain("mod local_preview_proxy;")
+    const proxySrc = readFileSync(resolve(repositoryRoot, "src/desktop/src-tauri/src/local_preview_proxy.rs"), "utf8")
+    expect(stripRustCommentsAndStringBodies(proxySrc, false)).toContain('#[path = "local_preview_proxy_tests.rs"]')
+  })
+
+  it("runs the full Rust loopback proxy suite in Desktop Rust CI without skipping and routes manifest paths", () => {
+    type ParsedCiWorkflow = {
+      jobs?: Record<string, {
+        "continue-on-error"?: boolean | string
+        defaults?: { run?: { "working-directory"?: string } }
+        steps?: Array<{
+          run?: string
+          if?: unknown
+          "working-directory"?: string
+          "continue-on-error"?: boolean | string
+        }>
+      }>
+    }
+    const isContinueDisabled = (val: unknown) => val === undefined || val === false
+    const parsedCi = sharedYaml.parse(ciWorkflow, { uniqueKeys: true }) as ParsedCiWorkflow
+    for (const jobName of ["desktop-rust-linux", "desktop-apple"] as const) {
+      const job = parsedCi.jobs?.[jobName]
+      expect(job, `${jobName}: missing job`).toBeDefined()
+      expect(isContinueDisabled(job?.["continue-on-error"]), jobName).toBe(true)
+      const jobWorkdir = job?.defaults?.run?.["working-directory"]
+      const cargoTestSteps = (job?.steps ?? []).filter((step) => /\bcargo\s+test\b/.test(step.run ?? ""))
+      expect(cargoTestSteps.length, `${jobName}: missing cargo test step`).toBeGreaterThan(0)
+      const hasFullSuiteRun = cargoTestSteps.some((step) => {
+        if (step.if !== undefined || !isContinueDisabled(step["continue-on-error"])) return false
+        if ((step["working-directory"] ?? jobWorkdir) !== "src/desktop/src-tauri") return false
+        return (step.run ?? "").trim() === "cargo test --locked"
+      })
+      expect(
+        hasFullSuiteRun,
+        `${jobName}: must run unconditional bare "cargo test --locked" in src/desktop/src-tauri`,
+      ).toBe(true)
+      for (const step of cargoTestSteps) {
+        expect(step.run ?? "", `${jobName}: cargo test must not skip tests`).not.toMatch(/--skip\b|--no-run\b/)
+      }
+    }
+
+    const manifest = loadScopeManifest() as {
+      packages: Array<{ name: string; root: string; rust?: boolean }>
+    }
+    const desktopPkg = manifest.packages.find((pkg) => pkg.name === "@alook/desktop")
+    expect(desktopPkg?.root).toBe("src/desktop")
+    expect(desktopPkg?.rust).toBe(true)
+
+    for (const path of [
+      "src/shared/src/lib/html-preview-annotate-script.ts",
+      "src/shared/src/lib/html-preview-csp.ts",
+      "src/shared/src/lib/html-preview-rules.ts",
+      "src/shared/src/lib/html-attachment-preview.ts",
+      "src/api/src/services/html-preview-token.ts",
+      "src/api/src/services/html-attachment-preview.ts",
+      "src/web/public/_headers",
+      "src/desktop/src-tauri/src/local_preview_http.rs",
+      "src/desktop/src-tauri/src/local_preview_proxy.rs",
+      "src/desktop/src-tauri/src/local_preview_proxy_tests.rs",
+    ]) {
+      expect(matchedCiContractTests([path], manifest), path).toContain(
+        "scripts/ci/contracts/html-preview-csp-parity-contract.test.ts",
+      )
+    }
+
+    for (const path of [
+      "src/desktop/src-tauri/src/local_preview_http.rs",
+      "src/desktop/src-tauri/src/local_preview_proxy.rs",
+      "src/desktop/src-tauri/src/local_preview_proxy_tests.rs",
+      "src/desktop/src-tauri/src/zoom.rs",
+    ]) {
+      expect(matchedCiContractTests([path], manifest), path).toContain(
+        "scripts/ci/contracts/workflow-contract.test.ts",
+      )
+    }
   })
 })
