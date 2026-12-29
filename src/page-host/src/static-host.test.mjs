@@ -1066,9 +1066,20 @@ describe("static HTML page host", () => {
 
   it("routes worker.mjs default.fetch through the static page host", async () => {
     const { default: worker } = await import("./worker.mjs");
-    const response = await worker.fetch(new Request("https://page.alook.ai/__health"), makeEnv(createMemoryR2()));
+    const writeDataPoint = vi.fn();
+    const env = makeEnv(createMemoryR2(), { ANALYTICS: { writeDataPoint } });
+
+    const response = await worker.fetch(new Request("https://page.alook.ai/__health"), env);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true });
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    const body = await response.json();
+    expect(body).toEqual({ ok: true });
+    expect(Object.keys(body)).toEqual(["ok"]);
+
+    const headResponse = await worker.fetch(new Request("https://page.alook.ai/__health", { method: "HEAD" }), env);
+    expect(headResponse.status).toBe(200);
+    expect(headResponse.headers.get("cache-control")).toContain("no-store");
+    expect(writeDataPoint).not.toHaveBeenCalled();
   });
 
   it("negatively caches 404 public-resolve misses in caches.default so repeated random probes hit webFetch once", async () => {
