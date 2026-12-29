@@ -421,6 +421,10 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     /^\/api\/community\/channels\/[^/]+\/participants\/self$/,
     "server",
   ),
+  cloudRoute("channels.create", ["POST"], /^\/api\/community\/channels$/, "server", {
+    auditOperation: "createChannel",
+    requestTransform: "piiJsonStrings",
+  }),
   cloudRoute("channels.rename", ["PATCH"], /^\/api\/community\/channels\/resolve$/, "send", {
     channelScoped: "rename",
     requestTransform: "piiJsonStrings",
@@ -492,6 +496,16 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
   cloudRoute("servers.members", ["GET"], /^\/api\/community\/servers\/[^/]+\/members$/, "server", {
     auditOperation: "listMembers",
   }),
+  cloudRoute(
+    "servers.categories.create",
+    ["POST"],
+    /^\/api\/community\/servers\/[^/]+\/categories$/,
+    "server",
+    {
+      auditOperation: "createCategory",
+      requestTransform: "piiJsonStrings",
+    },
+  ),
   cloudRoute("servers.leave", ["POST"], /^\/api\/community\/servers\/[^/]+\/leave$/, "server"),
   cloudRoute("servers.list", ["GET", "POST"], /^\/api\/community\/servers$/, "server", { mainOnly: nonGetMainOnly }),
   cloudRoute("invites.join", ["POST"], /^\/api\/community\/invites\/[^/]+\/join$/, "server"),
@@ -620,8 +634,8 @@ function extractPropertyMetadata(
 const MAIN_ONLY_ROUTE_IDS = new Set([
   "local.memoryCommit", "local.pii", "local.clones.create", "local.clones.deleted",
   "local.clones.recover", "local.clones.delete", "messages.externalSend", "messages.forward",
-  "channels.participants.self", "users.inbox.snapshot", "users.profile", "users.avatar",
-  "servers.leave", "invites.join", "bots.triggerRequests", "platform.feedback",
+  "channels.participants.self", "channels.create", "users.inbox.snapshot", "users.profile", "users.avatar",
+  "servers.categories.create", "servers.leave", "invites.join", "bots.triggerRequests", "platform.feedback",
   "pages.delete", "machines.discoverModels",
 ]);
 

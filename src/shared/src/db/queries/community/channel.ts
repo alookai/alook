@@ -419,8 +419,11 @@ export async function getDirectChildThreadsByIds(
 import { getChannelScopeDescriptor } from "./channel-posters";
 export {
   type ChannelScopeDescriptor,
+  countServerChannels,
+  createChannelMembers,
   getChannelScopeDescriptor,
   getChannelScopeDescriptors,
+  isChannelMember,
   isChannelPrivate,
   listPublicServerTargetedRecipientUserIds,
   listReadableServerChannelMemberUserIds,
@@ -871,26 +874,6 @@ export function buildListChannelMemberUserIdsQuery(db: Database, channelId: stri
 
 export async function listChannelMemberUserIds(db: Database, channelId: string): Promise<string[]> {
   return (await buildListChannelMemberUserIdsQuery(db, channelId)).map((r) => r.userId);
-}
-
-export async function isChannelMember(
-  db: Database,
-  channelId: string,
-  userId: string,
-  relation: string = "access"
-): Promise<boolean> {
-  const rows = await db
-    .select({ id: communityChannelMember.id })
-    .from(communityChannelMember)
-    .where(
-      and(
-        eq(communityChannelMember.channelId, channelId),
-        eq(communityChannelMember.userId, userId),
-        eq(communityChannelMember.relation, relation)
-      )
-    )
-    .limit(1);
-  return rows.length > 0;
 }
 
 /**

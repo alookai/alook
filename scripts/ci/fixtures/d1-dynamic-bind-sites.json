@@ -474,6 +474,9 @@
     "key": "src/shared/src/db/queries/community/channel-posters.ts:buildListReadableServerChannelMemberUserIdsQuery:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/channel-posters.ts:createChannelMembers:values:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/channel-posters.ts:listChannelRelationMembers:inArray:1"
   },
   {

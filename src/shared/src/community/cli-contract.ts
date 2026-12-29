@@ -45,6 +45,14 @@ import { z } from "zod";
 import type { RuntimeConfig, RuntimeReasoningCatalog } from "../runtime-config";
 import { CHANNEL_TRAITS, type ChannelType, type StoredChannelType } from "../lib/community-roles";
 import { parseNameAndTag } from "../lib/discriminator";
+import type {
+  CategoryCreateResult, CategoryRef, ChannelCreateResult, ChannelRenameResult,
+  CreateCategoryRequest, CreateChannelRequest, LeaveChannelResult, LeaveServerResult,
+} from "./cli-space-contract";
+export type {
+  CategoryCreateResult, CategoryRef, ChannelCreateResult, ChannelRenameResult,
+  CreateCategoryRequest, CreateChannelRequest, LeaveChannelResult, LeaveServerResult,
+} from "./cli-space-contract";
 import { DiagnosticCollectCommandSchema, type DiagnosticCollectCommand } from "../contracts/diagnostics-contract";
 import { RuntimeModelDiscoveryCommandSchema, type RuntimeModelDiscoveryCommand, type RuntimeModelDiscoveryError } from "../models/runtime-models-contract";
 export { RUNTIME_MODEL_DISCOVERY_CAPABILITY } from "../models/runtime-models-contract";
@@ -524,7 +532,6 @@ export interface ChannelListItem<TType extends string = ChannelType | "dm" | "gr
   unrepliedMentionRef?: string;
 }
 export type ListChannelsResult = { groups: ChannelGroup<ChannelListItem["type"]>[] } | { channels: ChannelListItem[] };
-export interface CategoryRef { name: string; private: boolean }
 export interface ChannelGroup<TType extends string = ChannelType | "group_dm"> {
   category: CategoryRef | null;
   channels: ChannelListItem<TType>[];
@@ -538,21 +545,6 @@ export interface ChannelGroup<TType extends string = ChannelType | "group_dm"> {
 export type ChannelMemberResult =
   | { visibility: "public"; hint: string }
   | { visibility: "private"; members: ServerMember[]; cursor?: string; hasMore: boolean };
-
-export type LeaveChannelResult = {
-  left: ChannelRef;
-  scope: "thread" | "channel";
-};
-
-export type ChannelRenameResult = {
-  channel: ChannelRef;
-  name: string;
-};
-
-export type LeaveServerResult = {
-  left: string;
-  scope: "server";
-};
 
 /**
  * A member's current status — activity pill or custom text — sourced from
@@ -676,6 +668,10 @@ export interface ServerApi extends MailServerApi, AlookPageStateServerApi {
   leaveChannel(req: { agentId: AgentId; channel: ChannelRef }): Promise<LeaveChannelResult>;
   /** Rename an existing side thread (`/<server>/<text-channel>/#N` or `/.group/<id>/#N`). */
   renameChannel(req: { agentId: AgentId; channel: ChannelRef; name: string }): Promise<ChannelRenameResult>;
+  /** Create a category in a server (requires bot membership + owner with server owner/admin role). */
+  createCategory(req: CreateCategoryRequest): Promise<CategoryCreateResult>;
+  /** Create a text or forum channel in a server (requires bot membership + owner with server owner/admin role). */
+  createChannel(req: CreateChannelRequest): Promise<ChannelCreateResult>;
   /** Drain unread messages for this agent (across all its servers), flat JSONL. */
   inboxPull(req: InboxPullRequest): Promise<InboxPullResponse>;
   /** A bodiless summary of pending unread, bucketed per channel. */

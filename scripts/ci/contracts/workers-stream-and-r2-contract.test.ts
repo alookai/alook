@@ -40,10 +40,9 @@ export interface WorkersStreamAndR2Violation {
  * ZERO new entries are allowed. Delete each entry as Track 2 converts it to
  * `readBoundedJsonRequest` / `readBoundedTextRequest` until this reaches 0.
  */
-const LEGACY_UNBOUNDED_REQUEST_READ_CEILING = 7
+const LEGACY_UNBOUNDED_REQUEST_READ_CEILING = 6
 const LEGACY_UNBOUNDED_REQUEST_READ_SITES = new Set<string>([
   "src/api/src/routes/bots/session.ts:c.req.raw.json()",
-  "src/api/src/routes/channels/create.ts:c.req.raw.json()",
   "src/api/src/routes/channels/item.ts:c.req.raw.json()",
   "src/api/src/routes/channels/participants-batch.ts:c.req.raw.json()",
   "src/api/src/routes/notifications-devices.ts:c.req.raw.text()",

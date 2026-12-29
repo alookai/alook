@@ -710,10 +710,15 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   })
 
   it("3B: POST /servers/:id/categories returns 201 before slow DO resolves and completes via waitUntil", async () => {
-    await expectDeferredDo(
-      () => humanJson("/api/community/servers/srv-1/categories", { name: "Wave3 Cat" }),
-      201,
-    )
+    const dispatchGate = createDeferred()
+    mockBroadcastGateFetch(() => dispatchGate)
+    const res = await humanJson("/api/community/servers/srv-1/categories", { name: "Wave3 Cat" })
+    expect(res.status).toBe(201)
+    expect(wsDoCompleted).toBe(0)
+    expect(waitUntilMock).toHaveBeenCalled()
+    dispatchGate.resolve()
+    await flushWaitUntil()
+    expect(wsDoCompleted).toBeGreaterThanOrEqual(1)
   })
 
   it("3B: DELETE /messages/:id returns 204 before slow DO resolves and completes via waitUntil", async () => {

@@ -1,19 +1,41 @@
-import { BUSINESS_SCHEMA_VERSION, channelReorderRequestSchema, CommunityCategoryResourceSchema, communityChannelResourceFromStorage, CommunityForumSidebarChannelSummarySchema, CommunityForumSidebarEnvelopeSchema, compareAsciiSqliteBinary, DM_SERVER, FORUM_SIDEBAR_ACTIVE_WITHIN, FORUM_SIDEBAR_ACTIVITY_WINDOW_MS, FORUM_SIDEBAR_MAX_PER_PARENT, GROUP_SERVER, isUniqueConstraintError, MAX_CATEGORY_NAME_LENGTH, parseNameAndTag, WS_EVENTS } from "@alook/shared"
+import {
+  BUSINESS_SCHEMA_VERSION,
+  channelReorderRequestSchema,
+  CommunityCategoryResourceSchema,
+  communityChannelResourceFromStorage,
+  CommunityForumSidebarChannelSummarySchema,
+  CommunityForumSidebarEnvelopeSchema,
+  compareAsciiSqliteBinary,
+  DM_SERVER,
+  FORUM_SIDEBAR_ACTIVE_WITHIN,
+  FORUM_SIDEBAR_ACTIVITY_WINDOW_MS,
+  FORUM_SIDEBAR_MAX_PER_PARENT,
+  GROUP_SERVER,
+  isUniqueConstraintError,
+  MAX_CATEGORIES_PER_SERVER,
+  MAX_CATEGORY_NAME_LENGTH,
+  parseNameAndTag,
+  readBoundedJsonRequest,
+  WS_EVENTS,
+} from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { recordAnalyticsEvent } from "../../services/analytics"
 import { readCommunityResourceBundle } from "../../services/attention-resources"
-import { getDb } from "../../services/db"
+import { getDb, getPrimaryDb } from "../../services/db"
 import { fanOutToServerMembers } from "../../services/fanout"
 import { buildDmChannelGroups, buildGroupDmChannelGroups, buildServerChannelGroups, listChildThreadsForCli, parseCliChannelListLimit } from "../../services/list-channels"
 import { supportsSidebarThreads } from "../../services/member-dto"
-import { requireServerMember } from "../../services/permissions"
+import { requireServerMember, resolveBotServerCreateTarget } from "../../services/permissions"
+import { checkRateLimit } from "../../services/rate-limit"
 import type { AppEnv } from "../../types"
 import {
   formatFollowingBotsByChannel,
   makeFanoutDeps,
   parseJsonBody,
   parseValidatedJsonBody,
+  rateLimitExceededResponse,
   rejectBotResponse,
   resolveServerAdminPrimary,
   resolveServerMemberRead,
@@ -61,13 +83,59 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
       200,
     )
   })
-  .post("/:id/categories", requireHumanAuth(), async (c) => {
-    const [ctx, err] = await resolveServerAdminPrimary(c)
-    if (err) return err
-    const { serverId, userId, db } = ctx
+  .post("/:id/categories", requireCommunityActor(), async (c) => {
+    const actor = c.get("actor")!
+    if (actor.kind === "bot" && (!actor.ownerUserId || actor.ownerUserId === actor.userId)) {
+      return c.json({ error: "admin permission required" }, 403)
+    }
+    const creatorId = actor.kind === "bot" ? actor.ownerUserId : actor.userId
+    const rate = await checkRateLimit(c.env, "community:spaceCreate", creatorId)
+    if (!rate.allowed) {
+      return rateLimitExceededResponse(
+        rate.retryAfterSec,
+        "Too many category or channel creations. Please try again later.",
+      )
+    }
 
-    const [body, bodyErr] = await parseJsonBody<{ name?: unknown; private?: boolean }>(c.req.raw)
-    if (bodyErr) return bodyErr
+    let serverId: string
+    let db: ReturnType<typeof getPrimaryDb>
+    let resolvedServerHandle: string | undefined
+
+    if (actor.kind === "bot") {
+      const pathServerId = c.req.param("id")
+      if (!pathServerId) return c.json({ error: "missing server id" }, 400)
+      db = getPrimaryDb(c.env.DB)
+      const isResolve = pathServerId === "resolve"
+      if (isResolve && !c.req.query("server")?.trim()) {
+        return c.json({ error: "missing server query param" }, 400)
+      }
+      const target = await resolveBotServerCreateTarget(db, {
+        ...(isResolve ? { serverHandle: c.req.query("server") } : { serverId: pathServerId }),
+        botUserId: actor.userId,
+        ownerUserId: actor.ownerUserId,
+      })
+      if (!target.ok) return c.json({ error: target.error }, target.status)
+      serverId = target.serverId
+      resolvedServerHandle = target.serverHandle
+    } else {
+      const [ctx, err] = await resolveServerAdminPrimary(c, { userId: actor.userId })
+      if (err) return err
+      serverId = ctx.serverId
+      db = ctx.db
+    }
+
+    const raw = await readBoundedJsonRequest(c.req.raw, 64 * 1024)
+    if (!raw.ok) {
+      if (raw.reason === "oversized") {
+        await c.req.raw.body?.cancel?.().catch(() => undefined)
+        return c.json({ error: "request body too large" }, 413)
+      }
+      return c.json({ error: "invalid request body" }, 400)
+    }
+    if (!raw.value || typeof raw.value !== "object" || Array.isArray(raw.value)) {
+      return c.json({ error: "invalid request body" }, 400)
+    }
+    const body = raw.value as { name?: unknown; private?: unknown }
 
     if (!body.name || typeof body.name !== "string") {
       return c.json({ error: "name is required" }, 400)
@@ -76,6 +144,17 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
     if (!name || name.length > MAX_CATEGORY_NAME_LENGTH) {
       return c.json({ error: `name must be 1-${MAX_CATEGORY_NAME_LENGTH} characters` }, 400)
     }
+    if (body.private !== undefined && typeof body.private !== "boolean") {
+      return c.json({ error: "private must be a boolean" }, 400)
+    }
+
+    const categoryCount = await queries.communityCategory.countServerCategories(db, serverId)
+    if (categoryCount >= MAX_CATEGORIES_PER_SERVER) {
+      return c.json(
+        { error: `category limit reached (max ${MAX_CATEGORIES_PER_SERVER} per server)` },
+        409,
+      )
+    }
 
     let row
     try {
@@ -83,7 +162,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
         serverId,
         name,
         private: body.private,
-        creatorId: userId,
+        creatorId,
       })
     } catch (err) {
       if (isUniqueConstraintError(err)) {
@@ -103,7 +182,19 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
       category,
     })
 
-    return c.json({ category }, 201)
+    recordAnalyticsEvent(c.env, {
+      kind: "feature",
+      name: "category.create",
+      actorId: creatorId,
+      surface: actor.kind === "bot" ? "bot_cli" : "server",
+      target: category.private ? "private" : "public",
+      outcome: "ok",
+    })
+
+    return c.json(
+      resolvedServerHandle ? { category, server: resolvedServerHandle } : { category },
+      201,
+    )
   })
   .patch("/:id/categories/reorder", requireHumanAuth(), async (c) => {
     const [ctx, err] = await resolveServerAdminPrimary(c)

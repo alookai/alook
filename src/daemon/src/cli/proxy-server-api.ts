@@ -82,6 +82,10 @@ import type {
   NotificationSettingResult,
   LeaveChannelResult,
   ChannelRenameResult,
+  CategoryCreateResult,
+  ChannelCreateResult,
+  CreateCategoryRequest,
+  CreateChannelRequest,
   LeaveServerResult,
 } from "../server/contract.js";
 import { isLocalRef, parseRef } from "../server/contract.js";
@@ -684,6 +688,71 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     return { channel: req.channel, name: typeof body?.name === "string" ? body.name : req.name };
   }
 
+  async function callCreateCategory(req: CreateCategoryRequest): Promise<CategoryCreateResult> {
+    const body = await requestJson<{
+      server?: string;
+      category?: { name: string; private?: boolean };
+    }>(
+      `/api/community/servers/${REF_PLACEHOLDER_ID}/categories?server=${encodeURIComponent(req.server)}`,
+      "POST",
+      "createCategory",
+      {
+        name: req.name,
+        ...(req.private !== undefined ? { private: req.private } : {}),
+      },
+    );
+    if (!body?.category || typeof body.category.name !== "string") {
+      throw new Error("createCategory: upstream response missing category");
+    }
+    return {
+      server: typeof body.server === "string" ? body.server : req.server,
+      category: {
+        name: body.category.name,
+        private: Boolean(body.category.private),
+      },
+    };
+  }
+
+  async function callCreateChannel(req: CreateChannelRequest): Promise<ChannelCreateResult> {
+    const body = await requestJson<{
+      ref?: string;
+      visibility?: "public" | "private";
+      category?: string;
+      members?: unknown;
+      channel?: { name?: string; type?: string; topic?: string | null };
+    }>(
+      "/api/community/channels",
+      "POST",
+      "createChannel",
+      omitAgentId(req),
+    );
+    if (!body?.channel || typeof body.channel.name !== "string") {
+      throw new Error("createChannel: upstream response missing channel");
+    }
+    const channelName = body.channel.name;
+    const channelType = body.channel.type === "forum" ? "forum" : "text";
+    const ref = typeof body.ref === "string" ? body.ref : `/${req.server}/${channelName}`;
+    const visibility = body.visibility === "private" ? "private" : "public";
+    const topic = typeof body.channel.topic === "string" && body.channel.topic.length > 0
+      ? body.channel.topic
+      : undefined;
+    const category = typeof body.category === "string" && body.category.length > 0
+      ? body.category
+      : undefined;
+    const members = visibility === "private" && Array.isArray(body.members)
+      ? body.members.filter((m): m is string => typeof m === "string" && m.length > 0)
+      : undefined;
+    return {
+      ref,
+      name: channelName,
+      type: channelType,
+      visibility,
+      ...(category ? { category } : {}),
+      ...(topic ? { topic } : {}),
+      ...(members ? { members } : {}),
+    };
+  }
+
   async function callLeaveServer(
     req: { agentId: AgentId; server: string },
   ): Promise<LeaveServerResult> {
@@ -783,6 +852,8 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     channelMember: callChannelMember,
     leaveChannel: callLeaveChannel,
     renameChannel: callRenameChannel,
+    createCategory: callCreateCategory,
+    createChannel: callCreateChannel,
     inboxPull: callInboxPull,
     inboxSnapshot: (_r: { agentId: AgentId }) => callInboxSnapshot(),
     ack: callAck,

@@ -1,3 +1,4 @@
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { mockMessagingKernelFromLegacyQueries } from "../../../test/messaging-kernel-v2/legacy-route-mock"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
@@ -38,8 +39,12 @@ const q = vi.hoisted(() => ({
   communityMachine: {
     findActiveAgentRunnerKeyByBearer: vi.fn(),
   },
+  automation: {
+    authenticateSdkAccessCode: vi.fn(),
+  },
   user: {
     getUserInternal: vi.fn(),
+    getUsersByIds: vi.fn(),
   },
   communityBot: {
     getBotBinding: vi.fn(),
@@ -47,9 +52,17 @@ const q = vi.hoisted(() => ({
   },
   communityServer: {
     getServer: vi.fn(),
+    resolveServerByNameForMember: vi.fn(),
+  },
+  communityCategory: {
+    getCategory: vi.fn(),
+    listCategoriesByServer: vi.fn(),
   },
   communityMember: {
     getMember: vi.fn(),
+    getMembersByUserIds: vi.fn(),
+    findServerMembersByHandles: vi.fn(),
+    findRestrictedBotsForPrivateChannelAdd: vi.fn(),
     listMemberUserIds: vi.fn(),
     listMemberUserIdsPage: vi.fn(),
   },
@@ -65,6 +78,8 @@ const q = vi.hoisted(() => ({
   },
   communityChannel: {
     createChannel: vi.fn(),
+    createChannelMember: vi.fn(),
+    createChannelMembers: vi.fn(),
     updateChannel: vi.fn(),
     getChannel: vi.fn(),
     getChannelType: vi.fn(),
@@ -110,6 +125,7 @@ vi.mock("@alook/shared/messaging-kernel", () => mockMessagingKernelFromLegacyQue
 vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../../app"
+import { resolveBotServerCreateTarget } from "../../services/permissions"
 
 const SECRET = "channels-core-test-secret"
 
@@ -158,20 +174,528 @@ describe("community/channels core & presence routes", () => {
     q.session.getSessionWithUserByToken.mockResolvedValue(makeHumanSession())
     q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth())
     q.user.getUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
+    q.user.getUsersByIds.mockResolvedValue([
+      { id: "owner_1", name: "Owner", discriminator: "0001" },
+      { id: "bot_1", name: "Helper", discriminator: "0005" },
+    ])
     q.communityBot.getBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
     q.reliability.claimIdempotencyKey.mockResolvedValue({ state: "claimed" })
     q.reliability.completeIdempotencyKey.mockResolvedValue(undefined)
+    mockCheckRateLimit.mockResolvedValue({ allowed: true })
     q.communityChannel.countServerChannels.mockResolvedValue(1)
+    q.communityChannel.createChannelMembers.mockResolvedValue(undefined)
     q.communityChannel.isChannelPrivate.mockResolvedValue(false)
     q.communityNotificationSetting.advanceReadStateRevisionsForChannelDefaultNotificationChange.mockResolvedValue([])
   })
 
-  it("rejects bot on POST /api/community/channels with 403 before JSON parsing", async () => {
-    const res = await req.bot("POST", "/api/community/channels", {
+  it(
+    "rejects bad/oversized JSON and blocks bot DM/thread creation without spaceCreate rate limit",
+    async () => {
+    mockCheckRateLimit.mockResolvedValue({ allowed: false, retryAfterSec: 60 })
+    const badJson = await req.bot("POST", "/api/community/channels", {
       headers: { "Content-Type": "application/json" },
       rawBody: "{not-valid-json",
     })
-    expect(res.status).toBe(403)
+    expect(badJson.status).toBe(400)
+
+    const oversized = await req.bot("POST", "/api/community/channels", {
+      headers: {
+        "Content-Type": "application/json",
+        "Content-Length": String(256 * 1024 + 1),
+      },
+      rawBody: "{}",
+    })
+    expect(oversized.status).toBe(413)
+
+    const dmRes = await req.bot("POST", "/api/community/channels", {
+      body: { type: "dm", userId: "human_2" },
+    })
+    expect(dmRes.status).toBe(403)
+
+    const threadRes = await req.bot("POST", "/api/community/channels", {
+      body: { type: "thread", messageId: "msg_1", name: "Side" },
+    })
+    expect(threadRes.status).toBe(403)
+    expect(mockCheckRateLimit).not.toHaveBeenCalled()
+  })
+
+  it(
+    "allows active writable server-member bots to create channels iff owner is owner/admin",
+    async () => {
+    const writeDataPoint = vi.fn()
+    const env = makeApiEnv(SECRET, {
+      wsFetch: vi.fn(async () => Response.json({ ok: true, sent: 1 })),
+      overrides: { ANALYTICS: { writeDataPoint } },
+    })
+    const mockMembers = (
+      botMember: Record<string, unknown> | null,
+      ownerMember: Record<string, unknown> | null,
+    ) => {
+      q.communityMember.getMember.mockImplementation(async (_db: unknown, _srvId: string, uid: string) => {
+        if (uid === "bot_1") return botMember
+        if (uid === "owner_1") return ownerMember
+        return null
+      })
+    }
+
+    // 1. Public text channel by server handle + category name (case-insensitive) + topic + policies
+    q.communityServer.resolveServerByNameForMember.mockResolvedValueOnce([
+      { id: "srv_1", name: "Lab", discriminator: "0001" },
+    ])
+    mockMembers(
+      { id: "mem_bot", userId: "bot_1", role: "member", botAccessMode: "read_write" },
+      { id: "mem_owner", userId: "owner_1", role: "owner" },
+    )
+    q.communityCategory.listCategoriesByServer.mockResolvedValueOnce([
+      { id: "cat_eng", name: "Engineering", position: 0, private: 0 },
+    ])
+    q.communityServer.getServer.mockResolvedValue({
+      id: "srv_1",
+      name: "Lab",
+      discriminator: "0001",
+      ownerId: "owner_1",
+      invitePolicy: "everyone",
+      privateChannelCreatePolicy: "everyone",
+      defaultNotificationLevel: "all",
+    })
+    q.communityChannel.createChannel.mockResolvedValueOnce({
+      ...makeChannelSurfaceContext().channel,
+      id: "ch_backend",
+      serverId: "srv_1",
+      categoryId: "cat_eng",
+      name: "backend",
+      type: "text",
+      topic: "Backend work",
+      creatorId: "owner_1",
+      postingPolicy: "admins_only",
+      botDefaultPermission: "read",
+      defaultNotificationLevel: "mentions",
+    })
+    q.communityMember.listMemberUserIds.mockResolvedValue(["owner_1", "bot_1"])
+
+    const pubRes = await req.bot("POST", "/api/community/channels", {
+      env,
+      body: {
+        server: "Lab#0001",
+        name: "backend",
+        type: "text",
+        category: "engineering",
+        topic: "Backend work",
+        postingPolicy: "admins_only",
+        botDefaultPermission: "read",
+        defaultNotificationLevel: "mentions",
+      },
+    })
+    expect(pubRes.status).toBe(201)
+    const pubJson = await pubRes.json()
+    expect(pubJson).toMatchObject({
+      ref: "/Lab#0001/backend",
+      visibility: "public",
+      category: "Engineering",
+      channel: { id: "ch_backend", name: "backend", type: "text", creatorId: "owner_1" },
+    })
+    expect(pubJson).not.toHaveProperty("members")
+    expect(q.communityChannel.createChannel).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        serverId: "srv_1",
+        categoryId: "cat_eng",
+        name: "backend",
+        creatorId: "owner_1",
+      }),
+    )
+    expect(writeDataPoint).toHaveBeenCalledWith(
+      expect.objectContaining({
+        blobs: expect.arrayContaining(["feature", "channel.create", "owner_1", "bot_cli", "text_public"]),
+      }),
+    )
+
+    // 2. Private forum channel with admin owner + member handles (owner + bot + members) & restricted-bot check
+    // Proves ASCII-only case folding: distinct non-ASCII handles (Üser#0003 vs üser#0003) do NOT collide.
+    mockMembers(
+      { id: "mem_bot", userId: "bot_1", role: "member", botAccessMode: "read_write" },
+      { id: "mem_admin", userId: "owner_1", role: "admin" },
+    )
+    q.communityCategory.listCategoriesByServer.mockResolvedValueOnce([
+      { id: "cat_ops", name: "Ops", position: 1, private: 1 },
+    ])
+    q.communityMember.findServerMembersByHandles.mockResolvedValueOnce([
+      { userId: "owner_1", userName: "Owner", discriminator: "0001" },
+      { userId: "alice_1", userName: "Alice", discriminator: "0002" },
+      { userId: "umlaut_upper", userName: "Üser", discriminator: "0003" },
+      { userId: "umlaut_lower", userName: "üser", discriminator: "0003" },
+    ])
+    q.communityMember.findRestrictedBotsForPrivateChannelAdd.mockResolvedValueOnce(new Set())
+    q.communityChannel.createChannel.mockResolvedValueOnce({
+      ...makeChannelSurfaceContext().channel,
+      id: "ch_oncall",
+      serverId: "srv_1",
+      categoryId: "cat_ops",
+      name: "oncall",
+      type: "forum",
+      creatorId: "owner_1",
+    })
+    q.communityChannel.createChannelMember.mockResolvedValue({ id: "cm_1" })
+    q.communityMembersResolver.resolveChannelContentRecipientUserIds.mockResolvedValueOnce([
+      "owner_1",
+      "bot_1",
+      "alice_1",
+      "umlaut_upper",
+      "umlaut_lower",
+    ])
+
+    const privRes = await req.bot("POST", "/api/community/channels", {
+      env,
+      headers: { "Idempotency-Key": "idem-priv-ch-1" },
+      body: {
+        serverId: "srv_1",
+        name: "oncall",
+        type: "forum",
+        category: "Ops",
+        members: ["@Owner#0001", "alice#0002", "Üser#0003", "üser#0003"],
+      },
+    })
+    expect(privRes.status).toBe(201)
+    expect(q.reliability.claimIdempotencyKey).toHaveBeenCalledTimes(1)
+    await expect(privRes.json()).resolves.toMatchObject({
+      ref: "/Lab#0001/oncall",
+      visibility: "private",
+      category: "Ops",
+      members: [
+        "Alice#0002",
+        "Helper#0005",
+        "Owner#0001",
+        "Üser#0003",
+        "üser#0003",
+      ].sort((a, b) => a.localeCompare(b)),
+    })
+    expect(q.communityMember.findRestrictedBotsForPrivateChannelAdd).toHaveBeenCalledWith(expect.anything(), {
+      serverId: "srv_1",
+      channelCreatorId: "owner_1",
+      candidateUserIds: ["alice_1", "umlaut_upper", "umlaut_lower"],
+      plannedMemberUserIds: ["owner_1", "bot_1", "alice_1", "umlaut_upper", "umlaut_lower"],
+    })
+    expect(q.communityChannel.createChannelMembers).toHaveBeenCalledTimes(1)
+    expect(q.communityChannel.createChannelMembers).toHaveBeenCalledWith(expect.anything(), {
+      channelId: "ch_oncall",
+      userIds: ["owner_1", "bot_1", "alice_1", "umlaut_upper", "umlaut_lower"],
+      addedBy: "owner_1",
+    })
+
+    // 3. Private channel blocks restricted foreign visible bot (Hide My Bots / allowBotInPrivateWithoutOwner)
+    q.communityCategory.listCategoriesByServer.mockResolvedValueOnce([
+      { id: "cat_ops", name: "Ops", position: 1, private: 1 },
+    ])
+    q.communityMember.findServerMembersByHandles.mockResolvedValueOnce([
+      { userId: "foreign_bot", userName: "ForeignBot", discriminator: "0009" },
+    ])
+    q.communityMember.findRestrictedBotsForPrivateChannelAdd.mockResolvedValueOnce(new Set(["foreign_bot"]))
+    const restrictedRes = await req.bot("POST", "/api/community/channels", {
+      body: { serverId: "srv_1", name: "secret", category: "Ops", members: ["ForeignBot#0009"] },
+    })
+    expect(restrictedRes.status).toBe(403)
+
+    // 4. Negative: regular-member owner -> 403 for public & private (even if privateChannelCreatePolicy=everyone)
+    mockMembers(
+      { id: "mem_bot", userId: "bot_1", role: "member", botAccessMode: "read_write" },
+      { id: "mem_reg", userId: "owner_1", role: "member" },
+    )
+    expect(
+      (await req.bot("POST", "/api/community/channels", { body: { serverId: "srv_1", name: "pub-deny" } })).status,
+    ).toBe(403)
+    expect(
+      (
+        await req.bot("POST", "/api/community/channels", {
+          body: { serverId: "srv_1", name: "priv-deny", categoryId: "cat_ops" },
+        })
+      ).status,
+    ).toBe(403)
+
+    // 5. Negative: owner IS owner, but bot itself is NOT a member -> 403 (serverId) / 404 (server handle)
+    mockMembers(null, { id: "mem_owner", userId: "owner_1", role: "owner" })
+    expect(
+      (await req.bot("POST", "/api/community/channels", { body: { serverId: "srv_1", name: "nobot" } })).status,
+    ).toBe(403)
+    q.communityServer.resolveServerByNameForMember.mockResolvedValueOnce([])
+    expect(
+      (await req.bot("POST", "/api/community/channels", { body: { server: "Lab#0001", name: "nobot" } })).status,
+    ).toBe(404)
+
+    // 6. Negative: bot set to read_only -> 403
+    mockMembers(
+      { id: "mem_bot", userId: "bot_1", role: "member", botAccessMode: "read_only" },
+      { id: "mem_owner", userId: "owner_1", role: "owner" },
+    )
+    expect(
+      (await req.bot("POST", "/api/community/channels", { body: { serverId: "srv_1", name: "ro-deny" } })).status,
+    ).toBe(403)
+
+    // 7. Validation & error cases: mutual exclusion, bad handles, missing/ambiguous category, members on public channel
+    mockMembers(
+      { id: "mem_bot", userId: "bot_1", role: "member", botAccessMode: "read_write" },
+      { id: "mem_owner", userId: "owner_1", role: "owner" },
+    )
+    expect(
+      (
+        await req.bot("POST", "/api/community/channels", {
+          body: { serverId: "srv_1", server: "Lab#0001", name: "x" },
+        })
+      ).status,
+    ).toBe(400)
+    expect(
+      (await req.bot("POST", "/api/community/channels", { body: { server: "   ", name: "x" } })).status,
+    ).toBe(400)
+    expect(
+      (await req.bot("POST", "/api/community/channels", { body: { server: "bad", name: "x" } })).status,
+    ).toBe(400)
+    expect(
+      (await req.bot("POST", "/api/community/channels", { body: { name: "x" } })).status,
+    ).toBe(400)
+    expect(
+      (
+        await req.bot("POST", "/api/community/channels", {
+          body: { serverId: "srv_1", name: "x", category: "   " },
+        })
+      ).status,
+    ).toBe(400)
+    expect(
+      (
+        await req.bot("POST", "/api/community/channels", {
+          body: { serverId: "srv_1", name: "x", categoryId: "cat_1", category: "Ops" },
+        })
+      ).status,
+    ).toBe(400)
+    expect(
+      (
+        await req.bot("POST", "/api/community/channels", {
+          body: { serverId: "srv_1", name: "x", memberIds: ["u1"], members: ["Alice#0002"] },
+        })
+      ).status,
+    ).toBe(400)
+    expect(
+      (
+        await req.bot("POST", "/api/community/channels", {
+          body: { serverId: "srv_1", name: "x", members: "Alice#0002" },
+        })
+      ).status,
+    ).toBe(400)
+    q.communityCategory.getCategory.mockResolvedValueOnce(null)
+    expect(
+      (
+        await req.bot("POST", "/api/community/channels", {
+          body: { serverId: "srv_1", name: "x", categoryId: "cat_missing" },
+        })
+      ).status,
+    ).toBe(404)
+    q.communityCategory.getCategory.mockResolvedValueOnce({
+      id: "cat_ops",
+      serverId: "srv_1",
+      name: "Ops",
+      private: 1,
+    })
+    q.communityMember.getMembersByUserIds.mockResolvedValueOnce([{ userId: "alice_1" }])
+    q.communityMember.findRestrictedBotsForPrivateChannelAdd.mockResolvedValueOnce(new Set())
+    q.communityChannel.createChannel.mockResolvedValueOnce({
+      ...makeChannelSurfaceContext().channel,
+      id: "ch_by_id",
+      serverId: "srv_1",
+      categoryId: "cat_ops",
+      name: "by-id",
+      type: "text",
+      creatorId: "owner_1",
+    })
+    q.communityMembersResolver.resolveChannelContentRecipientUserIds.mockResolvedValueOnce([
+      "owner_1",
+      "bot_1",
+      "alice_1",
+    ])
+    expect(
+      (
+        await req.bot("POST", "/api/community/channels", {
+          body: { serverId: "srv_1", name: "by-id", categoryId: "cat_ops", memberIds: ["alice_1"] },
+        })
+      ).status,
+    ).toBe(201)
+    expect(
+      (
+        await req.bot("POST", "/api/community/channels", {
+          body: { serverId: "srv_1", name: "x", members: ["not-a-handle"] },
+        })
+      ).status,
+    ).toBe(400)
+    expect(
+      (
+        await req.bot("POST", "/api/community/channels", {
+          body: { serverId: "srv_1", name: "x", members: ["Alice#0002"] },
+        })
+      ).status,
+    ).toBe(400)
+    expect(
+      (
+        await req.bot("POST", "/api/community/channels", {
+          body: { serverId: "srv_1", name: "x", memberIds: ["alice_1"] },
+        })
+      ).status,
+    ).toBe(400)
+    expect(
+      (
+        await req.bot("POST", "/api/community/channels", {
+          body: {
+            serverId: "srv_1",
+            name: "x",
+            members: Array.from({ length: 101 }, (_, i) => `User${i}#${String(i).padStart(4, "0")}`),
+          },
+        })
+      ).status,
+    ).toBe(400)
+    expect(
+      (
+        await req.bot("POST", "/api/community/channels", {
+          body: {
+            serverId: "srv_1",
+            name: "x",
+            memberIds: Array.from({ length: 101 }, (_, i) => `u_${i}`),
+          },
+        })
+      ).status,
+    ).toBe(400)
+    q.reliability.claimIdempotencyKey.mockClear()
+    q.communityServer.resolveServerByNameForMember.mockClear()
+    q.communityMember.getMember.mockClear()
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 30 })
+    const limitedChannelRes = await req.bot("POST", "/api/community/channels", {
+      headers: { "Idempotency-Key": "idem-rate-limited-1" },
+      body: { server: "probe#0001", name: "rate-limited" },
+    })
+    expect(limitedChannelRes.status).toBe(429)
+    expect(limitedChannelRes.headers.get("Retry-After")).toBe("30")
+    expect(q.reliability.claimIdempotencyKey).not.toHaveBeenCalled()
+    expect(q.communityServer.resolveServerByNameForMember).not.toHaveBeenCalled()
+    expect(q.communityMember.getMember).not.toHaveBeenCalled()
+
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 15 })
+    const limitedHumanChannelRes = await req.human("POST", "/api/community/channels", {
+      headers: { "Idempotency-Key": "idem-human-rl-1" },
+      body: { serverId: "srv_1", name: "rate-limited-human" },
+    })
+    expect(limitedHumanChannelRes.status).toBe(429)
+    expect(limitedHumanChannelRes.headers.get("Retry-After")).toBe("15")
+    expect(q.reliability.claimIdempotencyKey).not.toHaveBeenCalled()
+    expect(q.communityMember.getMember).not.toHaveBeenCalled()
+
+    // Fail-closed: SDK human token returns 403 before community:spaceCreate rate limit or idempotency
+    mockCheckRateLimit.mockClear()
+    q.reliability.claimIdempotencyKey.mockClear()
+    q.automation.authenticateSdkAccessCode.mockResolvedValueOnce({
+      codeId: "sdk_1",
+      userId: "human_1",
+      scopes: ["sdk.read", "sdk.write"],
+      canRead: true,
+      canWrite: true,
+      user: {
+        id: "human_1",
+        email: "h1@test.local",
+        name: "Human",
+        discriminator: "0001",
+        isBot: false,
+        deletedAt: null,
+      },
+    })
+    const sdkChRes = await app.request(
+      "https://alook.ai/api/community/channels",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer aac_${"a".repeat(64)}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": "idem-sdk-blocked",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+        body: JSON.stringify({ type: "text", serverId: "srv_1", name: "sdk-denied" }),
+      },
+      makeEnv(),
+    )
+    expect(sdkChRes.status).toBe(403)
+    expect(
+      mockCheckRateLimit.mock.calls.some((call) => call[1] === "community:spaceCreate"),
+    ).toBe(false)
+    expect(q.reliability.claimIdempotencyKey).not.toHaveBeenCalled()
+
+    // Fail-closed: bot without distinct ownerUserId returns 403 before rate limit / idempotency / D1
+    mockCheckRateLimit.mockClear()
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValueOnce(
+      makeRunnerKeyAuth({ userId: "bot_1", agentId: "bot_1" }),
+    )
+    const selfOwnedChannelRes = await req.bot("POST", "/api/community/channels", {
+      headers: { "Idempotency-Key": "idem-self-owned" },
+      body: { server: "probe#0001", name: "self-owned" },
+    })
+    expect(selfOwnedChannelRes.status).toBe(403)
+    expect(mockCheckRateLimit).not.toHaveBeenCalled()
+    expect(q.reliability.claimIdempotencyKey).not.toHaveBeenCalled()
+    expect(q.communityMember.getMember).not.toHaveBeenCalled()
+    await expect(
+      resolveBotServerCreateTarget({} as never, {
+        serverId: "srv_1",
+        botUserId: "bot_1",
+        ownerUserId: "bot_1",
+      }),
+    ).resolves.toEqual({ ok: false, status: 403, error: "admin permission required" })
+    q.communityChannel.countServerChannels.mockResolvedValueOnce(200)
+    expect(
+      (
+        await req.bot("POST", "/api/community/channels", {
+          body: { serverId: "srv_1", name: "over-cap" },
+        })
+      ).status,
+    ).toBe(409)
+    q.communityCategory.listCategoriesByServer.mockResolvedValueOnce([])
+    expect(
+      (
+        await req.bot("POST", "/api/community/channels", {
+          body: { serverId: "srv_1", name: "x", category: "Missing" },
+        })
+      ).status,
+    ).toBe(404)
+    q.communityCategory.listCategoriesByServer.mockResolvedValueOnce([
+      { id: "c1", name: "Ops", position: 0, private: 1 },
+      { id: "c2", name: "ops", position: 1, private: 1 },
+    ])
+    expect(
+      (
+        await req.bot("POST", "/api/community/channels", {
+          body: { serverId: "srv_1", name: "x", category: "OPS" },
+        })
+      ).status,
+    ).toBe(409)
+    q.communityCategory.listCategoriesByServer.mockResolvedValueOnce([
+      { id: "cat_ops", name: "Ops", position: 1, private: 1 },
+    ])
+    q.communityMember.findServerMembersByHandles.mockResolvedValueOnce([])
+    expect(
+      (
+        await req.bot("POST", "/api/community/channels", {
+          body: { serverId: "srv_1", name: "x", category: "Ops", members: ["Ghost#9999"] },
+        })
+      ).status,
+    ).toBe(400)
+
+    // 8. Negative: strictly additive — bot STILL cannot delete or rename a top-level channel
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(
+      makeAccessCtx(
+        { ...makeChannelSurfaceContext().channel, id: "ch_backend", serverId: "srv_1", parentChannelId: null },
+        { ...makeChannelSurfaceContext().channel, id: "ch_backend", serverId: "srv_1", parentChannelId: null },
+        { role: "member" },
+      ),
+    )
+    expect((await req.bot("DELETE", "/api/community/channels/ch_backend")).status).toBe(403)
+    expect(
+      (
+        await req.bot("PATCH", "/api/community/channels/ch_backend", {
+          body: { name: "renamed" },
+        })
+      ).status,
+    ).toBe(403)
   })
 
   it("creates a server channel on POST /api/community/channels with 201", async () => {

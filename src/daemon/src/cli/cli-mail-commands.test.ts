@@ -41,6 +41,16 @@ function stubApi(over: Partial<ServerApi> = {}): ServerApi {
   return {
     listServers: async () => ({ servers: [] }),
     listChannels: async () => ({ groups: [] }),
+    createCategory: async (req) => ({
+      server: req.server,
+      category: { name: req.name, private: Boolean(req.private) },
+    }),
+    createChannel: async (req) => ({
+      ref: `/${req.server}/${req.name}`,
+      name: req.name,
+      type: req.type ?? "text",
+      visibility: "public",
+    }),
     channelMember: async () => ({ visibility: "public", hint: "" }),
     leaveChannel: async (req) => ({ left: req.channel, scope: "channel" }),
     renameChannel: async (req) => ({ channel: req.channel, name: req.name }),
