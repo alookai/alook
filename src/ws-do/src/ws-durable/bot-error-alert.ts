@@ -267,6 +267,7 @@ interface DeliverBotOwnerDmEmbedInput {
   fallbackContent: string
   embed: unknown
   clientNonce?: string
+  silentSystem?: boolean
   routePrefix: string
   notifyUser?: (userId: string, payload: unknown) => Promise<void>
   afterCreate?: () => Promise<void>
@@ -295,6 +296,7 @@ async function deliverBotOwnerDmEmbedMessage(
         channelId: dm.id,
         content: input.fallbackContent,
         embeds: JSON.stringify([input.embed]),
+        ...(input.silentSystem ? { type: "system" } : {}),
         ...(input.clientNonce ? { clientNonce: input.clientNonce } : {}),
         skipAuthorWatermark: true,
       }),
@@ -346,7 +348,7 @@ async function deliverBotOwnerDmEmbedMessage(
       authorAvatar: botProfile.avatar ?? null,
       authorAvatarVersion: botProfile.avatarVersion,
       createdAt: created.createdAt,
-      type: "chat",
+      type: input.silentSystem ? "system" : "chat",
       content: created.content,
       replyToId: null,
       clientNonce: input.clientNonce ?? null,
@@ -356,12 +358,14 @@ async function deliverBotOwnerDmEmbedMessage(
     profiles,
   }).catch(() => { })
 
-  await notify(input.ownerUserId, {
-    type: WS_EVENTS.UNREAD_BUMP,
-    userId: input.ownerUserId,
-    channelId: dm.id,
-    isMention: false,
-  }).catch(() => { })
+  if (!input.silentSystem) {
+    await notify(input.ownerUserId, {
+      type: WS_EVENTS.UNREAD_BUMP,
+      userId: input.ownerUserId,
+      channelId: dm.id,
+      isMention: false,
+    }).catch(() => { })
+  }
 
   return "delivered"
 }
@@ -395,6 +399,10 @@ export async function deliverBotMemoryUpdateDmMessage(
       occurredAt,
       ...input.payload,
     })
+    const notifyBotMemoryUpdates = await withD1Retry(
+      () => queries.communityUserProfile.getNotifyBotMemoryUpdates(db, input.ownerUserId),
+      { route: "ws-do:bot-memory-dm-pref" },
+    ).catch(() => true)
     return await deliverBotOwnerDmEmbedMessage(context, db, {
       ownerUserId: input.ownerUserId,
       botId: input.botId,
@@ -403,6 +411,7 @@ export async function deliverBotMemoryUpdateDmMessage(
       fallbackContent: formatBotMemoryUpdateFallbackContent(embed),
       embed,
       ...(trimmedEventId ? { clientNonce: `srv:bot-memory:${trimmedEventId}` } : {}),
+      silentSystem: !notifyBotMemoryUpdates,
       routePrefix: "ws-do:bot-memory-dm",
       notifyUser: input.notifyUser,
     })

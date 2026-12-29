@@ -44,7 +44,8 @@ describe("bot owner bio unification updates", () => {
         about_me TEXT DEFAULT '',
         banner_color TEXT,
         status_emoji TEXT,
-        status_text TEXT DEFAULT ''
+        status_text TEXT DEFAULT '',
+        notify_bot_memory_updates INTEGER NOT NULL DEFAULT 1
       );
     `);
     db = drizzle(sqlite);

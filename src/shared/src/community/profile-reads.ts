@@ -8,6 +8,7 @@ export const CommunitySelfProfileReadSchema = CommunityResourceProfileSchema.pic
   aboutMe: true, bannerColor: true, statusEmoji: true, statusText: true,
 }).required().extend({
   pendingFirstHumanMessage: z.enum(ATTRIBUTION_ENTRY_SOURCES).optional(),
+  notifyBotMemoryUpdates: z.boolean().optional(),
 })
 
 export function parseCommunitySelfProfileRead(value: unknown, viewerId: string) {
@@ -16,7 +17,11 @@ export function parseCommunitySelfProfileRead(value: unknown, viewerId: string) 
   return profile
 }
 
-const card = CommunitySelfProfileReadSchema.omit({ avatar: true, pendingFirstHumanMessage: true }).extend({
+const card = CommunitySelfProfileReadSchema.omit({
+  avatar: true,
+  pendingFirstHumanMessage: true,
+  notifyBotMemoryUpdates: true,
+}).extend({
   image: CommunityResourceProfileSchema.shape.avatar,
   mutualServers: CommunityResourceProfileSchema.shape.mutualServers.unwrap(),
 })

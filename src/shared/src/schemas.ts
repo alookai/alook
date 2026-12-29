@@ -930,3 +930,11 @@ export const RecordUserAttributionSchema = z.object({
 export const RecordFirstHumanMessageSchema = z.object({
   conversationType: z.enum(ATTRIBUTION_CONVERSATION_TYPES),
 });
+
+export const NotificationPreferencesSchema = z.object({
+  notifyBotMemoryUpdates: z.boolean(),
+});
+export type NotificationPreferences = z.infer<typeof NotificationPreferencesSchema>;
+
+export const NotificationPreferencesPatchSchema = NotificationPreferencesSchema;
+export type NotificationPreferencesPatch = z.infer<typeof NotificationPreferencesPatchSchema>;

@@ -40,6 +40,7 @@ const q = vi.hoisted(() => ({
   },
   communityUserProfile: {
     getProfile: vi.fn(),
+    getNotifyBotMemoryUpdates: vi.fn(async () => true),
     getPublicProfileForViewer: vi.fn(),
     getPublicProfileCardInputs: vi.fn(),
     updateProfile: vi.fn(),
@@ -156,7 +157,7 @@ describe("community/users profile, avatar, peers, search, rail & directory route
     const wsFetch = vi.fn(async () => Response.json({ sent: 1 }))
     const env = makeEnv({ WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher })
 
-    q.communityUserProfile.getProfile.mockResolvedValue({ aboutMe: "Hello", bannerColor: "#112233", statusEmoji: null, statusText: null })
+    q.communityUserProfile.getProfile.mockResolvedValue({ aboutMe: "Hello", bannerColor: "#112233", statusEmoji: null, statusText: null, notifyBotMemoryUpdates: 0 })
     q.user.getUserSelf.mockResolvedValue({ id: "u_alice", name: "Alice", image: null, avatarVersion: 0, discriminator: "1234" })
 
     const getRes = await req.human("GET", "/api/community/users/me/profile", { env })
@@ -164,12 +165,20 @@ describe("community/users profile, avatar, peers, search, rail & directory route
     expect(
       getRes.headers.getSetCookie().some((c) => c.startsWith("__Secure-alook_analytics_uid=v1.u_alice.")),
     ).toBe(true)
-    await expect(getRes.json()).resolves.toMatchObject({ id: "u_alice", name: "Alice" })
+    await expect(getRes.json()).resolves.toMatchObject({ id: "u_alice", name: "Alice", notifyBotMemoryUpdates: false })
 
     expect(
       (await req.bot("PATCH", "/api/community/users/me/profile", { bearer: "crk_valid", body: { name: "RenamedBot" }, env })).status,
     ).toBe(403)
 
+    q.communityUserProfile.updateProfile.mockResolvedValueOnce({
+      userId: "u_alice",
+      aboutMe: "Updated bio",
+      bannerColor: "#aabbcc",
+      statusEmoji: null,
+      statusText: "",
+      notifyBotMemoryUpdates: 0,
+    })
     q.communityUserProfile.getPublicProfileForViewer.mockResolvedValue({
       id: "u_alice",
       name: "Alice New",
@@ -188,10 +197,25 @@ describe("community/users profile, avatar, peers, search, rail & directory route
       env,
     })
     expect(renameRes.status).toBe(200)
+    await expect(renameRes.json()).resolves.toMatchObject({
+      id: "u_alice",
+      name: "Alice New",
+      notifyBotMemoryUpdates: false,
+    })
+    expect(q.communityUserProfile.getNotifyBotMemoryUpdates).not.toHaveBeenCalled()
     expect(q.user.updateUser).toHaveBeenCalledWith(expect.anything(), "u_alice", { name: "Alice New" })
     const setCookies = renameRes.headers.getSetCookie()
     expect(setCookies.some((c) => c.startsWith("__Secure-better-auth.session_data=; Max-Age=0"))).toBe(true)
     expect(setCookies.some((c) => c.startsWith("__Secure-better-auth.session_data.0=; Max-Age=0"))).toBe(true)
+
+    q.communityUserProfile.getNotifyBotMemoryUpdates.mockResolvedValueOnce(false)
+    const nameOnlyRes = await req.human("PATCH", "/api/community/users/me/profile", {
+      body: { name: "Alice Renamed" },
+      env,
+    })
+    expect(nameOnlyRes.status).toBe(200)
+    await expect(nameOnlyRes.json()).resolves.toMatchObject({ notifyBotMemoryUpdates: false })
+    expect(q.communityUserProfile.getNotifyBotMemoryUpdates).toHaveBeenCalledWith(expect.anything(), "u_alice")
 
     q.communityBot.getBotBindingWithOwner.mockResolvedValue({ isActive: true, machineId: "m_1", ownerUserId: "u_owner" })
     q.user.getUserPublic.mockResolvedValue({ id: "u_owner", name: "Owner", discriminator: "0001" })

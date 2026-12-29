@@ -1,6 +1,8 @@
+import { NotificationPreferencesPatchSchema } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
 import { isAgentActor, requireCommunityActor } from "../../middleware/auth"
+import { recordAnalyticsEvent } from "../../services/analytics"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
   buildChannelNotificationSettingResult,
@@ -14,6 +16,7 @@ import type { AppEnv } from "../../types"
 import {
   broadcastNotificationPolicyRevision,
   makeFanoutDeps,
+  parseJsonBody,
   parseNotificationLevelBody,
 } from "../route-helpers"
 
@@ -123,6 +126,45 @@ export const usersNotificationsRoutes = new Hono<AppEnv>()
 
     const settings = await queries.communityNotificationSetting.getSettings(db, userId)
     return c.json(settings, 200)
+  })
+  .get("/me/notifications/preferences", requireCommunityActor(), async (c) => {
+    const actor = c.get("actor")!
+    if (isAgentActor(actor)) {
+      return c.json({ error: "forbidden" }, 403)
+    }
+    const db = getDb(c.env.DB)
+    const notifyBotMemoryUpdates = await queries.communityUserProfile.getNotifyBotMemoryUpdates(
+      db,
+      actor.userId,
+    )
+    return c.json({ notifyBotMemoryUpdates }, 200)
+  })
+  .patch("/me/notifications/preferences", requireCommunityActor(), async (c) => {
+    const actor = c.get("actor")!
+    if (isAgentActor(actor)) {
+      return c.json({ error: "forbidden" }, 403)
+    }
+    const [rawBody, bodyErr] = await parseJsonBody<unknown>(c.req.raw)
+    if (bodyErr) return bodyErr
+    const parsed = NotificationPreferencesPatchSchema.safeParse(rawBody)
+    if (!parsed.success) {
+      return c.json({ error: "invalid notification preferences" }, 400)
+    }
+    const db = getPrimaryDb(c.env.DB)
+    const result = await queries.communityUserProfile.setNotifyBotMemoryUpdates(
+      db,
+      actor.userId,
+      parsed.data.notifyBotMemoryUpdates,
+    )
+    recordAnalyticsEvent(c.env, {
+      kind: "feature",
+      name: "settings.bot_memory_notifications.toggle",
+      actorId: actor.userId,
+      surface: "user_settings",
+      target: result.notifyBotMemoryUpdates ? "enabled" : "disabled",
+      outcome: "ok",
+    })
+    return c.json(result, 200)
   })
   .put("/me/notifications/channel/:id", requireCommunityActor(), (c) =>
     handleNotificationMutation(c, "channel", "set"),

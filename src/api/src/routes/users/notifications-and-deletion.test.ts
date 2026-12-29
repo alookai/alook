@@ -1,3 +1,4 @@
+import { COMMUNITY_BOT_ACTOR_HEADER } from "@alook/shared"
 import { mockMessagingKernelFromLegacyQueries } from "../../../test/messaging-kernel-v2/legacy-route-mock"
 import { generateKeyPairSync } from "node:crypto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -29,6 +30,10 @@ const q = vi.hoisted(() => ({
   },
   communityBot: {
     getBotBinding: vi.fn(),
+  },
+  communityUserProfile: {
+    getNotifyBotMemoryUpdates: vi.fn(),
+    setNotifyBotMemoryUpdates: vi.fn(),
   },
   communityNotificationSetting: {
     getSettings: vi.fn(),
@@ -148,8 +153,14 @@ describe("community/users notifications & account deletion routes", () => {
   it("handles GET /me/notifications and PUT/DELETE channel & server overrides for human and bot", async () => {
     const env = makeEnv()
 
-    q.communityNotificationSetting.getSettings.mockResolvedValue({ servers: [], channels: [] })
-    expect((await req.human("GET", "/api/community/users/me/notifications", { env })).status).toBe(200)
+    q.communityNotificationSetting.getSettings.mockResolvedValue([
+      { id: "n_1", userId: "u_alice", serverId: "s_1", channelId: null, level: "mentions" },
+    ])
+    const getNotifs = await req.human("GET", "/api/community/users/me/notifications", { env })
+    expect(getNotifs.status).toBe(200)
+    await expect(getNotifs.json()).resolves.toEqual([
+      { id: "n_1", userId: "u_alice", serverId: "s_1", channelId: null, level: "mentions" },
+    ])
     expect((await req.bot("GET", "/api/community/users/me/notifications", { bearer: "crk_valid", env })).status).toBe(403)
     expect(
       (
@@ -200,6 +211,103 @@ describe("community/users notifications & account deletion routes", () => {
       scope: "server",
       override: "mentions",
     })
+  })
+
+  it("handles GET and PATCH /me/notifications/preferences with human-only 403, validation, primary DB write, and WAE telemetry", async () => {
+    const writeDataPoint = vi.fn()
+    const env = makeEnv({ ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset })
+
+    q.communityUserProfile.getNotifyBotMemoryUpdates.mockResolvedValueOnce(true)
+    const getDefault = await req.human("GET", "/api/community/users/me/notifications/preferences", { env })
+    expect(getDefault.status).toBe(200)
+    await expect(getDefault.json()).resolves.toEqual({ notifyBotMemoryUpdates: true })
+    expect(q.communityUserProfile.getNotifyBotMemoryUpdates).toHaveBeenCalledWith(expect.anything(), "u_alice")
+
+    expect(
+      (await req.bot("GET", "/api/community/users/me/notifications/preferences", { bearer: "crk_valid", env })).status,
+    ).toBe(403)
+    expect(
+      (
+        await req.bot("PATCH", "/api/community/users/me/notifications/preferences", {
+          bearer: "crk_valid",
+          body: { notifyBotMemoryUpdates: false },
+          env,
+        })
+      ).status,
+    ).toBe(403)
+
+    expect(
+      (
+        await req.human("GET", "/api/community/users/me/notifications/preferences", {
+          headers: { [COMMUNITY_BOT_ACTOR_HEADER]: "b_1" },
+          env,
+        })
+      ).status,
+    ).toBe(403)
+    expect(
+      (
+        await req.human("PATCH", "/api/community/users/me/notifications/preferences", {
+          headers: { [COMMUNITY_BOT_ACTOR_HEADER]: "b_1" },
+          body: { notifyBotMemoryUpdates: false },
+          env,
+        })
+      ).status,
+    ).toBe(403)
+
+    expect(
+      (
+        await req.human("PATCH", "/api/community/users/me/notifications/preferences", {
+          headers: { "Content-Type": "application/json" },
+          rawBody: "not-json",
+          env,
+        })
+      ).status,
+    ).toBe(400)
+    expect(
+      (
+        await req.human("PATCH", "/api/community/users/me/notifications/preferences", {
+          body: { notifyBotMemoryUpdates: "false" },
+          env,
+        })
+      ).status,
+    ).toBe(400)
+
+    q.communityUserProfile.setNotifyBotMemoryUpdates.mockResolvedValueOnce({ notifyBotMemoryUpdates: false })
+    const disableRes = await req.human("PATCH", "/api/community/users/me/notifications/preferences", {
+      body: { notifyBotMemoryUpdates: false },
+      env,
+    })
+    expect(disableRes.status).toBe(200)
+    await expect(disableRes.json()).resolves.toEqual({ notifyBotMemoryUpdates: false })
+    expect(q.communityUserProfile.setNotifyBotMemoryUpdates).toHaveBeenCalledWith(expect.anything(), "u_alice", false)
+    expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
+      blobs: expect.arrayContaining([
+        "feature",
+        "settings.bot_memory_notifications.toggle",
+        "u_alice",
+        "user_settings",
+        "disabled",
+        "ok",
+      ]),
+    }))
+
+    q.communityUserProfile.setNotifyBotMemoryUpdates.mockResolvedValueOnce({ notifyBotMemoryUpdates: true })
+    const enableRes = await req.human("PATCH", "/api/community/users/me/notifications/preferences", {
+      body: { notifyBotMemoryUpdates: true },
+      env,
+    })
+    expect(enableRes.status).toBe(200)
+    await expect(enableRes.json()).resolves.toEqual({ notifyBotMemoryUpdates: true })
+    expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
+      blobs: expect.arrayContaining([
+        "feature",
+        "settings.bot_memory_notifications.toggle",
+        "u_alice",
+        "user_settings",
+        "enabled",
+        "ok",
+      ]),
+    }))
   })
 
   it("handles POST /me/account-deletion/code rate-limit, send success, and rollback on email failure", async () => {

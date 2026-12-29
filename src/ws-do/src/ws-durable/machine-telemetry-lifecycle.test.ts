@@ -217,6 +217,7 @@ describe("WebSocketDurableObject — machine-telemetry lifecycle fencing", () =>
       bannerColor: null,
       statusEmoji: null,
       statusText: null,
+      notifyBotMemoryUpdates: 1,
     })
     const genBefore = cache.getAgentGeneration("a1")
     cache.invalidateAgent("a1")
@@ -226,6 +227,7 @@ describe("WebSocketDurableObject — machine-telemetry lifecycle fencing", () =>
       bannerColor: null,
       statusEmoji: "⚡",
       statusText: "Working",
+      notifyBotMemoryUpdates: 1,
     }, 1_000, genBefore)
     expect(cache.getBotProfile("a1", 1_000).hit).toBe(false)
     cache.invalidateAgent("a2")

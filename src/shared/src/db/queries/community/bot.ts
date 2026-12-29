@@ -1035,7 +1035,6 @@ export async function updateBot(
     avatarVersion: user.avatarVersion,
   };
   const ownerWhere = ownerBotWhere(botId, ownerId);
-
   let updateUserStmt = db.update(user).set(set).where(ownerWhere).returning(botUpdateReturning);
   let profileUpsertStmt: ReturnType<ReturnType<Database["insert"]>["select"]> | null = null;
   if (data.description !== undefined) {
@@ -1056,6 +1055,7 @@ export async function updateBot(
         bannerColor: sql<string | null>`NULL`.as("banner_color"),
         statusEmoji: sql<string | null>`NULL`.as("status_emoji"),
         statusText: sql<string>`''`.as("status_text"),
+        notifyBotMemoryUpdates: sql<number>`1`.as("notify_bot_memory_updates"),
       })
       .from(communityBotBinding)
       .where(inArray(communityBotBinding.userId, ownerScopedIds));

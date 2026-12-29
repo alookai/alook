@@ -204,6 +204,9 @@ export const mockUpdateProfile = vi
 export const mockGetProfile = vi
   .fn<(db: unknown, userId: string) => Promise<{ statusEmoji: string | null; statusText: string | null } | null>>()
   .mockResolvedValue(null)
+export const mockGetNotifyBotMemoryUpdates = vi
+  .fn<(db: unknown, userId: string) => Promise<boolean>>()
+  .mockResolvedValue(true)
 export const mockReconcileBotActivityFromRunningAgents = vi
   .fn<(db: unknown, machineId: string, runningAgentIds: string[]) => Promise<Array<{ botUserId: string; statusEmoji: string; statusText: string }> & { nonRunningBotIds?: string[] }>>()
   .mockResolvedValue([])
@@ -420,6 +423,8 @@ vi.mock("@alook/shared/db", async () => {
         updateProfile: (...a: any[]) =>
           mockUpdateProfile(...(a as [unknown, string, { statusEmoji?: string | null; statusText?: string | null }])),
         getProfile: (...a: any[]) => mockGetProfile(...(a as [unknown, string])),
+        getNotifyBotMemoryUpdates: (...a: any[]) =>
+          mockGetNotifyBotMemoryUpdates(...(a as [unknown, string])),
         getResourceProfiles: (...a: [unknown, readonly string[], unknown?]) =>
           mockGetResourceProfiles(...(a.slice(0, 2) as [unknown, readonly string[]])),
         resolveHiddenBotChannelKeys: (...a: [unknown, readonly { botId: string; channelId: string }[]]) =>
@@ -651,6 +656,7 @@ export function resetHarness() {
       createdAt: "2026-09-09T06:00:00.000Z",
     }))
     mockGetResourceProfiles.mockReset().mockResolvedValue([])
+    mockGetNotifyBotMemoryUpdates.mockReset().mockResolvedValue(true)
     mockListDmPeerUserIds.mockResolvedValue([])
     mockListGroupDmPeerUserIds.mockResolvedValue([])
     mockIsBlocked.mockResolvedValue(false)

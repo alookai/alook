@@ -457,7 +457,8 @@ describe("resource reads through the D1 adapter and local SQLite", () => {
       );
       CREATE TABLE community_user_profile (
         user_id TEXT PRIMARY KEY, about_me TEXT, banner_color TEXT,
-        status_emoji TEXT, status_text TEXT
+        status_emoji TEXT, status_text TEXT,
+        notify_bot_memory_updates INTEGER NOT NULL DEFAULT 1
       );
     `);
     const statements: Array<{ sql: string; params: unknown[] }> = [];
@@ -506,13 +507,13 @@ describe("resource reads through the D1 adapter and local SQLite", () => {
     const { sqlite, db, statements } = resourceDb();
     const ids = Array.from({ length: count }, (_, index) => `profile_${index}`);
     const originalIds = [...ids];
-    const insert = sqlite.prepare("INSERT INTO community_user_profile VALUES (?, ?, ?, ?, ?)");
+    const insert = sqlite.prepare("INSERT INTO community_user_profile (user_id, about_me, banner_color, status_emoji, status_text) VALUES (?, ?, ?, ?, ?)");
     for (const id of ids) insert.run(id, `about-${id}`, null, null, `status-${id}`);
     insert.run("outside-profile", "outside", null, null, "outside");
 
     const rows = await userProfileQueries.getProfilesByUserIds(db as never, ids);
 
-    expect([...rows].sort((a, b) => a.userId.localeCompare(b.userId))).toEqual(ids.map(userId => ({ userId, aboutMe: `about-${userId}`, bannerColor: null, statusEmoji: null, statusText: `status-${userId}` })).sort((a, b) => a.userId.localeCompare(b.userId)));
+    expect([...rows].sort((a, b) => a.userId.localeCompare(b.userId))).toEqual(ids.map(userId => ({ userId, aboutMe: `about-${userId}`, bannerColor: null, statusEmoji: null, statusText: `status-${userId}`, notifyBotMemoryUpdates: 1 })).sort((a, b) => a.userId.localeCompare(b.userId)));
     if (count === 0) expect(statements).toHaveLength(0);
     expect(statements.flatMap(({ params }) => params).sort()).toEqual([...ids].sort());
     for (const { params } of statements) expect(params.length).toBeLessThanOrEqual(100);
@@ -547,7 +548,7 @@ describe("resource reads through the D1 adapter and local SQLite", () => {
     const ids = Array.from({ length: 91 }, (_, index) => `profile_${index}`);
     const input = [...ids.slice(0, 90), ids[0]!, ids[90]!, ids[50]!];
     const original = [...input];
-    const insert = sqlite.prepare("INSERT INTO community_user_profile VALUES (?, ?, ?, ?, ?)");
+    const insert = sqlite.prepare("INSERT INTO community_user_profile (user_id, about_me, banner_color, status_emoji, status_text) VALUES (?, ?, ?, ?, ?)");
     for (const id of ids) insert.run(id, null, null, null, "");
     insert.run("outside-profile", "outside", null, null, "outside");
 
