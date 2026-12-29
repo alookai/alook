@@ -1,4 +1,16 @@
-import { CommunityAgentNapRequestSchema, DiagnosticReportCreateRequestSchema, formatHandle, makeRuntimeConfig, PII_REQUEST_MAX_BYTES, PiiRequestSchema, readBoundedJsonRequest, resolveModelConfig } from "@alook/shared"
+import {
+  assertNever,
+  CommunityAgentNapRequestSchema,
+  DiagnosticReportCreateRequestSchema,
+  formatHandle,
+  LOCAL_TRIGGERS_REQUEST_MAX_BYTES,
+  LocalTriggerRequestSchema,
+  makeRuntimeConfig,
+  PII_REQUEST_MAX_BYTES,
+  PiiRequestSchema,
+  readBoundedJsonRequest,
+  resolveModelConfig,
+} from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { flattenError } from "zod"
@@ -8,7 +20,7 @@ import {
   requireHumanAuth,
 } from "../../middleware/auth"
 import { validateJson } from "../../middleware/validation"
-import { pushMachineManageCommand } from "../../services/bot-push"
+import { pushMachineManageCommand, waitForLocalTriggersOnMachine } from "../../services/bot-push"
 import {
   pushAgentNapToMachine,
   pushAgentResetToMachine,
@@ -160,6 +172,69 @@ export const botsSessionRoutes = new Hono<AppEnv>()
     return Response.json(
       { dispatched: true, requestId: payload.data.requestId },
       { status: 202, headers: { "Cache-Control": "no-store" } },
+    )
+  })
+  .post("/:id/local-triggers", requireCookieHumanAuth(), async (c) => {
+    const authUser = c.get("humanAuth")!
+    const input = await readBoundedJsonRequest(c.req.raw, LOCAL_TRIGGERS_REQUEST_MAX_BYTES)
+    const payload = LocalTriggerRequestSchema.safeParse(input.ok ? input.value : null)
+    if (!payload.success) return c.json({ error: "INVALID_LOCAL_TRIGGERS_REQUEST" }, 400)
+
+    const db = getPrimaryDb(c.env.DB)
+    const botId = c.req.param("id") ?? ""
+    const bot = await queries.communityBot.getBotOwnedBy(db, botId, authUser.userId)
+    if (!bot?.machineId) return c.json({ error: "BOT_NOT_FOUND" }, 404)
+
+    const machine = await queries.communityMachine.getMachineByIdForUser(
+      db,
+      authUser.userId,
+      bot.machineId,
+    )
+    if (!machine || machine.status !== "online") {
+      return c.json({ error: "MACHINE_OFFLINE" }, 409)
+    }
+
+    const waited = await waitForLocalTriggersOnMachine(c.env, machine.id, {
+      type: "local_triggers:manage",
+      requestId: `lt_${generateApiId(12)}`,
+      botId,
+      operation: payload.data.operation,
+    })
+    if (!waited.ok) {
+      switch (waited.code) {
+        case "machine_offline":
+          return c.json({ error: "MACHINE_OFFLINE" }, 409)
+        case "unsupported":
+          return c.json({ error: "UPGRADE_REQUIRED" }, 409)
+        case "timeout":
+          return c.json({ error: "LOCAL_TRIGGERS_TIMEOUT" }, 504)
+        case "unavailable":
+          return c.json({ error: "LOCAL_TRIGGERS_UNAVAILABLE" }, 503)
+        default:
+          return assertNever(waited.code)
+      }
+    }
+
+    const result = waited.frame.result
+    if (result.status === "error") {
+      const status =
+        result.code === "BOT_NOT_FOUND" || result.code === "TRIGGER_NOT_FOUND"
+          ? 404
+          : result.code === "INVALID_REQUEST"
+            ? 400
+            : 503
+      return Response.json(
+        {
+          error: result.code,
+          ...(result.triggers ? { triggers: result.triggers } : {}),
+        },
+        { status, headers: { "Cache-Control": "no-store" } },
+      )
+    }
+
+    return Response.json(
+      { triggers: result.triggers },
+      { status: 200, headers: { "Cache-Control": "no-store" } },
     )
   })
   .post(

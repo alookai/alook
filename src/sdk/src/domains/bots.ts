@@ -3,6 +3,8 @@ import type {
   BotTriggerDecisionInput,
   BotWebhookCreateInput,
   EmailConnectRequest,
+  LocalTriggerOperation,
+  LocalTriggersResponse,
   PiiOperation,
 } from "@alook/shared"
 import type { CommunityBotCreateRequest, CommunityBotPatchRequest } from "@alook/shared/schemas"
@@ -87,6 +89,8 @@ export function createBotsDomain(t: AlookTransport) {
       t.get<T>(`/api/community/diagnostics/${enc(reportId)}`, opts),
     runPiiOperation: (id: string, requestId: string, operation: PiiOperation, opts?: Opts) =>
       t.post<unknown>(`${bot(id)}/pii`, { requestId, operation }, opts),
+    runLocalTriggersOperation: (id: string, operation: LocalTriggerOperation, opts?: Opts) =>
+      t.post<LocalTriggersResponse>(`${bot(id)}/local-triggers`, { operation }, opts),
   }
 }
 

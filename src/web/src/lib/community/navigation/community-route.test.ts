@@ -447,5 +447,9 @@ describe("complete authenticated route consumer selection", () => {
     expect(privacyHref(undefined, undefined, { tab: "visibility", serverId: "  " })).toBe(
       "/c/me/privacy?tab=visibility",
     )
+    expect(privacyHref(undefined, undefined, { tab: "triggers" })).toBe("/c/me/privacy?tab=triggers")
+    expect(privacyHref("bot_1", undefined, { tab: "triggers" })).toBe(
+      "/c/me/privacy?tab=triggers&bot=bot_1",
+    )
   })
 })

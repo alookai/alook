@@ -1,10 +1,13 @@
 import {
   createLogger,
+  LocalTriggerResultFrameSchema,
   type BotAddedFrame,
   type BotRemovedFrame,
   type BotUpdatedFrame,
   type HostCommand,
   type LocalClonesTeardownRemoteCommand,
+  type LocalTriggerCommand,
+  type LocalTriggerResultFrame,
   type RuntimeConfig,
   type SidechatDeletedFrame,
   type SidechatRenamedFrame,
@@ -127,6 +130,40 @@ export function pushMachineManageCommand(
   payload: unknown,
 ): Promise<ApiMachineLifecyclePushResult> {
   return pushMachineLifecycle(env, machineId, suffix, type, payload, true)
+}
+
+export type MachineLocalTriggersWaitResult =
+  | { ok: true; frame: LocalTriggerResultFrame }
+  | { ok: false; code: "machine_offline" | "unsupported" | "timeout" | "unavailable" }
+
+export async function waitForLocalTriggersOnMachine(
+  env: ApiWsDoEnv,
+  machineId: string,
+  command: LocalTriggerCommand,
+): Promise<MachineLocalTriggersWaitResult> {
+  try {
+    const response = await postMachinePath(
+      env,
+      machineId,
+      "local-triggers",
+      "local_triggers:manage",
+      command,
+    )
+    const data = (await response.json().catch(() => null)) as {
+      ok?: boolean
+      code?: "machine_offline" | "unsupported" | "timeout"
+      frame?: unknown
+    } | null
+    if (response.ok && data?.ok) {
+      const parsedFrame = LocalTriggerResultFrameSchema.safeParse(data.frame)
+      if (parsedFrame.success) return { ok: true, frame: parsedFrame.data }
+      return { ok: false, code: "unavailable" }
+    }
+    return { ok: false, code: data?.code ?? "unavailable" }
+  } catch {
+    log.warn("local_triggers:manage push failed", { machineId })
+    return { ok: false, code: "unavailable" }
+  }
 }
 
 export function pushMachineRefresh(

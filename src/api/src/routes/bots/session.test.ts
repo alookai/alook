@@ -120,6 +120,89 @@ describe("community bots session, pii, and diagnostics routes", () => {
     await expect(dispatched.json()).resolves.toEqual({ dispatched: true, requestId: "req-pii-1" })
   })
 
+  it("handles POST /:id/local-triggers auth, validation, machine states, errors, and live 200 snapshots", async () => {
+    const crossOrigin = await req.human("POST", "/api/community/bots/bot-1/local-triggers", {
+      headers: { Origin: "https://evil.example", "Content-Type": "application/json" },
+      rawBody: "{bad",
+    })
+    expect(crossOrigin.status).toBe(403)
+
+    const badBody = await req.human("POST", "/api/community/bots/bot-1/local-triggers", {
+      headers: { Origin: "https://alook.ai" },
+      body: { operation: { action: "delete", triggerId: "bad" } },
+    })
+    expect(badBody.status).toBe(400)
+
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce(null)
+    const missingBot = await req.human("POST", "/api/community/bots/bot-1/local-triggers", {
+      headers: { Origin: "https://alook.ai" },
+      body: { operation: { action: "list" } },
+    })
+    expect(missingBot.status).toBe(404)
+
+    q.communityBot.getBotOwnedBy.mockResolvedValue({ id: "bot-1", machineId: "mach-1" })
+    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce({ id: "mach-1", status: "offline" })
+    const offlineDb = await req.human("POST", "/api/community/bots/bot-1/local-triggers", {
+      headers: { Origin: "https://alook.ai" },
+      body: { operation: { action: "list" } },
+    })
+    expect(offlineDb.status).toBe(409)
+    await expect(offlineDb.json()).resolves.toMatchObject({ error: { message: "MACHINE_OFFLINE" } })
+
+    q.communityMachine.getMachineByIdForUser.mockResolvedValue({ id: "mach-1", status: "online" })
+
+    const unsupported = await req.human("POST", "/api/community/bots/bot-1/local-triggers", {
+      headers: { Origin: "https://alook.ai" },
+      body: { operation: { action: "list" } },
+      env: envWithWs({ ok: false, code: "unsupported" }, 409),
+    })
+    expect(unsupported.status).toBe(409)
+    await expect(unsupported.json()).resolves.toMatchObject({ error: { message: "UPGRADE_REQUIRED" } })
+
+    const timedOut = await req.human("POST", "/api/community/bots/bot-1/local-triggers", {
+      headers: { Origin: "https://alook.ai" },
+      body: { operation: { action: "list" } },
+      env: envWithWs({ ok: false, code: "timeout" }, 504),
+    })
+    expect(timedOut.status).toBe(504)
+    await expect(timedOut.json()).resolves.toMatchObject({
+      error: { message: "LOCAL_TRIGGERS_TIMEOUT" },
+    })
+
+    const notFound = await req.human("POST", "/api/community/bots/bot-1/local-triggers", {
+      headers: { Origin: "https://alook.ai" },
+      body: { operation: { action: "delete", triggerId: "lt_abcdef" } },
+      env: envWithWs({
+        ok: true,
+        frame: {
+          type: "local_triggers_result",
+          botId: "bot-1",
+          requestId: "lt_1",
+          result: { status: "error", code: "TRIGGER_NOT_FOUND", triggers: [] },
+        },
+      }),
+    })
+    expect(notFound.status).toBe(404)
+    await expect(notFound.json()).resolves.toMatchObject({ error: { message: "TRIGGER_NOT_FOUND" } })
+
+    const ok = await req.human("POST", "/api/community/bots/bot-1/local-triggers", {
+      headers: { Origin: "https://alook.ai" },
+      body: { operation: { action: "list" } },
+      env: envWithWs({
+        ok: true,
+        frame: {
+          type: "local_triggers_result",
+          botId: "bot-1",
+          requestId: "lt_2",
+          result: { status: "complete", triggers: [] },
+        },
+      }),
+    })
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get("Cache-Control")).toContain("no-store")
+    await expect(ok.json()).resolves.toEqual({ triggers: [] })
+  })
+
   it("handles POST /:id/diagnostics rate limit 429, attempted 202, and offline auto-fail 200", async () => {
     const baseReport = {
       id: "dbr_0001",

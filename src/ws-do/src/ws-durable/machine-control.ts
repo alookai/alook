@@ -5,6 +5,7 @@ import {
   waitForEmailConnect,
   waitForImQrStart,
 } from "./machine-im"
+import { waitForLocalTriggers } from "./machine-local-triggers"
 import {
   parseAgentEventBatchBody,
   parseAgentWakeBatchBody,
@@ -24,6 +25,8 @@ import {
   MachineUpdateRuntimeCommandSchema,
   PII_REQUEST_MAX_BYTES,
   PiiCommandSchema,
+  LOCAL_TRIGGERS_REQUEST_MAX_BYTES,
+  LocalTriggerCommandSchema,
   DiagnosticCollectCommandSchema,
   REMOTE_TUNNEL_INTERNAL_MAX_BYTES,
   REMOTE_TUNNEL_MAX_BYTES,
@@ -163,6 +166,17 @@ export async function handleMachineControlFetch(
     const command = PiiCommandSchema.safeParse(input.ok ? input.value : null)
     if (!command.success) return Response.json({ error: "invalid request" }, { status: 400 })
     return Response.json(forwardToCommunityMachine(context, JSON.stringify(command.data), "pii"))
+  }
+
+  if (url.pathname === "/local-triggers" && request.method === "POST") {
+    const input = await readBoundedJsonRequest(request, LOCAL_TRIGGERS_REQUEST_MAX_BYTES)
+    const command = LocalTriggerCommandSchema.safeParse(input.ok ? input.value : null)
+    if (!command.success) return Response.json({ error: "invalid request" }, { status: 400 })
+    return Response.json(
+      await waitForLocalTriggers(command.data, () =>
+        forwardToCommunityMachine(context, JSON.stringify(command.data), "localTriggers", true),
+      ),
+    )
   }
 
   if (url.pathname === "/accounts" && request.method === "POST") {
@@ -568,6 +582,7 @@ type MachineForwardCapability =
   | "machineStop"
   | "machineRefresh"
   | "pii"
+  | "localTriggers"
   | "accounts"
   | "accountsReactive"
   | "imConnector"

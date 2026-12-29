@@ -436,7 +436,7 @@ export function dmHref(dmId: string): string {
   return `/c/me/${encodeURIComponent(dmId)}`
 }
 
-export type PrivacyTab = "filters" | "visibility"
+export type PrivacyTab = "filters" | "triggers" | "visibility"
 
 export function privacyHref(
   botId?: string | null,
@@ -450,6 +450,11 @@ export function privacyHref(
       : "/c/me/privacy?tab=visibility"
   }
   const trimmedBot = botId?.trim()
+  if (options?.tab === "triggers") {
+    return trimmedBot
+      ? `/c/me/privacy?tab=triggers&bot=${encodeURIComponent(trimmedBot)}`
+      : "/c/me/privacy?tab=triggers"
+  }
   const trimmedFilter = filterId?.trim()
   const query: string[] = []
   if (trimmedBot) query.push(`bot=${encodeURIComponent(trimmedBot)}`)

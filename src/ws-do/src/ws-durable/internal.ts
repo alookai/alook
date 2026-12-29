@@ -36,6 +36,7 @@ export type ConnectionState =
     authenticated: boolean
     connectedAt?: number
     pii?: boolean
+    localTriggers?: boolean
     accounts?: boolean
     accountsReactive?: boolean
     imConnector?: boolean

@@ -17,6 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 import { BotPiiPanel, BotPiiWorkspace } from "./bot-pii-panel"
 import { BotPiiSkeleton } from "./bot-pii-skeleton"
+import { LocalMachineFetchingState } from "./bot-privacy-panel-shell"
 import { useCommunityModuleLocation } from "@/contexts/community/module-route"
 import { useUiHandlers } from "@/stores/community"
 import { BotPiiList } from "./bot-pii-list"
@@ -117,7 +118,7 @@ function BotPipeline({
             {reconnectAction}
           </div>
         )
-        : <div role="status" aria-label="Loading filters" className="flex flex-col gap-4">{[0, 1, 2].map(id => <Skeleton key={id} className="h-24 w-full rounded-md" />)}</div>}
+        : <LocalMachineFetchingState label="Loading filters" />}
     </BotPiiWorkspace>
   )
 }

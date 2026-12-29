@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { DaemonImTriggerConfig } from "@alook/shared";
+import {
+  assertNever,
+  type DaemonImTriggerConfig,
+  type LocalTriggerOperation,
+  type LocalTriggerResult,
+} from "@alook/shared";
 import type { MachineAccountsService } from "../accounts/account-service.js";
 import type { DaemonLocalClonesRuntime } from "../clones/daemon-runtime.js";
 import type { MachineE2eeKeyPair } from "../clones/e2ee.js";
@@ -16,6 +21,8 @@ import type { AgentProcessManager, AgentRouter } from "../manager/index.js";
 import { AUDIT_ERROR_MESSAGE_MAX_LEN, scrubAuditSecrets } from "../manager/tool-audit-extractor.js";
 import type { RuntimeConfig } from "../runtime-config.js";
 import type { PiiStore } from "../pii/store.js";
+import type { LocalTriggerManager } from "../triggers/manager.js";
+import { LocalTriggerError } from "../triggers/types.js";
 import { WS_CONTROL_COMMAND_CONSUMED, type WsControlChannel } from "../server/ws-control-channel.js";
 import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
 import type { DaemonBotSyncController } from "./daemon-bot-sync.js";
@@ -120,6 +127,7 @@ export interface RegisterDaemonWsHandlersDeps {
   runtimeUpdater?: Pick<RuntimeUpdater, "handleCommand">;
   accountsService?: Pick<MachineAccountsService, "handleManage" | "buildSnapshot" | "shouldPushInitialSnapshot">;
   localPiiStore: PiiStore;
+  localTriggers?: Pick<LocalTriggerManager, "status" | "start" | "stop" | "delete">;
   inboxAckBeacons: InboxAckBeaconStore;
   selfMachineId?: string;
   e2eeKey?: MachineE2eeKeyPair;
@@ -164,6 +172,43 @@ function isRuntimeConfigChange(
     || next.mode.kind !== current.mode.kind
     || (next.reasoningEffort ?? null) !== (current.reasoningEffort ?? null)
   );
+}
+
+async function executeLocalTriggersOperation(
+  localTriggers: Pick<LocalTriggerManager, "status" | "start" | "stop" | "delete">,
+  botId: string,
+  operation: LocalTriggerOperation,
+): Promise<LocalTriggerResult> {
+  const listNow = () =>
+    (localTriggers.status(botId) as {
+      triggers: Extract<LocalTriggerResult, { status: "complete" }>["triggers"];
+    }).triggers;
+  try {
+    switch (operation.action) {
+      case "list":
+        return { status: "complete", triggers: listNow() };
+      case "setEnabled":
+        if (operation.enabled) {
+          localTriggers.start(botId, operation.triggerId);
+        } else {
+          await localTriggers.stop(botId, operation.triggerId);
+        }
+        return { status: "complete", triggers: listNow() };
+      case "runNow":
+        localTriggers.start(botId, operation.triggerId, { immediate: true });
+        return { status: "complete", triggers: listNow() };
+      case "delete":
+        await localTriggers.delete(botId, operation.triggerId);
+        return { status: "complete", triggers: listNow() };
+      default:
+        return assertNever(operation);
+    }
+  } catch (err) {
+    if (err instanceof LocalTriggerError && err.code === "not_found") {
+      return { status: "error", code: "TRIGGER_NOT_FOUND", triggers: listNow() };
+    }
+    return { status: "error", code: "TRIGGER_UNAVAILABLE" };
+  }
 }
 
 export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): void {
@@ -403,6 +448,40 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
           botId: command.botId,
           requestId: command.requestId,
           result: { status: "error", code: "PII_UNAVAILABLE" },
+        });
+      }
+    })();
+    return WS_CONTROL_COMMAND_CONSUMED;
+  });
+  channel.onCommand((command) => {
+    if (command.type !== "local_triggers:manage") return;
+    void (async () => {
+      try {
+        if (!deps.localTriggers) {
+          channel.reportLocalTriggersResult({
+            type: "local_triggers_result",
+            botId: command.botId,
+            requestId: command.requestId,
+            result: { status: "error", code: "TRIGGER_UNAVAILABLE" },
+          });
+          return;
+        }
+        const bots = await botSync.listMyBotsHttp(true);
+        const bound = bots.some((bot) => bot.id === command.botId);
+        channel.reportLocalTriggersResult({
+          type: "local_triggers_result",
+          botId: command.botId,
+          requestId: command.requestId,
+          result: bound
+            ? await executeLocalTriggersOperation(deps.localTriggers, command.botId, command.operation)
+            : { status: "error", code: "BOT_NOT_FOUND" },
+        });
+      } catch {
+        channel.reportLocalTriggersResult({
+          type: "local_triggers_result",
+          botId: command.botId,
+          requestId: command.requestId,
+          result: { status: "error", code: "TRIGGER_UNAVAILABLE" },
         });
       }
     })();

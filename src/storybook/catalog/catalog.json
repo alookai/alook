@@ -2415,6 +2415,66 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/bots/bot-local-triggers-list.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotLocalTriggersList",
+        "BotLocalTriggersStarterPresets",
+        "Icon"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-bot-privacy--local-triggers-desktop-light",
+          "region": "Zero-divider local trigger cards showing Running, Checking now, Paused after errors, and Paused states"
+        },
+        {
+          "story": "web-business-bot-privacy--local-triggers-empty-light",
+          "region": "Empty starter presets for local triggers when a bot has zero local triggers"
+        }
+      ],
+      "reason": "Mounted inside BotLocalTriggersWorkspace in the Privacy Local Triggers tab stories."
+    },
+    {
+      "source": "src/web/src/components/community/bots/bot-local-triggers-panel.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotLocalTriggersPanel",
+        "BotLocalTriggersWorkspace",
+        "LocalTriggersInfoPopover"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-bot-privacy--local-triggers-desktop-light",
+          "region": "Privacy Local Triggers tab panel with Local only popover, bot selector, and single-column workspace"
+        },
+        {
+          "story": "web-business-bot-privacy--local-triggers-desktop-dark",
+          "region": "Dark mode Privacy Local Triggers panel"
+        }
+      ],
+      "reason": "Mounted directly in the Privacy Local Triggers Storybook showcase stories."
+    },
+    {
+      "source": "src/web/src/components/community/bots/bot-local-triggers-view.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotLocalTriggersPipeline",
+        "BotLocalTriggersView",
+        "OpenBotsButton",
+        "ReconnectMachineButton"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-community-shell--privacy-empty",
+          "region": "Wired into MePrivacyPage triggersContent alongside BotPiiView; populated states are covered in Bot Privacy Local Triggers stories"
+        }
+      ],
+      "reason": "Container view wired into MePrivacyPage for the Local Triggers tab; visual states are covered through BotLocalTriggersPanel and BotLocalTriggersList stories."
+    },
+    {
       "source": "src/web/src/components/community/bots/bot-machine-field.tsx",
       "application": "Web",
       "candidates": [
@@ -2484,7 +2544,6 @@
       "candidates": [
         "BotPiiPanel",
         "BotPiiWorkspace",
-        "CreateTile",
         "PiiLocalInfoPopover"
       ],
       "kind": "composition",
@@ -2572,6 +2631,27 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/bots/bot-privacy-panel-shell.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotPrivacyPanelShell",
+        "CreateTile",
+        "LocalMachineFetchingState"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-bot-privacy--local-triggers-loading-light",
+          "region": "Shared bot-scoped privacy shell and zero-divider LocalMachineFetchingState banner with skeletons"
+        },
+        {
+          "story": "web-business-bot-privacy--desktop-light-blocked",
+          "region": "Shared BotPrivacyPanelShell wrapping Local Filters"
+        }
+      ],
+      "reason": "Shared privacy panel shell and live-fetch loading state reused by both Local Filters and Local Triggers."
     },
     {
       "source": "src/web/src/components/community/bots/bot-quota-summary.tsx",
@@ -13081,6 +13161,54 @@
       "id": "web-business-bot-privacy--bot-visibility-empty-light",
       "title": "Web/Business/Bot Privacy",
       "name": "Bot Visibility Empty Light",
+      "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-privacy--privacy-before-two-tabs-light",
+      "title": "Web/Business/Bot Privacy",
+      "name": "Privacy Before Two Tabs Light",
+      "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-privacy--local-triggers-desktop-light",
+      "title": "Web/Business/Bot Privacy",
+      "name": "Local Triggers Desktop Light",
+      "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-privacy--local-triggers-desktop-dark",
+      "title": "Web/Business/Bot Privacy",
+      "name": "Local Triggers Desktop Dark",
+      "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-privacy--local-triggers-mobile-light",
+      "title": "Web/Business/Bot Privacy",
+      "name": "Local Triggers Mobile Light",
+      "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-privacy--local-triggers-mobile-dark",
+      "title": "Web/Business/Bot Privacy",
+      "name": "Local Triggers Mobile Dark",
+      "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-privacy--local-triggers-loading-light",
+      "title": "Web/Business/Bot Privacy",
+      "name": "Local Triggers Loading Light",
+      "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-privacy--local-triggers-empty-light",
+      "title": "Web/Business/Bot Privacy",
+      "name": "Local Triggers Empty Light",
+      "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-privacy--local-triggers-offline-light",
+      "title": "Web/Business/Bot Privacy",
+      "name": "Local Triggers Offline Light",
       "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
     },
     {

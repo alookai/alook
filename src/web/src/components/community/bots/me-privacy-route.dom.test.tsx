@@ -151,6 +151,26 @@ vi.mock("./bot-pii-chat-action", () => ({
   BotPiiChatAction: () => <button type="button">Add filter with bot</button>,
   useBotPiiChatStarter: () => ({ startPrompt: vi.fn(), pending: false }),
 }))
+vi.mock("@/hooks/community/use-bot-local-triggers", () => ({
+  useBotLocalTriggers: () => ({
+    triggers: [],
+    loading: false,
+    pending: false,
+    unavailable: undefined,
+    error: undefined,
+    machineOffline: false,
+    reload: vi.fn(),
+    setEnabled: vi.fn(),
+    runNow: vi.fn(),
+    remove: vi.fn(),
+  }),
+}))
+vi.mock("@/hooks/community/use-community-view-source", () => ({
+  useCommunityViewSource: () => ({}),
+}))
+vi.mock("@/hooks/community/use-start-bot-chat", () => ({
+  useStartBotChat: () => ({ start: vi.fn(), pending: false }),
+}))
 vi.mock("@/components/avatar", () => ({ AgentAvatar: () => <span />, SeededBackdrop: () => <span /> }))
 
 function renderAt(href: string) {
@@ -209,6 +229,25 @@ describe("MePrivacyPage", () => {
         },
       ],
     }
+  })
+
+  it("switches to the Local Triggers tab while preserving ?bot= and renders live local triggers view", async () => {
+    const user = setupUser()
+    const view = render(renderAt("/c/me/privacy?bot=bot-moose"))
+
+    await user.click(screen.getByTestId(tid.privacyTab("triggers")))
+    expect(mocks.replace).toHaveBeenCalledWith("/c/me/privacy?tab=triggers&bot=bot-moose")
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+      kind: "interaction",
+      name: "privacy.tab_switch",
+      surface: "privacy",
+      target: "triggers",
+    })
+
+    view.rerender(renderAt("/c/me/privacy?tab=triggers&bot=bot-moose"))
+    expect(screen.getByTestId("local-triggers-bot-select")).toHaveTextContent("Moose")
+    expect(screen.getByRole("heading", { name: "Local triggers", level: 3 })).toBeVisible()
+    view.unmount()
   })
 
   it("deep-links via ?bot=, syncs URL on dropdown switch, and honors revisiting the original ?bot= without stale override", async () => {

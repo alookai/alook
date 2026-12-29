@@ -6,6 +6,7 @@ export * from "../contracts/machine-update-contract";
 import { MachineUpdateRuntimeCommandSchema, type MachineUpdateRuntimeCommand, type RuntimeInstallMethod, type RuntimeUpdateCapability } from "../contracts/runtime-update-contract";
 export * from "../contracts/runtime-update-contract";
 import { PiiCommandSchema, type PiiCommand, type PiiResultFrame } from "../contracts/pii-contract";
+import { LocalTriggerCommandSchema, type LocalTriggerCommand, type LocalTriggerResultFrame } from "../contracts/local-trigger-contract";
 import { MachineAccountsManageCommandSchema, type MachineAccountsManageCommand, type MachineAccountsResultFrame } from "../contracts/machine-accounts-contract";
 export * from "../contracts/machine-accounts-contract";
 import { UntrustedRuntimeConfigSchema } from "./runtime-config-schema";
@@ -28,11 +29,7 @@ import type { ScheduleCreateRequest, ScheduleEvent, ScheduleListResponse, Schedu
  *   - the **agent CLI** (the client) calls these methods;
  *   - a **server** (real Alook, or the local mock for tests) answers them.
  *
- * Lifted from `src/daemon/src/server/contract.ts` into `@alook/shared` so the
- * real server routes (`src/web`) and the wake producer/consumer
- * (`src/web`, `src/queue-worker`) can share the exact same types the daemon's
- * CLI and mock server already implement against. `src/daemon`'s
- * `contract.ts` re-exports everything from here — see that file.
+ * Shared agent ⇄ server contract re-exported by `src/daemon/src/server/contract.ts`.
  *
  * Domain model (Alook is Discord-like):
  *   User ──< Agent ──< (participates in) Server/workspace ──< Channel ──< Message
@@ -855,6 +852,7 @@ export type HostCommand =
   | { type: "machine:heartbeat"; nonce: string }
   | RuntimeModelDiscoveryCommand
   | PiiCommand
+  | LocalTriggerCommand
   | ImCommand
   | AgentInterruptRequest
   | {
@@ -1033,6 +1031,7 @@ export interface HostControlChannel {
   reportReady(ready: HostReady): Promise<void>;
   reportRuntimeModels?(frame: HostRuntimeModelsFrame): void;
   reportPiiResult?(frame: PiiResultFrame): void;
+  reportLocalTriggersResult?(frame: LocalTriggerResultFrame): void;
   reportAccountsResult?(frame: MachineAccountsResultFrame): void;
   reportImStatus?(frame: ImStatusFrame): void;
   reportEmailConnectResult?(frame: EmailConnectResultFrame): void;
@@ -1549,7 +1548,7 @@ const botProfileFields = {
 
 export const HostCommandSchema = z.discriminatedUnion("type", [
   RuntimeModelDiscoveryCommandSchema,
-  PiiCommandSchema, MachineAccountsManageCommandSchema,
+  PiiCommandSchema, LocalTriggerCommandSchema, MachineAccountsManageCommandSchema,
   ImQrStartCommandSchema,
   ImConfigSyncCommandSchema,
   EmailConnectCommandSchema,
