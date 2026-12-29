@@ -52,6 +52,7 @@ import { ComposerSendButton } from "./composer-send-button"
 import type { SelectedMeme } from "./memes-popover-content"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useComposerHeightMotion } from "@/hooks/use-surface-continuity-motion"
+import { useComposerImeTelemetry } from "@/lib/community/messages/composer-ime-telemetry"
 
 const COMPOSER_OUTER_CLASS =
   "relative pl-(--community-composer-inline-start) pr-(--community-composer-inline-end) pb-3 pt-0"
@@ -293,6 +294,7 @@ export function ComposerView({
   onSelectMeme,
 }: ComposerViewProps) {
   const hydratedClient = useHydratedClient()
+  const imeTelemetry = useComposerImeTelemetry()
   const nativeMobile = hydratedClient && isMobile()
   const showAndroidAttachmentMenu = hydratedClient && shouldShowMobileAttachmentMenu()
   const hoverCapable = useHoverCapable()
@@ -493,6 +495,8 @@ export function ComposerView({
                   : showSend ? (showMemesSlot ? "pl-12 pr-25 sm:pr-24" : "pl-12 pr-16 sm:pr-14") : "px-12"
               }`}
               data-testid={inputTestId ?? tid.composerInput}
+              onCompositionStart={imeTelemetry.onCompositionStart}
+              onCompositionEnd={imeTelemetry.onCompositionEnd}
               onClick={(event) => {
                 if (event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return
                 if (event.target.closest("button,a,input,textarea,select,[role='button'],[role='link'],[contenteditable='true']")) return

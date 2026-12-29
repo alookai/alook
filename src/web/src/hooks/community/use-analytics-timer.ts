@@ -2,8 +2,11 @@
 
 import { useEffect, useLayoutEffect, useRef } from "react"
 import {
+  analyticsNowMs,
   cancelAnalyticsTimer,
   finishAnalyticsTimer,
+  markAnalyticsTimerPhase,
+  schedulePostPaintDoubleRaf,
   startAnalyticsTimer,
   trackAnalyticsEvent,
   type AnalyticsTimerMeta,
@@ -24,23 +27,64 @@ export function useAnalyticsOpenTimer(
       prev.current = false
       return
     }
-    if (open && !prev.current) startAnalyticsTimer(key, key, { surface, target })
-    else if (!open && prev.current) cancelAnalyticsTimer(key)
+    if (open && !prev.current) {
+      startAnalyticsTimer(key, key, { surface, target, preserveIfPending: true })
+    } else if (!open && prev.current) {
+      cancelAnalyticsTimer(key)
+    }
     prev.current = open
   }, [enabled, key, open, surface, target])
-  useLayoutEffect(() => () => { if (enabled) cancelAnalyticsTimer(key) }, [enabled, key])
+  useLayoutEffect(() => () => {
+    if (enabled) cancelAnalyticsTimer(key)
+  }, [enabled, key])
 }
 
-export function useFinishAnalyticsTimerOnPaint(key: string, ready: boolean, depKey?: string, options?: { outcome?: "ok" | "error"; errorCode?: string; matchId?: string }): void {
-  const outcome = options?.outcome, errorCode = options?.errorCode, matchId = options?.matchId
+export function useFinishAnalyticsTimerOnPaint(
+  key: string,
+  ready: boolean,
+  depKey?: string,
+  options?: {
+    outcome?: "ok" | "error"
+    errorCode?: string
+    matchId?: string
+    waiting?: boolean
+    chunkReady?: boolean
+  },
+): void {
+  const outcome = options?.outcome
+  const errorCode = options?.errorCode
+  const matchId = options?.matchId
+  const waiting = options?.waiting ?? false
+  const chunkReady = options?.chunkReady ?? false
+
+  useEffect(() => {
+    if (chunkReady) markAnalyticsTimerPhase(key, "chunk_ready", matchId)
+  }, [chunkReady, key, matchId, depKey])
+
+  useEffect(() => {
+    if (waiting) markAnalyticsTimerPhase(key, "fetch_start", matchId)
+  }, [waiting, key, matchId, depKey])
+
   useEffect(() => {
     if (!ready) return
-    const finish = () => { finishAnalyticsTimer(key, outcome || errorCode || matchId ? { outcome, errorCode, matchId } : undefined) }
+    markAnalyticsTimerPhase(key, "fetch_ready", matchId)
+    const paintStartAt = analyticsNowMs()
+    const finish = (worstFrameMs?: number) => {
+      finishAnalyticsTimer(key, {
+        ...(outcome ? { outcome } : {}),
+        ...(errorCode ? { errorCode } : {}),
+        ...(matchId ? { matchId } : {}),
+        paintStartAt,
+        ...(worstFrameMs !== undefined ? { value: worstFrameMs } : {}),
+      })
+    }
     try {
-      if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") { finish(); return }
-      const id = window.requestAnimationFrame(finish)
-      return () => { try { window.cancelAnimationFrame(id) } catch {} }
-    } catch { finish() }
+      return schedulePostPaintDoubleRaf(({ worstFrameMs }) => {
+        finish(worstFrameMs)
+      }, paintStartAt)
+    } catch {
+      finish()
+    }
   }, [key, ready, depKey, outcome, errorCode, matchId])
 }
 export function useTrackPaywallHit(open: boolean, surface: "bot_limit" | "machine_limit"): void {

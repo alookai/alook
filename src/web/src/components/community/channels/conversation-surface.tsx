@@ -64,7 +64,7 @@ export function ConversationSurface({
     "nav",
     presented && !secondary && !loadingPending,
     `${channelId}:${navSeqKey ?? ""}:${messageListProps?.scrollToMessageId ?? ""}`,
-    { matchId: channelId },
+    { matchId: channelId, waiting: presented && !secondary && loadingPending },
   )
   const overlayGpuKeyboard = presented && keyboard?.mode === "overlay-gpu"
   const themeScope = useThemeScope()

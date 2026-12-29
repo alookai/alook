@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { useActiveSessions, useActiveSessionsMeterInteraction, type ActiveSessionsDigitTransition } from "@/hooks/community/use-active-sessions"
 import { useAnalyticsOpenTimer } from "@/hooks/community/use-analytics-timer"
+import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -264,8 +265,14 @@ export function RailMeterPopover({
       details?.cancel?.()
       return
     }
+    if (nextOpen && !effectiveOpen && openTimer) {
+      startAnalyticsTimer(openTimer.key, openTimer.key, {
+        surface: openTimer.surface,
+        target: openTimer.target,
+      })
+    }
     handleOpenChange(nextOpen, details)
-  }, [handleOpenChange, popoverSuppressed])
+  }, [effectiveOpen, handleOpenChange, openTimer, popoverSuppressed])
 
   const state: RailMeterRenderState = {
     open: effectiveOpen,

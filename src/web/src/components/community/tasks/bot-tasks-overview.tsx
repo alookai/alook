@@ -265,7 +265,9 @@ export function BotTasksOverview({
   className,
 }: BotTasksOverviewProps) {
   const isPreview = useCommunityPreviewNavigation()
-  useFinishAnalyticsTimerOnPaint("tasks_overview.open", !isPreview)
+  useFinishAnalyticsTimerOnPaint("tasks_overview.open", !isPreview, undefined, {
+    chunkReady: !isPreview,
+  })
   const contextViewerId = useOptionalCurrentUserId()
   const resolvedViewerId = viewerUserId !== undefined ? viewerUserId : contextViewerId
   const [selectedTab, setSelectedTab] = useState<OverviewTabKey | null>(null)

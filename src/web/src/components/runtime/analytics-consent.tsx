@@ -24,6 +24,7 @@ import {
 } from "@/lib/analytics-consent"
 import { Button } from "@/components/ui/button"
 import { useAfterWindowLoad } from "@/hooks/use-after-window-load"
+import { useSlowInteractionTelemetry } from "@/hooks/use-slow-interaction-telemetry"
 import technostalgia from "@/components/brand/technostalgia"
 import { GeneratedAvatar } from "@/components/avatar/generated-avatar"
 import { publicTid } from "@/lib/public-testids"
@@ -324,6 +325,8 @@ export function AnalyticsConsent() {
     if (embedded || !isTauri() || decision !== "granted") return
     googleCommand("set", "page_referrer", publicAnalyticsReferrer(document.referrer, window.location.origin))
   }, [decision, embedded])
+
+  useSlowInteractionTelemetry(!embedded && afterWindowLoad && decision !== "denied")
 
   return (
     <>
