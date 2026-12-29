@@ -1,5 +1,5 @@
 import { lstatSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { getObservedCodexAccountEmail, resolveCodexHomeRootFromEnv } from "@alook/agent-driver/host";
 import {
   isReactiveOnlyAccountPool,
@@ -17,6 +17,8 @@ import {
   readAgyTokenSlots,
   readClaudeEmail,
   readCodexAuthFile,
+  readEnvCaseInsensitive,
+  resolveHomeSubdir,
   sanitizeAccountEmail,
   type CodexAuthFileInfo,
 } from "./account-credentials.js";
@@ -32,18 +34,6 @@ import {
 
 const DEFAULT_AGY_STATUS_TTL_MS = 60_000;
 const MAX_EMAIL_CACHE_ENTRIES = 32;
-
-function readEnvVar(env: NodeJS.ProcessEnv, name: string): string | undefined {
-  const upper = name.toUpperCase();
-  for (const [key, value] of Object.entries(env)) {
-    if (key.toUpperCase() === upper && value?.trim()) return value.trim();
-  }
-  return undefined;
-}
-
-function expandHomeDir(rawPath: string, hostHomeDir: string): string {
-  return resolve(rawPath.replace(/^~(?=[/\\]|$)/, hostHomeDir));
-}
 
 function fileStatSig(filePath: string): string {
   try {
@@ -95,9 +85,7 @@ export class MachineAccountsService {
   }
 
   private resolveAgyGeminiRoot(env: NodeJS.ProcessEnv): string {
-    const hostHome = this.opts.store.hostHomeDir;
-    const rawGeminiHome = readEnvVar(env, "GEMINI_HOME");
-    return rawGeminiHome ? expandHomeDir(rawGeminiHome, hostHome) : join(hostHome, ".gemini");
+    return resolveHomeSubdir(readEnvCaseInsensitive(env, "GEMINI_HOME"), this.opts.store.hostHomeDir, ".gemini");
   }
 
   private readAgyFileEmailCached(geminiRoot: string): string | undefined {
@@ -137,6 +125,7 @@ export class MachineAccountsService {
       .then((raw) => sanitizeAccountEmail(raw))
       .catch(() => undefined)
       .then((email) => {
+        if (this.resolveAgyGeminiRoot(this.readEnv()) !== geminiRoot) return email;
         this.agyStatusCache = { geminiRoot, ...(email ? { email } : {}), fetchedAt: this.now() };
         if (opts.emitOnChange && email !== prevEmail) this.emitSnapshotUpdate();
         return email;
@@ -155,14 +144,13 @@ export class MachineAccountsService {
 
     if (pool === "claude") {
       if (
-        readEnvVar(env, "ANTHROPIC_API_KEY")
-        || readEnvVar(env, "ANTHROPIC_AUTH_TOKEN")
-        || readEnvVar(env, "ANTHROPIC_BASE_URL")
+        readEnvCaseInsensitive(env, "ANTHROPIC_API_KEY")
+        || readEnvCaseInsensitive(env, "ANTHROPIC_AUTH_TOKEN")
+        || readEnvCaseInsensitive(env, "ANTHROPIC_BASE_URL")
       ) {
         return undefined;
       }
-      const rawDir = readEnvVar(env, "CLAUDE_CONFIG_DIR");
-      const claudeDir = rawDir ? expandHomeDir(rawDir, hostHome) : hostHome;
+      const claudeDir = resolveHomeSubdir(readEnvCaseInsensitive(env, "CLAUDE_CONFIG_DIR"), hostHome);
       const statePath = join(claudeDir, ".claude.json");
       const sig = fileStatSig(statePath);
       const key = `claude:${statePath}`;
@@ -174,11 +162,10 @@ export class MachineAccountsService {
     }
 
     if (pool === "codex") {
-      if (readEnvVar(env, "OPENAI_API_KEY") || readEnvVar(env, "CODEX_API_KEY")) return undefined;
-      const rawCodexHome = readEnvVar(env, "CODEX_HOME");
-      const codexHome = rawCodexHome
-        ? expandHomeDir(rawCodexHome, hostHome)
-        : resolveCodexHomeRootFromEnv(env, { defaultHomeDir: hostHome });
+      if (readEnvCaseInsensitive(env, "OPENAI_API_KEY") || readEnvCaseInsensitive(env, "CODEX_API_KEY")) {
+        return undefined;
+      }
+      const codexHome = resolveCodexHomeRootFromEnv(env, { defaultHomeDir: hostHome });
       const authPath = join(codexHome, "auth.json");
       const sig = fileStatSig(authPath);
       let entry = this.codexAuthCache.get(authPath);
@@ -189,9 +176,7 @@ export class MachineAccountsService {
       }
       if (entry.info.kind === "api_key") return undefined;
       if (entry.info.kind === "oauth" && entry.info.email) return entry.info.email;
-      return sanitizeAccountEmail(
-        this.opts.coordinator.getObservedEmail("codex", null) ?? getObservedCodexAccountEmail(codexHome),
-      );
+      return sanitizeAccountEmail(getObservedCodexAccountEmail(codexHome));
     }
 
     const geminiRoot = this.resolveAgyGeminiRoot(env);

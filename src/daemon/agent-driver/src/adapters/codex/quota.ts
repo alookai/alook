@@ -9,13 +9,12 @@ import {
 import { spawnAgentProcess, supervisedProcessTimeoutMs } from "../../internal/kill-tree.js";
 import { resolveSpawnSpec, scrubbedProbeEnv, type ProbeDeps } from "../../internal/probe.js";
 import { quotaSource, type QuotaReadOptions } from "../../internal/quota-reader.js";
-import { asRecord, jsonRpcRequest, tryParseJsonLine } from "../../internal/utils.js";
+import { asRecord, jsonRpcRequest, readEnvCaseInsensitive, tryParseJsonLine } from "../../internal/utils.js";
 import { resolveCodexCommand, type CodexBackendId } from "./command.js";
 import { codexAppServerArgs, resolveCodexHomeRootFromEnv } from "./home.js";
 import {
   codexAccountFingerprint,
   getCodexQuotaScopeGeneration,
-  getObservedCodexAccountEmail,
   setObservedCodexAccountEmail,
 } from "./normalizer.js";
 import { mapCodexQuotaSnapshots } from "./telemetry.js";
@@ -55,19 +54,24 @@ const isUnauthorizedRpc = (err: Record<string, unknown> | null): boolean =>
 
 export async function readCodexQuota(options: CodexQuotaReadOptions = {}): Promise<ProviderQuotaObservation | null> {
   const env = options.env ?? process.env;
-  if (env.OPENAI_API_KEY) return null;
   const home = options.home ?? homedir();
   const cwd = options.cwd ?? process.cwd();
   const platform = options.platform ?? process.platform;
   const codexHome = resolveCodexHomeRootFromEnv(env, { cwd, defaultHomeDir: home });
+  if (readEnvCaseInsensitive(env, "OPENAI_API_KEY") || readEnvCaseInsensitive(env, "CODEX_API_KEY")) {
+    setObservedCodexAccountEmail(codexHome, null);
+    return null;
+  }
   const providerKey = `codex:${codexHome}`;
   const scopeGen = () => getCodexQuotaScopeGeneration(codexHome);
 
   const auth = await inspectCodexAuth(codexHome, options.readCredentialsFile);
-  if (auth.kind === "api_key") return null;
-  if (typeof env.CODEX_HOME === "string" && env.CODEX_HOME.trim() && auth.kind === "missing") {
+  if (auth.kind === "api_key") {
     setObservedCodexAccountEmail(codexHome, null);
-    options.onAccountObserved?.({});
+    return null;
+  }
+  if (readEnvCaseInsensitive(env, "CODEX_HOME") && auth.kind === "missing") {
+    setObservedCodexAccountEmail(codexHome, null);
     return quotaSource(providerKey, `${codexHome}\0unauthorized`).error("unauthorized", false);
   }
   const command = resolveCodexCommand(options.command, { ...options.probeDeps, homeDir: home }, platform, options.backend ?? "codex-cli");
@@ -83,20 +87,19 @@ export async function readCodexQuota(options: CodexQuotaReadOptions = {}): Promi
   let sawAccount = false;
   let quotaMsg: { ok: true; value: unknown } | { ok: false; err: Record<string, unknown> | null } | null = null;
 
+  const finishUnauthorized = () => {
+    setObservedCodexAccountEmail(codexHome, null);
+    return control.finish(quotaSource(providerKey, `${codexHome}\0unauthorized`).error("unauthorized", false));
+  };
+
   const finishQuota = (outcome: NonNullable<typeof quotaMsg>) => {
     if (!outcome.ok) {
-      const unauth = isUnauthorizedRpc(outcome.err);
-      control.finish(quotaSource(providerKey, unauth ? `${codexHome}\0unauthorized` : identity).error(unauth ? "unauthorized" : "provider_error", !unauth));
+      if (isUnauthorizedRpc(outcome.err)) return finishUnauthorized();
+      control.finish(quotaSource(providerKey, identity).error("provider_error", true));
       return;
     }
     const mapped = mapCodexQuotaSnapshots(extractSnapshots(outcome.value), quotaSource(providerKey, identity).epoch);
     control.finish(mapped.kind === "telemetry" && mapped.name === "rate_limits" ? mapped.quota : null);
-  };
-
-  const finishUnauthorized = () => {
-    setObservedCodexAccountEmail(codexHome, null);
-    options.onAccountObserved?.({});
-    return control.finish(quotaSource(providerKey, `${codexHome}\0unauthorized`).error("unauthorized", false));
   };
 
   try {
@@ -123,8 +126,6 @@ export async function readCodexQuota(options: CodexQuotaReadOptions = {}): Promi
             const acct = asRecord(asRecord(msg.result)?.account);
             if (!acct) return finishUnauthorized();
             setObservedCodexAccountEmail(codexHome, acct.email);
-            const observedEmail = getObservedCodexAccountEmail(codexHome);
-            options.onAccountObserved?.(observedEmail ? { email: observedEmail } : {});
             identity = `${codexAccountFingerprint(acct)}\0${scopeGen()}`;
           }
           if (quotaMsg) finishQuota(quotaMsg);

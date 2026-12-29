@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProviderQuotaObservation } from "@alook/agent-driver";
+import { readCodexQuota } from "@alook/agent-driver/host";
 import {
   MACHINE_ACCOUNTS_CAPABILITY,
   MACHINE_ACCOUNTS_REACTIVE_CAPABILITY,
@@ -64,6 +65,51 @@ function fakeLoginChild(): LoginChildProcess & { emitStdout: (text: string) => v
   proc.emitStdout = (text: string) => { proc.stdout?.emit("data", Buffer.from(text)); };
   proc.closeWith = (code: number) => { proc.emit("close", code, null); };
   return proc;
+}
+
+function fakeCodexRpcSpawn(email: string) {
+  return vi.fn(() => {
+    const proc = new EventEmitter() as EventEmitter & {
+      stdin: { write: ReturnType<typeof vi.fn>; destroyed: boolean };
+      stdout: EventEmitter;
+      stderr: EventEmitter;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+      kill: ReturnType<typeof vi.fn>;
+    };
+    proc.stdout = new EventEmitter();
+    proc.stderr = new EventEmitter();
+    proc.exitCode = null;
+    proc.signalCode = null;
+    proc.kill = vi.fn(() => {
+      proc.exitCode = 0;
+      proc.emit("exit", 0, null);
+      return true;
+    });
+    const emit = (payload: unknown) => { proc.stdout.emit("data", Buffer.from(JSON.stringify(payload) + "\n")); };
+    proc.stdin = {
+      destroyed: false,
+      write: vi.fn((chunk: string) => {
+        for (const line of chunk.split("\n").map((l) => l.trim()).filter(Boolean)) {
+          const msg = JSON.parse(line) as { id?: number; method?: string };
+          queueMicrotask(() => {
+            if (msg.method === "initialize") {
+              emit({ id: msg.id, result: {} });
+            } else if (msg.method === "account/read") {
+              emit({ id: msg.id, result: { account: { type: "chatgpt", email } } });
+            } else if (msg.method === "account/rateLimits/read") {
+              emit({
+                id: msg.id,
+                result: { rateLimits: { planType: "plus", primary: { usedPercent: 12, windowDurationMins: 300 } } },
+              });
+            }
+          });
+        }
+        return true;
+      }),
+    };
+    return proc;
+  });
 }
 
 describe("MachineAccountsService & WS contract", () => {
@@ -419,11 +465,19 @@ describe("MachineAccountsService & WS contract", () => {
     const coordinator = new AccountAutoSwitchCoordinator({
       store,
       probeQuota: async (pool, _id, opts) => {
-        if (pool === "codex") opts.onAccountObserved?.({ email: "keychain@codex.test" });
+        if (pool === "codex") {
+          return readCodexQuota({
+            ...opts,
+            command: "/usr/local/bin/codex",
+            spawn: fakeCodexRpcSpawn("keychain@codex.test") as never,
+            cleanup: async () => {},
+          });
+        }
         return quotaWithRemaining(82, "Pro");
       },
       isPoolInstalled: (pool) => pool === "claude" || pool === "codex" || pool === "agy",
     });
+    expect(coordinator.buildQuotaReadOptions("codex", null).home).toBe(root);
     const loginManager = new AccountLoginManager({ store, hostHomeDir: root, spawn: () => fakeLoginChild() });
     const service = new MachineAccountsService({
       store,
@@ -468,14 +522,42 @@ describe("MachineAccountsService & WS contract", () => {
     expect(service.resolveDefaultAccountEmail("agy")).toBe("keychain@agy.test");
     expect(agyReader).toHaveBeenCalledTimes(1);
 
-    // AGY file-first token slot overrides Keychain without calling agyReader again
+    // P2-1: stale AGY probe must not clobber cache or emit after GEMINI_HOME changes mid-flight
+    let resolveStaleAgy!: (email: string | undefined) => void;
+    agyReader.mockImplementationOnce(
+      () => new Promise<string | undefined>((resolve) => { resolveStaleAgy = resolve; }),
+    );
+    const altGeminiA = join(root, "gemini-a");
+    const altGeminiB = join(root, "gemini-b");
+    env = { GEMINI_HOME: altGeminiA };
+    expect(service.resolveDefaultAccountEmail("agy")).toBeUndefined();
+    env = { GEMINI_HOME: altGeminiB };
+    const beforeStaleCount = unsolicited.length;
+    resolveStaleAgy("stale@agy.test");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(unsolicited).toHaveLength(beforeStaleCount);
+    expect(service.resolveDefaultAccountEmail("agy", { triggerAsyncAgy: false })).toBeUndefined();
+
+    // AGY reader throw is caught safely; file-first token slot overrides Keychain & skips status on refreshQuota
+    agyReader.mockRejectedValueOnce(new Error("agy boom"));
+    expect(service.resolveDefaultAccountEmail("agy")).toBeUndefined();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    env = {};
     nowMs += 60_000;
     writeFileSync(
       join(geminiDir, "antigravity-cli", "antigravity-oauth-token-unified"),
       JSON.stringify({ access_token: "ya29.tok", email: "file@agy.test" }),
     );
     expect(service.resolveDefaultAccountEmail("agy")).toBe("file@agy.test");
-    expect(agyReader).toHaveBeenCalledTimes(1);
+    const forced = await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_force_agy_file",
+      operation: { type: "list", refreshQuota: true },
+    });
+    expect(forced.snapshot.pools.find((p) => p.poolId === "agy")?.accounts[0]?.email).toBe("file@agy.test");
 
     // Claude mtime invalidation, CLAUDE_CONFIG_DIR override, and ANTHROPIC_API_KEY suppression
     writeFileSync(claudeFile, JSON.stringify({ oauthAccount: { emailAddress: "updated@claude.test" } }));
@@ -497,6 +579,7 @@ describe("MachineAccountsService & WS contract", () => {
     expect(service.resolveDefaultAccountEmail("codex")).toBeUndefined();
 
     rmSync(codexAuthFile);
+    await coordinator.probeAccount("codex", null, { force: true });
     expect(service.resolveDefaultAccountEmail("codex")).toBe("keychain@codex.test");
   });
 
@@ -508,13 +591,19 @@ describe("MachineAccountsService & WS contract", () => {
 
     const resolvers = new Map<string, () => void>();
     const probeQuota = vi.fn(
-      async (pool: string, accountId: string | null, opts: { onAccountObserved?: (i: { email?: string }) => void }) => {
-        const key = `${pool}:${accountId ?? "default"}`;
-        await new Promise<void>((resolve) => { resolvers.set(key, resolve); });
-        if (pool === "codex") opts.onAccountObserved?.({ email: "rpc@codex.test" });
-        return quotaWithRemaining(88, pool === "codex" ? "Plus" : "Max");
-      },
-    );
+      async (pool: string, accountId: string | null, opts: { env?: NodeJS.ProcessEnv; home?: string }) => {
+      const key = `${pool}:${accountId ?? "default"}`;
+      await new Promise<void>((resolve) => { resolvers.set(key, resolve); });
+      if (pool === "codex") {
+        return readCodexQuota({
+          ...opts,
+          command: "/usr/local/bin/codex",
+          spawn: fakeCodexRpcSpawn("rpc@codex.test") as never,
+          cleanup: async () => {},
+        });
+      }
+      return quotaWithRemaining(88, "Max");
+    });
     const unsolicited: MachineAccountsResultFrame[] = [];
     const coordinator = new AccountAutoSwitchCoordinator({
       store,

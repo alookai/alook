@@ -13,9 +13,9 @@ import {
 import type { MachineAccountLoginFlow, MachineAccountsErrorCode } from "@alook/shared";
 import { readPathEnv, sanitizeChildEnv } from "@alook/shared/child-env";
 import {
-  classifyLoginExitError, parseAgySignedInEmail, parseOpenCodeCredentialInput, sanitizeLoginDiagnostic,
-  validateAgyCreds, validateClaudeAuth, validateCodexAuth, validateDevinAuth,
-  validateOpenCodeAuthJson, writePrivateAtomic,
+  classifyLoginExitError, parseAgySignedInEmail, parseOpenCodeCredentialInput, readEnvCaseInsensitive,
+  resolveHomeSubdir, sanitizeLoginDiagnostic, validateAgyCreds, validateClaudeAuth, validateCodexAuth,
+  validateDevinAuth, validateOpenCodeAuthJson, writePrivateAtomic,
 } from "./account-credentials.js";
 import {
   applyAccountEnvToBase, buildPoolIsolationEnv, linkClaudeUserExtras,
@@ -142,20 +142,10 @@ export class AccountLoginManager {
     };
     this.readAgyLoginEmail = async (stagingDir, env) => {
       if (opts.readAgyLoginEmail) return opts.readAgyLoginEmail(stagingDir, env);
-      const spec = this.resolvePoolSpawn("agy", ["--gemini_dir", stagingDir, "--app_data_dir", "antigravity-cli", "login", "--status"]);
-      if (!spec) return undefined;
-      try {
-        const res = await execFileAsync(spec.command, spec.args, {
-          encoding: "utf8",
-          timeout: 3_000,
-          shell: spec.shell,
-          windowsHide: true,
-          env: scrubbedProbeEnv(undefined, env),
-        });
-        return parseAgySignedInEmail(res.stdout) ?? parseAgySignedInEmail(res.stderr);
-      } catch {
-        return undefined;
-      }
+      return this.runAgyLoginStatus(
+        ["--gemini_dir", stagingDir, "--app_data_dir", "antigravity-cli", "login", "--status"],
+        env,
+      );
     };
     this.readClaudeKeychain = opts.readClaudeKeychain ?? (async (service) => {
       try { return (await execFileAsync("security", ["find-generic-password", "-s", service, "-w"], { encoding: "utf8", timeout: 3_000, env: scrubbedProbeEnv() })).stdout.trim() || null; }
@@ -165,25 +155,10 @@ export class AccountLoginManager {
 
   probeAgyVersion(): Promise<string | null> { return this.probeAgy(); }
 
-  async readDefaultAgyLoginEmail(env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {
-    if (this.opts.readDefaultAgyLoginEmail) return this.opts.readDefaultAgyLoginEmail(env);
+  private async runAgyLoginStatus(args: string[], env: NodeJS.ProcessEnv): Promise<string | undefined> {
     const safeEnv = sanitizeChildEnv(env);
-    const rawGeminiHome = Object.entries(safeEnv).find(
-      ([k, v]) => k.toUpperCase() === "GEMINI_HOME" && Boolean(v?.trim()),
-    )?.[1]?.trim();
-    if (!rawGeminiHome && resolve(this.hostHomeDir) !== resolve(homedir())) return undefined;
     const pathVal = readPathEnv(safeEnv);
     const resolveEnv: NodeJS.ProcessEnv = pathVal !== undefined ? { ...safeEnv, PATH: pathVal } : safeEnv;
-    const args = rawGeminiHome
-      ? [
-          "--gemini_dir",
-          resolve(rawGeminiHome.replace(/^~(?=[/\\]|$)/, this.hostHomeDir)),
-          "--app_data_dir",
-          "antigravity-cli",
-          "login",
-          "--status",
-        ]
-      : ["login", "--status"];
     const spec = this.resolvePoolSpawn("agy", args, resolveEnv);
     if (!spec) return undefined;
     try {
@@ -198,6 +173,23 @@ export class AccountLoginManager {
     } catch {
       return undefined;
     }
+  }
+
+  async readDefaultAgyLoginEmail(env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {
+    if (this.opts.readDefaultAgyLoginEmail) return this.opts.readDefaultAgyLoginEmail(env);
+    const rawGeminiHome = readEnvCaseInsensitive(env, "GEMINI_HOME");
+    if (!rawGeminiHome && resolve(this.hostHomeDir) !== resolve(homedir())) return undefined;
+    const args = rawGeminiHome
+      ? [
+          "--gemini_dir",
+          resolveHomeSubdir(rawGeminiHome, this.hostHomeDir),
+          "--app_data_dir",
+          "antigravity-cli",
+          "login",
+          "--status",
+        ]
+      : ["login", "--status"];
+    return this.runAgyLoginStatus(args, env);
   }
 
   private resolvePoolSpawn(

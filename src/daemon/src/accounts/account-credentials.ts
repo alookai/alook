@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { claudeKeychainServiceName, decodeMacKeychainSecret } from "@alook/agent-driver/host";
 import type { MachineAccountsErrorCode } from "@alook/shared";
 import { writePrivateFileAtomic } from "./account-env.js";
@@ -58,6 +58,23 @@ const tryParseObj = (raw: string | null | undefined): Record<string, unknown> | 
   } catch { return null; }
 };
 
+export function readEnvCaseInsensitive(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const upper = name.toUpperCase();
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === upper && value?.trim()) return value.trim();
+  }
+  return undefined;
+}
+
+export function resolveHomeSubdir(
+  rawPath: string | undefined,
+  hostHomeDir: string,
+  defaultSubdir?: string,
+): string {
+  if (rawPath) return resolve(rawPath.replace(/^~(?=[/\\]|$)/, hostHomeDir));
+  return defaultSubdir ? join(hostHomeDir, defaultSubdir) : hostHomeDir;
+}
+
 export function sanitizeAccountEmail(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const trimmed = raw.trim();
@@ -112,9 +129,13 @@ export function writePrivateAtomic(rootDir: string, filePath: string, content: s
 }
 
 function isSafeCredentialFile(rootDir: string, filePath: string): boolean {
-  if (!isSafeContainedPath(rootDir, filePath)) return false;
-  const st = lstatIfExists(filePath);
-  return Boolean(st && !st.isSymbolicLink() && st.isFile() && st.size > 0 && st.size <= MAX_CREDENTIAL_FILE_BYTES);
+  try {
+    if (!isSafeContainedPath(rootDir, filePath)) return false;
+    const st = lstatIfExists(filePath);
+    return Boolean(st && !st.isSymbolicLink() && st.isFile() && st.size > 0 && st.size <= MAX_CREDENTIAL_FILE_BYTES);
+  } catch {
+    return false;
+  }
 }
 
 export async function validateClaudeAuth(
@@ -193,9 +214,9 @@ function extractAgyCredObject(parsed: Record<string, unknown>): { valid: boolean
     || nonEmpty(nestedToken?.id_token)
     || AGY_CRED_CONTAINER_KEYS.some((key) => hasNonEmptyCredValue(parsed[key]));
   if (!hasToken) return { valid: false };
-  const rawEmail = [parsed.id_token_email, parsed.email, parsed.active, nestedToken?.email]
-    .find((v): v is string => typeof v === "string" && v.includes("@"));
-  const email = rawEmail?.trim() ?? parseJwtEmail(parsed.id_token ?? nestedToken?.id_token);
+  const email = [parsed.id_token_email, parsed.email, parsed.active, nestedToken?.email]
+    .map(sanitizeAccountEmail)
+    .find(Boolean) ?? parseJwtEmail(parsed.id_token ?? nestedToken?.id_token);
   return { valid: true, ...(email ? { email } : {}) };
 }
 
@@ -209,8 +230,7 @@ export function readAgyTokenSlots(dir: string): { found: boolean; email?: string
     if (!parsed) continue;
     const extracted = extractAgyCredObject(parsed);
     if (extracted.valid) {
-      const email = sanitizeAccountEmail(extracted.email);
-      return { found: true, ...(email ? { email } : {}) };
+      return { found: true, ...(extracted.email ? { email: extracted.email } : {}) };
     }
   }
   return { found: false };

@@ -36,6 +36,8 @@ const flowIdSchema = z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const accountIdSchema = flowIdSchema.refine((id) => !WINDOWS_RESERVED_NAME_RE.test(id), { error: "reserved account id" });
 const requestIdSchema = z.string().trim().min(1).max(64);
 const trimmedLabelSchema = z.string().trim().min(1).max(64);
+const accountEmailSchema = z.string().trim().min(1).max(320)
+  .regex(/^[^\s\u0000-\u001f\u007f]+@[^\s\u0000-\u001f\u007f]+$/);
 const expectedRevision = z.number().int().min(0);
 const switchThresholdPercent = z.number().int().min(1).max(50);
 const uniqueBy = <T>(items: readonly T[], key: (item: T) => string) => new Set(items.map(key)).size === items.length;
@@ -43,7 +45,7 @@ const uniqueBy = <T>(items: readonly T[], key: (item: T) => string) => new Set(i
 export const MachineAccountSummarySchema = z.object({
   id: accountIdSchema,
   label: z.string().min(1).max(64),
-  email: z.string().trim().min(1).max(320).optional(),
+  email: accountEmailSchema.optional(),
   isDefault: z.boolean(),
   order: z.number().int().min(0).max(100),
   status: z.enum(["ready", "auth_required", "logging_in", "error"]),

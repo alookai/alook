@@ -3,7 +3,6 @@ import type { BuiltinBackendId, ProviderQuotaObservation } from "@alook/agent-dr
 import { classifyDevinRateLimitError, readBuiltinProviderQuota, readCodexQuota, type QuotaReadOptions } from "@alook/agent-driver/host";
 import { isReactiveOnlyAccountPool } from "@alook/shared";
 import { sanitizeChildEnv } from "@alook/shared/child-env";
-import { sanitizeAccountEmail } from "./account-credentials.js";
 import {
   applyAccountEnvToBase,
   assertAgyIsolationSupported,
@@ -58,7 +57,6 @@ export class AccountAutoSwitchCoordinator {
   private readonly defaultCooldownMs: number;
   private readonly now: () => number;
   private readonly quotaCache = new Map<string, CachedAccountQuota>();
-  private readonly observedEmails = new Map<string, string>();
   private readonly inFlightProbes = new Map<string, Promise<CachedAccountQuota>>();
   private readonly inFlightSwitches = new Map<AccountPool, { reason: "auto_threshold" | "auto_rate_limit"; promise: Promise<boolean> }>();
   private readonly pendingRateLimitRetry = new Set<AccountPool>();
@@ -104,7 +102,7 @@ export class AccountAutoSwitchCoordinator {
   buildQuotaReadOptions(pool: AccountPool, accountId: string | null): QuotaReadOptions {
     const baseEnv = sanitizeChildEnv(process.env);
     if (!accountId || accountId === DEFAULT_ACCOUNT_ID) {
-      return { env: this.resolveDefaultQuotaEnv(pool, baseEnv) ?? baseEnv };
+      return { env: this.resolveDefaultQuotaEnv(pool, baseEnv) ?? baseEnv, home: this.opts.store.hostHomeDir };
     }
     if (pool === "agy") assertAgyIsolationSupported(this.opts.getAgyVersion);
     return {
@@ -146,14 +144,7 @@ export class AccountAutoSwitchCoordinator {
   }
 
   getCachedQuota(pool: AccountPool, accountId: string | null): CachedAccountQuota | null { return this.quotaCache.get(cacheKey(pool, accountId)) ?? null; }
-  getObservedEmail(pool: AccountPool, accountId: string | null): string | undefined {
-    return this.observedEmails.get(cacheKey(pool, accountId));
-  }
-  clearCachedQuota(pool: AccountPool, accountId: string | null): void {
-    const key = cacheKey(pool, accountId);
-    this.quotaCache.delete(key);
-    this.observedEmails.delete(key);
-  }
+  clearCachedQuota(pool: AccountPool, accountId: string | null): void { this.quotaCache.delete(cacheKey(pool, accountId)); }
   clearManualPin(pool: AccountPool): void { this.manualPinnedAccountByPool.delete(pool); }
 
   private recordObservation(pool: AccountPool, accountId: string | null, raw: ProviderQuotaObservation | null): CachedAccountQuota {
@@ -191,14 +182,7 @@ export class AccountAutoSwitchCoordinator {
           mirrorSocksToHttp: pool === "agy",
         });
       }
-      return this.probeQuota(pool, accountId, {
-        ...readOptions,
-        onAccountObserved: ({ email }) => {
-          const cleaned = sanitizeAccountEmail(email);
-          if (cleaned) this.observedEmails.set(key, cleaned);
-          else this.observedEmails.delete(key);
-        },
-      });
+      return this.probeQuota(pool, accountId, readOptions);
     })()
       .then((raw) => this.recordObservation(pool, accountId, raw))
       .catch(() => {

@@ -108,13 +108,20 @@ function AccountStatusLine({ account, isActive, autoSwitchEnabled, canAutoSwitch
     return <span className="truncate text-xs text-muted-foreground">Ready</span>
   }
   const planName = account.quota?.status === "available" ? account.quota.planName?.trim() || null : null
+  const planPrefix = planName ? (
+    <>
+      <span data-slot="runtime-account-plan" className="max-w-28 shrink-0 truncate text-muted-foreground">
+        {planName}
+      </span>
+      <span aria-hidden="true" className="text-muted-foreground/55">·</span>
+    </>
+  ) : null
   const limit = accountPrimaryLimit(account)
   if (!limit) {
-    if (!planName) return <span className="truncate text-xs text-muted-foreground">Quota unavailable</span>
+    if (!planPrefix) return <span className="truncate text-xs text-muted-foreground">Quota unavailable</span>
     return (
       <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-        <span data-slot="runtime-account-plan" className="max-w-28 shrink-0 truncate">{planName}</span>
-        <span aria-hidden="true" className="text-muted-foreground/55">·</span>
+        {planPrefix}
         <span className="truncate">Quota unavailable</span>
       </span>
     )
@@ -125,14 +132,7 @@ function AccountStatusLine({ account, isActive, autoSwitchEnabled, canAutoSwitch
   const countdown = rawReset === "Reset unavailable" ? null : rawReset.replace(/^Resets/, "resets")
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-xs">
-      {planName ? (
-        <>
-          <span data-slot="runtime-account-plan" className="max-w-28 shrink-0 truncate text-muted-foreground">
-            {planName}
-          </span>
-          <span aria-hidden="true" className="text-muted-foreground/55">·</span>
-        </>
-      ) : null}
+      {planPrefix}
       <QuotaRing remainingPct={pct} className="size-3.5 shrink-0" />
       <span className={cn("shrink-0 font-medium tabular-nums", quotaTextTone(pct, thresholdPercent))}>
         <span className="font-mono">{pct}%</span> left

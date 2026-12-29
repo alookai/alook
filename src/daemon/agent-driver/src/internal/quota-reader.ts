@@ -12,7 +12,6 @@ export type QuotaReadOptions = {
   proxyTlsConnect?: (opts: { socket: import("node:net").Socket; servername: string }) => import("node:net").Socket;
   proxyTimeoutMs?: number;
   command?: string;
-  onAccountObserved?: (info: { email?: string }) => void;
 };
 
 const PROCESS_FINGERPRINT_SALT = randomBytes(16);

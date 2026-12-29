@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,8 @@ import {
   readAgyTokenSlots,
   readClaudeEmail,
   readCodexAuthFile,
+  readEnvCaseInsensitive,
+  resolveHomeSubdir,
   sanitizeAccountEmail,
   sanitizeLoginDiagnostic,
   validateAgyCreds,
@@ -266,16 +268,56 @@ describe("default account email credential readers", () => {
     );
     expect(readAgyTokenSlots(dir)).toEqual({ found: true, email: "agy@example.com" });
 
+    // P2-2: unsanitized @ string does not shadow valid JWT email
+    const agyJwtPayload = Buffer.from(JSON.stringify({ email: "jwt@agy.test" }), "utf8").toString("base64url");
+    writeFileSync(
+      join(dir, "antigravity-cli", "antigravity-oauth-token-unified"),
+      JSON.stringify({
+        access_token: "ya29.ok",
+        id_token_email: "bad space@agy.test",
+        id_token: `hdr.${agyJwtPayload}.sig`,
+      }),
+    );
+    expect(readAgyTokenSlots(dir)).toEqual({ found: true, email: "jwt@agy.test" });
+
+    // P1-3: regular file blocking parent dir (ENOTDIR) returns safely without throwing
+    const blockedDir = makeTmp();
+    writeFileSync(join(blockedDir, "antigravity-cli"), "not-a-directory");
+    expect(readAgyTokenSlots(blockedDir)).toEqual({ found: false });
+    expect(readClaudeEmail(join(blockedDir, "antigravity-cli"))).toBeUndefined();
+
     expect(parseAgySignedInEmail("Signed in as agy-cli@example.com (active)\n")).toBe("agy-cli@example.com");
     expect(parseAgySignedInEmail("Not signed in")).toBeUndefined();
     expect(sanitizeAccountEmail("not-an-email")).toBeUndefined();
     expect(sanitizeAccountEmail("has space@example.com")).toBeUndefined();
     expect(sanitizeAccountEmail("bad\n@example.com")).toBeUndefined();
     expect(sanitizeAccountEmail(`${"a".repeat(315)}@ex.co`)).toBeUndefined();
+    expect(readEnvCaseInsensitive({ gemini_home: " ~/g " }, "GEMINI_HOME")).toBe("~/g");
+    expect(resolveHomeSubdir("~/g", dir)).toBe(join(dir, "g"));
+    expect(resolveHomeSubdir(undefined, dir, ".gemini")).toBe(join(dir, ".gemini"));
 
     const store = new AccountStore({ alookHome: join(dir, ".alook"), hostHomeDir: dir });
     const mgr = new AccountLoginManager({ store, hostHomeDir: dir });
     await expect(mgr.readDefaultAgyLoginEmail({})).resolves.toBeUndefined();
+
+    const missingBinMgr = new AccountLoginManager({
+      store,
+      hostHomeDir: dir,
+      resolveCommand: () => join(dir, "missing-agy-bin"),
+    });
+    await expect(missingBinMgr.readDefaultAgyLoginEmail({ GEMINI_HOME: "~/g" })).resolves.toBeUndefined();
+
+    if (process.platform !== "win32") {
+      const fakeAgy = join(dir, "fake-agy.sh");
+      writeFileSync(fakeAgy, "#!/bin/sh\necho 'Signed in as cli@agy.test (active)'\n");
+      chmodSync(fakeAgy, 0o755);
+      const okBinMgr = new AccountLoginManager({
+        store,
+        hostHomeDir: dir,
+        resolveCommand: () => fakeAgy,
+      });
+      await expect(okBinMgr.readDefaultAgyLoginEmail({ GEMINI_HOME: "~/g" })).resolves.toBe("cli@agy.test");
+    }
 
     const customMgr = new AccountLoginManager({
       store,

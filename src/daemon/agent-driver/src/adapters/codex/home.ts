@@ -11,19 +11,20 @@
  */
 import * as os from "os";
 import * as path from "path";
+import { readEnvCaseInsensitive } from "../../internal/utils.js";
 
 function readConfiguredCodexHome(env: NodeJS.ProcessEnv): string | null {
-  const raw = env.CODEX_HOME;
-  return typeof raw === "string" && raw.trim().length > 0 ? raw : null;
+  return readEnvCaseInsensitive(env, "CODEX_HOME") ?? null;
 }
 
 export function resolveCodexHomeRootFromEnv(
   env: NodeJS.ProcessEnv = process.env,
   opts: { cwd?: string; defaultHomeDir?: string } = {},
 ): string {
+  const homeDir = opts.defaultHomeDir ?? os.homedir();
   const raw = readConfiguredCodexHome(env);
-  if (raw) return path.resolve(opts.cwd ?? process.cwd(), raw);
-  return path.join(opts.defaultHomeDir ?? os.homedir(), ".codex");
+  if (raw) return path.resolve(opts.cwd ?? process.cwd(), raw.replace(/^~(?=[/\\]|$)/, homeDir));
+  return path.join(homeDir, ".codex");
 }
 
 export function codexAppServerArgs(env: NodeJS.ProcessEnv): string[] {
