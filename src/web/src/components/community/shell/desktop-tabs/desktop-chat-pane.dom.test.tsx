@@ -6,7 +6,10 @@ import { renderCommunity } from "@/test/community-owner-harness"
 import { DesktopChatPane } from "./desktop-chat-pane"
 import tabBarCssRaw from "./desktop-tab-bar.module.css?raw"
 import styles from "./desktop-tab-bar.module.css"
-import { defaultPaneWidth, maxPaneWidth, mayRemoveDesktopPane, readPaneWidth, useDesktopPaneGuard, useDesktopPaneItem, useDesktopPaneToggle, useOpenDesktopPane, writePaneWidth } from "@/contexts/community/desktop-pane-context"
+import {
+  defaultPaneWidth, maxPaneWidth, mayRemoveDesktopPane, readPaneWidth, tryCloseFocusedDesktopSidePane,
+  useDesktopPaneGuard, useDesktopPaneItem, useDesktopPaneToggle, useOpenDesktopPane, writePaneWidth,
+} from "@/contexts/community/desktop-pane-context"
 import { useDesktopSlotId } from "@/contexts/community/desktop-tabs"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useCommunityRuntime } from "@/stores/community/runtime"
@@ -632,11 +635,14 @@ describe("Phase 2 side panel width cap, t3code tabs, isolation, and exit motion"
       const open = useOpenDesktopPane()
       return (
         <div>
-          {showTrigger && (
-            <button type="button" onClick={() => open?.({ key: "page:1", title: "Spec", body: <div>Doc</div> })}>
-              Open Spec
-            </button>
-          )}
+          {showTrigger && <>
+            <button type="button" onClick={() => open?.({
+              key: "page:1", title: "Spec", body: <Preview id="a" url="/" />,
+            })}>Open Spec</button>
+            <button type="button" onClick={() => open?.({
+              key: "page:2", title: "Frame", body: <iframe title="Local" tabIndex={0} />,
+            })}>Open Frame</button>
+          </>}
           <div contentEditable suppressContentEditableWarning data-testid="primary-composer" />
         </div>
       )
@@ -657,10 +663,28 @@ describe("Phase 2 side panel width cap, t3code tabs, isolation, and exit motion"
     flushFrames()
     expect(screen.getByRole("tab", { name: "Spec" })).toHaveFocus()
 
-    // Connected trigger receives focus back on close
-    click("Close Spec")
+    const tryAt = (el: HTMLElement, ok: boolean) => {
+      el.focus()
+      act(() => { expect(tryCloseFocusedDesktopSidePane()).toBe(ok) })
+    }
+    click("Open Frame")
+    tryAt(screen.getByTitle("Local"), true)
+    expect(screen.queryByRole("tab", { name: "Frame" })).toBeNull()
+    const note = screen.getByLabelText("Note a")
+    fireEvent.change(note, { target: { value: "Draft" } })
+    tryAt(screen.getByRole("tab", { name: "Spec" }), true)
+    click("Keep editing")
+    click("Save")
+    tryAt(note, true)
+    click("Finish saving")
+    fireEvent.change(note, { target: { value: "" } })
+    view.rerender(<DesktopChatPane slotId="slot-focus" active={false}><ChannelHost showTrigger /></DesktopChatPane>)
+    tryAt(note, false)
+    view.rerender(<DesktopChatPane slotId="slot-focus" active><ChannelHost showTrigger /></DesktopChatPane>)
+    tryAt(note, true)
     flushFrames()
     expect(trigger).toHaveFocus()
+    expect(tryCloseFocusedDesktopSidePane()).toBe(false)
 
     // Reopen, detach trigger (channel switch), then collapse -> falls back to primary composer
     fireEvent.click(trigger)
@@ -671,5 +695,6 @@ describe("Phase 2 side panel width cap, t3code tabs, isolation, and exit motion"
     click("Collapse panel")
     flushFrames()
     expect(composer).toHaveFocus()
+    expect(tryCloseFocusedDesktopSidePane()).toBe(false)
   })
 })
