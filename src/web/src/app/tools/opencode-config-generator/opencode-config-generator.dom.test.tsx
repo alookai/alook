@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   expectClosedAdvancedDetails,
   expectEmbedModeHiddenChrome,
@@ -96,5 +96,50 @@ describe("OpenCodeConfigGeneratorPage", () => {
       attributionName: /Powered by Alook OpenCode Config Builder/i,
       attributionHref: "https://alook.ai/tools/opencode-config-generator",
     })
+  })
+
+  it("supports preset reset, model check, MCP toggles, JSONC conversion, copy, and merge reset", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
+
+    render(<OpenCodeConfigGeneratorPage />)
+
+    // Preset switch + reset & missing provider/ badge
+    fireEvent.click(screen.getByRole("button", { name: "Team Safe Repo" }))
+    fireEvent.click(screen.getByRole("button", { name: /Reset/i }))
+    fireEvent.change(screen.getByLabelText("Model (provider/model-id)"), { target: { value: "sonnet-4" } })
+    expect(screen.getByText("Missing provider/")).toBeInTheDocument()
+
+    // MCP server enable toggle, removal, and auto-update switch
+    const enableSwitches = screen.getAllByRole("switch", { name: /^Enable .* MCP server$/i })
+    fireEvent.click(enableSwitches[0])
+    const removeButtons = screen.getAllByRole("button", { name: /^Remove .* MCP server$/i })
+    const initialMcpCount = removeButtons.length
+    fireEvent.click(removeButtons[0])
+    expect(screen.queryAllByRole("button", { name: /^Remove .* MCP server$/i })).toHaveLength(initialMcpCount - 1)
+    fireEvent.click(screen.getByRole("switch", { name: "Auto-update OpenCode" }))
+
+    // Lint & JSONC: copy strict JSON, convert JSONC -> strict JSON, use builder config, edit & clear
+    fireEvent.click(screen.getByRole("tab", { name: "Lint & JSONC" }))
+    fireEvent.click(screen.getByRole("button", { name: "Copy JSON" }))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument())
+    fireEvent.click(screen.getByTestId("opencode-convert-json-btn"))
+    await waitFor(() => expect(screen.getByText("Converted")).toBeInTheDocument())
+    fireEvent.click(screen.getByRole("button", { name: "Use builder config" }))
+    const lintInput = screen.getByLabelText("Existing opencode.json / .jsonc") as HTMLTextAreaElement
+    expect(lintInput.value).toContain("sonnet-4")
+    fireEvent.change(lintInput, { target: { value: '{"model": "openai/gpt-5"}' } })
+    expect(lintInput.value).toContain("gpt-5")
+    fireEvent.click(screen.getByRole("button", { name: /^Clear$/i }))
+    expect(lintInput.value).toBe("")
+
+    // Merge tab: edit global textarea and click Reset sample
+    fireEvent.click(screen.getByRole("tab", { name: "Merge" }))
+    const globalTextarea = screen.getByLabelText(/1\. Global/i) as HTMLTextAreaElement
+    const originalGlobal = globalTextarea.value
+    fireEvent.change(globalTextarea, { target: { value: '{"model": "anthropic/claude-opus-4"}' } })
+    expect(globalTextarea.value).toContain("claude-opus-4")
+    fireEvent.click(screen.getByRole("button", { name: "Reset sample" }))
+    expect(globalTextarea.value).toBe(originalGlobal)
   })
 })
