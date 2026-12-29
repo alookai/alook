@@ -67,6 +67,43 @@ export {
   runThemeSwitchProbe,
 }
 
+export async function installOfflineMachineBackdateRoute(page, targetMachineId) {
+  await page.route('**/api/community/machines?view=list', async route => {
+    try {
+      const response = await route.fetch()
+      if (!response.ok()) {
+        await route.fulfill({ response })
+        return
+      }
+      const body = await response.json()
+      const backdated = new Date(Date.now() - 4 * 60 * 1000).toISOString()
+      if (Array.isArray(body?.machines)) {
+        body.machines = body.machines.map(machine => (
+          machine?.id === targetMachineId && machine.status === 'offline'
+            ? { ...machine, lastSeenAt: backdated }
+            : machine
+        ))
+      }
+      await route.fulfill({ response, json: body })
+    } catch (err) {
+      if (
+        page.isClosed?.()
+        || /Target closed|Request context disposed/i.test(String(err?.message ?? err))
+      ) {
+        return
+      }
+      throw err
+    }
+  })
+}
+
+export async function closeRuntimeProbeBrowser(page, browser) {
+  if (typeof page.unrouteAll === 'function') {
+    await page.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {})
+  }
+  await browser.close()
+}
+
 export async function runRuntimeProbe({ root, webUrl }) {
   const baseUrl = assertLocalUrl(webUrl)
   const requireFromWeb = createRequire(resolve(root, 'src/web/package.json'))
@@ -98,24 +135,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
   page.on('pageerror', err => runtimeErrors.push(`pageerror: ${err.message}`))
 
   if (dataset.offlineMachineId) {
-    const targetMachineId = dataset.offlineMachineId
-    await page.route('**/api/community/machines?view=list', async route => {
-      const response = await route.fetch()
-      if (!response.ok()) {
-        await route.fulfill({ response })
-        return
-      }
-      const body = await response.json()
-      const backdated = new Date(Date.now() - 4 * 60 * 1000).toISOString()
-      if (Array.isArray(body?.machines)) {
-        body.machines = body.machines.map(machine => (
-          machine?.id === targetMachineId && machine.status === 'offline'
-            ? { ...machine, lastSeenAt: backdated }
-            : machine
-        ))
-      }
-      await route.fulfill({ response, json: body })
-    })
+    await installOfflineMachineBackdateRoute(page, dataset.offlineMachineId)
   }
 
   try {
@@ -236,7 +256,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
       scenarioTraces,
     })
   } finally {
-    await browser.close()
+    await closeRuntimeProbeBrowser(page, browser)
   }
 
   const uncoveredSurfaces = ALL_DECLARED_SURFACES.filter(s => !coveredSurfaces.has(s))

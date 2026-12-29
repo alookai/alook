@@ -7,8 +7,10 @@ import { join, resolve } from 'node:path'
 import { MOBILE_INBOX_DRAWER_FLOOR_BUDGET } from '../config.mjs'
 import { CURRENT_DAEMON_VERSION, readCurrentDaemonVersion } from '../probes/dataset-seeder.mjs'
 import {
+  closeRuntimeProbeBrowser,
   createLiveActiveSessionsFixture,
   HOME_MODULE_ROUTE_PATHS,
+  installOfflineMachineBackdateRoute,
   runActiveSessionsPopoverProbe,
   runDocsSheetProbe,
   runFeedbackPopoverProbe,
@@ -1705,4 +1707,67 @@ test(
   )
   assert.equal(thrownMode, 'light')
   assert.equal(thrownSettingsOpen, false)
+})
+
+test('installOfflineMachineBackdateRoute handles teardown races fail-closed and closeRuntimeProbeBrowser unroutes before close', async () => {
+  let handler = null
+  let closed = false
+  const events = []
+  const page = {
+    isClosed: () => closed,
+    async route(pattern, fn) {
+      events.push(`route:${pattern}`)
+      handler = fn
+    },
+    async unrouteAll(opts) {
+      events.push(`unrouteAll:${opts?.behavior}`)
+    },
+  }
+
+  await installOfflineMachineBackdateRoute(page, 'm-offline')
+  assert.equal(events[0], 'route:**/api/community/machines?view=list')
+  assert.equal(typeof handler, 'function')
+
+  // Happy path backdates only the matching offline machine
+  const fulfilled = []
+  await handler({
+    fetch: async () => ({
+      ok: () => true,
+      json: async () => ({
+        machines: [
+          { id: 'm-offline', status: 'offline', lastSeenAt: '2099-01-01T00:00:00.000Z' },
+          { id: 'm-online', status: 'online', lastSeenAt: '2099-01-01T00:00:00.000Z' },
+        ],
+      }),
+    }),
+    fulfill: async arg => { fulfilled.push(arg.json) },
+  })
+  assert.notEqual(fulfilled[0].machines[0].lastSeenAt, '2099-01-01T00:00:00.000Z')
+  assert.equal(fulfilled[0].machines[1].lastSeenAt, '2099-01-01T00:00:00.000Z')
+
+  // Teardown race errors are ignored cleanly
+  const disposedErr = new Error('route.fetch: Request context disposed')
+  disposedErr.name = 'TargetClosedError2'
+  await handler({ fetch: async () => { throw disposedErr }, fulfill: async () => {} })
+
+  closed = true
+  await handler({ fetch: async () => { throw new Error('Target page has been closed') }, fulfill: async () => {} })
+
+  // Non-teardown errors while page is open still fail closed
+  closed = false
+  await assert.rejects(
+    handler({ fetch: async () => { throw new Error('ECONNREFUSED') }, fulfill: async () => {} }),
+    /ECONNREFUSED/,
+  )
+
+  // closeRuntimeProbeBrowser unroutes with ignoreErrors before closing browser, even if unrouteAll rejects
+  await closeRuntimeProbeBrowser(page, { async close() { events.push('browser.close') } })
+  assert.deepEqual(events.slice(-2), ['unrouteAll:ignoreErrors', 'browser.close'])
+
+  let closedAfterReject = false
+  await closeRuntimeProbeBrowser(
+    { async unrouteAll() { throw new Error('already disposed') } },
+    { async close() { closedAfterReject = true } },
+  )
+  assert.equal(closedAfterReject, true)
 })
