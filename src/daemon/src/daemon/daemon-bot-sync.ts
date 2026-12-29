@@ -31,6 +31,7 @@ export interface DaemonBotSyncDeps {
   onBotCacheRemoved?: (botId: string) => void;
   onBotRemovedTeardown?: (botId: string, deleted: boolean) => Promise<void>;
   onBotsReady?: (botIds: readonly string[]) => void;
+  seedBotMemory?: (botId: string, seedMemoryMd: string) => void;
   onSchedulesStatus?: (hasActiveSchedules: boolean) => void;
 }
 
@@ -634,6 +635,9 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
           ownerDiscriminator: cmd.ownerDiscriminator,
         });
         restorePendingIdleResetEvents(cmd.botId);
+        if (cmd.seedMemoryMd !== undefined) {
+          deps.seedBotMemory?.(cmd.botId, cmd.seedMemoryMd);
+        }
         deps.onBotsReady?.([cmd.botId]);
         log.debug("bot:added", { botId: cmd.botId, name: cmd.name });
         void hydrateAddedBot(cmd.botId, addedEpoch).catch(() => {});

@@ -29,6 +29,7 @@ vi.mock("./bot-webhooks-sheet", () => ({ BotWebhooksSheet: host("webhooks") }))
 vi.mock("./bot-activity-dialog", () => ({ BotActivityModal: host("activity") }))
 vi.mock("./bug-report-dialog", () => ({ BugReportDialog: host("bug") }))
 vi.mock("./create-bot-sheet", () => ({ CreateBotSheet: host("create") }))
+vi.mock("./bot-roles-dialog", () => ({ BotRolesDialog: host("roles") }))
 vi.mock("./edit-bot-sheet", () => ({ EditBotSheet: host("edit") }))
 vi.mock("@/components/ui/alert-dialog", () => ({
   AlertDialog: ({ children, open, onOpenChange }: React.PropsWithChildren<{
@@ -131,6 +132,7 @@ describe("renderBotListOverlaySlots", () => {
     expect(Object.keys(slots)).toEqual([
       "billing",
       "create",
+      "roles",
       "help",
       "edit",
       "memberships",
@@ -197,6 +199,7 @@ describe("renderBotListOverlaySlots", () => {
       loadControl,
       open: true,
       onOpenChange: state.setCreateOpen,
+      initialTemplateId: null,
       onAskBotToCreate: undefined,
       askingBotToCreate: false,
     })
@@ -310,5 +313,38 @@ describe("renderBotListOverlaySlots", () => {
       renderer.container.querySelector("alert-title")?.textContent
     expect(title(first)).toBe("Restart all bots on this machine?")
     expect(title(second)).toBe("Restart all bots on My Mac?")
+  })
+
+  it("renders lazy BotRolesDialog as a dedicated top-level slot and routes role picks", () => {
+    const setRolesOpen = vi.fn()
+    const openCreateWithTemplate = vi.fn()
+    const slots = renderBotListOverlaySlots(controller({
+      rolesOpen: true,
+      setRolesOpen,
+      openCreateWithTemplate,
+      initialCreateTemplateId: "content-writer",
+      machines: [{ id: "m1", status: "online" } as BotListController["machines"][number]],
+    }))
+    expect(slots.roles).not.toBeNull()
+    expect((slots.roles!.type as React.ComponentType).displayName).toBe("BotRolesDialog")
+    const rolesProps = slots.roles!.props as {
+      open: boolean
+      hasOnlineMachine: boolean
+      loadControl: { active: boolean; dismiss: () => void }
+      onPickRole: (id: string) => void
+      onStartBlank: () => void
+    }
+    expect(rolesProps.open).toBe(true)
+    expect(rolesProps.hasOnlineMachine).toBe(true)
+    expect(rolesProps.loadControl.active).toBe(true)
+    rolesProps.loadControl.dismiss()
+    expect(setRolesOpen).toHaveBeenCalledWith(false)
+    rolesProps.onPickRole("design-frontend")
+    rolesProps.onStartBlank()
+    expect(openCreateWithTemplate).toHaveBeenNthCalledWith(1, "design-frontend")
+    expect(openCreateWithTemplate).toHaveBeenNthCalledWith(2, null)
+    expect((slots.create.props as { initialTemplateId: string | null }).initialTemplateId).toBe(
+      "content-writer",
+    )
   })
 })

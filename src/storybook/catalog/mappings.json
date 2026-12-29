@@ -1276,6 +1276,34 @@
     ],
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
   },
+  "src/web/src/components/community/bots/bot-role-template-picker.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-bot-templates--create-bot-with-role-light",
+        "region": "Create a bot: starting role template keycap picker"
+      },
+      {
+        "story": "web-business-bot-templates--create-bot-with-role-dark",
+        "region": "Create a bot: dark starting role template keycap picker"
+      }
+    ],
+    "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
+  },
+  "src/web/src/components/community/bots/bot-roles-dialog.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-bot-templates--browse-roles-light",
+        "region": "Browse bot roles: 3D role carousel dialog (light)"
+      },
+      {
+        "story": "web-business-bot-templates--browse-roles-dark",
+        "region": "Browse bot roles: 3D role carousel dialog (dark)"
+      }
+    ],
+    "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
+  },
   "src/web/src/components/community/bots/bot-runtime-fields.tsx": {
     "kind": "composition",
     "examples": [

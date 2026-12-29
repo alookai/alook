@@ -21,6 +21,7 @@ import type { BotFeedbackInput } from "./feedback";
 import type { ForwardRequest } from "./forward";
 import type { ExternalReplySendResponse, MailServerApi } from "./cli-mail-contract";
 export type { ExternalReplySendResponse, MailAccountsResponse, MailDraftCreateRequest, MailSendRequest, MailServerApi } from "./cli-mail-contract";
+import { BotInitialMemorySchema } from "./bot-initial-memory";
 import type { BotMemoryUpdateAgentPayload } from "./bot-memory-update";
 import type { DecisionCardAgentPayload, DecisionCardInput } from "./decision-card";
 import type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest, PlatformTriggerRequest } from "./platform";
@@ -877,11 +878,9 @@ export type HostCommand =
     config: RuntimeConfig;
     launchId: string;
     prompt: string;
-    /**
-     * Ask the host to append bounded, backend-specific recent sessions and
-     * projects before delivery. Absent/false preserves direct event delivery.
-     */
+    /** Append bounded backend recent context when true; omit/false for direct delivery. */
     includeRecentContext?: boolean;
+    seedMemoryMd?: string;
   }
   | { type: "agent:stop"; agentId: AgentId }
   /**
@@ -919,7 +918,8 @@ export type HostCommand =
   | { type: "machine:update" }
   | { type: "machine:stop" }
   // ─── Bot lifecycle events (server → daemon) ────────────────────────────
-  | ({ type: "bot:added" | "bot:updated" } & BotLifecycleProfileFields)
+  | ({ type: "bot:added" } & BotLifecycleProfileFields & { seedMemoryMd?: string })
+  | ({ type: "bot:updated" } & BotLifecycleProfileFields)
   | { type: "bot:removed"; botId: AgentId; reason?: "deleted" }
   | { type: "sidechat:deleted"; botId: AgentId; channelId: ChannelId }
   | { type: "sidechat:renamed"; botId: AgentId; channelId: ChannelId; name: string }
@@ -1548,8 +1548,7 @@ const botProfileFields = {
 export const HostCommandSchema = z.discriminatedUnion("type", [
   RuntimeModelDiscoveryCommandSchema,
   PiiCommandSchema, LocalTriggerCommandSchema, MachineAccountsManageCommandSchema,
-  ImQrStartCommandSchema,
-  ImConfigSyncCommandSchema,
+  ImQrStartCommandSchema, ImConfigSyncCommandSchema,
   EmailConnectCommandSchema,
   EmailApproveSendCommandSchema,
   z.strictObject({
@@ -1567,6 +1566,7 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
     ...agentLaunchFields,
     prompt: z.string().min(1).max(AGENT_EVENT_PROMPT_MAX_LENGTH),
     includeRecentContext: z.boolean().optional(),
+    seedMemoryMd: BotInitialMemorySchema.optional(),
   }),
   z.object({ type: z.literal("agent:stop"), agentId: z.string().min(1) }),
   AgentInterruptRequestSchema,
@@ -1591,7 +1591,7 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("machine:update") }),
   z.strictObject({ type: z.literal("machine:stop") }),
   // `bot:*` frames mutate/evict the daemon's `botsById` cache; keep descriptive fields optional.
-  z.object({ type: z.literal("bot:added"), ...botProfileFields }),
+  z.object({ type: z.literal("bot:added"), ...botProfileFields, seedMemoryMd: BotInitialMemorySchema.optional() }),
   z.object({ type: z.literal("bot:updated"), ...botProfileFields }),
   z.object({ type: z.literal("bot:removed"), botId: z.string().min(1), reason: z.literal("deleted").optional() }),
   z.object({ type: z.literal("sidechat:deleted"), botId: z.string().min(1), channelId: z.string().min(1) }),

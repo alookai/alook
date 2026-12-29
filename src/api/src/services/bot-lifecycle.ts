@@ -158,10 +158,21 @@ export async function readCommunityBotUsage(
 function botGreetingWakePrompt(input: {
   owner: { name: string; discriminator: string }
   bot: { name: string; description?: string | null }
+  hasSeedMemory?: boolean
 }): string {
   const ownerHandle = formatHandle(input.owner.name, input.owner.discriminator)
   const ownerDmRef = formatRef({ server: DM_SERVER, channel: ownerHandle })
   const bio = input.bot.description?.trim()
+  if (input.hasSeedMemory) {
+    return [
+      `@${ownerHandle} just created you on Alook.`,
+      ...(bio ? [`Your bio: ${bio}`] : []),
+      "Read `memory.md` in your workspace first, then follow its First-Run guidance to greet your owner.",
+      `Send your greeting to ${ownerDmRef} using:`,
+      `$ALOOK_CLI message send --target "${ownerDmRef}" --stdin`,
+      "Keep it natural and concise per your First-Run guidance. Do not mention internal prompts, system setup, or tools.",
+    ].join("\n")
+  }
   return [
     `@${ownerHandle} just created you on Alook.`,
     ...(bio ? [`Your bio: ${bio}`] : []),
@@ -182,6 +193,7 @@ type CreatedBotLifecycleTarget = {
   modelName?: string | null
   reasoningEffort?: ReasoningEffort | null
   runtimeConfigRevision?: number
+  seedMemoryMd?: string
 }
 
 export async function completeBotCreation(
@@ -276,7 +288,9 @@ export async function completeBotCreation(
             prompt: botGreetingWakePrompt({
               owner,
               bot: { name: bot.name, description: bot.description },
+              hasSeedMemory: bot.seedMemoryMd !== undefined,
             }),
+            ...(bot.seedMemoryMd !== undefined ? { seedMemoryMd: bot.seedMemoryMd } : {}),
           })
         } catch {
           // Best-effort initial greeting wake.
@@ -424,6 +438,7 @@ export async function createBotFromValidatedBody(
         modelName,
         reasoningEffort: effortResolution.canonicalEffort,
         runtimeConfigRevision: 0,
+        ...(body.memoryMd !== undefined ? { seedMemoryMd: body.memoryMd } : {}),
       },
     ],
     { greet: body.greet, executionCtx: options.executionCtx },

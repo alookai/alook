@@ -413,7 +413,7 @@ export function createDaemonRouter(args: {
   machineService: import("./local-machine-service.js").LocalMachineService;
   telemetry: DaemonTelemetryController;
   botSync: DaemonBotSyncController;
-  ensureAgentWorkdir?: (agentId: string) => void;
+  ensureAgentWorkdir?: (agentId: string, seedMemoryMd?: string) => void;
   ensureRuntimeHealthy?: (runtimeId: string) => Promise<boolean>;
   routeWakeToClone?: ConstructorParameters<typeof AgentRouter>[0]["routeWakeToClone"];
   e2eePubKey?: string;
@@ -447,9 +447,9 @@ export function createDaemonRouter(args: {
     appendRecentContext: args.appendRecentContext,
     ...(args.ensureRuntimeHealthy ? { ensureRuntimeHealthy: args.ensureRuntimeHealthy } : {}),
     ...(args.routeWakeToClone ? { routeWakeToClone: args.routeWakeToClone } : {}),
-    onBeforeAgent: async (agentId) => {
+    onBeforeAgent: async (agentId, options) => {
       await args.botSync.ensureBotEnrolled(agentId);
-      args.ensureAgentWorkdir?.(agentId);
+      args.ensureAgentWorkdir?.(agentId, options?.seedMemoryMd);
     },
   });
 }

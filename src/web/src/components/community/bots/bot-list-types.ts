@@ -4,6 +4,7 @@ import type { BillingOffer, BotContextUsage, OwnedBotRuntimeEntry } from "@alook
 import type { BotCapacitySummary, BotSummary } from "@/hooks/community/use-bots"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import type { CommunityProfile } from "@/lib/community/models/people"
+import type { BotRoleTemplateId } from "@/lib/community/bots/bot-role-templates"
 import type { UsageWindowDays } from "./bot-token-usage-model"
 
 export type BotListProps = {
@@ -47,6 +48,11 @@ export type BotListController = {
   botRuntimeHydrated?: boolean
   createOpen: boolean
   setCreateOpen: Atom<boolean>["set"]
+  rolesOpen?: boolean
+  setRolesOpen?: Atom<boolean>["set"]
+  initialCreateTemplateId?: BotRoleTemplateId | null
+  openBrowseRoles?: () => void
+  openCreateWithTemplate?: (id: BotRoleTemplateId | null) => void
   editingBot: BotSummary | null
   setEditingBot: (bot: BotSummary | null) => void
   editOpen: boolean
@@ -111,6 +117,7 @@ export type BotListController = {
 export type BotListOverlaySlots = {
   billing: React.ReactElement
   create: React.ReactElement
+  roles: React.ReactElement | null
   help: React.ReactElement
   edit: React.ReactElement
   memberships: React.ReactElement | null

@@ -115,6 +115,7 @@ export type CreateBotMutationInput = BotViewInput & {
   reasoningEffort?: ReasoningEffort | null
   allowRemoteMachines?: boolean
   greet?: boolean
+  memoryMd?: string
 }
 
 export function invalidateBotSurfaces(client: ReturnType<typeof useQueryClient>, id?: string, originalResources?: Query[]) {

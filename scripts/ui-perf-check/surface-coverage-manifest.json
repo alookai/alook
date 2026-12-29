@@ -8,6 +8,9 @@
     "overlay:src/web/src/components/community/bots/bot-pii-panel.tsx": [
       "local_triggers_info_popover"
     ],
+    "overlay:src/web/src/components/community/bots/bot-roles-dialog.tsx": [
+      "home_module_routes"
+    ],
     "overlay:src/web/src/components/community/channels/channel-pinned-bar.tsx": [
       "mobile_viewport"
     ],
@@ -150,6 +153,9 @@
     "overlay:src/web/src/components/community/bots/bot-pii-panel.tsx": [
       "[data-testid=\"local-triggers-info-trigger\"]",
       "[data-testid=\"local-triggers-info-popover\"]"
+    ],
+    "overlay:src/web/src/components/community/bots/bot-roles-dialog.tsx": [
+      "[data-testid=\"bot-roles-dialog\"]"
     ],
     "overlay:src/web/src/components/community/channels/channel-pinned-bar.tsx": [
       "[data-channel-pinned-dialog]"

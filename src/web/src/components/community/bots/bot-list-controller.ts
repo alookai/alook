@@ -36,7 +36,9 @@ import { useUiHandlers } from "@/stores/community"
 import { resolveOwnedBotOnlineState } from "@/lib/community/bots/bot-activity-status"
 import { useCanonicalProfilesByUserId, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { useCommunityWsSelector } from "@/stores/community/ws-store"
+import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 
+import type { BotRoleTemplateId } from "@/lib/community/bots/bot-role-templates"
 import type { BotListController, BotStatusFilter } from "./bot-list-types"
 import type { UsageWindowDays } from "./bot-token-usage-model"
 
@@ -90,6 +92,10 @@ export function useBotListController(): BotListController {
   const botRuntimeById = useCommunityWsSelector(ws, (state) => state.botRuntimeById)
   const botRuntimeHydrated = useCommunityWsSelector(ws, (state) => state.botRuntimeHydrated)
   const [createOpen, setCreateOpen] = useAtom(useCreateAtom(false))
+  const [rolesOpen, setRolesOpen] = useAtom(useCreateAtom(false))
+  const [initialCreateTemplateId, setInitialCreateTemplateId] = useAtom(
+    useCreateAtom<BotRoleTemplateId | null>(null),
+  )
   const [statusFilter, setStatusFilter] = useAtom(useCreateAtom<BotStatusFilter>("all"))
   const [editingBotId, setEditingBotId] = useAtom(useCreateAtom<string | null>(null))
   const editingBot = bots.find((bot) => bot.id === editingBotId) ?? null
@@ -211,6 +217,37 @@ export function useBotListController(): BotListController {
       setBillingOpen(true)
       return
     }
+    setInitialCreateTemplateId(null)
+    setCreateOpen(true)
+  }
+
+  const openBrowseRoles = () => {
+    if (isCreateDisabled) {
+      setBillingOpen(true)
+      return
+    }
+    trackAnalyticsEvent({
+      kind: "interaction",
+      name: "bot_roles.open",
+      surface: "bot_list",
+      target: "empty_state",
+    })
+    setRolesOpen(true)
+  }
+
+  const openCreateWithTemplate = (id: BotRoleTemplateId | null) => {
+    setRolesOpen(false)
+    trackAnalyticsEvent({
+      kind: "interaction",
+      name: "bot_roles.pick",
+      surface: "bot_roles_dialog",
+      target: id ?? "blank",
+    })
+    if (isCreateDisabled) {
+      setBillingOpen(true)
+      return
+    }
+    setInitialCreateTemplateId(id)
     setCreateOpen(true)
   }
 
@@ -538,6 +575,11 @@ export function useBotListController(): BotListController {
     botRuntimeHydrated,
     createOpen,
     setCreateOpen,
+    rolesOpen,
+    setRolesOpen,
+    initialCreateTemplateId,
+    openBrowseRoles,
+    openCreateWithTemplate,
     editingBot,
     setEditingBot,
     editOpen,

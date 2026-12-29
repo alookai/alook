@@ -100,7 +100,7 @@ export interface AgentRouterOpts {
    * enroll the agent (fetch its runner key) so the credential proxy can swap
    * vouchers. Must complete before the agent is spawned.
    */
-  onBeforeAgent?: (agentId: string) => Promise<void>;
+  onBeforeAgent?: (agentId: string, options?: { seedMemoryMd?: string }) => Promise<void>;
   /**
    * Optional on-demand self-heal reprobe invoked ONLY when a command targets a
    * runtime currently marked `!isRuntimeHealthy(runtime)`. Zero cost on the
@@ -366,7 +366,10 @@ export class AgentRouter {
     cmd: Extract<HostCommand, { type: "agent:event" }>,
   ): Promise<void> {
     try {
-      await this.opts.onBeforeAgent?.(cmd.agentId);
+      await this.opts.onBeforeAgent?.(
+        cmd.agentId,
+        cmd.seedMemoryMd !== undefined ? { seedMemoryMd: cmd.seedMemoryMd } : undefined,
+      );
       if (this.needsRuntimeSelfHeal(cmd.config?.runtime)) {
         await this.opts.ensureRuntimeHealthy!(cmd.config.runtime);
       }
