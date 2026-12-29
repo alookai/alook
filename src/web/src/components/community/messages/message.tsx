@@ -314,6 +314,7 @@ type MessageProps = {
   insetToolbar?: boolean
   showQuickCopy?: boolean
   defaultExpandMemoryUpdate?: boolean
+  onOpenNotificationSettings?: () => void
   botTask?: BotTask
   onOpenTask?: (task: BotTask) => void
 }
@@ -924,6 +925,7 @@ function MessageImpl(props: MessageProps) {
         hideActorName={props.hideAuthorName}
         defaultExpanded={props.defaultExpandMemoryUpdate}
         onOpenProfile={props.readOnly ? undefined : props.onOpenProfile}
+        onOpenNotificationSettings={props.onOpenNotificationSettings}
       />
     )
   }

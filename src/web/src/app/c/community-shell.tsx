@@ -166,6 +166,11 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
         const published = canonicalSelfProfileSchema.parse(registry?.collections.profiles.get(viewerId))
         if (published.id !== viewerId) throw new Error("Self profile publication mismatch")
         trackDailyActivePing(profile.id)
+        if (profile.notifyBotMemoryUpdates !== undefined) {
+          profileQueryClient.setQueryData(communityKeys.notificationPreferences(), {
+            notifyBotMemoryUpdates: profile.notifyBotMemoryUpdates,
+          })
+        }
         if (profile.pendingFirstHumanMessage) {
           hydratePendingFirstHumanMessageActivation({
             accountId: profile.id,

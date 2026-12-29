@@ -66,7 +66,6 @@ type AdvancedSubTab = "storage" | "automation" | "notifications" | "computer_use
 function resolveInitialTabs(
   initialTab: UserSettingsInitialTab,
   computerUseEnabled: boolean,
-  webNotificationsEnabled: boolean,
 ): { tab: UserSettingsTab; advancedSubTab: AdvancedSubTab } {
   if (initialTab === "storage") {
     return { tab: "advanced", advancedSubTab: "storage" }
@@ -75,7 +74,7 @@ function resolveInitialTabs(
     return { tab: "advanced", advancedSubTab: "automation" }
   }
   if (initialTab === "notifications") {
-    return { tab: "advanced", advancedSubTab: webNotificationsEnabled ? "notifications" : "storage" }
+    return { tab: "advanced", advancedSubTab: "notifications" }
   }
   if (initialTab === "computer_use" || initialTab === "computer-use") {
     return { tab: "advanced", advancedSubTab: computerUseEnabled ? "computer_use" : "storage" }
@@ -202,6 +201,7 @@ export function UserSettings({
   computerPermissionsResetDialogOpen,
   webNotificationsEnabled: webNotificationsEnabledProp,
   webNotificationsInitialSnapshot,
+  botMemoryUpdatesInitialEnabled,
   webVersion = process.env.NEXT_PUBLIC_APP_VERSION,
   onClose,
   onDirtyChange,
@@ -227,6 +227,7 @@ export function UserSettings({
   computerPermissionsResetDialogOpen?: boolean
   webNotificationsEnabled?: boolean
   webNotificationsInitialSnapshot?: WebNotificationSettingsSnapshot
+  botMemoryUpdatesInitialEnabled?: boolean
   webVersion?: string
   onClose: () => void
   onDirtyChange?: (dirty: boolean) => void
@@ -257,18 +258,17 @@ export function UserSettings({
   const tabs = billingEnabled
     ? USER_SETTINGS_TABS
     : USER_SETTINGS_TABS.filter((item) => item.value !== "billing")
-  const initialResolved = resolveInitialTabs(initialTab, computerUseEnabled, webNotificationsEnabled)
+  const initialResolved = resolveInitialTabs(initialTab, computerUseEnabled)
   const [tab, setTab] = useAtom(useCreateAtom<UserSettingsTab>(initialResolved.tab))
   const [advancedSubTab, setAdvancedSubTab] = useAtom(useCreateAtom<AdvancedSubTab>(initialResolved.advancedSubTab))
   useEffect(() => {
-    const resolved = resolveInitialTabs(initialTab, computerUseEnabled, webNotificationsEnabled)
+    const resolved = resolveInitialTabs(initialTab, computerUseEnabled)
     setTab(resolved.tab)
     setAdvancedSubTab(resolved.advancedSubTab)
-  }, [initialTab, computerUseEnabled, webNotificationsEnabled, setTab, setAdvancedSubTab])
+  }, [initialTab, computerUseEnabled, setTab, setAdvancedSubTab])
   const activeTab: UserSettingsTab = !billingEnabled && tab === "billing" ? "profile" : tab
   const activeAdvancedSubTab: AdvancedSubTab =
-    (!computerUseEnabled && advancedSubTab === "computer_use")
-    || (!webNotificationsEnabled && advancedSubTab === "notifications")
+    !computerUseEnabled && advancedSubTab === "computer_use"
       ? "storage"
       : advancedSubTab
   const billing = useBilling(billingReturn, billingEnabled && activeTab === "billing")
@@ -452,12 +452,10 @@ export function UserSettings({
                     <KeyRound aria-hidden="true" className="size-4" />
                     Automation
                   </TabsTrigger>
-                  {webNotificationsEnabled ? (
-                    <TabsTrigger value="notifications">
-                      <Bell aria-hidden="true" className="size-4" />
-                      Notifications
-                    </TabsTrigger>
-                  ) : null}
+                  <TabsTrigger value="notifications">
+                    <Bell aria-hidden="true" className="size-4" />
+                    Notifications
+                  </TabsTrigger>
                   {computerUseEnabled ? (
                     <TabsTrigger value="computer_use">
                       <Monitor aria-hidden="true" className="size-4" />
@@ -474,16 +472,16 @@ export function UserSettings({
                     <AutomationSettings key={userId} userId={userId} />
                   ) : null}
                 </TabsContent>
-                {webNotificationsEnabled ? (
-                  <TabsContent value="notifications" className="flex min-h-0 flex-1 flex-col">
-                    {activeTab === "advanced" && activeAdvancedSubTab === "notifications" ? (
-                      <WebNotificationSettings
-                        userId={userId}
-                        initialSnapshot={webNotificationsInitialSnapshot}
-                      />
-                    ) : null}
-                  </TabsContent>
-                ) : null}
+                <TabsContent value="notifications" className="flex min-h-0 flex-1 flex-col">
+                  {activeTab === "advanced" && activeAdvancedSubTab === "notifications" ? (
+                    <WebNotificationSettings
+                      userId={userId}
+                      initialSnapshot={webNotificationsInitialSnapshot}
+                      webNotificationsEnabled={webNotificationsEnabled}
+                      initialBotMemoryUpdatesEnabled={botMemoryUpdatesInitialEnabled}
+                    />
+                  ) : null}
+                </TabsContent>
                 {computerUseEnabled ? (
                   <TabsContent value="computer_use" className="flex min-h-0 flex-1 flex-col">
                     {activeTab === "advanced" && activeAdvancedSubTab === "computer_use" ? (

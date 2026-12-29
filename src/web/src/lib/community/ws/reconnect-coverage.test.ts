@@ -104,6 +104,7 @@ const RECONCILED_COMMUNITY_KEY_FACTORIES: Readonly<
       | "messageMarked"
       | "botPii"
       | "botLocalTriggers"
+      | "notificationPreferences"
       | "billing"
       | "bugReport"
       | "memes"
@@ -197,6 +198,7 @@ const EXEMPT_COMMUNITY_KEY_FACTORIES: ReadonlySet<CommunityKeyFactoryName> = new
   "messageMarked",
   "botPii",
   "botLocalTriggers",
+  "notificationPreferences",
   "billing",
   "bugReport",
   "memes",
