@@ -6,6 +6,7 @@ import { useLatestRef } from "@/hooks/use-latest-ref"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import type { CommunityRuntime } from "@/stores/community/runtime"
 import type { ForwardedMessagesPreviewTarget } from "@/stores/community"
+import type { DesktopPaneQuoteSource } from "@/lib/community/messages/sidepane-selection-quote"
 import { communityScopeAllowsAccess } from "@/stores/community/ws-store"
 
 const WIDE_PX = 681, DEFAULT_MAX_PANE_PX = 640, MIN_PRIMARY_PX = 320, EXIT_MS = 120
@@ -19,6 +20,7 @@ export type DesktopPaneContent = {
   title: string
   icon?: DesktopPaneIcon
   scope?: DesktopPaneScope
+  quoteSource?: DesktopPaneQuoteSource
   body?: ReactNode | ((close: () => void) => ReactNode)
   forwarded?: ForwardedMessagesPreviewTarget
 }

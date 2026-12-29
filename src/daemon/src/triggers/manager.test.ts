@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { probeRawPidLiveness } from "../cli/daemon-state.js";
 import { LocalTriggerManager } from "./manager.js";
 import {
-  buildTriggerChildEnv, compileTriggerSource, executeTriggerScript, validateTriggerReturnValue,
+  buildTriggerChildEnv, compileTriggerSource, computeSoftAbortDeadlineMs, executeTriggerScript,
+  resolveTimedOutError, validateTriggerReturnValue,
 } from "./runner.js";
 import { LocalTriggerStore } from "./store.js";
 import {
@@ -169,6 +170,23 @@ describe("LocalTrigger validation & runner helpers", () => {
       [{ fire: true, prompt: "ok", dedupeKey: "k".repeat(L.dedupeKeyMaxBytes + 1) }, /exceeds/],
     ];
     for (const [val, err] of badCases) expect(() => validateTriggerReturnValue(val)).toThrow(err);
+  });
+
+  it("computes platform-aware soft abort deadlines and preserves cooperative timeout envelopes", () => {
+    const start = 10_000;
+    expect(computeSoftAbortDeadlineMs(start, 30_000, "linux")).toBe(start + 29_500);
+    expect(computeSoftAbortDeadlineMs(start, 800, "darwin")).toBe(start + 400);
+    expect(computeSoftAbortDeadlineMs(start, 6_000, "win32")).toBe(start + 4_500);
+    expect(computeSoftAbortDeadlineMs(start, 5_000, "win32")).toBe(start + 3_500);
+    expect(computeSoftAbortDeadlineMs(start, 1_000, "win32")).toBe(start + 500);
+    expect(computeSoftAbortDeadlineMs(start, 80, "win32")).toBe(start + 50);
+
+    expect(resolveTimedOutError(6_000, null)).toBe("Trigger timed out after 6000ms");
+    expect(resolveTimedOutError(6_000, { ok: true, value: null })).toBe("Trigger timed out after 6000ms");
+    expect(resolveTimedOutError(6_000, { ok: false, kind: "runtime_error", error: "boom" }))
+      .toBe("Trigger timed out after 6000ms");
+    expect(resolveTimedOutError(6_000, { ok: false, kind: "timeout", error: "cooperative-abort" }))
+      .toBe("cooperative-abort");
   });
 });
 
@@ -904,72 +922,93 @@ describe("LocalTriggerManager black-box lifecycle & execution", () => {
     },
   );
 
-  it("runNow executes a single one-shot check on paused triggers without re-enabling the schedule", async () => {
-    const { manager } = createSandbox();
-    const slowSrc = `export default async () => {
-      await new Promise((r) => setTimeout(r, 40));
-      return { fire: false, summary: "one-shot checked" };
-    };`;
-    const paused = manager.add("bot_oneshot", {
-      name: "Paused watcher",
-      intervalSec: 300,
-      source: slowSrc,
-      start: false,
-    });
-    expect(paused.enabled).toBe(false);
-    expect(paused.running).toBe(false);
+  it(
+    "runNow executes a single one-shot check on paused triggers without re-enabling the schedule",
+    { timeout: SUBPROC_TIMEOUT },
+    async () => {
+      const { manager } = createSandbox();
+      const slowSrc = `export default async () => {
+        await new Promise((r) => setTimeout(r, 40));
+        return { fire: false, summary: "one-shot checked" };
+      };`;
+      const paused = manager.add("bot_oneshot", {
+        name: "Paused watcher",
+        intervalSec: 300,
+        source: slowSrc,
+        start: false,
+      });
+      expect(paused.enabled).toBe(false);
+      expect(paused.running).toBe(false);
 
-    const immediate = manager.runNow("bot_oneshot", paused.id);
-    expect(immediate.inFlight).toBe(true);
-    expect(immediate.enabled).toBe(false);
-    expect(immediate.running).toBe(false);
-    expect(immediate.nextRunAt).toBeNull();
+      const immediate = manager.runNow("bot_oneshot", paused.id);
+      expect(immediate.inFlight).toBe(true);
+      expect(immediate.enabled).toBe(false);
+      expect(immediate.running).toBe(false);
+      expect(immediate.nextRunAt).toBeNull();
 
-    await vi.waitFor(() => {
-      const snap = manager.status("bot_oneshot", paused.id);
-      if ("trigger" in snap) {
-        expect(snap.trigger.inFlight).toBe(false);
-        expect(snap.trigger.runCount).toBe(1);
-        expect(snap.trigger.lastStatus).toBe("silent");
-        expect(snap.trigger.lastSummary).toBe("one-shot checked");
-        expect(snap.trigger.enabled).toBe(false);
-        expect(snap.trigger.running).toBe(false);
-        expect(snap.trigger.nextRunAt).toBeNull();
-      }
-    });
-    await manager.stopAll();
-  });
+      await vi.waitFor(() => {
+        const snap = manager.status("bot_oneshot", paused.id);
+        if ("trigger" in snap) {
+          expect(snap.trigger.inFlight).toBe(false);
+          expect(snap.trigger.runCount).toBe(1);
+          expect(snap.trigger.lastStatus).toBe("silent");
+          expect(snap.trigger.lastSummary).toBe("one-shot checked");
+          expect(snap.trigger.enabled).toBe(false);
+          expect(snap.trigger.running).toBe(false);
+          expect(snap.trigger.nextRunAt).toBeNull();
+        }
+      }, { timeout: isWin ? 10_000 : 3_000, interval: 25 });
+      await manager.stopAll();
+    },
+  );
 
-  it("arms periodic scheduling when start() is called while a paused runNow() tick is in-flight", async () => {
-    const { manager } = createSandbox({ scheduleDelayMsForTest: () => 25 });
-    const slowSrc = `export default async () => {
-      await new Promise((r) => setTimeout(r, 60));
-      return { fire: false, summary: "tick ok" };
-    };`;
-    const paused = manager.add("bot_race", {
-      name: "Paused then started",
-      intervalSec: 300,
-      source: slowSrc,
-      start: false,
-    });
+  it(
+    "arms periodic scheduling when start() is called while a paused runNow() tick is in-flight",
+    { timeout: SUBPROC_TIMEOUT },
+    async () => {
+      let mgrRef: LocalTriggerManager | null = null;
+      let triggerId = "";
+      const { manager } = createSandbox({
+        scheduleDelayMsForTest: () =>
+          mgrRef && triggerId && detailOf(mgrRef, "bot_race", triggerId).runCount >= 2 ? 60_000 : 30,
+      });
+      mgrRef = manager;
+      const slowSrc = [
+        "export default async (ctx: { manual: boolean; state: { modes?: boolean[] } }) => {",
+        "  await new Promise((r) => setTimeout(r, 60));",
+        "  const modes = [...(ctx.state.modes ?? []), ctx.manual];",
+        '  return { fire: false, summary: "tick ok", state: { modes } };',
+        "};",
+      ].join("\n");
+      const paused = manager.add("bot_race", {
+        name: "Paused then started",
+        intervalSec: 300,
+        source: slowSrc,
+        start: false,
+      });
+      triggerId = paused.id;
 
-    const first = manager.runNow("bot_race", paused.id);
-    expect(first.inFlight).toBe(true);
-    expect(first.running).toBe(false);
+      const first = manager.runNow("bot_race", paused.id);
+      expect(first.inFlight).toBe(true);
+      expect(first.running).toBe(false);
 
-    const started = manager.start("bot_race", paused.id);
-    expect(started.enabled).toBe(true);
-    expect(started.running).toBe(true);
+      const started = manager.start("bot_race", paused.id);
+      expect(started.enabled).toBe(true);
+      expect(started.running).toBe(true);
 
-    await vi.waitFor(() => {
-      const snap = manager.status("bot_race", paused.id);
-      if ("trigger" in snap) {
-        expect(snap.trigger.runCount).toBeGreaterThanOrEqual(1);
-        expect(snap.trigger.enabled).toBe(true);
-        expect(snap.trigger.running).toBe(true);
-        expect(snap.trigger.nextRunAt).not.toBeNull();
-      }
-    });
-    await manager.stopAll();
-  });
+      await vi.waitFor(() => {
+        const snap = manager.status("bot_race", paused.id);
+        if ("trigger" in snap) {
+          expect(snap.trigger.inFlight).toBe(false);
+          expect(snap.trigger.runCount).toBe(2);
+          expect(snap.trigger.lastSummary).toBe("tick ok");
+          expect(snap.trigger.state).toEqual({ modes: [true, false] });
+          expect(snap.trigger.enabled).toBe(true);
+          expect(snap.trigger.running).toBe(true);
+          expect(snap.trigger.nextRunAt).not.toBeNull();
+        }
+      }, { timeout: isWin ? 15_000 : 5_000, interval: 25 });
+      await manager.stopAll();
+    },
+  );
 });

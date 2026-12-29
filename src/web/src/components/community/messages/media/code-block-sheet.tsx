@@ -66,6 +66,7 @@ export function CodeBlockSheetBody({
       <HighlightedCodeScrollArea
         content={content}
         highlight={highlight}
+        language={language}
         wrap={wrap}
         startLine={startLine}
         showLineNumbers={showLineNumbers}

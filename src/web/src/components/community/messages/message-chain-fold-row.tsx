@@ -199,6 +199,7 @@ function FoldedAttachmentsShelf({
               <AttachmentCard
                 key={`${entry.messageId}:${entry.index}:${entry.attachment.id ?? entry.attachment.url}`}
                 attachment={entry.attachment}
+                quoteSource={{ messageId: entry.messageId }}
                 onPreview={onPreviewAttachment}
                 contextMenuDisabled={selectMode}
               />

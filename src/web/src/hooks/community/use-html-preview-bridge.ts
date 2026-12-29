@@ -515,7 +515,7 @@ export function useHtmlPreviewBridge({
           ann.onAnnotateEscape?.()
         }
       }
-      if (data.type === "alook-html-selection" && readyRef.current) {
+      if (data.type === "alook-html-selection" && readyRef.current && !ann.annotating) {
         const parsed = parseHtmlPreviewSelectionPayload(data)
         const frame = frameRef.current
         if (parsed && frame) {
@@ -611,8 +611,9 @@ export function useHtmlPreviewBridge({
   }, [active, resolvedTheme, themeRevisionKey, fontSheet, expectedOrigin, postTheme])
 
   useEffect(() => {
+    if (annotating && frameRef.current) latestRef.current.onSelectionClear?.(frameRef.current)
     if (active && frameListeningRef.current) postToFrame({ type: "alook-html-annotate-mode", enabled: annotating })
-  }, [active, annotating, postToFrame])
+  }, [active, annotating, frameRef, postToFrame])
 
   useEffect(() => {
     if (!active || !frameListeningRef.current || activePinId === undefined) return

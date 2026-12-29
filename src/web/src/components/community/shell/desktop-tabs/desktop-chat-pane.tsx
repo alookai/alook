@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useId, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react"
+import { useCallback, useId, useMemo, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react"
 import { PanelRight, PanelRightClose } from "lucide-react"
 import { toast } from "sonner"
 import { ClipboardCheck, Code2Icon, File, FileSpreadsheet, FileText, Globe, MessageSquare, MessagesSquare, Network, Presentation, X } from "@/components/icons/lucide"
@@ -14,10 +14,14 @@ import {
 } from "@/contexts/community/desktop-pane-context"
 import { DesktopSlotContext, useTabStrip } from "@/contexts/community/desktop-tabs"
 import { ConversationActivityContext } from "@/contexts/view-activity"
+import { MessageSelectionQuoteHostContext } from "@/hooks/community/use-message-selection-quote"
+import { useSidepaneSelectionQuote } from "@/hooks/community/use-sidepane-selection-quote"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { cn } from "@/lib/utils"
 import { useUiHandlers, type ForwardedMessagesPreviewTarget } from "@/stores/community"
+import { SelectionQuotePill } from "../../messages/message-selection-quote-overlay"
 import styles from "./desktop-tab-bar.module.css"
 
 const LazyForwardedSheet = createPreloadableLazy(
@@ -53,29 +57,68 @@ const PANE_ICONS: Record<DesktopPaneIcon, ComponentType<{ className?: string }>>
   file: File, forwarded: MessagesSquare, message: MessageSquare, diagram: Network, tasks: ClipboardCheck,
 }
 
-function PaneItemHost({ item, active, slotId, onClose, onCloseKey, onGuard }: {
-  item: PaneTabEntry; active: boolean; slotId?: string; onClose?: (instance: symbol) => void; onCloseKey: (key: Key) => void; onGuard: (key: Key, saving: boolean) => () => void
+function PaneItemHost({ item, active, slotId, paneRef, onClose, onCloseKey, onGuard }: {
+  item: PaneTabEntry
+  active: boolean
+  slotId?: string
+  paneRef?: RefObject<HTMLDivElement | null>
+  onClose?: (instance: symbol) => void
+  onCloseKey: (key: Key) => void
+  onGuard: (key: Key, saving: boolean) => () => void
 }) {
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const hoverCapable = useHoverCapable()
   const close = useCallback(() => {
     if (onClose && item.instance) onClose(item.instance)
     else onCloseKey(item.key)
   }, [item.instance, item.key, onClose, onCloseKey])
   const guard = useCallback((saving: boolean) => onGuard(item.key, saving), [onGuard, item.key])
   const ctx = useMemo(() => ({ active, close, guard }), [active, close, guard])
+  const sidepaneQuote = useSidepaneSelectionQuote({
+    containerRef: bodyRef,
+    boundaryRef: paneRef,
+    active,
+    slotId: slotId ?? null,
+    quoteSource: item.quoteSource,
+    hoverCapable,
+  })
   return (
     <ConversationActivityContext value={active}>
       <DesktopSlotContext value={slotId ?? null}>
         <DesktopPaneItemContext value={ctx}>
-          {item.forwarded ? <ForwardedPane target={item.forwarded} close={close} /> : typeof item.body === "function" ? item.body(close) : item.body}
+          <MessageSelectionQuoteHostContext value={sidepaneQuote.iframeSelectionHost}>
+            <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              {item.forwarded
+                ? <ForwardedPane target={item.forwarded} close={close} />
+                : typeof item.body === "function" ? item.body(close) : item.body}
+            </div>
+            {sidepaneQuote.selectionQuote && (
+              <SelectionQuotePill
+                quote={sidepaneQuote.selectionQuote}
+                hoverCapable={hoverCapable}
+                onQuote={sidepaneQuote.quoteSelection}
+              />
+            )}
+          </MessageSelectionQuoteHostContext>
         </DesktopPaneItemContext>
       </DesktopSlotContext>
     </ConversationActivityContext>
   )
 }
 
-export function DesktopPaneTabs({ items, active, select, close, closeInstance, onCollapse, parentActive = true, slotId, guard }: {
-  parentActive?: boolean; slotId?: string; guard: (key: Key, saving: boolean) => () => void
-  items: PaneTabEntry[]; active: Key; select: (key: Key) => void; close: (key: Key) => void; closeInstance?: (instance: symbol) => void; onCollapse?: () => void
+export function DesktopPaneTabs({
+  items, active, select, close, closeInstance, onCollapse, parentActive = true, slotId, paneRef, guard,
+}: {
+  parentActive?: boolean
+  slotId?: string
+  paneRef?: RefObject<HTMLDivElement | null>
+  guard: (key: Key, saving: boolean) => () => void
+  items: PaneTabEntry[]
+  active: Key
+  select: (key: Key) => void
+  close: (key: Key) => void
+  closeInstance?: (instance: symbol) => void
+  onCollapse?: () => void
 }) {
   const id = useId(), strip = useTabStrip(active), multi = items.length > 1
   return (
@@ -127,7 +170,15 @@ export function DesktopPaneTabs({ items, active, select, close, closeInstance, o
       {items.map((item, index) => (
         <div key={item.key} role="tabpanel" aria-labelledby={id + "tab" + index} id={id + "body" + index}
           hidden={active !== item.key} className="flex min-h-0 flex-1 flex-col overflow-hidden hidden:hidden">
-          <PaneItemHost item={item} active={parentActive && active === item.key} slotId={slotId} onClose={closeInstance} onCloseKey={close} onGuard={guard} />
+          <PaneItemHost
+            item={item}
+            active={parentActive && active === item.key}
+            slotId={slotId}
+            paneRef={paneRef}
+            onClose={closeInstance}
+            onCloseKey={close}
+            onGuard={guard}
+          />
         </div>
       ))}
     </>
@@ -323,7 +374,17 @@ export function DesktopChatPane({ children, slotId, guardSlotId, active = true, 
               }
             }}>
             <DesktopPaneContext value={wide ? open : null}>
-              <DesktopPaneTabs {...displayed} parentActive={active && !isExiting && !isCollapsedHidden} slotId={slotId} guard={guard} select={select} close={close} closeInstance={closeInstance} onCollapse={hasToggleHost && wide ? undefined : collapsePanel} />
+              <DesktopPaneTabs
+                {...displayed}
+                parentActive={active && !isExiting && !isCollapsedHidden}
+                slotId={slotId}
+                paneRef={paneRef}
+                guard={guard}
+                select={select}
+                close={close}
+                closeInstance={closeInstance}
+                onCollapse={hasToggleHost && wide ? undefined : collapsePanel}
+              />
             </DesktopPaneContext>
             {discard && <UnsavedChangesDialog open onKeepEditing={() => setDiscard(null)} onDiscard={() => { setDiscard(null); remove(discard, true) }} />}
           </div>

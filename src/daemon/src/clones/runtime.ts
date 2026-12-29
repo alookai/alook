@@ -40,10 +40,11 @@ import {
   handleCloneIdleRollover,
   rolloverIdleCloneSessions,
   launchCloneSession,
-  recoverCloneOwnerDm,
+  recoverCloneInHost,
   syncOwnerDmThreadTitleInHost,
   teardownCloneEntry,
   wakeOrCreateSidechatCloneInHost,
+  wipeAgentInHost,
   type CloneLifecycleHost,
   type InFlightCloneStart,
   type MainAgentCloneContext,
@@ -484,6 +485,7 @@ export class LocalCloneRuntime {
     if (this.closing) throw new LocalClonesError(503, "daemon_stopping", "daemon is shutting down");
     const main = this.opts.resolveMainAgent(agentId);
     if (!main) throw new LocalClonesError(503, "agent_unavailable", `main bot ${agentId} is not ready`);
+    const startEpoch = this.clearEpochs.get(agentId) ?? 0;
 
     const override = validateCloneOverride(options, main.backendId, this.opts.machineService);
     this.purgeExpiredDeletedClones(Date.now(), agentId);
@@ -492,18 +494,28 @@ export class LocalCloneRuntime {
     const ownerDm = await createOwnerDmThread(
       this.opts.broker.upstreamBaseUrl, agentId, main.runnerKey ?? "", cleanPurpose, this.opts.ownerDmHttp,
     );
-    if (this.closing) {
-      if (ownerDm) this.store.addPendingOwnerDmDelete(agentId, ownerDm.channelId);
-      throw new LocalClonesError(503, "daemon_stopping", "daemon is shutting down");
+    const hasMainAfterDm = Boolean(this.opts.resolveMainAgent(agentId));
+    if (
+      this.closing
+      || (this.clearEpochs.get(agentId) ?? 0) !== startEpoch
+      || !hasMainAfterDm
+    ) {
+      if (ownerDm && (this.closing || hasMainAfterDm)) {
+        this.store.addPendingOwnerDmDelete(agentId, ownerDm.channelId);
+        if (!this.closing) void this.drainPendingOwnerDmDeletes(agentId);
+      }
+      throw this.closing
+        ? new LocalClonesError(503, "daemon_stopping", "daemon is shutting down")
+        : new LocalClonesError(409, "clone_cancelled", `main bot ${agentId} was stopped or removed`);
     }
     let record: LocalCloneRecord;
     try {
       record = this.store.createClone(agentId, main.handle, cleanPurpose, override, ownerDm);
       await launchCloneSession(this.lifecycleHost, { agentId, record, isCreate: true, initialPendingWake: false });
     } catch (err) {
-      if (ownerDm) {
+      if (ownerDm && (this.closing || Boolean(this.opts.resolveMainAgent(agentId)))) {
         this.store.addPendingOwnerDmDelete(agentId, ownerDm.channelId);
-        void this.drainPendingOwnerDmDeletes(agentId);
+        if (!this.closing) void this.drainPendingOwnerDmDeletes(agentId);
       }
       throw err;
     }
@@ -671,8 +683,13 @@ export class LocalCloneRuntime {
         allowRetired: deleted.override.backendId === main.backendId,
       });
     }
-    const record = this.store.recoverClone(agentId, clean, now);
-    await recoverCloneOwnerDm(this.lifecycleHost, agentId, main.runnerKey ?? "", record);
+    const record = await recoverCloneInHost(
+      this.lifecycleHost,
+      agentId,
+      clean,
+      main.runnerKey ?? "",
+      deleted,
+    );
     this.armGcTimer(agentId, record.handle);
     this.opts.onClonesChanged?.(agentId);
     return { recovered: record.handle, ...this.toActiveCloneInfo(record, main), channel: LOCAL_CLONES_REF, status: "idle" };
@@ -710,34 +727,7 @@ export class LocalCloneRuntime {
   }
 
   async wipeAgent(agentId: string): Promise<void> {
-    this.clearEpochs.set(agentId, (this.clearEpochs.get(agentId) ?? 0) + 1);
-    this.mainWakeDirty.delete(agentId);
-    const keyPrefix = `${agentId}::`;
-    clearTimerMapByPrefix(this.gcTimers, keyPrefix);
-    const pendingStarts: Promise<void>[] = [];
-    for (const [key, inFlight] of this.inFlightStarts) {
-      if (key.startsWith(keyPrefix)) {
-        inFlight.cancelled = true;
-        inFlight.rewakeAfterCancel = false;
-        pendingStarts.push(inFlight.done.catch(() => {}));
-      }
-    }
-    const active = [...this.entries.values()].filter((e) => e.agentId === agentId);
-    const existingStops = [...(this.inFlightStops.get(agentId) ?? [])];
-    const hadClones = this.store.listClones(agentId).length > 0 || active.length > 0;
-    const stopPromises = active.map((entry) =>
-      teardownCloneEntry(this.lifecycleHost, entry, { mode: "hard_delete" }),
-    );
-    this.opts.broker.revokeAllClones(agentId);
-    this.store.wipeAgent(agentId);
-    await Promise.allSettled([...pendingStarts, ...stopPromises, ...existingStops]);
-    clearTimerMapByPrefix(this.gcTimers, keyPrefix);
-    this.store.wipeAgent(agentId);
-    for (const k of this.tokenCounters.keys()) if (k.startsWith(keyPrefix)) this.tokenCounters.delete(k);
-    cleanupCloneWorkspace(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId));
-    if (hadClones && !this.closing) {
-      this.opts.onClonesChanged?.(agentId);
-    }
+    await wipeAgentInHost(this.lifecycleHost, agentId, this.mainWakeDirty);
   }
 
   async closeAll(): Promise<void> {

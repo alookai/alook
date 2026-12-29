@@ -11,7 +11,6 @@ import { LocalCloneRuntime, type CloneManagedSession } from "./runtime.js";
 import {
   createOwnerDmThread,
   deleteOwnerDmThread,
-  recoverCloneOwnerDm,
   type OwnerDmHttpOptions,
 } from "./runtime-lifecycle.js";
 import { LocalClonesStore } from "./store.js";
@@ -1186,32 +1185,457 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     await slowDrain;
     expect(hRace.clones.store.listPendingOwnerDmDeletes("bot-1")).toEqual([]);
 
-    // P2-2: recoverCloneOwnerDm enqueues pending delete when clone is concurrently removed before setCloneOwnerDm
-    const hRec = await startHarness({
-      ownerDmHttp: { retryDelaysMs: [0, 0] },
-      upstreamHandler: (req, res) => {
-        if (req.method === "POST" && req.url === "/api/community/channels") {
-          res.writeHead(201, { "content-type": "application/json" });
-          res.end(JSON.stringify({ id: "ch_orphan_recover", ref: "/.dm/owner#1001/#14" }));
-          return true;
-        }
-        if (req.method === "DELETE" && req.url === "/api/community/channels/ch_orphan_recover") {
-          res.writeHead(503);
-          res.end();
-          return true;
-        }
-        return false;
+    // P2-2: recoverClone enqueues pending delete for newly created Owner DM when store.recoverClone throws
+    const recLimDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-clone-reclim-"));
+    cleanups.push(() => fs.rmSync(recLimDir, { recursive: true, force: true }));
+    const recLimMain = path.join(recLimDir, "main");
+    fs.mkdirSync(recLimMain, { recursive: true });
+    let limCall = 0;
+    const rtLim = new LocalCloneRuntime({
+      stateDir: path.join(recLimDir, "state"),
+      broker: new CredentialBroker({
+        upstreamBaseUrl: "http://127.0.0.1:1",
+        voucherDir: path.join(recLimDir, "vouchers"),
+      }),
+      storeOptions: { maxClonesPerAgent: 1 },
+      resolveMainAgent: () => ({
+        handle: "Elwira#8700",
+        name: "Elwira",
+        runnerKey: "rk_main",
+        online: true,
+        workingDirectory: recLimMain,
+      }),
+      openSession: async () => ({
+        backendId: "claude",
+        configuredModel: "claude-opus-4-6",
+        send: async () => {},
+        onEvent: () => () => {},
+        close: async () => {},
+      }),
+      deliverToMain: () => true,
+      ownerDmHttp: {
+        retryDelaysMs: [],
+        fetchImpl: async (_input, init) => {
+          if (init?.method === "DELETE") return new Response(null, { status: 503 });
+          limCall += 1;
+          if (limCall <= 2) return new Response(null, { status: 404 });
+          return new Response(
+            JSON.stringify({ id: "ch_orphan_recover", ref: "/.dm/owner#1001/#14" }),
+            { status: 201 },
+          );
+        },
       },
     });
-    const ghostRec = {
-      handle: "Elwira#8700#9999",
-      purpose: "Gone clone",
-      status: "idle" as const,
-      createdAt: "2026-12-27T00:00:00.000Z",
-      lastSpokeAt: Date.now(),
-    };
-    const host = (hRec.clones as unknown as { lifecycleHost: Parameters<typeof recoverCloneOwnerDm>[0] }).lifecycleHost;
-    await recoverCloneOwnerDm(host, "bot-1", "rk_main", ghostRec);
-    expect(hRec.clones.store.listPendingOwnerDmDeletes("bot-1")).toEqual(["ch_orphan_recover"]);
+    cleanups.push(() => rtLim.closeAll());
+    const cOld = await rtLim.createClone("bot-1", "First clone");
+    await rtLim.deleteClone("bot-1", cOld.handle);
+    await rtLim.createClone("bot-1", "Fills maxClonesPerAgent=1");
+    await expect(rtLim.recoverClone("bot-1", cOld.handle)).rejects.toThrow(/maximum concurrent clones/);
+    expect(rtLim.store.listPendingOwnerDmDeletes("bot-1")).toEqual(["ch_orphan_recover"]);
+  });
+
+  it(
+    "A2-P1-4: wipeAgent skips second disk wipe after rebind and createClone/recoverCloneOwnerDm leave zero dirty files",
+    async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-clone-a2-p1-4-"));
+    cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+    const mainWorkdir = path.join(tmpDir, "main-wd");
+    fs.mkdirSync(mainWorkdir, { recursive: true });
+    const broker = new CredentialBroker({
+      upstreamBaseUrl: "http://127.0.0.1:1",
+      voucherDir: path.join(tmpDir, "vouchers"),
+    });
+
+    // 1. wipeAgent racing with rebind + new clone creation preserves the rebound bot's new clone and workspace.
+    let mainAvailable = true;
+    let releaseOldClose!: () => void;
+    const oldCloseGate = new Promise<void>((resolve) => { releaseOldClose = resolve; });
+    let gateNextClose = false;
+    let openCount = 0;
+    const rtWipe = new LocalCloneRuntime({
+      stateDir: path.join(tmpDir, "wipe-state"),
+      broker,
+      resolveMainAgent: (id) => (
+        id === "bot-1" && mainAvailable
+          ? { handle: "Elwira#8700", name: "Elwira", runnerKey: "rk_1", online: true, workingDirectory: mainWorkdir }
+          : null
+      ),
+      openSession: async ({ workingDirectory }) => {
+        openCount += 1;
+        fs.mkdirSync(workingDirectory, { recursive: true });
+        fs.writeFileSync(path.join(workingDirectory, "marker.txt"), `clone-${openCount}`, "utf8");
+        const shouldGateClose = gateNextClose;
+        gateNextClose = false;
+        return {
+          backendId: "claude",
+          configuredModel: "claude-opus-4-6",
+          send: async () => {},
+          onEvent: () => () => {},
+          close: async () => {
+            if (shouldGateClose) await oldCloseGate;
+          },
+        } as CloneManagedSession;
+      },
+      deliverToMain: () => true,
+      ownerDmHttp: { fetchImpl: async () => new Response(null, { status: 404 }), retryDelaysMs: [] },
+    });
+    cleanups.push(() => rtWipe.closeAll());
+
+    await rtWipe.createClone("bot-1", "Old active clone");
+    const hibClone = await rtWipe.createClone("bot-1", "Old hibernated clone");
+    const softClone = await rtWipe.createClone("bot-1", "Old soft-deleted clone");
+    await rtWipe.deleteClone("bot-1", softClone.handle);
+    // Hibernate hibClone (so only the first active clone remains live while hibClone + softClone are non-active).
+    const hibDir = path.join(
+      tmpDir,
+      "wipe-state",
+      "workspaces",
+      "bot-1",
+      hibClone.handle.replace(/[^A-Za-z0-9._-]/g, "_"),
+    );
+    const softDir = path.join(
+      tmpDir,
+      "wipe-state",
+      "workspaces",
+      "bot-1",
+      softClone.handle.replace(/[^A-Za-z0-9._-]/g, "_"),
+    );
+    await rtWipe.hibernateAgentClones("bot-1");
+    // Create an active clone whose close() blocks on oldCloseGate.
+    gateNextClose = true;
+    await rtWipe.createClone("bot-1", "Active closing clone");
+    expect(fs.existsSync(hibDir)).toBe(true);
+    expect(fs.existsSync(softDir)).toBe(true);
+    // Simulate bot:removed deleting botsById before calling wipeAgent.
+    mainAvailable = false;
+    const wipePromise = rtWipe.wipeAgent("bot-1");
+    await Promise.resolve();
+    // Preserved workspaces must NOT be deleted before pending starts/stops settle (P2-1).
+    expect(fs.existsSync(hibDir)).toBe(true);
+    expect(fs.existsSync(softDir)).toBe(true);
+    // Re-bind bot and create a fresh clone while the old clone's session.close() is still pending.
+    mainAvailable = true;
+    const freshClone = await rtWipe.createClone("bot-1", "Rebound fresh clone");
+    releaseOldClose();
+    await wipePromise;
+
+    // After wipe settles, old preserved workspaces are cleaned in the superseded branch while freshClone survives.
+    expect(fs.existsSync(hibDir)).toBe(false);
+    expect(fs.existsSync(softDir)).toBe(false);
+    expect(rtWipe.store.getClone("bot-1", freshClone.handle)).not.toBeNull();
+    const freshMarker = path.join(
+      tmpDir,
+      "wipe-state",
+      "workspaces",
+      "bot-1",
+      freshClone.handle.replace(/[^A-Za-z0-9._-]/g, "_"),
+      "marker.txt",
+    );
+    expect(fs.existsSync(freshMarker)).toBe(true);
+
+    // 2. createClone racing with wipeAgent during await createOwnerDmThread leaves zero dirty files on disk.
+    let releaseCreateDm!: (res: Response) => void;
+    const createDmGate = new Promise<Response>((resolve) => { releaseCreateDm = resolve; });
+    const createStateDir = path.join(tmpDir, "create-race-state");
+    let createMainAvailable = true;
+    const rtCreate = new LocalCloneRuntime({
+      stateDir: createStateDir,
+      broker,
+      resolveMainAgent: (id) => (
+        id === "bot-race" && createMainAvailable
+          ? { handle: "Elwira#8700", name: "Elwira", runnerKey: "rk_race", online: true, workingDirectory: mainWorkdir }
+          : null
+      ),
+      openSession: async () => ({
+        backendId: "claude",
+        configuredModel: "claude-opus-4-6",
+        send: async () => {},
+        onEvent: () => () => {},
+        close: async () => {},
+      }),
+      deliverToMain: () => true,
+      ownerDmHttp: {
+        retryDelaysMs: [],
+        fetchImpl: async () => createDmGate,
+      },
+    });
+    cleanups.push(() => rtCreate.closeAll());
+
+    const createPromise = rtCreate.createClone("bot-race", "Doomed during DM create");
+    await Promise.resolve();
+    createMainAvailable = false;
+    await rtCreate.wipeAgent("bot-race");
+    releaseCreateDm(new Response(JSON.stringify({ id: "ch_late", ref: "/.dm/owner#1/#9" }), { status: 201 }));
+    await expect(createPromise).rejects.toThrow(/stopped or removed/);
+    expect(fs.existsSync(path.join(createStateDir, "bot-race.clones.json"))).toBe(false);
+    expect(fs.existsSync(path.join(createStateDir, "bot-race.jsonl"))).toBe(false);
+
+    // 3. recoverClone / recoverCloneOwnerDm racing with wipeAgent leaves zero dirty disk files,
+    //    while hibernateAgentClones (bot still present) queues pending delete without binding.
+    let releaseRecDm1!: (res: Response) => void;
+    const recDmGate1 = new Promise<Response>((resolve) => { releaseRecDm1 = resolve; });
+    let releaseRecDm2!: (res: Response) => void;
+    const recDmGate2 = new Promise<Response>((resolve) => { releaseRecDm2 = resolve; });
+    let dmCall = 0;
+    const recStateDir = path.join(tmpDir, "recover-race-state");
+    let recMainAvailable = true;
+    const rtRec = new LocalCloneRuntime({
+      stateDir: recStateDir,
+      broker,
+      resolveMainAgent: (id) => (
+        id === "bot-rec" && recMainAvailable
+          ? { handle: "Elwira#8700", name: "Elwira", runnerKey: "rk_rec", online: true, workingDirectory: mainWorkdir }
+          : null
+      ),
+      openSession: async () => ({
+        backendId: "claude",
+        configuredModel: "claude-opus-4-6",
+        send: async () => {},
+        onEvent: () => () => {},
+        close: async () => {},
+      }),
+      deliverToMain: () => true,
+      ownerDmHttp: {
+        retryDelaysMs: [],
+        fetchImpl: async (input, init) => {
+          if (init?.method === "DELETE") return new Response(null, { status: 503 });
+          dmCall += 1;
+          if (dmCall === 1) return new Response(null, { status: 404 });
+          if (dmCall === 2) return recDmGate1;
+          if (dmCall === 3) return recDmGate2;
+          return new Response(String(input), { status: 404 });
+        },
+      },
+    });
+    cleanups.push(() => rtRec.closeAll());
+
+    // Create + soft-delete a clone (without ownerDm so recoverClone calls recoverCloneOwnerDm).
+    const cRec = await rtRec.createClone("bot-rec", "Recover target");
+    await rtRec.deleteClone("bot-rec", cRec.handle);
+
+    // 3a. hibernateAgentClones bumps clearEpochs while bot still exists -> queues pending DM delete without mutating
+    //     the soft-deleted clone back into active state.
+    const recStopPromise = rtRec.recoverClone("bot-rec", cRec.handle);
+    await Promise.resolve();
+    await rtRec.hibernateAgentClones("bot-rec");
+    releaseRecDm1(new Response(JSON.stringify({ id: "ch_hib_orphan", ref: "/.dm/owner#1/#20" }), { status: 201 }));
+    await expect(recStopPromise).rejects.toThrow(/stopped or removed/);
+    expect(rtRec.store.getClone("bot-rec", cRec.handle)).toBeNull();
+    expect(rtRec.store.getDeletedClone("bot-rec", cRec.handle)).not.toBeNull();
+    expect(rtRec.store.listPendingOwnerDmDeletes("bot-rec")).toContain("ch_hib_orphan");
+
+    // 3b. wipeAgent removes bot during recoverClone -> leaves zero dirty files on disk.
+    const recWipePromise = rtRec.recoverClone("bot-rec", cRec.handle);
+    await Promise.resolve();
+    recMainAvailable = false;
+    await rtRec.wipeAgent("bot-rec");
+    releaseRecDm2(new Response(JSON.stringify({ id: "ch_wipe_orphan", ref: "/.dm/owner#1/#21" }), { status: 201 }));
+    await expect(recWipePromise).rejects.toThrow(/stopped or removed/);
+    expect(fs.existsSync(path.join(recStateDir, "bot-rec.clones.json"))).toBe(false);
+    expect(fs.existsSync(path.join(recStateDir, "bot-rec.jsonl"))).toBe(false);
+
+    // 4. wipeAgent cancels pending inFlightStarts, createClone handles hibernate/closeAll/openSession failure,
+    //    and recoverClone handles closeAll during recoverCloneOwnerDm.
+    let releaseSlowOpen!: () => void;
+    const slowOpenGate = new Promise<void>((resolve) => { releaseSlowOpen = resolve; });
+    let openBehavior: "slow" | "throw" | "ok" = "ok";
+    let dmGateMode: "ok" | "deferred" | "none" = "ok";
+    let releaseDmExtra!: (res: Response) => void;
+    let dmExtraGate = new Promise<Response>((resolve) => { releaseDmExtra = resolve; });
+    const extraStateDir = path.join(tmpDir, "extra-race-state");
+    const rtExtra = new LocalCloneRuntime({
+      stateDir: extraStateDir,
+      broker,
+      resolveMainAgent: (id) => (
+        id === "bot-ex"
+          ? { handle: "Elwira#8700", name: "Elwira", runnerKey: "rk_ex", online: true, workingDirectory: mainWorkdir }
+          : null
+      ),
+      openSession: async () => {
+        if (openBehavior === "slow") await slowOpenGate;
+        if (openBehavior === "throw") throw new Error("spawn failed");
+        return {
+          backendId: "claude",
+          configuredModel: "claude-opus-4-6",
+          send: async () => {},
+          onEvent: () => () => {},
+          close: async () => {},
+        };
+      },
+      deliverToMain: () => true,
+      ownerDmHttp: {
+        retryDelaysMs: [],
+        fetchImpl: async (_input, init) => {
+          if (init?.method === "DELETE") return new Response(null, { status: 503 });
+          if (dmGateMode === "none") return new Response(null, { status: 404 });
+          if (dmGateMode === "deferred") return dmExtraGate;
+          return new Response(JSON.stringify({ id: "ch_ex_fail", ref: "/.dm/owner#1/#30" }), { status: 201 });
+        },
+      },
+    });
+    cleanups.push(() => rtExtra.closeAll());
+
+    // 4a. openSession failure queues pending owner DM delete when main bot still exists.
+    openBehavior = "throw";
+    await expect(rtExtra.createClone("bot-ex", "Spawn fails")).rejects.toThrow("spawn failed");
+    expect(rtExtra.store.listPendingOwnerDmDeletes("bot-ex")).toContain("ch_ex_fail");
+
+    // 4b. hibernateAgentClones during createClone DM wait queues pending delete and rejects clone_cancelled.
+    openBehavior = "ok";
+    dmGateMode = "deferred";
+    const createHibPromise = rtExtra.createClone("bot-ex", "Hibernated mid DM");
+    await Promise.resolve();
+    await rtExtra.hibernateAgentClones("bot-ex");
+    releaseDmExtra(new Response(JSON.stringify({ id: "ch_ex_hib", ref: "/.dm/owner#1/#31" }), { status: 201 }));
+    await expect(createHibPromise).rejects.toThrow(/stopped or removed/);
+    expect(rtExtra.store.listPendingOwnerDmDeletes("bot-ex")).toContain("ch_ex_hib");
+
+    // 4c. wipeAgent while openSession is in-flight cancels the inFlightStart cleanly.
+    dmGateMode = "none";
+    openBehavior = "slow";
+    const slowCreate = rtExtra.createClone("bot-ex", "Slow open");
+    await Promise.resolve();
+    await Promise.resolve();
+    const wipeInFlight = rtExtra.wipeAgent("bot-ex");
+    releaseSlowOpen();
+    await Promise.allSettled([slowCreate, wipeInFlight]);
+
+    // 4d. closeAll during createClone and recoverClone throws daemon_stopping.
+    openBehavior = "ok";
+    dmGateMode = "none";
+    const cClose = await rtExtra.createClone("bot-ex", "Close target");
+    await rtExtra.deleteClone("bot-ex", cClose.handle);
+    dmGateMode = "deferred";
+    dmExtraGate = new Promise<Response>((resolve) => { releaseDmExtra = resolve; });
+    const recClosePromise = rtExtra.recoverClone("bot-ex", cClose.handle);
+    await Promise.resolve();
+    const closePromise = rtExtra.closeAll();
+    releaseDmExtra(new Response(JSON.stringify({ id: "ch_ex_close", ref: "/.dm/owner#1/#32" }), { status: 201 }));
+    await expect(recClosePromise).rejects.toThrow(/shutting down/);
+    await closePromise;
+
+    // 5. R5 P2-1: superseded wipeAgent waits for inFlightStart of a preserved handle before deleting its workspace.
+    let releaseWakeOpen!: () => void;
+    const wakeOpenGate = new Promise<void>((resolve) => { releaseWakeOpen = resolve; });
+    let blockNextOpen = false;
+    let p21MainAvailable = true;
+    const p21StateDir = path.join(tmpDir, "p21-wipe-inflight-state");
+    const rtP21 = new LocalCloneRuntime({
+      stateDir: p21StateDir,
+      broker,
+      resolveMainAgent: (id) => (
+        id === "bot-p21" && p21MainAvailable
+          ? { handle: "Elwira#8700", name: "Elwira", runnerKey: "rk_p21", online: true, workingDirectory: mainWorkdir }
+          : null
+      ),
+      openSession: async ({ workingDirectory }) => {
+        if (blockNextOpen) {
+          blockNextOpen = false;
+          await wakeOpenGate;
+          // Prove the workspace directory was NOT deleted while openSession was in flight.
+          expect(fs.existsSync(workingDirectory)).toBe(true);
+        }
+        fs.writeFileSync(path.join(workingDirectory, "marker.txt"), "ok\n");
+        return {
+          backendId: "claude",
+          configuredModel: "claude-opus-4-6",
+          send: async () => {},
+          onEvent: () => () => {},
+          close: async () => {},
+        };
+      },
+      deliverToMain: () => true,
+      ownerDmHttp: { fetchImpl: async () => new Response(null, { status: 404 }), retryDelaysMs: [] },
+    });
+    cleanups.push(() => rtP21.closeAll());
+
+    const wakingClone = await rtP21.createClone("bot-p21", "Clone waking during superseded wipe");
+    const wakingDir = path.join(
+      p21StateDir,
+      "workspaces",
+      "bot-p21",
+      wakingClone.handle.replace(/[^A-Za-z0-9._-]/g, "_"),
+    );
+    await rtP21.hibernateAgentClones("bot-p21");
+    // Start waking the hibernated clone (in preservedHandles + inFlightStarts, NOT in host.entries).
+    blockNextOpen = true;
+    rtP21.wakeClone("bot-p21", wakingClone.handle);
+    await Promise.resolve();
+    await Promise.resolve();
+    p21MainAvailable = false;
+    const p21WipePromise = rtP21.wipeAgent("bot-p21");
+    await Promise.resolve();
+    // Workspace must remain intact while wakeClone's openSession is still in flight.
+    expect(fs.existsSync(wakingDir)).toBe(true);
+    // Re-bind bot and create a fresh clone to trigger the superseded wipe branch.
+    p21MainAvailable = true;
+    const reboundClone = await rtP21.createClone("bot-p21", "Rebound clone");
+    const reboundMarker = path.join(
+      p21StateDir,
+      "workspaces",
+      "bot-p21",
+      reboundClone.handle.replace(/[^A-Za-z0-9._-]/g, "_"),
+      "marker.txt",
+    );
+    releaseWakeOpen();
+    await p21WipePromise;
+
+    expect(fs.existsSync(wakingDir)).toBe(false);
+    expect(fs.existsSync(reboundMarker)).toBe(true);
+
+    // 6. R6 P2-2: rebound bot creates + soft-deletes a clone mid-wipe -> hasNewPersistedClones preserves it.
+    let releaseP22Close!: () => void;
+    const p22CloseGate = new Promise<void>((resolve) => { releaseP22Close = resolve; });
+    let p22GateNextClose = false;
+    let p22MainAvailable = true;
+    const p22StateDir = path.join(tmpDir, "p22-soft-delete-superseded");
+    const rtP22 = new LocalCloneRuntime({
+      stateDir: p22StateDir,
+      broker,
+      resolveMainAgent: (id) => (
+        id === "bot-p22" && p22MainAvailable
+          ? { handle: "Elwira#8700", name: "Elwira", runnerKey: "rk_p22", online: true, workingDirectory: mainWorkdir }
+          : null
+      ),
+      openSession: async ({ workingDirectory }) => {
+        const shouldGate = p22GateNextClose;
+        p22GateNextClose = false;
+        fs.writeFileSync(path.join(workingDirectory, "marker.txt"), "ok\n");
+        return {
+          backendId: "claude",
+          configuredModel: "claude-opus-4-6",
+          send: async () => {},
+          onEvent: () => () => {},
+          close: async () => { if (shouldGate) await p22CloseGate; },
+        };
+      },
+      deliverToMain: () => true,
+      ownerDmHttp: { fetchImpl: async () => new Response(null, { status: 404 }), retryDelaysMs: [] },
+    });
+    cleanups.push(() => rtP22.closeAll());
+
+    p22GateNextClose = true;
+    await rtP22.createClone("bot-p22", "Old active clone");
+    p22MainAvailable = false;
+    const p22WipePromise = rtP22.wipeAgent("bot-p22");
+    await Promise.resolve();
+    // Re-bind, create a new clone, and soft-delete it (so listClones is empty, only deletedClones remains),
+    // then set mainAvailable=false again before releasing old close so ONLY hasNewPersistedClones proves superseded.
+    p22MainAvailable = true;
+    const softRebound = await rtP22.createClone("bot-p22", "Rebound then soft-deleted");
+    await rtP22.deleteClone("bot-p22", softRebound.handle);
+    p22MainAvailable = false;
+    releaseP22Close();
+    await p22WipePromise;
+
+    expect(rtP22.store.getDeletedClone("bot-p22", softRebound.handle)).not.toBeNull();
+    const softReboundMarker = path.join(
+      p22StateDir,
+      "workspaces",
+      "bot-p22",
+      softRebound.handle.replace(/[^A-Za-z0-9._-]/g, "_"),
+      "marker.txt",
+    );
+    expect(fs.existsSync(softReboundMarker)).toBe(true);
   });
 });

@@ -1662,7 +1662,7 @@ describe("createDaemon — merge local clones working status and token usage int
     expect(fs.existsSync(c2Workdir)).toBe(true);
     env2.currentWs().pushFrame({ type: "bot:removed", botId: "bot-parent" });
     await vi.waitFor(() => expect(fs.existsSync(c1Workdir)).toBe(false));
-    expect(fs.existsSync(c2Workdir)).toBe(false);
+    await vi.waitFor(() => expect(fs.existsSync(c2Workdir)).toBe(false));
     expect(fs.existsSync(path.join(clonesStateDir, "bot-parent.clones.json"))).toBe(false);
   });
 

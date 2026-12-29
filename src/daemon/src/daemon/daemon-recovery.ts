@@ -14,7 +14,12 @@ import {
   type AgentMsg,
 } from "../manager/manager-policy.js";
 import type { DaemonBotSyncController } from "./daemon-bot-sync.js";
-import { buildBotRuntimeConfig, isAgentBusy } from "./daemon-types.js";
+import {
+  deliverToRegisteredAgent,
+  hasLiveOrStartingSession,
+  isAgentBusy,
+  registerInactiveBotForDelivery,
+} from "./daemon-types.js";
 
 const RECOVERY_TTL_MS = 15 * 60_000;
 
@@ -57,17 +62,6 @@ export interface DaemonRecoveryController {
   resyncPendingDiagnostics: () => Promise<void>;
   clearInterruptedTurnBestEffort: (agentId: string) => void;
   snapshotInterruptedTurnsForShutdown: (manager: AgentProcessManager) => void;
-}
-
-export function deliverToRegisteredAgent(
-  manager: AgentProcessManager,
-  agentId: string,
-  message: AgentMsg,
-): boolean {
-  return (
-    manager.deliver(agentId, message)
-    || Boolean(manager.snapshot().agents[agentId]?.inbox.some((m) => m.id === message.id))
-  );
 }
 
 export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryController {
@@ -128,28 +122,39 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
       await botSync.enrollAgent(agentId);
       let bot = botSync.getBot(agentId);
       if (deps.isStopping() || !bot || localMessageEpochs.get(agentId) !== epoch) return false;
-      let existing = manager.snapshot().agents[agentId];
-      if (!existing && !bot.runtime) {
-        await botSync.ensureBotRuntime(agentId);
+      let isActiveSession = hasLiveOrStartingSession(manager, agentId);
+      if (!isActiveSession && !bot.runtime) {
+        try {
+          await botSync.ensureBotRuntime(agentId);
+        } catch (err) {
+          if (!botSync.getBot(agentId) || !manager.agentRuntimeConfig?.(agentId)) throw err;
+        }
         bot = botSync.getBot(agentId);
         if (deps.isStopping() || !bot || localMessageEpochs.get(agentId) !== epoch) return false;
-        existing = manager.snapshot().agents[agentId];
+        isActiveSession = hasLiveOrStartingSession(manager, agentId);
       }
+      const existing = manager.snapshot().agents[agentId];
       if (kind === "interrupted_turn") {
-        if (existing) { clearInterruptedTurn(agentId); return false; }
+        if (isActiveSession || isEffectivelyBusy(agentId, existing)) {
+          clearInterruptedTurn(agentId);
+          return false;
+        }
         const record = interruptedTurns.find((item) => item.agentId === agentId);
-        if (!record || Date.now() - record.interruptedAt >= RECOVERY_TTL_MS) { clearInterruptedTurn(agentId); return false; }
+        if (!record || Date.now() - record.interruptedAt >= RECOVERY_TTL_MS) {
+          clearInterruptedTurn(agentId);
+          return false;
+        }
         clearInterruptedTurn(agentId);
       } else if (kind === "marked_reconnect") {
         if (serverWakeEpochs.get(agentId) !== wakeEpoch || isEffectivelyBusy(agentId, existing)) return false;
       }
-      if (!existing) {
-        if (!bot.runtime) throw new Error("Bot runtime unavailable for local recovery");
-        manager.register(agentId, {
-          runtimeConfig: buildBotRuntimeConfig({ ...bot, runtime: bot.runtime }),
-          launchId: randomUUID(),
-        });
-      }
+      registerInactiveBotForDelivery(
+        manager,
+        agentId,
+        bot,
+        randomUUID(),
+        "Bot runtime unavailable for local recovery",
+      );
       return deliverToRegisteredAgent(manager, agentId, message);
     } finally {
       if (kind === "marked_reconnect") inFlightMarkedRecovery.delete(agentId);
@@ -242,7 +247,12 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
         for (const record of records) {
           if (deps.isStopping() || myRestoreEpoch !== restoreEpoch) return;
           const age = Date.now() - record.interruptedAt;
-          if (age < 0 || age >= RECOVERY_TTL_MS || !botSync.hasBot(agentId) || manager.snapshot().agents[agentId]) {
+          if (
+            age < 0
+            || age >= RECOVERY_TTL_MS
+            || !botSync.hasBot(agentId)
+            || hasLiveOrStartingSession(manager, agentId)
+          ) {
             clearInterruptedTurn(agentId);
             continue;
           }

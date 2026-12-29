@@ -48,8 +48,11 @@ export interface ThemePackSwatchSpec {
   readonly ctaRadius?: string
 }
 
+type ThemePackCategory = "default" | "partner"
+
 export interface ThemePackDefinition {
   readonly id: ThemePackId
+  readonly category: ThemePackCategory
   readonly label: string
   readonly description: string
   readonly supportedModes: readonly ThemeMode[]
@@ -88,9 +91,37 @@ const tnInk = (alpha: number) => `rgba(42, 35, 28, ${alpha})`
 const tnDarkInk = (alpha: number) => `rgba(255, 255, 255, ${alpha})`
 const abLightInk = (alpha: number) => `rgba(15, 23, 42, ${alpha})`
 
+function makePackSwatch(spec: {
+  bg: string
+  barBg: string
+  inkRgb: string
+  accent: string
+  secondaryDot: string
+  cta: string
+  ctaRadius: string
+  dark?: boolean
+}): ThemePackSwatchSpec {
+  const ink = (alpha: number) => `rgba(${spec.inkRgb}, ${alpha})`
+  return {
+    bg: spec.bg,
+    border: `1px solid ${ink(spec.dark ? 0.16 : 0.14)}`,
+    barBg: spec.barBg,
+    barBorder: `1px solid ${ink(0.1)}`,
+    barJustify: "start",
+    dots: [{ color: spec.accent }, { color: spec.secondaryDot }],
+    active: spec.accent,
+    muted: ink(spec.dark ? 0.18 : 0.14),
+    linePrimary: ink(spec.dark ? 0.72 : 0.56),
+    lineSecondary: ink(0.28),
+    cta: spec.cta,
+    ctaRadius: spec.ctaRadius,
+  }
+}
+
 export const THEME_PACKS: readonly ThemePackDefinition[] = [
   {
     ...THEME_PACK_RUNTIME_META.technostalgia,
+    category: "default",
     label: "Technostalgia",
     description: "Warm beige hardware, CD-player blue, paper grain and tactile keycaps.",
     paletteTokens: STANDARD_PALETTE_TOKENS,
@@ -131,7 +162,148 @@ export const THEME_PACKS: readonly ThemePackDefinition[] = [
     },
   },
   {
+    ...THEME_PACK_RUNTIME_META.studio,
+    category: "default",
+    label: "Studio",
+    description: "Crisp neutral paper and graphite surfaces with quiet focus.",
+    lightFallbackAccent: "#27272a",
+    paletteTokens: STANDARD_PALETTE_TOKENS,
+    swatch: makePackSwatch({
+      bg: "#f9f9f8",
+      barBg: "#f1f1ef",
+      inkRgb: "24, 24, 27",
+      accent: "#27272a",
+      secondaryDot: "rgba(24, 24, 27, 0.24)",
+      cta: "#27272a",
+      ctaRadius: "3px",
+    }),
+    darkSwatch: makePackSwatch({
+      bg: "#111113",
+      barBg: "#18181b",
+      inkRgb: "244, 244, 245",
+      accent: "#e4e4e7",
+      secondaryDot: "rgba(244, 244, 245, 0.28)",
+      cta: "#e4e4e7",
+      ctaRadius: "3px",
+      dark: true,
+    }),
+    customizability: FULL_CUSTOMIZABILITY,
+  },
+  {
+    ...THEME_PACK_RUNTIME_META.forest,
+    category: "default",
+    label: "Forest",
+    description: "Calm sage paper and deep pine canopy.",
+    lightFallbackAccent: "#245a38",
+    paletteTokens: STANDARD_PALETTE_TOKENS,
+    swatch: makePackSwatch({
+      bg: "#f5f8f5",
+      barBg: "#e8f0e9",
+      inkRgb: "19, 36, 25",
+      accent: "#245a38",
+      secondaryDot: "#63c085",
+      cta: "#245a38",
+      ctaRadius: "4px",
+    }),
+    darkSwatch: makePackSwatch({
+      bg: "#0c130f",
+      barBg: "#111c15",
+      inkRgb: "235, 243, 237",
+      accent: "#63c085",
+      secondaryDot: "#2f7d4d",
+      cta: "#63c085",
+      ctaRadius: "4px",
+      dark: true,
+    }),
+    customizability: FULL_CUSTOMIZABILITY,
+  },
+  {
+    ...THEME_PACK_RUNTIME_META.terminal,
+    category: "default",
+    label: "Terminal",
+    description: "Warm parchment and obsidian console with amber accents.",
+    lightFallbackAccent: "#9a5b0c",
+    paletteTokens: STANDARD_PALETTE_TOKENS,
+    swatch: makePackSwatch({
+      bg: "#faf6ee",
+      barBg: "#f1eadc",
+      inkRgb: "30, 26, 20",
+      accent: "#9a5b0c",
+      secondaryDot: "#d99229",
+      cta: "#9a5b0c",
+      ctaRadius: "2px",
+    }),
+    darkSwatch: makePackSwatch({
+      bg: "#0b0c0e",
+      barBg: "#111317",
+      inkRgb: "237, 234, 226",
+      accent: "#f0a830",
+      secondaryDot: "#a66d14",
+      cta: "#f0a830",
+      ctaRadius: "2px",
+      dark: true,
+    }),
+    customizability: FULL_CUSTOMIZABILITY,
+  },
+  {
+    ...THEME_PACK_RUNTIME_META.nordic,
+    category: "default",
+    label: "Nordic",
+    description: "Glacier daylight and deep fjord blue slate.",
+    lightFallbackAccent: "#255a85",
+    paletteTokens: STANDARD_PALETTE_TOKENS,
+    swatch: makePackSwatch({
+      bg: "#f5f8fb",
+      barBg: "#e9f0f7",
+      inkRgb: "18, 30, 43",
+      accent: "#255a85",
+      secondaryDot: "#6cb2e6",
+      cta: "#255a85",
+      ctaRadius: "3px",
+    }),
+    darkSwatch: makePackSwatch({
+      bg: "#0c1219",
+      barBg: "#111a24",
+      inkRgb: "236, 242, 248",
+      accent: "#6cb2e6",
+      secondaryDot: "#316e9e",
+      cta: "#6cb2e6",
+      ctaRadius: "3px",
+      dark: true,
+    }),
+    customizability: FULL_CUSTOMIZABILITY,
+  },
+  {
+    ...THEME_PACK_RUNTIME_META.terracotta,
+    category: "default",
+    label: "Terracotta",
+    description: "Sun-baked sand and rich espresso with clay highlights.",
+    lightFallbackAccent: "#a64a2b",
+    paletteTokens: STANDARD_PALETTE_TOKENS,
+    swatch: makePackSwatch({
+      bg: "#faf5f0",
+      barBg: "#f2e8df",
+      inkRgb: "36, 25, 20",
+      accent: "#a64a2b",
+      secondaryDot: "#e58562",
+      cta: "#a64a2b",
+      ctaRadius: "4px",
+    }),
+    darkSwatch: makePackSwatch({
+      bg: "#130e0c",
+      barBg: "#1d1512",
+      inkRgb: "245, 236, 230",
+      accent: "#e58562",
+      secondaryDot: "#9c4629",
+      cta: "#e58562",
+      ctaRadius: "4px",
+      dark: true,
+    }),
+    customizability: FULL_CUSTOMIZABILITY,
+  },
+  {
     ...THEME_PACK_RUNTIME_META.shipmas,
+    category: "partner",
     label: "Shipmas",
     description: "Cozy holiday cabin with fairy lights and snow.",
     lightFallbackAccent: "#c73518",
@@ -188,6 +360,7 @@ export const THEME_PACKS: readonly ThemePackDefinition[] = [
   },
   {
     ...THEME_PACK_RUNTIME_META["ai-builders"],
+    category: "partner",
     label: "AI Builders",
     description: "Architectural canvas with geometric AI and Singapore Marina Bay backdrops.",
     lightFallbackAccent: "#2563eb",
