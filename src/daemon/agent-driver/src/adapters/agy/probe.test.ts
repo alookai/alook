@@ -441,4 +441,44 @@ describe("AGY pure ACP model catalog", () => {
     expect(usedDirs).toHaveLength(2);
     for (const dir of usedDirs) expect(existsSync(dir)).toBe(false);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "honors unified default slot and managed GEMINI_HOME env in probeAgy without deleting user dirs",
+    async () => {
+    const root = directory();
+    const command = join(root, "agy");
+    const callsFile = join(root, "calls");
+    const geminiDirFile = join(root, "gemini-dirs");
+    const hostHome = join(root, "home");
+    const hostGemini = join(hostHome, ".gemini");
+    const managedHome = join(root, "managed-home");
+    writeFakeAgy(command, { version: "1.5.20", callsFile, geminiDirFile });
+
+    // Default AGY isolated slot env -> passes --gemini-dir ~/.gemini and --app-data-dir <slot>
+    const slotRel = "../.alook/runtime-homes/agy/default";
+    const sdk = createAgentDriverSdk();
+    const defaultRes = await sdk.probe({
+      backend: "agy",
+      command,
+      env: { PATH: process.env.PATH, HOME: hostHome, AGY_APP_DATA_DIR: slotRel },
+    });
+    expect(defaultRes).toMatchObject({ status: "healthy", version: "1.5.20" });
+    expect(readFileSync(callsFile, "utf8")).toContain(
+      `acp --stdio --gemini-dir ${hostGemini} --app-data-dir ${slotRel}`,
+    );
+
+    // Managed AGY account env -> passes --gemini-dir <managedHome> --app-data-dir antigravity-cli
+    const managedRes = await probeAgy(command, true, {
+      env: {
+        PATH: process.env.PATH,
+        HOME: hostHome,
+        GEMINI_HOME: managedHome,
+        AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+      },
+    });
+    expect(managedRes).toMatchObject({ status: "healthy", version: "1.5.20" });
+    expect(readFileSync(callsFile, "utf8")).toContain(
+      `acp --stdio --gemini-dir ${managedHome} --app-data-dir antigravity-cli`,
+    );
+  });
 });

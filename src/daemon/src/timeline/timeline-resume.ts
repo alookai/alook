@@ -12,6 +12,7 @@ const MAX_PENDING_IDLE_RESET_EVENTS = 32;
 interface ResumeSessionOwner {
   sessionId: string;
   accountId: string | null;
+  sessionScope?: string;
 }
 
 export interface ResumeControlState {
@@ -85,12 +86,16 @@ export function readResumeControlState(timelineDir: string): ResumeControlReadRe
     const validAccountId = (candidate: unknown): candidate is string | null =>
       candidate === null
       || (typeof candidate === "string" && candidate.length > 0 && candidate.length <= 128);
+    const validSessionScope = (candidate: unknown): candidate is string | undefined =>
+      candidate === undefined
+      || (typeof candidate === "string" && candidate.length > 0 && candidate.length <= 128);
     const validSessionOwner = (candidate: unknown): candidate is ResumeSessionOwner | undefined => {
       if (candidate === undefined) return true;
       if (!candidate || typeof candidate !== "object") return false;
-      const { sessionId, accountId } = candidate as Partial<ResumeSessionOwner>;
+      const { sessionId, accountId, sessionScope } = candidate as Partial<ResumeSessionOwner>;
       return typeof sessionId === "string" && sessionId.length > 0 && sessionId.length <= 512
-        && validAccountId(accountId);
+        && validAccountId(accountId)
+        && validSessionScope(sessionScope);
     };
     const pendingIdleResetEvents = value.pendingIdleResetEvents === undefined
       ? []
@@ -114,7 +119,17 @@ export function readResumeControlState(timelineDir: string): ResumeControlReadRe
         attemptedSessionId: value.attemptedSessionId,
         fencedSessionId: value.fencedSessionId,
         fullBarrier: value.fullBarrier,
-        ...(value.sessionOwner !== undefined ? { sessionOwner: value.sessionOwner } : {}),
+        ...(value.sessionOwner !== undefined
+          ? {
+              sessionOwner: {
+                sessionId: value.sessionOwner.sessionId,
+                accountId: value.sessionOwner.accountId,
+                ...(value.sessionOwner.sessionScope !== undefined
+                  ? { sessionScope: value.sessionOwner.sessionScope }
+                  : {}),
+              },
+            }
+          : {}),
         pendingIdleResetEvents,
       },
     };

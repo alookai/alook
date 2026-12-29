@@ -149,7 +149,13 @@ export interface TimelineRecorderLike {
   /** Fence ownership for model/session replacement without writing a durable reset row. */
   fenceSession(agentId: string): void;
   /** CONTROL plane: persist and remember the runtime session id; false means no state may advance. */
-  setSession(agentId: string, sessionId: string, sessionInstanceId?: string, accountId?: string | null): boolean;
+  setSession(
+    agentId: string,
+    sessionId: string,
+    sessionInstanceId?: string,
+    accountId?: string | null,
+    sessionScope?: string,
+  ): boolean;
   /** Latest session id recorded for this agent (resume target), or null. */
   resumeSessionId(agentId: string, provider: string | null): string | null;
   /** Latest resume target or the durable barrier that supersedes older sources. */
@@ -525,7 +531,7 @@ export function createTimelineRecorder(opts: TimelineRecorderOptions): TimelineR
         }
       }
     },
-    setSession(agentId, sessionId, sessionInstanceId, accountId) {
+    setSession(agentId, sessionId, sessionInstanceId, accountId, sessionScope) {
       retryPending(agentId);
       const dir = dirFor(agentId);
       if (!prepareTimelineDirectory(dir)) return false;
@@ -533,7 +539,9 @@ export function createTimelineRecorder(opts: TimelineRecorderOptions): TimelineR
         ...state,
         fullBarrier: null,
         attemptedSessionId: state.attemptedSessionId === sessionId ? state.attemptedSessionId : null,
-        sessionOwner: accountId !== undefined ? { sessionId, accountId } : undefined,
+        sessionOwner: accountId !== undefined
+          ? { sessionId, accountId, ...(sessionScope !== undefined ? { sessionScope } : {}) }
+          : undefined,
       }));
       if (!persisted) return false;
       sessionByAgent.set(agentId, sessionId);

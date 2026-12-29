@@ -709,6 +709,7 @@ export interface ProbeInput<Specs, Id extends BackendId<Specs>> {
   readonly backend: Id;
   readonly command?: string;
   readonly includeModels?: boolean;
+  readonly env?: NodeJS.ProcessEnv;
 }
 
 export interface DiscoveredSessionFile {

@@ -15,8 +15,9 @@ import {
   quotaSource,
   type QuotaReadOptions,
 } from "../../internal/quota-reader.js";
-import { asRecord } from "../../internal/utils.js";
+import { asRecord, readEnvCaseInsensitive } from "../../internal/utils.js";
 import { scrubbedProbeEnv, type ProbeDeps } from "../../internal/probe.js";
+import { agyAppDataDir } from "./execution.js";
 import { agySpawnSpec } from "./probe.js";
 
 const API_KEY_ENV_PATTERN = /^(?:GEMINI_API_KEY|GOOGLE_GEMINI_BASE_URL)$/i;
@@ -194,7 +195,9 @@ export function parseAgyQuota(value: unknown, sourceEpoch: string): ProviderQuot
 }
 
 function agyGeminiRoot(env: NodeJS.ProcessEnv, home: string, cwd: string): string {
-  const rawGeminiHome = env.GEMINI_HOME?.trim();
+  const rawGeminiHome = readEnvCaseInsensitive(env, "GEMINI_HOME")
+    || readEnvCaseInsensitive(env, "AGY_GEMINI_DIR")
+    || readEnvCaseInsensitive(env, "GEMINI_DIR");
   return rawGeminiHome
     ? resolve(cwd, rawGeminiHome.replace(/^~(?=[/\\]|$)/, home))
     : join(home, ".gemini");
@@ -222,19 +225,21 @@ function buildAgyQuotaEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return next;
 }
 
-function agyScopeKey(geminiRoot: string, accountKey?: string): string {
-  return accountKey ? `${accountKey}\0${geminiRoot}` : geminiRoot;
+function agyScopeKey(geminiRoot: string, appDataDir: string, accountKey?: string): string {
+  const slot = `${geminiRoot}\0${appDataDir}`;
+  return accountKey ? `${accountKey}\0${slot}` : slot;
 }
 
 function finalizeAgyObservation(
   scopeKey: string,
   seq: number,
   geminiRoot: string,
+  appDataDir: string,
   state: "official" | "unauthorized" | "gateway",
   build: (epoch: string) => ProviderQuotaObservation,
 ): ProviderQuotaObservation | null {
   if (seq !== agyReadSeqByScope.get(scopeKey)) return null;
-  const source = quotaSource(`agy:${scopeKey}`, `${geminiRoot}\0${state}`);
+  const source = quotaSource(`agy:${scopeKey}`, `${geminiRoot}\0${appDataDir}\0${state}`);
   return source.finish(build(source.epoch));
 }
 
@@ -242,12 +247,13 @@ function finalizeClassifiedObservation(
   scopeKey: string,
   seq: number,
   geminiRoot: string,
+  appDataDir: string,
   observation: ProviderQuotaObservation,
 ): ProviderQuotaObservation | null {
   const state = observation.status === "error" && observation.code === "unauthorized"
     ? "unauthorized"
     : "official";
-  return finalizeAgyObservation(scopeKey, seq, geminiRoot, state, (epoch) => ({
+  return finalizeAgyObservation(scopeKey, seq, geminiRoot, appDataDir, state, (epoch) => ({
     ...observation,
     sourceEpoch: epoch,
   }));
@@ -260,12 +266,14 @@ export async function readAgyQuota(
   const home = options.home ?? homedir();
   const cwd = options.cwd ?? process.cwd();
   const geminiRoot = agyGeminiRoot(env, home, cwd);
-  const scopeKey = agyScopeKey(geminiRoot, options.accountKey);
+  const rawAppDataDir = readEnvCaseInsensitive(env, "AGY_APP_DATA_DIR");
+  const appDataDir = agyAppDataDir(env);
+  const scopeKey = agyScopeKey(geminiRoot, appDataDir, options.accountKey);
   const seq = (agyReadSeqByScope.get(scopeKey) ?? 0) + 1;
   agyReadSeqByScope.set(scopeKey, seq);
 
   if (await isAgyGatewayEnabled(geminiRoot, options)) {
-    return finalizeAgyObservation(scopeKey, seq, geminiRoot, "gateway", (epoch) => ({
+    return finalizeAgyObservation(scopeKey, seq, geminiRoot, appDataDir, "gateway", (epoch) => ({
       status: "error",
       sourceEpoch: epoch,
       code: "unavailable",
@@ -274,8 +282,13 @@ export async function readAgyQuota(
   }
 
   const spec = agySpawnSpec(options.command, { ...options.probeDeps, homeDir: home }, options.platform);
-  const isolatedGeminiArgs = env.GEMINI_HOME?.trim()
-    ? ["--gemini_dir", geminiRoot, "--app_data_dir", "antigravity-cli"]
+  const hasExplicitGemini = Boolean(
+    readEnvCaseInsensitive(env, "GEMINI_HOME")
+    || readEnvCaseInsensitive(env, "AGY_GEMINI_DIR")
+    || readEnvCaseInsensitive(env, "GEMINI_DIR"),
+  );
+  const isolatedGeminiArgs = hasExplicitGemini || rawAppDataDir
+    ? ["--gemini_dir", geminiRoot, "--app_data_dir", appDataDir]
     : [];
 
   try {
@@ -316,14 +329,26 @@ export async function readAgyQuota(
     if (parsed.ok) {
       const record = asRecord(parsed.value);
       if (result.exitCode === 0) {
-        return finalizeClassifiedObservation(scopeKey, seq, geminiRoot, parseAgyQuota(parsed.value, PLACEHOLDER_EPOCH));
+        return finalizeClassifiedObservation(
+          scopeKey,
+          seq,
+          geminiRoot,
+          appDataDir,
+          parseAgyQuota(parsed.value, PLACEHOLDER_EPOCH),
+        );
       }
       if (record?.status === "ERROR" && typeof record.error === "string" && record.error.trim()) {
-        return finalizeClassifiedObservation(scopeKey, seq, geminiRoot, parseAgyQuota(parsed.value, PLACEHOLDER_EPOCH));
+        return finalizeClassifiedObservation(
+          scopeKey,
+          seq,
+          geminiRoot,
+          appDataDir,
+          parseAgyQuota(parsed.value, PLACEHOLDER_EPOCH),
+        );
       }
     }
     if (result.exitCode === 0) {
-      return finalizeAgyObservation(scopeKey, seq, geminiRoot, "official", (epoch) => ({
+      return finalizeAgyObservation(scopeKey, seq, geminiRoot, appDataDir, "official", (epoch) => ({
         status: "error",
         sourceEpoch: epoch,
         code: "invalid_response",
@@ -336,13 +361,14 @@ export async function readAgyQuota(
       scopeKey,
       seq,
       geminiRoot,
+      appDataDir,
       classified ?? { status: "error", sourceEpoch: PLACEHOLDER_EPOCH, code: "unavailable", retryable: true },
     );
   } catch (error) {
     const code = error instanceof DiscoveryProcessError && error.code === "output_limit"
       ? "invalid_response"
       : "unavailable";
-    return finalizeAgyObservation(scopeKey, seq, geminiRoot, "official", (epoch) => ({
+    return finalizeAgyObservation(scopeKey, seq, geminiRoot, appDataDir, "official", (epoch) => ({
       status: "error",
       sourceEpoch: epoch,
       code,

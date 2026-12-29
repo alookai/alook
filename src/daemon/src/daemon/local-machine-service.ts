@@ -4,7 +4,9 @@ import {
   projectModelOptions,
   RuntimeModelDiscoveryRequestSchema,
 } from "@alook/shared";
-import { getDriver, type AgentBackend } from "../drivers/index.js";
+import type { ResolveAccountEnvFn } from "../accounts/account-store.js";
+import { discoverModelsForRuntime } from "../discovery.js";
+import { type AgentBackend } from "../drivers/index.js";
 import type { HostReadyRuntime, HostRuntimeModelsFrame } from "../server/contract.js";
 
 const LOCAL_MODEL_DISCOVERY_CACHE_MS = 5 * 60_000;
@@ -16,6 +18,7 @@ export interface LocalMachineServiceOptions {
   machineId?: string;
   runtimeReport: readonly HostReadyRuntime[];
   discoverModels?: (runtimeId: string) => ReturnType<AgentBackend["discoverModels"]>;
+  resolveAccountEnv?: ResolveAccountEnvFn;
   reportRuntimeModels?: (frame: HostRuntimeModelsFrame) => void;
   now?: () => number;
   cacheTtlMs?: number;
@@ -52,11 +55,13 @@ export class LocalMachineService {
   private readonly cacheTtlMs: number;
   private readonly discoveryTimeoutMs: number;
   private readonly discoverModelsFn?: (runtimeId: string) => ReturnType<AgentBackend["discoverModels"]>;
+  private readonly resolveAccountEnvFn?: ResolveAccountEnvFn;
   private readonly reportRuntimeModelsFn?: (frame: HostRuntimeModelsFrame) => void;
 
   constructor(opts: LocalMachineServiceOptions) {
     this.machineId = opts.machineId;
     this.discoverModelsFn = opts.discoverModels;
+    this.resolveAccountEnvFn = opts.resolveAccountEnv;
     this.reportRuntimeModelsFn = opts.reportRuntimeModels;
     this.now = opts.now ?? Date.now;
     this.cacheTtlMs = opts.cacheTtlMs ?? LOCAL_MODEL_DISCOVERY_CACHE_MS;
@@ -174,7 +179,9 @@ export class LocalMachineService {
       deadline.unref?.();
     });
     const probe = await Promise.race([
-      Promise.resolve().then(() => this.discoverModelsFn?.(runtimeId) ?? getDriver(runtimeId).discoverModels()),
+      Promise.resolve().then(
+        () => this.discoverModelsFn?.(runtimeId) ?? discoverModelsForRuntime(runtimeId, this.resolveAccountEnvFn),
+      ),
       timeout,
     ]).finally(() => clearTimeout(deadline));
     if (probe?.status === "healthy") {

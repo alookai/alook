@@ -43,11 +43,15 @@ export type ManagedAccountView = Omit<PersistedAccountEntry, "createdAt"> & { is
 export interface AccountEnvPatch {
   readonly pool: AccountPool | null;
   readonly accountId: string | null;
+  readonly sessionScope?: string;
   readonly env: Readonly<Record<string, string>>;
   readonly stripKeys: readonly string[];
   readonly stripPrefixes?: readonly string[];
 }
-export type ResolveAccountEnvFn = (backend: BuiltinBackendId, options?: { hasCustomEndpoint?: boolean }) => AccountEnvPatch;
+export type ResolveAccountEnvFn = (
+  backend: BuiltinBackendId,
+  options?: { hasCustomEndpoint?: boolean; userEnv?: Readonly<Record<string, string | undefined>> },
+) => AccountEnvPatch;
 export type AccountSwitchReason = "manual" | "auto_threshold" | "auto_rate_limit";
 export interface CachedAccountQuota {
   observation: ProviderQuotaObservation | null; minRemainingPercent: number | null; earliestResetAt: string | null; fetchedAt: number;
@@ -138,6 +142,7 @@ function clonePoolState(state: PersistedPoolState): PersistedPoolState {
 
 export class AccountStore {
   readonly accountsDir: string;
+  readonly alookDataDir: string;
   readonly hostHomeDir: string;
   private readonly platform: NodeJS.Platform;
   private readonly now: () => number;
@@ -151,8 +156,10 @@ export class AccountStore {
     deleteClaudeKeychainItem?: (serviceName: string) => Promise<void> | void;
   } = {}) {
     this.hostHomeDir = resolve(opts.hostHomeDir ?? homedir());
-    const alookHome = opts.alookHome?.trim() || process.env.ALOOK_HOME?.trim() || join(this.hostHomeDir, ".alook");
+    const explicitAlookHome = opts.alookHome?.trim();
+    const alookHome = explicitAlookHome || process.env.ALOOK_HOME?.trim() || join(this.hostHomeDir, ".alook");
     this.accountsDir = resolve(opts.accountsDir?.trim() || join(alookHome, "accounts"));
+    this.alookDataDir = explicitAlookHome ? resolve(explicitAlookHome) : dirname(this.accountsDir);
     this.platform = opts.platform ?? process.platform;
     this.now = opts.now ?? (() => Date.now());
     this.deleteKeychain = opts.deleteClaudeKeychainItem ?? (async (service) => {

@@ -337,6 +337,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   const localMachineService = new LocalMachineService({
     machineId: opts.machineId,
     runtimeReport: opts.runtimeReport,
+    resolveAccountEnv,
     reportRuntimeModels: (frame) => {
       channelRef?.reportRuntimeModels?.(frame);
     },

@@ -92,16 +92,22 @@ export function spawnAgentSession(
     pinnedAccount = pinLaunchAccountEnv({
       backendId: driver.id,
       hasCustomEndpoint,
+      ...(runtimeConfig.envVars ? { userEnv: runtimeConfig.envVars } : {}),
       resolveAccountEnv: base.resolveAccountEnv,
       activeAccountIdFor: host.opts.activeAccountIdFor,
     });
   } catch (err) {
     throw abortSyncSpawn(err);
   }
-  const { accountId: launchAccountId, hasError: hasAccountError } = pinnedAccount;
+  const { accountId: launchAccountId, sessionScope: launchSessionScope, hasError: hasAccountError } = pinnedAccount;
   const blockedByAccountMismatch = timelineResolution !== undefined
     && candidateSessionId !== undefined
-    && isSessionAccountMismatch(timelineResolution.sessionOwner, candidateSessionId, launchAccountId);
+    && isSessionAccountMismatch(
+      timelineResolution.sessionOwner,
+      candidateSessionId,
+      launchAccountId,
+      launchSessionScope,
+    );
   if (blockedByAccountMismatch) host.resumeSessions.delete(agentId);
   const sessionId = blockedByBarrier || blockedByExactFence || blockedByAccountMismatch
     ? undefined
@@ -145,6 +151,7 @@ export function spawnAgentSession(
     discardEvents: false,
     stalledSessionIdAtLaunch,
     accountId: launchAccountId,
+    ...(launchSessionScope !== undefined ? { sessionScope: launchSessionScope } : {}),
     spawnFailureReason: null,
     terminationSemantics: null,
     hadActiveTurnAtInterrupt: false,
@@ -306,8 +313,39 @@ export function spawnAgentSession(
         if (receipt?.status === "rejected") {
           const rejectUnread = host.takeUnreadRejecter(agentId, state, commandId);
           host.settlePendingDelivery(state, commandId);
-          rejectUnread?.(false);
           const reason = receipt.error?.code ?? receipt.reason;
+          const canRecoverResetRequired =
+            reason === "reset_required"
+            && sessionId !== undefined
+            && !state.hasEstablished
+            && !host.shuttingDown
+            && (host.opts.timeline !== undefined || base.config?.sessionId !== sessionId);
+          if (canRecoverResetRequired) {
+            const fenced = !host.opts.timeline
+              || host.opts.timeline.forgetSession(agentId, "stall_recovery", sessionId);
+            if (fenced) {
+              host.log.warn("stale session rejected with reset_required; retrying once with fresh session", {
+                agentId,
+                runtime: driver.id,
+                sessionId,
+              });
+              host.closeTurn(state, startedSpan ?? state.activeSpan, {
+                event: "turn_abort",
+                abortCause: "start_rejected",
+              });
+              state.suppressExitLog = true;
+              state.hasReportedSpawnFailure = true;
+              if (first.includeWakeFooter) {
+                if (rejectUnread) rejectUnread(true);
+                else host.notifyUnreadDropped(agentId, first.unreadLaunchId, true);
+              } else if (!first.ephemeral) {
+                host.dispatch({ type: "queue_delivery", agentId, messages: [first] });
+              }
+              void host.restartForRuntimeConfig(agentId, session, { forgetSession: true });
+              return;
+            }
+          }
+          rejectUnread?.(false);
           reportSpawnFailure(reason, { message: receipt.error?.message });
           void session.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
           return;

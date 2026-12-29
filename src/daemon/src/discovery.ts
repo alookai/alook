@@ -2,12 +2,16 @@
 import * as path from "path";
 import * as fs from "fs";
 import { fileURLToPath } from "url";
-import { getDriver, listRuntimeIds, type RuntimeId } from "./drivers/index.js";
+import { getDriver, listRuntimeIds, type AgentBackend, type RuntimeId } from "./drivers/index.js";
 import type {
   BackendInstallMethod,
   BackendUpdateCapability,
   RuntimeReasoningCatalog,
 } from "@alook/agent-driver";
+import { sanitizeChildEnv } from "@alook/shared/child-env";
+import { applyAccountEnvToBase } from "./accounts/account-env.js";
+import { AccountStoreError, type ResolveAccountEnvFn } from "./accounts/account-store.js";
+import { injectSystemProxyEnv } from "./daemon/system-proxy.js";
 
 /**
  * Locate the Alook agent CLI entry point.
@@ -194,6 +198,38 @@ export async function detectRuntimes(options?: {
   const { runtimes, metrics } = await detectRuntimesWithMetrics();
   options?.onMetrics?.(metrics);
   return runtimes;
+}
+
+export async function discoverModelsForRuntime(
+  runtimeId: string,
+  resolveAccountEnv?: ResolveAccountEnvFn,
+  options?: {
+    platform?: NodeJS.Platform;
+    baseEnv?: NodeJS.ProcessEnv;
+    detectSystemProxy?: () => Promise<Record<string, string>>;
+  },
+): ReturnType<AgentBackend["discoverModels"]> {
+  const driver = getDriver(runtimeId);
+  if (!resolveAccountEnv) return driver.discoverModels();
+  let patch;
+  try {
+    patch = resolveAccountEnv(driver.id);
+  } catch (err) {
+    if (err instanceof AccountStoreError) {
+      return {
+        status: "unhealthy",
+        error: { category: "configuration", code: err.code, message: err.message, retryable: false },
+        capabilities: driver.capabilities,
+      };
+    }
+    throw err;
+  }
+  const env = applyAccountEnvToBase(sanitizeChildEnv(options?.baseEnv ?? process.env), patch);
+  await injectSystemProxyEnv(env, options?.platform ?? process.platform, {
+    detect: options?.detectSystemProxy,
+    mirrorSocksToHttp: driver.id === "agy",
+  });
+  return driver.discoverModels({ env });
 }
 
 export async function getAvailableRuntimes(): Promise<RuntimeId[]> {

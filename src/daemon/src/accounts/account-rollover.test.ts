@@ -11,7 +11,12 @@ import { AgentProcessManager } from "../manager/manager-runtime.js";
 import { createTimelineRecorder } from "../timeline/recorder.js";
 import { readResumeControlState } from "../timeline/timeline.js";
 import { fakeDriver, fakeSession, type FakeSession } from "../test-utils/daemon-test-harness.js";
-import { createAccountEnvResolver, pinLaunchAccountEnv, resolveAccountEnvPatch } from "./account-env.js";
+import {
+  AGY_DEFAULT_ISOLATED_SESSION_SCOPE,
+  createAccountEnvResolver,
+  pinLaunchAccountEnv,
+  resolveAccountEnvPatch,
+} from "./account-env.js";
 import { AccountStore, AccountStoreError } from "./account-store.js";
 
 const tmpDirs: string[] = [];
@@ -680,6 +685,201 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
       expect(boundaryResets).toEqual([{ agentId: "bot_hib", sessionForgotten: true }]);
     } finally {
       await h.mgr.stopAll().catch(() => {});
+    }
+  });
+
+  it("smoothly transitions upgraded default AGY bots to the isolated default slot once", async () => {
+    const workRoot = makeTmp();
+    const hostHome = makeTmp();
+    const store = new AccountStore({ alookHome: join(hostHome, ".alook"), hostHomeDir: hostHome });
+    for (const id of ["bot_legacy_owner", "bot_null_owner"]) mkdirSync(join(workRoot, id), { recursive: true });
+    const timeline = createTimelineRecorder({
+      timelineDirFor: (id) => join(workRoot, id, ".context_timeline"),
+      providerFor: () => "agy",
+    });
+
+    // Legacy bot (no sessionOwner) and pre-isolation bot (sessionOwner with accountId: null, no sessionScope)
+    timeline.setSession("bot_legacy_owner", "sess-old-legacy");
+    timeline.recordInboxPull("bot_legacy_owner", null, [SEED_MSG]);
+    timeline.setSession("bot_null_owner", "sess-old-default", undefined, null);
+    timeline.recordInboxPull("bot_null_owner", null, [SEED_MSG]);
+
+    let baseEnv: NodeJS.ProcessEnv = {};
+    const resolveEnv = (
+      backend: BuiltinBackendId,
+      launchOpts?: { hasCustomEndpoint?: boolean; userEnv?: Readonly<Record<string, string | undefined>> },
+    ) =>
+      resolveAccountEnvPatch(store, backend, {
+        hostHomeDir: hostHome,
+        platform: "darwin",
+        baseEnv,
+        hasCustomEndpoint: launchOpts?.hasCustomEndpoint,
+        userEnv: launchOpts?.userEnv,
+      });
+
+    const sessions: Record<string, FakeSession[]> = {};
+    const spawns: Record<string, Array<string | undefined>> = {};
+    const mgr = new AgentProcessManager({
+      driverFor: () => fakeDriver("agy"),
+      baseContextFor: (agentId) => ({
+        agentId,
+        workingDirectory: join(workRoot, agentId),
+        resolveAccountEnv: resolveEnv,
+      }),
+      activeAccountIdFor: () => null,
+      timeline,
+      sessionFactory: async ({ agentId, ctx }) => {
+        (spawns[agentId] ??= []).push(ctx.config.sessionId);
+        const s = fakeSession({ closeOnStop: true });
+        (sessions[agentId] ??= []).push(s);
+        return s as never;
+      },
+    });
+
+    try {
+      // 1. First launch after upgrade skips old un-isolated sessionIds cleanly (starts fresh once)
+      for (const id of ["bot_legacy_owner", "bot_null_owner"]) {
+        mgr.register(id, { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }), sessionId: `sess-old-${id}` });
+        mgr.deliver(id, { id: `u1-${id}`, text: "first after upgrade" });
+      }
+      await vi.waitFor(() => {
+        expect(spawns.bot_legacy_owner).toEqual([undefined]);
+        expect(spawns.bot_null_owner).toEqual([undefined]);
+      });
+
+      // Establish fresh isolated sessions and persist sessionScope: "default:isolated"
+      for (const [id, newSess] of [["bot_legacy_owner", "sess-new-1"], ["bot_null_owner", "sess-new-2"]] as const) {
+        const s = sessions[id]![0]!;
+        s.startResolver?.();
+        await vi.waitFor(() => expect(mgr.snapshot().agents[id].status).toBe("running"));
+        await s.pushAgentEvent({ type: "session_started", backendSessionId: newSess });
+        await completeTurn(s, `u1-${id}`, newSess);
+        await mgr.stop(id);
+        await vi.waitFor(() => expect(mgr.snapshot().agents[id].status).toBe("idle"));
+      }
+      expect(readResumeControlState(join(workRoot, "bot_null_owner", ".context_timeline"))).toMatchObject({
+        kind: "state",
+        state: {
+          sessionOwner: {
+            sessionId: "sess-new-2",
+            accountId: null,
+            sessionScope: AGY_DEFAULT_ISOLATED_SESSION_SCOPE,
+          },
+        },
+      });
+
+      // 2. Subsequent wake in isolated default slot resumes sess-new-2 normally
+      mgr.register("bot_null_owner", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }), sessionId: "sess-new-2" });
+      mgr.deliver("bot_null_owner", { id: "u2-null", text: "second in isolated slot" });
+      await vi.waitFor(() => expect(spawns.bot_null_owner).toHaveLength(2));
+      expect(spawns.bot_null_owner[1]).toBe("sess-new-2");
+      sessions.bot_null_owner![1]!.startResolver?.();
+      await vi.waitFor(() => expect(mgr.snapshot().agents.bot_null_owner.status).toBe("running"));
+      await mgr.stop("bot_null_owner");
+      await vi.waitFor(() => expect(mgr.snapshot().agents.bot_null_owner.status).toBe("idle"));
+
+      // 3. Opting out via explicit GEMINI_HOME drops sessionScope and cleanly starts fresh once
+      baseEnv = { GEMINI_HOME: join(hostHome, "custom-gemini") };
+      mgr.deliver("bot_null_owner", { id: "u3-optout", text: "after opt out" });
+      await vi.waitFor(() => expect(spawns.bot_null_owner).toHaveLength(3));
+      expect(spawns.bot_null_owner[2]).toBeUndefined();
+    } finally {
+      await mgr.stopAll().catch(() => {});
+    }
+  });
+
+  it("recovers once on start reset_required for stale sessions without looping on fresh rejections", async () => {
+    const workRoot = makeTmp();
+    for (const id of ["bot_reset", "bot_unread", "bot_fresh_fail"]) {
+      mkdirSync(join(workRoot, id), { recursive: true });
+    }
+    const timeline = createTimelineRecorder({
+      timelineDirFor: (id) => join(workRoot, id, ".context_timeline"),
+      providerFor: () => "agy",
+    });
+    timeline.setSession("bot_reset", "sess-dead-1", undefined, null);
+    timeline.recordInboxPull("bot_reset", null, [SEED_MSG]);
+    timeline.setSession("bot_unread", "sess-dead-2", undefined, null);
+    timeline.recordInboxPull("bot_unread", null, [SEED_MSG]);
+
+    const spawns: Record<string, Array<string | undefined>> = {};
+    const auditErrors: Array<{ agentId: string; code: string }> = [];
+    const unreadDrops: Array<{ agentId: string; launchId?: string; retryable?: boolean }> = [];
+    const mgr = new AgentProcessManager({
+      driverFor: () => fakeDriver("agy"),
+      baseContextFor: (agentId) => ({
+        agentId,
+        workingDirectory: join(workRoot, agentId),
+      }),
+      activeAccountIdFor: () => null,
+      timeline,
+      onBotAuditEvent: (agentId, event) => {
+        if (event.kind === "error") auditErrors.push({ agentId, code: event.payload.code });
+      },
+      onUnreadDropped: (agentId, launchId, retryable) => {
+        unreadDrops.push({ agentId, launchId, retryable });
+      },
+      sessionFactory: async ({ agentId, ctx }) => {
+        (spawns[agentId] ??= []).push(ctx.config.sessionId);
+        const rejectReset = ctx.config.sessionId !== undefined || agentId === "bot_fresh_fail";
+        const s = fakeSession({ closeOnStop: true, immediateStart: !rejectReset });
+        if (rejectReset) {
+          s.start = async () => ({
+            status: "rejected" as const,
+            reason: "runtime_unavailable" as const,
+            error: {
+              category: "configuration" as const,
+              code: "reset_required",
+              message: "missing session",
+              retryable: false,
+            },
+          });
+        }
+        return s as never;
+      },
+    });
+
+    try {
+      // Non-unread message: stale sess-dead-1 rejects with reset_required -> retries fresh once automatically
+      mgr.register("bot_reset", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }), sessionId: "sess-dead-1" });
+      mgr.deliver("bot_reset", { id: "m-1", text: "recover me" });
+      await vi.waitFor(() => expect(spawns.bot_reset).toEqual(["sess-dead-1", undefined]));
+      expect(auditErrors.filter((e) => e.agentId === "bot_reset")).toEqual([]);
+      expect(readResumeControlState(join(workRoot, "bot_reset", ".context_timeline"))).toMatchObject({
+        kind: "state",
+        state: { fencedSessionId: "sess-dead-1" },
+      });
+
+      // Unread wake message: stale sess-dead-2 rejects with reset_required -> fences & returns retryable unread drop
+      mgr.register("bot_unread", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }), sessionId: "sess-dead-2" });
+      mgr.deliver("bot_unread", {
+        id: "w-1",
+        text: "unread wake",
+        includeWakeFooter: true,
+        unreadLaunchId: "launch-r1",
+      });
+      await vi.waitFor(() => {
+        expect(unreadDrops).toContainEqual({ agentId: "bot_unread", launchId: "launch-r1", retryable: true });
+      });
+      await vi.waitFor(() => expect(mgr.snapshot().agents.bot_unread.status).toBe("idle"));
+      expect(auditErrors.filter((e) => e.agentId === "bot_unread")).toEqual([]);
+      // Retry wake after fence starts fresh (sessionId: undefined)
+      mgr.deliver("bot_unread", {
+        id: "w-2",
+        text: "unread wake retry",
+        includeWakeFooter: true,
+        unreadLaunchId: "launch-r2",
+      });
+      await vi.waitFor(() => expect(spawns.bot_unread).toEqual(["sess-dead-2", undefined]));
+
+      // Fresh launch (sessionId: undefined) rejecting with reset_required reports failure & never loops
+      mgr.register("bot_fresh_fail", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+      mgr.deliver("bot_fresh_fail", { id: "f-1", text: "fresh fail" });
+      await vi.waitFor(() => expect(mgr.snapshot().agents.bot_fresh_fail.status).toBe("idle"));
+      expect(spawns.bot_fresh_fail).toEqual([undefined]);
+      expect(auditErrors).toContainEqual({ agentId: "bot_fresh_fail", code: "reset_required" });
+    } finally {
+      await mgr.stopAll().catch(() => {});
     }
   });
 });

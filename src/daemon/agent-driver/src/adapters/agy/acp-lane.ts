@@ -29,7 +29,9 @@ import { acpModelObservation } from "../../internal/model-observation.js";
 import { contextUsageTelemetry, SettledUsageProjector } from "../../internal/token-usage.js";
 import { asRecord } from "../../internal/utils.js";
 import {
+  agyAppDataDir,
   agyStateHome,
+  DEFAULT_AGY_APP_DATA_DIR,
   hasNativeSessionDatabase,
   isAgyVersionAtLeast,
   MIN_AGY_VERSION,
@@ -50,7 +52,7 @@ interface AgyPromptRequest extends AcpBasePromptRequest {
   readonly steered: boolean;
 }
 
-type AgySpawnedProcess = SpawnedProcess & { stateHome?: string };
+type AgySpawnedProcess = SpawnedProcess & { stateHome?: string; appDataDir?: string };
 type AgyAcpProcessFactory = AcpProcessFactory<AgySpawnedProcess>;
 type AgyActivityReader = Pick<NativeSessionActivityReader, "activity"> & Partial<Pick<NativeSessionActivityReader, "childProgress">>;
 
@@ -126,6 +128,7 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
   private executionRead?: Promise<unknown>;
   private executionCheckpoint?: Awaited<ReturnType<NativeExecutionReader["checkpoint"]>>;
   private stateHome = "";
+  private appDataDir = DEFAULT_AGY_APP_DATA_DIR;
   private finishing = false;
   private admitting = false;
   private readonly configOptions = new Map<string, JsonRecord>();
@@ -157,16 +160,29 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
 
   protected override onSpawned(spawned: AgySpawnedProcess, ctx: AdapterLaunchContext): void {
     this.stateHome = spawned.stateHome ?? agyStateHome(process.env, ctx.workingDirectory);
+    this.appDataDir = spawned.appDataDir ?? agyAppDataDir(process.env);
   }
 
   protected override beforeReady(sessionId: string): void {
     this.executionReader = this.options.executionReader
-      ?? new NativeExecutionReader(this.stateHome, sessionId, undefined, isAgyVersionAtLeast(this.nativeVersion, [1, 5, 16], 2));
+      ?? new NativeExecutionReader(
+        this.stateHome,
+        sessionId,
+        undefined,
+        isAgyVersionAtLeast(this.nativeVersion, [1, 5, 16], 2),
+        this.appDataDir,
+      );
   }
 
   protected override async admitInitialPrompt(input: LaneStartInput, sessionId: string): Promise<LaneAdmission> {
     this.activityReader = this.options.activityReader
-      ?? new NativeSessionActivityReader(this.stateHome, sessionId, this.nativeVersion);
+      ?? new NativeSessionActivityReader(
+        this.stateHome,
+        sessionId,
+        this.nativeVersion,
+        undefined,
+        this.appDataDir,
+      );
     await this.refreshActivity();
     this.scheduleActivity();
     const admission = await this.admitRoot(input.text, input.inputs);
@@ -279,14 +295,14 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
     if (!/\bfailed to read session\b/i.test(message)) return false;
     const exists = this.options.hasSessionDatabase
       ? this.options.hasSessionDatabase(sessionId)
-      : hasNativeSessionDatabase(this.stateHome, sessionId);
+      : hasNativeSessionDatabase(this.stateHome, sessionId, this.appDataDir);
     return !exists;
   }
 
   private async confirmResumeCwd(sessionId: string, cwd: string): Promise<void> {
     const workspaces = await (this.options.readSessionWorkspaces
       ? this.options.readSessionWorkspaces(sessionId)
-      : readNativeSessionWorkspaces(this.stateHome, sessionId));
+      : readNativeSessionWorkspaces(this.stateHome, sessionId, undefined, this.appDataDir));
     if (!workspaces || workspaces.length === 0) return;
     const resolvedTarget = resolve(cwd);
     let realTarget: string | undefined;

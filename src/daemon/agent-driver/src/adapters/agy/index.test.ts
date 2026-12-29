@@ -1,5 +1,5 @@
 import { NativeExecutionReader, NativeSessionActivityReader } from "./execution.js";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -163,10 +163,18 @@ async function openPublicAgySession(
   const spawnSpy = vi.spyOn(AgyDriver.prototype, "spawn");
   spawnSpy.mockReset();
   if (list.length === 1) {
-    spawnSpy.mockResolvedValue({ process: list[0]!.process, stateHome: workingDirectory });
+    spawnSpy.mockResolvedValue({
+      process: list[0]!.process,
+      stateHome: workingDirectory,
+      appDataDir: "antigravity-cli",
+    });
   } else {
     for (const item of list) {
-      spawnSpy.mockResolvedValueOnce({ process: item.process, stateHome: workingDirectory });
+      spawnSpy.mockResolvedValueOnce({
+        process: item.process,
+        stateHome: workingDirectory,
+        appDataDir: "antigravity-cli",
+      });
     }
   }
   const host = options.host ?? createFakeAgentDriverHost();
@@ -1457,5 +1465,96 @@ describe("Antigravity CLI native ACP", () => {
     expect(await starting).toEqual({ status: "rejected", reason: "closed" });
     expect(spawn).toHaveBeenCalledTimes(1);
     expect(first.prompts).toHaveLength(0);
+  });
+
+  it("threads resolved appDataDir through AgyDriver.spawn() and AgyAcpLane native readers", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agy-app-data-dir-"));
+    roots.push(root);
+    const geminiDir = join(root, ".gemini");
+    const slotRel = "../.alook/runtime-homes/agy/default";
+    const slotAbs = join(root, ".alook", "runtime-homes", "agy", "default");
+    mkdirSync(join(slotAbs, "conversations"), { recursive: true });
+    writeFileSync(join(slotAbs, "conversations", "custom-slot-sess.db"), "");
+
+    // AgyDriver.spawn() passes --app-data-dir from hostStatic AGY_APP_DATA_DIR (never forcing file token storage)
+    const argsFile = join(root, "spawn-args.json");
+    const fakeBin = join(root, "fake-agy.mjs");
+    writeFileSync(
+      fakeBin,
+      `import { writeFileSync } from "node:fs";\n`
+      + `writeFileSync(${JSON.stringify(argsFile)}, JSON.stringify({ argv: process.argv.slice(2), `
+      + `forceFile: process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE ?? null }));\n`,
+    );
+    const driver = new AgyDriver();
+    const spawnCtx = fakeLaunchContext("agy", root, {
+      config: { runtimeConfig: { model: { kind: "default" }, command: process.execPath } },
+      prepared: {
+        environmentLayers: {
+          base: { HOME: root, USERPROFILE: root, PATH: process.env.PATH },
+          hostStatic: { AGY_APP_DATA_DIR: slotRel },
+          identityProtected: {},
+          platformProtected: {},
+          runtimeProtected: {},
+          networkProtected: {},
+          credentialSensitive: {},
+        },
+        release: async () => {},
+      },
+    });
+    // Use fake script via executable command override only on POSIX
+    if (process.platform !== "win32") {
+      const shBin = join(root, "fake-agy.sh");
+      writeFileSync(
+        shBin,
+        `#!/bin/sh\n"${process.execPath}" "${fakeBin}" "$@"\n`,
+        { mode: 0o755 },
+      );
+      const spawned = await driver.spawn({
+        ...spawnCtx,
+        config: { runtimeConfig: { model: { kind: "default" }, command: shBin } },
+      });
+      expect(spawned.stateHome).toBe(geminiDir);
+      expect(spawned.appDataDir).toBe(slotRel);
+      await new Promise<void>((resolve) => spawned.process.on("close", () => resolve()));
+      const captured = JSON.parse(readFileSync(argsFile, "utf8")) as { argv: string[]; forceFile: string | null };
+      expect(captured.argv).toEqual([
+        "acp",
+        "--process-per-session",
+        "--gemini-dir",
+        geminiDir,
+        "--app-data-dir",
+        slotRel,
+      ]);
+      expect(captured.forceFile).toBeNull();
+    }
+
+    // AgyAcpLane checks session DB existence in spawned.appDataDir (not hardcoded antigravity-cli)
+    const f = fixture({
+      resume: "custom-slot-sess",
+      listedCwd: null,
+      resumeError: "Failed to read session custom-slot-sess",
+    });
+    const lane = new AgyAcpLane(
+      { spawn: async () => ({ process: f.process, stateHome: geminiDir, appDataDir: slotRel }) },
+      f.ctx,
+      { handshakeTimeoutMs: 100, readSessionWorkspaces: async () => null },
+    );
+    // DB exists in custom slot -> transient error (NOT reset_required)
+    await expect(lane.start({ text: "resume", sessionId: "custom-slot-sess" }))
+      .rejects.toThrow("Failed to read session custom-slot-sess");
+
+    // DB absent in default antigravity-cli -> reset_required
+    const fMissing = fixture({
+      resume: "custom-slot-sess",
+      listedCwd: null,
+      resumeError: "Failed to read session custom-slot-sess",
+    });
+    const laneDefaultSlot = new AgyAcpLane(
+      { spawn: async () => ({ process: fMissing.process, stateHome: geminiDir, appDataDir: "antigravity-cli" }) },
+      fMissing.ctx,
+      { handshakeTimeoutMs: 100, readSessionWorkspaces: async () => null },
+    );
+    expect(await laneDefaultSlot.start({ text: "resume", sessionId: "custom-slot-sess" }))
+      .toMatchObject({ ok: false, reason: "reset_required" });
   });
 });

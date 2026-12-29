@@ -252,9 +252,17 @@ export function createSessionLifecycleHandlers(
       }
     }
     if (event.type === "session_started") {
-      const trackAccount = host.opts.activeAccountIdFor !== undefined || state.accountId !== null;
+      const trackAccount = host.opts.activeAccountIdFor !== undefined
+        || state.accountId !== null
+        || state.sessionScope !== undefined;
       const persisted = trackAccount
-        ? host.opts.timeline?.setSession(agentId, event.backendSessionId, event.sessionInstanceId, state.accountId)
+        ? host.opts.timeline?.setSession(
+          agentId,
+          event.backendSessionId,
+          event.sessionInstanceId,
+          state.accountId,
+          state.sessionScope,
+        )
         : host.opts.timeline?.setSession(agentId, event.backendSessionId, event.sessionInstanceId);
       if (persisted === false) {
         state.discardEvents = true;

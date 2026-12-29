@@ -9,11 +9,15 @@ import {
 
 export type RuntimeId = BuiltinBackendId;
 
+interface DriverProbeOptions {
+  readonly env?: NodeJS.ProcessEnv;
+}
+
 export interface AgentBackend {
   readonly id: RuntimeId;
   readonly capabilities: BackendCapabilities;
-  probe(): Promise<BackendProbe<BackendCapabilities>>;
-  discoverModels(): Promise<BackendProbe<BackendCapabilities>>;
+  probe(options?: DriverProbeOptions): Promise<BackendProbe<BackendCapabilities>>;
+  discoverModels(options?: DriverProbeOptions): Promise<BackendProbe<BackendCapabilities>>;
 }
 
 export function getDriver(runtimeId: string): AgentBackend {
@@ -24,8 +28,14 @@ export function getDriver(runtimeId: string): AgentBackend {
   return {
     id,
     capabilities: getBuiltinBackendCapabilities(id),
-    probe: () => createAgentDriverSdk().probe({ backend: id, includeModels: false }),
-    discoverModels: () => createAgentDriverSdk().probe({ backend: id }),
+    probe: (options?: DriverProbeOptions) =>
+      createAgentDriverSdk().probe({
+        backend: id,
+        includeModels: false,
+        ...(options?.env ? { env: options.env } : {}),
+      }),
+    discoverModels: (options?: DriverProbeOptions) =>
+      createAgentDriverSdk().probe({ backend: id, ...(options?.env ? { env: options.env } : {}) }),
   };
 }
 
