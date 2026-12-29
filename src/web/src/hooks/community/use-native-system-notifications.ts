@@ -14,7 +14,7 @@ import { useQueryClient, QueryObserver, type QueryClient } from "@tanstack/react
 import { useSelector } from "@tanstack/react-store"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
+import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotOwnerCurrent } from "@/lib/community-db/sync"
 import { useCommunityViewSource } from "./use-community-view-source"
 import { isAbortError } from "@/lib/errors"
 import { normalizeCommunityHref, resolveCommunityModulePlan, type CommunityCommittedFrame } from "@/lib/community/navigation/community-route"
@@ -69,6 +69,9 @@ import {
 
 export type RequestNativeConversationDismissal = (viewerUserId: string, target: NativeSystemNotificationConversation) => void
 const nativeRetryDelays = [1_000, 5_000, 30_000, 60_000] as const
+function toOwnerGuard(assertOwner: () => void, signal: AbortSignal): ActiveViewGuard {
+  return Object.assign(() => assertOwner(), { signal })
+}
 function nativeCommand<T>(client: QueryClient, key: readonly unknown[], original: ActiveViewGuard, load: () => Promise<T>, retry = false) {
   original()
   return client.getMutationCache().build<T, Error, void, unknown>(client, { mutationKey: key, gcTime: 0,
@@ -85,7 +88,7 @@ async function nativeRead<T>(client: QueryClient, key: readonly unknown[], origi
     retry: (count: number, error: Error) => retry && !isAbortError(error) && count < nativeRetryDelays.length,
     retryDelay: (count: number) => nativeRetryDelays[Math.min(count, nativeRetryDelays.length - 1)]!,
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
-      const assertActive = () => assertCommunityLiveSnapshotTokenCurrent(client, token, signal)
+      const assertActive = () => assertCommunityLiveSnapshotOwnerCurrent(client, token, signal)
       assertActive()
       const value = await load({ signal, assertActive })
       assertActive()
@@ -205,8 +208,12 @@ export function useNativeSystemNotificationConversationDismissal(
           setItem: (storageKey, value) => window.localStorage.setItem(storageKey, value),
           removeItem: (storageKey) => window.localStorage.removeItem(storageKey),
         })
-    let original: ReturnType<typeof source.capture>
-    try { original = source.capture(); original() }
+    let original: ActiveViewGuard
+    try {
+      const captured = source.capture()
+      original = toOwnerGuard(captured.assertOwner, captured.signal)
+      original()
+    }
     catch (error) { if (isAbortError(error)) return; throw error }
     const intent = captureIntent()
     const consumer: NativeNotificationConversationConsumer = {
@@ -426,8 +433,12 @@ export function useNativeSystemNotifications(
   }, [viewerUserId])
   useEffect(() => {
     if (!onlineAccount || !registry.isOnlineAccount()) return
-    let original: ReturnType<typeof source.capture>
-    try { original = source.capture(); original() }
+    let original: ActiveViewGuard
+    try {
+      const captured = source.capture()
+      original = toOwnerGuard(captured.assertOwner, captured.signal)
+      original()
+    }
     catch (error) { if (isAbortError(error)) return; throw error }
     const presentationWindow = window as Window & { alookNativeNotificationPresentationV1?: (identity: unknown) => boolean }
     const presentation = (identity: unknown) => {

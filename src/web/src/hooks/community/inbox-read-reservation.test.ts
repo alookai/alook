@@ -701,4 +701,70 @@ describe("inbox read reservation", () => {
     expect(queryClient.invalidateQueries).not.toHaveBeenCalled()
   })
 
+  it(
+    "keeps ManagerState active across mid-session accessEpoch and channelAccessScopes updates and aborts on retirement",
+    async () => {
+    const registry = getCommunityDbRegistry(queryClient)!
+    const onCandidate = vi.fn()
+    const onReceipt = vi.fn()
+    const lease = registerInboxReadReservationSurface(queryClient, "ch-epoch", onCandidate)
+    const target: InboxRowTarget = inboxDmRowTarget({
+      channelId: "ch-epoch",
+      otherUserId: "peer-1",
+      otherUserName: "Peer",
+      otherUserDiscriminator: "0001",
+      otherUserAvatar: "P",
+      otherUserAvatarVersion: 0,
+      lastMessageAt: "2026-11-01T00:06:00.000Z",
+      lastUnreadSeq: 30,
+    })
+    const ticket = registerInboxProjectionTicket(queryClient, 1, target, onReceipt)
+    activateInboxProjectionTicket(ticket)
+
+    registry.runtime.ws.actions.revokeServerAccess("unrelated-server")
+    registry.runtime.ws.actions.beginChannelMembershipChange("other-server", "unrelated-ch")
+
+    expect(
+      armInboxReadReservationCandidate(queryClient, {
+        channelId: "ch-epoch",
+        lastMessageAt: "2026-11-01T00:06:00.000Z",
+        seq: 30,
+      }),
+    ).toBe(true)
+    expect(onCandidate).toHaveBeenCalledTimes(1)
+
+    expect(promoteInboxReadReservation(lease, 701)).toBe(true)
+    await settleInboxReadReservationGeneration(queryClient, 701, true, "ch-epoch")
+    publishInboxProjectionGenerationTerminal(queryClient, 701, "success")
+    await vi.waitFor(() => expect(onReceipt).toHaveBeenCalledTimes(1))
+    expect(onCandidate).toHaveBeenLastCalledWith(null)
+
+    expect(
+      armInboxReadReservationCandidate(queryClient, {
+        channelId: "ch-epoch",
+        lastMessageAt: "2026-11-01T00:07:00.000Z",
+        seq: 31,
+      }),
+    ).toBe(true)
+    expect(
+      deferFocusedUnreadAttentionReconcile(queryClient, {
+        channelId: "ch-epoch",
+        seq: 31,
+        messageId: "m31",
+      }),
+    ).toBe(true)
+    releaseInboxReadReservationSurface(lease)
+    await vi.waitFor(() => expect(queryClient.invalidateQueries).toHaveBeenCalledTimes(1))
+
+    await registry.cleanup()
+    const retiredCandidate = vi.fn()
+    registerInboxReadReservationSurface(queryClient, "ch-after-retire", retiredCandidate)
+    armInboxReadReservationCandidate(queryClient, {
+      channelId: "ch-after-retire",
+      lastMessageAt: "2026-11-01T00:08:00.000Z",
+      seq: 32,
+    })
+    expect(retiredCandidate).not.toHaveBeenCalled()
+  })
+
 })

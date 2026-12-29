@@ -96,7 +96,7 @@ export function useReactionDetails({
     if (!original) return
     attempted.setState((state) => ({ ...state, ids: new Set([...state.ids, ...unknown]) }))
     const timer = setTimeout(() => {
-      try { original() } catch { return }
+      try { original.assertOwner() } catch { return }
       void refetch({ cancelRefetch: false }).catch(() => undefined)
     }, 100)
     return () => clearTimeout(timer)

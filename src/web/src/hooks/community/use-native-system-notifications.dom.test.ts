@@ -1069,4 +1069,300 @@ describe("current native conversation",()=>{
     },
   )
 
+  it(
+    "keeps mobile push wake, suppression, dismissal, and registration sync alive across mid-session epoch updates",
+    async () => {
+      hookMocks.desktop = false
+      hookMocks.mobile = true
+      let releaseCheckPermission!: (value: "granted") => void
+      hookMocks.mobileCheck
+        .mockResolvedValueOnce("granted")
+        .mockImplementationOnce(
+          () => new Promise<"granted">((resolve) => {
+            releaseCheckPermission = resolve
+          }),
+        )
+      hookMocks.mobileSnapshot.mockResolvedValue({
+        installationId: "11111111-1111-4111-8111-111111111111",
+        platform: "android",
+        providerEnvironment: "production",
+        providerToken: "0123456789abcdef",
+      })
+      hookMocks.mobilePost.mockResolvedValue(undefined)
+      hookMocks.mobileAck.mockResolvedValue(undefined)
+      hookMocks.mobilePeek.mockReset()
+      hookMocks.mobilePeek.mockResolvedValueOnce(null)
+
+      setRoute("/c/channels/server_1/channel_1")
+      const owner = await createCommunityQueryOwner("viewer")
+      const wrapped = ({ children }: PropsWithChildren) =>
+        createElement(
+          CommunityTestProvider,
+          { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
+          createElement(wrapper, null, children),
+        )
+      const rendered = renderOwnedHook(
+        () => {
+          const dismissConv = useNotifications()
+          useNativeSystemNotificationConversationDismissal("viewer", target, true)
+          return dismissConv
+        },
+        { wrapper: wrapped },
+      )
+
+      await waitFor(() => expect(hookMocks.mobilePeek).toHaveBeenCalledTimes(1))
+      await waitFor(() => expect(hookMocks.mobilePost).toHaveBeenCalledTimes(1))
+      expect(presentation({ viewerUserId: "viewer", targetId: "channel_1" })).toBe(true)
+
+      act(() => {
+        owner.registry.runtime.ws.actions.revokeServerAccess("unrelated_server")
+        owner.registry.runtime.ws.actions.beginChannelMembershipChange("server_1", "unrelated_channel")
+        owner.registry.runtime.ws.actions.revokeChannelAccess("server_1", "unrelated_channel_2")
+      })
+
+      expect(presentation({ viewerUserId: "viewer", targetId: "channel_1" })).toBe(true)
+
+      hookMocks.mobileDismissConversation.mockClear()
+      hookMocks.reportClientError.mockClear()
+      hookMocks.mobilePeek
+        .mockResolvedValueOnce({
+          notificationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          messageId: "msg_after_epoch",
+          targetId: "channel_2",
+          viewerUserId: "viewer",
+          serverId: "server_1",
+          seq: 7,
+        })
+        .mockResolvedValueOnce(null)
+
+      act(() => {
+        hookMocks.lifecycleHandlers?.resumed()
+      })
+
+      await waitFor(() => expect(releaseCheckPermission).toBeTypeOf("function"))
+      act(() => {
+        owner.registry.runtime.ws.actions.revokeServerAccess("another_server")
+        releaseCheckPermission("granted")
+      })
+
+      await waitFor(() =>
+        expect(route.navigation.pushImmediate).toHaveBeenCalledWith(
+          "/c/channels/server_1/channel_2?seq=7",
+        ),
+      )
+      await waitFor(() =>
+        expect(hookMocks.mobileAckActivation).toHaveBeenCalledWith(
+          "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        ),
+      )
+      await waitFor(() => expect(hookMocks.mobilePost).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(hookMocks.mobileDismissConversation).toHaveBeenCalled())
+      expect(hookMocks.reportClientError).toHaveBeenCalledWith(
+        "Mobile push activation wake",
+        expect.objectContaining({
+          kind: "mobile_push_wake",
+          code: "navigated",
+        }),
+      )
+      expect(hookMocks.reportClientError).not.toHaveBeenCalledWith(
+        "Mobile push activation wake",
+        expect.objectContaining({ code: "peek_failed" }),
+      )
+
+      rendered.unmount()
+    },
+  )
+
+  it(
+    "keeps desktop and web notification activation, suppression, and dismissal alive across mid-session epoch updates",
+    async () => {
+      for (const platform of ["desktop", "web"] as const) {
+        vi.clearAllMocks()
+        hookMocks.desktop = platform === "desktop"
+        hookMocks.mobile = false
+        consumer.current = null
+        intentRevision = 0
+        setRoute("/c/channels/server_1/channel_1")
+        let desktopWake!: () => void
+        let webHandler!: (
+          data: {
+            viewerUserId: string
+            targetId: string
+            serverId?: string
+            messageId: string
+            seq?: number
+            href: string
+          },
+          reply: (result: { accepted: boolean; reason?: string }) => void,
+        ) => void
+        hookMocks.listen.mockImplementation(async (cb) => {
+          desktopWake = cb
+          return () => undefined
+        })
+        hookMocks.peek.mockResolvedValueOnce(null)
+        hookMocks.ack.mockResolvedValue(undefined)
+        hookMocks.dismissConversation.mockResolvedValue(undefined)
+        hookMocks.webDismissConversation.mockResolvedValue(undefined)
+        hookMocks.webListen.mockImplementation((handler) => {
+          webHandler = handler
+          return () => undefined
+        })
+
+        const owner = await createCommunityQueryOwner("viewer")
+        const wrapped = ({ children }: PropsWithChildren) =>
+          createElement(
+            CommunityTestProvider,
+            { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
+            createElement(wrapper, null, children),
+          )
+        const rendered = renderOwnedHook(
+          () => {
+            useNotifications()
+            useNativeSystemNotificationConversationDismissal("viewer", target, true)
+          },
+          { wrapper: wrapped },
+        )
+
+        if (platform === "desktop") {
+          await waitFor(() => expect(hookMocks.peek).toHaveBeenCalledTimes(1))
+        } else {
+          await waitFor(() => expect(hookMocks.webListen).toHaveBeenCalledTimes(1))
+        }
+
+        act(() => {
+          owner.registry.runtime.ws.actions.revokeServerAccess("other_server")
+          owner.registry.runtime.ws.actions.beginChannelMembershipChange("server_1", "other_channel")
+        })
+
+        expect(presentation({ viewerUserId: "viewer", targetId: "channel_1" })).toBe(true)
+
+        if (platform === "desktop") {
+          hookMocks.peek.mockResolvedValueOnce(activation).mockResolvedValueOnce(null)
+          act(() => {
+            desktopWake()
+          })
+          await waitFor(() =>
+            expect(route.navigation.pushImmediate).toHaveBeenCalledWith(
+              "/c/channels/server_1/channel_1?seq=4",
+            ),
+          )
+          await waitFor(() => expect(hookMocks.ack).toHaveBeenCalledWith(activation.notificationId))
+        } else {
+          const reply = vi.fn()
+          act(() => {
+            webHandler(
+              {
+                viewerUserId: "viewer",
+                targetId: "channel_1",
+                serverId: "server_1",
+                messageId: "message_1",
+                seq: 4,
+                href: "/c/channels/server_1/channel_1?seq=4",
+              },
+              reply,
+            )
+          })
+          expect(reply).toHaveBeenCalledWith({ accepted: true })
+          expect(route.navigation.pushImmediate).toHaveBeenCalledWith(
+            "/c/channels/server_1/channel_1?seq=4",
+          )
+          await waitFor(() =>
+            expect(hookMocks.webDismissConversation).toHaveBeenCalledWith("viewer", "channel_1"),
+          )
+        }
+
+        rendered.unmount()
+      }
+    },
+  )
+
+  it(
+    "still aborts immediately on logout, account switch, offline registry, and unmount with zero peek_failed telemetry",
+    async () => {
+      hookMocks.desktop = false
+      hookMocks.mobile = true
+      hookMocks.mobileCheck.mockResolvedValue("denied")
+      hookMocks.mobilePeek.mockReset()
+      hookMocks.mobilePeek.mockResolvedValueOnce(null)
+
+      setRoute("/c/channels/server_1/channel_1")
+      const owner = await createCommunityQueryOwner("viewer")
+      let activeViewer: string | null = "viewer"
+      owner.registry.bindAuthentication(() => activeViewer, async () => {})
+      owner.registry.confirmAuthentication()
+
+      const wrapped = ({ children }: PropsWithChildren) =>
+        createElement(
+          CommunityTestProvider,
+          { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
+          createElement(wrapper, null, children),
+        )
+      const rendered = renderOwnedHook(
+        () => {
+          useNotifications()
+          useNativeSystemNotificationConversationDismissal("viewer", target, true)
+        },
+        { wrapper: wrapped },
+      )
+
+      await waitFor(() => expect(hookMocks.mobilePeek).toHaveBeenCalledTimes(1))
+      expect(presentation({ viewerUserId: "viewer", targetId: "channel_1" })).toBe(true)
+
+      let resolveStalePeek!: (
+        value: {
+          notificationId: string
+          messageId: string
+          targetId: string
+          viewerUserId: string
+          serverId: string
+          seq: number
+        } | null,
+      ) => void
+      hookMocks.mobilePeek.mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveStalePeek = resolve
+        }),
+      )
+      hookMocks.reportClientError.mockClear()
+
+      act(() => {
+        hookMocks.lifecycleHandlers?.resumed()
+      })
+      await waitFor(() => expect(resolveStalePeek).toBeTypeOf("function"))
+      const retainedPresentation = (
+        window as Window & { alookNativeNotificationPresentationV1?: (value: unknown) => boolean }
+      ).alookNativeNotificationPresentationV1!
+
+      activeViewer = "other_account"
+      expect(retainedPresentation({ viewerUserId: "viewer", targetId: "channel_1" })).toBe(false)
+
+      act(() => {
+        owner.registry.bindAuthentication(() => activeViewer, async () => {})
+      })
+      expect(presentation({ viewerUserId: "viewer", targetId: "channel_1" })).toBeUndefined()
+      expect(retainedPresentation({ viewerUserId: "viewer", targetId: "channel_1" })).toBe(false)
+
+      resolveStalePeek({
+        notificationId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        messageId: "msg_stale",
+        targetId: "channel_2",
+        viewerUserId: "viewer",
+        serverId: "server_1",
+        seq: 9,
+      })
+
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(route.navigation.pushImmediate).not.toHaveBeenCalled()
+      expect(hookMocks.mobileAckActivation).not.toHaveBeenCalled()
+      expect(hookMocks.reportClientError).not.toHaveBeenCalled()
+
+      await owner.registry.cleanup()
+      rendered.unmount()
+      expect(presentation({ viewerUserId: "viewer", targetId: "channel_1" })).toBeUndefined()
+    },
+  )
+
 })

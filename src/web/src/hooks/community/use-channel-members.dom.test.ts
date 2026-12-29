@@ -560,4 +560,50 @@ describe("useChannelMembers", () => {
       }
     },
   )
+
+  it(
+    "keeps channel member search debounce alive across unrelated mid-session channelAccessScopes updates",
+    async () => {
+    vi.useFakeTimers()
+    try {
+      const { useChannelMembers } = await import("./use-channel-members")
+      const owner = await createCommunityQueryOwner()
+      apiFetchMock.mockResolvedValue({
+        members: [],
+        hasMore: false,
+        limit: 50,
+        total: 0,
+      })
+      const wrapper = ({ children }: PropsWithChildren) =>
+        createElement(QueryClientProvider, { client: owner.client }, children)
+      const rendered = renderHook(
+        () => useChannelMembers("ch_search", true, "server_search", "access"),
+        { wrapper },
+      )
+      try {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1)
+        })
+        apiFetchMock.mockClear()
+        act(() => {
+          rendered.result.current.searchMembers("alice")
+        })
+        act(() => {
+          owner.registry.runtime.ws.actions.beginChannelMembershipChange("server_search", "other_ch")
+        })
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(350)
+        })
+        expect(
+          apiFetchMock.mock.calls.some(
+            ([url]) => typeof url === "string" && url.includes("q=alice"),
+          ),
+        ).toBe(true)
+      } finally {
+        rendered.unmount()
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

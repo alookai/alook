@@ -1,5 +1,6 @@
 import { analyticsNowMs, trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import type { MobilePushWakeOutcome } from "@/lib/client-errors"
+import { isAbortError } from "@/lib/errors"
 import {
   releasePushActivationLock,
   runWithAutoReloadBlocker,
@@ -70,16 +71,17 @@ export function createNotificationActivationDrain<
             let activation: Activation | null
             try {
               activation = await deps.peek()
-            } catch {
-              deps.onOutcome?.({
-                source: activeSource,
-                outcome: "peek_failed",
-                durationMs: Math.max(0, analyticsNowMs() - peekStartedAt),
-              })
+            } catch (error) {
+              if (!disposed && !isAbortError(error)) {
+                deps.onOutcome?.({
+                  source: activeSource,
+                  outcome: "peek_failed",
+                  durationMs: Math.max(0, analyticsNowMs() - peekStartedAt),
+                })
+              }
               break
             }
             if (!activation || disposed) {
-              if (!navigatedInPass) releasePushActivationLock()
               break
             }
             if (seen.has(activation.notificationId)) break
@@ -105,7 +107,17 @@ export function createNotificationActivationDrain<
             }
 
             const startedAt = analyticsNowMs()
-            const href = deps.hrefFor(activation)
+            let href: string
+            try {
+              href = deps.hrefFor(activation)
+            } catch (error) {
+              if (disposed || isAbortError(error)) {
+                report(startedAt, "cancelled", "aborted", activeSource, "aborted")
+              } else {
+                report(startedAt, "error", "navigate_failed", activeSource, "navigate_failed")
+              }
+              break
+            }
             const targetId = deps.targetIdFor?.(activation)
             try {
               deps.queueDismiss(activation.notificationId, href, targetId)
@@ -128,8 +140,12 @@ export function createNotificationActivationDrain<
             try {
               deps.navigate(href)
               navigatedInPass = true
-            } catch {
-              report(startedAt, "error", "navigate_failed", activeSource, "navigate_failed")
+            } catch (error) {
+              if (disposed || isAbortError(error)) {
+                report(startedAt, "cancelled", "aborted", activeSource, "aborted")
+              } else {
+                report(startedAt, "error", "navigate_failed", activeSource, "navigate_failed")
+              }
               break
             }
             if (!deps.ack) {
@@ -142,12 +158,17 @@ export function createNotificationActivationDrain<
             }
             try {
               await deps.ack(activation.notificationId)
-            } catch {
-              report(startedAt, "error", "ack_failed", activeSource, "ack_failed")
+            } catch (error) {
+              if (disposed || isAbortError(error)) {
+                report(startedAt, "cancelled", "aborted", activeSource, "aborted")
+              } else {
+                report(startedAt, "error", "ack_failed", activeSource, "ack_failed")
+              }
               break
             }
             report(startedAt, "ok", "navigated", activeSource)
           }
+          if (!navigatedInPass) releasePushActivationLock()
           if (rerun) {
             activeSource = pendingSource ?? activeSource
             pendingSource = undefined
