@@ -307,6 +307,7 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
       virtualizerBridge={virtualizerBridgeProxy}
       capsuleHeight={capsuleHeight}
       scopeKey={controller.scopeKey}
+      active={resolvedProps.active}
       embedded={resolvedProps.embedded}
       ready={timelineReady}
       defaultWide={!resolvedProps.secondary}

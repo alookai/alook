@@ -474,7 +474,7 @@ export const MessageTimelineRail = memo(function MessageTimelineRail({
 
 export const MessageTimelineSlot = memo(function MessageTimelineSlot({
   messages, items, itemsRef, viewerUserId, resolveUserName, botTasksByMessageId, scrollRef, containerRef, virtualizerBridge,
-  capsuleHeight, scopeKey, embedded, ready, defaultWide, onJump, onOpenTask,
+  capsuleHeight, scopeKey, active = true, embedded, ready, defaultWide, onJump, onOpenTask,
 }: {
   messages: readonly Msg[]
   items?: readonly FlatItem[]
@@ -487,6 +487,7 @@ export const MessageTimelineSlot = memo(function MessageTimelineSlot({
   virtualizerBridge?: VirtualizerScrollBridge
   capsuleHeight: number
   scopeKey: string
+  active?: boolean
   embedded?: boolean
   ready: boolean
   defaultWide: boolean
@@ -506,7 +507,7 @@ export const MessageTimelineSlot = memo(function MessageTimelineSlot({
     virtualizerBridge,
     capsuleHeight,
     scopeKey,
-    enabled: breakpoint === "desktop" && !embedded,
+    enabled: active && breakpoint === "desktop" && !embedded,
     ready,
     defaultWide,
     onJump,

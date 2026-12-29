@@ -57,7 +57,6 @@
   border-radius: inherit;
   border: 1px solid var(--oa-glass-border);
   background: var(--oa-glass-bg);
-  backdrop-filter: blur(14px) saturate(135%);
   box-shadow: var(--oa-glass-shadow);
   transition:
     transform 160ms cubic-bezier(0.22, 1, 0.36, 1),

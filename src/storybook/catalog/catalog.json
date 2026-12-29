@@ -8084,7 +8084,8 @@
         "DmRouteSlot",
         "LazyDmRoute",
         "ShellFrameView",
-        "ShellServerRail"
+        "ShellServerRail",
+        "ShellUserBar"
       ],
       "kind": "composition",
       "examples": [

@@ -52,6 +52,8 @@ export function defineUiPerfCheckConfig(config) {
     roots: [...(config.css?.roots ?? [])],
     extraRootHasSelectors: [...(config.css?.extraRootHasSelectors ?? [])],
     hotListSelectorPatterns: [...(config.css?.hotListSelectorPatterns ?? [])],
+    scrollListCardFilePatterns: [...(config.css?.scrollListCardFilePatterns ?? [])],
+    listRowSelectorPatterns: [...(config.css?.listRowSelectorPatterns ?? [])],
     hotListLabel: config.css?.hotListLabel ?? 'hot virtualized list rows',
     legacyNonCompositedKeyframes: [...(config.css?.legacyNonCompositedKeyframes ?? [])],
     legacyNonCompositedTransitions: [...(config.css?.legacyNonCompositedTransitions ?? [])],
@@ -59,6 +61,7 @@ export function defineUiPerfCheckConfig(config) {
   const source = {
     roots: [...(config.source?.roots ?? [])],
     extraRootContainerRefs: [...(config.source?.extraRootContainerRefs ?? [])],
+    listRowFilePatterns: [...(config.source?.listRowFilePatterns ?? [])],
     legacyNonCompositedTransitionClasses: [...(config.source?.legacyNonCompositedTransitionClasses ?? [])],
   }
   const surfaceInventory = {

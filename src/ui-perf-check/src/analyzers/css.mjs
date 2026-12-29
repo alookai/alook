@@ -1,5 +1,12 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
+import {
+  collectGpuCssDeclHazards,
+  LAYOUT_WILL_CHANGE_PROPERTIES,
+  matchesFilePatterns,
+} from './css-gpu-rules.mjs'
+
+export { LAYOUT_WILL_CHANGE_PROPERTIES, matchesFilePatterns }
 
 export function isProductionCssFile(relPath) {
   return !/(?:^|\/)(?:node_modules|dist|\.next|out|test|tests|__tests__|test-runtime|test-integration|e2e|e2e-ui|__mocks__|fixtures|stories)(?:\/|$)|\.(?:test|spec|stories)\.css$/i.test(relPath)
@@ -680,6 +687,9 @@ export function analyzeCssContent(filePath, content, options = {}) {
   const rootHasRe = buildRootHasRegex(options.extraRootHasSelectors ?? [])
   const hotListPatterns = options.hotListSelectorPatterns ?? []
   const hotListLabel = options.hotListLabel ?? 'hot virtualized list rows'
+  const scrollListCardFilePatterns = options.scrollListCardFilePatterns ?? []
+  const listRowSelectorPatterns = options.listRowSelectorPatterns ?? []
+  const isScrollListCardFile = matchesFilePatterns(filePath, scrollListCardFilePatterns)
   const legacyKeyframes = new Set(options.legacyNonCompositedKeyframes ?? [])
   const legacyTransitionBudget =
     options._legacyTransitionBudget instanceof Map
@@ -784,6 +794,18 @@ export function analyzeCssContent(filePath, content, options = {}) {
         ) {
           ruleMaskDecl = decl
         }
+        collectGpuCssDeclHazards({
+          decl,
+          filePath,
+          rule,
+          ruleSelector,
+          isScrollListCardFile,
+          hotListPatterns,
+          listRowSelectorPatterns,
+          matchesSelector: matchesHotListSelector,
+          stripImportantSuffix,
+          hazards,
+        })
         if (decl.property === 'transition' || decl.property === 'transition-property') {
           const props = extractTransitionProperties(decl.property, decl.value)
           const offendingAll = props.filter(p => BROAD_TRANSITION_ALL_PROPS.has(p))

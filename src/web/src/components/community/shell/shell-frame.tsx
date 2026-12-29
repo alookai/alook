@@ -200,6 +200,7 @@ export function ShellFrame(props: ShellFrameProps) {
     onOpenActiveServerNotifications,
     accountId: currentUser.id,
     subscribeRailHrefs: false,
+    subscribeHomeAttention: false,
   })
   const profile = useShellProfileController({
     router: navigation,

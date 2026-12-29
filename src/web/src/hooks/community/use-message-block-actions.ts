@@ -395,10 +395,42 @@ export function clearMermaidSvgCache(): void {
   mermaidSvgCache.clear()
 }
 
+const themeSignatureListeners = new Set<(signature: string) => void>()
+let sharedThemeObserver: MutationObserver | null = null
+let lastObservedThemeSignature: string | null = null
+
 function readThemeSignature(): string {
   if (typeof document === "undefined") return "light"
   const el = document.documentElement
   return `${el.classList.contains("dark") ? "dark" : "light"}:${el.getAttribute("data-color-mode") ?? ""}:${el.getAttribute("data-theme") ?? ""}`
+}
+
+function subscribeThemeSignature(listener: (signature: string) => void): () => void {
+  if (typeof document === "undefined" || typeof MutationObserver === "undefined") {
+    return () => {}
+  }
+  themeSignatureListeners.add(listener)
+  if (!sharedThemeObserver) {
+    lastObservedThemeSignature = readThemeSignature()
+    sharedThemeObserver = new MutationObserver(() => {
+      const next = readThemeSignature()
+      if (next === lastObservedThemeSignature) return
+      lastObservedThemeSignature = next
+      for (const notify of themeSignatureListeners) notify(next)
+    })
+    sharedThemeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "data-color-mode", "data-theme"],
+    })
+  }
+  return () => {
+    themeSignatureListeners.delete(listener)
+    if (themeSignatureListeners.size === 0 && sharedThemeObserver) {
+      sharedThemeObserver.disconnect()
+      sharedThemeObserver = null
+      lastObservedThemeSignature = null
+    }
+  }
 }
 
 export function useMermaidDiagram(
@@ -417,18 +449,11 @@ export function useMermaidDiagram(
       : { key: null, svg: null, error: null }
   ))
 
-  useEffect(() => {
-    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return
-    const observer = new MutationObserver(() => {
-      const next = readThemeSignature()
+  useEffect(() => (
+    subscribeThemeSignature((next) => {
       setThemeSignature((prev) => (prev === next ? prev : next))
     })
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class", "data-color-mode", "data-theme"],
-    })
-    return () => observer.disconnect()
-  }, [])
+  ), [])
 
   useEffect(() => {
     if (!plugin) return

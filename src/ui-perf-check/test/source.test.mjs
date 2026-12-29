@@ -308,3 +308,36 @@ export function DynamicProp({ prop, dur }: { prop: string; dur: string }) {
     [['ts-non-composited-transition-class', ['height']]],
   )
 })
+
+test('catches resting list-row will-change, ! modifiers, negated/false-branch bypasses, and arbitrary layout will-change', () => {
+  const tsx = `
+export function Row({ isDragging, isOpen }: { isDragging: boolean; isOpen: boolean }) {
+  return (
+    <div>
+      <div className={isDragging && "will-change-transform"} />
+      <div className={isDragging ? "will-change-transform" : "opacity-100"} />
+      <div className={!isDragging ? "opacity-100" : "will-change-transform"} />
+      <div className="hover:will-change-transform data-[dragging=true]:will-change-transform" />
+      <div className={!isDragging && "will-change-transform"} />
+      <div className={isDragging ? "opacity-50" : "will-change-opacity"} />
+      <div className={isOpen && "!will-change-transform"} />
+      <div className="will-change-transform! will-change-[transform,height]" />
+    </div>
+  )
+}
+`
+  const res = analyzeSourceContent('ui/sidebar/row.tsx', tsx, {
+    listRowFilePatterns: ['ui/sidebar/'],
+  })
+  assert.deepEqual(
+    res.hazards.map(h => [h.ruleId, h.classToken, h.offendingProperties ?? null]),
+    [
+      ['css-list-row-permanent-will-change', 'will-change-transform', null],
+      ['css-list-row-permanent-will-change', 'will-change-opacity', null],
+      ['css-list-row-permanent-will-change', '!will-change-transform', null],
+      ['css-list-row-permanent-will-change', 'will-change-transform!', null],
+      ['css-will-change-layout-prop', 'will-change-[transform,height]', ['height']],
+      ['css-list-row-permanent-will-change', 'will-change-[transform,height]', null],
+    ],
+  )
+})

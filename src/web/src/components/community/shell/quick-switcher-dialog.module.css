@@ -150,7 +150,6 @@
     0 2px 0 #d4c7ad,
     0 3px 8px rgb(60 45 20 / 12%);
   opacity: 0;
-  will-change: transform, height;
   transition:
     transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
     height 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
@@ -169,6 +168,7 @@
 
 .activeIndicator[data-visible="true"] {
   opacity: 1;
+  will-change: transform;
 }
 
 .activeIndicator[data-instant="true"] {

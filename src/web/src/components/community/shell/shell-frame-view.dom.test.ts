@@ -1537,4 +1537,64 @@ describe("ShellFrameView", () => {
       matchMediaSpy.mockRestore()
     }
   })
+
+  it("isolates live home attention inside ShellServerRail when CommunityDbProvider is mounted", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const registry = createCommunityDbRegistry(client, "user-a")
+    await registry.preload()
+    const { writeCommunityCollectionRows } = await import("@/lib/community-db/write")
+    await writeCommunityCollectionRows(
+      registry,
+      "attentionScopes",
+      [{
+        scopeId: "dm-live",
+        channelId: "dm-live",
+        serverId: null,
+        parentChannelId: null,
+        ordinaryUnread: true,
+        lastUnreadSeq: 3,
+        lastAttentionSeq: 3,
+        attentionCount: 4,
+      }],
+      (row) => row.scopeId,
+    )
+    const baseProps = {
+      ...extensionProps,
+      breakpoint: "desktop" as const,
+      routeCommitted: true,
+      rail: {
+        ...rail,
+        railProps: {
+          ...rail.railProps,
+          servers: [],
+          homeUnread: false,
+          homeUnreadCount: 0,
+        },
+      },
+      inbox,
+      profile,
+      sidebar: () => createElement("sidebar-content"),
+      checkpoint: committedCheckpoint("/c/channels/s1/c1", "detail"),
+    }
+    const view = render(createElement(
+      QueryClientProvider,
+      { client },
+      createElement(
+        CommunityDbProvider,
+        { registry },
+        createElement(ShellFrameView, baseProps, createElement("main", null, "Channel")),
+      ),
+    ))
+    try {
+      await waitFor(() => {
+        const latest = latestProps(mocks.railProps)
+        expect(latest.homeUnread).toBe(true)
+        expect(latest.homeUnreadCount).toBe(4)
+      })
+    } finally {
+      view.unmount()
+      await registry.cleanup()
+      client.clear()
+    }
+  })
 })

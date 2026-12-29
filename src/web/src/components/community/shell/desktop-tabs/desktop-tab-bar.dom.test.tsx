@@ -17,8 +17,16 @@ const host = vi.hoisted(() => ({
 vi.mock("@/hooks/use-desktop-window-chrome", () => ({ useDesktopWindowChrome: host.chrome }))
 vi.mock("@/hooks/community/use-desktop-tabs", () => ({ useDesktopTabs: host.tabs }))
 vi.mock("@/lib/community-db/projections", () => ({
-  useCanonicalChannelsById: () => host.channels, useCanonicalServersById: () => new Map(),
-  useDmProjection: () => host.dms, useAttentionScopes: () => [],
+  useChannelsByIds: (ids: readonly string[], enabled = true) => {
+    if (!enabled || ids.length === 0) return new Map()
+    return new Map(ids.flatMap((id) => {
+      const row = host.channels.get(id)
+      return row ? [[id, row]] : []
+    }))
+  },
+  useServersByIds: () => new Map(),
+  useDmProjection: () => host.dms,
+  useAttentionScopesByIds: () => new Map(),
 }))
 
 const SAMPLE_TABS: readonly DesktopTabViewItem[] = [

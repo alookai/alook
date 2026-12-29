@@ -832,4 +832,61 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
     expect(previewPill.getAttribute("aria-label")).toContain("held by Lin")
     view.unmount()
   })
+
+  it("disables MessageTimelineSlot when active is false and renders ticks when active is true", () => {
+    function SlotHarness({ active }: { active?: boolean }) {
+      const scrollRef = useRef<HTMLDivElement | null>(null)
+      const containerRef = useRef<HTMLDivElement | null>(null)
+      const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }))
+      const items = toFlatItems(SAMPLE_MESSAGES)
+      const [bridge] = useState(() => createBridge({ current: items.length - 1 }, items.length))
+      return (
+        <QueryClientProvider client={queryClient}>
+          <MessageOverlayHostProvider scrollRef={scrollRef}>
+            <div
+              ref={(node) => {
+                if (node) {
+                  Object.defineProperty(node, "clientWidth", { configurable: true, value: 720 })
+                  Object.defineProperty(node, "clientHeight", { configurable: true, value: 640 })
+                }
+                containerRef.current = node
+              }}
+            >
+              <div
+                ref={(node) => {
+                  if (node) {
+                    Object.defineProperty(node, "clientHeight", { configurable: true, value: 640 })
+                    Object.defineProperty(node, "scrollHeight", { configurable: true, value: 2000 })
+                  }
+                  scrollRef.current = node
+                }}
+              />
+              <MessageTimelineSlot
+                messages={SAMPLE_MESSAGES}
+                items={items}
+                viewerUserId="u-me"
+                scrollRef={scrollRef}
+                containerRef={containerRef}
+                virtualizerBridge={bridge}
+                capsuleHeight={40}
+                scopeKey="channel:slot-active"
+                active={active}
+                ready={true}
+                defaultWide={true}
+                onJump={vi.fn()}
+              />
+            </div>
+          </MessageOverlayHostProvider>
+        </QueryClientProvider>
+      )
+    }
+
+    const inactiveView = renderCommunity(<SlotHarness active={false} />)
+    expect(getTicks(inactiveView.container)).toHaveLength(0)
+    inactiveView.unmount()
+
+    const activeView = renderCommunity(<SlotHarness active={true} />)
+    expect(getTicks(activeView.container).length).toBeGreaterThan(0)
+    activeView.unmount()
+  })
 })

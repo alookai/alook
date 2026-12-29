@@ -15,17 +15,20 @@ import { serverRailTopOrder, sortServerRailRows, notifLevelDisplay, resolveServe
 import { applyLiveBotRuntimeToProfile } from "@/lib/community/bots/bot-activity-status"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import {
-  applyDmLivePresence,
   mergeProfilesWithLiveOverlay,
   useDmLivePresence,
   useProfilesLiveOverlay,
   useSingleProfileLive,
 } from "./profile-live-overlay"
-import { projectForumSidebarStructure, applyForumSidebarAttention, projectCommunityAttention, projectDmAttention, supportsSidebarThreads } from "@/lib/community/channels/forum-sidebar"
+import { projectDmRows } from "./dm-projection"
+import {
+  projectForumSidebarStructure,
+  applyForumSidebarAttention,
+  projectCommunityAttention,
+  supportsSidebarThreads,
+} from "@/lib/community/channels/forum-sidebar"
 import { avatarInitial } from "@/lib/community/media/avatar"
-import { readCommunityProfile } from "@/lib/community/social/profile-read"
-import { formatGroupDmDisplayName, type CommunityProfile, type DM, type GroupDmMemberPreview } from "@/lib/community/models/people"
-import { sortDmsByActivity } from "@/lib/community/channels/dm-order"
+import type { CommunityProfile } from "@/lib/community/models/people"
 import type { Category, CommunityFolder, NavigationServer } from "@/lib/community/models/navigation"
 import type { Msg } from "@/lib/community/models/message"
 import { presentCanonicalMessage } from "@/lib/community/messages/message-wire"
@@ -185,13 +188,15 @@ function useViewerServerMembershipRows(viewerId: string | null | undefined) {
 function useFolderRows() { return useCollectionRows("folders") }
 function useFolderItemRows() { return useCollectionRows("folderItems") }
 function useNotificationSettingRows() { return useCollectionRows("notificationSettings") }
-function useChannelMembershipRows(channelIds?: readonly string[]) {
+function useChannelMembershipRows(channelIds?: readonly string[], enabled = true) {
   const stableIds = useStableIds(channelIds)
-  return useCollectionRows(
+  const active = enabled && (stableIds === undefined || stableIds.length > 0)
+  return useCollectionQuery(
     "channelMemberships",
     ({ row }) => stableIds === undefined ? eq(1, 1) : inArray(row.channelId, [...stableIds]),
+    active,
     ["by-channels", stableIds === undefined ? "__all__" : stableIds.join("\0")],
-  )
+  ).data
 }
 
 export function useServerRailStructure() {
@@ -387,13 +392,32 @@ export function useServerTreeProjection(serverId: string | null) {
   }, [structure, attention, serverId])
 }
 
-export function useDmProjection(options?: { includePresence?: boolean }) {
+export function useDmProjection(options?: {
+  includePresence?: boolean
+  includeAttention?: boolean
+  channelIds?: readonly string[]
+  enabled?: boolean
+}) {
   const includePresence = options?.includePresence ?? true
+  const includeAttention = options?.includeAttention ?? true
+  const enabled = options?.enabled ?? true
+  const scopedIds = useStableIds(options?.channelIds)
+  const scoped = options?.channelIds !== undefined
+  const active = enabled && (!scoped || (scopedIds?.length ?? 0) > 0)
   const registry = useOptionalCommunityDbRegistry()
   const previewProfiles = useCommunityPreviewProfiles()
-  const channels = useCollectionRows("channels", ({ row }) => inArray(row.type, ["dm", "group_dm"]), ["dm-types"])
+  const channels = useCollectionQuery(
+    "channels",
+    ({ row }) => (
+      scoped
+        ? inArray(row.id, [...(scopedIds ?? [])])
+        : inArray(row.type, ["dm", "group_dm"])
+    ),
+    active,
+    scoped ? ["dm-by-ids", (scopedIds ?? []).join("\0")] : ["dm-types"],
+  ).data
   const channelIds = useMemo(() => (channels ?? []).map((channel) => channel.id), [channels])
-  const channelMemberships = useChannelMembershipRows(channelIds)
+  const channelMemberships = useChannelMembershipRows(channelIds, active && channelIds.length > 0)
   const peerUserIds = useMemo(() => {
     const seen = new Set<string>()
     const result: string[] = []
@@ -419,106 +443,44 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
     return result
   }, [channelMemberships, channels, registry?.accountId])
   const stablePeerUserIds = useStableIds(peerUserIds) ?? []
-  const profiles = useCollectionQuery("profiles", ({ row }) => inArray(row.id, [...stablePeerUserIds]), true, ["by-ids", stablePeerUserIds.join("\0")]).data
-  const friendships = useFriendshipRows()
-  const livePresence = useDmLivePresence(registry, includePresence && !previewProfiles, stablePeerUserIds)
-  const attention = useDmAttentionScopes()
+  const profiles = useCollectionQuery(
+    "profiles",
+    ({ row }) => inArray(row.id, [...stablePeerUserIds]),
+    active && stablePeerUserIds.length > 0,
+    ["by-ids", stablePeerUserIds.join("\0")],
+  ).data
+  const friendships = useFriendshipRows(undefined, active)
+  const livePresence = useDmLivePresence(registry, active && includePresence && !previewProfiles, stablePeerUserIds)
+  const attention = useDmAttentionScopes(active && includeAttention)
   return useMemo(() => {
+    if (!active) return undefined
     const viewerId = registry?.accountId
-    if (!viewerId || !channels || !channelMemberships || (!profiles && !previewProfiles)) return undefined
-    const blockedIds = new Set(friendships.filter((row) => row.kind === "blocked").map((row) => row.userId))
-    const acceptedFriendIds = new Set(
-      friendships.filter((row) => row.kind === "accepted" && !blockedIds.has(row.userId)).map((row) => row.userId),
-    )
-    const isDmVisibleBot = (raw: CommunityProfile | undefined) =>
-      raw?.kind === "bot" && (isViewerOwnedBotProfile(raw, viewerId) || acceptedFriendIds.has(raw.id))
-    const peerByChannelId = new Map<string, string>()
-    const accessUsersByChannelId = new Map<string, string[]>()
-    for (const membership of channelMemberships) {
-      if (membership.relation !== "access") continue
-      let list = accessUsersByChannelId.get(membership.channelId)
-      if (!list) {
-        list = []
-        accessUsersByChannelId.set(membership.channelId, list)
-      }
-      list.push(membership.userId)
-      if (membership.userId !== viewerId && !peerByChannelId.has(membership.channelId)) {
-        peerByChannelId.set(membership.channelId, membership.userId)
-      }
-    }
-    const dmAttention = projectDmAttention(attention)
-    const profileById = new Map<string, CommunityProfile>(
-      previewProfiles
-        ? [...previewProfiles.entries()]
-        : (profiles ?? []).map((profile) => [profile.id, { ...profile, id: profile.id }]),
-    )
-    if (!previewProfiles && livePresence) {
-      applyDmLivePresence(profileById, livePresence, viewerId)
-    }
-    return sortDmsByActivity(channels
-      .filter((channel) => channel.type === "dm" || channel.type === "group_dm")
-      .flatMap((channel): DM[] => {
-        const lastUnreadSeq = dmAttention.lastUnreadSeqByChannelId.get(channel.id)
-        const unread = channel.type === "group_dm"
-          ? dmAttention.unreadChannelIds.has(channel.id)
-          : dmAttention.directUnreadChannelIds.has(channel.id)
-        if (channel.type === "group_dm") {
-          const accessUsers = accessUsersByChannelId.get(channel.id) ?? []
-          const previewIds = channel.memberPreviewIds && channel.memberPreviewIds.length > 0
-            ? channel.memberPreviewIds
-            : accessUsers.slice(0, 4)
-          const memberPreviews: GroupDmMemberPreview[] = previewIds.map((userId) => {
-            const raw = profileById.get(userId)
-            const profile = readCommunityProfile(raw, userId)
-            return {
-              id: userId,
-              name: profile.name,
-              avatar: profile.avatar,
-              avatarVersion: profile.avatarVersion,
-              kind: isDmVisibleBot(raw) ? "bot" : "human",
-            }
-          })
-          const displayName = formatGroupDmDisplayName(channel.name, memberPreviews)
-          const memberCount = channel.memberCount ?? Math.max(accessUsers.length, memberPreviews.length)
-          return [{
-            id: channel.id,
-            userId: "",
-            kind: "group_dm",
-            name: displayName,
-            discriminator: "",
-            avatar: avatarInitial(displayName),
-            avatarVersion: 0,
-            creatorId: channel.creatorId ?? null,
-            memberCount,
-            memberPreviews,
-            status: "offline",
-            preview: channel.preview ?? "",
-            ...(channel.lastMessageAt ?? channel.createdAt ? { activityAt: channel.lastMessageAt ?? channel.createdAt } : {}),
-            ...(channel.pinnedAt ? { pinnedAt: channel.pinnedAt } : {}),
-            unread,
-            ...(lastUnreadSeq !== undefined ? { lastUnreadSeq } : {}),
-          }]
-        }
-        const peerUserId = peerByChannelId.get(channel.id)
-        if (!peerUserId) return []
-        const rawProfile = profileById.get(peerUserId)
-        if (!rawProfile) return []
-        const profile = readCommunityProfile(rawProfile, peerUserId)
-        return [{
-          ...profile,
-          id: channel.id,
-          userId: peerUserId,
-          kind: "dm",
-          peerKind: isDmVisibleBot(rawProfile) ? "bot" : "human",
-          status: profile.presence,
-          preview: channel.preview ?? "",
-          ...(channel.lastMessageAt ? { activityAt: channel.lastMessageAt } : {}),
-          ...(channel.pinnedAt ? { pinnedAt: channel.pinnedAt } : {}),
-          unread,
-          ...(lastUnreadSeq !== undefined ? { lastUnreadSeq } : {}),
-        }]
-      }))
-  }, [attention, registry, channels, channelMemberships, profiles, previewProfiles, friendships, livePresence])
+    const resolvedMemberships = channelIds.length === 0 ? [] : channelMemberships
+    const resolvedProfiles = stablePeerUserIds.length === 0 ? [] : profiles
+    if (!viewerId || !channels || !resolvedMemberships || (!resolvedProfiles && !previewProfiles)) return undefined
+    return projectDmRows({
+      viewerId,
+      channels,
+      memberships: resolvedMemberships,
+      profiles: resolvedProfiles,
+      previewProfiles,
+      friendships,
+      livePresence,
+      attention,
+    })
+  }, [
+    active,
+    attention,
+    channelIds.length,
+    channelMemberships,
+    channels,
+    friendships,
+    livePresence,
+    previewProfiles,
+    profiles,
+    registry,
+    stablePeerUserIds.length,
+  ])
 }
 
 export function useRouteChannelProjection(channelId: string | null) {
@@ -587,6 +549,37 @@ export function useFriendshipRows(ids?: readonly string[], enabled = true) {
 }
 
 export function useCanonicalServersById(): ReadonlyMap<string, ServerRow> { return useCollectionById("servers") }
+
+export function useServersByIds(serverIds: readonly string[], enabled = true): ReadonlyMap<string, ServerRow> {
+  const stableIds = useStableIds(serverIds) ?? []
+  const { data } = useCollectionQuery(
+    "servers",
+    ({ row }) => inArray(row.id, [...stableIds]),
+    enabled && stableIds.length > 0,
+    ["by-ids", stableIds.join("\0")],
+  )
+  return useMemo(() => new Map((data ?? []).map((row) => [row.id, row])), [data])
+}
+
+export function useAttentionScopesByIds(
+  scopeIds: readonly string[],
+  enabled = true,
+): ReadonlyMap<string, AttentionScopeRow> {
+  const stableIds = useStableIds(scopeIds) ?? []
+  const { data } = useCollectionQuery(
+    "attentionScopes",
+    ({ row }) => inArray(row.scopeId, [...stableIds]),
+    enabled && stableIds.length > 0,
+    ["by-ids", stableIds.join("\0")],
+  )
+  return useMemo(() => {
+    const map = new Map<string, AttentionScopeRow>()
+    for (const row of data ?? []) {
+      if ((row as { kind?: string }).kind !== "work_thread") map.set(row.scopeId, row)
+    }
+    return map
+  }, [data])
+}
 
 export function materializeCanonicalMessage(
   transport: Pick<Msg, "id">,

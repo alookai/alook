@@ -51,6 +51,7 @@ type Options = Pick<
   projectedActiveServerId: string | undefined
   accountId?: string
   subscribeRailHrefs?: boolean
+  subscribeHomeAttention?: boolean
 }
 
 export function useShellRailController({
@@ -66,12 +67,13 @@ export function useShellRailController({
   onOpenActiveServerNotifications,
   accountId,
   subscribeRailHrefs = true,
+  subscribeHomeAttention = true,
 }: Options) {
   const communityDb = useOptionalCommunityDbRegistry()
   const origin = useCommunityMutationOrigin()
   const serversQuery = useServers()
   const foldersQuery = useFolders()
-  const homeAttention = useHomeRailAttentionProjection()
+  const homeAttention = useHomeRailAttentionProjection(subscribeHomeAttention)
   const servers = serversQuery.servers
   const folders = foldersQuery.folders
   const hasLiveServers = servers.length > 0 || serversQuery.data !== undefined || !accountId

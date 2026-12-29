@@ -4,8 +4,10 @@ import ts from 'typescript'
 import {
   buildAllowlistBudget,
   extractTransitionProperties,
+  matchesFilePatterns,
   NON_COMPOSITED_TRANSITION_PROPERTIES,
 } from './css.mjs'
+import { inspectWillChangeClassItem } from './source-will-change.mjs'
 
 export function isProductionUiSourceFile(relPath) {
   return !/(?:^|\/)(?:node_modules|dist|\.next|out|test|tests|__tests__|test-runtime|test-integration|e2e|e2e-ui|__mocks__|fixtures|stories)(?:\/|$)|\.(?:test|spec|dom\.test|stories|d)\.[cm]?[jt]sx?$/i.test(relPath)
@@ -621,6 +623,7 @@ export function analyzeSourceContent(filePath, content, options = {}) {
 
   const hazards = []
   const seenClassHazards = new Set()
+  const isListRowFile = matchesFilePatterns(filePath, options.listRowFilePatterns ?? [])
   const mutationObservers = []
   const resizeObservers = []
   const layoutReadSites = []
@@ -840,19 +843,20 @@ export function analyzeSourceContent(filePath, content, options = {}) {
     if (ts.isJsxAttribute(node) && node.name.getText() === 'className' && node.initializer) {
       const classStrings = []
       collectClassStringsFromExpr(node.initializer, classStrings)
-      inspectClassStrings(filePath, sf, classStrings, hazards, seenClassHazards)
+      inspectClassStrings(filePath, sf, classStrings, hazards, seenClassHazards, isListRowFile)
     } else if (ts.isCallExpression(node) && /^(?:cva|cn|clsx|twMerge)$/.test(node.expression.getText())) {
       const classStrings = []
       for (const arg of node.arguments) collectClassStringsFromExpr(arg, classStrings)
-      inspectClassStrings(filePath, sf, classStrings, hazards, seenClassHazards)
+      inspectClassStrings(filePath, sf, classStrings, hazards, seenClassHazards, isListRowFile)
     } else if (
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
       /(?:CLASS|STYLE|BASE|ICON|BUTTON|PILL)/i.test(node.name.text) &&
-      node.initializer &&
-      (ts.isStringLiteral(node.initializer) || ts.isNoSubstitutionTemplateLiteral(node.initializer))
+      node.initializer
     ) {
-      inspectClassStrings(filePath, sf, [{ node: node.initializer, text: node.initializer.text }], hazards, seenClassHazards)
+      const classStrings = []
+      collectClassStringsFromExpr(node.initializer, classStrings)
+      inspectClassStrings(filePath, sf, classStrings, hazards, seenClassHazards, isListRowFile)
     }
 
     ts.forEachChild(node, visit)
@@ -879,7 +883,7 @@ export function analyzeSourceContent(filePath, content, options = {}) {
   }
 }
 
-function inspectClassStrings(filePath, sf, classStrings, hazards, seen) {
+function inspectClassStrings(filePath, sf, classStrings, hazards, seen, isListRowFile = false) {
   for (const item of classStrings) {
     const line = lineOf(sf, item.node)
     for (const match of item.text.matchAll(TAILWIND_TRANSITION_ALL_RE)) {
@@ -897,6 +901,7 @@ function inspectClassStrings(filePath, sf, classStrings, hazards, seen) {
         reason: `Tailwind "${token}" transitions all CSS properties including layout geometry (width/height/top/left/margin/padding) on unrelated reflows; specify explicit properties instead.`,
       })
     }
+    inspectWillChangeClassItem({ filePath, item, line, hazards, seen, isListRowFile })
   }
 }
 

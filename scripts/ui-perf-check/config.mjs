@@ -159,6 +159,20 @@ export const alookConfig = defineUiPerfCheckConfig({
       '[data-community-message-body]',
       '[data-streamdown=',
     ],
+    scrollListCardFilePatterns: [
+      'src/web/src/components/community/messages/media/',
+      'src/web/src/components/community/messages/cards/',
+      /src\/web\/src\/components\/community\/messages\/.*card.*\.css$/i,
+    ],
+    listRowSelectorPatterns: [
+      '[data-index]',
+      '[data-channel-tree-row]',
+      '[data-message-list-content]',
+      'sidebar-thread-row',
+      'following-bots-working-bar',
+      'dm-row',
+      'list-row',
+    ],
     hotListLabel: 'hot virtualized message rows',
     legacyNonCompositedKeyframes: [],
     legacyNonCompositedTransitions: [
@@ -225,6 +239,11 @@ export const alookConfig = defineUiPerfCheckConfig({
   },
   source: {
     roots: ['src/web/src'],
+    listRowFilePatterns: [
+      'src/web/src/components/community/channels/sidebar/',
+      'src/web/src/components/community/channels/dm/',
+      'src/web/src/components/community/messages/list/',
+    ],
     extraRootContainerRefs: [
       'shellBodyRef.current',
       'shellRef.current',
