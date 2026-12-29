@@ -962,8 +962,9 @@ test("public marketing, comparison, agent, and tool routes keep zero horizontal 
       const geom = await page.evaluate(() => {
         const vw = window.innerWidth
         const vh = window.innerHeight
-        const header = document.querySelector("header")
         const h1 = document.querySelector("main h1") ?? document.querySelector("h1")
+        const header = Array.from(document.querySelectorAll("header"))
+          .find((el) => (!h1 || !el.contains(h1)) && el.getBoundingClientRect().height > 0) ?? null
         const headerB = header?.getBoundingClientRect() ?? null
         const h1B = h1?.getBoundingClientRect() ?? null
         const foldActions = Array.from(document.querySelectorAll("main a, main button"))

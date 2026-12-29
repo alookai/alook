@@ -8,6 +8,7 @@ export type ChannelSwitchTarget = "warm" | "cold"
 export type ChannelSwitchSurface = "channel" | "dm" | "forum" | "server" | "desktop_tab"
 
 function hasSettledQueryData(queryClient: QueryClient, queryKey: readonly unknown[]): boolean {
+  if (typeof queryClient.getQueryCache !== "function") return false
   return queryClient
     .getQueryCache()
     .findAll({ queryKey })
@@ -38,7 +39,7 @@ function buildChannelSwitchMeta(
   channelId: string,
   options?: { kind?: "channel" | "dm" | "forum"; registry?: CommunityDbRegistry | null },
 ) {
-  const isForum = options?.registry?.collections.channels.get(channelId)?.type === "forum"
+  const isForum = options?.registry?.collections?.channels?.get(channelId)?.type === "forum"
   const kind = options?.kind ?? (isForum ? "forum" : undefined)
   const resolvedSurface = surface === "channel" && kind === "forum" ? "forum" : surface
   return {

@@ -242,12 +242,14 @@ it("arms warm/cold channel.switch telemetry on DM pick and wires MeSidebar navig
       surface: "dm",
       target: "cold",
       matchId: "dm-cold",
+      preservePointerDown: true,
     })
     props.onPickDm("dm-warm")
     expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", {
       surface: "dm",
       target: "warm",
       matchId: "dm-warm",
+      preservePointerDown: true,
     })
     startSpy.mockClear()
     props.onPickDm("dm-a")
