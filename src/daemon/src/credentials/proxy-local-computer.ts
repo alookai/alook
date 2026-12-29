@@ -386,10 +386,12 @@ async function handleRemoteBinaryTransfer(params: {
   const isFenced = (): boolean => Boolean(assertWriteAlive && !assertWriteAlive());
   const op = mode === "pull" ? "readFile" : "writeFile";
   const route = `local.computer.file_${mode}`;
-  const checkResp = async (result: ComputerHttpResult): Promise<ComputerHttpResult> =>
-    (await scanLocalPiiResponse(
+  const checkResp = async (result: ComputerHttpResult): Promise<ComputerHttpResult | null> => {
+    const blocked = await scanLocalPiiResponse(
       result.body, piiProxy, reg.agentId, route, params.log, params.onPiiError, false, isFenced,
-    )) ?? result;
+    );
+    return isFenced() ? null : (blocked ?? result);
+  };
   const common = validateRemoteTransferCommon(op, stepParams, params.serverBaseUrl);
   if (!common.ok) return common.result;
 
@@ -397,6 +399,7 @@ async function handleRemoteBinaryTransfer(params: {
     try {
       await resolveTransferDestination(stepParams.saveTo, "saveTo", "readFile", { sourceFilename: sanitizeTransferFilename(common.remotePath), mkdirp: common.mkdirp });
     } catch (err) {
+      if (isFenced()) return null;
       return errorToHttpResult(err);
     }
     if (isFenced()) return null;
@@ -404,6 +407,8 @@ async function handleRemoteBinaryTransfer(params: {
     if (isFenced()) return null;
     if (!ticketRes.ok) return normalizeTransferRpcError(ticketRes, "transfer ticket unavailable", remoteMachineId);
     const { ticket } = ticketRes;
+    const cleanupPullBlob = (): Promise<void> =>
+      deleteTransferBlobBestEffort(common.serverBaseUrl, ticket.transferId, ticket.downloadToken, fetchBlob);
     const keyMat = generateTransferKey();
     const rpcRes = await remoteTunnel.sendTunnelRpc(remoteMachineId, reg, {
       kind: "file_pull",
@@ -411,16 +416,16 @@ async function handleRemoteBinaryTransfer(params: {
       transfer: { transferId: ticket.transferId, uploadToken: ticket.uploadToken, ...keyMat, maxBytes: ticket.maxBytes },
     });
     if (isFenced()) {
-      await deleteTransferBlobBestEffort(common.serverBaseUrl, ticket.transferId, ticket.downloadToken, fetchBlob);
+      await cleanupPullBlob();
       return null;
     }
     if (rpcRes.status !== 200) {
-      void deleteTransferBlobBestEffort(common.serverBaseUrl, ticket.transferId, ticket.downloadToken, fetchBlob);
+      void cleanupPullBlob();
       return checkResp(normalizeTransferRpcError(rpcRes, "remote file pull failed", remoteMachineId));
     }
     const s = isPlainObject(rpcRes.body) && isPlainObject(rpcRes.body.success) ? rpcRes.body.success : null;
     if (!s || typeof s.path !== "string" || typeof s.bytes !== "number" || !Number.isInteger(s.bytes) || s.bytes < 0 || typeof s.sha256 !== "string") {
-      void deleteTransferBlobBestEffort(common.serverBaseUrl, ticket.transferId, ticket.downloadToken, fetchBlob);
+      void cleanupPullBlob();
       return { status: 502, body: { error: "remote machine returned invalid file pull metadata", code: "verification_failed" } };
     }
     try {
@@ -437,17 +442,21 @@ async function handleRemoteBinaryTransfer(params: {
         );
       }
       if (isFenced()) {
-        await deleteTransferBlobBestEffort(common.serverBaseUrl, ticket.transferId, ticket.downloadToken, fetchBlob);
+        await cleanupPullBlob();
         return null;
       }
       if (piiProxy) {
         await checkTextsForPii(piiProxy, reg.agentId, [s.path]);
+        if (isFenced()) {
+          await cleanupPullBlob();
+          return null;
+        }
         await scanAttachmentForPii(piiProxy, reg.agentId, {
           bytes: plaintext,
           filename: sanitizeTransferFilename(s.path),
         });
         if (isFenced()) {
-          await deleteTransferBlobBestEffort(common.serverBaseUrl, ticket.transferId, ticket.downloadToken, fetchBlob);
+          await cleanupPullBlob();
           return null;
         }
       }
@@ -455,7 +464,7 @@ async function handleRemoteBinaryTransfer(params: {
       if (isFenced()) return null;
       return { status: 200, body: { success: { path: s.path, savedTo: written.path, bytes: written.bytesWritten, sha256: s.sha256 } } };
     } catch (err) {
-      await deleteTransferBlobBestEffort(common.serverBaseUrl, ticket.transferId, ticket.downloadToken, fetchBlob);
+      await cleanupPullBlob();
       if (isFenced()) return null;
       if (err instanceof PiiError) {
         logPiiFailure(err, { botId: reg.agentId, route: "local.computer.file_pull", log: params.log });
@@ -514,12 +523,11 @@ async function handleRemoteBinaryTransfer(params: {
         await deleteTransferBlobBestEffort(common.serverBaseUrl, uploaded.transferId, uploaded.uploadToken, fetchBlob);
       }
       if (isFenced()) return null;
-      const errResp = await checkResp(normalizeTransferRpcError(rpcRes, "remote file push failed", remoteMachineId));
-      return isFenced() ? null : errResp;
+      return checkResp(normalizeTransferRpcError(rpcRes, "remote file push failed", remoteMachineId));
     }
     if (isFenced()) return null;
     const s = isPlainObject(rpcRes.body) && isPlainObject(rpcRes.body.success) ? rpcRes.body.success : null;
-    const okResp = await checkResp({
+    return checkResp({
       status: 200,
       body: {
         success: {
@@ -530,7 +538,6 @@ async function handleRemoteBinaryTransfer(params: {
         },
       },
     });
-    return isFenced() ? null : okResp;
   } catch (err) {
     if (uploaded) {
       await deleteTransferBlobBestEffort(common.serverBaseUrl, uploaded.transferId, uploaded.uploadToken, fetchBlob);

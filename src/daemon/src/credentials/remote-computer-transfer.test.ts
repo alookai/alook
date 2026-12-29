@@ -1349,6 +1349,103 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
         expect(env.deletes).toContain(tidOf(12));
         expect(onPiiError).not.toHaveBeenCalled();
       }
+
+      // 13. Round 14 R3 P1: pull non-200 RPC error fenced during checkResp PII scan returns 403 bot_inactive.
+      {
+        const env = makeBlobEnv();
+        let alive = true;
+        let rpcReturned = false;
+        const res = await runRoute({
+          body: { op: "pull", params: { path: "/remote/in.bin", saveTo: path.join(workDir, "err-pull.bin") } },
+          remoteTunnel: {
+            requestTransferTicket: async () => ticket(13),
+            sendTunnelRpc: async () => {
+              rpcReturned = true;
+              return { status: 500, body: { error: "remote read failed", code: "helper_unavailable" } };
+            },
+          },
+          fetchBlob: env.fetchBlob,
+          piiProxy: {
+            filterWithResult: async (_s: string, text: string) => {
+              if (rpcReturned) alive = false;
+              return { text, blocked: false, triggeredFilters: [] };
+            },
+            local: () => [],
+          } as unknown as PiiProxy,
+          isAlive: () => alive,
+        });
+        expect(res.status).toBe(403);
+        expect(res.body).toMatchObject({ code: "bot_inactive" });
+        expect(env.deletes).toContain(tidOf(13));
+      }
+
+      // 14. Round 14 R3: pull fenced during checkTextsForPii (before scanAttachmentForPii) and during
+      //     scanAttachmentForPii both delete R2 blob, skip disk write, and return 403.
+      for (const [idx, tripOnPostCall] of [[14, 1], [15, 2]] as const) {
+        const env = makeBlobEnv();
+        let alive = true;
+        let rpcDone = false;
+        let postCalls = 0;
+        const pullDest = path.join(workDir, `never-pii-${idx}.bin`);
+        const pullBytes = Buffer.from("pulled-pii-body", "utf8");
+        const res = await runRoute({
+          body: { op: "pull", params: { path: "/remote/in.bin", saveTo: pullDest } },
+          remoteTunnel: {
+            requestTransferTicket: async () => ticket(idx),
+            sendTunnelRpc: async (_m, _r, inner) => {
+              const t = (inner as { transfer: Parameters<typeof sealAndUploadBlob>[1] }).transfer;
+              await sealAndUploadBlob("http://blob.local", t, pullBytes, env.fetchBlob);
+              rpcDone = true;
+              return {
+                status: 200,
+                body: {
+                  success: {
+                    path: "/remote/in.bin",
+                    bytes: pullBytes.byteLength,
+                    sha256: sha256Hex(pullBytes),
+                  },
+                },
+              };
+            },
+          },
+          fetchBlob: env.fetchBlob,
+          piiProxy: {
+            filterWithResult: async (_s: string, text: string) => {
+              if (rpcDone) {
+                postCalls += 1;
+                if (postCalls === tripOnPostCall) alive = false;
+              }
+              return { text, blocked: false, triggeredFilters: [] };
+            },
+            local: () => [],
+          } as unknown as PiiProxy,
+          isAlive: () => alive,
+        });
+        expect(res.status).toBe(403);
+        expect(env.deletes).toContain(tidOf(idx));
+        expect(fs.existsSync(pullDest)).toBe(false);
+      }
+
+      // 15. Round 14 R3: push upload/RPC catch when fenced deletes uploaded R2 blob and returns 403.
+      {
+        const env = makeBlobEnv();
+        let alive = true;
+        const res = await runRoute({
+          body: { op: "push", params: { path: "/remote/out.bin", fromPath: srcFile } },
+          remoteTunnel: {
+            requestTransferTicket: async () => ticket(16),
+            sendTunnelRpc: async () => {
+              alive = false;
+              throw new Error("tunnel disconnected mid-push");
+            },
+          },
+          fetchBlob: env.fetchBlob,
+          isAlive: () => alive,
+        });
+        expect(res.status).toBe(403);
+        expect(env.deletes).toContain(tidOf(16));
+        expect(env.blobs.size).toBe(0);
+      }
     },
   );
 });

@@ -1144,6 +1144,49 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
           triggerId: "bwh_gm_r14", provider: "gmail", enabled: true,
         });
 
+        // 4d. Mid-SMTP pause during executeEmailApproveSendCommand -> trigger_paused (0 reports),
+        //     and non-fenced createDraft transport throw -> 502 mail_operation_failed.
+        const approvalId2 = "emap_r14_pause";
+        const payload2 = { ...payload, nonce: "n_r14_2" };
+        const digest2 = await computeEmailApprovalPayloadDigest(payload2);
+        connector.store.saveApproval({ approvalId: approvalId2, payload: payload2, digest: digest2, attachments: [] });
+        vi.spyOn(GmailSmtpClient.prototype, "connectAndAuth").mockImplementationOnce(
+          async function (this: GmailSmtpClient, email: string, pass: string) {
+            await origSmtpAuth.call(this, email, pass);
+            await manager.handleCommand({
+              type: "im:config_sync", action: "upsert", botId: "bot_r14",
+              triggerId: "bwh_gm_r14", provider: "gmail", enabled: false,
+            });
+          },
+        );
+        const approvePaused = await executeEmailApproveSendCommand(
+          manager,
+          piiStore,
+          {
+            type: "email:approve_send",
+            requestId: "req_r14_ap_pause",
+            botId: "bot_r14",
+            approvalId: approvalId2,
+            decision: "approve",
+            digest: digest2,
+          },
+          undefined,
+          { checkWriteAlive: () => "ok" },
+        );
+        expect(approvePaused).toMatchObject({ ok: false, code: "trigger_paused" });
+        expect(reports).toHaveLength(0);
+        await manager.handleCommand({
+          type: "im:config_sync", action: "upsert", botId: "bot_r14",
+          triggerId: "bwh_gm_r14", provider: "gmail", enabled: true,
+        });
+
+        vi.spyOn(connector, "createDraft").mockRejectedValueOnce(new Error("IMAP APPEND failed"));
+        const errDraft = await call(LOCAL_MAIL_PROXY_ROUTES.drafts, {
+          to: ["alice@example.test"], subject: "Draft err", text: "Body",
+        });
+        expect(errDraft.status).toBe(502);
+        expect(await errDraft.json()).toMatchObject({ code: "mail_operation_failed" });
+
         // 5. ImConnectorManager.reportEmailOutboundDelivery is a no-op after manager.stopAll().
         manager.stopAll();
         manager.reportEmailOutboundDelivery({

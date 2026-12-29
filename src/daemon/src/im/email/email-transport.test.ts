@@ -1601,13 +1601,25 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       expect(smtpsState.rawWireData).toHaveLength(1);
 
       // 3. Mid-IMAP isWriteAlive flip after selectMailbox (before APPEND) -> rejects, 0 drafts appended.
-      let imapChecks = 0;
-      await expect(
-        connector.createDraft(
-          { to: ["boss@example.test"], cc: [], bcc: [], subject: "Fence Draft", text: "No draft" },
-          { isWriteAlive: () => ++imapChecks <= 6 },
-        ),
-      ).rejects.toMatchObject({ code: "email_fenced" });
+      let draftAlive = true;
+      const origSelect = GmailImapClient.prototype.selectMailbox;
+      const selectSpy = vi.spyOn(GmailImapClient.prototype, "selectMailbox").mockImplementationOnce(
+        async function (this: GmailImapClient, mailbox: string) {
+          const info = await origSelect.call(this, mailbox);
+          draftAlive = false;
+          return info;
+        },
+      );
+      try {
+        await expect(
+          connector.createDraft(
+            { to: ["boss@example.test"], cc: [], bcc: [], subject: "Fence Draft", text: "No draft" },
+            { isWriteAlive: () => draftAlive },
+          ),
+        ).rejects.toMatchObject({ code: "email_fenced" });
+      } finally {
+        selectSpy.mockRestore();
+      }
       expect(imapsState.appendedDrafts).toHaveLength(0);
 
       // 4. Mid-IMAP connector.stop(false) during connect destroys socket cleanly with 0 drafts appended.
