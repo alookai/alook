@@ -193,6 +193,147 @@ describe("MessageChainFoldRow", () => {
     expect(controller.toggleMessageChainGroup).toHaveBeenCalledWith("a2", ["a2", "a3"])
     expect(container.querySelector('[data-slot="message-chain-fold-turn-off"]')).toBeNull()
   })
+
+  it("keeps message-chain-rail inside swipe-reply row for avatar and compact rows", () => {
+    const controller = {
+      toggleMessageChainGroup: vi.fn(),
+      jumpTo: vi.fn(),
+      jumped: null,
+      selectMode: false,
+      selectedIds: new Set<string>(),
+      onToggleSelectId: vi.fn(),
+      onEnterSelectId: vi.fn(),
+    } as unknown as MessageListController
+    const listProps = {
+      channel: "design-review",
+      messages: [],
+      variant: "channel",
+      initialScrollReady: true,
+      hoverCapable: false,
+      onOpenThread: vi.fn(),
+      onReply: vi.fn(),
+    } as unknown as ResolvedMessageListProps
+
+    const view = renderCommunity(
+      <>
+        {renderMessageListRow(
+          {
+            kind: "message",
+            key: "msg:id:s1",
+            chainRole: "step-first",
+            paddingTop: 4,
+            paddingBottom: 4,
+            m: {
+              id: "s1",
+              seq: 1,
+              type: "chat",
+              authorId: "member-a",
+              authorName: "Alex",
+              content: "Avatar step-first message",
+              grouped: false,
+            },
+          },
+          listProps,
+          controller,
+        )}
+        {renderMessageListRow(
+          {
+            kind: "message",
+            key: "msg:id:s2",
+            chainRole: "step-middle",
+            paddingTop: 4,
+            paddingBottom: 4,
+            m: {
+              id: "s2",
+              seq: 2,
+              type: "chat",
+              authorId: "member-a",
+              authorName: "Alex",
+              content: "Compact non-avatar message",
+              grouped: true,
+            },
+          },
+          listProps,
+          controller,
+        )}
+        {renderMessageListRow(
+          {
+            kind: "message",
+            key: "msg:id:s3",
+            chainRole: "step-last",
+            paddingTop: 8,
+            paddingBottom: 4,
+            m: {
+              id: "s3",
+              seq: 3,
+              type: "chat",
+              authorId: "member-b",
+              authorName: "Sam",
+              content: "Ungrouped mixed-author step-last",
+              grouped: false,
+            },
+          },
+          listProps,
+          controller,
+        )}
+        {renderMessageListRow(
+          {
+            kind: "message",
+            key: "msg:id:tail",
+            m: {
+              id: "tail",
+              seq: 4,
+              type: "chat",
+              authorId: "member-c",
+              authorName: "Maya",
+              content: "Tail message outside chain rail",
+              grouped: false,
+            },
+          },
+          listProps,
+          controller,
+        )}
+      </>,
+    )
+
+    const cases = [
+      { id: "s1", left: "27px", top: "48px", bottom: "0px" },
+      { id: "s2", left: "27px", top: "0px", bottom: "0px" },
+      { id: "s3", left: "27px", top: "-4px", bottom: "0px" },
+    ] as const
+
+    for (const c of cases) {
+      const msgRoot = view.getByTestId(tid.message(c.id))
+      const swipeRow = msgRoot.querySelector<HTMLElement>("[data-page-swipe-reply-row]")!
+      const rail = swipeRow.querySelector<HTMLElement>('[data-slot="message-chain-rail"]')
+      expect(rail).not.toBeNull()
+      expect(swipeRow.contains(rail)).toBe(true)
+      expect(swipeRow).not.toHaveClass("bg-background")
+      expect(rail).toHaveClass("pointer-events-none", "absolute", "-z-10", "w-0.5", "bg-chain-rail")
+      expect(rail!.style.left).toBe(c.left)
+      expect(rail!.style.top).toBe(c.top)
+      expect(rail!.style.bottom).toBe(c.bottom)
+    }
+
+    expect(view.getByTestId(tid.message("tail")).querySelector('[data-slot="message-chain-rail"]')).toBeNull()
+
+    // Mobile swipe-left on both avatar step-first (s1) and compact non-avatar step-middle (s2)
+    // translates [data-page-swipe-reply-row] with the rail riding on the same GPU layer.
+    for (const id of ["s1", "s2"] as const) {
+      const msgRoot = view.getByTestId(tid.message(id))
+      const swipeRow = msgRoot.querySelector<HTMLElement>("[data-page-swipe-reply-row]")!
+      const body = msgRoot.querySelector<HTMLElement>("[data-community-message-body]")!
+      const rail = swipeRow.querySelector<HTMLElement>('[data-slot="message-chain-rail"]')!
+      fireEvent.pointerDown(body, { pointerType: "touch", pointerId: 7, clientX: 200, clientY: 120 })
+      fireEvent.pointerMove(body, { pointerType: "touch", pointerId: 7, clientX: 144, clientY: 120 })
+      expect(swipeRow.style.transform).toBe("translate3d(-56px, 0, 0)")
+      expect(swipeRow.contains(rail)).toBe(true)
+      fireEvent.pointerCancel(body, { pointerType: "touch", pointerId: 7 })
+      expect(swipeRow.style.transform).toBe("")
+    }
+
+    view.unmount()
+  })
 })
 
 describe("useMessageListController viewer-centric message-chain integration", () => {

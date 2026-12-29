@@ -143,28 +143,22 @@ export function renderMessageListRow(
       </div>
     )
   }
+  const rowPaddingTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
+  const rowPaddingBottom = item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX
   return (
     <div
       className="relative flow-root"
-      style={{ paddingBlock: `${item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px ${item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px` }}
+      style={{ paddingBlock: `${rowPaddingTop}px ${rowPaddingBottom}px` }}
       data-message-row-key={item.key}
       data-chain-role={item.chainRole}
     >
-      {item.chainRole ? (
-        <span
-          aria-hidden="true"
-          data-slot="message-chain-rail"
-          className={
-            item.chainRole === "step-first"
-              ? "pointer-events-none absolute top-12 bottom-0 left-4.75 w-0.5 bg-chain-rail"
-              : "pointer-events-none absolute inset-y-0 left-4.75 w-0.5 bg-chain-rail"
-          }
-        />
-      ) : null}
       <div className="relative z-1 flow-root" data-msg-id={item.m.id} data-testid={tid.message(item.m.id)}>
           <MessageRow
             m={item.m}
             bodyKey={item.key}
+            chainRole={item.chainRole}
+            chainRailPaddingTop={item.chainRole ? rowPaddingTop : undefined}
+            chainRailPaddingBottom={item.chainRole ? rowPaddingBottom : undefined}
             hoverCapable={props.hoverCapable}
             viewerUserId={props.viewerUserId}
             onSubmitDecisionCard={

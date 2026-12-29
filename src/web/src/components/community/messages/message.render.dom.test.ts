@@ -1962,4 +1962,43 @@ describe("Message selected-text menu focus", () => {
     expect(within(modMenu).getByRole("menuitem", { name: "Delete Message" })).toBeVisible()
     await closeMenu()
   })
+
+  it("updates memoized chain rail inside swipe-reply row on chainRole/padding changes", () => {
+    const msg = baseMsg({ id: "m_rail", seq: 10, grouped: true })
+    const onOpenThread = vi.fn()
+    const view = mount({ m: msg, onOpenThread, chainRole: "step-last" })
+
+    const swipeRow = row(view)
+    expect(swipeRow).not.toHaveClass("bg-background")
+    let rail = swipeRow.querySelector<HTMLElement>('[data-slot="message-chain-rail"]')
+    expect(rail).not.toBeNull()
+    expect(rail!.style.left).toBe("27px")
+    expect(rail!.style.top).toBe("0px")
+    expect(rail!.style.bottom).toBe("0px")
+
+    view.rerender(makeTree({
+      m: msg,
+      onOpenThread,
+      chainRole: "step-first",
+      chainRailPaddingTop: 4,
+      chainRailPaddingBottom: 4,
+    }))
+    rail = swipeRow.querySelector<HTMLElement>('[data-slot="message-chain-rail"]')
+    expect(rail!.style.top).toBe("48px")
+    expect(rail!.style.bottom).toBe("0px")
+
+    view.rerender(makeTree({
+      m: msg,
+      onOpenThread,
+      chainRole: "step-middle",
+      chainRailPaddingTop: 8,
+      chainRailPaddingBottom: 8,
+    }))
+    rail = swipeRow.querySelector<HTMLElement>('[data-slot="message-chain-rail"]')
+    expect(rail!.style.top).toBe("-4px")
+    expect(rail!.style.bottom).toBe("-4px")
+
+    view.rerender(makeTree({ m: msg, onOpenThread }))
+    expect(swipeRow.querySelector('[data-slot="message-chain-rail"]')).toBeNull()
+  })
 })
