@@ -5,7 +5,7 @@ import * as coreSchema from "../../schema"
 import * as communitySchema from "../../community-schema"
 import * as pageSchema from "../../page-schema"
 import * as reliabilitySchema from "../../reliability-schema"
-import type { Database } from "../.."
+import { createDb, type Database } from "../.."
 import { createMigratedSqlite } from "../../__tests__/test-harness"
 import {
   claimIdempotencyKey,
@@ -23,6 +23,7 @@ import {
   pruneExpiredIdempotencyKeys,
   pruneExpiredQueueDlqRecords,
   recordQueueDlqMessage,
+  recordQueueDlqMessagesBatch,
   releaseIdempotencyKey,
   reschedulePendingMediaCleanupKey,
 } from "./reliability"
@@ -102,6 +103,43 @@ describe("reliability D1 queries (migration 0139)", () => {
     expect(pruned).toBe(1)
     const remaining = sqlite.prepare("SELECT id FROM community_queue_dlq_record").all()
     expect(remaining).toEqual([{ id: "dlq-2" }])
+  })
+
+  it("batches DLQ inserts across chunks with dedup and keeps createDb fullSchema + lazy query intact", async () => {
+    expect(await recordQueueDlqMessagesBatch(db, [])).toEqual({ inserted: 0 })
+    const single = await recordQueueDlqMessagesBatch(db, [
+      {
+        id: "batch-single-1",
+        kind: "mobile-push",
+        messageId: "m-s1",
+        targetId: "u-s1",
+        payloadJson: '{"kind":"mobile-push"}',
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ])
+    expect(single).toEqual({ inserted: 1 })
+
+    const many = Array.from({ length: 20 }, (_, i) => ({
+      id: `batch-dlq-${i}`,
+      kind: "bot-wake",
+      messageId: `m-${i}`,
+      targetId: `b-${i}`,
+      payloadJson: `{"idx":${i}}`,
+      createdAt: "2026-01-02T00:00:00.000Z",
+    }))
+    // Test multi-chunk runBatch path (> maxRowsPerInsert(7) = 14) + idempotent replay
+    expect(await recordQueueDlqMessagesBatch(db, many)).toEqual({ inserted: 20 })
+    expect(await recordQueueDlqMessagesBatch(db, many)).toEqual({ inserted: 0 })
+
+    // Verify createDb exposes fullSchema immediately and lazily materializes db.query on access
+    const stubD1 = {
+      prepare: () => ({ bind: () => ({ all: async () => ({ results: [] }) }) }),
+      batch: async () => [],
+    } as unknown as Parameters<typeof createDb>[0]
+    const lightweightDb = createDb(stubD1)
+    expect(Object.hasOwn(lightweightDb._.fullSchema, "communityQueueDlqRecord")).toBe(true)
+    expect(lightweightDb.query.communityQueueDlqRecord).toBeDefined()
+    expect(lightweightDb.query.communityQueueDlqRecord).toBe(lightweightDb.query.communityQueueDlqRecord)
   })
 
   it("enqueues, reschedules with exponential backoff, and deletes pending R2 cleanup keys", async () => {

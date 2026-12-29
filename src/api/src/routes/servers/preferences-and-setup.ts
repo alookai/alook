@@ -18,7 +18,10 @@ import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { validateJson } from "../../middleware/validation"
-import { fanOutServerBotVisibilityToggle } from "../../services/bot-fanout"
+import {
+  fanOutServerAddableMembersInvalidation,
+  fanOutServerBotVisibilityToggle,
+} from "../../services/bot-fanout"
 import { pushBotEventToMachine } from "../../services/bot-push"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe, fanOutDroppedBotState } from "../../services/fanout"
@@ -388,6 +391,19 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
       )
       if (dropped.removedFollows.length > 0 || dropped.removedMarks.length > 0) {
         void fanOutDroppedBotState(fanoutDeps, dropped, new Date().toISOString())
+      }
+    }
+
+    if (parsed.hasAllow) {
+      const changedVisibleAllow = updated.botPreferences.some((bot) => {
+        const prev = prevByBotId.get(bot.botId)
+        return (
+          bot.hideMyBots === false
+          && prev?.allowBotInPrivateWithoutOwner !== bot.allowBotInPrivateWithoutOwner
+        )
+      })
+      if (changedVisibleAllow) {
+        await fanOutServerAddableMembersInvalidation(fanoutDeps, serverId, authUser.userId)
       }
     }
 

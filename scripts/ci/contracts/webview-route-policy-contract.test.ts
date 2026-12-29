@@ -69,7 +69,11 @@ describe("WebView route policy and gesture containment contract", () => {
       const policy = classifyWebViewDocumentPolicy(route)
       if (route === "/c" || route.startsWith("/c/me")) {
         expect(policy, route).toBe("community-app")
-      } else if (route === "/sign-in" || route === "/c/invite-shell") {
+      } else if (
+        route === "/sign-in"
+        || route === "/sign-in/mobile"
+        || route === "/c/invite-shell"
+      ) {
         expect(policy, route).toBe("dual-use-native")
       } else {
         expect(policy, route).toBe("public-web")
@@ -90,6 +94,13 @@ describe("WebView route policy and gesture containment contract", () => {
       { pathname: "/c/channels/s1", expectedPolicy: "community-app", publicPrevent: true, nativeTopPrevent: true, nativeIframePrevent: true },
       { pathname: "/sign-in", expectedPolicy: "dual-use-native", publicPrevent: false, nativeTopPrevent: true, nativeIframePrevent: false },
       { pathname: "/sign-in/", expectedPolicy: "dual-use-native", publicPrevent: false, nativeTopPrevent: true, nativeIframePrevent: false },
+      {
+        pathname: "/sign-in/mobile",
+        expectedPolicy: "dual-use-native",
+        publicPrevent: false,
+        nativeTopPrevent: true,
+        nativeIframePrevent: false,
+      },
       { pathname: "/c/invite/tok123456", expectedPolicy: "dual-use-native", publicPrevent: false, nativeTopPrevent: true, nativeIframePrevent: false },
       { pathname: "/c/invite-shell", expectedPolicy: "dual-use-native", publicPrevent: false, nativeTopPrevent: true, nativeIframePrevent: false },
       { pathname: "/c/demo", expectedPolicy: "dual-use-native", publicPrevent: false, nativeTopPrevent: true, nativeIframePrevent: false },

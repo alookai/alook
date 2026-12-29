@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import Link from "next/link"
+import * as m from "#paraglide/messages"
 import { ChevronRight } from "lucide-react"
 import { LandingFooter } from "@/components/home/landing-footer"
 import landing from "@/components/home/landing-page.module.css"
@@ -46,8 +47,11 @@ export function DirectoryBreadcrumb({
   currentLabel: string
 }) {
   return (
-    <nav aria-label="Breadcrumb" className={`${styles.container} ${styles.breadcrumb}`}>
-      <Link href="/">Home</Link>
+    <nav
+      aria-label={m.common_breadcrumb_aria()}
+      className={`${styles.container} ${styles.breadcrumb}`}
+    >
+      <Link href="/">{m.seo_home_breadcrumb()}</Link>
       <ChevronRight size={14} aria-hidden="true" />
       <Link href={sectionHref}>{sectionLabel}</Link>
       <ChevronRight size={14} aria-hidden="true" />
@@ -76,7 +80,7 @@ export function DirectoryFaqSection({
     >
       <div className={styles.container}>
         <div className={styles.sectionIntro}>
-          <p className={styles.eyebrow}>FAQ</p>
+          <p className={styles.eyebrow}>{m.common_faq()}</p>
           <h2 id={headingId}>{heading}</h2>
         </div>
 

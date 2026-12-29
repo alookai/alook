@@ -641,6 +641,13 @@ export function useNativeSystemNotifications(
             seq: activation.seq ?? null,
           })
         }
+        if (activation.targetKind === "dm") {
+          return systemNotificationHref({
+            kind: "dm",
+            channelId: activation.targetId,
+            seq: activation.seq ?? null,
+          })
+        }
         return cachedConversationNavigationHref(
           client,
           viewerUserId,

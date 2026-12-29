@@ -6,6 +6,7 @@ import {
   BOT_ERROR_MESSAGE_MAX_LENGTH,
   BotErrorEmbedSchema,
   botErrorActivityHref,
+  botErrorEditHref,
   buildBotErrorEmbed,
   classifyBotErrorAlert,
   extractBotErrorFromEmbeds,
@@ -111,6 +112,11 @@ describe("community-bot-error-card", () => {
   it("builds an encoded Bot Activity navigation href", () => {
     expect(botErrorActivityHref("bot_1")).toBe("/c/me/bots?audit=bot_1");
     expect(botErrorActivityHref("bot/a&b")).toBe("/c/me/bots?audit=bot%2Fa%26b");
+  });
+
+  it("builds an encoded Bot Edit navigation href", () => {
+    expect(botErrorEditHref("bot_1")).toBe("/c/me/bots?edit=bot_1");
+    expect(botErrorEditHref("bot/a&b c")).toBe("/c/me/bots?edit=bot%2Fa%26b%20c");
   });
 
   it("formats a clean diagnostic fix prompt from scrubbed fields", () => {

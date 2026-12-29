@@ -11,15 +11,20 @@ import type { CommunityMessageRead } from "@alook/shared"
 import type { ChannelMetadata } from "@/lib/community/channels/channel-metadata"
 import { webSdk } from "@/lib/alook-sdk"
 import { loadCommunityRequest } from "@/lib/community/account-cache-lifecycle"
-import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
+import {
+  assertCommunityLiveSnapshotOwnerCurrent,
+  assertCommunityLiveSnapshotTokenCurrent,
+  captureCommunityLiveSnapshotToken,
+} from "@/lib/community-db/sync"
 import { normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 import { retryConversationRead, withConversationReadDeadline } from "@/lib/community/navigation/conversation-read"
 import { systemNotificationHref } from "@/lib/community/notifications/system-notification-route"
 import { communityKeys } from "@/lib/query-keys"
-import { ApiError } from "@/lib/errors"
+import { ApiError, isAbortError } from "@/lib/errors"
 import { tid } from "@/lib/community/testids"
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/
+const MAX_STALE_ACCESS_RETRIES = 2
 
 export function MessageRoute({ messageId }: { messageId: string }) {
   const client = useQueryClient()
@@ -28,21 +33,34 @@ export function MessageRoute({ messageId }: { messageId: string }) {
   const active = SAFE_ID.test(messageId) && frame.pathname === href
     && normalizeCommunityHref(navigation.publishedHref).pathname === href && !navigation.navigationPending
   const current = useRef({ active, navigation })
+  const staleRefetch = useRef({ messageId, count: 0 })
   useLayoutEffect(() => { current.current = { active, navigation } }, [active, navigation])
   const source = useCommunityViewSource(`message-route:${messageId}`, active)
   const query = useQuery({
     queryKey: communityKeys.messageRoute(messageId), enabled: active, gcTime: 0, staleTime: 0,
     retry: retryConversationRead, networkMode: "always",
     queryFn: async ({ signal }) => {
-      const original = source.capture()
       const intent = current.current.navigation.captureIntent()
-      const account = captureCommunityLiveSnapshotToken(client)
-      const assertCurrent = () => {
-        original()
-        if (!current.current.active || !intent()) throw new DOMException("Retired message route", "AbortError")
-        assertCommunityLiveSnapshotTokenCurrent(client, account, signal)
-      }
-      return withConversationReadDeadline(AbortSignal.any([signal, original.signal]), async (readSignal) => {
+      const resolveOnce = () => {
+        const original = source.capture()
+        const account = captureCommunityLiveSnapshotToken(client)
+        const assertOwnerCurrent = () => {
+          original.assertOwner()
+          if (!current.current.active || !intent()) {
+            throw new DOMException("Retired message route", "AbortError")
+          }
+          assertCommunityLiveSnapshotOwnerCurrent(client, account, signal)
+        }
+        const assertCurrent = () => {
+          original()
+          if (!current.current.active || !intent()) {
+            throw new DOMException("Retired message route", "AbortError")
+          }
+          assertCommunityLiveSnapshotTokenCurrent(client, account, signal)
+        }
+        return {
+          assertOwnerCurrent,
+          promise: withConversationReadDeadline(AbortSignal.any([signal, original.signal]), async (readSignal) => {
         assertCurrent()
         const read = await loadCommunityRequest(
           (o) => webSdk.messages.get<CommunityMessageRead>(messageId, o), account, readSignal, assertCurrent,
@@ -66,15 +84,49 @@ export function MessageRoute({ messageId }: { messageId: string }) {
         } else if (["text", "forum", "thread"].includes(metadata.type) && metadata.serverId && SAFE_ID.test(metadata.serverId)) {
           destination = systemNotificationHref({ kind: "server", serverId: metadata.serverId, channelId: metadata.id, seq })
         } else throw new ApiError("Conversation unavailable", 404)
-        return { href: destination, assertCurrent: assertChannel }
-      })
+        return { href: destination, assertCurrent: assertChannel, assertOwner: assertOwnerCurrent }
+      }),
+        }
+      }
+      for (let attempt = 0; ; attempt += 1) {
+        const { assertOwnerCurrent, promise } = resolveOnce()
+        try {
+          return await promise
+        } catch (error) {
+          if (attempt < MAX_STALE_ACCESS_RETRIES && isAbortError(error) && !signal.aborted) {
+            try {
+              assertOwnerCurrent()
+              continue
+            } catch {
+              throw error
+            }
+          }
+          throw error
+        }
+      }
     },
   })
+  const { refetch } = query
   useEffect(() => {
     if (!active || !query.data || query.isFetching || query.isError) return
-    try { query.data.assertCurrent() } catch { return }
+    try {
+      query.data.assertCurrent()
+    } catch {
+      try {
+        query.data.assertOwner()
+      } catch {
+        return
+      }
+      if (staleRefetch.current.messageId !== messageId) {
+        staleRefetch.current = { messageId, count: 0 }
+      }
+      if (staleRefetch.current.count >= MAX_STALE_ACCESS_RETRIES) return
+      staleRefetch.current.count += 1
+      void refetch()
+      return
+    }
     navigation.replace(query.data.href)
-  }, [active, navigation, query.data, query.isError, query.isFetching])
+  }, [active, messageId, navigation, query.data, query.isError, query.isFetching, refetch])
 
   if (!active || !query.isError) return <CommunityPendingFrame href={href} />
   const unavailable = query.error instanceof ApiError && [403, 404].includes(query.error.status)

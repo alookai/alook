@@ -20,10 +20,13 @@ export type MobileSystemNotificationRegistration = {
   appVersion?: string
 }
 
+type MobileSystemNotificationTargetKind = "dm" | "server"
+
 export type MobileSystemNotificationActivation = {
   notificationId: string
   messageId: string
   targetId: string
+  targetKind?: MobileSystemNotificationTargetKind
   serverId?: string
   viewerUserId?: string
   seq?: number
@@ -32,8 +35,21 @@ export type MobileSystemNotificationActivation = {
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/
 const UUID = NOTIFICATION_UUID_RE
 const PENDING_UNREGISTRATION_STORAGE_KEY = "alook:mobile-push-pending-unregister:v1"
+const MOBILE_PUSH_INSTALLATION_ID_HEADER = "X-Alook-Push-Installation-Id"
 const registrationClient = new QueryClient()
 const registrationPolicy = createStore({ suppressed: false })
+let cachedMobileInstallationId: string | null = null
+
+export function withMobilePushInstallationHeader<T extends { headers?: HeadersInit }>(
+  options?: T,
+): T | undefined {
+  if (!cachedMobileInstallationId || !isTauri() || !isMobile()) return options
+  const headers = new Headers(options?.headers)
+  if (!headers.has(MOBILE_PUSH_INSTALLATION_ID_HEADER)) {
+    headers.set(MOBILE_PUSH_INSTALLATION_ID_HEADER, cachedMobileInstallationId)
+  }
+  return { ...(options ?? ({} as T)), headers }
+}
 
 export type PendingMobilePushUnregistration = {
   installationId?: string
@@ -213,6 +229,7 @@ export function parseMobileSystemNotificationActivation(
     "notificationId",
     "messageId",
     "targetId",
+    "targetKind",
     "serverId",
     "viewerUserId",
     "seq",
@@ -228,8 +245,14 @@ export function parseMobileSystemNotificationActivation(
   }
   if (typeof value.notificationId !== "string" || !UUID.test(value.notificationId)) return null
   if (!isSafeId(value.messageId) || !isSafeId(value.targetId)) return null
+  let targetKind: MobileSystemNotificationTargetKind | undefined
+  if (value.targetKind !== undefined && value.targetKind !== null) {
+    if (value.targetKind !== "dm" && value.targetKind !== "server") return null
+    targetKind = value.targetKind
+  }
   const serverId = optionalString(value.serverId, isSafeId)
   if (serverId === false) return null
+  if (targetKind === "dm" && serverId !== undefined) return null
   const viewerUserId = optionalString(value.viewerUserId, isSafeId)
   if (viewerUserId === false) return null
   const seq = parseOptionalPositiveSeq(value.seq)
@@ -238,6 +261,7 @@ export function parseMobileSystemNotificationActivation(
     notificationId: value.notificationId.toLowerCase(),
     messageId: value.messageId,
     targetId: value.targetId,
+    ...(targetKind === undefined ? {} : { targetKind }),
     ...(serverId === undefined ? {} : { serverId }),
     ...(viewerUserId === undefined ? {} : { viewerUserId }),
     ...(seq === undefined ? {} : { seq }),
@@ -265,6 +289,7 @@ export async function snapshotMobileSystemNotificationRegistration(): Promise<Mo
     await tauriInvoke<unknown>("mobile_system_notification_snapshot"),
   )
   if (!snapshot) throw new Error("invalid_native_response")
+  cachedMobileInstallationId = snapshot.installationId
   return snapshot
 }
 

@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import {
   DISCORD_ALTERNATIVE_META_DESCRIPTION,
   DISCORD_ALTERNATIVE_META_TITLE,
@@ -18,7 +19,7 @@ const pageSchemaJson = buildRootPillarSchema({
   title: DISCORD_ALTERNATIVE_META_TITLE,
   description: DISCORD_ALTERNATIVE_META_DESCRIPTION,
   path: "/discord-alternative",
-  breadcrumbLabel: "Discord Alternative",
+  breadcrumbLabel: m.nav_discord_alternative(),
   dateModified: "2026-12-21",
 })
 

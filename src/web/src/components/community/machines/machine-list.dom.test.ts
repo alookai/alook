@@ -1296,4 +1296,32 @@ describe("machine daemon update UI", () => {
     expect(view.queryByTestId(tid.machinesReadyForBotsStrip)).toBeNull()
     view.unmount()
   })
+
+  it("shows Mobile button in empty and populated states on web/desktop, hidden on native mobile", async () => {
+    mocks.tauri.current = false
+    mocks.tauriMobile.current = false
+    mocks.machines.current = []
+    let view = render(React.createElement(MachineList))
+    const emptyTrigger = view.getByTestId(tid.machineMobileSignInOpen)
+    expect(emptyTrigger).toHaveTextContent("Mobile")
+    expect(emptyTrigger).toHaveAttribute("aria-label", "Sign in on mobile")
+    fireEvent.pointerEnter(emptyTrigger)
+    fireEvent.focus(emptyTrigger)
+    await act(async () => {
+      fireEvent.click(emptyTrigger)
+      await Promise.resolve()
+    })
+    view.unmount()
+
+    mocks.machines.current = [machine({ id: "machine-1", status: "online" })]
+    view = render(React.createElement(MachineList))
+    expect(view.getByTestId(tid.machineMobileSignInOpen)).toHaveTextContent("Mobile")
+    view.unmount()
+
+    mocks.tauri.current = true
+    mocks.tauriMobile.current = true
+    view = render(React.createElement(MachineList))
+    expect(view.queryByTestId(tid.machineMobileSignInOpen)).toBeNull()
+    view.unmount()
+  })
 })

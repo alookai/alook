@@ -1,4 +1,5 @@
 import Link from "next/link"
+import * as m from "#paraglide/messages"
 import { ArrowRight } from "lucide-react"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { Cassette, Mac } from "@/components/brand/retro-objects"
@@ -25,18 +26,18 @@ import styles from "./agents-pages.module.css"
 const HOW_IT_WORKS = [
   {
     step: "01",
-    title: "Start on your laptop",
-    description: "Open a room in 30 seconds, then connect the lightweight Alook desktop app on macOS, Windows, or Linux. Your files and AI plan stay on your computer.",
+    title: m.agents_hub_step_1_title(),
+    description: m.agents_hub_step_1_desc(),
   },
   {
     step: "02",
-    title: "Add the AI tools you already use",
-    description: "Turn Claude Code, Codex, Cursor, or 6 more local AI tools into named teammates. Switch models or tools anytime without losing room history.",
+    title: m.agents_hub_step_2_title(),
+    description: m.agents_hub_step_2_desc(),
   },
   {
     step: "03",
-    title: "Invite teammates and clients by link",
-    description: "Product, ops, designers, and external clients join in any browser. They only see the rooms you invite them to, and sensitive actions wait for approval.",
+    title: m.agents_hub_step_3_title(),
+    description: m.agents_hub_step_3_desc(),
   },
 ] as const
 
@@ -45,22 +46,22 @@ const HUB_SCHEMA_JSON = serializeJsonLd({
   "@graph": [
     {
       "@type": "CollectionPage",
-      name: "Supported AI Agent Runtimes — Alook",
+      name: m.agents_hub_schema_name(),
       url: "https://alook.ai/agents",
-      description: "Connect Claude Code, Codex, Cursor CLI, Antigravity, Grok Build, OpenCode, Pi, GitHub Copilot, and Qoder locally into shared Alook rooms.",
+      description: m.agents_hub_schema_description(),
     },
     {
       "@type": "ItemList",
       itemListElement: AGENT_RUNTIME_PAGES.map((agent, index) => ({
         "@type": "ListItem",
         position: index + 1,
-        name: `${agent.name} in Alook`,
+        name: m.agents_name_in_alook({ name: agent.name }),
         url: `https://alook.ai/agents/${agent.slug}`,
       })),
     },
     buildBreadcrumbSchema([
-      { name: "Home", item: "https://alook.ai/" },
-      { name: "Agents", item: "https://alook.ai/agents" },
+      { name: m.seo_home_breadcrumb(), item: "https://alook.ai/" },
+      { name: m.nav_agents(), item: "https://alook.ai/agents" },
     ]),
     buildFaqSchema(AGENTS_HUB_FAQS),
   ],
@@ -73,32 +74,37 @@ export function AgentsHubView() {
     <DirectoryPageShell currentPath="/agents" schemaJson={HUB_SCHEMA_JSON}>
       <section className={`${shared.container} ${styles.hero}`} aria-labelledby="agents-hub-heading">
         <div className={shared.heroCopy}>
-          <p className={shared.eyebrow}>Supported AI agents</p>
+          <p className={shared.eyebrow}>{m.agents_hub_eyebrow()}</p>
           <h1 id="agents-hub-heading">
-            Bring your local <HandAccent>agents</HandAccent> into one room
+            {m.agents_hub_heading_prefix()}
+            <HandAccent>{m.agents_hub_heading_accent()}</HandAccent>
+            {m.agents_hub_heading_suffix()}
           </h1>
-          <p className={shared.heroLead}>
-            Connect Claude Code, Codex, Cursor, and 6 more local agents into one shared team room.
-          </p>
+          <p className={shared.heroLead}>{m.agents_hub_lead()}</p>
           <div className={shared.heroActions}>
             <DocumentNavigationLink
               href="/sign-in"
               data-variant="default"
               className={cn(buttonVariants({ size: "lg" }), "h-11 gap-2 px-6")}
             >
-              Connect your first agent <ArrowRight size={16} aria-hidden="true" />
+              <span>{m.agents_hub_cta_connect()}</span>{" "}
+              <ArrowRight size={16} aria-hidden="true" />
             </DocumentNavigationLink>
             <Link
               href="/download"
               data-variant="secondary"
               className={cn(buttonVariants({ variant: "secondary", size: "lg" }), "h-11 px-5")}
             >
-              Download desktop app
+              {m.agents_hub_cta_download()}
             </Link>
           </div>
         </div>
 
-        <div className={styles.appPreviewFrame} role="img" aria-label="Alook Machines and My Bots view with connected local agent runtimes">
+        <div
+          className={styles.appPreviewFrame}
+          role="img"
+          aria-label={m.agents_hub_preview_aria()}
+        >
           <AgentsHubPreview />
         </div>
       </section>
@@ -106,13 +112,12 @@ export function AgentsHubView() {
       <section className={`${shared.band} ${shared.bandMuted}`} aria-labelledby="agents-directory-heading">
         <div className={shared.container}>
           <div className={shared.sectionIntro}>
-            <p className={shared.eyebrow}>Supported agent directory</p>
+            <p className={shared.eyebrow}>{m.agents_hub_dir_eyebrow()}</p>
             <h2 id="agents-directory-heading">
-              One workspace, every local <HandAccent>AI agent</HandAccent>
+              {m.agents_hub_dir_heading_prefix()}
+              <HandAccent>{m.agents_hub_dir_heading_accent()}</HandAccent>
             </h2>
-            <p>
-              Pick the AI tool already on your computer. Only the person hosting an AI installs the desktop app. Non-technical teammates and clients join free in any browser.
-            </p>
+            <p>{m.agents_hub_dir_desc()}</p>
           </div>
 
           <div className={shared.directoryGrid}>
@@ -135,7 +140,7 @@ export function AgentsHubView() {
                     ))}
                   </div>
                   <div className={shared.directoryCardFooter}>
-                    <span>View {agent.name} setup</span>
+                    <span>{m.agents_hub_card_setup({ name: agent.name })}</span>
                     <ArrowRight size={16} aria-hidden="true" />
                   </div>
                 </Card>
@@ -148,11 +153,12 @@ export function AgentsHubView() {
       <section className={shared.band} aria-labelledby="agents-steps-heading">
         <div className={shared.container}>
           <div className={shared.sectionIntro}>
-            <p className={shared.eyebrow}>How it works</p>
+            <p className={shared.eyebrow}>{m.agents_hub_steps_eyebrow()}</p>
             <h2 id="agents-steps-heading">
-              From local AI tool to team room in <HandAccent>three steps</HandAccent>
+              {m.agents_hub_steps_heading_prefix()}
+              <HandAccent>{m.agents_hub_steps_heading_accent()}</HandAccent>
             </h2>
-            <p>Keep your files and logins on your computer while Alook gives your team shared rooms, threads, and mobile access.</p>
+            <p>{m.agents_hub_steps_desc()}</p>
           </div>
 
           <div className={shared.numberedGrid}>
@@ -170,11 +176,12 @@ export function AgentsHubView() {
       <section className={`${shared.band} ${shared.bandMuted}`} aria-labelledby="agents-pairings-heading">
         <div className={shared.container}>
           <div className={shared.sectionIntro}>
-            <p className={shared.eyebrow}>Use multiple AI tools together</p>
+            <p className={shared.eyebrow}>{m.agents_hub_pairings_eyebrow()}</p>
             <h2 id="agents-pairings-heading">
-              Step-by-step team agent <HandAccent>pairings</HandAccent>
+              {m.agents_hub_pairings_heading_prefix()}
+              <HandAccent>{m.agents_hub_pairings_heading_accent()}</HandAccent>
             </h2>
-            <p>Put two different AI tools in one team room so one drafts while the other reviews, and teammates steer in plain English.</p>
+            <p>{m.agents_hub_pairings_desc()}</p>
           </div>
 
           <div className={shared.crossGrid}>
@@ -195,15 +202,25 @@ export function AgentsHubView() {
 
       <DirectoryFaqSection
         headingId="agents-faq-heading"
-        heading={<>Local agents, <HandAccent>answered</HandAccent></>}
+        heading={(
+          <>
+            {m.agents_hub_faq_heading_prefix()}
+            <HandAccent>{m.common_faq_heading_accent()}</HandAccent>
+          </>
+        )}
         faqs={AGENTS_HUB_FAQS}
       />
 
       <DirectoryClosingCta
-        ariaLabel="Connect your agent"
-        badge="No vendor lock-in · Swap anytime"
-        heading={<>Pair your computer and invite your <HandAccent>team</HandAccent></>}
-        description="Start free with the AI tools already installed on your computer, or compare how Alook stacks up against cloud-hosted alternatives."
+        ariaLabel={m.home_action_connect_agent()}
+        badge={m.agents_hub_closing_badge()}
+        heading={(
+          <>
+            {m.agents_hub_closing_heading_prefix()}
+            <HandAccent>{m.agents_hub_closing_heading_accent()}</HandAccent>
+          </>
+        )}
+        description={m.agents_hub_closing_desc()}
         actions={(
           <>
             <DocumentNavigationLink
@@ -211,14 +228,15 @@ export function AgentsHubView() {
               data-variant="default"
               className={cn(buttonVariants({ size: "lg" }), "h-11 gap-2 px-6")}
             >
-              Get started free <ArrowRight size={16} aria-hidden="true" />
+              <span>{m.agents_hub_closing_cta_start()}</span>{" "}
+              <ArrowRight size={16} aria-hidden="true" />
             </DocumentNavigationLink>
             <Link
               href="/compare"
               data-variant="secondary"
               className={cn(buttonVariants({ variant: "secondary", size: "lg" }), "h-11 px-5")}
             >
-              Compare with other tools
+              {m.agents_hub_closing_cta_compare()}
             </Link>
           </>
         )}

@@ -1,6 +1,6 @@
 import { appendBotAuditEvent, type AuditEvent } from "@/hooks/community/use-bot-audit-log"
 import { pruneBotTasksForRemovedBots } from "@/lib/community/bots/bot-cache-lifecycle"
-import { isOwnedBotRuntimeOnline } from "@/lib/community/bots/bot-activity-status"
+import { isOwnedBotRuntimeOnline, runtimeSuppressesBotActivity } from "@/lib/community/bots/bot-activity-status"
 import { clearTypingIndicatorForUser } from "@/lib/community/messages/typing"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -33,6 +33,7 @@ import {
   type CommunityWsEvent,
 } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
+import { hasVisibleBotServerCache, isViewerOwnedBotId } from "@/lib/community/bots/bot-cache-lifecycle"
 import {
   cleanupDeletedLocalMachine,
   findOwnedLocalMachine,
@@ -114,8 +115,30 @@ export function handlePresenceSnapshot(
   }
   if (presencePatches.length > 0) runtime.ws.actions.setPresenceBatch(presencePatches)
   if (event.botStatuses !== undefined) {
-    const covered = offlineBotIds.length > 0
-      ? new Set([...(event.scopeUserIds ?? []), ...offlineBotIds])
+    const extraCleared: string[] = [...offlineBotIds]
+    if (event.scope === "server" && event.serverId && registry) {
+      const presentStatusIds = new Set(event.botStatuses.map((s) => s.userId))
+      const friendships = [...registry.collections.friendships.values()]
+      const blockedIds = new Set(friendships.filter((r) => r.kind === "blocked").map((r) => r.userId))
+      const acceptedIds = new Set(
+        friendships.filter((r) => r.kind === "accepted" && !blockedIds.has(r.userId)).map((r) => r.userId),
+      )
+      for (const id of presenceCoveredUserIds) {
+        if (
+          id === viewerId
+          || presentStatusIds.has(id)
+          || acceptedIds.has(id)
+          || isViewerOwnedBotId(registry, id, viewerId)
+        ) continue
+        const isBotOrActive = botActivityById.has(id)
+          || registry.collections.profiles.get(id)?.kind === "bot"
+        if (isBotOrActive && !hasVisibleBotServerCache(registry, id, event.serverId)) {
+          extraCleared.push(id)
+        }
+      }
+    }
+    const covered = extraCleared.length > 0
+      ? new Set([...(event.scopeUserIds ?? []), ...extraCleared])
       : (event.scopeUserIds ?? [])
     runtime.ws.actions.applyBotActivitySnapshot(covered, event.botStatuses)
   } else if (offlineBotIds.length > 0) {
@@ -141,9 +164,17 @@ function syncOwnedBotRuntimeSideEffects(
   queryClient: PresenceMachineEventContext["queryClient"],
   bots: readonly OwnedBotRuntimeEntry[],
   removedBotIds: readonly string[],
+  prevRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntry>,
 ) {
+  const scopes = getCommunityRuntime(queryClient).ws.get().channelAccessScopes
   for (const entry of bots) {
-    if (!isOwnedBotRuntimeOnline(entry)) clearTypingIndicatorForUser(queryClient, entry.botId)
+    const prev = prevRuntimeById.get(entry.botId)
+    const becameIdle = Boolean(prev)
+      && !runtimeSuppressesBotActivity(prev, false, scopes)
+      && runtimeSuppressesBotActivity(entry, false, scopes)
+    if (!isOwnedBotRuntimeOnline(entry) || becameIdle) {
+      clearTypingIndicatorForUser(queryClient, entry.botId)
+    }
   }
   for (const botId of removedBotIds) clearTypingIndicatorForUser(queryClient, botId)
 
@@ -196,16 +227,20 @@ export function handleBotRuntimeSnapshot(
   event: CommunityBotRuntimeSnapshot,
   { queryClient }: PresenceMachineEventContext,
 ) {
-  const droppedBotIds = getCommunityRuntime(queryClient).ws.actions.applyBotRuntimeSnapshot(event.bots)
-  syncOwnedBotRuntimeSideEffects(queryClient, event.bots, droppedBotIds)
+  const ws = getCommunityRuntime(queryClient).ws
+  const prevRuntimeById = ws.get().botRuntimeById
+  const droppedBotIds = ws.actions.applyBotRuntimeSnapshot(event.bots)
+  syncOwnedBotRuntimeSideEffects(queryClient, event.bots, droppedBotIds, prevRuntimeById)
 }
 
 export function handleBotRuntimeUpdate(
   event: CommunityBotRuntimeUpdate,
   { queryClient }: PresenceMachineEventContext,
 ) {
-  getCommunityRuntime(queryClient).ws.actions.applyBotRuntimeUpdate(event.bots, event.removedBotIds)
-  syncOwnedBotRuntimeSideEffects(queryClient, event.bots, event.removedBotIds ?? [])
+  const ws = getCommunityRuntime(queryClient).ws
+  const prevRuntimeById = ws.get().botRuntimeById
+  ws.actions.applyBotRuntimeUpdate(event.bots, event.removedBotIds)
+  syncOwnedBotRuntimeSideEffects(queryClient, event.bots, event.removedBotIds ?? [], prevRuntimeById)
 }
 
 export function handleBotContextUsage(event: CommunityBotContextUsage, { queryClient }: PresenceMachineEventContext) {

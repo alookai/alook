@@ -88,6 +88,7 @@ const q = vi.hoisted(() => ({
   },
   communityReadState: {
     upsertReadState: vi.fn(),
+    markReadToMessageWithRevision: vi.fn(),
     getReadStateRevision: vi.fn(),
   },
   communityThread: {
@@ -341,6 +342,47 @@ describe("community/channels core & presence routes", () => {
     await expect(ownerWorkReadMissingMsg.json()).resolves.toMatchObject({
       error: { message: "message not found" },
     })
+  })
+
+  it("enqueues mobile-push-dismiss on PUT /api/community/channels/:id/read when changed", async () => {
+    const sendBatch = vi.fn(async (_batch: Array<{ body: Record<string, unknown> }>) => undefined)
+    const env = { ...makeEnv(), TASK_QUEUE: { send: vi.fn(), sendBatch } as unknown as Queue }
+    const installationId = "123e4567-e89b-42d3-a456-426614174000"
+
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
+    q.communityMessage.getMessage.mockResolvedValue({
+      id: "msg_42",
+      channelId: "ch_1",
+      createdAt: "2026-12-29T00:00:00.000Z",
+      seq: 42,
+    })
+    q.communityReadState.markReadToMessageWithRevision.mockResolvedValueOnce({ changed: true, revision: 7 })
+
+    const res = await req.human("PUT", "/api/community/channels/ch_1/read", {
+      env,
+      headers: { "X-Alook-Push-Installation-Id": installationId },
+      body: { lastReadMessageId: "msg_42" },
+    })
+    expect(res.status).toBe(200)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(sendBatch).toHaveBeenCalledTimes(1)
+    expect(sendBatch.mock.calls[0]?.[0]?.[0]?.body).toMatchObject({
+      version: 1,
+      kind: "mobile-push-dismiss",
+      viewerUserId: "human_1",
+      targetId: "ch_1",
+      readThroughSeq: 42,
+      excludeInstallationId: installationId,
+    })
+
+    q.communityReadState.markReadToMessageWithRevision.mockResolvedValueOnce({ changed: false, revision: 7 })
+    const unchanged = await req.human("PUT", "/api/community/channels/ch_1/read", {
+      env,
+      body: { lastReadMessageId: "msg_42" },
+    })
+    expect(unchanged.status).toBe(200)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(sendBatch).toHaveBeenCalledTimes(1)
   })
 
   it("serves GET /api/community/servers/:id/presence via single-DO /presence/server and returns 503 with Retry-After on D1 failure", async () => {

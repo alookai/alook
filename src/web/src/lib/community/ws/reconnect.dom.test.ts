@@ -1842,4 +1842,139 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
       unsub()
     }
   })
+
+  it(
+    "R9 B-P1-1: scrubs ACTIVE server/channel bot caches and refetches members/bans even with reusable active-server",
+    async () => {
+    const { QueryObserver } = await import("@tanstack/react-query")
+    const { reconcileCommunityWsReconnect, noteCommunityWsDisconnect } = await import("./reconnect")
+    const { recordForegroundRun } = await import("./foreground-reconcile-runs")
+    const { communityWsReconnectPolicies } = await import("./registry")
+    const { writeCommunityCollectionChanges } = await import("@/lib/community-db/write")
+    const { getCommunityDbRegistry } = await import("@/lib/community-db/collections")
+
+    const registry = getCommunityDbRegistry(capturedQueryClient)!
+    await writeCommunityCollectionChanges(registry, "profiles", [
+      {
+        id: "bot_own", name: "OwnBot", discriminator: "0001", avatar: null, avatarVersion: 0,
+        aboutMe: "own", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+        kind: "bot", ownerUserId: "u_me", ownedByViewer: true,
+      },
+    ])
+    getCapturedRuntime().ui.actions.setCurrentServerId("srv_live")
+    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_live" })
+
+    // Simulate long-suspend wake: foreground active-server run started right before disconnect.
+    let resolveFg!: () => void
+    const fgPromise = recordForegroundRun(
+      capturedQueryClient,
+      "active-server",
+      "srv_live",
+      () => new Promise<void>((resolve) => { resolveFg = resolve }),
+    )
+    noteCommunityWsDisconnect(capturedQueryClient)
+    resolveFg()
+    await fgPromise
+
+    // ACTIVE server members/bans & ACTIVE channel permissions must scrub in-place and refetch post-reconnect!
+    const liveMembersKey = communityKeys.members("srv_live")
+    const liveBansKey = communityKeys.bans("srv_live")
+    const livePermsKey = communityKeys.channelPermissions("ch_live")
+    capturedQueryClient.setQueryData(communityKeys.server("srv_live"), { id: "srv_live" })
+    capturedQueryClient.setQueryData(liveMembersKey, {
+      pages: [{
+        members: [
+          { id: "m1", userId: "bot_ext", isBot: true, statusEmoji: "⚡", statusText: "Working" },
+          { id: "m2", userId: "bot_own", isBot: true, statusEmoji: "⚡", statusText: "Working" },
+        ],
+      }],
+    })
+    capturedQueryClient.setQueryData(liveBansKey, {
+      bans: [{ userId: "bot_ext", isBot: true }],
+    })
+    capturedQueryClient.setQueryData(livePermsKey, {
+      postingPolicy: "everyone",
+      botDefaultPermission: "read",
+      overrides: [
+        { userId: "bot_ext", kind: "bot", permission: "read" },
+        { userId: "bot_own", kind: "bot", permission: "write" },
+      ],
+      readOnlyUserIds: ["bot_ext2", "bot_own"],
+      noAccessUserIds: [],
+    })
+
+    let resolveMembers!: (v: unknown) => void
+    let resolveBans!: (v: unknown) => void
+    let resolvePerms!: (v: unknown) => void
+    let membersFetchCount = 0
+    let bansFetchCount = 0
+    const memObs = new QueryObserver(capturedQueryClient, {
+      queryKey: liveMembersKey,
+      queryFn: () => {
+        membersFetchCount += 1
+        return new Promise((r) => { resolveMembers = r })
+      },
+      staleTime: Infinity,
+      enabled: true,
+    })
+    const banObs = new QueryObserver(capturedQueryClient, {
+      queryKey: liveBansKey,
+      queryFn: () => {
+        bansFetchCount += 1
+        return new Promise((r) => { resolveBans = r })
+      },
+      staleTime: Infinity,
+      enabled: true,
+    })
+    const permObs = new QueryObserver(capturedQueryClient, {
+      queryKey: livePermsKey,
+      queryFn: () => new Promise((r) => { resolvePerms = r }),
+      staleTime: Infinity,
+      enabled: true,
+    })
+    const u1 = memObs.subscribe(() => undefined)
+    const u2 = banObs.subscribe(() => undefined)
+    const u3 = permObs.subscribe(() => undefined)
+    try {
+      const keep = new Set(["all-cached-servers", "focused-channel-roster"])
+      const p = reconcileCommunityWsReconnect(capturedQueryClient, 0, {
+        excludePolicies: communityWsReconnectPolicies.filter((pol) => !keep.has(pol)),
+      })
+      await vi.waitFor(() => {
+        expect(capturedQueryClient.getQueryData(livePermsKey)).toEqual({
+          postingPolicy: "everyone",
+          botDefaultPermission: "read",
+          overrides: [
+            { userId: "bot_ext", kind: "human", permission: "read" },
+            { userId: "bot_own", kind: "bot", permission: "write" },
+          ],
+          readOnlyUserIds: ["bot_own"],
+          noAccessUserIds: [],
+        })
+      })
+      resolvePerms({ postingPolicy: "everyone", botDefaultPermission: "read", overrides: [], readOnlyUserIds: [] })
+      await vi.waitFor(() => {
+        expect(capturedQueryClient.getQueryData(liveMembersKey)).toEqual({
+          pages: [{
+            members: [
+              { id: "m1", userId: "bot_ext", isBot: false, statusEmoji: undefined, statusText: undefined },
+              { id: "m2", userId: "bot_own", isBot: true, statusEmoji: "⚡", statusText: "Working" },
+            ],
+          }],
+        })
+        expect(capturedQueryClient.getQueryData(liveBansKey)).toEqual({
+          bans: [{ userId: "bot_ext", isBot: false }],
+        })
+      })
+      expect(membersFetchCount).toBe(1)
+      expect(bansFetchCount).toBe(1)
+      resolveMembers({ pages: [{ members: [{ id: "m1", userId: "bot_ext", isBot: false }] }] })
+      resolveBans({ bans: [{ userId: "bot_ext", isBot: false }] })
+      await p
+    } finally {
+      u1()
+      u2()
+      u3()
+    }
+  })
 })

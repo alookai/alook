@@ -201,6 +201,7 @@ export {
   HostAgentCloneSnapshotSchema,
   BotContextUsageSchema,
   AgentActivityMessageSchema,
+  type AgentActivityMessage,
   MachineTelemetryMessageSchema,
   AgentSessionMessageSchema,
   MachineHeartbeatAckMessageSchema,
@@ -372,6 +373,8 @@ export type {
 export { parseQueueTask, parseQueueTaskBatch, queueTaskIdentity } from "./community/queue-task";
 export type {
   AlookQueueTask,
+  MobilePushDismissQueueTaskV1,
+  MobilePushDismissScope,
   MobilePushQueueTaskV1,
 } from "./community/queue-task";
 
@@ -608,6 +611,7 @@ export {
 export { isPresenceOnline, isPresenceOffline } from "./lib/status";
 export { isUniqueConstraintError } from "./lib/db-errors";
 export * from "./lib/native-oauth-contract";
+export * from "./lib/mobile-handoff-contract";
 export * from "./lib/safe-redirect";
 export { deriveThreadName } from "./lib/title";
 export {

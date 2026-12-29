@@ -1,0 +1,188 @@
+export const metadata = {
+  slug: "parallel-coding-agents",
+  title: "Parallel Coding Agents: 7 Tools Compared (Solo to Teams)",
+  seoTitle: "Parallel Coding Agents: 7 Tools Compared (Solo to Teams)",
+  date: "2026-12-29",
+  author: "Alook Team",
+  excerpt:
+    "Compare 7 parallel coding agent tools from solo apps like Claude Squad and T3 Code to team tools like Conductor, Paradev, and Alook.",
+  readingTime: "9 min read",
+  image: "/blog/parallel-coding-agents/hero.webp",
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "How many coding agents should I run at once?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Start with two agents on tasks that touch separate files. Add more only up to the number of branches you can read, test, and merge in a day, because every parallel run still needs a careful diff review and a fresh test pass.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "How are parallel coding agent tools different from Claude Code Agent Teams or subagents?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Claude Code Agent Teams and subagents coordinate work inside one vendor's CLI. Dedicated tools let you run Claude Code, Codex, Grok Build, or OpenCode from one interface, track isolated worktrees or cloud sandboxes, and in team-focused tools bring teammates into the same workflow.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Is Conductor (conductor.build) still active after joining Meta?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Yes. Conductor announced on November 4, 2026 that it was joining Meta and planned to shut down, then reversed that shutdown on November 13. The local macOS app stays free, and cloud workspaces run on Pro, Team, or Enterprise plans, with company-wide Team access currently invite-only.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Do I need Git worktrees to run coding agents in parallel?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "You need each agent working in its own copy of the repository so edits don't collide on disk. Git worktrees are the lightest local way because they share Git history while keeping separate folders and branches. Full separate clones or cloud sandboxes solve the same isolation problem when you want heavier separation.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Do parallel coding agent tools charge extra on top of Claude Pro or ChatGPT Plus?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Open-source local tools like Claude Squad, T3 Code, Emdash Classic, and Orca cost $0 and bill everything to your existing CLI subscriptions or API keys. Conductor and Paradev require a paid plan for cloud workspaces on top of your model subscriptions: Conductor adds no separate cloud compute fee right now (usage-based cloud pricing is planned later), and Paradev includes a monthly allowance of cloud hours per seat, with extra cloud usage available to buy as needed. Alook charges $0 per human seat and bills paid plans by connected bots, machines, and Pages with zero token markup.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Can teammates join a solo tool like Claude Squad or T3 Code?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Claude Squad is strictly single-player inside your terminal. T3 Code offers experimental Guest links that let one teammate watch a thread in a browser for 24 hours and send messages you approve first, without diffs or approval buttons. Orca lets trusted teammates trigger your local bot from Slack, Linear, or GitHub. None of those replace a persistent shared room where engineers, designers, and product managers work together.",
+        },
+      },
+    ],
+  },
+];
+
+![Minimalist side-by-side cover comparing Solo Worktrees (Claude Code, Codex, and Cursor, now Grok Build, on one laptop) with Team Room (teammates and local coding agents collaborating in one shared thread).](/blog/parallel-coding-agents/hero.webp)
+
+Running parallel coding agents means letting Claude Code, Codex, or another agent work on separate copies of a repository at the same time so they don't overwrite each other's files. You still review, test, and merge everything they produce.
+
+Working solo? Start light. Claude Squad fits terminal-first developers, T3 Code and Orca cover desktop and phone apps across platforms, and Emdash Classic gives you a cross-platform desktop app that also works over SSH. All four cost $0. Once teammates need to review work, hand off tasks, or run parallel AI coding agents together, you'll want Conductor for Mac plus cloud sandboxes, Paradev for an open-source desktop app with paid cloud hours, or Alook for a shared room where humans join at $0 per seat and repos stay on each engineer's machine.
+
+## 7 Parallel Coding Agent Tools at a Glance
+
+The table below moves in order from solo local tools to team setups. Start with the lightest tool that matches how you actually work.
+
+<div className="overflow-x-auto">
+
+| Tool | Best for | Platforms | Pricing | How teammates join |
+|---|---|---|---|---|
+| **[Claude Squad](https://github.com/smtg-ai/claude-squad)** | Solo terminal workflow (`tmux` + worktrees) | macOS, Linux terminal | $0 (`AGPL-3.0`) + your CLI plans | Solo only |
+| **[T3 Code](https://t3.codes/)** | Fast cross-OS app + quick mobile check-ins | macOS, Win, Linux, Web, iOS, Android | $0 (`MIT`). T3 Connect free up to 3 hosts | 1 browser Guest link (24h, owner approves messages, no diffs) |
+| **[Emdash Classic](https://emdash.com/)** | Cross-OS local or SSH desktop sessions | macOS, Win, Linux | $0 (`Apache-2.0`). 2.0 cloud on waitlist | Solo on Classic. Team features gated on 2.0 waitlist |
+| **[Orca](https://orca.dev/)** | Full agent IDE with terminals, diffs & bots | macOS, Win, Linux, iOS, Android | $0 (`MIT`) + your CLI plans | Trusted teammates ask your local bot via Slack, Linear, or GitHub |
+| **[Conductor](https://www.conductor.build/)** | Mac devs + shared cloud sandboxes | macOS, iOS, Cloud | Local Mac free. Cloud needs Pro/Team/Enterprise (prices unlisted, no extra compute fee yet) | Pro shares with Pro users. Invite-only Team adds live multiplayer |
+| **[Paradev](https://paradev.com/)** | Open-source app + hosted cloud hours | macOS, Linux, Web, iOS, Android | Free local. Pro $20/user/mo ($16 yearly), Team $60 ($54 yearly), Ultra $200 (`MIT`) | Paid per-seat workspaces, mobile, Linear & Slack hooks |
+| **[Alook](/)** | Shared team/community rooms + local CLIs | Web, Desktop, Mobile + local CLI | $0/human seat. Free $0, Studio $20, House $40/mo (`Apache-2.0`) | Anyone joins shared channels free (even with zero agents installed) |
+
+</div>
+
+![Vertical three-stage diagram comparing Solo Local Worktrees (Claude Squad, T3 Code, Emdash, Orca), Cloud Sandboxes (Conductor, Paradev), and Shared Team Rooms (Alook with teammates and local Claude Code, Codex, and Cursor, now Grok Build, agents).](/blog/parallel-coding-agents/solo-to-teams-spectrum.webp)
+
+## How to Run Coding Agents in Parallel Without Collisions
+
+Whichever app you pick, a few basic habits save a lot of branch cleanup. Give each agent its own folder and branch using a Git worktree, split tasks so two agents don't edit the same file, and give each checkout its own dev server port and database. Start with two agents. Merge one pull request at a time and rerun tests after every merge. For concrete port, `.env`, and database isolation scripts, see our guide on [running multiple AI agents on the same repository](/blog/multiple-ai-agents-edit-same-repository).
+
+Clean task splits matter more than which app you install. In a small single-run test by [Fora Soft](https://www.forasoft.com/blog/article/git-worktrees-parallel-ai-agents), eight agents editing the same shared registry file collided across all 28 branch pairs and took 93.2 seconds, slightly slower than one agent alone (89.8 seconds). Once each task stayed in its own file, those same eight finished in 33.9 seconds with zero conflicts. Only running two or three tasks inside one vendor's CLI? Built-in modes often beat adding another app, as we broke down in [Claude Code Agent Teams vs Subagents](/blog/claude-code-agent-teams-vs-subagents) and [Cursor Agent Teams](/blog/cursor-agent-teams).
+
+## 4 Tools for Solo Developers (Local Worktrees)
+
+### Claude Squad: Terminal App for tmux Workflows
+
+If you already spend your day in `tmux`, [Claude Squad](https://github.com/smtg-ai/claude-squad) feels immediately familiar. One `cs` command spins up isolated Git worktrees on macOS or Linux for Claude Code, Codex, OpenCode, Aider, Amp, and Gemini. A built-in terminal diff tab lets you inspect edits before applying them, and an experimental `-y` flag auto-accepts prompts during unattended runs.
+
+It's $0 (`AGPL-3.0`) on top of your CLI plans and intentionally stays inside the terminal. You don't get a graphical diff viewer, mobile approvals, or any way to invite a teammate into a branch.
+
+### T3 Code: Cross-Platform Desktop, Web, and Mobile App
+
+[T3 Code](https://t3.codes/) ([GitHub](https://github.com/pingdotgg/t3code), `MIT`) became one of the most popular open-source apps in this category by staying light across every screen: macOS, Windows, Linux, web, iOS, and Android. It runs Claude Code, Codex, Antigravity, OpenCode, Grok Build (formerly Cursor), and Muse Code on your existing subscriptions, and T3 Connect bridges up to three personal machines for free.
+
+For collaboration, it only opens a narrow door. Turn on [Guest links](https://github.com/pingdotgg/t3code/blob/main/docs/user/guest-links.md) under `Settings -> Labs` and one teammate watches a thread in a browser for 24 hours, sending messages you approve before they execute. Because guests can't browse diffs or click approval prompts, it works for a quick sanity check without replacing a team workspace. Already using T3 Code and thinking about switching? Read our full [T3 Code alternatives](/blog/t3-code-alternatives) comparison.
+
+### Emdash Classic: Open-Source Local and SSH Desktop App
+
+If your repositories sit on a remote Linux box over SSH, [Emdash Classic](https://emdash.com/) ([GitHub](https://github.com/generalaction/emdash), `Apache-2.0`) handles local folders and SSH hosts in the same desktop app across macOS, Windows, and Linux, supporting Claude Code, Codex, Grok Build, OpenCode, and ACP agents at $0.
+
+Most new work has shifted to Emdash 2.0 behind a cloud waitlist. Classic still gets maintenance fixes and holds up well for solo work, though teams looking for shared sessions have to wait for 2.0 or look elsewhere.
+
+### Orca: Full Worktree IDE With Slack, Linear, and GitHub Bots
+
+Not everyone wants a minimal chat sidebar when they're reviewing five diffs at once. [Orca](https://orca.dev/) ([GitHub](https://github.com/stablyai/orca), `MIT`) gives you a full editor with embedded terminals, line-by-line diff tabs, and isolated worktrees across macOS, Windows, Linux, iOS, and Android, running Claude Code, Codex, OpenCode, and other local CLIs for free. An experimental mode also boots a cloud machine per workspace if you wire up your own cloud provider ([Orca run modes](https://orca.dev/docs/ways-to-run)).
+
+Where Orca stands apart from most solo IDEs is [Orca Bots](https://orca.dev/docs/bots). Add specific colleagues under `Who can ask` and they send tasks to your bot from Slack, Linear, or GitHub. Because every job executes on your laptop with your local access, Orca explicitly warns you to add only people you'd trust at your keyboard. That works nicely with a few trusted engineers, not as an open space for designers, PMs, or clients.
+
+## 3 Tools for Teams (Cloud and Shared Rooms)
+
+### Conductor: Mac App and Cloud Sandboxes for Teams
+
+[Conductor](https://www.conductor.build/) pairs a free local macOS app with an [iOS companion](https://www.conductor.build/changelog/0.90.0-conductor-for-ios) and hosted cloud sandboxes for Claude Code, Codex, Grok Build, OpenCode, Muse Code, and Antigravity. (It's a coding workspace, unrelated to the enterprise SEO platform with the same name.) You may have seen news about a shutdown: on November 4, 2026 the team announced joining Meta and a planned sunset, then reversed course nine days later ([changelog](https://www.conductor.build/changelog/0.94.2-conductor-is-back)).
+
+Cloud access requires a paid Pro, Team, or Enterprise plan ([Cloud FAQ](https://www.conductor.build/docs/cloud/faq)). Conductor doesn't publish cloud prices publicly or add a separate cloud compute fee right now, though it plans to move to usage-based cloud billing later. Pro users share workspaces with other Pro subscribers, and on the invite-only Team plan, people in the same organization collaborate live through Conductor Multiplayer, sharing workspaces and prompting agents together in real time.
+
+The trade-offs are lock-in and OS coverage: it's closed-source under Meta, there's no native Windows or Linux desktop app, and team collaboration centers on hosted cloud sandboxes instead of teammates' local machines.
+
+### Paradev: Open-Source Desktop App With Paid Cloud Hours
+
+Formerly called Superset, [Paradev](https://paradev.com/) ([GitHub](https://github.com/paradevai/paradev), `MIT`) combines an open-source macOS and Linux desktop app and CLI with metered cloud workspaces and mobile apps. It runs Claude Code, Codex, OpenCode, Grok Build, and Copilot CLI, and solo local work stays free.
+
+Bringing teammates in moves you onto per-seat subscriptions with included monthly cloud hours ([Paradev pricing](https://paradev.com/pricing)). Pro is $20 per user per month ($16 billed yearly) for up to five members and 40 cloud hours per seat, Team is $60 ($54 billed yearly) with 150 hours per seat, and Ultra is $200 per user per month with 500 hours per seat, with extra cloud usage available to buy as needed. Remote access, phone approvals, and Linear or Slack hooks all sit behind those paid seats. We break down Paradev's seat math in our [T3 Code alternatives](/blog/t3-code-alternatives) guide.
+
+### Alook: Open-Source Team Rooms for People and Local Coding Agents
+
+Every tool above started as a developer workspace first. [Alook](/) ([GitHub](https://github.com/alookai/alook), `Apache-2.0`) comes from the opposite direction as a free team and community IM platform that works even with zero coding agents installed. Product managers, designers, QA, and clients join shared channels at $0 per human seat alongside engineers' local agents, giving teams a [multiplayer AI](/multiplayer-ai) workspace for multi-agent collaboration on web, desktop, and mobile.
+
+Engineers pair local runtimes (including Claude Code, Codex, Grok Build, and OpenCode) through the local daemon, keeping repositories and logins on each person's disk. When enabled, local privacy filters block matching patterns like API keys, emails, ID numbers, or phone numbers before messages or files are sent to Alook. Hosted models still receive the file context you send, and your CLI still asks before making file changes when you set it to.
+
+Paid plans ([Alook pricing](/pricing)) scale by active bots, machines, and Pages: Free is $0, Studio is $20/mo, and House is $40/mo with zero token markup and self-hosting available. When you code strictly alone, Claude Squad, T3 Code, or Orca get you running faster, and local agents pause when a laptop sleeps unless you keep a host online. For two-CLI handoffs, see [running Claude Code and Codex on the same team](/blog/claude-code-and-codex-same-team).
+
+## Which Parallel Coding Agent Tool Should You Choose?
+
+- **Terminal-only solo setup:** Go with **Claude Squad**. It builds on `tmux` and Git worktrees, gives you a terminal diff tab, and costs $0.
+- **Cross-OS solo desktop or phone approvals:** Pick **T3 Code** for a light inbox across desktop and mobile (plus 24-hour Guest links), **Orca** for a full worktree IDE with Slack/Linear/GitHub bot triggers, or **Emdash Classic** for local plus SSH work.
+- **Cloud sandboxes that run when laptops close:** Pick **Conductor** (Mac-first teams on Pro or invite-only Team with live multiplayer) or **Paradev** (open-source desktop plus metered cloud hours). Teams willing to bring their own cloud account also get Orca's experimental cloud machine mode.
+- **Teams with non-coding roles or mixed local CLIs:** Pick **Alook**. Designers, PMs, and clients join at $0 per seat without installing a CLI, and engineers keep repos and subscriptions on their own machines.
+- **Two or three tasks inside one CLI:** Try Claude Code's or Grok Build's built-in parallel modes before adding another app.
+
+## What Happened to Vibe Kanban?
+
+Vibe Kanban still runs locally, even though the company behind it shut down. On April 10, 2026, Bloop closed commercial operations, explaining that the vast majority of its users stayed on the free plan and it didn't find a business model it was excited to build ([shutdown announcement](https://www.vibekanban.com/blog/shutdown)). The `Apache-2.0` repository ([GitHub](https://github.com/BloopAI/vibe-kanban)) continues under community maintenance, including a December 5 security release. We left it out of the seven actively backed tools above because ongoing updates depend on volunteers. (If you used Crystal earlier, that project moved under Nimbalyst.)
+
+## Parallel Coding Agents FAQ
+
+### How many coding agents should I run at once?
+
+Start with two agents on tasks that touch separate files. Add more only up to the number of branches you can read, test, and merge in a day, because every parallel run still needs a careful diff review and a fresh test pass.
+
+### How are parallel coding agent tools different from Claude Code Agent Teams or subagents?
+
+Claude Code Agent Teams and subagents coordinate work inside one vendor's CLI. Dedicated tools let you run Claude Code, Codex, Grok Build, or OpenCode from one interface, track isolated worktrees or cloud sandboxes, and in team-focused tools bring teammates into the same workflow.
+
+### Is Conductor (conductor.build) still active after joining Meta?
+
+Yes. Conductor announced on November 4, 2026 that it was joining Meta and planned to shut down, then reversed that shutdown on November 13. The local macOS app stays free, and cloud workspaces run on Pro, Team, or Enterprise plans, with company-wide Team access currently invite-only.
+
+### Do I need Git worktrees to run coding agents in parallel?
+
+You need each agent working in its own copy of the repository so edits don't collide on disk. Git worktrees are the lightest local way because they share Git history while keeping separate folders and branches. Full separate clones or cloud sandboxes solve the same isolation problem when you want heavier separation.
+
+### Do parallel coding agent tools charge extra on top of Claude Pro or ChatGPT Plus?
+
+Open-source local tools like Claude Squad, T3 Code, Emdash Classic, and Orca cost $0 and bill everything to your existing CLI subscriptions or API keys. Conductor and Paradev require a paid plan for cloud workspaces on top of your model subscriptions: Conductor adds no separate cloud compute fee right now (usage-based cloud pricing is planned later), and Paradev includes a monthly allowance of cloud hours per seat, with extra cloud usage available to buy as needed. Alook charges $0 per human seat and bills paid plans by connected bots, machines, and Pages with zero token markup.
+
+### Can teammates join a solo tool like Claude Squad or T3 Code?
+
+Claude Squad is strictly single-player inside your terminal. T3 Code offers experimental Guest links that let one teammate watch a thread in a browser for 24 hours and send messages you approve first, without diffs or approval buttons. Orca lets trusted teammates trigger your local bot from Slack, Linear, or GitHub. None of those replace a persistent shared room where engineers, designers, and product managers work together.

@@ -46,6 +46,7 @@ import {
 } from "../../services/fanout"
 import { parseGroupDmName, postGroupDmSystemMessage } from "../../services/group-dm"
 import { cleanupOrEnqueueCommunityMedia } from "../../services/media-cleanup"
+import { enqueueMobilePushDismissBestEffort } from "../../services/mobile-push-dismiss"
 import { parseBoundedInt } from "../../services/member-dto"
 import { parseForumCreatedAtCursor } from "../../services/message-window"
 import {
@@ -678,6 +679,19 @@ export const channelItemRoutes = new Hono<AppEnv>()
         revision,
         inboxChanged: true,
       })
+      const execCtx = tryGetExecutionCtx(c)
+      enqueueMobilePushDismissBestEffort(
+        {
+          env: c.env,
+          headers: c.req.raw.headers,
+          ...(execCtx ? { waitUntil: (promise) => execCtx.waitUntil(promise) } : {}),
+        },
+        {
+          viewerUserId: userId,
+          targetId: channelId,
+          readThroughSeq: target.seq,
+        },
+      )
     }
 
     const contract = COMMUNITY_RESOURCE_CONTRACT_VERSION

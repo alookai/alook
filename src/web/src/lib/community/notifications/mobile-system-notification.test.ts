@@ -28,6 +28,7 @@ import {
   type MobileSystemNotificationRegistration,
   type MobileSystemNotificationRegistrationDeps,
   unregisterCurrentMobileSystemNotification,
+  withMobilePushInstallationHeader,
 } from "./mobile-system-notification"
 
 const nativeMocks = vi.hoisted(() => ({
@@ -149,6 +150,37 @@ describe("mobile notification native value parsing", () => {
       serverId: null,
       seq: null,
     })).toEqual(activation)
+    expect(parseMobileSystemNotificationActivation({
+      ...activation,
+      targetKind: "dm",
+      seq: 9,
+    })).toEqual({
+      ...activation,
+      targetKind: "dm",
+      seq: 9,
+    })
+    expect(parseMobileSystemNotificationActivation({
+      ...activation,
+      targetKind: "server",
+      serverId: "server_1",
+      seq: 9,
+    })).toEqual({
+      ...activation,
+      targetKind: "server",
+      serverId: "server_1",
+      seq: 9,
+    })
+    expect(parseMobileSystemNotificationActivation({
+      ...activation,
+      targetKind: null,
+    })).toEqual(activation)
+    expect(parseMobileSystemNotificationActivation({
+      ...activation,
+      targetKind: "dm",
+      serverId: "server_1",
+    })).toBeNull()
+    expect(parseMobileSystemNotificationActivation({ ...activation, targetKind: "channel" })).toBeNull()
+    expect(parseMobileSystemNotificationActivation({ ...activation, targetKind: 123 })).toBeNull()
     expect(parseMobileSystemNotificationActivation({ ...activation, serverId: "../server" })).toBeNull()
     expect(parseMobileSystemNotificationActivation({ ...activation, serverId: "" })).toBeNull()
     expect(parseMobileSystemNotificationActivation({ ...activation, serverId: 123 })).toBeNull()
@@ -689,5 +721,32 @@ describe("mobile notification activation", () => {
     controller.dispose()
     await controller.drain()
     expect(peek).toHaveBeenCalledTimes(2)
+  })
+
+  it("caches installationId from registration snapshots and attaches X-Alook-Push-Installation-Id on mobile Tauri only", async () => {
+    nativeMocks.tauri = true
+    nativeMocks.mobile = true
+    nativeMocks.invoke.mockResolvedValueOnce({
+      installationId,
+      platform: "ios",
+      providerEnvironment: "sandbox",
+      providerToken: token0,
+      previousProviderToken: null,
+      appVersion: null,
+    })
+    await snapshotMobileSystemNotificationRegistration()
+
+    const withHeader = withMobilePushInstallationHeader({ headers: { "X-Custom": "1" } })
+    expect(new Headers(withHeader?.headers).get("X-Alook-Push-Installation-Id")).toBe(installationId)
+    expect(new Headers(withHeader?.headers).get("X-Custom")).toBe("1")
+
+    const preserved = withMobilePushInstallationHeader({
+      headers: { "X-Alook-Push-Installation-Id": "override-id" },
+    })
+    expect(new Headers(preserved?.headers).get("X-Alook-Push-Installation-Id")).toBe("override-id")
+
+    nativeMocks.mobile = false
+    const desktopOpts = { headers: { "X-Custom": "2" } }
+    expect(withMobilePushInstallationHeader(desktopOpts)).toBe(desktopOpts)
   })
 })

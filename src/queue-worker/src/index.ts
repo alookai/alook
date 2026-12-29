@@ -12,10 +12,15 @@ import { recordWorkerAnalyticsEvent, sanitizeAnalyticsSlug } from "@alook/shared
 import { fetchViaBindingOrDevFallback, withInternalTokenFetcher } from "@alook/shared/ws-do-client"
 import { createUnreadWakeBatchContext } from "@alook/shared/wake-dispatch"
 import { createDb, queries } from "@alook/shared/db"
-import type { AlookQueueTask, MobilePushQueueTaskV1 } from "@alook/shared"
+import type {
+  AlookQueueTask,
+  MobilePushDismissQueueTaskV1,
+  MobilePushQueueTaskV1,
+} from "@alook/shared"
 import type { Database } from "@alook/shared/db"
 import { QUEUE_ANALYTICS_DEFAULTS } from "./analytics"
 import { createMobilePushBatchContext } from "./mobile-push"
+import { createMobilePushDismissBatchContext } from "./mobile-push-dismiss"
 import { executeQueueTask } from "./task-handler"
 
 const log = createLogger({ service: "queue-worker" })
@@ -106,6 +111,15 @@ function extractDlqFields(msg: Message<unknown>): {
   const parsed = parseQueueTask(msg.body)
   if (parsed.ok) {
     const task = parsed.task
+    if (task.kind === "mobile-push-dismiss") {
+      return {
+        id: fallbackId,
+        kind: task.kind,
+        messageId: task.targetId ?? task.scope ?? "",
+        targetId: task.viewerUserId,
+        payloadJson,
+      }
+    }
     const targetId = task.kind === "bot-wake" ? task.botUserId : task.userId
     return {
       id: fallbackId,
@@ -132,50 +146,96 @@ function extractDlqFields(msg: Message<unknown>): {
   }
 }
 
+function finalizeDlqMessage(
+  env: Env,
+  msg: Message<unknown>,
+  fields: { id: string; kind: string; messageId: string; targetId: string; payloadJson: string },
+  persisted: boolean,
+): void {
+  log.error("queue_dlq_exhausted", {
+    dlqId: fields.id,
+    kind: fields.kind,
+    messageId: fields.messageId,
+    targetId: fields.targetId,
+    persisted,
+  })
+  recordWorkerAnalyticsEvent(
+    env.ANALYTICS,
+    {
+      kind: "operation",
+      name: "queue.dlq_exhausted",
+      surface: sanitizeAnalyticsSlug(fields.kind.replace(/-/g, "_"), "unknown"),
+      outcome: "error",
+      errorCode: persisted ? "dlq_exhausted" : "dlq_persist_failed",
+    },
+    QUEUE_ANALYTICS_DEFAULTS,
+  )
+  msg.ack()
+}
+
+function logDlqPersistFailed(
+  fields: { id: string; kind: string; messageId: string; targetId: string },
+  err: unknown,
+): void {
+  log.error("queue_dlq_persist_failed", {
+    dlqId: fields.id,
+    kind: fields.kind,
+    messageId: fields.messageId,
+    targetId: fields.targetId,
+    errorName: err instanceof Error ? err.name : "unknown",
+  })
+}
+
 async function consumeDeadLetterBatch(batch: MessageBatch<unknown>, env: Env): Promise<void> {
   if (batch.messages.length === 0) return
   const db = createPrimaryDb(env.DB)
-  await mapWithConcurrency(batch.messages, QUEUE_BATCH_CONCURRENCY, async (msg) => {
-    let fields = {
+  const valid: Array<{
+    msg: Message<unknown>
+    fields: { id: string; kind: string; messageId: string; targetId: string; payloadJson: string }
+  }> = []
+  for (const msg of batch.messages) {
+    const fallbackFields = {
       id: typeof msg.id === "string" && msg.id.length > 0 ? msg.id : "unknown",
       kind: "unknown",
       messageId: "",
       targetId: "",
       payloadJson: "[unserializable]",
     }
+    try {
+      valid.push({ msg, fields: extractDlqFields(msg) })
+    } catch (err) {
+      logDlqPersistFailed(fallbackFields, err)
+      finalizeDlqMessage(env, msg, fallbackFields, false)
+    }
+  }
+  if (valid.length === 0) return
+
+  if (valid.length > 1) {
+    let batchPersisted = false
+    try {
+      await queries.reliability.recordQueueDlqMessagesBatch(
+        db,
+        valid.map((entry) => entry.fields),
+      )
+      batchPersisted = true
+    } catch {
+      batchPersisted = false
+    }
+    if (batchPersisted) {
+      for (const entry of valid) finalizeDlqMessage(env, entry.msg, entry.fields, true)
+      return
+    }
+  }
+
+  await mapWithConcurrency(valid, QUEUE_BATCH_CONCURRENCY, async ({ msg, fields }) => {
     let persisted = false
     try {
-      fields = extractDlqFields(msg)
       await queries.reliability.recordQueueDlqMessage(db, fields)
       persisted = true
     } catch (err) {
-      log.error("queue_dlq_persist_failed", {
-        dlqId: fields.id,
-        kind: fields.kind,
-        messageId: fields.messageId,
-        targetId: fields.targetId,
-        errorName: err instanceof Error ? err.name : "unknown",
-      })
+      logDlqPersistFailed(fields, err)
     }
-    log.error("queue_dlq_exhausted", {
-      dlqId: fields.id,
-      kind: fields.kind,
-      messageId: fields.messageId,
-      targetId: fields.targetId,
-      persisted,
-    })
-    recordWorkerAnalyticsEvent(
-      env.ANALYTICS,
-      {
-        kind: "operation",
-        name: "queue.dlq_exhausted",
-        surface: sanitizeAnalyticsSlug(fields.kind.replace(/-/g, "_"), "unknown"),
-        outcome: "error",
-        errorCode: persisted ? "dlq_exhausted" : "dlq_persist_failed",
-      },
-      QUEUE_ANALYTICS_DEFAULTS,
-    )
-    msg.ack()
+    finalizeDlqMessage(env, msg, fields, persisted)
   })
 }
 
@@ -191,6 +251,12 @@ function dedupeQueueTasks(tasks: AlookQueueTask[]): AlookQueueTask[] {
 
 async function waitForDevHttpRetry(delayMs: number): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, delayMs))
+}
+
+function queueTaskLogRef(task: AlookQueueTask): string {
+  return task.kind === "mobile-push-dismiss"
+    ? (task.targetId ?? task.scope ?? "")
+    : task.messageId
 }
 
 async function resolveDevHttpTask(
@@ -211,7 +277,7 @@ async function resolveDevHttpTask(
       const delayMs = DEV_HTTP_RETRY_DELAYS_MS[retryIndex]!
       log.warn("dev_http_queue_task_retrying", {
         kind: task.kind,
-        messageId: task.messageId,
+        messageId: queueTaskLogRef(task),
         attempt,
         delayMs,
         errorName: err instanceof Error ? err.name : "unknown",
@@ -226,7 +292,7 @@ async function resolveDevHttpTask(
   } catch (err) {
     log.warn("dev_http_queue_task_exhausted", {
       kind: task.kind,
-      messageId: task.messageId,
+      messageId: queueTaskLogRef(task),
       attempts: DEV_HTTP_MAX_ATTEMPTS,
       errorName: err instanceof Error ? err.name : "unknown",
     })
@@ -276,17 +342,34 @@ export default {
     const mobilePushBatchContext = mobilePushTasks.length > 1
       ? createMobilePushBatchContext(db, mobilePushTasks, undefined, runtimeEnv)
       : undefined
+    const mobilePushDismissTasks = otherEntries
+      .map((e) => e.task)
+      .filter((t): t is MobilePushDismissQueueTaskV1 => t.kind === "mobile-push-dismiss")
+    const mobilePushDismissBatchContext = mobilePushDismissTasks.length > 0
+      ? createMobilePushDismissBatchContext(db, mobilePushDismissTasks)
+      : undefined
 
     await mapWithConcurrency(prioritized, QUEUE_BATCH_CONCURRENCY, async ({ msg, task }) => {
       const startedAt = Date.now()
-      const surface = task.kind === "bot-wake" ? "bot_wake" : "mobile_push"
+      const surface = task.kind === "bot-wake"
+        ? "bot_wake"
+        : task.kind === "mobile-push-dismiss"
+          ? "mobile_push_dismiss"
+          : "mobile_push"
+      const actorId = task.kind === "mobile-push"
+        ? task.userId
+        : task.kind === "mobile-push-dismiss"
+          ? task.viewerUserId
+          : undefined
       try {
         const batchCtx = task.kind === "mobile-push" ? mobilePushBatchContext : undefined
+        const dismissCtx = task.kind === "mobile-push-dismiss" ? mobilePushDismissBatchContext : undefined
         const wakeCtx = task.kind === "bot-wake" ? botWakeBatchContext : undefined
-        const opts = waitUntil || batchCtx || wakeCtx
+        const opts = waitUntil || batchCtx || dismissCtx || wakeCtx
           ? {
               ...(waitUntil ? { waitUntil } : {}),
               ...(batchCtx ? { mobilePushBatchContext: batchCtx } : {}),
+              ...(dismissCtx ? { mobilePushDismissBatchContext: dismissCtx } : {}),
               ...(wakeCtx ? { botWakeBatchContext: wakeCtx } : {}),
             }
           : undefined
@@ -296,7 +379,7 @@ export default {
           {
             kind: "operation",
             name: "queue.consume",
-            ...(task.kind === "mobile-push" ? { actorId: task.userId } : {}),
+            ...(actorId ? { actorId } : {}),
             surface,
             outcome: "ok",
             durationMs: Date.now() - startedAt,
@@ -310,7 +393,7 @@ export default {
           {
             kind: "operation",
             name: "queue.consume",
-            ...(task.kind === "mobile-push" ? { actorId: task.userId } : {}),
+            ...(actorId ? { actorId } : {}),
             surface,
             outcome: "error",
             errorCode: "retry",
@@ -320,7 +403,7 @@ export default {
         )
         log.warn("queue_task_failed_retrying", {
           kind: task.kind,
-          messageId: task.messageId,
+          messageId: queueTaskLogRef(task),
           errorName: err instanceof Error ? err.name : "unknown",
         })
         msg.retry({ delaySeconds: 5 })

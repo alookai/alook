@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { parseQueueTask, parseQueueTaskBatch } from "../../src/community/queue-task"
+import { parseQueueTask, parseQueueTaskBatch, queueTaskIdentity } from "../../src/community/queue-task"
 import {
   DESKTOP_ACTIVE_TTL_MS,
   isUserWsClientActivityFrame,
@@ -145,6 +145,91 @@ it("accepts optional deferredAfterDesktopActive: true on mobile-push tasks and r
       reason: "malformed",
     })
   }
+})
+
+describe("mobile-push-dismiss queue task contract", () => {
+  it("accepts single-conversation and scoped zero-PII dismiss tasks and computes distinct identities", () => {
+    const targeted = {
+      version: 1 as const,
+      kind: "mobile-push-dismiss" as const,
+      viewerUserId: "user-1",
+      targetId: "ch-1",
+      readThroughSeq: 42,
+      issuedAtMs: 1_700_000_000_000,
+      excludeInstallationId: "123e4567-e89b-42d3-a456-426614174000",
+    }
+    const scoped = {
+      version: 1 as const,
+      kind: "mobile-push-dismiss" as const,
+      viewerUserId: "user-1",
+      scope: "dm" as const,
+      issuedAtMs: 1_700_000_000_001,
+    }
+    expect(parseQueueTask(targeted)).toEqual({ ok: true, source: "v1", task: targeted })
+    expect(parseQueueTask(scoped)).toEqual({ ok: true, source: "v1", task: scoped })
+    expect(queueTaskIdentity(targeted)).not.toBe(queueTaskIdentity(scoped))
+  })
+
+  it.each([
+    {
+      name: "missing targetId and scope",
+      value: { version: 1, kind: "mobile-push-dismiss", viewerUserId: "u1", issuedAtMs: 1 },
+    },
+    {
+      name: "invalid scope",
+      value: { version: 1, kind: "mobile-push-dismiss", viewerUserId: "u1", scope: "mentions", issuedAtMs: 1 },
+    },
+    {
+      name: "readThroughSeq without targetId",
+      value: {
+        version: 1,
+        kind: "mobile-push-dismiss",
+        viewerUserId: "u1",
+        scope: "dm",
+        readThroughSeq: 5,
+        issuedAtMs: 1,
+      },
+    },
+    {
+      name: "non-positive readThroughSeq",
+      value: {
+        version: 1,
+        kind: "mobile-push-dismiss",
+        viewerUserId: "u1",
+        targetId: "c1",
+        readThroughSeq: 0,
+        issuedAtMs: 1,
+      },
+    },
+    {
+      name: "non-positive issuedAtMs",
+      value: { version: 1, kind: "mobile-push-dismiss", viewerUserId: "u1", targetId: "c1", issuedAtMs: 0 },
+    },
+    {
+      name: "empty excludeInstallationId",
+      value: {
+        version: 1,
+        kind: "mobile-push-dismiss",
+        viewerUserId: "u1",
+        targetId: "c1",
+        issuedAtMs: 1,
+        excludeInstallationId: "",
+      },
+    },
+    {
+      name: "extra PII key",
+      value: {
+        version: 1,
+        kind: "mobile-push-dismiss",
+        viewerUserId: "u1",
+        targetId: "c1",
+        issuedAtMs: 1,
+        body: "secret",
+      },
+    },
+  ])("rejects malformed mobile-push-dismiss: $name", ({ value }) => {
+    expect(parseQueueTask(value)).toEqual({ ok: false, reason: "malformed" })
+  })
 })
 
 describe("user WS client kind & activity contract", () => {

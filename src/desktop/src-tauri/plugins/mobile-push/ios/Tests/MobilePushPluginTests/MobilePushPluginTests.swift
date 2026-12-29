@@ -125,6 +125,29 @@ final class MobilePushPluginTests: XCTestCase {
       "targetId": "channel_2",
       "seq": 1.5,
     ]))
+    let dmRoute = MobilePushRoute.from([
+      "notificationId": "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+      "messageId": "message_1",
+      "targetId": "dm_2",
+      "viewerUserId": "viewer_1",
+      "targetKind": "dm",
+      "seq": 9,
+    ])
+    XCTAssertEqual(dmRoute?.targetKind, "dm")
+    XCTAssertNil(dmRoute?.serverId)
+    XCTAssertNil(MobilePushRoute.from([
+      "notificationId": "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+      "messageId": "message_1",
+      "targetId": "channel_2",
+      "targetKind": "invalid",
+    ]))
+    XCTAssertNil(MobilePushRoute.from([
+      "notificationId": "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+      "messageId": "message_1",
+      "targetId": "channel_2",
+      "targetKind": "dm",
+      "serverId": "server_1",
+    ]))
     XCTAssertNil(MobilePushRoute.from([
       "notificationId": "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
       "messageId": "message_1",
@@ -251,6 +274,7 @@ final class MobilePushPluginTests: XCTestCase {
       messageId: "message_1",
       targetId: "channel_2",
       viewerUserId: "viewer_a",
+      targetKind: "server",
       serverId: "server_1",
       seq: 42
     )
@@ -261,17 +285,19 @@ final class MobilePushPluginTests: XCTestCase {
       viewerUserId: "viewer_b"
     )
     store.saveActivation(first)
+    nowMs += 1_000
     store.saveActivation(second)
-    XCTAssertEqual(store.peekActivation(), first)
+    XCTAssertEqual(store.peekActivation(), second)
     let encodedRoute = try! JSONEncoder().encode(store.peekActivation()!)
     let encodedRouteJson = String(data: encodedRoute, encoding: .utf8)!
     XCTAssertFalse(encodedRouteJson.contains("savedAtMs"))
+    XCTAssertFalse(encodedRouteJson.contains("targetKind"))
 
-    nowMs += mobilePushActivationTtlMs
-    XCTAssertEqual(store.peekActivation(), first)
-    XCTAssertTrue(store.ackActivation(first.notificationId))
+    nowMs += mobilePushActivationTtlMs - 1_000
     XCTAssertEqual(store.peekActivation(), second)
-    store.clearViewerPending("viewer_b")
+    XCTAssertTrue(store.ackActivation(second.notificationId))
+    XCTAssertEqual(store.peekActivation(), first)
+    store.clearViewerPending("viewer_a")
     XCTAssertNil(store.peekActivation())
 
     // Legacy JSON without savedAtMs is dropped and pruned fail-safe.
@@ -417,5 +443,93 @@ final class MobilePushPluginTests: XCTestCase {
     XCTAssertFalse(clobbered)
     XCTAssertTrue(applicationDelegate === replacement)
     XCTAssertEqual(retained.count, 1)
+  }
+
+  func testSilentDismissalLedgerAndSeqFencedDeliveredFiltering() {
+    let suite = "mobile-push-dismiss-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var nowMs: Int64 = 1_700_000_000_000
+    let store = MobilePushStore(defaults: defaults, nowMs: { nowMs })
+
+    let dismissal = MobilePushDismissal.from([
+      "kind": "dismiss",
+      "viewerUserId": "viewer_1",
+      "targetId": "dm_1",
+      "readThroughSeq": 10,
+      "issuedAtMs": nowMs,
+    ], fallbackNowMs: nowMs)!
+    store.recordDismissal(dismissal)
+
+    let stale = MobilePushRoute(
+      notificationId: "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+      messageId: "m_10",
+      targetId: "dm_1",
+      viewerUserId: "viewer_1",
+      targetKind: "dm",
+      seq: 10
+    )
+    let newer = MobilePushRoute(
+      notificationId: "5f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+      messageId: "m_11",
+      targetId: "dm_1",
+      viewerUserId: "viewer_1",
+      targetKind: "dm",
+      seq: 11
+    )
+    XCTAssertTrue(store.shouldSuppressAlert(stale))
+    XCTAssertFalse(store.shouldSuppressAlert(newer))
+
+    let delivered: [(String, [AnyHashable: Any], Int64)] = [
+      ("ios-stale", [
+        "notificationId": stale.notificationId,
+        "messageId": "m_10",
+        "targetId": "dm_1",
+        "viewerUserId": "viewer_1",
+        "targetKind": "dm",
+        "seq": 10,
+      ], nowMs),
+      ("ios-newer", [
+        "notificationId": newer.notificationId,
+        "messageId": "m_11",
+        "targetId": "dm_1",
+        "viewerUserId": "viewer_1",
+        "targetKind": "dm",
+        "seq": 11,
+      ], nowMs),
+      ("ios-server", [
+        "notificationId": "6f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+        "messageId": "m_5",
+        "targetId": "ch_1",
+        "viewerUserId": "viewer_1",
+        "targetKind": "server",
+        "serverId": "srv_1",
+        "seq": 5,
+      ], nowMs),
+    ]
+    XCTAssertEqual(
+      mobilePushDeliveredNotificationIdentifiersForDismissal(
+        dismissal: dismissal,
+        delivered: delivered
+      ),
+      ["ios-stale"]
+    )
+
+    let dmScope = MobilePushDismissal.from([
+      "kind": "dismiss",
+      "viewerUserId": "viewer_1",
+      "scope": "dm",
+      "issuedAtMs": nowMs,
+    ], fallbackNowMs: nowMs)!
+    XCTAssertEqual(
+      mobilePushDeliveredNotificationIdentifiersForDismissal(
+        dismissal: dmScope,
+        delivered: delivered
+      ),
+      ["ios-stale", "ios-newer"]
+    )
+
+    nowMs += mobilePushDismissalLedgerTtlMs + 1
+    XCTAssertFalse(store.shouldSuppressAlert(stale))
   }
 }

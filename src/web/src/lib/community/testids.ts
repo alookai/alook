@@ -35,6 +35,7 @@ export const tid = {
   botTriggerQrStatus: "community-bot-trigger-qr-status",
   botErrorCard: "community-bot-error-card",
   botErrorCardOpen: "community-bot-error-card-open",
+  botErrorCardEdit: "community-bot-error-card-edit",
   botErrorCardCopy: "community-bot-error-card-copy",
   botErrorFold: "community-bot-error-fold",
   messageChainFold: "community-message-chain-fold",
@@ -134,6 +135,10 @@ export const tid = {
     `community-machine-manage-accounts-${machineId}`,
   machineManageAccountsDialog: (machineId: string) =>
     `community-machine-manage-accounts-dialog-${machineId}`,
+  machineMobileSignInOpen: "community-machine-mobile-sign-in-open",
+  machineMobileSignInDialog: "community-machine-mobile-sign-in-dialog",
+  machineMobileSignInQr: "community-machine-mobile-sign-in-qr",
+  machineMobileSignInCode: "community-machine-mobile-sign-in-code",
   serverRailEnd: "community-server-rail-end",
   serverRailDragPreview: "community-server-rail-drag-preview",
   serverRailDragName: "community-server-rail-drag-name",

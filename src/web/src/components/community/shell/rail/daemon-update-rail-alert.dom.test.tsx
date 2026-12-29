@@ -57,6 +57,26 @@ describe("DaemonUpdatePanel", () => {
     expect(screen.getByTestId(tid.daemonUpdateAction)).toBeEnabled()
   })
 
+  it.each(["available", "updating", "retry"] as const)(
+    "renders 0 svg icons inside DaemonUpdatePanel for %s phase",
+    (phase) => {
+      render(
+        <DaemonUpdatePanel
+          update={makeUpdate({
+            phase,
+            acceptedMachineIds: phase === "updating" ? ["machine-1"] : [],
+            failedMachineIds: phase === "retry" ? ["machine-1"] : [],
+          })}
+          eligibleMachines={machines}
+          onRequestUpdate={vi.fn()}
+        />,
+      )
+
+      const notice = screen.getByTestId(tid.daemonUpdateNotice)
+      expect(notice.querySelectorAll("svg")).toHaveLength(0)
+    },
+  )
+
   it("keeps accepted machines in Updating until live eligibility clears", () => {
     render(
       <DaemonUpdatePanel
@@ -205,6 +225,13 @@ describe("DaemonUpdateRailAlert", () => {
     const trigger = screen.getByTestId(tid.daemonUpdateBadge)
     expect(trigger).toHaveAttribute("aria-label", label)
     expect(trigger).toHaveAttribute("data-update-phase", phase)
+    const icon = trigger.querySelector("svg")
+    expect(icon).not.toBeNull()
+    if (phase === "updating") {
+      expect(icon?.getAttribute("class")).toContain("animate-spin")
+    } else {
+      expect(icon?.getAttribute("class") ?? "").not.toContain("animate-spin")
+    }
     await user.click(trigger)
     expect(onOpenChange).toHaveBeenCalledOnce()
     expect(onOpenChange.mock.calls[0]?.[0]).toBe(true)

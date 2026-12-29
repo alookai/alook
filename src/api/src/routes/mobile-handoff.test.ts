@@ -1,0 +1,746 @@
+import { DatabaseSync } from "node:sqlite"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { COMMUNITY_BOT_ACTOR_HEADER } from "@alook/shared"
+import { createBudgetedD1 } from "../../../shared/test/helpers/budget-d1"
+import type { ApiEnv } from "../types"
+import { pkceChallenge } from "../services/native-oauth"
+import { makeHumanSession, makeSignedSessionCookie } from "./route-test-helpers"
+
+const migrationSql = readFileSync(
+  resolve(import.meta.dirname, "../../../web/migrations/0182_mobile_signin_handoff.sql"),
+  "utf8",
+)
+
+const mockGetAuth = vi.fn()
+const mockCheckRateLimit = vi.fn()
+const mockGetSessionWithUserByToken = vi.fn()
+
+vi.mock("../services/better-auth", async () => {
+  const actual = await vi.importActual<typeof import("../services/better-auth")>(
+    "../services/better-auth",
+  )
+  return { ...actual, getAuth: (...args: unknown[]) => mockGetAuth(...args) }
+})
+vi.mock("../services/rate-limit", () => ({
+  checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args),
+}))
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+  return {
+    ...actual,
+    queries: {
+      ...actual.queries,
+      session: {
+        ...actual.queries.session,
+        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
+      },
+    },
+  }
+})
+
+import { app } from "../app"
+
+const SECRET = "mobile-handoff-integration-secret-0123456789"
+const BASE_URL = "https://alook.ai"
+const VERIFIER = "v".repeat(43)
+const WRONG_VERIFIER = "w".repeat(43)
+
+let activeSqlite: DatabaseSync
+let testEnv: ApiEnv
+
+function desktopHeaders(token = "desktop_tok", extra: Record<string, string> = {}) {
+  return {
+    "Content-Type": "application/json",
+    Origin: BASE_URL,
+    Cookie: makeSignedSessionCookie(SECRET, token),
+    ...extra,
+  }
+}
+
+function sameOriginHeaders(extra: Record<string, string> = {}) {
+  return {
+    "Content-Type": "application/json",
+    Origin: BASE_URL,
+    ...extra,
+  }
+}
+
+async function postHandoff(
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = sameOriginHeaders(),
+  env: ApiEnv = testEnv,
+) {
+  return app.request(
+    `${BASE_URL}/api/auth/mobile-handoff/${path}`,
+    {
+      method: "POST",
+      headers,
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    },
+    env,
+  )
+}
+
+function assertNoStoreHeaders(res: Response) {
+  expect(res.headers.get("Cache-Control")).toBe("no-store, max-age=0")
+  expect(res.headers.get("Referrer-Policy")).toBe("no-referrer")
+  expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff")
+}
+
+describe("POST /api/auth/mobile-handoff/* routes", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    activeSqlite = new DatabaseSync(":memory:")
+    activeSqlite.exec(migrationSql)
+    const { d1 } = createBudgetedD1(activeSqlite)
+    testEnv = {
+      DB: d1,
+      BETTER_AUTH_SECRET: SECRET,
+      BETTER_AUTH_URL: BASE_URL,
+    } as ApiEnv
+    mockCheckRateLimit.mockResolvedValue({ allowed: true })
+    mockGetSessionWithUserByToken.mockResolvedValue(makeHumanSession({ userId: "human_1" }))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    activeSqlite.close()
+  })
+
+  it("completes QR happy path with +30s confirm grace, zero plaintext in D1, and single-use replay block", async () => {
+    vi.useFakeTimers()
+    const start = 1_790_000_000_000
+    vi.setSystemTime(start)
+
+    const ottSecret = "ott_real_single_use_secret_token_0123456789"
+    const verifyHeaders = new Headers()
+    verifyHeaders.append(
+      "Set-Cookie",
+      "__Secure-better-auth.session_token=mobile_sess.sig; Path=/; HttpOnly; Secure; SameSite=Lax",
+    )
+    mockGetAuth.mockReturnValue({
+      api: {
+        generateOneTimeToken: vi.fn(async () => ({
+          response: { token: ottSecret },
+          headers: new Headers(),
+        })),
+        verifyOneTimeToken: vi.fn(async () => ({
+          response: { user: { id: "human_1" } },
+          headers: verifyHeaders,
+        })),
+      },
+    })
+
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {})
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const createRes = await postHandoff("create", undefined, desktopHeaders())
+      expect(createRes.status).toBe(200)
+      assertNoStoreHeaders(createRes)
+      const created = (await createRes.json()) as {
+        sessionId: string
+        qrUrl: string
+        code: string
+        expiresAt: number
+        ttlMs: number
+      }
+      expect(created.ttlMs).toBe(60_000)
+      expect(created.code).toMatch(/^\d{6}$/)
+      expect(created.qrUrl).toMatch(/^https:\/\/alook\.ai\/sign-in\/mobile#t=[A-Za-z0-9_-]{43}$/)
+      const qrToken = created.qrUrl.split("#t=")[1]!
+
+      const rowAfterCreate = activeSqlite
+        .prepare("SELECT * FROM mobile_signin_handoff WHERE id = ?")
+        .get(created.sessionId) as Record<string, unknown>
+      expect(JSON.stringify(rowAfterCreate)).not.toContain(qrToken)
+      expect(JSON.stringify(rowAfterCreate)).not.toContain(created.code)
+
+      vi.setSystemTime(start + 55_000)
+      const challenge = await pkceChallenge(VERIFIER)
+      const claimRes = await postHandoff(
+        "claim",
+        { qrToken, claimChallenge: challenge },
+        sameOriginHeaders({
+          "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15",
+          "cf-connecting-ip": "203.0.113.55",
+        }),
+      )
+      expect(claimRes.status).toBe(200)
+      assertNoStoreHeaders(claimRes)
+      const claimed = (await claimRes.json()) as { claimId: string; status: string; expiresAt: number }
+      expect(claimed).toEqual({
+        claimId: created.sessionId,
+        status: "scanned",
+        expiresAt: start + 85_000,
+      })
+
+      const statusRes = await postHandoff("status", { sessionId: created.sessionId }, desktopHeaders())
+      expect(statusRes.status).toBe(200)
+      assertNoStoreHeaders(statusRes)
+      await expect(statusRes.json()).resolves.toEqual({
+        status: "scanned",
+        deviceHint: "iPhone",
+        expiresAt: start + 60_000,
+        confirmExpiresAt: start + 85_000,
+      })
+
+      const waitRes = await postHandoff("exchange", {
+        claimId: claimed.claimId,
+        claimVerifier: VERIFIER,
+      })
+      expect(waitRes.status).toBe(200)
+      await expect(waitRes.json()).resolves.toEqual({
+        status: "waiting_approval",
+        expiresAt: start + 85_000,
+      })
+
+      vi.setSystemTime(start + 70_000)
+      const approveRes = await postHandoff(
+        "decision",
+        { sessionId: created.sessionId, action: "approve" },
+        desktopHeaders(),
+      )
+      expect(approveRes.status).toBe(200)
+      assertNoStoreHeaders(approveRes)
+
+      const rowApproved = activeSqlite
+        .prepare("SELECT ott_ciphertext, ott_hash FROM mobile_signin_handoff WHERE id = ?")
+        .get(created.sessionId) as { ott_ciphertext: string; ott_hash: string }
+      expect(rowApproved.ott_ciphertext).toMatch(/^v1\./)
+      expect(rowApproved.ott_ciphertext).not.toContain(ottSecret)
+      expect(rowApproved.ott_hash).toMatch(/^[0-9a-f]{64}$/)
+
+      const exchangeRes = await postHandoff("exchange", {
+        claimId: claimed.claimId,
+        claimVerifier: VERIFIER,
+      })
+      expect(exchangeRes.status).toBe(200)
+      assertNoStoreHeaders(exchangeRes)
+      expect(exchangeRes.headers.getSetCookie()).toEqual([
+        "__Secure-better-auth.session_token=mobile_sess.sig; Path=/; HttpOnly; Secure; SameSite=Lax",
+      ])
+      await expect(exchangeRes.json()).resolves.toEqual({
+        status: "authenticated",
+        redirectPath: "/c/me",
+      })
+
+      const rowConsumed = activeSqlite
+        .prepare("SELECT status, ott_ciphertext FROM mobile_signin_handoff WHERE id = ?")
+        .get(created.sessionId) as { status: string; ott_ciphertext: string | null }
+      expect(rowConsumed).toEqual({ status: "consumed", ott_ciphertext: null })
+
+      const replayRes = await postHandoff("exchange", {
+        claimId: claimed.claimId,
+        claimVerifier: VERIFIER,
+      })
+      expect(replayRes.status).toBe(400)
+
+      const allLogs = [
+        ...logSpy.mock.calls.flat(),
+        ...warnSpy.mock.calls.flat(),
+        ...errSpy.mock.calls.flat(),
+      ].join(" ")
+      expect(allLogs).not.toContain(qrToken)
+      expect(allLogs).not.toContain(created.code)
+      expect(allLogs).not.toContain(ottSecret)
+      expect(allLogs).not.toContain(VERIFIER)
+    } finally {
+      logSpy.mockRestore()
+      warnSpy.mockRestore()
+      errSpy.mockRestore()
+    }
+  })
+
+  it("completes 6-digit code happy path and rejects expired 60s scan and expired confirm", async () => {
+    vi.useFakeTimers()
+    const start = 1_790_000_000_000
+    vi.setSystemTime(start)
+    const challenge = await pkceChallenge(VERIFIER)
+
+    const c1 = (await (await postHandoff("create", undefined, desktopHeaders())).json()) as {
+      sessionId: string
+      code: string
+    }
+    const claimByCode = await postHandoff(
+      "claim",
+      { code: c1.code, claimChallenge: challenge },
+      sameOriginHeaders({
+        "User-Agent": "Mozilla/5.0 (Linux; Android 15; Pixel 9) Mobile Safari/537.36",
+      }),
+    )
+    expect(claimByCode.status).toBe(200)
+    await expect(claimByCode.json()).resolves.toMatchObject({
+      claimId: c1.sessionId,
+      status: "scanned",
+    })
+
+    vi.setSystemTime(start + 95_000)
+    const lateApprove = await postHandoff(
+      "decision",
+      { sessionId: c1.sessionId, action: "approve" },
+      desktopHeaders(),
+    )
+    expect(lateApprove.status).toBe(409)
+    const lateExchange = await postHandoff("exchange", {
+      claimId: c1.sessionId,
+      claimVerifier: VERIFIER,
+    })
+    expect(lateExchange.status).toBe(200)
+    await expect(lateExchange.json()).resolves.toEqual({ status: "expired" })
+
+    const c2 = (await (await postHandoff("create", undefined, desktopHeaders())).json()) as {
+      sessionId: string
+      code: string
+    }
+    vi.setSystemTime(start + 95_000 + 60_000)
+    const expiredClaim = await postHandoff("claim", {
+      code: c2.code,
+      claimChallenge: challenge,
+    })
+    expect(expiredClaim.status).toBe(400)
+    await expect(expiredClaim.json()).resolves.toEqual({ error: "invalid_or_expired" })
+  })
+
+  it("handles desktop reject, wrong PKCE verifier, and >=5 bad guesses auto-revoke", async () => {
+    const challenge = await pkceChallenge(VERIFIER)
+    const c1 = (await (await postHandoff("create", undefined, desktopHeaders())).json()) as {
+      sessionId: string
+      qrUrl: string
+    }
+    const qr1 = c1.qrUrl.split("#t=")[1]!
+    await postHandoff("claim", { qrToken: qr1, claimChallenge: challenge })
+
+    const rejectRes = await postHandoff(
+      "decision",
+      { sessionId: c1.sessionId, action: "reject" },
+      desktopHeaders(),
+    )
+    expect(rejectRes.status).toBe(200)
+    await expect(rejectRes.json()).resolves.toEqual({ status: "rejected" })
+
+    const afterReject = await postHandoff("exchange", {
+      claimId: c1.sessionId,
+      claimVerifier: VERIFIER,
+    })
+    expect(afterReject.status).toBe(200)
+    await expect(afterReject.json()).resolves.toEqual({ status: "rejected" })
+
+    const c2 = (await (await postHandoff("create", undefined, desktopHeaders())).json()) as {
+      sessionId: string
+      code: string
+    }
+    const badCode = c2.code === "000000" ? "999999" : "000000"
+    for (let i = 0; i < 5; i += 1) {
+      const bad = await postHandoff("claim", {
+        sessionId: c2.sessionId,
+        code: badCode,
+        claimChallenge: challenge,
+      })
+      expect(bad.status).toBe(400)
+    }
+    const afterRevoke = await postHandoff("claim", {
+      code: c2.code,
+      claimChallenge: challenge,
+    })
+    expect(afterRevoke.status).toBe(400)
+
+    const c3 = (await (await postHandoff("create", undefined, desktopHeaders())).json()) as {
+      sessionId: string
+      qrUrl: string
+    }
+    await postHandoff("claim", { qrToken: c3.qrUrl.split("#t=")[1]!, claimChallenge: challenge })
+    mockGetAuth.mockReturnValue({
+      api: {
+        generateOneTimeToken: vi.fn(async () => ({
+          response: { token: "ott_token_to_wipe_0123456789012345" },
+          headers: new Headers(),
+        })),
+      },
+    })
+    await postHandoff("decision", { sessionId: c3.sessionId, action: "approve" }, desktopHeaders())
+    for (let i = 0; i < 5; i += 1) {
+      const wrong = await postHandoff("exchange", {
+        claimId: c3.sessionId,
+        claimVerifier: WRONG_VERIFIER,
+      })
+      expect(wrong.status).toBe(400)
+    }
+    const rowRevoked = activeSqlite
+      .prepare("SELECT status, failed_attempts, ott_ciphertext FROM mobile_signin_handoff WHERE id = ?")
+      .get(c3.sessionId) as { status: string; failed_attempts: number; ott_ciphertext: string | null }
+    expect(rowRevoked).toEqual({ status: "failed", failed_attempts: 5, ott_ciphertext: null })
+  })
+
+  it("enforces owner-only, cookie-human auth, CSRF, bot/Bearer rejection, and 429 rate limits", async () => {
+    const noOrigin = await postHandoff("create", undefined, {
+      Cookie: makeSignedSessionCookie(SECRET, "desktop_tok"),
+    })
+    expect(noOrigin.status).toBe(403)
+
+    const bearer = await postHandoff("create", undefined, {
+      Origin: BASE_URL,
+      Authorization: "Bearer aac_" + "a".repeat(64),
+    })
+    expect(bearer.status).toBe(401)
+
+    const botHeader = await postHandoff("create", undefined, desktopHeaders("desktop_tok", {
+      [COMMUNITY_BOT_ACTOR_HEADER]: "bot_1",
+    }))
+    expect(botHeader.status).toBe(403)
+
+    const c1 = (await (await postHandoff("create", undefined, desktopHeaders())).json()) as {
+      sessionId: string
+      qrUrl: string
+    }
+    await postHandoff("claim", {
+      qrToken: c1.qrUrl.split("#t=")[1]!,
+      claimChallenge: await pkceChallenge(VERIFIER),
+    })
+    mockGetSessionWithUserByToken.mockResolvedValueOnce(makeHumanSession({ userId: "human_2" }))
+    const otherStatus = await postHandoff("status", { sessionId: c1.sessionId }, desktopHeaders("other_tok"))
+    expect(otherStatus.status).toBe(404)
+
+    mockGetSessionWithUserByToken.mockResolvedValueOnce(makeHumanSession({ userId: "human_2" }))
+    const otherApprove = await postHandoff(
+      "decision",
+      { sessionId: c1.sessionId, action: "approve" },
+      desktopHeaders("other_tok"),
+    )
+    expect(otherApprove.status).toBe(409)
+
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 42 })
+    const rlCreate = await postHandoff("create", undefined, desktopHeaders())
+    expect(rlCreate.status).toBe(429)
+    expect(rlCreate.headers.get("Retry-After")).toBe("42")
+
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 15 })
+    const rlStatus = await postHandoff("status", { sessionId: c1.sessionId }, desktopHeaders())
+    expect(rlStatus.status).toBe(429)
+
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 15 })
+    const rlDecision = await postHandoff(
+      "decision",
+      { sessionId: c1.sessionId, action: "reject" },
+      desktopHeaders(),
+    )
+    expect(rlDecision.status).toBe(429)
+
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 30 })
+    const rlClaim = await postHandoff("claim", {
+      code: "123456",
+      claimChallenge: await pkceChallenge(VERIFIER),
+    })
+    expect(rlClaim.status).toBe(429)
+
+    mockCheckRateLimit
+      .mockResolvedValueOnce({ allowed: true })
+      .mockResolvedValueOnce({ allowed: false, retryAfterSec: 600 })
+    const rlCode = await postHandoff("claim", {
+      code: "123456",
+      claimChallenge: await pkceChallenge(VERIFIER),
+    })
+    expect(rlCode.status).toBe(429)
+    expect(rlCode.headers.get("Retry-After")).toBe("600")
+
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 12 })
+    const rlExchange = await postHandoff("exchange", {
+      claimId: c1.sessionId,
+      claimVerifier: VERIFIER,
+    })
+    expect(rlExchange.status).toBe(429)
+  })
+
+  it("blocks login CSRF and non-JSON posts on all routes without burning IP quota", async () => {
+    const challenge = await pkceChallenge(VERIFIER)
+    const claimBody = JSON.stringify({ code: "123456", claimChallenge: challenge })
+    const exchangeBody = JSON.stringify({ claimId: "a".repeat(22), claimVerifier: VERIFIER })
+
+    mockCheckRateLimit.mockClear()
+    const claimNoOrigin = await app.request(
+      `${BASE_URL}/api/auth/mobile-handoff/claim`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: claimBody },
+      testEnv,
+    )
+    expect(claimNoOrigin.status).toBe(403)
+    assertNoStoreHeaders(claimNoOrigin)
+
+    const claimForeignOrigin = await app.request(
+      `${BASE_URL}/api/auth/mobile-handoff/claim`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "https://evil.example" },
+        body: claimBody,
+      },
+      testEnv,
+    )
+    expect(claimForeignOrigin.status).toBe(403)
+
+    const claimTextPlain = await app.request(
+      `${BASE_URL}/api/auth/mobile-handoff/claim`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "text/plain", Origin: BASE_URL },
+        body: claimBody,
+      },
+      testEnv,
+    )
+    expect(claimTextPlain.status).toBe(415)
+    assertNoStoreHeaders(claimTextPlain)
+    expect(mockCheckRateLimit).not.toHaveBeenCalled()
+
+    const exchangeNoOrigin = await app.request(
+      `${BASE_URL}/api/auth/mobile-handoff/exchange`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: exchangeBody },
+      testEnv,
+    )
+    expect(exchangeNoOrigin.status).toBe(403)
+    assertNoStoreHeaders(exchangeNoOrigin)
+
+    const exchangeForeignOrigin = await app.request(
+      `${BASE_URL}/api/auth/mobile-handoff/exchange`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "https://evil.example" },
+        body: exchangeBody,
+      },
+      testEnv,
+    )
+    expect(exchangeForeignOrigin.status).toBe(403)
+
+    const exchangeTextPlain = await app.request(
+      `${BASE_URL}/api/auth/mobile-handoff/exchange`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "text/plain", Origin: BASE_URL },
+        body: exchangeBody,
+      },
+      testEnv,
+    )
+    expect(exchangeTextPlain.status).toBe(415)
+    assertNoStoreHeaders(exchangeTextPlain)
+    expect(mockCheckRateLimit).not.toHaveBeenCalled()
+
+    const createTextPlain = await postHandoff(
+      "create",
+      undefined,
+      desktopHeaders("desktop_tok", { "Content-Type": "text/plain" }),
+    )
+    expect(createTextPlain.status).toBe(415)
+
+    const statusTextPlain = await app.request(
+      `${BASE_URL}/api/auth/mobile-handoff/status`,
+      {
+        method: "POST",
+        headers: desktopHeaders("desktop_tok", { "Content-Type": "text/plain" }),
+        body: JSON.stringify({ sessionId: "a".repeat(22) }),
+      },
+      testEnv,
+    )
+    expect(statusTextPlain.status).toBe(415)
+
+    const decisionTextPlain = await app.request(
+      `${BASE_URL}/api/auth/mobile-handoff/decision`,
+      {
+        method: "POST",
+        headers: desktopHeaders("desktop_tok", { "Content-Type": "text/plain" }),
+        body: JSON.stringify({ sessionId: "a".repeat(22), action: "reject" }),
+      },
+      testEnv,
+    )
+    expect(decisionTextPlain.status).toBe(415)
+    expect(mockCheckRateLimit).not.toHaveBeenCalled()
+  })
+
+  it("handles invalid payloads, oversized bodies, OTT verify failures, and missing secrets cleanly", async () => {
+    const badJson = await app.request(
+      `${BASE_URL}/api/auth/mobile-handoff/claim`,
+      { method: "POST", headers: sameOriginHeaders(), body: "{not-json" },
+      testEnv,
+    )
+    expect(badJson.status).toBe(400)
+
+    const tooLarge = await app.request(
+      `${BASE_URL}/api/auth/mobile-handoff/claim`,
+      {
+        method: "POST",
+        headers: sameOriginHeaders(),
+        body: JSON.stringify({ code: "123456", pad: "x".repeat(5000) }),
+      },
+      testEnv,
+    )
+    expect(tooLarge.status).toBe(413)
+
+    const badSchema = await postHandoff("claim", { code: "abc", claimChallenge: "short" })
+    expect(badSchema.status).toBe(400)
+
+    const missingSecret = await postHandoff(
+      "claim",
+      { code: "123456", claimChallenge: await pkceChallenge(VERIFIER) },
+      sameOriginHeaders(),
+      { ...testEnv, BETTER_AUTH_SECRET: "" },
+    )
+    expect(missingSecret.status).toBe(503)
+
+    const missingBaseUrl = await postHandoff(
+      "create",
+      undefined,
+      desktopHeaders(),
+      { ...testEnv, BETTER_AUTH_URL: "" },
+    )
+    expect(missingBaseUrl.status).toBe(503)
+
+    const missingSecretStatus = await postHandoff(
+      "status",
+      { sessionId: "a".repeat(22) },
+      desktopHeaders(),
+      { ...testEnv, BETTER_AUTH_URL: "" },
+    )
+    expect(missingSecretStatus.status).toBe(503)
+
+    const missingSecretDecision = await postHandoff(
+      "decision",
+      { sessionId: "a".repeat(22), action: "reject" },
+      desktopHeaders(),
+      { ...testEnv, BETTER_AUTH_SECRET: "" },
+    )
+    expect(missingSecretDecision.status).toBe(503)
+
+    const missingSecretExchange = await postHandoff(
+      "exchange",
+      { claimId: "a".repeat(22), claimVerifier: VERIFIER },
+      sameOriginHeaders(),
+      { ...testEnv, BETTER_AUTH_SECRET: "" },
+    )
+    expect(missingSecretExchange.status).toBe(503)
+
+    const unknownExchange = await postHandoff("exchange", {
+      claimId: "z".repeat(22),
+      claimVerifier: VERIFIER,
+    })
+    expect(unknownExchange.status).toBe(400)
+
+    const c1 = (await (await postHandoff("create", undefined, desktopHeaders())).json()) as {
+      sessionId: string
+      qrUrl: string
+    }
+    await postHandoff("claim", {
+      qrToken: c1.qrUrl.split("#t=")[1]!,
+      claimChallenge: await pkceChallenge(VERIFIER),
+    })
+
+    mockGetAuth.mockReturnValueOnce({
+      api: { generateOneTimeToken: vi.fn(async () => { throw new Error("ott down") }) },
+    })
+    const genFail = await postHandoff(
+      "decision",
+      { sessionId: c1.sessionId, action: "approve" },
+      desktopHeaders(),
+    )
+    expect(genFail.status).toBe(503)
+
+    mockGetAuth.mockReturnValue({
+      api: {
+        generateOneTimeToken: vi.fn(async () => ({
+          response: { token: "ott_token_verify_fail_01234567890123" },
+          headers: new Headers(),
+        })),
+        verifyOneTimeToken: vi.fn(async () => { throw new Error("expired ott") }),
+      },
+    })
+    const okApprove = await postHandoff(
+      "decision",
+      { sessionId: c1.sessionId, action: "approve" },
+      desktopHeaders(),
+    )
+    expect(okApprove.status).toBe(200)
+
+    const verifyFail = await postHandoff("exchange", {
+      claimId: c1.sessionId,
+      claimVerifier: VERIFIER,
+    })
+    expect(verifyFail.status).toBe(400)
+    const rowAfterFail = activeSqlite
+      .prepare("SELECT status, ott_ciphertext FROM mobile_signin_handoff WHERE id = ?")
+      .get(c1.sessionId) as { status: string; ott_ciphertext: string | null }
+    expect(rowAfterFail).toEqual({ status: "failed", ott_ciphertext: null })
+
+    // Rejecting an already-failed session returns 409; missing secret on approve returns 503.
+    const rejectFailed = await postHandoff(
+      "decision",
+      { sessionId: c1.sessionId, action: "reject" },
+      desktopHeaders(),
+    )
+    expect(rejectFailed.status).toBe(409)
+
+    // Tampered ott_ciphertext in D1 fails closed on exchange and wipes ciphertext.
+    const c2 = (await (await postHandoff("create", undefined, desktopHeaders())).json()) as {
+      sessionId: string
+      qrUrl: string
+    }
+    await postHandoff("claim", {
+      qrToken: c2.qrUrl.split("#t=")[1]!,
+      claimChallenge: await pkceChallenge(VERIFIER),
+    })
+    await postHandoff("decision", { sessionId: c2.sessionId, action: "approve" }, desktopHeaders())
+    activeSqlite
+      .prepare("UPDATE mobile_signin_handoff SET ott_ciphertext = ? WHERE id = ?")
+      .run(`v1.${"a".repeat(16)}.${"b".repeat(40)}`, c2.sessionId)
+    const tamperedExchange = await postHandoff("exchange", {
+      claimId: c2.sessionId,
+      claimVerifier: VERIFIER,
+    })
+    expect(tamperedExchange.status).toBe(400)
+    const rowAfterTamper = activeSqlite
+      .prepare("SELECT status, ott_ciphertext FROM mobile_signin_handoff WHERE id = ?")
+      .get(c2.sessionId) as { status: string; ott_ciphertext: string | null }
+    expect(rowAfterTamper).toEqual({ status: "failed", ott_ciphertext: null })
+
+    // Failing D1 stub returns 503 cleanly via runDbQuery and createHandoffWithRetry.
+    const brokenD1 = {
+      withSession: () => brokenD1,
+      prepare: () => ({
+        bind: () => ({
+          all: async () => { throw new Error("d1 down") },
+          first: async () => { throw new Error("d1 down") },
+          run: async () => { throw new Error("d1 down") },
+          raw: async () => { throw new Error("d1 down") },
+        }),
+      }),
+      batch: async () => { throw new Error("d1 down") },
+    } as unknown as D1Database
+    const brokenEnv = { ...testEnv, DB: brokenD1 } as ApiEnv
+    expect((await postHandoff("create", undefined, desktopHeaders(), brokenEnv)).status).toBe(503)
+    expect((await postHandoff("status", { sessionId: c2.sessionId }, desktopHeaders(), brokenEnv)).status).toBe(503)
+    expect(
+      (
+        await postHandoff(
+          "claim",
+          { sessionId: c2.sessionId, code: "123456", claimChallenge: await pkceChallenge(VERIFIER) },
+          sameOriginHeaders(),
+          brokenEnv,
+        )
+      ).status,
+    ).toBe(503)
+    const brokenDecision = await postHandoff(
+      "decision",
+      { sessionId: c2.sessionId, action: "reject" },
+      desktopHeaders(),
+      brokenEnv,
+    )
+    expect(brokenDecision.status).toBe(503)
+    expect(
+      (
+        await postHandoff(
+          "exchange",
+          { claimId: c2.sessionId, claimVerifier: VERIFIER },
+          sameOriginHeaders(),
+          brokenEnv,
+        )
+      ).status,
+    ).toBe(503)
+  })
+})

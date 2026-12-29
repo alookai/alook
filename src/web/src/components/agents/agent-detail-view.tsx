@@ -1,4 +1,5 @@
 import Link from "next/link"
+import * as m from "#paraglide/messages"
 import { ArrowRight, ArrowUpRight } from "lucide-react"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { Cassette, Mac } from "@/components/brand/retro-objects"
@@ -38,125 +39,125 @@ const AGENT_RELATED_RESOURCES: Partial<Record<string, readonly {
   "claude-code": [
     {
       href: "/claude-group-chat",
-      badge: "Group chat",
-      title: "Claude group chat for teams",
-      description: "Put teammates and your local Claude Code in one shared room without sharing your Anthropic login or pasting transcripts.",
+      badge: m.agents_detail_badge_group_chat(),
+      title: m.agents_res_claude_group_title(),
+      description: m.agents_res_claude_group_desc(),
     },
     {
       href: "/tools/claude-code-session-viewer",
-      badge: "Free tool",
-      title: "Claude Code session viewer",
-      description: "Inspect local JSONL sessions, scrub keys, and export handoffs offline.",
+      badge: m.agents_detail_badge_free_tool(),
+      title: m.agents_res_claude_session_title(),
+      description: m.agents_res_claude_session_desc(),
     },
     {
       href: "/tools/codex-config-generator",
-      badge: "Free tool",
-      title: "Codex CLI config.toml generator",
-      description: "Build and validate Codex CLI config.toml files, custom providers, and CLI -c overrides offline.",
+      badge: m.agents_detail_badge_free_tool(),
+      title: m.agents_res_codex_config_title(),
+      description: m.agents_res_codex_config_desc(),
     },
     {
       href: "/tools/agents-md-generator",
-      badge: "Free tool",
-      title: "AGENTS.md & CLAUDE.md generator",
-      description: "Generate and audit shared repo instruction files locally in your browser.",
+      badge: m.agents_detail_badge_free_tool(),
+      title: m.agents_res_agents_md_claude_title(),
+      description: m.agents_res_agents_md_claude_desc(),
     },
     {
       href: "/tools/claude-code-guardrails-builder",
-      badge: "Free tool",
-      title: "Claude Code guardrails & hooks builder",
-      description: "Build settings.json permissions, PreToolUse hooks, and simulate deny > ask > allow locally.",
+      badge: m.agents_detail_badge_free_tool(),
+      title: m.agents_res_claude_guardrails_title(),
+      description: m.agents_res_claude_guardrails_desc(),
     },
     {
       href: "/tools/claude-context-window-calculator",
-      badge: "Free tool",
-      title: "Claude Code context window calculator",
-      description: "Audit CLAUDE.md and MCP token overhead, prompt caching, and auto-compaction headroom offline.",
+      badge: m.agents_detail_badge_free_tool(),
+      title: m.agents_res_claude_context_title(),
+      description: m.agents_res_claude_context_desc(),
     },
     {
       href: "/blog/remote-control-claude-code-and-codex-from-phone",
-      badge: "Guide",
-      title: "Remote control Claude Code from phone",
-      description: "Steer local Claude Code sessions from mobile and fix Remote Control errors.",
+      badge: m.agents_detail_badge_guide(),
+      title: m.agents_res_claude_remote_title(),
+      description: m.agents_res_claude_remote_desc(),
     },
   ],
   codex: [
     {
       href: "/chatgpt-group-chat",
-      badge: "Group chat",
-      title: "ChatGPT & Codex group chat",
-      description: "Collaborate with teammates and your local OpenAI Codex agent in one shared group chat instead of copying terminal output.",
+      badge: m.agents_detail_badge_group_chat(),
+      title: m.agents_res_codex_group_title(),
+      description: m.agents_res_codex_group_desc(),
     },
     {
       href: "/tools/codex-config-generator",
-      badge: "Free tool",
-      title: "Codex CLI config.toml generator",
-      description: "Build and validate Codex CLI config.toml files, custom providers, and CLI -c overrides offline.",
+      badge: m.agents_detail_badge_free_tool(),
+      title: m.agents_res_codex_config_title(),
+      description: m.agents_res_codex_config_desc(),
     },
     {
       href: "/tools/agents-md-generator",
-      badge: "Free tool",
-      title: "AGENTS.md generator",
-      description: "Generate and audit AGENTS.md repo rules for Codex locally offline.",
+      badge: m.agents_detail_badge_free_tool(),
+      title: m.agents_res_agents_md_codex_title(),
+      description: m.agents_res_agents_md_codex_desc(),
     },
     {
       href: "/tools/mcp-config-converter",
-      badge: "Free tool",
-      title: "MCP config converter",
-      description: "Convert Codex config.toml MCP servers to Claude Code, Cursor, or OpenCode.",
+      badge: m.agents_detail_badge_free_tool(),
+      title: m.agents_res_mcp_title(),
+      description: m.agents_res_mcp_codex_desc(),
     },
     {
       href: "/blog/remote-control-claude-code-and-codex-from-phone",
-      badge: "Guide",
-      title: "Remote control Codex CLI from phone",
-      description: "Steer local Codex CLI sessions from your phone without SSH or port forwarding.",
+      badge: m.agents_detail_badge_guide(),
+      title: m.agents_res_codex_remote_title(),
+      description: m.agents_res_codex_remote_desc(),
     },
   ],
   cursor: [
     {
       href: "/tools/codex-config-generator",
-      badge: "Free tool",
-      title: "Codex CLI config.toml generator",
-      description: "Build and validate Codex CLI config.toml files, custom providers, and CLI -c overrides offline.",
+      badge: m.agents_detail_badge_free_tool(),
+      title: m.agents_res_codex_config_title(),
+      description: m.agents_res_codex_config_desc(),
     },
     {
       href: "/tools/agents-md-generator",
-      badge: "Free tool",
-      title: "AGENTS.md & rules generator",
-      description: "Generate and audit shared AGENTS.md and Cursor rules files offline.",
+      badge: m.agents_detail_badge_free_tool(),
+      title: m.agents_res_agents_md_cursor_title(),
+      description: m.agents_res_agents_md_cursor_desc(),
     },
     {
       href: "/tools/mcp-config-converter",
-      badge: "Free tool",
-      title: "MCP config converter",
-      description: "Convert Cursor MCP JSON configs to Codex TOML, Claude Code, or OpenCode.",
+      badge: m.agents_detail_badge_free_tool(),
+      title: m.agents_res_mcp_title(),
+      description: m.agents_res_mcp_cursor_desc(),
     },
     {
       href: "/tools/skill-md-generator",
-      badge: "Free tool",
-      title: "SKILL.md generator & linter",
-      description: "Build and validate reusable agent skill files offline in your browser.",
+      badge: m.agents_detail_badge_free_tool(),
+      title: m.agents_res_skill_title(),
+      description: m.agents_res_skill_cursor_desc(),
     },
   ],
   opencode: [
     {
       href: "/tools/opencode-config-generator",
-      badge: "Free tool",
-      title: "OpenCode opencode.json config builder",
-      description: "Build, lint, and convert opencode.json and opencode.jsonc files with providers, agents, and MCP servers offline.",
+      badge: m.agents_detail_badge_free_tool(),
+      title: m.agents_res_opencode_config_title(),
+      description: m.agents_res_opencode_config_desc(),
     },
     {
       href: "/tools/skill-md-generator",
-      badge: "Free tool",
-      title: "SKILL.md generator & linter",
-      description: "Build and validate reusable SKILL.md instruction files offline in your browser.",
+      badge: m.agents_detail_badge_free_tool(),
+      title: m.agents_res_skill_title(),
+      description: m.agents_res_skill_opencode_desc(),
     },
   ],
   grok: [
     {
       href: "/blog/grok-bot-alternatives",
-      badge: "Alternatives",
-      title: "7 Best Grok Bot alternatives",
-      description: "Compare local, open-source, and team-ready Grok Bot alternatives in 2026.",
+      badge: m.agents_detail_badge_alternatives(),
+      title: m.agents_res_grok_alts_title(),
+      description: m.agents_res_grok_alts_desc(),
     },
   ],
 }
@@ -167,18 +168,18 @@ function buildAgentSchema(agent: AgentRuntimePage) {
     "@graph": [
       {
         "@type": "WebPage",
-        name: `${agent.name} in Alook — Local Multi-Agent Collaboration`,
+        name: m.agents_detail_meta_title({ name: agent.name }),
         url: `https://alook.ai/agents/${agent.slug}`,
         description: agent.heroDescription,
       },
       buildBreadcrumbSchema([
-        { name: "Home", item: "https://alook.ai/" },
-        { name: "Agents", item: "https://alook.ai/agents" },
+        { name: m.seo_home_breadcrumb(), item: "https://alook.ai/" },
+        { name: m.nav_agents(), item: "https://alook.ai/agents" },
         { name: agent.name, item: `https://alook.ai/agents/${agent.slug}` },
       ]),
       {
         "@type": "HowTo",
-        name: `How to connect ${agent.name} to Alook`,
+        name: m.agents_detail_howto_name({ name: agent.name }),
         step: agent.setupSteps.map((step, index) => ({
           "@type": "HowToStep",
           position: index + 1,
@@ -211,7 +212,11 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
 
   return (
     <DirectoryPageShell currentPath="/agents" schemaJson={buildAgentSchema(agent)}>
-      <DirectoryBreadcrumb sectionLabel="Agents" sectionHref="/agents" currentLabel={agent.name} />
+      <DirectoryBreadcrumb
+        sectionLabel={m.nav_agents()}
+        sectionHref="/agents"
+        currentLabel={agent.name}
+      />
 
       <section className={`${shared.container} ${styles.hero} ${styles.heroDetail}`} aria-labelledby="agent-hero-heading">
         <div className={shared.heroCopy}>
@@ -220,7 +225,9 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
             <span>{agent.vendor} · {agent.category}</span>
           </p>
           <h1 id="agent-hero-heading">
-            Bring <HandAccent>{agent.name.replaceAll(" ", "\u00A0")}</HandAccent> into team chat
+            {m.agents_detail_hero_prefix()}
+            <HandAccent>{agent.name.replaceAll(" ", "\u00A0")}</HandAccent>
+            {m.agents_detail_hero_suffix()}
           </h1>
           <p className={shared.heroLead}>{agent.heroDescription}</p>
           <div className={shared.heroActions}>
@@ -229,14 +236,15 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
               data-variant="default"
               className={cn(buttonVariants({ size: "lg" }), "h-11 gap-2 px-6")}
             >
-              Connect {agent.name} <ArrowRight size={16} aria-hidden="true" />
+              <span>{m.agents_detail_cta_connect({ name: agent.name })}</span>{" "}
+              <ArrowRight size={16} aria-hidden="true" />
             </DocumentNavigationLink>
             <Link
               href="/agents"
               data-variant="secondary"
               className={cn(buttonVariants({ variant: "secondary", size: "lg" }), "h-11 px-5")}
             >
-              All supported agents
+              {m.agents_detail_all_agents()}
             </Link>
           </div>
           <div className={styles.chipList}>
@@ -248,7 +256,11 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
           </div>
         </div>
 
-        <div className={styles.appPreviewFrame} role="img" aria-label={`Alook channel conversation with ${agent.name}`}>
+        <div
+          className={styles.appPreviewFrame}
+          role="img"
+          aria-label={m.agents_detail_preview_aria({ name: agent.name })}
+        >
           <AgentChannelPreview agent={agent} />
         </div>
       </section>
@@ -256,9 +268,10 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
       <section className={`${shared.band} ${shared.bandMuted}`} aria-labelledby="agent-values-heading">
         <div className={shared.container}>
           <div className={shared.sectionIntro}>
-            <p className={shared.eyebrow}>Why run {agent.name} in Alook</p>
+            <p className={shared.eyebrow}>{m.agents_detail_why_eyebrow({ name: agent.name })}</p>
             <h2 id="agent-values-heading">
-              Give {agent.name} a room. Get real work <HandAccent>done</HandAccent>
+              {m.agents_detail_why_heading_prefix({ name: agent.name })}
+              <HandAccent>{m.agents_detail_why_heading_accent()}</HandAccent>
             </h2>
           </div>
 
@@ -276,16 +289,17 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
       <section className={shared.band} aria-labelledby="agent-spec-heading">
         <div className={shared.container}>
           <div className={shared.sectionIntro}>
-            <p className={shared.eyebrow}>Setup &amp; capabilities</p>
+            <p className={shared.eyebrow}>{m.agents_detail_spec_eyebrow()}</p>
             <h2 id="agent-spec-heading">
-              How {agent.name} works in <HandAccent>Alook</HandAccent>
+              {m.agents_detail_spec_heading_prefix({ name: agent.name })}
+              <HandAccent>{m.brand_name()}</HandAccent>
             </h2>
             <p>{agent.prerequisite}</p>
           </div>
 
           <div className={styles.specSplit}>
             <Card className={styles.specCard}>
-              <h3>What {agent.name} can do in Alook</h3>
+              <h3>{m.agents_detail_spec_card_heading({ name: agent.name })}</h3>
               <dl className={styles.specList}>
                 {agent.capabilities.map((cap) => (
                   <div key={cap.label} className={styles.specRow}>
@@ -329,14 +343,15 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
         <section className={`${shared.band} ${shared.bandMuted}`} aria-labelledby="agent-related-heading">
           <div className={shared.container}>
             <div className={shared.sectionIntro}>
-              <p className={shared.eyebrow}>Pair &amp; compare</p>
+              <p className={shared.eyebrow}>{m.agents_detail_related_eyebrow()}</p>
               <h2 id="agent-related-heading">
-                Go further with <HandAccent>{agent.name}</HandAccent>
+                {m.agents_detail_related_heading_prefix()}
+                <HandAccent>{agent.name}</HandAccent>
               </h2>
               <p>
                 {tutorials.length > 0
-                  ? `Pair ${agent.name} with other AI tools in step-by-step tutorials, or compare Alook with cloud-hosted alternatives.`
-                  : `Compare running ${agent.name} on your own computer in Alook against cloud-hosted alternatives.`}
+                  ? m.agents_detail_related_desc_tutorials({ name: agent.name })
+                  : m.agents_detail_related_desc_compare({ name: agent.name })}
               </p>
             </div>
 
@@ -359,7 +374,9 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
                 <DocumentNavigationLink key={guide.slug} href={`/tutorials/${guide.slug}`} className={shared.cardLink}>
                   <Card className={styles.crossCard}>
                     <div>
-                      <Badge variant="secondary" className="mb-2 h-auto px-2 py-0.5 text-xs">Tutorial</Badge>
+                      <Badge variant="secondary" className="mb-2 h-auto px-2 py-0.5 text-xs">
+                        {m.agents_detail_badge_tutorial()}
+                      </Badge>
                       <h3>{guide.title}</h3>
                       <p>{guide.description}</p>
                     </div>
@@ -371,8 +388,10 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
                 <Link key={comparison.slug} href={`/compare/${comparison.slug}`} className={shared.cardLink}>
                   <Card className={styles.crossCard}>
                     <div>
-                      <Badge variant="outline" className="mb-2 h-auto px-2 py-0.5 text-xs">Compare</Badge>
-                      <h3>Alook vs {comparison.competitorName}</h3>
+                      <Badge variant="outline" className="mb-2 h-auto px-2 py-0.5 text-xs">
+                        {m.nav_compare()}
+                      </Badge>
+                      <h3>{m.agents_detail_compare_title({ name: comparison.competitorName })}</h3>
                       <p>{comparison.cardSummary}</p>
                     </div>
                     <ArrowRight size={18} className="shrink-0" aria-hidden="true" />
@@ -386,10 +405,15 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
 
       <DirectoryFaqSection
         headingId="agent-faq-heading"
-        heading={<>{agent.name} on Alook, <HandAccent>answered</HandAccent></>}
+        heading={(
+          <>
+            {m.agents_detail_faq_heading_prefix({ name: agent.name })}
+            <HandAccent>{m.common_faq_heading_accent()}</HandAccent>
+          </>
+        )}
         faqs={allFaqs}
         afterCard={(
-          <div className={shared.siblingStrip} aria-label="Other supported agents">
+          <div className={shared.siblingStrip} aria-label={m.agents_detail_other_agents_aria()}>
             {otherAgents.map((item) => (
               <Link
                 key={item.slug}
@@ -406,10 +430,15 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
       />
 
       <DirectoryClosingCta
-        ariaLabel={`Start with ${agent.name}`}
-        badge="Local machine · Shared rooms"
-        heading={<>Put {agent.name} in the room with your <HandAccent>team</HandAccent></>}
-        description="Open a room in 30 seconds on the laptop you already use, keep your local files private, and invite teammates or clients by link."
+        ariaLabel={m.agents_detail_closing_aria({ name: agent.name })}
+        badge={m.agents_detail_closing_badge()}
+        heading={(
+          <>
+            {m.agents_detail_closing_heading_prefix({ name: agent.name })}
+            <HandAccent>{m.agents_hub_closing_heading_accent()}</HandAccent>
+          </>
+        )}
+        description={m.agents_detail_closing_desc()}
         actions={(
           <>
             <DocumentNavigationLink
@@ -417,14 +446,15 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
               data-variant="default"
               className={cn(buttonVariants({ size: "lg" }), "h-11 gap-2 px-6")}
             >
-              Connect {agent.name} <ArrowRight size={16} aria-hidden="true" />
+              <span>{m.agents_detail_cta_connect({ name: agent.name })}</span>{" "}
+              <ArrowRight size={16} aria-hidden="true" />
             </DocumentNavigationLink>
             <DocumentNavigationLink
               href="/usecases"
               data-variant="secondary"
               className={cn(buttonVariants({ variant: "secondary", size: "lg" }), "h-11 px-5")}
             >
-              See use cases
+              {m.agents_detail_closing_use_cases()}
             </DocumentNavigationLink>
           </>
         )}

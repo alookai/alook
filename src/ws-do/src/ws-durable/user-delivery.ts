@@ -3,6 +3,7 @@ import {
   type CommunityWsEvent,
   SDK_WS_SESSION_PREFIX,
   WS_EVENTS,
+  encodeCommunityBrowserEvent,
   encodeCommunityBrowserEventBatchForContract,
   isValidCommunityUserTarget,
 } from "@alook/shared"
@@ -17,7 +18,11 @@ import { canDeliverCommunityContent, filterDeliverableCommunityContent } from ".
 import { createCommunityDeliveryReceipt } from "../community-delivery-receipt"
 import { getInternalCommunityUserTarget, getInternalUserTarget } from "../internal-user-broadcast"
 import type { ConnectionState, WsDurableContext } from "./internal"
-import { applyOwnedBotRuntimeBroadcastBatch, handleOwnedBotRuntimeRequest } from "./owned-bot-runtime"
+import {
+  applyOwnedBotRuntimeBroadcastBatch,
+  handleOwnedBotRuntimeRequest,
+  projectSdkBotRuntimeUpdate,
+} from "./owned-bot-runtime"
 import { evictRevokedFocusForControlEvents } from "./presence-typing"
 import { deactivateUserSocket, isCurrentBusinessSocket } from "./user-auth"
 import { handleUserBroadcastBatch } from "./user-broadcast-batch"
@@ -25,7 +30,7 @@ import { refreshSockets } from "./user-session-refresh"
 
 const SDK_BLOCKED_WS_EVENTS = new Set<string>([
   WS_EVENTS.BOT_AUDIT_EVENT, WS_EVENTS.BOT_PII, WS_EVENTS.BOT_RUNTIME_SNAPSHOT,
-  WS_EVENTS.BOT_RUNTIME_UPDATE, WS_EVENTS.BOT_CONTEXT_USAGE,
+  WS_EVENTS.BOT_CONTEXT_USAGE,
   WS_EVENTS.MACHINE_ACCOUNTS, WS_EVENTS.MACHINE_QUOTA_UPDATED, WS_EVENTS.MACHINE_UPDATE_STATUS,
   WS_EVENTS.RUNTIME_MODELS, WS_EVENTS.BOT_IM_STATUS, WS_EVENTS.INVITE_CREATE,
 ])
@@ -160,31 +165,51 @@ function broadcastCommunityBatch(
   entries: ReadonlyArray<{
     event: CommunityWsEvent
     body: string
+    skipSdk?: boolean
   }>,
   targetUserId: string,
 ): number {
   if (entries.length === 0) return 0
   const allTargets: WebSocket[] = []
   const nonSdkTargets: WebSocket[] = []
+  const sdkTargets: WebSocket[] = []
   for (const ws of context.ctx.getWebSockets()) {
     const state = ws.deserializeAttachment() as ConnectionState
     if (state?.type !== "user" || !state.authenticated || state.userId !== targetUserId) continue
     if (!isCurrentBusinessSocket(context, ws, state)) continue
     allTargets.push(ws)
-    if (!state.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) nonSdkTargets.push(ws)
+    if (state.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) {
+      sdkTargets.push(ws)
+    } else {
+      nonSdkTargets.push(ws)
+    }
   }
   if (allTargets.length === 0) return 0
   let sent = 0
-  for (const entry of entries) {
-    const sockets = SDK_BLOCKED_WS_EVENTS.has(entry.event.type) ? nonSdkTargets : allTargets
+  const sendToSockets = (sockets: readonly WebSocket[], body: string) => {
     for (const ws of sockets) {
       try {
-        ws.send(entry.body)
+        ws.send(body)
         sent += 1
       } catch {
         // Ignore closed socket send failures while delivering to remaining sockets.
       }
     }
+  }
+  for (const entry of entries) {
+    if (SDK_BLOCKED_WS_EVENTS.has(entry.event.type)) {
+      sendToSockets(nonSdkTargets, entry.body)
+      continue
+    }
+    if (entry.event.type === WS_EVENTS.BOT_RUNTIME_UPDATE) {
+      sendToSockets(nonSdkTargets, entry.body)
+      if (sdkTargets.length > 0 && !entry.skipSdk) {
+        const slim = encodeCommunityBrowserEvent(projectSdkBotRuntimeUpdate(entry.event))
+        if (slim.ok) sendToSockets(sdkTargets, slim.body)
+      }
+      continue
+    }
+    sendToSockets(allTargets, entry.body)
   }
   return sent
 }
@@ -199,7 +224,9 @@ async function deliverCommunityBundle(
   bundle: ValidCommunityBundle,
   targetUserId: string,
 ): Promise<Response> {
-  const blockSdk = bundle.prepared.events.some((event) => SDK_BLOCKED_WS_EVENTS.has(event.type))
+  const blockSdk = bundle.prepared.events.some(
+    (event) => SDK_BLOCKED_WS_EVENTS.has(event.type) || event.type === WS_EVENTS.BOT_RUNTIME_UPDATE,
+  )
   const targetSockets: WebSocket[] = []
   for (const ws of context.ctx.getWebSockets()) {
     const state = ws.deserializeAttachment() as ConnectionState
@@ -351,12 +378,16 @@ export async function handleUserFetch(
       context.log.info("community_content_access_denied", { targetUserId, type: event.event.type })
       return jsonResponse({ sent: 0 }, 200)
     }
+    let skipSdk = false
     if (event.event.type === WS_EVENTS.BOT_RUNTIME_UPDATE) {
       const updated = await applyOwnedBotRuntimeBroadcastBatch(context, targetUserId, [event.event])
       if (!updated.ok) return jsonResponse({ error: updated.error }, updated.status)
       if (!updated.changed[0]) return jsonResponse({ sent: 0 }, 200)
+      skipSdk = !updated.sdkChanged[0]
     }
-    return Response.json({ sent: broadcastCommunityBatch(context, [event], targetUserId) })
+    return Response.json({
+      sent: broadcastCommunityBatch(context, [{ ...event, skipSdk }], targetUserId),
+    })
   }
 
   if (url.pathname === "/broadcast" && request.method === "POST") {

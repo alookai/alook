@@ -2,22 +2,29 @@ import { createLogger, type AlookQueueTask } from "@alook/shared"
 import { dispatchOneUnreadWake, type UnreadWakeBatchContext } from "@alook/shared/wake-dispatch"
 import type { Database } from "@alook/shared/db"
 import { processMobilePush, type MobilePushBatchContext } from "./mobile-push"
+import {
+  processMobilePushDismiss,
+  type MobilePushDismissBatchContext,
+} from "./mobile-push-dismiss"
 
 const log = createLogger({ service: "queue-worker-task-handler" })
 
 type TaskHandlerDependencies = {
   dispatchWake: typeof dispatchOneUnreadWake
   processMobilePush: typeof processMobilePush
+  processMobilePushDismiss?: typeof processMobilePushDismiss
 }
 
 const defaultDependencies: TaskHandlerDependencies = {
   dispatchWake: dispatchOneUnreadWake,
   processMobilePush,
+  processMobilePushDismiss,
 }
 
 type TaskHandlerOptions = {
   waitUntil?: (promise: Promise<unknown>) => void
   mobilePushBatchContext?: MobilePushBatchContext
+  mobilePushDismissBatchContext?: MobilePushDismissBatchContext
   botWakeBatchContext?: UnreadWakeBatchContext
 }
 
@@ -50,6 +57,36 @@ export async function executeQueueTask(
         botUserId: task.botUserId,
         machineId: result.machineId,
       })
+    }
+    return
+  }
+
+  if (task.kind === "mobile-push-dismiss") {
+    const runDismiss = dependencies.processMobilePushDismiss ?? processMobilePushDismiss
+    try {
+      const result = await runDismiss(
+        db,
+        env,
+        task,
+        undefined,
+        options?.mobilePushDismissBatchContext,
+      )
+      log.info("mobile_push_dismiss_task_complete", {
+        kind: task.kind,
+        viewerUserId: task.viewerUserId,
+        targetId: task.targetId ?? null,
+        scope: task.scope ?? null,
+        ...result,
+      })
+    } catch (error) {
+      log.warn("mobile_push_dismiss_task_failed", {
+        kind: task.kind,
+        viewerUserId: task.viewerUserId,
+        targetId: task.targetId ?? null,
+        scope: task.scope ?? null,
+        errorName: error instanceof Error ? error.name : "unknown",
+      })
+      throw error
     }
     return
   }

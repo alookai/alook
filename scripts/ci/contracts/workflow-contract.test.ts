@@ -2764,11 +2764,18 @@ describe("Native OAuth association contract", () => {
     )
   })
 
-  it("restores the main Web association behavior and excludes the auth host from OpenNext", () => {
-    expect(nativeOauthMainAasaRoute).toContain('appIDs: ["TEAM_ID.ai.alook.app"]')
-    expect(nativeOauthMainAasaRoute).toContain('paths: ["*"]')
-    expect(nativeOauthMainAssetLinksRoute).toContain('package_name: "ai.alook.app"')
-    expect(nativeOauthMainAssetLinksRoute).toContain('sha256_cert_fingerprints: ["__PLACEHOLDER__"]')
+  it("ships verified scoped Web Universal/App Links with zero placeholders or wildcards", () => {
+    expect(nativeOauthMainAasaRoute).toContain('appID: "5RF24VHDQB.ai.alook.ios"')
+    expect(nativeOauthMainAasaRoute).toContain('"/": "/sign-in/mobile"')
+    expect(nativeOauthMainAasaRoute).not.toContain("TEAM_ID")
+    expect(nativeOauthMainAasaRoute).not.toContain("ai.alook.app")
+    expect(nativeOauthMainAasaRoute).not.toContain('paths: ["*"]')
+    expect(nativeOauthMainAssetLinksRoute).toContain('package_name: "ai.alook.android"')
+    expect(nativeOauthMainAssetLinksRoute).toContain(
+      "9D:C6:ED:E9:4B:A6:63:EE:C9:EC:98:FF:7B:AF:D5:5E:24:8B:6C:4B:C2:15:7F:CF:04:2D:F5:9B:0E:41:08:06",
+    )
+    expect(nativeOauthMainAssetLinksRoute).not.toContain("__PLACEHOLDER__")
+    expect(nativeOauthMainAssetLinksRoute).not.toContain("ai.alook.app")
     expect(nativeOauthWebConfig).not.toContain('pattern = "auth.alook.ai"')
     expect(nativeOauthWebRuntime).not.toContain("NATIVE_OAUTH")
   })

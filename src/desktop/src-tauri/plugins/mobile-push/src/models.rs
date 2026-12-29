@@ -27,6 +27,8 @@ pub struct Activation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub viewer_user_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seq: Option<u64>,

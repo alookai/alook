@@ -522,19 +522,35 @@ export const channelMembersRoutes = new Hono<AppEnv>()
       // Anti-oracle guard (R2-P0-1): check private-parent `access` membership directly without
       // running the bot-unattended gate so adding a hidden bot to a side thread inside a private
       // channel behaves identically to a human (201) while reads/wakes stay fail-closed.
-      const [parentChannel, targetMember, hasAccess, hasPermNone] = await Promise.all([
+      const [parentChannel, targetMember, targetUser, hasAccess, hasPermNone] = await Promise.all([
         queries.communityChannel.getChannel(db, parentId),
         queries.communityMember.getMember(db, channel.serverId, targetUserId),
+        queries.user.getUserInternal(db, targetUserId),
         queries.communityChannel.isChannelMember(db, parentId, targetUserId, "access"),
         queries.communityChannel.isChannelMember(db, parentId, targetUserId, "perm_none"),
       ])
+      const targetIsBot = targetUser?.isBot === true
       const isHumanManager =
-        Boolean(targetMember)
+        !targetIsBot
+        && Boolean(targetMember)
         && (targetMember!.role === "owner" || targetMember!.role === "admin")
       hasParentMembership =
         Boolean(parentChannel && targetMember)
         && (parentChannel!.creatorId === targetUserId || hasAccess)
         && (isHumanManager || !hasPermNone)
+      if (hasParentMembership && targetIsBot && parentChannel!.botDefaultPermission === "none") {
+        const isHidden = await createActorEgress(db, ctx.userId).isBotHidden(
+          { kind: "server", serverId: channel.serverId, viewerId: ctx.userId },
+          { id: targetUserId, isBot: true, ownerUserId: targetUser.ownerUserId },
+        )
+        if (!isHidden) {
+          const [hasPoster, hasPermRead] = await Promise.all([
+            queries.communityChannel.isChannelMember(db, parentId, targetUserId, "poster"),
+            queries.communityChannel.isChannelMember(db, parentId, targetUserId, "perm_read"),
+          ])
+          hasParentMembership = hasPoster || hasPermRead
+        }
+      }
     } else {
       hasParentMembership = (
         await resolveAndAuthorize(db, {

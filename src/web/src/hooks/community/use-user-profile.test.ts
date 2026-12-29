@@ -234,3 +234,49 @@ it(
     expect(client.getQueryState(card3Key)).toBeUndefined()
   },
 )
+
+it(
+  "R9 B-P1-3: unscoped 3-segment userProfileQueryFn downgrade clears botActivityById and scrubs member/4-seg caches",
+  async () => {
+    const { writeCommunityCollectionChanges } = await import("@/lib/community-db/write")
+    const { client, registry, runtime } = await createCommunityQueryOwner()
+    await writeCommunityCollectionChanges(registry, "profiles", [
+      {
+        id: "bot_unscoped", name: "UnscopedBot", discriminator: "0001", avatar: null, avatarVersion: 0,
+        aboutMe: "secret", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+        kind: "bot", ownerUserId: "u_bob",
+      },
+    ])
+    runtime.ws.actions.setBotActivity("bot_unscoped", "⚡", "Working")
+    const membersKey = communityKeys.members("srv_u")
+    const card4Key = communityKeys.profile("bot_unscoped", "srv_u")
+    client.setQueryData(membersKey, {
+      pages: [{
+        members: [{ id: "m_u", userId: "bot_unscoped", isBot: true, statusEmoji: "⚡", statusText: "Working" }],
+      }],
+    })
+    client.setQueryData(card4Key, {
+      id: "bot_unscoped", name: "UnscopedBot", discriminator: "0001", image: null, avatarVersion: 0,
+      aboutMe: "secret", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+      mutualServers: 1, kind: "bot", ownedByViewer: false,
+    })
+
+    const humanCard = {
+      ...profile, id: "bot_unscoped", name: "UnscopedBot", aboutMe: "", kind: "human" as const,
+      statusEmoji: null, statusText: null,
+    }
+    apiFetchMock.mockResolvedValueOnce(humanCard)
+    const result = await client.query({
+      queryKey: communityKeys.profile("bot_unscoped"),
+      queryFn: userProfileQueryFn("bot_unscoped"),
+    })
+    expect(result).toEqual(humanCard)
+    expect(registry.collections.profiles.get("bot_unscoped")).toMatchObject({ kind: "human", aboutMe: "" })
+    expect(runtime.ws.get().botActivityById.get("bot_unscoped")).toBeNull()
+    expect(client.getQueryState(card4Key)).toBeUndefined()
+    expect(
+      (client.getQueryData<{ pages: Array<{ members: Array<{ isBot?: boolean }> }> }>(membersKey))
+        ?.pages[0]?.members[0]?.isBot,
+    ).toBe(false)
+  },
+)

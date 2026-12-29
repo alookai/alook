@@ -23,4 +23,8 @@ export const publicTid = {
   alookLogo: "community-alook-logo",
   scheduleEvent: (id: string) => `community-schedule-event-${id}`,
   signInStepTrack: "sign-in-step-track",
+  signInMobileCodeOpen: "sign-in-mobile-code-open",
+  signInMobileCodePane: "sign-in-mobile-code-pane",
+  signInMobileTrampoline: "sign-in-mobile-trampoline",
+  signInMobileAlreadySignedIn: "sign-in-mobile-already-signed-in",
 } as const

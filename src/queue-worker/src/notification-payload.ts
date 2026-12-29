@@ -1,5 +1,7 @@
-import { buildCommunityNotificationCopy } from "@alook/shared"
+import { buildCommunityNotificationCopy, type MobilePushDismissScope } from "@alook/shared"
 import type { queries } from "@alook/shared/db"
+
+type PushNotificationTargetKind = "dm" | "server"
 
 export interface PushNotificationPayload {
   notificationId: string
@@ -9,10 +11,19 @@ export interface PushNotificationPayload {
     notificationId: string
     messageId: string
     targetId: string
+    targetKind?: PushNotificationTargetKind
     viewerUserId: string
     serverId?: string
     seq?: number
   }
+}
+
+export interface PushDismissPayload {
+  viewerUserId: string
+  targetId?: string
+  scope?: MobilePushDismissScope
+  readThroughSeq?: number
+  issuedAtMs: number
 }
 
 const HEX_BYTES = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"))
@@ -44,6 +55,22 @@ export async function deriveNotificationId(input: {
   return bytesToUuid(new Uint8Array(digest))
 }
 
+export async function deriveDismissCollapseId(payload: Pick<
+  PushDismissPayload,
+  "viewerUserId" | "targetId" | "scope"
+>): Promise<string> {
+  const encoded = textEncoder.encode(JSON.stringify([
+    "alook:mobile-push-dismiss:v1",
+    payload.viewerUserId,
+    payload.targetId ?? "",
+    payload.scope ?? "",
+  ]))
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoded))
+  let hex = ""
+  for (let i = 0; i < 16; i += 1) hex += HEX_BYTES[digest[i]!]!
+  return `dismiss-${hex}`
+}
+
 export type PushNotificationCopy = ReturnType<typeof buildCommunityNotificationCopy>
 
 export function buildPushNotificationCopy(
@@ -56,6 +83,8 @@ export function buildPushNotificationCopy(
     attachments: target.attachments,
     approval: target.approval,
     botCreation: target.botCreation,
+    serverSetup: target.serverSetup,
+    botTrigger: target.botTrigger,
     systemKind: target.systemKind,
     embeds: target.embeds,
     serverName: target.serverName,
@@ -75,6 +104,16 @@ export async function buildPushNotificationPayload(
   })
   const copy = precomputedCopy ?? buildPushNotificationCopy(target)
 
+  const isDmConversation =
+    !target.serverId
+    && (
+      target.conversationKind === "dm"
+      || target.conversationKind === "group_dm"
+      || target.conversationKind === "dm_thread"
+      || target.conversationKind === "group_dm_thread"
+    )
+  const targetKind: PushNotificationTargetKind = isDmConversation ? "dm" : "server"
+
   return {
     notificationId,
     ...copy,
@@ -82,6 +121,7 @@ export async function buildPushNotificationPayload(
       notificationId,
       messageId: target.messageId,
       targetId: target.channelId,
+      targetKind,
       viewerUserId: userId,
       ...(target.serverId ? { serverId: target.serverId } : {}),
       ...(typeof target.seq === "number" && Number.isSafeInteger(target.seq) && target.seq > 0 ? { seq: target.seq } : {}),

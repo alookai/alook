@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import {
   PublicBotCard,
   PublicChannelHeader,
@@ -48,8 +49,12 @@ export function AgentsHubPreview() {
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-hidden p-6">
         <div className="flex flex-col gap-3">
           <div>
-            <div className="font-heading text-lg font-medium text-foreground">Machines</div>
-            <p className="text-xs text-muted-foreground">Your connected computers.</p>
+            <div className="font-heading text-lg font-medium text-foreground">
+              {m.home_preview_machines_heading()}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {m.agents_preview_machines_subline()}
+            </p>
           </div>
           <PublicMachineCard
             machine={{
@@ -63,7 +68,9 @@ export function AgentsHubPreview() {
         </div>
 
         <div className="flex flex-col gap-3">
-          <div className="font-heading text-lg font-medium text-foreground">My Bots</div>
+          <div className="font-heading text-lg font-medium text-foreground">
+            {m.agents_preview_my_bots()}
+          </div>
           <div className="grid grid-cols-2 gap-3">
             {HUB_BOTS.map((bot) => (
               <PublicBotCard key={bot.name} {...bot} />
@@ -118,7 +125,9 @@ export function AgentChannelPreview({ agent }: { agent: AgentRuntimePage }) {
             />
           ))}
         </div>
-        <PublicComposerPreview placeholder={`Message /${channelName}`} />
+        <PublicComposerPreview
+          placeholder={m.agents_preview_composer_placeholder({ channel: channelName })}
+        />
       </div>
     </PublicPreviewShell>
   )

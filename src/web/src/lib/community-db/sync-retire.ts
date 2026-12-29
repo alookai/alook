@@ -16,6 +16,7 @@ import {
   isViewerOwnedBotId,
   pruneBotTasksForMessage,
   pruneSidebarFollowingBots,
+  resolveChannelServerId,
   retireBotCaches,
   scrubBotMembersByPredicate,
   scrubProfileCards,
@@ -229,21 +230,39 @@ export function scrubCachedDirectBotsForUnloadedFriendRemove(registry: Community
   const acceptedIds = unblockedAcceptedFriendIds(registry)
   const targetIds = new Set([...userIds].filter((uid) => !acceptedIds.has(uid)))
   if (targetIds.size === 0) return
+  const seenScopes = new Set<string>()
+  const scopes: Array<{
+    kind: "channel-member"; channelId: string; userId: string; relation: "access" | "notify"
+  }> = []
+  const addScope = (channelId: string, userId: string, relation: "access" | "notify") => {
+    const k = `${channelId}:${userId}:${relation}`
+    if (seenScopes.has(k)) return
+    seenScopes.add(k)
+    scopes.push({ kind: "channel-member", channelId, userId, relation })
+  }
   for (const key of memberKeys) {
     if (scrubBotMembersByPredicate(registry.queryClient, key, false, (uid) => targetIds.has(uid))) {
       void registry.queryClient.invalidateQueries({ queryKey: key, exact: true }, { cancelRefetch: true })
+    }
+    const channelId = typeof key[2] === "string" ? key[2] : null
+    const relation = key[4] === "notify" ? "notify" : "access"
+    if (channelId) {
+      for (const uid of targetIds) addScope(channelId, uid, relation)
     }
   }
   for (const key of profileKeys) {
     if (typeof key[2] === "string" && targetIds.has(key[2])) scrubProfileCards(registry.queryClient, key, true)
   }
-  const scopes = collectionRows(registry, "channelMemberships")
-    .filter((r) => targetIds.has(r.userId) && registry.collections.channels.get(r.channelId)?.serverId === null)
-    .map((r) => ({ kind: "channel-member" as const, channelId: r.channelId, userId: r.userId, relation: r.relation }))
+  for (const row of collectionRows(registry, "channelMemberships")) {
+    if (targetIds.has(row.userId) && resolveChannelServerId(registry, row.channelId) === null) {
+      addScope(row.channelId, row.userId, row.relation)
+    }
+  }
   if (scopes.length > 0) {
     void registry.retireAuxiliaryDisk(scopes)
       .catch((error: unknown) => console.error("Directory cache retirement failed", error))
   }
+  downgradeBotsWithoutVisibleSource(registry, targetIds)
 }
 
 export function collectDirectBotHideCandidatesForFriendships(

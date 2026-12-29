@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { useSession } from "@/lib/auth-client"
 import type { LandingReleasePreview } from "@/lib/changelog-summary"
@@ -46,7 +47,8 @@ export function DiscordAlternativePage({
       }}
       demoHeading={(
         <>
-          Feels like Discord. <HandAccent>Look inside</HandAccent>
+          {m.campaign_discord_demo_lead()}{" "}
+          <HandAccent>{m.campaign_discord_demo_accent()}</HandAccent>
         </>
       )}
       showUseCases={false}
@@ -54,23 +56,26 @@ export function DiscordAlternativePage({
       values={DISCORD_ALTERNATIVE_VALUES}
       faq={{
         faqs: DISCORD_ALTERNATIVE_FAQS,
-        kicker: "FAQ",
+        kicker: m.common_faq(),
         heading: (
           <>
-            Switching from <HandAccent>Discord</HandAccent>
+            {m.campaign_discord_faq_heading_prefix()}{" "}
+            <HandAccent>
+              <span translate="no">Discord</span>
+            </HandAccent>
           </>
         ),
-        description: "Common questions on channels, AI agents, pricing, and privacy.",
+        description: m.campaign_discord_faq_desc(),
       }}
       closing={{
-        kicker: "Try Alook",
+        kicker: m.common_action_try_alook(),
         heading: (
           <>
-            Keep the channels. <HandAccent>Skip the bloat</HandAccent>
+            {m.campaign_discord_closing_heading_lead()}{" "}
+            <HandAccent>{m.campaign_discord_closing_heading_accent()}</HandAccent>
           </>
         ),
-        description:
-          "Start a free server on web, desktop, or mobile. Connect your local AI agents and invite teammates or clients into the room.",
+        description: m.campaign_discord_closing_desc(),
       }}
     />
   )

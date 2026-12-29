@@ -4211,6 +4211,8 @@ assert.equal(netStore.has('alook:recovery-retry-step'), false);
         assert!(project_yml.contains("NSCameraUsageDescription:"));
         assert!(project_yml.contains("NSMicrophoneUsageDescription:"));
         assert!(project_yml.contains("ITSAppUsesNonExemptEncryption: false"));
+        assert!(project_yml.contains("UIBackgroundModes:"));
+        assert!(project_yml.contains("- remote-notification"));
         assert!(project_yml.contains("DEBUG=1"));
         for orientation in [
             "UIInterfaceOrientationPortrait",

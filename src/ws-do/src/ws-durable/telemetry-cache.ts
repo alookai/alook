@@ -229,8 +229,15 @@ export class MachineTelemetryCache {
     agentId: string,
     value: BotBindingWithOwnerResult,
     nowMs = Date.now(),
+    expectedGeneration?: number,
   ): void {
-    setBoundedMapEntry(this.botBindingsWithOwner, `${machineId}\u0000${agentId}`, { value, expiresAt: nowMs + this.readTtlMs }, this.maxEntries)
+    if (expectedGeneration !== undefined && this.getAgentGeneration(agentId) !== expectedGeneration) return
+    setBoundedMapEntry(
+      this.botBindingsWithOwner,
+      `${machineId}\u0000${agentId}`,
+      { value, expiresAt: nowMs + this.readTtlMs },
+      this.maxEntries,
+    )
   }
 
   getBotProfile(agentId: string, nowMs = Date.now()): { hit: true; value: BotProfileResult } | { hit: false } {

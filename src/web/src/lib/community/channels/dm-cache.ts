@@ -1,9 +1,9 @@
-import type { BotCloneSummary } from "@alook/shared"
 import type { QueryClient } from "@tanstack/react-query"
 import type { DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { channelMembershipKey } from "@/lib/community-db/schema"
 import { readCommunityCollectionRow } from "@/lib/community-db/write"
+import { filterLiveBotClones, isSyntheticCloneId } from "@/lib/community/bots/bot-activity-status"
 import { readCommunityApplicationPathname } from "@/lib/community/navigation/application-location"
 import { dmHref } from "@/lib/community/navigation/community-route"
 import { communityKeys } from "@/lib/query-keys"
@@ -79,20 +79,7 @@ export function clearDmHasSidechatsFlag(queryClient: QueryClient, parentChannelI
   })
 }
 
-export const isSyntheticCloneId = (id: string) => /^c_[0-9a-f]{16}$/.test(id)
-
-export function filterLiveBotClones(
-  clones: readonly BotCloneSummary[],
-  scopes: ReadonlyMap<string, { revoked?: boolean }>,
-): readonly BotCloneSummary[] {
-  if (clones.length === 0 || scopes.size === 0) return clones
-  const hasRevoked = clones.some(
-    (task) => !isSyntheticCloneId(task.id) && Boolean(scopes.get(task.id)?.revoked),
-  )
-  return hasRevoked
-    ? clones.filter((task) => isSyntheticCloneId(task.id) || !scopes.get(task.id)?.revoked)
-    : clones
-}
+export { filterLiveBotClones, isSyntheticCloneId }
 
 export function normalizeSidechatTopic(topic: string | null | undefined): string {
   const clean = topic?.trim() || ""

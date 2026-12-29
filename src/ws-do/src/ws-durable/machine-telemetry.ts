@@ -1,5 +1,4 @@
 import {
-  AgentActivityMessageSchema,
   AgentModelReportSchema,
   BotContextUsageSchema,
   DAILY_TOKEN_USAGE_WINDOW_DAYS,
@@ -16,7 +15,9 @@ import {
   dayKeyInTimeZone,
   isBotActivityStatus,
   pickBotActivityPreset,
+  utcDayKey,
   utcDayKeyDaysAgo,
+  type AgentActivityMessage,
   type BotCloneSummary,
   type BotContextUsage,
   type HostAgentCloneSnapshot,
@@ -25,6 +26,7 @@ import {
 } from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { flushDaemonAnalyticsEvents, readMachineSocketAnalyticsDefaults } from "./analytics"
+import { setBoundedMapEntry } from "./bounded-map"
 import { handleFrameForBoundBot } from "./bound-bot-frame"
 import { deliverBotErrorDmAlert, deliverBotMemoryUpdateDmMessage, recordBotHealthyActivity } from "./bot-error-alert"
 import {
@@ -88,22 +90,46 @@ interface ValidUsageCalendar {
   day: string
 }
 
+const USAGE_DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/
+const MAX_CACHED_CALENDAR_DAY_ENTRIES = 16
+const allowedUsageDaysCache = new Map<string, ReadonlySet<string>>()
+const usagePruneOldestDayCache = new Map<string, string>()
+
+function getAllowedUsageDaysSet(anchorDay: string): ReadonlySet<string> {
+  const cached = allowedUsageDaysCache.get(anchorDay)
+  if (cached) return cached
+  const days = new Set<string>()
+  for (let offset = 0; offset < DAILY_TOKEN_USAGE_WINDOW_DAYS; offset += 1) {
+    days.add(calendarDayKeyDaysAgo(anchorDay, offset))
+  }
+  setBoundedMapEntry(allowedUsageDaysCache, anchorDay, days, MAX_CACHED_CALENDAR_DAY_ENTRIES)
+  return days
+}
+
+function getUsagePruneOldestDay(anchorDay: string): string {
+  const cached = usagePruneOldestDayCache.get(anchorDay)
+  if (cached) return cached
+  const oldestDay = calendarDayKeyDaysAgo(anchorDay, TOKEN_USAGE_RETENTION_DAYS - 1)
+  setBoundedMapEntry(usagePruneOldestDayCache, anchorDay, oldestDay, MAX_CACHED_CALENDAR_DAY_ENTRIES)
+  return oldestDay
+}
+
+function isLegalServerCalendarDay(now: Date, day: string): boolean {
+  return (
+    day === utcDayKey(now)
+    || day === dayKeyInTimeZone(now, "Etc/GMT+12")
+    || day === dayKeyInTimeZone(now, "Pacific/Kiritimati")
+  )
+}
+
 function resolveUsageCalendar(
   now: Date,
   rawUsageTimeZone: unknown,
   rawUsageDay: unknown,
-  allowCalendar = true,
-): { validUsageCalendar?: ValidUsageCalendar; allowedUsageDays: Set<string> | null } {
-  const legacyAllowedDays = new Set(Array.from(
-    { length: DAILY_TOKEN_USAGE_WINDOW_DAYS },
-    (_, offset) => utcDayKeyDaysAgo(now, offset),
-  ))
+  allowCalendar: boolean,
+  needAllowedDays: boolean,
+): { validUsageCalendar?: ValidUsageCalendar; allowedUsageDays: ReadonlySet<string> | null } {
   const hasUsageCalendarMetadata = rawUsageTimeZone !== undefined || rawUsageDay !== undefined
-  const legalServerCalendarDays = new Set([
-    dayKeyInTimeZone(now, "Etc/GMT+12"),
-    utcDayKeyDaysAgo(now, 0),
-    dayKeyInTimeZone(now, "Pacific/Kiritimati"),
-  ])
   let validUsageCalendar: ValidUsageCalendar | undefined
   if (
     allowCalendar
@@ -111,28 +137,27 @@ function resolveUsageCalendar(
     && rawUsageTimeZone.length >= 1
     && rawUsageTimeZone.length <= 128
     && typeof rawUsageDay === "string"
-    && /^\d{4}-\d{2}-\d{2}$/.test(rawUsageDay)
+    && USAGE_DAY_KEY_RE.test(rawUsageDay)
   ) {
     try {
       const expectedDay = dayKeyInTimeZone(now, rawUsageTimeZone)
-      const acceptableDays = new Set([
-        calendarDayKeyDaysAgo(expectedDay, 1),
-        expectedDay,
-        calendarDayKeyDaysAgo(expectedDay, -1),
-      ])
-      if (acceptableDays.has(rawUsageDay) && legalServerCalendarDays.has(rawUsageDay)) {
+      const dayMatchesExpected =
+        rawUsageDay === expectedDay
+        || rawUsageDay === calendarDayKeyDaysAgo(expectedDay, 1)
+        || rawUsageDay === calendarDayKeyDaysAgo(expectedDay, -1)
+      if (dayMatchesExpected && isLegalServerCalendarDay(now, rawUsageDay)) {
         validUsageCalendar = { timeZone: rawUsageTimeZone, day: rawUsageDay }
       }
     } catch { }
   }
+  if (!needAllowedDays) {
+    return { validUsageCalendar, allowedUsageDays: null }
+  }
   const allowedUsageDays = validUsageCalendar
-    ? new Set(Array.from(
-      { length: DAILY_TOKEN_USAGE_WINDOW_DAYS },
-      (_, offset) => calendarDayKeyDaysAgo(validUsageCalendar.day, offset),
-    ))
+    ? getAllowedUsageDaysSet(validUsageCalendar.day)
     : hasUsageCalendarMetadata
       ? null
-      : legacyAllowedDays
+      : getAllowedUsageDaysSet(utcDayKey(now))
   return { validUsageCalendar, allowedUsageDays }
 }
 
@@ -153,19 +178,6 @@ function resolveUsageCalendar(
  * a custom owner status. The resulting update uses the common presence
  * audience rather than a bot-specific delivery path.
  */
-const AgentActivityBaseSchema = AgentActivityMessageSchema
-  .omit({
-    usageTimeZone: true,
-    usageDay: true,
-    dailyUsage: true,
-    dailyTurnEnds: true,
-    quota: true,
-    modelObservation: true,
-    clones: true,
-    contextUsage: true,
-  })
-  .loose()
-
 const MachineTelemetryBaseSchema = MachineTelemetryMessageSchema
   .omit({ usageTimeZone: true, usageDay: true, analyticsEvents: true })
   .loose()
@@ -173,6 +185,32 @@ const MachineTelemetryBaseSchema = MachineTelemetryMessageSchema
 const HostAgentCloneSnapshotListSchema = HostAgentCloneSnapshotSchema
   .array()
   .max(MAX_AGENT_CLONE_SNAPSHOTS)
+
+const DailyUsageSnapshotListSchema = DailyUsageSnapshotSchema
+  .array()
+  .max(DAILY_TOKEN_USAGE_WINDOW_DAYS)
+
+type AgentActivityBaseState = AgentActivityMessage["state"]
+
+function isAgentActivityState(value: unknown): value is AgentActivityBaseState {
+  return value === "idle" || value === "starting" || value === "running" || value === "stopping"
+}
+
+function parseAgentActivityBase(
+  parsed: unknown,
+): { agentId: string; state: AgentActivityBaseState; mainState?: AgentActivityBaseState } | null {
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null
+  const raw = parsed as Record<string, unknown>
+  if (raw.type !== "agent_activity" || typeof raw.agentId !== "string" || !isAgentActivityState(raw.state)) {
+    return null
+  }
+  if (raw.mainState !== undefined && !isAgentActivityState(raw.mainState)) return null
+  return {
+    agentId: raw.agentId,
+    state: raw.state,
+    ...(raw.mainState !== undefined ? { mainState: raw.mainState } : {}),
+  }
+}
 
 export function notifyMachineQuotaUpdated(
   context: WsDurableContext,
@@ -188,14 +226,36 @@ export function notifyMachineQuotaUpdated(
   }).then(() => undefined).catch(() => {})
 }
 
+function validateUniqueBotDayEntries<T extends { botId: string; day: string }>(
+  entries: readonly T[] | undefined,
+  agentId: string,
+  allowedUsageDays: ReadonlySet<string> | null,
+): readonly T[] | undefined {
+  if (entries === undefined || allowedUsageDays === null) return undefined
+  if (entries.length === 1) {
+    const only = entries[0]!
+    return only.botId === agentId && allowedUsageDays.has(only.day) ? entries : undefined
+  }
+  if (entries.length > 1) {
+    const seenDays = new Set<string>()
+    for (const entry of entries) {
+      if (entry.botId !== agentId || !allowedUsageDays.has(entry.day) || seenDays.has(entry.day)) {
+        return undefined
+      }
+      seenDays.add(entry.day)
+    }
+  }
+  return entries
+}
+
 export async function handleActivityFrame(
   context: WsDurableContext,
   parsed: unknown,
   identity: CommunityMachineIdentity,
   activitySeq = 0,
 ): Promise<boolean> {
-  const activityParse = AgentActivityBaseSchema.safeParse(parsed)
-  if (!activityParse.success) return false
+  const activityBase = parseAgentActivityBase(parsed)
+  if (!activityBase) return false
   const startForceCloseGen = context.machineRuntimeSync?.forceCloseGen ?? 0
   const isStaleAfterOffline = (): boolean => {
     const sync = context.machineRuntimeSync
@@ -207,7 +267,7 @@ export async function handleActivityFrame(
   }
   if (isStaleAfterOffline() || isForceClosed()) return true
 
-  const { agentId, state, mainState } = activityParse.data
+  const { agentId, state, mainState } = activityBase
   const raw = parsed as Record<string, unknown>
   const now = new Date()
   const { validUsageCalendar, allowedUsageDays } = resolveUsageCalendar(
@@ -215,42 +275,34 @@ export async function handleActivityFrame(
     raw.usageTimeZone,
     raw.usageDay,
     true,
+    raw.dailyUsage !== undefined || raw.dailyTurnEnds !== undefined,
   )
   const usageParse = raw.dailyUsage === undefined
     ? null
-    : DailyUsageSnapshotSchema.array().max(DAILY_TOKEN_USAGE_WINDOW_DAYS).safeParse(raw.dailyUsage)
+    : DailyUsageSnapshotListSchema.safeParse(raw.dailyUsage)
   const parsedUsage = usageParse?.success ? usageParse.data : undefined
-  const usageDays = parsedUsage ? new Set(parsedUsage.map((snapshot) => snapshot.day)) : null
-  const validUsage = parsedUsage !== undefined
-    && usageDays?.size === parsedUsage.length
-    && allowedUsageDays !== null
-    && parsedUsage.every((snapshot) => snapshot.botId === agentId && allowedUsageDays.has(snapshot.day))
-      ? parsedUsage
-      : undefined
+  const validUsage = validateUniqueBotDayEntries(parsedUsage, agentId, allowedUsageDays)
   const turnEndsParse = raw.dailyTurnEnds === undefined
     ? null
     : DailyTurnEndSummaryListSchema.safeParse(raw.dailyTurnEnds)
   const parsedTurnEnds = turnEndsParse?.success ? turnEndsParse.data : undefined
-  const turnEndDays = parsedTurnEnds ? new Set(parsedTurnEnds.map((summary) => summary.day)) : null
-  const validTurnEnds = parsedTurnEnds !== undefined
-    && turnEndDays?.size === parsedTurnEnds.length
-    && allowedUsageDays !== null
-    && parsedTurnEnds.every((summary) => summary.botId === agentId && allowedUsageDays.has(summary.day))
-      ? parsedTurnEnds
-      : undefined
+  const validTurnEnds = validateUniqueBotDayEntries(parsedTurnEnds, agentId, allowedUsageDays)
   const quotaParse = raw.quota === undefined
     ? null
     : ProviderQuotaSnapshotSchema.safeParse(raw.quota)
   const validQuota = quotaParse?.success ? quotaParse.data : undefined
-  const modelParse = AgentModelReportSchema.safeParse(raw.modelObservation)
-  const observedModel = modelParse.success && modelParse.data.agentId === agentId
+  const modelParse = raw.modelObservation === undefined
+    ? null
+    : AgentModelReportSchema.safeParse(raw.modelObservation)
+  const observedModel = modelParse?.success && modelParse.data.agentId === agentId
     && Date.parse(modelParse.data.observedAt) <= now.getTime() + IDLE_RESET_MAX_FUTURE_SKEW_MS
     ? modelParse.data : undefined
   const clonesParse = raw.clones === undefined
     ? null
     : HostAgentCloneSnapshotListSchema.safeParse(raw.clones)
   const validClones = clonesParse?.success ? clonesParse.data : undefined
-  const db = createDb(context.env.DB)
+  let dbInstance: ReturnType<typeof createDb> | undefined
+  const getDb = () => (dbInstance ??= createDb(context.env.DB))
   const frameNowMs = now.getTime()
   const startGen = context.telemetryCache?.getAgentGeneration(agentId)
   const startLifecycleGen = context.telemetryCache?.getAgentLifecycleGeneration(agentId)
@@ -270,7 +322,7 @@ export async function handleActivityFrame(
       const cached = context.telemetryCache?.getBotBinding(identity.machineId, agentId, frameNowMs)
       if (cached) return cached
       const fetched = await withD1Retry(
-        () => queries.communityBot.getBotBinding(db, agentId),
+        () => queries.communityBot.getBotBinding(getDb(), agentId),
         { route: "ws-do:agent-activity-binding" },
       )
       if (fetched && fetched.machineId === identity.machineId && !isAborted()) {
@@ -286,7 +338,7 @@ export async function handleActivityFrame(
       const prior = cachedProfile?.hit
         ? cachedProfile.value
         : await withD1Retry(
-            () => queries.communityUserProfile.getProfile(db, agentId),
+            () => queries.communityUserProfile.getProfile(getDb(), agentId),
             { route: "ws-do:agent-activity-profile-read" },
           ).then((profile) => {
             if (!isAborted()) {
@@ -352,7 +404,7 @@ export async function handleActivityFrame(
         (summary) => !context.telemetryCache?.shouldSkipTurnEnds(identity.machineId, summary),
       )
       const usagePruneOldestDay = validUsageCalendar
-        ? calendarDayKeyDaysAgo(validUsageCalendar.day, TOKEN_USAGE_RETENTION_DAYS - 1)
+        ? getUsagePruneOldestDay(validUsageCalendar.day)
         : (validUsage && validUsage.length > 0) || (validTurnEnds && validTurnEnds.length > 0)
           ? utcDayKeyDaysAgo(now, TOKEN_USAGE_RETENTION_DAYS - 1)
           : undefined
@@ -539,7 +591,12 @@ export async function handleActivityFrame(
   ) {
     try {
       const written = await withD1Retry(
-        () => queries.communityBot.recordBotModelObservation(db, identity.userId, identity.machineId, observedModel),
+        () => queries.communityBot.recordBotModelObservation(
+          getDb(),
+          identity.userId,
+          identity.machineId,
+          observedModel,
+        ),
         { route: "ws-do:agent-activity-model" },
       )
       if (
@@ -631,6 +688,21 @@ export async function handleAuditFrame(
     })
     return true
   }
+  const startForceCloseGen = context.machineRuntimeSync?.forceCloseGen ?? 0
+  const startGen = context.telemetryCache?.getAgentGeneration(frame.agentId)
+  const startLifecycleGen = context.telemetryCache?.getAgentLifecycleGeneration(frame.agentId)
+  const isAborted = (): boolean => {
+    const sync = context.machineRuntimeSync
+    if (sync && sync.forceCloseGen !== startForceCloseGen) return true
+    if (
+      startLifecycleGen !== undefined
+      && context.telemetryCache?.getAgentLifecycleGeneration(frame.agentId) !== startLifecycleGen
+    ) {
+      return true
+    }
+    return false
+  }
+  if (isAborted()) return true
   const db = createDb(context.env.DB)
   const auditNowMs = Date.now()
   await handleFrameForBoundBot(context, {
@@ -639,19 +711,27 @@ export async function handleAuditFrame(
     machineId: identity.machineId,
     writeCategory: "ws_frame_dropped_write",
     resolveBinding: async () => {
+      if (isAborted()) return null
       const cached = context.telemetryCache?.getBotBindingWithOwner(identity.machineId, frame.agentId, auditNowMs)
       if (cached) return cached
       const fetched = await withD1Retry(
         () => queries.communityBot.getBotBindingWithOwner(db, frame.agentId),
         { route: "ws-do:bot-audit-binding" },
       )
-      if (fetched && fetched.machineId === identity.machineId) {
-        context.telemetryCache?.setBotBindingWithOwner(identity.machineId, frame.agentId, fetched, auditNowMs)
+      if (fetched && fetched.machineId === identity.machineId && !isAborted()) {
+        context.telemetryCache?.setBotBindingWithOwner(
+          identity.machineId,
+          frame.agentId,
+          fetched,
+          auditNowMs,
+          startGen,
+        )
       }
       return fetched
     },
-    isMatch: (binding) => binding.machineId === identity.machineId,
+    isMatch: (binding) => binding.machineId === identity.machineId && !isAborted(),
     write: async (binding) => {
+      if (isAborted()) return
       if (frame.event.kind === "memory_updated") {
         const outcome = await deliverBotMemoryUpdateDmMessage(context, db, {
           ownerUserId: binding.ownerUserId,
@@ -662,7 +742,7 @@ export async function handleAuditFrame(
           payload: frame.event.payload,
           occurredAt: frame.occurredAt ?? null,
         })
-        if (outcome !== "failed" && frame.eventId) {
+        if (outcome !== "failed" && frame.eventId && !isAborted()) {
           ws.send(JSON.stringify({ type: "bot_audit_event_ack", eventId: frame.eventId }))
         }
         return
@@ -691,6 +771,7 @@ export async function handleAuditFrame(
         },
         extraStatements,
       )
+      if (isAborted()) return
       if (inserted) {
         await notifyUserDO(context, binding.ownerUserId, {
           type: WS_EVENTS.BOT_AUDIT_EVENT,
@@ -702,6 +783,7 @@ export async function handleAuditFrame(
           launchId: frame.launchId ?? null,
           createdAt: inserted.createdAt,
         }).catch(() => { })
+        if (isAborted()) return
         if (frame.event.kind === "tool_call" || frame.event.kind === "cli_invocation") {
           await recordBotHealthyActivity(context, frame.agentId)
         } else if (frame.event.kind === "error") {
@@ -719,7 +801,7 @@ export async function handleAuditFrame(
           })
         }
       }
-      if (frame.eventId) {
+      if (frame.eventId && !isAborted()) {
         ws.send(JSON.stringify({ type: "bot_audit_event_ack", eventId: frame.eventId }))
       }
     },

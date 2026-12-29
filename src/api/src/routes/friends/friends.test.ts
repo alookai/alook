@@ -212,4 +212,157 @@ describe("community/friends routes", () => {
     expect(removeTargets.some((url) => url.includes("u_peer"))).toBe(true)
     expect(removeTargets.some((url) => url.includes("human_1"))).toBe(true)
   })
+
+  it("routes approved pending cancellations through cancelPendingRequest and notifies true parties", async () => {
+    const cancelledCardBroadcast = {
+      userId: "human_1",
+      event: {
+        type: WS_EVENTS.MESSAGE_UPDATED,
+        channelId: "dm_owner_bot",
+        messageId: "card_1",
+        approval: {
+          friendshipId: "f_bot_approved",
+          status: "cancelled" as const,
+          botProfile: {
+            id: "bot_1",
+            name: "Bot",
+            discriminator: "0001",
+            image: null,
+            avatarVersion: 0,
+          },
+          otherProfile: {
+            id: "u_peer",
+            name: "Bob",
+            discriminator: "0002",
+            image: null,
+            avatarVersion: 0,
+          },
+          waitingOn: null,
+          waitingOnProfile: null,
+        },
+      },
+    }
+
+    // 1. Owner cancels bot's outgoing pending request after owner approval (needsOwnerApproval === null).
+    wsCalls.length = 0
+    q.communityFriendship.removeFriend.mockClear()
+    q.communityFriendship.cancelPendingRequest.mockClear()
+    q.communityFriendship.getFriendship.mockResolvedValueOnce({
+      id: "f_bot_approved",
+      requesterId: "bot_1",
+      addresseeId: "u_peer",
+      status: "pending",
+      needsOwnerApproval: null,
+    })
+    q.user.getUserInternal.mockResolvedValueOnce({
+      id: "bot_1",
+      isBot: true,
+      ownerUserId: "human_1",
+      deletedAt: null,
+    })
+    q.communityFriendship.cancelPendingRequest.mockResolvedValueOnce({
+      row: { id: "f_bot_approved", status: "cancelled" },
+      broadcasts: [cancelledCardBroadcast],
+    })
+    expect((await req.human("DELETE", "/api/community/friends/f_bot_approved")).status).toBe(204)
+    expect(q.communityFriendship.cancelPendingRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      "f_bot_approved",
+    )
+    expect(q.communityFriendship.removeFriend).not.toHaveBeenCalled()
+    const ownerCancelRemoves = wsCalls
+      .filter((call) => (call.body as { type?: string } | null)?.type === WS_EVENTS.FRIEND_REMOVE)
+      .map((call) => call.url)
+    expect(ownerCancelRemoves.some((url) => url.includes("human_1"))).toBe(true)
+    expect(ownerCancelRemoves.some((url) => url.includes("u_peer"))).toBe(true)
+    expect(ownerCancelRemoves.some((url) => url.includes("bot_1"))).toBe(false)
+    expect(
+      wsCalls.some(
+        (call) => (call.body as { type?: string } | null)?.type === WS_EVENTS.MESSAGE_UPDATED,
+      ),
+    ).toBe(true)
+
+    // 2. Bot cancels its own outgoing pending request after owner approval (needsOwnerApproval === null).
+    wsCalls.length = 0
+    q.communityFriendship.removeFriend.mockClear()
+    q.communityFriendship.cancelPendingRequest.mockClear()
+    q.user.getUserByNameAndDiscriminator.mockResolvedValueOnce({
+      id: "u_peer",
+      name: "Bob",
+      discriminator: "0002",
+    })
+    q.user.getUserInternal.mockResolvedValueOnce({
+      id: "u_peer",
+      isBot: false,
+      ownerUserId: null,
+      deletedAt: null,
+    })
+    q.communityFriendship.findActive.mockResolvedValueOnce({
+      id: "f_bot_self_cancel",
+      requesterId: "bot_1",
+      addresseeId: "u_peer",
+      status: "pending",
+      needsOwnerApproval: null,
+    })
+    q.communityFriendship.cancelPendingRequest.mockResolvedValueOnce({
+      row: { id: "f_bot_self_cancel", status: "cancelled" },
+      broadcasts: [cancelledCardBroadcast],
+    })
+    const botCancelRes = await req.bot(
+      "DELETE",
+      "/api/community/friends/resolve?username=Bob%230002",
+    )
+    expect(botCancelRes.status).toBe(200)
+    expect(q.communityFriendship.cancelPendingRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      "f_bot_self_cancel",
+    )
+    expect(q.communityFriendship.removeFriend).not.toHaveBeenCalled()
+    const botCancelRemoves = wsCalls
+      .filter((call) => (call.body as { type?: string } | null)?.type === WS_EVENTS.FRIEND_REMOVE)
+      .map((call) => call.url)
+    expect(botCancelRemoves.some((url) => url.includes("human_1"))).toBe(true)
+    expect(botCancelRemoves.some((url) => url.includes("u_peer"))).toBe(true)
+    expect(
+      wsCalls.some(
+        (call) => (call.body as { type?: string } | null)?.type === WS_EVENTS.MESSAGE_UPDATED,
+      ),
+    ).toBe(true)
+
+    // 3. Bot cancels approved pending request to a foreign bot -> notifies foreign bot's owner too.
+    wsCalls.length = 0
+    q.user.getUserByNameAndDiscriminator.mockResolvedValueOnce({
+      id: "bot_foreign",
+      name: "ForeignBot",
+      discriminator: "0099",
+    })
+    q.user.getUserInternal.mockResolvedValueOnce({
+      id: "bot_foreign",
+      isBot: true,
+      ownerUserId: "owner_foreign",
+      deletedAt: null,
+    })
+    q.communityFriendship.findActive.mockResolvedValueOnce({
+      id: "f_bot_foreign",
+      requesterId: "bot_1",
+      addresseeId: "bot_foreign",
+      status: "pending",
+      needsOwnerApproval: null,
+    })
+    q.communityFriendship.cancelPendingRequest.mockResolvedValueOnce({
+      row: { id: "f_bot_foreign", status: "cancelled" },
+      broadcasts: [],
+    })
+    const foreignCancelRes = await req.bot(
+      "DELETE",
+      "/api/community/friends/resolve?username=ForeignBot%230099",
+    )
+    expect(foreignCancelRes.status).toBe(200)
+    const foreignRemoveUrls = wsCalls
+      .filter((call) => (call.body as { type?: string } | null)?.type === WS_EVENTS.FRIEND_REMOVE)
+      .map((call) => call.url)
+    expect(foreignRemoveUrls.some((url) => url.includes("human_1"))).toBe(true)
+    expect(foreignRemoveUrls.some((url) => url.includes("bot_foreign"))).toBe(true)
+    expect(foreignRemoveUrls.some((url) => url.includes("owner_foreign"))).toBe(true)
+  })
 })

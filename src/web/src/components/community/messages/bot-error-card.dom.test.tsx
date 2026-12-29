@@ -11,6 +11,13 @@ import { Message } from "./message"
 const navMocks = vi.hoisted(() => ({
   cancelPendingNavigation: vi.fn(),
   navigatePath: vi.fn(),
+  profiles: new Map<string, Record<string, unknown>>(),
+}))
+
+vi.mock("@/lib/community-db/projections", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/community-db/projections")>()),
+  useCanonicalCommunityIdentity: (userId: string | null | undefined) =>
+    (userId ? navMocks.profiles.get(userId) : undefined),
 }))
 
 vi.mock("@/stores/community", async (importOriginal) => ({
@@ -23,6 +30,7 @@ vi.mock("@/stores/community", async (importOriginal) => ({
 
 beforeEach(() => {
   vi.clearAllMocks()
+  navMocks.profiles.clear()
 })
 
 afterEach(() => {
@@ -195,10 +203,168 @@ describe("BotErrorCard", () => {
 
     expect(screen.getByTestId(tid.botErrorCard)).toBeTruthy()
     expect(screen.queryByText(fallback)).toBeNull()
+    expect(screen.queryByTestId(tid.botErrorCardEdit)).toBeNull()
     act(() => {
       fireEvent.click(screen.getByTestId(tid.botErrorCardOpen))
     })
     expect(navMocks.navigatePath).toHaveBeenCalledExactlyOnceWith("/c/me/bots?audit=bot_dm")
+  })
+
+  it("renders Edit bot only for owners (canEdit), stops propagation, and navigates to /c/me/bots?edit=<botId>", () => {
+    const card = buildBotErrorEmbed({
+      botId: "bot/with space",
+      eventId: "ev_edit",
+      scope: "runtime",
+      code: "model_not_found",
+      message: "Model does not exist.",
+      model: "claude-opus-99",
+      occurredAt: "2026-09-09T06:35:00.000Z",
+    })
+    const parentClick = vi.fn()
+    const view = render(
+      <div onClick={parentClick}>
+        <BotErrorCard card={card} />
+      </div>,
+    )
+
+    expect(screen.queryByTestId(tid.botErrorCardEdit)).toBeNull()
+
+    view.rerender(
+      <div onClick={parentClick}>
+        <BotErrorCard card={card} canEdit />
+      </div>,
+    )
+    const root = screen.getByTestId(tid.botErrorCard)
+    expect(root.querySelector("button button")).toBeNull()
+    const editBtn = screen.getByTestId(tid.botErrorCardEdit)
+    const copyBtn = screen.getByTestId(tid.botErrorCardCopy)
+    expect(editBtn.getAttribute("aria-label")).toBe("Edit bot")
+    expect(editBtn.getAttribute("title")).toBeNull()
+    const group = editBtn.closest('[data-slot="button-group"]')
+    expect(group).not.toBeNull()
+    expect(group?.contains(copyBtn)).toBe(true)
+
+    fireEvent.click(editBtn)
+    expect(parentClick).not.toHaveBeenCalled()
+    expect(navMocks.cancelPendingNavigation).toHaveBeenCalledTimes(1)
+    expect(navMocks.navigatePath).toHaveBeenCalledExactlyOnceWith("/c/me/bots?edit=bot%2Fwith%20space")
+
+    const onEditBot = vi.fn()
+    view.rerender(
+      <div onClick={parentClick}>
+        <BotErrorCard card={card} canEdit onEditBot={onEditBot} />
+      </div>,
+    )
+    fireEvent.click(screen.getByTestId(tid.botErrorCardEdit))
+    expect(onEditBot).toHaveBeenCalledExactlyOnceWith("/c/me/bots?edit=bot%2Fwith%20space")
+    expect(parentClick).not.toHaveBeenCalled()
+
+    view.rerender(
+      <div onClick={parentClick}>
+        <BotErrorCard card={card} canEdit readOnly />
+      </div>,
+    )
+    expect(screen.queryByTestId(tid.botErrorCardEdit)).toBeNull()
+  })
+
+  it("gates Edit bot in Message strictly to owned bots with matching botId and fails closed on Hide My Bots", () => {
+    const client = new QueryClient()
+    const card = buildBotErrorEmbed({
+      botId: "bot_dm",
+      eventId: "ev_owner",
+      scope: "runtime",
+      code: "model_not_found",
+      message: "Model missing.",
+      model: "claude-opus-99",
+      occurredAt: "2026-09-09T06:35:00.000Z",
+    })
+    const makeMsg = (botId = "bot_dm") => ({
+      id: "msg_err_owner",
+      type: "chat" as const,
+      grouped: false,
+      authorId: "bot_dm",
+      authorName: "HelperBot",
+      createdAt: "2026-09-09T06:35:00.000Z",
+      content: formatBotErrorFallbackContent(card),
+      botError: { ...card, botId },
+    })
+
+    // Owner viewing own bot (including hidden own bot carrying ownedByViewer: true)
+    navMocks.profiles.set("bot_dm", {
+      userId: "bot_dm",
+      name: "HelperBot",
+      discriminator: "0001",
+      avatar: "H",
+      avatarVersion: 0,
+      kind: "bot",
+      ownerUserId: "viewer",
+      ownedByViewer: true,
+    })
+    const view = render(
+      <CommunityTestProvider client={client}>
+        <Message m={makeMsg()} viewerUserId="viewer" />
+      </CommunityTestProvider>,
+    )
+    expect(screen.getByTestId(tid.botErrorCardEdit)).toBeTruthy()
+
+    // Spoofed embed botId !== authorId -> fail closed
+    view.rerender(
+      <CommunityTestProvider client={client}>
+        <Message m={makeMsg("bot_other")} viewerUserId="viewer" />
+      </CommunityTestProvider>,
+    )
+    expect(screen.queryByTestId(tid.botErrorCardEdit)).toBeNull()
+
+    // Non-owner viewing another user's bot -> fail closed
+    navMocks.profiles.set("bot_dm", {
+      userId: "bot_dm",
+      name: "HelperBot",
+      discriminator: "0001",
+      avatar: "H",
+      avatarVersion: 0,
+      kind: "bot",
+      ownerUserId: "someone_else",
+    })
+    view.rerender(
+      <CommunityTestProvider client={client}>
+        <Message m={makeMsg()} viewerUserId="viewer" />
+      </CommunityTestProvider>,
+    )
+    expect(screen.queryByTestId(tid.botErrorCardEdit)).toBeNull()
+
+    // Hide My Bots: server sanitizes hidden bot to human profile -> fail closed
+    navMocks.profiles.set("bot_dm", {
+      userId: "bot_dm",
+      name: "HelperBot",
+      discriminator: "0001",
+      avatar: "H",
+      avatarVersion: 0,
+      kind: "human",
+    })
+    view.rerender(
+      <CommunityTestProvider client={client}>
+        <Message m={makeMsg()} viewerUserId="viewer" />
+      </CommunityTestProvider>,
+    )
+    expect(screen.queryByTestId(tid.botErrorCardEdit)).toBeNull()
+
+    // readOnly suppresses Edit even for owner
+    navMocks.profiles.set("bot_dm", {
+      userId: "bot_dm",
+      name: "HelperBot",
+      discriminator: "0001",
+      avatar: "H",
+      avatarVersion: 0,
+      kind: "bot",
+      ownerUserId: "viewer",
+      ownedByViewer: true,
+    })
+    view.rerender(
+      <CommunityTestProvider client={client}>
+        <Message m={makeMsg()} viewerUserId="viewer" readOnly />
+      </CommunityTestProvider>,
+    )
+    expect(screen.queryByTestId(tid.botErrorCardEdit)).toBeNull()
   })
 
   it("renders stall_timeout with Response timed out title and actionable guidance", () => {

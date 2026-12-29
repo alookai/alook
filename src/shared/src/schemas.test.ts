@@ -14,6 +14,7 @@ import {
   COMMUNITY_REASONING_MODELS_MAX,
 } from "./schemas"
 import { decodeCommunityBrowserEvent, encodeCommunityBrowserEvent, WS_EVENTS } from "./community/ws-events"
+import { projectSplitBotProfileEvents } from "./community/actor-egress"
 
 describe("large runtime model catalogs", () => {
   const catalog = (count: number) => ({
@@ -215,6 +216,45 @@ describe("BOT_RUNTIME_SNAPSHOT and BOT_RUNTIME_UPDATE wire events", () => {
       type: WS_EVENTS.BOT_CONTEXT_USAGE,
       bots: [{ botId: "", contextUsage: null }],
     }).ok).toBe(false)
+  })
+
+  it("supports optional serverId on PROFILE_UPDATE and attaches it only to visibleProfile", () => {
+    const split = projectSplitBotProfileEvents({
+      id: "bot_1",
+      name: "Helper",
+      discriminator: "0001",
+      aboutMe: "Bot bio",
+      bannerColor: "#112233",
+      ownerUserId: "u_owner",
+      serverId: "srv_reveal",
+    })
+    expect(split.visibleProfile).toMatchObject({
+      type: WS_EVENTS.PROFILE_UPDATE,
+      userId: "bot_1",
+      serverId: "srv_reveal",
+      kind: "bot",
+      ownerUserId: "u_owner",
+    })
+    expect("serverId" in split.hiddenProfile).toBe(false)
+    expect(split.hiddenProfile.kind).toBe("human")
+
+    const encodedVisible = encodeCommunityBrowserEvent(split.visibleProfile)
+    expect(encodedVisible.ok).toBe(true)
+    if (encodedVisible.ok) {
+      expect(decodeCommunityBrowserEvent(encodedVisible.envelope)).toEqual({
+        ok: true,
+        event: encodedVisible.event,
+      })
+    }
+
+    const encodedHidden = encodeCommunityBrowserEvent(split.hiddenProfile)
+    expect(encodedHidden.ok).toBe(true)
+    if (encodedHidden.ok) {
+      expect(decodeCommunityBrowserEvent(encodedHidden.envelope)).toEqual({
+        ok: true,
+        event: encodedHidden.event,
+      })
+    }
   })
 })
 

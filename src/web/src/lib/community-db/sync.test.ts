@@ -3947,4 +3947,36 @@ describe("revision tracking and typing membership lookup", () => {
     expect(invSpy).not.toHaveBeenCalled()
     invSpy.mockRestore()
   })
+
+  it(
+    "R9 B-P2-1: unloaded friend.remove retires disk scopes from memberKeys with unloaded channels & downgrades bot",
+    async () => {
+    const db = await registry()
+    await db.preload()
+    // Note: collections.channels is intentionally NOT populated (unloaded channels)!
+    await writeCommunityCollectionChanges(db, "profiles", [
+      {
+        id: "bot_no_ch", name: "NoChBot", discriminator: "0001", avatar: null, avatarVersion: 0,
+        aboutMe: "secret", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+        kind: "bot", ownerUserId: "u_bob",
+      },
+    ])
+    db.runtime.ws.actions.setBotActivity("bot_no_ch", "⚡", "Working")
+    const gdmKey = communityKeys.channelMembers("gdm_unloaded_ch", "access")
+    db.queryClient.setQueryData(gdmKey, {
+      serverId: null,
+      observed: true,
+      members: [{ userId: "bot_no_ch", isBot: true, statusEmoji: "⚡", statusText: "Working" }],
+    })
+    const retireSpy = vi.spyOn(db, "retireAuxiliaryDisk").mockResolvedValue(undefined)
+
+    projectCommunityWsEventToDb(db.queryClient, { type: "community:friend.remove", friendshipId: "fr_missing_2" })
+
+    expect(retireSpy).toHaveBeenCalledWith([
+      { kind: "channel-member", channelId: "gdm_unloaded_ch", userId: "bot_no_ch", relation: "access" },
+    ])
+    expect(db.collections.profiles.get("bot_no_ch")).toMatchObject({ kind: "human", aboutMe: "" })
+    expect(db.runtime.ws.get().botActivityById.get("bot_no_ch")).toBeNull()
+    retireSpy.mockRestore()
+  })
 })

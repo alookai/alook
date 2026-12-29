@@ -18,6 +18,7 @@ import {
   invalidateFriends,
 } from "./invalidation-projections"
 import {
+  hasDismissedReadStateRevision,
   projectReadStateEnvelope,
   reconcileAccountReadState,
 } from "./read-state-reconciliation"
@@ -25,18 +26,10 @@ import { removeDmReactionDetails } from "./reaction-details-invalidation"
 import { reconcileNotificationSettings } from "@/hooks/community/use-notification-settings"
 import { communityKeys } from "@/lib/query-keys"
 import {
-  clearDesktopSystemNotificationsForViewer,
-  dismissDesktopSystemNotificationConversation,
   showDesktopSystemNotification,
 } from "@/lib/community/notifications/desktop-system-notification"
 import { resolveSystemNotificationCandidate } from "@/lib/community/notifications/system-notification-candidate"
 import {
-  clearMobileSystemNotificationsForViewer,
-  dismissMobileSystemNotificationConversation,
-} from "@/lib/community/notifications/mobile-system-notification"
-import {
-  clearWebSystemNotificationsForViewer,
-  dismissWebSystemNotificationConversation,
   isWebNotificationsEnabled,
   showWebSystemNotification,
 } from "@/lib/community/notifications/web-system-notification"
@@ -54,62 +47,15 @@ export function handleReadStateAdvanced(
   applyReadStateEnvelope(event, context)
 }
 
-function dismissAdvancedNativeConversations(
-  viewerId: string,
-  context: SocialEventContext,
-  previousReadSeq: ReadonlyMap<string, number>,
-  nextReadStates: ReadonlyArray<{ channelId: string; lastReadSeq: number }>,
-) {
-  if (context.viewerUserIdRef.current !== viewerId) return
-  const registry = getCommunityDbRegistry(context.queryClient)
-  for (const row of nextReadStates) {
-    if (row.lastReadSeq <= (previousReadSeq.get(row.channelId) ?? 0)) continue
-    if (isDesktop()) {
-      const channel = registry?.collections.channels.get(row.channelId)
-      if (!channel) continue
-      const target = channel.type === "dm" || channel.type === "group_dm" || (channel.type === "thread" && !channel.serverId)
-        ? { kind: "dm" as const, channelId: row.channelId }
-        : channel.serverId
-        ? { kind: "server" as const, serverId: channel.serverId, channelId: row.channelId }
-        : null
-      if (target) {
-        void dismissDesktopSystemNotificationConversation(viewerId, target).catch(() => undefined)
-      }
-    } else if (isMobile()) {
-      void dismissMobileSystemNotificationConversation(viewerId, row.channelId).catch(() => undefined)
-    } else {
-      void dismissWebSystemNotificationConversation(viewerId, row.channelId).catch(() => undefined)
-    }
-  }
-}
-
 function applyReadStateEnvelope(
   event: CommunityReadStateAdvanced | CommunityInboxChanged,
   context: SocialEventContext,
 ) {
-  const viewerId = context.viewerUserIdRef.current
-  const shouldDismissNative = Boolean(viewerId)
-  const previousReadSeq = new Map<string, number>()
-  if (shouldDismissNative) {
-    const registry = getCommunityDbRegistry(context.queryClient)
-    if (registry) {
-      for (const row of registry.collections.readStates.values()) {
-        previousReadSeq.set(row.channelId, row.lastReadSeq)
-      }
-    }
-  }
-  const runGapReconcile = () => {
+  const runReconcile = (minSinceRevision?: number) => {
     void reconcileAccountReadState(context.queryClient, {
       targetRevision: event.revision,
-    }).then((snapshot) => {
-      if (!shouldDismissNative || !viewerId || context.viewerUserIdRef.current !== viewerId) return
-      if (event.type === "community:inbox.changed" && event.reason === "read_all") {
-        if (isDesktop()) void clearDesktopSystemNotificationsForViewer(viewerId).catch(() => undefined)
-        else if (isMobile()) void clearMobileSystemNotificationsForViewer(viewerId).catch(() => undefined)
-        else void clearWebSystemNotificationsForViewer(viewerId).catch(() => undefined)
-        return
-      }
-      dismissAdvancedNativeConversations(viewerId, context, previousReadSeq, snapshot.readStates)
+      dismissAdvanced: true,
+      ...(minSinceRevision !== undefined ? { minSinceRevision } : {}),
     }).catch(() => undefined)
   }
   const outcome = projectReadStateEnvelope(context.queryClient, event)
@@ -120,12 +66,20 @@ function applyReadStateEnvelope(
     if (ownRead) {
       void ownRead.then(() => {
         if (projectReadStateEnvelope(context.queryClient, event) === "gap") {
-          runGapReconcile()
+          runReconcile()
         }
       })
       return
     }
-    runGapReconcile()
+    runReconcile()
+    return
+  }
+  if (
+    event.type === "community:inbox.changed"
+    && event.reason === "read_all"
+    && !hasDismissedReadStateRevision(context.queryClient, event.revision)
+  ) {
+    runReconcile(Math.max(0, event.revision - 1))
   }
 }
 

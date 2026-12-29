@@ -464,12 +464,14 @@
 }
 
 .alook-tn [data-slot="input-otp-slot"] {
+  --tn-otp-bg: var(--muted);
+  --tn-otp-shadow: inset 0 1.5px 2px rgb(60 45 20 / 14%), inset 0 0 0 1px rgb(60 45 20 / 6%);
   width: 44px;
   height: 52px;
   font-size: 20px;
   border: 0 !important;
-  background: var(--muted) !important;
-  box-shadow: inset 0 1.5px 2px rgb(60 45 20 / 14%), inset 0 0 0 1px rgb(60 45 20 / 6%) !important;
+  background: var(--tn-otp-bg) !important;
+  box-shadow: var(--tn-otp-shadow) !important;
   margin-inline: 2px;
   border-radius: 10px !important;
   transition: box-shadow 160ms ease-out, background-color 160ms ease-out;
@@ -480,9 +482,16 @@
   box-shadow: 0 0 0 3px rgb(var(--tn-neon) / 22%), 0 0 0 1px rgb(var(--tn-neon) / 55%) !important;
 }
 
-:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is([data-slot="input"]:not([class~="border-0"]), [data-slot="textarea"]:not([class~="border-0"]), [data-slot="input-otp-slot"]) {
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]))
+  :is([data-slot="input"]:not([class~="border-0"]), [data-slot="textarea"]:not([class~="border-0"])) {
   background: var(--tn-body) !important;
   box-shadow: inset 0 1px 2px rgb(0 0 0 / 80%), inset 0 0 0 1px rgb(255 255 255 / 6%) !important;
+}
+
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]))
+  [data-slot="input-otp-slot"] {
+  --tn-otp-bg: var(--tn-body-top);
+  --tn-otp-shadow: inset 0 1px 2px rgb(0 0 0 / 65%), inset 0 0 0 1px rgb(255 255 255 / 24%);
 }
 
 :is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is(

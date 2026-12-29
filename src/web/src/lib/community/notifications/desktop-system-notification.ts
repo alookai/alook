@@ -14,6 +14,37 @@ export type DesktopSystemNotificationCandidate = SystemNotificationCandidate
 export const buildDesktopSystemNotificationCandidate = buildSystemNotificationCandidate
 export const resolveDesktopSystemNotificationCandidate = resolveSystemNotificationCandidate
 
+type DesktopDismissConversationTarget =
+  | { kind: "server"; serverId: string; channelId: string }
+  | { kind: "dm"; channelId: string }
+
+const MAX_SHOWN_DESKTOP_TARGETS_PER_VIEWER = 256
+const shownDesktopTargets = new Map<string, Map<string, DesktopDismissConversationTarget>>()
+
+function recordShownDesktopNotificationConversation(
+  viewerUserId: string,
+  target: DesktopDismissConversationTarget,
+): void {
+  let byChannel = shownDesktopTargets.get(viewerUserId)
+  if (!byChannel) {
+    byChannel = new Map()
+    shownDesktopTargets.set(viewerUserId, byChannel)
+  }
+  byChannel.delete(target.channelId)
+  byChannel.set(target.channelId, target)
+  if (byChannel.size > MAX_SHOWN_DESKTOP_TARGETS_PER_VIEWER) {
+    const oldest = byChannel.keys().next().value
+    if (oldest !== undefined) byChannel.delete(oldest)
+  }
+}
+
+export function resolveShownDesktopNotificationConversation(
+  viewerUserId: string,
+  channelId: string,
+): DesktopDismissConversationTarget | null {
+  return shownDesktopTargets.get(viewerUserId)?.get(channelId) ?? null
+}
+
 export function traceNotificationDiagnostic(stage: string, data: Record<string, unknown>) {
   if (
     process.env.NODE_ENV !== "development"
@@ -41,6 +72,16 @@ export async function showDesktopSystemNotification(
   }) === true) {
     return
   }
+  recordShownDesktopNotificationConversation(
+    candidate.viewerUserId,
+    candidate.target.kind === "server"
+      ? {
+          kind: "server",
+          serverId: candidate.target.serverId,
+          channelId: candidate.target.channelId,
+        }
+      : { kind: "dm", channelId: candidate.target.channelId },
+  )
   await tauriInvoke("desktop_system_notification_show", { candidate })
 }
 
@@ -68,6 +109,7 @@ export async function ackDesktopSystemNotificationActivation(notificationId: str
 
 export async function clearDesktopSystemNotificationsForViewer(viewerUserId: string): Promise<void> {
   if (!isDesktop()) return
+  shownDesktopTargets.delete(viewerUserId)
   await tauriInvoke("desktop_system_notification_clear_viewer", { viewerUserId })
 }
 
@@ -88,11 +130,12 @@ export async function dismissDesktopSystemNotification(notificationId: string): 
 
 export async function dismissDesktopSystemNotificationConversation(
   viewerUserId: string,
-  target: { kind: "server"; serverId: string; channelId: string } | { kind: "dm"; channelId: string },
+  target: DesktopDismissConversationTarget,
 ): Promise<void> {
   traceNotificationDiagnostic("invoke.conversation.start", { viewerUserId, target })
   try {
     await tauriInvoke("desktop_system_notification_dismiss_conversation", { viewerUserId, target })
+    shownDesktopTargets.get(viewerUserId)?.delete(target.channelId)
     traceNotificationDiagnostic("invoke.conversation.ok", { viewerUserId, target })
   } catch (error) {
     traceNotificationDiagnostic("invoke.conversation.error", {

@@ -2259,31 +2259,60 @@ describe("current socket frame version admission", () => {
         authenticated: true,
         userId: OWNER_IDENTITY.userId,
         sessionId: `${SDK_WS_SESSION_PREFIX}code_1`,
+        sessionValidUntil: Date.now() + 60_000,
         communityContract: BUSINESS_SCHEMA_VERSION,
       })
       getWebSockets.mockImplementation(() => [ws, sdkWs])
       ws.send.mockClear()
       sdkWs.send.mockClear()
 
-      // Upsert online bot with contextUsage -> emits BOT_RUNTIME_UPDATE (without contextUsage) + BOT_CONTEXT_USAGE
+      // Upsert online bot with clones & contextUsage -> browser gets full BOT_RUNTIME_UPDATE + BOT_CONTEXT_USAGE;
+      // SDK socket gets ONLY slimmed public BOT_RUNTIME_UPDATE (clones stripped, zero BOT_CONTEXT_USAGE).
+      const sampleClone = {
+        id: "c_0123456789abcdef",
+        purpose: "Internal clone task",
+        status: "working" as const,
+        createdAt: "2026-12-29T00:00:00.000Z",
+      }
       await expectResponseJson(
-        upsertBotRuntime(durable, "bot_1", { contextUsage: { used: 42_000, limit: 272_000 } }),
+        upsertBotRuntime(durable, "bot_1", {
+          clones: [sampleClone],
+          contextUsage: { used: 42_000, limit: 272_000 },
+        }),
         200,
-        { sent: 1, changed: true },
+        { sent: 2, changed: true },
       )
       expect(readSentFrames(ws)).toEqual([
-        runtimeFrame("community:bot.runtime_update", { bots: [runtimeBot("bot_1", "working")] }),
+        runtimeFrame("community:bot.runtime_update", {
+          bots: [{ ...runtimeBot("bot_1", "working"), clones: [sampleClone] }],
+        }),
         {
           type: "community:bot.context_usage",
           bots: [{ botId: "bot_1", contextUsage: { used: 42_000, limit: 272_000 } }],
           schemaVersion: BUSINESS_SCHEMA_VERSION,
         },
       ])
-      expect(sdkWs.send).not.toHaveBeenCalled()
+      expect(readSentFrames(sdkWs)).toEqual([
+        runtimeFrame("community:bot.runtime_update", { bots: [runtimeBot("bot_1", "working")] }),
+      ])
       expect(store.get("owned-bot-context-usage")).toEqual({ bot_1: { used: 42_000, limit: 272_000 } })
+
+      // Clone-only change updates browser socket while emitting ZERO frames to SDK socket.
+      ws.send.mockClear()
+      sdkWs.send.mockClear()
+      await expectResponseJson(
+        upsertBotRuntime(durable, "bot_1", { clones: [] }),
+        200,
+        { sent: 1, changed: true },
+      )
+      expect(readSentFrames(ws)).toEqual([
+        runtimeFrame("community:bot.runtime_update", { bots: [runtimeBot("bot_1", "working")] }),
+      ])
+      expect(sdkWs.send).not.toHaveBeenCalled()
 
       // Hot mid-turn working context-only tick broadcasts live BOT_CONTEXT_USAGE with 0 DO storage writes (< 30s throttle); duplicate is deduped
       ws.send.mockClear()
+      sdkWs.send.mockClear()
       storage.put.mockClear()
       await expectResponseJson(
         upsertBotRuntime(durable, "bot_1", { contextUsage: { used: 84_000, limit: 272_000 } }),
@@ -2296,6 +2325,7 @@ describe("current socket frame version admission", () => {
         bots: [{ botId: "bot_1", contextUsage: { used: 84_000, limit: 272_000 } }],
         schemaVersion: BUSINESS_SCHEMA_VERSION,
       }])
+      expect(sdkWs.send).not.toHaveBeenCalled()
       ws.send.mockClear()
       storage.put.mockClear()
       await expectResponseJson(
@@ -2310,14 +2340,61 @@ describe("current socket frame version admission", () => {
       await expectResponseJson(
         upsertBotRuntime(durable, "bot_1", { state: "idle" }),
         200,
-        { sent: 1, changed: true },
+        { sent: 2, changed: true },
       )
       expect(store.get("owned-bot-context-usage")).toEqual({ bot_1: { used: 84_000, limit: 272_000 } })
+
+      // Folding working clones into SDK state: main=idle + working clone emits state="working" (clones=[]),
+      // adding a second working clone emits 0 SDK frames, and clearing the last working clone emits state="idle".
+      ws.send.mockClear()
+      sdkWs.send.mockClear()
+      await expectResponseJson(
+        upsertBotRuntime(durable, "bot_1", { state: "idle", clones: [sampleClone] }),
+        200,
+        { sent: 2, changed: true },
+      )
+      expect(readSentFrames(sdkWs)).toEqual([
+        runtimeFrame("community:bot.runtime_update", { bots: [runtimeBot("bot_1", "working")] }),
+      ])
+      ws.send.mockClear()
+      sdkWs.send.mockClear()
+      const secondClone = { ...sampleClone, id: "c_fedcba9876543210", purpose: "Second clone" }
+      await expectResponseJson(
+        upsertBotRuntime(durable, "bot_1", { state: "idle", clones: [sampleClone, secondClone] }),
+        200,
+        { sent: 1, changed: true },
+      )
+      expect(sdkWs.send).not.toHaveBeenCalled()
+      ws.send.mockClear()
+      sdkWs.send.mockClear()
+      await expectResponseJson(
+        upsertBotRuntime(durable, "bot_1", {
+          state: "idle",
+          clones: [{ ...sampleClone, status: "idle" as const }],
+        }),
+        200,
+        { sent: 2, changed: true },
+      )
+      expect(readSentFrames(sdkWs)).toEqual([
+        runtimeFrame("community:bot.runtime_update", { bots: [runtimeBot("bot_1", "idle")] }),
+      ])
+      ws.send.mockClear()
+      sdkWs.send.mockClear()
+      await expectResponseJson(
+        upsertBotRuntime(durable, "bot_1", { state: "idle", clones: [] }),
+        200,
+        { sent: 1, changed: true },
+      )
+      expect(sdkWs.send).not.toHaveBeenCalled()
 
       // After >= 30s during a working turn, a hot working context tick persists once; restore working state for downstream assertions
       const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31_000)
       try {
-        await expectResponseJson(upsertBotRuntime(durable, "bot_1", { state: "working" }), 200, { sent: 1, changed: true })
+        await expectResponseJson(
+          upsertBotRuntime(durable, "bot_1", { state: "working" }),
+          200,
+          { sent: 2, changed: true },
+        )
         storage.put.mockClear()
         await expectResponseJson(
           upsertBotRuntime(durable, "bot_1", { contextUsage: { used: 84_000, limit: 272_000 } }),
@@ -2367,6 +2444,7 @@ describe("current socket frame version admission", () => {
       store.set("owned-bot-runtime", runtimeMap)
       store.set("owned-bot-context-usage", { bot_1: { used: 84_000, limit: 272_000 } })
       getWebSockets.mockImplementation(() => [ws, sdkWs])
+      sdkWs.send.mockClear()
 
       // Direct community-broadcast of BOT_CONTEXT_USAGE is also blocked for SDK sockets
       await expectStatus(durable.fetch(new Request("http://internal/community-broadcast", {
@@ -2466,7 +2544,8 @@ describe("current socket frame version admission", () => {
       await expectStatus(upsertBotRuntime(durable, "bot_1", { state: "idle", contextUsage: { used: 9_000 } }), 200)
       expect(store.get("owned-bot-context-usage")).toEqual({ bot_1: { used: 9_000 } })
       ws.send.mockClear()
-      await expectResponseJson(offlineMachine(durable), 200, { sent: 1, changed: true })
+      sdkWs.send.mockClear()
+      await expectResponseJson(offlineMachine(durable), 200, { sent: 2, changed: true })
       expect(store.has("owned-bot-context-usage")).toBe(false)
       expect(readSentFrames(ws)).toEqual([
         runtimeFrame("community:bot.runtime_update", { bots: [runtimeBot("bot_1", "offline")] }),
@@ -2476,11 +2555,19 @@ describe("current socket frame version admission", () => {
           schemaVersion: BUSINESS_SCHEMA_VERSION,
         },
       ])
+      expect(readSentFrames(sdkWs)).toEqual([
+        runtimeFrame("community:bot.runtime_update", { bots: [runtimeBot("bot_1", "offline")] }),
+      ])
 
       await expectStatus(upsertBotRuntime(durable, "bot_1", { state: "idle", contextUsage: { used: 7_000 } }), 200)
       expect(store.get("owned-bot-context-usage")).toEqual({ bot_1: { used: 7_000 } })
       ws.send.mockClear()
-      await expectResponseJson(postOwnedBotRuntime(durable, { op: "remove_bot", botId: "bot_1" }), 200, { sent: 1, changed: true })
+      sdkWs.send.mockClear()
+      await expectResponseJson(
+        postOwnedBotRuntime(durable, { op: "remove_bot", botId: "bot_1" }),
+        200,
+        { sent: 2, changed: true },
+      )
       expect(store.has("owned-bot-context-usage")).toBe(false)
       expect(readSentFrames(ws)).toEqual([
         runtimeFrame("community:bot.runtime_update", { bots: [], removedBotIds: ["bot_1"] }),
@@ -2489,6 +2576,9 @@ describe("current socket frame version admission", () => {
           bots: [{ botId: "bot_1", contextUsage: null }],
           schemaVersion: BUSINESS_SCHEMA_VERSION,
         },
+      ])
+      expect(readSentFrames(sdkWs)).toEqual([
+        runtimeFrame("community:bot.runtime_update", { bots: [], removedBotIds: ["bot_1"] }),
       ])
 
       // Cold wake after all clears emits empty atomic snapshot

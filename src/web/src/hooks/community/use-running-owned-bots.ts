@@ -8,11 +8,7 @@ import {
   useOptionalCommunityDbRegistry,
 } from "@/lib/community-db/projections"
 import type { CommunityProfile } from "@/lib/community/models/people"
-import {
-  deriveBotRuntimeState,
-  isOwnedBotRuntimeOnline,
-} from "@/lib/community/bots/bot-activity-status"
-import { filterLiveBotClones } from "@/lib/community/channels/dm-cache"
+import { deriveBotRuntimeState } from "@/lib/community/bots/bot-activity-status"
 import { useCommunityWsSelector } from "@/stores/community/ws-store"
 
 type RunningOwnedBot = BotSummary & {
@@ -36,14 +32,9 @@ function resolveRunningOwnedBots(
       profile?.presence ?? bot.presence,
       ownedRuntime,
       botRuntimeHydrated,
+      channelAccessScopes,
     )
-    const hasWorkingClone = Boolean(
-      isOwnedBotRuntimeOnline(ownedRuntime)
-      && filterLiveBotClones(ownedRuntime.clones, channelAccessScopes).some(
-        (task) => task.status === "working",
-      ),
-    )
-    if (!runtimeState.isWorking && !hasWorkingClone) return []
+    if (!runtimeState.isWorking) return []
     if (!ownedRuntime && (!runtimeState.statusEmoji || !runtimeState.statusText)) return []
     return [{
       ...bot,

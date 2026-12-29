@@ -148,6 +148,7 @@ pub async fn mobile_system_notification_peek_activation(
         message_id: value.message_id,
         target_id: value.target_id,
         viewer_user_id: value.viewer_user_id,
+        target_kind: value.target_kind,
         server_id: value.server_id,
         seq: value.seq,
     }))

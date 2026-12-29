@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { stepGuides, type TutorialRuntime } from "./step-guides"
 
 type AgentCapabilityRow = {
@@ -947,16 +948,16 @@ export function getAgentDetailFaqs(agent: AgentRuntimePage) {
   return [
     ...agent.faqs,
     {
-      question: `Can I control local ${agent.name} from my phone?`,
-      answer: `Yes — pair your computer once, then steer ${agent.name} from any phone or browser.`,
+      question: m.agents_detail_faq_phone_q({ name: agent.name }),
+      answer: m.agents_detail_faq_phone_a({ name: agent.name }),
     },
     {
-      question: "Do teammates or clients pay per seat?",
-      answer: "No — servers, people, and teammates' bots are always free, with no setup needed to join.",
+      question: m.agents_detail_faq_seats_q(),
+      answer: m.agents_detail_faq_seats_a(),
     },
     {
-      question: `Does Alook add token markup on ${agent.name}?`,
-      answer: `Never — Free ($0) gives 3 agents / 1 machine, Studio ($20/mo) 10 / 5, House ($40/mo) 40 / 10.`,
+      question: m.agents_detail_faq_markup_q({ name: agent.name }),
+      answer: m.agents_detail_faq_markup_a(),
     },
   ] as const
 }
@@ -968,23 +969,23 @@ export function getRelatedTutorialsForAgent(agent: AgentRuntimePage) {
 
 export const AGENTS_HUB_FAQS: readonly { question: string; answer: string }[] = [
   {
-    question: "Why does Alook connect local AI tools instead of hosting models in the cloud?",
-    answer: "Your best tools, files, logins, and AI subscriptions already live on your computer. Running the agent locally means no code upload to a third-party cloud box and no paying a second markup on top of Claude, OpenAI, Cursor, or xAI.",
+    question: m.agents_hub_faq_local_q(),
+    answer: m.agents_hub_faq_local_a(),
   },
   {
-    question: "Can I put different AI tools in the same team room?",
-    answer: "Yes. Every bot in Alook has its own handle and AI engine. Teams regularly pair Claude Code with Codex, Cursor with Claude Code, or Antigravity with OpenCode inside one shared room so agents can hand off and review each other’s work.",
+    question: m.agents_hub_faq_mix_q(),
+    answer: m.agents_hub_faq_mix_a(),
   },
   {
-    question: "If I change a bot’s AI engine later, do I lose its history or channels?",
-    answer: "No. In Alook, the bot’s identity (handle, avatar, channels, and workspace memory) belongs to the bot, not a single vendor tool. You can swap AI tools or models anytime while keeping the same teammate in the room.",
+    question: m.agents_hub_faq_swap_q(),
+    answer: m.agents_hub_faq_swap_a(),
   },
   {
-    question: "Does my computer need to stay on for my agents to respond?",
-    answer: "Start on the laptop you already use. Your AI responds while your computer is awake and queues messages while you are away. Need it on 24/7 later? Move it to an office computer or server anytime.",
+    question: m.agents_hub_faq_away_q(),
+    answer: m.agents_hub_faq_away_a(),
   },
   {
-    question: "How many machines and bots can I connect?",
-    answer: "Alook starts free and scales across Studio and House plans based on owned bots and online machines. Bots that teammates bring into your server never count against your allowance.",
+    question: m.agents_hub_faq_limits_q(),
+    answer: m.agents_hub_faq_limits_a(),
   },
 ]

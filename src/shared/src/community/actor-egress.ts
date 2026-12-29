@@ -293,6 +293,7 @@ export function projectSplitBotProfileEvents(profile: {
   aboutMe: string
   bannerColor: string | null
   ownerUserId: string | null
+  serverId?: string
   status?: { statusEmoji: string | null; statusText: string | null }
 }) {
   const common = {
@@ -313,8 +314,21 @@ export function projectSplitBotProfileEvents(profile: {
     discriminator: profile.discriminator,
   } as const
   return {
-    visibleProfile: { ...identity, aboutMe: visible.aboutMe, bannerColor: visible.bannerColor, kind: visible.kind, ownerUserId: visible.ownerUserId ?? null },
-    hiddenProfile: { ...identity, aboutMe: hidden.aboutMe, bannerColor: hidden.bannerColor, kind: hidden.kind, ownerUserId: null },
+    visibleProfile: {
+      ...identity,
+      ...(profile.serverId ? { serverId: profile.serverId } : {}),
+      aboutMe: visible.aboutMe,
+      bannerColor: visible.bannerColor,
+      kind: visible.kind,
+      ownerUserId: visible.ownerUserId ?? null,
+    },
+    hiddenProfile: {
+      ...identity,
+      aboutMe: hidden.aboutMe,
+      bannerColor: hidden.bannerColor,
+      kind: hidden.kind,
+      ownerUserId: null,
+    },
     ...(profile.status
       ? {
           visibleStatus: projectStatusUpdateEvent({
