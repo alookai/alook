@@ -157,7 +157,13 @@ describe("community/users profile, avatar, peers, search, rail & directory route
     const wsFetch = vi.fn(async () => Response.json({ sent: 1 }))
     const env = makeEnv({ WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher })
 
-    q.communityUserProfile.getProfile.mockResolvedValue({ aboutMe: "Hello", bannerColor: "#112233", statusEmoji: null, statusText: null, notifyBotMemoryUpdates: 0 })
+    q.communityUserProfile.getProfile.mockResolvedValue({
+      aboutMe: "Hello",
+      bannerColor: "#112233",
+      statusEmoji: null,
+      statusText: null,
+      notifyBotMemoryUpdates: 0,
+    })
     q.user.getUserSelf.mockResolvedValue({ id: "u_alice", name: "Alice", image: null, avatarVersion: 0, discriminator: "1234" })
 
     const getRes = await req.human("GET", "/api/community/users/me/profile", { env })

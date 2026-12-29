@@ -513,7 +513,18 @@ describe("resource reads through the D1 adapter and local SQLite", () => {
 
     const rows = await userProfileQueries.getProfilesByUserIds(db as never, ids);
 
-    expect([...rows].sort((a, b) => a.userId.localeCompare(b.userId))).toEqual(ids.map(userId => ({ userId, aboutMe: `about-${userId}`, bannerColor: null, statusEmoji: null, statusText: `status-${userId}`, notifyBotMemoryUpdates: 1 })).sort((a, b) => a.userId.localeCompare(b.userId)));
+    expect([...rows].sort((a, b) => a.userId.localeCompare(b.userId))).toEqual(
+      ids
+        .map(userId => ({
+          userId,
+          aboutMe: `about-${userId}`,
+          bannerColor: null,
+          statusEmoji: null,
+          statusText: `status-${userId}`,
+          notifyBotMemoryUpdates: 1,
+        }))
+        .sort((a, b) => a.userId.localeCompare(b.userId)),
+    );
     if (count === 0) expect(statements).toHaveLength(0);
     expect(statements.flatMap(({ params }) => params).sort()).toEqual([...ids].sort());
     for (const { params } of statements) expect(params.length).toBeLessThanOrEqual(100);

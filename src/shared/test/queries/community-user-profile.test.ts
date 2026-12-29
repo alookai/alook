@@ -169,7 +169,12 @@ describe("getProfile", () => {
     await withDatabase(async store => {
       seedForeignProfile(store.sqlite);
       await expect(profileQueries.getProfile(store.db, "bot_1")).resolves.toEqual({
-        userId: "bot_1", aboutMe: "backend bot", bannerColor: "#123456", statusEmoji: "🛠️", statusText: "Working", notifyBotMemoryUpdates: 1,
+        userId: "bot_1",
+        aboutMe: "backend bot",
+        bannerColor: "#123456",
+        statusEmoji: "🛠️",
+        statusText: "Working",
+        notifyBotMemoryUpdates: 1,
       });
       expect(new Set(store.rawRows.flat()).has("viewer_1")).toBe(false);
     });
@@ -189,10 +194,20 @@ describe("updateProfile", () => {
       const foreign = seedForeignProfile(store.sqlite);
       const beforeBot = store.sqlite.prepare("SELECT * FROM community_user_profile WHERE user_id='bot_1'").get();
       await expect(profileQueries.updateProfile(store.db, "human_1", { aboutMe: "hi", statusEmoji: "🎧", statusText: "Vibing" })).resolves.toEqual({
-        userId: "human_1", aboutMe: "hi", bannerColor: null, statusEmoji: "🎧", statusText: "Vibing", notifyBotMemoryUpdates: 1,
+        userId: "human_1",
+        aboutMe: "hi",
+        bannerColor: null,
+        statusEmoji: "🎧",
+        statusText: "Vibing",
+        notifyBotMemoryUpdates: 1,
       });
       expect(store.sqlite.prepare("SELECT * FROM community_user_profile WHERE user_id='human_1'").get()).toEqual({
-        user_id: "human_1", about_me: "hi", banner_color: null, status_emoji: "🎧", status_text: "Vibing", notify_bot_memory_updates: 1,
+        user_id: "human_1",
+        about_me: "hi",
+        banner_color: null,
+        status_emoji: "🎧",
+        status_text: "Vibing",
+        notify_bot_memory_updates: 1,
       });
       expect(store.sqlite.prepare("SELECT * FROM community_user_profile WHERE user_id='bot_1'").get()).toEqual(beforeBot);
       expectForeignProfile(store.sqlite, foreign);
@@ -205,9 +220,21 @@ describe("updateProfile", () => {
       const foreign = seedForeignProfile(store.sqlite);
       const result = await profileQueries.updateProfile(store.db, "bot_1", { aboutMe: "hi" });
       expect(store.sqlite.prepare("SELECT * FROM community_user_profile WHERE user_id='bot_1'").get()).toEqual({
-        user_id: "bot_1", about_me: "hi", banner_color: "#123456", status_emoji: "🛠️", status_text: "Working", notify_bot_memory_updates: 1,
+        user_id: "bot_1",
+        about_me: "hi",
+        banner_color: "#123456",
+        status_emoji: "🛠️",
+        status_text: "Working",
+        notify_bot_memory_updates: 1,
       });
-      expect(result).toEqual({ userId: "bot_1", aboutMe: "hi", bannerColor: "#123456", statusEmoji: "🛠️", statusText: "Working", notifyBotMemoryUpdates: 1 });
+      expect(result).toEqual({
+        userId: "bot_1",
+        aboutMe: "hi",
+        bannerColor: "#123456",
+        statusEmoji: "🛠️",
+        statusText: "Working",
+        notifyBotMemoryUpdates: 1,
+      });
       expectForeignProfile(store.sqlite, foreign);
       expect(store.sqlite.prepare("SELECT count(*) AS count FROM community_user_profile").get()).toEqual({ count: 2 });
     });
@@ -217,10 +244,20 @@ describe("updateProfile", () => {
     await withDatabase(async store => {
       const foreign = seedForeignProfile(store.sqlite);
       await expect(profileQueries.updateProfile(store.db, "bot_1", { statusEmoji: "🎮", statusText: "Gaming" })).resolves.toEqual({
-        userId: "bot_1", aboutMe: "backend bot", bannerColor: "#123456", statusEmoji: "🎮", statusText: "Gaming", notifyBotMemoryUpdates: 1,
+        userId: "bot_1",
+        aboutMe: "backend bot",
+        bannerColor: "#123456",
+        statusEmoji: "🎮",
+        statusText: "Gaming",
+        notifyBotMemoryUpdates: 1,
       });
       expect(store.sqlite.prepare("SELECT * FROM community_user_profile WHERE user_id='bot_1'").get()).toEqual({
-        user_id: "bot_1", about_me: "backend bot", banner_color: "#123456", status_emoji: "🎮", status_text: "Gaming", notify_bot_memory_updates: 1,
+        user_id: "bot_1",
+        about_me: "backend bot",
+        banner_color: "#123456",
+        status_emoji: "🎮",
+        status_text: "Gaming",
+        notify_bot_memory_updates: 1,
       });
       expectForeignProfile(store.sqlite, foreign);
     });
@@ -230,10 +267,20 @@ describe("updateProfile", () => {
     await withDatabase(async store => {
       const foreign = seedForeignProfile(store.sqlite);
       await expect(profileQueries.updateProfile(store.db, "bot_1", { statusEmoji: null, statusText: null })).resolves.toEqual({
-        userId: "bot_1", aboutMe: "backend bot", bannerColor: "#123456", statusEmoji: null, statusText: null, notifyBotMemoryUpdates: 1,
+        userId: "bot_1",
+        aboutMe: "backend bot",
+        bannerColor: "#123456",
+        statusEmoji: null,
+        statusText: null,
+        notifyBotMemoryUpdates: 1,
       });
       expect(store.sqlite.prepare("SELECT * FROM community_user_profile WHERE user_id='bot_1'").get()).toEqual({
-        user_id: "bot_1", about_me: "backend bot", banner_color: "#123456", status_emoji: null, status_text: null, notify_bot_memory_updates: 1,
+        user_id: "bot_1",
+        about_me: "backend bot",
+        banner_color: "#123456",
+        status_emoji: null,
+        status_text: null,
+        notify_bot_memory_updates: 1,
       });
       expectForeignProfile(store.sqlite, foreign);
     });
