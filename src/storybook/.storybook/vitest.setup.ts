@@ -3,6 +3,7 @@ import type { StoryContext } from "storybook/internal/types"
 import { afterEach as vitestAfterEach } from "vitest"
 import { page, userEvent } from "vitest/browser"
 import { clearMessageListHeightCache } from "@/components/community/messages/list/message-list-height-cache"
+import { countUtilitiesLayerSheets } from "../audit/focus-geometry-audit"
 import {
   createPerformanceMetricsCollector,
   createRuntimeHygieneCollector,
@@ -287,6 +288,13 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
     if (report.performance.domNodeCount > MAX_SAFE_DOM_NODES) {
       hardFailures.push(
         `excessive DOM nodes: ${report.performance.domNodeCount} exceeds ceiling ${MAX_SAFE_DOM_NODES}`,
+      )
+    }
+    const utilitiesLayerSheets = countUtilitiesLayerSheets()
+    if (utilitiesLayerSheets > 1) {
+      hardFailures.push(
+        `duplicate @layer utilities stylesheets (${utilitiesLayerSheets}): `
+        + "every route *-utilities.css must be stubbed to preview/empty.css",
       )
     }
     if (report.themeParity.checked) {

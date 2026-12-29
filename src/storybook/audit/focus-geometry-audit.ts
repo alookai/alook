@@ -545,3 +545,23 @@ export async function checkKeyboardFocusGeometry(
 
   return { sampled, focusVisibleMatched, violations }
 }
+
+export function countUtilitiesLayerSheets(): number {
+  let count = 0
+  for (const sheet of Array.from(document.styleSheets)) {
+    let rules: CSSRuleList
+    try {
+      rules = sheet.cssRules
+    } catch {
+      continue
+    }
+    const hasUtilities = Array.from(rules).some(
+      (rule) =>
+        rule instanceof CSSLayerBlockRule
+        && rule.name === "utilities"
+        && rule.cssRules.length > 0,
+    )
+    if (hasUtilities) count += 1
+  }
+  return count
+}

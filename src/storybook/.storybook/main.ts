@@ -1,6 +1,10 @@
 import type { StorybookConfig } from "@storybook/nextjs-vite"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import {
+  storybookResolveAliases,
+  stubStorybookZoneUtilitiesPlugin,
+} from "../preview/zone-utilities-alias.ts"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const packagePath = (name: string) => dirname(fileURLToPath(import.meta.resolve(`${name}/package.json`)))
@@ -23,18 +27,7 @@ const config: StorybookConfig = {
     const aliases = Array.isArray(config.resolve?.alias) ? config.resolve.alias : Object.entries(config.resolve?.alias ?? {}).map(([find, replacement]) => ({ find, replacement }))
     config.resolve = {
       ...config.resolve,
-      alias: [
-        { find: "@/app/public-utilities.css", replacement: resolve(here, "../preview/empty.css") },
-        { find: "@/app/community-utilities.css", replacement: resolve(here, "../preview/empty.css") },
-        { find: "@/app/tools/tools-utilities.css", replacement: resolve(here, "../preview/empty.css") },
-        {
-          find: /^(?:.*\/)?(?:blog|guides)-utilities\.css$/,
-          replacement: resolve(here, "../preview/empty.css"),
-        },
-        { find: "@", replacement: resolve(here, "../../web/src") },
-        { find: "@blog", replacement: resolve(here, "../../web/blog/src") },
-        ...aliases,
-      ],
+      alias: [...storybookResolveAliases, ...aliases],
       dedupe: [...new Set([...(config.resolve?.dedupe ?? []), "react", "react-dom", "@tanstack/react-query", "@tanstack/react-store", "@tanstack/store"])],
     }
     config.css = { ...config.css, postcss: resolve(here, "..") }
@@ -42,13 +35,17 @@ const config: StorybookConfig = {
       ...config.optimizeDeps,
       include: [...(config.optimizeDeps?.include ?? []), "@alook/web > @tanstack/react-store > use-sync-external-store/shim/with-selector.js"],
     }
-    config.plugins = [...(config.plugins ?? []), {
-      name: "vite-plugin-alook-storybook-env",
-      enforce: "post",
-      config: () => ({
-        define: { "process.env.NEXT_PUBLIC_APP_URL": JSON.stringify("") },
-      }),
-    }]
+    config.plugins = [
+      stubStorybookZoneUtilitiesPlugin(),
+      ...(config.plugins ?? []),
+      {
+        name: "vite-plugin-alook-storybook-env",
+        enforce: "post",
+        config: () => ({
+          define: { "process.env.NEXT_PUBLIC_APP_URL": JSON.stringify("") },
+        }),
+      },
+    ]
     return config
   },
 }

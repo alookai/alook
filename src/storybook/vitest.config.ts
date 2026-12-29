@@ -5,6 +5,10 @@ import { defineConfig } from "vitest/config"
 import { storybookTest } from "@storybook/addon-vitest/vitest-plugin"
 import { playwright } from "@vitest/browser-playwright"
 import { StorybookAuditReporter } from "./audit/vitest-audit-reporter.ts"
+import {
+  storybookResolveAliases,
+  stubStorybookZoneUtilitiesPlugin,
+} from "./preview/zone-utilities-alias.ts"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const theme = process.env.STORYBOOK_THEME === "dark" ? "dark" : "light"
@@ -79,18 +83,9 @@ export default defineConfig({
         },
       },
       {
+        plugins: [stubStorybookZoneUtilitiesPlugin()],
         resolve: {
-          alias: [
-            { find: "@/app/public-utilities.css", replacement: resolve(here, "preview/empty.css") },
-            { find: "@/app/community-utilities.css", replacement: resolve(here, "preview/empty.css") },
-            { find: "@/app/tools/tools-utilities.css", replacement: resolve(here, "preview/empty.css") },
-            {
-              find: /^(?:.*\/)?(?:blog|guides)-utilities\.css$/,
-              replacement: resolve(here, "preview/empty.css"),
-            },
-            { find: "@", replacement: resolve(here, "../web/src") },
-            { find: "@blog", replacement: resolve(here, "../web/blog/src") },
-          ],
+          alias: [...storybookResolveAliases],
           dedupe: ["react", "react-dom", "@tanstack/react-query", "@tanstack/react-store", "@tanstack/store"],
         },
         optimizeDeps: {
