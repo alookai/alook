@@ -2435,6 +2435,7 @@
       "application": "Web",
       "candidates": [
         "AgentHelpGallery",
+        "BotRolesDialog",
         "BotWebhooksSheet",
         "CreateBotSheet",
         "EditBotSheet"
@@ -2749,6 +2750,46 @@
         {
           "story": "web-business-product-compositions--bots-models-and-privacy",
           "region": "Machine quota: details, pending and missing quota entries"
+        }
+      ],
+      "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
+    },
+    {
+      "source": "src/web/src/components/community/bots/bot-role-template-picker.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotRoleIcon",
+        "BotRoleTemplatePicker",
+        "Icon"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-bot-templates--create-bot-with-role-light",
+          "region": "Create a bot: starting role template keycap picker"
+        },
+        {
+          "story": "web-business-bot-templates--create-bot-with-role-dark",
+          "region": "Create a bot: dark starting role template keycap picker"
+        }
+      ],
+      "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
+    },
+    {
+      "source": "src/web/src/components/community/bots/bot-roles-dialog.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotRolesDialog"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-bot-templates--browse-roles-light",
+          "region": "Browse bot roles: 3D role carousel dialog (light)"
+        },
+        {
+          "story": "web-business-bot-templates--browse-roles-dark",
+          "region": "Browse bot roles: 3D role carousel dialog (dark)"
         }
       ],
       "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
@@ -13408,6 +13449,42 @@
       "title": "Web/Business/Bot Privacy",
       "name": "Local Triggers Offline Light",
       "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-templates--empty-bots-light",
+      "title": "Web/Business/Bot Templates",
+      "name": "Empty Bots Light",
+      "source": "src/storybook/stories/business/bot-templates.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-templates--empty-bots-dark",
+      "title": "Web/Business/Bot Templates",
+      "name": "Empty Bots Dark",
+      "source": "src/storybook/stories/business/bot-templates.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-templates--browse-roles-light",
+      "title": "Web/Business/Bot Templates",
+      "name": "Browse Roles Light",
+      "source": "src/storybook/stories/business/bot-templates.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-templates--browse-roles-dark",
+      "title": "Web/Business/Bot Templates",
+      "name": "Browse Roles Dark",
+      "source": "src/storybook/stories/business/bot-templates.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-templates--create-bot-with-role-light",
+      "title": "Web/Business/Bot Templates",
+      "name": "Create Bot With Role Light",
+      "source": "src/storybook/stories/business/bot-templates.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-templates--create-bot-with-role-dark",
+      "title": "Web/Business/Bot Templates",
+      "name": "Create Bot With Role Dark",
+      "source": "src/storybook/stories/business/bot-templates.stories.tsx"
     },
     {
       "id": "web-business-bot-webhook-payload-filter--filter-fields-light",

@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { BarChart3, Bot, HelpCircle } from "@/components/icons/lucide";
 import { Alert } from "@/components/ui/alert"
@@ -24,7 +25,7 @@ import type { BotListController, BotListProps } from "./bot-list-types"
 export { BotListSkeleton }
 
 const CreateTile = createPreloadableLazy(
-  () => import("@/components/community/onboarding-tiles/create-tile").then((m) => m.CreateTile),
+  () => import("@/components/community/onboarding-tiles/create-tile").then((mod) => mod.CreateTile),
   undefined, { silent: true },
 ).Component
 
@@ -104,25 +105,51 @@ export function renderBotListView(
                       : "Create a bot and chat with it from anywhere — spin up servers and share it with family and friends."}
                 </p>
               </div>
-              <div data-onboarding-target="create-bot" className="w-fit">
-                {machinesError && controller.retryMachines ? (
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <div data-onboarding-target="create-bot" className="w-fit">
+                  {machinesError && controller.retryMachines ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={controller.retryMachines}
+                      disabled={controller.retryingMachines}
+                    >
+                      {controller.retryingMachines ? "Retrying…" : "Retry"}
+                    </Button>
+                  ) : (
+                    <Button
+                      onClick={needsMachine ? controller.openMachines : controller.openCreate}
+                      disabled={
+                        controller.machinesLoading ||
+                        controller.machinesUnknown ||
+                        (!needsMachine && controller.isCreateDisabled && !controller.canShowLimit)
+                      }
+                      data-testid={!needsMachine ? tid.createBot : undefined}
+                    >
+                      {controller.machinesLoading
+                        ? "Checking machines…"
+                        : controller.machinesUnknown
+                          ? "Machine status unknown"
+                          : needsMachine
+                            ? "Connect a machine"
+                            : controller.createLabel}
+                    </Button>
+                  )}
+                </div>
+                {!machinesError &&
+                !needsMachine &&
+                !controller.machinesLoading &&
+                !controller.machinesUnknown &&
+                controller.openBrowseRoles ? (
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={controller.retryMachines}
-                    disabled={controller.retryingMachines}
+                    onClick={controller.openBrowseRoles}
+                    disabled={controller.isCreateDisabled && !controller.canShowLimit}
                   >
-                    {controller.retryingMachines ? "Retrying…" : "Retry"}
+                    {m.community_bots_browse_roles()}
                   </Button>
-                ) : (
-                  <Button
-                    onClick={needsMachine ? controller.openMachines : controller.openCreate}
-                    disabled={controller.machinesLoading || controller.machinesUnknown || !needsMachine && controller.isCreateDisabled && !controller.canShowLimit}
-                    data-testid={!needsMachine ? tid.createBot : undefined}
-                  >
-                    {controller.machinesLoading ? "Checking machines…" : controller.machinesUnknown ? "Machine status unknown" : needsMachine ? "Connect a machine" : controller.createLabel}
-                  </Button>
-                )}
+                ) : null}
               </div>
               {controller.planSummary?.isFounder && <p className="text-sm text-muted-foreground">Founder plan</p>}
             </div>
@@ -130,6 +157,7 @@ export function renderBotListView(
         </ScrollArea>
         {overlays.help}
         {overlays.create}
+        {overlays.roles}
         {overlays.billing}
       </div>
     )
@@ -307,6 +335,7 @@ export function renderBotListView(
       </ScrollArea>
 
       {overlays.create}
+      {overlays.roles}
       {overlays.billing}
       {overlays.help}
       {overlays.edit}

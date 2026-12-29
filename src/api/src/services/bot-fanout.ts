@@ -537,6 +537,7 @@ export type BotLifecycleFanoutTarget = {
   image?: string | null
   avatarVersion?: number
   ownerUserId?: string | null
+  seedMemoryMd?: string
 }
 
 export async function fanOutBotActivationFollowUpdates(
@@ -615,6 +616,7 @@ export async function fanOutBotActivation(
               description: bot.description || undefined,
               ownerName: owner.name,
               ownerDiscriminator: owner.discriminator,
+              ...(bot.seedMemoryMd !== undefined ? { seedMemoryMd: bot.seedMemoryMd } : {}),
             }).catch((err) => {
               log.warn("bot_activation_push_failed", { botId: bot.id, err: String(err) })
             })

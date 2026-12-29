@@ -105,7 +105,7 @@ export function BotRemoteMachinesField({
   return (
     <div className="flex items-start justify-between gap-3 pt-2">
       <div className="min-w-0 flex-1 space-y-1">
-        <div className="text-sm font-medium text-foreground">Work on other machines</div>
+        <div className="text-sm font-medium text-foreground">Allow operating other machines</div>
         <p className="text-xs leading-snug text-muted-foreground">
           Let this bot run tasks and edit files on your other online machines. Turn off to keep it on its main machine
           only.
@@ -113,7 +113,7 @@ export function BotRemoteMachinesField({
       </div>
       <Switch
         data-testid={tid.botAllowRemoteMachinesSwitch}
-        aria-label="Work on other machines"
+        aria-label="Allow operating other machines"
         checked={checked}
         disabled={disabled}
         onCheckedChange={onCheckedChange}

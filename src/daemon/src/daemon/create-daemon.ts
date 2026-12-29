@@ -1,6 +1,5 @@
-import { lstatSync, mkdirSync } from "node:fs";
 import { homedir } from "os";
-import { join, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import { createBuiltinAgentDriverSdk, scrubAgentDriverDiagnosticText } from "@alook/agent-driver/host";
 import { formatHandle } from "@alook/shared/lib/discriminator";
 import {
@@ -38,6 +37,12 @@ import { WsControlChannel } from "../server/ws-control-channel.js";
 import { createTimelineRecorder, sweepTimelineHistory } from "../timeline/index.js";
 import { removeManagedBotDirectory } from "../cli/daemon-storage-cleanup.js";
 import { createDaemonLocalCloneRuntime } from "../clones/daemon-runtime.js";
+import {
+  ensureAgentWorkdir,
+  ensureAgentWorkdirAndSeedMemory,
+  resolveAgentWorkdir,
+  seedBotMemoryIfMissing,
+} from "./agent-workdir.js";
 import { createDaemonBotSync, type DaemonBotSyncController } from "./daemon-bot-sync.js";
 import { createDaemonFollowSync } from "./daemon-follow-sync.js";
 import {
@@ -94,43 +99,11 @@ export {
   type RunningDaemon,
 } from "./daemon-types.js";
 
-const SAFE_AGENT_WORKDIR_SEGMENT_RE = /^[A-Za-z0-9._-]{1,128}$/;
-
-export function resolveAgentWorkdir(workingDirectoryBase: string, agentId: string): string {
-  if (!SAFE_AGENT_WORKDIR_SEGMENT_RE.test(agentId) || /^\.+$/.test(agentId)) {
-    throw new Error(`Invalid agentId for working directory: ${JSON.stringify(agentId)}`);
-  }
-  const base = resolve(workingDirectoryBase);
-  const target = resolve(base, agentId);
-  const basePrefix = base.endsWith(sep) ? base : `${base}${sep}`;
-  if (!target.startsWith(basePrefix)) {
-    throw new Error(`Resolved agent working directory escapes base: ${JSON.stringify(agentId)}`);
-  }
-  return join(workingDirectoryBase, agentId);
-}
-
-export function ensureAgentWorkdir(workingDirectoryBase: string, agentId: string): string {
-  const target = resolveAgentWorkdir(workingDirectoryBase, agentId);
-  try {
-    if (!lstatSync(workingDirectoryBase).isDirectory()) return target;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return target;
-    mkdirSync(workingDirectoryBase, { recursive: true });
-    if (!lstatSync(workingDirectoryBase).isDirectory()) return target;
-  }
-  try {
-    lstatSync(target);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      try {
-        mkdirSync(target);
-      } catch (mkdirError) {
-        if ((mkdirError as NodeJS.ErrnoException).code !== "EEXIST") throw mkdirError;
-      }
-    }
-  }
-  return target;
-}
+export {
+  ensureAgentWorkdir,
+  resolveAgentWorkdir,
+  seedBotMemoryIfMissing,
+};
 
 export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDaemon> {
   const log = opts.logger ?? createLogger({ header: "@alook/daemon" });
@@ -389,6 +362,16 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       deleted ? localTriggersRef?.purgeAgent(botId) : localTriggersRef?.stopForAgent(botId)
     ) ?? Promise.resolve(),
     onBotsReady: (botIds) => localTriggersRef?.resumePersistedAgents(botIds),
+    seedBotMemory: (botId, seedMemoryMd) => {
+      try {
+        ensureAgentWorkdirAndSeedMemory(workingDirectoryBase, botId, seedMemoryMd, log);
+      } catch (error) {
+        log.warn("failed to prepare bot workdir for seed memory", {
+          botId,
+          err: error instanceof Error ? error.message : String(error),
+        });
+      }
+    },
   });
   botSyncRef = botSync;
 
@@ -815,7 +798,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     machineService: localServices.machine,
     telemetry,
     botSync,
-    ensureAgentWorkdir: (agentId) => ensureAgentWorkdir(workingDirectoryBase, agentId),
+    ensureAgentWorkdir: (agentId, seedMemoryMd) =>
+      ensureAgentWorkdirAndSeedMemory(workingDirectoryBase, agentId, seedMemoryMd, log),
     ...(ensureRuntimeHealthy ? { ensureRuntimeHealthy } : {}),
     routeWakeToClone: async (cmd) => {
       if (!isOwnerDmWake(cmd)) return false;

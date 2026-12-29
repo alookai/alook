@@ -25,6 +25,7 @@ vi.mock("./bot-list-overlays", () => ({
     mocks.overlays(controller)
     return {
       create: React.createElement("slot", { name: "create" }),
+      roles: React.createElement("slot", { name: "roles" }),
       billing: React.createElement("slot", { name: "billing" }),
       help: React.createElement("slot", { name: "help" }),
       edit: React.createElement("slot", { name: "edit" }),
@@ -146,7 +147,9 @@ describe("renderBotListView", () => {
     fireEvent.click(renderer.getByRole("button", { name: "Connect a machine" }))
     expect(openMachines).toHaveBeenCalledOnce()
     await waitFor(() => expect(renderer.container.querySelectorAll("create-tile")).toHaveLength(1))
-    expect(Array.from(renderer.container.querySelectorAll("slot"), slot => slot.name)).toEqual(["help", "create", "billing"])
+    expect(
+      Array.from(renderer.container.querySelectorAll("slot"), (slot) => slot.name),
+    ).toEqual(["help", "create", "roles", "billing"])
     expect(mocks.createSheet).not.toHaveBeenCalled()
     expect(mocks.overlays).toHaveBeenCalledWith(state)
     expect(renderer.container.querySelectorAll('slot[name="create"]')).toHaveLength(1)
@@ -206,6 +209,7 @@ describe("renderBotListView", () => {
     expect(Array.from(renderer.container.querySelectorAll("slot"))
       .map((node) => node.getAttribute("name"))).toEqual([
       "create",
+      "roles",
       "billing",
       "help",
       "edit",
@@ -350,12 +354,32 @@ describe("SSR mobile Back footprint", () => {
 
 it.each([false, true])("uses supplied overlays without constructing another factory (populated=%s)", populated => {
   mocks.overlays.mockClear()
-  const slots = Object.fromEntries(["create", "billing", "help", "edit", "activity", "bug", "deleteDialog", "resetDialog", "resetMachineDialog"].map(name => [name, React.createElement("slot", { name })])) as ReturnType<typeof import("./bot-list-overlays").renderBotListOverlaySlots>
+  const slotNames = [
+    "create",
+    "roles",
+    "billing",
+    "help",
+    "edit",
+    "activity",
+    "bug",
+    "deleteDialog",
+    "resetDialog",
+    "resetMachineDialog",
+  ] as const
+  const slots = Object.fromEntries(
+    slotNames.map((name) => [name, React.createElement("slot", { name })]),
+  ) as ReturnType<typeof import("./bot-list-overlays").renderBotListOverlaySlots>
   slots.memberships = null
   const state = controller({ bots: populated ? [{ id: "one" }] as BotListController["bots"] : [] })
   const view = render(renderBotListView({}, state, slots))
   expect(mocks.overlays).not.toHaveBeenCalled()
-  expect(Array.from(view.container.querySelectorAll("slot")).map(node => node.getAttribute("name"))).toEqual(populated ? ["create", "billing", "help", "edit", "activity", "bug", "deleteDialog", "resetDialog", "resetMachineDialog"] : ["help", "create", "billing"])
+  const renderedSlots = Array.from(view.container.querySelectorAll("slot")).map((node) =>
+    node.getAttribute("name"),
+  )
+  const expectedSlots = populated
+    ? [...slotNames]
+    : ["help", "create", "roles", "billing"]
+  expect(renderedSlots).toEqual(expectedSlots)
 })
 
 it.each([false, true])("shows the How bots work help button in populated=%s state and opens help", populated => {

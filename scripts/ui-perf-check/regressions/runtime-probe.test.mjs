@@ -242,9 +242,25 @@ test('runOfflineMachineAlertProbe warms up, traces open/close, and runs a 4-cycl
   assert.ok(traced.includes('press:Escape'))
 })
 
-test('runHomeModuleRoutesProbe warms all five /c/me/* module routes and exercises MachineHelpGallery before and during tracing', async () => {
+test(
+  'runHomeModuleRoutesProbe warms /c/me/* routes and exercises MachineHelpGallery & BotRolesDialog',
+  async () => {
   const events = []
+  let registeredMatcher = null
+  let registeredHandler = null
   const page = {
+    url() { return 'http://localhost:3000/c/me/friends' },
+    async goto(href) { events.push(`goto:${href}`) },
+    async route(matcher, handler) {
+      registeredMatcher = matcher
+      registeredHandler = handler
+      events.push('route:bots-and-machines')
+    },
+    async unroute(matcher, handler) {
+      assert.equal(matcher, registeredMatcher)
+      assert.equal(handler, registeredHandler)
+      events.push('unroute:bots-and-machines')
+    },
     locator(selector) {
       return {
         first() { return this },
@@ -255,6 +271,9 @@ test('runHomeModuleRoutesProbe warms all five /c/me/* module routes and exercise
     },
     keyboard: {
       async press(key) { events.push(`press:${key}`) },
+    },
+    mouse: {
+      async move(x, y) { events.push(`move:${x},${y}`) },
     },
     async waitForFunction(_fn, expected) {
       events.push(`path:${expected}`)
@@ -277,6 +296,28 @@ test('runHomeModuleRoutesProbe warms all five /c/me/* module routes and exercise
   assert.equal(scenarioTraces.length, 2)
   assert.equal(scenarioTraces[0].scenario, 'home_module_routes')
   assert.equal(scenarioTraces[1].scenario, 'local_triggers_info_popover')
+  assert.equal(typeof registeredMatcher, 'function')
+  assert.equal(registeredMatcher(new URL('http://localhost:3000/api/community/bots?view=list')), true)
+  assert.equal(registeredMatcher(new URL('http://localhost:3000/api/community/machines?view=list')), true)
+  assert.equal(registeredMatcher(new URL('http://localhost:3000/api/community/bots/usage')), false)
+  // Verify bots returns [] and empty machines injects one schema-valid online machine fallback.
+  const fulfilled = []
+  await registeredHandler({
+    request: () => ({ method: () => 'GET', url: () => 'http://localhost:3000/api/community/bots' }),
+    fetch: async () => ({ ok: () => true, json: async () => ({ bots: [{ id: 'b1' }], observed: true }) }),
+    fulfill: async (arg) => { fulfilled.push(arg.json) },
+  })
+  await registeredHandler({
+    request: () => ({ method: () => 'GET', url: () => 'http://localhost:3000/api/community/machines?view=list' }),
+    fetch: async () => ({ ok: () => true, json: async () => ({ machines: [], observed: true, complete: true }) }),
+    fulfill: async (arg) => { fulfilled.push(arg.json) },
+  })
+  assert.deepEqual(fulfilled[0], { bots: [], observed: true })
+  assert.equal(fulfilled[1].machines.length, 1)
+  assert.equal(fulfilled[1].machines[0].status, 'online')
+  assert.ok(events.includes('route:bots-and-machines'))
+  assert.ok(events.includes('goto:http://localhost:3000/c/me/bots'))
+  assert.ok(events.includes('unroute:bots-and-machines'))
   const startIdx = events.indexOf('trace:start:home_module_routes')
   assert.ok(startIdx > 0)
   const traced = events.slice(startIdx + 1, events.indexOf('trace:end:home_module_routes'))
@@ -286,6 +327,10 @@ test('runHomeModuleRoutesProbe warms all five /c/me/* module routes and exercise
   assert.ok(traced.includes('click:button[aria-label="How machines work"]:visible'))
   assert.ok(traced.includes('waitFor:[data-testid="machine-help-gallery"]:visible'))
   assert.ok(traced.includes('click:[data-testid="machine-help-gallery"] button:has-text("Next")'))
+  assert.ok(traced.includes('click:button:has-text("Browse bot roles"):visible'))
+  assert.ok(traced.includes('waitFor:[data-testid="bot-roles-dialog"]:visible'))
+  assert.ok(traced.includes('click:[data-testid="bot-roles-dialog"] button[aria-label="Next role"]'))
+  assert.ok(traced.includes('waitFor:[data-testid="bot-roles-dialog"]:hidden'))
   assert.ok(traced.includes('press:Escape'))
   assert.ok(traced.includes('waitFor:[data-testid="machine-help-gallery"]:hidden'))
   const popoverStartIdx = events.indexOf('trace:start:local_triggers_info_popover')
@@ -297,6 +342,37 @@ test('runHomeModuleRoutesProbe warms all five /c/me/* module routes and exercise
   assert.ok(popoverTraced.includes('click:[data-testid="local-triggers-info-trigger"]:visible'))
   assert.ok(popoverTraced.includes('waitFor:[data-testid="local-triggers-info-popover"]:visible'))
   assert.ok(popoverTraced.includes('waitFor:[data-testid="local-triggers-info-popover"]:hidden'))
+})
+
+test('runHomeModuleRoutesProbe fails closed when Browse bot roles trigger is missing and still unroutes', async () => {
+  const events = []
+  const page = {
+    async route() { events.push('route:bots') },
+    async unroute() { events.push('unroute:bots') },
+    locator(selector) {
+      return {
+        first() { return this },
+        async count() { return selector.includes('Browse bot roles') ? 0 : 1 },
+        async click() { events.push(`click:${selector}`) },
+        async waitFor() {},
+      }
+    },
+    keyboard: { async press() {} },
+    async waitForFunction() {},
+  }
+  await assert.rejects(
+    runHomeModuleRoutesProbe({
+      page,
+      cdp: {},
+      coveredSurfaces: new Set(),
+      scenarioTraces: [],
+      settleFramesFn: async () => {},
+      withCdpTraceFn: makeTraceRecorder(events),
+    }),
+    /Expected trigger button:has-text\("Browse bot roles"\):visible/,
+  )
+  assert.ok(events.includes('route:bots'))
+  assert.ok(events.includes('unroute:bots'))
 })
 
 test('runDocsSheetProbe opens 50KB Doc card, verifies 0 cover/iframe/Tiptap/micromark leaks, and returns to largeCh', async () => {

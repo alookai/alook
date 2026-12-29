@@ -18,6 +18,8 @@ import {
 } from "./contracts/runtime-update-contract";
 import { DiagnosticReportIdSchema } from "./contracts/diagnostics-contract";
 import { AGENT_EVENT_PROMPT_MAX_LENGTH, BOT_AUDIT_TEXT_MAX_BYTES } from "./community/cli-contract";
+import { BOT_INITIAL_MEMORY_MAX_BYTES, BotInitialMemorySchema } from "./community/bot-initial-memory";
+export { BOT_INITIAL_MEMORY_MAX_BYTES, BotInitialMemorySchema };
 import { BotMemoryUpdatePayloadSchema } from "./community/bot-memory-update";
 import { E2EE_PUBKEY_RE, HOST_FINGERPRINT_RE } from "./contracts/remote-clones-contract";
 import { BOT_FORWARD_COMMENT_MAX_BYTES, MAX_FORWARDED_MESSAGES } from "./community/forward";
@@ -412,6 +414,7 @@ export const CommunityBotCreateRequestSchema = z.object({
   reasoningEffort: ReasoningEffortSchema.nullable().optional(),
   allowRemoteMachines: z.boolean().optional(),
   greet: z.boolean().optional(),
+  memoryMd: BotInitialMemorySchema.optional(),
 });
 export type CommunityBotCreateRequest = z.infer<typeof CommunityBotCreateRequestSchema>;
 
