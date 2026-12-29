@@ -1,9 +1,9 @@
 "use client";
 
-import { motion, useReducedMotion } from "motion/react";
-import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookProvider } from "@alook/shared";
-import { AgentAvatar } from "@/components/avatar";
+import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookProvider } from "@alook/shared/bot-webhook-meta";
+import { GeneratedAvatar } from "@/components/avatar/generated-avatar";
 import { AnimatedAlookLogo } from "@/components/brand/animated-alook-logo";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import {
   ArrowDown,
   ArrowLeft,
@@ -14,11 +14,13 @@ import {
   Plus,
   RotateCcw,
   Smile,
-} from "@/components/icons/lucide";
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import previewStyles from "@/components/public-preview/public-preview.module.css";
 import { useTriggerFlowPlayback } from "../../hooks/use-trigger-flow-playback";
 import { TriggerExternalSurface } from "./trigger-external-surface";
+import styles from "./guide.module.css";
 
 export type TriggerExternalStatus = "open" | "failing" | "passing" | "merged" | "alert" | "info";
 
@@ -244,23 +246,21 @@ export function TriggerFlowDemo({
                 />
               )}
               {!reducedMotion ? (
-                <motion.span
+                <span
                   key={`${stage.id}-pulse-h`}
                   aria-hidden="true"
                   className={cn(
                     "absolute top-1/2 size-2.5 -translate-y-1/2 rounded-full",
                     isToAlook
-                      ? "bg-[#34588f] ring-4 ring-[#5f8bcf]/25 dark:bg-[#7d97ff] dark:ring-[#7d97ff]/25"
-                      : "bg-[#8250df] ring-4 ring-[#8250df]/25 dark:bg-[#d2a8ff] dark:ring-[#d2a8ff]/25",
+                      ? cn(
+                          "bg-[#34588f] ring-4 ring-[#5f8bcf]/25 dark:bg-[#7d97ff] dark:ring-[#7d97ff]/25",
+                          styles.triggerPulseRight,
+                        )
+                      : cn(
+                          "bg-[#8250df] ring-4 ring-[#8250df]/25 dark:bg-[#d2a8ff] dark:ring-[#d2a8ff]/25",
+                          styles.triggerPulseLeft,
+                        ),
                   )}
-                  initial={{ left: isToAlook ? "6%" : "82%" }}
-                  animate={{ left: isToAlook ? "82%" : "6%" }}
-                  transition={{
-                    duration: 1.4,
-                    ease: "easeInOut",
-                    repeat: Infinity,
-                    repeatDelay: 0.35,
-                  }}
                 />
               ) : (
                 <span
@@ -288,23 +288,15 @@ export function TriggerFlowDemo({
                 )}
               />
               {!reducedMotion ? (
-                <motion.span
+                <span
                   key={`${stage.id}-pulse-v`}
                   aria-hidden="true"
                   className={cn(
                     "absolute left-1/2 size-2 -translate-x-1/2 rounded-full",
                     isToAlook
-                      ? "bg-[#34588f] ring-4 ring-[#5f8bcf]/25 dark:bg-[#7d97ff]"
-                      : "bg-[#8250df] ring-4 ring-[#8250df]/25 dark:bg-[#d2a8ff]",
+                      ? cn("bg-[#34588f] ring-4 ring-[#5f8bcf]/25 dark:bg-[#7d97ff]", styles.triggerPulseDown)
+                      : cn("bg-[#8250df] ring-4 ring-[#8250df]/25 dark:bg-[#d2a8ff]", styles.triggerPulseUp),
                   )}
-                  initial={{ top: isToAlook ? "6%" : "74%" }}
-                  animate={{ top: isToAlook ? "74%" : "6%" }}
-                  transition={{
-                    duration: 1.4,
-                    ease: "easeInOut",
-                    repeat: Infinity,
-                    repeatDelay: 0.35,
-                  }}
                 />
               ) : (
                 <span
@@ -365,7 +357,7 @@ export function TriggerFlowDemo({
             </span>
             <div className="mt-auto flex flex-col items-center gap-1 pt-2">
               <span className="relative">
-                <AgentAvatar name={botName} seed={botName.toLowerCase()} size={22} />
+                <GeneratedAvatar seed={botName.toLowerCase()} size={22} className="shrink-0 rounded-full" />
                 <span className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-status-online ring-2 ring-[#fafafa] dark:ring-[#0c0d10]" />
               </span>
             </div>
@@ -404,20 +396,16 @@ export function TriggerFlowDemo({
             </div>
 
             {/* Alook Message Rows (native Alook anatomy + .mention-highlight) */}
-            <motion.div
+            <div
               key={`${stage.id}-alook`}
-              initial={reducedMotion ? false : { opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.18 }}
-              className="flex flex-1 flex-col gap-3 px-3 py-3"
+              className={cn("flex flex-1 flex-col gap-3 px-3 py-3", !reducedMotion && styles.triggerStageEnter)}
             >
               {stage.messages.map((msg, msgIdx) => (
                 <div key={`${stage.id}-${msgIdx}`} className="flex items-start gap-2.5">
-                  <AgentAvatar
-                    name={msg.author}
+                  <GeneratedAvatar
                     seed={msg.author.toLowerCase()}
                     size={28}
-                    className="mt-0.5 shrink-0"
+                    className="mt-0.5 shrink-0 rounded-full"
                   />
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -445,7 +433,10 @@ export function TriggerFlowDemo({
                       {msg.mentions?.map((target) => (
                         <span
                           key={target}
-                          className="mention-highlight mr-1 font-medium text-[#171717] dark:text-[#f2f3f5]"
+                          className={cn(
+                            "mention-highlight mr-1 font-medium text-[#171717] dark:text-[#f2f3f5]",
+                            previewStyles.mentionHighlight,
+                          )}
                         >
                           @{target}
                         </span>
@@ -455,7 +446,7 @@ export function TriggerFlowDemo({
                   </div>
                 </div>
               ))}
-            </motion.div>
+            </div>
 
             {/* Real Alook Composer Shell */}
             <div className="mx-2.5 mb-2.5 flex items-center gap-2 rounded-lg border border-[#e5e5e5] bg-[#fafafa] px-2.5 py-1.5 text-xs text-[#737373] dark:border-[#26282e] dark:bg-[#17191e] dark:text-[#8e9297]">

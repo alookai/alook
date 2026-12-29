@@ -1,18 +1,19 @@
 "use client";
 
-import { motion, useReducedMotion } from "motion/react";
-import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookProvider } from "@alook/shared";
-import { AgentAvatar } from "@/components/avatar";
+import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookProvider } from "@alook/shared/bot-webhook-meta";
+import { GeneratedAvatar } from "@/components/avatar/generated-avatar";
 import { WebhookProviderIcon } from "@/components/community/bots/webhook-provider-icon";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import {
   ArrowRight,
   CircleAlert,
   CircleCheck,
   CircleDot,
   Hash,
-} from "@/components/icons/lucide";
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { TriggerExternalStatus, TriggerFlowStage } from "./trigger-flow-demo";
+import styles from "./guide.module.css";
 
 type ExternalData = TriggerFlowStage["external"];
 
@@ -649,7 +650,7 @@ function renderReplyBlock(reply: NonNullable<ExternalData["reply"]>, style: NonN
     return (
       <div className="mt-auto overflow-hidden rounded-md border border-[#0969da]/35 dark:border-[#388bfd]/45">
         <div className="flex items-center gap-1.5 border-b border-[#0969da]/20 bg-[#ddf4ff]/65 px-2.5 py-1.5 text-[11px] dark:border-[#388bfd]/25 dark:bg-[#1f6feb]/15">
-          <AgentAvatar name={reply.author} seed={reply.author.toLowerCase()} size={16} className="shrink-0" />
+          <GeneratedAvatar seed={reply.author.toLowerCase()} size={16} className="shrink-0 rounded-full" />
           <span className="font-semibold">{reply.author}</span>
           <span className="text-[#57606a] dark:text-[#8b949e]">commented now</span>
         </div>
@@ -661,7 +662,7 @@ function renderReplyBlock(reply: NonNullable<ExternalData["reply"]>, style: NonN
     return (
       <div className="mt-auto rounded-lg border border-[#5e6ad2]/40 bg-[#171926] p-2.5">
         <div className="flex items-center gap-1.5 text-[11px]">
-          <AgentAvatar name={reply.author} seed={reply.author.toLowerCase()} size={16} className="shrink-0" />
+          <GeneratedAvatar seed={reply.author.toLowerCase()} size={16} className="shrink-0 rounded-full" />
           <span className="font-semibold text-[#f4f5f8]">{reply.author}</span>
           <span className="text-[#8a8f98]">updated status & commented</span>
         </div>
@@ -714,12 +715,12 @@ export function TriggerExternalSurface({
     <>
       {spec.topAccent ? <div className={spec.topAccent} /> : null}
       {renderSurfaceHeader(ctx)}
-      <motion.div
+      <div
         key={`${stage.id}-ext`}
-        initial={reducedMotion ? false : { opacity: 0, y: 4 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.18 }}
-        className={provider === "slack" ? "flex flex-1 flex-col gap-2.5 p-3" : "flex flex-1 flex-col gap-2.5 p-3.5"}
+        className={cn(
+          provider === "slack" ? "flex flex-1 flex-col gap-2.5 p-3" : "flex flex-1 flex-col gap-2.5 p-3.5",
+          !reducedMotion && styles.triggerStageEnter,
+        )}
       >
         {provider === "slack" ? (
           <div className="flex items-start gap-2">
@@ -786,7 +787,7 @@ export function TriggerExternalSurface({
           </>
         )}
         {ext.reply && spec.reply ? renderReplyBlock(ext.reply, spec.reply) : null}
-      </motion.div>
+      </div>
     </>
   );
 

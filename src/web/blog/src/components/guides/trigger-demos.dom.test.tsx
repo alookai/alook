@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { BOT_WEBHOOK_PROVIDER_META, BOT_WEBHOOK_PROVIDERS, type BotWebhookProvider } from "@alook/shared";
+import {
+  BOT_WEBHOOK_PROVIDER_META,
+  BOT_WEBHOOK_PROVIDERS,
+  type BotWebhookProvider,
+} from "@alook/shared/bot-webhook-meta";
+import previewStyles from "@/components/public-preview/public-preview.module.css";
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness";
 import { TriggerExternalSurface } from "./trigger-external-surface";
 import { TriggerFlowDemo, type TriggerFlowStage } from "./trigger-flow-demo";
@@ -8,13 +13,9 @@ import { TriggerSetupDemo } from "./trigger-setup-demo";
 
 const motionState = { reduced: true };
 
-vi.mock("motion/react", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("motion/react")>();
-  return {
-    ...actual,
-    useReducedMotion: () => motionState.reduced,
-  };
-});
+vi.mock("@/hooks/use-reduced-motion", () => ({
+  useReducedMotion: () => motionState.reduced,
+}));
 
 const sampleStages = [
   {
@@ -125,6 +126,9 @@ describe("TriggerFlowDemo", () => {
     expect(screen.getByText("Fixed in PR #215.")).toBeVisible();
     expect(screen.getByText("Merged PR #215 and replied on #214.")).toBeVisible();
     expect(screen.queryByText("Image export fails inside nested folders")).toBeNull();
+    const mention = screen.getByText("@Atlas");
+    expect(mention).toHaveClass("mention-highlight");
+    expect(mention).toHaveClass(previewStyles.mentionHighlight);
   });
 
   it("auto-plays on first intersection, advances across stages, and supports replay", () => {

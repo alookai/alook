@@ -76,9 +76,15 @@ describe("Blog build gate", () => {
     fakePng.write("IHDR", 12, "ascii");
     fakePng.writeUInt32BE(1200, 16);
     fakePng.writeUInt32BE(630, 20);
+    const assetTags =
+      '<link rel="stylesheet" href="/blog-static/_next/static/chunks/app.css">' +
+      '<script src="/blog-static/_next/static/chunks/app.js"></script>';
+    const blogHtml = `${html}${assetTags}`;
     try {
       put("src/content/example.mdx", source(metadata));
-      put("out/blog/example.html", html);
+      put("out/_next/static/chunks/app.css", "body{margin:0}");
+      put("out/_next/static/chunks/app.js", "console.log('ok')");
+      put("out/blog/example.html", blogHtml);
       put("out/og/blog/example", fakePng);
       put("out/404.html", "<html>404</html>");
       put("src/lib/blog/image-assets.json", JSON.stringify(assets));
@@ -87,34 +93,49 @@ describe("Blog build gate", () => {
       const { readingTime: _readingTime, image: _image, ...discoveryPost } = metadata;
       put("out/internal/blog-discovery", JSON.stringify({ version: 1, posts: [discoveryPost] }));
       put("out/blog/feed.xml", "<rss><channel><item><link>https://alook.ai/blog/example</link></item></channel></rss>");
-      put("out/blog.html", '<a href="/blog/example">Example</a>');
-      put("out/tutorials.html", "<h1>Tutorials</h1>");
+      put("out/blog.html", `<a href="/blog/example">Example</a>${assetTags}`);
+      put("out/usecases.html", `<h1>Use cases</h1>${assetTags}`);
+      put("out/usecases/sample.html", `<h1>Sample use case</h1>${assetTags}`);
+      put("out/tutorials.html", `<h1>Tutorials</h1>${assetTags}`);
+      put("out/tutorials/sample.html", `<h1>Sample tutorial</h1>${assetTags}`);
       expect(() => validateBlogBuild(root)).not.toThrow();
       put("out/og/blog/example", "not-a-png");
       expect(() => validateBlogBuild(root)).toThrow("Invalid PNG signature");
       put("out/og/blog/example", fakePng);
-      put("out/blog/example.html", html.replace("<h1>Example</h1>", ""));
+      put("out/blog/example.html", blogHtml.replace("<h1>Example</h1>", ""));
       expect(() => validateBlogBuild(root)).toThrow("one H1");
-      put("out/blog/example.html", html);
-      put("out/blog.html", '<a href="/blog/draft">Draft</a>');
+      put("out/blog/example.html", blogHtml);
+      put("out/blog.html", `<a href="/blog/draft">Draft</a>${assetTags}`);
       expect(() => validateBlogBuild(root)).toThrow("Blog index differs");
-      put("out/blog.html", '<a href="/blog/example">Example</a><script type="application/ld+json">[{"@context":"https://schema.org","@type":"Organization"}]</script>');
+      const orgArray =
+        '<script type="application/ld+json">' +
+        '[{"@context":"https://schema.org","@type":"Organization"}]</script>';
+      put("out/blog.html", `<a href="/blog/example">Example</a>${assetTags}${orgArray}`);
       expect(() => validateBlogBuild(root)).toThrow("top-level object, not an array");
-      put("out/blog.html", '<a href="/blog/example">Example</a><script type="application/ld+json">{"@type":"Organization"}</script>');
+      const orgNoCtx = '<script type="application/ld+json">{"@type":"Organization"}</script>';
+      put("out/blog.html", `<a href="/blog/example">Example</a>${assetTags}${orgNoCtx}`);
       expect(() => validateBlogBuild(root)).toThrow('missing string "@context"');
-      put("out/blog.html", '<a href="/blog/example">Example</a>');
+      put("out/blog.html", `<a href="/blog/example">Example</a>${assetTags}`);
       put("out/blog/feed.xml", "<rss><channel></channel></rss>");
       expect(() => validateBlogBuild(root)).toThrow("RSS differs");
       put("out/blog/feed.xml", "<rss><channel><item><link>https://alook.ai/blog/example</link></item></channel></rss>");
       put("src/content/example.mdx", source({ ...metadata, tags: ["coding"] }));
       expect(() => validateBlogBuild(root)).not.toThrow();
       put("src/content/example.mdx", source(metadata));
-      put("out/blog/example.html", html);
+      put("out/blog/example.html", blogHtml);
       put("src/content/draft.mdx", source({ ...metadata, slug: "draft", draft: true }));
       expect(() => validateBlogBuild(root)).not.toThrow();
       tutorialFixtures.guides.push({ slug: "two-agents", title: "Two agents" });
-      put("out/tutorials.html", '<a href="/tutorials/two-agents">Two agents</a>');
-      const tutorial = `<title>Two agents</title><meta name="description" content="Connect two agents"><meta property="og:image" content="https://alook.ai/og.png"><link rel="canonical" href="https://alook.ai/tutorials/two-agents"><article data-step-guide><h1>Two agents</h1>${["one", "two", "three", "four"].map(id => `<section id="${id}"><h2>${id}</h2><p>${"Complete this step. ".repeat(10)}</p></section>`).join("")}<a href="/c">Open Alook</a></article><footer>Home</footer>`;
+      put("out/tutorials.html", `<a href="/tutorials/two-agents">Two agents</a>${assetTags}`);
+      const sections = ["one", "two", "three", "four"]
+        .map((id) => `<section id="${id}"><h2>${id}</h2><p>${"Complete this step. ".repeat(10)}</p></section>`)
+        .join("");
+      const tutorial =
+        `<title>Two agents</title><meta name="description" content="Connect two agents">` +
+        `<meta property="og:image" content="https://alook.ai/og.png">` +
+        `<link rel="canonical" href="https://alook.ai/tutorials/two-agents">${assetTags}` +
+        `<article data-step-guide><h1>Two agents</h1>${sections}` +
+        `<a href="/c">Open Alook</a></article><footer>Home</footer>`;
       put("out/tutorials/two-agents.html", tutorial);
       expect(() => validateBlogBuild(root)).not.toThrow();
       put("out/tutorials/two-agents.html", tutorial.replace("<footer>Home</footer>", ""));
@@ -122,7 +143,7 @@ describe("Blog build gate", () => {
       put("out/tutorials/two-agents.html", tutorial + '<script type="application/ld+json">[{"@context":"https://schema.org","@type":"Organization"}]</script>');
       expect(() => validateBlogBuild(root)).toThrow("top-level object, not an array");
       put("out/tutorials/two-agents.html", tutorial);
-      put("out/blog/draft.html", html);
+      put("out/blog/draft.html", blogHtml);
       expect(() => validateBlogBuild(root)).toThrow("Draft was prerendered");
     } finally { tutorialFixtures.guides.length = 0; rmSync(root, { recursive: true, force: true }); }
   });

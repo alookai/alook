@@ -487,11 +487,18 @@ describe("Tailwind v4 @source coverage contract", () => {
       path.join(blogRoot, "mdx-components.tsx"),
       ...listTsFiles(path.join(blogAppDir, "blog")),
     ]
-    // Non-JSX runtime/config modules whose string literals (next/font "normal", WAAPI "ease-in")
-    // collide with Tailwind utility names without ever declaring className utilities.
+    // Non-JSX runtime/config/copy modules whose prose or JS tokens (next/font "normal",
+    // WAAPI "ease-in", Array.prototype.filter, prose "top-5"/"running") collide with Tailwind
+    // utility names without ever declaring className utilities.
     const nonUtilityBlogReachable = new Set([
       path.join(appDir, "fonts.ts"),
       path.join(srcRoot, "lib/theme/theme-ripple.ts"),
+      path.join(srcRoot, "lib/analytics-foundation.ts"),
+      path.join(srcRoot, "lib/avatar/theme.ts"),
+      path.join(srcRoot, "lib/brand-copy.ts"),
+      path.join(srcRoot, "lib/community/navigation/community-route.ts"),
+      path.join(srcRoot, "lib/usecases.ts"),
+      path.join(blogSrcRoot, "lib/blog/topics.ts"),
     ])
     for (const excludedPath of nonUtilityBlogReachable) {
       expect(
@@ -541,20 +548,26 @@ describe("Tailwind v4 @source coverage contract", () => {
     await expectZeroUnscannedUtilities(
       guidesUtilitiesPath,
       guidesCompiled,
-      guidesReachable,
+      guidesReachable.filter((file) => !nonUtilityBlogReachable.has(file)),
       "guides-utilities.css",
     )
     expectValidExplicitSources(guidesUtilitiesPath)
     expectNoPublicLeakage(guidesCompiled.built, "guides-utilities.css")
+    expect(
+      guidesCompiled.built.length,
+      `guides-utilities.css grew unexpectedly (${(guidesCompiled.built.length / 1024).toFixed(1)} KiB unminified)`,
+    ).toBeLessThan(150_000)
 
-    // 3. Blog client JS governance: never pull root @alook/shared barrel or motion-heavy lucide wrapper into /blog
+    // 3. Blog & guides client JS governance: never pull root @alook/shared barrel or motion-heavy lucide wrapper
     const instrumentation = readFileSync(path.join(blogSrcRoot, "instrumentation-client.ts"), "utf8")
     expect(instrumentation).toContain('"@alook/shared/mode"')
     expect(instrumentation).not.toMatch(/from\s+["']@alook\/shared["']/)
 
     const blogOwnedFiles = [
       ...blogReachable.filter((file) => file.startsWith(blogRoot)),
+      ...guidesReachable.filter((file) => file.startsWith(blogRoot)),
       ...listTsFiles(path.join(blogSrcRoot, "components/blog")),
+      ...listTsFiles(path.join(blogSrcRoot, "components/guides")),
     ]
     for (const file of new Set(blogOwnedFiles)) {
       const source = readFileSync(file, "utf8")
@@ -562,6 +575,10 @@ describe("Tailwind v4 @source coverage contract", () => {
         source,
         `${path.relative(webRoot, file)} must import from "lucide-react" instead of motion-heavy "@/components/icons/lucide"`,
       ).not.toMatch(/from\s+["']@\/components\/icons\/lucide["']/)
+      expect(
+        source,
+        `${path.relative(webRoot, file)} must use zero-zod @alook/shared/* subpaths, not "@alook/shared"`,
+      ).not.toMatch(/from\s+["']@alook\/shared["']/)
     }
   })
 

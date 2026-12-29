@@ -476,6 +476,23 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/blog/src/components/guides/guide-overlays.tsx",
+      "application": "Blog",
+      "candidates": [
+        "GuideBotFormFields",
+        "GuideMentionComposer",
+        "GuideModalFrame"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "blog-components--server",
+          "region": "Tutorial and use-case overlays (bot form, invite modal, server creation dialog, mention rows)"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/blog/src/components/guides/message-demo.tsx",
       "application": "Blog",
       "candidates": [
@@ -498,9 +515,7 @@
         "BotForm",
         "BotListContent",
         "BotsDemo",
-        "ConnectDemo",
-        "HomeScreen",
-        "Pointer"
+        "ConnectDemo"
       ],
       "kind": "composition",
       "examples": [
@@ -533,8 +548,7 @@
         "CreateServer",
         "Invite",
         "ServerContent",
-        "ServerDemo",
-        "TutorialServerShell"
+        "ServerDemo"
       ],
       "kind": "composition",
       "examples": [
@@ -551,8 +565,7 @@
       "candidates": [
         "StoryChannel",
         "StoryDemo",
-        "StoryForum",
-        "StoryMachines"
+        "StoryForum"
       ],
       "kind": "composition",
       "examples": [
@@ -1811,9 +1824,7 @@
       "application": "Web",
       "candidates": [
         "AgentChannelPreview",
-        "AgentsHubPreview",
-        "OnlineBadge",
-        "PreviewShell"
+        "AgentsHubPreview"
       ],
       "kind": "composition",
       "examples": [
@@ -8746,10 +8757,7 @@
       "source": "src/web/src/components/home/faq-connect-machine-replay.tsx",
       "application": "Web",
       "candidates": [
-        "ConnectMachineFrames",
-        "FaqConnectMachineReplay",
-        "MachineListHeader",
-        "MachinesShell"
+        "FaqConnectMachineReplay"
       ],
       "kind": "composition",
       "examples": [
@@ -11195,6 +11203,46 @@
         {
           "story": "web-pages-public-pages--privacy",
           "region": "Original full privacy page including analytics choices"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/public-preview/public-preview-cards.tsx",
+      "application": "Web",
+      "candidates": [
+        "PublicBotCard",
+        "PublicChannelHeader",
+        "PublicComposerPreview",
+        "PublicConnectMachineFrames",
+        "PublicForumView",
+        "PublicMachineCard",
+        "PublicMessageRow"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "blog-components--message",
+          "region": "Shared lightweight public preview channel header, message rows, composer, machine/bot cards, and connect frames"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/public-preview/public-preview-shell.tsx",
+      "application": "Web",
+      "candidates": [
+        "PublicAvatar",
+        "PublicOnlineBadge",
+        "PublicPreviewShell",
+        "PublicSheetOverlay",
+        "PublicUserRow"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "blog-components--server",
+          "region": "Shared lightweight public 1120x660 scaled preview shell, avatar, online badge, and sheet overlay"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."

@@ -1,4 +1,4 @@
-import { requiresExplicitModel } from "@alook/shared";
+import { requiresExplicitModel } from "@alook/shared/bot-model";
 import { tutorialModel } from "../example-data";
 import { demoMotion } from "./motion";
 

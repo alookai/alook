@@ -14,14 +14,20 @@ export function formatKiB(bytes: number): string {
   return `${(bytes / 1024).toFixed(1)} KiB`
 }
 
-export function extractNextHtmlAssets(html: string): { scriptUrls: string[]; styleUrls: string[] } {
+export function extractNextHtmlAssets(
+  html: string,
+  assetPrefix = "",
+): { scriptUrls: string[]; styleUrls: string[] } {
+  const staticPrefix = `${assetPrefix}/_next/static/`
+  const escaped = staticPrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
   const scriptUrls = [...new Set(
-    [...html.matchAll(/<script\b[^>]*\bsrc="(\/_next\/static\/[^"]+\.js)"[^>]*>/gi)].map((m) => m[1]),
+    [...html.matchAll(new RegExp(`<script\\b[^>]*\\bsrc="(${escaped}[^"]+\\.js)"[^>]*>`, "gi"))]
+      .map((m) => m[1]),
   )]
   const styleUrls = [...new Set(
     [...html.matchAll(/<link\b[^>]*\brel="stylesheet"[^>]*>/gi)]
       .map((m) => readHtmlAttr(m[0], "href"))
-      .filter((href): href is string => Boolean(href && href.startsWith("/_next/static/"))),
+      .filter((href): href is string => Boolean(href && href.startsWith(staticPrefix))),
   )]
   return { scriptUrls, styleUrls }
 }
@@ -31,6 +37,7 @@ export function measureNextStaticAssets(
   urls: readonly string[],
   forbiddenSubstrings: readonly string[] = [],
   label = "Budget",
+  assetPrefix = "",
 ): {
   rawBytes: number
   gzipBytes: number
@@ -43,9 +50,10 @@ export function measureNextStaticAssets(
   let maxSingleName: string | null = null
   let maxSingleRawBytes = 0
   const forbiddenHits: ForbiddenAssetHit[] = []
+  const nextUrlPrefix = `${assetPrefix}/_next/`
 
   for (const url of urls) {
-    const rel = url.replace(/^\/_next\//, "")
+    const rel = url.startsWith(nextUrlPrefix) ? url.slice(nextUrlPrefix.length) : url.replace(/^\/_next\//, "")
     const assetPath = join(nextDir, rel)
     if (!existsSync(assetPath)) {
       throw new Error(`${label} budget check failed: referenced static asset missing on disk: ${assetPath}`)
