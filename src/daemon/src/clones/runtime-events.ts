@@ -1,6 +1,7 @@
 import type { BuiltinBackendId, SessionActivityObservation } from "@alook/agent-driver";
 import { tokenUsageCapability, type TurnEndReason } from "@alook/shared";
 import { ANALYTICS_PUBLIC_MAX_VALUE } from "@alook/shared/analytics";
+import { isPoolRateLimitError } from "../accounts/account-autoswitch.js";
 import { clampTimeoutMs } from "../util/security.js";
 import {
   buildCloneMemoryTokenReminderPrompt,
@@ -60,6 +61,14 @@ export interface ActiveCloneEntry {
   pendingCommit: (() => void) | null;
 }
 
+export interface CloneRateLimitRecoveryState {
+  agentId: string;
+  handle: string;
+  backendId: BuiltinBackendId;
+  hasCustomEndpoint?: boolean;
+  phase: "pending_switch" | "pending_prompt" | "attempted";
+}
+
 export interface CloneEventHost {
   readonly store: LocalClonesStore;
   readonly idleTimeoutMs: number;
@@ -81,6 +90,7 @@ export interface CloneEventHost {
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
   onCloneTurnEnded?: (info: CloneTurnEndedEvent) => void;
   readonly tokenCounters?: Map<string, TokenMilestoneCounter>;
+  readonly rateLimitRecovery?: Map<string, CloneRateLimitRecoveryState>;
   onMemoryTokenTelemetry?: (event: MemoryTokenTelemetryEvent) => void;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
   onRuntimeSessionEstablished?: (runtimeId: string) => void;
@@ -92,8 +102,51 @@ export function cloneEntryKey(agentId: string, handle: string): string {
   return `${agentId}::${normalizeHandle(handle).toLowerCase()}`;
 }
 
+const CLONE_RATE_LIMIT_RECOVERY_PROMPT =
+  "[System Recovery] Account switched after a rate-limit error. Check your prior work and continue your task.";
+
 export function clearCloneTokenCounter(host: CloneEventHost, agentId: string, handle: string): void {
   host.tokenCounters?.delete(cloneEntryKey(agentId, handle));
+}
+
+export function clearAgentCloneEventMaps(host: CloneEventHost, keyPrefix: string): void {
+  for (const map of [host.tokenCounters, host.rateLimitRecovery] as Array<Map<string, unknown> | undefined>) {
+    if (!map) continue;
+    for (const k of [...map.keys()]) {
+      if (k.startsWith(keyPrefix)) map.delete(k);
+    }
+  }
+}
+
+export function consumeCloneRateLimitRecovery(host: CloneEventHost, agentId: string, handle: string): boolean {
+  const rec = host.rateLimitRecovery?.get(cloneEntryKey(agentId, handle));
+  if (!rec || rec.phase !== "pending_switch") return false;
+  rec.phase = "pending_prompt";
+  return true;
+}
+
+function markCloneRateLimitedIfMatched(
+  host: CloneEventHost,
+  entry: ActiveCloneEntry,
+  code: string,
+  message: string,
+): void {
+  if (
+    !entry.backendId
+    || (entry.backendId === "claude" && entry.hasCustomEndpoint)
+    || !isPoolRateLimitError(entry.backendId, code, message)
+  ) return;
+  const map = host.rateLimitRecovery;
+  if (!map) return;
+  const key = cloneEntryKey(entry.agentId, entry.handle);
+  if (map.get(key)?.phase === "attempted") return;
+  map.set(key, {
+    agentId: entry.agentId,
+    handle: entry.handle,
+    backendId: entry.backendId,
+    hasCustomEndpoint: entry.hasCustomEndpoint,
+    phase: "pending_switch",
+  });
 }
 
 function getCloneTokenCounter(
@@ -385,6 +438,7 @@ export function handleCloneSessionEvent(
       if (entry.stuckTurnTimer) { clearTimeout(entry.stuckTurnTimer); entry.stuckTurnTimer = null; }
       if (entry.steeringInFlight && entry.pendingAccountRollover) entry.flushGen += 1;
       entry.consecutiveSendFailures = 0;
+      host.rateLimitRecovery?.delete(cloneEntryKey(entry.agentId, entry.handle));
       const unsupportedBackend = entry.backendId !== null
         && tokenUsageCapability(entry.backendId) !== "supported";
       const endReason: TurnEndReason = event.interrupted
@@ -403,11 +457,13 @@ export function handleCloneSessionEvent(
     }
     case "turn_failed": {
       if (!entry.busy) return;
+      const errCode = typeof event.code === "string" ? event.code : "turn_failed";
+      markCloneRateLimitedIfMatched(host, entry, errCode, event.reason);
       if (entry.backendId) {
         host.onRuntimeError?.({
           agentId: entry.agentId,
           backendId: entry.backendId,
-          code: typeof event.code === "string" ? event.code : "turn_failed",
+          code: errCode,
           message: event.reason,
           accountId: entry.accountId,
         });
@@ -563,7 +619,10 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
         if (pulled.messages.length > 0) entry.dirty = true;
         return;
       }
-      if (pulled.messages.length > 0) pulled.commitDelivery();
+      if (pulled.messages.length > 0) {
+        pulled.commitDelivery();
+        host.rateLimitRecovery?.delete(cloneEntryKey(entry.agentId, entry.handle));
+      }
       if (counter && pendingMilestone !== null) {
         commitCloneTokenMilestone(host, counter, pendingMilestone, "steer");
       }
@@ -608,15 +667,23 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
     return;
   }
 
+  const key = cloneEntryKey(entry.agentId, entry.handle);
   const pulled = host.store.issueUnreadBatch(entry.agentId, entry.handle, {
     isMain: false,
     max: 20,
     autoAck: true,
   });
-  if (pulled.messages.length === 0) {
+  const recovery = host.rateLimitRecovery?.get(key);
+  const hasRecoveryPrompt = recovery?.phase === "pending_prompt";
+  if (pulled.messages.length === 0 && !hasRecoveryPrompt) {
     entry.dirty = false;
     settleCloneIdleIfReady(host, entry);
     return;
+  }
+  if (pulled.messages.length > 0) {
+    host.rateLimitRecovery?.delete(key);
+  } else if (recovery) {
+    recovery.phase = "attempted";
   }
 
   const counter = getCloneTokenCounter(host, entry.agentId, entry.handle);
@@ -630,7 +697,7 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
   entry.turnUsageUnavailable = false;
   entry.turnEndRecorded = false;
   entry.pendingCommit = () => {
-    pulled.commitDelivery();
+    if (pulled.messages.length > 0) pulled.commitDelivery();
     if (counter && pendingMilestone !== null) {
       commitCloneTokenMilestone(host, counter, pendingMilestone, "prepend");
     }
@@ -638,8 +705,10 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
   host.setCloneWorking(entry, true);
   armEntryStuckTurnTimer(host, entry);
 
-  const unreadText = formatLocalUnreadPrompt(pulled.messages, pulled.hasMore, pulled.ackBeaconId);
-  const text = withCloneReminder(pendingMilestone, unreadText);
+  const unreadText = pulled.messages.length > 0
+    ? formatLocalUnreadPrompt(pulled.messages, pulled.hasMore, pulled.ackBeaconId)
+    : "";
+  const text = withCloneReminder(pendingMilestone, unreadText || CLONE_RATE_LIMIT_RECOVERY_PROMPT);
 
   try {
     await entry.session.send({ text });
@@ -672,9 +741,28 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
       return;
     }
 
+    const msg = err instanceof Error ? err.message : String(err);
+    const errCode = typeof (err as { code?: unknown } | undefined)?.code === "string"
+      ? (err as { code: string }).code
+      : "send_failed";
+    markCloneRateLimitedIfMatched(host, entry, errCode, msg);
+    if (entry.backendId) {
+      host.onRuntimeError?.({
+        agentId: entry.agentId,
+        backendId: entry.backendId,
+        code: errCode,
+        message: msg,
+        accountId: entry.accountId,
+      });
+    }
+    if (entry.stopping) return;
+    if (entry.pendingAccountRollover) {
+      entry.dirty = true;
+      settleCloneIdleIfReady(host, entry);
+      return;
+    }
     entry.consecutiveSendFailures += 1;
     if (fatal || entry.consecutiveSendFailures >= host.maxConsecutiveSendFailures) {
-      const msg = err instanceof Error ? err.message : String(err);
       await host.terminateCloneWithNotice(
         entry.agentId,
         entry.handle,

@@ -46,6 +46,7 @@ export interface ManagerRuntimeHost {
   readonly appliedRuntimeConfigs: Map<string, RuntimeConfig>;
   readonly pendingRuntimeConfigUpdates: Map<string, RuntimeConfig>;
   readonly pendingAccountRollover: Set<string>;
+  readonly accountRolloverTimers: Map<string, ReturnType<typeof setTimeout>>;
   readonly runtimeConfigApplyRunning: Set<string>;
   readonly resumeSessions: Map<string, string>;
   readonly launchIds: Map<string, string>;

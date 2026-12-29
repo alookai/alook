@@ -203,18 +203,18 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onAccountSwitched: async ({ pool, previousAccountId, nextAccountId, reason, cachedObservation }) => {
       if (stopping) return;
       const backends = poolToBackends(pool);
-      for (const backend of backends) {
-        telemetryRef?.applyAccountSwitchedQuota(backend, cachedObservation);
-      }
-      localClonesRef?.runtime.rolloverIdleSessions(backends);
-      await managerRef?.rolloverBackendSessions(backends);
+      for (const b of backends) telemetryRef?.applyAccountSwitchedQuota(b, cachedObservation);
+      const clones = localClonesRef?.runtime.rolloverIdleSessions(backends);
+      const bots = await managerRef?.rolloverBackendSessions(backends, { immediate: reason === "auto_rate_limit" });
+      log.info("account_switched", {
+        pool, reason, immediateBots: bots?.immediate ?? 0,
+        deferredBots: bots?.deferred ?? 0, recoveredClones: clones?.recovered ?? 0,
+      });
       accountsServiceRef?.emitAutoSwitched({ pool, previousAccountId, nextAccountId, reason });
     },
     onQuotaRefreshed: (pool, _accountId, observation) => {
       if (stopping || !observation) return;
-      for (const backend of poolToBackends(pool)) {
-        telemetryRef?.applyAccountSwitchedQuota(backend, observation);
-      }
+      for (const b of poolToBackends(pool)) telemetryRef?.applyAccountSwitchedQuota(b, observation);
     },
   });
   const accountLoginManager = new AccountLoginManager({

@@ -3,6 +3,7 @@ import type { BuiltinBackendId } from "@alook/agent-driver";
 import { tokenUsageCapability, type TurnEndReason } from "@alook/shared";
 import type { ManagerEvent } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
+import { enqueueAccountSwitchRecoveryIfIdle } from "./manager-runtime-config.js";
 import {
   SESSION_STOP_GRACE_MS,
   type ActiveSpawnState,
@@ -438,6 +439,9 @@ export function handleAgentEvent(
       const shouldRestart = forceRestart || needsRollover;
       if (shouldRestart) host.markResetting(agentId);
       host.dispatch(completionEvent, owner);
+      if (needsRollover && interrupted) {
+        enqueueAccountSwitchRecoveryIfIdle(host, agentId);
+      }
       if (shouldRestart && owner.session) {
         void host.restartForRuntimeConfig(agentId, owner.session, needsRollover ? { forgetSession: true } : undefined);
       }

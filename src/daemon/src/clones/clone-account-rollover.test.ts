@@ -34,12 +34,14 @@ type MiniSession = CloneManagedSession & {
 function makeMiniSession(opts: {
   backendId?: BuiltinBackendId;
   accountId?: string | null;
+  hasCustomEndpoint?: boolean;
   midTurnDelivery?: "steer" | "safe_boundary_queue";
 } = {}): MiniSession {
   const listeners = new Set<(ev: CloneSessionEvent) => void>();
   const s: MiniSession = {
     backendId: opts.backendId ?? "codex-cli",
     ...(opts.accountId !== undefined ? { accountId: opts.accountId } : {}),
+    ...(opts.hasCustomEndpoint ? { hasCustomEndpoint: true } : {}),
     ...(opts.midTurnDelivery ? { midTurnDelivery: opts.midTurnDelivery } : {}),
     closed: false,
     sent: [],
@@ -514,6 +516,308 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       expect(observedPatches[1]?.AGY_APP_DATA_DIR).toBeUndefined();
     } finally {
       await daemonClones.runtime.closeAll();
+    }
+  });
+
+  it("auto-recovers 429-errored live and hibernated clones once on account switch without looping", async () => {
+    const mainDir = makeTmp("clone-429-main-");
+    let acct: string | null = "acc_1";
+    const seenOpens: Array<{ handle: string; resumeSessionId: string | undefined; acct: string | null }> = [];
+    const sessions = new Map<string, MiniSession[]>();
+    const rt = new LocalCloneRuntime({
+      stateDir: makeTmp("clone-429-state-"),
+      broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: makeTmp("clone-429-vch-") }),
+      activeAccountIdFor: () => acct,
+      resolveMainAgent: () => ({
+        handle: "Maia#6751",
+        name: "Maia",
+        workingDirectory: mainDir,
+        runnerKey: "rk",
+        online: true,
+        capabilities: ["read"],
+        backendId: "agy",
+      }),
+      openSession: async ({ clone, resumeSessionId }) => {
+        seenOpens.push({ handle: clone.handle, resumeSessionId, acct });
+        const s = makeMiniSession({ backendId: "agy", accountId: acct });
+        (sessions.get(clone.handle) ?? (() => {
+          const list: MiniSession[] = [];
+          sessions.set(clone.handle, list);
+          return list;
+        })()).push(s);
+        return s;
+      },
+      deliverToMain: () => {},
+    });
+
+    try {
+      // 1. Live-idle clone hit mid-turn HTTP 429 -> account switch clears externalSessionId and auto-rewakes once.
+      const cLive = await rt.createClone("bot-1", "Live 429");
+      const cNonRl = await rt.createClone("bot-1", "Non rate limit");
+      const cHib = await rt.createClone("bot-1", "Hibernated 429");
+      rt.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${cLive.handle} work-1` });
+      rt.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${cNonRl.handle} work-2` });
+      rt.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${cHib.handle} work-3` });
+      await vi.waitFor(() => {
+        expect(sessions.get(cLive.handle)?.[0]?.sent).toHaveLength(1);
+        expect(sessions.get(cNonRl.handle)?.[0]?.sent).toHaveLength(1);
+        expect(sessions.get(cHib.handle)?.[0]?.sent).toHaveLength(1);
+      });
+      const sLive1 = sessions.get(cLive.handle)![0]!;
+      const sNonRl1 = sessions.get(cNonRl.handle)![0]!;
+      const sHib1 = sessions.get(cHib.handle)![0]!;
+      sLive1.emit({ type: "session_started", externalSessionId: "ext-live-1" });
+      sLive1.emit({ type: "turn_started" });
+      sLive1.emit({
+        type: "turn_failed",
+        code: "agy.prompt_failed",
+        reason: "transport error (ResourceExhausted, HTTP 429): Individual quota reached.",
+      });
+      sNonRl1.emit({ type: "session_started", externalSessionId: "ext-nonrl-1" });
+      sNonRl1.emit({ type: "turn_started" });
+      sNonRl1.emit({ type: "turn_failed", code: "agy.prompt_failed", reason: "syntax error in script" });
+      sHib1.emit({ type: "session_started", externalSessionId: "ext-hib-1" });
+      sHib1.emit({ type: "turn_started" });
+      sHib1.emit({ type: "turn_failed", code: "agy.prompt_failed", reason: "HTTP 429 quota exceeded" });
+
+      // Hibernate cHib before switch to verify recovery survives idle hibernation.
+      await rt.hibernateAgentClones("bot-1");
+      rt.pullInbox("bot-1", { isMain: true });
+      // Re-open cLive & cNonRl to test live-idle rollover path alongside hibernated cHib.
+      rt.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${cLive.handle} retry-1` });
+      rt.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${cNonRl.handle} retry-2` });
+      await vi.waitFor(() => {
+        expect(sessions.get(cLive.handle)?.[1]?.sent).toHaveLength(1);
+        expect(sessions.get(cNonRl.handle)?.[1]?.sent).toHaveLength(1);
+      });
+      const sLive2 = sessions.get(cLive.handle)![1]!;
+      const sNonRl2 = sessions.get(cNonRl.handle)![1]!;
+      sLive2.emit({ type: "session_started", externalSessionId: "ext-live-2" });
+      sLive2.emit({ type: "turn_started" });
+      sLive2.emit({ type: "turn_failed", code: "agy.prompt_failed", reason: "RESOURCE_EXHAUSTED (code 429)" });
+      sNonRl2.emit({ type: "session_started", externalSessionId: "ext-nonrl-2" });
+      sNonRl2.emit({ type: "turn_started" });
+      sNonRl2.emit({ type: "turn_failed", code: "agy.prompt_failed", reason: "unrelated failure" });
+
+      // Switch acc_1 -> acc_2: cLive (live-idle) + cHib (hibernated) recover; cNonRl stays idle.
+      acct = "acc_2";
+      const res1 = rt.rolloverIdleSessions(["agy"]);
+      expect(res1).toEqual({ rolledOver: 2, deferred: 0, recovered: 2 });
+      await vi.waitFor(() => {
+        expect(sessions.get(cLive.handle)).toHaveLength(3);
+        expect(sessions.get(cHib.handle)).toHaveLength(2);
+      });
+      const sLive3 = sessions.get(cLive.handle)![2]!;
+      const sHib2 = sessions.get(cHib.handle)![1]!;
+      await vi.waitFor(() => {
+        expect(sLive3.sent).toHaveLength(1);
+        expect(sHib2.sent).toHaveLength(1);
+      });
+      expect(sLive3.sent[0]).toContain("Account switched after a rate-limit error");
+      expect(sHib2.sent[0]).toContain("Account switched after a rate-limit error");
+      expect(seenOpens.filter((o) => o.handle === cLive.handle).at(-1)).toEqual({
+        handle: cLive.handle,
+        resumeSessionId: undefined,
+        acct: "acc_2",
+      });
+      expect(seenOpens.filter((o) => o.handle === cHib.handle).at(-1)).toEqual({
+        handle: cHib.handle,
+        resumeSessionId: undefined,
+        acct: "acc_2",
+      });
+      expect(sessions.get(cNonRl.handle)).toHaveLength(2);
+
+      // Complete turns and switch again -> one-shot recovery does NOT loop (recovered: 0).
+      sLive3.emit({ type: "turn_completed" });
+      sHib2.emit({ type: "turn_completed" });
+      acct = "acc_3";
+      const res2 = rt.rolloverIdleSessions(["agy"]);
+      expect(res2.recovered).toBe(0);
+
+      // 2. Manual parent wake before switch clears rate-limit flag; wipeAgent clears recovery maps.
+      const cManual = await rt.createClone("bot-2", "Manual resume");
+      rt.sendMessage("bot-2", { isMain: true }, { threadSeq: null, text: `@${cManual.handle} start` });
+      await vi.waitFor(() => expect(sessions.get(cManual.handle)?.[0]?.sent).toHaveLength(1));
+      const sMan = sessions.get(cManual.handle)![0]!;
+      sMan.emit({ type: "turn_started" });
+      sMan.emit({ type: "turn_failed", code: "agy.prompt_failed", reason: "HTTP 429 too many requests" });
+      rt.pullInbox("bot-2", { isMain: true });
+      rt.sendMessage("bot-2", { isMain: true }, { threadSeq: null, text: `@${cManual.handle} manual nudge` });
+      await vi.waitFor(() => expect(sMan.sent).toHaveLength(2));
+      sMan.emit({ type: "turn_started" });
+      sMan.emit({ type: "turn_completed" });
+      acct = "acc_4";
+      expect(rt.rolloverIdleSessions(["agy"]).recovered).toBe(0);
+
+      // 3. send() throwing HTTP 429 marks clone rate-limited AND reports onRuntimeError.
+      const cThrow = await rt.createClone("bot-3", "Send throw 429");
+      const sThrow1 = sessions.get(cThrow.handle)![0]!;
+      let threw429 = false;
+      sThrow1.send = async () => {
+        threw429 = true;
+        throw new Error("HTTP 429 quota exceeded");
+      };
+      rt.sendMessage("bot-3", { isMain: true }, { threadSeq: null, text: `@${cThrow.handle} throw-429` });
+      await vi.waitFor(() => expect(threw429).toBe(true));
+      await new Promise((r) => setTimeout(r, 15));
+      acct = "acc_5";
+      expect(rt.rolloverIdleSessions(["agy"]).recovered).toBe(1);
+
+      await rt.wipeAgent("bot-1");
+      await rt.wipeAgent("bot-2");
+      await rt.wipeAgent("bot-3");
+    } finally {
+      await rt.closeAll();
+    }
+  });
+
+  it(
+    "prevents clone 2nd-429 recovery loops, forwards send() 429, and skips custom Claude / expired clones",
+    async () => {
+      const mainDir = makeTmp("clone-rl-edge-main-");
+      let acct: string | null = "acc_1";
+      const runtimeErrors: Array<{ code: string; message: string }> = [];
+      const sessions = new Map<string, MiniSession[]>();
+      const rt = new LocalCloneRuntime({
+        stateDir: makeTmp("clone-rl-edge-state-"),
+        broker: new CredentialBroker({
+          upstreamBaseUrl: "http://127.0.0.1:1",
+          voucherDir: makeTmp("clone-rl-edge-vch-"),
+        }),
+      activeAccountIdFor: () => acct,
+      onRuntimeError: (info) => {
+        runtimeErrors.push({ code: info.code, message: info.message });
+        if (info.code === "agy.send_429" && acct === "acc_3") {
+          acct = "acc_4";
+          rt.rolloverIdleSessions(["agy"]);
+        }
+      },
+      resolveMainAgent: () => ({
+        handle: "Maia#6751",
+        name: "Maia",
+        workingDirectory: mainDir,
+        runnerKey: "rk",
+        online: true,
+        capabilities: ["read"],
+        backendId: "agy",
+      }),
+      openSession: async ({ clone }) => {
+        const s = makeMiniSession({ backendId: "agy", accountId: acct });
+        (sessions.get(clone.handle) ?? (() => {
+          const list: MiniSession[] = [];
+          sessions.set(clone.handle, list);
+          return list;
+        })()).push(s);
+        return s;
+      },
+      deliverToMain: () => {},
+    });
+
+    try {
+      // (a) Clone hitting a 2nd 429 immediately during auto-recovery does NOT re-arm (true one-shot).
+      const cLoop = await rt.createClone("bot-loop", "Second 429");
+      rt.sendMessage("bot-loop", { isMain: true }, { threadSeq: null, text: `@${cLoop.handle} initial` });
+      await vi.waitFor(() => expect(sessions.get(cLoop.handle)?.[0]?.sent).toHaveLength(1));
+      const s1 = sessions.get(cLoop.handle)![0]!;
+      s1.emit({ type: "turn_started" });
+      s1.emit({ type: "turn_failed", code: "agy.prompt_failed", reason: "HTTP 429 quota exceeded" });
+
+      acct = "acc_2";
+      expect(rt.rolloverIdleSessions(["agy"]).recovered).toBe(1);
+      await vi.waitFor(() => expect(sessions.get(cLoop.handle)?.[1]?.sent).toHaveLength(1));
+      const s2 = sessions.get(cLoop.handle)![1]!;
+      expect(s2.sent[0]).toContain("Account switched after a rate-limit error");
+      s2.emit({ type: "turn_started" });
+      s2.emit({ type: "turn_failed", code: "agy.prompt_failed", reason: "HTTP 429 quota exceeded again" });
+
+      acct = "acc_3";
+      expect(rt.rolloverIdleSessions(["agy"]).recovered).toBe(0);
+
+      // Real unread wake + turn_completed resets one-shot guard; send() 429 forwards onRuntimeError.
+      rt.pullInbox("bot-loop", { isMain: true });
+      rt.sendMessage("bot-loop", { isMain: true }, { threadSeq: null, text: `@${cLoop.handle} real resume` });
+      await vi.waitFor(() => expect(sessions.get(cLoop.handle)).toHaveLength(3));
+      const s3 = sessions.get(cLoop.handle)![2]!;
+      await vi.waitFor(() => expect(s3.sent).toHaveLength(1));
+      s3.emit({ type: "turn_started" });
+      s3.emit({ type: "turn_completed" });
+      let threw = false;
+      s3.send = async () => {
+        threw = true;
+        throw Object.assign(new Error("HTTP 429 send failure"), { code: "agy.send_429" });
+      };
+      rt.sendMessage("bot-loop", { isMain: true }, { threadSeq: null, text: `@${cLoop.handle} trigger send 429` });
+      await vi.waitFor(() => expect(threw).toBe(true));
+      await vi.waitFor(() => {
+        expect(runtimeErrors.some((e) => e.code === "agy.send_429")).toBe(true);
+      });
+      await vi.waitFor(() => expect(sessions.get(cLoop.handle)).toHaveLength(4));
+      expect(sessions.get(cLoop.handle)![3]!.accountId).toBe("acc_4");
+    } finally {
+      await rt.closeAll();
+    }
+
+    // (b) Custom-endpoint Claude clone 429 is ignored; expired hibernated clone is not counted as recovered.
+    const edgeSessions = new Map<string, MiniSession[]>();
+    const rtEdge = new LocalCloneRuntime({
+      stateDir: makeTmp("clone-exp-state-"),
+      broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: makeTmp("clone-exp-vch-") }),
+      activeAccountIdFor: (_b, opts) => (opts?.hasCustomEndpoint ? null : acct),
+      resolveMainAgent: () => ({
+        handle: "Maia#6751",
+        name: "Maia",
+        workingDirectory: mainDir,
+        runnerKey: "rk",
+        online: true,
+        capabilities: ["read"],
+        backendId: "claude",
+      }),
+      openSession: async ({ clone }) => {
+        const isCustom = clone.purpose.includes("Custom");
+        const s = makeMiniSession({
+          backendId: "claude",
+          accountId: isCustom ? null : acct,
+          hasCustomEndpoint: isCustom,
+        });
+        (edgeSessions.get(clone.handle) ?? (() => {
+          const list: MiniSession[] = [];
+          edgeSessions.set(clone.handle, list);
+          return list;
+        })()).push(s);
+        return s;
+      },
+      deliverToMain: () => {},
+    });
+    try {
+      const cCustom = await rtEdge.createClone("bot-edge", "Custom Claude 429");
+      const cExp = await rtEdge.createClone("bot-edge", "Expired Clone 429");
+      rtEdge.sendMessage("bot-edge", { isMain: true }, { threadSeq: null, text: `@${cCustom.handle} work` });
+      rtEdge.sendMessage("bot-edge", { isMain: true }, { threadSeq: null, text: `@${cExp.handle} work` });
+      await vi.waitFor(() => {
+        expect(edgeSessions.get(cCustom.handle)?.[0]?.sent).toHaveLength(1);
+        expect(edgeSessions.get(cExp.handle)?.[0]?.sent).toHaveLength(1);
+      });
+      const sCustom = edgeSessions.get(cCustom.handle)![0]!;
+      const sExp = edgeSessions.get(cExp.handle)![0]!;
+      sCustom.emit({ type: "turn_started" });
+      sCustom.emit({ type: "turn_failed", code: "claude.rate_limit", reason: "HTTP 429" });
+      sExp.emit({ type: "turn_started" });
+      sExp.emit({ type: "turn_failed", code: "claude.rate_limit", reason: "HTTP 429" });
+
+      // Custom-endpoint Claude clone is NOT marked and NOT rolled over/recovered while live or hibernated.
+      await rtEdge.hibernateAgentClones("bot-edge");
+      acct = "acc_next";
+      const futureNow = Date.now() + 7 * 60 * 60_000;
+      const nowSpy = vi.spyOn(Date, "now").mockReturnValue(futureNow);
+      try {
+        expect(rtEdge.rolloverIdleSessions(["claude"])).toEqual({ rolledOver: 0, deferred: 0, recovered: 0 });
+      } finally {
+        nowSpy.mockRestore();
+      }
+      // Verify custom clone was never marked even at normal current time.
+      expect(rtEdge.rolloverIdleSessions(["claude"])).toEqual({ rolledOver: 0, deferred: 0, recovered: 0 });
+    } finally {
+      await rtEdge.closeAll();
     }
   });
 });
