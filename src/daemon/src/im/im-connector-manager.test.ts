@@ -830,5 +830,21 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
     restartAdapter.start();
     expect(restartAdapter.isStopped).toBe(false);
     restartAdapter.stop(false);
+
+    // 8. Post-send isWriteAlive flip right after adapter.sendMessage returns ok=true returns 403
+    //    and suppresses outbound onReportDelivery.
+    const env8 = await setupLinked({
+      onSendMessage: () => jsonRes({ ret: 0 }),
+    });
+    let aliveChecks8 = 0;
+    const res8 = await env8.manager.sendExternalReply("bot_1", env8.ref, "done", [], {
+      isWriteAlive: () => {
+        aliveChecks8 += 1;
+        return aliveChecks8 <= 5;
+      },
+    });
+    expect(aliveChecks8).toBe(6);
+    expect(res8).toMatchObject({ ok: false, status: 403 });
+    expect(env8.reports.filter((r) => r.direction === "outbound")).toHaveLength(0);
   });
 });
