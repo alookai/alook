@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useState, type CSSProperties, type ReactNode } from "react"
+import { useState, type CSSProperties, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Check, Copy, WrapText, XIcon } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
@@ -14,7 +14,7 @@ import {
   useDesktopPaneSheetEmbedded,
   useSheetResize,
 } from "@/components/community/shell/desktop-tabs/desktop-pane-sheet"
-import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
+import { useCopyFeedback } from "@/hooks/community/use-copy-feedback"
 import type { ShikiLanguage } from "@/lib/community/media/attachment-presentation"
 import {
   highlightCode,
@@ -146,32 +146,6 @@ export function HighlightedCodeScrollArea({
       )}
     </ScrollArea>
   )
-}
-
-export function useCopyFeedback(sourceKey: string) {
-  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle")
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const source = useCommunityViewSource(sourceKey)
-
-  async function runCopy(performCopy: () => Promise<boolean | void>): Promise<void> {
-    const original = source.capture()
-    original()
-    try {
-      const ok = await performCopy()
-      original()
-      setCopyState(ok === false ? "failed" : "copied")
-      if (ok === false) return
-    } catch {
-      try { original() } catch { return }
-      setCopyState("failed")
-    }
-    if (copyTimer.current) clearTimeout(copyTimer.current)
-    copyTimer.current = setTimeout(() => {
-      try { original(); setCopyState("idle") } catch {}
-    }, 2_000)
-  }
-
-  return { copyState, runCopy }
 }
 
 function MessageBlockSheetContent({

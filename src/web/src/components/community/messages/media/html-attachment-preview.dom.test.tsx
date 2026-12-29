@@ -1374,7 +1374,14 @@ describe("HTML preview full message compositions", () => {
     resolveDownload(new Response(oversizedHtml, { status: 200 }))
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(paneView.getByRole("button", { name: "Download" })).toBeInTheDocument()
+
+    // Unmounting while a clipboard write is pending ignores late rejections cleanly
+    let rejectLateCopy!: (err: Error) => void
+    writeText.mockImplementationOnce(() => new Promise<void>((_res, rej) => { rejectLateCopy = rej }))
+    fireEvent.click(paneView.getByRole("button", { name: "Copy" }))
     paneView.unmount()
+    rejectLateCopy(new Error("late failure"))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     hostView.unmount()
   })
 

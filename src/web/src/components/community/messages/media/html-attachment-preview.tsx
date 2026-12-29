@@ -72,7 +72,7 @@ import {
 } from "../markdown/message-block-action-bar"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { MessageBlockFullscreenModal } from "../markdown/message-block-fullscreen-modal"
-import { useCopyFeedback } from "./message-block-sheet-shell"
+import { useCopyFeedback } from "@/hooks/community/use-copy-feedback"
 
 const MAX_FULLSCREEN_HTML_PREVIEW_HEIGHT = 20_000
 const MIN_FULLSCREEN_HTML_PREVIEW_HEIGHT = 80
