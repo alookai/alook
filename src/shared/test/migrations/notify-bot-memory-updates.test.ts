@@ -13,17 +13,17 @@ import {
 } from "../../src/db/queries/community/user-profile"
 import { createMigratedDb, createMigratedSqlite } from "../helpers/migrated-db"
 
-const migration0184 = readFileSync(
-  new URL("../../../web/migrations/0184_notify_bot_memory_updates.sql", import.meta.url),
+const migration0185 = readFileSync(
+  new URL("../../../web/migrations/0185_notify_bot_memory_updates.sql", import.meta.url),
   "utf8",
 )
 
-describe("community_user_profile notify_bot_memory_updates migration 0184", () => {
+describe("community_user_profile notify_bot_memory_updates migration 0185", () => {
   let sqlite: Sqlite.Database
   let db: Database
 
   beforeEach(() => {
-    sqlite = createMigratedSqlite({ throughMigration: "0183_community_server_badge.sql" })
+    sqlite = createMigratedSqlite({ throughMigration: "0184_community_user_feedback.sql" })
     sqlite.exec(`
       INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt, discriminator)
       VALUES
@@ -32,7 +32,7 @@ describe("community_user_profile notify_bot_memory_updates migration 0184", () =
       INSERT INTO community_user_profile (user_id, about_me, banner_color, status_emoji, status_text)
       VALUES ('u_existing', 'Keep bio', '#112233', '🎧', 'Vibing');
     `)
-    sqlite.exec(migration0184)
+    sqlite.exec(migration0185)
     db = drizzle(sqlite) as unknown as Database
   })
 
