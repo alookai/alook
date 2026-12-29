@@ -1,9 +1,25 @@
 import { createRef, type ReactElement } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { toast } from "sonner"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, render, waitFor } from "@/test/react-dom-harness"
 import { Composer, type ComposerHandle, type ComposerProps } from "./composer"
 import { ComposerStaticShell } from "./composer-static-shell"
+import { ConversationActivityContext } from "@/contexts/view-activity"
+import { DesktopPaneItemContext } from "@/contexts/community/desktop-pane-context"
+import { DesktopSlotContext } from "@/contexts/community/desktop-tabs"
+import * as clipboard from "@/lib/clipboard"
+import * as communityDbProjections from "@/lib/community-db/projections"
+import {
+  clearComposerDraft,
+  flushComposerDraft,
+  readComposerDraft,
+} from "@/lib/community/messages/composer-draft"
+import {
+  channelIdFromDraftKey,
+  getActiveSlotComposer,
+  registerSlotComposer,
+} from "@/lib/community/messages/slot-composer"
 import { tid } from "@/lib/community/testids"
 
 function renderWithQueryClient(ui: ReactElement) {
@@ -151,5 +167,93 @@ describe("Composer deferred mobile mount", () => {
     expect(inertInlineBase.querySelectorAll(':scope > [data-slot="button"][data-variant="ghost"]')).toHaveLength(0)
     expect(inertInlineBase.querySelector('[data-slot="button"][data-variant="default"][data-composer-send-size="default"]')).not.toBeNull()
     inertInline.unmount()
+  })
+
+  it("registers active slot composer, ignores inactive/sidepane composers, and copies on abandon", async () => {
+    for (const [k, exp] of [
+      ["srv_1/ch_1", "ch_1"], ["dm/dm_1", "dm_1"], ["task/t_1", null], ["inbox/dm_1", null], [undefined, null],
+    ] as const) expect(channelIdFromDraftKey(k)).toBe(exp)
+    const unsubA = registerSlotComposer("slot_lifo", { channelId: "ch_a", insertQuote: () => true })
+    const unsubB = registerSlotComposer("slot_lifo", { channelId: null, insertQuote: () => true })
+    expect(getActiveSlotComposer("slot_lifo")?.channelId).toBeNull()
+    unsubB()
+    expect(getActiveSlotComposer("slot_lifo")?.channelId).toBe("ch_a")
+    unsubA()
+    expect(getActiveSlotComposer("slot_lifo")).toBeNull()
+
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 1)
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
+    vi.spyOn(communityDbProjections, "useOptionalCommunityDbRegistry").mockReturnValue(
+      { accountId: "acct_test" } as ReturnType<typeof communityDbProjections.useOptionalCommunityDbRegistry>,
+    )
+    const copySpy = vi.spyOn(clipboard, "copyTextWithFeedback").mockResolvedValue(true)
+    const [scopedKey, slot, onDraftChange, onDirty] = ["acct_test:srv_1/ch_cold", "slot_p16", vi.fn(), vi.fn()]
+    clearComposerDraft(scopedKey)
+    const inSlot = (el: ReactElement) => renderWithQueryClient(
+      <DesktopSlotContext.Provider value={slot}>{el}</DesktopSlotContext.Provider>,
+    )
+    const mkQuote = (preview: string, quotedText: string, messageId: string | null) =>
+      ({ kind: "html" as const, preview, quotedText, messageId })
+
+    const view = inSlot(
+      <Composer {...baseProps({ deferEditorMount: true, draftKey: "srv_1/ch_cold", onDraftChange, onDirty })} />,
+    )
+    expect(view.getByTestId(tid.composerInput).querySelector('[contenteditable="true"]')).toBeNull()
+    const registered = getActiveSlotComposer(slot)
+    expect(registered?.channelId).toBe("ch_cold")
+    let dispatched = false
+    act(() => {
+      dispatched = registered?.insertQuote(
+        mkQuote("1 note · overview.html", "Notes on `attachment:a1`\n1. `<button>` `#go` — Fix", "m1"),
+      ) ?? false
+    })
+    expect(dispatched).toBe(true)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-quote-preview="1 note · overview.html"]')).not.toBeNull()
+    })
+    flushComposerDraft(scopedKey)
+    expect(onDirty).toHaveBeenCalledWith(true)
+    expect(onDraftChange).toHaveBeenCalled()
+    expect(JSON.stringify(readComposerDraft(scopedKey))).toContain("1 note · overview.html")
+    clearComposerDraft(scopedKey)
+    view.unmount()
+
+    const bgView = inSlot(
+      <>
+        <ConversationActivityContext.Provider value={false}>
+          <Composer {...baseProps({ deferEditorMount: true, draftKey: "srv_1/ch_bg" })} />
+        </ConversationActivityContext.Provider>
+        <DesktopPaneItemContext.Provider value={{ active: true, close: () => {}, guard: () => () => {} }}>
+          <Composer {...baseProps({ deferEditorMount: true, draftKey: "srv_1/ch_side" })} />
+        </DesktopPaneItemContext.Provider>
+      </>,
+    )
+    expect(getActiveSlotComposer(slot)).toBeNull()
+    bgView.unmount()
+
+    const inboxView = inSlot(
+      <>
+        <Composer {...baseProps({ deferEditorMount: true, draftKey: "srv_1/ch_primary" })} />
+        <Composer {...baseProps({ deferEditorMount: true, draftKey: "inbox/dm_bob", disableSlotQuoteTarget: true })} />
+      </>,
+    )
+    expect(getActiveSlotComposer(slot)?.channelId).toBe("ch_primary")
+    inboxView.unmount()
+
+    const toastOk = vi.spyOn(toast, "success").mockImplementation(() => "")
+    const toastErr = vi.spyOn(toast, "error").mockImplementation(() => "")
+    const abandonView = inSlot(<Composer {...baseProps({ deferEditorMount: true, draftKey: "srv_1/ch_abandon" })} />)
+    act(() => {
+      getActiveSlotComposer(slot)?.insertQuote(
+        mkQuote("1 note · lost.html", "Notes on `attachment:lost`\n1. `<div>` `#x` — Keep", null),
+      )
+      abandonView.unmount()
+    })
+    expect(copySpy).toHaveBeenCalledWith("Notes on `attachment:lost`\n1. `<div>` `#x` — Keep", expect.any(Object))
+    const copyOpts = copySpy.mock.calls.at(-1)?.[1]
+    copyOpts?.onSuccess?.()
+    copyOpts?.onError?.(new Error("clipboard denied"))
+    expect(toastOk).toHaveBeenCalledWith("Copied notes to clipboard")
+    expect(toastErr).toHaveBeenCalledWith("Couldn't copy notes")
   })
 })

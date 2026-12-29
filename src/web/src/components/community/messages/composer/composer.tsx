@@ -1,10 +1,22 @@
 "use client"
 
-import { createElement, forwardRef, memo, useImperativeHandle, useRef, type RefObject } from "react"
+import {
+  createElement, forwardRef, memo, useCallback, useImperativeHandle, useRef, type RefObject,
+} from "react"
 import { isMobile } from "@alook/shared"
+import { toast } from "sonner"
+import { useDesktopPaneItem } from "@/contexts/community/desktop-pane-context"
+import { useDesktopSlotId } from "@/contexts/community/desktop-tabs"
+import { useConversationActivity } from "@/contexts/view-activity"
 import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useDeferredHandleReplay, useDeferredMount } from "@/hooks/use-deferred-mount"
+import { copyTextWithFeedback } from "@/lib/clipboard"
+import {
+  channelIdFromDraftKey,
+  useRegisterSlotComposer,
+} from "@/lib/community/messages/slot-composer"
+import type { ComposerQuoteInput } from "@/lib/community/messages/message-selection-quote"
 import { notifyAutoReloadBlockerChanged } from "@/lib/service-worker/auto-reload-guard"
 import { tid } from "@/lib/community/testids"
 import type { SendAttachment } from "@/lib/community/models/message"
@@ -86,15 +98,51 @@ const deferredComposerShell = forwardRef<
 })
 deferredComposerShell.displayName = "DeferredComposerShell"
 
+function fallbackCopyQuote(quote: ComposerQuoteInput): void {
+  const what = quote.kind === "html" ? "notes" : "quote"
+  void copyTextWithFeedback(quote.quotedText, {
+    onSuccess: () => toast.success(`Copied ${what} to clipboard`),
+    onError: () => toast.error(`Couldn't copy ${what}`),
+  })
+}
+
 export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
   function Composer(props, ref) {
     const shouldDefer = Boolean(props.deferEditorMount) && !props.replyingTo
     const { mounted, focusRequested, activateNow } = useDeferredMount(shouldDefer, props.deferEditorDelayMs ?? 0)
     const activeHandleRef = useRef<ComposerHandle | null>(null)
     const pendingActionsRef = useRef<PendingComposerAction[]>([])
+    const pendingQuotesRef = useRef<ComposerQuoteInput[]>([])
     const editorReadyRef = useRef(false)
     const hasReplyTarget = Boolean(props.replyingTo)
     useAutoReloadBlocker(() => (mounted && !editorReadyRef.current) || pendingActionsRef.current.length > 0 || hasReplyTarget)
+
+    const drainPendingQuotes = useCallback(() => {
+      for (const quote of pendingQuotesRef.current.splice(0)) fallbackCopyQuote(quote)
+    }, [])
+
+    const insertQuote = useCallback((quote: ComposerQuoteInput): boolean => {
+      if (activeHandleRef.current && editorReadyRef.current) return activeHandleRef.current.insertQuote(quote)
+      pendingQuotesRef.current.push(quote)
+      pendingActionsRef.current.push((handle) => {
+        const idx = pendingQuotesRef.current.indexOf(quote)
+        if (idx < 0) return
+        pendingQuotesRef.current.splice(idx, 1)
+        if (!handle.insertQuote(quote)) fallbackCopyQuote(quote)
+      })
+      notifyAutoReloadBlockerChanged()
+      activateNow(true)
+      return true
+    }, [activateNow])
+
+    const active = useConversationActivity()
+    const inSidePane = Boolean(useDesktopPaneItem())
+    const slotId = useDesktopSlotId()
+    const canAcceptSlotQuotes =
+      active && !inSidePane && !props.disableSlotQuoteTarget && props.mode !== "forumThreadBody"
+    useRegisterSlotComposer(
+      slotId, canAcceptSlotQuotes, channelIdFromDraftKey(props.draftKey), insertQuote, drainPendingQuotes,
+    )
 
     useImperativeHandle(
       ref,
@@ -112,7 +160,7 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
           focusEditor: () => invokeOrQueue((handle) => handle.focusEditor(), true),
           insertTextAtCaret: (text) => invokeOrQueue((handle) => handle.insertTextAtCaret(text), true),
           insertMentionAtCaret: (mention) => invokeOrQueue((handle) => handle.insertMentionAtCaret(mention), true),
-          insertQuote: (quote) => invokeOrQueue((handle) => handle.insertQuote(quote), true),
+          insertQuote,
           submitNow: () => invokeOrQueue((handle) => handle.submitNow(), false),
           resetAfterSubmit: (options) => invokeOrQueue((handle) => handle.resetAfterSubmit(options), false),
           restoreDraft: (text, attachments) => invokeOrQueue((handle) => handle.restoreDraft(text, attachments), false),
@@ -128,7 +176,7 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
           },
         }
       },
-      [activateNow],
+      [activateNow, insertQuote],
     )
 
     if (!mounted) {

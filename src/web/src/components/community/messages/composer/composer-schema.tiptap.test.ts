@@ -1,4 +1,5 @@
 import { createRequire } from "node:module"
+import { MAX_MESSAGE_CONTENT_LENGTH } from "@alook/shared"
 import { Editor } from "@tiptap/react"
 import { DOMParser as PMDOMParser, Slice } from "@tiptap/pm/model"
 import { afterEach, describe, expect, it } from "vitest"
@@ -479,5 +480,33 @@ describe("composer dual doc predicates", () => {
     expect(serializeComposerDocument(multiline)).toBe(
       "> /Alook#5620/general#6\n> line one\n> line two\n\nTrailing note",
     )
+  })
+
+  it("keeps 20 long html quoteChip notes + user text within backend message limit", () => {
+    const serializeQuote = (quote: Parameters<typeof insertQuoteChip>[1], trailing?: string) => {
+      const ed = createComposerEditor()
+      expect(insertQuoteChip(ed, quote)).toBe(true)
+      if (trailing) ed.commands.insertContent({ type: "text", text: trailing })
+      return serializeComposerDocument(ed)
+    }
+
+    const html = serializeQuote({
+      messageId: null, kind: "html", preview: "10 notes · report.html",
+      quotedText: `Notes on \`attachment:att_1\`\n${"a".repeat(2_400)}`,
+    })
+    expect(html).toBe(`> Notes on \`attachment:att_1\`\n> ${"a".repeat(2_400)}`)
+
+    const twentyNotes = Array.from({ length: 20 }, (_, i) => `${i + 1}. \`<div>\` — ${"b".repeat(220)}`).join("\n")
+    const overCap = serializeQuote(
+      { messageId: null, kind: "html", preview: "20 notes · huge.html", quotedText: `Notes on \`a\`\n${twentyNotes}` },
+      "Please review all 20 UI adjustments above.",
+    )
+    expect(overCap.length).toBeLessThanOrEqual(MAX_MESSAGE_CONTENT_LENGTH)
+    expect(overCap).toContain("…\n\nPlease review all 20 UI adjustments above.")
+
+    const text = serializeQuote({
+      messageId: "m1", kind: "text", preview: "Long text", quotedText: "x".repeat(1_500),
+    })
+    expect(text).toBe(`> ${"x".repeat(999)}…`)
   })
 })

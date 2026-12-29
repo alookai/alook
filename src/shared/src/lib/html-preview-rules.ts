@@ -1,6 +1,6 @@
 export const MAX_HTML_PREVIEW_BYTES = 2 * 1024 * 1024
 export const HTML_PREVIEW_MARKER = "[alook-html-preview]"
-export const HTML_PREVIEW_SANDBOX_VERSION = "63bd25ccf888e3a0"
+export const HTML_PREVIEW_SANDBOX_VERSION = "fed6e5e6261e510a"
 export const MAX_GENUI_BYTES = 256 * 1024
 export const GENUI_PREVIEW_MARKER = "[alook-ui]"
 

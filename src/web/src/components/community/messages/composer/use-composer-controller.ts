@@ -530,7 +530,7 @@ export function useComposerController(
       unsubscribePrefill()
       flushComposerDraft(draftKey)
     }
-  }, [draftKey, editor, isForumThreadBody, resetPopups, suppressSuggestions, syncDocState])
+  }, [draftKey, editor, isForumThreadBody, protocol, resetPopups, suppressSuggestions, syncDocState])
 
   const previousPendingCountRef = useRef(pendingFiles.length)
   useEffect(() => {
@@ -649,10 +649,20 @@ export function useComposerController(
       }
     },
     insertQuote: (quote) => {
-      if (!protocol.get().active || !editor) return
+      if (!protocol.get().active || !editor || editor.isDestroyed) return false
+      let inserted = false
       suppressSuggestions(() => {
-        insertQuoteChip(editor, quote)
+        inserted = insertQuoteChip(editor, quote)
       })
+      if (!inserted) return false
+      syncDocState(editor)
+      emitDirtyTransition(editor)
+      latestRef.current.onDraftChange?.()
+      const activeDraftKey = protocol.get().draftKey
+      if (activeDraftKey && !latestRef.current.isForumThreadBody) {
+        scheduleComposerDraftWrite(activeDraftKey, editor.getJSON())
+      }
+      return true
     },
     submitNow: () => {
       send()
@@ -698,7 +708,10 @@ export function useComposerController(
       pickerKeyboard.prepare(input)
       input.click()
     },
-  }), [clearPendingFiles, clearTypingTimer, editor, fileInputRef, isComposingAtom, pickerKeyboard, protocol, resetPopups, send, suppressSuggestions, syncDocState])
+  }), [
+    clearPendingFiles, clearTypingTimer, editor, emitDirtyTransition, fileInputRef,
+    isComposingAtom, pickerKeyboard, protocol, resetPopups, send, suppressSuggestions, syncDocState,
+  ])
 
   useEffect(() => {
     if (!active || !autoFocus || !editor || isForumThreadBody || editor.isFocused) return

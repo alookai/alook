@@ -56,7 +56,7 @@ function isSafeRelativeMessageLinkHref(href: string | undefined): href is string
   return pathname !== null && isCommunityRoutePath(pathname) && !isPreviewRoutePath(pathname)
 }
 
-export function isBlockedMessageNavigationHref(href: string | undefined): boolean {
+function isBlockedMessageNavigationHref(href: string | undefined): boolean {
   if (!href) return false
   const trimmed = href.trim()
   if (!trimmed || CONTROL_CHARACTERS.test(trimmed)) return false
@@ -166,4 +166,33 @@ export function openExternalLink(
     onError()
   }
   return Promise.resolve()
+}
+
+export type ExternalLinkClickEvent = {
+  defaultPrevented: boolean
+  preventDefault: () => void
+  stopPropagation: () => void
+}
+
+export function handleMessageExternalLinkClick(
+  event: ExternalLinkClickEvent,
+  href: string | undefined,
+  options: {
+    tauri?: boolean
+    openUrl?: ExternalOpenUrl | null
+    onError?: () => void
+  } = {},
+): Promise<void> | null {
+  if (event.defaultPrevented) return null
+  if (isBlockedMessageNavigationHref(href)) {
+    event.preventDefault()
+    event.stopPropagation()
+    return null
+  }
+  const tauri = options.tauri ?? isTauri()
+  if (!tauri || !isAllowedExternalLinkUrl(href)) return null
+
+  event.preventDefault()
+  event.stopPropagation()
+  return openExternalLink(href, { tauri: true, openUrl: options.openUrl, onError: options.onError })
 }

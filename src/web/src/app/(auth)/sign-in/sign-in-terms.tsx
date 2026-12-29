@@ -1,7 +1,7 @@
 "use client"
 
 import * as m from "#paraglide/messages"
-import { handleMessageExternalLinkClick } from "@/components/community/messages/markdown/message-external-link"
+import { handleMessageExternalLinkClick } from "@/lib/external-link"
 
 export function SignInTermsNotice() {
   const linkClass =

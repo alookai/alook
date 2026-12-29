@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
+import { tauriInvoke } from "@alook/shared/mode"
+import { analyticsNowMs, trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { HTML_PREVIEW_THEME_VARIABLES } from "@/lib/community/media/html-preview-policy"
 import {
   parseHtmlPreviewSelectionPayload,
   type IframeSelectionReport,
 } from "@/lib/community/messages/message-selection-quote"
+import { isOutdatedNativeError } from "@/lib/community/native-error"
 import { readComputedEmbedTheme } from "@/lib/theme/embed-theme"
 import { THEME_PACK_CHANGE_EVENT, type ThemePackId } from "@/lib/theme/registry"
 import { isThemeViewTransitionActive } from "@/lib/theme/registry-core"
@@ -19,8 +22,7 @@ const htmlPreviewMessageListeners = new Set<FrameMessageListener>()
 
 function dispatchHtmlPreviewMessage(event: MessageEvent<unknown>) {
   if (
-    event.origin !== "null"
-    || typeof event.data !== "object"
+    typeof event.data !== "object"
     || event.data === null
     || !("type" in event.data)
   ) {
@@ -46,6 +48,56 @@ function subscribeHtmlPreviewMessage(listener: FrameMessageListener): () => void
 }
 
 type HtmlPreviewColorScheme = "dark" | "light"
+export type HtmlPreviewAnnotatePick = {
+  id: number
+  tag: string
+  selector: string
+  text: string
+  components?: string
+  source?: string
+}
+type HtmlPreviewAnnotatePins = { ids: readonly number[]; activeId: number | null }
+export type HtmlPreviewAnnotateBindings = {
+  annotating: boolean
+  annotatePins: HtmlPreviewAnnotatePins
+  onAnnotatePick: (pick: HtmlPreviewAnnotatePick) => void
+  onAnnotateEscape: () => void
+  onAnnotateReset: () => void
+}
+type AnnotateBridgeOptions = Partial<HtmlPreviewAnnotateBindings> & {
+  onFrameNavigate?: (path: string) => void
+  expectedOrigin?: string
+  targetOrigin?: string
+  bridgeToken?: string | null
+  skipReadyTimeout?: boolean
+}
+
+export function cleanAnnotateField(raw: unknown, maxLen: number): string {
+  return typeof raw === "string"
+    ? raw.slice(0, maxLen * 4).replace(/\p{Cc}+/gu, " ").replace(/\s+/g, " ").trim().slice(0, maxLen)
+    : ""
+}
+
+function cleanFramePath(raw: unknown): string | null {
+  if (typeof raw !== "string") return null
+  const trimmed = raw.slice(0, 1024).trim()
+  return trimmed.startsWith("/") && !/^\/[/\\]/.test(trimmed) && !/\p{Cc}/u.test(trimmed)
+    ? trimmed.slice(0, 512) : null
+}
+
+function parseHtmlPreviewAnnotatePick(data: Record<string, unknown>): HtmlPreviewAnnotatePick | null {
+  if (typeof data.id !== "number" || !Number.isInteger(data.id) || data.id <= 0) return null
+  const tag = cleanAnnotateField(data.tag, 32).toLowerCase()
+  const selector = cleanAnnotateField(data.selector, 200)
+  if (!tag || !selector) return null
+  const components = cleanAnnotateField(data.components, 200)
+  const source = cleanAnnotateField(data.source, 200)
+  return {
+    id: data.id, tag, selector, text: cleanAnnotateField(data.text, 160),
+    ...(components ? { components } : {}),
+    ...(source ? { source } : {}),
+  }
+}
 
 function parseHtmlPreviewColorScheme(value: unknown): HtmlPreviewColorScheme | null {
   return value === "dark" || value === "light" ? value : null
@@ -73,24 +125,33 @@ export function useHtmlPreviewBridge({
   onError,
   onSelectionChange,
   onSelectionClear,
+  ...annotate
 }: {
   mounted: boolean
   frameUrl?: string | null
   frameRef: RefObject<HTMLIFrameElement | null>
-  resolvedTheme: string | undefined
+  resolvedTheme?: string
   themeRevisionKey?: string
-  fontSheet: string | undefined
+  fontSheet?: string
   warm?: boolean
   sandboxMode?: boolean
   renderHtml?: string | null
   onSandboxUnavailable?: () => void
-  recordHeight: (height: number, naturalHeight?: number) => void
-  reportScrollMetrics: (metrics: HtmlPreviewScrollMetrics) => void
+  recordHeight?: (height: number, naturalHeight?: number) => void
+  reportScrollMetrics?: (metrics: HtmlPreviewScrollMetrics) => void
   onReady?: () => void
   onError?: () => void
   onSelectionChange?: (report: IframeSelectionReport) => void
   onSelectionClear?: (frame: HTMLIFrameElement) => void
-}) {
+} & AnnotateBridgeOptions) {
+  const {
+    annotating = false,
+    annotatePins,
+    expectedOrigin = "null",
+    targetOrigin = "*",
+    bridgeToken = null,
+    skipReadyTimeout = false,
+  } = annotate
   const active = mounted && Boolean(frameUrl)
   const [prevSession, setPrevSession] = useState({ active, frameUrl, sandboxMode })
   const [bridgeState, setBridgeState] = useState<{
@@ -128,8 +189,12 @@ export function useHtmlPreviewBridge({
   const renderHtmlSentRef = useRef(false)
   const sandboxFallbackTriggeredRef = useRef(false)
   const shellFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const clearLoadTimersRef = useRef<(() => void) | null>(null)
   const sentFontSheetRef = useRef<string | undefined>(undefined)
   const warmOnLoadRef = useRef(warmOnLoad)
+  const annotateRef = useRef({
+    ...annotate, annotating, expectedOrigin, targetOrigin, bridgeToken, skipReadyTimeout,
+  })
   const latestRef = useRef({
     resolvedTheme,
     fontSheet,
@@ -144,6 +209,9 @@ export function useHtmlPreviewBridge({
   })
   useLayoutEffect(() => {
     warmOnLoadRef.current = warmOnLoad
+    annotateRef.current = {
+      ...annotate, annotating, expectedOrigin, targetOrigin, bridgeToken, skipReadyTimeout,
+    }
     latestRef.current = {
       resolvedTheme,
       fontSheet,
@@ -168,7 +236,37 @@ export function useHtmlPreviewBridge({
     onError,
     onSelectionChange,
     onSelectionClear,
+    annotate,
+    annotating,
+    expectedOrigin,
+    targetOrigin,
+    bridgeToken,
+    skipReadyTimeout,
   ])
+
+  const nudgeRafRef = useRef<number | null>(null)
+  const nudgedFrameRef = useRef<HTMLIFrameElement | null>(null)
+  const clearNudgedFrame = useCallback(() => {
+    if (!nudgedFrameRef.current) return
+    nudgedFrameRef.current.style.transform = ""
+    nudgedFrameRef.current = null
+  }, [])
+  const postToFrame = useCallback((message: Record<string, unknown>) => {
+    const { targetOrigin: destOrigin, bridgeToken: token } = annotateRef.current
+    const frame = frameRef.current
+    frame?.contentWindow?.postMessage(token !== null ? { ...message, bridgeToken: token } : message, destOrigin)
+    if (!frame || typeof requestAnimationFrame !== "function") return
+    if (nudgedFrameRef.current !== frame) clearNudgedFrame()
+    nudgedFrameRef.current = frame
+    frame.style.transform = "translateZ(0)"
+    if (nudgeRafRef.current !== null) cancelAnimationFrame(nudgeRafRef.current)
+    nudgeRafRef.current = requestAnimationFrame(() => {
+      nudgeRafRef.current = requestAnimationFrame(() => {
+        nudgeRafRef.current = null
+        clearNudgedFrame()
+      })
+    })
+  }, [clearNudgedFrame, frameRef])
 
   const clearShellFallbackTimer = useCallback(() => {
     if (shellFallbackTimerRef.current !== null) {
@@ -194,6 +292,7 @@ export function useHtmlPreviewBridge({
   }, [frameRef, sandboxMode])
 
   const postTheme = useCallback(() => {
+    if (annotateRef.current.expectedOrigin !== "null") return
     const contentWindow = frameRef.current?.contentWindow
     if (!contentWindow) return
     const embed = readComputedEmbedTheme(
@@ -275,9 +374,26 @@ export function useHtmlPreviewBridge({
         setBridgeState((prev) => (prev.attempt === attempt ? { ...prev, status: "error" } : prev))
       }
     }, 15_000)
+    if (skipReadyTimeout) clearTimeout(timeout)
+    clearLoadTimersRef.current = () => {
+      clearTimeout(timeout)
+      clearWarmSpinnerTimer()
+    }
     const unsubscribeMessage = subscribeHtmlPreviewMessage((event) => {
-      if (timedOut || !frameRef.current?.contentWindow || event.source !== frameRef.current.contentWindow) return
+      const ann = annotateRef.current
+      if (
+        timedOut
+        || event.origin !== ann.expectedOrigin
+        || !frameRef.current?.contentWindow
+        || event.source !== frameRef.current.contentWindow
+      ) return
       const data = event.data as Record<string, unknown>
+      if (ann.bridgeToken !== null && data.bridgeToken !== ann.bridgeToken) return
+      if (data.type === "alook-html-annotate-nav") {
+        const navPath = cleanFramePath(data.path)
+        if (navPath) ann.onFrameNavigate?.(navPath)
+        return
+      }
       if (sandboxMode && data.type === "alook-html-shell-ready") {
         clearShellFallbackTimer()
         shellReadyRef.current = true
@@ -325,16 +441,29 @@ export function useHtmlPreviewBridge({
         }
       }
       if (data.type === "alook-html-ready") {
+        const wasReady = readyRef.current
+        const skipTheme = ann.expectedOrigin !== "null"
         clearTimeout(timeout)
         clearWarmSpinnerTimer()
         clearShellFallbackTimer()
         readyRef.current = true
         shellReadyRef.current = true
         frameListeningRef.current = true
+        if (skipTheme) themeAppliedRef.current = true
+        if (wasReady) ann.onAnnotateReset?.()
+        const navPath = cleanFramePath(data.path)
+        if (navPath) ann.onFrameNavigate?.(navPath)
         latestRef.current.onReady?.()
-        setBridgeState((prev) => (prev.attempt === attempt ? { ...prev, status: "ready" } : prev))
-        postTheme()
-        if (!themeAppliedRef.current && revealFallbackTimer === null) {
+        setBridgeState((prev) => (
+          prev.attempt === attempt ? { ...prev, status: "ready", ...(skipTheme ? { themeApplied: true } : {}) } : prev
+        ))
+        if (!skipTheme) postTheme()
+        if (ann.annotating) {
+          postToFrame({ type: "alook-html-annotate-mode", enabled: true })
+          const pins = !wasReady ? ann.annotatePins : undefined
+          if (pins) postToFrame({ type: "alook-html-annotate-pins", ids: pins.ids, activeId: pins.activeId })
+        }
+        if (!skipTheme && !themeAppliedRef.current && revealFallbackTimer === null) {
           revealFallbackTimer = setTimeout(() => {
             revealFallbackTimer = null
             if (themeAppliedRef.current) return
@@ -358,7 +487,7 @@ export function useHtmlPreviewBridge({
           && data.naturalHeight > 0
           ? data.naturalHeight
           : undefined
-        latestRef.current.recordHeight(data.height, naturalHeight)
+        latestRef.current.recordHeight?.(data.height, naturalHeight)
       }
       if (
         data.type === "alook-html-scroll"
@@ -369,11 +498,21 @@ export function useHtmlPreviewBridge({
         && Number.isFinite(data.scrollHeight)
         && Number.isFinite(data.clientHeight)
       ) {
-        latestRef.current.reportScrollMetrics({
+        latestRef.current.reportScrollMetrics?.({
           scrollTop: data.scrollTop,
           scrollHeight: data.scrollHeight,
           clientHeight: data.clientHeight,
         })
+      }
+      if (readyRef.current && ann.annotating) {
+        if (data.type === "alook-html-annotate-pick") {
+          const pick = parseHtmlPreviewAnnotatePick(data)
+          const navPath = cleanFramePath(data.path)
+          if (navPath) ann.onFrameNavigate?.(navPath)
+          if (pick) ann.onAnnotatePick?.(pick)
+        } else if (data.type === "alook-html-annotate-escape") {
+          ann.onAnnotateEscape?.()
+        }
       }
       if (data.type === "alook-html-selection" && readyRef.current) {
         const parsed = parseHtmlPreviewSelectionPayload(data)
@@ -405,16 +544,28 @@ export function useHtmlPreviewBridge({
       clearWarmSpinnerTimer()
       clearRevealFallback()
       clearShellFallbackTimer()
+      clearLoadTimersRef.current = null
       clearHostedSelection()
       if (themeFrame) cancelAnimationFrame(themeFrame)
+      if (nudgeRafRef.current !== null) {
+        cancelAnimationFrame(nudgeRafRef.current)
+        nudgeRafRef.current = null
+      }
+      if (lastFrame) lastFrame.style.transform = ""
+      clearNudgedFrame()
       unsubscribeMessage()
     }
   }, [
     active,
     attempt,
     frameUrl,
+    expectedOrigin,
+    bridgeToken,
+    skipReadyTimeout,
     frameRef,
     postTheme,
+    postToFrame,
+    clearNudgedFrame,
     sandboxMode,
     clearShellFallbackTimer,
     triggerSandboxFallback,
@@ -428,7 +579,7 @@ export function useHtmlPreviewBridge({
   }, [active, attempt, frameUrl, sandboxMode, renderHtml, trySendRenderHtml])
 
   useEffect(() => {
-    if (!active || !frameListeningRef.current) return
+    if (!active || !frameListeningRef.current || expectedOrigin !== "null") return
     let pendingFrame: number | null = null
     const schedulePostTheme = () => {
       if (pendingFrame !== null) return
@@ -456,7 +607,16 @@ export function useHtmlPreviewBridge({
       if (pendingFrame !== null) cancelAnimationFrame(pendingFrame)
       window.removeEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
     }
-  }, [active, resolvedTheme, themeRevisionKey, fontSheet, postTheme])
+  }, [active, resolvedTheme, themeRevisionKey, fontSheet, expectedOrigin, postTheme])
+
+  useEffect(() => {
+    if (active && frameListeningRef.current) postToFrame({ type: "alook-html-annotate-mode", enabled: annotating })
+  }, [active, annotating, postToFrame])
+
+  useEffect(() => {
+    if (!active || !frameListeningRef.current || !annotatePins) return
+    postToFrame({ type: "alook-html-annotate-pins", ids: annotatePins.ids, activeId: annotatePins.activeId })
+  }, [active, annotatePins, postToFrame])
 
   const handleFrameLoad = useCallback(() => {
     if (sandboxMode && !shellReadyRef.current && !readyRef.current) {
@@ -465,12 +625,21 @@ export function useHtmlPreviewBridge({
       shellFallbackTimerRef.current = setTimeout(triggerSandboxFallback, SANDBOX_SHELL_POST_LOAD_TIMEOUT_MS)
       return
     }
+    if (annotateRef.current.skipReadyTimeout && !readyRef.current) {
+      clearLoadTimersRef.current?.()
+      const skipTheme = annotateRef.current.expectedOrigin !== "null"
+      if (skipTheme) themeAppliedRef.current = true
+      setBridgeState((prev) => (
+        prev.status === "loading" ? { ...prev, status: "ready", ...(skipTheme ? { themeApplied: true } : {}) } : prev
+      ))
+    }
     if (!themeAppliedRef.current) {
       postTheme()
     }
   }, [clearShellFallbackTimer, frameRef, postTheme, sandboxMode, triggerSandboxFallback])
 
   const retry = useCallback(() => {
+    annotateRef.current.onAnnotateReset?.()
     setBridgeState((prev) => ({
       attempt: prev.attempt + 1,
       status: "loading",
@@ -494,4 +663,75 @@ export function useHtmlPreviewBridge({
     error,
     retry,
   }
+}
+
+export type LocalPreviewSession = {
+  sessionId: string
+  proxyUrl: string
+  proxyOrigin: string
+  targetUrl: string
+  bridgeToken: string
+}
+type LocalPreviewState = {
+  status: "idle" | "loading" | "ready" | "error"
+  session: LocalPreviewSession | null
+  errorKind: "limit" | "unreachable" | null
+}
+const SESSION_LIMIT_RE = /max\s+\d+|too many|session limit/i
+const IDLE_LOCAL: LocalPreviewState = { status: "idle", session: null, errorKind: null }
+const LOADING_LOCAL: LocalPreviewState = { status: "loading", session: null, errorKind: null }
+const closeLocal = (sessionId: string) =>
+  void tauriInvoke<void>("local_preview_close", { sessionId }).catch(() => undefined)
+
+export function useLocalPreviewSession(
+  targetUrl: string,
+  attempt: number,
+  enabled: boolean,
+  onUnsupported: () => void,
+): LocalPreviewState {
+  const requestKey = `${targetUrl}\0${attempt}`
+  const [settled, setSettled] = useState<{ key: string; state: LocalPreviewState } | null>(null)
+  const onUnsupportedRef = useRef(onUnsupported)
+  useLayoutEffect(() => {
+    onUnsupportedRef.current = onUnsupported
+  }, [onUnsupported])
+
+  useEffect(() => {
+    if (!enabled) return
+    let cancelled = false
+    let activeSessionId: string | null = null
+    const startedAt = analyticsNowMs()
+    const track = (outcome: "ok" | "cancelled" | "error", errorCode?: string) => trackAnalyticsEvent({
+      kind: "operation", name: "local_preview.open", surface: "local_preview", outcome,
+      durationMs: Math.max(0, Math.round(analyticsNowMs() - startedAt)),
+      ...(errorCode ? { errorCode } : {}),
+    })
+    void tauriInvoke<LocalPreviewSession>("local_preview_open", { targetUrl }).then(
+      (session) => {
+        if (cancelled) return closeLocal(session.sessionId)
+        activeSessionId = session.sessionId
+        track("ok")
+        setSettled({ key: requestKey, state: { status: "ready", session, errorKind: null } })
+      },
+      (error: unknown) => {
+        if (cancelled) return
+        if (isOutdatedNativeError(error)) {
+          track("cancelled", "outdated_native")
+          onUnsupportedRef.current()
+          return
+        }
+        const msg = typeof error === "string" ? error : error instanceof Error ? error.message : ""
+        const errorKind = SESSION_LIMIT_RE.test(msg) ? "limit" : "unreachable"
+        track("error", errorKind === "limit" ? "session_limit" : "open_failed")
+        setSettled({ key: requestKey, state: { status: "error", session: null, errorKind } })
+      },
+    )
+    return () => {
+      cancelled = true
+      if (activeSessionId) closeLocal(activeSessionId)
+      activeSessionId = null
+    }
+  }, [enabled, requestKey, targetUrl])
+
+  return !enabled ? IDLE_LOCAL : settled?.key === requestKey ? settled.state : LOADING_LOCAL
 }

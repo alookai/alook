@@ -2,6 +2,12 @@ import React from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
 import { toast } from "sonner"
+import { DesktopPaneContext, type DesktopPaneContent } from "@/contexts/community/desktop-pane-context"
+import {
+  formatLocalPreviewLabel,
+  parseLocalPreviewUrl,
+} from "@/lib/community/media/local-preview-url"
+import { MessageBlockActionsContext } from "./message-block-action-bar"
 import {
   copyMessageExternalLink,
   MESSAGE_EXTERNAL_LINK_COPY_ERROR,
@@ -11,6 +17,7 @@ import {
   handleMessageExternalLinkClick,
   messageExternalLinkTargetFromEventTarget,
   openMessageExternalLink,
+  tryOpenLocalPreviewLink,
 } from "./message-external-link"
 
 vi.mock("sonner", () => ({
@@ -327,5 +334,68 @@ describe("MessageExternalLink", () => {
     const link = screen.getByRole("link", { name: "Community link" })
     expect(link).toHaveAttribute("href", href)
     unmount()
+  })
+})
+
+describe("parseLocalPreviewUrl and desktop localhost link routing", () => {
+  it.each([
+    ["http://localhost:3000", "http://localhost:3000/", "localhost:3000"],
+    ["http://localhost:3000/dash?tab=1#top", "http://localhost:3000/dash?tab=1#top", "localhost:3000/dash?tab=1#top"],
+    ["http://127.0.0.1:8080/api", "http://127.0.0.1:8080/api", "127.0.0.1:8080/api"],
+    ["http://localhost:80/app", "http://localhost:80/app", "localhost:80/app"],
+  ])("accepts explicit-port loopback URL %s (including P1-4 :80)", (raw, normalized, label) => {
+    const parsed = parseLocalPreviewUrl(raw)
+    expect(parsed).toBe(normalized)
+    expect(formatLocalPreviewLabel(parsed!)).toBe(label)
+  })
+  it.each([
+    "http://localhost", "http://127.0.0.1/app", "https://localhost:3000", "http://user:pw@localhost:3000",
+    "http://localhost:0/app", "http://localhost:70000/app", "http://sub.localhost:3000/app",
+    "http://example.com:3000/app", "http://localhost:3000/a\nb", "javascript:alert(1)",
+  ])("rejects non-previewable URL %s", (href) => { expect(parseLocalPreviewUrl(href)).toBeNull() })
+
+  it("routes localhost links to DesktopPaneContext on Desktop Tauri only", async () => {
+    const openPane = vi.fn<(content: DesktopPaneContent) => void>()
+    const desktopEvt = clickEvent()
+    expect(tryOpenLocalPreviewLink(desktopEvt, "http://localhost:5173/app", {
+      openPane, sourceMessageId: "m1", sourceChannelId: "c1", tauri: true, desktop: true,
+    })).toBe(true)
+    expect(desktopEvt.preventDefault).toHaveBeenCalledOnce()
+    expect(openPane).toHaveBeenCalledWith(expect.objectContaining({
+      key: "page:local:http://localhost:5173/app", title: "localhost:5173/app", icon: "html",
+    }))
+    for (const [href, opts] of [
+      ["http://localhost:5173/app", { openPane, tauri: false, desktop: false }],
+      ["http://localhost:5173/app", { openPane, tauri: true, desktop: false }],
+      ["http://localhost:5173/app", { openPane: null, tauri: true, desktop: true }],
+      ["https://example.com", { openPane, tauri: true, desktop: true }],
+    ] as const) expect(tryOpenLocalPreviewLink(clickEvent(), href, opts)).toBe(false)
+
+    const openUrl = vi.fn(async () => {})
+    Object.defineProperty(window, "__TAURI__", { configurable: true, writable: true, value: { opener: { openUrl } } })
+    openPane.mockClear()
+    render(React.createElement(DesktopPaneContext, { value: openPane },
+      React.createElement("div", { "data-channel-id": "ch_dev" },
+        React.createElement(MessageBlockActionsContext, { value: { enabled: true, messageId: "msg_dev" } },
+          React.createElement(MessageExternalLink, { href: "http://127.0.0.1:4173/preview" }, "Local App"),
+        ),
+      ),
+    ))
+    fireEvent.click(screen.getByRole("link", { name: "Local App" }))
+    expect(openPane).toHaveBeenCalledWith(
+      expect.objectContaining({ key: "page:local:http://127.0.0.1:4173/preview", title: "127.0.0.1:4173/preview" }),
+    )
+    expect(openUrl).not.toHaveBeenCalled()
+
+    const paneBody = openPane.mock.calls[0]?.[0]?.body
+    expect(typeof paneBody).toBe("function")
+    const onClose = vi.fn()
+    const paneView = render(
+      React.createElement(React.Suspense, { fallback: null },
+        typeof paneBody === "function" ? paneBody(onClose) : null,
+      ),
+    )
+    expect(await screen.findByText("Preview 127.0.0.1:4173 in Alook?", {}, { timeout: 5000 })).toBeInTheDocument()
+    paneView.unmount()
   })
 })

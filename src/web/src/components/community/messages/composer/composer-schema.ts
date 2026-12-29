@@ -21,7 +21,10 @@ import {
   normalizeQuotedSelectionText,
   type QuoteChipJumpTarget,
 } from "@/lib/community/messages/message-selection-quote"
-import { createQuoteChipExtension } from "@/lib/community/messages/quote-chip-extension"
+import {
+  createQuoteChipExtension,
+  maxQuoteCharsForKind,
+} from "@/lib/community/messages/quote-chip-extension"
 
 export function composerDocumentExtensions(options?: {
   onJumpToQuote?: (target: QuoteChipJumpTarget) => void
@@ -103,9 +106,10 @@ function isInlineEligibleQuoteChip(node: ProseMirrorNode): boolean {
 }
 
 function formatBlockQuoteChip(node: ProseMirrorNode): string {
+  const kind = node.attrs.kind === "html" ? "html" : "text"
   return formatQuotedBlockquote(
     String(node.attrs.quotedText ?? ""),
-    undefined,
+    maxQuoteCharsForKind(kind),
     typeof node.attrs.sourceRef === "string" ? node.attrs.sourceRef : null,
   )
 }

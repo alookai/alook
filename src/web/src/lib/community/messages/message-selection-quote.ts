@@ -251,8 +251,8 @@ export function formatQuotedBlockquote(
   return bodyLines.join("\n")
 }
 
-function resolveSafeBacktickFence(source: string): string {
-  let longest = 2
+export function resolveSafeBacktickFence(source: string, minRun = 2): string {
+  let longest = minRun
   for (const match of source.matchAll(/`+/g)) {
     if (match[0].length > longest) longest = match[0].length
   }

@@ -1,15 +1,23 @@
+import { MAX_MESSAGE_CONTENT_LENGTH } from "@alook/shared"
 import { mergeAttributes, Node, type Editor } from "@tiptap/react"
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
 import { TextSelection } from "@tiptap/pm/state"
 import {
   formatQuotedBlockquote,
   formatQuotedSelectionPreview,
+  MAX_SELECTION_QUOTE_CHARS,
   normalizeQuotedSelectionText,
   normalizeQuoteSourceRef,
   type ComposerQuoteInput,
   type QuoteChipJumpTarget,
   type QuoteChipKind,
 } from "@/lib/community/messages/message-selection-quote"
+
+const MAX_HTML_QUOTE_CHARS = MAX_MESSAGE_CONTENT_LENGTH - 500
+
+export function maxQuoteCharsForKind(kind: QuoteChipKind): number {
+  return kind === "html" ? MAX_HTML_QUOTE_CHARS : MAX_SELECTION_QUOTE_CHARS
+}
 
 const SVG_NS = "http://www.w3.org/2000/svg"
 
@@ -200,9 +208,10 @@ export function createQuoteChipExtension(options: QuoteChipExtensionOptions = {}
   },
 
   renderText({ node }) {
+    const kind = normalizeQuoteChipKind(node.attrs.kind)
     return formatQuotedBlockquote(
       String(node.attrs.quotedText ?? ""),
-      undefined,
+      maxQuoteCharsForKind(kind),
       typeof node.attrs.sourceRef === "string" ? node.attrs.sourceRef : null,
     )
   },
@@ -396,10 +405,9 @@ export function insertQuoteChip(editor: Editor, input: ComposerQuoteInput): bool
   const quoteChipType = editor.schema.nodes.quoteChip
   if (!quoteChipType) return false
 
-  const quotedText = normalizeQuotedSelectionText(input.quotedText)
-  if (!quotedText) return false
-
   const kind = normalizeQuoteChipKind(input.kind)
+  const quotedText = normalizeQuotedSelectionText(input.quotedText, maxQuoteCharsForKind(kind))
+  if (!quotedText) return false
   const preview = formatQuotedSelectionPreview(input.preview || quotedText)
   const sourceRef = normalizeQuoteSourceRef(input.sourceRef)
   const sourceSeq = normalizeSourceSeq(input.sourceSeq)
