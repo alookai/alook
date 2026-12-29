@@ -1492,4 +1492,176 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
       await h.mgr.stopAll().catch(() => {});
     }
   });
+
+  it(
+    "strips ephemeral reminders, preserves recoveryAttempted/deadline parity, and resets recoveryAttempted on drain",
+    async () => {
+      const starts: Array<{ id: string; text: string; pinned: string | null }> = [];
+      const h = createHarness({
+        runtimes: {
+          bot_eph: "agy",
+          bot_idle_eph: "agy",
+          bot_second_sw: "agy",
+          bot_no_downgrade: "agy",
+          bot_eph_wake: "agy",
+          bot_cfg_drain: "agy",
+        },
+        active: { agy: "acc_1" },
+        onSession: (agentId, s, pinned) => {
+          const origStart = s.start.bind(s);
+          s.start = async (input) => {
+            starts.push({ id: agentId, text: input.text, pinned: pinned ?? null });
+            return origStart(input);
+          };
+        },
+      });
+
+      try {
+        // 1. Ephemeral [Liveness Reminder] queued while busy under pendingAccountRollover is stripped on onExit
+        // and does NOT suppress interruptedTurnMessage recovery.
+        h.mgr.register("bot_eph", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+        h.mgr.deliver("bot_eph", { id: "e-1", text: "long busy task" });
+        await vi.waitFor(() => expect(h.sessions.bot_eph).toHaveLength(1));
+        h.sessions.bot_eph[0]!.startResolver?.();
+        await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_eph.turnId).toBe("test-turn"));
+
+        h.active.agy = "acc_2";
+        await h.mgr.rolloverBackendSessions(["agy"], { graceMs: 30 });
+        h.mgr.deliver("bot_eph", {
+          id: "bot_eph:liveness:1:1",
+          text: "[Liveness Reminder] You have been running continuously for 30 minutes",
+          ephemeral: true,
+        });
+        await vi.waitFor(() => expect(starts.filter((x) => x.id === "bot_eph")).toHaveLength(2));
+        expect(starts.filter((x) => x.id === "bot_eph")[1]?.pinned).toBe("acc_2");
+        expect(starts.filter((x) => x.id === "bot_eph")[1]?.text).toContain("interrupted (account_switch)");
+        expect(starts.filter((x) => x.id === "bot_eph")[1]?.text).not.toContain("[Liveness Reminder]");
+
+        // 2. Idle parent wake with ephemeral: true still spawns and delivers cleanly (onWake drains before onExit).
+        h.mgr.register("bot_idle_eph", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+        h.mgr.deliver("bot_idle_eph", {
+          id: "bot_idle_eph:liveness:1:1",
+          text: "[Liveness Reminder] You have been running continuously for 30 minutes",
+          ephemeral: true,
+        });
+        await vi.waitFor(() => expect(starts.filter((x) => x.id === "bot_idle_eph")).toHaveLength(1));
+        expect(starts.filter((x) => x.id === "bot_idle_eph")[0]?.text).toContain("[Liveness Reminder]");
+
+        // 3. onExit resets recoveryAttempted when spawning queued real work after a recovery turn, so a 2nd
+        // account switch interrupting that real turn STILL delivers interruptedTurnMessage.
+        h.mgr.register("bot_second_sw", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+        h.mgr.deliver("bot_second_sw", { id: "sw-1", text: "first task" });
+        await vi.waitFor(() => expect(h.sessions.bot_second_sw).toHaveLength(1));
+        h.sessions.bot_second_sw[0]!.startResolver?.();
+        await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_second_sw.turnId).toBe("test-turn"));
+
+        h.active.agy = "acc_3";
+        await h.mgr.rolloverBackendSessions(["agy"], { graceMs: 25 });
+        await vi.waitFor(() => expect(h.sessions.bot_second_sw).toHaveLength(2));
+        h.sessions.bot_second_sw[1]!.startResolver?.();
+        await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_second_sw.turnId).toBe("test-turn"));
+        expect(h.mgr.snapshot().agents.bot_second_sw.recoveryAttempted).toBe(true);
+
+        // Ephemeral liveness reminder onWake during recovery turn MUST NOT clobber recoveryAttempted!
+        h.mgr.deliver("bot_second_sw", {
+          id: "bot_second_sw:liveness:1:1",
+          text: "[Liveness Reminder] 30m",
+          ephemeral: true,
+        });
+        expect(h.mgr.snapshot().agents.bot_second_sw.recoveryAttempted).toBe(true);
+
+        // Switch with queued real work -> onExit spawns real work & resets recoveryAttempted=false.
+        h.active.agy = "acc_4";
+        await h.mgr.rolloverBackendSessions(["agy"], { graceMs: 25 });
+        h.mgr.deliver("bot_second_sw", { id: "sw-real", text: "real follow-up task" });
+        await vi.waitFor(() => expect(h.sessions.bot_second_sw).toHaveLength(3));
+        h.sessions.bot_second_sw[2]!.startResolver?.();
+        await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_second_sw.turnId).toBe("test-turn"));
+        expect(starts.filter((x) => x.id === "bot_second_sw")[2]?.text).toBe("real follow-up task");
+        expect(h.mgr.snapshot().agents.bot_second_sw.recoveryAttempted).toBe(false);
+
+        // Next switch during that real turn MUST deliver interruptedTurnMessage (not suppressed!).
+        h.active.agy = "acc_5";
+        await h.mgr.rolloverBackendSessions(["agy"], { graceMs: 25 });
+        await vi.waitFor(() => expect(h.sessions.bot_second_sw).toHaveLength(4));
+        expect(starts.filter((x) => x.id === "bot_second_sw")[3]?.pinned).toBe("acc_5");
+        expect(starts.filter((x) => x.id === "bot_second_sw")[3]?.text).toContain("interrupted (account_switch)");
+
+        // 4. Main-bot scheduleBusyAccountRollover never downgrades a shorter 429 timer to a longer manual timer,
+        // and DOES escalate a longer manual timer to a shorter 429 timer.
+        h.mgr.register("bot_no_downgrade", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+        h.mgr.deliver("bot_no_downgrade", { id: "nd-1", text: "busy work" });
+        await vi.waitFor(() => expect(h.sessions.bot_no_downgrade).toHaveLength(1));
+        h.sessions.bot_no_downgrade[0]!.startResolver?.();
+        await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_no_downgrade.turnId).toBe("test-turn"));
+
+        h.active.agy = "acc_6";
+        await h.mgr.rolloverBackendSessions(["agy"], { immediate: true, graceMs: 40 });
+        h.active.agy = "acc_7";
+        await h.mgr.rolloverBackendSessions(["agy"], { graceMs: 10_000 });
+        await vi.waitFor(() => expect(h.sessions.bot_no_downgrade).toHaveLength(2), { timeout: 500 });
+        expect(starts.filter((x) => x.id === "bot_no_downgrade")[1]?.pinned).toBe("acc_7");
+
+        // Escalation: long manual timer (10s) -> short 429 timer (35ms) fires immediately within 500ms.
+        h.mgr.register("bot_eph_wake", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+        h.mgr.deliver("bot_eph_wake", { id: "ew-1", text: "busy work 2" });
+        await vi.waitFor(() => expect(h.sessions.bot_eph_wake).toHaveLength(1));
+        h.sessions.bot_eph_wake[0]!.startResolver?.();
+        await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_eph_wake.turnId).toBe("test-turn"));
+        h.active.agy = "acc_8";
+        await h.mgr.rolloverBackendSessions(["agy"], { graceMs: 10_000 });
+        h.active.agy = "acc_9";
+        await h.mgr.rolloverBackendSessions(["agy"], { immediate: true, graceMs: 35 });
+        await vi.waitFor(() => expect(h.sessions.bot_eph_wake).toHaveLength(2), { timeout: 500 });
+        expect(starts.filter((x) => x.id === "bot_eph_wake")[1]?.pinned).toBe("acc_9");
+
+        // 5. onTurnCompleted & onRuntimeConfigApplied draining queued real work reset recoveryAttempted=false.
+        h.mgr.register("bot_cfg_drain", {
+          runtimeConfig: makeRuntimeConfig({ runtime: "agy", reasoningEffort: "low" }),
+        });
+        h.mgr.deliver("bot_cfg_drain", { id: "cd-1", text: "recovery seed", recovery: true });
+        await vi.waitFor(() => expect(h.sessions.bot_cfg_drain).toHaveLength(1));
+        h.sessions.bot_cfg_drain[0]!.startResolver?.();
+        await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_cfg_drain.turnId).toBe("test-turn"));
+        expect(h.mgr.snapshot().agents.bot_cfg_drain.recoveryAttempted).toBe(true);
+        let resolveSettings!: (r: { status: "applied" }) => void;
+        h.sessions.bot_cfg_drain[0]!.updateSettings = () => new Promise((res) => { resolveSettings = res as never; });
+        await completeTurn(h.sessions.bot_cfg_drain[0]!, "cd-1", "sess-cd-1");
+        const cfgP = h.mgr.updateRuntimeConfig(
+          "bot_cfg_drain",
+          makeRuntimeConfig({ runtime: "agy", reasoningEffort: "high", runtimeConfigRevision: 2 }),
+        );
+        await vi.waitFor(() => expect(resolveSettings).toBeTypeOf("function"));
+        h.mgr.deliver("bot_cfg_drain", { id: "cd-real", text: "queued during cfg" });
+        resolveSettings({ status: "applied" });
+        await cfgP;
+        expect(h.mgr.snapshot().agents.bot_cfg_drain.recoveryAttempted).toBe(false);
+
+        // onTurnCompleted draining a queued next_turn real message after a recovery turn resets recoveryAttempted!
+        await completeTurn(h.sessions.bot_cfg_drain[0]!, "cd-real", "sess-cd-1");
+        h.mgr.deliver("bot_cfg_drain", { id: "cd-rec-2", text: "recovery seed 2", recovery: true });
+        await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_cfg_drain.recoveryAttempted).toBe(true));
+        h.mgr.deliver("bot_cfg_drain", {
+          id: "cd-next-turn",
+          text: "queued next turn real",
+          preparedInput: { id: "cd-next-turn", kind: "user", text: "queued next turn real", delivery: "next_turn" },
+        });
+        await completeTurn(h.sessions.bot_cfg_drain[0]!, "cd-rec-2", "sess-cd-1");
+        expect(h.mgr.snapshot().agents.bot_cfg_drain.recoveryAttempted).toBe(false);
+
+        // onSpawned draining queued real work while starting after a recovery spawn resets recoveryAttempted=false.
+        await h.mgr.stop("bot_cfg_drain");
+        await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_cfg_drain.status).toBe("idle"));
+        h.mgr.deliver("bot_cfg_drain", { id: "cd-rec-spawn", text: "recovery while starting", recovery: true });
+        await vi.waitFor(() => expect(h.sessions.bot_cfg_drain).toHaveLength(2));
+        expect(h.mgr.snapshot().agents.bot_cfg_drain.recoveryAttempted).toBe(true);
+        h.mgr.deliver("bot_cfg_drain", { id: "cd-real-starting", text: "real queued while starting" });
+        h.sessions.bot_cfg_drain[1]!.startResolver?.();
+        await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_cfg_drain.status).toBe("running"));
+        expect(h.mgr.snapshot().agents.bot_cfg_drain.recoveryAttempted).toBe(false);
+      } finally {
+        await h.mgr.stopAll().catch(() => {});
+      }
+    },
+  );
 });

@@ -5900,6 +5900,31 @@ describe("running liveness reminder integration", () => {
       expect(h.clock.activeTimers()).toHaveLength(0);
     });
   });
+
+  it(
+    "marks liveness reminders ephemeral across live and idle-parent delivery while preserving idle-parent wake",
+    async () => {
+      await withReminderDaemon({ botId: "bot_eph_live", name: "EphBot", discriminator: "3005" }, async (h) => {
+        h.event("start task", "launch_eph_live");
+        await vi.waitFor(() => expect(h.mainSessions).toHaveLength(1));
+        await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
+
+        const deliverSpy = vi.spyOn(AgentProcessManager.prototype, "deliver");
+        h.fireAt(30 * 60_000);
+        await vi.waitFor(() => expect(h.livenessDeliveries()).toHaveLength(1));
+        const liveCall = deliverSpy.mock.calls.find(([, msg]) => msg.id?.includes(":liveness:"));
+        expect(liveCall?.[1]?.ephemeral).toBe(true);
+
+        deliverSpy.mockClear();
+        await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
+        vi.spyOn(AgentProcessManager.prototype, "hasLiveSession").mockReturnValueOnce(false);
+        h.fireAt(60 * 60_000);
+        await vi.waitFor(() => expect(h.livenessDeliveries()).toHaveLength(2));
+        const fallbackCall = deliverSpy.mock.calls.find(([, msg]) => msg.id?.includes(":liveness:"));
+        expect(fallbackCall?.[1]?.ephemeral).toBe(true);
+      });
+    },
+  );
 });
 
 describe("memory size reminder integration", () => {

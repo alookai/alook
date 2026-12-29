@@ -15,6 +15,7 @@ import {
   mutate,
   recoveryEffects,
   syncExecutionProjection,
+  syncRecoveryAttempted,
 } from "./policy-state-helpers.js";
 
 export function onWake(state: ManagerState, agentId: string, message: AgentMsg): ReduceResult {
@@ -23,7 +24,7 @@ export function onWake(state: ManagerState, agentId: string, message: AgentMsg):
   if (!agent) {
     return { state, effects: [] };
   }
-  agent.recoveryAttempted = message.recovery === true;
+  if (!message.ephemeral) agent.recoveryAttempted = message.recovery === true;
 
   if (agent.resetting && agent.status !== "idle") {
     agent.inbox = [...agent.inbox, message];
@@ -65,6 +66,7 @@ export function onSpawned(
   syncExecutionProjection(agent);
   const mode = leaseIsWorking(agent.execution.lease) || agent.pendingAdmissions.length > 0 ? "busy" : "idle";
   const messages = drainInbox(agent);
+  syncRecoveryAttempted(agent, messages);
   if (mode === "idle" && messages.length > 0) {
     agent.pendingRealWork = agent.pendingRealWork || hasRealWork(messages);
   }
@@ -196,6 +198,7 @@ export function onExit(state: ManagerState, event: Extract<ManagerEvent, { type:
   if (agent.inbox.length > 0) {
     agent.status = "starting";
     const messages = drainInbox(agent);
+    syncRecoveryAttempted(agent, messages);
     agent.pendingRealWork = hasRealWork(messages);
     return commit(state, agent, [
       ...effects,

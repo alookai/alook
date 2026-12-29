@@ -7,10 +7,18 @@ import { makeRuntimeConfig } from "@alook/shared";
 import { createAccountEnvResolver } from "../accounts/account-env.js";
 import { AccountStore } from "../accounts/account-store.js";
 import { CredentialBroker } from "../credentials/credential-broker.js";
+import {
+  ACCOUNT_ROLLOVER_GRACE_MS,
+  ACCOUNT_ROLLOVER_IMMEDIATE_GRACE_MS,
+} from "../manager/manager-trace-types.js";
 import { fakeSession, type FakeSession } from "../test-utils/daemon-test-harness.js";
 import { createDaemonLocalCloneRuntime } from "./daemon-runtime.js";
 import { LocalCloneRuntime } from "./runtime.js";
-import type { CloneManagedSession, CloneSessionEvent } from "./workspace.js";
+import {
+  adaptDaemonSessionForClone,
+  type CloneManagedSession,
+  type CloneSessionEvent,
+} from "./workspace.js";
 
 const tmpDirs: string[] = [];
 function makeTmp(prefix = "clone-rollover-"): string {
@@ -20,14 +28,18 @@ function makeTmp(prefix = "clone-rollover-"): string {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   for (const dir of tmpDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
 type MiniSession = CloneManagedSession & {
   closed: boolean;
   sent: string[];
+  interrupts: string[];
   midTurnDelivery?: "steer" | "safe_boundary_queue";
   onSteer?: () => Promise<{ delivered: boolean }>;
+  onInterrupt?: (reason: string) => Promise<void> | void;
+  onClose?: () => Promise<void> | void;
   emit(ev: CloneSessionEvent): void;
 };
 
@@ -36,6 +48,7 @@ function makeMiniSession(opts: {
   accountId?: string | null;
   hasCustomEndpoint?: boolean;
   midTurnDelivery?: "steer" | "safe_boundary_queue";
+  omitInterrupt?: boolean;
 } = {}): MiniSession {
   const listeners = new Set<(ev: CloneSessionEvent) => void>();
   const s: MiniSession = {
@@ -45,6 +58,7 @@ function makeMiniSession(opts: {
     ...(opts.midTurnDelivery ? { midTurnDelivery: opts.midTurnDelivery } : {}),
     closed: false,
     sent: [],
+    interrupts: [],
     emit(ev) {
       for (const l of listeners) l(ev);
     },
@@ -57,11 +71,64 @@ function makeMiniSession(opts: {
       s.sent.push(text);
       return undefined;
     },
+    ...(opts.omitInterrupt
+      ? {}
+      : {
+          async interrupt(reason: string) {
+            s.interrupts.push(reason);
+            if (s.onInterrupt) await s.onInterrupt(reason);
+          },
+        }),
     async close() {
+      if (s.onClose) await s.onClose();
       s.closed = true;
     },
   };
   return s;
+}
+
+function makeRolloverRuntime(opts: {
+  prefix: string;
+  getAcct: () => string | null;
+  accountRolloverGraceMs?: number;
+  resolveMainAgent?: ConstructorParameters<typeof LocalCloneRuntime>[0]["resolveMainAgent"];
+  openSession?: (
+    input: Parameters<ConstructorParameters<typeof LocalCloneRuntime>[0]["openSession"]>[0],
+    sessions: Map<string, MiniSession[]>,
+  ) => Promise<MiniSession>;
+}) {
+  const mainDir = makeTmp(`${opts.prefix}-main-`);
+  const sessions = new Map<string, MiniSession[]>();
+  const rt = new LocalCloneRuntime({
+    stateDir: makeTmp(`${opts.prefix}-state-`),
+    broker: new CredentialBroker({
+      upstreamBaseUrl: "http://127.0.0.1:1",
+      voucherDir: makeTmp(`${opts.prefix}-vch-`),
+    }),
+    ownerDmHttp: { retryDelaysMs: [], fetchImpl: async () => new Response(null, { status: 400 }) },
+    ...(opts.accountRolloverGraceMs !== undefined ? { accountRolloverGraceMs: opts.accountRolloverGraceMs } : {}),
+    activeAccountIdFor: (_b, o) => (o?.hasCustomEndpoint ? null : opts.getAcct()),
+    resolveMainAgent: opts.resolveMainAgent ?? (() => ({
+      handle: "Maia#6751",
+      name: "Maia",
+      workingDirectory: mainDir,
+      runnerKey: "rk",
+      online: true,
+      capabilities: ["read"],
+      backendId: "agy",
+    })),
+    openSession: async (input) => {
+      const s = opts.openSession
+        ? await opts.openSession(input, sessions)
+        : makeMiniSession({ backendId: "agy", accountId: opts.getAcct() });
+      const list = sessions.get(input.clone.handle) ?? [];
+      list.push(s);
+      sessions.set(input.clone.handle, list);
+      return s;
+    },
+    deliverToMain: () => {},
+  });
+  return { rt, sessions, mainDir };
 }
 
 describe("LocalCloneRuntime multi-account session rollover", () => {
@@ -820,4 +887,616 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       await rtEdge.closeAll();
     }
   });
+
+  it(
+    "bounds busy clone rollover (8s manual / 1s 429 + escalation), handles steer/cloudUnread/bounce-back, and one-shot",
+    async () => {
+      vi.useFakeTimers();
+      let acct: string | null = "acc_1";
+      let omitInterrupt = false;
+      let throwSyncInterrupt = false;
+      let honorInterrupt = false;
+      let midTurnDelivery: "steer" | undefined;
+      const { rt, sessions } = makeRolloverRuntime({
+        prefix: "clone-busy-force",
+        getAcct: () => acct,
+        openSession: async () => {
+          const s = makeMiniSession({
+            backendId: "agy",
+            accountId: acct,
+            omitInterrupt,
+            ...(midTurnDelivery ? { midTurnDelivery } : {}),
+          });
+          if (throwSyncInterrupt) {
+            s.interrupt = () => { throw new Error("sync interrupt boom"); };
+          } else if (honorInterrupt) {
+            s.onInterrupt = () => {
+              queueMicrotask(() => s.emit({ type: "turn_completed", interrupted: true }));
+            };
+          }
+          return s;
+        },
+      });
+
+      try {
+        // 1. Manual switch: 8s bounded grace force-rolls over busy clone & delivers account_switch recovery prompt.
+        const cManual = await rt.createClone("bot-f", "Manual 8s");
+        rt.sendMessage("bot-f", { isMain: true }, { threadSeq: null, text: `@${cManual.handle} long job` });
+        await vi.advanceTimersByTimeAsync(0);
+        const m1 = sessions.get(cManual.handle)![0]!;
+        m1.emit({ type: "session_started", externalSessionId: "ext-m1" });
+        m1.emit({ type: "turn_started" });
+
+        // Clone already on active account is NOT interrupted or rolled over.
+        expect(rt.rolloverIdleSessions(["agy"], { immediate: true })).toEqual({
+          rolledOver: 0,
+          deferred: 0,
+          recovered: 0,
+        });
+        expect(m1.interrupts).toEqual([]);
+
+        acct = "acc_2";
+        expect(rt.rolloverIdleSessions(["agy"])).toEqual({ rolledOver: 0, deferred: 1, recovered: 0 });
+        expect(m1.interrupts).toEqual([]);
+        await vi.advanceTimersByTimeAsync(ACCOUNT_ROLLOVER_GRACE_MS - 1);
+        expect(m1.closed).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(m1.closed).toBe(true);
+        expect(sessions.get(cManual.handle)).toHaveLength(2);
+        const m2 = sessions.get(cManual.handle)![1]!;
+        expect(m2.accountId).toBe("acc_2");
+        expect(m2.sent[0]).toContain("interrupted (account_switch)");
+
+        // 2. One-shot guard: 2nd switch while recovery turn is running force-closes without looping recovery.
+        m2.emit({ type: "turn_started" });
+        acct = "acc_3";
+        rt.rolloverIdleSessions(["agy"]);
+        await vi.advanceTimersByTimeAsync(ACCOUNT_ROLLOVER_GRACE_MS);
+        expect(m2.closed).toBe(true);
+        expect(sessions.get(cManual.handle)).toHaveLength(2);
+
+        // 3. Queued real message wins over synthetic recovery prompt on forced rollover.
+        rt.sendMessage("bot-f", { isMain: true }, { threadSeq: null, text: `@${cManual.handle} real task` });
+        await vi.advanceTimersByTimeAsync(0);
+        const m3 = sessions.get(cManual.handle)![2]!;
+        m3.emit({ type: "turn_started" });
+        rt.sendMessage("bot-f", { isMain: true }, { threadSeq: null, text: `@${cManual.handle} queued follow-up` });
+        acct = "acc_4";
+        rt.rolloverIdleSessions(["agy"]);
+        await vi.advanceTimersByTimeAsync(ACCOUNT_ROLLOVER_GRACE_MS);
+        expect(m3.closed).toBe(true);
+        const m4 = sessions.get(cManual.handle)![3]!;
+        expect(m4.accountId).toBe("acc_4");
+        expect(m4.sent[0]).toContain("queued follow-up");
+        expect(m4.sent[0]).not.toContain("interrupted (account_switch)");
+        m4.emit({ type: "turn_started" });
+        m4.emit({ type: "turn_completed" });
+        // Idle clone already on active account acc_4 is NOT wiped/hibernated.
+        expect(rt.rolloverIdleSessions(["agy"])).toEqual({ rolledOver: 0, deferred: 0, recovered: 0 });
+        expect(m4.closed).toBe(false);
+
+        // 4. Steered clone (deliveredSeqs advanced, cursors behind) MUST still get account_switch recovery prompt!
+        midTurnDelivery = "steer";
+        const cSteer = await rt.createClone("bot-f", "Steered clone");
+        midTurnDelivery = undefined;
+        rt.sendMessage("bot-f", { isMain: true }, { threadSeq: null, text: `@${cSteer.handle} base work` });
+        await vi.advanceTimersByTimeAsync(0);
+        const st1 = sessions.get(cSteer.handle)![0]!;
+        st1.emit({ type: "turn_started" });
+        rt.sendMessage("bot-f", { isMain: true }, { threadSeq: null, text: `@${cSteer.handle} mid-turn steer` });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(st1.sent).toHaveLength(2);
+        acct = "acc_4b";
+        rt.rolloverIdleSessions(["agy"]);
+        await vi.advanceTimersByTimeAsync(ACCOUNT_ROLLOVER_GRACE_MS);
+        expect(st1.closed).toBe(true);
+        const st2 = sessions.get(cSteer.handle)![1]!;
+        expect(st2.accountId).toBe("acc_4b");
+        expect(st2.sent[0]).toContain("interrupted (account_switch)");
+        st2.emit({ type: "turn_started" });
+        st2.emit({ type: "turn_completed" });
+
+        // 5. Sidechat clone with pending cloudUnread delivers cloudUnread instead of synthetic account_switch prompt.
+        await rt.wakeOrCreateSidechatClone("bot-f", "dm_ch_1", "/.dm/gus#1813/#10", 1, "Sidechat");
+        await vi.advanceTimersByTimeAsync(0);
+        const sideHandle = rt.listActiveClones("bot-f").find((c) => c.ownerDmRef === "/.dm/gus#1813/#10")!.handle;
+        const sc1 = sessions.get(sideHandle)![0]!;
+        sc1.emit({ type: "turn_started" });
+        await rt.wakeOrCreateSidechatClone("bot-f", "dm_ch_1", "/.dm/gus#1813/#10", 2, "Sidechat");
+        acct = "acc_4c";
+        rt.rolloverIdleSessions(["agy"]);
+        await vi.advanceTimersByTimeAsync(ACCOUNT_ROLLOVER_GRACE_MS);
+        expect(sc1.closed).toBe(true);
+        const sc2 = sessions.get(sideHandle)![1]!;
+        expect(sc2.accountId).toBe("acc_4c");
+        expect(sc2.sent[0]).toContain("/.dm/gus#1813/#10");
+        expect(sc2.sent[0]).not.toContain("interrupted (account_switch)");
+        sc2.emit({ type: "turn_started" });
+        sc2.emit({ type: "turn_completed" });
+        rt.pullInbox("bot-f", { isMain: true });
+
+        // 6. 429 auto_rate_limit (immediate: true): fast interrupt via turn_completed { interrupted: true } + one-shot.
+        honorInterrupt = true;
+        const cFast = await rt.createClone("bot-f", "Fast 429");
+        rt.sendMessage("bot-f", { isMain: true }, { threadSeq: null, text: `@${cFast.handle} fast 429 work` });
+        await vi.advanceTimersByTimeAsync(0);
+        const f1 = sessions.get(cFast.handle)![0]!;
+        f1.emit({ type: "turn_started" });
+        acct = "acc_5";
+        rt.rolloverIdleSessions(["agy"], { immediate: true });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(f1.interrupts).toEqual(["account_switch"]);
+        expect(f1.closed).toBe(true);
+        const f2 = sessions.get(cFast.handle)![1]!;
+        expect(f2.accountId).toBe("acc_5");
+        expect(f2.sent[0]).toContain("interrupted (account_switch)");
+        f2.emit({ type: "turn_started" });
+        acct = "acc_6";
+        rt.rolloverIdleSessions(["agy"], { immediate: true });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(f2.closed).toBe(true);
+        expect(sessions.get(cFast.handle)).toHaveLength(2);
+        honorInterrupt = false;
+
+        // 7. Escalation (manual 8s -> 429 1s + interrupt) and anti-downgrade (429 1s -> manual 8s), plus safe throw.
+        const cEsc = await rt.createClone("bot-f", "Escalate");
+        rt.sendMessage("bot-f", { isMain: true }, { threadSeq: null, text: `@${cEsc.handle} escalate work` });
+        await vi.advanceTimersByTimeAsync(0);
+        const e1 = sessions.get(cEsc.handle)![0]!;
+        e1.emit({ type: "turn_started" });
+        acct = "acc_7";
+        rt.rolloverIdleSessions(["agy"]);
+        await vi.advanceTimersByTimeAsync(500);
+        expect(e1.closed).toBe(false);
+        acct = "acc_8";
+        rt.rolloverIdleSessions(["agy"], { immediate: true });
+        expect(e1.interrupts).toEqual(["account_switch"]);
+        await vi.advanceTimersByTimeAsync(ACCOUNT_ROLLOVER_IMMEDIATE_GRACE_MS - 1);
+        expect(e1.closed).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(e1.closed).toBe(true);
+        expect(sessions.get(cEsc.handle)![1]!.accountId).toBe("acc_8");
+        sessions.get(cEsc.handle)![1]!.emit({ type: "turn_started" });
+        sessions.get(cEsc.handle)![1]!.emit({ type: "turn_completed" });
+
+        throwSyncInterrupt = true;
+        const cNoDowngrade = await rt.createClone("bot-f", "No downgrade");
+        throwSyncInterrupt = false;
+        rt.sendMessage("bot-f", { isMain: true }, { threadSeq: null, text: `@${cNoDowngrade.handle} strong timer` });
+        await vi.advanceTimersByTimeAsync(0);
+        const n1 = sessions.get(cNoDowngrade.handle)![0]!;
+        n1.emit({ type: "turn_started" });
+        acct = "acc_9";
+        rt.rolloverIdleSessions(["agy"], { immediate: true });
+        await vi.advanceTimersByTimeAsync(200);
+        acct = "acc_10";
+        rt.rolloverIdleSessions(["agy"]);
+        await vi.advanceTimersByTimeAsync(ACCOUNT_ROLLOVER_IMMEDIATE_GRACE_MS - 201);
+        expect(n1.closed).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(n1.closed).toBe(true);
+
+        // 8. Bounce-back (explicit, silent timer fire, and silent idle flush via handleCloneIdleRollover).
+        omitInterrupt = true;
+        const cBounce = await rt.createClone("bot-f", "Bounce back");
+        omitInterrupt = false;
+        rt.sendMessage("bot-f", { isMain: true }, { threadSeq: null, text: `@${cBounce.handle} bounce work` });
+        await vi.advanceTimersByTimeAsync(0);
+        const b1 = sessions.get(cBounce.handle)![0]!;
+        b1.emit({ type: "turn_started" });
+        acct = "acc_11";
+        rt.rolloverIdleSessions(["agy"], { immediate: true });
+        acct = "acc_10";
+        rt.rolloverIdleSessions(["agy"]);
+        await vi.advanceTimersByTimeAsync(ACCOUNT_ROLLOVER_GRACE_MS + 1_000);
+        expect(b1.closed).toBe(false);
+
+        acct = "acc_12";
+        rt.rolloverIdleSessions(["agy"], { graceMs: 100 });
+        acct = "acc_10";
+        await vi.advanceTimersByTimeAsync(150);
+        expect(b1.closed).toBe(false);
+
+        // Silent bounce-back followed by natural turn_completed flushes queued dirty work on live acc_10 session.
+        acct = "acc_13";
+        rt.rolloverIdleSessions(["agy"], { graceMs: 500 });
+        rt.sendMessage("bot-f", { isMain: true }, { threadSeq: null, text: `@${cBounce.handle} stay-on-acc10` });
+        acct = "acc_10";
+        b1.emit({ type: "turn_completed" });
+        await vi.advanceTimersByTimeAsync(600);
+        expect(b1.closed).toBe(false);
+        expect(b1.sent.some((t) => t.includes("stay-on-acc10"))).toBe(true);
+        b1.emit({ type: "turn_started" });
+
+        // 9. P1-1 bounce-back after account_switch interrupt:
+        // (a) Silent bounce-back before turn_completed { interrupted: true } immediately resumes on live session,
+        // and subsequent hibernation + later switch does NOT falsely rewake.
+        acct = "acc_14";
+        rt.rolloverIdleSessions(["agy"], { immediate: true, graceMs: 500 });
+        acct = "acc_10";
+        b1.emit({ type: "turn_completed", interrupted: true });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(b1.closed).toBe(false);
+        expect(b1.sent.at(-1)).toContain("interrupted (account_switch)");
+        b1.emit({ type: "turn_started" });
+        b1.emit({ type: "turn_completed" });
+        await rt.hibernateAgentClones("bot-f");
+        acct = "acc_15";
+        expect(rt.rolloverIdleSessions(["agy"])).toEqual({ rolledOver: 0, deferred: 0, recovered: 0 });
+        expect(sessions.get(cBounce.handle)).toHaveLength(1);
+
+        // (b) Interrupt during session_activity="running" -> turn_completed { interrupted: true } arms
+        // account_switch pending_switch -> explicit bounce-back immediately resumes on live session & clears state.
+        rt.sendMessage("bot-f", { isMain: true }, { threadSeq: null, text: `@${cBounce.handle} bg run` });
+        await vi.advanceTimersByTimeAsync(0);
+        const b2 = sessions.get(cBounce.handle)![1]!;
+        b2.emit({ type: "turn_started" });
+        b2.emit({ type: "session_activity", observation: { status: "running", source: "agy.native" } });
+        acct = "acc_16";
+        rt.rolloverIdleSessions(["agy"], { immediate: true, graceMs: 500 });
+        b2.emit({ type: "turn_completed", interrupted: true });
+        acct = "acc_15";
+        expect(rt.rolloverIdleSessions(["agy"])).toEqual({ rolledOver: 0, deferred: 0, recovered: 0 });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(b2.closed).toBe(false);
+        expect(b2.sent.at(-1)).toContain("interrupted (account_switch)");
+        b2.emit({ type: "turn_started" });
+        b2.emit({ type: "turn_completed" });
+        b2.emit({ type: "session_activity", observation: { status: "idle", source: "agy.native" } });
+        await rt.hibernateAgentClones("bot-f");
+        acct = "acc_17";
+        expect(rt.rolloverIdleSessions(["agy"])).toEqual({ rolledOver: 0, deferred: 0, recovered: 0 });
+        expect(sessions.get(cBounce.handle)).toHaveLength(2);
+
+        // (c) Reminder-only steer in-flight (hasUndeliveredForClone=false) + turn_completed { interrupted: true }
+        // + bounce-back sets pending_prompt & dirty=true so steer exit immediately resumes the interrupted turn,
+        // and subsequent hibernate + later switch does NOT falsely rewake.
+        midTurnDelivery = "steer";
+        const cSteerBounce = await rt.createClone("bot-f", "Steer bounce");
+        midTurnDelivery = undefined;
+        rt.sendMessage("bot-f", { isMain: true }, { threadSeq: null, text: `@${cSteerBounce.handle} base` });
+        await vi.advanceTimersByTimeAsync(0);
+        const sb1 = sessions.get(cSteerBounce.handle)![0]!;
+        sb1.emit({ type: "turn_started" });
+        let resSteer!: (r: { delivered: boolean }) => void;
+        sb1.onSteer = () => new Promise((r) => { resSteer = r; });
+        sb1.emit({ type: "token_usage", usage: { input: 200_000, output: 0, cache: 0 } });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(resSteer).toBeTypeOf("function");
+        acct = "acc_18";
+        rt.rolloverIdleSessions(["agy"], { immediate: true, graceMs: 500 });
+        sb1.emit({ type: "turn_completed", interrupted: true });
+        acct = "acc_17";
+        rt.rolloverIdleSessions(["agy"]);
+        resSteer({ delivered: false });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(sb1.closed).toBe(false);
+        expect(sb1.sent.at(-1)).toContain("interrupted (account_switch)");
+        sb1.emit({ type: "turn_started" });
+        sb1.emit({ type: "turn_completed" });
+        await rt.hibernateAgentClones("bot-f");
+        acct = "acc_19";
+        expect(rt.rolloverIdleSessions(["agy"])).toEqual({ rolledOver: 0, deferred: 0, recovered: 0 });
+        expect(sessions.get(cSteerBounce.handle)).toHaveLength(1);
+      } finally {
+        await rt.closeAll();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it(
+    "cleans up rollover timers & recovery on idle/delete/stop/missing-main/wipe/closeAll and adapts session.interrupt",
+    async () => {
+      vi.useFakeTimers();
+      let acct: string | null = "acc_1";
+      let holdCloseGate: Promise<void> | null = null;
+      let mainAvailable = true;
+      const { rt, sessions, mainDir } = makeRolloverRuntime({
+        prefix: "clone-timer-clean",
+        getAcct: () => acct,
+        accountRolloverGraceMs: 200,
+        resolveMainAgent: () => (mainAvailable
+          ? {
+              handle: "Maia#6751",
+              name: "Maia",
+              workingDirectory: mainDir,
+              runnerKey: "rk",
+              online: true,
+              capabilities: ["read"],
+              backendId: "agy",
+            }
+          : null),
+        openSession: async () => {
+          const s = makeMiniSession({ backendId: "agy", accountId: acct });
+          if (holdCloseGate) {
+            const gate = holdCloseGate;
+            s.onClose = () => gate;
+          }
+          return s;
+        },
+      });
+
+      try {
+        // (a) Idle completion before grace cancels timer (no recovery respawn after grace elapses).
+        const cIdle = await rt.createClone("bot-c", "Idle early");
+        rt.sendMessage("bot-c", { isMain: true }, { threadSeq: null, text: `@${cIdle.handle} quick` });
+        await vi.advanceTimersByTimeAsync(0);
+        const sIdle = sessions.get(cIdle.handle)![0]!;
+        sIdle.emit({ type: "turn_started" });
+        acct = "acc_2";
+        rt.rolloverIdleSessions(["agy"]);
+        sIdle.emit({ type: "turn_completed" });
+        await vi.advanceTimersByTimeAsync(300);
+        expect(sIdle.closed).toBe(true);
+        expect(sessions.get(cIdle.handle)).toHaveLength(1);
+
+        // (b) deleteClone before grace fires cancels timer with zero respawn.
+        const cDel = await rt.createClone("bot-c", "Delete early");
+        rt.sendMessage("bot-c", { isMain: true }, { threadSeq: null, text: `@${cDel.handle} work` });
+        await vi.advanceTimersByTimeAsync(0);
+        sessions.get(cDel.handle)![0]!.emit({ type: "turn_started" });
+        acct = "acc_3";
+        rt.rolloverIdleSessions(["agy"]);
+        await rt.deleteClone("bot-c", cDel.handle);
+        await vi.advanceTimersByTimeAsync(300);
+        expect(sessions.get(cDel.handle)).toHaveLength(1);
+
+        // (c) session_closed before grace fires cancels timer with zero respawn.
+        const cExit = await rt.createClone("bot-c", "Exit early");
+        rt.sendMessage("bot-c", { isMain: true }, { threadSeq: null, text: `@${cExit.handle} work` });
+        await vi.advanceTimersByTimeAsync(0);
+        const sExit = sessions.get(cExit.handle)![0]!;
+        sExit.emit({ type: "turn_started" });
+        acct = "acc_4";
+        rt.rolloverIdleSessions(["agy"]);
+        sExit.emit({ type: "session_closed", reason: "crashed" });
+        await vi.advanceTimersByTimeAsync(300);
+        expect(sessions.get(cExit.handle)).toHaveLength(1);
+
+        // (d) hibernateAgentClones racing async session.close() during forced rollover blocks zombie respawn &
+        // clears stale pending_prompt; explicit clearRecovery clears hibernated 429 recovery too.
+        let releaseClose!: () => void;
+        holdCloseGate = new Promise<void>((r) => { releaseClose = r; });
+        const cStop = await rt.createClone("bot-stop", "Stop race");
+        holdCloseGate = null;
+        rt.sendMessage("bot-stop", { isMain: true }, { threadSeq: null, text: `@${cStop.handle} work` });
+        await vi.advanceTimersByTimeAsync(0);
+        sessions.get(cStop.handle)![0]!.emit({ type: "turn_started" });
+        acct = "acc_5";
+        rt.rolloverIdleSessions(["agy"]);
+        await vi.advanceTimersByTimeAsync(200);
+        const hibP = rt.hibernateAgentClones("bot-stop", { clearRecovery: true });
+        releaseClose();
+        await hibP;
+        await vi.advanceTimersByTimeAsync(300);
+        expect(sessions.get(cStop.handle)).toHaveLength(1);
+
+        // Main disappearing BEFORE timer fires still hibernates the old-account busy clone without arming recovery.
+        const cNoMainPre = await rt.createClone("bot-nomain-pre", "Main vanished pre-fire");
+        rt.sendMessage("bot-nomain-pre", { isMain: true }, { threadSeq: null, text: `@${cNoMainPre.handle} work` });
+        await vi.advanceTimersByTimeAsync(0);
+        const sNoMainPre = sessions.get(cNoMainPre.handle)![0]!;
+        sNoMainPre.emit({ type: "turn_started" });
+        acct = "acc_5a";
+        rt.rolloverIdleSessions(["agy"]);
+        mainAvailable = false;
+        await vi.advanceTimersByTimeAsync(200);
+        expect(sNoMainPre.closed).toBe(true);
+        expect(sessions.get(cNoMainPre.handle)).toHaveLength(1);
+        mainAvailable = true;
+
+        // Main disappearing mid-close during forced rollover skips rewake & cleans up pending_prompt.
+        let releaseClose2!: () => void;
+        holdCloseGate = new Promise<void>((r) => { releaseClose2 = r; });
+        const cNoMain = await rt.createClone("bot-nomain", "Main vanished");
+        holdCloseGate = null;
+        rt.sendMessage("bot-nomain", { isMain: true }, { threadSeq: null, text: `@${cNoMain.handle} work` });
+        await vi.advanceTimersByTimeAsync(0);
+        sessions.get(cNoMain.handle)![0]!.emit({ type: "turn_started" });
+        acct = "acc_5b";
+        rt.rolloverIdleSessions(["agy"]);
+        await vi.advanceTimersByTimeAsync(200);
+        mainAvailable = false;
+        releaseClose2();
+        await vi.advanceTimersByTimeAsync(300);
+        expect(sessions.get(cNoMain.handle)).toHaveLength(1);
+        mainAvailable = true;
+
+        // Explicit agent:stop (clearRecovery: true) clears hibernated 429 pending_switch so later switch won't wake.
+        const cStop429 = await rt.createClone("bot-stop429", "Stop clears 429");
+        rt.sendMessage("bot-stop429", { isMain: true }, { threadSeq: null, text: `@${cStop429.handle} work` });
+        await vi.advanceTimersByTimeAsync(0);
+        const sStop429 = sessions.get(cStop429.handle)![0]!;
+        sStop429.emit({ type: "turn_started" });
+        sStop429.emit({ type: "turn_failed", code: "agy.429", reason: "HTTP 429 quota exceeded" });
+        await rt.hibernateAgentClones("bot-stop429", { clearRecovery: true });
+        acct = "acc_5c";
+        expect(rt.rolloverIdleSessions(["agy"])).toEqual({ rolledOver: 0, deferred: 0, recovered: 0 });
+        await vi.advanceTimersByTimeAsync(300);
+        expect(sessions.get(cStop429.handle)).toHaveLength(1);
+
+        // (e) wipeAgent while grace timer armed cancels timer with zero respawn.
+        const cWipe = await rt.createClone("bot-wipe", "Wipe early");
+        rt.sendMessage("bot-wipe", { isMain: true }, { threadSeq: null, text: `@${cWipe.handle} work` });
+        await vi.advanceTimersByTimeAsync(0);
+        sessions.get(cWipe.handle)![0]!.emit({ type: "turn_started" });
+        acct = "acc_6";
+        rt.rolloverIdleSessions(["agy"]);
+        await rt.wipeAgent("bot-wipe");
+        await vi.advanceTimersByTimeAsync(300);
+        expect(sessions.get(cWipe.handle)).toHaveLength(1);
+
+        // (f) closeAll while grace timer armed cancels timer with zero respawn.
+        const cClose = await rt.createClone("bot-close", "Close early");
+        rt.sendMessage("bot-close", { isMain: true }, { threadSeq: null, text: `@${cClose.handle} work` });
+        await vi.advanceTimersByTimeAsync(0);
+        sessions.get(cClose.handle)![0]!.emit({ type: "turn_started" });
+        acct = "acc_7";
+        rt.rolloverIdleSessions(["agy"]);
+        await rt.closeAll();
+        await vi.advanceTimersByTimeAsync(300);
+        expect(sessions.get(cClose.handle)).toHaveLength(1);
+      } finally {
+        await rt.closeAll();
+        vi.useRealTimers();
+      }
+
+      // (g) adaptDaemonSessionForClone forwards interrupt("account_switch") and omits when absent.
+      const seenInterrupts: Array<{ requestId: string; reason: string }> = [];
+      const rawWithInt = fakeSession({ closeOnStop: true });
+      rawWithInt.interrupt = async (input) => {
+        seenInterrupts.push(input);
+        return { status: "accepted", requestId: input.requestId, turnId: "t1" };
+      };
+      const adapted = adaptDaemonSessionForClone(rawWithInt as never, { backendId: "agy" });
+      await adapted.interrupt?.("account_switch");
+      expect(seenInterrupts).toHaveLength(1);
+      expect(seenInterrupts[0]?.reason).toBe("account_switch");
+      expect(seenInterrupts[0]?.requestId).toBeTruthy();
+
+      const rawNoInt = fakeSession({ closeOnStop: true });
+      (rawNoInt as unknown as { interrupt?: unknown }).interrupt = undefined;
+      const adaptedNoInt = adaptDaemonSessionForClone(rawNoInt as never, { backendId: "agy" });
+      expect(adaptedNoInt.interrupt).toBeUndefined();
+
+      // (h) createDaemonLocalCloneRuntime.onBotCommand("stop") passes clearRecovery: true.
+      let dAcct: string | null = "acc_1";
+      const dSessions: FakeSession[] = [];
+      const dClones = createDaemonLocalCloneRuntime({
+        stateRootDir: makeTmp("dstop-state-"),
+        broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: makeTmp("dstop-vch-") }),
+        capabilities: ["read"],
+        agentCliPath: "/usr/local/bin/alook",
+        log: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as never,
+        getBot: () => ({ name: "Maia", discriminator: "6751", runtime: "agy" } as never),
+        getEnrolledKey: () => "rk_ds",
+        workdirFor: () => mainDir,
+        deliverLocalMessage: async () => true,
+        getManager: () => ({
+          hasLiveSession: () => true,
+          agentRuntimeConfig: () => makeRuntimeConfig({ runtime: "agy" }),
+          agentBackendId: () => "agy",
+          agentCurrentModel: () => null,
+          snapshot: () => ({ agents: {} }),
+          deliver: () => true,
+        }) as never,
+        activeAccountIdFor: () => dAcct,
+        daemonSessionFactory: () => {
+          const s = fakeSession({ closeOnStop: true, immediateStart: true });
+          dSessions.push(s);
+          return s as never;
+        },
+      });
+      dClones.setProxyUrl("http://127.0.0.1:1");
+      try {
+        const dc = await dClones.runtime.createClone("bot-ds", "Stop cmd 429");
+        dClones.runtime.sendMessage("bot-ds", { isMain: true }, { threadSeq: null, text: `@${dc.handle} work` });
+        await vi.waitFor(() => expect(dSessions).toHaveLength(1));
+        await dSessions[0]!.pushAgentEvent({
+          type: "turn_completed",
+          turnId: "t1",
+          commandIds: [],
+          result: {
+            outcome: "failed",
+            error: { category: "protocol", code: "agy.429", message: "HTTP 429", retryable: true },
+          },
+        });
+        await dClones.onBotCommand("bot-ds", "stop");
+        dAcct = "acc_2";
+        expect(dClones.runtime.rolloverIdleSessions(["agy"])).toEqual({ rolledOver: 0, deferred: 0, recovered: 0 });
+      } finally {
+        await dClones.runtime.closeAll();
+      }
+    },
+  );
+
+  it(
+    "resolves dynamic main-bot runtime config for hibernated-clone 429 recovery (PR #3055 P2-2)",
+    async () => {
+      let acct: string | null = "acc_1";
+      const mainConfig: Record<string, { backendId: BuiltinBackendId; hasCustomEndpoint?: boolean }> = {
+        "bot-switch": { backendId: "agy" },
+        "bot-custom": { backendId: "claude", hasCustomEndpoint: false },
+        "bot-pinned": { backendId: "agy" },
+      };
+      const { rt, sessions, mainDir } = makeRolloverRuntime({
+        prefix: "clone-dyn429",
+        getAcct: () => acct,
+        resolveMainAgent: (agentId) => {
+          const cfg = mainConfig[agentId];
+          if (!cfg) return null;
+          return {
+            handle: "Maia#6751",
+            name: "Maia",
+            workingDirectory: mainDir,
+            runnerKey: "rk",
+            online: true,
+            capabilities: ["read"],
+            backendId: cfg.backendId,
+            ...(cfg.hasCustomEndpoint ? { hasCustomEndpoint: true } : {}),
+          };
+        },
+        openSession: async ({ agentId, clone }) => {
+          const cfg = mainConfig[agentId]!;
+          const backendId = (clone.override?.backendId ?? cfg.backendId) as BuiltinBackendId;
+          const hasCustomEndpoint = Boolean(
+            cfg.hasCustomEndpoint && (!clone.override || clone.override.backendId === cfg.backendId),
+          );
+          return makeMiniSession({ backendId, accountId: hasCustomEndpoint ? null : acct, hasCustomEndpoint });
+        },
+      });
+
+      try {
+        // 1. Unpinned agy clone hits 429 -> hibernates -> main switches agy -> codex-cli -> stale recovery dropped.
+        const cSwitch = await rt.createClone("bot-switch", "Dynamic switch");
+        rt.sendMessage("bot-switch", { isMain: true }, { threadSeq: null, text: `@${cSwitch.handle} work` });
+        await vi.waitFor(() => expect(sessions.get(cSwitch.handle)?.[0]?.sent).toHaveLength(1));
+        const sSw = sessions.get(cSwitch.handle)![0]!;
+        sSw.emit({ type: "turn_started" });
+        sSw.emit({ type: "turn_failed", code: "agy.prompt_failed", reason: "HTTP 429 quota exceeded" });
+        await rt.hibernateAgentClones("bot-switch");
+        mainConfig["bot-switch"] = { backendId: "codex-cli" };
+
+        // 2. Unpinned & same-runtime-pinned claude clones hit 429 -> hibernate -> main enables custom endpoint.
+        const cCustom = await rt.createClone("bot-custom", "Dynamic custom");
+        const cSamePin = await rt.createClone("bot-custom", "Same-runtime pinned", { backend: "claude" });
+        rt.sendMessage("bot-custom", { isMain: true }, { threadSeq: null, text: `@${cCustom.handle} work` });
+        rt.sendMessage("bot-custom", { isMain: true }, { threadSeq: null, text: `@${cSamePin.handle} work` });
+        await vi.waitFor(() => {
+          expect(sessions.get(cCustom.handle)?.[0]?.sent).toHaveLength(1);
+          expect(sessions.get(cSamePin.handle)?.[0]?.sent).toHaveLength(1);
+        });
+        sessions.get(cCustom.handle)![0]!.emit({ type: "turn_started" });
+        sessions.get(cCustom.handle)![0]!.emit({ type: "turn_failed", code: "claude.429", reason: "HTTP 429" });
+        sessions.get(cSamePin.handle)![0]!.emit({ type: "turn_started" });
+        sessions.get(cSamePin.handle)![0]!.emit({ type: "turn_failed", code: "claude.429", reason: "HTTP 429" });
+        await rt.hibernateAgentClones("bot-custom");
+        mainConfig["bot-custom"] = { backendId: "claude", hasCustomEndpoint: true };
+
+        // 3. Pinned agy clone hits 429 -> hibernates -> main switches to codex-cli -> pinned clone STILL recovers!
+        const cPin = await rt.createClone("bot-pinned", "Pinned agy", { backend: "agy" });
+        rt.sendMessage("bot-pinned", { isMain: true }, { threadSeq: null, text: `@${cPin.handle} work` });
+        await vi.waitFor(() => expect(sessions.get(cPin.handle)?.[0]?.sent).toHaveLength(1));
+        sessions.get(cPin.handle)![0]!.emit({ type: "turn_started" });
+        sessions.get(cPin.handle)![0]!.emit({ type: "turn_failed", code: "agy.429", reason: "HTTP 429" });
+        await rt.hibernateAgentClones("bot-pinned");
+        mainConfig["bot-pinned"] = { backendId: "codex-cli" };
+
+        // Switch codex-cli first: neither stale bot-switch nor pinned agy clone recovers (pinned agy stays pending!).
+        acct = "acc_2";
+        expect(rt.rolloverIdleSessions(["codex-cli"])).toEqual({ rolledOver: 0, deferred: 0, recovered: 0 });
+        expect(rt.rolloverIdleSessions(["claude"])).toEqual({ rolledOver: 0, deferred: 0, recovered: 0 });
+        // Switch agy: ONLY pinned agy clone recovers; bot-switch stays hibernated.
+        expect(rt.rolloverIdleSessions(["agy"])).toEqual({ rolledOver: 0, deferred: 0, recovered: 1 });
+        await vi.waitFor(() => expect(sessions.get(cPin.handle)?.[1]?.sent).toHaveLength(1));
+        expect(sessions.get(cPin.handle)![1]!.sent[0]).toContain("Account switched after a rate-limit error");
+        expect(sessions.get(cSwitch.handle)).toHaveLength(1);
+        expect(sessions.get(cCustom.handle)).toHaveLength(1);
+        expect(sessions.get(cSamePin.handle)).toHaveLength(1);
+      } finally {
+        await rt.closeAll();
+      }
+    },
+  );
 });
