@@ -37,6 +37,11 @@ import {
   reuseOrRunForegroundTask,
 } from "./foreground-reconcile-runs"
 import {
+  scrubInactiveReconnectChannelBotCaches,
+  scrubInactiveReconnectServerBotCaches,
+  scrubReconnectProfileCards,
+} from "./reconnect-bot-scrub"
+import {
   type CommunityWsReconcilePolicy,
 } from "@/lib/community/ws/ws-connection-types"
 
@@ -642,6 +647,7 @@ function policyExecutors(
           inactiveCachedPermissionsChannelIds.add(key[2])
         }
       }
+      scrubInactiveReconnectChannelBotCaches(queryClient, viewerUserId)
       return settleOrThrow([
         ...channelIds.flatMap((id) => [
           invalidateQueryKey(queryClient, communityKeys.channelMembers(id), "active"),
@@ -760,6 +766,7 @@ function policyExecutors(
       const hasAllServerPrefs = Boolean(
         queryClient.getQueryCache().find({ queryKey: communityKeys.allServerMyPreferences(), exact: true }),
       )
+      scrubInactiveReconnectServerBotCaches(queryClient, viewerUserId)
       return settleOrThrow([
         skipServersListInvalidation
           ? (reusableRail!.completedAt === null ? reusableRail!.promise : Promise.resolve())
@@ -782,6 +789,7 @@ function policyExecutors(
     },
     "friends": () => invalidateQueryKey(queryClient, communityKeys.friends(), "active"),
     "status-overlay": () => {
+      scrubReconnectProfileCards(queryClient, viewerUserId)
       const focusedDmPeerId = resolveFocusedDmPeerId(queryClient, sub.dmConversationId)
       const canFetchFocusedDmPeer = Boolean(
         focusedDmPeerId
@@ -792,7 +800,7 @@ function policyExecutors(
         (query.queryKey[0] === "community" && query.queryKey[1] === "self-profile")
         || (isProfileCardKey(query.queryKey)
           && (!viewerUserId || query.queryKey[2] !== viewerUserId)
-          && (!canFetchFocusedDmPeer || query.queryKey[2] !== focusedDmPeerId))
+          && (!canFetchFocusedDmPeer || query.queryKey.length !== 3 || query.queryKey[2] !== focusedDmPeerId))
       )
       const tasks: Promise<unknown>[] = []
       if (canFetchFocusedDmPeer && focusedDmPeerId) {

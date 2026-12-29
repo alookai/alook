@@ -8,13 +8,18 @@ import { takeMessageIdsForAccessScope } from "./message-access-scope"
 import { clearLastChannel, getLastChannel } from "@/lib/community/navigation/last-channel"
 import { clearLastMeLocation, getLastMeLeaf } from "@/lib/community/navigation/last-me-location"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
+import { channelMembershipKey, serverMembershipKey } from "./schema"
 import {
   applyBotVisibilityTransition,
+  collectCachedDirectBotTargets,
   hasVisibleBotServerCache,
+  isViewerOwnedBotId,
   pruneBotTasksForMessage,
   pruneSidebarFollowingBots,
   retireBotCaches,
+  scrubBotMembersByPredicate,
   scrubProfileCards,
+  scrubServerMemberBotInCache,
 } from "@/lib/community/bots/bot-cache-lifecycle"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
@@ -149,15 +154,52 @@ export function retireCommunityNotificationScope(registry: CommunityDbRegistry, 
   }
 }
 
+function unblockedAcceptedFriendIds(registry: CommunityDbRegistry): Set<string> {
+  const friendships = collectionRows(registry, "friendships")
+  const blockedIds = new Set(friendships.filter((r) => r.kind === "blocked").map((r) => r.userId))
+  return new Set(
+    friendships.filter((r) => r.kind === "accepted" && !blockedIds.has(r.userId)).map((r) => r.userId),
+  )
+}
+
+export function hadPriorScopePresence(
+  registry: CommunityDbRegistry,
+  userId: string,
+  serverId: string | null,
+  channelId?: string,
+): boolean {
+  if (serverId) {
+    return registry.collections.serverMemberships.has(serverMembershipKey(serverId, userId))
+      || registry.queryClient.getQueryData(communityKeys.profile(userId, serverId)) !== undefined
+  }
+  if (!channelId) return false
+  return registry.collections.channelMemberships.has(channelMembershipKey(channelId, userId, "access"))
+    || registry.collections.channelMemberships.has(channelMembershipKey(channelId, userId, "notify"))
+    || registry.queryClient.getQueryCache().findAll({
+      queryKey: communityKeys.channelMembers(channelId),
+    }).some((q) => (
+      q.state.data as { members?: Array<{ userId: string }> } | undefined
+    )?.members?.some((m) => m.userId === userId))
+}
+
+export function reconcileDemotedServerBots(
+  registry: CommunityDbRegistry,
+  userIds: readonly string[],
+  serverId: string | null,
+): void {
+  if (userIds.length === 0) return
+  if (serverId) {
+    for (const uid of userIds) scrubServerMemberBotInCache(registry.queryClient, serverId, uid)
+  }
+  downgradeBotsWithoutVisibleSource(registry, userIds, serverId)
+}
+
 export function downgradeBotsWithoutVisibleSource(
   registry: CommunityDbRegistry,
   candidateUserIds?: Iterable<string>,
+  excludeServerId?: string | null,
 ): string[] {
-  const friendships = collectionRows(registry, "friendships")
-  const blockedIds = new Set(friendships.filter((r) => r.kind === "blocked").map((r) => r.userId))
-  const acceptedIds = new Set(
-    friendships.filter((r) => r.kind === "accepted" && !blockedIds.has(r.userId)).map((r) => r.userId),
-  )
+  const acceptedIds = unblockedAcceptedFriendIds(registry)
   const wsState = registry.runtime.ws.get()
   const rawIds = candidateUserIds ?? [
     ...collectionRows(registry, "profiles").filter((p) => p.kind === "bot").map((p) => p.id),
@@ -169,7 +211,8 @@ export function downgradeBotsWithoutVisibleSource(
     }
     const profile = registry.collections.profiles.get(userId)
     return (profile?.kind === "bot" || Boolean(wsState.botActivityById.get(userId)))
-      && !isViewerOwnedBotProfile(profile, registry.accountId) && !hasVisibleBotServerCache(registry, userId)
+      && !isViewerOwnedBotProfile(profile, registry.accountId)
+      && !hasVisibleBotServerCache(registry, userId, excludeServerId)
   })
   if (downgraded.length === 0) return downgraded
   registry.runtime.ws.actions.applyBotActivitySnapshot(downgraded, [])
@@ -179,6 +222,42 @@ export function downgradeBotsWithoutVisibleSource(
   void writeCommunityProfilePatches(patches, registry)
   for (const userId of downgraded) scrubProfileCards(registry.queryClient, communityKeys.profile(userId), true)
   return downgraded
+}
+
+export function scrubCachedDirectBotsForUnloadedFriendRemove(registry: CommunityDbRegistry): void {
+  const { userIds, memberKeys, profileKeys } = collectCachedDirectBotTargets(registry)
+  const acceptedIds = unblockedAcceptedFriendIds(registry)
+  const targetIds = new Set([...userIds].filter((uid) => !acceptedIds.has(uid)))
+  if (targetIds.size === 0) return
+  for (const key of memberKeys) {
+    if (scrubBotMembersByPredicate(registry.queryClient, key, false, (uid) => targetIds.has(uid))) {
+      void registry.queryClient.invalidateQueries({ queryKey: key, exact: true }, { cancelRefetch: true })
+    }
+  }
+  for (const key of profileKeys) {
+    if (typeof key[2] === "string" && targetIds.has(key[2])) scrubProfileCards(registry.queryClient, key, true)
+  }
+  const scopes = collectionRows(registry, "channelMemberships")
+    .filter((r) => targetIds.has(r.userId) && registry.collections.channels.get(r.channelId)?.serverId === null)
+    .map((r) => ({ kind: "channel-member" as const, channelId: r.channelId, userId: r.userId, relation: r.relation }))
+  if (scopes.length > 0) {
+    void registry.retireAuxiliaryDisk(scopes)
+      .catch((error: unknown) => console.error("Directory cache retirement failed", error))
+  }
+}
+
+export function collectDirectBotHideCandidatesForFriendships(
+  registry: CommunityDbRegistry,
+  nextAccepted: ReadonlySet<string>,
+): Set<string> {
+  const { userIds } = collectCachedDirectBotTargets(registry)
+  const result = new Set<string>()
+  for (const uid of userIds) {
+    if (!nextAccepted.has(uid) && uid !== registry.accountId && !isViewerOwnedBotId(registry, uid)) {
+      result.add(uid)
+    }
+  }
+  return result
 }
 
 export function reconcileNonServerFriendBotVisibility(

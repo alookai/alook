@@ -13,7 +13,25 @@ import { COMMUNITY_CONVERSATION_ANCHOR_MISSING } from "@alook/shared"
 const load = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => load(...args), toastApiError: vi.fn() }))
 vi.mock("@/components/community/shell/community-sheet", () => ({ CommunitySheet: ({ children, title }: { children: React.ReactNode; title: React.ReactNode }) => <aside role="dialog">{title}{children}</aside> }))
-vi.mock("./message-row", () => ({ MessageRow: ({ m, onJumpToId }: { m: { id: string; content?: string; replyTo?: { id: string } }; onJumpToId?: (id: string) => void }) => <article data-message-id={m.id}>{m.content}{m.replyTo && <button onClick={() => onJumpToId?.(m.replyTo!.id)}>Show original</button>}</article> }))
+vi.mock("./message-row", () => ({
+  MessageRow: ({
+    m, onJumpToId, onOpenProfile,
+  }: {
+    m: { id: string; content?: string; replyTo?: { id: string }; authorId?: string; authorName?: string }
+    onJumpToId?: (id: string) => void
+    onOpenProfile?: (name: string, e: React.MouseEvent, disc?: string, uid?: string) => void
+  }) => (
+    <article data-message-id={m.id}>
+      {m.content}
+      {onOpenProfile && (
+        <button type="button" onClick={(e) => onOpenProfile(m.authorName ?? "Peer", e, "0001", m.authorId)}>
+          Open author {m.id}
+        </button>
+      )}
+      {m.replyTo && <button onClick={() => onJumpToId?.(m.replyTo!.id)}>Show original</button>}
+    </article>
+  ),
+}))
 vi.mock("./message-share-dialog", () => ({ MessageShareDialog: () => null }))
 vi.mock("@/components/ui/skeleton", () => ({ Skeleton: () => <span>Loading context</span> }))
 vi.mock("@/hooks/use-hover-capable", () => ({ useHoverCapable: () => true }))
@@ -160,4 +178,68 @@ describe("native context Query ownership", () => {
     await act(async () => { view.getByRole("button", { name: "Retry" }).click() })
     await waitFor(() => expect(view.getByText("Body retry")).toBeInTheDocument())
   })
+
+  it(
+    "R8 R2 P0-3: MessageContextSheet binds scopeServerId ('serverA' for channel, null for dm) on onOpenProfile",
+    async () => {
+      const openProfile = vi.fn()
+      const msgChan = message("ctx_chan")
+      load.mockResolvedValueOnce(messageReadPageFixture({ messages: [msgChan] }))
+      const chanView = render(
+        <MessageContextSheet
+          open
+          onOpenChange={vi.fn()}
+          type="channel"
+          channelId="c1"
+          serverId="serverA"
+          channelLabel="#general"
+          targetSeq={null}
+          targetMessageId="ctx_chan"
+          onOpenProfile={openProfile}
+        />,
+        {
+          wrapper: ({ children }) => (
+            <CommunityTestProvider client={owner.client} registry={owner.registry} retainOwner>
+              {children}
+            </CommunityTestProvider>
+          ),
+        },
+      )
+      await waitFor(() => expect(chanView.getByRole("button", { name: "Open author ctx_chan" })).toBeInTheDocument())
+      await act(async () => { chanView.getByRole("button", { name: "Open author ctx_chan" }).click() })
+      expect(openProfile).toHaveBeenCalledTimes(1)
+      expect(openProfile.mock.calls[0]?.[4]).toBe("serverA")
+      chanView.unmount()
+
+      openProfile.mockReset()
+      const msgDm = { ...message("ctx_dm"), channelId: "gdm_1" }
+      load.mockResolvedValueOnce(messageReadPageFixture({ messages: [msgDm] }))
+      const dmView = render(
+        <MessageContextSheet
+          open
+          onOpenChange={vi.fn()}
+          type="dm"
+          isGroupDm
+          channelId="gdm_1"
+          serverId="serverB"
+          channelLabel="Crew"
+          targetSeq={null}
+          targetMessageId="ctx_dm"
+          onOpenProfile={openProfile}
+        />,
+        {
+          wrapper: ({ children }) => (
+            <CommunityTestProvider client={owner.client} registry={owner.registry} retainOwner>
+              {children}
+            </CommunityTestProvider>
+          ),
+        },
+      )
+      await waitFor(() => expect(dmView.getByRole("button", { name: "Open author ctx_dm" })).toBeInTheDocument())
+      await act(async () => { dmView.getByRole("button", { name: "Open author ctx_dm" }).click() })
+      expect(openProfile).toHaveBeenCalledTimes(1)
+      expect(openProfile.mock.calls[0]?.[4]).toBeNull()
+      dmView.unmount()
+    },
+  )
 })

@@ -3789,4 +3789,162 @@ describe("revision tracking and typing membership lookup", () => {
       for (const u of unsubs) u()
     }
   })
+
+  it(
+    "R8 B-P0-2: unloaded friendships on friend.remove & publishCommunityFriendships scrub Group DM bots cleanly",
+    async () => {
+    const db = await registry()
+    await db.preload()
+    await writeCommunityCollectionChanges(db, "channels", [
+      canonicalChannelRow(channelResourceFixture({ id: "gdm_unloaded", serverId: null, type: "group_dm", name: "G" })),
+    ])
+    await writeCommunityCollectionChanges(db, "channelMemberships", [
+      canonicalChannelMembershipRow("gdm_unloaded", "viewer", "access", { source: "explicit" }),
+      canonicalChannelMembershipRow("gdm_unloaded", "bot_unloaded", "access", { source: "explicit" }),
+      canonicalChannelMembershipRow("gdm_unloaded", "bot_offline", "access", { source: "explicit" }),
+      canonicalChannelMembershipRow("gdm_unloaded", "bot_own", "access", { source: "explicit" }),
+      canonicalChannelMembershipRow("gdm_unloaded", "u_human_cold", "access", { source: "explicit" }),
+    ])
+    await writeCommunityCollectionChanges(db, "profiles", [
+      {
+        id: "bot_unloaded", name: "UnloadedBot", discriminator: "0001", avatar: null, avatarVersion: 0,
+        aboutMe: "secret", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+        kind: "bot", ownerUserId: "u_bob",
+      },
+      {
+        id: "bot_offline", name: "OfflineBot", discriminator: "0002", avatar: null, avatarVersion: 0,
+        aboutMe: "secret2", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+        kind: "bot", ownerUserId: "u_bob",
+      },
+      {
+        id: "bot_own", name: "OwnBot", discriminator: "0003", avatar: null, avatarVersion: 0,
+        aboutMe: "mine", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+        kind: "bot", ownerUserId: "viewer", ownedByViewer: true,
+      },
+      {
+        id: "u_human_cold", name: "Human", discriminator: "0004", avatar: null, avatarVersion: 0,
+        aboutMe: "hi", bannerColor: null, statusEmoji: null, statusText: null, kind: "human", ownerUserId: null,
+      },
+    ])
+    db.runtime.ws.actions.setBotActivity("bot_unloaded", "⚡", "Working")
+    db.runtime.ws.actions.setBotActivity("bot_offline", "⚡", "Working")
+    const gdmKey = communityKeys.channelMembers("gdm_unloaded")
+    const cardUnloadedKey = communityKeys.profile("bot_unloaded")
+    const cardOfflineKey = communityKeys.profile("bot_offline")
+    const cardOwnKey = communityKeys.profile("bot_own")
+    db.queryClient.setQueryData(gdmKey, {
+      serverId: null,
+      observed: true,
+      members: [
+        { userId: "bot_unloaded", isBot: true, statusEmoji: "⚡", statusText: "Working" },
+        { userId: "bot_own", isBot: true, statusEmoji: "⚡", statusText: "Working" },
+        { userId: "u_human_cold", isBot: false },
+      ],
+    })
+    db.queryClient.setQueryData(cardUnloadedKey, {
+      id: "bot_unloaded", name: "UnloadedBot", discriminator: "0001", image: null, avatarVersion: 0,
+      aboutMe: "secret", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+      mutualServers: 0, kind: "bot", ownedByViewer: false,
+    })
+    db.queryClient.setQueryData(cardOwnKey, {
+      id: "bot_own", name: "OwnBot", discriminator: "0003", image: null, avatarVersion: 0,
+      aboutMe: "mine", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+      mutualServers: 0, kind: "bot", ownedByViewer: true,
+    })
+
+    // 1. friendships is empty (unloaded): WS community:friend.remove fail-closed scrubs Group DM + 3-segment card.
+    projectCommunityWsEventToDb(db.queryClient, { type: "community:friend.remove", friendshipId: "fr_missing" })
+    expect(
+      (db.queryClient.getQueryData<{ members: Array<Record<string, unknown>> }>(gdmKey))?.members,
+    ).toEqual([
+      { userId: "bot_unloaded", isBot: false, statusEmoji: undefined, statusText: undefined },
+      { userId: "bot_own", isBot: true, statusEmoji: "⚡", statusText: "Working" },
+      { userId: "u_human_cold", isBot: false },
+    ])
+    expect(db.queryClient.getQueryState(gdmKey)?.isInvalidated).toBe(true)
+    expect(db.queryClient.getQueryState(cardUnloadedKey)).toBeUndefined()
+    expect(db.queryClient.getQueryData(cardOwnKey)).toMatchObject({ kind: "bot", ownedByViewer: true })
+
+    // 2. Also seed an offline-unfriended bot in Group DM + 3-segment card (never got WS friend.remove).
+    db.queryClient.setQueryData(gdmKey, {
+      serverId: null,
+      observed: true,
+      members: [
+        { userId: "bot_offline", isBot: true, statusEmoji: "⚡", statusText: "Working" },
+        { userId: "u_human_cold", isBot: false },
+      ],
+    })
+    db.queryClient.setQueryData(cardOfflineKey, {
+      id: "bot_offline", name: "OfflineBot", discriminator: "0002", image: null, avatarVersion: 0,
+      aboutMe: "secret2", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+      mutualServers: 0, kind: "bot", ownedByViewer: false,
+    })
+    const invSpy = vi.spyOn(db.queryClient, "invalidateQueries")
+
+    // 3. Cold-boot publishCommunityFriendships with only u_human_cold accepted:
+    //    - downgrades bot_offline (from cached direct surfaces) to human + clears botActivityById
+    //    - causes ZERO invalidations on u_human_cold and preserves bot_own!
+    await publishCommunityFriendships(
+      db.queryClient,
+      [{ id: "fr_h", userId: "u_human_cold", kind: "accepted" }],
+      { token: captureCommunityLiveSnapshotToken(db.queryClient) },
+    )
+    expect(db.collections.profiles.get("bot_offline")).toMatchObject({ kind: "human", aboutMe: "" })
+    expect(db.runtime.ws.get().botActivityById.get("bot_offline")).toBeNull()
+    expect(db.queryClient.getQueryState(cardOfflineKey)).toBeUndefined()
+    expect(
+      (db.queryClient.getQueryData<{ members: Array<Record<string, unknown>> }>(gdmKey))?.members[0],
+    ).toEqual({ userId: "bot_offline", isBot: false, statusEmoji: undefined, statusText: undefined })
+    expect(invSpy).not.toHaveBeenCalledWith(
+      { queryKey: communityKeys.profile("u_human_cold") },
+      expect.anything(),
+    )
+    expect(db.collections.profiles.get("bot_own")?.kind).toBe("bot")
+    invSpy.mockRestore()
+  })
+
+  it(
+    "R8 R2 P1-1: loaded friendships optimistic remove WS echo does NOT scrub legitimate friend bots in Group DMs",
+    async () => {
+    const db = await registry()
+    await db.preload()
+    await writeCommunityCollectionChanges(db, "channels", [
+      canonicalChannelRow(channelResourceFixture({ id: "gdm_legit", serverId: null, type: "group_dm", name: "G" })),
+    ])
+    await writeCommunityCollectionChanges(db, "friendships", [
+      { id: "fr_legit_bot", userId: "bot_legit", kind: "accepted" },
+    ])
+    await writeCommunityCollectionChanges(db, "profiles", [
+      {
+        id: "bot_legit", name: "LegitBot", discriminator: "0001", avatar: null, avatarVersion: 0,
+        aboutMe: "friend bot", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+        kind: "bot", ownerUserId: "u_bob",
+      },
+    ])
+    // Mark communityKeys.friends() as loaded (as in production after useFriends has loaded):
+    db.queryClient.setQueryData(communityKeys.friends(), { ids: ["fr_legit_bot"] })
+    const gdmKey = communityKeys.channelMembers("gdm_legit", "access")
+    const botCardKey = communityKeys.profile("bot_legit")
+    db.queryClient.setQueryData(gdmKey, {
+      serverId: null,
+      observed: true,
+      members: [{ userId: "bot_legit", isBot: true, statusEmoji: "⚡", statusText: "Working" }],
+    })
+    db.queryClient.setQueryData(botCardKey, {
+      id: "bot_legit", name: "LegitBot", discriminator: "0001", image: null, avatarVersion: 0,
+      aboutMe: "friend bot", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+      mutualServers: 0, kind: "bot", ownedByViewer: false,
+    })
+    const invSpy = vi.spyOn(db.queryClient, "invalidateQueries")
+
+    // Optimistic removal already deleted fr_human from collections.friendships; WS echo arrives for fr_human:
+    projectCommunityWsEventToDb(db.queryClient, { type: "community:friend.remove", friendshipId: "fr_human" })
+
+    expect(
+      (db.queryClient.getQueryData<{ members: Array<Record<string, unknown>> }>(gdmKey))?.members,
+    ).toEqual([{ userId: "bot_legit", isBot: true, statusEmoji: "⚡", statusText: "Working" }])
+    expect(db.queryClient.getQueryData(botCardKey)).toMatchObject({ kind: "bot", aboutMe: "friend bot" })
+    expect(invSpy).not.toHaveBeenCalled()
+    invSpy.mockRestore()
+  })
 })

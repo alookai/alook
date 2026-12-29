@@ -26,10 +26,13 @@ import { getMemberReadState, useCanonicalProfilesProjection, useServerMemberProj
 import {
   captureCommunityLiveSnapshotToken,
   assertCommunityLiveSnapshotTokenCurrent,
+  hadPriorScopePresence,
   publishCommunityChannelMembersSnapshot,
+  reconcileDemotedServerBots,
   retireCommunityChannelReading,
   setCanonicalCommunityChannelMember,
 } from "@/lib/community-db/sync"
+import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { channelMembershipKey, type ChannelMembershipRow } from "@/lib/community-db/schema"
 import { communityRequestOptions, seedBotActivityFromPatches } from "@/lib/community/account-cache-lifecycle"
 import { beginCommunityProfileSeed, communityUserProfilePatch } from "@/lib/community/social/profile-seed"
@@ -214,6 +217,15 @@ async function fetchChannelMembersPage(
   )
   assert()
   const resources = response
+  const demotedUserIds = (resources.profiles ?? [])
+    .filter((profile) => {
+      if (profile.kind === "bot") return false
+      const existing = registry.collections.profiles.get(profile.id)
+      return existing?.kind === "bot"
+        && !isViewerOwnedBotProfile(existing, registry.accountId)
+        && hadPriorScopePresence(registry, profile.id, scopeId, channelId)
+    })
+    .map((profile) => profile.id)
   await publishCommunityChannelMembersSnapshot(
     client,
     scopeId,
@@ -225,6 +237,7 @@ async function fetchChannelMembersPage(
     opts?.append ? { append: true } : undefined,
   )
   assert()
+  reconcileDemotedServerBots(registry, demotedUserIds, scopeId)
   const profileByUserId = new Map((resources.profiles ?? []).map((p) => [p.id, p]))
   if (resources.profiles?.length) {
     const visibleBotPatches = resources.profiles

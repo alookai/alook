@@ -45,6 +45,7 @@ export type InboxChannelReplyOptions = {
 
 export type InboxUnreadMessagesInput = {
   channelId: string
+  serverId?: string | null
   channelType?: CommunityChannelResource["type"]
   throughSeq: number
   mentions: Mention[]

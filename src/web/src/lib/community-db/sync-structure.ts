@@ -19,6 +19,7 @@ import { retireBotCaches, scrubProfileCards } from "@/lib/community/bots/bot-cac
 import { type CommunityFreshQueryProof, type SnapshotIngestMode, afterCanonicalWrites, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, collectionRows, deleteRows, ingestResourceProfiles, isProtectedFromQueryWrite, patchRows, pruneCanonicalTypingMembership, publishConfirmedFields, recordEventPatches, recordEventWrites, replaceRows, upsertRows, withCanonicalWriteContext, withCommunityQueryProof, writeCanonicalProfilePatches } from "./sync-internal"
 import {
   collectChannelScopeIds,
+  collectDirectBotHideCandidatesForFriendships,
   downgradeBotsWithoutVisibleSource,
   purgeCommunityChannel,
   purgeCommunityServer,
@@ -725,9 +726,11 @@ export function publishCommunityFriendships(
       nextRows.filter((row) => row.kind === "incoming" || row.kind === "outgoing").map((row) => row.id),
     )
     retireCanonicalFriendRequests(registry, previous.filter((row) => !pending.has(row.id)).map((row) => row.id))
+    const hideIds = collectDirectBotHideCandidatesForFriendships(registry, nextAccepted)
     for (const uid of prevAccepted) {
-      if (!nextAccepted.has(uid)) reconcileNonServerFriendBotVisibility(registry, uid, "hide")
+      if (!nextAccepted.has(uid)) hideIds.add(uid)
     }
+    for (const uid of hideIds) reconcileNonServerFriendBotVisibility(registry, uid, "hide")
     for (const uid of nextAccepted) {
       if (!prevAccepted.has(uid) && registry.collections.profiles.get(uid)?.kind !== "human") {
         reconcileNonServerFriendBotVisibility(registry, uid, "restore")

@@ -7,8 +7,13 @@ import { webSdk } from "@/lib/alook-sdk"
 import type { QueryFunctionContext } from "@tanstack/react-query"
 
 import { patchProfilePreservingGlobalBot, retireCommunityProfile } from "@/lib/community/social/profile-seed"
+import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { ApiError } from "@/lib/errors"
-import { assertCommunityLiveSnapshotTokenCurrent, captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
+import {
+  assertCommunityLiveSnapshotTokenCurrent,
+  captureCommunityLiveSnapshotToken,
+  reconcileDemotedServerBots,
+} from "@/lib/community-db/sync"
 
 /**
  * Fetches a public user profile card (avatar, name, aboutMe, mutual-server
@@ -24,6 +29,13 @@ export const userProfileQueryFn = (userId: string, serverId?: string | null) => 
   const registry = getCommunityDbRegistry(context.client)
   const token = captureCommunityLiveSnapshotToken(context.client)
   const presence = registry?.runtime.ws.actions.beginPresenceSnapshot()
+  const existingProfile = registry?.collections.profiles.get(userId)
+  const wasNonOwnedBot = Boolean(
+    serverId
+    && registry
+    && existingProfile?.kind === "bot"
+    && !isViewerOwnedBotProfile(existingProfile, registry.accountId),
+  )
   try {
     const profile = await loadAndSeedProfiles(
       async (origin) =>
@@ -73,6 +85,9 @@ export const userProfileQueryFn = (userId: string, serverId?: string | null) => 
       context.signal,
       token,
     )
+    if (serverId && wasNonOwnedBot && profile.kind !== "bot" && registry) {
+      reconcileDemotedServerBots(registry, [userId], serverId)
+    }
     return profile
   } catch (error) {
     if (error instanceof ApiError && error.status === 404 && registry && presence) {

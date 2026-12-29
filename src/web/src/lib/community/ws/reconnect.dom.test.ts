@@ -1527,4 +1527,319 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     expect(capturedQueryClient.getQueryState(bgAddableKey)?.isInvalidated).toBe(true)
     invSpy.mockRestore()
   })
+
+  it(
+    "R8 B-P0-3: reconnect scrubs inactive/active non-owned bot profile cards and non-focused server/channel caches",
+    async () => {
+    const { QueryObserver } = await import("@tanstack/react-query")
+    const { reconcileCommunityWsReconnect } = await import("./reconnect")
+    const { communityWsReconnectPolicies } = await import("./registry")
+    const { writeCommunityCollectionChanges } = await import("@/lib/community-db/write")
+    const { getCommunityDbRegistry } = await import("@/lib/community-db/collections")
+
+    const registry = getCommunityDbRegistry(capturedQueryClient)!
+    await writeCommunityCollectionChanges(registry, "profiles", [
+      {
+        id: "bot_own", name: "OwnBot", discriminator: "0001", avatar: null, avatarVersion: 0,
+        aboutMe: "own", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+        kind: "bot", ownerUserId: "u_me", ownedByViewer: true,
+      },
+      {
+        id: "bot_ext", name: "ExtBot", discriminator: "0002", avatar: null, avatarVersion: 0,
+        aboutMe: "secret", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+        kind: "bot", ownerUserId: "u_other", ownedByViewer: false,
+      },
+    ])
+    getCapturedRuntime().ui.actions.setCurrentServerId("srv_active")
+    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_focus" })
+
+    const mkBotCard = (id: string, owned: boolean) => ({
+      id, name: id, discriminator: "0001", image: null, avatarVersion: 0,
+      aboutMe: "secret bio", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+      mutualServers: 1, kind: "bot" as const, ownedByViewer: owned,
+      ownerProfile: { id: owned ? "u_me" : "u_other", handle: "Owner#0001" },
+      runtime: { backend: "codex" },
+    })
+    const inactiveCard3 = communityKeys.profile("bot_ext")
+    const inactiveCard4 = communityKeys.profile("bot_ext", "srv_bg")
+    const activeCard4 = communityKeys.profile("bot_ext", "srv_active")
+    const ownCard = communityKeys.profile("bot_own")
+    capturedQueryClient.setQueryData(inactiveCard3, mkBotCard("bot_ext", false))
+    capturedQueryClient.setQueryData(inactiveCard4, mkBotCard("bot_ext", false))
+    capturedQueryClient.setQueryData(activeCard4, mkBotCard("bot_ext", false))
+    capturedQueryClient.setQueryData(ownCard, mkBotCard("bot_own", true))
+
+    const bgMembersKey = communityKeys.members("srv_bg")
+    const bgBansKey = communityKeys.bans("srv_bg")
+    const bgChMembersKey = communityKeys.channelMembers("ch_bg")
+    const bgAddableKey = communityKeys.channelAddableMembers("ch_bg")
+    const bgPostersKey = communityKeys.channelPosters("ch_bg")
+    const bgPermsKey = communityKeys.channelPermissions("ch_bg")
+    capturedQueryClient.setQueryData(communityKeys.server("srv_bg"), { id: "srv_bg" })
+    capturedQueryClient.setQueryData(bgMembersKey, {
+      pages: [{
+        members: [
+          {
+            id: "m1", userId: "bot_ext", isBot: true, statusEmoji: "⚡", statusText: "Working",
+            addRestrictedReason: "owner_not_in_channel",
+          },
+          { id: "m2", userId: "bot_own", isBot: true, statusEmoji: "⚡", statusText: "Working" },
+        ],
+      }],
+    })
+    capturedQueryClient.setQueryData(bgBansKey, {
+      bans: [
+        { userId: "bot_ext", isBot: true, kind: "bot" },
+        { userId: "bot_own", isBot: true, kind: "bot" },
+      ],
+    })
+    capturedQueryClient.setQueryData(bgChMembersKey, {
+      serverId: "srv_bg",
+      members: [
+        { userId: "bot_ext", isBot: true, statusEmoji: "⚡", statusText: "Working" },
+        { userId: "bot_own", isBot: true, statusEmoji: "⚡", statusText: "Working" },
+      ],
+    })
+    capturedQueryClient.setQueryData(bgAddableKey, {
+      serverId: "srv_bg",
+      members: [
+        { userId: "bot_ext", isBot: true, addRestrictedReason: "owner_not_in_channel" },
+        { userId: "bot_own", isBot: true },
+      ],
+    })
+    capturedQueryClient.setQueryData(bgPostersKey, {
+      posters: [
+        { userId: "bot_ext", kind: "bot" },
+        { userId: "bot_own", kind: "bot" },
+      ],
+    })
+    capturedQueryClient.setQueryData(bgPermsKey, {
+      postingPolicy: "everyone",
+      botDefaultPermission: "read",
+      overrides: [
+        { userId: "bot_ext", kind: "bot", permission: "read" },
+        { userId: "bot_own", kind: "bot", permission: "write" },
+      ],
+      readOnlyUserIds: ["bot_ext2", "bot_own"],
+      noAccessUserIds: [],
+    })
+
+    let resolveRefetch!: (v: unknown) => void
+    const obs = new QueryObserver(capturedQueryClient, {
+      queryKey: activeCard4,
+      queryFn: () => new Promise((resolve) => { resolveRefetch = resolve }),
+      staleTime: Infinity,
+      enabled: true,
+    })
+    const unsub = obs.subscribe(() => undefined)
+    try {
+      const keep = new Set(["status-overlay", "all-cached-servers", "focused-channel-roster"])
+      const reconcilePromise = reconcileCommunityWsReconnect(capturedQueryClient, 0, {
+        excludePolicies: communityWsReconnectPolicies.filter((p) => !keep.has(p)),
+      })
+      await vi.waitFor(() => {
+        expect(capturedQueryClient.getQueryData(activeCard4)).toEqual({
+          id: "bot_ext", name: "bot_ext", discriminator: "0001", image: null, avatarVersion: 0,
+          bannerColor: null, mutualServers: 1, aboutMe: "", statusEmoji: null, statusText: null, kind: "human",
+        })
+      })
+      resolveRefetch({
+        id: "bot_ext", name: "bot_ext", discriminator: "0001", image: null, avatarVersion: 0,
+        bannerColor: null, mutualServers: 1, aboutMe: "", statusEmoji: null, statusText: null, kind: "human",
+      })
+      await reconcilePromise
+
+      expect(capturedQueryClient.getQueryState(inactiveCard3)).toBeUndefined()
+      expect(capturedQueryClient.getQueryState(inactiveCard4)).toBeUndefined()
+      expect(capturedQueryClient.getQueryData(ownCard)).toMatchObject({ kind: "bot", ownedByViewer: true })
+
+      expect(capturedQueryClient.getQueryData(bgMembersKey)).toEqual({
+        pages: [{
+          members: [
+            { id: "m1", userId: "bot_ext", isBot: false, statusEmoji: undefined, statusText: undefined },
+            { id: "m2", userId: "bot_own", isBot: true, statusEmoji: "⚡", statusText: "Working" },
+          ],
+        }],
+      })
+      expect(capturedQueryClient.getQueryData(bgBansKey)).toEqual({
+        bans: [
+          { userId: "bot_ext", isBot: false, kind: "human" },
+          { userId: "bot_own", isBot: true, kind: "bot" },
+        ],
+      })
+      expect(capturedQueryClient.getQueryData(bgChMembersKey)).toEqual({
+        serverId: "srv_bg",
+        members: [
+          { userId: "bot_ext", isBot: false, statusEmoji: undefined, statusText: undefined },
+          { userId: "bot_own", isBot: true, statusEmoji: "⚡", statusText: "Working" },
+        ],
+      })
+      expect(capturedQueryClient.getQueryData(bgAddableKey)).toEqual({
+        serverId: "srv_bg",
+        members: [
+          { userId: "bot_ext", isBot: false, statusEmoji: undefined, statusText: undefined },
+          { userId: "bot_own", isBot: true },
+        ],
+      })
+      expect(capturedQueryClient.getQueryData(bgPostersKey)).toEqual({
+        posters: [
+          { userId: "bot_ext", kind: "human" },
+          { userId: "bot_own", kind: "bot" },
+        ],
+      })
+      expect(capturedQueryClient.getQueryData(bgPermsKey)).toEqual({
+        postingPolicy: "everyone",
+        botDefaultPermission: "read",
+        overrides: [
+          { userId: "bot_ext", kind: "human", permission: "read" },
+          { userId: "bot_own", kind: "bot", permission: "write" },
+        ],
+        readOnlyUserIds: ["bot_own"],
+        noAccessUserIds: [],
+      })
+      expect(capturedQueryClient.getQueryState(bgMembersKey)?.isInvalidated).toBe(true)
+      expect(capturedQueryClient.getQueryState(bgBansKey)?.isInvalidated).toBe(true)
+      expect(capturedQueryClient.getQueryState(bgChMembersKey)?.isInvalidated).toBe(true)
+      expect(capturedQueryClient.getQueryState(bgPermsKey)?.isInvalidated).toBe(true)
+    } finally {
+      unsub()
+    }
+  })
+
+  it(
+    "R8 R2 P0-1 & P2-3: scrubs inactive active-server/focused-channel caches and refetches active 4-seg DM peer card",
+    async () => {
+    const { QueryObserver } = await import("@tanstack/react-query")
+    const { reconcileCommunityWsReconnect } = await import("./reconnect")
+    const { communityWsReconnectPolicies } = await import("./registry")
+    const { writeCommunityCollectionChanges } = await import("@/lib/community-db/write")
+    const { canonicalChannelMembershipRow, canonicalChannelRow } = await import("@/lib/community-db/schema")
+    const { channelResourceFixture } = await import("@/test/community-resource-fixtures")
+    const { getCommunityDbRegistry } = await import("@/lib/community-db/collections")
+
+    const registry = getCommunityDbRegistry(capturedQueryClient)!
+    await writeCommunityCollectionChanges(registry, "friendships", [
+      { id: "fr_dm_bot", userId: "bot_dm_peer", kind: "accepted" },
+    ])
+    await writeCommunityCollectionChanges(registry, "channels", [
+      canonicalChannelRow(channelResourceFixture({ id: "dm_peer_ch", serverId: null, name: "PeerDM", type: "dm" })),
+    ])
+    await writeCommunityCollectionChanges(registry, "channelMemberships", [
+      canonicalChannelMembershipRow("dm_peer_ch", "bot_dm_peer", "access", { source: "explicit" }),
+    ])
+    await writeCommunityCollectionChanges(registry, "profiles", [
+      {
+        id: "bot_own", name: "OwnBot", discriminator: "0001", avatar: null, avatarVersion: 0,
+        aboutMe: "own", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+        kind: "bot", ownerUserId: "u_me", ownedByViewer: true,
+      },
+      {
+        id: "bot_dm_peer", name: "PeerBot", discriminator: "0002", avatar: null, avatarVersion: 0,
+        aboutMe: "bio", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+        kind: "bot", ownerUserId: "u_other", ownedByViewer: false,
+      },
+    ])
+    getCapturedRuntime().ui.actions.setCurrentServerId("srv_active")
+    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_focus", dmConversationId: "dm_peer_ch" })
+
+    // Inactive caches on the ACTIVE server (closed member drawer & bans modal) and FOCUSED channel!
+    const actMembersKey = communityKeys.members("srv_active")
+    const actBansKey = communityKeys.bans("srv_active")
+    const focChMembersKey = communityKeys.channelMembers("ch_focus", "access")
+    const focAddableKey = communityKeys.channelAddableMembers("ch_focus")
+    const focPostersKey = communityKeys.channelPosters("ch_focus")
+    const focPermsKey = communityKeys.channelPermissions("ch_focus")
+    capturedQueryClient.setQueryData(communityKeys.server("srv_active"), { id: "srv_active" })
+    capturedQueryClient.setQueryData(actMembersKey, {
+      pages: [{
+        members: [
+          { id: "m1", userId: "bot_dm_peer", isBot: true, addRestrictedReason: "owner_not_in_channel" },
+          { id: "m2", userId: "bot_own", isBot: true },
+        ],
+      }],
+    })
+    capturedQueryClient.setQueryData(actBansKey, {
+      bans: [{ userId: "bot_dm_peer", isBot: true, kind: "bot" }, { userId: "bot_own", isBot: true, kind: "bot" }],
+    })
+    capturedQueryClient.setQueryData(focChMembersKey, {
+      serverId: "srv_active",
+      members: [{ userId: "bot_dm_peer", isBot: true }, { userId: "bot_own", isBot: true }],
+    })
+    capturedQueryClient.setQueryData(focAddableKey, {
+      serverId: "srv_active",
+      members: [{ userId: "bot_dm_peer", isBot: true, addRestrictedReason: "owner_not_in_channel" }],
+    })
+    capturedQueryClient.setQueryData(focPostersKey, {
+      posters: [{ userId: "bot_dm_peer", kind: "bot" }, { userId: "bot_own", kind: "bot" }],
+    })
+    capturedQueryClient.setQueryData(focPermsKey, {
+      postingPolicy: "everyone",
+      botDefaultPermission: "none",
+      overrides: [{ userId: "bot_dm_peer", kind: "bot", permission: "read" }],
+      readOnlyUserIds: [],
+      noAccessUserIds: ["bot_other"],
+    })
+
+    // P2-3: Active 4-segment profile card for focusedDmPeerId must NOT be skipped by canFetchFocusedDmPeer!
+    const peerCard4Key = communityKeys.profile("bot_dm_peer", "srv_active")
+    const cardData = {
+      id: "bot_dm_peer", name: "PeerBot", discriminator: "0002", image: null, avatarVersion: 0,
+      aboutMe: "bio", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+      mutualServers: 1, kind: "bot" as const, ownedByViewer: false,
+    }
+    capturedQueryClient.setQueryData(peerCard4Key, cardData)
+    let card4Refetched = false
+    const obs = new QueryObserver(capturedQueryClient, {
+      queryKey: peerCard4Key,
+      queryFn: async () => {
+        card4Refetched = true
+        return { ...cardData, kind: "human" as const, aboutMe: "", statusEmoji: null, statusText: null }
+      },
+      staleTime: Infinity,
+      enabled: true,
+    })
+    const unsub = obs.subscribe(() => undefined)
+    try {
+      const keep = new Set(["status-overlay", "all-cached-servers", "focused-channel-roster"])
+      await reconcileCommunityWsReconnect(capturedQueryClient, 0, {
+        excludePolicies: communityWsReconnectPolicies.filter((p) => !keep.has(p)),
+      })
+
+      expect(capturedQueryClient.getQueryData(actMembersKey)).toEqual({
+        pages: [{
+          members: [
+            { id: "m1", userId: "bot_dm_peer", isBot: false, statusEmoji: undefined, statusText: undefined },
+            { id: "m2", userId: "bot_own", isBot: true },
+          ],
+        }],
+      })
+      expect(capturedQueryClient.getQueryData(actBansKey)).toEqual({
+        bans: [{ userId: "bot_dm_peer", isBot: false, kind: "human" }, { userId: "bot_own", isBot: true, kind: "bot" }],
+      })
+      expect(capturedQueryClient.getQueryData(focChMembersKey)).toEqual({
+        serverId: "srv_active",
+        members: [
+          { userId: "bot_dm_peer", isBot: false, statusEmoji: undefined, statusText: undefined },
+          { userId: "bot_own", isBot: true },
+        ],
+      })
+      expect(capturedQueryClient.getQueryData(focAddableKey)).toEqual({
+        serverId: "srv_active",
+        members: [{ userId: "bot_dm_peer", isBot: false, statusEmoji: undefined, statusText: undefined }],
+      })
+      expect(capturedQueryClient.getQueryData(focPostersKey)).toEqual({
+        posters: [{ userId: "bot_dm_peer", kind: "human" }, { userId: "bot_own", kind: "bot" }],
+      })
+      expect(capturedQueryClient.getQueryData(focPermsKey)).toEqual({
+        postingPolicy: "everyone",
+        botDefaultPermission: "none",
+        overrides: [{ userId: "bot_dm_peer", kind: "human", permission: "read" }],
+        readOnlyUserIds: [],
+        noAccessUserIds: [],
+      })
+      expect(card4Refetched).toBe(true)
+    } finally {
+      unsub()
+    }
+  })
 })

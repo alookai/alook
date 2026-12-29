@@ -710,6 +710,7 @@ const HANDLERS: Handlers = {
   "community:profile.update": (s, ev) => {
     const isOwnBot = ev.userId in s.bots || Boolean(s.me && ev.ownerUserId === s.me.id)
     const isAcceptedFriend = s.friends.accepted.some((f) => f.userId === ev.userId)
+      && !s.friends.blocked.some((b) => b.userId === ev.userId)
     const patchProfile = (p: CommunityResourceProfile, allowBotPromotion: boolean) =>
       patchResourceProfile(p, ev, { preserveOwnBot: isOwnBot || isOwnBotProfile(s, p), allowBotPromotion })
     const base = patchUser(

@@ -490,6 +490,19 @@ function MessageContextSheetContent({
   }, [open, anchorId, targetSeq, renderRows.length])
 
   const displayedSeq = canonicalMessages?.get(anchorId ?? "")?.seq ?? (typeof activeTarget === "number" ? activeTarget : undefined)
+  const scopeServerId = type === "dm" ? null : (serverId ?? null)
+  const scopedOpenProfile = useCallback<OpenProfile>(
+    (name, event, discriminator, userId, explicitScopeServerId) => {
+      onOpenProfile?.(
+        name,
+        event,
+        discriminator,
+        userId,
+        explicitScopeServerId !== undefined ? explicitScopeServerId : scopeServerId,
+      )
+    },
+    [onOpenProfile, scopeServerId],
+  )
 
   return (
     <CommunitySheet
@@ -531,7 +544,7 @@ function MessageContextSheetContent({
           viewerUserId={currentUser.id}
           anchorId={anchorId}
           pinnedIds={pinnedIds}
-          onOpenProfile={onOpenProfile}
+          onOpenProfile={onOpenProfile ? scopedOpenProfile : undefined}
           onOpenThread={allowThreads ? onOpenThreadId : undefined}
           resolveUserName={resolveUserName}
           onToggleReaction={toggleReaction}

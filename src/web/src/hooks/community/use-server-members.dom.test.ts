@@ -609,3 +609,77 @@ it("R2-P1-16: consumes unified kind='bot' in membersPageQueryFn and propagates k
   })
   client.clear()
 })
+
+it(
+  "R8 B-P1-1: membersPageQueryFn downgrades single-server hidden bots while preserving cross-server visible bots",
+  async () => {
+    const { writeCommunityCollectionChanges } = await import("@/lib/community-db/write")
+    const { client, registry, runtime } = await createCommunityQueryOwner()
+    const mkMem = (serverId: string, userId: string, memberId: string) => ({
+      id: `${serverId}:${userId}`, serverId, userId, memberId, role: "member" as const, viewer: false,
+    })
+    await writeCommunityCollectionChanges(registry, "serverMemberships", [
+      mkMem("srv_a", "bot_single", "m_single"),
+      mkMem("srv_a", "bot_cross", "m_cross_a"),
+      mkMem("srv_b", "bot_cross", "m_cross_b"),
+    ])
+    await writeCommunityCollectionChanges(registry, "profiles", [
+      {
+        id: "bot_single", name: "SingleBot", discriminator: "0001", avatar: null, avatarVersion: 0,
+        aboutMe: "secret", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+        kind: "bot", ownerUserId: "u_bob",
+      },
+      {
+        id: "bot_cross", name: "CrossBot", discriminator: "0002", avatar: null, avatarVersion: 0,
+        aboutMe: "secret2", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+        kind: "bot", ownerUserId: "u_bob",
+      },
+    ])
+    runtime.ws.actions.setBotActivity("bot_single", "⚡", "Working")
+    runtime.ws.actions.setBotActivity("bot_cross", "⚡", "Working")
+    // Old srv_a cache still has isBot: true before refetch returns; srv_b cache keeps bot_cross visible.
+    client.setQueryData(communityKeys.members("srv_a"), {
+      pages: [{
+        members: [
+          { id: "m_single", userId: "bot_single", isBot: true },
+          { id: "m_cross_a", userId: "bot_cross", isBot: true },
+        ],
+      }],
+      pageParams: [null],
+    })
+    client.setQueryData(communityKeys.members("srv_b"), {
+      pages: [{ members: [{ id: "m_cross_b", userId: "bot_cross", isBot: true }] }],
+      pageParams: [null],
+    })
+    const cardSingleKey = communityKeys.profile("bot_single")
+    client.setQueryData(cardSingleKey, {
+      id: "bot_single", name: "SingleBot", discriminator: "0001", image: null, avatarVersion: 0,
+      aboutMe: "secret", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+      mutualServers: 1, kind: "bot", ownedByViewer: false,
+    })
+
+    // Refresh srv_a after hide_my_bots: 0->1 returns both as human.
+    apiFetchMock.mockResolvedValueOnce({
+      viewerId: "viewer",
+      serverId: "srv_a",
+      members: [
+        { ...m("single"), id: "m_single", userId: "bot_single", kind: "human" as const },
+        { ...m("cross_a"), id: "m_cross_a", userId: "bot_cross", kind: "human" as const },
+      ],
+      hasMore: false,
+      limit: 50,
+      total: 2,
+    })
+    await membersPageQueryFn("srv_a")({ pageParam: null, client })
+
+    expect(registry.collections.profiles.get("bot_single")).toMatchObject({
+      kind: "human", aboutMe: "", ownerUserId: null, statusEmoji: null, statusText: null,
+    })
+    expect(runtime.ws.get().botActivityById.get("bot_single")).toBeNull()
+    expect(client.getQueryState(cardSingleKey)).toBeUndefined()
+
+    expect(registry.collections.profiles.get("bot_cross")?.kind).toBe("bot")
+    expect(runtime.ws.get().botActivityById.get("bot_cross")).toEqual({ statusEmoji: "⚡", statusText: "Working" })
+    client.clear()
+  },
+)

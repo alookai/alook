@@ -193,8 +193,8 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
       }
     }
   }
-  const commit = (g: number, nextSnap: AlookStateSnapshot) => {
-    if (!isStale(g)) setSnapshot(nextSnap)
+  const commit = (g: number, nextSnap: AlookStateSnapshot, seq?: number) => {
+    if (!isStale(g, seq)) setSnapshot(nextSnap)
   }
 
   const fetchFriends = async (signal: AbortSignal, prev: AlookStateFriends) => {
@@ -228,11 +228,12 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
   }
 
   const runRefresh = async (hint: StateRefreshHint, g: number, signal: AbortSignal) => {
+    const startHydrateSeq = hydrateSeq
     if (hint === "servers") return void (await hydrate())
     if (hint === "dms") {
       const dms = await client.me.getDms<CommunityDmsRead>({ signal })
       const channels = { ...snapshot.channels, ...Object.fromEntries(dms.conversations.map((d) => [d.id, d.channel])) }
-      return commit(g, { ...snapshot, dms: dms.conversations, channels })
+      return commit(g, { ...snapshot, dms: dms.conversations, channels }, startHydrateSeq)
     }
     if (hint === "bots") {
       if (!includeBots) return
@@ -240,21 +241,24 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
       inFlightBotRefreshes.add(inFlight)
       try {
         const res = await client.bots.list<{ bots: AlookStateBot[] }>({ signal })
-        if (isStale(g)) return
+        if (isStale(g, startHydrateSeq)) return
         let nextSnap: AlookStateSnapshot = { ...snapshot, bots: byId(res.bots) }
         for (const ev of inFlight) nextSnap = applyStreamEvent(nextSnap, ev, seenMentions).state
-        return commit(g, { ...snapshot, bots: nextSnap.bots })
+        return commit(g, { ...snapshot, bots: nextSnap.bots }, startHydrateSeq)
       } finally {
         inFlightBotRefreshes.delete(inFlight)
       }
     }
     if (hint === "schedules") {
       const win = scheduleWindow(includeSchedules)
-      return win ? commit(g, { ...snapshot, schedules: await client.schedule.listEvents(win, { signal }) }) : undefined
+      if (!win) return
+      const schedules = await client.schedule.listEvents(win, { signal })
+      return commit(g, { ...snapshot, schedules }, startHydrateSeq)
     }
     if (hint === "friends") {
       if (!includeFriends) return
       const { friends, presence } = await fetchFriends(signal, snapshot.friends)
+      if (isStale(g, startHydrateSeq)) return
       let nextPres = snapshot.presence
       if (presence && !presence.stale) {
         const online = new Set(snapshot.presence.onlineUserIds)
@@ -266,19 +270,19 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
         { ...snapshot, friends, presence: nextPres },
         unblockedAcceptedIds(friends),
       )
-      return commit(g, nextSnap)
+      return commit(g, nextSnap, startHydrateSeq)
     }
     if (hint === "marks") {
       if (!includeMarks) return
       const marks = await client.me.getMarks<MarksWire>({ signal })
-      if (isStale(g)) return
+      if (isStale(g, startHydrateSeq)) return
       return setSnapshot(applyAttentionSnapshot(snapshot, null, marks, seenMentions))
     }
     const [att, marks] = await Promise.all([
       client.me.getAttention<AttentionWire>({ includeReadState: true }, { signal }),
       opt(hint === "inbox" && includeMarks, () => client.me.getMarks<MarksWire>({ signal })),
     ])
-    if (isStale(g)) return
+    if (isStale(g, startHydrateSeq)) return
     setSnapshot(applyAttentionSnapshot(snapshot, att, marks, seenMentions))
   }
 

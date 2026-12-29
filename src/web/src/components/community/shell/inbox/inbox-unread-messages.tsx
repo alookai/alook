@@ -32,6 +32,7 @@ const rememberedInboxChainGroups = createRememberedFoldStore()
 
 export function InboxUnreadMessages({
   channelId,
+  serverId,
   channelType,
   throughSeq,
   mentions,
@@ -67,6 +68,7 @@ export function InboxUnreadMessages({
     return [...ids]
   }, [channelId, channelType, continuation, messages, openForumPosts])
   const channels = useChannelsByIds(channelIds)
+  const resolvedServerId = serverId !== undefined ? serverId : (channels.get(channelId)?.serverId ?? null)
   const resolvedChannelType = channelType ?? channels.get(channelId)?.type
   const isForumChannel = resolvedChannelType === "forum" && !continuation
   const isDmChannel = resolvedChannelType === "dm"
@@ -343,6 +345,7 @@ export function InboxUnreadMessages({
                 ?? item.m.authorName
                 ?? "Unknown user"
               return <InboxMessagePreview key={item.key} rowKey={item.key} message={item.m} continuation={continuation}
+                scopeServerId={resolvedServerId}
                 first={index === 0}
                 testId={mention ? tid.inboxMention(mention.id) : undefined}
                 onOpenThread={openForumPost}

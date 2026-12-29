@@ -179,6 +179,7 @@ export function ForwardedMessageCard({
   attachments,
   readOnly = false,
   selectMode = false,
+  scopeServerId,
   onOpenSourceRef,
   onOpenForwarded,
   className,
@@ -188,6 +189,7 @@ export function ForwardedMessageCard({
   attachments?: readonly Attachment[]
   readOnly?: boolean
   selectMode?: boolean
+  scopeServerId?: string | null
   onOpenSourceRef?: (ref: string) => void
   onOpenForwarded?: (target: ForwardedMessagesPreviewTarget) => void
   className?: string
@@ -209,6 +211,7 @@ export function ForwardedMessageCard({
     card,
     ...(attachments ? { attachments } : {}),
     ...(readOnly ? { readOnly } : {}),
+    ...(scopeServerId !== undefined ? { scopeServerId } : {}),
     ...(onOpenSourceRef ? { onOpenSourceRef } : {}),
   }
 

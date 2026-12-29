@@ -13,6 +13,7 @@ export type ForwardedMessagesPreviewTarget = {
   card: ForwardedMessageEmbed
   attachments?: readonly Attachment[]
   readOnly?: boolean
+  scopeServerId?: string | null
   onOpenSourceRef?: (ref: string) => void
 }
 

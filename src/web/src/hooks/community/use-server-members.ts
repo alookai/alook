@@ -6,7 +6,14 @@ import { useInfiniteQuery, useMutationState, useQueryClient, replaceEqualDeep, t
 import { webSdk } from "@/lib/alook-sdk"
 import { toastApiError } from "@/lib/api/client"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, publishCommunityMembersSnapshot } from "@/lib/community-db/sync"
+import {
+  assertCommunityLiveSnapshotTokenCurrent,
+  captureCommunityLiveSnapshotToken,
+  hadPriorScopePresence,
+  publishCommunityMembersSnapshot,
+  reconcileDemotedServerBots,
+} from "@/lib/community-db/sync"
+import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { communityRequestOptions, seedBotActivityFromPatches } from "@/lib/community/account-cache-lifecycle"
 import { shouldRefetchCommunityQueryOnReconnect } from "@/lib/community/navigation/conversation-read"
 import { beginCommunityProfileSeed, writeCommunityProfilePatches, communityUserProfilePatch, patchProfilePreservingGlobalBot } from "@/lib/community/social/profile-seed"
@@ -40,6 +47,15 @@ export async function publishProjectedServerMembers(
     signal: AbortSignal | undefined
   },
 ) {
+  const demotedUserIds = members
+    .filter((member) => {
+      if (isMemberRowBot(member)) return false
+      const existing = registry.collections.profiles.get(member.userId)
+      return existing?.kind === "bot"
+        && !isViewerOwnedBotProfile(existing, registry.accountId)
+        && hadPriorScopePresence(registry, member.userId, serverId)
+    })
+    .map((member) => member.userId)
   const patches = members.map((member) => {
     const kind = isMemberRowBot(member) ? ("bot" as const) : ("human" as const)
     return patchProfilePreservingGlobalBot(
@@ -58,6 +74,7 @@ export async function publishProjectedServerMembers(
     token: options.token,
     signal: options.signal,
   })
+  reconcileDemotedServerBots(registry, demotedUserIds, serverId)
   return members.map((member) => ({
     id: member.id,
     userId: member.userId,

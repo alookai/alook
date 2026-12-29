@@ -22,6 +22,8 @@ export type {
 } from "./sync-internal"
 
 export {
+  hadPriorScopePresence,
+  reconcileDemotedServerBots,
   purgeCommunityServer,
   reconcileNonServerFriendBotVisibility,
   collectChannelScopeIds,
