@@ -527,11 +527,6 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       deps.onBotStopped?.(agentId);
     } else {
       imCommandGeneration += 1;
-      try {
-        resolvePinStore()?.clear(agentId);
-      } catch (err) {
-        log.warn("failed to clear peer E2EE pins on bot removal", { agentId, error: String(err) });
-      }
       if (cmd.reason !== undefined) {
         deps.onBotRemoved?.(agentId, cmd.reason);
       } else {

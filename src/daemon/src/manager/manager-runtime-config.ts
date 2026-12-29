@@ -445,15 +445,13 @@ export async function stopAgent(
     }
     const strippedInboxUnread = extractStrippedInboxUnread(host, agentId);
     if (capturedSession) {
-      if (host.sessions.get(agentId) === capturedSession) {
-        host.abortCurrentTurn(agentId, "requested_stop");
-        host.sessions.delete(agentId);
-      } else if (capturedOwner?.activeSpan) {
+      if (capturedOwner?.activeSpan) {
         host.closeTurn(capturedOwner, capturedOwner.activeSpan, {
           event: "turn_abort",
           abortCause: "requested_stop",
         });
       }
+      if (host.sessions.get(agentId) === capturedSession) host.sessions.delete(agentId);
     } else if (capturedOwner && !capturedOwner.session && !capturedOwner.torndown) {
       capturedOwner.torndown = true;
     }

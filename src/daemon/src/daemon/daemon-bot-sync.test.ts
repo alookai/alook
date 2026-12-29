@@ -2870,6 +2870,33 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         runtimeConfigRevision: 2,
       });
 
+      // 4. R7 P2-2: when snapshot has agent state without existingConfig and forgetAgent returns false,
+      //    registerInactiveBotForDelivery still passes runtimeConfig.
+      const registerMock = vi.fn();
+      const configlessMgr = {
+        hasLiveSession: () => false,
+        snapshot: () => ({ agents: { bot_cfgless: { status: "idle" } } }),
+        agentRuntimeConfig: () => null,
+        forgetAgent: () => false,
+        register: registerMock,
+      } as unknown as AgentProcessManager;
+      expect(
+        registerInactiveBotForDelivery(
+          configlessMgr,
+          "bot_cfgless",
+          { ...makeBot("bot_cfgless"), runtime: "codex", modelName: "gpt-5", runtimeConfigRevision: 1 },
+          "l_cfgless",
+          "missing",
+        ),
+      ).toBe(true);
+      expect(registerMock).toHaveBeenCalledWith(
+        "bot_cfgless",
+        expect.objectContaining({
+          launchId: "l_cfgless",
+          runtimeConfig: expect.objectContaining({ runtime: "codex", runtimeConfigRevision: 1 }),
+        }),
+      );
+
       await stoppingSession.fire("exit", { reason: "requested", code: 0 });
       await mgr.stopAll();
     } finally {

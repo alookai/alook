@@ -352,7 +352,7 @@ export function registerInactiveBotForDelivery(
   const hasHigherRevision =
     (nextConfig.runtimeConfigRevision ?? 0) > (existingConfig?.runtimeConfigRevision ?? 0);
   const passRuntimeConfig =
-    !keepExistingConfig && (!hasManagerState || cleared || hasHigherRevision);
+    !keepExistingConfig && (!existingConfig || cleared || hasHigherRevision);
   manager.register(botId, {
     ...(passRuntimeConfig ? { runtimeConfig: nextConfig } : {}),
     launchId,
