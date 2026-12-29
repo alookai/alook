@@ -110,8 +110,7 @@ function GroupDmThreadPane({
     if (!isDmSidechat) return null
     const byId = runtime.ws.get().botRuntimeById
     if (rosterPeerId) {
-      const direct = byId.get(rosterPeerId)?.clones.find((c) => c.id === threadId)?.purpose
-      if (direct) return direct
+      return byId.get(rosterPeerId)?.clones.find((c) => c.id === threadId)?.purpose ?? null
     }
     for (const entry of byId.values()) {
       const match = entry.clones.find((c) => c.id === threadId)

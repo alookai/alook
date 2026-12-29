@@ -63,6 +63,7 @@ const OWNER_DM_HTTP_TIMEOUT_MS = 10_000;
 const OWNER_DM_HTTP_RETRY_DELAYS_MS: readonly number[] = [250, 750];
 const MAX_RETRY_AFTER_MS = 1_000;
 const DEFAULT_SIDECHAT_TITLE_RE = /^(new chat|sidechat)$/i;
+const LEGACY_NAME_LEN_RE = new RegExp(`name must be 1-${MAX_CHANNEL_NAME_LENGTH} characters`, "i");
 
 export interface OwnerDmHttpOptions {
   timeoutMs?: number;
@@ -138,7 +139,6 @@ export async function createOwnerDmThread(
   const retryDelays = opts?.retryDelaysMs ?? OWNER_DM_HTTP_RETRY_DELAYS_MS;
   const fetchFn = opts?.fetchImpl ?? fetch;
   let body = JSON.stringify({ type: "thread", botId: agentId, name: candidateName });
-  let usedLegacyFallback = false;
   for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
     let delayOverrideMs: number | null = null;
     try {
@@ -165,8 +165,8 @@ export async function createOwnerDmThread(
         const retryAfterMs = parseRetryAfterMs(res.headers.get("retry-after"));
         if (retryAfterMs === null) return undefined;
         delayOverrideMs = retryAfterMs;
-      } else if (res.status === 400 && !usedLegacyFallback && candidateName.length > MAX_CHANNEL_NAME_LENGTH) {
-        usedLegacyFallback = true;
+      } else if (res.status === 400 && candidateName.length > MAX_CHANNEL_NAME_LENGTH) {
+        if (!LEGACY_NAME_LEN_RE.test(await res.text())) return undefined;
         candidateName = truncateChannelTitle(trimmed, MAX_CHANNEL_NAME_LENGTH);
         idempotencyKey = randomUUID();
         body = JSON.stringify({ type: "thread", botId: agentId, name: candidateName });

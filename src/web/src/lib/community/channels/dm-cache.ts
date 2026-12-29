@@ -100,11 +100,12 @@ export function resolveSidechatDisplayTitle(
     || name === purpose.slice(0, LEGACY_CLONE_TITLE_SLICE_CHARS - 1).trimEnd()
   if (isLegacySlice) return purpose
   const stem = name.endsWith("…") ? name.slice(0, -1).trimEnd() : ""
-  const isEllipsisPrefix =
-    stem.length >= Math.floor((LEGACY_CLONE_TITLE_SLICE_CHARS - 1) * 0.75)
-    && name.length <= LEGACY_CLONE_TITLE_SLICE_CHARS
-    && purpose.startsWith(stem)
-  return isEllipsisPrefix ? purpose : channelName
+  if (!stem || name.length > LEGACY_CLONE_TITLE_SLICE_CHARS || !purpose.startsWith(stem)) {
+    return channelName
+  }
+  const trailingWs = purpose.slice(stem.length).search(/\S|$/)
+  const cutOffset = trailingWs > 0 ? stem.length + trailingWs - 1 : stem.length
+  return cutOffset >= Math.floor((LEGACY_CLONE_TITLE_SLICE_CHARS - 1) * 0.75) ? purpose : channelName
 }
 
 export function resolveBotClonePurpose(

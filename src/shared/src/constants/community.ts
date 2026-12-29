@@ -125,7 +125,7 @@ export function truncateChannelTitle(raw: string, maxChars: number): string {
   const atWordEnd = prefixEnd < text.length && /\s/.test(text[prefixEnd]!)
   let clean = slice
   if (!atWordEnd) {
-    const lastSpace = slice.lastIndexOf(" ")
+    const lastSpace = slice.search(/\s\S*$/)
     if (lastSpace >= Math.floor(budget * 0.75) && lastSpace > 0) {
       clean = slice.slice(0, lastSpace)
     }

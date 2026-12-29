@@ -365,6 +365,10 @@ it("restores live clone.purpose for legacy 100-char sidechats while preserving m
         ...base, id: "th-cold-peer", name: truncatedName,
         type: "thread", parentChannelId: "dm-evan", creatorId: "bot-evan",
       },
+      {
+        ...base, id: "th-peer-miss", name: truncatedName,
+        type: "thread", parentChannelId: "dm-evan", creatorId: "bot-evan",
+      },
     ])
     await registry.collections.channelMemberships.utils.writeInsert([
       {
@@ -375,18 +379,33 @@ it("restores live clone.purpose for legacy 100-char sidechats while preserving m
         id: "th-renamed:bot-evan:access", channelId: "th-renamed",
         userId: "bot-evan", relation: "access", source: "explicit",
       },
+      {
+        id: "th-peer-miss:bot-evan:access", channelId: "th-peer-miss",
+        userId: "bot-evan", relation: "access", source: "explicit",
+      },
     ])
-    registry.runtime.ws.actions.applyBotRuntimeSnapshot([{
-      botId: "bot-evan",
-      machineId: "m1",
-      online: true,
-      state: "working",
-      clones: [
-        { id: "th-legacy", purpose: fullPurpose, status: "working", createdAt: now },
-        { id: "th-renamed", purpose: fullPurpose, status: "working", createdAt: now },
-        { id: "th-cold-peer", purpose: fullPurpose, status: "working", createdAt: now },
-      ],
-    }])
+    registry.runtime.ws.actions.applyBotRuntimeSnapshot([
+      {
+        botId: "bot-evan",
+        machineId: "m1",
+        online: true,
+        state: "working",
+        clones: [
+          { id: "th-legacy", purpose: fullPurpose, status: "working", createdAt: now },
+          { id: "th-renamed", purpose: fullPurpose, status: "working", createdAt: now },
+          { id: "th-cold-peer", purpose: fullPurpose, status: "working", createdAt: now },
+        ],
+      },
+      {
+        botId: "bot-other",
+        machineId: "m2",
+        online: true,
+        state: "working",
+        clones: [
+          { id: "th-peer-miss", purpose: fullPurpose, status: "working", createdAt: now },
+        ],
+      },
+    ])
   })
   mocks.verification.status = "readable"
 
@@ -399,6 +418,17 @@ it("restores live clone.purpose for legacy 100-char sidechats while preserving m
   try {
     await waitFor(() => expect(threadSurfaceProps.last?.channelName).toBe("Manual topic"))
   } finally { renamedView.unmount() }
+
+  // Known rosterPeerId looks up only byId.get(rosterPeerId) and never falls back to scanning other bots
+  const valuesSpy = vi.spyOn(registry.runtime.ws.get().botRuntimeById, "values")
+  const peerMissView = render(React.createElement(DmRoute, { dmId: "th-peer-miss" }))
+  try {
+    await waitFor(() => expect(threadSurfaceProps.last?.channelName).toBe(truncatedName))
+    expect(valuesSpy).not.toHaveBeenCalled()
+  } finally {
+    valuesSpy.mockRestore()
+    peerMissView.unmount()
+  }
 
   // Cold deep-link where rosterPeerId isn't hydrated yet still resolves via botRuntimeById scan
   const coldPeerView = render(React.createElement(DmRoute, { dmId: "th-cold-peer" }))

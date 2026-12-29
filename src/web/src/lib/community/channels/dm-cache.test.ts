@@ -201,9 +201,27 @@ describe("resolveSidechatDisplayTitle and resolveBotClonePurpose", () => {
     expect(resolveSidechatDisplayTitle(fullPurpose.slice(0, 100), fullPurpose)).toBe(fullPurpose)
     expect(resolveSidechatDisplayTitle(fullPurpose.slice(0, 99), fullPurpose)).toBe(fullPurpose)
     expect(resolveSidechatDisplayTitle(truncateChannelTitle(fullPurpose, 100), fullPurpose)).toBe(fullPurpose)
+    const unbroken = "x".repeat(120)
+    expect(resolveSidechatDisplayTitle(truncateChannelTitle(unbroken, 100), unbroken)).toBe(unbroken)
     expect(
       resolveBotClonePurpose({ id: "ch_side_1", purpose: fullPurpose }, fullPurpose.slice(0, 100)),
     ).toBe(fullPurpose)
+  })
+
+  it("handles consecutive whitespace at the truncation boundary without misclassifying shorter renames", () => {
+    const multiSpacePurpose = `${"a".repeat(70)}      ${"b".repeat(40)}`
+    const truncated = truncateChannelTitle(multiSpacePurpose, 100)
+    expect(truncated).toBe(`${"a".repeat(70)}…`)
+    expect(resolveSidechatDisplayTitle(truncated, multiSpacePurpose)).toBe(multiSpacePurpose)
+
+    const longSpaceRunPurpose = `${"a".repeat(60)}${" ".repeat(40)}tail`
+    expect(resolveSidechatDisplayTitle(truncateChannelTitle(longSpaceRunPurpose, 100), longSpaceRunPurpose)).toBe(
+      longSpaceRunPurpose,
+    )
+
+    // Spaces ending before the 75% word-boundary threshold (index 73 < 74) are not ellipsis truncations
+    const shortSpacePurpose = `${"a".repeat(70)}    ${"b".repeat(40)}`
+    expect(resolveSidechatDisplayTitle(`${"a".repeat(70)}…`, shortSpacePurpose)).toBe(`${"a".repeat(70)}…`)
   })
 
   it("preserves manual user renames and handles empty or shorter clone purposes", () => {

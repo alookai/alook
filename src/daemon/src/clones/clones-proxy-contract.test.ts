@@ -1040,7 +1040,11 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
       fetchImpl: async (_input, init) => {
         fallbackNames.push((JSON.parse(String(init?.body ?? "{}")) as { name: string }).name);
         fallbackKeys.push(new Headers(init?.headers).get("idempotency-key") ?? "");
-        if (fallbackNames.length === 1) return new Response("name must be 1-100 characters", { status: 400 });
+        if (fallbackNames.length === 1) {
+          return new Response(JSON.stringify({ error: "name must be 1-100 characters" }), {
+            status: 400, headers: { "content-type": "application/json" },
+          });
+        }
         return new Response(JSON.stringify({ id: "ch_legacy_1", ref: "/.dm/owner#1001/#22" }), {
           status: 201, headers: { "content-type": "application/json" },
         });
@@ -1055,12 +1059,27 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     expect(fallbackNames[1]).not.toMatch(/\b[A-Za-z]{1,4}…$/);
     expect(new Set(fallbackKeys).size).toBe(2);
 
-    // Double-400 stops after the single legacy fallback (never loops)
+    // Non-length 400 on >100-char title aborts on attempt 1 without fallback retry
+    let nonLength400Calls = 0;
+    expect(await createOwnerDmThread("http://upstream.test", "bot-1", "rk_1", longPurpose, {
+      fetchImpl: async () => {
+        nonLength400Calls += 1;
+        return new Response(JSON.stringify({ error: "botId is invalid" }), {
+          status: 400, headers: { "content-type": "application/json" },
+        });
+      },
+      retryDelaysMs: [0, 0],
+    })).toBeUndefined();
+    expect(nonLength400Calls).toBe(1);
+
+    // Double length-400 stops after the single legacy fallback (never loops)
     let double400Calls = 0;
     expect(await createOwnerDmThread("http://upstream.test", "bot-1", "rk_1", longPurpose, {
       fetchImpl: async () => {
         double400Calls += 1;
-        return new Response("bad", { status: 400 });
+        return new Response(JSON.stringify({ error: "name must be 1-100 characters" }), {
+          status: 400, headers: { "content-type": "application/json" },
+        });
       },
       retryDelaysMs: [0, 0],
     })).toBeUndefined();

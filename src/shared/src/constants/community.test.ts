@@ -105,6 +105,18 @@ describe("truncateChannelTitle and MAX_THREAD_NAME_LENGTH", () => {
     expect(result.length).toBeLessThanOrEqual(30)
   })
 
+  it("breaks cleanly on newline and tab whitespace boundaries in the last 25%", () => {
+    expect(truncateChannelTitle("Fix clones DM thread title\nBEFORE and AFTER", 30)).toBe(
+      "Fix clones DM thread title…",
+    )
+    expect(truncateChannelTitle("Fix clones DM thread title\tBEFORE and AFTER", 30)).toBe(
+      "Fix clones DM thread title…",
+    )
+    expect(truncateChannelTitle("Fix clones DM thread title\t\nBEFORE and AFTER", 31)).toBe(
+      "Fix clones DM thread title…",
+    )
+  })
+
   it("keeps the complete final word when a space sits right at the truncation boundary", () => {
     const result = truncateChannelTitle("Fix clones DM a bad BEFORE", 20)
     expect(result).toBe("Fix clones DM a bad…")
