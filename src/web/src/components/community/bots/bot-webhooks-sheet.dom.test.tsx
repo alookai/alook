@@ -194,6 +194,7 @@ vi.mock("@/components/ui/confirm-dialog", () => ({
     ) : null,
 }))
 
+import { BotTriggerProviderChooser } from "./bot-trigger-provider-chooser"
 import { BotWebhooksSheet } from "./bot-webhooks-sheet"
 
 const webhookItem = (overrides: Partial<BotWebhookSummary> = {}): BotWebhookSummary => ({
@@ -1527,5 +1528,18 @@ describe("BotWebhooksSheet", () => {
     fireEvent.click(view.getByTestId(tid.botWebhookChangeProvider))
     expect(view.getByRole("button", { name: "Triggers" })).toBeInTheDocument()
     expect(view.getByTestId(tid.botWebhookProviderSelect("local"))).toBeInTheDocument()
+  })
+
+  it("omits Local trigger row when chooser does not wire onSelectLocalTrigger", () => {
+    const view = render(
+      <BotTriggerProviderChooser
+        category="webhook"
+        canGoBack={false}
+        onSelect={() => {}}
+        onCancel={() => {}}
+      />,
+    )
+    expect(view.getByTestId(tid.botWebhookProviderSelect("generic"))).toBeInTheDocument()
+    expect(view.queryByTestId(tid.botWebhookProviderSelect("local"))).not.toBeInTheDocument()
   })
 })
