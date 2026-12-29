@@ -210,9 +210,7 @@ export function normalizeQuoteSourceRef(sourceRef?: string | null): string | nul
 
 export function formatQuoteSourceRef(scope: QuoteSourceScope): string | null {
   if (!isValidPositiveSeq(scope.seq)) return null
-  if (scope.kind === "dm") {
-    return `#${scope.seq}`
-  }
+  if (scope.kind === "dm") return `#${scope.seq}`
   const serverHandle = scope.serverHandle?.trim()
   if (!serverHandle || !parseNameAndTag(serverHandle)) return null
   if (scope.kind === "thread") {
@@ -227,11 +225,7 @@ export function formatQuoteSourceRef(scope: QuoteSourceScope): string | null {
   }
   const channelName = scope.channelName?.trim()
   if (!channelName) return null
-  const base = formatCanonicalRef({
-    type: "text",
-    serverHandle,
-    name: channelName,
-  })
+  const base = formatCanonicalRef({ type: "text", serverHandle, name: channelName })
   return base ? normalizeQuoteSourceRef(`${base}#${scope.seq}`) : null
 }
 
@@ -246,10 +240,7 @@ export function formatQuotedBlockquote(
     .split("\n")
     .map((line) => (line.length > 0 ? `> ${line}` : ">"))
   const normalizedRef = normalizeQuoteSourceRef(sourceRef)
-  if (normalizedRef) {
-    return [`> ${normalizedRef}`, ...bodyLines].join("\n")
-  }
-  return bodyLines.join("\n")
+  return normalizedRef ? [`> ${normalizedRef}`, ...bodyLines].join("\n") : bodyLines.join("\n")
 }
 
 function resolveSafeBacktickFence(source: string): string {
