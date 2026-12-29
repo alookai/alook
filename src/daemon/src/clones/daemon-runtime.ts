@@ -177,7 +177,11 @@ export function createDaemonLocalCloneRuntime(
         && !clone.override
         && deps.ensureBotRuntime
       ) {
-        await deps.ensureBotRuntime(agentId);
+        try {
+          await deps.ensureBotRuntime(agentId);
+        } catch (err) {
+          if (!deps.getManager()?.agentRuntimeConfig(agentId)) throw err;
+        }
         if (deps.isStopping?.()) {
           throw new Error(`daemon stopping while opening local clone ${clone.handle}`);
         }

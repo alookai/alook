@@ -2206,7 +2206,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
           return fakeSession({ immediateStart: true, closeOnStop: true }) as unknown as DaemonAgentSession;
         },
         getBot: (id) => (hideBotMetaDuringOpen ? undefined : botSync.getBot(id)),
-        ensureBotRuntime: vi.fn(async () => {}),
+        ensureBotRuntime: (id) => botSync.ensureBotRuntime(id),
         getEnrolledKey: (id) => botSync.getEnrolledKey(id),
         deliverLocalMessage: vi.fn(async () => true),
         getManager: () => mgr,
@@ -2215,6 +2215,20 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       localClones.setProxyUrl("http://127.0.0.1:1");
       await localClones.runtime.createClone("bot_sfs_norun", "Honor saved_for_start before runtime hydration");
       expect(openedConfigs).toEqual([{ runtime: "codex", modeKind: "fast", revision: 1 }]);
+
+      // P2-2 negative: when ensureBotRuntime throws 503 and NO saved_for_start exists, openSession rethrows.
+      botSync.handleBotFrame({
+        type: "bot:added",
+        botId: "bot_no_sfs_503",
+        name: "NoSfs503",
+        discriminator: "0002",
+        ownerName: "Owner",
+        ownerDiscriminator: "0001",
+      });
+      await botSync.enrollAgent("bot_no_sfs_503");
+      await expect(
+        localClones.runtime.createClone("bot_no_sfs_503", "Rethrow 503 without saved_for_start"),
+      ).rejects.toThrow(/503/);
 
       // If botMeta vanishes before openSession completes, pickManagerRuntimeConfig returns null (no stale reuse).
       const localClonesMissing = createDaemonLocalCloneRuntime({
@@ -2239,8 +2253,295 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         localClonesMissing.runtime.createClone("bot_sfs_norun", "Removed mid-hydration"),
       ).rejects.toThrow("runtime unavailable");
 
+      // IM delivery for an inactive bot whose runtime stays absent throws missingRuntimeError cleanly.
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+        if (String(input).endsWith("/enroll-agent")) {
+          return new Response(JSON.stringify({ runnerKey: "crk_im_norun" }), { status: 200 });
+        }
+        return new Response(JSON.stringify({
+          bots: [{
+            id: "bot_im_norun",
+            name: "ImNoRun",
+            discriminator: "0003",
+            ownerName: "Owner",
+            ownerDiscriminator: "0001",
+          }],
+        }), { status: 200 });
+      }));
+      const imNoRun = createDaemonImConnectorManager({
+        stateRootDir: path.join(tmpDir, "im-norun"),
+        serverUrl: "http://daemon-bot-sync.test",
+        machineKey: "cmk_test",
+        stopSignal: new AbortController().signal,
+        log: taggedStubLogger(),
+        isStopping: () => false,
+        getChannel: () => null,
+        getManager: () => mgr,
+        getRouter: () => null,
+        getBotSync: () => botSync,
+      });
+      const deliverImNoRun = (
+        imNoRun as unknown as {
+          opts: { onDeliverImEvent: (botId: string, promptLine: string) => Promise<void> };
+        }
+      ).opts.onDeliverImEvent;
+      await expect(deliverImNoRun("bot_im_norun", "[IM] no runtime")).rejects.toThrow(
+        "runtime unavailable for external IM delivery",
+      );
+
       await localClones.runtime.closeAll();
       await localClonesMissing.runtime.closeAll();
+      await mgr.stopAll();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("A2 R5 P1-1: clearAgentConfig awaits lifecycle.done on accepted and falls back to owner.session", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-r5-p1-1-"));
+    try {
+      const broker = new CredentialBroker({
+        upstreamBaseUrl: "http://127.0.0.1:1",
+        voucherDir: path.join(tmpDir, "vouchers"),
+      });
+      const removedDirs: string[] = [];
+      const traces: ManagerTraceRecord[] = [];
+
+      const accOk = fakeSession({ immediateStart: true, establish: true, closeOnStop: false });
+      accOk.stop = async () => ({ status: "accepted" as const, requestId: "stop_acc_ok" });
+
+      const accFail = fakeSession({ immediateStart: true, establish: true, closeOnStop: false });
+      accFail.stop = async () => ({ status: "accepted" as const, requestId: "stop_acc_fail" });
+      (accFail as unknown as { closed: Promise<unknown> }).closed = accFail.closed.then((res) => ({
+        ...res,
+        cleanup: { status: "failed" as const, error: new Error("accepted cleanup failed") },
+      }));
+
+      const failNonThrow = fakeSession({ immediateStart: true, establish: true, closeOnStop: false });
+      failNonThrow.stop = async () => ({
+        status: "failed" as const,
+        error: new Error("non-throw stop fail"),
+      }) as never;
+
+      let priorStopCalls = 0;
+      const priorSession = fakeSession({
+        immediateStart: true,
+        establish: true,
+        emitOnImmediateStart: true,
+        closeOnStop: false,
+      });
+      priorSession.stop = async () => {
+        priorStopCalls += 1;
+        if (priorStopCalls === 1) {
+          await priorSession.pushAgentEvent({
+            type: "turn_started",
+            turnId: "late-turn-2",
+            commandIds: ["m_prior_2"],
+          } as never);
+          return { status: "accepted" as const, requestId: "prior_1" };
+        }
+        return { status: "already_stopping" as const } as never;
+      };
+
+      const mgr = new AgentProcessManager({
+        driverFor: (_agentId, cfg) => ({ id: cfg?.runtime ?? "claude" }) as never,
+        baseContextFor: (agentId) => ({
+          agentId,
+          workingDirectory: tmpDir,
+          credentialProxy: { broker, proxyUrl: "http://127.0.0.1:1", runnerKey: "crk_r5", capabilities: ["read"] },
+        }),
+        sessionFactory: ({ ctx }) => {
+          if (ctx.agentId === "bot_acc_ok") return accOk as unknown as DaemonAgentSession;
+          if (ctx.agentId === "bot_acc_fail") return accFail as unknown as DaemonAgentSession;
+          if (ctx.agentId === "bot_fail_nt") return failNonThrow as unknown as DaemonAgentSession;
+          return priorSession as unknown as DaemonAgentSession;
+        },
+        onFsmTransition: (rec) => traces.push(rec),
+        logger: taggedStubLogger(),
+      });
+      const botSync = createDaemonBotSync({
+        serverUrl: "http://daemon-bot-sync.test",
+        machineKey: "cmk_test",
+        stopSignal: new AbortController().signal,
+        log: taggedStubLogger(),
+        timeline: { pendingIdleResetEvents: () => [] } as unknown as ReturnType<
+          typeof createTimelineRecorder
+        >,
+        isStopping: () => false,
+        getBroker: () => broker,
+        getManager: () => mgr,
+        getChannel: () => null,
+        invalidateAgentUnreadBoundary: vi.fn(),
+        removeManagedBotDirectory: (botId) => removedDirs.push(botId),
+      });
+
+      // 1a. "accepted" receipt waits for lifecycle.done before removing managed bot directory.
+      mgr.register("bot_acc_ok", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "claude", runtimeConfigRevision: 1 }),
+        launchId: "l_acc_ok",
+      });
+      mgr.deliver("bot_acc_ok", { id: "m_acc_ok", text: "work" });
+      await vi.waitFor(() => expect(mgr.hasLiveSession("bot_acc_ok")).toBe(true));
+      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_acc_ok", reason: "deleted" });
+      await new Promise((r) => setTimeout(r, 15));
+      expect(removedDirs).not.toContain("bot_acc_ok");
+      await accOk.fire("exit", { reason: "requested", code: 0 });
+      await vi.waitFor(() => expect(removedDirs).toContain("bot_acc_ok"));
+
+      // 1b. "accepted" receipt with cleanup failure rejects under throwOnStopFailure and skips dir delete.
+      mgr.register("bot_acc_fail", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "claude", runtimeConfigRevision: 1 }),
+        launchId: "l_acc_fail",
+      });
+      mgr.deliver("bot_acc_fail", { id: "m_acc_fail", text: "work" });
+      await vi.waitFor(() => expect(mgr.hasLiveSession("bot_acc_fail")).toBe(true));
+      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_acc_fail", reason: "deleted" });
+      await accFail.fire("exit", { reason: "requested", code: 0 });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(removedDirs).not.toContain("bot_acc_fail");
+
+      // 1c. "failed" receipt without throwOnStopFailure returns cleanly without throwing.
+      mgr.register("bot_fail_nt", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "claude", runtimeConfigRevision: 1 }),
+        launchId: "l_fail_nt",
+      });
+      mgr.deliver("bot_fail_nt", { id: "m_fail_nt", text: "work" });
+      await vi.waitFor(() => expect(mgr.hasLiveSession("bot_fail_nt")).toBe(true));
+      await expect(mgr.stop("bot_fail_nt", { clearAgentConfig: true })).resolves.toBeUndefined();
+      await failNonThrow.fire("exit", { reason: "requested", code: 0 });
+
+      // 1d. Prior stop() already deleted host.sessions while capturedOwner.session is still closing:
+      //     clearAgentConfig falls back to capturedOwner.session, aborts activeSpan, and awaits done.
+      mgr.register("bot_prior_stop", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "claude", runtimeConfigRevision: 1 }),
+        launchId: "l_prior",
+      });
+      mgr.deliver("bot_prior_stop", { id: "m_prior", text: "work" });
+      await vi.waitFor(() => expect(mgr.hasLiveSession("bot_prior_stop")).toBe(true));
+      await priorSession.fire("runtime_event", { kind: "turn_end" });
+      await mgr.stop("bot_prior_stop");
+      expect(mgr.hasLiveSession("bot_prior_stop")).toBe(false);
+
+      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_prior_stop", reason: "deleted" });
+      await new Promise((r) => setTimeout(r, 15));
+      expect(priorStopCalls).toBe(2);
+      expect(removedDirs).not.toContain("bot_prior_stop");
+      expect(
+        traces.some(
+          (t) =>
+            t.recordKind === "turn_span"
+            && t.agentId === "bot_prior_stop"
+            && t.event === "turn_abort"
+            && t.abortCause === "requested_stop",
+        ),
+      ).toBe(true);
+      await priorSession.fire("exit", { reason: "requested", code: 0 });
+      await vi.waitFor(() => expect(removedDirs).toContain("bot_prior_stop"));
+
+      await mgr.stopAll();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("A2 R5 P1-2: late-attaching superseded spawn awaits lifecycle.done and honors throwOnStopFailure", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-r5-p1-2-"));
+    try {
+      const broker = new CredentialBroker({
+        upstreamBaseUrl: "http://127.0.0.1:1",
+        voucherDir: path.join(tmpDir, "vouchers"),
+      });
+      const removedDirs: string[] = [];
+
+      const gateOk = makeDeferred<DaemonAgentSession>();
+      const lateOk = fakeSession({ immediateStart: true, closeOnStop: false });
+      lateOk.stop = async () => ({ status: "accepted" as const, requestId: "late_ok" });
+
+      const gateFail = makeDeferred<DaemonAgentSession>();
+      const lateFail = fakeSession({ immediateStart: true, closeOnStop: false });
+      lateFail.stop = async () => ({ status: "accepted" as const, requestId: "late_fail" });
+      (lateFail as unknown as { closed: Promise<unknown> }).closed = lateFail.closed.then((res) => ({
+        ...res,
+        cleanup: { status: "failed" as const, error: new Error("late done cleanup fail") },
+      }));
+
+      const gateNonThrow = makeDeferred<DaemonAgentSession>();
+      const lateNonThrow = fakeSession({ immediateStart: true, closeOnStop: false });
+      lateNonThrow.stop = async () => ({
+        status: "failed" as const,
+        error: new Error("late shutdown failed"),
+      }) as never;
+
+      const mgr = new AgentProcessManager({
+        driverFor: (_agentId, cfg) => ({ id: cfg?.runtime ?? "claude" }) as never,
+        baseContextFor: (agentId) => ({
+          agentId,
+          workingDirectory: tmpDir,
+          credentialProxy: { broker, proxyUrl: "http://127.0.0.1:1", runnerKey: "crk_r5p2", capabilities: ["read"] },
+        }),
+        sessionFactory: ({ ctx }) => {
+          if (ctx.agentId === "bot_late_ok") return gateOk.promise;
+          if (ctx.agentId === "bot_late_fail") return gateFail.promise;
+          return gateNonThrow.promise;
+        },
+        logger: taggedStubLogger(),
+      });
+      const botSync = createDaemonBotSync({
+        serverUrl: "http://daemon-bot-sync.test",
+        machineKey: "cmk_test",
+        stopSignal: new AbortController().signal,
+        log: taggedStubLogger(),
+        timeline: { pendingIdleResetEvents: () => [] } as unknown as ReturnType<
+          typeof createTimelineRecorder
+        >,
+        isStopping: () => false,
+        getBroker: () => broker,
+        getManager: () => mgr,
+        getChannel: () => null,
+        invalidateAgentUnreadBoundary: vi.fn(),
+        removeManagedBotDirectory: (botId) => removedDirs.push(botId),
+      });
+
+      // 2a. Delete waits for late-attaching superseded session's lifecycle.done, not just stop() receipt.
+      mgr.register("bot_late_ok", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "claude", runtimeConfigRevision: 1 }),
+        launchId: "l_late_ok",
+      });
+      mgr.deliver("bot_late_ok", { id: "m_late_ok", text: "boot" });
+      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_late_ok", reason: "deleted" });
+      gateOk.resolve(lateOk as unknown as DaemonAgentSession);
+      await new Promise((r) => setTimeout(r, 15));
+      expect(removedDirs).not.toContain("bot_late_ok");
+      await lateOk.fire("exit", { reason: "requested", code: 0 });
+      await vi.waitFor(() => expect(removedDirs).toContain("bot_late_ok"));
+
+      // 2b. Late-attaching superseded session cleanup failure propagates under throwOnStopFailure:true.
+      mgr.register("bot_late_fail", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "claude", runtimeConfigRevision: 1 }),
+        launchId: "l_late_fail",
+      });
+      mgr.deliver("bot_late_fail", { id: "m_late_fail", text: "boot" });
+      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_late_fail", reason: "deleted" });
+      gateFail.resolve(lateFail as unknown as DaemonAgentSession);
+      await new Promise((r) => setTimeout(r, 15));
+      await lateFail.fire("exit", { reason: "requested", code: 0 });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(removedDirs).not.toContain("bot_late_fail");
+
+      // 2c. Non-throwing stopAgent({ awaitPendingSpawn: true, clearAgentConfig: true }) swallows rejection.
+      mgr.register("bot_late_nt", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "claude", runtimeConfigRevision: 1 }),
+        launchId: "l_late_nt",
+      });
+      mgr.deliver("bot_late_nt", { id: "m_late_nt", text: "boot" });
+      const stopNonThrow = mgr.stop("bot_late_nt", {
+        awaitPendingSpawn: true,
+        clearAgentConfig: true,
+      });
+      gateNonThrow.resolve(lateNonThrow as unknown as DaemonAgentSession);
+      await expect(stopNonThrow).resolves.toBeUndefined();
+      await lateNonThrow.fire("exit", { reason: "requested", code: 0 });
+
       await mgr.stopAll();
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });

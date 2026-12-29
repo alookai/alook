@@ -920,7 +920,6 @@ export async function wipeAgentInHost(
   const existingStops = [...(host.inFlightStops.get(agentId) ?? [])];
   const preservedHandles = host.store.listPreservedCloneHandles(agentId);
   const hadClones = host.store.listClones(agentId).length > 0 || active.length > 0;
-  const activeHandles = new Set(active.map((entry) => entry.handle.toLowerCase()));
   const stopPromises = active.map((entry) =>
     teardownCloneEntry(host, entry, { mode: "hard_delete" }),
   );
@@ -929,11 +928,6 @@ export async function wipeAgentInHost(
   const tokenCounters = host.eventHost.tokenCounters;
   if (tokenCounters) {
     for (const k of [...tokenCounters.keys()]) if (k.startsWith(keyPrefix)) tokenCounters.delete(k);
-  }
-  for (const handle of preservedHandles) {
-    if (!activeHandles.has(handle.toLowerCase())) {
-      cleanupCloneWorkspace(cloneWorkspaceDir(host.workspaceRootDir, agentId, handle));
-    }
   }
   await Promise.allSettled([...pendingStarts, ...stopPromises, ...existingStops]);
   const reboundDuringWipe = !hadMainAtStart && Boolean(host.resolveMainAgent(agentId));
@@ -953,6 +947,17 @@ export async function wipeAgentInHost(
       for (const k of [...tokenCounters.keys()]) if (k.startsWith(keyPrefix)) tokenCounters.delete(k);
     }
     cleanupCloneWorkspace(cloneAgentWorkspaceDir(host.workspaceRootDir, agentId));
+  } else {
+    for (const handle of preservedHandles) {
+      const key = host.entryKey(agentId, handle);
+      if (
+        !host.entries.has(key)
+        && !host.inFlightStarts.has(key)
+        && !host.store.hasAnyPersistedClone(agentId, handle)
+      ) {
+        cleanupCloneWorkspace(cloneWorkspaceDir(host.workspaceRootDir, agentId, handle));
+      }
+    }
   }
   if (hadClones && !host.isClosing()) {
     host.onClonesChanged?.(agentId);

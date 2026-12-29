@@ -23,7 +23,6 @@ import type { DaemonRecoveryController } from "./daemon-recovery.js";
 import type { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
 import type { RunningLivenessReminder } from "./running-liveness-reminder.js";
 import {
-  hasLiveOrStartingSession,
   registerInactiveBotForDelivery,
   type CreateDaemonOptions,
 } from "./daemon-types.js";
@@ -73,20 +72,16 @@ export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImC
       if (deps.isStopping() || !botMeta) {
         throw new Error(`Bot ${botId} is not bound to this machine`);
       }
-      if (!hasLiveOrStartingSession(manager, botId)) {
-        if (!botMeta.runtime) {
-          throw new Error(`Bot ${botId} runtime unavailable for external IM delivery`);
-        }
-        if (
-          registerInactiveBotForDelivery(
-            manager,
-            botId,
-            { ...botMeta, runtime: botMeta.runtime },
-            `im_${randomUUID()}`,
-          )
-        ) {
-          deps.getRouter()?.markLocallyStarted(botId);
-        }
+      if (
+        registerInactiveBotForDelivery(
+          manager,
+          botId,
+          botMeta,
+          `im_${randomUUID()}`,
+          `Bot ${botId} runtime unavailable for external IM delivery`,
+        )
+      ) {
+        deps.getRouter()?.markLocallyStarted(botId);
       }
       manager.deliver(botId, {
         id: `${botId}:im:${randomUUID()}`,

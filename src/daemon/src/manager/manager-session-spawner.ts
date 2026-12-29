@@ -240,7 +240,7 @@ export function spawnAgentSession(
       })
       .catch(() => {});
     if (state.torndown || state.superseded || host.activeSpawnState.get(agentId) !== state || host.shuttingDown) {
-      const stopDone = host.stopManagedSession(lifecycle);
+      const stopDone = host.stopManagedSession(lifecycle).then(() => lifecycle.done);
       state.pendingStop = stopDone;
       void stopDone.catch(() => {});
       return;

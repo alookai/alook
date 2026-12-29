@@ -1310,15 +1310,18 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     mainAvailable = false;
     const wipePromise = rtWipe.wipeAgent("bot-1");
     await Promise.resolve();
-    // Pre-wipe hibernated & soft-deleted workspaces were already cleaned synchronously before await settled!
-    expect(fs.existsSync(hibDir)).toBe(false);
-    expect(fs.existsSync(softDir)).toBe(false);
+    // Preserved workspaces must NOT be deleted before pending starts/stops settle (P2-1).
+    expect(fs.existsSync(hibDir)).toBe(true);
+    expect(fs.existsSync(softDir)).toBe(true);
     // Re-bind bot and create a fresh clone while the old clone's session.close() is still pending.
     mainAvailable = true;
     const freshClone = await rtWipe.createClone("bot-1", "Rebound fresh clone");
     releaseOldClose();
     await wipePromise;
 
+    // After wipe settles, old preserved workspaces are cleaned in the superseded branch while freshClone survives.
+    expect(fs.existsSync(hibDir)).toBe(false);
+    expect(fs.existsSync(softDir)).toBe(false);
     expect(rtWipe.store.getClone("bot-1", freshClone.handle)).not.toBeNull();
     const freshMarker = path.join(
       tmpDir,
@@ -1510,5 +1513,74 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     releaseDmExtra(new Response(JSON.stringify({ id: "ch_ex_close", ref: "/.dm/owner#1/#32" }), { status: 201 }));
     await expect(recClosePromise).rejects.toThrow(/shutting down/);
     await closePromise;
+
+    // 5. R5 P2-1: superseded wipeAgent waits for inFlightStart of a preserved handle before deleting its workspace.
+    let releaseWakeOpen!: () => void;
+    const wakeOpenGate = new Promise<void>((resolve) => { releaseWakeOpen = resolve; });
+    let blockNextOpen = false;
+    let p21MainAvailable = true;
+    const p21StateDir = path.join(tmpDir, "p21-wipe-inflight-state");
+    const rtP21 = new LocalCloneRuntime({
+      stateDir: p21StateDir,
+      broker,
+      resolveMainAgent: (id) => (
+        id === "bot-p21" && p21MainAvailable
+          ? { handle: "Elwira#8700", name: "Elwira", runnerKey: "rk_p21", online: true, workingDirectory: mainWorkdir }
+          : null
+      ),
+      openSession: async ({ workingDirectory }) => {
+        if (blockNextOpen) {
+          blockNextOpen = false;
+          await wakeOpenGate;
+          // Prove the workspace directory was NOT deleted while openSession was in flight.
+          expect(fs.existsSync(workingDirectory)).toBe(true);
+        }
+        fs.writeFileSync(path.join(workingDirectory, "marker.txt"), "ok\n");
+        return {
+          backendId: "claude",
+          configuredModel: "claude-opus-4-6",
+          send: async () => {},
+          onEvent: () => () => {},
+          close: async () => {},
+        };
+      },
+      deliverToMain: () => true,
+      ownerDmHttp: { fetchImpl: async () => new Response(null, { status: 404 }), retryDelaysMs: [] },
+    });
+    cleanups.push(() => rtP21.closeAll());
+
+    const wakingClone = await rtP21.createClone("bot-p21", "Clone waking during superseded wipe");
+    const wakingDir = path.join(
+      p21StateDir,
+      "workspaces",
+      "bot-p21",
+      wakingClone.handle.replace(/[^A-Za-z0-9._-]/g, "_"),
+    );
+    await rtP21.hibernateAgentClones("bot-p21");
+    // Start waking the hibernated clone (in preservedHandles + inFlightStarts, NOT in host.entries).
+    blockNextOpen = true;
+    rtP21.wakeClone("bot-p21", wakingClone.handle);
+    await Promise.resolve();
+    await Promise.resolve();
+    p21MainAvailable = false;
+    const p21WipePromise = rtP21.wipeAgent("bot-p21");
+    await Promise.resolve();
+    // Workspace must remain intact while wakeClone's openSession is still in flight.
+    expect(fs.existsSync(wakingDir)).toBe(true);
+    // Re-bind bot and create a fresh clone to trigger the superseded wipe branch.
+    p21MainAvailable = true;
+    const reboundClone = await rtP21.createClone("bot-p21", "Rebound clone");
+    const reboundMarker = path.join(
+      p21StateDir,
+      "workspaces",
+      "bot-p21",
+      reboundClone.handle.replace(/[^A-Za-z0-9._-]/g, "_"),
+      "marker.txt",
+    );
+    releaseWakeOpen();
+    await p21WipePromise;
+
+    expect(fs.existsSync(wakingDir)).toBe(false);
+    expect(fs.existsSync(reboundMarker)).toBe(true);
   });
 });

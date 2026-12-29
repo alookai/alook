@@ -331,11 +331,13 @@ export function registerInactiveBotForDelivery(
     "hasLiveSession" | "snapshot" | "agentRuntimeConfig" | "forgetAgent" | "register"
   >,
   botId: string,
-  bot: Omit<DaemonBot, "id"> & { runtime: string },
+  bot: Omit<DaemonBot, "id">,
   launchId: string,
+  missingRuntimeError: string,
 ): boolean {
   if (hasLiveOrStartingSession(manager, botId)) return false;
-  const nextConfig = buildBotRuntimeConfig(bot);
+  if (!bot.runtime) throw new Error(missingRuntimeError);
+  const nextConfig = buildBotRuntimeConfig({ ...bot, runtime: bot.runtime });
   const existing = manager.snapshot().agents[botId];
   const existingConfig = manager.agentRuntimeConfig?.(botId);
   const keepExistingConfig = shouldKeepExistingRuntimeConfig(existingConfig, nextConfig);

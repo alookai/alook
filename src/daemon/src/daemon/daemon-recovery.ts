@@ -141,10 +141,13 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
       } else if (kind === "marked_reconnect") {
         if (serverWakeEpochs.get(agentId) !== wakeEpoch || isEffectivelyBusy(agentId, existing)) return false;
       }
-      if (!isActiveSession) {
-        if (!bot.runtime) throw new Error("Bot runtime unavailable for local recovery");
-        registerInactiveBotForDelivery(manager, agentId, { ...bot, runtime: bot.runtime }, randomUUID());
-      }
+      registerInactiveBotForDelivery(
+        manager,
+        agentId,
+        bot,
+        randomUUID(),
+        "Bot runtime unavailable for local recovery",
+      );
       return deliverToRegisteredAgent(manager, agentId, message);
     } finally {
       if (kind === "marked_reconnect") inFlightMarkedRecovery.delete(agentId);

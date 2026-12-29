@@ -367,6 +367,21 @@ export function clearAgentStateInHost(host: ManagerRuntimeHost, agentId: string)
   host.nonCleanEndMarker.delete(agentId);
 }
 
+async function awaitSessionStopCompletion(
+  session: DaemonAgentSession,
+  lifecycle: ManagedSessionLifecycle | undefined,
+  throwOnStopFailure: boolean,
+): Promise<void> {
+  const receipt = await session.stop({ reason: "owner_request", forceAfterMs: SESSION_STOP_GRACE_MS });
+  if (receipt?.status === "failed") {
+    if (throwOnStopFailure) throw new Error("Agent session stop failed", { cause: receipt.error });
+    return;
+  }
+  const done = lifecycle?.done ?? session.closed;
+  if (throwOnStopFailure) await done;
+  else await done.catch(() => {});
+}
+
 export async function stopAgent(
   host: ManagerRuntimeHost,
   agentId: string,
@@ -380,11 +395,11 @@ export async function stopAgent(
 ): Promise<void> {
   if (opts?.expectedSession && host.sessions.get(agentId) !== opts.expectedSession) return;
   if (opts?.clearAgentConfig) {
-    const capturedSession = host.sessions.get(agentId);
+    const capturedOwner = host.activeSpawnState.get(agentId);
+    const capturedSession = host.sessions.get(agentId) ?? capturedOwner?.session ?? undefined;
     const capturedLifecycle = capturedSession
       ? host.sessionLifecycles.get(capturedSession)
       : undefined;
-    const capturedOwner = host.activeSpawnState.get(agentId);
     const prevActivity = host.publishedAgentActivity.get(agentId);
     if (capturedOwner) {
       capturedOwner.superseded = true;
@@ -395,8 +410,15 @@ export async function stopAgent(
       .filter((m) => m.includeWakeFooter && m.unreadLaunchId)
       .map((m) => m.unreadLaunchId!);
     if (capturedSession) {
-      host.abortCurrentTurn(agentId, "requested_stop");
-      host.sessions.delete(agentId);
+      if (host.sessions.get(agentId) === capturedSession) {
+        host.abortCurrentTurn(agentId, "requested_stop");
+        host.sessions.delete(agentId);
+      } else if (capturedOwner?.activeSpan) {
+        host.closeTurn(capturedOwner, capturedOwner.activeSpan, {
+          event: "turn_abort",
+          abortCause: "requested_stop",
+        });
+      }
     } else if (capturedOwner && !capturedOwner.session && !capturedOwner.torndown) {
       capturedOwner.torndown = true;
     }
@@ -430,18 +452,17 @@ export async function stopAgent(
       await Promise.resolve(host.opts.onAgentTeardown(agentId, "stop")).catch(() => {});
     }
     if (!capturedSession) {
-      if (opts.awaitPendingSpawn && capturedOwner?.pendingFactory) await capturedOwner.pendingFactory;
+      if (opts.awaitPendingSpawn && capturedOwner?.pendingFactory) {
+        if (opts.throwOnStopFailure) await capturedOwner.pendingFactory;
+        else await capturedOwner.pendingFactory.catch(() => {});
+      }
       return;
     }
-    const receipt = await capturedSession.stop({ reason: "owner_request", forceAfterMs: SESSION_STOP_GRACE_MS });
-    if (opts.throwOnStopFailure && receipt?.status === "failed") {
-      throw new Error("Agent session stop failed", { cause: receipt.error });
-    }
-    if (receipt?.status === "already_stopping") {
-      const done = capturedLifecycle?.done ?? capturedSession.closed;
-      if (opts.throwOnStopFailure) await done;
-      else await done.catch(() => {});
-    }
+    await awaitSessionStopCompletion(
+      capturedSession,
+      capturedLifecycle,
+      Boolean(opts.throwOnStopFailure),
+    );
     return;
   }
   if (!opts?.skipTeardown && host.opts.onAgentTeardown) {
