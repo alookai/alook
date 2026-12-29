@@ -46,9 +46,11 @@ import {
   HANDLE_KEY,
   hydrateMachinePendingSync,
   IDENTITY_KEY,
-  isMachineSocketOpen,
+  isWebSocketOpen,
   persistMachinePendingSync,
   RUNTIME_ERROR_KEY,
+  safeCloseWebSocket,
+  safeSendWebSocket,
 } from "./internal"
 import type {
   CommunityMachineConnectionState,
@@ -463,7 +465,7 @@ export async function acceptCommunityMachineWebSocket(
       context.machineRuntimeSync.latestReadySocket = null
     }
     try { existing.serializeAttachment({ ...prev, authenticated: false }) } catch { /* ok */ }
-    try { existing.close(1000, "Superseded") } catch { /* ok */ }
+    safeCloseWebSocket(existing, 1000, "Superseded")
   }
   if (evictedExisting) {
     clearPendingTunnels(context)
@@ -509,11 +511,10 @@ async function forceCloseCommunityMachine(
       try {
         ws.serializeAttachment({ ...s, authenticated: false })
       } catch { /* ok */ }
-      try {
-        ws.send(frame)
-        ws.close(1008, "Revoked")
+      safeSendWebSocket(ws, frame)
+      if (safeCloseWebSocket(ws, 1008, "Revoked")) {
         closed++
-      } catch { /* ok */ }
+      }
     }
   }
   clearPendingTunnels(context)
@@ -556,7 +557,7 @@ function forwardToCommunityMachine(
   let unsupported = 0
   const candidates: Array<{ ws: WebSocket; state: CommunityMachineConnectionState }> = []
   for (const ws of context.ctx.getWebSockets()) {
-    if (!isMachineSocketOpen(ws)) continue
+    if (!isWebSocketOpen(ws)) continue
     const state = ws.deserializeAttachment() as ConnectionState
     if (state?.type === "community-machine" && state.authenticated) {
       candidates.push({ ws, state })
@@ -579,11 +580,10 @@ function forwardToCommunityMachine(
       if (!isPreReady) unsupported++
       continue
     }
-    try {
-      ws.send(message)
+    if (safeSendWebSocket(ws, message)) {
       sent++
       if (singleSocket) break
-    } catch { /* ok */ }
+    }
   }
   return { sent, unsupported }
 }
@@ -591,14 +591,12 @@ function forwardToCommunityMachine(
 function forwardBatchToCommunityMachine(context: WsDurableContext, frames: readonly string[]): { sent: number } {
   let sent = 0
   for (const ws of context.ctx.getWebSockets()) {
-    if (!isMachineSocketOpen(ws)) continue
+    if (!isWebSocketOpen(ws)) continue
     const state = ws.deserializeAttachment() as ConnectionState
     if (state?.type !== "community-machine" || !state.authenticated) continue
     let deliveredAll = true
     for (const frame of frames) {
-      try {
-        ws.send(frame)
-      } catch {
+      if (!safeSendWebSocket(ws, frame)) {
         deliveredAll = false
         break
       }

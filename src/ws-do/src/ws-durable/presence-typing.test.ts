@@ -214,17 +214,32 @@ describe("WebSocketDurableObject", () => {
       expect(await res.json()).toEqual({ sent: 0 })
     })
 
-    it("skips connections that throw on send (already closed)", async () => {
+    it("skips already-closed sockets before calling send", async () => {
       const { durable, getWebSockets } = createDO()
       const wsOpen = createAuthUserSocket("u1", {}, WebSocket.OPEN)
       const wsClosed = createAuthUserSocket("u1", {}, WebSocket.CLOSED)
-      wsClosed.send.mockImplementation(() => { throw new Error("Connection closed") })
       getWebSockets.mockReturnValue([wsOpen, wsClosed])
 
       const res = await postRawBroadcast(durable, '{"type":"test"}', "u1")
 
       expect(wsOpen.send).toHaveBeenCalled()
-      expect(wsClosed.send).toHaveBeenCalled()
+      expect(wsClosed.send).not.toHaveBeenCalled()
+      expect(await res.json()).toEqual({ sent: 1 })
+    })
+
+    it("catches send throws on OPEN sockets that close mid-broadcast", async () => {
+      const { durable, getWebSockets } = createDO()
+      const wsOpen = createAuthUserSocket("u1", {}, WebSocket.OPEN)
+      const wsClosingRace = createAuthUserSocket("u1", {}, WebSocket.OPEN)
+      wsClosingRace.send.mockImplementation(() => {
+        throw new TypeError("Can't call WebSocket send() after close().")
+      })
+      getWebSockets.mockReturnValue([wsOpen, wsClosingRace])
+
+      const res = await postRawBroadcast(durable, '{"type":"test"}', "u1")
+
+      expect(wsOpen.send).toHaveBeenCalled()
+      expect(wsClosingRace.send).toHaveBeenCalled()
       expect(await res.json()).toEqual({ sent: 1 })
     })
 
@@ -442,6 +457,36 @@ describe("WebSocketDurableObject", () => {
       expect(new Set(degradedFrame!.onlineUserIds as string[])).toEqual(
         new Set(["human-friend-1", "human-friend-2", "bot-owned-1"]),
       )
+    })
+
+    it("aborts sendPresenceSnapshot cleanly when socket closes before or during D1 awaits", async () => {
+      const { context } = createPresenceDomain()
+      const closedWs = createMockWebSocket(WebSocket.CLOSED)
+      await sendPresenceSnapshot(context, closedWs as any, "user-1")
+      expect(mockGetFriendUserIds).not.toHaveBeenCalled()
+      expect(closedWs.send).not.toHaveBeenCalled()
+
+      // Socket closes mid-await while direct peers are loading -> skips bot-state D1 lookup & send.
+      const midCloseWs = createMockWebSocket(WebSocket.OPEN)
+      mockGetFriendUserIds.mockImplementationOnce(async () => {
+        midCloseWs.readyState = WebSocket.CLOSED
+        return ["friend-1"]
+      })
+      mockListActiveBotIdsForOwner.mockResolvedValueOnce([])
+      await sendPresenceSnapshot(context, midCloseWs as any, "user-1")
+      expect(mockGetBotPresenceStates).not.toHaveBeenCalled()
+      expect(midCloseWs.send).not.toHaveBeenCalled()
+
+      // Socket remains OPEN in readyState but throws TypeError on send() -> swallowed cleanly.
+      const raceWs = createMockWebSocket(WebSocket.OPEN)
+      raceWs.send.mockImplementation(() => {
+        throw new TypeError("Can't call WebSocket send() after close().")
+      })
+      mockGetFriendUserIds.mockResolvedValueOnce(["friend-1"])
+      mockListActiveBotIdsForOwner.mockResolvedValueOnce([])
+      mockPeersOnline()
+      await expect(sendPresenceSnapshot(context, raceWs as any, "user-1")).resolves.toBeUndefined()
+      expect(raceWs.send).toHaveBeenCalledTimes(1)
     })
 
     it("includes group_dm peers in direct presence snapshots and live broadcasts (deduped, self excluded)", async () => {

@@ -2390,6 +2390,8 @@ describe("CI contract manifest coverage meta-contract", () => {
       .toContain("scripts/ci/contracts/daemon-vitest-shared-alias-contract.test.ts")
     expect(plan(["src/ws-do/src/routes/health.ts"]).suites.ci_contracts)
       .toContain("scripts/ci/contracts/rate-limit-policy-contract.test.ts")
+    expect(plan(["src/ws-do/src/ws-durable/user-auth.ts"]).suites.ci_contracts)
+      .toContain("scripts/ci/contracts/ws-socket-io-contract.test.ts")
     expect(plan(["src/page-host/wrangler.jsonc"]).suites.ci_contracts)
       .toContain("scripts/ci/contracts/worker-analytics-contract.test.ts")
     expect(plan(["src/shared/src/analytics/events.ts"]).suites.ci_contracts)

@@ -1276,6 +1276,12 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/ws-socket-io-contract.test.ts",
+      "prefixes": [
+        "src/ws-do/src/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/workflow-contract.test.ts",
       "prefixes": [
         "src/desktop/",

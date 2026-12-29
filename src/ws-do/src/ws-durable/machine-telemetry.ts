@@ -32,6 +32,7 @@ import { deliverBotErrorDmAlert, deliverBotMemoryUpdateDmMessage, recordBotHealt
 import {
   hydrateMachinePendingSync,
   persistMachinePendingSync,
+  safeSendWebSocket,
   setPendingStatusUpdate,
   type CommunityMachineIdentity,
   type PendingBotStatusUpdate,
@@ -753,7 +754,7 @@ export async function handleAuditFrame(
           occurredAt: frame.occurredAt ?? null,
         })
         if (outcome !== "failed" && frame.eventId && !isAborted()) {
-          ws.send(JSON.stringify({ type: "bot_audit_event_ack", eventId: frame.eventId }))
+          safeSendWebSocket(ws, JSON.stringify({ type: "bot_audit_event_ack", eventId: frame.eventId }))
         }
         return
       }
@@ -812,7 +813,7 @@ export async function handleAuditFrame(
         }
       }
       if (frame.eventId && !isAborted()) {
-        ws.send(JSON.stringify({ type: "bot_audit_event_ack", eventId: frame.eventId }))
+        safeSendWebSocket(ws, JSON.stringify({ type: "bot_audit_event_ack", eventId: frame.eventId }))
       }
     },
   })

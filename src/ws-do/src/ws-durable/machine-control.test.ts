@@ -621,7 +621,7 @@ describe("WebSocketDurableObject", () => {
         expect(getWebSockets).not.toHaveBeenCalled()
       })
 
-      it("best-effort force-close counts only sockets whose send and close both complete", async () => {
+      it("best-effort force-close still closes sockets when send fails and counts successful closes", async () => {
         const { durable, getWebSockets } = createDO()
         const sendFails = createMockWebSocket()
         const closeFails = createMockWebSocket()
@@ -640,8 +640,8 @@ describe("WebSocketDurableObject", () => {
 
         const response = await durable.fetch(new Request("http://internal/force-close", { method: "POST" }))
 
-        await expect(response.json()).resolves.toEqual({ closed: 1 })
-        expect(sendFails.close).not.toHaveBeenCalled()
+        await expect(response.json()).resolves.toEqual({ closed: 2 })
+        expect(sendFails.close).toHaveBeenCalledWith(1008, "Revoked")
         expect(closeFails.close).toHaveBeenCalledWith(1008, "Revoked")
         expect(completes.close).toHaveBeenCalledWith(1008, "Revoked")
       })

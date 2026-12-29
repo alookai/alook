@@ -278,8 +278,33 @@ export function clearMachinePendingSync(context: WsDurableContext): Promise<void
 
 const WS_READY_STATE_OPEN = 1
 
-export function isMachineSocketOpen(ws: WebSocket): boolean {
+export function isWebSocketOpen(ws: WebSocket): boolean {
   return typeof ws.readyState !== "number" || ws.readyState === WS_READY_STATE_OPEN
+}
+
+export function safeSendWebSocket(ws: WebSocket, data: string): boolean {
+  if (!isWebSocketOpen(ws)) return false
+  try {
+    ws.send(data)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function safeCloseWebSocket(ws: WebSocket, code?: number, reason?: string): boolean {
+  try {
+    if (code === undefined) {
+      ws.close()
+    } else if (reason === undefined) {
+      ws.close(code)
+    } else {
+      ws.close(code, reason)
+    }
+    return true
+  } catch {
+    return false
+  }
 }
 
 export function enqueueMachineRuntimeTask<T>(
