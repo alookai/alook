@@ -159,10 +159,17 @@ internal object WebviewRecovery {
             recoveryAttempt = currentConsecutiveCrashes(),
         )
         AlookCrashTelemetry.flushRustQueues()
-        val activity = view.context as? MainActivity
-        if (activity != null) {
+        return dispatchRenderProcessGone(view.context) { activity ->
             activity.handleWebViewRenderProcessGone(view)
         }
+    }
+
+    internal fun dispatchRenderProcessGone(
+        context: Any?,
+        onMainActivity: (MainActivity) -> Unit,
+    ): Boolean {
+        val activity = context as? MainActivity ?: return false
+        onMainActivity(activity)
         return true
     }
 

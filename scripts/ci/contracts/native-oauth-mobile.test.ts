@@ -362,6 +362,7 @@ describe("native OAuth mobile activation", () => {
 
   it("keeps generated Android verified and fallback intents separate on singleTask and launches Custom Tabs in-task", () => {
     expect(android.identifier).toBe("ai.alook.android")
+    expect(androidManifest).toContain('android:allowBackup="false"')
     expect(androidManifest).toContain('android:launchMode="singleTask"')
     expect(androidManifest).toContain(
       '<action android:name="android.support.customtabs.action.CustomTabsService" />',

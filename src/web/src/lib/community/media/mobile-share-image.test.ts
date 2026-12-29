@@ -89,9 +89,38 @@ describe("mobile share image transport", () => {
     await expect(pending).resolves.toEqual({ attemptId: id, status: "saved", destination: "pictures" })
   })
 
+  it("accepts parameterized image/png MIME and empty-type blobs with valid 8-byte PNG magic bytes", async () => {
+    const pngSignature = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00])
+    vi.mocked(tauriInvoke).mockImplementation(async (_command, _payload, options) => ({
+      attemptId: options?.headers?.["x-attempt-id"],
+      status: "copied",
+      destination: "clipboard",
+    }))
+
+    await expect(
+      copyMobileShareImage(new Blob([pngSignature], { type: "image/png; charset=binary" })),
+    ).resolves.toMatchObject({ status: "copied", destination: "clipboard" })
+
+    await expect(
+      copyMobileShareImage(new Blob([pngSignature], { type: "" })),
+    ).resolves.toMatchObject({ status: "copied", destination: "clipboard" })
+
+    expect(tauriInvoke).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ["empty-type non-PNG bytes", new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4])], { type: "" })],
+    ["empty-type JPEG bytes", new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46])], { type: "" })],
+    ["empty-type short bytes", new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "" })],
+  ])("rejects %s as invalid_png without invoking IPC", async (_label, blob) => {
+    await expect(copyMobileShareImage(blob)).rejects.toMatchObject({ code: "invalid_png" })
+    expect(tauriInvoke).not.toHaveBeenCalled()
+  })
+
   it.each([
     ["empty PNG", { type: "image/png", size: 0 }, "invalid_png"],
     ["wrong MIME", { type: "image/jpeg", size: 1 }, "invalid_png"],
+    ["oversize empty-type blob", { type: "", size: MOBILE_SHARE_IMAGE_MAX_BYTES + 1 }, "image_too_large"],
     [
       "oversize PNG",
       { type: "image/png", size: MOBILE_SHARE_IMAGE_MAX_BYTES + 1 },

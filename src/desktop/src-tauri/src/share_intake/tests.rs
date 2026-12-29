@@ -287,6 +287,59 @@ fn preserves_fresh_in_flight_staging_dir_and_purges_stale_or_invalid_manifests()
 }
 
 #[test]
+fn preserves_fresh_dot_staging_dir_even_with_manifest_and_prunes_stale() {
+    let root = temp_root("dot-staging-race");
+    let now_ms = 1_700_000_000_000u64;
+    let now_sys = SystemTime::now();
+
+    let active_id = "77777777-7777-4777-8777-777777777777";
+    let active_dir = root.join(format!(".staging-{active_id}"));
+    fs::create_dir_all(&active_dir).unwrap();
+    fs::write(active_dir.join("item-0.bin"), b"streaming-bytes").unwrap();
+
+    let pre_rename_id = "88888888-8888-4888-8888-888888888888";
+    let pre_rename_dir = root.join(format!(".staging-{pre_rename_id}"));
+    fs::create_dir_all(&pre_rename_dir).unwrap();
+    fs::write(
+        pre_rename_dir.join("manifest.json"),
+        json!({
+            "batchId": pre_rename_id,
+            "receivedAtMs": now_ms,
+            "text": "ready to rename",
+            "files": []
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let bogus_staging = root.join(".staging-not-a-uuid");
+    fs::create_dir_all(&bogus_staging).unwrap();
+
+    assert!(peek_oldest_valid_batch_at(&root, now_ms, now_sys)
+        .unwrap()
+        .is_none());
+    assert!(active_dir.exists());
+    assert!(pre_rename_dir.exists());
+    assert!(!bogus_staging.exists());
+
+    let skewed_now = now_sys - Duration::from_secs(10);
+    assert!(peek_oldest_valid_batch_at(&root, now_ms, skewed_now)
+        .unwrap()
+        .is_none());
+    assert!(active_dir.exists());
+    assert!(pre_rename_dir.exists());
+
+    let stale_now = now_sys + Duration::from_secs(SHARE_IN_STAGING_GRACE_SECS + 1);
+    assert!(peek_oldest_valid_batch_at(&root, now_ms, stale_now)
+        .unwrap()
+        .is_none());
+    assert!(!active_dir.exists());
+    assert!(!pre_rename_dir.exists());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn matches_only_valid_share_in_deep_links_without_oauth_collision() {
     let valid_id = "22222222-2222-4222-8222-222222222222";
     for raw in [

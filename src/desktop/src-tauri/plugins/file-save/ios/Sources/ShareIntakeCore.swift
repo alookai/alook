@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 public enum ShareIntakeConstants {
   public static let appGroupIdentifier = "group.ai.alook.ios"
   public static let directoryName = "share-intake"
+  public static let stagingPrefix = ".staging-"
+  public static let stagingGraceSeconds: TimeInterval = 30
   public static let maxFiles = 10
   public static let maxFileBytes: Int64 = 25 * 1024 * 1024
   public static let maxTextBytes = 32 * 1024
@@ -380,6 +382,20 @@ public enum ShareIntakeCore {
     return (width, height)
   }
 
+  private static func excludeFromBackup(_ url: URL) {
+    var target = url
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try? target.setResourceValues(values)
+  }
+
+  private static func isStagingDirectoryName(_ name: String) -> Bool {
+    guard name.hasPrefix(ShareIntakeConstants.stagingPrefix) else { return false }
+    let rawId = String(name.dropFirst(ShareIntakeConstants.stagingPrefix.count))
+    guard let parsed = UUID(uuidString: rawId) else { return false }
+    return parsed.uuidString.lowercased() == rawId
+  }
+
   public static func createBatchDirectory(
     rootURL: URL,
     batchId: String = UUID().uuidString.lowercased(),
@@ -391,14 +407,17 @@ public enum ShareIntakeCore {
     } catch {
       return nil
     }
-    sweep(rootURL: rootURL, now: now, keepName: batchId)
+    excludeFromBackup(rootURL)
     let normalizedId = batchId.lowercased()
-    let dir = rootURL.appendingPathComponent(normalizedId, isDirectory: true)
+    let stagingName = "\(ShareIntakeConstants.stagingPrefix)\(normalizedId)"
+    sweep(rootURL: rootURL, now: now, keepName: stagingName)
+    let dir = rootURL.appendingPathComponent(stagingName, isDirectory: true)
     do {
       try fm.createDirectory(at: dir, withIntermediateDirectories: true)
     } catch {
       return nil
     }
+    excludeFromBackup(dir)
     return (normalizedId, dir)
   }
 
@@ -457,13 +476,14 @@ public enum ShareIntakeCore {
     nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
   ) -> StagedShareManifest? {
     let fm = FileManager.default
+    let normalizedId = batchId.lowercased()
     let classified = classifyTextAndURL(texts: texts, urls: urls)
     if classified.text == nil && classified.url == nil && files.isEmpty {
       try? fm.removeItem(at: batchDirectory)
       return nil
     }
     let manifest = StagedShareManifest(
-      batchId: batchId.lowercased(),
+      batchId: normalizedId,
       receivedAtMs: max(1, nowMs),
       text: classified.text,
       url: classified.url,
@@ -472,6 +492,9 @@ public enum ShareIntakeCore {
     )
     let tmpURL = batchDirectory.appendingPathComponent("manifest.json.tmp")
     let finalURL = batchDirectory.appendingPathComponent("manifest.json")
+    let finalDirectory = batchDirectory
+      .deletingLastPathComponent()
+      .appendingPathComponent(normalizedId, isDirectory: true)
     do {
       let data = try JSONEncoder().encode(manifest)
       try data.write(to: tmpURL, options: [.atomic])
@@ -479,6 +502,14 @@ public enum ShareIntakeCore {
         try fm.removeItem(at: finalURL)
       }
       try fm.moveItem(at: tmpURL, to: finalURL)
+      excludeFromBackup(batchDirectory)
+      if batchDirectory.standardizedFileURL != finalDirectory.standardizedFileURL {
+        if fm.fileExists(atPath: finalDirectory.path) {
+          try fm.removeItem(at: finalDirectory)
+        }
+        try fm.moveItem(at: batchDirectory, to: finalDirectory)
+        excludeFromBackup(finalDirectory)
+      }
       return manifest
     } catch {
       try? fm.removeItem(at: tmpURL)
@@ -537,6 +568,9 @@ public enum ShareIntakeCore {
     keepName: String? = nil
   ) {
     let fm = FileManager.default
+    if fm.fileExists(atPath: rootURL.path) {
+      excludeFromBackup(rootURL)
+    }
     guard let entries = try? fm.contentsOfDirectory(
       at: rootURL,
       includingPropertiesForKeys: [.contentModificationDateKey],
@@ -548,9 +582,18 @@ public enum ShareIntakeCore {
     var totalBytes: UInt64 = 0
 
     for entry in entries {
-      if let keep = keepName, entry.lastPathComponent == keep { continue }
+      let name = entry.lastPathComponent
+      if let keep = keepName, name == keep { continue }
       let values = try? entry.resourceValues(forKeys: [.contentModificationDateKey])
       let modified = values?.contentModificationDate ?? .distantPast
+      if name.hasPrefix(ShareIntakeConstants.stagingPrefix) {
+        let withinGrace = isStagingDirectoryName(name)
+          && now.timeIntervalSince(modified) < ShareIntakeConstants.stagingGraceSeconds
+        if !withinGrace {
+          try? fm.removeItem(at: entry)
+        }
+        continue
+      }
       if modified < cutoff {
         try? fm.removeItem(at: entry)
         continue

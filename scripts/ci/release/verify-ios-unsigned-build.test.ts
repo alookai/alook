@@ -92,6 +92,12 @@ const validPrivacyManifest = {
       NSPrivacyCollectedDataTypeTracking: false,
       NSPrivacyCollectedDataTypePurposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
     },
+    {
+      NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypePerformanceData",
+      NSPrivacyCollectedDataTypeLinked: false,
+      NSPrivacyCollectedDataTypeTracking: false,
+      NSPrivacyCollectedDataTypePurposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+    },
   ],
   NSPrivacyAccessedAPITypes: [
     {
@@ -307,6 +313,34 @@ describe("verify-ios-unsigned-build.py", () => {
     })
     expect(missingCrash.status).not.toBe(0)
     expect(missingCrash.stderr).toContain("Actual packaged PrivacyInfo.xcprivacy:")
+
+    const missingPerf = runVerifier(validEntitlements, validSourceInfo, validPackagedInfo, {
+      kind: "plist",
+      data: {
+        ...validPrivacyManifest,
+        NSPrivacyCollectedDataTypes: [validPrivacyManifest.NSPrivacyCollectedDataTypes[0]],
+      },
+    })
+    expect(missingPerf.status).not.toBe(0)
+    expect(missingPerf.stderr).toContain("Actual packaged PrivacyInfo.xcprivacy:")
+
+    const linkedPerf = runVerifier(validEntitlements, validSourceInfo, validPackagedInfo, {
+      kind: "plist",
+      data: {
+        ...validPrivacyManifest,
+        NSPrivacyCollectedDataTypes: [
+          validPrivacyManifest.NSPrivacyCollectedDataTypes[0],
+          {
+            NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypePerformanceData",
+            NSPrivacyCollectedDataTypeLinked: true,
+            NSPrivacyCollectedDataTypeTracking: false,
+            NSPrivacyCollectedDataTypePurposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+          },
+        ],
+      },
+    })
+    expect(linkedPerf.status).not.toBe(0)
+    expect(linkedPerf.stderr).toContain("Actual packaged PrivacyInfo.xcprivacy:")
   })
 
   it("fails when App Group entitlement or Share Extension parity is missing or invalid", () => {

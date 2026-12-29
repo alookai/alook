@@ -35,7 +35,7 @@ export type TransferExecutionOptions = AttachmentFetchOptions & {
   maxBytes?: number
 }
 
-const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47] as const
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const
 
 async function isPngBlob(blob: Blob): Promise<boolean> {
   if (blob.type.toLowerCase().split(";")[0]?.trim() === "image/png") return true
@@ -46,7 +46,9 @@ async function isPngBlob(blob: Blob): Promise<boolean> {
 
 async function transcodeImageBlobToPng(blob: Blob, signal?: AbortSignal): Promise<Blob> {
   if (signal?.aborted) throw new DOMException("Cancelled", "AbortError")
-  if (await isPngBlob(blob)) return blob
+  if (await isPngBlob(blob)) {
+    return blob.type === "image/png" ? blob : blob.slice(0, blob.size, "image/png")
+  }
   if (typeof document === "undefined") {
     throw new Error("Image transcoding unavailable")
   }

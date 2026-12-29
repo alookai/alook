@@ -127,4 +127,12 @@ class WebviewRecoveryTest {
             "https://alook-recovery.localhost/network-error",
         ).forEach { assertNull(WebviewRecovery.recoveryUrl(it)) }
     }
+
+    @Test
+    fun renderProcessGoneReturnsFalseWhenContextIsNotMainActivity() {
+        var invoked = false
+        assertFalse(WebviewRecovery.dispatchRenderProcessGone(null) { invoked = true })
+        assertFalse(WebviewRecovery.dispatchRenderProcessGone(Any()) { invoked = true })
+        assertFalse(invoked)
+    }
 }
