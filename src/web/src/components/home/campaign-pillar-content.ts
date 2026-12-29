@@ -634,7 +634,7 @@ const CHATGPT_GROUP_CHAT_PILLAR: CampaignPillarContent = {
     ],
   },
   decisionSplit: {
-    eyebrow: m.campaign_chatgpt_pillar_split_eyebrow(),
+    eyebrow: m.campaign_pillar_split_eyebrow_honest_fit(),
     heading: m.campaign_chatgpt_pillar_split_heading(),
     lead: m.campaign_chatgpt_pillar_split_lead(),
     left: {
@@ -767,7 +767,7 @@ export const DISCORD_ALTERNATIVE_PILLAR: CampaignPillarContent = {
       m.campaign_pillar_comparison_col_decision_factor(),
       m.campaign_discord_pillar_cmp_col_2(),
       m.campaign_discord_pillar_cmp_col_3(),
-      m.campaign_discord_pillar_cmp_col_4(),
+      m.brand_name(),
     ],
     highlightColumnIndex: 3,
     rows: [
@@ -806,8 +806,8 @@ export const DISCORD_ALTERNATIVE_PILLAR: CampaignPillarContent = {
       {
         factor: m.campaign_discord_pillar_cmp_r5_factor(),
         cells: [
-          m.campaign_discord_pillar_cmp_r5_c1(),
-          m.campaign_discord_pillar_cmp_r5_c2(),
+          m.campaign_pillar_closed_source_cloud_hosted(),
+          m.campaign_pillar_closed_source_cloud_hosted(),
           m.campaign_discord_pillar_cmp_r5_c3(),
         ],
       },
@@ -840,7 +840,7 @@ export const DISCORD_ALTERNATIVE_PILLAR: CampaignPillarContent = {
     ],
   },
   decisionSplit: {
-    eyebrow: m.campaign_discord_pillar_split_eyebrow(),
+    eyebrow: m.campaign_pillar_split_eyebrow_honest_fit(),
     heading: m.campaign_discord_pillar_split_heading(),
     lead: m.campaign_discord_pillar_split_lead(),
     left: {
