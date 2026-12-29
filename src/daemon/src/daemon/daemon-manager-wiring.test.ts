@@ -1087,21 +1087,22 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     expect(observeTurnOutcome).toHaveBeenCalledExactlyOnceWith("bot-live", false);
   });
 
-  it("A2-P1-5: registerDaemonWsHandlers invokes clearFollowAgent on bot:removed", () => {
-    const clearFollowAgent = vi.fn();
+  it("A2-P1-5: registerDaemonWsHandlers invokes onBotRemoved and clears follow watchdog on stop/remove", () => {
+    const onBotRemoved = vi.fn();
     const watchdogClear = vi.fn();
     const h = makeWsHandlersHarness({
-      clearFollowAgent,
+      onBotRemoved,
       getFollowWatchdog: () => ({ clearAgent: watchdogClear }) as never,
     });
 
     h.fire({ type: "bot:removed", botId: "bot-rm" });
-    expect(clearFollowAgent).toHaveBeenCalledExactlyOnceWith("bot-rm");
-    expect(watchdogClear).not.toHaveBeenCalled();
+    expect(onBotRemoved).toHaveBeenCalledExactlyOnceWith("bot-rm");
+    expect(watchdogClear).toHaveBeenCalledExactlyOnceWith("bot-rm");
 
     h.fire({ type: "agent:stop", agentId: "bot-live" });
-    expect(watchdogClear).toHaveBeenCalledExactlyOnceWith("bot-live");
-    expect(clearFollowAgent).toHaveBeenCalledTimes(1);
+    expect(watchdogClear).toHaveBeenCalledTimes(2);
+    expect(watchdogClear).toHaveBeenLastCalledWith("bot-live");
+    expect(onBotRemoved).toHaveBeenCalledTimes(1);
   });
 
   it("A2-P1-2 R3: idle & locallyStopped cleanup for removed bot clears scheduler/router with 0 WS frames", () => {

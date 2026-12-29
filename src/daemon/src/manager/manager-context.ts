@@ -54,6 +54,7 @@ export interface ManagerRuntimeHost {
   readonly activeSpawnState: Map<string, ActiveSpawnState>;
   readonly sessionLifecycles: Map<DaemonAgentSession, ManagedSessionLifecycle>;
   readonly sessionFactories: Set<Promise<void>>;
+  readonly pendingSpawns: Map<string, Set<Promise<void>>>;
   readonly deliveryPreparationTails: Map<string, Promise<void>>;
   readonly publishedAgentActivity: Map<string, AgentActivityState>;
   readonly nonCleanEndMarker: Map<string, { cause: "runtime_error" | "killed_stalled"; detail?: string }>;

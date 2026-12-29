@@ -386,9 +386,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     removeManagedBotDirectory: (botId) => {
       removeManagedBotDirectory(workingDirectoryBase, botId, log);
     },
-    onBotCacheRemoved: (botId) => {
-      onBotCacheRemovedRef?.(botId);
-    },
+    onBotCacheRemoved: (botId) => onBotCacheRemovedRef?.(botId),
     onBotRemovedTeardown: (botId, deleted) => (
       deleted ? localTriggersRef?.purgeAgent(botId) : localTriggersRef?.stopForAgent(botId)
     ) ?? Promise.resolve(),
@@ -870,6 +868,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   });
 
   const cleanupBotRemovedState = (agentId: string, reason?: "deleted"): void => {
+    try {
+      peerKeyPinStore.clear(agentId);
+    } catch (err) {
+      log.warn("failed to clear peer E2EE pins on bot removal", { agentId, error: String(err) });
+    }
     imConnectorManager.stopAndPurgeBot(agentId, reason === "deleted");
     prepareUnreadDelivery.clearAgent(agentId);
     memoryTurnTracker.clearAgent(agentId);
@@ -877,19 +880,14 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     telemetry.clearAgent(agentId);
     syncEffectiveActivity.clearAgent(agentId);
     livenessReminder.clearAgent(agentId);
+    followSync.clearAgent(agentId);
   };
   onBotCacheRemovedRef = (agentId) => {
-    try {
-      peerKeyPinStore.clear(agentId);
-    } catch (err) {
-      log.warn("failed to clear peer E2EE pins on bot removal", { agentId, error: String(err) });
-    }
     cleanupBotRemovedState(agentId);
     channelRef?.invalidateAgentWakeCoverage(agentId, false);
     inboxAckBeacons.clearAgent(agentId);
     recovery.bumpLocalMessageEpoch(agentId);
     recovery.clearInterruptedTurnBestEffort(agentId);
-    followSync.clearAgent(agentId);
   };
 
   registerDaemonWsHandlers({
@@ -912,7 +910,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     log,
     isStopping: () => stopping,
     getFollowWatchdog: () => followSync.getWatchdog(),
-    clearFollowAgent: followSync.clearAgent,
     getLivenessReminder: () => livenessReminder,
     getManager: () => managerRef,
     getLocalClones: () => localClonesRef,

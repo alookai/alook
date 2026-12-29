@@ -1582,5 +1582,60 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
 
     expect(fs.existsSync(wakingDir)).toBe(false);
     expect(fs.existsSync(reboundMarker)).toBe(true);
+
+    // 6. R6 P2-2: rebound bot creates + soft-deletes a clone mid-wipe -> hasNewPersistedClones preserves it.
+    let releaseP22Close!: () => void;
+    const p22CloseGate = new Promise<void>((resolve) => { releaseP22Close = resolve; });
+    let p22GateNextClose = false;
+    let p22MainAvailable = true;
+    const p22StateDir = path.join(tmpDir, "p22-soft-delete-superseded");
+    const rtP22 = new LocalCloneRuntime({
+      stateDir: p22StateDir,
+      broker,
+      resolveMainAgent: (id) => (
+        id === "bot-p22" && p22MainAvailable
+          ? { handle: "Elwira#8700", name: "Elwira", runnerKey: "rk_p22", online: true, workingDirectory: mainWorkdir }
+          : null
+      ),
+      openSession: async ({ workingDirectory }) => {
+        const shouldGate = p22GateNextClose;
+        p22GateNextClose = false;
+        fs.writeFileSync(path.join(workingDirectory, "marker.txt"), "ok\n");
+        return {
+          backendId: "claude",
+          configuredModel: "claude-opus-4-6",
+          send: async () => {},
+          onEvent: () => () => {},
+          close: async () => { if (shouldGate) await p22CloseGate; },
+        };
+      },
+      deliverToMain: () => true,
+      ownerDmHttp: { fetchImpl: async () => new Response(null, { status: 404 }), retryDelaysMs: [] },
+    });
+    cleanups.push(() => rtP22.closeAll());
+
+    p22GateNextClose = true;
+    await rtP22.createClone("bot-p22", "Old active clone");
+    p22MainAvailable = false;
+    const p22WipePromise = rtP22.wipeAgent("bot-p22");
+    await Promise.resolve();
+    // Re-bind, create a new clone, and soft-delete it (so listClones is empty, only deletedClones remains),
+    // then set mainAvailable=false again before releasing old close so ONLY hasNewPersistedClones proves superseded.
+    p22MainAvailable = true;
+    const softRebound = await rtP22.createClone("bot-p22", "Rebound then soft-deleted");
+    await rtP22.deleteClone("bot-p22", softRebound.handle);
+    p22MainAvailable = false;
+    releaseP22Close();
+    await p22WipePromise;
+
+    expect(rtP22.store.getDeletedClone("bot-p22", softRebound.handle)).not.toBeNull();
+    const softReboundMarker = path.join(
+      p22StateDir,
+      "workspaces",
+      "bot-p22",
+      softRebound.handle.replace(/[^A-Za-z0-9._-]/g, "_"),
+      "marker.txt",
+    );
+    expect(fs.existsSync(softReboundMarker)).toBe(true);
   });
 });

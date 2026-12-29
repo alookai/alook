@@ -389,17 +389,15 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
 
   async function refreshBotCache(): Promise<void> {
     const appliedBefore = latestAppliedSnapshotSeq;
-    let applied = false;
     while (inFlightBotCacheRefresh !== null) {
       const joined = inFlightBotCacheRefresh;
       try {
-        applied = await joined;
+        await joined;
       } catch (err) {
         if (latestAppliedSnapshotSeq > appliedBefore) return;
         if (inFlightBotCacheRefresh === null || inFlightBotCacheRefresh === joined) {
           throw err;
         }
-        applied = false;
         continue;
       }
       if (inFlightBotCacheRefresh === null || inFlightBotCacheRefresh === joined) {
@@ -407,8 +405,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
       }
     }
     if (
-      applied
-      || latestAppliedSnapshotSeq > appliedBefore
+      latestAppliedSnapshotSeq > appliedBefore
       || deps.isStopping()
       || deps.stopSignal.aborted
     ) {

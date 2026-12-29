@@ -907,7 +907,6 @@ export async function wipeAgentInHost(
   host.clearEpochs.set(agentId, wipeEpoch);
   mainWakeDirty.delete(agentId);
   const keyPrefix = `${agentId}::`;
-  clearTimerMapByPrefix(host.gcTimers, keyPrefix);
   const pendingStarts: Promise<void>[] = [];
   for (const [key, inFlight] of host.inFlightStarts) {
     if (key.startsWith(keyPrefix)) {
@@ -925,6 +924,7 @@ export async function wipeAgentInHost(
   );
   host.broker.revokeAllClones(agentId);
   host.store.wipeAgent(agentId);
+  clearTimerMapByPrefix(host.gcTimers, keyPrefix);
   const tokenCounters = host.eventHost.tokenCounters;
   if (tokenCounters) {
     for (const k of [...tokenCounters.keys()]) if (k.startsWith(keyPrefix)) tokenCounters.delete(k);
@@ -933,7 +933,7 @@ export async function wipeAgentInHost(
   const reboundDuringWipe = !hadMainAtStart && Boolean(host.resolveMainAgent(agentId));
   const hasNewEntries = [...host.entries.keys()].some((k) => k.startsWith(keyPrefix));
   const hasNewStarts = [...host.inFlightStarts.keys()].some((k) => k.startsWith(keyPrefix));
-  const hasNewPersistedClones = host.store.listClones(agentId).length > 0;
+  const hasNewPersistedClones = host.store.listPreservedCloneHandles(agentId).length > 0;
   const superseded =
     host.clearEpochs.get(agentId) !== wipeEpoch
     || reboundDuringWipe

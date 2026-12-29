@@ -23,6 +23,7 @@ import type { DaemonRecoveryController } from "./daemon-recovery.js";
 import type { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
 import type { RunningLivenessReminder } from "./running-liveness-reminder.js";
 import {
+  hasLiveOrStartingSession,
   registerInactiveBotForDelivery,
   type CreateDaemonOptions,
 } from "./daemon-types.js";
@@ -63,7 +64,14 @@ export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImC
         throw new Error("Daemon manager not ready for external IM delivery");
       }
       const botSync = deps.getBotSync();
-      await botSync.ensureBotRuntime(botId);
+      const skipHydration = Boolean(botSync.getBot(botId)) && hasLiveOrStartingSession(manager, botId);
+      if (!skipHydration) {
+        try {
+          await botSync.ensureBotRuntime(botId);
+        } catch (err) {
+          if (!botSync.getBot(botId) || !manager.agentRuntimeConfig?.(botId)) throw err;
+        }
+      }
       if (deps.isStopping() || !botSync.getBot(botId)) {
         throw new Error(`Bot ${botId} is not bound to this machine`);
       }
@@ -133,7 +141,6 @@ export interface RegisterDaemonWsHandlersDeps {
   log: Logger;
   isStopping: () => boolean;
   getFollowWatchdog: () => ChannelFollowWatchdog | null;
-  clearFollowAgent?: (agentId: string) => void;
   getLivenessReminder?: () => Pick<RunningLivenessReminder, "clearAgent"> | null;
   getManager?: () => AgentProcessManager | null;
   getLocalClones?: () => DaemonLocalClonesRuntime | null;
@@ -534,11 +541,7 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     inboxAckBeacons.clearAgent(agentId);
     recovery.bumpLocalMessageEpoch(agentId);
     recovery.clearInterruptedTurnBestEffort(agentId);
-    if (cmd.type === "bot:removed" && deps.clearFollowAgent) {
-      deps.clearFollowAgent(agentId);
-    } else {
-      deps.getFollowWatchdog()?.clearAgent(agentId);
-    }
+    deps.getFollowWatchdog()?.clearAgent(agentId);
   });
   channel.onCommand((cmd) => {
     botSync.handleBotFrame(cmd);

@@ -124,7 +124,11 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
       if (deps.isStopping() || !bot || localMessageEpochs.get(agentId) !== epoch) return false;
       let isActiveSession = hasLiveOrStartingSession(manager, agentId);
       if (!isActiveSession && !bot.runtime) {
-        await botSync.ensureBotRuntime(agentId);
+        try {
+          await botSync.ensureBotRuntime(agentId);
+        } catch (err) {
+          if (!botSync.getBot(agentId) || !manager.agentRuntimeConfig?.(agentId)) throw err;
+        }
         bot = botSync.getBot(agentId);
         if (deps.isStopping() || !bot || localMessageEpochs.get(agentId) !== epoch) return false;
         isActiveSession = hasLiveOrStartingSession(manager, agentId);

@@ -336,16 +336,23 @@ export function registerInactiveBotForDelivery(
   missingRuntimeError: string,
 ): boolean {
   if (hasLiveOrStartingSession(manager, botId)) return false;
-  if (!bot.runtime) throw new Error(missingRuntimeError);
+  const existingConfig = manager.agentRuntimeConfig?.(botId);
+  if (!bot.runtime) {
+    if (!existingConfig) throw new Error(missingRuntimeError);
+    manager.register(botId, { launchId });
+    return true;
+  }
   const nextConfig = buildBotRuntimeConfig({ ...bot, runtime: bot.runtime });
   const existing = manager.snapshot().agents[botId];
-  const existingConfig = manager.agentRuntimeConfig?.(botId);
   const keepExistingConfig = shouldKeepExistingRuntimeConfig(existingConfig, nextConfig);
   const hasManagerState = Boolean(existing || existingConfig);
   const cleared = !keepExistingConfig && hasManagerState
     ? (manager.forgetAgent?.(botId) ?? false)
     : true;
-  const passRuntimeConfig = !keepExistingConfig && (!hasManagerState || cleared);
+  const hasHigherRevision =
+    (nextConfig.runtimeConfigRevision ?? 0) > (existingConfig?.runtimeConfigRevision ?? 0);
+  const passRuntimeConfig =
+    !keepExistingConfig && (!hasManagerState || cleared || hasHigherRevision);
   manager.register(botId, {
     ...(passRuntimeConfig ? { runtimeConfig: nextConfig } : {}),
     launchId,

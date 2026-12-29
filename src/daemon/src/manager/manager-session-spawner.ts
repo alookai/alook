@@ -232,7 +232,7 @@ export function spawnAgentSession(
       if (closedResult.status === "fulfilled" && closedResult.value.outcome === "forced") failures.push(closedResult.value.error);
       if (failures.length) throw new AggregateError(failures, "Agent session did not finish cleanly");
     });
-    const lifecycle: ManagedSessionLifecycle = { session, done };
+    const lifecycle: ManagedSessionLifecycle = { agentId, session, done };
     host.sessionLifecycles.set(session, lifecycle);
     void done
       .finally(() => {
@@ -441,8 +441,22 @@ export function spawnAgentSession(
       failedOpen(error);
       throw error;
     });
-    state.pendingFactory = factory.then(() => state.pendingStop, () => undefined);
-    void state.pendingFactory.catch(() => {});
+    const pendingFactory = factory.then(() => state.pendingStop, () => undefined);
+    state.pendingFactory = pendingFactory;
+    let agentSpawns = host.pendingSpawns.get(agentId);
+    if (!agentSpawns) {
+      agentSpawns = new Set();
+      host.pendingSpawns.set(agentId, agentSpawns);
+    }
+    agentSpawns.add(pendingFactory);
+    void pendingFactory
+      .finally(() => {
+        agentSpawns.delete(pendingFactory);
+        if (agentSpawns.size === 0 && host.pendingSpawns.get(agentId) === agentSpawns) {
+          host.pendingSpawns.delete(agentId);
+        }
+      })
+      .catch(() => {});
     host.sessionFactories.add(factory);
     void factory.then(() => host.sessionFactories.delete(factory), () => {});
   } else {
