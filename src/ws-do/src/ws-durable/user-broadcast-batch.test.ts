@@ -635,6 +635,95 @@ describe("user-broadcast-batch", () => {
     expect(JSON.parse(humanFrames[0]!).bots[0].clones).toEqual([clone2])
     expect(sdkFrames).toHaveLength(0)
 
+    // Folding working clones into SDK state across /community-broadcast-batch and /community-broadcast:
+    // 1) main=working+[clone2] -> main=idle+[clone2]: SDK stays "working" (0 frames).
+    humanFrames.length = 0
+    sdkFrames.length = 0
+    const mainIdleCloneWorkingReq = createInternalCommunityUserBatchRequest("u_owner", [
+      JSON.stringify({
+        type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+        bots: [{ botId: "bot_0", machineId: "mach_1", online: true, state: "idle", clones: [clone2] }],
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      }),
+    ])
+    const mainIdleCloneWorkingRes = await handleUserFetch(
+      context,
+      mainIdleCloneWorkingReq,
+      new URL(mainIdleCloneWorkingReq.url),
+    )
+    expect(mainIdleCloneWorkingRes?.status).toBe(200)
+    await expect(mainIdleCloneWorkingRes!.json()).resolves.toEqual({ sent: 1 })
+    expect(sdkFrames).toHaveLength(0)
+
+    // 2) Last working clone finishes -> SDK receives state="idle", clones=[].
+    humanFrames.length = 0
+    sdkFrames.length = 0
+    const lastCloneIdleReq = createInternalCommunityUserBroadcastRequest(
+      "u_owner",
+      JSON.stringify({
+        type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+        bots: [{ botId: "bot_0", machineId: "mach_1", online: true, state: "idle", clones: [] }],
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      }),
+    )
+    const lastCloneIdleRes = await handleUserFetch(
+      context,
+      lastCloneIdleReq,
+      new URL(lastCloneIdleReq.url),
+    )
+    expect(lastCloneIdleRes?.status).toBe(200)
+    await expect(lastCloneIdleRes!.json()).resolves.toEqual({ sent: 2 })
+    expect(JSON.parse(sdkFrames[0]!).bots).toEqual([
+      { botId: "bot_0", machineId: "mach_1", online: true, state: "idle", clones: [] },
+    ])
+
+    // 3) main=idle + working clone starts -> SDK receives state="working", clones=[];
+    //    adding a second working clone emits 0 SDK frames.
+    humanFrames.length = 0
+    sdkFrames.length = 0
+    const firstCloneWorkingReq = createInternalCommunityUserBatchRequest("u_owner", [
+      JSON.stringify({
+        type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+        bots: [{ botId: "bot_0", machineId: "mach_1", online: true, state: "idle", clones: [clone] }],
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      }),
+    ])
+    const firstCloneWorkingRes = await handleUserFetch(
+      context,
+      firstCloneWorkingReq,
+      new URL(firstCloneWorkingReq.url),
+    )
+    expect(firstCloneWorkingRes?.status).toBe(200)
+    await expect(firstCloneWorkingRes!.json()).resolves.toEqual({ sent: 2 })
+    expect(JSON.parse(sdkFrames[0]!).bots).toEqual([
+      { botId: "bot_0", machineId: "mach_1", online: true, state: "working", clones: [] },
+    ])
+
+    humanFrames.length = 0
+    sdkFrames.length = 0
+    const secondCloneWorkingReq = createInternalCommunityUserBroadcastRequest(
+      "u_owner",
+      JSON.stringify({
+        type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+        bots: [{
+          botId: "bot_0",
+          machineId: "mach_1",
+          online: true,
+          state: "idle",
+          clones: [clone, clone2],
+        }],
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      }),
+    )
+    const secondCloneWorkingRes = await handleUserFetch(
+      context,
+      secondCloneWorkingReq,
+      new URL(secondCloneWorkingReq.url),
+    )
+    expect(secondCloneWorkingRes?.status).toBe(200)
+    await expect(secondCloneWorkingRes!.json()).resolves.toEqual({ sent: 1 })
+    expect(sdkFrames).toHaveLength(0)
+
     // Removing all remaining bots in one batch calls storage.delete once (no extra storage.put).
     storagePut.mockClear()
     const removeReq = createInternalCommunityUserBatchRequest("u_owner", [

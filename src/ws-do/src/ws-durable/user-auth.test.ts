@@ -2344,6 +2344,49 @@ describe("current socket frame version admission", () => {
       )
       expect(store.get("owned-bot-context-usage")).toEqual({ bot_1: { used: 84_000, limit: 272_000 } })
 
+      // Folding working clones into SDK state: main=idle + working clone emits state="working" (clones=[]),
+      // adding a second working clone emits 0 SDK frames, and clearing the last working clone emits state="idle".
+      ws.send.mockClear()
+      sdkWs.send.mockClear()
+      await expectResponseJson(
+        upsertBotRuntime(durable, "bot_1", { state: "idle", clones: [sampleClone] }),
+        200,
+        { sent: 2, changed: true },
+      )
+      expect(readSentFrames(sdkWs)).toEqual([
+        runtimeFrame("community:bot.runtime_update", { bots: [runtimeBot("bot_1", "working")] }),
+      ])
+      ws.send.mockClear()
+      sdkWs.send.mockClear()
+      const secondClone = { ...sampleClone, id: "c_fedcba9876543210", purpose: "Second clone" }
+      await expectResponseJson(
+        upsertBotRuntime(durable, "bot_1", { state: "idle", clones: [sampleClone, secondClone] }),
+        200,
+        { sent: 1, changed: true },
+      )
+      expect(sdkWs.send).not.toHaveBeenCalled()
+      ws.send.mockClear()
+      sdkWs.send.mockClear()
+      await expectResponseJson(
+        upsertBotRuntime(durable, "bot_1", {
+          state: "idle",
+          clones: [{ ...sampleClone, status: "idle" as const }],
+        }),
+        200,
+        { sent: 2, changed: true },
+      )
+      expect(readSentFrames(sdkWs)).toEqual([
+        runtimeFrame("community:bot.runtime_update", { bots: [runtimeBot("bot_1", "idle")] }),
+      ])
+      ws.send.mockClear()
+      sdkWs.send.mockClear()
+      await expectResponseJson(
+        upsertBotRuntime(durable, "bot_1", { state: "idle", clones: [] }),
+        200,
+        { sent: 1, changed: true },
+      )
+      expect(sdkWs.send).not.toHaveBeenCalled()
+
       // After >= 30s during a working turn, a hot working context tick persists once; restore working state for downstream assertions
       const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31_000)
       try {

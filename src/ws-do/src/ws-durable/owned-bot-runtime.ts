@@ -95,11 +95,13 @@ function areEntriesEqual(left: OwnedBotRuntimeEntry | undefined, right: OwnedBot
 
 function projectSdkBotRuntimeEntry(entry: OwnedBotRuntimeEntry): OwnedBotRuntimeEntry {
   const online = entry.online && entry.state !== "offline"
+  const working = online
+    && (entry.state === "working" || entry.clones.some((clone) => clone.status === "working"))
   return {
     botId: entry.botId,
     machineId: entry.machineId,
     online,
-    state: online ? entry.state : "offline",
+    state: !online ? "offline" : working ? "working" : "idle",
     clones: [],
   }
 }
