@@ -66,7 +66,7 @@ export interface ServerSettingsProps {
   onRevokeInvite?: (code: string) => void
   onCopyInvite?: (code: string) => void
   onDeleteServer?: () => void
-  onUploadIcon?: () => void
+  onUploadIcon?: (file: File) => void
   editor: ServerSettingsEditor
   captureSaveFeedback: () => () => void
 }

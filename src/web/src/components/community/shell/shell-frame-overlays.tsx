@@ -24,6 +24,7 @@ import type { ResolvedThemeScope } from "@/lib/theme/pack-contract"
 import { ThemeScopeProvider } from "@/lib/theme/theme-scope"
 
 import { LazyUserSettings as UserSettings } from "../settings/user-settings-lazy"
+import { LazyImageCropDialog } from "../image-crop-dialog-lazy"
 import {
   attachmentPreviewSheetLazy,
   forwardedMessagesSheetLazy,
@@ -32,9 +33,6 @@ import {
 
 const AttachmentPreviewSheet = attachmentPreviewSheetLazy.Component
 const ForwardedMessagesSheet = forwardedMessagesSheetLazy.Component
-const ImageCropDialog = createPreloadableLazy(
-  () => import("../image-crop-dialog").then((m) => m.ImageCropDialog),
-).Component
 const ShareInTargetPickerDialog = createPreloadableLazy(
   () => import("./shell-overlays-bundle").then((m) => m.ShareInTargetPickerDialog),
 ).Component
@@ -207,8 +205,7 @@ export const ShellFrameOverlays = memo(function ShellFrameOverlays({
         <UnsavedChangesDialog {...controller.userSettingsDiscardDialog} />
       )}
       {pendingAvatarCrop && (
-        <ImageCropDialog
-          loadControl={overlayLoad(pendingAvatarCrop.onCancel)}
+        <LazyImageCropDialog
           {...pendingAvatarCrop}
           maskShape="circle"
         />

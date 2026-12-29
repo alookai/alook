@@ -59,23 +59,39 @@ export function useUploadUserAvatar() {
   const origin = useCommunityMutationOrigin()
   type Intent = UploadUserAvatarArgs & { original: ReturnType<typeof origin.begin>["token"] }
   const native = useMutation<UploadUserAvatarResult, Error, Intent>({
-    mutationKey: ["community", "profile-avatar-command"], scope: { id: "community-profile-command" }, gcTime: 0,
+    mutationKey: ["community", "profile-avatar-command"],
+    scope: { id: "community-profile-command" },
+    gcTime: 0,
     mutationFn: async ({ file, original, assertActive }) => {
-      origin.assert(original); assertActive?.()
+      origin.assertOwner(original)
+      assertActive?.()
       const snapshot = beginCommunityProfileSeed(origin.registry)
       const formData = new FormData()
       formData.append("file", file)
-      const data = await origin.runWith(
+      const data = await origin.runWithOwner(
         original,
         (options) => webSdk.me.uploadAvatar(formData, options),
         { signal: assertActive?.signal, assertActive },
       )
-      origin.assert(original); assertActive?.()
-      if (original.viewerId) await writeCommunityProfilePatches([{ id: original.viewerId, avatar: { avatar: data.url, avatarVersion: data.avatarVersion } }], snapshot.registry, { snapshot, command: true })
+      origin.assertOwner(original)
+      assertActive?.()
+      if (original.viewerId) {
+        await writeCommunityProfilePatches(
+          [{ id: original.viewerId, avatar: { avatar: data.url, avatarVersion: data.avatarVersion } }],
+          snapshot.registry,
+          { snapshot, command: true },
+        )
+      }
       return data
     },
   })
-  const capture = useCallback((input: UploadUserAvatarArgs): Intent => { input.assertActive?.(); return { ...input, original: origin.begin().token } }, [origin])
-  const assertCurrent = useCallback((args: Intent) => { origin.assert(args.original); args.assertActive?.() }, [origin])
+  const capture = useCallback((input: UploadUserAvatarArgs): Intent => {
+    input.assertActive?.()
+    return { ...input, original: origin.begin().token }
+  }, [origin])
+  const assertCurrent = useCallback((args: Intent) => {
+    origin.assertOwner(args.original)
+    args.assertActive?.()
+  }, [origin])
   return useNativeMutationFacade(native, capture, assertCurrent)
 }

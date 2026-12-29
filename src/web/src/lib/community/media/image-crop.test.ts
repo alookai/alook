@@ -11,22 +11,43 @@ function fakeFile(name: string, type: string, size: number): File {
 }
 
 describe("validateIconSourceFile", () => {
-  it("accepts png/jpeg/webp under the size cap", () => {
-    for (const type of ["image/png", "image/jpeg", "image/webp"]) {
+  it("accepts png/jpeg/webp, image/jpg alias, and case-insensitive MIME under the size cap", () => {
+    for (const type of [
+      "image/png",
+      "image/jpeg",
+      "image/webp",
+      "image/jpg",
+      "IMAGE/PNG",
+      "Image/Jpeg",
+      "IMAGE/JPG",
+      "IMAGE/WEBP",
+    ]) {
       expect(validateIconSourceFile(fakeFile("f.png", type, 1024))).toEqual({ ok: true })
     }
   })
 
-  it("rejects oversized files regardless of MIME", () => {
-    const file = fakeFile("big.png", "image/png", MAX_ICON_SOURCE_FILE_SIZE_BYTES + 1)
-    const result = validateIconSourceFile(file)
-    expect(result.ok).toBe(false)
+  it("accepts empty file.type when filename ends with a supported image extension", () => {
+    for (const name of ["avatar.png", "photo.jpg", "IMG_001.JPEG", "icon.WEBP"]) {
+      expect(validateIconSourceFile(fakeFile(name, "", 1024))).toEqual({ ok: true })
+    }
   })
 
-  it("rejects disallowed MIME types (e.g. image/gif) even under the size cap", () => {
-    const file = fakeFile("f.gif", "image/gif", 1024)
-    const result = validateIconSourceFile(file)
-    expect(result.ok).toBe(false)
+  it("rejects empty file.type when filename has an unsupported or missing extension", () => {
+    for (const name of ["anim.gif", "photo.heic", "doc.pdf", "avatar"]) {
+      expect(validateIconSourceFile(fakeFile(name, "", 1024)).ok).toBe(false)
+    }
+  })
+
+  it("rejects oversized files regardless of MIME or extension", () => {
+    const file = fakeFile("big.png", "image/png", MAX_ICON_SOURCE_FILE_SIZE_BYTES + 1)
+    expect(validateIconSourceFile(file).ok).toBe(false)
+    const emptyMime = fakeFile("big.jpg", "", MAX_ICON_SOURCE_FILE_SIZE_BYTES + 1)
+    expect(validateIconSourceFile(emptyMime).ok).toBe(false)
+  })
+
+  it("rejects disallowed MIME types even when filename has an image extension", () => {
+    expect(validateIconSourceFile(fakeFile("f.gif", "image/gif", 1024)).ok).toBe(false)
+    expect(validateIconSourceFile(fakeFile("spoof.png", "image/gif", 1024)).ok).toBe(false)
   })
 })
 

@@ -29,6 +29,7 @@
 @source "../components/community/entity-icon.tsx";
 @source "../components/community/group-dm-avatar.tsx";
 @source "../components/community/image-crop-dialog.tsx";
+@source "../components/community/image-crop-dialog-lazy.tsx";
 @source "../components/community/official-server-badge.tsx";
 @source "../components/community/presence-status.tsx";
 @source "../components/community/server-icon.tsx";

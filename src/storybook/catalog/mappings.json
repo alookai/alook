@@ -1980,6 +1980,16 @@
     ],
     "reason": "Provides the closable cold-open Skeleton fallback matching SettingsShell geometry for UserSettings and ServerSettings dialogs."
   },
+  "src/web/src/components/community/settings/settings-photo-picker-button.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--user-and-server-settings",
+        "region": "Change photo / Change icon trigger with DOM-mounted file input inside UserSettings and ServerSettings."
+      }
+    ],
+    "reason": "Shared DOM-mounted hidden file input and trigger button composed inside UserSettings and ServerSettings."
+  },
   "src/web/src/components/community/settings/settings-shell.tsx": {
     "kind": "composition",
     "examples": [
@@ -2747,6 +2757,16 @@
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/image-crop-dialog-lazy.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-image-crop--avatar",
+        "region": "Preloadable lazy loader wrapper and loading fallback for ImageCropDialog."
+      }
+    ],
+    "reason": "Shared preloadable lazy wrapper around ImageCropDialog with a lightweight loading fallback."
   },
   "src/web/src/components/community/messages/media/attachment-card.tsx": {
     "kind": "composition",

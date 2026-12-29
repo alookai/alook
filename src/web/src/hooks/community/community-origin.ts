@@ -58,31 +58,48 @@ export function useCommunityMutationOrigin() {
       options?.assertActive?.()
     },
   })
-  const runWith = async <T,>(
+  const runWithGuard = async <T,>(
     token: ReturnType<typeof begin>["token"],
+    guard: (currentToken: ReturnType<typeof begin>["token"]) => void,
     load: (options: ApiRequestOptions) => Promise<T>,
     extra?: Pick<ApiRequestOptions, "signal" | "assertActive">,
   ): Promise<T> => {
-    assert(token)
+    guard(token)
     const controller = new AbortController()
-    const changed = () => { try { assert(token) } catch { controller.abort() } }
+    const changed = () => {
+      try {
+        guard(token)
+      } catch {
+        controller.abort()
+      }
+    }
     const subscription = registry!.runtime.lifecycle.subscribe(changed)
     try {
       await registry!.ready
-      assert(token)
-      const originOptions = communityRequestOptions(qc, token, controller.signal, () => assert(token))
+      guard(token)
+      const originOptions = communityRequestOptions(qc, token, controller.signal, () => guard(token))
       const data = await load(extra ? mergeOriginOptions(originOptions, extra) : originOptions)
-      assert(token)
+      guard(token)
       return data
     } catch (error) {
-      assert(token)
+      guard(token)
       throw error
     } finally { subscription.unsubscribe() }
   }
+  const runWith = <T,>(
+    token: ReturnType<typeof begin>["token"],
+    load: (options: ApiRequestOptions) => Promise<T>,
+    extra?: Pick<ApiRequestOptions, "signal" | "assertActive">,
+  ): Promise<T> => runWithGuard(token, assert, load, extra)
+  const runWithOwner = <T,>(
+    token: ReturnType<typeof begin>["token"],
+    load: (options: ApiRequestOptions) => Promise<T>,
+    extra?: Pick<ApiRequestOptions, "signal" | "assertActive">,
+  ): Promise<T> => runWithGuard(token, assertOwner, load, extra)
   const run = <T,>(
     load: (options: ApiRequestOptions) => Promise<T>,
     extra?: Pick<ApiRequestOptions, "signal" | "assertActive">,
   ) => runWith(begin().token, load, extra)
-  return { registry, begin, assert, assertOwner, runWith, run }
+  return { registry, begin, assert, assertOwner, runWith, runWithOwner, run }
   }, [qc, registry])
 }

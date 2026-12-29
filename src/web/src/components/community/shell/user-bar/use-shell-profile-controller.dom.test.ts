@@ -814,24 +814,19 @@ describe("useShellProfileController", () => {
     expect(mocks.signOut).not.toHaveBeenCalled()
   })
 
-  it("starts avatar upload before revoking exactly once", async () => {
+  it("starts avatar upload before revoking exactly once without creating detached inputs", async () => {
     const order: string[] = []
-    let input: { files?: File[]; onchange?: () => void; click: () => void } | undefined
-    vi.stubGlobal("document", {
-      createElement: () => {
-        input = { click: vi.fn() }
-        return input
-      },
-    })
+    const createElementSpy = vi.spyOn(realDocument, "createElement")
     vi.stubGlobal("URL", {
       createObjectURL: vi.fn(() => "blob:avatar"),
       revokeObjectURL: vi.fn(() => { order.push("revoke") }),
     })
     mocks.uploadAvatar.mockImplementation(() => { order.push("upload") })
     const hook = await renderController()
-    await act(async () => hook.current.userSettingsProps.onUploadAvatar!())
-    input!.files = [new File(["image"], "avatar.png", { type: "image/png" })]
-    await act(async () => input!.onchange?.())
+    createElementSpy.mockClear()
+    const picked = new File(["image"], "avatar.png", { type: "image/png" })
+    await act(async () => hook.current.userSettingsProps.onUploadAvatar!(picked))
+    expect(createElementSpy).not.toHaveBeenCalledWith("input")
     expect(hook.current.pendingAvatarCrop?.imageSrc).toBe("blob:avatar")
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1)
     await act(async () => hook.current.pendingAvatarCrop?.onCropped(
@@ -843,7 +838,10 @@ describe("useShellProfileController", () => {
 
     const uploadOptions = mocks.uploadAvatar.mock.calls[0]![1]
     await act(async () => uploadOptions.onSuccess({ url: "/avatar.png?v=4", avatarVersion: 4 }))
-    expect(mocks.uploadAvatar).toHaveBeenCalledWith(expect.objectContaining({ file: expect.any(File), assertActive: expect.any(Function) }), expect.objectContaining({ onSuccess: expect.any(Function), onError: expect.any(Function) }))
+    expect(mocks.uploadAvatar).toHaveBeenCalledWith(
+      expect.objectContaining({ file: expect.any(File), assertActive: expect.any(Function) }),
+      expect.objectContaining({ onSuccess: expect.any(Function), onError: expect.any(Function) }),
+    )
     expect(mocks.toast).toHaveBeenLastCalledWith("Avatar updated")
 
     const uploadError = new Error("upload")
@@ -855,18 +853,96 @@ describe("useShellProfileController", () => {
     )
   })
 
+  it("survives WS accessEpoch and channelAccessScopes ticks during picking and cropping", async () => {
+    const revoke = vi.fn()
+    vi.stubGlobal("URL", {
+      createObjectURL: vi.fn(() => "blob:ws-tick"),
+      revokeObjectURL: revoke,
+    })
+    const hook = await renderController()
+
+    // WS reconnect / unrelated channel tick before file selection completes
+    hook.registry.runtime.ws.actions.revokeServerAccess("unrelated-server")
+    hook.registry.runtime.ws.actions.revokeChannelAccess("unrelated-server", "ch-other")
+
+    const picked = new File(["image"], "avatar.png", { type: "image/png" })
+    await act(async () => hook.current.userSettingsProps.onUploadAvatar!(picked))
+    expect(hook.current.pendingAvatarCrop?.imageSrc).toBe("blob:ws-tick")
+
+    // WS reconnect + channel scope tick + re-render while ImageCropDialog is open
+    hook.registry.runtime.ws.actions.revokeServerAccess("unrelated-server-2")
+    hook.registry.runtime.ws.actions.revokeChannelAccess("s1", "ch-unrelated")
+    await hook.rerender()
+    expect(revoke).not.toHaveBeenCalled()
+    expect(hook.current.pendingAvatarCrop?.imageSrc).toBe("blob:ws-tick")
+
+    await act(async () => hook.current.pendingAvatarCrop?.onCropped(
+      new File(["crop"], "avatar.webp", { type: "image/webp" }),
+    ))
+    expect(mocks.uploadAvatar).toHaveBeenCalledOnce()
+    const [uploadArgs, uploadOptions] = mocks.uploadAvatar.mock.calls[0]!
+    expect(() => uploadArgs.assertActive()).not.toThrow()
+    expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:ws-tick")
+
+    // Another WS tick while upload finishes still allows the success toast
+    hook.registry.runtime.ws.actions.revokeServerAccess("unrelated-server-3")
+    await act(async () => uploadOptions.onSuccess({ url: "/avatar.png?v=5", avatarVersion: 5 }))
+    expect(mocks.toast).toHaveBeenLastCalledWith("Avatar updated")
+
+    // Account switch suppresses any later stale success toast
+    mocks.toast.mockClear()
+    hook.registry.runtime.ws.actions.activateProfileAccount("other-account")
+    await act(async () => uploadOptions.onSuccess({ url: "/avatar.png?v=6", avatarVersion: 6 }))
+    expect(mocks.toast).not.toHaveBeenCalled()
+  })
+
+  it("aborts avatar crop safely on account switch or offline source", async () => {
+    const revoke = vi.fn()
+    vi.stubGlobal("URL", {
+      createObjectURL: vi.fn(() => "blob:account-switch"),
+      revokeObjectURL: revoke,
+    })
+    const hook = await renderController()
+    const picked = new File(["image"], "avatar.png", { type: "image/png" })
+    await act(async () => hook.current.userSettingsProps.onUploadAvatar!(picked))
+    const crop = hook.current.pendingAvatarCrop!
+
+    hook.registry.runtime.ws.actions.activateProfileAccount("another-user")
+    await act(async () => crop.onCropped(new File(["crop"], "avatar.webp", { type: "image/webp" })))
+    expect(mocks.uploadAvatar).not.toHaveBeenCalled()
+    expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:account-switch")
+    expect(hook.current.pendingAvatarCrop).toBeNull()
+
+    // Unauthenticated / offline source shows explicit feedback toast instead of silent drop
+    mocks.toast.mockClear()
+    hook.registry.bindAuthentication(() => null, async () => {})
+    await act(async () => hook.current.userSettingsProps.onUploadAvatar!(picked))
+    expect(hook.current.pendingAvatarCrop).toBeNull()
+    expect(mocks.toast).toHaveBeenLastCalledWith("Reconnect to upload a photo.")
+
+    // Non-AbortError failures from owner checks are never silently swallowed
+    await act(async () => {
+      hook.registry.bindAuthentication(() => "self", async () => {})
+      hook.registry.runtime.ws.actions.activateProfileAccount("self")
+    })
+    await act(async () => hook.current.userSettingsProps.onUploadAvatar!(picked))
+    expect(hook.current.pendingAvatarCrop).not.toBeNull()
+    const unexpected = new Error("unexpected ownership failure")
+    vi.spyOn(hook.registry, "assertOnlineAccount").mockImplementationOnce(() => { throw unexpected })
+    expect(() => {
+      hook.current.pendingAvatarCrop!.onCropped(new File(["crop"], "avatar.webp", { type: "image/webp" }))
+    }).toThrow("unexpected ownership failure")
+  })
+
   it("retires the original crop across server scopes without granting a new source", async () => {
-    let input!: { files?: File[]; onchange?: () => void; click: () => void }
-    vi.stubGlobal("document", { createElement: () => (input = { click: vi.fn() }) })
     const revoke = vi.fn()
     let id = 0
     vi.stubGlobal("URL", { createObjectURL: () => `blob:avatar-${++id}`, revokeObjectURL: revoke })
     const options = { activeServerId: "s1" }
     const hook = await renderController(options)
     const select = async () => {
-      await act(async () => hook.current.userSettingsProps.onUploadAvatar!())
-      input.files = [new File(["image"], "avatar.png", { type: "image/png" })]
-      await act(async () => input.onchange?.())
+      const picked = new File(["image"], "avatar.png", { type: "image/png" })
+      await act(async () => hook.current.userSettingsProps.onUploadAvatar!(picked))
     }
     await select()
     const original = hook.current.pendingAvatarCrop!
@@ -889,16 +965,13 @@ describe("useShellProfileController", () => {
   })
 
   it("an older same-source completion and cancel cannot clear or upload the replacement crop", async () => {
-    let input!: { files?: File[]; onchange?: () => void; click: () => void }
-    vi.stubGlobal("document", { createElement: () => (input = { click: vi.fn() }) })
     const revoke = vi.fn()
     let id = 0
     vi.stubGlobal("URL", { createObjectURL: () => `blob:avatar-${++id}`, revokeObjectURL: revoke })
     const hook = await renderController()
     const select = async () => {
-      await act(async () => hook.current.userSettingsProps.onUploadAvatar!())
-      input.files = [new File(["image"], "avatar.png", { type: "image/png" })]
-      await act(async () => input.onchange?.())
+      const picked = new File(["image"], "avatar.png", { type: "image/png" })
+      await act(async () => hook.current.userSettingsProps.onUploadAvatar!(picked))
     }
     await select()
     const original = hook.current.pendingAvatarCrop!
@@ -913,43 +986,27 @@ describe("useShellProfileController", () => {
   })
 
   it("rejects invalid avatar files before object URL creation", async () => {
-    let input: { files?: File[]; onchange?: () => void; click: () => void } | undefined
     const createObjectURL = vi.fn(() => "blob:invalid")
-    vi.stubGlobal("document", {
-      createElement: () => {
-        input = { click: vi.fn() }
-        return input
-      },
-    })
     vi.stubGlobal("URL", { createObjectURL, revokeObjectURL: vi.fn() })
     const hook = await renderController()
 
-    await act(async () => hook.current.userSettingsProps.onUploadAvatar!())
-    input!.files = [new File(["invalid"], "invalid.txt", { type: "text/plain" })]
-    await act(async () => input!.onchange?.())
+    const invalid = new File(["invalid"], "invalid.txt", { type: "text/plain" })
+    await act(async () => hook.current.userSettingsProps.onUploadAvatar!(invalid))
     expect(mocks.toast).toHaveBeenLastCalledWith("Image must be PNG, JPEG, or WebP")
     expect(createObjectURL).not.toHaveBeenCalled()
     expect(hook.current.pendingAvatarCrop).toBeNull()
   })
 
   it("cancels avatar crop with one revoke and no upload", async () => {
-    let input: { files?: File[]; onchange?: () => void; click: () => void } | undefined
     const revokeObjectURL = vi.fn()
-    vi.stubGlobal("document", {
-      createElement: () => {
-        input = { click: vi.fn() }
-        return input
-      },
-    })
     vi.stubGlobal("URL", {
       createObjectURL: vi.fn(() => "blob:cancel"),
       revokeObjectURL,
     })
     const hook = await renderController()
 
-    await act(async () => hook.current.userSettingsProps.onUploadAvatar!())
-    input!.files = [new File(["image"], "avatar.png", { type: "image/png" })]
-    await act(async () => input!.onchange?.())
+    const picked = new File(["image"], "avatar.png", { type: "image/png" })
+    await act(async () => hook.current.userSettingsProps.onUploadAvatar!(picked))
     await act(async () => hook.current.pendingAvatarCrop?.onCancel())
 
     expect(mocks.uploadAvatar).not.toHaveBeenCalled()

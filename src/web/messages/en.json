@@ -1430,6 +1430,8 @@
   "community_onboarding_no_agents_refreshing": "Refreshing…",
   "community_onboarding_no_agents_troubleshoot_refresh": "Click Refresh below to scan for newly installed agents.",
   "community_onboarding_no_agents_troubleshoot_reopen": "If you installed it while Alook was open, reopen Alook and click Refresh.",
+  "community_settings_image_crop_loading_label": "Loading image cropper",
+  "community_settings_image_upload_unavailable": "Reconnect to upload a photo.",
   "community_settings_notifications_bot_memory_desc": "Mark bot DMs as unread when a bot updates its memory. Error alerts stay unread.",
   "community_settings_notifications_bot_memory_label": "Bot memory updates",
   "community_settings_notifications_browser_desc": "Alerts while Alook is open.",
