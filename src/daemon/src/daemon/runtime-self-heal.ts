@@ -1,10 +1,103 @@
 import type { BackendCapabilities, BackendProbe } from "@alook/agent-driver";
+import { refreshPathSnapshotInBackground } from "../cli/path-snapshot-cache.js";
 import { refreshProcessPathFromShell } from "../cli/shell-environment.js";
+import { detectRuntimes } from "../discovery.js";
 import { getDriver, listRuntimeIds, type RuntimeId } from "../drivers/index.js";
 import type { Logger } from "../logger.js";
 import type { HostReadyRuntime } from "../server/contract.js";
 
 const DEFAULT_RUNTIME_SELF_HEAL_COOLDOWN_MS = 20_000;
+const REPROBE_PATH_TIMEOUT_MS = 3_500;
+
+export interface RuntimeReprobeResult {
+  ok: true;
+  healthyCount: number;
+  changed: boolean;
+}
+
+export interface RuntimeReprobeOptions {
+  applyRuntimeReport: (runtimes: readonly HostReadyRuntime[], options?: { forceResend?: boolean }) => boolean;
+  baseDir?: string;
+  platform?: NodeJS.Platform;
+  refreshLivePath?: () => Promise<boolean>;
+  refreshShellProfile?: () => Promise<boolean>;
+  detectAllRuntimes?: () => Promise<HostReadyRuntime[]>;
+  stopSignal?: AbortSignal;
+  logger?: Pick<Logger, "info" | "warn">;
+}
+
+function createDaemonStoppingError(): Error & { code: "DAEMON_STOPPING" } {
+  return Object.assign(new Error("daemon stopping"), { code: "DAEMON_STOPPING" as const });
+}
+
+export function createRuntimeReprobe(opts: RuntimeReprobeOptions): () => Promise<RuntimeReprobeResult> {
+  const platform = opts.platform ?? process.platform;
+  const detectAll = opts.detectAllRuntimes ?? (() => detectRuntimes());
+  const defaultRefreshPath = async (forceShellEnvironment: boolean): Promise<boolean> => {
+    if (process.env.NODE_ENV === "test") return false;
+    if (opts.baseDir) {
+      const res = await refreshPathSnapshotInBackground({
+        baseDir: opts.baseDir,
+        targetEnv: process.env,
+        platform,
+        timeoutMs: REPROBE_PATH_TIMEOUT_MS,
+        ...(forceShellEnvironment ? { forceShellEnvironment: true } : {}),
+      });
+      return res.merged;
+    }
+    return refreshProcessPathFromShell({
+      platform,
+      timeoutMs: REPROBE_PATH_TIMEOUT_MS,
+      ...(forceShellEnvironment ? { forceShellEnvironment: true } : {}),
+    });
+  };
+  const refreshLivePath = opts.refreshLivePath ?? (() => defaultRefreshPath(false));
+  const refreshShellProfile = opts.refreshShellProfile ?? (() => defaultRefreshPath(true));
+
+  let inFlight: Promise<RuntimeReprobeResult> | null = null;
+
+  return (): Promise<RuntimeReprobeResult> => {
+    if (opts.stopSignal?.aborted) return Promise.reject(createDaemonStoppingError());
+    if (inFlight) return inFlight;
+
+    const run = (async (): Promise<RuntimeReprobeResult> => {
+      try {
+        await refreshLivePath();
+      } catch {
+        // Live PATH refresh is best-effort; still probe runtimes with current process env.
+      }
+      if (opts.stopSignal?.aborted) throw createDaemonStoppingError();
+
+      let runtimes = await detectAll();
+      if (opts.stopSignal?.aborted) throw createDaemonStoppingError();
+
+      let healthyCount = runtimes.filter((r) => (r.status ?? "healthy") === "healthy").length;
+      if (platform === "win32" && healthyCount === 0) {
+        let profileMerged = false;
+        try {
+          profileMerged = await refreshShellProfile();
+        } catch {
+          profileMerged = false;
+        }
+        if (opts.stopSignal?.aborted) throw createDaemonStoppingError();
+        if (profileMerged) {
+          runtimes = await detectAll();
+          if (opts.stopSignal?.aborted) throw createDaemonStoppingError();
+          healthyCount = runtimes.filter((r) => (r.status ?? "healthy") === "healthy").length;
+        }
+      }
+
+      const changed = opts.applyRuntimeReport(runtimes, { forceResend: true });
+      opts.logger?.info("runtime reprobe completed", { healthyCount, changed });
+      return { ok: true, healthyCount, changed };
+    })().finally(() => {
+      if (inFlight === run) inFlight = null;
+    });
+
+    inFlight = run;
+    return run;
+  };
+}
 
 export interface RuntimeSelfHealOptions {
   isRuntimeHealthy: (id: string) => boolean;

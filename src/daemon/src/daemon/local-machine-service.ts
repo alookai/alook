@@ -147,6 +147,14 @@ export class LocalMachineService {
     return true;
   }
 
+  applyRuntimeReport(runtimes: readonly HostReadyRuntime[]): boolean {
+    let changed = false;
+    for (const runtime of runtimes) {
+      if (this.applyRuntimeProbe(runtime)) changed = true;
+    }
+    return changed;
+  }
+
   private runDedupedDiscovery(runtimeId: string): Promise<ModelDiscoveryProbe> {
     const active = this.modelDiscoveries.get(runtimeId);
     if (active) return active;

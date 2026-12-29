@@ -203,8 +203,23 @@ it("merges fresh Windows Registry Path before detectRuntimes and passes it to th
 
   const originalEnvSnapshot = { ...process.env };
   const addedDir = "C:\\Users\\user\\AppData\\Local\\agy\\bin";
+  const isolatedKeys = new Set([
+    "PATH",
+    "USERPROFILE",
+    "HOME",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PNPM_HOME",
+    "SCOOP",
+    "BUN_INSTALL",
+    "VOLTA_HOME",
+    "NVM_SYMLINK",
+    "FNM_MULTISHELL_PATH",
+    "FNM_DIR",
+    "CARGO_HOME",
+  ]);
   for (const key of Object.keys(process.env)) {
-    if (key.toUpperCase() === "PATH") delete process.env[key];
+    if (isolatedKeys.has(key.toUpperCase())) delete process.env[key];
   }
   process.env.Path = "C:\\Windows\\System32";
 

@@ -27,7 +27,7 @@ import type { DaemonSelfSleepClock } from "./daemon-self-sleep.js";
 import type { DiagnosticFailureReport } from "./diagnostics-command.js";
 import type { RunningLivenessReminderOptions } from "./running-liveness-reminder.js";
 import type { MemoryReminderOptions } from "../memory/size-reminder.js";
-import type { RuntimeSelfHealOptions } from "./runtime-self-heal.js";
+import type { RuntimeReprobeOptions, RuntimeSelfHealOptions } from "./runtime-self-heal.js";
 
 export type DaemonBot = {
   id: string;
@@ -205,6 +205,11 @@ export interface CreateDaemonOptions {
   selfSleepClock?: DaemonSelfSleepClock;
   /** Injectable runtime self-heal overrides; tests only. */
   runtimeSelfHeal?: Pick<RuntimeSelfHealOptions, "refreshPath" | "probeRuntime" | "cooldownMs" | "now">;
+  /** Injectable runtime reprobe overrides; tests only. */
+  runtimeReprobe?: Pick<
+    RuntimeReprobeOptions,
+    "refreshLivePath" | "refreshShellProfile" | "detectAllRuntimes" | "platform"
+  >;
   /**
    * Share the credential proxy's 180s keep-alive HTTP/HTTPS agent for daemon
    * JIT inbox pull and background ack calls so they reuse the same warm TLS

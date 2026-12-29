@@ -623,4 +623,29 @@ describe("createAgentDriverSdk", () => {
     });
     expect(prepare).not.toHaveBeenCalled();
   });
+
+  it("scrubs adapter lastErrorDetail into BackendProbe.error.message while keeping stable error code", async () => {
+    const adapter = new ClaudeDriver();
+    vi.spyOn(adapter, "probe").mockResolvedValue({
+      status: "unhealthy",
+      lastError: "UNKNOWN_spawn_-4094_exe_direct",
+      lastErrorDetail: "spawn failed at C:\\Users\\Alice\\opencode.exe, token sk-ant-secret999",
+    });
+    const registry = createAgentDriverRegistry<BuiltinBackendSpecs>([{
+      id: "claude",
+      contractVersion: 2,
+      capabilities: claudeCapabilities,
+      createAdapter: () => adapter,
+    }]);
+    const sdk = createAgentDriverSdkWithRegistry({ registry, host: createFakeAgentDriverHost() });
+    const res = await sdk.probe({ backend: "claude" });
+    expect(res.status).toBe("unhealthy");
+    if (res.status === "unhealthy") {
+      expect(res.error.code).toBe("UNKNOWN_spawn_-4094_exe_direct");
+      expect(res.error.message).toContain("[redacted-path]");
+      expect(res.error.message).toContain("[redacted-token]");
+      expect(res.error.message).not.toContain("Alice");
+      expect(res.error.message).not.toContain("sk-ant-secret999");
+    }
+  });
 });

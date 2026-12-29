@@ -69,7 +69,7 @@ import { LocalMachineService } from "./local-machine-service.js";
 import { LocalSelfUploadCache } from "./local-self-upload-cache.js";
 import { createRecentContextPromptAppender } from "./recent-context-prompt.js";
 import { RunningLivenessReminder } from "./running-liveness-reminder.js";
-import { createRuntimeSelfHeal } from "./runtime-self-heal.js";
+import { createRuntimeReprobe, createRuntimeSelfHeal } from "./runtime-self-heal.js";
 import { RuntimeUpdater } from "./runtime-updater.js";
 
 export {
@@ -585,6 +585,14 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   });
   localTriggersRef = localTriggers;
 
+  const reprobeRuntimes = createRuntimeReprobe({
+    baseDir: opts.daemonDataDir,
+    applyRuntimeReport: (runtimes, options) => router?.applyRuntimeReport(runtimes, options) ?? false,
+    stopSignal: stopAbort.signal,
+    logger: log.child("runtime-reprobe"),
+    ...opts.runtimeReprobe,
+  });
+
   const installSource = resolveDaemonInstallSource({ explicit: opts.installSource });
   const localServices = createDaemonLocalServices({
     machineId: opts.machineId,
@@ -610,6 +618,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getManager: () => managerRef,
     getRouter: () => router,
     getChannel: () => channelRef,
+    reprobeRuntimes,
     emitBotAuditEvent,
   });
 

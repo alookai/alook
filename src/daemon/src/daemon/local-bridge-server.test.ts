@@ -713,7 +713,7 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     expect(wakeErrors).toBe(2);
   });
 
-  it("defaults requestTimeout, headersTimeout, and socket timeout to 2_000ms for cold wakes", async () => {
+  it("sets headersTimeout to 2_000ms, requestTimeout to 15_000ms, and enforces per-route socket timeouts (2s health/wake, 15s reprobe)", async () => {
     const dir = makeTempDir();
     const socketPath = resolveLocalBridgePath({
       daemonDataDir: path.join(dir, "default-timeout"),
@@ -733,12 +733,13 @@ describe("LocalBridgeServer (real IPC transport)", () => {
       localServices: {
         machineId: "cm_timeout_default",
         wakeIngress: async () => "accepted",
+        reprobeRuntimes: async () => ({ ok: true, healthyCount: 2, changed: true }),
       },
     });
     expect(bridge).not.toBeNull();
     cleanups.push(() => bridge!.close());
 
-    expect(capturedTimeouts).toEqual({ requestTimeout: 2_000, headersTimeout: 2_000 });
+    expect(capturedTimeouts).toEqual({ requestTimeout: 15_000, headersTimeout: 2_000 });
 
     const health = await ipcRequest(socketPath, {
       method: "GET",
@@ -747,6 +748,183 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     });
     expect(health.status).toBe(200);
     expect(setTimeoutSpy).toHaveBeenCalledWith(2_000, expect.any(Function));
+
+    const reprobe = await ipcRequest(socketPath, {
+      method: "POST",
+      path: "/v1/runtimes/reprobe",
+      token: bridge!.authToken,
+      body: JSON.stringify({ machineId: "cm_timeout_default" }),
+    });
+    expect(reprobe.status).toBe(200);
+    expect(reprobe.json).toEqual({ ok: true, healthyCount: 2, changed: true });
+    expect(setTimeoutSpy).toHaveBeenCalledWith(15_000, expect.any(Function));
+  });
+
+  it("enforces auth, owner header, strict machineId-only body, timeout, and slow-reprobe survival on POST /v1/runtimes/reprobe", async () => {
+    const dir = makeTempDir("alook-lb-reprobe-");
+    const socketPath = resolveLocalBridgePath({
+      daemonDataDir: path.join(dir, "reprobe"),
+      env: {},
+    })!;
+    let mode: "slow_ok" | "timeout" | "stopping" | "boom" = "slow_ok";
+    const reprobeRuntimes = vi.fn(async () => {
+      if (mode === "stopping") throw Object.assign(new Error("daemon stopping"), { code: "DAEMON_STOPPING" });
+      if (mode === "boom") throw new Error("unexpected boom");
+      if (mode === "timeout") {
+        await new Promise((r) => setTimeout(r, 400));
+        return { ok: true as const, healthyCount: 0, changed: false };
+      }
+      // Slower than socketTimeoutMs (60ms) but well within reprobeTimeoutMs (250ms).
+      await new Promise((r) => setTimeout(r, 110));
+      return { ok: true as const, healthyCount: 1, changed: true };
+    });
+
+    const bridge = await startLocalBridgeServer({
+      socketPath,
+      authTokenPath: null,
+      socketTimeoutMs: 60,
+      reprobeTimeoutMs: 250,
+      localServices: {
+        machineId: "cm_rep_1",
+        ownerUserId: "u_owner_1",
+        installSource: "managed-slot",
+        wakeIngress: async () => "accepted",
+        reprobeRuntimes,
+      },
+    });
+    expect(bridge).not.toBeNull();
+    cleanups.push(() => bridge!.close());
+
+    // 401 without bearer token
+    const noAuth = await ipcRequest(socketPath, {
+      method: "POST",
+      path: "/v1/runtimes/reprobe",
+      body: JSON.stringify({ machineId: "cm_rep_1" }),
+    });
+    expect(noAuth.status).toBe(401);
+
+    // 403 missing/mismatched owner header on managed-slot
+    const noOwner = await ipcRequest(socketPath, {
+      method: "POST",
+      path: "/v1/runtimes/reprobe",
+      token: bridge!.authToken,
+      body: JSON.stringify({ machineId: "cm_rep_1" }),
+    });
+    expect(noOwner.status).toBe(403);
+
+    // 400 unknown fields rejected (zero arbitrary path/binary inputs)
+    const extraField = await ipcRequest(socketPath, {
+      method: "POST",
+      path: "/v1/runtimes/reprobe",
+      token: bridge!.authToken,
+      expectedOwner: "u_owner_1",
+      body: JSON.stringify({ machineId: "cm_rep_1", command: "calc.exe" }),
+    });
+    expect(extraField.status).toBe(400);
+
+    // 409 machineId mismatch
+    const wrongMachine = await ipcRequest(socketPath, {
+      method: "POST",
+      path: "/v1/runtimes/reprobe",
+      token: bridge!.authToken,
+      expectedOwner: "u_owner_1",
+      body: JSON.stringify({ machineId: "cm_other" }),
+    });
+    expect(wrongMachine.status).toBe(409);
+
+    // 200 survives past socketTimeoutMs (60ms) under reprobeTimeoutMs (250ms)
+    const slowOk = await ipcRequest(socketPath, {
+      method: "POST",
+      path: "/v1/runtimes/reprobe",
+      token: bridge!.authToken,
+      expectedOwner: "u_owner_1",
+      body: JSON.stringify({ machineId: "cm_rep_1" }),
+    });
+    expect(slowOk.status).toBe(200);
+    expect(slowOk.json).toEqual({ ok: true, healthyCount: 1, changed: true });
+
+    // 503 when daemon is stopping
+    mode = "stopping";
+    const stoppingRes = await ipcRequest(socketPath, {
+      method: "POST",
+      path: "/v1/runtimes/reprobe",
+      token: bridge!.authToken,
+      expectedOwner: "u_owner_1",
+      body: JSON.stringify({ machineId: "cm_rep_1" }),
+    });
+    expect(stoppingRes.status).toBe(503);
+
+    // 500 on unexpected reprobe error
+    mode = "boom";
+    const boomRes = await ipcRequest(socketPath, {
+      method: "POST",
+      path: "/v1/runtimes/reprobe",
+      token: bridge!.authToken,
+      expectedOwner: "u_owner_1",
+      body: JSON.stringify({ machineId: "cm_rep_1" }),
+    });
+    expect(boomRes.status).toBe(500);
+
+    // 504 when reprobe exceeds reprobeTimeoutMs
+    mode = "timeout";
+    const timedOut = await ipcRequest(socketPath, {
+      method: "POST",
+      path: "/v1/runtimes/reprobe",
+      token: bridge!.authToken,
+      expectedOwner: "u_owner_1",
+      body: JSON.stringify({ machineId: "cm_rep_1" }),
+    });
+    expect(timedOut.status).toBe(504);
+
+    // 400 on invalid JSON / non-object body & 413 on oversized body
+    const badJson = await ipcRequest(socketPath, {
+      method: "POST",
+      path: "/v1/runtimes/reprobe",
+      token: bridge!.authToken,
+      expectedOwner: "u_owner_1",
+      body: "{bad",
+    });
+    expect(badJson.status).toBe(400);
+
+    const arrBody = await ipcRequest(socketPath, {
+      method: "POST",
+      path: "/v1/runtimes/reprobe",
+      token: bridge!.authToken,
+      expectedOwner: "u_owner_1",
+      body: "[]",
+    });
+    expect(arrBody.status).toBe(400);
+
+    const oversized = await ipcRequest(socketPath, {
+      method: "POST",
+      path: "/v1/runtimes/reprobe",
+      token: bridge!.authToken,
+      expectedOwner: "u_owner_1",
+      body: JSON.stringify({ machineId: "a".repeat(MAX_LOCAL_BRIDGE_BODY_BYTES + 128) }),
+    });
+    expect(oversized.status).toBe(413);
+
+    // 404 when reprobeRuntimes is not wired
+    const noHandlerSocket = resolveLocalBridgePath({
+      daemonDataDir: path.join(dir, "nh"),
+      env: {},
+    })!;
+    const noHandlerBridge = await startLocalBridgeServer({
+      socketPath: noHandlerSocket,
+      authTokenPath: null,
+      localServices: {
+        machineId: "cm_rep_missing",
+        wakeIngress: async () => "accepted",
+      },
+    });
+    cleanups.push(() => noHandlerBridge!.close());
+    const missingRes = await ipcRequest(noHandlerSocket, {
+      method: "POST",
+      path: "/v1/runtimes/reprobe",
+      token: noHandlerBridge!.authToken,
+      body: JSON.stringify({ machineId: "cm_rep_missing" }),
+    });
+    expect(missingRes.status).toBe(404);
   });
 
   it("coalesces concurrent ensureBotEnrolled deferred warmups, resets on throw, and overlaps marked recovery with slow interrupted turns", async () => {

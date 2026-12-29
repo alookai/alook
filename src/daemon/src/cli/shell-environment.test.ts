@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import { mergeFreshPathIntoEnv, parseShellEnvironment, readShellEnvironment, readWindowsRegistryPath, refreshProcessPathFromShell, shellEnvironmentCommand } from "./shell-environment";
+import { discoverWindowsToolPathDirs, mergeFreshPathIntoEnv, parseShellEnvironment, readFreshPathEnvironment, readShellEnvironment, readWindowsRegistryPath, refreshProcessPathFromShell, shellEnvironmentCommand } from "./shell-environment";
 
 const directories: string[] = [];
 function fixture() {
@@ -495,5 +495,116 @@ describe("mergeFreshPathIntoEnv and refreshProcessPathFromShell", () => {
     expect(fallbackMerged).toBe(true);
     expect(fallbackEnv.Path).toBe("C:\\Windows\\System32;C:\\PowerShell\\Bin");
     expect(readEnvironment).toHaveBeenCalledTimes(1);
+  });
+
+  it("discovers static Win32 tool-manager dirs including bounded fnm installations without spawning, rejects unsafe/UNC paths, and preserves zero-PowerShell reg.exe speed", async () => {
+    const home = "C:\\Users\\Alice";
+    const env: NodeJS.ProcessEnv = {
+      USERPROFILE: home,
+      APPDATA: `${home}\\AppData\\Roaming`,
+      LOCALAPPDATA: `${home}\\AppData\\Local`,
+      PNPM_HOME: "D:\\pnpm",
+      SCOOP: "D:\\scoop",
+      BUN_INSTALL: "D:\\bun",
+      VOLTA_HOME: "D:\\volta",
+      NVM_SYMLINK: "C:\\nvm4w\\nodejs",
+      FNM_MULTISHELL_PATH: "C:\\Users\\Alice\\AppData\\Local\\fnm_multishells\\1234",
+      FNM_DIR: "D:\\fnm",
+      CARGO_HOME: "D:\\cargo",
+    };
+    const existingDirs = new Set([
+      `${env.APPDATA}\\npm`,
+      "D:\\pnpm",
+      `${home}\\.opencode\\bin`,
+      "D:\\scoop\\shims",
+      "D:\\bun\\bin",
+      "D:\\volta\\bin",
+      "C:\\nvm4w\\nodejs",
+      "C:\\Users\\Alice\\AppData\\Local\\fnm_multishells\\1234",
+      "D:\\fnm\\aliases\\default",
+      "D:\\fnm\\node-versions\\v22.12.0\\installation",
+      "D:\\fnm\\node-versions\\v20.9.0\\installation",
+      `${home}\\.local\\bin`,
+      "D:\\cargo\\bin",
+      `${env.LOCALAPPDATA}\\Microsoft\\WinGet\\Links`,
+      `${env.LOCALAPPDATA}\\cursor-agent`,
+    ]);
+    const fnmVersions = [
+      ...Array.from({ length: 40 }, (_, i) => `v18.${i}.0`),
+      "v20.9.0",
+      "v22.12.0",
+    ];
+
+    const dirs = discoverWindowsToolPathDirs(env, {
+      isDirectory: (d) => existingDirs.has(d),
+      readDirEntries: (d) => (d === "D:\\fnm\\node-versions" ? fnmVersions : []),
+    });
+
+    expect(dirs).toEqual([
+      `${env.APPDATA}\\npm`,
+      "D:\\pnpm",
+      `${home}\\.opencode\\bin`,
+      "D:\\scoop\\shims",
+      "D:\\bun\\bin",
+      "D:\\volta\\bin",
+      "C:\\nvm4w\\nodejs",
+      "C:\\Users\\Alice\\AppData\\Local\\fnm_multishells\\1234",
+      "D:\\fnm\\aliases\\default",
+      "D:\\fnm\\node-versions\\v22.12.0\\installation",
+      "D:\\fnm\\node-versions\\v20.9.0\\installation",
+      `${home}\\.local\\bin`,
+      "D:\\cargo\\bin",
+      `${env.LOCALAPPDATA}\\Microsoft\\WinGet\\Links`,
+      `${env.LOCALAPPDATA}\\cursor-agent`,
+    ]);
+
+    // Unsafe UNC/relative/control-char env vars are rejected.
+    const unsafeDirs = discoverWindowsToolPathDirs({
+      USERPROFILE: "\\\\evil-smb\\share",
+      PNPM_HOME: "relative\\pnpm",
+      NVM_SYMLINK: "C:\\bad\npath",
+      FNM_MULTISHELL_PATH: "//smb/fnm",
+    }, {
+      isDirectory: () => true,
+      readDirEntries: () => [],
+    });
+    expect(unsafeDirs).toEqual([]);
+
+    // readFreshPathEnvironment appends static Win32 tool dirs AFTER reg.exe PATH with 0 PowerShell spawns.
+    const psSpy = vi.fn(async () => ({ PATH: "C:\\PS\\ShouldNotRun" }));
+    const sources: string[] = [];
+    const fresh = await readFreshPathEnvironment({
+      env,
+      platform: "win32",
+      readWindowsPath: async () => "C:\\Windows\\System32",
+      readEnvironment: psSpy,
+      onSource: (s) => sources.push(s),
+      windowsToolDirsDeps: {
+        isDirectory: (d) => d === `${env.APPDATA}\\npm` || d === `${home}\\.opencode\\bin`,
+        readDirEntries: () => [],
+      },
+    });
+    expect(sources).toEqual(["reg"]);
+    expect(psSpy).not.toHaveBeenCalled();
+    expect(fresh.PATH).toBe(`C:\\Windows\\System32;${env.APPDATA}\\npm;${home}\\.opencode\\bin`);
+
+    // Explicit forceShellEnvironment bypasses reg.exe for bounded last-resort $PROFILE capture.
+    const regSpy = vi.fn(async () => "C:\\Windows\\System32");
+    const forced = await readFreshPathEnvironment({
+      env,
+      platform: "win32",
+      forceShellEnvironment: true,
+      readWindowsPath: regSpy,
+      readEnvironment: async () => ({ PATH: "C:\\CustomProfile\\bin" }),
+      windowsToolDirsDeps: {
+        isDirectory: (d) => d === `${home}\\.opencode\\bin`,
+        readDirEntries: () => [],
+      },
+    });
+    expect(regSpy).not.toHaveBeenCalled();
+    expect(forced.PATH).toBe(`C:\\CustomProfile\\bin;${home}\\.opencode\\bin`);
+
+    // Default filesystem probes fail closed to [] for nonexistent Windows paths on any OS.
+    expect(discoverWindowsToolPathDirs({ USERPROFILE: "Z:\\nonexistent-alook-test-dir-99999" })).toEqual([]);
   });
 });

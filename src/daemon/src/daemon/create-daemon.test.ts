@@ -6221,4 +6221,74 @@ describe("local triggers daemon lifecycle wiring", () => {
       observeSpy.mockRestore();
     }
   });
+
+  it("reprobes runtimes via local bridge POST /v1/runtimes/reprobe and emits one coalesced ready frame", async () => {
+    const net = await import("node:net");
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const dataDir = makeTempWorkdir("reprobe-e2e-");
+    const detectAllRuntimes = vi.fn(async () => [
+      { id: "opencode", status: "healthy" as const, version: "1.4.0" },
+      { id: "codex-cli", status: "unhealthy" as const, lastError: "not_on_path" },
+    ]);
+
+    await withDaemon({
+      machineKey: "cmk_reprobe_e2e",
+      machineId: "cm_reprobe_e2e",
+      daemonDataDir: dataDir,
+      minimal: true,
+      runtimeReport: [
+        { id: "opencode", status: "unhealthy", lastError: "UNKNOWN_spawn_-4094_exe_direct" },
+        { id: "codex-cli", status: "unhealthy", lastError: "not_on_path" },
+      ],
+      runtimeReprobe: {
+        platform: "win32",
+        refreshLivePath: async () => true,
+        detectAllRuntimes,
+      },
+    }, async ({ daemon, frames }) => {
+      const endpoint = daemon.localBridge?.endpoint;
+      expect(endpoint).toBeTruthy();
+      const tokenPath = path.join(dataDir, "local-bridge.token");
+      const token = fs.readFileSync(tokenPath, "utf8").trim();
+      const readyBefore = frames().filter((f) => f.type === "ready").length;
+
+      const body = JSON.stringify({ machineId: "cm_reprobe_e2e" });
+      const rawReq = [
+        "POST /v1/runtimes/reprobe HTTP/1.1",
+        "Host: localhost",
+        "Connection: close",
+        `Authorization: Bearer ${token}`,
+        "Content-Type: application/json",
+        `Content-Length: ${Buffer.byteLength(body)}`,
+        "",
+        body,
+      ].join("\r\n");
+
+      const response = await new Promise<{ status: number; json: unknown }>((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        const sock = net.createConnection(endpoint!, () => sock.write(rawReq));
+        sock.on("data", (chunk: Buffer) => chunks.push(chunk));
+        sock.on("error", reject);
+        sock.on("end", () => {
+          const full = Buffer.concat(chunks).toString("utf8");
+          const [head, payload = ""] = full.split("\r\n\r\n");
+          resolve({ status: Number(head?.split(" ")[1] ?? 0), json: JSON.parse(payload) });
+        });
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.json).toEqual({ ok: true, healthyCount: 1, changed: true });
+      expect(detectAllRuntimes).toHaveBeenCalledTimes(1);
+
+      await vi.waitFor(() => {
+        const readyFrames = frames().filter((f) => f.type === "ready");
+        expect(readyFrames.length).toBe(readyBefore + 1);
+        const latest = readyFrames[readyFrames.length - 1] as {
+          runtimeReport?: Array<{ id: string; status?: string; version?: string }>;
+        };
+        expect(latest.runtimeReport).toContainEqual({ id: "opencode", status: "healthy", version: "1.4.0" });
+      });
+    });
+  });
 });
