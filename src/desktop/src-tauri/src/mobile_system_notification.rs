@@ -26,6 +26,8 @@ pub struct Activation {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub viewer_user_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub server_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seq: Option<u64>,
@@ -167,6 +169,11 @@ pub fn validate_activation(
                 .as_deref()
                 .is_some_and(|viewer| !safe_id(viewer))
             || value
+                .target_kind
+                .as_deref()
+                .is_some_and(|kind| !matches!(kind, "dm" | "server"))
+            || (value.target_kind.as_deref() == Some("dm") && value.server_id.is_some())
+            || value
                 .server_id
                 .as_deref()
                 .is_some_and(|server| !safe_id(server))
@@ -270,20 +277,39 @@ mod tests {
             message_id: "message_1".to_string(),
             target_id: "channel-2".to_string(),
             viewer_user_id: Some("viewer_1".to_string()),
+            target_kind: Some("server".to_string()),
             server_id: Some("server_1".to_string()),
             seq: Some(42),
         };
         assert!(validate_activation(Some(value)).is_ok());
         assert!(validate_activation(None).is_ok());
 
+        let dm_value = Activation {
+            notification_id: "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e".to_string(),
+            message_id: "message_1".to_string(),
+            target_id: "dm-2".to_string(),
+            viewer_user_id: Some("viewer_1".to_string()),
+            target_kind: Some("dm".to_string()),
+            server_id: None,
+            seq: Some(5),
+        };
+        let dm_json = serde_json::to_string(&dm_value).unwrap();
+        assert!(dm_json.contains("\"targetKind\":\"dm\""));
+        assert!(!dm_json.contains("serverId"));
+        assert!(validate_activation(Some(dm_value)).is_ok());
+
         let legacy = Activation {
             notification_id: "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e".to_string(),
             message_id: "message_1".to_string(),
             target_id: "channel-2".to_string(),
             viewer_user_id: None,
+            target_kind: None,
             server_id: None,
             seq: None,
         };
+        assert!(!serde_json::to_string(&legacy)
+            .unwrap()
+            .contains("targetKind"));
         assert!(validate_activation(Some(legacy)).is_ok());
 
         let invalid = Activation {
@@ -291,6 +317,7 @@ mod tests {
             message_id: "../message".to_string(),
             target_id: "channel".to_string(),
             viewer_user_id: Some("viewer_1".to_string()),
+            target_kind: None,
             server_id: None,
             seq: None,
         };
@@ -301,16 +328,40 @@ mod tests {
             message_id: "message_1".to_string(),
             target_id: "channel-2".to_string(),
             viewer_user_id: Some("../viewer".to_string()),
+            target_kind: None,
             server_id: None,
             seq: None,
         };
         assert!(validate_activation(Some(invalid_viewer)).is_err());
+
+        let invalid_kind = Activation {
+            notification_id: "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e".to_string(),
+            message_id: "message_1".to_string(),
+            target_id: "channel-2".to_string(),
+            viewer_user_id: Some("viewer_1".to_string()),
+            target_kind: Some("group".to_string()),
+            server_id: None,
+            seq: None,
+        };
+        assert!(validate_activation(Some(invalid_kind)).is_err());
+
+        let contradictory_dm = Activation {
+            notification_id: "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e".to_string(),
+            message_id: "message_1".to_string(),
+            target_id: "channel-2".to_string(),
+            viewer_user_id: Some("viewer_1".to_string()),
+            target_kind: Some("dm".to_string()),
+            server_id: Some("server_1".to_string()),
+            seq: Some(1),
+        };
+        assert!(validate_activation(Some(contradictory_dm)).is_err());
 
         let invalid_server = Activation {
             notification_id: "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e".to_string(),
             message_id: "message_1".to_string(),
             target_id: "channel-2".to_string(),
             viewer_user_id: Some("viewer_1".to_string()),
+            target_kind: None,
             server_id: Some("../server".to_string()),
             seq: Some(42),
         };
@@ -321,6 +372,7 @@ mod tests {
             message_id: "message_1".to_string(),
             target_id: "channel-2".to_string(),
             viewer_user_id: Some("viewer_1".to_string()),
+            target_kind: None,
             server_id: Some("server_1".to_string()),
             seq: Some(0),
         };

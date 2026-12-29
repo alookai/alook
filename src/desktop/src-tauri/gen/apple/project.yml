@@ -40,6 +40,8 @@ targets:
       path: alook-desktop_iOS/Info.plist
       properties:
         ITSAppUsesNonExemptEncryption: false
+        UIBackgroundModes:
+          - remote-notification
         LSRequiresIPhoneOS: true
         UIRequiresFullScreen: true
         UIRequiresFullScreen~iphone: false

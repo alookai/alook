@@ -37,6 +37,7 @@ struct MobilePushRoute: Codable, Equatable {
   let messageId: String
   let targetId: String
   let viewerUserId: String?
+  let targetKind: String?
   let serverId: String?
   let seq: Int?
 
@@ -45,6 +46,7 @@ struct MobilePushRoute: Codable, Equatable {
     messageId: String,
     targetId: String,
     viewerUserId: String? = nil,
+    targetKind: String? = nil,
     serverId: String? = nil,
     seq: Int? = nil
   ) {
@@ -52,6 +54,7 @@ struct MobilePushRoute: Codable, Equatable {
     self.messageId = messageId
     self.targetId = targetId
     self.viewerUserId = viewerUserId
+    self.targetKind = targetKind
     self.serverId = serverId
     self.seq = seq
   }
@@ -61,6 +64,7 @@ struct MobilePushRoute: Codable, Equatable {
     messageId: String?,
     targetId: String?,
     viewerUserId: String? = nil,
+    targetKind: String? = nil,
     serverId: String? = nil,
     seq: Int? = nil
   ) -> MobilePushRoute? {
@@ -72,6 +76,8 @@ struct MobilePushRoute: Codable, Equatable {
           matchesSafeId(messageId),
           matchesSafeId(targetId),
           viewerUserId == nil || matchesSafeId(viewerUserId!),
+          targetKind == nil || mobilePushValidTargetKind(targetKind!),
+          !(targetKind == "dm" && serverId != nil),
           serverId == nil || matchesSafeId(serverId!),
           seq == nil || seq! > 0
     else { return nil }
@@ -80,6 +86,7 @@ struct MobilePushRoute: Codable, Equatable {
       messageId: messageId,
       targetId: targetId,
       viewerUserId: viewerUserId,
+      targetKind: targetKind,
       serverId: serverId,
       seq: seq
     )
@@ -88,6 +95,8 @@ struct MobilePushRoute: Codable, Equatable {
   static func from(_ values: [AnyHashable: Any]) -> MobilePushRoute? {
     let viewerUserId = values["viewerUserId"]
     guard viewerUserId == nil || viewerUserId is String else { return nil }
+    let targetKind = values["targetKind"]
+    guard targetKind == nil || targetKind is String else { return nil }
     let serverId = values["serverId"]
     guard serverId == nil || serverId is String else { return nil }
     let rawSeq = values["seq"]
@@ -103,6 +112,7 @@ struct MobilePushRoute: Codable, Equatable {
       messageId: values["messageId"] as? String,
       targetId: values["targetId"] as? String,
       viewerUserId: viewerUserId as? String,
+      targetKind: targetKind as? String,
       serverId: serverId as? String,
       seq: parsedSeq
     )
@@ -201,6 +211,7 @@ private struct StoredPendingActivation: Codable, Equatable {
   let messageId: String
   let targetId: String
   let viewerUserId: String?
+  let targetKind: String?
   let serverId: String?
   let seq: Int?
   let savedAtMs: Int64?
@@ -210,6 +221,7 @@ private struct StoredPendingActivation: Codable, Equatable {
     self.messageId = route.messageId
     self.targetId = route.targetId
     self.viewerUserId = route.viewerUserId
+    self.targetKind = route.targetKind
     self.serverId = route.serverId
     self.seq = route.seq
     self.savedAtMs = savedAtMs
@@ -221,6 +233,7 @@ private struct StoredPendingActivation: Codable, Equatable {
       messageId: messageId,
       targetId: targetId,
       viewerUserId: viewerUserId,
+      targetKind: targetKind,
       serverId: serverId,
       seq: seq
     )
@@ -284,14 +297,10 @@ final class MobilePushStore {
     defer { lock.unlock() }
     let now = nowMs()
     var queue = readPendingUnlocked(now: now)
-    let entry = StoredPendingActivation(route: route, savedAtMs: now)
-    if let existingIndex = queue.firstIndex(where: { $0.notificationId == route.notificationId }) {
-      queue[existingIndex] = entry
-    } else {
-      queue.append(entry)
-      if queue.count > Self.maxPendingActivations {
-        queue = Array(queue.suffix(Self.maxPendingActivations))
-      }
+    queue.removeAll { $0.notificationId == route.notificationId }
+    queue.append(StoredPendingActivation(route: route, savedAtMs: now))
+    if queue.count > Self.maxPendingActivations {
+      queue = Array(queue.suffix(Self.maxPendingActivations))
     }
     writePendingUnlocked(queue)
   }
@@ -299,7 +308,10 @@ final class MobilePushStore {
   func peekActivation() -> MobilePushRoute? {
     lock.lock()
     defer { lock.unlock() }
-    return readPendingUnlocked(now: nowMs()).first?.route
+    let queue = readPendingUnlocked(now: nowMs())
+    return queue.reduce(nil as StoredPendingActivation?) { best, item in
+      best == nil || (item.savedAtMs ?? 0) >= (best?.savedAtMs ?? -1) ? item : best
+    }?.route
   }
 
   @discardableResult
@@ -318,11 +330,51 @@ final class MobilePushStore {
   func clearViewerPending(_ viewerUserId: String) {
     lock.lock()
     defer { lock.unlock() }
-    var queue = readPendingUnlocked(now: nowMs())
+    let now = nowMs()
+    var queue = readPendingUnlocked(now: now)
     let before = queue.count
     queue.removeAll { $0.viewerUserId == viewerUserId }
     if queue.count != before {
       writePendingUnlocked(queue)
+    }
+    var ledger = readDismissalLedgerUnlocked(now: now)
+    let beforeLedger = ledger.count
+    ledger.removeAll { $0.viewerUserId == viewerUserId }
+    if ledger.count != beforeLedger { writeDismissalLedgerUnlocked(ledger) }
+  }
+
+  func recordDismissal(_ dismissal: MobilePushDismissal) {
+    lock.lock()
+    defer { lock.unlock() }
+    let now = nowMs()
+    let current = readDismissalLedgerUnlocked(now: now)
+    let next = pushDismissalLedgerRecord(current, dismissal: dismissal, nowMs: now)
+    if next != current { writeDismissalLedgerUnlocked(next) }
+  }
+
+  func shouldSuppressAlert(_ route: MobilePushRoute) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    let now = nowMs()
+    return pushDismissalLedgerShouldSuppressAlert(readDismissalLedgerUnlocked(now: now), route: route, nowMs: now)
+  }
+
+  private func readDismissalLedgerUnlocked(now: Int64) -> [PushDismissalLedgerEntry] {
+    guard let data = defaults.data(forKey: Keys.dismissalLedger) else { return [] }
+    guard let decoded = try? JSONDecoder().decode([PushDismissalLedgerEntry].self, from: data) else {
+      writeDismissalLedgerUnlocked([])
+      return []
+    }
+    let (live, pruned) = pushDismissalLedgerPrune(decoded, nowMs: now)
+    if pruned { writeDismissalLedgerUnlocked(live) }
+    return live
+  }
+
+  private func writeDismissalLedgerUnlocked(_ entries: [PushDismissalLedgerEntry]) {
+    if entries.isEmpty {
+      defaults.removeObject(forKey: Keys.dismissalLedger)
+    } else if let encoded = try? JSONEncoder().encode(entries) {
+      defaults.set(encoded, forKey: Keys.dismissalLedger)
     }
   }
 
@@ -382,6 +434,7 @@ final class MobilePushStore {
     static let currentToken = "alook.mobilePush.currentToken"
     static let acknowledgedToken = "alook.mobilePush.acknowledgedToken"
     static let pendingActivations = "alook.mobilePush.pendingActivations"
+    static let dismissalLedger = "alook.mobilePush.dismissalLedger"
     static let pendingNotificationId = "alook.mobilePush.pendingNotificationId"
     static let pendingMessageId = "alook.mobilePush.pendingMessageId"
     static let pendingTargetId = "alook.mobilePush.pendingTargetId"
@@ -442,6 +495,10 @@ private final class MobilePushNotificationHandler: NSObject, UNUserNotificationC
       } else {
         completionHandler([.banner, .list, .sound])
       }
+      return
+    }
+    if MobilePushBridge.shared.store.shouldSuppressAlert(route) {
+      completionHandler([])
       return
     }
     guard let script = mobilePushPresentationScript(route) else {
@@ -508,6 +565,23 @@ private final class MobilePushBridge {
     store.saveActivation(route)
     plugin?.signal()
   }
+
+  func handleSilentDismissal(
+    _ dismissal: MobilePushDismissal,
+    completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+  ) {
+    let done = MobilePushBackgroundFetchCompletion(completionHandler)
+    store.recordDismissal(dismissal)
+    let center = UNUserNotificationCenter.current()
+    center.getDeliveredNotifications { delivered in
+      let items = delivered.map {
+        ($0.request.identifier, $0.request.content.userInfo, Int64($0.date.timeIntervalSince1970 * 1000))
+      }
+      let ids = mobilePushDeliveredNotificationIdentifiersForDismissal(dismissal: dismissal, delivered: items)
+      if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+      done.finish(.newData)
+    }
+  }
 }
 
 enum MobilePushDelegateHooks {
@@ -526,6 +600,7 @@ enum MobilePushDelegateHooks {
     guard installedClasses.insert(className).inserted else { return }
     installDeviceToken(on: delegateClass)
     installFailure(on: delegateClass)
+    installRemoteNotification(on: delegateClass)
     refreshDelegateSelectorCache(
       current: { UIApplication.shared.delegate },
       assign: { UIApplication.shared.delegate = $0 },
@@ -592,17 +667,51 @@ enum MobilePushDelegateHooks {
     )
   }
 
+  private static func installRemoteNotification(on delegateClass: AnyClass) {
+    let selector = #selector(UIApplicationDelegate.application(_:didReceiveRemoteNotification:fetchCompletionHandler:))
+    typealias CompletionBlock = @convention(block) (UIBackgroundFetchResult) -> Void
+    typealias Callback = @convention(c) (AnyObject, Selector, UIApplication, NSDictionary, CompletionBlock) -> Void
+    let method = class_getInstanceMethod(delegateClass, selector)
+    let original = method.map { unsafeBitCast(method_getImplementation($0), to: Callback.self) }
+    let block: @convention(block) (AnyObject, UIApplication, NSDictionary, @escaping CompletionBlock) -> Void = {
+      receiver, application, userInfo, completionHandler in
+      let map = userInfo as? [AnyHashable: Any] ?? [:]
+      if (map["kind"] as? String) == "dismiss" {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        if let dismissal = MobilePushDismissal.from(map, fallbackNowMs: nowMs) {
+          MobilePushBridge.shared.handleSilentDismissal(dismissal, completionHandler: completionHandler)
+        } else {
+          completionHandler(.noData)
+        }
+        return
+      }
+      if let original {
+        original(receiver, selector, application, userInfo, completionHandler)
+      } else {
+        completionHandler(.noData)
+      }
+    }
+    addOrReplace(
+      selector,
+      on: delegateClass,
+      implementation: imp_implementationWithBlock(block),
+      encoding: method.flatMap { method_getTypeEncoding($0) },
+      fallbackEncoding: "v@:@@@?"
+    )
+  }
+
   private static func addOrReplace(
     _ selector: Selector,
     on delegateClass: AnyClass,
     implementation: IMP,
-    encoding: UnsafePointer<CChar>?
+    encoding: UnsafePointer<CChar>?,
+    fallbackEncoding: String = "v@:@@"
   ) {
     let added: Bool
     if let encoding = encoding {
       added = class_addMethod(delegateClass, selector, implementation, encoding)
     } else {
-      added = "v@:@@".withCString {
+      added = fallbackEncoding.withCString {
         class_addMethod(delegateClass, selector, implementation, $0)
       }
     }
