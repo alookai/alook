@@ -56,15 +56,15 @@ zeroize = "1.8.2"
 zip = { version = "9.4.1", default-features = false, features = ["deflate-flate2"] }
 
 [target."cfg(any(target_os = \"macos\", target_os = \"ios\"))".dependencies]
+block2 = "=0.6.2"
 objc2 = "=0.6.5"
-objc2-foundation = { version = "=0.3.2", features = ["NSArray", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSObject", "NSString", "NSURL", "NSURLError", "NSURLRequest", "NSURLResponse"] }
+objc2-foundation = { version = "=0.3.2", features = ["NSArray", "NSBundle", "NSData", "NSDate", "NSDictionary", "NSError", "NSGeometry", "NSObject", "NSSet", "NSString", "NSURL", "NSURLError", "NSURLRequest", "NSURLResponse", "block2"] }
+objc2-web-kit = { version = "=0.3.2", features = ["WKWebView", "WKWebViewConfiguration", "WKWebsiteDataRecord", "WKWebsiteDataStore", "block2"], default-features = false }
 
 [target."cfg(target_os = \"macos\")".dependencies]
-block2 = "=0.6.2"
 objc2-app-kit = { version = "=0.3.2", features = ["NSAlert", "NSApplication", "NSButton", "NSColor", "NSControl", "NSResponder", "NSRunningApplication", "NSView", "NSWindow"] }
-objc2-foundation = { version = "=0.3.2", features = ["NSDate", "NSNotification", "NSOperation", "NSPropertyList", "NSSet", "block2"] }
+objc2-foundation = { version = "=0.3.2", features = ["NSNotification", "NSOperation", "NSPropertyList"] }
 objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter", "block2"] }
-objc2-web-kit = { version = "=0.3.2", features = ["WKWebView", "WKWebViewConfiguration", "WKWebsiteDataRecord", "WKWebsiteDataStore", "block2"], default-features = false }
 
 [target."cfg(windows)".dependencies]
 webview2-com = "=0.39.1"
