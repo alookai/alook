@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState, type ComponentType } from "react"
+import * as m from "#paraglide/messages"
 import {
   ArrowRight,
   ArrowUpRight,
@@ -111,12 +112,13 @@ export function LandingUseCases({ isLoggedIn }: { isLoggedIn: boolean }) {
         <div className={styles.intro}>
           <div className={styles.introText}>
             <h2 id="use-cases-heading">
-              How do you want to <HandAccent>collaborate</HandAccent>?
+              {m.home_use_cases_heading_prefix()}<HandAccent>{m.home_use_cases_heading_accent()}</HandAccent>?
             </h2>
-            <p>Pick a few topics to see how friends, teammates, and their agents work together.</p>
+            <p>{m.home_use_cases_subline()}</p>
           </div>
           <DocumentNavigationLink href="/usecases" className={styles.allLink}>
-            All {useCases.length} use cases <ArrowRight size={16} aria-hidden="true" />
+            <span>{m.home_use_cases_all_link({ count: useCases.length })}</span>{" "}
+            <ArrowRight size={16} aria-hidden="true" />
           </DocumentNavigationLink>
         </div>
 
@@ -125,15 +127,17 @@ export function LandingUseCases({ isLoggedIn }: { isLoggedIn: boolean }) {
             <div className={styles.pickerMeta}>
               <span className={styles.pickerPrompt}>
                 {isExpanded
-                  ? `${selectedBubbles.length} ${selectedBubbles.length === 1 ? "key" : "keys"} latched`
-                  : "Press any keys to start ↓"}
+                  ? selectedBubbles.length === 1
+                    ? m.home_use_cases_latched_one({ count: selectedBubbles.length })
+                    : m.home_use_cases_latched_other({ count: selectedBubbles.length })
+                  : m.home_use_cases_prompt()}
               </span>
             </div>
 
             <div ref={registerTray} className={styles.keyboardChassis}>
               <div className={styles.keyboardBezel}>
                 <div className={styles.bezelLeft}>
-                  <span className={styles.modelPlate}>ALOOK · KEY-09</span>
+                  <span className={styles.modelPlate} translate="no">ALOOK · KEY-09</span>
                   {isExpanded && (
                     <Button
                       type="button"
@@ -141,9 +145,9 @@ export function LandingUseCases({ isLoggedIn }: { isLoggedIn: boolean }) {
                       size="xs"
                       className={styles.escKey}
                       onClick={clearBubbles}
-                      aria-label="Reset selected topics"
+                      aria-label={m.home_use_cases_reset_aria()}
                     >
-                      ESC
+                      <span translate="no">ESC</span>
                     </Button>
                   )}
                 </div>
@@ -157,7 +161,7 @@ export function LandingUseCases({ isLoggedIn }: { isLoggedIn: boolean }) {
               <div className={styles.keyBed}>
                 <div
                   role="group"
-                  aria-label="Ways you want to collaborate"
+                  aria-label={m.home_use_cases_keys_aria()}
                   className={styles.keys}
                 >
                   {USE_CASE_BUBBLES.map((bubble) => {
@@ -199,11 +203,11 @@ export function LandingUseCases({ isLoggedIn }: { isLoggedIn: boolean }) {
                     }
                   >
                     <span className={styles.returnKeyTop}>
-                      <span className={styles.returnKeyTag}>RETURN</span>
+                      <span className={styles.returnKeyTag} translate="no">RETURN</span>
                       <CornerDownLeft size={15} strokeWidth={2.4} aria-hidden="true" />
                     </span>
                     <span className={styles.keycapLabel}>
-                      {isLoggedIn ? "Open Alook" : "Try Alook"}
+                      {isLoggedIn ? m.common_open_alook() : m.home_use_cases_cta_try()}
                     </span>
                   </DocumentNavigationLink>
                 </div>
@@ -215,16 +219,21 @@ export function LandingUseCases({ isLoggedIn }: { isLoggedIn: boolean }) {
             <div className={styles.results} aria-live="polite">
               <div className={styles.resultsMeta}>
                 <div className={styles.resultsHeading}>
-                  <span className={styles.resultsTitle}>Matching setups</span>
+                  <span className={styles.resultsTitle}>{m.home_use_cases_results_title()}</span>
                   <span className={styles.resultsCount}>
                     {selection.totalMatches > selection.items.length
-                      ? `Top ${selection.items.length} of ${selection.totalMatches}`
-                      : `${selection.items.length} match${selection.items.length === 1 ? "" : "es"}`}
+                      ? m.home_use_cases_results_top_of({
+                        shown: selection.items.length,
+                        total: selection.totalMatches,
+                      })
+                      : selection.items.length === 1
+                        ? m.home_use_cases_results_count_one({ count: selection.items.length })
+                        : m.home_use_cases_results_count_other({ count: selection.items.length })}
                   </span>
                 </div>
                 {selection.totalMatches > selection.items.length && (
                   <DocumentNavigationLink href="/usecases" className={styles.moreLink}>
-                    Browse all <ArrowRight size={14} aria-hidden="true" />
+                    <span>{m.home_use_cases_browse_all()}</span> <ArrowRight size={14} aria-hidden="true" />
                   </DocumentNavigationLink>
                 )}
               </div>

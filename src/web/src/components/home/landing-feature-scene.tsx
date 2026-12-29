@@ -2,6 +2,7 @@
 
 import Link from "next/link"
 import { lazy, useRef, type PointerEvent as ReactPointerEvent } from "react"
+import * as m from "#paraglide/messages"
 import { RuntimeBadge } from "@/components/community/machines/machine-runtimes"
 import { AGENT_RUNTIME_PAGES } from "@/lib/agents"
 import { tid } from "@/lib/community/testids"
@@ -32,7 +33,7 @@ function ProductScene({ scene }: { scene: (typeof LANDING_GALLERY)[number]["scen
 function ContinuityTimeline() {
   return (
     <div className={styles.timelineBoard} data-testid="landing-identity-timeline">
-      <div className={styles.galleryFrame} role="img" aria-label="Alli follows one request through a DM, Studio, and Home">
+      <div className={styles.galleryFrame} role="img" aria-label={m.home_continuity_timeline_aria()}>
         <LandingShellMotion scene="continuity" />
       </div>
     </div>
@@ -43,7 +44,7 @@ function RuntimeBadges() {
   return (
     <div
       className={galleryStyles.runtimeBadges}
-      aria-label="Supported local AI agents"
+      aria-label={m.home_runtime_badges_aria()}
       data-testid="landing-runtime-badges"
     >
       {LANDING_PROVIDERS.map((provider) => {
@@ -56,7 +57,7 @@ function RuntimeBadges() {
             key={provider.id}
             href={`/agents/${agentPage.slug}`}
             className={galleryStyles.runtimeBadgeLink}
-            aria-label={`${provider.label} agent integration`}
+            aria-label={m.home_runtime_badge_aria({ label: provider.label })}
           >
             <RuntimeBadge id={provider.id} label={provider.label} />
           </Link>

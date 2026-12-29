@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages";
 import { DISCORD_INVITE_URL } from "@/lib/discord-invite";
 
 export const ALOOK_ORGANIZATION_ID = "https://alook.ai/#organization";
@@ -15,7 +16,7 @@ const ALOOK_SAME_AS = [
 export const ALOOK_ORGANIZATION = {
   "@type": "Organization",
   "@id": ALOOK_ORGANIZATION_ID,
-  name: "Alook",
+  name: m.brand_name(),
   alternateName: ["Alook AI", "alook.ai"],
   url: "https://alook.ai",
   logo: "https://alook.ai/alook.svg",
@@ -31,7 +32,7 @@ export const ALOOK_WEBSITE = {
   "@context": "https://schema.org",
   "@type": "WebSite",
   "@id": ALOOK_WEBSITE_ID,
-  name: "Alook",
+  name: m.brand_name(),
   alternateName: ["Alook AI", "alook.ai"],
   url: "https://alook.ai",
   publisher: {

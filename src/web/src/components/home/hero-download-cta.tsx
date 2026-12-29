@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import * as m from "#paraglide/messages"
 import { ArrowDown } from "lucide-react"
 import { SiAndroid, SiApple, SiLinux } from "@icons-pack/react-simple-icons"
 import { buttonVariants } from "@/components/ui/button"
@@ -26,9 +27,21 @@ const ESTIMATED_DESKTOP_INSTALLER_SIZE = {
 export { ESTIMATED_DESKTOP_INSTALLER_SIZE }
 
 const DESKTOP_PLATFORM_CTA = {
-  macos: { label: "Download for Mac", fallbackHref: "/download#macos", estimatedSize: ESTIMATED_DESKTOP_INSTALLER_SIZE.macos },
-  windows: { label: "Download for Windows", fallbackHref: "/download#windows", estimatedSize: ESTIMATED_DESKTOP_INSTALLER_SIZE.windows },
-  linux: { label: "Download for Linux", fallbackHref: "/download#linux", estimatedSize: ESTIMATED_DESKTOP_INSTALLER_SIZE.linux },
+  macos: {
+    label: m.download_for_mac(),
+    fallbackHref: "/download#macos",
+    estimatedSize: ESTIMATED_DESKTOP_INSTALLER_SIZE.macos,
+  },
+  windows: {
+    label: m.download_for_windows(),
+    fallbackHref: "/download#windows",
+    estimatedSize: ESTIMATED_DESKTOP_INSTALLER_SIZE.windows,
+  },
+  linux: {
+    label: m.download_for_linux(),
+    fallbackHref: "/download#linux",
+    estimatedSize: ESTIMATED_DESKTOP_INSTALLER_SIZE.linux,
+  },
 } as const
 
 const INSTALLER_BADGE_STYLE = {
@@ -160,7 +173,7 @@ export function resolveHeroDownloadAction(
 }
 
 export function HeroDownloadCta({
-  fallbackLabel = "Download Desktop",
+  fallbackLabel = m.home_hero_download_cta(),
   surface = "hero",
   size,
   testId = "hero-download-cta",

@@ -1,6 +1,7 @@
 "use client";
 
 import "@/app/public-utilities.css";
+import * as m from "#paraglide/messages";
 import { DocumentNavigationLink } from "./document-navigation-link"
 import { ThemeToggle } from "@/components/theme/theme-toggle"
 
@@ -121,7 +122,13 @@ export function MarketingNav({
         className={`${containerClassName ?? "mx-auto w-full max-w-5xl px-6"} flex items-center justify-between gap-4 py-2`}
         data-testid={containerTestId}
       >
-        <Link prefetch={prefetch} href={homeHref} aria-label="Alook home" data-slot="brand-logo" className="flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap">
+        <Link
+          prefetch={prefetch}
+          href={homeHref}
+          aria-label={m.nav_brand_home_aria()}
+          data-slot="brand-logo"
+          className="flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap"
+        >
           <Image src="/alook.svg" alt="" width={22} height={22} />
           <span
             className="text-lg tracking-tight"
@@ -174,7 +181,7 @@ export function MarketingNav({
             target="_blank"
             rel="noopener noreferrer"
             className={`${collapseLinks ? "hidden lg:flex" : "flex"} items-center justify-center p-2 transition-opacity duration-150 hover:opacity-70`}
-            aria-label="Follow us on X"
+            aria-label={m.nav_social_x_aria()}
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill={highlightActions ? "var(--landing-accent)" : "var(--landing-text)"}>
               <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
@@ -186,7 +193,7 @@ export function MarketingNav({
               <summary
                 data-variant="outline"
                 className={cn(buttonVariants({ variant: "outline", size: "icon" }), "cursor-pointer list-none [&::-webkit-details-marker]:hidden")}
-                aria-label="Open navigation menu"
+                aria-label={m.nav_menu_open_aria()}
               >
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                   <circle cx="5" cy="12" r="1.7" />
@@ -232,7 +239,7 @@ export function MarketingNav({
               data-variant={highlightActions ? "default" : "outline"}
               className={cn(buttonVariants({ variant: highlightActions ? "default" : "outline", size: "sm" }), "gap-2")}
             >
-              {ctaLabel ?? "App"}
+              {ctaLabel ?? m.nav_app()}
               <svg
                 width="12"
                 height="12"
@@ -253,7 +260,7 @@ export function MarketingNav({
               data-variant={highlightActions ? "default" : "secondary"}
               className={cn(buttonVariants({ variant: highlightActions ? "default" : "secondary", size: "sm" }), "gap-2")}
             >
-              {ctaLabel ?? "Get started"}
+              {ctaLabel ?? m.common_action_get_started()}
             </DocumentNavigationLink>
           )}
         </div>

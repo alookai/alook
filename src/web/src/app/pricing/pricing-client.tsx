@@ -66,7 +66,7 @@ function PricingContent({ signedIn, sessionPending, sessionError, viewTrackedRef
     trackPricingView({ auth_state: signedIn ? "signed_in" : "guest", current_plan: currentPlan })
   }, [catalog.data, currentPlan, sessionError, sessionPending, signedIn, summary, viewTrackedRef])
   const label = (plan: string) => {
-    if (billing.isBusy) return m.pricing_action_opening()
+    if (billing.isBusy) return m.common_state_opening()
     if (plan === "free") {
       if (signedIn && summary?.subscription && !summary.isFounder) return m.pricing_action_manage_cancellation()
       return signedIn && !sessionPending ? m.common_open_alook() : m.pricing_action_start_free()

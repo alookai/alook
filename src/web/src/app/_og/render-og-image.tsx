@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { ImageResponse } from "next/og";
+import * as m from "#paraglide/messages";
 import { BRAND_SLOGAN } from "@/lib/brand-copy";
 import {
   normalizeOgTitle,
@@ -81,17 +82,17 @@ function TypewriterIllustration() {
           }}
         >
           <div style={{ display: "flex", fontSize: 11, color: "#8a7e6e", marginBottom: 4 }}>
-            HOME / FAMILY-PLANS
+            {m.seo_og_paper_channel()}
           </div>
           <div style={{ display: "flex", fontSize: 11, color: "#8a7e6e", marginBottom: 4 }}>
-            Maya joined the room.
+            {m.seo_og_paper_joined()}
           </div>
           <div style={{ display: "flex", fontSize: 11, color: "#8a7e6e" }}>
-            A note for Alli#8145
+            {m.seo_og_paper_note()}
           </div>
         </div>
         <div style={{ display: "flex", fontSize: 12, color: "#8a7e6e", lineHeight: 1.5 }}>
-          Maya and Alli now share this channel. Gus can catch up when he returns.
+          {m.seo_og_paper_body()}
         </div>
       </div>
 
@@ -221,7 +222,7 @@ export async function renderOgImage(
             color: "#8a7e6e",
           }}
         >
-          Bring the agents you already use into a room with people you trust.
+          {m.seo_og_subtitle()}
         </div>
 
         <div

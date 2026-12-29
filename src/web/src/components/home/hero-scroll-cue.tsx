@@ -2,6 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useRef } from "react";
+import * as m from "#paraglide/messages";
 import { landingScrollTop } from "./use-landing-scroll-snap";
 import styles from "./hero-scroll-cue.module.css";
 
@@ -31,7 +32,7 @@ export function HeroScrollCue({ targetId }: { targetId: string }) {
       ref={ref}
       href={`#${targetId}`}
       className={styles.cue}
-      aria-label="Explore what’s below"
+      aria-label={m.home_hero_scroll_aria()}
       onClick={(event) => {
         const target = document.getElementById(targetId);
         if (!target) return;

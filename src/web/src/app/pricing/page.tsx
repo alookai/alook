@@ -26,7 +26,7 @@ const pricingSchemaJson = serializeJsonLd({
     },
     buildBreadcrumbSchema([
       { name: m.seo_home_breadcrumb(), item: "https://alook.ai/" },
-      { name: m.pricing_eyebrow(), item: "https://alook.ai/pricing" },
+      { name: m.nav_pricing(), item: "https://alook.ai/pricing" },
     ]),
     buildFaqSchema(PRICING_FAQS),
   ],

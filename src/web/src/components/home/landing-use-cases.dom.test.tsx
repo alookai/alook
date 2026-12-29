@@ -3,6 +3,7 @@ import path from "node:path"
 import { aroundEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
 import { MAX_HOMEPAGE_USE_CASES, USE_CASE_BUBBLES, useCases } from "@/lib/usecases"
+import * as usecasesMod from "@/lib/usecases"
 import { LandingUseCases } from "./landing-use-cases"
 
 const { trackLandingCtaClicked } = vi.hoisted(() => ({
@@ -360,5 +361,23 @@ describe("LandingUseCases retro keyboard picker", () => {
     expect(hasReducedMotionBlock).toBe(true)
     expect(nonCompositedViolations).toEqual([])
     expect(unscopedHoverViolations).toEqual([])
+  })
+
+  it("renders exact singular and plural match counts when all matching setups fit in the tray", () => {
+    const spy = vi.spyOn(usecasesMod, "selectMatchingUseCases")
+    try {
+      spy.mockReturnValue({ items: useCases.slice(0, 1), totalMatches: 1, isFiltered: true })
+      const view = render(<LandingUseCases isLoggedIn={false} />)
+      fireEvent.click(view.container.querySelector('button[data-bubble-id="coding"]')!)
+      expect(screen.getByText("1 match")).toBeVisible()
+      view.unmount()
+
+      spy.mockReturnValue({ items: useCases.slice(0, 2), totalMatches: 2, isFiltered: true })
+      const pluralView = render(<LandingUseCases isLoggedIn={false} />)
+      fireEvent.click(pluralView.container.querySelector('button[data-bubble-id="design"]')!)
+      expect(screen.getByText("2 matches")).toBeVisible()
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

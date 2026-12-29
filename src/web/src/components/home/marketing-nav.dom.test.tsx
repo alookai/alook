@@ -120,3 +120,9 @@ it("keeps landing collapse-nav links in the disclosure menu below lg to prevent 
   expect(inlineUseCases).toHaveClass("hidden", "lg:block");
   expect(container.querySelector("details")).toHaveClass("lg:hidden");
 });
+
+it("falls back to the default App CTA label for signed-in visitors when ctaLabel is omitted", () => {
+  render(<MarketingNav isLoggedIn />);
+  const appLink = screen.getByRole("link", { name: "App" });
+  expect(appLink).toHaveAttribute("href", "/c/me");
+});

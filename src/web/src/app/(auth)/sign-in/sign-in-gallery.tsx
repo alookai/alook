@@ -15,7 +15,7 @@ const galleryScenes: readonly { scene: LandingScene; label: string; description:
   },
   {
     scene: "spaces",
-    label: m.auth_gallery_spaces_label(),
+    label: m.home_gallery_spaces(),
     description: m.auth_gallery_spaces_description(),
   },
   {

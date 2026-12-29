@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import * as m from "#paraglide/messages"
 import { buttonVariants } from "@/components/ui/button"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { PaperSticker } from "@/components/brand/paper-sticker"
@@ -52,7 +53,7 @@ export function LandingValueSections({
   values?: readonly LandingValue[]
 }) {
   return (
-    <section id="value" className={styles.section} aria-label="Why Alook" data-testid="landing-value">
+    <section id="value" className={styles.section} aria-label={m.home_value_section_aria()} data-testid="landing-value">
       {values.map((value, index) => (
         <article key={value.id} className={styles.row} data-testid={`landing-value-${value.id}`}>
           <div className={styles.copy}>

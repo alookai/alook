@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { buttonVariants } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { DocumentNavigationLink } from "./document-navigation-link"
@@ -164,7 +165,7 @@ export function LandingPageShell({
         secondaryCta={null}
         ctaFootnote={heroTrustPoints && heroTrustPoints.length > 0 ? (
           <ul
-            aria-label="Key highlights"
+            aria-label={m.home_hero_highlights_aria()}
             className="mt-1 flex flex-wrap items-center justify-center gap-x-3.5 gap-y-1.5 lg:justify-start"
           >
             {heroTrustPoints.map((point) => (
@@ -258,9 +259,16 @@ export function LandingPageShell({
       <section className={styles.closingSection} data-testid="landing-closing">
         <div data-slot="landing-closing" className={styles.closingCta}>
           <div className={styles.closingCopy}>
-          <p className={styles.kicker}>{closing?.kicker ?? "Ready to share"}</p>
-          <h2>{closing?.heading ?? <>Bring your team into the <HandAccent>conversation</HandAccent></>}</h2>
-          <p>{closing?.description ?? "Connect your agent and invite a teammate."}</p>
+          <p className={styles.kicker}>{closing?.kicker ?? m.home_closing_kicker()}</p>
+          <h2>
+            {closing?.heading ?? (
+              <>
+                {m.home_closing_heading_prefix()}
+                <HandAccent>{m.home_closing_heading_accent()}</HandAccent>
+              </>
+            )}
+          </h2>
+          <p>{closing?.description ?? m.home_closing_description()}</p>
           <div className={styles.closingGathering} data-testid="landing-closing-companions">
             {CLOSING_COMPANIONS.map((companion) => (
               <span

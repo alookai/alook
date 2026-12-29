@@ -1,5 +1,6 @@
 "use client";
 
+import * as m from "#paraglide/messages";
 import { DocumentNavigationLink } from "./document-navigation-link"
 
 import { DISCORD_INVITE_URL } from "@/lib/discord-invite"
@@ -23,7 +24,7 @@ export type HeroSecondaryCta = { href: string; label: string; kind?: "link" };
 export function HeroSection({
   isLoggedIn,
   kicker,
-  headline = "Run Your Personal Company",
+  headline = m.home_hero_default_headline(),
   subline,
   showCommunityLinks = true,
   primaryCtaMode = "app",
@@ -115,8 +116,8 @@ export function HeroSection({
       ? "default"
       : "secondary";
   const appEntranceLabel = primaryCtaMode === "download"
-    ? (webCtaLabel ?? (isLoggedIn ? "Open Web App" : "Use Web"))
-    : (primaryCtaLabel ?? (isLoggedIn ? "Open app" : "Get started"));
+    ? (webCtaLabel ?? (isLoggedIn ? m.home_hero_web_cta_logged_in() : m.home_hero_web_cta_logged_out()))
+    : (primaryCtaLabel ?? (isLoggedIn ? m.home_hero_open_app() : m.common_action_get_started()));
   const appEntranceIcon = primaryCtaMode === "download" ? (
     <Globe className="size-3.5 shrink-0" aria-hidden="true" />
   ) : (
@@ -179,7 +180,12 @@ export function HeroSection({
 
       <div className="hero-content relative z-10 mx-auto flex w-full max-w-4xl flex-col items-center px-4 sm:px-6 py-8 max-h-full">
         {/* Brand */}
-        <Link href="/" prefetch={false} aria-label="Alook home" className="hero-brand mb-6 flex min-h-11 shrink-0 items-center gap-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-current">
+        <Link
+          href="/"
+          prefetch={false}
+          aria-label={m.nav_brand_home_aria()}
+          className="hero-brand mb-6 flex min-h-11 shrink-0 items-center gap-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-current"
+        >
           <AnimatedAlookLogo className="size-8" />
           <span
             className="text-2xl tracking-tight"
@@ -230,12 +236,7 @@ export function HeroSection({
                   fontSize: "clamp(15px, 3.6vw, 20px)",
                 }}
               >
-                {subline === undefined ? (
-                  <>
-                    You have ideas that need ten people to execute.
-                    Now you only need yourself and Alook.
-                  </>
-                ) : subline}
+                {subline === undefined ? m.home_hero_default_subline() : subline}
               </p>
             )}
           </div>
@@ -288,7 +289,7 @@ export function HeroSection({
             rel="noopener noreferrer"
             className="flex items-center justify-center p-2 transition-opacity hover:opacity-70"
             style={{ color: "var(--landing-text)" }}
-            aria-label="Follow us on X"
+            aria-label={m.nav_social_x_aria()}
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
               <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
@@ -316,7 +317,7 @@ export function HeroSection({
                   </p>
                 )}
                 <HeroDownloadCta
-                  fallbackLabel={primaryCtaLabel ?? "Download Desktop"}
+                  fallbackLabel={primaryCtaLabel ?? m.home_hero_download_cta()}
                   highlight={highlightPrimaryCta}
                   className={ctaSizingClassName}
                   {...primaryHoverHandlers}
@@ -333,7 +334,7 @@ export function HeroSection({
                   data-variant="outline"
                   className={cn(buttonVariants({ variant: "outline", size: "lg" }), ctaSizingClassName)}
                 >
-                  {secondaryCta?.label ?? "Use Cases"}
+                  {secondaryCta?.label ?? m.nav_use_cases()}
                 </DocumentNavigationLink>
               )}
             </>
@@ -358,7 +359,7 @@ export function HeroSection({
             color: "var(--landing-text-muted)",
           }}
         >
-          For the full experience, open on a desktop browser.
+          {m.home_hero_desktop_hint()}
         </p>}
       </div>
       {nextSectionId && <HeroScrollCue targetId={nextSectionId} />}

@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { MarketingNav } from "./marketing-nav"
 import landing from "./landing-page.module.css"
 
@@ -10,7 +11,7 @@ export function PublicSiteHeader({ currentPath }: { currentPath: string }) {
       isLoggedIn={false}
       sticky
       highlightActions
-      ariaLabel="Site navigation"
+      ariaLabel={m.nav_site_aria()}
       currentPath={currentPath}
       containerClassName={landing.siteContainer}
     />

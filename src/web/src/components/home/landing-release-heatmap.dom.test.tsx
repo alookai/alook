@@ -302,4 +302,18 @@ describe("30-day release heatmap and slide-in section", () => {
     const omittedView = render(<LandingReleaseSection containerClassName="site-container" />)
     expect(omittedView.container.firstChild).toBeNull()
   })
+
+  it("renders singular release and active-day copy for a single-release window", () => {
+    const singleEntry = LANDING_RELEASE_ENTRIES[0]
+    const { container } = render(
+      <LandingReleaseSection entries={[singleEntry]} containerClassName="site-container" />,
+    )
+    const heatmap = screen.getByTestId("landing-release-heatmap")
+    expect(heatmap).toHaveTextContent("1release in 30 days")
+    expect(heatmap).toHaveTextContent("1 active day")
+
+    const dayCell = container.querySelector<HTMLButtonElement>(`button[data-date="${singleEntry.date}"]`)!
+    fireEvent.click(dayCell)
+    expect(screen.getByTestId("landing-release-day-panel")).toHaveTextContent("1 release")
+  })
 })
