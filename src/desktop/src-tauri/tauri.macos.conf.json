@@ -4,7 +4,7 @@
   "bundle": {
     "targets": ["app", "dmg"],
     "macOS": {
-      "minimumSystemVersion": "11.0",
+      "minimumSystemVersion": "13.3",
       "infoPlist": "Info.macos.plist",
       "signingIdentity": "-",
       "hardenedRuntime": true,

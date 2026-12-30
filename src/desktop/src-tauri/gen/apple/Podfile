@@ -6,7 +6,7 @@ platform :ios, '15.0'
 end
 
 target 'alook-desktop_macOS' do
-platform :osx, '11.0'
+platform :osx, '13.3'
   # Pods for alook-desktop_macOS
 end
 

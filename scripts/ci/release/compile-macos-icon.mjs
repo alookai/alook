@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url"
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const DEFAULT_MIN_ACTOOL_MAJOR = 26
-const DEFAULT_MIN_MACOS = "11.0"
+const DEFAULT_MIN_MACOS = "13.3"
 
 export function parseActoolMajorVersion(xmlOrText) {
   const text = String(xmlOrText ?? "")
@@ -304,7 +304,9 @@ function runCli(argv) {
 
   if (!flags.input || !flags["app-icon"] || !flags["out-dir"]) {
     throw new Error(
-      "Usage: compile-macos-icon.mjs --input <dir.icon> --app-icon <Name> --out-dir <dir> [--min-macos 11.0] [--icns-name icon.icns] [--verify-icns <path>] | --verify-assets-car <Assets.car> --app-icon <Name>",
+      "Usage: compile-macos-icon.mjs --input <dir.icon> --app-icon <Name> --out-dir <dir>"
+        + " [--min-macos 13.3] [--icns-name icon.icns] [--verify-icns <path>]"
+        + " | --verify-assets-car <Assets.car> --app-icon <Name>",
     )
   }
   const { assetsCarPath, icnsPath } = compileMacosIcon({
