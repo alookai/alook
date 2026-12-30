@@ -17,7 +17,7 @@ import { loadOrCreateMachineE2eeKey } from "../clones/e2ee.js";
 import { PeerKeyPinStore } from "../clones/e2ee-trust.js";
 import { LocalCloneRuntime, adaptDaemonSessionForClone } from "../clones/runtime.js";
 import { AgentProcessManager } from "../manager/manager-runtime.js";
-import type { DaemonOpEvent } from "./op-telemetry-buffer.js";
+import { emitBotSteer, emitBotTtft, type DaemonOpEvent } from "./op-telemetry-buffer.js";
 
 class MockSocket extends EventEmitter implements WebSocketLike {
   sent: string[] = [];
@@ -589,7 +589,7 @@ describe("Track 3 daemon op telemetry hooks", () => {
       });
       await vi.advanceTimersByTimeAsync(10);
 
-      // Warm turn via real manager.deliver(): 45ms delivery->turn_started + 60ms -> bot.ttft (105ms) > agent_ttft (60ms).
+      // Warm turn via manager.deliver(): 45ms delivery->turn_started + 60ms -> bot.ttft (105ms) > agent_ttft (60ms).
       manager.deliver("bot_j23", { id: "cmd_warm", text: "turn 2" });
       await vi.advanceTimersByTimeAsync(1);
       clock += 45;
@@ -729,6 +729,7 @@ describe("Track 3 daemon op telemetry hooks", () => {
       // Local clone surface ("local_clone"): pre-warmed idle dwell, cold wake, retry, backend_turn_started, steer.
       vi.setSystemTime(new Date("2026-12-30T00:00:00.000Z"));
       const cloneEvents: DaemonOpEvent[] = [];
+      const cloneTurnEnds: Array<{ endReason: string; durationMs: number }> = [];
       let steerMode: "accepted" | "queued" | "refused" | "throw" = "accepted";
       const lastSteerIds: string[] = [];
       const cloneFakes: ReturnType<typeof makeFakeSession>[] = [];
@@ -770,6 +771,7 @@ describe("Track 3 daemon op telemetry hooks", () => {
           );
         },
         deliverToMain: () => true,
+        onCloneTurnEnded: (ev) => cloneTurnEnds.push({ endReason: ev.endReason, durationMs: ev.durationMs }),
         onOpTelemetry: (ev) => cloneEvents.push(ev),
       });
       const created = await runtime.createClone("bot_j23", "J23 telemetry test");
@@ -880,6 +882,24 @@ describe("Track 3 daemon op telemetry hooks", () => {
         ["local_clone", "mid_turn", "cancelled", "steer_refused"],
         ["local_clone", "mid_turn", "error", "send_failed"],
       ]);
+
+      // Verify clone turn-end durations use monotonic clock (never epoch-scale 86_400_000ms).
+      const completedTurnEnds = cloneTurnEnds.filter((e) => e.endReason === "completed_no_usage");
+      expect(completedTurnEnds).toHaveLength(4);
+      for (const end of completedTurnEnds) {
+        expect(end.durationMs).toBeGreaterThanOrEqual(30);
+        expect(end.durationMs).toBeLessThan(5_000);
+      }
+      for (const end of cloneTurnEnds) {
+        expect(end.durationMs).toBeGreaterThanOrEqual(0);
+        expect(end.durationMs).toBeLessThan(5_000);
+      }
+
+      // Direct emitBotTtft / emitBotSteer calls guard non-finite durations to 0.
+      const nonFiniteEvents: DaemonOpEvent[] = [];
+      emitBotTtft((ev) => nonFiniteEvents.push(ev), "bot_wake", "warm", Number.NaN);
+      emitBotSteer((ev) => nonFiniteEvents.push(ev), "bot_wake", "ok", Number.POSITIVE_INFINITY);
+      expect(nonFiniteEvents.map((e) => e.durationMs)).toEqual([0, 0]);
 
       // Verify every emitted bot.ttft / bot.steer event passes 0-PII allowlist with zero workbench naming.
       const allJ23J24 = [...events, ...cloneEvents].filter(

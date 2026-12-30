@@ -32,11 +32,14 @@ export function sanitizeAnalyticsSlug(raw: string | undefined): string | undefin
 
 const BOT_OP_MAX_DURATION_MS = 3_600_000;
 
+function normalizeBotOpDurationMs(durationMs: number): number {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return 0;
+  return Math.min(Math.round(durationMs), BOT_OP_MAX_DURATION_MS);
+}
+
 export function clampBotOpDurationMs(startedAtMs: number | null | undefined, nowMs: number): number {
   if (typeof startedAtMs !== "number" || !Number.isFinite(startedAtMs)) return 0;
-  const elapsed = nowMs - startedAtMs;
-  if (!Number.isFinite(elapsed) || elapsed <= 0) return 0;
-  return Math.min(Math.round(elapsed), BOT_OP_MAX_DURATION_MS);
+  return normalizeBotOpDurationMs(nowMs - startedAtMs);
 }
 
 export function emitBotTtft(
@@ -53,7 +56,7 @@ export function emitBotTtft(
       surface,
       target,
       outcome: "ok",
-      durationMs: Math.min(Math.max(0, Math.round(durationMs)), BOT_OP_MAX_DURATION_MS),
+      durationMs: normalizeBotOpDurationMs(durationMs),
     });
   } catch {}
 }
@@ -79,7 +82,7 @@ export function emitBotSteer(
       target,
       outcome,
       ...(resolvedError ? { errorCode: resolvedError } : {}),
-      durationMs: Math.min(Math.max(0, Math.round(durationMs)), BOT_OP_MAX_DURATION_MS),
+      durationMs: normalizeBotOpDurationMs(durationMs),
     });
   } catch {}
 }

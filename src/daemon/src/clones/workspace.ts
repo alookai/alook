@@ -435,13 +435,9 @@ export function adaptDaemonSessionForClone(
               break;
             case "command_failed": {
               const cmdId = typeof event.commandId === "string" ? event.commandId : undefined;
+              const wasSteer = cmdId !== undefined && steeredCommandIds.delete(cmdId);
               const wasQueuedSteer = cmdId !== undefined && queuedSteerIds.delete(cmdId);
-              if (
-                event.scope === "input"
-                || (cmdId !== undefined && steeredCommandIds.delete(cmdId))
-                || wasQueuedSteer
-              ) {
-                if (cmdId !== undefined) steeredCommandIds.delete(cmdId);
+              if (event.scope === "input" || wasSteer || wasQueuedSteer) {
                 if (wasQueuedSteer && cmdId) {
                   emit({
                     type: "steer_returned",

@@ -233,7 +233,7 @@ describe("managed-slot-update", () => {
       sleepFn: async (ms) => { clockMs += ms; },
       probePidLiveness: () => {
         probeCalls += 1;
-        // 1st probe = poll 1, 2nd probe = poll 2, 3rd probe = inside tryEvictStaleNodeCurrentLock -> advance past deadline.
+        // 1st/2nd probes = polls 1 & 2, 3rd probe = inside tryEvictStaleNodeCurrentLock -> advance past deadline.
         if (probeCalls >= 3) clockMs += 500;
         return "dead";
       },

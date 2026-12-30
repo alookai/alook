@@ -282,7 +282,7 @@ export function emitCloneTurnEnd(
   entry.turnStartedAtMs = null;
   entry.turnHasTokenUsage = false;
   entry.turnUsageUnavailable = false;
-  const durationMs = startedAt !== null ? Math.max(0, Date.now() - startedAt) : 0;
+  const durationMs = startedAt !== null ? Math.max(0, Math.round(performance.now() - startedAt)) : 0;
   try {
     host.onCloneTurnEnded?.({
       agentId: entry.agentId,

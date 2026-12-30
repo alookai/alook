@@ -128,6 +128,14 @@ export function acknowledgePendingDelivery(
   }, owner);
 }
 
+function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, max = 64): void {
+  if (map.size >= max) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
 export function settlePendingDelivery(
   host: ManagerRuntimeHost,
   owner: ActiveSpawnState,
@@ -140,18 +148,10 @@ export function settlePendingDelivery(
   if (outcome === "accepted") {
     const submittedAt = pending.submittedAtMs ?? host.now();
     if (pending.mode === "idle") {
-      if (owner.acceptedIdleDeliveries.size >= 64) {
-        const oldest = owner.acceptedIdleDeliveries.keys().next().value;
-        if (oldest !== undefined) owner.acceptedIdleDeliveries.delete(oldest);
-      }
-      owner.acceptedIdleDeliveries.set(commandId, submittedAt);
+      setBoundedMapEntry(owner.acceptedIdleDeliveries, commandId, submittedAt);
     } else if (!pending.steerTelemetryEmitted) {
       pending.steerTelemetryEmitted = true;
-      if (owner.acceptedBusySteers.size >= 64) {
-        const oldest = owner.acceptedBusySteers.keys().next().value;
-        if (oldest !== undefined) owner.acceptedBusySteers.delete(oldest);
-      }
-      owner.acceptedBusySteers.set(commandId, submittedAt);
+      setBoundedMapEntry(owner.acceptedBusySteers, commandId, submittedAt);
       emitBotSteer(host.opts.onOpTelemetry, "bot_wake", "ok", clampBotOpDurationMs(submittedAt, host.now()));
     }
   }
