@@ -132,6 +132,38 @@ assert_app() {
   node "$repository_root/scripts/ci/release/compile-macos-icon.mjs" \
     --verify-assets-car "$app_assets_car" --app-icon Alook
 
+  local autostart_plist="$app_path/Contents/Library/LaunchAgents/ai.alook.desktop.autostart.plist"
+  [[ -f "$autostart_plist" && ! -L "$autostart_plist" && -s "$autostart_plist" ]] || {
+    echo "$label is missing regular non-empty autostart LaunchAgent plist: $autostart_plist" >&2
+    return 1
+  }
+  local autostart_label autostart_program autostart_arg1
+  local autostart_run autostart_keep autostart_abandon autostart_session
+  autostart_label=$(/usr/libexec/PlistBuddy -c 'Print :Label' "$autostart_plist")
+  [[ "$autostart_label" == "ai.alook.desktop.autostart" ]] || {
+    echo "$label autostart plist Label mismatch: $autostart_label" >&2
+    return 1
+  }
+  autostart_program=$(/usr/libexec/PlistBuddy -c 'Print :BundleProgram' "$autostart_plist")
+  [[ "$autostart_program" == "Contents/MacOS/$executable" ]] || {
+    echo "$label autostart plist BundleProgram mismatch: $autostart_program" >&2
+    return 1
+  }
+  autostart_arg1=$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:1' "$autostart_plist")
+  [[ "$autostart_arg1" == "--autostart-agent" ]] || {
+    echo "$label autostart plist missing --autostart-agent arg: $autostart_arg1" >&2
+    return 1
+  }
+  autostart_run=$(/usr/libexec/PlistBuddy -c 'Print :RunAtLoad' "$autostart_plist")
+  autostart_keep=$(/usr/libexec/PlistBuddy -c 'Print :KeepAlive' "$autostart_plist")
+  autostart_abandon=$(/usr/libexec/PlistBuddy -c 'Print :AbandonProcessGroup' "$autostart_plist")
+  autostart_session=$(/usr/libexec/PlistBuddy -c 'Print :LimitLoadToSessionType' "$autostart_plist")
+  if [[ "$autostart_run" != "true" || "$autostart_keep" != "false" \
+     || "$autostart_abandon" != "true" || "$autostart_session" != "Aqua" ]]; then
+    echo "$label autostart plist invalid launchd flags" >&2
+    return 1
+  fi
+
   local helper_app="$app_path/Contents/Helpers/Alook Computer Use.app"
   [[ -d "$helper_app" ]] || { echo "$label is missing Helpers/Alook Computer Use.app" >&2; return 1; }
   codesign --verify --deep --strict --verbose=2 "$helper_app"

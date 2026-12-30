@@ -286,7 +286,7 @@ async fn resolve_logind_session_path(conn: &zbus::Connection) -> Option<String> 
 }
 
 #[cfg(target_os = "linux")]
-async fn query_status_notifier_state_async() -> (bool, bool) {
+pub(crate) async fn query_status_notifier_state_async() -> (bool, bool) {
     let Ok(conn) = zbus::Connection::session().await else {
         return (false, false);
     };

@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    alook_desktop_lib::autostart::maybe_trampoline_macos_agent();
     #[cfg(target_os = "linux")]
     alook_desktop_lib::linux_dmabuf::apply_launch_env();
     alook_desktop_lib::run()

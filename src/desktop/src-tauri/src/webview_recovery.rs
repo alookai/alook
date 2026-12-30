@@ -929,9 +929,27 @@ pub fn finish_native_creation(window: &tauri::WebviewWindow) {
                 );
                 crate::commands::show_startup_initialization_error(ready_window.app_handle());
             }
-            #[cfg(windows)]
-            if completed && STARTUP.signal_native_ready() {
-                finish_frame_delivery(&ready_window, FrameHandoff::bootstrap(), FrameDelivery::Ready(true));
+            if completed && crate::autostart::is_silent_boot_active() {
+                #[cfg(windows)]
+                let native_claimed = STARTUP.signal_native_ready();
+                #[cfg(not(windows))]
+                let native_claimed = false;
+                if native_claimed || STARTUP.signal_frame_ready() {
+                    finish_frame_delivery(
+                        &ready_window,
+                        FrameHandoff::bootstrap(),
+                        FrameDelivery::Ready(true),
+                    );
+                }
+            } else {
+                #[cfg(windows)]
+                if completed && STARTUP.signal_native_ready() {
+                    finish_frame_delivery(
+                        &ready_window,
+                        FrameHandoff::bootstrap(),
+                        FrameDelivery::Ready(true),
+                    );
+                }
             }
             #[cfg(all(target_os = "macos", debug_assertions))]
             if let Some((sender, _)) = diagnostic_sender {
@@ -4074,6 +4092,25 @@ for(const state of ['loading','complete']) {
         assert!(initialization_error_url()
             .as_str()
             .ends_with("#reason=initialization"));
+    }
+
+    #[test]
+    fn silent_boot_bypasses_raf_frame_ready_gate_and_ignores_late_frame() {
+        // Non-Windows: native_ready starts true; silent handoff signals frame_ready immediately.
+        let startup = StartupRendezvous::new(true);
+        assert!(!startup.signal_frame_ready());
+        assert!(!startup.signal_hooks_ready());
+        assert!(startup.signal_bootstrap_finished());
+        // Late /frame-ready after silent navigation is ignored without double navigation.
+        assert!(!startup.signal_frame_ready());
+
+        // Windows: native_ready starts false; silent handoff signals native_ready + frame_ready.
+        let win_startup = StartupRendezvous::new(false);
+        assert!(!win_startup.signal_hooks_ready());
+        assert!(!win_startup.signal_bootstrap_finished());
+        assert!(!win_startup.signal_native_ready());
+        assert!(win_startup.signal_frame_ready());
+        assert!(!win_startup.signal_frame_ready());
     }
 
     #[test]
