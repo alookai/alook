@@ -834,6 +834,20 @@ describe("Message reaction picker", () => {
   })
 
 
+  it("stamps the inline Add reaction button with the inset keycap marker while preserving compact icon-xs geometry", () => {
+    const view = mount({
+      m: baseMsg({ reactions: [{ emoji: "👍", count: 1, me: false, userIds: ["u2"] }] }),
+      hoverCapable: true,
+      onReact: vi.fn(),
+    })
+    const btn = addReaction(view)
+    expect(btn).toHaveAttribute("data-message-reaction-add", "")
+    expect(btn).toHaveAttribute("data-slot", "button")
+    expect(btn).toHaveAttribute("data-variant", "secondary")
+    expect(btn).toHaveAttribute("data-size", "icon-xs")
+    expect(btn).toHaveClass("h-6", "w-7", "alook-icon-touch")
+  })
+
   it("keeps existing reaction chips on their exact toggle callback", () => {
     const onToggleReaction = vi.fn()
     const view = mount({ m: baseMsg({ reactions: [{ emoji: "🔥", count: 2, me: true, userIds: ["u1", "u2"] }] }), hoverCapable: false, onToggleReaction, onReact: vi.fn() })

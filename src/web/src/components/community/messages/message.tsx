@@ -118,6 +118,7 @@ function InlineReactionAddControl({
       type="button"
       variant="secondary"
       size="icon-xs"
+      data-message-reaction-add=""
       className="h-6 w-7 rounded-md text-muted-foreground hover:text-foreground"
       aria-label="Add reaction"
       onClick={!mounted && !preview ? () => handleOpenChange(true) : undefined}
