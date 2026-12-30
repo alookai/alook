@@ -3,7 +3,9 @@ import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os"
 import { dirname, resolve } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
+import { DEFAULT_HEAP_MB } from "../../../scripts/ci/runners/run-web-typecheck.mjs"
 import {
+  buildReleaseCommandEnv,
   describeRelease,
   describeWebOnlyRelease,
   materializeFromWebBundles,
@@ -151,5 +153,15 @@ describe("dual-build update QA release materialization", () => {
 
     writeFileSync(resolve(bundlesDir, "N/out/sw.js"), "tampered")
     expect(() => materializeFromWebBundles(repo, bundlesDir, resolve(root, "bad-sw"), headIdentity)).toThrow("sw.js sha256 mismatch")
+  })
+
+  it("applies the 6144 MiB default heap limit to PrevRelease/N/N+1 build subprocesses while preserving overrides", () => {
+    expect(buildReleaseCommandEnv({}).NODE_OPTIONS).toBe(`--max-old-space-size=${DEFAULT_HEAP_MB}`)
+    expect(buildReleaseCommandEnv({ NODE_OPTIONS: "--enable-source-maps" }).NODE_OPTIONS).toBe(
+      `--enable-source-maps --max-old-space-size=${DEFAULT_HEAP_MB}`,
+    )
+    expect(buildReleaseCommandEnv({ NODE_OPTIONS: "--max-old-space-size=8192" }).NODE_OPTIONS).toBe(
+      "--max-old-space-size=8192",
+    )
   })
 })

@@ -6,6 +6,7 @@ import { runValidateBlogAssetsCli } from "../src/lib/blog/validate-assets";
 import { stageBlogStaticOutput } from "./stage-blog-output";
 import { stageSharedBlogAssets } from "./stage-shared-assets";
 import { validateBlogBuild } from "./validate-rendered";
+import { buildTypecheckEnv } from "../../../../scripts/ci/runners/run-web-typecheck.mjs";
 import { ensureParaglide } from "../../scripts/ensure-paraglide.mjs";
 
 const blogDir = fileURLToPath(new URL("../", import.meta.url));
@@ -34,6 +35,7 @@ const nextBin = createRequire(import.meta.url).resolve("next/dist/bin/next");
 const result = spawnSync(process.execPath, [nextBin, "build", "blog"], {
 	cwd: webRoot,
 	stdio: "inherit",
+	env: buildTypecheckEnv(process.env),
 });
 if (result.error) throw result.error;
 if (result.status !== 0) {

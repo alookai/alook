@@ -194,11 +194,13 @@ describe("public partner theme pack catalog & R2 raster asset routes", () => {
     ;(globalThis as { caches?: unknown }).caches = { default: { match, put } }
 
     q.communityPartnerThemePack.listCatalogPartnerThemePacks.mockResolvedValue([makeRow()])
-    const env = makeApiEnv("pub-secret")
+    const env = makeApiEnv("pub-secret", {
+      overrides: { BETTER_AUTH_URL: "https://alook.ai" },
+    })
     const waitUntil = vi.fn((promise: Promise<unknown>) => promise)
     const execCtx = { waitUntil, passThroughOnException: () => undefined } as unknown as ExecutionContext
 
-    // Cold request populates edge cache
+    // Cold request populates edge cache under versioned v2 key
     const first = await app.fetch(
       new Request("https://alook.ai/api/public/theme-packs"),
       env,
@@ -208,6 +210,7 @@ describe("public partner theme pack catalog & R2 raster asset routes", () => {
     expect(q.communityPartnerThemePack.listCatalogPartnerThemePacks).toHaveBeenCalledTimes(1)
     expect(put).toHaveBeenCalledTimes(1)
     await Promise.all(waitUntil.mock.results.map((r) => r.value))
+    expect([...store.keys()]).toEqual(["https://alook.ai/api/public/theme-packs?cache_v=v2"])
 
     // Warm hit skips D1 completely
     const second = await app.fetch(
@@ -247,6 +250,92 @@ describe("public partner theme pack catalog & R2 raster asset routes", () => {
     )
     expect(fallback.status).toBe(200)
     expect(q.communityPartnerThemePack.listCatalogPartnerThemePacks).toHaveBeenCalledTimes(2)
+  })
+
+  it("isolates staging vs prod caches.default keys, uses v2 keys, and bypasses unknown or misconfigured hosts", async () => {
+    const store = new Map<string, Response>()
+    const match = vi.fn(async (req: Request) => store.get(req.url)?.clone())
+    const put = vi.fn(async (req: Request, res: Response) => {
+      store.set(req.url, res)
+    })
+    ;(globalThis as { caches?: unknown }).caches = { default: { match, put } }
+
+    const stagingEnv = makeApiEnv("pub-secret", {
+      overrides: { BETTER_AUTH_URL: "https://staging.alook.ai" },
+    })
+    const prodEnv = makeApiEnv("pub-secret", {
+      overrides: { BETTER_AUTH_URL: "https://alook.ai" },
+    })
+    const unconfiguredEnv = makeApiEnv("pub-secret")
+    const waitUntil = vi.fn((promise: Promise<unknown>) => promise)
+    const execCtx = { waitUntil, passThroughOnException: () => undefined } as unknown as ExecutionContext
+
+    // Pre-populate a legacy v1 poisoned key; v2 key must ignore it completely
+    store.set(
+      "https://alook.ai/api/public/theme-packs",
+      Response.json({ schemaVersion: 1, packs: [{ id: "poisoned-v1" }] }),
+    )
+
+    // Staging writes under staging.alook.ai v2 key
+    q.communityPartnerThemePack.listCatalogPartnerThemePacks.mockResolvedValueOnce([
+      makeRow({ id: "staging-pack", label: "Staging Pack" }),
+    ])
+    const stagingRes = await app.fetch(
+      new Request("https://staging.alook.ai/api/public/theme-packs"),
+      stagingEnv,
+      execCtx,
+    )
+    expect(stagingRes.status).toBe(200)
+    await Promise.all(waitUntil.mock.results.map((r) => r.value))
+
+    // Prod must miss staging & legacy v1 keys and load prod D1 rows under alook.ai v2 key
+    q.communityPartnerThemePack.listCatalogPartnerThemePacks.mockResolvedValueOnce([
+      makeRow({ id: "prod-pack", label: "Prod Pack" }),
+    ])
+    const prodRes = await app.fetch(
+      new Request("https://alook.ai/api/public/theme-packs"),
+      prodEnv,
+      execCtx,
+    )
+    expect(prodRes.status).toBe(200)
+    expect(((await prodRes.json()) as { packs: Array<{ id: string }> }).packs.map((p) => p.id)).toEqual([
+      "prod-pack",
+    ])
+    await Promise.all(waitUntil.mock.results.map((r) => r.value))
+
+    // Single-pack query uses versioned v2 key with pack param
+    q.communityPartnerThemePack.getPartnerThemePackById.mockResolvedValueOnce(
+      makeRow({ id: "prod-pack", label: "Prod Pack" }),
+    )
+    const singleRes = await app.fetch(
+      new Request("https://alook.ai/api/public/theme-packs?pack=prod-pack"),
+      prodEnv,
+      execCtx,
+    )
+    expect(singleRes.status).toBe(200)
+    await Promise.all(waitUntil.mock.results.map((r) => r.value))
+
+    expect([...store.keys()]).toEqual([
+      "https://alook.ai/api/public/theme-packs",
+      "https://staging.alook.ai/api/public/theme-packs?cache_v=v2",
+      "https://alook.ai/api/public/theme-packs?cache_v=v2",
+      "https://alook.ai/api/public/theme-packs?cache_v=v2&pack=prod-pack",
+    ])
+
+    // Unknown spoofed Host, staging-host + prod-env mismatch, and unconfigured env all skip caches.default
+    match.mockClear()
+    put.mockClear()
+    q.communityPartnerThemePack.listCatalogPartnerThemePacks.mockResolvedValue([makeRow()])
+    for (const [reqUrl, env] of [
+      ["https://spoofed.invalid/api/public/theme-packs", prodEnv],
+      ["https://staging.alook.ai/api/public/theme-packs", prodEnv],
+      ["https://alook.ai/api/public/theme-packs", unconfiguredEnv],
+    ] as const) {
+      const res = await app.fetch(new Request(reqUrl), env, execCtx)
+      expect(res.status).toBe(200)
+    }
+    expect(match).not.toHaveBeenCalled()
+    expect(put).not.toHaveBeenCalled()
   })
 
   it("returns 500 when catalog D1 query fails", async () => {
