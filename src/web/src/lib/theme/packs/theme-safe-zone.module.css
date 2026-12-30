@@ -98,6 +98,16 @@
   pointer-events: none;
 }
 
+.mainHeaderGarland {
+  position: absolute;
+  inset-inline: 0;
+  top: var(--alook-main-backdrop-top, 47px);
+  height: 28px;
+  width: 100%;
+  opacity: 0.9;
+  pointer-events: none;
+}
+
 .anchorTopRight {
   position: absolute;
   top: 0;

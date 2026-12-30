@@ -4,13 +4,9 @@ import { expect, fn, userEvent, waitFor, within } from "storybook/test"
 import { USE_SERVER_DEFAULT } from "@alook/shared"
 import { AccountFixtures } from "../../preview/business-fixtures"
 import { InviteShellFrame } from "@/app/(public-community)/c/invite-shell/invite-shell-frame"
-import { ChannelSidebarTreeOwner } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
 import { TextChannelSurface } from "@/components/community/channels/text-channel-surface"
 import { ServerSettingsAdminTheme } from "@/components/community/settings/server-settings-theme"
 import { CommunityShellLayout } from "@/components/community/shell/community-shell-layout"
-import { ServerRail } from "@/components/community/shell/rail/server-rail"
-import { UserBar } from "@/components/community/shell/user-bar/user-bar"
-import { DEMO_SERVERS } from "@/components/home/landing-interactive-shell-data"
 import { Button } from "@/components/ui/button"
 import { CommunityModuleRouteContext } from "@/contexts/community/module-route"
 import type { Category } from "@/lib/community/models/navigation"
@@ -19,7 +15,9 @@ import { getThemeScopeDomProps } from "@/lib/theme/pack-contract"
 import {
   getLoadedThemePackDecorations,
   registerLoadedThemePack,
+  registerPartnerThemePacks,
 } from "@/lib/theme/pack-registry-runtime"
+import { createDynamicPartnerDecorations } from "@/lib/theme/packs/dynamic-partner-decorations"
 import aiAgentsBerlinPack from "@/lib/theme/packs/ai-agents-berlin"
 import aiBuildersPack from "@/lib/theme/packs/ai-builders"
 import forestPack from "@/lib/theme/packs/forest"
@@ -30,6 +28,22 @@ import studioPack from "@/lib/theme/packs/studio"
 import terminalPack from "@/lib/theme/packs/terminal"
 import terracottaPack from "@/lib/theme/packs/terracotta"
 import { createThemeScope, ThemeScopeProvider } from "@/lib/theme/theme-scope"
+import {
+  SAMPLE_DB_PARTNER_PACK,
+  SHIPMAS_CATEGORIES,
+  TOKYO_AI_CATEGORIES,
+} from "./server-themes-fixtures"
+import {
+  assertDynamicPartnerShell,
+  assertNarrowBerlinSplitHidden,
+  assertPerPaneShipmasSplit,
+  SafeZoneDesktopShellStory,
+  SplitScreenStory,
+  StoryServerRail,
+  StorySidebarTree,
+  StoryUserBar,
+  useStoryShellModels,
+} from "./server-themes-harnesses"
 
 registerLoadedThemePack("studio", studioPack)
 registerLoadedThemePack("forest", forestPack)
@@ -40,6 +54,11 @@ registerLoadedThemePack("shipmas", shipmasPack)
 registerLoadedThemePack("ai-builders", aiBuildersPack)
 registerLoadedThemePack("ai-agents-berlin", aiAgentsBerlinPack)
 registerLoadedThemePack("sf-build-night", sfBuildNightPack)
+registerPartnerThemePacks([SAMPLE_DB_PARTNER_PACK])
+registerLoadedThemePack(SAMPLE_DB_PARTNER_PACK.id, {
+  bodyClass: "",
+  decorations: createDynamicPartnerDecorations(SAMPLE_DB_PARTNER_PACK),
+})
 
 function ServerThemePickerStory({
   initialTheme,
@@ -93,7 +112,10 @@ export const PickerDefaultCollapsed: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await waitFor(async () => {
-      await expect(canvas.getByRole("radio", { name: /^Default$/i })).toHaveAttribute("aria-checked", "true")
+      await expect(canvas.getByRole("radio", { name: /^Default$/i })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      )
       for (const label of ["Studio", "Forest", "Terminal", "Nordic", "Terracotta"]) {
         await expect(canvas.getByRole("radio", { name: new RegExp(`^${label}$`, "i") })).toBeVisible()
       }
@@ -181,73 +203,26 @@ function PartnerFullShellStory({
   packId: "ai-agents-berlin" | "sf-build-night"
   mode: "light" | "dark"
 }) {
-  const [activeChannel, setActiveChannel] = useState("demo-general")
   const cfg = PARTNER_SHELL_CONFIGS[packId]
-  const servers = useMemo(
-    () => [
-      {
-        ...DEMO_SERVERS[0]!,
-        id: "demo-studio",
-        name: cfg.name,
-        initial: cfg.initial,
-        active: true,
-        unread: false,
-        mentions: 0,
-        theme: packId,
-      },
-      ...DEMO_SERVERS.slice(1).map((server) => ({ ...server, active: false })),
-    ],
-    [cfg.initial, cfg.name, packId],
-  )
-  const shellScope = useMemo(
-    () => createThemeScope({ scopeId: `story-shell:${packId}:${mode}`, packId: "technostalgia", mode }),
-    [mode, packId],
-  )
-  const serverScope = useMemo(
-    () => createThemeScope({ scopeId: `server:${packId}:${mode}`, packId, mode }),
-    [mode, packId],
-  )
+  const { servers, shellScope, serverScope } = useStoryShellModels(packId, cfg.name, cfg.initial, mode)
 
   return (
     <AccountFixtures>
-      <CommunityModuleRouteContext value={{ href: "/c/channels/demo-studio/demo-general", routeCommitted: true }}>
+      <CommunityModuleRouteContext
+        value={{ href: "/c/channels/demo-studio/demo-general", routeCommitted: true }}
+      >
         <div className="relative h-screen w-screen overflow-hidden">
           <CommunityShellLayout
             breakpoint="desktop"
             surface="detail"
             shellThemeScope={shellScope}
             serverThemeScope={serverScope}
-            rail={(
-              <ServerRail
-                servers={servers}
-                folders={[]}
-                activeServerId="demo-studio"
-                view="server"
-                bottomInset={64}
-                onHome={fn()}
-                onServer={fn()}
-                onServerNavigate={fn()}
-              />
-            )}
+            rail={<StoryServerRail servers={servers} />}
             sidebar={(
-              <ChannelSidebarTreeOwner
+              <StorySidebarTree
                 scopeKey={`story:${packId}`}
                 categories={cfg.categories}
                 serverName={cfg.name}
-                activeChannel={activeChannel}
-                setActiveChannel={setActiveChannel}
-                isAdmin
-                currentUserId={PARTNER_SHELL_VIEWER.id}
-                serverId="demo-studio"
-                onOpenSettings={fn()}
-                onCreateChannel={fn()}
-                onCreateCategory={fn()}
-                onDeleteChannel={fn()}
-                onDeleteCategory={fn()}
-                onUpdateCategory={fn()}
-                onRenameChannel={fn()}
-                onReorderCategories={fn()}
-                onReorderChannels={fn()}
               />
             )}
             main={(
@@ -272,15 +247,7 @@ function PartnerFullShellStory({
                 resolveUserName={resolvePartnerUserName}
               />
             )}
-            userBar={(
-              <UserBar
-                breakpoint="desktop"
-                user={{ ...PARTNER_SHELL_VIEWER, presence: "online", runningBotCount: 2 }}
-                hasUnread={false}
-                onOpenProfile={fn()}
-                onEditProfile={fn()}
-              />
-            )}
+            userBar={<StoryUserBar />}
           />
         </div>
       </CommunityModuleRouteContext>
@@ -359,8 +326,12 @@ export const BerlinShellLight: Story = {
   render: () => <PartnerFullShellStory packId="ai-agents-berlin" mode="light" />,
   play: async ({ canvasElement }) => {
     await waitFor(async () => {
-      await expect(canvasElement.querySelector('[data-theme-decoration="ai-agents-berlin-sidebar"]')).not.toBeNull()
-      await expect(canvasElement.querySelector('[data-theme-decoration="ai-agents-berlin-conversation"]')).not.toBeNull()
+      await expect(
+        canvasElement.querySelector('[data-theme-decoration="ai-agents-berlin-sidebar"]'),
+      ).not.toBeNull()
+      await expect(
+        canvasElement.querySelector('[data-theme-decoration="ai-agents-berlin-conversation"]'),
+      ).not.toBeNull()
     })
   },
 }
@@ -371,8 +342,12 @@ export const BerlinShellDark: Story = {
   render: () => <PartnerFullShellStory packId="ai-agents-berlin" mode="dark" />,
   play: async ({ canvasElement }) => {
     await waitFor(async () => {
-      await expect(canvasElement.querySelector('[data-theme-decoration="ai-agents-berlin-sidebar"]')).not.toBeNull()
-      await expect(canvasElement.querySelector('[data-theme-decoration="ai-agents-berlin-conversation"]')).not.toBeNull()
+      await expect(
+        canvasElement.querySelector('[data-theme-decoration="ai-agents-berlin-sidebar"]'),
+      ).not.toBeNull()
+      await expect(
+        canvasElement.querySelector('[data-theme-decoration="ai-agents-berlin-conversation"]'),
+      ).not.toBeNull()
     })
   },
 }
@@ -383,8 +358,12 @@ export const SfBuildNightShellLight: Story = {
   render: () => <PartnerFullShellStory packId="sf-build-night" mode="light" />,
   play: async ({ canvasElement }) => {
     await waitFor(async () => {
-      await expect(canvasElement.querySelector('[data-theme-decoration="sf-build-night-sidebar"]')).not.toBeNull()
-      await expect(canvasElement.querySelector('[data-theme-decoration="sf-build-night-conversation"]')).not.toBeNull()
+      await expect(
+        canvasElement.querySelector('[data-theme-decoration="sf-build-night-sidebar"]'),
+      ).not.toBeNull()
+      await expect(
+        canvasElement.querySelector('[data-theme-decoration="sf-build-night-conversation"]'),
+      ).not.toBeNull()
     })
   },
 }
@@ -395,8 +374,12 @@ export const SfBuildNightShellDark: Story = {
   render: () => <PartnerFullShellStory packId="sf-build-night" mode="dark" />,
   play: async ({ canvasElement }) => {
     await waitFor(async () => {
-      await expect(canvasElement.querySelector('[data-theme-decoration="sf-build-night-sidebar"]')).not.toBeNull()
-      await expect(canvasElement.querySelector('[data-theme-decoration="sf-build-night-conversation"]')).not.toBeNull()
+      await expect(
+        canvasElement.querySelector('[data-theme-decoration="sf-build-night-sidebar"]'),
+      ).not.toBeNull()
+      await expect(
+        canvasElement.querySelector('[data-theme-decoration="sf-build-night-conversation"]'),
+      ).not.toBeNull()
     })
   },
 }
@@ -416,7 +399,9 @@ export const BerlinInviteLight: Story = {
   ),
   play: async ({ canvasElement }) => {
     await waitFor(async () => {
-      await expect(canvasElement.querySelector('[data-theme-decoration="ai-agents-berlin-invite"]')).not.toBeNull()
+      await expect(
+        canvasElement.querySelector('[data-theme-decoration="ai-agents-berlin-invite"]'),
+      ).not.toBeNull()
     })
   },
 }
@@ -436,7 +421,9 @@ export const BerlinInviteDark: Story = {
   ),
   play: async ({ canvasElement }) => {
     await waitFor(async () => {
-      await expect(canvasElement.querySelector('[data-theme-decoration="ai-agents-berlin-invite"]')).not.toBeNull()
+      await expect(
+        canvasElement.querySelector('[data-theme-decoration="ai-agents-berlin-invite"]'),
+      ).not.toBeNull()
     })
   },
 }
@@ -456,7 +443,9 @@ export const SfBuildNightInviteLight: Story = {
   ),
   play: async ({ canvasElement }) => {
     await waitFor(async () => {
-      await expect(canvasElement.querySelector('[data-theme-decoration="sf-build-night-invite"]')).not.toBeNull()
+      await expect(
+        canvasElement.querySelector('[data-theme-decoration="sf-build-night-invite"]'),
+      ).not.toBeNull()
     })
   },
 }
@@ -476,7 +465,9 @@ export const SfBuildNightInviteDark: Story = {
   ),
   play: async ({ canvasElement }) => {
     await waitFor(async () => {
-      await expect(canvasElement.querySelector('[data-theme-decoration="sf-build-night-invite"]')).not.toBeNull()
+      await expect(
+        canvasElement.querySelector('[data-theme-decoration="sf-build-night-invite"]'),
+      ).not.toBeNull()
     })
   },
 }
@@ -492,6 +483,169 @@ export const PickerMobile: Story = {
     await waitFor(async () => {
       await expect(toggle).toHaveAttribute("aria-expanded", "true")
       await expect(canvas.getByRole("radio", { name: /^Shipmas$/i })).toBeVisible()
+    })
+  },
+}
+
+export const DynamicPartnerShellLight: Story = {
+  globals: { theme: "light" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <SafeZoneDesktopShellStory
+      packId="tokyo-ai-lab"
+      serverName="Tokyo AI Lab"
+      initial="TA"
+      categories={TOKYO_AI_CATEGORIES}
+      mode="light"
+    />
+  ),
+  play: async ({ canvasElement }) => assertDynamicPartnerShell(canvasElement),
+}
+
+export const DynamicPartnerShellDark: Story = {
+  globals: { theme: "dark" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <SafeZoneDesktopShellStory
+      packId="tokyo-ai-lab"
+      serverName="Tokyo AI Lab"
+      initial="TA"
+      categories={TOKYO_AI_CATEGORIES}
+      mode="dark"
+    />
+  ),
+  play: async ({ canvasElement }) => assertDynamicPartnerShell(canvasElement),
+}
+
+export const SplitScreenNarrowSafeZoneLight: Story = {
+  globals: { theme: "light" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <SplitScreenStory
+      packId="ai-agents-berlin"
+      serverName="AI Agents Berlin"
+      initial="AI"
+      categories={PARTNER_SHELL_CONFIGS["ai-agents-berlin"].categories}
+      mode="light"
+      sidebarWidthPx={176}
+      primaryWidthPx={420}
+    />
+  ),
+  play: async ({ canvasElement }) => assertNarrowBerlinSplitHidden(canvasElement),
+}
+
+export const SplitScreenNarrowSafeZoneDark: Story = {
+  globals: { theme: "dark" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <SplitScreenStory
+      packId="ai-agents-berlin"
+      serverName="AI Agents Berlin"
+      initial="AI"
+      categories={PARTNER_SHELL_CONFIGS["ai-agents-berlin"].categories}
+      mode="dark"
+      sidebarWidthPx={176}
+      primaryWidthPx={420}
+    />
+  ),
+  play: async ({ canvasElement }) => assertNarrowBerlinSplitHidden(canvasElement),
+}
+
+export const ShipmasSplitScreenLight: Story = {
+  globals: { theme: "light" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <SplitScreenStory
+      packId="shipmas"
+      serverName="Shipmas HQ"
+      initial="SH"
+      categories={SHIPMAS_CATEGORIES}
+      mode="light"
+      sidebarWidthPx={176}
+      secondaryChannel="launches"
+      primaryPinnedBar={false}
+    />
+  ),
+  play: async ({ canvasElement }) => assertPerPaneShipmasSplit(canvasElement),
+}
+
+export const ShipmasSplitScreenDark: Story = {
+  globals: { theme: "dark" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <SplitScreenStory
+      packId="shipmas"
+      serverName="Shipmas HQ"
+      initial="SH"
+      categories={SHIPMAS_CATEGORIES}
+      mode="dark"
+      sidebarWidthPx={176}
+      secondaryChannel="launches"
+      primaryPinnedBar={false}
+    />
+  ),
+  play: async ({ canvasElement }) => assertPerPaneShipmasSplit(canvasElement),
+}
+
+export const ShipmasSplitNarrowLight: Story = {
+  globals: { theme: "light" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <SplitScreenStory
+      packId="shipmas"
+      serverName="Shipmas HQ"
+      initial="SH"
+      categories={SHIPMAS_CATEGORIES}
+      mode="light"
+      sidebarWidthPx={176}
+      primaryWidthPx={420}
+      secondaryChannel="launches"
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    await waitFor(async () => {
+      const narrowMotif = canvasElement.querySelector(
+        '[data-slot="split-primary-pane"] [data-theme-decoration="shipmas-main"] [data-safe-zone-motif]',
+      )
+      const wideMotif = canvasElement.querySelector(
+        '[data-slot="split-secondary-pane"] [data-theme-decoration="shipmas-main"] [data-safe-zone-motif]',
+      )
+      await expect(narrowMotif && getComputedStyle(narrowMotif).display).toBe("none")
+      await expect(wideMotif && getComputedStyle(wideMotif).display).not.toBe("none")
+    })
+  },
+}
+
+export const PickerWithDbPartnerLight: Story = {
+  globals: { theme: "light" },
+  render: () => <ServerThemePickerStory initialTheme="tokyo-ai-lab" serverName="Tokyo AI Lab" />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitFor(async () => {
+      const toggle = canvas.getByTestId(tid.serverThemePartnerToggle)
+      await expect(toggle).toHaveAttribute("aria-expanded", "true")
+      await expect(canvas.getByRole("radio", { name: /^Tokyo AI Lab$/i })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      )
+      await expect(canvas.getByRole("radio", { name: /^AI Agents Berlin$/i })).toBeVisible()
+    })
+  },
+}
+
+export const PickerWithDbPartnerDark: Story = {
+  globals: { theme: "dark" },
+  render: () => <ServerThemePickerStory initialTheme="tokyo-ai-lab" serverName="Tokyo AI Lab" />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitFor(async () => {
+      const toggle = canvas.getByTestId(tid.serverThemePartnerToggle)
+      await expect(toggle).toHaveAttribute("aria-expanded", "true")
+      await expect(canvas.getByRole("radio", { name: /^Tokyo AI Lab$/i })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      )
+      await expect(canvas.getByRole("radio", { name: /^AI Agents Berlin$/i })).toBeVisible()
     })
   },
 }

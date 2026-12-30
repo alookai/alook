@@ -1,8 +1,9 @@
 "use client"
 
-import { memo, type CSSProperties } from "react"
+import { memo, useId, type CSSProperties } from "react"
 import { IconButton } from "@/components/ui/icon-button"
 import shipmas from "@/components/brand/shipmas.module.css"
+import safeZone from "./theme-safe-zone.module.css"
 import {
   cycleShipmasLightMode,
   triggerShipmasSnowBurst,
@@ -10,37 +11,44 @@ import {
   type ShipmasLightMode,
 } from "./shipmas-state"
 
+function useSvgId(prefix: string) {
+  const raw = useId().replace(/[^a-zA-Z0-9_-]/g, "")
+  return (name: string) => `${prefix}-${raw}-${name}`
+}
+
+type BulbKey = "amber" | "red" | "teal" | "warm" | "pine"
+
 interface FairyBulb {
   readonly cx: number
   readonly cy: number
   readonly tilt: number
   readonly colorVar: string
-  readonly glowId: string
+  readonly colorKey: BulbKey
   readonly label: string
 }
 
 const FAIRY_BULBS: readonly FairyBulb[] = [
-  { cx: 24, cy: 522, tilt: 12, colorVar: "var(--shipmas-bulb-amber)", glowId: "shipmas-glow-amber", label: "Amber bulb 1" },
-  { cx: 64, cy: 536, tilt: 7, colorVar: "var(--shipmas-bulb-teal)", glowId: "shipmas-glow-teal", label: "Teal bulb 2" },
-  { cx: 106, cy: 545, tilt: 2, colorVar: "var(--shipmas-bulb-red)", glowId: "shipmas-glow-red", label: "Red bulb 3" },
-  { cx: 148, cy: 548, tilt: 0, colorVar: "var(--shipmas-bulb-warm)", glowId: "shipmas-glow-warm", label: "Warm bulb 4" },
-  { cx: 190, cy: 544, tilt: -3, colorVar: "var(--shipmas-bulb-pine)", glowId: "shipmas-glow-pine", label: "Pine bulb 5" },
-  { cx: 230, cy: 534, tilt: -8, colorVar: "var(--shipmas-bulb-red)", glowId: "shipmas-glow-red", label: "Red bulb 6" },
-  { cx: 264, cy: 520, tilt: -14, colorVar: "var(--shipmas-bulb-amber)", glowId: "shipmas-glow-amber", label: "Amber bulb 7" },
+  { cx: 24, cy: 522, tilt: 12, colorVar: "var(--shipmas-bulb-amber)", colorKey: "amber", label: "Amber bulb 1" },
+  { cx: 64, cy: 536, tilt: 7, colorVar: "var(--shipmas-bulb-teal)", colorKey: "teal", label: "Teal bulb 2" },
+  { cx: 106, cy: 545, tilt: 2, colorVar: "var(--shipmas-bulb-red)", colorKey: "red", label: "Red bulb 3" },
+  { cx: 148, cy: 548, tilt: 0, colorVar: "var(--shipmas-bulb-warm)", colorKey: "warm", label: "Warm bulb 4" },
+  { cx: 190, cy: 544, tilt: -3, colorVar: "var(--shipmas-bulb-pine)", colorKey: "pine", label: "Pine bulb 5" },
+  { cx: 230, cy: 534, tilt: -8, colorVar: "var(--shipmas-bulb-red)", colorKey: "red", label: "Red bulb 6" },
+  { cx: 264, cy: 520, tilt: -14, colorVar: "var(--shipmas-bulb-amber)", colorKey: "amber", label: "Amber bulb 7" },
 ]
 
 const MAIN_FAIRY_BULBS: readonly FairyBulb[] = [
-  { cx: 56, cy: 3, tilt: 7, colorVar: "var(--shipmas-bulb-amber)", glowId: "shipmas-main-amber", label: "Amber" },
-  { cx: 144, cy: 5, tilt: 5, colorVar: "var(--shipmas-bulb-red)", glowId: "shipmas-main-red", label: "Red" },
-  { cx: 236, cy: 7, tilt: 3, colorVar: "var(--shipmas-bulb-teal)", glowId: "shipmas-main-teal", label: "Teal" },
-  { cx: 332, cy: 8.5, tilt: 2, colorVar: "var(--shipmas-bulb-warm)", glowId: "shipmas-main-warm", label: "Warm" },
-  { cx: 430, cy: 9.5, tilt: 1, colorVar: "var(--shipmas-bulb-pine)", glowId: "shipmas-main-pine", label: "Pine" },
-  { cx: 528, cy: 10, tilt: 0, colorVar: "var(--shipmas-bulb-red)", glowId: "shipmas-main-red", label: "Red" },
-  { cx: 626, cy: 9.5, tilt: -1, colorVar: "var(--shipmas-bulb-amber)", glowId: "shipmas-main-amber", label: "Amber" },
-  { cx: 724, cy: 8.5, tilt: -2, colorVar: "var(--shipmas-bulb-teal)", glowId: "shipmas-main-teal", label: "Teal" },
-  { cx: 820, cy: 7, tilt: -3, colorVar: "var(--shipmas-bulb-warm)", glowId: "shipmas-main-warm", label: "Warm" },
-  { cx: 912, cy: 5, tilt: -5, colorVar: "var(--shipmas-bulb-pine)", glowId: "shipmas-main-pine", label: "Pine" },
-  { cx: 1004, cy: 3, tilt: -7, colorVar: "var(--shipmas-bulb-red)", glowId: "shipmas-main-red", label: "Red" },
+  { cx: 56, cy: 3, tilt: 7, colorVar: "var(--shipmas-bulb-amber)", colorKey: "amber", label: "Amber" },
+  { cx: 144, cy: 5, tilt: 5, colorVar: "var(--shipmas-bulb-red)", colorKey: "red", label: "Red" },
+  { cx: 236, cy: 7, tilt: 3, colorVar: "var(--shipmas-bulb-teal)", colorKey: "teal", label: "Teal" },
+  { cx: 332, cy: 8.5, tilt: 2, colorVar: "var(--shipmas-bulb-warm)", colorKey: "warm", label: "Warm" },
+  { cx: 430, cy: 9.5, tilt: 1, colorVar: "var(--shipmas-bulb-pine)", colorKey: "pine", label: "Pine" },
+  { cx: 528, cy: 10, tilt: 0, colorVar: "var(--shipmas-bulb-red)", colorKey: "red", label: "Red" },
+  { cx: 626, cy: 9.5, tilt: -1, colorVar: "var(--shipmas-bulb-amber)", colorKey: "amber", label: "Amber" },
+  { cx: 724, cy: 8.5, tilt: -2, colorVar: "var(--shipmas-bulb-teal)", colorKey: "teal", label: "Teal" },
+  { cx: 820, cy: 7, tilt: -3, colorVar: "var(--shipmas-bulb-warm)", colorKey: "warm", label: "Warm" },
+  { cx: 912, cy: 5, tilt: -5, colorVar: "var(--shipmas-bulb-pine)", colorKey: "pine", label: "Pine" },
+  { cx: 1004, cy: 3, tilt: -7, colorVar: "var(--shipmas-bulb-red)", colorKey: "red", label: "Red" },
 ]
 
 const SNOW_SPECKS: readonly (readonly [number, number, number, number])[] = [
@@ -179,10 +187,12 @@ interface BulbGeometry {
 
 function FairyBulbStrand({
   bulbs,
+  glowPrefix,
   mode,
   geometry,
 }: {
   bulbs: readonly FairyBulb[]
+  glowPrefix: string
   mode: ShipmasLightMode
   geometry: BulbGeometry
 }) {
@@ -191,7 +201,12 @@ function FairyBulbStrand({
       {bulbs.map((bulb, idx) => (
         <g key={idx} transform={`translate(${bulb.cx} ${bulb.cy}) rotate(${bulb.tilt})`}>
           <g className={bulbAnimationClass(mode)} style={bulbAnimationStyle(mode, idx)}>
-            <circle cx="0" cy={geometry.glowCy} r={geometry.glowR} fill={`url(#${bulb.glowId})`} />
+            <circle
+              cx="0"
+              cy={geometry.glowCy}
+              r={geometry.glowR}
+              fill={`url(#${glowPrefix}-${bulb.colorKey})`}
+            />
             <rect
               x={geometry.capX}
               y={geometry.capY}
@@ -281,93 +296,106 @@ const INVITE_BULB_GEOMETRY: BulbGeometry = {
  */
 export const ShipmasSidebarBackdrop = memo(function ShipmasSidebarBackdrop() {
   const { lightMode } = useShipmasInteractiveState()
+  const id = useSvgId("shipmas-sb")
+  const sidebarGlowId = id("glow")
+  const sidebarRaysId = id("rays")
+  const bulbGlowPrefix = id("bulb")
   const rays = buildSunburstRays(144, 635, 720, 13, 2.6, (index) => -164 + (148 * index) / 12)
 
   return (
     <div
       data-theme-decoration="shipmas-sidebar"
-      className="pointer-events-none absolute inset-0 overflow-hidden select-none"
+      className={safeZone.sidebarHost}
     >
-      <svg
-        className="pointer-events-none absolute inset-0 h-full w-full"
-        viewBox="0 0 280 720"
-        preserveAspectRatio="xMidYMax slice"
-        fill="none"
-      >
-        <defs>
-          <radialGradient id="shipmas-sidebar-glow" cx="52%" cy="88%" r="54%">
-            <stop offset="0%" stopColor="var(--shipmas-gold)" stopOpacity="0.08" />
-            <stop offset="44%" stopColor="var(--muted-foreground)" stopOpacity="0.025" />
-            <stop offset="100%" stopColor="var(--sidebar)" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient id="shipmas-sidebar-rays" cx="52%" cy="88%" r="72%">
-            <stop offset="0%" stopColor="var(--shipmas-ray-color)" stopOpacity="0.06" />
-            <stop offset="54%" stopColor="var(--shipmas-gold)" stopOpacity="0.022" />
-            <stop offset="100%" stopColor="var(--shipmas-gold)" stopOpacity="0" />
-          </radialGradient>
-          <FairyBulbGlowDefs prefix="shipmas-glow" spec={SIDEBAR_GLOW_SPEC} />
-        </defs>
+      <div className={safeZone.sidebarSafeBox}>
+        <div data-safe-zone-motif="" className={safeZone.sidebarMotif}>
+          <svg
+            className="pointer-events-none absolute inset-0 h-full w-full"
+            viewBox="0 0 280 720"
+            preserveAspectRatio="xMidYMax slice"
+            fill="none"
+          >
+            <defs>
+              <radialGradient id={sidebarGlowId} cx="52%" cy="88%" r="54%">
+                <stop offset="0%" stopColor="var(--shipmas-gold)" stopOpacity="0.08" />
+                <stop offset="44%" stopColor="var(--muted-foreground)" stopOpacity="0.025" />
+                <stop offset="100%" stopColor="var(--sidebar)" stopOpacity="0" />
+              </radialGradient>
+              <radialGradient id={sidebarRaysId} cx="52%" cy="88%" r="72%">
+                <stop offset="0%" stopColor="var(--shipmas-ray-color)" stopOpacity="0.06" />
+                <stop offset="54%" stopColor="var(--shipmas-gold)" stopOpacity="0.022" />
+                <stop offset="100%" stopColor="var(--shipmas-gold)" stopOpacity="0" />
+              </radialGradient>
+              <FairyBulbGlowDefs prefix={bulbGlowPrefix} spec={SIDEBAR_GLOW_SPEC} />
+            </defs>
 
-        {/* Warm stage sunburst rays */}
-        <g aria-hidden="true">
-          <rect x="0" y="0" width="280" height="720" fill="url(#shipmas-sidebar-glow)" />
-          <g fill="url(#shipmas-sidebar-rays)">
-            {rays.map((points, i) => (
-              <polygon key={i} points={points} />
+            {/* Warm stage sunburst rays */}
+            <g aria-hidden="true">
+              <rect x="0" y="0" width="280" height="720" fill={`url(#${sidebarGlowId})`} />
+              <g fill={`url(#${sidebarRaysId})`}>
+                {rays.map((points, i) => (
+                  <polygon key={i} points={points} />
+                ))}
+              </g>
+
+              {/* Winter snowfall specks */}
+              {SNOW_SPECKS.map(([x, y, r, opacity], idx) => (
+                <circle
+                  key={idx}
+                  cx={x}
+                  cy={y}
+                  r={r}
+                  fill="var(--shipmas-snow-color)"
+                  opacity={opacity}
+                />
+              ))}
+
+              {/* 4-point studio diamond stars */}
+              <path
+                d="M236 456 L238.5 463.5 L246 466 L238.5 468.5 L236 476 L233.5 468.5 L226 466 L233.5 463.5 Z"
+                fill="var(--shipmas-vermilion)"
+                opacity="0.6"
+              />
+              <path
+                d="M44 474 L45.5 478.5 L50 480 L45.5 481.5 L44 486 L42.5 481.5 L38 480 L42.5 478.5 Z"
+                fill="var(--shipmas-gold)"
+                opacity="0.52"
+              />
+
+              {/* Vintage fairy light catenary wire */}
+              <path
+                d="M-8 504 Q142 562 288 500"
+                stroke="var(--shipmas-cord)"
+                strokeWidth="1.6"
+                opacity="0.88"
+              />
+            </g>
+
+            {/* Vintage glowing Christmas fairy lights (decorative, pointer-events-none) */}
+            <g aria-hidden="true">
+              <FairyBulbStrand
+                bulbs={FAIRY_BULBS}
+                glowPrefix={bulbGlowPrefix}
+                mode={lightMode}
+                geometry={SIDEBAR_BULB_GEOMETRY}
+              />
+            </g>
+          </svg>
+
+          {/* Bottom gold marquee square pin-lights */}
+          <svg
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0.5 h-1.5 w-full opacity-45"
+            viewBox="0 0 280 6"
+            preserveAspectRatio="xMidYMid slice"
+            fill="none"
+          >
+            {[18, 54, 90, 126, 162, 198, 234, 266].map((x) => (
+              <rect key={x} x={x} y="1.5" width="3" height="3" fill="var(--shipmas-gold)" />
             ))}
-          </g>
-
-          {/* Winter snowfall specks */}
-          {SNOW_SPECKS.map(([x, y, r, opacity], idx) => (
-            <circle
-              key={idx}
-              cx={x}
-              cy={y}
-              r={r}
-              fill="var(--shipmas-snow-color)"
-              opacity={opacity}
-            />
-          ))}
-
-          {/* 4-point studio diamond stars (✦) */}
-          <path
-            d="M236 456 L238.5 463.5 L246 466 L238.5 468.5 L236 476 L233.5 468.5 L226 466 L233.5 463.5 Z"
-            fill="var(--shipmas-vermilion)"
-            opacity="0.6"
-          />
-          <path
-            d="M44 474 L45.5 478.5 L50 480 L45.5 481.5 L44 486 L42.5 481.5 L38 480 L42.5 478.5 Z"
-            fill="var(--shipmas-gold)"
-            opacity="0.52"
-          />
-
-          {/* Vintage fairy light catenary wire */}
-          <path
-            d="M-8 504 Q142 562 288 500"
-            stroke="var(--shipmas-cord)"
-            strokeWidth="1.6"
-            opacity="0.88"
-          />
-        </g>
-
-        {/* Vintage glowing Christmas fairy lights (decorative, pointer-events-none) */}
-        <g aria-hidden="true">
-          <FairyBulbStrand bulbs={FAIRY_BULBS} mode={lightMode} geometry={SIDEBAR_BULB_GEOMETRY} />
-        </g>
-      </svg>
-
-      {/* Bottom gold marquee square pin-lights (▪ ▪ ▪) */}
-      <svg
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0.5 h-1.5 w-full opacity-45"
-        viewBox="0 0 280 6"
-        preserveAspectRatio="xMidYMid slice"
-        fill="none"
-      >
-        {[18, 54, 90, 126, 162, 198, 234, 266].map((x) => (
-          <rect key={x} x={x} y="1.5" width="3" height="3" fill="var(--shipmas-gold)" />
-        ))}
-      </svg>
+          </svg>
+        </div>
+      </div>
     </div>
   )
 })
@@ -425,45 +453,54 @@ export function ShipmasSidebarControls() {
  */
 export const ShipmasMainBackdrop = memo(function ShipmasMainBackdrop() {
   const { lightMode, snowActive, snowBurstId } = useShipmasInteractiveState()
+  const id = useSvgId("shipmas-main")
+  const bulbGlowPrefix = id("bulb")
 
   return (
     <div
       aria-hidden="true"
       data-theme-decoration="shipmas-main"
-      className="pointer-events-none absolute inset-0 overflow-hidden select-none"
+      className={safeZone.mainHost}
     >
-      {/* Slim vintage Christmas fairy lights hugging the 48px channel header seam */}
-      <svg
-        className="pointer-events-none absolute inset-x-0 top-11.75 h-7 w-full opacity-90"
-        viewBox="0 0 1060 28"
-        preserveAspectRatio="xMidYMin slice"
-        fill="none"
-      >
-        <defs>
-          <FairyBulbGlowDefs prefix="shipmas-main" spec={MAIN_GLOW_SPEC} />
-        </defs>
+      {/* Slim vintage Christmas fairy lights hugging the pane header seam, hidden <480px */}
+      <div data-safe-zone-motif="" className={safeZone.mainMotif}>
+        <svg
+          className={safeZone.mainHeaderGarland}
+          viewBox="0 0 1060 28"
+          preserveAspectRatio="xMidYMin slice"
+          fill="none"
+        >
+          <defs>
+            <FairyBulbGlowDefs prefix={bulbGlowPrefix} spec={MAIN_GLOW_SPEC} />
+          </defs>
 
-        <path
-          d="M-16 0.5 Q530 19 1076 0.5"
-          stroke="var(--shipmas-cord)"
-          strokeWidth="1.3"
-          opacity="0.76"
-        />
+          <path
+            d="M-16 0.5 Q530 19 1076 0.5"
+            stroke="var(--shipmas-cord)"
+            strokeWidth="1.3"
+            opacity="0.76"
+          />
 
-        <FairyBulbStrand bulbs={MAIN_FAIRY_BULBS} mode={lightMode} geometry={MAIN_BULB_GEOMETRY} />
+          <FairyBulbStrand
+            bulbs={MAIN_FAIRY_BULBS}
+            glowPrefix={bulbGlowPrefix}
+            mode={lightMode}
+            geometry={MAIN_BULB_GEOMETRY}
+          />
 
-        {/* Subtle corner 4-point studio diamond stars (✦) */}
-        <path
-          d="M18 14 L19.2 17.6 L22.8 18.8 L19.2 20 L18 23.6 L16.8 20 L13.2 18.8 L16.8 17.6 Z"
-          fill="var(--shipmas-gold)"
-          opacity="0.38"
-        />
-        <path
-          d="M1042 14 L1043.2 17.6 L1046.8 18.8 L1043.2 20 L1042 23.6 L1040.8 20 L1037.2 18.8 L1040.8 17.6 Z"
-          fill="var(--shipmas-vermilion)"
-          opacity="0.42"
-        />
-      </svg>
+          {/* Subtle corner 4-point studio diamond stars */}
+          <path
+            d="M18 14 L19.2 17.6 L22.8 18.8 L19.2 20 L18 23.6 L16.8 20 L13.2 18.8 L16.8 17.6 Z"
+            fill="var(--shipmas-gold)"
+            opacity="0.38"
+          />
+          <path
+            d="M1042 14 L1043.2 17.6 L1046.8 18.8 L1043.2 20 L1042 23.6 L1040.8 20 L1037.2 18.8 L1040.8 17.6 Z"
+            fill="var(--shipmas-vermilion)"
+            opacity="0.42"
+          />
+        </svg>
+      </div>
 
       {/* On-demand GPU snowfall burst across the message panel */}
       {snowActive && (
@@ -496,31 +533,35 @@ export const ShipmasMainBackdrop = memo(function ShipmasMainBackdrop() {
 })
 
 const INVITE_FAIRY_BULBS: readonly FairyBulb[] = [
-  { cx: 120, cy: 26, tilt: 12, colorVar: "var(--shipmas-bulb-amber)", glowId: "shipmas-inv-amber", label: "Amber" },
-  { cx: 260, cy: 52, tilt: 8, colorVar: "var(--shipmas-bulb-teal)", glowId: "shipmas-inv-teal", label: "Teal" },
-  { cx: 410, cy: 70, tilt: 4, colorVar: "var(--shipmas-bulb-red)", glowId: "shipmas-inv-red", label: "Red" },
-  { cx: 565, cy: 80, tilt: 1, colorVar: "var(--shipmas-bulb-warm)", glowId: "shipmas-inv-warm", label: "Warm" },
-  { cx: 720, cy: 84, tilt: 0, colorVar: "var(--shipmas-bulb-pine)", glowId: "shipmas-inv-pine", label: "Pine" },
-  { cx: 875, cy: 80, tilt: -1, colorVar: "var(--shipmas-bulb-red)", glowId: "shipmas-inv-red", label: "Red" },
-  { cx: 1030, cy: 70, tilt: -4, colorVar: "var(--shipmas-bulb-amber)", glowId: "shipmas-inv-amber", label: "Amber" },
-  { cx: 1180, cy: 52, tilt: -8, colorVar: "var(--shipmas-bulb-teal)", glowId: "shipmas-inv-teal", label: "Teal" },
-  { cx: 1320, cy: 26, tilt: -12, colorVar: "var(--shipmas-bulb-warm)", glowId: "shipmas-inv-warm", label: "Warm" },
+  { cx: 120, cy: 26, tilt: 12, colorVar: "var(--shipmas-bulb-amber)", colorKey: "amber", label: "Amber" },
+  { cx: 260, cy: 52, tilt: 8, colorVar: "var(--shipmas-bulb-teal)", colorKey: "teal", label: "Teal" },
+  { cx: 410, cy: 70, tilt: 4, colorVar: "var(--shipmas-bulb-red)", colorKey: "red", label: "Red" },
+  { cx: 565, cy: 80, tilt: 1, colorVar: "var(--shipmas-bulb-warm)", colorKey: "warm", label: "Warm" },
+  { cx: 720, cy: 84, tilt: 0, colorVar: "var(--shipmas-bulb-pine)", colorKey: "pine", label: "Pine" },
+  { cx: 875, cy: 80, tilt: -1, colorVar: "var(--shipmas-bulb-red)", colorKey: "red", label: "Red" },
+  { cx: 1030, cy: 70, tilt: -4, colorVar: "var(--shipmas-bulb-amber)", colorKey: "amber", label: "Amber" },
+  { cx: 1180, cy: 52, tilt: -8, colorVar: "var(--shipmas-bulb-teal)", colorKey: "teal", label: "Teal" },
+  { cx: 1320, cy: 26, tilt: -12, colorVar: "var(--shipmas-bulb-warm)", colorKey: "warm", label: "Warm" },
 ]
 
 /**
  * Shipmas full-stage backdrop for `/c/invite/:token`:
  * - Vintage glowing Christmas fairy lights draped across the top of the viewport
  * - Centered warm tungsten sunburst rays radiating behind the invite card
- * - Subtle snowfall specks, 4-point studio diamond stars (✦), and marquee pin-lights
+ * - Subtle snowfall specks, 4-point studio diamond stars, and marquee pin-lights
  */
 export function ShipmasInviteBackdrop() {
+  const id = useSvgId("shipmas-inv")
+  const stageGlowId = id("stage-glow")
+  const raysId = id("rays")
+  const bulbGlowPrefix = id("bulb")
   const rays = buildSunburstRays(720, 440, 960, 18, 3.2, (index) => (360 * index) / 18)
 
   return (
     <div
       aria-hidden="true"
       data-theme-decoration="shipmas-invite"
-      className="pointer-events-none absolute inset-0 overflow-hidden select-none"
+      className={safeZone.inviteHost}
     >
       <svg
         className="absolute inset-0 h-full w-full"
@@ -529,69 +570,88 @@ export function ShipmasInviteBackdrop() {
         fill="none"
       >
         <defs>
-          <radialGradient id="shipmas-inv-stage-glow" cx="50%" cy="49%" r="44%">
+          <radialGradient id={stageGlowId} cx="50%" cy="49%" r="44%">
             <stop offset="0%" stopColor="var(--shipmas-gold)" stopOpacity="0.16" />
             <stop offset="45%" stopColor="var(--muted-foreground)" stopOpacity="0.05" />
             <stop offset="100%" stopColor="var(--background)" stopOpacity="0" />
           </radialGradient>
-          <radialGradient id="shipmas-inv-rays" cx="50%" cy="49%" r="58%">
+          <radialGradient id={raysId} cx="50%" cy="49%" r="58%">
             <stop offset="0%" stopColor="var(--shipmas-ray-color)" stopOpacity="0.1" />
             <stop offset="55%" stopColor="var(--shipmas-gold)" stopOpacity="0.035" />
             <stop offset="100%" stopColor="var(--shipmas-gold)" stopOpacity="0" />
           </radialGradient>
-          <FairyBulbGlowDefs prefix="shipmas-inv" spec={INVITE_GLOW_SPEC} />
         </defs>
 
-        <rect x="0" y="0" width="1440" height="900" fill="url(#shipmas-inv-stage-glow)" />
-        <g fill="url(#shipmas-inv-rays)">
+        <rect x="0" y="0" width="1440" height="900" fill={`url(#${stageGlowId})`} />
+        <g fill={`url(#${raysId})`}>
           {rays.map((points, i) => (
             <polygon key={i} points={points} />
           ))}
         </g>
-
-        {/* Draped vintage Christmas fairy lights across the top edge */}
-        <path
-          d="M-20 4 Q720 148 1460 4"
-          stroke="var(--shipmas-cord)"
-          strokeWidth="2.2"
-          opacity="0.9"
-        />
-        <FairyBulbStrand bulbs={INVITE_FAIRY_BULBS} mode="twinkle" geometry={INVITE_BULB_GEOMETRY} />
-
-        {/* Studio 4-point diamond stars (✦) */}
-        <path
-          d="M286 244 L289 253 L298 256 L289 259 L286 268 L283 259 L274 256 L283 253 Z"
-          fill="var(--shipmas-vermilion)"
-          opacity="0.55"
-        />
-        <path
-          d="M1152 288 L1154.5 295.5 L1162 298 L1154.5 300.5 L1152 308 L1149.5 300.5 L1142 298 L1149.5 295.5 Z"
-          fill="var(--shipmas-gold)"
-          opacity="0.48"
-        />
-        <path
-          d="M342 664 L344 670 L350 672 L344 674 L342 680 L340 674 L334 672 L340 670 Z"
-          fill="var(--shipmas-teal)"
-          opacity="0.42"
-        />
-        <path
-          d="M1088 648 L1090 654 L1096 656 L1090 658 L1088 664 L1086 658 L1080 656 L1086 654 Z"
-          fill="var(--shipmas-vermilion)"
-          opacity="0.46"
-        />
       </svg>
 
-      {/* Bottom gold marquee pin-lights */}
-      <svg
-        className="absolute inset-x-0 bottom-3 h-2 w-full opacity-45"
-        viewBox="0 0 1440 8"
-        preserveAspectRatio="xMidYMid slice"
-        fill="none"
-      >
-        {Array.from({ length: 24 }, (_, i) => 30 + i * 60).map((x) => (
-          <rect key={x} x={x} y="2" width="4" height="4" fill="var(--shipmas-gold)" />
-        ))}
-      </svg>
+      <div className={safeZone.inviteSafeBox}>
+        <div data-safe-zone-motif="" className={safeZone.inviteMotif}>
+          <svg
+            className="absolute inset-0 h-full w-full"
+            viewBox="0 0 1440 900"
+            preserveAspectRatio="xMidYMid slice"
+            fill="none"
+          >
+            <defs>
+              <FairyBulbGlowDefs prefix={bulbGlowPrefix} spec={INVITE_GLOW_SPEC} />
+            </defs>
+
+            {/* Draped vintage Christmas fairy lights across the top edge */}
+            <path
+              d="M-20 4 Q720 148 1460 4"
+              stroke="var(--shipmas-cord)"
+              strokeWidth="2.2"
+              opacity="0.9"
+            />
+            <FairyBulbStrand
+              bulbs={INVITE_FAIRY_BULBS}
+              glowPrefix={bulbGlowPrefix}
+              mode="twinkle"
+              geometry={INVITE_BULB_GEOMETRY}
+            />
+
+            {/* Studio 4-point diamond stars */}
+            <path
+              d="M286 244 L289 253 L298 256 L289 259 L286 268 L283 259 L274 256 L283 253 Z"
+              fill="var(--shipmas-vermilion)"
+              opacity="0.55"
+            />
+            <path
+              d="M1152 288 L1154.5 295.5 L1162 298 L1154.5 300.5 L1152 308 L1149.5 300.5 L1142 298 L1149.5 295.5 Z"
+              fill="var(--shipmas-gold)"
+              opacity="0.48"
+            />
+            <path
+              d="M342 664 L344 670 L350 672 L344 674 L342 680 L340 674 L334 672 L340 670 Z"
+              fill="var(--shipmas-teal)"
+              opacity="0.42"
+            />
+            <path
+              d="M1088 648 L1090 654 L1096 656 L1090 658 L1088 664 L1086 658 L1080 656 L1086 654 Z"
+              fill="var(--shipmas-vermilion)"
+              opacity="0.46"
+            />
+          </svg>
+
+          {/* Bottom gold marquee pin-lights */}
+          <svg
+            className="absolute inset-x-0 bottom-3 h-2 w-full opacity-45"
+            viewBox="0 0 1440 8"
+            preserveAspectRatio="xMidYMid slice"
+            fill="none"
+          >
+            {Array.from({ length: 24 }, (_, i) => 30 + i * 60).map((x) => (
+              <rect key={x} x={x} y="2" width="4" height="4" fill="var(--shipmas-gold)" />
+            ))}
+          </svg>
+        </div>
+      </div>
     </div>
   )
 }

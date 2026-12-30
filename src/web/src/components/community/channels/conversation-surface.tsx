@@ -1,6 +1,6 @@
 "use client"
 
-import type { ComponentProps, HTMLAttributes, ReactNode } from "react"
+import type { ComponentProps, CSSProperties, HTMLAttributes, ReactNode } from "react"
 import { MessageList } from "@/components/community/messages/list/message-list"
 import {
   ConversationFooterShell,
@@ -68,7 +68,10 @@ export function ConversationSurface({
   )
   const overlayGpuKeyboard = presented && keyboard?.mode === "overlay-gpu"
   const themeScope = useThemeScope()
-  const ConversationBackdrop = useThemePackDecorations(themeScope.packId)?.conversationBackdrop
+  const decorations = useThemePackDecorations(themeScope.packId)
+  const ConversationBackdrop = decorations?.conversationBackdrop
+  const MainBackdrop = decorations?.mainBackdrop
+  const mainBackdropStyle = { "--alook-main-backdrop-top": "0px" } as CSSProperties
 
   return (
     <>
@@ -89,6 +92,16 @@ export function ConversationSurface({
             className="pointer-events-none absolute inset-0 -z-10 overflow-hidden"
           >
             <ConversationBackdrop mode={themeScope.mode} />
+          </div>
+        )}
+        {MainBackdrop && (
+          <div
+            aria-hidden
+            data-slot="community-main-backdrop"
+            style={mainBackdropStyle}
+            className="pointer-events-none absolute inset-0 z-10 overflow-hidden max-sm:hidden"
+          >
+            <MainBackdrop mode={themeScope.mode} />
           </div>
         )}
         <ConversationFooterSlotProvider reserveAccessorySlot>

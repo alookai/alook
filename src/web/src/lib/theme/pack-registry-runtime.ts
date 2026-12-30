@@ -84,6 +84,12 @@ export function getDynamicPartnerThemePack(
   return dynamicPartnerPacks.get(packId) ?? null
 }
 
+export function listDynamicPartnerThemePacks(): readonly PartnerThemeCatalogEntry[] {
+  return Array.from(dynamicPartnerPacks.values()).sort(
+    (a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id),
+  )
+}
+
 export function subscribeThemePackLoads(listener: () => void): () => void {
   packLoadListeners.add(listener)
   return () => {

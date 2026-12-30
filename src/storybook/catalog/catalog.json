@@ -3488,7 +3488,8 @@
       "candidates": [
         "Body",
         "ConversationBackdrop",
-        "ConversationSurface"
+        "ConversationSurface",
+        "MainBackdrop"
       ],
       "kind": "composition",
       "examples": [
@@ -3752,7 +3753,8 @@
       "application": "Web",
       "candidates": [
         "Body",
-        "ForumChannelSurface"
+        "ForumChannelSurface",
+        "MainBackdrop"
       ],
       "kind": "composition",
       "examples": [
@@ -7383,7 +7385,6 @@
       "application": "Web",
       "candidates": [
         "CommunityShellLayout",
-        "MainBackdrop",
         "SidebarBackdrop",
         "SidebarFooter"
       ],
@@ -15621,6 +15622,60 @@
       "id": "web-business-server-themes--picker-mobile",
       "title": "Web/Business/Server Themes",
       "name": "Picker Mobile",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--dynamic-partner-shell-light",
+      "title": "Web/Business/Server Themes",
+      "name": "Dynamic Partner Shell Light",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--dynamic-partner-shell-dark",
+      "title": "Web/Business/Server Themes",
+      "name": "Dynamic Partner Shell Dark",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--split-screen-narrow-safe-zone-light",
+      "title": "Web/Business/Server Themes",
+      "name": "Split Screen Narrow Safe Zone Light",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--split-screen-narrow-safe-zone-dark",
+      "title": "Web/Business/Server Themes",
+      "name": "Split Screen Narrow Safe Zone Dark",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--shipmas-split-screen-light",
+      "title": "Web/Business/Server Themes",
+      "name": "Shipmas Split Screen Light",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--shipmas-split-screen-dark",
+      "title": "Web/Business/Server Themes",
+      "name": "Shipmas Split Screen Dark",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--shipmas-split-narrow-light",
+      "title": "Web/Business/Server Themes",
+      "name": "Shipmas Split Narrow Light",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--picker-with-db-partner-light",
+      "title": "Web/Business/Server Themes",
+      "name": "Picker With Db Partner Light",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--picker-with-db-partner-dark",
+      "title": "Web/Business/Server Themes",
+      "name": "Picker With Db Partner Dark",
       "source": "src/storybook/stories/business/server-themes.stories.tsx"
     },
     {

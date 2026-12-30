@@ -25,9 +25,7 @@ import {
   isThemePackId,
   packSupportsMode,
   resolveEffectiveMode,
-  resolveThemePackId,
   type ThemeMode,
-  type ThemePackId,
 } from "./registry"
 import { getDynamicPartnerThemePack } from "./pack-registry-runtime"
 import {
@@ -195,13 +193,6 @@ export function useServerThemeOptOut(serverId: string | null | undefined): boole
     readServerOptOutsSnapshot,
   )
   return Boolean(serverId && optOuts[serverId])
-}
-
-export function resolveServerThemePackId(
-  serverThemeRaw: string | null | undefined,
-): ThemePackId {
-  const parsed = parseServerThemeConfig(serverThemeRaw)
-  return resolveThemePackId(parsed?.pack)
 }
 
 export function resolveServerThemePackSlug(

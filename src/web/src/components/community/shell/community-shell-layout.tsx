@@ -156,7 +156,6 @@ export function CommunityShellLayout({
   const decorations = useThemePackDecorations(contentScope.packId)
   const SidebarBackdrop = decorations?.sidebarBackdrop
   const SidebarFooter = decorations?.sidebarFooter
-  const MainBackdrop = decorations?.mainBackdrop
   const shellRootRef = useRef<HTMLDivElement>(null)
   const appSurfaceRef = useRef<HTMLElement>(null)
   useSyncShellActiveSidebarSeam({
@@ -849,15 +848,6 @@ export function CommunityShellLayout({
               className={cn("relative has-data-[fullscreen=true]:z-30 flex min-w-0 flex-col sm:bg-background max-sm:absolute max-sm:inset-0 max-sm:pointer-events-none", isInitialDetail && "max-sm:bg-background", mainMobileHidden && "max-sm:hidden")}
             >
               {!preview && <div aria-hidden data-slot="community-main-background" className="community-pane-background community-main-background" />}
-              {breakpoint !== "mobile" && MainBackdrop && (
-                <div
-                  aria-hidden
-                  data-slot="community-main-backdrop"
-                  className="pointer-events-none absolute inset-0 z-20 overflow-hidden max-sm:hidden"
-                >
-                  <MainBackdrop mode={contentScope.mode} />
-                </div>
-              )}
               <div
                 id="community-main-content"
                 tabIndex={-1}

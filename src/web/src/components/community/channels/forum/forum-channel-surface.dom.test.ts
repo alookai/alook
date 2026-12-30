@@ -411,4 +411,33 @@ describe("ForumChannelSurface ownership", () => {
       analytics.restore()
     }
   })
+
+  it("mounts per-pane desktop MainBackdrop inside forum body with zero top header offset", async () => {
+    const { createThemeScope, ThemeScopeProvider } = await import("@/lib/theme/theme-scope")
+    const { registerLoadedThemePack } = await import("@/lib/theme/pack-registry-runtime")
+    const { default: shipmasPack } = await import("@/lib/theme/packs/shipmas")
+    registerLoadedThemePack("shipmas", shipmasPack)
+
+    const scope = createThemeScope({ scopeId: "forum:shipmas", packId: "shipmas", mode: "dark" })
+    function WithThemeScope({ children }: { children?: React.ReactNode }) {
+      return ThemeScopeProvider({ scope, children: children ?? null })
+    }
+    let rendered!: ReturnType<typeof render>
+    act(() => {
+      rendered = render(
+        React.createElement(
+          WithThemeScope,
+          null,
+          React.createElement(ForumChannelSurface, surfaceProps()),
+        ),
+      )
+    })
+
+    const backdrop = rendered.container.querySelector<HTMLElement>(
+      '[data-slot="community-main-backdrop"]',
+    )
+    expect(backdrop).not.toBeNull()
+    expect(backdrop?.style.getPropertyValue("--alook-main-backdrop-top")).toBe("0px")
+    expect(backdrop?.querySelector('[data-theme-decoration="shipmas-main"]')).not.toBeNull()
+  })
 })
