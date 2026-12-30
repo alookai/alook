@@ -213,13 +213,14 @@ describe("D1 deprecated column contract", () => {
               sql.raw(RAW_SQL),
               sql\`SELECT \${COL} FROM community_bot_binding\`,
               d1.prepare("SELECT" + dyn + "instruction FROM community_bot_binding"),
+              d1.prepare(["SELECT", dyn, "instruction FROM community_bot_binding"].join("")),
             ]
           }
         `,
       },
     ])
 
-    expect(violations).toHaveLength(5)
+    expect(violations).toHaveLength(6)
     expect(violations.every((v) => v.rule === "B")).toBe(true)
   })
 })

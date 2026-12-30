@@ -181,19 +181,20 @@ function parseMigrationMutations(migrationFile: string, sqlText: string) {
       const ifNotExists = Boolean(m[1])
       const key = u(m[2]!).toLowerCase()
       const cols = parseCreateTableColumns(stmt, m[0].length)
+      const priorDestructed = dropped.has(key)
+        || rawOps.some((o) => o.kind === "rename_table" && o.table.toLowerCase() === key)
       if (cols) {
         createdCols.set(key, cols)
-        if (!ifNotExists) createdNewly.add(key)
-        if (dropped.has(key) || rawOps.some((o) => o.kind === "rename_table" && o.table.toLowerCase() === key)) {
-          rebuilt.set(key, cols)
-        }
+        if (!ifNotExists && !priorDestructed) createdNewly.add(key)
+        if (priorDestructed) rebuilt.set(key, cols)
       }
     } else if ((m = RENAME_TBL_RE.exec(stmt))) {
       const table = u(m[1]!)
       const newTable = u(m[2]!)
       const src = table.toLowerCase()
       const dst = newTable.toLowerCase()
-      if (createdCols.has(src) && dropped.has(dst)) rebuilt.set(dst, createdCols.get(src)!)
+      rebuilt.delete(src)
+      if (createdNewly.has(src) && dropped.has(dst)) rebuilt.set(dst, createdCols.get(src)!)
       rawOps.push({ kind: "rename_table", migrationFile, table, newTable })
     } else if ((m = RENAME_COL_RE.exec(stmt))) {
       rawOps.push({ kind: "rename_column", migrationFile, table: u(m[1]!), column: u(m[2]!), newColumn: u(m[3]!) })
@@ -210,9 +211,7 @@ function parseMigrationMutations(migrationFile: string, sqlText: string) {
   const ops = rawOps.filter((op) => {
     const k = op.table.toLowerCase()
     if (op.kind === "drop_table") return !rebuilt.has(k)
-    if (op.kind === "rename_table") {
-      return !createdNewly.has(k) && !rebuilt.has(k) && !rebuilt.has(op.newTable!.toLowerCase())
-    }
+    if (op.kind === "rename_table") return !createdNewly.has(k) && !rebuilt.has(k)
     return true
   })
   return { ops, rebuilt }

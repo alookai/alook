@@ -327,6 +327,61 @@ describe("D1 destructive migration vs latest live release tag contract", () => {
       (v) => v.kind === "schema-table-still-defined" && v.target === "community_server",
     )).toBe(true)
 
+    // R4 P1-1 Bypass A: IF NOT EXISTS live table + DROP dummy + RENAME live TO dummy must fail closed.
+    const ifNotExistsDummyRename = auditDestructiveMigrations(root, {
+      latestTag: "v26.12.2901",
+      migrationsOverride: [{
+        file: "src/web/migrations/0991e_if_not_exists_dummy_rename.sql",
+        sql: `
+          CREATE TABLE IF NOT EXISTS community_server (id TEXT PRIMARY KEY);
+          DROP TABLE IF EXISTS dummy_nonexistent;
+          ALTER TABLE community_server RENAME TO dummy_nonexistent;
+        `,
+      }],
+      latestTagSnapshotOverride: tagLive,
+      headSnapshotOverride: headClean,
+    })
+    expect(ifNotExistsDummyRename.violations.some(
+      (v) => v.kind === "schema-table-still-defined" && v.target === "community_server",
+    )).toBe(true)
+
+    // R4 P1-1 Bypass B1: 12-step rebuild followed by RENAME TO archived must fail closed.
+    const rebuildThenRename = auditDestructiveMigrations(root, {
+      latestTag: "v26.12.2901",
+      migrationsOverride: [{
+        file: "src/web/migrations/0991f_rebuild_then_rename.sql",
+        sql: `
+          CREATE TABLE __new_community_server (id TEXT PRIMARY KEY, name TEXT NOT NULL, badge TEXT);
+          DROP TABLE community_server;
+          ALTER TABLE __new_community_server RENAME TO community_server;
+          ALTER TABLE community_server RENAME TO community_server_archived;
+        `,
+      }],
+      latestTagSnapshotOverride: tagLive,
+      headSnapshotOverride: headClean,
+    })
+    expect(rebuildThenRename.violations.some(
+      (v) => v.kind === "schema-table-still-defined" && v.target === "community_server",
+    )).toBe(true)
+
+    // R4 P1-1 Bypass B2: rename-aside + recreate + subsequent RENAME TO archived must fail closed.
+    const renameRecreateRename = auditDestructiveMigrations(root, {
+      latestTag: "v26.12.2901",
+      migrationsOverride: [{
+        file: "src/web/migrations/0991g_rename_recreate_rename.sql",
+        sql: `
+          ALTER TABLE community_server RENAME TO community_server_old;
+          CREATE TABLE community_server (id TEXT PRIMARY KEY, name TEXT NOT NULL, badge TEXT);
+          ALTER TABLE community_server RENAME TO community_server_archived;
+        `,
+      }],
+      latestTagSnapshotOverride: tagLive,
+      headSnapshotOverride: headClean,
+    })
+    expect(renameRecreateRename.violations.some(
+      (v) => v.kind === "schema-table-still-defined" && v.target === "community_server",
+    )).toBe(true)
+
     // P1-1 + P1-2: drizzle-kit backtick/double/bracket quoted rebuild + subsequent ADD COLUMN in HEAD passes cleanly.
     const headWithNewCol: CodeSnapshot = {
       ref: "HEAD",

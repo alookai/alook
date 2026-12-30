@@ -492,8 +492,7 @@ export function resolveStaticSqlExpr(
     if (!ts.isArrayLiteralExpression(arr)) return null
     const sep = u.arguments[0] ? (resolveStaticSqlExpr(u.arguments[0], visited) ?? " ") : ","
     const parts = arr.elements.map((el) => (ts.isExpression(el) ? resolveStaticSqlExpr(el, visited) : null))
-    const resolved = parts.filter((p): p is string => p !== null)
-    return resolved.length > 0 ? resolved.join(sep) : null
+    return parts.some((p) => p !== null) ? parts.map((p) => p ?? " ? ").join(sep) : null
   }
   return null
 }
