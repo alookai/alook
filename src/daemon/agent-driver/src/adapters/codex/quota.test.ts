@@ -352,4 +352,69 @@ describe("readCodexQuota", () => {
     expect(spawnThrow).toBeNull();
     expect(spawnCalls[0]).toEqual(["-c", "cli_auth_credentials_store=file", "app-server", "--listen", "stdio://"]);
   });
+
+  it("reuses fresh live rate-limit snapshots pushed by CodexEventNormalizer without spawning a probe subprocess", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-30T10:00:00.000Z"));
+      const codexHome = makeTmp();
+      writeFileSync(join(codexHome, "auth.json"), JSON.stringify({
+        tokens: { access_token: "oauth-live", account_id: "acct-live" },
+      }));
+
+      const normalizer = new CodexEventNormalizer(codexHome);
+      normalizer.registerQuotaReadRequest(10);
+      normalizer.normalizeLine(JSON.stringify({
+        id: 10,
+        result: { rateLimits: { planType: "pro", primary: { usedPercent: 22, windowDurationMins: 300 } } },
+      }));
+      normalizer.normalizeLine(JSON.stringify({
+        method: "account/rateLimits/updated",
+        params: { rateLimits: { primary: { usedPercent: 31, windowDurationMins: 300 } } },
+      }));
+
+      const spawn = vi.fn();
+      const cached = await readCodexQuota({
+        command: "/usr/local/bin/codex",
+        env: { CODEX_HOME: codexHome },
+        spawn: spawn as never,
+      });
+      expect(spawn).not.toHaveBeenCalled();
+      expect(cached).toMatchObject({
+        status: "available",
+        limits: [expect.objectContaining({ usedPercent: 31 })],
+      });
+
+      // After TTL expiry (60s), readCodexQuota falls back to spawning a probe.
+      vi.advanceTimersByTime(61_000);
+      spawn.mockReturnValueOnce(createFakeCodexProcess((msg, emitStdout) => {
+        if (msg.method === "initialize") {
+          emitStdout({ id: msg.id, result: {} });
+        } else if (msg.method === "account/read") {
+          emitStdout({
+            id: msg.id,
+            result: { account: { type: "chatgpt", email: "pro@example.test", planType: "pro" } },
+          });
+        } else if (msg.method === "account/rateLimits/read") {
+          emitStdout({
+            id: msg.id,
+            result: { rateLimits: { primary: { usedPercent: 40, windowDurationMins: 300 } } },
+          });
+        }
+      }));
+      const refreshed = await readCodexQuota({
+        command: "/usr/local/bin/codex",
+        env: { CODEX_HOME: codexHome },
+        spawn: spawn as never,
+        cleanup: async () => {},
+      });
+      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(refreshed).toMatchObject({
+        status: "available",
+        limits: [expect.objectContaining({ usedPercent: 40 })],
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

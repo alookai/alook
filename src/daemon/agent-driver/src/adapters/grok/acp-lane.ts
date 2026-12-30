@@ -87,6 +87,7 @@ export class GrokAcpLane extends AcpLaneBase<GrokPromptRequest, SpawnedProcess, 
   }
 
   async updateSettings(input: RuntimeSettingsUpdate): Promise<RuntimeSettingsUpdateResult> {
+    if (input.model !== undefined) return { status: "unsupported" };
     if (!this.ready || !this.sessionId || this.isClosed()) {
       return { status: "failed", error: acpSettingsError("process", "settings_session_unavailable", "Grok session is not available", true) };
     }

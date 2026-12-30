@@ -106,6 +106,7 @@ export interface AgentState {
   lastDeliverAt: number | null;
   idleSince: number | null;
   memoryMaintenanceDirty: boolean;
+  memoryMaintenanceInFlight: boolean;
   memoryMaintenanceBlocked: boolean;
   pendingRealWork: boolean;
   activeTurnReal: boolean;
@@ -198,7 +199,9 @@ export type ManagerEvent =
       nowMs?: number;
     }
   | { type: "tick"; nowMs: number }
-  | { type: "reset_session"; agentId: string }
+  | { type: "reset_session"; agentId: string; preserveMaintenance?: boolean }
+  | { type: "memory_committed"; agentId: string }
+  | { type: "memory_maintenance_aborted"; agentId: string; block?: boolean }
   | { type: "begin_reset"; agentId: string; nowMs: number }
   | { type: "rewake_after_reset"; agentId: string; message: AgentMsg }
   | { type: "runtime_config_queued"; agentId: string; message: AgentMsg }

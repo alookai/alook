@@ -295,6 +295,18 @@ function refreshCloneAgentsMd(
   const updated = host.store.getClone(agentId, handle);
   const cloneDir = cloneWorkspaceDir(host.workspaceRootDir, agentId, handle);
   if (!updated || !fs.existsSync(cloneDir)) return;
+  const dest = path.join(cloneDir, "AGENTS.md");
+  // Never rewrite AGENTS.md after initial creation or once a session has started,
+  // so mid-session title/ref changes preserve the clone's KV prefix cache.
+  const key = host.entryKey(agentId, updated.handle);
+  if (
+    fs.existsSync(dest)
+    || Boolean(updated.externalSessionId)
+    || host.entries.has(key)
+    || host.inFlightStarts.has(key)
+  ) {
+    return;
+  }
   const refreshed = buildCloneSystemPrompt({
     cloneHandle: updated.handle,
     parentHandle: main.handle,
@@ -302,7 +314,6 @@ function refreshCloneAgentsMd(
     ...(updated.ownerDmRef ? { ownerDmRef: updated.ownerDmRef } : {}),
     hostConfig: { ...main.hostConfig, agentHandle: `@${updated.handle}` },
   });
-  const dest = path.join(cloneDir, "AGENTS.md");
   const tmp = `${dest}.tmp.${process.pid}.${Date.now()}`;
   try {
     fs.writeFileSync(tmp, refreshed, { encoding: "utf8", mode: 0o600 });

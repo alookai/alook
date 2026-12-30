@@ -37,6 +37,7 @@ import {
 import { isActivelyWorking } from "./policy-state-helpers.js";
 import * as trace from "./manager-trace-recorder.js";
 import * as configOps from "./manager-runtime-config.js";
+import { executeSessionReset } from "./manager-session-reset.js";
 import * as delivery from "./manager-delivery-pipeline.js";
 import { applyManagerEffect, dispatchManagerEvent } from "./manager-effects.js";
 import { spawnAgentSession } from "./manager-session-spawner.js";
@@ -317,8 +318,7 @@ export class AgentProcessManager {
       if (this.sessions.has(agentId) || this.activeSpawnState.has(agentId)) continue;
       const backendId = this.liveBackendIds.get(agentId) ?? cfgFor(agentId)?.runtime;
       if (usesManagedAccountPool(backendId, targets, cfgFor(agentId))) {
-        configOps.clearInMemoryRolloverSession(this.host, agentId);
-        this.host.opts.onSessionBoundaryReset?.(agentId, { preservePending: true, sessionForgotten: true });
+        void executeSessionReset(this.host, { kind: "account_rollover", agentId });
       }
     }
     if (restarts.length > 0) await Promise.allSettled(restarts);
@@ -353,6 +353,10 @@ export class AgentProcessManager {
     if (!this.forgetSessionSources(agentId, barrierType, forgottenSessionId, pendingIdleResetEvent)) return false;
     this.dispatch({ type: "reset_session", agentId });
     return true;
+  }
+
+  notifyMemoryCommitted(agentId: string): void {
+    this.dispatch({ type: "memory_committed", agentId });
   }
 
   private forgetSessionSources(

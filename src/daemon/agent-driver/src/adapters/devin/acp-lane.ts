@@ -45,6 +45,7 @@ export class DevinAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProce
   }
 
   async updateSettings(input: RuntimeSettingsUpdate): Promise<RuntimeSettingsUpdateResult> {
+    if (input.model !== undefined) return { status: "unsupported" };
     if (!this.ready || !this.sessionId || this.isClosed()) {
       return { status: "failed", error: acpSettingsError("process", "settings_session_unavailable", "Devin session is not available", true) };
     }

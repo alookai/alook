@@ -34,6 +34,27 @@ const MODEL_LIST_OUTPUT_MAX_BYTES = 1024 * 1024;
 const MODEL_LIST_MAX = RUNTIME_MODEL_CATALOG_MAX;
 const MODEL_EFFORT_MAX = 16;
 const CODEX_SAFE_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const MAX_TRACKED_THREAD_MODELS = 512;
+const lastKnownThreadModel = new Map<string, string>();
+
+function threadModelKey(codexHomeRoot: string, threadId: string): string {
+  return `${codexHomeRoot}\0${threadId}`;
+}
+
+function rememberThreadModel(codexHomeRoot: string | null, threadId: string | null, model: string | undefined): void {
+  if (!codexHomeRoot || !threadId || !model) return;
+  const key = threadModelKey(codexHomeRoot, threadId);
+  lastKnownThreadModel.delete(key);
+  lastKnownThreadModel.set(key, model);
+  if (lastKnownThreadModel.size > MAX_TRACKED_THREAD_MODELS) {
+    const oldest = lastKnownThreadModel.keys().next().value;
+    if (oldest !== undefined) lastKnownThreadModel.delete(oldest);
+  }
+}
+
+function knownThreadModel(codexHomeRoot: string | null, threadId: string | undefined): string | undefined {
+  return codexHomeRoot && threadId ? lastKnownThreadModel.get(threadModelKey(codexHomeRoot, threadId)) : undefined;
+}
 
 function findIncludeOnlyBracketInInlineTable(text: string, openBraceIndex: number): number {
   if (text[openBraceIndex] !== "{") return -1;
@@ -212,6 +233,7 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
    */
   private pendingInitialPrompt: string | null = null;
   private requestedSessionId?: string;
+  private requestedModel?: string;
   private pendingInitialInputs: readonly InputReference[] = [];
   private readonly pendingInputs = new Map<number, { inputs: readonly InputReference[]; steer: boolean; settled?: boolean }>();
   private readonly pendingSettingsUpdates = new Map<number, {
@@ -422,6 +444,7 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
       );
 
       const f = resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig);
+      this.requestedModel = f.model;
       const resuming = Boolean(ctx.config.sessionId);
       const freshParams: Record<string, unknown> = {
         cwd: ctx.workingDirectory,
@@ -430,7 +453,6 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
         sandbox_mode: "danger-full-access",
         experimentalRawEvents: true,
       };
-      if (f.model) freshParams.model = f.model;
       const threadConfig = buildCodexThreadConfig(
         injectedEnv,
         codexHomeRoot,
@@ -443,10 +465,16 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
       if (trimmedAppend) freshParams.developerInstructions = trimmedAppend;
 
       if (resuming) {
-        proc.stdin?.write(
-          jsonRpcRequest("thread/resume", { ...freshParams, threadId: ctx.config.sessionId, excludeTurns: true }, this.nextRequestId()) + "\n",
-        );
+        const priorModel = knownThreadModel(codexHomeRoot, ctx.config.sessionId);
+        const resumeParams: Record<string, unknown> = {
+          ...freshParams,
+          threadId: ctx.config.sessionId,
+          excludeTurns: true,
+        };
+        if (f.model && priorModel !== f.model) resumeParams.model = f.model;
+        proc.stdin?.write(jsonRpcRequest("thread/resume", resumeParams, this.nextRequestId()) + "\n");
       } else {
+        if (f.model) freshParams.model = f.model;
         proc.stdin?.write(jsonRpcRequest("thread/start", freshParams, this.nextRequestId()) + "\n");
       }
       this.requestAccountQuotaSnapshot();
@@ -479,12 +507,23 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
       }
     }
     for (const event of events) {
+      if (event.kind === "configuration_observed" && event.observation.model) {
+        rememberThreadModel(this.codexHomeRoot, this.eventNormalizer.currentSessionId, event.observation.model);
+        continue;
+      }
+      if (event.kind === "model_observed" && event.observation.model) {
+        rememberThreadModel(this.codexHomeRoot, this.eventNormalizer.currentSessionId, event.observation.model);
+        continue;
+      }
       if (event.kind !== "session_init") continue;
       if (this.requestedSessionId && event.sessionId !== this.requestedSessionId) {
         this.pendingInitialPrompt = null;
         return [{ kind: "error", code: "reset_required", scope: "session", message: "Codex did not restore the requested thread" }];
       }
       event.acquisition = { status: this.requestedSessionId ? "resumed" : "created", evidence: "native_api" };
+      if (this.requestedModel && !knownThreadModel(this.codexHomeRoot, event.sessionId)) {
+        rememberThreadModel(this.codexHomeRoot, event.sessionId, this.requestedModel);
+      }
     }
     if (this.pendingInitialPrompt !== null && events.some((event) => event.kind === "session_init")) {
       const threadId = this.eventNormalizer.currentSessionId;
@@ -497,6 +536,7 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
   }
 
   updateSettings(input: RuntimeSettingsUpdate): Promise<RuntimeSettingsUpdateResult> {
+    if (input.model !== undefined) return Promise.resolve({ status: "unsupported" });
     const threadId = this.eventNormalizer.currentSessionId;
     const stdin = this.proc?.stdin;
     if (!threadId || !stdin || stdin.destroyed || stdin.writableEnded || stdin.writable === false) {

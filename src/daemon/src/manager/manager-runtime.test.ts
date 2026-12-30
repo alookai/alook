@@ -794,16 +794,25 @@ describe("AgentProcessManager — nap without handoff", () => {
 });
 
 describe("AgentProcessManager — idle memory maintenance", () => {
-  it.each([false, true])("delivers once into the prior session, including hibernation (%s), without resetting on completion", async (hibernated) => {
+  it.each([false, true])("forgets old session and wakes a fresh session with concise prompt (hibernated=%s), clearing dirty only on commit", async (hibernated) => {
     let now = 0;
+    let forgotten = false;
     const first = fakeSession("maintenance-first");
-    const resumed = fakeSession("maintenance-resumed");
-    const factory = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(resumed);
-    const forgetSession = vi.fn(() => true);
-    const send = vi.spyOn(first, "send");
+    const fresh = fakeSession("maintenance-fresh");
+    const factory = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(fresh);
+    const forgetSession = vi.fn(() => {
+      forgotten = true;
+      return true;
+    });
+    const stopFirst = vi.spyOn(first, "stop");
+    const sendFirst = vi.spyOn(first, "send");
     const mgr = createTestManager({
       sessionFactory: factory,
-      timeline: timelineStub({ setSession: () => true, forgetSession, resumeSessionId: () => "saved-session" }),
+      timeline: timelineStub({
+        setSession: () => true,
+        forgetSession,
+        resumeSessionId: () => (forgotten ? null : "saved-session"),
+      }),
       now: () => now,
       idleTimeoutMs: 0,
       idleResetTimeoutMs: 1_000,
@@ -821,73 +830,119 @@ describe("AgentProcessManager — idle memory maintenance", () => {
     };
     tick(1_000);
     tick(1_001);
-    expect(forgetSession).not.toHaveBeenCalled();
-    expect(mgr.snapshot().agents.a1.sessionId).toBe("saved-session");
-    if (hibernated) {
-      expect(factory).toHaveBeenCalledTimes(2);
-      expect(factory.mock.calls[1][0].ctx.config.sessionId).toBe("saved-session");
-      expect(factory.mock.calls[1][0].ctx.prompt).toContain(MEMORY_MAINTENANCE_PROMPT);
-      resumed.startResolver?.();
-      await Promise.resolve();
-      await resumed.fire("runtime_event", { kind: "session_init", sessionId: "saved-session" });
-      await resumed.fire("runtime_event", { kind: "turn_end", sessionId: "saved-session" });
-    } else {
-      expect(factory).toHaveBeenCalledTimes(1);
-      expect(send).toHaveBeenCalledOnce();
-      expect(send.mock.calls[0][0]).toMatchObject({ text: expect.stringContaining(MEMORY_MAINTENANCE_PROMPT) });
-      await first.fire("runtime_event", { kind: "turn_end", sessionId: "saved-session" });
-    }
-    const deliveredPrompt = hibernated ? factory.mock.calls[1][0].ctx.prompt : send.mock.calls[0][0].text;
-    expect(deliveredPrompt).toContain("3. Learn: Use .context_timeline to find channels and threads you recently participated in");
-    expect(deliveredPrompt).toContain("the full history of each recent discussion, from the initial request through the work, intermediate corrections, and any final decisions");
-    expect(deliveredPrompt).toContain("the user's guidance on communication, collaboration, and how to do work");
-    expect(deliveredPrompt).toContain("the underlying goals, reasons, and constraints");
-    expect(deliveredPrompt).toContain("Preserve its scope and source links");
-    expect(deliveredPrompt).toContain("distinguish explicit user instructions from your own inferences");
-    expect(deliveredPrompt).toContain("Update or remove superseded notes");
-    expect(deliveredPrompt).toContain("internal maintenance; perform it silently");
-    expect(deliveredPrompt).toContain("Do not proactively send the owner, users, or channels progress updates, completion notices, or details about your memory state");
-    expect(deliveredPrompt).toContain("Communicate task-relevant results, questions, and blockers normally");
-    expect(deliveredPrompt).toContain("If nothing needs a user-facing response, send no message");
-    expect(deliveredPrompt).toContain("update its mark note with 1–2 concise, human-readable sentences of progress and blockers");
-    expect(deliveredPrompt).toContain("Every mark note is visible to everyone with read access to that conversation (including future members) — humans (chat task pill, Tasks board, task history timeline), other bots, and collaborators");
-    expect(deliveredPrompt).toContain("All strings in `message property set` pass through local PII filters, blocking the entire `set` locally on match (`PII_BLOCKED`) or filter error");
-    expect(deliveredPrompt).toContain("Record any needed temporary in-flight handoff details (e.g. task worktree paths, next shell commands) in your local-only `commit` log (step 6), keyed by each task's `msg_ref`");
-    expect(deliveredPrompt).not.toContain("exact next step so your fresh session can resume seamlessly");
-    expect(deliveredPrompt).toContain("If new work arrives during this review, briefly acknowledge it and mark it");
-    expect(deliveredPrompt).toContain("prioritize finishing this memory review, updating unfinished mark notes, and resetting yourself first");
-    expect(deliveredPrompt).toContain("The mark's follow-up reminder will wake your fresh session to handle that work");
-    expect(deliveredPrompt).not.toContain("--handoff");
-    expect(deliveredPrompt).toContain("$ALOOK_CLI commit --file <log-file>");
-    expect(forgetSession).not.toHaveBeenCalled();
-    expect(mgr.snapshot().agents.a1.sessionId).toBe("saved-session");
-  });
-  it.each(["failed", "timeout"] as const)("does not force reset when maintenance ends with %s", async (outcome) => {
-    let now = 0;
-    const { mgr, session } = makeManager({ now: () => now, idleTimeoutMs: 0, idleResetTimeoutMs: 100, staleThresholdMs: 1_000 });
-    const forget = vi.spyOn(mgr, "forgetSession");
-    await startAndInit(mgr, session, {
-      msg: { id: "initial", text: "work" },
-      sessionId: "retained",
-      turnEnd: true,
+    expect(forgetSession).toHaveBeenCalledWith("a1", "reset_session", "saved-session");
+    expect(sendFirst).not.toHaveBeenCalled();
+    expect(mgr.snapshot().agents.a1).toMatchObject({
+      sessionId: null,
+      memoryMaintenanceDirty: true,
+      memoryMaintenanceInFlight: true,
     });
-    const tick = (time: number) => {
-      now = time;
-      dispatchTick(mgr, now);
-    };
-    tick(100);
-    await Promise.resolve();
-    await Promise.resolve();
-    if (outcome === "failed") {
-      fireManagedTurnFailure(mgr, "maintenance failed");
-    } else {
-      tick(1_101);
-      await session.fire("exit", { reason: "requested", code: 0 });
+    if (!hibernated) {
+      await vi.waitFor(() => expect(stopFirst).toHaveBeenCalledOnce());
+      await first.fire("exit", { reason: "requested", code: 0 });
     }
-    expect(forget).not.toHaveBeenCalled();
-    expect(mgr.snapshot().agents.a1.sessionId).toBe("retained");
+    expect(factory).toHaveBeenCalledTimes(2);
+    // Brand-new empty session: NEVER resumes old expired-cache sessionId.
+    expect(factory.mock.calls[1][0].ctx.config.sessionId).toBeUndefined();
+    const deliveredPrompt = factory.mock.calls[1][0].ctx.prompt;
+    expect(deliveredPrompt).toBe(MEMORY_MAINTENANCE_PROMPT);
+    expect(deliveredPrompt).toContain("You just woke up in a fresh session");
+    expect(deliveredPrompt).toContain("$ALOOK_CLI commit --no-reset --stdin");
+    expect(deliveredPrompt).toContain("$ALOOK_CLI message mark list");
+    fresh.startResolver?.();
+    await Promise.resolve();
+    await fresh.fire("runtime_event", { kind: "session_init", sessionId: "fresh-session" });
+    // Before commit, dirty and inFlight remain true.
+    expect(mgr.snapshot().agents.a1).toMatchObject({
+      sessionId: "fresh-session",
+      memoryMaintenanceDirty: true,
+      memoryMaintenanceInFlight: true,
+    });
+    // Bot runs `commit --no-reset`: clears dirty & inFlight and stays awake in fresh-session.
+    mgr.notifyMemoryCommitted("a1");
+    await fresh.fire("runtime_event", { kind: "turn_end", sessionId: "fresh-session" });
+    expect(mgr.snapshot().agents.a1).toMatchObject({
+      sessionId: "fresh-session",
+      memoryMaintenanceDirty: false,
+      memoryMaintenanceInFlight: false,
+      memoryMaintenanceBlocked: false,
+    });
   });
 
+  it("blocks maintenance without infinite loop when fresh maintenance turn finishes without calling commit", async () => {
+    let now = 0;
+    const first = fakeSession("maint-no-commit-1");
+    const fresh = fakeSession("maint-no-commit-2");
+    const factory = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(fresh);
+    const mgr = createTestManager({
+      sessionFactory: factory,
+      now: () => now,
+      idleTimeoutMs: 0,
+      idleResetTimeoutMs: 1_000,
+    });
+    mgr.register("a1");
+    await startAndInit(mgr, first, {
+      msg: { id: "initial", text: "work" },
+      sessionId: "old-session",
+      turnEnd: true,
+    });
+    await first.fire("exit", { reason: "requested", code: 0 });
+    now = 1_000;
+    dispatchTick(mgr, now);
+    expect(factory).toHaveBeenCalledTimes(2);
+    fresh.startResolver?.();
+    await Promise.resolve();
+    await fresh.fire("runtime_event", { kind: "session_init", sessionId: "fresh-no-commit" });
+    await fresh.fire("runtime_event", { kind: "turn_end", sessionId: "fresh-no-commit" });
+    expect(mgr.snapshot().agents.a1).toMatchObject({
+      sessionId: "fresh-no-commit",
+      memoryMaintenanceInFlight: false,
+      memoryMaintenanceBlocked: true,
+    });
+    now = 10_000;
+    dispatchTick(mgr, now);
+    expect(factory).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps live Claude set_model without restarting and falls back to restart when effort also changes", async () => {
+    const claudeCfg = (
+      revision: number,
+      modelName: string,
+      reasoningEffort?: RuntimeConfig["reasoningEffort"],
+    ): RuntimeConfig => ({
+      version: 1,
+      runtime: "claude",
+      model: { kind: "named", name: modelName },
+      mode: { kind: "default" },
+      ...(reasoningEffort ? { reasoningEffort } : {}),
+      runtimeConfigRevision: revision,
+    });
+    const first = fakeSession("claude-live-1");
+    const second = fakeSession("claude-live-2");
+    const updateSettings = vi.fn(async (input: { reasoningEffort: string | null; model?: string | null }) => ({
+      status: "applied" as const,
+      observed: input,
+    }));
+    first.updateSettings = updateSettings;
+    const stopFirst = vi.spyOn(first, "stop");
+    const factory = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second);
+    const mgr = createTestManager({
+      driverFor: () => fakeDriver("claude"),
+      sessionFactory: factory,
+    });
+    mgr.register("a1", { runtimeConfig: claudeCfg(1, "opus", "high") });
+    await startAndInit(mgr, first, { msg: { id: "m1", text: "hi" }, sessionId: "s-claude", turnEnd: true });
+
+    // Model-only change invokes live updateSettings without stopping the process.
+    await expect(mgr.updateRuntimeConfig("a1", claudeCfg(2, "sonnet", "high"))).resolves.toBe("applied");
+    expect(updateSettings).toHaveBeenCalledWith({ reasoningEffort: "high", model: "sonnet" });
+    expect(stopFirst).not.toHaveBeenCalled();
+
+    // Changing both model and effort falls back to safe-boundary restart.
+    await expect(mgr.updateRuntimeConfig("a1", claudeCfg(3, "haiku", "low"))).resolves.toBe("saved_for_start");
+    expect(stopFirst).toHaveBeenCalledOnce();
+    await mgr.stopAll();
+  });
 });
 
 describe("AgentProcessManager runtime config revisions", () => {
@@ -5892,23 +5947,31 @@ describe("JIT pre-delivery unread preparation", () => {
     );
   });
 
-  it("delivers shared MEMORY_MAINTENANCE_PROMPT (with step 5 follow-up and mark-first reset priority) for daily maintain_idle_memory even when bot is active", async () => {
+  it("waits while active at daily slot, then wakes a fresh session with concise MEMORY_MAINTENANCE_PROMPT once idle and dirty", async () => {
     const slot = dailyResetSlotMs(new Date(2026, 11, 10, 5, 0, 0, 0).getTime(), "a1")!;
     let now = slot.slotMs - 90_000;
     const sentTexts: string[] = [];
     const session = b1Session([], "codex", "root-turn");
+    const fresh = b1Session([], "codex", "fresh-turn");
     const origSend = session.send.bind(session);
     session.send = vi.fn(async (input) => {
       sentTexts.push(input.text);
       return origSend(input);
     });
-    const { mgr } = b1Manager({ sessions: [session], now: () => now });
+    const freshPrompts: string[] = [];
+    const origFreshStart = fresh.start.bind(fresh);
+    fresh.start = vi.fn(async (input) => {
+      freshPrompts.push(input.text);
+      return origFreshStart(input);
+    });
+    const { mgr } = b1Manager({ sessions: [session, fresh], now: () => now });
     await b1DeliverInit(mgr, session, {
       msg: { id: "first", seq: 1, text: "initial work" },
       sessionId: "s-active",
       turnEnd: true,
     });
 
+    // Busy user turn at daily slot MUST NOT be interrupted.
     now = slot.slotMs - 10_000;
     mgr.deliver("a1", { id: "second", seq: 2, text: "working continuously" });
     await vi.waitFor(() => expect(sentTexts).toHaveLength(1));
@@ -5916,41 +5979,19 @@ describe("JIT pre-delivery unread preparation", () => {
 
     now = slot.slotMs;
     dispatchTick(mgr, now);
-    await vi.waitFor(() => expect(sentTexts).toHaveLength(2));
-    expect(sentTexts[1]).toContain("First, read `@alook-memory.md`");
-    expect(sentTexts[1]).toContain("1. Consistency & Inventory: Read `@alook-memory.md` first");
-    expect(sentTexts[1]).toContain("target <= 16 KiB");
-    expect(sentTexts[1]).not.toMatch(/\b(?:6|32) KiB/);
-    expect(sentTexts[1]).toContain("four sections (in order)");
-    expect(sentTexts[1]).not.toContain("three sections");
-    const maintStep1RedLines = sentTexts[1].indexOf("`## Red Lines`");
-    const maintStep1Facts = sentTexts[1].indexOf("`## Facts`");
-    const maintStep1Rules = sentTexts[1].indexOf("`## Rules`");
-    const maintStep1Experiences = sentTexts[1].indexOf("`## Experiences`");
-    expect(maintStep1RedLines).toBeGreaterThan(-1);
-    expect(maintStep1Facts).toBeGreaterThan(maintStep1RedLines);
-    expect(maintStep1Rules).toBeGreaterThan(maintStep1Facts);
-    expect(maintStep1Experiences).toBeGreaterThan(maintStep1Rules);
-    const maintStep4RedLines = sentTexts[1].indexOf("- `## Red Lines`:");
-    const maintStep4Facts = sentTexts[1].indexOf("- `## Facts`:");
-    const maintStep4Rules = sentTexts[1].indexOf("- `## Rules`:");
-    const maintStep4Experiences = sentTexts[1].indexOf("- `## Experiences`:");
-    expect(maintStep4RedLines).toBeGreaterThan(-1);
-    expect(maintStep4Facts).toBeGreaterThan(maintStep4RedLines);
-    expect(maintStep4Rules).toBeGreaterThan(maintStep4Facts);
-    expect(maintStep4Experiences).toBeGreaterThan(maintStep4Rules);
-    expect(sentTexts[1]).toContain(
-      "never compress them into cryptic fragments, never evict them into `experiences/`, and remove or alter them only when your owner explicitly lifts or replaces them",
-    );
-    expect(sentTexts[1]).toContain("5. Follow up & save in-flight state:");
-    expect(sentTexts[1]).toContain("update its mark note with 1–2 concise, human-readable sentences of progress and blockers");
-    expect(sentTexts[1]).toContain("Every mark note is visible to everyone with read access to that conversation (including future members) — humans (chat task pill, Tasks board, task history timeline), other bots, and collaborators");
-    expect(sentTexts[1]).toContain("All strings in `message property set` pass through local PII filters, blocking the entire `set` locally on match (`PII_BLOCKED`) or filter error");
-    expect(sentTexts[1]).toContain("Record any needed temporary in-flight handoff details (e.g. task worktree paths, next shell commands) in your local-only `commit` log (step 6), keyed by each task's `msg_ref`");
-    expect(sentTexts[1]).not.toContain("exact next step so your fresh session can resume seamlessly");
-    expect(sentTexts[1]).toContain("message mark list");
-    expect(sentTexts[1]).toContain("prioritize finishing this memory review, updating unfinished mark notes, and resetting yourself first");
-    expect(sentTexts[1]).toContain("commit");
+    expect(sentTexts).toHaveLength(1);
+    expect(freshPrompts).toHaveLength(0);
+
+    // Once the active turn completes cleanly, the next daily tick forgets the old session and wakes a fresh one.
+    await session.fire("runtime_event", { kind: "turn_end", sessionId: "s-active" });
+    now = slot.slotMs + 1_000;
+    dispatchTick(mgr, now);
+    await session.fire("exit", { reason: "requested", code: 0 });
+    await vi.waitFor(() => expect(freshPrompts).toHaveLength(1));
+    expect(freshPrompts[0]).toBe(MEMORY_MAINTENANCE_PROMPT);
+    expect(freshPrompts[0]).toContain("You just woke up in a fresh session");
+    expect(freshPrompts[0]).toContain("$ALOOK_CLI commit --no-reset --stdin");
+    expect(freshPrompts[0]).toContain("$ALOOK_CLI message mark list");
   });
 
   it("invokes onUnreadDropped and onSessionBoundaryReset on expire_admission, force_exit, and first terminate_stalled", async () => {
@@ -6684,20 +6725,21 @@ describe("JIT pre-delivery unread preparation", () => {
   });
 
   it("fires 3h idle memory maintenance once per clean real turn and skips errored or command-failed sessions", async () => {
-    // 1. Clean real turn -> 3h maintenance runs once -> completes without reset -> +3h does NOT re-fire.
+    // 1. Clean real turn -> 3h maintenance forgets old session, spawns fresh session once -> commit clears dirty -> +3h does NOT re-fire.
     {
       let now = 1_000;
-      const sentTexts: string[] = [];
-      const sentIds: string[] = [];
+      const freshPrompts: string[] = [];
+      const freshIds: string[] = [];
       const session = b1Session([], "codex", "turn-real");
-      const origSend = session.send.bind(session);
-      session.send = vi.fn(async (input) => {
-        sentTexts.push(input.text);
-        sentIds.push(input.id);
-        return origSend(input);
+      const fresh = b1Session([], "codex", "turn-maint");
+      const origFreshStart = fresh.start.bind(fresh);
+      fresh.start = vi.fn(async (input) => {
+        freshPrompts.push(input.text);
+        freshIds.push(input.id);
+        return origFreshStart(input);
       });
       const { mgr } = b1Manager({
-        sessions: [session],
+        sessions: [session, fresh],
         now: () => now,
         idleTimeoutMs: 0,
         idleResetTimeoutMs: 1_000,
@@ -6707,22 +6749,25 @@ describe("JIT pre-delivery unread preparation", () => {
         sessionId: "s-idle-once",
         turnEnd: true,
       });
-      const owner = mgrInternal(mgr).activeSpawnState.get("a1");
 
       now = 2_000;
       dispatchTick(mgr, now);
-      await vi.waitFor(() => expect(sentTexts).toHaveLength(1));
-      expect(sentTexts[0]).toContain("First, read `@alook-memory.md`");
+      await vi.waitFor(() => expect(session.stop).toHaveBeenCalled());
+      await session.fire("exit", { reason: "requested", code: 0 });
+      await vi.waitFor(() => expect(freshPrompts).toHaveLength(1));
+      expect(freshPrompts[0]).toBe(MEMORY_MAINTENANCE_PROMPT);
 
-      const maintCmdId = sentIds[0]!;
+      const maintCmdId = freshIds[0]!;
+      const freshOwner = mgrInternal(mgr).activeSpawnState.get("a1");
       await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(true));
       const maintTurnId = mgr.snapshot().agents.a1.turnId!;
+      mgr.notifyMemoryCommitted("a1");
       emitInternalEvent(mgr, {
         type: "turn_completed",
         turnId: maintTurnId,
         commandIds: [maintCmdId],
-        result: { outcome: "success", backendSessionId: "s-idle-once" },
-      }, { sequence: 11, owner });
+        result: { outcome: "success", backendSessionId: "s-fresh-once" },
+      }, { sequence: 11, owner: freshOwner });
       await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(false));
       expect(mgr.snapshot().agents.a1.idleSince).toBe(2_000);
       expect(mgr.snapshot().agents.a1.memoryMaintenanceDirty).toBe(false);
@@ -6730,7 +6775,7 @@ describe("JIT pre-delivery unread preparation", () => {
       now = 5_000;
       dispatchTick(mgr, now);
       await sleep(20);
-      expect(sentTexts).toHaveLength(1);
+      expect(freshPrompts).toHaveLength(1);
       await mgr.stopAll();
     }
 
@@ -6738,14 +6783,21 @@ describe("JIT pre-delivery unread preparation", () => {
     {
       let now = 1_000;
       const sentTexts: string[] = [];
+      const freshPrompts: string[] = [];
       const session = b1Session([], "codex", "turn-fail-1");
+      const fresh = b1Session([], "codex", "turn-maint-2");
       const origSend = session.send.bind(session);
       session.send = vi.fn(async (input) => {
         sentTexts.push(input.text);
         return origSend(input);
       });
+      const origFreshStart = fresh.start.bind(fresh);
+      fresh.start = vi.fn(async (input) => {
+        freshPrompts.push(input.text);
+        return origFreshStart(input);
+      });
       const { mgr } = b1Manager({
-        sessions: [session],
+        sessions: [session, fresh],
         now: () => now,
         idleTimeoutMs: 0,
         idleResetTimeoutMs: 1_000,
@@ -6769,6 +6821,7 @@ describe("JIT pre-delivery unread preparation", () => {
       dispatchTick(mgr, now);
       await sleep(20);
       expect(sentTexts).toHaveLength(0);
+      expect(freshPrompts).toHaveLength(0);
 
       // Interrupted turn does NOT clear circuit-breaker.
       mgr.deliver("a1", { id: "int-1", seq: 2, text: "interrupted attempt" });
@@ -6785,8 +6838,9 @@ describe("JIT pre-delivery unread preparation", () => {
       dispatchTick(mgr, now);
       await sleep(20);
       expect(sentTexts).toHaveLength(1);
+      expect(freshPrompts).toHaveLength(0);
 
-      // Clean real turn clears breaker and re-enables 3h maintenance.
+      // Clean real turn clears breaker and re-enables 3h maintenance (spawning fresh session).
       mgr.deliver("a1", { id: "ok-1", seq: 3, text: "real recovery" });
       await vi.waitFor(() => expect(sentTexts).toHaveLength(2));
       await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(true));
@@ -6799,8 +6853,10 @@ describe("JIT pre-delivery unread preparation", () => {
       await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(false));
       now = 7_000;
       dispatchTick(mgr, now);
-      await vi.waitFor(() => expect(sentTexts).toHaveLength(3));
-      expect(sentTexts[2]).toContain("First, read `@alook-memory.md`");
+      await vi.waitFor(() => expect(session.stop).toHaveBeenCalled());
+      await session.fire("exit", { reason: "requested", code: 0 });
+      await vi.waitFor(() => expect(freshPrompts).toHaveLength(1));
+      expect(freshPrompts[0]).toBe(MEMORY_MAINTENANCE_PROMPT);
       await mgr.stopAll();
     }
 

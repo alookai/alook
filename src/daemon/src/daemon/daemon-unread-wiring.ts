@@ -127,6 +127,7 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
         if (!deps.timeline.recordCommit(agentId, entry.no)) {
           throw new Error(`commit: record ${entry.no} saved, but timeline write failed; session not reset`);
         }
+        manager.notifyMemoryCommitted(agentId);
         return {
           no: entry.no,
           reset: entry.reset,

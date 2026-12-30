@@ -2,10 +2,17 @@ import type {
   BackendAdapter, EncodeMessageOptions, AdapterLaunchContext, AdapterEvent, LaneInterruptInput, RuntimeLane,
   RuntimeLaneOpenOptions, SpawnedProcess, SpawnedProcessHandle, ProbeResult,
 } from "../../internal/adapter.js";
-import type { RuntimeReasoningCatalog } from "../../contract.js";
+import type {
+  AgentDriverError,
+  RuntimeReasoningCatalog,
+  RuntimeSettingsUpdate,
+  RuntimeSettingsUpdateResult,
+} from "../../contract.js";
 import { randomUUID } from "node:crypto";
 import { createProcessLane } from "../../controller/process-host.js";
 import { prepareCliTransport } from "../../internal/cli-transport.js";
+import { scrubDriverErrorMessage } from "../../internal/errors.js";
+import { tryParseJsonLine } from "../../internal/utils.js";
 import { buildClaudeProviderIsolationEnv } from "./provider-isolation.js";
 import {
   buildClaudeArgs,
@@ -20,6 +27,7 @@ import {
   resolveClaudeCommand,
   resolveSpawnSpec,
   SAFE_EFFORT_ARG_RE,
+  SAFE_MODEL_ARG_RE,
 } from "../../internal/probe.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
@@ -28,6 +36,7 @@ import { discoverClaudeRecentContext } from "./recent-context.js";
 
 const CLAUDE_SUGGESTED_MODELS = ["opus", "sonnet", "haiku"] as const;
 const CLAUDE_EFFORT_OPTIONS_MAX = 16;
+const SETTINGS_UPDATE_TIMEOUT_MS = 5_000;
 const EFFORT_OPTION_START_RE = /^\s*(?:-[A-Za-z],\s*)?--effort(?:\s|=|$)/;
 const NEXT_OPTION_RE = /^\s+-/;
 
@@ -108,6 +117,15 @@ export class ClaudeDriver implements BackendAdapter {
 
   private readonly turnProtocol = new ClaudeTurnProtocol();
   private readonly eventNormalizer = new ClaudeEventNormalizer(this.turnProtocol);
+  private proc: SpawnedProcess["process"] | null = null;
+  private compacting = false;
+  private currentReasoningEffort: string | null = null;
+  private readonly pendingSettingsUpdates = new Map<string, {
+    model: string | null;
+    reasoningEffort: string | null;
+    resolve(result: RuntimeSettingsUpdateResult): void;
+    timer: ReturnType<typeof setTimeout>;
+  }>();
   private pendingInterrupt?: { input: LaneInterruptInput; process: SpawnedProcessHandle };
   private readonly geteuid?: () => number;
   private readonly platform: NodeJS.Platform;
@@ -128,6 +146,7 @@ export class ClaudeDriver implements BackendAdapter {
 
   beginTurn(): string {
     this.pendingInterrupt = undefined;
+    this.compacting = false;
     const receipt = this.turnProtocol.beginTurn();
     this.eventNormalizer.beginTurn();
     return receipt;
@@ -196,7 +215,10 @@ export class ClaudeDriver implements BackendAdapter {
     // Both branches feed the chosen path through `resolveSpawnSpec`'s override
     // slot, whose "already looks like a path → don't re-resolve" rule keeps us
     // from PATH-probing a path `resolveClaudeCommand` just resolved.
-    const override = resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig).command?.trim();
+    const launchFields = resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig);
+    this.compacting = false;
+    this.currentReasoningEffort = launchFields.reasoningEffort ?? null;
+    const override = launchFields.command?.trim();
     const claudeCommand = override || resolveClaudeCommand() || "claude";
     const probeSpec = resolveSpawnSpec("claude", [], claudeCommand);
     const appendPrompt = ctx.instructionDelivery === "append_only" ? ctx.standingPrompt.trim() : "";
@@ -208,6 +230,14 @@ export class ClaudeDriver implements BackendAdapter {
       cwd: ctx.workingDirectory,
       env: spawnEnv,
       shell: probeSpec.shell,
+    });
+    this.proc = proc;
+    proc.once?.("exit", () => {
+      this.compacting = false;
+      this.failPendingSettingsUpdates(
+        "settings_process_exited",
+        "Claude exited before acknowledging the settings update",
+      );
     });
 
     const promptText = appendPrompt && !useArgvAppend && !ctx.config.sessionId
@@ -225,12 +255,143 @@ export class ClaudeDriver implements BackendAdapter {
   }
 
   normalizeLine(line: string): AdapterEvent[] {
+    if (this.consumeControlResponse(line)) return [];
     const events = this.eventNormalizer.normalizeLine(line);
     for (const event of events) {
-      if (event.kind === "session_init") event.acquisition = { status: this.requestedSessionId ? "resumed" : "created", evidence: "native_protocol" };
+      if (event.kind === "session_init") {
+        event.acquisition = { status: this.requestedSessionId ? "resumed" : "created", evidence: "native_protocol" };
+      } else if (event.kind === "compaction_started") {
+        this.compacting = true;
+      } else if (event.kind === "compaction_finished" || event.kind === "turn_end") {
+        this.compacting = false;
+      }
+    }
+    if (this.compacting) {
+      const parsed = tryParseJsonLine(line) as { type?: unknown; parent_tool_use_id?: unknown } | null;
+      if (parsed?.type === "result" && !parsed.parent_tool_use_id) {
+        this.compacting = false;
+      }
     }
     this.flushPendingInterrupt();
     return events;
+  }
+
+  updateSettings(input: RuntimeSettingsUpdate): Promise<RuntimeSettingsUpdateResult> {
+    if (input.model === undefined || input.reasoningEffort !== this.currentReasoningEffort) {
+      return Promise.resolve({ status: "unsupported" });
+    }
+    if (input.model !== null && !SAFE_MODEL_ARG_RE.test(input.model)) {
+      return Promise.resolve({
+        status: "failed",
+        error: this.settingsError("configuration", "invalid_model", "Invalid Claude model identifier", false),
+      });
+    }
+    const stdin = this.proc?.stdin;
+    if (!stdin || stdin.destroyed || stdin.writableEnded || stdin.writable === false) {
+      return Promise.resolve({
+        status: "failed",
+        error: this.settingsError(
+          "process",
+          "settings_session_unavailable",
+          "Claude session is not available for a settings update",
+          true,
+        ),
+      });
+    }
+    const requestId = randomUUID();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (!this.pendingSettingsUpdates.delete(requestId)) return;
+        resolve({
+          status: "failed",
+          error: this.settingsError(
+            "timeout",
+            "settings_update_timeout",
+            "Claude did not acknowledge the set_model request before the deadline",
+            true,
+          ),
+        });
+      }, SETTINGS_UPDATE_TIMEOUT_MS);
+      timer.unref?.();
+      this.pendingSettingsUpdates.set(requestId, {
+        model: input.model ?? null,
+        reasoningEffort: input.reasoningEffort,
+        resolve,
+        timer,
+      });
+      try {
+        stdin.write(JSON.stringify({
+          type: "control_request",
+          request_id: requestId,
+          request: {
+            subtype: "set_model",
+            ...(input.model ? { model: input.model } : {}),
+          },
+        }) + "\n");
+      } catch (error) {
+        clearTimeout(timer);
+        this.pendingSettingsUpdates.delete(requestId);
+        resolve({
+          status: "failed",
+          error: this.settingsError("process", "settings_update_write_failed", String(error), true),
+        });
+      }
+    });
+  }
+
+  private consumeControlResponse(line: string): boolean {
+    const record = tryParseJsonLine(line) as Record<string, unknown> | null;
+    if (!record || record.type !== "control_response") return false;
+    const response = record.response;
+    if (!response || typeof response !== "object") return false;
+    const res = response as Record<string, unknown>;
+    if (typeof res.request_id !== "string") return false;
+    const pending = this.pendingSettingsUpdates.get(res.request_id);
+    if (!pending) return false;
+    clearTimeout(pending.timer);
+    this.pendingSettingsUpdates.delete(res.request_id);
+    if (res.subtype === "success") {
+      pending.resolve({
+        status: "applied",
+        observed: { reasoningEffort: pending.reasoningEffort, model: pending.model },
+      });
+      return true;
+    }
+    const message = typeof res.error === "string" && res.error.trim()
+      ? res.error.trim()
+      : "Claude rejected the set_model control request";
+    if (/unknown.*subtype|unsupported|not\s+supported/i.test(message)) {
+      pending.resolve({
+        status: "unsupported",
+        error: this.settingsError("protocol", "settings_update_unsupported", message, false),
+      });
+    } else {
+      pending.resolve({
+        status: "failed",
+        error: this.settingsError("protocol", "settings_update_rejected", message, true),
+      });
+    }
+    return true;
+  }
+
+  private settingsError(
+    category: AgentDriverError["category"],
+    code: string,
+    message: string,
+    retryable: boolean,
+  ): AgentDriverError {
+    return { category, code, message: scrubDriverErrorMessage(message), retryable };
+  }
+
+  private failPendingSettingsUpdates(code: string, message: string): void {
+    for (const [id, pending] of this.pendingSettingsUpdates) {
+      clearTimeout(pending.timer);
+      this.pendingSettingsUpdates.delete(id);
+      pending.resolve({
+        status: "failed",
+        error: this.settingsError("process", code, message, true),
+      });
+    }
   }
 
   get currentSessionId(): string | null {
@@ -280,11 +441,14 @@ export class ClaudeDriver implements BackendAdapter {
     const uuid = opts?.mode === "idle"
       ? this.turnProtocol.rootInputUuid(opts?.inputs)
       : this.turnProtocol.steeringInputUuid(opts?.inputs);
+    const priority = opts?.mode === "busy"
+      ? (this.compacting ? "next" : "now")
+      : undefined;
     return JSON.stringify({
       type: "user",
       message: { role: "user", content: [{ type: "text", text }] },
       uuid,
-      ...(opts?.mode === "busy" ? { priority: "now" } : {}),
+      ...(priority ? { priority } : {}),
       ...(sessionId ? { session_id: sessionId } : {}),
     });
   }

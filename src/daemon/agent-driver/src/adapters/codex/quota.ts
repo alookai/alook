@@ -15,6 +15,7 @@ import { codexAppServerArgs, resolveCodexHomeRootFromEnv } from "./home.js";
 import {
   codexAccountFingerprint,
   getCodexQuotaScopeGeneration,
+  getLiveCodexQuotaSnapshot,
   setObservedCodexAccountEmail,
 } from "./normalizer.js";
 import { mapCodexQuotaSnapshots } from "./telemetry.js";
@@ -74,6 +75,8 @@ export async function readCodexQuota(options: CodexQuotaReadOptions = {}): Promi
     setObservedCodexAccountEmail(codexHome, null);
     return quotaSource(providerKey, `${codexHome}\0unauthorized`).error("unauthorized", false);
   }
+  const liveQuota = getLiveCodexQuotaSnapshot(codexHome);
+  if (liveQuota) return liveQuota;
   const command = resolveCodexCommand(options.command, { ...options.probeDeps, homeDir: home }, platform, options.backend ?? "codex-cli");
   if (!command) return null;
   const spec = resolveSpawnSpec("codex", codexAppServerArgs(env), command, { ...options.probeDeps, homeDir: home }, platform);

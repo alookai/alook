@@ -212,6 +212,32 @@ describe("AccountAutoSwitchCoordinator", () => {
     expect(probeQuota).not.toHaveBeenCalled();
   });
 
+  it("reuses fresh live-pushed Codex quota on active account without spawning a probe subprocess", async () => {
+    const root = makeTmp();
+    let nowMs = 1_000_000;
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    const probeQuota = vi.fn(async () => quotaWithRemaining(88));
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      probeQuota,
+      now: () => nowMs,
+      inactiveTtlMs: 60_000,
+    });
+
+    await coordinator.observeActiveQuota("codex-cli", quotaWithRemaining(64), null);
+    const reused = await coordinator.probeAccount("codex", null);
+    expect(probeQuota).not.toHaveBeenCalled();
+    expect(reused.minRemainingPercent).toBe(64);
+
+    // Explicit force or expired TTL still probes.
+    await coordinator.probeAccount("codex", null, { force: true });
+    expect(probeQuota).toHaveBeenCalledTimes(1);
+
+    nowMs += 61_000;
+    await coordinator.probeAccount("codex", null);
+    expect(probeQuota).toHaveBeenCalledTimes(2);
+  });
+
   it("clears stale Codex quota on applyAccountSwitchedQuota(null)", () => {
     const telemetry = createDaemonTelemetry({
       opts: { runtimeReport: [], sessionFactory: vi.fn() as never },

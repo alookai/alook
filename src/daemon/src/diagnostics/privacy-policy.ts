@@ -186,6 +186,8 @@ const CURRENT_MANAGER_EVENTS = {
   exit: "include",
   tick: "include",
   reset_session: "include",
+  memory_committed: "include",
+  memory_maintenance_aborted: "include",
   begin_reset: "include",
   rewake_after_reset: "include",
   runtime_config_queued: "include",

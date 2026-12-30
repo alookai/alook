@@ -17,6 +17,7 @@ export type ReasoningEffort =
 
 export type RuntimeSettingsUpdate = {
   readonly reasoningEffort: ReasoningEffort | null;
+  readonly model?: string | null;
 };
 
 export type RuntimeSettingsUpdateResult =
