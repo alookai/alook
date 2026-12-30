@@ -5,6 +5,7 @@ import { ConversationActivityContext, ConversationPresentationContext } from "@/
 import { finishAnalyticsTimer, flushAnalyticsEvents, resetAnalyticsFoundationForTests, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { registerLoadedThemePack } from "@/lib/theme/pack-registry-runtime"
 import aiBuildersPack from "@/lib/theme/packs/ai-builders"
+import shipmasPack from "@/lib/theme/packs/shipmas"
 import { createThemeScope, ThemeScopeProvider } from "@/lib/theme/theme-scope"
 import { ConversationSurface } from "./conversation-surface"
 import { PendingSkeletonHostContext } from "@/hooks/use-pending-skeleton-host"
@@ -393,5 +394,54 @@ describe("ConversationSurface", () => {
       rafSpy.mockRestore()
       resetAnalyticsFoundationForTests()
     }
+  })
+
+  it("mounts per-pane MainBackdrop below z-20 inside each split ConversationSurface with unique SVG IDs", () => {
+    registerLoadedThemePack("shipmas", shipmasPack)
+    const scope = createThemeScope({ scopeId: "srv-shipmas", packId: "shipmas", mode: "dark" })
+    const view = render(
+      <ThemeScopeProvider scope={scope} mountPortalHost={false}>
+        <div data-testid="split-primary">
+          <ConversationSurface
+            channelId="ch_primary"
+            subtype="text"
+            header={<header>Primary</header>}
+            bodyOverride={<div>Primary messages</div>}
+            footer={null}
+          />
+        </div>
+        <div data-testid="split-secondary">
+          <ConversationSurface
+            channelId="ch_thread"
+            subtype="thread"
+            embedded
+            header={<header>Thread</header>}
+            bodyOverride={<div>Thread messages</div>}
+            footer={null}
+          />
+        </div>
+      </ThemeScopeProvider>,
+    )
+
+    const primaryBackdrop = screen
+      .getByTestId("split-primary")
+      .querySelector<HTMLElement>('[data-slot="community-main-backdrop"]')
+    const secondaryBackdrop = screen
+      .getByTestId("split-secondary")
+      .querySelector<HTMLElement>('[data-slot="community-main-backdrop"]')
+
+    expect(primaryBackdrop).not.toBeNull()
+    expect(secondaryBackdrop).not.toBeNull()
+    expect(primaryBackdrop).toHaveClass("z-10")
+    expect(secondaryBackdrop).toHaveClass("z-10")
+    expect(primaryBackdrop?.style.getPropertyValue("--alook-main-backdrop-top")).toBe("0px")
+    expect(secondaryBackdrop?.style.getPropertyValue("--alook-main-backdrop-top")).toBe("0px")
+
+    const ids = Array.from(view.container.querySelectorAll("svg [id]")).map(
+      (node) => node.getAttribute("id") ?? "",
+    )
+    expect(ids.length).toBeGreaterThanOrEqual(10)
+    expect(new Set(ids).size).toBe(ids.length)
+    view.unmount()
   })
 })

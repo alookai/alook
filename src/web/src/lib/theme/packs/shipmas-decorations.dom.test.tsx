@@ -5,6 +5,22 @@ import { render } from "@/test/react-dom-harness"
 import { THEME_PACKS } from "../registry"
 import { ensureThemePackLoaded } from "../theme-styles"
 import {
+  AiAgentsBerlinConversationBackdrop,
+  AiAgentsBerlinInviteBackdrop,
+  AiAgentsBerlinSidebarBackdrop,
+} from "./ai-agents-berlin-decorations"
+import {
+  AiBuildersConversationBackdrop,
+  AiBuildersInviteBackdrop,
+  AiBuildersSidebarBackdrop,
+} from "./ai-builders-decorations"
+import {
+  SfBuildNightConversationBackdrop,
+  SfBuildNightInviteBackdrop,
+  SfBuildNightSidebarBackdrop,
+} from "./sf-build-night-decorations"
+import {
+  ShipmasInviteBackdrop,
   ShipmasMainBackdrop,
   ShipmasSidebarBackdrop,
 } from "./shipmas-decorations"
@@ -106,5 +122,89 @@ describe("shipmas-decorations", () => {
         }
       }
     }
+  })
+
+  it("generates unique SVG defs IDs when two ShipmasMainBackdrop panes mount simultaneously", () => {
+    const view = render(
+      <div>
+        <div data-pane="primary">
+          <ShipmasMainBackdrop />
+        </div>
+        <div data-pane="secondary">
+          <ShipmasMainBackdrop />
+        </div>
+      </div>,
+    )
+
+    const idNodes = Array.from(view.container.querySelectorAll("svg [id]"))
+    const ids = idNodes.map((node) => node.getAttribute("id") ?? "")
+    expect(ids.length).toBeGreaterThanOrEqual(10)
+    expect(new Set(ids).size).toBe(ids.length)
+
+    for (const svg of Array.from(view.container.querySelectorAll("svg"))) {
+      const localIds = new Set(
+        Array.from(svg.querySelectorAll("[id]")).map((el) => el.getAttribute("id")),
+      )
+      for (const el of Array.from(svg.querySelectorAll("[fill^='url(#']"))) {
+        const match = /^url\(#([^)]+)\)$/.exec(el.getAttribute("fill") ?? "")
+        expect(match).not.toBeNull()
+        expect(localIds.has(match![1]!)).toBe(true)
+      }
+    }
+
+    expect(view.container.querySelectorAll("[data-safe-zone-motif]")).toHaveLength(2)
+    view.unmount()
+  })
+
+  it("generates unique SVG defs IDs across dual sidebar and invite Shipmas backdrops", () => {
+    const view = render(
+      <div>
+        <ShipmasSidebarBackdrop />
+        <ShipmasSidebarBackdrop />
+        <ShipmasInviteBackdrop />
+        <ShipmasInviteBackdrop />
+      </div>,
+    )
+
+    const ids = Array.from(view.container.querySelectorAll("svg [id]")).map(
+      (node) => node.getAttribute("id") ?? "",
+    )
+    expect(ids.length).toBeGreaterThanOrEqual(28)
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(view.container.querySelectorAll("[data-safe-zone-motif]").length).toBeGreaterThanOrEqual(2)
+    view.unmount()
+  })
+
+  it("keeps SVG defs IDs unique and mounts safe-zone motifs across all 3 partner packs on dual mount", () => {
+    const view = render(
+      <div>
+        <AiBuildersSidebarBackdrop />
+        <AiBuildersSidebarBackdrop />
+        <AiBuildersConversationBackdrop />
+        <AiBuildersConversationBackdrop />
+        <AiBuildersInviteBackdrop />
+        <AiBuildersInviteBackdrop />
+        <AiAgentsBerlinSidebarBackdrop />
+        <AiAgentsBerlinSidebarBackdrop />
+        <AiAgentsBerlinConversationBackdrop />
+        <AiAgentsBerlinConversationBackdrop />
+        <AiAgentsBerlinInviteBackdrop />
+        <AiAgentsBerlinInviteBackdrop />
+        <SfBuildNightSidebarBackdrop />
+        <SfBuildNightSidebarBackdrop />
+        <SfBuildNightConversationBackdrop />
+        <SfBuildNightConversationBackdrop />
+        <SfBuildNightInviteBackdrop />
+        <SfBuildNightInviteBackdrop />
+      </div>,
+    )
+
+    const ids = Array.from(view.container.querySelectorAll("svg [id]")).map(
+      (node) => node.getAttribute("id") ?? "",
+    )
+    expect(ids.length).toBeGreaterThan(0)
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(view.container.querySelectorAll("[data-safe-zone-motif]").length).toBe(18)
+    view.unmount()
   })
 })

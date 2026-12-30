@@ -3,10 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import userEvent from "@testing-library/user-event"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { canStartSwipe } from "@/components/ui/swipe-gesture-policy"
-import { fireEvent, mockElementGeometry, screen } from "@/test/react-dom-harness"
+import { fireEvent, mockElementGeometry, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { tid } from "@/lib/community/testids"
 import { THEME_PORTAL_HOST_ATTR } from "@/lib/theme/pack-contract"
+import { registerPartnerThemePacks } from "@/lib/theme/pack-registry-runtime"
 import { resetPersonalAppearanceCacheForTest } from "@/lib/theme/personal-appearance"
 import { updatePersonalAppearance } from "@/lib/theme/personal-appearance-compiler"
 import { ThemeScopeProvider, createThemeScope, useServerThemeScope } from "@/lib/theme/theme-scope"
@@ -630,5 +631,189 @@ describe("ServerSettings theme & personal appearance", () => {
       screen.getByText(/currently uses the default Alook theme\. If an admin sets a custom/i),
     ).toBeInTheDocument()
     view.unmount()
+  })
+
+  it("lazy-fetches DB partner themes, dedupes built-ins, filters archived, and updates split preview", async () => {
+    const user = userEvent.setup()
+    const onUpdateTheme = vi.fn()
+    const samplePack = {
+      id: "tokyo-picker-pack",
+      label: "Tokyo Picker Lab",
+      description: "Live DB partner theme",
+      status: "active" as const,
+      sortOrder: 10,
+      schemaVersion: 1 as const,
+      version: 1,
+      updatedAt: "2026-12-30T00:00:00.000Z",
+      config: {
+        schemaVersion: 1 as const,
+        tokens: {
+          light: {
+            "--background": "#faf8f5",
+            "--foreground": "#17161a",
+            "--primary": "#b83227",
+            "--surface-selected": "#f2dfda",
+          },
+          dark: {
+            "--background": "#111115",
+            "--foreground": "#f4f1ec",
+            "--primary": "#ff6b57",
+            "--surface-selected": "#2e1f22",
+          },
+        },
+        swatch: {
+          light: {
+            background: "#faf8f5",
+            sidebar: "#f3efe7",
+            primary: "#b83227",
+            accent: "#3b82f6",
+            foreground: "#17161a",
+          },
+          dark: {
+            background: "#111115",
+            sidebar: "#0d0d11",
+            primary: "#ff6b57",
+            accent: "#60a5fa",
+            foreground: "#f4f1ec",
+          },
+        },
+      },
+    }
+    const archivedInactivePack = {
+      ...samplePack,
+      id: "archived-hidden-pack",
+      label: "Archived Hidden",
+      status: "archived" as const,
+    }
+    const archivedActivePack = {
+      ...samplePack,
+      id: "archived-active-pack",
+      label: "Archived Active",
+      status: "archived" as const,
+    }
+    const duplicateBuiltinPack = {
+      ...samplePack,
+      id: "ai-agents-berlin",
+      label: "Duplicate Berlin",
+      status: "active" as const,
+    }
+
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          packs: [samplePack, archivedInactivePack, archivedActivePack, duplicateBuiltinPack],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    try {
+      const view = renderCommunity(
+        <SettingsHarness
+          isAdmin
+          initialSection="overview"
+          serverTheme="archived-active-pack"
+          onUpdateTheme={onUpdateTheme}
+        />,
+      )
+
+      await user.click(screen.getByRole("tab", { name: /^Theme$/i }))
+      await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledWith(
+          "/api/public/theme-packs",
+          expect.objectContaining({ method: "GET" }),
+        )
+        expect(screen.getByRole("radio", { name: /^Tokyo Picker Lab$/i })).toBeVisible()
+      })
+
+      expect(screen.getByRole("radio", { name: /^Archived Active$/i })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      )
+      expect(screen.queryByRole("radio", { name: /^Archived Hidden$/i })).toBeNull()
+      expect(screen.queryByRole("radio", { name: /^Duplicate Berlin$/i })).toBeNull()
+
+      const previewFrame = document.querySelector<HTMLElement>(
+        '[data-slot="server-theme-split-preview"]',
+      )!
+      const lightPane = previewFrame.querySelector<HTMLElement>('[data-preview-pane="light"]')!
+      const darkPane = previewFrame.querySelector<HTMLElement>('[data-preview-pane="dark"]')!
+      expect(lightPane.style.getPropertyValue("--primary")).toBe("#b83227")
+      expect(darkPane.style.getPropertyValue("--primary")).toBe("#ff6b57")
+      expect(lightPane.querySelector("[data-channel-tree-row]")).toBeNull()
+
+      await user.click(screen.getByRole("radio", { name: /^Tokyo Picker Lab$/i }))
+      expect(onUpdateTheme).toHaveBeenCalledWith("tokyo-picker-pack")
+      view.unmount()
+
+      // Personal appearance shows the dynamic DB partner pack's human label
+      registerPartnerThemePacks([samplePack])
+      const appearanceView = renderCommunity(
+        <SettingsHarness
+          isAdmin={false}
+          initialSection="appearance"
+          serverTheme="tokyo-picker-pack"
+        />,
+      )
+      expect(
+        screen.getByText(/Shipmas HQ uses the Tokyo Picker Lab theme\./i),
+      ).toBeInTheDocument()
+      appearanceView.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("falls back silently to built-in partner themes when catalog returns HTTP 503", async () => {
+    const user = userEvent.setup()
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("Unavailable", { status: 503 }))
+    vi.stubGlobal("fetch", fetchMock)
+
+    try {
+      const view = renderCommunity(
+        <SettingsHarness
+          isAdmin
+          initialSection="overview"
+          serverTheme="shipmas"
+          onUpdateTheme={vi.fn()}
+        />,
+      )
+      await user.click(screen.getByRole("tab", { name: /^Theme$/i }))
+      await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+      })
+      expect(screen.getByRole("radio", { name: /^Shipmas$/i })).toBeVisible()
+      view.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("falls back silently to built-in partner themes when catalog fetch rejects", async () => {
+    const user = userEvent.setup()
+    const fetchMock = vi.fn<typeof fetch>().mockRejectedValueOnce(new Error("network down"))
+    vi.stubGlobal("fetch", fetchMock)
+
+    try {
+      const view = renderCommunity(
+        <SettingsHarness
+          isAdmin
+          initialSection="overview"
+          serverTheme="ai-builders"
+          onUpdateTheme={vi.fn()}
+        />,
+      )
+      await user.click(screen.getByRole("tab", { name: /^Theme$/i }))
+      await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+      })
+      expect(screen.getByRole("radio", { name: /^AI Builders$/i })).toBeVisible()
+      view.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

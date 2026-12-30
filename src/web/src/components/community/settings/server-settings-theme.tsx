@@ -10,7 +10,15 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react"
-import * as m from "#paraglide/messages"
+import {
+  community_settings_server_theme_default,
+} from "#paraglide/messages/community_settings_server_theme_default"
+import {
+  community_settings_server_theme_group_label,
+} from "#paraglide/messages/community_settings_server_theme_group_label"
+import {
+  community_settings_server_theme_partner,
+} from "#paraglide/messages/community_settings_server_theme_partner"
 import { parseServerThemeConfig } from "@alook/shared/server-theme"
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Eye } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
@@ -18,17 +26,25 @@ import { Switch } from "@/components/ui/switch"
 import { SURFACE_TONAL_CLASS } from "@/components/ui/surface"
 import { getThemeScopeDomProps } from "@/lib/theme/pack-contract"
 import {
+  getDynamicPartnerThemePack,
+  listDynamicPartnerThemePacks,
+} from "@/lib/theme/pack-registry-runtime"
+import {
+  buildDynamicPartnerSwatch,
+  usePartnerThemeCatalog,
+} from "@/lib/theme/partner-theme-catalog"
+import {
   DEFAULT_THEME_PACK_ID,
   THEME_PACKS,
   getThemePack,
+  isThemePackId,
   packSupportsMode,
   type ThemePackDefinition,
-  type ThemePackId,
   type ThemePackSwatchSpec,
 } from "@/lib/theme/registry"
 import {
   createThemeScope,
-  resolveServerThemePackId,
+  resolveServerThemePackSlug,
   setServerThemeModeOverride,
   setServerThemeOptOut,
   useHydratedThemeScope,
@@ -36,6 +52,7 @@ import {
   useServerThemeOptOut,
   useShellThemeScope,
 } from "@/lib/theme/theme-scope"
+import { useThemePackLoadVersion } from "@/hooks/use-theme-pack-assets"
 import { tid } from "@/lib/community/testids"
 import { preloadThemePack } from "@/lib/theme/theme-styles"
 import { cn } from "@/lib/utils"
@@ -129,7 +146,13 @@ export function ThemePackSwatch({
   )
 }
 
-function SplitPreviewPaneContent({ serverName }: { serverName: string }) {
+function SplitPreviewPaneContent({
+  serverName,
+  isBuiltinPack,
+}: {
+  serverName: string
+  isBuiltinPack: boolean
+}) {
   return (
     <>
       <div className={styles.previewRail} aria-hidden="true">
@@ -138,7 +161,11 @@ function SplitPreviewPaneContent({ serverName }: { serverName: string }) {
         <span className="size-2.5 rounded-full bg-muted" />
       </div>
       <div className={styles.previewSidebar} aria-hidden="true">
-        <span data-channel-tree-row="" data-active="true" className={styles.previewChannelActive}>
+        <span
+          data-channel-tree-row={isBuiltinPack ? "" : undefined}
+          data-active="true"
+          className={styles.previewChannelActive}
+        >
           <span className={styles.previewChannelLabel}># general</span>
         </span>
         <span className={styles.previewChannelMuted}>
@@ -168,21 +195,22 @@ function ServerThemeSplitPreview({
   packId,
   serverName,
 }: {
-  packId: ThemePackId
+  packId: string
   serverName: string
 }) {
   const [split, setSplit] = useState(50)
   const frameRef = useRef<HTMLDivElement>(null)
   const dragRectRef = useRef<{ left: number; width: number } | null>(null)
+  const packLoadVersion = useThemePackLoadVersion()
 
-  const rawLightScope = useMemo(
-    () => createThemeScope({ scopeId: `preview-light:${packId}`, packId, mode: "light" }),
-    [packId],
-  )
-  const rawDarkScope = useMemo(
-    () => createThemeScope({ scopeId: `preview-dark:${packId}`, packId, mode: "dark" }),
-    [packId],
-  )
+  const rawLightScope = useMemo(() => {
+    void packLoadVersion
+    return createThemeScope({ scopeId: `preview-light:${packId}`, packId, mode: "light" })
+  }, [packId, packLoadVersion])
+  const rawDarkScope = useMemo(() => {
+    void packLoadVersion
+    return createThemeScope({ scopeId: `preview-dark:${packId}`, packId, mode: "dark" })
+  }, [packId, packLoadVersion])
   const lightScope = useHydratedThemeScope(rawLightScope) ?? rawLightScope
   const darkScope = useHydratedThemeScope(rawDarkScope) ?? rawDarkScope
   const lightDomProps = useMemo(() => getThemeScopeDomProps(lightScope), [lightScope])
@@ -258,7 +286,7 @@ function ServerThemeSplitPreview({
         data-preview-pane="dark"
         className={cn(darkDomProps.className, styles.previewPane)}
       >
-        <SplitPreviewPaneContent serverName={serverName} />
+        <SplitPreviewPaneContent serverName={serverName} isBuiltinPack={isThemePackId(packId)} />
       </div>
       <div
         {...lightDomProps}
@@ -266,7 +294,7 @@ function ServerThemeSplitPreview({
         data-preview-pane="light"
         className={cn(lightDomProps.className, styles.previewPane, styles.previewLightPane)}
       >
-        <SplitPreviewPaneContent serverName={serverName} />
+        <SplitPreviewPaneContent serverName={serverName} isBuiltinPack={isThemePackId(packId)} />
       </div>
 
       <span className={cn(styles.previewCornerTag, "left-2")}>Light</span>
@@ -298,8 +326,23 @@ function ServerThemeSplitPreview({
   )
 }
 
+interface PartnerThemePickerOption {
+  readonly id: string
+  readonly label: string
+  readonly swatch: ThemePackSwatchSpec
+  readonly darkSwatch: ThemePackSwatchSpec
+}
+
 const DEFAULT_CATEGORY_PACKS = THEME_PACKS.filter((pack) => pack.category === "default")
-const PARTNER_CATEGORY_PACKS = THEME_PACKS.filter((pack) => pack.category === "partner")
+const PARTNER_CATEGORY_PACKS: readonly PartnerThemePickerOption[] = THEME_PACKS
+  .filter((pack) => pack.category === "partner")
+  .map((pack) => ({
+    id: pack.id,
+    label: pack.label,
+    swatch: pack.swatch,
+    darkSwatch: pack.darkSwatch,
+  }))
+const BUILTIN_PACK_ID_SET: ReadonlySet<string> = new Set(THEME_PACKS.map((pack) => pack.id))
 
 function GeneralThemePaletteCard({
   pack,
@@ -338,7 +381,9 @@ function GeneralThemePaletteCard({
         <span className={cn(appearanceStyles.orb, appearanceStyles.orbDark)} />
       </span>
       <span className={appearanceStyles.paletteName}>
-        {pack.id === DEFAULT_THEME_PACK_ID ? m.community_settings_server_theme_default() : pack.label}
+        {pack.id === DEFAULT_THEME_PACK_ID
+          ? community_settings_server_theme_default()
+          : pack.label}
       </span>
     </button>
   )
@@ -350,7 +395,7 @@ function ThemePackOptionCard({
   disabled,
   onSelect,
 }: {
-  pack: ThemePackDefinition
+  pack: PartnerThemePickerOption
   selected: boolean
   disabled: boolean
   onSelect: () => void
@@ -403,8 +448,29 @@ export function ServerSettingsAdminTheme({
   saving?: boolean
   onUpdateTheme?: (theme: string | null) => void
 }) {
-  const activePackId = resolveServerThemePackId(serverTheme)
-  const isPartnerActive = getThemePack(activePackId).category === "partner"
+  usePartnerThemeCatalog({ enabled: true })
+  const packLoadVersion = useThemePackLoadVersion()
+  const activePackId = resolveServerThemePackSlug(serverTheme)
+  const partnerOptions = useMemo<readonly PartnerThemePickerOption[]>(() => {
+    void packLoadVersion
+    const dynamicOptions: PartnerThemePickerOption[] = []
+    for (const entry of listDynamicPartnerThemePacks()) {
+      if (BUILTIN_PACK_ID_SET.has(entry.id)) continue
+      if (entry.status === "draft") continue
+      if (entry.status === "archived" && entry.id !== activePackId) continue
+      dynamicOptions.push({
+        id: entry.id,
+        label: entry.label,
+        swatch: buildDynamicPartnerSwatch(entry.config.swatch.light, false),
+        darkSwatch: buildDynamicPartnerSwatch(entry.config.swatch.dark, true),
+      })
+    }
+    return [...PARTNER_CATEGORY_PACKS, ...dynamicOptions]
+  }, [activePackId, packLoadVersion])
+
+  const isPartnerActive = isThemePackId(activePackId)
+    ? getThemePack(activePackId).category === "partner"
+    : activePackId !== DEFAULT_THEME_PACK_ID
   const [partnerOpenOverride, setPartnerOpenOverride] = useState<boolean | null>(null)
   const [prevPartnerActive, setPrevPartnerActive] = useState(isPartnerActive)
   if (isPartnerActive !== prevPartnerActive) {
@@ -415,7 +481,7 @@ export function ServerSettingsAdminTheme({
   const partnerPanelId = useId()
   const disabled = saving || !onUpdateTheme
 
-  const handleSelectPack = (packId: ThemePackId) => {
+  const handleSelectPack = (packId: string) => {
     if (packId === activePackId || saving) return
     onUpdateTheme?.(packId === DEFAULT_THEME_PACK_ID ? null : packId)
   }
@@ -426,7 +492,7 @@ export function ServerSettingsAdminTheme({
 
       <div
         role="radiogroup"
-        aria-label={m.community_settings_server_theme_group_label()}
+        aria-label={community_settings_server_theme_group_label()}
         className="space-y-4"
       >
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
@@ -441,7 +507,7 @@ export function ServerSettingsAdminTheme({
           ))}
         </div>
 
-        {PARTNER_CATEGORY_PACKS.length > 0 && (
+        {partnerOptions.length > 0 && (
           <div className="space-y-3 border-t border-border/60 pt-2">
             <Button
               type="button"
@@ -460,14 +526,14 @@ export function ServerSettingsAdminTheme({
                   partnerExpanded ? "rotate-0" : "-rotate-90",
                 )}
               />
-              <span>{m.community_settings_server_theme_partner()}</span>
+              <span>{community_settings_server_theme_partner()}</span>
             </Button>
             {partnerExpanded && (
               <div
                 id={partnerPanelId}
                 className="grid grid-cols-1 gap-3 sm:grid-cols-2"
               >
-                {PARTNER_CATEGORY_PACKS.map((pack) => (
+                {partnerOptions.map((pack) => (
                   <ThemePackOptionCard
                     key={pack.id}
                     pack={pack}
@@ -494,16 +560,23 @@ export function ServerSettingsPersonalAppearance({
   serverName: string
   serverTheme?: string | null
 }) {
+  useThemePackLoadVersion()
   const shellScope = useShellThemeScope()
   const optedOut = useServerThemeOptOut(serverId)
   const modeOverride = useServerThemeModeOverride(serverId)
   const parsedServerTheme = parseServerThemeConfig(serverTheme)
-  const serverPackId = resolveServerThemePackId(serverTheme)
+  const serverPackId = resolveServerThemePackSlug(serverTheme)
+  const isBuiltinServerPack = isThemePackId(serverPackId)
   const serverPack = getThemePack(serverPackId)
+  const dynamicServerPack = isBuiltinServerPack ? null : getDynamicPartnerThemePack(serverPackId)
+  const serverPackLabel = isBuiltinServerPack
+    ? serverPack.label
+    : (dynamicServerPack?.label ?? serverPackId)
   const hasCustomServerTheme = serverPackId !== DEFAULT_THEME_PACK_ID
   const isDarkOnlyServerPack =
     hasCustomServerTheme
-    && (!packSupportsMode(serverPack, "light") || parsedServerTheme?.mode === "dark")
+    && ((isBuiltinServerPack && !packSupportsMode(serverPack, "light"))
+      || parsedServerTheme?.mode === "dark")
   const showDarkOptIn =
     isDarkOnlyServerPack
     && shellScope.mode === "light"
@@ -534,18 +607,18 @@ export function ServerSettingsPersonalAppearance({
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0 space-y-1">
             <div className="text-sm font-medium text-foreground">
-              Use {serverPack.label}&apos;s full dark theme
+              Use {serverPackLabel}&apos;s full dark theme
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
               {darkOptedIn
-                ? `Viewing ${serverName} in ${serverPack.label}'s full dark theme while keeping your `
+                ? `Viewing ${serverName} in ${serverPackLabel}'s full dark theme while keeping your `
                   + "light sidebar and account bar."
-                : `Using your light background with ${serverPack.label}'s accent colors.`}
+                : `Using your light background with ${serverPackLabel}'s accent colors.`}
             </p>
           </div>
           <Switch
             data-testid={tid.serverThemeDarkOptIn}
-            aria-label={`Use ${serverPack.label}'s full dark theme`}
+            aria-label={`Use ${serverPackLabel}'s full dark theme`}
             checked={darkOptedIn}
             onCheckedChange={(checked) =>
               setServerThemeModeOverride(serverId, checked ? "dark" : "inherit")
@@ -561,7 +634,7 @@ export function ServerSettingsPersonalAppearance({
           {hasCustomServerTheme
             ? optedOut
               ? `Custom theme hidden — viewing ${serverName} in your personal theme.`
-              : `${serverName} uses the ${serverPack.label} theme.`
+              : `${serverName} uses the ${serverPackLabel} theme.`
             : `${serverName} currently uses the default Alook theme. If an admin sets a custom `
               + "theme later, this switch controls whether you see it."}
         </span>

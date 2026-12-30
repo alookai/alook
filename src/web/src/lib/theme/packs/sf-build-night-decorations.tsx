@@ -1,6 +1,7 @@
 "use client"
 
 import { memo, useId } from "react"
+import safeZone from "./theme-safe-zone.module.css"
 
 function useSvgId(prefix: string) {
   const raw = useId().replace(/[^a-zA-Z0-9_-]/g, "")
@@ -116,7 +117,7 @@ export const SfBuildNightSidebarBackdrop = memo(function SfBuildNightSidebarBack
     <div
       aria-hidden="true"
       data-theme-decoration="sf-build-night-sidebar"
-      className="pointer-events-none absolute inset-0 overflow-hidden select-none"
+      className={safeZone.sidebarHost}
     >
       <svg
         className="absolute inset-0 h-full w-full"
@@ -136,31 +137,45 @@ export const SfBuildNightSidebarBackdrop = memo(function SfBuildNightSidebarBack
           <mask id={maskId}>
             <rect x="0" y="0" width="260" height="640" fill={`url(#${maskGradId})`} />
           </mask>
-          <linearGradient id={ledGradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--sfbn-lime-led)" stopOpacity="0" />
-            <stop offset="55%" stopColor="var(--sfbn-lime-led)" stopOpacity="0.55" />
-            <stop offset="100%" stopColor="var(--sfbn-lime-led)" stopOpacity="0.12" />
-          </linearGradient>
         </defs>
 
         <rect x="0" y="0" width="260" height="640" fill={`url(#${gridId})`} mask={`url(#${maskId})`} />
-
-        {/* Hardware-LED acid-lime accent rail along outer left edge */}
-        <rect x="0" y="340" width="3" height="260" fill={`url(#${ledGradId})`} />
-
-        {/* Official Runware 4-tile geometric mark anchored bottom-left */}
-        <RunwareFourTileMark
-          transform="translate(12 468) scale(0.32)"
-          fillOpacity={0.09}
-          strokeOpacity={0.28}
-          strokeWidth={7}
-        />
-
-        {/* Modular crop crosshair */}
-        <g stroke="var(--sfbn-frame)" strokeOpacity="0.2" strokeWidth="0.85">
-          <path d="M226 604 H242 M234 596 V612" />
-        </g>
       </svg>
+
+      <div className={safeZone.sidebarSafeBox}>
+        <div data-safe-zone-motif="" className={safeZone.sidebarMotif}>
+          <svg
+            className="absolute inset-0 h-full w-full"
+            viewBox="0 0 260 520"
+            preserveAspectRatio="xMidYMax slice"
+            fill="none"
+          >
+            <defs>
+              <linearGradient id={ledGradId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--sfbn-lime-led)" stopOpacity="0" />
+                <stop offset="55%" stopColor="var(--sfbn-lime-led)" stopOpacity="0.55" />
+                <stop offset="100%" stopColor="var(--sfbn-lime-led)" stopOpacity="0.12" />
+              </linearGradient>
+            </defs>
+
+            {/* Hardware-LED acid-lime accent rail along outer left edge */}
+            <rect x="0" y="240" width="3" height="240" fill={`url(#${ledGradId})`} />
+
+            {/* Official Runware 4-tile geometric mark anchored bottom-left above UserBar */}
+            <RunwareFourTileMark
+              transform="translate(12 348) scale(0.32)"
+              fillOpacity={0.09}
+              strokeOpacity={0.28}
+              strokeWidth={7}
+            />
+
+            {/* Modular crop crosshair */}
+            <g stroke="var(--sfbn-frame)" strokeOpacity="0.2" strokeWidth="0.85">
+              <path d="M226 484 H242 M234 476 V492" />
+            </g>
+          </svg>
+        </div>
+      </div>
     </div>
   )
 })
@@ -182,7 +197,7 @@ export const SfBuildNightConversationBackdrop = memo(function SfBuildNightConver
     <div
       aria-hidden="true"
       data-theme-decoration="sf-build-night-conversation"
-      className="pointer-events-none absolute inset-0 overflow-hidden select-none"
+      className={safeZone.conversationHost}
     >
       <svg
         className="absolute inset-0 h-full w-full"
@@ -211,33 +226,44 @@ export const SfBuildNightConversationBackdrop = memo(function SfBuildNightConver
 
         <rect x="0" y="0" width="680" height="700" fill={`url(#${glowId})`} />
         <rect x="0" y="0" width="680" height="700" fill={`url(#${gridId})`} mask={`url(#${maskId})`} />
-
-        {/* Hero Runware 4-tile geometric GPU matrix watermark */}
-        <RunwareFourTileMark
-          transform="translate(332 178) scale(0.56)"
-          fillOpacity={0.06}
-          strokeOpacity={0.22}
-          strokeWidth={5.5}
-        />
-
-        {/* Modular crop & registration crosshairs + telemetry footer */}
-        <g stroke="var(--sfbn-frame)" strokeOpacity="0.16" strokeWidth="0.85">
-          <path d="M336 168 H350 M343 161 V175 M612 468 H626 M619 461 V475" />
-          <line x1="392" y1="507" x2="620" y2="507" strokeOpacity="0.14" />
-        </g>
-        <rect x="340" y="505" width="44" height="3.5" fill="var(--sfbn-lime-led)" fillOpacity="0.52" />
-        <text
-          x="340"
-          y="525"
-          fill="var(--sfbn-frame)"
-          fillOpacity="0.28"
-          fontFamily="var(--font-mono), ui-monospace, monospace"
-          fontSize="8.5"
-          letterSpacing="0.14em"
-        >
-          SF BUILD NIGHT · GPU STUDIO
-        </text>
       </svg>
+
+      <div className={safeZone.convSafeBox}>
+        <div data-safe-zone-motif="" className={safeZone.convMotif}>
+          <svg
+            className="absolute inset-0 h-full w-full"
+            viewBox="0 0 680 560"
+            preserveAspectRatio="xMaxYMid meet"
+            fill="none"
+          >
+            {/* Hero Runware 4-tile geometric GPU matrix watermark */}
+            <RunwareFourTileMark
+              transform="translate(332 108) scale(0.56)"
+              fillOpacity={0.06}
+              strokeOpacity={0.22}
+              strokeWidth={5.5}
+            />
+
+            {/* Modular crop & registration crosshairs + telemetry footer */}
+            <g stroke="var(--sfbn-frame)" strokeOpacity="0.16" strokeWidth="0.85">
+              <path d="M336 98 H350 M343 91 V105 M612 398 H626 M619 391 V405" />
+              <line x1="392" y1="437" x2="620" y2="437" strokeOpacity="0.14" />
+            </g>
+            <rect x="340" y="435" width="44" height="3.5" fill="var(--sfbn-lime-led)" fillOpacity="0.52" />
+            <text
+              x="340"
+              y="455"
+              fill="var(--sfbn-frame)"
+              fillOpacity="0.28"
+              fontFamily="var(--font-mono), ui-monospace, monospace"
+              fontSize="8.5"
+              letterSpacing="0.14em"
+            >
+              SF BUILD NIGHT · GPU STUDIO
+            </text>
+          </svg>
+        </div>
+      </div>
     </div>
   )
 })
@@ -258,7 +284,7 @@ export const SfBuildNightInviteBackdrop = memo(function SfBuildNightInviteBackdr
     <div
       aria-hidden="true"
       data-theme-decoration="sf-build-night-invite"
-      className="pointer-events-none absolute inset-0 overflow-hidden select-none"
+      className={safeZone.inviteHost}
     >
       <svg
         className="absolute inset-0 h-full w-full"
@@ -287,33 +313,44 @@ export const SfBuildNightInviteBackdrop = memo(function SfBuildNightInviteBackdr
 
         <rect x="0" y="0" width="1440" height="900" fill={`url(#${glowId})`} />
         <rect x="0" y="0" width="1440" height="900" fill={`url(#${gridId})`} mask={`url(#${maskId})`} />
-
-        {/* Brutalist FSC double-frame perimeter */}
-        <g stroke="var(--sfbn-frame)" strokeOpacity="0.16" strokeWidth="1.2">
-          <rect x="28" y="28" width="1384" height="844" />
-          <rect x="38" y="38" width="1364" height="824" strokeOpacity="0.1" />
-        </g>
-
-        {/* Acid-lime hardware-LED accent rails */}
-        <rect x="28" y="240" width="4" height="420" fill="var(--sfbn-lime-led)" fillOpacity="0.65" />
-        <rect x="1408" y="240" width="4" height="420" fill="var(--sfbn-lime-led)" fillOpacity="0.65" />
-
-        {/* Official FSC monochrome double-framed stamp + flanking Runware 4-tile marks */}
-        <FscDoubleFrameStamp transform="translate(86 84)" strokeOpacity={0.3} />
-        <RunwareFourTileMark
-          transform="translate(1036 112) scale(0.58)"
-          fillOpacity={0.11}
-          strokeOpacity={0.34}
-          strokeWidth={5.5}
-        />
-        <RunwareFourTileMark
-          transform="translate(84 534) scale(0.5)"
-          fillOpacity={0.08}
-          strokeOpacity={0.26}
-          strokeWidth={6}
-        />
-        <FscDoubleFrameStamp transform="translate(1266 728)" strokeOpacity={0.24} />
       </svg>
+
+      <div className={safeZone.inviteSafeBox}>
+        <div data-safe-zone-motif="" className={safeZone.inviteMotif}>
+          <svg
+            className="absolute inset-0 h-full w-full"
+            viewBox="0 0 1440 900"
+            preserveAspectRatio="xMidYMid slice"
+            fill="none"
+          >
+            {/* Brutalist FSC double-frame perimeter */}
+            <g stroke="var(--sfbn-frame)" strokeOpacity="0.16" strokeWidth="1.2">
+              <rect x="28" y="28" width="1384" height="844" />
+              <rect x="38" y="38" width="1364" height="824" strokeOpacity="0.1" />
+            </g>
+
+            {/* Acid-lime hardware-LED accent rails */}
+            <rect x="28" y="240" width="4" height="420" fill="var(--sfbn-lime-led)" fillOpacity="0.65" />
+            <rect x="1408" y="240" width="4" height="420" fill="var(--sfbn-lime-led)" fillOpacity="0.65" />
+
+            {/* Official FSC monochrome double-framed stamp + flanking Runware 4-tile marks */}
+            <FscDoubleFrameStamp transform="translate(86 84)" strokeOpacity={0.3} />
+            <RunwareFourTileMark
+              transform="translate(1036 112) scale(0.58)"
+              fillOpacity={0.11}
+              strokeOpacity={0.34}
+              strokeWidth={5.5}
+            />
+            <RunwareFourTileMark
+              transform="translate(84 534) scale(0.5)"
+              fillOpacity={0.08}
+              strokeOpacity={0.26}
+              strokeWidth={6}
+            />
+            <FscDoubleFrameStamp transform="translate(1266 728)" strokeOpacity={0.24} />
+          </svg>
+        </div>
+      </div>
     </div>
   )
 })

@@ -1,5 +1,6 @@
 "use client"
 
+import { useQuery } from "@tanstack/react-query"
 import {
   IMMUTABLE_THEME_TOKENS,
   SERVER_THEME_PACK_ID_RE,
@@ -16,9 +17,11 @@ import {
   getDynamicPartnerThemePack,
   registerPartnerThemePacks,
 } from "./pack-registry-runtime"
-import { isThemePackId } from "./registry"
+import { isThemePackId, type ThemePackSwatchSpec } from "./registry"
 
 const PUBLIC_THEME_PACKS_ENDPOINT = "/api/public/theme-packs"
+const CATALOG_STALE_TIME_MS = 5 * 60_000
+const CATALOG_GC_TIME_MS = 30 * 60_000
 const NEGATIVE_CACHE_TTL_MS = 60_000
 const MAX_NEGATIVE_CACHE_ENTRIES = 64
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
@@ -44,6 +47,7 @@ const VALID_ANCHORS: ReadonlySet<string> = new Set([
 
 const failedPartnerPackSlugs = new Map<string, number>()
 const inFlightSlugs = new Map<string, Promise<PartnerThemeCatalogEntry | null>>()
+let inFlightCatalog: Promise<readonly PartnerThemeCatalogEntry[]> | null = null
 
 function markPartnerThemePackNotFound(slug: string): void {
   if (failedPartnerPackSlugs.size >= MAX_NEGATIVE_CACHE_ENTRIES) {
@@ -321,4 +325,74 @@ export function ensurePartnerThemePackLoaded(
 
   inFlightSlugs.set(slug, promise)
   return promise
+}
+
+function fetchPartnerThemeCatalog(
+  signal?: AbortSignal,
+): Promise<readonly PartnerThemeCatalogEntry[]> {
+  if (inFlightCatalog) return inFlightCatalog
+  const promise = fetch(PUBLIC_THEME_PACKS_ENDPOINT, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    ...(signal ? { signal } : {}),
+  })
+    .then(async (response) => {
+      if (!response.ok) return []
+      const payload = (await response.json()) as unknown
+      const valid = parseCatalogResponsePayload(payload)
+      if (valid.length > 0) registerPartnerThemePacks(valid)
+      return valid
+    })
+    .catch(() => [])
+    .finally(() => {
+      inFlightCatalog = null
+    })
+  inFlightCatalog = promise
+  return promise
+}
+
+export function buildDynamicPartnerSwatch(
+  swatchMode: PartnerThemeCatalogEntry["config"]["swatch"]["light"],
+  isDark: boolean,
+): ThemePackSwatchSpec {
+  const borderAlpha = isDark ? "22%" : "18%"
+  const mutedAlpha = isDark ? "24%" : "16%"
+  const fg = swatchMode.foreground
+  const pri = swatchMode.primary
+  const activeMix = isDark ? "24%" : "16%"
+  return {
+    bg: swatchMode.background,
+    border: `1px solid color-mix(in oklab, ${fg} ${borderAlpha}, transparent)`,
+    barBg: swatchMode.sidebar,
+    barBorder: `1px solid color-mix(in oklab, ${fg} 12%, transparent)`,
+    barJustify: "start",
+    dots: [
+      { color: pri },
+      { color: swatchMode.accent },
+      { color: `color-mix(in oklab, ${fg} 28%, transparent)` },
+    ],
+    active: `color-mix(in oklab, ${pri} ${activeMix}, transparent)`,
+    activeShadow: `inset 2px 0 0 ${pri}`,
+    muted: `color-mix(in oklab, ${fg} ${mutedAlpha}, transparent)`,
+    linePrimary: `color-mix(in oklab, ${fg} 82%, transparent)`,
+    lineSecondary: `color-mix(in oklab, ${pri} 74%, transparent)`,
+    cta: pri,
+    ctaRadius: "3px",
+  }
+}
+
+export function usePartnerThemeCatalog({
+  enabled = true,
+}: {
+  enabled?: boolean
+} = {}) {
+  return useQuery({
+    queryKey: ["public-partner-theme-packs"] as const,
+    queryFn: ({ signal }) => fetchPartnerThemeCatalog(signal),
+    enabled,
+    staleTime: CATALOG_STALE_TIME_MS,
+    gcTime: CATALOG_GC_TIME_MS,
+    refetchOnWindowFocus: false,
+    retry: false,
+  })
 }

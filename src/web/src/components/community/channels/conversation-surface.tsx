@@ -1,6 +1,6 @@
 "use client"
 
-import type { ComponentProps, HTMLAttributes, ReactNode } from "react"
+import type { ComponentProps, CSSProperties, HTMLAttributes, ReactNode } from "react"
 import { MessageList } from "@/components/community/messages/list/message-list"
 import {
   ConversationFooterShell,
@@ -11,8 +11,11 @@ import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-
 import { useNativeKeyboard } from "@/hooks/use-native-keyboard"
 import { useSuppressHydratedSkeleton } from "@/hooks/use-pending-skeleton-host"
 import { tid } from "@/lib/community/testids"
+import { useBreakpoint } from "@/hooks/use-mobile"
 import { useThemePackDecorations } from "@/lib/theme/pack-decorations"
 import { useThemeScope } from "@/lib/theme/theme-scope"
+
+const DESKTOP_MAIN_BACKDROP_STYLE = { "--alook-main-backdrop-top": "0px" } as CSSProperties
 
 type ConversationSurfaceSubtype = "dm" | "text" | "thread"
 
@@ -67,8 +70,11 @@ export function ConversationSurface({
     { matchId: channelId, waiting: presented && !secondary && loadingPending },
   )
   const overlayGpuKeyboard = presented && keyboard?.mode === "overlay-gpu"
+  const breakpoint = useBreakpoint()
   const themeScope = useThemeScope()
-  const ConversationBackdrop = useThemePackDecorations(themeScope.packId)?.conversationBackdrop
+  const decorations = useThemePackDecorations(themeScope.packId)
+  const ConversationBackdrop = decorations?.conversationBackdrop
+  const MainBackdrop = breakpoint !== "mobile" ? decorations?.mainBackdrop : undefined
 
   return (
     <>
@@ -89,6 +95,17 @@ export function ConversationSurface({
             className="pointer-events-none absolute inset-0 -z-10 overflow-hidden"
           >
             <ConversationBackdrop mode={themeScope.mode} />
+          </div>
+        )}
+        {MainBackdrop && (
+          <div
+            aria-hidden
+            data-slot="community-main-backdrop"
+            data-pane-main-backdrop=""
+            style={DESKTOP_MAIN_BACKDROP_STYLE}
+            className="pointer-events-none absolute inset-0 z-10 overflow-hidden max-sm:hidden"
+          >
+            <MainBackdrop mode={themeScope.mode} />
           </div>
         )}
         <ConversationFooterSlotProvider reserveAccessorySlot>

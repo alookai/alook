@@ -311,6 +311,7 @@ export const previewNetworkHandlers = [
       },
     }),
   ),
+  http.get("*/api/public/theme-packs", () => HttpResponse.json({ packs: [] })),
   ...readHandlers,
   http.all("*", ({ request }) => {
     const path = new URL(request.url).pathname

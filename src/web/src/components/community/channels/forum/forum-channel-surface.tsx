@@ -2,13 +2,18 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
-import { useCallback, useEffect, type ReactNode } from "react"
+import { useCallback, useEffect, type CSSProperties, type ReactNode } from "react"
 import { failAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { toastApiError } from "@/lib/api/client"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { canManageServer, FORUM_ARCHIVE_TAG, type CommunityRole as Role, type NotifLevel } from "@alook/shared"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { RightPanel } from "@/components/community/shell/panel-types"
+import { useBreakpoint } from "@/hooks/use-mobile"
+import { useThemePackDecorations } from "@/lib/theme/pack-decorations"
+import { useThemeScope } from "@/lib/theme/theme-scope"
+
+const DESKTOP_MAIN_BACKDROP_STYLE = { "--alook-main-backdrop-top": "0px" } as CSSProperties
 import { ChannelHeader, type ChannelNotifLevel } from "@/components/community/channels/channel-header"
 import type { ChannelMemberPanelProps } from "@/components/community/members/channel-member-view-model"
 import { CommunityPanel } from "@/components/community/shell/community-panel"
@@ -135,6 +140,10 @@ export function ForumChannelSurface({
   }, [channelId, createForumThreadMut, onOpenPost])
   const canManage = canManageServer(viewerRole)
   const Body = embedded ? "div" : "main"
+  const breakpoint = useBreakpoint()
+  const themeScope = useThemeScope()
+  const decorations = useThemePackDecorations(themeScope.packId)
+  const MainBackdrop = breakpoint !== "mobile" ? decorations?.mainBackdrop : undefined
 
   return (
     <>
@@ -159,7 +168,18 @@ export function ForumChannelSurface({
         />
       )}
 {(
-        <Body className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <Body className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col">
+          {MainBackdrop && (
+            <div
+              aria-hidden
+              data-slot="community-main-backdrop"
+              data-pane-main-backdrop=""
+              style={DESKTOP_MAIN_BACKDROP_STYLE}
+              className="pointer-events-none absolute inset-0 z-10 overflow-hidden max-sm:hidden"
+            >
+              <MainBackdrop mode={themeScope.mode} />
+            </div>
+          )}
           {isReadOnly && canPost && (
             <div className="border-b border-border/60 bg-muted/20">
               <ChannelReadOnlyWriterNotice
