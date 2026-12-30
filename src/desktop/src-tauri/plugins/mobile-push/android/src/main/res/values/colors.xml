@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="alook_widget_card_bg">#FAF6EE</color>
+    <color name="alook_widget_card_border">#171A1714</color>
+    <color name="alook_widget_card_border_amber">#66D97706</color>
+    <color name="alook_widget_text_primary">#1C1917</color>
+    <color name="alook_widget_text_secondary">#57534E</color>
+    <color name="alook_widget_text_muted">#78716C</color>
+    <color name="alook_widget_chevron">#611A1714</color>
+    <color name="alook_widget_pill_bg">#121A1714</color>
+    <color name="alook_widget_pill_amber_bg">#21D97706</color>
+    <color name="alook_widget_pill_amber_border">#38D97706</color>
+    <color name="alook_widget_amber_text">#B45309</color>
+    <color name="alook_widget_row_bg">#0B1A1714</color>
+    <color name="alook_widget_row_amber_bg">#17D97706</color>
+    <color name="alook_widget_row_emerald_bg">#1415803D</color>
+    <color name="alook_widget_dot_emerald">#16A34A</color>
+    <color name="alook_widget_dot_amber">#D97706</color>
+</resources>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alook_widget_small_label">Alook Live Status (Compact)</string>
+    <string name="alook_widget_medium_label">Alook Live Status</string>
+    <string name="alook_widget_small_description">Live sessions and priority task at a glance.</string>
+    <string name="alook_widget_medium_description">Live sessions and tasks at a glance.</string>
+    <string name="alook_widget_brand_name">Alook</string>
+    <string name="alook_widget_all_caught_up">All caught up</string>
+    <string name="alook_widget_empty_sub">0 live · 0 tasks</string>
+    <string name="alook_widget_sign_in_title">Sign in to Alook</string>
+    <string name="alook_widget_sign_in_small_sub">Live sessions and tasks appear here.</string>
+    <string name="alook_widget_sign_in_medium_sub">Open Alook to view live sessions and tasks.</string>
+</resources>
