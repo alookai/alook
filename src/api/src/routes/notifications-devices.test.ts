@@ -1,0 +1,494 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { buildBotAvatarObjectKey } from "@alook/shared"
+import { decrypt } from "@alook/shared/crypto"
+import { signPushAvatarUrl } from "@alook/shared/media-edge"
+import {
+  makeApiEnv,
+  makeFakeR2Bucket,
+  makeHumanHeaders,
+  makeMockDbServices,
+  mockSharedDbQueries,
+} from "./route-test-helpers"
+import { hashProviderToken, PUSH_INSTALLATION_ID_HEADER } from "../services/misc-domain"
+
+const mockHandleHumanSend = vi.fn()
+
+vi.mock("../services/db", () => makeMockDbServices())
+vi.mock("../services/message-send", () => ({
+  handleHumanSend: (...args: unknown[]) => mockHandleHumanSend(...args),
+  handleBotSend: vi.fn(),
+  sendBotForwardedMessage: vi.fn(),
+}))
+
+const q = vi.hoisted(() => ({
+  session: {
+    getSessionWithUserByToken: vi.fn(),
+  },
+  user: {
+    getLiveUserAvatarState: vi.fn(),
+  },
+  communityPushDevice: {
+    registerPushDevice: vi.fn(),
+    disablePushDevice: vi.fn(),
+    setPushDeviceDirectReplyTokenHash: vi.fn(),
+    clearPushDeviceDirectReplyTokenHash: vi.fn(),
+    updatePushDeviceLiveActivityTokens: vi.fn(),
+    authenticateDirectReplyDevice: vi.fn(),
+  },
+}))
+
+vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
+
+import { app } from "../app"
+
+const SECRET = "notif-devices-test-secret-32chars"
+const MEDIA_SECRET = "media-signing-secret-32-chars-01"
+const ENC_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+const SAME_ORIGIN = { Origin: "https://alook.test" }
+
+function makeHeaders(token = "tok_human", extra: Record<string, string> = {}) {
+  return makeHumanHeaders(SECRET, token, {
+    ...SAME_ORIGIN,
+    "Content-Type": "application/json",
+    ...extra,
+  })
+}
+
+describe("mobile rich notification API routes & signed push avatars", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    q.session.getSessionWithUserByToken.mockResolvedValue({
+      sessionId: "sess-1",
+      userId: "user-1",
+      email: "user@example.test",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      isBot: false,
+      deletedAt: null,
+    })
+    q.communityPushDevice.registerPushDevice.mockResolvedValue({
+      ok: true,
+      device: {
+        installationId: "inst-android-1",
+        platform: "android",
+        providerEnvironment: "production",
+        appVersion: "26.12.2903",
+        capabilities: 10,
+        lastSeenAt: "2026-12-30T00:00:00.000Z",
+        disabledAt: null,
+      },
+    })
+    q.communityPushDevice.setPushDeviceDirectReplyTokenHash.mockResolvedValue(true)
+    q.communityPushDevice.clearPushDeviceDirectReplyTokenHash.mockResolvedValue(true)
+    q.communityPushDevice.updatePushDeviceLiveActivityTokens.mockResolvedValue(true)
+    q.communityPushDevice.disablePushDevice.mockResolvedValue(true)
+  })
+
+  it("serves cookie-less signed push avatars with private no-store, fails closed on bad sigs and /bots/ avatar", async () => {
+    const bucket = makeFakeR2Bucket()
+    const avatarBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
+    const botKey = buildBotAvatarObjectKey("bot_hidden", "f1")
+    await bucket.put(botKey, avatarBytes, {
+      httpMetadata: { contentType: "image/png" },
+    })
+    const env = makeApiEnv(SECRET, {
+      overrides: {
+        COMMUNITY_MEDIA: bucket.bucket,
+        MEDIA_SIGNING_SECRET: MEDIA_SECRET,
+      },
+    })
+    q.user.getLiveUserAvatarState.mockResolvedValue({
+      isBot: true,
+      image: "/api/community/bots/bot_hidden/avatar",
+      avatarVersion: 2,
+      avatarObjectKey: botKey,
+    })
+
+    // Valid signed push avatar URL serves hidden bot avatar via /users/:id/avatar with 0 cookies & no-store.
+    const nowSec = Math.floor(Date.now() / 1000)
+    const signedPath = signPushAvatarUrl("/api/community/users/bot_hidden/avatar?v=2", MEDIA_SECRET, nowSec)!
+    const okRes = await app.request(`https://alook.test${signedPath}`, {}, env)
+    expect(okRes.status).toBe(200)
+    expect(okRes.headers.get("Cache-Control")).toContain("private, no-store")
+    expect(new Uint8Array(await okRes.arrayBuffer())).toEqual(avatarBytes)
+
+    // Expired or tampered signature fails closed with 401 before touching D1.
+    q.user.getLiveUserAvatarState.mockClear()
+    const expiredPath = signPushAvatarUrl("/api/community/users/bot_hidden/avatar?v=2", MEDIA_SECRET, nowSec - 700)!
+    const expRes = await app.request(`https://alook.test${expiredPath}`, {}, env)
+    expect(expRes.status).toBe(401)
+    expect(expRes.headers.get("Cache-Control")).toContain("private, no-store")
+    expect(q.user.getLiveUserAvatarState).not.toHaveBeenCalled()
+
+    // Cross-user replay of signature fails closed with 401.
+    const crossPath = signedPath.replace("/users/bot_hidden/", "/users/other_user/")
+    const crossRes = await app.request(`https://alook.test${crossPath}`, {}, env)
+    expect(crossRes.status).toBe(401)
+
+    // /api/community/bots/:id/avatar remains strictly cookie-authenticated (rejects signed query without cookies).
+    const botPath = signedPath.replace("/users/", "/bots/")
+    const botRes = await app.request(`https://alook.test${botPath}`, {}, env)
+    expect(botRes.status).toBe(401)
+
+    // Invalid avatar object key pair returns 404 private, no-store.
+    q.user.getLiveUserAvatarState.mockResolvedValueOnce({
+      isBot: false,
+      image: "/api/community/users/bot_hidden/avatar",
+      avatarVersion: 2,
+      avatarObjectKey: "wrong-prefix/bad",
+    })
+    const badPairRes = await app.request(`https://alook.test${signedPath}`, {}, env)
+    expect(badPairRes.status).toBe(404)
+    expect(badPairRes.headers.get("Cache-Control")).toContain("private, no-store")
+
+    // Missing R2 object returns 404 private, no-store.
+    q.user.getLiveUserAvatarState.mockResolvedValueOnce({
+      isBot: true,
+      image: "/api/community/bots/bot_hidden/avatar",
+      avatarVersion: 3,
+      avatarObjectKey: buildBotAvatarObjectKey("bot_hidden", "missing"),
+    })
+    const missingObjRes = await app.request(`https://alook.test${signedPath}`, {}, env)
+    expect(missingObjRes.status).toBe(404)
+    expect(missingObjRes.headers.get("Cache-Control")).toContain("private, no-store")
+  })
+
+  it("registers device capabilities, mints SHA-256 hashed Direct Reply token once, clears on revoke, and handles N-1/DELETE", async () => {
+    const env = makeApiEnv(SECRET, { overrides: { ENCRYPTION_KEY: ENC_KEY } })
+    const headers = makeHeaders()
+
+    // Android registration with direct_reply_android mints adr_ token & stores only SHA-256 hash.
+    const res = await app.request(
+      "https://alook.test/api/community/notifications/devices",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          installationId: "inst-android-1",
+          platform: "android",
+          providerEnvironment: "production",
+          providerToken: "fcm-token-1234567890abcdef",
+          capabilities: ["direct_reply_android", "live_updates_android"],
+        }),
+      },
+      env,
+    )
+    expect(res.status).toBe(200)
+    expect(res.headers.get("Cache-Control")).toContain("private, no-store")
+    const body = (await res.json()) as { directReplyToken?: string; device: { installationId: string } }
+    expect(body.directReplyToken).toMatch(/^adr_[0-9a-f]{64}$/)
+    const expectedHash = await hashProviderToken(body.directReplyToken!)
+    expect(q.communityPushDevice.setPushDeviceDirectReplyTokenHash).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        userId: "user-1",
+        installationId: "inst-android-1",
+        tokenHash: expectedHash,
+      }),
+    )
+
+    // Revoking direct_reply_android clears hash and omits directReplyToken.
+    const revokeRes = await app.request(
+      "https://alook.test/api/community/notifications/devices",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          installationId: "inst-android-1",
+          platform: "android",
+          providerEnvironment: "production",
+          providerToken: "fcm-token-1234567890abcdef",
+          capabilities: ["live_updates_android"],
+        }),
+      },
+      env,
+    )
+    expect(revokeRes.status).toBe(200)
+    expect(await revokeRes.json()).not.toHaveProperty("directReplyToken")
+    expect(q.communityPushDevice.clearPushDeviceDirectReplyTokenHash).toHaveBeenCalledTimes(1)
+
+    // N-1 legacy registration without capabilities omits directReplyToken and does not clear hash.
+    q.communityPushDevice.clearPushDeviceDirectReplyTokenHash.mockClear()
+    const legacyRes = await app.request(
+      "https://alook.test/api/community/notifications/devices",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          installationId: "inst-android-1",
+          platform: "android",
+          providerEnvironment: "production",
+          providerToken: "fcm-token-1234567890abcdef",
+        }),
+      },
+      env,
+    )
+    expect(legacyRes.status).toBe(200)
+    expect(q.communityPushDevice.clearPushDeviceDirectReplyTokenHash).not.toHaveBeenCalled()
+
+    // DELETE /devices/:installationId delegates to disablePushDevice (wiping LA + Direct Reply tokens).
+    const delRes = await app.request(
+      "https://alook.test/api/community/notifications/devices/inst-android-1",
+      { method: "DELETE", headers },
+      env,
+    )
+    expect(delRes.status).toBe(204)
+    expect(q.communityPushDevice.disablePushDevice).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ userId: "user-1", installationId: "inst-android-1" }),
+    )
+  })
+
+  it("registers and clears encrypted iOS Live Activity tokens scoped to viewer + installation", async () => {
+    const env = makeApiEnv(SECRET, { overrides: { ENCRYPTION_KEY: ENC_KEY } })
+    const headers = makeHeaders()
+    const hexToken = "ab12cd34".repeat(16)
+
+    const startRes = await app.request(
+      "https://alook.test/api/community/notifications/live-activity-token",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          installationId: "inst-ios-1234",
+          kind: "start",
+          token: hexToken,
+        }),
+      },
+      env,
+    )
+    expect(startRes.status).toBe(200)
+    expect(startRes.headers.get("Cache-Control")).toContain("private, no-store")
+    const callArg = q.communityPushDevice.updatePushDeviceLiveActivityTokens.mock.calls[0]?.[1] as {
+      userId: string
+      installationId: string
+      startTokenEncrypted?: string | null
+    }
+    expect(callArg.userId).toBe("user-1")
+    expect(callArg.installationId).toBe("inst-ios-1234")
+    expect(decrypt(callArg.startTokenEncrypted!, ENC_KEY)).toBe(hexToken)
+
+    // Clearing update token with null
+    const clearRes = await app.request(
+      "https://alook.test/api/community/notifications/live-activity-token",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          installationId: "inst-ios-1234",
+          kind: "update",
+          token: null,
+        }),
+      },
+      env,
+    )
+    expect(clearRes.status).toBe(200)
+    expect(q.communityPushDevice.updatePushDeviceLiveActivityTokens).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ pushTokenEncrypted: null }),
+    )
+
+    // Missing/foreign device returns 404; invalid non-hex returns 400; rate limit returns 429; missing key 500
+    q.communityPushDevice.updatePushDeviceLiveActivityTokens.mockResolvedValueOnce(false)
+    expect((await app.request(
+      "https://alook.test/api/community/notifications/live-activity-token",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ installationId: "inst-ios-1234", kind: "start", token: null }),
+      },
+      env,
+    )).status).toBe(404)
+
+    expect((await app.request(
+      "https://alook.test/api/community/notifications/live-activity-token",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ installationId: "inst-ios-1234", kind: "start", token: "not-hex!" }),
+      },
+      env,
+    )).status).toBe(400)
+
+    const limitedEnv = makeApiEnv(SECRET, {
+      wsFetch: async () => Response.json({ allowed: false, retryAfterSec: 15 }),
+      overrides: { ENCRYPTION_KEY: ENC_KEY },
+    })
+    expect((await app.request(
+      "https://alook.test/api/community/notifications/live-activity-token",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ installationId: "inst-ios-1234", kind: "start", token: null }),
+      },
+      limitedEnv,
+    )).status).toBe(429)
+
+    const noKeyEnv = makeApiEnv(SECRET, { overrides: { ENCRYPTION_KEY: undefined } })
+    expect((await app.request(
+      "https://alook.test/api/community/notifications/live-activity-token",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ installationId: "inst-ios-1234", kind: "start", token: null }),
+      },
+      noKeyEnv,
+    )).status).toBe(500)
+  })
+
+  it("isolates Direct Reply adr_ bearer strictly to POST /direct-reply, enforces ACL & rate limit, and enqueues dismiss", async () => {
+    const sendBatch = vi.fn(async () => ({}))
+    const env = makeApiEnv(SECRET, {
+      overrides: {
+        ENCRYPTION_KEY: ENC_KEY,
+        TASK_QUEUE: { sendBatch } as unknown as Queue,
+      },
+    })
+    const drToken = `adr_${"f".repeat(64)}`
+    const drHash = await hashProviderToken(drToken)
+    const drHeaders = {
+      Authorization: `Bearer ${drToken}`,
+      [PUSH_INSTALLATION_ID_HEADER]: "inst-android-99",
+      "Content-Type": "application/json",
+    }
+
+    // Scoped Direct Reply adr_ bearer token is REJECTED (401) on EVERY other API route.
+    expect((await app.request(
+      "https://alook.test/api/community/users/user-1/profile",
+      { headers: { Authorization: `Bearer ${drToken}` } },
+      env,
+    )).status).toBe(401)
+    expect((await app.request(
+      "https://alook.test/api/community/channels/ch_1/messages",
+      {
+        method: "POST",
+        headers: drHeaders,
+        body: JSON.stringify({ content: "hijack" }),
+      },
+      env,
+    )).status).toBe(401)
+    expect((await app.request(
+      "https://alook.test/api/community/notifications/live-activity-token",
+      {
+        method: "POST",
+        headers: { ...SAME_ORIGIN, ...drHeaders },
+        body: JSON.stringify({ installationId: "inst-android-99", kind: "start", token: null }),
+      },
+      env,
+    )).status).toBe(401)
+
+    // Missing header / wrong prefix / unauthenticated device -> 401
+    expect((await app.request(
+      "https://alook.test/api/community/notifications/direct-reply",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetId: "ch_1", content: "hi" }),
+      },
+      env,
+    )).status).toBe(401)
+
+    q.communityPushDevice.authenticateDirectReplyDevice.mockResolvedValueOnce(null)
+    expect((await app.request(
+      "https://alook.test/api/community/notifications/direct-reply",
+      { method: "POST", headers: drHeaders, body: JSON.stringify({ targetId: "ch_1", content: "hi" }) },
+      env,
+    )).status).toBe(401)
+
+    // Valid Direct Reply delegates to canonical handleHumanSend and enqueues mobile-push-dismiss excluding self.
+    q.communityPushDevice.authenticateDirectReplyDevice.mockResolvedValue({
+      userId: "user-1",
+      installationId: "inst-android-99",
+      platform: "android",
+    })
+    mockHandleHumanSend.mockResolvedValueOnce(Response.json(
+      { message: { id: "msg_77", seq: 15 }, deduped: false },
+      { status: 201 },
+    ))
+    const okRes = await app.request(
+      "https://alook.test/api/community/notifications/direct-reply",
+      {
+        method: "POST",
+        headers: drHeaders,
+        body: JSON.stringify({ targetId: "ch_1", content: "  On it!  ", clientNonce: "nonce-1" }),
+      },
+      env,
+    )
+    expect(okRes.status).toBe(201)
+    expect(okRes.headers.get("Cache-Control")).toContain("private, no-store")
+    expect(await okRes.json()).toEqual({ ok: true, messageId: "msg_77", seq: 15, deduped: false })
+    expect(q.communityPushDevice.authenticateDirectReplyDevice).toHaveBeenLastCalledWith(
+      expect.anything(),
+      { installationId: "inst-android-99", tokenHash: drHash },
+    )
+    expect(mockHandleHumanSend).toHaveBeenCalledWith(
+      expect.anything(),
+      "user-1",
+      { id: "ch_1" },
+      { content: "On it!", nonce: "nonce-1" },
+      expect.any(Number),
+    )
+    await vi.waitFor(() => expect(sendBatch).toHaveBeenCalledTimes(1))
+    expect(sendBatch).toHaveBeenCalledWith([
+      expect.objectContaining({
+        body: expect.objectContaining({
+          kind: "mobile-push-dismiss",
+          viewerUserId: "user-1",
+          targetId: "ch_1",
+          readThroughSeq: 15,
+          excludeInstallationId: "inst-android-99",
+        }),
+      }),
+    ])
+
+    // Blank body -> 400; ACL denial from handleHumanSend -> 403 no-store; rate limit -> 429
+    expect((await app.request(
+      "https://alook.test/api/community/notifications/direct-reply",
+      { method: "POST", headers: drHeaders, body: JSON.stringify({ targetId: "ch_1", content: "   " }) },
+      env,
+    )).status).toBe(400)
+
+    mockHandleHumanSend.mockResolvedValueOnce(Response.json({ error: "forbidden" }, { status: 403 }))
+    const deniedRes = await app.request(
+      "https://alook.test/api/community/notifications/direct-reply",
+      { method: "POST", headers: drHeaders, body: JSON.stringify({ targetId: "ch_readonly", content: "nope" }) },
+      env,
+    )
+    expect(deniedRes.status).toBe(403)
+    expect(deniedRes.headers.get("Cache-Control")).toContain("private, no-store")
+
+    // Invalid JSON body -> 400; deduped send -> 200
+    expect((await app.request(
+      "https://alook.test/api/community/notifications/direct-reply",
+      { method: "POST", headers: drHeaders, body: "{bad-json" },
+      env,
+    )).status).toBe(400)
+
+    mockHandleHumanSend.mockResolvedValueOnce(Response.json(
+      { message: { id: "msg_77", seq: 15 }, deduped: true },
+      { status: 200 },
+    ))
+    const dedupRes = await app.request(
+      "https://alook.test/api/community/notifications/direct-reply",
+      {
+        method: "POST",
+        headers: drHeaders,
+        body: JSON.stringify({ targetId: "ch_1", content: "On it!", clientNonce: "nonce-1" }),
+      },
+      env,
+    )
+    expect(dedupRes.status).toBe(200)
+    expect(await dedupRes.json()).toEqual({ ok: true, messageId: "msg_77", seq: 15, deduped: true })
+
+    const limitedEnv = makeApiEnv(SECRET, {
+      wsFetch: async () => Response.json({ allowed: false, retryAfterSec: 20 }),
+      overrides: { ENCRYPTION_KEY: ENC_KEY },
+    })
+    const limitRes = await app.request(
+      "https://alook.test/api/community/notifications/direct-reply",
+      { method: "POST", headers: drHeaders, body: JSON.stringify({ targetId: "ch_1", content: "hello" }) },
+      limitedEnv,
+    )
+    expect(limitRes.status).toBe(429)
+    expect(limitRes.headers.get("Retry-After")).toBe("20")
+  })
+})

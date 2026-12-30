@@ -17,6 +17,7 @@ import { QuotaPersistenceCache } from "./ws-durable/quota-persistence-cache"
 import { MachineTelemetryCache } from "./ws-durable/telemetry-cache"
 import { createScopeRoomState, handleScopeRoomAlarm, handleScopeRoomFetch } from "./ws-durable/scope-room"
 import { createOwnedBotRuntimeState } from "./ws-durable/owned-bot-runtime"
+import { createLiveStatusPushCoalescerState, handleLiveStatusPushAlarm } from "./ws-durable/live-status-push"
 import {
   acceptUserWebSocket,
   handleUserAuthAlarm,
@@ -65,6 +66,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
   private scopeRoom = createScopeRoomState()
 
   private ownedBotRuntime = createOwnedBotRuntimeState()
+  private liveStatusPush = createLiveStatusPushCoalescerState()
   private pendingTunnels = new Map<string, { resolve: (res: MachineTunnelResFrame) => void; timer: ReturnType<typeof setTimeout> }>()
   private machineIdentityCache: MachineIdentityCache = { value: undefined }
   private machineRuntimeSync = createMachineRuntimeSyncState()
@@ -87,6 +89,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
       telemetryCache: this.telemetryCache,
       scopeRoom: this.scopeRoom,
       ownedBotRuntime: this.ownedBotRuntime,
+      liveStatusPush: this.liveStatusPush,
       pendingTunnels: this.pendingTunnels,
       machineIdentityCache: this.machineIdentityCache,
       machineRuntimeSync: this.machineRuntimeSync,
@@ -185,7 +188,9 @@ export class WebSocketDurableObject extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     const context = this.domainContext()
+    const liveStatusHandled = await handleLiveStatusPushAlarm(context)
     if (await handleUserAuthAlarm(context)) return
+    if (liveStatusHandled) return
     if (await handleScopeRoomAlarm(context)) return
     await handleMachineAlarm(context)
   }

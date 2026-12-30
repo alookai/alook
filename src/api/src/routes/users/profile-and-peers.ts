@@ -1,6 +1,7 @@
 import { BANNER_COLOR_REGEX, canonicalCommunityUserImage, communityBotAvatarUrl, CommunitySelfProfileReadSchema, communityUserAvatarUrl, CommunityUserSearchReadSchema, createLogger, DEFAULT_USER_SEARCH_LIMIT, MAX_EMOJI_BYTES, MAX_PROFILE_ABOUT_LENGTH, MAX_SEARCH_LENGTH, MAX_SERVER_RAIL_REQUEST_BYTES, MAX_STATUS_TEXT_LENGTH, MIN_SEARCH_LENGTH, parseCommunitySelfProfileRead, parseNameAndTag, projectServerRailCommit, readBoundedJsonRequest, sanitizeCommunityName, serverRailCommitRequestSchema, validateCommunityName, WS_EVENTS } from "@alook/shared"
 import { isTransientD1Error, queries, withD1Retry } from "@alook/shared/db"
-import { Hono } from "hono"
+import { verifyPushAvatarSignature } from "@alook/shared/media-edge"
+import { Hono, type MiddlewareHandler } from "hono"
 import { appendCookiesToResponse, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getActorEgress } from "../../services/actor-egress"
 import { readCommunityResourceBundle } from "../../services/attention-resources"
@@ -9,6 +10,7 @@ import {
   ensureAvatarAliasPresent,
   handleUserAvatarUpload,
   resolveAvatarMediaDelivery,
+  resolveAvatarMediaKey,
   scheduleAvatarMediaReconciliation,
   uploadAndPublishBotAvatar,
 } from "../../services/avatar-media"
@@ -35,6 +37,27 @@ import { makeFanoutDeps, parseJsonBody, rateLimitExceededResponse, tryGetExecuti
 
 const avatarReadLog = createLogger({ service: "api-community-user-avatar" })
 const selfAvatarLog = createLogger({ service: "api-community-self-avatar" })
+const humanAuthMiddleware = requireHumanAuth()
+
+function requireHumanOrSignedPushAvatarAuth(): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const exp = c.req.query("exp") ?? null
+    const sig = c.req.query("sig") ?? null
+    if (exp !== null || sig !== null) {
+      const userId = c.req.param("userId") ?? ""
+      const verified = verifyPushAvatarSignature(
+        { userId, version: c.req.query("v") ?? null, exp, sig },
+        c.env.MEDIA_SIGNING_SECRET,
+      )
+      if (!verified.ok) {
+        return c.json({ error: "unauthorized" }, 401, { "Cache-Control": "private, no-store" })
+      }
+      await next()
+      return
+    }
+    return humanAuthMiddleware(c, next)
+  }
+}
 
 export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
   .get("/search", requireHumanAuth(), async (c) => {
@@ -484,16 +507,35 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
 
     return c.json({ createdFolderIds: projection.value.createdFolderIds }, 200)
   })
-  .get("/:userId/avatar", requireHumanAuth(), async (c) => {
+  .get("/:userId/avatar", requireHumanOrSignedPushAvatarAuth(), async (c) => {
     const userId = c.req.param("userId")
     if (!userId) return c.json({ error: "missing user id" }, 400)
 
+    const isSignedPush = c.req.query("exp") !== undefined || c.req.query("sig") !== undefined
     const state = await queries.user.getLiveUserAvatarState(getDb(c.env.DB), userId)
     if (!state) return c.json({ error: "not found" }, 404)
     const validImage =
       state.image === communityUserAvatarUrl(userId)
       || (state.isBot && state.image === communityBotAvatarUrl(userId))
     if (!validImage) return c.json({ error: "not found" }, 404)
+
+    if (isSignedPush) {
+      const resolved = resolveAvatarMediaKey(
+        { kind: state.isBot ? "bot" : "human", id: userId },
+        state,
+      )
+      if (resolved.kind === "invalid") {
+        avatarReadLog.warn("community_user_avatar_state_inconsistent", { stateKind: "invalid_pair" })
+        return c.json({ error: "not found" }, 404, { "Cache-Control": "private, no-store" })
+      }
+      const response = await getConditionalMediaResponse(
+        c.env.COMMUNITY_MEDIA,
+        resolved.key,
+        c.req.raw,
+        { cacheControl: "private, no-store" },
+      )
+      return response ?? c.json({ error: "not found" }, 404, { "Cache-Control": "private, no-store" })
+    }
 
     const delivery = resolveAvatarMediaDelivery(
       c.req.raw,

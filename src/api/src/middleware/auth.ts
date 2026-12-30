@@ -207,7 +207,7 @@ async function authenticateHumanRequest(
   | { ok: false; response: Response }
 > {
   const authHeader = request.headers.get("Authorization")
-  if (authHeader?.startsWith("Bearer al_")) {
+  if (authHeader?.startsWith("Bearer al_") || authHeader?.startsWith("Bearer adr_")) {
     return { ok: false, response: sdkAuthErrorResponse("invalid token", 401) }
   }
 

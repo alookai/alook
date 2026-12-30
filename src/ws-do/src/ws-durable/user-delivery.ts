@@ -19,6 +19,7 @@ import { canDeliverCommunityContent, filterDeliverableCommunityContent } from ".
 import { createCommunityDeliveryReceipt } from "../community-delivery-receipt"
 import { getInternalCommunityUserTarget, getInternalUserTarget } from "../internal-user-broadcast"
 import { safeCloseWebSocket, safeSendWebSocket, type ConnectionState, type WsDurableContext } from "./internal"
+import { scheduleLiveStatusPushForTaskEvents } from "./live-status-push"
 import {
   applyOwnedBotRuntimeBroadcastBatch,
   handleOwnedBotRuntimeRequest,
@@ -373,6 +374,7 @@ export async function handleUserFetch(
         eventCount: bundle.eventCount,
       }, 200)
     }
+    await scheduleLiveStatusPushForTaskEvents(context, targetUserId, bundle.prepared.events)
     return deliverCommunityBundle(context, bundle, targetUserId)
   }
 
@@ -408,6 +410,7 @@ export async function handleUserFetch(
       if (!updated.changed[0]) return jsonResponse({ sent: 0 }, 200)
       skipSdk = !updated.sdkChanged[0]
     }
+    await scheduleLiveStatusPushForTaskEvents(context, targetUserId, [event.event])
     return Response.json({
       sent: broadcastCommunityBatch(context, [{ ...event, skipSdk }], targetUserId),
     })

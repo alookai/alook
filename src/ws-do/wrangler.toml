@@ -40,6 +40,10 @@ database_name = "alook-app"
 binding = "ANALYTICS"
 dataset = "alook_analytics"
 
+[[queues.producers]]
+binding = "TASK_QUEUE"
+queue = "alook-queue"
+
 [[durable_objects.bindings]]
 name = "WS_DO"
 class_name = "WebSocketDurableObject"
@@ -83,6 +87,10 @@ database_name = "alook-app-staging"
 [[env.staging.analytics_engine_datasets]]
 binding = "ANALYTICS"
 dataset = "alook_analytics_staging"
+
+[[env.staging.queues.producers]]
+binding = "TASK_QUEUE"
+queue = "alook-queue-staging"
 
 [[env.staging.durable_objects.bindings]]
 name = "WS_DO"

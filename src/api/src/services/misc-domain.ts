@@ -1,4 +1,5 @@
 import {
+  MAX_MESSAGE_CONTENT_LENGTH,
   OwnerDiagnosticReportSchema,
   type DiagnosticReportFailureCode,
   type OwnerDiagnosticReport,
@@ -12,6 +13,21 @@ import { z } from "zod"
 export const PUSH_INSTALLATION_ID_HEADER = "X-Alook-Push-Installation-Id"
 
 const INSTALLATION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/
+const PUSH_CAPABILITY_FLAGS = [
+  "rich_ios",
+  "direct_reply_android",
+  "live_activity_ios",
+  "live_updates_android",
+] as const
+
+export const DIRECT_REPLY_BEARER_RE = /^\s*Bearer\s+(adr_[0-9a-f]{64})\s*$/i
+
+export function generateDirectReplyToken(): string {
+  const bytes = new Uint8Array(32)
+  crypto.getRandomValues(bytes)
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
+  return `adr_${hex}`
+}
 
 export const notificationDeviceInstallationIdSchema = z
   .string()
@@ -27,7 +43,24 @@ export const notificationDeviceUnregistrationSchema = z
   .strict()
 
 const IOS_PUSH_TOKEN_PATTERN = /^[0-9a-fA-F]{64,256}$/
+const IOS_LIVE_ACTIVITY_TOKEN_PATTERN = /^[0-9a-fA-F]{64,512}$/
 const ANDROID_PUSH_TOKEN_PATTERN = /^[A-Za-z0-9:_-]{16,512}$/
+
+export const notificationLiveActivityTokenSchema = z
+  .object({
+    installationId: notificationDeviceInstallationIdSchema,
+    kind: z.enum(["start", "update"]),
+    token: z.string().regex(IOS_LIVE_ACTIVITY_TOKEN_PATTERN, "invalid live activity token").nullable(),
+  })
+  .strict()
+
+export const notificationDirectReplySchema = z
+  .object({
+    targetId: z.string().min(1).max(128),
+    content: z.string().trim().min(1).max(MAX_MESSAGE_CONTENT_LENGTH),
+    clientNonce: z.string().min(1).max(128).optional(),
+  })
+  .strict()
 
 export const notificationDeviceRegistrationSchema = z
   .object({
@@ -37,6 +70,7 @@ export const notificationDeviceRegistrationSchema = z
     providerToken: z.string().min(16).max(512),
     previousProviderToken: z.string().min(16).max(512).optional(),
     appVersion: z.string().min(1).max(128).optional(),
+    capabilities: z.array(z.enum(PUSH_CAPABILITY_FLAGS)).max(4).optional(),
   })
   .strict()
   .superRefine(({ platform, providerEnvironment, providerToken, previousProviderToken }, ctx) => {
