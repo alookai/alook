@@ -1,6 +1,5 @@
 "use client"
-import { community_settings_server_members_tabs_aria } from "#paraglide/messages"
-import { community_settings_server_overview_tabs_aria } from "#paraglide/messages"
+import { community_settings_members_tabs, community_settings_overview_tabs } from "#paraglide/messages"
 import { observeVisibilitySentinel } from "@/lib/observe-visibility-sentinel"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useEffect, useMemo, useRef } from "react"
@@ -326,7 +325,7 @@ function SettingsOverview({
         onValueChange={(value) => setOverviewTab(value as "general" | "theme")}
         className="w-full gap-6"
       >
-        <TabsList scrollable aria-label={community_settings_server_overview_tabs_aria()}>
+        <TabsList scrollable aria-label={community_settings_overview_tabs()}>
           <TabsTrigger value="general" className="gap-1.5 text-xs sm:text-sm">
             <Settings className="size-3.5 shrink-0" />
             <span>General</span>
@@ -706,7 +705,7 @@ export function SettingsMembers({
           onValueChange={(value) => setTab(value as "members" | "banned")}
           className="flex min-h-0 flex-1 flex-col gap-4"
         >
-          <TabsList scrollable aria-label={community_settings_server_members_tabs_aria()} scrollClassName="shrink-0">
+          <TabsList scrollable aria-label={community_settings_members_tabs()} scrollClassName="shrink-0">
             <TabsTrigger value="members" data-testid={tid.serverMembersTab} className="gap-1.5 text-xs sm:text-sm">
               Active
             </TabsTrigger>

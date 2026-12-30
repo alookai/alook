@@ -160,7 +160,7 @@ export function ServerSettingsTrust({
         onValueChange={(value) => setActiveTab(value as TrustTab)}
         className="w-full gap-6"
       >
-        <TabsList scrollable aria-label="Trust sections">
+        <TabsList scrollable aria-label={m.community_settings_server_trust_tabs_aria()}>
           <TabsTrigger
             value="access"
             data-testid={tid.serverTrustTabAccess}

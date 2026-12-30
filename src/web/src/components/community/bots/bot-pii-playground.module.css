@@ -26,24 +26,20 @@
 .verdict { animation: verdict-in 180ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)) backwards; }
 
 .verdictBlocked {
-  border-top-color: color-mix(in oklab, var(--destructive) 20%, transparent);
   background: color-mix(in oklab, var(--destructive) 7.5%, transparent);
 }
 
 .verdictAllowed {
-  border-top-color: color-mix(in oklab, var(--approval-pass) 20%, transparent);
   background: color-mix(in oklab, var(--approval-pass) 8%, transparent);
 }
 
 :global(.dark) .verdictBlocked,
 :global([data-tn-mode="dark"]) .verdictBlocked {
-  border-top-color: color-mix(in oklab, var(--destructive) 22%, transparent);
   background: color-mix(in oklab, var(--destructive) 12%, transparent);
 }
 
 :global(.dark) .verdictAllowed,
 :global([data-tn-mode="dark"]) .verdictAllowed {
-  border-top-color: color-mix(in oklab, var(--approval-pass) 22%, transparent);
   background: color-mix(in oklab, var(--approval-pass) 12%, transparent);
 }
 

@@ -178,9 +178,45 @@ describe("Settings card All-or-Nothing Wrapping geometry (real Chromium)", () =>
     const titleRect = title.getBoundingClientRect()
     expect(titleRect.width).toBeLessThanOrEqual(1)
     expect(titleRect.height).toBeLessThanOrEqual(1)
+    expect(getComputedStyle(tabList).maxWidth).toBe("none")
     expect(markedTab.getBoundingClientRect().right).toBeLessThanOrEqual(markAllBtn.getBoundingClientRect().left + 1)
     expect(tabList.scrollWidth).toBeLessThanOrEqual(tabList.clientWidth + 1)
     expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth + 1)
+
+    // Under narrow overflow (220px + 125%), the scrollable track must still enclose Marked unclipped
+    const narrowHost = await mountAtWidth(
+      <InboxPopover
+        unreads={[]}
+        unreadDms={[
+          {
+            channelId: "dm-1",
+            otherUserId: "u-1",
+            otherUserName: "Alli",
+            otherUserDiscriminator: "6011",
+            otherUserAvatar: "A",
+            otherUserAvatarVersion: 0,
+            lastMessageAt: "2026-12-30T00:00:00.000Z",
+            unreadCount: 14,
+            lastUnreadSeq: 14,
+          },
+        ]}
+        mentions={[]}
+        marked={[]}
+        hasProjectedUnreads
+        hasProjectedMentions={false}
+        onMarkAllRead={() => {}}
+      />,
+      220,
+    )
+    const narrowTabList = narrowHost.querySelector<HTMLElement>(`[data-testid="${tid.inboxTabList}"]`)!
+    const narrowScroll = narrowTabList.closest<HTMLElement>('[data-slot="tabs-list-scroll"]')!
+    const narrowMarked = Array.from(narrowTabList.querySelectorAll<HTMLElement>('[role="tab"]'))
+      .find((tab) => tab.textContent?.trim() === "Marked")!
+    expect(getComputedStyle(narrowTabList).maxWidth).toBe("none")
+    expect(narrowScroll.scrollWidth).toBeGreaterThan(narrowScroll.clientWidth)
+    expect(narrowTabList.getBoundingClientRect().right).toBeGreaterThanOrEqual(
+      narrowMarked.getBoundingClientRect().right - 0.5,
+    )
   })
 
   it("unclips Terracotta at 390px + 125% and clears divider borders on Settings, PII, and QuickSwitcher", async () => {

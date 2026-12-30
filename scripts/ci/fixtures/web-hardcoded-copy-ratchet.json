@@ -59,7 +59,7 @@
     "src/web/src/components/community/settings/server-bot-privacy-panel.tsx": 7,
     "src/web/src/components/community/settings/server-settings-channels.tsx": 11,
     "src/web/src/components/community/settings/server-settings-theme.tsx": 14,
-    "src/web/src/components/community/settings/server-settings-trust.tsx": 20,
+    "src/web/src/components/community/settings/server-settings-trust.tsx": 19,
     "src/web/src/components/community/settings/server-settings.tsx": 38,
     "src/web/src/components/community/settings/slug-hint.tsx": 2,
     "src/web/src/components/community/settings/user-settings.tsx": 31,

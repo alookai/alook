@@ -2,10 +2,6 @@
   min-width: 0;
 }
 
-.headerTabs {
-  max-width: 100% !important;
-}
-
 @media (max-width: 420px) {
   .inboxHeader {
     gap: 4px;
