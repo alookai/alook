@@ -190,7 +190,10 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
     if (!claimRate.allowed) return rateLimited(claimRate.retryAfterSec)
     if ("code" in parsed.data) {
       const codeRate = await checkRateLimit(c.env, "auth:mobileHandoffCodeIp", ipKey)
-      if (!codeRate.allowed) return rateLimited(codeRate.retryAfterSec)
+      if (!codeRate.allowed) {
+        recordQrAuthError(c.env, "qr_auth.scan", "mobile_handoff_code", "forward_claim", "rate_limited")
+        return rateLimited(codeRate.retryAfterSec)
+      }
       const globalCodeRate = await checkRateLimit(c.env, "auth:mobileHandoffCodeGlobal", "global")
       if (!globalCodeRate.allowed) {
         recordQrAuthError(c.env, "qr_auth.scan", "mobile_handoff_code", "forward_claim", "rate_limited")

@@ -495,12 +495,15 @@ describe("mobile rich notification API routes & signed push avatars", () => {
     expect(limitRes.headers.get("Cache-Control")).toContain("private, no-store")
     expect(q.communityPushDevice.authenticateDirectReplyDevice).not.toHaveBeenCalled()
 
-    // Per-user rate limit also returns 429 after auth passes.
-    let rlCalls = 0
+    // Per-user rate limit also returns 429 after pre-auth IP check passes (assert exact policy order).
+    const calledPolicies: string[] = []
     const userLimitedEnv = makeApiEnv(SECRET, {
-      wsFetch: async () => {
-        rlCalls += 1
-        return Response.json(rlCalls === 1 ? { allowed: true } : { allowed: false, retryAfterSec: 15 })
+      wsFetch: async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { name?: string }
+        calledPolicies.push(body.name ?? "")
+        return Response.json(
+          body.name === "community:directReplyIp" ? { allowed: true } : { allowed: false, retryAfterSec: 15 },
+        )
       },
       overrides: { ENCRYPTION_KEY: ENC_KEY },
     })
@@ -511,6 +514,7 @@ describe("mobile rich notification API routes & signed push avatars", () => {
     )
     expect(userLimitRes.status).toBe(429)
     expect(userLimitRes.headers.get("Retry-After")).toBe("15")
+    expect(calledPolicies).toEqual(["community:directReplyIp", "community:directReply"])
     expect(q.communityPushDevice.authenticateDirectReplyDevice).toHaveBeenCalledTimes(1)
   })
 })

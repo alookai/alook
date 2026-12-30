@@ -257,6 +257,32 @@ function isAllowedUserImageValue(value: unknown): boolean {
 }
 
 const newSignupRequests = new WeakSet<object>()
+const directReplyClearedRequests = new WeakSet<Request>()
+
+const REVOKE_ALL_DIRECT_REPLY_PATHS = new Set([
+  "/revoke-sessions",
+  "/delete-user",
+  "/delete-user/callback",
+])
+const REVOKE_OTHER_DIRECT_REPLY_PATHS = new Set([
+  "/revoke-other-sessions",
+  "/change-password",
+  "/revoke-session",
+])
+
+function classifySessionDeletePushCleanup(
+  pathname: string,
+): "sign_out" | "clear_all" | "clear_others" | "noop" {
+  const normalized = pathname.replace(/\/+$/, "")
+  if (normalized.endsWith("/sign-out")) return "sign_out"
+  for (const suffix of REVOKE_ALL_DIRECT_REPLY_PATHS) {
+    if (normalized.endsWith(suffix)) return "clear_all"
+  }
+  for (const suffix of REVOKE_OTHER_DIRECT_REPLY_PATHS) {
+    if (normalized.endsWith(suffix)) return "clear_others"
+  }
+  return "noop"
+}
 
 function throwInvalidEmailError(): never {
   throw new APIError("BAD_REQUEST", {
@@ -806,17 +832,18 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
               revokeUserSessionsInWsDo(env, session.userId, session.id),
               deps,
             )
-            const rawInstallationId = ctx?.request?.headers.get(API_PUSH_INSTALLATION_ID_HEADER)?.trim()
+            const req = ctx?.request
+            if (!req) return
+            const action = classifySessionDeletePushCleanup(new URL(req.url).pathname)
+            if (action === "noop") return
+            const rawInstallationId = req.headers.get(API_PUSH_INSTALLATION_ID_HEADER)?.trim()
             const parsedInstallationId = rawInstallationId
               ? installationIdSchema.safeParse(rawInstallationId)
               : null
-            const reqPath = ctx?.request?.url ? new URL(ctx.request.url).pathname : ""
-            const isRevokeOther = reqPath.endsWith("/revoke-other-sessions")
-            const isRemoteRevoke =
-              isRevokeOther || reqPath.endsWith("/revoke-sessions") || reqPath.endsWith("/revoke-session")
             const now = new Date().toISOString()
             const db = primaryDbImpl(env.DB)
-            if (parsedInstallationId?.success && !isRemoteRevoke) {
+            if (action === "sign_out") {
+              if (!parsedInstallationId?.success) return
               try {
                 await queries.communityPushDevice.disablePushDevice(db, {
                   userId: session.userId,
@@ -828,10 +855,12 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
               }
               return
             }
+            if (directReplyClearedRequests.has(req)) return
+            directReplyClearedRequests.add(req)
             try {
               await queries.communityPushDevice.clearUserDirectReplyTokenHashes(db, {
                 userId: session.userId,
-                ...(isRevokeOther && parsedInstallationId?.success
+                ...(action === "clear_others" && parsedInstallationId?.success
                   ? { excludeInstallationId: parsedInstallationId.data }
                   : {}),
                 now,

@@ -562,50 +562,70 @@ describe("createAuth anti-abuse & forensic hardening", () => {
       )
       expect(clearSpy).not.toHaveBeenCalled()
 
-      // 2. Web/Desktop sign-out or remote revoke without installation header clears all user Direct Reply tokens.
+      // 2. Web/Desktop /sign-out (no installation header) and passive /get-session expiry are no-ops.
       disableSpy.mockClear()
       clearSpy.mockClear()
+      await after({ id: "s2a", userId: "u_1" }, { request: new Request("https://alook.ai/api/auth/sign-out") })
+      await after({ id: "s2b", userId: "u_1" }, { request: new Request("https://alook.ai/api/auth/get-session") })
       await after(
-        { id: "s2", userId: "u_1" },
-        { request: new Request("https://alook.ai/api/auth/revoke-sessions") },
-      )
-      expect(disableSpy).not.toHaveBeenCalled()
-      expect(clearSpy).toHaveBeenCalledWith(
-        { kind: "primary-db" },
-        expect.objectContaining({ userId: "u_1" }),
-      )
-      expect(clearSpy.mock.calls[0]?.[1]).not.toHaveProperty("excludeInstallationId")
-
-      // 3. Mobile /revoke-other-sessions clears all OTHER installations while keeping self intact.
-      clearSpy.mockClear()
-      await after(
-        { id: "s3", userId: "u_1" },
+        { id: "s2c", userId: "u_1" },
         {
-          request: new Request("https://alook.ai/api/auth/revoke-other-sessions", {
+          request: new Request("https://alook.ai/api/auth/get-session", {
             headers: { "X-Alook-Push-Installation-Id": "inst-android-self" },
           }),
         },
       )
+      expect(disableSpy).not.toHaveBeenCalled()
+      expect(clearSpy).not.toHaveBeenCalled()
+
+      // 3. Mobile /change-password & /revoke-other-sessions clear other devices & dedupe per Request.
+      const revokeOtherReq = new Request("https://alook.ai/api/auth/revoke-other-sessions", {
+        headers: { "X-Alook-Push-Installation-Id": "inst-android-self" },
+      })
+      await after({ id: "s3a", userId: "u_1" }, { request: revokeOtherReq })
+      await after({ id: "s3b", userId: "u_1" }, { request: revokeOtherReq })
+      expect(disableSpy).not.toHaveBeenCalled()
+      expect(clearSpy).toHaveBeenCalledTimes(1)
       expect(clearSpy).toHaveBeenCalledWith(
         { kind: "primary-db" },
         expect.objectContaining({ userId: "u_1", excludeInstallationId: "inst-android-self" }),
       )
 
-      // 4. Mobile /revoke-sessions clears ALL installations including self.
       clearSpy.mockClear()
       await after(
-        { id: "s4", userId: "u_1" },
+        { id: "s3c", userId: "u_1" },
         {
-          request: new Request("https://alook.ai/api/auth/revoke-sessions", {
+          request: new Request("https://alook.ai/api/auth/change-password", {
             headers: { "X-Alook-Push-Installation-Id": "inst-android-self" },
           }),
         },
       )
+      expect(disableSpy).not.toHaveBeenCalled()
       expect(clearSpy).toHaveBeenCalledWith(
         { kind: "primary-db" },
-        expect.objectContaining({ userId: "u_1" }),
+        expect.objectContaining({ userId: "u_1", excludeInstallationId: "inst-android-self" }),
       )
-      expect(clearSpy.mock.calls[0]?.[1]).not.toHaveProperty("excludeInstallationId")
+
+      // 4. Web /revoke-session, /revoke-sessions, and /delete-user clear all Direct Reply tokens.
+      for (const path of ["/api/auth/revoke-session", "/api/auth/revoke-sessions", "/api/auth/delete-user"]) {
+        clearSpy.mockClear()
+        await after(
+          { id: `s4-${path}`, userId: "u_1" },
+          {
+            request: new Request(`https://alook.ai${path}`, {
+              headers: path === "/api/auth/revoke-session"
+                ? {}
+                : { "X-Alook-Push-Installation-Id": "inst-android-self" },
+            }),
+          },
+        )
+        expect(disableSpy).not.toHaveBeenCalled()
+        expect(clearSpy).toHaveBeenCalledWith(
+          { kind: "primary-db" },
+          expect.objectContaining({ userId: "u_1" }),
+        )
+        expect(clearSpy.mock.calls[0]?.[1]).not.toHaveProperty("excludeInstallationId")
+      }
     } finally {
       disableSpy.mockRestore()
       clearSpy.mockRestore()
