@@ -45,12 +45,6 @@ function loadBuiltinThemePackModule(
       return import("./packs/terracotta")
     case "festive-lights":
       return import("./packs/festive-lights")
-    case "ai-builders":
-      return import("./packs/ai-builders")
-    case "ai-agents-berlin":
-      return import("./packs/ai-agents-berlin")
-    case "sf-build-night":
-      return import("./packs/sf-build-night")
     default:
       return null
   }

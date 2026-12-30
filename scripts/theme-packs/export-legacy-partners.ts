@@ -1,7 +1,6 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { createRequire } from "node:module"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
-import { fileURLToPath, pathToFileURL } from "node:url"
+import { pathToFileURL } from "node:url"
 import sharp from "sharp"
 import {
   ALLOWED_PARTNER_THEME_TOKEN_KEYS,
@@ -11,6 +10,10 @@ import {
   type PartnerThemeSwatch,
   type PartnerThemeTokenKey,
 } from "../../src/shared/src/community/partner-theme-pack"
+import { AI_AGENTS_BERLIN_SEED } from "./legacy-partner-sources/ai-agents-berlin-seed"
+import { AI_BUILDERS_SEED } from "./legacy-partner-sources/ai-builders-seed"
+import { SF_BUILD_NIGHT_SEED } from "./legacy-partner-sources/sf-build-night-seed"
+import type { LegacyPartnerSeed } from "./legacy-partner-sources/svg-helpers"
 import {
   buildNerdconfConfig,
   buildNerdconfSlotSvgs,
@@ -29,8 +32,6 @@ import {
   type WranglerPublishCommand,
 } from "./publish"
 
-const REPO_ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)))
-const BRAND_DIR = resolve(REPO_ROOT, "src/web/src/components/brand")
 const ALLOWED_TOKEN_SET: ReadonlySet<string> = new Set(ALLOWED_PARTNER_THEME_TOKEN_KEYS)
 const RUNTIME_OPACITY = MAX_PARTNER_THEME_DECORATION_OPACITY
 const ALPHA_BOOST = 1 / RUNTIME_OPACITY
@@ -125,20 +126,10 @@ const LEGACY_PACK_META: Readonly<Record<LegacyPartnerPackId, LegacyPackMeta>> = 
   },
 }
 
-function extractCssCustomProperties(css: string, selectorRe: RegExp): Record<string, string> {
-  const cleaned = css.replace(/\/\*[\s\S]*?\*\//g, "")
-  const match = selectorRe.exec(cleaned)
-  if (!match) return {}
-  const body = match[1] ?? ""
-  const vars: Record<string, string> = {}
-  for (const decl of body.split(";")) {
-    const idx = decl.indexOf(":")
-    if (idx === -1) continue
-    const key = decl.slice(0, idx).trim()
-    const val = decl.slice(idx + 1).trim()
-    if (key.startsWith("--") && val) vars[key] = val
-  }
-  return vars
+const LEGACY_PARTNER_SEEDS: Readonly<Record<LegacyPartnerPackId, LegacyPartnerSeed>> = {
+  "ai-builders": AI_BUILDERS_SEED,
+  "ai-agents-berlin": AI_AGENTS_BERLIN_SEED,
+  "sf-build-night": SF_BUILD_NIGHT_SEED,
 }
 
 export function extractPackCssTokens(packId: LegacyPartnerPackId): {
@@ -147,12 +138,9 @@ export function extractPackCssTokens(packId: LegacyPartnerPackId): {
   readonly lightAllowed: Partial<Record<PartnerThemeTokenKey, string>>
   readonly darkAllowed: Partial<Record<PartnerThemeTokenKey, string>>
 } {
-  const css = readFileSync(resolve(BRAND_DIR, `${packId}.module.css`), "utf8")
-  const lightAll = extractCssCustomProperties(css, /\.theme\s*\{([^}]*)\}/)
-  const darkAll = {
-    ...lightAll,
-    ...extractCssCustomProperties(css, /\.theme\[data-theme-mode="dark"\]\s*\{([^}]*)\}/),
-  }
+  const seed = LEGACY_PARTNER_SEEDS[packId]
+  const lightAll: Record<string, string> = { ...seed.tokens.light }
+  const darkAll: Record<string, string> = { ...seed.tokens.light, ...seed.tokens.dark }
   const pickAllowed = (all: Record<string, string>) => {
     const out: Partial<Record<PartnerThemeTokenKey, string>> = {}
     for (const [k, v] of Object.entries(all)) {
@@ -222,52 +210,6 @@ async function rasterizeSvg2x(
     if (last.byteLength <= MAX_PARTNER_THEME_ASSET_BYTES) return last
   }
   return last
-}
-
-type RenderableBackdrop = unknown
-
-async function loadPackDecorationComponents(packId: LegacyPartnerPackId): Promise<{
-  readonly sidebar: RenderableBackdrop
-  readonly conversation: RenderableBackdrop
-  readonly invite: RenderableBackdrop
-}> {
-  if (packId === "ai-builders") {
-    const mod = await import("../../src/web/src/lib/theme/packs/ai-builders-decorations")
-    return {
-      sidebar: mod.AiBuildersSidebarBackdrop,
-      conversation: mod.AiBuildersConversationBackdrop,
-      invite: mod.AiBuildersInviteBackdrop,
-    }
-  }
-  if (packId === "ai-agents-berlin") {
-    const mod = await import("../../src/web/src/lib/theme/packs/ai-agents-berlin-decorations")
-    return {
-      sidebar: mod.AiAgentsBerlinSidebarBackdrop,
-      conversation: mod.AiAgentsBerlinConversationBackdrop,
-      invite: mod.AiAgentsBerlinInviteBackdrop,
-    }
-  }
-  const mod = await import("../../src/web/src/lib/theme/packs/sf-build-night-decorations")
-  return {
-    sidebar: mod.SfBuildNightSidebarBackdrop,
-    conversation: mod.SfBuildNightConversationBackdrop,
-    invite: mod.SfBuildNightInviteBackdrop,
-  }
-}
-
-function renderSlotSvgs(Component: RenderableBackdrop): { ambient: string | null; motif: string } {
-  const webRequire = createRequire(resolve(REPO_ROOT, "src/web/package.json"))
-  const { createElement } = webRequire("react") as {
-    createElement: (type: unknown) => unknown
-  }
-  const { renderToStaticMarkup } = webRequire("react-dom/server") as {
-    renderToStaticMarkup: (node: unknown) => string
-  }
-  const html = renderToStaticMarkup(createElement(Component))
-  const svgs = html.match(/<svg[\s\S]*?<\/svg>/g) ?? []
-  if (svgs.length === 0) throw new Error("Decoration component produced zero SVG elements")
-  if (svgs.length === 1) return { ambient: null, motif: svgs[0]! }
-  return { ambient: svgs[0]!, motif: svgs[1]! }
 }
 
 export interface ExportedLegacyPartnerPack {
@@ -363,7 +305,7 @@ export async function exportLegacyPartnerPacks(options: {
   for (const packId of LEGACY_PARTNER_PACK_IDS) {
     const meta = LEGACY_PACK_META[packId]
     const tokens = extractPackCssTokens(packId)
-    const components = await loadPackDecorationComponents(packId)
+    const slots = LEGACY_PARTNER_SEEDS[packId].slots
     const packDir = join(options.outDir, packId)
     mkdirSync(packDir, { recursive: true })
 
@@ -380,27 +322,27 @@ export async function exportLegacyPartnerPacks(options: {
     }
 
     for (const slot of ["sidebar", "conversation", "invite"] as const) {
-      const { ambient, motif } = renderSlotSvgs(components[slot])
+      const { ambient, motif } = slots[slot]()
       const assetKeyLight = await writeAsset(`${slot}-motif-light`, motif, tokens.lightAll)
       const assetKeyDark = await writeAsset(`${slot}-motif-dark`, motif, tokens.darkAll)
-      let ambientAssetKeyLight: string | undefined
-      let ambientAssetKeyDark: string | undefined
-      if (ambient) {
-        ambientAssetKeyLight = await writeAsset(`${slot}-ambient-light`, ambient, tokens.lightAll)
-        ambientAssetKeyDark = await writeAsset(`${slot}-ambient-dark`, ambient, tokens.darkAll)
-      }
+      const ambientAssetKeyLight = await writeAsset(
+        `${slot}-ambient-light`,
+        ambient,
+        tokens.lightAll,
+      )
+      const ambientAssetKeyDark = await writeAsset(
+        `${slot}-ambient-dark`,
+        ambient,
+        tokens.darkAll,
+      )
       decoration[slot] = {
         type: "r2-image",
         assetKeyLight,
         assetKeyDark,
-        ...(ambientAssetKeyLight && ambientAssetKeyDark
-          ? {
-              ambientAssetKeyLight,
-              ambientAssetKeyDark,
-              ambientOpacityLight: RUNTIME_OPACITY,
-              ambientOpacityDark: RUNTIME_OPACITY,
-            }
-          : {}),
+        ambientAssetKeyLight,
+        ambientAssetKeyDark,
+        ambientOpacityLight: RUNTIME_OPACITY,
+        ambientOpacityDark: RUNTIME_OPACITY,
         anchor: slot === "conversation" ? "bottom-right" : "fill",
         fit: slot === "conversation" ? "contain" : "cover",
         ...(slot === "conversation" ? { maxWidthPx: 680 } : {}),

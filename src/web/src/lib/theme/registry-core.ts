@@ -35,9 +35,6 @@ export type ThemePackId =
   | "nordic"
   | "terracotta"
   | "festive-lights"
-  | "ai-builders"
-  | "ai-agents-berlin"
-  | "sf-build-night"
 
 export const DEFAULT_THEME_PACK_ID: ThemePackId = "technostalgia"
 
@@ -110,33 +107,6 @@ export const THEME_PACK_RUNTIME_META: Readonly<Record<ThemePackId, ThemePackRunt
     startupBackground: {
       light: "#fbf4e6",
       dark: "#0f0d09",
-    },
-  },
-  "ai-builders": {
-    id: "ai-builders",
-    supportedModes: ["light", "dark"],
-    defaultMode: "light",
-    startupBackground: {
-      light: "#f7faff",
-      dark: "#07090e",
-    },
-  },
-  "ai-agents-berlin": {
-    id: "ai-agents-berlin",
-    supportedModes: ["light", "dark"],
-    defaultMode: "light",
-    startupBackground: {
-      light: "#f4f3ef",
-      dark: "#090b12",
-    },
-  },
-  "sf-build-night": {
-    id: "sf-build-night",
-    supportedModes: ["light", "dark"],
-    defaultMode: "light",
-    startupBackground: {
-      light: "#f5f6f1",
-      dark: "#0e0f0f",
     },
   },
 }

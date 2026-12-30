@@ -4,7 +4,7 @@ import { render, screen, waitFor } from "@/test/react-dom-harness"
 import { ConversationActivityContext, ConversationPresentationContext } from "@/contexts/view-activity"
 import { finishAnalyticsTimer, flushAnalyticsEvents, resetAnalyticsFoundationForTests, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { registerLoadedThemePack } from "@/lib/theme/pack-registry-runtime"
-import aiBuildersPack from "@/lib/theme/packs/ai-builders"
+import { createDynamicPartnerDecorations } from "@/lib/theme/packs/dynamic-partner-decorations"
 import festiveLightsPack from "@/lib/theme/packs/festive-lights"
 import { createThemeScope, ThemeScopeProvider } from "@/lib/theme/theme-scope"
 import { ConversationSurface } from "./conversation-surface"
@@ -244,8 +244,60 @@ describe("ConversationSurface", () => {
   })
 
   it("mounts theme conversationBackdrop inside an isolated stacking context behind bodyOverride", () => {
-    registerLoadedThemePack("ai-builders", aiBuildersPack)
-    const scope = createThemeScope({ scopeId: "server:ab", packId: "ai-builders", mode: "dark" })
+    const dynamicDecorations = createDynamicPartnerDecorations({
+      id: "partner-conv-test",
+      label: "Partner Conv Test",
+      description: "Test dynamic partner conversation backdrop.",
+      status: "active",
+      sortOrder: 50,
+      schemaVersion: 1,
+      version: 1,
+      updatedAt: "2026-12-30T00:00:00.000Z",
+      config: {
+        schemaVersion: 1,
+        tokens: {
+          light: { "--background": "#faf8f5", "--foreground": "#17161a" },
+          dark: { "--background": "#111115", "--foreground": "#f4f1ec" },
+        },
+        swatch: {
+          light: {
+            background: "#faf8f5",
+            sidebar: "#f3efe7",
+            primary: "#b83227",
+            accent: "#3b82f6",
+            foreground: "#17161a",
+          },
+          dark: {
+            background: "#111115",
+            sidebar: "#0d0d11",
+            primary: "#ff6b57",
+            accent: "#60a5fa",
+            foreground: "#f4f1ec",
+          },
+        },
+        decoration: {
+          conversation: {
+            type: "diagonal-spectrum",
+            angleDeg: 135,
+            stopsLight: ["#b83227", "#3b82f6"],
+            stopsDark: ["#ff6b57", "#60a5fa"],
+            opacityLight: 0.2,
+            opacityDark: 0.25,
+            bandWidthPx: 96,
+            anchor: "bottom-right",
+          },
+        },
+      },
+    })
+    registerLoadedThemePack("partner-conv-test", {
+      bodyClass: "",
+      decorations: dynamicDecorations,
+    })
+    const scope = createThemeScope({
+      scopeId: "server:partner-conv-test",
+      packId: "partner-conv-test",
+      mode: "dark",
+    })
 
     const view = render(
       <ThemeScopeProvider scope={scope}>
@@ -263,7 +315,7 @@ describe("ConversationSurface", () => {
     expect(surface).toHaveClass("isolate")
     const backdropSlot = view.container.querySelector('[data-slot="community-conversation-backdrop"]')!
     expect(backdropSlot).toHaveClass("-z-10")
-    expect(backdropSlot.querySelector('[data-theme-decoration="ai-builders-conversation"]')).not.toBeNull()
+    expect(backdropSlot.querySelector('[data-theme-decoration="partner-conv-test-conversation"]')).not.toBeNull()
     expect(screen.getByTestId("ab-body")).toBeInTheDocument()
     view.unmount()
   })

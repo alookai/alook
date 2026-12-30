@@ -74,9 +74,9 @@ describe("server theme config schema", () => {
     }
   })
 
-  it("includes and round-trips bespoke partner server theme pack ids", () => {
-    for (const id of ["ai-agents-berlin", "sf-build-night"] as const) {
-      expect(KNOWN_SERVER_THEME_PACK_IDS).toContain(id)
+  it("round-trips dynamic partner server theme pack ids without treating them as built-in", () => {
+    for (const id of ["ai-builders", "ai-agents-berlin", "sf-build-night"] as const) {
+      expect(KNOWN_SERVER_THEME_PACK_IDS).not.toContain(id)
       expect(parseServerThemeConfig(id)).toEqual({ v: 1, pack: id, mode: "inherit" })
       const raw = serializeServerThemeConfig({ v: 1, pack: id, mode: "inherit" })
       expect(parseServerThemeConfig(raw)).toEqual({ v: 1, pack: id, mode: "inherit" })

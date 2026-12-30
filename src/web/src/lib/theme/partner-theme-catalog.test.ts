@@ -104,14 +104,29 @@ describe("partner-theme-catalog runtime fetcher", () => {
     vi.useRealTimers()
   })
 
-  it("performs zero fetches for built-in pack IDs and invalid slugs", async () => {
+  it("performs zero fetches for built-in pack IDs and invalid slugs, while loading migrated partner packs dynamically", async () => {
     expect(await ensurePartnerThemePackLoaded("technostalgia")).toBeNull()
-    expect(await ensurePartnerThemePackLoaded("ai-agents-berlin")).toBeNull()
+    expect(await ensurePartnerThemePackLoaded("studio")).toBeNull()
     expect(await ensurePartnerThemePackLoaded("festive-lights")).toBeNull()
     expect(await ensurePartnerThemePackLoaded("../evil")).toBeNull()
     expect(await ensurePartnerThemePackLoaded("UPPERCASE")).toBeNull()
     expect(await ensurePartnerThemePackLoaded("")).toBeNull()
     expect(fetchMock).not.toHaveBeenCalled()
+
+    const berlinEntry = makeCatalogEntry("ai-agents-berlin", { label: "AI Agents Berlin" })
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ packs: [berlinEntry] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    )
+    const loaded = await ensurePartnerThemePackLoaded("ai-agents-berlin")
+    expect(loaded?.id).toBe("ai-agents-berlin")
+    expect(loaded?.label).toBe("AI Agents Berlin")
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/public/theme-packs?pack=ai-agents-berlin",
+      { method: "GET", headers: { Accept: "application/json" } },
+    )
   })
 
   it("deduplicates concurrent single-flight fetches and serves subsequent hits from store", async () => {

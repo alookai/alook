@@ -6,14 +6,27 @@ import { flushSync } from "react-dom"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { cdp, userEvent } from "vitest/browser"
-import aiAgentsBerlin from "@/components/brand/ai-agents-berlin.module.css"
-import aiBuilders from "@/components/brand/ai-builders.module.css"
 import festiveLights from "@/components/brand/festive-lights.module.css"
 import technostalgia from "@/components/brand/technostalgia-community"
 import { ChannelPinnedBar } from "@/components/community/channels/channel-pinned-bar"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { Msg } from "@/lib/community/models/message"
 import { parseCssColorToOklch } from "./theme-parity-audit"
+
+const DYNAMIC_PARTNER_LIGHT_TOKENS: CSSProperties = {
+  "--background": "#faf8f5",
+  "--foreground": "#17161a",
+  "--card": "#ffffff",
+  "--card-foreground": "#17161a",
+  "--popover": "#ffffff",
+  "--popover-foreground": "#17161a",
+  "--secondary": "#ede8df",
+  "--muted": "#ede8df",
+  "--muted-foreground": "#595560",
+  "--accent": "#f3e6e2",
+  "--border": "#ddd6cb",
+  "--sidebar": "#f3efe7",
+} as CSSProperties
 
 const DYNAMIC_PARTNER_DARK_TOKENS: CSSProperties = {
   "--background": "#111115",
@@ -75,8 +88,11 @@ const THEME_SCOPES: ReadonlyArray<{
   { id: "technostalgia-dark", className: technostalgia.theme, mode: "dark", tnMode: "dark" },
   { id: "festive-lights-light", className: festiveLights.theme, mode: "light" },
   { id: "festive-lights-dark", className: festiveLights.theme, mode: "dark" },
-  { id: "partner-ai-builders-dark", className: aiBuilders.theme, mode: "dark" },
-  { id: "partner-ai-agents-berlin-dark", className: aiAgentsBerlin.theme, mode: "dark" },
+  {
+    id: "dynamic-partner-light",
+    mode: "light",
+    style: DYNAMIC_PARTNER_LIGHT_TOKENS,
+  },
   {
     id: "dynamic-partner-dark",
     mode: "dark",

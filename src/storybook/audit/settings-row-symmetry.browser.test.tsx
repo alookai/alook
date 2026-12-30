@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { BusinessFixtures } from "../preview/business-fixtures"
+import { SAMPLE_DB_PARTNER_PACK } from "../stories/business/server-themes-fixtures"
 import { BotPiiList } from "@/components/community/bots/bot-pii-list"
 import { AppearanceSettings } from "@/components/community/settings/appearance-settings"
 import { AutomationCodeForm } from "@/components/community/settings/automation-settings"
@@ -14,6 +15,10 @@ import { ServerSettingsAdminTheme } from "@/components/community/settings/server
 import { InboxPopover } from "@/components/community/shell/inbox/community-inbox-popover"
 import { QuickSwitcherPalette } from "@/components/community/shell/quick-switcher-dialog-content"
 import { tid } from "@/lib/community/testids"
+import {
+  clearDynamicPartnerThemeRuntime,
+  registerPartnerThemePacks,
+} from "@/lib/theme/pack-registry-runtime"
 import { TEXT_SCALE_ATTR } from "@/lib/theme/text-scale"
 
 let activeRoot: Root | null = null
@@ -50,6 +55,7 @@ async function mountAtWidth(node: ReactNode, widthPx: number): Promise<HTMLDivEl
 
 afterEach(() => {
   unmountActive()
+  clearDynamicPartnerThemeRuntime()
   document.body.className = ""
   document.documentElement.removeAttribute(TEXT_SCALE_ATTR)
 })
@@ -221,6 +227,7 @@ describe("Settings card All-or-Nothing Wrapping geometry (real Chromium)", () =>
 
   it("unclips Terracotta at 390px + 125% and clears divider borders on Settings, PII, and QuickSwitcher", async () => {
     document.documentElement.setAttribute(TEXT_SCALE_ATTR, "xlarge")
+    registerPartnerThemePacks([SAMPLE_DB_PARTNER_PACK])
     const themeHost = await mountAtWidth(
       <BusinessFixtures>
         <ServerSettingsAdminTheme serverName="Acme" serverTheme={null} onUpdateTheme={() => {}} />
