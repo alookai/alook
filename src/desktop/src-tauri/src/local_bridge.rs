@@ -263,6 +263,50 @@ enum IpcHttpOutcome {
     Error(IpcErrorKind),
 }
 
+const HEALTH_TELEMETRY_MAX_PER_KEY: usize = 2;
+const HEALTH_TELEMETRY_MAX_TOTAL: usize = 4;
+
+static HEALTH_TELEMETRY_BUDGET: std::sync::OnceLock<std::sync::Mutex<HealthTelemetryBudget>> =
+    std::sync::OnceLock::new();
+
+#[derive(Default)]
+struct HealthTelemetryBudget {
+    total_sent: usize,
+    per_key_sent: std::collections::HashMap<(&'static str, String), usize>,
+    active_failure: Option<(&'static str, String)>,
+}
+
+impl HealthTelemetryBudget {
+    fn record_healthy(&mut self) {
+        self.active_failure = None;
+    }
+
+    fn allow_failure(&mut self, telemetry: &BridgeTelemetryOutcome) -> bool {
+        let key = (
+            telemetry.outcome,
+            telemetry.error_code.as_deref().unwrap_or("").to_string(),
+        );
+        if self.active_failure.as_ref() == Some(&key) {
+            return false;
+        }
+        self.active_failure = Some(key.clone());
+        if self.total_sent >= HEALTH_TELEMETRY_MAX_TOTAL {
+            return false;
+        }
+        let count = self.per_key_sent.entry(key).or_insert(0);
+        if *count >= HEALTH_TELEMETRY_MAX_PER_KEY {
+            return false;
+        }
+        *count += 1;
+        self.total_sent += 1;
+        true
+    }
+}
+
+fn health_telemetry_budget() -> &'static std::sync::Mutex<HealthTelemetryBudget> {
+    HEALTH_TELEMETRY_BUDGET.get_or_init(Default::default)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct BridgeTelemetryOutcome {
     outcome: &'static str,
@@ -779,16 +823,10 @@ fn verify_windows_pipe_owner(
 
 #[cfg(windows)]
 fn classify_windows_open_error(err: &std::io::Error) -> IpcErrorKind {
-    use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND};
-
-    match err.raw_os_error() {
-        Some(code) if code == ERROR_FILE_NOT_FOUND.0 as i32 => IpcErrorKind::PipeNotFound,
-        Some(code) if code == ERROR_ACCESS_DENIED.0 as i32 => IpcErrorKind::PipeAccessDenied,
-        _ => match err.kind() {
-            std::io::ErrorKind::NotFound => IpcErrorKind::PipeNotFound,
-            std::io::ErrorKind::PermissionDenied => IpcErrorKind::PipeAccessDenied,
-            _ => IpcErrorKind::IoError,
-        },
+    match err.kind() {
+        std::io::ErrorKind::NotFound => IpcErrorKind::PipeNotFound,
+        std::io::ErrorKind::PermissionDenied => IpcErrorKind::PipeAccessDenied,
+        _ => IpcErrorKind::IoError,
     }
 }
 
@@ -803,7 +841,7 @@ async fn send_ipc_http_bounded_outcome(
     use std::sync::atomic::{AtomicBool, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::windows::named_pipe::ClientOptions;
-    use windows::Win32::Foundation::ERROR_PIPE_BUSY;
+    use windows::Win32::Foundation::{ERROR_PIPE_BUSY, ERROR_PIPE_NOT_CONNECTED};
     use windows::Win32::Storage::FileSystem::SECURITY_ANONYMOUS;
 
     if !is_valid_local_windows_pipe_path(endpoint) {
@@ -860,8 +898,14 @@ async fn send_ipc_http_bounded_outcome(
                     }
                     raw.extend_from_slice(&buf[..read]);
                 }
-                Err(_) if raw.is_empty() => return Err(IpcErrorKind::IoError),
-                Err(_) => break,
+                Err(err)
+                    if !raw.is_empty()
+                        && (err.kind() == std::io::ErrorKind::BrokenPipe
+                            || err.raw_os_error() == Some(ERROR_PIPE_NOT_CONNECTED.0 as i32)) =>
+                {
+                    break;
+                }
+                Err(_) => return Err(IpcErrorKind::IoError),
             }
         }
         parse_http_response(&raw, max_response_bytes).ok_or(IpcErrorKind::InvalidHttp)
@@ -982,10 +1026,16 @@ fn evaluate_health_ipc_outcome(
     )
 }
 
-pub(crate) async fn fetch_health_for_target(
+async fn fetch_health_outcome_for_target(
     target: &ResolvedBridgeTarget,
     timeout: Duration,
-) -> LocalBridgeStatus {
+    auth_guard: Option<(&str, u64)>,
+) -> (LocalBridgeStatus, Option<BridgeTelemetryOutcome>, u64) {
+    if let Some((owner, generation)) = auth_guard {
+        if ensure_active_account_unchanged(owner, generation).is_err() {
+            return (LocalBridgeStatus::unavailable(), None, 0);
+        }
+    }
     let token = read_bridge_token_for_target(target);
     let request = format_http_request_with_owner(
         "GET",
@@ -1000,23 +1050,57 @@ pub(crate) async fn fetch_health_for_target(
         request,
         timeout,
         MAX_RESPONSE_BYTES,
-        None,
+        auth_guard,
     )
     .await;
     let elapsed_ms = started.elapsed().as_millis() as u64;
+    if let Some((owner, generation)) = auth_guard {
+        if ensure_active_account_unchanged(owner, generation).is_err() {
+            return (LocalBridgeStatus::unavailable(), None, elapsed_ms);
+        }
+    }
     let (status, telemetry) = evaluate_health_ipc_outcome(ipc, target.expected_owner.as_deref());
-    if let Some(telemetry) = telemetry {
-        crate::native_telemetry::report_analytics_event(
-            "operation",
-            "native.local_bridge",
-            "health",
-            "ipc",
-            telemetry.outcome,
-            telemetry.error_code.as_deref(),
-            Some(elapsed_ms),
-        );
+    (status, telemetry, elapsed_ms)
+}
+
+async fn fetch_health_for_target_with_guard(
+    target: &ResolvedBridgeTarget,
+    timeout: Duration,
+    auth_guard: Option<(&str, u64)>,
+) -> LocalBridgeStatus {
+    let (status, telemetry, elapsed_ms) =
+        fetch_health_outcome_for_target(target, timeout, auth_guard).await;
+    if status.available {
+        health_telemetry_budget()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .record_healthy();
+    } else if let Some(telemetry) = telemetry {
+        let allowed = health_telemetry_budget()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .allow_failure(&telemetry);
+        if allowed {
+            crate::native_telemetry::report_analytics_event(
+                "operation",
+                "native.local_bridge",
+                "health",
+                "ipc",
+                telemetry.outcome,
+                telemetry.error_code.as_deref(),
+                Some(elapsed_ms),
+            );
+        }
     }
     status
+}
+
+#[cfg(test)]
+pub(crate) async fn fetch_health_for_target(
+    target: &ResolvedBridgeTarget,
+    timeout: Duration,
+) -> LocalBridgeStatus {
+    fetch_health_for_target_with_guard(target, timeout, None).await
 }
 
 #[cfg(test)]
@@ -1034,7 +1118,12 @@ async fn resolve_active_bridge_target_and_status(
 ) -> Option<(ResolvedBridgeTarget, LocalBridgeStatus, String, u64)> {
     let (expected_owner, auth_gen) = require_active_account_snapshot().ok()?;
     let target = resolve_bridge_target(Some(expected_owner.as_str()))?;
-    let status = fetch_health_for_target(&target, timeout).await;
+    let status = fetch_health_for_target_with_guard(
+        &target,
+        timeout,
+        Some((expected_owner.as_str(), auth_gen)),
+    )
+    .await;
     if !status.available {
         return None;
     }
@@ -2652,6 +2741,90 @@ mod tests {
         }
     }
 
+    #[test]
+    fn health_telemetry_budget_bounds_steady_state_failures_and_protects_session_quota() {
+        // Sustained 50x identical failure emits only once until health recovers, and at most 2x per key.
+        let mut budget = HealthTelemetryBudget::default();
+        let err_403 = BridgeTelemetryOutcome::error("http_403");
+        let first_streak = (0..50).filter(|_| budget.allow_failure(&err_403)).count();
+        assert_eq!(first_streak, 1);
+
+        budget.record_healthy();
+        let second_streak = (0..50).filter(|_| budget.allow_failure(&err_403)).count();
+        assert_eq!(second_streak, 1);
+
+        budget.record_healthy();
+        assert!(!budget.allow_failure(&err_403), "per-key cap of 2 must block 3rd report");
+
+        // Across distinct failure codes, total session health reports never exceed 4.
+        let mut multi = HealthTelemetryBudget::default();
+        let mut allowed_total = 0usize;
+        for code in [
+            "http_403",
+            "owner_mismatch",
+            "socket_conn_refused",
+            "http_401",
+            "ipc_timeout",
+            "pipe_owner_rejected",
+        ] {
+            let outcome = BridgeTelemetryOutcome::error(code);
+            allowed_total += (0..50).filter(|_| multi.allow_failure(&outcome)).count();
+        }
+        assert_eq!(allowed_total, HEALTH_TELEMETRY_MAX_TOTAL);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn health_probe_auth_guard_suppresses_account_switch_races_without_telemetry() {
+        let _guard = ActiveAccountTestGuard::lock_async().await;
+        let gen1 = set_active_account_user_id(Some("u_alice".to_string()));
+        let (path, handle) = spawn_unix_mock_server(|_req| async move {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            http_json(403, r#"{"error":"owner_mismatch"}"#)
+        })
+        .await;
+        let target = ResolvedBridgeTarget {
+            endpoint: path.to_string_lossy().into_owned(),
+            token_path: None,
+            expected_owner: Some("u_alice".to_string()),
+        };
+
+        // 1. Mid-flight account switch suppresses spurious http_403 / owner_mismatch telemetry.
+        let switch_task = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            set_active_account_user_id(Some("u_bob".to_string()))
+        });
+        let (status, tel, _) =
+            fetch_health_outcome_for_target(&target, STATUS_TIMEOUT, Some(("u_alice", gen1)))
+                .await;
+        let gen2 = switch_task.await.unwrap();
+        assert_eq!(status, LocalBridgeStatus::unavailable());
+        assert_eq!(tel, None);
+
+        // 2. Stale auth_guard aborts before IPC with AccountChanged and emits zero health telemetry.
+        let stale_ipc = send_ipc_http_bounded_outcome(
+            &target.endpoint,
+            format_http_request("GET", "/v1/health", None, None),
+            STATUS_TIMEOUT,
+            MAX_RESPONSE_BYTES,
+            Some(("u_alice", gen1)),
+        )
+        .await;
+        assert!(matches!(
+            stale_ipc,
+            IpcHttpOutcome::Error(IpcErrorKind::AccountChanged)
+        ));
+        let (stale_status, stale_tel, _) =
+            fetch_health_outcome_for_target(&target, STATUS_TIMEOUT, Some(("u_alice", gen1)))
+                .await;
+        assert_eq!(stale_status, LocalBridgeStatus::unavailable());
+        assert_eq!(stale_tel, None);
+        assert!(gen2 > gen1);
+
+        handle.abort();
+        let _ = std::fs::remove_file(&path);
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn unix_socket_ipc_classifies_not_found_conn_refused_invalid_http_and_timeout() {
@@ -2864,5 +3037,37 @@ mod tests {
             evaluate_health_ipc_outcome(ipc_timeout, None).1,
             Some(BridgeTelemetryOutcome::from_ipc_error(IpcErrorKind::IpcTimeout))
         );
+
+        // 6. ERROR_PIPE_BUSY -> release & connect -> read stall must reset busy flag and report IpcTimeout.
+        let reset_pipe = format!(r"\\.\pipe\alook-test-reset-{}-{seq}-{nonce}", std::process::id());
+        let mut reset_server = ServerOptions::new()
+            .first_pipe_instance(true)
+            .max_instances(1)
+            .create(&reset_pipe)
+            .unwrap();
+        let reset_holder = ClientOptions::new().open(&reset_pipe).unwrap();
+        let reset_task = tokio::spawn(async move {
+            reset_server.connect().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(35)).await;
+            drop(reset_holder);
+            reset_server.disconnect().unwrap();
+            reset_server.connect().await.unwrap();
+            let mut req_buf = [0u8; 512];
+            let _ = reset_server.read(&mut req_buf).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        });
+        let busy_then_stall = send_ipc_http_bounded_outcome(
+            &reset_pipe,
+            format_http_request("GET", "/v1/health", None, None),
+            Duration::from_millis(200),
+            MAX_RESPONSE_BYTES,
+            None,
+        )
+        .await;
+        reset_task.await.unwrap();
+        assert!(matches!(
+            busy_then_stall,
+            IpcHttpOutcome::Error(IpcErrorKind::IpcTimeout)
+        ));
     }
 }

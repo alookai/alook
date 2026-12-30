@@ -504,9 +504,13 @@ impl<'a> BootTelemetryContext<'a> {
         (stage_code, reason, code, dedup_suffix)
     }
     fn report(&self, coordinator: Option<&DaemonCoordinatorState>, raw_error: &str) {
+        self.report_with_dedup(coordinator.map(|c| c.boot_telemetry.as_ref()), raw_error);
+    }
+
+    fn report_with_dedup(&self, dedup: Option<&BootTelemetryDedup>, raw_error: &str) {
         let (stage_code, reason, code, dedup_suffix) = self.telemetry_payload(raw_error);
-        let attempt = match coordinator {
-            Some(state) => match state.claim_boot_telemetry_key(stage_code, reason) {
+        let attempt = match dedup {
+            Some(gate) => match gate.claim(stage_code, reason) {
                 Some(attempt) => Some(attempt),
                 None => return,
             },
@@ -527,22 +531,18 @@ impl<'a> BootTelemetryContext<'a> {
 pub(crate) fn format_boot_error_code(stage_code: &str, reason: &str) -> String {
     let stage = crate::native_telemetry::sanitize_analytics_slug(stage_code);
     let reason = crate::native_telemetry::sanitize_analytics_slug(reason);
-    let mut slug = match (stage.is_empty(), reason.is_empty()) {
+    let combined = match (stage.is_empty(), reason.is_empty()) {
         (false, false) => format!("{stage}.{reason}"),
         (false, true) => stage,
         (true, false) => reason,
-        (true, true) => return "native_boot_failed".to_string(),
+        (true, true) => String::new(),
     };
-    if slug.len() > 48 {
-        slug.truncate(48);
-        while slug.ends_with(|c| matches!(c, '_' | '.' | '-')) {
-            slug.pop();
-        }
-    }
-    if slug.is_empty() {
+    let slug = crate::native_telemetry::sanitize_analytics_slug(&combined);
+    let trimmed = slug.trim_end_matches(['_', '.', '-']);
+    if trimmed.is_empty() || trimmed.bytes().all(|b| b.is_ascii_digit()) {
         "native_boot_failed".to_string()
     } else {
-        slug
+        trimmed.to_string()
     }
 }
 
@@ -717,35 +717,31 @@ pub(crate) fn format_daemon_lifecycle_event_message(
     join_telemetry_tokens(parts)
 }
 
-pub struct DaemonCoordinatorState {
-    boot: Mutex<BootStreamCore<Channel<DesktopRuntimeBootSnapshot>>>,
-    provision_lock: Arc<tokio::sync::Mutex<()>>,
-    boot_attempt: AtomicU32,
-    boot_telemetry_reported_keys: Mutex<(u32, HashSet<(String, String)>)>,
+struct BootTelemetryDedup {
+    attempt: AtomicU32,
+    reported_keys: Mutex<(u32, HashSet<(String, String)>)>,
 }
 
-impl Default for DaemonCoordinatorState {
+impl Default for BootTelemetryDedup {
     fn default() -> Self {
         Self {
-            boot: Mutex::new(BootStreamCore::default()),
-            provision_lock: Arc::new(tokio::sync::Mutex::new(())),
-            boot_attempt: AtomicU32::new(1),
-            boot_telemetry_reported_keys: Mutex::new((1, HashSet::new())),
+            attempt: AtomicU32::new(1),
+            reported_keys: Mutex::new((1, HashSet::new())),
         }
     }
 }
 
-impl DaemonCoordinatorState {
-    pub(crate) fn begin_next_boot_attempt(&self) -> u32 {
-        self.boot_attempt
+impl BootTelemetryDedup {
+    fn begin_next_attempt(&self) -> u32 {
+        self.attempt
             .fetch_add(1, Ordering::SeqCst)
             .saturating_add(1)
     }
 
-    pub(crate) fn claim_boot_telemetry_key(&self, stage: &str, reason: &str) -> Option<u32> {
-        let current = self.boot_attempt.load(Ordering::SeqCst);
+    fn claim(&self, stage: &str, reason: &str) -> Option<u32> {
+        let current = self.attempt.load(Ordering::SeqCst);
         let mut guard = self
-            .boot_telemetry_reported_keys
+            .reported_keys
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.0 != current {
@@ -753,6 +749,37 @@ impl DaemonCoordinatorState {
             guard.1.clear();
         }
         guard.1.insert((stage.to_string(), reason.to_string())).then_some(current)
+    }
+}
+
+pub struct DaemonCoordinatorState {
+    boot: Mutex<BootStreamCore<Channel<DesktopRuntimeBootSnapshot>>>,
+    provision_lock: Arc<tokio::sync::Mutex<()>>,
+    boot_telemetry: Arc<BootTelemetryDedup>,
+}
+
+impl Default for DaemonCoordinatorState {
+    fn default() -> Self {
+        Self {
+            boot: Mutex::new(BootStreamCore::default()),
+            provision_lock: Arc::new(tokio::sync::Mutex::new(())),
+            boot_telemetry: Arc::new(BootTelemetryDedup::default()),
+        }
+    }
+}
+
+impl DaemonCoordinatorState {
+    pub(crate) fn begin_next_boot_attempt(&self) -> u32 {
+        self.boot_telemetry.begin_next_attempt()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn claim_boot_telemetry_key(&self, stage: &str, reason: &str) -> Option<u32> {
+        self.boot_telemetry.claim(stage, reason)
+    }
+
+    fn boot_telemetry(&self) -> Arc<BootTelemetryDedup> {
+        self.boot_telemetry.clone()
     }
 
     pub(crate) fn provision_lock(&self) -> Arc<tokio::sync::Mutex<()>> {
@@ -1201,6 +1228,14 @@ pub(crate) fn resolve_existing_managed_launch_checked(
     managed_root: &Path,
     bypass_cached_slot: bool,
 ) -> Option<ManagedLaunchPaths> {
+    resolve_existing_managed_launch_with_dedup(managed_root, bypass_cached_slot, None)
+}
+
+fn resolve_existing_managed_launch_with_dedup(
+    managed_root: &Path,
+    bypass_cached_slot: bool,
+    dedup: Option<&BootTelemetryDedup>,
+) -> Option<ManagedLaunchPaths> {
     if bypass_cached_slot {
         return None;
     }
@@ -1208,7 +1243,7 @@ pub(crate) fn resolve_existing_managed_launch_checked(
     let fail = |stage: NativeBootFailureStage, from: Option<&str>, err: &str| {
         BootTelemetryContext::new("cache_resolve", "foreground", stage, started.elapsed().as_millis() as u64)
             .versions(from, None, None)
-            .report(None, err);
+            .report_with_dedup(dedup, err);
         None
     };
     let pointer = match read_managed_current_pointer_classified(managed_root) {
@@ -1516,6 +1551,13 @@ async fn verify_staged_slot_health(
 pub(crate) fn resolve_manifest_verification_floors(
     managed_root: &Path,
 ) -> Result<(Option<ManagedCurrentPointer>, Option<String>, Option<u64>), String> {
+    resolve_manifest_verification_floors_with_dedup(managed_root, None)
+}
+
+fn resolve_manifest_verification_floors_with_dedup(
+    managed_root: &Path,
+    dedup: Option<&BootTelemetryDedup>,
+) -> Result<(Option<ManagedCurrentPointer>, Option<String>, Option<u64>), String> {
     match read_managed_current_pointer_classified(managed_root)? {
         ManagedCurrentPointerRead::Valid(ptr) => {
             let (sec, ts) = (Some(ptr.min_security_version.clone()), Some(ptr.highest_manifest_timestamp));
@@ -1524,7 +1566,7 @@ pub(crate) fn resolve_manifest_verification_floors(
         ManagedCurrentPointerRead::Missing => Ok((None, None, None)),
         ManagedCurrentPointerRead::Corrupt(reason) => {
             BootTelemetryContext::new("manifest_floors", "foreground", NativeBootFailureStage::CurrentPointer, 0)
-                .report(None, &format!("corrupt_current_json:{reason}"));
+                .report_with_dedup(dedup, &format!("corrupt_current_json:{reason}"));
             Err(format!("corrupt current.json ({reason}): refusing silent overwrite"))
         }
     }
@@ -1599,9 +1641,12 @@ async fn provision_or_upgrade_managed_runtime(
 
     // Fail fast on corrupt/symlink current.json BEFORE making any network requests.
     let root_c = managed_root.to_path_buf();
-    let (prev_ptr, min_sec_owned, min_ts) = run_blocking(move || resolve_manifest_verification_floors(&root_c))
-        .await
-        .map_err(|err| BootProvisionFailure::new(NativeBootFailureStage::CurrentPointer, None, err))?;
+    let dedup_c = coordinator.map(DaemonCoordinatorState::boot_telemetry);
+    let (prev_ptr, min_sec_owned, min_ts) = run_blocking(move || {
+        resolve_manifest_verification_floors_with_dedup(&root_c, dedup_c.as_deref())
+    })
+    .await
+    .map_err(|err| BootProvisionFailure::new(NativeBootFailureStage::CurrentPointer, None, err))?;
     let min_sec = min_sec_owned.as_deref();
 
     let channel = resolve_release_channel();
@@ -2122,7 +2167,11 @@ pub(crate) async fn ensure_managed_runtime_ready_with_options(
     bypass_cached_slot: bool,
 ) -> Result<ManagedLaunchPaths, String> {
     let root_c = managed_root.to_path_buf();
-    if let Some(existing) = blocking_opt(move || resolve_existing_managed_launch_checked(&root_c, bypass_cached_slot)).await
+    let dedup_c = coordinator.map(DaemonCoordinatorState::boot_telemetry);
+    if let Some(existing) = blocking_opt(move || {
+        resolve_existing_managed_launch_with_dedup(&root_c, bypass_cached_slot, dedup_c.as_deref())
+    })
+    .await
     {
         if let Some(c) = coordinator {
             c.publish_boot(DesktopRuntimeBootSnapshot {
@@ -2148,7 +2197,12 @@ pub(crate) async fn ensure_managed_runtime_ready_with_options(
 
     if !bypass_cached_slot {
         let root_c = managed_root.to_path_buf();
-        if let Some(existing) = blocking_opt(move || resolve_existing_managed_launch(&root_c)).await {
+        let dedup_c = coordinator.map(DaemonCoordinatorState::boot_telemetry);
+        if let Some(existing) = blocking_opt(move || {
+            resolve_existing_managed_launch_with_dedup(&root_c, false, dedup_c.as_deref())
+        })
+        .await
+        {
             if let Some(c) = coordinator {
                 c.publish_boot(DesktopRuntimeBootSnapshot {
                     phase: DesktopRuntimeBootPhase::Ready,
@@ -5311,8 +5365,31 @@ mod tests {
             "native_boot_failed"
         );
         assert_eq!(
+            format_boot_error_code("192.168", "1.1"),
+            "native_boot_failed"
+        );
+        assert_eq!(
             format_boot_error_code("Cache/Resolve", "Err:Msg"),
             "cache_resolve.err_msg"
         );
+
+        // Corrupt current.json flowing through cache_resolve -> manifest_floors -> provision
+        // must claim the shared coordinator dedup key once per boot attempt (no 3x amplification).
+        let root = make_temp_dir("corrupt-boot-dedup");
+        fs::write(root.join("current.json"), "{not-valid-json").unwrap();
+        let coordinator = DaemonCoordinatorState::default();
+        let dedup = coordinator.boot_telemetry();
+        assert!(resolve_existing_managed_launch_with_dedup(&root, false, Some(&dedup)).is_none());
+        assert!(resolve_manifest_verification_floors_with_dedup(&root, Some(&dedup)).is_err());
+        assert_eq!(
+            coordinator.claim_boot_telemetry_key("current_pointer", "corrupt_current_json"),
+            None
+        );
+        assert_eq!(coordinator.begin_next_boot_attempt(), 2);
+        assert_eq!(
+            coordinator.claim_boot_telemetry_key("current_pointer", "corrupt_current_json"),
+            Some(2)
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }
