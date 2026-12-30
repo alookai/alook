@@ -533,23 +533,6 @@ async fn send_ipc_http_bounded_outcome(
     }
 }
 
-#[cfg(any(windows, test))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct WindowsPipeOwnerMatch {
-    matches_token_user: bool,
-    matches_token_owner: bool,
-    is_builtin_administrators: bool,
-    is_local_system: bool,
-}
-
-#[cfg(any(windows, test))]
-fn windows_pipe_owner_allowed(m: WindowsPipeOwnerMatch) -> bool {
-    m.matches_token_user
-        || m.matches_token_owner
-        || m.is_builtin_administrators
-        || m.is_local_system
-}
-
 #[cfg(windows)]
 fn read_windows_token_info_words(
     token: windows::Win32::Foundation::HANDLE,
@@ -565,6 +548,7 @@ fn read_windows_token_info_words(
     let first = unsafe { GetTokenInformation(token, class, None, 0, &mut token_len) };
     if first.is_ok()
         || token_len == 0
+        || (token_len as usize) < min_size
         || token_len > 64 * 1024
         || first
             .err()
@@ -591,6 +575,34 @@ fn read_windows_token_info_words(
 }
 
 #[cfg(windows)]
+fn is_allowed_windows_pipe_owner_sid(
+    pipe_owner_sid: windows::Win32::Security::PSID,
+    current_user_sid: windows::Win32::Security::PSID,
+    current_owner_sid: Option<windows::Win32::Security::PSID>,
+) -> bool {
+    use windows::Win32::Security::{
+        EqualSid, IsWellKnownSid, WinBuiltinAdministratorsSid, WinLocalSystemSid,
+    };
+
+    if pipe_owner_sid.0.is_null() {
+        return false;
+    }
+    if !current_user_sid.0.is_null()
+        && unsafe { EqualSid(pipe_owner_sid, current_user_sid) }.is_ok()
+    {
+        return true;
+    }
+    if unsafe { IsWellKnownSid(pipe_owner_sid, WinBuiltinAdministratorsSid) }.as_bool()
+        || unsafe { IsWellKnownSid(pipe_owner_sid, WinLocalSystemSid) }.as_bool()
+    {
+        return true;
+    }
+    current_owner_sid
+        .filter(|sid| !sid.0.is_null())
+        .is_some_and(|sid| unsafe { EqualSid(pipe_owner_sid, sid) }.is_ok())
+}
+
+#[cfg(windows)]
 fn verify_windows_pipe_owner(
     pipe: &tokio::net::windows::named_pipe::NamedPipeClient,
 ) -> bool {
@@ -599,9 +611,9 @@ fn verify_windows_pipe_owner(
     use windows::core::{BOOL, HRESULT};
     use windows::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, HANDLE};
     use windows::Win32::Security::{
-        EqualSid, GetKernelObjectSecurity, GetSecurityDescriptorOwner, IsWellKnownSid, TokenOwner,
-        TokenUser, WinBuiltinAdministratorsSid, WinLocalSystemSid, OWNER_SECURITY_INFORMATION,
-        PSECURITY_DESCRIPTOR, PSID, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER,
+        GetKernelObjectSecurity, GetSecurityDescriptorOwner, TokenOwner, TokenUser,
+        OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_OWNER, TOKEN_QUERY,
+        TOKEN_USER,
     };
     use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -672,23 +684,16 @@ fn verify_windows_pipe_owner(
     if current_user_sid.0.is_null() {
         return false;
     }
-    let owner_words =
-        read_windows_token_info_words(token, TokenOwner, std::mem::size_of::<TOKEN_OWNER>());
-    let current_owner_sid = owner_words
-        .as_ref()
-        .map(|words| unsafe { (*(words.as_ptr().cast::<TOKEN_OWNER>())).Owner })
-        .filter(|sid| !sid.0.is_null());
-
-    windows_pipe_owner_allowed(WindowsPipeOwnerMatch {
-        matches_token_user: unsafe { EqualSid(pipe_owner_sid, current_user_sid) }.is_ok(),
-        matches_token_owner: current_owner_sid
-            .is_some_and(|sid| unsafe { EqualSid(pipe_owner_sid, sid) }.is_ok()),
-        is_builtin_administrators: unsafe {
-            IsWellKnownSid(pipe_owner_sid, WinBuiltinAdministratorsSid)
-        }
-        .as_bool(),
-        is_local_system: unsafe { IsWellKnownSid(pipe_owner_sid, WinLocalSystemSid) }.as_bool(),
-    })
+    if is_allowed_windows_pipe_owner_sid(pipe_owner_sid, current_user_sid, None) {
+        return true;
+    }
+    let Some(owner_words) =
+        read_windows_token_info_words(token, TokenOwner, std::mem::size_of::<TOKEN_OWNER>())
+    else {
+        return false;
+    };
+    let current_owner_sid = unsafe { (*(owner_words.as_ptr().cast::<TOKEN_OWNER>())).Owner };
+    is_allowed_windows_pipe_owner_sid(pipe_owner_sid, current_user_sid, Some(current_owner_sid))
 }
 
 #[cfg(windows)]
@@ -896,7 +901,7 @@ pub(crate) async fn fetch_health_for_target(
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) async fn fetch_health_at(endpoint: &str, timeout: Duration) -> LocalBridgeStatus {
     let target = ResolvedBridgeTarget {
         endpoint: endpoint.to_string(),
@@ -1399,7 +1404,7 @@ mod tests {
         (path, handle)
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn http_json(status: u16, body: &str) -> Vec<u8> {
         format!(
             "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -2286,33 +2291,187 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_named_pipe_owner_verification_and_slow_health_e2e() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+        use windows::Win32::Storage::FileSystem::SECURITY_ANONYMOUS;
+
+        static NEXT_PIPE_ID: AtomicU64 = AtomicU64::new(1);
+        let seq = NEXT_PIPE_ID.fetch_add(1, Ordering::Relaxed);
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+
+        let owner_pipe = format!(
+            r"\\.\pipe\alook-test-owner-{}-{seq}-{nonce}",
+            std::process::id()
+        );
+        let owner_server = ServerOptions::new()
+            .first_pipe_instance(true)
+            .create(&owner_pipe)
+            .unwrap();
+        let mut client_opts = ClientOptions::new();
+        client_opts.security_qos_flags(SECURITY_ANONYMOUS.0);
+        let client = client_opts.open(&owner_pipe).unwrap();
+        assert!(
+            verify_windows_pipe_owner(&client),
+            "current process (including elevated BUILTIN\\Administrators token owner) must pass pipe owner verification"
+        );
+        drop(client);
+        drop(owner_server);
+
+        let health_pipe = format!(
+            r"\\.\pipe\alook-test-health-{}-{seq}-{nonce}",
+            std::process::id()
+        );
+        let mut health_server = ServerOptions::new()
+            .first_pipe_instance(true)
+            .create(&health_pipe)
+            .unwrap();
+        let server_task = tokio::spawn(async move {
+            health_server.connect().await.unwrap();
+            let mut req_buf = [0u8; 4096];
+            let mut total = 0usize;
+            while total < req_buf.len() {
+                let n = health_server.read(&mut req_buf[total..]).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                total += n;
+                if req_buf[..total].windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            let resp = http_json(
+                200,
+                r#"{"ok":true,"protocolVersion":1,"machineId":"cm_win_slow_ok","ownerUserId":"u_alice"}"#,
+            );
+            health_server.write_all(&resp).await.unwrap();
+        });
+
+        let status = fetch_health_at(&health_pipe, STATUS_TIMEOUT).await;
+        server_task.await.unwrap();
+        assert!(status.available);
+        assert_eq!(status.machine_id.as_deref(), Some("cm_win_slow_ok"));
+        assert_eq!(status.owner_user_id.as_deref(), Some("u_alice"));
+    }
+
+    #[cfg(windows)]
     #[test]
-    fn windows_pipe_owner_accepts_user_token_owner_admins_and_system_but_rejects_foreign_users() {
-        let foreign_user = WindowsPipeOwnerMatch {
-            matches_token_user: false,
-            matches_token_owner: false,
-            is_builtin_administrators: false,
-            is_local_system: false,
+    fn windows_pipe_owner_sid_allows_user_owner_admins_system_and_rejects_foreign_sids() {
+        use std::ffi::c_void;
+        use windows::Win32::Foundation::{CloseHandle, HANDLE};
+        use windows::Win32::Security::{
+            CreateWellKnownSid, TokenOwner, TokenUser, WinAnonymousSid,
+            WinBuiltinAdministratorsSid, WinBuiltinUsersSid, WinLocalSystemSid, WinWorldSid, PSID,
+            SECURITY_MAX_SID_SIZE, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER, WELL_KNOWN_SID_TYPE,
         };
-        assert!(!windows_pipe_owner_allowed(foreign_user));
-        assert!(windows_pipe_owner_allowed(WindowsPipeOwnerMatch {
-            matches_token_user: true,
-            ..foreign_user
-        }));
-        assert!(windows_pipe_owner_allowed(WindowsPipeOwnerMatch {
-            matches_token_owner: true,
-            ..foreign_user
-        }));
-        assert!(windows_pipe_owner_allowed(WindowsPipeOwnerMatch {
-            is_builtin_administrators: true,
-            ..foreign_user
-        }));
-        assert!(windows_pipe_owner_allowed(WindowsPipeOwnerMatch {
-            is_local_system: true,
-            ..foreign_user
-        }));
-        assert!(STATUS_TIMEOUT >= WAKE_TIMEOUT);
-        assert!(STATUS_TIMEOUT < Duration::from_secs(2));
+        use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+        struct HandleGuard(HANDLE);
+        impl Drop for HandleGuard {
+            fn drop(&mut self) {
+                unsafe {
+                    let _ = CloseHandle(self.0);
+                }
+            }
+        }
+
+        fn make_well_known_sid(kind: WELL_KNOWN_SID_TYPE) -> Vec<u64> {
+            let mut size = SECURITY_MAX_SID_SIZE;
+            let mut words =
+                vec![0u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(std::mem::size_of::<u64>())];
+            unsafe {
+                CreateWellKnownSid(
+                    kind,
+                    None,
+                    Some(PSID(words.as_mut_ptr().cast::<c_void>())),
+                    &mut size,
+                )
+            }
+            .unwrap();
+            words
+        }
+
+        fn as_psid(words: &[u64]) -> PSID {
+            PSID(words.as_ptr() as *mut c_void)
+        }
+
+        let admins = make_well_known_sid(WinBuiltinAdministratorsSid);
+        let local_system = make_well_known_sid(WinLocalSystemSid);
+        let world = make_well_known_sid(WinWorldSid);
+        let anonymous = make_well_known_sid(WinAnonymousSid);
+        let builtin_users = make_well_known_sid(WinBuiltinUsersSid);
+
+        let mut token = HANDLE::default();
+        unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.unwrap();
+        let _token_guard = HandleGuard(token);
+
+        let user_words =
+            read_windows_token_info_words(token, TokenUser, std::mem::size_of::<TOKEN_USER>())
+                .unwrap();
+        let current_user_sid = unsafe { (*(user_words.as_ptr().cast::<TOKEN_USER>())).User.Sid };
+        assert!(!current_user_sid.0.is_null());
+
+        let owner_words =
+            read_windows_token_info_words(token, TokenOwner, std::mem::size_of::<TOKEN_OWNER>())
+                .unwrap();
+        let current_owner_sid = unsafe { (*(owner_words.as_ptr().cast::<TOKEN_OWNER>())).Owner };
+        assert!(!current_owner_sid.0.is_null());
+
+        assert!(is_allowed_windows_pipe_owner_sid(
+            current_user_sid,
+            current_user_sid,
+            None
+        ));
+        assert!(is_allowed_windows_pipe_owner_sid(
+            current_owner_sid,
+            as_psid(&world),
+            Some(current_owner_sid)
+        ));
+        assert!(is_allowed_windows_pipe_owner_sid(
+            as_psid(&admins),
+            current_user_sid,
+            None
+        ));
+        assert!(is_allowed_windows_pipe_owner_sid(
+            as_psid(&local_system),
+            current_user_sid,
+            None
+        ));
+
+        for denied in [
+            as_psid(&world),
+            as_psid(&anonymous),
+            as_psid(&builtin_users),
+            PSID::default(),
+        ] {
+            assert!(
+                !is_allowed_windows_pipe_owner_sid(
+                    denied,
+                    current_user_sid,
+                    Some(current_owner_sid)
+                ),
+                "unexpectedly allowed foreign or null SID"
+            );
+        }
+
+        // Exercise the TokenOwner match branch with a non-privileged SID distinct from TokenUser.
+        assert!(!is_allowed_windows_pipe_owner_sid(
+            as_psid(&builtin_users),
+            as_psid(&world),
+            Some(as_psid(&anonymous))
+        ));
+        assert!(is_allowed_windows_pipe_owner_sid(
+            as_psid(&builtin_users),
+            as_psid(&world),
+            Some(as_psid(&builtin_users))
+        ));
     }
 
     #[test]

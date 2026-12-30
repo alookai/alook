@@ -891,23 +891,42 @@ pub fn retire_listener(app: &AppHandle) {
 enum DisplayNotificationError {
     PermissionDenied,
     PermissionTimeout,
-    PresentFailed,
+    PresentFailed(u64),
 }
 
-fn display_notification_telemetry(
-    result: Result<(), DisplayNotificationError>,
-    elapsed_ms: u64,
-) -> Option<(&'static str, &'static str, Option<u64>)> {
+fn present_telemetry_outcome(
+    result: Result<u64, DisplayNotificationError>,
+) -> Option<(&'static str, u64)> {
     match result {
-        Ok(()) => Some(("present", "ok", Some(elapsed_ms))),
-        Err(DisplayNotificationError::PresentFailed) => {
-            Some(("present", "error", Some(elapsed_ms)))
-        }
+        Ok(elapsed_ms) => Some(("ok", elapsed_ms)),
+        Err(DisplayNotificationError::PresentFailed(elapsed_ms)) => Some(("error", elapsed_ms)),
         Err(
             DisplayNotificationError::PermissionDenied
             | DisplayNotificationError::PermissionTimeout,
         ) => None,
     }
+}
+
+#[cfg(target_os = "macos")]
+async fn display_notification_for_show(
+    app: &AppHandle,
+    notification_id: &str,
+    candidate: &NotificationCandidate,
+) -> Result<u64, DisplayNotificationError> {
+    display_notification(app, notification_id, candidate).await
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn display_notification_for_show(
+    app: &AppHandle,
+    notification_id: &str,
+    candidate: &NotificationCandidate,
+) -> Result<u64, DisplayNotificationError> {
+    let started = std::time::Instant::now();
+    display_notification(app, notification_id, candidate)
+        .await
+        .map(|()| started.elapsed().as_millis() as u64)
+        .map_err(|()| DisplayNotificationError::PresentFailed(started.elapsed().as_millis() as u64))
 }
 
 #[tauri::command]
@@ -944,14 +963,8 @@ pub async fn desktop_system_notification_show(
     let Some(notification_id) = claimed? else {
         return Ok(());
     };
-    let started = std::time::Instant::now();
-    let displayed = display_notification(
-        window.app_handle(),
-        &notification_id,
-        &candidate,
-    )
-    .await;
-    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let displayed =
+        display_notification_for_show(window.app_handle(), &notification_id, &candidate).await;
     notification_diagnostic!(
         diagnostics,
         "native.show.return",
@@ -959,10 +972,12 @@ pub async fn desktop_system_notification_show(
             "notificationId": notification_id, "result": displayed
         })
     );
-    if let Some((stage, outcome, duration_ms)) =
-        display_notification_telemetry(displayed, elapsed_ms)
-    {
-        crate::native_telemetry::report_notification_pipeline(stage, outcome, duration_ms);
+    if let Some((outcome, duration_ms)) = present_telemetry_outcome(displayed) {
+        crate::native_telemetry::report_notification_pipeline(
+            "present",
+            outcome,
+            Some(duration_ms),
+        );
     }
     if displayed.is_err() {
         let rolled_back = state.transact(|record| {
@@ -1753,12 +1768,30 @@ async fn dismiss_notifications_confirmed(
     Ok(())
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn classify_macos_auth_decision(
+    cached_auth: Option<bool>,
+    live_wait: Option<Result<Result<(), ()>, ()>>,
+) -> Result<(), (DisplayNotificationError, Option<&'static str>)> {
+    match cached_auth {
+        Some(true) => Ok(()),
+        Some(false) => Err((DisplayNotificationError::PermissionDenied, None)),
+        None => match live_wait {
+            Some(Ok(Ok(()))) => Ok(()),
+            Some(Ok(Err(()))) => Err((DisplayNotificationError::PermissionDenied, Some("denied"))),
+            Some(Err(())) | None => {
+                Err((DisplayNotificationError::PermissionTimeout, Some("timeout")))
+            }
+        },
+    }
+}
+
 #[cfg(target_os = "macos")]
 async fn display_notification(
     app: &AppHandle,
     notification_id: &str,
     candidate: &NotificationCandidate,
-) -> Result<(), DisplayNotificationError> {
+) -> Result<u64, DisplayNotificationError> {
     use block2::RcBlock;
     use objc2::runtime::{AnyObject, Bool, ProtocolObject};
     use objc2_foundation::{NSCopying, NSDictionary, NSError, NSString};
@@ -1768,67 +1801,51 @@ async fn display_notification(
     };
 
     if !macos_notification_center_available() {
-        return Err(DisplayNotificationError::PresentFailed);
+        return Err(DisplayNotificationError::PresentFailed(0));
     }
     let diagnostics = notification_diagnostics_enabled(app);
     let cached_auth = macos_auth_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .check(std::time::Instant::now());
-    let authorized = match cached_auth {
-        Some(true) => Ok(()),
-        Some(false) => Err(DisplayNotificationError::PermissionDenied),
-        None => {
-            let authorization = {
-                let (sender, receiver) = tokio::sync::oneshot::channel();
-                let sender = Mutex::new(Some(sender));
-                let completion = RcBlock::new(move |granted: Bool, error: *mut NSError| {
-                    if let Some(tx) = sender
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .take()
-                    {
-                        let _ = tx.send(macos_authorization_result(
-                            granted.as_bool(),
-                            !error.is_null(),
-                        ));
-                    }
-                });
-                UNUserNotificationCenter::currentNotificationCenter()
-                    .requestAuthorizationWithOptions_completionHandler(
-                        UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
-                        &completion,
-                    );
-                receiver
-            };
-            match wait_for_macos_oneshot(authorization, MACOS_AUTH_TIMEOUT).await {
-                Ok(result) => {
-                    macos_auth_cache()
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .record(result.is_ok(), std::time::Instant::now());
-                    if result.is_err() {
-                        crate::native_telemetry::report_notification_pipeline(
-                            "permission",
-                            "denied",
-                            None,
-                        );
-                        Err(DisplayNotificationError::PermissionDenied)
-                    } else {
-                        Ok(())
-                    }
+    let live_wait = if cached_auth.is_none() {
+        let authorization = {
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            let sender = Mutex::new(Some(sender));
+            let completion = RcBlock::new(move |granted: Bool, error: *mut NSError| {
+                if let Some(tx) = sender.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    let _ = tx.send(macos_authorization_result(
+                        granted.as_bool(),
+                        !error.is_null(),
+                    ));
                 }
-                Err(()) => {
-                    crate::native_telemetry::report_notification_pipeline(
-                        "permission",
-                        "timeout",
-                        None,
-                    );
-                    Err(DisplayNotificationError::PermissionTimeout)
-                }
-            }
+            });
+            UNUserNotificationCenter::currentNotificationCenter()
+                .requestAuthorizationWithOptions_completionHandler(
+                    UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+                    &completion,
+                );
+            receiver
+        };
+        let waited = wait_for_macos_oneshot(authorization, MACOS_AUTH_TIMEOUT).await;
+        if let Ok(result) = waited {
+            macos_auth_cache()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .record(result.is_ok(), std::time::Instant::now());
         }
+        Some(waited)
+    } else {
+        None
     };
+    let authorized = classify_macos_auth_decision(cached_auth, live_wait).map_err(
+        |(err, permission_outcome)| {
+            if let Some(outcome) = permission_outcome {
+                crate::native_telemetry::report_notification_pipeline("permission", outcome, None);
+            }
+            err
+        },
+    );
     notification_diagnostic!(
         diagnostics,
         "os.add.authorization",
@@ -1836,6 +1853,7 @@ async fn display_notification(
     );
     authorized?;
 
+    let started = std::time::Instant::now();
     let scheduled = {
         let center = UNUserNotificationCenter::currentNotificationCenter();
         let content = UNMutableNotificationContent::new();
@@ -1896,13 +1914,15 @@ async fn display_notification(
     let added = wait_for_macos_oneshot(scheduled, MACOS_OP_TIMEOUT)
         .await
         .and_then(|inner| inner);
+    let elapsed_ms = started.elapsed().as_millis() as u64;
     if added.is_err() {
         macos_auth_cache()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .invalidate();
+        return Err(DisplayNotificationError::PresentFailed(elapsed_ms));
     }
-    added.map_err(|()| DisplayNotificationError::PresentFailed)
+    Ok(elapsed_ms)
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -2302,7 +2322,7 @@ async fn display_notification(
     app: &AppHandle,
     notification_id: &str,
     candidate: &NotificationCandidate,
-) -> Result<(), DisplayNotificationError> {
+) -> Result<(), ()> {
     use windows::core::{IInspectable, Interface, HSTRING};
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::Foundation::TypedEventHandler;
@@ -2312,20 +2332,17 @@ async fn display_notification(
     };
 
     let xml = build_windows_toast_xml(notification_id, &candidate.title, &candidate.body);
-    let document = XmlDocument::new().map_err(|_| DisplayNotificationError::PresentFailed)?;
-    document
-        .LoadXml(&HSTRING::from(xml))
-        .map_err(|_| DisplayNotificationError::PresentFailed)?;
-    let toast = ToastNotification::CreateToastNotification(&document)
-        .map_err(|_| DisplayNotificationError::PresentFailed)?;
+    let document = XmlDocument::new().map_err(|_| ())?;
+    document.LoadXml(&HSTRING::from(xml)).map_err(|_| ())?;
+    let toast = ToastNotification::CreateToastNotification(&document).map_err(|_| ())?;
     toast
         .SetTag(&HSTRING::from(notification_id))
-        .map_err(|_| DisplayNotificationError::PresentFailed)?;
+        .map_err(|_| ())?;
     let group =
         windows_conversation_group(&candidate.viewer_user_id, &candidate.target.conversation());
     toast
         .SetGroup(&HSTRING::from(group.as_str()))
-        .map_err(|_| DisplayNotificationError::PresentFailed)?;
+        .map_err(|_| ())?;
 
     let activated_app = app.clone();
     let activated_id = notification_id.to_string();
@@ -2352,9 +2369,7 @@ async fn display_notification(
             );
             Ok(())
         });
-    toast
-        .Activated(&activated_handler)
-        .map_err(|_| DisplayNotificationError::PresentFailed)?;
+    toast.Activated(&activated_handler).map_err(|_| ())?;
 
     let dismissed_id = notification_id.to_string();
     let dismissed_handler =
@@ -2378,7 +2393,7 @@ async fn display_notification(
 
     let notifier =
         ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(WINDOWS_APP_ID))
-            .map_err(|_| DisplayNotificationError::PresentFailed)?;
+            .map_err(|_| ())?;
     if let Ok(mut toasts) = windows_toasts().lock() {
         toasts.insert(
             notification_id.to_string(),
@@ -2393,7 +2408,7 @@ async fn display_notification(
         if let Ok(mut toasts) = windows_toasts().lock() {
             toasts.remove(notification_id);
         }
-        return Err(DisplayNotificationError::PresentFailed);
+        return Err(());
     }
     Ok(())
 }
@@ -2432,7 +2447,7 @@ async fn display_notification(
     app: &AppHandle,
     notification_id: &str,
     candidate: &NotificationCandidate,
-) -> Result<(), DisplayNotificationError> {
+) -> Result<(), ()> {
     let meta = linux_notification_metadata();
     let handle = Arc::new(
         notify_rust::Notification::new()
@@ -2445,7 +2460,7 @@ async fn display_notification(
             .action("default", "Open")
             .show_async()
             .await
-            .map_err(|_| DisplayNotificationError::PresentFailed)?,
+            .map_err(|_| ())?,
     );
     let watcher_handle = handle.clone();
     let app = app.clone();
@@ -2464,9 +2479,7 @@ async fn display_notification(
         }
     });
     let evicted = {
-        let mut registry = linux_handles()
-            .lock()
-            .map_err(|_| DisplayNotificationError::PresentFailed)?;
+        let mut registry = linux_handles().lock().map_err(|_| ())?;
         registry.insert(
             notification_id.to_string(),
             LinuxNotificationEntry {
@@ -3014,23 +3027,48 @@ mod tests {
     }
 
     #[test]
-    fn display_error_telemetry_excludes_permission_denials_and_timeouts() {
+    fn present_telemetry_outcome_excludes_permission_denials_and_timeouts() {
+        assert_eq!(present_telemetry_outcome(Ok(2)), Some(("ok", 2)));
         assert_eq!(
-            display_notification_telemetry(Ok(()), 2),
-            Some(("present", "ok", Some(2)))
+            present_telemetry_outcome(Err(DisplayNotificationError::PresentFailed(15))),
+            Some(("error", 15))
         );
         assert_eq!(
-            display_notification_telemetry(Err(DisplayNotificationError::PresentFailed), 15),
-            Some(("present", "error", Some(15)))
-        );
-        assert_eq!(
-            display_notification_telemetry(Err(DisplayNotificationError::PermissionDenied), 1),
+            present_telemetry_outcome(Err(DisplayNotificationError::PermissionDenied)),
             None
         );
         assert_eq!(
-            display_notification_telemetry(Err(DisplayNotificationError::PermissionTimeout), 30_001),
+            present_telemetry_outcome(Err(DisplayNotificationError::PermissionTimeout)),
             None
         );
+    }
+
+    #[test]
+    fn macos_auth_decision_classifies_cached_denied_live_denied_and_timeout_without_present_error()
+    {
+        assert_eq!(classify_macos_auth_decision(Some(true), None), Ok(()));
+        assert_eq!(classify_macos_auth_decision(None, Some(Ok(Ok(())))), Ok(()));
+
+        let cached_denied = classify_macos_auth_decision(Some(false), None).unwrap_err();
+        assert_eq!(
+            cached_denied,
+            (DisplayNotificationError::PermissionDenied, None)
+        );
+        assert_eq!(present_telemetry_outcome(Err(cached_denied.0)), None);
+
+        let live_denied = classify_macos_auth_decision(None, Some(Ok(Err(())))).unwrap_err();
+        assert_eq!(
+            live_denied,
+            (DisplayNotificationError::PermissionDenied, Some("denied"))
+        );
+        assert_eq!(present_telemetry_outcome(Err(live_denied.0)), None);
+
+        let timed_out = classify_macos_auth_decision(None, Some(Err(()))).unwrap_err();
+        assert_eq!(
+            timed_out,
+            (DisplayNotificationError::PermissionTimeout, Some("timeout"))
+        );
+        assert_eq!(present_telemetry_outcome(Err(timed_out.0)), None);
     }
 
     #[test]
