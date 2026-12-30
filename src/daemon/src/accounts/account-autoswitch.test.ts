@@ -703,4 +703,313 @@ describe("AccountAutoSwitchCoordinator", () => {
     await expect(cloneCoord.handleRuntimeError(runtimeErrors[0]!)).resolves.toBe(true);
     expect(cloneStore.getState("devin").activeAccountId).toBe("acc_d2");
   });
+
+  it("raises per-pool concurrency to 6, caps global concurrency at 8, forwards force, and reports probe samples", async () => {
+    const root = makeTmp();
+    let nowMs = Date.parse("2026-12-30T12:00:00.000Z");
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root, now: () => nowMs });
+    for (let i = 1; i <= 7; i += 1) store.addOrUpdateAccount("agy", { id: `acc_agy_${i}`, label: `Agy ${i}` });
+    for (let i = 1; i <= 5; i += 1) store.addOrUpdateAccount("claude", { id: `acc_cl_${i}`, label: `Claude ${i}` });
+    for (let i = 1; i <= 5; i += 1) store.addOrUpdateAccount("codex", { id: `acc_cx_${i}`, label: `Codex ${i}` });
+
+    let active = 0;
+    let maxPerPool = 0;
+    let maxGlobal = 0;
+    const perPoolActive = new Map<string, number>();
+    const forcedCalls: boolean[] = [];
+    const samples: Array<{ pool: string; threw?: boolean; status: string | null }> = [];
+    const observedCalls: Array<{ pool: string; id: string | null }> = [];
+    const probedIds: Array<string | null> = [];
+
+    let waveReleased = false;
+    let releaseWave!: () => void;
+    const waveGate = new Promise<void>((resolve) => { releaseWave = resolve; });
+
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      now: () => nowMs,
+      onQuotaObserved: (pool, id) => { observedCalls.push({ pool, id }); },
+      probeQuota: async (pool, accountId, readOpts) => {
+        forcedCalls.push(Boolean(readOpts.force));
+        active += 1;
+        maxGlobal = Math.max(maxGlobal, active);
+        const poolCount = (perPoolActive.get(pool) ?? 0) + 1;
+        perPoolActive.set(pool, poolCount);
+        maxPerPool = Math.max(maxPerPool, poolCount);
+        if (!waveReleased) {
+          if (active >= 8) {
+            waveReleased = true;
+            releaseWave();
+          } else {
+            await waveGate;
+          }
+        }
+        active -= 1;
+        perPoolActive.set(pool, (perPoolActive.get(pool) ?? 1) - 1);
+        nowMs += 5;
+        if (accountId === "acc_cl_1") return null;
+        if (accountId === "acc_cl_2") throw new Error("probe boom");
+        return quotaWithRemaining(75);
+      },
+    });
+
+    const recordSample = (s: { pool: string; observation: ProviderQuotaObservation | null; threw?: boolean }) => {
+      samples.push({ pool: s.pool, threw: s.threw, status: s.observation?.status ?? null });
+    };
+    await Promise.all([
+      coordinator.refreshPoolQuotas("agy", {
+        force: true,
+        onAccountProbed: (id) => { probedIds.push(id); },
+        onProbeSample: recordSample,
+      }),
+      coordinator.refreshPoolQuotas("claude", { force: true, onProbeSample: recordSample }),
+      coordinator.refreshPoolQuotas("codex", { force: true, onProbeSample: recordSample }),
+    ]);
+
+    expect(maxPerPool).toBeGreaterThan(3);
+    expect(maxPerPool).toBeLessThanOrEqual(6);
+    expect(maxGlobal).toBeLessThanOrEqual(8);
+    expect(forcedCalls.every(Boolean)).toBe(true);
+    expect(probedIds).toHaveLength(8);
+    expect(samples).toContainEqual({ pool: "claude", threw: undefined, status: null });
+    expect(samples).toContainEqual({ pool: "claude", threw: true, status: null });
+
+    await coordinator.observeActiveQuota("claude", quotaWithRemaining(60));
+    expect(observedCalls.some((c) => c.pool === "claude")).toBe(true);
+  });
+
+  it("upgrades queued non-force probes on force: true and starts fresh probe when non-force already started", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    for (let i = 1; i <= 9; i += 1) {
+      store.addOrUpdateAccount("agy", { id: `acc_${i}`, label: `Acc ${i}` });
+    }
+
+    const gates = new Map<string, Array<{ force: boolean; resolve: (obs: ProviderQuotaObservation) => void }>>();
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      probeQuota: (_pool, accountId, opts) =>
+        new Promise<ProviderQuotaObservation>((resolve) => {
+          const id = accountId ?? "default";
+          const list = gates.get(id) ?? [];
+          list.push({ force: Boolean(opts.force), resolve });
+          gates.set(id, list);
+        }),
+    });
+
+    // Saturate all 8 global probe slots with non-force probes (acc_1..acc_8)
+    const fillers = Array.from({ length: 8 }, (_, idx) => coordinator.probeAccount("agy", `acc_${idx + 1}`));
+    await vi.waitFor(() => {
+      expect(gates.size).toBe(8);
+    });
+
+    // 1. acc_9 is queued behind the 8 active slots (!started); force: true upgrades it in place
+    const queuedNonForce = coordinator.probeAccount("agy", "acc_9");
+    const queuedUpgraded = coordinator.probeAccount("agy", "acc_9", { force: true });
+
+    // 2. acc_1 is already started without force; force: true MUST start a new probe (and not reuse non-force)
+    const startedForced = coordinator.probeAccount("agy", "acc_1", { force: true });
+
+    // Release fillers 1..8 so acc_9 and forced acc_1 acquire slots
+    for (let i = 1; i <= 8; i += 1) {
+      gates.get(`acc_${i}`)![0]!.resolve(quotaWithRemaining(20 + i));
+    }
+    await Promise.all(fillers);
+
+    await vi.waitFor(() => {
+      expect(gates.get("acc_9")).toHaveLength(1);
+      expect(gates.get("acc_1")).toHaveLength(2);
+    });
+    expect(gates.get("acc_9")![0]!.force).toBe(true);
+    expect(gates.get("acc_1")![0]!.force).toBe(false);
+    expect(gates.get("acc_1")![1]!.force).toBe(true);
+
+    gates.get("acc_9")![0]!.resolve(quotaWithRemaining(91));
+    gates.get("acc_1")![1]!.resolve(quotaWithRemaining(88));
+    const [resNonForce, resUpgraded] = await Promise.all([queuedNonForce, queuedUpgraded]);
+    expect(resUpgraded).toBe(resNonForce);
+    expect(resUpgraded.minRemainingPercent).toBe(91);
+    expect((await startedForced).minRemainingPercent).toBe(88);
+  });
+
+  it("throttles null and retryable backup errors for inactiveTtlMs in background paths unless retryErrors is set", async () => {
+    const root = makeTmp();
+    let nowMs = Date.parse("2026-12-30T12:00:00.000Z");
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root, now: () => nowMs });
+    store.addOrUpdateAccount("codex", { id: "acc_null", label: "Null Backup" });
+    store.addOrUpdateAccount("codex", { id: "acc_net", label: "Net Err Backup" });
+    store.setPolicy("codex", { autoSwitchEnabled: true, switchThresholdPercent: 5 });
+
+    const probeQuota = vi.fn(async (_pool: string, accountId: string | null) => {
+      if (accountId === "acc_null") return null;
+      return { status: "error", sourceEpoch: "E".repeat(22), code: "network", retryable: true } as const;
+    });
+    const coordinator = new AccountAutoSwitchCoordinator({ store, now: () => nowMs, probeQuota });
+
+    // Warning-zone observeActiveQuota probes backups once, then throttles repeats within 60s inactiveTtlMs
+    await coordinator.observeActiveQuota("codex-cli", quotaWithRemaining(12));
+    expect(probeQuota).toHaveBeenCalledTimes(2);
+    nowMs += 10_000;
+    await coordinator.observeActiveQuota("codex-cli", quotaWithRemaining(11));
+    expect(probeQuota).toHaveBeenCalledTimes(2);
+
+    // Explicit retryErrors: true (used on Manage Accounts open) bypasses the 60s error/null cache
+    await coordinator.probeAccount("codex", "acc_null", { retryErrors: true });
+    await coordinator.probeAccount("codex", "acc_net", { retryErrors: true });
+    expect(probeQuota).toHaveBeenCalledTimes(4);
+  });
+
+  it("fences stale probes against newer force probes and live observations without polluting cache or telemetry", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    store.addOrUpdateAccount("agy", { id: "acc_1", label: "Acc 1" });
+    store.addOrUpdateAccount("agy", { id: "acc_2", label: "Acc 2" });
+    store.addOrUpdateAccount("agy", { id: "acc_3", label: "Acc 3" });
+
+    type Gate = {
+      resolve: (obs: ProviderQuotaObservation | null) => void;
+      reject: (err: Error) => void;
+    };
+    const gates = new Map<string, Gate[]>();
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      probeQuota: (_pool, accountId) =>
+        new Promise<ProviderQuotaObservation | null>((resolve, reject) => {
+          const id = accountId ?? "default";
+          const list = gates.get(id) ?? [];
+          list.push({ resolve, reject });
+          gates.set(id, list);
+        }),
+    });
+
+    const staleSamples: Array<{ pool: string; threw?: boolean }> = [];
+    const oldAcc1 = coordinator.probeAccount("agy", "acc_1", {
+      onProbeSample: (s) => { staleSamples.push({ pool: s.pool, threw: s.threw }); },
+    });
+    const oldAcc2 = coordinator.probeAccount("agy", "acc_2", {
+      onProbeSample: (s) => { staleSamples.push({ pool: s.pool, threw: s.threw }); },
+    });
+    const oldAcc3 = coordinator.probeAccount("agy", "acc_3", {
+      onProbeSample: (s) => { staleSamples.push({ pool: s.pool, threw: s.threw }); },
+    });
+    await vi.waitFor(() => {
+      expect(gates.get("acc_1")).toHaveLength(1);
+      expect(gates.get("acc_2")).toHaveLength(1);
+      expect(gates.get("acc_3")).toHaveLength(1);
+    });
+
+    // Supersede acc_1 & acc_2 with force probes, and acc_3 with a live observation
+    const forcedAcc1 = coordinator.probeAccount("agy", "acc_1", { force: true });
+    const forcedAcc2 = coordinator.probeAccount("agy", "acc_2", { force: true });
+    await vi.waitFor(() => {
+      expect(gates.get("acc_1")).toHaveLength(2);
+      expect(gates.get("acc_2")).toHaveLength(2);
+    });
+    gates.get("acc_1")![1]!.resolve(quotaWithRemaining(85));
+    gates.get("acc_2")![1]!.resolve(quotaWithRemaining(90));
+    await Promise.all([forcedAcc1, forcedAcc2]);
+    await coordinator.observeActiveQuota("agy", quotaWithRemaining(72), "acc_3");
+
+    // Stale probes settle AFTER newer results with unauthorized, thrown error, and null
+    gates.get("acc_1")![0]!.resolve({
+      status: "error",
+      sourceEpoch: "E".repeat(22),
+      code: "unauthorized",
+      retryable: false,
+    });
+    gates.get("acc_2")![0]!.reject(new Error("stale probe boom"));
+    gates.get("acc_3")![0]!.resolve(null);
+    await Promise.all([oldAcc1, oldAcc2, oldAcc3]);
+
+    expect(coordinator.getCachedQuota("agy", "acc_1")?.minRemainingPercent).toBe(85);
+    expect(coordinator.getCachedQuota("agy", "acc_2")?.minRemainingPercent).toBe(90);
+    expect(coordinator.getCachedQuota("agy", "acc_3")?.minRemainingPercent).toBe(72);
+    expect(store.list("agy").accounts.find((a) => a.id === "acc_1")?.signedOutAt).toBeUndefined();
+    expect(staleSamples).toHaveLength(0);
+  });
+
+  it("prevents cleared or removed in-flight probes from leaking back into quotaCache or telemetry", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    store.addOrUpdateAccount("agy", { id: "acc_del_ok", label: "Del Ok" });
+    store.addOrUpdateAccount("agy", { id: "acc_del_err", label: "Del Err" });
+
+    const gates = new Map<
+      string,
+      { resolve: (v: ProviderQuotaObservation | null) => void; reject: (e: Error) => void }
+    >();
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      probeQuota: (_pool, accountId) =>
+        new Promise<ProviderQuotaObservation | null>((resolve, reject) => {
+          gates.set(accountId ?? "default", { resolve, reject });
+        }),
+    });
+
+    const samples: unknown[] = [];
+    const pOk = coordinator.probeAccount("agy", "acc_del_ok", { onProbeSample: (s) => { samples.push(s); } });
+    const pErr = coordinator.probeAccount("agy", "acc_del_err", { onProbeSample: (s) => { samples.push(s); } });
+    await vi.waitFor(() => {
+      expect(gates.has("acc_del_ok")).toBe(true);
+      expect(gates.has("acc_del_err")).toBe(true);
+    });
+
+    await store.remove("agy", "acc_del_ok");
+    coordinator.clearCachedQuota("agy", "acc_del_ok");
+    await store.remove("agy", "acc_del_err");
+    coordinator.clearCachedQuota("agy", "acc_del_err");
+
+    gates.get("acc_del_ok")!.resolve(quotaWithRemaining(64));
+    gates.get("acc_del_err")!.reject(new Error("ACCOUNT_NOT_FOUND"));
+    await Promise.all([pOk, pErr]);
+
+    expect(coordinator.getCachedQuota("agy", "acc_del_ok")).toBeNull();
+    expect(coordinator.getCachedQuota("agy", "acc_del_err")).toBeNull();
+    expect(samples).toHaveLength(0);
+  });
+
+  it("evicts superseded in-flight force probes on observeActiveQuota and clearCachedQuota", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    store.addOrUpdateAccount("agy", { id: "acc_obs", label: "Obs" });
+    store.addOrUpdateAccount("agy", { id: "acc_clr", label: "Clr" });
+
+    const gates = new Map<string, Array<(obs: ProviderQuotaObservation) => void>>();
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      probeQuota: (_pool, accountId) =>
+        new Promise<ProviderQuotaObservation>((resolve) => {
+          const id = accountId ?? "default";
+          const list = gates.get(id) ?? [];
+          list.push(resolve);
+          gates.set(id, list);
+        }),
+    });
+
+    // Branch A: force probe in-flight -> observeActiveQuota -> new force probe must launch fresh
+    const staleObs = coordinator.probeAccount("agy", "acc_obs", { force: true });
+    await vi.waitFor(() => { expect(gates.get("acc_obs")).toHaveLength(1); });
+    await coordinator.observeActiveQuota("agy", quotaWithRemaining(70), "acc_obs");
+    const freshObs = coordinator.probeAccount("agy", "acc_obs", { force: true });
+    await vi.waitFor(() => { expect(gates.get("acc_obs")).toHaveLength(2); });
+
+    gates.get("acc_obs")![1]!(quotaWithRemaining(94));
+    gates.get("acc_obs")![0]!(quotaWithRemaining(11));
+    const [freshObsRes] = await Promise.all([freshObs, staleObs]);
+    expect(freshObsRes.minRemainingPercent).toBe(94);
+    expect(coordinator.getCachedQuota("agy", "acc_obs")?.minRemainingPercent).toBe(94);
+
+    // Branch B: force probe in-flight -> clearCachedQuota -> new force probe must launch fresh
+    const staleClr = coordinator.probeAccount("agy", "acc_clr", { force: true });
+    await vi.waitFor(() => { expect(gates.get("acc_clr")).toHaveLength(1); });
+    coordinator.clearCachedQuota("agy", "acc_clr");
+    const freshClr = coordinator.probeAccount("agy", "acc_clr", { force: true });
+    await vi.waitFor(() => { expect(gates.get("acc_clr")).toHaveLength(2); });
+
+    gates.get("acc_clr")![1]!(quotaWithRemaining(89));
+    gates.get("acc_clr")![0]!(quotaWithRemaining(22));
+    const [freshClrRes] = await Promise.all([freshClr, staleClr]);
+    expect(freshClrRes.minRemainingPercent).toBe(89);
+    expect(coordinator.getCachedQuota("agy", "acc_clr")?.minRemainingPercent).toBe(89);
+  });
 });

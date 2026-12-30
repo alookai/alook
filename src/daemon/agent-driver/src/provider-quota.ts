@@ -411,6 +411,8 @@ type CachedQuotaRead = {
   read: Promise<ProviderQuotaObservation | null>;
   expiresAt: number;
   readAt: number;
+  inFlight: boolean;
+  force: boolean;
   unauthorized: boolean;
 };
 
@@ -446,25 +448,43 @@ export function createBuiltinProviderQuotaReader(readers: QuotaReaderMap = creat
     if (hasCustomQuotaTestHooks(options)) return reader(options!);
     const key = cacheKeyFor(backend, options?.accountKey);
     const previous = quotaReads.get(key);
-    if (previous && previous.expiresAt > Date.now()) {
+    if (
+      previous
+      && (previous.inFlight
+        ? (!options?.force || previous.force)
+        : (!options?.force && previous.expiresAt > Date.now()))
+    ) {
       const observation = await previous.read;
       return observation?.status === "available"
-        ? { ...observation, freshForSeconds: Math.max(1, observation.freshForSeconds - Math.floor((Date.now() - previous.readAt) / 1_000)) }
+        ? {
+            ...observation,
+            freshForSeconds: Math.max(
+              1,
+              observation.freshForSeconds - Math.floor((Date.now() - previous.readAt) / 1_000),
+            ),
+          }
         : observation;
+    }
+    if (options?.force) {
+      unauthorizedFailures.delete(key);
     }
     const startedGen = authResetGeneration.get(key) ?? 0;
     const current: CachedQuotaRead = {
       read: Promise.resolve(null),
       expiresAt: Number.POSITIVE_INFINITY,
       readAt: 0,
+      inFlight: true,
+      force: Boolean(options?.force),
       unauthorized: false,
     };
     current.read = reader(options ?? {}).then(
       (observation) => {
+        current.inFlight = false;
         current.readAt = Date.now();
+        if (quotaReads.get(key) !== current) return observation;
         if (isUnauthorizedObservation(observation)) {
           if ((authResetGeneration.get(key) ?? 0) !== startedGen) {
-            if (quotaReads.get(key) === current) quotaReads.delete(key);
+            quotaReads.delete(key);
             return observation;
           }
           const failures = (unauthorizedFailures.get(key) ?? 0) + 1;
@@ -479,10 +499,13 @@ export function createBuiltinProviderQuotaReader(readers: QuotaReaderMap = creat
         return observation;
       },
       (error) => {
-        unauthorizedFailures.delete(key);
+        current.inFlight = false;
         current.readAt = Date.now();
-        current.unauthorized = false;
-        current.expiresAt = current.readAt + quotaCacheTtlMs(backend, null, 0);
+        if (quotaReads.get(key) === current) {
+          unauthorizedFailures.delete(key);
+          current.unauthorized = false;
+          current.expiresAt = current.readAt + quotaCacheTtlMs(backend, null, 0);
+        }
         throw error;
       },
     );
@@ -502,7 +525,8 @@ export function createBuiltinProviderQuotaReader(readers: QuotaReaderMap = creat
       for (const key of keysToClear) {
         authResetGeneration.set(key, (authResetGeneration.get(key) ?? 0) + 1);
         unauthorizedFailures.delete(key);
-        if (quotaReads.get(key)?.unauthorized) {
+        const entry = quotaReads.get(key);
+        if (entry?.unauthorized || entry?.inFlight) {
           quotaReads.delete(key);
         }
       }
@@ -513,7 +537,7 @@ export function createBuiltinProviderQuotaReader(readers: QuotaReaderMap = creat
     }
     unauthorizedFailures.clear();
     for (const [key, entry] of quotaReads) {
-      if (entry.unauthorized) quotaReads.delete(key);
+      if (entry.unauthorized || entry.inFlight) quotaReads.delete(key);
     }
   };
 

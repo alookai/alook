@@ -191,6 +191,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       if (stopping || !observation) return;
       for (const b of poolToBackends(pool)) telemetryRef?.applyAccountSwitchedQuota(b, observation);
     },
+    onQuotaObserved: (_pool, _accountId, _observation, userInitiated) => {
+      if (!stopping) accountsServiceRef?.notifyQuotaObserved({ userInitiated });
+    },
   });
   const accountLoginManager = new AccountLoginManager({
     store: accountStore,
@@ -218,6 +221,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     loginManager: accountLoginManager,
     onUnsolicitedResult: (frame) => {
       if (!stopping) channelRef?.reportAccountsResult?.(frame);
+    },
+    onOpTelemetry: (event) => {
+      telemetryRef?.recordOpTelemetry(event);
     },
   });
   accountsServiceRef = accountsService;
@@ -927,6 +933,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       stopAbort.abort();
       telemetry.stopQuotaRefreshTimer();
       telemetry.stopOpTelemetryTimer();
+      accountsService.dispose();
       const failures: unknown[] = [];
       try {
         recovery.snapshotInterruptedTurnsForShutdown(manager);

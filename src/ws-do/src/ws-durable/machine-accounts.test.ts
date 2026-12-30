@@ -320,4 +320,111 @@ describe("machine accounts_result uplink", () => {
     })
     expect(JSON.stringify(vi.mocked(context.log.warn).mock.calls)).not.toContain("SENSITIVE_")
   })
+
+  it("serializes concurrent same-revision accounts_result frames per machine without reordering", async () => {
+    let releaseFirstEpoch!: () => void
+    const firstEpochGate = new Promise<void>((resolve) => {
+      releaseFirstEpoch = resolve
+    })
+    const delivered: Array<{ requestId?: string; revision: number }> = []
+
+    mocks.epoch
+      .mockImplementationOnce(async () => {
+        await firstEpochGate
+        return { type: "ok" }
+      })
+      .mockResolvedValue({ type: "ok" })
+    mocks.notify.mockImplementation(
+      async (_ctx: unknown, _uid: unknown, ev: { requestId?: string; snapshot: { revision: number } }) => {
+        delivered.push({ requestId: ev.requestId, revision: ev.snapshot.revision })
+      },
+    )
+
+    const partialFrame = { type: "accounts_result", snapshot }
+    const finalFrame = { type: "accounts_result", requestId: "req_final", snapshot }
+    const first = handleAccountsResultFrame(context, partialFrame, identity)
+    const second = handleAccountsResultFrame(context, finalFrame, identity)
+
+    // Another machine is NOT blocked by mach_1's slow first frame
+    const otherIdentity = { ...identity, machineId: "mach_other" }
+    await handleAccountsResultFrame(
+      context,
+      { type: "accounts_result", requestId: "req_other", snapshot },
+      otherIdentity,
+    )
+    expect(delivered).toEqual([{ requestId: "req_other", revision: snapshot.revision }])
+
+    releaseFirstEpoch()
+    await Promise.all([first, second])
+    expect(delivered).toEqual([
+      { requestId: "req_other", revision: snapshot.revision },
+      { requestId: undefined, revision: snapshot.revision },
+      { requestId: "req_final", revision: snapshot.revision },
+    ])
+  })
+
+  it("recovers queue after a prior frame throws and isolates same machineId across DO instances", async () => {
+    const doA = {
+      ctx: { storage: {} },
+      env: { DB: {} },
+      log: { warn: vi.fn() },
+    } as unknown as WsDurableContext
+    const doB = {
+      ctx: { storage: {} },
+      env: { DB: {} },
+      log: { warn: vi.fn() },
+    } as unknown as WsDurableContext
+
+    // 1. Prior frame throws out of catch (e.g. log.warn throws) -> next frame on same DO still delivers
+    mocks.notify.mockRejectedValueOnce(new Error("notify_fail"))
+    vi.mocked(doA.log.warn).mockImplementationOnce(() => {
+      throw new Error("logger_boom")
+    })
+    const failed = handleAccountsResultFrame(
+      doA,
+      { type: "accounts_result", requestId: "req_fail", snapshot },
+      identity,
+    )
+    const recovered = handleAccountsResultFrame(
+      doA,
+      { type: "accounts_result", requestId: "req_ok", snapshot },
+      identity,
+    )
+    await expect(failed).rejects.toThrow("logger_boom")
+    await expect(recovered).resolves.toBe(true)
+    expect(mocks.notify).toHaveBeenLastCalledWith(doA, "owner_1", expect.objectContaining({
+      requestId: "req_ok",
+    }))
+
+    // 2. Same machineId on distinct DO contexts does NOT share a queue
+    let releaseDoA!: () => void
+    const doAGate = new Promise<void>((resolve) => {
+      releaseDoA = resolve
+    })
+    const order: string[] = []
+    mocks.epoch
+      .mockImplementationOnce(async () => {
+        await doAGate
+        return { type: "ok" }
+      })
+      .mockResolvedValue({ type: "ok" })
+    mocks.notify.mockImplementation(async (_ctx: unknown, _uid: unknown, ev: { requestId?: string }) => {
+      order.push(ev.requestId ?? "none")
+    })
+
+    const slowOnA = handleAccountsResultFrame(
+      doA,
+      { type: "accounts_result", requestId: "req_do_a", snapshot },
+      identity,
+    )
+    await handleAccountsResultFrame(
+      doB,
+      { type: "accounts_result", requestId: "req_do_b", snapshot },
+      identity,
+    )
+    expect(order).toEqual(["req_do_b"])
+    releaseDoA()
+    await slowOnA
+    expect(order).toEqual(["req_do_b", "req_do_a"])
+  })
 })

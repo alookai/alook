@@ -59,6 +59,18 @@ function boundAccountsEvent(baseEvent: CommunityMachineAccounts): { event: Commu
   return { event: stage3, stage: 3 }
 }
 
+const queuesByDo = new WeakMap<object, Map<string, Promise<void>>>()
+
+function getQueuesForDo(context: WsDurableContext): Map<string, Promise<void>> {
+  const scope = context.ctx?.storage ?? context.ctx ?? context
+  let queues = queuesByDo.get(scope)
+  if (!queues) {
+    queues = new Map()
+    queuesByDo.set(scope, queues)
+  }
+  return queues
+}
+
 export async function handleAccountsResultFrame(
   context: WsDurableContext,
   parsed: unknown,
@@ -67,19 +79,37 @@ export async function handleAccountsResultFrame(
   if (!parsed || typeof parsed !== "object" || (parsed as { type?: unknown }).type !== "accounts_result") return false
   const input = MachineAccountsResultFrameSchema.safeParse(parsed)
   if (!input.success) return true
-  try {
-    const db = createDb(context.env.DB)
-    const epoch = await queries.communityMachineSession.transitionMachineSessionEpoch(db, { type: "renew", epoch: identity })
-    if (epoch.type === "stale_epoch") return true
-    const { type: _frameType, ...payload } = input.data
-    const baseEvent: CommunityMachineAccounts = { ...payload, type: WS_EVENTS.MACHINE_ACCOUNTS, machineId: identity.machineId }
-    const bounded = boundAccountsEvent(baseEvent)
-    if (bounded.stage > 0) {
-      context.log.warn("machine accounts event oversized; degraded snapshot", { machineId: identity.machineId, stage: bounded.stage })
+
+  const queues = getQueuesForDo(context)
+  const machineId = identity.machineId
+  const prev = queues.get(machineId) ?? Promise.resolve()
+  const run = prev.catch(() => {}).then(async () => {
+    try {
+      const db = createDb(context.env.DB)
+      const epoch = await queries.communityMachineSession.transitionMachineSessionEpoch(
+        db,
+        { type: "renew", epoch: identity },
+      )
+      if (epoch.type === "stale_epoch") return
+      const { type: _frameType, ...payload } = input.data
+      const baseEvent: CommunityMachineAccounts = {
+        ...payload,
+        type: WS_EVENTS.MACHINE_ACCOUNTS,
+        machineId,
+      }
+      const bounded = boundAccountsEvent(baseEvent)
+      if (bounded.stage > 0) {
+        context.log.warn("machine accounts event oversized; degraded snapshot", { machineId, stage: bounded.stage })
+      }
+      await notifyUserDO(context, identity.userId, bounded.event)
+    } catch {
+      context.log.warn("machine accounts result unavailable", { machineId })
     }
-    await notifyUserDO(context, identity.userId, bounded.event)
-  } catch {
-    context.log.warn("machine accounts result unavailable", { machineId: identity.machineId })
-  }
+  })
+  const tail = run.finally(() => {
+    if (queues.get(machineId) === tail) queues.delete(machineId)
+  })
+  queues.set(machineId, tail)
+  await tail
   return true
 }

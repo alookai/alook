@@ -827,4 +827,78 @@ describe("daemon WS reserved machine ID and invalid botId guards", () => {
       rmSync(rootDir, { recursive: true, force: true });
     }
   });
+
+  it("ignores accounts:manage when stopping and suppresses late replies if stopping begins mid-flight", async () => {
+    const listeners: Array<(cmd: HostCommand) => unknown> = [];
+    const accountsReported: unknown[] = [];
+    let stopping = true;
+    let releaseManage!: (res: { type: "accounts_result"; requestId: string; snapshot: unknown }) => void;
+    const handleManage = vi.fn(
+      () => new Promise<{ type: "accounts_result"; requestId: string; snapshot: unknown }>((r) => {
+        releaseManage = r;
+      }),
+    );
+    const noop = vi.fn();
+
+    registerDaemonWsHandlers({
+      opts: { serverUrl: "https://alook.ai", machineKey: "k" },
+      channel: {
+        onCommand: (cb: (cmd: HostCommand) => unknown) => { listeners.push(cb); },
+        onWakeDesiredAdvance: noop,
+        onOpen: noop,
+        onClose: noop,
+        reportLocalTriggersResult: noop,
+        reportPiiResult: noop,
+        reportAccountsResult: (frame: unknown) => { accountsReported.push(frame); },
+        reportImStatus: noop,
+        reportEmailConnectResult: noop,
+        reportEmailApproveSendResult: noop,
+        reportRuntimeModels: noop,
+        reportMachineUpdateStatus: noop,
+        reportMachineTunnelRes: noop,
+        invalidateAgentWakeCoverage: noop,
+      },
+      imConnectorManager: { handleCommand: vi.fn(async () => {}), hasTrigger: () => false, syncTriggers: noop },
+      localPiiStore: { manage: noop },
+      accountsService: { handleManage },
+      inboxAckBeacons: { clearAgent: noop },
+      selfSleepScheduler: null,
+      botSync: { listMyBotsHttp: vi.fn(async () => []), hasBot: () => false, handleBotFrame: noop },
+      recovery: {},
+      stopSignal: new AbortController().signal,
+      log: { info: noop, warn: noop, error: noop, debug: noop, child: noop },
+      isStopping: () => stopping,
+      getFollowWatchdog: () => null,
+      invalidateAgentUnreadBoundary: noop,
+      refreshMachineQuotas: noop,
+    } as unknown as RegisterDaemonWsHandlersDeps);
+
+    const dispatch = (cmd: HostCommand) => {
+      for (const fn of listeners) {
+        if (fn(cmd) === WS_CONTROL_COMMAND_CONSUMED) return;
+      }
+    };
+
+    // 1. Stopping at entry -> consumed without invoking accountsService.handleManage
+    dispatch({
+      type: "accounts:manage",
+      requestId: "req_stop_entry",
+      operation: { type: "list", refreshQuota: false },
+    });
+    expect(handleManage).not.toHaveBeenCalled();
+    expect(accountsReported).toHaveLength(0);
+
+    // 2. Stopping flips true mid-flight -> late reply is suppressed
+    stopping = false;
+    dispatch({
+      type: "accounts:manage",
+      requestId: "req_stop_mid",
+      operation: { type: "list", refreshQuota: false },
+    });
+    expect(handleManage).toHaveBeenCalledTimes(1);
+    stopping = true;
+    releaseManage({ type: "accounts_result", requestId: "req_stop_mid", snapshot: { revision: 1, pools: [] } });
+    await new Promise((r) => setTimeout(r, 15));
+    expect(accountsReported).toHaveLength(0);
+  });
 });
