@@ -26,6 +26,7 @@ async function signOutOriginal(assertOriginal: () => void, args: Parameters<type
   const [
     desktopNotifications,
     mobileNotifications,
+    mobileLiveStatus,
     webNotifications,
     nativeUnreadBadge,
     deviceSchema,
@@ -34,6 +35,7 @@ async function signOutOriginal(assertOriginal: () => void, args: Parameters<type
   ] = await Promise.all([
     import("@/lib/community/notifications/desktop-system-notification"),
     import("@/lib/community/notifications/mobile-system-notification"),
+    import("@/lib/community/notifications/mobile-live-status-sync"),
     import("@/lib/community/notifications/web-system-notification"),
     import("@/lib/community/notifications/native-unread-badge"),
     import("@/lib/community/notifications/notification-device-schema"),
@@ -72,6 +74,9 @@ async function signOutOriginal(assertOriginal: () => void, args: Parameters<type
         void mobileNotifications.clearMobileSystemNotificationsForViewer(accountId).catch(() => undefined)
         void webNotifications.clearWebSystemNotificationsForViewer(accountId).catch(() => undefined)
       }
+      mobileNotifications.resetMobileLiveActivityTokenSyncCache()
+      void mobileNotifications.clearMobileDirectReplyToken().catch(() => undefined)
+      void mobileLiveStatus.clearMobileLiveStatus(accountId).catch(() => undefined)
       void nativeUnreadBadge.clearNativeUnreadBadge().catch(() => undefined)
       void mobileShareIn.discardAllMobileShareIn().catch(() => undefined)
       void mediaCacheMod.mediaCache.clearAll()

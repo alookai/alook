@@ -8,9 +8,12 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, assertCommunitySnapshotTokenCurrent } from "@/lib/community-db/sync"
 import { retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
 import {
+  clearMobileDirectReplyToken,
   queuePendingMobileSystemNotificationUnregistration,
+  resetMobileLiveActivityTokenSyncCache,
   suspendMobileSystemNotificationRegistration,
 } from "@/lib/community/notifications/mobile-system-notification"
+import { clearMobileLiveStatus } from "@/lib/community/notifications/mobile-live-status-sync"
 import { clearNativeUnreadBadge } from "@/lib/community/notifications/native-unread-badge"
 import { discardAllMobileShareIn } from "@/lib/community/share-in/mobile-share-in"
 import { mediaCache } from "@/lib/media-cache"
@@ -45,6 +48,9 @@ export function useAccountSignOut() {
         if (registry.accountId) {
           void clearNativeSystemNotificationsForViewer(registry.accountId)
         }
+        resetMobileLiveActivityTokenSyncCache()
+        void clearMobileDirectReplyToken().catch(() => undefined)
+        void clearMobileLiveStatus(registry.accountId ?? undefined).catch(() => undefined)
         void clearNativeUnreadBadge().catch(() => undefined)
         void discardAllMobileShareIn().catch(() => undefined)
       }
