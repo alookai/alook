@@ -885,6 +885,31 @@ pub fn retire_listener(app: &AppHandle) {
     }
 }
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum DisplayNotificationError {
+    PermissionDenied,
+    PermissionTimeout,
+    PresentFailed,
+}
+
+fn display_notification_telemetry(
+    result: Result<(), DisplayNotificationError>,
+    elapsed_ms: u64,
+) -> Option<(&'static str, &'static str, Option<u64>)> {
+    match result {
+        Ok(()) => Some(("present", "ok", Some(elapsed_ms))),
+        Err(DisplayNotificationError::PresentFailed) => {
+            Some(("present", "error", Some(elapsed_ms)))
+        }
+        Err(
+            DisplayNotificationError::PermissionDenied
+            | DisplayNotificationError::PermissionTimeout,
+        ) => None,
+    }
+}
+
 #[tauri::command]
 pub async fn desktop_system_notification_show(
     window: WebviewWindow,
@@ -934,12 +959,12 @@ pub async fn desktop_system_notification_show(
             "notificationId": notification_id, "result": displayed
         })
     );
+    if let Some((stage, outcome, duration_ms)) =
+        display_notification_telemetry(displayed, elapsed_ms)
+    {
+        crate::native_telemetry::report_notification_pipeline(stage, outcome, duration_ms);
+    }
     if displayed.is_err() {
-        crate::native_telemetry::report_notification_pipeline(
-            "present",
-            "error",
-            Some(elapsed_ms),
-        );
         let rolled_back = state.transact(|record| {
             record.rollback(&notification_id);
             Ok(())
@@ -954,7 +979,6 @@ pub async fn desktop_system_notification_show(
         rolled_back?;
         return Err("notification_unavailable");
     }
-    crate::native_telemetry::report_notification_pipeline("present", "ok", Some(elapsed_ms));
     #[cfg(any(windows, target_os = "linux"))]
     state.notify();
     Ok(())
@@ -1734,7 +1758,7 @@ async fn display_notification(
     app: &AppHandle,
     notification_id: &str,
     candidate: &NotificationCandidate,
-) -> Result<(), ()> {
+) -> Result<(), DisplayNotificationError> {
     use block2::RcBlock;
     use objc2::runtime::{AnyObject, Bool, ProtocolObject};
     use objc2_foundation::{NSCopying, NSDictionary, NSError, NSString};
@@ -1744,7 +1768,7 @@ async fn display_notification(
     };
 
     if !macos_notification_center_available() {
-        return Err(());
+        return Err(DisplayNotificationError::PresentFailed);
     }
     let diagnostics = notification_diagnostics_enabled(app);
     let cached_auth = macos_auth_cache()
@@ -1753,7 +1777,7 @@ async fn display_notification(
         .check(std::time::Instant::now());
     let authorized = match cached_auth {
         Some(true) => Ok(()),
-        Some(false) => Err(()),
+        Some(false) => Err(DisplayNotificationError::PermissionDenied),
         None => {
             let authorization = {
                 let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -1789,8 +1813,10 @@ async fn display_notification(
                             "denied",
                             None,
                         );
+                        Err(DisplayNotificationError::PermissionDenied)
+                    } else {
+                        Ok(())
                     }
-                    result
                 }
                 Err(()) => {
                     crate::native_telemetry::report_notification_pipeline(
@@ -1798,7 +1824,7 @@ async fn display_notification(
                         "timeout",
                         None,
                     );
-                    Err(())
+                    Err(DisplayNotificationError::PermissionTimeout)
                 }
             }
         }
@@ -1876,7 +1902,7 @@ async fn display_notification(
             .unwrap_or_else(|e| e.into_inner())
             .invalidate();
     }
-    added
+    added.map_err(|()| DisplayNotificationError::PresentFailed)
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -2276,7 +2302,7 @@ async fn display_notification(
     app: &AppHandle,
     notification_id: &str,
     candidate: &NotificationCandidate,
-) -> Result<(), ()> {
+) -> Result<(), DisplayNotificationError> {
     use windows::core::{IInspectable, Interface, HSTRING};
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::Foundation::TypedEventHandler;
@@ -2286,17 +2312,20 @@ async fn display_notification(
     };
 
     let xml = build_windows_toast_xml(notification_id, &candidate.title, &candidate.body);
-    let document = XmlDocument::new().map_err(|_| ())?;
-    document.LoadXml(&HSTRING::from(xml)).map_err(|_| ())?;
-    let toast = ToastNotification::CreateToastNotification(&document).map_err(|_| ())?;
+    let document = XmlDocument::new().map_err(|_| DisplayNotificationError::PresentFailed)?;
+    document
+        .LoadXml(&HSTRING::from(xml))
+        .map_err(|_| DisplayNotificationError::PresentFailed)?;
+    let toast = ToastNotification::CreateToastNotification(&document)
+        .map_err(|_| DisplayNotificationError::PresentFailed)?;
     toast
         .SetTag(&HSTRING::from(notification_id))
-        .map_err(|_| ())?;
+        .map_err(|_| DisplayNotificationError::PresentFailed)?;
     let group =
         windows_conversation_group(&candidate.viewer_user_id, &candidate.target.conversation());
     toast
         .SetGroup(&HSTRING::from(group.as_str()))
-        .map_err(|_| ())?;
+        .map_err(|_| DisplayNotificationError::PresentFailed)?;
 
     let activated_app = app.clone();
     let activated_id = notification_id.to_string();
@@ -2323,7 +2352,9 @@ async fn display_notification(
             );
             Ok(())
         });
-    toast.Activated(&activated_handler).map_err(|_| ())?;
+    toast
+        .Activated(&activated_handler)
+        .map_err(|_| DisplayNotificationError::PresentFailed)?;
 
     let dismissed_id = notification_id.to_string();
     let dismissed_handler =
@@ -2347,7 +2378,7 @@ async fn display_notification(
 
     let notifier =
         ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(WINDOWS_APP_ID))
-            .map_err(|_| ())?;
+            .map_err(|_| DisplayNotificationError::PresentFailed)?;
     if let Ok(mut toasts) = windows_toasts().lock() {
         toasts.insert(
             notification_id.to_string(),
@@ -2362,7 +2393,7 @@ async fn display_notification(
         if let Ok(mut toasts) = windows_toasts().lock() {
             toasts.remove(notification_id);
         }
-        return Err(());
+        return Err(DisplayNotificationError::PresentFailed);
     }
     Ok(())
 }
@@ -2401,7 +2432,7 @@ async fn display_notification(
     app: &AppHandle,
     notification_id: &str,
     candidate: &NotificationCandidate,
-) -> Result<(), ()> {
+) -> Result<(), DisplayNotificationError> {
     let meta = linux_notification_metadata();
     let handle = Arc::new(
         notify_rust::Notification::new()
@@ -2414,7 +2445,7 @@ async fn display_notification(
             .action("default", "Open")
             .show_async()
             .await
-            .map_err(|_| ())?,
+            .map_err(|_| DisplayNotificationError::PresentFailed)?,
     );
     let watcher_handle = handle.clone();
     let app = app.clone();
@@ -2433,7 +2464,9 @@ async fn display_notification(
         }
     });
     let evicted = {
-        let mut registry = linux_handles().lock().map_err(|_| ())?;
+        let mut registry = linux_handles()
+            .lock()
+            .map_err(|_| DisplayNotificationError::PresentFailed)?;
         registry.insert(
             notification_id.to_string(),
             LinuxNotificationEntry {
@@ -2978,6 +3011,26 @@ mod tests {
         ] {
             assert!(activation_id_from_url(&url::Url::parse(&raw).unwrap()).is_none());
         }
+    }
+
+    #[test]
+    fn display_error_telemetry_excludes_permission_denials_and_timeouts() {
+        assert_eq!(
+            display_notification_telemetry(Ok(()), 2),
+            Some(("present", "ok", Some(2)))
+        );
+        assert_eq!(
+            display_notification_telemetry(Err(DisplayNotificationError::PresentFailed), 15),
+            Some(("present", "error", Some(15)))
+        );
+        assert_eq!(
+            display_notification_telemetry(Err(DisplayNotificationError::PermissionDenied), 1),
+            None
+        );
+        assert_eq!(
+            display_notification_telemetry(Err(DisplayNotificationError::PermissionTimeout), 30_001),
+            None
+        );
     }
 
     #[test]

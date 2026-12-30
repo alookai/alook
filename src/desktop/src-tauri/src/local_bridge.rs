@@ -8,7 +8,7 @@ use std::time::Duration;
 use tauri::WebviewWindow;
 
 const PROTOCOL_VERSION: u64 = 1;
-const STATUS_TIMEOUT: Duration = Duration::from_millis(500);
+const STATUS_TIMEOUT: Duration = Duration::from_millis(1_500);
 const WAKE_TIMEOUT: Duration = Duration::from_millis(1_500);
 const REPROBE_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_WAKE_FRAMES: usize = 32;
@@ -533,6 +533,63 @@ async fn send_ipc_http_bounded_outcome(
     }
 }
 
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WindowsPipeOwnerMatch {
+    matches_token_user: bool,
+    matches_token_owner: bool,
+    is_builtin_administrators: bool,
+    is_local_system: bool,
+}
+
+#[cfg(any(windows, test))]
+fn windows_pipe_owner_allowed(m: WindowsPipeOwnerMatch) -> bool {
+    m.matches_token_user
+        || m.matches_token_owner
+        || m.is_builtin_administrators
+        || m.is_local_system
+}
+
+#[cfg(windows)]
+fn read_windows_token_info_words(
+    token: windows::Win32::Foundation::HANDLE,
+    class: windows::Win32::Security::TOKEN_INFORMATION_CLASS,
+    min_size: usize,
+) -> Option<Vec<u64>> {
+    use std::ffi::c_void;
+    use windows::core::HRESULT;
+    use windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+    use windows::Win32::Security::GetTokenInformation;
+
+    let mut token_len = 0u32;
+    let first = unsafe { GetTokenInformation(token, class, None, 0, &mut token_len) };
+    if first.is_ok()
+        || token_len == 0
+        || token_len > 64 * 1024
+        || first
+            .err()
+            .is_some_and(|e| e.code() != HRESULT::from_win32(ERROR_INSUFFICIENT_BUFFER.0))
+    {
+        return None;
+    }
+    let mut words = vec![0u64; (token_len as usize).div_ceil(std::mem::size_of::<u64>())];
+    if unsafe {
+        GetTokenInformation(
+            token,
+            class,
+            Some(words.as_mut_ptr().cast::<c_void>()),
+            token_len,
+            &mut token_len,
+        )
+    }
+    .is_err()
+        || (token_len as usize) < min_size
+    {
+        return None;
+    }
+    Some(words)
+}
+
 #[cfg(windows)]
 fn verify_windows_pipe_owner(
     pipe: &tokio::net::windows::named_pipe::NamedPipeClient,
@@ -542,8 +599,9 @@ fn verify_windows_pipe_owner(
     use windows::core::{BOOL, HRESULT};
     use windows::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, HANDLE};
     use windows::Win32::Security::{
-        EqualSid, GetKernelObjectSecurity, GetSecurityDescriptorOwner, GetTokenInformation,
-        TokenUser, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY, TOKEN_USER,
+        EqualSid, GetKernelObjectSecurity, GetSecurityDescriptorOwner, IsWellKnownSid, TokenOwner,
+        TokenUser, WinBuiltinAdministratorsSid, WinLocalSystemSid, OWNER_SECURITY_INFORMATION,
+        PSECURITY_DESCRIPTOR, PSID, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER,
     };
     use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -605,37 +663,32 @@ fn verify_windows_pipe_owner(
         return false;
     }
     let _token_guard = HandleGuard(token);
-    let mut token_len = 0u32;
-    let first_tok = unsafe { GetTokenInformation(token, TokenUser, None, 0, &mut token_len) };
-    if first_tok.is_ok()
-        || token_len == 0
-        || token_len > 64 * 1024
-        || first_tok
-            .err()
-            .is_some_and(|e| e.code() != HRESULT::from_win32(ERROR_INSUFFICIENT_BUFFER.0))
-    {
+    let Some(user_words) =
+        read_windows_token_info_words(token, TokenUser, std::mem::size_of::<TOKEN_USER>())
+    else {
+        return false;
+    };
+    let current_user_sid = unsafe { (*(user_words.as_ptr().cast::<TOKEN_USER>())).User.Sid };
+    if current_user_sid.0.is_null() {
         return false;
     }
-    let mut token_words = vec![0u64; (token_len as usize).div_ceil(std::mem::size_of::<u64>())];
-    if unsafe {
-        GetTokenInformation(
-            token,
-            TokenUser,
-            Some(token_words.as_mut_ptr().cast::<c_void>()),
-            token_len,
-            &mut token_len,
-        )
-    }
-    .is_err()
-        || (token_len as usize) < std::mem::size_of::<TOKEN_USER>()
-    {
-        return false;
-    }
-    let current_sid = unsafe { (*(token_words.as_ptr().cast::<TOKEN_USER>())).User.Sid };
-    if current_sid.0.is_null() {
-        return false;
-    }
-    unsafe { EqualSid(pipe_owner_sid, current_sid) }.is_ok()
+    let owner_words =
+        read_windows_token_info_words(token, TokenOwner, std::mem::size_of::<TOKEN_OWNER>());
+    let current_owner_sid = owner_words
+        .as_ref()
+        .map(|words| unsafe { (*(words.as_ptr().cast::<TOKEN_OWNER>())).Owner })
+        .filter(|sid| !sid.0.is_null());
+
+    windows_pipe_owner_allowed(WindowsPipeOwnerMatch {
+        matches_token_user: unsafe { EqualSid(pipe_owner_sid, current_user_sid) }.is_ok(),
+        matches_token_owner: current_owner_sid
+            .is_some_and(|sid| unsafe { EqualSid(pipe_owner_sid, sid) }.is_ok()),
+        is_builtin_administrators: unsafe {
+            IsWellKnownSid(pipe_owner_sid, WinBuiltinAdministratorsSid)
+        }
+        .as_bool(),
+        is_local_system: unsafe { IsWellKnownSid(pipe_owner_sid, WinLocalSystemSid) }.as_bool(),
+    })
 }
 
 #[cfg(windows)]
@@ -2211,6 +2264,55 @@ mod tests {
         let _ = server.await;
         assert!(!saw_bytes.load(AtomicOrdering::SeqCst));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn status_timeout_allows_slow_health_response_above_500ms() {
+        let (path, handle) = spawn_unix_mock_server(|_req| async move {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            http_json(
+                200,
+                r#"{"ok":true,"protocolVersion":1,"machineId":"cm_slow_ok","ownerUserId":"u_alice"}"#,
+            )
+        })
+        .await;
+
+        let endpoint = path.to_string_lossy().into_owned();
+        let status = fetch_health_at(&endpoint, STATUS_TIMEOUT).await;
+        assert!(status.available);
+        assert_eq!(status.machine_id.as_deref(), Some("cm_slow_ok"));
+        handle.abort();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn windows_pipe_owner_accepts_user_token_owner_admins_and_system_but_rejects_foreign_users() {
+        let foreign_user = WindowsPipeOwnerMatch {
+            matches_token_user: false,
+            matches_token_owner: false,
+            is_builtin_administrators: false,
+            is_local_system: false,
+        };
+        assert!(!windows_pipe_owner_allowed(foreign_user));
+        assert!(windows_pipe_owner_allowed(WindowsPipeOwnerMatch {
+            matches_token_user: true,
+            ..foreign_user
+        }));
+        assert!(windows_pipe_owner_allowed(WindowsPipeOwnerMatch {
+            matches_token_owner: true,
+            ..foreign_user
+        }));
+        assert!(windows_pipe_owner_allowed(WindowsPipeOwnerMatch {
+            is_builtin_administrators: true,
+            ..foreign_user
+        }));
+        assert!(windows_pipe_owner_allowed(WindowsPipeOwnerMatch {
+            is_local_system: true,
+            ..foreign_user
+        }));
+        assert!(STATUS_TIMEOUT >= WAKE_TIMEOUT);
+        assert!(STATUS_TIMEOUT < Duration::from_secs(2));
     }
 
     #[test]
