@@ -4,7 +4,17 @@ import { mkdtempSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import { discoverWindowsToolPathDirs, mergeFreshPathIntoEnv, parseShellEnvironment, readFreshPathEnvironment, readShellEnvironment, readWindowsRegistryPath, refreshProcessPathFromShell, shellEnvironmentCommand } from "./shell-environment";
+import {
+  discoverWindowsToolPathDirs,
+  mergeFreshPathIntoEnv,
+  mergeWindowsToolPathDirs,
+  parseShellEnvironment,
+  readFreshPathEnvironment,
+  readShellEnvironment,
+  readWindowsRegistryPath,
+  refreshProcessPathFromShell,
+  shellEnvironmentCommand,
+} from "./shell-environment";
 
 const directories: string[] = [];
 function fixture() {
@@ -606,5 +616,22 @@ describe("mergeFreshPathIntoEnv and refreshProcessPathFromShell", () => {
 
     // Default filesystem probes fail closed to [] for nonexistent Windows paths on any OS.
     expect(discoverWindowsToolPathDirs({ USERPROFILE: "Z:\\nonexistent-alook-test-dir-99999" })).toEqual([]);
+
+    // mergeWindowsToolPathDirs merges discovered dirs into both primary and extra envs, and returns false when none exist.
+    const primaryWinEnv: NodeJS.ProcessEnv = { USERPROFILE: home, Path: "C:\\Windows\\System32" };
+    const extraWinEnv: NodeJS.ProcessEnv = { Path: "C:\\Windows\\System32" };
+    expect(mergeWindowsToolPathDirs(primaryWinEnv, {
+      extraTargetEnv: extraWinEnv,
+      deps: { isDirectory: (d) => d === `${home}\\.local\\bin`, readDirEntries: () => [] },
+    })).toBe(true);
+    expect(primaryWinEnv.Path).toBe(`C:\\Windows\\System32;${home}\\.local\\bin`);
+    expect(extraWinEnv.Path).toBe(`C:\\Windows\\System32;${home}\\.local\\bin`);
+    expect(mergeWindowsToolPathDirs({ USERPROFILE: "Z:\\nonexistent-alook-test-dir-99999" })).toBe(false);
+
+    // Synchronous spawn throw from reg.exe fails closed to null without throwing.
+    expect(await readWindowsRegistryPath({
+      env: { SystemRoot: "C:\\Windows" },
+      spawnProcess: (() => { throw new Error("spawn reg ENOENT"); }) as unknown as typeof spawn,
+    })).toBeNull();
   });
 });

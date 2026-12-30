@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { userInfo } from "node:os";
+import { collectBoundedChildOutput } from "@alook/agent-driver/host";
 import { readPathEnv, sanitizeChildEnv } from "@alook/shared/child-env";
 
 const MARKER = "__ALOOK_ENV_V1__";
@@ -56,127 +57,56 @@ export function parseShellEnvironment(stdout: Buffer, platform: NodeJS.Platform)
   return result;
 }
 
-const TEARDOWN_GRACE_MS = 1_000;
-const TASKKILL_TIMEOUT_MS = 2_000;
-
-function resolveWindowsTaskkillExe(env: Readonly<NodeJS.ProcessEnv>): string {
-  const root = readEnvCaseInsensitive(env, "SystemRoot") ?? "C:\\Windows";
-  return path.win32.join(root, "System32", "taskkill.exe");
-}
-
-function spawnBoundedWindowsTaskkill(
-  spawnKiller: typeof spawn,
-  sourceEnv: Readonly<NodeJS.ProcessEnv>,
-  pid: number,
-  timeoutMs: number,
-  fallbackKill: () => void,
-): void {
-  try {
-    const killer = spawnKiller(resolveWindowsTaskkillExe(sourceEnv), ["/pid", String(pid), "/T", "/F"], {
-      windowsHide: true,
-      stdio: "ignore",
-      env: sanitizeChildEnv(process.env),
-    });
-    const killerTimer = setTimeout(() => {
-      try { killer.kill?.(); } catch {}
-      fallbackKill();
-    }, timeoutMs);
-    killerTimer.unref?.();
-    killer.on?.("error", () => {
-      clearTimeout(killerTimer);
-      fallbackKill();
-    });
-    killer.once?.("exit", (exitCode) => {
-      clearTimeout(killerTimer);
-      if (exitCode !== 0) fallbackKill();
-    });
-  } catch {
-    fallbackKill();
-  }
-}
-
 function isSafeAbsoluteWindowsPath(unquoted: string): boolean {
   if (!unquoted || unquoted.includes("\0") || /[\r\n]/.test(unquoted)) return false;
   if (unquoted.startsWith("\\\\") || unquoted.startsWith("//")) return false;
   return /^[A-Za-z]:[\\/]/.test(unquoted);
 }
 
-export async function readShellEnvironment(options: { env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; timeoutMs?: number; teardownGraceMs?: number; taskkillTimeoutMs?: number; spawnProcess?: typeof spawn; spawnKiller?: typeof spawn } = {}): Promise<NodeJS.ProcessEnv> {
+const SHELL_ENV_FAILURE_CAUSE = {
+  timeout: "timeout",
+  max_buffer: "output_limit",
+  error: "child_error",
+  exit: "exit",
+} as const;
+
+export async function readShellEnvironment(options: {
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  timeoutMs?: number;
+  teardownGraceMs?: number;
+  taskkillTimeoutMs?: number;
+  spawnProcess?: typeof spawn;
+  spawnKiller?: typeof spawn;
+} = {}): Promise<NodeJS.ProcessEnv> {
   const platform = options.platform ?? process.platform;
   const sourceEnv = options.env ?? process.env;
   const command = shellEnvironmentCommand(sourceEnv, platform);
   const spawnFn = options.spawnProcess ?? spawn;
-  const spawnKiller = options.spawnKiller ?? spawn;
-  const teardownGraceMs = Math.max(1, options.teardownGraceMs ?? TEARDOWN_GRACE_MS);
-  const taskkillTimeoutMs = Math.max(1, options.taskkillTimeoutMs ?? TASKKILL_TIMEOUT_MS);
-  return await new Promise((resolve, reject) => {
-    const child: ChildProcess = spawnFn(command.file, command.args, { env: command.env, argv0: command.argv0, detached: platform !== "win32", windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
-    const chunks: Buffer[] = [];
-    let bytes = 0;
-    let failure: "timeout" | "output_limit" | undefined;
-    let settled = false;
-    let teardownTimer: ReturnType<typeof setTimeout> | undefined;
-    const settleReject = (cause: string): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeout);
-      if (teardownTimer) clearTimeout(teardownTimer);
-      reject(new Error("environment_unavailable", { cause }));
-    };
-    const settleResolve = (value: NodeJS.ProcessEnv): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeout);
-      if (teardownTimer) clearTimeout(teardownTimer);
-      resolve(value);
-    };
-    const fail = (cause: "timeout" | "output_limit"): void => {
-      if (failure) return;
-      failure = cause;
-      try { child.stdout?.destroy(); } catch {}
-      try { child.stderr?.destroy(); } catch {}
-      try { child.stdin?.destroy(); } catch {}
-      const fallbackKill = (): void => {
-        if ((child.exitCode ?? null) !== null || (child.signalCode ?? null) !== null) return;
-        try { child.kill(); } catch {}
-      };
-      const rootStillAlive = (child.exitCode ?? null) === null && (child.signalCode ?? null) === null;
-      if (rootStillAlive && Number.isSafeInteger(child.pid) && (child.pid ?? 0) > 1) {
-        const pid = child.pid!;
-        if (platform === "win32") {
-          spawnBoundedWindowsTaskkill(spawnKiller, sourceEnv, pid, taskkillTimeoutMs, fallbackKill);
-        } else {
-          try {
-            process.kill(-pid, "SIGKILL");
-          } catch {
-            try {
-              child.kill("SIGKILL");
-            } catch {}
-          }
-        }
-      } else if (rootStillAlive) {
-        fallbackKill();
-      }
-      teardownTimer = setTimeout(() => {
-        fallbackKill();
-        settleReject(cause);
-      }, teardownGraceMs);
-      teardownTimer.unref?.();
-    };
-    const timeout = setTimeout(() => fail("timeout"), options.timeoutMs ?? 5000);
-    timeout.unref?.();
-    child.stdout?.on("data", (data: Buffer) => {
-      bytes += data.length;
-      if (bytes > MAX_BYTES) fail("output_limit");
-      else if (!failure) chunks.push(data);
-    });
-    child.once("error", () => settleReject(failure ?? "child_error"));
-    child.once("close", (code) => {
-      if (failure || code !== 0) { settleReject(failure ?? "exit"); return; }
-      try { settleResolve(parseShellEnvironment(Buffer.concat(chunks), platform)); }
-      catch { settleReject("parse"); }
-    });
+  const child: ChildProcess = spawnFn(command.file, command.args, {
+    env: command.env,
+    argv0: command.argv0,
+    detached: platform !== "win32",
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "ignore"],
   });
+  const result = await collectBoundedChildOutput(child, {
+    platform,
+    sourceEnv,
+    timeoutMs: options.timeoutMs ?? 5000,
+    maxStdoutBytes: MAX_BYTES,
+    teardownGraceMs: options.teardownGraceMs,
+    taskkillTimeoutMs: options.taskkillTimeoutMs,
+    spawnKiller: options.spawnKiller,
+  });
+  if (!result.ok) {
+    throw new Error("environment_unavailable", { cause: SHELL_ENV_FAILURE_CAUSE[result.reason] });
+  }
+  try {
+    return parseShellEnvironment(result.stdout, platform);
+  } catch {
+    throw new Error("environment_unavailable", { cause: "parse" });
+  }
 }
 
 function normalizePathEntryKey(entry: string, platform: NodeJS.Platform): string {
@@ -275,27 +205,22 @@ export function discoverWindowsToolPathDirs(
 ): string[] {
   const isDir = deps.isDirectory ?? defaultIsDirectory;
   const readDir = deps.readDirEntries ?? defaultReadDirEntries;
-  const rawHome = readEnvCaseInsensitive(env, "USERPROFILE") ?? readEnvCaseInsensitive(env, "HOME");
-  const home = rawHome && isSafeAbsoluteWindowsPath(rawHome) ? rawHome : undefined;
-  const rawAppData = readEnvCaseInsensitive(env, "APPDATA");
-  const appData = rawAppData && isSafeAbsoluteWindowsPath(rawAppData)
-    ? rawAppData
-    : (home ? path.win32.join(home, "AppData", "Roaming") : undefined);
-  const rawLocalAppData = readEnvCaseInsensitive(env, "LOCALAPPDATA");
-  const localAppData = rawLocalAppData && isSafeAbsoluteWindowsPath(rawLocalAppData)
-    ? rawLocalAppData
-    : (home ? path.win32.join(home, "AppData", "Local") : undefined);
+  const safeEnvDir = (name: string, fallback?: string): string | undefined => {
+    const raw = readEnvCaseInsensitive(env, name);
+    return raw && isSafeAbsoluteWindowsPath(raw) ? raw : fallback;
+  };
+  const home = safeEnvDir("USERPROFILE") ?? safeEnvDir("HOME");
+  const appData = safeEnvDir("APPDATA", home ? path.win32.join(home, "AppData", "Roaming") : undefined);
+  const localAppData = safeEnvDir("LOCALAPPDATA", home ? path.win32.join(home, "AppData", "Local") : undefined);
 
   const candidates: string[] = [];
   const push = (candidate: string | undefined): void => {
-    if (!candidate) return;
-    const trimmed = candidate.trim();
-    if (isSafeAbsoluteWindowsPath(trimmed)) candidates.push(trimmed);
+    const trimmed = candidate?.trim();
+    if (trimmed && isSafeAbsoluteWindowsPath(trimmed)) candidates.push(trimmed);
   };
   const pushJoined = (base: string | undefined, ...segs: string[]): void => {
-    if (!base) return;
-    const trimmed = base.trim();
-    if (isSafeAbsoluteWindowsPath(trimmed)) push(path.win32.join(trimmed, ...segs));
+    const trimmed = base?.trim();
+    if (trimmed && isSafeAbsoluteWindowsPath(trimmed)) push(path.win32.join(trimmed, ...segs));
   };
 
   pushJoined(appData, "npm");
@@ -350,18 +275,29 @@ export function discoverWindowsToolPathDirs(
   return discovered;
 }
 
+function mergePathIntoTargets(
+  targetEnv: NodeJS.ProcessEnv,
+  extraTargetEnv: NodeJS.ProcessEnv | undefined,
+  freshEnv: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
+): boolean {
+  const mergedPrimary = mergeFreshPathIntoEnv(targetEnv, freshEnv, platform);
+  const mergedExtra = extraTargetEnv ? mergeFreshPathIntoEnv(extraTargetEnv, freshEnv, platform) : false;
+  return mergedPrimary || mergedExtra;
+}
+
 export function mergeWindowsToolPathDirs(
   targetEnv: NodeJS.ProcessEnv,
   options: { extraTargetEnv?: NodeJS.ProcessEnv; deps?: WindowsToolDirsDeps } = {},
 ): boolean {
   const dirs = discoverWindowsToolPathDirs(targetEnv, options.deps);
   if (dirs.length === 0) return false;
-  const freshEnv: NodeJS.ProcessEnv = { Path: dirs.join(path.win32.delimiter) };
-  const mergedPrimary = mergeFreshPathIntoEnv(targetEnv, freshEnv, "win32");
-  const mergedExtra = options.extraTargetEnv
-    ? mergeFreshPathIntoEnv(options.extraTargetEnv, freshEnv, "win32")
-    : false;
-  return mergedPrimary || mergedExtra;
+  return mergePathIntoTargets(
+    targetEnv,
+    options.extraTargetEnv,
+    { Path: dirs.join(path.win32.delimiter) },
+    "win32",
+  );
 }
 
 function appendWindowsToolDirsToPathValue(
@@ -403,85 +339,48 @@ function parseWindowsRegPathOutput(stdout: string): string | null {
   return null;
 }
 
-function queryWindowsRegistryKeyPath(
+async function queryWindowsRegistryKeyPath(
   regExe: string,
   registryKey: string,
-  options: { env: NodeJS.ProcessEnv; sourceEnv: Readonly<NodeJS.ProcessEnv>; timeoutMs: number; teardownGraceMs: number; taskkillTimeoutMs: number; spawnProcess: typeof spawn; spawnKiller: typeof spawn },
+  options: {
+    env: NodeJS.ProcessEnv;
+    sourceEnv: Readonly<NodeJS.ProcessEnv>;
+    timeoutMs: number;
+    teardownGraceMs?: number;
+    taskkillTimeoutMs?: number;
+    spawnProcess: typeof spawn;
+    spawnKiller?: typeof spawn;
+  },
 ): Promise<{ ok: true; value: string } | { ok: false }> {
-  return new Promise((resolve) => {
-    let child: ChildProcess;
-    try {
-      child = options.spawnProcess(regExe, ["query", registryKey, "/v", "Path"], {
-        env: options.env,
-        windowsHide: true,
-        stdio: ["ignore", "pipe", "ignore"],
-      });
-    } catch {
-      resolve({ ok: false });
-      return;
-    }
-    const chunks: Buffer[] = [];
-    let bytes = 0;
-    let failed = false;
-    let settled = false;
-    let teardownTimer: ReturnType<typeof setTimeout> | undefined;
-    const finish = (result: { ok: true; value: string } | { ok: false }): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeout);
-      if (teardownTimer) clearTimeout(teardownTimer);
-      resolve(result);
-    };
-    const fail = (): void => {
-      if (failed) return;
-      failed = true;
-      try { child.stdout?.destroy(); } catch {}
-      try { child.stderr?.destroy(); } catch {}
-      try { child.stdin?.destroy(); } catch {}
-      const fallbackKill = (): void => {
-        if ((child.exitCode ?? null) !== null || (child.signalCode ?? null) !== null) return;
-        try { child.kill(); } catch {}
-      };
-      const rootStillAlive = (child.exitCode ?? null) === null && (child.signalCode ?? null) === null;
-      if (rootStillAlive && Number.isSafeInteger(child.pid) && (child.pid ?? 0) > 1) {
-        spawnBoundedWindowsTaskkill(options.spawnKiller, options.sourceEnv, child.pid!, options.taskkillTimeoutMs, fallbackKill);
-      } else if (rootStillAlive) {
-        fallbackKill();
-      }
-      teardownTimer = setTimeout(() => {
-        fallbackKill();
-        finish({ ok: false });
-      }, options.teardownGraceMs);
-      teardownTimer.unref?.();
-    };
-    const timeout = setTimeout(fail, Math.max(1, options.timeoutMs));
-    timeout.unref?.();
-    child.stdout?.on("data", (data: Buffer) => {
-      bytes += data.length;
-      if (bytes > MAX_BYTES) fail();
-      else if (!failed) chunks.push(data);
+  let child: ChildProcess;
+  try {
+    child = options.spawnProcess(regExe, ["query", registryKey, "/v", "Path"], {
+      env: options.env,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "ignore"],
     });
-    child.once("error", () => finish({ ok: false }));
-    child.once("close", (code) => {
-      if (failed || code !== 0) {
-        finish({ ok: false });
-        return;
-      }
-      let decoded: string;
-      try {
-        decoded = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
-      } catch {
-        finish({ ok: false });
-        return;
-      }
-      if (decoded.includes("\uFFFD")) {
-        finish({ ok: false });
-        return;
-      }
-      const parsed = parseWindowsRegPathOutput(decoded);
-      finish(parsed ? { ok: true, value: parsed } : { ok: false });
-    });
+  } catch {
+    return { ok: false };
+  }
+  const result = await collectBoundedChildOutput(child, {
+    platform: "win32",
+    sourceEnv: options.sourceEnv,
+    timeoutMs: options.timeoutMs,
+    maxStdoutBytes: MAX_BYTES,
+    teardownGraceMs: options.teardownGraceMs,
+    taskkillTimeoutMs: options.taskkillTimeoutMs,
+    spawnKiller: options.spawnKiller,
   });
+  if (!result.ok) return { ok: false };
+  let decoded: string;
+  try {
+    decoded = new TextDecoder("utf-8", { fatal: true }).decode(result.stdout);
+  } catch {
+    return { ok: false };
+  }
+  if (decoded.includes("\uFFFD")) return { ok: false };
+  const parsed = parseWindowsRegPathOutput(decoded);
+  return parsed ? { ok: true, value: parsed } : { ok: false };
 }
 
 export async function readWindowsRegistryPath(options: {
@@ -495,20 +394,23 @@ export async function readWindowsRegistryPath(options: {
   const sourceEnv = options.env ?? process.env;
   const root = readEnvCaseInsensitive(sourceEnv, "SystemRoot") ?? "C:\\Windows";
   const regExe = path.win32.join(root, "System32", "reg.exe");
-  const childEnv: NodeJS.ProcessEnv = {
-    ...sanitizeChildEnv(sourceEnv),
-    SystemRoot: root,
-    Path: path.win32.join(root, "System32"),
+  const queryOpts = {
+    env: {
+      ...sanitizeChildEnv(sourceEnv),
+      SystemRoot: root,
+      Path: path.win32.join(root, "System32"),
+    },
+    sourceEnv,
+    timeoutMs: options.timeoutMs ?? WINDOWS_REG_PATH_TIMEOUT_MS,
+    teardownGraceMs: options.teardownGraceMs,
+    taskkillTimeoutMs: options.taskkillTimeoutMs,
+    spawnProcess: options.spawnProcess ?? spawn,
+    spawnKiller: options.spawnKiller,
   };
-  const timeoutMs = options.timeoutMs ?? WINDOWS_REG_PATH_TIMEOUT_MS;
-  const teardownGraceMs = Math.max(1, options.teardownGraceMs ?? TEARDOWN_GRACE_MS);
-  const taskkillTimeoutMs = Math.max(1, options.taskkillTimeoutMs ?? TASKKILL_TIMEOUT_MS);
-  const spawnProcess = options.spawnProcess ?? spawn;
-  const spawnKiller = options.spawnKiller ?? spawn;
 
   const [machineRes, userRes] = await Promise.all([
-    queryWindowsRegistryKeyPath(regExe, WINDOWS_REG_MACHINE_ENV_KEY, { env: childEnv, sourceEnv, timeoutMs, teardownGraceMs, taskkillTimeoutMs, spawnProcess, spawnKiller }),
-    queryWindowsRegistryKeyPath(regExe, WINDOWS_REG_USER_ENV_KEY, { env: childEnv, sourceEnv, timeoutMs, teardownGraceMs, taskkillTimeoutMs, spawnProcess, spawnKiller }),
+    queryWindowsRegistryKeyPath(regExe, WINDOWS_REG_MACHINE_ENV_KEY, queryOpts),
+    queryWindowsRegistryKeyPath(regExe, WINDOWS_REG_USER_ENV_KEY, queryOpts),
   ]);
 
   // Fail closed to PowerShell fallback on ANY partial hive failure so neither
@@ -613,11 +515,7 @@ export async function refreshProcessPathFromShell(
       readWindowsPath: options.readWindowsPath,
       windowsToolDirsDeps: options.windowsToolDirsDeps,
     });
-    const mergedPrimary = mergeFreshPathIntoEnv(targetEnv, freshEnv, platform);
-    const mergedExtra = options.extraTargetEnv
-      ? mergeFreshPathIntoEnv(options.extraTargetEnv, freshEnv, platform)
-      : false;
-    return mergedPrimary || mergedExtra;
+    return mergePathIntoTargets(targetEnv, options.extraTargetEnv, freshEnv, platform);
   } catch {
     return false;
   }
