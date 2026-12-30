@@ -120,3 +120,170 @@ export function mapCodexSettledUsage(
     outputIncludesReasoning: true,
   });
 }
+
+type CodexTokenBreakdown = {
+  inputTokens?: number;
+  cachedInputTokens?: number;
+  cacheWriteInputTokens?: number;
+  outputTokens?: number;
+};
+
+type ThreadFallbackState = {
+  lastTotal: CodexTokenBreakdown | null;
+  pendingByTurn: Map<string, CodexTokenBreakdown>;
+  rawSettledTurns: Set<string>;
+};
+
+const CODEX_BREAKDOWN_FIELDS = [
+  "inputTokens",
+  "cachedInputTokens",
+  "cacheWriteInputTokens",
+  "outputTokens",
+] as const;
+
+function nonNegativeSafeInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+
+function extractCodexBreakdown(raw: unknown): CodexTokenBreakdown | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const row = raw as Record<string, unknown>;
+  const inputTokens = nonNegativeSafeInt(row.inputTokens ?? row.input_tokens);
+  const cachedInputTokens = nonNegativeSafeInt(row.cachedInputTokens ?? row.cached_input_tokens);
+  const cacheWriteInputTokens = nonNegativeSafeInt(row.cacheWriteInputTokens ?? row.cache_write_input_tokens);
+  const outputTokens = nonNegativeSafeInt(row.outputTokens ?? row.output_tokens);
+  if (
+    inputTokens === undefined
+    && cachedInputTokens === undefined
+    && cacheWriteInputTokens === undefined
+    && outputTokens === undefined
+  ) return null;
+  return {
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+    ...(cacheWriteInputTokens !== undefined ? { cacheWriteInputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+  };
+}
+
+function hasNonZeroMetric(breakdown: CodexTokenBreakdown): boolean {
+  return (breakdown.inputTokens ?? 0) > 0
+    || (breakdown.cachedInputTokens ?? 0) > 0
+    || (breakdown.cacheWriteInputTokens ?? 0) > 0
+    || (breakdown.outputTokens ?? 0) > 0;
+}
+
+function subtractBreakdowns(
+  current: CodexTokenBreakdown,
+  previous: CodexTokenBreakdown,
+): CodexTokenBreakdown | null {
+  const delta: CodexTokenBreakdown = {};
+  for (const field of CODEX_BREAKDOWN_FIELDS) {
+    const curr = current[field];
+    const prev = previous[field];
+    if (curr === undefined && prev === undefined) continue;
+    if (curr === undefined) return null;
+    const base = prev ?? 0;
+    if (curr < base) return null;
+    delta[field] = curr - base;
+  }
+  return delta;
+}
+
+function addBreakdowns(
+  accumulated: CodexTokenBreakdown | undefined,
+  delta: CodexTokenBreakdown,
+): CodexTokenBreakdown {
+  const next: CodexTokenBreakdown = {};
+  for (const field of CODEX_BREAKDOWN_FIELDS) {
+    const base = accumulated?.[field];
+    const add = delta[field];
+    if (base === undefined && add === undefined) continue;
+    next[field] = (base ?? 0) + (add ?? 0);
+  }
+  return next;
+}
+
+export class CodexThreadUsageFallback {
+  private readonly threads = new Map<string, ThreadFallbackState>();
+
+  private stateFor(threadId: string): ThreadFallbackState {
+    let state = this.threads.get(threadId);
+    if (!state) {
+      state = {
+        lastTotal: null,
+        pendingByTurn: new Map(),
+        rawSettledTurns: new Set(),
+      };
+      this.threads.set(threadId, state);
+    }
+    return state;
+  }
+
+  recordRawSettled(threadId: string, turnId: string): void {
+    const state = this.stateFor(threadId);
+    state.rawSettledTurns.add(turnId);
+    state.pendingByTurn.delete(turnId);
+  }
+
+  observeTokenUsage(threadId: string, turnId: string | null, tokenUsage: unknown): void {
+    if (!tokenUsage || typeof tokenUsage !== "object" || Array.isArray(tokenUsage)) return;
+    const record = tokenUsage as Record<string, unknown>;
+    const total = extractCodexBreakdown(record.total);
+    const last = extractCodexBreakdown(record.last);
+    if (!total && !last) return;
+    const state = this.stateFor(threadId);
+    const previousTotal = state.lastTotal;
+    if (total) state.lastTotal = total;
+    if (!turnId || state.rawSettledTurns.has(turnId)) return;
+    let delta: CodexTokenBreakdown | null;
+    if (total && previousTotal) {
+      const diff = subtractBreakdowns(total, previousTotal);
+      if (diff !== null) {
+        delta = hasNonZeroMetric(diff) ? diff : null;
+      } else {
+        delta = last && hasNonZeroMetric(last) ? last : null;
+      }
+    } else {
+      delta = last && hasNonZeroMetric(last) ? last : null;
+    }
+    if (!delta) return;
+    state.pendingByTurn.set(turnId, addBreakdowns(state.pendingByTurn.get(turnId), delta));
+  }
+
+  flushTurn(
+    threadId: string,
+    turnId: string,
+    projector: SettledUsageProjector,
+  ): AdapterEvent | null {
+    const state = this.threads.get(threadId);
+    if (!state) return null;
+    const pending = state.pendingByTurn.get(turnId);
+    state.pendingByTurn.delete(turnId);
+    const wasRawSettled = state.rawSettledTurns.delete(turnId);
+    if (wasRawSettled || !pending) return null;
+    const identity = {
+      runtime: "codex",
+      backendSessionId: threadId,
+      providerRecordId: `thread_token_usage:${turnId}`,
+    } as const;
+    const event = projector.project({
+      ...identity,
+      source: "codex_thread_token_usage_updated",
+      input: pending.inputTokens,
+      output: pending.outputTokens,
+      cacheRead: pending.cachedInputTokens,
+      cacheWrite: pending.cacheWriteInputTokens,
+      inputIncludesCache: true,
+      outputIncludesReasoning: true,
+    });
+    projector.release(identity);
+    return event;
+  }
+
+  reset(): void {
+    this.threads.clear();
+  }
+}

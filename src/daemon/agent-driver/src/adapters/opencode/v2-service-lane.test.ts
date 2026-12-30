@@ -434,4 +434,94 @@ describe("OpenCode CLI v2 persisted message authority", () => {
       { kind: "telemetry", name: "context_usage", source: "opencode.v2", used: 550 },
     ]);
   });
+
+  it("qualifies provider/model on both model_observed and token_usage, preserves echoed variant, and guards double-prefixing", async () => {
+    const native = new NativeV2();
+    const lane = native.lane("opencode/space-bunny-free#high");
+    await lane.start({ text: "one", terminalOwner: "msg_root" });
+    native.deliver();
+    const longId = "m".repeat(250);
+    native.messages.push(
+      {
+        id: "msg_plain",
+        type: "assistant",
+        time: { completed: 1 },
+        model: { providerID: "opencode", id: "space-bunny-free" },
+        tokens: { input: 10, output: 4, reasoning: 0, cache: { read: 2, write: 0 } },
+      },
+      {
+        id: "msg_variant",
+        type: "assistant",
+        time: { completed: 2 },
+        model: { providerID: "opencode", id: "space-bunny-free", variant: "high" },
+        tokens: { input: 11, output: 5, reasoning: 0, cache: { read: 0, write: 0 } },
+      },
+      {
+        id: "msg_already_prefixed",
+        type: "assistant",
+        time: { completed: 3 },
+        model: { providerID: "opencode", id: "opencode/space-bunny-free" },
+        tokens: { input: 12, output: 6, reasoning: 0, cache: { read: 0, write: 0 } },
+      },
+      {
+        id: "msg_nested_gateway",
+        type: "assistant",
+        time: { completed: 4 },
+        model: { providerID: "openrouter", id: "anthropic/claude-sonnet-4-5" },
+        tokens: { input: 13, output: 7, reasoning: 0, cache: { read: 0, write: 0 } },
+      },
+      {
+        id: "msg_nested_already_prefixed",
+        type: "assistant",
+        time: { completed: 5 },
+        model: { providerID: "openrouter", id: "openrouter/anthropic/claude-sonnet-4-5" },
+        tokens: { input: 14, output: 8, reasoning: 0, cache: { read: 0, write: 0 } },
+      },
+      {
+        id: "msg_missing_provider",
+        type: "assistant",
+        time: { completed: 6 },
+        model: { providerID: "", id: "bare-model" },
+        tokens: { input: 15, output: 9, reasoning: 0, cache: { read: 0, write: 0 } },
+      },
+      {
+        id: "msg_bad_provider",
+        type: "assistant",
+        time: { completed: 7 },
+        model: { providerID: "bad/provider", id: "bare-model" },
+        tokens: { input: 16, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
+      },
+      {
+        id: "msg_over_cap",
+        type: "assistant",
+        time: { completed: 8 },
+        model: { providerID: "opencode", id: longId, variant: "high" },
+        tokens: { input: 17, output: 11, reasoning: 0, cache: { read: 0, write: 0 } },
+      },
+    );
+    native.finish();
+    await vi.waitFor(() => expect(native.ends).toHaveLength(1));
+
+    const expectedModels = [
+      "opencode/space-bunny-free",
+      "opencode/space-bunny-free#high",
+      "opencode/space-bunny-free",
+      "openrouter/anthropic/claude-sonnet-4-5",
+      "openrouter/anthropic/claude-sonnet-4-5",
+      "bare-model",
+      "bare-model",
+      `${longId}#high`,
+    ];
+    const observedModels = native.events
+      .filter((event): event is Extract<AdapterEvent, { kind: "model_observed" }> => event.kind === "model_observed")
+      .map((event) => event.observation.model);
+    const usageModels = native.events
+      .filter(
+        (event): event is Extract<AdapterEvent, { kind: "telemetry"; name: "token_usage" }> =>
+          event.kind === "telemetry" && event.name === "token_usage",
+      )
+      .map((event) => event.model);
+    expect(observedModels).toEqual(expectedModels);
+    expect(usageModels).toEqual(expectedModels);
+  });
 });

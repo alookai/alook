@@ -1837,4 +1837,44 @@ describe("OpenCodeServiceLane authenticated persistent protocol", () => {
     expect(replay.activeRoot).toBeNull();
     replay.queueAdmission = originalQueue;
   });
+
+  it("qualifies provider/model on durable step.started model_observed and step.ended token_usage without double-prefixing", async () => {
+    const lane = makeLane();
+    const { runtime } = collectEvents(lane);
+    await lane.start({ text: "root", terminalOwner: "msg_root" });
+    const service = factories.at(-1)!.service!;
+
+    service.publish("session.next.step.started", {
+      assistantMessageID: "msg_1",
+      providerID: "anthropic",
+      modelID: "claude-sonnet-4-5",
+    });
+    service.publish("session.next.step.ended", {
+      assistantMessageID: "msg_1",
+      providerID: "anthropic",
+      modelID: "anthropic/claude-sonnet-4-5",
+      finish: "stop",
+      cost: 0,
+      tokens: { input: 20, output: 8, reasoning: 2, cache: { read: 5, write: 0 } },
+    });
+    service.active = false;
+
+    await waitForTurn(runtime, 1);
+    expect(runtime).toContainEqual({
+      kind: "model_observed",
+      observation: {
+        model: "anthropic/claude-sonnet-4-5",
+        provider: "anthropic",
+        source: "session",
+      },
+    });
+    expect(runtime).toContainEqual({
+      kind: "telemetry",
+      name: "token_usage",
+      source: "opencode.v2",
+      model: "anthropic/claude-sonnet-4-5",
+      usage: { input: 20, output: 10, cache: 5, cacheRead: 5, cacheWrite: 0 },
+    });
+    await lane.stop({ reason: "test", forceAfterMs: 0 });
+  });
 });

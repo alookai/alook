@@ -123,7 +123,6 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
   private readonly usage = new SettledUsageProjector();
   private readonly usageSource = `agy:acp:${randomUUID()}`;
   private loopStartedAt = "";
-  private usageProfile: { inputIncludesCache: boolean; outputIncludesReasoning: boolean } | undefined;
   private executionReader?: Pick<NativeExecutionReader, "checkpoint" | "terminal">;
   private executionRead?: Promise<unknown>;
   private executionCheckpoint?: Awaited<ReturnType<NativeExecutionReader["checkpoint"]>>;
@@ -273,7 +272,6 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
       );
     }
     this.nativeVersion = version;
-    this.usageProfile = resolveAgyUsageProfile(version);
     if (!asRecord(asRecord(initialize.agentCapabilities)?.sessionCapabilities)?.resume) {
       throw new AcpIncompatibleError("Antigravity CLI ACP does not support native session resume");
     }
@@ -551,12 +549,20 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
     } else if (!latest?.error && nativeOutcome === "interrupted") latest = { ...latest, stopReason: "cancelled" };
     const terminalOwner = this.terminalOwner;
     const usage = outcomes.find(([, outcome]) => outcome.usage)?.[1].usage;
-    const projected = usage && this.sessionId && this.usageProfile ? this.usage.project({
-      runtime: "antigravity-cli", backendSessionId: this.sessionId, providerRecordId: terminalOwner,
-      source: "agy.acp", input: usage.inputTokens, output: usage.outputTokens,
-      reasoning: usage.thoughtTokens, cacheRead: usage.cachedReadTokens, cacheWrite: usage.cachedWriteTokens,
-      ...this.usageProfile,
-    }) : null;
+    const projected = usage && this.sessionId
+      ? this.usage.project({
+        runtime: "antigravity-cli",
+        backendSessionId: this.sessionId,
+        providerRecordId: terminalOwner,
+        source: "agy.acp",
+        input: usage.inputTokens,
+        output: usage.outputTokens,
+        reasoning: usage.thoughtTokens === null ? undefined : usage.thoughtTokens,
+        cacheRead: usage.cachedReadTokens === null ? undefined : usage.cachedReadTokens,
+        cacheWrite: usage.cachedWriteTokens === null ? undefined : usage.cachedWriteTokens,
+        ...resolveAgyUsageProfile(usage),
+      })
+      : null;
     if (projected?.kind === "telemetry" && projected.name === "token_usage") {
       this.emitRuntimeEvent({
         ...projected,

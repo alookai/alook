@@ -85,16 +85,66 @@ export function isAgyVersionAtLeast(
   return compareSemver(parsed, min) >= 0;
 }
 
-export function resolveAgyUsageProfile(version: string): AgyUsageProfile | undefined {
-  const parsed = parseAgyVersion(version);
-  if (!parsed || parsed[0] >= 2) return undefined;
-  if (compareSemver(parsed, [1, 5, 9]) >= 0) {
-    return { inputIncludesCache: false, outputIncludesReasoning: true };
+const CANONICAL_AGY_USAGE_PROFILE: AgyUsageProfile = {
+  inputIncludesCache: false,
+  outputIncludesReasoning: true,
+};
+
+function nonNegativeSafeInt(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : null;
+}
+
+function optionalUsageField(value: unknown): unknown {
+  return value === null ? undefined : value;
+}
+
+function sumOptionalMetrics(first: unknown, second: unknown): number | null {
+  const present = [optionalUsageField(first), optionalUsageField(second)]
+    .filter((value) => value !== undefined);
+  if (present.length === 0) return null;
+  let total = 0;
+  for (const value of present) {
+    const count = nonNegativeSafeInt(value);
+    if (count === null || !Number.isSafeInteger(total + count)) return null;
+    total += count;
   }
-  if (compareSemver(parsed, MIN_AGY_VERSION) >= 0) {
+  return total;
+}
+
+export function resolveAgyUsageProfile(
+  usage: Readonly<Record<string, unknown>>,
+): AgyUsageProfile {
+  const input = nonNegativeSafeInt(usage.inputTokens);
+  const output = nonNegativeSafeInt(usage.outputTokens);
+  const total = nonNegativeSafeInt(usage.totalTokens);
+  if (input === null || output === null || total === null) {
+    return CANONICAL_AGY_USAGE_PROFILE;
+  }
+  const cache = sumOptionalMetrics(usage.cachedReadTokens, usage.cachedWriteTokens);
+  const thought = nonNegativeSafeInt(optionalUsageField(usage.thoughtTokens));
+  const cacheTotal = cache ?? 0;
+  const thoughtTotal = thought ?? 0;
+
+  if (input + cacheTotal + output === total) {
+    return CANONICAL_AGY_USAGE_PROFILE;
+  }
+  if (
+    cache !== null
+    && cache <= input
+    && thought !== null
+    && input + output + thoughtTotal === total
+  ) {
     return { inputIncludesCache: true, outputIncludesReasoning: false };
   }
-  return undefined;
+  if (cache !== null && cache <= input && cacheTotal > 0 && input + output === total) {
+    return { inputIncludesCache: true, outputIncludesReasoning: true };
+  }
+  if (thought !== null && thoughtTotal > 0 && input + cacheTotal + output + thoughtTotal === total) {
+    return { inputIncludesCache: false, outputIncludesReasoning: false };
+  }
+  return CANONICAL_AGY_USAGE_PROFILE;
 }
 
 function readConversationSummaryColumns(db: SqliteStatementDb): Set<string> {

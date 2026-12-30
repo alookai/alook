@@ -5,6 +5,7 @@ import type {
   SpawnedProcess,
   SpawnedProcessHandle,
 } from "../../internal/adapter.js";
+import { messageModelObservation } from "../../internal/model-observation.js";
 
 export const HOST = "127.0.0.1";
 export const START_TIMEOUT_MS = 15_000;
@@ -141,6 +142,61 @@ export function parseModelRef(model: string | undefined): JsonRecord | undefined
     throw new OpenCodeIncompatibleError("Configured OpenCode model must use provider/model form for the v2 API");
   }
   return { providerID: model.slice(0, slash), id: model.slice(slash + 1) };
+}
+
+const OPENCODE_MODEL_MAX_LENGTH = 256;
+const OPENCODE_VARIANT_RE = /^[^\s#\u0000-\u001f\u007f]+$/;
+
+function qualifyOpenCodeModel(
+  model: string,
+  provider?: string,
+  variant?: unknown,
+): string {
+  let qualified = model;
+  if (
+    provider
+    && !provider.includes("/")
+    && !model.startsWith("/")
+    && !model.startsWith(`${provider}/`)
+  ) {
+    const prefixed = `${provider}/${model}`;
+    if (prefixed.length <= OPENCODE_MODEL_MAX_LENGTH) {
+      qualified = prefixed;
+    }
+  }
+  if (typeof variant === "string") {
+    const trimmedVariant = variant.trim();
+    if (
+      trimmedVariant
+      && OPENCODE_VARIANT_RE.test(trimmedVariant)
+      && !qualified.includes("#")
+    ) {
+      const withVariant = `${qualified}#${trimmedVariant}`;
+      if (withVariant.length <= OPENCODE_MODEL_MAX_LENGTH) {
+        qualified = withVariant;
+      }
+    }
+  }
+  return qualified;
+}
+
+export function openCodeModelObservation(
+  value: unknown,
+  source: "response" | "session" = "response",
+): ReturnType<typeof messageModelObservation> {
+  const base = messageModelObservation(value);
+  if (!base) return undefined;
+  const message = record(value);
+  const modelRecord = record(message?.model);
+  const variant = modelRecord?.variant ?? message?.variant;
+  return {
+    ...base,
+    observation: {
+      ...base.observation,
+      source,
+      model: qualifyOpenCodeModel(base.observation.model, base.observation.provider, variant),
+    },
+  };
 }
 
 export function messageFromError(value: unknown): string {
