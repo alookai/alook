@@ -98,17 +98,40 @@ describe("misc Phase 3 routes (releases, daemon, marketing, privacy, internal)",
     globalThis.fetch = originalFetch
   })
 
-  it("serves GET /api/daemon/latest-version and returns 502 when npm fails", async () => {
-    globalThis.fetch = vi.fn(async () =>
-      Response.json({ version: "0.2.5" }, { status: 200 }),
-    ) as typeof fetch
-    const okRes = await app.request("https://alook.ai/api/daemon/latest-version", undefined, env)
-    expect(okRes.status).toBe(200)
-    await expect(okRes.json()).resolves.toEqual({ version: "0.2.5", package: "@alook/daemon" })
+  it("serves GET /api/daemon/latest-version from release manifest with cache headers and 502 no-store", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    try {
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        if (String(input) === "https://releases.alook.ai/daemon/manifest.json") {
+          return Response.json({
+            schemaVersion: 1,
+            channel: "stable",
+            daemon: { version: "0.2.5" },
+          })
+        }
+        return new Response("unexpected", { status: 500 })
+      })
+      globalThis.fetch = fetchMock as typeof fetch
+      const okRes = await app.request("https://alook.ai/api/daemon/latest-version", undefined, env)
+      expect(okRes.status).toBe(200)
+      expect(okRes.headers.get("Cache-Control")).toBe(
+        "public, max-age=60, stale-while-revalidate=300",
+      )
+      await expect(okRes.json()).resolves.toEqual({ version: "0.2.5", package: "@alook/daemon" })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
 
-    globalThis.fetch = vi.fn(async () => new Response("err", { status: 500 })) as typeof fetch
-    const failRes = await app.request("https://alook.ai/api/daemon/latest-version", undefined, env)
-    expect(failRes.status).toBe(502)
+      // Cold KV + both upstreams fail -> 502 with Cache-Control: no-store
+      const coldEnv = { ...env, CACHE_KV: makeFakeKv() }
+      globalThis.fetch = vi.fn(async () => new Response("err", { status: 503 })) as typeof fetch
+      const failRes = await app.request("https://alook.ai/api/daemon/latest-version", undefined, coldEnv)
+      expect(failRes.status).toBe(502)
+      expect(failRes.headers.get("Cache-Control")).toBe("no-store")
+      await expect(failRes.json()).resolves.toEqual({
+        error: "failed to fetch latest daemon version",
+      })
+    } finally {
+      warnSpy.mockRestore()
+    }
   })
 
   it("verifies RS256 GitHub OIDC JWT on POST /api/releases/sync and serves GET /api/desktop/update/*", async () => {
