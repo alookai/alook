@@ -3,10 +3,20 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+// Avoid @available(...): Clang emits ___isPlatformVersionAtLeast from libclang_rt,
+// which is excluded when rustc links release binaries with -nodefaultlibs.
+static BOOL alook_has_sm_app_service(void) {
+    NSOperatingSystemVersion minVersion = {13, 0, 0};
+    return [[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:minVersion]
+        && NSClassFromString(@"SMAppService") != nil;
+}
+
 int32_t alook_macos_sm_agent_status(const char *plist_name) {
     if (plist_name == NULL || plist_name[0] == '\0') return 3;
     @autoreleasepool {
-        if (@available(macOS 13.0, *)) {
+        if (alook_has_sm_app_service()) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
             NSString *name = [NSString stringWithUTF8String:plist_name];
             if (name == nil) return 3;
             switch ([SMAppService agentServiceWithPlistName:name].status) {
@@ -15,6 +25,7 @@ int32_t alook_macos_sm_agent_status(const char *plist_name) {
                 case SMAppServiceStatusRequiresApproval: return 2;
                 case SMAppServiceStatusNotFound: return 3;
             }
+#pragma clang diagnostic pop
         }
         return -1;
     }
@@ -23,7 +34,9 @@ int32_t alook_macos_sm_agent_status(const char *plist_name) {
 int32_t alook_macos_sm_agent_set_enabled(const char *plist_name, bool enabled) {
     if (plist_name == NULL || plist_name[0] == '\0') return -2;
     @autoreleasepool {
-        if (@available(macOS 13.0, *)) {
+        if (alook_has_sm_app_service()) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
             NSString *name = [NSString stringWithUTF8String:plist_name];
             if (name == nil) return -2;
             SMAppService *service = [SMAppService agentServiceWithPlistName:name];
@@ -39,6 +52,7 @@ int32_t alook_macos_sm_agent_set_enabled(const char *plist_name, bool enabled) {
             }
             BOOL ok = [service unregisterAndReturnError:&error];
             return (ok || service.status == SMAppServiceStatusNotRegistered) ? 0 : -2;
+#pragma clang diagnostic pop
         }
         return -1;
     }
@@ -46,8 +60,11 @@ int32_t alook_macos_sm_agent_set_enabled(const char *plist_name, bool enabled) {
 
 int32_t alook_macos_sm_open_login_items_settings(void) {
     @autoreleasepool {
-        if (@available(macOS 13.0, *)) {
+        if (alook_has_sm_app_service()) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
             [SMAppService openSystemSettingsLoginItems];
+#pragma clang diagnostic pop
             return 0;
         }
         return -1;
