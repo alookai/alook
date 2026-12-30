@@ -61,6 +61,7 @@ export * as communityFunnelAnalytics from "./queries/community/funnel-analytics"
 export * as productAnalytics from "./queries/product-analytics";
 export const nativeOauth = nativeOauthQueries;
 export * as mobileHandoff from "./queries/mobile-handoff";
+export * as crossDeviceQrAuth from "./queries/cross-device-qr-auth";
 
 export * as billing from "./queries/billing";
 

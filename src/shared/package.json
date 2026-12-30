@@ -53,6 +53,8 @@
     "./billing": "./src/billing/billing.ts",
     "./native-oauth": "./src/lib/native-oauth-contract.ts",
     "./mobile-handoff": "./src/lib/mobile-handoff-contract.ts",
+    "./cross-device-qr-auth": "./src/lib/cross-device-qr-auth-contract.ts",
+    "./cross-device-qr-auth-values": "./src/lib/cross-device-qr-auth-values.ts",
     "./safe-redirect": "./src/lib/safe-redirect.ts",
     "./server-theme": "./src/community/server-theme.ts",
     "./partner-theme-pack": "./src/community/partner-theme-pack.ts",

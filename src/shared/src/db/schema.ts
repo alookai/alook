@@ -10,6 +10,12 @@ import {
 import { sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import type { MobileHandoffDeviceHint } from "../lib/mobile-handoff-contract";
+import type {
+  QrSigninClientType,
+  QrSigninDeviceHint,
+  QrSigninScannerClientType,
+  QrSigninStatus,
+} from "../lib/cross-device-qr-auth-values";
 
 // `ownerUserId` is a real, already-applied self-referencing FK — see
 // `src/web/migrations/0050_community_bots.sql` (`ownerUserId TEXT REFERENCES
@@ -327,6 +333,138 @@ export const mobileSigninHandoff = sqliteTable(
           AND ${t.confirmExpiresAt} = max(${t.expiresAt}, ${t.scannedAt} + 30000)
           AND ${t.confirmExpiresAt} <= ${t.createdAt} + 90000
         ))`,
+    ),
+  ],
+);
+
+export const qrSigninSession = sqliteTable(
+  "qr_signin_session",
+  {
+    id: text("id").primaryKey(),
+    qrTokenHash: text("qr_token_hash").notNull(),
+    pkceChallenge: text("pkce_challenge").notNull(),
+    status: text("status").$type<QrSigninStatus>().notNull().default("pending"),
+    clientType: text("client_type").$type<QrSigninClientType>().notNull(),
+    deviceHint: text("device_hint").$type<QrSigninDeviceHint>().notNull(),
+    locationHint: text("location_hint"),
+    requesterCountry: text("requester_country"),
+    requesterCityHash: text("requester_city_hash"),
+    requesterAsnHash: text("requester_asn_hash"),
+    challengeCode: text("challenge_code").notNull(),
+    requireNumberMatch: integer("require_number_match").notNull().default(0),
+    redirectPath: text("redirect_path").notNull().default("/c/me"),
+    userId: text("user_id"),
+    scannerClientType: text("scanner_client_type").$type<QrSigninScannerClientType>(),
+    ottCiphertext: text("ott_ciphertext"),
+    ottHash: text("ott_hash"),
+    failedAttempts: integer("failed_attempts").notNull().default(0),
+    expiresAt: integer("expires_at").notNull(),
+    confirmExpiresAt: integer("confirm_expires_at"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    scannedAt: integer("scanned_at"),
+    approvedAt: integer("approved_at"),
+    consumedAt: integer("consumed_at"),
+    rejectedAt: integer("rejected_at"),
+    cancelledAt: integer("cancelled_at"),
+    failedAt: integer("failed_at"),
+  },
+  (t) => [
+    uniqueIndex("uq_qr_signin_session_qr_hash").on(t.qrTokenHash),
+    index("idx_qr_signin_session_user_status")
+      .on(t.userId, t.status)
+      .where(sql`user_id IS NOT NULL`),
+    index("idx_qr_signin_session_expires_at").on(t.expiresAt),
+    index("idx_qr_signin_session_terminal_cleanup").on(t.status, t.updatedAt),
+    check(
+      "ck_qr_signin_session_id",
+      sql`length(${t.id}) BETWEEN 22 AND 64 AND ${t.id} NOT GLOB '*[^A-Za-z0-9_-]*'`,
+    ),
+    check(
+      "ck_qr_signin_session_hashes",
+      sql`length(${t.qrTokenHash}) = 64 AND ${t.qrTokenHash} NOT GLOB '*[^0-9a-f]*'
+        AND length(${t.pkceChallenge}) = 43 AND ${t.pkceChallenge} NOT GLOB '*[^A-Za-z0-9_-]*'
+        AND ${t.clientType} IN ('desktop', 'web')
+        AND length(${t.deviceHint}) BETWEEN 1 AND 64
+        AND (${t.locationHint} IS NULL OR length(${t.locationHint}) BETWEEN 1 AND 64)
+        AND (${t.requesterCountry} IS NULL OR (
+          length(${t.requesterCountry}) = 2 AND ${t.requesterCountry} NOT GLOB '*[^A-Z]*'
+        ))
+        AND (${t.requesterCityHash} IS NULL OR (
+          length(${t.requesterCityHash}) = 64 AND ${t.requesterCityHash} NOT GLOB '*[^0-9a-f]*'
+        ))
+        AND (${t.requesterAsnHash} IS NULL OR (
+          length(${t.requesterAsnHash}) = 64 AND ${t.requesterAsnHash} NOT GLOB '*[^0-9a-f]*'
+        ))
+        AND length(${t.challengeCode}) = 2 AND ${t.challengeCode} NOT GLOB '*[^0-9]*'
+        AND typeof(${t.requireNumberMatch}) = 'integer' AND ${t.requireNumberMatch} IN (0, 1)
+        AND length(${t.redirectPath}) BETWEEN 1 AND 512 AND ${t.redirectPath} LIKE '/%'
+        AND (${t.userId} IS NULL OR length(${t.userId}) BETWEEN 1 AND 128)
+        AND (${t.scannerClientType} IS NULL OR ${t.scannerClientType} IN ('mobile_app', 'mobile_web'))
+        AND (${t.ottCiphertext} IS NULL OR length(${t.ottCiphertext}) BETWEEN 32 AND 512)
+        AND (${t.ottHash} IS NULL OR (
+          length(${t.ottHash}) = 64 AND ${t.ottHash} NOT GLOB '*[^0-9a-f]*'
+        ))`,
+    ),
+    check(
+      "ck_qr_signin_session_status",
+      sql`${t.status} IN (
+          'pending', 'scanned', 'approved', 'exchanging',
+          'consumed', 'rejected', 'cancelled', 'failed'
+        )
+        AND typeof(${t.failedAttempts}) = 'integer' AND ${t.failedAttempts} BETWEEN 0 AND 5`,
+    ),
+    check(
+      "ck_qr_signin_session_epochs",
+      sql`typeof(${t.createdAt}) = 'integer' AND ${t.createdAt} BETWEEN 0 AND 9007199254740991
+        AND typeof(${t.updatedAt}) = 'integer'
+        AND ${t.updatedAt} BETWEEN ${t.createdAt} AND 9007199254740991
+        AND typeof(${t.expiresAt}) = 'integer' AND ${t.expiresAt} = ${t.createdAt} + 90000
+        AND (${t.confirmExpiresAt} IS NULL OR (
+          typeof(${t.confirmExpiresAt}) = 'integer'
+          AND ${t.scannedAt} IS NOT NULL
+          AND ${t.confirmExpiresAt} = max(${t.expiresAt}, ${t.scannedAt} + 30000)
+          AND ${t.confirmExpiresAt} <= ${t.createdAt} + 120000
+        ))`,
+    ),
+    check(
+      "ck_qr_signin_session_state",
+      sql`(
+        ${t.status} = 'pending'
+        AND ${t.userId} IS NULL AND ${t.scannerClientType} IS NULL
+        AND ${t.requireNumberMatch} = 0
+        AND ${t.ottCiphertext} IS NULL AND ${t.ottHash} IS NULL
+        AND ${t.confirmExpiresAt} IS NULL AND ${t.scannedAt} IS NULL AND ${t.approvedAt} IS NULL
+        AND ${t.consumedAt} IS NULL AND ${t.rejectedAt} IS NULL AND ${t.cancelledAt} IS NULL
+        AND ${t.failedAt} IS NULL
+      ) OR (
+        ${t.status} = 'scanned'
+        AND ${t.userId} IS NOT NULL AND ${t.scannerClientType} IS NOT NULL
+        AND ${t.ottCiphertext} IS NULL AND ${t.ottHash} IS NULL
+        AND ${t.confirmExpiresAt} IS NOT NULL AND ${t.scannedAt} IS NOT NULL
+        AND ${t.approvedAt} IS NULL AND ${t.consumedAt} IS NULL AND ${t.rejectedAt} IS NULL
+        AND ${t.cancelledAt} IS NULL AND ${t.failedAt} IS NULL
+      ) OR (
+        ${t.status} IN ('approved', 'exchanging')
+        AND ${t.userId} IS NOT NULL AND ${t.scannerClientType} IS NOT NULL
+        AND ${t.ottCiphertext} IS NOT NULL AND ${t.ottHash} IS NOT NULL
+        AND ${t.confirmExpiresAt} IS NOT NULL AND ${t.scannedAt} IS NOT NULL
+        AND ${t.approvedAt} IS NOT NULL AND ${t.consumedAt} IS NULL AND ${t.rejectedAt} IS NULL
+        AND ${t.cancelledAt} IS NULL AND ${t.failedAt} IS NULL
+      ) OR (
+        ${t.status} = 'consumed'
+        AND ${t.userId} IS NOT NULL AND ${t.scannerClientType} IS NOT NULL
+        AND ${t.ottCiphertext} IS NULL AND ${t.ottHash} IS NOT NULL
+        AND ${t.confirmExpiresAt} IS NOT NULL AND ${t.scannedAt} IS NOT NULL
+        AND ${t.approvedAt} IS NOT NULL AND ${t.consumedAt} IS NOT NULL AND ${t.rejectedAt} IS NULL
+        AND ${t.cancelledAt} IS NULL AND ${t.failedAt} IS NULL
+      ) OR (
+        ${t.status} IN ('rejected', 'cancelled', 'failed')
+        AND ${t.ottCiphertext} IS NULL AND ${t.consumedAt} IS NULL
+        AND (${t.status} <> 'rejected' OR ${t.rejectedAt} IS NOT NULL)
+        AND (${t.status} <> 'cancelled' OR ${t.cancelledAt} IS NOT NULL)
+        AND (${t.status} <> 'failed' OR ${t.failedAt} IS NOT NULL)
+      )`,
     ),
   ],
 );

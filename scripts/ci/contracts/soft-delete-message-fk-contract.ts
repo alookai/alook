@@ -142,6 +142,8 @@ export const INTENTIONAL_SOFT_DELETE_BOT_NON_FK_ALLOWLIST: Readonly<Record<strin
   "deviceCode.userId": "Human-only Better-Auth OAuth device-code flow.",
   "mobile_signin_handoff.user_id":
     "Human-only desktop-to-mobile QR/code sign-in handoff; bots are rejected by requireCookieHumanAuth.",
+  "qr_signin_session.user_id":
+    "Human-only mobile-to-desktop/web QR sign-in; bots/deleted users rejected by cookie auth and Better Auth.",
 }
 
 const DB_DIR_REL = "src/shared/src/db"
