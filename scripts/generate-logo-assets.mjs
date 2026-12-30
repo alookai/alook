@@ -25,8 +25,18 @@ export const preservedAssets = [
 ]
 
 export const trayRasterAssets = [
-  ["assets/alook-tray-macos-template.svg", "src/desktop/src-tauri/icons/tray-macos-template.png"],
-  ["assets/alook.svg", "src/desktop/src-tauri/icons/tray-windows-linux-color.png"],
+  {
+    source: "assets/alook-tray-macos-template.svg",
+    destination: "src/desktop/src-tauri/icons/tray-macos-template.png",
+    canvasSize: 44,
+    artworkSize: 36,
+  },
+  {
+    source: "assets/alook.svg",
+    destination: "src/desktop/src-tauri/icons/tray-windows-linux-color.png",
+    canvasSize: 36,
+    artworkSize: 36,
+  },
 ]
 
 export const desktopRasterAssets = [
@@ -160,10 +170,16 @@ async function renderContained(svg, canvasSize, artworkSize) {
   }).composite([{ input: artwork, left: offset, top: offset }]).png().toBuffer()
 }
 
+export async function renderTrayAsset(svg, { canvasSize, artworkSize }) {
+  return canvasSize === artworkSize
+    ? render(svg, canvasSize)
+    : renderContained(svg, canvasSize, artworkSize)
+}
+
 export async function generateTrayAssets() {
-  for (const [source, destination] of trayRasterAssets) {
-    const svg = await readFile(resolve(repoRoot, source), "utf8")
-    await writeFile(resolve(repoRoot, destination), await render(svg, 36))
+  for (const asset of trayRasterAssets) {
+    const svg = await readFile(resolve(repoRoot, asset.source), "utf8")
+    await writeFile(resolve(repoRoot, asset.destination), await renderTrayAsset(svg, asset))
   }
 }
 

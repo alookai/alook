@@ -27,6 +27,7 @@ import {
   canonicalizeIcns,
   fullBleedSvg,
   mobileSplashVisibleSize,
+  renderTrayAsset,
   trayRasterAssets,
 } from "../../../../../scripts/generate-logo-assets.mjs"
 
@@ -174,17 +175,17 @@ describe("logo asset generator", () => {
   })
 
   it("keeps platform tray assets generated from their SVG sources", async () => {
-    for (const [source, destination] of trayRasterAssets) {
-      const svg = await readFile(resolve(repoRoot, source))
-      const expected = await sharp(svg).resize(36, 36).png().toBuffer()
-      expect(await readFile(resolve(repoRoot, destination))).toEqual(expected)
+    for (const asset of trayRasterAssets) {
+      const svg = await readFile(resolve(repoRoot, asset.source), "utf8")
+      const expected = await renderTrayAsset(svg, asset)
+      expect(await readFile(resolve(repoRoot, asset.destination))).toEqual(expected)
     }
 
     const template = resolve(repoRoot, "src/desktop/src-tauri/icons/tray-macos-template.png")
     expect(await alphaBounds(template)).toEqual({
-      width: 36,
-      height: 36,
-      bounds: [2, 2, 35, 33],
+      width: 44,
+      height: 44,
+      bounds: [6, 6, 39, 37],
       opaque: false,
     })
     expect([...await visibleColors(template)]).toEqual(["0,0,0"])
