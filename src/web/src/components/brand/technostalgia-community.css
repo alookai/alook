@@ -634,6 +634,35 @@ body[data-tn-page-mode="dark"] {
   padding: 0 20px 20px;
 }
 
+.alook-tn [data-slot="dialog-content"][data-alook="bleed-dialog"],
+.alook-tn:is([data-slot="dialog-content"])[data-alook="bleed-dialog"] {
+  --dialog-bleed-inset: 8px;
+  gap: 0;
+  padding: 0;
+}
+
+.alook-tn [data-slot="dialog-content"][data-alook="bleed-dialog"] > [data-slot="dialog-surface"],
+.alook-tn:is([data-slot="dialog-content"])[data-alook="bleed-dialog"] > [data-slot="dialog-surface"] {
+  margin: 5px;
+  border-radius: 17px;
+}
+
+@supports (-webkit-mask-box-image-source: none) or (mask-border-source: none) {
+  .alook-tn [data-slot="dialog-content"][data-alook="bleed-dialog"] > [data-slot="dialog-surface"],
+  .alook-tn:is([data-slot="dialog-content"])[data-alook="bleed-dialog"] > [data-slot="dialog-surface"] {
+    margin: 0;
+    border-radius: 0;
+    -webkit-mask-box-image-source: var(--tn-sticker-face-mask);
+    -webkit-mask-box-image-slice: 36 fill;
+    -webkit-mask-box-image-width: 36px;
+    -webkit-mask-box-image-repeat: stretch;
+    mask-border-source: var(--tn-sticker-face-mask);
+    mask-border-slice: 36 fill;
+    mask-border-width: 36px;
+    mask-border-repeat: stretch;
+  }
+}
+
 .alook-tn [data-slot="popover-content"],
 .alook-tn:is([data-slot="popover-content"]) {
   border-color: var(--tn-line) !important;

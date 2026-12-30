@@ -18,6 +18,7 @@ describe("theme anchors and public slots", () => {
     expect(anchors).toContain("settings-nav")
     expect(anchors).toContain("settings-content")
     expect(anchors).toContain("stage-dialog")
+    expect(anchors).toContain("bleed-dialog")
     expect(anchors).toContain("user-bar-extension")
     expect(anchors).toContain("profile-card")
     expect(anchors).toContain("onboarding-surface")
@@ -26,6 +27,7 @@ describe("theme anchors and public slots", () => {
     const slots: readonly AlookPublicSlot[] = ALOOK_PUBLIC_SLOTS
     expect(new Set(slots).size).toBe(slots.length)
     expect(slots).toContain("button")
+    expect(slots).toContain("dialog-surface")
     expect(slots).toContain("calendar")
     expect(slots).toContain("slider")
   })

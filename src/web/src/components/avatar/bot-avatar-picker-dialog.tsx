@@ -99,11 +99,14 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
           </DialogTrigger>
         </div>
 
-        <DialogContent className={
-          isMobile
-            ? "top-auto left-0 translate-x-0 translate-y-0 bottom-0 flex max-h-[85%] w-full max-w-full flex-col overflow-hidden rounded-t-xl rounded-b-none p-0 sm:max-w-full"
-            : "flex flex-col overflow-hidden p-0 sm:max-w-120"
-        }>
+        <DialogContent
+          data-own-padding={isMobile ? undefined : ""}
+          className={
+            isMobile
+              ? "top-auto left-0 translate-x-0 translate-y-0 bottom-0 flex max-h-[85%] w-full max-w-full flex-col overflow-hidden rounded-t-xl rounded-b-none p-0 sm:max-w-full"
+              : "flex flex-col overflow-hidden p-0 sm:max-w-120"
+          }
+        >
           <ScrollArea
             className="flex min-h-0 flex-1 flex-col"
             viewportClassName="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"

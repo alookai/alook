@@ -1,5 +1,6 @@
 import userEvent from "@testing-library/user-event"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import * as useMobileModule from "@/hooks/use-mobile"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import { BotAvatarPickerDialog } from "./bot-avatar-picker-dialog"
@@ -17,6 +18,10 @@ vi.mock("@/components/community/image-crop-dialog-lazy", () => ({
 }))
 
 describe("BotAvatarPickerDialog", () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
   it("opens the picker dialog, shuffles generated avatars, and uploads a photo draft", async () => {
     const user = userEvent.setup()
     const onChange = vi.fn()
@@ -27,6 +32,8 @@ describe("BotAvatarPickerDialog", () => {
     render(<BotAvatarPickerDialog image={null} onChange={onChange} />)
 
     await user.click(screen.getByTestId(tid.botAvatarPickerTrigger))
+    const desktopDialog = document.querySelector('[data-slot="dialog-content"]')
+    expect(desktopDialog).toHaveAttribute("data-own-padding", "")
     expect(screen.getByRole("heading", { name: "Choose Avatar" })).toBeVisible()
     expect(screen.getByRole("tab", { name: "Generate" })).toBeVisible()
     await user.click(screen.getByRole("button", { name: /Shuffle/i }))
@@ -41,5 +48,16 @@ describe("BotAvatarPickerDialog", () => {
     })
     fireEvent.click(screen.getByText("Apply crop"))
     expect(screen.getByRole("button", { name: "Change photo" })).toBeVisible()
+  })
+
+  it("leaves the mobile bottom-sheet branch without data-own-padding and keeps rounded-b-none", async () => {
+    vi.spyOn(useMobileModule, "useIsMobile").mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<BotAvatarPickerDialog image={null} onChange={vi.fn()} />)
+
+    await user.click(screen.getByTestId(tid.botAvatarPickerTrigger))
+    const mobileDialog = document.querySelector('[data-slot="dialog-content"]')
+    expect(mobileDialog).not.toHaveAttribute("data-own-padding")
+    expect(mobileDialog).toHaveClass("rounded-b-none")
   })
 })
