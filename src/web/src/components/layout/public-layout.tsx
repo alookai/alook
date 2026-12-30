@@ -14,6 +14,7 @@ const footerLinks = [
   { href: "https://x.com/alook_ai", label: "X", external: true },
   { href: "/privacy", label: "Privacy" },
   { href: "/terms", label: "Terms" },
+  { href: "/dpa", label: "DPA" },
 ];
 
 export type PublicZone = "main" | "blog";
@@ -114,7 +115,7 @@ export function PublicLayout({
         <footer className="border-t border-border px-6 py-12">
           <div className={`mx-auto flex ${maxWClass} items-center justify-center`}>
             <span className="text-2xs font-mono text-muted-foreground">
-              {m.nav_footer_copyright({ year: String(new Date().getFullYear()) })}
+              {m.home_footer_copyright({ year: String(new Date().getFullYear()) })}
             </span>
           </div>
         </footer>
@@ -177,7 +178,7 @@ export function PublicLayout({
             </nav>
 
             <span className="text-2xs font-mono text-muted-foreground">
-              {m.nav_footer_copyright({ year: String(new Date().getFullYear()) })}
+              {m.home_footer_copyright({ year: String(new Date().getFullYear()) })}
             </span>
           </div>
         </footer>

@@ -20,6 +20,8 @@ import PrivacyPage from "@/app/privacy/page"
 import PrivacyLayout from "@/app/privacy/layout"
 import TermsPage from "@/app/terms/page"
 import TermsLayout from "@/app/terms/layout"
+import DpaPage from "@/app/dpa/page"
+import DpaLayout from "@/app/dpa/layout"
 import { DownloadPageView } from "@/components/download/download-page"
 import ErrorPage from "@/app/error"
 import NotFoundPage from "@/app/not-found"
@@ -45,6 +47,7 @@ export const OpenCodeConfigGenerator: Story = { render: () => <OpenCodeConfigGen
 export const SkillMdGenerator: Story = { render: () => <SkillMdGeneratorPage /> }
 export const Privacy: Story = { render: () => <PrivacyLayout><PrivacyPage /></PrivacyLayout> }
 export const Terms: Story = { render: () => <TermsLayout><TermsPage /></TermsLayout> }
+export const Dpa: Story = { render: () => <DpaLayout><DpaPage /></DpaLayout> }
 export const DownloadsUnavailable: Story = { render: () => <DownloadPageView catalog={{ installers: [], unavailable: true }} /> }
 export const Error: Story = { render: () => <div className="flex min-h-160"><ErrorPage error={new globalThis.Error("Local preview")} reset={fn()} /></div> }
 export const NotFound: Story = { render: () => <div className="flex min-h-160"><NotFoundPage /></div> }

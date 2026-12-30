@@ -1,0 +1,85 @@
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { describe, expect, it } from "vitest"
+import DpaLayout from "@/app/dpa/layout"
+import DpaPage, { metadata } from "@/app/dpa/page"
+import { DATA_PROCESSING_ADDENDUM } from "@/lib/dpa"
+import { DpaContent } from "./dpa-content"
+
+describe("Alook Data Processing Addendum (DPA)", () => {
+  it("renders mandatory legal clauses, entity metadata, SCCs, annexes, and sub-processors", () => {
+    const body = renderToStaticMarkup(createElement(DpaContent))
+    const page = renderToStaticMarkup(createElement(DpaPage))
+
+    expect(page).toContain(body)
+    expect(page).toContain(DATA_PROCESSING_ADDENDUM.heading)
+    expect(body).toContain(`data-dpa-version="${DATA_PROCESSING_ADDENDUM.version}"`)
+    expect(body).toContain(`data-dpa-updated="${DATA_PROCESSING_ADDENDUM.lastUpdated}"`)
+    expect(body).toContain("December 30, 2026")
+    expect(body).toContain("MEMODB PTE. LTD.")
+    expect(body).toContain("202539757K")
+    expect(body).toContain("101 Thomson Road, #28-03A, United Square, Singapore 307591")
+    expect(body).toContain('href="mailto:security@alook.ai"')
+    expect(body).toContain("Jianbai Ye")
+    expect(body).toContain("Director")
+
+    // Core legal frameworks and clauses
+    expect(body).toContain("Commission Implementing Decision (EU) 2021/914 of 4 June 2021")
+    expect(body).toContain("Module Two (Transfer controller to processor)")
+    expect(body).toContain("laws of Ireland")
+    expect(body).toContain("courts of Ireland")
+    expect(body).toContain("UK Addendum")
+    expect(body).toContain("Swiss FADP")
+    expect(body).toContain("48 hours")
+    expect(body).toContain("30 days")
+    expect(body).toContain("14 days")
+    expect(body).toContain("does not sell Customer Personal Data")
+    expect(body).toContain("train artificial intelligence or machine learning models")
+
+    // Annexes I-III, Sub-processors, and Execution Block
+    expect(body).toContain("Annex I — Details of Processing and Data Transfer")
+    expect(body).toContain("Annex II — Technical and Organizational Security Measures (TOMs)")
+    expect(body).toContain("Annex III — List of Authorized Sub-processors")
+    expect(body).toContain("Cloudflare, Inc.")
+    expect(body).toContain("Resend, Inc.")
+    expect(body).toContain("Stripe, Inc.")
+    expect(body).toContain("Stripe Payments Europe, Ltd.")
+    expect(body).toContain("Execution Block (Optional — For Customers Requiring a Countersigned Copy)")
+    expect(body).toContain("[Event / Server Name]")
+    expect(body).toContain("[YYYY-MM-DD or N/A]")
+  })
+
+  it("includes required jump anchors and enforces zero divider lines", () => {
+    const body = renderToStaticMarkup(createElement(DpaContent))
+
+    for (const anchor of ["sub-processors", "annex-i", "annex-ii", "annex-iii", "execution"]) {
+      expect(body).toContain(`id="${anchor}"`)
+      expect(body).toContain(`href="#${anchor}"`)
+    }
+
+    expect(body).not.toMatch(/hotjar/i)
+    expect(body).not.toContain("___________________________")
+    expect(body).toContain('aria-label="Signature line"')
+    expect(body).not.toMatch(/<hr\b/i)
+    expect(body).not.toMatch(/\bborder(?:-[tb])?\b/)
+    expect(body).not.toMatch(/\bdivide-[xy]\b/)
+    expect(body).not.toContain('data-slot="separator"')
+  })
+
+  it("wraps /dpa in PublicLayout with a single main landmark, simple footer, and canonical metadata", () => {
+    const framed = renderToStaticMarkup(DpaLayout({ children: createElement(DpaPage) }))
+    expect(framed.match(/<main\b/g)).toHaveLength(1)
+    expect(framed).toContain("<article")
+    expect(framed).toContain("<nav")
+    expect(framed).toContain("<footer")
+    expect(framed).toContain("MEMODB PTE. LTD.")
+    expect(framed).toContain(DATA_PROCESSING_ADDENDUM.heading)
+    expect(metadata.alternates).toMatchObject({ canonical: "https://alook.ai/dpa" })
+    expect(metadata.openGraph).toMatchObject({
+      type: "website",
+      url: "https://alook.ai/dpa",
+      title: `${DATA_PROCESSING_ADDENDUM.title} — Alook`,
+      images: expect.any(Array),
+    })
+  })
+})

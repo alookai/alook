@@ -75,6 +75,7 @@ describe("sitemap", () => {
     expect(urls.filter(url => url.startsWith("https://alook.ai/usecases/"))).toEqual(useCases.map(useCase => `https://alook.ai/usecases/${useCase.slug}`));
     expect(urls).toContain("https://alook.ai/privacy");
     expect(urls).toContain("https://alook.ai/terms");
+    expect(urls).toContain("https://alook.ai/dpa");
     expect(urls).toContain("https://alook.ai/blog/revised");
     expect(urls).not.toContain("https://alook.ai/sign-in");
     expect(urls).not.toContain("https://alook.ai/llms.txt");
@@ -147,6 +148,7 @@ describe("sitemap", () => {
     expect(urls).not.toContain("https://alook.ai/blog");
     expect(urls).toContain("https://alook.ai/privacy");
     expect(urls).toContain("https://alook.ai/terms");
+    expect(urls).toContain("https://alook.ai/dpa");
   });
 
 	it("includes an undated Blog index for an empty discovery manifest", () => {

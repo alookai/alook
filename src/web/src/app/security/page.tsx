@@ -22,9 +22,11 @@ import {
   serializeJsonLd,
 } from "@/lib/seo/json-ld"
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
+import { AUTHORIZED_SUB_PROCESSORS } from "@/lib/dpa"
 import { CopyCommandBar } from "./copy-command-bar"
 import {
   EVERYDAY_PROTECTIONS,
+  HOSTING_FACTS,
   LOCAL_BOUNDARY_POINTS,
   PRIVACY_FILTER_STEPS,
   SECURITY_DESCRIPTION,
@@ -98,6 +100,10 @@ export default function SecurityPage() {
               </GithubOutboundLink>
               <Link href="/privacy" className={styles.heroLink}>
                 {m.legal_privacy_title()}
+                <ArrowUpRight className="size-4" aria-hidden="true" />
+              </Link>
+              <Link href="/dpa" className={styles.heroLink}>
+                {m.legal_dpa_title()}
                 <ArrowUpRight className="size-4" aria-hidden="true" />
               </Link>
             </div>
@@ -250,6 +256,94 @@ export default function SecurityPage() {
                     </article>
                   )
                 })}
+              </div>
+            </section>
+
+            <section className={editorial.section} aria-labelledby="hosting-heading">
+              <div className={editorial.sectionHeader}>
+                <h2 id="hosting-heading">{m.security_hosting_heading()}</h2>
+                <p className={editorial.sectionLead}>{m.security_hosting_lead()}</p>
+              </div>
+
+              <div className={styles.hostingGrid}>
+                {HOSTING_FACTS.map(({ id, title, body }) => (
+                  <article key={id} className={styles.tonalCard}>
+                    <h3>{title}</h3>
+                    <p>{body}</p>
+                  </article>
+                ))}
+              </div>
+            </section>
+
+            <section className={editorial.section} aria-labelledby="sub-processors-heading">
+              <div className={editorial.sectionHeader}>
+                <h2 id="sub-processors-heading">{m.security_subprocessors_heading()}</h2>
+                <p className={editorial.sectionLead}>{m.security_subprocessors_lead()}</p>
+              </div>
+
+              <div className={styles.subProcessorList}>
+                {AUTHORIZED_SUB_PROCESSORS.map((item) => (
+                  <article key={item.name} className={styles.tonalCard}>
+                    <dl className={styles.subProcessorMeta}>
+                      <div>
+                        <dt>{m.legal_dpa_a3_col_name()}</dt>
+                        <dd>
+                          <strong translate="no">{item.name}</strong>
+                          {item.affiliates ? (
+                            <span className={styles.subProcessorAffiliates}> {item.affiliates}</span>
+                          ) : null}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>{m.legal_dpa_a3_col_location()}</dt>
+                        <dd>{item.location}</dd>
+                      </div>
+                      <div>
+                        <dt>{m.legal_dpa_a3_col_purpose()}</dt>
+                        <dd>{item.purpose}</dd>
+                      </div>
+                      <div>
+                        <dt>{m.legal_dpa_a3_col_safeguard()}</dt>
+                        <dd>{item.safeguard}</dd>
+                      </div>
+                    </dl>
+                  </article>
+                ))}
+              </div>
+              <p className={styles.subProcessorNote}>{m.security_subprocessors_note()}</p>
+            </section>
+
+            <section className={editorial.section} aria-labelledby="compliance-heading">
+              <div className={editorial.sectionHeader}>
+                <h2 id="compliance-heading">{m.security_compliance_heading()}</h2>
+                <p className={editorial.sectionLead}>{m.security_compliance_lead()}</p>
+              </div>
+
+              <div className={styles.complianceGrid}>
+                <article className={styles.tonalCard}>
+                  <h3>{m.security_compliance_dpa_title()}</h3>
+                  <p>{m.security_compliance_dpa_body()}</p>
+                  <div className={styles.complianceLinks}>
+                    <Link href="/dpa" className={styles.inlineLink}>
+                      {m.security_compliance_dpa_cta()}
+                    </Link>
+                    <Link href="/privacy#account-deletion" className={styles.inlineLink}>
+                      {m.security_compliance_deletion_cta()}
+                    </Link>
+                  </div>
+                </article>
+                <article className={styles.tonalCard}>
+                  <h3>{m.security_disclosure_title()}</h3>
+                  <p>{m.security_disclosure_body()}</p>
+                  <div className={styles.complianceLinks}>
+                    <a href="mailto:security@alook.ai" className={styles.inlineLink} translate="no">
+                      security@alook.ai
+                    </a>
+                    <a href="/.well-known/security.txt" className={styles.inlineLink}>
+                      {m.security_disclosure_txt_cta()}
+                    </a>
+                  </div>
+                </article>
               </div>
             </section>
 

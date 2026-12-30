@@ -1,15 +1,15 @@
 import * as m from "#paraglide/messages"
+import { LEGAL_LINK_CLASS } from "@/lib/dpa"
 import { cn } from "@/lib/utils"
 import { AnalyticsPreferenceControl } from "@/components/runtime/analytics-consent"
 
 export const PRIVACY_POLICY = {
   title: m.legal_privacy_title(),
   description: m.legal_privacy_short_description(),
-  lastUpdated: m.legal_privacy_last_updated(),
+  lastUpdated: m.legal_dpa_last_updated(),
 } as const
 
-const linkClass =
-  "underline decoration-foreground/30 underline-offset-3 transition-colors hover:decoration-foreground/60"
+const linkClass = LEGAL_LINK_CLASS
 
 export function PrivacyPolicyContent({
   className,
@@ -111,7 +111,11 @@ export function PrivacyPolicyContent({
           <ul className="mt-3 list-disc space-y-2 pl-6 text-foreground/80">
             <li>
               <strong>{m.legal_privacy_sharing_providers_lead()}</strong>
-              {m.legal_privacy_sharing_providers_body()}
+              {m.legal_privacy_sharing_providers_body_prefix()}
+              <a href="/dpa" className={linkClass}>
+                {m.legal_dpa_footer_label()}
+              </a>
+              {m.legal_privacy_sharing_providers_body_suffix()}
             </li>
             <li>
               <strong>{m.legal_privacy_sharing_transfers_lead()}</strong>
@@ -148,8 +152,56 @@ export function PrivacyPolicyContent({
         </section>
 
         <section>
+          <h2 className="mt-10 mb-4 text-xl font-semibold">
+            {m.legal_privacy_gdpr_heading()}
+          </h2>
+          <h3 className="mt-8 mb-3 text-lg font-medium">
+            {m.legal_privacy_gdpr_bases_heading()}
+          </h3>
+          <p className="text-foreground/80">{m.legal_privacy_gdpr_bases_intro()}</p>
+          <ul className="mt-3 list-disc space-y-2 pl-6 text-foreground/80">
+            <li>
+              <strong>{m.legal_privacy_gdpr_base_contract_lead()}</strong>
+              {m.legal_privacy_gdpr_base_contract_body()}
+            </li>
+            <li>
+              <strong>{m.legal_privacy_gdpr_base_interest_lead()}</strong>
+              {m.legal_privacy_gdpr_base_interest_body_prefix()}
+              <a href="/privacy#analytics-choices" className={linkClass}>
+                {m.legal_privacy_cookies_link()}
+              </a>
+              {m.legal_privacy_gdpr_base_interest_body_suffix()}
+            </li>
+            <li>
+              <strong>{m.legal_privacy_gdpr_base_consent_lead()}</strong>
+              {m.legal_privacy_gdpr_base_consent_body()}
+            </li>
+            <li>
+              <strong>{m.legal_privacy_gdpr_base_legal_lead()}</strong>
+              {m.legal_privacy_gdpr_base_legal_body()}
+            </li>
+          </ul>
+          <h3 className="mt-8 mb-3 text-lg font-medium">
+            {m.legal_privacy_gdpr_transfers_heading()}
+          </h3>
+          <p className="text-foreground/80">
+            {m.legal_privacy_gdpr_transfers_prefix()}
+            <a href="/dpa" className={linkClass}>
+              {m.legal_dpa_footer_label()}
+            </a>
+            {"."}
+          </p>
+        </section>
+
+        <section>
           <h2 className="mt-10 mb-4 text-xl font-semibold">{m.legal_privacy_rights_heading()}</h2>
-          <p className="text-foreground/80">{m.legal_privacy_rights_body()}</p>
+          <p className="text-foreground/80">
+            {m.legal_privacy_rights_body()}
+            <a href="mailto:security@alook.ai" className={linkClass} translate="no">
+              security@alook.ai
+            </a>
+            {"."}
+          </p>
         </section>
 
         <section id="account-deletion" className="scroll-mt-24">
@@ -199,7 +251,7 @@ export function PrivacyPolicyContent({
           <p className="text-foreground/80">
             {m.legal_privacy_delete_help_prefix()}
             <a
-              href="mailto:support@alook.ai?subject=Alook%20AI%20account%20deletion"
+              href="mailto:support@alook.ai?subject=Alook%20account%20deletion"
               className={linkClass}
               translate="no"
             >
@@ -224,6 +276,14 @@ export function PrivacyPolicyContent({
             {m.legal_privacy_contact_prefix()}
             <a href="mailto:support@alook.ai" className={linkClass} translate="no">
               support@alook.ai
+            </a>
+            {m.legal_privacy_contact_security_mid()}
+            <a href="mailto:security@alook.ai" className={linkClass} translate="no">
+              security@alook.ai
+            </a>
+            {m.legal_privacy_contact_dpa_prefix()}
+            <a href="/dpa" className={linkClass}>
+              {m.legal_dpa_footer_label()}
             </a>
             {"."}
           </p>

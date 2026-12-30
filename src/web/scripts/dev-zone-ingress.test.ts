@@ -120,8 +120,11 @@ describe("development zone selection", () => {
     expect(["/guides", "/guides/", "/guides?topic=coding"].map((pathname) => selectZone(pathname))).toEqual(["blog", "blog", "blog"])
     expect(selectZone("/guides-other")).toBe("blog")
     expect(["/tutorials", "/tutorials/", "/tutorials/codex-and-claude-code"].map((pathname) => selectZone(pathname))).toEqual(["blog", "blog", "blog"])
-    expect(["/", "/Blog", "/og/Blog", "/api-docs", "/apiv2", "/community", "/_next/app.js", "/pricing", "/privacy", "/p", "/c/me", "/auth/other"].map((pathname) => selectZone(pathname))).toEqual(
-      Array(12).fill("main"),
+    expect([
+      "/", "/Blog", "/og/Blog", "/api-docs", "/apiv2", "/community", "/_next/app.js",
+      "/pricing", "/privacy", "/dpa", "/.well-known/security.txt", "/p", "/c/me", "/auth/other",
+    ].map((pathname) => selectZone(pathname))).toEqual(
+      Array(14).fill("main"),
     )
 
     expect(selectZoneForRequest({ url: "/robots.txt", headers: { host: "alook.page" } })).toBe("api")

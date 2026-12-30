@@ -37,6 +37,7 @@ describe("Blog footer", () => {
       "/contact",
       "/privacy",
       "/terms",
+      "/dpa",
     ]);
     expect(doc.querySelector("footer")?.textContent).toContain("MEMODB PTE. LTD.");
     expect(doc.querySelector("a[aria-label=Discord]")?.getAttribute("href")).toBe("https://discord.com/invite/24PHyEHU3M");

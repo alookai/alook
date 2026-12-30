@@ -51,6 +51,7 @@ describe("Tutorials layout", () => {
         "/contact",
         "/privacy",
         "/terms",
+        "/dpa",
       ]);
     for (const name of ["Use Cases", "Tutorials", "Blog"]) {
       expect(navigation.getByRole("link", { name })).toHaveAttribute("data-next-link", "true");
@@ -70,6 +71,7 @@ describe("Tutorials layout", () => {
       "Contact",
       "Privacy Policy",
       "Terms of Service",
+      "Data Processing Addendum",
     ]) {
       expect(navigation.getByRole("link", { name })).not.toHaveAttribute("data-next-link");
     }

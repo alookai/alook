@@ -131,6 +131,30 @@ export const SECURITY_FAQS = [
   },
 ] as const
 
+export interface HostingFact {
+  readonly id: "encryption" | "infra" | "residency"
+  readonly title: string
+  readonly body: string
+}
+
+export const HOSTING_FACTS: readonly HostingFact[] = [
+  {
+    id: "encryption",
+    title: m.security_hosting_encryption_title(),
+    body: m.security_hosting_encryption_body(),
+  },
+  {
+    id: "infra",
+    title: m.security_hosting_infra_title(),
+    body: m.security_hosting_infra_body(),
+  },
+  {
+    id: "residency",
+    title: m.security_hosting_residency_title(),
+    body: m.security_hosting_residency_body(),
+  },
+] as const
+
 export const SELF_HOST_COMMANDS = [
   {
     command: "npx @alook/app onboard",
