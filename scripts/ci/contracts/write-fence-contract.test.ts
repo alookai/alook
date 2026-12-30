@@ -279,6 +279,27 @@ describe("Daemon & WS-DO canonical write-fence AST contract", () => {
       "im-wechat-outbound-fence",
       "reportEmailOutboundDelivery",
     )
+    // R3 P1-3(3): dead-branch or closure-wrapped if (this.stopped) return fails closed.
+    expectRuleViolated(
+      F.imConnectorManager,
+      mutateOnce(
+        imMgrSrc,
+        "if (this.stopped) return;\n    this.report({",
+        "if (false) { if (this.stopped) return; }\n    this.report({",
+      ),
+      "im-wechat-outbound-fence",
+      "reportEmailOutboundDelivery",
+    )
+    expectRuleViolated(
+      F.imConnectorManager,
+      mutateOnce(
+        imMgrSrc,
+        "if (this.stopped) return;\n    this.report({",
+        "const noop = () => { if (this.stopped) return; };\n    this.report({",
+      ),
+      "im-wechat-outbound-fence",
+      "reportEmailOutboundDelivery",
+    )
     // 3b. Dropping or passing undefined for opts in sendExternalReply fails closed.
     expectRuleViolated(
       F.imConnectorManager,
@@ -366,6 +387,30 @@ describe("Daemon & WS-DO canonical write-fence AST contract", () => {
       "daemon-ws-handler-fence",
       "email:approve_send",
     )
+    // R3 P1-3(2): reassigning fence or inserting trailing await inside `if (fence)` fails closed.
+    expectRuleViolated(
+      F.daemonWsHandlers,
+      mutateOnce(
+        wsSrc,
+        "const fence = !isDeleteConfig ? botSync.writeFence?.capture(command.botId) : undefined;\n    if (fence) {",
+        "let fence = !isDeleteConfig ? botSync.writeFence?.capture(command.botId) : undefined;\n"
+          + "    fence = undefined;\n    if (fence) {",
+      ),
+      "daemon-ws-handler-fence",
+      "email:approve_send",
+    )
+    expectRuleViolated(
+      F.daemonWsHandlers,
+      mutateOnce(
+        wsSrc,
+        "      if (status !== \"ok\") {\n        reportImFenced(status);\n"
+          + "        return WS_CONTROL_COMMAND_CONSUMED;\n      }\n    }",
+        "      if (status !== \"ok\") {\n        reportImFenced(status);\n"
+          + "        return WS_CONTROL_COMMAND_CONSUMED;\n      }\n      await Promise.resolve();\n    }",
+      ),
+      "daemon-ws-handler-fence",
+      "email:approve_send",
+    )
     const piiFenceSnippet =
       "const fenceStatus = fence\n"
       + "          ? botSync.writeFence.check(fence, { requireCached: false })\n"
@@ -443,14 +488,47 @@ describe("Daemon & WS-DO canonical write-fence AST contract", () => {
       "handleReadyFrame",
     )
 
+    // R3 P1-3(1): dead closure or wrong key in post-put HANDLE_KEY rollback delete fails closed.
+    expectRuleViolated(
+      F.wsDoReady,
+      mutateOnce(
+        readySrc,
+        "await context.ctx.storage.delete(HANDLE_KEY)",
+        "const noop = () => context.ctx.storage.delete(HANDLE_KEY)",
+      ),
+      "clone-and-wsdo-write-fence",
+      "handleReadyFrame",
+    )
+    expectRuleViolated(
+      F.wsDoReady,
+      mutateOnce(
+        readySrc,
+        "await context.ctx.storage.delete(HANDLE_KEY)",
+        "await context.ctx.storage.delete(OTHER_KEY)",
+      ),
+      "clone-and-wsdo-write-fence",
+      "handleReadyFrame",
+    )
+
     const presenceSrc = readTarget(F.wsDoPresence)
-    // Non-exiting bare reference to pendingSyncMutationGen does NOT satisfy exiting if-guard.
+    // Non-exiting bare reference or post-guard await barrier before clearPendingStaleClearState fails closed.
     expectRuleViolated(
       F.wsDoPresence,
       mutateOnce(
         presenceSrc,
         "if (synced && sync.pendingSyncMutationGen !== startGen)",
         "void sync.pendingSyncMutationGen; if (false)",
+      ),
+      "clone-and-wsdo-write-fence",
+      "pendingSyncMutationGen",
+    )
+    expectRuleViolated(
+      F.wsDoPresence,
+      mutateOnce(
+        presenceSrc,
+        "    sync.pendingOwnedBotRuntimeSync = !synced\n    if (synced) clearPendingStaleClearState(sync)",
+        "    await Promise.resolve()\n    sync.pendingOwnedBotRuntimeSync = !synced\n"
+          + "    if (synced) clearPendingStaleClearState(sync)",
       ),
       "clone-and-wsdo-write-fence",
       "pendingSyncMutationGen",

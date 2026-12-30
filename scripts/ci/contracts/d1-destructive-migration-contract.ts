@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process"
 import ts from "typescript"
 import { isolatedRepositoryGitEnvironment } from "../runners/repository-git.mjs"
 import {
-  compareCodePoint, escapeRegExp, lineOf, propName, scriptKindFor, strLit, toPosix, unwrap, walkAst, walkRepoFiles,
+  compareCodePoint, escapeRegExp, lineOf, memberAccess, propName, scriptKindFor, strLit, toPosix, unwrap, walkAst,
+  walkRepoFiles,
 } from "./ast-scan-helpers"
 import {
   DEPRECATED_COLUMN_SCAN_ROOTS, extractTemplateText, isSqlTag, resolveStaticSqlExpr,
@@ -69,7 +70,7 @@ const RENAME_COL_RE = re(
 const RENAME_TBL_RE = re(`^ALTER\\s+TABLE\\s+(${SQL_ID})\\s+RENAME\\s+TO\\s+(${SQL_ID})(?:\\s|$)`)
 const DROP_TBL_RE = re(`^DROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(${SQL_ID})(?:\\s|$)`)
 const CREATE_TBL_RE = re(
-  `^CREATE\\s+(?:TEMP(?:ORARY)?\\s+)?TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(${SQL_ID})(?:\\s|\\(|$)`,
+  `^CREATE\\s+(?:TEMP(?:ORARY)?\\s+)?TABLE\\s+(IF\\s+NOT\\s+EXISTS\\s+)?(${SQL_ID})(?=\\s|\\(|$)`,
 )
 const isSchemaCandidate = (rel: string) =>
   rel.startsWith(`${SCHEMA_DIR}/`) && rel.endsWith(".ts") && !TEST_OR_DECL_RE.test(rel)
@@ -153,9 +154,10 @@ export function unquoteSqlIdent(raw: string): string {
   if (leaf.startsWith("`") && leaf.endsWith("`")) return leaf.slice(1, -1).replace(/``/g, "`")
   return leaf.startsWith("[") && leaf.endsWith("]") ? leaf.slice(1, -1) : leaf
 }
-function parseCreateTableColumns(stmt: string): Set<string> | null {
-  const open = stmt.indexOf("(")
-  const body = open >= 0 ? splitSql(stmt.slice(open + 1), ")")[0] : undefined
+function parseCreateTableColumns(stmt: string, afterNameIdx: number): Set<string> | null {
+  const rest = stmt.slice(afterNameIdx).trimStart()
+  if (!rest.startsWith("(")) return null
+  const body = splitSql(rest.slice(1), ")")[0]
   if (body === undefined) return null
   const cols = new Set<string>()
   for (const item of splitSql(body, ",")) {
@@ -169,16 +171,19 @@ function parseCreateTableColumns(stmt: string): Set<string> | null {
 function parseMigrationMutations(migrationFile: string, sqlText: string) {
   const rawOps: DestructiveOp[] = []
   const dropped = new Set<string>()
+  const createdNewly = new Set<string>()
   const createdCols = new Map<string, Set<string>>()
   const rebuilt = new Map<string, Set<string>>()
   const u = unquoteSqlIdent
   for (const stmt of splitSql(sqlText)) {
     let m: RegExpExecArray | null
     if ((m = CREATE_TBL_RE.exec(stmt))) {
-      const key = u(m[1]!).toLowerCase()
-      const cols = parseCreateTableColumns(stmt)
+      const ifNotExists = Boolean(m[1])
+      const key = u(m[2]!).toLowerCase()
+      const cols = parseCreateTableColumns(stmt, m[0].length)
       if (cols) {
         createdCols.set(key, cols)
+        if (!ifNotExists) createdNewly.add(key)
         if (dropped.has(key) || rawOps.some((o) => o.kind === "rename_table" && o.table.toLowerCase() === key)) {
           rebuilt.set(key, cols)
         }
@@ -196,14 +201,19 @@ function parseMigrationMutations(migrationFile: string, sqlText: string) {
       rawOps.push({ kind: "drop_column", migrationFile, table: u(m[1]!), column: u(m[2]!) })
     } else if ((m = DROP_TBL_RE.exec(stmt))) {
       const table = u(m[1]!)
-      dropped.add(table.toLowerCase())
+      const key = table.toLowerCase()
+      dropped.add(key)
+      rebuilt.delete(key)
       rawOps.push({ kind: "drop_table", migrationFile, table })
     }
   }
   const ops = rawOps.filter((op) => {
     const k = op.table.toLowerCase()
     if (op.kind === "drop_table") return !rebuilt.has(k)
-    return op.kind === "rename_table" ? !createdCols.has(k) && !rebuilt.has(k) : true
+    if (op.kind === "rename_table") {
+      return !createdNewly.has(k) && !rebuilt.has(k) && !rebuilt.has(op.newTable!.toLowerCase())
+    }
+    return true
   })
   return { ops, rebuilt }
 }
@@ -311,9 +321,12 @@ function scanTableRefs(snap: CodeSnapshot, op: DestructiveOp, drizzleTable: stri
         && (node.propertyName ? propName(node.propertyName) : node.name.text) === drizzleTable) {
         idents.add(node.name.text)
         hit(node, `Destructures "${drizzleTable}" (${op.table}) in ${snap.ref}`)
-      } else if (ts.isPropertyAccessExpression(node) && node.name.text === drizzleTable) {
-        const base = unwrap(node.expression)
-        if (ts.isIdentifier(base) && ns.has(base.text)) hit(node, `References "${base.text}.${drizzleTable}"`)
+      } else if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+        const m = memberAccess(node)
+        if (m && m.prop === drizzleTable) {
+          const base = unwrap(m.obj)
+          if (ts.isIdentifier(base) && ns.has(base.text)) hit(node, `References "${base.text}.${drizzleTable}"`)
+        }
       } else if (ts.isCallExpression(node)) {
         const callee = unwrap(node.expression), arg0 = node.arguments[0] ? unwrap(node.arguments[0]) : null
         const m = ts.isIdentifier(callee) ? callee.text

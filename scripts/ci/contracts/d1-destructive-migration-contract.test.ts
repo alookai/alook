@@ -272,6 +272,61 @@ describe("D1 destructive migration vs latest live release tag contract", () => {
       (v) => v.kind === "schema-table-still-defined" && v.target === "community_server",
     )).toBe(true)
 
+    // R3 P1-1: CREATE TABLE IF NOT EXISTS + ALTER TABLE RENAME TO must fail closed as rename_table.
+    const ifNotExistsRenameAudit = auditDestructiveMigrations(root, {
+      latestTag: "v26.12.2901",
+      migrationsOverride: [{
+        file: "src/web/migrations/0991b_if_not_exists_rename.sql",
+        sql: `
+          CREATE TABLE IF NOT EXISTS community_server (id TEXT PRIMARY KEY);
+          ALTER TABLE community_server RENAME TO community_server_archived;
+        `,
+      }],
+      latestTagSnapshotOverride: tagLive,
+      headSnapshotOverride: headClean,
+    })
+    expect(ifNotExistsRenameAudit.violations.some(
+      (v) => v.kind === "schema-table-still-defined" && v.target === "community_server",
+    )).toBe(true)
+
+    // R3 P1-2: CREATE TABLE ... AS SELECT with WHERE (...) parens must still fail closed.
+    const asSelectParensAudit = auditDestructiveMigrations(root, {
+      latestTag: "v26.12.2901",
+      migrationsOverride: [{
+        file: "src/web/migrations/0991c_as_select_parens.sql",
+        sql: `
+          CREATE TABLE community_server_new AS
+            SELECT id FROM community_server WHERE (id, name, badge) IS NOT NULL;
+          DROP TABLE community_server;
+          ALTER TABLE community_server_new RENAME TO community_server;
+        `,
+      }],
+      latestTagSnapshotOverride: tagLive,
+      headSnapshotOverride: headClean,
+    })
+    expect(asSelectParensAudit.violations.some(
+      (v) => v.kind === "schema-table-still-defined" && v.target === "community_server",
+    )).toBe(true)
+
+    // R3 P2-1: rebuild followed by a second DROP TABLE must NOT stay suppressed by rebuilt.
+    const rebuildThenDropAudit = auditDestructiveMigrations(root, {
+      latestTag: "v26.12.2901",
+      migrationsOverride: [{
+        file: "src/web/migrations/0991d_rebuild_then_drop.sql",
+        sql: `
+          CREATE TABLE __new_community_server (id TEXT PRIMARY KEY, name TEXT NOT NULL, badge TEXT);
+          DROP TABLE community_server;
+          ALTER TABLE __new_community_server RENAME TO community_server;
+          DROP TABLE community_server;
+        `,
+      }],
+      latestTagSnapshotOverride: tagLive,
+      headSnapshotOverride: headClean,
+    })
+    expect(rebuildThenDropAudit.violations.some(
+      (v) => v.kind === "schema-table-still-defined" && v.target === "community_server",
+    )).toBe(true)
+
     // P1-1 + P1-2: drizzle-kit backtick/double/bracket quoted rebuild + subsequent ADD COLUMN in HEAD passes cleanly.
     const headWithNewCol: CodeSnapshot = {
       ref: "HEAD",
@@ -397,6 +452,15 @@ describe("D1 destructive migration vs latest live release tag contract", () => {
             }
           `,
         },
+        {
+          file: "src/api/src/routes/legacy-bracket.ts",
+          source: `
+            import * as schema from "@alook/shared/db"
+            export function queryBracket(db: any) {
+              return db.select().from(schema["communityOldQueue"])
+            }
+          `,
+        },
       ],
     }
 
@@ -412,6 +476,9 @@ describe("D1 destructive migration vs latest live release tag contract", () => {
     )).toBe(true)
     expect(red.violations.some(
       (v) => v.kind === "query-or-sql-table-reference" && v.file === "src/api/src/routes/legacy.ts",
+    )).toBe(true)
+    expect(red.violations.some(
+      (v) => v.kind === "query-or-sql-table-reference" && v.file === "src/api/src/routes/legacy-bracket.ts",
     )).toBe(true)
   })
 

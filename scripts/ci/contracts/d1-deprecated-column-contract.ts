@@ -471,7 +471,8 @@ export function resolveStaticSqlExpr(
     const left = resolveStaticSqlExpr(u.left, visited)
     const right = resolveStaticSqlExpr(u.right, visited)
     if (left !== null && right !== null) return `${left}${right}`
-    return left ?? right
+    if (left !== null || right !== null) return `${left ?? " ? "}${right ?? " ? "}`
+    return null
   }
   if (ts.isIdentifier(u)) {
     if (visited.has(u.text)) return null

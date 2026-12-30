@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import ts from "typescript"
 import {
-  canonicalCallee, collectImportAliases, findCallNodes, findFunctionByName, lineOf, memberAccess,
+  canonicalCallee, collectImportAliases, findCallNodes, findFunctionByName, isReassignedInScope, lineOf, memberAccess,
   objectExprWiresProperty, propName, resolveLexicalDecl, scriptKindFor, stmtAlwaysExits, strLit, unwrap, walkAst,
 } from "./ast-scan-helpers"
 
@@ -35,13 +35,13 @@ type Names = string | readonly string[]
 type Mode = "exit" | "throw" | "call"
 type ScopeSpec = string | { case: string; fn: string } | { cmd: string } | null
 type AdjOpts = {
-  m?: Mode; u?: readonly string[]; min?: number; arg?: string; skip?: readonly string[]; guard?: string
+  m?: Mode; u?: readonly string[]; min?: number; arg?: string; fArg?: string; skip?: readonly string[]; guard?: string
 }
 type Check =
   | { op: "after" | "before"; a: readonly string[]; f: readonly string[]; m: Mode } & AdjOpts
   | { op: "catch"; t: readonly string[]; f: readonly string[]; m: Mode }
   | { op: "wires"; t: readonly string[]; p: readonly string[]; minArgs?: number }
-  | { op: "propExit"; prop: string; after?: string; before?: string }
+  | { op: "propExit"; prop: string; after?: string; before: string }
   | { op: "has"; c?: readonly string[]; p?: readonly string[]; min?: number; wire?: string }
   | { op: "new"; cls: string }
 type Group = readonly [WriteFenceRule, FileKey, ReadonlyArray<readonly [ScopeSpec, readonly Check[]]>]
@@ -59,10 +59,15 @@ function findFirst(root: ts.Node, pred: (n: ts.Node) => boolean): ts.Node | null
   })
   return found
 }
-function calls(root: ts.Node, names: readonly string[], a: Aliases, skipCatch = false, arg?: string) {
+function calls(
+  root: ts.Node, names: readonly string[], a: Aliases,
+  skipCatch = false, arg?: string, skipFn = false,
+) {
   return findCallNodes(root, new Set(names), a).filter((c) => {
-    if (skipCatch) {
-      for (let p = c.parent; p && p !== root; p = p.parent) if (ts.isCatchClause(p)) return false
+    if (skipCatch || skipFn) {
+      for (let p = c.parent; p && p !== root; p = p.parent) {
+        if ((skipCatch && ts.isCatchClause(p)) || (skipFn && ts.isFunctionLike(p))) return false
+      }
     }
     return !arg || c.arguments.some((x) => {
       const u = unwrap(x)
@@ -138,16 +143,19 @@ function isGuardedFenceBlock(stmt: ts.IfStatement, guardCallee: string, a: Alias
   const decl = resolveLexicalDecl(cond, cond.text)
   return Boolean(
     decl?.kind === "var"
+    && !decl.afterUse
+    && ts.isIdentifier(decl.decl.name)
     && decl.decl.initializer
+    && !isReassignedInScope(decl.scope, cond.text)
     && calls(decl.decl.initializer, [guardCallee], a).length > 0,
   )
 }
 function stmtIsFence(
   stmt: ts.Statement, prev: ts.Statement | undefined, names: readonly string[],
-  a: Aliases, mode: Mode, guardCallee?: string,
+  a: Aliases, mode: Mode, guardCallee?: string, fArg?: string, dir?: "after" | "before",
 ): boolean {
   if (mode === "throw") return isDirectThrowCall(stmt, names, a)
-  if (mode === "call") return calls(stmt, names, a, true).length > 0
+  if (mode === "call") return calls(stmt, names, a, true, fArg, true).length > 0
   if (ts.isReturnStatement(stmt) && stmt.expression && calls(stmt.expression, names, a).length > 0) return true
   if (!ts.isIfStatement(stmt)) return false
   if (stmtAlwaysExits(stmt.thenStatement)) {
@@ -157,12 +165,17 @@ function stmtIsFence(
   }
   if (!guardCallee || !isGuardedFenceBlock(stmt, guardCallee, a)) return false
   const inner = (stmt.thenStatement as ts.Block).statements
+  let matched = false
   for (let i = 0; i < inner.length; i += 1) {
     const s = inner[i]!
-    if (stmtIsFence(s, inner[i - 1], names, a, "exit")) return true
+    if (!matched && stmtIsFence(s, inner[i - 1], names, a, "exit")) {
+      if (dir !== "before") return true
+      matched = true
+      continue
+    }
     if (hasFallthroughAwait(s, a)) return false
   }
-  return false
+  return matched
 }
 function hasAdjacentFence(
   anchor: ts.CallExpression, dir: "after" | "before",
@@ -188,10 +201,11 @@ function hasAdjacentFence(
       if (dir === "after" && opts.u) {
         const uHits = calls(s, opts.u, a, true)
         if (uHits.length > 0) {
-          return mode === "call" && calls(s, names, a, true).some((c) => c.getStart() < uHits[0]!.getStart())
+          return mode === "call"
+            && calls(s, names, a, true, opts.fArg, true).some((c) => c.getStart() < uHits[0]!.getStart())
         }
       }
-      if (stmtIsFence(s, ctx.list[j - 1], names, a, mode, opts.guard)) return true
+      if (stmtIsFence(s, ctx.list[j - 1], names, a, mode, opts.guard, opts.fArg, dir)) return true
       if (dir === "after" && varFromCall(s, names, a)) continue
       if (hasFallthroughAwait(s, a, opts.skip)) return false
     }
@@ -200,6 +214,24 @@ function hasAdjacentFence(
     const up = ts.isBlock(owner) && p && ts.isTryStatement(p) && p.tryBlock === owner ? p
       : ts.isBlock(owner) && p && ts.isIfStatement(p) && (p.thenStatement === owner || p.elseStatement === owner)
         && !(dir === "after" && stmtAlwaysExits(owner)) ? p : null
+    ctx = up ? stmtListOf(up) : null
+  }
+  return false
+}
+function hasPrecedingPropExit(beforeCall: ts.CallExpression, prop: string, lo: number, a: Aliases): boolean {
+  for (let ctx = stmtListOf(beforeCall); ctx; ) {
+    for (let j = ctx.list.indexOf(ctx.stmt) - 1; j >= 0; j -= 1) {
+      const s = ctx.list[j]!
+      if (s.getStart() <= lo) return false
+      if (ts.isIfStatement(s) && stmtAlwaysExits(s.thenStatement) && hasProp(s.expression, prop)) return true
+      if (hasFallthroughAwait(s, a)) return false
+    }
+    const owner = ctx.owner
+    const p = ts.isBlock(owner) ? owner.parent : null
+    const up = ts.isBlock(owner) && p
+      && ((ts.isTryStatement(p) && p.tryBlock === owner)
+        || (ts.isIfStatement(p) && (p.thenStatement === owner || p.elseStatement === owner)))
+      ? p : null
     ctx = up ? stmtListOf(up) : null
   }
   return false
@@ -339,7 +371,8 @@ const GROUPS: readonly Group[] = [
     bf("transitionMachineSessionEpoch", "isSupersededBeforeD1"),
     bf("put", "abortIfOfflineSuperseded", { arg: "HANDLE_KEY" }),
     bf("put", "isReadyEpochStillLive", { arg: "HANDLE_KEY", skip: ["abortIfOfflineSuperseded"] }),
-    af("put", "isForceClosed", { arg: "HANDLE_KEY" }), af("put", "delete", { m: "call", arg: "HANDLE_KEY" }),
+    af("put", "isForceClosed", { arg: "HANDLE_KEY" }),
+    af("put", "delete", { m: "call", arg: "HANDLE_KEY", fArg: "HANDLE_KEY" }),
   ]]]],
   [R5, "wsDoPresence", [["syncIdleMachineOwnedBotRuntime", [
     { op: "propExit", prop: "pendingSyncMutationGen", after: "notifyUserOwnedBotRuntime",
@@ -360,10 +393,9 @@ function runCheck(
       && (unwrap(n.expression) as ts.Identifier).text === c.cls)) fail(null, `missing new ${c.cls}()`)
   } else if (c.op === "propExit") {
     const lo = c.after ? (calls(scope, [c.after], a)[0]?.getStart() ?? Infinity) : -1
-    const hi = c.before ? (calls(scope, [c.before], a)[0]?.getStart() ?? -1) : Infinity
-    const ok = findFirst(scope, (n) => ts.isIfStatement(n) && n.getStart() > lo && n.getStart() < hi
-      && stmtAlwaysExits(n.thenStatement) && hasProp(n.expression, c.prop))
-    if (!ok) fail(scope, `missing if-exit on .${c.prop}`)
+    const beforeHits = calls(scope, [c.before], a)
+    const ok = beforeHits.length > 0 && beforeHits.every((h) => hasPrecedingPropExit(h, c.prop, lo, a))
+    if (!ok) fail(beforeHits[0] ?? scope, `missing if-exit on .${c.prop}`)
   } else if (c.op === "has") {
     const cOk = (c.c ?? []).every((k) => {
       const h = calls(scope, [k], a)
