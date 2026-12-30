@@ -30,7 +30,7 @@ import {
   startPageOpenPointerDownTimer,
   startPageOpenTimer,
 } from "./open-artifact-lazy"
-import { isPrimaryUnmodifiedPointerDown } from "@/lib/perf/pointerdown-timer"
+import { isPrimaryUnmodifiedPointerDown } from "@/lib/analytics-foundation"
 import styles from "./open-artifact-card.module.css"
 
 function PageFallbackSvg() {

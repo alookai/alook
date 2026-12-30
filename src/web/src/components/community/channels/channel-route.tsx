@@ -5,7 +5,7 @@ import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { ViewRecovery } from "@/lib/view-recovery"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ComponentProps, type RefObject } from "react"
 import { useSearchParams } from "next/navigation"
-import { startAnalyticsTimer } from "@/lib/analytics-foundation"
+import { startThreadOpenTimer } from "@/lib/community/navigation/channel-switch-telemetry"
 import { toastApiError } from "@/lib/api/client"
 import { ChannelHeaderSkeleton, type ChannelNotifLevel } from "@/components/community/channels/channel-header"
 import { TextChannelSurface } from "@/components/community/channels/text-channel-surface"
@@ -202,14 +202,7 @@ function ChannelRouteFrame(target: RouteTarget) {
   const resolvingLayout = routeModel.routeLifecycle === "pending" && routeModel.skeletonSubtype === "unknown" && !routeModel.metadataError
   const navigationRef = useLatestRef(navigation)
   const enterThread = useCallback((id: string) => {
-    if (id !== channelId) {
-      startAnalyticsTimer("nav", "thread.open", {
-        surface: "open",
-        preserve: "create",
-        preservePointerDown: true,
-        matchId: id,
-      })
-    }
+    if (id !== channelId) startThreadOpenTimer(id, { preserve: "create" })
     const href = channelHref(serverParam, id)
     if (focusedDesktop) { openInTab?.(href, { activate: true }); return }
     navigationRef.current.push(href)

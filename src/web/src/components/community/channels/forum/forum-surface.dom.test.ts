@@ -208,7 +208,6 @@ it("does not steal active nav timer while keep-alive hidden and finishes nav whe
       ["operation", "channel.switch", "forum", "ok"],
       ["operation", "ui.span.render", "channel.switch", "ok"],
       ["operation", "ui.span.paint_gpu", "channel.switch", "ok"],
-      ["operation", "ui.span.ui_paint", "channel.switch", "ok"],
     ])
     expect(finishAnalyticsTimer("nav")).toBe(false)
     rendered.unmount()

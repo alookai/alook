@@ -7,7 +7,7 @@ import { memo, useCallback, useContext, useMemo, useRef, useState } from "react"
 import { QueryClientContext } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import type { BotCloneSummary } from "@alook/shared"
-import { startAnalyticsTimer } from "@/lib/analytics-foundation"
+import { startThreadOpenTimer } from "@/lib/community/navigation/channel-switch-telemetry"
 import { toastApiError } from "@/lib/api/client"
 import { isAbortError } from "@/lib/errors"
 import { useDeleteChannel } from "@/hooks/community/mutations/channels"
@@ -478,12 +478,7 @@ export const DmSidebar = memo(function DmSidebar({
     return { childThreadsByParent: threads, unreadChildIdsByParent: unreads }
   }, [dmAttentionScopes, dmChildThreads])
   const handleOpenSidechat = useCallback((id: string) => {
-    startAnalyticsTimer("nav", "thread.open", {
-      surface: "open",
-      preserve: "create",
-      preservePointerDown: true,
-      matchId: id,
-    })
+    startThreadOpenTimer(id, { preserve: "create" })
     onPickDm(id)
   }, [onPickDm])
   useSkeletonRevealMotion({ ref: listContentRef, loading: Boolean(loading && dms.length === 0) })

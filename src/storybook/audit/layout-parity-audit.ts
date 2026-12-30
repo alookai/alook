@@ -45,20 +45,19 @@ function hasVisibleBackground(bg: string): boolean {
   return rgba ? Number.parseFloat(rgba[1]!) > 0.01 : true
 }
 
+function measureNodeRangeRect(node: Node): DOMRect {
+  const range = document.createRange()
+  range.selectNodeContents(node)
+  return range.getBoundingClientRect()
+}
+
 function measureTextBottom(el: HTMLElement): number | null {
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-  let node: Node | null = walker.nextNode()
   let bottom: number | null = null
-  while (node) {
-    if ((node.textContent ?? "").trim().length > 0) {
-      const range = document.createRange()
-      range.selectNodeContents(node)
-      const rect = range.getBoundingClientRect()
-      if (rect.width > 0 && rect.height > 0) {
-        bottom = bottom === null ? rect.bottom : Math.max(bottom, rect.bottom)
-      }
-    }
-    node = walker.nextNode()
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!(node.textContent ?? "").trim()) continue
+    const rect = measureNodeRangeRect(node)
+    if (rect.width > 0 && rect.height > 0) bottom = bottom === null ? rect.bottom : Math.max(bottom, rect.bottom)
   }
   return bottom
 }
@@ -81,28 +80,33 @@ function inspectRowState(row: HTMLElement): { stacked: boolean; axis: "row" | "c
   }
 }
 
+function findSettingRowForLabel(label: HTMLElement, stopAt: AuditRoot): HTMLElement | null {
+  let cursor = label.parentElement
+  for (let hops = 0; cursor && cursor !== stopAt && cursor !== document.body && hops < 4; hops += 1) {
+    if (inspectRowState(cursor)) return cursor
+    cursor = cursor.parentElement
+  }
+  return null
+}
+
 export function checkGroupResponsiveParity(root: AuditRoot, stage: string): LayoutParityViolation[] {
   const violations: LayoutParityViolation[] = []
   const seenGroups = new Set<HTMLElement>()
-
   for (const auditRoot of collectAuditRoots(root)) {
     const candidates = new Set<HTMLElement>(
       auditRoot.querySelectorAll<HTMLElement>('[data-slot$="-settings-group"], [data-responsive-parity-group]'),
     )
     for (const label of auditRoot.querySelectorAll<HTMLElement>('[data-slot="label"]')) {
-      const group = label.closest<HTMLElement>("div, li, fieldset")?.parentElement
+      const group = findSettingRowForLabel(label, auditRoot)?.parentElement
       if (group instanceof HTMLElement && group.children.length >= 2) candidates.add(group)
     }
-
     for (const group of candidates) {
       if (seenGroups.has(group) || !isElementVisible(group)) continue
       seenGroups.add(group)
-      const rowStates: Array<{ stacked: boolean; axis: "row" | "column" }> = []
-      for (const child of Array.from(group.children)) {
-        if (!(child instanceof HTMLElement)) continue
-        const state = inspectRowState(child)
-        if (state) rowStates.push(state)
-      }
+      const rowStates = Array.from(group.children)
+        .filter((child): child is HTMLElement => child instanceof HTMLElement)
+        .map((child) => inspectRowState(child))
+        .filter((state): state is { stacked: boolean; axis: "row" | "column" } => state !== null)
       if (rowStates.length < 2) continue
       const stackedCount = rowStates.filter((r) => r.stacked).length
       const columnCount = rowStates.filter((r) => r.axis === "column").length
@@ -145,27 +149,34 @@ export function checkTabsTriggerInlineCountBaseline(root: AuditRoot, stage: stri
       for (const countEl of countCandidates) {
         const parent = countEl.parentElement
         if (!parent || !trigger.contains(parent)) continue
-        const labelEl = Array.from(parent.children).find((sibling): sibling is HTMLElement => (
-          sibling instanceof HTMLElement
-          && sibling !== countEl
-          && isElementVisible(sibling)
-          && (sibling.textContent ?? "").trim().length > 0
-          && !NUMERIC_COUNT_RE.test((sibling.textContent ?? "").trim())
+        const isLabelText = (raw: string | null) => {
+          const t = (raw ?? "").trim()
+          return t.length > 0 && !NUMERIC_COUNT_RE.test(t)
+        }
+        const labelEl = Array.from(parent.children).find((s): s is HTMLElement => (
+          s instanceof HTMLElement && s !== countEl && isElementVisible(s) && isLabelText(s.textContent)
         ))
-        if (!labelEl) continue
+        const labelTextNode = labelEl
+          ? null
+          : Array.from(parent.childNodes).find((n) => (
+            n.nodeType === Node.TEXT_NODE && isLabelText(n.textContent)
+          )) ?? null
+        if (!labelEl && !labelTextNode) continue
 
-        const labelFontPx = parsePx(getComputedStyle(labelEl).fontSize)
+        const labelFontPx = parsePx(getComputedStyle(labelEl ?? parent).fontSize)
         const countFontPx = parsePx(getComputedStyle(countEl).fontSize)
         if (Math.abs(labelFontPx - countFontPx) < 0.5) continue
 
-        const labelRect = labelEl.getBoundingClientRect()
+        const labelRect = labelEl ? labelEl.getBoundingClientRect() : measureNodeRangeRect(labelTextNode!)
+        const labelBottom = labelEl
+          ? measureTextBottom(labelEl)
+          : labelRect.width > 0 && labelRect.height > 0 ? labelRect.bottom : null
         const countRect = countEl.getBoundingClientRect()
         if (Math.abs(labelRect.top - countRect.top) >= Math.max(labelRect.height, countRect.height)) continue
 
         const parentStyle = getComputedStyle(parent)
         if (parentStyle.display.includes("flex") && parentStyle.alignItems === "baseline") continue
 
-        const labelBottom = measureTextBottom(labelEl)
         const countBottom = measureTextBottom(countEl)
         const baselineDelta = labelBottom !== null && countBottom !== null
           ? Math.abs(labelBottom - countBottom)

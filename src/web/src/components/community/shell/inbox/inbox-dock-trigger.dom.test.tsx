@@ -261,19 +261,22 @@ describe("selectInboxPinnedDms", () => {
 
   it("prefetches the lazy Inbox chunk on pointer enter, pointer down, touch start, and focus", () => {
     const onPrefetch = vi.fn()
+    const onOpenPointerDown = vi.fn()
     const view = render(
       <InboxDockTrigger
         breakpoint="desktop"
         hasUnread={false}
         onPrefetch={onPrefetch}
+        onOpenPointerDown={onOpenPointerDown}
       />,
     )
     const trigger = view.getByTestId(tid.inboxTrigger)
     fireEvent.pointerEnter(trigger)
-    fireEvent.pointerDown(trigger)
+    fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" })
     fireEvent.touchStart(trigger)
     fireEvent.focus(trigger)
     expect(onPrefetch).toHaveBeenCalledTimes(4)
+    expect(onOpenPointerDown).toHaveBeenCalledTimes(1)
   })
 
   it("opens on desktop primary pointerDown without click double-toggle, preserving keyboard/mobile", async () => {

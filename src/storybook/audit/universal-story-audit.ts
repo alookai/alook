@@ -372,34 +372,21 @@ export function checkActionBarBounds(
     if (!wrapper || !isElementVisible(wrapper)) continue
     const barRect = bar.getBoundingClientRect()
     const wrapperRect = wrapper.getBoundingClientRect()
-    if (barRect.height <= 0.5 || barRect.width <= 0.5) {
+    const reason = barRect.height <= 0.5 || barRect.width <= 0.5
+      ? "clipped-zero-height"
+      : barRect.top < wrapperRect.top - 1
+        ? "above-wrapper"
+        : barRect.bottom > wrapperRect.bottom + 1
+          ? "below-wrapper"
+          : null
+    if (reason) {
       violations.push({
         stage,
         barTop: Math.round(barRect.top * 10) / 10,
         barBottom: Math.round(barRect.bottom * 10) / 10,
         wrapperTop: Math.round(wrapperRect.top * 10) / 10,
         wrapperBottom: Math.round(wrapperRect.bottom * 10) / 10,
-        reason: "clipped-zero-height",
-      })
-      continue
-    }
-    if (barRect.top < wrapperRect.top - 1) {
-      violations.push({
-        stage,
-        barTop: Math.round(barRect.top * 10) / 10,
-        barBottom: Math.round(barRect.bottom * 10) / 10,
-        wrapperTop: Math.round(wrapperRect.top * 10) / 10,
-        wrapperBottom: Math.round(wrapperRect.bottom * 10) / 10,
-        reason: "above-wrapper",
-      })
-    } else if (barRect.bottom > wrapperRect.bottom + 1) {
-      violations.push({
-        stage,
-        barTop: Math.round(barRect.top * 10) / 10,
-        barBottom: Math.round(barRect.bottom * 10) / 10,
-        wrapperTop: Math.round(wrapperRect.top * 10) / 10,
-        wrapperBottom: Math.round(wrapperRect.bottom * 10) / 10,
-        reason: "below-wrapper",
+        reason,
       })
     }
   }

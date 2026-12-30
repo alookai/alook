@@ -419,7 +419,6 @@ describe("analytics-foundation client SDK", () => {
     expect(events.filter((e) => String(e.name).startsWith("ui.span.")).map((e) => e.name)).toEqual([
       "ui.span.render",
       "ui.span.paint_gpu",
-      "ui.span.ui_paint",
     ])
     expect(Number(primaryEvents[0]?.durationMs)).toBeGreaterThanOrEqual(76)
     expect(primaryEvents[0]?.value).toBe(18)
@@ -487,7 +486,6 @@ describe("analytics-foundation client SDK", () => {
       ["ui.span.fetch", "page.open", "fetch"],
       ["ui.span.render", "page.open", "render"],
       ["ui.span.paint_gpu", "page.open", "paint_gpu"],
-      ["ui.span.ui_paint", "page.open", "ui_paint"],
     ])
     for (const evt of payload.events) {
       expect(parseAnalyticsEvent(evt)).not.toBeNull()
@@ -499,10 +497,8 @@ describe("analytics-foundation client SDK", () => {
     expect(Number(payload.events[3]?.durationMs)).toBeGreaterThanOrEqual(0)
     expect(Number(payload.events[4]?.durationMs)).toBeGreaterThanOrEqual(42)
     expect(payload.events[4]?.value).toBe(27)
-    expect(Number(payload.events[5]?.durationMs)).toBeGreaterThanOrEqual(42)
-    expect(payload.events[5]?.value).toBe(27)
 
-    // Warm open (no cold chunk/fetch) also emits render + paint_gpu + ui_paint spans.
+    // Warm open (no cold chunk/fetch) also emits render + paint_gpu spans.
     sendBeaconMock.mockClear()
     startAnalyticsTimer("channel.switch", "channel.switch", { surface: "channel", target: "warm", matchId: "ch_warm" })
     vi.advanceTimersByTime(12)
@@ -515,11 +511,27 @@ describe("analytics-foundation client SDK", () => {
       ["channel.switch", "channel", "warm"],
       ["ui.span.render", "channel.switch", "render"],
       ["ui.span.paint_gpu", "channel.switch", "paint_gpu"],
-      ["ui.span.ui_paint", "channel.switch", "ui_paint"],
     ])
     expect(Number(warmPayload.events[1]?.durationMs)).toBeGreaterThanOrEqual(12)
     expect(Number(warmPayload.events[2]?.durationMs)).toBeGreaterThanOrEqual(33)
     expect(warmPayload.events[2]?.value).toBe(19)
+
+    // WebKit/Safari UA sends plain UTF-8 string via sendBeacon (never Blob) to avoid unload 0-byte 400s.
+    sendBeaconMock.mockClear()
+    const prevUa = Object.getOwnPropertyDescriptor(navigator, "userAgent")
+    Object.defineProperty(navigator, "userAgent", {
+      configurable: true,
+      value: "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1",
+    })
+    try {
+      trackAnalyticsEvent({ kind: "interaction", name: "ui.click", surface: "webkit", target: "save" })
+      flushAnalyticsEvents()
+      expect(typeof sendBeaconMock.mock.calls[0]?.[1]).toBe("string")
+      const wkPayload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+      expect(wkPayload.events[0]).toMatchObject({ name: "ui.click", surface: "webkit" })
+    } finally {
+      if (prevUa) Object.defineProperty(navigator, "userAgent", prevUa)
+    }
 
     // rAF 2 throw falls back to frame1At without losing the event.
     sendBeaconMock.mockClear()

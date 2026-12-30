@@ -141,18 +141,16 @@ describe("inbox-open-telemetry", () => {
       durationMs: 118,
       value: 102,
     })
-    // Warm open emits render + paint_gpu + ui_paint; error open emits 0 spans; cold_messages emits fetch + render + paint_gpu + ui_paint.
+    // Warm open emits render + paint_gpu; error open emits 0 spans; cold_messages emits fetch + render + paint_gpu.
     expect(events.map((event) => [event.name, event.surface, event.target])).toEqual([
       ["inbox.open", "desktop", "warm"],
       ["ui.span.render", "inbox.open", "render"],
       ["ui.span.paint_gpu", "inbox.open", "paint_gpu"],
-      ["ui.span.ui_paint", "inbox.open", "ui_paint"],
       ["inbox.open", "mobile", "cold_chunk"],
       ["inbox.open", "desktop", "cold_messages"],
       ["ui.span.fetch", "inbox.open", "fetch"],
       ["ui.span.render", "inbox.open", "render"],
       ["ui.span.paint_gpu", "inbox.open", "paint_gpu"],
-      ["ui.span.ui_paint", "inbox.open", "ui_paint"],
     ])
     for (const event of events) {
       expect(Object.keys(event).sort()).not.toContain("channelId")
@@ -306,13 +304,25 @@ describe("inbox-open-telemetry", () => {
       ["ui.span.fetch", "inbox.open", "fetch"],
       ["ui.span.render", "inbox.open", "render"],
       ["ui.span.paint_gpu", "inbox.open", "paint_gpu"],
-      ["ui.span.ui_paint", "inbox.open", "ui_paint"],
     ])
     expect(events[0]).toMatchObject({
       name: "inbox.open",
       target: "cold_chunk",
       value: 138,
     })
+
+    // pointerdown start is preserved when onOpenChange(true) claims inbox.open shortly afterward.
+    payloads.length = 0
+    now = 1_000
+    const pdToken = beginInboxOpenTelemetry("mobile", false, { pointerDown: true })
+    now = 1_045
+    const claimedToken = beginInboxOpenTelemetry("mobile", false)
+    expect(claimedToken).toBe(pdToken)
+    now = 1_090
+    expect(completeInboxOpenTelemetry("ok")).toBe(true)
+    flushAnalyticsEvents()
+    const pdEvents = payloads.flatMap((batch) => batch.events)
+    expect(pdEvents[0]).toMatchObject({ name: "inbox.open", surface: "mobile", target: "warm", durationMs: 90 })
   })
 
   it("drives open completion, terminal incomplete settle, unmount cancel, and cold_messages via hooks", () => {

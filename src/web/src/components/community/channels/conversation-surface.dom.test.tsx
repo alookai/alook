@@ -338,7 +338,6 @@ describe("ConversationSurface", () => {
         ["operation", "thread.open", "open", "ok"],
         ["operation", "ui.span.render", "thread.open", "ok"],
         ["operation", "ui.span.paint_gpu", "thread.open", "ok"],
-        ["operation", "ui.span.ui_paint", "thread.open", "ok"],
       ])
       expect(finishAnalyticsTimer("nav", { matchId: "th_child" })).toBe(false)
       view.unmount()
@@ -387,7 +386,6 @@ describe("ConversationSurface", () => {
         ["operation", "inbox.jump", "inbox", "ok"],
         ["operation", "ui.span.render", "inbox.jump", "ok"],
         ["operation", "ui.span.paint_gpu", "inbox.jump", "ok"],
-        ["operation", "ui.span.ui_paint", "inbox.jump", "ok"],
       ])
       expect(finishAnalyticsTimer("nav", { matchId: "ch_same" })).toBe(false)
       sameView.unmount()

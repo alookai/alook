@@ -35,7 +35,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaRoot, ScrollAreaViewport, ScrollAreaContent, ScrollBar } from "@/components/ui/scroll-area"
 import { useDms } from "@/hooks/community/use-dms"
-import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
+import { useAnalyticsOpenTimer, useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import { useDeferredOptionScroll, useProgressiveRenderLimit } from "@/hooks/use-deferred-mount"
 import { useSlidingListIndicator } from "@/hooks/use-sliding-list-indicator"
 import { useChannelRefDirectory } from "@/hooks/community/use-channel-ref-directory"
@@ -345,12 +345,29 @@ function QuickSwitcherPaletteBody({
   )
 
   useSlidingListIndicator(listboxRef, indicatorRef, optionNodesRef, activeItem?.id, visibleResultsKey)
+  useAnalyticsOpenTimer("search.query", true)
   useFinishAnalyticsTimerOnPaint(
     "search.query",
     isFilteredQuery && querySeq > 0,
     String(querySeq),
     { matchId: String(querySeq) },
   )
+
+  const recordSearchQueryChange = useCallback((nextValue: string) => {
+    if (nextValue.trim().length > 0) {
+      setQuerySeq((prev) => {
+        const nextSeq = prev + 1
+        startAnalyticsTimer("search.query", "search.query", {
+          surface: "quick_switcher",
+          target: "warm",
+          matchId: String(nextSeq),
+        })
+        return nextSeq
+      })
+    } else {
+      cancelAnalyticsTimer("search.query")
+    }
+  }, [])
 
   const registerOptionNode = useCallback((id: string, node: HTMLElement | null) => {
     if (node) optionNodesRef.current.set(id, node)
@@ -377,15 +394,15 @@ function QuickSwitcherPaletteBody({
   }, [])
 
   const applyPrefix = useCallback((prefix: string) => {
-    setQuery((prev) => {
-      const stripped = prev.replace(/^[/#@]\s*/, "")
-      return `${prefix}${stripped}`
-    })
+    const stripped = query.replace(/^[/#@]\s*/, "")
+    const nextValue = `${prefix}${stripped}`
+    setQuery(nextValue)
+    recordSearchQueryChange(nextValue)
     setActiveIndex(0)
     setNavigatingList(false)
     setInputFocused(true)
     inputRef.current?.focus()
-  }, [inputRef])
+  }, [inputRef, query, recordSearchQueryChange])
 
   return (
     <>
@@ -422,17 +439,7 @@ function QuickSwitcherPaletteBody({
             onChange={(event) => {
               const nextValue = event.target.value
               setQuery(nextValue)
-              if (nextValue.trim().length > 0) {
-                const nextSeq = querySeq + 1
-                setQuerySeq(nextSeq)
-                startAnalyticsTimer("search.query", "search.query", {
-                  surface: "quick_switcher",
-                  target: "warm",
-                  matchId: String(nextSeq),
-                })
-              } else {
-                cancelAnalyticsTimer("search.query")
-              }
+              recordSearchQueryChange(nextValue)
               setActiveIndex(0)
               setNavigatingList(false)
             }}

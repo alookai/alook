@@ -8,8 +8,11 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type ForwardedRef,
 } from "react"
+import { cancelAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
+import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import { useEditor, type Editor, type JSONContent } from "@tiptap/react"
 import { DOMParser as PMDOMParser } from "@tiptap/pm/model"
 import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
@@ -150,6 +153,7 @@ export function useComposerController(
   } = attachments
 
   const latestSnapshot = useMemo(() => ({
+    context,
     hoverCapable,
     isForumThreadBody,
     enterKeyHint,
@@ -171,6 +175,7 @@ export function useComposerController(
   }), [
     addPendingFiles,
     awaitPendingFiles,
+    context,
     enterKeyHint,
     hideAttach,
     hoverCapable,
@@ -613,6 +618,8 @@ export function useComposerController(
     () => { const current = protocol.get(); return `${current.generation}:${current.scopeVersion}` },
   ), [editor, protocol, scope, suppressSuggestions])
   useLayoutEffect(() => () => pickerKeyboard.retire(), [active, pickerKeyboard])
+  const [optimisticSendSeq, setOptimisticSendSeq] = useState(0)
+  useFinishAnalyticsTimerOnPaint("message.send_optimistic", optimisticSendSeq > 0, String(optimisticSendSeq))
 
   const send = useCallback(() => {
     pickerKeyboard.retire()
@@ -628,12 +635,32 @@ export function useComposerController(
       return state.active && state.generation === generation && state.scopeVersion === scopeVersion
     }
     void (async () => {
+      let optimisticKey: "message.send_optimistic" | "inbox.reply_optimistic" | null = null
+      let optimisticToken = 0
+      const cancelOptimistic = () => {
+        if (optimisticKey && optimisticToken) cancelAnalyticsTimer(optimisticKey, optimisticToken)
+        optimisticToken = 0
+      }
       try {
         if (!isCurrent()) return
         const preparedFiles = await latestRef.current.awaitPendingFiles()
         if (!isCurrent()) return
         const sendable = hasSendableContent(targetEditor.state.doc)
         if (!sendable && preparedFiles.length === 0) return
+        const isInboxReply = protocol.get().draftKey?.startsWith("inbox/") === true
+        if (isInboxReply) {
+          optimisticKey = "inbox.reply_optimistic"
+          optimisticToken = startAnalyticsTimer(optimisticKey, optimisticKey, {
+            surface: "inbox",
+            target: preparedFiles.length > 0 ? "media" : "text",
+          })
+        } else if (latestRef.current.sendContract === "accepted") {
+          optimisticKey = "message.send_optimistic"
+          optimisticToken = startAnalyticsTimer(optimisticKey, optimisticKey, {
+            surface: latestRef.current.context === "dm" ? "dm" : "channel",
+            target: preparedFiles.length > 0 ? "media" : "text",
+          })
+        }
         triggerMobileHaptic("light")
         const markdown = sendable ? serializeComposerDocument(targetEditor).trim() : ""
         const nonQuoteMarkdown = sendable ? serializeComposerTextWithoutQuotes(targetEditor) : ""
@@ -660,13 +687,19 @@ export function useComposerController(
           const acceptedResult = meta
             ? acceptSend?.(markdown, payload, mentionType, meta)
             : acceptSend?.(markdown, payload, mentionType)
-          if (!acceptedResult) return
+          if (!acceptedResult) {
+            cancelOptimistic()
+            return
+          }
         } else if (meta) {
           await deferredSubmit?.(markdown, payload, mentionType, meta)
         } else {
           await deferredSubmit?.(markdown, payload, mentionType)
         }
-        if (!isCurrent() || forumMode) return
+        if (!isCurrent() || forumMode) {
+          cancelOptimistic()
+          return
+        }
         if (markdown) emitThemeInteraction({ type: "message_sent", text: markdown })
         const accepted = contract === "accepted"
         if (accepted) clearTypingTimer()
@@ -680,7 +713,12 @@ export function useComposerController(
         latestRef.current.transferPendingFiles()
         protocol.setState((state) => ({ ...state, nextLongPasteIndex: 1 }))
         resetPopups()
+        if (accepted && !isInboxReply && optimisticToken) {
+          setOptimisticSendSeq((n) => n + 1)
+          optimisticToken = 0
+        }
       } catch {
+        cancelOptimistic()
         // Keep draft intact and unlock single-flight gate in finally.
       } finally {
         sendInFlightRef.current = false

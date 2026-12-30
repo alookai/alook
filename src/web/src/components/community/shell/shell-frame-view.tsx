@@ -280,11 +280,13 @@ export function ShellFrameView({
       open={inboxActive}
       opening={inboxOpening}
       onPrefetch={inbox.onPrefetch}
+      onOpenPointerDown={inbox.onOpenPointerDown}
       onOpenChange={onUserBarInboxOpenChange}
     />
   ), [
     breakpoint,
     inbox.hasUnread,
+    inbox.onOpenPointerDown,
     inbox.onPrefetch,
     inbox.todoCount,
     inbox.unreadCount,

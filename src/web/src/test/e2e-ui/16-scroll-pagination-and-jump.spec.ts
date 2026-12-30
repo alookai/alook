@@ -196,7 +196,8 @@ test("scrolling past window cap then returning to physical bottom with tall mess
   await waitForCommittedGeometry(scroller)
 
   // Scroll upward past MAX_MESSAGE_WINDOW_PAGES (8) until the newest page is evicted and Jump to present appears.
-  // Drive authentic wheel intent alongside scrollTop jumps so useNeighborhoodPageTrigger's bidirectional eviction fence never deadlocks.
+  // Drive authentic wheel intent alongside scrollTop jumps so useNeighborhoodPageTrigger's
+  // bidirectional eviction fence never deadlocks.
   const jumpButton = page.getByRole("button", { name: "Jump to present", exact: true })
   await scroller.hover()
   for (let step = 0; step < 30; step += 1) {

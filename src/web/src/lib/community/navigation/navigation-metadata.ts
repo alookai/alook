@@ -7,7 +7,8 @@ import { channelMembershipKey } from "@/lib/community-db/schema"
 import { resolveCommunityModulePlan } from "./community-route"
 import { parsePositiveSeqParam } from "../messages/messages"
 import { systemNotificationHref } from "../notifications/system-notification-route"
-import { isPrimaryUnmodifiedPointerDown, startPointerDownAnalyticsTimer } from "@/lib/perf/pointerdown-timer"
+import { isPrimaryUnmodifiedPointerDown } from "@/lib/analytics-foundation"
+import { startThreadOpenTimer } from "./channel-switch-telemetry"
 
 function isGroupDmSideThreadRow(
   registry: NonNullable<ReturnType<typeof getCommunityDbRegistry>>,
@@ -119,7 +120,7 @@ export function threadWarmProps(
           defaultPrevented: Boolean(event.defaultPrevented),
         })
       ) {
-        startPointerDownAnalyticsTimer("nav", "thread.open", { surface: "open", matchId: threadId })
+        startThreadOpenTimer(threadId, { pointerDown: true })
       }
     },
   }

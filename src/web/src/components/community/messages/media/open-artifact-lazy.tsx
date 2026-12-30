@@ -6,8 +6,7 @@ import {
 } from "@/components/community/pages/alook-doc-sheet-lazy"
 import { isAlookSlidesSheetSurfaceLoaded } from "@/components/community/pages/alook-slides-sheet-lazy"
 import { isAlookDashboardSheetSurfaceLoaded } from "@/components/community/pages/alook-dashboard-sheet-lazy"
-import { startAnalyticsTimer } from "@/lib/analytics-foundation"
-import { startPointerDownAnalyticsTimer } from "@/lib/perf/pointerdown-timer"
+import { startAnalyticsTimer, startPointerDownAnalyticsTimer } from "@/lib/analytics-foundation"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 
 const openArtifactSheetLazy = createPreloadableLazy(

@@ -4,7 +4,9 @@ import { useEffect } from "react"
 import {
   analyticsNowMs,
   cancelAnalyticsTimer,
+  peekAnalyticsTimerToken,
   startAnalyticsTimer,
+  startPointerDownAnalyticsTimer,
 } from "@/lib/analytics-foundation"
 
 export type InboxOpenSurface = "desktop" | "mobile"
@@ -21,6 +23,7 @@ export type ActiveInboxOpen = {
   lastFrameAt: number
   completing: boolean
   samplersAttached: boolean
+  pointerDown?: boolean
   cleanup: (() => void) | null
 }
 
@@ -44,12 +47,28 @@ export function cancelInboxOpenTelemetry(): void {
   cancelAnalyticsTimer(INBOX_OPEN_TIMER_KEY, entry.token)
 }
 
-export function beginInboxOpenTelemetry(surface: InboxOpenSurface, coldChunk: boolean): number {
+export function beginInboxOpenTelemetry(
+  surface: InboxOpenSurface,
+  coldChunk: boolean,
+  options?: { pointerDown?: boolean },
+): number {
+  const target = coldChunk ? "cold_chunk" : "warm"
+  if (!options?.pointerDown && activeOpen?.pointerDown && !activeOpen.completing) {
+    if (peekAnalyticsTimerToken(INBOX_OPEN_TIMER_KEY) === activeOpen.token) {
+      startAnalyticsTimer(INBOX_OPEN_TIMER_KEY, EVENT_NAME, {
+        surface,
+        target,
+        preservePointerDown: true,
+      })
+      activeOpen.pointerDown = false
+      activeOpen.coldChunk = coldChunk
+      return activeOpen.token
+    }
+  }
   if (activeOpen) cancelInboxOpenTelemetry()
-  const token = startAnalyticsTimer(INBOX_OPEN_TIMER_KEY, EVENT_NAME, {
-    surface,
-    target: coldChunk ? "cold_chunk" : "warm",
-  })
+  const token = options?.pointerDown
+    ? startPointerDownAnalyticsTimer(INBOX_OPEN_TIMER_KEY, EVENT_NAME, { surface, target })
+    : startAnalyticsTimer(INBOX_OPEN_TIMER_KEY, EVENT_NAME, { surface, target })
   if (!token) return 0
   const now = analyticsNowMs()
   activeOpen = {
@@ -61,6 +80,7 @@ export function beginInboxOpenTelemetry(surface: InboxOpenSurface, coldChunk: bo
     lastFrameAt: now,
     completing: false,
     samplersAttached: false,
+    pointerDown: options?.pointerDown,
     cleanup: null,
   }
   return token

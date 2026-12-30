@@ -286,20 +286,33 @@ describe("native context Query ownership", () => {
     view.unmount()
   })
 
-  it("finishes anchor.jump timer after double-rAF centering and cancels it on close", async () => {
-    const target = message("ctx_timer")
-    load.mockResolvedValueOnce(messageReadPageFixture({ messages: [target] }))
-    startAnalyticsTimer("anchor.jump", "anchor.jump", { surface: "channel", target: "context_sheet" })
-    expect(peekAnalyticsTimerToken("anchor.jump")).toBeGreaterThan(0)
+  it("finishes anchor.jump timer with fetch/render/paint_gpu spans after double-rAF and cancels on close", async () => {
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const analytics = captureAnalyticsBeaconEvents()
+    try {
+      const target = message("ctx_timer")
+      load.mockResolvedValueOnce(messageReadPageFixture({ messages: [target] }))
+      startAnalyticsTimer("anchor.jump", "anchor.jump", { surface: "channel", target: "context_sheet" })
+      expect(peekAnalyticsTimerToken("anchor.jump")).toBeGreaterThan(0)
 
-    const view = mount("ctx_timer")
-    await waitFor(() => expect(view.getByText("Body ctx_timer")).toBeInTheDocument())
-    await waitFor(() => expect(peekAnalyticsTimerToken("anchor.jump")).toBe(0))
+      const view = mount("ctx_timer")
+      await waitFor(() => expect(view.getByText("Body ctx_timer")).toBeInTheDocument())
+      await waitFor(() => expect(peekAnalyticsTimerToken("anchor.jump")).toBe(0))
+      const events = await analytics.flushAndRead()
+      expect(events.map((e) => [e.name, e.surface, e.target])).toEqual([
+        ["anchor.jump", "channel", "context_sheet"],
+        ["ui.span.fetch", "anchor.jump", "fetch"],
+        ["ui.span.render", "anchor.jump", "render"],
+        ["ui.span.paint_gpu", "anchor.jump", "paint_gpu"],
+      ])
 
-    startAnalyticsTimer("anchor.jump", "anchor.jump", { surface: "channel", target: "context_sheet" })
-    expect(peekAnalyticsTimerToken("anchor.jump")).toBeGreaterThan(0)
-    view.rerender(sheet("ctx_timer", false))
-    expect(peekAnalyticsTimerToken("anchor.jump")).toBe(0)
-    view.unmount()
+      startAnalyticsTimer("anchor.jump", "anchor.jump", { surface: "channel", target: "context_sheet" })
+      expect(peekAnalyticsTimerToken("anchor.jump")).toBeGreaterThan(0)
+      view.rerender(sheet("ctx_timer", false))
+      expect(peekAnalyticsTimerToken("anchor.jump")).toBe(0)
+      view.unmount()
+    } finally {
+      analytics.restore()
+    }
   })
 })

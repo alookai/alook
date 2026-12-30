@@ -2,12 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { parseAnalyticsEvent } from "@alook/shared/analytics"
 import {
   finishAnalyticsTimer,
+  isPrimaryUnmodifiedPointerDown,
   peekAnalyticsTimerToken,
   startAnalyticsTimer,
+  startPointerDownAnalyticsTimer,
 } from "@/lib/analytics-foundation"
 import {
   startChannelSwitchPointerDownTimer,
   startChannelSwitchTimer,
+  startThreadOpenTimer,
 } from "@/lib/community/navigation/channel-switch-telemetry"
 import { threadWarmProps } from "@/lib/community/navigation/navigation-metadata"
 import { createSuggestionBridge } from "@/lib/community/messages/suggestion-bridge"
@@ -16,12 +19,9 @@ import {
   startPageOpenTimer,
 } from "@/components/community/messages/media/open-artifact-lazy"
 import { CommunityNavigationLink } from "@/components/community/shell/community-navigation-link"
+import { InboxInlineReply } from "@/components/community/shell/inbox/inbox-inline-reply"
 import { captureAnalyticsBeaconEvents, stubFakeRafQueue } from "@/test/analytics-test-helpers"
-import { fireEvent, render } from "@/test/react-dom-harness"
-import {
-  isPrimaryUnmodifiedPointerDown,
-  startPointerDownAnalyticsTimer,
-} from "./pointerdown-timer"
+import { act, fireEvent, render } from "@/test/react-dom-harness"
 
 describe("pointerdown-timer", () => {
   let analytics: ReturnType<typeof captureAnalyticsBeaconEvents>
@@ -77,8 +77,9 @@ describe("pointerdown-timer", () => {
     expect(token).toBeGreaterThan(0)
     vi.advanceTimersByTime(65)
 
-    // Pointer releases, click claims the pointerdown timer immediately after.
+    // Pointer releases, click claims after a 150ms slow main-thread stall (within 400ms fallback window).
     window.dispatchEvent(new Event("pointerup"))
+    vi.advanceTimersByTime(150)
     const claimed = startAnalyticsTimer("nav", "channel.switch", {
       surface: "channel",
       target: "warm",
@@ -87,8 +88,8 @@ describe("pointerdown-timer", () => {
     })
     expect(claimed).toBe(token)
 
-    // Fallback cancel timeout fires 80ms after pointerup — MUST NOT cancel the claimed timer.
-    vi.advanceTimersByTime(100)
+    // Fallback cancel timeout fires 400ms after pointerup — MUST NOT cancel the claimed timer.
+    vi.advanceTimersByTime(300)
     expect(peekAnalyticsTimerToken("nav", "ch_1")).toBe(token)
 
     expect(finishAnalyticsTimer("nav", { afterPaint: true, matchId: "ch_1" })).toBe(true)
@@ -100,14 +101,13 @@ describe("pointerdown-timer", () => {
       ["channel.switch", "channel", "warm"],
       ["ui.span.render", "channel.switch", "render"],
       ["ui.span.paint_gpu", "channel.switch", "paint_gpu"],
-      ["ui.span.ui_paint", "channel.switch", "ui_paint"],
     ])
-    // Total duration includes the 65ms pointerdown->click interval + 100ms + 32ms paint.
-    expect(Number(events[0]?.durationMs)).toBeGreaterThanOrEqual(197)
+    // Total duration includes 65ms pointerdown->up + 150ms stall + 300ms + 32ms paint.
+    expect(Number(events[0]?.durationMs)).toBeGreaterThanOrEqual(547)
     for (const evt of events) expect(parseAnalyticsEvent(evt)).not.toBeNull()
   })
 
-  it("cancels unclaimed pointerdown timer on dragstart, pointercancel, or pointerup without click, and supports keyboard click fallback", async () => {
+  it("cancels unclaimed pointerdown on drag/cancel/blur/hide/timeout and supports keyboard fallback", async () => {
     // 1. dragstart cancels immediately
     startPointerDownAnalyticsTimer("nav", "channel.switch", { surface: "channel", matchId: "ch_drag" })
     expect(peekAnalyticsTimerToken("nav", "ch_drag")).toBeGreaterThan(0)
@@ -120,10 +120,21 @@ describe("pointerdown-timer", () => {
     window.dispatchEvent(new Event("pointercancel"))
     expect(peekAnalyticsTimerToken("page.open", "pg_cancel")).toBe(0)
 
-    // 3. pointerup without click cancels after fallback window (no leak)
+    // 2b. window blur & visibilitychange(hidden) cancel immediately
+    startPointerDownAnalyticsTimer("nav", "channel.switch", { surface: "channel", matchId: "ch_blur" })
+    window.dispatchEvent(new Event("blur"))
+    expect(peekAnalyticsTimerToken("nav", "ch_blur")).toBe(0)
+
+    startPointerDownAnalyticsTimer("nav", "channel.switch", { surface: "channel", matchId: "ch_hide" })
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+    document.dispatchEvent(new Event("visibilitychange"))
+    expect(peekAnalyticsTimerToken("nav", "ch_hide")).toBe(0)
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+
+    // 3. pointerup without click cancels after 400ms fallback window (no leak)
     startPointerDownAnalyticsTimer("nav", "thread.open", { surface: "open", matchId: "th_abandoned" })
     window.dispatchEvent(new Event("pointerup"))
-    vi.advanceTimersByTime(100)
+    vi.advanceTimersByTime(420)
     expect(peekAnalyticsTimerToken("nav", "th_abandoned")).toBe(0)
 
     // 3b. pointerup followed by pointercancel before fallback window clears pending timeout
@@ -131,25 +142,44 @@ describe("pointerdown-timer", () => {
     window.dispatchEvent(new Event("pointerup"))
     window.dispatchEvent(new Event("pointercancel"))
     expect(peekAnalyticsTimerToken("nav", "th_up_cancel")).toBe(0)
-    vi.advanceTimersByTime(100)
+    vi.advanceTimersByTime(420)
 
-    // 4. Keyboard activation (click without prior pointerdown) starts normally
-    const kbToken = startAnalyticsTimer("nav", "thread.open", {
-      surface: "open",
-      matchId: "th_kb",
+    // 3c. inbox.jump preserves & re-labels a matching CommunityNavigationLink pointerdown timer
+    const linkToken = startChannelSwitchPointerDownTimer(null, "channel", "ch_inbox_jump")
+    vi.advanceTimersByTime(40)
+    const jumpToken = startAnalyticsTimer("nav", "inbox.jump", {
+      surface: "inbox",
+      matchId: "ch_inbox_jump",
       preservePointerDown: true,
     })
+    expect(jumpToken).toBe(linkToken)
+    expect(finishAnalyticsTimer("nav", { matchId: "ch_inbox_jump" })).toBe(true)
+
+    // 3d. startThreadOpenTimer shared helper covers pointerDown + preserve: "create"
+    const thPd = startThreadOpenTimer("th_shared", { pointerDown: true })
+    expect(startThreadOpenTimer("th_shared", { preserve: "create" })).toBe(thPd)
+    expect(finishAnalyticsTimer("nav", { matchId: "th_shared" })).toBe(true)
+
+    // 4. Keyboard activation (click without prior pointerdown) starts normally
+    const kbToken = startThreadOpenTimer("th_kb")
     expect(kbToken).toBeGreaterThan(0)
     vi.advanceTimersByTime(20)
     expect(finishAnalyticsTimer("nav", { afterPaint: true, matchId: "th_kb" })).toBe(true)
     raf.flushNext(12)
     raf.flushNext(15)
     const events = await analytics.flushAndRead()
-    expect(events[0]).toMatchObject({ name: "thread.open", surface: "open", outcome: "ok" })
-    expect(Number(events[0]?.durationMs)).toBeGreaterThanOrEqual(47)
+    expect(events.map((e) => [e.name, e.surface])).toEqual([
+      ["inbox.jump", "inbox"],
+      ["thread.open", "open"],
+      ["thread.open", "open"],
+      ["ui.span.render", "thread.open"],
+      ["ui.span.paint_gpu", "thread.open"],
+    ])
+    expect(Number(events[0]?.durationMs)).toBeGreaterThanOrEqual(40)
+    expect(Number(events[2]?.durationMs)).toBeGreaterThanOrEqual(47)
   })
 
-  it("wires channel.switch, page.open, threadWarmProps, CommunityNavigationLink pointerdown, and suggestion-bridge autocomplete.open", async () => {
+  it("wires channel.switch, page.open, threadWarmProps, navigation link, and suggestion-bridge", async () => {
     // 1. startChannelSwitchPointerDownTimer -> startChannelSwitchTimer preserves pointerdown start
     const chToken = startChannelSwitchPointerDownTimer(null, "channel", "ch_pd")
     expect(chToken).toBeGreaterThan(0)
@@ -235,5 +265,36 @@ describe("pointerdown-timer", () => {
       "autocomplete.open",
     ])
     for (const evt of events) expect(parseAnalyticsEvent(evt)).not.toBeNull()
+  })
+
+  it("measures InboxInlineReply (Todo inline reply) post-commit render + paint_gpu spans", async () => {
+    const onSend = vi.fn(async () => undefined)
+    const view = render(
+      <InboxInlineReply
+        draftKey="todo:m_1"
+        placeholder="Reply"
+        inputLabel="Reply to todo"
+        inputTestId="todo-input"
+        sendTestId="todo-send"
+        onSend={onSend}
+      />,
+    )
+    const input = view.getByTestId("todo-input")
+    fireEvent.change(input, { target: { value: "Looks great" } })
+    act(() => {
+      fireEvent.keyDown(input, { key: "Enter" })
+    })
+    expect(onSend).toHaveBeenCalledTimes(1)
+    raf.flushNext(12)
+    raf.flushNext(17)
+    const events = await analytics.flushAndRead()
+    expect(events.map((e) => [e.name, e.surface, e.target])).toEqual([
+      ["inbox.reply_optimistic", "inbox", "todo"],
+      ["ui.span.render", "inbox.reply_optimistic", "render"],
+      ["ui.span.paint_gpu", "inbox.reply_optimistic", "paint_gpu"],
+    ])
+    expect(events[0]?.value).toBe(17)
+    for (const evt of events) expect(parseAnalyticsEvent(evt)).not.toBeNull()
+    view.unmount()
   })
 })

@@ -227,7 +227,7 @@ describe("slow-interaction-telemetry (ui.slow_interaction)", () => {
     expect(throwDisconnect).toHaveBeenCalledTimes(1)
   })
 
-  it("drops >=60s clock-skew/suspend spikes (86.4M ms, 682.9s) and visibility-crossing entries while keeping normal slow interactions", async () => {
+  it("drops >=60s clock-skew spikes and visibility/freeze-crossing entries while keeping real slow events", async () => {
     const detach = attachSlowInteractionTelemetry()
 
     // Non-positive, non-finite, ceiling-boundary, Web 682,928ms, and iOS 86,400,000ms spikes MUST be dropped.
@@ -257,7 +257,7 @@ describe("slow-interaction-telemetry (ui.slow_interaction)", () => {
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
     document.dispatchEvent(new Event("visibilitychange"))
 
-    // Entry spanning the background window (with startTime) and entry without startTime whose duration spans resume -> dropped.
+    // Entry spanning background (with startTime) and entry without startTime spanning resume -> dropped.
     emitEntries([
       { name: "keydown", startTime: beforeHide - 5, duration: 12_250, interactionId: 111 },
       { name: "keyup", duration: 5_000, interactionId: 112 },
@@ -266,11 +266,36 @@ describe("slow-interaction-telemetry (ui.slow_interaction)", () => {
     vi.advanceTimersByTime(SLOW_INTERACTION_COOLDOWN_MS + 500)
     emitEntries([{ name: "click", startTime: performance.now() - 250, duration: 250, interactionId: 113 }])
 
+    // freeze -> resume without visibilitychange updates lastVisibleAt & guards both startTime and !hasStartTime.
+    vi.advanceTimersByTime(SLOW_INTERACTION_COOLDOWN_MS + 500)
+    const beforeFreeze = performance.now()
+    document.dispatchEvent(new Event("freeze"))
+    vi.advanceTimersByTime(8_000)
+    document.dispatchEvent(new Event("resume"))
+    emitEntries([
+      { name: "keydown", startTime: beforeFreeze + 500, duration: 2_000, interactionId: 114 },
+      { name: "keyup", duration: 3_000, interactionId: 115 },
+    ])
+
+    // pagehide -> pageshow without visibilitychange updates lastVisibleAt and still lets post-resume events through.
+    vi.advanceTimersByTime(SLOW_INTERACTION_COOLDOWN_MS + 500)
+    const beforePageHide = performance.now()
+    window.dispatchEvent(new Event("pagehide"))
+    vi.advanceTimersByTime(6_000)
+    window.dispatchEvent(new Event("pageshow"))
+    emitEntries([
+      { name: "click", startTime: beforePageHide + 200, duration: 4_000, interactionId: 116 },
+      { name: "keydown", duration: 2_500, interactionId: 117 },
+    ])
+    vi.advanceTimersByTime(SLOW_INTERACTION_COOLDOWN_MS + 500)
+    emitEntries([{ name: "click", startTime: performance.now() - 210, duration: 210, interactionId: 118 }])
+
     const events = await analytics.flushAndRead()
     expect(events.map((e) => [e.target, e.durationMs])).toEqual([
       ["keydown", 184],
       ["click", 2176],
       ["click", 250],
+      ["click", 210],
     ])
     detach()
   })

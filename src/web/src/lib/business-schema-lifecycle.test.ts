@@ -1622,7 +1622,7 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
     expect(hThrow.storage.has(TIMING_KEY)).toBe(false)
   })
 
-  it("drops stale upgrade.recovery dynamic analytics imports across reset so hidden/pagehide never fires an extra fetch", async () => {
+  it("drops stale upgrade.recovery dynamic analytics imports across reset", async () => {
     const h1 = setupHarness({ initialVersion: "503" })
     requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
     await vi.advanceTimersByTimeAsync(300_000)
@@ -1637,5 +1637,29 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
     await vi.advanceTimersByTimeAsync(10_000)
     expect(h1.fetchMock.mock.calls.some(([url]) => String(url).includes("/api/analytics/events"))).toBe(false)
     expect(h2.fetchMock.mock.calls.some(([url]) => String(url).includes("/api/analytics/events"))).toBe(false)
+  })
+
+  it("preserves real production upgrade.recovery telemetry across concurrent discoverDocumentUpdate()", async () => {
+    const { flushAnalyticsEvents, resetAnalyticsFoundationForTests } = await import("@/lib/analytics-foundation")
+    resetAnalyticsFoundationForTests()
+    const encodedMarker = encodeURIComponent(`${BUSINESS_SCHEMA_VERSION}:${WEB_BUILD_ID}~1`)
+    const h = setupHarness({ href: `https://alook.test/c/me?__alook_schema_update=${encodedMarker}` })
+    expect(rememberBusinessUpdateAttempt()).toBe(true)
+    // Concurrent discoverDocumentUpdate() increments discoverGeneration — MUST NOT drop upgrade.recovery.
+    await discoverDocumentUpdate({ force: true })
+    await Promise.resolve()
+    await Promise.resolve()
+    flushAnalyticsEvents()
+    const analyticsCalls = h.fetchMock.mock.calls.filter(([url]) => String(url).includes("/api/analytics/events"))
+    expect(analyticsCalls.length).toBeGreaterThanOrEqual(1)
+    const body = JSON.parse(String((analyticsCalls[0]?.[1] as { body?: string })?.body ?? "{}")) as {
+      events?: Array<{ name?: string; target?: string; outcome?: string }>
+    }
+    expect(body.events).toContainEqual(expect.objectContaining({
+      name: "upgrade.recovery",
+      target: "reload",
+      outcome: "ok",
+    }))
+    resetAnalyticsFoundationForTests()
   })
 })

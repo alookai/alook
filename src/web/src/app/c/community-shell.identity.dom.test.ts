@@ -781,3 +781,108 @@ it("exempts BusinessSchemaMismatch from bootstrapFailed error screen and retries
     vi.useRealTimers()
   }
 })
+
+it("gates app.boot per viewerId across warm/cold boot, post-boot refetch error, and account switch", async () => {
+  const {
+    flushAnalyticsEvents,
+    peekAnalyticsTimerToken,
+    resetAnalyticsFoundationForTests,
+  } = await import("@/lib/analytics-foundation")
+  resetAnalyticsFoundationForTests()
+  const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+  Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+
+  const readBootEvents = async () => {
+    flushAnalyticsEvents()
+    const batches = await Promise.all(
+      sendBeacon.mock.calls.map(async ([, body]) =>
+        JSON.parse(typeof body === "string" ? body : await (body as Blob).text()) as {
+          events: Array<Record<string, unknown>>
+        },
+      ),
+    )
+    sendBeacon.mockClear()
+    return batches.flatMap((b) => b.events).filter((e) => e.name === "app.boot")
+  }
+
+  const flushDoubleRaf = () => act(async () => {
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    })
+  })
+
+  const view = render(tree())
+  try {
+    await waitFor(() => expect(view.getByText("content")).toBeDefined())
+    await flushDoubleRaf()
+    expect(await readBootEvents()).toEqual([
+      expect.objectContaining({ name: "app.boot", surface: "community", target: "cold", outcome: "ok" }),
+    ])
+    expect(peekAnalyticsTimerToken("app.boot", "user-a")).toBe(0)
+
+    // Post-boot /me/profile refetch error MUST NOT start an orphan app.boot timer or emit a bogus app.boot error.
+    const registryA = registries.get("user-a")!
+    const normal = fixtures.fetch.getMockImplementation()!
+    fixtures.fetch.mockImplementation((path: string, opts: unknown) =>
+      path === "/api/community/users/me/profile"
+        ? Promise.reject(Object.assign(new Error("boom"), { status: 503 }))
+        : normal(path, opts),
+    )
+    await act(async () => {
+      await registryA.queryClient.invalidateQueries({ queryKey: communityKeys.selfProfile() })
+    })
+    await waitFor(() => expect(selfProfileCalls().length).toBeGreaterThanOrEqual(2))
+    await flushDoubleRaf()
+    expect(peekAnalyticsTimerToken("app.boot", "user-a")).toBe(0)
+    expect(await readBootEvents()).toEqual([])
+
+    // Switching viewerId resets bootMeasuredViewerRef and measures user-b boot once cleanly.
+    fixtures.fetch.mockImplementation(normal)
+    fixtures.user = { id: "user-b", name: "B", email: "b@example.test", avatar: "B" }
+    view.rerender(tree())
+    await waitFor(() => expect(registries.get("user-b")?.collections.profiles.get("user-b")?.id).toBe("user-b"))
+    await flushDoubleRaf()
+    expect(await readBootEvents()).toEqual([
+      expect.objectContaining({ name: "app.boot", surface: "community", outcome: "ok" }),
+    ])
+    expect(peekAnalyticsTimerToken("app.boot", "user-b")).toBe(0)
+
+    // Warm boot from persisted IDB finishes while /me/profile is held; held fetch failure emits 0 app.boot errors.
+    const seedClient = new QueryClient()
+    seedClient.setQueryData(
+      communityKeys.communityDbCollection("user-b", "profiles"),
+      [self("user-b")],
+    )
+    const persister = createIdbPersister("user-b")
+    await persister.persistClient({
+      timestamp: Date.now(),
+      buster: PERSIST_BUSTER,
+      clientState: dehydrate(seedClient),
+    })
+    let rejectWarmFetch!: (error: Error) => void
+    const heldWarmFetch = new Promise<never>((_resolve, reject) => { rejectWarmFetch = reject })
+    fixtures.fetch.mockImplementation((path: string, opts: unknown) =>
+      path === "/api/community/users/me/profile" ? heldWarmFetch : normal(path, opts),
+    )
+    view.unmount()
+    const warmView = render(tree())
+    try {
+      await waitFor(() => expect(warmView.getByText("content")).toBeDefined())
+      await flushDoubleRaf()
+      expect(await readBootEvents()).toEqual([
+        expect.objectContaining({ name: "app.boot", surface: "community", target: "warm", outcome: "ok" }),
+      ])
+      expect(peekAnalyticsTimerToken("app.boot", "user-b")).toBe(0)
+
+      await act(async () => { rejectWarmFetch(Object.assign(new Error("warm refresh failed"), { status: 503 })) })
+      await flushDoubleRaf()
+      expect(await readBootEvents()).toEqual([])
+      expect(peekAnalyticsTimerToken("app.boot", "user-b")).toBe(0)
+    } finally {
+      warmView.unmount()
+    }
+  } finally {
+    view.unmount()
+    resetAnalyticsFoundationForTests()
+  }
+})

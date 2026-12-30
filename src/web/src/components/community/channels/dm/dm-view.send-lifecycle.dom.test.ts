@@ -354,9 +354,15 @@ describe("real DmView accepted send UI lifecycle", () => {
         .mockImplementationOnce((_path: string, options: { body: string }) => Promise.resolve(posted(JSON.parse(options.body))))
         .mockImplementationOnce((_path: string, options: { body: string }) => Promise.resolve(posted(JSON.parse(options.body))))
 
-      const readNetworkOps = async () => (await analytics.flushAndRead())
-        .filter((e) => e.name !== "message.send_optimistic" && !String(e.name).startsWith("ui.span."))
-        .map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])
+      const readAllOps = async () => {
+        await act(async () => {
+          await new Promise<void>((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+          })
+        })
+        return (await analytics.flushAndRead())
+          .map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])
+      }
 
       await act(async () => {
         const receipt = await listProps.onSubmitDecisionCard!("q_dm_1", "Confirm rollout: Yes", "retry_nonce")
@@ -364,23 +370,32 @@ describe("real DmView accepted send UI lifecycle", () => {
       })
       await waitFor(() => expect(mocks.api).toHaveBeenCalledTimes(1))
       await waitFor(() => {
-        expect(owner.runtime.messageStream.actions.getRetryPayload({ kind: "dm", id: "dm_1" }, "retry_nonce")?.analyticsOperation).toBe("decision_card.respond")
+        expect(
+          owner.runtime.messageStream.actions.getRetryPayload({ kind: "dm", id: "dm_1" }, "retry_nonce")
+            ?.analyticsOperation,
+        ).toBe("decision_card.respond")
       })
-      expect(await readNetworkOps()).toEqual([
+      expect(await readAllOps()).toEqual([
         ["operation", "decision_card.respond", "dm", "error", "http_503"],
+        ["operation", "message.send_optimistic", "dm", "ok", ""],
+        ["operation", "ui.span.render", "message.send_optimistic", "ok", ""],
+        ["operation", "ui.span.paint_gpu", "message.send_optimistic", "ok", ""],
       ])
 
       await act(async () => screen.getByRole("button", { name: "Retry" }).click())
       await waitFor(() => expect(mocks.api).toHaveBeenCalledTimes(2))
       await waitFor(() => expect(owner.registry.collections.messages.get("confirmed")?.channelId).toBe("dm_1"))
-      expect(await readNetworkOps()).toEqual([
+      expect(await readAllOps()).toEqual([
         ["operation", "decision_card.respond", "dm", "ok", ""],
       ])
 
       await act(async () => screen.getByRole("button", { name: "Send" }).click())
       await waitFor(() => expect(mocks.api).toHaveBeenCalledTimes(3))
-      expect(await readNetworkOps()).toEqual([
+      expect(await readAllOps()).toEqual([
         ["operation", "message.send", "dm", "ok", ""],
+        ["operation", "message.send_optimistic", "dm", "ok", ""],
+        ["operation", "ui.span.render", "message.send_optimistic", "ok", ""],
+        ["operation", "ui.span.paint_gpu", "message.send_optimistic", "ok", ""],
       ])
     } finally {
       view.unmount()

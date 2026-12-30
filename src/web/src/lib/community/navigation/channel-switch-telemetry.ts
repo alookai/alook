@@ -1,6 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query"
-import { startAnalyticsTimer } from "@/lib/analytics-foundation"
-import { startPointerDownAnalyticsTimer } from "@/lib/perf/pointerdown-timer"
+import { startAnalyticsTimer, startPointerDownAnalyticsTimer } from "@/lib/analytics-foundation"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityKeys } from "@/lib/query-keys"
 
@@ -71,5 +70,20 @@ export function startChannelSwitchTimer(
   startAnalyticsTimer("nav", "channel.switch", {
     ...buildChannelSwitchMeta(queryClient, surface, channelId, options),
     preservePointerDown: true,
+  })
+}
+
+export function startThreadOpenTimer(
+  threadId: string,
+  options?: { preserve?: string; pointerDown?: boolean },
+): number {
+  if (options?.pointerDown) {
+    return startPointerDownAnalyticsTimer("nav", "thread.open", { surface: "open", matchId: threadId })
+  }
+  return startAnalyticsTimer("nav", "thread.open", {
+    surface: "open",
+    ...(options?.preserve ? { preserve: options.preserve } : {}),
+    preservePointerDown: true,
+    matchId: threadId,
   })
 }

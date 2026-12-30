@@ -5,6 +5,7 @@ import { Inbox } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
 import { NumberTicker } from "@/components/ui/number-ticker"
 import { useDesktopPrimaryPointerToggle } from "@/hooks/community/use-desktop-primary-pointer-toggle"
+import { isPrimaryUnmodifiedPointerDown } from "@/lib/analytics-foundation"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
@@ -44,6 +45,7 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
   buttonRef,
   onRequestFocus,
   onPrefetch,
+  onOpenPointerDown,
   onOpenChange,
 }: {
   breakpoint: Breakpoint
@@ -57,6 +59,7 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
   buttonRef?: Ref<HTMLButtonElement>
   onRequestFocus?: () => void
   onPrefetch?: () => void
+  onOpenPointerDown?: () => void
   onOpenChange?: (open: boolean) => void
 }) {
   const descriptionId = useId()
@@ -115,7 +118,10 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
       aria-expanded={open}
       aria-pressed={mobile ? open : undefined}
       onPointerEnter={onPrefetch}
-      onPointerDown={handlePointerDown}
+      onPointerDown={(event) => {
+        if (!open && !opening && isPrimaryUnmodifiedPointerDown(event)) onOpenPointerDown?.()
+        handlePointerDown(event)
+      }}
       onTouchStart={onPrefetch}
       onFocus={onPrefetch}
       onClick={handleClick}

@@ -2426,7 +2426,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     }
   })
 
-  it("flushes totalSize synchronously (defer=false) on width resize in following mode so tail rows never unmount for 1 frame", () => {
+  it("flushes totalSize synchronously (defer=false) on width resize in following mode", () => {
     const runWidthResize = (mode: "following" | "detached") => {
       const scopeKey = `test:width-resize-sync-${mode}`
       const items = makeMessageItems(`wr-${mode}`, 6)

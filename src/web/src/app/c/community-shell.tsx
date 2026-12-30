@@ -6,16 +6,14 @@ import { errors_profile_load_failed } from "#paraglide/messages/errors_profile_l
 import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
 import { CommunitySelfProfileReadSchema, parseCommunitySelfProfileRead } from "@alook/shared"
 import {
+  analyticsNowMs,
   failAnalyticsTimer,
+  finishAnalyticsTimer,
   markAnalyticsTimerPhase,
   peekAnalyticsTimerToken,
   startAnalyticsTimer,
   trackDailyActivePing,
 } from "@/lib/analytics-foundation"
-import {
-  useFinishAnalyticsTimerOnPaint,
-  useStartAnalyticsTimerOnce,
-} from "@/hooks/community/use-analytics-timer"
 import { hydratePendingFirstHumanMessageActivation } from "@/lib/product-analytics"
 import { webSdk } from "@/lib/alook-sdk"
 import { BusinessSchemaMismatch } from "@/lib/business-schema-lifecycle"
@@ -135,11 +133,8 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   const [desktopBootBlocking, setDesktopBootBlocking] = useState(desktopHostEnabled)
   const runtimeBootBlocking = desktopHostEnabled && desktopBootBlocking
   const [stallRetry, setStallRetry] = useState(0)
-  useStartAnalyticsTimerOnce(onlineAccount, "app.boot", "app.boot", {
-    surface: "community",
-    target: hasCanonicalSelf ? "warm" : "cold",
-    matchId: viewerId,
-  })
+  const bootMeasuredViewerRef = useRef<string | null>(null)
+  const selfFetchedViewerRef = useRef<string | null>(null)
   const { isSuccess, isFetching, isError, error: selfProfileError, fetchStatus, refetch } = useQuery({
     queryKey: communityKeys.selfProfile(),
     queryFn: async ({ signal }) => {
@@ -152,40 +147,47 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
         timedOut = true
         timeoutController.abort(new DOMException("Timed out loading your profile", "TimeoutError"))
       }, SELF_PROFILE_FETCH_TIMEOUT_MS)
+      const isInitialBoot = bootMeasuredViewerRef.current !== viewerId
+      const trackColdBootFetch = !hasCanonicalSelf
+        && (isInitialBoot || peekAnalyticsTimerToken("app.boot", viewerId) > 0)
       try {
         const loadProfile = () => loadAndSeedProfiles(
           async (origin) => parseCommunitySelfProfileRead(
             await webSdk.me.getProfile<unknown>({ ...origin, signal: timeoutController.signal }),
             viewerId,
           ),
-          (profile) => [{
-            id: profile.id,
-            identityAbout: {
-              name: profile.name,
-              discriminator: profile.discriminator,
-              aboutMe: profile.aboutMe,
-              bannerColor: profile.bannerColor,
-            },
-            avatar: {
-              avatar: profile.avatar,
-              avatarVersion: profile.avatarVersion,
-            },
-            status: {
-              statusEmoji: profile.statusEmoji,
-              statusText: profile.statusText,
-            },
-          }], registry, timeoutController.signal,
+          (profile) => {
+            selfFetchedViewerRef.current = viewerId
+            return [{
+              id: profile.id,
+              identityAbout: {
+                name: profile.name,
+                discriminator: profile.discriminator,
+                aboutMe: profile.aboutMe,
+                bannerColor: profile.bannerColor,
+              },
+              avatar: {
+                avatar: profile.avatar,
+                avatarVersion: profile.avatarVersion,
+              },
+              status: {
+                statusEmoji: profile.statusEmoji,
+                statusText: profile.statusText,
+              },
+            }]
+          }, registry, timeoutController.signal,
         )
-        if (!peekAnalyticsTimerToken("app.boot", viewerId)) {
+        if (isInitialBoot) {
+          bootMeasuredViewerRef.current = viewerId
           startAnalyticsTimer("app.boot", "app.boot", {
             surface: "community",
             target: hasCanonicalSelf ? "warm" : "cold",
             matchId: viewerId,
           })
         }
-        markAnalyticsTimerPhase("app.boot", "fetch_start", viewerId)
+        if (trackColdBootFetch) markAnalyticsTimerPhase("app.boot", "fetch_start", viewerId)
         const profile = await loadProfile()
-        markAnalyticsTimerPhase("app.boot", "fetch_ready", viewerId)
+        if (trackColdBootFetch) markAnalyticsTimerPhase("app.boot", "fetch_ready", viewerId)
         const published = canonicalSelfProfileSchema.parse(registry?.collections.profiles.get(viewerId))
         if (published.id !== viewerId) throw new Error("Self profile publication mismatch")
         trackDailyActivePing(profile.id)
@@ -205,7 +207,10 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
         const effectiveError = timedOut
           ? new DOMException("Timed out loading your profile", "TimeoutError")
           : error
-        if (timedOut || isAbortError(effectiveError) || !(effectiveError instanceof BusinessSchemaMismatch)) {
+        if (
+          trackColdBootFetch
+          && (timedOut || isAbortError(effectiveError) || !(effectiveError instanceof BusinessSchemaMismatch))
+        ) {
           failAnalyticsTimer("app.boot", effectiveError)
         }
         throw effectiveError
@@ -240,10 +245,6 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
     },
   }
   useCommunityBootStageSignal("profile_bootstrap", !runtimeBootBlocking && bootstrapFailed, selfReady)
-  useFinishAnalyticsTimerOnPaint("app.boot", !runtimeBootBlocking && selfReady, viewerId, {
-    matchId: viewerId,
-    waiting: !selfReady && isFetching,
-  })
   useOnlineErrorSurfaceTelemetry(
     !runtimeBootBlocking && !selfReady && bootstrapFailed,
     "community_shell_bootstrap",
@@ -253,6 +254,22 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
 
   const wasRuntimeBootBlockingRef = useRef(runtimeBootBlocking)
   useEffect(() => {
+    if (onlineAccount && bootMeasuredViewerRef.current !== viewerId) {
+      bootMeasuredViewerRef.current = viewerId
+      startAnalyticsTimer("app.boot", "app.boot", {
+        surface: "community",
+        target: hasCanonicalSelf ? "warm" : "cold",
+        matchId: viewerId,
+      })
+    }
+    if (!runtimeBootBlocking && selfReady && peekAnalyticsTimerToken("app.boot", viewerId)) {
+      finishAnalyticsTimer("app.boot", {
+        target: selfFetchedViewerRef.current === viewerId ? "cold" : "warm",
+        afterPaint: true,
+        matchId: viewerId,
+        paintStartAt: analyticsNowMs(),
+      })
+    }
     const wasBlocking = wasRuntimeBootBlockingRef.current
     wasRuntimeBootBlockingRef.current = runtimeBootBlocking
     if (
@@ -275,12 +292,14 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
     isError,
     isFetching,
     isSuccess,
+    onlineAccount,
     projection.isError,
     projection.isReady,
     refetch,
     runtimeBootBlocking,
     selfProfileError,
     selfReady,
+    viewerId,
   ])
 
   const desktopBootHost = desktopHostEnabled ? (

@@ -96,7 +96,6 @@ describe("use-analytics-timer double-rAF post-paint & phase spans", () => {
       "channel.switch",
       "ui.span.render",
       "ui.span.paint_gpu",
-      "ui.span.ui_paint",
     ])
     expect(events[0]).toMatchObject({
       kind: "operation",
@@ -146,7 +145,6 @@ describe("use-analytics-timer double-rAF post-paint & phase spans", () => {
       "ui.span.fetch",
       "ui.span.render",
       "ui.span.paint_gpu",
-      "ui.span.ui_paint",
     ])
     for (const evt of events) {
       expect(parseAnalyticsEvent(evt)).not.toBeNull()
@@ -183,14 +181,6 @@ describe("use-analytics-timer double-rAF post-paint & phase spans", () => {
       value: 22,
     })
     expect(Number(events[3]?.durationMs)).toBeGreaterThanOrEqual(36)
-    // ui_paint captures 50ms React render + 36ms double-rAF paint, while value stays 22ms worst paint frame.
-    expect(events[4]).toMatchObject({
-      name: "ui.span.ui_paint",
-      surface: "channel.switch",
-      target: "ui_paint",
-      value: 22,
-    })
-    expect(Number(events[4]?.durationMs)).toBeGreaterThanOrEqual(86)
     view.unmount()
 
     // Consent denied -> phase sub-spans are suppressed cleanly.
@@ -247,7 +237,6 @@ describe("use-analytics-timer double-rAF post-paint & phase spans", () => {
       "ui.span.chunk",
       "ui.span.render",
       "ui.span.paint_gpu",
-      "ui.span.ui_paint",
     ])
     for (const evt of events) {
       expect(parseAnalyticsEvent(evt)).not.toBeNull()
@@ -255,7 +244,6 @@ describe("use-analytics-timer double-rAF post-paint & phase spans", () => {
     expect(Number(events[0]?.durationMs)).toBeGreaterThanOrEqual(101)
     expect(Number(events[1]?.durationMs)).toBeGreaterThanOrEqual(65)
     expect(Number(events[3]?.durationMs)).toBeGreaterThanOrEqual(36)
-    expect(Number(events[4]?.durationMs)).toBeGreaterThanOrEqual(36)
 
     // Disabling while open cancels an active timer cleanly.
     startAnalyticsTimer("quick_switcher.open", "quick_switcher.open", {

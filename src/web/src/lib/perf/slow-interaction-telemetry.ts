@@ -69,7 +69,7 @@ function isValidSlowInteraction(entry: PerformanceEntry, now: number): boolean {
     if (hasStartTime) {
       if (startTime <= lastHiddenAt && startTime + duration >= lastHiddenAt) return false
       if (lastVisibleAt > Number.NEGATIVE_INFINITY && startTime <= lastVisibleAt) return false
-    } else if (lastVisibleAt > Number.NEGATIVE_INFINITY && now - lastVisibleAt < duration) {
+    } else if (now - Math.max(lastHiddenAt, lastVisibleAt) < duration) {
       return false
     }
   }
@@ -92,12 +92,13 @@ export function attachSlowInteractionTelemetry(): () => void {
   const markHidden = () => {
     lastHiddenAt = analyticsNowMs()
   }
+  const markVisible = () => {
+    if (lastHiddenAt > Number.NEGATIVE_INFINITY) lastVisibleAt = analyticsNowMs()
+  }
   const onVisibilityChange = () => {
     if (typeof document === "undefined") return
     if (document.visibilityState === "hidden") markHidden()
-    else if (document.visibilityState === "visible" && lastHiddenAt > Number.NEGATIVE_INFINITY) {
-      lastVisibleAt = analyticsNowMs()
-    }
+    else if (document.visibilityState === "visible") markVisible()
   }
   const disconnect = () => {
     if (listenersBound) {
@@ -105,9 +106,11 @@ export function attachSlowInteractionTelemetry(): () => void {
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisibilityChange)
         document.removeEventListener("freeze", markHidden)
+        document.removeEventListener("resume", markVisible)
       }
       if (typeof window !== "undefined") {
         window.removeEventListener("pagehide", markHidden)
+        window.removeEventListener("pageshow", markVisible)
       }
     }
     if (!observer) return
@@ -122,10 +125,12 @@ export function attachSlowInteractionTelemetry(): () => void {
       if (document.visibilityState === "hidden") markHidden()
       document.addEventListener("visibilitychange", onVisibilityChange)
       document.addEventListener("freeze", markHidden)
+      document.addEventListener("resume", markVisible)
       listenersBound = true
     }
     if (typeof window !== "undefined") {
       window.addEventListener("pagehide", markHidden)
+      window.addEventListener("pageshow", markVisible)
       listenersBound = true
     }
     observer = new PerformanceObserver((list) => {

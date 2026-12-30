@@ -5,9 +5,12 @@ import { useCallback, useEffect, useRef, type ComponentProps } from "react"
 import { createStore, useSelector } from "@tanstack/react-store"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
-import { startChannelSwitchPointerDownTimer } from "@/lib/community/navigation/channel-switch-telemetry"
+import {
+  startChannelSwitchPointerDownTimer,
+  startThreadOpenTimer,
+} from "@/lib/community/navigation/channel-switch-telemetry"
 import { prepareNavigationMetadata } from "@/lib/community/navigation/navigation-metadata"
-import { isPrimaryUnmodifiedPointerDown, startPointerDownAnalyticsTimer } from "@/lib/perf/pointerdown-timer"
+import { isPrimaryUnmodifiedPointerDown, startPointerDownAnalyticsTimer } from "@/lib/analytics-foundation"
 import { useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 
 const absentLifecycle = createStore({ active: true, generation: 0 })
@@ -51,14 +54,14 @@ export function CommunityNavigationLink({
         if (main.kind === "dm") {
           const ch = registry?.collections?.channels?.get(main.dmId)
           if (ch?.type === "thread") {
-            startPointerDownAnalyticsTimer("nav", "thread.open", { surface: "open", matchId: main.dmId })
+            startThreadOpenTimer(main.dmId, { pointerDown: true })
           } else {
             startChannelSwitchPointerDownTimer(registry?.queryClient, "dm", main.dmId, { kind: "dm", registry })
           }
         } else if (main.kind === "server-conversation") {
           const ch = registry?.collections?.channels?.get(main.leafId)
           if (ch?.type === "thread") {
-            startPointerDownAnalyticsTimer("nav", "thread.open", { surface: "open", matchId: main.leafId })
+            startThreadOpenTimer(main.leafId, { pointerDown: true })
           } else {
             startChannelSwitchPointerDownTimer(registry?.queryClient, "channel", main.leafId, { registry })
           }

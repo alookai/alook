@@ -24,6 +24,7 @@ const MAX_BUFFER_EVENTS = 64
 const FLUSH_INTERVAL_MS = 5_000
 const MAX_PENDING_TIMERS = 16
 const PENDING_TIMER_TTL_MS = 60_000
+const POINTERDOWN_CLICK_FALLBACK_MS = 400
 const NATIVE_PLATFORMS = new Set<string>(["macos", "windows", "linux", "ios", "android"])
 const UA_PLATFORMS: ReadonlyArray<[RegExp, AnalyticsPlatform]> = [
   [/(iphone|ipad|ipod)/i, "ios"],
@@ -184,13 +185,21 @@ function ensureLifecycle(schedule = false): void {
   }, FLUSH_INTERVAL_MS)
 }
 
+function isWebKitBeacon(): boolean {
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent ?? "" : ""
+  return /AppleWebKit/i.test(ua) && !/Chrome|Chromium|Edg|Android|jsdom/i.test(ua)
+}
+
 function sendBatch(events: NormalizedAnalyticsEvent[]): void {
   const body = JSON.stringify({ events })
   try {
     if (
       typeof navigator !== "undefined"
       && typeof navigator.sendBeacon === "function"
-      && navigator.sendBeacon(ENDPOINT, new Blob([body], { type: "application/json" }))
+      && navigator.sendBeacon(
+        ENDPOINT,
+        isWebKitBeacon() ? body : new Blob([body], { type: "application/json" }),
+      )
     ) {
       return
     }
@@ -351,11 +360,11 @@ export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsT
     if (
       meta?.preservePointerDown
       && cur?.pointerDown
-      && cur.name === name
       && (!meta.matchId || !cur.matchId || cur.matchId === meta.matchId)
       && now - cur.startedAt <= 2_500
     ) {
       cur.pointerDown = false
+      cur.name = name
       if (meta.surface) cur.surface = meta.surface
       if (meta.target) cur.target = meta.target
       if (meta.matchId && !cur.matchId) cur.matchId = meta.matchId
@@ -420,6 +429,69 @@ export function cancelPointerDownAnalyticsTimer(key: string, token: number): voi
     pendingTimers.delete(key)
     if (pendingRafs.get(key)?.token === token) cancelPendingRaf(key)
   }
+}
+
+export function isPrimaryUnmodifiedPointerDown(event: {
+  button: number
+  metaKey: boolean
+  ctrlKey: boolean
+  shiftKey: boolean
+  altKey: boolean
+  defaultPrevented: boolean
+}): boolean {
+  return (
+    !event.defaultPrevented
+    && event.button === 0
+    && !event.metaKey
+    && !event.ctrlKey
+    && !event.shiftKey
+    && !event.altKey
+  )
+}
+
+export function startPointerDownAnalyticsTimer(
+  key: string,
+  name: string,
+  meta: Omit<AnalyticsTimerMeta, "pointerDown" | "preservePointerDown">,
+): number {
+  const token = startAnalyticsTimer(key, name, { ...meta, pointerDown: true })
+  if (!token || typeof window === "undefined") return token
+  let cleanupTimer: ReturnType<typeof setTimeout> | null = null
+  const detach = () => {
+    window.removeEventListener("pointercancel", cancelNow, true)
+    window.removeEventListener("dragstart", cancelNow, true)
+    window.removeEventListener("pointerup", scheduleFallbackCancel, true)
+    window.removeEventListener("blur", cancelNow)
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+    }
+    if (cleanupTimer !== null) {
+      clearTimeout(cleanupTimer)
+      cleanupTimer = null
+    }
+  }
+  const cancelNow = () => {
+    detach()
+    cancelPointerDownAnalyticsTimer(key, token)
+  }
+  const onVisibilityChange = () => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") cancelNow()
+  }
+  const scheduleFallbackCancel = () => {
+    window.removeEventListener("pointerup", scheduleFallbackCancel, true)
+    cleanupTimer = setTimeout(() => {
+      cleanupTimer = null
+      cancelNow()
+    }, POINTERDOWN_CLICK_FALLBACK_MS)
+  }
+  window.addEventListener("pointercancel", cancelNow, true)
+  window.addEventListener("dragstart", cancelNow, true)
+  window.addEventListener("pointerup", scheduleFallbackCancel, true)
+  window.addEventListener("blur", cancelNow)
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibilityChange)
+  }
+  return token
 }
 
 export function failAnalyticsTimer(key: string, error: unknown, token?: number): boolean {
@@ -491,16 +563,6 @@ function emitTimerPhaseSpans(
       target: "paint_gpu",
       entrySource: entry.entrySource,
       durationMs: Math.max(0, endAt - paintStartAt),
-      ...(worstFrameValue !== undefined ? { value: worstFrameValue } : {}),
-    })
-    trackAnalyticsEvent({
-      kind: "operation",
-      name: "ui.span.ui_paint",
-      outcome: "ok",
-      surface: entry.name,
-      target: "ui_paint",
-      entrySource: entry.entrySource,
-      durationMs: Math.max(0, endAt - uiStartAt),
       ...(worstFrameValue !== undefined ? { value: worstFrameValue } : {}),
     })
   }

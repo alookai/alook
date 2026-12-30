@@ -571,26 +571,3 @@ export async function fetchLiveVersion(
     signal?.removeEventListener("abort", onAbort)
   }
 }
-
-export function trackUpgradeRecoveryEvent(
-  isCurrent: () => boolean,
-  target: string,
-  outcome: "ok" | "error" | "timeout",
-  errorCode?: string,
-  durationMs?: number,
-): void {
-  void import("@/lib/analytics-foundation")
-    .then(({ trackAnalyticsEvent }) => {
-      if (!isCurrent()) return
-      trackAnalyticsEvent({
-        kind: "lifecycle",
-        name: "upgrade.recovery",
-        surface: "web_update",
-        target,
-        outcome,
-        errorCode,
-        ...(durationMs !== undefined ? { durationMs } : {}),
-      })
-    })
-    .catch(() => {})
-}

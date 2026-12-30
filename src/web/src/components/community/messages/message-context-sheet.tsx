@@ -8,7 +8,11 @@ import { useAtom, useCreateAtom, useSelector } from "@tanstack/react-store"
 
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { getQualifiedConversationScope } from "@/lib/community/navigation/conversation-entry"
-import { finishAnalyticsTimer } from "@/lib/analytics-foundation"
+import {
+  analyticsNowMs,
+  finishAnalyticsTimer,
+  markAnalyticsTimerPhase,
+} from "@/lib/analytics-foundation"
 import { useAnalyticsOpenTimer } from "@/hooks/community/use-analytics-timer"
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import { isChannelMetadataTokenCurrent, conversationListScopeKey } from "@/lib/community/navigation/conversation-qualification"
@@ -119,12 +123,14 @@ export function messageContextQueryFn(
       ? { anchorSeq: target, limit: CONTEXT_LIMIT }
       : { anchor: target, limit: CONTEXT_LIMIT }
     try {
+      markAnalyticsTimerPhase("anchor.jump", "fetch_start")
       page = await loadCommunityRequest(
         (origin) => webSdk.messages.list<MessagesReadPage>(channelId, query, origin),
         publicationToken,
         signal,
         assert,
       )
+      markAnalyticsTimerPhase("anchor.jump", "fetch_ready")
     } catch (error) {
       assert()
       if (isConversationAnchorMissingError(error)) return { notFound: true, proof: publicationToken }
@@ -472,6 +478,7 @@ function MessageContextSheetContent({
     // deps=[open, anchorId] effect would skip the reopen.
     let cancelled = false
     let r2 = 0
+    const paintStartAt = analyticsNowMs()
     // Two rAFs: first waits for React commit + Base UI popup layout, second
     // waits one paint after that so the popup's translate transition has been
     // ticked at least once and the scroll math resolves against the settled
@@ -487,7 +494,7 @@ function MessageContextSheetContent({
         const targetTop =
           body.scrollTop + (rowRect.top - bodyRect.top) - (bodyRect.height - rowRect.height) / 2
         body.scrollTop = Math.max(0, targetTop)
-        finishAnalyticsTimer("anchor.jump", { afterPaint: true })
+        finishAnalyticsTimer("anchor.jump", { paintStartAt })
       })
     })
     return () => {

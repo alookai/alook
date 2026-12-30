@@ -174,7 +174,11 @@ export function useShellInboxController({
   const pushInboxHref = useCallback((href: string, prepare?: () => void) => {
     const dest = inboxNavTarget(href), cur = inboxNavTarget(activeHref)
     const token = dest && (dest.matchId !== cur?.matchId || (dest.seq !== "" && dest.seq !== cur.seq))
-      ? startAnalyticsTimer("nav", "inbox.jump", { surface: "inbox", matchId: dest.matchId })
+      ? startAnalyticsTimer("nav", "inbox.jump", {
+        surface: "inbox",
+        matchId: dest.matchId,
+        preservePointerDown: true,
+      })
       : 0
     try {
       if (router.pushImmediate) router.pushImmediate(href, prepare)
@@ -830,6 +834,12 @@ export function useShellInboxController({
     inboxOnOpenChange(open)
   }, [cancelDeferredJump, inboxOnOpenChange, inboxRef, openSurface, setActiveTab])
 
+  const handleOpenPointerDown = useCallback(() => {
+    if (!inboxRef.current.open) {
+      beginInboxOpenTelemetry(openSurface, !isInboxPopoverLoaded(), { pointerDown: true })
+    }
+  }, [inboxRef, openSurface])
+
   useInboxOpenTelemetryLifecycle()
 
   const warmupTargets = useMemo(
@@ -847,6 +857,16 @@ export function useShellInboxController({
     hasUnread: unreadCount > 0,
     open: inbox.open,
     onOpenChange: handleOpenChange,
+    onOpenPointerDown: handleOpenPointerDown,
     onPrefetch,
-  }), [attention.todosTruncated, handleOpenChange, inbox.open, onPrefetch, popoverProps, todoCount, unreadCount])
+  }), [
+    attention.todosTruncated,
+    handleOpenChange,
+    handleOpenPointerDown,
+    inbox.open,
+    onPrefetch,
+    popoverProps,
+    todoCount,
+    unreadCount,
+  ])
 }

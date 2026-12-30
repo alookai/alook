@@ -7,15 +7,21 @@ import {
   isChunkResourceErrorEvent, isCurrentBusinessDocument, isValidReleaseVersion, isValidWebBuildId,
   parseBusinessUpdateBudget, parseBusinessUpdateMarker, parseUpdateAttemptRecord, pickHigherReleaseVersion,
   readUpdateAttemptRecord, resetLastVersionProbeFailureForTests, restoreUpdateAttemptRecord,
-  stripBusinessUpdateParams, trackUpgradeRecoveryEvent, writeUpdateAttemptRecord, writeUpdateTimingHandoff,
+  stripBusinessUpdateParams, writeUpdateAttemptRecord, writeUpdateTimingHandoff,
   type LiveWebVersion, type UpdateAttemptRecord, type VersionProbeFailure,
 } from "./service-worker/business-upgrade"
 
 const trackUpgradeRecovery = (
   target: string, outcome: "ok" | "error" | "timeout", errorCode?: string, durationMs?: number,
 ) => {
-  const generation = discoverGeneration
-  trackUpgradeRecoveryEvent(() => generation === discoverGeneration, target, outcome, errorCode, durationMs)
+  const epoch = testResetEpoch
+  void import("@/lib/analytics-foundation").then(({ trackAnalyticsEvent }) => {
+    if (epoch !== testResetEpoch) return
+    trackAnalyticsEvent({
+      kind: "lifecycle", name: "upgrade.recovery", surface: "web_update", target, outcome, errorCode,
+      ...(durationMs !== undefined ? { durationMs } : {}),
+    })
+  }).catch(() => {})
 }
 import {
   isDocumentCleanForAutoUpdate, notifyAutoReloadBlockerChanged,
@@ -53,7 +59,11 @@ let attempt = 0, pollToken = 0, retiring = false, retiringSchema = false, loopAc
 let lastAutoRecovery: UpdateAttemptRecord | null = null, resumedAt: number | null = null, interactedSinceResume = false
 let lifecycleSeq = 0, hiddenSeq = 0, interactionSeq = 0, lastVersionCheckedAt = Number.NEGATIVE_INFINITY
 let lifecycleEpoch = 0, pageFrozen = false, nativeSuspended = false, updatingPollIndex = 0, budgetExhaustedReported = false
-let discoverInFlight: Promise<LiveWebVersion | null> | null = null, discoverInFlightForced = false, discoverController: AbortController | null = null, discoverGeneration = 0
+let testResetEpoch = 0
+let discoverInFlight: Promise<LiveWebVersion | null> | null = null
+let discoverInFlightForced = false
+let discoverController: AbortController | null = null
+let discoverGeneration = 0
 let inFlightManualReload: Promise<boolean> | null = null
 let pollTimer: ReturnType<typeof setTimeout> | undefined, deadlineTimer: ReturnType<typeof setTimeout> | undefined
 let deadlineStartedAt: number | null = null, remainingBudgetMs = WORKER_READY_DEADLINE_MS, inFlightController: AbortController | null = null
@@ -99,43 +109,40 @@ const markUserInteracted = () => {
   interactedSinceResume = true; emitSignal(lifecycleSignals.interaction)
 }
 
-export function noteNativeLifecycleState(state: "suspended" | "resumed"): void {
-  if (state === "suspended") {
-    nativeSuspended = true
-    lifecycleEpoch += 1
-    noteHiddenOrSuspended()
-    pauseLoop()
-    clearSchemaWatchdog()
-    return
-  }
-  nativeSuspended = false
-  pageFrozen = false
-  markDocumentResumed()
-  emitSignal(lifecycleSignals.nativeResumed)
-  if (loopActive && isActiveEnvironment() && !isOffline()) {
-    updatingPollIndex = 0
-    if (businessSchemaLifecycle.get().phase === "updating" && deadlineStartedAt === null) armDeadline(false)
-    void pollOnce()
-  }
-}
-
-export function notePageLifecycleFreeze(): void {
-  pageFrozen = true
+const pauseLifecycle = () => {
   lifecycleEpoch += 1
   noteHiddenOrSuspended()
   pauseLoop()
   clearSchemaWatchdog()
 }
-
-export function notePageLifecycleResume(): void {
+const resumeLifecycle = (emitNative = false) => {
   pageFrozen = false
   nativeSuspended = false
   markDocumentResumed()
+  if (emitNative) emitSignal(lifecycleSignals.nativeResumed)
   if (loopActive && isActiveEnvironment() && !isOffline()) {
     updatingPollIndex = 0
     if (businessSchemaLifecycle.get().phase === "updating" && deadlineStartedAt === null) armDeadline(false)
     void pollOnce()
   }
+}
+
+export function noteNativeLifecycleState(state: "suspended" | "resumed"): void {
+  if (state === "suspended") {
+    nativeSuspended = true
+    pauseLifecycle()
+    return
+  }
+  resumeLifecycle(true)
+}
+
+export function notePageLifecycleFreeze(): void {
+  pageFrozen = true
+  pauseLifecycle()
+}
+
+export function notePageLifecycleResume(): void {
+  resumeLifecycle()
 }
 
 const withDeadline = <T>(promise: Promise<T>, timeoutMs: number) => new Promise<T>((resolve, reject) => {
@@ -397,6 +404,20 @@ function resumePollingForEscalation(): void {
   ensureLoop(); armDeadline(true); void pollOnce()
 }
 
+const recordTimingHandoff = (
+  trigger: "manual_retry" | "schema_mismatch" | "manual_reload" | `auto_${AutoUpdateMode}`,
+  buildId: string,
+  nextHref: string,
+  nextAttempt: number,
+  startedAt: number,
+  readyAt: number,
+  usedSwUnregister = nextAttempt >= 2,
+) => writeUpdateTimingHandoff({
+  startedAt, readyAt, navAt: Date.now(), trigger, layer: "runtime_orchestrator",
+  fromBuild: WEB_BUILD_ID, toBuild: buildId,
+  attempt: urlAttemptOf(nextHref, nextAttempt), usedSwUnregister,
+})
+
 async function applyLiveUpdate(live: LiveWebVersion, explicitRetry: boolean, escapeHungRetire = false): Promise<void> {
   if (!isCurrentBusinessDocument() || pageFrozen || nativeSuspended) return
   const currentAttempt = ++attempt
@@ -435,17 +456,10 @@ async function applyLiveUpdate(live: LiveWebVersion, explicitRetry: boolean, esc
     if (live.schemaVersion < businessSchemaLifecycle.get().expectedVersion) { restoreSchemaServiceWorker(); resumePollingForEscalation(); return }
     businessSchemaLifecycle.setState(current => ({ ...current, phase: "updating", expectedVersion: Math.max(current.expectedVersion, live.schemaVersion), edgeReady: true, ready: true }))
     writeAttemptMarker(marker, nextTotal)
-    writeUpdateTimingHandoff({
-      startedAt: recoveryStartedAt ?? readyAt,
-      readyAt,
-      navAt: Date.now(),
-      trigger: explicitRetry ? "manual_retry" : "schema_mismatch",
-      layer: "runtime_orchestrator",
-      fromBuild: WEB_BUILD_ID,
-      toBuild: live.buildId,
-      attempt: urlAttemptOf(nextHref, nextAttempt),
-      usedSwUnregister: true,
-    })
+    recordTimingHandoff(
+      explicitRetry ? "manual_retry" : "schema_mismatch",
+      live.buildId, nextHref, nextAttempt, recoveryStartedAt ?? readyAt, readyAt, true,
+    )
     window.location.replace(nextHref)
     cancelSchemaWatchdog = createNavigationWatchdog(
       () => {
@@ -550,7 +564,12 @@ export function resetBusinessSchemaLifecycleForTests(): void {
   resetLastVersionProbeFailureForTests()
   releasePushActivationLock()
   autoUpdateInFlight = false; manualReloadInFlight = false
-  discoverGeneration += 1; discoverController?.abort(); discoverController = null; discoverInFlight = null; discoverInFlightForced = false
+  discoverGeneration += 1
+  testResetEpoch += 1
+  discoverController?.abort()
+  discoverController = null
+  discoverInFlight = null
+  discoverInFlightForced = false
   businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
 }
 
@@ -718,16 +737,17 @@ function maybeAutoUpdateDocument(mode: AutoUpdateMode): boolean {
     const unsubMode = mode === "hidden" ? addListener(currentDocument(), "visibilitychange", onCancelCheck)
       : mode === "resume" ? subscribeSignal(lifecycleSignals.interaction, onCancelCheck)
       : () => {}
+    const failureDetail = {
+      expectedSchemaVersion: BUSINESS_SCHEMA_VERSION,
+      availableBuildId: buildId,
+      recoveryAttempt: budget.nextAttempt,
+    }
     try {
       if (needSwUnregisterFallback) {
         const swStatus = await unregisterServiceWorker(SW_UNREGISTER_TIMEOUT_MS)
         unregistered = swStatus === "unregistered"
         if (swStatus === "failed") {
-          reportLifecycleFailure("sw_unregister", {
-            expectedSchemaVersion: BUSINESS_SCHEMA_VERSION,
-            availableBuildId: buildId,
-            recoveryAttempt: budget.nextAttempt,
-          })
+          reportLifecycleFailure("sw_unregister", failureDetail)
           if (mode !== "resume") return
         }
       }
@@ -736,51 +756,42 @@ function maybeAutoUpdateDocument(mode: AutoUpdateMode): boolean {
       }
       const saved = writeAttemptMarker(marker, budget.nextTotal)
       const enteredUpdating = mode === "foreground"
-      const restoreForegroundPhase = () => {
-        if (!enteredUpdating) return
-        businessSchemaLifecycle.setState(({ ready: _r, ...rest }) => (rest.phase === "updating" && rest.expectedVersion === BUSINESS_SCHEMA_VERSION ? { ...rest, phase: "current" } : rest))
+      const rollbackAuto = (clearStorage = true) => {
+        if (enteredUpdating) {
+          businessSchemaLifecycle.setState(({ ready: _r, ...rest }) => (
+            rest.phase === "updating" && rest.expectedVersion === BUSINESS_SCHEMA_VERSION
+              ? { ...rest, phase: "current" }
+              : rest
+          ))
+        }
+        if (!clearStorage) return
+        clearUpdateTimingHandoff()
+        restoreAttemptMarker(saved)
+        if (unregistered) reregisterServiceWorker()
       }
       if (enteredUpdating) businessSchemaLifecycle.setState(curr => ({ ...curr, phase: "updating", ready: true, availableBuildId: buildId }))
-      writeUpdateTimingHandoff({
-        startedAt,
-        readyAt: startedAt,
-        navAt: Date.now(),
-        trigger: `auto_${mode}`,
-        layer: "runtime_orchestrator",
-        fromBuild: WEB_BUILD_ID,
-        toBuild: buildId,
-        attempt: urlAttemptOf(nextHref, budget.nextAttempt),
-        usedSwUnregister: needSwUnregisterFallback,
-      })
-      try { window.location.replace(nextHref) } catch (err) {
-        reportLifecycleFailure("probe", {
-          expectedSchemaVersion: BUSINESS_SCHEMA_VERSION,
-          availableBuildId: buildId,
-          recoveryAttempt: budget.nextAttempt,
-          error: err,
-        })
-        restoreForegroundPhase()
-        clearUpdateTimingHandoff(); restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker(); return
+      recordTimingHandoff(`auto_${mode}`, buildId, nextHref, budget.nextAttempt, startedAt, startedAt)
+      try {
+        window.location.replace(nextHref)
+      } catch (err) {
+        reportLifecycleFailure("probe", { ...failureDetail, error: err })
+        rollbackAuto()
+        return
       }
       armed = true
       createNavigationWatchdog(
         () => {
-          reportLifecycleFailure("navigation_stall", {
-            expectedSchemaVersion: BUSINESS_SCHEMA_VERSION,
-            availableBuildId: buildId,
-            recoveryAttempt: budget.nextAttempt,
-          })
-          restoreForegroundPhase()
-          clearUpdateTimingHandoff(); restoreAttemptMarker(saved); autoUpdateInFlight = false; if (unregistered) reregisterServiceWorker()
+          reportLifecycleFailure("navigation_stall", failureDetail)
+          rollbackAuto()
+          autoUpdateInFlight = false
         },
         (event) => {
           autoUpdateInFlight = false
-          restoreForegroundPhase()
           if ((event as PageTransitionEvent).persisted) {
-            clearUpdateTimingHandoff(); restoreAttemptMarker(saved)
-            if (unregistered) reregisterServiceWorker()
+            rollbackAuto()
             return
           }
+          rollbackAuto(false)
           if (window.location.href === startHref) void retireOwners(currentAttempt, false).catch(() => undefined)
         },
       )
@@ -936,55 +947,43 @@ export function reloadForLatestDocument(): Promise<boolean> {
       const nextHref = businessUpdateUrl(startHref, live.schemaVersion, live.buildId, budget.nextAttempt, budget.nextTotal)
       if (!nextHref) return false
       const needSwUnregisterFallback = budget.nextAttempt >= 2
+      const failureDetail = {
+        expectedSchemaVersion: live.schemaVersion,
+        availableBuildId: live.buildId,
+        recoveryAttempt: budget.nextAttempt,
+      }
       let unregistered = false
       if (needSwUnregisterFallback) {
         const swStatus = await unregisterServiceWorker(SW_UNREGISTER_TIMEOUT_MS)
         unregistered = swStatus === "unregistered"
-        if (swStatus === "failed") {
-          reportLifecycleFailure("sw_unregister", {
-            expectedSchemaVersion: live.schemaVersion,
-            availableBuildId: live.buildId,
-            recoveryAttempt: budget.nextAttempt,
-          })
-        }
+        if (swStatus === "failed") reportLifecycleFailure("sw_unregister", failureDetail)
       }
       if (!isCurrentBusinessDocument() || startEpoch !== lifecycleEpoch || pageFrozen || nativeSuspended || window.location.href !== startHref) {
         if (unregistered) reregisterServiceWorker(); return false
       }
-      const saved = writeAttemptMarker(marker, budget.nextTotal), currentAttempt = attempt
-      writeUpdateTimingHandoff({
-        startedAt,
-        readyAt: Date.now(),
-        navAt: Date.now(),
-        trigger: "manual_reload",
-        layer: "runtime_orchestrator",
-        fromBuild: WEB_BUILD_ID,
-        toBuild: live.buildId,
-        attempt: urlAttemptOf(nextHref, budget.nextAttempt),
-        usedSwUnregister: needSwUnregisterFallback,
-      })
-      try { window.location.replace(nextHref) } catch (err) {
-        reportLifecycleFailure("probe", {
-          expectedSchemaVersion: live.schemaVersion,
-          availableBuildId: live.buildId,
-          recoveryAttempt: budget.nextAttempt,
-          error: err,
-        })
-        clearUpdateTimingHandoff(); restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker(); return false
+      const saved = writeAttemptMarker(marker, budget.nextTotal)
+      const currentAttempt = attempt
+      const rollbackReload = () => {
+        clearUpdateTimingHandoff()
+        restoreAttemptMarker(saved)
+        if (unregistered) reregisterServiceWorker()
+      }
+      recordTimingHandoff("manual_reload", live.buildId, nextHref, budget.nextAttempt, startedAt, Date.now())
+      try {
+        window.location.replace(nextHref)
+      } catch (err) {
+        reportLifecycleFailure("probe", { ...failureDetail, error: err })
+        rollbackReload()
+        return false
       }
       createNavigationWatchdog(
         () => {
-          reportLifecycleFailure("navigation_stall", {
-            expectedSchemaVersion: live.schemaVersion,
-            availableBuildId: live.buildId,
-            recoveryAttempt: budget.nextAttempt,
-          })
-          clearUpdateTimingHandoff(); restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker()
+          reportLifecycleFailure("navigation_stall", failureDetail)
+          rollbackReload()
         },
         (event) => {
           if ((event as PageTransitionEvent).persisted) {
-            clearUpdateTimingHandoff(); restoreAttemptMarker(saved)
-            if (unregistered) reregisterServiceWorker()
+            rollbackReload()
             return
           }
           if (window.location.href === startHref) void retireOwners(currentAttempt, false).catch(() => undefined)

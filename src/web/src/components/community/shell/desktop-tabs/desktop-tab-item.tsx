@@ -28,7 +28,7 @@ import {
 import { IconButton } from "@/components/ui/icon-button"
 import type { TabKind } from "@/lib/community/navigation/tab-route-key"
 import { cn } from "@/lib/utils"
-import { isPrimaryUnmodifiedPointerDown, startPointerDownAnalyticsTimer } from "@/lib/perf/pointerdown-timer"
+import { isPrimaryUnmodifiedPointerDown, startPointerDownAnalyticsTimer } from "@/lib/analytics-foundation"
 import styles from "./desktop-tab-bar.module.css"
 
 type DesktopTabHomeSection = "root" | "friends" | "machines" | "bots" | "schedule" | "privacy"
