@@ -58,7 +58,7 @@ describe("BugReportDialog", () => {
     const copy = text(renderer)
 
     expect(copy).toContain("only send app logs to help figure out what went wrong")
-    expect(copy).toContain("We won’t read or upload Maya’s local chat history or files.")
+    expect(copy).toContain("We won't read or upload Maya's local chat history or files.")
     expect(copy).toContain("7 days")
     for (const jargon of ["daemon", "FSM", "PII", "stderr", "allowlisted"]) {
       expect(copy).not.toContain(jargon)
@@ -202,7 +202,7 @@ describe("BugReportDialog", () => {
       fireEvent.click(renderer.getByRole("button", { name: "Copy report ID" }))
       await Promise.resolve()
     })
-    expect(text(renderer)).toContain("Couldn’t copy. Select the ID instead.")
+    expect(text(renderer)).toContain("Couldn't copy. Select the ID instead.")
     expect(text(renderer)).not.toContain("Bearer secret")
     expect(text(renderer)).not.toContain("/Users/private")
   })

@@ -42,7 +42,7 @@ describe("authentication failure details", () => {
   })
 
   it("maps known callback error codes to safe copy and never reflects arbitrary input", () => {
-    expect(oauthCallbackErrorMessage("ACCESS_DENIED")).toBe("Sign-in was cancelled. You can try again.")
+    expect(oauthCallbackErrorMessage("ACCESS_DENIED")).toBe("Sign-in cancelled. Try again.")
     expect(oauthCallbackErrorMessage("STATE_MISMATCH")).toBe("This sign-in attempt expired. Try again.")
     expect(oauthCallbackErrorMessage("USER_EMAIL_NOT_FOUND")).toContain("sign-in service didn't share your email")
     expect(oauthCallbackErrorMessage("DISPOSABLE_EMAIL_NOT_ALLOWED")).toBe(

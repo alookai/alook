@@ -293,7 +293,7 @@ describe("AnalyticsConsent", () => {
     render(<><AnalyticsConsent /><AnalyticsPreferenceControl /></>)
     await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
     fireEvent.click(screen.getByRole("button", { name: "Only necessary" }))
-    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t save this choice")
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save this choice")
     expect(navigation.reload).not.toHaveBeenCalled()
     vi.stubGlobal("fetch", successfulFetch("denied"))
     fireEvent.click(screen.getByRole("button", { name: "Only necessary" }))

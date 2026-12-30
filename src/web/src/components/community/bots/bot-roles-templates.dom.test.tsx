@@ -209,7 +209,7 @@ describe("BotRolesDialog interactions", () => {
 
     fireEvent.click(document.querySelector<HTMLButtonElement>('[data-offset="0"]')!)
     expect(onPickRole).toHaveBeenCalledWith("design-frontend")
-    fireEvent.click(view.getByRole("button", { name: "Use this role" }))
+    fireEvent.click(view.getByRole("button", { name: "Use role" }))
     expect(onPickRole).toHaveBeenCalledTimes(2)
     fireEvent.click(view.getByRole("button", { name: "Start from scratch" }))
     expect(onStartBlank).toHaveBeenCalledOnce()
@@ -426,7 +426,7 @@ describe("CreateBotSheet role template picker, bio behavior, offline parity, and
       expect(bioInput.value).toBe("Live logs, alerts, daily digests, and speed checks.")
     })
     expect(view.container.textContent).not.toContain(
-      "Connect this machine first to apply starter instructions.",
+      "Connect a machine first to apply starter instructions.",
     )
 
     mocks.useMachines.mockReturnValue({
@@ -434,7 +434,7 @@ describe("CreateBotSheet role template picker, bio behavior, offline parity, and
     })
     view.rerender(<CreateBotSheet open onOpenChange={vi.fn()} initialTemplateId="ops-monitoring" />)
     expect(view.container.textContent).toContain(
-      "Connect this machine first to apply starter instructions.",
+      "Connect a machine first to apply starter instructions.",
     )
 
     await act(async () => {

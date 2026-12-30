@@ -69,14 +69,14 @@ describe("read-only channel metadata", () => {
 
   it("distinguishes an unresolved request from an empty list using a grouped skeleton", () => {
     const rendered = render(createElement(ServerSettingsChannels, { serverId: "server-1" }))
-    const status = screen.getByRole("status", { name: "Loading channels" })
+    const status = screen.getByRole("status", { name: "Loading channels…" })
     expect(status).toHaveAttribute("aria-busy", "true")
     expect(status).toHaveTextContent("Loading channels…")
     expect(status.querySelector(".sr-only")).toHaveTextContent("Loading channels…")
     expect(status.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThanOrEqual(10)
     query.channels = []
     rendered.rerender(createElement(ServerSettingsChannels, { serverId: "server-1" }))
-    expect(screen.getByText("No channels yet.")).toBeVisible()
+    expect(screen.getByText("No channels yet")).toBeVisible()
     expect(screen.queryByRole("status")).not.toBeInTheDocument()
   })
 
@@ -84,7 +84,7 @@ describe("read-only channel metadata", () => {
     query.isError = true
     const user = setupUser()
     const rendered = render(createElement(ServerSettingsChannels, { serverId: "server-1" }))
-    expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t load channels.")
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load channels.")
     await user.click(screen.getByRole("button", { name: "Retry" }))
     expect(query.refetch).toHaveBeenCalledOnce()
     query.isFetching = true

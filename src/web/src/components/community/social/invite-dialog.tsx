@@ -67,12 +67,13 @@ import { community_social_invite_create_new_link } from "#paraglide/messages/com
 import { community_social_invite_expire_after } from "#paraglide/messages/community_social_invite_expire_after"
 import { community_social_invite_link_tab } from "#paraglide/messages/community_social_invite_link_tab"
 import { community_social_invite_loading } from "#paraglide/messages/community_social_invite_loading"
-import { community_social_invite_loading_aria } from "#paraglide/messages/community_social_invite_loading_aria"
 import { community_social_invite_max_uses } from "#paraglide/messages/community_social_invite_max_uses"
 import { community_social_invite_new_link_options } from "#paraglide/messages/community_social_invite_new_link_options"
 import { community_social_invite_share_format_aria } from "#paraglide/messages/community_social_invite_share_format_aria"
 import { community_social_invite_share_heading } from "#paraglide/messages/community_social_invite_share_heading"
-import { home_demo_search_friends_placeholder } from "#paraglide/messages/home_demo_search_friends_placeholder"
+import {
+  community_social_friends_search_placeholder,
+} from "#paraglide/messages/community_social_friends_search_placeholder"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { captureProductAnalytics } from "@/lib/product-analytics"
 
@@ -577,7 +578,7 @@ export function InviteDialog({
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={home_demo_search_friends_placeholder()}
+              placeholder={community_social_friends_search_placeholder()}
               className="h-10 rounded-xl pl-9.5 text-sm"
             />
           </label>
@@ -691,7 +692,7 @@ export function InviteDialog({
               <SkeletonGroup
                 role="status"
                 aria-busy="true"
-                aria-label={community_social_invite_loading_aria()}
+                aria-label={community_social_invite_loading()}
                 data-slot="invite-link-skeleton"
                 className="mt-2 space-y-2"
               >

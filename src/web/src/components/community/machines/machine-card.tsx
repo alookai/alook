@@ -7,9 +7,8 @@ import { community_machines_action_reconnect } from "#paraglide/messages/communi
 import { community_machines_actions_label } from "#paraglide/messages/community_machines_actions_label"
 import { community_machines_menu_disconnect } from "#paraglide/messages/community_machines_menu_disconnect"
 import { community_machines_menu_install_update } from "#paraglide/messages/community_machines_menu_install_update"
-import { community_machines_menu_manage_accounts } from "#paraglide/messages/community_machines_menu_manage_accounts"
-import { community_machines_menu_reconnect } from "#paraglide/messages/community_machines_menu_reconnect"
-import { community_machines_menu_restart } from "#paraglide/messages/community_machines_menu_restart"
+import { community_machines_accounts_dialog_title } from "#paraglide/messages/community_machines_accounts_dialog_title"
+import { community_machines_action_restart } from "#paraglide/messages/community_machines_action_restart"
 import { community_machines_runtime_error_detail } from "#paraglide/messages/community_machines_runtime_error_detail"
 import { community_machines_runtime_error_title } from "#paraglide/messages/community_machines_runtime_error_title"
 import { community_machines_state_disconnecting } from "#paraglide/messages/community_machines_state_disconnecting"
@@ -321,7 +320,7 @@ function MachineCardBody({
                   onClick={() => openAccountsDialog()}
                   disabled={refreshing || stopping || updating}
                 >
-                  {community_machines_menu_manage_accounts()}
+                  {community_machines_accounts_dialog_title()}
                 </DropdownMenuItem>
               )}
               {onRefresh && (isOnline || refreshing) && (
@@ -335,7 +334,7 @@ function MachineCardBody({
                       <Spinner size="sm" />
                       <span>{community_machines_state_restarting()}</span>
                     </span>
-                  ) : <span>{community_machines_menu_restart()}</span>}
+                  ) : <span>{community_machines_action_restart()}</span>}
                 </DropdownMenuItem>
               )}
               {(onUpdate || updating) && (
@@ -374,7 +373,7 @@ function MachineCardBody({
                       <Spinner size="sm" />
                       <span>{community_machines_state_reconnecting()}</span>
                     </span>
-                  ) : <span>{community_machines_menu_reconnect()}</span>}
+                  ) : <span>{community_machines_action_reconnect()}</span>}
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem onClick={onDelete} disabled={refreshing || updating} className="text-destructive">

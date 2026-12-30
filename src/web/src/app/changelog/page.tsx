@@ -1,6 +1,17 @@
 import { Fragment } from "react";
 import Link from "next/link";
-import * as m from "#paraglide/messages";
+import { changelog_all_releases } from "#paraglide/messages/changelog_all_releases"
+import { changelog_download_latest } from "#paraglide/messages/changelog_download_latest"
+import { changelog_release_notes } from "#paraglide/messages/changelog_release_notes"
+import { changelog_subline } from "#paraglide/messages/changelog_subline"
+import { changelog_timeline_aria } from "#paraglide/messages/changelog_timeline_aria"
+import { home_release_explore_more } from "#paraglide/messages/home_release_explore_more"
+import { home_release_latest_badge } from "#paraglide/messages/home_release_latest_badge"
+import { nav_changelog } from "#paraglide/messages/nav_changelog"
+import { nav_download } from "#paraglide/messages/nav_download"
+import { nav_footer_col_product } from "#paraglide/messages/nav_footer_col_product"
+import { nav_pricing } from "#paraglide/messages/nav_pricing"
+import { security_breadcrumb_title } from "#paraglide/messages/security_breadcrumb_title"
 import { ArrowUpRight } from "lucide-react";
 import { HandAccent } from "@/components/brand/hand-accent";
 import { LandingFooter } from "@/components/home/landing-footer";
@@ -75,12 +86,12 @@ export default function ChangelogPage() {
 
       <main className={styles.main}>
         <header className={styles.hero}>
-          <p className={styles.eyebrow}>{m.nav_changelog()}</p>
+          <p className={styles.eyebrow}>{nav_changelog()}</p>
           <h1>
-            {m.nav_footer_col_product()} <HandAccent>changelog</HandAccent>
+            {nav_footer_col_product()} <HandAccent>changelog</HandAccent>
           </h1>
           <p className={styles.subline}>
-            {m.changelog_subline()}
+            {changelog_subline()}
           </p>
           <div className={styles.heroLinks}>
             <a
@@ -89,17 +100,17 @@ export default function ChangelogPage() {
               rel="noopener noreferrer"
               className={styles.heroLink}
             >
-              {m.changelog_all_releases()}
+              {changelog_all_releases()}
               <ArrowUpRight className="size-4" aria-hidden="true" />
             </a>
             <Link href="/download" className={styles.heroLink}>
-              {m.changelog_download_latest()}
+              {changelog_download_latest()}
               <ArrowUpRight className="size-4" aria-hidden="true" />
             </Link>
           </div>
         </header>
 
-        <section className={styles.timeline} aria-label={m.changelog_timeline_aria()}>
+        <section className={styles.timeline} aria-label={changelog_timeline_aria()}>
           {CHANGELOG_ENTRIES.map((entry, index) => (
             <article key={entry.version} id={entry.version} className={styles.entry}>
               <div className={styles.meta}>
@@ -107,7 +118,7 @@ export default function ChangelogPage() {
                   <Badge variant="secondary" className={styles.versionBadge}>
                     {entry.version}
                   </Badge>
-                  {index === 0 ? <Badge variant="outline">{m.home_release_latest_badge()}</Badge> : null}
+                  {index === 0 ? <Badge variant="outline">{home_release_latest_badge()}</Badge> : null}
                 </div>
                 <time dateTime={entry.date} className={styles.date}>
                   {formatChangelogDate(entry.date)}
@@ -118,7 +129,7 @@ export default function ChangelogPage() {
                   rel="noopener noreferrer"
                   className={styles.releaseLink}
                 >
-                  {m.changelog_release_notes()}
+                  {changelog_release_notes()}
                   <ArrowUpRight className="size-3.5" aria-hidden="true" />
                 </a>
               </div>
@@ -147,15 +158,15 @@ export default function ChangelogPage() {
         </section>
 
         <div className={styles.footerStrip}>
-          <span>{m.changelog_explore_more()}</span>
+          <span>{`${home_release_explore_more()}:`}</span>
           <Link href="/download" className={styles.inlineLink}>
-            {m.nav_download()}
+            {nav_download()}
           </Link>
           <Link href="/security" className={styles.inlineLink}>
-            {m.security_breadcrumb_title()}
+            {security_breadcrumb_title()}
           </Link>
           <Link href="/pricing" className={styles.inlineLink}>
-            {m.nav_pricing()}
+            {nav_pricing()}
           </Link>
         </div>
       </main>

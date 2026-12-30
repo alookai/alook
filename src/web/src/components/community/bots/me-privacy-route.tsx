@@ -1,7 +1,7 @@
 "use client"
 
 import type { ReactNode } from "react"
-import { community_bots_local_triggers_tab } from "#paraglide/messages/community_bots_local_triggers_tab"
+import { community_bots_local_triggers_heading } from "#paraglide/messages/community_bots_local_triggers_heading"
 import { community_bots_privacy_heading } from "#paraglide/messages/community_bots_privacy_heading"
 import { community_bots_privacy_sections_aria } from "#paraglide/messages/community_bots_privacy_sections_aria"
 import { community_bots_privacy_tab_filters } from "#paraglide/messages/community_bots_privacy_tab_filters"
@@ -82,7 +82,7 @@ export function PrivacyPageShell({
                 className="px-3 sm:px-4"
               >
                 <Activity aria-hidden="true" className="size-4" />
-                {community_bots_local_triggers_tab()}
+                {community_bots_local_triggers_heading()}
               </TabsTrigger>
               <TabsTrigger
                 value="visibility"

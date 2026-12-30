@@ -260,7 +260,7 @@ describe("BotTriggersListPanel mobile readability", () => {
         disabled={false}
       />,
     )
-    const note = ui.getByText(/Stored only on your computer/i)
+    const note = ui.getByText(/Stored only on your machine/i)
     expect(note.tagName).toBe("P")
     expect(note.className).not.toMatch(/\bflex\b/)
     expect(note.querySelector("svg")?.getAttribute("class")).toContain("inline-block")

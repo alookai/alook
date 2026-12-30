@@ -335,8 +335,8 @@ describe("DesktopOnboardingPrompt", () => {
     const dialog = screen.getByTestId(tid.desktopOnboardingDialog)
     expect(dialog).toBeVisible()
     expectDialogKind("connecting")
-    expect(screen.getByText("Setting up…")).toBeVisible()
-    expect(screen.getByLabelText("Setting up")).toBeVisible()
+    expect(screen.getByRole("status", { name: "Setting up…" })).toBeVisible()
+    expect(screen.getAllByText("Setting up…").length).toBeGreaterThanOrEqual(1)
     expect(mocks.pair.connect).toHaveBeenCalledTimes(1)
 
     await act(async () => {

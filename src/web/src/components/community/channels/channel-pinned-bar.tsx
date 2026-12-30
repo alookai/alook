@@ -3,7 +3,7 @@
 import { common_action_jump } from "#paraglide/messages/common_action_jump"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { community_channels_pinned_empty } from "#paraglide/messages/community_channels_pinned_empty"
-import { community_channels_pinned_heading } from "#paraglide/messages/community_channels_pinned_heading"
+import { community_channels_pinned_menu_item } from "#paraglide/messages/community_channels_pinned_menu_item"
 import { community_channels_pinned_load_error } from "#paraglide/messages/community_channels_pinned_load_error"
 import { community_channels_pinned_refresh_error } from "#paraglide/messages/community_channels_pinned_refresh_error"
 import { community_channels_pinned_retry_aria } from "#paraglide/messages/community_channels_pinned_retry_aria"
@@ -245,11 +245,11 @@ export function ChannelPinnedBar(props: PinnedFeedProps & { open: boolean; onOpe
         <Pin aria-hidden="true" className="size-4 shrink-0 text-primary" />
         {isMobile ? (
           <SheetTitle className="truncate font-sans text-sm font-semibold text-foreground">
-            {community_channels_pinned_heading()}
+            {community_channels_pinned_menu_item()}
           </SheetTitle>
         ) : (
           <h2 className="truncate font-sans text-sm font-semibold text-foreground">
-            {community_channels_pinned_heading()}
+            {community_channels_pinned_menu_item()}
           </h2>
         )}
         {latest && (
@@ -356,7 +356,7 @@ export function ChannelPinnedBar(props: PinnedFeedProps & { open: boolean; onOpe
         <div
           ref={dialogRef}
           role="dialog"
-          aria-label={community_channels_pinned_heading()}
+          aria-label={community_channels_pinned_menu_item()}
           data-slot="channel-pinned-dialog"
           data-channel-pinned-dialog=""
           style={{ maxHeight: "min(28rem, calc(100% - 4.5rem))" }}

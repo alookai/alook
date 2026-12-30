@@ -5,7 +5,6 @@ import { community_bots_create_title } from "#paraglide/messages/community_bots_
 import { community_schedule_choose_bot_label } from "#paraglide/messages/community_schedule_choose_bot_label"
 import { community_schedule_empty_no_bots_desc } from "#paraglide/messages/community_schedule_empty_no_bots_desc"
 import { community_schedule_empty_no_bots_title } from "#paraglide/messages/community_schedule_empty_no_bots_title"
-import { community_schedule_empty_range_period } from "#paraglide/messages/community_schedule_empty_range_period"
 import { community_schedule_empty_range_title } from "#paraglide/messages/community_schedule_empty_range_title"
 import {
   community_schedule_empty_starter_subtitle,
@@ -246,7 +245,7 @@ export function ScheduleEmptyCatalog({
         <div className="flex flex-1 flex-col items-center justify-center px-6 py-12">
           <EmptyState
             icon={CalendarDays}
-            label={community_schedule_empty_range_period()}
+            label={community_schedule_empty_range_title()}
           />
         </div>
       )

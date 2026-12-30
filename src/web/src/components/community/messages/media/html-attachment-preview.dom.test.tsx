@@ -224,7 +224,7 @@ describe("HTML attachment frame", () => {
     vi.stubGlobal("IntersectionObserver", class { constructor(callback: IntersectionObserverCallback) { intersect = callback } observe() {} disconnect() {} })
     const view = setup()
     const preview = view.getByTestId(tid.htmlPreview("a1"))
-    const loading = view.getByRole("status", { name: "Loading preview" })
+    const loading = view.getByRole("status", { name: "Loading preview…" })
     expect(preview.querySelectorAll("button, a[download], [data-html-preview-actions]")).toHaveLength(0)
     expect(loading).toHaveAttribute("data-slot", "skeleton")
     expect(loading).toHaveClass("inset-y-0", "inset-x-1", "bg-muted", "animate-none", "rounded-none")
@@ -241,9 +241,9 @@ describe("HTML attachment frame", () => {
     expect(frame.style.height).toBe("320px")
     fireEvent.load(frame)
     frameMessage(frame, { type: "alook-html-ready" }, { source: window })
-    expect(view.getByRole("status", { name: "Loading preview" })).toBe(loading)
+    expect(view.getByRole("status", { name: "Loading preview…" })).toBe(loading)
     frameMessage(frame, { type: "alook-html-ready" })
-    expect(view.queryByRole("status", { name: "Loading preview" })).toBeNull()
+    expect(view.queryByRole("status", { name: "Loading preview…" })).toBeNull()
     expect(preview.querySelector('[data-slot="skeleton"]')).toBeNull()
     expect(preview).toHaveClass("bg-transparent")
     expect(frame).toHaveClass("bg-transparent")
@@ -929,7 +929,7 @@ describe("HTML preview full message compositions", () => {
     const view = setup()
     const preview = view.getByTestId(tid.htmlPreview("a1"))
     // Cold load shows skeleton spinner immediately
-    expect(view.getByRole("status", { name: "Loading preview" })).toBeInTheDocument()
+    expect(view.getByRole("status", { name: "Loading preview…" })).toBeInTheDocument()
 
     act(() => intersect!([{ target: preview, isIntersecting: true } as unknown as IntersectionObserverEntry], {} as IntersectionObserver))
     const frame = view.getByTestId(tid.htmlPreviewFrame("a1")) as HTMLIFrameElement
@@ -942,17 +942,17 @@ describe("HTML preview full message compositions", () => {
     fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
     const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="html"]')!
     const fsFrame = modal.querySelector("iframe") as HTMLIFrameElement
-    expect(modal.querySelector('[role="status"][aria-label="Loading preview"]')).toBeNull()
+    expect(modal.querySelector('[role="status"][aria-label="Loading preview…"]')).toBeNull()
     expect(fsFrame).toHaveClass("opacity-0")
 
     // If a warm load stalls past 300ms, the loading spinner gracefully appears
     act(() => { vi.advanceTimersByTime(300) })
-    expect(modal.querySelector('[role="status"][aria-label="Loading preview"]')).not.toBeNull()
+    expect(modal.querySelector('[role="status"][aria-label="Loading preview…"]')).not.toBeNull()
 
     // Fullscreen ready clears spinner and keeps URL warm
     frameMessage(fsFrame, { type: "alook-html-ready" })
     frameMessage(fsFrame, { type: "alook-html-theme-applied", colorScheme: "light" })
-    expect(modal.querySelector('[role="status"][aria-label="Loading preview"]')).toBeNull()
+    expect(modal.querySelector('[role="status"][aria-label="Loading preview…"]')).toBeNull()
     expect(fsFrame).not.toHaveClass("opacity-0")
 
     fireEvent.click(view.getByRole("button", { name: "Close" }))
@@ -960,14 +960,14 @@ describe("HTML preview full message compositions", () => {
     // Warm off-screen -> on-screen remount suppresses inline skeleton spinner
     act(() => intersect!([{ target: preview, isIntersecting: false } as unknown as IntersectionObserverEntry], {} as IntersectionObserver))
     act(() => intersect!([{ target: preview, isIntersecting: true } as unknown as IntersectionObserverEntry], {} as IntersectionObserver))
-    expect(view.queryByRole("status", { name: "Loading preview" })).toBeNull()
+    expect(view.queryByRole("status", { name: "Loading preview…" })).toBeNull()
 
     // Timeout error forgets the warm URL so next load shows normal spinner
     act(() => { vi.advanceTimersByTime(15_000) })
     expect(isKnownLoadedHtmlPreviewUrl(view.owner.queryClient, url)).toBe(false)
     seedPreviewToken(view.owner, file, "", 1)
     fireEvent.click(view.getByRole("button", { name: "Retry" }))
-    expect(view.getByRole("status", { name: "Loading preview" })).toBeInTheDocument()
+    expect(view.getByRole("status", { name: "Loading preview…" })).toBeInTheDocument()
 
     const retriedFrame = view.getByTestId(tid.htmlPreviewFrame("a1")) as HTMLIFrameElement
     const retriedUrl = retriedFrame.getAttribute("src")!
@@ -1039,7 +1039,7 @@ describe("HTML preview full message compositions", () => {
     // Safe edge padding bleed applies to inline wrapper ONLY
     expect(root).toHaveClass("-mx-1", "w-[calc(100%+0.5rem)]", "max-w-none")
     // Warm source hit suppresses loading spinner immediately
-    expect(view.queryByRole("status", { name: "Loading preview" })).toBeNull()
+    expect(view.queryByRole("status", { name: "Loading preview…" })).toBeNull()
 
     const frame = view.getByTestId(tid.htmlPreviewFrame(file.id)) as HTMLIFrameElement
     expect(frame).toHaveAttribute(
@@ -1102,16 +1102,16 @@ describe("HTML preview full message compositions", () => {
         </MessageBlockActionsContext>
       </ApplicationOwnerProvider>,
     )
-    const spinnerB = viewB.container.querySelector('[role="status"][aria-label="Loading preview"]')
+    const spinnerB = viewB.container.querySelector('[role="status"][aria-label="Loading preview…"]')
     expect(spinnerB).not.toBeNull()
     expect(spinnerB).toHaveClass("inset-x-1")
 
     // Retrying Attachment A after error must not perturb Attachment B
     frameMessage(frameA, { type: "alook-html-render-error", error: "fail" })
     expect(viewA.container.querySelector('[role="alert"]')).toHaveClass("mx-1")
-    expect(viewB.container.querySelector('[role="status"][aria-label="Loading preview"]')).not.toBeNull()
+    expect(viewB.container.querySelector('[role="status"][aria-label="Loading preview…"]')).not.toBeNull()
     fireEvent.click(viewA.getByRole("button", { name: "Retry" }))
-    expect(viewB.container.querySelector('[role="status"][aria-label="Loading preview"]')).not.toBeNull()
+    expect(viewB.container.querySelector('[role="status"][aria-label="Loading preview…"]')).not.toBeNull()
 
     resolveB(new Response("<!doctype html><html><body><p>B</p></body></html>", { status: 200 }))
     viewA.unmount()

@@ -2,7 +2,7 @@
 
 import { common_action_jump } from "#paraglide/messages/common_action_jump"
 import { community_messages_jump_to_message } from "#paraglide/messages/community_messages_jump_to_message"
-import { community_messages_thread_original_deleted } from "#paraglide/messages/community_messages_thread_original_deleted"
+import { community_messages_original_deleted } from "#paraglide/messages/community_messages_original_deleted"
 import { community_messages_thread_original_unavailable } from "#paraglide/messages/community_messages_thread_original_unavailable"
 import { community_messages_thread_retry_original } from "#paraglide/messages/community_messages_thread_retry_original"
 import { community_messages_thread_started_from } from "#paraglide/messages/community_messages_thread_started_from"
@@ -129,7 +129,7 @@ export function ThreadOpener({
           <Hash className="size-3.5" />
           <span>{community_messages_thread_started_from_message()}</span>
         </div>
-        <p className="text-sm italic text-muted-foreground">{community_messages_thread_original_deleted()}</p>
+        <p className="text-sm italic text-muted-foreground">{community_messages_original_deleted()}</p>
       </div>
     )
   }

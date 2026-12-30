@@ -10,7 +10,9 @@ import { community_social_email_requested_by } from "#paraglide/messages/communi
 import { community_social_email_status_declined } from "#paraglide/messages/community_social_email_status_declined"
 import { community_social_email_status_expired } from "#paraglide/messages/community_social_email_status_expired"
 import { community_social_email_status_sent } from "#paraglide/messages/community_social_email_status_sent"
-import { community_social_email_waiting_owner_approval } from "#paraglide/messages/community_social_email_waiting_owner_approval"
+import {
+  community_social_waiting_bot_owner_approval,
+} from "#paraglide/messages/community_social_waiting_bot_owner_approval"
 import { useState } from "react"
 import { BOT_WEBHOOK_PROVIDER_META, type EmailSendApprovalEmbed } from "@alook/shared"
 import { Check, CircleCheck, FileText, TriangleAlertIcon, X } from "@/components/icons/lucide"
@@ -204,7 +206,7 @@ export function EmailSendApprovalCard({
         </>
       ) : pending ? (
         <p role="status" className="text-xs font-medium text-muted-foreground">
-          {community_social_email_waiting_owner_approval()}
+          {community_social_waiting_bot_owner_approval()}
         </p>
       ) : null}
     </section>

@@ -421,7 +421,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       otp: "123456",
     })
 
-    await user.click(getButton("Use a different email"))
+    await user.click(getButton("Change email"))
     expect(getEmailInput()).toHaveValue("person@example.com")
     expect(mocks.rememberLastLoginMethod).not.toHaveBeenCalled()
     await user.click(getButton("Back"))
@@ -716,7 +716,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
         expect(screen.queryByTestId("sign-in-mobile-typewriter")).toBeNull()
         expect(screen.getByTestId("otp-field-stub")).toHaveFocus()
 
-        await user.click(getButton("Use a different email"))
+        await user.click(getButton("Change email"))
         expect(track).toHaveAttribute("data-step-view", "prepare-to-email")
         expect(track.style.transform).toBe("translate3d(-100%, 0, 0)")
         finishSlide(track, "sliding-to-email", "email", "translate3d(0%, 0, 0)", 32)
@@ -751,7 +751,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     expect(mocks.nativeOauthDispose).not.toHaveBeenCalled()
 
     await submitEmailStep(user, "person@example.com")
-    await user.click(getButton("Use a different email"))
+    await user.click(getButton("Change email"))
     await user.click(getButton("Back"))
 
     expect(mocks.nativeOauthConnect).toHaveBeenCalledOnce()
@@ -793,7 +793,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       expect(getButton(/Resend code \(30s\)/)).toBeDisabled()
 
       // Switching email clears resend cooldown and does not leak a 429 rate-limit error
-      await user.click(getButton("Use a different email"))
+      await user.click(getButton("Change email"))
       flushSlide(track)
       expect(screen.queryByText(/Too many requests/i)).toBeNull()
       expect(getButton("Continue")).toBeEnabled()
@@ -839,7 +839,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       async () => {
         render(createElement(StrictMode, null, signInElement()))
 
-        const alert = expectOAuthAlert("Sign-in was cancelled. You can try again.", [
+        const alert = expectOAuthAlert("Sign-in cancelled. Try again.", [
           "private detail",
           "access_denied",
         ])
@@ -1143,7 +1143,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       fireEvent.change(emailInput, { target: { value: "auto@example.com" } })
       await flushMicrotask()
       fireEvent.click(getButton("Continue"))
-      expect(getButton("Verifying...")).toBeDisabled()
+      expect(getButton("Verifying…")).toBeDisabled()
       expect(mocks.send).not.toHaveBeenCalled()
 
       // Editing email mid-verify cancels pending auto-submit cleanly
@@ -1156,7 +1156,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       await ts.emitCallback("sign-in-turnstile", "expired-callback")
       expect(getButton("Continue")).toBeEnabled()
       await user.click(getButton("Continue"))
-      expect(getButton("Verifying...")).toBeDisabled()
+      expect(getButton("Verifying…")).toBeDisabled()
 
       // Interactive challenge expands slot with min-h-16.25; after-interactive collapses it
       await ts.emitCallback("sign-in-turnstile", "before-interactive-callback")
@@ -1173,7 +1173,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       // Re-entering email pane with existing email activates Turnstile lazily; submit before token auto-submits ONCE
       await clickButtonAndFlush("Continue with email", user)
       await user.click(getButton("Continue"))
-      expect(getButton("Verifying...")).toBeDisabled()
+      expect(getButton("Verifying…")).toBeDisabled()
 
       // Failure mid-verify clears Verifying... to inline Retry without a 65px blank slot
       await ts.emitCallback("sign-in-turnstile", "error-callback")
@@ -1184,7 +1184,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       await clickButtonAndFlush("Retry", user)
       expect(getButton("Continue")).toBeEnabled()
       await user.click(getButton("Continue"))
-      expect(getButton("Verifying...")).toBeDisabled()
+      expect(getButton("Verifying…")).toBeDisabled()
       await ts.emitToken("sign-in-turnstile", "ts-tok-once")
       await ts.emitToken("sign-in-turnstile", "ts-tok-once")
       expectTurnstileOtpSend("edited@example.com", "ts-tok-once")
@@ -1317,7 +1317,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
           expect(resendSlot).not.toHaveClass("min-h-16.25")
           expect(ts.renderWidget).toHaveBeenCalledTimes(renderCount)
           expectTurnstileRender(ts, "email-otp-resend", { last: true })
-          expect(getButton("Verifying...")).toBeDisabled()
+          expect(getButton("Verifying…")).toBeDisabled()
           expect(mocks.send).not.toHaveBeenCalled()
 
           await ts.emitToken("sign-in-resend-turnstile", token)
@@ -1347,14 +1347,14 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       await enterOtpStepWithTurnstile(user, ts, "ts-email-err")
 
       await openResendTurnstile(user)
-      expect(getButton("Verifying...")).toBeDisabled()
+      expect(getButton("Verifying…")).toBeDisabled()
 
       await ts.emitCallback("sign-in-resend-turnstile", "error-callback")
       expect(screen.getByTestId("sign-in-resend-turnstile")).toBeVisible()
       expectTurnstileLoadFailed("Resend code")
 
       await clickButtonAndFlush("Retry", user)
-      expect(getButton("Verifying...")).toBeDisabled()
+      expect(getButton("Verifying…")).toBeDisabled()
 
       await ts.emitCallback("sign-in-resend-turnstile", "timeout-callback")
       expect(screen.getByText("Verification check failed to load.")).toBeVisible()
@@ -1381,7 +1381,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       expectOtpError("Verification check failed. Please try again.")
       expect(screen.getByTestId("sign-in-resend-turnstile")).toBeVisible()
       expect(ts.resetWidget).toHaveBeenCalledWith("widget-2")
-      expect(getButton("Verifying...")).toBeDisabled()
+      expect(getButton("Verifying…")).toBeDisabled()
 
       // Duplicate consumed token must never re-submit, and a fresh token must not auto-loop.
       await ts.emitToken("sign-in-resend-turnstile", "ts-resend-rejected")
@@ -1407,7 +1407,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       const { unmount } = await enterOtpStepWithTurnstile(user, ts, "ts-email-leave-1")
       await openResendTurnstile(user)
 
-      await user.click(getButton("Use a different email"))
+      await user.click(getButton("Change email"))
       expectResendRemoved(ts, "widget-2")
 
       await flushMicrotask()

@@ -79,11 +79,11 @@ describe("ThreadOpener image attachment layout", () => {
     useMessageMock.mockReturnValue({ message: undefined, isLoading: false, isError: true, isFetching: false, refetch })
     const tree = () => React.createElement(ThreadOpener, { parentMessageId: "opener", parentChannelId: "parent", serverId: "server", viewerUserId: "viewer" })
     const view = render(tree())
-    fireEvent.click(view.getByRole("button", { name: "Retry original message" }))
+    fireEvent.click(view.getByRole("button", { name: "Retry message" }))
     expect(refetch).toHaveBeenCalledExactlyOnceWith({ cancelRefetch: false })
     useMessageMock.mockReturnValue({ message: undefined, isLoading: false, isError: true, isFetching: true, refetch })
     view.rerender(tree())
-    expect(view.getByRole("button", { name: "Retry original message" })).toBeDisabled()
+    expect(view.getByRole("button", { name: "Retry message" })).toBeDisabled()
   })
 
   it.each([
@@ -111,7 +111,7 @@ describe("ThreadOpener image attachment layout", () => {
       viewerUserId: "viewer_1",
     }))
     expect(view.getByText("Warm canonical opener")).toBeInTheDocument()
-    expect(view.queryByRole("button", { name: "Retry original message" })).toBeNull()
+    expect(view.queryByRole("button", { name: "Retry message" })).toBeNull()
     expect(view.container.querySelector('[data-thread-opener="loading"]')).toBeNull()
   })
 

@@ -3,7 +3,6 @@
 import { common_label_recent } from "#paraglide/messages/common_label_recent"
 import { common_label_to } from "#paraglide/messages/common_label_to"
 import { common_loading_channels } from "#paraglide/messages/common_loading_channels"
-import { common_loading_channels_aria } from "#paraglide/messages/common_loading_channels_aria"
 import { community_messages_picker_direct_messages } from "#paraglide/messages/community_messages_picker_direct_messages"
 import { community_messages_picker_select_target } from "#paraglide/messages/community_messages_picker_select_target"
 import { Fragment, useMemo } from "react"
@@ -345,7 +344,7 @@ export function ConversationPickerBody({
             <SkeletonGroup
               role="status"
               aria-busy="true"
-              aria-label={common_loading_channels_aria()}
+              aria-label={common_loading_channels()}
               data-slot="conversation-picker-skeleton"
               className="flex flex-col gap-1 px-1 py-1.5"
             >

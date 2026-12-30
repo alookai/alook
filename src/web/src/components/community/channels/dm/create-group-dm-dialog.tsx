@@ -6,7 +6,6 @@ import { community_channels_group_dm_name_aria } from "#paraglide/messages/commu
 import { community_channels_group_dm_name_placeholder } from "#paraglide/messages/community_channels_group_dm_name_placeholder"
 import { community_channels_group_dm_new_title } from "#paraglide/messages/community_channels_group_dm_new_title"
 import { community_channels_group_dm_search_aria } from "#paraglide/messages/community_channels_group_dm_search_aria"
-import { community_channels_group_dm_search_placeholder } from "#paraglide/messages/community_channels_group_dm_search_placeholder"
 import { useMemo, useState } from "react"
 import { Bot, Search, X } from "@/components/icons/lucide"
 import { MAX_GROUP_DM_MEMBERS, MAX_GROUP_DM_NAME_LENGTH, isSelfBotFriendship, type CommunityGroupDmReadItem } from "@alook/shared"
@@ -229,7 +228,7 @@ export function CreateGroupDmDialog({
             <Input
               data-testid={tid.groupDmCreateSearch}
               className="h-10 rounded-xl pl-9.5 text-sm"
-              placeholder={community_channels_group_dm_search_placeholder()}
+              placeholder={community_channels_group_dm_search_aria()}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               aria-label={community_channels_group_dm_search_aria()}

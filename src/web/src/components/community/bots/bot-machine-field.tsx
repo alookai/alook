@@ -7,7 +7,7 @@ import { community_bots_machine_label } from "#paraglide/messages/community_bots
 import {
   community_shell_rail_offline_machines_open,
 } from "#paraglide/messages/community_shell_rail_offline_machines_open"
-import { home_preview_connect_machine } from "#paraglide/messages/home_preview_connect_machine"
+import { home_demo_connect_machine_short } from "#paraglide/messages/home_demo_connect_machine_short"
 import { isPresenceOnline } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
@@ -43,7 +43,7 @@ export function BotMachineField({ machines, machineId, onChange, onOpenMachines,
                     className="min-h-11 sm:min-h-8"
                     onClick={onOpenMachines}
                   >
-                    {home_preview_connect_machine()}
+                    {home_demo_connect_machine_short()}
                   </Button>
                 ) : null}
               </div>

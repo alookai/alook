@@ -147,7 +147,7 @@ describe("bot creation request gallery", () => {
     const request = botCreationFixture()
     const view = render(<BotCreationRequestCard request={request} messageId="message-1" viewerUserId="requester" />)
     expect(view.queryByRole("button")).toBeNull()
-    expect(view.getByRole("status")).toHaveTextContent("Waiting for the bot’s owner to approve")
+    expect(view.getByRole("status")).toHaveTextContent("Waiting for the bot's owner to approve")
     view.rerender(<BotCreationRequestCard request={{ ...request, status: "declined" }} messageId="message-1" viewerUserId="viewer" />)
     expect(view.getByRole("img", { name: "Declined" })).toHaveTextContent("DECLINED")
     expect(view.queryByRole("status")).toBeNull()

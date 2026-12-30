@@ -3,7 +3,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { memo, useEffect, useRef } from "react";
-import { community_shell_rail_invite_to_server } from "#paraglide/messages/community_shell_rail_invite_to_server";
+import { home_demo_invite_server_aria } from "#paraglide/messages/home_demo_invite_server_aria"
 import { community_shell_rail_leave_server } from "#paraglide/messages/community_shell_rail_leave_server";
 import {
   community_shell_rail_leave_server_desc,
@@ -169,7 +169,7 @@ function SortableServerImpl({
           </div>
           {onOpenInvitePopover && (
             <ContextMenuItem onClick={onOpenInvitePopover}>
-              {community_shell_rail_invite_to_server()}
+              {home_demo_invite_server_aria()}
             </ContextMenuItem>
           )}
           {onOpenNotifications && (

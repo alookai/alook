@@ -1,7 +1,6 @@
 "use client"
 
 import { community_messages_pdf_loading } from "#paraglide/messages/community_messages_pdf_loading"
-import { community_messages_pdf_loading_aria } from "#paraglide/messages/community_messages_pdf_loading_aria"
 import { community_messages_pdf_loading_page } from "#paraglide/messages/community_messages_pdf_loading_page"
 import { EmptyState } from "../../empty-state"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
@@ -287,7 +286,7 @@ export function PdfPreview({ data }: { data: Uint8Array<ArrayBuffer> }) {
         <div
           data-testid={tid.pdfPreviewStatus}
           role="status"
-          aria-label={community_messages_pdf_loading_aria()}
+          aria-label={community_messages_pdf_loading()}
           aria-busy="true"
           className="p-4"
         >

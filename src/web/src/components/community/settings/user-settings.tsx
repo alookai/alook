@@ -27,7 +27,9 @@ import { community_settings_storage_temp_files_desc } from "#paraglide/messages/
 import { community_settings_storage_temp_files_label } from "#paraglide/messages/community_settings_storage_temp_files_label"
 import { community_settings_storage_theme_assets_desc } from "#paraglide/messages/community_settings_storage_theme_assets_desc"
 import { community_settings_storage_theme_assets_label } from "#paraglide/messages/community_settings_storage_theme_assets_label"
-import { community_settings_user_label } from "#paraglide/messages/community_settings_user_label"
+import {
+  legal_privacy_delete_step_1_user_settings,
+} from "#paraglide/messages/legal_privacy_delete_step_1_user_settings"
 import { community_settings_web_version } from "#paraglide/messages/community_settings_web_version"
 import { community_social_profile_set_status } from "#paraglide/messages/community_social_profile_set_status"
 import { home_feature_automation_tab } from "#paraglide/messages/home_feature_automation_tab"
@@ -414,7 +416,7 @@ export function UserSettings({
         titleId={titleId}
         value={activeTab}
         onValueChange={setTab}
-        label={community_settings_user_label()}
+        label={legal_privacy_delete_step_1_user_settings()}
         title={activeTab === "billing" ? "Subscription & billing" : deletionOpen ? "Delete account" : activeTab === "appearance" ? "Appearance" : activeTab === "advanced" ? "Advanced" : activeTab === "privacy" ? "Privacy Policy" : activeTab === "terms" ? "Terms of Service" : "My Profile"}
         tabs={tabs}
         onClose={onDirtyChange ? onClose : () => standaloneCloseGuard.requestClose()}

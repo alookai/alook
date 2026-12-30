@@ -260,7 +260,7 @@ describe("MachineRuntimes healthy CLI update popover", () => {
     const strip = onlineEmpty.container.querySelector('[data-slot="machine-runtimes-empty"]')
     expect(strip).not.toBeNull()
     expect(strip).not.toHaveAttribute("role", "status")
-    expect(strip).toHaveTextContent("No AI agents found on this computer")
+    expect(strip).toHaveTextContent("No AI agents found on this machine")
     fireEvent.click(onlineEmpty.getByRole("button", { name: "Restart Alook" }))
     expect(onRefresh).toHaveBeenCalledOnce()
 

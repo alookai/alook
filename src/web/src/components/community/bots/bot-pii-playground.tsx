@@ -4,15 +4,11 @@ import { useId } from "react"
 import {
   community_bots_pii_playground_allowed_desc,
 } from "#paraglide/messages/community_bots_pii_playground_allowed_desc"
-import {
-  community_bots_pii_playground_allowed_stamp,
-} from "#paraglide/messages/community_bots_pii_playground_allowed_stamp"
+import { community_bots_trigger_sender_allowed } from "#paraglide/messages/community_bots_trigger_sender_allowed"
 import {
   community_bots_pii_playground_blocked_desc,
 } from "#paraglide/messages/community_bots_pii_playground_blocked_desc"
-import {
-  community_bots_pii_playground_blocked_stamp,
-} from "#paraglide/messages/community_bots_pii_playground_blocked_stamp"
+import { community_bots_tasks_blocked } from "#paraglide/messages/community_bots_tasks_blocked"
 import { community_bots_pii_playground_checking } from "#paraglide/messages/community_bots_pii_playground_checking"
 import {
   community_bots_pii_playground_error_title,
@@ -118,8 +114,7 @@ export function BotPiiPlayground({
             <output data-testid="pii-verdict" data-verdict="blocked" className={`${styles.verdict} flex flex-col gap-3.5`}>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-1">
                 <RubberStamp
-                  label={community_bots_pii_playground_blocked_stamp()}
-                  ariaLabel="Blocked"
+                  label={community_bots_tasks_blocked()}
                   tone="destructive"
                 />
                 <p className="min-w-0 text-sm font-medium leading-snug text-foreground/85">
@@ -140,8 +135,7 @@ export function BotPiiPlayground({
           ) : phase === "allowed" ? (
             <output data-testid="pii-verdict" data-verdict="allowed" className={`${styles.verdict} flex flex-wrap items-center gap-x-4 gap-y-2 py-1`}>
               <RubberStamp
-                label={community_bots_pii_playground_allowed_stamp()}
-                ariaLabel="Allowed"
+                label={community_bots_trigger_sender_allowed()}
                 tone="pass"
               />
               <p className="min-w-0 text-sm font-medium leading-snug text-foreground/85">

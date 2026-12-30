@@ -9,7 +9,7 @@ import { community_messages_html_preview_failed } from "#paraglide/messages/comm
 import { community_messages_html_preview_source_failed } from "#paraglide/messages/community_messages_html_preview_source_failed"
 import { community_messages_html_preview_source_truncated } from "#paraglide/messages/community_messages_html_preview_source_truncated"
 import { community_messages_html_preview_view_source } from "#paraglide/messages/community_messages_html_preview_view_source"
-import { community_messages_preview_loading_aria } from "#paraglide/messages/community_messages_preview_loading_aria"
+import { community_messages_preview_loading } from "#paraglide/messages/community_messages_preview_loading"
 import { community_messages_quote_block } from "#paraglide/messages/community_messages_quote_block"
 import { nav_download } from "#paraglide/messages/nav_download"
 import { useQuery } from "@tanstack/react-query"
@@ -400,7 +400,7 @@ function HtmlPreviewFullscreenFrame({
       {showLoadingSpinner && !error && (
         <div
           role="status"
-          aria-label={community_messages_preview_loading_aria()}
+          aria-label={community_messages_preview_loading()}
           className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center text-muted-foreground"
         >
           <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
@@ -793,7 +793,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
       {showLoadingSpinner && !error && (
         <Skeleton
           role="status"
-          aria-label={community_messages_preview_loading_aria()}
+          aria-label={community_messages_preview_loading()}
           className={cn(
             "pointer-events-none absolute inset-y-0 inset-x-1 flex animate-none items-center justify-center",
             "rounded-none text-muted-foreground",

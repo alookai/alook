@@ -2,13 +2,12 @@
 
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { common_loading_channels } from "#paraglide/messages/common_loading_channels"
-import { common_loading_channels_aria } from "#paraglide/messages/common_loading_channels_aria"
 import { community_settings_channels_admin_only } from "#paraglide/messages/community_settings_channels_admin_only"
 import { community_settings_channels_change_hint } from "#paraglide/messages/community_settings_channels_change_hint"
 import { community_settings_channels_created_sr } from "#paraglide/messages/community_settings_channels_created_sr"
 import { community_settings_channels_creator_sr } from "#paraglide/messages/community_settings_channels_creator_sr"
 import { community_settings_channels_deleted_user } from "#paraglide/messages/community_settings_channels_deleted_user"
-import { community_settings_channels_empty } from "#paraglide/messages/community_settings_channels_empty"
+import { community_shell_server_no_channels } from "#paraglide/messages/community_shell_server_no_channels"
 import { community_settings_channels_load_error } from "#paraglide/messages/community_settings_channels_load_error"
 import { community_settings_channels_server_default_prefix } from "#paraglide/messages/community_settings_channels_server_default_prefix"
 import { useCallback, useMemo } from "react"
@@ -139,7 +138,7 @@ export function ServerSettingsChannelsView({
         </div>
       )}
       {!channels && !isError && <ServerSettingsChannelsSkeleton />}
-      {channels?.length === 0 && <EmptyState icon={Hash} label={community_settings_channels_empty()} />}
+      {channels?.length === 0 && <EmptyState icon={Hash} label={community_shell_server_no_channels()} />}
       {channels && channels.length > 0 && (
         <div
           data-testid={tid.settingsChannelsServerDefault}
@@ -319,7 +318,7 @@ function ServerSettingsChannelsSkeleton() {
   return (
     <div
       role="status"
-      aria-label={common_loading_channels_aria()}
+      aria-label={common_loading_channels()}
       aria-busy="true"
       className="space-y-4"
     >

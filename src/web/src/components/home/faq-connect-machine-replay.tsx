@@ -2,7 +2,17 @@
 
 import { Pause, Play, RotateCcw } from "lucide-react"
 import { useRef } from "react"
-import * as m from "#paraglide/messages"
+import { home_demo_connect_machine_short } from "#paraglide/messages/home_demo_connect_machine_short"
+import { home_faq_replay_aria } from "#paraglide/messages/home_faq_replay_aria"
+import { home_faq_replay_controls_aria } from "#paraglide/messages/home_faq_replay_controls_aria"
+import { home_faq_replay_pause } from "#paraglide/messages/home_faq_replay_pause"
+import { home_faq_replay_pause_aria } from "#paraglide/messages/home_faq_replay_pause_aria"
+import { home_faq_replay_play } from "#paraglide/messages/home_faq_replay_play"
+import { home_faq_replay_play_aria } from "#paraglide/messages/home_faq_replay_play_aria"
+import { home_faq_replay_replay } from "#paraglide/messages/home_faq_replay_replay"
+import { home_faq_replay_replay_aria } from "#paraglide/messages/home_faq_replay_replay_aria"
+import { home_faq_replay_retry } from "#paraglide/messages/home_faq_replay_retry"
+import { home_faq_replay_tutorials } from "#paraglide/messages/home_faq_replay_tutorials"
 import technostalgia from "@/components/brand/technostalgia"
 import { PublicConnectMachineFrames } from "@/components/public-preview/public-preview-cards"
 import { Button } from "@/components/ui/button"
@@ -23,23 +33,23 @@ export default function FaqConnectMachineReplay({ active }: { active: boolean })
   return (
     <figure
       className={cn(styles.replay, "-mt-3 mb-8 max-sm:-mt-2 max-sm:mb-6")}
-      aria-label={m.home_faq_replay_aria()}
+      aria-label={home_faq_replay_aria()}
       data-testid="faq-connect-machine-replay"
       data-demo-status={status}
     >
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
-          <span className="font-mono text-xs text-muted-foreground">{m.home_preview_connect_machine()}</span>
-          <a href="/tutorials" className={LINK_CLS}>{m.home_faq_replay_tutorials()}</a>
+          <span className="font-mono text-xs text-muted-foreground">{home_demo_connect_machine_short()}</span>
+          <a href="/tutorials" className={LINK_CLS}>{home_faq_replay_tutorials()}</a>
         </div>
         <div
           className={cn(technostalgia.theme, styles.controls, "flex shrink-0 items-center gap-1")}
           role="group"
-          aria-label={m.home_faq_replay_controls_aria()}
+          aria-label={home_faq_replay_controls_aria()}
         >
           {status === "failed" ? (
             <Button type="button" variant="ghost" size="sm" className={CTRL_BTN} onClick={retry}>
-              {m.home_faq_replay_retry()}
+              {home_faq_replay_retry()}
             </Button>
           ) : (
             <Button
@@ -48,11 +58,11 @@ export default function FaqConnectMachineReplay({ active }: { active: boolean })
               size="sm"
               className={CTRL_BTN}
               disabled={!enabled}
-              aria-label={status === "playing" ? m.home_faq_replay_pause_aria() : m.home_faq_replay_play_aria()}
+              aria-label={status === "playing" ? home_faq_replay_pause_aria() : home_faq_replay_play_aria()}
               onClick={() => (status === "playing" ? pause() : play())}
             >
               {status === "playing" ? <Pause size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
-              <span>{status === "playing" ? m.home_faq_replay_pause() : m.home_faq_replay_play()}</span>
+              <span>{status === "playing" ? home_faq_replay_pause() : home_faq_replay_play()}</span>
             </Button>
           )}
           <Button
@@ -61,11 +71,11 @@ export default function FaqConnectMachineReplay({ active }: { active: boolean })
             size="sm"
             className={CTRL_BTN}
             disabled={!enabled}
-            aria-label={m.home_faq_replay_replay_aria()}
+            aria-label={home_faq_replay_replay_aria()}
             onClick={() => play(true)}
           >
             <RotateCcw size={14} aria-hidden="true" />
-            <span>{m.home_faq_replay_replay()}</span>
+            <span>{home_faq_replay_replay()}</span>
           </Button>
         </div>
       </div>

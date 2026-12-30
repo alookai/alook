@@ -409,13 +409,13 @@ describe("Community lazy chunk transient rejection recovery", () => {
         <button type="button">Open emoji</button>
       </EmojiPickerPopover>,
     )
-    expect(screen.getByRole("status", { name: "Loading emoji" })).toBeInTheDocument()
+    expect(screen.getByRole("status", { name: "Loading emoji…" })).toBeInTheDocument()
     expect(screen.queryByText("Loading…")).toBeNull()
     expect(screen.queryByText("Still loading…")).toBeNull()
     expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull()
 
     await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
-    expect(screen.getByRole("status", { name: "Loading emoji" })).toBeInTheDocument()
+    expect(screen.getByRole("status", { name: "Loading emoji…" })).toBeInTheDocument()
     expect(screen.queryByText("Still loading…")).toBeNull()
     expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull()
 

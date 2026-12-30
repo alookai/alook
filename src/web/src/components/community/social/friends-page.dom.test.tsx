@@ -225,7 +225,7 @@ describe("FriendsPage add-friend feedback (QA #8)", () => {
       expect(onSendRequest).toHaveBeenCalledWith({ userId: "alice", username: "Alice#0042" })
       expect(view.getByTestId("friends-add-status")).toHaveTextContent("Sending a request to Alice#0042")
       await act(async () => finish(false))
-      expect(view.getByTestId("friends-add-status")).toHaveTextContent("Couldn’t send a request to Alice#0042")
+      expect(view.getByTestId("friends-add-status")).toHaveTextContent("Couldn't send a request to Alice#0042")
     } finally { view.unmount(); vi.unstubAllGlobals() }
   })
 
@@ -285,7 +285,7 @@ describe("FriendsPage add-friend feedback (QA #8)", () => {
       fireEvent.compositionEnd(field, { data: "alice-committed" })
       fireEvent.change(field, { target: { value: "alice-committed" } })
       expect(field).toHaveValue("")
-      expect(view.getByTestId("friends-add-status")).toHaveTextContent("Couldn’t send a request to Alice#0042")
+      expect(view.getByTestId("friends-add-status")).toHaveTextContent("Couldn't send a request to Alice#0042")
       expect(view.getByTestId("friends-add-status")).not.toHaveTextContent("Searching…")
 
       fireEvent.focus(field)

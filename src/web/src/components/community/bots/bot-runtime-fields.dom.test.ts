@@ -122,7 +122,7 @@ describe("BotRuntimeFields", () => {
 
   it("renders supported agents without Gemini when no runtimes are available", () => {
     const { renderer } = renderFields({ options: [], runtime: "" })
-    expect(renderer.getByText(/Install Claude Code, Codex, OpenCode, or Cursor/i)).toBeInTheDocument()
+    expect(renderer.getByText(/Install Claude Code, Codex, Cursor, or OpenCode/i)).toBeInTheDocument()
     expect(renderer.queryByText(/Gemini/i)).toBeNull()
   })
 

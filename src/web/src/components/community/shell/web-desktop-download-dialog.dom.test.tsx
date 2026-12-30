@@ -276,7 +276,7 @@ describe("WebDesktopDownloadPrompt", () => {
     expect(screen.getByText("Want a smoother start?")).toBeVisible()
     expect(
       screen.getByText(
-        "Download the desktop app for guided step-by-step setup on your computer.",
+        "Download the desktop app for guided step-by-step setup on your machine.",
       ),
     ).toBeVisible()
     const primary = screen.getByTestId(tid.webDesktopDownloadPrimary)

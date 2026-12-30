@@ -1,6 +1,23 @@
 "use client"
 
-import * as m from "#paraglide/messages"
+import { auth_continue_apple } from "#paraglide/messages/auth_continue_apple"
+import { auth_continue_github } from "#paraglide/messages/auth_continue_github"
+import { auth_continue_google } from "#paraglide/messages/auth_continue_google"
+import { auth_last_used } from "#paraglide/messages/auth_last_used"
+import { auth_oauth_callback_access_denied } from "#paraglide/messages/auth_oauth_callback_access_denied"
+import { auth_oauth_error_apple_update } from "#paraglide/messages/auth_oauth_error_apple_update"
+import { auth_oauth_error_expired } from "#paraglide/messages/auth_oauth_error_expired"
+import { auth_oauth_error_handoff_incomplete } from "#paraglide/messages/auth_oauth_error_handoff_incomplete"
+import { auth_oauth_error_invalid_callback } from "#paraglide/messages/auth_oauth_error_invalid_callback"
+import { auth_oauth_error_retry_required } from "#paraglide/messages/auth_oauth_error_retry_required"
+import { auth_oauth_error_start_failed } from "#paraglide/messages/auth_oauth_error_start_failed"
+import { auth_oauth_error_unavailable } from "#paraglide/messages/auth_oauth_error_unavailable"
+import { auth_oauth_status_confirming } from "#paraglide/messages/auth_oauth_status_confirming"
+import { auth_oauth_status_opening } from "#paraglide/messages/auth_oauth_status_opening"
+import { auth_oauth_status_unsupported } from "#paraglide/messages/auth_oauth_status_unsupported"
+import { auth_oauth_status_waiting } from "#paraglide/messages/auth_oauth_status_waiting"
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { common_action_try_again } from "#paraglide/messages/common_action_try_again"
 import { captureProductAnalytics, markAuthSignInStart } from "@/lib/product-analytics"
 import type { AuthEntrySource } from "@/lib/product-analytics-contract"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
@@ -23,14 +40,14 @@ import {
 } from "@/lib/native-oauth-client"
 
 const messages = {
-  start_failed: m.auth_oauth_error_start_failed(),
-  expired: m.auth_oauth_error_expired(),
-  denied: m.auth_oauth_error_denied(),
-  invalid_callback: m.auth_oauth_error_invalid_callback(),
-  handoff_incomplete: m.auth_oauth_error_handoff_incomplete(),
-  retry_required: m.auth_oauth_error_retry_required(),
-  unavailable: m.auth_oauth_error_unavailable(),
-  apple_update_required: m.auth_oauth_error_apple_update(),
+  start_failed: auth_oauth_error_start_failed(),
+  expired: auth_oauth_error_expired(),
+  denied: auth_oauth_callback_access_denied(),
+  invalid_callback: auth_oauth_error_invalid_callback(),
+  handoff_incomplete: auth_oauth_error_handoff_incomplete(),
+  retry_required: auth_oauth_error_retry_required(),
+  unavailable: auth_oauth_error_unavailable(),
+  apple_update_required: auth_oauth_error_apple_update(),
 } as const
 
 function buildOauthErrorCallbackUrl(provider: NativeOauthProvider, postLoginUrl: string): string {
@@ -153,15 +170,15 @@ export function SocialSignIn({
   const text = browser.failed
     ? messages.start_failed
     : unsupported
-    ? m.auth_oauth_status_unsupported()
+    ? auth_oauth_status_unsupported()
     : native?.message
     ? messages[native.message]
     : native?.phase === "preparing"
-    ? m.auth_oauth_status_opening()
+    ? auth_oauth_status_opening()
     : native?.phase === "exchanging" || native?.phase === "checking_status"
-    ? m.auth_oauth_status_confirming()
+    ? auth_oauth_status_confirming()
     : native?.phase === "waiting"
-    ? m.auth_oauth_status_waiting()
+    ? auth_oauth_status_waiting()
     : undefined
 
   const providers: {
@@ -174,7 +191,7 @@ export function SocialSignIn({
       ? [
           {
             id: "github" as const,
-            label: m.auth_continue_github(),
+            label: auth_continue_github(),
             disabled: busy || unsupported,
             icon: <SiGithub className="size-4" aria-hidden />,
           },
@@ -184,7 +201,7 @@ export function SocialSignIn({
       ? [
           {
             id: "google" as const,
-            label: m.auth_continue_google(),
+            label: auth_continue_google(),
             disabled: busy || unsupported,
             icon: <SiGoogle className="size-4" aria-hidden />,
           },
@@ -194,7 +211,7 @@ export function SocialSignIn({
       ? [
           {
             id: "apple" as const,
-            label: m.auth_continue_apple(),
+            label: auth_continue_apple(),
             disabled: busy || unsupported || appleUpdateRequired,
             icon: <SiApple className="size-4" aria-hidden />,
           },
@@ -243,7 +260,7 @@ export function SocialSignIn({
                     "peer-disabled:opacity-50",
                   ].join(" ")}
                 >
-                  {m.auth_last_used()}
+                  {auth_last_used()}
                 </span>
               ) : null}
             </div>
@@ -275,7 +292,7 @@ export function SocialSignIn({
                   else void controller.current?.cancel()
                 }}
               >
-                {m.common_action_cancel()}
+                {common_action_cancel()}
               </Button>
             )}
             <Button
@@ -286,7 +303,7 @@ export function SocialSignIn({
               data-testid="native-oauth-retry"
               onClick={() => start(native.attempt?.provider ?? lastProvider)}
             >
-              {m.common_action_try_again()}
+              {common_action_try_again()}
             </Button>
           </div>
         )}

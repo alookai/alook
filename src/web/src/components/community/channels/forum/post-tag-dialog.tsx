@@ -1,7 +1,6 @@
 "use client"
 
 import { community_channels_forum_tag_add_aria } from "#paraglide/messages/community_channels_forum_tag_add_aria"
-import { community_channels_forum_tag_add_placeholder } from "#paraglide/messages/community_channels_forum_tag_add_placeholder"
 import { community_channels_forum_tags_empty } from "#paraglide/messages/community_channels_forum_tags_empty"
 import { community_channels_forum_tags_heading } from "#paraglide/messages/community_channels_forum_tags_heading"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
@@ -111,7 +110,7 @@ function PostTagEditorBody({
                 onChange={(event) => onDraftChange(event.target.value.slice(0, MAX_FORUM_TAG_LENGTH))}
                 onKeyDown={onEnterSubmit(onAddDraft)}
                 maxLength={MAX_FORUM_TAG_LENGTH}
-                placeholder={community_channels_forum_tag_add_placeholder()}
+                placeholder={community_channels_forum_tag_add_aria()}
                 className="h-11 border-0 bg-transparent px-1 pr-16 text-sm shadow-none focus-visible:border-transparent focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
                 disabled={busy || atTagLimit}
               />
@@ -133,7 +132,7 @@ function PostTagEditorBody({
             onChange={(event) => onDraftChange(event.target.value.slice(0, MAX_FORUM_TAG_LENGTH))}
             onKeyDown={onEnterSubmit(onAddDraft)}
             maxLength={MAX_FORUM_TAG_LENGTH}
-            placeholder={community_channels_forum_tag_add_placeholder()}
+            placeholder={community_channels_forum_tag_add_aria()}
             className="h-8 text-sm"
             disabled={busy || atTagLimit}
           />

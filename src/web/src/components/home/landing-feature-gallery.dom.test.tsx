@@ -222,7 +222,7 @@ describe("feature gallery", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "Slack & Telegram" }))
     expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("Reach your agent from any chat")
-    expect(screen.getByText("Message your Alook agent from Slack, Telegram, Feishu, or WeChat whenever you’re away.")).toBeInTheDocument()
+    expect(screen.getByText("Message your Alook agent from Slack, Telegram, Feishu, or WeChat whenever you're away.")).toBeInTheDocument()
     expect(screen.getByTestId("active-feature")).toHaveTextContent("chat-apps")
   })
 

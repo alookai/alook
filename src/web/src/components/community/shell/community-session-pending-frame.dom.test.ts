@@ -75,7 +75,7 @@ describe("CommunitySessionPendingFrame", () => {
     ["/c/channels/s1/c1", "server-detail", "server-sidebar", "server-conversation"],
   ])("renders only route-owned modules for %s", (pathname, route, sidebar, main) => {
     const renderer = renderFrame(pathname)
-    const frame = screen.getByLabelText("Loading community")
+    const frame = screen.getByLabelText("Loading Alook")
     expect(frame).toHaveAttribute("aria-busy", "true")
     expect(frame).toHaveAttribute("data-community-route-kind", route)
     expect(screen.getByTestId("rail-skeleton")).toBeInTheDocument()
@@ -121,7 +121,7 @@ describe("CommunitySessionPendingFrame", () => {
 
   it("keeps the account-scoped community root neutral while its destination resolves", () => {
     renderFrame("/c")
-    expect(screen.getByLabelText("Loading community"))
+    expect(screen.getByLabelText("Loading Alook"))
       .toHaveAttribute("data-community-route-kind", "community-root-redirect")
     expect(screen.queryByTestId("rail-skeleton")).not.toBeInTheDocument()
     expect(screen.queryByTestId("me-sidebar")).not.toBeInTheDocument()

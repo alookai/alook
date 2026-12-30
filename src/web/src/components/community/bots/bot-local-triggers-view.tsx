@@ -1,7 +1,45 @@
 "use client"
 
 import { useRef } from "react"
-import * as m from "#paraglide/messages"
+import { common_action_reload } from "#paraglide/messages/common_action_reload"
+import {
+  community_bots_local_trigger_default_prompt,
+} from "#paraglide/messages/community_bots_local_trigger_default_prompt"
+import {
+  community_bots_local_triggers_add_with_bot,
+} from "#paraglide/messages/community_bots_local_triggers_add_with_bot"
+import { community_bots_local_triggers_heading } from "#paraglide/messages/community_bots_local_triggers_heading"
+import {
+  community_bots_local_triggers_info_bullet_1,
+} from "#paraglide/messages/community_bots_local_triggers_info_bullet_1"
+import {
+  community_bots_local_triggers_info_bullet_2,
+} from "#paraglide/messages/community_bots_local_triggers_info_bullet_2"
+import {
+  community_bots_local_triggers_info_flow_label,
+} from "#paraglide/messages/community_bots_local_triggers_info_flow_label"
+import {
+  community_bots_local_triggers_info_local_only,
+} from "#paraglide/messages/community_bots_local_triggers_info_local_only"
+import { community_bots_local_triggers_info_title } from "#paraglide/messages/community_bots_local_triggers_info_title"
+import {
+  community_bots_local_triggers_info_wake_bot,
+} from "#paraglide/messages/community_bots_local_triggers_info_wake_bot"
+import { community_bots_local_triggers_intro } from "#paraglide/messages/community_bots_local_triggers_intro"
+import {
+  community_bots_local_triggers_loading_label,
+} from "#paraglide/messages/community_bots_local_triggers_loading_label"
+import {
+  community_bots_local_triggers_no_bots_desc,
+} from "#paraglide/messages/community_bots_local_triggers_no_bots_desc"
+import {
+  community_bots_local_triggers_start_chat_error,
+} from "#paraglide/messages/community_bots_local_triggers_start_chat_error"
+import {
+  community_bots_local_triggers_starting_chat,
+} from "#paraglide/messages/community_bots_local_triggers_starting_chat"
+import { community_bots_local_triggers_subtitle } from "#paraglide/messages/community_bots_local_triggers_subtitle"
+import { community_bots_machine_label } from "#paraglide/messages/community_bots_machine_label"
 import { Activity, Bot, Monitor, Plus, RefreshCw } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { useBotLocalTriggers } from "@/hooks/community/use-bot-local-triggers"
@@ -19,27 +57,27 @@ import {
 
 function buildLocalTriggersShellConfig(): PrivacyPanelShellConfig {
   return {
-    intro: m.community_bots_local_triggers_intro(),
+    intro: community_bots_local_triggers_intro(),
     infoPopover: (
       <PrivacyLocalInfoPopover
         icon={Monitor}
-        label={m.community_bots_local_triggers_info_local_only()}
-        title={m.community_bots_local_triggers_info_title()}
-        flowLabel={m.community_bots_local_triggers_info_flow_label()}
+        label={community_bots_local_triggers_info_local_only()}
+        title={community_bots_local_triggers_info_title()}
+        flowLabel={community_bots_local_triggers_info_flow_label()}
         triggerTestId="local-triggers-info-trigger"
         contentTestId="local-triggers-info-popover"
         steps={[
-          { icon: Monitor, label: m.community_bots_local_triggers_info_computer() },
-          { icon: Activity, label: m.community_bots_local_triggers_heading(), emphasized: true },
-          { icon: Bot, label: m.community_bots_local_triggers_info_wake_bot() },
+          { icon: Monitor, label: community_bots_machine_label() },
+          { icon: Activity, label: community_bots_local_triggers_heading(), emphasized: true },
+          { icon: Bot, label: community_bots_local_triggers_info_wake_bot() },
         ]}
         bullets={[
-          m.community_bots_local_triggers_info_bullet_1(),
-          m.community_bots_local_triggers_info_bullet_2(),
+          community_bots_local_triggers_info_bullet_1(),
+          community_bots_local_triggers_info_bullet_2(),
         ]}
       />
     ),
-    emptyDescription: m.community_bots_local_triggers_no_bots_desc(),
+    emptyDescription: community_bots_local_triggers_no_bots_desc(),
     headingId: "local-triggers-heading",
     botLabelId: "local-triggers-bot-label",
     selectTestId: "local-triggers-bot-select",
@@ -64,8 +102,8 @@ function BotLocalTriggersPipeline({
   const listRevealRef = useRef<HTMLDivElement>(null)
   useSkeletonRevealMotion({ ref: listRevealRef, loading: live.loading })
 
-  const startPrompt = (prompt: string = m.community_bots_local_triggers_default_prompt()) => {
-    void start({ botId: bot.id, content: prompt, errorMessage: m.community_bots_local_triggers_start_chat_error() })
+  const startPrompt = (prompt: string = community_bots_local_trigger_default_prompt()) => {
+    void start({ botId: bot.id, content: prompt, errorMessage: community_bots_local_triggers_start_chat_error() })
   }
   const showReconnect = Boolean(live.machineOffline && (live.unavailable || live.error))
   const reconnectAction = showReconnect ? (
@@ -77,9 +115,9 @@ function BotLocalTriggersPipeline({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <h3 id="local-triggers-list-heading" className="text-base font-medium">
-            {m.community_bots_local_triggers_heading()}
+            {community_bots_local_triggers_heading()}
           </h3>
-          <p className="text-xs text-muted-foreground">{m.community_bots_local_triggers_subtitle()}</p>
+          <p className="text-xs text-muted-foreground">{community_bots_local_triggers_subtitle()}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -92,8 +130,8 @@ function BotLocalTriggersPipeline({
           >
             <Plus aria-hidden="true" className="size-4" />
             {startingChat
-              ? m.community_bots_local_triggers_starting_chat()
-              : m.community_bots_local_triggers_add_with_bot()}
+              ? community_bots_local_triggers_starting_chat()
+              : community_bots_local_triggers_add_with_bot()}
           </Button>
           <Button
             variant="outline"
@@ -106,7 +144,7 @@ function BotLocalTriggersPipeline({
               aria-hidden="true"
               className={live.pending ? "size-4 animate-spin motion-reduce:animate-none" : "size-4"}
             />
-            {m.common_action_reload()}
+            {common_action_reload()}
           </Button>
         </div>
       </div>
@@ -135,7 +173,7 @@ function BotLocalTriggersPipeline({
           action={reconnectAction}
         />
       ) : (
-        <LocalMachineFetchingState label={m.community_bots_local_triggers_loading_label()} />
+        <LocalMachineFetchingState label={community_bots_local_triggers_loading_label()} />
       )}
     </section>
   )

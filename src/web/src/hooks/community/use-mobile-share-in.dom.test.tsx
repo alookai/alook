@@ -637,7 +637,7 @@ describe("ShareInTargetPickerDialog single-select shell & send flow", () => {
 
     await waitFor(() => expect(screen.getByText("Couldn’t prepare shared files")).toBeTruthy())
     expect(screen.getByText("broken.png")).toBeTruthy()
-    expect(screen.getByText("Couldn’t load")).toBeTruthy()
+    expect(screen.getByText("Couldn't load")).toBeTruthy()
     fireEvent.click(screen.getByTestId(tid.shareInTarget("dm-1")))
     expect((screen.getByTestId(tid.shareInSend) as HTMLButtonElement).disabled).toBe(true)
     expect(mocks.sendDmMutateAsync).not.toHaveBeenCalled()

@@ -2,13 +2,11 @@
 
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_action_done } from "#paraglide/messages/common_action_done"
-import { community_settings_automation_confirm_done_desc } from "#paraglide/messages/community_settings_automation_confirm_done_desc"
 import { community_settings_automation_confirm_done_title } from "#paraglide/messages/community_settings_automation_confirm_done_title"
 import { community_settings_automation_create_label } from "#paraglide/messages/community_settings_automation_create_label"
 import { community_settings_automation_created_desc } from "#paraglide/messages/community_settings_automation_created_desc"
 import { community_settings_automation_created_title } from "#paraglide/messages/community_settings_automation_created_title"
 import { community_settings_automation_delete_desc } from "#paraglide/messages/community_settings_automation_delete_desc"
-import { community_settings_automation_empty_desc } from "#paraglide/messages/community_settings_automation_empty_desc"
 import { community_settings_automation_empty_label } from "#paraglide/messages/community_settings_automation_empty_label"
 import { community_settings_automation_expiry_keep } from "#paraglide/messages/community_settings_automation_expiry_keep"
 import { community_settings_automation_heading } from "#paraglide/messages/community_settings_automation_heading"
@@ -357,7 +355,7 @@ function CreatedCode({ result, onDone }: { result: AutomationAccessCodeCreateRes
       open={confirmDone}
       onOpenChange={setConfirmDone}
       title={community_settings_automation_confirm_done_title()}
-      description={community_settings_automation_confirm_done_desc()}
+      description={community_settings_automation_created_desc()}
       confirmLabel="I've saved it"
       confirmVariant="default"
       onConfirm={onDone}
@@ -429,7 +427,7 @@ export function AutomationSettings({ userId }: { userId: string }) {
           <EmptyState
             icon={KeyRound}
             label={community_settings_automation_empty_label()}
-            description={community_settings_automation_empty_desc()}
+            description={community_settings_automation_intro()}
           />
         )
         : <ul className="space-y-6">{list.data.accessCodes.map((code) => <li key={code.id} data-testid={tid.automationCode(code.id)} className="space-y-3">

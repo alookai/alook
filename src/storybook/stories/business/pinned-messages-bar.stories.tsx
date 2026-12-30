@@ -152,10 +152,10 @@ export const DesktopLightCollapsed: Story = {
     const bar = canvas.getByRole("button", { name: /3 pinned/i })
     await expect(bar).toBeVisible()
     await userEvent.click(bar)
-    const dialog = await canvas.findByRole("dialog", { name: "Pinned Messages" })
+    const dialog = await canvas.findByRole("dialog", { name: "Pinned messages" })
     await expect(dialog).toBeVisible()
     await userEvent.keyboard("{Escape}")
-    await expect(canvas.queryByRole("dialog", { name: "Pinned Messages" })).toBeNull()
+    await expect(canvas.queryByRole("dialog", { name: "Pinned messages" })).toBeNull()
   },
 }
 
@@ -163,7 +163,7 @@ export const DesktopLightExpanded: Story = {
   render: () => <ChannelPinnedFixture initialOpen />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    const dialog = canvas.getByRole("dialog", { name: "Pinned Messages" })
+    const dialog = canvas.getByRole("dialog", { name: "Pinned messages" })
     await expect(dialog).toBeVisible()
     await expect(within(dialog).getByText("release-gate-checklist.pdf")).toBeVisible()
     await expect(within(dialog).getByText("Q4 Release Runbook")).toBeVisible()
@@ -182,7 +182,7 @@ export const DesktopDarkExpanded: Story = {
       "dark",
     )
     const canvas = within(canvasElement)
-    await expect(canvas.getByRole("dialog", { name: "Pinned Messages" })).toBeVisible()
+    await expect(canvas.getByRole("dialog", { name: "Pinned messages" })).toBeVisible()
   },
 }
 
@@ -190,7 +190,7 @@ export const ReadOnlyViewer: Story = {
   render: () => <ChannelPinnedFixture initialOpen canManagePins={false} />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    const dialog = canvas.getByRole("dialog", { name: "Pinned Messages" })
+    const dialog = canvas.getByRole("dialog", { name: "Pinned messages" })
     await expect(within(dialog).queryByRole("button", { name: "Unpin message" })).toBeNull()
   },
 }
@@ -200,7 +200,7 @@ export const EmptyChannelHidden: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await expect(canvas.queryByRole("button", { name: /pinned/i })).toBeNull()
-    await expect(canvas.queryByRole("dialog", { name: "Pinned Messages" })).toBeNull()
+    await expect(canvas.queryByRole("dialog", { name: "Pinned messages" })).toBeNull()
   },
 }
 

@@ -10,9 +10,6 @@ import {
 } from "#paraglide/messages/community_shell_quick_switcher_close_aria"
 import { community_shell_quick_switcher_dm } from "#paraglide/messages/community_shell_quick_switcher_dm"
 import {
-  community_shell_quick_switcher_error_desc,
-} from "#paraglide/messages/community_shell_quick_switcher_error_desc"
-import {
   community_shell_quick_switcher_error_title,
 } from "#paraglide/messages/community_shell_quick_switcher_error_title"
 import {
@@ -589,7 +586,7 @@ function QuickSwitcherPaletteBody({
                     {community_shell_quick_switcher_error_title()}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    {community_shell_quick_switcher_error_desc()}
+                    {community_shell_quick_switcher_partial_error()}
                   </p>
                   {asyncStatus.onRetry && (
                     <Button type="button" variant="outline" size="sm" disabled={asyncStatus.retrying} onClick={asyncStatus.onRetry}>

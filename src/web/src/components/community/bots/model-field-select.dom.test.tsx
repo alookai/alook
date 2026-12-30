@@ -56,7 +56,7 @@ describe("ModelField with the real Select", () => {
     render(<ModelField runtime={runtime} value="gemini-3.1-pro-high" onChange={onChange}
       discovery={{ isPending: true, error: null, onOpenChange: vi.fn(), retry: vi.fn() }} />)
     await act(async () => { fireEvent.click(screen.getByTestId("bot-model-select")) })
-    const status = screen.getByRole("status", { name: "Loading models" })
+    const status = screen.getByRole("status", { name: "Loading models…" })
     expect(status).toHaveAttribute("aria-busy", "true")
     expect(status).toHaveTextContent("Loading models…")
     expect(status.querySelector(".sr-only")).toHaveTextContent("Loading models…")

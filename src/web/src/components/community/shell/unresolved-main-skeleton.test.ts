@@ -20,7 +20,7 @@ describe("UnresolvedMainSkeleton", () => {
       const statuses = within(document.body).getAllByRole("status")
       expect(statuses).toHaveLength(1)
       const status = statuses[0]
-      expect(status.getAttribute("aria-label")).toBe("Loading")
+      expect(status.getAttribute("aria-label")).toBe("Loading…")
       expect(status.getAttribute("aria-live")).toBe("polite")
       expect(status.getAttribute("aria-atomic")).toBe("true")
       expect(status.querySelector('[aria-hidden="true"] svg')).not.toBeNull()
