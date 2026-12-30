@@ -3285,7 +3285,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       // Pointerdown triggers on MessageTaskPill and BotTasksOverview arm task_detail.load
       const pillView = render(
         <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-          <MessageTaskPill task={task} onClick={vi.fn()} />
+          <MessageTaskPill task={task} onOpen={vi.fn()} />
           <BotTasksOverview tasks={[task]} onSelectTask={vi.fn()} />
         </CurrentUserProvider>,
       )
