@@ -143,4 +143,4 @@ export async function runCli(
   )
 }
 
-if (isMainEntry(import.meta.url)) await runCli()
+if (isMainEntry(import.meta.url)) void runCli()
