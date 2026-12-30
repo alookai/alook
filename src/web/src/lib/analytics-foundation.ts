@@ -62,6 +62,7 @@ type PendingTimer = {
   entrySource?: string
   matchId?: string
   pointerDown?: boolean
+  detachPointerDown?: () => void
   chunkReadyAt?: number
   fetchStartAt?: number
   fetchReadyAt?: number
@@ -145,7 +146,15 @@ function clearFlushTimer(): void {
   }
 }
 
+function detachTimerPointerDown(entry: PendingTimer | undefined): void {
+  const detach = entry?.detachPointerDown
+  if (!detach) return
+  entry.detachPointerDown = undefined
+  detach()
+}
+
 function clearPendingTimers(): void {
+  for (const entry of pendingTimers.values()) detachTimerPointerDown(entry)
   pendingTimers.clear()
   for (const key of [...pendingRafs.keys()]) cancelPendingRaf(key)
 }
@@ -364,6 +373,7 @@ export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsT
       && now - cur.startedAt <= 2_500
     ) {
       cur.pointerDown = false
+      detachTimerPointerDown(cur)
       cur.name = name
       if (meta.surface) cur.surface = meta.surface
       if (meta.target) cur.target = meta.target
@@ -371,8 +381,13 @@ export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsT
       return cur.token
     }
     cancelPendingRaf(key)
+    detachTimerPointerDown(cur)
     pendingTimers.delete(key)
-    while (pendingTimers.size >= MAX_PENDING_TIMERS) pendingTimers.delete(pendingTimers.keys().next().value!)
+    while (pendingTimers.size >= MAX_PENDING_TIMERS) {
+      const oldestKey = pendingTimers.keys().next().value!
+      detachTimerPointerDown(pendingTimers.get(oldestKey))
+      pendingTimers.delete(oldestKey)
+    }
     const token = ++timerSeq
     pendingTimers.set(key, {
       token,
@@ -415,10 +430,15 @@ export function markAnalyticsTimerPhase(
 
 export function cancelAnalyticsTimer(key: string, token?: number): void {
   if (token !== undefined) {
-    if (pendingTimers.get(key)?.token === token) pendingTimers.delete(key)
+    const cur = pendingTimers.get(key)
+    if (cur?.token === token) {
+      detachTimerPointerDown(cur)
+      pendingTimers.delete(key)
+    }
     if (pendingRafs.get(key)?.token === token) cancelPendingRaf(key)
     return
   }
+  detachTimerPointerDown(pendingTimers.get(key))
   pendingTimers.delete(key)
   cancelPendingRaf(key)
 }
@@ -426,6 +446,7 @@ export function cancelAnalyticsTimer(key: string, token?: number): void {
 export function cancelPointerDownAnalyticsTimer(key: string, token: number): void {
   const cur = pendingTimers.get(key)
   if (cur?.token === token && cur.pointerDown) {
+    detachTimerPointerDown(cur)
     pendingTimers.delete(key)
     if (pendingRafs.get(key)?.token === token) cancelPendingRaf(key)
   }
@@ -458,10 +479,12 @@ export function startPointerDownAnalyticsTimer(
   if (!token || typeof window === "undefined") return token
   let cleanupTimer: ReturnType<typeof setTimeout> | null = null
   const detach = () => {
-    window.removeEventListener("pointercancel", cancelNow, true)
-    window.removeEventListener("dragstart", cancelNow, true)
-    window.removeEventListener("pointerup", scheduleFallbackCancel, true)
-    window.removeEventListener("blur", cancelNow)
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pointercancel", cancelNow, true)
+      window.removeEventListener("dragstart", cancelNow, true)
+      window.removeEventListener("pointerup", scheduleFallbackCancel, true)
+      window.removeEventListener("blur", cancelNow)
+    }
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", onVisibilityChange)
     }
@@ -478,12 +501,16 @@ export function startPointerDownAnalyticsTimer(
     if (typeof document !== "undefined" && document.visibilityState === "hidden") cancelNow()
   }
   const scheduleFallbackCancel = () => {
-    window.removeEventListener("pointerup", scheduleFallbackCancel, true)
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pointerup", scheduleFallbackCancel, true)
+    }
     cleanupTimer = setTimeout(() => {
       cleanupTimer = null
       cancelNow()
     }, POINTERDOWN_CLICK_FALLBACK_MS)
   }
+  const entry = pendingTimers.get(key)
+  if (entry?.token === token) entry.detachPointerDown = detach
   window.addEventListener("pointercancel", cancelNow, true)
   window.addEventListener("dragstart", cancelNow, true)
   window.addEventListener("pointerup", scheduleFallbackCancel, true)
@@ -585,6 +612,7 @@ export function finishAnalyticsTimer(
     const entry = pendingTimers.get(key)
     if (!entry) return false
     if (entry.matchId && options?.matchId !== entry.matchId) return false
+    detachTimerPointerDown(entry)
     pendingTimers.delete(key)
     const now = analyticsNowMs()
     const elapsed = now - entry.startedAt

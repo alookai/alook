@@ -144,6 +144,13 @@ describe("pointerdown-timer", () => {
     expect(peekAnalyticsTimerToken("nav", "th_up_cancel")).toBe(0)
     vi.advanceTimersByTime(420)
 
+    // 3b2. reset cancels any armed pointerup fallback timeout cleanly (no post-teardown throws)
+    startPointerDownAnalyticsTimer("nav", "thread.open", { surface: "open", matchId: "th_reset" })
+    window.dispatchEvent(new Event("pointerup"))
+    analytics.restore()
+    analytics = captureAnalyticsBeaconEvents()
+    expect(() => vi.advanceTimersByTime(420)).not.toThrow()
+
     // 3c. inbox.jump preserves & re-labels a matching CommunityNavigationLink pointerdown timer
     const linkToken = startChannelSwitchPointerDownTimer(null, "channel", "ch_inbox_jump")
     vi.advanceTimersByTime(40)
