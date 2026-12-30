@@ -478,7 +478,11 @@ export function resolveStaticSqlExpr(
     const decl = resolveLexicalDecl(u, u.text)
     if (decl?.kind === "var" && ts.isIdentifier(decl.decl.name) && decl.decl.initializer) {
       visited.add(u.text)
-      return resolveStaticSqlExpr(decl.decl.initializer, visited)
+      try {
+        return resolveStaticSqlExpr(decl.decl.initializer, visited)
+      } finally {
+        visited.delete(u.text)
+      }
     }
     return null
   }
@@ -767,7 +771,7 @@ function scanSourceForEntry(
 
     // Rule B: raw SQL tagged template sql`...`
     if (ts.isTaggedTemplateExpression(node) && isSqlTag(node.tag)) {
-      const sqlText = extractTemplateText(node.template)
+      const sqlText = resolveStaticSqlExpr(node.template) ?? extractTemplateText(node.template)
       const hit = inspectRawSqlText(sqlText, entry, relativeFile, allowedWriteFiles, false)
       if (hit) {
         recordViolation(node, hit.rule, hit.reason)

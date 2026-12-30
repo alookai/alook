@@ -225,6 +225,96 @@ describe("D1 destructive migration vs latest live release tag contract", () => {
     }
   })
 
+  it("P0-1/P1-1/P1-2: fails closed on AS SELECT & IF NOT EXISTS+DROP, parses quoted cols, allows rebuild+ADD", () => {
+    const headClean: CodeSnapshot = {
+      ref: "HEAD",
+      schemaFiles: [{ file: "src/shared/src/db/community-schema.ts", source: CLEAN_COMMUNITY_SCHEMA }],
+      sourceFiles: [],
+    }
+    const tagLive: CodeSnapshot = {
+      ref: "v26.12.2901",
+      schemaFiles: [{ file: "src/shared/src/db/community-schema.ts", source: CLEAN_COMMUNITY_SCHEMA }],
+      sourceFiles: [],
+    }
+
+    // P0-1 Bypass A: CREATE TABLE ... AS SELECT 12-step rebuild must fail closed as drop_table.
+    const asSelectAudit = auditDestructiveMigrations(root, {
+      latestTag: "v26.12.2901",
+      migrationsOverride: [{
+        file: "src/web/migrations/0990_as_select_rebuild.sql",
+        sql: `
+          CREATE TABLE community_server_new AS SELECT id, name FROM community_server;
+          DROP TABLE community_server;
+          ALTER TABLE community_server_new RENAME TO community_server;
+        `,
+      }],
+      latestTagSnapshotOverride: tagLive,
+      headSnapshotOverride: headClean,
+    })
+    expect(asSelectAudit.violations.some(
+      (v) => v.kind === "schema-table-still-defined" && v.target === "community_server",
+    )).toBe(true)
+
+    // P0-1 Bypass B: CREATE TABLE IF NOT EXISTS + DROP TABLE must fail closed as drop_table.
+    const ifNotExistsDropAudit = auditDestructiveMigrations(root, {
+      latestTag: "v26.12.2901",
+      migrationsOverride: [{
+        file: "src/web/migrations/0991_if_not_exists_drop.sql",
+        sql: `
+          CREATE TABLE IF NOT EXISTS community_server (id TEXT PRIMARY KEY);
+          DROP TABLE community_server;
+        `,
+      }],
+      latestTagSnapshotOverride: tagLive,
+      headSnapshotOverride: headClean,
+    })
+    expect(ifNotExistsDropAudit.violations.some(
+      (v) => v.kind === "schema-table-still-defined" && v.target === "community_server",
+    )).toBe(true)
+
+    // P1-1 + P1-2: drizzle-kit backtick/double/bracket quoted rebuild + subsequent ADD COLUMN in HEAD passes cleanly.
+    const headWithNewCol: CodeSnapshot = {
+      ref: "HEAD",
+      schemaFiles: [{
+        file: "src/shared/src/db/community-schema.ts",
+        source: `
+          import { sqliteTable, text } from "drizzle-orm/sqlite-core"
+          export const communityServer = sqliteTable("community_server", {
+            id: text("id").primaryKey(),
+            name: text("name").notNull(),
+            badge: text("badge"),
+            region: text("region"),
+          })
+        `,
+      }],
+      sourceFiles: [],
+    }
+    const quotedRebuildPlusAdd = auditDestructiveMigrations(root, {
+      latestTag: "v26.12.2901",
+      migrationsOverride: [
+        {
+          file: "src/web/migrations/0992_quoted_rebuild.sql",
+          sql: `
+            CREATE TABLE \`__new_community_server\` (
+              \`id\` text PRIMARY KEY,
+              "name" text NOT NULL,
+              [badge] text
+            );
+            DROP TABLE \`community_server\`;
+            ALTER TABLE \`__new_community_server\` RENAME TO \`community_server\`;
+          `,
+        },
+        {
+          file: "src/web/migrations/0993_add_region.sql",
+          sql: "ALTER TABLE community_server ADD COLUMN region TEXT;",
+        },
+      ],
+      latestTagSnapshotOverride: tagLive,
+      headSnapshotOverride: headWithNewCol,
+    })
+    expect(quotedRebuildPlusAdd.violations).toEqual([])
+  })
+
   it("rejects indirect SQL constants (.prepare(CONST_SQL), + concat) for dropped columns & tables", () => {
     const migration = [
       {
@@ -247,11 +337,13 @@ describe("D1 destructive migration vs latest live release tag contract", () => {
         {
           file: "src/ws-do/src/ws-durable/provider-telemetry-persistence.ts",
           source: `
-            const USAGE_UPSERT_SQL = "SELECT official " + "FROM community_server WHERE id = ?"
-            const LEGACY_AUDIT_SQL = \`SELECT id FROM community_legacy_audit WHERE id = ?\`
+            import { sql } from "drizzle-orm"
+            const COL = "official"
+            const TBL = "community_legacy_audit"
+            const USAGE_UPSERT_SQL = \`SELECT \${COL} FROM other_table; SELECT \${COL} FROM community_server\`
             export function readIndirect(d1: any) {
               const a = d1.prepare(USAGE_UPSERT_SQL)
-              const b = d1.prepare(LEGACY_AUDIT_SQL)
+              const b = sql\`SELECT id FROM \${TBL} WHERE id = 1\`
               return [a, b]
             }
           `,

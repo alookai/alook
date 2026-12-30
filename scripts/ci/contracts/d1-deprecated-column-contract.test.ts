@@ -201,18 +201,24 @@ describe("D1 deprecated column contract", () => {
         file: "src/ws-do/src/ws-durable/provider-telemetry-persistence.ts",
         source: `
           import { sql } from "drizzle-orm"
-          const READ_SQL = "SELECT instruction " + "FROM community_bot_binding WHERE user_id = ?"
+          const COL = "instruction"
+          const READ_SQL = \`SELECT \${COL} FROM other_table; SELECT \${COL} FROM community_bot_binding\`
           const EXEC_SQL = ["UPDATE community_bot_binding", "SET instruction = ?"].join(" ")
           const RAW_SQL = \`SELECT b.instruction FROM community_bot_binding b\`
 
           export function indirectSql(d1: any) {
-            return [d1.prepare(READ_SQL), d1.exec(EXEC_SQL), sql.raw(RAW_SQL)]
+            return [
+              d1.prepare(READ_SQL),
+              d1.exec(EXEC_SQL),
+              sql.raw(RAW_SQL),
+              sql\`SELECT \${COL} FROM community_bot_binding\`,
+            ]
           }
         `,
       },
     ])
 
-    expect(violations).toHaveLength(3)
+    expect(violations).toHaveLength(4)
     expect(violations.every((v) => v.rule === "B")).toBe(true)
   })
 })

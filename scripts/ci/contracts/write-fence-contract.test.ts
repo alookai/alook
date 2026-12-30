@@ -69,13 +69,45 @@ describe("Daemon & WS-DO canonical write-fence AST contract", () => {
       "mail-write-fence",
       "executeEmailSend",
     )
-    // 1c. Single-point deletion of sendDirect catch fence in executeEmailSend.
+    // 1c. Single-point deletion & post-await bypass of sendDirect catch fence in executeEmailSend.
     expectRuleViolated(
       F.proxyLocalMail,
       mutateOnce(
         mailSrc,
         "const fenced = checkMailOutboundFence(ctx, connector);\n      if (fenced) return fenced;",
         "",
+      ),
+      "mail-write-fence",
+      "executeEmailSend",
+    )
+    expectRuleViolated(
+      F.proxyLocalMail,
+      mutateOnce(
+        mailSrc,
+        "const fenced = checkMailOutboundFence(ctx, connector);\n      if (fenced) return fenced;",
+        "await Promise.resolve();\n      const fenced = checkMailOutboundFence(ctx, connector);\n"
+          + "      if (fenced) return fenced;",
+      ),
+      "mail-write-fence",
+      "executeEmailSend",
+    )
+    // 1c-2. P0-2: deleting postCardFenced or wrapping postFenced in conditional if(false) fails closed.
+    expectRuleViolated(
+      F.proxyLocalMail,
+      mutateOnce(
+        mailSrc,
+        "const postCardFenced = checkMailOutboundFence(ctx, connector);\n  if (postCardFenced) return postCardFenced;",
+        "",
+      ),
+      "mail-write-fence",
+      "executeEmailSend",
+    )
+    expectRuleViolated(
+      F.proxyLocalMail,
+      mutateOnce(
+        mailSrc,
+        "const postFenced = checkMailOutboundFence(ctx, connector);\n    if (postFenced) return postFenced;",
+        "if (false) { const postFenced = checkMailOutboundFence(ctx, connector); if (postFenced) return postFenced; }",
       ),
       "mail-write-fence",
       "executeEmailSend",
@@ -102,11 +134,31 @@ describe("Daemon & WS-DO canonical write-fence AST contract", () => {
       "mail-write-fence",
       "sendDirect",
     )
-    // 1f. Single-point deletion of SMTP post-connect assertAlive in connectAndAuth.
+    // 1f. Single-point deletion & dead/swallowed bypass of SMTP post-connect assertAlive in connectAndAuth.
     const smtpSrc = readTarget(F.smtpClient)
     expectRuleViolated(
       F.smtpClient,
       mutateOnce(smtpSrc, "this.socket = socket;\n    this.fence.assertAlive(socket);", "this.socket = socket;"),
+      "mail-write-fence",
+      "connectAndAuth",
+    )
+    expectRuleViolated(
+      F.smtpClient,
+      mutateOnce(
+        smtpSrc,
+        "this.socket = socket;\n    this.fence.assertAlive(socket);",
+        "this.socket = socket;\n    if (false) { this.fence.assertAlive(socket); }",
+      ),
+      "mail-write-fence",
+      "connectAndAuth",
+    )
+    expectRuleViolated(
+      F.smtpClient,
+      mutateOnce(
+        smtpSrc,
+        "this.socket = socket;\n    this.fence.assertAlive(socket);",
+        "this.socket = socket;\n    try { this.fence.assertAlive(socket); } catch {}",
+      ),
       "mail-write-fence",
       "connectAndAuth",
     )
@@ -196,7 +248,7 @@ describe("Daemon & WS-DO canonical write-fence AST contract", () => {
 
   it("Rule 3 (im-wechat-outbound-fence): single-point deletions & fail-closed guards (RED->GREEN)", () => {
     const imMgrSrc = readTarget(F.imConnectorManager)
-    // 3a. Bare console.log(this.stopped) does NOT satisfy exiting if-guard on .stopped.
+    // 3a. Bare console.log(this.stopped) or placing if (this.stopped) AFTER this.report() fails closed.
     expectRuleViolated(
       F.imConnectorManager,
       mutateOnce(
@@ -207,13 +259,33 @@ describe("Daemon & WS-DO canonical write-fence AST contract", () => {
       "im-wechat-outbound-fence",
       "reportEmailOutboundDelivery",
     )
-    // 3b. Dropping opts forwarding in sendExternalReply.
+    expectRuleViolated(
+      F.imConnectorManager,
+      mutateOnce(
+        imMgrSrc,
+        "if (this.stopped) return;\n    this.report({\n"
+          + "      triggerId: input.triggerId, botId: input.botId, direction: \"outbound\", "
+          + "status: input.ok ? \"dispatched\" : \"failed\",\n"
+          + "      eventType: \"email.reply\", summary: summarize(input.summary), "
+          + "lastError: input.lastError ? truncate(input.lastError, 240) : null,\n"
+          + "      occurredAtMs: Date.now(), recordAuditWake: false,\n    });",
+        "this.report({\n"
+          + "      triggerId: input.triggerId, botId: input.botId, direction: \"outbound\", "
+          + "status: input.ok ? \"dispatched\" : \"failed\",\n"
+          + "      eventType: \"email.reply\", summary: summarize(input.summary), "
+          + "lastError: input.lastError ? truncate(input.lastError, 240) : null,\n"
+          + "      occurredAtMs: Date.now(), recordAuditWake: false,\n    });\n    if (this.stopped) return;",
+      ),
+      "im-wechat-outbound-fence",
+      "reportEmailOutboundDelivery",
+    )
+    // 3b. Dropping or passing undefined for opts in sendExternalReply fails closed.
     expectRuleViolated(
       F.imConnectorManager,
       mutateOnce(
         imMgrSrc,
         "await adapter.sendMessage(externalRef, text, attachments, opts)",
-        "await adapter.sendMessage(externalRef, text, attachments)",
+        "await adapter.sendMessage(externalRef, text, attachments, undefined)",
       ),
       "im-wechat-outbound-fence",
       "sendExternalReply",
@@ -282,6 +354,17 @@ describe("Daemon & WS-DO canonical write-fence AST contract", () => {
       ),
       "daemon-ws-handler-fence",
       "onDeliverImEvent",
+    )
+    // P0-2: replacing capture-bound `if (fence)` guard with `if (false)` fails closed.
+    expectRuleViolated(
+      F.daemonWsHandlers,
+      mutateOnce(
+        wsSrc,
+        "    if (fence) {\n      const cacheReady = botSync.isBotCacheReady?.() ?? false;",
+        "    if (false) {\n      const cacheReady = botSync.isBotCacheReady?.() ?? false;",
+      ),
+      "daemon-ws-handler-fence",
+      "email:approve_send",
     )
     const piiFenceSnippet =
       "const fenceStatus = fence\n"

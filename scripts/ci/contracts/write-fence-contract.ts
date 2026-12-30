@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import ts from "typescript"
 import {
-  collectImportAliases, findCallNodes, findFunctionByName, lineOf, memberAccess,
-  objectExprWiresProperty, propName, scriptKindFor, stmtAlwaysExits, strLit, unwrap, walkAst,
+  canonicalCallee, collectImportAliases, findCallNodes, findFunctionByName, lineOf, memberAccess,
+  objectExprWiresProperty, propName, resolveLexicalDecl, scriptKindFor, stmtAlwaysExits, strLit, unwrap, walkAst,
 } from "./ast-scan-helpers"
 
 export type WriteFenceRule =
@@ -34,7 +34,9 @@ type FileKey = keyof typeof WRITE_FENCE_TARGET_FILES
 type Names = string | readonly string[]
 type Mode = "exit" | "throw" | "call"
 type ScopeSpec = string | { case: string; fn: string } | { cmd: string } | null
-type AdjOpts = { m?: Mode; u?: readonly string[]; min?: number; arg?: string; skip?: readonly string[] }
+type AdjOpts = {
+  m?: Mode; u?: readonly string[]; min?: number; arg?: string; skip?: readonly string[]; guard?: string
+}
 type Check =
   | { op: "after" | "before"; a: readonly string[]; f: readonly string[]; m: Mode } & AdjOpts
   | { op: "catch"; t: readonly string[]; f: readonly string[]; m: Mode }
@@ -121,10 +123,31 @@ const varFromCall = (stmt: ts.Statement | undefined, names: readonly string[], a
   stmt && ts.isVariableStatement(stmt) ? stmt.declarationList.declarations.find(
     (d) => ts.isIdentifier(d.name) && d.initializer && calls(d.initializer, names, a).length > 0,
   )?.name.getText() ?? null : null
+function isDirectThrowCall(stmt: ts.Statement, names: readonly string[], a: Aliases): boolean {
+  if (!ts.isExpressionStatement(stmt)) return false
+  let expr = unwrap(stmt.expression)
+  if (ts.isAwaitExpression(expr)) expr = unwrap(expr.expression)
+  if (!ts.isCallExpression(expr)) return false
+  const callee = canonicalCallee(expr.expression, a)
+  return Boolean(callee && names.includes(callee))
+}
+function isGuardedFenceBlock(stmt: ts.IfStatement, guardCallee: string, a: Aliases): boolean {
+  if (stmt.elseStatement || !ts.isBlock(stmt.thenStatement)) return false
+  const cond = unwrap(stmt.expression)
+  if (!ts.isIdentifier(cond)) return false
+  const decl = resolveLexicalDecl(cond, cond.text)
+  return Boolean(
+    decl?.kind === "var"
+    && decl.decl.initializer
+    && calls(decl.decl.initializer, [guardCallee], a).length > 0,
+  )
+}
 function stmtIsFence(
-  stmt: ts.Statement, prev: ts.Statement | undefined, names: readonly string[], a: Aliases, mode: Mode,
+  stmt: ts.Statement, prev: ts.Statement | undefined, names: readonly string[],
+  a: Aliases, mode: Mode, guardCallee?: string,
 ): boolean {
-  if (mode !== "exit") return calls(stmt, names, a, true).length > 0
+  if (mode === "throw") return isDirectThrowCall(stmt, names, a)
+  if (mode === "call") return calls(stmt, names, a, true).length > 0
   if (ts.isReturnStatement(stmt) && stmt.expression && calls(stmt.expression, names, a).length > 0) return true
   if (!ts.isIfStatement(stmt)) return false
   if (stmtAlwaysExits(stmt.thenStatement)) {
@@ -132,10 +155,11 @@ function stmtIsFence(
     if (calls(stmt.expression, names, a).length > 0
       || (v && findFirst(stmt.expression, (n) => ts.isIdentifier(n) && n.text === v))) return true
   }
-  if (!ts.isBlock(stmt.thenStatement) || stmt.elseStatement) return false
-  for (let i = 0; i < stmt.thenStatement.statements.length; i += 1) {
-    const s = stmt.thenStatement.statements[i]!
-    if (stmtIsFence(s, stmt.thenStatement.statements[i - 1], names, a, "exit")) return true
+  if (!guardCallee || !isGuardedFenceBlock(stmt, guardCallee, a)) return false
+  const inner = (stmt.thenStatement as ts.Block).statements
+  for (let i = 0; i < inner.length; i += 1) {
+    const s = inner[i]!
+    if (stmtIsFence(s, inner[i - 1], names, a, "exit")) return true
     if (hasFallthroughAwait(s, a)) return false
   }
   return false
@@ -167,7 +191,7 @@ function hasAdjacentFence(
           return mode === "call" && calls(s, names, a, true).some((c) => c.getStart() < uHits[0]!.getStart())
         }
       }
-      if (stmtIsFence(s, ctx.list[j - 1], names, a, mode)) return true
+      if (stmtIsFence(s, ctx.list[j - 1], names, a, mode, opts.guard)) return true
       if (dir === "after" && varFromCall(s, names, a)) continue
       if (hasFallthroughAwait(s, a, opts.skip)) return false
     }
@@ -181,10 +205,19 @@ function hasAdjacentFence(
   return false
 }
 function enclosingCatch(target: ts.CallExpression, names: readonly string[], a: Aliases, mode: Mode): boolean {
+  let child: ts.Node = target
   for (let cur: ts.Node | undefined = target.parent; cur && !ts.isFunctionLike(cur); cur = cur.parent) {
-    if (ts.isTryStatement(cur) && cur.catchClause) {
-      return cur.catchClause.block.statements.some((x, i, s) => stmtIsFence(x, s[i - 1], names, a, mode))
+    if (ts.isTryStatement(cur) && child === cur.tryBlock && cur.catchClause) {
+      const stmts = cur.catchClause.block.statements
+      for (let i = 0; i < stmts.length; i += 1) {
+        const s = stmts[i]!
+        if (stmtIsFence(s, stmts[i - 1], names, a, mode)) return true
+        if (varFromCall(s, names, a)) continue
+        if (hasFallthroughAwait(s, a)) return false
+      }
+      return false
     }
+    child = cur
   }
   return false
 }
@@ -245,8 +278,8 @@ const GROUPS: readonly Group[] = [
     ]],
   ]],
   [R3, "imConnectorManager", [
-    ["sendExternalReply", [bf("sendMessage", "isAlive"), af("sendMessage", "isAlive"), wr("sendMessage", [], 4)]],
-    ["reportEmailOutboundDelivery", [{ op: "propExit", prop: "stopped" }]],
+    ["sendExternalReply", [bf("sendMessage", "isAlive"), af("sendMessage", "isAlive"), wr("sendMessage", "opts", 4)]],
+    ["reportEmailOutboundDelivery", [{ op: "propExit", prop: "stopped", before: "report" }]],
   ]],
   [R3, "wechatOutbound", [
     ["postSendMessageItems", around("fetchImpl", WF, { skip: ["json"] })],
@@ -281,7 +314,8 @@ const GROUPS: readonly Group[] = [
       af("enrollAgent", "checkImFence", { m: "throw", u: ["deliver"] }),
     ]],
     [{ cmd: "email:approve_send" }, [
-      has(["isValidBotPiiId", "isStopping", "capture", "check"]), bf("handleCommand", "check"),
+      has(["isValidBotPiiId", "isStopping", "capture", "check"]),
+      bf("handleCommand", "check", { guard: "capture" }),
     ]],
     [{ cmd: "pii:manage" }, [
       has(["capture"]), af(LB, "check", { m: "call", u: ["manage"] }),
@@ -326,7 +360,7 @@ function runCheck(
       && (unwrap(n.expression) as ts.Identifier).text === c.cls)) fail(null, `missing new ${c.cls}()`)
   } else if (c.op === "propExit") {
     const lo = c.after ? (calls(scope, [c.after], a)[0]?.getStart() ?? Infinity) : -1
-    const hi = c.before ? (calls(scope, [c.before], a)[0]?.getStart() ?? Infinity) : Infinity
+    const hi = c.before ? (calls(scope, [c.before], a)[0]?.getStart() ?? -1) : Infinity
     const ok = findFirst(scope, (n) => ts.isIfStatement(n) && n.getStart() > lo && n.getStart() < hi
       && stmtAlwaysExits(n.thenStatement) && hasProp(n.expression, c.prop))
     if (!ok) fail(scope, `missing if-exit on .${c.prop}`)

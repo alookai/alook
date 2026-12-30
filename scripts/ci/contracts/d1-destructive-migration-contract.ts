@@ -12,36 +12,55 @@ import {
 
 interface DestructiveOp {
   kind: "drop_column" | "rename_column" | "drop_table" | "rename_table"
-  migrationFile: string; table: string; column?: string; newColumn?: string; newTable?: string
+  migrationFile: string
+  table: string
+  column?: string
+  newColumn?: string
+  newTable?: string
 }
 interface SchemaTableDef {
-  sqlTable: string; drizzleTable: string; file: string; line: number
+  sqlTable: string
+  drizzleTable: string
+  file: string
+  line: number
   columns: Array<{ drizzleProperty: string; sqlColumn: string; line: number }>
 }
 type ViolationKind =
   | "missing-release-tag" | "unreadable-release-tag" | "schema-column-still-defined"
   | "schema-table-still-defined" | "query-or-sql-column-reference" | "query-or-sql-table-reference"
 interface Violation {
-  kind: ViolationKind; targetRef: string; migrationFile: string
-  file: string; line: number; target: string; reason: string
+  kind: ViolationKind
+  targetRef: string
+  migrationFile: string
+  file: string
+  line: number
+  target: string
+  reason: string
 }
 export interface CodeSnapshot {
-  ref: string; schemaFiles: readonly ScanSourceOverride[]; sourceFiles: readonly ScanSourceOverride[]
+  ref: string
+  schemaFiles: readonly ScanSourceOverride[]
+  sourceFiles: readonly ScanSourceOverride[]
 }
 interface AuditOptions {
-  latestTag?: string | null; migrationsOverride?: ReadonlyArray<{ file: string; sql: string }>
-  latestTagSnapshotOverride?: CodeSnapshot; headSnapshotOverride?: CodeSnapshot
+  latestTag?: string | null
+  migrationsOverride?: ReadonlyArray<{ file: string; sql: string }>
+  latestTagSnapshotOverride?: CodeSnapshot
+  headSnapshotOverride?: CodeSnapshot
 }
-const RELEASE_TAG_RE = /^v(\d+)\.(\d+)\.(\d+)$/, TEST_OR_DECL_RE = /\.(?:test|spec)\.tsx?$|\.d\.ts$/
+const RELEASE_TAG_RE = /^v(\d+)\.(\d+)\.(\d+)$/
+const TEST_OR_DECL_RE = /\.(?:test|spec)\.tsx?$|\.d\.ts$/
 const PURE_SCHEMA_RE = /^src\/shared\/src\/db\/(?:schema|[^/]+-schema)\.ts$/
-const MIGRATIONS_DIR = "src/web/migrations", SCHEMA_DIR = "src/shared/src/db"
+const MIGRATIONS_DIR = "src/web/migrations"
+const SCHEMA_DIR = "src/shared/src/db"
 const CONSTRAINT_KW = new Set(["CONSTRAINT", "PRIMARY", "UNIQUE", "CHECK", "FOREIGN"])
 const TABLE_QUERY_METHODS = new Set([
   "from", "into", "insert", "update", "delete",
   "leftJoin", "innerJoin", "rightJoin", "fullJoin", "aliasedTable", "alias",
 ])
 const ONE_ID = `(?:"(?:[^"]|"")*"|\`(?:[^\`]|\`\`)*\`|\\[[^\\]]+\\]|[A-Za-z_][A-Za-z0-9_$]*)`
-const SQL_ID = `(?:${ONE_ID}(?:\\s*\\.\\s*${ONE_ID})*)`, LEAD_ID_RE = new RegExp(`^(${ONE_ID})\\b`)
+const SQL_ID = `(?:${ONE_ID}(?:\\s*\\.\\s*${ONE_ID})*)`
+const LEAD_ID_RE = new RegExp(`^(${ONE_ID})(?=\\s|$)`)
 const re = (p: string) => new RegExp(p, "i")
 const DROP_COL_RE = re(`^ALTER\\s+TABLE\\s+(${SQL_ID})\\s+DROP\\s+(?:COLUMN\\s+)?(${ONE_ID})(?:\\s|$)`)
 const RENAME_COL_RE = re(
@@ -135,7 +154,8 @@ export function unquoteSqlIdent(raw: string): string {
   return leaf.startsWith("[") && leaf.endsWith("]") ? leaf.slice(1, -1) : leaf
 }
 function parseCreateTableColumns(stmt: string): Set<string> | null {
-  const open = stmt.indexOf("("), body = open >= 0 ? splitSql(stmt.slice(open + 1), ")")[0] : undefined
+  const open = stmt.indexOf("(")
+  const body = open >= 0 ? splitSql(stmt.slice(open + 1), ")")[0] : undefined
   if (body === undefined) return null
   const cols = new Set<string>()
   for (const item of splitSql(body, ",")) {
@@ -147,13 +167,16 @@ function parseCreateTableColumns(stmt: string): Set<string> | null {
   return cols
 }
 function parseMigrationMutations(migrationFile: string, sqlText: string) {
-  const rawOps: DestructiveOp[] = [], dropped = new Set<string>(), renameTargets = new Set<string>()
-  const createdCols = new Map<string, Set<string>>(), rebuilt = new Map<string, Set<string>>()
+  const rawOps: DestructiveOp[] = []
+  const dropped = new Set<string>()
+  const createdCols = new Map<string, Set<string>>()
+  const rebuilt = new Map<string, Set<string>>()
   const u = unquoteSqlIdent
   for (const stmt of splitSql(sqlText)) {
     let m: RegExpExecArray | null
     if ((m = CREATE_TBL_RE.exec(stmt))) {
-      const key = u(m[1]!).toLowerCase(), cols = parseCreateTableColumns(stmt)
+      const key = u(m[1]!).toLowerCase()
+      const cols = parseCreateTableColumns(stmt)
       if (cols) {
         createdCols.set(key, cols)
         if (dropped.has(key) || rawOps.some((o) => o.kind === "rename_table" && o.table.toLowerCase() === key)) {
@@ -161,8 +184,10 @@ function parseMigrationMutations(migrationFile: string, sqlText: string) {
         }
       }
     } else if ((m = RENAME_TBL_RE.exec(stmt))) {
-      const table = u(m[1]!), newTable = u(m[2]!), src = table.toLowerCase(), dst = newTable.toLowerCase()
-      renameTargets.add(dst)
+      const table = u(m[1]!)
+      const newTable = u(m[2]!)
+      const src = table.toLowerCase()
+      const dst = newTable.toLowerCase()
       if (createdCols.has(src) && dropped.has(dst)) rebuilt.set(dst, createdCols.get(src)!)
       rawOps.push({ kind: "rename_table", migrationFile, table, newTable })
     } else if ((m = RENAME_COL_RE.exec(stmt))) {
@@ -177,7 +202,7 @@ function parseMigrationMutations(migrationFile: string, sqlText: string) {
   }
   const ops = rawOps.filter((op) => {
     const k = op.table.toLowerCase()
-    if (op.kind === "drop_table") return !renameTargets.has(k) && !createdCols.has(k)
+    if (op.kind === "drop_table") return !rebuilt.has(k)
     return op.kind === "rename_table" ? !createdCols.has(k) && !rebuilt.has(k) : true
   })
   return { ops, rebuilt }
@@ -251,7 +276,9 @@ function scanTableRefs(snap: CodeSnapshot, op: DestructiveOp, drizzleTable: stri
     const file = toPosix(item.file)
     if (PURE_SCHEMA_RE.test(file) || (!item.source.includes(drizzleTable) && !tblRe.test(item.source))) continue
     const sf = ts.createSourceFile(file, item.source, ts.ScriptTarget.Latest, true, scriptKindFor(file))
-    const ns = new Set<string>(), idents = new Set<string>([drizzleTable]), seen = new Set<number>()
+    const ns = new Set<string>()
+    const idents = new Set<string>([drizzleTable])
+    const seen = new Set<number>()
     const hit = (node: ts.Node, reason: string) => {
       const line = lineOf(sf, node)
       if (!seen.has(line)) {
@@ -302,7 +329,7 @@ function scanTableRefs(snap: CodeSnapshot, op: DestructiveOp, drizzleTable: stri
           if (s) checkSql(arg0, s, !isRaw)
         }
       } else if (ts.isTaggedTemplateExpression(node) && isSqlTag(node.tag)) {
-        checkSql(node, extractTemplateText(node.template), false)
+        checkSql(node, resolveStaticSqlExpr(node.template) ?? extractTemplateText(node.template), false)
       }
     })
   }
@@ -377,14 +404,17 @@ export function auditDestructiveMigrations(root: string, options: AuditOptions =
   }
   const tagSchemas = options.latestTagSnapshotOverride?.schemaFiles ?? loadSchemas(root, latestTag)
   const headSchemas = options.headSnapshotOverride?.schemaFiles ?? loadSchemas(root, "HEAD")
+  const tagTables = extractSchemaTables(tagSchemas)
+  const tagLookup = new Map(tagTables.map((t) => [t.sqlTable.toLowerCase(), t]))
   const lookup = new Map<string, SchemaTableDef>()
-  for (const t of [...extractSchemaTables(headSchemas), ...extractSchemaTables(tagSchemas)]) {
-    const key = t.sqlTable.toLowerCase(), prev = lookup.get(key)
+  for (const t of [...extractSchemaTables(headSchemas), ...tagTables]) {
+    const key = t.sqlTable.toLowerCase()
+    const prev = lookup.get(key)
     const seen = new Set(t.columns.map((c) => c.sqlColumn.toLowerCase()))
     const cols = prev ? [...t.columns, ...prev.columns.filter((c) => !seen.has(c.sqlColumn.toLowerCase()))] : t.columns
     lookup.set(key, { ...t, columns: cols })
   }
-  const destructiveOps = [...directOps, ...parsed.flatMap((p) => expandRebuiltDropCols(p.file, p.rebuilt, lookup))]
+  const destructiveOps = [...directOps, ...parsed.flatMap((p) => expandRebuiltDropCols(p.file, p.rebuilt, tagLookup))]
   if (destructiveOps.length === 0) {
     return { latestTag, checkedMigrations, destructiveOps, violations: [] as Violation[] }
   }

@@ -678,7 +678,7 @@ jobs:
           if [[ "$need_tag" != "1" ]]; then exit 0; fi
           latest_tag=$(git ls-remote --tags --refs origin 'refs/tags/v[0-9]*.[0-9]*.*' \
             | awk '$2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/ { sub("^refs/tags/", "", $2); print $2 }' \
-            | sort -V | tail -n 1)
+            | sort -t. -k1.2,1n -k2,2n -k3,3n | tail -n 1)
           if [[ -n "$latest_tag" ]]; then
             git fetch --no-tags --depth=1 origin "refs/tags/${latest_tag}:refs/tags/${latest_tag}"
           fi

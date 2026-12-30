@@ -1838,6 +1838,7 @@ describe("Turbo CI execution", () => {
     expect(linuxUnit).toContain('.ci/execution-plan.json')
     expect(linuxUnit).toContain('d1-destructive-migration-contract')
     expect(linuxUnit).toContain("git ls-remote --tags --refs origin 'refs/tags/v[0-9]*.[0-9]*.*'")
+    expect(linuxUnit).toContain("sort -t. -k1.2,1n -k2,2n -k3,3n")
     expect(linuxUnit).toContain(
       'git fetch --no-tags --depth=1 origin "refs/tags/${latest_tag}:refs/tags/${latest_tag}"',
     )
