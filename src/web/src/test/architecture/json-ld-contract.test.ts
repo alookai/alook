@@ -72,7 +72,10 @@ function hasStaticStringContext(obj: ts.ObjectLiteralExpression): boolean {
   return false
 }
 
+const JSON_LD_PREFILTER_RE = /serializeJsonLd|<\s*script\b/
+
 export function findJsonLdContractViolations(filePath: string, content: string): string[] {
+  if (!JSON_LD_PREFILTER_RE.test(content)) return []
   const sf = parseTsFixture(content, filePath)
   const violations: string[] = []
   const localConstInits = new Map<string, ts.Expression>()
@@ -234,5 +237,51 @@ describe("JSON-LD top-level object contract", () => {
       )
     `)
     expect(good).toEqual([])
+  })
+
+  it("catches escaped JSON-LD type literals while skipping plain non-JSON-LD modules", () => {
+    const escapedSlash = findJsonLdContractViolations(
+      "synthetic-escaped-slash.tsx",
+      `export const EscapedSlash = () => (
+        <script
+          type={"application\\/ld+json"}
+          dangerouslySetInnerHTML={{ __html: JSON.stringify({ "@context": "https://schema.org" }) }}
+        />
+      )`,
+    )
+    expect(escapedSlash).toHaveLength(1)
+    expect(escapedSlash[0]).toContain("serializeJsonLd")
+
+    const escapedUnicode = findJsonLdContractViolations(
+      "synthetic-escaped-unicode.tsx",
+      `export const EscapedUnicode = () => (
+        <script
+          type={"application/ld\\u002bjson"}
+          dangerouslySetInnerHTML={{ __html: JSON.stringify({ "@context": "https://schema.org" }) }}
+        />
+      )`,
+    )
+    expect(escapedUnicode).toHaveLength(1)
+    expect(escapedUnicode[0]).toContain("serializeJsonLd")
+
+    const escapedTemplate = findJsonLdContractViolations(
+      "synthetic-escaped-template.tsx",
+      "export const EscapedTemplate = () => (\n"
+        + "  <script\n"
+        + "    type={`application\\/ld\\u002bjson`}\n"
+        + "    dangerouslySetInnerHTML={{ __html: JSON.stringify({ \"@context\": \"https://schema.org\" }) }}\n"
+        + "  />\n"
+        + ")",
+    )
+    expect(escapedTemplate).toHaveLength(1)
+    expect(escapedTemplate[0]).toContain("serializeJsonLd")
+
+    const plainModule = findJsonLdContractViolations(
+      "synthetic-plain.tsx",
+      `export function PlainCard({ title }: { title: string }) {
+        return <section><h2>{title}</h2></section>
+      }`,
+    )
+    expect(plainModule).toEqual([])
   })
 })

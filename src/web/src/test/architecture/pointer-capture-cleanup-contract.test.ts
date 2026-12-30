@@ -1,6 +1,8 @@
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
-import { parseTs, parseTsFixture, SRC_ROOT, walkProductionTs } from "./ts-scan-utils"
+import { parseTs, parseTsFixture, readSource, SRC_ROOT, walkProductionTs } from "./ts-scan-utils"
+
+const POINTER_CAPTURE_PREFILTER_RE = /setPointerCapture|LostPointerCapture|lostpointercapture/
 
 interface PointerCaptureAnalysis {
   hasSetPointerCapture: boolean
@@ -82,6 +84,7 @@ describe("pointer capture lostpointercapture cleanup contract", () => {
     const allBoundHandlers = new Set<string>()
 
     for (const fileRel of walkProductionTs(SRC_ROOT)) {
+      if (!POINTER_CAPTURE_PREFILTER_RE.test(readSource(fileRel))) continue
       const analysis = analyzePointerCapture(parseTs(fileRel))
       analyses.set(fileRel, analysis)
       for (const name of analysis.boundLostCaptureIdentifiers) {
