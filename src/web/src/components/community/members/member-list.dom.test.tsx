@@ -659,4 +659,40 @@ describe("MemberList deferred scroll-element attachment", () => {
     expect(await waitFor(() => screen.getByText(expectedTitle))).toBeVisible()
     view.unmount()
   })
+
+  it("renders Owner badge for creators and Loading more members status while paginating", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    })
+    const roster: Member[] = [
+      {
+        id: "m-creator",
+        userId: "u-creator",
+        name: "Founder",
+        discriminator: "0001",
+        avatar: "F",
+        avatarVersion: 1,
+        role: "owner",
+        isCreator: true,
+        status: "online",
+        sub: "",
+      },
+    ]
+    const view = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId="creator-loading-more"
+            members={roster}
+            hasMore
+            loadingMore
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+    expect(view.getByText("Owner")).toBeVisible()
+    const status = view.getByRole("status", { name: "Loading more members" })
+    expect(status).toHaveTextContent("Loading…")
+    view.unmount()
+  })
 })

@@ -1,5 +1,9 @@
 "use client"
 
+import { community_bots_activity_empty_desc } from "#paraglide/messages/community_bots_activity_empty_desc"
+import { community_bots_activity_empty_label } from "#paraglide/messages/community_bots_activity_empty_label"
+import { community_bots_activity_load_error } from "#paraglide/messages/community_bots_activity_load_error"
+import { community_bots_activity_no_matches } from "#paraglide/messages/community_bots_activity_no_matches"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
@@ -235,19 +239,26 @@ export function BotActivityModal({
         <SkeletonRows />
       ) : isError && allChronological.length === 0 ? (
         <div className="flex h-full flex-col">
-          <ConversationResolutionErrorFrame as="div" title="Could not load activity." source="bot_activity" error={activityError} retrying={isFetching} onRetry={() => { void refetch() }} />
+          <ConversationResolutionErrorFrame
+            as="div"
+            title={community_bots_activity_load_error()}
+            source="bot_activity"
+            error={activityError}
+            retrying={isFetching}
+            onRetry={() => { void refetch() }}
+          />
         </div>
       ) : allChronological.length === 0 ? (
         <div className="flex h-full flex-col">
           <EmptyState
             icon={Activity}
-            label="No activity yet"
-            description="Once this bot runs a task, you'll see its steps here in real time."
+            label={community_bots_activity_empty_label()}
+            description={community_bots_activity_empty_desc()}
           />
         </div>
       ) : chronological.length === 0 ? (
         <div className="flex h-48 flex-col items-center justify-center px-6 text-center text-sm text-muted-foreground">
-          No matching events in loaded history.
+          {community_bots_activity_no_matches()}
         </div>
       ) : (
         <VirtualRows

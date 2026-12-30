@@ -1,6 +1,7 @@
 "use client"
 
 import type { ReactNode } from "react"
+import { agents_preview_my_bots } from "#paraglide/messages/agents_preview_my_bots"
 import { Card } from "@/components/ui/card"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -40,7 +41,7 @@ export function BotListSkeleton({
   const showBackBar = reserveBackSlot || Boolean(onBack)
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <HomeMobileHeader title="My Bots" reserveBackSlot={showBackBar} />
+      <HomeMobileHeader title={agents_preview_my_bots()} reserveBackSlot={showBackBar} />
       <ScrollArea className="min-h-0 flex-1" viewportClassName="scroll-fade-y scroll-fade-4" contentClassName="flex flex-col gap-6 p-6">
         <SkeletonGroup data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex flex-col gap-6`}>
           <header className="flex items-center justify-between gap-4">

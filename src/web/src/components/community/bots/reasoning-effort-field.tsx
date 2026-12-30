@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useId, useMemo } from "react"
+import { community_bots_reasoning_effort_label } from "#paraglide/messages/community_bots_reasoning_effort_label"
 import {
   formatReasoningEffortLabel,
   releaseVersionGte,
@@ -78,7 +79,9 @@ export function ReasoningEffortField({
 
   return (
     <div className="flex flex-col gap-2">
-      <Label htmlFor={triggerId} className="text-xs text-muted-foreground">Thinking effort</Label>
+      <Label htmlFor={triggerId} className="text-xs text-muted-foreground">
+        {community_bots_reasoning_effort_label()}
+      </Label>
       <Select
         items={items}
         value={selected}
@@ -89,7 +92,7 @@ export function ReasoningEffortField({
       >
         <SelectTrigger
           id={triggerId}
-          aria-label="Thinking effort"
+          aria-label={community_bots_reasoning_effort_label()}
           data-testid={tid.botReasoningEffort}
           className="w-full data-[size=default]:h-11 sm:data-[size=default]:h-8"
           aria-describedby={helpId}

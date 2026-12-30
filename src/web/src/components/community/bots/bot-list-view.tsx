@@ -1,4 +1,12 @@
-import * as m from "#paraglide/messages"
+import { agents_preview_my_bots } from "#paraglide/messages/agents_preview_my_bots"
+import { community_bots_browse_roles } from "#paraglide/messages/community_bots_browse_roles"
+import { community_bots_list_filter_status_aria } from "#paraglide/messages/community_bots_list_filter_status_aria"
+import { community_bots_list_founder_plan } from "#paraglide/messages/community_bots_list_founder_plan"
+import { community_bots_list_help_aria } from "#paraglide/messages/community_bots_list_help_aria"
+import { community_bots_list_token_usage_error } from "#paraglide/messages/community_bots_list_token_usage_error"
+import { home_demo_manage } from "#paraglide/messages/home_demo_manage"
+import { home_demo_my_bots_tabs_aria } from "#paraglide/messages/home_demo_my_bots_tabs_aria"
+import { home_demo_usage } from "#paraglide/messages/home_demo_usage"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { BarChart3, Bot, HelpCircle } from "@/components/icons/lucide";
 import { Alert } from "@/components/ui/alert"
@@ -34,7 +42,7 @@ export function renderBotListView(
   controller: BotListController,
   overlaySlots?: ReturnType<typeof renderBotListOverlaySlots>,
 ) {
-  const backBar = <HomeMobileHeader title="My Bots" onBack={onBack} />
+  const backBar = <HomeMobileHeader title={agents_preview_my_bots()} onBack={onBack} />
 
   if (controller.isLoading && controller.bots.length === 0) {
     return (
@@ -60,8 +68,8 @@ export function renderBotListView(
     <IconButton
       variant="ghost"
       size="icon"
-      tooltip="How bots work"
-      aria-label="How bots work"
+      tooltip={community_bots_list_help_aria()}
+      aria-label={community_bots_list_help_aria()}
       onClick={() => controller.setHelpOpen(true)}
       className="text-muted-foreground hover:text-foreground"
     >
@@ -83,7 +91,15 @@ export function renderBotListView(
           <div data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex flex-1 flex-col gap-6`}>
             <header className="flex items-center justify-between gap-4">
               <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <h1 className={onBack ? "text-xl font-medium text-foreground max-sm:sr-only" : "text-xl font-medium text-foreground"}>My Bots</h1>
+                <h1
+                  className={
+                    onBack
+                      ? "text-xl font-medium text-foreground max-sm:sr-only"
+                      : "text-xl font-medium text-foreground"
+                  }
+                >
+                  {agents_preview_my_bots()}
+                </h1>
               </div>
               {helpButton}
             </header>
@@ -147,11 +163,15 @@ export function renderBotListView(
                     onClick={controller.openBrowseRoles}
                     disabled={controller.isCreateDisabled && !controller.canShowLimit}
                   >
-                    {m.community_bots_browse_roles()}
+                    {community_bots_browse_roles()}
                   </Button>
                 ) : null}
               </div>
-              {controller.planSummary?.isFounder && <p className="text-sm text-muted-foreground">Founder plan</p>}
+              {controller.planSummary?.isFounder && (
+                <p className="text-sm text-muted-foreground">
+                  {community_bots_list_founder_plan()}
+                </p>
+              )}
             </div>
           </div>
         </ScrollArea>
@@ -172,7 +192,15 @@ export function renderBotListView(
         <div data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex flex-col gap-6`}>
           <header className="flex items-center justify-between gap-4">
             <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <h1 className={onBack ? "text-xl font-medium text-foreground max-sm:sr-only" : "text-xl font-medium text-foreground"}>My Bots</h1>
+              <h1
+                className={
+                  onBack
+                    ? "text-xl font-medium text-foreground max-sm:sr-only"
+                    : "text-xl font-medium text-foreground"
+                }
+              >
+                {agents_preview_my_bots()}
+              </h1>
               {!controller.hidePlanSummary ? (
                 <BotActiveSummary onViewPlan={controller.viewPlan} summary={controller.planSummary} isFounder={controller.planSummary?.isFounder} />
               ) : null}
@@ -205,10 +233,10 @@ export function renderBotListView(
             }}
             className="flex-1 gap-6"
           >
-            <TabsList aria-label="My Bots sections" className="shrink-0">
+            <TabsList aria-label={home_demo_my_bots_tabs_aria()} className="shrink-0">
               <TabsTrigger value="manage" data-testid={tid.myBotsTab("manage")}>
                 <Bot aria-hidden="true" className="size-4" />
-                Manage
+                {home_demo_manage()}
               </TabsTrigger>
               <TabsTrigger
                 value="usage"
@@ -223,7 +251,7 @@ export function renderBotListView(
                 }}
               >
                 <BarChart3 aria-hidden="true" className="size-4" />
-                Usage
+                {home_demo_usage()}
               </TabsTrigger>
             </TabsList>
             <TabsContent value="manage" className="flex flex-col gap-4">
@@ -265,7 +293,7 @@ export function renderBotListView(
                         data-slot="bot-status-filter"
                         className="w-fit"
                       >
-                        <TabsList size="sm" aria-label="Filter bots by status">
+                        <TabsList size="sm" aria-label={community_bots_list_filter_status_aria()}>
                           {(
                             [
                               { id: "all", label: "All", count: controller.bots.length },
@@ -319,7 +347,7 @@ export function renderBotListView(
                     </Button>
                   )}
                 >
-                  Couldn&apos;t load token usage
+                  {community_bots_list_token_usage_error()}
                 </Alert>
               ) : (
                 <BotTokenUsagePanelSlot

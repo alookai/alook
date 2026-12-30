@@ -1,6 +1,26 @@
 "use client"
 
 
+import { community_billing_active_bots_suffix } from "#paraglide/messages/community_billing_active_bots_suffix"
+import { community_billing_available_plans_aria } from "#paraglide/messages/community_billing_available_plans_aria"
+import { community_billing_cancel_at_notice } from "#paraglide/messages/community_billing_cancel_at_notice"
+import { community_billing_contact_aria } from "#paraglide/messages/community_billing_contact_aria"
+import { community_billing_current_badge } from "#paraglide/messages/community_billing_current_badge"
+import { community_billing_current_period_ends } from "#paraglide/messages/community_billing_current_period_ends"
+import { community_billing_keep_current_plan } from "#paraglide/messages/community_billing_keep_current_plan"
+import { community_billing_loading_aria } from "#paraglide/messages/community_billing_loading_aria"
+import { community_billing_loading_plans } from "#paraglide/messages/community_billing_loading_plans"
+import { community_billing_loading_plans_aria } from "#paraglide/messages/community_billing_loading_plans_aria"
+import { community_billing_manage } from "#paraglide/messages/community_billing_manage"
+import { community_billing_offer_stub_bots } from "#paraglide/messages/community_billing_offer_stub_bots"
+import { community_billing_past_due_notice } from "#paraglide/messages/community_billing_past_due_notice"
+import { community_billing_permanent_access } from "#paraglide/messages/community_billing_permanent_access"
+import { community_billing_plans_unavailable } from "#paraglide/messages/community_billing_plans_unavailable"
+import { community_billing_questions_prompt } from "#paraglide/messages/community_billing_questions_prompt"
+import { community_billing_scheduled_change } from "#paraglide/messages/community_billing_scheduled_change"
+import { pricing_action_current_plan } from "#paraglide/messages/pricing_action_current_plan"
+import { pricing_contact_link } from "#paraglide/messages/pricing_contact_link"
+import { pricing_limit_prefix } from "#paraglide/messages/pricing_limit_prefix"
 import { captureAnalyticsOwner } from "@/lib/analytics-owner"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
@@ -67,15 +87,17 @@ export function BillingContent({ billing }: { billing: BillingController }) {
   }
 
   return <div className={styles.content} data-testid={tid.billingSheet}>
-    <section className="pb-2" aria-label="Current plan">
+    <section className="pb-2" aria-label={pricing_action_current_plan()}>
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0">
           {billing.isPending && (
-            <Skeleton className="h-14 w-36" aria-label="Loading billing" />
+            <Skeleton className="h-14 w-36" aria-label={community_billing_loading_aria()} />
           )}
           {summary && <div className="flex flex-wrap items-start gap-2">
             <h2 className={styles.currentName}>{summary.isFounder ? "Founder" : summary.plan.displayName}</h2>
-            <Badge variant="secondary" className="mt-1 rounded-md text-muted-foreground">Current</Badge>
+            <Badge variant="secondary" className="mt-1 rounded-md text-muted-foreground">
+              {community_billing_current_badge()}
+            </Badge>
           </div>}
         </div>
         <IconButton variant="ghost" size="icon-sm" className="size-11 shrink-0 text-muted-foreground sm:size-8" onClick={billing.refresh} disabled={billing.isFetching} tooltip="Refresh status" data-testid={tid.billingRefresh}>
@@ -83,17 +105,40 @@ export function BillingContent({ billing }: { billing: BillingController }) {
         </IconButton>
       </div>
       {summary && <>
-        {(summary.isFounder || currentOffer || subscription) && <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          {summary.isFounder ? <p className="text-sm text-muted-foreground">Permanent {summary.plan.displayName} access</p> : currentOffer && <p className="text-sm text-muted-foreground">{formatOffer(currentOffer)}</p>}
-          {subscription && !summary.isFounder && <Button variant="outline" onClick={() => void billing.portal()} disabled={billing.isBusy || !currentRead} data-testid={tid.billingPortal}>Manage billing<ExternalLink className="size-3.5" /></Button>}
-        </div>}
+        {(summary.isFounder || currentOffer || subscription) && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            {summary.isFounder ? (
+              <p className="text-sm text-muted-foreground">
+                {community_billing_permanent_access({ plan: summary.plan.displayName })}
+              </p>
+            ) : currentOffer && (
+              <p className="text-sm text-muted-foreground">{formatOffer(currentOffer)}</p>
+            )}
+            {subscription && !summary.isFounder && (
+              <Button
+                variant="outline"
+                onClick={() => void billing.portal()}
+                disabled={billing.isBusy || !currentRead}
+                data-testid={tid.billingPortal}
+              >
+                {community_billing_manage()}
+                <ExternalLink className="size-3.5" />
+              </Button>
+            )}
+          </div>
+        )}
         {(subscription?.scheduledChange
           || subscription?.cancelAt
           || subscription?.currentPeriodEnd
           || subscription?.status === "past_due") && (
           <div className="mt-5 flex flex-col gap-3 rounded-xl bg-muted/35 p-3.5 text-sm">
           {subscription?.scheduledChange && <div className="flex flex-wrap items-center justify-between gap-3">
-            <p>Changes to {subscription.scheduledChange.plan.displayName} on {dateLabel(subscription.scheduledChange.effectiveAt)}</p>
+            <p>
+              {community_billing_scheduled_change({
+                plan: subscription.scheduledChange.plan.displayName,
+                date: dateLabel(subscription.scheduledChange.effectiveAt),
+              })}
+            </p>
             {!summary.isFounder && (
               <Button
                 variant="outline"
@@ -104,17 +149,40 @@ export function BillingContent({ billing }: { billing: BillingController }) {
                 disabled={billing.isBusy || !currentRead}
                 data-testid={tid.billingCancelChange}
               >
-                <span>Keep current plan</span>
+                <span>{community_billing_keep_current_plan()}</span>
               </Button>
             )}
           </div>}
-          {subscription?.cancelAt && <p>Ends {dateLabel(subscription.cancelAt)}. Your current access stays until then.</p>}
-          {subscription && !subscription.cancelAt && !subscription.scheduledChange && subscription.currentPeriodEnd && <p className="text-muted-foreground">Current period ends {dateLabel(subscription.currentPeriodEnd)}</p>}
-          {subscription?.status === "past_due" && <p>Your renewal payment needs attention. Update your payment method in billing management.</p>}
+          {subscription?.cancelAt && (
+            <p>{community_billing_cancel_at_notice({ date: dateLabel(subscription.cancelAt) })}</p>
+          )}
+          {subscription && !subscription.cancelAt && !subscription.scheduledChange && subscription.currentPeriodEnd && (
+            <p className="text-muted-foreground">
+              {community_billing_current_period_ends({ date: dateLabel(subscription.currentPeriodEnd) })}
+            </p>
+          )}
+          {subscription?.status === "past_due" && <p>{community_billing_past_due_notice()}</p>}
         </div>
         )}
       </>}
-      <p className="mt-4 text-sm text-muted-foreground">Questions about your plan? <a href="/contact" target="_blank" rel="noopener noreferrer" aria-label="Contact us (opens in a new tab)" onClick={(event) => { void handleMessageExternalLinkClick(event, event.currentTarget.href) }} className="inline-flex min-h-11 items-center gap-1 rounded-sm text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">Contact us<ExternalLink className="size-3.5" aria-hidden="true" /></a></p>
+      <p className="mt-4 text-sm text-muted-foreground">
+        {community_billing_questions_prompt()}{" "}
+        <a
+          href="/contact"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={community_billing_contact_aria()}
+          onClick={(event) => { void handleMessageExternalLinkClick(event, event.currentTarget.href) }}
+          className={
+            "inline-flex min-h-11 items-center gap-1 rounded-sm text-foreground "
+            + "underline underline-offset-4 focus-visible:outline-2 "
+            + "focus-visible:outline-offset-4 focus-visible:outline-ring"
+          }
+        >
+          {pricing_contact_link()}
+          <ExternalLink className="size-3.5" aria-hidden="true" />
+        </a>
+      </p>
     </section>
     {errorMessage && (
       <Alert
@@ -141,11 +209,11 @@ export function BillingContent({ billing }: { billing: BillingController }) {
       <SkeletonGroup
         role="status"
         aria-busy="true"
-        aria-label="Loading plans"
+        aria-label={community_billing_loading_plans_aria()}
         data-slot="billing-plans-skeleton"
         className="flex flex-col gap-4"
       >
-        <span className="sr-only">Loading plans…</span>
+        <span className="sr-only">{community_billing_loading_plans()}</span>
         <Skeleton className="h-6 w-28" />
         <div className={styles.offers}>
           {[0, 1].map((idx) => (
@@ -171,9 +239,11 @@ export function BillingContent({ billing }: { billing: BillingController }) {
         </div>
       </SkeletonGroup>
     )}
-    {summary && <section className="flex flex-col gap-4" aria-label="Available plans">
+    {summary && <section className="flex flex-col gap-4" aria-label={community_billing_available_plans_aria()}>
       <h2 className="text-base font-medium">{subscription ? "Change plan" : "Choose a plan"}</h2>
-      {summary.offers.length === 0 && <p className="text-sm text-muted-foreground">Paid plans are unavailable right now. Refresh status to try again.</p>}
+      {summary.offers.length === 0 && (
+        <p className="text-sm text-muted-foreground">{community_billing_plans_unavailable()}</p>
+      )}
       <div className={styles.offers}>
         {summary.offers.map((offer) => {
           const isCurrent = Boolean(subscription && offer.plan.id === summary.plan.id)
@@ -185,15 +255,23 @@ export function BillingContent({ billing }: { billing: BillingController }) {
                 <p className={styles.price}>{formatOffer(offer)}</p>
               </div>
               <div className="flex flex-col gap-2">
-                <p className={styles.limit}>Up to <strong>{offer.botLimit}</strong> active bots</p>
                 <p className={styles.limit}>
-                  Up to <strong>{offer.machineLimit}</strong> {offer.machineLimit === 1 ? "machine" : "machines"}
+                  {pricing_limit_prefix()}
+                  <strong>{offer.botLimit}</strong>{" "}
+                  {community_billing_active_bots_suffix()}
+                </p>
+                <p className={styles.limit}>
+                  {pricing_limit_prefix()}
+                  <strong>{offer.machineLimit}</strong> {offer.machineLimit === 1 ? "machine" : "machines"}
                 </p>
               </div>
               <Button className={styles.action} variant={isCurrent || isScheduled ? "outline" : "default"} onClick={() => chooseOffer(offer)} disabled={billing.isBusy || !currentRead || Boolean(checkoutPending) || isCurrent || isScheduled} data-testid={subscription ? tid.billingChangePlan : tid.billingCheckout} data-price-id={offer.priceId}>
                 {billing.isBusy && !billing.isCancelingChange ? "Opening…" : isScheduled ? "Scheduled" : isCurrent ? "Current plan" : `Choose ${offer.plan.displayName}`}
               </Button>
-              <div className={styles.stub}><span>Alook · {offer.botLimit} bots</span><PlanBotDots count={offer.botLimit} className={styles.botDots} /></div>
+              <div className={styles.stub}>
+                <span>{community_billing_offer_stub_bots({ count: offer.botLimit })}</span>
+                <PlanBotDots count={offer.botLimit} className={styles.botDots} />
+              </div>
             </article>
           </div>
         })}

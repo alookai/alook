@@ -1,4 +1,6 @@
 "use client"
+import { community_bots_create_bot_setup_hint } from "#paraglide/messages/community_bots_create_bot_setup_hint"
+import { community_bots_create_title } from "#paraglide/messages/community_bots_create_title"
 import { BotMachineField } from "./bot-machine-field"
 import { normalizeRuntimes, firstHealthyRuntimeId, type MachineSummary } from "@/lib/community/bots/machines"
 
@@ -383,7 +385,7 @@ export function CreateBotSheet({
       open={open}
       onOpenChange={handleOpenChange}
       dirty={dirty && !isSubmitting}
-      title="Create a bot"
+      title={community_bots_create_title()}
       bodyClassName="flex flex-col gap-6"
       footer={(requestClose) => (
         <>
@@ -407,7 +409,7 @@ export function CreateBotSheet({
             <div className="flex items-center justify-between gap-3 rounded-lg bg-muted/40 px-3 py-2">
               <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
                 <Bot aria-hidden="true" className="size-4 shrink-0" />
-                <span className="truncate">Or let a bot set this up</span>
+                <span className="truncate">{community_bots_create_bot_setup_hint()}</span>
               </div>
               <Button
                 variant="outline"

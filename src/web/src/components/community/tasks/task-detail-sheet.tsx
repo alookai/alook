@@ -1,6 +1,13 @@
 "use client"
 
 import { useCallback, useMemo } from "react"
+import {
+  community_bots_tasks_detail_loading_aria,
+} from "#paraglide/messages/community_bots_tasks_detail_loading_aria"
+import { community_bots_tasks_detail_title } from "#paraglide/messages/community_bots_tasks_detail_title"
+import {
+  community_bots_tasks_detail_unavailable,
+} from "#paraglide/messages/community_bots_tasks_detail_unavailable"
 import { useQueryClient, type InfiniteData } from "@tanstack/react-query"
 import { createStore, useSelector } from "@tanstack/react-store"
 import { runAcceptedMessageIntent } from "@/components/community/messages/list/message-channel-controller-send"
@@ -363,7 +370,7 @@ export function TaskDetailSheet({
     <CommunitySheet
       open={open}
       onOpenChange={onOpenChange}
-      title="Task"
+      title={community_bots_tasks_detail_title()}
       hideHeader
       embedded={embedded}
       bodyScrollable={false}
@@ -371,7 +378,7 @@ export function TaskDetailSheet({
     >
       {!previewData && detail.isError ? (
         <div className="flex flex-1 items-center justify-center px-4 py-12 text-xs text-muted-foreground">
-          Task unavailable or no longer accessible.
+          {community_bots_tasks_detail_unavailable()}
         </div>
       ) : task ? (
         <TaskDetailView
@@ -404,7 +411,7 @@ export function TaskDetailSheet({
       ) : (
         <SkeletonGroup
           role="status"
-          aria-label="Loading task"
+          aria-label={community_bots_tasks_detail_loading_aria()}
           aria-busy="true"
           className="flex flex-col gap-3 p-4 pr-14"
         >

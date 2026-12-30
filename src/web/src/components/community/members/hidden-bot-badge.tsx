@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, type MouseEvent } from "react"
+import { community_members_hidden_badge } from "#paraglide/messages/community_members_hidden_badge"
 import { EyeOff } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
@@ -65,7 +66,7 @@ export function HiddenBotBadge({
           }
         >
           <EyeOff aria-hidden="true" />
-          <span>Hidden</span>
+          <span>{community_members_hidden_badge()}</span>
         </TooltipTrigger>
         <TooltipContent data-touch-allowed="true" side="top" sideOffset={6} className="text-xs">
           {HIDDEN_BOT_TOOLTIP_COPY[scope]}

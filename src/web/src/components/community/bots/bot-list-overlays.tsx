@@ -1,4 +1,8 @@
 import { isPresenceOnline } from "@alook/shared"
+import { community_bots_delete_confirm_desc } from "#paraglide/messages/community_bots_delete_confirm_desc"
+import { community_bots_list_restart_all_desc } from "#paraglide/messages/community_bots_list_restart_all_desc"
+import { community_bots_list_restart_desc } from "#paraglide/messages/community_bots_list_restart_desc"
+import { community_bots_list_restart_title } from "#paraglide/messages/community_bots_list_restart_title"
 import { overlayLoad } from "@/lib/overlay-load"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -101,7 +105,7 @@ export function renderBotListOverlaySlots(
         open={!!controller.confirmDelete}
         onOpenChange={(open) => !open && controller.setConfirmDelete(null)}
         title={`Delete ${controller.confirmDelete?.name}?`}
-        description="This bot will be removed from every server and stop working right away. Its local memory and workspace files on the connected machine will be permanently deleted. Past messages remain in history with the bot's current name and avatar."
+        description={community_bots_delete_confirm_desc()}
         confirmLabel="Delete"
         onConfirm={controller.deleteConfirmedBot}
       />
@@ -111,8 +115,8 @@ export function renderBotListOverlaySlots(
         alert
         open={!!controller.confirmReset}
         onOpenChange={(open) => !open && controller.setConfirmReset(null)}
-        title="Restart this bot?"
-        description="The bot will stop what it's doing and start fresh. Your saved memory and pending tasks will not be lost."
+        title={community_bots_list_restart_title()}
+        description={community_bots_list_restart_desc()}
         confirmLabel="Restart"
         confirmTestId="bot-reset-confirm"
         onConfirm={controller.resetConfirmedBot}
@@ -124,7 +128,7 @@ export function renderBotListOverlaySlots(
         open={!!controller.confirmResetMachine}
         onOpenChange={(open) => !open && controller.setConfirmResetMachine(null)}
         title={`Restart all bots on ${controller.confirmResetMachine ? controller.machineName(controller.confirmResetMachine) : "this machine"}?`}
-        description="All bots on this machine will stop current work and start fresh. Saved memory and tasks stay safe."
+        description={community_bots_list_restart_all_desc()}
         confirmLabel="Restart all"
         confirmTestId="machine-reset-all-confirm"
         onConfirm={controller.resetConfirmedMachine}

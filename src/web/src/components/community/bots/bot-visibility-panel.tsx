@@ -1,6 +1,17 @@
 "use client"
 
 import { useMemo } from "react"
+import { community_bots_visibility_empty_desc } from "#paraglide/messages/community_bots_visibility_empty_desc"
+import { community_bots_visibility_empty_title } from "#paraglide/messages/community_bots_visibility_empty_title"
+import { community_bots_visibility_intro } from "#paraglide/messages/community_bots_visibility_intro"
+import {
+  community_bots_visibility_load_prefs_error,
+} from "#paraglide/messages/community_bots_visibility_load_prefs_error"
+import {
+  community_bots_visibility_load_servers_error,
+} from "#paraglide/messages/community_bots_visibility_load_servers_error"
+import { community_bots_visibility_loading_aria } from "#paraglide/messages/community_bots_visibility_loading_aria"
+import { community_bots_visibility_sync_note } from "#paraglide/messages/community_bots_visibility_sync_note"
 import type { AlookServerBotPreference, BotAccessMode } from "@alook/sdk"
 import { EyeOff } from "@/components/icons/lucide"
 import { ServerIcon } from "@/components/community/server-icon"
@@ -104,7 +115,7 @@ export function BotVisibilityPanel({
     return (
       <div className="flex w-full flex-1 flex-col gap-6 pb-6 sm:pb-8">
         <p className="text-sm leading-relaxed text-muted-foreground">
-          Choose how your bots appear, join private channels, or stay read-only in each server.
+          {community_bots_visibility_intro()}
         </p>
         <div
           data-slot="empty-state"
@@ -117,9 +128,11 @@ export function BotVisibilityPanel({
             <EyeOff className="size-5" aria-hidden />
           </span>
           <div className="flex flex-col gap-1">
-            <h2 className="text-base font-medium text-foreground">No servers yet</h2>
+            <h2 className="text-base font-medium text-foreground">
+              {community_bots_visibility_empty_title()}
+            </h2>
             <p className="max-w-md text-sm text-muted-foreground">
-              Join or create a server to choose how your bots appear, join private channels, or stay read-only there.
+              {community_bots_visibility_empty_desc()}
             </p>
           </div>
         </div>
@@ -132,8 +145,8 @@ export function BotVisibilityPanel({
   return (
     <div className="flex w-full flex-1 flex-col gap-5">
       <p className="text-sm leading-relaxed text-muted-foreground">
-        Choose how your bots appear, join private channels, or stay read-only in each server.
-        {" "}Changes stay synced with Server Settings.
+        {community_bots_visibility_intro()}{" "}
+        {community_bots_visibility_sync_note()}
       </p>
 
       <EmbeddedServerRailShell
@@ -226,7 +239,7 @@ export function BotVisibilityView({
       <div
         role="status"
         aria-busy="true"
-        aria-label="Loading bot visibility"
+        aria-label={community_bots_visibility_loading_aria()}
         className="flex flex-1 flex-col gap-5 pb-6 sm:pb-8"
       >
         <Skeleton className="h-5 w-88 max-w-full rounded" />
@@ -240,7 +253,7 @@ export function BotVisibilityView({
       <div className="pb-6 sm:pb-8">
         <ConversationResolutionErrorFrame
           as="div"
-          title="Could not load your servers."
+          title={community_bots_visibility_load_servers_error()}
           source="bot_visibility"
           error={serversQuery.error}
           retrying={serversQuery.isFetching}
@@ -255,7 +268,7 @@ export function BotVisibilityView({
       <div className="pb-6 sm:pb-8">
         <ConversationResolutionErrorFrame
           as="div"
-          title="Could not load bot visibility settings."
+          title={community_bots_visibility_load_prefs_error()}
           source="bot_visibility"
           error={prefsQuery.error}
           retrying={prefsQuery.isFetching}

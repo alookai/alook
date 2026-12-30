@@ -2,6 +2,11 @@
 import type { BotRuntimeOption } from "@/lib/community/bots/machines"
 
 import type { ComponentProps } from "react"
+import { agents_hub_dir_heading_accent } from "#paraglide/messages/agents_hub_dir_heading_accent"
+import { community_bots_runtime_empty_hint } from "#paraglide/messages/community_bots_runtime_empty_hint"
+import {
+  community_shell_rail_offline_machines_open,
+} from "#paraglide/messages/community_shell_rail_offline_machines_open"
 import { useRuntimeModels } from "@/hooks/community/use-runtime-models"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Button } from "@/components/ui/button"
@@ -72,14 +77,14 @@ export function BotRuntimeFields({
   return (
     <>
       <div className="flex flex-col gap-2">
-        <Label className="text-xs text-muted-foreground">AI agent</Label>
+        <Label className="text-xs text-muted-foreground">{agents_hub_dir_heading_accent()}</Label>
         {options.length === 0 ? (
           <div
             data-slot="bot-runtime-empty"
             className="flex flex-col items-start gap-2.5 rounded-lg bg-muted/35 p-3"
           >
             <p className="text-xs leading-relaxed text-muted-foreground">
-              No AI agents found on this machine yet. Install Claude Code, Codex, OpenCode, or Cursor, then restart Alook on this machine.
+              {community_bots_runtime_empty_hint()}
             </p>
             {onOpenMachines ? (
               <Button
@@ -89,7 +94,7 @@ export function BotRuntimeFields({
                 className="min-h-11 sm:min-h-8"
                 onClick={onOpenMachines}
               >
-                Open Machines
+                {community_shell_rail_offline_machines_open()}
               </Button>
             ) : null}
           </div>
@@ -99,7 +104,7 @@ export function BotRuntimeFields({
             name={radioName}
             onValueChange={(value) => selectRuntime(value as string)}
             className="flex flex-col gap-2"
-            aria-label="AI agent"
+            aria-label={agents_hub_dir_heading_accent()}
             data-testid={tid.botProviderPicker}
           >
             {options.map((option) => {

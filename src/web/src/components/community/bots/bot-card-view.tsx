@@ -1,4 +1,6 @@
 import type { MouseEvent, ReactNode } from "react"
+import { community_bots_card_chat_memory } from "#paraglide/messages/community_bots_card_chat_memory"
+import { community_bots_card_chat_memory_aria } from "#paraglide/messages/community_bots_card_chat_memory_aria"
 import {
   currentModelObservation,
   formatModelLabel,
@@ -230,7 +232,7 @@ export function BotCardView({
               )}
             >
               <span className="text-2xs text-muted-foreground/70 @md:sr-only">
-                Chat memory
+                {community_bots_card_chat_memory()}
               </span>
               <span
                 data-slot="bot-card-context-value"
@@ -274,7 +276,7 @@ export function BotCardView({
         >
           <Progress
             value={clampedContextPct}
-            aria-label="Current chat memory used"
+            aria-label={community_bots_card_chat_memory_aria()}
             className="absolute inset-x-0 bottom-0 flex-nowrap gap-0"
             trackClassName="h-0.75 rounded-none bg-foreground/8 shadow-none"
             indicatorClassName={cn("rounded-none", contextBarIndicatorClass(displayContextPct))}

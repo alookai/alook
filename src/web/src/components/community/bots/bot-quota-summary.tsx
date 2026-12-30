@@ -1,6 +1,17 @@
 "use client"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
+import { community_bots_quota_history_label } from "#paraglide/messages/community_bots_quota_history_label"
+import { community_bots_quota_no_data } from "#paraglide/messages/community_bots_quota_no_data"
+import { community_bots_quota_no_usage_day } from "#paraglide/messages/community_bots_quota_no_usage_day"
+import { community_bots_quota_outdated } from "#paraglide/messages/community_bots_quota_outdated"
+import { community_bots_quota_percent_left } from "#paraglide/messages/community_bots_quota_percent_left"
+import { community_bots_quota_title } from "#paraglide/messages/community_bots_quota_title"
+import { community_bots_quota_unavailable } from "#paraglide/messages/community_bots_quota_unavailable"
+import { community_bots_quota_updated_ago } from "#paraglide/messages/community_bots_quota_updated_ago"
+import {
+  community_shell_rail_active_sessions_title,
+} from "#paraglide/messages/community_shell_rail_active_sessions_title"
 import { ChevronRight, Gauge } from "@/components/icons/lucide"
 import {
   calendarDayKeyDaysAgo,
@@ -324,7 +335,7 @@ function QuotaHistoryBarStrip({
                       {point.entry?.planName && <span className="opacity-75">{point.entry.planName}</span>}
                     </div>
                     {!point.entry || point.entry.limits.length === 0 ? (
-                      <span className="opacity-75">No data</span>
+                      <span className="opacity-75">{community_bots_quota_no_data()}</span>
                     ) : (
                       <div className="flex flex-col gap-0.5 opacity-90">
                         {point.entry.limits.map((limit, idx) => (
@@ -441,17 +452,19 @@ export function MachineQuotaCard({
               </Badge>
             )}
             {snapshot.status === "stale" && (
-              <span className="shrink-0 text-xs font-medium text-warning">Outdated</span>
+              <span className="shrink-0 text-xs font-medium text-warning">
+                {community_bots_quota_outdated()}
+              </span>
             )}
           </div>
 
           <div className="shrink-0 text-right">
             {headlinePct !== null ? (
               <span className={cn("font-mono text-sm font-semibold tabular-nums", quotaToneTextClass(headlinePct))}>
-                {headlinePct}% left
+                {community_bots_quota_percent_left({ percent: headlinePct })}
               </span>
             ) : (
-              <span className="text-xs text-muted-foreground">No data</span>
+              <span className="text-xs text-muted-foreground">{community_bots_quota_no_data()}</span>
             )}
           </div>
         </div>
@@ -471,11 +484,11 @@ export function MachineQuotaCard({
               onClick={() => onSelectDay?.(null)}
               className="shrink-0 text-xs font-medium text-foreground underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
-              Live
+              {community_shell_rail_active_sessions_title()}
             </button>
           ) : (
             <span className="shrink-0 text-xs tabular-nums">
-              Updated {timeAgo(snapshot.observedAt)}
+              {community_bots_quota_updated_ago({ time: timeAgo(snapshot.observedAt) })}
             </span>
           )}
         </div>
@@ -494,7 +507,7 @@ export function MachineQuotaCard({
       {selectedPoint ? (
         <div className="flex min-w-0 flex-col gap-1 pt-2 text-xs">
           {!selectedPoint.entry || selectedPoint.entry.limits.length === 0 ? (
-            <span className="text-muted-foreground">No usage recorded for this day</span>
+            <span className="text-muted-foreground">{community_bots_quota_no_usage_day()}</span>
           ) : (
             selectedPoint.entry.limits.map((limit, idx) => (
               <div key={`${backendId}-hist-${limit.bucket.limitId}-${idx}`} className="flex min-w-0 items-baseline justify-between gap-3">
@@ -567,8 +580,8 @@ export function MachineQuotaSummary({
       <div
         data-testid={tid.machineQuota(machineId)}
         role="img"
-        aria-label="Usage limits unavailable"
-        title="Usage limits unavailable"
+        aria-label={community_bots_quota_unavailable()}
+        title={community_bots_quota_unavailable()}
         className="flex h-11 items-center text-muted-foreground sm:h-7"
       >
         <Gauge aria-hidden="true" className="size-3.5 shrink-0" />
@@ -660,9 +673,11 @@ export function MachineQuotaSummary({
           contentClassName="flex flex-col gap-3 p-4"
         >
           <div className="flex items-baseline justify-between gap-2">
-            <h3 className="text-sm font-medium text-foreground">AI usage limits</h3>
+            <h3 className="text-sm font-medium text-foreground">{community_bots_quota_title()}</h3>
             {hasAnyHistory && (
-              <span className="text-xs text-muted-foreground">30d daily history</span>
+              <span className="text-xs text-muted-foreground">
+                {community_bots_quota_history_label()}
+              </span>
             )}
           </div>
           {sortedEntries.map((entry) => {

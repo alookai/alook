@@ -1,7 +1,17 @@
 "use client"
 
 import type { ComponentType, ReactNode } from "react"
-import * as m from "#paraglide/messages"
+import {
+  community_bots_local_triggers_info_local_only,
+} from "#paraglide/messages/community_bots_local_triggers_info_local_only"
+import { community_bots_pii_filters_desc } from "#paraglide/messages/community_bots_pii_filters_desc"
+import { community_bots_pii_filters_heading } from "#paraglide/messages/community_bots_pii_filters_heading"
+import { community_bots_pii_info_title } from "#paraglide/messages/community_bots_pii_info_title"
+import { community_bots_pii_playground_desc } from "#paraglide/messages/community_bots_pii_playground_desc"
+import { community_bots_pii_playground_heading } from "#paraglide/messages/community_bots_pii_playground_heading"
+import { community_bots_privacy_bot_label } from "#paraglide/messages/community_bots_privacy_bot_label"
+import { community_bots_privacy_create_bot_title } from "#paraglide/messages/community_bots_privacy_create_bot_title"
+import { community_bots_privacy_heading } from "#paraglide/messages/community_bots_privacy_heading"
 import { ArrowRight, Bot, MessageSquare, Shield } from "@/components/icons/lucide"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { AgentAvatar } from "@/components/avatar"
@@ -114,8 +124,8 @@ export function buildPiiPrivacyShellConfig(): PrivacyPanelShellConfig {
     infoPopover: (
       <PrivacyLocalInfoPopover
         icon={Shield}
-        label="Local only"
-        title="How local checks work"
+        label={community_bots_local_triggers_info_local_only()}
+        title={community_bots_pii_info_title()}
         flowLabel="Bot to local filters to Alook"
         steps={[
           { icon: Bot, label: "Bot" },
@@ -165,7 +175,9 @@ export function BotPrivacyPanelShell({
       </div>
       {bots.length ? (
         <div className="flex flex-col items-start gap-2 pb-2">
-          <label id={botLabelId} className="text-sm font-medium">{m.community_bots_privacy_bot_label()}</label>
+          <label id={botLabelId} className="text-sm font-medium">
+            {community_bots_privacy_bot_label()}
+          </label>
           <div className="w-full sm:max-w-xs">
             <Select
               value={selectedId}
@@ -219,7 +231,9 @@ export function BotPrivacyPanelShell({
             <div className="aspect-200/130 w-full"><CreateTile /></div>
           </div>
           <div className="flex flex-col gap-1">
-            <h2 className="text-lg font-medium text-foreground">{m.community_bots_privacy_create_bot_title()}</h2>
+            <h2 className="text-lg font-medium text-foreground">
+              {community_bots_privacy_create_bot_title()}
+            </h2>
             <p className="max-w-md text-sm text-muted-foreground">{emptyDescription}</p>
           </div>
           {emptyAction}
@@ -240,7 +254,9 @@ export function BotPrivacyPanelShell({
         className={`${HOME_TAB_COLUMN_CLASS} flex flex-1 flex-col gap-6 sm:gap-8`}
       >
         <header className="max-sm:sr-only">
-          <h1 id={headingId} className="text-xl font-medium text-foreground">{m.community_bots_privacy_heading()}</h1>
+          <h1 id={headingId} className="text-xl font-medium text-foreground">
+            {community_bots_privacy_heading()}
+          </h1>
         </header>
         {content}
       </section>
@@ -269,8 +285,10 @@ export function BotPiiWorkspace({ action, reload, children, playground }: {
     <section className="flex min-w-0 flex-col gap-4" aria-labelledby="pii-filters-heading">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <h3 id="pii-filters-heading" className="text-base font-medium">Your filters</h3>
-          <p className="text-xs text-muted-foreground">Checked top to bottom.</p>
+          <h3 id="pii-filters-heading" className="text-base font-medium">
+            {community_bots_pii_filters_heading()}
+          </h3>
+          <p className="text-xs text-muted-foreground">{community_bots_pii_filters_desc()}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">{action}{reload}</div>
       </div>
@@ -278,8 +296,10 @@ export function BotPiiWorkspace({ action, reload, children, playground }: {
     </section>
     <section className="flex min-w-0 flex-col gap-4" aria-labelledby="pii-playground-heading">
       <div>
-        <h3 id="pii-playground-heading" className="text-base font-medium">Test a message</h3>
-        <p className="text-xs text-muted-foreground">Check if a draft would be blocked or allowed.</p>
+        <h3 id="pii-playground-heading" className="text-base font-medium">
+          {community_bots_pii_playground_heading()}
+        </h3>
+        <p className="text-xs text-muted-foreground">{community_bots_pii_playground_desc()}</p>
       </div>
       {playground}
     </section>

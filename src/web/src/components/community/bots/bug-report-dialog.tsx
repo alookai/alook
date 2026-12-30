@@ -1,6 +1,15 @@
 "use client"
 
-import * as m from "#paraglide/messages"
+import {
+  community_bots_bug_report_privacy_note,
+} from "#paraglide/messages/community_bots_bug_report_privacy_note"
+import { community_bots_report_copy_aria } from "#paraglide/messages/community_bots_report_copy_aria"
+import { community_bots_report_copy_failed } from "#paraglide/messages/community_bots_report_copy_failed"
+import { community_bots_report_id_label } from "#paraglide/messages/community_bots_report_id_label"
+import { community_bots_report_logs_note } from "#paraglide/messages/community_bots_report_logs_note"
+import { community_bots_report_retention_note } from "#paraglide/messages/community_bots_report_retention_note"
+import { community_bots_report_title } from "#paraglide/messages/community_bots_report_title"
+import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { Check } from "@/components/icons/lucide"
@@ -63,21 +72,25 @@ function ReportIdCopy({ reportId }: { reportId: string }) {
 
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
-      <span className="text-xs font-medium text-foreground">Report ID</span>
+      <span className="text-xs font-medium text-foreground">
+        {community_bots_report_id_label()}
+      </span>
       <code className="font-mono text-xs text-muted-foreground">{reportId}</code>
       <Button
         type="button"
         variant="outline"
         size="sm"
         className="h-7 px-2 text-xs"
-        aria-label="Copy report ID"
+        aria-label={community_bots_report_copy_aria()}
         onClick={() => void copy()}
       >
         {copyStatus === "copied" ? <Check className="size-3" aria-hidden="true" /> : null}
         <span>{copyStatus === "copied" ? "Copied" : "Copy"}</span>
       </Button>
       {copyStatus === "failed" && (
-        <span className="text-xs text-muted-foreground">Couldn’t copy. Select the ID instead.</span>
+        <span className="text-xs text-muted-foreground">
+          {community_bots_report_copy_failed()}
+        </span>
       )}
     </div>
   )
@@ -98,15 +111,17 @@ function BugReportDialogView(props: DialogViewProps) {
     <AlertDialog open={props.open} onOpenChange={props.onOpenChange}>
       <AlertDialogContent data-testid={tid.botReportProblemDialog}>
         <AlertDialogHeader>
-          <AlertDialogTitle>Report a problem with {props.bot.name}?</AlertDialogTitle>
+          <AlertDialogTitle>
+            {community_bots_report_title({ botName: props.bot.name })}
+          </AlertDialogTitle>
           <AlertDialogDescription className="space-y-3 text-left">
             <span className="block">
-              We’ll only send app logs to help figure out what went wrong.
+              {community_bots_report_logs_note()}
             </span>
             <span className="block">
-              {m.community_bots_bug_report_privacy_note({ botName: props.bot.name })}
+              {community_bots_bug_report_privacy_note({ botName: props.bot.name })}
             </span>
-            <span className="block">Reports are deleted after 7 days.</span>
+            <span className="block">{community_bots_report_retention_note()}</span>
           </AlertDialogDescription>
         </AlertDialogHeader>
 
@@ -128,7 +143,7 @@ function BugReportDialogView(props: DialogViewProps) {
         )}
 
         <AlertDialogFooter>
-          <AlertDialogCancel>Close</AlertDialogCancel>
+          <AlertDialogCancel>{community_bots_tasks_close_tooltip()}</AlertDialogCancel>
           {showSubmit && (
             <Button
               data-testid={tid.botReportProblemSubmit}

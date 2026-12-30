@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest"
 import { fireEvent, render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
 import { ConversationActivityContext } from "@/contexts/view-activity"
+import { BotPiiSkeleton } from "./bot-pii-skeleton"
 import { BotPiiView } from "./bot-pii-view"
 
 const state = vi.hoisted(() => ({
@@ -234,4 +235,10 @@ it("dismisses old bot filterKey on bot switch so toggling back does not re-highl
   await user.click(screen.getByTestId("pii-bot-select"))
   await user.click(await screen.findByRole("option", { name: "Alli" }))
   expect(screen.getByTestId("pii-plugin-f1")).not.toHaveAttribute("data-highlighted")
+})
+
+it("renders BotPiiSkeleton with the default Privacy mobile header", () => {
+  render(<BotPiiSkeleton reserveBackSlot />)
+  expect(screen.getByRole("status", { name: "Loading privacy" })).toBeVisible()
+  expect(screen.getByText("Privacy")).toBeVisible()
 })

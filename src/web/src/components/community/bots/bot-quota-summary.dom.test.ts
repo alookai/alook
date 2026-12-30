@@ -540,3 +540,34 @@ it("renders 30-day daily quota history bars in Manage quota cards and lets users
   expect(text(detail)).toContain("29% left")
   expect(text(detail)).toContain("58% left")
 })
+
+it("renders Outdated, No data, and empty history day copy when stale or unrecorded", () => {
+  const fiveHour = limit({
+    limitId: "five-hour",
+    productId: "claude",
+    productName: "Claude",
+    window: { kind: "rolling", durationSeconds: 18_000, displayName: "5-hour" },
+    usedPercent: 42,
+  })
+  const staleClaude: MachineBackendQuota = {
+    ...quotaEntry([fiveHour], "stale", "claude"),
+    dailyHistory: [
+      {
+        day: "2026-12-01",
+        planName: "Max",
+        observedAt: "2026-12-01T14:00:00.000Z",
+        limits: [fiveHour],
+      },
+    ],
+  }
+  const renderer = render([staleClaude])
+  fireEvent.click(renderer.getByTestId("community-machine-quota-m1"))
+  const detail = renderer.getByTestId("community-machine-quota-detail-m1")
+  expect(text(detail)).toContain("Outdated")
+
+  const emptyDayBar = detail.querySelector('button[aria-label*="No data"]') as HTMLButtonElement
+  expect(emptyDayBar).not.toBeNull()
+  fireEvent.click(emptyDayBar)
+  expect(text(detail)).toContain("No data")
+  expect(text(detail)).toContain("No usage recorded for this day")
+})
