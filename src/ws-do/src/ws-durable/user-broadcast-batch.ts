@@ -22,6 +22,7 @@ import {
   prepareInternalBrowserBroadcastPayload,
 } from "../internal-user-broadcast"
 import type { WsDurableContext } from "./internal"
+import { scheduleLiveStatusPushForTaskEvents } from "./live-status-push"
 import { applyOwnedBotRuntimeBroadcastBatch } from "./owned-bot-runtime"
 import { notifyUserDO } from "./presence-typing"
 import { normalizeBrowserPayload } from "./typing-fanout"
@@ -140,6 +141,13 @@ export async function handleUserBroadcastBatch(
   const sent = deliverable.length > 0
     ? deps.broadcastCommunityBatch(context, deliverable, targetUserId)
     : 0
+  if (authorizedEntries.length > 0) {
+    await scheduleLiveStatusPushForTaskEvents(
+      context,
+      targetUserId,
+      authorizedEntries.map((entry) => entry.event),
+    )
+  }
   if (deniedCount > 0) {
     context.log.info("community_content_access_denied", { targetUserId, deniedCount, eventCount: normalized.length })
   }

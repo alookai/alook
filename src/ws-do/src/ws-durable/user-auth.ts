@@ -22,6 +22,7 @@ import {
   type ConnectionState,
   type WsDurableContext,
 } from "./internal"
+import { getPendingLiveStatusAlarmAt } from "./live-status-push"
 import { sendOwnedBotRuntimeSnapshot } from "./owned-bot-runtime"
 import {
   FOCUS_RENEW_INTERVAL_MS,
@@ -101,6 +102,10 @@ async function syncUserAuthAlarm(context: WsDurableContext, excludeWs?: WebSocke
         nextDeadline = state.authDeadlineMs
       }
     }
+  }
+  const liveStatusAlarmAt = await getPendingLiveStatusAlarmAt(context)
+  if (liveStatusAlarmAt !== null && (nextDeadline === null || liveStatusAlarmAt < nextDeadline)) {
+    nextDeadline = liveStatusAlarmAt
   }
   if (nextDeadline !== null) {
     await storage.setAlarm(nextDeadline)

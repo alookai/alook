@@ -1,4 +1,8 @@
-import { mediaEdgeCacheNamespace, signMediaEdgeUrl } from "@alook/shared/media-edge"
+import {
+  mediaEdgeCacheNamespace,
+  signMediaEdgeUrl,
+  signPushMediaEdgeUrl,
+} from "@alook/shared/media-edge"
 import { describe, expect, it, vi } from "vitest"
 import { handleMediaEdgeRequest, type MediaEdgeEnv } from "./media-edge"
 
@@ -206,5 +210,43 @@ describe("handleMediaEdgeRequest", () => {
     )
     expect(headHit.headers.get("Server-Timing")).toBe("edge-cache;desc=hit")
     expect(head).not.toHaveBeenCalled()
+  })
+
+  it("serves signPushMediaEdgeUrl thumbnails end-to-end without cookies and rejects expired tokens", async () => {
+    const thumbBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4])
+    const { bucket } = createMockR2({
+      [THUMB_KEY]: { bytes: thumbBytes, contentType: "image/jpeg", etag: '"t1"' },
+    })
+    const signedPath = signPushMediaEdgeUrl(
+      {
+        channelId: "ch_1",
+        attachmentId: "att_1",
+        kind: "thumb",
+        r2Key: THUMB_KEY,
+        contentType: "image/jpeg",
+        size: thumbBytes.byteLength,
+      },
+      SECRET,
+      10_000,
+    )
+    expect(signedPath).toBeTruthy()
+    const env: MediaEdgeEnv = { COMMUNITY_MEDIA: bucket, MEDIA_SIGNING_SECRET: SECRET }
+    const okRes = await handleMediaEdgeRequest(
+      new Request(`https://alook.ai${signedPath}`),
+      env,
+      undefined,
+      { cache: null, nowSec: () => 10_300 },
+    )
+    expect(okRes.status).toBe(200)
+    expect(okRes.headers.get("Content-Type")).toBe("image/jpeg")
+    expect(new Uint8Array(await okRes.arrayBuffer())).toEqual(thumbBytes)
+
+    const expiredRes = await handleMediaEdgeRequest(
+      new Request(`https://alook.ai${signedPath}`),
+      env,
+      undefined,
+      { cache: null, nowSec: () => 10_601 },
+    )
+    expect(expiredRes.status).toBe(403)
   })
 })

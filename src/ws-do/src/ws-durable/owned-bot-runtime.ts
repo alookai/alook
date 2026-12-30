@@ -23,6 +23,7 @@ import {
   type ConnectionState,
   type WsDurableContext,
 } from "./internal"
+import { computeLiveBotSignature, scheduleLiveStatusPush } from "./live-status-push"
 import { createPrimaryDb } from "./typing-fanout"
 
 export const OWNED_BOT_RUNTIME_KEY = "owned-bot-runtime"
@@ -391,6 +392,7 @@ async function applyMutation(
   if (!runtimeState) return { ok: true, sent: 0, changed: false }
 
   const byBotId = runtimeState.byBotId
+  const prevLive = computeLiveBotSignature(byBotId)
   const contextUsageByBotId = runtimeState.contextUsageByBotId
   const changedBots: OwnedBotRuntimeEntry[] = []
   const sdkChangedBots: OwnedBotRuntimeEntry[] = []
@@ -487,7 +489,16 @@ async function applyMutation(
   const runtimeChanged = changedBots.length > 0 || removedBotIds.length > 0
   const contextChanged = changedContextUsage.length > 0
   if (!runtimeChanged && !contextChanged) return { ok: true, sent: 0, changed: false }
-  if (runtimeChanged) await persist(context, runtimeState)
+  if (runtimeChanged) {
+    await persist(context, runtimeState)
+    const nextLive = computeLiveBotSignature(byBotId)
+    if (prevLive.signature !== nextLive.signature) {
+      const isBoundary =
+        (prevLive.liveCount === 0 && nextLive.liveCount > 0)
+        || (prevLive.liveCount > 0 && nextLive.liveCount === 0)
+      await scheduleLiveStatusPush(context, targetUserId, isBoundary ? "immediate" : "coalesced")
+    }
+  }
   const isHotWorkingContextTick = !runtimeChanged
     && mutation.op === "upsert_bot"
     && mutation.contextUsage != null
@@ -538,6 +549,7 @@ export async function applyOwnedBotRuntimeBroadcastBatch(
     return { ok: true, changed: events.map(() => false), sdkChanged: events.map(() => false) }
   }
 
+  const prevLive = computeLiveBotSignature(runtimeState.byBotId)
   let anyStorageChanged = false
   let contextChanged = false
   const seenRemovedBotIds = new Set<string>()
@@ -574,7 +586,16 @@ export async function applyOwnedBotRuntimeBroadcastBatch(
     sdkChanged.push(sdkEventChanged)
     return eventChanged
   })
-  if (anyStorageChanged) await persist(context, runtimeState)
+  if (anyStorageChanged) {
+    await persist(context, runtimeState)
+    const nextLive = computeLiveBotSignature(runtimeState.byBotId)
+    if (prevLive.signature !== nextLive.signature) {
+      const isBoundary =
+        (prevLive.liveCount === 0 && nextLive.liveCount > 0)
+        || (prevLive.liveCount > 0 && nextLive.liveCount === 0)
+      await scheduleLiveStatusPush(context, targetUserId, isBoundary ? "immediate" : "coalesced")
+    }
+  }
   if (contextChanged) await persistContextUsage(context, runtimeState)
   return { ok: true, changed, sdkChanged }
 }
