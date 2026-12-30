@@ -21,11 +21,14 @@ export {
 export { killProcessTree, spawnAgentProcess } from "./internal/kill-tree.js";
 export {
   assertSafeWindowsShellArgs,
+  collectBoundedChildOutput,
   quoteWindowsShimCommand,
   resolveClaudeCommand,
   resolveCliBinary,
   resolveSpawnSpec,
   scrubbedProbeEnv,
+  type BoundedChildOutputOptions,
+  type BoundedChildOutputResult,
 } from "./internal/probe.js";
 export { resolveCodexCommand } from "./adapters/codex/command.js";
 export { resolveCodexHomeRootFromEnv } from "./adapters/codex/home.js";

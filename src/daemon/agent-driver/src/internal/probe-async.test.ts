@@ -701,4 +701,31 @@ describe("async non-blocking probes", () => {
       expect(doubleFail.detail).toContain("mode shell");
     }
   });
+
+  it("aborts with ERR_CHILD_PROCESS_STDIO_MAXBUFFER and falls back to child.kill() when pid is unavailable", async () => {
+    const childKill = vi.fn(() => true);
+    const stdoutDestroy = vi.fn();
+    const fakeSpawn = (() => {
+      const child = Object.assign(new EventEmitter(), {
+        exitCode: null,
+        signalCode: null,
+        stdout: Object.assign(new EventEmitter(), { destroy: stdoutDestroy }),
+        stderr: Object.assign(new EventEmitter(), { destroy: vi.fn() }),
+        stdin: { destroy: vi.fn() },
+        kill: childKill,
+      }) as unknown as ChildProcess;
+      queueMicrotask(() => {
+        child.stdout!.emit("data", Buffer.alloc(1024 * 1024 + 1));
+        child.emit("close", null, "SIGKILL");
+      });
+      return child;
+    }) as unknown as typeof spawn;
+
+    const res = await probeCommandOutputAsync("C:\\tools\\noisy.exe", [], "win32", {
+      spawnProcess: fakeSpawn,
+    });
+    expect(res).toEqual({ ok: false, error: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" });
+    expect(stdoutDestroy).toHaveBeenCalled();
+    expect(childKill).toHaveBeenCalled();
+  });
 });

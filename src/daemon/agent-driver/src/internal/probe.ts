@@ -6,6 +6,9 @@ import { homedir } from "os";
 import type { ProbeResult } from "./adapter.js";
 import { scrubDriverErrorMessage } from "./errors.js";
 import { appendFallbackPathDir } from "./spawn-env.js";
+import { readEnvCaseInsensitive } from "./utils.js";
+
+export { readEnvCaseInsensitive as readEnvValueCaseInsensitive };
 
 /**
  * Wall-clock cap for every `--version`/`where`/`which` probe. Kept short on
@@ -51,8 +54,8 @@ function isRegularFile(candidate: string): boolean {
   }
 }
 
-function joinWindowsDir(dir: string, entry: string): string {
-  return /^[A-Za-z]:|\\/.test(dir) ? path.win32.join(dir, entry) : path.posix.join(dir, entry);
+function joinWindowsPath(base: string, ...segs: string[]): string {
+  return /^[A-Za-z]:|\\/.test(base) ? path.win32.join(base, ...segs) : path.posix.join(base, ...segs);
 }
 
 function isSafeWindowsPathDir(dir: string): boolean {
@@ -64,7 +67,7 @@ function isSafeWindowsPathDir(dir: string): boolean {
 }
 
 function resolveWindowsTaskkillExe(env: Readonly<NodeJS.ProcessEnv>): string {
-  const root = lookupEnvCaseInsensitive(env, "SystemRoot").value ?? "C:\\Windows";
+  const root = readEnvCaseInsensitive(env, "SystemRoot") ?? "C:\\Windows";
   return path.win32.join(root, "System32", "taskkill.exe");
 }
 
@@ -117,15 +120,15 @@ export function scanWindowsPath(
     const dir = rawDir.trim().replace(/^"(.*)"$/, "$1").trim();
     if (!isSafeWindowsPathDir(dir)) continue;
     if (hasExplicitRunnableExt) {
-      const direct = joinWindowsDir(dir, command);
+      const direct = joinWindowsPath(dir, command);
       if (check(direct)) return direct;
     }
     for (const ext of extensions) {
       const lowerExt = ext.toLowerCase();
-      const lowerCandidate = joinWindowsDir(dir, `${command}${lowerExt}`);
+      const lowerCandidate = joinWindowsPath(dir, `${command}${lowerExt}`);
       if (check(lowerCandidate)) return lowerCandidate;
       if (ext !== lowerExt) {
-        const exactCandidate = joinWindowsDir(dir, `${command}${ext}`);
+        const exactCandidate = joinWindowsPath(dir, `${command}${ext}`);
         if (check(exactCandidate)) return exactCandidate;
       }
     }
@@ -269,25 +272,21 @@ function extractScrubbedStderrDetail(stderrChunks: readonly Buffer[]): string | 
   return scrubbed || undefined;
 }
 
-/**
- * A `--version` line must look like a version to be accepted: it has to contain
- * a digit-dotted token (e.g. `1.2.3`, `v0.4`, `2024.1`). This is the
- * load-bearing defense against a CLI whose `--version` doesn't print a version
- * but instead an interactive prompt or error. A shim can resolve on PATH, exit
- * 0, and print an installation prompt with no version token; it is rejected
- * here rather than surfacing as a bogus "version" on the Runtimes
- * page. The non-interactive spawn options below can't catch it (the shim exits
- * 0 even with stdin closed), so this regex is what draws the line.
- */
+// Invariant: `--version` must emit a digit-dotted token so interactive install
+// shims that exit 0 without a version string are never accepted as healthy.
 function looksLikeVersion(line: string): boolean {
   return /\d+\.\d+/.test(line);
 }
 
-/** True when `command` needs a shell to exec on this platform — Windows
- * can't run a `.cmd`/`.bat` shim (which is what most npm global installs
- * resolve to) directly via `CreateProcess`. Shared by `resolveSpawnSpec`
- * (actual agent spawn) and `probeCommandVersion` (health-check spawn) so the
- * two never disagree about whether a given resolved path is runnable. */
+function parseVersionOutput(output: string): VersionProbeResult {
+  const line = output.split("\n")[0]?.trim();
+  if (!line) return { ok: false, error: "empty_version_output" };
+  if (!looksLikeVersion(line)) return { ok: false, error: "invalid_version_output" };
+  return { ok: true, version: line };
+}
+
+// Windows cannot exec `.cmd`/`.bat` shims directly via CreateProcess; shared
+// by spawn resolution and health probes so both agree on shell usage.
 function needsWindowsShimShell(command: string, platform: NodeJS.Platform): boolean {
   return platform === "win32" && /\.(cmd|bat)$/i.test(command);
 }
@@ -296,60 +295,50 @@ export function quoteWindowsShimCommand(command: string, platform: NodeJS.Platfo
   return needsWindowsShimShell(command, platform) && /[\s(),;=]/.test(command) ? `"${command}"` : command;
 }
 
-/**
- * Actually spawn `<command> --version` and read stdout. Returns `ok: true`
- * only when the child exits 0 AND emits a non-empty first line. A spawn
- * error (ENOENT — vendored binary missing) or a non-zero exit produces
- * `ok: false` with the error code, which callers surface as `status:
- * "unhealthy"` on the driver's `probe()` result.
- *
- * This is deliberately stricter than "does the command resolve on PATH":
- * npm packages sometimes ship a JS wrapper whose `which` succeeds but whose
- * vendored native binary is broken. Requiring `--version` to actually run
- * catches that class of failure at startup instead of at first spawn.
- *
- * Runs through a shell on Windows when `command` is a `.cmd`/`.bat` shim —
- * same detection `resolveSpawnSpec` uses for the real agent spawn. Without
- * this, a runtime whose actual `spawn()` succeeds (because it already
- * routes through `resolveSpawnSpec`) would still probe as `unhealthy` here,
- * hiding an available runtime from the UI.
- */
+function execSyncProbe(
+  command: string,
+  args: string[],
+  options: {
+    envOverrides?: NodeJS.ProcessEnv;
+    platform: NodeJS.Platform;
+    defaultError: string;
+    maxBuffer?: number;
+    stdio?: ["pipe", "pipe", "ignore"];
+  },
+): CommandOutputProbeResult {
+  const { envOverrides, platform, defaultError, maxBuffer, stdio } = options;
+  try {
+    const shell = needsWindowsShimShell(command, platform);
+    if (shell) assertSafeWindowsShellArgs(command, args);
+    const output = execFileSync(quoteWindowsShimCommand(command, platform), args, {
+      encoding: "utf8",
+      timeout: probeTimeoutMs(platform),
+      ...(maxBuffer !== undefined ? { maxBuffer } : {}),
+      shell,
+      ...(stdio ? { stdio } : {}),
+      input: "",
+      windowsHide: true,
+      env: scrubbedProbeEnv(mergeProbePathOverrides(envOverrides, platform)),
+    });
+    return { ok: true, output };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code ?? defaultError;
+    return { ok: false, error: String(code) };
+  }
+}
+
 export function probeCommandVersion(
   command: string,
   args: string[] = [],
   deps: ProbeDeps = {},
   platform: NodeJS.Platform = process.platform,
 ): VersionProbeResult {
-  try {
-    const shell = needsWindowsShimShell(command, platform);
-    const fullArgs = [...args, "--version"];
-    if (shell) assertSafeWindowsShellArgs(command, fullArgs);
-    // Run non-interactively: feed empty stdin (`input: ""`) so a CLI that would
-    // otherwise block on a prompt can't hang, and set `CI` in the child env
-    // (options object only — never mutate `process.env`, per the statelessness
-    // rule) so version-aware CLIs skip interactive paths. stdout stays piped
-    // (execFileSync returns it) — that's what we parse. A misbehaving shim that
-    // ignores all of this and prints a prompt anyway is caught by the
-    // `looksLikeVersion` validation below.
-    const out = execFileSync(quoteWindowsShimCommand(command, platform), fullArgs, {
-      encoding: "utf8",
-      timeout: probeTimeoutMs(platform),
-      shell,
-      input: "",
-      windowsHide: true,
-      env: scrubbedProbeEnv(mergeProbePathOverrides(deps.env, platform)),
-    });
-    const line = out.split("\n")[0]?.trim();
-    if (!line) return { ok: false, error: "empty_version_output" };
-    if (!looksLikeVersion(line)) return { ok: false, error: "invalid_version_output" };
-    return { ok: true, version: line };
-  } catch (err) {
-    const code =
-      (err as NodeJS.ErrnoException | undefined)?.code ??
-      (err as { code?: string } | undefined)?.code ??
-      "version_probe_failed";
-    return { ok: false, error: String(code) };
-  }
+  const result = execSyncProbe(command, [...args, "--version"], {
+    envOverrides: deps.env,
+    platform,
+    defaultError: "version_probe_failed",
+  });
+  return result.ok ? parseVersionOutput(result.output) : result;
 }
 
 export function probeCommandOutput(
@@ -357,98 +346,80 @@ export function probeCommandOutput(
   args: string[],
   platform: NodeJS.Platform = process.platform,
 ): CommandOutputProbeResult {
-  try {
-    const shell = needsWindowsShimShell(command, platform);
-    if (shell) assertSafeWindowsShellArgs(command, args);
-    const output = execFileSync(quoteWindowsShimCommand(command, platform), args, {
-      encoding: "utf8",
-      timeout: probeTimeoutMs(platform),
-      maxBuffer: PROBE_OUTPUT_MAX_BYTES,
-      shell,
-      stdio: ["pipe", "pipe", "ignore"],
-      input: "",
-      windowsHide: true,
-      env: scrubbedProbeEnv(mergeProbePathOverrides(undefined, platform)),
-    });
-    return { ok: true, output };
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException | undefined)?.code ?? "command_probe_failed";
-    return { ok: false, error: String(code) };
-  }
+  return execSyncProbe(command, args, {
+    platform,
+    defaultError: "command_probe_failed",
+    maxBuffer: PROBE_OUTPUT_MAX_BYTES,
+    stdio: ["pipe", "pipe", "ignore"],
+  });
 }
 
-type AttemptResult =
-  | { ok: true; output: string }
-  | { ok: false; error: string; detail?: string; spawnErrorCode?: string; isSpawnError?: boolean };
-
-function runSingleProbeAttempt(options: {
-  executable: string;
-  args: string[];
-  shell: boolean;
-  mode: ProbeSpawnMode;
-  env: NodeJS.ProcessEnv;
+export interface BoundedChildOutputOptions {
   platform: NodeJS.Platform;
+  sourceEnv: Readonly<NodeJS.ProcessEnv>;
   timeoutMs: number;
-  teardownGraceMs: number;
-  taskkillTimeoutMs: number;
-  defaultError: string;
-  spawnFn: typeof spawn;
-  spawnKiller: typeof spawn;
-}): Promise<AttemptResult> {
-  const {
-    executable, args, shell, mode, env, platform,
-    timeoutMs, teardownGraceMs, taskkillTimeoutMs, defaultError, spawnFn, spawnKiller,
-  } = options;
+  maxStdoutBytes: number;
+  maxStderrBytes?: number;
+  teardownGraceMs?: number;
+  taskkillTimeoutMs?: number;
+  spawnKiller?: typeof spawn;
+}
 
-  return new Promise<AttemptResult>((resolve) => {
-    let child: ChildProcess;
-    try {
-      child = spawnFn(executable, args, {
-        env,
-        shell,
-        detached: platform !== "win32",
-        windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-    } catch (err) {
-      const diag = formatSpawnErrorDiagnostic(err as NodeJS.ErrnoException, {
-        command: executable,
-        mode,
-        defaultError,
-      });
-      resolve({
-        ok: false,
-        error: diag.error,
-        ...(diag.detail ? { detail: diag.detail } : {}),
-        spawnErrorCode: diag.rawCode,
-        isSpawnError: true,
-      });
-      return;
-    }
-    if (!child || typeof child.once !== "function") {
-      resolve({ ok: false, error: defaultError });
-      return;
-    }
+export type BoundedChildOutputResult =
+  | { ok: true; stdout: Buffer; stderr: Buffer[] }
+  | {
+      ok: false;
+      reason: "timeout" | "max_buffer" | "error" | "exit";
+      code: number | null;
+      signal: NodeJS.Signals | null;
+      error?: NodeJS.ErrnoException;
+      stderr: Buffer[];
+    };
 
+export function collectBoundedChildOutput(
+  child: ChildProcess,
+  options: BoundedChildOutputOptions,
+): Promise<BoundedChildOutputResult> {
+  const { platform, sourceEnv, maxStdoutBytes } = options;
+  const maxStderrBytes = options.maxStderrBytes ?? 0;
+  const timeoutMs = Math.max(1, options.timeoutMs);
+  const teardownGraceMs = Math.max(1, options.teardownGraceMs ?? PROBE_TEARDOWN_GRACE_MS);
+  const taskkillTimeoutMs = Math.max(1, options.taskkillTimeoutMs ?? PROBE_TASKKILL_TIMEOUT_MS);
+  const spawnKiller = options.spawnKiller ?? spawn;
+
+  return new Promise<BoundedChildOutputResult>((resolve) => {
     const chunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
     let bytes = 0;
     let stderrBytes = 0;
     let settled = false;
-    let failureCode: string | null = null;
+    let failureReason: "timeout" | "max_buffer" | null = null;
     let teardownTimer: ReturnType<typeof setTimeout> | undefined;
 
-    const finish = (result: AttemptResult): void => {
+    const finish = (result: BoundedChildOutputResult): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       if (teardownTimer) clearTimeout(teardownTimer);
       resolve(result);
     };
+    const fail = (
+      reason: "timeout" | "max_buffer" | "error" | "exit",
+      code: number | null = null,
+      signal: NodeJS.Signals | null = null,
+      error?: NodeJS.ErrnoException,
+    ): void => finish({
+      ok: false,
+      reason,
+      code,
+      signal,
+      ...(error ? { error } : {}),
+      stderr: stderrChunks,
+    });
 
-    const terminateTree = (code: string): void => {
-      if (failureCode) return;
-      failureCode = code;
+    const terminateTree = (reason: "timeout" | "max_buffer"): void => {
+      if (failureReason) return;
+      failureReason = reason;
       try { child.stdout?.destroy(); } catch {}
       try { child.stderr?.destroy(); } catch {}
       try { child.stdin?.destroy(); } catch {}
@@ -461,7 +432,7 @@ function runSingleProbeAttempt(options: {
         const pid = child.pid!;
         if (platform === "win32") {
           try {
-            const killer = spawnKiller(resolveWindowsTaskkillExe(env), ["/pid", String(pid), "/T", "/F"], {
+            const killer = spawnKiller(resolveWindowsTaskkillExe(sourceEnv), ["/pid", String(pid), "/T", "/F"], {
               windowsHide: true,
               stdio: "ignore",
               env: scrubbedProbeEnv(),
@@ -490,61 +461,133 @@ function runSingleProbeAttempt(options: {
           }
         }
       } else if (rootStillAlive) {
-        try { child.kill("SIGKILL"); } catch {}
+        fallbackKill();
       }
       teardownTimer = setTimeout(() => {
         fallbackKill();
-        finish({ ok: false, error: code });
+        fail(reason);
       }, teardownGraceMs);
       teardownTimer.unref?.();
     };
 
-    const timer = setTimeout(() => terminateTree("ETIMEDOUT"), Math.max(1, timeoutMs));
+    const timer = setTimeout(() => terminateTree("timeout"), timeoutMs);
     timer.unref?.();
 
     child.stdout?.on("data", (chunk: Buffer) => {
-      if (failureCode) return;
+      if (failureReason) return;
       bytes += chunk.length;
-      if (bytes > PROBE_OUTPUT_MAX_BYTES) terminateTree("ERR_CHILD_PROCESS_STDIO_MAXBUFFER");
+      if (bytes > maxStdoutBytes) terminateTree("max_buffer");
       else chunks.push(chunk);
     });
 
-    child.stderr?.on("data", (chunk: Buffer) => {
-      if (failureCode || stderrBytes >= PROBE_STDERR_MAX_BYTES) return;
-      const remaining = PROBE_STDERR_MAX_BYTES - stderrBytes;
-      const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
-      stderrBytes += slice.length;
-      stderrChunks.push(slice);
-    });
+    if (maxStderrBytes > 0) {
+      child.stderr?.on("data", (chunk: Buffer) => {
+        if (failureReason || stderrBytes >= maxStderrBytes) return;
+        const remaining = maxStderrBytes - stderrBytes;
+        const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
+        stderrBytes += slice.length;
+        stderrChunks.push(slice);
+      });
+    }
 
     child.once("error", (err: NodeJS.ErrnoException) => {
-      if (failureCode) {
-        finish({ ok: false, error: failureCode });
-        return;
-      }
-      const diag = formatSpawnErrorDiagnostic(err, { command: executable, mode, defaultError });
-      finish({
-        ok: false,
-        error: diag.error,
-        ...(diag.detail ? { detail: diag.detail } : {}),
-        spawnErrorCode: diag.rawCode,
-        isSpawnError: true,
-      });
+      if (failureReason) fail(failureReason);
+      else fail("error", null, null, err);
     });
 
     child.once("close", (code, signal) => {
-      if (failureCode) {
-        finish({ ok: false, error: failureCode });
-        return;
-      }
-      if (code !== 0) {
-        const detail = extractScrubbedStderrDetail(stderrChunks);
-        finish({ ok: false, error: String(code ?? signal ?? defaultError), ...(detail ? { detail } : {}) });
-        return;
-      }
-      finish({ ok: true, output: Buffer.concat(chunks).toString("utf8") });
+      if (failureReason) fail(failureReason, code, signal);
+      else if (code !== 0) fail("exit", code, signal);
+      else finish({ ok: true, stdout: Buffer.concat(chunks), stderr: stderrChunks });
     });
   });
+}
+
+type AttemptResult =
+  | { ok: true; output: string }
+  | { ok: false; error: string; detail?: string; spawnErrorCode?: string; isSpawnError?: boolean };
+
+async function runSingleProbeAttempt(options: {
+  executable: string;
+  args: string[];
+  shell: boolean;
+  mode: ProbeSpawnMode;
+  env: NodeJS.ProcessEnv;
+  platform: NodeJS.Platform;
+  timeoutMs: number;
+  teardownGraceMs: number;
+  taskkillTimeoutMs: number;
+  defaultError: string;
+  spawnFn: typeof spawn;
+  spawnKiller: typeof spawn;
+}): Promise<AttemptResult> {
+  const {
+    executable, args, shell, mode, env, platform,
+    timeoutMs, teardownGraceMs, taskkillTimeoutMs, defaultError, spawnFn, spawnKiller,
+  } = options;
+  const spawnErrorResult = (err: NodeJS.ErrnoException | undefined): AttemptResult => {
+    const diag = formatSpawnErrorDiagnostic(err, { command: executable, mode, defaultError });
+    return {
+      ok: false,
+      error: diag.error,
+      ...(diag.detail ? { detail: diag.detail } : {}),
+      spawnErrorCode: diag.rawCode,
+      isSpawnError: true,
+    };
+  };
+
+  let child: ChildProcess;
+  try {
+    child = spawnFn(executable, args, {
+      env,
+      shell,
+      detached: platform !== "win32",
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (err) {
+    return spawnErrorResult(err as NodeJS.ErrnoException);
+  }
+  if (!child || typeof child.once !== "function") {
+    return { ok: false, error: defaultError };
+  }
+
+  const res = await collectBoundedChildOutput(child, {
+    platform,
+    sourceEnv: env,
+    timeoutMs,
+    maxStdoutBytes: PROBE_OUTPUT_MAX_BYTES,
+    maxStderrBytes: PROBE_STDERR_MAX_BYTES,
+    teardownGraceMs,
+    taskkillTimeoutMs,
+    spawnKiller,
+  });
+  if (res.ok) return { ok: true, output: res.stdout.toString("utf8") };
+  if (res.reason === "timeout") return { ok: false, error: "ETIMEDOUT" };
+  if (res.reason === "max_buffer") return { ok: false, error: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" };
+  if (res.reason === "error") return spawnErrorResult(res.error);
+  const detail = extractScrubbedStderrDetail(res.stderr);
+  return {
+    ok: false,
+    error: String(res.code ?? res.signal ?? defaultError),
+    ...(detail ? { detail } : {}),
+  };
+}
+
+function validateWindowsShellArgs(command: string, args: readonly string[]): CommandOutputProbeResult | null {
+  try {
+    assertSafeWindowsShellArgs(command, args);
+    return null;
+  } catch (err) {
+    const code = (err as { code?: string } | undefined)?.code ?? "unsafe_windows_shell_args";
+    return { ok: false, error: String(code) };
+  }
+}
+
+function toCommandOutputResult(result: AttemptResult): CommandOutputProbeResult {
+  return result.ok
+    ? { ok: true, output: result.output }
+    : { ok: false, error: result.error, ...(result.detail ? { detail: result.detail } : {}) };
 }
 
 async function runAsyncProbeCommand(
@@ -562,36 +605,30 @@ async function runAsyncProbeCommand(
   const effectiveArgs = direct ? direct.args : args;
   const shell = direct ? false : needsWindowsShimShell(effectiveCommand, platform);
   if (shell) {
-    try {
-      assertSafeWindowsShellArgs(effectiveCommand, effectiveArgs);
-    } catch (err) {
-      const code = (err as { code?: string } | undefined)?.code ?? "unsafe_windows_shell_args";
-      return { ok: false, error: String(code) };
-    }
+    const unsafe = validateWindowsShellArgs(effectiveCommand, effectiveArgs);
+    if (unsafe) return unsafe;
   }
   const envSource = deps.baseEnv ?? process.env;
   const env = scrubbedProbeEnv(mergeProbePathOverrides(deps.env, platform, envSource), envSource);
   const timeoutMs = deps.timeoutMs ?? probeTimeoutMs(platform);
-  const teardownGraceMs = Math.max(1, deps.teardownGraceMs ?? PROBE_TEARDOWN_GRACE_MS);
-  const taskkillTimeoutMs = Math.max(1, deps.taskkillTimeoutMs ?? PROBE_TASKKILL_TIMEOUT_MS);
-  const executable = direct ? effectiveCommand : quoteWindowsShimCommand(effectiveCommand, platform);
-  const spawnFn = deps.spawnProcess ?? spawn;
-  const spawnKiller = deps.spawnKiller ?? spawn;
+  const shared = {
+    env,
+    platform,
+    teardownGraceMs: Math.max(1, deps.teardownGraceMs ?? PROBE_TEARDOWN_GRACE_MS),
+    taskkillTimeoutMs: Math.max(1, deps.taskkillTimeoutMs ?? PROBE_TASKKILL_TIMEOUT_MS),
+    defaultError,
+    spawnFn: deps.spawnProcess ?? spawn,
+    spawnKiller: deps.spawnKiller ?? spawn,
+  };
   const startedAt = Date.now();
 
   const first = await runSingleProbeAttempt({
-    executable,
+    ...shared,
+    executable: direct ? effectiveCommand : quoteWindowsShimCommand(effectiveCommand, platform),
     args: effectiveArgs,
     shell,
     mode: direct ? "shim_direct" : shell ? "shell" : "direct",
-    env,
-    platform,
     timeoutMs,
-    teardownGraceMs,
-    taskkillTimeoutMs,
-    defaultError,
-    spawnFn,
-    spawnKiller,
   });
 
   if (
@@ -601,35 +638,20 @@ async function runAsyncProbeCommand(
     && (!first.spawnErrorCode || RECOVERABLE_SHIM_DIRECT_ERRORS.has(first.spawnErrorCode))
     && needsWindowsShimShell(command, platform)
   ) {
-    try {
-      assertSafeWindowsShellArgs(command, args);
-    } catch (err) {
-      const code = (err as { code?: string } | undefined)?.code ?? "unsafe_windows_shell_args";
-      return { ok: false, error: String(code) };
-    }
-    const remainingTimeoutMs = Math.max(1, timeoutMs - (Date.now() - startedAt));
+    const unsafe = validateWindowsShellArgs(command, args);
+    if (unsafe) return unsafe;
     const retry = await runSingleProbeAttempt({
+      ...shared,
       executable: quoteWindowsShimCommand(command, platform),
       args,
       shell: true,
       mode: "shell",
-      env,
-      platform,
-      timeoutMs: remainingTimeoutMs,
-      teardownGraceMs,
-      taskkillTimeoutMs,
-      defaultError,
-      spawnFn,
-      spawnKiller,
+      timeoutMs: Math.max(1, timeoutMs - (Date.now() - startedAt)),
     });
-    return retry.ok
-      ? { ok: true, output: retry.output }
-      : { ok: false, error: retry.error, ...(retry.detail ? { detail: retry.detail } : {}) };
+    return toCommandOutputResult(retry);
   }
 
-  return first.ok
-    ? { ok: true, output: first.output }
-    : { ok: false, error: first.error, ...(first.detail ? { detail: first.detail } : {}) };
+  return toCommandOutputResult(first);
 }
 
 export async function probeCommandVersionAsync(
@@ -643,11 +665,7 @@ export async function probeCommandVersionAsync(
     platform,
     defaultError: "version_probe_failed",
   });
-  if (!result.ok) return result;
-  const line = result.output.split("\n")[0]?.trim();
-  if (!line) return { ok: false, error: "empty_version_output" };
-  if (!looksLikeVersion(line)) return { ok: false, error: "invalid_version_output" };
-  return { ok: true, version: line };
+  return result.ok ? parseVersionOutput(result.output) : result;
 }
 
 export async function probeCommandOutputAsync(
@@ -663,32 +681,12 @@ export async function probeCommandOutputAsync(
   });
 }
 
-function resolveHomePath(relativePath: string, deps: ProbeDeps = {}): string {
-  return path.join(deps.homeDir || process.env.HOME || ".", relativePath);
-}
-
 interface SpawnSpec {
   command: string;
   args: string[];
-  /** Run through a shell — needed on Windows for `.cmd`/`.bat` shims. */
   shell: boolean;
 }
 
-/**
- * Resolve a runtime command into a spawn spec, cross-platform.
- *
- * On Windows, npm-installed CLIs are usually `.cmd` shims that Node can only
- * spawn through a shell; we resolve the real path (PowerShell `Get-Command`,
- * which returns the `.cmd`) and set `shell: true` when it looks like a shim.
- * On POSIX, we resolve via `which` and never need a shell.
- *
- * When `override` is a non-empty string, it takes precedence over the default
- * `command` — that's how `runtimeConfig.command` is honoured uniformly across
- * every driver. If the override looks like an absolute path (or contains a
- * separator) we don't re-resolve via PATH — the caller pointed us at a
- * specific binary and we respect that; otherwise it's still a bare name that
- * needs PATH resolution.
- */
 export function extractWindowsShimTargets(
   shimPath: string,
   readFileSyncFn: (p: string, enc: "utf8") => string = (p, enc) => fs.readFileSync(p, enc),
@@ -713,54 +711,40 @@ export function extractWindowsShimTargets(
   return [...out];
 }
 
-export function readEnvValueCaseInsensitive(env: NodeJS.ProcessEnv, name: string): string | undefined {
-  const upper = name.toUpperCase();
-  for (const [key, value] of Object.entries(env)) {
-    if (key.toUpperCase() === upper && value?.trim()) return value.trim();
-  }
-  return undefined;
-}
-
 const WINDOWS_FALLBACK_BINARIES = new Set(["claude", "codex", "opencode", "cursor-agent", "grok", "devin", "agy"]);
 
 function windowsCommonCliFallbackCandidates(
   binary: string,
   env: NodeJS.ProcessEnv,
   home: string,
-  joinForBase: (base: string, ...segs: string[]) => string,
+  appData: string,
+  localAppData: string,
 ): string[] {
-  const localAppData = readEnvValueCaseInsensitive(env, "LOCALAPPDATA") || joinForBase(home, "AppData", "Local");
-  const appData = readEnvValueCaseInsensitive(env, "APPDATA") || joinForBase(home, "AppData", "Roaming");
-  const pnpmHome = readEnvValueCaseInsensitive(env, "PNPM_HOME");
-  const bunInstall = readEnvValueCaseInsensitive(env, "BUN_INSTALL");
-  const scoop = readEnvValueCaseInsensitive(env, "SCOOP");
-  const voltaHome = readEnvValueCaseInsensitive(env, "VOLTA_HOME");
-  const cargoHome = readEnvValueCaseInsensitive(env, "CARGO_HOME");
+  const envDir = (name: string, ...segs: string[]): string[] => {
+    const val = readEnvCaseInsensitive(env, name);
+    return val ? [segs.length ? joinWindowsPath(val, ...segs) : val] : [];
+  };
   const dirs = [
-    joinForBase(appData, "npm"),
-    ...(pnpmHome ? [pnpmHome] : []),
-    joinForBase(localAppData, "pnpm"),
-    ...(bunInstall ? [joinForBase(bunInstall, "bin")] : []),
-    joinForBase(home, ".bun", "bin"),
-    ...(scoop ? [joinForBase(scoop, "shims")] : []),
-    joinForBase(home, "scoop", "shims"),
-    ...(voltaHome ? [joinForBase(voltaHome, "bin")] : []),
-    joinForBase(home, ".volta", "bin"),
-    joinForBase(home, ".local", "bin"),
+    joinWindowsPath(appData, "npm"),
+    ...envDir("PNPM_HOME"),
+    joinWindowsPath(localAppData, "pnpm"),
+    ...envDir("BUN_INSTALL", "bin"),
+    joinWindowsPath(home, ".bun", "bin"),
+    ...envDir("SCOOP", "shims"),
+    joinWindowsPath(home, "scoop", "shims"),
+    ...envDir("VOLTA_HOME", "bin"),
+    joinWindowsPath(home, ".volta", "bin"),
+    joinWindowsPath(home, ".local", "bin"),
   ];
   const exeOnlyDirs = [
-    joinForBase(localAppData, "Microsoft", "WinGet", "Links"),
-    ...(cargoHome ? [joinForBase(cargoHome, "bin")] : []),
-    joinForBase(home, ".cargo", "bin"),
+    joinWindowsPath(localAppData, "Microsoft", "WinGet", "Links"),
+    ...envDir("CARGO_HOME", "bin"),
+    joinWindowsPath(home, ".cargo", "bin"),
   ];
-  const out: string[] = [];
-  for (const dir of dirs) {
-    out.push(joinForBase(dir, `${binary}.exe`), joinForBase(dir, `${binary}.cmd`));
-  }
-  for (const dir of exeOnlyDirs) {
-    out.push(joinForBase(dir, `${binary}.exe`));
-  }
-  return out;
+  return [
+    ...dirs.flatMap((dir) => [joinWindowsPath(dir, `${binary}.exe`), joinWindowsPath(dir, `${binary}.cmd`)]),
+    ...exeOnlyDirs.map((dir) => joinWindowsPath(dir, `${binary}.exe`)),
+  ];
 }
 
 export function resolveUserLocalCliFallback(
@@ -770,59 +754,56 @@ export function resolveUserLocalCliFallback(
 ): string | null {
   const env = deps.env ?? process.env;
   const home = deps.homeDir
-    || (platform === "win32" ? readEnvValueCaseInsensitive(env, "USERPROFILE") || readEnvValueCaseInsensitive(env, "HOME") : env.HOME)
+    || (platform === "win32"
+      ? readEnvCaseInsensitive(env, "USERPROFILE") || readEnvCaseInsensitive(env, "HOME")
+      : env.HOME)
     || homedir();
   const existsFn = deps.existsSync ?? fs.existsSync;
-  const joinForBase = (base: string, ...segs: string[]) =>
-    /^[A-Za-z]:|\\/.test(base) ? path.win32.join(base, ...segs) : path.posix.join(base, ...segs);
   if (platform === "win32") {
     if (!WINDOWS_FALLBACK_BINARIES.has(binary)) return null;
-    const localAppData = readEnvValueCaseInsensitive(env, "LOCALAPPDATA") || joinForBase(home, "AppData", "Local");
-    const appData = readEnvValueCaseInsensitive(env, "APPDATA") || joinForBase(home, "AppData", "Roaming");
-    const nativePrefix = binary === "claude"
-      ? [joinForBase(home, ".local", "bin", "claude.exe")]
-      : binary === "opencode"
-        ? [joinForBase(home, ".opencode", "bin", "opencode.exe"), joinForBase(home, ".opencode", "bin", "opencode.cmd")]
-        : binary === "cursor-agent"
-          ? [
-              joinForBase(localAppData, "cursor-agent", "cursor-agent.exe"),
-              joinForBase(localAppData, "cursor-agent", "cursor-agent.cmd"),
-            ]
-          : binary === "devin"
-            ? [joinForBase(localAppData, "devin", "cli", "devin.exe")]
-            : binary === "agy"
-              ? [
-                  joinForBase(localAppData, "agy", "bin", "agy.exe"),
-                  joinForBase(localAppData, "Programs", "Antigravity", "bin", "agy.exe"),
-                  joinForBase(localAppData, "Programs", "Antigravity", "bin", "agy.cmd"),
-                  joinForBase(home, ".local", "bin", "agy.exe"),
-                  joinForBase(appData, "npm", "agy.cmd"),
-                  joinForBase(appData, "npm", "agy.exe"),
-                ]
-              : [];
-    const commonCandidates = windowsCommonCliFallbackCandidates(binary, env, home, joinForBase);
-    return firstExistingPath([...nativePrefix, ...commonCandidates], existsFn);
+    const localAppData = readEnvCaseInsensitive(env, "LOCALAPPDATA") || joinWindowsPath(home, "AppData", "Local");
+    const appData = readEnvCaseInsensitive(env, "APPDATA") || joinWindowsPath(home, "AppData", "Roaming");
+    const nativePrefixes: Record<string, string[]> = {
+      claude: [joinWindowsPath(home, ".local", "bin", "claude.exe")],
+      opencode: [
+        joinWindowsPath(home, ".opencode", "bin", "opencode.exe"),
+        joinWindowsPath(home, ".opencode", "bin", "opencode.cmd"),
+      ],
+      "cursor-agent": [
+        joinWindowsPath(localAppData, "cursor-agent", "cursor-agent.exe"),
+        joinWindowsPath(localAppData, "cursor-agent", "cursor-agent.cmd"),
+      ],
+      devin: [joinWindowsPath(localAppData, "devin", "cli", "devin.exe")],
+      agy: [
+        joinWindowsPath(localAppData, "agy", "bin", "agy.exe"),
+        joinWindowsPath(localAppData, "Programs", "Antigravity", "bin", "agy.exe"),
+        joinWindowsPath(localAppData, "Programs", "Antigravity", "bin", "agy.cmd"),
+        joinWindowsPath(home, ".local", "bin", "agy.exe"),
+        joinWindowsPath(appData, "npm", "agy.cmd"),
+        joinWindowsPath(appData, "npm", "agy.exe"),
+      ],
+    };
+    const common = windowsCommonCliFallbackCandidates(binary, env, home, appData, localAppData);
+    return firstExistingPath([...(nativePrefixes[binary] ?? []), ...common], existsFn);
   }
-  const candidates = binary === "claude"
-    ? [joinForBase(home, ".local", "bin", "claude"), joinForBase(home, ".claude", "local", "claude")]
-    : binary === "opencode"
-      ? [joinForBase(home, ".opencode", "bin", "opencode"), joinForBase(home, ".local", "bin", "opencode")]
-      : binary === "cursor-agent"
-        ? [joinForBase(home, ".local", "bin", "cursor-agent")]
-        : binary === "agy"
-          ? [joinForBase(home, ".local", "bin", "agy")]
-          : binary === "devin"
-            ? [joinForBase(home, ".local", "bin", "devin")]
-            : [];
-  const checkPosix = deps.existsSync ?? isRunnablePosixFile;
-  for (const candidate of candidates) {
-    if (checkPosix(candidate)) return candidate;
-  }
+  const posixCandidates: Record<string, string[]> = {
+    claude: [
+      joinWindowsPath(home, ".local", "bin", "claude"),
+      joinWindowsPath(home, ".claude", "local", "claude"),
+    ],
+    opencode: [
+      joinWindowsPath(home, ".opencode", "bin", "opencode"),
+      joinWindowsPath(home, ".local", "bin", "opencode"),
+    ],
+    "cursor-agent": [joinWindowsPath(home, ".local", "bin", "cursor-agent")],
+    agy: [joinWindowsPath(home, ".local", "bin", "agy")],
+    devin: [joinWindowsPath(home, ".local", "bin", "devin")],
+  };
+  const found = firstExistingPath(posixCandidates[binary] ?? [], deps.existsSync ?? isRunnablePosixFile);
+  if (found) return found;
   if (binary === "claude" && platform === "darwin") {
-    return firstExistingPath([
-      resolveHomePath("Applications/Claude Code URL Handler.app/Contents/MacOS/claude", deps),
-      "/Applications/Claude Code URL Handler.app/Contents/MacOS/claude",
-    ], existsFn);
+    const appRel = "Applications/Claude Code URL Handler.app/Contents/MacOS/claude";
+    return firstExistingPath([path.join(deps.homeDir || process.env.HOME || ".", appRel), `/${appRel}`], existsFn);
   }
   return null;
 }
@@ -966,18 +947,26 @@ export function scrubbedProbeEnv(
   return env;
 }
 
+function toProbeResult(result: VersionProbeResult): ProbeResult {
+  if (!result.ok) {
+    return {
+      status: "unhealthy",
+      lastError: result.error,
+      ...(result.detail ? { lastErrorDetail: result.detail } : {}),
+    };
+  }
+  return { status: "healthy", version: result.version };
+}
+
 export function probeCliRuntime(
   binary: string,
   deps: ProbeDeps = {},
   override?: string,
   platform: NodeJS.Platform = process.platform,
 ): ProbeResult {
-  const explicit = override?.trim();
-  const command = explicit || resolveCommandOnPath(binary, deps) || resolveUserLocalCliFallback(binary, deps, platform);
+  const command = override?.trim() || resolveCliBinary(binary, deps, platform);
   if (!command) return { status: "unhealthy", lastError: "not_on_path" };
-  const r = probeCommandVersion(command, [], deps, platform);
-  if (!r.ok) return { status: "unhealthy", lastError: r.error, ...(r.detail ? { lastErrorDetail: r.detail } : {}) };
-  return { status: "healthy", version: r.version };
+  return toProbeResult(probeCommandVersion(command, [], deps, platform));
 }
 
 export async function probeCliRuntimeAsync(
@@ -986,10 +975,7 @@ export async function probeCliRuntimeAsync(
   override?: string,
   platform: NodeJS.Platform = process.platform,
 ): Promise<ProbeResult> {
-  const explicit = override?.trim();
-  const command = explicit || resolveCommandOnPath(binary, deps) || resolveUserLocalCliFallback(binary, deps, platform);
+  const command = override?.trim() || resolveCliBinary(binary, deps, platform);
   if (!command) return { status: "unhealthy", lastError: "not_on_path" };
-  const r = await probeCommandVersionAsync(command, [], deps, platform);
-  if (!r.ok) return { status: "unhealthy", lastError: r.error, ...(r.detail ? { lastErrorDetail: r.detail } : {}) };
-  return { status: "healthy", version: r.version };
+  return toProbeResult(await probeCommandVersionAsync(command, [], deps, platform));
 }
