@@ -12,6 +12,7 @@ import { community_machines_load_error_title } from "#paraglide/messages/communi
 import {
   community_machines_mobile_computer_nearby,
 } from "#paraglide/messages/community_machines_mobile_computer_nearby"
+import { community_machines_needs_agent_copy } from "#paraglide/messages/community_machines_needs_agent_copy"
 import { community_machines_ready_for_bots_suffix } from "#paraglide/messages/community_machines_ready_for_bots_suffix"
 import { community_machines_update_dialog_desc } from "#paraglide/messages/community_machines_update_dialog_desc"
 import {
@@ -73,9 +74,20 @@ import { MachineCard } from "./machine-card"
 import { MachineListSkeleton } from "./machine-list-skeleton"
 import { MachineRefreshDialog } from "./machine-refresh-dialog"
 import { PairMachineSheet, type PairMachineSheetMode } from "./pair-machine-sheet"
-import { replaceMachines } from "@/lib/community/bots/machines"
+import {
+  captureMachinesPublication,
+  hasHealthyRuntime,
+  needsAgentOnOnlineMachines,
+  publishMachines,
+  replaceMachines,
+} from "@/lib/community/bots/machines"
 import { useMachines, machinesQueryFn } from "@/hooks/community/use-machines"
-import { captureMachinesPublication, publishMachines } from "@/lib/community/bots/machines"
+import {
+  trackEmptyStateCtaClick,
+  useTrackEmptyStateShown,
+} from "@/hooks/community/use-empty-state-telemetry"
+import type { DesktopAgentInstallGuide } from "@/lib/community/desktop-onboarding-agents"
+import { AgentInstallShortcutIcons } from "./agent-install-shortcuts"
 import { useBots } from "@/hooks/community/use-bots"
 import { useBilling } from "@/hooks/community/use-billing"
 import { canUpgradePlan } from "@/lib/billing/plan-upgrade"
@@ -127,6 +139,12 @@ const mobileSignInDialogLazy = createPreloadableLazy(
 )
 const MobileSignInDialog = mobileSignInDialogLazy.Component
 Object.assign(MobileSignInDialog, { displayName: "MobileSignInDialog" })
+
+const agentInstallDialogLazy = createPreloadableLazy(
+  () => import("../shell/desktop-onboarding-dialog").then((mod) => mod.AgentInstallDialog),
+)
+const AgentInstallDialog = agentInstallDialogLazy.Component
+Object.assign(AgentInstallDialog, { displayName: "AgentInstallDialog" })
 
 const MachineConnectTile = createPreloadableLazy(
   () => import("@/components/community/onboarding-tiles/machine-connect-tile").then((m) => m.MachineConnectTile),
@@ -208,6 +226,10 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const [pairOpen, setPairOpen] = useAtom(useCreateAtom(false))
   const [helpOpen, setHelpOpen] = useAtom(useCreateAtom(false))
   const [mobileSignInOpen, setMobileSignInOpen] = useAtom(useCreateAtom(false))
+  const [installAgentOpen, setInstallAgentOpen] = useAtom(useCreateAtom(false))
+  const [installAgentId, setInstallAgentId] = useAtom(
+    useCreateAtom<DesktopAgentInstallGuide["id"] | null>(null),
+  )
   const [pairMode, setPairMode] = useAtom(useCreateAtom<PairMachineSheetMode>({ kind: "pair" }))
   const [pendingTokenId, setPendingTokenId] = useAtom(useCreateAtom<string | null>(null))
   const [connectedHostname, setConnectedHostname] = useAtom(useCreateAtom<string | null>(null))
@@ -498,6 +520,42 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const contentRef = useRef<HTMLDivElement>(null)
   useSkeletonRevealMotion({ ref: contentRef, loading: machinesLoading })
 
+  const isDesktopApp = hydratedClient && isTauri() && isDesktop()
+  const showMobileSignIn = hydratedClient && !isMobile()
+  const isMobilePairing = isMobileMachinePairingContext({
+    hydrated: hydratedClient,
+    isMobileViewport,
+    downloadPlatform: downloadEnvironment.platform,
+  })
+  const canShareDesktopLink = hydratedClient && canNativeShareDesktopLink()
+  const isEmpty = machines.length === 0
+  const botsConfirmedEmpty =
+    !botsLoading
+    && !botsError
+    && botsData !== undefined
+    && botsData.observed !== false
+    && bots.length === 0
+  const hasHealthyOnlineMachine =
+    machinesQualified
+    && machines.some((m) => isPresenceOnline(m.status) && hasHealthyRuntime(m))
+  const showNeedsAgentStrip =
+    machinesQualified
+    && botsConfirmedEmpty
+    && needsAgentOnOnlineMachines(machines)
+  const showReadyForBotsStrip = hasHealthyOnlineMachine && botsConfirmedEmpty
+  const machinesEmptyVariant = isEmpty
+    ? (isMobilePairing ? "empty_mobile" : "empty_desktop")
+    : showNeedsAgentStrip
+      ? "needs_agent"
+      : showReadyForBotsStrip
+        ? "ready_for_bots"
+        : null
+  useTrackEmptyStateShown(
+    "machines",
+    machinesEmptyVariant,
+    !isPreview && !machinesLoading && !(queryError && machinesData === undefined),
+  )
+
   if (machinesLoading) {
     return <MachineListSkeleton onBack={onBack} />
   }
@@ -518,25 +576,20 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     )
   }
 
-  const isDesktopApp = hydratedClient && isTauri() && isDesktop()
-  const showMobileSignIn = hydratedClient && !isMobile()
-  const isMobilePairing = isMobileMachinePairingContext({
-    hydrated: hydratedClient,
-    isMobileViewport,
-    downloadPlatform: downloadEnvironment.platform,
-  })
-  const canShareDesktopLink = hydratedClient && canNativeShareDesktopLink()
-  const isEmpty = machines.length === 0
-  const hasOnlineMachine = machines.some((m) => isPresenceOnline(m.status))
-  const botsConfirmedEmpty =
-    !botsLoading
-    && !botsError
-    && botsData !== undefined
-    && botsData.observed !== false
-    && bots.length === 0
-  const showReadyForBotsStrip = hasOnlineMachine && botsConfirmedEmpty
+  const openInstallAgent = (agentId: DesktopAgentInstallGuide["id"]) => {
+    setInstallAgentId(agentId)
+    setInstallAgentOpen(true)
+  }
+
+  const refreshMachinesForInstall = async () => {
+    const res = await retryMachines()
+    return res?.data?.machines ?? machines
+  }
 
   const handleShareDesktopLink = async () => {
+    trackEmptyStateCtaClick("machines", "empty_mobile", "share_desktop_link", {
+      preview: isPreview,
+    })
     const outcome = await shareOrCopyDesktopDownloadLink()
     if (outcome === "shared") {
       trackMobilePairingAction("machines_empty", "desktop_link_share")
@@ -627,6 +680,26 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
 
           {!isEmpty && !isSelfHosted ? <CapacityUpgradeStrip kind="machine" summary={capacity} offers={billing.data?.offers} onUpgrade={viewPlan} testId={tid.machinesCapacityBanner} /> : null}
 
+          {showNeedsAgentStrip ? (
+            <div
+              data-slot="machines-needs-agent-strip"
+              data-testid={tid.machinesNeedsAgentStrip}
+              className={cn(
+                "flex flex-wrap items-center justify-between gap-3 rounded-xl",
+                "border border-border/80 bg-card/80 px-4 py-3",
+              )}
+            >
+              <p className="min-w-0 text-sm text-foreground">
+                {community_machines_needs_agent_copy()}
+              </p>
+              <AgentInstallShortcutIcons
+                onSelect={openInstallAgent}
+                onPreload={() => { void agentInstallDialogLazy.preload() }}
+                preview={isPreview}
+              />
+            </div>
+          ) : null}
+
           {showReadyForBotsStrip ? (
             <div
               data-slot="machines-ready-for-bots-strip"
@@ -644,6 +717,9 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                 size="sm"
                 className="w-fit shrink-0 px-3"
                 onClick={() => {
+                  trackEmptyStateCtaClick("machines", "ready_for_bots", "create_bot", {
+                    preview: isPreview,
+                  })
                   trackAnalyticsEvent({
                     kind: "interaction",
                     name: "machines.ready_for_bots_click",
@@ -672,6 +748,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                   stopping={pendingCommands.get(m.id) === "stop"}
                   onRefresh={isPresenceOnline(m.status) ? () => setRefreshMachineId(m.id) : undefined}
                   refreshing={pendingCommands.get(m.id) === "refresh"}
+                  suppressEmptyRuntimeNotice={showNeedsAgentStrip}
                   onUpdate={
                     canUpdateMachine(m, latestVersion, controllerMode)
                       ? () => setConfirmUpdate(m)
@@ -742,6 +819,9 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                     data-testid={tid.machinePairOpen}
                     className="h-11 px-4 sm:h-9"
                     onClick={() => {
+                      trackEmptyStateCtaClick("machines", "empty_mobile", "computer_nearby", {
+                        preview: isPreview,
+                      })
                       trackMobilePairingAction("machines_empty", "computer_nearby")
                       openPair()
                     }}
@@ -759,7 +839,12 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                   <Button
                     data-testid={tid.machinePairOpen}
                     className="h-11 px-4 sm:h-9"
-                    onClick={openPair}
+                    onClick={() => {
+                      trackEmptyStateCtaClick("machines", "empty_desktop", "connect_machine", {
+                        preview: isPreview,
+                      })
+                      openPair()
+                    }}
                     disabled={capacityPending}
                   >
                     {home_preview_connect_machine()}
@@ -776,6 +861,9 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                           target="_blank"
                           rel="noopener noreferrer"
                           onClick={(event) => {
+                            trackEmptyStateCtaClick("machines", "empty_desktop", "download_desktop", {
+                              preview: isPreview,
+                            })
                             trackDesktopDownloadClicked({ surface: "machines_empty", platform: "unknown", delivery: "download_page" })
                             void handleMessageExternalLinkClick(event, event.currentTarget.href)
                           }}
@@ -812,6 +900,14 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         loadControl={overlayLoad(() => setMobileSignInOpen(false), mobileSignInOpen)}
         open={mobileSignInOpen}
         onOpenChange={setMobileSignInOpen}
+      />
+      <AgentInstallDialog
+        loadControl={overlayLoad(() => setInstallAgentOpen(false), installAgentOpen)}
+        open={installAgentOpen}
+        onOpenChange={setInstallAgentOpen}
+        initialAgentId={installAgentId}
+        machines={machines}
+        onRefreshMachines={refreshMachinesForInstall}
       />
       <PairMachineSheet
         onLimitReached={onLimitReached}

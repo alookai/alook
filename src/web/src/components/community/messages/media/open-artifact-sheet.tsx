@@ -18,6 +18,10 @@ import { preconnect } from "react-dom"
 import { useQuery } from "@tanstack/react-query"
 import { useThemeScope } from "@/lib/theme/theme-scope"
 import {
+  trackEmptyStateCtaClick,
+  useTrackEmptyStateShown,
+} from "@/hooks/community/use-empty-state-telemetry"
+import {
   Check,
   Copy,
   ExternalLink,
@@ -568,6 +572,8 @@ function OpenArtifactSheetSurface({
   }, [clearPrefetch, resetFrameReveal, tokenQuery])
 
   const botName = tokenQuery.data?.botName ?? null
+  const artifactBlocked = Boolean(verifiedEmbed && !verifiedEmbed.ok)
+  useTrackEmptyStateShown("pages", "artifact_blocked", artifactBlocked)
   const { pendingSend, sending, confirmSend, cancelSend } = usePageInteractiveBridge({
     iframeRef, allowedOrigin: verifiedEmbed?.ok ? verifiedEmbed.origin : null, pageId: page?.id ?? null, sourceMessageId,
     canWrite: tokenQuery.data?.canWrite ?? false, canSend: tokenQuery.data?.canSend ?? false, botName, enabled: open && Boolean(themedFrameUrl && page),
@@ -619,7 +625,10 @@ function OpenArtifactSheetSurface({
             <Button
               type="button"
               variant="outline"
-              onClick={onClose}
+              onClick={() => {
+                trackEmptyStateCtaClick("pages", "artifact_blocked", "close")
+                onClose()
+              }}
             >
               {community_bots_tasks_close_tooltip()}
             </Button>

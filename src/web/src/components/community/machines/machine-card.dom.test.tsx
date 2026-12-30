@@ -288,4 +288,25 @@ describe("restored machine observations", () => {
     )
     expect(view.getByRole("alert")).toHaveTextContent("Needed an AI agent, found: Codex")
   })
+
+  it("suppresses the duplicate per-card no-agent notice when suppressEmptyRuntimeNotice is set", () => {
+    const view = render(
+      <MachineCard
+        machine={{ ...stable, status: "online", availableRuntimes: [] }}
+        onDelete={() => {}}
+        onReconnect={() => {}}
+      />,
+    )
+    expect(view.getByText(/No AI agents found on this computer/i)).toBeInTheDocument()
+
+    view.rerender(
+      <MachineCard
+        machine={{ ...stable, status: "online", availableRuntimes: [] }}
+        onDelete={() => {}}
+        onReconnect={() => {}}
+        suppressEmptyRuntimeNotice
+      />,
+    )
+    expect(view.queryByText(/No AI agents found on this computer/i)).toBeNull()
+  })
 })

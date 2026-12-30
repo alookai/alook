@@ -10,6 +10,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { useBrandCjkFont } from "@/hooks/use-brand-cjk-font"
 import { useAnimationFrameStage } from "@/hooks/use-deferred-mount"
+import { useTrackEmptyStateShown } from "@/hooks/community/use-empty-state-telemetry"
 import { copyTextWithFeedback } from "@/lib/clipboard"
 import {
   extractDocHeadings,
@@ -333,6 +334,7 @@ export function AlookDocReader({
   }, [fullyRendered, revealNow])
 
   const hasToc = parsed.headings.length >= 3
+  useTrackEmptyStateShown("pages", "doc_empty", !markdown.trim())
 
   return (
     <ScrollArea className={styles.scrollArea}>

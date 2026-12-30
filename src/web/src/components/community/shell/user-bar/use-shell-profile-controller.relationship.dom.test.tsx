@@ -26,6 +26,7 @@ vi.mock("@/lib/auth-client", () => ({
 }))
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: mocks.viewer, name: "Viewer", email: "viewer@example.test", avatar: "V", avatarVersion: 0, presence: "online" }),
+  useOptionalCurrentUserId: () => mocks.viewer,
 }))
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }),

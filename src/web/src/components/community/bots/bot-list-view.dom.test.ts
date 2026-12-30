@@ -26,6 +26,7 @@ vi.mock("./bot-list-overlays", () => ({
     return {
       create: React.createElement("slot", { name: "create" }),
       roles: React.createElement("slot", { name: "roles" }),
+      installAgent: React.createElement("slot", { name: "installAgent" }),
       billing: React.createElement("slot", { name: "billing" }),
       help: React.createElement("slot", { name: "help" }),
       edit: React.createElement("slot", { name: "edit" }),
@@ -149,7 +150,7 @@ describe("renderBotListView", () => {
     await waitFor(() => expect(renderer.container.querySelectorAll("create-tile")).toHaveLength(1))
     expect(
       Array.from(renderer.container.querySelectorAll("slot"), (slot) => slot.name),
-    ).toEqual(["help", "create", "roles", "billing"])
+    ).toEqual(["help", "create", "roles", "installAgent", "billing"])
     expect(mocks.createSheet).not.toHaveBeenCalled()
     expect(mocks.overlays).toHaveBeenCalledWith(state)
     expect(renderer.container.querySelectorAll('slot[name="create"]')).toHaveLength(1)
@@ -158,12 +159,14 @@ describe("renderBotListView", () => {
   it("uses the empty-state create action and preserves back wiring", () => {
     const onBack = vi.fn()
     const openCreate = vi.fn()
+    const openBrowseRoles = vi.fn()
     const renderer = render(renderBotListView(
       { onBack },
       controller({
         machines: [{ id: "mac1" }] as BotListController["machines"],
         createLabel: "Create a bot",
         openCreate,
+        openBrowseRoles,
       }),
     ))
     fireEvent.click(renderer.getByRole("button", { name: "Back" }))
@@ -174,6 +177,8 @@ describe("renderBotListView", () => {
     )).toBeInTheDocument()
     fireEvent.click(renderer.getByRole("button", { name: "Create a bot" }))
     expect(openCreate).toHaveBeenCalledOnce()
+    fireEvent.click(renderer.getByRole("button", { name: "Browse bot roles" }))
+    expect(openBrowseRoles).toHaveBeenCalledOnce()
   })
 
   it("inserts group results and all supplied overlay slots in exact sibling order", () => {
@@ -465,5 +470,33 @@ it("shows Retry and Retrying… spinner state when token usage fails to load", (
   expect(retrying).toBeDisabled()
   expect(retrying).toHaveAttribute("aria-busy", "true")
   expect(retrying.querySelector('[data-slot="spinner"]')).not.toBeNull()
+  view.unmount()
+})
+
+it("renders the v4 needsAgent empty state with 4 clickable agent cards and no redundant CTA", () => {
+  const openInstallAgent = vi.fn()
+  const state = controller({
+    bots: [],
+    machines: [
+      { id: "mac1", status: "online", availableRuntimes: [] },
+    ] as unknown as BotListController["machines"],
+    needsAgent: undefined,
+    openInstallAgent,
+  })
+  const view = render(renderBotListView({}, state))
+  const empty = view.getByTestId(tid.botsNeedsAgentState)
+  expect(empty).toHaveTextContent("Install an agent first")
+  expect(view.queryByRole("button", { name: "Install an agent" })).toBeNull()
+  expect(view.queryByText("Connect a machine first")).toBeNull()
+  expect(view.queryByText("No bots yet")).toBeNull()
+  expect(view.container.querySelectorAll("create-tile")).toHaveLength(0)
+
+  expect(view.getByTestId(tid.botsNeedsAgentShortcut("claude"))).toHaveTextContent("Claude Code")
+  expect(view.getByTestId(tid.botsNeedsAgentShortcut("codex"))).toHaveTextContent("Codex")
+  expect(view.getByTestId(tid.botsNeedsAgentShortcut("opencode"))).toHaveTextContent("OpenCode")
+  expect(view.getByTestId(tid.botsNeedsAgentShortcut("cursor"))).toHaveTextContent("Cursor")
+
+  fireEvent.click(view.getByTestId(tid.botsNeedsAgentShortcut("codex")))
+  expect(openInstallAgent).toHaveBeenCalledWith("codex")
   view.unmount()
 })

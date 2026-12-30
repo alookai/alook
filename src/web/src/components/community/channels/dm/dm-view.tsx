@@ -18,6 +18,7 @@ import {
 } from "@/lib/community/messages/message-selection-quote"
 
 import { failAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
+import { trackEmptyStateCtaClick } from "@/hooks/community/use-empty-state-telemetry"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCallback, useContext, useEffect, useMemo, useState } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
@@ -415,6 +416,12 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
   const openProfile = useCallback<OpenProfile>((name, e, discriminator, userId) => {
     uiHandlers.openProfile?.(name, e, discriminator, userId)
   }, [uiHandlers])
+  const openHeroProfile = useCallback<OpenProfile>((name, e, discriminator, userId) => {
+    if (!embedded && messages.length === 0) {
+      trackEmptyStateCtaClick("dm_hero", "dm_empty", "open_profile")
+    }
+    openProfile(name, e, discriminator, userId)
+  }, [embedded, messages.length, openProfile])
 
   const openContextId = useCallback((id: string) => {
     const row = getCommunityDbRegistry(queryClient)?.collections.messages.get(id)
@@ -854,9 +861,13 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
         unreadCount,
         typingScope,
         embedded,
+        emptyStateTelemetry: {
+          surface: "dm_hero",
+          variant: isGroupDm ? "group_dm_empty" : "dm_empty",
+        },
         hero: isGroupDm ? (
           <GroupDmHero group={group} />
-        ) : dm ? <DmHero dm={dm} onOpenProfile={openProfile} /> : <>
+        ) : dm ? <DmHero dm={dm} onOpenProfile={openHeroProfile} /> : <>
           <Skeleton className="mb-3 size-16 rounded-full" />
           <Skeleton className="h-8 w-48 rounded" />
           <Skeleton className="mt-1 h-5 w-72 max-w-full rounded" />

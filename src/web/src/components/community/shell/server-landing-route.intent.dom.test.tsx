@@ -103,7 +103,11 @@ it.each([{ empty: true }, { mobile: true }])("retains the root when the real lan
   await act(async () => {})
   expect(calls).toEqual(["/c/channels/target"])
   expect(mocks.replace).not.toHaveBeenCalled()
-  if (options.empty) expect(view.getByText("No channels yet")).toBeVisible()
+  if (options.empty) {
+    expect(view.getByText("No channels yet")).toBeVisible()
+    const createBtn = view.queryByRole("button", { name: /Create channel/i })
+    if (createBtn) fireEvent.click(createBtn)
+  }
 })
 
 it("finishes the current root after an older server deletion retires its in-flight detail proof", async () => {

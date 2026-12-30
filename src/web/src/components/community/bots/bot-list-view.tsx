@@ -4,6 +4,7 @@ import { community_bots_list_filter_status_aria } from "#paraglide/messages/comm
 import { community_bots_list_founder_plan } from "#paraglide/messages/community_bots_list_founder_plan"
 import { community_bots_list_help_aria } from "#paraglide/messages/community_bots_list_help_aria"
 import { community_bots_list_token_usage_error } from "#paraglide/messages/community_bots_list_token_usage_error"
+import { community_bots_needs_agent_title } from "#paraglide/messages/community_bots_needs_agent_title"
 import { home_demo_manage } from "#paraglide/messages/home_demo_manage"
 import { home_demo_my_bots_tabs_aria } from "#paraglide/messages/home_demo_my_bots_tabs_aria"
 import { home_demo_usage } from "#paraglide/messages/home_demo_usage"
@@ -21,6 +22,9 @@ import { HomeMobileHeader } from "../home-mobile-header"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 import { canUpgradePlan } from "@/lib/billing/plan-upgrade"
 import { resolveOwnedBotOnlineState } from "@/lib/community/bots/bot-activity-status"
+import { needsAgentOnOnlineMachines } from "@/lib/community/bots/machines"
+import { trackEmptyStateCtaClick } from "@/hooks/community/use-empty-state-telemetry"
+import { AgentInstallShortcutCards } from "../machines/agent-install-shortcuts"
 import { CapacityUpgradeStrip } from "../billing/plan-upgrade-prompts"
 import { BotActiveSummary } from "./bot-active-summary"
 import { renderBotMachineGroup } from "./bot-list-machine-group"
@@ -79,7 +83,19 @@ export function renderBotListView(
 
   if (controller.bots.length === 0) {
     const machinesError = Boolean(controller.machinesError)
-    const needsMachine = !controller.machinesLoading && !controller.machinesUnknown && !machinesError && controller.machines.length === 0
+    const needsMachine =
+      !controller.machinesLoading
+      && !controller.machinesUnknown
+      && !machinesError
+      && controller.machines.length === 0
+    const needsAgent =
+      controller.needsAgent
+      ?? (!needsMachine
+        && needsAgentOnOnlineMachines(controller.machines, {
+          loading: controller.machinesLoading,
+          unknown: controller.machinesUnknown,
+          error: machinesError,
+        }))
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         {backBar}
@@ -103,81 +119,122 @@ export function renderBotListView(
               </div>
               {helpButton}
             </header>
-            <div data-slot="empty-state" className="flex flex-1 flex-col items-center justify-center gap-4 px-4 py-12 text-center">
-              <div className="w-full max-w-70 overflow-hidden rounded-xl">
-                <div className="aspect-200/130 w-full">
-                  <CreateTile />
-                </div>
-              </div>
-              <div className="flex flex-col gap-1">
+            {needsAgent ? (
+              <div
+                data-slot="empty-state"
+                data-testid={tid.botsNeedsAgentState}
+                className="flex flex-1 flex-col items-center justify-center gap-5 px-4 py-12 text-center"
+              >
                 <h2 className="text-lg font-medium text-foreground">
-                  {machinesError ? "Couldn’t check machines" : needsMachine ? "Connect a machine first" : "No bots yet"}
+                  {community_bots_needs_agent_title()}
                 </h2>
-                <p className="max-w-md text-sm text-muted-foreground">
-                  {machinesError
-                    ? "We couldn’t load your machine status. Try again before creating a bot."
-                    : needsMachine
-                      ? "Bots need a connected machine to run. Connect one first, then come back to create your bot."
-                      : "Create a bot and chat with it from anywhere — spin up servers and share it with family and friends."}
-                </p>
+                <AgentInstallShortcutCards onSelect={controller.openInstallAgent} />
+                {controller.planSummary?.isFounder && (
+                  <p className="text-sm text-muted-foreground">
+                    {community_bots_list_founder_plan()}
+                  </p>
+                )}
               </div>
-              <div className="flex flex-wrap items-center justify-center gap-2.5">
-                <div data-onboarding-target="create-bot" className="w-fit">
-                  {machinesError && controller.retryMachines ? (
+            ) : (
+              <div
+                data-slot="empty-state"
+                className="flex flex-1 flex-col items-center justify-center gap-4 px-4 py-12 text-center"
+              >
+                <div className="w-full max-w-70 overflow-hidden rounded-xl">
+                  <div className="aspect-200/130 w-full">
+                    <CreateTile />
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <h2 className="text-lg font-medium text-foreground">
+                    {machinesError
+                      ? "Couldn’t check machines"
+                      : needsMachine
+                        ? "Connect a machine first"
+                        : "No bots yet"}
+                  </h2>
+                  <p className="max-w-md text-sm text-muted-foreground">
+                    {machinesError
+                      ? "We couldn’t load your machine status. Try again before creating a bot."
+                      : needsMachine
+                        ? "Bots need a connected machine to run. Connect one first, then come back to create your bot."
+                        : "Create a bot and chat with it from anywhere — spin up servers and share it with "
+                          + "family and friends."}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
+                  <div data-onboarding-target="create-bot" className="w-fit">
+                    {machinesError && controller.retryMachines ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => {
+                          trackEmptyStateCtaClick("bots", "machines_error", "retry_machines")
+                          controller.retryMachines?.()
+                        }}
+                        disabled={controller.retryingMachines}
+                      >
+                        {controller.retryingMachines ? "Retrying…" : "Retry"}
+                      </Button>
+                    ) : (
+                      <Button
+                        onClick={() => {
+                          if (needsMachine) {
+                            trackEmptyStateCtaClick("bots", "no_machine", "connect_machine")
+                            controller.openMachines()
+                          } else {
+                            trackEmptyStateCtaClick("bots", "ready", "create_bot")
+                            controller.openCreate()
+                          }
+                        }}
+                        disabled={
+                          controller.machinesLoading ||
+                          controller.machinesUnknown ||
+                          (!needsMachine && controller.isCreateDisabled && !controller.canShowLimit)
+                        }
+                        data-testid={!needsMachine ? tid.createBot : undefined}
+                      >
+                        {controller.machinesLoading
+                          ? "Checking machines…"
+                          : controller.machinesUnknown
+                            ? "Machine status unknown"
+                            : needsMachine
+                              ? "Connect a machine"
+                              : controller.createLabel}
+                      </Button>
+                    )}
+                  </div>
+                  {!machinesError &&
+                  !needsMachine &&
+                  !controller.machinesLoading &&
+                  !controller.machinesUnknown &&
+                  controller.openBrowseRoles ? (
                     <Button
                       type="button"
                       variant="outline"
-                      onClick={controller.retryMachines}
-                      disabled={controller.retryingMachines}
+                      onClick={() => {
+                        trackEmptyStateCtaClick("bots", "ready", "browse_roles")
+                        controller.openBrowseRoles?.()
+                      }}
+                      disabled={controller.isCreateDisabled && !controller.canShowLimit}
                     >
-                      {controller.retryingMachines ? "Retrying…" : "Retry"}
+                      {community_bots_browse_roles()}
                     </Button>
-                  ) : (
-                    <Button
-                      onClick={needsMachine ? controller.openMachines : controller.openCreate}
-                      disabled={
-                        controller.machinesLoading ||
-                        controller.machinesUnknown ||
-                        (!needsMachine && controller.isCreateDisabled && !controller.canShowLimit)
-                      }
-                      data-testid={!needsMachine ? tid.createBot : undefined}
-                    >
-                      {controller.machinesLoading
-                        ? "Checking machines…"
-                        : controller.machinesUnknown
-                          ? "Machine status unknown"
-                          : needsMachine
-                            ? "Connect a machine"
-                            : controller.createLabel}
-                    </Button>
-                  )}
+                  ) : null}
                 </div>
-                {!machinesError &&
-                !needsMachine &&
-                !controller.machinesLoading &&
-                !controller.machinesUnknown &&
-                controller.openBrowseRoles ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={controller.openBrowseRoles}
-                    disabled={controller.isCreateDisabled && !controller.canShowLimit}
-                  >
-                    {community_bots_browse_roles()}
-                  </Button>
-                ) : null}
+                {controller.planSummary?.isFounder && (
+                  <p className="text-sm text-muted-foreground">
+                    {community_bots_list_founder_plan()}
+                  </p>
+                )}
               </div>
-              {controller.planSummary?.isFounder && (
-                <p className="text-sm text-muted-foreground">
-                  {community_bots_list_founder_plan()}
-                </p>
-              )}
-            </div>
+            )}
           </div>
         </ScrollArea>
         {overlays.help}
         {overlays.create}
         {overlays.roles}
+        {overlays.installAgent}
         {overlays.billing}
       </div>
     )

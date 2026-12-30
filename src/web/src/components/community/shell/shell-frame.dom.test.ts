@@ -197,6 +197,7 @@ vi.mock("@/stores/community", async (importOriginal) => ({ ...await importOrigin
 }))
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: mocks.viewerId }),
+  useOptionalCurrentUserId: () => mocks.viewerId,
 }))
 vi.mock("@/lib/community-db/projections", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/community-db/projections")>(),
   useServerTreeProjection: () => mocks.projectedServer.current,

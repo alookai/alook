@@ -252,6 +252,7 @@ vi.mock("@/stores/community", async (importOriginal) => {
 })
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: mockViewerId.value, name: "Viewer", avatar: "V" }),
+  useOptionalCurrentUserId: () => mockViewerId.value,
 }))
 vi.mock("@/hooks/community/use-channel-route-model", () => ({
   useChannelRouteModel: vi.fn(() => mockRouteModel),

@@ -133,6 +133,7 @@ describe("renderBotListOverlaySlots", () => {
       "billing",
       "create",
       "roles",
+      "installAgent",
       "help",
       "edit",
       "memberships",
@@ -346,5 +347,37 @@ describe("renderBotListOverlaySlots", () => {
     expect((slots.create.props as { initialTemplateId: string | null }).initialTemplateId).toBe(
       "content-writer",
     )
+  })
+
+  it("renders lazy AgentInstallDialog slot with initialAgentId and online machine target", () => {
+    const setInstallAgentOpen = vi.fn()
+    const refreshMachinesForInstall = vi.fn(async () => [])
+    const onlineEmpty = {
+      id: "m-empty",
+      status: "online",
+      availableRuntimes: [],
+    } as unknown as BotListController["machines"][number]
+    const slots = renderBotListOverlaySlots(controller({
+      installAgentOpen: true,
+      installAgentId: "codex",
+      setInstallAgentOpen,
+      refreshMachinesForInstall,
+      machines: [onlineEmpty],
+    }))
+    expect(slots.installAgent).not.toBeNull()
+    const props = slots.installAgent!.props as {
+      open: boolean
+      initialAgentId: string | null
+      machines: readonly { id: string }[]
+      loadControl: { active: boolean; dismiss: () => void }
+      onOpenChange: (open: boolean) => void
+      onRefreshMachines: () => Promise<unknown>
+    }
+    expect(props.open).toBe(true)
+    expect(props.initialAgentId).toBe("codex")
+    expect(props.machines).toEqual([onlineEmpty])
+    props.loadControl.dismiss()
+    props.onOpenChange(false)
+    expect(setInstallAgentOpen).toHaveBeenCalledTimes(2)
   })
 })

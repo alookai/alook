@@ -28,6 +28,10 @@ import { createElement, Fragment, memo, useCallback, useEffect, useMemo, useRef,
 import { Hash, Link2, Settings, Users, Bell, Bot, ChevronDown, UserPlus, Plus, LogOut, Shield } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "../../empty-state"
+import {
+  trackEmptyStateCtaClick,
+  useTrackEmptyStateShown,
+} from "@/hooks/community/use-empty-state-telemetry"
 import { CommunityDndProvider, useCommunityDndScrolling } from "../../community-dnd"
 import { ChannelDndScope, ChannelDropContainer } from "./channel-dnd"
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from "@/components/ui/context-menu"
@@ -378,6 +382,7 @@ function ChannelSidebarContent({
     [order],
   )
   const isServerCompletelyEmpty = totalChannelCount === 0 && namedCategoryIds.length === 0
+  useTrackEmptyStateShown("text_channel", "no_channels", isServerCompletelyEmpty)
   const renderEmptyCategoryInterior = (categoryId: string, canCreate: boolean) => (
     canCreate ? (
       <Button
@@ -419,7 +424,10 @@ function ChannelSidebarContent({
                   variant="outline"
                   size="sm"
                   className="min-h-11 gap-1.5"
-                  onClick={() => requestCreateChannel(noneCatId)}
+                  onClick={() => {
+                    trackEmptyStateCtaClick("text_channel", "no_channels", "create_channel")
+                    requestCreateChannel(noneCatId)
+                  }}
                 >
                   <Plus aria-hidden="true" className="size-4" />
                   Create channel

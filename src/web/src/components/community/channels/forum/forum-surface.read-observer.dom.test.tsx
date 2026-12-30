@@ -34,6 +34,7 @@ vi.mock("@/lib/api/client", async (original) => ({
 }))
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => currentUser,
+  useOptionalCurrentUserId: () => currentUser.id,
 }))
 vi.mock("@/hooks/community/use-channel-panels", () => ({
   useForumTags: () => ({ data: { tags: [] }, isSuccess: true }),

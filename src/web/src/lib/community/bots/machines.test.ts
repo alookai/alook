@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest"
 import { CancelledError } from "@tanstack/react-query"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
-import { captureMachinesPublication, publishMachines } from "./machines"
+import {
+  captureMachinesPublication,
+  firstOnlineMachineWithoutHealthyRuntime,
+  hasHealthyRuntime,
+  needsAgentOnOnlineMachines,
+  publishMachines,
+} from "./machines"
 import { retireCommunityAccount } from "../account-cache-lifecycle"
 import type { MachinesResponse } from "@/hooks/community/use-machines"
 
@@ -92,5 +98,65 @@ describe("machine native Query publication", () => {
     retireCommunityAccount(registry)
     await expect(write).rejects.toMatchObject({ name: "AbortError" })
     expect(client.getQueryData(communityKeys.machines())).toBeUndefined()
+  })
+})
+
+describe("healthy runtime and needs-agent machine helpers", () => {
+  it("evaluates hasHealthyRuntime strictly and fail-closed", () => {
+    expect(hasHealthyRuntime(null)).toBe(false)
+    expect(hasHealthyRuntime(undefined)).toBe(false)
+    expect(hasHealthyRuntime({ ...machine, availableRuntimes: undefined })).toBe(false)
+    expect(hasHealthyRuntime({ ...machine, availableRuntimes: [] })).toBe(false)
+    expect(hasHealthyRuntime({
+      ...machine,
+      availableRuntimes: [{ id: "claude", status: "unhealthy", lastError: "missing" }],
+    })).toBe(false)
+    expect(hasHealthyRuntime({
+      ...machine,
+      availableRuntimes: ["claude"] as unknown as typeof machine.availableRuntimes,
+    })).toBe(true)
+    expect(hasHealthyRuntime({
+      ...machine,
+      availableRuntimes: [
+        { id: "claude", status: "unhealthy", lastError: "missing" },
+        { id: "codex-cli", status: "healthy" },
+      ],
+    })).toBe(true)
+  })
+
+  it("detects needsAgentOnOnlineMachines only when online machines are hydrated with zero healthy runtimes", () => {
+    const onlineEmpty = { ...machine, id: "m-online-empty", status: "online" as const, availableRuntimes: [] }
+    const onlineUnhealthy = {
+      ...machine,
+      id: "m-online-unhealthy",
+      status: "online" as const,
+      availableRuntimes: [{ id: "claude", status: "unhealthy" as const, lastError: "not_installed" }],
+    }
+    const onlineUnhydrated = {
+      ...machine,
+      id: "m-online-unhydrated",
+      status: "online" as const,
+      availableRuntimes: undefined,
+    }
+    const onlineHealthy = {
+      ...machine,
+      id: "m-online-healthy",
+      status: "online" as const,
+      availableRuntimes: [{ id: "claude", status: "healthy" as const }],
+    }
+    const offlineEmpty = { ...machine, id: "m-offline", status: "offline" as const, availableRuntimes: [] }
+
+    expect(needsAgentOnOnlineMachines([])).toBe(false)
+    expect(needsAgentOnOnlineMachines([offlineEmpty])).toBe(false)
+    expect(needsAgentOnOnlineMachines([onlineUnhydrated])).toBe(false)
+    expect(needsAgentOnOnlineMachines([onlineEmpty, onlineUnhydrated])).toBe(false)
+    expect(needsAgentOnOnlineMachines([onlineEmpty, onlineHealthy])).toBe(false)
+    expect(needsAgentOnOnlineMachines([onlineEmpty])).toBe(true)
+    expect(needsAgentOnOnlineMachines([onlineUnhealthy])).toBe(true)
+    expect(needsAgentOnOnlineMachines([offlineEmpty, onlineEmpty])).toBe(true)
+    expect(firstOnlineMachineWithoutHealthyRuntime([offlineEmpty, onlineEmpty])?.id).toBe(
+      "m-online-empty",
+    )
+    expect(firstOnlineMachineWithoutHealthyRuntime([offlineEmpty, onlineHealthy])).toBeNull()
   })
 })

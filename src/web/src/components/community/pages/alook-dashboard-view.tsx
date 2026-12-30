@@ -41,6 +41,7 @@ import {
 } from "@alook/shared/dashboard"
 import { isSafeDocUrl } from "@alook/shared/doc-markdown-ast"
 import { useBrandCjkFont } from "@/hooks/use-brand-cjk-font"
+import { useTrackEmptyStateShown } from "@/hooks/community/use-empty-state-telemetry"
 import { cjk } from "@/lib/streamdown-cjk"
 import { cn } from "@/lib/utils"
 import docStyles from "./alook-doc-editorial.module.css"
@@ -456,6 +457,20 @@ function DashboardBody({
     }
     return limits
   }, [content.datasets, content.widgets, filteredDatasets])
+  const hasEmptyWidget = useMemo(
+    () => content.widgets.some((widget) => {
+      if (widget.type === "text" || widget.type === "metric") return false
+      if (!Object.hasOwn(content.datasets, widget.dataset)) return false
+      const ds = content.datasets[widget.dataset]!
+      const rows = Object.hasOwn(filteredDatasets, widget.dataset)
+        ? filteredDatasets[widget.dataset]!
+        : ds.rows
+      if (widget.type === "progress" || widget.type === "table") return rows.length === 0
+      return computeChartWidget(widget, ds, rows).categories.length === 0
+    }),
+    [content.datasets, content.widgets, filteredDatasets],
+  )
+  useTrackEmptyStateShown("pages", "dashboard_no_data", hasEmptyWidget)
 
   return (
     <div className={cn("@container w-full min-w-0 text-foreground", tn.grid)}>

@@ -120,6 +120,35 @@ export function firstHealthyRuntimeId(options: BotRuntimeOption[]): string {
   return options.find((o) => !o.unhealthy)?.id ?? ""
 }
 
+export function hasHealthyRuntime(machine: MachineSummary | null | undefined): boolean {
+  if (!machine || !Array.isArray(machine.availableRuntimes)) return false
+  return normalizeRuntimes(machine).some((rt) => !rt.unhealthy)
+}
+
+export function needsAgentOnOnlineMachines(
+  machines: readonly MachineSummary[],
+  options: { loading?: boolean; unknown?: boolean; error?: boolean } = {},
+): boolean {
+  if (options.loading || options.unknown || options.error) return false
+  const onlineMachines = machines.filter((machine) => isPresenceOnline(machine.status))
+  if (onlineMachines.length === 0) return false
+  if (onlineMachines.some((machine) => !Array.isArray(machine.availableRuntimes))) return false
+  return !onlineMachines.some((machine) => hasHealthyRuntime(machine))
+}
+
+export function firstOnlineMachineWithoutHealthyRuntime(
+  machines: readonly MachineSummary[],
+): MachineSummary | null {
+  return (
+    machines.find(
+      (machine) =>
+        isPresenceOnline(machine.status)
+        && Array.isArray(machine.availableRuntimes)
+        && !hasHealthyRuntime(machine),
+    ) ?? null
+  )
+}
+
 export function replaceMachines(data: MachinesResponse, machines: MachineSummary[]): MachinesResponse {
   return {
     ...data,

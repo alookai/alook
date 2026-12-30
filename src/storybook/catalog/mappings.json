@@ -1534,6 +1534,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/machines/agent-install-shortcuts.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--onboarding-machines-and-billing",
+        "region": "Zero-healthy-agent provider install shortcut icons and cards"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/machines/machine-capacity.tsx": {
     "kind": "composition",
     "examples": [

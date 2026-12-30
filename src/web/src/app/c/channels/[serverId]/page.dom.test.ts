@@ -31,6 +31,7 @@ vi.mock("next/navigation", () => ({
 }))
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: "user_1", name: "Viewer", avatar: "V" }),
+  useOptionalCurrentUserId: () => "user_1",
 }))
 vi.mock("@/hooks/community/use-servers", () => ({
   useServer: () => ({ server: mocks.server.current }),

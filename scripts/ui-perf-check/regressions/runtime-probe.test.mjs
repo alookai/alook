@@ -378,9 +378,23 @@ test(
     fetch: async () => ({ ok: () => true, json: async () => ({ machines: [], observed: true, complete: true }) }),
     fulfill: async (arg) => { fulfilled.push(arg.json) },
   })
+  await registeredHandler({
+    request: () => ({ method: () => 'GET', url: () => 'http://localhost:3000/api/community/machines?view=list' }),
+    fetch: async () => ({
+      ok: () => true,
+      json: async () => ({
+        machines: [{ id: 'm-empty', status: 'online', availableRuntimes: [] }],
+        observed: true,
+        complete: true,
+      }),
+    }),
+    fulfill: async (arg) => { fulfilled.push(arg.json) },
+  })
   assert.deepEqual(fulfilled[0], { bots: [], observed: true })
   assert.equal(fulfilled[1].machines.length, 1)
   assert.equal(fulfilled[1].machines[0].status, 'online')
+  assert.deepEqual(fulfilled[1].machines[0].availableRuntimes, [{ id: 'claude', status: 'healthy' }])
+  assert.deepEqual(fulfilled[2].machines[0].availableRuntimes, [{ id: 'claude', status: 'healthy' }])
   const liveDaemonVersion = JSON.parse(
     readFileSync(resolve(import.meta.dirname, '../../../src/daemon/package.json'), 'utf8'),
   ).version

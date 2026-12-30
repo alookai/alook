@@ -13,6 +13,10 @@ import { useCommunityModuleLocation } from "@/contexts/community/module-route"
 import { CommunityPendingFrame } from "./community-pending-frame"
 import { channelHref, serverRootHref } from "@/lib/community/navigation/community-route"
 import { useCreateChannel } from "@/hooks/community/mutations"
+import {
+  trackEmptyStateCtaClick,
+  useTrackEmptyStateShown,
+} from "@/hooks/community/use-empty-state-telemetry"
 import { useServer, useViewerServerRole } from "@/hooks/community/use-servers"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { toastApiError } from "@/lib/api/client"
@@ -56,9 +60,14 @@ export default function ServerDefaultPage() {
     }
   }, [breakpoint, currentServer, serverId, router, searchParams])
 
+  const allChannels = currentServer?.categories.flatMap((cat) => cat.channels) ?? []
+  useTrackEmptyStateShown(
+    "text_channel",
+    "no_channels",
+    breakpoint === "desktop" && Boolean(currentServer) && allChannels.length === 0,
+  )
   if (breakpoint !== "desktop") return null
 
-  const allChannels = currentServer?.categories.flatMap((cat) => cat.channels) ?? []
   if (currentServer && allChannels.length === 0) {
     const defaultCategoryId = currentServer.categories.find((cat) => cat.name === "")?.id ?? ""
     return (
@@ -77,7 +86,10 @@ export default function ServerDefaultPage() {
                 type="button"
                 size="sm"
                 className="min-h-11 gap-1.5 sm:min-h-9"
-                onClick={() => setCreateOpen(true)}
+                onClick={() => {
+                  trackEmptyStateCtaClick("text_channel", "no_channels", "create_channel")
+                  setCreateOpen(true)
+                }}
               >
                 <Plus aria-hidden="true" className="size-4" />
                 Create channel

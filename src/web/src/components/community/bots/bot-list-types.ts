@@ -5,6 +5,7 @@ import type { BotCapacitySummary, BotSummary } from "@/hooks/community/use-bots"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import type { CommunityProfile } from "@/lib/community/models/people"
 import type { BotRoleTemplateId } from "@/lib/community/bots/bot-role-templates"
+import type { DesktopAgentInstallGuide } from "@/lib/community/desktop-onboarding-agents"
 import type { UsageWindowDays } from "./bot-token-usage-model"
 
 export type BotListProps = {
@@ -40,6 +41,7 @@ export type BotListController = {
   machinesLoading: boolean
   machinesUnknown: boolean
   machinesError?: boolean
+  needsAgent?: boolean
   retryingMachines?: boolean
   retryMachines?: () => void
   profilesByUserId: ReadonlyMap<string, CommunityProfile>
@@ -50,6 +52,11 @@ export type BotListController = {
   setCreateOpen: Atom<boolean>["set"]
   rolesOpen?: boolean
   setRolesOpen?: Atom<boolean>["set"]
+  installAgentOpen?: boolean
+  setInstallAgentOpen?: Atom<boolean>["set"]
+  installAgentId?: DesktopAgentInstallGuide["id"] | null
+  openInstallAgent?: (agentId: DesktopAgentInstallGuide["id"]) => void
+  refreshMachinesForInstall?: () => Promise<readonly MachineSummary[]>
   initialCreateTemplateId?: BotRoleTemplateId | null
   openBrowseRoles?: () => void
   openCreateWithTemplate?: (id: BotRoleTemplateId | null) => void
@@ -118,6 +125,7 @@ export type BotListOverlaySlots = {
   billing: React.ReactElement
   create: React.ReactElement
   roles: React.ReactElement | null
+  installAgent?: React.ReactElement | null
   help: React.ReactElement
   edit: React.ReactElement
   memberships: React.ReactElement | null

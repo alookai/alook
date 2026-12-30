@@ -232,6 +232,7 @@ vi.mock("@/hooks/use-mobile", () => ({
 
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: "viewer_1", name: "Alice", avatar: "" }),
+  useOptionalCurrentUserId: () => "viewer_1",
 }))
 
 vi.mock("@/components/community/shell/community-route-context", () => ({

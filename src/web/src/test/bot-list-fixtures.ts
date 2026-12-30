@@ -17,6 +17,7 @@ export function makeBotListController(
     isLoading: false,
     machines: [],
     machinesLoading: false,
+    needsAgent: false,
     profilesByUserId: new Map(),
     botContextUsageById: new Map(),
     botRuntimeById: new Map(),

@@ -130,6 +130,7 @@ vi.mock("./machine-card", async () => {
       updating,
       latestRuntimeVersions,
       onTriggerMachineRuntimeUpdates,
+      suppressEmptyRuntimeNotice,
     }: {
       machine: Parameters<typeof getUpgradableRuntimeIds>[0]
       onDelete?: () => void
@@ -141,11 +142,17 @@ vi.mock("./machine-card", async () => {
       updating?: boolean
       latestRuntimeVersions?: Readonly<Record<string, string | null>>
       onTriggerMachineRuntimeUpdates?: (machineId: string, runtimeIds: readonly string[]) => unknown
+      suppressEmptyRuntimeNotice?: boolean
     }) => {
       const upgradableIds = getUpgradableRuntimeIds(machine, latestRuntimeVersions)
       return React.createElement(
         "div",
-        { "data-testid": `machine-row-${machine.id}`, "data-status": machine.status, "data-updating": updating ? "true" : "false" },
+        {
+          "data-testid": `machine-row-${machine.id}`,
+          "data-status": machine.status,
+          "data-updating": updating ? "true" : "false",
+          "data-suppress-empty-notice": suppressEmptyRuntimeNotice ? "true" : "false",
+        },
         onDelete ? React.createElement("button", { onClick: onDelete }, "Delete machine") : null,
         onStop ? React.createElement("button", { onClick: onStop, disabled: stopping || refreshing || updating }, "Stop") : null,
         onRefresh ? React.createElement("button", { onClick: onRefresh, disabled: stopping || refreshing || updating }, "Refresh") : null,
@@ -612,7 +619,9 @@ describe("machine daemon update UI", () => {
       expect(mocks.toastSuccess).not.toHaveBeenCalled()
       expect(mocks.toastError).not.toHaveBeenCalled()
       expect(writeText).not.toHaveBeenCalled()
-      expect(trackSpy).not.toHaveBeenCalled()
+      expect(trackSpy).not.toHaveBeenCalledWith(
+        expect.objectContaining({ name: "machine_pair.mobile" }),
+      )
 
       // Non-abort share error -> clipboard fallback with inline confirmation and copy analytics.
       share.mockRejectedValueOnce(new Error("Share unavailable"))
@@ -1240,7 +1249,13 @@ describe("machine daemon update UI", () => {
       uiHandlers: { ...current.uiHandlers, navigatePath },
     }))
     try {
-      mocks.machines.current = [machine({ id: "machine-1", status: "online" })]
+      mocks.machines.current = [
+        machine({
+          id: "machine-1",
+          status: "online",
+          availableRuntimes: [{ id: "claude", status: "healthy" }],
+        }),
+      ]
       mocks.bots.current = []
       const view = renderNative(createOwnedElement(owner))
       const strip = view.getByTestId(tid.machinesReadyForBotsStrip)
@@ -1251,6 +1266,12 @@ describe("machine daemon update UI", () => {
         name: "machines.ready_for_bots_click",
         surface: "machines",
         target: "create_bot",
+      })
+      expect(trackSpy).toHaveBeenCalledWith({
+        kind: "interaction",
+        name: "empty_state.cta_click",
+        surface: "machines",
+        target: "ready_for_bots.create_bot",
       })
       expect(navigatePath).toHaveBeenCalledWith("/c/me/bots")
       view.unmount()
@@ -1323,5 +1344,91 @@ describe("machine daemon update UI", () => {
     view = render(React.createElement(MachineList))
     expect(view.queryByTestId(tid.machineMobileSignInOpen)).toBeNull()
     view.unmount()
+  })
+
+  it("shows v4 needs-agent strip with 4 provider icons and suppresses card notice when 0 healthy", async () => {
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
+    try {
+      mocks.bots.current = []
+      mocks.machines.current = [
+        machine({ id: "machine-1", status: "online", availableRuntimes: [] }),
+      ]
+      const view = render(React.createElement(MachineList))
+      const strip = view.getByTestId(tid.machinesNeedsAgentStrip)
+      expect(strip).toHaveTextContent("Install an agent to create bots.")
+      expect(within(strip).queryByRole("button", { name: "Install an agent" })).toBeNull()
+      expect(view.queryByTestId(tid.machinesReadyForBotsStrip)).toBeNull()
+      expect(view.getByTestId("machine-row-machine-1")).toHaveAttribute(
+        "data-suppress-empty-notice",
+        "true",
+      )
+
+      const claudeBtn = view.getByTestId(tid.machinesNeedsAgentShortcut("claude"))
+      expect(view.getByTestId(tid.machinesNeedsAgentShortcut("codex"))).toBeInTheDocument()
+      expect(view.getByTestId(tid.machinesNeedsAgentShortcut("opencode"))).toBeInTheDocument()
+      expect(view.getByTestId(tid.machinesNeedsAgentShortcut("cursor"))).toBeInTheDocument()
+
+      fireEvent.pointerEnter(claudeBtn)
+      fireEvent.click(claudeBtn)
+      expect(trackSpy).toHaveBeenCalledWith({
+        kind: "interaction",
+        name: "empty_state.cta_click",
+        surface: "machines",
+        target: "needs_agent.install_agent_claude",
+      })
+      expect(
+        await view.findByRole("heading", { name: "Install Claude Code" }),
+      ).toBeInTheDocument()
+      fireEvent.click(view.getByTestId(tid.desktopOnboardingRefresh))
+      await waitFor(() => expect(mocks.retryMachines).toHaveBeenCalled())
+      fireEvent.click(view.getByTestId(tid.desktopOnboardingBack))
+      fireEvent.click(view.getByTestId(tid.desktopOnboardingSkip))
+      view.unmount()
+
+      // Empty desktop state emits connect_machine and download_desktop CTA clicks.
+      mocks.machines.current = []
+      mocks.tauri.current = false
+      mocks.tauriMobile.current = false
+      mocks.isMobileViewport.current = false
+      const emptyDesk = render(React.createElement(MachineList))
+      fireEvent.click(emptyDesk.getByTestId(tid.machinePairOpen))
+      fireEvent.click(emptyDesk.getByTestId(tid.machineEmptyDownloadDesktop))
+      expect(trackSpy).toHaveBeenCalledWith({
+        kind: "interaction",
+        name: "empty_state.cta_click",
+        surface: "machines",
+        target: "empty_desktop.connect_machine",
+      })
+      expect(trackSpy).toHaveBeenCalledWith({
+        kind: "interaction",
+        name: "empty_state.cta_click",
+        surface: "machines",
+        target: "empty_desktop.download_desktop",
+      })
+      emptyDesk.unmount()
+
+      // Hidden when bots exist, when unhydrated, or when a healthy runtime is present.
+      mocks.machines.current = [
+        machine({ id: "machine-1", status: "online", availableRuntimes: [] }),
+      ]
+      mocks.bots.current = [{ id: "bot-1", name: "Alli", machineId: "machine-1" }]
+      let hidden = render(React.createElement(MachineList))
+      expect(hidden.queryByTestId(tid.machinesNeedsAgentStrip)).toBeNull()
+      expect(hidden.getByTestId("machine-row-machine-1")).toHaveAttribute(
+        "data-suppress-empty-notice",
+        "false",
+      )
+      hidden.unmount()
+
+      mocks.bots.current = []
+      mocks.machines.current = [
+        machine({ id: "machine-1", status: "online", availableRuntimes: undefined }),
+      ]
+      hidden = render(React.createElement(MachineList))
+      expect(hidden.queryByTestId(tid.machinesNeedsAgentStrip)).toBeNull()
+      hidden.unmount()
+    } finally {
+      trackSpy.mockRestore()
+    }
   })
 })

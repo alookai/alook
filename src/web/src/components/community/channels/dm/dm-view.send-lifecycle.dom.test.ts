@@ -33,7 +33,10 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock("@/lib/api/client", () => ({ apiFetch: mocks.api, toastApiError: vi.fn() }))
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => mocks.breakpoint }))
-vi.mock("@/contexts/community/current-user", () => ({ useCurrentUser: () => ({ id: "u_me", name: "Me", avatar: "M" }) }))
+vi.mock("@/contexts/community/current-user", () => ({
+  useCurrentUser: () => ({ id: "u_me", name: "Me", avatar: "M" }),
+  useOptionalCurrentUserId: () => "u_me",
+}))
 vi.mock("@/hooks/community/use-dms", () => ({ useDms: () => ({ dms: mocks.identity ? ["dm_1", "dm_2"].map(id => ({ id, userId: "peer", name: mocks.identityName, avatar: "P" })) : [], isLoading: mocks.dmsLoading, isFetching: mocks.dmsLoading, isError: mocks.identityError, isSuccess: mocks.identitySettled, refetch: vi.fn() }) }))
 vi.mock("@/hooks/community/use-friends", () => ({
   useFriends: () => ({

@@ -18,6 +18,10 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Avatar } from "../../community-avatar"
 import { GroupDmAvatar } from "../../group-dm-avatar"
 import { useInboxCardScrollMemory } from "@/hooks/community/use-inbox-card-scroll-memory"
+import {
+  useTrackEmptyStateShown,
+  type EmptyStateVariantMap,
+} from "@/hooks/community/use-empty-state-telemetry"
 import { CommunityNavigationLink } from "../community-navigation-link"
 import { dmHref } from "@/lib/community/navigation/community-route"
 import type { InboxPinnedDm } from "@/lib/community/models/inbox"
@@ -70,11 +74,14 @@ export function InboxEmptyCard({
   icon: Icon,
   label,
   description,
+  telemetryVariant,
 }: {
   icon: typeof Inbox
   label: string
   description: string
+  telemetryVariant?: EmptyStateVariantMap["inbox"]
 }) {
+  useTrackEmptyStateShown("inbox", telemetryVariant, telemetryVariant !== undefined)
   return (
     <InboxSingleDeckFrame>
       <div
@@ -225,6 +232,7 @@ export function InboxPinnedTab({
             icon={Pin}
             label={community_shell_inbox_no_pinned_chats()}
             description={community_shell_inbox_no_pinned_chats_desc()}
+            telemetryVariant="pinned_empty"
           />
         )
       ) : (

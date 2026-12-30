@@ -151,7 +151,8 @@ describe("OpenArtifactSheet", () => {
       }),
     )
 
-    renderCommunity(<OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />)
+    const onOpenChange = vi.fn()
+    renderCommunity(<OpenArtifactSheet page={samplePage} open onOpenChange={onOpenChange} />)
 
     const blocked = await waitFor(() => {
       const el = screen.getByTestId(tid.openArtifactStatus)
@@ -160,6 +161,8 @@ describe("OpenArtifactSheet", () => {
     })
     expect(blocked.querySelector('[data-slot="empty-state-icon"]')).not.toBeNull()
     expect(screen.queryByTestId(tid.openArtifactFrame)).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Close" }))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
   it("renders dedicated revoked UI on 404 without mounting an iframe", async () => {

@@ -161,7 +161,11 @@ vi.mock("@/stores/community", async (importOriginal) => ({
   useUiHandlers: () => ({ replacePath: mocks.replacePath }),
 }))
 
-import { DesktopOnboardingDialog, DesktopOnboardingPrompt } from "./desktop-onboarding-dialog"
+import {
+  AgentInstallDialog,
+  DesktopOnboardingDialog,
+  DesktopOnboardingPrompt,
+} from "./desktop-onboarding-dialog"
 import { useDesktopOnboarding } from "@/hooks/community/use-desktop-onboarding"
 
 function wrap(
@@ -1372,5 +1376,120 @@ describe("DesktopOnboardingPrompt", () => {
       else delete (AbortSignal as unknown as Record<string, unknown>).timeout
       trackSpy.mockRestore()
     }
+  })
+})
+
+describe("AgentInstallDialog", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.tauri = true
+    mocks.desktop = true
+    mocks.reprobeLocalBridgeRuntimes.mockResolvedValue({
+      ok: true,
+      healthyCount: 0,
+      changed: false,
+      unsupported: false,
+    })
+    mocks.isLocalBridgeReprobeUnsupported.mockReturnValue(false)
+  })
+
+  it("opens on Step 2 with initialAgentId, supports Back to Step 1, and closes on healthy Refresh", async () => {
+    const onOpenChange = vi.fn()
+    const targetMachine = machineResourceFixture({
+      id: "m-win",
+      status: "online",
+      platform: "win32",
+      availableRuntimes: [],
+    })
+    const onRefreshMachines = vi
+      .fn()
+      .mockResolvedValueOnce([targetMachine])
+      .mockResolvedValueOnce([
+        {
+          ...targetMachine,
+          availableRuntimes: [{ id: "claude", status: "healthy" }],
+        },
+      ])
+
+    const view = render(
+      <AgentInstallDialog
+        open
+        initialAgentId="claude"
+        machines={[targetMachine]}
+        onOpenChange={onOpenChange}
+        onRefreshMachines={onRefreshMachines}
+      />,
+    )
+
+    expect(screen.getByRole("heading", { name: "Install Claude Code" })).toBeInTheDocument()
+    expect(screen.getByText(/irm https:\/\/claude\.ai\/install\.ps1/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "Back" }))
+    expect(screen.getByRole("heading", { name: "Pick an agent" })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId(tid.desktopOnboardingInstallCard("cursor")))
+    expect(screen.getByRole("heading", { name: "Install Cursor" })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId(tid.desktopOnboardingRefresh))
+    await waitFor(() => {
+      expect(screen.getByText(/No ready agents found yet/i)).toBeInTheDocument()
+    })
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+
+    fireEvent.click(screen.getByTestId(tid.desktopOnboardingRefresh))
+    await waitFor(() => {
+      expect(onOpenChange).toHaveBeenCalledWith(false)
+    })
+    view.unmount()
+
+    // Handles linux/darwin platforms and refresh error gracefully.
+    const linuxMachine = machineResourceFixture({
+      id: "m-linux",
+      status: "online",
+      platform: "linux",
+      availableRuntimes: [],
+    })
+    mocks.reprobeLocalBridgeRuntimes.mockResolvedValueOnce({
+      ok: true,
+      healthyCount: 0,
+      changed: false,
+      unsupported: true,
+    })
+    const failRefresh = vi.fn().mockRejectedValueOnce(new Error("network"))
+    const linuxView = render(
+      <AgentInstallDialog
+        open
+        initialAgentId="opencode"
+        machines={[linuxMachine]}
+        onOpenChange={onOpenChange}
+        onRefreshMachines={failRefresh}
+      />,
+    )
+    expect(screen.getByText(/curl -fsSL https:\/\/opencode\.ai\/install/)).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId(tid.desktopOnboardingRefresh))
+    await waitFor(() => {
+      expect(screen.getByText(/No ready agents found yet/i)).toBeInTheDocument()
+    })
+    linuxView.unmount()
+
+    const darwinMachine = machineResourceFixture({
+      id: "m-mac",
+      status: "online",
+      platform: "darwin",
+      availableRuntimes: [],
+    })
+    const darwinView = render(
+      <AgentInstallDialog
+        open
+        initialAgentId="claude"
+        machines={[darwinMachine]}
+        onOpenChange={onOpenChange}
+      />,
+    )
+    expect(screen.getByText(/curl -fsSL https:\/\/claude\.ai\/install\.sh/)).toBeInTheDocument()
+    darwinView.rerender(
+      <AgentInstallDialog open initialAgentId="claude" machines={[]} onOpenChange={onOpenChange} />,
+    )
+    darwinView.unmount()
   })
 })

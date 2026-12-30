@@ -22,11 +22,15 @@ const EditBotSheet = createPreloadableLazy(
 const BotWebhooksSheet = createPreloadableLazy(
   () => import("./bot-webhooks-sheet").then((m) => m.BotWebhooksSheet),
 ).Component
+const AgentInstallDialog = createPreloadableLazy(
+  () => import("../shell/desktop-onboarding-dialog").then((m) => m.AgentInstallDialog),
+).Component
 Object.assign(AgentHelpGallery, { displayName: "AgentHelpGallery" })
 Object.assign(BotRolesDialog, { displayName: "BotRolesDialog" })
 Object.assign(CreateBotSheet, { displayName: "CreateBotSheet" })
 Object.assign(EditBotSheet, { displayName: "EditBotSheet" })
 Object.assign(BotWebhooksSheet, { displayName: "BotWebhooksSheet" })
+Object.assign(AgentInstallDialog, { displayName: "AgentInstallDialog" })
 
 import { BotMembershipsSheet } from "./bot-memberships-sheet"
 import { BotActivityModal } from "./bot-activity-dialog"
@@ -57,6 +61,19 @@ export function renderBotListOverlaySlots(
         hasOnlineMachine={controller.machines.some((machine) => isPresenceOnline(machine.status))}
         onPickRole={(id) => controller.openCreateWithTemplate?.(id)}
         onStartBlank={() => controller.openCreateWithTemplate?.(null)}
+      />
+    ) : null,
+    installAgent: controller.setInstallAgentOpen ? (
+      <AgentInstallDialog
+        loadControl={overlayLoad(
+          () => controller.setInstallAgentOpen?.(false),
+          Boolean(controller.installAgentOpen),
+        )}
+        open={Boolean(controller.installAgentOpen)}
+        onOpenChange={controller.setInstallAgentOpen}
+        initialAgentId={controller.installAgentId ?? null}
+        machines={controller.machines}
+        onRefreshMachines={controller.refreshMachinesForInstall}
       />
     ) : null,
     help: (

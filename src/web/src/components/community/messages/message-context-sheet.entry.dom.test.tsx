@@ -66,7 +66,10 @@ vi.mock("@/hooks/community/mutations", () => ({
   useToggleMark: () => vi.fn(), useToggleReactionApi: () => vi.fn(), useAddReactionApi: () => vi.fn(),
 }))
 vi.mock("@/stores/community", async original => ({ ...await original<typeof import("@/stores/community")>(), useUiHandlers: () => ({}) }))
-vi.mock("@/contexts/community/current-user", () => ({ useCurrentUser: () => ({ id: "viewer" }) }))
+vi.mock("@/contexts/community/current-user", () => ({
+  useCurrentUser: () => ({ id: "viewer" }),
+  useOptionalCurrentUserId: () => "viewer",
+}))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), useParams: () => ({}) }))
 
 import { MessageContextSheet } from "./message-context-sheet"

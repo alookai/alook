@@ -10,6 +10,10 @@ import { AlertCircle, Lock, Maximize, Minimize, RefreshCw, XIcon } from "@/compo
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import type { PageViewerErrorKind } from "@/lib/community/media/open-artifact"
+import {
+  trackEmptyStateCtaClick,
+  useTrackEmptyStateShown,
+} from "@/hooks/community/use-empty-state-telemetry"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 
@@ -67,6 +71,8 @@ export function ArtifactErrorState({
   onRetry: () => void
   onClose?: () => void
 }) {
+  const telemetryVariant = error.kind === "revoked" ? "artifact_revoked" : "artifact_error"
+  useTrackEmptyStateShown("pages", telemetryVariant, true)
   return (
     <div role="alert" data-testid={error.kind === "revoked" ? tid.openArtifactRevoked : tid.openArtifactStatus} className="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-12 text-center">
       <div className="flex flex-col items-center gap-3">
@@ -78,13 +84,29 @@ export function ArtifactErrorState({
       </div>
       <div className="flex items-center gap-2">
         {error.retryable && (
-          <Button type="button" variant="outline" data-testid={tid.openArtifactRetry} onClick={onRetry} className="gap-1.5">
+          <Button
+            type="button"
+            variant="outline"
+            data-testid={tid.openArtifactRetry}
+            onClick={() => {
+              trackEmptyStateCtaClick("pages", telemetryVariant, "retry")
+              onRetry()
+            }}
+            className="gap-1.5"
+          >
             <RefreshCw className="size-3.5" aria-hidden="true" />
             <span>{common_action_retry()}</span>
           </Button>
         )}
         {onClose ? (
-          <Button type="button" variant="outline" onClick={onClose}>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              trackEmptyStateCtaClick("pages", telemetryVariant, "close")
+              onClose()
+            }}
+          >
             {community_bots_tasks_close_tooltip()}
           </Button>
         ) : null}

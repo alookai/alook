@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: "viewer", name: "Viewer", avatar: null }),
+  useOptionalCurrentUserId: () => "viewer",
 }))
 vi.mock("@/contexts/community/module-route", () => ({
   useCommunityRouter: () => ({ push: mocks.push, replace: vi.fn() }),
