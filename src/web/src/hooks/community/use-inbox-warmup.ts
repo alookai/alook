@@ -28,9 +28,21 @@ function prefetchInboxUnreadTargets(queryClient: QueryClient, targets: readonly 
   const wsState = registry.runtime.ws.get()
   if (wsState.profileViewerId !== registry.accountId) return
 
+  const currentChannelId = registry.runtime.ui.get().currentChannelId
+
   for (const target of targets) {
+    if (currentChannelId === target.channelId) continue
     if (!communityScopeAllowsAccess(wsState, { channelId: target.channelId, serverId: target.serverId })) continue
     if ((registry.collections.readStates.get(target.channelId)?.lastReadSeq ?? 0) >= target.throughSeq) continue
+    const entryKey = communityKeys.conversationEntries(target.channelId)
+    if (
+      queryClient
+        .getQueryCache()
+        .findAll({ queryKey: entryKey })
+        .some((entry) => entry.isActive() || entry.state.fetchStatus === "fetching")
+    ) {
+      continue
+    }
     const channelKey = communityKeys.channelMessages(target.channelId)
     if (queryClient.getQueryCache().findAll({ queryKey: channelKey }).some((entry) => entry.isActive())) {
       continue

@@ -295,11 +295,11 @@ describe("UserBar Inbox switching", () => {
     render(createElement(Harness))
     const trigger = screen.getByTestId(tid.inboxTrigger)
     await user.click(trigger)
-    expect(screen.getByRole("dialog", { name: "Inbox" })).toHaveFocus()
+    await vi.waitFor(() => expect(screen.getByRole("dialog", { name: "Inbox" })).toHaveFocus())
     await user.click(screen.getByRole("button", { name: /^User$/ }))
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: /^User$/ }))
-    expect(screen.getByRole("dialog", { name: "Your profile" })).toHaveFocus()
+    await vi.waitFor(() => expect(screen.getByRole("dialog", { name: "Your profile" })).toHaveFocus())
     const nameTrigger = screen.getByRole("button", { name: /^User$/ })
     if (hideName) nameTrigger.style.display = "none"
     await user.keyboard("{Escape}")

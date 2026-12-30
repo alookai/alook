@@ -5,6 +5,7 @@ import { tid } from "@/lib/community/testids"
 
 const positionerPropsSpy = vi.fn()
 const popoverPropsSpy = vi.fn()
+const popupPropsSpy = vi.fn()
 
 vi.mock("@/components/ui/popover", () => ({
   Popover: ({ children, ...props }: { children: ReactNode } & Record<string, unknown>) => {
@@ -16,9 +17,10 @@ vi.mock("@/components/ui/popover", () => ({
     positionerPropsSpy(props)
     return createElement("div", null, children)
   },
-  PopoverPopup: forwardRef<HTMLDivElement, { children: ReactNode; className?: string }>(
-    function MockPopoverPopup({ children, className }, ref) {
-      return createElement("div", { ref, className }, children)
+  PopoverPopup: forwardRef<HTMLDivElement, { children?: ReactNode; className?: string; [key: string]: unknown }>(
+    function MockPopoverPopup({ children, className, ...props }, ref) {
+      popupPropsSpy(props)
+      return createElement("div", { ref, className }, children as ReactNode)
     },
   ),
 }))
@@ -42,20 +44,29 @@ describe("UserBarPopover", () => {
       sideOffset: 8,
       collisionPadding: 8,
       sticky: true,
+      trackAvailableSize: false,
+      trackAnchorAncestors: false,
       collisionAvoidance: { side: "shift", align: "shift", fallbackAxisSide: "none" },
     }))
     const inboxPopup = document.querySelector("[data-testid='inbox-body']")?.parentElement?.parentElement
     expect(inboxPopup?.className).toContain("w-146")
     expect(inboxPopup?.className).toContain("pointer-events-none")
 
+    const onInitialFocus = vi.fn()
+    popupPropsSpy.mockClear()
     const profileView = render(
-      <UserBarPopover anchor={anchor} onDismiss={vi.fn()} onEscape={vi.fn()}>
-        <div data-testid="profile-body">Profile</div>
+      <UserBarPopover anchor={anchor} onDismiss={vi.fn()} onEscape={vi.fn()} onInitialFocus={onInitialFocus}>
+        <div data-testid={tid.userBarExtension}>
+          <div data-testid="profile-body">Profile</div>
+        </div>
       </UserBarPopover>,
     )
-    const profilePopup = profileView.getByTestId("profile-body").parentElement?.parentElement
+    const profilePopup = profileView.getByTestId("profile-body").parentElement?.parentElement?.parentElement
     expect(profilePopup?.className).toContain("w-80")
     expect(profilePopup?.className).not.toContain("w-146")
+    const initialFocus = popupPropsSpy.mock.calls.at(-1)?.[0].initialFocus as () => HTMLElement | false
+    expect(initialFocus()).toBe(profileView.getByTestId(tid.userBarExtension))
+    expect(onInitialFocus).toHaveBeenCalledOnce()
     profileView.unmount()
   })
 

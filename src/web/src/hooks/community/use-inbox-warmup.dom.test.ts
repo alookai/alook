@@ -254,4 +254,58 @@ describe("useInboxWarmup", () => {
       owner.client.clear()
     }
   })
+
+  it("skips unread message prefetch for the active currentChannelId or any in-flight conversation entry query", async () => {
+    const owner = await createCommunityQueryOwner("u_me")
+    owner.registry.runtime.ws.actions.activateProfileAccount("u_me")
+    owner.registry.runtime.ws.actions.grantServerAccess("srv-1")
+    ingestReadStateSnapshot(owner.registry, { revision: 3, readStates: [] })
+
+    owner.registry.runtime.ui.actions.setCurrentChannelId("ch-current")
+
+    let resolveEntry!: (value: unknown) => void
+    const entryPromise = new Promise((resolve) => { resolveEntry = resolve })
+    void owner.client.query({
+      queryKey: communityKeys.conversationEntry("ch-entry-fetching", { preferTail: true }),
+      queryFn: () => entryPromise,
+    }).catch(() => undefined)
+
+    const freshMsg = messageResourceFixture({ id: "m-20", channelId: "ch-other", seq: 20, content: "ok" })
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith("/api/community/channels/ch-other/messages")) {
+        return { messages: [freshMsg], profiles: messageProfilesFixture([freshMsg]), hasMore: false }
+      }
+      throw new Error(`Unexpected fetch ${path}`)
+    })
+
+    const targets = [
+      { channelId: "ch-current", throughSeq: 10, serverId: "srv-1" },
+      { channelId: "ch-entry-fetching", throughSeq: 10, serverId: "srv-1" },
+      { channelId: "ch-other", throughSeq: 20, serverId: "srv-1" },
+    ]
+    const Wrapper = ({ children }: PropsWithChildren) =>
+      createElement(
+        QueryClientProvider,
+        { client: owner.client },
+        createElement(CommunityDbProvider, { registry: owner.registry }, children),
+      )
+    const hook = renderHook(() => useInboxWarmup(owner.client, targets, vi.fn()), { wrapper: Wrapper })
+    try {
+      await act(async () => {
+        hook.result.current()
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(apiFetchMock).toHaveBeenCalledTimes(1)
+      expect(apiFetchMock).toHaveBeenCalledWith(
+        expect.stringMatching(/^\/api\/community\/channels\/ch-other\/messages/),
+        expect.anything(),
+      )
+    } finally {
+      resolveEntry({})
+      hook.unmount()
+      await owner.client.cancelQueries()
+      await owner.registry.cleanup()
+      owner.client.clear()
+    }
+  })
 })

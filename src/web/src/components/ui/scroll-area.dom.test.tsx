@@ -886,6 +886,68 @@ describe("ScrollArea", () => {
     view.unmount()
   })
 
+  it("flushes the rAF batch once via post-layout ResizeObserver and cancels the fallback timer", async () => {
+    vi.useFakeTimers()
+    let disconnectedRootObservers = 0
+    const rootCallbacks: ResizeObserverCallback[] = []
+    vi.stubGlobal("ResizeObserver", class {
+      private readonly cb: ResizeObserverCallback
+      private observingRoot = false
+      constructor(cb: ResizeObserverCallback) { this.cb = cb }
+      observe(target: Element) {
+        if (target === document.documentElement) {
+          this.observingRoot = true
+          rootCallbacks.push(this.cb)
+        }
+      }
+      disconnect() {
+        if (this.observingRoot) disconnectedRootObservers += 1
+      }
+      unobserve() {}
+    })
+
+    let reads = 0
+    const view = render(
+      <ScrollArea className="h-50 w-40" viewportProps={{ "data-testid": "ro-flush-vp" }}>
+        <div>Body</div>
+      </ScrollArea>,
+    )
+    const vp = view.getByTestId("ro-flush-vp")
+    const root = vp.closest('[data-slot="scroll-area"]')!
+    defineViewportSize(vp, {
+      scrollHeight: () => {
+        reads += 1
+        return 800
+      },
+    })
+
+    const rafQueue: FrameRequestCallback[] = []
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
+
+    await act(async () => {
+      vp.scrollTop = 40
+      fireEvent.scroll(vp)
+      while (rafQueue.length > 0) rafQueue.shift()!(16)
+    })
+    expect(reads).toBe(0)
+    expect(rootCallbacks).toHaveLength(1)
+
+    // Delivering the post-layout ResizeObserver flushes once and cancels setTimeout(0).
+    await act(async () => {
+      rootCallbacks[0]!([], {} as ResizeObserver)
+      rootCallbacks[0]!([], {} as ResizeObserver)
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(reads).toBe(1)
+    expect(disconnectedRootObservers).toBe(1)
+    expect(root).toHaveAttribute("data-overflow-y-start")
+    view.unmount()
+  })
+
   it("subtracts vertical and horizontal track padding and border from thumb geometry, drag travel, and track clicks", async () => {
     const view = render(
       <ScrollAreaRoot className="h-50 w-50">

@@ -213,14 +213,32 @@ function armScrollAreaFrameFlush() {
   scrollAreaRafId = requestAnimationFrame(() => {
     scrollAreaRafId = null
     if (pendingScrollAreaRafTasks.size === 0) return
-    // Snapshot Frame-N tasks before yielding via setTimeout(0) so React's
-    // MessageChannel commits + Chromium's paint finish before reading scrollHeight,
-    // without blocking Frame N+1 promotions in the same rAF turn.
+    // Snapshot Frame-N tasks so Frame N+1 promotions stay isolated, then flush
+    // via a one-shot post-layout ResizeObserver (runs right after Blink's normal
+    // UpdateStyleAndLayout in the same frame -> 0 forced layout) with a
+    // setTimeout(0) fallback when ResizeObserver does not auto-deliver.
     const tasks = Array.from(pendingScrollAreaRafTasks)
     pendingScrollAreaRafTasks.clear()
-    setTimeout(() => {
+    let settled = false
+    let postLayoutObserver: ResizeObserver | null = null
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null
+    const flush = () => {
+      if (settled) return
+      settled = true
+      postLayoutObserver?.disconnect()
+      postLayoutObserver = null
+      if (fallbackTimer !== null) {
+        clearTimeout(fallbackTimer)
+        fallbackTimer = null
+      }
       flushScrollAreaTaskBatch(tasks)
-    }, 0)
+    }
+    const rootEl = typeof document !== "undefined" ? document.documentElement : null
+    if (typeof ResizeObserver === "function" && rootEl) {
+      postLayoutObserver = new ResizeObserver(flush)
+      postLayoutObserver.observe(rootEl)
+    }
+    fallbackTimer = setTimeout(flush, 0)
   })
 }
 

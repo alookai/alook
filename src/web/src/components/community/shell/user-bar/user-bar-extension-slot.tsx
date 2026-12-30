@@ -130,10 +130,10 @@ export function UserBarExtensionSlot({
   }, [active, dismissSuspended, interactive, onDismiss, onDismissOutside])
 
   useEffect(() => {
-    if ((!interactive && presentation === "slot") || !focusOnOpen) return
+    if (!interactive || !focusOnOpen) return
     ref.current?.focus({ preventScroll: true })
     onInitialFocus?.()
-  }, [active, interactive, presentation, focusOnOpen, onInitialFocus])
+  }, [active, interactive, focusOnOpen, onInitialFocus])
 
   const title = active === "inbox" ? "Inbox" : "Your profile"
 

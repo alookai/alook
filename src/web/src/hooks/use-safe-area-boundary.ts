@@ -1,6 +1,6 @@
 "use client"
 
-import { useSyncExternalStore } from "react"
+import { useEffect, useSyncExternalStore } from "react"
 
 const SAFE_BOUNDS_SELECTOR = '[data-slot="app-safe-bounds"]'
 
@@ -170,6 +170,67 @@ function getSnapshot(): DOMRect | undefined {
 
 const getServerSnapshot = (): DOMRect | undefined => undefined
 const noopSubscribe = () => () => {}
+
+function warmSafeAreaBoundaryNow(): void {
+  if (attached || cachedRect !== undefined || typeof document === "undefined") return
+  const next = measureAndUpdate(false)
+  if (next !== undefined) {
+    attachPassiveInvalidation()
+  }
+}
+
+export function useWarmSafeAreaBoundary(): void {
+  useEffect(() => {
+    if (attached || cachedRect !== undefined || typeof window === "undefined") return
+    let settled = false
+    let observer: ResizeObserver | null = null
+    let rafId: number | null = null
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null
+
+    const cleanup = () => {
+      observer?.disconnect()
+      observer = null
+      if (rafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(rafId)
+        rafId = null
+      }
+      if (fallbackTimer !== null) {
+        clearTimeout(fallbackTimer)
+        fallbackTimer = null
+      }
+    }
+
+    const finish = () => {
+      if (settled) return
+      settled = true
+      cleanup()
+      warmSafeAreaBoundaryNow()
+    }
+
+    const schedulePostLayout = () => {
+      rafId = null
+      if (settled) return
+      const element = resolveSafeBoundsElement()
+      if (!element) return
+      if (typeof ResizeObserver === "function") {
+        observer = new ResizeObserver(finish)
+        observer.observe(element)
+      }
+      fallbackTimer = setTimeout(finish, 0)
+    }
+
+    if (typeof requestAnimationFrame === "function") {
+      rafId = requestAnimationFrame(schedulePostLayout)
+    } else {
+      fallbackTimer = setTimeout(finish, 0)
+    }
+
+    return () => {
+      settled = true
+      cleanup()
+    }
+  }, [])
+}
 
 export function useSafeAreaBoundary(enabled = true): DOMRect | undefined {
   return useSyncExternalStore(
