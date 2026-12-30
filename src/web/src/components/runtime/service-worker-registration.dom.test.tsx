@@ -16,7 +16,11 @@ import {
   requestBusinessSchemaUpdate,
   resetBusinessSchemaLifecycleForTests,
 } from "@/lib/business-schema-lifecycle"
-import { armPushActivationLock, releasePushActivationLock } from "@/lib/service-worker/auto-reload-guard"
+import {
+  armPushActivationLock,
+  notifyAutoReloadBlockerChanged,
+  releasePushActivationLock,
+} from "@/lib/service-worker/auto-reload-guard"
 import { hasNativeBackOwner, requestNativeBack } from "@/components/ui/native-back-layer"
 
 beforeAll(async () => {
@@ -50,6 +54,7 @@ function onTestCleanup(fn: () => void) {
 afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()!()
   resetBusinessSchemaLifecycleForTests()
+  Reflect.deleteProperty(window, "__ALOOK_SW_DEBUG__")
   vi.useRealTimers()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
@@ -1728,9 +1733,16 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       expect(replace).toHaveBeenCalledExactlyOnceWith(APP_URL)
       expect(readSwDebug()?.handoverEscalated).toBe(1)
     })
+    expect((window as Window & { __ALOOK_SW_DEBUG__?: unknown }).__ALOOK_SW_DEBUG__).toBeUndefined()
 
-    // (b) Dirty draft, hidden visibility, controllerchange, and unmount cancel deferred handover even after lock releases
-    for (const guardMode of ["dirty", "hidden", "controllerchange", "unmount"] as const) {
+    // (b) Dirty draft, hidden, controllerchange, updatefound, and unmount cancel deferred handover
+    for (const guardMode of [
+      "dirty-ttl",
+      "hidden",
+      "controllerchange",
+      "updatefound",
+      "unmount",
+    ] as const) {
       sessionStorage.clear()
       releasePushActivationLock()
       let dirty = false
@@ -1747,13 +1759,20 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
         await advance(500)
         expect(regCase.unregister, guardMode).not.toHaveBeenCalled()
 
-        if (guardMode === "dirty") {
+        if (guardMode === "dirty-ttl") {
           dirty = true
+          // Stay dirty past the 3s deferral TTL; cleaning up later must NOT reload active user
+          await advance(3_100)
+          dirty = false
+          notifyAutoReloadBlockerChanged()
         } else if (guardMode === "hidden") {
           vis.set("hidden")
           await dispatch(document, "visibilitychange")
         } else if (guardMode === "controllerchange") {
           await dispatch(container, "controllerchange")
+        } else if (guardMode === "updatefound") {
+          regCase.installing = makeFakeWorker("installing")
+          await dispatch(regCase, "updatefound")
         } else {
           view.unmount()
         }
@@ -1767,5 +1786,40 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
         if (guardMode !== "unmount") view.unmount()
       }
     }
+
+    // (c) Non-stale controller does NOT defer handover even while dirty/locked
+    sessionStorage.clear()
+    useCleanProbe(() => false)
+    const freshController = makeFakeWorker("activated", { buildId: WEB_BUILD_ID })
+    const waitingWorker = makeFakeWorker("installed")
+    const freshReg = makeFakeRegistration({ active: freshController, waiting: waitingWorker })
+    stubSwNavigator(freshReg, { controller: freshController })
+    await withMounted(<ServiceWorkerRegistration />, async () => {
+      await advance(6_500)
+      const debug = (
+        window as Window & { __ALOOK_SW_DEBUG__?: { handoverDeferred: number } }
+      ).__ALOOK_SW_DEBUG__
+      expect(debug?.handoverDeferred).toBe(0)
+      expect(freshReg.unregister).not.toHaveBeenCalled()
+    })
+
+    // (d) Rejected force-register update() records update_rejected without bumping timeouts
+    sessionStorage.clear()
+    useCleanProbe(() => true)
+    const rejectedReg = makeFakeRegistration({
+      update: vi.fn(async () => {
+        throw new Error("network rejected")
+      }),
+    })
+    stubLocation(upgradeUrl())
+    stubSwNavigator(rejectedReg)
+    await withMounted(<ServiceWorkerRegistration />, async () => {
+      await advance(100)
+      const debug = (
+        window as Window & { __ALOOK_SW_DEBUG__?: { lastStage: string; timeouts: number } }
+      ).__ALOOK_SW_DEBUG__
+      expect(debug?.lastStage).toBe("update_rejected")
+      expect(debug?.timeouts).toBe(0)
+    })
   })
 })
