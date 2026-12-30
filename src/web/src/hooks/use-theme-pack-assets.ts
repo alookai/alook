@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useSyncExternalStore } from "react"
-import type { ThemePackId } from "@/lib/theme/registry-core"
+import type { AnyThemePackId } from "@/lib/theme/pack-contract"
 import {
   ensureThemePackLoaded,
   getLoadedThemePackBundle,
@@ -24,7 +24,7 @@ export function useThemePackLoadVersion(): number {
 }
 
 export function useEnsureThemePack(
-  packId: ThemePackId | null | undefined,
+  packId: AnyThemePackId | null | undefined,
 ): ThemePackRuntimeBundle | null {
   useThemePackLoadVersion()
   const loaded = packId ? isThemePackLoaded(packId) : true

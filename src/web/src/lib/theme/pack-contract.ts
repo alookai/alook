@@ -8,9 +8,11 @@ import {
   type ServerThemeSurfaceConfig,
   type ServerThemeTokenOverrides,
 } from "@alook/shared/server-theme"
+import type { PartnerThemeCatalogEntry } from "@alook/shared/partner-theme-pack"
 import {
   DEFAULT_THEME_PACK_ID,
   getThemePack,
+  isThemePackId,
   type ThemeMode,
   type ThemePackId,
 } from "./registry"
@@ -23,7 +25,13 @@ import {
   type PersonalPalettePresetId,
   type PersonalStylePack,
 } from "./registry-core"
-import { getLoadedThemePackBodyClass, isThemePackLoaded } from "./pack-registry-runtime"
+import {
+  getDynamicPartnerThemePack,
+  getLoadedThemePackBodyClass,
+  isThemePackLoaded,
+} from "./pack-registry-runtime"
+
+export type AnyThemePackId = ThemePackId | (string & {})
 
 export const THEME_SCOPE_MODE_ATTR = "data-theme-mode"
 export { THEME_PORTAL_HOST_ATTR }
@@ -67,7 +75,7 @@ export interface ThemePackCustomizability {
 
 export interface ResolvedThemeScope {
   readonly scopeId: string
-  readonly packId: ThemePackId
+  readonly packId: AnyThemePackId
   readonly mode: ThemeMode
   readonly stylePack?: PersonalStylePack
   readonly preset?: PersonalPalettePresetId
@@ -75,7 +83,7 @@ export interface ResolvedThemeScope {
   readonly inlineStyle?: Readonly<Record<string, string>>
   readonly revisionKey: string
   readonly degradedToAccentOnly?: boolean
-  readonly sourcePackId?: ThemePackId
+  readonly sourcePackId?: AnyThemePackId
 }
 
 const RADIUS_SCALE_VALUES = {
@@ -197,6 +205,25 @@ export function compileServerThemeConfig(
   )
 }
 
+function compileDynamicPartnerInlineStyle(
+  entry: PartnerThemeCatalogEntry,
+  mode: ThemeMode,
+): Record<string, string> | undefined {
+  const rawTokens = mode === "dark" ? entry.config.tokens.dark : entry.config.tokens.light
+  const vars: Record<string, string> = {}
+  for (const [key, value] of Object.entries(rawTokens)) {
+    if (
+      !key.startsWith("--")
+      || IMMUTABLE_THEME_TOKEN_SET.has(key)
+      || typeof value !== "string"
+    ) {
+      continue
+    }
+    vars[key] = value
+  }
+  return Object.keys(vars).length > 0 ? vars : undefined
+}
+
 export function createThemeScope({
   scopeId,
   packId,
@@ -208,28 +235,36 @@ export function createThemeScope({
   sourcePackId,
 }: {
   scopeId: string
-  packId: ThemePackId
+  packId: AnyThemePackId
   mode: ThemeMode
   stylePack?: PersonalStylePack
   preset?: PersonalPalettePresetId
   inlineStyle?: Readonly<Record<string, string>>
   degradedToAccentOnly?: boolean
-  sourcePackId?: ThemePackId
+  sourcePackId?: AnyThemePackId
 }): ResolvedThemeScope {
-  const loaded = isThemePackLoaded(packId)
+  const isBuiltin = isThemePackId(packId)
+  const dynamicEntry = isBuiltin ? null : getDynamicPartnerThemePack(packId)
+  const loaded = isBuiltin ? isThemePackLoaded(packId) : Boolean(dynamicEntry)
   const effectiveStylePack: PersonalStylePack =
     packId === DEFAULT_THEME_PACK_ID ? stylePack : DEFAULT_PERSONAL_STYLE_PACK
-  const className =
-    packId === DEFAULT_THEME_PACK_ID && effectiveStylePack === "clean-warm"
+  const className = !isBuiltin
+    ? ""
+    : packId === DEFAULT_THEME_PACK_ID && effectiveStylePack === "clean-warm"
       ? ""
       : getLoadedThemePackBodyClass(packId)
-  const effectiveInlineStyle = loaded
-    ? inlineStyle
-    : {
-      "--background": getThemePack(packId).startupBackground[mode],
-      "--sidebar": getThemePack(packId).startupBackground[mode],
-      ...inlineStyle,
-    }
+  const dynamicInlineStyle = dynamicEntry
+    ? compileDynamicPartnerInlineStyle(dynamicEntry, mode)
+    : undefined
+  const effectiveInlineStyle = dynamicInlineStyle
+    ? (inlineStyle ? { ...dynamicInlineStyle, ...inlineStyle } : dynamicInlineStyle)
+    : loaded
+      ? inlineStyle
+      : {
+        "--background": getThemePack(packId).startupBackground[mode],
+        "--sidebar": getThemePack(packId).startupBackground[mode],
+        ...inlineStyle,
+      }
   const styleSignature = effectiveInlineStyle
     ? Object.entries(effectiveInlineStyle)
       .sort(([a], [b]) => a.localeCompare(b))
@@ -237,6 +272,8 @@ export function createThemeScope({
       .join(";")
     : ""
   const degradedSuffix = degradedToAccentOnly ? `:degraded:${sourcePackId ?? ""}` : ""
+  const loadState = loaded ? "ready" : "loading"
+  const revPrefix = `${scopeId}:${packId}:${mode}:${effectiveStylePack}:${preset}`
   return {
     scopeId,
     packId,
@@ -245,7 +282,7 @@ export function createThemeScope({
     preset,
     className,
     inlineStyle: effectiveInlineStyle,
-    revisionKey: `${scopeId}:${packId}:${mode}:${effectiveStylePack}:${preset}:${loaded ? "ready" : "loading"}${degradedSuffix}:${styleSignature}`,
+    revisionKey: `${revPrefix}:${loadState}${degradedSuffix}:${styleSignature}`,
     ...(degradedToAccentOnly !== undefined ? { degradedToAccentOnly } : {}),
     ...(sourcePackId !== undefined ? { sourcePackId } : {}),
   }
@@ -254,7 +291,7 @@ export function createThemeScope({
 export function getThemeScopeDomProps(scope: ResolvedThemeScope): {
   className: string
   style?: CSSProperties
-  "data-alook-theme": ThemePackId
+  "data-alook-theme": AnyThemePackId
   "data-alook-style": PersonalStylePack
   "data-alook-preset": PersonalPalettePresetId
   "data-theme-mode": ThemeMode
