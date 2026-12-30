@@ -1052,9 +1052,18 @@ describe("createIdbPersister — validation cache and throttle flush", () => {
       expect(shouldPersistQuery(refKey, validData)).toBe(true)
       expect(spy).toHaveBeenCalledTimes(1)
 
+      // Cloned queryKey array with the same object reference populates byKey memo map and hits it.
+      const clonedRefKey = ["community", "channel-ref-pointers"]
+      expect(shouldPersistQuery(clonedRefKey, validData)).toBe(true)
+      expect(shouldPersistQuery(["community", "channel-ref-pointers"], validData)).toBe(true)
+      expect(spy).toHaveBeenCalledTimes(2)
+
+      // Non-object data falls through directly without touching WeakMap.
+      expect(shouldPersistQuery(refKey, null)).toBe(false)
+
       // A new object reference re-validates cleanly.
       expect(shouldPersistQuery(refKey, { ...validData })).toBe(true)
-      expect(spy).toHaveBeenCalledTimes(2)
+      expect(spy).toHaveBeenCalledTimes(4)
     } finally {
       spy.mockRestore()
     }

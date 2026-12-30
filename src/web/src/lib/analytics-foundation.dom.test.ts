@@ -880,6 +880,13 @@ describe("analytics-foundation client SDK", () => {
       expect(allEvents.some((e) => (
         e.name === "ui.span.paint_gpu" && e.surface === "account_switch.converge"
       ))).toBe(true)
+
+      // 3. In-memory reload handoff cleans sessionStorage immediately on claim
+      markAccountSwitchPending("reload")
+      expect(sessionStorage.getItem("alook:account-switch-started-at")).toMatch(/^\d+$/)
+      expect(claimAccountSwitchTimer("user_d")).toBeGreaterThan(0)
+      expect(sessionStorage.getItem("alook:account-switch-started-at")).toBeNull()
+      cancelAnalyticsTimer("account_switch.converge")
     } finally {
       vi.unstubAllGlobals()
       sessionStorage.clear()

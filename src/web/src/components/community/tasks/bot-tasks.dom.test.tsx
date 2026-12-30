@@ -3281,6 +3281,24 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       expect(events.some((e) => e.name === "ui.span.paint_gpu" && e.surface === "task_detail.load")).toBe(true)
       expect(JSON.stringify(events)).not.toContain("msg_span_1")
       view.unmount()
+
+      // Pointerdown triggers on MessageTaskPill and BotTasksOverview arm task_detail.load
+      const pillView = render(
+        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
+          <MessageTaskPill task={task} onClick={vi.fn()} />
+          <BotTasksOverview tasks={[task]} onSelectTask={vi.fn()} />
+        </CurrentUserProvider>,
+      )
+      fireEvent.pointerDown(pillView.getByTestId("message-task-pill-msg_span_1"))
+      fireEvent.click(pillView.getByTestId("overview-tab-active"))
+      fireEvent.pointerDown(pillView.getByTestId("overview-task-row-msg_span_1"))
+      pillView.unmount()
+
+      // Failed initial task detail fetch inside an active open timer reports error outcome cleanly
+      apiFetchMock.mockRejectedValueOnce(Object.assign(new Error("timeout"), { status: 504 }))
+      await expect(fetchBotTaskDetailPage("msg_span_1", null)).rejects.toThrow("timeout")
+      const errEvents = await analytics.flushAndRead()
+      expect(errEvents.some((e) => e.name === "task_detail.load" && e.outcome === "error")).toBe(true)
     } finally {
       analytics.restore()
     }
