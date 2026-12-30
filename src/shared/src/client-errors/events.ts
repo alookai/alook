@@ -423,6 +423,13 @@ export function toClientErrorWaeDataPoint(e: NormalizedClientErrorEvent): Client
       e.state?.notifOutcome ?? "",
     )
     point.doubles.push(e.state?.durationMs ?? 0)
+  } else if (e.kind === "native_boot_failed" || e.kind === "ui_retry" || e.kind === "boot_stall") {
+    const reason = e.state?.probeReason ?? e.state?.ipcFailureReason ?? ""
+    const stage = e.state?.stallStage ?? ""
+    const bootDetail = (stage && reason ? `${stage}:${reason}` : (reason || stage)).slice(0, 64)
+    if (bootDetail) {
+      point.blobs.push("", "", "", "", "", "", bootDetail)
+    }
   }
   return point
 }

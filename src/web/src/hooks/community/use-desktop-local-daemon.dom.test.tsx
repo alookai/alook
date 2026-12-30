@@ -37,6 +37,7 @@ import {
   DESKTOP_BOOT_PROBE_REASON_FALLBACK,
   DESKTOP_BOOT_PROBE_REASON_MAP,
   DESKTOP_BOOT_STALL_STAGES,
+  formatDesktopBootRetryMessage,
   LOCAL_BRIDGE_VERIFY_RETRY_DELAYS_MS,
   makeInitialLocalBootStage,
   normalizeDesktopBootProbeReason,
@@ -1300,7 +1301,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     expect(mocks.tauriInvoke).toHaveBeenCalledWith("desktop_runtime_boot_retry")
     expect(mocks.recordClientErrorBreadcrumb).toHaveBeenCalledWith("boot:retry")
     expect(mocks.reportClientError).toHaveBeenCalledWith(
-      "Desktop runtime boot retry",
+      "Desktop runtime boot retry (native_error)",
       bootTelemetryMatcher({ kind: "ui_retry", code: "ui_retry", force: true }),
     )
   })
@@ -2253,7 +2254,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
 
       await waitFor(() =>
         expect(mocks.reportClientError).toHaveBeenCalledWith(
-          "Desktop runtime boot retry",
+          "Desktop runtime boot retry (ipc_timeout)",
           bootTelemetryMatcher({
             kind: "ui_retry",
             code: "ui_retry",
@@ -2654,7 +2655,9 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
         if (parsed.ok) {
           expect(parsed.events[0]?.state?.probeReason).toBe(probeReason)
           const wae = toClientErrorWaeDataPoint(parsed.events[0]!)
-          expect(wae.blobs).toHaveLength(13)
+          expect(wae.blobs).toHaveLength(20)
+          expect(wae.blobs.slice(13, 19)).toEqual(["", "", "", "", "", ""])
+          expect(wae.blobs[19]).toBe(`local_discovery:${probeReason}`)
           expect(wae.doubles).toHaveLength(2)
         }
       }
@@ -2697,6 +2700,14 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
         localBlocking: null,
       }),
     ).toBeUndefined()
+    expect(formatDesktopBootRetryMessage(undefined)).toBe("Desktop runtime boot retry")
+    expect(formatDesktopBootRetryMessage({})).toBe("Desktop runtime boot retry")
+    expect(
+      formatDesktopBootRetryMessage({ probeReason: "bridge_unavailable", ipcFailureReason: "ipc_timeout" }),
+    ).toBe("Desktop runtime boot retry (bridge_unavailable)")
+    expect(formatDesktopBootRetryMessage({ ipcFailureReason: "ipc_timeout" })).toBe(
+      "Desktop runtime boot retry (ipc_timeout)",
+    )
   })
 
   it("emits 0-PII native_boot_failed telemetry across all 12 discovery_unknown branches with closed probeReason", async () => {
@@ -3642,6 +3653,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       waitForBatchCount,
       assertAllBatchesValid,
     }) => {
+      const retryFingerprints = new Set<string>()
       for (const item of cases) {
         expect(item.reason).toMatch(/^[a-z0-9_]{1,24}$/)
         resetCollectorCase()
@@ -3664,8 +3676,17 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
         expect(events[1]).toMatchObject({
           kind: "ui_retry",
           code: "ui_retry",
+          message: `Desktop runtime boot retry (${item.reason})`,
           state: expect.objectContaining({ probeReason: item.reason, stallStage: "bridge_verify" }),
         })
+        const parsedRetry = parseApiClientErrorBatch({ events: [events[1]] })
+        expect(parsedRetry.ok).toBe(true)
+        if (parsedRetry.ok) {
+          const wae = toClientErrorWaeDataPoint(parsedRetry.events[0]!)
+          expect(wae.blobs).toHaveLength(20)
+          expect(wae.blobs[19]).toBe(`bridge_verify:${item.reason}`)
+          retryFingerprints.add(wae.blobs[7]!)
+        }
         assertAllBatchesValid()
         for (const batch of capturedBatches) {
           const raw = JSON.stringify(batch)
@@ -3674,6 +3695,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
           expect(raw).not.toContain("cm_bob000001")
         }
       }
+      expect(retryFingerprints.size).toBe(cases.length)
     })
   })
 })

@@ -635,10 +635,12 @@ describe("@alook/shared/client-errors", () => {
 
     const point = toClientErrorWaeDataPoint(valid)
     expect(point.indexes[0]).toBe("desktop_macos:0.1.116:native_boot_failed")
-    expect(point.blobs).toHaveLength(13)
+    expect(point.blobs).toHaveLength(20)
     expect(point.blobs[5]).toBe("native_boot_failed")
     expect(point.blobs[6]).toBe("desktop_runtime_boot")
     expect(point.blobs[9]).toBe("ipc_timeout")
+    expect(point.blobs.slice(13, 19)).toEqual(["", "", "", "", "", ""])
+    expect(point.blobs[19]).toBe("ipc_timeout")
     expect(point.doubles).toEqual([1, 0])
 
     const poisoned = normalizeClientErrorEvent({
@@ -818,5 +820,140 @@ describe("@alook/shared/client-errors", () => {
       },
     })
     expect(poisoned.state).toBeUndefined()
+  })
+
+  it("writes zero-PII boot_detail to WAE blob20 without shifting blobs[0..12] and omits padding when empty", () => {
+    const discoveryUnknown = toClientErrorWaeDataPoint(
+      normalizeClientErrorEvent(
+        {
+          platform: "desktop_macos",
+          kind: "native_boot_failed",
+          appVersion: "26.12.3002",
+          webBuildId: "build-3002",
+          schemaVersion: 4,
+          surface: "/c",
+          boundary: "desktop_runtime_boot",
+          name: "Error",
+          code: "discovery_unknown",
+          message: "Desktop local daemon discovery unknown (bridge_unavailable)",
+          state: {
+            stallStage: "bridge_verify",
+            probeReason: "bridge_unavailable",
+          },
+        },
+        { browser: "wkwebview", os: "macos" },
+      ),
+    )
+    expect(discoveryUnknown.blobs).toHaveLength(20)
+    expect(discoveryUnknown.blobs.slice(0, 13)).toEqual([
+      "desktop_macos",
+      "26.12.3002",
+      "build-3002",
+      "4",
+      "/c",
+      "native_boot_failed",
+      "desktop_runtime_boot",
+      expect.stringMatching(/^fp_[0-9a-f]{16}$/),
+      "Error",
+      "discovery_unknown",
+      "",
+      "wkwebview",
+      "macos",
+    ])
+    expect(discoveryUnknown.blobs.slice(13, 19)).toEqual(["", "", "", "", "", ""])
+    expect(discoveryUnknown.blobs[19]).toBe("bridge_verify:bridge_unavailable")
+    expect(discoveryUnknown.doubles).toEqual([1, 0])
+
+    const uiRetryProbe = toClientErrorWaeDataPoint(
+      normalizeClientErrorEvent({
+        platform: "desktop_windows",
+        kind: "ui_retry",
+        appVersion: "26.12.3002",
+        surface: "/c",
+        boundary: "desktop_runtime_boot",
+        code: "ui_retry",
+        message: "Desktop runtime boot retry (bridge_unavailable)",
+        state: {
+          stallStage: "bridge_verify",
+          probeReason: "bridge_unavailable",
+          ipcFailureReason: "ipc_timeout",
+        },
+      }),
+    )
+    expect(uiRetryProbe.blobs).toHaveLength(20)
+    expect(uiRetryProbe.blobs.slice(13, 19)).toEqual(["", "", "", "", "", ""])
+    expect(uiRetryProbe.blobs[19]).toBe("bridge_verify:bridge_unavailable")
+
+    const uiRetryIpc = toClientErrorWaeDataPoint(
+      normalizeClientErrorEvent({
+        platform: "desktop_windows",
+        kind: "ui_retry",
+        appVersion: "26.12.3002",
+        surface: "/c",
+        boundary: "desktop_runtime_boot",
+        code: "ui_retry",
+        message: "Desktop runtime boot retry (ipc_timeout)",
+        state: {
+          stallStage: "boot_watchdog",
+          ipcFailureReason: "ipc_timeout",
+        },
+      }),
+    )
+    expect(uiRetryIpc.blobs).toHaveLength(20)
+    expect(uiRetryIpc.blobs[19]).toBe("boot_watchdog:ipc_timeout")
+
+    const bootStall = toClientErrorWaeDataPoint(
+      normalizeClientErrorEvent({
+        platform: "desktop_linux",
+        kind: "boot_stall",
+        appVersion: "26.12.3002",
+        surface: "/c",
+        boundary: "desktop_runtime_boot",
+        code: "boot_stall",
+        message: "Desktop boot stalled",
+        state: { stallStage: "auto_pair" },
+      }),
+    )
+    expect(bootStall.blobs).toHaveLength(20)
+    expect(bootStall.blobs.slice(13, 19)).toEqual(["", "", "", "", "", ""])
+    expect(bootStall.blobs[19]).toBe("auto_pair")
+
+    for (const kind of ["native_boot_failed", "ui_retry", "boot_stall"] as const) {
+      const noBootState = toClientErrorWaeDataPoint(
+        normalizeClientErrorEvent({
+          platform: "desktop_macos",
+          kind,
+          appVersion: "26.12.3002",
+          surface: "/c",
+          boundary: "desktop_runtime_boot",
+          code: kind,
+          message: "Desktop boot event",
+          state: { online: true },
+        }),
+      )
+      expect(noBootState.blobs).toHaveLength(13)
+    }
+
+    // Reject paths, ports, emails, and non-enum strings so zero PII ever reaches blob20.
+    const poisoned = normalizeClientErrorEvent({
+      platform: "desktop_macos",
+      kind: "native_boot_failed",
+      appVersion: "26.12.3002",
+      surface: "/c",
+      boundary: "desktop_runtime_boot",
+      code: "discovery_unknown",
+      message: "Desktop local daemon discovery unknown",
+      state: {
+        stallStage: "/Users/alice/secret:8080",
+        probeReason: "127.0.0.1:4321",
+        ipcFailureReason: "C:\\Users\\bob\\alook.exe" as never,
+      },
+    })
+    expect(poisoned.state).toBeUndefined()
+    const poisonedWae = toClientErrorWaeDataPoint(poisoned)
+    expect(poisonedWae.blobs).toHaveLength(13)
+    expect(JSON.stringify(poisonedWae)).not.toContain("alice")
+    expect(JSON.stringify(poisonedWae)).not.toContain("127.0.0.1")
+    expect(JSON.stringify(poisonedWae)).not.toContain("bob")
   })
 })

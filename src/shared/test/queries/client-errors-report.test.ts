@@ -50,10 +50,14 @@ describe("client-errors-report.mjs CLI & WAE SQL builder", () => {
     expect(queries.topErrors).toContain("blob8 AS fingerprint")
     expect(queries.topErrors).toContain("blob12 AS browser, blob13 AS os")
     expect(queries.topErrors).toContain(
-      "blob14 AS update_outcome, blob15 AS install_source, blob16 AS wake_source, blob17 AS wake_outcome, blob18 AS notif_stage, blob19 AS notif_outcome",
+      "blob14 AS update_outcome, blob15 AS install_source, blob16 AS wake_source, "
+      + "blob17 AS wake_outcome, blob18 AS notif_stage, blob19 AS notif_outcome, "
+      + "blob20 AS boot_detail",
     )
     expect(queries.topErrors).toContain(
-      "GROUP BY fingerprint, kind, boundary, surface, error_name, error_code, platform, app_version, browser, os, update_outcome, install_source, wake_source, wake_outcome, notif_stage, notif_outcome",
+      "GROUP BY fingerprint, kind, boundary, surface, error_name, error_code, platform, "
+      + "app_version, browser, os, update_outcome, install_source, wake_source, wake_outcome, "
+      + "notif_stage, notif_outcome, boot_detail",
     )
     expect(queries.topErrors).toContain("blob2 = '0.1.110'")
     expect(queries.byPlatformVersion).toContain("blob3 AS web_build_id")
@@ -76,7 +80,7 @@ describe("client-errors-report.mjs CLI & WAE SQL builder", () => {
     }
   })
 
-  it("stays in exact SSOT parity with CLIENT_ERROR_KINDS, CLIENT_ERROR_PLATFORMS, and toClientErrorWaeDataPoint blob14..19", () => {
+  it("stays in exact SSOT parity with CLIENT_ERROR_KINDS, CLIENT_ERROR_PLATFORMS, and blob14..20", () => {
     expect([...ALLOWED_KINDS].sort()).toEqual([...CLIENT_ERROR_KINDS].sort())
     expect([...ALLOWED_PLATFORMS].sort()).toEqual([...CLIENT_ERROR_PLATFORMS].sort())
 
@@ -155,6 +159,21 @@ describe("client-errors-report.mjs CLI & WAE SQL builder", () => {
     expect(notifDp.blobs[18]).toBe("error")
     expect(baseQuery).toContain("blob18 AS notif_stage")
     expect(baseQuery).toContain("blob19 AS notif_outcome")
+
+    const bootDetailDp = toClientErrorWaeDataPoint(normalizeClientErrorEvent({
+      platform: "desktop_macos",
+      kind: "native_boot_failed",
+      appVersion: "26.12.3002",
+      surface: "/c",
+      boundary: "desktop_runtime_boot",
+      name: "Error",
+      code: "discovery_unknown",
+      message: "discovery unknown",
+      state: { stallStage: "bridge_verify", probeReason: "bridge_unavailable" },
+    }))
+    expect(bootDetailDp.blobs).toHaveLength(20)
+    expect(bootDetailDp.blobs[19]).toBe("bridge_verify:bridge_unavailable")
+    expect(baseQuery).toContain("blob20 AS boot_detail")
   })
 
   it("rejects SQL injection, invalid filters, >90-day windows, and unknown flags", () => {
@@ -231,7 +250,7 @@ describe("client-errors-report.mjs CLI & WAE SQL builder", () => {
       .rejects.toThrow(/400/)
   })
 
-  it("formats Markdown report hiding empty optional blob14..19 columns and surfacing populated ones cleanly", () => {
+  it("formats Markdown report hiding empty optional blob14..20 columns and surfacing populated ones cleanly", () => {
     const baseReport = {
       window: {
         dataset: "alook_client_errors",
@@ -263,6 +282,7 @@ describe("client-errors-report.mjs CLI & WAE SQL builder", () => {
           wake_outcome: "",
           notif_stage: "",
           notif_outcome: "",
+          boot_detail: "",
           events: 5,
           max_sample_interval: 1,
         },
@@ -281,6 +301,7 @@ describe("client-errors-report.mjs CLI & WAE SQL builder", () => {
     expect(mdPlain).not.toContain("wake_outcome")
     expect(mdPlain).not.toContain("notif_stage")
     expect(mdPlain).not.toContain("notif_outcome")
+    expect(mdPlain).not.toContain("boot_detail")
 
     const mdPopulated = formatClientErrorsReportMarkdown({
       ...baseReport,
@@ -300,6 +321,12 @@ describe("client-errors-report.mjs CLI & WAE SQL builder", () => {
           notif_stage: "present",
           notif_outcome: "error",
         },
+        {
+          ...baseReport.topErrors[0],
+          fingerprint: "fp_boot_1",
+          kind: "native_boot_failed",
+          boot_detail: "bridge_verify:bridge_unavailable",
+        },
       ],
       versionCompare: [
         {
@@ -314,11 +341,12 @@ describe("client-errors-report.mjs CLI & WAE SQL builder", () => {
         },
       ],
     })
-    expect(mdPopulated).toContain("update_outcome | install_source | notif_stage | notif_outcome")
+    expect(mdPopulated).toContain("update_outcome | install_source | notif_stage | notif_outcome | boot_detail")
     expect(mdPopulated).not.toContain("wake_source")
     expect(mdPopulated).not.toContain("wake_outcome")
-    expect(mdPopulated).toContain("| failed | managed |  |  | 5 | 1 |")
-    expect(mdPopulated).toContain("|  |  | present | error | 5 | 1 |")
+    expect(mdPopulated).toContain("| failed | managed |  |  |  | 5 | 1 |")
+    expect(mdPopulated).toContain("|  |  | present | error |  | 5 | 1 |")
+    expect(mdPopulated).toContain("|  |  |  |  | bridge_verify:bridge_unavailable | 5 | 1 |")
     expect(mdPopulated).toContain("## 5. Version Release Comparison")
   })
 

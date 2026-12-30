@@ -45,6 +45,7 @@ const OPTIONAL_DETAIL_COLS = new Set([
   "wake_outcome",
   "notif_stage",
   "notif_outcome",
+  "boot_detail",
 ]);
 const DAY_MS = 86_400_000;
 
@@ -94,7 +95,16 @@ export function buildClientErrorsReportQueries({
   const day = `toStartOfInterval(timestamp, INTERVAL '1' DAY, 'Asia/Shanghai')`;
 
   const queries = {
-    topErrors: `SELECT blob8 AS fingerprint, blob6 AS kind, blob7 AS boundary, blob5 AS surface, blob9 AS error_name, blob10 AS error_code, blob1 AS platform, blob2 AS app_version, blob12 AS browser, blob13 AS os, blob14 AS update_outcome, blob15 AS install_source, blob16 AS wake_source, blob17 AS wake_outcome, blob18 AS notif_stage, blob19 AS notif_outcome, SUM(_sample_interval) AS events, MAX(_sample_interval) AS max_sample_interval FROM ${dataset} WHERE ${where} GROUP BY fingerprint, kind, boundary, surface, error_name, error_code, platform, app_version, browser, os, update_outcome, install_source, wake_source, wake_outcome, notif_stage, notif_outcome ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
+    topErrors:
+      "SELECT blob8 AS fingerprint, blob6 AS kind, blob7 AS boundary, blob5 AS surface, "
+      + "blob9 AS error_name, blob10 AS error_code, blob1 AS platform, blob2 AS app_version, "
+      + "blob12 AS browser, blob13 AS os, blob14 AS update_outcome, blob15 AS install_source, "
+      + "blob16 AS wake_source, blob17 AS wake_outcome, blob18 AS notif_stage, "
+      + "blob19 AS notif_outcome, blob20 AS boot_detail, SUM(_sample_interval) AS events, "
+      + `MAX(_sample_interval) AS max_sample_interval FROM ${dataset} WHERE ${where} `
+      + "GROUP BY fingerprint, kind, boundary, surface, error_name, error_code, platform, "
+      + "app_version, browser, os, update_outcome, install_source, wake_source, wake_outcome, "
+      + `notif_stage, notif_outcome, boot_detail ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
     byPlatformVersion: `SELECT blob1 AS platform, blob2 AS app_version, blob3 AS web_build_id, blob6 AS kind, SUM(_sample_interval) AS events, MAX(_sample_interval) AS max_sample_interval FROM ${dataset} WHERE ${where} GROUP BY platform, app_version, web_build_id, kind ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
     byBrowserOs: `SELECT blob12 AS browser, blob13 AS os, blob1 AS platform, blob6 AS kind, SUM(_sample_interval) AS events, MAX(_sample_interval) AS max_sample_interval FROM ${dataset} WHERE ${where} GROUP BY browser, os, platform, kind ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
     dailyTrend: `SELECT ${day} AS day_utc8, blob1 AS platform, blob2 AS app_version, blob6 AS kind, SUM(_sample_interval) AS events FROM ${dataset} WHERE ${where} GROUP BY day_utc8, platform, app_version, kind ORDER BY day_utc8 DESC, events DESC LIMIT ${lim} FORMAT JSON`,

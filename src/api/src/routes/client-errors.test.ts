@@ -836,9 +836,11 @@ describe("POST /api/client-errors", () => {
     expect(res.status).toBe(204)
     expect(writeDataPoint).toHaveBeenCalledTimes(1)
     const waePoint = writeDataPoint.mock.calls[0]?.[0] as { blobs: string[]; doubles: number[] }
-    expect(waePoint.blobs).toHaveLength(13)
+    expect(waePoint.blobs).toHaveLength(20)
     expect(waePoint.blobs[5]).toBe("native_boot_failed")
     expect(waePoint.blobs[9]).toBe("ipc_timeout")
+    expect(waePoint.blobs.slice(13, 19)).toEqual(["", "", "", "", "", ""])
+    expect(waePoint.blobs[19]).toBe("ipc_timeout")
     expect(waePoint.doubles).toEqual([1, 0])
     expect(warnSpy).toHaveBeenCalledTimes(1)
     expect(parseLoggedJson(warnSpy).state).toEqual(state)
@@ -853,6 +855,90 @@ describe("POST /api/client-errors", () => {
       const badRes = await postEvents([{ platform: "desktop_macos", kind: "native_boot_failed", state: badState }])
       expect(badRes.status, JSON.stringify(badState)).toBe(400)
     }
+  })
+
+  it("populates WAE blob20 boot_detail for desktop boot events without shifting blobs[0..12]", async () => {
+    spyLogs()
+    const res = await postEvents([
+      {
+        platform: "desktop_macos",
+        kind: "native_boot_failed",
+        appVersion: "26.12.3002",
+        webBuildId: "build-1",
+        schemaVersion: 4,
+        surface: "/c",
+        boundary: "desktop_runtime_boot",
+        code: "discovery_unknown",
+        message: "Desktop local daemon discovery unknown (bridge_unavailable)",
+        stack: [],
+        breadcrumbs: [],
+        state: { stallStage: "bridge_verify", probeReason: "bridge_unavailable" },
+      },
+      {
+        platform: "desktop_windows",
+        kind: "ui_retry",
+        appVersion: "26.12.3002",
+        webBuildId: "build-1",
+        schemaVersion: 4,
+        surface: "/c",
+        boundary: "desktop_runtime_boot",
+        code: "ui_retry",
+        message: "Desktop runtime boot retry (bridge_unavailable)",
+        stack: [],
+        breadcrumbs: [],
+        state: { stallStage: "bridge_verify", probeReason: "bridge_unavailable" },
+      },
+      {
+        platform: "desktop_linux",
+        kind: "boot_stall",
+        appVersion: "26.12.3002",
+        webBuildId: "build-1",
+        schemaVersion: 4,
+        surface: "/c",
+        boundary: "desktop_runtime_boot",
+        code: "boot_stall",
+        message: "Desktop boot stalled",
+        stack: [],
+        breadcrumbs: [],
+        state: { stallStage: "local_discovery" },
+      },
+      {
+        platform: "desktop_macos",
+        kind: "ui_retry",
+        appVersion: "26.12.3002",
+        webBuildId: "build-1",
+        schemaVersion: 4,
+        surface: "/c",
+        boundary: "desktop_runtime_boot",
+        code: "ui_retry",
+        message: "Desktop runtime boot retry",
+        stack: [],
+        breadcrumbs: [],
+      },
+    ])
+    expect(res.status).toBe(204)
+    expect(writeDataPoint).toHaveBeenCalledTimes(4)
+
+    const points = writeDataPoint.mock.calls.map(
+      (call) => call[0] as { blobs: string[]; doubles: number[] },
+    )
+    expect(points[0]!.blobs).toHaveLength(20)
+    expect(points[0]!.blobs.slice(13, 19)).toEqual(["", "", "", "", "", ""])
+    expect(points[0]!.blobs[19]).toBe("bridge_verify:bridge_unavailable")
+    expect(points[0]!.doubles).toEqual([1, 0])
+
+    expect(points[1]!.blobs).toHaveLength(20)
+    expect(points[1]!.blobs.slice(13, 19)).toEqual(["", "", "", "", "", ""])
+    expect(points[1]!.blobs[19]).toBe("bridge_verify:bridge_unavailable")
+    expect(points[1]!.doubles).toEqual([1, 0])
+
+    expect(points[2]!.blobs).toHaveLength(20)
+    expect(points[2]!.blobs.slice(13, 19)).toEqual(["", "", "", "", "", ""])
+    expect(points[2]!.blobs[19]).toBe("local_discovery")
+    expect(points[2]!.doubles).toEqual([1, 0])
+
+    expect(points[3]!.blobs).toHaveLength(13)
+    expect(points[3]!.doubles).toEqual([1, 0])
   })
 
   it("ingests zero-PII low-severity mobile_push_wake with disjoint WAE tail and rejects invalid fields", async () => {
