@@ -6,8 +6,15 @@ const ISO_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const DATASET_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const BROWSER_OS_FILTER_RE = /^[a-z0-9_./-]{1,32}$/;
-const ALLOWED_PLATFORMS = new Set(["web", "desktop_macos", "desktop_windows", "desktop_linux", "ios", "android"]);
-const ALLOWED_KINDS = new Set([
+export const ALLOWED_PLATFORMS = new Set([
+  "web",
+  "desktop_macos",
+  "desktop_windows",
+  "desktop_linux",
+  "ios",
+  "android",
+]);
+export const ALLOWED_KINDS = new Set([
   "js_error",
   "unhandled_rejection",
   "react_boundary",
@@ -16,11 +23,28 @@ const ALLOWED_KINDS = new Set([
   "boot_stall",
   "ui_load_failed",
   "ui_retry",
+  "agent_runtime_error",
+  "sync_online_reconciled",
+  "boot_timing",
   "webview_terminated",
   "rust_panic",
   "native_exception",
   "native_boot_failed",
   "updater_failed",
+  "daemon_lifecycle_event",
+  "daemon_update_outcome",
+  "external_bridge_reused",
+  "api_request_failed",
+  "mobile_push_wake",
+  "notification_pipeline",
+]);
+const OPTIONAL_DETAIL_COLS = new Set([
+  "update_outcome",
+  "install_source",
+  "wake_source",
+  "wake_outcome",
+  "notif_stage",
+  "notif_outcome",
 ]);
 const DAY_MS = 86_400_000;
 
@@ -70,7 +94,7 @@ export function buildClientErrorsReportQueries({
   const day = `toStartOfInterval(timestamp, INTERVAL '1' DAY, 'Asia/Shanghai')`;
 
   const queries = {
-    topErrors: `SELECT blob8 AS fingerprint, blob6 AS kind, blob7 AS boundary, blob5 AS surface, blob9 AS error_name, blob10 AS error_code, blob1 AS platform, blob2 AS app_version, blob12 AS browser, blob13 AS os, SUM(_sample_interval) AS events, MAX(_sample_interval) AS max_sample_interval FROM ${dataset} WHERE ${where} GROUP BY fingerprint, kind, boundary, surface, error_name, error_code, platform, app_version, browser, os ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
+    topErrors: `SELECT blob8 AS fingerprint, blob6 AS kind, blob7 AS boundary, blob5 AS surface, blob9 AS error_name, blob10 AS error_code, blob1 AS platform, blob2 AS app_version, blob12 AS browser, blob13 AS os, blob14 AS update_outcome, blob15 AS install_source, blob16 AS wake_source, blob17 AS wake_outcome, blob18 AS notif_stage, blob19 AS notif_outcome, SUM(_sample_interval) AS events, MAX(_sample_interval) AS max_sample_interval FROM ${dataset} WHERE ${where} GROUP BY fingerprint, kind, boundary, surface, error_name, error_code, platform, app_version, browser, os, update_outcome, install_source, wake_source, wake_outcome, notif_stage, notif_outcome ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
     byPlatformVersion: `SELECT blob1 AS platform, blob2 AS app_version, blob3 AS web_build_id, blob6 AS kind, SUM(_sample_interval) AS events, MAX(_sample_interval) AS max_sample_interval FROM ${dataset} WHERE ${where} GROUP BY platform, app_version, web_build_id, kind ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
     byBrowserOs: `SELECT blob12 AS browser, blob13 AS os, blob1 AS platform, blob6 AS kind, SUM(_sample_interval) AS events, MAX(_sample_interval) AS max_sample_interval FROM ${dataset} WHERE ${where} GROUP BY browser, os, platform, kind ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
     dailyTrend: `SELECT ${day} AS day_utc8, blob1 AS platform, blob2 AS app_version, blob6 AS kind, SUM(_sample_interval) AS events FROM ${dataset} WHERE ${where} GROUP BY day_utc8, platform, app_version, kind ORDER BY day_utc8 DESC, events DESC LIMIT ${lim} FORMAT JSON`,
@@ -145,13 +169,36 @@ export function parseClientErrorsCliArgs(argv, now = new Date()) {
   return { dataset, since, until, version, compare, platform, kind, browser, os, limit, json, sqlOnly };
 }
 
-const formatTable = (rows) => (!rows?.length
-  ? "_No rows in window._"
-  : [
-    `| ${Object.keys(rows[0]).join(" | ")} |`,
-    `| ${Object.keys(rows[0]).map(() => "---").join(" | ")} |`,
-    ...rows.map((r) => `| ${Object.keys(rows[0]).map((c) => String(r[c] ?? "")).join(" | ")} |`),
-  ].join("\n"));
+const formatTable = (rows) => {
+  if (!rows?.length) return "_No rows in window._";
+  const cols = Object.keys(rows[0]).filter(
+    (c) => !OPTIONAL_DETAIL_COLS.has(c) || rows.some((r) => String(r[c] ?? "") !== ""),
+  );
+  return [
+    `| ${cols.join(" | ")} |`,
+    `| ${cols.map(() => "---").join(" | ")} |`,
+    ...rows.map((r) => `| ${cols.map((c) => String(r[c] ?? "")).join(" | ")} |`),
+  ].join("\n");
+};
+
+export function formatClientErrorsReportMarkdown(r) {
+  const sections = [
+    ["1. Top Client Errors", r.topErrors],
+    ["2. Errors by Platform, Version & Build", r.byPlatformVersion],
+    ["3. Errors by Browser & OS", r.byBrowserOs],
+    ["4. Daily Trend (UTC+8)", r.dailyTrend],
+    ...(r.versionCompare ? [["5. Version Release Comparison", r.versionCompare]] : []),
+  ];
+  const ver = r.window.version ? `, v${r.window.version}` : "";
+  const note =
+    `_Note: Counts are weighted by \`_sample_interval\` (max=${r.maxSampleInterval}); `
+    + "records contain zero user or actor identifiers._";
+  return [
+    `# Client Error Telemetry Report (${r.window.since} .. ${r.window.until}${ver})`,
+    ...sections.map(([title, rows]) => `## ${title}\n${formatTable(rows)}`),
+    note,
+  ].join("\n\n");
+}
 
 export async function runClientErrorsReport(opts, runner = queryClientErrorsWaeSql) {
   const q = buildClientErrorsReportQueries(opts);
@@ -184,28 +231,18 @@ export async function runClientErrorsReport(opts, runner = queryClientErrorsWaeS
   };
 }
 
-async function main() {
-  const opts = parseClientErrorsCliArgs(process.argv.slice(2));
+export async function main(argv = process.argv.slice(2), runner = queryClientErrorsWaeSql, write = console.log) {
+  const opts = parseClientErrorsCliArgs(argv);
   if (opts.sqlOnly) {
-    console.log(JSON.stringify(buildClientErrorsReportQueries(opts), null, 2));
+    write(JSON.stringify(buildClientErrorsReportQueries(opts), null, 2));
     return;
   }
-  const r = await runClientErrorsReport(opts);
+  const r = await runClientErrorsReport(opts, runner);
   if (opts.json) {
-    console.log(JSON.stringify(r, null, 2));
+    write(JSON.stringify(r, null, 2));
     return;
   }
-  console.log(`# Client Error Telemetry Report (${r.window.since} .. ${r.window.until}${r.window.version ? `, v${r.window.version}` : ""})\n`);
-  for (const [title, rows] of [
-    ["1. Top Client Errors", r.topErrors],
-    ["2. Errors by Platform, Version & Build", r.byPlatformVersion],
-    ["3. Errors by Browser & OS", r.byBrowserOs],
-    ["4. Daily Trend (UTC+8)", r.dailyTrend],
-    ...(r.versionCompare ? [["5. Version Release Comparison", r.versionCompare]] : []),
-  ]) {
-    console.log(`## ${title}\n${formatTable(rows)}\n`);
-  }
-  console.log(`_Note: Counts are weighted by \`_sample_interval\` (max=${r.maxSampleInterval}); records contain zero user or actor identifiers._`);
+  write(formatClientErrorsReportMarkdown(r));
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

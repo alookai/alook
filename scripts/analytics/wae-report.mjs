@@ -40,14 +40,14 @@ export function buildWaeReportQueries({ dataset = "alook_analytics", since, unti
   const q = (p, alias, col = "double1") =>
     `ROUND(quantileExactWeighted(${p})(${col}, _sample_interval), 1) AS ${alias}`;
   const lifecycleColsA = "blob2 AS event_name, blob7 AS surface, blob8 AS target, blob9 AS outcome";
-  const lifecycleColsB = "blob10 AS error_code, blob4 AS client_type, blob6 AS app_version";
+  const lifecycleColsB = "blob10 AS error_code, blob4 AS client_type, blob5 AS platform, blob6 AS app_version";
   const worstFrameCols = `${q(0.9, "worst_frame_p90_ms", "double2")},
     ${q(0.99, "worst_frame_p99_ms", "double2")}, ROUND(MAX(double2), 1) AS worst_frame_max_ms`;
   const queries = {
     dauByClientVersion: `SELECT ${day} AS day_utc8, blob4 AS client_type, blob6 AS app_version, COUNT(DISTINCT blob3) AS dau, SUM(_sample_interval) AS pings, MAX(_sample_interval) AS max_sample_interval FROM ${dataset} WHERE ${dauWhere} GROUP BY day_utc8, client_type, app_version ORDER BY day_utc8 DESC, dau DESC LIMIT ${lim} FORMAT JSON`,
     dailyUserActivity: `SELECT ${day} AS day_utc8, blob3 AS actor_id, blob4 AS client_type, blob6 AS app_version FROM ${dataset} WHERE ${dauWhere} GROUP BY day_utc8, actor_id, client_type, app_version ORDER BY day_utc8 ASC, client_type ASC, app_version ASC LIMIT ${DAILY_ACTIVITY_LIMIT} FORMAT JSON`,
     interactions: `SELECT blob2 AS event_name, blob7 AS surface, blob8 AS target, blob4 AS client_type, blob5 AS platform, SUM(_sample_interval) AS events, ${uniq} AS unique_actors, ${uniqReg} AS registered_users, ${uniqAnon} AS anon_actors FROM ${dataset} WHERE ${where} AND blob1 = 'interaction' GROUP BY event_name, surface, target, client_type, platform ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
-    operations: `SELECT blob2 AS op_name, blob7 AS surface, blob4 AS client_type, blob6 AS app_version,
+    operations: `SELECT blob2 AS op_name, blob7 AS surface, blob4 AS client_type, blob5 AS platform, blob6 AS app_version,
       SUM(_sample_interval) AS total, ${uniqReg} AS registered_users,
       SUM(if(${isFail}, _sample_interval, 0)) AS failures,
       ROUND(100.0 * SUM(if(${isFail}, _sample_interval, 0)) / SUM(_sample_interval), 2) AS fail_pct,
@@ -55,7 +55,7 @@ export function buildWaeReportQueries({ dataset = "alook_analytics", since, unti
       ${q(0.5, "p50_ms")}, ${q(0.9, "p90_ms")}, ${q(0.95, "p95_ms")}, ${q(0.99, "p99_ms")},
       ${worstFrameCols}
       FROM ${dataset} WHERE ${where} AND blob1 = 'operation'
-      GROUP BY op_name, surface, client_type, app_version ORDER BY total DESC LIMIT ${lim} FORMAT JSON`,
+      GROUP BY op_name, surface, client_type, platform, app_version ORDER BY total DESC LIMIT ${lim} FORMAT JSON`,
     uiSpans: `SELECT blob7 AS parent_op, blob2 AS span_name, blob8 AS phase, blob4 AS client_type,
       blob6 AS app_version, SUM(_sample_interval) AS spans, ${uniqReg} AS registered_users,
       ${q(0.5, "p50_ms")}, ${q(0.9, "p90_ms")}, ${q(0.95, "p95_ms")}, ${q(0.99, "p99_ms")},
@@ -63,7 +63,20 @@ export function buildWaeReportQueries({ dataset = "alook_analytics", since, unti
       FROM ${dataset} WHERE ${where} AND blob1 = 'operation' AND blob2 LIKE 'ui.span.%'
       GROUP BY parent_op, span_name, phase, client_type, app_version
       ORDER BY parent_op ASC, spans DESC LIMIT ${lim} FORMAT JSON`,
-    topOperationErrors: `SELECT blob2 AS op_name, blob10 AS error_code, blob4 AS client_type, blob6 AS app_version, SUM(_sample_interval) AS failures, ${uniq} AS affected_actors, ${uniqReg} AS affected_registered_users FROM ${dataset} WHERE ${where} AND blob1 = 'operation' AND ${isFail} GROUP BY op_name, error_code, client_type, app_version ORDER BY failures DESC LIMIT ${lim} FORMAT JSON`,
+    topOperationErrors: `SELECT blob2 AS op_name, blob7 AS surface, blob8 AS target, blob10 AS error_code,
+      blob12 AS end_reason, blob4 AS client_type, blob5 AS platform, blob6 AS app_version,
+      SUM(_sample_interval) AS failures, ${uniq} AS affected_actors, ${uniqReg} AS affected_registered_users
+      FROM ${dataset} WHERE ${where} AND blob1 = 'operation' AND ${isFail}
+      GROUP BY op_name, surface, target, error_code, end_reason, client_type, platform, app_version
+      ORDER BY failures DESC LIMIT ${lim} FORMAT JSON`,
+    daemonDesktopAnomalies: `SELECT blob1 AS kind, blob4 AS client_type, blob5 AS platform, blob2 AS event_name,
+      blob7 AS surface, blob8 AS target, blob9 AS outcome, blob10 AS error_code, blob12 AS end_reason,
+      blob6 AS app_version, SUM(_sample_interval) AS failures, ${uniq} AS affected_actors,
+      ${q(0.5, "p50_ms")}, ${q(0.9, "p90_ms")}, ${q(0.95, "p95_ms")}
+      FROM ${dataset} WHERE ${where} AND blob1 IN ('operation', 'lifecycle')
+      AND blob4 IN ('daemon', 'desktop') AND ${isFail}
+      GROUP BY kind, client_type, platform, event_name, surface, target, outcome, error_code, end_reason, app_version
+      ORDER BY failures DESC LIMIT ${lim} FORMAT JSON`,
     upgradeRecovery: `SELECT blob8 AS target, blob9 AS outcome, blob10 AS error_code, blob4 AS client_type,
       blob6 AS app_version, SUM(_sample_interval) AS events, ${uniq} AS unique_actors,
       ${q(0.5, "p50_ms")}, ${q(0.9, "p90_ms")}, ${q(0.95, "p95_ms")}
@@ -78,7 +91,7 @@ export function buildWaeReportQueries({ dataset = "alook_analytics", since, unti
       SUM(_sample_interval) AS events, ${uniq} AS unique_actors,
       ${q(0.5, "p50_ms")}, ${q(0.9, "p90_ms")}, ${q(0.95, "p95_ms")}
       FROM ${dataset} WHERE ${where} AND blob1 = 'lifecycle' GROUP BY event_name, surface, target,
-      outcome, error_code, client_type, app_version ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
+      outcome, error_code, client_type, platform, app_version ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
     featureAdoption: `SELECT blob2 AS event_name, blob8 AS feature, blob7 AS surface, blob4 AS client_type, blob6 AS app_version, SUM(_sample_interval) AS uses, ${uniq} AS unique_actors FROM ${dataset} WHERE ${where} AND blob1 = 'feature' GROUP BY event_name, feature, surface, client_type, app_version ORDER BY uses DESC LIMIT ${lim} FORMAT JSON`,
   };
   if (compare) {
@@ -199,12 +212,14 @@ export async function runWaeReport(opts, runner = queryWaeSql) {
   const q = buildWaeReportQueries(opts);
   const [
     dauByClientVersion, dailyUserActivity, interactions, operations, uiSpans,
-    topOperationErrors, upgradeRecovery, desktopOnboarding, lifecycleEvents, featureAdoption, versionCompare,
+    topOperationErrors, daemonDesktopAnomalies, upgradeRecovery, desktopOnboarding, lifecycleEvents,
+    featureAdoption, versionCompare,
   ] = await Promise.all([
     runner(q.dauByClientVersion), runner(q.dailyUserActivity), runner(q.interactions),
     runner(q.operations), runner(q.uiSpans), runner(q.topOperationErrors),
-    runner(q.upgradeRecovery), runner(q.desktopOnboarding), runner(q.lifecycleEvents),
-    runner(q.featureAdoption), q.versionCompare ? runner(q.versionCompare) : Promise.resolve(null),
+    runner(q.daemonDesktopAnomalies), runner(q.upgradeRecovery), runner(q.desktopOnboarding),
+    runner(q.lifecycleEvents), runner(q.featureAdoption),
+    q.versionCompare ? runner(q.versionCompare) : Promise.resolve(null),
   ]);
   const maxSampleInterval = dauByClientVersion.reduce((m, r) => Math.max(m, Number(r.max_sample_interval) || 1), 1);
   const retentionSummary = computeRetentionFromDailyActivity(dailyUserActivity);
@@ -215,7 +230,8 @@ export async function runWaeReport(opts, runner = queryWaeSql) {
   return {
     window: { dataset, since, until, version, compare },
     maxSampleInterval, dauByClientVersion, retentionSummary, interactions, operations, uiSpans,
-    topOperationErrors, upgradeRecovery, desktopOnboarding, lifecycleEvents, featureAdoption,
+    topOperationErrors, daemonDesktopAnomalies, upgradeRecovery, desktopOnboarding, lifecycleEvents,
+    featureAdoption,
     ...(versionCompare ? { versionCompare } : {}),
     ...(channelRetention ? { channelRetention } : {}),
   };
@@ -230,6 +246,7 @@ export function formatWaeReportMarkdown(r) {
     ["4. Operation Latency (p50/p90/p95/p99, worstFrameMs) & Failure Rate", r.operations],
     ["4b. Top Operation Error Codes", r.topOperationErrors],
     ["4c. UI Breakdown Spans (ui.span.*, p50/p90/p95/p99 & worstFrameMs)", r.uiSpans],
+    ["4d. Daemon & Desktop Anomalies (operation + lifecycle error/timeout)", r.daemonDesktopAnomalies],
     ["5. Upgrade Self-Healing", r.upgradeRecovery],
     ["5b. Desktop Onboarding Funnel", r.desktopOnboarding],
     ["5c. All Lifecycle Events", r.lifecycleEvents],

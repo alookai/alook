@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { parseAnalyticsEvent, toAnalyticsEngineDataPoint } from "../../src/analytics/events";
 import { enrichUserAttribution, recordSignupBaseline } from "../../src/db/queries/product-analytics";
 import { createMigratedDb } from "../helpers/migrated-db";
 import {
@@ -48,6 +49,8 @@ describe("wae-report.mjs CLI & SQL builder", () => {
     expect(queries.interactions).toContain(`${uniq} AS unique_actors`);
     expect(queries.interactions).toContain(`${uniqReg} AS registered_users`);
     expect(queries.interactions).toContain(`${uniqAnon} AS anon_actors`);
+    expect(queries.operations).toContain("blob2 AS op_name, blob7 AS surface, blob4 AS client_type, blob5 AS platform, blob6 AS app_version");
+    expect(queries.operations).toContain("GROUP BY op_name, surface, client_type, platform, app_version");
     expect(queries.operations).toContain(`${uniqReg} AS registered_users`);
     expect(queries.operations).toContain(`${uniqFail} AS affected_actors`);
     expect(queries.operations).toContain("quantileExactWeighted(0.5)(double1, _sample_interval)");
@@ -75,9 +78,28 @@ describe("wae-report.mjs CLI & SQL builder", () => {
       "ROUND(quantileExactWeighted(0.99)(double2, _sample_interval), 1) AS worst_frame_p99_ms",
     );
     expect(queries.uiSpans).toContain("ROUND(MAX(double2), 1) AS worst_frame_max_ms");
+    expect(queries.topOperationErrors).toContain("blob2 AS op_name, blob7 AS surface, blob8 AS target, blob10 AS error_code");
+    expect(queries.topOperationErrors).toContain("blob12 AS end_reason, blob4 AS client_type, blob5 AS platform, blob6 AS app_version");
     expect(queries.topOperationErrors).toContain("blob9 IN ('error', 'timeout')");
+    expect(queries.topOperationErrors).toContain(
+      "GROUP BY op_name, surface, target, error_code, end_reason, client_type, platform, app_version",
+    );
     expect(queries.topOperationErrors).toContain(`${uniq} AS affected_actors`);
     expect(queries.topOperationErrors).toContain(`${uniqReg} AS affected_registered_users`);
+    expect(queries.daemonDesktopAnomalies).toContain(
+      "SELECT blob1 AS kind, blob4 AS client_type, blob5 AS platform, blob2 AS event_name",
+    );
+    expect(queries.daemonDesktopAnomalies).toContain(
+      "blob7 AS surface, blob8 AS target, blob9 AS outcome, blob10 AS error_code, blob12 AS end_reason",
+    );
+    expect(queries.daemonDesktopAnomalies).toContain("blob1 IN ('operation', 'lifecycle')");
+    expect(queries.daemonDesktopAnomalies).toContain("blob4 IN ('daemon', 'desktop')");
+    expect(queries.daemonDesktopAnomalies).toContain("blob9 IN ('error', 'timeout')");
+    expect(queries.daemonDesktopAnomalies).toContain(
+      "GROUP BY kind, client_type, platform, event_name, surface, target, outcome, error_code, end_reason, app_version",
+    );
+    expect(queries.daemonDesktopAnomalies).toContain("ORDER BY failures DESC LIMIT 50 FORMAT JSON");
+    expect(queries.daemonDesktopAnomalies).not.toMatch(/blob3\s+AS\s+actor_id/i);
     expect(queries.upgradeRecovery).toContain("blob1 = 'lifecycle' AND blob2 = 'upgrade.recovery'");
     expect(queries.upgradeRecovery).toContain(`${uniq} AS unique_actors`);
     expect(queries.desktopOnboarding).toContain("blob1 = 'lifecycle' AND blob2 = 'desktop.onboarding'");
@@ -86,7 +108,10 @@ describe("wae-report.mjs CLI & SQL builder", () => {
     expect(queries.lifecycleEvents).toContain("blob1 = 'lifecycle'");
     expect(queries.lifecycleEvents).not.toContain("blob2 = 'upgrade.recovery'");
     expect(queries.lifecycleEvents).not.toContain("blob2 = 'desktop.onboarding'");
-    expect(queries.lifecycleEvents).toContain("blob2 AS event_name, blob7 AS surface, blob8 AS target, blob9 AS outcome, blob10 AS error_code, blob4 AS client_type, blob6 AS app_version");
+    expect(queries.lifecycleEvents).toContain("blob2 AS event_name, blob7 AS surface, blob8 AS target, blob9 AS outcome, blob10 AS error_code, blob4 AS client_type, blob5 AS platform, blob6 AS app_version");
+    expect(queries.lifecycleEvents).toContain(
+      "outcome, error_code, client_type, platform, app_version ORDER BY events DESC",
+    );
     expect(queries.lifecycleEvents).toContain(`${uniq} AS unique_actors`);
     expect(queries.lifecycleEvents).toContain(
       "ROUND(quantileExactWeighted(0.5)(double1, _sample_interval), 1) AS p50_ms",
@@ -123,6 +148,49 @@ describe("wae-report.mjs CLI & SQL builder", () => {
       expect(queries.operations).not.toContain(opName);
     }
     expect(queries.interactions).not.toContain("paywall.");
+  });
+
+  it("matches exact toAnalyticsEngineDataPoint blob column slots for daemon/desktop anomaly fields", () => {
+    const parsed = parseAnalyticsEvent({
+      kind: "operation",
+      name: "daemon.agent_turn",
+      actorId: "u_actor_1",
+      clientType: "daemon",
+      platform: "windows",
+      appVersion: "26.12.2903",
+      surface: "claude",
+      target: "spawn",
+      outcome: "error",
+      errorCode: "failed_to_start",
+      endReason: "errored",
+      durationMs: 150,
+    });
+    expect(parsed).not.toBeNull();
+    const dp = toAnalyticsEngineDataPoint(parsed!);
+    const blobOf = (val: string) => `blob${dp.blobs.indexOf(val) + 1}`;
+
+    const queries = buildWaeReportQueries({
+      since: "2026-12-01T00:00:00.000Z",
+      until: "2026-12-08T00:00:00.000Z",
+    });
+
+    expect(queries.operations).toContain(`${blobOf("windows")} AS platform`);
+    expect(queries.lifecycleEvents).toContain(`${blobOf("windows")} AS platform`);
+    expect(queries.topOperationErrors).toContain(`${blobOf("claude")} AS surface`);
+    expect(queries.topOperationErrors).toContain(`${blobOf("spawn")} AS target`);
+    expect(queries.topOperationErrors).toContain(`${blobOf("failed_to_start")} AS error_code`);
+    expect(queries.topOperationErrors).toContain(`${blobOf("errored")} AS end_reason`);
+    expect(queries.topOperationErrors).toContain(`${blobOf("windows")} AS platform`);
+    expect(queries.daemonDesktopAnomalies).toContain(`${blobOf("operation")} AS kind`);
+    expect(queries.daemonDesktopAnomalies).toContain(`${blobOf("daemon")} AS client_type`);
+    expect(queries.daemonDesktopAnomalies).toContain(`${blobOf("windows")} AS platform`);
+    expect(queries.daemonDesktopAnomalies).toContain(`${blobOf("daemon.agent_turn")} AS event_name`);
+    expect(queries.daemonDesktopAnomalies).toContain(`${blobOf("claude")} AS surface`);
+    expect(queries.daemonDesktopAnomalies).toContain(`${blobOf("spawn")} AS target`);
+    expect(queries.daemonDesktopAnomalies).toContain(`${blobOf("error")} AS outcome`);
+    expect(queries.daemonDesktopAnomalies).toContain(`${blobOf("failed_to_start")} AS error_code`);
+    expect(queries.daemonDesktopAnomalies).toContain(`${blobOf("errored")} AS end_reason`);
+    expect(queries.daemonDesktopAnomalies).toContain(`${blobOf("26.12.2903")} AS app_version`);
   });
 
   it("rejects SQL injection, invalid versions/datasets, and >90-day windows", () => {
@@ -206,31 +274,50 @@ describe("wae-report.mjs CLI & SQL builder", () => {
                   worst_frame_p99_ms: 44,
                   worst_frame_max_ms: 48,
                 }]
-              : sql.includes("blob1 = 'lifecycle' GROUP BY event_name")
+              : sql.includes("blob4 IN ('daemon', 'desktop')")
                 ? [{
-                    event_name: "native.startup",
-                    surface: "desktop",
-                    target: "cold",
-                    outcome: "ok",
-                    error_code: "",
-                    client_type: "desktop",
+                    kind: "operation",
+                    client_type: "daemon",
+                    platform: "windows",
+                    event_name: "daemon.agent_turn",
+                    surface: "claude",
+                    target: "spawn",
+                    outcome: "error",
+                    error_code: "failed_to_start",
+                    end_reason: "errored",
                     app_version: "0.1.109",
-                    events: 3,
-                    unique_actors: 2,
-                    p50_ms: 42,
-                    p95_ms: 85,
+                    failures: 7,
+                    affected_actors: 2,
+                    p50_ms: 120,
+                    p90_ms: 340,
+                    p95_ms: 410,
                   }]
-                : sql.includes("blob1 = 'feature' GROUP BY event_name")
+                : sql.includes("blob1 = 'lifecycle' GROUP BY event_name")
                   ? [{
-                      event_name: "tasks_overview.toggle_group",
-                      feature: "done",
-                      surface: "tasks",
-                      client_type: "web",
+                      event_name: "native.startup",
+                      surface: "desktop",
+                      target: "cold",
+                      outcome: "ok",
+                      error_code: "",
+                      client_type: "desktop",
+                      platform: "macos",
                       app_version: "0.1.109",
-                      uses: 5,
+                      events: 3,
                       unique_actors: 2,
+                      p50_ms: 42,
+                      p95_ms: 85,
                     }]
-                  : []
+                  : sql.includes("blob1 = 'feature' GROUP BY event_name")
+                    ? [{
+                        event_name: "tasks_overview.toggle_group",
+                        feature: "done",
+                        surface: "tasks",
+                        client_type: "web",
+                        app_version: "0.1.109",
+                        uses: 5,
+                        unique_actors: 2,
+                      }]
+                    : []
       ));
       const report = await runWaeReport({
         dataset: "alook_analytics",
@@ -241,7 +328,26 @@ describe("wae-report.mjs CLI & SQL builder", () => {
         withD1: false,
         sqlitePath: dbFile,
       }, runner);
-      expect(runner).toHaveBeenCalledTimes(10);
+      expect(runner).toHaveBeenCalledTimes(11);
+      expect(report.daemonDesktopAnomalies).toEqual([
+        {
+          kind: "operation",
+          client_type: "daemon",
+          platform: "windows",
+          event_name: "daemon.agent_turn",
+          surface: "claude",
+          target: "spawn",
+          outcome: "error",
+          error_code: "failed_to_start",
+          end_reason: "errored",
+          app_version: "0.1.109",
+          failures: 7,
+          affected_actors: 2,
+          p50_ms: 120,
+          p90_ms: 340,
+          p95_ms: 410,
+        },
+      ]);
       expect(report.uiSpans).toEqual([
         {
           parent_op: "page.open",
@@ -262,7 +368,20 @@ describe("wae-report.mjs CLI & SQL builder", () => {
       ]);
       expect(report.desktopOnboarding).toEqual([]);
       expect(report.lifecycleEvents).toEqual([
-        { event_name: "native.startup", surface: "desktop", target: "cold", outcome: "ok", error_code: "", client_type: "desktop", app_version: "0.1.109", events: 3, unique_actors: 2, p50_ms: 42, p95_ms: 85 },
+        {
+          event_name: "native.startup",
+          surface: "desktop",
+          target: "cold",
+          outcome: "ok",
+          error_code: "",
+          client_type: "desktop",
+          platform: "macos",
+          app_version: "0.1.109",
+          events: 3,
+          unique_actors: 2,
+          p50_ms: 42,
+          p95_ms: 85,
+        },
       ]);
       expect(report.featureAdoption).toEqual([
         { event_name: "tasks_overview.toggle_group", feature: "done", surface: "tasks", client_type: "web", app_version: "0.1.109", uses: 5, unique_actors: 2 },
@@ -273,9 +392,13 @@ describe("wae-report.mjs CLI & SQL builder", () => {
       expect(md).toContain(
         "| page.open | ui.span.ui_paint | ui_paint | web | 0.1.109 | 4 | 2 | 18 | 34 | 41 | 52 | 28 | 44 | 48 |",
       );
+      expect(md).toContain("## 4d. Daemon & Desktop Anomalies (operation + lifecycle error/timeout)");
+      expect(md).toContain(
+        "| operation | daemon | windows | daemon.agent_turn | claude | spawn | error | failed_to_start | errored | 0.1.109 | 7 | 2 | 120 | 340 | 410 |",
+      );
       expect(md).toContain("worstFrameMs (`double2`)");
       expect(md).toContain("## 5c. All Lifecycle Events");
-      expect(md).toContain("| native.startup | desktop | cold | ok |  | desktop | 0.1.109 | 3 | 2 | 42 | 85 |");
+      expect(md).toContain("| native.startup | desktop | cold | ok |  | desktop | macos | 0.1.109 | 3 | 2 | 42 | 85 |");
       expect(md).toContain("## 6. Feature Adoption");
       expect(md).toContain("| tasks_overview.toggle_group | done | tasks | web | 0.1.109 | 5 | 2 |");
       const mdCompare = formatWaeReportMarkdown({
