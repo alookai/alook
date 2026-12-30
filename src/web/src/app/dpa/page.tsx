@@ -11,11 +11,11 @@ export const metadata = buildPublicPageMetadata({
 
 export default function DpaPage() {
   return (
-    <main className="mx-auto max-w-3xl px-6 pt-12 pb-28 sm:pt-24 print:max-w-none print:py-8">
+    <article className="mx-auto max-w-3xl px-6 pt-12 pb-28 sm:pt-24 print:max-w-none print:py-8">
       <h1 className="mb-4 text-4xl font-semibold tracking-tight sm:text-5xl">
         {DATA_PROCESSING_ADDENDUM.heading}
       </h1>
       <DpaContent />
-    </main>
+    </article>
   )
 }

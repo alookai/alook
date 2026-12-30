@@ -96,7 +96,7 @@ describe("SecurityPage", () => {
     )
     expect(markdown).toContain("Cloudflare, Inc.")
     expect(markdown).toContain("Resend, Inc.")
-    expect(markdown).toContain("Stripe, Inc.")
+    expect(markdown).toContain("Stripe, Inc. (and affiliates, e.g. Stripe Payments Europe, Ltd.)")
     expect(markdown).toContain("https://alook.ai/dpa")
     expect(markdown).toContain("https://alook.ai/.well-known/security.txt")
     expect(container.querySelector("hr")).toBeNull()

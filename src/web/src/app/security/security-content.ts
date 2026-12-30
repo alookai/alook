@@ -137,14 +137,6 @@ export interface HostingFact {
   readonly body: string
 }
 
-export interface SubProcessorSummary {
-  readonly name: string
-  readonly affiliates: string | null
-  readonly location: string
-  readonly purpose: string
-  readonly safeguard: string
-}
-
 export const HOSTING_FACTS: readonly HostingFact[] = [
   {
     id: "encryption",
@@ -160,30 +152,6 @@ export const HOSTING_FACTS: readonly HostingFact[] = [
     id: "residency",
     title: m.security_hosting_residency_title(),
     body: m.security_hosting_residency_body(),
-  },
-] as const
-
-export const AUTHORIZED_SUB_PROCESSORS: readonly SubProcessorSummary[] = [
-  {
-    name: "Cloudflare, Inc.",
-    affiliates: null,
-    location: m.legal_dpa_a3_cf_location(),
-    purpose: m.legal_dpa_a3_cf_purpose(),
-    safeguard: m.legal_dpa_a3_cf_safeguard(),
-  },
-  {
-    name: "Resend, Inc.",
-    affiliates: null,
-    location: m.legal_dpa_a3_resend_location(),
-    purpose: m.legal_dpa_a3_resend_purpose(),
-    safeguard: m.legal_dpa_a3_resend_safeguard(),
-  },
-  {
-    name: "Stripe, Inc.",
-    affiliates: m.legal_dpa_a3_stripe_affiliates(),
-    location: m.legal_dpa_a3_stripe_location(),
-    purpose: m.legal_dpa_a3_stripe_purpose(),
-    safeguard: m.legal_dpa_a3_stripe_safeguard(),
   },
 ] as const
 

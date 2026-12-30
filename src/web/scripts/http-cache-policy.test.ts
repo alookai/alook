@@ -218,7 +218,12 @@ describe("HTTP cache configuration", () => {
     ])
     const securityTxt = readFileSync(path.join(root, "public/.well-known/security.txt"), "utf8")
     expect(securityTxt).toContain("Contact: mailto:security@alook.ai")
-    expect(securityTxt).toMatch(/^Expires:\s+\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/m)
+    const expiresMatch = securityTxt.match(/^Expires:\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)$/m)
+    expect(expiresMatch).not.toBeNull()
+    const expiresMs = Date.parse(expiresMatch![1]!)
+    const nowMs = Date.now()
+    expect(expiresMs).toBeGreaterThan(nowMs)
+    expect(expiresMs).toBeLessThanOrEqual(nowMs + 365 * 24 * 60 * 60 * 1000)
     expect(securityTxt).toContain("Canonical: https://alook.ai/.well-known/security.txt")
     expect(securityTxt).toContain("Policy: https://alook.ai/security")
 

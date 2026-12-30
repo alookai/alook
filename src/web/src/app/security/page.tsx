@@ -22,9 +22,9 @@ import {
   serializeJsonLd,
 } from "@/lib/seo/json-ld"
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
+import { AUTHORIZED_SUB_PROCESSORS } from "@/lib/dpa"
 import { CopyCommandBar } from "./copy-command-bar"
 import {
-  AUTHORIZED_SUB_PROCESSORS,
   EVERYDAY_PROTECTIONS,
   HOSTING_FACTS,
   LOCAL_BOUNDARY_POINTS,
@@ -283,7 +283,7 @@ export default function SecurityPage() {
 
               <div className={styles.subProcessorList}>
                 {AUTHORIZED_SUB_PROCESSORS.map((item) => (
-                  <article key={item.name} className={styles.subProcessorCard}>
+                  <article key={item.name} className={styles.tonalCard}>
                     <dl className={styles.subProcessorMeta}>
                       <div>
                         <dt>{m.legal_dpa_a3_col_name()}</dt>

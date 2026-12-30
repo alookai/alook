@@ -58,14 +58,18 @@ describe("Alook Data Processing Addendum (DPA)", () => {
     }
 
     expect(body).not.toMatch(/hotjar/i)
+    expect(body).not.toContain("___________________________")
+    expect(body).toContain('aria-label="Signature line"')
     expect(body).not.toMatch(/<hr\b/i)
     expect(body).not.toMatch(/\bborder(?:-[tb])?\b/)
     expect(body).not.toMatch(/\bdivide-[xy]\b/)
     expect(body).not.toContain('data-slot="separator"')
   })
 
-  it("wraps /dpa in PublicLayout with simple MEMODB PTE. LTD. footer and canonical metadata", () => {
+  it("wraps /dpa in PublicLayout with a single main landmark, simple footer, and canonical metadata", () => {
     const framed = renderToStaticMarkup(DpaLayout({ children: createElement(DpaPage) }))
+    expect(framed.match(/<main\b/g)).toHaveLength(1)
+    expect(framed).toContain("<article")
     expect(framed).toContain("<nav")
     expect(framed).toContain("<footer")
     expect(framed).toContain("MEMODB PTE. LTD.")

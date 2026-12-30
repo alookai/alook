@@ -13,8 +13,8 @@ import {
 } from "@/lib/compare";
 import { DISCORD_INVITE_URL } from "@/lib/discord-invite";
 import { PRICING_FAQS } from "@/app/pricing/pricing-faqs";
+import { AUTHORIZED_SUB_PROCESSORS } from "@/lib/dpa";
 import {
-  AUTHORIZED_SUB_PROCESSORS,
   EVERYDAY_PROTECTIONS,
   HOSTING_FACTS,
   LOCAL_ITEMS,
@@ -291,16 +291,20 @@ export function buildSecurityMd(siteUrl: string = MARKDOWN_SITE_URL): string {
     "",
     `## ${m.security_subprocessors_heading()}`,
     "",
-    ...AUTHORIZED_SUB_PROCESSORS.map(
-      (item) => `- **${item.name}** (${item.location}): ${item.purpose} (${item.safeguard})`,
-    ),
+    ...AUTHORIZED_SUB_PROCESSORS.map((item) => {
+      const entity = item.affiliates ? `${item.name} ${item.affiliates}` : item.name;
+      return `- **${entity}** (${item.location}): ${item.purpose} (${item.safeguard})`;
+    }),
     "",
     m.security_subprocessors_note(),
     "",
     `## ${m.security_compliance_heading()}`,
     "",
     `- **${m.security_compliance_dpa_title()}**: ${m.security_compliance_dpa_body()} (${siteUrl}/dpa)`,
-    `- **${m.security_disclosure_title()}**: ${m.security_disclosure_body()} (security@alook.ai, ${siteUrl}/.well-known/security.txt)`,
+    [
+      `- **${m.security_disclosure_title()}**: ${m.security_disclosure_body()}`,
+      `(security@alook.ai, ${siteUrl}/.well-known/security.txt)`,
+    ].join(" "),
     "",
     `## ${m.security_md_self_host_heading()}`,
     "",

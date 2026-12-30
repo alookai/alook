@@ -1,15 +1,15 @@
 import * as m from "#paraglide/messages"
+import { LEGAL_LINK_CLASS } from "@/lib/dpa"
 import { cn } from "@/lib/utils"
 import { AnalyticsPreferenceControl } from "@/components/runtime/analytics-consent"
 
 export const PRIVACY_POLICY = {
   title: m.legal_privacy_title(),
   description: m.legal_privacy_short_description(),
-  lastUpdated: m.legal_privacy_last_updated(),
+  lastUpdated: m.legal_dpa_last_updated(),
 } as const
 
-const linkClass =
-  "underline decoration-foreground/30 underline-offset-3 transition-colors hover:decoration-foreground/60"
+const linkClass = LEGAL_LINK_CLASS
 
 export function PrivacyPolicyContent({
   className,
@@ -166,15 +166,15 @@ export function PrivacyPolicyContent({
             </li>
             <li>
               <strong>{m.legal_privacy_gdpr_base_interest_lead()}</strong>
-              {m.legal_privacy_gdpr_base_interest_body()}
-            </li>
-            <li>
-              <strong>{m.legal_privacy_gdpr_base_consent_lead()}</strong>
-              {m.legal_privacy_gdpr_base_consent_body_prefix()}
+              {m.legal_privacy_gdpr_base_interest_body_prefix()}
               <a href="/privacy#analytics-choices" className={linkClass}>
                 {m.legal_privacy_cookies_link()}
               </a>
-              {"."}
+              {m.legal_privacy_gdpr_base_interest_body_suffix()}
+            </li>
+            <li>
+              <strong>{m.legal_privacy_gdpr_base_consent_lead()}</strong>
+              {m.legal_privacy_gdpr_base_consent_body()}
             </li>
             <li>
               <strong>{m.legal_privacy_gdpr_base_legal_lead()}</strong>
@@ -251,7 +251,7 @@ export function PrivacyPolicyContent({
           <p className="text-foreground/80">
             {m.legal_privacy_delete_help_prefix()}
             <a
-              href="mailto:support@alook.ai?subject=Alook%20AI%20account%20deletion"
+              href="mailto:support@alook.ai?subject=Alook%20account%20deletion"
               className={linkClass}
               translate="no"
             >
