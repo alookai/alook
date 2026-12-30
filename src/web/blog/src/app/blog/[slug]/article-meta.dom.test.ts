@@ -1,3 +1,5 @@
+import { statSync } from "node:fs";
+import { resolve } from "node:path";
 import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import type { BlogPost } from "@blog/lib/blog/posts";
@@ -89,4 +91,52 @@ describe("article metadata", () => {
       }
     },
   );
+
+  it("renders Gus's decorative circular avatar with explicit dimensions and white backdrop", () => {
+    const rendered = render(createElement(BlogPostByline, { post: { ...post, author: " Gus " } }));
+    const img = rendered.container.querySelector("img");
+    expect(img).not.toBeNull();
+    expect(img).toHaveAttribute("src", "/blog/authors/gus.webp");
+    expect(img).toHaveAttribute("alt", "");
+    expect(img).toHaveAttribute("width", "24");
+    expect(img).toHaveAttribute("height", "24");
+    expect(img).toHaveAttribute("decoding", "async");
+    expect(img).toHaveClass("size-6", "rounded-full", "object-cover", "bg-white", "ring-1", "ring-border/70");
+    expect(rendered.container).toHaveTextContent("Gus");
+  });
+
+  it.each(["Alook Team", "Alook"])(
+    "renders the Alook mascot avatar for %s without a white backdrop",
+    (author) => {
+      const rendered = render(createElement(BlogPostByline, { post: { ...post, author } }));
+      const img = rendered.container.querySelector("img");
+      expect(img).not.toBeNull();
+      expect(img).toHaveAttribute("src", "/blog/authors/alook-team.webp");
+      expect(img).toHaveAttribute("alt", "");
+      expect(img).toHaveAttribute("width", "24");
+      expect(img).toHaveAttribute("height", "24");
+      expect(img).toHaveAttribute("decoding", "async");
+      expect(img).toHaveClass("size-6", "rounded-full", "object-cover", "ring-1", "ring-border/40");
+      expect(img).not.toHaveClass("bg-white");
+      expect(rendered.container).toHaveTextContent(author);
+    },
+  );
+
+  it.each(["Guest Author", "constructor"])(
+    "renders text only without an image for unmapped author %s",
+    (author) => {
+      const rendered = render(createElement(BlogPostByline, { post: { ...post, author } }));
+      expect(rendered.container.querySelector("img")).toBeNull();
+      expect(rendered.container).toHaveTextContent(author);
+    },
+  );
+
+  it("ships static author avatar WebP assets under 5 KiB each", () => {
+    const blogPublicDir = resolve(import.meta.dirname, "../../../../public");
+    for (const relPath of ["blog/authors/gus.webp", "blog/authors/alook-team.webp"]) {
+      const size = statSync(resolve(blogPublicDir, relPath)).size;
+      expect(size).toBeGreaterThan(0);
+      expect(size).toBeLessThanOrEqual(5 * 1024);
+    }
+  });
 });

@@ -44,14 +44,39 @@ export function buildBlogPostMetadata(post: BlogPost): Metadata {
   };
 }
 
+const ALOOK_TEAM_AVATAR = {
+  src: "/blog/authors/alook-team.webp",
+  className: "ring-1 ring-border/40",
+} as const;
+
+const BLOG_AUTHOR_AVATARS = new Map<string, { src: string; className: string }>([
+  ["gus", { src: "/blog/authors/gus.webp", className: "bg-white ring-1 ring-border/70" }],
+  ["alook", ALOOK_TEAM_AVATAR],
+  ["alook team", ALOOK_TEAM_AVATAR],
+]);
+
 export function BlogPostByline({
   post,
 }: {
   post: Pick<BlogPost, "author" | "date" | "dateModified" | "readingTime">;
 }) {
+  const avatar = BLOG_AUTHOR_AVATARS.get(post.author.trim().toLowerCase());
+
   return (
-    <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[13px] text-muted-foreground">
-      <span className="font-medium text-foreground/70">{post.author}</span>
+    <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 font-mono text-[13px] text-muted-foreground">
+      <span className="inline-flex items-center gap-2 font-medium text-foreground/70">
+        {avatar ? (
+          <img
+            src={avatar.src}
+            alt=""
+            width={24}
+            height={24}
+            decoding="async"
+            className={`size-6 shrink-0 rounded-full object-cover ${avatar.className}`}
+          />
+        ) : null}
+        <span>{post.author}</span>
+      </span>
       <span className="text-muted-foreground/40">/</span>
       <time dateTime={post.date}>{formatArticleDate(post.date)}</time>
       {post.dateModified && post.dateModified !== post.date ? (
