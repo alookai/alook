@@ -42,3 +42,21 @@ it("keeps the channel readable and retries failed Markdown formatting in place",
     vi.doUnmock("./message-body-full")
   }
 })
+
+it("shows slow-loading formatting status while full Markdown plugins are pending", async () => {
+  vi.useFakeTimers()
+  vi.resetModules()
+  vi.doMock("./message-body-full", () => new Promise(() => {}))
+  try {
+    const { MessageBody: FreshMessageBody } = await import("./message-body")
+    const view = render(<FreshMessageBody text={"$$x^2$$"} />)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000)
+    })
+    expect(view.getByRole("status")).toHaveTextContent("Still loading formatting…")
+    view.unmount()
+  } finally {
+    vi.doUnmock("./message-body-full")
+    vi.useRealTimers()
+  }
+})

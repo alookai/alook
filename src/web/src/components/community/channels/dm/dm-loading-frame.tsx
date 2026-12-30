@@ -1,5 +1,6 @@
 "use client"
 
+import { community_channels_dm_loading_aria } from "#paraglide/messages/community_channels_dm_loading_aria"
 import { DmHeaderSkeleton } from "./dm-header"
 import { MessageList } from "@/components/community/messages/list/message-list"
 import { ComposerSkeleton } from "@/components/community/messages/composer/composer"
@@ -12,7 +13,11 @@ export function DmLoadingFrame({ reserveBackSlot = true }: { reserveBackSlot?: b
   return (
     <>
       <DmHeaderSkeleton onBack={reserveBackSlot ? () => {} : undefined} />
-      <main className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col" aria-busy="true" aria-label="Loading direct message">
+      <main
+        className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col"
+        aria-busy="true"
+        aria-label={community_channels_dm_loading_aria()}
+      >
         <ConversationFooterSlotProvider reserveAccessorySlot>
           <div
             data-slot="community-message-list-clip"

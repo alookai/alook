@@ -1,5 +1,6 @@
 "use client"
 
+import { community_channels_thread_dm_intro } from "#paraglide/messages/community_channels_thread_dm_intro"
 import { useCallback, useContext } from "react"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { useDesktopSlotId, useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
@@ -253,7 +254,9 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
           {sidechatTopic}
         </p>
       )}
-      <p className="mt-1 text-sm text-muted-foreground">Start talking here to keep this topic separate from your main DM.</p>
+      <p className="mt-1 text-sm text-muted-foreground">
+        {community_channels_thread_dm_intro()}
+      </p>
     </>
   ) : opener
 

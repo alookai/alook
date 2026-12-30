@@ -1,5 +1,10 @@
 "use client"
 
+import { community_members_leave } from "#paraglide/messages/community_members_leave"
+import { community_channels_delete_group } from "#paraglide/messages/community_channels_delete_group"
+import { community_channels_pinned_menu_item } from "#paraglide/messages/community_channels_pinned_menu_item"
+import { community_channels_threads } from "#paraglide/messages/community_channels_threads"
+import { legal_privacy_personal_item_name } from "#paraglide/messages/legal_privacy_personal_item_name"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
@@ -399,7 +404,7 @@ function ChannelOverflowMenu({
               onCheckedChange={() => onToggle("threads")}
             >
               <MessagesSquare className="size-4" />
-              <span className="flex-1">Threads</span>
+              <span className="flex-1">{community_channels_threads()}</span>
             </DropdownMenuCheckboxItem>
           )}
           {showPinned && (
@@ -409,7 +414,7 @@ function ChannelOverflowMenu({
               onCheckedChange={() => onToggle("pinned")}
             >
               <Pin className="size-4" />
-              <span className="flex-1">Pinned messages</span>
+              <span className="flex-1">{community_channels_pinned_menu_item()}</span>
             </DropdownMenuCheckboxItem>
           )}
           {onMobileRename && (
@@ -429,7 +434,7 @@ function ChannelOverflowMenu({
               onClick={() => setConfirmTarget({ channel, mode: "leave" })}
             >
               <LogOut className="size-4" />
-              <span className="flex-1">Leave</span>
+              <span className="flex-1">{community_members_leave()}</span>
             </DropdownMenuItem>
           )}
           {leaveDisabledReason && (
@@ -442,7 +447,7 @@ function ChannelOverflowMenu({
               onClick={() => setConfirmTarget({ channel, mode: "dissolve" })}
             >
               <Trash2 className="size-4" />
-              <span className="flex-1">Delete group</span>
+              <span className="flex-1">{community_channels_delete_group()}</span>
             </DropdownMenuItem>
           )}
           {hasDeleteAction && (
@@ -711,7 +716,9 @@ function HeaderRenameDialog({
     >
       <div className="px-5 pb-4 pt-2">
         <label className="block">
-          <div className="mb-2 text-xs font-semibold text-muted-foreground">Name</div>
+          <div className="mb-2 text-xs font-semibold text-muted-foreground">
+            {legal_privacy_personal_item_name()}
+          </div>
           <Input
             data-testid={freeform ? tid.groupDmRenameInput : undefined}
             value={draft}

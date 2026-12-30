@@ -1,5 +1,8 @@
 "use client"
 
+import { community_channels_dm_chats_aria } from "#paraglide/messages/community_channels_dm_chats_aria"
+import { community_channels_dm_loading_chats } from "#paraglide/messages/community_channels_dm_loading_chats"
+import { community_shell_unread } from "#paraglide/messages/community_shell_unread"
 import { useCallback, useRef, useState, type ReactElement } from "react"
 import type { BotCloneSummary } from "@alook/shared"
 import { Trash2 } from "@/components/icons/lucide"
@@ -169,10 +172,14 @@ export function DmSidebarBotTasksFolder({
           data-slot="dm-bot-tasks-folder"
           data-testid={folderId}
           role="region"
-          aria-label="Chats"
+          aria-label={community_channels_dm_chats_aria()}
           className={cn(styles.folder, className)}
         >
-      {showLoading && <span role="status" className="sr-only">Loading chats</span>}
+      {showLoading && (
+        <span role="status" className="sr-only">
+          {community_channels_dm_loading_chats()}
+        </span>
+      )}
       <ul
         data-slot="dm-bot-tasks-list"
         aria-busy={showLoading || undefined}
@@ -238,7 +245,11 @@ export function DmSidebarBotTasksFolder({
                     )}
                   >{task.purpose}</span>
                   {showUnread && (
-                    <span data-slot="dm-bot-sidechat-unread" aria-label="Unread" className="size-1.5 shrink-0 rounded-full bg-primary" />
+                    <span
+                      data-slot="dm-bot-sidechat-unread"
+                      aria-label={community_shell_unread()}
+                      className="size-1.5 shrink-0 rounded-full bg-primary"
+                    />
                   )}
                 </span>
                 {(modelProvider || displayModelLabel) && (

@@ -1,5 +1,18 @@
 "use client"
 
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { community_messages_on_this_page } from "#paraglide/messages/community_messages_on_this_page"
+import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
+import { community_messages_artifact_blocked_desc } from "#paraglide/messages/community_messages_artifact_blocked_desc"
+import { community_messages_artifact_blocked_title } from "#paraglide/messages/community_messages_artifact_blocked_title"
+import { community_messages_artifact_confirm_aria } from "#paraglide/messages/community_messages_artifact_confirm_aria"
+import { community_messages_artifact_contents } from "#paraglide/messages/community_messages_artifact_contents"
+import { community_messages_artifact_public_link } from "#paraglide/messages/community_messages_artifact_public_link"
+import { community_messages_artifact_public_link_desc } from "#paraglide/messages/community_messages_artifact_public_link_desc"
+import { community_messages_artifact_quoted_message } from "#paraglide/messages/community_messages_artifact_quoted_message"
+import { community_messages_artifact_share_loading_aria } from "#paraglide/messages/community_messages_artifact_share_loading_aria"
+import { download_state_loading } from "#paraglide/messages/download_state_loading"
+import { tools_cost_usage_col_share } from "#paraglide/messages/tools_cost_usage_col_share"
 import { useCallback, useMemo, useRef, useState } from "react"
 import { preconnect } from "react-dom"
 import { useQuery } from "@tanstack/react-query"
@@ -94,11 +107,11 @@ function DocTocPopover({ headings }: { headings: DocHeading[] }) {
         >
           <ListFilter className="size-4" aria-hidden="true" />
         </PopoverTrigger>
-        <TooltipContent>Contents</TooltipContent>
+        <TooltipContent>{community_messages_artifact_contents()}</TooltipContent>
       </Tooltip>
       <PopoverContent align="end" className="w-60 p-0">
         <p className="px-4 pt-2.5 pb-2 font-brand text-lg font-bold leading-tight text-primary">
-          On this page
+          {community_messages_on_this_page()}
         </p>
         <ScrollArea className="max-h-72 rounded-t-none" contentClassName="px-2.5 pb-2.5">
           <ul className="flex flex-col gap-0.5">
@@ -200,18 +213,22 @@ function PageSharePopover({ pageId }: { pageId: string }) {
         }
       >
         <Globe className="size-3.5 shrink-0" aria-hidden="true" />
-        <span className="hidden sm:inline">Share</span>
+        <span className="hidden sm:inline">{tools_cost_usage_col_share()}</span>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 p-3">
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-xs font-medium text-foreground">Public link</p>
-              <p className="text-xs text-muted-foreground">Anyone with the link can view</p>
+              <p className="text-xs font-medium text-foreground">
+                {community_messages_artifact_public_link()}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {community_messages_artifact_public_link_desc()}
+              </p>
             </div>
             <Switch
               data-testid={tid.openArtifactShareSwitch}
-              aria-label="Public link"
+              aria-label={community_messages_artifact_public_link()}
               checked={publicAccess}
               disabled={loading || pending}
               onCheckedChange={(checked) => void handleToggle(checked)}
@@ -219,8 +236,13 @@ function PageSharePopover({ pageId }: { pageId: string }) {
           </div>
 
           {loading && !share && (
-            <div role="status" aria-label="Loading share settings" aria-busy="true" className="flex flex-col gap-2">
-              <span className="sr-only">Loading…</span>
+            <div
+              role="status"
+              aria-label={community_messages_artifact_share_loading_aria()}
+              aria-busy="true"
+              className="flex flex-col gap-2"
+            >
+              <span className="sr-only">{download_state_loading()}</span>
               <Skeleton aria-hidden="true" className="h-8 w-full rounded-md" />
               <Skeleton aria-hidden="true" className="h-8 w-full rounded-md" />
             </div>
@@ -587,9 +609,11 @@ function OpenArtifactSheetSurface({
               <div data-slot="empty-state-icon" className="grid size-14 place-items-center rounded-full bg-muted text-muted-foreground">
                 <Shield className="size-7" aria-hidden="true" />
               </div>
-              <p className="max-w-65 text-sm font-medium text-foreground">Blocked untrusted page</p>
+              <p className="max-w-65 text-sm font-medium text-foreground">
+                {community_messages_artifact_blocked_title()}
+              </p>
               <p className="-mt-1.5 max-w-xs text-xs leading-relaxed text-muted-foreground">
-                For your safety, Alook can&apos;t open this link because it isn&apos;t hosted on Alook.
+                {community_messages_artifact_blocked_desc()}
               </p>
             </div>
             <Button
@@ -597,7 +621,7 @@ function OpenArtifactSheetSurface({
               variant="outline"
               onClick={onClose}
             >
-              Close
+              {community_bots_tasks_close_tooltip()}
             </Button>
           </div>
         )}
@@ -629,15 +653,31 @@ function OpenArtifactSheetSurface({
               )}
             />
             {pendingSend && (
-              <div role="region" aria-label="Confirm message" data-testid={tid.openArtifactSendBar} className="flex flex-col gap-2.5 border-t border-border bg-card/95 px-4 py-3 backdrop-blur-xs">
+              <div
+                role="region"
+                aria-label={community_messages_artifact_confirm_aria()}
+                data-testid={tid.openArtifactSendBar}
+                className="flex flex-col gap-2.5 border-t border-border bg-card/95 px-4 py-3 backdrop-blur-xs"
+              >
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-foreground">{botName ? `Notify ${botName} from this page` : "Send update from this page"}</p>
                   <ScrollArea className="mt-0.5 max-h-32">
-                    <p className="whitespace-pre-wrap wrap-break-word text-xs text-muted-foreground">&ldquo;{pendingSend.text}&rdquo;</p>
+                    <p className="whitespace-pre-wrap wrap-break-word text-xs text-muted-foreground">
+                      {community_messages_artifact_quoted_message({ text: pendingSend.text })}
+                    </p>
                   </ScrollArea>
                 </div>
                 <div className="flex shrink-0 items-center justify-end gap-2">
-                  <Button type="button" size="sm" variant="ghost" data-testid={tid.openArtifactSendCancel} disabled={sending} onClick={cancelSend}>Cancel</Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    data-testid={tid.openArtifactSendCancel}
+                    disabled={sending}
+                    onClick={cancelSend}
+                  >
+                    {common_action_cancel()}
+                  </Button>
                   <Button type="button" size="sm" data-testid={tid.openArtifactSendConfirm} disabled={sending} onClick={() => void confirmSend(pendingSend.reqId)}>
                     {sending ? "Sending…" : "Send"}
                   </Button>

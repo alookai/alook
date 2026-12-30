@@ -1,5 +1,21 @@
 "use client"
 
+import { community_channels_add_channel } from "#paraglide/messages/community_channels_add_channel"
+import { community_channels_bot_privacy } from "#paraglide/messages/community_channels_bot_privacy"
+import { community_channels_create_category } from "#paraglide/messages/community_channels_create_category"
+import { community_channels_create_channel } from "#paraglide/messages/community_channels_create_channel"
+import { community_channels_delete_category_desc } from "#paraglide/messages/community_channels_delete_category_desc"
+import { community_channels_delete_channel_desc } from "#paraglide/messages/community_channels_delete_channel_desc"
+import { community_channels_invites } from "#paraglide/messages/community_channels_invites"
+import { community_channels_no_channels } from "#paraglide/messages/community_channels_no_channels"
+import { community_channels_overview } from "#paraglide/messages/community_channels_overview"
+import { community_channels_server_settings } from "#paraglide/messages/community_channels_server_settings"
+import { community_channels_trust } from "#paraglide/messages/community_channels_trust"
+import { community_shell_rail_leave_server } from "#paraglide/messages/community_shell_rail_leave_server"
+import { community_shell_rail_leave_server_desc } from "#paraglide/messages/community_shell_rail_leave_server_desc"
+import { community_shell_rail_notification_settings } from "#paraglide/messages/community_shell_rail_notification_settings"
+import { community_shell_server_no_channels } from "#paraglide/messages/community_shell_server_no_channels"
+import { home_demo_members_title } from "#paraglide/messages/home_demo_members_title"
 import { overlayLoad } from "@/lib/overlay-load"
 import type { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu"
 import type { Menu as MenuPrimitive } from "@base-ui/react/menu"
@@ -373,11 +389,11 @@ function ChannelSidebarContent({
         className="min-h-11 w-full justify-start gap-2 px-2 text-xs font-normal text-muted-foreground hover:bg-accent hover:text-foreground sm:min-h-8"
       >
         <Plus aria-hidden="true" className="size-3.5 shrink-0" />
-        Add channel
+        {community_channels_add_channel()}
       </Button>
     ) : (
       <p data-slot="empty-category-label" className="px-2 py-1.5 text-xs text-muted-foreground">
-        No channels
+        {community_channels_no_channels()}
       </p>
     )
   )
@@ -389,7 +405,7 @@ function ChannelSidebarContent({
           <EmptyState
             compact
             icon={Hash}
-            label="No channels yet"
+            label={community_shell_server_no_channels()}
             description={
               isAdmin && onCreateChannel
                 ? "Create a channel to get started."
@@ -600,10 +616,39 @@ function ChannelSidebarContent({
               <DropdownMenuContent align="start" className="w-52">
                 {onOpenSettings && isAdmin && (
                   <>
-                    <DropdownMenuItem onPointerEnter={preloadServerSettings} onFocus={preloadServerSettings} onTouchStart={preloadServerSettings} onClick={() => onOpenSettings("overview")} data-testid={tid.serverSettingsOpen}><Settings className="size-4" /> Overview</DropdownMenuItem>
-                    <DropdownMenuItem onPointerEnter={preloadServerSettings} onFocus={preloadServerSettings} onTouchStart={preloadServerSettings} onClick={() => onOpenSettings("trust")}><Shield className="size-4" /> Trust</DropdownMenuItem>
-                    <DropdownMenuItem onPointerEnter={preloadServerSettings} onFocus={preloadServerSettings} onTouchStart={preloadServerSettings} onClick={() => onOpenSettings("members")}><Users className="size-4" /> Members</DropdownMenuItem>
-                    <DropdownMenuItem onPointerEnter={preloadServerSettings} onFocus={preloadServerSettings} onTouchStart={preloadServerSettings} onClick={() => onOpenSettings("invites")}><Link2 className="size-4" /> Invites</DropdownMenuItem>
+                    <DropdownMenuItem
+                      onPointerEnter={preloadServerSettings}
+                      onFocus={preloadServerSettings}
+                      onTouchStart={preloadServerSettings}
+                      onClick={() => onOpenSettings("overview")}
+                      data-testid={tid.serverSettingsOpen}
+                    >
+                      <Settings className="size-4" /> {community_channels_overview()}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onPointerEnter={preloadServerSettings}
+                      onFocus={preloadServerSettings}
+                      onTouchStart={preloadServerSettings}
+                      onClick={() => onOpenSettings("trust")}
+                    >
+                      <Shield className="size-4" /> {community_channels_trust()}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onPointerEnter={preloadServerSettings}
+                      onFocus={preloadServerSettings}
+                      onTouchStart={preloadServerSettings}
+                      onClick={() => onOpenSettings("members")}
+                    >
+                      <Users className="size-4" /> {home_demo_members_title()}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onPointerEnter={preloadServerSettings}
+                      onFocus={preloadServerSettings}
+                      onTouchStart={preloadServerSettings}
+                      onClick={() => onOpenSettings("invites")}
+                    >
+                      <Link2 className="size-4" /> {community_channels_invites()}
+                    </DropdownMenuItem>
                   </>
                 )}
                 {(onOpenNotifications || onOpenSettings) && (
@@ -611,16 +656,16 @@ function ChannelSidebarContent({
                     {onOpenSettings && isAdmin && <DropdownMenuSeparator />}
                     {onOpenNotifications ? (
                       <DropdownMenuItem onPointerEnter={preloadServerSettings} onFocus={preloadServerSettings} onTouchStart={preloadServerSettings} onClick={onOpenNotifications} data-testid={tid.serverNotificationsOpen}>
-                        <Bell className="size-4" /> Notification Settings
+                        <Bell className="size-4" /> {community_shell_rail_notification_settings()}
                       </DropdownMenuItem>
                     ) : onOpenSettings && !isAdmin ? (
                       <DropdownMenuItem onPointerEnter={preloadServerSettings} onFocus={preloadServerSettings} onTouchStart={preloadServerSettings} onClick={() => onOpenSettings("notifications")} data-testid={tid.serverSettingsOpen}>
-                        <Settings className="size-4" /> Server Settings
+                        <Settings className="size-4" /> {community_channels_server_settings()}
                       </DropdownMenuItem>
                     ) : null}
                     {onOpenSettings && (
                       <DropdownMenuItem onPointerEnter={preloadServerSettings} onFocus={preloadServerSettings} onTouchStart={preloadServerSettings} onClick={() => onOpenSettings("bot-privacy")}>
-                        <Bot className="size-4" /> Bot privacy
+                        <Bot className="size-4" /> {community_channels_bot_privacy()}
                       </DropdownMenuItem>
                     )}
                   </>
@@ -628,8 +673,12 @@ function ChannelSidebarContent({
                 {isAdmin && (
                   <>
                     {(onOpenNotifications || onOpenSettings) && <DropdownMenuSeparator />}
-                    <DropdownMenuItem onClick={() => requestCreateChannel(noneCatId)}><Plus className="size-4" /> Create channel</DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => setDialog({ kind: "create-category" })}><Plus className="size-4" /> Create category</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => requestCreateChannel(noneCatId)}>
+                      <Plus className="size-4" /> {community_channels_create_channel()}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => setDialog({ kind: "create-category" })}>
+                      <Plus className="size-4" /> {community_channels_create_category()}
+                    </DropdownMenuItem>
                   </>
                 )}
                 {onLeaveServer && (
@@ -640,7 +689,7 @@ function ChannelSidebarContent({
                       data-testid={tid.serverLeave}
                       className="text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive"
                     >
-                      <LogOut className="size-4" /> Leave server
+                      <LogOut className="size-4" /> {community_shell_rail_leave_server()}
                     </DropdownMenuItem>
                   </>
                 )}
@@ -691,8 +740,12 @@ function ChannelSidebarContent({
             </ContextMenuTrigger>
             {isAdmin && (
               <ContextMenuContent className="w-48">
-                <ContextMenuItem onClick={() => requestCreateChannel(noneCatId)}>Create channel</ContextMenuItem>
-                <ContextMenuItem onClick={() => setDialog({ kind: "create-category" })}>Create category</ContextMenuItem>
+                <ContextMenuItem onClick={() => requestCreateChannel(noneCatId)}>
+                  {community_channels_create_channel()}
+                </ContextMenuItem>
+                <ContextMenuItem onClick={() => setDialog({ kind: "create-category" })}>
+                  {community_channels_create_category()}
+                </ContextMenuItem>
               </ContextMenuContent>
             )}
           </ContextMenu>
@@ -754,7 +807,7 @@ function ChannelSidebarContent({
           open
           onOpenChange={(open) => { if (!open) setDialog(null) }}
           title={`Delete /${dialog.channelName}?`}
-          description="This channel and its message history will be removed for everyone. This can't be undone."
+          description={community_channels_delete_channel_desc()}
           confirmLabel="Delete channel"
           onConfirm={() => {
             const targetId = dialog.channelId
@@ -768,7 +821,7 @@ function ChannelSidebarContent({
           open
           onOpenChange={(open) => { if (!open) setDialog(null) }}
           title={`Delete ${dialog.categoryName}?`}
-          description="Channels inside this category will also be removed. This can't be undone."
+          description={community_channels_delete_category_desc()}
           confirmLabel="Delete category"
           onConfirm={() => {
             const targetId = dialog.categoryId
@@ -782,7 +835,7 @@ function ChannelSidebarContent({
           open
           onOpenChange={(open) => { if (!open) setDialog(null) }}
           title={`Leave ${serverName}?`}
-          description="You won't see this server's channels anymore, and you'll need a new invite to come back."
+          description={community_shell_rail_leave_server_desc()}
           confirmLabel="Leave server"
           confirmVariant="destructive"
           onConfirm={() => {

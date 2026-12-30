@@ -1,6 +1,17 @@
 "use client"
 
-import * as m from "#paraglide/messages"
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { common_action_copy } from "#paraglide/messages/common_action_copy"
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { common_state_copied } from "#paraglide/messages/common_state_copied"
+import { community_messages_html_preview_copy_failed } from "#paraglide/messages/community_messages_html_preview_copy_failed"
+import { community_messages_html_preview_failed } from "#paraglide/messages/community_messages_html_preview_failed"
+import { community_messages_html_preview_source_failed } from "#paraglide/messages/community_messages_html_preview_source_failed"
+import { community_messages_html_preview_source_truncated } from "#paraglide/messages/community_messages_html_preview_source_truncated"
+import { community_messages_html_preview_view_source } from "#paraglide/messages/community_messages_html_preview_view_source"
+import { community_messages_preview_loading_aria } from "#paraglide/messages/community_messages_preview_loading_aria"
+import { community_messages_quote_block } from "#paraglide/messages/community_messages_quote_block"
+import { nav_download } from "#paraglide/messages/nav_download"
 import { useQuery } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
 import { useCallback, useMemo, useRef, useState } from "react"
@@ -123,13 +134,13 @@ function HtmlSourceView({
   const preview = sourceQuery.data
   const downloading = download.state.status === "downloading"
   const downloadLabel = downloading
-    ? m.common_action_cancel()
-    : (fileDownloadStatusText(download.state) ?? m.nav_download())
+    ? common_action_cancel()
+    : (fileDownloadStatusText(download.state) ?? nav_download())
   const copyLabel = copyState === "copied"
-    ? m.common_state_copied()
+    ? common_state_copied()
     : copyState === "failed"
-      ? m.community_messages_html_preview_copy_failed()
-      : m.common_action_copy()
+      ? community_messages_html_preview_copy_failed()
+      : common_action_copy()
   const actions = (
     <>
       {preview && (
@@ -170,14 +181,14 @@ function HtmlSourceView({
         </div>
       ) : sourceQuery.isError ? (
         <HtmlPreviewErrorState
-          message={m.community_messages_html_preview_source_failed()}
+          message={community_messages_html_preview_source_failed()}
           onRetry={() => void sourceQuery.refetch()}
         />
       ) : (
         <>
           {preview?.truncated && (
             <p role="status" className="shrink-0 bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
-              {m.community_messages_html_preview_source_truncated()}
+              {community_messages_html_preview_source_truncated()}
             </p>
           )}
           <ScrollArea orientation="both" className="min-h-0 flex-1 bg-background font-mono text-xs leading-relaxed">
@@ -238,15 +249,15 @@ function HtmlPreviewErrorState({
           : "flex size-full flex-wrap items-center justify-center gap-3 p-4 text-sm text-muted-foreground",
       )}
     >
-      <span>{message ?? m.community_messages_html_preview_failed()}</span>
+      <span>{message ?? community_messages_html_preview_failed()}</span>
       <div className="flex items-center gap-2">
         {onViewSource && (
           <Button type="button" variant="ghost" size="sm" onClick={onViewSource}>
-            {m.community_messages_html_preview_view_source()}
+            {community_messages_html_preview_view_source()}
           </Button>
         )}
         <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-          {m.common_action_retry()}
+          {common_action_retry()}
         </Button>
       </div>
     </div>
@@ -387,7 +398,11 @@ function HtmlPreviewFullscreenFrame({
       className="relative flex size-full min-h-0 flex-1 flex-col overflow-hidden bg-transparent"
     >
       {showLoadingSpinner && !error && (
-        <div role="status" aria-label="Loading preview" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center text-muted-foreground">
+        <div
+          role="status"
+          aria-label={community_messages_preview_loading_aria()}
+          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center text-muted-foreground"
+        >
           <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
         </div>
       )}
@@ -752,7 +767,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
         >
           {onQuoteBlock && (
             <MessageBlockActionButton
-              label="Quote block"
+              label={community_messages_quote_block()}
               onClick={() => onQuoteBlock(buildHtmlPreviewBlockQuote(attachment.name))}
             >
               <Quote />
@@ -778,7 +793,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
       {showLoadingSpinner && !error && (
         <Skeleton
           role="status"
-          aria-label="Loading preview"
+          aria-label={community_messages_preview_loading_aria()}
           className={cn(
             "pointer-events-none absolute inset-y-0 inset-x-1 flex animate-none items-center justify-center",
             "rounded-none text-muted-foreground",

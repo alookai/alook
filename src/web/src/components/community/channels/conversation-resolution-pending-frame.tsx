@@ -1,5 +1,6 @@
 "use client"
 
+import { community_channels_loading_conversation } from "#paraglide/messages/community_channels_loading_conversation"
 import type { ReactNode } from "react"
 import { UnresolvedMainSkeleton } from "../shell/unresolved-main-skeleton"
 import { ChannelHeaderSkeleton } from "./channel-header"
@@ -78,12 +79,12 @@ export function ConversationResolutionPendingFrame({
     <main
       data-testid={tid.conversationResolutionPending}
       aria-busy="true"
-      aria-label="Loading conversation"
+      aria-label={community_channels_loading_conversation()}
       data-community-conversation-subtype="unknown"
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       <UnresolvedMainSkeleton />
-      <span className="sr-only">Loading conversation</span>
+      <span className="sr-only">{community_channels_loading_conversation()}</span>
     </main>
   )
 }

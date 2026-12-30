@@ -1,5 +1,12 @@
 "use client"
 
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { community_channels_group_dm_max_members } from "#paraglide/messages/community_channels_group_dm_max_members"
+import { community_channels_group_dm_name_aria } from "#paraglide/messages/community_channels_group_dm_name_aria"
+import { community_channels_group_dm_name_placeholder } from "#paraglide/messages/community_channels_group_dm_name_placeholder"
+import { community_channels_group_dm_new_title } from "#paraglide/messages/community_channels_group_dm_new_title"
+import { community_channels_group_dm_search_aria } from "#paraglide/messages/community_channels_group_dm_search_aria"
+import { community_channels_group_dm_search_placeholder } from "#paraglide/messages/community_channels_group_dm_search_placeholder"
 import { useMemo, useState } from "react"
 import { Bot, Search, X } from "@/components/icons/lucide"
 import { MAX_GROUP_DM_MEMBERS, MAX_GROUP_DM_NAME_LENGTH, isSelfBotFriendship, type CommunityGroupDmReadItem } from "@alook/shared"
@@ -194,7 +201,7 @@ export function CreateGroupDmDialog({
         className="flex h-[max(75%,min(34rem,calc(100%-2rem)))] max-h-[calc(100%-2rem)] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-120"
       >
         <PeoplePickerHeader
-          title="New Group Chat"
+          title={community_channels_group_dm_new_title()}
           subtitle="Pick friends or your bots. Members can also invite theirs."
           trailing={(
             <Badge
@@ -210,11 +217,11 @@ export function CreateGroupDmDialog({
         <div className="flex shrink-0 flex-col gap-2.5 px-5 pt-3 pb-2">
           <Input
             data-testid={tid.groupDmCreateName}
-            placeholder="Group name (optional)"
+            placeholder={community_channels_group_dm_name_placeholder()}
             value={name}
             maxLength={MAX_GROUP_DM_NAME_LENGTH}
             onChange={(event) => setName(event.target.value)}
-            aria-label="Group name"
+            aria-label={community_channels_group_dm_name_aria()}
             className="h-10 rounded-xl text-sm"
           />
           <label className="relative block">
@@ -222,10 +229,10 @@ export function CreateGroupDmDialog({
             <Input
               data-testid={tid.groupDmCreateSearch}
               className="h-10 rounded-xl pl-9.5 text-sm"
-              placeholder="Search friends or your bots"
+              placeholder={community_channels_group_dm_search_placeholder()}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              aria-label="Search friends or bots"
+              aria-label={community_channels_group_dm_search_aria()}
             />
           </label>
           {selectedIds.length > 0 && (
@@ -249,7 +256,7 @@ export function CreateGroupDmDialog({
           )}
           {atLimit && (
             <p className="text-xs text-muted-foreground">
-              Maximum of {MAX_GROUP_DM_MEMBERS} members reached.
+              {community_channels_group_dm_max_members({ count: MAX_GROUP_DM_MEMBERS })}
             </p>
           )}
         </div>
@@ -315,7 +322,7 @@ export function CreateGroupDmDialog({
 
         <DialogFooter className="shrink-0 px-5 py-3">
           <Button variant="outline" onClick={resetAndClose} disabled={submitting}>
-            Cancel
+            {common_action_cancel()}
           </Button>
           <Button
             data-testid={tid.groupDmCreateSubmit}

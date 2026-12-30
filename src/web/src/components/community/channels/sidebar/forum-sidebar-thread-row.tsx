@@ -1,5 +1,7 @@
 "use client"
 
+import { community_members_leave } from "#paraglide/messages/community_members_leave"
+import { common_label_pinned } from "#paraglide/messages/common_label_pinned"
 import { memo, useCallback, useState, type MouseEvent, type ReactNode } from "react"
 import { PinOff } from "lucide-react"
 import { LogOut, Pin, X } from "@/components/icons/lucide"
@@ -151,7 +153,7 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
           >
             <Pin
               data-testid={tid.threadPinnedBadge(thread.id)}
-              aria-label="Pinned"
+              aria-label={common_label_pinned()}
               isAnimated={false}
               className="size-3 shrink-0 text-primary"
             />
@@ -231,7 +233,7 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
               onClick={handleLeave}
             >
               <LogOut className="size-4" />
-              Leave
+              {community_members_leave()}
             </ContextMenuItem>
           )}
         </ContextMenuContent>

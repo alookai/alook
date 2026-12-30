@@ -1,5 +1,6 @@
 "use client"
 
+import { community_channels_dm_hero_prefix } from "#paraglide/messages/community_channels_dm_hero_prefix"
 import type { DM } from "@/lib/community/models/people"
 import type { OpenProfile } from "../../social/profile-types"
 import { Avatar } from "../../community-avatar"
@@ -20,7 +21,10 @@ export function DmHero({ dm, onOpenProfile }: { dm: Pick<DM, "name" | "avatar" |
         </span>
       </button>
       <h2 className="text-2xl font-semibold leading-tight">{dm.name}</h2>
-      <p className="mt-1 text-sm text-muted-foreground">This is the beginning of your direct message history with <span className="font-medium text-foreground">{dm.name}</span>.</p>
+      <p className="mt-1 text-sm text-muted-foreground">
+        <span>{community_channels_dm_hero_prefix()}</span>{" "}
+        <span className="font-medium text-foreground">{dm.name}</span>.
+      </p>
     </>
   )
 }

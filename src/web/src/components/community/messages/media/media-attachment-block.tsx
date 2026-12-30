@@ -1,5 +1,8 @@
 "use client"
 
+import { community_messages_media_blocked } from "#paraglide/messages/community_messages_media_blocked"
+import { community_messages_media_loading } from "#paraglide/messages/community_messages_media_loading"
+import { community_messages_media_play_error } from "#paraglide/messages/community_messages_media_play_error"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useRef, type MouseEvent } from "react"
 import { flushSync } from "react-dom"
@@ -191,7 +194,7 @@ export function MediaAttachmentBlock({
                 role="status"
                 className="sr-only"
               >
-                Loading media…
+                {community_messages_media_loading()}
               </span>
             </div>
           )}
@@ -215,12 +218,12 @@ export function MediaAttachmentBlock({
           )}
           {status === "error" && (
             <p data-testid={tid.mediaStatus(attachment.name)} role="alert" className="text-xs text-muted-foreground">
-              Couldn’t play this file
+              {community_messages_media_play_error()}
             </p>
           )}
           {status === "blocked" && (
             <p data-testid={tid.mediaStatus(attachment.name)} role="alert" className="text-xs text-muted-foreground">
-              Playback was blocked — try again
+              {community_messages_media_blocked()}
             </p>
           )}
         </div>
@@ -241,7 +244,7 @@ export function MediaAttachmentBlock({
               <>
                 <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
                 <span data-testid={tid.mediaStatus(attachment.name)} role="status" className="sr-only">
-                  Loading media…
+                  {community_messages_media_loading()}
                 </span>
               </>
             ) : isPlaying ? <Pause className="size-4" /> : <Play className="size-4" />}

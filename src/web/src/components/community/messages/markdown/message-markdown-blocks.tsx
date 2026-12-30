@@ -1,29 +1,22 @@
 "use client"
 
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { community_messages_diagram_canvas_aria } from "#paraglide/messages/community_messages_diagram_canvas_aria"
+import { community_messages_diagram_controls_aria } from "#paraglide/messages/community_messages_diagram_controls_aria"
+import { community_messages_diagram_label } from "#paraglide/messages/community_messages_diagram_label"
+import { community_messages_diagram_load_error } from "#paraglide/messages/community_messages_diagram_load_error"
+import { community_messages_diagram_loading } from "#paraglide/messages/community_messages_diagram_loading"
+import { community_messages_diagram_loading_aria } from "#paraglide/messages/community_messages_diagram_loading_aria"
+import { community_messages_quote_block } from "#paraglide/messages/community_messages_quote_block"
 import { useFocusedMessageNavigation } from "@/contexts/community/desktop-tabs"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import {
-  Children,
-  cloneElement,
-  createContext,
-  isValidElement,
-  useContext,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentProps,
-  type ReactElement,
-  type ReactNode,
+  Children, cloneElement, createContext, isValidElement, useContext, useMemo, useRef, useState,
+  type ComponentProps, type ReactElement, type ReactNode,
 } from "react"
 import {
-  CodeBlock,
-  StreamdownContext,
-  extractTableDataFromElement,
-  tableDataToMarkdown,
-  useIsCodeFenceIncomplete,
-  type DiagramPlugin,
-  type ExtraProps,
-  type StreamdownProps,
+  CodeBlock, StreamdownContext, extractTableDataFromElement, tableDataToMarkdown,
+  useIsCodeFenceIncomplete, type DiagramPlugin, type ExtraProps, type StreamdownProps,
 } from "streamdown/core"
 import { ChevronsDownUp, ChevronsUpDown, Quote } from "lucide-react"
 import { Check, Copy, Maximize2, MinusIcon, PlusIcon, RotateCcwIcon } from "@/components/icons/lucide"
@@ -32,12 +25,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
-  hashBlockContent,
-  useBlockVerticalOverflow,
-  useCopyFeedback,
-  useDiagramZoom,
-  useMermaidDiagram,
-  usePersistedBlockExpanded,
+  hashBlockContent, useBlockVerticalOverflow, useCopyFeedback,
+  useDiagramZoom, useMermaidDiagram, usePersistedBlockExpanded,
 } from "@/hooks/community/use-message-block-actions"
 import { useIsShareImage } from "@/components/remote-image/share-image-context"
 import { useChannelRefTarget } from "@/hooks/community/use-channel-ref-target"
@@ -548,7 +537,7 @@ export function MarkdownTableBlock({
       >
         {actions.onQuoteBlock && (
           <MessageBlockActionButton
-            label="Quote block"
+            label={community_messages_quote_block()}
             onClick={handleQuote}
           >
             <Quote />
@@ -675,7 +664,7 @@ function MarkdownCodeBlock({
       >
         {actions.onQuoteBlock && (
           <MessageBlockActionButton
-            label="Quote block"
+            label={community_messages_quote_block()}
             onClick={() => {
               const payload = buildCodeBlockQuote(code, language)
               if (payload) actions.onQuoteBlock?.(payload)
@@ -740,7 +729,7 @@ function MermaidZoomCanvas({ svg, zoom, onBackdropClick }: { svg: string; zoom: 
   return (
     <div
       role="region" tabIndex={0} draggable={false} data-zoom-scale={zoom.view.scale} data-dragging={zoom.isDragging ? "true" : undefined}
-      aria-label="Diagram canvas. Use plus and minus to zoom, zero to reset, or drag to pan."
+      aria-label={community_messages_diagram_canvas_aria()}
       className="relative flex size-full min-h-0 flex-1 cursor-grab items-center justify-center overflow-hidden p-6 select-none active:cursor-grabbing"
       style={{ touchAction: "none" }}
       onDragStart={(event) => event.preventDefault()}
@@ -751,7 +740,9 @@ function MermaidZoomCanvas({ svg, zoom, onBackdropClick }: { svg: string; zoom: 
       {...zoom.handlers}
     >
       <div
-        role="img" aria-label="Diagram" draggable={false}
+        role="img"
+        aria-label={community_messages_diagram_label()}
+        draggable={false}
         onDragStart={(event) => event.preventDefault()}
         className={cn(
           "flex max-h-full max-w-full items-center justify-center motion-reduce:transition-none [&_svg]:pointer-events-none [&_svg]:max-h-full [&_svg]:max-w-full [&_svg]:select-none [-webkit-user-drag:none]",
@@ -769,7 +760,11 @@ function MermaidPaneView({ svg }: { svg: string }) {
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   return (
     <div data-streamdown="mermaid-side-panel" className="relative flex size-full min-h-0 flex-1 flex-col bg-background">
-      <div role="toolbar" aria-label="Diagram controls" className="absolute top-3 right-3 z-20 flex items-center gap-0.5 rounded-full border border-border bg-card p-1 text-foreground shadow-sm">
+      <div
+        role="toolbar"
+        aria-label={community_messages_diagram_controls_aria()}
+        className="absolute top-3 right-3 z-20 flex items-center gap-0.5 rounded-full border border-border bg-card p-1 text-foreground shadow-sm"
+      >
         <IconButton variant="ghost" size="icon-sm" className="size-8" tooltip="Zoom out" disabled={!zoom.canZoomOut} onClick={zoom.zoomOut}><MinusIcon className="size-4" /></IconButton>
         <IconButton variant="ghost" size="icon-sm" className="size-8" tooltip="Reset zoom" disabled={zoom.isDefault} onClick={zoom.reset}><RotateCcwIcon className="size-4" /></IconButton>
         <IconButton variant="ghost" size="icon-sm" className="size-8" tooltip="Zoom in" disabled={!zoom.canZoomIn} onClick={zoom.zoomIn}><PlusIcon className="size-4" /></IconButton>
@@ -788,9 +783,9 @@ function MermaidFullscreenCanvas({ svg, onOpenChange, open }: { svg: string; ope
       loadControl={{ active: open }}
       open={open}
       onOpenChange={(nextOpen) => { if (!nextOpen) zoom.reset(); onOpenChange(nextOpen) }}
-      title="Diagram"
+      title={community_messages_diagram_label()}
       blockKind="mermaid"
-      toolbarLabel="Diagram controls"
+      toolbarLabel={community_messages_diagram_controls_aria()}
       data-streamdown="mermaid-fullscreen"
       toolbarControls={(
         <>
@@ -839,7 +834,7 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
       >
         {actions.onQuoteBlock && (
           <MessageBlockActionButton
-            label="Quote block"
+            label={community_messages_quote_block()}
             onClick={() => {
               const payload = buildMermaidBlockQuote(restoredChart)
               if (payload) actions.onQuoteBlock?.(payload)
@@ -886,12 +881,12 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
         {loading && !markup && (
           <div
             role="status"
-            aria-label="Loading diagram"
+            aria-label={community_messages_diagram_loading_aria()}
             aria-busy="true"
             data-share-pending="true"
             className="flex flex-col items-center justify-center py-6"
           >
-            <span className="sr-only">Loading diagram…</span>
+            <span className="sr-only">{community_messages_diagram_loading()}</span>
             <div aria-hidden="true" className="flex w-full max-w-sm flex-col items-center gap-3">
               <Skeleton className="h-9 w-36 rounded-lg" />
               <Skeleton className="h-4 w-0.5 rounded-full" />
@@ -907,9 +902,9 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
         {error && !markup && (
           <div role="alert" className="flex flex-col gap-2 rounded-md bg-destructive/10 p-3 text-sm text-destructive">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs">Couldn’t draw this diagram.</span>
+              <span className="text-xs">{community_messages_diagram_load_error()}</span>
               <Button type="button" variant="outline" size="sm" onClick={retry}>
-                Retry
+                {common_action_retry()}
               </Button>
             </div>
             <ScrollArea
@@ -926,7 +921,7 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
         {markup && (
           <div
             role="img"
-            aria-label="Diagram"
+            aria-label={community_messages_diagram_label()}
             className="flex justify-center [&_svg]:h-auto [&_svg]:max-w-full"
             dangerouslySetInnerHTML={markup}
           />

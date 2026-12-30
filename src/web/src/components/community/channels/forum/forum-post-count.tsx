@@ -1,5 +1,8 @@
 "use client"
 
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { community_channels_forum_count_error } from "#paraglide/messages/community_channels_forum_count_error"
+import { community_channels_forum_count_retry_aria } from "#paraglide/messages/community_channels_forum_count_retry_aria"
 import { createContext, useContext, useMemo, type ReactNode } from "react"
 import { Loader2 } from "@/components/icons/lucide";
 import { useForumPostCounts } from "@/hooks/community/use-forum-post-counts"
@@ -21,10 +24,21 @@ export function ForumPostCountsProvider({ serverId, enabled, children }: { serve
 export function ForumPostCountsStatus() {
   const counts = useContext(ForumPostCounts)
   if (!counts?.failed) return null
-  return <div role="alert" className="mx-2 mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-    <span>Could not refresh post counts.</span>
-    <Button type="button" variant="ghost" size="sm" aria-label="Retry post counts" disabled={counts.fetching} onClick={() => { void counts.retry() }}>Retry</Button>
-  </div>
+  return (
+    <div role="alert" className="mx-2 mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+      <span>{community_channels_forum_count_error()}</span>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-label={community_channels_forum_count_retry_aria()}
+        disabled={counts.fetching}
+        onClick={() => { void counts.retry() }}
+      >
+        {common_action_retry()}
+      </Button>
+    </div>
+  )
 }
 
 export function ForumPostCount({ channelId, previewCount }: { channelId: string; previewCount?: number }) {

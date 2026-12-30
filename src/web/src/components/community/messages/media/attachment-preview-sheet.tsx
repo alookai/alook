@@ -1,5 +1,13 @@
 "use client"
 
+import { community_messages_code_preview_loading } from "#paraglide/messages/community_messages_code_preview_loading"
+import { community_messages_code_preview_loading_aria } from "#paraglide/messages/community_messages_code_preview_loading_aria"
+import { community_messages_pdf_loading } from "#paraglide/messages/community_messages_pdf_loading"
+import { community_messages_pdf_loading_aria } from "#paraglide/messages/community_messages_pdf_loading_aria"
+import { community_messages_preview_loading } from "#paraglide/messages/community_messages_preview_loading"
+import { community_messages_preview_loading_aria } from "#paraglide/messages/community_messages_preview_loading_aria"
+import { community_messages_preview_unavailable } from "#paraglide/messages/community_messages_preview_unavailable"
+import { tools_cost_usage_col_share } from "#paraglide/messages/tools_cost_usage_col_share"
 import { useCallback, useMemo, useState } from "react"
 import { EmptyState } from "../../empty-state"
 import { useQuery } from "@tanstack/react-query"
@@ -48,11 +56,11 @@ export const CodePreview = createPreloadableLazy(
     <div
       data-testid={tid.codePreview}
       role="status"
-      aria-label="Loading code preview"
+      aria-label={community_messages_code_preview_loading_aria()}
       aria-busy="true"
       className="flex min-h-40 flex-col gap-2.5 p-4"
     >
-      <span className="sr-only">Loading code preview…</span>
+      <span className="sr-only">{community_messages_code_preview_loading()}</span>
       {["w-2/5", "w-3/4", "w-3/5", "w-4/5", "w-1/2", "w-2/3"].map((width, index) => (
         <div key={index} aria-hidden="true" className="flex items-center gap-3">
           <Skeleton className="h-3.5 w-6 shrink-0 rounded" />
@@ -70,11 +78,11 @@ export const PdfPreview = createPreloadableLazy(
     <div
       data-testid={tid.pdfPreviewStatus}
       role="status"
-      aria-label="Loading PDF"
+      aria-label={community_messages_pdf_loading_aria()}
       aria-busy="true"
       className="flex min-h-40 flex-col items-center p-4"
     >
-      <span className="sr-only">Loading PDF…</span>
+      <span className="sr-only">{community_messages_pdf_loading()}</span>
       <div aria-hidden="true" className="w-full max-w-2xl space-y-3 rounded-lg border border-border/60 bg-background p-6">
         <Skeleton className="h-5 w-1/3 rounded" />
         <Skeleton className="h-3.5 w-full rounded" />
@@ -152,7 +160,7 @@ function AttachmentPreviewDownload({ attachment }: { attachment: FileAttachment 
           {transfer.busyAction === "share"
             ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
             : <Share2 className="size-3.5" />}
-          <span>Share</span>
+          <span>{tools_cost_usage_col_share()}</span>
         </Button>
       )}
     </div>
@@ -373,11 +381,11 @@ export function AttachmentPreviewSheet({
       {preview.status === "loading" && (
         <div
           role="status"
-          aria-label="Loading preview"
+          aria-label={community_messages_preview_loading_aria()}
           aria-busy="true"
           className="flex min-h-40 flex-col p-4"
         >
-          <span className="sr-only">Loading preview…</span>
+          <span className="sr-only">{community_messages_preview_loading()}</span>
           {presentation?.previewKind === "pdf" ? (
             <div aria-hidden="true" className="mx-auto w-full max-w-2xl space-y-3 rounded-lg border border-border/60 bg-background p-6">
               <Skeleton className="h-5 w-1/3 rounded" />
@@ -399,7 +407,13 @@ export function AttachmentPreviewSheet({
         </div>
       )}
       {preview.status === "error" && (
-        <div role="alert" className="flex flex-1 flex-col px-4"><EmptyState icon={FileWarning} label="Preview unavailable" description={preview.error} /></div>
+        <div role="alert" className="flex flex-1 flex-col px-4">
+          <EmptyState
+            icon={FileWarning}
+            label={community_messages_preview_unavailable()}
+            description={preview.error}
+          />
+        </div>
       )}
       {preview.status === "ready" && preview.kind === "text" && presentation?.previewKind === "markdown" && (
         <div data-sidepane-quote-body="markdown">

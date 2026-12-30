@@ -1,5 +1,6 @@
 "use client"
 
+import { community_channels_add_members } from "#paraglide/messages/community_channels_add_members"
 import { useMemo } from "react"
 import { useBreakpoint, type Breakpoint } from "@/hooks/use-mobile"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
@@ -131,7 +132,7 @@ export function TextChannelSurface(props: SharedChannelSurfaceProps & {
             onClick={memberPanelProps.onAddMember}
           >
             <UserPlus aria-hidden="true" className="size-4" />
-            Add members
+            {community_channels_add_members()}
           </Button>
         </div>
       ) : null}

@@ -1,5 +1,8 @@
 "use client"
 
+import { common_label_pinned } from "#paraglide/messages/common_label_pinned"
+import { community_channels_forum_active_at } from "#paraglide/messages/community_channels_forum_active_at"
+import { community_channels_forum_archived } from "#paraglide/messages/community_channels_forum_archived"
 import { memo, useCallback, useState, type ReactNode } from "react"
 import { PinOff } from "lucide-react"
 import { Archive, MessagesSquare, Pin } from "@/components/icons/lucide"
@@ -98,7 +101,7 @@ const ForumPostTitle = memo(function ForumPostTitle({
         {pinned && (
           <Pin
             data-testid={tid.forumPostPinnedBadge(postId)}
-            aria-label="Pinned"
+            aria-label={common_label_pinned()}
             className="mr-1.5 size-3.5 shrink-0 self-center text-primary"
           />
         )}
@@ -123,7 +126,7 @@ const ForumPostTitle = memo(function ForumPostTitle({
             className="ml-2 inline-flex h-5 shrink-0 items-center gap-1 self-center rounded-md border border-border/70 bg-muted/80 px-1.5 text-xs font-medium text-muted-foreground"
           >
             <Archive aria-hidden="true" className="size-3 shrink-0" />
-            Archived
+            {community_channels_forum_archived()}
           </span>
         )}
       </span>
@@ -197,7 +200,9 @@ export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUs
         <Avatar label={author.avatar} seed={p.authorId} size={20} />
         <span data-slot="community-forum-post-author" title={author.name} className="min-w-0 max-w-[min(12rem,40%)] shrink-0 truncate py-0.5 -my-0.5 font-medium text-foreground" suppressHydrationWarning>{author.name}</span>
         <span className="shrink-0" aria-hidden>·</span>
-        <span className="shrink-0 tabular-nums" suppressHydrationWarning>Active {formatRelativeTime(p.lastMessageAt)}</span>
+        <span className="shrink-0 tabular-nums" suppressHydrationWarning>
+          {community_channels_forum_active_at({ time: formatRelativeTime(p.lastMessageAt) })}
+        </span>
         {hasOrdinaryTags && <span className="shrink-0 max-sm:hidden" aria-hidden>·</span>}
         <ForumTagSummary tags={p.tags} />
         <span className="ml-auto flex shrink-0 items-center gap-2">

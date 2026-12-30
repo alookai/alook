@@ -1,5 +1,9 @@
 "use client"
 
+import { community_channels_forum_tag_add_aria } from "#paraglide/messages/community_channels_forum_tag_add_aria"
+import { community_channels_forum_tag_add_placeholder } from "#paraglide/messages/community_channels_forum_tag_add_placeholder"
+import { community_channels_forum_tags_empty } from "#paraglide/messages/community_channels_forum_tags_empty"
+import { community_channels_forum_tags_heading } from "#paraglide/messages/community_channels_forum_tags_heading"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import {
@@ -59,13 +63,15 @@ function PostTagEditorBody({
   const content = (
     <>
       <div className="space-y-1.5">
-        <p className="text-xs font-medium text-muted-foreground">Tags</p>
+        <p className="text-xs font-medium text-muted-foreground">
+          {community_channels_forum_tags_heading()}
+        </p>
 
         <div
           className="flex flex-wrap items-center gap-1.5"
         >
           {ordinaryChips.length === 0 ? (
-            <p className="text-xs text-muted-foreground">No tags yet</p>
+            <p className="text-xs text-muted-foreground">{community_channels_forum_tags_empty()}</p>
           ) : ordinaryChips.map((tag) => {
             const active = selected.includes(tag)
             const additionBlocked = !active && (
@@ -99,13 +105,13 @@ function PostTagEditorBody({
               <Input
                 ref={inputRef}
                 autoFocus
-                aria-label="Add a tag"
+                aria-label={community_channels_forum_tag_add_aria()}
                 data-testid={tid.forumTagDialogInput}
                 value={draft}
                 onChange={(event) => onDraftChange(event.target.value.slice(0, MAX_FORUM_TAG_LENGTH))}
                 onKeyDown={onEnterSubmit(onAddDraft)}
                 maxLength={MAX_FORUM_TAG_LENGTH}
-                placeholder="Add a tag…"
+                placeholder={community_channels_forum_tag_add_placeholder()}
                 className="h-11 border-0 bg-transparent px-1 pr-16 text-sm shadow-none focus-visible:border-transparent focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
                 disabled={busy || atTagLimit}
               />
@@ -121,13 +127,13 @@ function PostTagEditorBody({
         <>
           <Input
             ref={inputRef}
-            aria-label="Add a tag"
+            aria-label={community_channels_forum_tag_add_aria()}
             data-testid={tid.forumTagDialogInput}
             value={draft}
             onChange={(event) => onDraftChange(event.target.value.slice(0, MAX_FORUM_TAG_LENGTH))}
             onKeyDown={onEnterSubmit(onAddDraft)}
             maxLength={MAX_FORUM_TAG_LENGTH}
-            placeholder="Add a tag…"
+            placeholder={community_channels_forum_tag_add_placeholder()}
             className="h-8 text-sm"
             disabled={busy || atTagLimit}
           />
@@ -374,7 +380,7 @@ export function PostTagDialog({
               <X aria-hidden="true" />
             </IconButton>
             <DialogTitle className="min-w-0 flex-1 truncate text-sm font-medium">
-              Tags
+              {community_channels_forum_tags_heading()}
             </DialogTitle>
             <Button
               type="button"

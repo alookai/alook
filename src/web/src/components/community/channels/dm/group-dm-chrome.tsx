@@ -1,5 +1,6 @@
 "use client"
 
+import { community_channels_group_dm_member_count } from "#paraglide/messages/community_channels_group_dm_member_count"
 import { MAX_GROUP_DM_MEMBERS, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
 import { Badge } from "@/components/ui/badge"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
@@ -81,7 +82,10 @@ export function GroupDmHero({
       <div>
         <h2 className="font-heading text-2xl font-medium tracking-tight text-foreground">{group.displayName}</h2>
         <p className="mt-1 text-sm tabular-nums text-muted-foreground">
-          Group chat · {group.memberCount} / {MAX_GROUP_DM_MEMBERS} members.
+          {community_channels_group_dm_member_count({
+            count: group.memberCount,
+            max: MAX_GROUP_DM_MEMBERS,
+          })}
         </p>
       </div>
     </div>

@@ -1,5 +1,7 @@
 "use client"
 
+import { community_messages_media_play_video } from "#paraglide/messages/community_messages_media_play_video"
+import { community_messages_media_retry_download } from "#paraglide/messages/community_messages_media_retry_download"
 import { canonicalMediaAttachmentUrl, mediaEdgeFallbackUrl } from "@alook/shared/constants/community"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
@@ -141,7 +143,12 @@ function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: 
             }} />
         )}
         {hoverCapable
-          ? <Tooltip><TooltipTrigger render={startButton} /><TooltipContent>Play video</TooltipContent></Tooltip>
+          ? (
+            <Tooltip>
+              <TooltipTrigger render={startButton} />
+              <TooltipContent>{community_messages_media_play_video()}</TooltipContent>
+            </Tooltip>
+          )
           : startButton}
       </div>,
       undefined, true,
@@ -160,7 +167,9 @@ function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: 
         {download.state.status === "error" && (
           <div className="alook-video-download-error" role="alert">
             <span>{fileDownloadStatusText(download.state)}</span>
-            <button type="button" onClick={() => { void download.start() }}>Retry download</button>
+            <button type="button" onClick={() => { void download.start() }}>
+              {community_messages_media_retry_download()}
+            </button>
           </div>
         )}
       </>

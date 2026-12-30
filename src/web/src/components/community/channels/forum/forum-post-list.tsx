@@ -1,5 +1,6 @@
 "use client"
 
+import { community_channels_forum_reset_filter } from "#paraglide/messages/community_channels_forum_reset_filter"
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual"
 import { ListChevronsUpDown } from "@/components/icons/lucide"
@@ -219,7 +220,7 @@ function ForumPostListOwner({ posts, loading, tag, hasSearchQuery = false, readO
       : "Start a topic to kick off the conversation."
   const emptyAction = hasActiveFilter && onResetFilter ? (
     <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-9" onClick={onResetFilter}>
-      Reset filter
+      {community_channels_forum_reset_filter()}
     </Button>
   ) : undefined
   return <ScrollAreaRoot className="relative flex min-h-0 flex-1 flex-col">

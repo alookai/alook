@@ -1,5 +1,14 @@
 "use client"
 
+import { common_filter_all } from "#paraglide/messages/common_filter_all"
+import { community_members_perm_read_only } from "#paraglide/messages/community_members_perm_read_only"
+import { community_channels_forum_delete_post_title } from "#paraglide/messages/community_channels_forum_delete_post_title"
+import { community_channels_forum_filter_posts_aria } from "#paraglide/messages/community_channels_forum_filter_posts_aria"
+import { community_channels_forum_filter_posts_placeholder } from "#paraglide/messages/community_channels_forum_filter_posts_placeholder"
+import { community_channels_forum_loading_tags_aria } from "#paraglide/messages/community_channels_forum_loading_tags_aria"
+import { community_channels_forum_new_post } from "#paraglide/messages/community_channels_forum_new_post"
+import { community_channels_forum_retry_tags } from "#paraglide/messages/community_channels_forum_retry_tags"
+import { community_channels_forum_tag_filters_aria } from "#paraglide/messages/community_channels_forum_tag_filters_aria"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { memo, useCallback, useMemo, useRef, useState } from "react"
 import { ArchiveRestore, Archive, PencilOff, Plus, Search, Tag, Trash2, X } from "@/components/icons/lucide";
@@ -316,15 +325,27 @@ export function ForumView({
                 ref={tagScrollerRef}
                 data-testid={suppressSkeleton ? undefined : tid.forumTagScroller}
                 role="region"
-                aria-label="Forum tag filters"
+                aria-label={community_channels_forum_tag_filters_aria()}
                 tabIndex={0}
                 onKeyDown={onTagRailKeyDown}
                 className="flex w-full min-w-0 flex-nowrap items-center gap-2 overflow-x-auto overscroll-x-contain snap-x snap-proximity rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring scroll-fade-x scroll-fade-4 scroll-px-4 px-4 thin-scrollbar scrollbar-none [&_button]:focus-visible:ring-inset"
               >
                 {!tagsKnown ? tagsError ? (
-                  <Button variant="ghost" size="sm" type="button" className="h-auto min-h-7 shrink-0 rounded-lg px-2.75 py-1 text-[0.8125rem] leading-snug text-muted-foreground hover:text-foreground" onClick={onRetryTags}>Retry tags</Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    type="button"
+                    className="h-auto min-h-7 shrink-0 rounded-lg px-2.75 py-1 text-[0.8125rem] leading-snug text-muted-foreground hover:text-foreground"
+                    onClick={onRetryTags}
+                  >
+                    {community_channels_forum_retry_tags()}
+                  </Button>
                 ) : (
-                  <div role="status" aria-label="Loading tag filters" className="flex h-7 shrink-0 items-center gap-2">
+                  <div
+                    role="status"
+                    aria-label={community_channels_forum_loading_tags_aria()}
+                    className="flex h-7 shrink-0 items-center gap-2"
+                  >
                     <Skeleton className="h-7 w-16 rounded-lg" /><Skeleton className="h-7 w-20 rounded-lg" /><Skeleton className="h-7 w-16 rounded-lg" />
                   </div>
                 ) : (
@@ -340,7 +361,7 @@ export function ForumView({
                       )}
                       onClick={() => onTagChange("All")}
                     >
-                      All
+                      {common_filter_all()}
                     </Button>
                     {displayFilterTags.map((t) => (
                       <Button variant="ghost" size="sm"
@@ -370,8 +391,8 @@ export function ForumView({
                 <Input
                   value={searchQuery}
                   onChange={(event) => setSearchQuery(event.target.value)}
-                  placeholder="Filter posts"
-                  aria-label="Filter forum posts"
+                  placeholder={community_channels_forum_filter_posts_placeholder()}
+                  aria-label={community_channels_forum_filter_posts_aria()}
                   className={cn("h-8 pl-7 text-xs sm:text-xs", searchQuery ? "pr-7" : "pr-2.5")}
                 />
                 {searchQuery && (
@@ -393,10 +414,17 @@ export function ForumView({
                   className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-muted px-2.5 text-xs font-medium text-muted-foreground"
                 >
                   <PencilOff className="size-3.5 shrink-0" aria-hidden="true" />
-                  Read-only
+                  {community_members_perm_read_only()}
                 </span>
               ) : (
-                <Button data-testid={tid.forumNewPost} size="sm" ref={newPostTriggerRef} onClick={() => setComposing(true)}><Plus className="size-4" /> New Post</Button>
+                <Button
+                  data-testid={tid.forumNewPost}
+                  size="sm"
+                  ref={newPostTriggerRef}
+                  onClick={() => setComposing(true)}
+                >
+                  <Plus className="size-4" /> {community_channels_forum_new_post()}
+                </Button>
               )}
             </div>
           </div>
@@ -465,7 +493,7 @@ export function ForumView({
         <ConfirmDialog
           open
           onOpenChange={(v) => { if (!v) setDeletingFor(null) }}
-          title="Delete post?"
+          title={community_channels_forum_delete_post_title()}
           description={`This permanently deletes “${deletingFor.name}” and all of its replies. This can't be undone.`}
           confirmLabel="Delete post"
           onConfirm={() => { const post = deletingFor; setDeletingFor(null); onDeletePost?.(post) }}

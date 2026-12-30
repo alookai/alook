@@ -1,3 +1,4 @@
+import { community_messages_markdown_web_preview } from "#paraglide/messages/community_messages_markdown_web_preview"
 import "./streamdown-message.css"
 import { createContext, useContext, useMemo, useRef, type ComponentProps } from "react"
 import { Code2Icon } from "@/components/icons/lucide"
@@ -78,7 +79,9 @@ function HtmlPreviewMarkdown(props: Record<string, unknown>) {
         <Code2Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium">{attachment.name}</div>
-          <div className="text-xs text-muted-foreground">Web preview</div>
+          <div className="text-xs text-muted-foreground">
+            {community_messages_markdown_web_preview()}
+          </div>
         </div>
       </div>
     )
