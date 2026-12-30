@@ -8,11 +8,71 @@ import { jsonTextSet } from "../json-set";
 export type PushDevicePlatform = "ios" | "android";
 export type PushProviderEnvironment = "sandbox" | "production";
 
+export const PUSH_CAPABILITY_RICH_IOS = 1 << 0;
+export const PUSH_CAPABILITY_DIRECT_REPLY_ANDROID = 1 << 1;
+export const PUSH_CAPABILITY_LIVE_ACTIVITY_IOS = 1 << 2;
+export const PUSH_CAPABILITY_LIVE_UPDATES_ANDROID = 1 << 3;
+export const PUSH_CAPABILITY_ALL_MASK =
+  PUSH_CAPABILITY_RICH_IOS
+  | PUSH_CAPABILITY_DIRECT_REPLY_ANDROID
+  | PUSH_CAPABILITY_LIVE_ACTIVITY_IOS
+  | PUSH_CAPABILITY_LIVE_UPDATES_ANDROID;
+
+export type PushDeviceCapabilityFlag =
+  | "rich_ios"
+  | "direct_reply_android"
+  | "live_activity_ios"
+  | "live_updates_android";
+
+const CAPABILITY_FLAG_BITS: ReadonlyArray<readonly [PushDeviceCapabilityFlag, number]> = [
+  ["rich_ios", PUSH_CAPABILITY_RICH_IOS],
+  ["direct_reply_android", PUSH_CAPABILITY_DIRECT_REPLY_ANDROID],
+  ["live_activity_ios", PUSH_CAPABILITY_LIVE_ACTIVITY_IOS],
+  ["live_updates_android", PUSH_CAPABILITY_LIVE_UPDATES_ANDROID],
+];
+
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+
+export function normalizePushDeviceCapabilityMask(value: number | null | undefined): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) return 0;
+  return value & PUSH_CAPABILITY_ALL_MASK;
+}
+
+export function encodePushDeviceCapabilities(
+  flags: readonly PushDeviceCapabilityFlag[] | null | undefined,
+): number {
+  if (!flags || flags.length === 0) return 0;
+  let mask = 0;
+  for (const [flag, bit] of CAPABILITY_FLAG_BITS) {
+    if (flags.includes(flag)) mask |= bit;
+  }
+  return mask;
+}
+
+export function decodePushDeviceCapabilities(
+  mask: number | null | undefined,
+): PushDeviceCapabilityFlag[] {
+  const normalized = normalizePushDeviceCapabilityMask(mask);
+  const out: PushDeviceCapabilityFlag[] = [];
+  for (const [flag, bit] of CAPABILITY_FLAG_BITS) {
+    if ((normalized & bit) !== 0) out.push(flag);
+  }
+  return out;
+}
+
+export function hasPushDeviceCapability(
+  mask: number | null | undefined,
+  bit: number,
+): boolean {
+  return (normalizePushDeviceCapabilityMask(mask) & bit) !== 0;
+}
+
 export interface PushDeviceMetadata {
   installationId: string;
   platform: PushDevicePlatform;
   providerEnvironment: PushProviderEnvironment;
   appVersion: string | null;
+  capabilities?: number;
   lastSeenAt: string;
   disabledAt: string | null;
 }
@@ -23,6 +83,10 @@ export interface ActivePushDevice {
   platform: PushDevicePlatform;
   providerEnvironment: PushProviderEnvironment;
   providerTokenEncrypted: string;
+  capabilities?: number;
+  liveActivityStartTokenEncrypted?: string | null;
+  liveActivityPushTokenEncrypted?: string | null;
+  liveActivityUpdatedAt?: string | null;
 }
 
 export interface RegisterPushDeviceInput {
@@ -34,6 +98,7 @@ export interface RegisterPushDeviceInput {
   providerTokenHash: string;
   previousProviderTokenHash?: string;
   appVersion?: string;
+  capabilities?: number;
   now: string;
 }
 
@@ -43,11 +108,20 @@ export type RegisterPushDeviceResult =
 
 const MAX_ACTIVE_PUSH_DEVICES_PER_USER = 16;
 
+const CLEARED_AUX_TOKENS = {
+  liveActivityStartTokenEncrypted: null,
+  liveActivityPushTokenEncrypted: null,
+  liveActivityUpdatedAt: null,
+  directReplyTokenHash: null,
+  directReplyTokenIssuedAt: null,
+} as const;
+
 const metadataProjection = {
   installationId: communityPushDevice.installationId,
   platform: communityPushDevice.platform,
   providerEnvironment: communityPushDevice.providerEnvironment,
   appVersion: communityPushDevice.appVersion,
+  capabilities: communityPushDevice.capabilities,
   lastSeenAt: communityPushDevice.lastSeenAt,
   disabledAt: communityPushDevice.disabledAt,
 };
@@ -56,6 +130,7 @@ export async function registerPushDevice(
   db: Database,
   input: RegisterPushDeviceInput,
 ): Promise<RegisterPushDeviceResult> {
+  const capabilities = normalizePushDeviceCapabilityMask(input.capabilities);
   const ownershipProof = or(
     eq(communityPushDevice.userId, input.userId),
     eq(communityPushDevice.providerTokenHash, input.providerTokenHash),
@@ -67,6 +142,16 @@ export async function registerPushDevice(
       : undefined,
   );
 
+  // Preserve Live Activity & Direct Reply tokens across same-owner refreshes,
+  // but wipe them atomically if ownership transfers to a different user.
+  const preserveForSameOwner = (column: unknown) =>
+    sql<string | null>`CASE WHEN ${communityPushDevice.userId} = ${input.userId} THEN ${column} ELSE NULL END`;
+  const sameOwnerStartToken = preserveForSameOwner(communityPushDevice.liveActivityStartTokenEncrypted);
+  const sameOwnerPushToken = preserveForSameOwner(communityPushDevice.liveActivityPushTokenEncrypted);
+  const sameOwnerLiveAt = preserveForSameOwner(communityPushDevice.liveActivityUpdatedAt);
+  const sameOwnerReplyHash = preserveForSameOwner(communityPushDevice.directReplyTokenHash);
+  const sameOwnerReplyAt = preserveForSameOwner(communityPushDevice.directReplyTokenIssuedAt);
+
   const rows = await db
     .insert(communityPushDevice)
     .values({
@@ -77,6 +162,7 @@ export async function registerPushDevice(
       providerTokenEncrypted: input.providerTokenEncrypted,
       providerTokenHash: input.providerTokenHash,
       appVersion: input.appVersion ?? null,
+      capabilities,
       lastSeenAt: input.now,
       createdAt: input.now,
       updatedAt: input.now,
@@ -90,6 +176,12 @@ export async function registerPushDevice(
         providerTokenEncrypted: input.providerTokenEncrypted,
         providerTokenHash: input.providerTokenHash,
         appVersion: input.appVersion ?? null,
+        capabilities,
+        liveActivityStartTokenEncrypted: sameOwnerStartToken,
+        liveActivityPushTokenEncrypted: sameOwnerPushToken,
+        liveActivityUpdatedAt: sameOwnerLiveAt,
+        directReplyTokenHash: sameOwnerReplyHash,
+        directReplyTokenIssuedAt: sameOwnerReplyAt,
         lastSeenAt: input.now,
         disabledAt: null,
         updatedAt: input.now,
@@ -103,7 +195,7 @@ export async function registerPushDevice(
 
   await db
     .update(communityPushDevice)
-    .set({ disabledAt: input.now, updatedAt: input.now })
+    .set({ ...CLEARED_AUX_TOKENS, disabledAt: input.now, updatedAt: input.now })
     .where(
       and(
         eq(communityPushDevice.providerTokenHash, input.providerTokenHash),
@@ -145,7 +237,7 @@ export async function registerPushDevice(
         overflowIds.map((id) =>
           db
             .update(communityPushDevice)
-            .set({ disabledAt: input.now, updatedAt: input.now })
+            .set({ ...CLEARED_AUX_TOKENS, disabledAt: input.now, updatedAt: input.now })
             .where(
               and(
                 eq(communityPushDevice.id, id),
@@ -162,6 +254,7 @@ export async function registerPushDevice(
     ok: true,
     device: {
       ...device,
+      capabilities: normalizePushDeviceCapabilityMask(device.capabilities),
       platform: device.platform as PushDevicePlatform,
       providerEnvironment:
         device.providerEnvironment as PushProviderEnvironment,
@@ -196,7 +289,7 @@ export async function disablePushDevice(
 
   const rows = await db
     .update(communityPushDevice)
-    .set({ disabledAt: input.now, updatedAt: input.now })
+    .set({ ...CLEARED_AUX_TOKENS, disabledAt: input.now, updatedAt: input.now })
     .where(
       and(
         eq(communityPushDevice.installationId, input.installationId),
@@ -207,6 +300,148 @@ export async function disablePushDevice(
     .returning({ id: communityPushDevice.id });
 
   return rows.length > 0;
+}
+
+export interface UpdatePushDeviceLiveActivityTokensInput {
+  userId: string;
+  installationId: string;
+  startTokenEncrypted?: string | null;
+  pushTokenEncrypted?: string | null;
+  now: string;
+}
+
+export async function updatePushDeviceLiveActivityTokens(
+  db: Database,
+  input: UpdatePushDeviceLiveActivityTokensInput,
+): Promise<boolean> {
+  if (input.startTokenEncrypted === undefined && input.pushTokenEncrypted === undefined) {
+    return false;
+  }
+  const rows = await db
+    .update(communityPushDevice)
+    .set({
+      ...(input.startTokenEncrypted !== undefined
+        ? { liveActivityStartTokenEncrypted: input.startTokenEncrypted }
+        : {}),
+      ...(input.pushTokenEncrypted !== undefined
+        ? { liveActivityPushTokenEncrypted: input.pushTokenEncrypted }
+        : {}),
+      liveActivityUpdatedAt: input.now,
+      updatedAt: input.now,
+    })
+    .where(
+      and(
+        eq(communityPushDevice.installationId, input.installationId),
+        eq(communityPushDevice.userId, input.userId),
+        isNull(communityPushDevice.disabledAt),
+      ),
+    )
+    .returning({ id: communityPushDevice.id });
+  return rows.length > 0;
+}
+
+export async function clearPushDeviceLiveActivityPushToken(
+  db: Database,
+  input: { userId: string; installationId: string; now: string },
+): Promise<boolean> {
+  const rows = await db
+    .update(communityPushDevice)
+    .set({
+      liveActivityPushTokenEncrypted: null,
+      liveActivityUpdatedAt: input.now,
+      updatedAt: input.now,
+    })
+    .where(
+      and(
+        eq(communityPushDevice.installationId, input.installationId),
+        eq(communityPushDevice.userId, input.userId),
+        isNull(communityPushDevice.disabledAt),
+      ),
+    )
+    .returning({ id: communityPushDevice.id });
+  return rows.length > 0;
+}
+
+export async function setPushDeviceDirectReplyTokenHash(
+  db: Database,
+  input: { userId: string; installationId: string; tokenHash: string; now: string },
+): Promise<boolean> {
+  if (!SHA256_HEX_RE.test(input.tokenHash)) return false;
+  const rows = await db
+    .update(communityPushDevice)
+    .set({
+      directReplyTokenHash: input.tokenHash,
+      directReplyTokenIssuedAt: input.now,
+      updatedAt: input.now,
+    })
+    .where(
+      and(
+        eq(communityPushDevice.installationId, input.installationId),
+        eq(communityPushDevice.userId, input.userId),
+        isNull(communityPushDevice.disabledAt),
+      ),
+    )
+    .returning({ id: communityPushDevice.id });
+  return rows.length > 0;
+}
+
+export async function clearPushDeviceDirectReplyTokenHash(
+  db: Database,
+  input: { userId: string; installationId: string; now: string },
+): Promise<boolean> {
+  const rows = await db
+    .update(communityPushDevice)
+    .set({
+      directReplyTokenHash: null,
+      directReplyTokenIssuedAt: null,
+      updatedAt: input.now,
+    })
+    .where(
+      and(
+        eq(communityPushDevice.installationId, input.installationId),
+        eq(communityPushDevice.userId, input.userId),
+      ),
+    )
+    .returning({ id: communityPushDevice.id });
+  return rows.length > 0;
+}
+
+export interface AuthenticatedDirectReplyDevice {
+  userId: string;
+  installationId: string;
+  platform: PushDevicePlatform;
+}
+
+export async function authenticateDirectReplyDevice(
+  db: Database,
+  input: { installationId: string; tokenHash: string },
+): Promise<AuthenticatedDirectReplyDevice | null> {
+  if (!input.installationId || !SHA256_HEX_RE.test(input.tokenHash)) return null;
+  const rows = await db
+    .select({
+      userId: communityPushDevice.userId,
+      installationId: communityPushDevice.installationId,
+      platform: communityPushDevice.platform,
+    })
+    .from(communityPushDevice)
+    .innerJoin(user, eq(user.id, communityPushDevice.userId))
+    .where(
+      and(
+        eq(communityPushDevice.installationId, input.installationId),
+        eq(communityPushDevice.directReplyTokenHash, input.tokenHash),
+        isNull(communityPushDevice.disabledAt),
+        eq(user.isBot, false),
+        isNull(user.deletedAt),
+      ),
+    )
+    .limit(1);
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    userId: row.userId,
+    installationId: row.installationId,
+    platform: row.platform as PushDevicePlatform,
+  };
 }
 
 export async function listActivePushDevices(
@@ -232,6 +467,10 @@ export async function listActivePushDevicesForUsers(
       platform: communityPushDevice.platform,
       providerEnvironment: communityPushDevice.providerEnvironment,
       providerTokenEncrypted: communityPushDevice.providerTokenEncrypted,
+      capabilities: communityPushDevice.capabilities,
+      liveActivityStartTokenEncrypted: communityPushDevice.liveActivityStartTokenEncrypted,
+      liveActivityPushTokenEncrypted: communityPushDevice.liveActivityPushTokenEncrypted,
+      liveActivityUpdatedAt: communityPushDevice.liveActivityUpdatedAt,
       createdAt: communityPushDevice.createdAt,
     })
     .from(communityPushDevice)
@@ -250,6 +489,10 @@ export async function listActivePushDevicesForUsers(
       platform: row.platform as PushDevicePlatform,
       providerEnvironment: row.providerEnvironment as PushProviderEnvironment,
       providerTokenEncrypted: row.providerTokenEncrypted,
+      capabilities: normalizePushDeviceCapabilityMask(row.capabilities),
+      liveActivityStartTokenEncrypted: row.liveActivityStartTokenEncrypted ?? null,
+      liveActivityPushTokenEncrypted: row.liveActivityPushTokenEncrypted ?? null,
+      liveActivityUpdatedAt: row.liveActivityUpdatedAt ?? null,
     };
     const existing = byUser.get(row.userId);
     if (existing) {

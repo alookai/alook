@@ -31,6 +31,9 @@ const BUCKET_SEC: Readonly<Record<MediaEdgeTier, number>> = {
   public: 3 * 60 * 60,
 }
 
+export const PUSH_MEDIA_TTL_SEC = 10 * 60
+export const PUSH_MEDIA_MAX_BYTES = 256 * 1024
+
 export const SAFE_THUMBNAIL_MEDIA_EDGE_TYPES: ReadonlySet<string> = new Set([
   "image/jpeg",
   "image/png",
@@ -144,6 +147,50 @@ export function signMediaEdgeUrl(
   const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")
   const sigB64 = hmacDigestB64(secret, input.channelId, input.attachmentId, input.kind, payloadB64)
   return `${MEDIA_EDGE_PATH_PREFIX}${["c", input.channelId, "a", input.attachmentId, input.kind, `${payloadB64}.${sigB64}`].join("/")}`
+}
+
+export interface SignPushMediaEdgeInput {
+  channelId: string
+  attachmentId: string
+  kind: MediaEdgeKind
+  r2Key: string
+  contentType: string
+  size?: number | null
+}
+
+export function signPushMediaEdgeUrl(
+  input: SignPushMediaEdgeInput,
+  secret: string | undefined,
+  nowSec = Math.floor(Date.now() / 1000),
+): string | null {
+  if (!secret || secret.trim().length < MIN_SECRET_LEN) return null
+  if (!ID_SEGMENT_RE.test(input.channelId) || !ID_SEGMENT_RE.test(input.attachmentId)) return null
+  if (!isValidKey(input.kind, input.r2Key)) return null
+  const ct = normalizeMediaContentType(input.contentType)
+  if (!SAFE_THUMBNAIL_MEDIA_EDGE_TYPES.has(ct)) return null
+  if (
+    input.size != null
+    && (!Number.isSafeInteger(input.size) || input.size < 0 || input.size > PUSH_MEDIA_MAX_BYTES)
+  ) {
+    return null
+  }
+  const payload: PayloadWire = {
+    k: input.r2Key,
+    ct,
+    ...(input.size != null ? { sz: input.size } : {}),
+    e: nowSec + PUSH_MEDIA_TTL_SEC,
+  }
+  const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")
+  const sigB64 = hmacDigestB64(secret, input.channelId, input.attachmentId, input.kind, payloadB64)
+  const segments = [
+    "c",
+    input.channelId,
+    "a",
+    input.attachmentId,
+    input.kind,
+    `${payloadB64}.${sigB64}`,
+  ]
+  return `${MEDIA_EDGE_PATH_PREFIX}${segments.join("/")}`
 }
 
 export function verifyMediaEdgePathname(

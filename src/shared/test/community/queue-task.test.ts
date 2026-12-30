@@ -232,6 +232,65 @@ describe("mobile-push-dismiss queue task contract", () => {
   })
 })
 
+describe("mobile-live-status queue task contract", () => {
+  it("accepts valid mobile-live-status tasks and computes distinct identities", () => {
+    const immediate = {
+      version: 1 as const,
+      kind: "mobile-live-status" as const,
+      viewerUserId: "user-1",
+      revision: 7,
+      issuedAtMs: 1_700_000_000_000,
+      urgency: "immediate" as const,
+      excludeInstallationId: "123e4567-e89b-42d3-a456-426614174000",
+    }
+    const minimal = {
+      version: 1 as const,
+      kind: "mobile-live-status" as const,
+      viewerUserId: "user-1",
+      revision: 8,
+      issuedAtMs: 1_700_000_000_500,
+    }
+    expect(parseQueueTask(immediate)).toEqual({ ok: true, source: "v1", task: immediate })
+    expect(parseQueueTask(minimal)).toEqual({ ok: true, source: "v1", task: minimal })
+    expect(queueTaskIdentity(immediate)).not.toBe(queueTaskIdentity(minimal))
+  })
+
+  it.each([
+    {
+      name: "non-positive revision",
+      value: { version: 1, kind: "mobile-live-status", viewerUserId: "u1", revision: 0, issuedAtMs: 1 },
+    },
+    {
+      name: "invalid urgency",
+      value: {
+        version: 1,
+        kind: "mobile-live-status",
+        viewerUserId: "u1",
+        revision: 1,
+        issuedAtMs: 1,
+        urgency: "urgent",
+      },
+    },
+    {
+      name: "empty excludeInstallationId",
+      value: {
+        version: 1,
+        kind: "mobile-live-status",
+        viewerUserId: "u1",
+        revision: 1,
+        issuedAtMs: 1,
+        excludeInstallationId: "",
+      },
+    },
+    {
+      name: "extra unknown key",
+      value: { version: 1, kind: "mobile-live-status", viewerUserId: "u1", revision: 1, issuedAtMs: 1, title: "leak" },
+    },
+  ])("rejects malformed mobile-live-status: $name", ({ value }) => {
+    expect(parseQueueTask(value)).toEqual({ ok: false, reason: "malformed" })
+  })
+})
+
 describe("user WS client kind & activity contract", () => {
   it("validates allowed clientKind values and rejects unknown values", () => {
     expect(isUserWsClientKind("desktop")).toBe(true)

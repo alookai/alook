@@ -765,4 +765,34 @@ describe("queue-worker development HTTP entrypoint", () => {
       ["user-1", "mobile_push_dismiss", "error"],
     ])
   })
+
+  it("routes mobile-live-status queue batches, DLQ extraction, and analytics surface cleanly", async () => {
+    const writeDataPoint = vi.fn()
+    const analyticsEnv = { ...env, ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset }
+    const liveTask = {
+      version: 1 as const,
+      kind: "mobile-live-status" as const,
+      viewerUserId: "user-9",
+      revision: 11,
+      issuedAtMs: 1_700_000_000_000,
+      urgency: "immediate" as const,
+    }
+    const okMsg = makeMessage(liveTask)
+    mockExecuteQueueTask.mockResolvedValueOnce(undefined)
+
+    await handler.queue({ queue: "alook-queue", messages: [okMsg] } as never, analyticsEnv)
+    expect(okMsg.ack).toHaveBeenCalledTimes(1)
+    expect(writeDataPoint.mock.calls[0]?.[0].blobs[2]).toBe("user-9")
+    expect(writeDataPoint.mock.calls[0]?.[0].blobs[6]).toBe("mobile_live_status")
+    expect(writeDataPoint.mock.calls[0]?.[0].blobs[8]).toBe("ok")
+
+    const dlqMsg = makeMessage(liveTask)
+    await handler.queue({ queue: "alook-queue-dlq", messages: [dlqMsg] } as never, analyticsEnv)
+    expect(dlqMsg.ack).toHaveBeenCalledTimes(1)
+    expect(mockRecordQueueDlqMessage).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      kind: "mobile-live-status",
+      messageId: "11",
+      targetId: "user-9",
+    }))
+  })
 })

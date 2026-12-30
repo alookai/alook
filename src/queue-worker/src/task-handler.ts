@@ -91,6 +91,15 @@ export async function executeQueueTask(
     return
   }
 
+  if (task.kind === "mobile-live-status") {
+    log.info("mobile_live_status_task_deferred", {
+      kind: task.kind,
+      viewerUserId: task.viewerUserId,
+      revision: task.revision,
+    })
+    return
+  }
+
   try {
     const result = await dependencies.processMobilePush(
       db,
