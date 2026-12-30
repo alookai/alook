@@ -13,8 +13,12 @@ vi.mock("@alook/shared/mode", () => ({
   tauriInvoke: (...args: unknown[]) => mocks.tauriInvoke(...args),
 }))
 
+import { parseApiClientErrorBatch } from "../../../../api/src/services/client-errors"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
-import { resetClientErrorTelemetryForTests } from "@alook/shared/client-errors"
+import {
+  resetClientErrorTelemetryForTests,
+  toClientErrorWaeDataPoint,
+} from "@alook/shared/client-errors"
 import { recordClientErrorBreadcrumb } from "@alook/shared/client-errors/collector"
 import {
   noteNativeLifecycleState,
@@ -29,6 +33,7 @@ import {
   getCachedDesktopShellVersion,
   getDesktopRuntimeBootSnapshot,
   getLastDesktopBootIpcFailureReason,
+  getLastDesktopNativeBootBlockingState,
   isDesktopRuntimeBootShellIncompatible,
   normalizeBootSnapshot,
   primeDesktopShellVersion,
@@ -894,5 +899,238 @@ describe("desktop-runtime-boot store", () => {
     expect(bootPhase()).toBe("error")
     expect(Date.now() - wallStart).toBeGreaterThanOrEqual(1_260_000)
     unsub3()
+  })
+
+  it("keeps normalizeBootSnapshot pure, emits corrupt_boot_snapshot across 4 sources with dedup, and stays silent offline", async () => {
+    const { sendBeacon, readPayloads } = stubBeaconCollector()
+    stubTauriWindow({ appVersion: "0.1.120" })
+
+    // 1) Pure normalizeBootSnapshot emits zero telemetry and leaves native blocking state untouched.
+    for (const bad of [null, "bad", [], {}, { phase: "unknown_phase" }]) {
+      expect(normalizeBootSnapshot(bad)).toMatchObject(RETRYABLE_CONN_ERROR)
+    }
+    expect(sendBeacon).not.toHaveBeenCalled()
+    expect(getLastDesktopNativeBootBlockingState()).toBeNull()
+
+    // 2) boot_listen corrupt snapshot emits once and passes real live API schema validation.
+    mockBootInvoke({
+      listen: () => ({ registrationId: 41, snapshot: { phase: "corrupt_listen" } }),
+    })
+    const unsubListen = await subscribeBoot()
+    expect(bootPhase()).toBe("error")
+    expect(getLastDesktopNativeBootBlockingState()).toEqual({
+      probeReason: "corrupt_boot_snapshot",
+      stallStage: "boot_listen",
+    })
+    const listenPayloads = await readPayloads()
+    expect(listenPayloads).toHaveLength(1)
+    const listenParsed = parseApiClientErrorBatch(listenPayloads[0]!.json)
+    expect(listenParsed.ok).toBe(true)
+    if (listenParsed.ok) {
+      expect(listenParsed.events[0]).toMatchObject({
+        kind: "native_boot_failed",
+        code: "corrupt_boot_snapshot",
+        boundary: "desktop_runtime_boot",
+        message: "Desktop runtime boot corrupt snapshot (boot_listen)",
+        state: expect.objectContaining({
+          probeReason: "corrupt_boot_snapshot",
+          stallStage: "boot_listen",
+          online: true,
+        }),
+      })
+      const wae = toClientErrorWaeDataPoint(listenParsed.events[0]!)
+      expect(wae.blobs).toHaveLength(13)
+      expect(wae.doubles).toHaveLength(2)
+    }
+    unsubListen()
+
+    // 3) boot_channel emits once and dedups repeated corrupt channel frames.
+    resetDesktopRuntimeBootForTest()
+    resetClientErrorTelemetryForTests()
+    sendBeacon.mockClear()
+    const channels: StubChannel[] = []
+    stubTauriWindow({ appVersion: "0.1.120", channels })
+    mockBootInvoke({
+      listen: () => ({ registrationId: 42, snapshot: bootSnapshot("checking") }),
+    })
+    const unsubChan = await subscribeBoot()
+    channels[0]!.onmessage({ phase: "bad_frame_1" })
+    channels[0]!.onmessage(null)
+    channels[0]!.onmessage({ phase: "bad_frame_2" })
+    expect(sendBeacon).toHaveBeenCalledTimes(1)
+    expect(getLastDesktopNativeBootBlockingState()).toEqual({
+      probeReason: "corrupt_boot_snapshot",
+      stallStage: "boot_channel",
+    })
+    const chanEvents = (await readPayloads()).flatMap((p) => p.json.events)
+    expectNativeBootFailedEvent(
+      chanEvents,
+      "corrupt_boot_snapshot",
+      { probeReason: "corrupt_boot_snapshot", stallStage: "boot_channel", online: true },
+      { message: "Desktop runtime boot corrupt snapshot (boot_channel)" },
+    )
+    unsubChan()
+
+    // 4) boot_status_poll corrupt snapshot emits once and stops polling.
+    resetDesktopRuntimeBootForTest()
+    resetClientErrorTelemetryForTests()
+    sendBeacon.mockClear()
+    stubTauriWindow({ appVersion: "0.1.120", channel: false })
+    mockBootInvoke({ status: () => ({ phase: "bad_poll" }) })
+    const unsubPoll = await subscribeBoot()
+    expect(sendBeacon).toHaveBeenCalledTimes(1)
+    expect(getLastDesktopNativeBootBlockingState()).toEqual({
+      probeReason: "corrupt_boot_snapshot",
+      stallStage: "boot_status_poll",
+    })
+    const pollEvents = (await readPayloads()).flatMap((p) => p.json.events)
+    expectNativeBootFailedEvent(
+      pollEvents,
+      "corrupt_boot_snapshot",
+      { probeReason: "corrupt_boot_snapshot", stallStage: "boot_status_poll" },
+      { message: "Desktop runtime boot corrupt snapshot (boot_status_poll)" },
+    )
+    unsubPoll()
+
+    // 5) boot_retry corrupt snapshot emits once for boot_retry.
+    resetDesktopRuntimeBootForTest()
+    resetClientErrorTelemetryForTests()
+    sendBeacon.mockClear()
+    stubTauriWindow({ appVersion: "0.1.120" })
+    mockBootInvoke({
+      listen: () => ({ registrationId: 43, snapshot: bootSnapshot("error", { retryable: true }) }),
+      retry: () => ({ phase: "bad_retry" }),
+    })
+    const unsubRetry = await subscribeBoot()
+    expect(sendBeacon).not.toHaveBeenCalled()
+    await retryDesktopRuntimeBootNative()
+    expect(sendBeacon).toHaveBeenCalledTimes(1)
+    expect(getLastDesktopNativeBootBlockingState()).toEqual({
+      probeReason: "corrupt_boot_snapshot",
+      stallStage: "boot_retry",
+    })
+    const retryEvents = (await readPayloads()).flatMap((p) => p.json.events)
+    expectNativeBootFailedEvent(
+      retryEvents,
+      "corrupt_boot_snapshot",
+      { probeReason: "corrupt_boot_snapshot", stallStage: "boot_retry" },
+      { message: "Desktop runtime boot corrupt snapshot (boot_retry)" },
+    )
+    unsubRetry()
+
+    // 6) Offline corrupt snapshot stays silent on entry while preserving corrupt_boot_snapshot for ui_retry.
+    resetDesktopRuntimeBootForTest()
+    resetClientErrorTelemetryForTests()
+    sendBeacon.mockClear()
+    let onLine = false
+    vi.stubGlobal("navigator", {
+      get onLine() {
+        return onLine
+      },
+      userAgent: "Mozilla/5.0",
+      sendBeacon,
+    })
+    const offlineChannels: StubChannel[] = []
+    stubTauriWindow({ appVersion: "0.1.120", channels: offlineChannels })
+    mockBootInvoke({
+      listen: () => ({ registrationId: 44, snapshot: bootSnapshot("checking") }),
+    })
+    const unsubOffline = await subscribeBoot()
+    offlineChannels[0]!.onmessage({ phase: "bad_offline_frame" })
+    expect(sendBeacon).not.toHaveBeenCalled()
+    expect(getLastDesktopNativeBootBlockingState()).toEqual({
+      probeReason: "corrupt_boot_snapshot",
+      stallStage: "boot_channel",
+    })
+    onLine = true
+    expect(getLastDesktopNativeBootBlockingState()).toEqual({
+      probeReason: "corrupt_boot_snapshot",
+      stallStage: "boot_channel",
+    })
+    unsubOffline()
+  })
+
+  it("freezes entry-time native blocking state and clears stale ipcFailureReason on retry allowReset", async () => {
+    const { sendBeacon } = stubBeaconCollector()
+    let onLine = false
+    vi.stubGlobal("navigator", {
+      get onLine() {
+        return onLine
+      },
+      userAgent: "Mozilla/5.0",
+      sendBeacon,
+    })
+    const channels: StubChannel[] = []
+    stubTauriWindow({ appVersion: "0.1.120", channels })
+    mockBootInvoke({
+      listen: () => ({ registrationId: 50, snapshot: bootSnapshot("checking") }),
+      retry: () => bootSnapshot("error", { retryable: true }),
+    })
+
+    // 1) Rust phase=error entered while offline freezes probeReason=offline even after coming back online.
+    const unsub1 = await subscribeBoot()
+    channels[0]!.onmessage(bootSnapshot("error", { retryable: true }))
+    expect(sendBeacon).not.toHaveBeenCalled()
+    expect(getLastDesktopNativeBootBlockingState()).toEqual({
+      probeReason: "offline",
+      stallStage: "native_boot",
+    })
+    onLine = true
+    expect(getLastDesktopNativeBootBlockingState()).toEqual({
+      probeReason: "offline",
+      stallStage: "native_boot",
+    })
+
+    // 2) Retrying online transitions to checking (clearing state) then Rust error -> native_error.
+    await retryDesktopRuntimeBootNative()
+    expect(getLastDesktopNativeBootBlockingState()).toEqual({
+      probeReason: "native_error",
+      stallStage: "native_boot",
+    })
+    unsub1()
+
+    // 3) Attempt 1 IPC timeout sets lastBootIpcFailureReason; Attempt 2 retry allowReset clears it so
+    // a subsequent non-IPC Rust error never inherits Attempt 1's stale ipcFailureReason.
+    resetDesktopRuntimeBootForTest()
+    resetClientErrorTelemetryForTests()
+    stubTauriWindow({ appVersion: "0.1.120", channel: false })
+    mockBootInvoke({
+      status: () => {
+        throw new Error("IPC timed out while polling")
+      },
+      retry: () => bootSnapshot("error", { retryable: true }),
+    })
+    const unsub2 = await subscribeBoot()
+    expect(getLastDesktopBootIpcFailureReason()).toBe("ipc_timeout")
+    expect(getLastDesktopNativeBootBlockingState()).toEqual({
+      probeReason: "ipc_timeout",
+      stallStage: "boot_status_poll",
+    })
+
+    await retryDesktopRuntimeBootNative()
+    expect(getLastDesktopBootIpcFailureReason()).toBeNull()
+    expect(getLastDesktopNativeBootBlockingState()).toEqual({
+      probeReason: "native_error",
+      stallStage: "native_boot",
+    })
+
+    // 4) Retry IPC failure records boot_retry stage and clears cleanly on ready.
+    mockBootInvoke({
+      retry: () => {
+        throw new Error("retry transport broken")
+      },
+    })
+    await retryDesktopRuntimeBootNative()
+    expect(getLastDesktopBootIpcFailureReason()).toBe("ipc_unknown")
+    expect(getLastDesktopNativeBootBlockingState()).toEqual({
+      probeReason: "ipc_unknown",
+      stallStage: "boot_retry",
+    })
+
+    mockBootInvoke({ retry: () => bootSnapshot("ready") })
+    await retryDesktopRuntimeBootNative()
+    expect(getLastDesktopBootIpcFailureReason()).toBeNull()
+    expect(getLastDesktopNativeBootBlockingState()).toBeNull()
+    unsub2()
   })
 })

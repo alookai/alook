@@ -1,13 +1,164 @@
+import type { BootIpcFailureReason } from "@alook/shared/client-errors"
 import type { QueryClient } from "@tanstack/react-query"
 import { webSdk } from "@/lib/alook-sdk"
 import { ApiError, CommunityApiError, isAbortError, isApiErrorCode } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
-import { discoverLocalDaemonMachines, fetchDaemonAutoPairEligibility, isDesktopCoordinatorOutdated, pairLocalDaemon, recordAutoPairedLocalMachine } from "./desktop-local-daemon"
+import {
+  discoverLocalDaemonMachines,
+  fetchDaemonAutoPairEligibility,
+  isDesktopCoordinatorOutdated,
+  pairLocalDaemon,
+  recordAutoPairedLocalMachine,
+  type LocalDaemonMachine,
+} from "./desktop-local-daemon"
 import type { DesktopBootReceiptTiming, DesktopRuntimeBootPhase, DesktopRuntimeBootSnapshot, DesktopRuntimeStartingStage } from "./desktop-runtime-boot"
 import { getSyncedDesktopAccountSnapshot, refreshLocalBridgeStatus } from "./notifications/desktop-local-bridge"
 
 const OFFLINE_BOOT_ERROR_MESSAGE = "You’re offline. Reconnect and try again."
 const GENERIC_BOOT_ERROR_MESSAGE = "Check your connection and try again."
+
+export const DESKTOP_BOOT_STALL_STAGES = [
+  "boot_listen",
+  "boot_channel",
+  "boot_status_poll",
+  "boot_watchdog",
+  "boot_retry",
+  "native_boot",
+  "account_sync",
+  "local_discovery",
+  "busy_recheck",
+  "bridge_verify",
+  "primary_verify",
+  "deleted_cleanup",
+  "start_local",
+  "auto_pair",
+  "local_boot",
+] as const
+
+export type DesktopBootStallStage = (typeof DESKTOP_BOOT_STALL_STAGES)[number]
+
+export const DESKTOP_BOOT_PROBE_REASON_FALLBACK = "unknown_reason" as const
+
+export const DESKTOP_BOOT_PROBE_REASON_MAP = {
+  data_dir_unavailable: "data_dir_unavailable",
+  daemons_dir_unreadable: "daemons_dir_unreadable",
+  daemons_dir_unsafe: "daemons_dir_unsafe",
+  daemons_dir_read_failed: "daemons_dir_read_failed",
+  daemons_dir_entry_read_failed: "daemons_dir_entry_fail",
+  credential_unreadable: "credential_unreadable",
+  credential_corrupt: "credential_corrupt",
+  credential_invalid: "credential_invalid",
+  credential_mismatch: "credential_mismatch",
+  legacy_key_unreadable: "legacy_key_unreadable",
+  non_desktop: "non_desktop",
+  discovery_unknown: "discovery_unknown",
+  malformed_discovery_response: "malformed_discovery",
+  ipc_error: "ipc_error",
+  eligibility_unavailable: "eligibility_unavailable",
+  native_discovery_unknown: "native_discovery_unknown",
+  account_unsynced: "account_unsynced",
+  account_mismatch: "account_mismatch",
+  bridge_unavailable: "bridge_unavailable",
+  primary_verify_timeout: "primary_verify_timeout",
+  primary_verify_aborted: "primary_verify_aborted",
+  cleanup_rotated: "cleanup_rotated",
+  unknown_liveness: "unknown_liveness",
+  cleanup_partial_fail: "cleanup_partial_fail",
+  cleanup_skipped_running: "cleanup_skipped_running",
+  cleanup_unsupported: "cleanup_unsupported",
+  cleanup_error: "cleanup_error",
+  missing_paired_machine_id: "missing_paired_machine",
+  corrupt_boot_snapshot: "corrupt_boot_snapshot",
+  offline: "offline",
+  native_error: "native_error",
+  ipc_acl_denied: "ipc_acl_denied",
+  ipc_command_not_found: "ipc_command_not_found",
+  ipc_timeout: "ipc_timeout",
+  ipc_unknown: "ipc_unknown",
+  ipc_watchdog_timeout: "ipc_watchdog_timeout",
+  ipc_poll_timeout: "ipc_poll_timeout",
+  account_sync_failed: "account_sync_failed",
+  machine_busy: "machine_busy",
+  pair_in_flight: "pair_in_flight",
+  coarse_lock: "coarse_lock",
+  launch_lock: "launch_lock",
+  replace_lock: "replace_lock",
+  pid_unknown: "pid_unknown",
+  account_sync_mismatch: "account_sync_mismatch",
+  start_busy: "start_busy",
+  start_failed: "start_failed",
+  launch_error_or_timeout: "launch_error_or_timeout",
+  pair_in_progress: "pair_in_progress",
+  pair_submit_failed: "pair_submit_failed",
+  pair_request_failed: "pair_request_failed",
+  pair_timeout: "pair_timeout",
+  unexpected_boot_error: "unexpected_boot_error",
+  unknown_reason: "unknown_reason",
+} as const
+
+export type DesktopBootProbeReason =
+  (typeof DESKTOP_BOOT_PROBE_REASON_MAP)[keyof typeof DESKTOP_BOOT_PROBE_REASON_MAP]
+
+export interface DesktopBootBlockingState {
+  probeReason: DesktopBootProbeReason
+  stallStage: DesktopBootStallStage
+}
+
+export function normalizeDesktopBootProbeReason(
+  raw: string | null | undefined,
+): DesktopBootProbeReason {
+  if (typeof raw !== "string") return DESKTOP_BOOT_PROBE_REASON_FALLBACK
+  const key = raw.trim()
+  if (Object.hasOwn(DESKTOP_BOOT_PROBE_REASON_MAP, key)) {
+    return DESKTOP_BOOT_PROBE_REASON_MAP[key as keyof typeof DESKTOP_BOOT_PROBE_REASON_MAP]
+  }
+  return DESKTOP_BOOT_PROBE_REASON_FALLBACK
+}
+
+export function isTerminalPassThroughStage(stage: LocalBootStage): boolean {
+  return (
+    stage.kind === "connected"
+    || stage.kind === "incompatible_shell"
+    || stage.kind === "reconnect_required"
+    || (stage.kind === "no_local_needed" && stage.reason !== "signed_out_or_non_desktop")
+  )
+}
+
+export function pickBestOwnedLocalMachine(
+  machines: readonly LocalDaemonMachine[],
+  accountId: string,
+  excludeMachineId?: string,
+): LocalDaemonMachine | undefined {
+  const owned = machines.filter(
+    (m) => m.ownerUserId === accountId && m.machineId !== excludeMachineId,
+  )
+  return (
+    owned.find((m) => m.running && m.hasLaunchRecord)
+    ?? owned.find((m) => !m.busy && m.hasLaunchRecord)
+    ?? owned.find((m) => m.hasLaunchRecord)
+    ?? owned[0]
+  )
+}
+
+export function buildDesktopBootRetryTelemetryState(params: {
+  nativeIsError: boolean
+  ipcFailureReason: BootIpcFailureReason | null
+  nativeBlocking: DesktopBootBlockingState | null
+  localBlocking: DesktopBootBlockingState | null
+}): {
+  ipcFailureReason?: BootIpcFailureReason
+  probeReason?: DesktopBootProbeReason
+  stallStage?: DesktopBootStallStage
+} | undefined {
+  const blocking = params.nativeIsError ? params.nativeBlocking : params.localBlocking
+  const state = {
+    ...(params.ipcFailureReason ? { ipcFailureReason: params.ipcFailureReason } : {}),
+    ...(blocking
+      ? { probeReason: blocking.probeReason, stallStage: blocking.stallStage }
+      : {}),
+  }
+  return Object.keys(state).length > 0 ? state : undefined
+}
 
 export type LocalBootStage =
   | { kind: "pending"; step: "checking" }

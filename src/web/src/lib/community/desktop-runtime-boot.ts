@@ -107,7 +107,21 @@ let retrySeq = 0
 let cachedShellVersion: string | null = null
 let shellVersionProbeStarted = false
 let shellVersionResetEpoch = 0
+type NativeBootSnapshotSource = "boot_listen" | "boot_channel" | "boot_status_poll" | "boot_retry"
+
+export interface DesktopNativeBootBlockingState {
+  probeReason:
+    | "corrupt_boot_snapshot"
+    | "offline"
+    | "native_error"
+    | BootIpcFailureReason
+    | "ipc_watchdog_timeout"
+    | "ipc_poll_timeout"
+  stallStage: NativeBootSnapshotSource | "boot_watchdog" | "native_boot"
+}
+
 let lastBootIpcFailureReason: BootIpcFailureReason | null = null
+let lastNativeBootBlockingState: DesktopNativeBootBlockingState | null = null
 const bootRetryReloadTargets = new Set<string>()
 const listeners = new Set<() => void>()
 
@@ -184,6 +198,14 @@ export function getLastDesktopBootIpcFailureReason(): BootIpcFailureReason | nul
   return lastBootIpcFailureReason
 }
 
+export function getLastDesktopNativeBootBlockingState(): DesktopNativeBootBlockingState | null {
+  return lastNativeBootBlockingState
+}
+
+function isBootBrowserOffline(): boolean {
+  return typeof navigator !== "undefined" && navigator.onLine === false
+}
+
 function recordBootIpcFailure(
   reason: BootIpcFailureReason,
   details?: {
@@ -210,25 +232,27 @@ function recordBootIpcFailure(
   })
 }
 
+function makeCurrentRetryableErrorSnapshot(): DesktopRuntimeBootSnapshot {
+  return {
+    phase: "error",
+    downloadedBytes: currentSnapshot.downloadedBytes,
+    totalBytes: currentSnapshot.totalBytes,
+    errorMessage: "Check your connection and try again.",
+    retryable: true,
+  }
+}
+
 function isTerminalBootPhase(phase: DesktopRuntimeBootPhase): boolean {
   return phase === "ready" || phase === "error"
 }
 
-function bootPhaseRank(phase: DesktopRuntimeBootPhase): number {
-  switch (phase) {
-    case "checking":
-      return 0
-    case "downloading":
-      return 1
-    case "verifying":
-      return 2
-    case "starting":
-      return 3
-    case "ready":
-      return 4
-    case "error":
-      return 4
-  }
+const BOOT_PHASE_RANK: Record<DesktopRuntimeBootPhase, number> = {
+  checking: 0,
+  downloading: 1,
+  verifying: 2,
+  starting: 3,
+  ready: 4,
+  error: 4,
 }
 
 function isDesktopBootRuntime(): boolean {
@@ -295,12 +319,19 @@ function snapshotsEqual(a: DesktopRuntimeBootSnapshot, b: DesktopRuntimeBootSnap
   )
 }
 
-function commitSnapshot(next: DesktopRuntimeBootSnapshot, options?: { allowReset?: boolean }): void {
+function commitSnapshot(
+  next: DesktopRuntimeBootSnapshot,
+  options?: {
+    allowReset?: boolean
+    source?: NativeBootSnapshotSource
+    blockingState?: DesktopNativeBootBlockingState
+  },
+): void {
   let effective = next
   if (!options?.allowReset && effective.phase !== "error" && currentSnapshot.phase !== "error") {
     // Keep phase and downloadedBytes monotonically non-decreasing within a single boot attempt
     // so mirror fallback retries or stale snapshots never jump the progress bar backward.
-    if (bootPhaseRank(effective.phase) < bootPhaseRank(currentSnapshot.phase)) {
+    if (BOOT_PHASE_RANK[effective.phase] < BOOT_PHASE_RANK[currentSnapshot.phase]) {
       return
     }
     if (currentSnapshot.phase === "downloading" && effective.phase === "downloading") {
@@ -312,8 +343,11 @@ function commitSnapshot(next: DesktopRuntimeBootSnapshot, options?: { allowReset
       }
     }
   }
-  if (effective.phase === "ready") {
+  if (effective.phase === "ready" || options?.allowReset) {
     lastBootIpcFailureReason = null
+  }
+  if (effective.phase !== "error") {
+    lastNativeBootBlockingState = null
   }
   snapshotVersion += 1
   if (snapshotsEqual(currentSnapshot, effective)) {
@@ -324,6 +358,26 @@ function commitSnapshot(next: DesktopRuntimeBootSnapshot, options?: { allowReset
   }
   const phaseChanged = currentSnapshot.phase !== effective.phase
   currentSnapshot = effective
+  if (effective.phase === "error") {
+    if (effective === CORRUPT_BOOT_SNAPSHOT_ERROR) {
+      const stallStage = options?.source ?? "boot_channel"
+      lastNativeBootBlockingState = { probeReason: "corrupt_boot_snapshot", stallStage }
+      if (!isBootBrowserOffline()) {
+        reportDesktopBootClientError(`Desktop runtime boot corrupt snapshot (${stallStage})`, {
+          kind: "native_boot_failed",
+          code: "corrupt_boot_snapshot",
+          state: { probeReason: "corrupt_boot_snapshot", stallStage },
+        })
+      }
+    } else if (options?.blockingState) {
+      lastNativeBootBlockingState = options.blockingState
+    } else {
+      lastNativeBootBlockingState = {
+        probeReason: isBootBrowserOffline() ? "offline" : "native_error",
+        stallStage: "native_boot",
+      }
+    }
+  }
   if (isTerminalBootPhase(currentSnapshot.phase)) {
     clearWatchdogTimer()
   } else if (refCount > 0 && !bootOutdated) {
@@ -377,12 +431,8 @@ function armNonTerminalWatchdog(generation: number): void {
       stallStage: "boot_watchdog",
       elapsedMs,
     })
-    commitSnapshot({
-      phase: "error",
-      downloadedBytes: currentSnapshot.downloadedBytes,
-      totalBytes: currentSnapshot.totalBytes,
-      errorMessage: "Check your connection and try again.",
-      retryable: true,
+    commitSnapshot(makeCurrentRetryableErrorSnapshot(), {
+      blockingState: { probeReason: "ipc_watchdog_timeout", stallStage: "boot_watchdog" },
     })
   }, BOOT_NON_TERMINAL_WATCHDOG_MS)
 }
@@ -420,7 +470,7 @@ function startBoundedStatusPolling(generation: number): void {
         const prevBytes = currentSnapshot.downloadedBytes
         const normalized = normalizeBootSnapshot(snap)
         if (snapshotVersion === beforeVersion || !isTerminalBootPhase(currentSnapshot.phase)) {
-          commitSnapshot(normalized)
+          commitSnapshot(normalized, { source: "boot_status_poll" })
         }
         if (isTerminalBootPhase(currentSnapshot.phase)) {
           clearStatusPollTimer()
@@ -442,12 +492,8 @@ function startBoundedStatusPolling(generation: number): void {
             stallStage: "boot_status_poll",
             elapsedMs: now - startedAt,
           })
-          commitSnapshot({
-            phase: "error",
-            downloadedBytes: currentSnapshot.downloadedBytes,
-            totalBytes: currentSnapshot.totalBytes,
-            errorMessage: "Check your connection and try again.",
-            retryable: true,
+          commitSnapshot(makeCurrentRetryableErrorSnapshot(), {
+            blockingState: { probeReason: "ipc_poll_timeout", stallStage: "boot_status_poll" },
           })
           return
         }
@@ -461,13 +507,10 @@ function startBoundedStatusPolling(generation: number): void {
           commitSnapshot(READY_SNAPSHOT)
           return
         }
-        recordBootIpcFailure(classifyBootIpcError(statusErr))
-        commitSnapshot({
-          phase: "error",
-          downloadedBytes: currentSnapshot.downloadedBytes,
-          totalBytes: currentSnapshot.totalBytes,
-          errorMessage: "Check your connection and try again.",
-          retryable: true,
+        const reason = classifyBootIpcError(statusErr)
+        recordBootIpcFailure(reason)
+        commitSnapshot(makeCurrentRetryableErrorSnapshot(), {
+          blockingState: { probeReason: reason, stallStage: "boot_status_poll" },
         })
       })
   }
@@ -496,7 +539,7 @@ function startChannelConnection(): void {
     const listenStartVersion = snapshotVersion
     channel.onmessage = (payload: unknown) => {
       if (generation !== connectGeneration) return
-      commitSnapshot(normalizeBootSnapshot(payload))
+      commitSnapshot(normalizeBootSnapshot(payload), { source: "boot_channel" })
     }
     void tauriInvoke<{ registrationId?: unknown; snapshot?: unknown }>(
       "desktop_runtime_boot_listen",
@@ -515,7 +558,7 @@ function startChannelConnection(): void {
           typeof res?.registrationId === "number" ? res.registrationId : null
         // Guard against a stale registration snapshot overwriting a newer channel update or terminal state.
         if (snapshotVersion === listenStartVersion && !isTerminalBootPhase(currentSnapshot.phase)) {
-          commitSnapshot(normalizeBootSnapshot(res?.snapshot))
+          commitSnapshot(normalizeBootSnapshot(res?.snapshot), { source: "boot_listen" })
         }
       })
       .catch((error: unknown) => {
@@ -582,7 +625,7 @@ export function retryDesktopRuntimeBootNative(): Promise<DesktopRuntimeBootSnaps
       if (isStaleRetry()) return getDesktopRuntimeBootSnapshot()
       const normalized = normalizeBootSnapshot(res)
       if (snapshotVersion === retryVersion) {
-        commitSnapshot(normalized)
+        commitSnapshot(normalized, { source: "boot_retry" })
       }
       if (activeChannel === null && refCount > 0 && !isTerminalBootPhase(currentSnapshot.phase)) {
         startBoundedStatusPolling(retryGen)
@@ -595,16 +638,12 @@ export function retryDesktopRuntimeBootNative(): Promise<DesktopRuntimeBootSnaps
         commitSnapshot(READY_SNAPSHOT)
         return READY_SNAPSHOT
       }
-      recordBootIpcFailure(classifyBootIpcError(error))
-      const failed: DesktopRuntimeBootSnapshot = {
-        phase: "error",
-        downloadedBytes: currentSnapshot.downloadedBytes,
-        totalBytes: currentSnapshot.totalBytes,
-        errorMessage: "Check your connection and try again.",
-        retryable: true,
-      }
+      const reason = classifyBootIpcError(error)
+      recordBootIpcFailure(reason)
       if (snapshotVersion === retryVersion) {
-        commitSnapshot(failed)
+        commitSnapshot(makeCurrentRetryableErrorSnapshot(), {
+          blockingState: { probeReason: reason, stallStage: "boot_retry" },
+        })
       }
       return currentSnapshot
     } finally {
@@ -943,6 +982,7 @@ export function resetDesktopRuntimeBootForTest(): void {
   cachedShellVersion = null
   shellVersionProbeStarted = false
   lastBootIpcFailureReason = null
+  lastNativeBootBlockingState = null
   bootRetryReloadTargets.clear()
   currentSnapshot = INITIAL_CHECKING_SNAPSHOT
   listeners.clear()

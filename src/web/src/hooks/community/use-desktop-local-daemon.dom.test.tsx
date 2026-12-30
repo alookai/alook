@@ -25,7 +25,19 @@ import {
   type LocalDaemonBusyReason,
   type LocalDaemonMachine,
 } from "@/lib/community/desktop-local-daemon"
-import { normalizeClientErrorEvent } from "@alook/shared/client-errors"
+import { parseApiClientErrorBatch } from "../../../../api/src/services/client-errors"
+import {
+  normalizeClientErrorEvent,
+  resetClientErrorTelemetryForTests,
+  toClientErrorWaeDataPoint,
+} from "@alook/shared/client-errors"
+import {
+  buildDesktopBootRetryTelemetryState,
+  DESKTOP_BOOT_PROBE_REASON_FALLBACK,
+  DESKTOP_BOOT_PROBE_REASON_MAP,
+  DESKTOP_BOOT_STALL_STAGES,
+  normalizeDesktopBootProbeReason,
+} from "@/lib/community/desktop-local-daemon-lifecycle"
 import { resetDesktopRuntimeBootForTest } from "@/lib/community/desktop-runtime-boot"
 import { isOutdatedNativeError } from "@/lib/community/native-error"
 import { ApiError, CommunityApiError } from "@/lib/errors"
@@ -2462,5 +2474,721 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       expect(screen.getByTestId("connection-outcome")).toHaveTextContent("connected")
       expect(mocks.reportClientError).not.toHaveBeenCalled()
     })
+  })
+
+  it("validates every allowlisted probeReason and stallStage via parseApiClientErrorBatch with zero 400s", () => {
+    const canonicalReasons = new Set(Object.values(DESKTOP_BOOT_PROBE_REASON_MAP))
+    for (const [raw, canonical] of Object.entries(DESKTOP_BOOT_PROBE_REASON_MAP)) {
+      expect(normalizeDesktopBootProbeReason(raw)).toBe(canonical)
+      expect(canonical).toMatch(/^[a-z0-9_]{1,24}$/)
+    }
+
+    // Exact harmonized >24-char aliases and untrusted/PII closed fallback.
+    expect(normalizeDesktopBootProbeReason("daemons_dir_entry_read_failed")).toBe("daemons_dir_entry_fail")
+    expect(normalizeDesktopBootProbeReason("malformed_discovery_response")).toBe("malformed_discovery")
+    expect(normalizeDesktopBootProbeReason("missing_paired_machine_id")).toBe("missing_paired_machine")
+    expect(normalizeDesktopBootProbeReason("corrupt_boot_snapshot")).toBe("corrupt_boot_snapshot")
+    for (const untrusted of [
+      "",
+      "   ",
+      null,
+      undefined,
+      "future_unmapped_very_long_discovery_reason_string",
+      "/Users/alice/secret token=cmt_123456",
+      "__proto__",
+      "constructor",
+    ]) {
+      expect(normalizeDesktopBootProbeReason(untrusted)).toBe(DESKTOP_BOOT_PROBE_REASON_FALLBACK)
+      expect(DESKTOP_BOOT_PROBE_REASON_FALLBACK).toBe("unknown_reason")
+    }
+
+    for (const probeReason of canonicalReasons) {
+      for (const kind of ["native_boot_failed", "ui_retry"] as const) {
+        const parsed = parseApiClientErrorBatch({
+          events: [
+            {
+              platform: "desktop_macos",
+              kind,
+              appVersion: "0.1.120",
+              webBuildId: "build-1",
+              schemaVersion: 4,
+              surface: "/c",
+              boundary: "desktop_runtime_boot",
+              code: kind === "ui_retry" ? "ui_retry" : "discovery_unknown",
+              message: `Desktop boot (${probeReason})`,
+              stack: [],
+              breadcrumbs: [],
+              state: {
+                probeReason,
+                stallStage: "local_discovery",
+                online: true,
+              },
+            },
+          ],
+        })
+        expect(parsed.ok, `${kind}:${probeReason}`).toBe(true)
+        if (parsed.ok) {
+          expect(parsed.events[0]?.state?.probeReason).toBe(probeReason)
+          const wae = toClientErrorWaeDataPoint(parsed.events[0]!)
+          expect(wae.blobs).toHaveLength(13)
+          expect(wae.doubles).toHaveLength(2)
+        }
+      }
+    }
+
+    for (const stallStage of DESKTOP_BOOT_STALL_STAGES) {
+      const parsed = parseApiClientErrorBatch({
+        events: [
+          {
+            platform: "desktop_windows",
+            kind: "ui_retry",
+            appVersion: "0.1.120",
+            webBuildId: "build-1",
+            schemaVersion: 4,
+            surface: "/c",
+            boundary: "desktop_runtime_boot",
+            code: "ui_retry",
+            message: "Desktop runtime boot retry",
+            stack: [],
+            breadcrumbs: [],
+            state: {
+              probeReason: "offline",
+              stallStage,
+              online: false,
+            },
+          },
+        ],
+      })
+      expect(parsed.ok, stallStage).toBe(true)
+      if (parsed.ok) {
+        expect(parsed.events[0]?.state?.stallStage).toBe(stallStage)
+      }
+    }
+
+    expect(
+      buildDesktopBootRetryTelemetryState({
+        nativeIsError: false,
+        ipcFailureReason: null,
+        nativeBlocking: null,
+        localBlocking: null,
+      }),
+    ).toBeUndefined()
+  })
+
+  it("emits 0-PII native_boot_failed telemetry across all 12 discovery_unknown branches with closed probeReason", async () => {
+    const branches: Array<{
+      label: string
+      expectedProbeReason: string
+      expectedStallStage: string
+      setup: () => void
+      bootOpts?: { localStepTimeoutMs?: number; busyRecheckDelayMs?: number }
+    }> = [
+      {
+        label: "1) initial discovery unknown (>24-char Rust daemons_dir_entry_read_failed)",
+        expectedProbeReason: "daemons_dir_entry_fail",
+        expectedStallStage: "local_discovery",
+        setup: () => mockTauri({
+          daemon_local_machines: { status: "unknown", reason: "daemons_dir_entry_read_failed" },
+        }),
+      },
+      {
+        label: "1b) initial discovery malformed response (>24-char malformed_discovery_response)",
+        expectedProbeReason: "malformed_discovery",
+        expectedStallStage: "local_discovery",
+        setup: () => mockTauri({ daemon_local_machines: { unexpected: true } }),
+      },
+      {
+        label: "1c) initial discovery untrusted/PII raw reason -> unknown_reason",
+        expectedProbeReason: "unknown_reason",
+        expectedStallStage: "local_discovery",
+        setup: () => mockTauri({
+          daemon_local_machines: { status: "unknown", reason: "/Users/alice/secret token=cmt_999" },
+        }),
+      },
+      {
+        label: "2) running owned machine without verified Bridge",
+        expectedProbeReason: "bridge_unavailable",
+        expectedStallStage: "bridge_verify",
+        setup: () => mockTauri({ daemon_local_machines: [makeLocalRecord({ running: true })] }),
+      },
+      {
+        label: "3) busy recheck rediscovery unknown",
+        expectedProbeReason: "daemons_dir_unreadable",
+        expectedStallStage: "busy_recheck",
+        bootOpts: { busyRecheckDelayMs: 1 },
+        setup: () => {
+          let calls = 0
+          mockTauri({
+            daemon_local_machines: () =>
+              (calls += 1) === 1
+                ? [makeLocalRecord({ busy: true, busyReason: "launch_lock" })]
+                : { status: "unknown", reason: "daemons_dir_unreadable" },
+          })
+        },
+      },
+      {
+        label: "4) primary delete verify timeout",
+        expectedProbeReason: "primary_verify_timeout",
+        expectedStallStage: "primary_verify",
+        bootOpts: { localStepTimeoutMs: 20 },
+        setup: () => {
+          mocks.onlineAccount.current = true
+          mocks.apiFetch.mockImplementation(() => new Promise(() => {}))
+          mockTauri({ daemon_local_machines: [makeLocalRecord()] })
+        },
+      },
+      {
+        label: "5) primary delete verify aborted",
+        expectedProbeReason: "primary_verify_aborted",
+        expectedStallStage: "primary_verify",
+        setup: () => {
+          mocks.onlineAccount.current = true
+          mocks.apiFetch.mockRejectedValueOnce(new DOMException("aborted", "AbortError"))
+          mockTauri({ daemon_local_machines: [makeLocalRecord()] })
+        },
+      },
+      {
+        label: "6) cleanup rotated rediscovery unknown",
+        expectedProbeReason: "data_dir_unavailable",
+        expectedStallStage: "deleted_cleanup",
+        setup: () => {
+          mocks.onlineAccount.current = true
+          mocks.apiFetch.mockRejectedValueOnce(
+            new CommunityApiError({ code: "not_found", message: "Machine not found", retryable: false }, 404),
+          )
+          let calls = 0
+          mockTauri({
+            daemon_local_machines: () =>
+              (calls += 1) === 1
+                ? [makeLocalRecord()]
+                : { status: "unknown", reason: "data_dir_unavailable" },
+            daemon_cleanup_deleted_local_machine: { outcome: "rotated" },
+          })
+        },
+      },
+      {
+        label: "7) cleanup rotated with owned machine still present",
+        expectedProbeReason: "cleanup_rotated",
+        expectedStallStage: "deleted_cleanup",
+        setup: () => {
+          mocks.onlineAccount.current = true
+          mocks.apiFetch.mockRejectedValueOnce(
+            new CommunityApiError({ code: "not_found", message: "Machine not found", retryable: false }, 404),
+          )
+          mockTauri({
+            daemon_local_machines: [makeLocalRecord()],
+            daemon_cleanup_deleted_local_machine: { outcome: "rotated" },
+          })
+        },
+      },
+      {
+        label: "8) cleanup rotated on sibling pass",
+        expectedProbeReason: "cleanup_rotated",
+        expectedStallStage: "deleted_cleanup",
+        setup: () => {
+          mocks.onlineAccount.current = true
+          mocks.apiFetch
+            .mockRejectedValueOnce(
+              new CommunityApiError({ code: "not_found", message: "Machine not found", retryable: false }, 404),
+            )
+            .mockRejectedValueOnce(
+              new CommunityApiError({ code: "not_found", message: "Machine not found", retryable: false }, 404),
+            )
+          let cleanupCalls = 0
+          mockTauri({
+            daemon_local_machines: [
+              makeLocalRecord({ machineId: "cm_first0001" }),
+              makeLocalRecord({ machineId: "cm_second001" }),
+            ],
+            daemon_cleanup_deleted_local_machine: () =>
+              (cleanupCalls += 1) === 1 ? { outcome: "cleaned" } : { outcome: "rotated" },
+          })
+        },
+      },
+      {
+        label: "9) cleanup non-cleaned outcome (partial_fail)",
+        expectedProbeReason: "cleanup_partial_fail",
+        expectedStallStage: "deleted_cleanup",
+        setup: () => {
+          mocks.onlineAccount.current = true
+          mocks.apiFetch.mockRejectedValueOnce(
+            new CommunityApiError({ code: "not_found", message: "Machine not found", retryable: false }, 404),
+          )
+          mockTauri({
+            daemon_local_machines: [makeLocalRecord()],
+            daemon_cleanup_deleted_local_machine: { outcome: "partial_fail" },
+          })
+        },
+      },
+      {
+        label: "9b) cleanup non-cleaned outcome (unknown_liveness)",
+        expectedProbeReason: "unknown_liveness",
+        expectedStallStage: "deleted_cleanup",
+        setup: () => {
+          mocks.onlineAccount.current = true
+          mocks.apiFetch.mockRejectedValueOnce(
+            new CommunityApiError({ code: "not_found", message: "Machine not found", retryable: false }, 404),
+          )
+          mockTauri({
+            daemon_local_machines: [makeLocalRecord()],
+            daemon_cleanup_deleted_local_machine: { outcome: "unknown_liveness" },
+          })
+        },
+      },
+      {
+        label: "10) startLocalDaemon alreadyRunning without verified Bridge",
+        expectedProbeReason: "bridge_unavailable",
+        expectedStallStage: "start_local",
+        setup: () => {
+          mocks.onlineAccount.current = false
+          mockLocalStart({}, { status: "already_running", success: true, alreadyRunning: true, busy: false })
+        },
+      },
+      {
+        label: "11) auto-pair paired without machineId (>24-char missing_paired_machine_id)",
+        expectedProbeReason: "missing_paired_machine",
+        expectedStallStage: "auto_pair",
+        setup: () => {
+          mocks.onlineAccount.current = true
+          mocks.apiFetch.mockResolvedValueOnce(pairTokenResponse("m"))
+          mockAutoPair({
+            machines: [],
+            pair: { status: "started", success: true, busy: false, machineId: null, message: "Paired" },
+          })
+        },
+      },
+      {
+        label: "12) auto-pair discovery_unknown (eligibility_unavailable)",
+        expectedProbeReason: "eligibility_unavailable",
+        expectedStallStage: "auto_pair",
+        setup: () => {
+          mocks.onlineAccount.current = true
+          mockAutoPair({
+            machines: [],
+            eligibility: () => {
+              throw new Error("eligibility failed")
+            },
+          })
+        },
+      },
+    ]
+
+    for (const branch of branches) {
+      resetBootCase({ resetApi: true, resetTauri: true, clearReports: true, bridgeUnavailable: true })
+      setOnline(true)
+      mocks.syncDesktopActiveAccount.mockResolvedValue(undefined)
+      mocks.syncedAccount.current = { userId: "u_alice", authGeneration: 7 }
+      branch.setup()
+
+      await expectBoot({ outcome: "discovery_unknown", blocking: true, phase: "error" }, branch.bootOpts)
+
+      const matchingCalls = mocks.reportClientError.mock.calls.filter(([, opts]) => {
+        const o = opts as { kind?: string; code?: string } | undefined
+        return o?.kind === "native_boot_failed" && o?.code === "discovery_unknown"
+      })
+      expect(matchingCalls, branch.label).toHaveLength(1)
+      const [msg, opts] = matchingCalls[0] as [
+        string,
+        {
+          kind: "native_boot_failed"
+          code: string
+          boundary: string
+          force?: boolean
+          noStack?: boolean
+          breadcrumbs?: string[]
+          state?: { probeReason?: string; stallStage?: string }
+        },
+      ]
+      expect(msg, branch.label).toBe(`Desktop local discovery unknown (${branch.expectedProbeReason})`)
+      expect(msg, branch.label).not.toContain("/Users/")
+      expect(msg, branch.label).not.toContain("cmt_999")
+      expect(opts.force, branch.label).toBeUndefined()
+      expect(opts, branch.label).toMatchObject({
+        kind: "native_boot_failed",
+        code: "discovery_unknown",
+        boundary: "desktop_runtime_boot",
+        noStack: true,
+        breadcrumbs: [],
+        state: {
+          probeReason: branch.expectedProbeReason,
+          stallStage: branch.expectedStallStage,
+        },
+      })
+    }
+  })
+
+  it("separates entry-time probeReason from click-time online via real collector.ts and resets across retries", async () => {
+    const realCollector = await vi.importActual<typeof import("@alook/shared/client-errors/collector")>(
+      "@alook/shared/client-errors/collector",
+    )
+    const origPath = `${window.location.pathname}${window.location.search}${window.location.hash}`
+    const origSendBeacon = navigator.sendBeacon
+    const origRuntime = (window as Window & { __ALOOK_NATIVE_RUNTIME__?: unknown }).__ALOOK_NATIVE_RUNTIME__
+    const capturedBatches: Array<{ events: Array<Record<string, unknown>> }> = []
+    const sendBeaconSpy = vi.fn((_url: string, data?: BodyInit | null) => {
+      if (data instanceof Blob) {
+        void data.text().then((txt) => {
+          capturedBatches.push(JSON.parse(txt) as { events: Array<Record<string, unknown>> })
+        })
+      }
+      return true
+    })
+
+    window.history.replaceState(null, "", "/c")
+    Object.defineProperty(window, "__ALOOK_NATIVE_RUNTIME__", {
+      configurable: true,
+      writable: true,
+      value: { platform: "macos", appVersion: "0.1.120" },
+    })
+    Object.defineProperty(navigator, "sendBeacon", {
+      configurable: true,
+      writable: true,
+      value: sendBeaconSpy,
+    })
+    mocks.reportClientError.mockImplementation((...args: unknown[]) =>
+      realCollector.reportClientError(args[0], args[1] as Parameters<typeof realCollector.reportClientError>[1]),
+    )
+
+    const waitForBatchCount = async (expected: number) => {
+      await waitFor(() => expect(capturedBatches.length).toBeGreaterThanOrEqual(expected))
+      return capturedBatches.flatMap((b) => b.events)
+    }
+
+    const assertAllBatchesValidOnLiveApi = () => {
+      for (const batch of capturedBatches) {
+        const parsed = parseApiClientErrorBatch(batch)
+        expect(parsed.ok, JSON.stringify(batch)).toBe(true)
+      }
+    }
+
+    try {
+      // 1) Local offline entry -> 0 native_boot_failed; come back online -> click Retry ->
+      // ui_retry records entry-time probeReason="offline" + click-time online=true.
+      resetBootCase({ resetTauri: true, bridgeUnavailable: true })
+      resetClientErrorTelemetryForTests()
+      capturedBatches.length = 0
+      setOnline(false)
+      mockTauri({
+        daemon_local_machines: { status: "unknown", reason: "daemons_dir_unreadable" },
+      })
+      await expectBoot({ blocking: true, phase: "error", offline: true })
+      expect(sendBeaconSpy).not.toHaveBeenCalled()
+
+      setOnline(true)
+      clickRetry()
+      const events1 = await waitForBatchCount(1)
+      expect(events1[0]).toMatchObject({
+        kind: "ui_retry",
+        code: "ui_retry",
+        boundary: "desktop_runtime_boot",
+        state: expect.objectContaining({
+          probeReason: "offline",
+          stallStage: "local_discovery",
+          online: true,
+          shellVersion: "0.1.120",
+        }),
+      })
+      expect((events1[0]?.state as Record<string, unknown>)?.ipcFailureReason).toBeUndefined()
+      assertAllBatchesValidOnLiveApi()
+
+      // 2) Local offline entry retried while STILL offline -> probeReason="offline", online=false.
+      resetBootCase({ resetTauri: true, bridgeUnavailable: true })
+      resetClientErrorTelemetryForTests()
+      capturedBatches.length = 0
+      sendBeaconSpy.mockClear()
+      setOnline(false)
+      mockTauri({ daemon_local_machines: [] })
+      await expectBoot({ blocking: true, phase: "error", offline: true })
+      expect(sendBeaconSpy).not.toHaveBeenCalled()
+
+      clickRetry()
+      const events2 = await waitForBatchCount(1)
+      expect(events2[0]).toMatchObject({
+        kind: "ui_retry",
+        code: "ui_retry",
+        state: expect.objectContaining({
+          probeReason: "offline",
+          stallStage: "local_boot",
+          online: false,
+        }),
+      })
+      assertAllBatchesValidOnLiveApi()
+
+      // 3) Native Rust phase="error" entered offline -> 0 Web native_boot_failed; flip online ->
+      // ui_retry records probeReason="offline", stallStage="native_boot", online=true.
+      resetBootCase({ resetTauri: true, bridgeUnavailable: true })
+      resetClientErrorTelemetryForTests()
+      capturedBatches.length = 0
+      sendBeaconSpy.mockClear()
+      setOnline(false)
+      mockTauri({
+        desktop_runtime_boot_listen: {
+          registrationId: 71,
+          snapshot: makeBootSnapshot("error", { retryable: true }),
+        },
+        desktop_runtime_boot_retry: makeBootSnapshot("ready"),
+        daemon_local_machines: [],
+      })
+      await expectBoot({ blocking: true, phase: "error", offline: true })
+      expect(sendBeaconSpy).not.toHaveBeenCalled()
+
+      setOnline(true)
+      clickRetry()
+      const events3 = await waitForBatchCount(1)
+      expect(events3[0]).toMatchObject({
+        kind: "ui_retry",
+        code: "ui_retry",
+        state: expect.objectContaining({
+          probeReason: "offline",
+          stallStage: "native_boot",
+          online: true,
+        }),
+      })
+      assertAllBatchesValidOnLiveApi()
+
+      // 4) Non-offline discovery_unknown entered online -> emits native_boot_failed; go offline ->
+      // ui_retry preserves entry-time probeReason & stallStage with click-time online=false.
+      resetBootCase({ resetTauri: true, bridgeUnavailable: true })
+      resetClientErrorTelemetryForTests()
+      capturedBatches.length = 0
+      sendBeaconSpy.mockClear()
+      setOnline(true)
+      mockTauri({
+        daemon_local_machines: { status: "unknown", reason: "daemons_dir_entry_read_failed" },
+      })
+      await expectBoot({ blocking: true, phase: "error", outcome: "discovery_unknown" })
+      const entryEvents4 = await waitForBatchCount(1)
+      expect(entryEvents4[0]).toMatchObject({
+        kind: "native_boot_failed",
+        code: "discovery_unknown",
+        state: expect.objectContaining({
+          probeReason: "daemons_dir_entry_fail",
+          stallStage: "local_discovery",
+          online: true,
+        }),
+      })
+
+      setOnline(false)
+      clickRetry()
+      const allEvents4 = await waitForBatchCount(2)
+      expect(allEvents4[1]).toMatchObject({
+        kind: "ui_retry",
+        code: "ui_retry",
+        state: expect.objectContaining({
+          probeReason: "daemons_dir_entry_fail",
+          stallStage: "local_discovery",
+          online: false,
+        }),
+      })
+      assertAllBatchesValidOnLiveApi()
+
+      // 5) Offline local-only bridge_unavailable: silent on entry, keeps bridge_unavailable on ui_retry.
+      resetBootCase({ resetTauri: true, bridgeUnavailable: true })
+      resetClientErrorTelemetryForTests()
+      capturedBatches.length = 0
+      sendBeaconSpy.mockClear()
+      setOnline(false)
+      mockTauri({ daemon_local_machines: [makeLocalRecord({ running: true })] })
+      await expectBoot({ blocking: true, phase: "error", outcome: "discovery_unknown" })
+      expect(sendBeaconSpy).not.toHaveBeenCalled()
+
+      setOnline(true)
+      clickRetry()
+      const events5 = await waitForBatchCount(1)
+      expect(events5[0]).toMatchObject({
+        kind: "ui_retry",
+        code: "ui_retry",
+        state: expect.objectContaining({
+          probeReason: "bridge_unavailable",
+          stallStage: "bridge_verify",
+          online: true,
+        }),
+      })
+      assertAllBatchesValidOnLiveApi()
+
+      // 6) Post-ready machine_busy + Retry attaches busyReason on ui_retry with ipcFailureReason omitted;
+      // switching accounts clears prior blocking context cleanly.
+      resetBootCase({ resetTauri: true, bridgeUnavailable: true })
+      resetClientErrorTelemetryForTests()
+      capturedBatches.length = 0
+      sendBeaconSpy.mockClear()
+      setOnline(true)
+      mockTauri({
+        daemon_local_machines: [makeLocalRecord({ busy: true, busyReason: "replace_lock" })],
+      })
+      const view = renderBootHarness({ accountId: "u_alice", busyRecheckDelayMs: 1 })
+      await waitForBootState({ blocking: true, phase: "error", detail: '"reason":"machine_busy"' })
+      await waitForBatchCount(1)
+      clickRetry()
+      const events6 = await waitForBatchCount(2)
+      expect(events6[1]).toMatchObject({
+        kind: "ui_retry",
+        code: "ui_retry",
+        state: expect.objectContaining({
+          probeReason: "replace_lock",
+          stallStage: "busy_recheck",
+          online: true,
+        }),
+      })
+      expect((events6[1]?.state as Record<string, unknown>)?.ipcFailureReason).toBeUndefined()
+
+      // Switch to u_bob whose bridge is ready -> zero leaked u_alice blocking reason.
+      mocks.syncedAccount.current = { userId: "u_bob", authGeneration: 8 }
+      mockBridgeAvailable("cm_bob000001", "u_bob")
+      mockTauri({
+        daemon_local_machines: [makeLocalRecord({ machineId: "cm_bob000001", ownerUserId: "u_bob", running: true })],
+      })
+      view.rerenderBoot({ accountId: "u_bob" })
+      await waitForBootState({ blocking: false, outcome: "connected", detail: "cm_bob000001" })
+
+      // 7) Offline during busy_recheck rediscovery -> silent entry, ui_retry reports offline@busy_recheck.
+      resetBootCase({ resetTauri: true, bridgeUnavailable: true })
+      resetClientErrorTelemetryForTests()
+      capturedBatches.length = 0
+      sendBeaconSpy.mockClear()
+      setOnline(true)
+      mocks.syncedAccount.current = { userId: "u_alice", authGeneration: 7 }
+      let busyCalls = 0
+      mockTauri({
+        daemon_local_machines: () => {
+          busyCalls += 1
+          if (busyCalls === 1) return [makeLocalRecord({ busy: true, busyReason: "launch_lock" })]
+          setOnline(false)
+          return { status: "unknown", reason: "daemons_dir_unreadable" }
+        },
+      })
+      await expectBoot({ blocking: true, phase: "error", offline: true }, { busyRecheckDelayMs: 1 })
+      expect(sendBeaconSpy).not.toHaveBeenCalled()
+      setOnline(true)
+      clickRetry()
+      const events7 = await waitForBatchCount(1)
+      expect(events7[0]).toMatchObject({
+        kind: "ui_retry",
+        state: expect.objectContaining({
+          probeReason: "offline",
+          stallStage: "busy_recheck",
+          online: true,
+        }),
+      })
+
+      // 8) Post-rotated cleanup rediscovery offline -> offline@deleted_cleanup; incompatible_shell -> unblock.
+      resetBootCase({ resetApi: true, resetTauri: true, bridgeUnavailable: true })
+      resetClientErrorTelemetryForTests()
+      capturedBatches.length = 0
+      sendBeaconSpy.mockClear()
+      setOnline(true)
+      mocks.onlineAccount.current = true
+      mocks.apiFetch.mockRejectedValueOnce(
+        new CommunityApiError({ code: "not_found", message: "Machine not found", retryable: false }, 404),
+      )
+      let cleanupOfflineCalls = 0
+      mockTauri({
+        daemon_local_machines: () => {
+          cleanupOfflineCalls += 1
+          if (cleanupOfflineCalls === 1) return [makeLocalRecord()]
+          setOnline(false)
+          return { status: "unknown", reason: "data_dir_unavailable" }
+        },
+        daemon_cleanup_deleted_local_machine: { outcome: "rotated" },
+      })
+      await expectBoot({ blocking: true, phase: "error", offline: true })
+      expect(sendBeaconSpy).not.toHaveBeenCalled()
+      setOnline(true)
+      clickRetry()
+      const events8 = await waitForBatchCount(1)
+      expect(events8[0]).toMatchObject({
+        kind: "ui_retry",
+        state: expect.objectContaining({
+          probeReason: "offline",
+          stallStage: "deleted_cleanup",
+          online: true,
+        }),
+      })
+
+      resetBootCase({ resetApi: true, resetTauri: true, bridgeUnavailable: true })
+      setOnline(true)
+      mocks.onlineAccount.current = true
+      mocks.apiFetch.mockRejectedValueOnce(
+        new CommunityApiError({ code: "not_found", message: "Machine not found", retryable: false }, 404),
+      )
+      let cleanupCompatCalls = 0
+      mockTauri({
+        daemon_local_machines: () =>
+          (cleanupCompatCalls += 1) === 1
+            ? [makeLocalRecord()]
+            : { status: "unknown", reason: "incompatible_shell" },
+        daemon_cleanup_deleted_local_machine: { outcome: "rotated" },
+      })
+      await expectBoot({ blocking: false, outcome: "incompatible_shell" })
+
+      // 9) pair_failed online -> pair_submit_failed@auto_pair; pair_failed offline -> offline@auto_pair.
+      resetBootCase({ resetApi: true, resetTauri: true, bridgeUnavailable: true })
+      resetClientErrorTelemetryForTests()
+      capturedBatches.length = 0
+      sendBeaconSpy.mockClear()
+      setOnline(true)
+      mocks.onlineAccount.current = true
+      mocks.apiFetch.mockResolvedValueOnce(pairTokenResponse("p"))
+      mockAutoPair({
+        machines: [],
+        pair: { status: "failed", success: false, busy: false, machineId: null, message: "failed" },
+      })
+      await expectBoot({ blocking: true, phase: "error", detail: '"reason":"pair_submit_failed"' })
+      await waitForBatchCount(1)
+      clickRetry()
+      const events9 = await waitForBatchCount(2)
+      expect(events9[1]).toMatchObject({
+        kind: "ui_retry",
+        state: expect.objectContaining({
+          probeReason: "pair_submit_failed",
+          stallStage: "auto_pair",
+          online: true,
+        }),
+      })
+
+      resetBootCase({ resetApi: true, resetTauri: true, bridgeUnavailable: true })
+      resetClientErrorTelemetryForTests()
+      capturedBatches.length = 0
+      sendBeaconSpy.mockClear()
+      setOnline(true)
+      mocks.onlineAccount.current = true
+      mocks.apiFetch.mockResolvedValueOnce(pairTokenResponse("q"))
+      mockAutoPair({
+        machines: [],
+        pair: () => {
+          setOnline(false)
+          return { status: "failed", success: false, busy: false, machineId: null, message: "failed" }
+        },
+      })
+      await expectBoot({ blocking: true, phase: "error", offline: true })
+      setOnline(true)
+      clickRetry()
+      const events10 = await waitForBatchCount(2)
+      expect(events10[1]).toMatchObject({
+        kind: "ui_retry",
+        state: expect.objectContaining({
+          probeReason: "offline",
+          stallStage: "auto_pair",
+          online: true,
+        }),
+      })
+      expect(parseApiClientErrorBatch({ events: [events9[1]] }).ok).toBe(true)
+      expect(parseApiClientErrorBatch({ events: [events10[1]] }).ok).toBe(true)
+    } finally {
+      setOnline(true)
+      mocks.reportClientError.mockReset()
+      resetClientErrorTelemetryForTests()
+      window.history.replaceState(null, "", origPath)
+      Object.defineProperty(window, "__ALOOK_NATIVE_RUNTIME__", {
+        configurable: true,
+        writable: true,
+        value: origRuntime,
+      })
+      Object.defineProperty(navigator, "sendBeacon", {
+        configurable: true,
+        writable: true,
+        value: origSendBeacon,
+      })
+    }
   })
 })
