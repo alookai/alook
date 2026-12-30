@@ -100,6 +100,7 @@ describe("HTTP cache configuration", () => {
     "/contact",
     "/privacy",
     "/terms",
+    "/dpa",
     "/multiplayer-ai",
     "/chatgpt-group-chat",
     "/claude-group-chat",

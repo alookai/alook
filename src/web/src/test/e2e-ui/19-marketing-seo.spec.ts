@@ -257,6 +257,7 @@ test("homepage keeps Tutorials in the footer and collapses mobile header links",
     { href: "/contact", label: "Contact" },
     { href: "/privacy", label: "Privacy Policy" },
     { href: "/terms", label: "Terms of Service" },
+    { href: "/dpa", label: "Data Processing Addendum" },
   ]
   const linkContract = (elements: Element[]) => elements.map((element) => ({
     href: element.getAttribute("href"),

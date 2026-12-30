@@ -3973,6 +3973,26 @@
     ],
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
   },
+  "src/web/src/components/dpa/dpa-annexes.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--dpa",
+        "region": "Original DPA Annexes I-III and optional Execution Block"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/dpa/dpa-content.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--dpa",
+        "region": "Original full GDPR Data Processing Addendum page"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/privacy/privacy-policy-content.tsx": {
     "kind": "composition",
     "examples": [
@@ -5239,6 +5259,26 @@
       {
         "story": "web-pages-pricing--plans",
         "region": "Actual shared PricingFrame and PricingDetails composition with ready/loading/error controller states"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/app/dpa/layout.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--dpa",
+        "region": "Actual DPA PublicLayout/theme toggle frame"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/app/dpa/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--dpa",
+        "region": "Actual DPA page with visible heading, clauses, annexes, and execution block"
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."

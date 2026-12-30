@@ -9,10 +9,10 @@ const REPO_ROOT = resolve(fileURLToPath(new URL("../../../../..", import.meta.ur
 const PUBLIC_ENTRY_TARGETS = [
   ...[
     "(home)", "compare", "agents", "tools", "pricing", "security", "download", "changelog",
-    "contact", "privacy", "terms", "discord-alternative", "multiplayer-ai",
+    "contact", "privacy", "terms", "dpa", "discord-alternative", "multiplayer-ai",
     "chatgpt-group-chat", "claude-group-chat", "ai-team-chat", "slack-alternative",
   ].map((route) => `src/web/src/app/${route}`),
-  ...["compare", "agents", "tools", "download", "home", "marketing", "pricing", "privacy", "terms"].map(
+  ...["compare", "agents", "tools", "download", "home", "marketing", "pricing", "privacy", "terms", "dpa"].map(
     (dir) => `src/web/src/components/${dir}`,
   ),
   ...[

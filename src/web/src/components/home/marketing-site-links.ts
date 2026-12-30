@@ -50,6 +50,7 @@ export const MARKETING_FOOTER_COLUMNS = [
       { href: "/contact", label: m.nav_contact(), usesDocumentNavigation: false },
       { href: "/privacy", label: m.legal_privacy_title(), usesDocumentNavigation: false },
       { href: "/terms", label: m.legal_terms_title(), usesDocumentNavigation: false },
+      { href: "/dpa", label: m.legal_dpa_footer_label(), usesDocumentNavigation: false },
     ],
   },
 ] as const

@@ -111,7 +111,11 @@ export function PrivacyPolicyContent({
           <ul className="mt-3 list-disc space-y-2 pl-6 text-foreground/80">
             <li>
               <strong>{m.legal_privacy_sharing_providers_lead()}</strong>
-              {m.legal_privacy_sharing_providers_body()}
+              {m.legal_privacy_sharing_providers_body_prefix()}
+              <a href="/dpa" className={linkClass}>
+                {m.legal_dpa_footer_label()}
+              </a>
+              {m.legal_privacy_sharing_providers_body_suffix()}
             </li>
             <li>
               <strong>{m.legal_privacy_sharing_transfers_lead()}</strong>
@@ -224,6 +228,14 @@ export function PrivacyPolicyContent({
             {m.legal_privacy_contact_prefix()}
             <a href="mailto:support@alook.ai" className={linkClass} translate="no">
               support@alook.ai
+            </a>
+            {m.legal_privacy_contact_security_mid()}
+            <a href="mailto:security@alook.ai" className={linkClass} translate="no">
+              security@alook.ai
+            </a>
+            {m.legal_privacy_contact_dpa_prefix()}
+            <a href="/dpa" className={linkClass}>
+              {m.legal_dpa_footer_label()}
             </a>
             {"."}
           </p>

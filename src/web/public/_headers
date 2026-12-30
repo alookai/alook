@@ -31,6 +31,9 @@
 /terms
   Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
 
+/dpa
+  Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
+
 /multiplayer-ai
   Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
   Link: <https://alook.ai/multiplayer-ai.md>; rel="alternate"; type="text/markdown"

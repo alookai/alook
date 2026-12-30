@@ -60,5 +60,6 @@ describe("PublicLayout zone navigation", () => {
     expect(container.innerHTML).toContain('<a href="/blog"')
     expect(container.innerHTML).toContain('<a href="/usecases"')
     expect(container.innerHTML).toContain('data-next-link="true" href="/privacy"')
+    expect(container.innerHTML).toContain('data-next-link="true" href="/dpa"')
   })
 })

@@ -101,6 +101,7 @@ describe("landing identity profile preview", () => {
           { name: "Contact", href: "/contact" },
           { name: "Privacy Policy", href: "/privacy" },
           { name: "Terms of Service", href: "/terms" },
+          { name: "Data Processing Addendum", href: "/dpa" },
         ])
       const ordered = [brand!, slogan!, social!, navigation!]
       for (let index = 1; index < ordered.length; index++) {
