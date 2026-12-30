@@ -8,7 +8,7 @@ import type { queries } from "@alook/shared/db"
 
 type PushNotificationTargetKind = "dm" | "server"
 
-export interface PushNotificationRichMetadata {
+interface PushNotificationRichMetadata {
   senderId?: string
   senderName: string
   conversationTitle: string

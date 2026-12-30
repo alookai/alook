@@ -26,7 +26,7 @@ const APNS_PROVIDER_TOKEN_EXPIRATION_INTERVAL_MS = 60 * 60 * 1000
 const APNS_LIVE_ACTIVITY_STALE_SEC = 1800
 const APNS_LIVE_ACTIVITY_ATTRIBUTES_TYPE = "AlookLiveStatusAttributes"
 
-export type ApnsLiveActivityEvent = "start" | "update" | "end"
+type ApnsLiveActivityEvent = "start" | "update" | "end"
 
 export interface ApnsSendInput {
   providerToken: string
