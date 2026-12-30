@@ -118,6 +118,7 @@ export function buildProbeScript(probeId) {
       buildId,
       readyState: typeof document.readyState === "string" ? document.readyState : null,
       hydrated: Boolean(window.__ALOOK_HYDRATED__),
+      ...(window.__ALOOK_SW_DEBUG__ ? { swDebug: window.__ALOOK_SW_DEBUG__ } : {}),
       ...(headDebug ? { headDebug } : {}),
       controllerVersion,
       controllerScriptURL,

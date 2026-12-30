@@ -16,6 +16,7 @@ import {
   requestBusinessSchemaUpdate,
   resetBusinessSchemaLifecycleForTests,
 } from "@/lib/business-schema-lifecycle"
+import { armPushActivationLock, releasePushActivationLock } from "@/lib/service-worker/auto-reload-guard"
 import { hasNativeBackOwner, requestNativeBack } from "@/components/ui/native-back-layer"
 
 beforeAll(async () => {
@@ -1623,5 +1624,148 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
         expect.objectContaining({ code: "sw_waiting_stuck" }),
       )
     })
+  })
+
+  it("retries hung getRegistration()/register() with bounded 1.5s/3s backoff on active foreground business routes and never loops infinitely", async () => {
+    setupProdEnv({ href: APP_URL })
+    const vis = stubVisibility("visible")
+
+    // (a) Hung getRegistration("/") times out at 5s -> retries automatically at +1.5s and recovers
+    const recoveredReg = makeFakeRegistration()
+    const getRegHangThenOk = vi.fn()
+      .mockImplementationOnce(() => new Promise<typeof recoveredReg | undefined>(() => {}))
+      .mockResolvedValueOnce(recoveredReg)
+    stubSwNavigator(recoveredReg, { getRegistration: getRegHangThenOk })
+    await withMounted(<ServiceWorkerRegistration />, async () => {
+      await advance(5_000)
+      expect(getRegHangThenOk).toHaveBeenCalledTimes(1)
+      await advance(1_499)
+      expect(getRegHangThenOk).toHaveBeenCalledTimes(1)
+      await advance(1)
+      expect(getRegHangThenOk).toHaveBeenCalledTimes(2)
+      expect(recoveredReg.update).toHaveBeenCalledTimes(1)
+      const swDebug = (
+        window as Window & {
+          __ALOOK_SW_DEBUG__?: {
+            timeouts: number
+            retriesScheduled: number
+            lastStage: string
+          }
+        }
+      ).__ALOOK_SW_DEBUG__
+      expect(swDebug?.timeouts).toBeGreaterThanOrEqual(1)
+      expect(swDebug?.retriesScheduled).toBe(1)
+      expect(swDebug?.lastStage).toBe("updated")
+    })
+
+    // (b) Hung register("/sw.js") retries only twice (1.5s, 3s) and stops cleanly if all attempts hang
+    const alwaysHangRegister = vi.fn(() => new Promise<ReturnType<typeof makeFakeRegistration>>(() => {}))
+    stubSwNavigator(makeFakeRegistration(), {
+      getRegistration: vi.fn(async () => undefined),
+      register: alwaysHangRegister,
+    })
+    await withMounted(<ServiceWorkerRegistration />, async () => {
+      await advance(5_000)
+      expect(alwaysHangRegister).toHaveBeenCalledTimes(1)
+      await advance(1_500)
+      expect(alwaysHangRegister).toHaveBeenCalledTimes(2)
+      await advance(5_000 + 3_000)
+      expect(alwaysHangRegister).toHaveBeenCalledTimes(3)
+      // Bounded: no 4th attempt even after another 20s
+      await advance(20_000)
+      expect(alwaysHangRegister).toHaveBeenCalledTimes(3)
+    })
+
+    // (c) Going hidden cancels pending timeout retry timer
+    const hangOnceForHidden = vi.fn(() => new Promise<ReturnType<typeof makeFakeRegistration>>(() => {}))
+    stubSwNavigator(makeFakeRegistration(), {
+      getRegistration: vi.fn(async () => undefined),
+      register: hangOnceForHidden,
+    })
+    await withMounted(<ServiceWorkerRegistration />, async () => {
+      await advance(5_000)
+      expect(hangOnceForHidden).toHaveBeenCalledTimes(1)
+      vis.set("hidden")
+      await dispatch(document, "visibilitychange")
+      await advance(10_000)
+      expect(hangOnceForHidden).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it("defers stale-controller handover during armPushActivationLock() and completes once the lock clears, while cleaning up on dirty/hidden/controllerchange/unmount", async () => {
+    setupProdEnv()
+    const vis = stubVisibility("visible")
+
+    // (a) Push activation lock (1.5s) active when 3s stale-controller retry exhausts -> defers, then escalates once lock releases
+    sessionStorage.clear()
+    useCleanProbe(() => true)
+    const staleController = makeFakeWorker("activated", { buildId: "prev-stale-build" })
+    const replace = stubLocation(APP_URL)
+    const reg = makeFakeRegistration({ active: staleController })
+    stubSwNavigator(reg, { controller: staleController })
+    await withMounted(<ServiceWorkerRegistration />, async () => {
+      await advance(4_000)
+      armPushActivationLock(1_500)
+      // 1.5s + 3.0s = 4.5s total -> escalation triggers at t=4.5s while push lock still holds until t=5.5s
+      await advance(500)
+      expect(reg.update).toHaveBeenCalledTimes(3)
+      expect(reg.unregister).not.toHaveBeenCalled()
+      expect(replace).not.toHaveBeenCalled()
+      const readSwDebug = () => (
+        window as Window & {
+          __ALOOK_SW_DEBUG__?: {
+            handoverDeferred: number
+            handoverEscalated: number
+          }
+        }
+      ).__ALOOK_SW_DEBUG__
+      expect(readSwDebug()?.handoverDeferred).toBe(1)
+
+      await advance(999)
+      expect(reg.unregister).not.toHaveBeenCalled()
+      await advance(1)
+      expect(reg.unregister).toHaveBeenCalledTimes(1)
+      expect(replace).toHaveBeenCalledExactlyOnceWith(APP_URL)
+      expect(readSwDebug()?.handoverEscalated).toBe(1)
+    })
+
+    // (b) Dirty draft, hidden visibility, controllerchange, and unmount cancel deferred handover even after lock releases
+    for (const guardMode of ["dirty", "hidden", "controllerchange", "unmount"] as const) {
+      sessionStorage.clear()
+      releasePushActivationLock()
+      let dirty = false
+      const unsubClean = registerAutoReloadCleanlinessProbe(() => !dirty)
+      onTestCleanup(unsubClean)
+      const replaceCase = stubLocation(APP_URL)
+      const controllerCase = makeFakeWorker("activated", { buildId: "prev-stale-build" })
+      const regCase = makeFakeRegistration({ active: controllerCase })
+      const container = stubSwNavigator(regCase, { controller: controllerCase })
+      const view = mountView(<ServiceWorkerRegistration />)
+      try {
+        await advance(4_000)
+        armPushActivationLock(1_500)
+        await advance(500)
+        expect(regCase.unregister, guardMode).not.toHaveBeenCalled()
+
+        if (guardMode === "dirty") {
+          dirty = true
+        } else if (guardMode === "hidden") {
+          vis.set("hidden")
+          await dispatch(document, "visibilitychange")
+        } else if (guardMode === "controllerchange") {
+          await dispatch(container, "controllerchange")
+        } else {
+          view.unmount()
+        }
+
+        await advance(2_000)
+        expect(regCase.unregister, guardMode).not.toHaveBeenCalled()
+        expect(replaceCase, guardMode).not.toHaveBeenCalled()
+      } finally {
+        releasePushActivationLock()
+        vis.set("visible")
+        if (guardMode !== "unmount") view.unmount()
+      }
+    }
   })
 })

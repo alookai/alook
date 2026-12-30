@@ -27,6 +27,9 @@ pub const RESET_WEB_CACHE_LABEL: &str = "Reset Cache & Reload";
 const INSTALL_STAMP_FILE: &str = "web-cache-stamp";
 const RETRY_MARKER_SEPARATOR: &str = "\tretry=";
 const MAX_INSTALL_STAMP_RETRIES: u8 = 3;
+#[cfg(target_os = "windows")]
+const STARTUP_CLEAR_TIMEOUT: Duration = Duration::from_secs(6);
+#[cfg(not(target_os = "windows"))]
 const STARTUP_CLEAR_TIMEOUT: Duration = Duration::from_secs(2);
 #[cfg(desktop)]
 const MANUAL_CLEAR_TIMEOUT: Duration = Duration::from_secs(3);
@@ -181,6 +184,65 @@ fn persist_install_stamp(path: &Path, stamp: &str) {
     let _ = fs::write(path, stamp);
 }
 
+fn can_reconcile_late_ok_stamp(stored: Option<&str>, expected_stamp: &str) -> bool {
+    let Some(trimmed) = stored.map(str::trim) else {
+        return true;
+    };
+    trimmed == expected_stamp
+        || trimmed
+            .strip_prefix(expected_stamp)
+            .is_some_and(|rest| rest.starts_with(RETRY_MARKER_SEPARATOR))
+}
+
+fn persist_late_ok_install_stamp(path: &Path, expected_stamp: &str) -> bool {
+    let stored = fs::read_to_string(path).ok();
+    if !can_reconcile_late_ok_stamp(stored.as_deref(), expected_stamp) {
+        return false;
+    }
+    persist_install_stamp(path, expected_stamp);
+    true
+}
+
+struct StartupStampReconciler {
+    path: PathBuf,
+    stamp: String,
+    prior_attempts: u8,
+    state: Mutex<(bool, bool)>,
+}
+
+impl StartupStampReconciler {
+    fn new(path: PathBuf, stamp: String, prior_attempts: u8) -> Self {
+        Self {
+            path,
+            stamp,
+            prior_attempts,
+            state: Mutex::new((false, false)),
+        }
+    }
+
+    fn record_primary(&self, result: Result<(), ()>) -> Result<(), ()> {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let effective = if result.is_ok() || guard.1 {
+            Ok(())
+        } else {
+            Err(())
+        };
+        let payload = next_stamp_payload(&self.stamp, self.prior_attempts, effective);
+        persist_install_stamp(&self.path, &payload);
+        guard.0 = true;
+        effective
+    }
+
+    fn record_late_ok(&self) -> bool {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.1 = true;
+        if !guard.0 {
+            return true;
+        }
+        persist_late_ok_install_stamp(&self.path, &self.stamp)
+    }
+}
+
 fn current_stamp_path_and_value(handle: &AppHandle) -> Option<(PathBuf, String)> {
     let path = handle
         .path()
@@ -245,9 +307,11 @@ fn run_once<T: Send + 'static>(
 fn clear_web_cache_with_timeout(
     window: &WebviewWindow,
     timeout: Duration,
+    on_late_ok: Option<Box<dyn FnOnce() + Send + Sync>>,
     on_done: impl FnOnce(Result<(), ()>) + Send + 'static,
 ) {
     let completed = Arc::new(AtomicBool::new(false));
+    let late_ok = Arc::new(Mutex::new(on_late_ok));
     let finish = run_once(on_done);
     let finish_timeout = finish.clone();
     let completed_timeout = Arc::clone(&completed);
@@ -278,6 +342,7 @@ fn clear_web_cache_with_timeout(
 
     let finish_ok = finish.clone();
     let completed_ok = Arc::clone(&completed);
+    let late_ok_cb = Arc::clone(&late_ok);
     let finish_err = finish.clone();
     let completed_err = Arc::clone(&completed);
     let completed_dispatch_err = Arc::clone(&completed);
@@ -299,6 +364,16 @@ fn clear_web_cache_with_timeout(
                         );
                         finish_ok(Err(()));
                     }
+                }
+            } else if result.is_ok() {
+                if let Some(callback) = late_ok_cb
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take()
+                {
+                    tauri::async_runtime::spawn(async move {
+                        callback();
+                    });
                 }
             }
         };
@@ -352,10 +427,14 @@ pub(super) fn run_before_initial_navigation(
     };
     let app = window.app_handle().clone();
     let target_window = window.clone();
-    clear_web_cache_with_timeout(window, STARTUP_CLEAR_TIMEOUT, move |result| {
-        let payload = next_stamp_payload(&stamp, prior_attempts, result);
-        persist_install_stamp(&stamp_path, &payload);
-        if result.is_err() && prior_attempts.saturating_add(1) >= MAX_INSTALL_STAMP_RETRIES {
+    let reconciler = Arc::new(StartupStampReconciler::new(stamp_path, stamp, prior_attempts));
+    let late_reconciler = Arc::clone(&reconciler);
+    let on_late_ok: Box<dyn FnOnce() + Send + Sync> = Box::new(move || {
+        let _ = late_reconciler.record_late_ok();
+    });
+    clear_web_cache_with_timeout(window, STARTUP_CLEAR_TIMEOUT, Some(on_late_ok), move |result| {
+        let effective = reconciler.record_primary(result);
+        if effective.is_err() && prior_attempts.saturating_add(1) >= MAX_INSTALL_STAMP_RETRIES {
             crate::native_telemetry::report_non_fatal(
                 "native_boot_failed",
                 "cache_reset",
@@ -448,6 +527,7 @@ pub fn reset_web_cache_and_reload(handle: &AppHandle) {
                     clear_web_cache_with_timeout(
                         &clear_window,
                         MANUAL_CLEAR_TIMEOUT,
+                        None,
                         move |result| {
                             if result.is_ok() {
                                 if let Some((path, stamp)) = current_stamp_path_and_value(&nav_app)
@@ -832,5 +912,62 @@ mod tests {
         let park = reset_park_url();
         assert!(is_bootstrap_url(&park));
         assert!(navigation_allowed(&park, false));
+    }
+
+    #[test]
+    fn late_ok_after_timeout_upgrades_retry_stamp_without_clobbering_newer_builds() {
+        let dir = std::env::temp_dir().join(format!(
+            "alook-cache-late-ok-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let stamp_path = dir.join(INSTALL_STAMP_FILE);
+        let stamp_v1 = format_install_stamp("26.12.3002", Some(1_700_000_100));
+        let stamp_v2 = format_install_stamp("26.12.3003", Some(1_700_000_200));
+
+        // 1. Timeout writes retry=1 -> late Err(()) does not call record_late_ok -> retry=1 stays intact.
+        let rec = StartupStampReconciler::new(stamp_path.clone(), stamp_v1.clone(), 0);
+        assert_eq!(rec.record_primary(Err(())), Err(()));
+        assert_eq!(
+            install_stamp_state(&stamp_path, &stamp_v1),
+            InstallStampState::NeedsClear { prior_attempts: 1 }
+        );
+
+        // 2. Late Ok(()) upgrades retry=1 to completed stamp so next boot skips ClearBrowsingData.
+        assert!(rec.record_late_ok());
+        assert_eq!(
+            install_stamp_state(&stamp_path, &stamp_v1),
+            InstallStampState::Completed
+        );
+
+        // 3. Re-running late Ok(()) is idempotent on same stamp, and never clobbers a newer stamp.
+        assert!(rec.record_late_ok());
+        persist_install_stamp(&stamp_path, &next_stamp_payload(&stamp_v2, 0, Err(())));
+        assert!(!rec.record_late_ok());
+        assert_eq!(
+            install_stamp_state(&stamp_path, &stamp_v2),
+            InstallStampState::NeedsClear { prior_attempts: 1 }
+        );
+
+        // 4. Race ordering: late Ok(()) wins mutex before timeout writes retry=1 -> resolves Ok(()) directly.
+        let _ = fs::remove_file(&stamp_path);
+        let race_rec = StartupStampReconciler::new(stamp_path.clone(), stamp_v1.clone(), 2);
+        assert!(race_rec.record_late_ok());
+        assert_eq!(race_rec.record_primary(Err(())), Ok(()));
+        assert_eq!(
+            install_stamp_state(&stamp_path, &stamp_v1),
+            InstallStampState::Completed
+        );
+
+        // 5. Platform timeout bounds: Windows absorbs cold Defender I/O (>=5s, <=8s), Unix stays 2s.
+        #[cfg(target_os = "windows")]
+        {
+            assert!(STARTUP_CLEAR_TIMEOUT >= Duration::from_secs(5));
+            assert!(STARTUP_CLEAR_TIMEOUT <= Duration::from_secs(8));
+        }
+        #[cfg(not(target_os = "windows"))]
+        assert_eq!(STARTUP_CLEAR_TIMEOUT, Duration::from_secs(2));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

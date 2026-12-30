@@ -60,6 +60,9 @@ const RECEIPT_POLL_TIMEOUT: Duration = Duration::from_secs(12);
 const RECEIPT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// Shares `DAEMON_PAIR_TIMEOUT` (60s) as single source of truth, aligned below Web's 75s ceiling.
 const DAEMON_START_TIMEOUT: Duration = crate::daemon_commands::DAEMON_PAIR_TIMEOUT;
+#[cfg(target_os = "windows")]
+const SLOT_HEALTH_CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+#[cfg(not(target_os = "windows"))]
 const SLOT_HEALTH_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
 const MACOS_HELPER_ENV: &str = "ALOOK_COMPUTER_MACOS_HELPER";
@@ -608,6 +611,7 @@ pub(crate) fn classify_boot_error_reason(raw_error: &str) -> &'static str {
         "account_changed", "slot_changed_concurrently", "missing_current_json",
         "stdin_pipe_failed", "receipt_prepare_failed", "receipt_error",
         "daemon_spawn_join_error", "current_pointer_failed",
+        "node_health_timeout", "slot_health_timeout",
     ] {
         if lower.contains(reason) { return reason; }
     }
@@ -1499,7 +1503,7 @@ async fn verify_node_binary_health(
             &probe_env,
             None,
             SLOT_HEALTH_CHECK_TIMEOUT,
-            "Managed Node runtime health check timed out.".to_string(),
+            "node_health_timeout: Managed Node runtime health check timed out.".to_string(),
         )
     })
     .await
@@ -1534,7 +1538,7 @@ async fn verify_staged_slot_health(
             &probe_env,
             None,
             SLOT_HEALTH_CHECK_TIMEOUT,
-            "Managed daemon slot health check timed out.".to_string(),
+            "slot_health_timeout: Managed daemon slot health check timed out.".to_string(),
         )
     })
     .await
@@ -5312,6 +5316,18 @@ mod tests {
                 "daemon_start_failed.runtime_version_unsupported",
                 "runtime_version_unsupported",
             ),
+            (
+                NativeBootFailureStage::Verification,
+                "node_health_timeout: Managed Node runtime health check timed out.",
+                "artifact_verify_failed.node_health_timeout",
+                "node_health_timeout",
+            ),
+            (
+                NativeBootFailureStage::Verification,
+                "slot_health_timeout: Managed daemon slot health check timed out.",
+                "artifact_verify_failed.slot_health_timeout",
+                "slot_health_timeout",
+            ),
         ] {
             let ctx = BootTelemetryContext::new("startup_prewarm", "foreground", stage, 420);
             let (stage_code, reason, code, dedup_suffix) = ctx.telemetry_payload(raw);
@@ -5395,5 +5411,13 @@ mod tests {
             Some(2)
         );
         let _ = fs::remove_dir_all(&root);
+
+        #[cfg(target_os = "windows")]
+        {
+            assert!(SLOT_HEALTH_CHECK_TIMEOUT >= Duration::from_secs(25));
+            assert!(SLOT_HEALTH_CHECK_TIMEOUT <= Duration::from_secs(45));
+        }
+        #[cfg(not(target_os = "windows"))]
+        assert_eq!(SLOT_HEALTH_CHECK_TIMEOUT, Duration::from_secs(10));
     }
 }
