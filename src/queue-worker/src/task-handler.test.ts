@@ -148,24 +148,54 @@ describe("queue task handler", () => {
     })
   })
 
-  it("defers mobile-live-status tasks cleanly without invoking message push", async () => {
+  it("dispatches mobile-live-status tasks and propagates transient errors", async () => {
     const processMobilePush = vi.fn()
-    await executeQueueTask({} as never, {} as Env, {
-      version: 1,
-      kind: "mobile-live-status",
+    const processMobileLiveStatus = vi.fn(async () => ({
+      outcome: "processed" as const,
+      phase: "active" as const,
+      attempted: 2,
+      sent: 2,
+      skipped: 0,
+      invalidated: 0,
+    }))
+    const task = {
+      version: 1 as const,
+      kind: "mobile-live-status" as const,
       viewerUserId: "user-1",
       revision: 4,
       issuedAtMs: 1_700_000_000_000,
-      urgency: "immediate",
-    }, {
+      urgency: "immediate" as const,
+    }
+    await executeQueueTask({} as never, {} as Env, task, {
       dispatchWake: vi.fn(),
       processMobilePush,
+      processMobileLiveStatus,
     })
     expect(processMobilePush).not.toHaveBeenCalled()
-    expect(mockLogInfo).toHaveBeenCalledWith("mobile_live_status_task_deferred", {
+    expect(processMobileLiveStatus).toHaveBeenCalledTimes(1)
+    expect(mockLogInfo).toHaveBeenCalledWith("mobile_live_status_task_complete", {
       kind: "mobile-live-status",
       viewerUserId: "user-1",
       revision: 4,
+      outcome: "processed",
+      phase: "active",
+      attempted: 2,
+      sent: 2,
+      skipped: 0,
+      invalidated: 0,
+    })
+
+    processMobileLiveStatus.mockRejectedValueOnce(new Error("ws-do unavailable"))
+    await expect(executeQueueTask({} as never, {} as Env, task, {
+      dispatchWake: vi.fn(),
+      processMobilePush,
+      processMobileLiveStatus,
+    })).rejects.toThrow("ws-do unavailable")
+    expect(mockLogWarn).toHaveBeenCalledWith("mobile_live_status_task_failed", {
+      kind: "mobile-live-status",
+      viewerUserId: "user-1",
+      revision: 4,
+      errorName: "Error",
     })
   })
 })

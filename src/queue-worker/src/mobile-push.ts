@@ -1,5 +1,6 @@
 import {
   createLogger,
+  mapWithConcurrency,
   MOBILE_PUSH_DESKTOP_DEFER_SECONDS,
   type MobilePushQueueTaskV1,
 } from "@alook/shared"
@@ -25,6 +26,7 @@ import {
 
 const log = createLogger({ service: "queue-worker-mobile-push" })
 const DESKTOP_ACTIVE_CHECK_TIMEOUT_MS = 1_500
+const MOBILE_PUSH_FANOUT_CONCURRENCY = 6
 
 type MobilePushSkipReason =
   | "message_missing"
@@ -521,9 +523,17 @@ export async function processMobilePush(
   if (!target) return { outcome: "skip", reason: "message_missing" }
 
   const payload = dependencies.buildPayload === defaultDependencies.buildPayload
-    ? await buildPushNotificationPayload(target, task.userId, (await ctx.getNotificationCopy(task.messageId)) ?? undefined)
+    ? await buildPushNotificationPayload(
+        target,
+        task.userId,
+        (await ctx.getNotificationCopy(task.messageId)) ?? undefined,
+        {
+          mediaSigningSecret: env.MEDIA_SIGNING_SECRET,
+          publicUrl: env.ALOOK_PUBLIC_URL,
+        },
+      )
     : await dependencies.buildPayload(target, task.userId)
-  const results = await Promise.all(devices.map(async (device) => {
+  const results = await mapWithConcurrency(devices, MOBILE_PUSH_FANOUT_CONCURRENCY, async (device) => {
     const startedAt = Date.now()
     const provider: PushProvider = device.platform === "ios" ? "apns" : "fcm"
     let stage: PushProviderStage = "decrypt"
@@ -533,11 +543,20 @@ export async function processMobilePush(
         required(env.ENCRYPTION_KEY, "ENCRYPTION_KEY"),
       )
       stage = "credential_fingerprint"
+      const richIos = queries.communityPushDevice.hasPushDeviceCapability(
+        device.capabilities,
+        queries.communityPushDevice.PUSH_CAPABILITY_RICH_IOS,
+      )
+      const directReplyAndroid = queries.communityPushDevice.hasPushDeviceCapability(
+        device.capabilities,
+        queries.communityPushDevice.PUSH_CAPABILITY_DIRECT_REPLY_ANDROID,
+      )
       const providerResult = device.platform === "ios"
         ? await dependencies.sendApns({
             providerToken,
             providerEnvironment: device.providerEnvironment,
             payload,
+            ...(richIos ? { rich: true } : {}),
             config: {
               teamId: required(env.APNS_TEAM_ID, "APNS_TEAM_ID"),
               keyId: required(env.APNS_KEY_ID, "APNS_KEY_ID"),
@@ -555,6 +574,7 @@ export async function processMobilePush(
               providerToken,
               accessToken,
               payload,
+              ...(directReplyAndroid ? { directReply: true } : {}),
               config: { projectId },
             })
           })()
@@ -627,7 +647,7 @@ export async function processMobilePush(
       })
       throw error
     }
-  }))
+  })
 
   return {
     outcome: "processed",

@@ -59,6 +59,11 @@ describe("mobile notification payload", () => {
         targetKind: "dm",
         viewerUserId: "user-1",
       },
+      rich: {
+        senderName: "Alice",
+        conversationTitle: "Alice",
+        canDirectReply: false,
+      },
     })
     expect(JSON.stringify(payload)).not.toContain("https://example.test")
   })
@@ -228,5 +233,87 @@ describe("mobile notification payload", () => {
     expect(a).not.toBe(c)
     expect(a.length).toBeLessThanOrEqual(64)
     expect(a).toMatch(/^dismiss-[0-9a-f]{32}$/)
+  })
+
+  it("attaches sanitized rich metadata with 10-min HMAC-signed avatar/media URLs and omits them when hidden or unsigned", async () => {
+    const secret = "test-push-media-signing-secret-32chars"
+    const richTarget = {
+      ...target({
+        authorName: "Alli#4321",
+        conversationKind: "channel",
+        serverName: "Alook",
+        channelName: "release",
+      }),
+      authorId: "usr_alli",
+      authorAvatarUrl: "/api/community/users/usr_alli/avatar?v=4",
+      firstMediaThumb: {
+        attachmentId: "att_1",
+        kind: "thumb" as const,
+        r2Key: `attachment-thumbnails/sha256/${"a".repeat(64)}`,
+        contentType: "image/jpeg",
+        sizeBytes: 12_345,
+      },
+      canDirectReply: true,
+    }
+
+    const signed = await buildPushNotificationPayload(richTarget, "user-1", undefined, {
+      mediaSigningSecret: secret,
+      publicUrl: "https://alook.ai/app",
+      nowSec: 1_700_000_000,
+    })
+    expect(signed.rich).toMatchObject({
+      senderId: "usr_alli",
+      senderName: "Alli",
+      conversationTitle: "Alook · #release",
+      canDirectReply: true,
+    })
+    expect(signed.rich?.senderAvatarUrl).toMatch(/^https:\/\/alook\.ai\/api\/community\/users\/usr_alli\/avatar\?v=4&exp=1700000600&sig=/)
+    expect(signed.rich?.mediaThumbUrl).toMatch(/^https:\/\/alook\.ai\/media\/v1\/c\/channel-1\/a\/att_1\/thumb\//)
+
+    // Unsafe publicUrl falls back to relative signed path; localhost http is allowed in dev.
+    const unsafeOrigin = await buildPushNotificationPayload(richTarget, "user-1", undefined, {
+      mediaSigningSecret: secret,
+      publicUrl: "http://evil.example",
+      nowSec: 1_700_000_000,
+    })
+    expect(unsafeOrigin.rich?.senderAvatarUrl?.startsWith("/api/community/users/")).toBe(true)
+
+    const localDev = await buildPushNotificationPayload(richTarget, "user-1", undefined, {
+      mediaSigningSecret: secret,
+      publicUrl: "http://localhost:3000",
+      nowSec: 1_700_000_000,
+    })
+    expect(localDev.rich?.senderAvatarUrl?.startsWith("http://localhost:3000/api/community/users/")).toBe(true)
+
+    const badUrl = await buildPushNotificationPayload(richTarget, "user-1", undefined, {
+      mediaSigningSecret: secret,
+      publicUrl: "not a url",
+      nowSec: 1_700_000_000,
+    })
+    expect(badUrl.rich?.senderAvatarUrl?.startsWith("/api/community/users/")).toBe(true)
+
+    // Preview hidden or missing signing secret omits both signed media URLs.
+    const hidden = await buildPushNotificationPayload(richTarget, "user-1", undefined, {
+      mediaSigningSecret: secret,
+      publicUrl: "https://alook.ai",
+      hidePreview: true,
+    })
+    expect(hidden.rich?.senderAvatarUrl).toBeUndefined()
+    expect(hidden.rich?.mediaThumbUrl).toBeUndefined()
+
+    const unsigned = await buildPushNotificationPayload(richTarget, "user-1", undefined, {
+      publicUrl: "https://alook.ai",
+    })
+    expect(unsigned.rich?.senderAvatarUrl).toBeUndefined()
+    expect(unsigned.rich?.mediaThumbUrl).toBeUndefined()
+
+    // Bot-scoped avatar URL is rejected fail-closed.
+    const botLeakAttempt = await buildPushNotificationPayload(
+      { ...richTarget, authorAvatarUrl: "/api/community/bots/bot_1/avatar?v=1" },
+      "user-1",
+      undefined,
+      { mediaSigningSecret: secret, publicUrl: "https://alook.ai" },
+    )
+    expect(botLeakAttempt.rich?.senderAvatarUrl).toBeUndefined()
   })
 })

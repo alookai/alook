@@ -1,3 +1,4 @@
+import { serializeLiveStatusSnapshot, type LiveStatusSnapshotV1 } from "@alook/shared"
 import type { PushDismissPayload, PushNotificationPayload } from "../notification-payload"
 import { base64Url, pemToBytes, type PushProviderResult } from "./token-encoding"
 import {
@@ -255,25 +256,55 @@ export async function sendFcmNotification(
     providerToken: string
     accessToken: string
     payload: PushNotificationPayload
+    directReply?: boolean
     config: Pick<FcmConfig, "projectId">
   },
   fetchImpl: typeof fetch = fetch,
 ): Promise<PushProviderResult> {
+  const routeData = {
+    notificationId: input.payload.route.notificationId,
+    messageId: input.payload.route.messageId,
+    targetId: input.payload.route.targetId,
+    viewerUserId: input.payload.route.viewerUserId,
+    ...(input.payload.route.targetKind ? { targetKind: input.payload.route.targetKind } : {}),
+    ...(input.payload.route.serverId ? { serverId: input.payload.route.serverId } : {}),
+    ...(input.payload.route.seq !== undefined ? { seq: String(input.payload.route.seq) } : {}),
+  }
+
+  if (input.directReply) {
+    const rich = input.payload.rich
+    return sendFcmMessage({
+      accessToken: input.accessToken,
+      config: input.config,
+      message: {
+        token: input.providerToken,
+        data: {
+          kind: "message_alert",
+          title: input.payload.title,
+          body: input.payload.body,
+          ...(rich?.senderId ? { senderId: rich.senderId } : {}),
+          senderName: rich?.senderName ?? input.payload.title,
+          conversationTitle: rich?.conversationTitle ?? input.payload.title,
+          canDirectReply: String(Boolean(rich?.canDirectReply)),
+          ...(rich?.senderAvatarUrl ? { senderAvatarUrl: rich.senderAvatarUrl } : {}),
+          ...(rich?.mediaThumbUrl ? { mediaThumbUrl: rich.mediaThumbUrl } : {}),
+          ...routeData,
+        },
+        android: {
+          priority: "high",
+          collapse_key: input.payload.notificationId,
+        },
+      },
+    }, fetchImpl)
+  }
+
   return sendFcmMessage({
     accessToken: input.accessToken,
     config: input.config,
     message: {
       token: input.providerToken,
       notification: { title: input.payload.title, body: input.payload.body },
-      data: {
-        notificationId: input.payload.route.notificationId,
-        messageId: input.payload.route.messageId,
-        targetId: input.payload.route.targetId,
-        viewerUserId: input.payload.route.viewerUserId,
-        ...(input.payload.route.targetKind ? { targetKind: input.payload.route.targetKind } : {}),
-        ...(input.payload.route.serverId ? { serverId: input.payload.route.serverId } : {}),
-        ...(input.payload.route.seq !== undefined ? { seq: String(input.payload.route.seq) } : {}),
-      },
+      data: routeData,
       android: {
         priority: "high",
         collapse_key: input.payload.notificationId,
@@ -285,6 +316,35 @@ export async function sendFcmNotification(
           ),
           sound: "default",
         },
+      },
+    },
+  }, fetchImpl)
+}
+
+export async function sendFcmLiveStatusNotification(
+  input: {
+    providerToken: string
+    accessToken: string
+    snapshot: LiveStatusSnapshotV1
+    highPriority: boolean
+    config: Pick<FcmConfig, "projectId">
+  },
+  fetchImpl: typeof fetch = fetch,
+): Promise<PushProviderResult> {
+  return sendFcmMessage({
+    accessToken: input.accessToken,
+    config: input.config,
+    message: {
+      token: input.providerToken,
+      data: {
+        kind: "live_status",
+        revision: String(input.snapshot.revision),
+        phase: input.snapshot.phase,
+        snapshot: serializeLiveStatusSnapshot(input.snapshot),
+      },
+      android: {
+        priority: input.highPriority ? "high" : "normal",
+        collapse_key: "alook_live_status",
       },
     },
   }, fetchImpl)

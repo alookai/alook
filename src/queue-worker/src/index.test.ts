@@ -782,6 +782,8 @@ describe("queue-worker development HTTP entrypoint", () => {
 
     await handler.queue({ queue: "alook-queue", messages: [okMsg] } as never, analyticsEnv)
     expect(okMsg.ack).toHaveBeenCalledTimes(1)
+    const liveOpts = mockExecuteQueueTask.mock.calls[0]?.[4] as { mobileLiveStatusBatchContext?: unknown }
+    expect(liveOpts?.mobileLiveStatusBatchContext).toBeDefined()
     expect(writeDataPoint.mock.calls[0]?.[0].blobs[2]).toBe("user-9")
     expect(writeDataPoint.mock.calls[0]?.[0].blobs[6]).toBe("mobile_live_status")
     expect(writeDataPoint.mock.calls[0]?.[0].blobs[8]).toBe("ok")

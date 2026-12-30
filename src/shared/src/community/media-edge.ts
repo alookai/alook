@@ -9,11 +9,14 @@ import {
 } from "../constants/community"
 
 const TOKEN_DOMAIN = "alook:media-edge:v1:"
+const PUSH_AVATAR_TOKEN_DOMAIN = "alook:push-avatar:v1:"
 const CACHE_NS_DOMAIN = "alook:media-edge-cache-ns:v1:"
 const MIN_SECRET_LEN = 16
 const MAX_PAYLOAD_B64_LEN = 512
 const SIG_B64_LEN = 43
 const ID_SEGMENT_RE = /^[A-Za-z0-9_-]{1,64}$/
+const CANONICAL_PUSH_AVATAR_RE =
+  /^\/api\/community\/users\/([A-Za-z0-9_-]{1,64})\/avatar(?:\?v=([1-9]\d*))?$/
 const MEDIA_EDGE_FILE_KEY_RE = /^attachments\/sha256\/[a-f0-9]{64}$/
 const MEDIA_EDGE_THUMB_KEY_RE = /^attachment-thumbnails\/sha256\/[a-f0-9]{64}$/
 
@@ -191,6 +194,65 @@ export function signPushMediaEdgeUrl(
     `${payloadB64}.${sigB64}`,
   ]
   return `${MEDIA_EDGE_PATH_PREFIX}${segments.join("/")}`
+}
+
+function pushAvatarHmacDigestB64(
+  secret: string,
+  userId: string,
+  version: string,
+  exp: number,
+): string {
+  return createHmac("sha256", secret)
+    .update(`${PUSH_AVATAR_TOKEN_DOMAIN}${userId}:${version}:${exp}`)
+    .digest("base64url")
+}
+
+/**
+ * Signs a canonical `/api/community/users/<id>/avatar(?v=<version>)?` path with
+ * a short-lived 10-minute HMAC for unauthenticated mobile push extensions.
+ * Strictly rejects `/api/community/bots/...` and external URLs (Hide My Bots safe).
+ */
+export function signPushAvatarUrl(
+  avatarPath: string | null | undefined,
+  secret: string | undefined,
+  nowSec = Math.floor(Date.now() / 1000),
+): string | null {
+  if (!avatarPath || !secret || secret.trim().length < MIN_SECRET_LEN) return null
+  const match = CANONICAL_PUSH_AVATAR_RE.exec(avatarPath)
+  if (!match) return null
+  const userId = match[1]!
+  const version = match[2] ?? ""
+  const exp = nowSec + PUSH_MEDIA_TTL_SEC
+  const sig = pushAvatarHmacDigestB64(secret, userId, version, exp)
+  const query = version ? `v=${version}&exp=${exp}&sig=${sig}` : `exp=${exp}&sig=${sig}`
+  return `/api/community/users/${userId}/avatar?${query}`
+}
+
+export function verifyPushAvatarSignature(
+  input: {
+    userId: string
+    version?: string | null
+    exp: string | null
+    sig: string | null
+  },
+  secret: string | undefined,
+  nowSec = Math.floor(Date.now() / 1000),
+): { ok: true; remainingSec: number } | { ok: false; reason: "invalid" | "expired" } {
+  if (!secret || secret.trim().length < MIN_SECRET_LEN) return { ok: false, reason: "invalid" }
+  if (!ID_SEGMENT_RE.test(input.userId)) return { ok: false, reason: "invalid" }
+  const version = input.version?.trim() ?? ""
+  if (version && !/^[1-9]\d*$/.test(version)) return { ok: false, reason: "invalid" }
+  if (!input.exp || !/^[1-9]\d*$/.test(input.exp)) return { ok: false, reason: "invalid" }
+  if (!input.sig || input.sig.length !== SIG_B64_LEN) return { ok: false, reason: "invalid" }
+  const exp = Number(input.exp)
+  if (!Number.isSafeInteger(exp)) return { ok: false, reason: "invalid" }
+  const expectedSig = pushAvatarHmacDigestB64(secret, input.userId, version, exp)
+  if (!timingSafeEqual(Buffer.from(input.sig, "ascii"), Buffer.from(expectedSig, "ascii"))) {
+    return { ok: false, reason: "invalid" }
+  }
+  const remainingSec = exp - nowSec
+  if (remainingSec <= 0) return { ok: false, reason: "expired" }
+  return { ok: true, remainingSec }
 }
 
 export function verifyMediaEdgePathname(

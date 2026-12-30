@@ -14,11 +14,13 @@ import { createUnreadWakeBatchContext } from "@alook/shared/wake-dispatch"
 import { createDb, queries } from "@alook/shared/db"
 import type {
   AlookQueueTask,
+  MobileLiveStatusQueueTaskV1,
   MobilePushDismissQueueTaskV1,
   MobilePushQueueTaskV1,
 } from "@alook/shared"
 import type { Database } from "@alook/shared/db"
 import { QUEUE_ANALYTICS_DEFAULTS } from "./analytics"
+import { createMobileLiveStatusBatchContext } from "./mobile-live-status"
 import { createMobilePushBatchContext } from "./mobile-push"
 import { createMobilePushDismissBatchContext } from "./mobile-push-dismiss"
 import { executeQueueTask } from "./task-handler"
@@ -357,6 +359,12 @@ export default {
     const mobilePushDismissBatchContext = mobilePushDismissTasks.length > 0
       ? createMobilePushDismissBatchContext(db, mobilePushDismissTasks)
       : undefined
+    const mobileLiveStatusTasks = otherEntries
+      .map((e) => e.task)
+      .filter((t): t is MobileLiveStatusQueueTaskV1 => t.kind === "mobile-live-status")
+    const mobileLiveStatusBatchContext = mobileLiveStatusTasks.length > 0
+      ? createMobileLiveStatusBatchContext(db, mobileLiveStatusTasks)
+      : undefined
 
     await mapWithConcurrency(prioritized, QUEUE_BATCH_CONCURRENCY, async ({ msg, task }) => {
       const startedAt = Date.now()
@@ -375,12 +383,14 @@ export default {
       try {
         const batchCtx = task.kind === "mobile-push" ? mobilePushBatchContext : undefined
         const dismissCtx = task.kind === "mobile-push-dismiss" ? mobilePushDismissBatchContext : undefined
+        const liveStatusCtx = task.kind === "mobile-live-status" ? mobileLiveStatusBatchContext : undefined
         const wakeCtx = task.kind === "bot-wake" ? botWakeBatchContext : undefined
-        const opts = waitUntil || batchCtx || dismissCtx || wakeCtx
+        const opts = waitUntil || batchCtx || dismissCtx || liveStatusCtx || wakeCtx
           ? {
               ...(waitUntil ? { waitUntil } : {}),
               ...(batchCtx ? { mobilePushBatchContext: batchCtx } : {}),
               ...(dismissCtx ? { mobilePushDismissBatchContext: dismissCtx } : {}),
+              ...(liveStatusCtx ? { mobileLiveStatusBatchContext: liveStatusCtx } : {}),
               ...(wakeCtx ? { botWakeBatchContext: wakeCtx } : {}),
             }
           : undefined
