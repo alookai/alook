@@ -6784,6 +6784,7 @@
       "application": "Web",
       "candidates": [
         "ScheduleBotDot",
+        "SchedulePrivateChatPill",
         "ScheduleRecurrenceBadge",
         "ScheduleRunStatusBadge",
         "ScheduleSourceRefPill",
@@ -15533,6 +15534,24 @@
       "id": "web-business-schedule--detail-sheet-unavailable",
       "title": "Web/Business/Schedule",
       "name": "Detail Sheet Unavailable",
+      "source": "src/storybook/stories/business/schedule.stories.tsx"
+    },
+    {
+      "id": "web-business-schedule--detail-sheet-private-active",
+      "title": "Web/Business/Schedule",
+      "name": "Detail Sheet Private Active",
+      "source": "src/storybook/stories/business/schedule.stories.tsx"
+    },
+    {
+      "id": "web-business-schedule--detail-sheet-cannot-post",
+      "title": "Web/Business/Schedule",
+      "name": "Detail Sheet Cannot Post",
+      "source": "src/storybook/stories/business/schedule.stories.tsx"
+    },
+    {
+      "id": "web-business-schedule--detail-sheet-message-deleted",
+      "title": "Web/Business/Schedule",
+      "name": "Detail Sheet Message Deleted",
       "source": "src/storybook/stories/business/schedule.stories.tsx"
     },
     {

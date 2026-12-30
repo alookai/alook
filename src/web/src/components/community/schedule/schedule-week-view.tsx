@@ -19,6 +19,7 @@ import { EmptyState } from "@/components/community/empty-state"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useInitialWeekScroll, useScheduleClockMinute } from "@/hooks/community/use-schedule"
+import { isOccurrenceDegraded } from "@/lib/community/bots/schedule"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { ScheduleActorAvatar } from "./schedule-actor"
@@ -153,7 +154,7 @@ function ScheduleOverflowRail({
           {overflow.items.map((item) => {
             const { event } = item
             const runStatus = item.runStatus ?? event.lastExecution?.status ?? null
-            const degraded = !event.sourceMessage.accessible || runStatus === "blocked_access"
+            const degraded = isOccurrenceDegraded(item)
             const ack = resolveOccurrenceAck(item)
             const isSelected = selectedOccurrenceKey === item.occurrenceKey
             return (
@@ -250,8 +251,7 @@ function MobileDayPane({
     <div className="flex flex-col gap-5 px-2 pt-2 pb-6">
       {items.map((occurrence) => {
         const { event } = occurrence
-        const runStatus = occurrence.runStatus ?? event.lastExecution?.status ?? null
-        const degraded = !event.sourceMessage.accessible || runStatus === "blocked_access"
+        const degraded = isOccurrenceDegraded(occurrence)
         return (
           <div
             key={occurrence.occurrenceKey}
@@ -830,7 +830,7 @@ export function ScheduleWeekView({
                         const { item } = block
                         const { event } = item
                         const runStatus = item.runStatus ?? event.lastExecution?.status ?? null
-                        const degraded = !event.sourceMessage.accessible || runStatus === "blocked_access"
+                        const degraded = isOccurrenceDegraded(item)
                         const pendingAttention = degraded || runStatus === "pending"
                         const settled = runStatus === "completed"
                         const ack = resolveOccurrenceAck(item)

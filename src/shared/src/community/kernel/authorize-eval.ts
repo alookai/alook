@@ -67,6 +67,7 @@ export interface RawAuthChannelRow {
   dmPeerOwnerUserId?: string | null;
   dmPeerName?: string | null;
   dmPeerDisc?: string | null;
+  dmPeerDeletedAt?: string | null;
   blockFwdId?: string | null;
   blockRevId?: string | null;
   friendFwdId?: string | null;

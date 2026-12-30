@@ -382,11 +382,85 @@ const SAMPLE_OCCURRENCES: ScheduleOccurrenceItem[] = [
         messageId: "msg_lost",
         accessible: false,
         status: "inaccessible",
+        deliveryStatus: "lost_access",
       },
       lastExecution: {
         status: "blocked_access",
         scheduledAt: new Date(2026, 10, 26, 14, 0).toISOString(),
         lastError: "Creator bot lost access to the bound message.",
+      },
+    },
+  },
+  {
+    occurrenceKey: "sch_private:2026-11-26T10:30",
+    eventId: "sch_private",
+    startAt: new Date(2026, 10, 26, 10, 30).toISOString(),
+    endAt: new Date(2026, 10, 26, 11, 0).toISOString(),
+    runStatus: "dispatched",
+    event: {
+      id: "sch_private",
+      title: "Bot-to-bot ops sync",
+      creator: ALLI,
+      startAt: new Date(2026, 10, 26, 10, 30).toISOString(),
+      durationMinutes: 30,
+      endAt: new Date(2026, 10, 26, 11, 0).toISOString(),
+      timeZone: "Asia/Shanghai",
+      recurrence: { recurring: true, label: "Daily" },
+      sourceMessage: {
+        messageId: "msg_private",
+        accessible: false,
+        status: "inaccessible",
+        deliveryStatus: "ready",
+      },
+    },
+  },
+  {
+    occurrenceKey: "sch_ro:2026-11-26T16:00",
+    eventId: "sch_ro",
+    startAt: new Date(2026, 10, 26, 16, 0).toISOString(),
+    endAt: new Date(2026, 10, 26, 16, 30).toISOString(),
+    runStatus: "scheduled",
+    event: {
+      id: "sch_ro",
+      title: "Release status broadcast",
+      creator: CECILIA,
+      startAt: new Date(2026, 10, 26, 16, 0).toISOString(),
+      durationMinutes: 30,
+      endAt: new Date(2026, 10, 26, 16, 30).toISOString(),
+      timeZone: "Asia/Shanghai",
+      recurrence: { recurring: true, label: "Daily" },
+      sourceMessage: {
+        messageId: "msg_ro",
+        accessible: true,
+        status: "accessible",
+        deliveryStatus: "cannot_post",
+        channelLabel: "/Acme#1024/announcements#8",
+        channelId: "ch_announcements",
+        serverId: "srv_acme",
+        seq: 8,
+      },
+    },
+  },
+  {
+    occurrenceKey: "sch_deleted:2026-11-26T17:30",
+    eventId: "sch_deleted",
+    startAt: new Date(2026, 10, 26, 17, 30).toISOString(),
+    endAt: new Date(2026, 10, 26, 18, 0).toISOString(),
+    runStatus: "scheduled",
+    event: {
+      id: "sch_deleted",
+      title: "Weekly QA checklist",
+      creator: MAIA,
+      startAt: new Date(2026, 10, 26, 17, 30).toISOString(),
+      durationMinutes: 30,
+      endAt: new Date(2026, 10, 26, 18, 0).toISOString(),
+      timeZone: "Asia/Shanghai",
+      recurrence: { recurring: true, label: "Weekly" },
+      sourceMessage: {
+        messageId: "msg_deleted",
+        accessible: false,
+        status: "deleted",
+        deliveryStatus: "message_deleted",
       },
     },
   },
@@ -690,6 +764,27 @@ export const DetailSheetUnavailable: Story = {
   args: {
     initialView: "agenda",
     initialSelectedOccurrenceKey: "sch_2:2026-11-26T14:00",
+  },
+}
+
+export const DetailSheetPrivateActive: Story = {
+  args: {
+    initialView: "agenda",
+    initialSelectedOccurrenceKey: "sch_private:2026-11-26T10:30",
+  },
+}
+
+export const DetailSheetCannotPost: Story = {
+  args: {
+    initialView: "agenda",
+    initialSelectedOccurrenceKey: "sch_ro:2026-11-26T16:00",
+  },
+}
+
+export const DetailSheetMessageDeleted: Story = {
+  args: {
+    initialView: "agenda",
+    initialSelectedOccurrenceKey: "sch_deleted:2026-11-26T17:30",
   },
 }
 

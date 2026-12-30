@@ -239,8 +239,9 @@ describe("ScheduleWorkspace", () => {
     expect(view.getByText("Every morning at 9:30, post a concise standup digest here.")).toBeInTheDocument()
 
     await user.click(view.getByTestId(tid.scheduleEvent("sch_2")))
-    expect(view.getByText("Original message is unavailable")).toBeInTheDocument()
-    expect(view.getAllByText("Can't post").length).toBeGreaterThan(0)
+    const lostSheet = view.getByTestId(tid.scheduleDetailSheet)
+    expect(lostSheet).toHaveTextContent("Chat unavailable")
+    expect(lostSheet).toHaveTextContent("Elwira lost access to this chat, or it was deleted.")
     expect(view.queryByTestId(tid.scheduleSourceLink)).toBeNull()
   })
 
@@ -623,10 +624,12 @@ describe("ScheduleWorkspace", () => {
     expect(noticeText.querySelector("svg")?.getAttribute("class")).toContain("inline-block")
 
     await user.click(degradedCard)
-    const unavailableHeading = agendaView.getByText("Original message is unavailable")
-    expect(unavailableHeading.className).not.toMatch(/\bflex\b/)
-    expect(unavailableHeading.querySelector("svg")?.getAttribute("class")).toContain("inline-block")
-    expect(unavailableHeading.parentElement?.className).toContain("flex-col")
+    const statusBox = agendaView.getByTestId(tid.scheduleDetailSheet).querySelector('[role="status"]')!
+    expect(statusBox.className).toContain("flex-col")
+    const headingSpan = statusBox.firstElementChild!
+    expect(headingSpan.className).not.toMatch(/\bflex\b/)
+    expect(headingSpan.querySelector("svg")?.getAttribute("class")).toContain("inline-block")
+    expect(headingSpan).toHaveTextContent("Chat unavailable")
     agendaView.unmount()
 
     const weekView = render(makeWorkspaceElement({ view: "week", bots: [ALLI], occurrences: [occurrence] }))
@@ -729,24 +732,151 @@ describe("ScheduleWorkspace", () => {
     }
   })
 
-  it("mentions asking the bot below on unavailable messages only when canAskBot is true", async () => {
+  it("renders neutral Private chat without warning or pick-new-chat CTA for viewer-hidden healthy chats", async () => {
     const user = setupUser()
-    const withAction = render(<Harness initialView="agenda" onAskBot={vi.fn()} />)
-    await user.click(withAction.getByTestId(tid.scheduleEvent("sch_2")))
-    expect(
-      withAction.getByText(
-        "This message was deleted or your bot lost access to its channel. "
-          + "Ask your bot below to pick a new chat or cancel this task.",
-      ),
-    ).toBeInTheDocument()
-    withAction.unmount()
+    const onAskBot = vi.fn()
+    const privateOcc = makeTaskOccurrence(
+      "sch_priv_ok",
+      "Bot-to-bot ops sync",
+      new Date(2026, 10, 25, 10, 30).toISOString(),
+      ALLI,
+      { runStatus: "dispatched", recurring: true, label: "Daily" },
+    )
+    privateOcc.event.sourceMessage = {
+      messageId: "msg_priv_ok",
+      accessible: false,
+      status: "inaccessible",
+      deliveryStatus: "ready",
+    }
 
-    const readOnly = render(<Harness initialView="agenda" onAskBot={null} />)
-    await user.click(readOnly.getByTestId(tid.scheduleEvent("sch_2")))
-    expect(
-      readOnly.getByText("This message was deleted or your bot lost access to its channel."),
-    ).toBeInTheDocument()
-    expect(readOnly.queryByText(/Ask your bot below/i)).toBeNull()
+    // Agenda view: neutral Private chat pill, zero amber row tint, zero warning badge
+    const agendaView = render(
+      makeWorkspaceElement({ view: "agenda", bots: [ALLI], occurrences: [privateOcc], onAskBot }),
+    )
+    const row = agendaView.getByTestId(tid.scheduleEvent("sch_priv_ok"))
+    expect(row.className).not.toContain("bg-warning")
+    expect(row.querySelector('[data-slot="schedule-private-chat-pill"]')).toHaveTextContent("Private chat")
+    expect(row).not.toHaveTextContent("Chat unavailable")
+    expect(row).not.toHaveTextContent("paused")
+
+    await user.click(row)
+    const sheet = agendaView.getByTestId(tid.scheduleDetailSheet)
+    expect(sheet).toHaveTextContent("Private chat")
+    expect(sheet).toHaveTextContent("You aren’t in this chat. Alli still posts here on schedule.")
+    expect(sheet).not.toHaveTextContent("paused")
+    const updateBtn = agendaView.getByRole("button", { name: "Ask Alli to update or cancel" })
+    expect(agendaView.queryByRole("button", { name: /pick a new chat/i })).toBeNull()
+    await user.click(updateBtn)
+    expect(onAskBot).toHaveBeenCalledWith("bot_alli", expect.stringContaining("update or cancel"))
+    agendaView.unmount()
+
+    // Week grid: calm scheduled block, zero warning alert icon
+    const weekView = render(
+      makeWorkspaceElement({ view: "week", bots: [ALLI], occurrences: [privateOcc], onAskBot }),
+    )
+    const weekCards = weekView.getAllByTestId(tid.scheduleEvent("sch_priv_ok"))
+    for (const card of weekCards) {
+      expect(card.className).not.toContain("eventBlockAttention")
+      expect(card.className).not.toContain("bg-warning")
+      expect(card.querySelector('[aria-label="Attention needed"]')).toBeNull()
+    }
+    weekView.unmount()
+  })
+
+  it("shows amber warning beside clickable ChannelPill on readable Branch 3/4 and Branch 5 deleted", async () => {
+    const user = setupUser()
+    const onOpenSource = vi.fn()
+    const onAskBot = vi.fn()
+
+    const roOcc = makeTaskOccurrence(
+      "sch_ro_readable",
+      "Release status broadcast",
+      new Date(2026, 10, 25, 15, 0).toISOString(),
+      ALLI,
+      { runStatus: "blocked_access", recurring: true, label: "Daily" },
+    )
+    roOcc.event.sourceMessage = {
+      messageId: "msg_ro",
+      accessible: true,
+      status: "accessible",
+      deliveryStatus: "cannot_post",
+      channelLabel: "/Acme#1024/announcements#8",
+      channelId: "ch_ann",
+      serverId: "srv_acme",
+      seq: 8,
+    }
+
+    const lostReadableOcc = makeTaskOccurrence(
+      "sch_lost_readable",
+      "Ops check",
+      new Date(2026, 10, 25, 16, 0).toISOString(),
+      ELWIRA,
+      { runStatus: "scheduled" },
+    )
+    lostReadableOcc.event.sourceMessage = {
+      messageId: "msg_ops",
+      accessible: true,
+      status: "accessible",
+      deliveryStatus: "lost_access",
+      channelLabel: "/Acme#1024/ops#12",
+      channelId: "ch_ops",
+      serverId: "srv_acme",
+      seq: 12,
+    }
+
+    const deletedOcc = makeTaskOccurrence(
+      "sch_del",
+      "Weekly QA checklist",
+      new Date(2026, 10, 25, 17, 0).toISOString(),
+      ELWIRA,
+      { runStatus: "blocked_access" },
+    )
+    deletedOcc.event.sourceMessage = {
+      messageId: "msg_del",
+      accessible: false,
+      status: "deleted",
+      deliveryStatus: "message_deleted",
+    }
+
+    const view = render(
+      makeWorkspaceElement({
+        view: "agenda",
+        bots: [ALLI, ELWIRA],
+        occurrences: [roOcc, lostReadableOcc, deletedOcc],
+        onOpenSource,
+        onAskBot,
+      }),
+    )
+
+    // Branch 4 viewer-readable: shows single deduped "Can’t post" badge + amber warning alongside clickable ChannelPill
+    const roRow = view.getByTestId(tid.scheduleEvent("sch_ro_readable"))
+    expect(roRow.className).toContain("bg-warning")
+    expect(roRow.querySelectorAll('[data-slot="badge"]')).toHaveLength(2)
+    await user.click(roRow)
+    const sheet = view.getByTestId(tid.scheduleDetailSheet)
+    expect(sheet).toHaveTextContent("Can’t post here")
+    expect(sheet).toHaveTextContent("This chat is archived or read-only for Alli.")
+    const pill = view.getByTestId(tid.scheduleSourceLink)
+    expect(pill).toHaveTextContent("announcements")
+    await user.click(pill)
+    expect(onOpenSource).toHaveBeenCalledWith(expect.objectContaining({ channelId: "ch_ann", seq: 8 }))
+
+    // Branch 3 viewer-readable: shows amber "Chat unavailable" warning alongside clickable ChannelPill
+    await user.click(view.getByTestId(tid.scheduleEvent("sch_lost_readable")))
+    expect(view.getByTestId(tid.scheduleDetailSheet)).toHaveTextContent(
+      "Elwira lost access to this chat, or it was deleted.",
+    )
+    expect(view.getByTestId(tid.scheduleSourceLink)).toHaveTextContent("ops")
+    expect(view.getByRole("button", { name: "Ask Elwira to pick a new chat" })).toBeInTheDocument()
+
+    // Branch 5 deleted anchor: explicit deleted warning, no link pill, deduped badge
+    await user.click(view.getByTestId(tid.scheduleEvent("sch_del")))
+    const delSheet = view.getByTestId(tid.scheduleDetailSheet)
+    expect(delSheet).toHaveTextContent("Message deleted")
+    expect(delSheet).toHaveTextContent("The original message was deleted.")
+    expect(view.queryByTestId(tid.scheduleSourceLink)).toBeNull()
+    expect(view.getByRole("button", { name: "Ask Elwira to pick a new chat" })).toBeInTheDocument()
+    view.unmount()
   })
 
   it("renders rolling [anchor - 2, anchor + 4] Sunday week and keeps the window fixed on in-window day taps", async () => {
@@ -848,13 +978,31 @@ describe("ScheduleWorkspace", () => {
     pastView.unmount()
   })
 
-  it("uses plain No chat copy for compact unavailable schedule badges", () => {
-    const view = render(
+  it("uses plain compact copy for degraded schedule badges and hides badge on neutral Private chat", () => {
+    const lostView = render(
       <ScheduleSourceStatusBadge
-        source={{ messageId: "m-lost", accessible: false }}
+        source={{ messageId: "m-lost", accessible: false, deliveryStatus: "lost_access" }}
         compact
       />,
     )
-    expect(view.getByText("No chat")).toBeInTheDocument()
+    expect(lostView.getByText("No chat")).toBeInTheDocument()
+    lostView.unmount()
+
+    const delView = render(
+      <ScheduleSourceStatusBadge
+        source={{ messageId: "m-del", accessible: false, status: "deleted", deliveryStatus: "message_deleted" }}
+        compact
+      />,
+    )
+    expect(delView.getByText("Deleted")).toBeInTheDocument()
+    delView.unmount()
+
+    const privView = render(
+      <ScheduleSourceStatusBadge
+        source={{ messageId: "m-priv", accessible: false, status: "inaccessible", deliveryStatus: "ready" }}
+      />,
+    )
+    expect(privView.container).toBeEmptyDOMElement()
+    privView.unmount()
   })
 })

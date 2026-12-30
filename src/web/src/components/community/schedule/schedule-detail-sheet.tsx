@@ -1,6 +1,8 @@
 "use client"
 
 import { useState } from "react"
+import { assertNever } from "@alook/shared"
+import * as m from "#paraglide/messages"
 import { Check, TriangleAlertIcon } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/community-avatar"
 import { AttachmentCard } from "@/components/community/messages/media/attachment-card"
@@ -11,12 +13,17 @@ import { MessageImageAttachment } from "@/components/community/messages/media/me
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import {
+  isScheduleSourceDegraded,
+  resolveScheduleSourceKind,
+} from "@/lib/community/bots/schedule"
 import { formatMessageTime } from "@/lib/community/format-time"
 import { selectEmbeddedPreviewIds } from "@/lib/community/media/embedded-preview-attachments"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { formatOccurrenceTime, resolveOccurrenceAck } from "./schedule-date"
 import {
+  SchedulePrivateChatPill,
   ScheduleRecurrenceBadge,
   ScheduleRunStatusBadge,
   ScheduleSourceRefPill,
@@ -26,6 +33,7 @@ import type {
   ScheduleBoundMessage,
   ScheduleBoundMessageState,
   ScheduleOccurrenceItem,
+  ScheduleSourceKind,
   ScheduleSourceMessageView,
 } from "./schedule-types"
 import styles from "./schedule.module.css"
@@ -134,18 +142,57 @@ function BoundMessageRendered({ message }: { message: ScheduleBoundMessage }) {
   )
 }
 
+function sourceWarningCopy(
+  kind: "lost_access" | "cannot_post" | "message_deleted",
+  botName: string,
+): { heading: string; body: string } {
+  switch (kind) {
+    case "lost_access":
+      return {
+        heading: m.community_schedule_source_lost_badge(),
+        body: m.community_schedule_source_lost_body({ botName }),
+      }
+    case "cannot_post":
+      return {
+        heading: m.community_schedule_source_cannot_post_heading(),
+        body: m.community_schedule_source_cannot_post_body({ botName }),
+      }
+    case "message_deleted":
+      return {
+        heading: m.community_schedule_source_deleted_badge(),
+        body: m.community_schedule_source_deleted_body(),
+      }
+    default:
+      return assertNever(kind, "DegradedScheduleSourceKind")
+  }
+}
+
 function BoundMessageSection({
   source,
+  botName,
   boundMessage,
-  canAskBot = false,
   onOpenSource,
 }: {
   source: ScheduleSourceMessageView
+  botName: string
   boundMessage?: ScheduleBoundMessageState
-  canAskBot?: boolean
   onOpenSource?: (source: ScheduleSourceMessageView) => void
 }) {
-  const unavailable = !source.accessible || boundMessage?.status === "unavailable"
+  const rawKind = resolveScheduleSourceKind(source)
+  const effectiveKind: ScheduleSourceKind =
+    rawKind === "accessible" && boundMessage?.status === "unavailable"
+      ? "lost_access"
+      : rawKind
+  const showLinkPill =
+    source.accessible
+    && effectiveKind !== "message_deleted"
+    && boundMessage?.status !== "unavailable"
+  const warningCopy =
+    effectiveKind === "lost_access"
+    || effectiveKind === "cannot_post"
+    || effectiveKind === "message_deleted"
+      ? sourceWarningCopy(effectiveKind, botName)
+      : null
 
   return (
     <section className="flex flex-col gap-3 px-4 py-4 sm:px-6">
@@ -153,7 +200,7 @@ function BoundMessageSection({
         <h3 className="text-xs font-medium text-muted-foreground">
           Where it replies
         </h3>
-        {!unavailable ? (
+        {showLinkPill ? (
           <div className="text-xs">
             <ScheduleSourceRefPill
               source={source}
@@ -161,24 +208,26 @@ function BoundMessageSection({
               testId={tid.scheduleSourceLink}
             />
           </div>
+        ) : effectiveKind === "private_active" ? (
+          <SchedulePrivateChatPill />
         ) : null}
       </div>
 
-      {unavailable ? (
+      {effectiveKind === "private_active" ? (
+        <p role="status" className="text-xs leading-relaxed text-muted-foreground">
+          <span>{m.community_schedule_source_private_body({ botName })}</span>
+        </p>
+      ) : warningCopy ? (
         <div role="status" className="flex min-w-0 flex-col gap-1 text-sm">
           <span className="font-medium text-foreground">
             <TriangleAlertIcon
               className="mr-1.5 inline-block size-4 align-[-0.2em] text-warning"
               aria-hidden
             />
-            Original message is unavailable
+            <span>{warningCopy.heading}</span>
           </span>
           <span className="text-xs leading-relaxed text-muted-foreground">
-            {source.unavailableReason
-              ?? (canAskBot
-                ? "This message was deleted or your bot lost access to its channel. "
-                  + "Ask your bot below to pick a new chat or cancel this task."
-                : "This message was deleted or your bot lost access to its channel.")}
+            <span>{warningCopy.body}</span>
           </span>
         </div>
       ) : boundMessage?.status === "loading" ? (
@@ -245,7 +294,8 @@ export function ScheduleDetailSheet({
     ? `${formatDateOnly(displayed.startAt)} · ${formatOccurrenceTime(displayed)}${event.timeZone ? ` · ${event.timeZone}` : ""}`
     : undefined
   const canAskBot = Boolean(event && event.creator.kind === "bot" && onAskBot)
-  const sourceUnavailable = Boolean(event && !event.sourceMessage.accessible)
+  const sourceDegraded = Boolean(event && isScheduleSourceDegraded(event.sourceMessage))
+  const showRunBadge = !(sourceDegraded && runStatus === "blocked_access")
   const creatorMentionLabel = event
     ? event.creator.handle
       ? (event.creator.handle.startsWith("@") ? event.creator.handle : `@${event.creator.handle}`)
@@ -279,15 +329,17 @@ export function ScheduleDetailSheet({
           disabled={askingBot}
           aria-busy={askingBot}
           onClick={() => {
-            const prompt = sourceUnavailable
-              ? `The linked chat for your scheduled task "${event.title}" is unavailable. Please update it to reply in an active conversation, or cancel it if no longer needed.`
-              : `Help me update or cancel your scheduled task "${event.title}". First ask me what I want to change (time, schedule, destination, or cancel).`
+            const prompt = sourceDegraded
+              ? `The linked chat for your scheduled task "${event.title}" can no longer receive replies. `
+                + "Please update it to reply in an active conversation, or cancel it if no longer needed."
+              : `Help me update or cancel your scheduled task "${event.title}". `
+                + "First ask me what I want to change (time, schedule, destination, or cancel)."
             onAskBot?.(event.creator.id, prompt)
           }}
         >
           {askingBot
             ? "Opening chat…"
-            : sourceUnavailable
+            : sourceDegraded
               ? `Ask ${event.creator.name} to pick a new chat`
               : `Ask ${event.creator.name} to update or cancel`}
         </Button>
@@ -298,8 +350,8 @@ export function ScheduleDetailSheet({
           <section className="flex flex-col gap-4 px-4 py-2 sm:px-6">
             <div className="flex flex-wrap items-center gap-1.5">
               <ScheduleRecurrenceBadge recurrence={event.recurrence} />
-              <ScheduleSourceStatusBadge source={event.sourceMessage} runStatus={runStatus} />
-              <ScheduleRunStatusBadge status={runStatus} />
+              <ScheduleSourceStatusBadge source={event.sourceMessage} />
+              {showRunBadge ? <ScheduleRunStatusBadge status={runStatus} /> : null}
             </div>
 
             {event.description ? (
@@ -366,8 +418,8 @@ export function ScheduleDetailSheet({
 
           <BoundMessageSection
             source={event.sourceMessage}
+            botName={event.creator.name}
             boundMessage={boundMessage}
-            canAskBot={canAskBot}
             onOpenSource={onOpenSource}
           />
         </div>
