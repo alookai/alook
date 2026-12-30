@@ -1,6 +1,7 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
+import DpaLayout from "@/app/dpa/layout"
 import DpaPage, { metadata } from "@/app/dpa/page"
 import { DATA_PROCESSING_ADDENDUM } from "@/lib/dpa"
 import { DpaContent } from "./dpa-content"
@@ -62,7 +63,12 @@ describe("Alook Data Processing Addendum (DPA)", () => {
     expect(body).not.toContain('data-slot="separator"')
   })
 
-  it("publishes canonical metadata for https://alook.ai/dpa", () => {
+  it("wraps /dpa in PublicLayout with simple MEMODB PTE. LTD. footer and canonical metadata", () => {
+    const framed = renderToStaticMarkup(DpaLayout({ children: createElement(DpaPage) }))
+    expect(framed).toContain("<nav")
+    expect(framed).toContain("<footer")
+    expect(framed).toContain("MEMODB PTE. LTD.")
+    expect(framed).toContain(DATA_PROCESSING_ADDENDUM.heading)
     expect(metadata.alternates).toMatchObject({ canonical: "https://alook.ai/dpa" })
     expect(metadata.openGraph).toMatchObject({
       type: "website",
