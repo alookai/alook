@@ -5,7 +5,6 @@ import { softDeleteBot } from "../../src/db/queries/community/bot"
 import {
   appendBotTaskEvent,
   BOT_TASK_MAX_EVENTS_PER_BOT_MESSAGE,
-  getOwnerBotTaskDetailBundle,
   getOwnerBotTaskDetailData,
   getOwnerBotTaskDetailPreflight,
   hasOwnerBotTasks,
@@ -1265,46 +1264,66 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
       return stmt
     }) as typeof sqlite.prepare
 
-    const bundle = await getOwnerBotTaskDetailBundle(db, {
-      ownerUserId: "u_owner",
-      messageId: "m_bundle",
-      limit: 30,
-    })
-
-    // All 12 statements run in 1 single runBatch (1 D1 RTT vs previous 2-3 waves)
-    expect(captured).toHaveLength(12)
-    expect(bundle.ownedBots.map((b) => b.id).sort()).toEqual(["b_alli", "b_sam"])
-    expect(bundle.ownerUser).toMatchObject({ id: "u_owner", name: "Owner" })
-    expect(bundle.sourceMessage).toMatchObject({
+    const preflight = await getOwnerBotTaskDetailPreflight(db, "u_owner", "m_bundle")
+    expect(preflight.ownedBots.map((b) => b.id).sort()).toEqual(["b_alli", "b_sam"])
+    expect(preflight.sourceMessage).toMatchObject({
       id: "m_bundle",
       channelId: "ch_pub",
       authorIsVisibleBot: 0,
     })
-    expect(bundle.activeMarks.map((m) => m.botId)).toEqual(["b_alli"])
-    expect(bundle.events.map((e) => e.botId)).toEqual(["b_alli"])
-    expect(bundle.directReplies.map((r) => r.id)).toEqual(["m_bundle_reply"])
-    expect(bundle.sourceAttachments.map((a) => a.id)).toEqual(["att_b1"])
-    expect(bundle.sourceReplyTo?.id).toBe("m_parent")
+
+    const detail = await getOwnerBotTaskDetailData(db, {
+      ownerUserId: "u_owner",
+      includeOwnerUser: true,
+      botIds: preflight.ownedBots.map((b) => b.id),
+      messageId: "m_bundle",
+      channelId: preflight.sourceMessage!.channelId,
+      includeDoneEvents: true,
+      sourceReplyToId: preflight.sourceMessage!.replyToId,
+      limit: 30,
+    })
+
+    expect(detail.ownerUser).toMatchObject({ id: "u_owner", name: "Owner" })
+    expect(detail.activeMarks.map((m) => m.botId)).toEqual(["b_alli"])
+    expect(detail.events.map((e) => e.botId)).toEqual(["b_alli"])
+    expect(detail.directReplies.map((r) => r.id)).toEqual(["m_bundle_reply"])
+    expect(detail.sourceAttachments.map((a) => a.id)).toEqual(["att_b1"])
+    expect(detail.sourceReplyTo?.id).toBe("m_parent")
+
+    // When includeOwnerUser is false (owner authored the source message), skip the extra PK lookup.
+    const countBeforeSkip = captured.length
+    const skippedOwner = await getOwnerBotTaskDetailData(db, {
+      ownerUserId: "u_owner",
+      includeOwnerUser: false,
+      botIds: preflight.ownedBots.map((b) => b.id),
+      messageId: "m_bundle",
+      channelId: preflight.sourceMessage!.channelId,
+      includeDoneEvents: true,
+      sourceReplyToId: null,
+      limit: 30,
+    })
+    expect(skippedOwner.ownerUser).toBeUndefined()
+    expect(captured.length - countBeforeSkip).toBe(7)
 
     for (const q of captured) {
       const plan = origPrepare(`EXPLAIN QUERY PLAN ${q.sql}`).all(...q.params) as Array<{ detail: string }>
       expect(
-        plan.some((r) => /\bSCAN\b/.test(r.detail) && !/^SCAN (?:rc|reply_chain)$/.test(r.detail)),
-        `Unexpected SCAN in bundle SQL:\n${q.sql}\n${plan.map((r) => r.detail).join("\n")}`,
+        plan.some(
+          (r) => /\bSCAN\b/.test(r.detail)
+            && !/^SCAN (?:rc|reply_chain|(?:owned_bot|json_each) VIRTUAL TABLE)/.test(r.detail),
+        ),
+        `Unexpected SCAN in detail SQL:\n${q.sql}\n${plan.map((r) => r.detail).join("\n")}`,
       ).toBe(false)
       expect(
         plan.some(
           (r) => r.detail.includes("TEMP B-TREE") && r.detail !== "USE TEMP B-TREE FOR LAST TERM OF ORDER BY",
         ),
-        `Unexpected TEMP B-TREE in bundle SQL:\n${q.sql}\n${plan.map((r) => r.detail).join("\n")}`,
+        `Unexpected TEMP B-TREE in detail SQL:\n${q.sql}\n${plan.map((r) => r.detail).join("\n")}`,
       ).toBe(false)
     }
 
-    // Missing message returns null sourceMessage cleanly in 1 batch
-    const missing = await getOwnerBotTaskDetailBundle(db, {
-      ownerUserId: "u_owner",
-      messageId: "m_missing",
-    })
+    // Missing message returns null sourceMessage cleanly in preflight
+    const missing = await getOwnerBotTaskDetailPreflight(db, "u_owner", "m_missing")
     expect(missing.sourceMessage).toBeNull()
     expect(missing.authRow).toBeUndefined()
   })

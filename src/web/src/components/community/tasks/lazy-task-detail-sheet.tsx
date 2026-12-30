@@ -6,10 +6,11 @@ import { createStore, useSelector } from "@tanstack/react-store"
 import { useDesktopPaneItem, useDesktopPaneRequest, useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { useAnalyticsOpenTimer, useStartAnalyticsTimerOnKey } from "@/hooks/community/use-analytics-timer"
 import {
-  peekAnalyticsTimerToken,
-  startAnalyticsTimer,
-  startPointerDownAnalyticsTimer,
-} from "@/lib/analytics-foundation"
+  registerOverlaySpanHooks,
+  startTaskDetailOpenPointerDownTimer,
+  startTaskDetailOpenTimer,
+  type TaskDetailOpenSurface,
+} from "@/lib/community/analytics/overlay-open-spans"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { formatTaskPlainText, type BotTasksResponse } from "@/lib/community/models/bot-task"
 import { overlayLoad } from "@/lib/overlay-load"
@@ -20,46 +21,12 @@ const taskDetailSheetLazy = createPreloadableLazy(() => import("../shell/shell-o
 const ABSENT_UI_STORE = createStore<{ activeTaskMessageId: string | null }>({ activeTaskMessageId: null })
 
 export const preloadTaskDetailSheet = taskDetailSheetLazy.preload
-export type TaskDetailOpenSurface = "tasks_card" | "message_pill" | "task_detail"
+export { startTaskDetailOpenPointerDownTimer, startTaskDetailOpenTimer, type TaskDetailOpenSurface }
 
-function buildTaskDetailOpenMeta(
-  messageId: string,
-  surface: TaskDetailOpenSurface,
-  hasCachedDetail = false,
-) {
-  return {
-    surface,
-    target: taskDetailSheetLazy.isLoaded() && hasCachedDetail ? "warm" : "cold",
-    matchId: messageId,
-  }
-}
-
-export function startTaskDetailOpenPointerDownTimer(
-  messageId: string,
-  surface: Exclude<TaskDetailOpenSurface, "task_detail">,
-  hasCachedDetail = false,
-): number {
-  void taskDetailSheetLazy.preload().catch(() => {})
-  return startPointerDownAnalyticsTimer(
-    "task_detail.load",
-    "task_detail.load",
-    buildTaskDetailOpenMeta(messageId, surface, hasCachedDetail),
-  )
-}
-
-export function startTaskDetailOpenTimer(
-  messageId: string,
-  surface?: TaskDetailOpenSurface,
-  hasCachedDetail = false,
-): void {
-  const hasPending = peekAnalyticsTimerToken("task_detail.load", messageId) > 0
-  startAnalyticsTimer("task_detail.load", "task_detail.load", {
-    ...(surface ? { surface } : hasPending ? {} : { surface: "task_detail" }),
-    target: taskDetailSheetLazy.isLoaded() && hasCachedDetail ? "warm" : "cold",
-    matchId: messageId,
-    preservePointerDown: true,
-  })
-}
+registerOverlaySpanHooks("task_detail", {
+  isLoaded: () => taskDetailSheetLazy.isLoaded(),
+  preload: () => { void taskDetailSheetLazy.preload().catch(() => undefined) },
+})
 
 function TaskDetailPaneBody({ messageId, close }: { messageId: string; close: () => void }) {
   const active = Boolean(useDesktopPaneItem()?.active)

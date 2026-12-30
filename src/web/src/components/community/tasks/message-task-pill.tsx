@@ -3,7 +3,7 @@
 import { ArrowUpRight } from "@/components/icons/lucide"
 import { InlineMarkdown } from "@/components/community/messages/markdown/inline-marks"
 import { isPrimaryUnmodifiedPointerDown } from "@/lib/analytics-foundation"
-import { startTaskDetailOpenPointerDownTimer } from "./lazy-task-detail-sheet"
+import { startTaskDetailOpenPointerDownTimer } from "@/lib/community/analytics/overlay-open-spans"
 import {
   formatTaskBlockerLabel,
   formatTaskBlockerTooltip,

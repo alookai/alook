@@ -47,7 +47,6 @@ const q = vi.hoisted(() => ({
     BOT_TASK_DETAIL_MAX_LIMIT: 100,
     appendBotTaskEvent: vi.fn(),
     listOwnerBotTaskData: vi.fn(),
-    getOwnerBotTaskDetailBundle: vi.fn(),
     getOwnerBotTaskDetailPreflight: vi.fn(),
     getOwnerBotTaskDetailData: vi.fn(),
   },
@@ -123,44 +122,6 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
         ? await mockRequireMessageSurfaceAccess(dbArg, sourceMessage.channelId, ownerId, { computeCanSend: true })
         : { ok: false, status: 404, error: "not found" }
       return { ownedBots, sourceMessage, authRow }
-    })
-    q.communityBotTask.getOwnerBotTaskDetailBundle.mockImplementation(async (
-      dbArg: unknown,
-      opts: { ownerUserId: string; messageId: string; before?: { createdAt: string; id: string }; limit?: number },
-    ) => {
-      const preflight = await q.communityBotTask.getOwnerBotTaskDetailPreflight(dbArg, opts.ownerUserId, opts.messageId)
-      const { ownedBots, sourceMessage, authRow } = preflight
-      const accessOk = Boolean(authRow && typeof authRow === "object" && "ok" in authRow && authRow.ok)
-      const detail = sourceMessage && sourceMessage.deletedAt === null && ownedBots.length > 0 && accessOk
-        ? await q.communityBotTask.getOwnerBotTaskDetailData(dbArg, {
-            ownerUserId: opts.ownerUserId,
-            botIds: ownedBots.map((b: { id: string }) => b.id),
-            messageId: opts.messageId,
-            channelId: sourceMessage.channelId,
-            includeDoneEvents: !sourceMessage.authorIsVisibleBot,
-            ...(sourceMessage.replyToId ? { sourceReplyToId: sourceMessage.replyToId } : {}),
-            ...(opts.before ? { before: opts.before } : {}),
-            limit: opts.limit,
-          })
-        : {
-            activeMarks: [],
-            doneEvents: [],
-            events: [],
-            hasMoreEvents: false,
-            directReplies: [],
-            threadReplies: [],
-            hasMoreThreadReplies: false,
-            threadChannelId: null,
-            threadArchived: false,
-            sourceHasAttachments: false,
-            sourceAttachments: [],
-            sourceReplyTo: null,
-          }
-      return {
-        ...preflight,
-        ownerUser: null,
-        ...detail,
-      }
     })
   })
 
@@ -1635,43 +1596,45 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     expect(textThreadRes.status).toBe(200)
     await expect(textThreadRes.json()).resolves.toMatchObject({ canReply: false })
 
-    // Single-wave bundle hydrates ownerUser blocker on teammate-authored message with 0 extra D1 blocker/attachment calls
+    // Wave-2 ownerUser hydration resolves owner blocker on teammate-authored task with 0 Wave-3 D1 calls
     q.user.getUsersByIdsInternal.mockClear()
     q.communityAttachment.listByMessageIds.mockClear()
     q.communityMessage.getMessagesByIdsInChannels.mockClear()
-    q.communityBotTask.getOwnerBotTaskDetailBundle.mockResolvedValueOnce({
-      ownedBots: [{ id: "bot_1", name: "Alli", image: null, avatarVersion: 0 }],
-      ownerUser: { id: "owner_1", name: "Gus", image: null, avatarVersion: 0 },
-      sourceMessage: {
-        id: "msg_single_wave",
-        channelId: "ch_1",
-        authorId: "u_teammate",
-        authorName: "Teammate",
-        authorImage: null,
-        authorAvatarVersion: 0,
-        authorIsVisibleBot: 0,
-        content: "Review release notes",
-        type: "default",
-        seq: 9,
-        replyToId: null,
-        createdAt: "2026-12-30T01:00:00.000Z",
-        deletedAt: null,
-      },
-      authRow: {
-        ok: true,
-        value: {
-          surface: "channel",
-          canSend: true,
-          channel: {
-            id: "ch_1",
-            name: "general",
-            type: "text",
-            serverId: "srv_1",
-            parentChannelId: null,
-            archived: false,
-          },
+    q.communityBot.listBotsForOwner.mockResolvedValueOnce([
+      { id: "bot_1", name: "Alli", image: null, avatarVersion: 0 },
+    ])
+    q.communityMessage.getMessage.mockResolvedValueOnce({
+      id: "msg_single_wave",
+      channelId: "ch_1",
+      authorId: "u_teammate",
+      authorName: "Teammate",
+      authorImage: null,
+      authorAvatarVersion: 0,
+      authorIsVisibleBot: 0,
+      content: "Review release notes",
+      type: "default",
+      seq: 9,
+      replyToId: null,
+      createdAt: "2026-12-30T01:00:00.000Z",
+      deletedAt: null,
+    })
+    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        surface: "channel",
+        canSend: true,
+        channel: {
+          id: "ch_1",
+          name: "general",
+          type: "text",
+          serverId: "srv_1",
+          parentChannelId: null,
+          archived: false,
         },
       },
+    })
+    q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
+      ownerUser: { id: "owner_1", name: "Gus", image: null, avatarVersion: 0 },
       activeMarks: [{
         botId: "bot_1",
         note: "Waiting on Gus",

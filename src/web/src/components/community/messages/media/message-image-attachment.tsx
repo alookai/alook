@@ -7,7 +7,7 @@ import { resolveStickerDisplayUrl, useSaveAttachmentToMemes } from "@/hooks/comm
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { isPrimaryUnmodifiedPointerDown } from "@/lib/analytics-foundation"
 import { useOptionalMediaOverlaysPreload } from "@/stores/community/runtime"
-import { startImageLightboxPointerDownTimer } from "@/components/community/shell/media-overlays-lazy"
+import { startImageLightboxPointerDownTimer } from "@/lib/community/analytics/overlay-open-spans"
 import type { Attachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { captureFlightRect, findLightboxSourceRect, type FlightRect } from "@/lib/motion/lightbox-flight"

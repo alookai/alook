@@ -12,7 +12,6 @@ import {
   type SQL,
   type SQLWrapper,
 } from "drizzle-orm";
-import { alias } from "drizzle-orm/sqlite-core";
 import {
   communityAttachment,
   communityBotTaskEvent,
@@ -335,6 +334,7 @@ export async function getOwnerBotTaskDetailData(
   db: Database,
   opts: {
     ownerUserId?: string;
+    includeOwnerUser?: boolean;
     botIds: readonly string[];
     messageId: string;
     channelId: string;
@@ -347,6 +347,7 @@ export async function getOwnerBotTaskDetailData(
   const uniqueBotIds = [...new Set(opts.botIds)];
   if (uniqueBotIds.length === 0) {
     return {
+      ...(opts.includeOwnerUser ? { ownerUser: null } : {}),
       activeMarks: [],
       doneEvents: [],
       events: [],
@@ -479,8 +480,25 @@ export async function getOwnerBotTaskDetailData(
     [],
   );
 
+  const ownerUserSlot = plan.addIf(
+    Boolean(opts.includeOwnerUser && opts.ownerUserId),
+    () =>
+      db
+        .select({
+          id: user.id,
+          name: user.name,
+          image: user.image,
+          avatarVersion: user.avatarVersion,
+        })
+        .from(user)
+        .where(and(eq(user.id, opts.ownerUserId!), isNull(user.deletedAt)))
+        .limit(1),
+    [],
+  );
+
   const batch = await plan.execute(db);
   return {
+    ...(opts.includeOwnerUser ? { ownerUser: batch.get(ownerUserSlot)[0] ?? null } : {}),
     activeMarks: batch.get(activeMarksSlot),
     doneEvents: batch.get(doneEventsSlot),
     ...finalizeTaskDetailCollections({
@@ -494,178 +512,5 @@ export async function getOwnerBotTaskDetailData(
       sourceAttachmentRows: batch.get(sourceAttachmentSlot),
     }),
     sourceReplyTo: batch.get(sourceReplyToSlot)[0] ?? null,
-  };
-}
-
-// Single-wave preflight + detail hydration batch for GET /api/community/bots/tasks/:messageId
-// (merges Wave 1 preflight, ownerUser PK lookup, and Wave 2 detail reads into 1 D1 RTT).
-export async function getOwnerBotTaskDetailBundle(
-  db: Database,
-  opts: {
-    ownerUserId: string;
-    messageId: string;
-    before?: BotTaskDetailCursor;
-    limit?: number;
-  },
-) {
-  const pageLimit = clampDetailLimit(opts.limit);
-  const eventBeforeCond = beforeCursorCond(communityBotTaskEvent.createdAt, communityBotTaskEvent.id, opts.before);
-  const messageBeforeCond = beforeCursorCond(communityMessage.createdAt, communityMessage.id, opts.before);
-  const sourceChannelIdSql = sql`(SELECT channel_id FROM community_message WHERE id = ${opts.messageId} LIMIT 1)`;
-  const boundBotUser = alias(user, "dbt_bbu");
-  const { ownedBotsQuery, sourceMessageQuery, authQuery } = buildTaskDetailPreflightQueries(
-    db,
-    opts.ownerUserId,
-    opts.messageId,
-  );
-  const detailMarksRead = applyFlatChannelReadableFilter(
-    db
-      .select({
-        botId: communityMessageMark.userId,
-        note: communityMessageMark.note,
-        blocked: communityMessageMark.blocked,
-        blockedBy: communityMessageMark.blockedBy,
-        hold: communityMessageMark.hold,
-        holdBy: communityMessageMark.holdBy,
-        createdAt: communityMessageMark.createdAt,
-        updatedAt: communityMessageMark.updatedAt,
-      })
-      .from(communityMessageMark)
-      .innerJoin(communityChannel, eq(communityChannel.id, communityMessageMark.channelId)),
-    "dbt_mk",
-    communityMessageMark.userId,
-  );
-  const detailDoneRead = applyFlatChannelReadableFilter(
-    db
-      .select({
-        id: communityBotTaskEvent.id,
-        botId: communityBotTaskEvent.botId,
-        note: communityBotTaskEvent.note,
-        createdAt: communityBotTaskEvent.createdAt,
-      })
-      .from(communityBotTaskEvent)
-      .crossJoin(communityBotBinding)
-      .innerJoin(communityChannel, eq(communityChannel.id, communityBotTaskEvent.channelId)),
-    "dbt_dn",
-    communityBotTaskEvent.botId,
-  );
-  const { childThreadsQuery, rawThreadRepliesQuery } = buildTaskDetailThreadQueries(
-    db,
-    opts.messageId,
-    sourceChannelIdSql,
-    messageBeforeCond,
-    pageLimit,
-  );
-
-  const [
-    ownedBots,
-    ownerRows,
-    messageRows,
-    authRows,
-    activeMarks,
-    doneEvents,
-    rawEvents,
-    rawChainReplies,
-    childThreads,
-    rawThreadReplies,
-    sourceAttachmentRows,
-    sourceReplyToRows,
-  ] = await runBatch(db, [
-    ownedBotsQuery,
-    db
-      .select({
-        id: user.id,
-        name: user.name,
-        image: user.image,
-        avatarVersion: user.avatarVersion,
-      })
-      .from(user)
-      .where(and(eq(user.id, opts.ownerUserId), isNull(user.deletedAt)))
-      .limit(1),
-    sourceMessageQuery,
-    authQuery,
-    detailMarksRead.query.where(and(
-      eq(communityMessageMark.messageId, opts.messageId),
-      detailMarksRead.where,
-    )),
-    detailDoneRead.query
-      .where(and(
-        eq(communityBotTaskEvent.messageId, opts.messageId),
-        DONE_BOT_TASK_EVENT_SQL,
-        sql`+${communityBotTaskEvent.ownerUserId} = ${opts.ownerUserId}`,
-        eq(communityBotBinding.userId, communityBotTaskEvent.botId),
-        detailDoneRead.where,
-      ))
-      .orderBy(desc(communityBotTaskEvent.createdAt), desc(communityBotTaskEvent.id))
-      .limit(50),
-    db
-      .select({
-        id: communityBotTaskEvent.id,
-        botId: communityBotTaskEvent.botId,
-        kind: communityBotTaskEvent.kind,
-        note: communityBotTaskEvent.note,
-        blockedBy: communityBotTaskEvent.blockedBy,
-        createdAt: communityBotTaskEvent.createdAt,
-      })
-      .from(communityBotTaskEvent)
-      .crossJoin(communityBotBinding)
-      .crossJoin(boundBotUser)
-      .where(and(
-        eq(communityBotTaskEvent.messageId, opts.messageId),
-        sql`+${communityBotTaskEvent.ownerUserId} = ${opts.ownerUserId}`,
-        eq(communityBotBinding.userId, communityBotTaskEvent.botId),
-        eq(boundBotUser.id, communityBotBinding.userId),
-        eq(boundBotUser.isBot, true),
-        eq(boundBotUser.ownerUserId, opts.ownerUserId),
-        isNull(boundBotUser.deletedAt),
-        ...(eventBeforeCond ? [eventBeforeCond] : []),
-      ))
-      .orderBy(desc(communityBotTaskEvent.createdAt), desc(communityBotTaskEvent.id))
-      .limit(pageLimit + 1),
-    buildTaskDetailChainRepliesQuery(db, opts.messageId, sourceChannelIdSql, messageBeforeCond),
-    childThreadsQuery,
-    rawThreadRepliesQuery,
-    buildTaskDetailSourceAttachmentsQuery(db, opts.messageId),
-    db
-      .select({
-        id: communityMessage.id,
-        channelId: communityMessage.channelId,
-        authorId: communityMessage.authorId,
-        content: communityMessage.content,
-        authorName: sql<string>`${user.name}`.as("author_name"),
-      })
-      .from(communityMessage)
-      .innerJoin(user, eq(communityMessage.authorId, user.id))
-      .where(and(
-        eq(
-          communityMessage.id,
-          sql`(SELECT reply_to_id FROM community_message WHERE id = ${opts.messageId} LIMIT 1)`,
-        ),
-        eq(communityMessage.channelId, sourceChannelIdSql),
-        isNull(communityMessage.deletedAt),
-      ))
-      .limit(1),
-  ]);
-
-  const sourceMessage = messageRows[0] ?? null;
-  const channelId = sourceMessage?.channelId ?? "";
-  return {
-    ownedBots,
-    ownerUser: ownerRows[0] ?? null,
-    sourceMessage,
-    authRow: authRows[0],
-    activeMarks,
-    doneEvents,
-    ...finalizeTaskDetailCollections({
-      messageId: opts.messageId,
-      channelId,
-      pageLimit,
-      rawEvents,
-      rawChainReplies,
-      childThreads,
-      rawThreadReplies,
-      sourceAttachmentRows,
-    }),
-    sourceReplyTo: sourceReplyToRows[0] ?? null,
   };
 }

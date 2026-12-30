@@ -31,7 +31,6 @@ export {
   BOT_TASK_DETAIL_MAX_LIMIT,
   BOT_TASK_REPLY_CHAIN_LIMIT,
   BOT_TASK_REPLY_CHAIN_MAX_DEPTH,
-  getOwnerBotTaskDetailBundle,
   getOwnerBotTaskDetailData,
   getOwnerBotTaskDetailPreflight,
   type BotTaskDetailCursor,

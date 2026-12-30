@@ -10,7 +10,7 @@ import { analyticsNowMs, isPrimaryUnmodifiedPointerDown } from "@/lib/analytics-
 import {
   startAttachmentPreviewOpenTimer,
   startAttachmentPreviewPointerDownTimer,
-} from "@/components/community/shell/media-overlays-lazy"
+} from "@/lib/community/analytics/overlay-open-spans"
 import { cn } from "@/lib/utils"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { useOptionalMediaOverlaysPreload } from "@/stores/community/runtime"

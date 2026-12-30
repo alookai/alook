@@ -35,7 +35,7 @@ import { startPageOpenTimer } from "@/components/community/messages/media/open-a
 import {
   startAttachmentPreviewOpenTimer,
   startImageLightboxOpenTimer,
-} from "../media-overlays-lazy"
+} from "@/lib/community/analytics/overlay-open-spans"
 import { peekAnalyticsTimerToken } from "@/lib/analytics-foundation"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import type { ForwardedMessagesPreviewTarget } from "@/stores/community"

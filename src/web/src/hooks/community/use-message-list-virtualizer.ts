@@ -160,8 +160,6 @@ export function useMessageListVirtualizer({
   const renderGenerationRef = useRef(0)
   const pendingMountNodesRef = useRef<HTMLElement[]>([])
   const pendingEstimatedKeysRef = useRef<Set<string | number>>(new Set())
-  const inResizeObserverMeasureRef = useRef(false)
-  const pendingResizeObserverFlushRef = useRef<Virtualizer<HTMLDivElement, HTMLElement> | null>(null)
   const resolvingEstimatedKeyRef = useRef<string | number | null>(null)
   const measuredScopeKeyRef = useRef<string | null>(null)
   const hadPreviousScopeRef = useRef(false)
@@ -292,7 +290,6 @@ export function useMessageListVirtualizer({
       entry: ResizeObserverEntry | undefined,
       instance: Virtualizer<HTMLDivElement, HTMLElement>,
     ) => {
-      if (entry) inResizeObserverMeasureRef.current = true
       resolvingEstimatedKeyRef.current = null
       if (instance.shouldAdjustScrollPositionOnItemSizeChange !== shouldAdjustItemSizeChange) {
         instance.shouldAdjustScrollPositionOnItemSizeChange = shouldAdjustItemSizeChange
@@ -588,25 +585,7 @@ export function useMessageListVirtualizer({
       }
     }
     flushPendingMeasured()
-    const fromResizeObserver = inResizeObserverMeasureRef.current
-    inResizeObserverMeasureRef.current = false
     if (isRemeasuringRef.current || suppressSizeNotifyRef.current || isCommittingRowsRef.current) return
-    if (fromResizeObserver && scrollBridgeControlRef.current?.getMode() === "following") {
-      // Coalesce multi-entry ResizeObserver batches into one pre-paint total-size
-      // notification instead of forcing N synchronous readGeometry() layouts mid-batch.
-      const alreadyScheduled = pendingResizeObserverFlushRef.current !== null
-      pendingResizeObserverFlushRef.current = instance
-      if (!alreadyScheduled) {
-        queueMicrotask(() => {
-          const pending = pendingResizeObserverFlushRef.current
-          pendingResizeObserverFlushRef.current = null
-          if (pending && virtualizerRef.current === pending) {
-            flushTotalSizeNotification(pending, false)
-          }
-        })
-      }
-      return
-    }
     flushTotalSizeNotification(instance, scrollBridgeControlRef.current?.getMode() !== "following")
   }, [flushPendingMeasured, flushTotalSizeNotification])
 

@@ -127,9 +127,11 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   )
   const readStateQuery = useAccountReadState({ enabled: needsReadStateFallback })
   useCommunityWs({ viewerUserId: viewerId, deferInitialReadStateToAttention: true })
+  const readStateFetching = Boolean(readStateQuery?.isFetching)
+  const attentionFetching = Boolean(attentionQuery?.isFetching)
   const readStateConverged = !onlineAccount
-    || (attentionQuery.isSuccess && attentionQuery.hasEmbeddedReadState)
-    || readStateQuery.isSuccess
+    || Boolean(attentionQuery?.isSuccess && attentionQuery?.hasEmbeddedReadState)
+    || Boolean(readStateQuery?.isSuccess)
 
   const projection = useCanonicalProfilesProjection([viewerId])
   const projectedSelf = canonicalSelfProfileSchema.safeParse(projection.resourceProfiles.get(viewerId))
@@ -287,7 +289,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
       claimAccountSwitchTimer(viewerId)
     }
     if (peekAnalyticsTimerToken("account_switch.converge", viewerId)) {
-      if (attentionQuery.isFetching || readStateQuery.isFetching) {
+      if (attentionFetching || readStateFetching) {
         markAnalyticsTimerPhase("account_switch.converge", "fetch_start", viewerId)
       }
       if (!runtimeBootBlocking && selfReady && readStateConverged) {
@@ -325,7 +327,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
       void refetch()
     }
   }, [
-    attentionQuery.isFetching,
+    attentionFetching,
     hasCanonicalSelf,
     isError,
     isFetching,
@@ -334,7 +336,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
     projection.isError,
     projection.isReady,
     readStateConverged,
-    readStateQuery.isFetching,
+    readStateFetching,
     refetch,
     runtimeBootBlocking,
     selfProfileError,
