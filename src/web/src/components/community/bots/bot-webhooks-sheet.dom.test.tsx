@@ -1609,4 +1609,15 @@ describe("BotWebhooksSheet", () => {
       expect(mocks.startBotChat).toHaveBeenCalledTimes(2)
     })
   })
+
+  it("renders loading triggers skeleton while initial list request is pending", () => {
+    mocks.webhooks = []
+    mocks.isPending = true
+
+    const view = render(
+      <BotWebhooksSheet bot={{ id: "bot_6", name: "Maia", image: null }} open onOpenChange={() => {}} />,
+    )
+
+    expect(view.getByRole("status", { name: "Loading triggers" })).toBeInTheDocument()
+  })
 })

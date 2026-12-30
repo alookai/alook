@@ -1,5 +1,6 @@
 "use client"
 
+import { community_onboarding_machine_connect_alt } from "#paraglide/messages/community_onboarding_machine_connect_alt"
 import { cn } from "@/lib/utils"
 import { TileIcon, TilePulseDot, TileSvg } from "./tile-primitives"
 import styles from "./onboarding-tiles.module.css"
@@ -8,7 +9,7 @@ export function MachineConnectTile({ idPrefix = "ot-machine-connect" }: { idPref
   return (
     <TileSvg
       idPrefix={idPrefix}
-      label="Your computer connects through Alook so you can reach your local bots from your phone or browser anywhere."
+      label={community_onboarding_machine_connect_alt()}
     >
       {(id) => (
         <>

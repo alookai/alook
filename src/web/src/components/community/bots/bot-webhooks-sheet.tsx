@@ -1,25 +1,44 @@
 "use client"
 
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { common_action_done } from "#paraglide/messages/common_action_done"
+import {
+  community_bots_webhook_allow_accounts_toggle,
+} from "#paraglide/messages/community_bots_webhook_allow_accounts_toggle"
+import {
+  community_bots_webhook_allowed_sender_ids,
+} from "#paraglide/messages/community_bots_webhook_allowed_sender_ids"
+import {
+  community_bots_webhook_allowed_sender_ids_hint,
+} from "#paraglide/messages/community_bots_webhook_allowed_sender_ids_hint"
+import {
+  community_bots_webhook_allowed_sender_ids_placeholder,
+} from "#paraglide/messages/community_bots_webhook_allowed_sender_ids_placeholder"
+import { community_bots_webhook_filters_toggle } from "#paraglide/messages/community_bots_webhook_filters_toggle"
+import { community_bots_webhook_loading_triggers } from "#paraglide/messages/community_bots_webhook_loading_triggers"
+import { community_bots_webhook_protect_with_key } from "#paraglide/messages/community_bots_webhook_protect_with_key"
+import { community_bots_webhook_require_mention } from "#paraglide/messages/community_bots_webhook_require_mention"
+import {
+  community_bots_webhook_security_key_label,
+} from "#paraglide/messages/community_bots_webhook_security_key_label"
+import {
+  community_bots_webhook_wechat_machine_note,
+} from "#paraglide/messages/community_bots_webhook_wechat_machine_note"
+import { community_bots_webhook_who_can_reach } from "#paraglide/messages/community_bots_webhook_who_can_reach"
+import {
+  community_bots_webhooks_rotate_external_desc,
+} from "#paraglide/messages/community_bots_webhooks_rotate_external_desc"
+import { home_demo_triggers } from "#paraglide/messages/home_demo_triggers"
+import { legal_privacy_personal_item_name } from "#paraglide/messages/legal_privacy_personal_item_name"
 import { useMemo, type ComponentProps } from "react"
-import * as m from "#paraglide/messages"
 import type { z } from "zod"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import {
-  BOT_WEBHOOK_MAX_PER_BOT,
-  BOT_WEBHOOK_NAME_MAX_LENGTH,
-  BOT_WEBHOOK_PROVIDER_META,
-  BOT_WEBHOOK_SECRET_MAX_LENGTH,
-  BotWebhookCreateSchema,
-  BotWebhookUpdateSchema,
-  defaultBotImAccessPolicy,
-  isFeishuFamilyProvider,
-  type BotImAccessPolicy,
-  type BotTriggerCategory,
-  type BotWebhookCreateInput,
-  type BotWebhookProvider,
-  type BotWebhookSummary,
-  type BotWebhookUpdateInput,
-  type EmailConnectRequest,
+  BOT_WEBHOOK_MAX_PER_BOT, BOT_WEBHOOK_NAME_MAX_LENGTH, BOT_WEBHOOK_PROVIDER_META,
+  BOT_WEBHOOK_SECRET_MAX_LENGTH, BotWebhookCreateSchema, BotWebhookUpdateSchema,
+  defaultBotImAccessPolicy, isFeishuFamilyProvider, type BotImAccessPolicy,
+  type BotTriggerCategory, type BotWebhookCreateInput, type BotWebhookProvider,
+  type BotWebhookSummary, type BotWebhookUpdateInput, type EmailConnectRequest,
 } from "@alook/shared"
 import { ChevronLeft, Play } from "@/components/icons/lucide"
 import { toast } from "sonner"
@@ -44,42 +63,23 @@ import { cn } from "@/lib/utils"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { CommunitySheet } from "../shell/community-sheet"
 import {
-  CopyableWellField,
-  DisclosureToggle,
-  ExternalSecretSaveForm,
-  ImProviderCredentialFields,
-  MonoInputField,
-  SetupStepsList,
-  TRIGGER_CONTROL_CLASS,
-  triggerUrlLabel,
-  WeChatQrStage,
+  CopyableWellField, DisclosureToggle, ExternalSecretSaveForm, ImProviderCredentialFields,
+  MonoInputField, SetupStepsList, TRIGGER_CONTROL_CLASS, triggerUrlLabel, WeChatQrStage,
 } from "./bot-trigger-shared"
 import { ImPairingPanel, ImPairingSection } from "./bot-im-pairing-panel"
 import { BotLocalTriggerCreateCard } from "./bot-local-trigger-create-card"
 import { BotTriggerHistoryPanel } from "./bot-trigger-history-panel"
 import { BotTriggerProviderChooser } from "./bot-trigger-provider-chooser"
 import {
-  BotTriggersListPanel,
-  effectiveWebhookProvider,
-  formatDeliveryError,
+  BotTriggersListPanel, effectiveWebhookProvider, formatDeliveryError,
 } from "./bot-triggers-list-panel"
 import {
-  BotWebhookFilterBadges,
-  BotWebhookFilterFields,
-  createWebhookFilterDraft,
-  isCoalesceDraftDirty,
-  isPayloadFilterDraftDirty,
-  isWebhookFilterDraftDirty,
-  parseEventFilterInput,
-  serializeWebhookFilterDraft,
+  BotWebhookFilterBadges, BotWebhookFilterFields, createWebhookFilterDraft, isCoalesceDraftDirty,
+  isPayloadFilterDraftDirty, isWebhookFilterDraftDirty, parseEventFilterInput, serializeWebhookFilterDraft,
 } from "./bot-webhook-filter-fields"
 import {
-  BotEmailTriggerFields,
-  createEmailTriggerDraft,
-  isEmailTriggerDraftDirty,
-  parseAllowedSendersInput,
-  runEmailConnectSafely,
-  validateEmailTriggerDraft,
+  BotEmailTriggerFields, createEmailTriggerDraft, isEmailTriggerDraftDirty,
+  parseAllowedSendersInput, runEmailConnectSafely, validateEmailTriggerDraft,
 } from "./bot-email-trigger-fields"
 import { WebhookProviderIcon } from "./webhook-provider-icon"
 
@@ -164,7 +164,7 @@ function describeWebhookConfirmAction(
     return "The current link and security key will stop working right away. Update the other app with the new details."
   }
   if ((meta.secretMode === "external" || target.category === "im") && target.hasSigningSecret) {
-    return m.community_bots_webhooks_rotate_external_desc()
+    return community_bots_webhooks_rotate_external_desc()
   }
   return "The current link will stop working right away. Update the other app with the new link."
 }
@@ -238,7 +238,7 @@ function CredentialsReveal({
         {revealed.signingSecret ? (
           <CopyableWellField
             id="bot-webhook-secret"
-            label="Security key"
+            label={community_bots_webhook_security_key_label()}
             value={revealed.signingSecret}
             testId={tid.botWebhookSecretValue}
           />
@@ -290,7 +290,7 @@ function CredentialsReveal({
           className={control}
           onClick={() => onRequestDone(hasOneTimeSecret)}
         >
-          Done
+          {common_action_done()}
         </Button>
       </div>
     </section>
@@ -348,7 +348,7 @@ function WeChatQrPanel({
           <h3 className="text-base font-medium">{webhook.name}</h3>
         </div>
         <p className="text-xs leading-5 text-muted-foreground">
-          Runs while {machineLabel} is online. Works in 1:1 WeChat direct chats.
+          {community_bots_webhook_wechat_machine_note({ machine: machineLabel })}
         </p>
       </div>
 
@@ -626,7 +626,7 @@ function TriggerForm({
       </div>
 
       <div className="space-y-2">
-        <Label htmlFor="bot-webhook-name">Name</Label>
+        <Label htmlFor="bot-webhook-name">{legal_privacy_personal_item_name()}</Label>
         <Input
           id="bot-webhook-name"
           data-testid={tid.botWebhookNameInput}
@@ -675,7 +675,7 @@ function TriggerForm({
       ) : meta.secretMode === "optional" ? (
         <div className="space-y-2">
           <Label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 sm:min-h-8">
-            <span>Protect with a key</span>
+            <span>{community_bots_webhook_protect_with_key()}</span>
             <Switch
               data-testid={tid.botWebhookRequireSecret}
               checked={requireSecret}
@@ -720,7 +720,7 @@ function TriggerForm({
           <DisclosureToggle
             open={eventFilterOpen}
             onToggle={() => setEventFilterOpen((open) => !open)}
-            label="Filters & duplicate limits (optional)"
+            label={community_bots_webhook_filters_toggle()}
             testId={tid.botWebhookEventFilterToggle}
           />
           {eventFilterOpen ? (
@@ -739,7 +739,7 @@ function TriggerForm({
       {isIm ? (
         <div className="space-y-4 pt-2">
           <div className="space-y-2">
-            <Label>Who can reach {botName}</Label>
+            <Label>{community_bots_webhook_who_can_reach({ botName })}</Label>
             <RadioGroup
               value={accessPolicy}
               name="im-access-policy"
@@ -799,12 +799,12 @@ function TriggerForm({
                 <DisclosureToggle
                   open={allowedSendersOpen}
                   onToggle={() => setAllowedSendersOpen((open) => !open)}
-                  label="Allow specific accounts now (optional)"
+                  label={community_bots_webhook_allow_accounts_toggle()}
                 />
                 {allowedSendersOpen ? (
                   <div className="space-y-1.5 pt-1">
                     <Label htmlFor="bot-im-allowed-senders" className="text-xs text-muted-foreground">
-                      Allowed sender IDs
+                      {community_bots_webhook_allowed_sender_ids()}
                     </Label>
                     <Textarea
                       id="bot-im-allowed-senders"
@@ -812,12 +812,12 @@ function TriggerForm({
                       rows={2}
                       value={allowedSendersText}
                       onChange={(event) => setAllowedSendersText(event.target.value)}
-                      placeholder="One sender ID per line, or leave empty"
+                      placeholder={community_bots_webhook_allowed_sender_ids_placeholder()}
                       disabled={pending}
                       className="font-mono text-xs"
                     />
                     <p className="text-xs leading-5 text-muted-foreground">
-                      Enter account IDs you already know, or leave blank to verify with a 6-digit code next.
+                      {community_bots_webhook_allowed_sender_ids_hint()}
                     </p>
                   </div>
                 ) : null}
@@ -827,7 +827,7 @@ function TriggerForm({
 
           {meta.supportsGroups ? (
             <Label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 sm:min-h-8">
-              <span>Only respond when @mentioned in groups</span>
+              <span>{community_bots_webhook_require_mention()}</span>
               <Switch
                 data-testid={tid.botImRequireMention}
                 checked={requireMentionInGroups}
@@ -847,7 +847,7 @@ function TriggerForm({
 
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" className={control} onClick={() => requestLeave("cancel")} disabled={pending}>
-          Cancel
+          {common_action_cancel()}
         </Button>
         <Button
           type="submit"
@@ -1050,7 +1050,7 @@ function BotWebhooksSheetContent({
           }
           onOpenChange(next)
         }}
-        title="Triggers"
+        title={home_demo_triggers()}
         description={
           <span className="flex min-w-0 items-center gap-2">
             <AgentAvatar name={bot.name} avatarUrl={bot.image} seed={bot.id} size={24} />
@@ -1234,7 +1234,7 @@ function BotWebhooksSheetContent({
             ) : null}
 
             {webhooksApi.isPending && !webhooksApi.data ? (
-              <div className="space-y-4" aria-label="Loading triggers" role="status">
+              <div className="space-y-4" aria-label={community_bots_webhook_loading_triggers()} role="status">
                 {[0, 1].map((index) => (
                   <div key={index} className="space-y-2 py-3">
                     <Skeleton className="h-5 w-40" />

@@ -1,6 +1,28 @@
 "use client"
 
-import * as m from "#paraglide/messages"
+import { community_bots_webhook_add_rule } from "#paraglide/messages/community_bots_webhook_add_rule"
+import {
+  community_bots_webhook_comma_newline_hint,
+} from "#paraglide/messages/community_bots_webhook_comma_newline_hint"
+import { community_bots_webhook_cooldown_badge } from "#paraglide/messages/community_bots_webhook_cooldown_badge"
+import { community_bots_webhook_cooldown_disabled } from "#paraglide/messages/community_bots_webhook_cooldown_disabled"
+import { community_bots_webhook_cooldown_label } from "#paraglide/messages/community_bots_webhook_cooldown_label"
+import { community_bots_webhook_duplicates_hint } from "#paraglide/messages/community_bots_webhook_duplicates_hint"
+import { community_bots_webhook_events_label } from "#paraglide/messages/community_bots_webhook_events_label"
+import {
+  community_bots_webhook_events_placeholder,
+} from "#paraglide/messages/community_bots_webhook_events_placeholder"
+import { community_bots_webhook_field_name } from "#paraglide/messages/community_bots_webhook_field_name"
+import { community_bots_webhook_group_by_label } from "#paraglide/messages/community_bots_webhook_group_by_label"
+import { community_bots_webhook_limit_duplicates } from "#paraglide/messages/community_bots_webhook_limit_duplicates"
+import { community_bots_webhook_match_all } from "#paraglide/messages/community_bots_webhook_match_all"
+import { community_bots_webhook_match_any } from "#paraglide/messages/community_bots_webhook_match_any"
+import { community_bots_webhook_match_mode_label } from "#paraglide/messages/community_bots_webhook_match_mode_label"
+import { community_bots_webhook_match_rules_hint } from "#paraglide/messages/community_bots_webhook_match_rules_hint"
+import {
+  community_bots_webhook_match_rules_label,
+} from "#paraglide/messages/community_bots_webhook_match_rules_label"
+import { community_bots_webhook_rules_limit } from "#paraglide/messages/community_bots_webhook_rules_limit"
 import { useId } from "react"
 import {
   BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC,
@@ -223,7 +245,9 @@ export function BotWebhookFilterBadges({
         </Badge>
       ) : null}
       {webhook.coalesce ? (
-        <Badge variant="secondary" className="max-w-full truncate font-normal">{webhook.coalesce.windowSec}s cooldown</Badge>
+        <Badge variant="secondary" className="max-w-full truncate font-normal">
+          {community_bots_webhook_cooldown_badge({ seconds: webhook.coalesce.windowSec })}
+        </Badge>
       ) : null}
     </div>
   )
@@ -266,7 +290,7 @@ function PayloadRuleRow({
     <div data-testid={tid.botWebhookPayloadFilterRule(index)} className="space-y-2 rounded-lg border border-border/70 bg-muted/25 p-2.5">
       <div className="space-y-1">
         <Label htmlFor={pathInputId} className="text-xs text-muted-foreground">
-          {m.community_bots_webhook_field_name()}
+          {community_bots_webhook_field_name()}
         </Label>
         <div className="flex items-center gap-1.5">
           <Input
@@ -320,11 +344,13 @@ function PayloadRuleRow({
                 rows={2}
                 value={rule.value}
                 onChange={(e) => onUpdate({ value: e.target.value })}
-                placeholder="failure, timed_out"
+                placeholder={community_bots_webhook_events_placeholder()}
                 disabled={disabled}
                 className="min-h-11 resize-none font-mono text-xs sm:min-h-12"
               />
-              <p className="text-xs leading-4 text-muted-foreground">Comma or newline separated</p>
+              <p className="text-xs leading-4 text-muted-foreground">
+                {community_bots_webhook_comma_newline_hint()}
+              </p>
             </div>
           ) : (
             <Input
@@ -366,7 +392,9 @@ export function BotWebhookFilterFields({
   return (
     <div className="space-y-7 pt-1">
       <div className="space-y-1.5">
-        <Label htmlFor="bot-webhook-event-filter" className="text-xs text-muted-foreground">Events to allow</Label>
+        <Label htmlFor="bot-webhook-event-filter" className="text-xs text-muted-foreground">
+          {community_bots_webhook_events_label()}
+        </Label>
         <Textarea
           {...MONO_FIELD_PROPS}
           id="bot-webhook-event-filter" data-testid={tid.botWebhookEventFilterInput} rows={2}
@@ -384,14 +412,39 @@ export function BotWebhookFilterFields({
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-baseline gap-2">
-            <span className="text-xs font-medium text-foreground">Match rules</span>
-            {ruleCount > 0 ? <span className="text-xs tabular-nums text-muted-foreground">{ruleCount} / {BOT_WEBHOOK_PAYLOAD_FILTER_MAX_RULES}</span> : null}
+            <span className="text-xs font-medium text-foreground">
+              {community_bots_webhook_match_rules_label()}
+            </span>
+            {ruleCount > 0 ? (
+              <span className="text-xs tabular-nums text-muted-foreground">
+                {ruleCount} / {BOT_WEBHOOK_PAYLOAD_FILTER_MAX_RULES}
+              </span>
+            ) : null}
           </div>
           {ruleCount > 0 ? (
-            <Tabs value={draft.payloadMatch} onValueChange={(v) => { if (v === "all" || v === "any") onChange({ ...draft, payloadMatch: v }) }}>
-              <TabsList aria-label="Match rule mode" className="w-fit">
-                <TabsTrigger value="all" disabled={disabled} data-testid={tid.botWebhookPayloadFilterMatch("all")} className="text-xs">All rules</TabsTrigger>
-                <TabsTrigger value="any" disabled={disabled} data-testid={tid.botWebhookPayloadFilterMatch("any")} className="text-xs">Any rule</TabsTrigger>
+            <Tabs
+              value={draft.payloadMatch}
+              onValueChange={(v) => {
+                if (v === "all" || v === "any") onChange({ ...draft, payloadMatch: v })
+              }}
+            >
+              <TabsList aria-label={community_bots_webhook_match_mode_label()} className="w-fit">
+                <TabsTrigger
+                  value="all"
+                  disabled={disabled}
+                  data-testid={tid.botWebhookPayloadFilterMatch("all")}
+                  className="text-xs"
+                >
+                  {community_bots_webhook_match_all()}
+                </TabsTrigger>
+                <TabsTrigger
+                  value="any"
+                  disabled={disabled}
+                  data-testid={tid.botWebhookPayloadFilterMatch("any")}
+                  className="text-xs"
+                >
+                  {community_bots_webhook_match_any()}
+                </TabsTrigger>
               </TabsList>
             </Tabs>
           ) : null}
@@ -399,8 +452,7 @@ export function BotWebhookFilterFields({
 
         {ruleCount === 0 ? (
           <p className="text-xs leading-5 text-muted-foreground">
-            Use this when an app sends too many alerts and you only want your bot to respond to specific ones
-            (like failed builds). Ask your bot to fill in field names if you&apos;re not sure.
+            {community_bots_webhook_match_rules_hint()}
           </p>
         ) : (
           <div className="space-y-2.5">
@@ -427,26 +479,40 @@ export function BotWebhookFilterFields({
               onChange({ ...draft, payloadRules: [...draft.payloadRules, { id, path: "", op: "eq", value: "", existsValue: true }] })
             }}
           >
-            <Plus className="size-3.5" aria-hidden />Add rule
+            <Plus className="size-3.5" aria-hidden />
+            <span>{community_bots_webhook_add_rule()}</span>
           </Button>
           {atMaxRules ? (
-            <span className="text-xs text-muted-foreground">Limit reached ({BOT_WEBHOOK_PAYLOAD_FILTER_MAX_RULES}/{BOT_WEBHOOK_PAYLOAD_FILTER_MAX_RULES})</span>
+            <span className="text-xs text-muted-foreground">
+              {community_bots_webhook_rules_limit({ max: BOT_WEBHOOK_PAYLOAD_FILTER_MAX_RULES })}
+            </span>
           ) : null}
         </div>
       </div>
 
       <div className="space-y-2.5">
-        <span className="block text-xs font-medium text-foreground">Limit duplicate alerts</span>
+        <span className="block text-xs font-medium text-foreground">
+          {community_bots_webhook_limit_duplicates()}
+        </span>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-[8.5rem_minmax(0,1fr)]">
           <div className="space-y-1.5">
-            <Label htmlFor={`${idPrefix}-coalesce-sec`} className="text-xs text-muted-foreground">Cooldown (sec)</Label>
+            <Label htmlFor={`${idPrefix}-coalesce-sec`} className="text-xs text-muted-foreground">
+              {community_bots_webhook_cooldown_label()}
+            </Label>
             <Input
-              id={`${idPrefix}-coalesce-sec`} data-testid={tid.botWebhookCoalesceWindow}
-              type="number" inputMode="numeric" step={1}
-              min={BOT_WEBHOOK_COALESCE_MIN_WINDOW_SEC} max={BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC}
-              value={draft.coalesceWindowSec} onChange={(e) => onChange({ ...draft, coalesceWindowSec: e.target.value })}
-              placeholder="Disabled" aria-invalid={Boolean(windowError || missingWindowForKeyPath)}
-              disabled={disabled} className={`${control} font-mono text-xs tabular-nums`}
+              id={`${idPrefix}-coalesce-sec`}
+              data-testid={tid.botWebhookCoalesceWindow}
+              type="number"
+              inputMode="numeric"
+              step={1}
+              min={BOT_WEBHOOK_COALESCE_MIN_WINDOW_SEC}
+              max={BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC}
+              value={draft.coalesceWindowSec}
+              onChange={(e) => onChange({ ...draft, coalesceWindowSec: e.target.value })}
+              placeholder={community_bots_webhook_cooldown_disabled()}
+              aria-invalid={Boolean(windowError || missingWindowForKeyPath)}
+              disabled={disabled}
+              className={`${control} font-mono text-xs tabular-nums`}
             />
             {windowError || missingWindowForKeyPath ? (
               <p role="alert" className="text-xs leading-4 text-destructive">
@@ -456,7 +522,9 @@ export function BotWebhookFilterFields({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor={`${idPrefix}-coalesce-key`} className="text-xs text-muted-foreground">Group by field (optional)</Label>
+            <Label htmlFor={`${idPrefix}-coalesce-key`} className="text-xs text-muted-foreground">
+              {community_bots_webhook_group_by_label()}
+            </Label>
             <Input
               {...MONO_FIELD_PROPS}
               id={`${idPrefix}-coalesce-key`} data-testid={tid.botWebhookCoalesceKeyPath}
@@ -468,8 +536,7 @@ export function BotWebhookFilterFields({
           </div>
         </div>
         <p className="text-xs leading-5 text-muted-foreground">
-          Notifies your bot on the first alert, then skips repeats during the cooldown. Leave Group by field blank to
-          group repeats by event type, or pick a field to group per item (like one alert per issue).
+          {community_bots_webhook_duplicates_hint()}
         </p>
       </div>
     </div>

@@ -1,5 +1,13 @@
 "use client"
 
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { community_bots_trigger_categories_label } from "#paraglide/messages/community_bots_trigger_categories_label"
+import { community_bots_trigger_connected } from "#paraglide/messages/community_bots_trigger_connected"
+import { community_bots_trigger_connection_error } from "#paraglide/messages/community_bots_trigger_connection_error"
+import { community_bots_trigger_history } from "#paraglide/messages/community_bots_trigger_history"
+import { community_bots_trigger_history_error } from "#paraglide/messages/community_bots_trigger_history_error"
+import { community_bots_trigger_history_loading } from "#paraglide/messages/community_bots_trigger_history_loading"
+import { community_bots_trigger_sender_allowed } from "#paraglide/messages/community_bots_trigger_sender_allowed"
 import type { ReactNode } from "react"
 import {
   BOT_WEBHOOK_MAX_PER_BOT,
@@ -181,7 +189,11 @@ function triggerSubtitle(webhook: BotTriggerDisplayItem): string {
 function TriggerStatusBadge({ webhook }: { webhook: BotTriggerDisplayItem }) {
   if (webhook.connectionStatus === "connected") {
     return webhook.category === "im" || webhook.category === "email" ? (
-      <span aria-label="Connected" title="Connected" className="inline-block size-2 shrink-0 rounded-full bg-status-online" />
+      <span
+        aria-label={community_bots_trigger_connected()}
+        title={community_bots_trigger_connected()}
+        className="inline-block size-2 shrink-0 rounded-full bg-status-online"
+      />
     ) : null
   }
   const badge = CONNECTION_STATUS_BADGE[webhook.connectionStatus]
@@ -237,15 +249,15 @@ export function BotTriggerHistoryList<T extends BotTriggerDisplayItem = BotWebho
         </IconButton>
       </div>
       {isLoading ? (
-        <div className="space-y-2" aria-label="Loading trigger history" role="status">
+        <div className="space-y-2" aria-label={community_bots_trigger_history_loading()} role="status">
           <Skeleton className="h-10 w-full" />
           <Skeleton className="h-10 w-full" />
         </div>
       ) : isError ? (
         <div className="flex items-center justify-between gap-2 text-xs text-destructive">
-          <span>Could not load trigger history.</span>
+          <span>{community_bots_trigger_history_error()}</span>
           <Button type="button" variant="ghost" size="sm" className="h-7" onClick={() => { onRefresh?.() }}>
-            Retry
+            {common_action_retry()}
           </Button>
         </div>
       ) : deliveries.length === 0 ? (
@@ -329,7 +341,9 @@ export function BotTriggerHistoryList<T extends BotTriggerDisplayItem = BotWebho
                         {allowingThis ? "Allowing…" : "Allow"}
                       </Button>
                     ) : alreadyAllowed ? (
-                      <span className="shrink-0 text-xs text-status-online">Allowed</span>
+                      <span className="shrink-0 text-xs text-status-online">
+                        {community_bots_trigger_sender_allowed()}
+                      </span>
                     ) : null}
                   </div>
                 ) : null}
@@ -428,7 +442,7 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
       <Tabs value={activeTab} onValueChange={(value) => actions?.onTabChange?.(value as BotTriggerCategory)}>
         <TabsList
           scrollable
-          aria-label="Trigger categories"
+          aria-label={community_bots_trigger_categories_label()}
           className="min-w-full sm:min-w-0 sm:w-fit max-sm:justify-between max-sm:gap-0"
         >
           {categoryTabs.map(([value, label, count, noun]) => (
@@ -532,7 +546,7 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
                       {renderFilterBadges?.(webhook)}
                       {webhook.connectionStatus === "error" && webhook.daemonLastError ? (
                         <p className="text-xs leading-5 text-destructive">
-                          Connection error — edit or reconnect to fix it.
+                          {community_bots_trigger_connection_error()}
                         </p>
                       ) : null}
                     </div>
@@ -567,8 +581,11 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
                       aria-expanded={historyExpanded}
                       onClick={() => actions?.onToggleDeliveries?.(webhook.id)}
                     >
-                      <ChevronDown aria-hidden className={cn("size-3.5 transition-transform duration-150", historyExpanded && "rotate-180")} />
-                      History
+                      <ChevronDown
+                        aria-hidden
+                        className={cn("size-3.5 transition-transform duration-150", historyExpanded && "rotate-180")}
+                      />
+                      <span>{community_bots_trigger_history()}</span>
                     </Button>
                     <div className="ml-auto flex shrink-0 items-center gap-0.5">
                       <TriggerRowIconAction tooltip="Edit" ariaLabel={`Edit ${webhook.name}`} testId={tid.botWebhookEdit(webhook.id)} icon={Pencil} onClick={() => actions?.onEdit?.(webhook)} />

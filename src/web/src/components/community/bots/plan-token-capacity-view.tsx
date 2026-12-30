@@ -1,5 +1,24 @@
 "use client"
 
+import { community_bots_plan_capacity_avg_legend } from "#paraglide/messages/community_bots_plan_capacity_avg_legend"
+import { community_bots_plan_capacity_based_on } from "#paraglide/messages/community_bots_plan_capacity_based_on"
+import { community_bots_plan_capacity_collecting } from "#paraglide/messages/community_bots_plan_capacity_collecting"
+import {
+  community_bots_plan_capacity_compare_agents,
+} from "#paraglide/messages/community_bots_plan_capacity_compare_agents"
+import { community_bots_plan_capacity_comparing } from "#paraglide/messages/community_bots_plan_capacity_comparing"
+import {
+  community_bots_plan_capacity_partial_price,
+} from "#paraglide/messages/community_bots_plan_capacity_partial_price"
+import {
+  community_bots_plan_capacity_point_detail,
+} from "#paraglide/messages/community_bots_plan_capacity_point_detail"
+import {
+  community_bots_plan_capacity_pricing_unavailable,
+} from "#paraglide/messages/community_bots_plan_capacity_pricing_unavailable"
+import { community_bots_plan_capacity_subtitle } from "#paraglide/messages/community_bots_plan_capacity_subtitle"
+import { community_bots_plan_capacity_title } from "#paraglide/messages/community_bots_plan_capacity_title"
+import { community_bots_plan_capacity_tooltip } from "#paraglide/messages/community_bots_plan_capacity_tooltip"
 import { useId, useMemo, useState } from "react"
 import { calendarDayKeyDaysAgo, formatEstimatedUsd } from "@alook/shared"
 import { InfoIcon } from "@/components/icons/lucide"
@@ -253,11 +272,16 @@ function PlanCapacityNonReadyPanel({ estimates, tones }: { estimates: readonly P
                   {progressPct > 0 && <div className={cn("h-full rounded-full opacity-65", tone.dotBg)} style={{ width: `${progressPct}%` }} />}
                 </div>
                 <span className="text-xs text-muted-foreground">
-                  Collecting data · {formatCollectingPct(est.totalQuotaDeltaPct)} of {MIN_QUOTA_DELTA_PCT}% usage needed
+                  {community_bots_plan_capacity_collecting({
+                    pct: formatCollectingPct(est.totalQuotaDeltaPct),
+                    minPct: MIN_QUOTA_DELTA_PCT,
+                  })}
                 </span>
               </div>
             ) : (
-              <span className="text-xs text-muted-foreground">Pricing unavailable for the recorded models in this window.</span>
+              <span className="text-xs text-muted-foreground">
+                {community_bots_plan_capacity_pricing_unavailable()}
+              </span>
             )}
           </div>
         )
@@ -291,26 +315,37 @@ function PlanCapacityReadout({ readyEstimates, activeEntry }: { readyEstimates: 
               <span key={series.estimate.key} className="contents">
                 <span aria-hidden="true">·</span>
                 <span className="font-mono font-medium tabular-nums text-foreground">{usdLabel}</span>
-                <span className="tabular-nums">({formatEstimatedUsd(plotted.point.spentUsd!)}{partial} for {pctLabel} of limit)</span>
+                <span className="tabular-nums">
+                  {community_bots_plan_capacity_point_detail({
+                    spent: formatEstimatedUsd(plotted.point.spentUsd!),
+                    partial,
+                    pct: pctLabel,
+                  })}
+                </span>
               </span>
             )
           })}
         </div>
       ) : isMulti ? (
         <>
-          <span className="tabular-nums">Comparing {readyEstimates.length} agents · Hover or tap a day</span>
-          <DashedLegend label="30d avg" />
+          <span className="tabular-nums">
+            {community_bots_plan_capacity_comparing({ count: readyEstimates.length })}
+          </span>
+          <DashedLegend label={community_bots_plan_capacity_avg_legend()} />
         </>
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <span className="tabular-nums">
-              Based on {single.matchedDays}d · {Math.round(single.totalQuotaDeltaPct)}% of plan limit
+              {community_bots_plan_capacity_based_on({
+                days: single.matchedDays,
+                pct: Math.round(single.totalQuotaDeltaPct),
+              })}
             </span>
             {single.costCoverage === "partial" && (
               <>
                 <span aria-hidden="true">·</span>
-                <span>Some models have no price data</span>
+                <span>{community_bots_plan_capacity_partial_price()}</span>
               </>
             )}
           </div>
@@ -537,9 +572,11 @@ export function PlanTokenCapacityCard({
     <Card data-shell="cassette" data-testid={tid.botPlanCapacity} className="flex flex-col gap-3 p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h2 className="text-balance text-base font-semibold leading-snug tracking-tight text-foreground">Plan capacity</h2>
+          <h2 className="text-balance text-base font-semibold leading-snug tracking-tight text-foreground">
+            {community_bots_plan_capacity_title()}
+          </h2>
           <span className="text-xs text-muted-foreground">
-            What a full plan cycle would cost at pay-as-you-go rates (30-day avg)
+            {community_bots_plan_capacity_subtitle()}
           </span>
         </div>
         <TooltipProvider delay={120}>
@@ -548,14 +585,18 @@ export function PlanTokenCapacityCard({
               <InfoIcon aria-hidden="true" className="size-3.5" />
             </TooltipTrigger>
             <TooltipContent side="top" sideOffset={6} className="max-w-72 text-xs">
-              Compares your plan&apos;s full usage limit to pay-as-you-go AI prices using your last 30 days — not
-              what you actually pay.
+              {community_bots_plan_capacity_tooltip()}
             </TooltipContent>
           </Tooltip>
         </TooltipProvider>
       </div>
 
-      <div role="group" aria-label="Compare agents" data-testid={tid.botPlanCapacitySwitcher} className="flex min-w-0 flex-wrap items-center gap-2">
+      <div
+        role="group"
+        aria-label={community_bots_plan_capacity_compare_agents()}
+        data-testid={tid.botPlanCapacitySwitcher}
+        className="flex min-w-0 flex-wrap items-center gap-2"
+      >
         {computed.map((est) => {
           const isSelected = selectedSet.has(est.key)
           const tone = tones.get(est.key) ?? SERIES_TONES[0]!

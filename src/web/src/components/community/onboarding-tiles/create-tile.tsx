@@ -1,5 +1,8 @@
 "use client"
 
+import { community_onboarding_create_tile_alt } from "#paraglide/messages/community_onboarding_create_tile_alt"
+import { community_onboarding_create_tile_hello } from "#paraglide/messages/community_onboarding_create_tile_hello"
+import { home_demo_alli_name } from "#paraglide/messages/home_demo_alli_name"
 import { cn } from "@/lib/utils"
 import { TileAvatar, TileSvg } from "./tile-primitives"
 import styles from "./onboarding-tiles.module.css"
@@ -8,7 +11,7 @@ export function CreateTile({ idPrefix = "ot-create" }: { idPrefix?: string }) {
   return (
     <TileSvg
       idPrefix={idPrefix}
-      label="Create a bot and start chatting with it right away."
+      label={community_onboarding_create_tile_alt()}
     >
       {(id) => (
         <>
@@ -34,13 +37,13 @@ export function CreateTile({ idPrefix = "ot-create" }: { idPrefix?: string }) {
 
           <g data-ot-anim="" className={styles.crMessage}>
             <text x="82" y="60" fontSize="15" fontWeight="600" className={styles.ink}>
-              Alli
+              {home_demo_alli_name()}
             </text>
             <text x="112" y="60" fontSize="12" className={styles.mutedInk}>
               now
             </text>
             <text x="82" y="80" fontSize="15" className={styles.ink}>
-              Hello World
+              {community_onboarding_create_tile_hello()}
             </text>
           </g>
         </>

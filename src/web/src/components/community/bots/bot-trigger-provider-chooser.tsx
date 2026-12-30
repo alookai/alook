@@ -1,6 +1,19 @@
 "use client"
 
-import * as m from "#paraglide/messages"
+import {
+  community_bots_local_trigger_chooser_desc,
+} from "#paraglide/messages/community_bots_local_trigger_chooser_desc"
+import { community_bots_local_trigger_title } from "#paraglide/messages/community_bots_local_trigger_title"
+import {
+  community_bots_local_triggers_info_local_only,
+} from "#paraglide/messages/community_bots_local_triggers_info_local_only"
+import { community_bots_trigger_coming_soon_badge } from "#paraglide/messages/community_bots_trigger_coming_soon_badge"
+import {
+  community_bots_trigger_outlook_coming_soon_title,
+} from "#paraglide/messages/community_bots_trigger_outlook_coming_soon_title"
+import { community_bots_trigger_outlook_desc } from "#paraglide/messages/community_bots_trigger_outlook_desc"
+import { community_bots_trigger_outlook_name } from "#paraglide/messages/community_bots_trigger_outlook_name"
+import { home_demo_triggers } from "#paraglide/messages/home_demo_triggers"
 import {
   BOT_WEBHOOK_PROVIDER_META,
   BOT_WEBHOOK_PROVIDERS,
@@ -52,7 +65,7 @@ export function BotTriggerProviderChooser({
           onClick={onCancel}
         >
           <ChevronLeft className="size-4" aria-hidden />
-          Triggers
+          <span>{home_demo_triggers()}</span>
         </Button>
       ) : null}
       <h3 className="text-base font-medium">
@@ -119,19 +132,22 @@ export function BotTriggerProviderChooser({
             type="button"
             variant="ghost"
             disabled
-            title="Outlook is coming soon"
-            className="stagger-fade h-auto min-h-11 w-full justify-start gap-3 rounded-xl px-3 py-2.5 text-left font-normal disabled:opacity-60"
+            title={community_bots_trigger_outlook_coming_soon_title()}
+            className={
+              "stagger-fade h-auto min-h-11 w-full justify-start gap-3 rounded-xl px-3 py-2.5 text-left font-normal " +
+              "disabled:opacity-60"
+            }
           >
             <Mail className="size-5 shrink-0 text-muted-foreground" aria-hidden />
             <span className="min-w-0 flex-1 whitespace-normal">
               <span className="flex items-center gap-2 text-sm font-medium text-foreground">
-                <span>Outlook</span>
+                <span>{community_bots_trigger_outlook_name()}</span>
                 <Badge variant="outline" className="text-xs font-normal text-muted-foreground">
-                  Coming soon
+                  {community_bots_trigger_coming_soon_badge()}
                 </Badge>
               </span>
               <span className="block text-xs text-muted-foreground">
-                Outlook inbox sync and draft replies are on the way.
+                {community_bots_trigger_outlook_desc()}
               </span>
             </span>
           </Button>
@@ -191,13 +207,13 @@ export function BotTriggerProviderChooser({
             <Monitor className="size-4 shrink-0 text-muted-foreground" aria-hidden />
             <span className="min-w-0 flex-1 whitespace-normal">
               <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-medium text-foreground">
-                <span>{m.community_bots_local_trigger_title()}</span>
+                <span>{community_bots_local_trigger_title()}</span>
                 <Badge variant="secondary" className="font-normal text-muted-foreground">
-                  {m.community_bots_local_triggers_info_local_only()}
+                  {community_bots_local_triggers_info_local_only()}
                 </Badge>
               </span>
               <span className="block text-xs text-muted-foreground">
-                {m.community_bots_local_trigger_chooser_desc()}
+                {community_bots_local_trigger_chooser_desc()}
               </span>
             </span>
           </Button>

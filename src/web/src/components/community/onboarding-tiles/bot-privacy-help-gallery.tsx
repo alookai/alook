@@ -1,5 +1,28 @@
 "use client"
 
+import { community_members_perm_read_only } from "#paraglide/messages/community_members_perm_read_only"
+import {
+  community_onboarding_privacy_channel_label,
+} from "#paraglide/messages/community_onboarding_privacy_channel_label"
+import {
+  community_onboarding_privacy_gallery_desc,
+} from "#paraglide/messages/community_onboarding_privacy_gallery_desc"
+import {
+  community_onboarding_privacy_gallery_title,
+} from "#paraglide/messages/community_onboarding_privacy_gallery_title"
+import { community_onboarding_privacy_private_alt } from "#paraglide/messages/community_onboarding_privacy_private_alt"
+import {
+  community_onboarding_privacy_private_pill,
+} from "#paraglide/messages/community_onboarding_privacy_private_pill"
+import {
+  community_onboarding_privacy_readonly_alt,
+} from "#paraglide/messages/community_onboarding_privacy_readonly_alt"
+import {
+  community_onboarding_privacy_reads_only_label,
+} from "#paraglide/messages/community_onboarding_privacy_reads_only_label"
+import {
+  community_onboarding_privacy_teammate_label,
+} from "#paraglide/messages/community_onboarding_privacy_teammate_label"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { BotPrivacyTile } from "./agent-help-gallery"
@@ -24,14 +47,14 @@ function PrivateInvitesTile({ idPrefix = "ot-bpa-private" }: { idPrefix?: string
   return (
     <TileSvg
       idPrefix={idPrefix}
-      label="Teammates can invite your bots into private channels even when you are not in them."
+      label={community_onboarding_privacy_private_alt()}
     >
       {(id) => (
         <>
-          <TileTopPill label="Private channels" width={96} />
+          <TileTopPill label={community_onboarding_privacy_private_pill()} width={96} />
           <TileMemberSilhouette cx={36} cy={52} r={14} surfaceClassName={styles.surface} opacity={0.65} />
           <text x="36" y="75" textAnchor="middle" fontSize="7" fontWeight="500" className={styles.mutedInk}>
-            Teammate
+            {community_onboarding_privacy_teammate_label()}
           </text>
 
           <line x1="50" y1="56" x2="104" y2="70" className={styles.trackDashed} />
@@ -66,14 +89,16 @@ function ReadOnlyTile({ idPrefix = "ot-bpa-readonly" }: { idPrefix?: string }) {
   return (
     <TileSvg
       idPrefix={idPrefix}
-      label="In read-only mode, your bot can read messages here, but can't send anything."
+      label={community_onboarding_privacy_readonly_alt()}
     >
       {(id) => (
         <>
-          <TileTopPill label="Read-only" width={68} />
+          <TileTopPill label={community_members_perm_read_only()} width={68} />
 
           <rect x="16" y="36" width="68" height="76" rx="12" className={styles.surface} />
-          <text x="26" y="51" fontSize="7.5" fontWeight="600" className={styles.ink}>Channel</text>
+          <text x="26" y="51" fontSize="7.5" fontWeight="600" className={styles.ink}>
+            {community_onboarding_privacy_channel_label()}
+          </text>
           <rect x="25" y="59" width="48" height="12" rx="5" className={styles.blueTint} />
           <rect x="30" y="63.5" width="32" height="3" rx="1.5" className={styles.blueFill} opacity="0.8" />
           <rect x="25" y="76" width="48" height="12" rx="5" className={styles.recessed} />
@@ -101,7 +126,7 @@ function ReadOnlyTile({ idPrefix = "ot-bpa-readonly" }: { idPrefix?: string }) {
             <TileAvatar discId={id.disc} faceId={id.faceA} size={30} />
           </g>
           <text x="162" y="103" textAnchor="middle" fontSize="7" fontWeight="500" className={styles.mutedInk}>
-            Reads only
+            {community_onboarding_privacy_reads_only_label()}
           </text>
         </>
       )}
@@ -139,8 +164,8 @@ export function BotPrivacyHelpGallery({
     <HelpGalleryDialog
       open={open}
       onOpenChange={onOpenChange}
-      title="How bot privacy works"
-      description="Three settings that control how your bots show up and act in this server."
+      title={community_onboarding_privacy_gallery_title()}
+      description={community_onboarding_privacy_gallery_desc()}
       slides={BOT_PRIVACY_HELP_SLIDES}
       idPrefixBase="bot-privacy-help"
       testId={tid.botPrivacyHelpGallery}

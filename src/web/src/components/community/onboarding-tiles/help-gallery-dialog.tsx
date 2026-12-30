@@ -1,5 +1,10 @@
 "use client"
 
+import { common_action_done } from "#paraglide/messages/common_action_done"
+import { common_action_next } from "#paraglide/messages/common_action_next"
+import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
+import { community_onboarding_gallery_previous } from "#paraglide/messages/community_onboarding_gallery_previous"
+import { community_onboarding_gallery_slides } from "#paraglide/messages/community_onboarding_gallery_slides"
 import { useState, type ComponentType, type KeyboardEvent } from "react"
 
 import { ChevronLeft, ChevronRight, X } from "@/components/icons/lucide"
@@ -80,7 +85,7 @@ export function HelpGalleryDialog({
     <Button
       variant="ghost"
       size="icon-sm"
-      aria-label="Close"
+      aria-label={community_bots_tasks_close_tooltip()}
       className="-mr-1 shrink-0 text-muted-foreground hover:text-foreground"
     />
   )
@@ -107,7 +112,7 @@ export function HelpGalleryDialog({
                 <DialogClose render={<TooltipTrigger render={closeButton} />}>
                   <X className="size-4" />
                 </DialogClose>
-                <TooltipContent>Close</TooltipContent>
+                <TooltipContent>{community_bots_tasks_close_tooltip()}</TooltipContent>
               </Tooltip>
             ) : (
               <DialogClose render={closeButton}>
@@ -146,8 +151,8 @@ export function HelpGalleryDialog({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                aria-label="Previous"
-                tooltip="Previous"
+                aria-label={community_onboarding_gallery_previous()}
+                tooltip={community_onboarding_gallery_previous()}
                 onClick={() => step(-1)}
                 disabled={isFirst}
                 className="shrink-0 text-muted-foreground hover:text-foreground"
@@ -155,7 +160,11 @@ export function HelpGalleryDialog({
                 <ChevronLeft className="size-5" />
               </IconButton>
 
-              <div role="group" aria-label="Slides" className="flex items-center gap-5 sm:gap-3">
+              <div
+                role="group"
+                aria-label={community_onboarding_gallery_slides()}
+                className="flex items-center gap-5 sm:gap-3"
+              >
                 {slides.map((entry, idx) => {
                   const active = idx === safeIndex
                   return (
@@ -183,7 +192,7 @@ export function HelpGalleryDialog({
                   onClick={() => onOpenChange(false)}
                   className="shrink-0"
                 >
-                  Done
+                  {common_action_done()}
                 </Button>
               ) : (
                 <Button
@@ -193,7 +202,7 @@ export function HelpGalleryDialog({
                   onClick={() => step(1)}
                   className="shrink-0 gap-1"
                 >
-                  Next
+                  <span>{common_action_next()}</span>
                   <ChevronRight className="size-4" aria-hidden="true" />
                 </Button>
               )}

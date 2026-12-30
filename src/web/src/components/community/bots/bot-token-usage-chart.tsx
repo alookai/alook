@@ -1,5 +1,16 @@
 "use client"
 
+import { common_action_next } from "#paraglide/messages/common_action_next"
+import { community_bots_token_usage_empty_body } from "#paraglide/messages/community_bots_token_usage_empty_body"
+import { community_bots_token_usage_empty_title } from "#paraglide/messages/community_bots_token_usage_empty_title"
+import { community_bots_token_usage_page } from "#paraglide/messages/community_bots_token_usage_page"
+import { community_bots_token_usage_prev } from "#paraglide/messages/community_bots_token_usage_prev"
+import { community_bots_token_usage_top_subtitle } from "#paraglide/messages/community_bots_token_usage_top_subtitle"
+import { community_bots_token_usage_top_title } from "#paraglide/messages/community_bots_token_usage_top_title"
+import { community_bots_token_usage_total_title } from "#paraglide/messages/community_bots_token_usage_total_title"
+import { community_bots_token_usage_unattributed } from "#paraglide/messages/community_bots_token_usage_unattributed"
+import { tools_cost_usage_col_rank } from "#paraglide/messages/tools_cost_usage_col_rank"
+import { tools_cost_usage_col_share } from "#paraglide/messages/tools_cost_usage_col_share"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useMemo } from "react"
 import { isPresenceOnline } from "@alook/shared"
@@ -109,9 +120,11 @@ export function BotTokenUsagePanel({
         className="flex flex-col items-center justify-center gap-2 p-8 text-center"
       >
         <BarChart3 className="size-5 text-muted-foreground" />
-        <h2 className="text-balance text-base font-semibold text-foreground">No usage yet</h2>
+        <h2 className="text-balance text-base font-semibold text-foreground">
+          {community_bots_token_usage_empty_title()}
+        </h2>
         <p className="max-w-sm text-xs text-muted-foreground">
-          Usage shows up here once your bots start chatting.
+          {community_bots_token_usage_empty_body()}
         </p>
       </Card>
     )
@@ -141,7 +154,7 @@ export function BotTokenUsagePanel({
         <div className="flex items-start justify-between gap-4">
           <div className="flex min-w-0 flex-col gap-0.5">
             <h2 className="text-balance text-base font-semibold leading-snug tracking-tight text-foreground">
-              Total usage
+              {community_bots_token_usage_total_title()}
             </h2>
             <span className="text-xs text-muted-foreground">
               {pluralCount(machines.length, "machine")} · {pluralCount(rollup.supportedBotCount, "bot")}
@@ -183,10 +196,10 @@ export function BotTokenUsagePanel({
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex min-w-0 flex-col gap-0.5">
             <h2 className="text-balance text-base font-semibold leading-snug tracking-tight text-foreground">
-              Top usage
+              {community_bots_token_usage_top_title()}
             </h2>
             <span className="text-xs text-muted-foreground">
-              Last {windowDays} days · Select a row for daily details
+              {community_bots_token_usage_top_subtitle({ days: windowDays })}
             </span>
           </div>
 
@@ -252,9 +265,9 @@ export function BotTokenUsagePanel({
         ) : (
         <div className="flex flex-col">
           <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-4 pb-2 text-xs font-medium text-muted-foreground sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_6.5rem]">
-            <span>Rank</span>
+            <span>{tools_cost_usage_col_rank()}</span>
             <span>{activeBoardMeta.columnLabel}</span>
-            <span className="hidden text-right sm:block">Share</span>
+            <span className="hidden text-right sm:block">{tools_cost_usage_col_share()}</span>
             <span className="text-right">{isBotActiveTimeBoard ? "Active time" : "Tokens"}</span>
           </div>
 
@@ -350,7 +363,9 @@ export function BotTokenUsagePanel({
           </div>
           {(boardTab === "agent" || boardTab === "model") && breakdowns.unattributedTotal > 0 && (
             <p className="mt-3 text-xs text-muted-foreground">
-              {formatCompactTokens(breakdowns.unattributedTotal)} tokens from earlier days have no agent/model breakdown.
+              {community_bots_token_usage_unattributed({
+                tokens: formatCompactTokens(breakdowns.unattributedTotal),
+              })}
             </p>
           )}
         </div>
@@ -359,7 +374,7 @@ export function BotTokenUsagePanel({
         {totalPages > 1 && (
           <div className="flex items-center justify-between gap-2 pt-2">
             <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
-              Page {safePage} / {totalPages}
+              {community_bots_token_usage_page({ page: safePage, total: totalPages })}
               <span className="hidden sm:inline">
                 {" "}· {activeRowsCount} {activeBoardMeta.countUnit}
               </span>
@@ -373,7 +388,7 @@ export function BotTokenUsagePanel({
                 className="min-h-11 gap-1 px-3 text-xs sm:min-h-8 sm:px-2.5"
               >
                 <ChevronLeft className="size-3.5" />
-                Prev
+                <span>{community_bots_token_usage_prev()}</span>
               </Button>
               <Button
                 variant="outline"
@@ -382,7 +397,7 @@ export function BotTokenUsagePanel({
                 onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
                 className="min-h-11 gap-1 px-3 text-xs sm:min-h-8 sm:px-2.5"
               >
-                Next
+                <span>{common_action_next()}</span>
                 <ChevronRight className="size-3.5" />
               </Button>
             </div>
