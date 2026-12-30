@@ -29,10 +29,16 @@ import type { DaemonBotSyncController } from "./daemon-bot-sync.js";
 import type { DiagnosticFsmTrace } from "./daemon-raw-trace.js";
 import type { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
 import type { DaemonTelemetryController } from "./daemon-telemetry.js";
-import type { RunningLivenessReminder } from "./running-liveness-reminder.js";
-import type {
-  CreateDaemonOptions,
-  EmitBotAuditEventFn,
+import { RunningLivenessReminder } from "./running-liveness-reminder.js";
+import {
+  isCustomEndpointConfig,
+  WakeCooldownController,
+} from "./wake-cooldown.js";
+import {
+  deliverToRegisteredAgent,
+  hasLiveOrStartingSession,
+  type CreateDaemonOptions,
+  type EmitBotAuditEventFn,
 } from "./daemon-types.js";
 
 /** How often the daemon rewrites the `daemon status` snapshot file (batch E2). */
@@ -71,6 +77,7 @@ export interface DaemonManagerOptionsDeps {
   resolveAccountEnv?: ResolveAccountEnvFn;
   activeAccountIdFor?: ManagerRuntimeOpts["activeAccountIdFor"];
   onRuntimeError?: ManagerRuntimeOpts["onRuntimeError"];
+  wakeCooldown?: WakeCooldownController;
   sessionFactory: SessionFactory;
   prepareUnreadDelivery: (
     agentId: string,
@@ -273,6 +280,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
         sessionClosing: sessionClosing === true || !ok || interrupted === true,
       });
       if (ok) {
+        deps.wakeCooldown?.observeTurnSuccess(agentId);
         telemetry.observeSuccessfulTurn(deps.getManager()?.agentBackendId(agentId) ?? undefined);
       }
       if (endReason) {
@@ -305,7 +313,20 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     onProviderQuota: telemetry.handleProviderQuota,
     onOpTelemetry: telemetry.recordOpTelemetry,
     ...(deps.activeAccountIdFor ? { activeAccountIdFor: deps.activeAccountIdFor } : {}),
-    ...(deps.onRuntimeError ? { onRuntimeError: deps.onRuntimeError } : {}),
+    ...(deps.onRuntimeError || deps.wakeCooldown
+      ? {
+          onRuntimeError: (info) => {
+            deps.wakeCooldown?.observeRuntimeError(info);
+            deps.onRuntimeError?.(info);
+          },
+        }
+      : {}),
+    ...(deps.wakeCooldown
+      ? {
+          canRunBackgroundWake: (agentId, source) =>
+            deps.wakeCooldown!.canRunBackgroundWake(agentId, source),
+        }
+      : {}),
     onBotAuditEvent: (agentId, event, context) => {
       if (deps.isStopping() || !deps.botSync.hasBot(agentId)) return;
       deps.emitBotAuditEvent(agentId, event, context);
@@ -468,6 +489,7 @@ export function createDaemonRouter(args: {
   e2eePubKey?: string;
   hostFingerprint?: string;
   appendRecentContext: ConstructorParameters<typeof AgentRouter>[0]["appendRecentContext"];
+  wakeCooldown?: WakeCooldownController;
   stopSignal?: AbortSignal;
   log: Logger;
 }): AgentRouter {
@@ -495,6 +517,15 @@ export function createDaemonRouter(args: {
     onResyncActivitySent: args.telemetry.markActivityReported,
     logger: args.log.child("router"),
     appendRecentContext: args.appendRecentContext,
+    ...(args.wakeCooldown
+      ? {
+          canDeliverScheduledEvent: (agentId) =>
+            args.wakeCooldown!.canRunBackgroundWake(agentId, "cloud_schedule"),
+          onAgentConfigOrReset: (agentId) => {
+            args.wakeCooldown!.clearAgent(agentId);
+          },
+        }
+      : {}),
     ...(args.stopSignal ? { stopSignal: args.stopSignal } : {}),
     warmExplicitModels: opts.warmExplicitModels ?? Boolean(opts.discoverModels),
     ...(args.ensureRuntimeHealthy ? { ensureRuntimeHealthy: args.ensureRuntimeHealthy } : {}),
@@ -504,5 +535,75 @@ export function createDaemonRouter(args: {
       await args.botSync.ensureBotEnrolled(agentId);
       args.ensureAgentWorkdir?.(agentId, options?.seedMemoryMd);
     },
+  });
+}
+
+export function createDaemonLivenessReminder(args: {
+  botSync: Pick<DaemonBotSyncController, "hasBot">;
+  telemetry: Pick<DaemonTelemetryController, "recordOpTelemetry">;
+  getManager: () => AgentProcessManager | null;
+  getLocalClones: () => LocalCloneRuntime | null;
+  deliverLocalMessage: (agentId: string, message: AgentMsg) => Promise<boolean>;
+  wakeCooldown: WakeCooldownController;
+  runningLivenessClock?: CreateDaemonOptions["runningLivenessClock"];
+  log: Logger;
+}): RunningLivenessReminder {
+  return new RunningLivenessReminder({
+    getActivity: (agentId) => {
+      const manager = args.getManager();
+      const agentState = manager?.snapshot().agents[agentId];
+      return {
+        parentRunning: Boolean(agentState && !agentState.resetting && manager?.agentActivity(agentId) === "running"),
+        hasWorkingClones: args.getLocalClones()?.hasWorkingClones(agentId) ?? false,
+      };
+    },
+    canDeliver: (agentId) => args.wakeCooldown.canRunBackgroundWake(agentId, "liveness_reminder"),
+    deliver: (agentId, message) => {
+      if (!args.botSync.hasBot(agentId)) return false;
+      const ephemeralMsg = { ...message, ephemeral: true };
+      const manager = args.getManager();
+      return hasLiveOrStartingSession(manager, agentId)
+        ? deliverToRegisteredAgent(manager!, agentId, ephemeralMsg)
+        : args.deliverLocalMessage(agentId, ephemeralMsg);
+    },
+    onTelemetry: (event) =>
+      args.telemetry.recordOpTelemetry({ kind: "operation", name: "daemon.liveness_reminder", ...event }),
+    onLog: (level, msg, fields) => args.log[level](msg, fields),
+    ...args.runningLivenessClock,
+  });
+}
+
+export function createDaemonWakeCooldown(args: {
+  botSync: Pick<DaemonBotSyncController, "getBot">;
+  accountCoordinator: {
+    getCachedQuota: (
+      pool: import("../accounts/index.js").AccountPool,
+      accountId: string | null,
+    ) => { earliestResetAt?: string | null } | null | undefined;
+  };
+  getManager: () => AgentProcessManager | null;
+  activeAccountIdFor: (backendId: string, options?: { hasCustomEndpoint?: boolean }) => string | null;
+  now?: () => number;
+  log: Logger;
+}): WakeCooldownController {
+  return new WakeCooldownController({
+    resolveScope: (agentId) => {
+      const manager = args.getManager();
+      const cfg = manager?.agentRuntimeConfig(agentId);
+      const rawBackend = manager?.agentBackendId(agentId)
+        ?? cfg?.runtime
+        ?? args.botSync.getBot(agentId)?.runtime
+        ?? null;
+      const backendId = rawBackend ? (rawBackend as BuiltinBackendId) : null;
+      const hasCustomEndpoint = isCustomEndpointConfig(cfg);
+      const accountId = backendId
+        ? args.activeAccountIdFor(backendId, { hasCustomEndpoint })
+        : null;
+      return { backendId, accountId, hasCustomEndpoint };
+    },
+    getCachedQuotaResetAt: (pool, accountId) =>
+      args.accountCoordinator.getCachedQuota(pool, accountId)?.earliestResetAt ?? undefined,
+    ...(args.now ? { now: args.now } : {}),
+    log: args.log.child("cooldown"),
   });
 }

@@ -333,7 +333,11 @@ describe("probeDevinAcpCatalog", () => {
       else failJsonRpc(p, msg, "Authentication required; run devin auth login", { code: -32000 });
     });
     await expect(probeDevinAcpCatalog(undefined, { spawn: () => authFail, cleanup: async () => {} }))
-      .resolves.toEqual({ status: "unhealthy", lastError: "devin_acp_authentication_failed" });
+      .resolves.toEqual({
+        status: "unhealthy",
+        lastError: "devin_acp_authentication_failed",
+        lastErrorDetail: "Devin is not signed in. Run `devin auth login` and retry.",
+      });
 
     const sessionFail = fakeProcess((p, msg) => {
       if (msg.method === "initialize") respond(p, msg, { protocolVersion: 1, agentCapabilities: { loadSession: true } });

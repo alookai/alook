@@ -21,6 +21,7 @@ export interface RunningLivenessTelemetryEvent {
 
 export interface RunningLivenessReminderOptions {
   getActivity: (agentId: string) => RunningLivenessActivity;
+  canDeliver?: (agentId: string) => boolean;
   deliver: (agentId: string, message: { id: string; text: string }) => boolean | Promise<boolean>;
   intervalMs?: number;
   maxConsecutiveErrors?: number;
@@ -143,6 +144,10 @@ export class RunningLivenessReminder {
     const activity = this.options.getActivity(agentId);
     if (!activity.parentRunning && !activity.hasWorkingClones) {
       this.clearAgent(agentId);
+      return;
+    }
+    if (this.options.canDeliver && !this.options.canDeliver(agentId)) {
+      this.armTimer(agentId, state, this.intervalMs);
       return;
     }
     const nowMs = this.now();

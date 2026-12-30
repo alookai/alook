@@ -317,7 +317,16 @@ export interface ManagerRuntimeOpts {
     options?: { hasCustomEndpoint?: boolean },
   ) => string | null;
   onProviderQuota?: (info: { agentId: string; backendId: BuiltinBackendId; quota: ProviderQuotaObservation; accountId?: string | null }) => void;
-  onRuntimeError?: (info: { agentId: string; backendId: BuiltinBackendId; code: string; message: string; accountId?: string | null }) => void;
+  onRuntimeError?: (info: {
+    agentId: string;
+    backendId: BuiltinBackendId;
+    code: string;
+    message: string;
+    accountId?: string | null;
+    resetsAt?: string;
+    hasCustomEndpoint?: boolean;
+  }) => void;
+  canRunBackgroundWake?: (agentId: string, source: "maintain_idle_memory") => boolean;
   onBotAuditEvent?: (
     agentId: string,
     event:
@@ -392,6 +401,7 @@ type OptionalRuntimeOptKeys =
   | "activeAccountIdFor"
   | "onProviderQuota"
   | "onRuntimeError"
+  | "canRunBackgroundWake"
   | "onBotAuditEvent"
   | "onAgentLocallyStopped"
   | "onOpTelemetry"

@@ -1,0 +1,262 @@
+import type { BuiltinBackendId } from "@alook/agent-driver";
+import { classifyClaudeError, classifyDevinRateLimitError } from "@alook/agent-driver/host";
+import { backendToAccountPool, type AccountPool } from "../accounts/account-store.js";
+import type { Logger } from "../logger.js";
+import type { RuntimeConfig } from "../runtime-config.js";
+
+export const WAKE_COOLDOWN_BACKOFF_MS = [
+  5 * 60_000,
+  15 * 60_000,
+  30 * 60_000,
+  60 * 60_000,
+] as const;
+export const AUTH_WAKE_COOLDOWN_CEILING_MS = 6 * 60 * 60_000;
+export const RESET_HINT_BUFFER_MS = 10_000;
+const MIN_COOLDOWN_MS = 30_000;
+const MAX_COOLDOWN_MS = 7 * 24 * 60 * 60_000;
+
+const RATE_LIMIT_MESSAGE_RE = new RegExp(
+  [
+    "\\brate[_ -]?limit(?:ed|_error)?\\b",
+    "\\btoo many requests\\b",
+    "\\busage[_ -]?limit\\b",
+    "\\b5-?hour (?:usage )?limit\\b",
+    "\\bhit your (?:usage |5-hour |weekly |session |plan )?limit\\b",
+    "\\bquota (?:has been )?(?:exhausted|exceeded)\\b",
+    "\\bout of extra usage\\b",
+    "\\b429\\b",
+  ].join("|"),
+  "i",
+);
+
+const AUTH_MESSAGE_RE = new RegExp(
+  [
+    "\\bnot logged in\\b",
+    "\\bplease run \\/login\\b",
+    "\\bauthentication[_ ]?(?:failed|required|error)\\b",
+    "\\bfailed to authenticate\\b",
+    "\\binvalid[_ ]?api[_ ]?key\\b",
+    "\\bunauthorized\\b",
+    "\\bgrok login\\b",
+    "\\bdevin auth login\\b",
+  ].join("|"),
+  "i",
+);
+
+export type BackgroundWakeSource =
+  | "cloud_schedule"
+  | "local_trigger"
+  | "follow_watchdog"
+  | "marked_reconnect"
+  | "interrupted_turn"
+  | "maintain_idle_memory"
+  | "memory_reminder"
+  | "liveness_reminder";
+
+export interface WakeCooldownEntry {
+  readonly kind: "usage_limit" | "rate_limit" | "auth";
+  readonly code: string;
+  readonly untilMs: number;
+  readonly consecutiveFailures: number;
+}
+
+interface BotCooldownScope {
+  readonly backendId: BuiltinBackendId | null;
+  readonly accountId: string | null;
+  readonly hasCustomEndpoint: boolean;
+}
+
+export interface WakeCooldownRuntimeError {
+  readonly agentId: string;
+  readonly backendId: BuiltinBackendId;
+  readonly code: string;
+  readonly message: string;
+  readonly accountId?: string | null;
+  readonly resetsAt?: string;
+  readonly hasCustomEndpoint?: boolean;
+}
+
+export interface WakeCooldownOptions {
+  readonly resolveScope: (agentId: string) => BotCooldownScope;
+  readonly getCachedQuotaResetAt?: (pool: AccountPool, accountId: string | null) => string | undefined;
+  readonly now?: () => number;
+  readonly log?: Pick<Logger, "info" | "warn" | "debug">;
+}
+
+function isAuthError(code: string, message: string): boolean {
+  const lower = code.trim().toLowerCase();
+  if (lower === "authentication_required" || lower === "unauthorized" || lower.endsWith(".unauthorized")) {
+    return true;
+  }
+  return AUTH_MESSAGE_RE.test(message);
+}
+
+function isRateOrUsageLimitCode(code: string): "usage_limit" | "rate_limit" | null {
+  const lower = code.trim().toLowerCase();
+  if (
+    lower === "usage_limit_exceeded"
+    || lower === "quota_exhausted"
+    || lower.endsWith(".usage_limit_exceeded")
+    || lower.endsWith(".quota_exhausted")
+  ) {
+    return "usage_limit";
+  }
+  if (lower === "rate_limited" || lower.endsWith(".rate_limited")) {
+    return "rate_limit";
+  }
+  return null;
+}
+
+function poolScopeKey(pool: AccountPool, accountId: string | null): string {
+  return `pool:${pool}:${accountId ?? "__default__"}`;
+}
+
+function agentScopeKey(agentId: string): string {
+  return `agent:${agentId}`;
+}
+
+export class WakeCooldownController {
+  private readonly entries = new Map<string, WakeCooldownEntry>();
+  private readonly now: () => number;
+
+  constructor(private readonly opts: WakeCooldownOptions) {
+    this.now = opts.now ?? Date.now;
+  }
+
+  private scopeKeyForError(info: WakeCooldownRuntimeError): string {
+    const pool = backendToAccountPool(info.backendId);
+    const hasCustomEndpoint = info.hasCustomEndpoint
+      ?? this.opts.resolveScope(info.agentId).hasCustomEndpoint;
+    if (pool && !hasCustomEndpoint) {
+      const accountId = info.accountId !== undefined
+        ? info.accountId
+        : this.opts.resolveScope(info.agentId).accountId;
+      return poolScopeKey(pool, accountId);
+    }
+    return agentScopeKey(info.agentId);
+  }
+
+  observeRuntimeError(info: WakeCooldownRuntimeError): WakeCooldownEntry | null {
+    const nowMs = this.now();
+    const claude = info.backendId === "claude"
+      ? classifyClaudeError({ message: info.message, nowMs })
+      : null;
+    const devin = info.backendId === "devin"
+      ? classifyDevinRateLimitError(info.message, nowMs)
+      : null;
+
+    const auth = claude?.kind === "auth" || isAuthError(info.code, info.message);
+    const codeLimitKind = isRateOrUsageLimitCode(info.code);
+    const claudeLimitKind = claude && (claude.kind === "usage_limit" || claude.kind === "rate_limit")
+      ? claude.kind
+      : null;
+    const devinLimitKind = devin
+      ? (devin.code === "devin.quota_exhausted" ? "usage_limit" : "rate_limit")
+      : null;
+    const rateOrUsageKind = claudeLimitKind
+      ?? devinLimitKind
+      ?? codeLimitKind
+      ?? (RATE_LIMIT_MESSAGE_RE.test(info.message) ? "rate_limit" : null);
+
+    if (!auth && !rateOrUsageKind) return null;
+
+    const key = this.scopeKeyForError(info);
+    const prev = this.entries.get(key);
+    const nextFailures = (prev?.consecutiveFailures ?? 0) + 1;
+    const kind = auth ? "auth" : rateOrUsageKind!;
+
+    let untilMs: number;
+    if (auth) {
+      untilMs = nowMs + AUTH_WAKE_COOLDOWN_CEILING_MS;
+    } else {
+      const pool = backendToAccountPool(info.backendId);
+      const hasCustomEndpoint = info.hasCustomEndpoint
+        ?? this.opts.resolveScope(info.agentId).hasCustomEndpoint;
+      const accountId = info.accountId !== undefined
+        ? info.accountId
+        : this.opts.resolveScope(info.agentId).accountId;
+      const cachedResetAt = pool && !hasCustomEndpoint
+        ? this.opts.getCachedQuotaResetAt?.(pool, accountId)
+        : undefined;
+      const rawResetAt = info.resetsAt ?? claude?.resetsAt ?? devin?.resetsAt ?? cachedResetAt;
+      const parsedResetMs = rawResetAt ? Date.parse(rawResetAt) : Number.NaN;
+      if (Number.isFinite(parsedResetMs) && parsedResetMs > nowMs) {
+        const target = parsedResetMs + RESET_HINT_BUFFER_MS;
+        untilMs = Math.min(Math.max(target, nowMs + MIN_COOLDOWN_MS), nowMs + MAX_COOLDOWN_MS);
+      } else {
+        const step = Math.min(nextFailures - 1, WAKE_COOLDOWN_BACKOFF_MS.length - 1);
+        untilMs = nowMs + WAKE_COOLDOWN_BACKOFF_MS[step]!;
+      }
+    }
+
+    const entry: WakeCooldownEntry = {
+      kind,
+      code: info.code || (auth ? "unauthorized" : "rate_limited"),
+      untilMs,
+      consecutiveFailures: nextFailures,
+    };
+    this.entries.set(key, entry);
+    this.opts.log?.info("background wake cooldown armed", {
+      agentId: info.agentId,
+      backendId: info.backendId,
+      code: entry.code,
+      kind: entry.kind,
+      remainingMs: Math.max(0, entry.untilMs - nowMs),
+    });
+    return entry;
+  }
+
+  getActiveCooldown(agentId: string): WakeCooldownEntry | null {
+    const nowMs = this.now();
+    const direct = this.entries.get(agentScopeKey(agentId));
+    if (direct && nowMs < direct.untilMs) return direct;
+    const scope = this.opts.resolveScope(agentId);
+    const pool = scope.backendId ? backendToAccountPool(scope.backendId) : null;
+    if (pool && !scope.hasCustomEndpoint) {
+      const shared = this.entries.get(poolScopeKey(pool, scope.accountId));
+      if (shared && nowMs < shared.untilMs) return shared;
+    }
+    return null;
+  }
+
+  canRunBackgroundWake(agentId: string, source: BackgroundWakeSource): boolean {
+    const active = this.getActiveCooldown(agentId);
+    if (!active) return true;
+    this.opts.log?.info("background wake suppressed during cooldown", {
+      agentId,
+      source,
+      code: active.code,
+      kind: active.kind,
+      remainingMs: Math.max(0, active.untilMs - this.now()),
+    });
+    return false;
+  }
+
+  observeTurnSuccess(agentId: string): void {
+    this.entries.delete(agentScopeKey(agentId));
+    const scope = this.opts.resolveScope(agentId);
+    const pool = scope.backendId ? backendToAccountPool(scope.backendId) : null;
+    if (pool && !scope.hasCustomEndpoint) {
+      this.entries.delete(poolScopeKey(pool, scope.accountId));
+    }
+  }
+
+  clearPool(pool: AccountPool, accountId?: string | null): void {
+    if (accountId !== undefined) {
+      this.entries.delete(poolScopeKey(pool, accountId));
+      return;
+    }
+    const prefix = `pool:${pool}:`;
+    for (const key of [...this.entries.keys()]) {
+      if (key.startsWith(prefix)) this.entries.delete(key);
+    }
+  }
+
+  clearAgent(agentId: string): void {
+    this.entries.delete(agentScopeKey(agentId));
+  }
+}
+
+export function isCustomEndpointConfig(config: RuntimeConfig | null | undefined): boolean {
+  return config?.provider?.kind === "custom";
+}

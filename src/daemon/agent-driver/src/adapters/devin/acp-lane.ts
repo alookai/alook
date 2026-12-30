@@ -14,6 +14,7 @@ import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { findAcpSelectConfigOption, flattenAcpSelectOptions } from "../../internal/model-catalog.js";
 import { acpModelObservation } from "../../internal/model-observation.js";
 import { contextUsageTelemetry } from "../../internal/token-usage.js";
+import { isRuntimeAuthError } from "../../internal/error-classification.js";
 import { asRecord } from "../../internal/utils.js";
 import { isDevinAuthErrorPayload } from "./catalog-probe.js";
 import { classifyDevinRateLimitError } from "./rate-limit.js";
@@ -236,7 +237,9 @@ export class DevinAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProce
   protected override failPrompt(prompt: AcpBasePromptRequest, error: unknown, code = "devin.prompt_failed"): void {
     const rawMessage = error instanceof Error ? error.message : String(error);
     const rateLimit = classifyDevinRateLimitError(rawMessage);
-    this.emitPromptFailure(prompt, error, rateLimit?.code ?? code, () => this.finishOpenTools());
+    const resolvedCode = rateLimit?.code
+      ?? (isDevinAuthErrorPayload(error) || isRuntimeAuthError(error, rawMessage) ? "devin.unauthorized" : code);
+    this.emitPromptFailure(prompt, error, resolvedCode, () => this.finishOpenTools());
   }
 
   protected override handleSessionUpdate(params: unknown): void {

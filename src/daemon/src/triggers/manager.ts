@@ -12,6 +12,7 @@ import {
 export interface LocalTriggerManagerOptions {
   stateRootDir: string;
   workdirFor: (agentId: string) => string;
+  canDeliverScheduledWake?: (agentId: string) => boolean;
   deliverWake: (agentId: string, message: { id: string; text: string }) => boolean | Promise<boolean>;
   onActiveCountChange?: (activeCount: number) => void;
   log?: { info(m: string, f?: Record<string, unknown>): void; warn(m: string, f?: Record<string, unknown>): void };
@@ -311,9 +312,10 @@ export class LocalTriggerManager {
     agentId: string,
     triggerId: string,
     expectedGeneration?: number,
-    opts?: { oneShot?: boolean },
+    opts?: { oneShot?: boolean; manual?: boolean },
   ): Promise<void> {
     const oneShot = opts?.oneShot === true;
+    const manual = opts?.manual === true;
     if (this.stopping) return;
     const record = this.ensureLoaded(agentId).get(triggerId);
     const slot = this.slots.get(this.slotKey(agentId, triggerId));
@@ -333,6 +335,9 @@ export class LocalTriggerManager {
       || !this.hasRecord(agentId, triggerId);
 
     const runPromise = (async () => {
+      if (!manual && this.options.canDeliverScheduledWake && !this.options.canDeliverScheduledWake(agentId)) {
+        return;
+      }
       if (!(await this.acquireSlot(ac.signal))) return;
       try {
         if (isStale()) return;
@@ -569,7 +574,7 @@ export class LocalTriggerManager {
     }
     clearTimer(slot);
     slot.generation += 1;
-    void this.runScheduledTick(agentId, triggerId, slot.generation, { oneShot: !slot.running });
+    void this.runScheduledTick(agentId, triggerId, slot.generation, { oneShot: !slot.running, manual: true });
     return this.toSummary(agentId, record);
   }
 

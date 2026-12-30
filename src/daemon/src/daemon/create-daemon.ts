@@ -44,8 +44,10 @@ import {
 import { createDaemonBotSync, type DaemonBotSyncController } from "./daemon-bot-sync.js";
 import { createDaemonFollowSync } from "./daemon-follow-sync.js";
 import {
+  createDaemonLivenessReminder,
   createDaemonManagerOptions,
   createDaemonRouter,
+  createDaemonWakeCooldown,
   createEffectiveActivitySync,
   createSidechatWakeRouter,
   isDmThreadRef,
@@ -64,7 +66,6 @@ import { createDaemonTelemetry } from "./daemon-telemetry.js";
 import {
   createBuiltinDaemonSessionFactory,
   deliverToRegisteredAgent,
-  hasLiveOrStartingSession,
   resolveDaemonAccountStoreOptions,
   type CreateDaemonOptions,
   type EmitBotAuditEventFn,
@@ -81,7 +82,6 @@ import { startLocalBridgeServer, type RunningLocalBridge } from "./local-bridge-
 import { LocalMachineService } from "./local-machine-service.js";
 import { LocalSelfUploadCache } from "./local-self-upload-cache.js";
 import { createRecentContextPromptAppender } from "./recent-context-prompt.js";
-import { RunningLivenessReminder } from "./running-liveness-reminder.js";
 import { createRuntimeReprobe, createRuntimeSelfHeal } from "./runtime-self-heal.js";
 import { RuntimeUpdater } from "./runtime-updater.js";
 
@@ -168,12 +168,14 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   const resolveAccountEnv = createAccountEnvResolver(accountStore, { getAgyVersion });
   let telemetryRef: ReturnType<typeof createDaemonTelemetry> | null = null;
   let accountsServiceRef: MachineAccountsService | null = null;
+  let wakeCooldownRef: ReturnType<typeof createDaemonWakeCooldown> | null = null;
   const accountCoordinator = new AccountAutoSwitchCoordinator({
     store: accountStore,
     getAgyVersion,
     isPoolInstalled,
     onAccountSwitched: async ({ pool, previousAccountId, nextAccountId, reason, cachedObservation }) => {
       if (stopping) return;
+      wakeCooldownRef?.clearPool(pool);
       const backends = poolToBackends(pool);
       for (const b of backends) telemetryRef?.applyAccountSwitchedQuota(b, cachedObservation);
       const rolloverOpts = { immediate: reason === "auto_rate_limit" };
@@ -200,7 +202,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       if (!stopping) accountsServiceRef?.emitLoginProgress(pool, flow);
     },
     onCompleted: (pool, accountId) => {
-      if (!stopping) void accountCoordinator.notifyLoginCompleted(pool, accountId).catch(() => {});
+      if (stopping) return;
+      wakeCooldownRef?.clearPool(pool);
+      void accountCoordinator.notifyLoginCompleted(pool, accountId).catch(() => {});
     },
     onLog: (level, message, fields) => {
       if (level === "warn") log.warn(message, fields);
@@ -336,6 +340,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getRestoreEpoch: () => recovery.getRestoreEpoch(),
     getManager: () => managerRef,
     getLocalClones: () => localClonesRef?.runtime ?? null,
+    canDeliverFollowReminder: (agentId) => wakeCooldownRef?.canRunBackgroundWake(agentId, "follow_watchdog") ?? true,
     deliverLocalMessage: (agentId, message) => recovery.deliverLocalMessage(agentId, message),
   });
 
@@ -373,6 +378,15 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     },
   });
   botSyncRef = botSync;
+  const wakeCooldown = createDaemonWakeCooldown({
+    botSync,
+    accountCoordinator,
+    getManager: () => managerRef,
+    activeAccountIdFor,
+    ...(opts.clockNow ? { now: opts.clockNow } : {}),
+    log,
+  });
+  wakeCooldownRef = wakeCooldown;
 
   const recovery = createDaemonRecovery({
     serverUrl: opts.serverUrl,
@@ -384,6 +398,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     isStopping: () => stopping,
     getManager: () => managerRef,
     getLocalClones: () => localClonesRef?.runtime ?? null,
+    canDeliverBackgroundWake: (agentId, source) => wakeCooldown.canRunBackgroundWake(agentId, source),
     ...(opts.clockNow ? { now: opts.clockNow } : {}),
     cancelFollowHydrationRetry: followSync.cancelFollowHydrationRetry,
     getFollowMutationGeneration: followSync.getMutationGeneration,
@@ -398,24 +413,15 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   const daemonSessionFactory: SessionFactory = opts.sessionFactory ?? createBuiltinDaemonSessionFactory(onRuntimeRawLine, (agentId, text) => {
     log.warn("runtime stderr", { agentId, message: scrubAgentDriverDiagnosticText(text).slice(0, 1_024) });
   }, resolveAccountEnv);
-  const livenessReminder = new RunningLivenessReminder({
-    getActivity: (agentId) => {
-      const agentState = managerRef?.snapshot().agents[agentId];
-      return {
-        parentRunning: Boolean(agentState && !agentState.resetting && managerRef?.agentActivity(agentId) === "running"),
-        hasWorkingClones: localClonesRef?.runtime.hasWorkingClones(agentId) ?? false,
-      };
-    },
-    deliver: (agentId, message) => {
-      if (!botSync.hasBot(agentId)) return false;
-      const ephemeralMsg = { ...message, ephemeral: true };
-      return hasLiveOrStartingSession(managerRef, agentId)
-        ? deliverToRegisteredAgent(managerRef!, agentId, ephemeralMsg)
-        : recovery.deliverLocalMessage(agentId, ephemeralMsg);
-    },
-    onTelemetry: (event) => telemetry.recordOpTelemetry({ kind: "operation", name: "daemon.liveness_reminder", ...event }),
-    onLog: (level, msg, fields) => log[level](msg, fields),
-    ...opts.runningLivenessClock,
+  const livenessReminder = createDaemonLivenessReminder({
+    botSync,
+    telemetry,
+    getManager: () => managerRef,
+    getLocalClones: () => localClonesRef?.runtime ?? null,
+    deliverLocalMessage: (agentId, message) => recovery.deliverLocalMessage(agentId, message),
+    wakeCooldown,
+    runningLivenessClock: opts.runningLivenessClock,
+    log,
   });
   const syncEffectiveActivity = createEffectiveActivitySync({
     isStopping: () => stopping,
@@ -537,7 +543,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       router?.markRuntimeHealthy(runtimeId);
     },
     onRuntimeError: (info) => {
-      if (!stopping) void accountCoordinator.handleRuntimeError(info).catch(() => {});
+      if (stopping) return;
+      wakeCooldown.observeRuntimeError(info);
+      void accountCoordinator.handleRuntimeError(info).catch(() => {});
     },
     ...(opts.cloneIdleTimeoutMs !== undefined ? { idleTimeoutMs: opts.cloneIdleTimeoutMs } : {}),
     ...(opts.cloneSoftDeleteTtlMs !== undefined ? { softDeleteTtlMs: opts.cloneSoftDeleteTtlMs } : {}),
@@ -553,7 +561,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
 
   const memoryReminder = new MemoryReminder({
     canDeliver: (agentId) => (
-      !stopping && botSync.hasBot(agentId) && Boolean(managerRef?.canDeliverToLiveSession(agentId, { idleOnly: true }))
+      !stopping
+      && botSync.hasBot(agentId)
+      && wakeCooldown.canRunBackgroundWake(agentId, "memory_reminder")
+      && Boolean(managerRef?.canDeliverToLiveSession(agentId, { idleOnly: true }))
     ),
     deliver: (agentId, message) => (
       managerRef ? deliverToRegisteredAgent(managerRef, agentId, { ...message, ephemeral: true }) : false
@@ -584,6 +595,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   const localTriggers = new LocalTriggerManager({
     stateRootDir: opts.fsmTraceDir ?? workingDirectoryBase,
     workdirFor,
+    canDeliverScheduledWake: (agentId) => wakeCooldown.canRunBackgroundWake(agentId, "local_trigger"),
     deliverWake: async (agentId, message) => {
       const hadAgent = Boolean(managerRef?.snapshot().agents[agentId]);
       const delivered = await recovery.deliverLocalMessage(agentId, message);
@@ -757,6 +769,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onRuntimeRawLine,
     resolveAccountEnv,
     activeAccountIdFor,
+    wakeCooldown,
     onRuntimeError: (info) => {
       if (!stopping) void accountCoordinator.handleRuntimeError(info).catch(() => {});
     },
@@ -813,6 +826,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     e2eePubKey: e2eeKey.pubKeyB64Url,
     hostFingerprint,
     appendRecentContext,
+    wakeCooldown,
     stopSignal: stopAbort.signal,
     log,
   });
@@ -839,6 +853,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     syncEffectiveActivity.clearAgent(agentId);
     livenessReminder.clearAgent(agentId);
     followSync.clearAgent(agentId);
+    wakeCooldown.clearAgent(agentId);
   };
   onBotCacheRemovedRef = (agentId) => {
     cleanupBotRemovedState(agentId);

@@ -344,10 +344,11 @@ export function handleAdapterEvent<Specs, Id extends BackendId<Specs>>(
       }
       ctx.toolBoundaryFlushDisabled = true;
       ctx.turnError = driverError(
-        "process",
+        event.category ?? "process",
         stableErrorCode(event.code, "runtime_error"),
         event.message,
-        true,
+        event.retryable ?? true,
+        event.details,
       );
       emitSessionEvent(ctx, {
         type: "diagnostic",

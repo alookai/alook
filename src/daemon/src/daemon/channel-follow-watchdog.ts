@@ -24,6 +24,7 @@ export interface ChannelFollowMutation {
 }
 
 export interface ChannelFollowWatchdogOptions {
+  canDeliver?: (agentId: string) => boolean;
   deliver(
     agentId: string,
     message: { id: string; text: string },
@@ -432,6 +433,15 @@ export class ChannelFollowWatchdog {
         const nextDelayMs = this.stepDelayMs(item.slot.backoffStep);
         item.slot.nextDueAtMs = nowMs + nextDelayMs;
         item.slot.remainingMs = null;
+      }
+
+      if (this.options.canDeliver && !this.options.canDeliver(agentId)) {
+        for (const item of dueItems) {
+          item.slot.backoffStep = item.firedStep;
+          item.slot.nextDueAtMs = nowMs + this.stepDelayMs(item.firedStep);
+          item.slot.remainingMs = null;
+        }
+        return;
       }
 
       const prompt = buildFollowPrompt(dueItems);

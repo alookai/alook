@@ -40,7 +40,12 @@ export class DevinDriver implements BackendAdapter, DevinAcpProcessFactory {
       acpProbe = { status: "unhealthy", lastError: "devin_acp_probe_failed" };
     }
     if (acpProbe.status === "unhealthy") {
-      return { ...result, status: "unhealthy" as const, lastError: acpProbe.lastError };
+      return {
+        ...result,
+        status: "unhealthy" as const,
+        lastError: acpProbe.lastError,
+        ...(acpProbe.lastErrorDetail ? { lastErrorDetail: acpProbe.lastErrorDetail } : {}),
+      };
     }
     return { ...result, reasoning: acpProbe.reasoning };
   }

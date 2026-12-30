@@ -19,6 +19,11 @@ import type { AdapterEvent } from "../../internal/adapter.js";
 import { contextUsageTelemetry, SettledUsageProjector, sumContextUsageTokens } from "../../internal/token-usage.js";
 import { tryParseJsonLine } from "../../internal/utils.js";
 import type { ClaudeTurnProtocol } from "./turn-protocol.js";
+import {
+  classifyClaudeError,
+  parseClaudeRateLimitEvent,
+  type ClaudeRateLimitHint,
+} from "./rate-limit.js";
 
 const API_ERROR_RE = /API Error:.*(?:Connection error|\b[45]\d{2}\b)/i;
 const CLAUDE_RESULT_ERROR_CODES = new Map([
@@ -90,6 +95,14 @@ function extractSyntheticText(content: unknown): string {
   return parts.join("").trim();
 }
 
+function extractResultErrors(errors: unknown): string {
+  if (!Array.isArray(errors)) return "";
+  return errors
+    .filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+    .map((entry) => entry.trim())
+    .join("\n");
+}
+
 export class ClaudeEventNormalizer {
   private currentSession: string | null = null;
   private readonly usageProjector = new SettledUsageProjector();
@@ -98,6 +111,8 @@ export class ClaudeEventNormalizer {
   private claudeUsageMode: "unknown" | "legacy" | "model_usage" | "invalid" = "unknown";
   private suppressPendingContent = false;
   private syntheticAssistantErrorText: string | null = null;
+  private syntheticAssistantErrorCode: string | null = null;
+  private pendingRateLimitHint: ClaudeRateLimitHint | null = null;
   private syntheticStreamMessage = false;
   private emittedAssistantBlocks = new Map<string, string>();
   private contextState = {
@@ -114,6 +129,8 @@ export class ClaudeEventNormalizer {
     this.usageProjector.reset();
     this.suppressPendingContent = false;
     this.syntheticAssistantErrorText = null;
+    this.syntheticAssistantErrorCode = null;
+    this.pendingRateLimitHint = null;
     this.syntheticStreamMessage = false;
     this.emittedAssistantBlocks.clear();
     this.contextState.msgId = null;
@@ -162,11 +179,22 @@ export class ClaudeEventNormalizer {
       case "user":
         this.handleUser(event, out);
         break;
+      case "rate_limit_event":
+        this.handleRateLimitEvent(event);
+        break;
       case "result":
         this.handleResult(event, out);
         break;
     }
     return out;
+  }
+
+  private handleRateLimitEvent(event: unknown): void {
+    const parsed = parseClaudeRateLimitEvent(event);
+    if (!parsed) return;
+    if (parsed.status?.toLowerCase() === "rejected" || parsed.resetsAt) {
+      this.pendingRateLimitHint = parsed;
+    }
   }
 
   private handleSystem(event: any, out: AdapterEvent[]): void {
@@ -197,6 +225,9 @@ export class ClaudeEventNormalizer {
     if (isSyntheticClaudeModel(event?.message?.model)) {
       const syntheticText = extractSyntheticText(event?.message?.content);
       if (syntheticText) this.syntheticAssistantErrorText = syntheticText;
+      if (typeof event?.error === "string" && event.error.trim()) {
+        this.syntheticAssistantErrorCode = event.error.trim();
+      }
       return;
     }
     const model = messageModelObservation(event.message);
@@ -229,7 +260,8 @@ export class ClaudeEventNormalizer {
         if (key) this.emittedAssistantBlocks.set(key, text);
         if (API_ERROR_RE.test(text)) {
           this.suppressPendingContent = true;
-          out.push({ kind: "error", code: "claude.api_error", message: text });
+          const structuredError = typeof event?.error === "string" ? event.error : undefined;
+          this.emitClassifiedError(text, structuredError, "claude.api_error", out);
         }
         else completedText.push(text);
       } else if (block?.type === "tool_use") {
@@ -295,7 +327,11 @@ export class ClaudeEventNormalizer {
         : null;
     if (this.turnProtocol && !turnOwner) return;
     const capturedSyntheticError = this.syntheticAssistantErrorText;
+    const capturedSyntheticCode = this.syntheticAssistantErrorCode;
+    const capturedRateLimitHint = this.pendingRateLimitHint;
     this.syntheticAssistantErrorText = null;
+    this.syntheticAssistantErrorCode = null;
+    this.pendingRateLimitHint = null;
     this.syntheticStreamMessage = false;
     const usage = this.buildUsageTelemetry(event, rawOwner);
     if (usage) out.push(usage);
@@ -306,14 +342,20 @@ export class ClaudeEventNormalizer {
         : event.result != null
           ? String(event.result)
           : "";
+      const joinedErrors = extractResultErrors(event.errors);
       const message = rawResult.trim().length > 0
         ? rawResult
-        : capturedSyntheticError || "Claude runtime error";
-      out.push({
-        kind: "error",
-        code: CLAUDE_RESULT_ERROR_CODES.get(event.subtype) ?? "claude.result_error",
+        : joinedErrors || capturedSyntheticError || "Claude runtime error";
+      const structuredError = typeof event.error === "string" && event.error.trim()
+        ? event.error.trim()
+        : capturedSyntheticCode ?? undefined;
+      this.emitClassifiedError(
         message,
-      });
+        structuredError,
+        CLAUDE_RESULT_ERROR_CODES.get(event.subtype) ?? "claude.result_error",
+        out,
+        capturedRateLimitHint,
+      );
     }
     const discardPending = this.suppressPendingContent;
     this.suppressPendingContent = false;
@@ -323,6 +365,28 @@ export class ClaudeEventNormalizer {
       ...(turnOwner ? { turnOwner } : {}),
       ...(discardPending ? { pendingContent: "discard" as const } : {}),
       outcome: interruptedTerminal ? "interrupted" : event.is_error || CLAUDE_RESULT_ERROR_CODES.has(event.subtype) ? "failed" : event.subtype === "success" ? "success" : "unknown",
+    });
+  }
+
+  private emitClassifiedError(
+    message: string,
+    structuredError: string | undefined,
+    fallbackCode: string,
+    out: AdapterEvent[],
+    rateLimitHint: ClaudeRateLimitHint | null = this.pendingRateLimitHint,
+  ): void {
+    const classified = classifyClaudeError({
+      message,
+      ...(structuredError ? { error: structuredError } : {}),
+      ...(rateLimitHint ? { rateLimitHint } : {}),
+    });
+    out.push({
+      kind: "error",
+      code: classified?.code ?? fallbackCode,
+      message: classified?.message ?? message,
+      ...(classified?.kind === "auth" ? { category: "authentication" as const } : {}),
+      ...(classified ? { retryable: classified.retryable } : {}),
+      ...(classified?.resetsAt ? { details: { resetsAt: classified.resetsAt } } : {}),
     });
   }
 

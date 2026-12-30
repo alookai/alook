@@ -27,6 +27,7 @@ import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { SESSION_STOP_GRACE_MS } from "../../internal/kill-tree.js";
 import { acpModelObservation } from "../../internal/model-observation.js";
 import { contextUsageTelemetry, SettledUsageProjector } from "../../internal/token-usage.js";
+import { isRuntimeAuthError } from "../../internal/error-classification.js";
 import { asRecord } from "../../internal/utils.js";
 import {
   agyAppDataDir,
@@ -582,7 +583,8 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
     if (!latest) {
       this.emitRuntimeEvent({ kind: "error", code: "agy.missing_outcome", message: "Antigravity CLI loop ended without a native outcome" });
     } else if (latest.error) {
-      this.emitRuntimeEvent({ kind: "error", code: "agy.prompt_failed", message: latest.error.message });
+      const code = isRuntimeAuthError(latest.error) ? "agy.unauthorized" : "agy.prompt_failed";
+      this.emitRuntimeEvent({ kind: "error", code, message: latest.error.message });
     }
     this.emitRuntimeEvent({
       kind: "turn_end", sessionId: this.sessionId ?? undefined, turnOwner: terminalOwner,

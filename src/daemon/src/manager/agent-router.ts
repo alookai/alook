@@ -121,6 +121,8 @@ export interface AgentRouterOpts {
     prompt: string,
     config: Extract<HostCommand, { type: "agent:event" }>["config"],
   ) => Promise<string>;
+  canDeliverScheduledEvent?: (agentId: string, launchId: string) => boolean;
+  onAgentConfigOrReset?: (agentId: string) => void;
   /**
    * Format the bodiless `UnreadNotice` into the prompt text the agent
    * actually sees. The default is a generic unread-message line because one
@@ -491,6 +493,13 @@ export class AgentRouter {
       }) === "ok";
     try {
       if (!isEventAlive(false)) return;
+      if (
+        cmd.launchId.startsWith("schrun_")
+        && this.opts.canDeliverScheduledEvent
+        && !this.opts.canDeliverScheduledEvent(cmd.agentId, cmd.launchId)
+      ) {
+        return;
+      }
       await this.opts.onBeforeAgent?.(
         cmd.agentId,
         cmd.seedMemoryMd !== undefined ? { seedMemoryMd: cmd.seedMemoryMd } : undefined,
@@ -710,6 +719,7 @@ export class AgentRouter {
         await this.enqueueAgentEvent(cmd);
         break;
       case "agent:reset":
+        this.opts.onAgentConfigOrReset?.(cmd.agentId);
         await this.runRestartCommand(cmd.agentId, cmd.launchId, "agent:reset", () =>
           this.opts.manager.resetSession(cmd.agentId, {
             runtimeConfig: sanitizeRemoteRuntimeConfig(cmd.config),
@@ -721,6 +731,7 @@ export class AgentRouter {
         const fences = cmd.resets.map((r) => this.captureCommandFence(r.agentId));
         for (let i = 0; i < cmd.resets.length; i += 1) {
           const r = cmd.resets[i]!;
+          this.opts.onAgentConfigOrReset?.(r.agentId);
           await this.runRestartCommand(r.agentId, r.launchId, "agent:reset", () =>
             this.opts.manager.resetSession(r.agentId, {
               runtimeConfig: sanitizeRemoteRuntimeConfig(r.config),
@@ -737,6 +748,7 @@ export class AgentRouter {
         });
         break;
       case "agent:model_switch":
+        this.opts.onAgentConfigOrReset?.(cmd.agentId);
         // `switchModel` preserves the session (no forget, no barrier); onBeforeAgent
         // (enroll) still runs first via runRestartCommand — the only writer of
         // `enrolledKeys`, without which the respawn's `baseContextFor` would throw.
@@ -748,6 +760,7 @@ export class AgentRouter {
           }), cmd.config?.runtime);
         break;
       case "agent:runtime_config_update": {
+        this.opts.onAgentConfigOrReset?.(cmd.agentId);
         const sanitizedConfig = sanitizeRemoteRuntimeConfig(cmd.config);
         this.log.info("agent:runtime_config_update received", {
           agentId: cmd.agentId,

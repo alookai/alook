@@ -20,6 +20,8 @@ import type {
   SessionActivityObservation,
   AgentInteractiveInputRequest,
   AgentInteractiveInputResponse,
+  AgentDriverError,
+  JsonObject,
 } from "../contract.js";
 import type { ProviderQuotaObservation, TokenUsageDelta, TokenUsageIdentity, TokenUsageModelDelta } from "../contract.js";
 
@@ -91,7 +93,16 @@ type AdapterEventPayload =
   | { kind: "runtime_metric"; name: "sse_reconnect"; increment: 1 }
   | { kind: "turn_owner"; receipt: string; nativeTurnId?: string }
   | { kind: "turn_end"; sessionId?: string; turnOwner?: string; pendingContent?: "discard"; outcome?: ExecutionOutcome; stopReason?: string }
-  | { kind: "error"; code?: string; message: string; scope?: "input" | "operation" | "turn" | "session" | "diagnostic"; inputs?: readonly InputReference[] }
+  | {
+      kind: "error";
+      code?: string;
+      message: string;
+      category?: AgentDriverError["category"];
+      retryable?: boolean;
+      details?: JsonObject;
+      scope?: "input" | "operation" | "turn" | "session" | "diagnostic";
+      inputs?: readonly InputReference[];
+    }
   | { kind: "telemetry"; name: "token_usage"; source: string; usage: TokenUsageDelta; model?: string | null; byModel?: readonly TokenUsageModelDelta[]; identity?: TokenUsageIdentity }
   | { kind: "telemetry"; name: "token_usage_status"; source: string; status: "available" | "unavailable" }
   | { kind: "telemetry"; name: "context_usage"; source: string; used: number; limit?: number | null }
