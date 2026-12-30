@@ -40,6 +40,7 @@ struct MobilePushRoute: Codable, Equatable {
   let targetKind: String?
   let serverId: String?
   let seq: Int?
+  let deepLinkPath: String?
 
   init(
     notificationId: String,
@@ -48,7 +49,8 @@ struct MobilePushRoute: Codable, Equatable {
     viewerUserId: String? = nil,
     targetKind: String? = nil,
     serverId: String? = nil,
-    seq: Int? = nil
+    seq: Int? = nil,
+    deepLinkPath: String? = nil
   ) {
     self.notificationId = notificationId
     self.messageId = messageId
@@ -57,6 +59,7 @@ struct MobilePushRoute: Codable, Equatable {
     self.targetKind = targetKind
     self.serverId = serverId
     self.seq = seq
+    self.deepLinkPath = deepLinkPath
   }
 
   static func create(
@@ -66,7 +69,8 @@ struct MobilePushRoute: Codable, Equatable {
     viewerUserId: String? = nil,
     targetKind: String? = nil,
     serverId: String? = nil,
-    seq: Int? = nil
+    seq: Int? = nil,
+    deepLinkPath: String? = nil
   ) -> MobilePushRoute? {
     guard let notificationId = notificationId,
           let messageId = messageId,
@@ -79,7 +83,8 @@ struct MobilePushRoute: Codable, Equatable {
           targetKind == nil || mobilePushValidTargetKind(targetKind!),
           !(targetKind == "dm" && serverId != nil),
           serverId == nil || matchesSafeId(serverId!),
-          seq == nil || seq! > 0
+          seq == nil || seq! > 0,
+          deepLinkPath == nil || alookIsValidLiveStatusDeepLink(deepLinkPath!)
     else { return nil }
     return MobilePushRoute(
       notificationId: uuid.uuidString.lowercased(),
@@ -88,7 +93,8 @@ struct MobilePushRoute: Codable, Equatable {
       viewerUserId: viewerUserId,
       targetKind: targetKind,
       serverId: serverId,
-      seq: seq
+      seq: seq,
+      deepLinkPath: deepLinkPath
     )
   }
 
@@ -99,6 +105,8 @@ struct MobilePushRoute: Codable, Equatable {
     guard targetKind == nil || targetKind is String else { return nil }
     let serverId = values["serverId"]
     guard serverId == nil || serverId is String else { return nil }
+    let rawDeepLink = values["deepLinkPath"]
+    guard rawDeepLink == nil || rawDeepLink is String else { return nil }
     let rawSeq = values["seq"]
     let parsedSeq: Int?
     if rawSeq == nil {
@@ -114,7 +122,8 @@ struct MobilePushRoute: Codable, Equatable {
       viewerUserId: viewerUserId as? String,
       targetKind: targetKind as? String,
       serverId: serverId as? String,
-      seq: parsedSeq
+      seq: parsedSeq,
+      deepLinkPath: rawDeepLink as? String
     )
   }
 
@@ -214,6 +223,7 @@ private struct StoredPendingActivation: Codable, Equatable {
   let targetKind: String?
   let serverId: String?
   let seq: Int?
+  let deepLinkPath: String?
   let savedAtMs: Int64?
 
   init(route: MobilePushRoute, savedAtMs: Int64) {
@@ -224,6 +234,7 @@ private struct StoredPendingActivation: Codable, Equatable {
     self.targetKind = route.targetKind
     self.serverId = route.serverId
     self.seq = route.seq
+    self.deepLinkPath = route.deepLinkPath
     self.savedAtMs = savedAtMs
   }
 
@@ -235,24 +246,41 @@ private struct StoredPendingActivation: Codable, Equatable {
       viewerUserId: viewerUserId,
       targetKind: targetKind,
       serverId: serverId,
-      seq: seq
+      seq: seq,
+      deepLinkPath: deepLinkPath
     )
   }
 }
 
 final class MobilePushStore {
   private let defaults: UserDefaults
+  private let sharedDefaults: UserDefaults
   private let nowMs: () -> Int64
   private let lock = NSLock()
   private var currentToken: String?
 
   init(
     defaults: UserDefaults = .standard,
+    sharedDefaults: UserDefaults? = nil,
     nowMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
   ) {
     self.defaults = defaults
+    if let sharedDefaults {
+      self.sharedDefaults = sharedDefaults
+    } else if defaults === UserDefaults.standard,
+              let group = UserDefaults(suiteName: alookLiveStatusAppGroupId) {
+      self.sharedDefaults = group
+    } else {
+      self.sharedDefaults = defaults
+    }
     self.nowMs = nowMs
     defaults.removeObject(forKey: Keys.currentToken)
+    if self.sharedDefaults !== defaults,
+       self.sharedDefaults.data(forKey: Keys.dismissalLedger) == nil,
+       let legacy = defaults.data(forKey: Keys.dismissalLedger) {
+      self.sharedDefaults.set(legacy, forKey: Keys.dismissalLedger)
+      defaults.removeObject(forKey: Keys.dismissalLedger)
+    }
   }
 
   func installationId() -> String {
@@ -360,7 +388,7 @@ final class MobilePushStore {
   }
 
   private func readDismissalLedgerUnlocked(now: Int64) -> [PushDismissalLedgerEntry] {
-    guard let data = defaults.data(forKey: Keys.dismissalLedger) else { return [] }
+    guard let data = sharedDefaults.data(forKey: Keys.dismissalLedger) else { return [] }
     guard let decoded = try? JSONDecoder().decode([PushDismissalLedgerEntry].self, from: data) else {
       writeDismissalLedgerUnlocked([])
       return []
@@ -372,9 +400,12 @@ final class MobilePushStore {
 
   private func writeDismissalLedgerUnlocked(_ entries: [PushDismissalLedgerEntry]) {
     if entries.isEmpty {
-      defaults.removeObject(forKey: Keys.dismissalLedger)
+      sharedDefaults.removeObject(forKey: Keys.dismissalLedger)
     } else if let encoded = try? JSONEncoder().encode(entries) {
-      defaults.set(encoded, forKey: Keys.dismissalLedger)
+      sharedDefaults.set(encoded, forKey: Keys.dismissalLedger)
+    }
+    if sharedDefaults !== defaults {
+      defaults.removeObject(forKey: Keys.dismissalLedger)
     }
   }
 
@@ -537,11 +568,11 @@ private final class MobilePushNotificationHandler: NSObject, UNUserNotificationC
   }
 }
 
-private final class MobilePushBridge {
+final class MobilePushBridge {
   static let shared = MobilePushBridge()
 
   let store = MobilePushStore()
-  let notificationHandler = MobilePushNotificationHandler()
+  private let notificationHandler = MobilePushNotificationHandler()
   weak var plugin: MobilePushPlugin?
 
   func installNotificationDelegate() {
@@ -785,6 +816,15 @@ private struct RegistrationSnapshot: Encodable {
   let providerToken: String?
   let previousProviderToken: String?
   let appVersion: String?
+  let capabilities: [String]?
+  let liveActivityStartToken: String?
+  let liveActivityPushToken: String?
+  let promotedNotificationsEnabled: Bool?
+}
+
+private struct SyncLiveStatusArgs: Decodable {
+  let viewerUserId: String
+  let snapshotJson: String
 }
 
 private struct AcknowledgeRegistrationArgs: Decodable {
@@ -919,6 +959,8 @@ final class MobilePushPlugin: Plugin {
     super.init()
     bridge.plugin = self
     bridge.installNotificationDelegate()
+    MobileLiveActivityBridge.shared.onTokensChanged = { [weak self] in self?.signal() }
+    MobileLiveActivityBridge.shared.startObservingTokens()
     let attachHooks = {
       MobilePushDelegateHooks.install()
       UIApplication.shared.registerForRemoteNotifications()
@@ -971,13 +1013,18 @@ final class MobilePushPlugin: Plugin {
         UIApplication.shared.registerForRemoteNotifications()
       }
     }
+    let liveTokens = MobileLiveActivityBridge.shared.currentTokens()
     invoke.resolve(RegistrationSnapshot(
       installationId: bridge.store.installationId(),
       platform: "ios",
       providerEnvironment: providerEnvironment(),
       providerToken: registration.currentToken,
       previousProviderToken: registration.previousToken,
-      appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+      appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+      capabilities: MobileLiveActivityBridge.shared.capabilities(),
+      liveActivityStartToken: liveTokens.startToken,
+      liveActivityPushToken: liveTokens.pushToken,
+      promotedNotificationsEnabled: nil
     ))
   }
 
@@ -1084,6 +1131,7 @@ final class MobilePushPlugin: Plugin {
         return
       }
       bridge.store.clearViewerPending(args.viewerUserId)
+      MobileLiveActivityBridge.shared.endAll()
       let center = UNUserNotificationCenter.current()
       center.getDeliveredNotifications { delivered in
         let identifiers = mobilePushDeliveredNotificationIdentifiersForViewer(
@@ -1215,11 +1263,23 @@ final class MobilePushPlugin: Plugin {
   }
 
   @objc public func syncLiveStatus(_ invoke: Invoke) {
-    invoke.resolve()
+    do {
+      let args = try invoke.parseArgs(SyncLiveStatusArgs.self)
+      MobileLiveActivityBridge.shared.sync(
+        viewerUserId: args.viewerUserId,
+        snapshotJson: args.snapshotJson
+      ) {
+        invoke.resolve()
+      }
+    } catch {
+      invoke.reject("Live status update is invalid", code: "invalid_request")
+    }
   }
 
   @objc public func openLiveStatusSettings(_ invoke: Invoke) {
-    invoke.resolve()
+    MobileLiveActivityBridge.shared.openSettings {
+      invoke.resolve()
+    }
   }
 
   private func upgradeBadgeAuthorizationIfNeeded(

@@ -403,8 +403,80 @@ pub async fn mobile_live_status_open_settings(
     Ok(())
 }
 
+#[cfg(mobile)]
+pub fn intake_live_deep_link(app: &AppHandle, url: &url::Url) -> bool {
+    let Some(path) = parse_live_deep_link_url(url) else {
+        return false;
+    };
+    #[cfg(target_os = "ios")]
+    {
+        if tauri_plugin_mobile_push::intake_live_deep_link(&path) {
+            notify_updated(app);
+            return true;
+        }
+    }
+    #[cfg(not(target_os = "ios"))]
+    let _ = (app, path);
+    false
+}
+
+pub fn parse_live_deep_link_url(url: &url::Url) -> Option<String> {
+    if !url.scheme().eq_ignore_ascii_case("ai.alook")
+        || !matches!(url.host_str(), Some(h) if h.eq_ignore_ascii_case("live"))
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.fragment().is_some()
+        || (url.path() != "" && url.path() != "/")
+    {
+        return None;
+    }
+    let mut path_param: Option<String> = None;
+    for (key, value) in url.query_pairs() {
+        if key != "path" || path_param.is_some() {
+            return None;
+        }
+        path_param = Some(value.into_owned());
+    }
+    let path = path_param?;
+    if !crate::mobile_system_notification::valid_deep_link_path(&path) {
+        return None;
+    }
+    Some(path)
+}
+
 #[cfg(target_os = "ios")]
 #[no_mangle]
 pub extern "C" fn alook_mobile_push_prepare_launch() {
     tauri_plugin_mobile_push::install_early_delegate();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_live_deep_link_url;
+
+    #[test]
+    fn parses_valid_live_deep_links_and_rejects_untrusted_shapes() {
+        let valid = url::Url::parse("ai.alook://live?path=%2Fc%2Fchannels%2Fsrv_1%2Fch_2%3Fseq%3D42").unwrap();
+        assert_eq!(
+            parse_live_deep_link_url(&valid).as_deref(),
+            Some("/c/channels/srv_1/ch_2?seq=42")
+        );
+        let bots = url::Url::parse("ai.alook://live?path=%2Fc%2Fme%2Fbots").unwrap();
+        assert_eq!(parse_live_deep_link_url(&bots).as_deref(), Some("/c/me/bots"));
+
+        for raw in [
+            "https://alook.ai/live?path=%2Fc%2Fme%2Fbots",
+            "ai.alook://other?path=%2Fc%2Fme%2Fbots",
+            "ai.alook://user@live?path=%2Fc%2Fme%2Fbots",
+            "ai.alook://live/extra?path=%2Fc%2Fme%2Fbots",
+            "ai.alook://live?path=%2Fc%2Fme%2Fbots#frag",
+            "ai.alook://live?path=%2Fc%2Fme%2Fbots&x=1",
+            "ai.alook://live?path=%2F%2Fevil.example%2Fc%2Fme%2Fbots",
+            "ai.alook://live?path=%2Fc%2Fme%2F..%2Fadmin",
+        ] {
+            let parsed = url::Url::parse(raw).unwrap();
+            assert_eq!(parse_live_deep_link_url(&parsed), None, "expected reject: {raw}");
+        }
+    }
 }

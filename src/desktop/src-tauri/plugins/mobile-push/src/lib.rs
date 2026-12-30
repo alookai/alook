@@ -16,7 +16,7 @@ pub use error::Error;
 #[cfg(mobile)]
 use mobile::MobilePush;
 #[cfg(target_os = "ios")]
-pub use mobile::install_early_delegate;
+pub use mobile::{install_early_delegate, intake_live_deep_link};
 pub use models::{
     AckActivationRequest, AcknowledgeRequest, Activation, ClearViewerRequest,
     DismissConversationRequest, DismissRequest, ListenRequest, PermissionResponse,

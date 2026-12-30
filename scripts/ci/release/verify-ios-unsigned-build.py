@@ -16,6 +16,11 @@ EXPECTED_ASSOCIATED_DOMAINS = [
 EXPECTED_APP_GROUPS = ["group.ai.alook.ios"]
 EXPECTED_SHARE_EXT_BUNDLE_ID = "ai.alook.ios.share-extension"
 EXPECTED_SHARE_EXT_POINT = "com.apple.share-services"
+EXPECTED_NSE_BUNDLE_ID = "ai.alook.ios.notification-service"
+EXPECTED_NSE_POINT = "com.apple.usernotifications.service"
+EXPECTED_LIVE_ACTIVITY_BUNDLE_ID = "ai.alook.ios.live-activity"
+EXPECTED_LIVE_ACTIVITY_POINT = "com.apple.widgetkit-extension"
+EXPECTED_USER_ACTIVITY_TYPES = ["INSendMessageIntent"]
 EXPECTED_APP_BOUND_DOMAINS = ["localhost", "alook.ai", "alook.page"]
 EXPECTED_ORIENTATIONS = ["UIInterfaceOrientationPortrait"]
 EXPECTED_IPAD_ORIENTATIONS = [
@@ -75,8 +80,8 @@ def load_ipa_privacy_manifest(ipa_path: Path) -> dict:
     return data
 
 
-def load_ipa_share_ext_plist(ipa_path: Path, filename: str) -> dict:
-    suffix = f".app/PlugIns/AlookShareExtension.appex/{filename}"
+def load_ipa_extension_plist(ipa_path: Path, appex_name: str, filename: str) -> dict:
+    suffix = f".app/PlugIns/{appex_name}/{filename}"
     with zipfile.ZipFile(ipa_path, "r") as archive:
         candidates = [
             name
@@ -93,6 +98,43 @@ def load_ipa_share_ext_plist(ipa_path: Path, filename: str) -> dict:
     if not isinstance(data, dict):
         raise ValueError(f"Expected plist dictionary in {ipa_path}:{candidates[0]}")
     return data
+
+
+def verify_app_extension(
+    ext_info: dict,
+    ext_privacy: dict,
+    packaged_info: dict,
+    expected_bundle_id: str,
+    expected_point: str,
+    require_user_defaults_reason: str | None = None,
+) -> None:
+    assert ext_info["CFBundleIdentifier"] == expected_bundle_id
+    expected_version = packaged_info.get("CFBundleShortVersionString")
+    assert isinstance(expected_version, str) and expected_version
+    assert ext_info["CFBundleShortVersionString"] == expected_version
+
+    ns_ext = ext_info["NSExtension"]
+    assert isinstance(ns_ext, dict)
+    assert ns_ext["NSExtensionPointIdentifier"] == expected_point
+
+    assert ext_privacy.get("NSPrivacyTracking") is False
+    tracking_domains = ext_privacy.get("NSPrivacyTrackingDomains")
+    assert isinstance(tracking_domains, list) and len(tracking_domains) == 0
+    collected = ext_privacy.get("NSPrivacyCollectedDataTypes")
+    assert isinstance(collected, list) and len(collected) == 0
+    accessed_apis = ext_privacy.get("NSPrivacyAccessedAPITypes")
+    assert isinstance(accessed_apis, list)
+    if require_user_defaults_reason is not None:
+        matching = [
+            entry
+            for entry in accessed_apis
+            if isinstance(entry, dict)
+            and entry.get("NSPrivacyAccessedAPIType")
+            == "NSPrivacyAccessedAPICategoryUserDefaults"
+            and require_user_defaults_reason
+            in (entry.get("NSPrivacyAccessedAPITypeReasons") or [])
+        ]
+        assert len(matching) == 1
 
 
 def verify_share_extension(
@@ -169,6 +211,9 @@ def verify_common_info(info: dict) -> None:
     assert info.get("UIRequiresFullScreen") is True
     assert info.get("UIRequiresFullScreen~iphone") is False
     assert info.get("ITSAppUsesNonExemptEncryption") is False
+    assert info.get("NSSupportsLiveActivities") is True
+    assert info.get("NSSupportsLiveActivitiesFrequentUpdates") is True
+    assert info.get("NSUserActivityTypes") == EXPECTED_USER_ACTIVITY_TYPES
 
 
 def verify(entitlements_path: Path, source_info_path: Path, ipa_path: Path) -> None:
@@ -176,14 +221,29 @@ def verify(entitlements_path: Path, source_info_path: Path, ipa_path: Path) -> N
     source_info = load_plist(source_info_path)
     packaged_info = load_ipa_info_plist(ipa_path)
     privacy_manifest = load_ipa_privacy_manifest(ipa_path)
-    share_ext_info = load_ipa_share_ext_plist(ipa_path, "Info.plist")
-    share_ext_privacy = load_ipa_share_ext_plist(ipa_path, "PrivacyInfo.xcprivacy")
+    share_ext_info = load_ipa_extension_plist(ipa_path, "AlookShareExtension.appex", "Info.plist")
+    share_ext_privacy = load_ipa_extension_plist(
+        ipa_path, "AlookShareExtension.appex", "PrivacyInfo.xcprivacy"
+    )
+    nse_info = load_ipa_extension_plist(
+        ipa_path, "AlookNotificationServiceExtension.appex", "Info.plist"
+    )
+    nse_privacy = load_ipa_extension_plist(
+        ipa_path, "AlookNotificationServiceExtension.appex", "PrivacyInfo.xcprivacy"
+    )
+    live_info = load_ipa_extension_plist(
+        ipa_path, "AlookLiveActivityExtension.appex", "Info.plist"
+    )
+    live_privacy = load_ipa_extension_plist(
+        ipa_path, "AlookLiveActivityExtension.appex", "PrivacyInfo.xcprivacy"
+    )
 
     try:
         assert (
             entitlements["com.apple.developer.associated-domains"]
             == EXPECTED_ASSOCIATED_DOMAINS
         )
+        assert entitlements["com.apple.developer.usernotifications.communication"] is True
         assert entitlements["com.apple.security.application-groups"] == EXPECTED_APP_GROUPS
         assert entitlements["aps-environment"] == "$(APS_ENVIRONMENT)"
 
@@ -207,6 +267,21 @@ def verify(entitlements_path: Path, source_info_path: Path, ipa_path: Path) -> N
 
         verify_privacy_manifest(privacy_manifest)
         verify_share_extension(share_ext_info, share_ext_privacy, packaged_info)
+        verify_app_extension(
+            nse_info,
+            nse_privacy,
+            packaged_info,
+            EXPECTED_NSE_BUNDLE_ID,
+            EXPECTED_NSE_POINT,
+            require_user_defaults_reason="1C8F.1",
+        )
+        verify_app_extension(
+            live_info,
+            live_privacy,
+            packaged_info,
+            EXPECTED_LIVE_ACTIVITY_BUNDLE_ID,
+            EXPECTED_LIVE_ACTIVITY_POINT,
+        )
     except (AssertionError, KeyError):
         print(
             "Actual entitlements:",

@@ -264,6 +264,10 @@ pub fn notify_listener(app: &AppHandle) {
 
 fn intake(app: &AppHandle, url: &url::Url) {
     #[cfg(mobile)]
+    if crate::mobile_system_notification_runtime::intake_live_deep_link(app, url) {
+        return;
+    }
+    #[cfg(mobile)]
     if crate::mobile_handoff_link_runtime::intake(app, url) {
         return;
     }

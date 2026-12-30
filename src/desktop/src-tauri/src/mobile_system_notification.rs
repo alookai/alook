@@ -105,7 +105,7 @@ fn valid_capability_flag(value: &str) -> bool {
     )
 }
 
-fn valid_deep_link_path(value: &str) -> bool {
+pub fn valid_deep_link_path(value: &str) -> bool {
     if value.is_empty()
         || value.len() > 300
         || value.contains("..")

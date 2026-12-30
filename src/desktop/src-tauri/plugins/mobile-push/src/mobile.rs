@@ -20,11 +20,18 @@ tauri::ios_plugin_binding!(init_plugin_mobile_push);
 #[cfg(target_os = "ios")]
 extern "C" {
     fn alook_mobile_push_install_early_delegate();
+    fn alook_mobile_push_intake_live_deep_link(bytes: *const u8, len: usize) -> bool;
 }
 
 #[cfg(target_os = "ios")]
 pub fn install_early_delegate() {
     unsafe { alook_mobile_push_install_early_delegate() }
+}
+
+#[cfg(target_os = "ios")]
+pub fn intake_live_deep_link(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    unsafe { alook_mobile_push_intake_live_deep_link(bytes.as_ptr(), bytes.len()) }
 }
 
 pub fn init<R: Runtime, C: DeserializeOwned>(

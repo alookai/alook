@@ -8,6 +8,8 @@
 		<string>applinks:alook.ai</string>
 		<string>webcredentials:auth.alook.ai</string>
 	</array>
+	<key>com.apple.developer.usernotifications.communication</key>
+	<true/>
 	<key>com.apple.security.application-groups</key>
 	<array>
 		<string>group.ai.alook.ios</string>

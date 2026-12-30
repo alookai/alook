@@ -466,6 +466,9 @@ describe("native OAuth mobile activation", () => {
       ],
       UIRequiresFullScreen: true,
       "UIRequiresFullScreen~iphone": false,
+      NSSupportsLiveActivities: true,
+      NSSupportsLiveActivitiesFrequentUpdates: true,
+      NSUserActivityTypes: ["INSendMessageIntent"],
       CFBundleURLTypes: [
         { CFBundleURLName: "ai.alook.ios.ai.alook", CFBundleURLSchemes: ["ai.alook"] },
       ],
@@ -473,6 +476,7 @@ describe("native OAuth mobile activation", () => {
     const validEntitlements = {
       "application-identifier": "5RF24VHDQB.ai.alook.ios",
       "com.apple.developer.team-identifier": "5RF24VHDQB",
+      "com.apple.developer.usernotifications.communication": true,
       "com.apple.developer.associated-domains": [
         "applinks:auth.alook.ai",
         "applinks:alook.ai",
@@ -485,6 +489,19 @@ describe("native OAuth mobile activation", () => {
     const ok = runIosReleaseVerifier(validInfo, validEntitlements)
     expect(ok.status).toBe(0)
     expect(ok.stderr).toBe("")
+
+    const missingCommunication = runIosReleaseVerifier(validInfo, {
+      ...validEntitlements,
+      "com.apple.developer.usernotifications.communication": false,
+    })
+    expect(missingCommunication.status).not.toBe(0)
+    expect(missingCommunication.stderr).toContain("Actual signed entitlements:")
+
+    const missingLiveActivities = runIosReleaseVerifier(
+      { ...validInfo, NSSupportsLiveActivities: false },
+      validEntitlements,
+    )
+    expect(missingLiveActivities.status).not.toBe(0)
 
     const missingWebCredentials = runIosReleaseVerifier(validInfo, {
       ...validEntitlements,
