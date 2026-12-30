@@ -109,9 +109,11 @@ describe("DevinDriver launch and probe boundary", () => {
     await expect(new DevinDriver(async () => ({
       status: "unhealthy",
       lastError: "devin_acp_authentication_failed",
+      lastErrorDetail: "Devin is not signed in. Run `devin auth login` and retry.",
     })).probe(process.execPath)).resolves.toMatchObject({
       status: "unhealthy",
       lastError: "devin_acp_authentication_failed",
+      lastErrorDetail: "Devin is not signed in. Run `devin auth login` and retry.",
     });
 
     await expect(new DevinDriver(async () => {

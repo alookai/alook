@@ -14,6 +14,7 @@ import type {
   HostCleanupResult,
   InputReference,
   InputReturnEvidence,
+  JsonObject,
   JsonValue,
   ModelObservation,
   PreparedExecutionResource,
@@ -33,7 +34,7 @@ import {
   DEFAULT_NATIVE_IDLE_TIMEOUT_MS,
   DEFAULT_RECOVERY_GRACE_MS,
 } from "../internal/adapter.js";
-import { scrubDriverErrorMessage } from "../internal/errors.js";
+import { scrubDriverError, scrubDriverErrorMessage } from "../internal/errors.js";
 import type { BufferedEventQueue } from "./event-queue.js";
 
 export type SessionState = AgentSessionSnapshot["state"];
@@ -306,8 +307,16 @@ export function driverError(
   code: string,
   message: string,
   retryable = false,
+  details?: JsonObject,
 ): AgentDriverError {
-  return { category, code, message: scrubDriverErrorMessage(message), retryable };
+  const base: AgentDriverError = {
+    category,
+    code,
+    message: scrubDriverErrorMessage(message),
+    retryable,
+    ...(details ? { details } : {}),
+  };
+  return details ? scrubDriverError(base) : base;
 }
 
 export class StructuredLaneAdmissionError extends Error {

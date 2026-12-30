@@ -37,7 +37,10 @@ export type GrokAcpProbeResult =
         | "grok_acp_process_failed"
         | "grok_acp_probe_failed"
         | "grok_acp_probe_timeout";
+      readonly lastErrorDetail?: string;
     };
+
+const GROK_AUTH_ERROR_DETAIL = "Grok is not signed in. Run `grok login` and retry.";
 
 function boundedText(value: unknown, max: number): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -157,11 +160,11 @@ export async function probeGrokAcpCatalog(
       }
       if (message.id !== session.expectedId) return;
       if (message.error !== undefined) {
+        const isInit = session.expectedId === 1;
         return finish({
           status: "unhealthy",
-          lastError: session.expectedId === 1
-            ? "grok_acp_initialize_failed"
-            : "grok_acp_authentication_failed",
+          lastError: isInit ? "grok_acp_initialize_failed" : "grok_acp_authentication_failed",
+          ...(!isInit ? { lastErrorDetail: GROK_AUTH_ERROR_DETAIL } : {}),
         });
       }
       if (!("result" in message)) {
@@ -191,7 +194,11 @@ export async function probeGrokAcpCatalog(
         }
         if (!hasCachedAuth) {
           if (hasInteractiveAuth) {
-            return finish({ status: "unhealthy", lastError: "grok_acp_authentication_failed" });
+            return finish({
+              status: "unhealthy",
+              lastError: "grok_acp_authentication_failed",
+              lastErrorDetail: GROK_AUTH_ERROR_DETAIL,
+            });
           }
           return finish({ status: "unhealthy", lastError: "grok_acp_cached_auth_unsupported" });
         }

@@ -50,7 +50,10 @@ export type DevinAcpProbeResult =
         | "devin_acp_process_failed"
         | "devin_acp_probe_failed"
         | "devin_acp_probe_timeout";
+      readonly lastErrorDetail?: string;
     };
+
+const DEVIN_AUTH_ERROR_DETAIL = "Devin is not signed in. Run `devin auth login` and retry.";
 
 export function isDevinAuthErrorPayload(error: unknown): boolean {
   const rec = asRecord(error);
@@ -227,11 +230,11 @@ export async function probeDevinAcpCatalog(
         if (session.expectedMethod === "initialize") {
           return finish({ status: "unhealthy", lastError: "devin_acp_initialize_failed" });
         }
+        const isAuth = isDevinAuthErrorPayload(message.error);
         return finish({
           status: "unhealthy",
-          lastError: isDevinAuthErrorPayload(message.error)
-            ? "devin_acp_authentication_failed"
-            : "devin_acp_session_failed",
+          lastError: isAuth ? "devin_acp_authentication_failed" : "devin_acp_session_failed",
+          ...(isAuth ? { lastErrorDetail: DEVIN_AUTH_ERROR_DETAIL } : {}),
         });
       }
       if (!("result" in message)) return finish({ status: "unhealthy", lastError: "devin_acp_invalid_response" });

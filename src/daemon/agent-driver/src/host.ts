@@ -34,6 +34,13 @@ export { readEnvCaseInsensitive } from "./internal/utils.js";
 export { agySpawnSpec } from "./adapters/agy/probe.js";
 export { agyAppDataDir, agyConfiguredGeminiDir, isAgyVersionAtLeast } from "./adapters/agy/execution.js";
 export { classifyDevinRateLimitError } from "./adapters/devin/rate-limit.js";
+export {
+  classifyClaudeError,
+  parseClaudeRateLimitEvent,
+  parseClaudeResetTime,
+  type ClaudeErrorClassification,
+  type ClaudeRateLimitHint,
+} from "./adapters/claude/rate-limit.js";
 export { detectInstallMethod, detectRuntimeInstallInfo, type RuntimeInstallInfo } from "./sdk.js";
 export type {
   AgentDriverHost,

@@ -20,6 +20,7 @@ import { AcpToolCallTracker } from "../../internal/acp-lane-helpers.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { findAcpSelectConfigOption, flattenAcpSelectOptions } from "../../internal/model-catalog.js";
 import { acpModelObservation } from "../../internal/model-observation.js";
+import { isRuntimeAuthError } from "../../internal/error-classification.js";
 import { asRecord } from "../../internal/utils.js";
 
 const AUTH_METHOD_ID = "cursor_login";
@@ -165,7 +166,8 @@ export class CursorAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProc
   }
 
   protected override failPrompt(prompt: AcpBasePromptRequest, error: unknown, code = "cursor.prompt_failed"): void {
-    this.emitPromptFailure(prompt, error, code, () => this.toolCalls.clear());
+    const resolvedCode = isRuntimeAuthError(error) ? "cursor.unauthorized" : code;
+    this.emitPromptFailure(prompt, error, resolvedCode, () => this.toolCalls.clear());
   }
 
   protected override handleSessionUpdate(params: unknown): void {

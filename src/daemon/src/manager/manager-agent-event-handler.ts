@@ -59,12 +59,19 @@ export function handleAgentEvent(
   if (runtimeError !== undefined && !sessionSuperseded) {
     host.emitErrorAudit(agentId, "runtime", runtimeError.code, runtimeError.message);
     try {
+      const resetsAt = typeof runtimeError.details?.resetsAt === "string"
+        ? runtimeError.details.resetsAt
+        : undefined;
+      const runtimeCfg = host.appliedRuntimeConfigs.get(agentId) ?? host.runtimeConfigs.get(agentId);
+      const hasCustomEndpoint = runtimeCfg?.provider?.kind === "custom";
       host.opts.onRuntimeError?.({
         agentId,
         backendId: runtimeId,
         code: runtimeError.code,
         message: runtimeError.message,
         accountId: owner.accountId,
+        ...(resetsAt ? { resetsAt } : {}),
+        ...(hasCustomEndpoint ? { hasCustomEndpoint } : {}),
       });
     } catch {}
     if (host.nonCleanEndMarker.get(agentId)?.cause !== "killed_stalled") {

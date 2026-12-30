@@ -29,6 +29,7 @@ export interface DaemonFollowSyncDeps {
   getRestoreEpoch: () => number;
   getManager: () => AgentProcessManager | null;
   getLocalClones?: () => LocalCloneRuntime | null;
+  canDeliverFollowReminder?: (agentId: string) => boolean;
   deliverLocalMessage: (agentId: string, message: AgentMsg) => Promise<boolean>;
 }
 
@@ -175,6 +176,7 @@ export function createDaemonFollowSync(deps: DaemonFollowSyncDeps): DaemonFollow
     getWatchdog: () => followWatchdogRef,
     initWatchdog: () => {
       followWatchdogRef = new ChannelFollowWatchdog({
+        ...(deps.canDeliverFollowReminder ? { canDeliver: deps.canDeliverFollowReminder } : {}),
         deliver: (agentId, message) => {
           if (deps.isStopping() || !deps.hasBot(agentId)) return false;
           const manager = deps.getManager();

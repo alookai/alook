@@ -133,7 +133,11 @@ describe("Grok ACP model catalog", () => {
       });
     });
     expect(await probeGrokAcpCatalog(undefined, { includeModels: true, spawn: () => modelProbeUnauth, cleanup: modelProbeCleanup }))
-      .toEqual({ status: "unhealthy", lastError: "grok_acp_authentication_failed" });
+      .toEqual({
+        status: "unhealthy",
+        lastError: "grok_acp_authentication_failed",
+        lastErrorDetail: "Grok is not signed in. Run `grok login` and retry.",
+      });
     expect(modelProbeCleanup).toHaveBeenCalledTimes(1);
   });
 
@@ -228,7 +232,13 @@ describe("Grok ACP model catalog", () => {
         spawn: () => fakeProcess(onMessage),
         cleanup,
         timeoutMs: 25,
-      })).resolves.toEqual({ status: "unhealthy", lastError });
+      })).resolves.toEqual({
+        status: "unhealthy",
+        lastError,
+        ...(lastError === "grok_acp_authentication_failed"
+          ? { lastErrorDetail: "Grok is not signed in. Run `grok login` and retry." }
+          : {}),
+      });
       expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
@@ -254,6 +264,7 @@ describe("Grok ACP model catalog", () => {
     })).resolves.toEqual({
       status: "unhealthy",
       lastError: "grok_acp_authentication_failed",
+      lastErrorDetail: "Grok is not signed in. Run `grok login` and retry.",
     });
 
     const authenticated = fakeProcess((process, message) => {

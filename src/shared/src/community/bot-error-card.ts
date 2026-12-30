@@ -82,6 +82,7 @@ const KNOWN_BOT_ERROR_TITLES: ReadonlyMap<string, string> = new Map([
   ["model_not_found", "Model not found"],
   ["usage_limit_exceeded", "Usage limit exceeded"],
   ["unauthorized", "Sign-in required"],
+  ["authentication_required", "Sign-in required"],
   ["prompt_failed", "Couldn't send message to AI"],
   ["native_execution_failed", "Couldn't finish that step"],
   ["http_connection_failed", "Connection failed"],
@@ -211,6 +212,7 @@ const SUPPRESSED_BOT_ERROR_CODES = new Set([
 const ACTIONABLE_BOT_ERROR_CODES = new Set([
   "runtime_not_available",
   "incompatible_configuration",
+  "authentication_required",
   "handshake_timeout",
   "stall_timeout",
   "reset_required",
@@ -222,11 +224,29 @@ const ACTIONABLE_BOT_ERROR_CODES = new Set([
   "devin.rate_limited",
 ]);
 
+const ACTIONABLE_BOT_ERROR_SUFFIXES = new Set([
+  "unauthorized",
+  "authentication_required",
+  "usage_limit_exceeded",
+  "quota_exhausted",
+  "rate_limited",
+]);
+
+function isActionableBotErrorCode(code: string): boolean {
+  if (ACTIONABLE_BOT_ERROR_CODES.has(code)) return true;
+  const dotIdx = code.lastIndexOf(".");
+  if (dotIdx >= 0 && dotIdx < code.length - 1) {
+    return ACTIONABLE_BOT_ERROR_SUFFIXES.has(code.slice(dotIdx + 1));
+  }
+  return false;
+}
+
 const ACTIONABLE_MESSAGE_PATTERNS: readonly RegExp[] = [
   /\bnot logged in\b/i,
   /\bplease run \/login\b/i,
   /\boauth\b/i,
   /\bfailed to authenticate\b/i,
+  /\bauthentication failed\b/i,
   /\bauthentication required\b/i,
   /\binvalid api key\b/i,
   /\bunauthorized\b/i,
@@ -309,7 +329,7 @@ export function classifyBotErrorAlert(
     return { disposition: "suppress", signature };
   }
   if (
-    ACTIONABLE_BOT_ERROR_CODES.has(code)
+    isActionableBotErrorCode(code)
     || ACTIONABLE_MESSAGE_PATTERNS.some((pattern) => pattern.test(message))
   ) {
     return { disposition: "actionable", signature };

@@ -437,14 +437,34 @@ describe("ClaudeEventNormalizer.normalizeLine", () => {
     });
   });
 
-  it("classifies recognized assistant API errors without parsing text into a code", () => {
+  it("classifies assistant API 429 rate limits and 529 overloads while preserving generic claude.api_error", () => {
     expect(new ClaudeEventNormalizer().normalizeLine(J({
       type: "assistant",
       message: { content: [{ type: "text", text: "API Error: 429 rate limited" }] },
     }))).toEqual([{
       kind: "error",
-      code: "claude.api_error",
+      code: "claude.rate_limited",
       message: "API Error: 429 rate limited",
+      retryable: true,
+    }]);
+
+    expect(new ClaudeEventNormalizer().normalizeLine(J({
+      type: "assistant",
+      message: { content: [{ type: "text", text: "API Error: 529 overloaded_error" }] },
+    }))).toEqual([{
+      kind: "error",
+      code: "claude.server_overloaded",
+      message: "API Error: 529 overloaded_error",
+      retryable: true,
+    }]);
+
+    expect(new ClaudeEventNormalizer().normalizeLine(J({
+      type: "assistant",
+      message: { content: [{ type: "text", text: "API Error: 500 Internal Server Error" }] },
+    }))).toEqual([{
+      kind: "error",
+      code: "claude.api_error",
+      message: "API Error: 500 Internal Server Error",
     }]);
   });
 
@@ -489,7 +509,7 @@ describe("ClaudeEventNormalizer.normalizeLine", () => {
     ]);
   });
 
-  it("suppresses top-level <synthetic> assistant error frames and surfaces raw error only via result", () => {
+  it("suppresses top-level <synthetic> assistant error frames and classifies auth error via result", () => {
     const n = new ClaudeEventNormalizer();
     const rawError = "Not logged in · Please run /login";
     expect(n.normalizeLine(J({
@@ -512,7 +532,7 @@ describe("ClaudeEventNormalizer.normalizeLine", () => {
       session_id: "s1",
     }));
     expect(resultOut).toEqual([
-      { kind: "error", code: "claude.result_error", message: rawError },
+      { kind: "error", code: "claude.unauthorized", message: rawError, category: "authentication", retryable: false },
       { kind: "turn_end", sessionId: "s1", outcome: "failed" },
     ]);
   });
@@ -537,7 +557,7 @@ describe("ClaudeEventNormalizer.normalizeLine", () => {
       session_id: "s1",
     }));
     expect(resultOut).toEqual([
-      { kind: "error", code: "claude.error_during_execution", message: rawError },
+      { kind: "error", code: "claude.unauthorized", message: rawError, category: "authentication", retryable: false },
       { kind: "turn_end", sessionId: "s1", outcome: "failed" },
     ]);
 

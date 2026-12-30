@@ -104,12 +104,27 @@ export function createSessionLifecycleHandlers(
         durationMs: Math.max(0, host.now() - state.spawnStartedAtMs),
       });
     } catch {}
+    const auditMessage = options?.message ?? `Launch failed (${reason})`;
     host.emitErrorAudit(
       agentId,
       options?.scope ?? "spawn",
       reason,
-      options?.message ?? `Launch failed (${reason})`,
+      auditMessage,
     );
+    if (reason === "authentication_required") {
+      try {
+        const runtimeCfg = host.appliedRuntimeConfigs.get(agentId) ?? host.runtimeConfigs.get(agentId);
+        const hasCustomEndpoint = runtimeCfg?.provider?.kind === "custom";
+        host.opts.onRuntimeError?.({
+          agentId,
+          backendId: driverId,
+          code: reason,
+          message: auditMessage,
+          accountId: state.accountId,
+          ...(hasCustomEndpoint ? { hasCustomEndpoint } : {}),
+        });
+      } catch {}
+    }
   };
 
   const teardown = (result: AgentSessionResult) => {
@@ -203,7 +218,7 @@ export function createSessionLifecycleHandlers(
     const cleanStop = requested || host.shuttingDown || state.superseded
       || state.terminationSemantics === "owner_request"
       || state.terminationSemantics === "idle_stop";
-    if (failedStart) reportSpawnFailure(result.error.code || "failed_to_start");
+    if (failedStart) reportSpawnFailure(result.error.code || "failed_to_start", { message: result.error.message });
     if (!state.hasEstablished && !failedStart && !cleanStop) reportSpawnFailure("pre_handshake_exit");
     host.closeTurn(state, state.activeSpan, {
       event: "turn_abort",

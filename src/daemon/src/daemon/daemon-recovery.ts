@@ -46,6 +46,7 @@ export interface DaemonRecoveryDeps {
   isStopping: () => boolean;
   getManager: () => AgentProcessManager | null;
   getLocalClones?: () => LocalCloneRuntime | null;
+  canDeliverBackgroundWake?: (agentId: string, source: "interrupted_turn" | "marked_reconnect") => boolean;
   now?: () => number;
   cancelFollowHydrationRetry: () => void;
   getFollowMutationGeneration: () => number;
@@ -283,6 +284,9 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
             clearInterruptedTurn(agentId);
             continue;
           }
+          if (deps.canDeliverBackgroundWake && !deps.canDeliverBackgroundWake(agentId, "interrupted_turn")) {
+            continue;
+          }
           try {
             const delivered = await deliverLocalMessage(
               agentId,
@@ -300,6 +304,7 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
       if ((localMessageEpochs.get(agentId) ?? 0) !== (startLocalEpochs.get(agentId) ?? 0)) return;
       if ((serverWakeEpochs.get(agentId) ?? 0) !== (startWakeEpochs.get(agentId) ?? 0)) return;
       if (isEffectivelyBusy(agentId, manager.snapshot().agents[agentId])) return;
+      if (deps.canDeliverBackgroundWake && !deps.canDeliverBackgroundWake(agentId, "marked_reconnect")) return;
       try {
         await deliverLocalMessage(agentId, markedReconnectMessage(agentId, markedNow), "marked_reconnect");
       } catch (error) {

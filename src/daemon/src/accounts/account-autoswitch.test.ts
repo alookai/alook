@@ -299,6 +299,47 @@ describe("AccountAutoSwitchCoordinator", () => {
     }));
   });
 
+  it("records Claude cooldownUntil even when autoSwitchEnabled is false and isolates custom endpoints", async () => {
+    const root = makeTmp();
+    const nowMs = Date.parse("2026-04-01T12:00:00.000Z");
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root, now: () => nowMs });
+    store.addOrUpdateAccount("claude", { id: "acc_backup", label: "Backup" });
+    store.setPolicy("claude", { autoSwitchEnabled: false, switchThresholdPercent: 5 });
+
+    const onAccountSwitched = vi.fn();
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      now: () => nowMs,
+      probeQuota: async () => quotaWithRemaining(90),
+      onAccountSwitched,
+    });
+
+    // Custom-endpoint bot must never mark cooldown on the managed default account
+    const customSwitched = await coordinator.handleRuntimeError({
+      backendId: "claude",
+      code: "claude.usage_limit_exceeded",
+      message: "You've hit your limit · resets 3pm (UTC)",
+      accountId: null,
+      hasCustomEndpoint: true,
+    });
+    expect(customSwitched).toBe(false);
+    expect(store.list("claude").accounts.find((a) => a.isDefault)?.cooldownUntil).toBeUndefined();
+
+    // Managed bot with autoSwitchEnabled: false records cooldownUntil WITHOUT switching
+    const switched = await coordinator.handleRuntimeError({
+      backendId: "claude",
+      code: "claude.usage_limit_exceeded",
+      message: "You've hit your limit · resets 3pm (UTC)",
+      accountId: null,
+    });
+    expect(switched).toBe(false);
+    expect(store.getState("claude").activeAccountId).toBeNull();
+    expect(store.list("claude").accounts.find((a) => a.isDefault)?.cooldownUntil).toBe(
+      "2026-04-01T15:00:00.000Z",
+    );
+    expect(onAccountSwitched).not.toHaveBeenCalled();
+  });
+
   it("rolls over idle bots immediately, defers busy bots until turn_completed, and skips unrelated backends", async () => {
     const sessions = new Map<string, FakeSession>();
     const onRuntimeError = vi.fn();

@@ -5,6 +5,7 @@ import type {
   SpawnedProcess,
   SpawnedProcessHandle,
 } from "../../internal/adapter.js";
+import { isRuntimeAuthError, isRuntimeRateLimitError } from "../../internal/error-classification.js";
 import { messageModelObservation } from "../../internal/model-observation.js";
 
 export const HOST = "127.0.0.1";
@@ -209,6 +210,9 @@ export function messageFromError(value: unknown): string {
 
 export function codeFromError(value: unknown): string {
   const payload = record(value);
+  const message = typeof payload?.message === "string" ? payload.message : undefined;
+  if (isRuntimeAuthError(payload, message)) return "opencode.unauthorized";
+  if (isRuntimeRateLimitError(payload, message)) return "opencode.rate_limited";
   return payload?.type === "unknown" ? "opencode.unknown" : "opencode.step_failed";
 }
 

@@ -2,7 +2,13 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import type { BuiltinBackendId, ProviderQuotaObservation } from "@alook/agent-driver";
-import { classifyDevinRateLimitError, readBuiltinProviderQuota, readCodexQuota, type QuotaReadOptions } from "@alook/agent-driver/host";
+import {
+  classifyClaudeError,
+  classifyDevinRateLimitError,
+  readBuiltinProviderQuota,
+  readCodexQuota,
+  type QuotaReadOptions,
+} from "@alook/agent-driver/host";
 import { isReactiveOnlyAccountPool } from "@alook/shared";
 import { sanitizeChildEnv } from "@alook/shared/child-env";
 import {
@@ -276,21 +282,37 @@ export class AccountAutoSwitchCoordinator {
     return false;
   }
 
-  async handleRuntimeError(info: { backendId: BuiltinBackendId; code: string; message: string; accountId?: string | null }): Promise<boolean> {
+  async handleRuntimeError(info: {
+    backendId: BuiltinBackendId;
+    code: string;
+    message: string;
+    accountId?: string | null;
+    resetsAt?: string;
+    hasCustomEndpoint?: boolean;
+  }): Promise<boolean> {
+    if (info.hasCustomEndpoint) return false;
     const pool = backendToAccountPool(info.backendId);
     if (!pool) return false;
     const nowMs = this.now();
     const devinLimit = pool === "devin" ? classifyDevinRateLimitError(info.message, nowMs) : null;
-    if (!devinLimit && !matchesRateLimitText(info.code, info.message)) return false;
+    const claudeClass = pool === "claude" ? classifyClaudeError({ message: info.message, nowMs }) : null;
+    const claudeLimit = claudeClass && (claudeClass.kind === "usage_limit" || claudeClass.kind === "rate_limit")
+      ? claudeClass
+      : null;
+    if (!devinLimit && !claudeLimit && !matchesRateLimitText(info.code, info.message)) return false;
     const state = this.opts.store.getState(pool);
-    if (!state.autoSwitchEnabled || (info.accountId !== undefined && info.accountId !== state.activeAccountId)) return false;
-    this.manualPinnedAccountByPool.delete(pool);
-    const resetAt = devinLimit?.resetsAt ?? this.getCachedQuota(pool, state.activeAccountId)?.earliestResetAt;
+    if (info.accountId !== undefined && info.accountId !== state.activeAccountId) return false;
+    const resetAt = info.resetsAt
+      ?? claudeLimit?.resetsAt
+      ?? devinLimit?.resetsAt
+      ?? this.getCachedQuota(pool, state.activeAccountId)?.earliestResetAt;
     const resetMs = resetAt ? Date.parse(resetAt) : Number.NaN;
     const until = Number.isFinite(resetMs) && resetMs > nowMs
       ? Math.min(resetMs, nowMs + MAX_RATE_LIMIT_COOLDOWN_MS)
       : nowMs + this.defaultCooldownMs;
     this.opts.store.markAccountStatus(pool, state.activeAccountId, { cooldownUntil: new Date(until).toISOString() });
+    if (!state.autoSwitchEnabled) return false;
+    this.manualPinnedAccountByPool.delete(pool);
     return this.runSerializedSwitch(pool, "auto_rate_limit");
   }
 

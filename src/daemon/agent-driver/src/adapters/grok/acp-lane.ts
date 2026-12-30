@@ -28,6 +28,7 @@ import { acpSettingsError, AcpToolCallTracker, isAcpReplayUpdate } from "../../i
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { acpModelObservation } from "../../internal/model-observation.js";
 import { SettledUsageProjector } from "../../internal/token-usage.js";
+import { isRuntimeAuthError } from "../../internal/error-classification.js";
 import { asRecord } from "../../internal/utils.js";
 import { parseGrokModelCatalog } from "./catalog-probe.js";
 import { normalizeGrokBilling, projectGrokUsage } from "./telemetry.js";
@@ -233,7 +234,10 @@ export class GrokAcpLane extends AcpLaneBase<GrokPromptRequest, SpawnedProcess, 
   }
 
   protected override failPrompt(prompt: GrokPromptRequest, error: unknown, code = "grok.prompt_failed"): void {
-    if (this.emitPromptFailure(prompt, error, code, () => this.finishOpenTools())) {
+    const resolvedCode = isRuntimeAuthError(error, undefined, { authRpcCodes: [-32001] })
+      ? "grok.unauthorized"
+      : code;
+    if (this.emitPromptFailure(prompt, error, resolvedCode, () => this.finishOpenTools())) {
       void this.refreshBilling();
     }
   }

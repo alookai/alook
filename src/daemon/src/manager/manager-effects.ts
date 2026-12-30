@@ -415,6 +415,9 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
       const agent = host.state.agents[effect.agentId];
       if (!agent || agent.sessionId !== effect.sessionId || agent.resetting) break;
       if (effect.reason !== "daily" && agent.idleSince === null) break;
+      if (host.opts.canRunBackgroundWake && !host.opts.canRunBackgroundWake(effect.agentId, "maintain_idle_memory")) {
+        break;
+      }
       host.deliver(effect.agentId, {
         id: `${effect.agentId}:memory-maintenance:${randomUUID()}`,
         text: MEMORY_MAINTENANCE_PROMPT,

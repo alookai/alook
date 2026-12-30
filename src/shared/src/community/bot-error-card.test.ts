@@ -215,11 +215,23 @@ describe("community-bot-error-card", () => {
       { code: "failed_to_start", message: "Error: codex-cli is not installed" },
       { code: "runtime_not_available", message: 'Runtime "codex" is not available on this machine' },
       { code: "abnormal_exit", message: "Session ended unexpectedly (code 1)" },
+      { code: "authentication_required", message: "Grok authentication failed; run `grok login` and retry" },
+      { code: "claude.unauthorized", message: "Not logged in · Please run /login" },
+      { code: "claude.usage_limit_exceeded", message: "You've hit your limit · resets 3pm (UTC)" },
+      { code: "claude.rate_limited", message: "API Error: 429 rate limited" },
+      { code: "grok.unauthorized", message: "Grok authentication failed; run `grok login` and retry" },
+      { code: "devin.unauthorized", message: "Devin CLI authentication failed; run `devin auth login` and retry" },
+      { code: "opencode.rate_limited", message: "HTTP 429 Too Many Requests" },
       { code: "novel_unclassified_error", message: "Unexpected fatal state" },
     ];
     for (const sample of actionableSamples) {
       expect(classifyBotErrorAlert({ scope: "runtime", ...sample }).disposition).toBe("actionable");
     }
+    expect(lookupKnownBotErrorTitle("authentication_required")).toBe("Sign-in required");
+    expect(formatBotErrorTitle("authentication_required")).toBe("Sign-in required");
+    expect(formatBotErrorTitle("claude.usage_limit_exceeded")).toBe("Usage limit exceeded");
+    expect(formatBotErrorTitle("claude.rate_limited")).toBe("Too many requests — try again soon");
+    expect(formatBotErrorTitle("grok.unauthorized")).toBe("Sign-in required");
   });
 
   it("normalizes signatures across scopes and dynamic request IDs or reset times", () => {
