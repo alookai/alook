@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   clearWeb: vi.fn(),
   clearUnreadBadge: vi.fn(),
   discardAllShareIn: vi.fn(),
+  clearAllStoredDeviceAuth: vi.fn(),
   sessionViewer: vi.fn<() => string | null>(() => null),
 }))
 
@@ -69,6 +70,10 @@ vi.mock("@/lib/community/notifications/mobile-live-status-sync", () => ({
   clearMobileLiveStatus: mocks.clearLiveStatus,
 }))
 
+vi.mock("@/lib/owner-auth/device-auth", () => ({
+  clearAllStoredDeviceAuth: mocks.clearAllStoredDeviceAuth,
+}))
+
 import { PUSH_INSTALLATION_ID_HEADER } from "@/lib/community/notifications/notification-device-schema"
 import { signOut } from "./auth-client"
 
@@ -82,6 +87,7 @@ beforeEach(() => {
   mocks.clearWeb.mockResolvedValue(undefined)
   mocks.clearUnreadBadge.mockResolvedValue(undefined)
   mocks.discardAllShareIn.mockResolvedValue(undefined)
+  mocks.clearAllStoredDeviceAuth.mockResolvedValue(undefined)
   mocks.sessionViewer.mockReturnValue(null)
   mocks.readPending.mockReturnValue(null)
   mocks.underlyingSignOut.mockResolvedValue({ data: null, error: null })
@@ -173,6 +179,23 @@ describe("auth client sign out", () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it("releases the session sign-out lease before awaiting stored device auth cleanup", async () => {
+    let resolveClear!: () => void
+    const clearPromise = new Promise<void>((resolve) => { resolveClear = resolve })
+    mocks.clearAllStoredDeviceAuth.mockReturnValueOnce(clearPromise)
+    const transport = await import("./session-transport")
+    const sessionFetch = transport.sessionFetch(vi.fn(async () => new Response("ok")))
+
+    const pendingSignOut = signOut()
+    await vi.waitFor(() => expect(mocks.clearAllStoredDeviceAuth).toHaveBeenCalledOnce())
+    // While clearAllStoredDeviceAuth is still pending, the session transport lease MUST already be released
+    // so BetterAuth's post-signOut /get-session refetch is never aborted with AbortError.
+    await expect(sessionFetch("/api/auth/get-session")).resolves.toBeInstanceOf(Response)
+
+    resolveClear()
+    await expect(pendingSignOut).resolves.toEqual({ data: null, error: null })
   })
 
 })

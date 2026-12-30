@@ -376,7 +376,7 @@ function isViewerHiddenEmbed(item: unknown, stripTriggerRequest: boolean): boole
   )
 }
 
-function stripViewerHiddenEmbeds(embeds: unknown[], stripTriggerRequest: boolean): unknown[] {
+export function stripViewerHiddenEmbeds(embeds: unknown[], stripTriggerRequest: boolean): unknown[] {
   let out: unknown[] | null = null
   for (let i = 0; i < embeds.length; i += 1) {
     if (isViewerHiddenEmbed(embeds[i], stripTriggerRequest)) {

@@ -2,7 +2,6 @@ import {
   canonicalCommunityUserImage,
   messagePreviewCoreText,
   messagePreviewText,
-  stripPiiRedactionEmbeds,
   type CommunityMessageAttachment,
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
@@ -10,6 +9,7 @@ import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { groupAttachments } from "../../services/member-dto"
+import { stripViewerHiddenEmbeds } from "../../services/message-payload"
 import { avatarInitial } from "../../services/misc-domain"
 import { evaluateKernelMessageSurfaceAccess } from "../../services/permissions"
 import type { AppEnv } from "../../types"
@@ -146,10 +146,8 @@ function sanitizeEmbeds(raw: unknown): unknown[] | undefined {
     }
   }
   if (!arr?.length) return undefined
-  const stripped = stripPiiRedactionEmbeds(arr)?.filter(
-    (item) => !(item && typeof item === "object" && (item as { kind?: unknown }).kind === "bot_trigger_request"),
-  )
-  return stripped?.length ? stripped : undefined
+  const stripped = stripViewerHiddenEmbeds(arr, true)
+  return stripped.length ? stripped : undefined
 }
 
 function formatMessage(

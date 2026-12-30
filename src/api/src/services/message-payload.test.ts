@@ -8,7 +8,14 @@ import {
   type ServerSetupPayload,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
-import { loadApiMessageContext, mapMessageForApi, mapMessageForWs, type ApiMessagePayloadRow } from "./message-payload"
+import {
+  loadApiMessageContext,
+  mapMessageForApi,
+  mapMessageForWs,
+  stripViewerHiddenEmbeds,
+  type ApiMessagePayloadRow,
+} from "./message-payload"
+import { createActorEgress } from "./actor-egress"
 
 function baseRow(overrides: Partial<ApiMessagePayloadRow> = {}): ApiMessagePayloadRow {
   return {
@@ -158,5 +165,37 @@ describe("loadApiMessageContext card sidecar hydration", () => {
     expect(ctx.respondedUserIdsByMessageId?.get("m_q1")).toEqual(["u_r1"])
     expect(ctx.respondedUserIdsByMessageId?.get("m_q2")).toEqual(["u_r2"])
     expect(ctx.dismissedQuestionMessageIds).toEqual(new Set(["m_q1", "m_q2"]))
+  })
+})
+
+describe("stripViewerHiddenEmbeds and actor-egress batch projection", () => {
+  it("strips owner_message_auth, pii_redactions, and bot_trigger_request while keeping public embeds", async () => {
+    const publicEmbed = { kind: "link_preview", url: "https://example.com" }
+    const hiddenEmbeds = [
+      { kind: "owner_message_auth", envelope: { ownerUserId: "u_owner", scope: "bot:message" } },
+      { kind: "pii_redactions", spans: [] },
+      { kind: "bot_trigger_request", payload: { requestId: "tr_1" } },
+      publicEmbed,
+    ]
+    expect(stripViewerHiddenEmbeds(hiddenEmbeds, true)).toEqual([publicEmbed])
+    expect(stripViewerHiddenEmbeds(hiddenEmbeds, false)).toEqual([
+      { kind: "bot_trigger_request", payload: { requestId: "tr_1" } },
+      publicEmbed,
+    ])
+
+    const egress = createActorEgress({} as Database, "viewer_1")
+    const projected = await egress.projectBatchMessages(
+      { kind: "dm", viewerId: "viewer_1" },
+      [{
+        authorId: "viewer_1",
+        authorImage: null,
+        authorAvatarVersion: 0,
+        authorIsBot: false,
+        authorOwnerUserId: null,
+        clientNonce: "nonce-1",
+        embeds: hiddenEmbeds,
+      }],
+    )
+    expect(projected[0]!.embeds).toEqual([publicEmbed])
   })
 })
