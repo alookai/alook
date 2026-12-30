@@ -1,206 +1,227 @@
 export const metadata = {
-  "slug": "share-claude-code-session",
-  "title": "Share a Claude Code Session With a Teammate",
-  "date": "2026-10-20",
-  "dateModified": "2026-11-13",
-  "author": "Alook Team",
-  "excerpt": "Share a Claude Code cloud session or export a CLI conversation. Learn what to include when a teammate needs to review or continue the work.",
-  "readingTime": "8 min read",
-  "image": "/blog/share-claude-code-session/hero.webp"
+  slug: "share-claude-code-session",
+  title: "How to Share a Claude Code Session With Others",
+  seoTitle: "How to Share a Claude Code Session With Others",
+  date: "2026-10-20",
+  dateModified: "2026-12-30",
+  author: "Alook Team",
+  excerpt:
+    "Share a Claude Code session with a cloud or Remote Control link, CLI /export, Git handoff, or a live team room. See what recipients see and how to revoke.",
+  readingTime: "9 min read",
+  image: "/blog/share-claude-code-session/hero.webp",
 };
 
 export const jsonLd = [
   {
     "@context": "https://schema.org",
     "@type": "FAQPage",
-    "mainEntity": [
+    mainEntity: [
       {
         "@type": "Question",
-        "name": "Does /export include my project files?",
-        "acceptedAnswer": {
+        name: "Can I share a Claude Code session with a teammate?",
+        acceptedAnswer: {
           "@type": "Answer",
-          "text": "/export saves the conversation as plain text. Share project files, diffs or a repository link separately when your teammate needs them."
-        }
+          text: "Yes, for read-only viewing or async handoff. Click Share in a cloud or Remote Control session to send a Team or Public link, or run /export in the local CLI to save a text transcript. Claude Code does not support two people typing into the same live terminal session natively, so teams that want live back-and-forth with an agent use a shared workspace like Alook.",
+        },
       },
       {
         "@type": "Question",
-        "name": "Who can open a shared Claude Code session?",
-        "acceptedAnswer": {
+        name: "How do I share a Claude Code session between devices or accounts?",
+        acceptedAnswer: {
           "@type": "Answer",
-          "text": "Team visibility is for members of your Claude organization. Public links are accessible to users logged into claude.ai. Access also depends on the visibility and repository-verification settings described above."
-        }
-      }
-    ]
-  }
+          text: "Between your own devices on the same claude.ai account, use Remote Control to steer a local terminal from your phone or browser, or pull a cloud session into your terminal with claude --teleport. Between different user accounts, send a Team or Public Share link for reading, or push your Git branch with a short handoff note so the other person can continue in their own account.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Does /export include my project files?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "No. Running /export saves the conversation transcript as plain text only. Send your Git branch, pull request, diff, or working files separately when your teammate needs to inspect or edit the code.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Who can open a shared Claude Code session?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "On Enterprise and Team plans, Team links open for members of your claude.ai organization, and cloud sessions check GitHub repository access automatically. On Pro, Max, and Ultra plans, anyone signed in to claude.ai with a Public link may open the session unless you turn on repository-access verification under Settings > Privacy. Shared Remote Control links can open for people without GitHub repository access. Closing your terminal or leaving your organization will not revoke an active link. A link still stops working if the session is deleted, becomes unshareable, gets closed by Anthropic, or your org disables sharing, so switch visibility back to Private when you finish sharing.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Can a teammate watch my Claude Code session without running commands?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Yes. Share a cloud or Remote Control session link and recipients get a read-only view of the conversation, tool outputs, and new messages added until you stop sharing, without any ability to send prompts or run commands on your computer.",
+        },
+      },
+    ],
+  },
 ];
 
-[![Share a Claude Code session: terminal export, conversation text and a separately shared code file.](/blog/share-claude-code-session/hero.webp)](/blog/share-claude-code-session/hero.webp)
+![Share a Claude Code session: terminal export, conversation text and a separately shared code file.](/blog/share-claude-code-session/hero.webp)
 
-[View original image](/blog/share-claude-code-session/hero.webp)
+**You can share a Claude Code session with others in three native ways: send a read-only Share link from a cloud or Remote Control session, run `/export` in your local CLI, or hand off your Git branch with a short summary note.** Native Claude Code doesn't let two users type into the same live session at once. Sometimes a teammate only needs to read what happened. A link or transcript handles that. When someone else needs to take over the code, send the working files and current state too.
 
-*Illustrative interface. /export saves the conversation as text; the code file is shared separately.*
+If you're holding a raw local `.jsonl` log and want to scrub API keys first, drop it into our free offline [Claude Code session viewer](/tools/claude-code-session-viewer).
 
-**To share a Claude Code session, send a session link for cloud work or run `/export` in the local CLI.** If your teammate is taking over the task, include the working files, current state, and next action too. A chat transcript on its own does not give someone your local setup or uncommitted code. Need to inspect a local `.jsonl` transcript and scrub API keys or secrets before sharing? Drop it into our free offline [Claude Code session viewer](/tools/claude-code-session-viewer).
+Picture a routine signup-flow edit in Claude Code. A coworker pings you to ask why you added an extra email check. Send the session link or exported chat for a quick reasoning check. Handing off an unfinished timeout bug before you log off? Send the branch, any uncommitted diff, and what's still open.
 
-Say you have been updating a signup flow in Claude Code, and a teammate asks why you added an email check. If they just want the reasoning, send them the conversation. If they are picking up the remaining work, include the code and spell out what is still unfinished.
-
-Before changing link permissions or exporting files, figure out whether your teammate is simply reading along or taking over the work. When someone is picking up an unfinished task, start with the handoff steps below.
-
-> **Scenario Match — Alook:** when teammates need live back-and-forth with your local Claude Code agent alongside shared context and follow-ups. Alook starts at Free ($0), with Studio ($20/mo) and House ($40/mo) for more bots and machines, zero model markup on your own Claude Code subscription or API keys, and Apache 2.0 self-hosting. Teammates join invite-only rooms in any browser while your local files stay on your computer with no automatic disk sync, local PII privacy filters, and approval cards. See [Claude group chat in Alook](/claude-group-chat) for shared team and client rooms.
+Before you flip a link to Public or paste terminal text into chat, decide what your teammate actually needs: a read-only view, the code on their own machine, or live follow-up questions alongside your agent.
 
 ## Choose what to share from Claude Code
 
-For a quick decision review, the conversation log is usually enough. Someone writing the next patch will need the working files too. For the handoff from a report to a code change, see [Cowork vs Claude Code](/blog/claude-cowork-vs-claude-code). Match what you send to the job:
+A chat log explains why you made a call. It doesn't copy your local setup, uncommitted edits, or test runs. Pick the option that fits the job:
 
-<div className="overflow-x-auto thin-scrollbar" role="region" tabIndex={0} aria-label="Session sharing choices; scroll horizontally to read" style={{ maxWidth: "100%", overflowX: "auto" }}>
-<div style={{ minWidth: "620px" }}>
+<div className="overflow-x-auto">
 
-| Your teammate needs to... | Share this | What still needs separate attention |
-|---|---|---|
-| Read a cloud session | A Claude Code session link | Visibility and repository access |
-| Read a local CLI conversation | A text export | Files or results mentioned in the conversation |
-| Review the result | The document, page, diff, or pull request | Enough background to evaluate it |
-| Continue unfinished work | The working files and a handoff note | Their environment, access, and checks |
-| Keep asking the bot about the work | A shared discussion with that bot | Which records it can consult and who makes decisions |
+| What you need to do | Best way to share | What to watch out for |
+| --- | --- | --- |
+| Let a teammate read a cloud or Remote Control session | Built-in **Share** link (**Team** or **Public**) | Read-only, updates with new messages until you set it back to **Private** |
+| Share a local CLI chat transcript | `/export filename.txt` or offline `.jsonl` export | Plain text only, so code files and diffs travel separately |
+| Move your own session between devices or computers | **Remote Control** or `claude --teleport` | Same `claude.ai` account only, not another user |
+| Hand off unfinished code between accounts | Git branch / PR plus a short handoff note | Recipient checks commit state and runs their own checks |
+| Start a shared cloud task from Slack | `@Claude` (Claude Tag) in Slack | Starts a fresh cloud sandbox instead of your local session |
+| Collaborate live with coworkers and local agents | Shared team room in **Alook** | Agent runs on its owner's awake computer with no terminal hijack |
 
 </div>
-</div>
 
-If you just want to control your own local session from your phone or another browser, use [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) instead. Claude stays running on your original computer, which must stay online with the process open. That is built for remote access by you, not handing a task to a teammate. If two or more people need to work together around a live running session rather than trading static exports, compare all five setups in our [multiplayer Claude Code guide](/blog/multiplayer-claude-code). For mobile setup steps and fixes when official Remote Control drops out or reports no repositories found, see our guide to [remote controlling Claude Code and Codex from your phone](/blog/remote-control-claude-code-and-codex-from-phone).
+Teams often mix up sharing between their own devices and sharing between users. [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) (`claude remote-control` or `/remote-control`) lets you drive your own open terminal from a phone or second browser under the same `claude.ai` account. Your computer stays awake while it runs. Sleep breaks the connection. Our guide to [remote controlling Claude Code and Codex from your phone](/blog/remote-control-claude-code-and-codex-from-phone) walks through setup and dropout fixes.
 
-[Cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging) lets Claude pass text notes between sessions, without copying the sender's full chat history or project files. For several sessions coordinating a shared task list, learn to [spot a stalled agent on a Claude agent team](/blog/claude-agent-teams#why-is-my-claude-agent-team-not-working) before accepting the group's results.
+Anthropic's [cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging) (`v2.1.224+` on macOS and Linux, `v2.1.234+` on Windows) passes short text notes between your own sessions across terminals, computers, or the cloud. It doesn't copy full chat history. It won't cross into a coworker's account either. Likewise, [Claude Code Channels](https://code.claude.com/docs/en/channels) (in research preview) pushes Telegram, Discord, iMessage, or webhook messages into your open terminal behind a sender allowlist. That's still built around one person's session.
+
+Inside Slack, `@Claude` (Claude Tag) starts a fresh cloud session instead of connecting to your local CLI. See how to [connect Claude Code and Codex to Slack](/blog/connect-claude-code-and-codex-to-slack) if your team works out of Slack channels.
 
 ### Share work from Claude Code Desktop
 
-In the [Desktop app](https://code.claude.com/docs/en/desktop), cloud sessions use the link-sharing steps below. For a local session, ask Claude to save a handoff note inside the project folder so it travels alongside the files your teammate needs. You can jump straight to those files from the menu next to the session title (**Open in** → your file manager), check the note, and send everything together.
+In the [Claude Code Desktop app](https://code.claude.com/docs/en/desktop), cloud sessions use the same **Share** flow covered next. For a local Desktop session, you've got two practical routes. Select **Continue in cloud** in the session menu to start a cloud session with a summary of your conversation (this isn't available for SSH or WSL sessions), then share that link. Or ask Claude to save a short handoff note in your project folder, click **Open in** next to the session title to open that folder, and send the note with your branch.
 
-## How do I hand off a coding agent session to a teammate?
+<span id="share-a-claude-code-cloud-session" className="block scroll-mt-24" />
 
-**Send the current code revision, any uncommitted changes, and a short note covering what is done and what needs to happen next.** Include the reasoning behind decisions your teammate needs to review, plus which checks you actually ran. If they also want to read the original discussion, attach a cloud-session link or CLI `/export` file. Your teammate then opens the shared work in their own workspace and verifies it against your note before editing.
+## Share a cloud or Remote Control session
 
-For the signup example, a solid handoff note looks like this:
+Anthropic's [session-sharing guide](https://code.claude.com/docs/en/share-sessions) covers both [cloud sessions](https://code.claude.com/docs/en/claude-code-on-the-web) (started on `claude.ai/code`, mobile, Desktop, or `claude --cloud`) and **Remote Control** sessions connected from your local machine. Regular `claude.ai` chats use a separate share flow, not Claude Code's session link.
 
-```text
-Task: Finish the signup email check.
-Code: Open the linked draft PR and
-confirm its current revision.
-Done: The form displays the
-email-check result.
-Open: Decide what happens when the
-check service times out.
-Checks: See the attached test log;
-confirm it matches the revision.
-Next: Review the timeout behavior
-before changing the UI.
-Decision needed: Product owner
-approves the user-facing behavior.
-```
+1. Read through the conversation first and expand tool calls so you don't expose API keys, tokens, or private repository results.
+2. Click **Share** at the top of the session.
+3. Choose **Team** (Enterprise and Team plans) or **Public** (Pro, Max, and Ultra plans).
+4. Click **Copy link** and send it to your teammate.
 
-Swap in the actual state of your branch. Include any local edits that are not pushed to the linked revision yet, and be upfront if you have not run tests.
+Recipients get a read-only view of your prompts, attached file names, uploaded images, Claude's replies and thinking, code edits, commands, tool outputs, and connector results. That lets a teammate watch your coding agent session without letting them run commands on your computer.
 
-On the receiving end, your teammate can pick up the signup work in four steps:
+**Shared links keep updating until you turn them off.** New messages show up for recipients too. Archiving the session doesn't turn the link off. Closing your terminal, turning off Remote Control, or leaving your organization on a **Team** link doesn't revoke it either. Switch visibility back to **Private** explicitly when you're done. Links still stop opening on their own if a session is deleted, becomes unshareable, gets closed by Anthropic, or an org turns sharing off.
 
-1. Open the linked code revision and any shared unfinished changes, then compare them against the note and confirm which commit the test log covers.
-2. Ask their coding agent to inspect the files and summarize the current state. For this example, they can run:
+**Remote Control links expose more than one repo.** When you share a Remote Control session, recipients see files Claude read anywhere on your computer during that session, even outside your project folder. They also see text and screenshots from pages opened via the Claude in Chrome extension. Users without GitHub repository access may still open a Remote Control link.
 
-```text
-Read the handoff note and inspect
-the linked code revision and shared
-unfinished changes. Tell me what is
-done, what remains unresolved, and
-which checks actually ran. Identify
-any mismatch between the note and
-the files. Propose the first action
-for finishing the signup timeout
-behavior and which test should pass.
-Wait for me to resolve the product
-decision before implementing it.
-```
+Who gets in depends on your plan:
 
-3. Settle the timeout behavior with the product owner, then ask the agent to implement the agreed change.
-4. Test the updated timeout path against the agreed behavior, and record the commit and actual test result.
-
-Because the handoff lives in files and commits, your teammate does not need the same account or harness. Someone on another Claude login or on Codex can drop the shared code and handoff note straight into their own setup. For the concrete cross-tool workflow, see [how to use Claude Code and Codex together](https://alook.ai/blog/claude-code-and-codex-same-team).
-
-If the reviewer works in Cursor, our [Cursor vs Claude Code](/blog/cursor-vs-claude-code) comparison breaks down how each tool fits their editor and plan.
-
-When teammates continue the discussion with an agent in a shared channel, [human-agent collaboration](/blog/human-agent-collaboration) covers the follow-up questions and decisions.
-
-## Share a Claude Code cloud session
-
-When your work runs in a Claude Code cloud session, follow Anthropic's [session-sharing instructions](https://code.claude.com/docs/en/claude-code-on-the-web#share-sessions). Check your account tier first; these steps apply to cloud sessions, not local CLI runs or regular Claude Chat conversations.
-
-1. Open the cloud session you want to share and review its contents first.
-2. Pick the visibility setting for your audience: Team and Enterprise accounts offer Private and Team; Pro and Max accounts offer Private and Public.
-3. Send the session link to your teammate and ask them to open it from their own account to confirm access works.
-
-Team visibility applies to members of your Claude organization. Repository-access verification defaults to on for Team and Enterprise plans and off for Pro and Max. Public links can be opened by anyone logged into claude.ai, so double-check your settings before treating a link as private to one recipient.
-
-When someone opens your link, they see the latest saved state rather than a live-updating feed. When a teammate only needs to review what happened without running commands, send this cloud view or a CLI text export rather than terminal access.
+- **Enterprise and Team plans**: An Owner must enable **Share cloud sessions** under **Organization settings > Data and privacy** (this controls Remote Control sharing too). Cloud sessions check GitHub repository access automatically, and sessions using uploaded non-GitHub code can't be shared.
+- **Pro, Max, and Ultra plans**: Anyone signed in to `claude.ai` with a **Public** link may be able to open the session. The **Require repository access to view your shared sessions** toggle starts off by default. Turn it on, or hide your display name, under **Settings > Privacy > Shared Code sessions**.
 
 ## Export a Claude Code conversation from the CLI
 
-In the local CLI, `/export` writes a plain-text transcript you can send to a teammate. Anthropic's [official command reference](https://code.claude.com/docs/en/commands) covers both direct file export and the interactive copy/save menu.
+In a local terminal session, `/export` writes a plain-text transcript you can paste into a pull request or team chat. Anthropic's [command reference](https://code.claude.com/docs/en/commands) documents two modes.
 
-Inside the conversation you want to share, pass a filename:
+Pass a filename inside the active conversation to save straight to disk:
 
 ```text
 /export signup-review.txt
 ```
 
-Passing a filename writes the transcript straight to disk. Entering `/export` with no filename opens a prompt to copy the conversation to your clipboard or save it to a file.
+On Claude Code `v2.1.327` and later, `/export` refuses to overwrite an existing file. Pick a fresh filename each time. Run `/export` with no filename to open the interactive menu and copy the conversation to your clipboard or save it.
 
-Skim the exported text first to make sure it covers the discussion your teammate needs. If you want to read the raw local `.jsonl` session log, redact stray secrets or emails offline, and export a clean Markdown handoff without uploading anything, use the [Claude Code session viewer and redactor](/tools/claude-code-session-viewer). Then attach it in your team's usual channel with a clear ask: "Please read the discussion on the email check and let me know if it matches the product requirement."
+Typing `/share` in Claude Code doesn't create a teammate link. It's an alias for `/bug`, packaging a feedback bundle for Anthropic or saving it under `~/.claude/feedback-bundles/`.
 
-If the transcript mentions a generated document or diff that your teammate needs to inspect, send that file along too. Depending on availability and sharing settings, Claude Code also supports [Artifacts](https://code.claude.com/docs/en/artifacts) for sharing generated pages and outputs, which is separate from exporting the chat transcript itself.
+Claude Code also stores every local transcript as JSONL under `~/.claude/projects/<project>/<session-id>.jsonl` (retained 30 days by default through `cleanupPeriodDays`, per the [session management docs](https://code.claude.com/docs/en/sessions)). Reopen your own local sessions with `claude --continue`, `claude --resume <session-id>`, `claude --resume <transcript-path>`, or `claude --from-pr <number>`. Add `--fork-session` or run `/branch` when you want a separate copy. Don't resume the same session ID in two terminals at once without `--fork-session`, or messages from one terminal get lost.
 
-## Let teammates work with your Claude Code bot in Alook
+Raw `.jsonl` logs carry full tool outputs, local paths, and sometimes stray tokens. Drop the file into the free offline [Claude Code session viewer and redactor](/tools/claude-code-session-viewer) to read it locally without uploading anything, scrub secrets or emails, and export Markdown. Send referenced diffs or files along with the transcript.
 
-Once your teammate reads the signup transcript, follow-up questions usually come up: what changed after review, or which edge case still needs a product call? Relaying every follow-up question between your coworker and your terminal adds unnecessary round trips.
+## How do I hand off a coding agent session to a teammate?
 
-In Alook, teammates can ask a connected bot directly inside a shared channel. Before starting, make sure your Claude Code bot is online and have the task handoff ready to post, since connecting a bot does not automatically pull in old private CLI chats. For a team working in Slack, our [Claude Code and Codex Slack guide](/blog/connect-claude-code-and-codex-to-slack) separates Slack-started tasks from a local session reading Slack.
+**Push your branch (or send the current revision and uncommitted diff) together with a short handoff note stating what's done, what's open, and which checks actually ran.** Attach a Share link or `/export` file only if your teammate wants the earlier back-and-forth. A transcript never moves your working tree, so your teammate still needs the branch, diff, and commits to pick up the work.
 
-If you need to set up a bot first, start from Home: open **Machines** in the left sidebar to link your computer, then open **My Bots** to create a bot backed by Claude Code. Keep that computer online, or reuse an existing bot if you already have one running.
+For the signup email-check task, a tight handoff note takes seven lines:
 
-1. Open your project server. Click the person-plus **Invite to server** button beside the server name and click **Copy** to get an invite link. Invite your teammate and send the link to your bot with a request to join. Pick a channel both can read (for a private channel, add them via **Add members**).
-2. Post the current handoff note and relevant files in that channel. Spell out the code revision and open question directly instead of expecting the bot to dig up an unrelated private session.
-3. Have your teammate ask the bot a specific question and point it to the shared record.
+```text
+Task: Finish the signup email check.
+Code: Open the linked draft PR and confirm its latest commit.
+Done: The form renders the email-check result.
+Open: Decide what happens when the email-check service times out.
+Checks: See the attached test log; confirm it matches the current commit.
+Next: Settle the timeout behavior before editing the UI.
+Decision needed: Product owner approves the user-facing fallback.
+```
 
-[![Illustrative Alook conversation: Lin asks Priya's Claude Code bot Maya about an open signup decision, and Priya chooses Retry.](/blog/share-claude-code-session/alook-discussion.webp)](/blog/share-claude-code-session/alook-discussion.webp)
+Drop the note and PR link in your team chat with a short cover line: *"Here's the signup transcript and draft PR. Please check the email-timeout question before we touch the UI."* Mention any edits you haven't pushed, and say so if tests haven't run yet.
 
-[View original image](/blog/share-claude-code-session/alook-discussion.webp)
+On the receiving end, your teammate picks up the work in four steps:
 
-*Illustrative conversation. Maya is Priya's Claude Code bot; Priya makes the product decision.*
+1. Check out the branch (and apply any shared patch), then verify the test log matches the commit.
+2. Ask their coding agent to audit the files against your note before editing:
 
-For the signup example, that question might look like:
+```text
+Read the handoff note and inspect the current branch and patch.
+List what is done, what is still open, and which checks ran.
+Flag any mismatch between the note and the files.
+Propose the first edit for the signup timeout path and the test that proves it.
+Wait for the product decision before changing code.
+```
 
-> "Maya, what still needs a decision before we finish the signup flow?"
+3. Confirm the timeout behavior with the product owner, then let the agent implement it.
+4. Run the test suite on the updated path and record the commit hash and result.
 
-This is an illustrative exchange. When the bot can read the shared timeout notes and related files, it can point your teammate straight to what is unresolved while the product owner still makes the final call.
+Because the handoff lives in Git and plain text, it works across accounts and across different coding tools. Another Claude user or a coworker on Codex opens the exact same branch and note in their own setup. See how teams run [Claude Code and Codex on the same team](/blog/claude-code-and-codex-same-team), or read how to [keep context across coding agent sessions](/blog/keep-context-across-coding-agent-sessions) when work spans multiple days.
 
-Inside Alook's open-source [AI agent workspace](/blog/introducing-alook), each bot participates under its own identity, limited to the access you configure and the files you share. Your private local Claude Code sessions stay separate: Alook does not turn your CLI into a shared terminal, import old chat histories automatically, or give teammates access to your local filesystem and tools.
+## Work with a teammate's Claude Code agent in Alook
 
-In our write-up on [building Alook](https://alook.ai/blog/ask-coworker-codex-claude-code), Gus asked a coworker's dev bot about recent cache optimizations before bringing sharper tradeoff questions back to his coworker. The bot handled the background lookup while the humans worked through the tradeoffs. For a one-off transcript review, a session link or `/export` file is still plenty. If you are choosing a workspace for people and agents, [compare ways to coordinate their work](/blog/ai-agent-collaboration-platforms).
+Static links and text exports break down once follow-up questions start. Your teammate reads the signup transcript, spots an edge case, and pings you. You ask Claude, then paste the answer back. After two rounds, you're just relaying replies.
 
-## Before sharing: access, files, and next steps
+We hit the same friction while [building Alook](/blog/ask-coworker-codex-claude-code). Gener had finished a round of cache optimizations, yet the app still felt sluggish to Gus. Instead of asking Gener to dump terminal logs, Gus asked Jarvis, Gener's dev bot, which requests a single action triggered and what had actually been verified. With those answers in hand, Gus went straight to Gener to settle the real tradeoffs.
 
-Run through a quick check before sending a session over:
+![Alook room conversation: Lin asks Priya's Claude Code bot Maya about an open signup decision, and Priya chooses Retry.](/blog/share-claude-code-session/alook-discussion.webp)
 
-- Confirm the transcript, file, or commit revision matches the exact task you are discussing.
-- Check that your teammate can actually open the link and that its visibility setting matches what you want.
-- Attach any diffs, logs, or docs needed to review or continue the work.
-- Name the next step and who owns it.
+In a collaborative team room, a coworker doesn't wait for you to relay prompts. For the signup task, Lin asks Priya's Claude Code bot directly inside the shared channel:
 
-Anthropic warns that shared cloud sessions can contain source code and credentials from private repositories, so review the conversation contents themselves alongside the link settings.
+> "@Maya, what still needs a decision before we finish the signup flow?"
 
-A clear handoff message stays short: "Here is the signup discussion and the current draft PR. Please review the timeout question and leave implementation paused until we agree on the behavior." Your teammate sees right away where to find the work and what needs to happen before coding resumes.
+Maya reads the shared timeout notes and linked files, surfaces the open question, and Priya makes the product call right in that thread.
 
-## Frequently asked questions
+We built Alook as an open-source [AI agent collaboration workspace](/blog/introducing-alook) and team chat app for that workflow. On hosted Alook, human seats are `$0/seat`. The plans are listed on the [Alook pricing](/pricing) page. Teammates, product managers, and reviewers join invite-only rooms from desktop, web, or mobile without installing Claude Code or any other CLI.
+
+Each engineer connects the local runtime they already use (Claude Code, Codex, OpenCode, or others) on their own machine with zero token markup. Your repos and logins stay local. Connecting a bot won't open your local terminal or pull in old private CLI sessions.
+
+Outbound content goes through local guardrails before reaching the room. Before a message, file, or image leaves your machine, enabled local PII filters check and block matched API keys, emails, IDs, phone numbers, bank cards, or custom patterns. Each local agent runs while its owner's computer stays awake, and picks up unread channel messages once the machine wakes back up. Our [multiplayer Claude Code guide](/blog/multiplayer-claude-code) compares all five ways teams run live sessions together.
+
+If a teammate only needs a one-off read-only look at a single cloud session, or a quick `/export` dropped into a pull request, you don't need Alook. Claude Code's built-in **Share** link and `/export` are faster and take no extra setup. Alook makes more sense once several coworkers and their coding agents need to share one thread, ask follow-up questions directly, and keep decisions next to the code.
+
+## Before sharing: quick check
+
+A few things are worth checking before any link or transcript goes out:
+
+- Confirm the transcript or commit matches the exact task you're discussing.
+- Expand tool calls in a cloud or Remote Control session to check for leaked tokens, private repo snippets, or unrelated local files.
+- Verify the link visibility (**Team** vs **Public**) and remember to switch it back to **Private** once the review wraps up.
+- Attach the branch, diff, or test log and name who owns the next step.
+
+## Frequently Asked Questions
+
+### Can I share a Claude Code session with a teammate?
+
+Yes, for read-only viewing or async handoff. Click Share in a cloud or Remote Control session to send a Team or Public link, or run /export in the local CLI to save a text transcript. Claude Code does not support two people typing into the same live terminal session natively, so teams that want live back-and-forth with an agent use a shared workspace like Alook.
+
+### How do I share a Claude Code session between devices or accounts?
+
+Between your own devices on the same claude.ai account, use Remote Control to steer a local terminal from your phone or browser, or pull a cloud session into your terminal with claude --teleport. Between different user accounts, send a Team or Public Share link for reading, or push your Git branch with a short handoff note so the other person can continue in their own account.
 
 ### Does /export include my project files?
 
-`/export` saves the conversation as plain text. Share project files, diffs or a repository link separately when your teammate needs them.
+No. Running /export saves the conversation transcript as plain text only. Send your Git branch, pull request, diff, or working files separately when your teammate needs to inspect or edit the code.
 
 ### Who can open a shared Claude Code session?
 
-Team visibility is for members of your Claude organization. Public links are accessible to users logged into claude.ai. Access also depends on the visibility and repository-verification settings described above.
+On Enterprise and Team plans, Team links open for members of your claude.ai organization, and cloud sessions check GitHub repository access automatically. On Pro, Max, and Ultra plans, anyone signed in to claude.ai with a Public link may open the session unless you turn on repository-access verification under Settings > Privacy. Shared Remote Control links can open for people without GitHub repository access. Closing your terminal or leaving your organization will not revoke an active link. A link still stops working if the session is deleted, becomes unshareable, gets closed by Anthropic, or your org disables sharing, so switch visibility back to Private when you finish sharing.
+
+### Can a teammate watch my Claude Code session without running commands?
+
+Yes. Share a cloud or Remote Control session link and recipients get a read-only view of the conversation, tool outputs, and new messages added until you stop sharing, without any ability to send prompts or run commands on your computer.
