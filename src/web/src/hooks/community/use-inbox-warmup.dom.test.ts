@@ -187,6 +187,14 @@ describe("useInboxWarmup", () => {
     const activeQuery = owner.client.getQueryCache().find({ queryKey: communityKeys.channelMessages("ch-active"), exact: true })!
     const isActiveSpy = vi.spyOn(activeQuery, "isActive").mockReturnValue(true)
 
+    const anchoredKey = communityKeys.channelMessagesWindow("ch-active-anchored", { mode: "anchorSeq", anchorSeq: 1 })
+    owner.client.setQueryData(anchoredKey, {
+      pages: [{ messages: [{ id: "m-1", seq: 1 }], hasMore: false, hasMoreNewer: true, newerCursor: "n" }],
+      pageParams: [{ mode: "anchorSeq", anchorSeq: 1 }],
+    })
+    const activeAnchoredQuery = owner.client.getQueryCache().find({ queryKey: anchoredKey, exact: true })!
+    const isActiveAnchoredSpy = vi.spyOn(activeAnchoredQuery, "isActive").mockReturnValue(true)
+
     const mStaleOld = messageResourceFixture({ id: "m-10", channelId: "ch-stale-single", seq: 10, content: "old" })
     const mStaleNew = messageResourceFixture({ id: "m-12", channelId: "ch-stale-single", seq: 12, content: "fresh" })
     seedCommunityMessageWindow(owner.client, communityKeys.channelMessages("ch-stale-single"), {
@@ -205,6 +213,7 @@ describe("useInboxWarmup", () => {
       { channelId: "ch-multi", throughSeq: 10, serverId: "srv-1" },
       { channelId: "ch-evicted", throughSeq: 10, serverId: "srv-1" },
       { channelId: "ch-active", throughSeq: 10, serverId: "srv-1" },
+      { channelId: "ch-active-anchored", throughSeq: 120, serverId: "srv-1" },
       { channelId: "ch-stale-single", throughSeq: 12, serverId: "srv-1" },
     ]
     const preloadChunk = vi.fn()
@@ -238,6 +247,7 @@ describe("useInboxWarmup", () => {
       expect(owner.registry.collections.messages.get("m-12")?.content).toBe("fresh")
     } finally {
       isActiveSpy.mockRestore()
+      isActiveAnchoredSpy.mockRestore()
       hook.unmount()
       await owner.client.cancelQueries()
       await owner.registry.cleanup()
