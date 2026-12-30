@@ -496,8 +496,15 @@ impl<'a> BootTelemetryContext<'a> {
         self.dl_summary = dl_summary;
         self
     }
+    fn telemetry_payload(&self, raw_error: &str) -> (&'static str, &'static str, String, String) {
+        let stage_code = self.stage.as_code();
+        let reason = classify_boot_error_reason(raw_error);
+        let code = format_boot_error_code(stage_code, reason);
+        let dedup_suffix = format!("{stage_code}:{reason}");
+        (stage_code, reason, code, dedup_suffix)
+    }
     fn report(&self, coordinator: Option<&DaemonCoordinatorState>, raw_error: &str) {
-        let (stage_code, reason) = (self.stage.as_code(), classify_boot_error_reason(raw_error));
+        let (stage_code, reason, code, dedup_suffix) = self.telemetry_payload(raw_error);
         let attempt = match coordinator {
             Some(state) => match state.claim_boot_telemetry_key(stage_code, reason) {
                 Some(attempt) => Some(attempt),
@@ -506,11 +513,36 @@ impl<'a> BootTelemetryContext<'a> {
             None => None,
         };
         let message = format_boot_telemetry_message_enriched(self, raw_error);
-        let dedup_suffix = format!("{stage_code}:{reason}");
         crate::native_telemetry::report_non_fatal_with_dedup_key(
             "native_boot_failed", "desktop_runtime_boot", "NativeBootError",
-            ("native_boot_failed", &dedup_suffix), &message, Some(crate::app_origin::PRODUCTION_APP_TARGET), attempt,
+            (&code, &dedup_suffix), &message, Some(crate::app_origin::PRODUCTION_APP_TARGET), attempt,
         );
+        crate::native_telemetry::report_analytics_event(
+            "operation", "native.runtime_boot", stage_code, self.op,
+            "error", Some(reason), Some(self.elapsed_ms),
+        );
+    }
+}
+
+pub(crate) fn format_boot_error_code(stage_code: &str, reason: &str) -> String {
+    let stage = crate::native_telemetry::sanitize_analytics_slug(stage_code);
+    let reason = crate::native_telemetry::sanitize_analytics_slug(reason);
+    let mut slug = match (stage.is_empty(), reason.is_empty()) {
+        (false, false) => format!("{stage}.{reason}"),
+        (false, true) => stage,
+        (true, false) => reason,
+        (true, true) => return "native_boot_failed".to_string(),
+    };
+    if slug.len() > 48 {
+        slug.truncate(48);
+        while slug.ends_with(|c| matches!(c, '_' | '.' | '-')) {
+            slug.pop();
+        }
+    }
+    if slug.is_empty() {
+        "native_boot_failed".to_string()
+    } else {
+        slug
     }
 }
 
@@ -5192,5 +5224,95 @@ mod tests {
             assert!(!telemetry_msg.contains("alice") && !telemetry_msg.contains("cmt_leak"), "PII leaked: {telemetry_msg}");
         }
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn boot_telemetry_code_format_truncation_and_dual_analytics_mapping() {
+        // Every stage + realistic reason stays <= 48 chars and passes analytics & client-error slug rules.
+        for (stage, raw, expected_code, expected_reason) in [
+            (
+                NativeBootFailureStage::CacheResolve,
+                "corrupt_current_json: invalid json",
+                "cache_resolve.corrupt_current_json",
+                "corrupt_current_json",
+            ),
+            (
+                NativeBootFailureStage::ShellEnv,
+                "Could not resolve shell PATH for external CLI: shell_env_timeout",
+                "shell_env.shell_env_timeout",
+                "shell_env_timeout",
+            ),
+            (
+                NativeBootFailureStage::CurrentPointer,
+                "symlink_rejected: /tmp/alook-test/current.json",
+                "current_pointer.symlink_rejected",
+                "symlink_rejected",
+            ),
+            (
+                NativeBootFailureStage::DaemonStart,
+                "runtime_version_unsupported: node 18",
+                "daemon_start_failed.runtime_version_unsupported",
+                "runtime_version_unsupported",
+            ),
+        ] {
+            let ctx = BootTelemetryContext::new("startup_prewarm", "foreground", stage, 420);
+            let (stage_code, reason, code, dedup_suffix) = ctx.telemetry_payload(raw);
+            assert_eq!(stage_code, stage.as_code());
+            assert_eq!(reason, expected_reason);
+            assert_eq!(code, expected_code);
+            assert_ne!(code, "native_boot_failed");
+            assert_eq!(dedup_suffix, format!("{stage_code}:{expected_reason}"));
+            assert!(code.len() <= 48);
+            assert_eq!(crate::native_telemetry::sanitize_analytics_slug(&code), code);
+
+            let analytics = crate::native_telemetry::build_analytics_event(
+                "operation",
+                "native.runtime_boot",
+                stage_code,
+                ctx.op,
+                "error",
+                Some(reason),
+                Some(ctx.elapsed_ms),
+            )
+            .expect("boot failure analytics event must build");
+            assert_eq!(analytics.kind, "operation");
+            assert_eq!(analytics.name, "native.runtime_boot");
+            assert_eq!(analytics.surface, stage_code);
+            assert_eq!(analytics.target, "startup_prewarm");
+            assert_eq!(analytics.outcome, "error");
+            assert_eq!(analytics.error_code, expected_reason);
+            assert_eq!(analytics.duration_ms, Some(420));
+        }
+
+        // Truncation & charset boundaries: >48 chars, separator at cut boundary, and invalid/empty inputs.
+        let truncated = format_boot_error_code(
+            "connector_download_failed",
+            "shell_env_parse_marker_missing",
+        );
+        assert!(truncated.len() <= 48, "len={}", truncated.len());
+        assert!(
+            truncated.starts_with("connector_download_failed.shell_env_parse_marker"),
+            "truncated={truncated}"
+        );
+        assert!(!truncated.ends_with(['_', '.', '-']));
+        assert_eq!(
+            crate::native_telemetry::sanitize_analytics_slug(&truncated),
+            truncated
+        );
+
+        let boundary_stage = "a".repeat(47);
+        assert_eq!(
+            format_boot_error_code(&boundary_stage, "reason"),
+            boundary_stage
+        );
+        assert_eq!(format_boot_error_code("", ""), "native_boot_failed");
+        assert_eq!(
+            format_boot_error_code("192.168.1.1", "404"),
+            "native_boot_failed"
+        );
+        assert_eq!(
+            format_boot_error_code("Cache/Resolve", "Err:Msg"),
+            "cache_resolve.err_msg"
+        );
     }
 }

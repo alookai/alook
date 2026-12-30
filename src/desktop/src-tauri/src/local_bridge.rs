@@ -214,17 +214,82 @@ pub(crate) struct HttpResponse {
     pub(crate) body: Vec<u8>,
 }
 
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IpcErrorKind {
+    PipeOwnerRejected,
+    PipeNotFound,
+    PipeAccessDenied,
+    PipeBusyTimeout,
+    PipeInvalidPath,
+    SocketNotFound,
+    SocketConnRefused,
+    SocketPermDenied,
+    AccountChanged,
+    IoError,
+    InvalidHttp,
+    IpcTimeout,
+}
+
+impl IpcErrorKind {
+    fn as_code(self) -> &'static str {
+        match self {
+            Self::PipeOwnerRejected => "pipe_owner_rejected",
+            Self::PipeNotFound => "pipe_not_found",
+            Self::PipeAccessDenied => "pipe_access_denied",
+            Self::PipeBusyTimeout => "pipe_busy_timeout",
+            Self::PipeInvalidPath => "pipe_invalid_path",
+            Self::SocketNotFound => "socket_not_found",
+            Self::SocketConnRefused => "socket_conn_refused",
+            Self::SocketPermDenied => "socket_perm_denied",
+            Self::AccountChanged => "account_changed",
+            Self::IoError => "io_error",
+            Self::InvalidHttp => "invalid_http",
+            Self::IpcTimeout => "ipc_timeout",
+        }
+    }
+
+    fn outcome(self) -> &'static str {
+        match self {
+            Self::IpcTimeout | Self::PipeBusyTimeout => "timeout",
+            _ => "error",
+        }
+    }
+}
+
 #[derive(Debug)]
 enum IpcHttpOutcome {
     Response(HttpResponse),
-    Timeout,
-    TransportError,
+    Error(IpcErrorKind),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct WakeTelemetryOutcome {
+struct BridgeTelemetryOutcome {
     outcome: &'static str,
-    error_code: Option<String>,
+    error_code: Option<std::borrow::Cow<'static, str>>,
+}
+
+impl BridgeTelemetryOutcome {
+    fn ok() -> Self {
+        Self {
+            outcome: "ok",
+            error_code: None,
+        }
+    }
+
+    fn error(code: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+        Self {
+            outcome: "error",
+            error_code: Some(code.into()),
+        }
+    }
+
+    fn from_ipc_error(kind: IpcErrorKind) -> Self {
+        Self {
+            outcome: kind.outcome(),
+            error_code: Some(std::borrow::Cow::Borrowed(kind.as_code())),
+        }
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -486,6 +551,16 @@ fn parse_http_response(raw: &[u8], max_response_bytes: usize) -> Option<HttpResp
 }
 
 #[cfg(unix)]
+fn classify_unix_connect_error(err: &std::io::Error) -> IpcErrorKind {
+    match err.kind() {
+        std::io::ErrorKind::NotFound => IpcErrorKind::SocketNotFound,
+        std::io::ErrorKind::ConnectionRefused => IpcErrorKind::SocketConnRefused,
+        std::io::ErrorKind::PermissionDenied => IpcErrorKind::SocketPermDenied,
+        _ => IpcErrorKind::IoError,
+    }
+}
+
+#[cfg(unix)]
 async fn send_ipc_http_bounded_outcome(
     endpoint: &str,
     request_bytes: Vec<u8>,
@@ -498,38 +573,44 @@ async fn send_ipc_http_bounded_outcome(
 
     if let Some((owner, generation)) = auth_guard {
         if ensure_active_account_unchanged(owner, generation).is_err() {
-            return IpcHttpOutcome::TransportError;
+            return IpcHttpOutcome::Error(IpcErrorKind::AccountChanged);
         }
     }
-    let guard_owned = auth_guard.map(|(owner, generation)| (owner.to_string(), generation));
     let path = Path::new(endpoint);
-    let fut = async move {
-        let mut stream = UnixStream::connect(path).await.ok()?;
-        if let Some((owner, generation)) = guard_owned.as_ref() {
-            ensure_active_account_unchanged(owner, *generation).ok()?;
+    let fut = async {
+        let mut stream = UnixStream::connect(path)
+            .await
+            .map_err(|err| classify_unix_connect_error(&err))?;
+        if let Some((owner, generation)) = auth_guard {
+            if ensure_active_account_unchanged(owner, generation).is_err() {
+                return Err(IpcErrorKind::AccountChanged);
+            }
         }
-        stream.write_all(&request_bytes).await.ok()?;
-        stream.flush().await.ok()?;
+        stream
+            .write_all(&request_bytes)
+            .await
+            .map_err(|_| IpcErrorKind::IoError)?;
+        stream.flush().await.map_err(|_| IpcErrorKind::IoError)?;
 
         let mut raw = Vec::with_capacity(512);
         let mut buf = [0u8; 4096];
         loop {
-            let read = stream.read(&mut buf).await.ok()?;
+            let read = stream.read(&mut buf).await.map_err(|_| IpcErrorKind::IoError)?;
             if read == 0 {
                 break;
             }
             if raw.len() + read > max_response_bytes {
-                return None;
+                return Err(IpcErrorKind::InvalidHttp);
             }
             raw.extend_from_slice(&buf[..read]);
         }
-        parse_http_response(&raw, max_response_bytes)
+        parse_http_response(&raw, max_response_bytes).ok_or(IpcErrorKind::InvalidHttp)
     };
 
     match tokio::time::timeout(timeout, fut).await {
-        Ok(Some(response)) => IpcHttpOutcome::Response(response),
-        Ok(None) => IpcHttpOutcome::TransportError,
-        Err(_) => IpcHttpOutcome::Timeout,
+        Ok(Ok(response)) => IpcHttpOutcome::Response(response),
+        Ok(Err(kind)) => IpcHttpOutcome::Error(kind),
+        Err(_) => IpcHttpOutcome::Error(IpcErrorKind::IpcTimeout),
     }
 }
 
@@ -697,6 +778,21 @@ fn verify_windows_pipe_owner(
 }
 
 #[cfg(windows)]
+fn classify_windows_open_error(err: &std::io::Error) -> IpcErrorKind {
+    use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND};
+
+    match err.raw_os_error() {
+        Some(code) if code == ERROR_FILE_NOT_FOUND.0 as i32 => IpcErrorKind::PipeNotFound,
+        Some(code) if code == ERROR_ACCESS_DENIED.0 as i32 => IpcErrorKind::PipeAccessDenied,
+        _ => match err.kind() {
+            std::io::ErrorKind::NotFound => IpcErrorKind::PipeNotFound,
+            std::io::ErrorKind::PermissionDenied => IpcErrorKind::PipeAccessDenied,
+            _ => IpcErrorKind::IoError,
+        },
+    }
+}
+
+#[cfg(windows)]
 async fn send_ipc_http_bounded_outcome(
     endpoint: &str,
     request_bytes: Vec<u8>,
@@ -704,44 +800,54 @@ async fn send_ipc_http_bounded_outcome(
     max_response_bytes: usize,
     auth_guard: Option<(&str, u64)>,
 ) -> IpcHttpOutcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::windows::named_pipe::ClientOptions;
+    use windows::Win32::Foundation::ERROR_PIPE_BUSY;
     use windows::Win32::Storage::FileSystem::SECURITY_ANONYMOUS;
 
-    const ERROR_PIPE_BUSY: i32 = 231;
     if !is_valid_local_windows_pipe_path(endpoint) {
-        return IpcHttpOutcome::TransportError;
+        return IpcHttpOutcome::Error(IpcErrorKind::PipeInvalidPath);
     }
     if let Some((owner, generation)) = auth_guard {
         if ensure_active_account_unchanged(owner, generation).is_err() {
-            return IpcHttpOutcome::TransportError;
+            return IpcHttpOutcome::Error(IpcErrorKind::AccountChanged);
         }
     }
-    let guard_owned = auth_guard.map(|(owner, generation)| (owner.to_string(), generation));
-    let pipe_path = endpoint.to_string();
-    let fut = async move {
+    let waiting_pipe_busy = AtomicBool::new(false);
+    let fut = async {
         let mut pipe = loop {
-            if let Some((owner, generation)) = guard_owned.as_ref() {
-                ensure_active_account_unchanged(owner, *generation).ok()?;
+            if let Some((owner, generation)) = auth_guard {
+                if ensure_active_account_unchanged(owner, generation).is_err() {
+                    return Err(IpcErrorKind::AccountChanged);
+                }
             }
             let mut options = ClientOptions::new();
             options.security_qos_flags(SECURITY_ANONYMOUS.0);
-            match options.open(&pipe_path) {
-                Ok(client) => break client,
-                Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+            match options.open(endpoint) {
+                Ok(client) => {
+                    waiting_pipe_busy.store(false, Ordering::Relaxed);
+                    break client;
+                }
+                Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => {
+                    waiting_pipe_busy.store(true, Ordering::Relaxed);
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
-                Err(_) => return None,
+                Err(err) => return Err(classify_windows_open_error(&err)),
             }
         };
         if !verify_windows_pipe_owner(&pipe) {
-            return None;
+            return Err(IpcErrorKind::PipeOwnerRejected);
         }
-        if let Some((owner, generation)) = guard_owned.as_ref() {
-            ensure_active_account_unchanged(owner, *generation).ok()?;
+        if let Some((owner, generation)) = auth_guard {
+            if ensure_active_account_unchanged(owner, generation).is_err() {
+                return Err(IpcErrorKind::AccountChanged);
+            }
         }
-        pipe.write_all(&request_bytes).await.ok()?;
-        pipe.flush().await.ok()?;
+        pipe.write_all(&request_bytes)
+            .await
+            .map_err(|_| IpcErrorKind::IoError)?;
+        pipe.flush().await.map_err(|_| IpcErrorKind::IoError)?;
 
         let mut raw = Vec::with_capacity(512);
         let mut buf = [0u8; 4096];
@@ -750,84 +856,42 @@ async fn send_ipc_http_bounded_outcome(
                 Ok(0) => break,
                 Ok(read) => {
                     if raw.len() + read > max_response_bytes {
-                        return None;
+                        return Err(IpcErrorKind::InvalidHttp);
                     }
                     raw.extend_from_slice(&buf[..read]);
                 }
+                Err(_) if raw.is_empty() => return Err(IpcErrorKind::IoError),
                 Err(_) => break,
             }
         }
-        parse_http_response(&raw, max_response_bytes)
+        parse_http_response(&raw, max_response_bytes).ok_or(IpcErrorKind::InvalidHttp)
     };
 
     match tokio::time::timeout(timeout, fut).await {
-        Ok(Some(response)) => IpcHttpOutcome::Response(response),
-        Ok(None) => IpcHttpOutcome::TransportError,
-        Err(_) => IpcHttpOutcome::Timeout,
+        Ok(Ok(response)) => IpcHttpOutcome::Response(response),
+        Ok(Err(kind)) => IpcHttpOutcome::Error(kind),
+        Err(_) if waiting_pipe_busy.load(Ordering::Relaxed) => {
+            IpcHttpOutcome::Error(IpcErrorKind::PipeBusyTimeout)
+        }
+        Err(_) => IpcHttpOutcome::Error(IpcErrorKind::IpcTimeout),
     }
 }
 
-pub(crate) async fn send_ipc_http_bounded(
-    endpoint: &str,
-    request_bytes: Vec<u8>,
-    timeout: Duration,
-    max_response_bytes: usize,
-    auth_guard: Option<(&str, u64)>,
-) -> Option<HttpResponse> {
-    match send_ipc_http_bounded_outcome(
-        endpoint,
-        request_bytes,
-        timeout,
-        max_response_bytes,
-        auth_guard,
-    )
-    .await
-    {
-        IpcHttpOutcome::Response(response) => Some(response),
-        IpcHttpOutcome::Timeout | IpcHttpOutcome::TransportError => None,
-    }
-}
-
-async fn send_ipc_http(
-    endpoint: &str,
-    request_bytes: Vec<u8>,
-    timeout: Duration,
-    auth_guard: Option<(&str, u64)>,
-) -> Option<HttpResponse> {
-    send_ipc_http_bounded(endpoint, request_bytes, timeout, MAX_RESPONSE_BYTES, auth_guard).await
-}
-
-fn evaluate_wake_ipc_outcome(ipc: IpcHttpOutcome) -> (LocalBridgePushResult, WakeTelemetryOutcome) {
+fn evaluate_wake_ipc_outcome(ipc: IpcHttpOutcome) -> (LocalBridgePushResult, BridgeTelemetryOutcome) {
     match ipc {
-        IpcHttpOutcome::Timeout => (
+        IpcHttpOutcome::Error(kind) => (
             LocalBridgePushResult::undelivered(),
-            WakeTelemetryOutcome {
-                outcome: "timeout",
-                error_code: Some("ipc_timeout".to_string()),
-            },
-        ),
-        IpcHttpOutcome::TransportError => (
-            LocalBridgePushResult::undelivered(),
-            WakeTelemetryOutcome {
-                outcome: "error",
-                error_code: Some("undelivered".to_string()),
-            },
+            BridgeTelemetryOutcome::from_ipc_error(kind),
         ),
         IpcHttpOutcome::Response(response) if response.status != 200 => (
             LocalBridgePushResult::undelivered(),
-            WakeTelemetryOutcome {
-                outcome: "error",
-                error_code: Some(format!("http_{}", response.status)),
-            },
+            BridgeTelemetryOutcome::error(format!("http_{}", response.status)),
         ),
         IpcHttpOutcome::Response(response) => {
             let Ok(parsed) = serde_json::from_slice::<WakeResponse>(&response.body) else {
                 return (
                     LocalBridgePushResult::undelivered(),
-                    WakeTelemetryOutcome {
-                        outcome: "error",
-                        error_code: Some("undelivered".to_string()),
-                    },
+                    BridgeTelemetryOutcome::error("invalid_json"),
                 );
             };
             (
@@ -837,13 +901,85 @@ fn evaluate_wake_ipc_outcome(ipc: IpcHttpOutcome) -> (LocalBridgePushResult, Wak
                     suppressed: parsed.suppressed,
                     rejected: parsed.rejected,
                 },
-                WakeTelemetryOutcome {
-                    outcome: "ok",
-                    error_code: None,
-                },
+                BridgeTelemetryOutcome::ok(),
             )
         }
     }
+}
+
+fn classify_health_http_status(status: u16) -> &'static str {
+    match status {
+        401 => "http_401",
+        403 => "http_403",
+        500..=599 => "http_5xx",
+        _ => "http_other",
+    }
+}
+
+fn evaluate_health_ipc_outcome(
+    ipc: IpcHttpOutcome,
+    expected_owner: Option<&str>,
+) -> (LocalBridgeStatus, Option<BridgeTelemetryOutcome>) {
+    let fail = |code: &'static str| {
+        (
+            LocalBridgeStatus::unavailable(),
+            Some(BridgeTelemetryOutcome::error(code)),
+        )
+    };
+    let response = match ipc {
+        IpcHttpOutcome::Response(response) => response,
+        IpcHttpOutcome::Error(
+            IpcErrorKind::PipeNotFound
+            | IpcErrorKind::SocketNotFound
+            | IpcErrorKind::AccountChanged,
+        ) => return (LocalBridgeStatus::unavailable(), None),
+        IpcHttpOutcome::Error(kind) => {
+            return (
+                LocalBridgeStatus::unavailable(),
+                Some(BridgeTelemetryOutcome::from_ipc_error(kind)),
+            );
+        }
+    };
+    if response.status != 200 {
+        return fail(classify_health_http_status(response.status));
+    }
+    let Ok(parsed) = serde_json::from_slice::<HealthResponse>(&response.body) else {
+        return fail("invalid_json");
+    };
+    if parsed.protocol_version != Some(PROTOCOL_VERSION) || parsed.ok != Some(true) {
+        return fail("protocol_mismatch");
+    }
+    let Some(machine_id) = parsed
+        .machine_id
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+    else {
+        return fail("missing_machine_id");
+    };
+    let owner_user_id = parsed
+        .owner_user_id
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty());
+    // Fail closed client-side when an authenticated account is active (covers legacy npm daemons).
+    if let Some(expected_owner) = expected_owner {
+        if owner_user_id.as_deref() != Some(expected_owner) {
+            return fail("owner_mismatch");
+        }
+    }
+    let install_source = parsed
+        .install_source
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    (
+        LocalBridgeStatus {
+            available: true,
+            protocol_version: Some(PROTOCOL_VERSION),
+            machine_id: Some(machine_id),
+            owner_user_id,
+            install_source,
+        },
+        None,
+    )
 }
 
 pub(crate) async fn fetch_health_for_target(
@@ -858,47 +994,29 @@ pub(crate) async fn fetch_health_for_target(
         token.as_deref(),
         target.expected_owner.as_deref(),
     );
-    let Some(response) = send_ipc_http(&target.endpoint, request, timeout, None).await else {
-        return LocalBridgeStatus::unavailable();
-    };
-    if response.status != 200 {
-        return LocalBridgeStatus::unavailable();
+    let started = std::time::Instant::now();
+    let ipc = send_ipc_http_bounded_outcome(
+        &target.endpoint,
+        request,
+        timeout,
+        MAX_RESPONSE_BYTES,
+        None,
+    )
+    .await;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let (status, telemetry) = evaluate_health_ipc_outcome(ipc, target.expected_owner.as_deref());
+    if let Some(telemetry) = telemetry {
+        crate::native_telemetry::report_analytics_event(
+            "operation",
+            "native.local_bridge",
+            "health",
+            "ipc",
+            telemetry.outcome,
+            telemetry.error_code.as_deref(),
+            Some(elapsed_ms),
+        );
     }
-    let Ok(parsed) = serde_json::from_slice::<HealthResponse>(&response.body) else {
-        return LocalBridgeStatus::unavailable();
-    };
-    if parsed.protocol_version != Some(PROTOCOL_VERSION) || parsed.ok != Some(true) {
-        return LocalBridgeStatus::unavailable();
-    }
-    let protocol_version = PROTOCOL_VERSION;
-    let Some(machine_id) = parsed
-        .machine_id
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty())
-    else {
-        return LocalBridgeStatus::unavailable();
-    };
-    let owner_user_id = parsed
-        .owner_user_id
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty());
-    // Fail closed client-side when an authenticated account is active (covers legacy npm daemons).
-    if let Some(expected_owner) = target.expected_owner.as_deref() {
-        if owner_user_id.as_deref() != Some(expected_owner) {
-            return LocalBridgeStatus::unavailable();
-        }
-    }
-    let install_source = parsed
-        .install_source
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    LocalBridgeStatus {
-        available: true,
-        protocol_version: Some(protocol_version),
-        machine_id: Some(machine_id),
-        owner_user_id,
-        install_source,
-    }
+    status
 }
 
 #[cfg(test)]
@@ -1034,53 +1152,31 @@ pub async fn daemon_local_bridge_push_wakes(
 
 fn evaluate_reprobe_ipc_outcome(
     ipc: IpcHttpOutcome,
-) -> (LocalBridgeReprobeResult, WakeTelemetryOutcome) {
+) -> (LocalBridgeReprobeResult, BridgeTelemetryOutcome) {
     match ipc {
-        IpcHttpOutcome::Timeout => (
+        IpcHttpOutcome::Error(kind) => (
             LocalBridgeReprobeResult::unavailable(),
-            WakeTelemetryOutcome {
-                outcome: "timeout",
-                error_code: Some("ipc_timeout".to_string()),
-            },
-        ),
-        IpcHttpOutcome::TransportError => (
-            LocalBridgeReprobeResult::unavailable(),
-            WakeTelemetryOutcome {
-                outcome: "error",
-                error_code: Some("unavailable".to_string()),
-            },
+            BridgeTelemetryOutcome::from_ipc_error(kind),
         ),
         IpcHttpOutcome::Response(response) if response.status == 404 => (
             LocalBridgeReprobeResult::unsupported(),
-            WakeTelemetryOutcome {
-                outcome: "error",
-                error_code: Some("http_404".to_string()),
-            },
+            BridgeTelemetryOutcome::error("http_404"),
         ),
         IpcHttpOutcome::Response(response) if response.status != 200 => (
             LocalBridgeReprobeResult::unavailable(),
-            WakeTelemetryOutcome {
-                outcome: "error",
-                error_code: Some(format!("http_{}", response.status)),
-            },
+            BridgeTelemetryOutcome::error(format!("http_{}", response.status)),
         ),
         IpcHttpOutcome::Response(response) => {
             let Ok(parsed) = serde_json::from_slice::<ReprobeResponse>(&response.body) else {
                 return (
                     LocalBridgeReprobeResult::unavailable(),
-                    WakeTelemetryOutcome {
-                        outcome: "error",
-                        error_code: Some("invalid_response".to_string()),
-                    },
+                    BridgeTelemetryOutcome::error("invalid_response"),
                 );
             };
             if parsed.ok != Some(true) {
                 return (
                     LocalBridgeReprobeResult::unavailable(),
-                    WakeTelemetryOutcome {
-                        outcome: "error",
-                        error_code: Some("reprobe_failed".to_string()),
-                    },
+                    BridgeTelemetryOutcome::error("reprobe_failed"),
                 );
             }
             (
@@ -1090,10 +1186,7 @@ fn evaluate_reprobe_ipc_outcome(
                     changed: parsed.changed,
                     unsupported: false,
                 },
-                WakeTelemetryOutcome {
-                    outcome: "ok",
-                    error_code: None,
-                },
+                BridgeTelemetryOutcome::ok(),
             )
         }
     }
@@ -1933,59 +2026,36 @@ mod tests {
                 rejected: 0,
             }
         );
-        assert_eq!(
-            ok_tel,
-            WakeTelemetryOutcome {
-                outcome: "ok",
-                error_code: None,
-            }
-        );
+        assert_eq!(ok_tel, BridgeTelemetryOutcome::ok());
 
-        let (to_res, to_tel) = evaluate_wake_ipc_outcome(IpcHttpOutcome::Timeout);
+        let (to_res, to_tel) =
+            evaluate_wake_ipc_outcome(IpcHttpOutcome::Error(IpcErrorKind::IpcTimeout));
         assert_eq!(to_res, LocalBridgePushResult::undelivered());
-        assert_eq!(
-            to_tel,
-            WakeTelemetryOutcome {
-                outcome: "timeout",
-                error_code: Some("ipc_timeout".to_string()),
-            }
-        );
+        assert_eq!(to_tel, BridgeTelemetryOutcome::from_ipc_error(IpcErrorKind::IpcTimeout));
+
+        let (busy_res, busy_tel) =
+            evaluate_wake_ipc_outcome(IpcHttpOutcome::Error(IpcErrorKind::PipeBusyTimeout));
+        assert_eq!(busy_res, LocalBridgePushResult::undelivered());
+        assert_eq!(busy_tel, BridgeTelemetryOutcome::from_ipc_error(IpcErrorKind::PipeBusyTimeout));
 
         let (http_res, http_tel) = evaluate_wake_ipc_outcome(IpcHttpOutcome::Response(HttpResponse {
             status: 503,
             body: br#"{"error":"busy"}"#.to_vec(),
         }));
         assert_eq!(http_res, LocalBridgePushResult::undelivered());
-        assert_eq!(
-            http_tel,
-            WakeTelemetryOutcome {
-                outcome: "error",
-                error_code: Some("http_503".to_string()),
-            }
-        );
+        assert_eq!(http_tel, BridgeTelemetryOutcome::error("http_503"));
 
-        let (tr_res, tr_tel) = evaluate_wake_ipc_outcome(IpcHttpOutcome::TransportError);
+        let (tr_res, tr_tel) =
+            evaluate_wake_ipc_outcome(IpcHttpOutcome::Error(IpcErrorKind::PipeOwnerRejected));
         assert_eq!(tr_res, LocalBridgePushResult::undelivered());
-        assert_eq!(
-            tr_tel,
-            WakeTelemetryOutcome {
-                outcome: "error",
-                error_code: Some("undelivered".to_string()),
-            }
-        );
+        assert_eq!(tr_tel, BridgeTelemetryOutcome::error("pipe_owner_rejected"));
 
         let (bad_res, bad_tel) = evaluate_wake_ipc_outcome(IpcHttpOutcome::Response(HttpResponse {
             status: 200,
             body: b"not-json".to_vec(),
         }));
         assert_eq!(bad_res, LocalBridgePushResult::undelivered());
-        assert_eq!(
-            bad_tel,
-            WakeTelemetryOutcome {
-                outcome: "error",
-                error_code: Some("undelivered".to_string()),
-            }
-        );
+        assert_eq!(bad_tel, BridgeTelemetryOutcome::error("invalid_json"));
     }
 
     #[cfg(unix)]
@@ -2010,13 +2080,7 @@ mod tests {
             )
             .await,
         );
-        assert_eq!(
-            to_tel,
-            WakeTelemetryOutcome {
-                outcome: "timeout",
-                error_code: Some("ipc_timeout".to_string()),
-            }
-        );
+        assert_eq!(to_tel, BridgeTelemetryOutcome::from_ipc_error(IpcErrorKind::IpcTimeout));
 
         let (ok_res, ok_tel) = evaluate_wake_ipc_outcome(
             send_ipc_http_bounded_outcome(
@@ -2029,8 +2093,7 @@ mod tests {
             .await,
         );
         assert!(ok_res.delivered);
-        assert_eq!(ok_tel.outcome, "ok");
-        assert_eq!(ok_tel.error_code, None);
+        assert_eq!(ok_tel, BridgeTelemetryOutcome::ok());
         slow_handle.abort();
         let _ = std::fs::remove_file(&slow_path);
 
@@ -2047,17 +2110,11 @@ mod tests {
             )
             .await,
         );
-        assert_eq!(
-            http_tel,
-            WakeTelemetryOutcome {
-                outcome: "error",
-                error_code: Some("http_503".to_string()),
-            }
-        );
+        assert_eq!(http_tel, BridgeTelemetryOutcome::error("http_503"));
         err_handle.abort();
         let _ = std::fs::remove_file(&err_path);
 
-        // Missing socket reports transport error -> undelivered.
+        // Missing socket preserves exact OS error classification.
         let (_, tr_tel) = evaluate_wake_ipc_outcome(
             send_ipc_http_bounded_outcome(
                 "/nonexistent/alook-wake-test.sock",
@@ -2068,13 +2125,7 @@ mod tests {
             )
             .await,
         );
-        assert_eq!(
-            tr_tel,
-            WakeTelemetryOutcome {
-                outcome: "error",
-                error_code: Some("undelivered".to_string()),
-            }
-        );
+        assert_eq!(tr_tel, BridgeTelemetryOutcome::error("socket_not_found"));
     }
 
     #[test]
@@ -2094,36 +2145,24 @@ mod tests {
                 unsupported: false,
             }
         );
-        assert_eq!(
-            ok_tel,
-            WakeTelemetryOutcome {
-                outcome: "ok",
-                error_code: None,
-            }
-        );
+        assert_eq!(ok_tel, BridgeTelemetryOutcome::ok());
 
         let (n1_res, n1_tel) = evaluate_reprobe_ipc_outcome(IpcHttpOutcome::Response(HttpResponse {
             status: 404,
             body: br#"{"error":"not found"}"#.to_vec(),
         }));
         assert_eq!(n1_res, LocalBridgeReprobeResult::unsupported());
-        assert_eq!(
-            n1_tel,
-            WakeTelemetryOutcome {
-                outcome: "error",
-                error_code: Some("http_404".to_string()),
-            }
-        );
+        assert_eq!(n1_tel, BridgeTelemetryOutcome::error("http_404"));
 
-        let (to_res, to_tel) = evaluate_reprobe_ipc_outcome(IpcHttpOutcome::Timeout);
+        let (to_res, to_tel) =
+            evaluate_reprobe_ipc_outcome(IpcHttpOutcome::Error(IpcErrorKind::IpcTimeout));
         assert_eq!(to_res, LocalBridgeReprobeResult::unavailable());
-        assert_eq!(
-            to_tel,
-            WakeTelemetryOutcome {
-                outcome: "timeout",
-                error_code: Some("ipc_timeout".to_string()),
-            }
-        );
+        assert_eq!(to_tel, BridgeTelemetryOutcome::from_ipc_error(IpcErrorKind::IpcTimeout));
+
+        let (owner_res, owner_tel) =
+            evaluate_reprobe_ipc_outcome(IpcHttpOutcome::Error(IpcErrorKind::PipeOwnerRejected));
+        assert_eq!(owner_res, LocalBridgeReprobeResult::unavailable());
+        assert_eq!(owner_tel, BridgeTelemetryOutcome::error("pipe_owner_rejected"));
 
         let (err_res, err_tel) =
             evaluate_reprobe_ipc_outcome(IpcHttpOutcome::Response(HttpResponse {
@@ -2131,13 +2170,7 @@ mod tests {
                 body: br#"{"error":"machine mismatch"}"#.to_vec(),
             }));
         assert_eq!(err_res, LocalBridgeReprobeResult::unavailable());
-        assert_eq!(
-            err_tel,
-            WakeTelemetryOutcome {
-                outcome: "error",
-                error_code: Some("http_409".to_string()),
-            }
-        );
+        assert_eq!(err_tel, BridgeTelemetryOutcome::error("http_409"));
 
         let (bad_res, bad_tel) =
             evaluate_reprobe_ipc_outcome(IpcHttpOutcome::Response(HttpResponse {
@@ -2145,13 +2178,7 @@ mod tests {
                 body: b"not-json".to_vec(),
             }));
         assert_eq!(bad_res, LocalBridgeReprobeResult::unavailable());
-        assert_eq!(
-            bad_tel,
-            WakeTelemetryOutcome {
-                outcome: "error",
-                error_code: Some("invalid_response".to_string()),
-            }
-        );
+        assert_eq!(bad_tel, BridgeTelemetryOutcome::error("invalid_response"));
 
         let (false_res, false_tel) =
             evaluate_reprobe_ipc_outcome(IpcHttpOutcome::Response(HttpResponse {
@@ -2159,13 +2186,7 @@ mod tests {
                 body: br#"{"ok":false,"healthyCount":0,"changed":false}"#.to_vec(),
             }));
         assert_eq!(false_res, LocalBridgeReprobeResult::unavailable());
-        assert_eq!(
-            false_tel,
-            WakeTelemetryOutcome {
-                outcome: "error",
-                error_code: Some("reprobe_failed".to_string()),
-            }
-        );
+        assert_eq!(false_tel, BridgeTelemetryOutcome::error("reprobe_failed"));
     }
 
     #[cfg(unix)]
@@ -2543,5 +2564,305 @@ mod tests {
                 "unexpectedly accepted pipe path: {rejected:?}"
             );
         }
+    }
+
+    #[test]
+    fn health_ipc_outcome_suppresses_expected_absent_or_ok_and_reports_real_anomalies() {
+        // Expected steady-state and daemon-absent outcomes must never burn session analytics quota.
+        let (ok_status, ok_tel) = evaluate_health_ipc_outcome(
+            IpcHttpOutcome::Response(HttpResponse {
+                status: 200,
+                body: br#"{"ok":true,"protocolVersion":1,"machineId":"cm_ok","ownerUserId":"u_alice"}"#
+                    .to_vec(),
+            }),
+            Some("u_alice"),
+        );
+        assert!(ok_status.available);
+        assert_eq!(ok_tel, None);
+
+        for suppressed in [
+            IpcErrorKind::PipeNotFound,
+            IpcErrorKind::SocketNotFound,
+            IpcErrorKind::AccountChanged,
+        ] {
+            let (status, tel) =
+                evaluate_health_ipc_outcome(IpcHttpOutcome::Error(suppressed), Some("u_alice"));
+            assert_eq!(status, LocalBridgeStatus::unavailable());
+            assert_eq!(tel, None, "expected suppression for {suppressed:?}");
+        }
+
+        // All real IPC/HTTP/protocol anomalies emit bounded 0-PII analytics slugs.
+        let error_cases: Vec<(IpcHttpOutcome, Option<&str>, &str, &str)> = vec![
+            (IpcHttpOutcome::Error(IpcErrorKind::PipeOwnerRejected), None, "error", "pipe_owner_rejected"),
+            (IpcHttpOutcome::Error(IpcErrorKind::PipeAccessDenied), None, "error", "pipe_access_denied"),
+            (IpcHttpOutcome::Error(IpcErrorKind::PipeBusyTimeout), None, "timeout", "pipe_busy_timeout"),
+            (IpcHttpOutcome::Error(IpcErrorKind::PipeInvalidPath), None, "error", "pipe_invalid_path"),
+            (IpcHttpOutcome::Error(IpcErrorKind::SocketConnRefused), None, "error", "socket_conn_refused"),
+            (IpcHttpOutcome::Error(IpcErrorKind::SocketPermDenied), None, "error", "socket_perm_denied"),
+            (IpcHttpOutcome::Error(IpcErrorKind::IoError), None, "error", "io_error"),
+            (IpcHttpOutcome::Error(IpcErrorKind::InvalidHttp), None, "error", "invalid_http"),
+            (IpcHttpOutcome::Error(IpcErrorKind::IpcTimeout), None, "timeout", "ipc_timeout"),
+            (IpcHttpOutcome::Response(HttpResponse { status: 401, body: Vec::new() }), None, "error", "http_401"),
+            (IpcHttpOutcome::Response(HttpResponse { status: 403, body: Vec::new() }), None, "error", "http_403"),
+            (IpcHttpOutcome::Response(HttpResponse { status: 503, body: Vec::new() }), None, "error", "http_5xx"),
+            (IpcHttpOutcome::Response(HttpResponse { status: 418, body: Vec::new() }), None, "error", "http_other"),
+            (IpcHttpOutcome::Response(HttpResponse { status: 200, body: b"not-json".to_vec() }), None, "error", "invalid_json"),
+            (
+                IpcHttpOutcome::Response(HttpResponse {
+                    status: 200,
+                    body: br#"{"ok":true,"protocolVersion":2,"machineId":"cm_1"}"#.to_vec(),
+                }),
+                None,
+                "error",
+                "protocol_mismatch",
+            ),
+            (
+                IpcHttpOutcome::Response(HttpResponse {
+                    status: 200,
+                    body: br#"{"ok":true,"protocolVersion":1,"machineId":"   "}"#.to_vec(),
+                }),
+                None,
+                "error",
+                "missing_machine_id",
+            ),
+            (
+                IpcHttpOutcome::Response(HttpResponse {
+                    status: 200,
+                    body: br#"{"ok":true,"protocolVersion":1,"machineId":"cm_1","ownerUserId":"u_bob"}"#.to_vec(),
+                }),
+                Some("u_alice"),
+                "error",
+                "owner_mismatch",
+            ),
+        ];
+        for (ipc, expected_owner, expected_outcome, expected_code) in error_cases {
+            let (status, tel) = evaluate_health_ipc_outcome(ipc, expected_owner);
+            assert_eq!(status, LocalBridgeStatus::unavailable());
+            assert_eq!(
+                tel,
+                Some(BridgeTelemetryOutcome {
+                    outcome: expected_outcome,
+                    error_code: Some(std::borrow::Cow::Borrowed(expected_code)),
+                })
+            );
+            assert_eq!(
+                crate::native_telemetry::sanitize_analytics_slug(expected_code),
+                expected_code
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unix_socket_ipc_classifies_not_found_conn_refused_invalid_http_and_timeout() {
+        let req = format_http_request("GET", "/v1/health", None, None);
+
+        // 1. Missing socket -> SocketNotFound (suppressed in health telemetry).
+        let not_found = send_ipc_http_bounded_outcome(
+            "/nonexistent/alook-health-not-found.sock",
+            req.clone(),
+            Duration::from_millis(100),
+            MAX_RESPONSE_BYTES,
+            None,
+        )
+        .await;
+        assert!(matches!(not_found, IpcHttpOutcome::Error(IpcErrorKind::SocketNotFound)));
+        assert_eq!(evaluate_health_ipc_outcome(not_found, None).1, None);
+
+        // 2. Stale socket file with closed listener -> SocketConnRefused.
+        let stale_path = std::env::temp_dir().join(format!(
+            "alook-lb-stale-{}-{}.sock",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_file(&stale_path);
+        drop(tokio::net::UnixListener::bind(&stale_path).unwrap());
+        let refused = send_ipc_http_bounded_outcome(
+            &stale_path.to_string_lossy(),
+            req.clone(),
+            Duration::from_millis(100),
+            MAX_RESPONSE_BYTES,
+            None,
+        )
+        .await;
+        let _ = std::fs::remove_file(&stale_path);
+        assert!(matches!(refused, IpcHttpOutcome::Error(IpcErrorKind::SocketConnRefused)));
+        assert_eq!(
+            evaluate_health_ipc_outcome(refused, None).1,
+            Some(BridgeTelemetryOutcome::error("socket_conn_refused"))
+        );
+
+        // 3. Malformed HTTP bytes -> InvalidHttp.
+        let (bad_path, bad_handle) =
+            spawn_unix_mock_server(|_req| async move { b"not-valid-http".to_vec() }).await;
+        let bad_http = send_ipc_http_bounded_outcome(
+            &bad_path.to_string_lossy(),
+            req,
+            Duration::from_millis(200),
+            MAX_RESPONSE_BYTES,
+            None,
+        )
+        .await;
+        bad_handle.abort();
+        let _ = std::fs::remove_file(&bad_path);
+        assert!(matches!(bad_http, IpcHttpOutcome::Error(IpcErrorKind::InvalidHttp)));
+        assert_eq!(
+            evaluate_health_ipc_outcome(bad_http, None).1,
+            Some(BridgeTelemetryOutcome::error("invalid_http"))
+        );
+
+        // 4. Real 401, owner mismatch, protocol mismatch, and timeout.
+        let (status_path, status_handle) = spawn_unix_mock_server(|raw| async move {
+            if raw.contains("X-Alook-Expected-Owner: u_unauth\r\n") {
+                return http_json(401, r#"{"error":"unauthorized"}"#);
+            }
+            if raw.contains("X-Alook-Expected-Owner: u_proto\r\n") {
+                return http_json(200, r#"{"ok":true,"protocolVersion":99,"machineId":"cm_1"}"#);
+            }
+            if raw.contains("X-Alook-Expected-Owner: u_slow\r\n") {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            http_json(
+                200,
+                r#"{"ok":true,"protocolVersion":1,"machineId":"cm_1","ownerUserId":"u_alice"}"#,
+            )
+        })
+        .await;
+        let ep = status_path.to_string_lossy().into_owned();
+        for (owner, check_owner, timeout, expected) in [
+            ("u_unauth", Some("u_unauth"), STATUS_TIMEOUT, BridgeTelemetryOutcome::error("http_401")),
+            ("u_proto", None, STATUS_TIMEOUT, BridgeTelemetryOutcome::error("protocol_mismatch")),
+            ("u_bob", Some("u_bob"), STATUS_TIMEOUT, BridgeTelemetryOutcome::error("owner_mismatch")),
+            ("u_slow", None, Duration::from_millis(30), BridgeTelemetryOutcome::from_ipc_error(IpcErrorKind::IpcTimeout)),
+        ] {
+            let ipc = send_ipc_http_bounded_outcome(
+                &ep,
+                format_http_request_with_owner("GET", "/v1/health", None, None, Some(owner)),
+                timeout,
+                MAX_RESPONSE_BYTES,
+                None,
+            )
+            .await;
+            assert_eq!(evaluate_health_ipc_outcome(ipc, check_owner).1, Some(expected));
+        }
+
+        status_handle.abort();
+        let _ = std::fs::remove_file(&status_path);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_named_pipe_ipc_classifies_not_found_busy_timeout_invalid_http_and_ipc_timeout()
+    {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+
+        static NEXT_ERR_PIPE_ID: AtomicU64 = AtomicU64::new(1);
+        let seq = NEXT_ERR_PIPE_ID.fetch_add(1, Ordering::Relaxed);
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let req = format_http_request("GET", "/v1/health", None, None);
+
+        // 1. Invalid pipe path -> PipeInvalidPath.
+        let invalid = send_ipc_http_bounded_outcome(
+            r"\\evil-host\pipe\bad",
+            req.clone(),
+            Duration::from_millis(100),
+            MAX_RESPONSE_BYTES,
+            None,
+        )
+        .await;
+        assert!(matches!(invalid, IpcHttpOutcome::Error(IpcErrorKind::PipeInvalidPath)));
+
+        // 2. Absent pipe -> PipeNotFound (suppressed in health telemetry).
+        let missing_pipe = format!(r"\\.\pipe\alook-test-missing-{}-{seq}-{nonce}", std::process::id());
+        let not_found = send_ipc_http_bounded_outcome(
+            &missing_pipe,
+            req.clone(),
+            Duration::from_millis(100),
+            MAX_RESPONSE_BYTES,
+            None,
+        )
+        .await;
+        assert!(matches!(not_found, IpcHttpOutcome::Error(IpcErrorKind::PipeNotFound)));
+        assert_eq!(evaluate_health_ipc_outcome(not_found, None).1, None);
+
+        // 3. Single-instance pipe held open -> ERROR_PIPE_BUSY loop times out as PipeBusyTimeout.
+        let busy_pipe = format!(r"\\.\pipe\alook-test-busy-{}-{seq}-{nonce}", std::process::id());
+        let _busy_server = ServerOptions::new()
+            .first_pipe_instance(true)
+            .max_instances(1)
+            .create(&busy_pipe)
+            .unwrap();
+        let _busy_holder = ClientOptions::new().open(&busy_pipe).unwrap();
+        let busy_outcome = send_ipc_http_bounded_outcome(
+            &busy_pipe,
+            req.clone(),
+            Duration::from_millis(40),
+            MAX_RESPONSE_BYTES,
+            None,
+        )
+        .await;
+        assert!(matches!(busy_outcome, IpcHttpOutcome::Error(IpcErrorKind::PipeBusyTimeout)));
+        assert_eq!(
+            evaluate_health_ipc_outcome(busy_outcome, None).1,
+            Some(BridgeTelemetryOutcome::from_ipc_error(IpcErrorKind::PipeBusyTimeout))
+        );
+
+        // 4. Connected pipe returning non-HTTP bytes -> InvalidHttp.
+        let bad_pipe = format!(r"\\.\pipe\alook-test-badhttp-{}-{seq}-{nonce}", std::process::id());
+        let mut bad_server = ServerOptions::new()
+            .first_pipe_instance(true)
+            .create(&bad_pipe)
+            .unwrap();
+        let bad_task = tokio::spawn(async move {
+            bad_server.connect().await.unwrap();
+            let mut req_buf = [0u8; 512];
+            let _ = bad_server.read(&mut req_buf).await;
+            let _ = bad_server.write_all(b"not-valid-http").await;
+        });
+        let bad_http = send_ipc_http_bounded_outcome(
+            &bad_pipe,
+            req.clone(),
+            Duration::from_millis(1_500),
+            MAX_RESPONSE_BYTES,
+            None,
+        )
+        .await;
+        bad_task.await.unwrap();
+        assert!(matches!(bad_http, IpcHttpOutcome::Error(IpcErrorKind::InvalidHttp)));
+
+        // 5. Connected pipe stalling past deadline -> IpcTimeout (distinct from PipeBusyTimeout).
+        let slow_pipe = format!(r"\\.\pipe\alook-test-slow-{}-{seq}-{nonce}", std::process::id());
+        let mut slow_server = ServerOptions::new()
+            .first_pipe_instance(true)
+            .create(&slow_pipe)
+            .unwrap();
+        let slow_task = tokio::spawn(async move {
+            slow_server.connect().await.unwrap();
+            let mut req_buf = [0u8; 512];
+            let _ = slow_server.read(&mut req_buf).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        });
+        let ipc_timeout = send_ipc_http_bounded_outcome(
+            &slow_pipe,
+            req,
+            Duration::from_millis(150),
+            MAX_RESPONSE_BYTES,
+            None,
+        )
+        .await;
+        slow_task.await.unwrap();
+        assert!(matches!(ipc_timeout, IpcHttpOutcome::Error(IpcErrorKind::IpcTimeout)));
+        assert_eq!(
+            evaluate_health_ipc_outcome(ipc_timeout, None).1,
+            Some(BridgeTelemetryOutcome::from_ipc_error(IpcErrorKind::IpcTimeout))
+        );
     }
 }
