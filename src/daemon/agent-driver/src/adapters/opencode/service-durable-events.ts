@@ -1,11 +1,11 @@
 import type { EventEmitter } from "node:events";
-import { messageModelObservation } from "../../internal/model-observation.js";
 import type { AdapterEvent } from "../../internal/adapter.js";
 import { SettledUsageProjector, sumContextUsageTokens } from "../../internal/token-usage.js";
 import {
   codeFromError,
   HISTORY_PAGE_LIMIT,
   messageFromError,
+  openCodeModelObservation,
   OpenCodeHttpError,
   OpenCodeProtocolError,
   record,
@@ -137,9 +137,9 @@ export async function processDurableEvent(
   }
   switch (event.type) {
     case "session.next.step.started": {
-      const model = messageModelObservation(data);
+      const model = openCodeModelObservation(data, "session");
       if (model) {
-        host.events.emit("runtime_event", { ...model, observation: { ...model.observation, source: "session" } });
+        host.events.emit("runtime_event", model);
       }
       host.events.emit("runtime_event", {
         kind: "internal_progress",
@@ -202,6 +202,7 @@ export async function processDurableEvent(
       }
       const tokens = record(data.tokens);
       if (tokens) {
+        const stepModel = openCodeModelObservation(data, "response");
         const cache = record(tokens.cache);
         const identity = {
           runtime: "opencode",
@@ -218,6 +219,7 @@ export async function processDurableEvent(
           cacheWrite: cache?.write,
           inputIncludesCache: false,
           outputIncludesReasoning: false,
+          ...(stepModel ? { model: stepModel.observation.model } : {}),
         });
         if (usage) host.events.emit("runtime_event", usage);
         const ctx = sumContextUsageTokens("opencode.step_ended", [tokens.input, cache?.read, cache?.write]);

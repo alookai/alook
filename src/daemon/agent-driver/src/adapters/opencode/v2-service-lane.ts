@@ -1,4 +1,3 @@
-import { messageModelObservation } from "../../internal/model-observation.js";
 import type { JsonRecord } from "../../internal/acp-lane-base.js";
 import type {
   AdapterEvent,
@@ -17,6 +16,7 @@ import {
   OpenCodeServiceLane,
   record,
 } from "./service-lane.js";
+import { openCodeModelObservation } from "./service-protocol.js";
 
 interface Root {
   readonly receipt: string;
@@ -347,7 +347,7 @@ export class OpenCodeV2ServiceLane extends OpenCodeServiceLane {
     const time = record(message.time);
     if (time?.completed === undefined) return;
     this.projectedMessages.add(message.id);
-    const model = messageModelObservation(message);
+    const model = openCodeModelObservation(message, "response");
     if (model) this.events.emit("runtime_event", model);
     if (Array.isArray(message.content)) for (const value of message.content) {
       const content = record(value);

@@ -227,11 +227,34 @@ describe("Antigravity CLI native ACP", () => {
   });
 
   it.each([
-    { version: "1.5.1", input: 25, output: 5 },
-    { version: "1.5.8", input: 25, output: 5 },
-    { version: "1.5.9", input: 21, output: 8 },
-    { version: "1.5.18", input: 21, output: 8 },
-  ])("normalizes verified semver usage profile $version once", async ({ version, input, output }) => {
+    {
+      version: "1.5.1",
+      usage: { inputTokens: 25, outputTokens: 5, cachedReadTokens: 4, thoughtTokens: 3, totalTokens: 33 },
+    },
+    {
+      version: "1.5.8",
+      usage: {
+        inputTokens: 25,
+        outputTokens: 5,
+        cachedReadTokens: 4,
+        cachedWriteTokens: null,
+        thoughtTokens: 3,
+        totalTokens: 33,
+      },
+    },
+    {
+      version: "1.5.9",
+      usage: { inputTokens: 21, outputTokens: 8, cachedReadTokens: 4, thoughtTokens: 3, totalTokens: 33 },
+    },
+    {
+      version: "1.5.18",
+      usage: { inputTokens: 21, outputTokens: 8, cachedReadTokens: 4, cachedWriteTokens: null, thoughtTokens: 3 },
+    },
+    {
+      version: "2.0.0",
+      usage: { inputTokens: 21, outputTokens: 8, cachedReadTokens: 4, thoughtTokens: 3, totalTokens: 33 },
+    },
+  ])("normalizes payload-driven usage profile regardless of CLI version ($version)", async ({ version, usage }) => {
     const f = fixture({ version });
     try {
       await f.lane.start({ text: "first" });
@@ -240,8 +263,16 @@ describe("Antigravity CLI native ACP", () => {
         title: "Alook",
         version: expect.stringMatching(/^\d+\.\d+/),
       });
-      await f.respond(f.prompts[0]!, { stopReason: "end_turn", usage: { inputTokens: input, outputTokens: output, cachedReadTokens: 4, thoughtTokens: 3 } });
-      expect(f.events.filter(event => event.kind === "telemetry" && event.name === "token_usage")).toMatchObject([{ usage: { input: 21, output: 8, cache: 4 } }]);
+      await f.respond(f.prompts[0]!, { stopReason: "end_turn", usage });
+      expect(
+        f.events.filter(event => event.kind === "telemetry" && event.name === "token_usage"),
+      ).toMatchObject([{ usage: { input: 21, output: 8, cache: 4, cacheRead: 4, cacheWrite: 0 } }]);
+      expect(f.events).toContainEqual({
+        kind: "telemetry",
+        name: "token_usage_status",
+        source: "agy.acp",
+        status: "available",
+      });
       expect(endings(f.events)).toMatchObject([{ outcome: "success" }]);
     } finally { await f.lane.stop(); }
   });
@@ -258,7 +289,7 @@ describe("Antigravity CLI native ACP", () => {
     } finally { await f.lane.stop(); }
   });
 
-  it("keeps major-bump (2.0.0) usage unavailable without changing verified execution success", async () => {
+  it("emits available token_usage on major-bump (2.0.0) including zero uncached input and nullable optional fields, and reports unavailable only when usage is absent or invalid", async () => {
     const f = fixture({ version: "2.0.0" });
     try {
       await f.lane.start({ text: "first" });
@@ -266,9 +297,26 @@ describe("Antigravity CLI native ACP", () => {
         method: "session/update",
         params: { sessionId: "native", update: { sessionUpdate: "usage_update", used: 42_500, size: 1_000_000 } },
       });
-      await f.respond(f.prompts[0]!, { stopReason: "end_turn", usage: { inputTokens: 25, outputTokens: 5, cachedReadTokens: 4, thoughtTokens: 3 } });
-      expect(f.events.filter(event => event.kind === "telemetry" && event.name === "token_usage")).toHaveLength(0);
-      expect(f.events).toContainEqual({ kind: "telemetry", name: "token_usage_status", source: "agy.acp", status: "unavailable" });
+      await f.respond(f.prompts[0]!, {
+        stopReason: "end_turn",
+        usage: {
+          inputTokens: 0,
+          outputTokens: 12,
+          cachedReadTokens: 5_000,
+          cachedWriteTokens: null,
+          thoughtTokens: null,
+          totalTokens: 5_012,
+        },
+      });
+      expect(f.events.filter(event => event.kind === "telemetry" && event.name === "token_usage")).toMatchObject([
+        { usage: { input: 0, output: 12, cache: 5_000, cacheRead: 5_000, cacheWrite: 0 } },
+      ]);
+      expect(f.events).toContainEqual({
+        kind: "telemetry",
+        name: "token_usage_status",
+        source: "agy.acp",
+        status: "available",
+      });
       expect(f.events).toContainEqual({
         kind: "telemetry",
         name: "context_usage",
@@ -276,7 +324,17 @@ describe("Antigravity CLI native ACP", () => {
         used: 42_500,
         limit: 1_000_000,
       });
-      expect(endings(f.events)).toMatchObject([{ outcome: "success" }]);
+
+      await f.lane.send({ text: "second", mode: "idle" });
+      await f.respond(f.prompts[1]!, { stopReason: "end_turn", usage: {} });
+      expect(f.events.filter(event => event.kind === "telemetry" && event.name === "token_usage")).toHaveLength(1);
+      expect(f.events).toContainEqual({
+        kind: "telemetry",
+        name: "token_usage_status",
+        source: "agy.acp",
+        status: "unavailable",
+      });
+      expect(endings(f.events)).toMatchObject([{ outcome: "success" }, { outcome: "success" }]);
     } finally { await f.lane.stop(); }
   });
 

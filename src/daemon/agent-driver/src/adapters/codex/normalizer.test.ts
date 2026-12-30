@@ -781,3 +781,307 @@ describe("CodexEventNormalizer — complete owned event family", () => {
     expect(c1.quota.sourceEpoch).not.toBe(a1.quota.sourceEpoch);
   });
 });
+
+describe("CodexEventNormalizer — thread/tokenUsage/updated fallback", () => {
+  it("falls back to thread/tokenUsage/updated on resumed turns without rawResponse/completed and emits before turn_end", () => {
+    const n = new CodexEventNormalizer();
+    adoptRootTurn(n, "resumed-thread", "turn-1");
+
+    const ctxEvents = n.normalizeLine(notify("thread/tokenUsage/updated", {
+      threadId: "resumed-thread",
+      turnId: "turn-1",
+      tokenUsage: {
+        total: { inputTokens: 50_100, cachedInputTokens: 40_040, cacheWriteInputTokens: 0, outputTokens: 5_012 },
+        last: { inputTokens: 100, cachedInputTokens: 40, cacheWriteInputTokens: 0, outputTokens: 12 },
+        modelContextWindow: 272_000,
+      },
+    }));
+    expect(ctxEvents).toEqual([{
+      kind: "telemetry",
+      name: "context_usage",
+      source: "codex.thread_token_usage",
+      used: 100,
+      limit: 272_000,
+    }]);
+
+    // Multi-step second LLM call in the same turn + duplicate notification with identical total
+    n.normalizeLine(notify("thread/tokenUsage/updated", {
+      threadId: "resumed-thread",
+      turnId: "turn-1",
+      tokenUsage: {
+        total: { inputTokens: 50_300, cachedInputTokens: 40_190, cacheWriteInputTokens: 10, outputTokens: 5_032 },
+        last: { inputTokens: 200, cachedInputTokens: 150, cacheWriteInputTokens: 10, outputTokens: 20 },
+        modelContextWindow: 272_000,
+      },
+    }));
+    n.normalizeLine(notify("thread/tokenUsage/updated", {
+      threadId: "resumed-thread",
+      turnId: "turn-1",
+      tokenUsage: {
+        total: { inputTokens: 50_300, cachedInputTokens: 40_190, cacheWriteInputTokens: 10, outputTokens: 5_032 },
+        last: { inputTokens: 200, cachedInputTokens: 150, cacheWriteInputTokens: 10, outputTokens: 20 },
+        modelContextWindow: 272_000,
+      },
+    }));
+
+    const completed = n.normalizeLine(notify("turn/completed", {
+      threadId: "resumed-thread",
+      turn: { id: "turn-1", status: "completed" },
+    }));
+    expect(completed).toEqual([
+      {
+        kind: "telemetry",
+        name: "token_usage",
+        source: "codex_thread_token_usage_updated",
+        usage: { input: 100, output: 32, cache: 200, cacheRead: 190, cacheWrite: 10 },
+      },
+      { kind: "turn_end", sessionId: "resumed-thread", turnOwner: "codex:resumed-thread:turn-1", outcome: "success" },
+    ]);
+
+    // Turn 2 on the same resumed thread uses Turn 1's end total as baseline (zero Turn 1 double-counting)
+    n.normalizeLine(notify("turn/started", {
+      threadId: "resumed-thread",
+      turn: { id: "turn-2", status: "inProgress" },
+    }));
+    n.normalizeLine(notify("thread/tokenUsage/updated", {
+      threadId: "resumed-thread",
+      turnId: "turn-2",
+      tokenUsage: {
+        total: { inputTokens: 50_450, cachedInputTokens: 40_290, cacheWriteInputTokens: 10, outputTokens: 5_047 },
+        last: { inputTokens: 150, cachedInputTokens: 100, cacheWriteInputTokens: 0, outputTokens: 15 },
+        modelContextWindow: 272_000,
+      },
+    }));
+    expect(n.normalizeLine(notify("turn/completed", {
+      threadId: "resumed-thread",
+      turn: { id: "turn-2", status: "completed" },
+    }))).toEqual([
+      {
+        kind: "telemetry",
+        name: "token_usage",
+        source: "codex_thread_token_usage_updated",
+        usage: { input: 50, output: 15, cache: 100, cacheRead: 100, cacheWrite: 0 },
+      },
+      { kind: "turn_end", sessionId: "resumed-thread", turnOwner: "codex:resumed-thread:turn-2", outcome: "success" },
+    ]);
+  });
+
+  it("uses pre-turn hydration as baseline only and suppresses fallback when rawResponse/completed settles in either order", () => {
+    const n = new CodexEventNormalizer();
+    n.normalizeLine(notify("thread/started", { thread: { id: "root" } }));
+    // Pre-turn hydration snapshot before turn/started establishes baseline without crediting any turn
+    n.normalizeLine(notify("thread/tokenUsage/updated", {
+      threadId: "root",
+      turnId: "prior-turn",
+      tokenUsage: {
+        total: { inputTokens: 1_000, cachedInputTokens: 500, outputTokens: 100 },
+        last: { inputTokens: 400, cachedInputTokens: 200, outputTokens: 40 },
+        modelContextWindow: 272_000,
+      },
+    }));
+
+    // Turn 1: rawResponse/completed arrives AFTER thread/tokenUsage/updated -> fallback suppressed
+    n.normalizeLine(notify("turn/started", { threadId: "root", turn: { id: "turn-1", status: "inProgress" } }));
+    // Stale mismatched turnId notification updates baseline only
+    n.normalizeLine(notify("thread/tokenUsage/updated", {
+      threadId: "root",
+      turnId: "prior-turn",
+      tokenUsage: {
+        total: { inputTokens: 1_000, cachedInputTokens: 500, outputTokens: 100 },
+        last: { inputTokens: 400, cachedInputTokens: 200, outputTokens: 40 },
+      },
+    }));
+    n.normalizeLine(notify("thread/tokenUsage/updated", {
+      threadId: "root",
+      turnId: "turn-1",
+      tokenUsage: {
+        total: { inputTokens: 1_200, cachedInputTokens: 600, outputTokens: 120 },
+        last: { inputTokens: 200, cachedInputTokens: 100, outputTokens: 20 },
+      },
+    }));
+    expect(n.normalizeLine(notify("rawResponse/completed", {
+      threadId: "root",
+      turnId: "turn-1",
+      responseId: "resp-1",
+      usage: { inputTokens: 200, cachedInputTokens: 100, outputTokens: 20 },
+    }))).toEqual([expect.objectContaining({
+      kind: "telemetry",
+      name: "token_usage",
+      source: "codex_raw_response_completed",
+    })]);
+    expect(n.normalizeLine(notify("turn/completed", {
+      threadId: "root",
+      turn: { id: "turn-1", status: "completed" },
+    }))).toEqual([
+      { kind: "turn_end", sessionId: "root", turnOwner: "codex:root:turn-1", outcome: "success" },
+    ]);
+
+    // Turn 2: rawResponse/completed arrives BEFORE thread/tokenUsage/updated -> fallback suppressed
+    n.normalizeLine(notify("turn/started", { threadId: "root", turn: { id: "turn-2", status: "inProgress" } }));
+    expect(n.normalizeLine(notify("rawResponse/completed", {
+      threadId: "root",
+      turnId: "turn-2",
+      responseId: "resp-2",
+      usage: { inputTokens: 80, cachedInputTokens: 30, outputTokens: 10 },
+    }))).toHaveLength(1);
+    n.normalizeLine(notify("thread/tokenUsage/updated", {
+      threadId: "root",
+      turnId: "turn-2",
+      tokenUsage: {
+        total: { inputTokens: 1_280, cachedInputTokens: 630, outputTokens: 130 },
+        last: { inputTokens: 80, cachedInputTokens: 30, outputTokens: 10 },
+      },
+    }));
+    expect(n.normalizeLine(notify("turn/completed", {
+      threadId: "root",
+      turn: { id: "turn-2", status: "completed" },
+    }))).toEqual([
+      { kind: "turn_end", sessionId: "root", turnOwner: "codex:root:turn-2", outcome: "success" },
+    ]);
+
+    // Turn 3: rawResponse/completed has usage: null -> fallback still emits using baseline from Turn 2
+    n.normalizeLine(notify("turn/started", { threadId: "root", turn: { id: "turn-3", status: "inProgress" } }));
+    expect(n.normalizeLine(notify("rawResponse/completed", {
+      threadId: "root",
+      turnId: "turn-3",
+      responseId: "resp-3",
+      usage: null,
+    }))).toEqual([]);
+    n.normalizeLine(notify("thread/tokenUsage/updated", {
+      thread_id: "root",
+      turn_id: "turn-3",
+      token_usage: {
+        total: { input_tokens: 1_380, cached_input_tokens: 680, output_tokens: 145 },
+        last: { input_tokens: 100, cached_input_tokens: 50, output_tokens: 15 },
+      },
+    }));
+    expect(n.normalizeLine(notify("turn/completed", {
+      threadId: "root",
+      turn: { id: "turn-3", status: "completed" },
+    }))).toEqual([
+      {
+        kind: "telemetry",
+        name: "token_usage",
+        source: "codex_thread_token_usage_updated",
+        usage: { input: 50, output: 15, cache: 50, cacheRead: 50, cacheWrite: 0 },
+      },
+      { kind: "turn_end", sessionId: "root", turnOwner: "codex:root:turn-3", outcome: "success" },
+    ]);
+  });
+
+  it("handles child fallback without polluting root context, failed/interrupted turns, reopened terminals, resets, and adoptThreadId", () => {
+    const n = new CodexEventNormalizer();
+    adoptRootTurn(n, "root", "turn-fail");
+
+    // Child thread emits thread/tokenUsage/updated without rawResponse/completed: no root context_usage, flushes on child turn/completed
+    const childUpdate = n.normalizeLine(notify("thread/tokenUsage/updated", {
+      threadId: "child-1",
+      turnId: "child-turn-1",
+      tokenUsage: {
+        total: { inputTokens: 60, cachedInputTokens: 20, outputTokens: 9 },
+        last: { inputTokens: 60, cachedInputTokens: 20, outputTokens: 9 },
+        modelContextWindow: 128_000,
+      },
+    }));
+    expect(childUpdate.filter((event) => event.kind === "telemetry")).toEqual([]);
+    const childDone = n.normalizeLine(notify("turn/completed", {
+      threadId: "child-1",
+      turn: { id: "child-turn-1", status: "completed" },
+    }));
+    expect(childDone).toEqual([
+      {
+        kind: "telemetry",
+        name: "token_usage",
+        source: "codex_thread_token_usage_updated",
+        usage: { input: 40, output: 9, cache: 20, cacheRead: 20, cacheWrite: 0 },
+      },
+      expect.objectContaining({ attribution: expect.objectContaining({ scope: "unknown", agentId: "child-1" }) }),
+    ]);
+
+    // Failed root turn still flushes accumulated usage before error + turn_end, including non-monotonic reset fallback to last
+    n.normalizeLine(notify("thread/tokenUsage/updated", {
+      threadId: "root",
+      turnId: "turn-fail",
+      tokenUsage: {
+        total: { inputTokens: 500, cachedInputTokens: 200, outputTokens: 40 },
+        last: { inputTokens: 500, cachedInputTokens: 200, outputTokens: 40 },
+      },
+    }));
+    // Non-monotonic total reset falls back to last
+    n.normalizeLine(notify("thread/tokenUsage/updated", {
+      threadId: "root",
+      turnId: "turn-fail",
+      tokenUsage: {
+        total: { inputTokens: 50, cachedInputTokens: 10, outputTokens: 5 },
+        last: { inputTokens: 50, cachedInputTokens: 10, outputTokens: 5 },
+      },
+    }));
+    // Malformed / non-object tokenUsage is ignored safely
+    expect(n.normalizeLine(notify("thread/tokenUsage/updated", {
+      threadId: "root",
+      turnId: "turn-fail",
+      tokenUsage: "bad",
+    }))).toEqual([]);
+    expect(n.normalizeLine(notify("turn/completed", {
+      threadId: "root",
+      turn: { id: "turn-fail", status: "failed", error: { message: "overloaded", codexErrorInfo: "serverOverloaded" } },
+    }))).toEqual([
+      {
+        kind: "telemetry",
+        name: "token_usage",
+        source: "codex_thread_token_usage_updated",
+        usage: { input: 340, output: 45, cache: 210, cacheRead: 210, cacheWrite: 0 },
+      },
+      { kind: "error", code: "codex.server_overloaded", message: "overloaded" },
+      { kind: "turn_end", sessionId: "root", turnOwner: "codex:root:turn-fail", outcome: "failed" },
+    ]);
+
+    // Reopened terminal emits only post-reopen incremental delta and ignores duplicate turn/completed
+    n.normalizeLine(notify("rawResponseItem/completed", { threadId: "root", turnId: "turn-fail" }));
+    n.normalizeLine(notify("thread/tokenUsage/updated", {
+      threadId: "root",
+      turnId: "turn-fail",
+      tokenUsage: {
+        total: { inputTokens: 80, cachedInputTokens: 20, outputTokens: 9 },
+        last: { inputTokens: 30, cachedInputTokens: 10, outputTokens: 4 },
+      },
+    }));
+    expect(n.normalizeLine(notify("turn/completed", {
+      threadId: "root",
+      turn: { id: "turn-fail", status: "interrupted" },
+    }))).toEqual([
+      {
+        kind: "telemetry",
+        name: "token_usage",
+        source: "codex_thread_token_usage_updated",
+        usage: { input: 20, output: 4, cache: 10, cacheRead: 10, cacheWrite: 0 },
+      },
+      { kind: "turn_end", sessionId: "root", turnOwner: "codex:root:turn-fail", outcome: "interrupted" },
+    ]);
+    expect(n.normalizeLine(notify("turn/completed", {
+      threadId: "root",
+      turn: { id: "turn-fail", status: "interrupted" },
+    }))).toEqual([]);
+
+    // adoptThreadId resets all fallback state
+    n.adoptThreadId("fresh-thread");
+    n.normalizeLine(notify("turn/started", { threadId: "fresh-thread", turn: { id: "t1", status: "inProgress" } }));
+    // Missing total with valid last still works; shape shrink triggers reset fallback to last
+    n.normalizeLine(notify("thread/tokenUsage/updated", {
+      threadId: "fresh-thread",
+      tokenUsage: { last: { inputTokens: 30, cachedInputTokens: 10, outputTokens: 5 } },
+    }));
+    expect(n.normalizeLine(notify("turn/completed", {
+      threadId: "fresh-thread",
+      turn: { id: "t1", status: "completed" },
+    }))).toEqual([
+      {
+        kind: "telemetry",
+        name: "token_usage",
+        source: "codex_thread_token_usage_updated",
+        usage: { input: 20, output: 5, cache: 10, cacheRead: 10, cacheWrite: 0 },
+      },
+      { kind: "turn_end", sessionId: "fresh-thread", turnOwner: "codex:fresh-thread:t1", outcome: "success" },
+    ]);
+  });
+});

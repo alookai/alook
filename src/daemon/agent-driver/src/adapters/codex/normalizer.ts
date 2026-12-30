@@ -1,7 +1,7 @@
 import { modelObservation } from "../../internal/model-observation.js";
 import type { AdapterEvent } from "../../internal/adapter.js";
 import { quotaSource } from "../../internal/quota-reader.js";
-import { mapCodexQuotaSnapshots, mapCodexSettledUsage } from "./telemetry.js";
+import { CodexThreadUsageFallback, mapCodexQuotaSnapshots, mapCodexSettledUsage } from "./telemetry.js";
 import { contextUsageTelemetry, SettledUsageProjector } from "../../internal/token-usage.js";
 import { tryParseJsonLine } from "../../internal/utils.js";
 
@@ -139,6 +139,7 @@ export class CodexEventNormalizer {
   private quotaScopeKey: string;
   private quotaSourceGeneration: number;
   private readonly usageProjector = new SettledUsageProjector();
+  private readonly threadUsageFallback = new CodexThreadUsageFallback();
   private readonly usageRecordsBySessionAndTurn = new Map<string, Map<string, Set<string>>>();
   private threadId: string | null = null;
   private turnId: string | null = null;
@@ -250,6 +251,7 @@ export class CodexEventNormalizer {
       this.turnId = null;
       this.terminalTurn = null;
       this.usageProjector.reset();
+      this.threadUsageFallback.reset();
       this.usageRecordsBySessionAndTurn.clear();
     }
     this.threadId = threadId;
@@ -310,6 +312,7 @@ export class CodexEventNormalizer {
   private handleNotification(method: string, params: any): AdapterEvent[] {
     const notificationThreadId = typeof params?.threadId === "string" ? params.threadId : null;
     if (method === "rawResponse/completed") return this.handleSettledUsage(params);
+    if (method === "thread/tokenUsage/updated") return this.handleThreadTokenUsageUpdated(params);
     if (method === "thread/settings/updated") {
       const report = modelObservation(params.threadSettings?.model, "session");
       if (!report) return [];
@@ -321,8 +324,12 @@ export class CodexEventNormalizer {
       && notificationThreadId !== this.threadId
     ) {
       const turnId = this.notificationTurnId(params);
+      const fallback = turnId
+        ? this.threadUsageFallback.flushTurn(notificationThreadId, turnId, this.usageProjector)
+        : null;
       if (turnId) this.releaseUsageForTurn(notificationThreadId, turnId);
-      return this.offRootActivity(method, params);
+      const offRoot = this.offRootActivity(method, params);
+      return fallback ? [fallback, ...offRoot] : offRoot;
     }
     if (
       method === "item/completed"
@@ -387,12 +394,15 @@ export class CodexEventNormalizer {
           { kind: "runtime_diagnostic", severity: "warning", source: method, message: params?.message ?? method },
         ];
 
-      case "turn/completed":
+      case "turn/completed": {
         if (!this.acceptRootTerminal(params)) return [];
+        const fallback = this.threadUsageFallback.flushTurn(params.threadId, params.turn.id, this.usageProjector);
         this.releaseUsageForTurn(params.threadId, params.turn.id);
+        const prefix = fallback ? [fallback] : [];
         if (params.turn.status === "failed") {
           const error = params.turn.error;
           return [
+            ...prefix,
             {
               kind: "error",
               code: codexErrorInfoCode(error?.codexErrorInfo, "codex.turn_failed"),
@@ -401,9 +411,20 @@ export class CodexEventNormalizer {
             { kind: "turn_end", sessionId: this.threadId ?? undefined, turnOwner: this.turnReceipt(params.threadId, params.turn.id), outcome: "failed" },
           ];
         }
-        return [{ kind: "turn_end", sessionId: this.threadId ?? undefined, turnOwner: this.turnReceipt(params.threadId, params.turn.id),
-          outcome: params.turn.status === "interrupted" ? "interrupted" : params.turn.status === "completed" ? "success" : "unknown",
-        }];
+        return [
+          ...prefix,
+          {
+            kind: "turn_end",
+            sessionId: this.threadId ?? undefined,
+            turnOwner: this.turnReceipt(params.threadId, params.turn.id),
+            outcome: params.turn.status === "interrupted"
+              ? "interrupted"
+              : params.turn.status === "completed"
+                ? "success"
+                : "unknown",
+          },
+        ];
+      }
 
       case "error":
         if (params?.willRetry === true) {
@@ -415,16 +436,6 @@ export class CodexEventNormalizer {
           message: params?.error?.message ?? params?.message ?? "Codex error",
         }];
 
-      case "thread/tokenUsage/updated": {
-        const threadId = params?.threadId ?? params?.thread_id;
-        if (this.threadId === null || threadId !== this.threadId) return [];
-        const tokenUsage = params?.tokenUsage ?? params?.token_usage;
-        const last = tokenUsage?.last;
-        const used = last?.inputTokens ?? last?.input_tokens;
-        const limit = tokenUsage?.modelContextWindow ?? tokenUsage?.model_context_window;
-        const context = contextUsageTelemetry("codex.thread_token_usage", used, limit);
-        return context ? [context] : [];
-      }
       case "account/rateLimits/updated":
         return this.mergeQuotaSnapshots(params);
       case "account/updated":
@@ -435,6 +446,42 @@ export class CodexEventNormalizer {
       default:
         return [];
     }
+  }
+
+  private handleThreadTokenUsageUpdated(params: any): AdapterEvent[] {
+    const threadId = typeof params?.threadId === "string"
+      ? params.threadId
+      : typeof params?.thread_id === "string"
+        ? params.thread_id
+        : null;
+    const tokenUsage = params?.tokenUsage ?? params?.token_usage;
+    if (threadId !== null && tokenUsage) {
+      const explicitTurnId = this.notificationTurnId(params);
+      const rootTurnId = explicitTurnId !== null
+        ? (
+          explicitTurnId === this.turnId
+          || (
+            this.turnId === null
+            && this.terminalTurn?.state === "reopened_after_terminal"
+            && explicitTurnId === this.terminalTurn.turnId
+          )
+            ? explicitTurnId
+            : null
+        )
+        : this.turnId;
+      const targetTurnId = threadId === this.threadId ? rootTurnId : explicitTurnId;
+      this.threadUsageFallback.observeTokenUsage(threadId, targetTurnId, tokenUsage);
+    }
+    if (this.threadId === null || threadId !== this.threadId) {
+      return threadId !== null && this.threadId !== null && threadId !== this.threadId
+        ? this.offRootActivity("thread/tokenUsage/updated", params)
+        : [];
+    }
+    const last = tokenUsage?.last;
+    const used = last?.inputTokens ?? last?.input_tokens;
+    const limit = tokenUsage?.modelContextWindow ?? tokenUsage?.model_context_window;
+    const context = contextUsageTelemetry("codex.thread_token_usage", used, limit);
+    return context ? [context] : [];
   }
 
   private handleSettledUsage(params: any): AdapterEvent[] {
@@ -456,6 +503,7 @@ export class CodexEventNormalizer {
     const observed: AdapterEvent[] = model ? [{ ...model, ...(backendSessionId !== this.threadId ? { attribution: { scope: "unknown" as const, agentId: backendSessionId, nativeTurnId: notificationTurnId } } : {}) }] : [];
     const usage = mapCodexSettledUsage(params, this.usageProjector);
     if (!usage) return observed;
+    this.threadUsageFallback.recordRawSettled(backendSessionId, notificationTurnId);
     const recordsByTurn = this.usageRecordsBySessionAndTurn.get(backendSessionId) ?? new Map<string, Set<string>>();
     const recordIds = recordsByTurn.get(notificationTurnId) ?? new Set<string>();
     recordIds.add(providerRecordId);
@@ -499,6 +547,7 @@ export class CodexEventNormalizer {
 
   private notificationTurnId(params: any): string | null {
     if (typeof params?.turnId === "string") return params.turnId;
+    if (typeof params?.turn_id === "string") return params.turn_id;
     return typeof params?.turn?.id === "string" ? params.turn.id : null;
   }
 

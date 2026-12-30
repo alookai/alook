@@ -221,14 +221,36 @@ describe("agy native session activity", () => {
     expect(MIN_AGY_VERSION).toEqual([1, 5, 1]);
     expect(resolveAlookClientInfo()).toMatchObject({ name: "alook-agent-driver", title: "Alook", version: expect.stringMatching(/^\d+\.\d+/) });
 
-    expect(resolveAgyUsageProfile("1.4.12")).toBeUndefined();
-    expect(resolveAgyUsageProfile("1.5.0")).toBeUndefined();
-    expect(resolveAgyUsageProfile("1.5.1")).toEqual({ inputIncludesCache: true, outputIncludesReasoning: false });
-    expect(resolveAgyUsageProfile("1.5.8")).toEqual({ inputIncludesCache: true, outputIncludesReasoning: false });
-    expect(resolveAgyUsageProfile("1.5.9")).toEqual({ inputIncludesCache: false, outputIncludesReasoning: true });
-    expect(resolveAgyUsageProfile("1.5.18")).toEqual({ inputIncludesCache: false, outputIncludesReasoning: true });
-    expect(resolveAgyUsageProfile("2.0.0")).toBeUndefined();
-    expect(resolveAgyUsageProfile("future")).toBeUndefined();
+    // Payload-driven usage profile resolution (zero semver branching)
+    expect(resolveAgyUsageProfile({
+      inputTokens: 42, outputTokens: 16, cachedReadTokens: 8, cachedWriteTokens: 0, thoughtTokens: 6, totalTokens: 66,
+    })).toEqual({ inputIncludesCache: false, outputIncludesReasoning: true });
+    expect(resolveAgyUsageProfile({
+      inputTokens: 25, outputTokens: 5, cachedReadTokens: 4, thoughtTokens: 3, totalTokens: 33,
+    })).toEqual({ inputIncludesCache: true, outputIncludesReasoning: false });
+    expect(resolveAgyUsageProfile({
+      inputTokens: 25, outputTokens: 8, cachedReadTokens: 4, thoughtTokens: 3, totalTokens: 33,
+    })).toEqual({ inputIncludesCache: true, outputIncludesReasoning: true });
+    expect(resolveAgyUsageProfile({
+      inputTokens: 21, outputTokens: 5, cachedReadTokens: 4, thoughtTokens: 3, totalTokens: 33,
+    })).toEqual({ inputIncludesCache: false, outputIncludesReasoning: false });
+    // Ambiguous cache === thought tie prefers canonical modern ACP profile
+    expect(resolveAgyUsageProfile({
+      inputTokens: 21, outputTokens: 8, cachedReadTokens: 4, thoughtTokens: 4, totalTokens: 33,
+    })).toEqual({ inputIncludesCache: false, outputIncludesReasoning: true });
+    // Nullable JSON optional fields and omitted/inconsistent totals fall back cleanly to canonical profile
+    expect(resolveAgyUsageProfile({
+      inputTokens: 25, outputTokens: 5, cachedReadTokens: 4, cachedWriteTokens: null, thoughtTokens: 3, totalTokens: 33,
+    })).toEqual({ inputIncludesCache: true, outputIncludesReasoning: false });
+    expect(resolveAgyUsageProfile({
+      inputTokens: 21, outputTokens: 8, cachedReadTokens: 4, cachedWriteTokens: null, thoughtTokens: null,
+    })).toEqual({ inputIncludesCache: false, outputIncludesReasoning: true });
+    expect(resolveAgyUsageProfile({
+      inputTokens: 21, outputTokens: 8, cachedReadTokens: 4, thoughtTokens: 3, totalTokens: 999,
+    })).toEqual({ inputIncludesCache: false, outputIncludesReasoning: true });
+    expect(resolveAgyUsageProfile({
+      inputTokens: 21, outputTokens: 8, cachedReadTokens: -1, totalTokens: 29,
+    })).toEqual({ inputIncludesCache: false, outputIncludesReasoning: true });
   });
 
   it.skipIf(Number(process.versions.node.split(".")[0]) < 22)("reads child conversation progress on 1.5.18+ and degrades cleanly on missing schema columns", async () => {
