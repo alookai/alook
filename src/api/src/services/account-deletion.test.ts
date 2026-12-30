@@ -18,11 +18,57 @@ describe("executeAccountDeletion post-commit fanout", () => {
     sqlite = null
   })
 
-  it("routes bot and owner departure through bot-fanout and ServerRoomDO without touching owned servers", async () => {
+  const makeEmptyR2 = () => ({
+    list: vi.fn(async () => ({ objects: [], truncated: false }) as unknown as R2Objects),
+    delete: vi.fn(async () => undefined),
+  })
+
+  async function runDeletionScenario(
+    userId: string,
+    seedSql: string,
+    opts?: { failUrlSubstr?: string },
+  ) {
     sqlite = createMigratedBudgetSqlite()
     const d1 = createBudgetedD1(sqlite).d1
     const db = createDb(d1)
-    sqlite.exec(`
+    sqlite.exec(seedSql)
+
+    const wsRequests: Array<{ url: string; body: unknown }> = []
+    const pending: Promise<unknown>[] = []
+    const env: ApiAccountDeletionEnv = {
+      DB: d1,
+      COMMUNITY_MEDIA: makeEmptyR2(),
+      BUG_REPORTS: makeEmptyR2(),
+      WS_DO_WORKER: {
+        fetch: vi.fn(async (req: string | Request, init?: RequestInit) => {
+          const url = typeof req === "string" ? req : req.url
+          if (opts?.failUrlSubstr && url.includes(opts.failUrlSubstr)) {
+            return new Response("ws-do unavailable", { status: 503 })
+          }
+          let body: unknown = null
+          if (typeof init?.body === "string") {
+            try { body = JSON.parse(init.body) } catch { body = init.body }
+          } else if (typeof req !== "string") {
+            try { body = await req.clone().json() } catch { body = null }
+          }
+          wsRequests.push({ url, body })
+          return Response.json({ ok: true, sent: 1, closed: 1 })
+        }),
+      } as unknown as Fetcher,
+    }
+
+    const result = await executeAccountDeletion(
+      db,
+      env,
+      { waitUntil: (promise) => { pending.push(promise) } },
+      userId,
+    )
+    await Promise.all(pending)
+    return { result, wsRequests }
+  }
+
+  it("routes bot and owner departure through bot-fanout and ServerRoomDO without touching owned servers", async () => {
+    const { result, wsRequests } = await runDeletionScenario("owner_del", `
       INSERT INTO user (
         id, email, name, discriminator, image, "avatarVersion",
         "isBot", "ownerUserId", "deletedAt", "createdAt", "updatedAt"
@@ -94,42 +140,7 @@ describe("executeAccountDeletion post-commit fanout", () => {
         'UTC', 1, 1800000000000, 'msg_sch_1', 'gdm_1', 1, 1766880000000, 1766880000000
       );
     `)
-
-    const wsRequests: Array<{ url: string; body: unknown }> = []
-    const pending: Promise<unknown>[] = []
-    const env: ApiAccountDeletionEnv = {
-      DB: d1,
-      COMMUNITY_MEDIA: {
-        list: vi.fn(async () => ({ objects: [], truncated: false }) as unknown as R2Objects),
-        delete: vi.fn(async () => undefined),
-      },
-      BUG_REPORTS: {
-        list: vi.fn(async () => ({ objects: [], truncated: false }) as unknown as R2Objects),
-        delete: vi.fn(async () => undefined),
-      },
-      WS_DO_WORKER: {
-        fetch: vi.fn(async (req: string | Request, init?: RequestInit) => {
-          const url = typeof req === "string" ? req : req.url
-          let body: unknown = null
-          if (typeof init?.body === "string") {
-            try { body = JSON.parse(init.body) } catch { body = init.body }
-          } else if (typeof req !== "string") {
-            try { body = await req.clone().json() } catch { body = null }
-          }
-          wsRequests.push({ url, body })
-          return Response.json({ ok: true, sent: 1, closed: 1 })
-        }),
-      } as unknown as Fetcher,
-    }
-
-    const result = await executeAccountDeletion(
-      db,
-      env,
-      { waitUntil: (promise) => { pending.push(promise) } },
-      "owner_del",
-    )
     expect(result).toEqual({ kind: "deleted" })
-    await Promise.all(pending)
 
     const deliveries = wsRequests.flatMap((req) => {
       const b = req.body as Record<string, unknown> | null
@@ -279,46 +290,18 @@ describe("executeAccountDeletion post-commit fanout", () => {
   })
 
   it("handles deleting a bot-free account with no direct peers cleanly", async () => {
-    sqlite = createMigratedBudgetSqlite()
-    const d1 = createBudgetedD1(sqlite).d1
-    const db = createDb(d1)
-    sqlite.exec(`
+    const { result } = await runDeletionScenario("solo_u", `
       INSERT INTO user (
         id, email, name, discriminator, image, "avatarVersion",
         "isBot", "ownerUserId", "deletedAt", "createdAt", "updatedAt"
       ) VALUES
         ('solo_u', 'solo@del.test', 'Solo', '0009', NULL, 0, 0, NULL, NULL, '${STAMP}', '${STAMP}');
     `)
-    const pending: Promise<unknown>[] = []
-    const env: ApiAccountDeletionEnv = {
-      DB: d1,
-      COMMUNITY_MEDIA: {
-        list: vi.fn(async () => ({ objects: [], truncated: false }) as unknown as R2Objects),
-        delete: vi.fn(async () => undefined),
-      },
-      BUG_REPORTS: {
-        list: vi.fn(async () => ({ objects: [], truncated: false }) as unknown as R2Objects),
-        delete: vi.fn(async () => undefined),
-      },
-      WS_DO_WORKER: {
-        fetch: vi.fn(async () => Response.json({ ok: true, sent: 0, closed: 0 })),
-      } as unknown as Fetcher,
-    }
-    const result = await executeAccountDeletion(
-      db,
-      env,
-      { waitUntil: (promise) => { pending.push(promise) } },
-      "solo_u",
-    )
     expect(result).toEqual({ kind: "deleted" })
-    await Promise.all(pending)
   })
 
   it("preserves owned-bot fanout on maintenance retry after deletedAt is already stamped (P1-1)", async () => {
-    sqlite = createMigratedBudgetSqlite()
-    const d1 = createBudgetedD1(sqlite).d1
-    const db = createDb(d1)
-    sqlite.exec(`
+    const { result, wsRequests } = await runDeletionScenario("owner_r", `
       INSERT INTO user (
         id, email, name, discriminator, image, "avatarVersion",
         "isBot", "ownerUserId", "deletedAt", "createdAt", "updatedAt"
@@ -336,40 +319,7 @@ describe("executeAccountDeletion post-commit fanout", () => {
       INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at)
       VALUES ('fr_r_b', 'bf_p', 'bot_r', 'accepted', '${STAMP}', '${STAMP}');
     `)
-    const wsRequests: Array<{ url: string; body: unknown }> = []
-    const pending: Promise<unknown>[] = []
-    const env: ApiAccountDeletionEnv = {
-      DB: d1,
-      COMMUNITY_MEDIA: {
-        list: vi.fn(async () => ({ objects: [], truncated: false }) as unknown as R2Objects),
-        delete: vi.fn(async () => undefined),
-      },
-      BUG_REPORTS: {
-        list: vi.fn(async () => ({ objects: [], truncated: false }) as unknown as R2Objects),
-        delete: vi.fn(async () => undefined),
-      },
-      WS_DO_WORKER: {
-        fetch: vi.fn(async (req: string | Request, init?: RequestInit) => {
-          const url = typeof req === "string" ? req : req.url
-          let body: unknown = null
-          if (typeof init?.body === "string") {
-            try { body = JSON.parse(init.body) } catch { body = init.body }
-          } else if (typeof req !== "string") {
-            try { body = await req.clone().json() } catch { body = null }
-          }
-          wsRequests.push({ url, body })
-          return Response.json({ ok: true, sent: 1, closed: 1 })
-        }),
-      } as unknown as Fetcher,
-    }
-    const result = await executeAccountDeletion(
-      db,
-      env,
-      { waitUntil: (promise) => { pending.push(promise) } },
-      "owner_r",
-    )
     expect(result).toEqual({ kind: "deleted" })
-    await Promise.all(pending)
 
     const bodyText = JSON.stringify(wsRequests)
     expect(bodyText).toContain(WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE)
@@ -379,69 +329,34 @@ describe("executeAccountDeletion post-commit fanout", () => {
   })
 
   it("emits non-owned server cleanup even when a later deletion step returns pending (P2-2)", async () => {
-    sqlite = createMigratedBudgetSqlite()
-    const d1 = createBudgetedD1(sqlite).d1
-    const db = createDb(d1)
-    sqlite.exec(`
-      INSERT INTO user (
-        id, email, name, discriminator, image, "avatarVersion",
-        "isBot", "ownerUserId", "deletedAt", "createdAt", "updatedAt"
-      ) VALUES
-        ('owner_p', 'owner@pend.test', 'PendOwner', '0001', NULL, 0, 0, NULL, NULL, '${STAMP}', '${STAMP}'),
-        ('bot_p', 'bot@pend.test', 'PendBot', '0002', NULL, 0, 1, 'owner_p', NULL, '${STAMP}', '${STAMP}'),
-        ('adm_p', 'adm@pend.test', 'PendAdm', '0003', NULL, 0, 0, NULL, NULL, '${STAMP}', '${STAMP}');
-
-      INSERT INTO community_machine (id, user_id, display_name, status, created_at, updated_at)
-      VALUES ('m_p', 'owner_p', 'Mac', 'online', '${STAMP}', '${STAMP}');
-      INSERT INTO community_machine_credential (id, machine_id, user_id, credential_hash, do_name, created_at)
-      VALUES ('cred_p', 'm_p', 'owner_p', 'hash_p', 'do_fail', '${STAMP}');
-      INSERT INTO community_bot_binding (user_id, machine_id, runtime, is_active, created_at)
-      VALUES ('bot_p', 'm_p', 'claude-code', 1, '${STAMP}');
-
-      INSERT INTO community_server (id, name, discriminator, owner_id, created_at)
-      VALUES ('srv_p', 'ExtPend', '1099', 'adm_p', '${STAMP}');
-      INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
-        ('sm_pa', 'srv_p', 'adm_p', 'owner', 1, '${STAMP}'),
-        ('sm_po', 'srv_p', 'owner_p', 'member', 0, '${STAMP}'),
-        ('sm_pb', 'srv_p', 'bot_p', 'member', 0, '${STAMP}');
-    `)
-    const wsRequests: Array<{ url: string; body: unknown }> = []
-    const pending: Promise<unknown>[] = []
-    const env: ApiAccountDeletionEnv = {
-      DB: d1,
-      COMMUNITY_MEDIA: {
-        list: vi.fn(async () => ({ objects: [], truncated: false }) as unknown as R2Objects),
-        delete: vi.fn(async () => undefined),
-      },
-      BUG_REPORTS: {
-        list: vi.fn(async () => ({ objects: [], truncated: false }) as unknown as R2Objects),
-        delete: vi.fn(async () => undefined),
-      },
-      WS_DO_WORKER: {
-        fetch: vi.fn(async (req: string | Request, init?: RequestInit) => {
-          const url = typeof req === "string" ? req : req.url
-          if (url.includes("do_fail")) {
-            return new Response("ws-do unavailable", { status: 503 })
-          }
-          let body: unknown = null
-          if (typeof init?.body === "string") {
-            try { body = JSON.parse(init.body) } catch { body = init.body }
-          } else if (typeof req !== "string") {
-            try { body = await req.clone().json() } catch { body = null }
-          }
-          wsRequests.push({ url, body })
-          return Response.json({ ok: true, sent: 1, closed: 1 })
-        }),
-      } as unknown as Fetcher,
-    }
-    const result = await executeAccountDeletion(
-      db,
-      env,
-      { waitUntil: (promise) => { pending.push(promise) } },
+    const { result, wsRequests } = await runDeletionScenario(
       "owner_p",
+      `
+        INSERT INTO user (
+          id, email, name, discriminator, image, "avatarVersion",
+          "isBot", "ownerUserId", "deletedAt", "createdAt", "updatedAt"
+        ) VALUES
+          ('owner_p', 'owner@pend.test', 'PendOwner', '0001', NULL, 0, 0, NULL, NULL, '${STAMP}', '${STAMP}'),
+          ('bot_p', 'bot@pend.test', 'PendBot', '0002', NULL, 0, 1, 'owner_p', NULL, '${STAMP}', '${STAMP}'),
+          ('adm_p', 'adm@pend.test', 'PendAdm', '0003', NULL, 0, 0, NULL, NULL, '${STAMP}', '${STAMP}');
+
+        INSERT INTO community_machine (id, user_id, display_name, status, created_at, updated_at)
+        VALUES ('m_p', 'owner_p', 'Mac', 'online', '${STAMP}', '${STAMP}');
+        INSERT INTO community_machine_credential (id, machine_id, user_id, credential_hash, do_name, created_at)
+        VALUES ('cred_p', 'm_p', 'owner_p', 'hash_p', 'do_fail', '${STAMP}');
+        INSERT INTO community_bot_binding (user_id, machine_id, runtime, is_active, created_at)
+        VALUES ('bot_p', 'm_p', 'claude-code', 1, '${STAMP}');
+
+        INSERT INTO community_server (id, name, discriminator, owner_id, created_at)
+        VALUES ('srv_p', 'ExtPend', '1099', 'adm_p', '${STAMP}');
+        INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
+          ('sm_pa', 'srv_p', 'adm_p', 'owner', 1, '${STAMP}'),
+          ('sm_po', 'srv_p', 'owner_p', 'member', 0, '${STAMP}'),
+          ('sm_pb', 'srv_p', 'bot_p', 'member', 0, '${STAMP}');
+      `,
+      { failUrlSubstr: "do_fail" },
     )
     expect(result).toEqual({ kind: "pending" })
-    await Promise.all(pending)
 
     const roomCalls = wsRequests
       .filter((r) => r.url.includes("/presence/room-change"))

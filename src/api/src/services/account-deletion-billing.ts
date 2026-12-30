@@ -1,5 +1,5 @@
 import { queries, type Database } from "@alook/shared/db"
-import { ApiBillingError } from "./billing/client"
+import { ApiBillingError, assertStripeMode, stripeId } from "./billing/client"
 
 const STRIPE_API_BASE = "https://api.stripe.com/v1"
 const STRIPE_API_VERSION = "2026-08-26.dahlia"
@@ -37,17 +37,6 @@ interface StripeSubscriptionObj {
 interface StripeListResponse<T> {
   data: T[]
   has_more: boolean
-}
-
-function stripeId(value: string | { id: string } | null | undefined): string | null {
-  return typeof value === "string" ? value : (value?.id ?? null)
-}
-
-function assertStripeMode(secretKey: string, obj: { livemode?: boolean }): void {
-  const live = /^(sk|rk)_live_/.test(secretKey)
-  if (obj.livemode !== live) {
-    throw new ApiBillingError("BILLING_ENVIRONMENT_MISMATCH", 503)
-  }
 }
 
 class StripeHttpError extends Error {
@@ -125,7 +114,7 @@ async function findCheckoutSessionForAttempt(
       "GET",
       `/checkout/sessions/${encodeURIComponent(attempt.sessionId)}`,
     )
-    assertStripeMode(secretKey, session)
+    assertStripeMode({ STRIPE_SECRET_KEY: secretKey }, session)
     if (
       stripeId(session.customer) !== row.customerId
       || session.metadata?.alook_attempt_id !== attempt.id
@@ -146,7 +135,7 @@ async function findCheckoutSessionForAttempt(
     )
     for (const session of page.data) {
       if (session.metadata?.alook_attempt_id !== attempt.id) continue
-      assertStripeMode(secretKey, session)
+      assertStripeMode({ STRIPE_SECRET_KEY: secretKey }, session)
       return session
     }
     if (!page.has_more || page.data.length === 0) break
@@ -172,7 +161,7 @@ async function findCurrentSubscription(
       "GET",
       `/subscriptions/${encodeURIComponent(row.subscriptionId)}`,
     )
-    assertStripeMode(secretKey, canceled)
+    assertStripeMode({ STRIPE_SECRET_KEY: secretKey }, canceled)
     if (
       stripeId(canceled.customer) !== row.customerId
       || canceled.metadata?.alook_user_id !== row.userId
@@ -182,7 +171,7 @@ async function findCurrentSubscription(
     }
     return canceled
   }
-  assertStripeMode(secretKey, customer)
+  assertStripeMode({ STRIPE_SECRET_KEY: secretKey }, customer)
   if (customer.metadata?.alook_user_id !== row.userId) {
     throw new ApiBillingError("BILLING_CUSTOMER_MISMATCH", 503)
   }
@@ -208,7 +197,7 @@ async function findCurrentSubscription(
       ) {
         continue
       }
-      assertStripeMode(secretKey, subscription)
+      assertStripeMode({ STRIPE_SECRET_KEY: secretKey }, subscription)
       candidates.push(subscription)
       if (candidates.length > 1) {
         throw new ApiBillingError("BILLING_MULTIPLE_SUBSCRIPTIONS", 503)
@@ -225,7 +214,7 @@ async function findCurrentSubscription(
     "GET",
     `/subscriptions/${encodeURIComponent(id)}`,
   )
-  assertStripeMode(secretKey, subscription)
+  assertStripeMode({ STRIPE_SECRET_KEY: secretKey }, subscription)
   if (
     stripeId(subscription.customer) !== row.customerId
     || subscription.metadata?.alook_user_id !== row.userId

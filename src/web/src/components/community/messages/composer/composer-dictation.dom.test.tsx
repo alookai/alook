@@ -83,16 +83,46 @@ function composerProps(overrides: Partial<ComposerProps> = {}): ComposerProps {
   } as ComposerProps
 }
 
+function forumBodyProps(onDirty: (hasContent: boolean) => void): ComposerProps {
+  return {
+    channel: "forum",
+    context: "channel",
+    members: [],
+    sendContract: "deferred",
+    mode: "forumThreadBody",
+    placeholder: "What do you want to discuss?",
+    onDeferredSubmit: async () => {},
+    onDirty,
+  }
+}
+
+async function mountComposer(props: ComposerProps = composerProps()) {
+  const view = render(createElement(Composer, props))
+  await waitFor(() => { expect(view.container.querySelector(".tiptap p")).not.toBeNull() })
+  const editable = view.container.querySelector<TiptapEditorHTMLElement>(".tiptap")!
+  const editor = editable.editor!
+  const paragraph = editable.querySelector("p")!
+  const overlay = view.container.querySelector('[data-slot="composer-placeholder"]')
+  const spyRebuilds = () => {
+    const setOptionsSpy = vi.spyOn(editor, "setOptions")
+    const setPropsSpy = vi.spyOn(editor.view, "setProps")
+    const updateStateSpy = vi.spyOn(editor.view, "updateState")
+    return {
+      updateStateSpy,
+      expectNoMutationRebuilds: () => {
+        expect(setOptionsSpy).not.toHaveBeenCalled()
+        expect(setPropsSpy).not.toHaveBeenCalled()
+        expect(updateStateSpy).not.toHaveBeenCalled()
+      },
+    }
+  }
+  return { view, editable, editor, paragraph, overlay, spyRebuilds }
+}
+
 describe("Composer first-character dictation & composition stability", () => {
   it("avoids setOptions/setProps/updateState re-renders and <p> DOM mutations on 1st character during dictation", async () => {
-    const view = render(createElement(Composer, composerProps()))
-    await waitFor(() => {
-      expect(view.container.querySelector(".tiptap p")).not.toBeNull()
-    })
-
-    const editable = view.container.querySelector<TiptapEditorHTMLElement>(".tiptap")!
-    const editor = editable.editor!
-    const paragraph = editable.querySelector("p")!
+    const { view, editable, editor, paragraph, overlay: initialOverlay, spyRebuilds } =
+      await mountComposer()
 
     expect(editor).toBeDefined()
     expect(editable).toHaveAttribute("aria-label", "Message /general")
@@ -101,7 +131,6 @@ describe("Composer first-character dictation & composition stability", () => {
     expect(paragraph.getAttribute("data-placeholder")).toBeNull()
 
     const composerInput = view.getByTestId(tid.composerInput)
-    const initialOverlay = view.container.querySelector('[data-slot="composer-placeholder"]')
     expect(initialOverlay).not.toBeNull()
     expect(initialOverlay).toHaveAttribute("aria-hidden", "true")
     expect(initialOverlay).toHaveAttribute("data-placeholder", "Message /general")
@@ -113,10 +142,8 @@ describe("Composer first-character dictation & composition stability", () => {
 
     editable.focus()
     expect(editable).toHaveFocus()
+    const { updateStateSpy, expectNoMutationRebuilds } = spyRebuilds()
 
-    const setOptionsSpy = vi.spyOn(editor, "setOptions")
-    const setPropsSpy = vi.spyOn(editor.view, "setProps")
-    const updateStateSpy = vi.spyOn(editor.view, "updateState")
     const paragraphAttrMutations: string[] = []
     const placeholderRemovals: Node[] = []
     const observer = new MutationObserver((records) => {
@@ -129,9 +156,7 @@ describe("Composer first-character dictation & composition stability", () => {
     const wrapperObserver = new MutationObserver((records) => {
       for (const record of records) {
         for (const removed of record.removedNodes) {
-          if (removed === initialOverlay) {
-            placeholderRemovals.push(removed)
-          }
+          if (removed === initialOverlay) placeholderRemovals.push(removed)
         }
       }
     })
@@ -139,14 +164,10 @@ describe("Composer first-character dictation & composition stability", () => {
     wrapperObserver.observe(composerInput, { childList: true, subtree: true })
 
     try {
-      await act(async () => {
-        fireEvent.compositionStart(editable)
-      })
+      await act(async () => { fireEvent.compositionStart(editable) })
       expect(view.container.querySelector('[data-slot="composer-placeholder"]')).toBe(initialOverlay)
       expect(initialOverlay).toHaveAttribute("data-visible", "false")
-      expect(setOptionsSpy).not.toHaveBeenCalled()
-      expect(setPropsSpy).not.toHaveBeenCalled()
-      expect(updateStateSpy).not.toHaveBeenCalled()
+      expectNoMutationRebuilds()
       expect(editable).toHaveFocus()
 
       // Insert the 1st character (triggers editorHasContent false -> true & sendDisabled true -> false).
@@ -156,21 +177,15 @@ describe("Composer first-character dictation & composition stability", () => {
         editor.commands.insertContent("你")
         updateStateSpy.mockClear()
       })
-      expect(setOptionsSpy).not.toHaveBeenCalled()
-      expect(setPropsSpy).not.toHaveBeenCalled()
-      expect(updateStateSpy).not.toHaveBeenCalled()
+      expectNoMutationRebuilds()
       expect(view.container.querySelector('[data-slot="composer-placeholder"]')).toBe(initialOverlay)
       expect(initialOverlay).toHaveAttribute("data-visible", "false")
       expect(editable).toHaveFocus()
       expect(paragraph.getAttribute("class")).toBeNull()
       expect(paragraph.getAttribute("data-placeholder")).toBeNull()
 
-      await act(async () => {
-        fireEvent.compositionEnd(editable)
-      })
-      expect(setOptionsSpy).not.toHaveBeenCalled()
-      expect(setPropsSpy).not.toHaveBeenCalled()
-      expect(updateStateSpy).not.toHaveBeenCalled()
+      await act(async () => { fireEvent.compositionEnd(editable) })
+      expectNoMutationRebuilds()
       expect(view.container.querySelector('[data-slot="composer-placeholder"]')).toBe(initialOverlay)
       expect(initialOverlay).toHaveAttribute("data-visible", "false")
 
@@ -183,18 +198,12 @@ describe("Composer first-character dictation & composition stability", () => {
       expect(initialOverlay).toHaveAttribute("data-placeholder", "Message /general")
       expect(initialOverlay).toHaveAttribute("data-visible", "true")
       expect(composerInput.textContent).toBe("")
-      expect(setOptionsSpy).not.toHaveBeenCalled()
-      expect(setPropsSpy).not.toHaveBeenCalled()
-      expect(updateStateSpy).not.toHaveBeenCalled()
+      expectNoMutationRebuilds()
 
       // Empty compositionstart -> hides overlay via CSS; empty compositionend -> restores visibility.
-      await act(async () => {
-        fireEvent.compositionStart(editable)
-      })
+      await act(async () => { fireEvent.compositionStart(editable) })
       expect(initialOverlay).toHaveAttribute("data-visible", "false")
-      await act(async () => {
-        fireEvent.compositionEnd(editable)
-      })
+      await act(async () => { fireEvent.compositionEnd(editable) })
       expect(initialOverlay).toHaveAttribute("data-visible", "true")
       expect(composerInput.textContent).toBe("")
 
@@ -207,13 +216,9 @@ describe("Composer first-character dictation & composition stability", () => {
       expect(initialOverlay).toHaveAttribute("data-visible", "true")
       expect(composerInput.textContent).toBe("")
       expect(editable).toHaveAttribute("aria-label", "Ask anything")
-      expect(setOptionsSpy).not.toHaveBeenCalled()
-      expect(setPropsSpy).not.toHaveBeenCalled()
-      expect(updateStateSpy).not.toHaveBeenCalled()
+      expectNoMutationRebuilds()
 
-      await act(async () => {
-        await Promise.resolve()
-      })
+      await act(async () => { await Promise.resolve() })
       expect(paragraphAttrMutations).toEqual([])
       expect(placeholderRemovals).toEqual([])
     } finally {
@@ -225,31 +230,14 @@ describe("Composer first-character dictation & composition stability", () => {
 
   it("keeps setOptions silent on 1st character in forumThreadBody mode when onDirty triggers parent re-render", async () => {
     const onDirty = vi.fn()
-    const view = render(createElement(Composer, {
-      channel: "forum",
-      context: "channel",
-      members: [],
-      sendContract: "deferred",
-      mode: "forumThreadBody",
-      placeholder: "What do you want to discuss?",
-      onDeferredSubmit: async () => {},
-      onDirty,
-    }))
-    await waitFor(() => {
-      expect(view.container.querySelector(".tiptap p")).not.toBeNull()
-    })
-
-    const editable = view.container.querySelector<TiptapEditorHTMLElement>(".tiptap")!
-    const editor = editable.editor!
-    const paragraph = editable.querySelector("p")!
-    const overlay = view.container.querySelector('[data-slot="composer-placeholder"]')
+    const { view, editable, editor, paragraph, overlay, spyRebuilds } =
+      await mountComposer(forumBodyProps(onDirty))
     expect(overlay).toHaveAttribute("data-placeholder", "What do you want to discuss?")
     expect(overlay).toHaveAttribute("data-visible", "true")
     expect(view.getByTestId(tid.composerInput).textContent).toBe("")
 
-    const setOptionsSpy = vi.spyOn(editor, "setOptions")
-    const setPropsSpy = vi.spyOn(editor.view, "setProps")
-    const updateStateSpy = vi.spyOn(editor.view, "updateState")
+    const { updateStateSpy, expectNoMutationRebuilds } = spyRebuilds()
+
     try {
       editable.focus()
       await act(async () => {
@@ -257,9 +245,7 @@ describe("Composer first-character dictation & composition stability", () => {
         updateStateSpy.mockClear()
       })
       expect(onDirty).toHaveBeenCalledWith(true)
-      expect(setOptionsSpy).not.toHaveBeenCalled()
-      expect(setPropsSpy).not.toHaveBeenCalled()
-      expect(updateStateSpy).not.toHaveBeenCalled()
+      expectNoMutationRebuilds()
       expect(view.container.querySelector('[data-slot="composer-placeholder"]')).toBe(overlay)
       expect(overlay).toHaveAttribute("data-visible", "false")
       expect(paragraph.getAttribute("class")).toBeNull()
@@ -272,26 +258,15 @@ describe("Composer first-character dictation & composition stability", () => {
 
   it("enables Send during active IME composition without compositionend and delivers on tap", async () => {
     const onAcceptSend = vi.fn(() => true)
-    const view = render(createElement(Composer, composerProps({ onAcceptSend })))
-    await waitFor(() => {
-      expect(view.container.querySelector(".tiptap p")).not.toBeNull()
-    })
-
-    const editable = view.container.querySelector<TiptapEditorHTMLElement>(".tiptap")!
-    const editor = editable.editor!
-    const paragraph = editable.querySelector("p")!
+    const { view, editable, editor, paragraph, overlay, spyRebuilds } =
+      await mountComposer(composerProps({ onAcceptSend }))
     const sendButton = view.getByTestId(tid.composerSend)
-    const overlay = view.container.querySelector('[data-slot="composer-placeholder"]')
     expect(sendButton).toBeDisabled()
+    const { updateStateSpy, expectNoMutationRebuilds } = spyRebuilds()
 
-    const setOptionsSpy = vi.spyOn(editor, "setOptions")
-    const setPropsSpy = vi.spyOn(editor.view, "setProps")
-    const updateStateSpy = vi.spyOn(editor.view, "updateState")
     try {
       editable.focus()
-      await act(async () => {
-        fireEvent.compositionStart(editable)
-      })
+      await act(async () => { fireEvent.compositionStart(editable) })
       expect(editor.view.composing).toBe(true)
 
       await act(async () => {
@@ -300,9 +275,7 @@ describe("Composer first-character dictation & composition stability", () => {
       })
       expect(sendButton).not.toBeDisabled()
       expect(overlay).toHaveAttribute("data-visible", "false")
-      expect(setOptionsSpy).not.toHaveBeenCalled()
-      expect(setPropsSpy).not.toHaveBeenCalled()
-      expect(updateStateSpy).not.toHaveBeenCalled()
+      expectNoMutationRebuilds()
       expect(paragraph.getAttribute("class")).toBeNull()
 
       await act(async () => {
@@ -321,22 +294,13 @@ describe("Composer first-character dictation & composition stability", () => {
   it("reconciles Send enablement, draft flush, and placeholder after silent ProseMirror endComposition", async () => {
     const onAcceptSend = vi.fn(() => true)
     const onDraftChange = vi.fn()
-    const view = render(createElement(Composer, composerProps({ onAcceptSend, onDraftChange })))
-    await waitFor(() => {
-      expect(view.container.querySelector(".tiptap p")).not.toBeNull()
-    })
-
-    const editable = view.container.querySelector<TiptapEditorHTMLElement>(".tiptap")!
-    const editor = editable.editor!
+    const { view, editable, editor, overlay } = await mountComposer(composerProps({ onAcceptSend, onDraftChange }))
     const sendButton = view.getByTestId(tid.composerSend)
-    const overlay = view.container.querySelector('[data-slot="composer-placeholder"]')
     expect(sendButton).toBeDisabled()
 
     try {
       editable.focus()
-      await act(async () => {
-        fireEvent.compositionStart(editable)
-      })
+      await act(async () => { fireEvent.compositionStart(editable) })
       expect(editor.view.composing).toBe(true)
       onDraftChange.mockClear()
 
@@ -353,9 +317,7 @@ describe("Composer first-character dictation & composition stability", () => {
       expect(onDraftChange).toHaveBeenCalledTimes(1)
 
       // Clearing content restores placeholder, proving isComposingRef was not stranded true.
-      await act(async () => {
-        editor.commands.clearContent()
-      })
+      await act(async () => { editor.commands.clearContent() })
       expect(sendButton).toBeDisabled()
       expect(overlay).toHaveAttribute("data-visible", "true")
     } finally {
@@ -365,15 +327,8 @@ describe("Composer first-character dictation & composition stability", () => {
 
   it("reconciles Send enablement when compositionend fires before ProseMirror flushes pending DOM text", async () => {
     const onAcceptSend = vi.fn(() => true)
-    const view = render(createElement(Composer, composerProps({ onAcceptSend })))
-    await waitFor(() => {
-      expect(view.container.querySelector(".tiptap p")).not.toBeNull()
-    })
-
-    const editable = view.container.querySelector<TiptapEditorHTMLElement>(".tiptap")!
-    const paragraph = editable.querySelector("p")!
+    const { view, editable, paragraph, overlay } = await mountComposer(composerProps({ onAcceptSend }))
     const sendButton = view.getByTestId(tid.composerSend)
-    const overlay = view.container.querySelector('[data-slot="composer-placeholder"]')
     expect(sendButton).toBeDisabled()
 
     try {
@@ -386,9 +341,7 @@ describe("Composer first-character dictation & composition stability", () => {
         await Promise.resolve()
       })
 
-      await waitFor(() => {
-        expect(sendButton).not.toBeDisabled()
-      })
+      await waitFor(() => { expect(sendButton).not.toBeDisabled() })
       expect(overlay).toHaveAttribute("data-visible", "false")
 
       await act(async () => {
@@ -404,25 +357,9 @@ describe("Composer first-character dictation & composition stability", () => {
 
   it("marks forumThreadBody dirty on first dictated character while still composing", async () => {
     const onDirty = vi.fn()
-    const view = render(createElement(Composer, {
-      channel: "forum",
-      context: "channel",
-      members: [],
-      sendContract: "deferred",
-      mode: "forumThreadBody",
-      placeholder: "What do you want to discuss?",
-      onDeferredSubmit: async () => {},
-      onDirty,
-    }))
-    await waitFor(() => {
-      expect(view.container.querySelector(".tiptap p")).not.toBeNull()
-    })
-
-    const editable = view.container.querySelector<TiptapEditorHTMLElement>(".tiptap")!
-    const editor = editable.editor!
-    const setOptionsSpy = vi.spyOn(editor, "setOptions")
-    const setPropsSpy = vi.spyOn(editor.view, "setProps")
-    const updateStateSpy = vi.spyOn(editor.view, "updateState")
+    const { view, editable, editor, spyRebuilds } =
+      await mountComposer(forumBodyProps(onDirty))
+    const { updateStateSpy, expectNoMutationRebuilds } = spyRebuilds()
     try {
       editable.focus()
       await act(async () => {
@@ -431,9 +368,7 @@ describe("Composer first-character dictation & composition stability", () => {
         updateStateSpy.mockClear()
       })
       expect(onDirty).toHaveBeenCalledExactlyOnceWith(true)
-      expect(setOptionsSpy).not.toHaveBeenCalled()
-      expect(setPropsSpy).not.toHaveBeenCalled()
-      expect(updateStateSpy).not.toHaveBeenCalled()
+      expectNoMutationRebuilds()
     } finally {
       view.unmount()
     }

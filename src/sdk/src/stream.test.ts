@@ -24,6 +24,39 @@ const flush = async () => {
 const tokenRes = (body: Record<string, unknown> = { userId: "u1", token: "wst1.abc" }, status = 200) =>
   ({ ok: status >= 200 && status < 300, status, json: async () => body }) as unknown as Response
 
+const defaultFetch = () => vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
+
+function makeStream(opts: Partial<AlookStreamOptions> = {}) {
+  return createAlookStream({
+    baseUrl: "https://alook.test",
+    token: "aac_1",
+    fetch: defaultFetch(),
+    WebSocket: FakeSocket,
+    ...opts,
+  })
+}
+
+function makeWebController(
+  fetchImpl: typeof fetch,
+  opts: Partial<Parameters<typeof createWebWsController>[0]> = {},
+) {
+  return createWebWsController({
+    transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetchImpl }),
+    WebSocket: FakeSocket,
+    resolveUrl: (c) => `wss://alook.test/api/ws/user?userId=${c.userId}`,
+    ...opts,
+  })
+}
+
+const cookieCreds: Parameters<typeof createWebWsController>[0]["resolveCredentials"] = ({
+  rejectedSessionTag,
+  upgradeAuthUnavailable,
+}) => (
+  rejectedSessionTag === null && !upgradeAuthUnavailable
+    ? { userId: "u1", token: "", sessionTag: "__cookie__" }
+    : undefined
+)
+
 describe("createAlookStream", () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -46,13 +79,11 @@ describe("createAlookStream", () => {
   })
 
   it("authenticates standalone headless stream with Bearer token and derives wss URL", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
+    const fetchMock = defaultFetch()
     const onAuth = vi.fn()
-    const stream = createAlookStream({
-      baseUrl: "https://alook.test",
+    const stream = makeStream({
       token: "aac_secret",
       fetch: fetchMock,
-      WebSocket: FakeSocket,
       clientKind: "desktop",
       onAuthenticated: onAuth,
     })
@@ -135,18 +166,10 @@ describe("createAlookStream", () => {
 
   it("isolates truthy non-Promise returns, sync throws, and async rejections without dropping frames", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
     const onError = vi.fn()
     const onDropped = vi.fn()
     const events: unknown[] = []
-    const stream = createAlookStream({
-      baseUrl: "https://alook.test",
-      token: "aac_1",
-      fetch: fetchMock,
-      WebSocket: FakeSocket,
-      onError,
-      onDroppedFrame: onDropped,
-    })
+    const stream = makeStream({ onError, onDroppedFrame: onDropped })
 
     stream.on("custom.ev", (m) => events.push(m) as unknown as void)
     stream.on("custom.ev", () => { throw new Error("sync boom") })
@@ -173,15 +196,8 @@ describe("createAlookStream", () => {
   })
 
   it("clears authenticated state on close() so subsequent start() does not fire spurious onDisconnect", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
     const onDisconnect = vi.fn()
-    const stream = createAlookStream({
-      baseUrl: "https://alook.test",
-      token: "aac_1",
-      fetch: fetchMock,
-      WebSocket: FakeSocket,
-      onDisconnect,
-    })
+    const stream = makeStream({ onDisconnect })
 
     stream.start()
     await flush()
@@ -201,14 +217,7 @@ describe("createAlookStream", () => {
   })
 
   it("aborts reconnect() if re-entrant onDisconnect closes the stream", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
-    const stream = createAlookStream({
-      baseUrl: "https://alook.test",
-      token: "aac_1",
-      fetch: fetchMock,
-      WebSocket: FakeSocket,
-      onDisconnect: () => { stream.close() },
-    })
+    const stream = makeStream({ onDisconnect: () => { stream.close() } })
 
     stream.start()
     await flush()
@@ -220,14 +229,9 @@ describe("createAlookStream", () => {
   })
 
   it("runs heartbeat ping, room-renew ping, safe send error catch, and liveness timeout recovery", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
     const onError = vi.fn()
     const onReconnect = vi.fn()
-    const stream = createAlookStream({
-      baseUrl: "https://alook.test",
-      token: "aac_1",
-      fetch: fetchMock,
-      WebSocket: FakeSocket,
+    const stream = makeStream({
       heartbeatIntervalMs: 1_000,
       livenessIntervalMs: 500,
       livenessTimeoutMs: 2_500,
@@ -260,17 +264,9 @@ describe("createAlookStream", () => {
   })
 
   it("drops malformed, pre-auth, duplicate auth.ok, oversized, and contract-mismatch frames", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
     const dropped = vi.fn()
     const mismatch = vi.fn()
-    const stream = createAlookStream({
-      baseUrl: "https://alook.test",
-      token: "aac_1",
-      fetch: fetchMock,
-      WebSocket: FakeSocket,
-      onDroppedFrame: dropped,
-      onContractMismatch: mismatch,
-    })
+    const stream = makeStream({ onDroppedFrame: dropped, onContractMismatch: mismatch })
 
     stream.start()
     await flush()
@@ -319,13 +315,7 @@ describe("createAlookStream", () => {
       .mockResolvedValueOnce(tokenRes({}, 500))
       .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce(tokenRes({}, 401))
-    const stream = createAlookStream({
-      baseUrl: "https://alook.test",
-      token: "aac_1",
-      fetch: fetchMock,
-      WebSocket: FakeSocket,
-      onError,
-    })
+    const stream = makeStream({ fetch: fetchMock, onError })
 
     stream.start()
     await flush()
@@ -347,10 +337,7 @@ describe("createAlookStream", () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes({ userId: "u1", token: "refreshed" }))
     const onValidated = vi.fn()
     let useCached = true
-    const ctrl = createWebWsController({
-      transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetchMock }),
-      WebSocket: FakeSocket,
-      resolveUrl: (c) => `wss://alook.test/api/ws/user?userId=${c.userId}`,
+    const ctrl = makeWebController(fetchMock, {
       resolveCredentials: ({ rejectedSessionTag }) => (
         useCached && rejectedSessionTag !== "s1" ? { userId: "u1", token: "cached", sessionTag: "s1" } : undefined
       ),
@@ -411,15 +398,8 @@ describe("createAlookStream", () => {
   })
 
   it("resets phase on close() without spurious callback and re-emits phases on restart", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
     const phases: string[] = []
-    const stream = createAlookStream({
-      baseUrl: "https://alook.test",
-      token: "aac_1",
-      fetch: fetchMock,
-      WebSocket: FakeSocket,
-      onPhaseChange: (p) => { phases.push(p) },
-    })
+    const stream = makeStream({ onPhaseChange: (p) => { phases.push(p) } })
 
     expect(stream.getPhase()).toBe("disconnected")
     stream.start()
@@ -439,13 +419,8 @@ describe("createAlookStream", () => {
   })
 
   it("stops heartbeat before onDisconnect and safely catches circular JSON in send()", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
     const onError = vi.fn()
-    const stream = createAlookStream({
-      baseUrl: "https://alook.test",
-      token: "aac_1",
-      fetch: fetchMock,
-      WebSocket: FakeSocket,
+    const stream = makeStream({
       heartbeatIntervalMs: 500,
       onError,
       onDisconnect: () => { vi.advanceTimersByTime(1_500) },
@@ -467,13 +442,8 @@ describe("createAlookStream", () => {
   })
 
   it("skips onReconnect when onAuthenticated synchronously closes the stream", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
     const onReconnect = vi.fn()
-    const stream = createAlookStream({
-      baseUrl: "https://alook.test",
-      token: "aac_1",
-      fetch: fetchMock,
-      WebSocket: FakeSocket,
+    const stream = makeStream({
       onReconnect,
       onAuthenticated: ({ isReconnect }) => {
         if (isReconnect) stream.close()
@@ -497,9 +467,7 @@ describe("createAlookStream", () => {
 
     // 1. Happy path: 1-RTT server sends auth.ok immediately -> 0 /api/ws/token calls & 0 outbound auth frames
     const fetch1 = vi.fn<typeof fetch>()
-    const ctrl1 = createWebWsController({
-      transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetch1 }),
-      WebSocket: FakeSocket,
+    const ctrl1 = makeWebController(fetch1, {
       upgradeAuthFallbackMs: 200,
       resolveUrl: (c) =>
         `wss://alook.test/api/ws/user?userId=${c.userId}&communityContract=${COMMUNITY_CONTRACT_VERSION}`,
@@ -521,16 +489,9 @@ describe("createAlookStream", () => {
     // 2. N-1 fallback: no auth.ok within upgradeAuthFallbackMs -> fetches /api/ws/token (without ?refresh=1)
     const fetch2 = vi.fn<typeof fetch>().mockResolvedValueOnce(tokenRes({ userId: "u1", token: "fallback-tok" }))
     const onCredRejected = vi.fn()
-    const ctrl2 = createWebWsController({
-      transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetch2 }),
-      WebSocket: FakeSocket,
+    const ctrl2 = makeWebController(fetch2, {
       upgradeAuthFallbackMs: 200,
-      resolveUrl: (c) => `wss://alook.test/api/ws/user?userId=${c.userId}`,
-      resolveCredentials: ({ rejectedSessionTag, upgradeAuthUnavailable }) => (
-        rejectedSessionTag === null && !upgradeAuthUnavailable
-          ? { userId: "u1", token: "", sessionTag: "__cookie__" }
-          : undefined
-      ),
+      resolveCredentials: cookieCreds,
       onCredentialRejected: onCredRejected,
     })
     ctrl2.start()
@@ -558,17 +519,7 @@ describe("createAlookStream", () => {
         reject(new DOMException("Aborted", "AbortError"))
       })
     }))
-    const ctrl3 = createWebWsController({
-      transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetch3 }),
-      WebSocket: FakeSocket,
-      upgradeAuthFallbackMs: 100,
-      resolveUrl: (c) => `wss://alook.test/api/ws/user?userId=${c.userId}`,
-      resolveCredentials: ({ rejectedSessionTag, upgradeAuthUnavailable }) => (
-        rejectedSessionTag === null && !upgradeAuthUnavailable
-          ? { userId: "u1", token: "", sessionTag: "__cookie__" }
-          : undefined
-      ),
-    })
+    const ctrl3 = makeWebController(fetch3, { upgradeAuthFallbackMs: 100, resolveCredentials: cookieCreds })
     ctrl3.start()
     await flush()
     const ws3 = FakeSocket.instances.at(-1)!
@@ -590,19 +541,12 @@ describe("createAlookStream", () => {
         })
       }))
       .mockResolvedValueOnce(tokenRes({ userId: "u1", token: "tok-after-timeout" }))
-    const ctrl4 = createWebWsController({
-      transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetch4 }),
-      WebSocket: FakeSocket,
+    const ctrl4 = makeWebController(fetch4, {
       upgradeAuthFallbackMs: 100,
       reconnectInitMs: 100,
       connectTimeoutMs: 500,
       tokenTimeoutMs: 2_000,
-      resolveUrl: (c) => `wss://alook.test/api/ws/user?userId=${c.userId}`,
-      resolveCredentials: ({ rejectedSessionTag, upgradeAuthUnavailable }) => (
-        rejectedSessionTag === null && !upgradeAuthUnavailable
-          ? { userId: "u1", token: "", sessionTag: "__cookie__" }
-          : undefined
-      ),
+      resolveCredentials: cookieCreds,
     })
     ctrl4.start()
     await flush()
@@ -620,17 +564,10 @@ describe("createAlookStream", () => {
 
     // 5. Transient >upgradeAuthFallbackMs cold start does NOT permanently latch upgradeAuthUnavailable
     const fetch5 = vi.fn<typeof fetch>().mockResolvedValueOnce(tokenRes({ userId: "u1", token: "slow-fallback-tok" }))
-    const ctrl5 = createWebWsController({
-      transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetch5 }),
-      WebSocket: FakeSocket,
+    const ctrl5 = makeWebController(fetch5, {
       upgradeAuthFallbackMs: 100,
       reconnectInitMs: 100,
-      resolveUrl: (c) => `wss://alook.test/api/ws/user?userId=${c.userId}`,
-      resolveCredentials: ({ rejectedSessionTag, upgradeAuthUnavailable }) => (
-        rejectedSessionTag === null && !upgradeAuthUnavailable
-          ? { userId: "u1", token: "", sessionTag: "__cookie__" }
-          : undefined
-      ),
+      resolveCredentials: cookieCreds,
     })
     ctrl5.start()
     await flush()
@@ -666,17 +603,9 @@ describe("createAlookStream", () => {
     expect(ALOOK_STREAM_DEFAULTS.livenessTimeoutMs).toBe(20_000)
     expect(ALOOK_STREAM_DEFAULTS.roomRenewIntervalMs).toBe(10 * 60 * 1_000)
 
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
     const onDisconnect = vi.fn()
     const onReconnect = vi.fn()
-    const stream = createAlookStream({
-      baseUrl: "https://alook.test",
-      token: "aac_1",
-      fetch: fetchMock,
-      WebSocket: FakeSocket,
-      onDisconnect,
-      onReconnect,
-    })
+    const stream = makeStream({ onDisconnect, onReconnect })
 
     stream.start()
     await flush()
@@ -716,13 +645,10 @@ describe("createAlookStream", () => {
   it("uses 4.5s reconnect timeout with immediate first retry and clears sleep-jump timeouts", async () => {
     const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.99)
     try {
-      const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
+      const fetchMock = defaultFetch()
       const finishes: Array<{ generation: number; outcome: string; errorCode?: string }> = []
       const onClear = vi.fn()
-      const ctrl = createWebWsController({
-        transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetchMock }),
-        WebSocket: FakeSocket,
-        resolveUrl: (c) => `wss://alook.test/api/ws/user?userId=${c.userId}`,
+      const ctrl = makeWebController(fetchMock, {
         onConnectAttemptFinish: (info) => finishes.push(info),
         onConnectAttemptClear: onClear,
       })
@@ -783,10 +709,8 @@ describe("createAlookStream", () => {
           throw new Error("ws create failed")
         }
       } as unknown as typeof FakeSocket
-      const brokenCtrl = createWebWsController({
-        transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetchMock }),
+      const brokenCtrl = makeWebController(fetchMock, {
         WebSocket: ThrowingWs,
-        resolveUrl: (c) => `wss://alook.test/api/ws/user?userId=${c.userId}`,
         onConnectAttemptFinish: (info) => errFinishes.push(info),
       })
       brokenCtrl.start()
@@ -801,13 +725,10 @@ describe("createAlookStream", () => {
   it("extends first-reconnect timeout from 4.5s to full connectTimeoutMs after ws.onopen succeeds", async () => {
     const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.99)
     try {
-      const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
+      const fetchMock = defaultFetch()
       const finishes: Array<{ generation: number; outcome: string; errorCode?: string }> = []
       const onClear = vi.fn()
-      const ctrl = createWebWsController({
-        transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetchMock }),
-        WebSocket: FakeSocket,
-        resolveUrl: (c) => `wss://alook.test/api/ws/user?userId=${c.userId}`,
+      const ctrl = makeWebController(fetchMock, {
         onConnectAttemptFinish: (info) => finishes.push(info),
         onConnectAttemptClear: onClear,
       })

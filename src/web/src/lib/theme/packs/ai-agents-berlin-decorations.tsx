@@ -1,12 +1,7 @@
 "use client"
 
-import { memo, useId } from "react"
-import safeZone from "./theme-safe-zone.module.css"
-
-function useSvgId(prefix: string) {
-  const raw = useId().replace(/[^a-zA-Z0-9_-]/g, "")
-  return (name: string) => `${prefix}-${raw}-${name}`
-}
+import { memo } from "react"
+import { ThemeSafeZoneBackdrop } from "./theme-backdrop-shell"
 
 function BauhausSpectrumStops({ opacity = 1 }: { opacity?: number }) {
   return (
@@ -20,63 +15,41 @@ function BauhausSpectrumStops({ opacity = 1 }: { opacity?: number }) {
   )
 }
 
-/**
- * AI Agents Berlin sidebar backdrop (z-0, pointer-events: none):
- * - Swiss/Bauhaus hairline grid with soft fade mask
- * - Diagonal kinetic spectrum slash anchoring the lower-left corner
- * - Crisp registration hairlines and Bauhaus square index mark
- */
 export const AiAgentsBerlinSidebarBackdrop = memo(function AiAgentsBerlinSidebarBackdrop() {
-  const id = useSvgId("aab-sb")
-  const specId = id("spec")
-  const gridId = id("grid")
-  const maskGradId = id("mask-grad")
-  const maskId = id("mask")
-
   return (
-    <div
-      aria-hidden="true"
-      data-theme-decoration="ai-agents-berlin-sidebar"
-      className={safeZone.sidebarHost}
+    <ThemeSafeZoneBackdrop
+      surface="sidebar"
+      decoration="ai-agents-berlin-sidebar"
+      idPrefix="aab-sb"
+      backgroundViewBox="0 0 260 640"
+      backgroundPreserveAspectRatio="xMidYMax slice"
+      grid={{
+        size: 26,
+        stroke: "var(--aab-hairline)",
+        strokeWidth: "0.75",
+        mask: {
+          kind: "linear",
+          colorVar: "var(--aab-mask-white)",
+          stops: [
+            { offset: "0%", opacity: 0.1 },
+            { offset: "55%", opacity: 0.45 },
+            { offset: "100%", opacity: 0.92 },
+          ],
+        },
+      }}
+      motifViewBox="0 0 260 520"
+      motifPreserveAspectRatio="xMidYMax slice"
     >
-      <svg
-        className="absolute inset-0 h-full w-full"
-        viewBox="0 0 260 640"
-        preserveAspectRatio="xMidYMax slice"
-        fill="none"
-      >
-        <defs>
-          <pattern id={gridId} width="26" height="26" patternUnits="userSpaceOnUse">
-            <path d="M26 0H0V26" stroke="var(--aab-hairline)" strokeWidth="0.75" />
-          </pattern>
-          <linearGradient id={maskGradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--aab-mask-white)" stopOpacity="0.1" />
-            <stop offset="55%" stopColor="var(--aab-mask-white)" stopOpacity="0.45" />
-            <stop offset="100%" stopColor="var(--aab-mask-white)" stopOpacity="0.92" />
-          </linearGradient>
-          <mask id={maskId}>
-            <rect x="0" y="0" width="260" height="640" fill={`url(#${maskGradId})`} />
-          </mask>
-        </defs>
-
-        <rect x="0" y="0" width="260" height="640" fill={`url(#${gridId})`} mask={`url(#${maskId})`} />
-      </svg>
-
-      <div className={safeZone.sidebarSafeBox}>
-        <div data-safe-zone-motif="" className={safeZone.sidebarMotif}>
-          <svg
-            className="absolute inset-0 h-full w-full"
-            viewBox="0 0 260 520"
-            preserveAspectRatio="xMidYMax slice"
-            fill="none"
-          >
+      {(id) => {
+        const specId = id("spec")
+        return (
+          <>
             <defs>
               <linearGradient id={specId} x1="0%" y1="100%" x2="100%" y2="0%">
                 <BauhausSpectrumStops opacity={0.28} />
               </linearGradient>
             </defs>
 
-            {/* Bauhaus diagonal spectrum slash anchored bottom-left above UserBar */}
             <polygon points="-24,520 168,328 214,328 22,520" fill={`url(#${specId})`} />
             <polygon
               points="36,520 198,358 206,358 44,520"
@@ -84,7 +57,6 @@ export const AiAgentsBerlinSidebarBackdrop = memo(function AiAgentsBerlinSidebar
               fillOpacity="0.14"
             />
 
-            {/* Slanted parallelogram poster tag accent */}
             <polygon
               points="16,462 98,462 88,480 6,480"
               fill="var(--aab-ribbon-fill)"
@@ -97,77 +69,59 @@ export const AiAgentsBerlinSidebarBackdrop = memo(function AiAgentsBerlinSidebar
               <path d="M16 424 H28 M22 418 V430" />
               <line x1="16" y1="496" x2="112" y2="496" strokeOpacity="0.18" />
             </g>
-          </svg>
-        </div>
-      </div>
-    </div>
+          </>
+        )
+      }}
+    </ThemeSafeZoneBackdrop>
   )
 })
 
-/**
- * AI Agents Berlin conversation backdrop (z-0, pointer-events: none):
- * - Whisper-calm Bauhaus exhibition grid & registration hairlines
- * - Diagonal 5-stop spectrum slash + slanted parallelogram `AI [AGENTS] BERLIN` ribbon watermark
- * - Zero raw hex/rgba in JSX; zero city skylines.
- */
 export const AiAgentsBerlinConversationBackdrop = memo(function AiAgentsBerlinConversationBackdrop() {
-  const id = useSvgId("aab-cv")
-  const specId = id("spec")
-  const glowId = id("glow")
-  const gridId = id("grid")
-  const maskGradId = id("mask-grad")
-  const maskId = id("mask")
-
   return (
-    <div
-      aria-hidden="true"
-      data-theme-decoration="ai-agents-berlin-conversation"
-      className={safeZone.conversationHost}
+    <ThemeSafeZoneBackdrop
+      surface="conversation"
+      decoration="ai-agents-berlin-conversation"
+      idPrefix="aab-cv"
+      backgroundViewBox="0 0 680 700"
+      backgroundPreserveAspectRatio="xMaxYMid slice"
+      extraBackgroundDefs={(id) => (
+        <radialGradient id={id("glow")} cx="78%" cy="46%" r="48%">
+          <stop offset="0%" stopColor="var(--aab-cobalt)" stopOpacity="0.06" />
+          <stop offset="55%" stopColor="var(--aab-magenta)" stopOpacity="0.03" />
+          <stop offset="100%" stopColor="var(--aab-ink)" stopOpacity="0" />
+        </radialGradient>
+      )}
+      beforeGridRects={(id) => <rect x="0" y="0" width="680" height="700" fill={`url(#${id("glow")})`} />}
+      grid={{
+        size: 44,
+        stroke: "var(--aab-hairline)",
+        strokeWidth: "0.75",
+        mask: {
+          kind: "radial",
+          colorVar: "var(--aab-mask-white)",
+          cx: "72%",
+          cy: "48%",
+          r: "54%",
+          stops: [
+            { offset: "0%", opacity: 0.88 },
+            { offset: "68%", opacity: 0.22 },
+            { offset: "100%", opacity: 0 },
+          ],
+        },
+      }}
+      motifViewBox="0 0 680 560"
+      motifPreserveAspectRatio="xMaxYMid meet"
     >
-      <svg
-        className="absolute inset-0 h-full w-full"
-        viewBox="0 0 680 700"
-        preserveAspectRatio="xMaxYMid slice"
-        fill="none"
-      >
-        <defs>
-          <radialGradient id={glowId} cx="78%" cy="46%" r="48%">
-            <stop offset="0%" stopColor="var(--aab-cobalt)" stopOpacity="0.06" />
-            <stop offset="55%" stopColor="var(--aab-magenta)" stopOpacity="0.03" />
-            <stop offset="100%" stopColor="var(--aab-ink)" stopOpacity="0" />
-          </radialGradient>
-          <pattern id={gridId} width="44" height="44" patternUnits="userSpaceOnUse">
-            <path d="M44 0H0V44" stroke="var(--aab-hairline)" strokeWidth="0.75" />
-          </pattern>
-          <radialGradient id={maskGradId} cx="72%" cy="48%" r="54%">
-            <stop offset="0%" stopColor="var(--aab-mask-white)" stopOpacity="0.88" />
-            <stop offset="68%" stopColor="var(--aab-mask-white)" stopOpacity="0.22" />
-            <stop offset="100%" stopColor="var(--aab-mask-white)" stopOpacity="0" />
-          </radialGradient>
-          <mask id={maskId}>
-            <rect x="0" y="0" width="680" height="700" fill={`url(#${maskGradId})`} />
-          </mask>
-        </defs>
-
-        <rect x="0" y="0" width="680" height="700" fill={`url(#${glowId})`} />
-        <rect x="0" y="0" width="680" height="700" fill={`url(#${gridId})`} mask={`url(#${maskId})`} />
-      </svg>
-
-      <div className={safeZone.convSafeBox}>
-        <div data-safe-zone-motif="" className={safeZone.convMotif}>
-          <svg
-            className="absolute inset-0 h-full w-full"
-            viewBox="0 0 680 560"
-            preserveAspectRatio="xMaxYMid meet"
-            fill="none"
-          >
+      {(id) => {
+        const specId = id("spec")
+        return (
+          <>
             <defs>
               <linearGradient id={specId} x1="0%" y1="100%" x2="100%" y2="0%">
                 <BauhausSpectrumStops opacity={0.14} />
               </linearGradient>
             </defs>
 
-            {/* Bauhaus diagonal kinetic spectrum slash */}
             <polygon points="348,560 680,228 680,312 432,560" fill={`url(#${specId})`} />
             <line
               x1="316"
@@ -179,7 +133,6 @@ export const AiAgentsBerlinConversationBackdrop = memo(function AiAgentsBerlinCo
               strokeWidth="1"
             />
 
-            {/* Slanted parallelogram poster ribbon nudged lower-right to clear message tails */}
             <g transform="translate(396 232) rotate(-12)">
               <polygon
                 points="16,0 248,0 232,46 0,46"
@@ -230,7 +183,6 @@ export const AiAgentsBerlinConversationBackdrop = memo(function AiAgentsBerlinCo
               </text>
             </g>
 
-            {/* Swiss registration hairlines & index ticks */}
             <g stroke="var(--aab-hairline)" strokeWidth="0.85">
               <line x1="636" y1="32" x2="636" y2="528" />
               {[72, 152, 232, 312, 392, 472].map((y) => (
@@ -242,63 +194,46 @@ export const AiAgentsBerlinConversationBackdrop = memo(function AiAgentsBerlinCo
                 strokeOpacity="0.22"
               />
             </g>
-          </svg>
-        </div>
-      </div>
-    </div>
+          </>
+        )
+      }}
+    </ThemeSafeZoneBackdrop>
   )
 })
 
-/**
- * AI Agents Berlin invite landing backdrop (z-0, pointer-events: none):
- * - Bold Bauhaus exhibition poster diagonal spectrum beam
- * - Slanted geometric parallelogram blocks + Swiss registration crosshairs
- */
 export const AiAgentsBerlinInviteBackdrop = memo(function AiAgentsBerlinInviteBackdrop() {
-  const id = useSvgId("aab-inv")
-  const specId = id("spec")
-  const specBoldId = id("spec-bold")
-  const gridId = id("grid")
-  const maskGradId = id("mask-grad")
-  const maskId = id("mask")
-
   return (
-    <div
-      aria-hidden="true"
-      data-theme-decoration="ai-agents-berlin-invite"
-      className={safeZone.inviteHost}
+    <ThemeSafeZoneBackdrop
+      surface="invite"
+      decoration="ai-agents-berlin-invite"
+      idPrefix="aab-inv"
+      backgroundViewBox="0 0 1440 900"
+      backgroundPreserveAspectRatio="xMidYMid slice"
+      grid={{
+        size: 48,
+        stroke: "var(--aab-hairline)",
+        strokeWidth: "0.9",
+        mask: {
+          kind: "radial",
+          colorVar: "var(--aab-mask-white)",
+          cx: "50%",
+          cy: "48%",
+          r: "58%",
+          stops: [
+            { offset: "0%", opacity: 0.86 },
+            { offset: "72%", opacity: 0.24 },
+            { offset: "100%", opacity: 0 },
+          ],
+        },
+      }}
+      motifViewBox="0 0 1440 900"
+      motifPreserveAspectRatio="xMidYMid slice"
     >
-      <svg
-        className="absolute inset-0 h-full w-full"
-        viewBox="0 0 1440 900"
-        preserveAspectRatio="xMidYMid slice"
-        fill="none"
-      >
-        <defs>
-          <pattern id={gridId} width="48" height="48" patternUnits="userSpaceOnUse">
-            <path d="M48 0H0V48" stroke="var(--aab-hairline)" strokeWidth="0.9" />
-          </pattern>
-          <radialGradient id={maskGradId} cx="50%" cy="48%" r="58%">
-            <stop offset="0%" stopColor="var(--aab-mask-white)" stopOpacity="0.86" />
-            <stop offset="72%" stopColor="var(--aab-mask-white)" stopOpacity="0.24" />
-            <stop offset="100%" stopColor="var(--aab-mask-white)" stopOpacity="0" />
-          </radialGradient>
-          <mask id={maskId}>
-            <rect x="0" y="0" width="1440" height="900" fill={`url(#${maskGradId})`} />
-          </mask>
-        </defs>
-
-        <rect x="0" y="0" width="1440" height="900" fill={`url(#${gridId})`} mask={`url(#${maskId})`} />
-      </svg>
-
-      <div className={safeZone.inviteSafeBox}>
-        <div data-safe-zone-motif="" className={safeZone.inviteMotif}>
-          <svg
-            className="absolute inset-0 h-full w-full"
-            viewBox="0 0 1440 900"
-            preserveAspectRatio="xMidYMid slice"
-            fill="none"
-          >
+      {(id) => {
+        const specId = id("spec")
+        const specBoldId = id("spec-bold")
+        return (
+          <>
             <defs>
               <linearGradient id={specId} x1="0%" y1="100%" x2="100%" y2="0%">
                 <BauhausSpectrumStops opacity={0.22} />
@@ -308,11 +243,9 @@ export const AiAgentsBerlinInviteBackdrop = memo(function AiAgentsBerlinInviteBa
               </linearGradient>
             </defs>
 
-            {/* Sweeping kinetic Bauhaus diagonal spectrum slashes */}
             <polygon points="-80,900 820,0 950,0 50,900" fill={`url(#${specId})`} />
             <polygon points="860,900 1440,320 1440,446 986,900" fill={`url(#${specBoldId})`} />
 
-            {/* Flanking slanted parallelogram poster ribbons */}
             <g transform="translate(88 140) rotate(-12)">
               <polygon
                 points="18,0 286,0 268,54 0,54"
@@ -343,7 +276,6 @@ export const AiAgentsBerlinInviteBackdrop = memo(function AiAgentsBerlinInviteBa
               />
             </g>
 
-            {/* Swiss poster frame & corner registration crosshairs */}
             <g stroke="var(--aab-cobalt)" strokeOpacity="0.22" strokeWidth="1">
               <rect x="32" y="32" width="1376" height="836" strokeOpacity="0.1" />
               <path
@@ -353,9 +285,9 @@ export const AiAgentsBerlinInviteBackdrop = memo(function AiAgentsBerlinInviteBa
                 }
               />
             </g>
-          </svg>
-        </div>
-      </div>
-    </div>
+          </>
+        )
+      }}
+    </ThemeSafeZoneBackdrop>
   )
 })

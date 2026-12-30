@@ -110,6 +110,38 @@ const makeProfilePatch = (
   overrides: Parameters<typeof profileResourceFixture>[0],
 ) => communityUserProfilePatch(id, profileResourceFixture({ id, ...overrides }))
 
+function makeChannelRow(
+  id: string,
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    id,
+    type: "thread" as const,
+    serverId: null,
+    categoryId: null,
+    name: "New chat",
+    topic: "",
+    parentChannelId: "dm_collapsed",
+    parentMessageId: null,
+    creatorId: "u_me",
+    position: 0,
+    archived: false,
+    createdAt: "2026-12-28T00:00:00.000Z",
+    lastMessageAt: "2026-12-28T00:00:00.000Z",
+    messageCount: 1,
+    ...overrides,
+  }
+}
+
+function makeWorkingClones(prefix: string, count: number, minute = "01") {
+  return Array.from({ length: count }, (_, idx) => ({
+    id: `${prefix}_${idx + 1}`,
+    purpose: "New chat",
+    status: "working" as const,
+    createdAt: `2026-12-28T00:${minute}:${String(idx).padStart(2, "0")}.000Z`,
+  }))
+}
+
 describe("bot runtime single-source-of-truth & typing derivation", () => {
   it("derives all five runtime states with offline dominance and preserves custom statuses", () => {
     expect(deriveBotRuntimeState({
@@ -1045,25 +1077,14 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
         },
       ])
       await writeCommunityCollectionChanges(registry, "channels", [
-        {
-          id: "dm_owned_stale",
+        makeChannelRow("dm_owned_stale", {
           type: "dm",
-          serverId: null,
-          categoryId: null,
           name: null,
-          topic: "",
           parentChannelId: null,
-          parentMessageId: null,
-          creatorId: "u_me",
-          position: 0,
-          archived: false,
           muted: false,
           tags: [],
           pending: false,
-          createdAt: "2026-12-28T00:00:00.000Z",
-          lastMessageAt: "2026-12-28T00:00:00.000Z",
-          messageCount: 1,
-        },
+        }) as never,
       ])
       await writeCommunityCollectionChanges(registry, "channelMemberships", [
         canonicalChannelMembershipRow("dm_owned_stale", "u_me", "access", { source: "explicit" }),
@@ -1177,67 +1198,19 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
       projectCommunityWsEventToDb(qc, {
         type: "community:channel.child_create",
         parentChannelId: "dm_collapsed",
-        channel: {
-          id: "ch_placeholder_create",
-          type: "thread",
-          serverId: null,
-          categoryId: null,
-          name: "New chat",
-          topic: "",
-          parentChannelId: "dm_collapsed",
-          parentMessageId: null,
-          creatorId: "u_me",
-          position: 0,
-          archived: false,
-          createdAt: "2026-12-28T00:00:00.000Z",
-          lastMessageAt: "2026-12-28T00:00:00.000Z",
-          messageCount: 1,
-        },
+        channel: makeChannelRow("ch_placeholder_create"),
       })
       expect(runtime.ws.get().channelTitleById.has("ch_placeholder_create")).toBe(false)
 
       // Seed an IDB channel row with literal "New chat" placeholder (P1-3) — MUST still hydrate!
       await writeCommunityCollectionChanges(registry, "channels", [
-        {
-          id: "ch_idb_new_chat",
-          type: "thread",
-          serverId: null,
-          categoryId: null,
-          name: "New chat",
-          topic: "",
-          parentChannelId: "dm_collapsed",
-          parentMessageId: null,
-          creatorId: "u_me",
-          position: 0,
-          archived: false,
-          muted: false,
-          tags: [],
-          pending: false,
-          createdAt: "2026-12-28T00:00:00.000Z",
-          lastMessageAt: "2026-12-28T00:00:00.000Z",
-          messageCount: 1,
-        },
+        makeChannelRow("ch_idb_new_chat", { muted: false, tags: [], pending: false }) as never,
       ])
 
       projectCommunityWsEventToDb(qc, {
         type: "community:channel.child_create",
         parentChannelId: "dm_collapsed",
-        channel: {
-          id: "ch_collapsed",
-          type: "thread",
-          serverId: null,
-          categoryId: null,
-          name: "Initial Topic",
-          topic: "",
-          parentChannelId: "dm_collapsed",
-          parentMessageId: null,
-          creatorId: "u_me",
-          position: 0,
-          archived: false,
-          createdAt: "2026-12-28T00:00:00.000Z",
-          lastMessageAt: "2026-12-28T00:00:00.000Z",
-          messageCount: 1,
-        },
+        channel: makeChannelRow("ch_collapsed", { name: "Initial Topic" }),
       })
       expect(runtime.ws.get().channelTitleById.get("ch_collapsed")).toBe("Initial Topic")
 
@@ -1355,12 +1328,7 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
 
         // New epoch hydrates 10 missing IDs across two bounded batches (8 + 2) without looping.
         channelGetSpy.mockClear()
-        const tenClones = Array.from({ length: 10 }, (_, idx) => ({
-          id: `ch_batch_${idx + 1}`,
-          purpose: "New chat",
-          status: "working" as const,
-          createdAt: `2026-12-28T00:01:${String(idx).padStart(2, "0")}.000Z`,
-        }))
+        const tenClones = makeWorkingClones("ch_batch", 10, "01")
         act(() => {
           runtime.ws.actions.applyBotRuntimeSnapshot([
             { botId: "bot_side", machineId: "m_1", online: true, state: "idle", clones: tenClones },
@@ -1406,18 +1374,8 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
             })
           })
         })
-        const firstSix = Array.from({ length: 6 }, (_, idx) => ({
-          id: `ch_conc_${idx + 1}`,
-          purpose: "New chat",
-          status: "working" as const,
-          createdAt: `2026-12-28T00:02:${String(idx).padStart(2, "0")}.000Z`,
-        }))
-        const allTwelve = Array.from({ length: 12 }, (_, idx) => ({
-          id: `ch_conc_${idx + 1}`,
-          purpose: "New chat",
-          status: "working" as const,
-          createdAt: `2026-12-28T00:02:${String(idx).padStart(2, "0")}.000Z`,
-        }))
+        const firstSix = makeWorkingClones("ch_conc", 6, "02")
+        const allTwelve = makeWorkingClones("ch_conc", 12, "02")
         act(() => {
           runtime.ws.actions.applyBotRuntimeSnapshot([
             { botId: "bot_side", machineId: "m_1", online: true, state: "idle", clones: firstSix },

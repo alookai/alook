@@ -70,37 +70,123 @@ function makeFakeSession(backendId: BuiltinBackendId = "claude") {
   return { session, push, end };
 }
 
+const DEFAULT_CLAUDE_RUNTIME = {
+  runtimeConfig: {
+    version: 1 as const,
+    runtime: "claude" as const,
+    model: { kind: "default" as const },
+    mode: { kind: "default" as const },
+  },
+};
+
+function createTelemetryHarness(
+  dir: string,
+  initialStatus: "open" | "closed",
+  wakeCounters: { localWin: number; wsWin: number; localErr: number },
+) {
+  const sentFrames: Array<Record<string, unknown>> = [];
+  let status = initialStatus;
+  const channel = {
+    get status() { return status; },
+    getLocalWakeCounters: () => ({ ...wakeCounters }),
+    reportMachineTelemetry: (info: Record<string, unknown>) => {
+      sentFrames.push(info);
+      return true;
+    },
+  };
+  const telemetry = createDaemonTelemetry({
+    opts: { runtimeReport: [] },
+    workingDirectoryBase: dir,
+    log: { debug() {}, info() {}, warn() {}, error() {}, child() { return this; } } as never,
+    isStopping: () => false,
+    getManager: () => null,
+    getChannel: () => channel as never,
+    getRouter: () => null,
+  });
+  return {
+    telemetry,
+    sentFrames,
+    setStatus: (next: "open" | "closed") => { status = next; },
+  };
+}
+
+function createManagerHarness(opts: {
+  dir?: string;
+  now: () => number;
+  events: DaemonOpEvent[];
+  handshakeTimeoutMs?: number;
+  tickIntervalMs?: number;
+  staleThresholdMs?: number;
+  customizeSession?: (fake: ReturnType<typeof makeFakeSession>) => void;
+}) {
+  const fakes: ReturnType<typeof makeFakeSession>[] = [];
+  const manager = new AgentProcessManager({
+    driverFor: () => ({ id: "claude" }),
+    baseContextFor: (agentId) => ({ agentId, workingDirectory: opts.dir ?? "/tmp" }),
+    sessionFactory: () => {
+      const fake = makeFakeSession("claude");
+      opts.customizeSession?.(fake);
+      fakes.push(fake);
+      return fake.session as never;
+    },
+    ...(opts.handshakeTimeoutMs !== undefined ? { handshakeTimeoutMs: opts.handshakeTimeoutMs } : {}),
+    ...(opts.tickIntervalMs !== undefined ? { tickIntervalMs: opts.tickIntervalMs } : {}),
+    ...(opts.staleThresholdMs !== undefined ? { staleThresholdMs: opts.staleThresholdMs } : {}),
+    now: opts.now,
+    onOpTelemetry: (ev) => opts.events.push(ev),
+  });
+  return { manager, fakes };
+}
+
+function opEvent(
+  name: string,
+  surface: string,
+  target: string,
+  outcome: DaemonOpEvent["outcome"],
+  extra: Partial<DaemonOpEvent> = {},
+): DaemonOpEvent {
+  return { kind: "operation", name, surface, target, outcome, ...extra };
+}
+
+function pushCommandReturned(
+  fake: ReturnType<typeof makeFakeSession>,
+  commandId: string,
+  reason: string,
+  attemptId = commandId,
+) {
+  fake.push({
+    type: "command_returned",
+    input: { commandId, attemptId },
+    reason,
+    evidence: "driver",
+    retryable: false,
+  });
+}
+
+function pushCommandFailed(
+  fake: ReturnType<typeof makeFakeSession>,
+  commandId: string,
+  code: string,
+  message: string,
+) {
+  fake.push({ type: "command_failed", commandId, scope: "input", error: { code, message } });
+}
+
 describe("Track 3 daemon op telemetry hooks", () => {
   it("flushes buffered op telemetry and non-zero wake counter deltas via machine_telemetry", () => {
     const dir = mkdtempSync(join(tmpdir(), "alook-daemon-op-tel-"));
     try {
-      const sentFrames: unknown[] = [];
-      let status: "open" | "closed" = "open";
       const wakeCounters = { localWin: 2, wsWin: 1, localErr: 0 };
-      const channel = {
-        get status() { return status; },
-        getLocalWakeCounters: () => ({ ...wakeCounters }),
-        reportMachineTelemetry: (info: unknown) => {
-          sentFrames.push(info);
-          return true;
-        },
-      };
-      const telemetry = createDaemonTelemetry({
-        opts: { runtimeReport: [] },
-        workingDirectoryBase: dir,
-        log: { debug() {}, info() {}, warn() {}, error() {}, child() { return this; } } as never,
-        isStopping: () => false,
-        getManager: () => null,
-        getChannel: () => channel as never,
-        getRouter: () => null,
-      });
+      const { telemetry, sentFrames, setStatus } = createTelemetryHarness(dir, "open", wakeCounters);
 
-      telemetry.recordOpTelemetry({ kind: "operation", name: "daemon.agent_ttft", surface: "claude-code", target: "bot_turn", outcome: "ok", durationMs: 310 });
+      telemetry.recordOpTelemetry(
+        opEvent("daemon.agent_ttft", "claude-code", "bot_turn", "ok", { durationMs: 310 }),
+      );
       expect(telemetry.flushOpTelemetry()).toBe(true);
       expect(sentFrames).toHaveLength(1);
-      const frame = { type: "machine_telemetry", ...(sentFrames[0] as Record<string, unknown>) };
+      const frame = { type: "machine_telemetry", ...sentFrames[0] };
       expect(MachineTelemetryMessageSchema.safeParse(frame).success).toBe(true);
-      const events = (sentFrames[0] as { analyticsEvents: DaemonOpEvent[] }).analyticsEvents;
+      const events = sentFrames[0]!.analyticsEvents as DaemonOpEvent[];
       expect(events.map((e) => `${e.name}:${e.target ?? ""}:${e.value ?? ""}`)).toEqual([
         "daemon.local_wake:local_win:2",
         "daemon.local_wake:ws_win:1",
@@ -109,12 +195,15 @@ describe("Track 3 daemon op telemetry hooks", () => {
 
       expect(telemetry.flushOpTelemetry()).toBe(false);
       wakeCounters.localErr = 1;
-      status = "closed";
+      setStatus("closed");
       expect(telemetry.flushOpTelemetry()).toBe(false);
-      status = "open";
+      setStatus("open");
       expect(telemetry.flushOpTelemetry()).toBe(true);
-      expect((sentFrames[1] as { analyticsEvents: DaemonOpEvent[] }).analyticsEvents).toEqual([
-        { kind: "operation", name: "daemon.local_wake", surface: "wake_ingress", target: "local_err", outcome: "error", errorCode: "local_err", value: 1 },
+      expect(sentFrames[1]!.analyticsEvents).toEqual([
+        opEvent("daemon.local_wake", "wake_ingress", "local_err", "error", {
+          errorCode: "local_err",
+          value: 1,
+        }),
       ]);
       telemetry.startOpTelemetryTimer();
       telemetry.stopOpTelemetryTimer();
@@ -126,26 +215,8 @@ describe("Track 3 daemon op telemetry hooks", () => {
   it("maps PII and WS control telemetry helpers and preserves buffered ops while WS is offline", () => {
     const dir = mkdtempSync(join(tmpdir(), "alook-daemon-op-offline-"));
     try {
-      const sentFrames: Array<Record<string, unknown>> = [];
-      let status: "open" | "closed" = "closed";
       const wakeCounters = { localWin: 3, wsWin: 0, localErr: 0 };
-      const channel = {
-        get status() { return status; },
-        getLocalWakeCounters: () => ({ ...wakeCounters }),
-        reportMachineTelemetry: (info: Record<string, unknown>) => {
-          sentFrames.push(info);
-          return true;
-        },
-      };
-      const telemetry = createDaemonTelemetry({
-        opts: { runtimeReport: [] },
-        workingDirectoryBase: dir,
-        log: { debug() {}, info() {}, warn() {}, error() {}, child() { return this; } } as never,
-        isStopping: () => false,
-        getManager: () => null,
-        getChannel: () => channel as never,
-        getRouter: () => null,
-      });
+      const { telemetry, sentFrames, setStatus } = createTelemetryHarness(dir, "closed", wakeCounters);
 
       telemetry.recordPiiTelemetry({ outcome: "blocked" });
       telemetry.recordPiiTelemetry({ outcome: "blocked" });
@@ -157,17 +228,35 @@ describe("Track 3 daemon op telemetry hooks", () => {
       expect(telemetry.flushOpTelemetry()).toBe(false);
       expect(sentFrames).toHaveLength(0);
 
-      status = "open";
+      setStatus("open");
       expect(telemetry.flushOpTelemetry()).toBe(true);
       expect(sentFrames).toHaveLength(1);
       const events = sentFrames[0]!.analyticsEvents as DaemonOpEvent[];
       expect(events).toEqual(expect.arrayContaining([
-        { kind: "operation", name: "daemon.pii_filter", surface: "pii_proxy", target: "blocked", outcome: "ok", value: 2 },
-        { kind: "operation", name: "daemon.pii_filter", surface: "pii_proxy", target: "plugin_error", outcome: "timeout", errorCode: "pii_plugin_timeout", value: 1 },
-        { kind: "operation", name: "daemon.pii_filter", surface: "pii_proxy", target: "plugin_error", outcome: "error", value: 1 },
-        { kind: "lifecycle", name: "daemon.ws_reconnect", surface: "control_ws", target: "reconnect", outcome: "ok", durationMs: 420, value: 2 },
-        { kind: "lifecycle", name: "daemon.ws_reconnect", surface: "control_ws", target: "heartbeat", outcome: "timeout", errorCode: "pong_timeout" },
-        { kind: "operation", name: "daemon.local_wake", surface: "wake_ingress", target: "local_win", outcome: "ok", value: 3 },
+        opEvent("daemon.pii_filter", "pii_proxy", "blocked", "ok", { value: 2 }),
+        opEvent("daemon.pii_filter", "pii_proxy", "plugin_error", "timeout", {
+          errorCode: "pii_plugin_timeout",
+          value: 1,
+        }),
+        opEvent("daemon.pii_filter", "pii_proxy", "plugin_error", "error", { value: 1 }),
+        {
+          kind: "lifecycle",
+          name: "daemon.ws_reconnect",
+          surface: "control_ws",
+          target: "reconnect",
+          outcome: "ok",
+          durationMs: 420,
+          value: 2,
+        },
+        {
+          kind: "lifecycle",
+          name: "daemon.ws_reconnect",
+          surface: "control_ws",
+          target: "heartbeat",
+          outcome: "timeout",
+          errorCode: "pong_timeout",
+        },
+        opEvent("daemon.local_wake", "wake_ingress", "local_win", "ok", { value: 3 }),
       ]));
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -214,22 +303,12 @@ describe("Track 3 daemon op telemetry hooks", () => {
     try {
       let clock = 10_000;
       const events: DaemonOpEvent[] = [];
-      const fakes: ReturnType<typeof makeFakeSession>[] = [];
-      const manager = new AgentProcessManager({
-        driverFor: () => ({ id: "claude" }),
-        baseContextFor: (agentId) => ({ agentId, workingDirectory: "/tmp" }),
-        sessionFactory: () => {
-          const fake = makeFakeSession("claude");
-          fakes.push(fake);
-          return fake.session as never;
-        },
-        handshakeTimeoutMs: 500,
+      const { manager, fakes } = createManagerHarness({
         now: () => clock,
-        onOpTelemetry: (ev) => events.push(ev),
+        events,
+        handshakeTimeoutMs: 500,
       });
-      manager.register("bot_1", {
-        runtimeConfig: { version: 1, runtime: "claude", model: { kind: "default" }, mode: { kind: "default" } },
-      });
+      manager.register("bot_1", DEFAULT_CLAUDE_RUNTIME);
       manager.deliver("bot_1", { id: "cmd_1", text: "hi" });
       await vi.advanceTimersByTimeAsync(10);
 
@@ -243,31 +322,18 @@ describe("Track 3 daemon op telemetry hooks", () => {
       fakes[0]!.push({ type: "turn_completed", turnId: "t1", commandIds: ["cmd_1"], result: { outcome: "completed" } });
       await vi.advanceTimersByTimeAsync(10);
 
-      expect(events).toContainEqual({
-        kind: "operation",
-        name: "daemon.agent_ttft",
-        surface: "claude",
-        target: "bot_turn",
-        outcome: "ok",
-        durationMs: 220,
-      });
-      expect(events).toContainEqual({
-        kind: "operation",
-        name: BOT_TTFT_EVENT,
-        surface: "bot_wake",
-        target: "cold",
-        outcome: "ok",
-        durationMs: 220,
-      });
-      expect(events).toContainEqual({
-        kind: "operation",
-        name: "daemon.agent_turn",
-        surface: "claude",
-        target: "bot_turn",
-        outcome: "ok",
-        endReason: "completed_no_usage",
-        durationMs: 520,
-      });
+      expect(events).toContainEqual(
+        opEvent("daemon.agent_ttft", "claude", "bot_turn", "ok", { durationMs: 220 }),
+      );
+      expect(events).toContainEqual(
+        opEvent(BOT_TTFT_EVENT, "bot_wake", "cold", "ok", { durationMs: 220 }),
+      );
+      expect(events).toContainEqual(
+        opEvent("daemon.agent_turn", "claude", "bot_turn", "ok", {
+          endReason: "completed_no_usage",
+          durationMs: 520,
+        }),
+      );
 
       clock += 100;
       fakes[0]!.push({ type: "turn_started", turnId: "t2", commandIds: ["cmd_1b"] });
@@ -282,35 +348,20 @@ describe("Track 3 daemon op telemetry hooks", () => {
       fakes[0]!.push({ type: "turn_completed", turnId: "t2", commandIds: ["cmd_1b"], result: { outcome: "interrupted" } });
       await vi.advanceTimersByTimeAsync(10);
 
-      expect(events).toContainEqual({
-        kind: "operation",
-        name: "daemon.agent_ttft",
-        surface: "claude",
-        target: "bot_turn",
-        outcome: "ok",
-        durationMs: 75,
-      });
-      expect(events).toContainEqual({
-        kind: "operation",
-        name: BOT_TTFT_EVENT,
-        surface: "bot_wake",
-        target: "warm",
-        outcome: "ok",
-        durationMs: 75,
-      });
-      expect(events).toContainEqual({
-        kind: "operation",
-        name: "daemon.agent_turn",
-        surface: "claude",
-        target: "bot_turn",
-        outcome: "cancelled",
-        endReason: "interrupted",
-        durationMs: 200,
-      });
+      expect(events).toContainEqual(
+        opEvent("daemon.agent_ttft", "claude", "bot_turn", "ok", { durationMs: 75 }),
+      );
+      expect(events).toContainEqual(
+        opEvent(BOT_TTFT_EVENT, "bot_wake", "warm", "ok", { durationMs: 75 }),
+      );
+      expect(events).toContainEqual(
+        opEvent("daemon.agent_turn", "claude", "bot_turn", "cancelled", {
+          endReason: "interrupted",
+          durationMs: 200,
+        }),
+      );
 
-      manager.register("bot_2", {
-        runtimeConfig: { version: 1, runtime: "claude", model: { kind: "default" }, mode: { kind: "default" } },
-      });
+      manager.register("bot_2", DEFAULT_CLAUDE_RUNTIME);
       manager.deliver("bot_2", { id: "cmd_2", text: "hi" });
       await vi.advanceTimersByTimeAsync(10);
       clock += 500;
@@ -478,23 +529,14 @@ describe("Track 3 daemon op telemetry hooks", () => {
     try {
       let clock = 50_000;
       const events: DaemonOpEvent[] = [];
-      const fakes: ReturnType<typeof makeFakeSession>[] = [];
-      const manager = new AgentProcessManager({
-        driverFor: () => ({ id: "claude" }),
-        baseContextFor: (agentId) => ({ agentId, workingDirectory: dir }),
-        sessionFactory: () => {
-          const fake = makeFakeSession("claude");
-          fakes.push(fake);
-          return fake.session as never;
-        },
+      const { manager, fakes } = createManagerHarness({
+        dir,
         now: () => clock,
+        events,
         tickIntervalMs: 1_000,
         staleThresholdMs: 5_000,
-        onOpTelemetry: (ev) => events.push(ev),
       });
-      manager.register("bot_j23", {
-        runtimeConfig: { version: 1, runtime: "claude", model: { kind: "default" }, mode: { kind: "default" } },
-      });
+      manager.register("bot_j23", DEFAULT_CLAUDE_RUNTIME);
       manager.deliver("bot_j23", { id: "cmd_cold", text: "wake up" });
       await vi.advanceTimersByTimeAsync(10);
       // Cold spawn overhead (150ms) before turn_started + 80ms to first token -> cold bot.ttft = 230ms.
@@ -514,71 +556,32 @@ describe("Track 3 daemon op telemetry hooks", () => {
       await vi.advanceTimersByTimeAsync(1);
       // Real agent-driver late return AFTER command_accepted emits steer_returned once; duplicate is ignored.
       clock += 10;
-      fakes[0]!.push({
-        type: "command_returned",
-        input: { commandId: "cmd_steer_ok", attemptId: "cmd_steer_ok" },
-        reason: "returned_after_accept",
-        evidence: "driver",
-        retryable: false,
-      });
-      fakes[0]!.push({
-        type: "command_returned",
-        input: { commandId: "cmd_steer_ok", attemptId: "cmd_steer_ok" },
-        reason: "dup_return",
-        evidence: "driver",
-        retryable: false,
-      });
+      pushCommandReturned(fakes[0]!, "cmd_steer_ok", "returned_after_accept");
+      pushCommandReturned(fakes[0]!, "cmd_steer_ok", "dup_return");
       await vi.advanceTimersByTimeAsync(1);
 
       manager.deliver("bot_j23", { id: "cmd_steer_cancel", text: "adjust 2" });
       await vi.advanceTimersByTimeAsync(1);
       clock += 20;
-      fakes[0]!.push({
-        type: "command_failed",
-        commandId: "cmd_steer_cancel",
-        scope: "input",
-        error: { code: "turn_completed_before_command_acceptance", message: "turn closed" },
-      });
+      pushCommandFailed(fakes[0]!, "cmd_steer_cancel", "turn_completed_before_command_acceptance", "turn closed");
       await vi.advanceTimersByTimeAsync(1);
 
       manager.deliver("bot_j23", { id: "cmd_steer_err", text: "adjust 3" });
       await vi.advanceTimersByTimeAsync(1);
       clock += 15;
-      fakes[0]!.push({
-        type: "command_failed",
-        commandId: "cmd_steer_err",
-        scope: "input",
-        error: { code: "429", message: "rate limited" },
-      });
+      pushCommandFailed(fakes[0]!, "cmd_steer_err", "429", "rate limited");
       await vi.advanceTimersByTimeAsync(1);
 
       manager.deliver("bot_j23", { id: "cmd_steer_ret", text: "adjust 4" });
       await vi.advanceTimersByTimeAsync(1);
       clock += 12;
       // Stale attemptId command_returned must emit 0 telemetry.
-      fakes[0]!.push({
-        type: "command_returned",
-        input: { commandId: "cmd_steer_ret", attemptId: "stale_attempt_id" },
-        reason: "stale",
-        evidence: "driver",
-        retryable: false,
-      });
+      pushCommandReturned(fakes[0]!, "cmd_steer_ret", "stale", "stale_attempt_id");
       await vi.advanceTimersByTimeAsync(1);
       expect(events.filter((e) => e.name === BOT_STEER_EVENT && e.errorCode === "steer_returned")).toHaveLength(1);
       // Matching attemptId emits once; subsequent command_failed must NOT double-emit.
-      fakes[0]!.push({
-        type: "command_returned",
-        input: { commandId: "cmd_steer_ret", attemptId: "cmd_steer_ret" },
-        reason: "late_return",
-        evidence: "driver",
-        retryable: false,
-      });
-      fakes[0]!.push({
-        type: "command_failed",
-        commandId: "cmd_steer_ret",
-        scope: "input",
-        error: { code: "steer_rejected", message: "after return" },
-      });
+      pushCommandReturned(fakes[0]!, "cmd_steer_ret", "late_return");
+      pushCommandFailed(fakes[0]!, "cmd_steer_ret", "steer_rejected", "after return");
       await vi.advanceTimersByTimeAsync(1);
 
       fakes[0]!.push({
@@ -606,101 +609,52 @@ describe("Track 3 daemon op telemetry hooks", () => {
       });
       await vi.advanceTimersByTimeAsync(10);
 
-      expect(events).toContainEqual({
-        kind: "operation",
-        name: BOT_TTFT_EVENT,
-        surface: "bot_wake",
-        target: "cold",
-        outcome: "ok",
-        durationMs: 230,
-      });
-      expect(events).toContainEqual({
-        kind: "operation",
-        name: "daemon.agent_ttft",
-        surface: "claude",
-        target: "bot_turn",
-        outcome: "ok",
-        durationMs: 60,
-      });
-      expect(events).toContainEqual({
-        kind: "operation",
-        name: BOT_TTFT_EVENT,
-        surface: "bot_wake",
-        target: "warm",
-        outcome: "ok",
-        durationMs: 105,
-      });
+      expect(events).toContainEqual(
+        opEvent(BOT_TTFT_EVENT, "bot_wake", "cold", "ok", { durationMs: 230 }),
+      );
+      expect(events).toContainEqual(
+        opEvent("daemon.agent_ttft", "claude", "bot_turn", "ok", { durationMs: 60 }),
+      );
+      expect(events).toContainEqual(
+        opEvent(BOT_TTFT_EVENT, "bot_wake", "warm", "ok", { durationMs: 105 }),
+      );
       expect(events.filter((e) => e.name === BOT_STEER_EVENT)).toEqual([
-        {
-          kind: "operation",
-          name: BOT_STEER_EVENT,
-          surface: "bot_wake",
-          target: "mid_turn",
-          outcome: "ok",
-          durationMs: 35,
-        },
-        {
-          kind: "operation",
-          name: BOT_STEER_EVENT,
-          surface: "bot_wake",
-          target: "mid_turn",
-          outcome: "cancelled",
+        opEvent(BOT_STEER_EVENT, "bot_wake", "mid_turn", "ok", { durationMs: 35 }),
+        opEvent(BOT_STEER_EVENT, "bot_wake", "mid_turn", "cancelled", {
           errorCode: "steer_returned",
           durationMs: 45,
-        },
-        {
-          kind: "operation",
-          name: BOT_STEER_EVENT,
-          surface: "bot_wake",
-          target: "mid_turn",
-          outcome: "cancelled",
+        }),
+        opEvent(BOT_STEER_EVENT, "bot_wake", "mid_turn", "cancelled", {
           errorCode: "turn_boundary_cancelled",
           durationMs: 20,
-        },
-        {
-          kind: "operation",
-          name: BOT_STEER_EVENT,
-          surface: "bot_wake",
-          target: "mid_turn",
-          outcome: "error",
+        }),
+        opEvent(BOT_STEER_EVENT, "bot_wake", "mid_turn", "error", {
           errorCode: "send_failed",
           durationMs: 15,
-        },
-        {
-          kind: "operation",
-          name: BOT_STEER_EVENT,
-          surface: "bot_wake",
-          target: "mid_turn",
-          outcome: "cancelled",
+        }),
+        opEvent(BOT_STEER_EVENT, "bot_wake", "mid_turn", "cancelled", {
           errorCode: "steer_returned",
           durationMs: 12,
-        },
+        }),
       ]);
 
       fakes[0]!.end();
       await manager.stopAll();
 
       // expire_admission on a stalled mid-turn steer emits bot.steer timeout.
-      const timeoutFakes: ReturnType<typeof makeFakeSession>[] = [];
       let toClock = 100_000;
-      const toManager = new AgentProcessManager({
-        driverFor: () => ({ id: "claude" }),
-        baseContextFor: (agentId) => ({ agentId, workingDirectory: dir }),
-        sessionFactory: () => {
-          const fake = makeFakeSession("claude");
-          fake.session.send = vi.fn(() => new Promise(() => {})) as never;
-          timeoutFakes.push(fake);
-          return fake.session as never;
-        },
+      const { manager: toManager, fakes: timeoutFakes } = createManagerHarness({
+        dir,
         now: () => toClock,
+        events,
         tickIntervalMs: 1_000,
         staleThresholdMs: 5_000,
-        onOpTelemetry: (ev) => events.push(ev),
+        customizeSession: (fake) => {
+          fake.session.send = vi.fn(() => new Promise(() => {})) as never;
+        },
       });
       toManager.start();
-      toManager.register("bot_j24_timeout", {
-        runtimeConfig: { version: 1, runtime: "claude", model: { kind: "default" }, mode: { kind: "default" } },
-      });
+      toManager.register("bot_j24_timeout", DEFAULT_CLAUDE_RUNTIME);
       toManager.deliver("bot_j24_timeout", { id: "cmd_t1", text: "root" });
       await vi.advanceTimersByTimeAsync(10);
       const timeoutFake = timeoutFakes[0]!;
@@ -714,15 +668,12 @@ describe("Track 3 daemon op telemetry hooks", () => {
       await vi.advanceTimersByTimeAsync(1);
       toClock += 3_000;
       await vi.advanceTimersByTimeAsync(2_000);
-      expect(events).toContainEqual({
-        kind: "operation",
-        name: BOT_STEER_EVENT,
-        surface: "bot_wake",
-        target: "mid_turn",
-        outcome: "timeout",
-        errorCode: "expire_admission",
-        durationMs: 6_000,
-      });
+      expect(events).toContainEqual(
+        opEvent(BOT_STEER_EVENT, "bot_wake", "mid_turn", "timeout", {
+          errorCode: "expire_admission",
+          durationMs: 6_000,
+        }),
+      );
       timeoutFake.end();
       await toManager.stopAll();
 

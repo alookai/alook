@@ -98,6 +98,68 @@ const validSummary = {
   subscription: null,
 }
 
+function billingRequest(
+  path: string,
+  opts: {
+    method?: string
+    headers?: Record<string, string>
+    body?: string
+    envOverride?: ApiEnv
+  } = {},
+) {
+  return app.request(
+    `https://alook.ai${path}`,
+    {
+      ...(opts.method ? { method: opts.method } : {}),
+      headers: {
+        Cookie: humanCookie(),
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        ...opts.headers,
+      },
+      ...(opts.body !== undefined ? { body: opts.body } : {}),
+    },
+    opts.envOverride ?? env,
+  )
+}
+
+function seedDowngradePlanMocks(applyResult: {
+  deactivatedBotIds: string[]
+  disconnectedMachines: Array<{ machineId: string; userId: string; doName: string | null }>
+}) {
+  q.billing.getBilling.mockResolvedValueOnce({
+    userId: "u_owner",
+    customerId: null,
+    subscriptionId: null,
+    subscription: null,
+    checkoutAttempt: null,
+  })
+  q.billing.getEffectivePlan.mockResolvedValueOnce({
+    plan: { id: "pro", displayName: "Pro" },
+    isFounder: false,
+  })
+  q.user.getUserInternal.mockResolvedValueOnce({ id: "u_owner", deletedAt: null, isBot: false })
+  q.billing.listPrices.mockResolvedValueOnce([])
+  q.billing.getDefaultPlan.mockResolvedValueOnce({ id: "free", displayName: "Free" })
+  q.billing.applyBillingPlan.mockResolvedValueOnce({ applied: true, ...applyResult })
+}
+
+function makeBotRecord(
+  id: string,
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    id,
+    name: "B",
+    discriminator: "0001",
+    image: null,
+    avatarVersion: 1,
+    ownerUserId: "u_owner",
+    isActive: false,
+    machineId: null,
+    ...overrides,
+  }
+}
+
 describe("billing and stripe/webhook routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -117,48 +179,23 @@ describe("billing and stripe/webhook routes", () => {
   })
 
   it("serves GET /api/community/billing for cookie humans and rejects Authorization header", async () => {
-    const rejected = await app.request(
-      "https://alook.ai/api/community/billing",
-      {
-        headers: {
-          Cookie: humanCookie(),
-          Authorization: "Bearer something",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      env,
-    )
+    const rejected = await billingRequest("/api/community/billing", {
+      headers: { Authorization: "Bearer something" },
+    })
     expect(rejected.status).toBe(401)
 
     mockGetBillingSummary.mockResolvedValue(validSummary)
-    const okRes = await app.request(
-      "https://alook.ai/api/community/billing",
-      {
-        headers: {
-          Cookie: humanCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      env,
-    )
+    const okRes = await billingRequest("/api/community/billing")
     expect(okRes.status).toBe(200)
     await expect(okRes.json()).resolves.toEqual(validSummary)
   })
 
   it("enforces same-origin cookieHumanAuth before body parsing on checkout, portal, and cancel-change", async () => {
-    const crossOrigin = await app.request(
-      "https://alook.ai/api/community/billing/checkout",
-      {
-        method: "POST",
-        headers: {
-          Origin: "https://evil.example",
-          Cookie: humanCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-        body: "{bad-json",
-      },
-      env,
-    )
+    const crossOrigin = await billingRequest("/api/community/billing/checkout", {
+      method: "POST",
+      headers: { Origin: "https://evil.example" },
+      body: "{bad-json",
+    })
     expect(crossOrigin.status).toBe(403)
     await expect(crossOrigin.json()).resolves.toEqual({
       contractVersion: BUSINESS_SCHEMA_VERSION,
@@ -173,20 +210,21 @@ describe("billing and stripe/webhook routes", () => {
     q.billing.recordAnalyticsConsent.mockResolvedValue({ decision: "granted", revision: 3 })
     mockCreateCheckout.mockResolvedValue({ url: "https://checkout.stripe.com/c/pay/cs_test" })
 
-    const checkoutRes = await app.request(
-      "https://alook.ai/api/community/billing/checkout",
-      {
-        method: "POST",
-        headers: {
-          Origin: "https://alook.ai",
-          Cookie: `${humanCookie()}; ${API_ANALYTICS_CONSENT_PROOF_COOKIE}=${encodeURIComponent(proof)}; _ga=GA1.1.123456.789012; _ga_STBCL8F4ZY=GS2.1.s987654321$o1`,
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ priceId: "price_pro_monthly" }),
+    const consentCookie = [
+      humanCookie(),
+      `${API_ANALYTICS_CONSENT_PROOF_COOKIE}=${encodeURIComponent(proof)}`,
+      "_ga=GA1.1.123456.789012",
+      "_ga_STBCL8F4ZY=GS2.1.s987654321$o1",
+    ].join("; ")
+    const checkoutRes = await billingRequest("/api/community/billing/checkout", {
+      method: "POST",
+      headers: {
+        Origin: "https://alook.ai",
+        Cookie: consentCookie,
+        "Content-Type": "application/json",
       },
-      env,
-    )
+      body: JSON.stringify({ priceId: "price_pro_monthly" }),
+    })
     expect(checkoutRes.status).toBe(200)
     await expect(checkoutRes.json()).resolves.toEqual({ url: "https://checkout.stripe.com/c/pay/cs_test" })
     expect(mockCreateCheckout).toHaveBeenCalledWith(
@@ -202,34 +240,18 @@ describe("billing and stripe/webhook routes", () => {
     )
 
     mockCreatePortal.mockResolvedValue({ url: "https://billing.stripe.com/p/session/bps_test" })
-    const portalRes = await app.request(
-      "https://alook.ai/api/community/billing/portal",
-      {
-        method: "POST",
-        headers: {
-          Origin: "https://alook.ai",
-          Cookie: humanCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      env,
-    )
+    const portalRes = await billingRequest("/api/community/billing/portal", {
+      method: "POST",
+      headers: { Origin: "https://alook.ai" },
+    })
     expect(portalRes.status).toBe(200)
     await expect(portalRes.json()).resolves.toEqual({ url: "https://billing.stripe.com/p/session/bps_test" })
 
     mockCancelScheduledChange.mockResolvedValue(validSummary)
-    const cancelRes = await app.request(
-      "https://alook.ai/api/community/billing/cancel-change",
-      {
-        method: "POST",
-        headers: {
-          Origin: "https://alook.ai",
-          Cookie: humanCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
-      },
-      env,
-    )
+    const cancelRes = await billingRequest("/api/community/billing/cancel-change", {
+      method: "POST",
+      headers: { Origin: "https://alook.ai" },
+    })
     expect(cancelRes.status).toBe(200)
     await expect(cancelRes.json()).resolves.toEqual(validSummary)
   })
@@ -284,35 +306,13 @@ describe("billing and stripe/webhook routes", () => {
     const reconcileEnv = { ...env, WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher } as ApiEnv
 
     // 1. Bot deactivation (including hide_my_bots=1 server via ScopeRoom)
-    q.billing.getBilling.mockResolvedValueOnce({
-      userId: "u_owner",
-      customerId: null,
-      subscriptionId: null,
-      subscription: null,
-      checkoutAttempt: null,
-    })
-    q.billing.getEffectivePlan.mockResolvedValueOnce({
-      plan: { id: "pro", displayName: "Pro" },
-      isFounder: false,
-    })
-    q.user.getUserInternal.mockResolvedValueOnce({ id: "u_owner", deletedAt: null, isBot: false })
-    q.billing.listPrices.mockResolvedValueOnce([])
-    q.billing.getDefaultPlan.mockResolvedValueOnce({ id: "free", displayName: "Free" })
-    q.billing.applyBillingPlan.mockResolvedValueOnce({
-      applied: true,
+    seedDowngradePlanMocks({
       deactivatedBotIds: ["bot_hidden"],
       disconnectedMachines: [{ machineId: "mach_1", userId: "u_owner", doName: "machine:mach_1" }],
     })
-    q.communityBot.getBotOwnedBy.mockResolvedValue({
-      id: "bot_hidden",
-      name: "StealthBot",
-      discriminator: "1234",
-      image: null,
-      avatarVersion: 1,
-      ownerUserId: "u_owner",
-      isActive: false,
-      machineId: "mach_host",
-    })
+    q.communityBot.getBotOwnedBy.mockResolvedValue(
+      makeBotRecord("bot_hidden", { name: "StealthBot", discriminator: "1234", machineId: "mach_host" }),
+    )
     q.communityMachine.clearBotActivityPresetOnDeactivate.mockResolvedValueOnce([
       { botUserId: "bot_hidden", statusEmoji: null, statusText: null },
     ])
@@ -490,35 +490,13 @@ describe("billing and stripe/webhook routes", () => {
 
     // Preset clear throwing or returning empty must NOT abort downstream runtime/presence/follow cleanup
     wsCalls.length = 0
-    q.billing.getBilling.mockResolvedValueOnce({
-      userId: "u_owner",
-      customerId: null,
-      subscriptionId: null,
-      subscription: null,
-      checkoutAttempt: null,
-    })
-    q.billing.getEffectivePlan.mockResolvedValueOnce({
-      plan: { id: "pro", displayName: "Pro" },
-      isFounder: false,
-    })
-    q.user.getUserInternal.mockResolvedValueOnce({ id: "u_owner", deletedAt: null, isBot: false })
-    q.billing.listPrices.mockResolvedValueOnce([])
-    q.billing.getDefaultPlan.mockResolvedValueOnce({ id: "free", displayName: "Free" })
-    q.billing.applyBillingPlan.mockResolvedValueOnce({
-      applied: true,
+    seedDowngradePlanMocks({
       deactivatedBotIds: ["bot_idle"],
       disconnectedMachines: [{ machineId: "mach_err", userId: "u_owner", doName: null }],
     })
-    q.communityBot.getBotOwnedBy.mockResolvedValue({
-      id: "bot_idle",
-      name: "IdleBot",
-      discriminator: "0002",
-      image: null,
-      avatarVersion: 1,
-      ownerUserId: "u_owner",
-      isActive: false,
-      machineId: null,
-    })
+    q.communityBot.getBotOwnedBy.mockResolvedValue(
+      makeBotRecord("bot_idle", { name: "IdleBot", discriminator: "0002" }),
+    )
     q.communityMachine.clearBotActivityPresetOnDeactivate.mockRejectedValueOnce(new Error("d1 transient"))
     q.communityMachine.listMachinesByUser.mockResolvedValueOnce([])
     q.communityBot.listBotChannelFollowTargets.mockResolvedValueOnce([])
@@ -559,46 +537,13 @@ describe("billing and stripe/webhook routes", () => {
 
     // Race guards: bot re-activated or machine reconnected mid-flight skips stale offline fanout
     wsCalls.length = 0
-    q.billing.getBilling.mockResolvedValueOnce({
-      userId: "u_owner",
-      customerId: null,
-      subscriptionId: null,
-      subscription: null,
-      checkoutAttempt: null,
-    })
-    q.billing.getEffectivePlan.mockResolvedValueOnce({
-      plan: { id: "pro", displayName: "Pro" },
-      isFounder: false,
-    })
-    q.user.getUserInternal.mockResolvedValueOnce({ id: "u_owner", deletedAt: null, isBot: false })
-    q.billing.listPrices.mockResolvedValueOnce([])
-    q.billing.getDefaultPlan.mockResolvedValueOnce({ id: "free", displayName: "Free" })
-    q.billing.applyBillingPlan.mockResolvedValueOnce({
-      applied: true,
+    seedDowngradePlanMocks({
       deactivatedBotIds: ["bot_reactivated"],
       disconnectedMachines: [{ machineId: "mach_reconnected", userId: "u_owner", doName: null }],
     })
     q.communityBot.getBotOwnedBy
-      .mockResolvedValueOnce({
-        id: "bot_reactivated",
-        name: "B",
-        discriminator: "0001",
-        image: null,
-        avatarVersion: 1,
-        ownerUserId: "u_owner",
-        isActive: false,
-        machineId: null,
-      })
-      .mockResolvedValueOnce({
-        id: "bot_reactivated",
-        name: "B",
-        discriminator: "0001",
-        image: null,
-        avatarVersion: 1,
-        ownerUserId: "u_owner",
-        isActive: true,
-        machineId: null,
-      })
+      .mockResolvedValueOnce(makeBotRecord("bot_reactivated"))
+      .mockResolvedValueOnce(makeBotRecord("bot_reactivated", { isActive: true }))
     q.communityMachine.clearBotActivityPresetOnDeactivate.mockResolvedValueOnce([])
     q.communityMachine.listMachinesByUser.mockResolvedValueOnce([])
     q.communityMachine.getMachineByIdForUser
@@ -614,22 +559,16 @@ describe("billing and stripe/webhook routes", () => {
   it("emits checkout.start WAE operation event on success and sanitized failure", async () => {
     const writeDataPoint = vi.fn()
     const analyticsEnv = { ...env, ANALYTICS: { writeDataPoint } } as unknown as ApiEnv
-    mockCreateCheckout.mockResolvedValueOnce({ url: "https://checkout.stripe.com/c/pay/cs_ok" })
-    const okRes = await app.request(
-      "https://alook.ai/api/community/billing/checkout",
-      {
+    const postCheckout = () =>
+      billingRequest("/api/community/billing/checkout", {
         method: "POST",
-        headers: {
-          Origin: "https://alook.ai",
-          Cookie: humanCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          "Content-Type": "application/json",
-        },
+        headers: { Origin: "https://alook.ai", "Content-Type": "application/json" },
         body: JSON.stringify({ priceId: "price_pro_monthly" }),
-      },
-      analyticsEnv,
-    )
-    expect(okRes.status).toBe(200)
+        envOverride: analyticsEnv,
+      })
+
+    mockCreateCheckout.mockResolvedValueOnce({ url: "https://checkout.stripe.com/c/pay/cs_ok" })
+    expect((await postCheckout()).status).toBe(200)
     expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
       indexes: ["operation:checkout.start:api"],
       blobs: expect.arrayContaining(["operation", "checkout.start", "u1", "ok"]),
@@ -637,21 +576,7 @@ describe("billing and stripe/webhook routes", () => {
 
     const { ApiBillingError } = await import("../services/billing/client")
     mockCreateCheckout.mockRejectedValueOnce(new ApiBillingError("ALREADY_SUBSCRIBED", 409))
-    const errRes = await app.request(
-      "https://alook.ai/api/community/billing/checkout",
-      {
-        method: "POST",
-        headers: {
-          Origin: "https://alook.ai",
-          Cookie: humanCookie(),
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ priceId: "price_pro_monthly" }),
-      },
-      analyticsEnv,
-    )
-    expect(errRes.status).toBe(409)
+    expect((await postCheckout()).status).toBe(409)
     expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
       blobs: expect.arrayContaining(["operation", "checkout.start", "u1", "error", "already_subscribed"]),
     }))

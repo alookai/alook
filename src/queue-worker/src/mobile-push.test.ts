@@ -121,6 +121,26 @@ const env = {
   FCM_PRIVATE_KEY: "fcm-private-key",
 } as unknown as Env
 
+const PROCESSED_SENT = { outcome: "processed", attempted: 1, sent: 1, invalidated: 0 } as const
+const DEFERRED_DESKTOP = { outcome: "deferred", reason: "desktop_active", delaySeconds: 120 } as const
+const makePushTask = (messageId: string, userId: string, installationId?: string) => ({
+  version: 1 as const,
+  kind: "mobile-push" as const,
+  messageId,
+  userId,
+  ...(installationId ? { installationId } : {}),
+})
+const oneIosDevice = (uid: string) => [{ ...defaultDevices[0]!, userId: uid, installationId: `inst-${uid}` }]
+
+function makeEnvWithWsDo(wsFetch: ReturnType<typeof vi.fn>, token?: string): Env {
+  return {
+    ...env,
+    TASK_QUEUE: { sendBatch: vi.fn(async () => undefined) },
+    WS_DO_WORKER: { fetch: wsFetch },
+    ...(token ? { ALOOK_INTERNAL_TOKEN: token } : {}),
+  } as unknown as Env
+}
+
 describe("mobile-push processing", () => {
   beforeEach(() => vi.clearAllMocks())
 
@@ -147,9 +167,7 @@ describe("mobile-push processing", () => {
   it("sends only the selected device and soft-disables an invalid token", async () => {
     const deps = dependencies()
 
-    await expect(processMobilePush({} as never, env, task, deps)).resolves.toEqual({
-      outcome: "processed", attempted: 1, sent: 1, invalidated: 0,
-    })
+    await expect(processMobilePush({} as never, env, task, deps)).resolves.toEqual(PROCESSED_SENT)
     expect(deps.sendFcm).not.toHaveBeenCalled()
     await expect(processMobilePush({} as never, env, { ...task, installationId: "installation-android" }, deps)).resolves.toEqual({
       outcome: "processed", attempted: 1, sent: 0, invalidated: 1,
@@ -382,18 +400,8 @@ describe("mobile-push processing", () => {
     deps.sendFcm.mockResolvedValue({ outcome: "sent" })
 
     const androidTask = { ...task, installationId: "installation-android" }
-    await expect(processMobilePush({} as never, env, androidTask, deps)).resolves.toEqual({
-      outcome: "processed",
-      attempted: 1,
-      sent: 1,
-      invalidated: 0,
-    })
-    await expect(processMobilePush({} as never, env, androidTask, deps)).resolves.toEqual({
-      outcome: "processed",
-      attempted: 1,
-      sent: 1,
-      invalidated: 0,
-    })
+    await expect(processMobilePush({} as never, env, androidTask, deps)).resolves.toEqual(PROCESSED_SENT)
+    await expect(processMobilePush({} as never, env, androidTask, deps)).resolves.toEqual(PROCESSED_SENT)
 
     expect(createAccessToken).toHaveBeenCalledTimes(1)
     expect(deps.sendFcm).toHaveBeenCalledTimes(2)
@@ -429,8 +437,8 @@ it("queues per-device work before delivery so a failed device does not replay it
 
 it("A2: batch context performs 0 getTarget message-body reads when all eligible users split across >=2 devices", async () => {
   const tasks = [
-    { version: 1 as const, kind: "mobile-push" as const, messageId: "msg-split-only", userId: "u-multi-1" },
-    { version: 1 as const, kind: "mobile-push" as const, messageId: "msg-split-only", userId: "u-multi-2" },
+    makePushTask("msg-split-only", "u-multi-1"),
+    makePushTask("msg-split-only", "u-multi-2"),
   ]
   const twoDevices = [
     { id: "d1", installationId: "inst-1", platform: "ios" as const, providerEnvironment: "sandbox" as const, providerTokenEncrypted: "c1" },
@@ -457,55 +465,24 @@ it("A2: batch context performs 0 getTarget message-body reads when all eligible 
 
 it("A2: delivers directly without queue bounce when user has a single active device", async () => {
   const deps = dependencies()
-  deps.listDevicesForUsers.mockResolvedValue(new Map([[task.userId, [
-    {
-      id: "device-ios",
-      installationId: "installation-ios",
-      platform: "ios" as const,
-      providerEnvironment: "sandbox" as const,
-      providerTokenEncrypted: "ciphertext-ios",
-    },
-  ]]]))
+  deps.listDevicesForUsers.mockResolvedValue(new Map([[task.userId, [defaultDevices[0]!]]]))
   deps.sendApns.mockResolvedValue({ outcome: "sent" })
   const { installationId: _installationId, ...rootTask } = task
-  expect(await processMobilePush({} as never, env, rootTask, deps)).toEqual({
-    outcome: "processed",
-    attempted: 1,
-    sent: 1,
-    invalidated: 0,
-  })
+  expect(await processMobilePush({} as never, env, rootTask, deps)).toEqual(PROCESSED_SENT)
   expect(env.TASK_QUEUE.sendBatch).not.toHaveBeenCalled()
   expect(deps.sendApns).toHaveBeenCalledTimes(1)
 })
 
 it("A2: coalesces a 25-user same-message batch into 1 eligibility + 1 devices + 1 target lookup", async () => {
   const userIds = Array.from({ length: 25 }, (_, i) => `user-${i}`)
-  const tasks = userIds.map((userId) => ({
-    version: 1 as const,
-    kind: "mobile-push" as const,
-    messageId: "msg-batch-25",
-    userId,
-  }))
+  const tasks = userIds.map((userId) => makePushTask("msg-batch-25", userId))
   const deps = {
     ...dependencies(),
     resolveEligibility: vi.fn(async (_db: unknown, ids: string[]) =>
       new Map(ids.map((id) => [id, eligible])),
     ),
     listDevicesForUsers: vi.fn(async (_db: unknown, ids: readonly string[]) =>
-      new Map(
-        ids.map((id) => [
-          id,
-          [
-            {
-              id: `dev-${id}`,
-              installationId: `inst-${id}`,
-              platform: "ios" as const,
-              providerEnvironment: "sandbox" as const,
-              providerTokenEncrypted: `cipher-${id}`,
-            },
-          ],
-        ]),
-      ),
+      new Map(ids.map((id) => [id, oneIosDevice(id)])),
     ),
   }
   deps.sendApns.mockResolvedValue({ outcome: "sent" })
@@ -524,8 +501,8 @@ it("A2: coalesces a 25-user same-message batch into 1 eligibility + 1 devices + 
 
 it("A2: batch context enforces skip-before-content privacy when no user is eligible or has active devices", async () => {
   const tasks = [
-    { version: 1 as const, kind: "mobile-push" as const, messageId: "msg-priv-1", userId: "u-muted" },
-    { version: 1 as const, kind: "mobile-push" as const, messageId: "msg-priv-1", userId: "u-forbidden" },
+    makePushTask("msg-priv-1", "u-muted"),
+    makePushTask("msg-priv-1", "u-forbidden"),
   ]
   const deps = {
     ...dependencies(),
@@ -626,26 +603,13 @@ it("memoizes notification copy once per messageId across multi-recipient fan-out
 describe("desktop-active mobile push deferral and suppression", () => {
   beforeEach(() => vi.clearAllMocks())
 
-  function makeEnvWithWsDo(wsFetch: ReturnType<typeof vi.fn>, token?: string): Env {
-    return {
-      ...env,
-      TASK_QUEUE: { sendBatch: vi.fn(async () => undefined) },
-      WS_DO_WORKER: { fetch: wsFetch },
-      ...(token ? { ALOOK_INTERNAL_TOKEN: token } : {}),
-    } as unknown as Env
-  }
-
   it("defers first pass by 120s before multi-device fan-out when desktop is active", async () => {
     const deps = dependencies()
     const wsFetch = vi.fn(async () => Response.json({ activeUserIds: ["user-1"] }))
     const runtimeEnv = makeEnvWithWsDo(wsFetch, "secret-token")
     const { installationId: _installationId, ...rootTask } = task
 
-    await expect(processMobilePush({} as never, runtimeEnv, rootTask, deps)).resolves.toEqual({
-      outcome: "deferred",
-      reason: "desktop_active",
-      delaySeconds: 120,
-    })
+    await expect(processMobilePush({} as never, runtimeEnv, rootTask, deps)).resolves.toEqual(DEFERRED_DESKTOP)
 
     expect(wsFetch).toHaveBeenCalledWith(
       "http://internal/presence/desktop-active",
@@ -688,12 +652,7 @@ describe("desktop-active mobile push deferral and suppression", () => {
     const runtimeEnv = makeEnvWithWsDo(wsFetch)
     const deferredTask = { ...task, deferredAfterDesktopActive: true as const }
 
-    await expect(processMobilePush({} as never, runtimeEnv, deferredTask, deps)).resolves.toEqual({
-      outcome: "processed",
-      attempted: 1,
-      sent: 1,
-      invalidated: 0,
-    })
+    await expect(processMobilePush({} as never, runtimeEnv, deferredTask, deps)).resolves.toEqual(PROCESSED_SENT)
     expect(deps.sendApns).toHaveBeenCalledTimes(1)
   })
 
@@ -723,12 +682,7 @@ describe("desktop-active mobile push deferral and suppression", () => {
     const deps = dependencies()
     const runtimeEnv = makeEnvWithWsDo(wsFetch)
 
-    await expect(processMobilePush({} as never, runtimeEnv, task, deps)).resolves.toEqual({
-      outcome: "processed",
-      attempted: 1,
-      sent: 1,
-      invalidated: 0,
-    })
+    await expect(processMobilePush({} as never, runtimeEnv, task, deps)).resolves.toEqual(PROCESSED_SENT)
     expect(deps.sendApns).toHaveBeenCalledTimes(1)
     expect(mockLogWarn).toHaveBeenCalledWith(
       "mobile_push_desktop_active_check_failed",
@@ -740,12 +694,7 @@ describe("desktop-active mobile push deferral and suppression", () => {
     const deps = dependencies()
     const envWithoutWs = { ...env, WS_DO_WORKER: undefined } as unknown as Env
 
-    await expect(processMobilePush({} as never, envWithoutWs, task, deps)).resolves.toEqual({
-      outcome: "processed",
-      attempted: 1,
-      sent: 1,
-      invalidated: 0,
-    })
+    await expect(processMobilePush({} as never, envWithoutWs, task, deps)).resolves.toEqual(PROCESSED_SENT)
     expect(deps.sendApns).toHaveBeenCalledTimes(1)
     expect(mockLogWarn).not.toHaveBeenCalled()
   })
@@ -755,11 +704,7 @@ describe("desktop-active mobile push deferral and suppression", () => {
     const wsFetch = vi.fn(async () => Response.json({ activeUserIds: ["user-1"] }))
     const runtimeEnv = makeEnvWithWsDo(wsFetch)
 
-    await expect(processMobilePush({} as never, runtimeEnv, task, deps)).resolves.toEqual({
-      outcome: "deferred",
-      reason: "desktop_active",
-      delaySeconds: 120,
-    })
+    await expect(processMobilePush({} as never, runtimeEnv, task, deps)).resolves.toEqual(DEFERRED_DESKTOP)
     expect(runtimeEnv.TASK_QUEUE.sendBatch).toHaveBeenCalledWith([{
       body: { ...task, deferredAfterDesktopActive: true },
       delaySeconds: 120,
@@ -771,22 +716,17 @@ describe("desktop-active mobile push deferral and suppression", () => {
     await expect(processMobilePush({} as never, runtimeEnv, deferredTask, deps)).rejects.toThrow()
 
     deps.sendApns.mockResolvedValueOnce({ outcome: "sent" })
-    await expect(processMobilePush({} as never, runtimeEnv, deferredTask, deps)).resolves.toEqual({
-      outcome: "processed",
-      attempted: 1,
-      sent: 1,
-      invalidated: 0,
-    })
+    await expect(processMobilePush({} as never, runtimeEnv, deferredTask, deps)).resolves.toEqual(PROCESSED_SENT)
     expect(runtimeEnv.TASK_QUEUE.sendBatch).toHaveBeenCalledTimes(1)
     expect(deps.sendApns).toHaveBeenCalledTimes(2)
   })
 
   it("batches desktop-active lookup once per message only for eligible users with active devices", async () => {
     const tasks = [
-      { version: 1 as const, kind: "mobile-push" as const, messageId: "msg-desk-batch", userId: "u-active-desk" },
-      { version: 1 as const, kind: "mobile-push" as const, messageId: "msg-desk-batch", userId: "u-inactive-desk" },
-      { version: 1 as const, kind: "mobile-push" as const, messageId: "msg-desk-batch", userId: "u-no-devices" },
-      { version: 1 as const, kind: "mobile-push" as const, messageId: "msg-desk-batch", userId: "u-already-read" },
+      makePushTask("msg-desk-batch", "u-active-desk"),
+      makePushTask("msg-desk-batch", "u-inactive-desk"),
+      makePushTask("msg-desk-batch", "u-no-devices"),
+      makePushTask("msg-desk-batch", "u-already-read"),
     ]
     const oneDevice = [defaultDevices[0]!]
     const deps = {
@@ -812,8 +752,8 @@ describe("desktop-active mobile push deferral and suppression", () => {
     )
 
     expect(results).toEqual([
-      { outcome: "deferred", reason: "desktop_active", delaySeconds: 120 },
-      { outcome: "processed", attempted: 1, sent: 1, invalidated: 0 },
+      DEFERRED_DESKTOP,
+      PROCESSED_SENT,
       { outcome: "skip", reason: "no_active_devices" },
       { outcome: "skip", reason: "already_read" },
     ])
@@ -843,12 +783,11 @@ describe("desktop-active mobile push deferral and suppression", () => {
 
   it("batches eligibility, devices, desktop-active (>200 chunked), and targets across distinct messageIds", async () => {
     const distinctTasks = [
-      { version: 1 as const, kind: "mobile-push" as const, messageId: "m-1", userId: "u-1" },
-      { version: 1 as const, kind: "mobile-push" as const, messageId: "m-2", userId: "u-2" },
-      { version: 1 as const, kind: "mobile-push" as const, messageId: "m-3", userId: "u-3" },
+      makePushTask("m-1", "u-1"),
+      makePushTask("m-2", "u-2"),
+      makePushTask("m-3", "u-3"),
     ]
     const extraUserIds = Array.from({ length: 205 }, (_, i) => `u-extra-${i}`)
-    const oneDevice = (uid: string) => [{ ...defaultDevices[0]!, userId: uid, installationId: `inst-${uid}` }]
 
     const eligBatchSpy = vi
       .spyOn(queries.communityNotificationEligibility, "resolveNotificationEligibilityBatch")
@@ -860,15 +799,13 @@ describe("desktop-active mobile push deferral and suppression", () => {
     const devicesSpy = vi
       .spyOn(queries.communityPushDevice, "listActivePushDevicesForUsers")
       .mockResolvedValueOnce(new Map([
-        ["u-1", oneDevice("u-1")],
-        ["u-2", oneDevice("u-2")],
-        ...extraUserIds.map((uid) => [uid, oneDevice(uid)] as const),
+        ["u-1", oneIosDevice("u-1")],
+        ["u-2", oneIosDevice("u-2")],
+        ...extraUserIds.map((uid) => [uid, oneIosDevice(uid)] as const),
       ]))
     const targetsBatchSpy = vi
       .spyOn(queries.communityNotificationTarget, "getPushNotificationTargetsByIds")
-      .mockResolvedValueOnce(new Map([
-        ["m-1", { ...target, messageId: "m-1" }],
-      ]))
+      .mockResolvedValueOnce(new Map([["m-1", { ...target, messageId: "m-1" }]]))
     const wsFetch = vi.fn(async (_input: string, init?: RequestInit) => {
       const ids = (JSON.parse(String(init?.body)) as { ids: string[] }).ids
       return Response.json({ activeUserIds: ids.includes("u-2") ? ["u-2"] : [] })
@@ -880,11 +817,7 @@ describe("desktop-active mobile push deferral and suppression", () => {
       const results = await Promise.all(
         distinctTasks.map((t) => processMobilePush({} as never, runtimeEnv, t, deps, batchCtx)),
       )
-      expect(results).toEqual([
-        { outcome: "processed", attempted: 1, sent: 1, invalidated: 0 },
-        { outcome: "deferred", reason: "desktop_active", delaySeconds: 120 },
-        { outcome: "skip", reason: "already_read" },
-      ])
+      expect(results).toEqual([PROCESSED_SENT, DEFERRED_DESKTOP, { outcome: "skip", reason: "already_read" }])
       expect(eligBatchSpy).toHaveBeenCalledTimes(1)
       expect(devicesSpy).toHaveBeenCalledTimes(1)
       expect(wsFetch).toHaveBeenCalledTimes(2)
@@ -898,13 +831,7 @@ describe("desktop-active mobile push deferral and suppression", () => {
   })
 
   it("falls back per message when cross-message batch eligibility, devices, or targets fail", async () => {
-    const distinctTasks = [
-      { version: 1 as const, kind: "mobile-push" as const, messageId: "m-fb-1", userId: "u-fb-1" },
-      { version: 1 as const, kind: "mobile-push" as const, messageId: "m-fb-2", userId: "u-fb-2" },
-    ]
-    const oneDevice = (uid: string) => [{ ...defaultDevices[0]!, userId: uid, installationId: `inst-${uid}` }]
-
-    // Case 1: batch eligibility rejects -> falls back to per-message eligibility/devices/target
+    const distinctTasks = [makePushTask("m-fb-1", "u-fb-1"), makePushTask("m-fb-2", "u-fb-2")]
     const eligBatchSpy = vi
       .spyOn(queries.communityNotificationEligibility, "resolveNotificationEligibilityBatch")
       .mockRejectedValueOnce(new Error("transient batch D1"))
@@ -913,22 +840,26 @@ describe("desktop-active mobile push deferral and suppression", () => {
       .mockImplementation(async (_db, userIds) => new Map(userIds.map((u) => [u, eligible])))
     const devicesSpy = vi
       .spyOn(queries.communityPushDevice, "listActivePushDevicesForUsers")
-      .mockImplementation(async (_db, userIds) => new Map(userIds.map((u) => [u, oneDevice(u)])))
+      .mockImplementation(async (_db, userIds) => new Map(userIds.map((u) => [u, oneIosDevice(u)])))
     const targetSingleSpy = vi
       .spyOn(queries.communityNotificationTarget, "getPushNotificationTarget")
       .mockImplementation(async (_db, messageId) => ({ ...target, messageId }))
     const targetBatchSpy = vi
       .spyOn(queries.communityNotificationTarget, "getPushNotificationTargetsByIds")
       .mockRejectedValueOnce(new Error("transient target batch"))
-    const wsFetch = vi.fn(async () => Response.json({ activeUserIds: [] }))
-    const runtimeEnv = makeEnvWithWsDo(wsFetch)
+    const runtimeEnv = makeEnvWithWsDo(vi.fn(async () => Response.json({ activeUserIds: [] })))
     const deps = dependencies()
+    const runDistinct = () => {
+      const ctx = createMobilePushBatchContext({} as never, distinctTasks, undefined, runtimeEnv)
+      return Promise.all(distinctTasks.map((t) => processMobilePush({} as never, runtimeEnv, t, deps, ctx)))
+    }
+    const eligiblePair = () => new Map([
+      ["m-fb-1", new Map([["u-fb-1", eligible]])],
+      ["m-fb-2", new Map([["u-fb-2", eligible]])],
+    ])
     try {
-      const ctx1 = createMobilePushBatchContext({} as never, distinctTasks, undefined, runtimeEnv)
-      await expect(Promise.all(distinctTasks.map((t) => processMobilePush({} as never, runtimeEnv, t, deps, ctx1)))).resolves.toEqual([
-        { outcome: "processed", attempted: 1, sent: 1, invalidated: 0 },
-        { outcome: "processed", attempted: 1, sent: 1, invalidated: 0 },
-      ])
+      // Case 1: batch eligibility rejects -> falls back to per-message eligibility/devices/target
+      await expect(runDistinct()).resolves.toEqual([PROCESSED_SENT, PROCESSED_SENT])
       expect(eligSingleSpy).toHaveBeenCalledTimes(2)
       expect(targetSingleSpy).toHaveBeenCalledTimes(2)
       expect(mockLogWarn).toHaveBeenCalledWith("mobile_push_batch_fallback", {
@@ -937,19 +868,10 @@ describe("desktop-active mobile push deferral and suppression", () => {
       })
 
       // Case 2: batch eligibility succeeds, batch devices rejects -> logs warning and falls back per message
-      eligBatchSpy.mockResolvedValueOnce(new Map([
-        ["m-fb-1", new Map([["u-fb-1", eligible]])],
-        ["m-fb-2", new Map([["u-fb-2", eligible]])],
-      ]))
+      eligBatchSpy.mockResolvedValueOnce(eligiblePair())
       devicesSpy.mockRejectedValueOnce("non-error-throw")
       targetSingleSpy.mockClear()
-      const ctxDevicesFallback = createMobilePushBatchContext({} as never, distinctTasks, undefined, runtimeEnv)
-      await expect(
-        Promise.all(distinctTasks.map((t) => processMobilePush({} as never, runtimeEnv, t, deps, ctxDevicesFallback))),
-      ).resolves.toEqual([
-        { outcome: "processed", attempted: 1, sent: 1, invalidated: 0 },
-        { outcome: "processed", attempted: 1, sent: 1, invalidated: 0 },
-      ])
+      await expect(runDistinct()).resolves.toEqual([PROCESSED_SENT, PROCESSED_SENT])
       expect(mockLogWarn).toHaveBeenCalledWith("mobile_push_batch_fallback", {
         stage: "devices",
         errorName: "unknown",
@@ -957,16 +879,9 @@ describe("desktop-active mobile push deferral and suppression", () => {
       expect(targetSingleSpy).toHaveBeenCalledTimes(2)
 
       // Case 3: batch eligibility & devices succeed, then batch target lookup rejects -> per-message getTarget fallback
-      eligBatchSpy.mockResolvedValueOnce(new Map([
-        ["m-fb-1", new Map([["u-fb-1", eligible]])],
-        ["m-fb-2", new Map([["u-fb-2", eligible]])],
-      ]))
+      eligBatchSpy.mockResolvedValueOnce(eligiblePair())
       targetSingleSpy.mockClear()
-      const ctx2 = createMobilePushBatchContext({} as never, distinctTasks, undefined, runtimeEnv)
-      await expect(Promise.all(distinctTasks.map((t) => processMobilePush({} as never, runtimeEnv, t, deps, ctx2)))).resolves.toEqual([
-        { outcome: "processed", attempted: 1, sent: 1, invalidated: 0 },
-        { outcome: "processed", attempted: 1, sent: 1, invalidated: 0 },
-      ])
+      await expect(runDistinct()).resolves.toEqual([PROCESSED_SENT, PROCESSED_SENT])
       expect(targetBatchSpy).toHaveBeenCalledTimes(1)
       expect(targetSingleSpy).toHaveBeenCalledTimes(2)
       expect(mockLogWarn).toHaveBeenCalledWith("mobile_push_batch_fallback", {
@@ -980,8 +895,7 @@ describe("desktop-active mobile push deferral and suppression", () => {
         ["m-fb-2", new Map([["u-fb-2", { ...eligible, isUnread: false }]])],
       ]))
       devicesSpy.mockClear()
-      const ctx3 = createMobilePushBatchContext({} as never, distinctTasks, undefined, runtimeEnv)
-      await expect(Promise.all(distinctTasks.map((t) => processMobilePush({} as never, runtimeEnv, t, deps, ctx3)))).resolves.toEqual([
+      await expect(runDistinct()).resolves.toEqual([
         { outcome: "skip", reason: "already_read" },
         { outcome: "skip", reason: "already_read" },
       ])
@@ -996,12 +910,7 @@ describe("desktop-active mobile push deferral and suppression", () => {
   })
 
   it("coalesces desktop-active deferrals and fanouts into chunked sendBatch RPCs", async () => {
-    const tasks = Array.from({ length: 105 }, (_, i) => ({
-      version: 1 as const,
-      kind: "mobile-push" as const,
-      messageId: "m-coalesce",
-      userId: `u-${i}`,
-    }))
+    const tasks = Array.from({ length: 105 }, (_, i) => makePushTask("m-coalesce", `u-${i}`))
     const sendBatch = vi.fn<Env["TASK_QUEUE"]["sendBatch"]>()
       .mockResolvedValueOnce({} as Awaited<ReturnType<Env["TASK_QUEUE"]["sendBatch"]>>)
       .mockRejectedValueOnce(new Error("chunk 2 transient queue failure"))
@@ -1014,6 +923,7 @@ describe("desktop-active mobile push deferral and suppression", () => {
       },
     } as unknown as Env
     const deps = {
+      ...dependencies(),
       resolveEligibility: vi.fn(async (_db, userIds: readonly string[]) => new Map(
         userIds.map((id) => [
           id,
@@ -1022,8 +932,7 @@ describe("desktop-active mobile push deferral and suppression", () => {
       )),
       listDevicesForUsers: vi.fn(async (_db, userIds: readonly string[]) => new Map(
         userIds.map((id) => {
-          const idx = Number(id.slice(2))
-          const count = idx >= 95 ? 2 : 1
+          const count = Number(id.slice(2)) >= 95 ? 2 : 1
           return [
             id,
             Array.from({ length: count }, (_, d) => ({
@@ -1035,12 +944,6 @@ describe("desktop-active mobile push deferral and suppression", () => {
         }),
       )),
       getTarget: vi.fn(async () => null),
-      buildPayload: vi.fn(async () => ({ title: "", body: "", data: {} })),
-      disableDevice: vi.fn(async () => {}),
-      decrypt: vi.fn(async () => ""),
-      getFcmAccessToken: vi.fn(async () => ""),
-      sendApns: vi.fn(async () => ({ ok: true as const })),
-      sendFcm: vi.fn(async () => ({ ok: true as const })),
     } as unknown as NonNullable<Parameters<typeof processMobilePush>[3]>
 
     const batchCtx = createMobilePushBatchContext({} as never, tasks, deps, runtimeEnv)
@@ -1060,17 +963,15 @@ describe("desktop-active mobile push deferral and suppression", () => {
 
   it("skips device and desktop-active lookups for ineligible or no-device groups", async () => {
     const tasks = [
-      { version: 1 as const, kind: "mobile-push" as const, messageId: "m-deferred", userId: "u-deferred" },
-      { version: 1 as const, kind: "mobile-push" as const, messageId: "m-muted", userId: "u-muted" },
-      { version: 1 as const, kind: "mobile-push" as const, messageId: "m-nodev", userId: "u-nodev" },
+      makePushTask("m-deferred", "u-deferred"),
+      makePushTask("m-muted", "u-muted"),
+      makePushTask("m-nodev", "u-nodev"),
     ]
     const sendBatch = vi.fn<Env["TASK_QUEUE"]["sendBatch"]>()
       .mockResolvedValue({} as Awaited<ReturnType<Env["TASK_QUEUE"]["sendBatch"]>>)
     const desktopActiveFetch = vi.fn(async (_url: string, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as { ids?: string[] }
-      return Response.json({
-        activeUserIds: (body.ids ?? []).filter((id) => id === "u-deferred"),
-      })
+      return Response.json({ activeUserIds: (body.ids ?? []).filter((id) => id === "u-deferred") })
     })
     const runtimeEnv = {
       TASK_QUEUE: { sendBatch },
@@ -1085,6 +986,7 @@ describe("desktop-active mobile push deferral and suppression", () => {
       ]),
     ))
     const deps = {
+      ...dependencies(),
       resolveEligibility: vi.fn(async (_db: unknown, userIds: readonly string[], messageId: string) => new Map(
         userIds.map((id) => [
           id,
@@ -1095,12 +997,6 @@ describe("desktop-active mobile push deferral and suppression", () => {
       )),
       listDevicesForUsers,
       getTarget: vi.fn(async () => null),
-      buildPayload: vi.fn(async () => ({ title: "", body: "", data: {} })),
-      disableDevice: vi.fn(async () => {}),
-      decrypt: vi.fn(async () => ""),
-      getFcmAccessToken: vi.fn(async () => ""),
-      sendApns: vi.fn(async () => ({ ok: true as const })),
-      sendFcm: vi.fn(async () => ({ ok: true as const })),
     } as unknown as NonNullable<Parameters<typeof processMobilePush>[3]>
 
     const batchCtx = createMobilePushBatchContext({} as never, tasks, deps, runtimeEnv)
@@ -1109,7 +1005,7 @@ describe("desktop-active mobile push deferral and suppression", () => {
     )
 
     expect(outcomes).toEqual([
-      { outcome: "deferred", reason: "desktop_active", delaySeconds: 120 },
+      DEFERRED_DESKTOP,
       { outcome: "skip", reason: "muted" },
       { outcome: "skip", reason: "no_active_devices" },
     ])
@@ -1124,13 +1020,7 @@ describe("desktop-active mobile push deferral and suppression", () => {
   })
 
   it("does not fan out per-message D1 queries in flushCoalescedRequeues when cross-message batch fell back", async () => {
-    const distinctTasks = Array.from({ length: 5 }, (_, i) => ({
-      version: 1 as const,
-      kind: "mobile-push" as const,
-      messageId: `m-fb-coal-${i}`,
-      userId: `u-fb-coal-${i}`,
-    }))
-    const oneDevice = (uid: string) => [{ ...defaultDevices[0]!, userId: uid, installationId: `inst-${uid}` }]
+    const distinctTasks = Array.from({ length: 5 }, (_, i) => makePushTask(`m-fb-coal-${i}`, `u-fb-coal-${i}`))
     const eligBatchSpy = vi
       .spyOn(queries.communityNotificationEligibility, "resolveNotificationEligibilityBatch")
       .mockRejectedValueOnce(new Error("D1 batch overload"))
@@ -1139,24 +1029,20 @@ describe("desktop-active mobile push deferral and suppression", () => {
       .mockImplementation(async (_db, userIds) => new Map(userIds.map((u) => [u, eligible])))
     const devicesSpy = vi
       .spyOn(queries.communityPushDevice, "listActivePushDevicesForUsers")
-      .mockImplementation(async (_db, userIds) => new Map(userIds.map((u) => [u, oneDevice(u)])))
+      .mockImplementation(async (_db, userIds) => new Map(userIds.map((u) => [u, oneIosDevice(u)])))
     const sendBatch = vi.fn<Env["TASK_QUEUE"]["sendBatch"]>()
       .mockResolvedValue({} as Awaited<ReturnType<Env["TASK_QUEUE"]["sendBatch"]>>)
     const runtimeEnv = {
       ...env,
       TASK_QUEUE: { sendBatch },
-      WS_DO_WORKER: {
-        fetch: vi.fn(async () => Response.json({ activeUserIds: ["u-fb-coal-0"] })),
-      },
+      WS_DO_WORKER: { fetch: vi.fn(async () => Response.json({ activeUserIds: ["u-fb-coal-0"] })) },
     } as unknown as Env
     const deps = dependencies()
     try {
       const batchCtx = createMobilePushBatchContext({} as never, distinctTasks, undefined, runtimeEnv)
-      await expect(processMobilePush({} as never, runtimeEnv, distinctTasks[0]!, deps, batchCtx)).resolves.toEqual({
-        outcome: "deferred",
-        reason: "desktop_active",
-        delaySeconds: 120,
-      })
+      await expect(processMobilePush({} as never, runtimeEnv, distinctTasks[0]!, deps, batchCtx)).resolves.toEqual(
+        DEFERRED_DESKTOP,
+      )
       // Only task 0's messageId was queried; untouched messageIds 1..4 must not be queried unboundedly
       expect(eligSingleSpy).toHaveBeenCalledTimes(1)
       expect(eligSingleSpy).toHaveBeenCalledWith({} as never, ["u-fb-coal-0"], "m-fb-coal-0")
@@ -1169,18 +1055,8 @@ describe("desktop-active mobile push deferral and suppression", () => {
   })
 
   it("isolates synchronous sendBatch throws per chunk and merges chunk indices for duplicate task refs", async () => {
-    const sharedTask = {
-      version: 1 as const,
-      kind: "mobile-push" as const,
-      messageId: "m-sync-throw",
-      userId: "u-0",
-    }
-    const otherTasks = Array.from({ length: 104 }, (_, i) => ({
-      version: 1 as const,
-      kind: "mobile-push" as const,
-      messageId: "m-sync-throw",
-      userId: `u-${i + 1}`,
-    }))
+    const sharedTask = makePushTask("m-sync-throw", "u-0")
+    const otherTasks = Array.from({ length: 104 }, (_, i) => makePushTask("m-sync-throw", `u-${i + 1}`))
     // 105 unique tasks + duplicate sharedTask ref at index 105 (chunk 1) -> 106 items: chunk 0 (100) + chunk 1 (6)
     const tasks = [sharedTask, ...otherTasks, sharedTask]
     const sendBatch = vi.fn<Env["TASK_QUEUE"]["sendBatch"]>()
@@ -1202,7 +1078,7 @@ describe("desktop-active mobile push deferral and suppression", () => {
         new Map(userIds.map((id) => [id, eligible])),
       ),
       listDevicesForUsers: vi.fn(async (_db: unknown, userIds: readonly string[]) =>
-        new Map(userIds.map((id) => [id, [{ ...defaultDevices[0]!, userId: id, installationId: `inst-${id}` }]])),
+        new Map(userIds.map((id) => [id, oneIosDevice(id)])),
       ),
     }
 

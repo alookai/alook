@@ -18,74 +18,9 @@ import {
   type BotTask,
 } from "@/lib/community/models/bot-task"
 import type { ActiveSessionsSnapshot } from "@/lib/community/rail/active-sessions-model"
+import { createCoalescedTauriInvoker } from "./tauri-coalesced-invoke"
 
-type TauriInvokeFn = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
-
-type TauriLiveStatusWindow = Window & {
-  __TAURI__?: {
-    core?: {
-      invoke?: TauriInvokeFn
-    }
-  }
-}
-
-type PendingLiveStatusUpdate = {
-  viewerUserId: string
-  snapshot: LiveStatusSnapshotV1
-  key: string
-  force: boolean
-}
-
-type InvokeLiveStatusCache = {
-  lastAppliedKey: string | null
-  unsupported: boolean
-  revision: number
-  pending: PendingLiveStatusUpdate | null
-  draining: Promise<void> | null
-}
-
-function createLiveStatusCache(): InvokeLiveStatusCache {
-  return {
-    lastAppliedKey: null,
-    unsupported: false,
-    revision: 0,
-    pending: null,
-    draining: null,
-  }
-}
-
-const invokeCaches = new WeakMap<TauriInvokeFn, InvokeLiveStatusCache>()
-const fallbackCache = createLiveStatusCache()
 const BOT_AVATAR_PATH_RE = /^\/api\/community\/bots\/([A-Za-z0-9_-]{1,128})\/avatar(?:\?v=([1-9]\d*))?$/
-
-function currentInvokeRef(): TauriInvokeFn | null {
-  if (typeof window === "undefined") return null
-  const invoke = (window as TauriLiveStatusWindow).__TAURI__?.core?.invoke
-  return typeof invoke === "function" ? invoke : null
-}
-
-function getCache(): InvokeLiveStatusCache {
-  const invokeRef = currentInvokeRef()
-  if (!invokeRef) return fallbackCache
-  let cache = invokeCaches.get(invokeRef)
-  if (!cache) {
-    cache = createLiveStatusCache()
-    invokeCaches.set(invokeRef, cache)
-  }
-  return cache
-}
-
-function isUnsupportedCommandError(error: unknown): boolean {
-  const message = typeof error === "string"
-    ? error
-    : error instanceof Error
-      ? error.message
-      : ""
-  const lower = message.toLowerCase()
-  return lower.includes("not found")
-    || lower.includes("not allowed")
-    || lower.includes("unknown command")
-}
 
 function normalizeLiveBotAvatarUrl(avatar: string | null | undefined): string | undefined {
   if (!avatar) return undefined
@@ -234,47 +169,24 @@ export function projectForegroundLiveStatusSnapshot(
   })
 }
 
-function startDrain(cache: InvokeLiveStatusCache): Promise<void> {
-  let completed = false
-  const run = (async () => {
-    try {
-      while (cache.pending && !cache.unsupported) {
-        const next = cache.pending
-        cache.pending = null
-        if (!next.force && cache.lastAppliedKey === next.key) {
-          continue
-        }
-        cache.revision += 1
-        const payloadSnapshot: LiveStatusSnapshotV1 = {
-          ...next.snapshot,
-          revision: Math.max(next.snapshot.revision, cache.revision),
-          updatedAtMs: Date.now(),
-        }
-        try {
-          await tauriInvoke("mobile_live_status_sync", {
-            viewerUserId: next.viewerUserId,
-            snapshot: payloadSnapshot,
-          })
-          cache.lastAppliedKey = next.key
-        } catch (error) {
-          if (isUnsupportedCommandError(error)) {
-            cache.unsupported = true
-            cache.pending = null
-            return
-          }
-          cache.lastAppliedKey = null
-        }
-      }
-    } finally {
-      completed = true
-      cache.draining = null
+const enqueueLiveStatusSync = createCoalescedTauriInvoker<
+  { viewerUserId: string; snapshot: LiveStatusSnapshotV1 },
+  { revision: number }
+>({
+  createExtra: () => ({ revision: 0 }),
+  deliver: async (next, state) => {
+    state.revision += 1
+    const payloadSnapshot: LiveStatusSnapshotV1 = {
+      ...next.snapshot,
+      revision: Math.max(next.snapshot.revision, state.revision),
+      updatedAtMs: Date.now(),
     }
-  })()
-  if (!completed) {
-    cache.draining = run
-  }
-  return run
-}
+    await tauriInvoke("mobile_live_status_sync", {
+      viewerUserId: next.viewerUserId,
+      snapshot: payloadSnapshot,
+    })
+  },
+})
 
 export async function syncMobileLiveStatus(
   viewerUserId: string,
@@ -282,18 +194,8 @@ export async function syncMobileLiveStatus(
   options?: { force?: boolean },
 ): Promise<void> {
   if (!isTauri() || !isMobile()) return
-  const cache = getCache()
-  if (cache.unsupported) return
   const key = `${viewerUserId}:${hashLiveStatusSnapshot(snapshot)}`
-  const force = Boolean(options?.force)
-  cache.pending = {
-    viewerUserId,
-    snapshot,
-    key,
-    force: Boolean(cache.pending?.force) || force,
-  }
-  const active = cache.draining ?? startDrain(cache)
-  await active
+  await enqueueLiveStatusSync({ viewerUserId, snapshot }, key, Boolean(options?.force))
 }
 
 export async function clearMobileLiveStatus(viewerUserId = ""): Promise<void> {

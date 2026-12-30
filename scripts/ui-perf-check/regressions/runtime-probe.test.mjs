@@ -33,6 +33,14 @@ import {
   runThreadFirstOpenAndCreateProbe,
 } from '../probes/thread-and-inbox-jump-probes.mjs'
 
+const DEFAULT_SERVER_A = { id: 'srv-a', largeCh: 'ch-large', betaCh: 'ch-beta' }
+const WARM_IFRAME_OK = {
+  disconnectedCount: 0,
+  connectedCount: 0,
+  remountCount: 0,
+  observedPreviewCount: 1,
+}
+
 function makeTraceRecorder(events) {
   return async (_cdp, _page, scenario, fn) => {
     events.push(`trace:start:${scenario}`)
@@ -40,6 +48,11 @@ function makeTraceRecorder(events) {
     events.push(`trace:end:${scenario}`)
     return { result: undefined, analysis: { scenario, metrics: { clsScore: 0 }, hazards: [] } }
   }
+}
+
+async function passThroughTrace(_cdp, _page, scenario, fn) {
+  const result = await fn()
+  return { result, analysis: { scenario, metrics: { clsScore: 0 }, hazards: [] } }
 }
 
 function createFakePage(events, { backCount = 1 } = {}) {
@@ -64,22 +77,124 @@ function createFakePage(events, { backCount = 1 } = {}) {
   }
 }
 
-test('runMobileViewportNavigation completes Back -> betaCh -> Back -> largeCh warmup before tracing and restores desktop viewport', async () => {
-  const events = []
-  const page = createFakePage(events)
-  const coveredSurfaces = new Set()
-  const scenarioTraces = []
-  const dataset = {
-    serverA: { id: 'srv-a', largeCh: 'ch-large', betaCh: 'ch-beta' },
-  }
-
+async function runMobileNav(page, overrides = {}) {
+  const coveredSurfaces = overrides.coveredSurfaces ?? new Set()
+  const scenarioTraces = overrides.scenarioTraces ?? []
   await runMobileViewportNavigation({
     page,
     cdp: {},
     baseUrl: 'http://localhost:3000',
-    dataset,
+    dataset: { serverA: DEFAULT_SERVER_A },
     coveredSurfaces,
     scenarioTraces,
+    waitForPaintedFn: async () => {},
+    settleFramesFn: async () => {},
+    withCdpTraceFn: passThroughTrace,
+    ...overrides,
+  })
+  return { coveredSurfaces, scenarioTraces }
+}
+
+async function runPopoverLeakProbeCase(probeFn, { withType = false } = {}) {
+  const events = []
+  const makeLoc = selector => ({
+    first() { return this },
+    locator(child) { return makeLoc(`${selector} ${child}`) },
+    async count() { return 1 },
+    async isVisible() { return false },
+    async click() { events.push(`click:${selector}`) },
+    async waitFor({ state }) { events.push(`waitFor:${selector}:${state}`) },
+  })
+  const keyboard = { async press(key) { events.push(`press:${key}`) } }
+  if (withType) keyboard.type = async (text) => { events.push(`type:${text}`) }
+  const coveredSurfaces = new Set()
+  const scenarioTraces = []
+  const leakProbes = []
+  let sampleIdx = 0
+  await probeFn({
+    page: { locator: makeLoc, keyboard },
+    cdp: {},
+    coveredSurfaces,
+    scenarioTraces,
+    leakProbes,
+    settleFramesFn: async (_page, n) => { events.push(`settle:${n}`) },
+    withCdpTraceFn: makeTraceRecorder(events),
+    sampleCdpMetricsFn: async () => {
+      sampleIdx += 1
+      return { domNodes: 400, jsEventListeners: 80, jsHeapUsedMb: 20 }
+    },
+  })
+  return { events, coveredSurfaces, scenarioTraces, leakProbes, sampleIdx }
+}
+
+function assertPopoverLeakSummary(res, { surface, scenario, cycleName }) {
+  assert.equal(res.coveredSurfaces.has(surface), true)
+  assert.equal(res.scenarioTraces.length, 1)
+  assert.equal(res.scenarioTraces[0].scenario, scenario)
+  assert.equal(res.sampleIdx, 4)
+  assert.equal(res.leakProbes.length, 1)
+  assert.equal(res.leakProbes[0].cycleName, cycleName)
+  assert.equal(res.leakProbes[0].hazards.length, 0)
+  const start = res.events.indexOf(`trace:start:${scenario}`)
+  const end = res.events.indexOf(`trace:end:${scenario}`)
+  assert.ok(start > 0)
+  return res.events.slice(start + 1, end)
+}
+
+function createChannelProbeEmitter({ includeInboxTrigger = true, onEvaluate } = {}) {
+  const emitter = new EventEmitter()
+  const makeLoc = selector => ({
+    first() { return this },
+    locator(child) { return makeLoc(`${selector} ${child}`) },
+    async count() {
+      if (selector.includes('community-channel-row-')) return 1
+      if (includeInboxTrigger && selector === '[data-testid="community-inbox-trigger"]') return 1
+      return 0
+    },
+    async click() {},
+    async waitFor() {},
+    async isVisible() { return false },
+    async evaluate() { return false },
+    async boundingBox() { return null },
+  })
+  emitter.locator = makeLoc
+  emitter.keyboard = { async press() {} }
+  emitter.mouse = { async move() {}, async click() {}, async wheel() {} }
+  emitter.waitForTimeout = async () => {}
+  emitter.evaluate = async (fn, arg) => {
+    const custom = onEvaluate ? await onEvaluate(fn, arg, emitter) : undefined
+    if (custom !== undefined) return custom
+    if (typeof arg === 'string') {
+      return arg.startsWith('warm-switch-iframe:') ? WARM_IFRAME_OK : 0
+    }
+    if (arg && typeof arg === 'object' && 'observerKey' in arg) return undefined
+    return fn.toString().includes('return null') ? null : []
+  }
+  return emitter
+}
+
+async function runChannelProbesCase(page, withCdpTraceFn = passThroughTrace) {
+  const scenarioTraces = []
+  await runChannelInteractionProbes({
+    page,
+    cdp: {},
+    dataset: { serverA: { ...DEFAULT_SERVER_A, threadAnchorMsgId: null } },
+    coveredSurfaces: new Set(),
+    scenarioTraces,
+    leakProbes: [],
+    settleChannelWarmVisitFn: async () => {},
+    waitForPaintedFn: async () => {},
+    waitForRichPreviewReadyFn: async () => true,
+    settleFramesFn: async () => {},
+    withCdpTraceFn,
+  })
+  return scenarioTraces
+}
+
+test('runMobileViewportNavigation completes Back -> betaCh -> Back -> largeCh warmup before tracing and restores desktop viewport', async () => {
+  const events = []
+  const page = createFakePage(events)
+  const { coveredSurfaces, scenarioTraces } = await runMobileNav(page, {
     waitForPaintedFn: async (_page, channelId, minRows) => { events.push(`waitForPainted:${channelId}:${minRows}`) },
     settleFramesFn: async (_page, frames) => { events.push(`settle:${frames}`) },
     withCdpTraceFn: makeTraceRecorder(events),
@@ -128,18 +243,7 @@ test('runMobileViewportNavigation completes Back -> betaCh -> Back -> largeCh wa
 test('runMobileViewportNavigation restores desktop viewport when Back button is absent', async () => {
   const events = []
   const page = createFakePage(events, { backCount: 0 })
-  const coveredSurfaces = new Set()
-  const scenarioTraces = []
-
-  await runMobileViewportNavigation({
-    page,
-    cdp: {},
-    baseUrl: 'http://localhost:3000',
-    dataset: { serverA: { id: 'srv-a', largeCh: 'ch-large', betaCh: 'ch-beta' } },
-    coveredSurfaces,
-    scenarioTraces,
-    waitForPaintedFn: async () => {},
-    settleFramesFn: async () => {},
+  const { coveredSurfaces, scenarioTraces } = await runMobileNav(page, {
     withCdpTraceFn: async () => {
       throw new Error('should not trace without Back button')
     },
@@ -151,53 +255,12 @@ test('runMobileViewportNavigation restores desktop viewport when Back button is 
 })
 
 test('runQuickSwitcherProbe warms up, traces open/fuzzy/arrow/close, and runs a 4-cycle leak probe', async () => {
-  const events = []
-  const makeLoc = selector => ({
-    first() { return this },
-    locator(child) { return makeLoc(`${selector} ${child}`) },
-    async count() { return 1 },
-    async isVisible() { return false },
-    async click() { events.push(`click:${selector}`) },
-    async waitFor({ state }) { events.push(`waitFor:${selector}:${state}`) },
+  const res = await runPopoverLeakProbeCase(runQuickSwitcherProbe, { withType: true })
+  const traced = assertPopoverLeakSummary(res, {
+    surface: 'quick_switcher',
+    scenario: 'quick_switcher_spotlight',
+    cycleName: 'quick_switcher_open_close',
   })
-  const page = {
-    locator: makeLoc,
-    keyboard: {
-      async type(text) { events.push(`type:${text}`) },
-      async press(key) { events.push(`press:${key}`) },
-    },
-  }
-  const coveredSurfaces = new Set()
-  const scenarioTraces = []
-  const leakProbes = []
-  let sampleIdx = 0
-
-  await runQuickSwitcherProbe({
-    page,
-    cdp: {},
-    coveredSurfaces,
-    scenarioTraces,
-    leakProbes,
-    settleFramesFn: async (_page, n) => { events.push(`settle:${n}`) },
-    withCdpTraceFn: makeTraceRecorder(events),
-    sampleCdpMetricsFn: async () => {
-      sampleIdx += 1
-      return { domNodes: 400, jsEventListeners: 80, jsHeapUsedMb: 20 }
-    },
-  })
-
-  assert.equal(coveredSurfaces.has('quick_switcher'), true)
-  assert.equal(scenarioTraces.length, 1)
-  assert.equal(scenarioTraces[0].scenario, 'quick_switcher_spotlight')
-  assert.equal(sampleIdx, 4)
-  assert.equal(leakProbes.length, 1)
-  assert.equal(leakProbes[0].cycleName, 'quick_switcher_open_close')
-  assert.equal(leakProbes[0].hazards.length, 0)
-
-  const traceStart = events.indexOf('trace:start:quick_switcher_spotlight')
-  const traceEnd = events.indexOf('trace:end:quick_switcher_spotlight')
-  assert.ok(traceStart > 0)
-  const traced = events.slice(traceStart + 1, traceEnd)
   assert.ok(traced.includes('type:prfl'))
   assert.ok(traced.includes('press:ArrowDown'))
   assert.ok(traced.includes('press:ArrowUp'))
@@ -205,101 +268,23 @@ test('runQuickSwitcherProbe warms up, traces open/fuzzy/arrow/close, and runs a 
 })
 
 test('runOfflineMachineAlertProbe warms up, traces open/close, and runs a 4-cycle leak probe', async () => {
-  const events = []
-  const makeLoc = selector => ({
-    first() { return this },
-    async count() { return 1 },
-    async isVisible() { return false },
-    async click() { events.push(`click:${selector}`) },
-    async waitFor({ state }) { events.push(`waitFor:${selector}:${state}`) },
+  const res = await runPopoverLeakProbeCase(runOfflineMachineAlertProbe)
+  const traced = assertPopoverLeakSummary(res, {
+    surface: 'offline_machine_alert',
+    scenario: 'offline_machine_alert_popover',
+    cycleName: 'offline_machine_alert_open_close',
   })
-  const page = {
-    locator: makeLoc,
-    keyboard: {
-      async press(key) { events.push(`press:${key}`) },
-    },
-  }
-  const coveredSurfaces = new Set()
-  const scenarioTraces = []
-  const leakProbes = []
-  let sampleIdx = 0
-
-  await runOfflineMachineAlertProbe({
-    page,
-    cdp: {},
-    coveredSurfaces,
-    scenarioTraces,
-    leakProbes,
-    settleFramesFn: async (_page, n) => { events.push(`settle:${n}`) },
-    withCdpTraceFn: makeTraceRecorder(events),
-    sampleCdpMetricsFn: async () => {
-      sampleIdx += 1
-      return { domNodes: 400, jsEventListeners: 80, jsHeapUsedMb: 20 }
-    },
-  })
-
-  assert.equal(coveredSurfaces.has('offline_machine_alert'), true)
-  assert.equal(scenarioTraces.length, 1)
-  assert.equal(scenarioTraces[0].scenario, 'offline_machine_alert_popover')
-  assert.equal(sampleIdx, 4)
-  assert.equal(leakProbes.length, 1)
-  assert.equal(leakProbes[0].cycleName, 'offline_machine_alert_open_close')
-  assert.equal(leakProbes[0].hazards.length, 0)
-  const traceStart = events.indexOf('trace:start:offline_machine_alert_popover')
-  const traceEnd = events.indexOf('trace:end:offline_machine_alert_popover')
-  assert.ok(traceStart > 0)
-  const traced = events.slice(traceStart + 1, traceEnd)
   assert.ok(traced.includes('click:[data-testid="community-server-rail-offline-machines"]'))
   assert.ok(traced.includes('press:Escape'))
 })
 
 test('runFeedbackPopoverProbe warms up, traces open/type/close, and runs a 4-cycle leak probe', async () => {
-  const events = []
-  const makeLoc = selector => ({
-    first() { return this },
-    locator(child) { return makeLoc(`${selector} ${child}`) },
-    async count() { return 1 },
-    async isVisible() { return false },
-    async click() { events.push(`click:${selector}`) },
-    async waitFor({ state }) { events.push(`waitFor:${selector}:${state}`) },
+  const res = await runPopoverLeakProbeCase(runFeedbackPopoverProbe, { withType: true })
+  const traced = assertPopoverLeakSummary(res, {
+    surface: 'feedback_popover',
+    scenario: 'feedback_popover_toggle',
+    cycleName: 'feedback_popover_open_close',
   })
-  const page = {
-    locator: makeLoc,
-    keyboard: {
-      async type(text) { events.push(`type:${text}`) },
-      async press(key) { events.push(`press:${key}`) },
-    },
-  }
-  const coveredSurfaces = new Set()
-  const scenarioTraces = []
-  const leakProbes = []
-  let sampleIdx = 0
-
-  await runFeedbackPopoverProbe({
-    page,
-    cdp: {},
-    coveredSurfaces,
-    scenarioTraces,
-    leakProbes,
-    settleFramesFn: async (_page, n) => { events.push(`settle:${n}`) },
-    withCdpTraceFn: makeTraceRecorder(events),
-    sampleCdpMetricsFn: async () => {
-      sampleIdx += 1
-      return { domNodes: 400, jsEventListeners: 80, jsHeapUsedMb: 20 }
-    },
-  })
-
-  assert.equal(coveredSurfaces.has('feedback_popover'), true)
-  assert.equal(scenarioTraces.length, 1)
-  assert.equal(scenarioTraces[0].scenario, 'feedback_popover_toggle')
-  assert.equal(sampleIdx, 4)
-  assert.equal(leakProbes.length, 1)
-  assert.equal(leakProbes[0].cycleName, 'feedback_popover_open_close')
-  assert.equal(leakProbes[0].hazards.length, 0)
-  const traceStart = events.indexOf('trace:start:feedback_popover_toggle')
-  const traceEnd = events.indexOf('trace:end:feedback_popover_toggle')
-  assert.ok(traceStart > 0)
-  const traced = events.slice(traceStart + 1, traceEnd)
   assert.ok(traced.includes('click:[data-testid="community-server-rail-feedback"]:visible'))
   assert.ok(traced.includes('type:Crisp rail feel'))
   assert.ok(traced.includes('press:Escape'))
@@ -762,66 +747,27 @@ test('runInboxChannelJumpProbe uses 3-sample timing retry with re-prepared unrea
 test('popover_inbox_toggle aligns inboxFloor with the selected median attempt across withCdpTrace retries', async () => {
   const runInboxToggleRetry = async (attemptSkeletons) => {
     let attemptIdx = -1
-    const emitter = new EventEmitter()
-    const makeLoc = selector => ({
-      first() { return this },
-      locator(child) { return makeLoc(`${selector} ${child}`) },
-      async count() {
-        if (selector.includes('community-channel-row-') || selector === '[data-testid="community-inbox-trigger"]') return 1
-        return 0
-      },
-      async click() {},
-      async waitFor() {},
-      async isVisible() { return false },
-      async evaluate() { return false },
-      async boundingBox() { return null },
-    })
-    emitter.locator = makeLoc
-    emitter.keyboard = { async press() {} }
-    emitter.mouse = { async move() {}, async click() {}, async wheel() {} }
-    emitter.waitForTimeout = async () => {}
-    emitter.evaluate = async (fn, arg) => {
-      if (arg === 'inbox-skeleton') return attemptSkeletons[Math.max(0, attemptIdx)]
-      if (arg === 'inbox-error') return 0
-      if (typeof arg === 'string') {
-        if (arg.startsWith('warm-switch-iframe:')) {
-          return { disconnectedCount: 0, connectedCount: 0, remountCount: 0, observedPreviewCount: 1 }
+    const page = createChannelProbeEmitter({
+      onEvaluate: (fn, arg) => {
+        if (arg === 'inbox-skeleton') return attemptSkeletons[Math.max(0, attemptIdx)]
+        if (arg === 'inbox-error') return 0
+        if (fn.toString().includes('community-inbox-trigger')) {
+          return { firstVisibleMotionMs: 24, messagesPaintedMs: 58 }
         }
-        return 0
-      }
-      if (arg && typeof arg === 'object' && 'observerKey' in arg) return undefined
-      if (fn.toString().includes('community-inbox-trigger')) {
-        return { firstVisibleMotionMs: 24, messagesPaintedMs: 58 }
-      }
-      return fn.toString().includes('return null') ? null : []
-    }
-    const scenarioTraces = []
-    await runChannelInteractionProbes({
-      page: emitter,
-      cdp: {},
-      dataset: { serverA: { id: 'srv-a', betaCh: 'ch-beta', largeCh: 'ch-large', threadAnchorMsgId: null } },
-      coveredSurfaces: new Set(),
-      scenarioTraces,
-      leakProbes: [],
-      settleChannelWarmVisitFn: async () => {},
-      waitForPaintedFn: async () => {},
-      waitForRichPreviewReadyFn: async () => true,
-      settleFramesFn: async () => {},
-      withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
-        if (scenario !== 'popover_inbox_toggle') {
-          const res = await fn()
-          return { result: res, analysis: { scenario, metrics: {}, hazards: [] } }
-        }
-        const results = []
-        for (let i = 0; i < 3; i += 1) {
-          attemptIdx = i
-          results.push(await fn())
-        }
-        // Median attempt is attempt index 1
-        return { result: results[1], analysis: { scenario, metrics: { maxLoafMs: 55 }, hazards: [] } }
+        return undefined
       },
     })
-    return scenarioTraces.find(t => t.scenario === 'popover_inbox_toggle')
+    const traces = await runChannelProbesCase(page, async (_cdp, _page, scenario, fn) => {
+      if (scenario !== 'popover_inbox_toggle') return passThroughTrace(_cdp, _page, scenario, fn)
+      const results = []
+      for (let i = 0; i < 3; i += 1) {
+        attemptIdx = i
+        results.push(await fn())
+      }
+      // Median attempt is attempt index 1
+      return { result: results[1], analysis: { scenario, metrics: { maxLoafMs: 55 }, hazards: [] } }
+    })
+    return traces.find(t => t.scenario === 'popover_inbox_toggle')
   }
 
   // Median attempt 2 is clean; dirty attempt 3 must not overwrite it
@@ -836,97 +782,31 @@ test('popover_inbox_toggle aligns inboxFloor with the selected median attempt ac
 })
 
 test('runChannelInteractionProbes traces cold open before warm toggle and flags cold errors', async () => {
-  const emitter = new EventEmitter()
-  const makeLoc = selector => ({
-    first() { return this },
-    locator(child) { return makeLoc(`${selector} ${child}`) },
-    async count() {
-      if (
-        selector.includes('community-channel-row-')
-        || selector === '[data-testid="community-inbox-trigger"]'
-      ) {
-        return 1
+  const coldErrTraces = await runChannelProbesCase(createChannelProbeEmitter({
+    onEvaluate: (fn, arg) => {
+      if (arg === 'inbox-cold-error') return 1
+      if (fn.toString().includes('community-inbox-trigger')) {
+        return { firstVisibleMotionMs: 42, messagesPaintedMs: 96 }
       }
-      return 0
+      return undefined
     },
-    async click() {},
-    async waitFor() {},
-    async isVisible() { return false },
-    async evaluate() { return false },
-    async boundingBox() { return null },
-  })
-  emitter.locator = makeLoc
-  emitter.keyboard = { async press() {} }
-  emitter.mouse = { async move() {}, async click() {}, async wheel() {} }
-  emitter.waitForTimeout = async () => {}
-  emitter.evaluate = async (fn, arg) => {
-    if (arg === 'inbox-cold-error') return 1
-    if (typeof arg === 'string') {
-      if (arg.startsWith('warm-switch-iframe:')) {
-        return { disconnectedCount: 0, connectedCount: 0, remountCount: 0, observedPreviewCount: 1 }
-      }
-      return 0
-    }
-    if (arg && typeof arg === 'object' && 'observerKey' in arg) return undefined
-    if (fn.toString().includes('community-inbox-trigger')) {
-      return { firstVisibleMotionMs: 42, messagesPaintedMs: 96 }
-    }
-    return fn.toString().includes('return null') ? null : []
-  }
-  const scenarioTraces = []
-  await runChannelInteractionProbes({
-    page: emitter,
-    cdp: {},
-    dataset: { serverA: { id: 'srv-a', betaCh: 'ch-beta', largeCh: 'ch-large', threadAnchorMsgId: null } },
-    coveredSurfaces: new Set(),
-    scenarioTraces,
-    leakProbes: [],
-    settleChannelWarmVisitFn: async () => {},
-    waitForPaintedFn: async () => {},
-    waitForRichPreviewReadyFn: async () => true,
-    settleFramesFn: async () => {},
-    withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
-      const result = await fn()
-      return { result, analysis: { scenario, metrics: {}, hazards: [] } }
-    },
-  })
-  const coldIdx = scenarioTraces.findIndex(t => t.scenario === 'popover_inbox_cold_open')
-  const warmIdx = scenarioTraces.findIndex(t => t.scenario === 'popover_inbox_toggle')
+  }))
+  const coldIdx = coldErrTraces.findIndex(t => t.scenario === 'popover_inbox_cold_open')
+  const warmIdx = coldErrTraces.findIndex(t => t.scenario === 'popover_inbox_toggle')
   assert.ok(coldIdx >= 0 && warmIdx > coldIdx, 'expected popover_inbox_cold_open before popover_inbox_toggle')
   assert.deepEqual(
-    scenarioTraces[coldIdx].hazards.map(h => h.ruleId),
+    coldErrTraces[coldIdx].hazards.map(h => h.ruleId),
     ['runtime-inbox-load-error-flash'],
   )
 
   // Fail-closed: throwing page.evaluate during wall-clock capture must emit missing-timing errors
-  const brokenEmitter = new EventEmitter()
-  brokenEmitter.locator = makeLoc
-  brokenEmitter.keyboard = { async press() {} }
-  brokenEmitter.mouse = { async move() {}, async click() {}, async wheel() {} }
-  brokenEmitter.waitForTimeout = async () => {}
-  brokenEmitter.evaluate = async (fn, arg) => {
-    if (typeof arg === 'string') return 0
-    if (arg && typeof arg === 'object' && 'observerKey' in arg) return undefined
-    if (fn.toString().includes('community-inbox-trigger')) throw new Error('Execution context destroyed')
-    return fn.toString().includes('return null') ? null : []
-  }
-  const brokenTraces = []
-  await runChannelInteractionProbes({
-    page: brokenEmitter,
-    cdp: {},
-    dataset: { serverA: { id: 'srv-a', betaCh: 'ch-beta', largeCh: 'ch-large', threadAnchorMsgId: null } },
-    coveredSurfaces: new Set(),
-    scenarioTraces: brokenTraces,
-    leakProbes: [],
-    settleChannelWarmVisitFn: async () => {},
-    waitForPaintedFn: async () => {},
-    waitForRichPreviewReadyFn: async () => true,
-    settleFramesFn: async () => {},
-    withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
-      const result = await fn()
-      return { result, analysis: { scenario, metrics: {}, hazards: [] } }
+  const brokenTraces = await runChannelProbesCase(createChannelProbeEmitter({
+    onEvaluate: (fn, arg) => {
+      if (typeof arg === 'string') return 0
+      if (fn.toString().includes('community-inbox-trigger')) throw new Error('Execution context destroyed')
+      return undefined
     },
-  })
+  }))
   const brokenToggle = brokenTraces.find(t => t.scenario === 'popover_inbox_toggle')
   assert.deepEqual(
     brokenToggle.hazards.map(h => h.ruleId),
@@ -934,59 +814,23 @@ test('runChannelInteractionProbes traces cold open before warm toggle and flags 
   )
 
   // Real measurements in popover_inbox_cold_open (no hardcoded 0 / [] / [])
-  const coldMeasuredEmitter = new EventEmitter()
-  coldMeasuredEmitter.locator = makeLoc
-  coldMeasuredEmitter.keyboard = { async press() {} }
-  coldMeasuredEmitter.mouse = { async move() {}, async click() {}, async wheel() {} }
-  coldMeasuredEmitter.waitForTimeout = async () => {}
-  coldMeasuredEmitter.evaluate = async (fn, arg) => {
-    if (arg === 'inbox-cold-error') return 0
-    if (arg === 'inbox-cold-skeleton') return INBOX_COLD_OPEN_FLOOR_BUDGET.maxSkeletonFlashes + 1
-    if (typeof arg === 'string') {
-      if (arg.startsWith('warm-switch-iframe:')) {
-        return { disconnectedCount: 0, connectedCount: 0, remountCount: 0, observedPreviewCount: 1 }
+  const coldMeasuredTraces = await runChannelProbesCase(createChannelProbeEmitter({
+    onEvaluate: (fn, arg, emitter) => {
+      if (arg === 'inbox-cold-error') return 0
+      if (arg === 'inbox-cold-skeleton') return INBOX_COLD_OPEN_FLOOR_BUDGET.maxSkeletonFlashes + 1
+      if (fn.toString().includes('community-inbox-trigger')) {
+        const urls = [
+          'http://localhost:3000/api/community/users/me/attention?limit=50',
+          'http://localhost:3000/api/community/channels/ch-beta/messages?entry=1',
+        ]
+        for (const ev of ['request', 'requestfinished']) {
+          for (const url of urls) emitter.emit(ev, { method: () => 'GET', url: () => url })
+        }
+        return { firstVisibleMotionMs: 65, messagesPaintedMs: 140 }
       }
-      return 0
-    }
-    if (arg && typeof arg === 'object' && 'observerKey' in arg) return undefined
-    if (fn.toString().includes('community-inbox-trigger')) {
-      coldMeasuredEmitter.emit('request', {
-        method: () => 'GET',
-        url: () => 'http://localhost:3000/api/community/users/me/attention?limit=50',
-      })
-      coldMeasuredEmitter.emit('request', {
-        method: () => 'GET',
-        url: () => 'http://localhost:3000/api/community/channels/ch-beta/messages?entry=1',
-      })
-      coldMeasuredEmitter.emit('requestfinished', {
-        method: () => 'GET',
-        url: () => 'http://localhost:3000/api/community/users/me/attention?limit=50',
-      })
-      coldMeasuredEmitter.emit('requestfinished', {
-        method: () => 'GET',
-        url: () => 'http://localhost:3000/api/community/channels/ch-beta/messages?entry=1',
-      })
-      return { firstVisibleMotionMs: 65, messagesPaintedMs: 140 }
-    }
-    return fn.toString().includes('return null') ? null : []
-  }
-  const coldMeasuredTraces = []
-  await runChannelInteractionProbes({
-    page: coldMeasuredEmitter,
-    cdp: {},
-    dataset: { serverA: { id: 'srv-a', betaCh: 'ch-beta', largeCh: 'ch-large', threadAnchorMsgId: null } },
-    coveredSurfaces: new Set(),
-    scenarioTraces: coldMeasuredTraces,
-    leakProbes: [],
-    settleChannelWarmVisitFn: async () => {},
-    waitForPaintedFn: async () => {},
-    waitForRichPreviewReadyFn: async () => true,
-    settleFramesFn: async () => {},
-    withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
-      const result = await fn()
-      return { result, analysis: { scenario, metrics: {}, hazards: [] } }
+      return undefined
     },
-  })
+  }))
   const coldMeasured = coldMeasuredTraces.find(t => t.scenario === 'popover_inbox_cold_open')
   assert.equal(coldMeasured.inboxFloor.skeletonCount, INBOX_COLD_OPEN_FLOOR_BUDGET.maxSkeletonFlashes + 1)
   assert.deepEqual(
@@ -1003,46 +847,8 @@ test('runChannelInteractionProbes traces cold open before warm toggle and flags 
   )
 
   // Fail-closed when community-inbox-trigger is absent
-  const missingInboxEmitter = new EventEmitter()
-  missingInboxEmitter.locator = selector => ({
-    first() { return this },
-    locator(child) { return missingInboxEmitter.locator(`${selector} ${child}`) },
-    async count() { return selector.includes('community-channel-row-') ? 1 : 0 },
-    async click() {},
-    async waitFor() {},
-    async isVisible() { return false },
-    async evaluate() { return false },
-    async boundingBox() { return null },
-  })
-  missingInboxEmitter.keyboard = { async press() {} }
-  missingInboxEmitter.mouse = { async move() {}, async click() {}, async wheel() {} }
-  missingInboxEmitter.evaluate = async (fn, arg) => {
-    if (typeof arg === 'string') {
-      if (arg.startsWith('warm-switch-iframe:')) {
-        return { disconnectedCount: 0, connectedCount: 0, remountCount: 0, observedPreviewCount: 1 }
-      }
-      return 0
-    }
-    if (arg && typeof arg === 'object' && 'observerKey' in arg) return undefined
-    return fn.toString().includes('return null') ? null : []
-  }
   await assert.rejects(
-    runChannelInteractionProbes({
-      page: missingInboxEmitter,
-      cdp: {},
-      dataset: { serverA: { id: 'srv-a', betaCh: 'ch-beta', largeCh: 'ch-large', threadAnchorMsgId: null } },
-      coveredSurfaces: new Set(),
-      scenarioTraces: [],
-      leakProbes: [],
-      settleChannelWarmVisitFn: async () => {},
-      waitForPaintedFn: async () => {},
-      waitForRichPreviewReadyFn: async () => true,
-      settleFramesFn: async () => {},
-      withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
-        const result = await fn()
-        return { result, analysis: { scenario, metrics: {}, hazards: [] } }
-      },
-    }),
+    runChannelProbesCase(createChannelProbeEmitter({ includeInboxTrigger: false })),
     /community-inbox-trigger.*fail-closed/,
   )
 })
@@ -1050,45 +856,35 @@ test('runChannelInteractionProbes traces cold open before warm toggle and flags 
 test(
   'runMobileViewportNavigation flags load errors and wall-clock breaches during mobile_inbox_drawer_open',
   async () => {
-  const events = []
-  const page = createFakePage(events)
-  page.evaluate = async (fn, arg) => {
-    if (arg === 'mobile-inbox-error') return 1
-    if (arg === 'mobile-inbox-skeleton') return 0
-    if (arg && typeof arg === 'object' && 'surfaceMode' in arg) {
-      assert.equal(arg.surfaceMode, 'mobile')
-      events.push('install:mobile-inbox-wall-clock')
+  const runMobileDrawerCase = async ({ errorCount, skeletonCount, timing, events = [] }) => {
+    const page = createFakePage(events)
+    page.evaluate = async (fn, arg) => {
+      if (arg === 'mobile-inbox-error') return errorCount
+      if (arg === 'mobile-inbox-skeleton') return skeletonCount
+      if (arg && typeof arg === 'object' && 'surfaceMode' in arg) {
+        assert.equal(arg.surfaceMode, 'mobile')
+        events.push('install:mobile-inbox-wall-clock')
+        return undefined
+      }
+      if (fn.toString().includes('__alookMobileInboxWallClockPromise')) {
+        events.push('read:mobile-inbox-wall-clock')
+        return timing
+      }
       return undefined
     }
-    if (fn.toString().includes('__alookMobileInboxWallClockPromise')) {
-      events.push('read:mobile-inbox-wall-clock')
-      return { firstVisibleMotionMs: 210, messagesPaintedMs: 520 }
-    }
-    return undefined
+    const { scenarioTraces } = await runMobileNav(page)
+    return { events, drawer: scenarioTraces.find(t => t.scenario === 'mobile_inbox_drawer_open') }
   }
-  const scenarioTraces = []
 
-  await runMobileViewportNavigation({
-    page,
-    cdp: {},
-    baseUrl: 'http://localhost:3000',
-    dataset: { serverA: { id: 'srv-a', largeCh: 'ch-large', betaCh: 'ch-beta' } },
-    coveredSurfaces: new Set(),
-    scenarioTraces,
-    waitForPaintedFn: async () => {},
-    settleFramesFn: async () => {},
-    withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
-      const result = await fn()
-      return { result, analysis: { scenario, metrics: { clsScore: 0 }, hazards: [] } }
-    },
+  const { events, drawer: drawerTrace } = await runMobileDrawerCase({
+    errorCount: 1,
+    skeletonCount: 0,
+    timing: { firstVisibleMotionMs: 210, messagesPaintedMs: 520 },
   })
-
   const installIdx = events.indexOf('install:mobile-inbox-wall-clock')
   const clickIdx = events.indexOf('click:[data-testid="community-inbox-trigger"]:visible')
   const readIdx = events.indexOf('read:mobile-inbox-wall-clock')
   assert.ok(installIdx >= 0 && clickIdx > installIdx && readIdx > clickIdx)
-
-  const drawerTrace = scenarioTraces.find(t => t.scenario === 'mobile_inbox_drawer_open')
   assert.ok(drawerTrace, 'expected mobile_inbox_drawer_open trace')
   assert.equal(
     drawerTrace.inboxFloor.budget.maxFirstVisibleMotionMs,
@@ -1106,38 +902,14 @@ test(
   )
 
   // Wall-clock breach + skeleton flash on mobile drawer are flagged
-  const slowPage = createFakePage([])
-  slowPage.evaluate = async (fn, arg) => {
-    if (arg === 'mobile-inbox-error') return 0
-    if (arg === 'mobile-inbox-skeleton') return 1
-    if (arg && typeof arg === 'object' && 'surfaceMode' in arg) {
-      assert.equal(arg.surfaceMode, 'mobile')
-      return undefined
-    }
-    if (fn.toString().includes('__alookMobileInboxWallClockPromise')) {
-      return {
-        firstVisibleMotionMs: MOBILE_INBOX_DRAWER_FLOOR_BUDGET.maxFirstVisibleMotionMs + 50,
-        messagesPaintedMs: MOBILE_INBOX_DRAWER_FLOOR_BUDGET.maxMessagesPaintedMs + 80,
-      }
-    }
-    return undefined
-  }
-  const slowTraces = []
-  await runMobileViewportNavigation({
-    page: slowPage,
-    cdp: {},
-    baseUrl: 'http://localhost:3000',
-    dataset: { serverA: { id: 'srv-a', largeCh: 'ch-large', betaCh: 'ch-beta' } },
-    coveredSurfaces: new Set(),
-    scenarioTraces: slowTraces,
-    waitForPaintedFn: async () => {},
-    settleFramesFn: async () => {},
-    withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
-      const result = await fn()
-      return { result, analysis: { scenario, metrics: { clsScore: 0 }, hazards: [] } }
+  const { drawer: slowDrawer } = await runMobileDrawerCase({
+    errorCount: 0,
+    skeletonCount: 1,
+    timing: {
+      firstVisibleMotionMs: MOBILE_INBOX_DRAWER_FLOOR_BUDGET.maxFirstVisibleMotionMs + 50,
+      messagesPaintedMs: MOBILE_INBOX_DRAWER_FLOOR_BUDGET.maxMessagesPaintedMs + 80,
     },
   })
-  const slowDrawer = slowTraces.find(t => t.scenario === 'mobile_inbox_drawer_open')
   assert.deepEqual(
     slowDrawer.hazards.map(h => h.ruleId),
     [
@@ -1356,18 +1128,23 @@ test('createLiveActiveSessionsFixture connects WS, reports working bot+clone, an
     return emitter
   }
 
-  const fakeClient = {
+  const makeJsonFetch = (machineId, credential) => async () => ({
+    ok: true,
+    async json() { return { machineId, credential } },
+  })
+  const makeClient = (tokenId, machineId, botId) => ({
     async auth() { return { user: { id: 'u1' } } },
     async req(method, path) {
       reqLog.push(`${method} ${path}`)
-      if (path === '/api/community/machines/pair') return { tokenId: 'tok_1' }
+      if (path === '/api/community/machines/pair') return { tokenId }
       if (path === '/api/community/machines?view=list') {
-        return { machines: [{ id: 'm_1', status: 'online' }] }
+        return { machines: [{ id: machineId, status: 'online' }] }
       }
-      if (path === '/api/community/bots') return { bot: { id: 'bot_1' } }
+      if (botId && path === '/api/community/bots') return { bot: { id: botId } }
       return {}
     },
-  }
+  })
+  const fakeClient = makeClient('tok_1', 'm_1', 'bot_1')
 
   const fixture = await createLiveActiveSessionsFixture({
     baseUrl: 'http://localhost:3000',
@@ -1377,10 +1154,7 @@ test('createLiveActiveSessionsFixture connects WS, reports working bot+clone, an
       assert.equal(opts.headers.authorization, 'Bearer cred_1')
       return makeSocket()
     },
-    fetchFn: async () => ({
-      ok: true,
-      async json() { return { machineId: 'm_1', credential: 'cred_1' } },
-    }),
+    fetchFn: makeJsonFetch('m_1', 'cred_1'),
     pollDelayMs: 0,
   })
 
@@ -1417,10 +1191,7 @@ test('createLiveActiveSessionsFixture connects WS, reports working bot+clone, an
   // Fails closed returning null when pairing does not yield tokenId
   const missingPair = await createLiveActiveSessionsFixture({
     baseUrl: 'http://localhost:3000',
-    httpClientFactory: () => ({
-      async auth() {},
-      async req() { return {} },
-    }),
+    httpClientFactory: () => ({ async auth() {}, async req() { return {} } }),
     pollDelayMs: 0,
   })
   assert.equal(missingPair, null)
@@ -1432,10 +1203,7 @@ test('createLiveActiveSessionsFixture connects WS, reports working bot+clone, an
       baseUrl: 'http://localhost:3000',
       httpClientFactory: () => fakeClient,
       webSocketFactory: () => makeSocket({ failOnOpen: true }),
-      fetchFn: async () => ({
-        ok: true,
-        async json() { return { machineId: 'm_err', credential: 'cred_err' } },
-      }),
+      fetchFn: makeJsonFetch('m_err', 'cred_err'),
       pollDelayMs: 0,
     }),
     /ws boom/,
@@ -1446,22 +1214,9 @@ test('createLiveActiveSessionsFixture connects WS, reports working bot+clone, an
   reqLog.length = 0
   const missingBot = await createLiveActiveSessionsFixture({
     baseUrl: 'http://localhost:3000',
-    httpClientFactory: () => ({
-      async auth() { return { user: { id: 'u1' } } },
-      async req(method, path) {
-        reqLog.push(`${method} ${path}`)
-        if (path === '/api/community/machines/pair') return { tokenId: 'tok_2' }
-        if (path === '/api/community/machines?view=list') {
-          return { machines: [{ id: 'm_nobot', status: 'online' }] }
-        }
-        return {}
-      },
-    }),
+    httpClientFactory: () => makeClient('tok_2', 'm_nobot', null),
     webSocketFactory: () => makeSocket(),
-    fetchFn: async () => ({
-      ok: true,
-      async json() { return { machineId: 'm_nobot', credential: 'cred_2' } },
-    }),
+    fetchFn: makeJsonFetch('m_nobot', 'cred_2'),
     pollDelayMs: 0,
   })
   assert.equal(missingBot, null)
@@ -1493,10 +1248,7 @@ test('createLiveActiveSessionsFixture connects WS, reports working bot+clone, an
       },
     }),
     webSocketFactory: () => makeSocket(),
-    fetchFn: async () => ({
-      ok: true,
-      async json() { return { machineId: 'm_old', credential: 'cred_retry' } },
-    }),
+    fetchFn: makeJsonFetch('m_old', 'cred_retry'),
     pollDelayMs: 0,
   })
   assert.equal(quotaFixture.botId, 'bot_retry')
@@ -1596,43 +1348,42 @@ test(
 test(
   'runThemeSwitchProbe toggles Light<->Dark, checks root parity, flags drift, and restores initial theme',
   async () => {
-  const runThemeCase = async ({ initialMode = 'light', brokenDarkAttr = false, settingsCount = 1 } = {}) => {
+  const createThemeState = ({ initialMode = 'light', brokenDarkAttr = false, settingsCount = 1 } = {}) => {
     const events = []
-    let mode = initialMode
-    let settingsOpen = false
+    const state = { mode: initialMode, settingsOpen: false }
     const makeLoc = selector => ({
       first() { return this },
-      async count() {
-        if (selector.includes('community-user-settings-open')) return settingsCount
-        return 1
-      },
-      async isVisible() {
-        if (selector.includes('community-settings-shell')) return settingsOpen
-        return true
-      },
+      async count() { return selector.includes('community-user-settings-open') ? settingsCount : 1 },
+      async isVisible() { return selector.includes('community-settings-shell') ? state.settingsOpen : true },
       async click() {
         events.push(`click:${selector}`)
-        if (selector.includes('community-user-settings-open')) settingsOpen = true
-        else if (selector.includes('community-settings-close')) settingsOpen = false
-        else if (selector.includes('button:has-text("Dark")')) mode = 'dark'
-        else if (selector.includes('button:has-text("Light")')) mode = 'light'
+        if (selector.includes('community-user-settings-open')) state.settingsOpen = true
+        else if (selector.includes('community-settings-close')) state.settingsOpen = false
+        else if (selector.includes('button:has-text("Dark")')) state.mode = 'dark'
+        else if (selector.includes('button:has-text("Light")')) state.mode = 'light'
       },
-      async waitFor({ state }) { events.push(`waitFor:${selector}:${state}`) },
+      async waitFor({ state: waitState }) { events.push(`waitFor:${selector}:${waitState}`) },
     })
     const page = {
       locator: makeLoc,
       async waitForTimeout() {},
       async waitForFunction() {},
       async evaluate() {
+        const attrMode = brokenDarkAttr && state.mode === 'dark' ? 'light' : state.mode
         return {
-          hasDarkClass: mode === 'dark',
-          hasLightClass: mode === 'light',
-          colorMode: brokenDarkAttr && mode === 'dark' ? 'light' : mode,
-          tnMode: brokenDarkAttr && mode === 'dark' ? 'light' : mode,
-          colorScheme: brokenDarkAttr && mode === 'dark' ? 'light' : mode,
+          hasDarkClass: state.mode === 'dark',
+          hasLightClass: state.mode === 'light',
+          colorMode: attrMode,
+          tnMode: attrMode,
+          colorScheme: attrMode,
         }
       },
     }
+    return { page, state, events }
+  }
+
+  const runThemeCase = async (opts = {}) => {
+    const { page, state, events } = createThemeState(opts)
     const coveredSurfaces = new Set()
     const scenarioTraces = []
     await runThemeSwitchProbe({
@@ -1642,17 +1393,17 @@ test(
       scenarioTraces,
       settleFramesFn: async () => {},
       transitionWaitMs: 0,
-      withCdpTraceFn: async (_cdp, _page, scenario, fn, opts) => {
+      withCdpTraceFn: async (_cdp, _page, scenario, fn, traceOpts) => {
         const result = await fn()
-        if (opts?.beforeRetry) {
-          mode = 'dark'
-          await opts.beforeRetry()
-          assert.equal(mode, 'light')
+        if (traceOpts?.beforeRetry) {
+          state.mode = 'dark'
+          await traceOpts.beforeRetry()
+          assert.equal(state.mode, 'light')
         }
         return { result, analysis: { scenario, metrics: { clsScore: 0 }, hazards: [] } }
       },
     })
-    return { coveredSurfaces, scenarioTraces, finalMode: mode, settingsOpen, events }
+    return { coveredSurfaces, scenarioTraces, finalMode: state.mode, settingsOpen: state.settingsOpen, events }
   }
 
   const clean = await runThemeCase({ initialMode: 'light' })
@@ -1679,34 +1430,7 @@ test(
   assert.equal(missingBtn.scenarioTraces.length, 0)
 
   // Bidirectional restore: an error thrown after switching to dark from initial light still restores light & closes
-  let thrownMode = 'light'
-  let thrownSettingsOpen = false
-  const makeThrowLoc = selector => ({
-    first() { return this },
-    async count() { return 1 },
-    async isVisible() { return selector.includes('community-settings-shell') ? thrownSettingsOpen : true },
-    async click() {
-      if (selector.includes('community-user-settings-open')) thrownSettingsOpen = true
-      else if (selector.includes('community-settings-close')) thrownSettingsOpen = false
-      else if (selector.includes('button:has-text("Dark")')) thrownMode = 'dark'
-      else if (selector.includes('button:has-text("Light")')) thrownMode = 'light'
-    },
-    async waitFor() {},
-  })
-  const throwPage = {
-    locator: makeThrowLoc,
-    async waitForTimeout() {},
-    async waitForFunction() {},
-    async evaluate() {
-      return {
-        hasDarkClass: thrownMode === 'dark',
-        hasLightClass: thrownMode === 'light',
-        colorMode: thrownMode,
-        tnMode: thrownMode,
-        colorScheme: thrownMode,
-      }
-    },
-  }
+  const { page: throwPage, state: throwState } = createThemeState({ initialMode: 'light' })
   await assert.rejects(
     () => runThemeSwitchProbe({
       page: throwPage,
@@ -1716,14 +1440,14 @@ test(
       settleFramesFn: async () => {},
       transitionWaitMs: 0,
       withCdpTraceFn: async () => {
-        thrownMode = 'dark'
+        throwState.mode = 'dark'
         throw new Error('simulated mid-trace theme abort')
       },
     }),
     /simulated mid-trace theme abort/,
   )
-  assert.equal(thrownMode, 'light')
-  assert.equal(thrownSettingsOpen, false)
+  assert.equal(throwState.mode, 'light')
+  assert.equal(throwState.settingsOpen, false)
 })
 
 test('installOfflineMachineBackdateRoute handles teardown races fail-closed and closeRuntimeProbeBrowser unroutes before close', async () => {

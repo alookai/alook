@@ -13,16 +13,19 @@ function deferred<T>() {
 
 describe("ws-do router", () => {
   const suite = useRouterSuite()
+  const postPresence = (path: string, body: unknown, env: unknown = suite.env) =>
+    suite.handler.fetch(
+      new Request(`http://localhost${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: typeof body === "string" ? body : JSON.stringify(body),
+      }),
+      env as Parameters<typeof suite.handler.fetch>[1],
+    )
 
   describe("POST /presence/users", () => {
     it("empty ids array short-circuits and performs zero DO fetches", async () => {
-      const req = new Request("http://localhost/presence/users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: [] }),
-      })
-
-      const res = await suite.handler.fetch(req, suite.env as any)
+      const res = await postPresence("/presence/users", { ids: [] })
 
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ online: [], offline: [] })
@@ -39,12 +42,7 @@ describe("ws-do router", () => {
           offlineCount: 0,
           staleCount: 0,
           failureCount: 0,
-          failureCounts: {
-            throw: 0,
-            "non-ok": 0,
-            "invalid-json": 0,
-            "invalid-body": 0,
-          },
+          failureCounts: { throw: 0, "non-ok": 0, "invalid-json": 0, "invalid-body": 0 },
           maxActive: 0,
           batchSize: 40,
           batchCount: 0,
@@ -54,20 +52,14 @@ describe("ws-do router", () => {
     })
 
     it("returns only online ids from mixed responses", async () => {
-      suite.doMock.stubFetch.mockImplementation((req: Request) => {
+      suite.doMock.stubFetch.mockImplementation(() => {
         // Round-robin: we can't tell which id -- rely on call order.
         const idx = suite.doMock.stubFetch.mock.calls.length - 1
         const online = idx % 2 === 0 // u1 online, u2 offline, u3 online
         return Promise.resolve(new Response(JSON.stringify({ online }), { status: 200 }))
       })
 
-      const req = new Request("http://localhost/presence/users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: ["u1", "u2", "u3"] }),
-      })
-
-      const res = await suite.handler.fetch(req, suite.env as any)
+      const res = await postPresence("/presence/users", { ids: ["u1", "u2", "u3"] })
       const body = await res.json() as { online: string[] }
 
       expect(res.status).toBe(200)
@@ -77,13 +69,7 @@ describe("ws-do router", () => {
     it("returns empty online list when all ids are offline", async () => {
       suite.doMock.stubFetch.mockImplementation(async () => Response.json({ online: false }))
 
-      const req = new Request("http://localhost/presence/users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: ["a", "b", "c"] }),
-      })
-
-      const res = await suite.handler.fetch(req, suite.env as any)
+      const res = await postPresence("/presence/users", { ids: ["a", "b", "c"] })
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ online: [], offline: ["a", "b", "c"] })
     })
@@ -91,13 +77,7 @@ describe("ws-do router", () => {
     it("passes ?userId=<id> on every /check-user-online request — the target DO can't recover its own name from ctx (Fix 3)", async () => {
       suite.doMock.stubFetch.mockImplementation(async () => Response.json({ online: true }))
 
-      const req = new Request("http://localhost/presence/users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: ["bot-1", "human-2"] }),
-      })
-
-      await suite.handler.fetch(req, suite.env as any)
+      await postPresence("/presence/users", { ids: ["bot-1", "human-2"] })
 
       const urls = suite.doMock.stubFetch.mock.calls.map(([r]) => (r as Request).url)
       expect(urls).toContain("http://internal/check-user-online?userId=bot-1")
@@ -105,54 +85,24 @@ describe("ws-do router", () => {
     })
 
     it("returns 400 on malformed body — missing ids", async () => {
-      const req = new Request("http://localhost/presence/users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      })
-      const res = await suite.handler.fetch(req, suite.env as any)
-      expect(res.status).toBe(400)
+      expect((await postPresence("/presence/users", {})).status).toBe(400)
     })
 
     it("returns 400 on malformed body — ids is not an array", async () => {
-      const req = new Request("http://localhost/presence/users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: "u1" }),
-      })
-      const res = await suite.handler.fetch(req, suite.env as any)
-      expect(res.status).toBe(400)
+      expect((await postPresence("/presence/users", { ids: "u1" })).status).toBe(400)
     })
 
     it("returns 400 on malformed body — non-string entries", async () => {
-      const req = new Request("http://localhost/presence/users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: ["u1", 42, "u3"] }),
-      })
-      const res = await suite.handler.fetch(req, suite.env as any)
-      expect(res.status).toBe(400)
+      expect((await postPresence("/presence/users", { ids: ["u1", 42, "u3"] })).status).toBe(400)
     })
 
     it("returns 400 on invalid JSON body", async () => {
-      const req = new Request("http://localhost/presence/users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: "not json",
-      })
-      const res = await suite.handler.fetch(req, suite.env as any)
-      expect(res.status).toBe(400)
+      expect((await postPresence("/presence/users", "not json")).status).toBe(400)
     })
 
     it("returns 400 when ids array exceeds cap", async () => {
       const ids = Array.from({ length: 1001 }, (_, i) => `u${i}`)
-      const req = new Request("http://localhost/presence/users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids }),
-      })
-      const res = await suite.handler.fetch(req, suite.env as any)
-      expect(res.status).toBe(400)
+      expect((await postPresence("/presence/users", { ids })).status).toBe(400)
     })
 
     it.each([1, 40, 41, 81, 400])(
@@ -173,11 +123,7 @@ describe("ws-do router", () => {
         })
         const ids = Array.from({ length: targetCount }, (_, index) => `u${index}`)
 
-        const res = await suite.handler.fetch(new Request("http://localhost/presence/users", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ids }),
-        }), suite.env as any)
+        const res = await postPresence("/presence/users", { ids })
 
         expect(res.status).toBe(200)
         await expect(res.json()).resolves.toEqual({ online: [], offline: [...ids].sort() })
@@ -209,11 +155,7 @@ describe("ws-do router", () => {
         return Response.json({ online: uid === "u1" })
       })
 
-      const res = await suite.handler.fetch(new Request("http://localhost/presence/users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: ["u1", "u2", "u1", "u2", "u1"] }),
-      }), suite.env as any)
+      const res = await postPresence("/presence/users", { ids: ["u1", "u2", "u1", "u2", "u1"] })
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ online: ["u1"], offline: ["u2"] })
@@ -243,11 +185,7 @@ describe("ws-do router", () => {
         return Response.json({ online: false })
       })
 
-      const res = await suite.handler.fetch(new Request("http://localhost/presence/users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids }),
-      }), suite.env as any)
+      const res = await postPresence("/presence/users", { ids })
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ online: [], offline: [...ids].sort() })
@@ -288,11 +226,7 @@ describe("ws-do router", () => {
           return Response.json({ online: false })
         })
 
-        const res = await suite.handler.fetch(new Request("http://localhost/presence/users", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ids }),
-        }), suite.env as any)
+        const res = await postPresence("/presence/users", { ids })
 
         expect(res.status).toBe(200)
         const body = await res.json() as { online: string[]; offline: string[] }
@@ -322,12 +256,7 @@ describe("ws-do router", () => {
         return gates.get(userId ?? "")?.promise ?? Promise.reject(new Error("missing gate"))
       })
 
-      const req = new Request("http://localhost/presence/users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: ["u1", "u2", "u3"] }),
-      })
-      const responsePromise = suite.handler.fetch(req, suite.env as any)
+      const responsePromise = postPresence("/presence/users", { ids: ["u1", "u2", "u3"] })
 
       await vi.waitFor(() => expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(3))
       gates.get("u3")?.resolve(Response.json({ online: true }))
@@ -352,21 +281,8 @@ describe("ws-do router", () => {
         return Response.json({ online: true })
       })
 
-      const ids = [
-        "throws",
-        "non-ok",
-        "bad-json",
-        "bad-body",
-        "stale",
-        "offline",
-        "online-1",
-        "online-2",
-      ]
-      const res = await suite.handler.fetch(new Request("http://localhost/presence/users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids }),
-      }), suite.env as any)
+      const ids = ["throws", "non-ok", "bad-json", "bad-body", "stale", "offline", "online-1", "online-2"]
+      const res = await postPresence("/presence/users", { ids })
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ online: ["online-1", "online-2"], offline: ["offline"] })
@@ -384,12 +300,7 @@ describe("ws-do router", () => {
           offlineCount: 1,
           staleCount: 1,
           failureCount: 4,
-          failureCounts: {
-            throw: 1,
-            "non-ok": 1,
-            "invalid-json": 1,
-            "invalid-body": 1,
-          },
+          failureCounts: { throw: 1, "non-ok": 1, "invalid-json": 1, "invalid-body": 1 },
           maxActive: 8,
           batchSize: 40,
           batchCount: 1,
@@ -400,20 +311,9 @@ describe("ws-do router", () => {
         ([message]) => message === "bulk_presence_check_complete",
       )?.[1] as Record<string, unknown>
       expect(Object.keys(completionFields).sort()).toEqual([
-        "batchCount",
-        "batchSize",
-        "botCount",
-        "durationMs",
-        "failureCount",
-        "failureCounts",
-        "humanCount",
-        "maxActive",
-        "offlineCount",
-        "onlineCount",
-        "resultCount",
-        "staleCount",
-        "successCount",
-        "targetCount",
+        "batchCount", "batchSize", "botCount", "durationMs", "failureCount", "failureCounts",
+        "humanCount", "maxActive", "offlineCount", "onlineCount", "resultCount", "staleCount",
+        "successCount", "targetCount",
       ])
     })
   })
@@ -433,11 +333,7 @@ describe("ws-do router", () => {
         Response.json({ ok: true, onlineUserIds: ["u1", "u2", "u1"] }),
       )
 
-      const res = await suite.handler.fetch(new Request("http://localhost/presence/server", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ serverId: "srv-1" }),
-      }), envWithDbSpy as any)
+      const res = await postPresence("/presence/server", { serverId: "srv-1" }, envWithDbSpy)
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ onlineUserIds: ["u1", "u2"] })
@@ -459,51 +355,32 @@ describe("ws-do router", () => {
       ["empty serverId", JSON.stringify({ serverId: "" })],
       ["non-string serverId", JSON.stringify({ serverId: 123 })],
     ])("returns 400 on %s", async (_label, body) => {
-      const res = await suite.handler.fetch(new Request("http://localhost/presence/server", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body,
-      }), suite.env as any)
+      const res = await postPresence("/presence/server", body)
       expect(res.status).toBe(400)
       expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
     })
 
     it("returns 503 when room:server DO fails, returns non-OK, or returns malformed body", async () => {
       suite.doMock.stubFetch.mockRejectedValueOnce(new Error("do down"))
-      expect((await suite.handler.fetch(new Request("http://localhost/presence/server", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ serverId: "srv-1" }),
-      }), suite.env as any)).status).toBe(503)
+      expect((await postPresence("/presence/server", { serverId: "srv-1" })).status).toBe(503)
 
       suite.doMock.stubFetch.mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
-      expect((await suite.handler.fetch(new Request("http://localhost/presence/server", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ serverId: "srv-1" }),
-      }), suite.env as any)).status).toBe(503)
+      expect((await postPresence("/presence/server", { serverId: "srv-1" })).status).toBe(503)
 
       suite.doMock.stubFetch.mockResolvedValueOnce(Response.json({ ok: true, onlineUserIds: [42] }))
-      expect((await suite.handler.fetch(new Request("http://localhost/presence/server", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ serverId: "srv-1" }),
-      }), suite.env as any)).status).toBe(503)
+      expect((await postPresence("/presence/server", { serverId: "srv-1" })).status).toBe(503)
     })
   })
 
   describe("POST /presence/room-change", () => {
-    const fetchPresence = (req: Request) =>
-      suite.handler.fetch(req, suite.env as Parameters<typeof suite.handler.fetch>[1])
-
     it("syncs single and batched user presence updates to deduplicated room:server DOs", async () => {
       suite.doMock.stubFetch.mockResolvedValue(Response.json({ ok: true, notified: 1 }))
 
-      const single = await fetchPresence(new Request("http://localhost/presence/room-change", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ serverIds: ["srv-1", "srv-2", "srv-1"], userId: "bot-1", online: true }),
-      }))
+      const single = await postPresence("/presence/room-change", {
+        serverIds: ["srv-1", "srv-2", "srv-1"],
+        userId: "bot-1",
+        online: true,
+      })
       expect(single.status).toBe(200)
       await expect(single.json()).resolves.toEqual({ ok: true, servers: 2 })
       expect(suite.doMock.idFromName).toHaveBeenCalledWith("room:server:srv-1")
@@ -513,11 +390,11 @@ describe("ws-do router", () => {
       expect(await req1.json()).toEqual({ userId: "bot-1", online: true })
 
       suite.doMock.stubFetch.mockClear()
-      const batch = await fetchPresence(new Request("http://localhost/presence/room-change", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ serverIds: ["srv-1"], userIds: ["bot-1", "bot-2"], online: false }),
-      }))
+      const batch = await postPresence("/presence/room-change", {
+        serverIds: ["srv-1"],
+        userIds: ["bot-1", "bot-2"],
+        online: false,
+      })
       expect(batch.status).toBe(200)
       const [req2] = suite.doMock.stubFetch.mock.calls[0] as [Request]
       expect(await req2.json()).toEqual({ userIds: ["bot-1", "bot-2"], online: false })
@@ -530,11 +407,7 @@ describe("ws-do router", () => {
       ["invalid userId", JSON.stringify({ serverIds: ["srv-1"], userId: "", online: true })],
       ["non-boolean online", JSON.stringify({ serverIds: ["srv-1"], userId: "bot-1", online: "yes" })],
     ])("returns 400 on %s", async (_label, body) => {
-      const res = await fetchPresence(new Request("http://localhost/presence/room-change", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body,
-      }))
+      const res = await postPresence("/presence/room-change", body)
       expect(res.status).toBe(400)
       expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
     })
@@ -544,35 +417,20 @@ describe("ws-do router", () => {
     it("routes owned-bot-runtime to Owner User DO and rejects invalid payloads", async () => {
       const snapshot = { bots: { bot_1: { activityState: "running", workingClones: 2, totalClones: 3 } } }
       suite.doMock.stubFetch.mockResolvedValueOnce(Response.json(snapshot))
-      const res = await suite.handler.fetch(new Request("http://localhost/presence/owned-bot-runtime", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ownerUserId: "u_owner" }),
-      }), suite.env as any)
+      const res = await postPresence("/presence/owned-bot-runtime", { ownerUserId: "u_owner" })
       expect(res.status).toBe(200)
       expect(suite.doMock.idFromName).toHaveBeenCalledWith("user:u_owner")
       await expect(res.json()).resolves.toEqual(snapshot)
 
-      const bad = await suite.handler.fetch(new Request("http://localhost/presence/owned-bot-runtime", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ownerUserId: "" }),
-      }), suite.env as any)
-      expect(bad.status).toBe(400)
+      expect((await postPresence("/presence/owned-bot-runtime", { ownerUserId: "" })).status).toBe(400)
 
       // Mutation path: offline_machine forwards target header + JSON body to Owner User DO.
-      const fetchOwned = (req: Request) =>
-        suite.handler.fetch(req, suite.env as Parameters<typeof suite.handler.fetch>[1])
       suite.doMock.stubFetch.mockClear()
       suite.doMock.stubFetch.mockResolvedValueOnce(Response.json({ sent: 1, changed: true }))
-      const mutRes = await fetchOwned(new Request("http://localhost/presence/owned-bot-runtime", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ownerUserId: "u_owner",
-          mutation: { op: "offline_machine", machineId: "cm_1" },
-        }),
-      }))
+      const mutRes = await postPresence("/presence/owned-bot-runtime", {
+        ownerUserId: "u_owner",
+        mutation: { op: "offline_machine", machineId: "cm_1" },
+      })
       expect(mutRes.status).toBe(200)
       const [mutReq] = suite.doMock.stubFetch.mock.calls[0] as [Request]
       expect(mutReq.url).toBe("http://internal/owned-bot-runtime")
@@ -580,27 +438,18 @@ describe("ws-do router", () => {
       await expect(mutReq.json()).resolves.toEqual({ op: "offline_machine", machineId: "cm_1" })
 
       for (const badBody of [
-        JSON.stringify({ ownerUserId: "u_owner", mutation: { op: "unknown", machineId: "cm_1" } }),
-        JSON.stringify({ ownerUserId: "u_owner", mutation: "bad" }),
-        JSON.stringify([]),
+        { ownerUserId: "u_owner", mutation: { op: "unknown", machineId: "cm_1" } },
+        { ownerUserId: "u_owner", mutation: "bad" },
+        [],
       ]) {
-        const badMut = await fetchOwned(new Request("http://localhost/presence/owned-bot-runtime", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: badBody,
-        }))
-        expect(badMut.status).toBe(400)
+        expect((await postPresence("/presence/owned-bot-runtime", badBody)).status).toBe(400)
       }
     })
   })
 
   describe("POST /presence/desktop-active", () => {
     it("short-circuits empty ids with zero DO fetches", async () => {
-      const res = await suite.handler.fetch(new Request("http://localhost/presence/desktop-active", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: [] }),
-      }), suite.env as any)
+      const res = await postPresence("/presence/desktop-active", { ids: [] })
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ activeUserIds: [] })
@@ -614,11 +463,7 @@ describe("ws-do router", () => {
         return Response.json({ active: uid === "u3" || uid === "u1" })
       })
 
-      const res = await suite.handler.fetch(new Request("http://localhost/presence/desktop-active", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: ["u3", "u2", "u1", "u3"] }),
-      }), suite.env as any)
+      const res = await postPresence("/presence/desktop-active", { ids: ["u3", "u2", "u1", "u3"] })
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ activeUserIds: ["u1", "u3"] })
@@ -638,11 +483,7 @@ describe("ws-do router", () => {
       ["oversized userId target", JSON.stringify({ ids: ["u1", "u".repeat(300)] })],
       ["too many ids", JSON.stringify({ ids: Array.from({ length: 201 }, (_, i) => `u${i}`) })],
     ])("returns 400 on %s", async (_label, body) => {
-      const res = await suite.handler.fetch(new Request("http://localhost/presence/desktop-active", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body,
-      }), suite.env as any)
+      const res = await postPresence("/presence/desktop-active", body)
       expect(res.status).toBe(400)
       expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
     })
@@ -657,11 +498,9 @@ describe("ws-do router", () => {
         return Response.json({ active: "yes" })
       })
 
-      const res = await suite.handler.fetch(new Request("http://localhost/presence/desktop-active", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: ["u-active", "u-throw", "u-503", "u-bad-json", "u-bad-body"] }),
-      }), suite.env as any)
+      const res = await postPresence("/presence/desktop-active", {
+        ids: ["u-active", "u-throw", "u-503", "u-bad-json", "u-bad-body"],
+      })
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ activeUserIds: ["u-active"] })
@@ -680,11 +519,7 @@ describe("ws-do router", () => {
       })
 
       const ids = Array.from({ length: 85 }, (_, i) => `u${i}`)
-      const res = await suite.handler.fetch(new Request("http://localhost/presence/desktop-active", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids }),
-      }), suite.env as any)
+      const res = await postPresence("/presence/desktop-active", { ids })
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ activeUserIds: [] })

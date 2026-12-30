@@ -1,6 +1,6 @@
 import type { BotImFeishuRegion } from "@alook/shared"
 import type { ApiEnv } from "../../types"
-import { feishuApiBase, getFeishuTenantAccessToken } from "../bot-external-send"
+import { withFeishuTenantToken } from "../bot-external-send"
 import {
   base64ToBytes,
   bytesToHex,
@@ -210,40 +210,6 @@ export function parseFeishuInboundEvent(
       },
     },
   }
-}
-
-async function withFeishuTenantToken<T>(
-  env: Pick<ApiEnv, "CACHE_KV">,
-  triggerId: string,
-  region: BotImFeishuRegion,
-  appId: string,
-  appSecret: string,
-  fetchImpl: typeof fetch,
-  fallbackError: string,
-  unreachableError: string,
-  run: (base: string, token: string) => Promise<({ ok: true } & T) | { ok: false; error: string; tokenExpired?: boolean }>,
-): Promise<({ ok: true } & T) | { ok: false; error: string }> {
-  const base = feishuApiBase(region)
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const tokenResult = await getFeishuTenantAccessToken(
-      env,
-      triggerId,
-      region,
-      appId,
-      appSecret,
-      fetchImpl,
-      attempt > 0,
-    )
-    if (!tokenResult.ok) return tokenResult
-    try {
-      const result = await run(base, tokenResult.token)
-      if (!result.ok && attempt === 0 && result.tokenExpired) continue
-      return result.ok ? result : { ok: false, error: result.error }
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : unreachableError }
-    }
-  }
-  return { ok: false, error: fallbackError }
 }
 
 export async function downloadFeishuMedia(

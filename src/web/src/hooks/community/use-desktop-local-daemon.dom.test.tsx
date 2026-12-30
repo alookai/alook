@@ -448,6 +448,105 @@ function makeListenResult(phase: string, overrides: Record<string, unknown> = {}
   return { registrationId, snapshot: makeBootSnapshot(phase, overrides) }
 }
 
+const makeMachineNotFoundError = () =>
+  new CommunityApiError({ code: "not_found", message: "Machine not found", retryable: false }, 404)
+
+function expectDiscoveryUnknownReport(
+  probeReason: string,
+  stallStage: string,
+  recoveryAttempt?: number,
+) {
+  expect(mocks.reportClientError).toHaveBeenCalledWith(
+    `Desktop local discovery unknown (${probeReason})`,
+    expect.objectContaining({
+      kind: "native_boot_failed",
+      code: "discovery_unknown",
+      state: expect.objectContaining({
+        probeReason,
+        stallStage,
+        ...(recoveryAttempt !== undefined ? { recoveryAttempt } : {}),
+      }),
+    }),
+  )
+}
+
+async function withRealCollectorBeacon(
+  fn: (ctx: {
+    capturedBatches: Array<{ events: Array<Record<string, unknown>> }>
+    sendBeaconSpy: ReturnType<typeof vi.fn>
+    resetCollectorCase: (opts?: Parameters<typeof resetBootCase>[0]) => void
+    waitForBatchCount: (expected: number) => Promise<Array<Record<string, unknown>>>
+    assertAllBatchesValid: () => void
+  }) => Promise<void>,
+) {
+  const realCollector = await vi.importActual<typeof import("@alook/shared/client-errors/collector")>(
+    "@alook/shared/client-errors/collector",
+  )
+  const origPath = `${window.location.pathname}${window.location.search}${window.location.hash}`
+  const origSendBeacon = navigator.sendBeacon
+  const origRuntime = (window as Window & { __ALOOK_NATIVE_RUNTIME__?: unknown }).__ALOOK_NATIVE_RUNTIME__
+  const capturedBatches: Array<{ events: Array<Record<string, unknown>> }> = []
+  const sendBeaconSpy = vi.fn((_url: string, data?: BodyInit | null) => {
+    if (data instanceof Blob) {
+      void data.text().then((txt) => {
+        capturedBatches.push(JSON.parse(txt) as { events: Array<Record<string, unknown>> })
+      })
+    }
+    return true
+  })
+
+  window.history.replaceState(null, "", "/c")
+  Object.defineProperty(window, "__ALOOK_NATIVE_RUNTIME__", {
+    configurable: true,
+    writable: true,
+    value: { platform: "macos", appVersion: "0.1.120" },
+  })
+  Object.defineProperty(navigator, "sendBeacon", {
+    configurable: true,
+    writable: true,
+    value: sendBeaconSpy,
+  })
+  mocks.reportClientError.mockImplementation(
+    (error: unknown, options?: Parameters<typeof realCollector.reportClientError>[1]) =>
+      realCollector.reportClientError(error, options),
+  )
+
+  const resetCollectorCase = (opts?: Parameters<typeof resetBootCase>[0]) => {
+    resetBootCase({ resetTauri: true, bridgeUnavailable: true, ...opts })
+    resetClientErrorTelemetryForTests()
+    capturedBatches.length = 0
+    sendBeaconSpy.mockClear()
+  }
+  const waitForBatchCount = async (expected: number) => {
+    await waitFor(() => expect(capturedBatches.length).toBeGreaterThanOrEqual(expected))
+    return capturedBatches.flatMap((batch) => batch.events)
+  }
+  const assertAllBatchesValid = () => {
+    for (const batch of capturedBatches) {
+      expect(parseApiClientErrorBatch(batch).ok, JSON.stringify(batch)).toBe(true)
+    }
+  }
+
+  try {
+    await fn({ capturedBatches, sendBeaconSpy, resetCollectorCase, waitForBatchCount, assertAllBatchesValid })
+  } finally {
+    setOnline(true)
+    mocks.reportClientError.mockReset()
+    resetClientErrorTelemetryForTests()
+    window.history.replaceState(null, "", origPath)
+    Object.defineProperty(window, "__ALOOK_NATIVE_RUNTIME__", {
+      configurable: true,
+      writable: true,
+      value: origRuntime,
+    })
+    Object.defineProperty(navigator, "sendBeacon", {
+      configurable: true,
+      writable: true,
+      value: origSendBeacon,
+    })
+  }
+}
+
 function makeNotFoundError(message = "machine not found", path?: string) {
   return new CommunityApiError(
     { code: "not_found", message, retryable: false },
@@ -2849,55 +2948,15 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
   })
 
   it("separates entry-time probeReason from click-time online via real collector.ts and resets across retries", async () => {
-    const realCollector = await vi.importActual<typeof import("@alook/shared/client-errors/collector")>(
-      "@alook/shared/client-errors/collector",
-    )
-    const origPath = `${window.location.pathname}${window.location.search}${window.location.hash}`
-    const origSendBeacon = navigator.sendBeacon
-    const origRuntime = (window as Window & { __ALOOK_NATIVE_RUNTIME__?: unknown }).__ALOOK_NATIVE_RUNTIME__
-    const capturedBatches: Array<{ events: Array<Record<string, unknown>> }> = []
-    const sendBeaconSpy = vi.fn((_url: string, data?: BodyInit | null) => {
-      if (data instanceof Blob) {
-        void data.text().then((txt) => {
-          capturedBatches.push(JSON.parse(txt) as { events: Array<Record<string, unknown>> })
-        })
-      }
-      return true
-    })
-
-    window.history.replaceState(null, "", "/c")
-    Object.defineProperty(window, "__ALOOK_NATIVE_RUNTIME__", {
-      configurable: true,
-      writable: true,
-      value: { platform: "macos", appVersion: "0.1.120" },
-    })
-    Object.defineProperty(navigator, "sendBeacon", {
-      configurable: true,
-      writable: true,
-      value: sendBeaconSpy,
-    })
-    mocks.reportClientError.mockImplementation((...args: unknown[]) =>
-      realCollector.reportClientError(args[0], args[1] as Parameters<typeof realCollector.reportClientError>[1]),
-    )
-
-    const waitForBatchCount = async (expected: number) => {
-      await waitFor(() => expect(capturedBatches.length).toBeGreaterThanOrEqual(expected))
-      return capturedBatches.flatMap((b) => b.events)
-    }
-
-    const assertAllBatchesValidOnLiveApi = () => {
-      for (const batch of capturedBatches) {
-        const parsed = parseApiClientErrorBatch(batch)
-        expect(parsed.ok, JSON.stringify(batch)).toBe(true)
-      }
-    }
-
-    try {
+    await withRealCollectorBeacon(async ({
+      sendBeaconSpy,
+      resetCollectorCase,
+      waitForBatchCount,
+      assertAllBatchesValid,
+    }) => {
       // 1) Local offline entry -> 0 native_boot_failed; come back online -> click Retry ->
       // ui_retry records entry-time probeReason="offline" + click-time online=true.
-      resetBootCase({ resetTauri: true, bridgeUnavailable: true })
-      resetClientErrorTelemetryForTests()
-      capturedBatches.length = 0
+      resetCollectorCase()
       setOnline(false)
       mockTauri({
         daemon_local_machines: { status: "unknown", reason: "daemons_dir_unreadable" },
@@ -2920,13 +2979,10 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
         }),
       })
       expect((events1[0]?.state as Record<string, unknown>)?.ipcFailureReason).toBeUndefined()
-      assertAllBatchesValidOnLiveApi()
+      assertAllBatchesValid()
 
       // 2) Local offline entry retried while STILL offline -> probeReason="offline", online=false.
-      resetBootCase({ resetTauri: true, bridgeUnavailable: true })
-      resetClientErrorTelemetryForTests()
-      capturedBatches.length = 0
-      sendBeaconSpy.mockClear()
+      resetCollectorCase()
       setOnline(false)
       mockTauri({ daemon_local_machines: [] })
       await expectBoot({ blocking: true, phase: "error", offline: true })
@@ -2943,14 +2999,11 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
           online: false,
         }),
       })
-      assertAllBatchesValidOnLiveApi()
+      assertAllBatchesValid()
 
       // 3) Native Rust phase="error" entered offline -> 0 Web native_boot_failed; flip online ->
       // ui_retry records probeReason="offline", stallStage="native_boot", online=true.
-      resetBootCase({ resetTauri: true, bridgeUnavailable: true })
-      resetClientErrorTelemetryForTests()
-      capturedBatches.length = 0
-      sendBeaconSpy.mockClear()
+      resetCollectorCase()
       setOnline(false)
       mockTauri({
         desktop_runtime_boot_listen: {
@@ -2975,14 +3028,11 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
           online: true,
         }),
       })
-      assertAllBatchesValidOnLiveApi()
+      assertAllBatchesValid()
 
       // 4) Non-offline discovery_unknown entered online -> emits native_boot_failed; go offline ->
       // ui_retry preserves entry-time probeReason & stallStage with click-time online=false.
-      resetBootCase({ resetTauri: true, bridgeUnavailable: true })
-      resetClientErrorTelemetryForTests()
-      capturedBatches.length = 0
-      sendBeaconSpy.mockClear()
+      resetCollectorCase()
       setOnline(true)
       mockTauri({
         daemon_local_machines: { status: "unknown", reason: "daemons_dir_entry_read_failed" },
@@ -3011,13 +3061,10 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
           online: false,
         }),
       })
-      assertAllBatchesValidOnLiveApi()
+      assertAllBatchesValid()
 
       // 5) Offline local-only bridge_unavailable: silent on entry, keeps bridge_unavailable on ui_retry.
-      resetBootCase({ resetTauri: true, bridgeUnavailable: true })
-      resetClientErrorTelemetryForTests()
-      capturedBatches.length = 0
-      sendBeaconSpy.mockClear()
+      resetCollectorCase()
       setOnline(false)
       mockTauri({ daemon_local_machines: [makeLocalRecord({ running: true })] })
       await expectBoot(
@@ -3038,14 +3085,11 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
           online: true,
         }),
       })
-      assertAllBatchesValidOnLiveApi()
+      assertAllBatchesValid()
 
       // 6) Post-ready machine_busy + Retry attaches busyReason on ui_retry with ipcFailureReason omitted;
       // switching accounts clears prior blocking context cleanly.
-      resetBootCase({ resetTauri: true, bridgeUnavailable: true })
-      resetClientErrorTelemetryForTests()
-      capturedBatches.length = 0
-      sendBeaconSpy.mockClear()
+      resetCollectorCase()
       setOnline(true)
       mockTauri({
         daemon_local_machines: [makeLocalRecord({ busy: true, busyReason: "replace_lock" })],
@@ -3076,10 +3120,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       await waitForBootState({ blocking: false, outcome: "connected", detail: "cm_bob000001" })
 
       // 7) Offline during busy_recheck rediscovery -> silent entry, ui_retry reports offline@busy_recheck.
-      resetBootCase({ resetTauri: true, bridgeUnavailable: true })
-      resetClientErrorTelemetryForTests()
-      capturedBatches.length = 0
-      sendBeaconSpy.mockClear()
+      resetCollectorCase()
       setOnline(true)
       mocks.syncedAccount.current = { userId: "u_alice", authGeneration: 7 }
       let busyCalls = 0
@@ -3106,15 +3147,10 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       })
 
       // 8) Post-rotated cleanup rediscovery offline -> offline@deleted_cleanup; incompatible_shell -> unblock.
-      resetBootCase({ resetApi: true, resetTauri: true, bridgeUnavailable: true })
-      resetClientErrorTelemetryForTests()
-      capturedBatches.length = 0
-      sendBeaconSpy.mockClear()
+      resetCollectorCase({ resetApi: true })
       setOnline(true)
       mocks.onlineAccount.current = true
-      mocks.apiFetch.mockRejectedValueOnce(
-        new CommunityApiError({ code: "not_found", message: "Machine not found", retryable: false }, 404),
-      )
+      mocks.apiFetch.mockRejectedValueOnce(makeMachineNotFoundError())
       let cleanupOfflineCalls = 0
       mockTauri({
         daemon_local_machines: () => {
@@ -3142,9 +3178,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       resetBootCase({ resetApi: true, resetTauri: true, bridgeUnavailable: true })
       setOnline(true)
       mocks.onlineAccount.current = true
-      mocks.apiFetch.mockRejectedValueOnce(
-        new CommunityApiError({ code: "not_found", message: "Machine not found", retryable: false }, 404),
-      )
+      mocks.apiFetch.mockRejectedValueOnce(makeMachineNotFoundError())
       let cleanupCompatCalls = 0
       mockTauri({
         daemon_local_machines: () =>
@@ -3156,10 +3190,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       await expectBoot({ blocking: false, outcome: "incompatible_shell" })
 
       // 9) pair_failed online -> pair_submit_failed@auto_pair; pair_failed offline -> offline@auto_pair.
-      resetBootCase({ resetApi: true, resetTauri: true, bridgeUnavailable: true })
-      resetClientErrorTelemetryForTests()
-      capturedBatches.length = 0
-      sendBeaconSpy.mockClear()
+      resetCollectorCase({ resetApi: true })
       setOnline(true)
       mocks.onlineAccount.current = true
       mocks.apiFetch.mockResolvedValueOnce(pairTokenResponse("p"))
@@ -3180,10 +3211,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
         }),
       })
 
-      resetBootCase({ resetApi: true, resetTauri: true, bridgeUnavailable: true })
-      resetClientErrorTelemetryForTests()
-      capturedBatches.length = 0
-      sendBeaconSpy.mockClear()
+      resetCollectorCase({ resetApi: true })
       setOnline(true)
       mocks.onlineAccount.current = true
       mocks.apiFetch.mockResolvedValueOnce(pairTokenResponse("q"))
@@ -3208,22 +3236,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       })
       expect(parseApiClientErrorBatch({ events: [events9[1]] }).ok).toBe(true)
       expect(parseApiClientErrorBatch({ events: [events10[1]] }).ok).toBe(true)
-    } finally {
-      setOnline(true)
-      mocks.reportClientError.mockReset()
-      resetClientErrorTelemetryForTests()
-      window.history.replaceState(null, "", origPath)
-      Object.defineProperty(window, "__ALOOK_NATIVE_RUNTIME__", {
-        configurable: true,
-        writable: true,
-        value: origRuntime,
-      })
-      Object.defineProperty(navigator, "sendBeacon", {
-        configurable: true,
-        writable: true,
-        value: origSendBeacon,
-      })
-    }
+    })
   })
 
   it(
@@ -3302,18 +3315,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       await flushMicrotasks()
       expect(screen.getByTestId("connection-outcome").textContent).toBe("discovery_unknown")
       expect(mocks.refreshLocalBridgeStatus).toHaveBeenCalledTimes(2)
-      expect(mocks.reportClientError).toHaveBeenCalledWith(
-        "Desktop local discovery unknown (bridge_owner_mismatch)",
-        expect.objectContaining({
-          kind: "native_boot_failed",
-          code: "discovery_unknown",
-          state: expect.objectContaining({
-            probeReason: "bridge_owner_mismatch",
-            stallStage: "bridge_verify",
-            recoveryAttempt: 0,
-          }),
-        }),
-      )
+      expectDiscoveryUnknownReport("bridge_owner_mismatch", "bridge_verify", 0)
       await advanceTimers(5_000)
       expect(mocks.refreshLocalBridgeStatus).toHaveBeenCalledTimes(2)
 
@@ -3328,16 +3330,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       await flushMicrotasks()
       expect(screen.getByTestId("connection-outcome").textContent).toBe("discovery_unknown")
       expect(mocks.refreshLocalBridgeStatus).toHaveBeenCalledTimes(2)
-      expect(mocks.reportClientError).toHaveBeenCalledWith(
-        "Desktop local discovery unknown (bridge_owner_mismatch)",
-        expect.objectContaining({
-          state: expect.objectContaining({
-            probeReason: "bridge_owner_mismatch",
-            stallStage: "bridge_verify",
-            recoveryAttempt: 0,
-          }),
-        }),
-      )
+      expectDiscoveryUnknownReport("bridge_owner_mismatch", "bridge_verify", 0)
 
       // 3) Same-owner machine mismatch -> 0 retries, probeReason=bridge_machine_mismatch
       resetBootCase({ resetTauri: true, clearReports: true, bridgeUnavailable: true })
@@ -3350,18 +3343,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       await flushMicrotasks()
       expect(screen.getByTestId("connection-outcome").textContent).toBe("discovery_unknown")
       expect(mocks.refreshLocalBridgeStatus).toHaveBeenCalledTimes(2)
-      expect(mocks.reportClientError).toHaveBeenCalledWith(
-        "Desktop local discovery unknown (bridge_machine_mismatch)",
-        expect.objectContaining({
-          kind: "native_boot_failed",
-          code: "discovery_unknown",
-          state: expect.objectContaining({
-            probeReason: "bridge_machine_mismatch",
-            stallStage: "bridge_verify",
-            recoveryAttempt: 0,
-          }),
-        }),
-      )
+      expectDiscoveryUnknownReport("bridge_machine_mismatch", "bridge_verify", 0)
 
       // 4) Mid-retry owner mismatch stops immediately on retry 1 (never runs retry 2)
       resetBootCase({ resetTauri: true, clearReports: true, bridgeUnavailable: true })
@@ -3376,16 +3358,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       await advanceTimers(500)
       expect(screen.getByTestId("connection-outcome").textContent).toBe("discovery_unknown")
       expect(mocks.refreshLocalBridgeStatus).toHaveBeenCalledTimes(3)
-      expect(mocks.reportClientError).toHaveBeenCalledWith(
-        "Desktop local discovery unknown (bridge_owner_mismatch)",
-        expect.objectContaining({
-          state: expect.objectContaining({
-            probeReason: "bridge_owner_mismatch",
-            stallStage: "bridge_verify",
-            recoveryAttempt: 1,
-          }),
-        }),
-      )
+      expectDiscoveryUnknownReport("bridge_owner_mismatch", "bridge_verify", 1)
       await advanceTimers(5_000)
       expect(mocks.refreshLocalBridgeStatus).toHaveBeenCalledTimes(3)
     })
@@ -3412,18 +3385,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       await advanceTimers(1_000)
       expect(screen.getByTestId("connection-outcome").textContent).toBe("discovery_unknown")
       expect(mocks.refreshLocalBridgeStatus).toHaveBeenCalledTimes(4)
-      expect(mocks.reportClientError).toHaveBeenCalledWith(
-        "Desktop local discovery unknown (bridge_refresh_error)",
-        expect.objectContaining({
-          kind: "native_boot_failed",
-          code: "discovery_unknown",
-          state: expect.objectContaining({
-            probeReason: "bridge_refresh_error",
-            stallStage: "bridge_verify",
-            recoveryAttempt: 2,
-          }),
-        }),
-      )
+      expectDiscoveryUnknownReport("bridge_refresh_error", "bridge_verify", 2)
 
       // 2) Swallowed IPC error surfaced via getLastLocalBridgeRefreshError() -> bridge_refresh_error
       resetBootCase({ resetTauri: true, clearReports: true, bridgeUnavailable: true })
@@ -3437,16 +3399,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       await flushMicrotasks()
       await advanceTimers(1_500)
       expect(screen.getByTestId("connection-outcome").textContent).toBe("discovery_unknown")
-      expect(mocks.reportClientError).toHaveBeenCalledWith(
-        "Desktop local discovery unknown (bridge_refresh_error)",
-        expect.objectContaining({
-          state: expect.objectContaining({
-            probeReason: "bridge_refresh_error",
-            stallStage: "bridge_verify",
-            recoveryAttempt: 2,
-          }),
-        }),
-      )
+      expectDiscoveryUnknownReport("bridge_refresh_error", "bridge_verify", 2)
 
       // 3) Outdated native bridge (flag or thrown outdated error) -> incompatible_shell with 0 retries
       resetBootCase({ resetTauri: true, clearReports: true, bridgeUnavailable: true })
@@ -3511,15 +3464,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       await flushMicrotasks()
       await advanceTimers(500)
       expect(screen.getByTestId("connection-outcome").textContent).toBe("discovery_unknown")
-      expect(mocks.reportClientError).toHaveBeenCalledWith(
-        "Desktop local discovery unknown (daemons_dir_unreadable)",
-        expect.objectContaining({
-          state: expect.objectContaining({
-            probeReason: "daemons_dir_unreadable",
-            stallStage: "bridge_verify",
-          }),
-        }),
-      )
+      expectDiscoveryUnknownReport("daemons_dir_unreadable", "bridge_verify")
 
       resetBootCase({ resetTauri: true, clearReports: true, bridgeUnavailable: true })
       setOnline(false)
@@ -3653,66 +3598,15 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       await flushMicrotasks()
       expect(screen.getByTestId("connection-outcome").textContent).toBe("discovery_unknown")
       expect(mocks.refreshLocalBridgeStatus).toHaveBeenCalledTimes(2)
-      expect(mocks.reportClientError).toHaveBeenCalledWith(
-        "Desktop local discovery unknown (bridge_owner_mismatch)",
-        expect.objectContaining({
-          state: expect.objectContaining({
-            probeReason: "bridge_owner_mismatch",
-            stallStage: "start_local",
-            recoveryAttempt: 0,
-          }),
-        }),
-      )
+      expectDiscoveryUnknownReport("bridge_owner_mismatch", "start_local", 0)
     })
   })
 
   it(
     "bridge_verify: pipes all 4 bridge_verify probeReasons through real collector.ts and parseApiClientErrorBatch",
     async () => {
-    const realCollector = await vi.importActual<typeof import("@alook/shared/client-errors/collector")>(
-      "@alook/shared/client-errors/collector",
-    )
-    const origPath = `${window.location.pathname}${window.location.search}${window.location.hash}`
-    const origSendBeacon = navigator.sendBeacon
-    const origRuntime = (window as Window & { __ALOOK_NATIVE_RUNTIME__?: unknown }).__ALOOK_NATIVE_RUNTIME__
-    const capturedBatches: Array<{ events: Array<Record<string, unknown>> }> = []
-    const sendBeaconSpy = vi.fn((_url: string, data?: BodyInit | null) => {
-      if (data instanceof Blob) {
-        void data.text().then((txt) => {
-          capturedBatches.push(JSON.parse(txt) as { events: Array<Record<string, unknown>> })
-        })
-      }
-      return true
-    })
-
-    window.history.replaceState(null, "", "/c")
-    Object.defineProperty(window, "__ALOOK_NATIVE_RUNTIME__", {
-      configurable: true,
-      writable: true,
-      value: { platform: "macos", appVersion: "0.1.120" },
-    })
-    Object.defineProperty(navigator, "sendBeacon", {
-      configurable: true,
-      writable: true,
-      value: sendBeaconSpy,
-    })
-    mocks.reportClientError.mockImplementation(
-      (error: unknown, options?: Parameters<typeof realCollector.reportClientError>[1]) =>
-        realCollector.reportClientError(error, options),
-    )
-
-    const waitForBatchCount = async (count: number) => {
-      await waitFor(() => {
-        expect(capturedBatches.length).toBeGreaterThanOrEqual(count)
-      })
-      return capturedBatches.flatMap((batch) => batch.events)
-    }
-
     const cases: Array<{ reason: string; setup: () => void }> = [
-      {
-        reason: "bridge_unavailable",
-        setup: () => mockBridgeUnavailable(),
-      },
+      { reason: "bridge_unavailable", setup: () => mockBridgeUnavailable() },
       {
         reason: "bridge_refresh_error",
         setup: () => {
@@ -3742,13 +3636,15 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       },
     ]
 
-    try {
+    await withRealCollectorBeacon(async ({
+      capturedBatches,
+      resetCollectorCase,
+      waitForBatchCount,
+      assertAllBatchesValid,
+    }) => {
       for (const item of cases) {
         expect(item.reason).toMatch(/^[a-z0-9_]{1,24}$/)
-        resetBootCase({ resetTauri: true, bridgeUnavailable: true })
-        resetClientErrorTelemetryForTests()
-        capturedBatches.length = 0
-        sendBeaconSpy.mockClear()
+        resetCollectorCase()
         setOnline(true)
         item.setup()
         mockTauri({ daemon_local_machines: [makeLocalRecord({ running: true })] })
@@ -3770,29 +3666,14 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
           code: "ui_retry",
           state: expect.objectContaining({ probeReason: item.reason, stallStage: "bridge_verify" }),
         })
+        assertAllBatchesValid()
         for (const batch of capturedBatches) {
-          const parsed = parseApiClientErrorBatch(batch)
-          expect(parsed.ok).toBe(true)
-          expect(JSON.stringify(batch)).not.toContain("/Users/")
-          expect(JSON.stringify(batch)).not.toContain("u_bob")
-          expect(JSON.stringify(batch)).not.toContain("cm_bob000001")
+          const raw = JSON.stringify(batch)
+          expect(raw).not.toContain("/Users/")
+          expect(raw).not.toContain("u_bob")
+          expect(raw).not.toContain("cm_bob000001")
         }
       }
-    } finally {
-      setOnline(true)
-      mocks.reportClientError.mockReset()
-      resetClientErrorTelemetryForTests()
-      window.history.replaceState(null, "", origPath)
-      Object.defineProperty(window, "__ALOOK_NATIVE_RUNTIME__", {
-        configurable: true,
-        writable: true,
-        value: origRuntime,
-      })
-      Object.defineProperty(navigator, "sendBeacon", {
-        configurable: true,
-        writable: true,
-        value: origSendBeacon,
-      })
-    }
+    })
   })
 })

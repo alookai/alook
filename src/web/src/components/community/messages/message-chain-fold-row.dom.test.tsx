@@ -21,6 +21,43 @@ function atSec(sec: number): string {
   return new Date(Date.UTC(2026, 11, 22, 10, 0, 0) + sec * 1000).toISOString()
 }
 
+function makeListHarness(overrides: Partial<ResolvedMessageListProps> = {}) {
+  const controller = {
+    toggleMessageChainGroup: vi.fn(),
+    jumpTo: vi.fn(),
+    jumped: null,
+    selectMode: false,
+    selectedIds: new Set<string>(),
+    onToggleSelectId: vi.fn(),
+    onEnterSelectId: vi.fn(),
+  } as unknown as MessageListController
+  const listProps = {
+    channel: "design-review",
+    messages: [],
+    variant: "channel",
+    initialScrollReady: true,
+    hoverCapable: true,
+    onOpenThread: vi.fn(),
+    ...overrides,
+  } as unknown as ResolvedMessageListProps
+  return { controller, listProps }
+}
+
+function foldStates(items: MessageListController["items"]) {
+  return items
+    .filter((i) => i.kind === "message_chain_fold")
+    .map((f) => [f.groupId, f.expanded])
+}
+
+type FoldRowProps = React.ComponentProps<typeof MessageChainFoldRow>
+
+function makeFoldRowEl(
+  base: FoldRowProps,
+  overrides: Partial<FoldRowProps> = {},
+) {
+  return <MessageChainFoldRow {...base} {...overrides} />
+}
+
 function makeInterleavedMessages(): Msg[] {
   return [
     { id: "a1", type: "chat", seq: 1, authorId: VIEWER_ID, authorName: "Viewer", content: "Fix export overflow", createdAt: atSec(0) },
@@ -134,23 +171,7 @@ describe("MessageChainFoldRow", () => {
   })
 
   it("renders message_chain_fold and expanded message-chain-rail slots via renderMessageListRow without Turn off", () => {
-    const controller = {
-      toggleMessageChainGroup: vi.fn(),
-      jumpTo: vi.fn(),
-      jumped: null,
-      selectMode: false,
-      selectedIds: new Set<string>(),
-      onToggleSelectId: vi.fn(),
-      onEnterSelectId: vi.fn(),
-    } as unknown as MessageListController
-    const listProps = {
-      channel: "design-review",
-      messages: [],
-      variant: "channel",
-      initialScrollReady: true,
-      hoverCapable: true,
-      onOpenThread: vi.fn(),
-    } as unknown as ResolvedMessageListProps
+    const { controller, listProps } = makeListHarness()
 
     const { container } = render(
       <>
@@ -200,24 +221,7 @@ describe("MessageChainFoldRow", () => {
   })
 
   it("keeps message-chain-rail inside swipe-reply row for avatar and compact rows", () => {
-    const controller = {
-      toggleMessageChainGroup: vi.fn(),
-      jumpTo: vi.fn(),
-      jumped: null,
-      selectMode: false,
-      selectedIds: new Set<string>(),
-      onToggleSelectId: vi.fn(),
-      onEnterSelectId: vi.fn(),
-    } as unknown as MessageListController
-    const listProps = {
-      channel: "design-review",
-      messages: [],
-      variant: "channel",
-      initialScrollReady: true,
-      hoverCapable: false,
-      onOpenThread: vi.fn(),
-      onReply: vi.fn(),
-    } as unknown as ResolvedMessageListProps
+    const { controller, listProps } = makeListHarness({ hoverCapable: false, onReply: vi.fn() })
 
     const view = renderCommunity(
       <>
@@ -361,43 +365,28 @@ describe("useMessageListController viewer-centric message-chain integration", ()
       initialProps: baseProps,
     })
 
-    expect(result.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
-      ["a2", false],
-      ["b2", false],
-    ])
+    expect(foldStates(result.current.items)).toEqual([["a2", false], ["b2", false]])
 
     act(() => {
       result.current.jumpTo("a3")
     })
-    expect(result.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
-      ["a2", true],
-      ["b2", false],
-    ])
+    expect(foldStates(result.current.items)).toEqual([["a2", true], ["b2", false]])
     expect(result.current.items.some((i) => i.kind === "message" && i.m.id === "a3")).toBe(true)
 
     act(() => {
       result.current.toggleMessageChainGroup("b2", ["b2", "b3"])
     })
-    expect(result.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
-      ["a2", false],
-      ["b2", true],
-    ])
+    expect(foldStates(result.current.items)).toEqual([["a2", false], ["b2", true]])
 
     act(() => {
       result.current.jumpTo("a3")
     })
-    expect(result.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
-      ["a2", true],
-      ["b2", false],
-    ])
+    expect(foldStates(result.current.items)).toEqual([["a2", true], ["b2", false]])
 
     act(() => {
       result.current.toggleMessageChainGroup("a2", ["a2", "a3", "a4"])
     })
-    expect(result.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
-      ["a2", false],
-      ["b2", false],
-    ])
+    expect(foldStates(result.current.items)).toEqual([["a2", false], ["b2", false]])
 
     rerender({ ...baseProps, foldMessageChains: false })
     expect(result.current.items.some((i) => i.kind === "message_chain_fold")).toBe(false)
@@ -424,10 +413,7 @@ describe("useMessageListController viewer-centric message-chain integration", ()
       prepended.current.toggleMessageChainGroup("a2", ["a2", "a3", "a4"])
     })
     rerenderPrepended({ ...baseProps, channelId: "ch-chain-prepend", messages: [...olderPrepended, ...messages] })
-    expect(prepended.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
-      ["a2", true],
-      ["b2", false],
-    ])
+    expect(foldStates(prepended.current.items)).toEqual([["a2", true], ["b2", false]])
 
     // Persistent initialPositionMessageId / scrollToMessageId auto-expands ONLY that chain,
     // and manual toggling dismisses the prop reveal cleanly.
@@ -435,29 +421,17 @@ describe("useMessageListController viewer-centric message-chain integration", ()
       (props: ResolvedMessageListProps) => useMessageListController(props),
       { initialProps: { ...baseProps, channelId: "ch-chain-deeplink", initialPositionMessageId: "b3" } },
     )
-    expect(deepLink.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
-      ["a2", false],
-      ["b2", true],
-    ])
+    expect(foldStates(deepLink.current.items)).toEqual([["a2", false], ["b2", true]])
     act(() => {
       deepLink.current.toggleMessageChainGroup("b2", ["b2", "b3"])
     })
-    expect(deepLink.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
-      ["a2", false],
-      ["b2", false],
-    ])
+    expect(foldStates(deepLink.current.items)).toEqual([["a2", false], ["b2", false]])
     act(() => {
       deepLink.current.toggleMessageChainGroup("a2", ["a2", "a3", "a4"])
     })
-    expect(deepLink.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
-      ["a2", true],
-      ["b2", false],
-    ])
+    expect(foldStates(deepLink.current.items)).toEqual([["a2", true], ["b2", false]])
     rerenderDeepLink({ ...baseProps, channelId: "ch-chain-deeplink", initialPositionMessageId: "b3", scrollToMessageId: "b2" })
-    expect(deepLink.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
-      ["a2", false],
-      ["b2", true],
-    ])
+    expect(foldStates(deepLink.current.items)).toEqual([["a2", false], ["b2", true]])
   })
 
   it("fails closed when viewerUserId is missing and keeps plain non-replyTo streaks unfolded", () => {
@@ -568,19 +542,19 @@ describe("useMessageListController viewer-centric message-chain integration", ()
       },
     }
 
+    const imgBase: FoldRowProps = {
+      count: 2,
+      expanded: false,
+      participants: [{ id: "u-a", name: "Alex" }],
+      foldedAttachments: [img1],
+      groupId: "m1",
+      memberIds: ["m1", "m2"],
+      onToggleGroup,
+      onPreviewImage,
+    }
+
     // 1 solo image renders MessageImageAttachment and opens lightbox without expanding fold.
-    const view = renderCommunity(
-      <MessageChainFoldRow
-        count={2}
-        expanded={false}
-        participants={[{ id: "u-a", name: "Alex" }]}
-        foldedAttachments={[img1]}
-        groupId="m1"
-        memberIds={["m1", "m2"]}
-        onToggleGroup={onToggleGroup}
-        onPreviewImage={onPreviewImage}
-      />,
-    )
+    const view = renderCommunity(makeFoldRowEl(imgBase))
     expect(view.container.querySelector('[data-slot="message-chain-fold-attachments"]')).not.toBeNull()
     expect(view.container.querySelector('[data-stack-state]')).toBeNull()
     const soloBtn = view.container.querySelector<HTMLButtonElement>('button[aria-label="Open solo.webp"]')!
@@ -596,18 +570,7 @@ describe("useMessageListController viewer-centric message-chain integration", ()
 
     // >= 2 images renders native MessageImageStack spanning all folded images chronologically.
     onPreviewImage.mockClear()
-    view.rerender(
-      <MessageChainFoldRow
-        count={2}
-        expanded={false}
-        participants={[{ id: "u-a", name: "Alex" }]}
-        foldedAttachments={[img1, img2]}
-        groupId="m1"
-        memberIds={["m1", "m2"]}
-        onToggleGroup={onToggleGroup}
-        onPreviewImage={onPreviewImage}
-      />,
-    )
+    view.rerender(makeFoldRowEl(imgBase, { foldedAttachments: [img1, img2] }))
     const stack = view.container.querySelector('[data-stack-state]')
     expect(stack).not.toBeNull()
     const stackCardBtn = view.container.querySelector<HTMLButtonElement>(
@@ -625,33 +588,11 @@ describe("useMessageListController viewer-centric message-chain integration", ()
     expect(onToggleGroup).not.toHaveBeenCalled()
 
     // Expanding hides the collapsed shelf completely so attachments return to original messages with 0 duplicates.
-    view.rerender(
-      <MessageChainFoldRow
-        count={2}
-        expanded={true}
-        participants={[{ id: "u-a", name: "Alex" }]}
-        foldedAttachments={[img1, img2]}
-        groupId="m1"
-        memberIds={["m1", "m2"]}
-        onToggleGroup={onToggleGroup}
-        onPreviewImage={onPreviewImage}
-      />,
-    )
+    view.rerender(makeFoldRowEl(imgBase, { expanded: true, foldedAttachments: [img1, img2] }))
     expect(view.container.querySelector('[data-slot="message-chain-fold-attachments"]')).toBeNull()
 
     // Re-collapsing restores the shelf.
-    view.rerender(
-      <MessageChainFoldRow
-        count={2}
-        expanded={false}
-        participants={[{ id: "u-a", name: "Alex" }]}
-        foldedAttachments={[img1, img2]}
-        groupId="m1"
-        memberIds={["m1", "m2"]}
-        onToggleGroup={onToggleGroup}
-        onPreviewImage={onPreviewImage}
-      />,
-    )
+    view.rerender(makeFoldRowEl(imgBase, { expanded: false, foldedAttachments: [img1, img2] }))
     expect(view.container.querySelector('[data-stack-state]')).not.toBeNull()
     view.unmount()
   })
@@ -673,18 +614,17 @@ describe("useMessageListController viewer-centric message-chain integration", ()
     })
 
     const fourFiles = [makeFileEntry(1), makeFileEntry(2), makeFileEntry(3), makeFileEntry(4)]
-    const view = renderCommunity(
-      <MessageChainFoldRow
-        count={4}
-        expanded={false}
-        participants={[{ id: "u-a", name: "Alex" }]}
-        foldedAttachments={fourFiles}
-        groupId="m1"
-        memberIds={["m1", "m2", "m3", "m4"]}
-        onToggleGroup={onToggleGroup}
-        onPreviewAttachment={onPreviewAttachment}
-      />,
-    )
+    const fileBase: FoldRowProps = {
+      count: 4,
+      expanded: false,
+      participants: [{ id: "u-a", name: "Alex" }],
+      foldedAttachments: fourFiles,
+      groupId: "m1",
+      memberIds: ["m1", "m2", "m3", "m4"],
+      onToggleGroup,
+      onPreviewAttachment,
+    }
+    const view = renderCommunity(makeFoldRowEl(fileBase))
     const fileButtons = view.container.querySelectorAll('[data-slot="message-chain-fold-files"] > button')
     // 3 AttachmentCards + 1 "+1 more file" button.
     expect(fileButtons).toHaveLength(4)
@@ -710,48 +650,25 @@ describe("useMessageListController viewer-centric message-chain integration", ()
 
     // Plural "+2 more files" and memo comparator rerender check.
     const fiveFiles = [...fourFiles, makeFileEntry(5)]
-    view.rerender(
-      <MessageChainFoldRow
-        count={5}
-        expanded={false}
-        participants={[{ id: "u-a", name: "Alex" }]}
-        foldedAttachments={fiveFiles}
-        groupId="m1"
-        memberIds={["m1", "m2", "m3", "m4", "m5"]}
-        onToggleGroup={onToggleGroup}
-        onPreviewAttachment={onPreviewAttachment}
-      />,
-    )
+    const fiveBase: FoldRowProps = {
+      ...fileBase,
+      count: 5,
+      memberIds: ["m1", "m2", "m3", "m4", "m5"],
+      foldedAttachments: fiveFiles,
+    }
+    view.rerender(makeFoldRowEl(fiveBase))
     expect(view.container.querySelector('[data-slot="message-chain-fold-more-files"]')?.textContent)
       .toBe("+2 more files")
 
     // Fresh identical foldedAttachments array bails out via memo (both same-ref and equal-value).
     const firstCardBefore = screen.getByTestId(tid.attachmentCard("report-1.md"))
-    view.rerender(
-      <MessageChainFoldRow
-        count={5}
-        expanded={false}
-        participants={[{ id: "u-a", name: "Alex" }]}
-        foldedAttachments={fiveFiles.map((e) => ({ ...e }))}
-        groupId="m1"
-        memberIds={["m1", "m2", "m3", "m4", "m5"]}
-        onToggleGroup={onToggleGroup}
-        onPreviewAttachment={onPreviewAttachment}
-      />,
-    )
+    view.rerender(makeFoldRowEl(fiveBase, { foldedAttachments: fiveFiles.map((e) => ({ ...e })) }))
     expect(screen.getByTestId(tid.attachmentCard("report-1.md"))).toBe(firstCardBefore)
 
     view.rerender(
-      <MessageChainFoldRow
-        count={5}
-        expanded={false}
-        participants={[{ id: "u-a", name: "Alex" }]}
-        foldedAttachments={fiveFiles.map((e) => ({ ...e, attachment: { ...e.attachment } }))}
-        groupId="m1"
-        memberIds={["m1", "m2", "m3", "m4", "m5"]}
-        onToggleGroup={onToggleGroup}
-        onPreviewAttachment={onPreviewAttachment}
-      />,
+      makeFoldRowEl(fiveBase, {
+        foldedAttachments: fiveFiles.map((e) => ({ ...e, attachment: { ...e.attachment } })),
+      }),
     )
     expect(screen.getByTestId(tid.attachmentCard("report-1.md"))).toBe(firstCardBefore)
 
@@ -759,18 +676,7 @@ describe("useMessageListController viewer-centric message-chain integration", ()
     const hydratedSize = fiveFiles.map((e, i) => (
       i === 0 ? { ...e, attachment: { ...e.attachment, size: "99 KB" } } : e
     ))
-    view.rerender(
-      <MessageChainFoldRow
-        count={5}
-        expanded={false}
-        participants={[{ id: "u-a", name: "Alex" }]}
-        foldedAttachments={hydratedSize}
-        groupId="m1"
-        memberIds={["m1", "m2", "m3", "m4", "m5"]}
-        onToggleGroup={onToggleGroup}
-        onPreviewAttachment={onPreviewAttachment}
-      />,
-    )
+    view.rerender(makeFoldRowEl(fiveBase, { foldedAttachments: hydratedSize }))
     expect(screen.getByTestId(tid.attachmentCard("report-1.md")).textContent).toContain("99 KB")
 
     const hydratedMeta = hydratedSize.map((e, i) => (
@@ -778,18 +684,7 @@ describe("useMessageListController viewer-centric message-chain integration", ()
         ? { ...e, attachment: { ...e.attachment, id: "f-1-hydrated", contentType: "text/plain", sizeBytes: 1024 } }
         : e
     ))
-    view.rerender(
-      <MessageChainFoldRow
-        count={5}
-        expanded={false}
-        participants={[{ id: "u-a", name: "Alex" }]}
-        foldedAttachments={hydratedMeta}
-        groupId="m1"
-        memberIds={["m1", "m2", "m3", "m4", "m5"]}
-        onToggleGroup={onToggleGroup}
-        onPreviewAttachment={onPreviewAttachment}
-      />,
-    )
+    view.rerender(makeFoldRowEl(fiveBase, { foldedAttachments: hydratedMeta }))
     expect(screen.getByTestId(tid.attachmentCard("report-1.md"))).not.toBe(firstCardBefore)
 
     const renamed = hydratedMeta.map((e, i) => (

@@ -33,6 +33,58 @@ function installBeaconCapture() {
   return { payloads, fetchMock }
 }
 
+function installRafStub() {
+  const rafQueue: Array<{ id: number; cb: FrameRequestCallback }> = []
+  let nextRafId = 1
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+    const id = nextRafId++
+    rafQueue.push({ id, cb })
+    return id
+  })
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+    const idx = rafQueue.findIndex((item) => item.id === id)
+    if (idx !== -1) rafQueue.splice(idx, 1)
+  })
+  return rafQueue
+}
+
+function installPerfObserverStub() {
+  const callbacks: PerformanceObserverCallback[] = []
+  const observeOptions: PerformanceObserverInit[] = []
+  const disconnectSpy = vi.fn()
+  class MockPerformanceObserver {
+    static supportedEntryTypes = ["long-animation-frame"]
+    constructor(cb: PerformanceObserverCallback) { callbacks.push(cb) }
+    observe(options: PerformanceObserverInit) { observeOptions.push(options) }
+    disconnect() { disconnectSpy() }
+  }
+  vi.stubGlobal("PerformanceObserver", MockPerformanceObserver)
+  return { callbacks, observeOptions, disconnectSpy }
+}
+
+type MsgOpenProps = Parameters<typeof useInboxMessagesOpenTelemetry>[0]
+const makeMsgOpenProps = (overrides: Partial<MsgOpenProps> = {}): MsgOpenProps => ({
+  accessAllowed: true,
+  loading: false,
+  failed: false,
+  empty: false,
+  messageCount: 0,
+  flattenedCount: 0,
+  ...overrides,
+})
+
+type UnreadsOpenProps = Parameters<typeof useInboxUnreadsOpenTelemetry>[0]
+const makeUnreadsOpenProps = (overrides: Partial<UnreadsOpenProps> = {}): UnreadsOpenProps => ({
+  hasEntries: false,
+  activeEntryKind: null,
+  liveUnreadMessages: true,
+  hasCustomRenderer: false,
+  hasFriendRequests: false,
+  loading: false,
+  error: false,
+  ...overrides,
+})
+
 function flushQueuedRafs(queue: Array<{ id: number; cb: FrameRequestCallback }>, time: number) {
   const batch = queue.splice(0, queue.length)
   for (const item of batch) item.cb(time)
@@ -61,18 +113,7 @@ describe("inbox-open-telemetry", () => {
     const { payloads } = installBeaconCapture()
     let now = 1_000
     vi.spyOn(performance, "now").mockImplementation(() => now)
-
-    const rafQueue: Array<{ id: number; cb: FrameRequestCallback }> = []
-    let nextRafId = 1
-    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-      const id = nextRafId++
-      rafQueue.push({ id, cb })
-      return id
-    })
-    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
-      const idx = rafQueue.findIndex((item) => item.id === id)
-      if (idx !== -1) rafQueue.splice(idx, 1)
-    })
+    const rafQueue = installRafStub()
 
     // 1. Warm desktop open waits 2 consecutive rAFs so post-paint/compositor stalls are captured
     expect(beginInboxOpenTelemetry("desktop", false)).toBeGreaterThan(0)
@@ -161,17 +202,7 @@ describe("inbox-open-telemetry", () => {
 
   it("cancels cleanly on early close before completion or during afterPaint frame without emitting", () => {
     const { payloads } = installBeaconCapture()
-    const rafQueue: Array<{ id: number; cb: FrameRequestCallback }> = []
-    let nextRafId = 1
-    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-      const id = nextRafId++
-      rafQueue.push({ id, cb })
-      return id
-    })
-    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
-      const idx = rafQueue.findIndex((item) => item.id === id)
-      if (idx !== -1) rafQueue.splice(idx, 1)
-    })
+    const rafQueue = installRafStub()
 
     // Close before ready
     beginInboxOpenTelemetry("desktop", false)
@@ -213,28 +244,8 @@ describe("inbox-open-telemetry", () => {
     const { payloads } = installBeaconCapture()
     let now = 1_000
     vi.spyOn(performance, "now").mockImplementation(() => now)
-
-    const rafQueue: Array<{ id: number; cb: FrameRequestCallback }> = []
-    let nextRafId = 1
-    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-      const id = nextRafId++
-      rafQueue.push({ id, cb })
-      return id
-    })
-    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
-      const idx = rafQueue.findIndex((item) => item.id === id)
-      if (idx !== -1) rafQueue.splice(idx, 1)
-    })
-
-    const disconnectSpy = vi.fn()
-    class MockPerformanceObserver {
-      static supportedEntryTypes = ["long-animation-frame"]
-      observe() {}
-      disconnect() {
-        disconnectSpy()
-      }
-    }
-    vi.stubGlobal("PerformanceObserver", MockPerformanceObserver)
+    const rafQueue = installRafStub()
+    const { disconnectSpy } = installPerfObserverStub()
 
     // 1. Hard TTL cap stops rAF loop and disconnects observer
     beginInboxOpenTelemetry("desktop", false)
@@ -266,23 +277,7 @@ describe("inbox-open-telemetry", () => {
     let now = 500
     vi.spyOn(performance, "now").mockImplementation(() => now)
     vi.stubGlobal("requestAnimationFrame", undefined)
-
-    const loafCallbacks: PerformanceObserverCallback[] = []
-    const observeOptions: PerformanceObserverInit[] = []
-    const disconnectSpy = vi.fn()
-    class MockPerformanceObserver {
-      static supportedEntryTypes = ["long-animation-frame"]
-      constructor(cb: PerformanceObserverCallback) {
-        loafCallbacks.push(cb)
-      }
-      observe(options: PerformanceObserverInit) {
-        observeOptions.push(options)
-      }
-      disconnect() {
-        disconnectSpy()
-      }
-    }
-    vi.stubGlobal("PerformanceObserver", MockPerformanceObserver)
+    const { callbacks: loafCallbacks, observeOptions, disconnectSpy } = installPerfObserverStub()
 
     beginInboxOpenTelemetry("desktop", true)
     markInboxOpenColdMessages()
@@ -338,122 +333,43 @@ describe("inbox-open-telemetry", () => {
 
     // 2. Messages hook marks cold_messages while loading, then completes with error on failure
     beginInboxOpenTelemetry("desktop", false)
-    const msgHook = renderHook(
-      (props: Parameters<typeof useInboxMessagesOpenTelemetry>[0]) => useInboxMessagesOpenTelemetry(props),
-      {
-        initialProps: {
-          accessAllowed: true,
-          loading: true,
-          failed: false,
-          empty: false,
-          messageCount: 0,
-          flattenedCount: 0,
-        },
-      },
-    )
-    expect(isInboxOpenTelemetryPending()).toBe(true)
-    act(() => {
-      msgHook.rerender({
-        accessAllowed: true,
-        loading: false,
-        failed: true,
-        empty: false,
-        messageCount: 0,
-        flattenedCount: 0,
-      })
+    const msgHook = renderHook((props: MsgOpenProps) => useInboxMessagesOpenTelemetry(props), {
+      initialProps: makeMsgOpenProps({ loading: true }),
     })
+    expect(isInboxOpenTelemetryPending()).toBe(true)
+    act(() => { msgHook.rerender(makeMsgOpenProps({ failed: true })) })
     expect(isInboxOpenTelemetryPending()).toBe(false)
 
     // 3. Terminal incomplete/abort/anchor window (!loading && !failed && !empty && flattenedCount === 0) settles
     beginInboxOpenTelemetry("desktop", false)
-    act(() => {
-      msgHook.rerender({
-        accessAllowed: true,
-        loading: false,
-        failed: false,
-        empty: false,
-        messageCount: 0,
-        flattenedCount: 0,
-      })
-    })
+    act(() => { msgHook.rerender(makeMsgOpenProps()) })
     expect(isInboxOpenTelemetryPending()).toBe(false)
 
     // 4. Access-denied messages hook completes immediately with ok
     beginInboxOpenTelemetry("mobile", false)
-    act(() => {
-      msgHook.rerender({
-        accessAllowed: false,
-        loading: false,
-        failed: false,
-        empty: false,
-        messageCount: 0,
-        flattenedCount: 0,
-      })
-    })
+    act(() => { msgHook.rerender(makeMsgOpenProps({ accessAllowed: false })) })
     expect(isInboxOpenTelemetryPending()).toBe(false)
     msgHook.unmount()
 
     // 5. Unreads hook cancels pending open on unmount while loading
     beginInboxOpenTelemetry("desktop", false)
-    const unreadsUnmountHook = renderHook(
-      (props: Parameters<typeof useInboxUnreadsOpenTelemetry>[0]) => useInboxUnreadsOpenTelemetry(props),
-      {
-        initialProps: {
-          hasEntries: false,
-          activeEntryKind: null as string | null,
-          liveUnreadMessages: true,
-          hasCustomRenderer: false,
-          hasFriendRequests: false,
-          loading: true,
-          error: false,
-        },
-      },
-    )
+    const unreadsUnmountHook = renderHook((props: UnreadsOpenProps) => useInboxUnreadsOpenTelemetry(props), {
+      initialProps: makeUnreadsOpenProps({ loading: true }),
+    })
     expect(isInboxOpenTelemetryPending()).toBe(true)
     unreadsUnmountHook.unmount()
     expect(isInboxOpenTelemetryPending()).toBe(false)
 
     // 6. Unreads hook completes error and friend-request ready states
     beginInboxOpenTelemetry("desktop", false)
-    const unreadsHook = renderHook(
-      (props: Parameters<typeof useInboxUnreadsOpenTelemetry>[0]) => useInboxUnreadsOpenTelemetry(props),
-      {
-        initialProps: {
-          hasEntries: false,
-          activeEntryKind: null as string | null,
-          liveUnreadMessages: true,
-          hasCustomRenderer: false,
-          hasFriendRequests: false,
-          loading: true,
-          error: false,
-        },
-      },
-    )
-    act(() => {
-      unreadsHook.rerender({
-        hasEntries: false,
-        activeEntryKind: null,
-        liveUnreadMessages: true,
-        hasCustomRenderer: false,
-        hasFriendRequests: false,
-        loading: false,
-        error: true,
-      })
+    const unreadsHook = renderHook((props: UnreadsOpenProps) => useInboxUnreadsOpenTelemetry(props), {
+      initialProps: makeUnreadsOpenProps({ loading: true }),
     })
+    act(() => { unreadsHook.rerender(makeUnreadsOpenProps({ error: true })) })
     expect(isInboxOpenTelemetryPending()).toBe(false)
 
     beginInboxOpenTelemetry("desktop", false)
-    act(() => {
-      unreadsHook.rerender({
-        hasEntries: false,
-        activeEntryKind: null,
-        liveUnreadMessages: true,
-        hasCustomRenderer: false,
-        hasFriendRequests: true,
-        loading: false,
-        error: false,
-      })
-    })
+    act(() => { unreadsHook.rerender(makeUnreadsOpenProps({ hasFriendRequests: true })) })
     expect(isInboxOpenTelemetryPending()).toBe(false)
     unreadsHook.unmount()
 

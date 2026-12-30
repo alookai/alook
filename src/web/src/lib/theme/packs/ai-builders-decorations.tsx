@@ -1,12 +1,7 @@
 "use client"
 
-import { memo, useId } from "react"
-import safeZone from "./theme-safe-zone.module.css"
-
-function useSvgId(prefix: string) {
-  const raw = useId().replace(/[^a-zA-Z0-9_-]/g, "")
-  return (name: string) => `${prefix}-${raw}-${name}`
-}
+import { memo } from "react"
+import { ThemeSafeZoneBackdrop } from "./theme-backdrop-shell"
 
 /**
  * Shared architectural & structural-engineering drafting blueprint of Singapore Marina Bay:
@@ -294,337 +289,276 @@ function AiGeometricMarkGroup({
   )
 }
 
-/**
- * AI Builders channel-panel backdrop (z-0, pointer-events: none):
- * - Top cobalt hairline rule + right-edge blueprint scale ticks
- * - Bottom engineering blueprint sketch: Singapore Marina Bay Sands, ArtScience Lotus &
- *   Gardens by the Bay Supertrees structural elevation fading cleanly below channels.
- */
 export const AiBuildersSidebarBackdrop = memo(function AiBuildersSidebarBackdrop() {
-  const id = useSvgId("ab-sidebar")
-  const topGlowId = id("top-glow")
-  const topRuleId = id("top-rule")
-  const gridMaskGradId = id("grid-mask-grad")
-  const gridMaskId = id("grid-mask")
-  const gridId = id("grid")
-  const bottomAuraId = id("bottom-aura")
-
   return (
-    <div
-      aria-hidden="true"
-      data-theme-decoration="ai-builders-sidebar"
-      className={safeZone.sidebarHost}
-    >
-      {/* Full-bleed top cobalt wash, hairline rule & lower blueprint grid */}
-      <svg
-        className="absolute inset-0 h-full w-full"
-        viewBox="0 0 280 760"
-        preserveAspectRatio="xMidYMid slice"
-        fill="none"
-      >
-        <defs>
-          <radialGradient id={topGlowId} cx="18%" cy="0%" r="68%">
+    <ThemeSafeZoneBackdrop
+      surface="sidebar"
+      decoration="ai-builders-sidebar"
+      idPrefix="ab-sidebar"
+      backgroundViewBox="0 0 280 760"
+      backgroundPreserveAspectRatio="xMidYMid slice"
+      extraBackgroundDefs={(id) => (
+        <>
+          <radialGradient id={id("top-glow")} cx="18%" cy="0%" r="68%">
             <stop offset="0%" stopColor="var(--ab-blue)" stopOpacity="0.15" />
             <stop offset="55%" stopColor="var(--ab-blue-deep)" stopOpacity="0.04" />
             <stop offset="100%" stopColor="var(--sidebar)" stopOpacity="0" />
           </radialGradient>
-          <linearGradient id={topRuleId} x1="0" y1="0" x2="280" y2="0" gradientUnits="userSpaceOnUse">
+          <linearGradient id={id("top-rule")} x1="0" y1="0" x2="280" y2="0" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stopColor="var(--ab-blue)" stopOpacity="0.68" />
             <stop offset="55%" stopColor="var(--ab-blue-soft)" stopOpacity="0.2" />
             <stop offset="100%" stopColor="var(--ab-blue)" stopOpacity="0" />
           </linearGradient>
-          <linearGradient id={gridMaskGradId} x1="0" y1="470" x2="0" y2="760" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="var(--ab-mask-white)" stopOpacity="0" />
-            <stop offset="100%" stopColor="var(--ab-mask-white)" stopOpacity="0.65" />
-          </linearGradient>
-          <mask id={gridMaskId}>
-            <rect x="0" y="470" width="280" height="290" fill={`url(#${gridMaskGradId})`} />
-          </mask>
-          <pattern id={gridId} width="24" height="24" patternUnits="userSpaceOnUse">
-            <path d="M24 0H0V24" stroke="var(--ab-grid-line)" strokeWidth="0.75" />
-          </pattern>
-          <radialGradient id={bottomAuraId} cx="50%" cy="94%" r="58%">
+          <radialGradient id={id("bottom-aura")} cx="50%" cy="94%" r="58%">
             <stop offset="0%" stopColor="var(--ab-blue)" stopOpacity="0.13" />
             <stop offset="60%" stopColor="var(--ab-indigo)" stopOpacity="0.04" />
             <stop offset="100%" stopColor="var(--sidebar)" stopOpacity="0" />
           </radialGradient>
-        </defs>
-
-        <rect x="0" y="0" width="280" height="220" fill={`url(#${topGlowId})`} />
-        <rect x="0" y="0" width="280" height="1.5" fill={`url(#${topRuleId})`} />
-        <rect x="0" y="470" width="280" height="290" fill={`url(#${gridId})`} mask={`url(#${gridMaskId})`} />
-        <rect x="0" y="470" width="280" height="290" fill={`url(#${bottomAuraId})`} />
-      </svg>
-
-      {/* Safe-zone Singapore Marina Bay blueprint clearing UserBar & hiding <200px */}
-      <div className={safeZone.sidebarSafeBox}>
-        <div data-safe-zone-motif="" className={safeZone.sidebarMotif}>
-          <svg
-            className="absolute inset-x-0 bottom-0 h-auto w-full"
-            viewBox="0 0 280 184"
-            preserveAspectRatio="xMidYMax meet"
-            fill="none"
-          >
-            <g stroke="var(--ab-blue-soft)" strokeOpacity="0.14" strokeWidth="0.75">
-              {[16, 40, 64, 88, 112, 136].map((y, idx) => (
-                <line key={y} x1={idx % 2 === 0 ? "270" : "274"} y1={y} x2="280" y2={y} />
-              ))}
-            </g>
-            <MarinaBaySkylineGroup
-              transform="translate(10 18) scale(0.55)"
-              strokeOpacity={0.26}
-              accentOpacity={0.34}
-              fillOpacity={0.05}
-            />
-          </svg>
-        </div>
-      </div>
-    </div>
+        </>
+      )}
+      beforeGridRects={(id) => (
+        <>
+          <rect x="0" y="0" width="280" height="220" fill={`url(#${id("top-glow")})`} />
+          <rect x="0" y="0" width="280" height="1.5" fill={`url(#${id("top-rule")})`} />
+        </>
+      )}
+      afterGridRects={(id) => (
+        <rect x="0" y="470" width="280" height="290" fill={`url(#${id("bottom-aura")})`} />
+      )}
+      grid={{
+        size: 24,
+        stroke: "var(--ab-grid-line)",
+        strokeWidth: "0.75",
+        rect: { x: 0, y: 470, width: 280, height: 290 },
+        mask: {
+          kind: "linear",
+          colorVar: "var(--ab-mask-white)",
+          x1: "0",
+          y1: "470",
+          x2: "0",
+          y2: "760",
+          gradientUnits: "userSpaceOnUse",
+          stops: [
+            { offset: "0%", opacity: 0 },
+            { offset: "100%", opacity: 0.65 },
+          ],
+        },
+      }}
+      motifViewBox="0 0 280 184"
+      motifPreserveAspectRatio="xMidYMax meet"
+      motifSvgClassName="absolute inset-x-0 bottom-0 h-auto w-full"
+    >
+      <g stroke="var(--ab-blue-soft)" strokeOpacity="0.14" strokeWidth="0.75">
+        {[16, 40, 64, 88, 112, 136].map((y, idx) => (
+          <line key={y} x1={idx % 2 === 0 ? "270" : "274"} y1={y} x2="280" y2={y} />
+        ))}
+      </g>
+      <MarinaBaySkylineGroup
+        transform="translate(10 18) scale(0.55)"
+        strokeOpacity={0.26}
+        accentOpacity={0.34}
+        fillOpacity={0.05}
+      />
+    </ThemeSafeZoneBackdrop>
   )
 })
 
-/**
- * AI Builders message-list backdrop (-z-10 inside isolated ConversationSurface, pointer-events: none):
- * - Restrained dual-pole cobalt + indigo obsidian radial aura & masked drafting grid
- * - Dedicated geometric AI (▲ |) industrial CAD construction blueprint in the right/center-right
- *   open space (compass arcs, 60° apex angle, R·18 fillet, 120.0/66 dimension brackets,
- *   extended dashed tangent/projection lines, registration crosshairs & right-margin scale ticks).
- */
 export const AiBuildersConversationBackdrop = memo(function AiBuildersConversationBackdrop() {
-  const id = useSvgId("ab-conv")
-  const cobaltId = id("cobalt")
-  const indigoId = id("indigo")
-  const markAuraId = id("mark-aura")
-  const gridMaskGradId = id("grid-mask-grad")
-  const gridMaskId = id("grid-mask")
-  const gridId = id("grid")
-
   return (
-    <div
-      aria-hidden="true"
-      data-theme-decoration="ai-builders-conversation"
-      className={safeZone.conversationHost}
-    >
-      {/* Full-bleed dual-pole obsidian cobalt + indigo aura & masked blueprint grid */}
-      <svg
-        className="absolute inset-0 h-full w-full"
-        viewBox="0 0 1200 760"
-        preserveAspectRatio="xMidYMid slice"
-        fill="none"
-      >
-        <defs>
-          <radialGradient id={cobaltId} cx="20%" cy="6%" r="54%">
+    <ThemeSafeZoneBackdrop
+      surface="conversation"
+      decoration="ai-builders-conversation"
+      idPrefix="ab-conv"
+      backgroundViewBox="0 0 1200 760"
+      backgroundPreserveAspectRatio="xMidYMid slice"
+      extraBackgroundDefs={(id) => (
+        <>
+          <radialGradient id={id("cobalt")} cx="20%" cy="6%" r="54%">
             <stop offset="0%" stopColor="var(--ab-blue)" stopOpacity="0.1" />
             <stop offset="52%" stopColor="var(--ab-blue-deep)" stopOpacity="0.03" />
             <stop offset="100%" stopColor="var(--background)" stopOpacity="0" />
           </radialGradient>
-          <radialGradient id={indigoId} cx="84%" cy="14%" r="50%">
+          <radialGradient id={id("indigo")} cx="84%" cy="14%" r="50%">
             <stop offset="0%" stopColor="var(--ab-indigo)" stopOpacity="0.095" />
             <stop offset="56%" stopColor="var(--ab-indigo)" stopOpacity="0.025" />
             <stop offset="100%" stopColor="var(--background)" stopOpacity="0" />
           </radialGradient>
-          <radialGradient id={markAuraId} cx="76%" cy="46%" r="34%">
+          <radialGradient id={id("mark-aura")} cx="76%" cy="46%" r="34%">
             <stop offset="0%" stopColor="var(--ab-blue)" stopOpacity="0.09" />
             <stop offset="62%" stopColor="var(--ab-blue-deep)" stopOpacity="0.025" />
             <stop offset="100%" stopColor="var(--background)" stopOpacity="0" />
           </radialGradient>
-          <radialGradient id={gridMaskGradId} cx="76%" cy="46%" r="48%">
-            <stop offset="0%" stopColor="var(--ab-mask-white)" stopOpacity="0.72" />
-            <stop offset="68%" stopColor="var(--ab-mask-white)" stopOpacity="0.2" />
-            <stop offset="100%" stopColor="var(--ab-mask-white)" stopOpacity="0" />
-          </radialGradient>
-          <mask id={gridMaskId}>
-            <rect x="0" y="0" width="1200" height="760" fill={`url(#${gridMaskGradId})`} />
-          </mask>
-          <pattern id={gridId} width="44" height="44" patternUnits="userSpaceOnUse">
-            <path d="M44 0H0V44" stroke="var(--ab-grid-line)" strokeWidth="0.9" />
-          </pattern>
-        </defs>
+        </>
+      )}
+      beforeGridRects={(id) => (
+        <>
+          <rect x="0" y="0" width="1200" height="760" fill={`url(#${id("cobalt")})`} />
+          <rect x="0" y="0" width="1200" height="760" fill={`url(#${id("indigo")})`} />
+        </>
+      )}
+      afterGridRects={(id) => (
+        <rect x="0" y="0" width="1200" height="760" fill={`url(#${id("mark-aura")})`} />
+      )}
+      grid={{
+        size: 44,
+        stroke: "var(--ab-grid-line)",
+        strokeWidth: "0.9",
+        mask: {
+          kind: "radial",
+          colorVar: "var(--ab-mask-white)",
+          cx: "76%",
+          cy: "46%",
+          r: "48%",
+          stops: [
+            { offset: "0%", opacity: 0.72 },
+            { offset: "68%", opacity: 0.2 },
+            { offset: "100%", opacity: 0 },
+          ],
+        },
+      }}
+      motifViewBox="0 0 640 760"
+      motifPreserveAspectRatio="xMaxYMid meet"
+      motifSvgClassName="absolute inset-y-0 right-0 h-full w-full max-w-160"
+    >
+      <g stroke="var(--ab-blue-soft)" strokeOpacity="0.1" strokeWidth="0.8" strokeDasharray="4 6">
+        <line x1="88" y1="38" x2="608" y2="558" />
+        <line x1="628" y1="80" x2="112" y2="596" />
+        <line x1="72" y1="329" x2="610" y2="329" strokeOpacity="0.075" />
+        <line x1="379" y1="48" x2="379" y2="626" strokeOpacity="0.075" />
+      </g>
 
-        <rect x="0" y="0" width="1200" height="760" fill={`url(#${cobaltId})`} />
-        <rect x="0" y="0" width="1200" height="760" fill={`url(#${indigoId})`} />
-        <rect x="0" y="0" width="1200" height="760" fill={`url(#${gridId})`} mask={`url(#${gridMaskId})`} />
-        <rect x="0" y="0" width="1200" height="760" fill={`url(#${markAuraId})`} />
-      </svg>
+      <circle
+        cx="379"
+        cy="329"
+        r="196"
+        stroke="var(--ab-blue)"
+        strokeOpacity="0.1"
+        strokeWidth="0.8"
+        strokeDasharray="3 6"
+      />
+      <g stroke="var(--ab-blue-soft)" strokeOpacity="0.16" strokeWidth="0.8">
+        <line x1="622" y1="64" x2="622" y2="636" strokeOpacity="0.08" />
+        {[96, 184, 272, 360, 448, 536, 624].map((y) => (
+          <line key={y} x1="616" y1={y} x2="628" y2={y} />
+        ))}
+        <path d="M594 56 H606 M600 50 V62 M594 644 H606 M600 638 V650" strokeOpacity="0.2" />
+      </g>
 
-      {/* Safe-zone geometric AI CAD blueprint clearing ChannelPinnedBar & composer, hidden <480px */}
-      <div className={safeZone.convSafeBox}>
-        <div data-safe-zone-motif="" className={safeZone.convMotif}>
-          <svg
-            className="absolute inset-y-0 right-0 h-full w-full max-w-160"
-            viewBox="0 0 640 760"
-            preserveAspectRatio="xMaxYMid meet"
-            fill="none"
-          >
-            {/* Extended architectural tangent & construction sightlines centered on the AI mark */}
-            <g stroke="var(--ab-blue-soft)" strokeOpacity="0.1" strokeWidth="0.8" strokeDasharray="4 6">
-              <line x1="88" y1="38" x2="608" y2="558" />
-              <line x1="628" y1="80" x2="112" y2="596" />
-              <line x1="72" y1="329" x2="610" y2="329" strokeOpacity="0.075" />
-              <line x1="379" y1="48" x2="379" y2="626" strokeOpacity="0.075" />
-            </g>
+      <AiGeometricMarkGroup
+        transform="translate(274 224) scale(1.75)"
+        strokeOpacity={0.22}
+        fillOpacity={0.05}
+      />
 
-            {/* Outer compass envelope & corner sheet registration marks */}
-            <circle
-              cx="379"
-              cy="329"
-              r="196"
-              stroke="var(--ab-blue)"
-              strokeOpacity="0.1"
-              strokeWidth="0.8"
-              strokeDasharray="3 6"
-            />
-            <g stroke="var(--ab-blue-soft)" strokeOpacity="0.16" strokeWidth="0.8">
-              <line x1="622" y1="64" x2="622" y2="636" strokeOpacity="0.08" />
-              {[96, 184, 272, 360, 448, 536, 624].map((y) => (
-                <line key={y} x1="616" y1={y} x2="628" y2={y} />
-              ))}
-              {/* Corner registration crosshairs */}
-              <path d="M594 56 H606 M600 50 V62 M594 644 H606 M600 638 V650" strokeOpacity="0.2" />
-            </g>
-
-            {/* Hero AI Builders geometric CAD construction sketch */}
-            <AiGeometricMarkGroup
-              transform="translate(274 224) scale(1.75)"
-              strokeOpacity={0.22}
-              fillOpacity={0.05}
-            />
-
-            {/* Subtle technical title block footer under the CAD mark */}
-            <g stroke="var(--ab-blue-soft)" strokeOpacity="0.14" strokeWidth="0.75">
-              <line x1="228" y1="548" x2="546" y2="548" />
-              {[228, 254, 280, 306, 332, 358, 384, 410, 436, 462, 488, 514, 540].map((x, idx) => (
-                <line key={x} x1={x} y1="548" x2={x} y2={idx % 4 === 0 ? "555" : "552"} />
-              ))}
-            </g>
-            <g
-              fill="var(--ab-blue-soft)"
-              fillOpacity="0.34"
-              fontFamily="var(--font-mono), ui-monospace, monospace"
-              fontSize="8"
-              letterSpacing="0.12em"
-            >
-              <text x="228" y="568">AI BUILDERS · FIG 01</text>
-              <text x="488" y="568">SCALE 1:1</text>
-            </g>
-          </svg>
-        </div>
-      </div>
-    </div>
+      <g stroke="var(--ab-blue-soft)" strokeOpacity="0.14" strokeWidth="0.75">
+        <line x1="228" y1="548" x2="546" y2="548" />
+        {[228, 254, 280, 306, 332, 358, 384, 410, 436, 462, 488, 514, 540].map((x, idx) => (
+          <line key={x} x1={x} y1="548" x2={x} y2={idx % 4 === 0 ? "555" : "552"} />
+        ))}
+      </g>
+      <g
+        fill="var(--ab-blue-soft)"
+        fillOpacity="0.34"
+        fontFamily="var(--font-mono), ui-monospace, monospace"
+        fontSize="8"
+        letterSpacing="0.12em"
+      >
+        <text x="228" y="568">AI BUILDERS · FIG 01</text>
+        <text x="488" y="568">SCALE 1:1</text>
+      </g>
+    </ThemeSafeZoneBackdrop>
   )
 })
 
-/**
- * AI Builders invite landing backdrop (z-0, pointer-events: none):
- * - Dual-pole obsidian cobalt-blue + indigo ambient aura
- * - Full engineering drafting sheet frame with corner registration crosshairs,
- *   flanking AI CAD sketches, panoramic Singapore Marina Bay elevation, and bottom AI monogram.
- */
 export function AiBuildersInviteBackdrop() {
-  const id = useSvgId("ab-inv")
-  const cobaltId = id("cobalt")
-  const indigoId = id("indigo")
-  const gridMaskGradId = id("grid-mask-grad")
-  const gridMaskId = id("grid-mask")
-  const gridId = id("grid")
-
   return (
-    <div
-      aria-hidden="true"
-      data-theme-decoration="ai-builders-invite"
-      className={safeZone.inviteHost}
-    >
-      <svg
-        className="absolute inset-0 h-full w-full"
-        viewBox="0 0 1440 900"
-        preserveAspectRatio="xMidYMid slice"
-        fill="none"
-      >
-        <defs>
-          <radialGradient id={cobaltId} cx="28%" cy="22%" r="48%">
+    <ThemeSafeZoneBackdrop
+      surface="invite"
+      decoration="ai-builders-invite"
+      idPrefix="ab-inv"
+      backgroundViewBox="0 0 1440 900"
+      backgroundPreserveAspectRatio="xMidYMid slice"
+      extraBackgroundDefs={(id) => (
+        <>
+          <radialGradient id={id("cobalt")} cx="28%" cy="22%" r="48%">
             <stop offset="0%" stopColor="var(--ab-blue)" stopOpacity="0.22" />
             <stop offset="48%" stopColor="var(--ab-blue-deep)" stopOpacity="0.08" />
             <stop offset="100%" stopColor="var(--ab-ink)" stopOpacity="0" />
           </radialGradient>
-          <radialGradient id={indigoId} cx="74%" cy="30%" r="46%">
+          <radialGradient id={id("indigo")} cx="74%" cy="30%" r="46%">
             <stop offset="0%" stopColor="var(--ab-indigo)" stopOpacity="0.18" />
             <stop offset="55%" stopColor="var(--ab-indigo)" stopOpacity="0.04" />
             <stop offset="100%" stopColor="var(--ab-ink)" stopOpacity="0" />
           </radialGradient>
-          <radialGradient id={gridMaskGradId} cx="50%" cy="46%" r="54%">
-            <stop offset="0%" stopColor="var(--ab-mask-white)" stopOpacity="0.85" />
-            <stop offset="70%" stopColor="var(--ab-mask-white)" stopOpacity="0.22" />
-            <stop offset="100%" stopColor="var(--ab-mask-white)" stopOpacity="0" />
-          </radialGradient>
-          <mask id={gridMaskId}>
-            <rect x="0" y="0" width="1440" height="900" fill={`url(#${gridMaskGradId})`} />
-          </mask>
-          <pattern id={gridId} width="48" height="48" patternUnits="userSpaceOnUse">
-            <path d="M48 0H0V48" stroke="var(--ab-grid-line)" strokeWidth="1" />
-          </pattern>
-        </defs>
+        </>
+      )}
+      beforeGridRects={(id) => (
+        <>
+          <rect x="0" y="0" width="1440" height="900" fill={`url(#${id("cobalt")})`} />
+          <rect x="0" y="0" width="1440" height="900" fill={`url(#${id("indigo")})`} />
+        </>
+      )}
+      grid={{
+        size: 48,
+        stroke: "var(--ab-grid-line)",
+        strokeWidth: "1",
+        mask: {
+          kind: "radial",
+          colorVar: "var(--ab-mask-white)",
+          cx: "50%",
+          cy: "46%",
+          r: "54%",
+          stops: [
+            { offset: "0%", opacity: 0.85 },
+            { offset: "70%", opacity: 0.22 },
+            { offset: "100%", opacity: 0 },
+          ],
+        },
+      }}
+      motifViewBox="0 0 1440 900"
+      motifPreserveAspectRatio="xMidYMid slice"
+    >
+      <g stroke="var(--ab-blue-soft)" strokeOpacity="0.14" strokeWidth="0.85">
+        <rect
+          x="32"
+          y="32"
+          width="1376"
+          height="836"
+          rx="8"
+          strokeOpacity="0.08"
+          strokeDasharray="6 8"
+        />
+        <path
+          d={
+            "M24 32 H40 M32 24 V40 M1400 32 H1416 M1408 24 V40 "
+            + "M24 868 H40 M32 860 V876 M1400 868 H1416 M1408 860 V876"
+          }
+        />
+      </g>
 
-        <rect x="0" y="0" width="1440" height="900" fill={`url(#${cobaltId})`} />
-        <rect x="0" y="0" width="1440" height="900" fill={`url(#${indigoId})`} />
-        <rect x="0" y="0" width="1440" height="900" fill={`url(#${gridId})`} mask={`url(#${gridMaskId})`} />
-      </svg>
+      <AiGeometricMarkGroup
+        transform="translate(152 152) scale(1.08)"
+        strokeOpacity={0.16}
+        fillOpacity={0.035}
+      />
+      <AiGeometricMarkGroup
+        transform="translate(1152 178) scale(0.92)"
+        strokeOpacity={0.13}
+        fillOpacity={0.03}
+      />
 
-      <div className={safeZone.inviteSafeBox}>
-        <div data-safe-zone-motif="" className={safeZone.inviteMotif}>
-          <svg
-            className="absolute inset-0 h-full w-full"
-            viewBox="0 0 1440 900"
-            preserveAspectRatio="xMidYMid slice"
-            fill="none"
-          >
-            {/* Drafting sheet corner crosshairs & hairline border frame */}
-            <g stroke="var(--ab-blue-soft)" strokeOpacity="0.14" strokeWidth="0.85">
-              <rect
-                x="32"
-                y="32"
-                width="1376"
-                height="836"
-                rx="8"
-                strokeOpacity="0.08"
-                strokeDasharray="6 8"
-              />
-              <path
-                d={
-                  "M24 32 H40 M32 24 V40 M1400 32 H1416 M1408 24 V40 "
-                  + "M24 868 H40 M32 860 V876 M1400 868 H1416 M1408 860 V876"
-                }
-              />
-            </g>
+      <MarinaBaySkylineGroup
+        transform="translate(290 526) scale(1.82)"
+        strokeOpacity={0.2}
+        accentOpacity={0.26}
+        fillOpacity={0.04}
+      />
 
-            {/* Flanking AI geometric CAD construction sketches */}
-            <AiGeometricMarkGroup
-              transform="translate(152 152) scale(1.08)"
-              strokeOpacity={0.16}
-              fillOpacity={0.035}
-            />
-            <AiGeometricMarkGroup
-              transform="translate(1152 178) scale(0.92)"
-              strokeOpacity={0.13}
-              fillOpacity={0.03}
-            />
-
-            {/* Panoramic Singapore Marina Bay structural elevation */}
-            <MarinaBaySkylineGroup
-              transform="translate(290 526) scale(1.82)"
-              strokeOpacity={0.2}
-              accentOpacity={0.26}
-              fillOpacity={0.04}
-            />
-
-            {/* Quiet geometric AI square mark */}
-            <g transform="translate(696 812)" opacity="0.24">
-              <rect x="0" y="0" width="48" height="48" rx="9" fill="var(--primary)" />
-              <polygon points="10,36 21,12 31,36" fill="var(--ab-ink)" />
-              <rect x="33" y="12" width="6" height="24" rx="1" fill="var(--ab-ink)" />
-            </g>
-          </svg>
-        </div>
-      </div>
-    </div>
+      <g transform="translate(696 812)" opacity="0.24">
+        <rect x="0" y="0" width="48" height="48" rx="9" fill="var(--primary)" />
+        <polygon points="10,36 21,12 31,36" fill="var(--ab-ink)" />
+        <rect x="33" y="12" width="6" height="24" rx="1" fill="var(--ab-ink)" />
+      </g>
+    </ThemeSafeZoneBackdrop>
   )
 }

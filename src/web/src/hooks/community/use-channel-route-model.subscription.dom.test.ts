@@ -85,6 +85,32 @@ function lifecycle(renderer: ReturnType<typeof render>) {
   return renderer.container.querySelector("span")?.getAttribute("data-lifecycle")
 }
 
+function makePostThreadMeta(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "post-1",
+    serverId: "server-1",
+    name: "Post",
+    type: "thread",
+    parentChannelId: "forum-1",
+    parentMessageId: "opener-1",
+    creatorId: "user-1",
+    archived: false,
+    activityAt: "2026-08-09T00:00:00.000Z",
+    verifiedEpoch: 0,
+    ...overrides,
+  }
+}
+
+async function makePostEntryFixture() {
+  const { conversationEntryFixture } = await import("@/test/conversation-entry-fixtures")
+  const value = conversationEntryFixture()
+  value.channelId = "post-1"
+  value.channel = { ...value.channel, id: "post-1", serverId: "server-1" }
+  value.messages = value.messages.map(message => ({ ...message, channelId: "post-1" }))
+  value.access.channelId = value.readState.channelId = value.surfaceReceipt.channelId = "post-1"
+  return value
+}
+
 beforeEach(async () => {
   mocks.useRealMetadata = false
   mocks.load.mockReset()
@@ -342,20 +368,11 @@ describe("useChannelRouteModel subscription ownership", () => {
     expect(lifecycle(renderer!)).toBe("pending")
 
     mocks.metaQuery = {
-      data: {
-        id: "post-1",
-        serverId: "server-1",
-        name: "Post",
-        type: "thread",
-        parentChannelId: "forum-1",
-        parentMessageId: "opener-1",
-        creatorId: "user-1",
-        archived: false,
-        activityAt: "2026-08-09T00:00:00.000Z",
-        verifiedEpoch: 0,
-      },
+      data: makePostThreadMeta(),
       error: null,
-      canRead: true, windowReady: true, isArchived: false,
+      canRead: true,
+      windowReady: true,
+      isArchived: false,
       isError: false,
     }
     act(() => {
@@ -372,18 +389,7 @@ describe("useChannelRouteModel subscription ownership", () => {
   })
 
   it("does not republish equivalent verified metadata with a new object reference", () => {
-    const meta = {
-      id: "post-1",
-      serverId: "server-1",
-      name: "Post",
-      type: "thread",
-      parentChannelId: "forum-1",
-      parentMessageId: "opener-1",
-      creatorId: "user-1",
-      archived: false,
-      activityAt: "2026-08-09T00:00:00.000Z",
-      verifiedEpoch: 0,
-    }
+    const meta = makePostThreadMeta()
     mocks.metaQuery = { data: meta, error: null, canRead: true, windowReady: true, isArchived: false, isError: false }
     const storeListener = vi.fn()
     const subscription = getCommunityRuntime(queryClient).ui.subscribe(storeListener)
@@ -393,7 +399,9 @@ describe("useChannelRouteModel subscription ownership", () => {
     mocks.metaQuery = {
       data: { ...meta },
       error: null,
-      canRead: true, windowReady: true, isArchived: false,
+      canRead: true,
+      windowReady: true,
+      isArchived: false,
       isError: false,
     }
     act(() => renderer.rerender(React.createElement(Harness)))
@@ -407,7 +415,9 @@ describe("useChannelRouteModel subscription ownership", () => {
     mocks.metaQuery = {
       data: undefined,
       error: new Error("metadata unavailable"),
-      canRead: false, windowReady: false, isArchived: false,
+      canRead: false,
+      windowReady: false,
+      isArchived: false,
       isError: true,
     }
     let renderer: ReturnType<typeof render>
@@ -421,20 +431,11 @@ describe("useChannelRouteModel subscription ownership", () => {
   it("falls back after the common read owner archives a child without retiring it a second time", () => {
     mocks.lastChannel = "post-1"
     mocks.metaQuery = {
-      data: {
-        id: "post-1",
-        serverId: "server-1",
-        name: "Post",
-        type: "thread",
-        parentChannelId: "forum-1",
-        parentMessageId: "opener-1",
-        creatorId: "user-1",
-        archived: true,
-        activityAt: "2026-08-09T00:00:00.000Z",
-        verifiedEpoch: 0,
-      },
+      data: makePostThreadMeta({ archived: true }),
       error: null,
-      canRead: false, windowReady: false, isArchived: true,
+      canRead: false,
+      windowReady: false,
+      isArchived: true,
       isError: false,
     }
     let renderer: ReturnType<typeof render>
@@ -456,20 +457,11 @@ describe("useChannelRouteModel subscription ownership", () => {
   it("falls back once to Machines when the archived child was a cold-entry restore", () => {
     mocks.consumeColdEntryFailure.mockReturnValue(true)
     mocks.metaQuery = {
-      data: {
-        id: "post-1",
-        serverId: "server-1",
-        name: "Post",
-        type: "thread",
-        parentChannelId: "forum-1",
-        parentMessageId: "opener-1",
-        creatorId: "user-1",
-        archived: true,
-        activityAt: "2026-08-09T00:00:00.000Z",
-        verifiedEpoch: 0,
-      },
+      data: makePostThreadMeta({ archived: true }),
       error: null,
-      canRead: false, windowReady: false, isArchived: true,
+      canRead: false,
+      windowReady: false,
+      isArchived: true,
       isError: false,
     }
 
@@ -489,14 +481,10 @@ describe("useChannelRouteModel subscription ownership", () => {
 
 
 it("retains the actual message deadline exit after a qualified route loses its native body, then releases on revoke", async () => {
-  const { conversationEntryFixture, seedConversationEntry } = await import("@/test/conversation-entry-fixtures")
+  const { seedConversationEntry } = await import("@/test/conversation-entry-fixtures")
   const { getCommunityDbRegistry } = await import("@/lib/community-db/collections")
   const { useMessages } = await import("./use-messages")
-  const value = conversationEntryFixture()
-  value.channelId = "post-1"
-  value.channel = { ...value.channel, id: "post-1", serverId: "server-1" }
-  value.messages = value.messages.map(message => ({ ...message, channelId: "post-1" }))
-  value.access.channelId = value.readState.channelId = value.surfaceReceipt.channelId = "post-1"
+  const value = await makePostEntryFixture()
   await seedConversationEntry(queryClient, value)
   mocks.useRealMetadata = true
   mocks.load.mockResolvedValue(value)
@@ -586,14 +574,10 @@ it("mounts the qualified native child surface while its entry window is held and
 
 
 it.each(["older", "newer", "jump"] as const)("rejects %s admission from a retained window after its native message readiness is lost", async action => {
-  const { conversationEntryFixture, seedConversationEntry } = await import("@/test/conversation-entry-fixtures")
+  const { seedConversationEntry } = await import("@/test/conversation-entry-fixtures")
   const { getCommunityDbRegistry } = await import("@/lib/community-db/collections")
   const { useMessages } = await import("./use-messages")
-  const value = conversationEntryFixture()
-  value.channelId = "post-1"
-  value.channel = { ...value.channel, id: "post-1", serverId: "server-1" }
-  value.messages = value.messages.map(message => ({ ...message, channelId: "post-1" }))
-  value.access.channelId = value.readState.channelId = value.surfaceReceipt.channelId = "post-1"
+  const value = await makePostEntryFixture()
   const latest = { ...value.messages[0], id: "m2", seq: 2 }
   await seedConversationEntry(queryClient, { ...value, messages: [latest], page: { ...value.page, latestSeq: 2 },
     newBoundary: { afterSeq: 1, target: { id: "m2", channelId: "post-1", seq: 2, authorId: latest.authorId } } })
@@ -648,14 +632,10 @@ it.each(["older", "newer", "jump"] as const)("rejects %s admission from a retain
 
 
 it("keeps already accepted paging under its original owner when native readiness is lost in flight", async () => {
-  const { conversationEntryFixture, seedConversationEntry } = await import("@/test/conversation-entry-fixtures")
+  const { seedConversationEntry } = await import("@/test/conversation-entry-fixtures")
   const { getCommunityDbRegistry } = await import("@/lib/community-db/collections")
   const { useMessages } = await import("./use-messages")
-  const value = conversationEntryFixture()
-  value.channelId = "post-1"
-  value.channel = { ...value.channel, id: "post-1", serverId: "server-1" }
-  value.messages = value.messages.map(message => ({ ...message, channelId: "post-1" }))
-  value.access.channelId = value.readState.channelId = value.surfaceReceipt.channelId = "post-1"
+  const value = await makePostEntryFixture()
   await seedConversationEntry(queryClient, value)
   mocks.useRealMetadata = true
   const page = { messages: value.messages, profiles: value.profiles, ...value.page, hasMoreOlder: false, olderCursor: null }

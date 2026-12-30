@@ -578,20 +578,19 @@ test('seedLoadtest paginates multi-page channel access rosters via page.hasMore/
   }
 })
 
-test('channel-broadcast-300 control runs N-probes WS subscribers + browser probes and keeps secrets out of artifacts', async t => {
-  const mock = await startMockStagingServer()
-  const outDir = await mkdtemp(join(os.tmpdir(), 'loadtest-e2e-'))
-  const password = 'super-secret-loadtest-password'
-
-  // Deterministic fake Chromium context so `npm run check` verifies the full
-  // browser-probe lifecycle, clock sync, WS capture, DOM drain, and cleanup
-  // without requiring a downloaded browser binary. Real Chromium execution is
-  // verified by `test/loadtest-browser.control.mjs`.
-  const closedContexts = []
-  let closedBrowser = 0
+function mockFakeChromiumLaunch(t, opts = {}) {
+  const {
+    version = 'fixture-chromium',
+    visibleOffsetMs = 0,
+    nextFrameOffsetMs = 2,
+    onBrowserClose,
+    onContextClose,
+    newCDPSession,
+    onEvaluate,
+  } = opts
   t.mock.method(chromium, 'launch', async () => ({
-    version: () => 'fixture-chromium',
-    async close() { closedBrowser++ },
+    version: () => version,
+    async close() { onBrowserClose?.() },
     async newContext() {
       const cookies = []
       const pendingDom = []
@@ -602,9 +601,10 @@ test('channel-broadcast-300 control runs N-probes WS subscribers + browser probe
       }
       return {
         async addCookies(list) { cookies.push(...list) },
+        ...(newCDPSession ? { newCDPSession } : {}),
         async close() {
           if (wsSocket) wsSocket.close()
-          closedContexts.push(cookies.length)
+          onContextClose?.(cookies.length)
         },
         async newPage() {
           return {
@@ -614,17 +614,11 @@ test('channel-broadcast-300 control runs N-probes WS subscribers + browser probe
               pageHandlers.set(event, list)
             },
             locator() {
-              return {
-                async waitFor() {},
-                async isVisible() { return false },
-                async click() {},
-              }
+              return { async waitFor() {}, async isVisible() { return false }, async click() {} }
             },
             async goto(targetUrl) {
               const cookieHeader = cookies.map(c => `${c.name}=${c.value}`).join('; ')
-              const tokenRes = await fetch(new URL('/api/ws/token', targetUrl), {
-                headers: { Cookie: cookieHeader },
-              })
+              const tokenRes = await fetch(new URL('/api/ws/token', targetUrl), { headers: { Cookie: cookieHeader } })
               const auth = await tokenRes.json()
               const wsUrl = new URL('/api/ws/user', targetUrl)
               wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -633,17 +627,18 @@ test('channel-broadcast-300 control runs N-probes WS subscribers + browser probe
               const emitWs = (event, arg) => {
                 for (const fn of wsHandlers.get(event) ?? []) fn(arg)
               }
-              const fakeSocket = {
+              emitPage('websocket', {
                 on(event, fn) {
                   const list = wsHandlers.get(event) ?? []
                   list.push(fn)
                   wsHandlers.set(event, list)
                 },
-              }
-              emitPage('websocket', fakeSocket)
+              })
               wsSocket = new WebSocket(wsUrl)
               wsSocket.addEventListener('open', () => {
-                wsSocket.send(JSON.stringify({ type: 'auth', token: auth.token, communityContract: COMMUNITY_CONTRACT_VERSION }))
+                wsSocket.send(
+                  JSON.stringify({ type: 'auth', token: auth.token, communityContract: COMMUNITY_CONTRACT_VERSION }),
+                )
               })
               wsSocket.addEventListener('message', event => {
                 emitWs('framereceived', { payload: event.data })
@@ -655,7 +650,12 @@ test('channel-broadcast-300 control runs N-probes WS subscribers + browser probe
                       const match = /lt:[a-f0-9-]+:(\d+):/.exec(item.message.content ?? '')
                       if (match) {
                         const now = performance.timeOrigin + performance.now()
-                        pendingDom.push({ seq: Number(match[1]), messageId: item.message.id, visibleMs: now, nextFrameMs: now + 2 })
+                        pendingDom.push({
+                          seq: Number(match[1]),
+                          messageId: item.message.id,
+                          visibleMs: now + visibleOffsetMs,
+                          nextFrameMs: now + nextFrameOffsetMs,
+                        })
                       }
                     }
                   }
@@ -664,12 +664,16 @@ test('channel-broadcast-300 control runs N-probes WS subscribers + browser probe
               wsSocket.addEventListener('close', () => emitWs('close'))
             },
             async evaluate(fn, arg) {
-              if (typeof fn === 'function' && fn.toString().includes('performance.timeOrigin + performance.now()') && arg === undefined) {
+              const src = typeof fn === 'function' ? fn.toString() : ''
+              if (src.includes('performance.timeOrigin + performance.now()') && arg === undefined) {
                 return performance.timeOrigin + performance.now()
               }
-              if (typeof fn === 'function' && fn.toString().includes('__LOADTEST_PROBE__')) {
-                if (typeof arg === 'boolean') return pendingDom.splice(0, pendingDom.length)
-                return undefined
+              if (onEvaluate) {
+                const custom = onEvaluate(src, arg, pendingDom)
+                if (custom !== Symbol.for('loadtest.fallthrough')) return custom
+              }
+              if (src.includes('__LOADTEST_PROBE__') && typeof arg === 'boolean') {
+                return pendingDom.splice(0, pendingDom.length)
               }
               return undefined
             },
@@ -678,6 +682,73 @@ test('channel-broadcast-300 control runs N-probes WS subscribers + browser probe
       }
     },
   }))
+}
+
+const EMPTY_WS = {
+  delivered: 0,
+  dropped: 0,
+  duplicates: 0,
+  late: 0,
+  latenciesMs: [],
+  receiveMs: { n: 0, p50: null, p95: null, p99: null, min: null, max: null },
+}
+const EMPTY_BROWSER = {
+  delivered: 0,
+  dropped: 0,
+  visibleLatenciesMs: [],
+  nextFrameLatenciesMs: [],
+  wsLatenciesMs: [],
+  wsToDomLatenciesMs: [],
+  domToNextFrameLatenciesMs: [],
+}
+
+function makeMessageRecord(seq, overrides = {}) {
+  return {
+    seq,
+    elapsedSec: 0,
+    ok: true,
+    messageId: `m_${seq}`,
+    status: 201,
+    error: null,
+    ackMs: 20,
+    serverTiming: null,
+    ws: { ...EMPTY_WS },
+    browser: { ...EMPTY_BROWSER },
+    ...overrides,
+  }
+}
+
+function makeResourceSnapshot(phase, elapsedSec, overrides = {}) {
+  const { regions, ...rest } = overrides
+  return {
+    probe: 0,
+    phase,
+    elapsedSec,
+    cdpAvailable: true,
+    jsHeapUsedMb: 40,
+    domNodes: 500,
+    cdpNodes: 550,
+    jsEventListeners: 120,
+    ...rest,
+    regions: { ServerRail: 40, ChannelSidebar: 80, MessageList: 200, Composer: 30, overlaysPortals: 5, svg: 25, ...regions },
+  }
+}
+
+test('channel-broadcast-300 control runs N-probes WS subscribers + browser probes and keeps secrets out of artifacts', async t => {
+  const mock = await startMockStagingServer()
+  const outDir = await mkdtemp(join(os.tmpdir(), 'loadtest-e2e-'))
+  const password = 'super-secret-loadtest-password'
+
+  // Deterministic fake Chromium context so `npm run check` verifies the full
+  // browser-probe lifecycle, clock sync, WS capture, DOM drain, and cleanup
+  // without requiring a downloaded browser binary. Real Chromium execution is
+  // verified by `test/loadtest-browser.control.mjs`.
+  const closedContexts = []
+  let closedBrowser = 0
+  mockFakeChromiumLaunch(t, {
+    onBrowserClose: () => { closedBrowser++ },
+    onContextClose: count => { closedContexts.push(count) },
+  })
 
   try {
     const { report } = await runLoadtest({
@@ -1149,20 +1220,16 @@ test('parseServerTiming handles valid, quoted, malformed, absent headers and red
 
 test('stage waterfall preserves signed negative ackToFirstWsMs, computes WS spread and browser render stages, and handles absent Server-Timing', () => {
   const messages = [
-    {
-      seq: 0,
+    makeMessageRecord(0, {
       elapsedSec: 0.5,
-      ok: true,
       messageId: 'm0',
-      status: 201,
-      error: null,
       ackMs: 40,
-      serverTiming: parseServerTiming('auth;dur=2, d1;dur=10;desc="n=3", d1_max;dur=6.5;desc="SELECT messages", ws_do;dur=5;desc="n=2", total;dur=25'),
+      serverTiming: parseServerTiming(
+        'auth;dur=2, d1;dur=10;desc="n=3", d1_max;dur=6.5;desc="SELECT messages", ws_do;dur=5;desc="n=2", total;dur=25',
+      ),
       ws: {
+        ...EMPTY_WS,
         delivered: 3,
-        dropped: 0,
-        duplicates: 0,
-        late: 0,
         latenciesMs: [15, 25, 45],
         receiveMs: { n: 3, p50: 25, p95: 45, p99: 45, min: 15, max: 45 },
       },
@@ -1175,21 +1242,17 @@ test('stage waterfall preserves signed negative ackToFirstWsMs, computes WS spre
         wsToDomLatenciesMs: [15],
         domToNextFrameLatenciesMs: [8],
       },
-    },
-    {
-      seq: 1,
+    }),
+    makeMessageRecord(1, {
       elapsedSec: 1.5,
-      ok: true,
       messageId: 'm1',
-      status: 201,
-      error: null,
       ackMs: 20,
-      serverTiming: parseServerTiming('auth;dur=1, d1;dur=8;desc="n=2", d1_max;dur=4.2;desc="batch(2)", ws_do;dur=4;desc="n=1", total;dur=25'),
+      serverTiming: parseServerTiming(
+        'auth;dur=1, d1;dur=8;desc="n=2", d1_max;dur=4.2;desc="batch(2)", ws_do;dur=4;desc="n=1", total;dur=25',
+      ),
       ws: {
+        ...EMPTY_WS,
         delivered: 3,
-        dropped: 0,
-        duplicates: 0,
-        late: 0,
         latenciesMs: [30, 35, 50],
         receiveMs: { n: 3, p50: 35, p95: 50, p99: 50, min: 30, max: 50 },
       },
@@ -1202,7 +1265,7 @@ test('stage waterfall preserves signed negative ackToFirstWsMs, computes WS spre
         wsToDomLatenciesMs: [23],
         domToNextFrameLatenciesMs: [5],
       },
-    },
+    }),
   ]
 
   const stages = computeStageWaterfall(messages)
@@ -1254,20 +1317,15 @@ test('time buckets group across 10s windows (including empty gaps and short runs
   const messages = []
   for (let seq = 0; seq < 25; seq++) {
     const elapsedSec = seq < 10 ? seq * 0.9 : 20 + (seq - 10) * 0.5
-    const base = {
-      seq,
+    messages.push(makeMessageRecord(seq, {
       elapsedSec,
-      ok: true,
-      messageId: `m_${seq}`,
-      status: 201,
-      error: null,
       ackMs: 20 + (seq % 5),
-      serverTiming: parseServerTiming(`auth;dur=1, d1;dur=${5 + (seq % 3)};desc="queries=2", ws_do;dur=3, total;dur=12`),
+      serverTiming: parseServerTiming(
+        `auth;dur=1, d1;dur=${5 + (seq % 3)};desc="queries=2", ws_do;dur=3, total;dur=12`,
+      ),
       ws: {
+        ...EMPTY_WS,
         delivered: 3,
-        dropped: 0,
-        duplicates: 0,
-        late: 0,
         latenciesMs: [25, 28, 32],
         receiveMs: { n: 3, p50: 28, p95: 32, p99: 32, min: 25, max: 32 },
       },
@@ -1280,32 +1338,28 @@ test('time buckets group across 10s windows (including empty gaps and short runs
         wsToDomLatenciesMs: [10],
         domToNextFrameLatenciesMs: [5],
       },
-    }
-    messages.push(base)
+    }))
   }
 
   // Inject distinct outliers across each anomaly class:
   // 1) HTTP error
-  messages[2] = {
-    ...messages[2],
+  messages[2] = makeMessageRecord(2, {
+    elapsedSec: messages[2].elapsedSec,
     ok: false,
     messageId: null,
     status: 429,
     error: 'rate-limited',
     ackMs: 5,
-    serverTiming: null,
-    ws: { delivered: 0, dropped: 0, duplicates: 0, late: 0, latenciesMs: [], receiveMs: { n: 0, p50: null, p95: null, p99: null, min: null, max: null } },
-    browser: { delivered: 0, dropped: 0, visibleLatenciesMs: [], nextFrameLatenciesMs: [], wsLatenciesMs: [], wsToDomLatenciesMs: [], domToNextFrameLatenciesMs: [] },
-  }
+  })
   // 2) Worst HTTP ACK spike
   messages[7].ackMs = 420
-  messages[7].serverTiming = parseServerTiming('auth;dur=2, d1;dur=350;desc="n=9", d1_max;dur=190.5;desc="batch(3)", ws_do;dur=10;desc="n=2", total;dur=370')
+  messages[7].serverTiming = parseServerTiming(
+    'auth;dur=2, d1;dur=350;desc="n=9", d1_max;dur=190.5;desc="batch(3)", ws_do;dur=10;desc="n=2", total;dur=370',
+  )
   // 3) Worst WS fan-out spread spike
   messages[14].ws = {
+    ...EMPTY_WS,
     delivered: 3,
-    dropped: 0,
-    duplicates: 0,
-    late: 0,
     latenciesMs: [22, 95, 310],
     receiveMs: { n: 3, p50: 95, p95: 310, p99: 310, min: 22, max: 310 },
   }
@@ -1448,39 +1502,21 @@ test('LoAF phase split guards renderStart === 0 and styleAndLayoutStart === 0, b
       probe: 0,
       loaf,
       snapshots: [
-        {
-          probe: 0,
-          phase: 'start',
-          elapsedSec: 0,
-          cdpAvailable: true,
-          jsHeapUsedMb: 40,
-          domNodes: 500,
-          cdpNodes: 550,
-          jsEventListeners: 120,
-          regions: { ServerRail: 40, ChannelSidebar: 80, MessageList: 200, Composer: 30, overlaysPortals: 5, svg: 25 },
-        },
-        {
-          probe: 0,
-          phase: 'tick',
-          elapsedSec: 15,
-          cdpAvailable: true,
+        makeResourceSnapshot('start', 0),
+        makeResourceSnapshot('tick', 15, {
           jsHeapUsedMb: 58,
           domNodes: 720,
           cdpNodes: 790,
           jsEventListeners: 150,
-          regions: { ServerRail: 40, ChannelSidebar: 80, MessageList: 420, Composer: 30, overlaysPortals: 15, svg: 30 },
-        },
-        {
-          probe: 0,
-          phase: 'end',
-          elapsedSec: 30,
-          cdpAvailable: true,
+          regions: { MessageList: 420, overlaysPortals: 15, svg: 30 },
+        }),
+        makeResourceSnapshot('end', 30, {
           jsHeapUsedMb: 52,
           domNodes: 680,
           cdpNodes: 740,
           jsEventListeners: 135,
-          regions: { ServerRail: 40, ChannelSidebar: 80, MessageList: 380, Composer: 30, overlaysPortals: 5, svg: 28 },
-        },
+          regions: { MessageList: 380, svg: 28 },
+        }),
       ],
     },
   ])
@@ -1508,151 +1544,74 @@ test('runLoadtest integrates Server-Timing, CDP/DOM/LoAF browser attribution, ad
   let probeStopped = 0
   let snapshotTickCount = 0
 
-  t.mock.method(chromium, 'launch', async () => ({
-    version: () => 'fixture-chromium-attr',
-    async close() {},
-    async newContext() {
-      const cookies = []
-      const pendingDom = []
-      let wsSocket = null
-      const pageHandlers = new Map()
-      const emitPage = (event, arg) => {
-        for (const fn of pageHandlers.get(event) ?? []) fn(arg)
-      }
+  mockFakeChromiumLaunch(t, {
+    version: 'fixture-chromium-attr',
+    visibleOffsetMs: 4,
+    nextFrameOffsetMs: 9,
+    async newCDPSession() {
       return {
-        async addCookies(list) { cookies.push(...list) },
-        async newCDPSession() {
-          return {
-            async send(method) {
-              if (method === 'Performance.getMetrics') {
-                snapshotTickCount++
-                return {
-                  metrics: [
-                    { name: 'JSHeapUsedSize', value: (32 + snapshotTickCount * 2) * 1024 * 1024 },
-                    { name: 'Nodes', value: 400 + snapshotTickCount * 25 },
-                    { name: 'JSEventListeners', value: 80 + snapshotTickCount * 5 },
-                  ],
-                }
-              }
-              return {}
-            },
-            async detach() { cdpDetached++ },
+        async send(method) {
+          if (method === 'Performance.getMetrics') {
+            snapshotTickCount++
+            return {
+              metrics: [
+                { name: 'JSHeapUsedSize', value: (32 + snapshotTickCount * 2) * 1024 * 1024 },
+                { name: 'Nodes', value: 400 + snapshotTickCount * 25 },
+                { name: 'JSEventListeners', value: 80 + snapshotTickCount * 5 },
+              ],
+            }
           }
+          return {}
         },
-        async close() {
-          if (wsSocket) wsSocket.close()
-        },
-        async newPage() {
-          return {
-            on(event, fn) {
-              const list = pageHandlers.get(event) ?? []
-              list.push(fn)
-              pageHandlers.set(event, list)
-            },
-            locator() {
-              return {
-                async waitFor() {},
-                async isVisible() { return false },
-                async click() {},
-              }
-            },
-            async goto(targetUrl) {
-              const cookieHeader = cookies.map(c => `${c.name}=${c.value}`).join('; ')
-              const tokenRes = await fetch(new URL('/api/ws/token', targetUrl), { headers: { Cookie: cookieHeader } })
-              const auth = await tokenRes.json()
-              const wsUrl = new URL('/api/ws/user', targetUrl)
-              wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:'
-              wsUrl.searchParams.set('userId', auth.userId)
-              const wsHandlers = new Map()
-              const emitWs = (event, arg) => {
-                for (const fn of wsHandlers.get(event) ?? []) fn(arg)
-              }
-              emitPage('websocket', {
-                on(event, fn) {
-                  const list = wsHandlers.get(event) ?? []
-                  list.push(fn)
-                  wsHandlers.set(event, list)
-                },
-              })
-              wsSocket = new WebSocket(wsUrl)
-              wsSocket.addEventListener('open', () => {
-                wsSocket.send(JSON.stringify({ type: 'auth', token: auth.token, communityContract: COMMUNITY_CONTRACT_VERSION }))
-              })
-              wsSocket.addEventListener('message', event => {
-                emitWs('framereceived', { payload: event.data })
-                try {
-                  const parsed = JSON.parse(event.data)
-                  const events = parsed.type === COMMUNITY_WS_EVENT_BATCH_TYPE ? parsed.events : [parsed]
-                  for (const item of events) {
-                    if (item.type === 'community:message.create') {
-                      const match = /lt:[a-f0-9-]+:(\d+):/.exec(item.message.content ?? '')
-                      if (match) {
-                        const now = performance.timeOrigin + performance.now()
-                        pendingDom.push({ seq: Number(match[1]), messageId: item.message.id, visibleMs: now + 4, nextFrameMs: now + 9 })
-                      }
-                    }
-                  }
-                } catch {}
-              })
-              wsSocket.addEventListener('close', () => emitWs('close'))
-            },
-            async evaluate(fn, arg) {
-              const src = typeof fn === 'function' ? fn.toString() : ''
-              if (src.includes('performance.timeOrigin + performance.now()') && arg === undefined) {
-                return performance.timeOrigin + performance.now()
-              }
-              if (src.includes('getLoafSummary')) {
-                return {
-                  supported: true,
-                  count: 1,
-                  maxDurationMs: 68.5,
-                  totalBlockingDurationMs: 18.5,
-                  phaseSplitMs: {
-                    workBeforeRenderMs: 42.5,
-                    preLayoutRenderMs: 10,
-                    styleAndLayoutMs: 16,
-                    renderTotalMs: 26,
-                    renderPhaseCount: 1,
-                    noRenderPhaseCount: 0,
-                  },
-                  topScripts: [
-                    {
-                      invoker: 'event-listener',
-                      sourceURL: 'https://user:secretpass@staging.alook.ai/chunks/msg.js?token=leak-me#frag',
-                      sourceFunctionName: 'appendMessage',
-                      duration: 41.2,
-                      forcedStyleAndLayoutDuration: 6.4,
-                    },
-                  ],
-                }
-              }
-              if (src.includes('__LOADTEST_PROBE__?.stop')) {
-                probeStopped++
-                return undefined
-              }
-              if (src.includes('__LOADTEST_PROBE__') && typeof arg === 'boolean') {
-                return pendingDom.splice(0, pendingDom.length)
-              }
-              if (src.includes('document.getElementsByTagName') && arg && typeof arg === 'object') {
-                return {
-                  domNodes: 400 + snapshotTickCount * 20,
-                  regions: {
-                    ServerRail: 35,
-                    ChannelSidebar: 70,
-                    MessageList: 120 + snapshotTickCount * 20,
-                    Composer: 24,
-                    overlaysPortals: 4,
-                    svg: 18,
-                  },
-                }
-              }
-              return undefined
-            },
-          }
-        },
+        async detach() { cdpDetached++ },
       }
     },
-  }))
+    onEvaluate(src, arg) {
+      if (src.includes('getLoafSummary')) {
+        return {
+          supported: true,
+          count: 1,
+          maxDurationMs: 68.5,
+          totalBlockingDurationMs: 18.5,
+          phaseSplitMs: {
+            workBeforeRenderMs: 42.5,
+            preLayoutRenderMs: 10,
+            styleAndLayoutMs: 16,
+            renderTotalMs: 26,
+            renderPhaseCount: 1,
+            noRenderPhaseCount: 0,
+          },
+          topScripts: [
+            {
+              invoker: 'event-listener',
+              sourceURL: 'https://user:secretpass@staging.alook.ai/chunks/msg.js?token=leak-me#frag',
+              sourceFunctionName: 'appendMessage',
+              duration: 41.2,
+              forcedStyleAndLayoutDuration: 6.4,
+            },
+          ],
+        }
+      }
+      if (src.includes('__LOADTEST_PROBE__?.stop')) {
+        probeStopped++
+        return undefined
+      }
+      if (src.includes('document.getElementsByTagName') && arg && typeof arg === 'object') {
+        return {
+          domNodes: 400 + snapshotTickCount * 20,
+          regions: {
+            ServerRail: 35,
+            ChannelSidebar: 70,
+            MessageList: 120 + snapshotTickCount * 20,
+            Composer: 24,
+            overlaysPortals: 4,
+            svg: 18,
+          },
+        }
+      }
+      return Symbol.for('loadtest.fallthrough')
+    },
+  })
 
   try {
     const { report } = await runLoadtest({

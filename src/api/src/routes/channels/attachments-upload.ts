@@ -11,15 +11,11 @@ import { getPrimaryDb } from "../../services/db"
 import { checkRateLimit } from "../../services/rate-limit"
 import { resolveMessageTarget } from "../../services/resolve-ref"
 import type { AppEnv } from "../../types"
+import { rateLimitExceededResponse } from "../route-helpers"
 
 const log = createLogger({ service: "api-community-attachments-upload" })
 
-function rateLimitExceededResponse(retryAfterSec: number): Response {
-  return Response.json(
-    { error: "Upload limit reached. Try again shortly." },
-    { status: 429, headers: { "Retry-After": String(retryAfterSec) } },
-  )
-}
+const UPLOAD_RATE_LIMIT_ERROR = "Upload limit reached. Try again shortly."
 
 async function authorizeBotUploadTarget(
   db: Database,
@@ -58,13 +54,13 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
           ])
           if (rateSettled.status === "rejected") throw rateSettled.reason
           if (!rateSettled.value.allowed) {
-            return rateLimitExceededResponse(rateSettled.value.retryAfterSec)
+            return rateLimitExceededResponse(rateSettled.value.retryAfterSec, UPLOAD_RATE_LIMIT_ERROR)
           }
           if (targetSettled.status === "rejected") throw targetSettled.reason
           if (targetSettled.value) return targetSettled.value
         } else {
           const rate = await rateLimitPromise
-          if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec)
+          if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec, UPLOAD_RATE_LIMIT_ERROR)
           if (target !== null) return c.json({ error: "missing target query param" }, 400)
         }
         return await uploadAndPersistAttachment(

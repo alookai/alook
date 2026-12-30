@@ -425,6 +425,72 @@ describe("CredentialProxy local triggers routes", () => {
       const sendDirectSpy = vi.fn();
       const computerExecSpy = vi.fn();
 
+      const makeGmailManager = (extra: Record<string, unknown>, subject = "s") => ({
+        resolveGmailConnector: () => ({
+          triggerConfig: { enabled: true, triggerId: "t1" },
+          getAccountEmail: () => "bot@example.com",
+          resolveOutboundTarget: () => ({
+            ok: true,
+            target: { to: ["a@example.com"], cc: [], bcc: [], subject },
+          }),
+          ...extra,
+        }),
+      });
+      const makeGatedPiiProxy = () => {
+        let release!: () => void;
+        let gated = false;
+        const piiProxy = {
+          filterWithResult: vi.fn(async (_botId: string, text: string) => {
+            if (!gated) {
+              gated = true;
+              await new Promise<void>((resolve) => { release = resolve; });
+            }
+            return { text, blocked: false, triggeredFilters: [] };
+          }),
+          local: vi.fn(),
+        };
+        return { piiProxy, getRelease: () => release };
+      };
+      const runLocalFirst = (opts: {
+        pathname: string;
+        req?: IncomingMessage;
+        writeFenceToken: { botId: string; lifecycleEpoch: number };
+        extFiltered?: Parameters<typeof tryHandleLocalFirstRoute>[0]["extFiltered"];
+        localExternalSend?: Parameters<typeof tryHandleLocalFirstRoute>[0]["localExternalSend"];
+        piiProxy?: Parameters<typeof tryHandleLocalFirstRoute>[0]["piiProxy"];
+        imConnectorManager?: Parameters<typeof tryHandleLocalFirstRoute>[0]["imConnectorManager"];
+        machineService?: Parameters<typeof tryHandleLocalFirstRoute>[0]["machineService"];
+        emitProxyRequestObservation?: Parameters<typeof tryHandleLocalFirstRoute>[0]["emitProxyRequestObservation"];
+      }) => {
+        const cap = makeCapturedRes();
+        const done = tryHandleLocalFirstRoute({
+          req: opts.req ?? ({ headers: { authorization: "Bearer v_tok" } } as unknown as IncomingMessage),
+          res: cap.res as unknown as ServerResponse,
+          method: "POST",
+          pathname: opts.pathname,
+          requestUrl: new URL(`http://127.0.0.1${opts.pathname}`),
+          matched: matchProxyRoute("POST", opts.pathname, opts.pathname)!,
+          reg: makeReg("bot_fenced"),
+          broker: liveBroker as unknown as CredentialBroker,
+          upstream: new URL("http://127.0.0.1:1"),
+          upstreamClient: {} as never,
+          upstreamAgent: {} as never,
+          upstreamTimeoutMs: 5_000,
+          selfMachineId: "cm_1",
+          machineService: opts.machineService,
+          selfUploads: undefined,
+          piiProxy: opts.piiProxy,
+          localExternalSend: opts.localExternalSend,
+          imConnectorManager: opts.imConnectorManager,
+          emailRateLimiter: new EmailOutboundRateLimiter(),
+          botWriteFence: fence,
+          writeFenceToken: opts.writeFenceToken,
+          extFiltered: opts.extFiltered,
+          emitProxyRequestObservation: opts.emitProxyRequestObservation ?? vi.fn(),
+        });
+        return { cap, done };
+      };
+
       const cases: Array<{ pathname: string; payload: string; extra: Record<string, unknown> }> = [
         { pathname: LOCAL_TRIGGERS_PATH, payload: trigPayload, extra: {} },
         {
@@ -445,19 +511,7 @@ describe("CredentialProxy local triggers routes", () => {
         {
           pathname: `${LOCAL_MAIL_PATH}/drafts`,
           payload: JSON.stringify({ to: ["a@example.com"], subject: "s", text: "body" }),
-          extra: {
-            imConnectorManager: {
-              resolveGmailConnector: () => ({
-                triggerConfig: { enabled: true, triggerId: "t1" },
-                getAccountEmail: () => "bot@example.com",
-                resolveOutboundTarget: () => ({
-                  ok: true,
-                  target: { to: ["a@example.com"], cc: [], bcc: [], subject: "s" },
-                }),
-                createDraft: createDraftSpy,
-              }),
-            },
-          },
+          extra: { imConnectorManager: makeGmailManager({ createDraft: createDraftSpy }) },
         },
         {
           pathname: LOCAL_COMPUTER_PATH,
@@ -490,8 +544,7 @@ describe("CredentialProxy local triggers routes", () => {
       expect(computerExecSpy).not.toHaveBeenCalled();
 
       // 3. POST /__alook/local/mail/send fenced AFTER await enforceEmailPii -> 403 bot_inactive, no sendDirect!
-      let releasePii!: () => void;
-      let piiGated = false;
+      const piiGate1 = makeGatedPiiProxy();
       const mailSend = runRoute({
         method: "POST",
         pathname: `${LOCAL_MAIL_PATH}/send`,
@@ -499,34 +552,14 @@ describe("CredentialProxy local triggers routes", () => {
         agentId: "bot_fenced",
         broker: liveBroker,
         botWriteFence: fence,
-        piiProxy: {
-          filterWithResult: vi.fn(async (_botId: string, text: string) => {
-            if (!piiGated) {
-              piiGated = true;
-              await new Promise<void>((resolve) => { releasePii = resolve; });
-            }
-            return { text, blocked: false, triggeredFilters: [] };
-          }),
-          local: vi.fn(),
-        },
-        imConnectorManager: {
-          resolveGmailConnector: () => ({
-            triggerConfig: { enabled: true, triggerId: "t1" },
-            getAccountEmail: () => "bot@example.com",
-            resolveOutboundTarget: () => ({
-              ok: true,
-              target: { to: ["a@example.com"], cc: [], bcc: [], subject: "s" },
-            }),
-            canAutoSendTo: () => true,
-            sendDirect: sendDirectSpy,
-          }),
-        },
+        piiProxy: piiGate1.piiProxy,
+        imConnectorManager: makeGmailManager({ canAutoSendTo: () => true, sendDirect: sendDirectSpy }),
       });
       await Promise.resolve();
       mailSend.releaseBody();
-      await vi.waitFor(() => expect(releasePii).toBeTypeOf("function"));
+      await vi.waitFor(() => expect(piiGate1.getRelease()).toBeTypeOf("function"));
       epoch += 1;
-      releasePii();
+      piiGate1.getRelease()();
       await mailSend.done;
       expect(mailSend.cap.getStatus()).toBe(403);
       expect(mailSend.cap.getBody().code).toBe("bot_inactive");
@@ -542,147 +575,60 @@ describe("CredentialProxy local triggers routes", () => {
           messageId: "m_wx_1",
         },
       }));
-      const extMatched = matchProxyRoute(
-        "POST",
-        "/api/community/messages/external-send",
-        "/api/community/messages/external-send",
-      )!;
+      const extPath = "/api/community/messages/external-send";
       const extToken1 = fence.capture("bot_fenced");
       epoch += 1;
-      const extCap1 = makeCapturedRes();
-      const handledWx = await tryHandleLocalFirstRoute({
-        req: { headers: { authorization: "Bearer v_tok" } } as unknown as IncomingMessage,
-        res: extCap1.res as unknown as ServerResponse,
-        method: "POST",
-        pathname: "/api/community/messages/external-send",
-        requestUrl: new URL("http://127.0.0.1/api/community/messages/external-send"),
-        matched: extMatched,
-        reg: makeReg("bot_fenced"),
-        broker: liveBroker as unknown as CredentialBroker,
-        upstream: new URL("http://127.0.0.1:1"),
-        upstreamClient: {} as never,
-        upstreamAgent: {} as never,
-        upstreamTimeoutMs: 5_000,
-        selfMachineId: "cm_1",
-        machineService: undefined,
-        selfUploads: undefined,
-        localExternalSend: localExtSendSpy,
-        emailRateLimiter: new EmailOutboundRateLimiter(),
-        botWriteFence: fence,
+      const ext1 = runLocalFirst({
+        pathname: extPath,
         writeFenceToken: extToken1,
-        extFiltered: {
-          body: Buffer.from("{}"),
-          externalRef: "ext_wx_1",
-          text: "hi wx",
-          attachments: [],
-        },
-        emitProxyRequestObservation: vi.fn(),
+        localExternalSend: localExtSendSpy,
+        extFiltered: { body: Buffer.from("{}"), externalRef: "ext_wx_1", text: "hi wx", attachments: [] },
       });
-      expect(handledWx).toBe(true);
-      expect(extCap1.getStatus()).toBe(403);
-      expect(extCap1.getBody().code).toBe("bot_inactive");
+      expect(await ext1.done).toBe(true);
+      expect(ext1.cap.getStatus()).toBe(403);
+      expect(ext1.cap.getBody().code).toBe("bot_inactive");
       expect(localExtSendSpy).not.toHaveBeenCalled();
 
       // 4b. local_first email reply ref (ext_gm_*) fenced AFTER await enforceEmailPii -> 403, no sendDirect!
       const extToken2 = fence.capture("bot_fenced");
-      let releaseExtPii!: () => void;
-      let extPiiGated = false;
-      const extCap2 = makeCapturedRes();
-      const extMailDone = tryHandleLocalFirstRoute({
-        req: { headers: { authorization: "Bearer v_tok" } } as unknown as IncomingMessage,
-        res: extCap2.res as unknown as ServerResponse,
-        method: "POST",
-        pathname: "/api/community/messages/external-send",
-        requestUrl: new URL("http://127.0.0.1/api/community/messages/external-send"),
-        matched: extMatched,
-        reg: makeReg("bot_fenced"),
-        broker: liveBroker as unknown as CredentialBroker,
-        upstream: new URL("http://127.0.0.1:1"),
-        upstreamClient: {} as never,
-        upstreamAgent: {} as never,
-        upstreamTimeoutMs: 5_000,
-        selfMachineId: "cm_1",
-        machineService: undefined,
-        selfUploads: undefined,
-        piiProxy: {
-          filterWithResult: vi.fn(async (_botId: string, text: string) => {
-            if (!extPiiGated) {
-              extPiiGated = true;
-              await new Promise<void>((resolve) => { releaseExtPii = resolve; });
-            }
-            return { text, blocked: false, triggeredFilters: [] };
-          }),
-          local: vi.fn(),
-        },
-        localExternalSend: localExtSendSpy,
-        imConnectorManager: {
-          resolveGmailConnector: () => ({
-            triggerConfig: { enabled: true, triggerId: "t1" },
-            getAccountEmail: () => "bot@example.com",
-            resolveOutboundTarget: () => ({
-              ok: true,
-              target: { to: ["a@example.com"], cc: [], bcc: [], subject: "Re: hi" },
-            }),
-            canAutoSendTo: () => true,
-            sendDirect: sendDirectSpy,
-          }),
-        } as never,
-        emailRateLimiter: new EmailOutboundRateLimiter(),
-        botWriteFence: fence,
+      const piiGate2 = makeGatedPiiProxy();
+      const ext2 = runLocalFirst({
+        pathname: extPath,
         writeFenceToken: extToken2,
-        extFiltered: {
-          body: Buffer.from("{}"),
-          externalRef: "ext_gm_msg123",
-          text: "reply body",
-          attachments: [],
-        },
-        emitProxyRequestObservation: vi.fn(),
+        piiProxy: piiGate2.piiProxy,
+        localExternalSend: localExtSendSpy,
+        imConnectorManager: makeGmailManager(
+          { canAutoSendTo: () => true, sendDirect: sendDirectSpy },
+          "Re: hi",
+        ) as never,
+        extFiltered: { body: Buffer.from("{}"), externalRef: "ext_gm_msg123", text: "reply body", attachments: [] },
       });
-      await vi.waitFor(() => expect(releaseExtPii).toBeTypeOf("function"));
+      await vi.waitFor(() => expect(piiGate2.getRelease()).toBeTypeOf("function"));
       epoch += 1;
-      releaseExtPii();
-      expect(await extMailDone).toBe(true);
-      expect(extCap2.getStatus()).toBe(403);
-      expect(extCap2.getBody().code).toBe("bot_inactive");
+      piiGate2.getRelease()();
+      expect(await ext2.done).toBe(true);
+      expect(ext2.cap.getStatus()).toBe(403);
+      expect(ext2.cap.getBody().code).toBe("bot_inactive");
       expect(sendDirectSpy).not.toHaveBeenCalled();
 
       // 4c. R2 P2-3: local_first machineDiscoverModels fenced AFTER readBoundedJsonBody -> 403, 0 handler/obs calls!
       const discoverSpy = vi.fn();
       const discoverObsSpy = vi.fn();
       const discPath = "/api/community/machines/cm_1/discover-models";
-      const discMatched = matchProxyRoute("POST", discPath, discPath)!;
-      const discToken = fence.capture("bot_fenced");
       const discReq = makePausedReq("POST", discPath, "{}", "Bearer v_tok");
-      const discCap = makeCapturedRes();
-      const discDone = tryHandleLocalFirstRoute({
-        req: discReq.req as unknown as IncomingMessage,
-        res: discCap.res as unknown as ServerResponse,
-        method: "POST",
+      const disc = runLocalFirst({
         pathname: discPath,
-        requestUrl: new URL(`http://127.0.0.1${discPath}`),
-        matched: discMatched,
-        reg: makeReg("bot_fenced"),
-        broker: liveBroker as unknown as CredentialBroker,
-        upstream: new URL("http://127.0.0.1:1"),
-        upstreamClient: {} as never,
-        upstreamAgent: {} as never,
-        upstreamTimeoutMs: 5_000,
-        selfMachineId: "cm_1",
+        req: discReq.req as unknown as IncomingMessage,
+        writeFenceToken: fence.capture("bot_fenced"),
         machineService: { handleMachineDiscoverModels: discoverSpy } as never,
-        selfUploads: undefined,
-        localExternalSend: undefined,
-        emailRateLimiter: new EmailOutboundRateLimiter(),
-        botWriteFence: fence,
-        writeFenceToken: discToken,
-        extFiltered: undefined,
         emitProxyRequestObservation: discoverObsSpy,
       });
       await Promise.resolve();
       epoch += 1;
       discReq.releaseBody();
-      expect(await discDone).toBe(true);
-      expect(discCap.getStatus()).toBe(403);
-      expect(discCap.getBody().code).toBe("bot_inactive");
+      expect(await disc.done).toBe(true);
+      expect(disc.cap.getStatus()).toBe(403);
+      expect(disc.cap.getBody().code).toBe("bot_inactive");
       expect(discoverSpy).not.toHaveBeenCalled();
       expect(discoverObsSpy).not.toHaveBeenCalled();
 
@@ -758,86 +704,38 @@ describe("CredentialProxy local triggers routes", () => {
       expect(getAllowed.cap.getStatus()).toBe(200);
 
       // Round 13 P1-2: mid-localExternalSend agent:stop trips passed isWriteAlive() -> 403 bot_inactive.
-      const extTokenMid = fence.capture("bot_fenced");
       let sawAliveBefore = false;
       let sawAliveAfter = true;
-      const extCapMid = makeCapturedRes();
-      const handledMid = await tryHandleLocalFirstRoute({
-        req: { headers: { authorization: "Bearer v_tok" } } as unknown as IncomingMessage,
-        res: extCapMid.res as unknown as ServerResponse,
-        method: "POST",
-        pathname: "/api/community/messages/external-send",
-        requestUrl: new URL("http://127.0.0.1/api/community/messages/external-send"),
-        matched: extMatched,
-        reg: makeReg("bot_fenced"),
-        broker: liveBroker as unknown as CredentialBroker,
-        upstream: new URL("http://127.0.0.1:1"),
-        upstreamClient: {} as never,
-        upstreamAgent: {} as never,
-        upstreamTimeoutMs: 5_000,
-        selfMachineId: "cm_1",
-        machineService: undefined,
-        selfUploads: undefined,
+      const extMid = runLocalFirst({
+        pathname: extPath,
+        writeFenceToken: fence.capture("bot_fenced"),
         localExternalSend: async (_input, opts) => {
           sawAliveBefore = opts?.isWriteAlive?.() ?? false;
           epoch += 1;
           sawAliveAfter = opts?.isWriteAlive?.() ?? true;
           return { ok: false, status: 403, error: "stopped" };
         },
-        emailRateLimiter: new EmailOutboundRateLimiter(),
-        botWriteFence: fence,
-        writeFenceToken: extTokenMid,
-        extFiltered: {
-          body: Buffer.from("{}"),
-          externalRef: "ext_wx_mid",
-          text: "hi mid",
-          attachments: [],
-        },
-        emitProxyRequestObservation: vi.fn(),
+        extFiltered: { body: Buffer.from("{}"), externalRef: "ext_wx_mid", text: "hi mid", attachments: [] },
       });
-      expect(handledMid).toBe(true);
+      expect(await extMid.done).toBe(true);
       expect(sawAliveBefore).toBe(true);
       expect(sawAliveAfter).toBe(false);
-      expect(extCapMid.getStatus()).toBe(403);
-      expect(extCapMid.getBody().code).toBe("bot_inactive");
+      expect(extMid.cap.getStatus()).toBe(403);
+      expect(extMid.cap.getBody().code).toBe("bot_inactive");
 
       // Round 13 R2 P2-2: post-fence throw inside localExternalSend returns 403 bot_inactive (not 502).
-      const extTokenThrow = fence.capture("bot_fenced");
-      const extCapThrow = makeCapturedRes();
-      const handledThrow = await tryHandleLocalFirstRoute({
-        req: { headers: { authorization: "Bearer v_tok" } } as unknown as IncomingMessage,
-        res: extCapThrow.res as unknown as ServerResponse,
-        method: "POST",
-        pathname: "/api/community/messages/external-send",
-        requestUrl: new URL("http://127.0.0.1/api/community/messages/external-send"),
-        matched: extMatched,
-        reg: makeReg("bot_fenced"),
-        broker: liveBroker as unknown as CredentialBroker,
-        upstream: new URL("http://127.0.0.1:1"),
-        upstreamClient: {} as never,
-        upstreamAgent: {} as never,
-        upstreamTimeoutMs: 5_000,
-        selfMachineId: "cm_1",
-        machineService: undefined,
-        selfUploads: undefined,
+      const extThrow = runLocalFirst({
+        pathname: extPath,
+        writeFenceToken: fence.capture("bot_fenced"),
         localExternalSend: async () => {
           epoch += 1;
           throw new Error("aborted mid-send");
         },
-        emailRateLimiter: new EmailOutboundRateLimiter(),
-        botWriteFence: fence,
-        writeFenceToken: extTokenThrow,
-        extFiltered: {
-          body: Buffer.from("{}"),
-          externalRef: "ext_wx_throw",
-          text: "hi throw",
-          attachments: [],
-        },
-        emitProxyRequestObservation: vi.fn(),
+        extFiltered: { body: Buffer.from("{}"), externalRef: "ext_wx_throw", text: "hi throw", attachments: [] },
       });
-      expect(handledThrow).toBe(true);
-      expect(extCapThrow.getStatus()).toBe(403);
-      expect(extCapThrow.getBody().code).toBe("bot_inactive");
+      expect(await extThrow.done).toBe(true);
+      expect(extThrow.cap.getStatus()).toBe(403);
+      expect(extThrow.cap.getBody().code).toBe("bot_inactive");
     } finally {
       await localTriggers.stopAll();
       rmSync(dir, { recursive: true, force: true });

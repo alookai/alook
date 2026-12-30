@@ -2,7 +2,10 @@ import { formatHandle } from "@alook/shared"
 import {
   buildCodeBlockQuote,
   buildTextSelectionQuote,
+  elementFromNode,
+  extractRangeRect,
   formatQuoteSourceRef,
+  getElementSelectionRect,
   MAX_SELECTION_QUOTE_CHARS,
   normalizeQuotedSelectionText,
   normalizeQuoteSourceRef,
@@ -13,7 +16,6 @@ import {
   type ComposerQuoteInput,
   type ParsedHtmlPreviewSelection,
   type ResolvedMessageSelectionQuote,
-  type SelectionQuoteRect,
 } from "@/lib/community/messages/message-selection-quote"
 
 const SELECTION_QUOTE_IGNORE_ATTR = "data-selection-quote-ignore"
@@ -351,58 +353,6 @@ function serializeSidepaneSelectionRange(
   return collectCodeText(fragment)
 }
 
-function elementFromNode(node: Node | null): Element | null {
-  if (!node) return null
-  return node.nodeType === 1 ? (node as Element) : node.parentElement
-}
-
-function isRectNonEmpty(rect: SelectionQuoteRect | DOMRect | null | undefined): rect is SelectionQuoteRect {
-  return Boolean(rect && (rect.width > 0 || rect.height > 0))
-}
-
-function toRect(rect: SelectionQuoteRect | DOMRect): SelectionQuoteRect {
-  return {
-    top: rect.top,
-    left: rect.left,
-    right: rect.right,
-    bottom: rect.bottom,
-    width: rect.width,
-    height: rect.height,
-  }
-}
-
-function getElementRect(el: { getBoundingClientRect?: () => DOMRect } | null | undefined): SelectionQuoteRect | null {
-  if (!el || typeof el.getBoundingClientRect !== "function") return null
-  const raw = el.getBoundingClientRect()
-  return isRectNonEmpty(raw) ? toRect(raw) : null
-}
-
-function extractRangeRect(range: Range): SelectionQuoteRect | null {
-  const bounding = getElementRect(range)
-  if (bounding) return bounding
-  if (typeof range.getClientRects !== "function") return null
-  const rects = Array.from(range.getClientRects()).filter(isRectNonEmpty)
-  if (rects.length === 0) return null
-  let top = Infinity
-  let left = Infinity
-  let right = -Infinity
-  let bottom = -Infinity
-  for (const rect of rects) {
-    if (rect.top < top) top = rect.top
-    if (rect.left < left) left = rect.left
-    if (rect.right > right) right = rect.right
-    if (rect.bottom > bottom) bottom = rect.bottom
-  }
-  return {
-    top,
-    left,
-    right,
-    bottom,
-    width: Math.max(0, right - left),
-    height: Math.max(0, bottom - top),
-  }
-}
-
 function parseBodyKind(raw: string | null): SidepaneQuoteBodyKind | null {
   if (raw === "markdown" || raw === "code" || raw === "table" || raw === "html") return raw
   return null
@@ -473,7 +423,7 @@ export function resolveSidepaneSelectionQuote({
     width: 0,
     height: 0,
   }
-  const boundaryRect = getElementRect(boundaryElement ?? container)
+  const boundaryRect = getElementSelectionRect(boundaryElement ?? container)
 
   return {
     messageId: target.messageId,
@@ -517,9 +467,9 @@ export function resolveSidepaneIframeSelectionQuote({
   const composerQuote = buildSidepaneSelectionQuote(target, quotedText, { bodyKind: "html" })
   if (!composerQuote) return null
 
-  const iframeRect = getElementRect(frameElement)
+  const iframeRect = getElementSelectionRect(frameElement)
   if (!iframeRect) return null
-  const boundaryRect = getElementRect(boundaryElement ?? container)
+  const boundaryRect = getElementSelectionRect(boundaryElement ?? container)
   const rect = translateAndClipIframeSelectionRect({
     iframeRect,
     selectionRect: selection.rect,

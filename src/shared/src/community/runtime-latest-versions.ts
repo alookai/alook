@@ -5,24 +5,20 @@ import {
   type RuntimeLatestVersionSource,
   type RuntimeLatestVersionsResponse,
 } from "../contracts/runtime-update-contract";
+import {
+  createKvSwrStore,
+  fetchUpstreamJsonPayload,
+  type KvSwrCache,
+  type UpstreamJsonFailureReason,
+} from "../lib/kv-swr";
 
 export const RUNTIME_LATEST_VERSIONS_KV_KEY = "community:runtimes:latest-versions:v1";
 export const RUNTIME_LATEST_VERSIONS_FRESH_TTL_MS = 20 * 60 * 1000;
 export const RUNTIME_LATEST_VERSIONS_KV_TTL_SECONDS = 24 * 60 * 60;
 export const RUNTIME_LATEST_VERSIONS_FETCH_TIMEOUT_MS = 3_500;
 const PARTIAL_TTL_MS = 60 * 1000;
-const SWR_COOLDOWN_MS = 60 * 1000;
-const UPSTREAM_USER_AGENT = "Alook-API/1.0 (+https://alook.ai)";
-const RATE_LIMIT_MIN_BACKOFF_MS = 60 * 1000;
-const RATE_LIMIT_DEFAULT_BACKOFF_MS = 5 * 60 * 1000;
-const RATE_LIMIT_MAX_BACKOFF_MS = 30 * 60 * 1000;
-const MAX_RETRY_AFTER_HEADER_LEN = 64;
-const RETRY_AFTER_SECONDS_RE = /^\d{1,10}$/;
 
-export interface RuntimeVersionKvCache {
-  get(key: string): Promise<string | null>;
-  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
-}
+export type RuntimeVersionKvCache = KvSwrCache;
 
 export interface GetRuntimeLatestVersionsOptions {
   readonly kv?: RuntimeVersionKvCache;
@@ -41,16 +37,9 @@ interface StoredEntry {
   npmBackoffUntil?: number;
 }
 
-type UpstreamFailureReason =
-  | "http_error"
-  | "rate_limited"
-  | "timeout"
-  | "network_error"
-  | "invalid_payload";
-
 class UpstreamFetchError extends Error {
   constructor(
-    readonly reason: UpstreamFailureReason,
+    readonly reason: UpstreamJsonFailureReason,
     readonly status: number | null = null,
     readonly retryAfterMs: number | null = null,
   ) {
@@ -58,25 +47,7 @@ class UpstreamFetchError extends Error {
   }
 }
 
-function clampBackoffMs(ms: number): number {
-  if (!Number.isFinite(ms)) return RATE_LIMIT_DEFAULT_BACKOFF_MS;
-  return Math.min(RATE_LIMIT_MAX_BACKOFF_MS, Math.max(RATE_LIMIT_MIN_BACKOFF_MS, ms));
-}
-
-function parseRetryAfterMs(raw: string | null, nowMs: number): number | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (trimmed.length === 0 || trimmed.length > MAX_RETRY_AFTER_HEADER_LEN) return null;
-  if (RETRY_AFTER_SECONDS_RE.test(trimmed)) return clampBackoffMs(Number(trimmed) * 1000);
-  const parsedAt = Date.parse(trimmed);
-  return Number.isFinite(parsedAt) ? clampBackoffMs(parsedAt - nowMs) : null;
-}
-
-function resolveRateLimitBackoffMs(status: number, retryAfterHeader: string | null, nowMs: number): number | null {
-  const parsedRetryAfter = parseRetryAfterMs(retryAfterHeader, nowMs);
-  if (status === 429) return parsedRetryAfter ?? RATE_LIMIT_DEFAULT_BACKOFF_MS;
-  return status === 503 ? parsedRetryAfter : null;
-}
+const swrStore = createKvSwrStore<StoredEntry>(RUNTIME_LATEST_VERSIONS_KV_KEY);
 
 function isValidVer(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 64 && /\d+\.\d+/.test(value);
@@ -123,35 +94,11 @@ async function fetchJsonPayload(
   timeoutMs: number,
   nowMs: number,
 ): Promise<unknown> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  let res: Response;
-  try {
-    res = await fetchFn(url, {
-      method: "GET",
-      headers: { Accept: "application/json", "User-Agent": UPSTREAM_USER_AGENT },
-      signal: controller.signal,
-    });
-  } catch (err) {
-    clearTimeout(timer);
-    const isTimeout = controller.signal.aborted
-      || (err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError"));
-    throw new UpstreamFetchError(isTimeout ? "timeout" : "network_error");
+  const outcome = await fetchUpstreamJsonPayload(url, fetchFn, timeoutMs, () => nowMs);
+  if (!outcome.ok) {
+    throw new UpstreamFetchError(outcome.reason, outcome.status, outcome.retryAfterMs);
   }
-  try {
-    if (!res.ok) {
-      const retryAfterMs = resolveRateLimitBackoffMs(res.status, res.headers?.get?.("retry-after") ?? null, nowMs);
-      await res.body?.cancel().catch(() => undefined);
-      throw new UpstreamFetchError(retryAfterMs !== null ? "rate_limited" : "http_error", res.status, retryAfterMs);
-    }
-    try {
-      return await res.json();
-    } catch {
-      throw new UpstreamFetchError("invalid_payload", res.status);
-    }
-  } finally {
-    clearTimeout(timer);
-  }
+  return outcome.data;
 }
 
 async function fetchSourceLatest(
@@ -180,43 +127,6 @@ async function fetchSourceLatest(
   return agent.version;
 }
 
-interface SwrCacheState {
-  inflight: Promise<unknown> | null;
-  entry: StoredEntry | null;
-  cooldownUntilMs: number;
-  npmBackoffUntilMs: number;
-}
-
-const swrStateByKv = new WeakMap<RuntimeVersionKvCache, SwrCacheState>();
-
-function getSwrState(kv: RuntimeVersionKvCache): SwrCacheState {
-  let state = swrStateByKv.get(kv);
-  if (!state) {
-    state = {
-      inflight: null,
-      entry: null,
-      cooldownUntilMs: 0,
-      npmBackoffUntilMs: 0,
-    };
-    swrStateByKv.set(kv, state);
-  }
-  return state;
-}
-
-async function persistEntry(
-  kv: RuntimeVersionKvCache,
-  state: SwrCacheState,
-  entry: StoredEntry,
-  kvTtlSeconds: number,
-): Promise<void> {
-  state.entry = entry;
-  try {
-    await kv.put(RUNTIME_LATEST_VERSIONS_KV_KEY, JSON.stringify(entry), { expirationTtl: kvTtlSeconds });
-  } catch {
-    // Cache write errors never fail the read response.
-  }
-}
-
 export async function getRuntimeLatestVersions(
   opts: GetRuntimeLatestVersionsOptions = {},
 ): Promise<RuntimeLatestVersionsResponse> {
@@ -225,19 +135,9 @@ export async function getRuntimeLatestVersions(
   const kvTtlSeconds = opts.kvTtlSeconds ?? RUNTIME_LATEST_VERSIONS_KV_TTL_SECONDS;
   const timeoutMs = opts.timeoutMs ?? RUNTIME_LATEST_VERSIONS_FETCH_TIMEOUT_MS;
   const fetchFn = opts.fetchFn ?? fetch;
-  const state = opts.kv ? getSwrState(opts.kv) : null;
+  const state = opts.kv ? swrStore.getState(opts.kv) : null;
 
-  let cached: StoredEntry | null = null;
-  if (opts.kv) {
-    try {
-      cached = parseEntry(await opts.kv.get(RUNTIME_LATEST_VERSIONS_KV_KEY));
-    } catch {
-      cached = null;
-    }
-  }
-  if (cached && state?.entry && state.entry.expiresAt > cached.expiresAt) {
-    cached = state.entry;
-  }
+  const cached = await swrStore.readCached(opts.kv, state, parseEntry);
   if (cached && nowMs < cached.expiresAt) {
     return { versions: cached.versions, fetchedAt: cached.fetchedAt };
   }
@@ -283,7 +183,7 @@ export async function getRuntimeLatestVersions(
       runtimeId: KnownRuntimeId;
       sourceKind: RuntimeLatestVersionSource["kind"];
       status: number | null;
-      reason: UpstreamFailureReason;
+      reason: UpstreamJsonFailureReason;
     }> = [];
     let maxNpmBackoffMs = 0;
     let maxRetryAfterMs = 0;
@@ -330,7 +230,7 @@ export async function getRuntimeLatestVersions(
           expiresAt: Math.max(cached.expiresAt, nextNpmBackoffUntil),
           npmBackoffUntil: nextNpmBackoffUntil,
         };
-        await persistEntry(opts.kv, state, backoffEntry, kvTtlSeconds);
+        await swrStore.persist(opts.kv, state, backoffEntry, kvTtlSeconds);
       }
       return { versions: cached.versions, fetchedAt: cached.fetchedAt };
     }
@@ -361,7 +261,7 @@ export async function getRuntimeLatestVersions(
           expiresAt: nowMs + ttlMs,
           ...(hasNpmBackoff ? { npmBackoffUntil: nextNpmBackoffUntil } : {}),
         };
-        await persistEntry(opts.kv, state, nextEntry, kvTtlSeconds);
+        await swrStore.persist(opts.kv, state, nextEntry, kvTtlSeconds);
       } else if (maxNpmBackoffMs > 0) {
         const coldBackoffEntry: StoredEntry = {
           versions,
@@ -369,22 +269,14 @@ export async function getRuntimeLatestVersions(
           expiresAt: nextNpmBackoffUntil,
           npmBackoffUntil: nextNpmBackoffUntil,
         };
-        await persistEntry(opts.kv, state, coldBackoffEntry, kvTtlSeconds);
+        await swrStore.persist(opts.kv, state, coldBackoffEntry, kvTtlSeconds);
       }
     }
     return { versions, fetchedAt };
   };
 
   if (cached && opts.waitUntil && state) {
-    if (!state.inflight && nowMs >= state.cooldownUntilMs) {
-      state.cooldownUntilMs = nowMs + SWR_COOLDOWN_MS;
-      state.inflight = refresh()
-        .catch(() => undefined)
-        .finally(() => {
-          state.inflight = null;
-        });
-      opts.waitUntil(state.inflight);
-    }
+    swrStore.scheduleRefresh(state, nowMs, opts.waitUntil, refresh);
     return { versions: cached.versions, fetchedAt: cached.fetchedAt };
   }
   return refresh();
