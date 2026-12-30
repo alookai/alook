@@ -25,14 +25,16 @@ export function buildSharedAliases(repoRoot = root): Array<{ find: RegExp; repla
 }
 
 // No `@alook/daemon` alias: daemon internals (`WsControlChannel`,
-// `startCredentialProxy`/`CredentialBroker`, `createProxyServerApi`) have no
-// package-level barrel export for this — test files import them via plain
-// relative paths straight into `src/daemon/src/**`, same as the package's own
-// unit tests do.
+// `startCredentialProxy`/`CredentialBroker`, `createProxyServerApi`,
+// `createDaemon`) have no package-level barrel export for this — test files
+// import them via plain relative paths straight into `src/daemon/src/**`,
+// same as the package's own unit tests do.
 export default mergeConfig(shared, defineConfig({
   resolve: {
     alias: [
       ...buildSharedAliases(),
+      { find: /^@alook\/agent-driver\/host$/, replacement: resolve(root, "src/daemon/agent-driver/src/host.ts") },
+      { find: /^@alook\/agent-driver$/, replacement: resolve(root, "src/daemon/agent-driver/src/index.ts") },
       { find: /^@alook\/computer-driver$/, replacement: resolve(root, "src/daemon/computer-driver/src/index.ts") },
       { find: /^@alook\/test-utils$/, replacement: resolve(root, "tests/utils/src/index.ts") },
     ],

@@ -100,6 +100,7 @@ class ManualDaemonSession {
   get requestedResumeSessionId() { return this.init.requestedResumeSessionId; }
   get requestedBackend() { return this.init.requestedBackend; }
   get requestedModel() { return this.init.requestedModel; }
+  get hasActiveTurn() { return this.activeTurn !== null; }
 
   private async *iterateEvents() {
     while (!this.isClosed || this.eventsQueue.length > 0) {
@@ -448,7 +449,12 @@ async function setupManualCloneDaemon(options?: CloneDaemonOptions) {
   });
   await vi.waitFor(() => expect(sessions.length).toBe(1));
   const parentSession = sessions[0]!;
-  if (!autoComplete) await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
+  if (!autoComplete) {
+    await vi.waitFor(() => {
+      expect(parentSession.hasActiveTurn).toBe(true);
+      expect(activityFrames().at(-1)?.state).toBe("running");
+    });
+  }
 
   const voucherOf = (session: ManualDaemonSession) => fs.readFileSync(session.voucherFile, "utf8").trim();
   const apiFor = (session: ManualDaemonSession) =>
@@ -1656,8 +1662,10 @@ describe("createDaemon — merge local clones working status and token usage int
     const beforeSessions = env2.sessions.length;
     await env2.sendLocal("/.local/clones", `@${c1.handle} continue with context`);
     await vi.waitFor(() => expect(env2.sessions.length).toBe(beforeSessions + 1));
-    expect(env2.sessions.at(-1)!.requestedResumeSessionId).toBe(`bs-${c1.session.id}`);
-    env2.sessions.at(-1)!.finishTurn();
+    const resumedClone = env2.sessions.at(-1)!;
+    expect(resumedClone.requestedResumeSessionId).toBe(`bs-${c1.session.id}`);
+    await vi.waitFor(() => expect(resumedClone.hasActiveTurn).toBe(true));
+    resumedClone.finishTurn();
 
     await env2.deleteClone(c1.handle);
     const c2 = await env2.createClone("Active at removal");
@@ -1797,7 +1805,9 @@ describe("createDaemon — merge local clones working status and token usage int
     await vi.waitFor(() =>
       expect(sessions.filter((s) => !s.isClone).length).toBeGreaterThan(parentSessionsBeforeResume),
     );
-    sessions.filter((s) => !s.isClone).at(-1)!.finishTurn();
+    const resumedParent = sessions.filter((s) => !s.isClone).at(-1)!;
+    await vi.waitFor(() => expect(resumedParent.hasActiveTurn).toBe(true));
+    resumedParent.finishTurn();
 
     // 6. Definitive ENOENT spawn failure on codex-cli marks runtime unhealthy host-wide
     failNextCodexOpenWithEnoent = true;
