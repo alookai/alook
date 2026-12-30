@@ -29,11 +29,11 @@ function throwSignMetaUnavailable(target: "bot" | "webhook"): never {
   )
 }
 
-export function isOwnerSignMetadataRequired(): boolean {
+function isOwnerSignMetadataRequired(): boolean {
   return isOwnerSigningActive() || getAccountProtectionEnabled() === true || hasAuthorizedDeviceCertHint()
 }
 
-async function resolveColdProtectionRequired(client: QueryClient): Promise<boolean> {
+export async function resolveColdProtectionRequired(client: QueryClient): Promise<boolean> {
   if (isOwnerSignMetadataRequired()) return true
   const cached = getAccountProtectionEnabled()
   if (cached !== undefined) return cached

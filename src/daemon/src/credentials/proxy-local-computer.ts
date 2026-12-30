@@ -814,8 +814,8 @@ export async function handleRemoteComputerTunnelReq(
     );
   }
   const denied = deps.ownerIngress
-    ? await deps.ownerIngress.gateTunnelIngress(cmd, { ...deps, authPrechecked: true })
-    : await gateRemoteTunnelIngress(cmd, { ...deps, authPrechecked: true });
+    ? await deps.ownerIngress.gateTunnelIngress(cmd, deps)
+    : await gateRemoteTunnelIngress(cmd, deps);
   if (denied) return denied;
   const { peerKeyPinStore, replayGuard, e2eeKey } = deps;
   if (!peerKeyPinStore || !replayGuard || !e2eeKey) {

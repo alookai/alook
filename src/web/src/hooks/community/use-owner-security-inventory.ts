@@ -362,7 +362,7 @@ async function fetchOwnerSecurity(qc: QueryClient, viewerId?: string | null, sig
   const desktop = ownerSigner.isDesktopOwnerAuthAvailable()
   const server = await fetchOwnerSecurityServer(qc, viewerId)
   if (!server) throw new Error("inventory_fetch_failed")
-  if (signal?.aborted) return undefined as never
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError")
   const inv = server.inventory
   const protectionEnabled = Boolean(inv?.rootKeyId)
   if (!protectionEnabled) {
@@ -391,6 +391,7 @@ async function fetchOwnerSecurity(qc: QueryClient, viewerId?: string | null, sig
       return null
     }),
   ])
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError")
   const viewerRole: TrustedDevicesViewerRole = desktop
     ? await resolveDesktopViewerRole(desktopState, inv)
     : "mobile_or_web"
