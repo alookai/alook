@@ -13904,6 +13904,18 @@
       "source": "src/storybook/stories/business/computer-use-permissions.stories.tsx"
     },
     {
+      "id": "web-business-computer-use-permissions--storage-light",
+      "title": "Web/Business/Computer Use Permissions",
+      "name": "Storage Light",
+      "source": "src/storybook/stories/business/computer-use-permissions.stories.tsx"
+    },
+    {
+      "id": "web-business-computer-use-permissions--storage-dark",
+      "title": "Web/Business/Computer Use Permissions",
+      "name": "Storage Dark",
+      "source": "src/storybook/stories/business/computer-use-permissions.stories.tsx"
+    },
+    {
       "id": "web-business-concept-explainer-gallery--machines-tiles-grid",
       "title": "Web/Business/Concept Explainer Gallery",
       "name": "Machines Tiles Grid",

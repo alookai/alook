@@ -187,16 +187,28 @@ describe("AdvancedSettings legacy device cache", () => {
   })
   it("preserves cached images when clearing temporary files and clears only cached images independently", async () => {
     const blobBytes = new Uint8Array(2048).fill(7)
-    const fetcher = vi.fn(async () => new Response(blobBytes, {
-      status: 200,
-      headers: { "Content-Type": "image/png", "Content-Length": String(blobBytes.byteLength) },
-    }))
+    const themeBytes = new Uint8Array(3072).fill(5)
+    const fetcher = vi.fn(async (url: string | URL | Request) => {
+      const isTheme = String(url).includes("/api/public/theme-packs/assets/")
+      const bytes = isTheme ? themeBytes : blobBytes
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          "Content-Type": isTheme ? "image/webp" : "image/png",
+          "Content-Length": String(bytes.byteLength),
+        },
+      })
+    })
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:https://alook.ai/test-storage-row")
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
     await mediaCache.resolveObjectUrl(
       "acct-storage",
       "/api/community/channels/ch_1/attachments/att_1",
-      { origin: "https://alook.ai", fetcher },
+      { origin: "https://alook.ai", fetcher: fetcher as unknown as typeof fetch },
+    )
+    await mediaCache.resolveThemeAssetUrl(
+      "/api/public/theme-packs/assets/tokyo-lab/0123456789abcdef.webp",
+      { origin: "https://alook.ai", fetcher: fetcher as unknown as typeof fetch },
     )
     const db = await seed("alook-chat-cache-legacy-media-isolation")
     db.close()
@@ -205,6 +217,7 @@ describe("AdvancedSettings legacy device cache", () => {
     await waitFor(() => {
       expect(screen.getByTestId(tid.settingsCacheSize)).not.toHaveTextContent(/Calculating|0 B/)
       expect(screen.getByTestId(tid.settingsMediaCacheSize)).toHaveTextContent("2 KB")
+      expect(screen.getByTestId(tid.settingsThemeAssetsCacheSize)).toHaveTextContent("3 KB")
     })
 
     const user = setupUser()
@@ -212,9 +225,15 @@ describe("AdvancedSettings legacy device cache", () => {
     await user.click(screen.getAllByRole("button", { name: "Clear temporary files" }).at(-1)!)
     await waitFor(() => expect(screen.getByTestId(tid.settingsCacheSize)).toHaveTextContent("0 B"))
     expect(screen.getByTestId(tid.settingsMediaCacheSize)).toHaveTextContent("2 KB")
+    expect(screen.getByTestId(tid.settingsThemeAssetsCacheSize)).toHaveTextContent("3 KB")
 
     await user.click(screen.getByTestId(tid.settingsMediaCacheClear))
     await waitFor(() => expect(screen.getByTestId(tid.settingsMediaCacheSize)).toHaveTextContent("0 B"))
+    expect(screen.getByTestId(tid.settingsThemeAssetsCacheSize)).toHaveTextContent("3 KB")
+    expect(await mediaCache.getUsageBytes(undefined, { category: "theme-assets" })).toBe(3072)
+
+    await user.click(screen.getByTestId(tid.settingsThemeAssetsCacheClear))
+    await waitFor(() => expect(screen.getByTestId(tid.settingsThemeAssetsCacheSize)).toHaveTextContent("0 B"))
     expect(await mediaCache.getUsageBytes()).toBe(0)
   })
 })

@@ -9,8 +9,14 @@ import {
 } from "@alook/shared/partner-theme-pack"
 import {
   getDynamicPartnerThemePack,
+  registerLoadedThemePack,
   registerPartnerThemePacks,
 } from "./pack-registry-runtime"
+import {
+  evictPartnerThemeTokenCacheEntry,
+  getPartnerThemeTokenCacheEpoch,
+  writePartnerThemeTokenCache,
+} from "./partner-theme-token-cache"
 import { isThemePackId, type ThemePackSwatchSpec } from "./registry"
 
 const PUBLIC_THEME_PACKS_ENDPOINT = "/api/public/theme-packs"
@@ -21,6 +27,7 @@ const MAX_NEGATIVE_CACHE_ENTRIES = 64
 
 const failedPartnerPackSlugs = new Map<string, number>()
 const inFlightSlugs = new Map<string, Promise<PartnerThemeCatalogEntry | null>>()
+const swrValidatedSlugs = new Map<string, { readonly ts: number; readonly epoch: number }>()
 let inFlightCatalog: Promise<readonly PartnerThemeCatalogEntry[]> | null = null
 
 function markPartnerThemePackNotFound(slug: string): void {
@@ -74,6 +81,16 @@ function parseCatalogResponsePayload(payload: unknown): PartnerThemeCatalogEntry
   return valid
 }
 
+function markSwrValidated(slug: string): void {
+  swrValidatedSlugs.set(slug, { ts: Date.now(), epoch: getPartnerThemeTokenCacheEpoch() })
+}
+
+function isSwrFresh(slug: string): boolean {
+  const record = swrValidatedSlugs.get(slug)
+  if (!record || record.epoch !== getPartnerThemeTokenCacheEpoch()) return false
+  return Date.now() - record.ts < CATALOG_STALE_TIME_MS
+}
+
 export function ensurePartnerThemePackLoaded(
   slug: string,
 ): Promise<PartnerThemeCatalogEntry | null> {
@@ -102,7 +119,9 @@ export function ensurePartnerThemePackLoaded(
       const matched = valid.find((entry) => entry.id === slug) ?? null
       if (matched) {
         failedPartnerPackSlugs.delete(slug)
+        markSwrValidated(slug)
         registerPartnerThemePacks([matched])
+        writePartnerThemeTokenCache([matched])
         return matched
       }
       markPartnerThemePackNotFound(slug)
@@ -112,6 +131,57 @@ export function ensurePartnerThemePackLoaded(
       markPartnerThemePackNotFound(slug)
       return null
     })
+    .finally(() => {
+      inFlightSlugs.delete(slug)
+    })
+
+  inFlightSlugs.set(slug, promise)
+  return promise
+}
+
+export function revalidatePartnerThemePack(
+  slug: string,
+): Promise<PartnerThemeCatalogEntry | null> {
+  if (!SERVER_THEME_PACK_ID_RE.test(slug) || isThemePackId(slug)) {
+    return Promise.resolve(null)
+  }
+  const existing = getDynamicPartnerThemePack(slug)
+  if (!existing || isSwrFresh(slug)) return Promise.resolve(existing)
+
+  const inFlight = inFlightSlugs.get(slug)
+  if (inFlight) return inFlight
+
+  const url = `${PUBLIC_THEME_PACKS_ENDPOINT}?pack=${encodeURIComponent(slug)}`
+  const promise = fetch(url, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+  })
+    .then(async (response) => {
+      if (!response.ok) return existing
+      const payload = (await response.json()) as unknown
+      const valid = parseCatalogResponsePayload(payload)
+      const matched = valid.find((entry) => entry.id === slug) ?? null
+      markSwrValidated(slug)
+      if (!matched) {
+        evictPartnerThemeTokenCacheEntry(slug)
+        return null
+      }
+      const changed =
+        matched.version !== existing.version
+        || matched.updatedAt !== existing.updatedAt
+        || matched.status !== existing.status
+      registerPartnerThemePacks([matched])
+      writePartnerThemeTokenCache([matched])
+      if (changed) {
+        const { createDynamicPartnerDecorations } = await import("./packs/dynamic-partner-decorations")
+        registerLoadedThemePack(slug, {
+          bodyClass: "",
+          decorations: createDynamicPartnerDecorations(matched),
+        })
+      }
+      return matched
+    })
+    .catch(() => existing)
     .finally(() => {
       inFlightSlugs.delete(slug)
     })
@@ -133,7 +203,11 @@ function fetchPartnerThemeCatalog(
       if (!response.ok) return []
       const payload = (await response.json()) as unknown
       const valid = parseCatalogResponsePayload(payload)
-      if (valid.length > 0) registerPartnerThemePacks(valid)
+      if (valid.length > 0) {
+        for (const entry of valid) markSwrValidated(entry.id)
+        registerPartnerThemePacks(valid)
+        writePartnerThemeTokenCache(valid)
+      }
       return valid
     })
     .catch(() => [])

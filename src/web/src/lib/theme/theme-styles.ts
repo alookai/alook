@@ -67,7 +67,11 @@ async function loadDynamicPartnerPackBundle(
   if (!entry) return null
   const { createDynamicPartnerDecorations } = await import("./packs/dynamic-partner-decorations")
   const decorations = createDynamicPartnerDecorations(entry)
-  return registerLoadedThemePack(packId, { bodyClass: "", decorations })
+  const bundle = registerLoadedThemePack(packId, { bodyClass: "", decorations })
+  if (existingEntry) {
+    void import("./partner-theme-catalog").then((mod) => mod.revalidatePartnerThemePack(packId))
+  }
+  return bundle
 }
 
 export function ensureThemePackLoaded(packId: string): Promise<ThemePackRuntimeBundle | null> {

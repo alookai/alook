@@ -2,6 +2,9 @@ import { parseMediaEdgePath } from "@alook/shared/constants/community"
 import { getClientPlatform } from "@alook/shared/mode"
 import { retainBlobUrl, scheduleBlobUrlRevoke } from "@/lib/community/media/blob-url-lease"
 
+export type MediaCacheCategory = "media" | "theme-assets"
+export const THEME_ASSETS_ACCOUNT_ID = "__theme-assets__"
+
 const DB_NAME = "alook-media-cache-v1"
 const STORE_NAME = "entries"
 const LAST_ACCESSED_INDEX = "by_lastAccessedAt"
@@ -20,6 +23,7 @@ export interface MediaCacheLimits {
 interface MediaCacheEntry {
   key: string
   accountId: string
+  category?: MediaCacheCategory
   url: string
   data?: ArrayBuffer
   blob?: Blob
@@ -33,7 +37,14 @@ const ATTACHMENT_PATH_RE = /^\/api\/community\/channels\/[^/]+\/attachments\/[^/
 const VERSIONED_MEDIA_PATH_RE =
   /^\/api\/community\/(?:(?:users|bots)\/[^/]+\/avatar|servers\/[^/]+\/icon|memes\/builtin\/[^/]+)$/
 const PAGE_ASSET_PATH_RE = /^\/api\/community\/pages\/[^/]+\/assets\/[^/]+$/
+const THEME_ASSET_PATH_RE =
+  /^\/api\/public\/theme-packs\/assets\/[a-z0-9][a-z0-9_-]{0,63}\/[a-f0-9]{16}\.(?:webp|png|avif)$/
 const NON_CACHEABLE_DIRECTIVE_RE = /(?:^|,)\s*(?:no-store|no-cache)\b/i
+
+function resolveEntryCategory(entry: Pick<MediaCacheEntry, "category" | "url">): MediaCacheCategory {
+  if (entry.category === "theme-assets" || entry.category === "media") return entry.category
+  return THEME_ASSET_PATH_RE.test(entry.url) ? "theme-assets" : "media"
+}
 
 let dbPromise: Promise<IDBDatabase | null> | null = null
 const pendingTouches = new Set<string>()
@@ -72,7 +83,8 @@ function canonicalizeUrl(rawUrl: string, origin = currentOrigin()): string | nul
     const version = parsed.searchParams.get("v")?.trim()
     return version ? `${parsed.pathname}?v=${encodeURIComponent(version)}` : null
   }
-  return PAGE_ASSET_PATH_RE.test(parsed.pathname) ? parsed.pathname : null
+  if (PAGE_ASSET_PATH_RE.test(parsed.pathname)) return parsed.pathname
+  return THEME_ASSET_PATH_RE.test(parsed.pathname) ? parsed.pathname : null
 }
 
 function entryKey(accountId: string, canonicalUrl: string): string {
@@ -315,6 +327,24 @@ function createMediaCache() {
     }
   }
 
+  function evictCategoryMemoryUrls(category: MediaCacheCategory): void {
+    if (category === "theme-assets") {
+      evictMemoryUrls(THEME_ASSETS_ACCOUNT_ID)
+      return
+    }
+    generation += 1
+    const themePrefix = `${encodeURIComponent(THEME_ASSETS_ACCOUNT_ID)}:`
+    for (const key of [...inFlight.keys()]) {
+      if (!key.startsWith(themePrefix)) inFlight.delete(key)
+    }
+    for (const key of [...inFlightReads.keys()]) {
+      if (!key.startsWith(themePrefix)) inFlightReads.delete(key)
+    }
+    for (const [key, entry] of [...pool.entries()]) {
+      if (entry.accountId !== THEME_ASSETS_ACCOUNT_ID) removePoolEntry(key)
+    }
+  }
+
   function resolveKey(accountId: string | null | undefined, rawUrl: string, origin: string) {
     if (!accountId) return null
     const canonical = canonicalizeUrl(rawUrl, origin)
@@ -372,6 +402,8 @@ function createMediaCache() {
       fetcher: typeof fetch | undefined
       limits: MediaCacheLimits
       cacheMode?: RequestCache
+      credentials?: RequestCredentials
+      category?: MediaCacheCategory
       checkDiskFirst: boolean
     },
   ): Promise<string | null> {
@@ -387,9 +419,10 @@ function createMediaCache() {
           if (stored) return cachePoolBlob(resolved.key, accountId, stored.blob, options.limits)
         }
         if (typeof options.fetcher !== "function") return null
+        const credentials = options.credentials ?? "same-origin"
         const init: RequestInit = options.cacheMode
-          ? { credentials: "same-origin", cache: options.cacheMode }
-          : { credentials: "same-origin" }
+          ? { credentials, cache: options.cacheMode }
+          : { credentials }
         const response = await options.fetcher(rawUrl, init)
         if (generation !== startGen) return null
         const contentType = validateImageResponse(response, options.limits.maxEntryBytes)
@@ -401,6 +434,7 @@ function createMediaCache() {
         const entry: MediaCacheEntry = {
           key: resolved.key,
           accountId,
+          category: options.category ?? (THEME_ASSET_PATH_RE.test(resolved.canonical) ? "theme-assets" : "media"),
           url: resolved.canonical,
           data,
           contentType,
@@ -458,6 +492,29 @@ function createMediaCache() {
     })
   }
 
+  function peekThemeAssetUrl(rawUrl: string, origin = currentOrigin()): string | null {
+    return peekObjectUrl(THEME_ASSETS_ACCOUNT_ID, rawUrl, origin)
+  }
+
+  function resolveThemeAssetUrl(
+    rawUrl: string,
+    options?: { origin?: string; now?: () => number; fetcher?: typeof fetch; limits?: MediaCacheLimits },
+  ): Promise<string | null> {
+    const origin = options?.origin ?? currentOrigin()
+    const resolved = resolveKey(THEME_ASSETS_ACCOUNT_ID, rawUrl, origin)
+    if (!resolved || !THEME_ASSET_PATH_RE.test(resolved.canonical)) return Promise.resolve(null)
+    const warm = peekObjectUrl(THEME_ASSETS_ACCOUNT_ID, rawUrl, origin)
+    if (warm) return Promise.resolve(warm)
+    return fetchAndStore(THEME_ASSETS_ACCOUNT_ID, rawUrl, resolved, {
+      now: options?.now ?? Date.now,
+      fetcher: options?.fetcher ?? globalThis.fetch,
+      limits: options?.limits ?? getLimits(),
+      credentials: "omit",
+      category: "theme-assets",
+      checkDiskFirst: true,
+    })
+  }
+
   return {
     dbName: DB_NAME,
     storeName: STORE_NAME,
@@ -466,18 +523,25 @@ function createMediaCache() {
     canonicalizeUrl,
     validateImageResponse,
     peekObjectUrl,
+    peekThemeAssetUrl,
     readCachedObjectUrl,
     warmCache,
     resolveObjectUrl,
+    resolveThemeAssetUrl,
     retainUrl: retainBlobUrl,
     evictMemoryUrls,
-    async getUsageBytes(signal?: AbortSignal): Promise<number> {
+    async getUsageBytes(
+      signal?: AbortSignal,
+      options?: { readonly category?: MediaCacheCategory },
+    ): Promise<number> {
       if (signal?.aborted) throw new DOMException("Cancelled media cache read", "AbortError")
+      const filterCategory = options?.category
       const total = await runTx("readonly", async (store) => {
         let bytes = 0
         await walkCursor(store.openCursor(), (cursor) => {
           if (signal?.aborted) throw new DOMException("Cancelled media cache read", "AbortError")
           const row = cursor.value as MediaCacheEntry
+          if (filterCategory && resolveEntryCategory(row) !== filterCategory) return
           if (typeof row.size === "number" && row.size > 0) bytes += row.size
         })
         return bytes
@@ -485,8 +549,17 @@ function createMediaCache() {
       if (signal?.aborted) throw new DOMException("Cancelled media cache read", "AbortError")
       return total ?? 0
     },
+    async clearCategory(category: MediaCacheCategory): Promise<void> {
+      evictCategoryMemoryUrls(category)
+      await runTx("readwrite", (store) =>
+        walkCursor(store.openCursor(), (cursor) => {
+          const row = cursor.value as MediaCacheEntry
+          if (resolveEntryCategory(row) === category) store.delete(cursor.primaryKey)
+        }),
+      )
+    },
     async clearAccount(accountId: string | null | undefined): Promise<void> {
-      if (!accountId) return
+      if (!accountId || accountId === THEME_ASSETS_ACCOUNT_ID) return
       evictMemoryUrls(accountId)
       await runTx("readwrite", (store) =>
         walkCursor(store.index(ACCOUNT_INDEX).openKeyCursor(IDBKeyRange.only(accountId)), (cursor) => {

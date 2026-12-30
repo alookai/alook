@@ -8,11 +8,16 @@ import {
   getPersistedCacheSizeBytes,
 } from "@/lib/query-persister"
 import { mediaCache } from "@/lib/media-cache"
+import {
+  clearPartnerThemeTokenCache,
+  getPartnerThemeTokenCacheBytes,
+} from "@/lib/theme/partner-theme-token-cache"
 
 export type StorageSizeState = "loading" | "unavailable" | number
 
 const CACHE_SIZE_QUERY_KEY = ["device", "cache", "size"] as const
 const MEDIA_CACHE_SIZE_QUERY_KEY = ["device", "media-cache", "size"] as const
+const THEME_ASSETS_CACHE_SIZE_QUERY_KEY = ["device", "theme-assets-cache", "size"] as const
 
 function toStorageSizeState(isPending: boolean, isError: boolean, data: number | undefined): StorageSizeState {
   if (isPending) return "loading"
@@ -46,12 +51,26 @@ export function useStorageSettings() {
   })
   const mediaSize = useQuery({
     queryKey: MEDIA_CACHE_SIZE_QUERY_KEY,
-    queryFn: ({ signal }) => mediaCache.getUsageBytes(signal),
+    queryFn: ({ signal }) => mediaCache.getUsageBytes(signal, { category: "media" }),
+    retry: false,
+    staleTime: 0,
+  })
+  const themeAssetsSize = useQuery({
+    queryKey: THEME_ASSETS_CACHE_SIZE_QUERY_KEY,
+    queryFn: async ({ signal }) =>
+      (await mediaCache.getUsageBytes(signal, { category: "theme-assets" }))
+      + getPartnerThemeTokenCacheBytes(),
     retry: false,
     staleTime: 0,
   })
   const clearTemporaryMutation = useMutation({ mutationFn: clearAllPersistedCaches })
-  const clearMediaMutation = useMutation({ mutationFn: () => mediaCache.clearAll() })
+  const clearMediaMutation = useMutation({ mutationFn: () => mediaCache.clearCategory("media") })
+  const clearThemeAssetsMutation = useMutation({
+    mutationFn: async () => {
+      await mediaCache.clearCategory("theme-assets")
+      clearPartnerThemeTokenCache()
+    },
+  })
   const view = useCreateStore({ active: true, generation: 0 })
 
   useLayoutEffect(() => {
@@ -99,8 +118,14 @@ export function useStorageSettings() {
     clearError,
     temporaryFilesSize: toStorageSizeState(temporarySize.isPending, temporarySize.isError, temporarySize.data),
     mediaCacheSize: toStorageSizeState(mediaSize.isPending, mediaSize.isError, mediaSize.data),
+    themeAssetsSize: toStorageSizeState(
+      themeAssetsSize.isPending,
+      themeAssetsSize.isError,
+      themeAssetsSize.data,
+    ),
     clearingTemporaryFiles: clearTemporaryMutation.isPending,
     clearingMediaCache: clearMediaMutation.isPending,
+    clearingThemeAssets: clearThemeAssetsMutation.isPending,
     clearTemporaryFiles: () => runClear({
       queryKey: CACHE_SIZE_QUERY_KEY,
       mutate: () => clearTemporaryMutation.mutateAsync(),
@@ -112,6 +137,12 @@ export function useStorageSettings() {
       queryKey: MEDIA_CACHE_SIZE_QUERY_KEY,
       mutate: () => clearMediaMutation.mutateAsync(),
       label: "saved images",
+      suggestClosingTabs: false,
+    }),
+    clearThemeAssets: () => runClear({
+      queryKey: THEME_ASSETS_CACHE_SIZE_QUERY_KEY,
+      mutate: () => clearThemeAssetsMutation.mutateAsync(),
+      label: "theme assets",
       suggestClosingTabs: false,
     }),
   }

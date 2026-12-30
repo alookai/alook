@@ -183,6 +183,8 @@ export const tid = {
   settingsCacheSize: "community-settings-cache-size",
   settingsMediaCacheSize: "community-settings-media-cache-size",
   settingsMediaCacheClear: "community-settings-media-cache-clear",
+  settingsThemeAssetsCacheSize: "community-settings-theme-assets-cache-size",
+  settingsThemeAssetsCacheClear: "community-settings-theme-assets-cache-clear",
   settingsWebNotificationsPanel: "community-settings-web-notifications-panel",
   settingsBotMemoryNotificationsSwitch: "community-settings-bot-memory-notifications-switch",
   settingsWebNotificationsSwitch: "community-settings-web-notifications-switch",

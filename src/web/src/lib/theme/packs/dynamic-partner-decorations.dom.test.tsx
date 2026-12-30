@@ -1,6 +1,17 @@
-import { describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { PartnerThemeCatalogEntry } from "@alook/shared/partner-theme-pack"
-import { render } from "@/test/react-dom-harness"
+import { render, waitFor } from "@/test/react-dom-harness"
+
+const mockMediaCache = vi.hoisted(() => ({
+  peekThemeAssetUrl: vi.fn<(url: string) => string | null>(() => null),
+  resolveThemeAssetUrl: vi.fn<(url: string) => Promise<string | null>>(async () => null),
+  retainUrl: vi.fn<(url: string | undefined) => () => void>(() => () => {}),
+}))
+
+vi.mock("@/lib/media-cache", () => ({
+  mediaCache: mockMediaCache,
+}))
+
 import { createDynamicPartnerDecorations } from "./dynamic-partner-decorations"
 
 function makeEntry(
@@ -45,6 +56,11 @@ function makeEntry(
 }
 
 describe("createDynamicPartnerDecorations", () => {
+  beforeEach(() => {
+    mockMediaCache.peekThemeAssetUrl.mockReset().mockReturnValue(null)
+    mockMediaCache.resolveThemeAssetUrl.mockReset().mockResolvedValue(null)
+    mockMediaCache.retainUrl.mockReset().mockReturnValue(() => {})
+  })
   it("returns null when decoration is omitted or all slots are none", () => {
     expect(createDynamicPartnerDecorations(makeEntry("no-deco", undefined))).toBeNull()
     expect(
@@ -147,7 +163,7 @@ describe("createDynamicPartnerDecorations", () => {
     darkView.unmount()
   })
 
-  it("renders r2-image raster assets with safe attributes and blocks tampered SVG keys", () => {
+  it("renders r2-image raster assets with safe attributes and blocks tampered SVG keys", async () => {
     const entry = makeEntry("raster-pack", {
       sidebar: {
         type: "r2-image",
@@ -192,8 +208,10 @@ describe("createDynamicPartnerDecorations", () => {
       </div>,
     )
     expect(view.container.querySelectorAll("svg")).toHaveLength(0)
+    await waitFor(() => {
+      expect(view.container.querySelectorAll("img")).toHaveLength(3)
+    })
     const imgs = view.container.querySelectorAll("img")
-    expect(imgs).toHaveLength(3)
     expect(imgs[0]?.getAttribute("src")).toBe(
       "/api/public/theme-packs/assets/raster-pack/0123456789abcdef.webp",
     )
@@ -226,7 +244,7 @@ describe("createDynamicPartnerDecorations", () => {
     tamperedView.unmount()
   })
 
-  it("renders conversationTopStrip as mainBackdrop and optional ambient raster layers cleanly", () => {
+  it("renders conversationTopStrip as mainBackdrop and optional ambient raster layers cleanly", async () => {
     const entry = makeEntry("full-slots-pack", {
       conversationTopStrip: {
         type: "r2-image",
@@ -264,8 +282,10 @@ describe("createDynamicPartnerDecorations", () => {
         <Conv mode="light" />
       </div>,
     )
+    await waitFor(() => {
+      expect(view.container.querySelectorAll("img")).toHaveLength(3)
+    })
     const imgs = view.container.querySelectorAll("img")
-    expect(imgs).toHaveLength(3)
     expect(imgs[0]?.getAttribute("src")).toBe(
       "/api/public/theme-packs/assets/full-slots-pack/fedcba9876543210.webp",
     )
@@ -279,8 +299,10 @@ describe("createDynamicPartnerDecorations", () => {
 
     // Dark mode ambient opacity and fill anchor without maxWidthPx
     const darkView = render(<Conv mode="dark" />)
+    await waitFor(() => {
+      expect(darkView.container.querySelectorAll("img")).toHaveLength(2)
+    })
     const darkImgs = darkView.container.querySelectorAll("img")
-    expect(darkImgs).toHaveLength(2)
     expect(darkImgs[0]?.getAttribute("src")).toBe(
       "/api/public/theme-packs/assets/full-slots-pack/4444444444444444.webp",
     )
@@ -301,8 +323,10 @@ describe("createDynamicPartnerDecorations", () => {
     })
     const FillConv = createDynamicPartnerDecorations(fillNoMaxWidth)!.conversationBackdrop!
     const fillView = render(<FillConv mode="dark" />)
+    await waitFor(() => {
+      expect(fillView.container.querySelectorAll("img")).toHaveLength(2)
+    })
     const fillImgs = fillView.container.querySelectorAll("img")
-    expect(fillImgs).toHaveLength(2)
     expect(fillImgs[0]?.style.opacity).toBe("0.3")
     expect(fillImgs[1]?.style.maxWidth).toBe("")
     fillView.unmount()
@@ -323,7 +347,73 @@ describe("createDynamicPartnerDecorations", () => {
     })
     const BadConv = createDynamicPartnerDecorations(badAmbient)!.conversationBackdrop!
     const badView = render(<BadConv mode="light" />)
-    expect(badView.container.querySelectorAll("img")).toHaveLength(1)
+    await waitFor(() => {
+      expect(badView.container.querySelectorAll("img")).toHaveLength(1)
+    })
     badView.unmount()
+  })
+
+  it("uses warm media-cache blob URLs synchronously and holds retainUrl leases until mode switch or unmount", async () => {
+    const lightUrl = "/api/public/theme-packs/assets/lease-pack/1111111111111111.webp"
+    const darkUrl = "/api/public/theme-packs/assets/lease-pack/2222222222222222.webp"
+    const releaseLight = vi.fn()
+    const releaseDark = vi.fn()
+    mockMediaCache.peekThemeAssetUrl.mockImplementation((url) =>
+      url === lightUrl ? "blob:https://alook.ai/theme-light" : null,
+    )
+    mockMediaCache.resolveThemeAssetUrl.mockImplementation(async (url) =>
+      url === darkUrl ? "blob:https://alook.ai/theme-dark" : null,
+    )
+    mockMediaCache.retainUrl.mockImplementation((url) =>
+      url === "blob:https://alook.ai/theme-light" ? releaseLight : releaseDark,
+    )
+
+    const entry = makeEntry("lease-pack", {
+      conversation: {
+        type: "r2-image",
+        assetKeyLight: "lease-pack/1111111111111111.webp",
+        assetKeyDark: "lease-pack/2222222222222222.webp",
+        anchor: "bottom-right",
+        maxWidthPx: 220,
+        opacityLight: 0.2,
+        opacityDark: 0.25,
+      },
+    })
+    const Conv = createDynamicPartnerDecorations(entry)!.conversationBackdrop!
+
+    // Warm hit renders synchronously on Frame 1 with zero async fetch and holds lease
+    const view = render(<Conv mode="light" />)
+    expect(view.container.querySelector("img")?.getAttribute("src")).toBe(
+      "blob:https://alook.ai/theme-light",
+    )
+    expect(mockMediaCache.resolveThemeAssetUrl).not.toHaveBeenCalled()
+    expect(mockMediaCache.retainUrl).toHaveBeenCalledWith("blob:https://alook.ai/theme-light")
+    expect(releaseLight).not.toHaveBeenCalled()
+
+    // Switching to dark mode releases light lease and acquires dark blob lease
+    view.rerender(<Conv mode="dark" />)
+    expect(releaseLight).toHaveBeenCalledTimes(1)
+    await waitFor(() => {
+      expect(view.container.querySelector("img")?.getAttribute("src")).toBe(
+        "blob:https://alook.ai/theme-dark",
+      )
+    })
+    expect(mockMediaCache.retainUrl).toHaveBeenCalledWith("blob:https://alook.ai/theme-dark")
+    expect(releaseDark).not.toHaveBeenCalled()
+
+    // Unmount releases dark blob lease
+    view.unmount()
+    expect(releaseDark).toHaveBeenCalledTimes(1)
+
+    // Unmounting while resolveThemeAssetUrl is still pending cancels cleanly without updating
+    let resolveDeferred!: (url: string | null) => void
+    mockMediaCache.peekThemeAssetUrl.mockReturnValue(null)
+    mockMediaCache.resolveThemeAssetUrl.mockImplementationOnce(
+      () => new Promise<string | null>((resolve) => { resolveDeferred = resolve }),
+    )
+    const pendingView = render(<Conv mode="light" />)
+    pendingView.unmount()
+    resolveDeferred("blob:https://alook.ai/late-blob")
+    await Promise.resolve()
   })
 })

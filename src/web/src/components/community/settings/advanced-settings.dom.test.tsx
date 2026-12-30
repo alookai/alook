@@ -8,21 +8,29 @@ import { AdvancedSettings } from "./user-settings"
 const cache = vi.hoisted(() => ({
   clearAll: vi.fn(),
   size: vi.fn(),
-  mediaClearAll: vi.fn(),
+  mediaClearCategory: vi.fn(),
   mediaSize: vi.fn(),
+  themeTokenBytes: vi.fn(),
+  themeTokenClear: vi.fn(),
 }))
 
 vi.mock("@/lib/query-persister", () => ({
   clearAllPersistedCaches: cache.clearAll,
   getPersistedCacheSizeBytes: cache.size,
-  formatBytes: (bytes: number) => bytes === 1536 ? "1.5 KB" : bytes === 4096 ? "4 KB" : `${bytes} B`,
+  formatBytes: (bytes: number) =>
+    bytes === 1536 ? "1.5 KB" : bytes === 4096 ? "4 KB" : bytes === 6144 ? "6 KB" : `${bytes} B`,
 }))
 
 vi.mock("@/lib/media-cache", () => ({
   mediaCache: {
     getUsageBytes: cache.mediaSize,
-    clearAll: cache.mediaClearAll,
+    clearCategory: cache.mediaClearCategory,
   },
+}))
+
+vi.mock("@/lib/theme/partner-theme-token-cache", () => ({
+  getPartnerThemeTokenCacheBytes: cache.themeTokenBytes,
+  clearPartnerThemeTokenCache: cache.themeTokenClear,
 }))
 
 vi.mock("@/components/ui/confirm-dialog", () => ({
@@ -40,10 +48,13 @@ describe("AdvancedSettings cache size", () => {
   beforeEach(() => {
     cache.clearAll.mockReset()
     cache.size.mockReset()
-    cache.mediaClearAll.mockReset()
+    cache.mediaClearCategory.mockReset()
     cache.mediaSize.mockReset()
+    cache.themeTokenBytes.mockReset()
+    cache.themeTokenClear.mockReset()
     cache.mediaSize.mockResolvedValue(0)
-    cache.mediaClearAll.mockResolvedValue(undefined)
+    cache.mediaClearCategory.mockResolvedValue(undefined)
+    cache.themeTokenBytes.mockReturnValue(0)
   })
 
   afterEach(() => {
@@ -98,18 +109,20 @@ describe("AdvancedSettings cache size", () => {
 
     await waitFor(() => {
       expect(cache.clearAll).toHaveBeenCalledOnce()
-      expect(cache.mediaClearAll).not.toHaveBeenCalled()
+      expect(cache.mediaClearCategory).not.toHaveBeenCalled()
       expect(screen.getByTestId(tid.settingsCacheSize)).toHaveTextContent("0 B")
     })
   })
 
-  it("measures and clears cached images independently of temporary files", async () => {
+  it("measures and clears saved images and theme assets independently of temporary files", async () => {
     const user = setupUser()
     let resolveMediaSize!: (bytes: number) => void
     cache.size.mockResolvedValue(1536)
-    cache.mediaSize
-      .mockReturnValueOnce(new Promise<number>((resolve) => { resolveMediaSize = resolve }))
-      .mockResolvedValue(0)
+    cache.mediaSize.mockImplementation((_signal?: AbortSignal, opts?: { category?: string }) => {
+      if (opts?.category === "theme-assets") return Promise.resolve(4096)
+      return new Promise<number>((resolve) => { resolveMediaSize = resolve })
+    })
+    cache.themeTokenBytes.mockReturnValue(2048)
 
     render(<AdvancedSettings />)
 
@@ -118,14 +131,31 @@ describe("AdvancedSettings cache size", () => {
     await waitFor(() => {
       expect(screen.getByTestId(tid.settingsCacheSize)).toHaveTextContent("1.5 KB")
       expect(screen.getByTestId(tid.settingsMediaCacheSize)).toHaveTextContent("4 KB")
+      expect(screen.getByTestId(tid.settingsThemeAssetsCacheSize)).toHaveTextContent("6 KB")
     })
 
+    cache.mediaSize.mockImplementation((_signal?: AbortSignal, opts?: { category?: string }) =>
+      Promise.resolve(opts?.category === "theme-assets" ? 4096 : 0),
+    )
     await user.click(screen.getByTestId(tid.settingsMediaCacheClear))
 
     await waitFor(() => {
-      expect(cache.mediaClearAll).toHaveBeenCalledOnce()
+      expect(cache.mediaClearCategory).toHaveBeenCalledWith("media")
+      expect(cache.themeTokenClear).not.toHaveBeenCalled()
       expect(cache.clearAll).not.toHaveBeenCalled()
       expect(screen.getByTestId(tid.settingsMediaCacheSize)).toHaveTextContent("0 B")
+      expect(screen.getByTestId(tid.settingsThemeAssetsCacheSize)).toHaveTextContent("6 KB")
+      expect(screen.getByTestId(tid.settingsCacheSize)).toHaveTextContent("1.5 KB")
+    })
+
+    cache.mediaSize.mockResolvedValue(0)
+    cache.themeTokenBytes.mockReturnValue(0)
+    await user.click(screen.getByTestId(tid.settingsThemeAssetsCacheClear))
+
+    await waitFor(() => {
+      expect(cache.mediaClearCategory).toHaveBeenCalledWith("theme-assets")
+      expect(cache.themeTokenClear).toHaveBeenCalledOnce()
+      expect(screen.getByTestId(tid.settingsThemeAssetsCacheSize)).toHaveTextContent("0 B")
       expect(screen.getByTestId(tid.settingsCacheSize)).toHaveTextContent("1.5 KB")
     })
   })
@@ -134,18 +164,26 @@ describe("AdvancedSettings cache size", () => {
     const user = setupUser()
     cache.size.mockResolvedValue(0)
     cache.mediaSize.mockRejectedValue(new Error("IndexedDB unavailable"))
-    cache.mediaClearAll.mockRejectedValue(new Error("IndexedDB transaction aborted"))
+    cache.mediaClearCategory.mockRejectedValue(new Error("IndexedDB transaction aborted"))
 
     render(<AdvancedSettings />)
 
     await waitFor(() => {
       expect(screen.getByTestId(tid.settingsMediaCacheSize)).toHaveTextContent("Unavailable")
+      expect(screen.getByTestId(tid.settingsThemeAssetsCacheSize)).toHaveTextContent("Unavailable")
     })
 
     await user.click(screen.getByRole("button", { name: "Clear saved images" }))
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent(
         "Couldn’t finish clearing saved images. Refresh the page and try again.",
+      )
+    })
+
+    await user.click(screen.getByRole("button", { name: "Clear theme assets" }))
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Couldn’t finish clearing theme assets. Refresh the page and try again.",
       )
     })
   })
@@ -157,14 +195,19 @@ describe("AdvancedSettings cache size", () => {
     await waitFor(() => {
       expect(screen.getByTestId(tid.settingsCacheSize)).toHaveTextContent("2048 B")
       expect(screen.getByTestId(tid.settingsMediaCacheSize)).toHaveTextContent("4 KB")
+      expect(screen.getByTestId(tid.settingsThemeAssetsCacheSize)).toHaveTextContent("4 KB")
     })
     expect(container.querySelector(".divide-y")).toBeNull()
     expect(screen.getByText("Saved images")).toBeInTheDocument()
+    expect(screen.getByText("Theme assets")).toBeInTheDocument()
     expect(screen.getByText("App data saved on this device to load chats faster.")).toBeInTheDocument()
     expect(screen.getByText("Images saved on this device so they open faster.")).toBeInTheDocument()
+    expect(screen.getByText("Server theme art saved on this device.")).toBeInTheDocument()
     expect(screen.getByTestId(tid.settingsCacheSize)).toHaveClass("tabular-nums")
     expect(screen.getByTestId(tid.settingsCacheSize)).not.toHaveClass("font-mono")
     expect(screen.getByTestId(tid.settingsMediaCacheSize)).toHaveClass("tabular-nums")
     expect(screen.getByTestId(tid.settingsMediaCacheSize)).not.toHaveClass("font-mono")
+    expect(screen.getByTestId(tid.settingsThemeAssetsCacheSize)).toHaveClass("tabular-nums")
+    expect(screen.getByTestId(tid.settingsThemeAssetsCacheSize)).not.toHaveClass("font-mono")
   })
 })

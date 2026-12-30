@@ -90,6 +90,25 @@ export function listDynamicPartnerThemePacks(): readonly PartnerThemeCatalogEntr
   )
 }
 
+export function removeDynamicPartnerThemePack(packId: string): boolean {
+  const removedPack = dynamicPartnerPacks.delete(packId)
+  const removedBundle = packId !== DEFAULT_THEME_PACK_ID && loadedBundles.delete(packId)
+  if (removedPack || removedBundle) {
+    emitPackLoad()
+    return true
+  }
+  return false
+}
+
+export function clearDynamicPartnerThemeRuntime(): void {
+  const hadDynamic = dynamicPartnerPacks.size > 0
+  for (const id of dynamicPartnerPacks.keys()) {
+    if (id !== DEFAULT_THEME_PACK_ID) loadedBundles.delete(id)
+  }
+  dynamicPartnerPacks.clear()
+  if (hadDynamic) emitPackLoad()
+}
+
 export function subscribeThemePackLoads(listener: () => void): () => void {
   packLoadListeners.add(listener)
   return () => {

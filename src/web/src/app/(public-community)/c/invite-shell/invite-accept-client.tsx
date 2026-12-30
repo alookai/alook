@@ -25,6 +25,7 @@ import { Avatar } from "@/components/community/community-avatar"
 import { captureProductAnalytics } from "@/lib/product-analytics"
 import { tid } from "@/lib/community/testids"
 import { getThemeScopeDomProps } from "@/lib/theme/pack-contract"
+import { hydratePartnerThemeTokenCache } from "@/lib/theme/partner-theme-token-cache"
 import { useThemePackDecorations } from "@/lib/theme/pack-decorations"
 import { useScopedThemeHost } from "@/lib/theme/theme-context"
 import {
@@ -33,6 +34,10 @@ import {
   useHydratedThemeScope,
   useShellThemeScope,
 } from "@/lib/theme/theme-scope"
+
+if (typeof window !== "undefined") {
+  hydratePartnerThemeTokenCache()
+}
 
 const inviteInfoSchema = z.object({
   serverId: z.string().min(1),

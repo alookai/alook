@@ -1,11 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { IMMUTABLE_THEME_TOKENS } from "@alook/shared/server-theme"
 import type { PartnerThemeCatalogEntry } from "@alook/shared/partner-theme-pack"
-import { ensurePartnerThemePackLoaded } from "./partner-theme-catalog"
+import {
+  ensurePartnerThemePackLoaded,
+  revalidatePartnerThemePack,
+} from "./partner-theme-catalog"
 import {
   getDynamicPartnerThemePack,
+  getLoadedThemePackDecorations,
   registerPartnerThemePacks,
 } from "./pack-registry-runtime"
+import {
+  clearPartnerThemeTokenCache,
+  getPartnerThemeTokenCacheBytes,
+  hydratePartnerThemeTokenCache,
+  writePartnerThemeTokenCache,
+} from "./partner-theme-token-cache"
+import { ensureThemePackLoaded } from "./theme-styles"
 
 function makeCatalogEntry(
   id: string,
@@ -399,5 +410,79 @@ describe("partner-theme-catalog runtime fetcher", () => {
     const v2 = makeCatalogEntry("store-update-pack", { version: 2, label: "Acme Lab v2" })
     registerPartnerThemePacks([v2])
     expect(getDynamicPartnerThemePack("store-update-pack")?.label).toBe("Acme Lab v2")
+  })
+
+  it("revalidates cached partner packs in background SWR, updates decorations on version bump, and evicts removed packs", async () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          store.set(key, value)
+        },
+        removeItem: (key: string) => {
+          store.delete(key)
+        },
+      },
+    })
+    clearPartnerThemeTokenCache()
+
+    // Built-in / invalid / uncached slugs skip SWR fetch cleanly
+    expect(await revalidatePartnerThemePack("technostalgia")).toBeNull()
+    expect(await revalidatePartnerThemePack("../bad")).toBeNull()
+    expect(await revalidatePartnerThemePack("uncached-pack")).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    // Seed v1 into localStorage LRU and hydrate synchronously
+    const v1 = makeCatalogEntry("swr-pack", { version: 1, label: "SWR v1" })
+    writePartnerThemeTokenCache([v1])
+    expect(getPartnerThemeTokenCacheBytes()).toBeGreaterThan(0)
+    expect(hydratePartnerThemeTokenCache().map((e) => e.id)).toEqual(["swr-pack"])
+
+    // Offline / non-OK response keeps cached v1 intact and deduplicates concurrent SWR calls
+    let resolveSlow!: (res: Response) => void
+    fetchMock.mockImplementationOnce(
+      () => new Promise<Response>((resolve) => { resolveSlow = resolve }),
+    )
+    const pSlow1 = revalidatePartnerThemePack("swr-pack")
+    const pSlow2 = revalidatePartnerThemePack("swr-pack")
+    expect(pSlow1).toBe(pSlow2)
+    resolveSlow(new Response("err", { status: 503 }))
+    expect((await pSlow1)?.version).toBe(1)
+
+    fetchMock.mockRejectedValueOnce(new Error("offline"))
+    expect((await revalidatePartnerThemePack("swr-pack"))?.version).toBe(1)
+
+    // ensureThemePackLoaded on pre-hydrated pack attaches v1 decorations immediately and triggers SWR -> v2
+    const v2 = makeCatalogEntry("swr-pack", {
+      version: 2,
+      label: "SWR v2",
+      updatedAt: "2026-12-30T01:00:00.000Z",
+    })
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ packs: [v2] }), { status: 200 }),
+    )
+    const bundle = await ensureThemePackLoaded("swr-pack")
+    expect(bundle).not.toBeNull()
+    await vi.waitFor(() => {
+      expect(getDynamicPartnerThemePack("swr-pack")?.version).toBe(2)
+    })
+    expect(getLoadedThemePackDecorations("swr-pack")).not.toBeNull()
+
+    // Within 5m SWR TTL, repeated revalidation skips network fetch
+    const callsAfterV2 = fetchMock.mock.calls.length
+    expect((await revalidatePartnerThemePack("swr-pack"))?.version).toBe(2)
+    expect(fetchMock.mock.calls.length).toBe(callsAfterV2)
+
+    // After 5m TTL, empty server response evicts deleted/draft pack from runtime and localStorage
+    vi.advanceTimersByTime(5 * 60_000 + 1)
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ packs: [] }), { status: 200 }),
+    )
+    expect(await revalidatePartnerThemePack("swr-pack")).toBeNull()
+    expect(getDynamicPartnerThemePack("swr-pack")).toBeNull()
+    expect(getPartnerThemeTokenCacheBytes()).toBe(0)
+
+    clearPartnerThemeTokenCache()
   })
 })

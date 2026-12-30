@@ -43,6 +43,11 @@ export const LOCAL_STORAGE_EXEMPTIONS = [
     reason: "Personal theme preference (no account data).",
   },
   {
+    key: "alook:partner-theme-cache:v1",
+    kind: "device-global",
+    reason: "Public partner theme token LRU cache (<= 16 packs, <= 64 KiB, no account PII); cleared via Storage.",
+  },
+  {
     key: "alook:mobile-push-pending-unregister:v1",
     kind: "device-global",
     reason: "Pending device push-token unregistration queue that must survive logout until drained.",

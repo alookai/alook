@@ -220,7 +220,7 @@ export function SessionViewerWorkbench() {
                     }}
                   >
                     <RotateCcw className="size-3.5" aria-hidden="true" />
-                    {m.tools_shell_clear()}
+                    {m.common_action_clear()}
                   </Button>
                 </div>
                 {uploadError ? <p role="alert" className="m-0 text-xs font-medium text-destructive">{uploadError}</p> : null}
