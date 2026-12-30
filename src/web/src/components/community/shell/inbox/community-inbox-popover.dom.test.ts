@@ -2329,7 +2329,7 @@ describe("InboxPopover inline reply in Unreads", () => {
     const card = view.getByTestId(tid.inboxUnreadCard("dm-mem-mute"))
     const muteBtn = card.querySelector('button[data-slot="memory-update-mute-button"]') as HTMLButtonElement | null
     expect(muteBtn).not.toBeNull()
-    expect(muteBtn?.textContent).toBe("Mute notifications")
+    expect(muteBtn?.textContent).toBe("Mute")
 
     fireEvent.click(muteBtn!)
     expect(openUserSettings).toHaveBeenCalledExactlyOnceWith("notifications")
@@ -2431,6 +2431,14 @@ describe("InboxPopover inline reply in Unreads", () => {
     const heading = header?.querySelector("h2")
     expect(heading?.className).toContain("sr-only")
     expect(heading?.textContent).toBe("Inbox")
+    view.unmount()
+  })
+
+  it("passes scrollable shrink props to Inbox tabs and exposes header title slot for narrow mobile compaction", () => {
+    const view = renderQueryUnreads({ onMarkAllRead: vi.fn() })
+    const tabList = view.getByTestId(tid.inboxTabList)
+    expect(tabList.getAttribute("scrollable")).not.toBeNull()
+    expect(view.container.querySelector('[data-slot="inbox-header-title"]')).toHaveTextContent("Inbox")
     view.unmount()
   })
 })

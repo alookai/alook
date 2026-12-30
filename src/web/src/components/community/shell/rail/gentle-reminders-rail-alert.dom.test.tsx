@@ -310,6 +310,14 @@ describe("GentleRemindersRailAlert", () => {
     await waitFor(() => {
       expect(popover.querySelectorAll("[data-quota-backend]")).toHaveLength(2)
     })
+    expect(popover.querySelector("hr, [data-slot='separator']")).toBeNull()
+    expect(popover.innerHTML).not.toMatch(/\b(?:border-t|border-b|divide-y)\b/)
+    expect(popover.querySelector('[data-slot="scroll-area-viewport"]')?.className).toContain("scroll-fade-y")
+    const macRow = screen.getByTestId(tid.serverRailGentleReminderRow("cli_quota_low:m1:claude"))
+    const macLabel = screen.getByText("Mac Studio").parentElement!
+    expect(macLabel).toHaveClass("font-medium", "text-foreground")
+    expect(macLabel.querySelector("svg")).not.toBeNull()
+    expect(macRow.contains(macLabel)).toBe(true)
     expect(popover.querySelectorAll("[data-quota-ring]")).toHaveLength(3)
     // Dual-window Claude card shows 2% left headline (not 60% weekly!)
     const claudeCard = popover.querySelector('[data-quota-backend="claude"]')

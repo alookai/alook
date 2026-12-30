@@ -278,12 +278,10 @@
 }
 
 .footerBar {
-  border-top: 1px solid color-mix(in oklab, var(--tn-line, var(--border)), transparent 30%);
   background: color-mix(in oklab, var(--tn-sticker-face, #f6efe2), #e7dcc8 36%);
 }
 
 :global(.dark) .footerBar {
-  border-top-color: rgb(255 255 255 / 0.08);
   background: rgb(255 255 255 / 0.025);
 }
 

@@ -466,7 +466,7 @@ function DemoLocalTriggersContent({
   ) : undefined
   return (
     <BotPrivacyPanelShell
-      intro="Runs completely on your computer. Watches local files or tools and wakes this bot on matches."
+      intro="Watches local files or tools on your computer and wakes this bot on matches."
       emptyDescription="Triggers belong to a bot. Create one in My Bots, then view and manage its local triggers here."
       headingId="local-triggers-heading"
       botLabelId="local-triggers-bot-label"
@@ -478,7 +478,10 @@ function DemoLocalTriggersContent({
     >
       <section className="flex min-w-0 w-full max-w-2xl flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-base font-medium">Local triggers</h3>
+          <div className="min-w-0">
+            <h3 className="text-base font-medium">Local triggers</h3>
+            <p className="text-xs text-muted-foreground">Checks run on your schedule.</p>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" className="gap-2 px-4" onClick={fn()}>
               <Plus aria-hidden="true" className="size-4" />

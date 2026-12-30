@@ -193,9 +193,13 @@ describe("ServerSettings Trust, Bot Privacy, and Read-only controls", () => {
     )
     await user.click(adminView.getByTestId(tid.serverTrustTabOwnership))
     const trustTabList = adminView.getByTestId(tid.serverTrustTabOwnership).closest('[role="tablist"]')!
-    expect(trustTabList).toHaveClass("min-w-full")
+    expect(trustTabList).not.toHaveClass("min-w-full")
     expect(trustTabList).not.toHaveClass("grid-cols-3")
     expect(trustTabList.closest('[data-slot="tabs-list-scroll"]')).not.toBeNull()
+    expect(adminView.getByTestId(tid.serverTrustTabNotifications)).toHaveTextContent("Default alerts")
+    for (const tab of trustTabList.querySelectorAll<HTMLElement>('[role="tab"]')) {
+      expect(tab).not.toHaveClass("flex-1")
+    }
     expect(adminView.queryByRole("button", { name: "Transfer" })).toBeNull()
     expect(adminView.getByText(/Only the server owner can transfer ownership/i)).toBeInTheDocument()
     adminView.unmount()

@@ -17,7 +17,6 @@ import { useScrollHighlightedRowIntoView } from "@/hooks/community/use-scroll-hi
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { cn } from "@/lib/utils"
-import styles from "./bot-pii-playground.module.css"
 import { BotPiiStarterPresets } from "./bot-pii-starter-presets"
 
 
@@ -80,10 +79,7 @@ export function BotPiiList({
         )
       ) : (
         <>
-          <ol
-            className={cn(styles.surface, styles.list, "overflow-hidden rounded-xl")}
-            aria-label={community_bots_pii_execution_order_aria()}
-          >
+          <ol className="flex flex-col gap-3" aria-label={community_bots_pii_execution_order_aria()}>
             {plugins.map((plugin, index) => {
               const isHighlighted = activeHighlightId === plugin.id
               return (
@@ -93,8 +89,10 @@ export function BotPiiList({
                 data-highlighted={isHighlighted ? "true" : undefined}
                 onPointerDown={isHighlighted ? () => onDismissHighlight?.() : undefined}
                 className={cn(
-                  "flex min-w-0 items-start justify-between gap-3 px-4 py-3.5 transition-colors",
-                  !plugin.enabled && "bg-muted/35 dark:bg-white/2",
+                  "flex min-w-0 items-start justify-between gap-3 rounded-xl px-4 py-3.5 transition-colors",
+                  plugin.enabled
+                    ? "bg-card shadow-xs ring-1 ring-border"
+                    : "bg-muted/30 ring-1 ring-border/50",
                   isHighlighted && "relative z-10 bg-primary/5 ring-2 ring-inset ring-primary/50",
                 )}
                 data-testid={`pii-plugin-${plugin.id}`}

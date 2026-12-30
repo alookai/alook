@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import * as m from "#paraglide/messages"
 import { Bell, KeyRound, MessageSquareLock, Search, Shield } from "@/components/icons/lucide"
 import type {
   ServerDefaultNotificationLevel,
@@ -159,11 +160,11 @@ export function ServerSettingsTrust({
         onValueChange={(value) => setActiveTab(value as TrustTab)}
         className="w-full gap-6"
       >
-        <TabsList scrollable className="min-w-full">
+        <TabsList scrollable aria-label={m.community_settings_server_trust_tabs_aria()}>
           <TabsTrigger
             value="access"
             data-testid={tid.serverTrustTabAccess}
-            className="flex-1 gap-1.5 text-xs sm:text-sm"
+            className="gap-1.5 text-xs sm:text-sm"
           >
             <Shield className="size-3.5 shrink-0" />
             <span>Access</span>
@@ -171,15 +172,15 @@ export function ServerSettingsTrust({
           <TabsTrigger
             value="notifications"
             data-testid={tid.serverTrustTabNotifications}
-            className="flex-1 gap-1.5 text-xs sm:text-sm"
+            className="gap-1.5 text-xs sm:text-sm"
           >
             <Bell className="size-3.5 shrink-0" />
-            <span>Notifications</span>
+            <span>{m.community_settings_server_trust_tab_defaults()}</span>
           </TabsTrigger>
           <TabsTrigger
             value="ownership"
             data-testid={tid.serverTrustTabOwnership}
-            className="flex-1 gap-1.5 text-xs sm:text-sm"
+            className="gap-1.5 text-xs sm:text-sm"
           >
             <KeyRound className="size-3.5 shrink-0" />
             <span>Owner</span>

@@ -1234,8 +1234,8 @@ export const InboxPopover = memo(function InboxPopover({
         )}
       >
         {showHeaderTitle ? (
-          <div className="flex shrink-0 items-center gap-1.5">
-            <Inbox className="size-4 shrink-0 text-muted-foreground" />
+          <div data-slot="inbox-header-title" className={cn("flex shrink-0 items-center gap-1.5", styles.headerTitle)}>
+            <Inbox aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
             <h2 className="text-sm font-semibold leading-none tracking-tight text-foreground">
               {home_preview_inbox()}
             </h2>
@@ -1244,8 +1244,7 @@ export const InboxPopover = memo(function InboxPopover({
           <h2 className="sr-only">{home_preview_inbox()}</h2>
         )}
         <TabsList
-          data-testid={tid.inboxTabList}
-          className={cn(styles.headerTabs, "min-w-0 shrink")}
+          scrollable data-testid={tid.inboxTabList} scrollClassName="min-w-0 shrink" className={styles.headerTabs}
         >
           <TabsTrigger value="unreads">
             <span className="inline-flex items-center gap-1.5">

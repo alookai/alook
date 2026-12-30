@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react"
+import { fireEvent, render } from "@testing-library/react"
 import { installMatchMediaMock } from "@/test/react-dom-harness"
 import { Hash } from "@/components/icons/lucide"
 import { beforeAll, describe, expect, it, vi } from "vitest"
@@ -6,6 +6,7 @@ import { Kbd } from "@/components/ui/kbd"
 import { ViewRecovery } from "@/lib/view-recovery"
 import { EmptyState } from "./empty-state"
 import { ScheduleEmptyCatalog } from "./schedule/schedule-empty-catalog"
+import { ScheduleAgendaInlineSkeleton } from "./schedule/schedule-skeleton"
 
 beforeAll(() => {
   installMatchMediaMock(false)
@@ -65,5 +66,30 @@ describe("EmptyState", () => {
     const tokens = (kbdEl?.getAttribute("class") ?? "").split(/\s+/)
     expect(tokens).not.toContain("pointer-events-none")
     expect(tokens).toContain("in-data-[slot=tooltip-content]:pointer-events-none")
+  })
+
+  it("separates ScheduleEmptyCatalog bot picker and ScheduleAgendaInlineSkeleton rows without divider lines", () => {
+    const catalog = render(
+      <ScheduleEmptyCatalog
+        bots={[
+          { id: "bot-1", name: "Helper", handle: "@helper#1001", kind: "bot" },
+          { id: "bot-2", name: "Reviewer", handle: "@reviewer#1002", kind: "bot" },
+        ]}
+        selectedBot={null}
+        onAskBot={vi.fn()}
+      />,
+    )
+    const firstTemplate = catalog.container.querySelector<HTMLButtonElement>(
+      "[data-slot='schedule-empty-catalog'] button",
+    )!
+    fireEvent.click(firstTemplate)
+    const picker = catalog.getByText("Choose bot:").parentElement!
+    expect(picker).toHaveClass("bg-muted/35")
+    expect(picker.className).not.toMatch(/\bborder-t\b/)
+
+    const skeleton = render(<ScheduleAgendaInlineSkeleton />)
+    const skeletonRoot = skeleton.container.querySelector<HTMLElement>("[data-schedule-inline-skeleton='agenda']")!
+    expect(skeletonRoot).toHaveClass("gap-2")
+    expect(skeletonRoot.className).not.toMatch(/\bdivide-y\b/)
   })
 })

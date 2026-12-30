@@ -129,7 +129,13 @@ describe("ServerSettings theme & personal appearance", () => {
     expect(screen.getByTestId(tid.settingsTab("overview"))).toBeInTheDocument()
     expect(screen.getByTestId(tid.settingsTab("appearance"))).toBeInTheDocument()
 
-    await user.click(screen.getByRole("tab", { name: /^Theme$/i }))
+    const overviewThemeTab = screen.getByRole("tab", { name: /^Theme$/i })
+    const overviewTabList = overviewThemeTab.closest('[role="tablist"]')!
+    expect(overviewTabList).not.toHaveClass("w-full")
+    expect(overviewTabList).not.toHaveClass("grid-cols-2")
+    expect(overviewTabList.closest('[data-slot="tabs-list-scroll"]')).not.toBeNull()
+    await user.click(overviewThemeTab)
+    expect(screen.getByTestId(tid.serverThemePartnerToggle).parentElement).not.toHaveClass("border-t")
 
     const previewSlider = screen.getByTestId(tid.serverThemePreviewHandle)
     expect(previewSlider).toHaveAttribute("role", "slider")
@@ -345,10 +351,16 @@ describe("ServerSettings theme & personal appearance", () => {
     expect(screen.queryByTestId(tid.settingsTab("theme"))).toBeNull()
     expect(screen.getByTestId(tid.settingsTab("appearance"))).toBeInTheDocument()
     expect(screen.queryByTestId(tid.serverThemeDarkOptIn)).toBeNull()
-    expect(screen.getByText(/Festive Studio uses the Festive Lights theme/i)).toBeInTheDocument()
+    expect(view.container.textContent).toContain("Festive Studio uses the Festive Lights theme.")
+    expect(
+      screen.getAllByText("Festive Studio").some(
+        (el) => el.className.includes("font-medium") && el.className.includes("text-foreground"),
+      ),
+    ).toBe(true)
+    expect(screen.getByText("Festive Lights")).toHaveClass("font-medium", "text-foreground")
 
     view.unmount()
-    renderCommunity(
+    const darkView = renderCommunity(
       <SettingsHarness
         isAdmin={false}
         initialSection="appearance"
@@ -358,12 +370,10 @@ describe("ServerSettings theme & personal appearance", () => {
 
     const toggle = screen.getByRole("switch", { name: /Show this server's custom theme/i })
     expect(toggle).toHaveAttribute("aria-checked", "true")
-    expect(
-      screen.getByText(/Using your light background with Festive Lights's accent colors\./i),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(/Festive Studio uses the Festive Lights theme\./i),
-    ).toBeInTheDocument()
+    expect(darkView.container.textContent).toContain(
+      "Using your light background with Festive Lights's accent colors.",
+    )
+    expect(darkView.container.textContent).toContain("Festive Studio uses the Festive Lights theme.")
 
     const darkOptIn = screen.getByTestId(tid.serverThemeDarkOptIn)
     expect(darkOptIn).toHaveAttribute("aria-checked", "false")
@@ -373,11 +383,9 @@ describe("ServerSettings theme & personal appearance", () => {
     expect(window.localStorage.getItem("alook-server-theme-mode-overrides")).toBe(
       JSON.stringify({ "srv-theme-1": "dark" }),
     )
-    expect(
-      screen.getByText(
-        "Viewing Festive Studio in Festive Lights's full dark theme while keeping your light sidebar and account bar.",
-      ),
-    ).toBeInTheDocument()
+    expect(darkView.container.textContent).toContain(
+      "Viewing Festive Studio in Festive Lights's full dark theme while keeping your light sidebar and account bar.",
+    )
 
     await user.click(darkOptIn)
     expect(darkOptIn).toHaveAttribute("aria-checked", "false")
@@ -776,9 +784,8 @@ describe("ServerSettings theme & personal appearance", () => {
           serverTheme="tokyo-picker-pack"
         />,
       )
-      expect(
-        screen.getByText(/Festive Studio uses the Tokyo Picker Lab theme\./i),
-      ).toBeInTheDocument()
+      expect(appearanceView.container.textContent).toContain("Festive Studio uses the Tokyo Picker Lab theme.")
+      expect(screen.getByText("Tokyo Picker Lab")).toHaveClass("font-medium", "text-foreground")
       appearanceView.unmount()
     } finally {
       vi.unstubAllGlobals()

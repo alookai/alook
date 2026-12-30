@@ -12,8 +12,15 @@ describe("PII plugin controls", () => {
   it("preserves pipeline order, shows inline Active/Off status + index caps, and waits for confirmed state after toggling", () => {
     const input = props()
     render(<BotPiiList {...input} />)
+    const list = screen.getByRole("list")
+    expect(list).toHaveClass("gap-3")
+    expect(list.className).not.toMatch(/\bdivide-y\b/)
     const items = screen.getAllByRole("listitem")
     expect(items.map(row => row.getAttribute("data-testid"))).toEqual(["pii-plugin-secrets", "pii-plugin-email"])
+    for (const item of items) {
+      expect(item).toHaveClass("rounded-xl")
+      expect(item.className).not.toMatch(/\bborder-t\b/)
+    }
     expect(items[0]).toHaveTextContent("1")
     expect(items[0]).toHaveTextContent("Active")
     expect(items[1]).toHaveTextContent("2")

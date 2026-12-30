@@ -32,7 +32,7 @@ const UNLAYERED_IMPORTANT_RATCHET: Readonly<Record<string, number>> = {
   "components/community/onboarding-tiles/onboarding-tiles.module.css": 1,
   "components/community/schedule/schedule.module.css": 14,
   "components/community/shell/community-shell-layout.module.css": 2,
-  "components/community/shell/inbox/community-inbox-popover.module.css": 10,
+  "components/community/shell/inbox/community-inbox-popover.module.css": 9,
   "components/community/shell/quick-switcher-dialog.module.css": 4,
   "components/community/shell/user-bar/user-bar.module.css": 3,
   "components/community/social/bot-mark-sticker.module.css": 1,

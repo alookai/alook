@@ -6,8 +6,14 @@ import { flushSync } from "react-dom"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, it } from "vitest"
 
+import { BusinessFixtures } from "../preview/business-fixtures"
+import { BotPiiList } from "@/components/community/bots/bot-pii-list"
 import { AppearanceSettings } from "@/components/community/settings/appearance-settings"
 import { AutomationCodeForm } from "@/components/community/settings/automation-settings"
+import { ServerSettingsAdminTheme } from "@/components/community/settings/server-settings-theme"
+import { InboxPopover } from "@/components/community/shell/inbox/community-inbox-popover"
+import { QuickSwitcherPalette } from "@/components/community/shell/quick-switcher-dialog-content"
+import { tid } from "@/lib/community/testids"
 import { TEXT_SCALE_ATTR } from "@/lib/theme/text-scale"
 
 let activeRoot: Root | null = null
@@ -121,7 +127,7 @@ describe("Settings card All-or-Nothing Wrapping geometry (real Chromium)", () =>
         for (const sw of sdkSwitches) sw.click()
       })
       const advancedBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("button"))
-        .find((btn) => btn.textContent?.trim() === "Advanced")!
+        .find((btn) => btn.textContent?.trim() === "Request limits")!
       flushSync(() => {
         advancedBtn.click()
       })
@@ -135,4 +141,128 @@ describe("Settings card All-or-Nothing Wrapping geometry (real Chromium)", () =>
       }
     },
   )
+
+  it("keeps Inbox dock tabs and Mark-all-read collision-free at 390px + 125% text scale", async () => {
+    document.documentElement.setAttribute(TEXT_SCALE_ATTR, "xlarge")
+    const host = await mountAtWidth(
+      <InboxPopover
+        unreads={[]}
+        unreadDms={[
+          {
+            channelId: "dm-1",
+            otherUserId: "u-1",
+            otherUserName: "Alli",
+            otherUserDiscriminator: "6011",
+            otherUserAvatar: "A",
+            otherUserAvatarVersion: 0,
+            lastMessageAt: "2026-12-30T00:00:00.000Z",
+            unreadCount: 14,
+            lastUnreadSeq: 14,
+          },
+        ]}
+        mentions={[]}
+        marked={[]}
+        hasProjectedUnreads
+        hasProjectedMentions={false}
+        onMarkAllRead={() => {}}
+      />,
+      390,
+    )
+    const header = host.querySelector<HTMLElement>('[data-slot="inbox-header"]')!
+    const title = host.querySelector<HTMLElement>('[data-slot="inbox-header-title"]')!
+    const tabList = host.querySelector<HTMLElement>(`[data-testid="${tid.inboxTabList}"]`)!
+    const markedTab = Array.from(tabList.querySelectorAll<HTMLElement>('[role="tab"]'))
+      .find((tab) => tab.textContent?.trim() === "Marked")!
+    const markAllBtn = header.querySelector<HTMLElement>('button[aria-label="Mark all read"]')!
+
+    const titleRect = title.getBoundingClientRect()
+    expect(titleRect.width).toBeLessThanOrEqual(1)
+    expect(titleRect.height).toBeLessThanOrEqual(1)
+    expect(getComputedStyle(tabList).maxWidth).toBe("none")
+    expect(markedTab.getBoundingClientRect().right).toBeLessThanOrEqual(markAllBtn.getBoundingClientRect().left + 1)
+    expect(tabList.scrollWidth).toBeLessThanOrEqual(tabList.clientWidth + 1)
+    expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth + 1)
+
+    // Under narrow overflow (220px + 125%), the scrollable track must still enclose Marked unclipped
+    const narrowHost = await mountAtWidth(
+      <InboxPopover
+        unreads={[]}
+        unreadDms={[
+          {
+            channelId: "dm-1",
+            otherUserId: "u-1",
+            otherUserName: "Alli",
+            otherUserDiscriminator: "6011",
+            otherUserAvatar: "A",
+            otherUserAvatarVersion: 0,
+            lastMessageAt: "2026-12-30T00:00:00.000Z",
+            unreadCount: 14,
+            lastUnreadSeq: 14,
+          },
+        ]}
+        mentions={[]}
+        marked={[]}
+        hasProjectedUnreads
+        hasProjectedMentions={false}
+        onMarkAllRead={() => {}}
+      />,
+      220,
+    )
+    const narrowTabList = narrowHost.querySelector<HTMLElement>(`[data-testid="${tid.inboxTabList}"]`)!
+    const narrowScroll = narrowTabList.closest<HTMLElement>('[data-slot="tabs-list-scroll"]')!
+    const narrowMarked = Array.from(narrowTabList.querySelectorAll<HTMLElement>('[role="tab"]'))
+      .find((tab) => tab.textContent?.trim() === "Marked")!
+    expect(getComputedStyle(narrowTabList).maxWidth).toBe("none")
+    expect(narrowScroll.scrollWidth).toBeGreaterThan(narrowScroll.clientWidth)
+    expect(narrowTabList.getBoundingClientRect().right).toBeGreaterThanOrEqual(
+      narrowMarked.getBoundingClientRect().right - 0.5,
+    )
+  })
+
+  it("unclips Terracotta at 390px + 125% and clears divider borders on Settings, PII, and QuickSwitcher", async () => {
+    document.documentElement.setAttribute(TEXT_SCALE_ATTR, "xlarge")
+    const themeHost = await mountAtWidth(
+      <BusinessFixtures>
+        <ServerSettingsAdminTheme serverName="Acme" serverTheme={null} onUpdateTheme={() => {}} />
+      </BusinessFixtures>,
+      358,
+    )
+    const partnerToggle = themeHost.querySelector<HTMLElement>(`[data-testid="${tid.serverThemePartnerToggle}"]`)!
+    expect(getComputedStyle(partnerToggle.parentElement!).borderTopWidth).toBe("0px")
+    const terracottaCard = Array.from(themeHost.querySelectorAll<HTMLElement>('[role="radio"]'))
+      .find((card) => card.textContent?.includes("Terracotta"))!
+    for (const label of terracottaCard.querySelectorAll<HTMLElement>("span")) {
+      expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth + 1)
+    }
+
+    const piiHost = await mountAtWidth(
+      <BotPiiList
+        botName="Alli"
+        plugins={[
+          { id: "secrets", name: "Secrets", description: "Blocks access tokens", enabled: true },
+          { id: "email", name: "Email addresses", description: "Blocks email addresses", enabled: false },
+        ]}
+        pending={false}
+        onSetEnabled={() => {}}
+        onDelete={async () => true}
+      />,
+      358,
+    )
+    const piiItems = Array.from(piiHost.querySelectorAll<HTMLElement>("li"))
+    expect(piiItems).toHaveLength(2)
+    expect(getComputedStyle(piiItems[1]!).borderTopWidth).toBe("0px")
+
+    await mountAtWidth(
+      <QuickSwitcherPalette
+        open
+        items={[{ id: "c1", kind: "channel", label: "#general", subtitle: "Acme", href: "/c/channels/s1/c1" }]}
+        onSelect={() => {}}
+        onClose={() => {}}
+      />,
+      390,
+    )
+    const dialog = document.querySelector<HTMLElement>('[data-slot="quick-switcher-dialog"]')!
+    const footer = dialog.lastElementChild as HTMLElement
+    expect(getComputedStyle(footer).borderTopWidth).toBe("0px")
+  })
 })

@@ -106,7 +106,7 @@ function BotLocalTriggersPipeline({
               aria-hidden="true"
               className={live.pending ? "size-4 animate-spin motion-reduce:animate-none" : "size-4"}
             />
-            {m.community_bots_local_triggers_reload()}
+            {m.common_action_reload()}
           </Button>
         </div>
       </div>

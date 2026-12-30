@@ -1344,7 +1344,7 @@ describe("BotWebhooksSheet", () => {
 
     fireEvent.click(view.getByTestId(tid.botWebhookRotate("wh_stripe")))
     expect(
-      view.getByText("The current link will stop working right away. Your saved credentials stay unchanged."),
+      view.getByText("The current link will stop working right away. Your saved connection stays unchanged."),
     ).toBeInTheDocument()
     fireEvent.click(view.getByRole("button", { name: "Cancel" }))
 

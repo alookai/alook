@@ -113,7 +113,7 @@ export default function GlobalError({
                 cursor: "pointer",
               }}
             >
-              {m.community_bots_local_triggers_reload()}
+              {m.common_action_reload()}
             </button>
             {/* Hard navigation is intentional in global-error because RootLayout/Router context may be unavailable. */}
             <a

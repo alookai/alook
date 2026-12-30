@@ -88,7 +88,7 @@ export function ChannelHeaderSkeleton({ kind = "text" }: { kind?: EntityKind } =
 // drift from the notif-level bijection.
 export type ChannelNotifLevel = typeof USE_SERVER_DEFAULT | NotifLevel
 
-export type ChannelHeaderConversationKind = "channel" | "group" | "thread" | "chat"
+export type ChannelHeaderConversationKind = "channel" | "group" | "thread"
 
 export function ChannelHeader({
   channel, rightPanel, onToggle, notifLevel, onSetNotifLevel, inheritedNotifLevel, defaultNotifLabel, defaultNotifHint,
@@ -593,9 +593,7 @@ function ChannelNotifDropdown({
       ? "Group"
       : conversationKind === "thread"
         ? "Thread"
-        : conversationKind === "chat"
-          ? "Chat"
-          : "Channel"
+        : "Channel"
   const scopeNoun = scopePrefix.toLowerCase()
   const notifLabel = `${scopePrefix} notifications`
   const tooltipLabel = isMuted

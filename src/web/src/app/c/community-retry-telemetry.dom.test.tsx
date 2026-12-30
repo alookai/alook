@@ -163,7 +163,7 @@ describe("CommunityLayoutClient & CommunityShell real Retry telemetry", () => {
     )
     try {
       await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
-      expect(screen.getByRole("alert")).toHaveTextContent("Could not load your profile.")
+      expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load your profile.")
       fireEvent.click(screen.getByRole("button", { name: "Try again" }))
     } finally {
       view.unmount()

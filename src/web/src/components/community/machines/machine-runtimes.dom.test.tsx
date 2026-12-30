@@ -278,7 +278,7 @@ describe("MachineRuntimes healthy CLI update popover", () => {
     expect(onlineEmpty.container.querySelector('[data-slot="machine-runtimes-empty"]')).toBeNull()
   })
 
-  it("uses natural remote and fallback machine phrasing in unhealthy runtime popover", async () => {
+  it("uses natural phrasing in unhealthy popover and foreground entity in healthy popover", async () => {
     const unhealthy = [{ id: "claude", status: "unhealthy" as const }]
     const namedView = render(<MachineRuntimes machineId="m1" machineName="Studio Mac" runtimes={unhealthy} />)
     fireEvent.click(namedView.getByRole("button", { name: /Claude unavailable/i }))
@@ -288,6 +288,15 @@ describe("MachineRuntimes healthy CLI update popover", () => {
       ),
     ).toBeInTheDocument()
     namedView.unmount()
+
+    const healthyNoVersion = render(
+      <MachineRuntimes machineId="m1" machineName="Studio Mac" runtimes={[{ id: "claude", status: "healthy" }]} />,
+    )
+    fireEvent.click(healthyNoVersion.getByTestId(tid.machineRuntimeChip("m1", "claude")))
+    const machineEntity = await healthyNoVersion.findByText("Studio Mac")
+    expect(machineEntity).toHaveClass("font-medium", "text-foreground")
+    expect(machineEntity.closest("p")?.textContent).toBe("Installed on Studio Mac")
+    healthyNoVersion.unmount()
 
     const unnamedView = render(<MachineRuntimes machineId="m2" runtimes={unhealthy} />)
     fireEvent.click(unnamedView.getByRole("button", { name: /Claude unavailable/i }))

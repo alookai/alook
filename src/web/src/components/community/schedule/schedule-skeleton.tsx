@@ -54,7 +54,7 @@ export function ScheduleAgendaInlineSkeleton() {
       aria-busy="true"
       aria-label="Updating schedule list"
       data-schedule-inline-skeleton="agenda"
-      className="flex flex-col divide-y divide-border/50"
+      className="flex flex-col gap-2"
     >
       {[0, 1, 2].map((group) => (
         <div
@@ -145,7 +145,7 @@ export function SchedulePageSkeleton({
             ))}
           </div>
         </div>
-        <div className="flex flex-col divide-y divide-border/45">
+        <div className="flex flex-col gap-2">
           {[0, 1, 2].map((idx) => (
             <div key={idx} className="flex flex-col gap-2.5 px-4 py-3.5">
               <div className="flex items-center justify-between">

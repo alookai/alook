@@ -1,6 +1,7 @@
 "use client"
 
 import type { CSSProperties } from "react"
+import * as m from "#paraglide/messages"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import {
   AUTOMATION_PERMISSION_LIMITS,
@@ -184,10 +185,11 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
       </fieldset>
       <section className="space-y-4">
         <Button type="button" variant="ghost" className={`${control} -ml-2 justify-start gap-2 px-2`} aria-expanded={advanced} aria-controls="automation-rate-limits" onClick={() => setAdvanced(!advanced)} disabled={pending}>
-          <ChevronDown className={`size-4 transition-transform ${advanced ? "rotate-180" : ""}`} />Advanced
+          <ChevronDown className={`size-4 transition-transform ${advanced ? "rotate-180" : ""}`} />
+          {m.community_settings_automation_request_limits()}
         </Button>
         {advanced ? <fieldset id="automation-rate-limits" className="@container space-y-4" disabled={pending}>
-          <legend className="mb-2 text-sm font-medium">Request limits</legend>
+          <legend className="sr-only">{m.community_settings_automation_request_limits()}</legend>
           <p className="text-xs leading-5 text-muted-foreground">
             Cap how often a script can run each action (default {AUTOMATION_PERMISSION_LIMITS.hour}/hour). Full app access
             permissions use fixed per-minute limits.

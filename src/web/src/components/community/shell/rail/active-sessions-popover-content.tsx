@@ -208,7 +208,7 @@ function ActiveSessionsPopoverBodyView({
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <header
         data-slot="active-sessions-live-header"
-        className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-dashed border-border/60 px-4"
+        className="flex h-11 shrink-0 items-center justify-between gap-2 px-4"
       >
         <h3
           data-slot="active-sessions-live-heading"

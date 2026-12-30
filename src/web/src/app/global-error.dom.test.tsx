@@ -16,6 +16,9 @@ describe("GlobalError", () => {
     const { getByRole } = render(<GlobalError error={new Error("boom")} reset={reset} />)
 
     expect(getByRole("alert")).toBeInTheDocument()
+    expect(getByRole("alert")).toHaveTextContent(
+      "Alook ran into a problem loading this page. Try again or go back home.",
+    )
     fireEvent.click(getByRole("button", { name: "Try again" }))
     expect(reset).toHaveBeenCalledOnce()
     fireEvent.click(getByRole("button", { name: "Reload" }))
