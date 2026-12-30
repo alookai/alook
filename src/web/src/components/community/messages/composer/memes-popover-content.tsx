@@ -1,5 +1,14 @@
 "use client"
 
+import { common_action_remove } from "#paraglide/messages/common_action_remove"
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { community_messages_memes_drop_to_save } from "#paraglide/messages/community_messages_memes_drop_to_save"
+import { community_messages_memes_item_alt } from "#paraglide/messages/community_messages_memes_item_alt"
+import { community_messages_memes_label } from "#paraglide/messages/community_messages_memes_label"
+import { community_messages_memes_load_error } from "#paraglide/messages/community_messages_memes_load_error"
+import { community_messages_memes_remove } from "#paraglide/messages/community_messages_memes_remove"
+import { community_messages_memes_send_aria } from "#paraglide/messages/community_messages_memes_send_aria"
+import { community_messages_memes_upload } from "#paraglide/messages/community_messages_memes_upload"
 import { useRef, useState } from "react"
 import { BUILTIN_MEMES, type BuiltinMemeResource, type CommunityMemeResource } from "@alook/shared"
 import { LoaderCircle, Plus, Trash2 } from "@/components/icons/lucide"
@@ -81,10 +90,12 @@ export function MemesPopoverContent({ open = true, onSelectMeme, onClose }: Meme
       />
 
       <div className="flex shrink-0 items-center justify-between gap-2 px-2.5 pt-2 pb-1.5">
-        <span className="px-0.5 text-xs font-medium text-muted-foreground">Memes</span>
+        <span className="px-0.5 text-xs font-medium text-muted-foreground">{community_messages_memes_label()}</span>
         <IconButton
           variant="outline" size="icon" type="button" data-testid={tid.memesUploadButton}
-          tooltip="Upload meme" aria-label="Upload meme" disabled={upload.isPending}
+          tooltip={community_messages_memes_upload()}
+          aria-label={community_messages_memes_upload()}
+          disabled={upload.isPending}
           onClick={() => fileInputRef.current?.click()} className="size-8 shrink-0 rounded-lg"
         >
           {upload.isPending ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" /> : <Plus className="size-4" />}
@@ -95,9 +106,9 @@ export function MemesPopoverContent({ open = true, onSelectMeme, onClose }: Meme
         <div className="space-y-2 px-2.5 pb-2.5">
           {memesQuery.isError && (
             <div className="flex items-center justify-between gap-2 rounded-lg border border-border/60 px-2.5 py-2">
-              <p className="text-xs text-muted-foreground">Couldn’t load saved memes.</p>
+              <p className="text-xs text-muted-foreground">{community_messages_memes_load_error()}</p>
               <Button variant="outline" size="sm" type="button" className="h-7 px-2 text-xs" onClick={() => void memesQuery.refetch()}>
-                Retry
+                {common_action_retry()}
               </Button>
             </div>
           )}
@@ -115,7 +126,7 @@ export function MemesPopoverContent({ open = true, onSelectMeme, onClose }: Meme
                   onPointerLeave={hoverCapable ? () => setHover(false) : undefined}
                 >
                   <button
-                    type="button" data-testid={tid.memeTile(meme.id)} aria-label="Send meme"
+                    type="button" data-testid={tid.memeTile(meme.id)} aria-label={community_messages_memes_send_aria()}
                     onFocus={hoverCapable ? () => setHover(true) : undefined}
                     onBlur={hoverCapable ? () => setHover(false) : undefined}
                     onPointerDown={(e) => {
@@ -134,7 +145,9 @@ export function MemesPopoverContent({ open = true, onSelectMeme, onClose }: Meme
                   >
                     <img
                       src={playAnimated ? meme.url : resolveMemePreviewUrl(meme)}
-                      alt="Meme" width={meme.width ?? undefined} height={meme.height ?? undefined}
+                      alt={community_messages_memes_item_alt()}
+                      width={meme.width ?? undefined}
+                      height={meme.height ?? undefined}
                       loading={eager ? "eager" : "lazy"} decoding={eager ? "sync" : "async"} draggable={false} className="max-h-full max-w-full object-contain select-none"
                     />
                   </button>
@@ -145,7 +158,11 @@ export function MemesPopoverContent({ open = true, onSelectMeme, onClose }: Meme
                   )}
                   {hoverCapable && (
                     <IconButton
-                      type="button" variant="ghost" size="icon" tooltip="Remove meme" aria-label="Remove meme"
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      tooltip={community_messages_memes_remove()}
+                      aria-label={community_messages_memes_remove()}
                       onClick={(e) => { e.stopPropagation(); handleDelete(meme) }}
                       className="pointer-events-none absolute top-1 right-1 grid size-5 cursor-pointer place-items-center rounded-md border border-border/70 bg-background text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/tile:pointer-events-auto group-hover/tile:opacity-100 group-focus-within/tile:pointer-events-auto group-focus-within/tile:opacity-100 hover:bg-muted hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
                     >
@@ -192,7 +209,7 @@ export function MemesPopoverContent({ open = true, onSelectMeme, onClose }: Meme
                   className="h-8 gap-1.5 rounded-lg px-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
                   onClick={() => { if (touchSelected) handleDelete(touchSelected.meme) }}
                 >
-                  <Trash2 className="size-3.5" />Remove
+                  <Trash2 className="size-3.5" />{common_action_remove()}
                 </Button>
               </div>
             </PopoverPopup>
@@ -202,7 +219,7 @@ export function MemesPopoverContent({ open = true, onSelectMeme, onClose }: Meme
 
       {dragging && (
         <div data-slot="memes-drop-overlay" className="pointer-events-none absolute inset-1.5 z-10 grid place-items-center rounded-xl border-2 border-dashed border-ring bg-background/85">
-          <p className="text-sm font-medium text-foreground">Drop image or GIF to save</p>
+          <p className="text-sm font-medium text-foreground">{community_messages_memes_drop_to_save()}</p>
         </div>
       )}
     </div>

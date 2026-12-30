@@ -1,5 +1,9 @@
 "use client"
 
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { common_optional_note_aria } from "#paraglide/messages/common_optional_note_aria"
+import { common_optional_note_placeholder } from "#paraglide/messages/common_optional_note_placeholder"
+import { community_messages_action_forward } from "#paraglide/messages/community_messages_action_forward"
 import { useMemo, useState } from "react"
 import { Forward } from "lucide-react"
 import { isImeConfirming } from "@/lib/ime"
@@ -230,9 +234,9 @@ function ForwardMessageDialogView({
             data-testid={tid.forwardNoteInput}
             value={note}
             onChange={(event) => setNote(event.target.value)}
-            placeholder="Add a note (optional)"
+            placeholder={common_optional_note_placeholder()}
             maxLength={500}
-            aria-label="Optional note"
+            aria-label={common_optional_note_aria()}
             className="h-9 rounded-xl text-sm"
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !isImeConfirming(event) && selectedTarget?.canWrite) {
@@ -251,7 +255,7 @@ function ForwardMessageDialogView({
                 onClick={() => handleOpenChange(false)}
                 disabled={submitting}
               >
-                Cancel
+                {common_action_cancel()}
               </Button>
               <Button
                 type="button"
@@ -263,7 +267,7 @@ function ForwardMessageDialogView({
                 className="gap-1.5"
               >
                 <Forward className="size-4" aria-hidden="true" />
-                <span>Forward</span>
+                <span>{community_messages_action_forward()}</span>
               </Button>
             </div>
           </DialogFooter>

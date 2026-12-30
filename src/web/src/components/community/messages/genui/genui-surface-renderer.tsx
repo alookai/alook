@@ -1,5 +1,7 @@
 "use client"
 
+import { community_messages_genui_action_error_title } from "#paraglide/messages/community_messages_genui_action_error_title"
+import { community_messages_genui_render_error_title } from "#paraglide/messages/community_messages_genui_render_error_title"
 import { useCallback, useId, useMemo, useRef, useState, type Ref } from "react"
 import { LoaderCircle, OctagonAlert } from "lucide-react"
 import { toast } from "sonner"
@@ -366,7 +368,7 @@ export function GenUiSurfaceRenderer({
   if (!validated.ok) {
     return (
       <GenUiErrorCard
-        title="Couldn’t show this card"
+        title={community_messages_genui_render_error_title()}
         detail="This card couldn’t load properly. Ask the sender to try again."
       />
     )
@@ -374,7 +376,7 @@ export function GenUiSurfaceRenderer({
   if (!evaluation || !evaluation.ok) {
     return (
       <GenUiErrorCard
-        title="Couldn’t show this card"
+        title={community_messages_genui_render_error_title()}
         detail="Something went wrong while loading this card. Ask the sender to try again."
       />
     )
@@ -432,7 +434,7 @@ export function GenUiSurfaceRenderer({
       )}
       {eventError && (
         <GenUiErrorCard
-          title="That didn’t work"
+          title={community_messages_genui_action_error_title()}
           detail="Something went wrong with that action. Try again."
         />
       )}

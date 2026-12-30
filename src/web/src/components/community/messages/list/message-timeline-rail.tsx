@@ -1,5 +1,6 @@
 "use client"
 
+import { community_messages_timeline_aria } from "#paraglide/messages/community_messages_timeline_aria"
 import { memo, useRef, type KeyboardEvent, type RefObject } from "react"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import {
@@ -416,7 +417,7 @@ export const MessageTimelineRail = memo(function MessageTimelineRail({
       <div
         ref={toolbarRef}
         role="toolbar"
-        aria-label="Conversation timeline"
+        aria-label={community_messages_timeline_aria()}
         aria-orientation="vertical"
         className="flex w-full flex-col items-end"
         onPointerLeave={() => onPreview("leave")}

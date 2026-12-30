@@ -1,5 +1,11 @@
 "use client"
 
+import { common_label_message } from "#paraglide/messages/common_label_message"
+import { community_messages_reacted_by } from "#paraglide/messages/community_messages_reacted_by"
+import { community_messages_reaction_types_aria } from "#paraglide/messages/community_messages_reaction_types_aria"
+import { community_messages_reactions_empty } from "#paraglide/messages/community_messages_reactions_empty"
+import { community_messages_reactions_group_aria } from "#paraglide/messages/community_messages_reactions_group_aria"
+import { community_messages_reactions_loading_aria } from "#paraglide/messages/community_messages_reactions_loading_aria"
 import { Smile } from "@/components/icons/lucide"
 import { EmptyState } from "../empty-state"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
@@ -244,7 +250,7 @@ function ReactionChip({
   return (
     <Tooltip>
       <TooltipTrigger render={chip} />
-      <TooltipContent>Reacted by {tooltipNames}</TooltipContent>
+      <TooltipContent>{community_messages_reacted_by({ names: tooltipNames })}</TooltipContent>
     </Tooltip>
   )
 }
@@ -374,7 +380,7 @@ export function ReactionDetailsDialog({
                     />
                   </MessageBlockActionsContext>
                 ) : visibleAttachments.length === 0 ? (
-                  <p className="text-sm italic text-muted-foreground">Message</p>
+                  <p className="text-sm italic text-muted-foreground">{common_label_message()}</p>
                 ) : null}
                 {visibleAttachments.length > 0 ? (
                   <div className="flex flex-col gap-2">
@@ -410,7 +416,7 @@ export function ReactionDetailsDialog({
             className="max-w-full overflow-x-auto overscroll-x-contain snap-x snap-proximity scrollbar-none py-2 -my-2"
           >
             <TabsList
-              aria-label="Reaction types"
+              aria-label={community_messages_reaction_types_aria()}
               onKeyDown={onReactionRailKeyDown}
               className="w-max max-w-none flex-nowrap"
             >
@@ -447,7 +453,7 @@ export function ReactionDetailsDialog({
         }}
       >
         {details.isLoading ? (
-          <div className="space-y-2 py-1" aria-label="Loading reactions" role="status">
+          <div className="space-y-2 py-1" aria-label={community_messages_reactions_loading_aria()} role="status">
             {[0, 1, 2].map((index) => <Skeleton key={index} className="h-11 w-full rounded-lg" />)}
           </div>
         ) : reactorIds.length > 0 ? (
@@ -475,7 +481,9 @@ export function ReactionDetailsDialog({
             })}
           </ul>
         ) : (
-          <div data-testid={tid.reactionEmpty(messageId)} className="flex min-h-full flex-col"><EmptyState icon={Smile} label="No reactions yet" /></div>
+          <div data-testid={tid.reactionEmpty(messageId)} className="flex min-h-full flex-col">
+            <EmptyState icon={Smile} label={community_messages_reactions_empty()} />
+          </div>
         )}
       </ScrollArea>
     </DialogContent>
@@ -553,7 +561,7 @@ export function MessageReactions({
         data-message-reaction-strip=""
         className="flex flex-wrap gap-1 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         tabIndex={-1}
-        aria-label="Message reactions"
+        aria-label={community_messages_reactions_group_aria()}
       >
         {reactions.map((reaction) => {
           const tooltipNames = hoverCapable && tooltipActive

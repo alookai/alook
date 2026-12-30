@@ -1,5 +1,6 @@
 "use client"
 
+import { common_label_pinned } from "#paraglide/messages/common_label_pinned"
 import {
   Check,
   MessageSquareLock,
@@ -407,7 +408,7 @@ export function ThreadPickerRow({
         </span>
         {isPinned && (
           <Pin
-            aria-label="Pinned"
+            aria-label={common_label_pinned()}
             className="size-3 shrink-0 text-primary/80"
           />
         )}

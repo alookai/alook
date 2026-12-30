@@ -1,5 +1,7 @@
 "use client"
 
+import { community_messages_emoji_loading } from "#paraglide/messages/community_messages_emoji_loading"
+import { community_messages_emoji_loading_aria } from "#paraglide/messages/community_messages_emoji_loading_aria"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { ReactNode, ReactElement } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
@@ -44,11 +46,11 @@ function EmojiPickerSkeleton() {
   return (
     <div
       role="status"
-      aria-label="Loading emoji"
+      aria-label={community_messages_emoji_loading_aria()}
       aria-busy="true"
       className="w-80 rounded-xl border border-border bg-popover p-3 shadow-(--e2)"
     >
-      <span className="sr-only">Loading emoji…</span>
+      <span className="sr-only">{community_messages_emoji_loading()}</span>
       <div aria-hidden="true" className="space-y-3">
         <Skeleton className="h-9 w-full rounded-lg" />
         <div className="flex items-center justify-between gap-1.5 px-1">

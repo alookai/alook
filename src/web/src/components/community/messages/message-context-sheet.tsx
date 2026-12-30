@@ -1,5 +1,10 @@
 "use client"
 
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { common_label_message } from "#paraglide/messages/common_label_message"
+import { community_messages_access_denied } from "#paraglide/messages/community_messages_access_denied"
+import { community_messages_context_load_error } from "#paraglide/messages/community_messages_context_load_error"
+import { community_messages_context_not_found } from "#paraglide/messages/community_messages_context_not_found"
 import { withImageGallery } from "./media/image-preview-gallery"
 
 import { Button } from "@/components/ui/button"
@@ -184,7 +189,20 @@ export function MessageContextSheet(props: React.ComponentProps<typeof MessageCo
   if (!props.open || !lifecycle.active || ws.profileViewerId === null || !getCommunityDbRegistry(client)) return null
   const token = captureCommunityLiveSnapshotToken(client, props.channelId)
   const scopeKey = conversationListScopeKey({ proof: token, tag: null })
-  if (denied) return <CommunitySheet embedded={props.embedded} open onOpenChange={props.onOpenChange} title="Message"><p role="alert" className="p-4 text-sm text-muted-foreground">You can no longer read this conversation.</p></CommunitySheet>
+  if (denied) {
+    return (
+      <CommunitySheet
+        embedded={props.embedded}
+        open
+        onOpenChange={props.onOpenChange}
+        title={common_label_message()}
+      >
+        <p role="alert" className="p-4 text-sm text-muted-foreground">
+          {community_messages_access_denied()}
+        </p>
+      </CommunitySheet>
+    )
+  }
   return <MessageContextSheetContent key={JSON.stringify([scopeKey, props.targetMessageId ?? props.targetSeq])} {...props} />
 }
 
@@ -542,13 +560,22 @@ function MessageContextSheetContent({
 
       {query.isError && (
         <p className="py-8 text-center text-sm text-muted-foreground">
-          Couldn&rsquo;t load the message. <Button variant="ghost" size="sm" type="button" className="h-auto p-0 underline" onClick={() => { void query.refetch() }}>Retry</Button>
+          <span>{community_messages_context_load_error()}</span>{" "}
+          <Button
+            variant="ghost"
+            size="sm"
+            type="button"
+            className="h-auto p-0 underline"
+            onClick={() => { void query.refetch() }}
+          >
+            {common_action_retry()}
+          </Button>
         </p>
       )}
 
       {anchorMissing && (
         <p className="py-8 text-center text-sm text-muted-foreground">
-          Message not found — it may have been deleted.
+          {community_messages_context_not_found()}
         </p>
       )}
 

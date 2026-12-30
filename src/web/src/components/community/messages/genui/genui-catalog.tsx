@@ -1,5 +1,6 @@
 "use client"
 
+import { community_messages_genui_partial_error } from "#paraglide/messages/community_messages_genui_partial_error"
 import { createElement, Fragment, type ReactNode } from "react"
 import { AlertTriangle, CheckCircle2, ChevronRight, Info, OctagonAlert } from "lucide-react"
 import { isSafeSvgAttrValue, SAFE_SVG_ATTRS, SAFE_SVG_TAGS } from "@alook/shared/genui-parser"
@@ -415,6 +416,14 @@ export function renderGenUiNode(
       )
     }
     default:
-      return <div key={key} role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground">Part of this interactive card couldn’t be shown.</div>
+      return (
+        <div
+          key={key}
+          role="alert"
+          className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground"
+        >
+          {community_messages_genui_partial_error()}
+        </div>
+      )
   }
 }

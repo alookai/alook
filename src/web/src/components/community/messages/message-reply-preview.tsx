@@ -1,5 +1,7 @@
 "use client"
 
+import { community_messages_original_deleted } from "#paraglide/messages/community_messages_original_deleted"
+import { community_messages_reply_loading_aria } from "#paraglide/messages/community_messages_reply_loading_aria"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { Msg } from "@/lib/community/models/message"
@@ -23,8 +25,16 @@ export function MessageReplyPreview({ reply, authorName, onJump, avatarSize = 40
     : undefined
   const content = <>
     <div className="h-2 w-4 shrink-0 rounded-tl-md border-l-2 border-t-2 border-border" />
-    {reply.deleted ? <span className="truncate italic text-muted-foreground">Original message was deleted</span> : loading ? (
-      <div role="status" aria-label="Loading quoted message" className="flex min-w-0 flex-1 items-center gap-2">
+    {reply.deleted ? (
+      <span className="truncate italic text-muted-foreground">
+        {community_messages_original_deleted()}
+      </span>
+    ) : loading ? (
+      <div
+        role="status"
+        aria-label={community_messages_reply_loading_aria()}
+        className="flex min-w-0 flex-1 items-center gap-2"
+      >
         <Skeleton aria-hidden className="h-3 w-16 shrink-0" />
         <Skeleton aria-hidden className="h-3 min-w-0 flex-1" />
       </div>

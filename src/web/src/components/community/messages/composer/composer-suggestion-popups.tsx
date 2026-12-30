@@ -1,3 +1,6 @@
+import { community_messages_mention_notify_everyone } from "#paraglide/messages/community_messages_mention_notify_everyone"
+import { community_shell_daemon_update_status_offline } from "#paraglide/messages/community_shell_daemon_update_status_offline"
+import { home_demo_members_title } from "#paraglide/messages/home_demo_members_title"
 import { observeVisibilitySentinel } from "@/lib/observe-visibility-sentinel"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -420,7 +423,7 @@ export const MentionRow = memo(function MentionRow({
     <>
       {showMembersHeader && (
         <div className="-mx-1 mt-1 border-t border-border/60 px-2 pt-2 pb-1 text-xs font-semibold text-muted-foreground">
-          Members
+          {home_demo_members_title()}
         </div>
       )}
       <button
@@ -470,11 +473,11 @@ export const MentionRow = memo(function MentionRow({
             data-suggestion-offline=""
             className="ml-auto shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs font-medium leading-none text-muted-foreground"
           >
-            Offline
+            {community_shell_daemon_update_status_offline()}
           </span>
         )}
         {item.kind !== "member" && (
-          <span className="ml-auto shrink-0 text-xs text-muted-foreground">Notify everyone</span>
+          <span className="ml-auto shrink-0 text-xs text-muted-foreground">{community_messages_mention_notify_everyone()}</span>
         )}
       </button>
     </>

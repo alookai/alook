@@ -29,6 +29,7 @@ import { isInteractiveSwipeExclusion } from "../../shell/inbox/inbox-deck-gestur
 import { ShareCard } from "../share-card"
 import { InboxMessagePreview } from "../../shell/inbox/inbox-message-preview"
 import { GenUiAttachmentPreview } from "./genui-attachment-preview"
+import { renderGenUiNode } from "./genui-catalog"
 import { clearParsedGenUiProgramCache, GenUiSurfaceRenderer } from "./genui-surface-renderer"
 
 const toastMocks = vi.hoisted(() => ({
@@ -979,5 +980,21 @@ describe("GenUI catalog, renderer & message integration", () => {
     await waitFor(() => expect(preloadMocks.calls).toBeGreaterThanOrEqual(1))
     expect(fetchMock).not.toHaveBeenCalled()
     inlineView.unmount()
+  })
+
+  it("renders a partial-error alert fallback for an unrecognized catalog element tag", () => {
+    const parsed = genUiParserMod.validateGenUiSource("<Text>hello</Text>")
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+    const evaluated = evaluatorMod.evaluateGenUiProgram(
+      parsed.program,
+      new evaluatorMod.GenUiSurfaceState(),
+    )
+    expect(evaluatorMod.isGenUiElement(evaluated)).toBe(true)
+    if (!evaluatorMod.isGenUiElement(evaluated)) return
+    const unknownElement = { ...evaluated, tag: "UnsupportedWidget" }
+    const view = render(<>{renderGenUiNode(unknownElement, "svg-test-", "k1")}</>)
+    const alert = view.getByRole("alert")
+    expect(alert.textContent).toBe("Part of this interactive card couldn’t be shown.")
   })
 })

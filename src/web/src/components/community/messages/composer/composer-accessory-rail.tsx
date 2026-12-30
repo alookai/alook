@@ -1,5 +1,14 @@
 "use client"
 
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { common_action_copy } from "#paraglide/messages/common_action_copy"
+import { community_messages_action_forward } from "#paraglide/messages/community_messages_action_forward"
+import { community_messages_cancel_selection } from "#paraglide/messages/community_messages_cancel_selection"
+import { community_messages_jump_my_last } from "#paraglide/messages/community_messages_jump_my_last"
+import { community_messages_jump_my_last_tooltip } from "#paraglide/messages/community_messages_jump_my_last_tooltip"
+import { community_messages_scroll_load_error } from "#paraglide/messages/community_messages_scroll_load_error"
+import { community_messages_share_image } from "#paraglide/messages/community_messages_share_image"
+import { community_messages_share_image_short } from "#paraglide/messages/community_messages_share_image_short"
 import { memo, useMemo, type ReactNode } from "react"
 import { useSelector } from "@tanstack/react-store"
 import { Forward } from "lucide-react"
@@ -172,9 +181,9 @@ function ComposerAccessoryRailView({
                   {myLastMessageDirection === "above"
                     ? <ArrowUp aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />
                     : <ArrowDown aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />}
-                  <span className="truncate">My last</span>
+                  <span className="truncate">{community_messages_jump_my_last()}</span>
                 </TooltipTrigger>
-                <TooltipContent>Jump to my last message</TooltipContent>
+                <TooltipContent>{community_messages_jump_my_last_tooltip()}</TooltipContent>
               </Tooltip>
             )}
           </div>
@@ -247,9 +256,12 @@ function SelectionToolbar({
             />
           }
         >
-          <X className="text-foreground" /> <span className="hidden text-foreground sm:inline">Cancel</span>
+          <X className="text-foreground" />{" "}
+          <span className="hidden text-foreground sm:inline">
+            {common_action_cancel()}
+          </span>
         </TooltipTrigger>
-        <TooltipContent>Cancel selection</TooltipContent>
+        <TooltipContent>{community_messages_cancel_selection()}</TooltipContent>
       </Tooltip>
       {onCopy && (
         <Button
@@ -261,7 +273,7 @@ function SelectionToolbar({
           className="h-8 shrink-0 rounded-full px-3"
         >
           <Copy />
-          <span className="hidden sm:inline">Copy</span>
+          <span className="hidden sm:inline">{common_action_copy()}</span>
         </Button>
       )}
       {onForward && (
@@ -279,7 +291,7 @@ function SelectionToolbar({
           className="h-8 shrink-0 rounded-full px-3"
         >
           <Forward className="size-4" />
-          <span>Forward</span>
+          <span>{community_messages_action_forward()}</span>
         </Button>
       )}
       <Button
@@ -290,8 +302,8 @@ function SelectionToolbar({
         className="h-8 shrink-0 rounded-full px-3"
       >
         <ImageIcon />
-        <span className="sm:hidden">Image</span>
-        <span className="hidden sm:inline">Share image</span>
+        <span className="sm:hidden">{community_messages_share_image_short()}</span>
+        <span className="hidden sm:inline">{community_messages_share_image()}</span>
       </Button>
     </div>
   )
@@ -326,7 +338,7 @@ function ScrollControl({
       )}
     >
       <ArrowDown aria-hidden="true" className="size-3.5 text-muted-foreground" />
-      {error ? <span>Could not load. Retry</span>
+      {error ? <span>{community_messages_scroll_load_error()}</span>
         : mode === "scroll" && knownCount ? <NumberTicker value={count} /> : null}
     </Button>
   )

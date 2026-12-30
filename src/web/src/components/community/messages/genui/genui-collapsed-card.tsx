@@ -1,5 +1,8 @@
 "use client"
 
+import { common_action_hide } from "#paraglide/messages/common_action_hide"
+import { common_action_show } from "#paraglide/messages/common_action_show"
+import { community_messages_decision_answered } from "#paraglide/messages/community_messages_decision_answered"
 import type { Ref } from "react"
 import { Check, ChevronDown } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
@@ -87,7 +90,7 @@ function GenUiAnsweredBadge() {
   return (
     <Badge variant="secondary" className="shrink-0 gap-1 text-2xs font-medium">
       <Check isAnimated={false} className="size-3 text-primary" aria-hidden />
-      <span>Answered</span>
+      <span>{community_messages_decision_answered()}</span>
     </Badge>
   )
 }
@@ -139,7 +142,7 @@ export function GenUiCollapsedCard({
               <GenUiAnsweredBadge />
             </span>
             <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground">
-              <span>Show</span>
+              <span>{common_action_show()}</span>
               <ChevronDown isAnimated={false} className="size-4" aria-hidden />
             </span>
           </span>
@@ -197,7 +200,7 @@ export function GenUiExpandedReviewBar({
           "text-muted-foreground hover:bg-accent hover:text-foreground sm:min-h-7",
         )}
       >
-        <span>Hide</span>
+        <span>{common_action_hide()}</span>
         <ChevronDown isAnimated={false} className="size-4 rotate-180" aria-hidden />
       </button>
     </div>

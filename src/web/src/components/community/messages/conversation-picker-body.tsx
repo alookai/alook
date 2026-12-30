@@ -1,5 +1,11 @@
 "use client"
 
+import { common_label_recent } from "#paraglide/messages/common_label_recent"
+import { common_label_to } from "#paraglide/messages/common_label_to"
+import { common_loading_channels } from "#paraglide/messages/common_loading_channels"
+import { common_loading_channels_aria } from "#paraglide/messages/common_loading_channels_aria"
+import { community_messages_picker_direct_messages } from "#paraglide/messages/community_messages_picker_direct_messages"
+import { community_messages_picker_select_target } from "#paraglide/messages/community_messages_picker_select_target"
 import { Fragment, useMemo } from "react"
 import {
   MessageSquareLock,
@@ -63,11 +69,12 @@ export function PickerTargetFooterSummary({ target }: { target: ForwardTarget | 
     <div className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
       {target ? (
         <span>
-          To <span className="font-semibold text-foreground">{formatPickerTargetLabel(target)}</span>
+          <span>{common_label_to()}</span>{" "}
+          <span className="font-semibold text-foreground">{formatPickerTargetLabel(target)}</span>
           {detail ? <span>{` · ${detail}`}</span> : null}
         </span>
       ) : (
-        <span>Select a DM or channel</span>
+        <span>{community_messages_picker_select_target()}</span>
       )}
     </div>
   )
@@ -198,7 +205,7 @@ export function ConversationPickerBody({
         {!picker.isSearching && picker.quickPickTargets.length > 0 && (
           <div data-slot={`${slotPrefix}-quick-pick`} className="flex flex-col gap-1">
             <div className="text-xs font-medium text-muted-foreground">
-              Recent
+              {common_label_recent()}
             </div>
             <div
               data-slot={`${slotPrefix}-quick-pick-rail`}
@@ -320,7 +327,7 @@ export function ConversationPickerBody({
                   data-slot="forward-category-header"
                   className="flex items-center px-2 py-1 text-xs font-semibold text-muted-foreground select-none"
                 >
-                  Direct Messages
+                  {community_messages_picker_direct_messages()}
                 </div>
                 {orderedDms.map((target) => (
                   <DmPickerRow
@@ -338,11 +345,11 @@ export function ConversationPickerBody({
             <SkeletonGroup
               role="status"
               aria-busy="true"
-              aria-label="Loading channels"
+              aria-label={common_loading_channels_aria()}
               data-slot="conversation-picker-skeleton"
               className="flex flex-col gap-1 px-1 py-1.5"
             >
-              <span className="sr-only">Loading channels…</span>
+              <span className="sr-only">{common_loading_channels()}</span>
               <Skeleton className="mb-1 h-3 w-20 rounded" />
               {["w-36", "w-28", "w-44", "w-32", "w-40"].map((widthClass, idx) => (
                 <div key={idx} className="flex items-center gap-2.5 rounded-md px-2 py-2">
