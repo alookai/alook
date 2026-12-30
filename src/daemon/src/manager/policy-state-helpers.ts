@@ -69,6 +69,7 @@ export function freshAgent(agentId: string): AgentState {
     lastDeliverAt: null,
     idleSince: null,
     memoryMaintenanceDirty: false,
+    memoryMaintenanceInFlight: false,
     memoryMaintenanceBlocked: false,
     pendingRealWork: false,
     activeTurnReal: false,

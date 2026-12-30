@@ -378,7 +378,7 @@ export const ALOOK_MEMORY_GUIDE_CONTENT = [
   "",
   "## Reset yourself (commit)",
   "",
-  "Use `$ALOOK_CLI commit` only when asked to review memory or reset; do not run it proactively (never edit `.commits.jsonl` directly — `commit` writes it locally and never sends it to cloud channels). When the daemon triggers a session reset, omit `--no-reset` so the session resets as instructed.",
+  "Use `$ALOOK_CLI commit` only when asked to review memory or reset; do not run it proactively (never edit `.commits.jsonl` directly — `commit` writes it locally and never sends it to cloud channels). Use `--no-reset` when waking into a fresh session so you stay in it; omit `--no-reset` only when explicitly asked to reset.",
   "",
   "Before running `commit`, check recent `.context_timeline/YYYY-MM-DD.jsonl` entries as needed, consolidate durable lessons into `memory.md` and `experiences/`, and pass a first-person review summary (scope + core changes, max 10 KiB UTF-8) via `--stdin` or `--file <file>` (run `$ALOOK_CLI commit -h` for flags):",
   "",

@@ -719,7 +719,8 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
           t.includes(`Started handling ${dm9} (Fix bug) — let that clone own this thread without double-replying.`),
         ),
       ).toBe(true);
-      // P2: owner handle rename persists trimmed ownerDmRef to disk, refreshes voucher & atomically rewrites AGENTS.md
+      // P2: owner handle rename persists trimmed ownerDmRef to disk & refreshes voucher,
+      // while keeping live clone AGENTS.md static to preserve KV prefix cache.
       const liveHandle = runtime.store.listClones("bot-1")[0]!.handle;
       const renamedVch = broker.mintClone(
         "bot-1",
@@ -728,6 +729,9 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
         ["read", "send"],
         { channelId: "ch_dm_9", ref: dm9 },
       );
+      const cloneWorkDir = sessions[0]!.workingDirectory!;
+      const initialAgentsMd = "# Initial clone prompt (must stay static for KV cache)\n";
+      fs.writeFileSync(path.join(cloneWorkDir, "AGENTS.md"), initialAgentsMd, "utf8");
       await wake(1, "  /.dm/gus_renamed#1813/#9  ");
       expect(runtime.store.getClone("bot-1", liveHandle)?.ownerDmRef).toBe("/.dm/gus_renamed#1813/#9");
       expect(new LocalClonesStore(stateDir).getClone("bot-1", liveHandle)?.ownerDmRef).toBe(
@@ -735,8 +739,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       );
       const checkedRenamed = broker.check(`Bearer ${renamedVch.voucher}`);
       expect(checkedRenamed.ok && checkedRenamed.reg.clone?.ownerDmRef).toBe("/.dm/gus_renamed#1813/#9");
-      const cloneWorkDir = sessions[0]!.workingDirectory!;
-      expect(fs.readFileSync(path.join(cloneWorkDir, "AGENTS.md"), "utf8")).toContain("/.dm/gus_renamed#1813/#9");
+      expect(fs.readFileSync(path.join(cloneWorkDir, "AGENTS.md"), "utf8")).toBe(initialAgentsMd);
       expect(fs.readdirSync(cloneWorkDir).filter((f) => f.startsWith("AGENTS.md.tmp."))).toEqual([]);
       await wake(1);
 
@@ -790,22 +793,25 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       expect(runtime.store.findByOwnerDmChannelId("bot-1", "ch_dm_empty")?.record)
         .toMatchObject({ purpose: "New chat", ownerDmRef: "/.dm/gus#1813/#10" });
 
-      // Existing bound clone woken with an updated thread title persists purpose, refreshes AGENTS.md, and notifies onClonesChanged
+      // Existing bound clone woken with an updated thread title persists purpose and notifies onClonesChanged
+      // without rewriting AGENTS.md on disk (preserving live clone KV prefix cache).
       changedAgents.length = 0;
       const emptyClone = runtime.store.findByOwnerDmChannelId("bot-1", "ch_dm_empty")!.record;
-      expect(await wake(2, emptyClone.ownerDmRef!, "ch_dm_empty", "Renamed via wake title")).toBe(true);
-      expect(runtime.store.getClone("bot-1", emptyClone.handle)?.purpose).toBe("Renamed via wake title");
-      expect(new LocalClonesStore(stateDir).getClone("bot-1", emptyClone.handle)?.purpose).toBe(
-        "Renamed via wake title",
-      );
-      expect(changedAgents).toContain("bot-1");
       const emptyCloneDir = path.join(
         stateDir,
         "workspaces",
         "bot-1",
         emptyClone.handle.replace(/[^a-zA-Z0-9._-]/g, "_"),
       );
-      expect(fs.readFileSync(path.join(emptyCloneDir, "AGENTS.md"), "utf8")).toContain("Renamed via wake title");
+      const emptyCloneInitialAgentsMd = "# Static empty clone prompt\n";
+      fs.writeFileSync(path.join(emptyCloneDir, "AGENTS.md"), emptyCloneInitialAgentsMd, "utf8");
+      expect(await wake(2, emptyClone.ownerDmRef!, "ch_dm_empty", "Renamed via wake title")).toBe(true);
+      expect(runtime.store.getClone("bot-1", emptyClone.handle)?.purpose).toBe("Renamed via wake title");
+      expect(new LocalClonesStore(stateDir).getClone("bot-1", emptyClone.handle)?.purpose).toBe(
+        "Renamed via wake title",
+      );
+      expect(changedAgents).toContain("bot-1");
+      expect(fs.readFileSync(path.join(emptyCloneDir, "AGENTS.md"), "utf8")).toBe(emptyCloneInitialAgentsMd);
 
       // P2-1: stale seq <= latestSeq and default "New chat"/"sidechat" titles must NOT clobber custom purpose
       changedAgents.length = 0;

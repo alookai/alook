@@ -406,6 +406,7 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
   }
 
   async updateSettings(input: RuntimeSettingsUpdate): Promise<RuntimeSettingsUpdateResult> {
+    if (input.model !== undefined) return { status: "unsupported" };
     if (!this.ready || this.isClosed()) return { status: "failed", error: { category: "process", code: "settings_session_unavailable", message: "Antigravity CLI session is unavailable", retryable: true } };
     if (this.currentPromptRequestId !== null) return { status: "failed", error: { category: "configuration", code: "settings_runtime_busy", message: "Antigravity CLI settings require an idle session", retryable: true } };
     if (!input.reasoningEffort) return { status: "unsupported" };

@@ -1,15 +1,57 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { modelObservation } from "../../internal/model-observation.js";
+import type { ProviderQuotaObservation } from "../../contract.js";
 import type { AdapterEvent } from "../../internal/adapter.js";
 import { quotaSource } from "../../internal/quota-reader.js";
 import { CodexThreadUsageFallback, mapCodexQuotaSnapshots, mapCodexSettledUsage } from "./telemetry.js";
 import { contextUsageTelemetry, SettledUsageProjector } from "../../internal/token-usage.js";
-import { tryParseJsonLine } from "../../internal/utils.js";
+import { asRecord, tryParseJsonLine } from "../../internal/utils.js";
+
+const LIVE_QUOTA_CACHE_MAX_AGE_MS = 60_000;
+
+type AvailableQuotaObservation = Extract<ProviderQuotaObservation, { status: "available" }>;
 
 type CodexQuotaScopeState = {
   generation: number;
   accountFingerprint: string | null;
   accountEmail: string | null;
+  liveQuota: {
+    observation: AvailableQuotaObservation;
+    observedAtMs: number;
+    authIdentity: string;
+  } | null;
 };
+
+export function parseCodexAuthRecord(
+  raw: string,
+): { kind: "oauth"; identity: string } | { kind: "api_key" | "missing" } {
+  try {
+    const rec = asRecord(JSON.parse(raw));
+    const tokens = asRecord(rec?.tokens);
+    const token = (typeof tokens?.access_token === "string" && tokens.access_token.trim())
+      || (typeof rec?.access_token === "string" && rec.access_token.trim())
+      || "";
+    if (token) {
+      const accountId = typeof tokens?.account_id === "string" ? tokens.account_id : "";
+      return { kind: "oauth", identity: `${accountId}\0${token}` };
+    }
+    return typeof rec?.OPENAI_API_KEY === "string" && rec.OPENAI_API_KEY.trim()
+      ? { kind: "api_key" }
+      : { kind: "missing" };
+  } catch {
+    return { kind: "missing" };
+  }
+}
+
+function readCodexOAuthIdentitySync(codexHome: string): string | null {
+  try {
+    const auth = parseCodexAuthRecord(readFileSync(join(codexHome, "auth.json"), "utf8"));
+    return auth.kind === "oauth" ? auth.identity : null;
+  } catch {
+    return null;
+  }
+}
 
 const codexQuotaScopes = new Map<string, CodexQuotaScopeState>();
 
@@ -26,7 +68,39 @@ export function getObservedCodexAccountEmail(scopeKey: string): string | undefin
 }
 
 export function setObservedCodexAccountEmail(scopeKey: string, email: unknown): void {
-  getCodexQuotaScope(scopeKey).accountEmail = normalizeCodexAccountEmail(email);
+  const scope = getCodexQuotaScope(scopeKey);
+  scope.accountEmail = normalizeCodexAccountEmail(email);
+  if (scope.accountEmail === null) scope.liveQuota = null;
+}
+
+export function invalidateLiveCodexQuota(scopeKey: string): void {
+  const scope = codexQuotaScopes.get(scopeKey);
+  if (scope) scope.liveQuota = null;
+}
+
+export function getLiveCodexQuotaSnapshot(
+  scopeKey: string,
+  authIdentity: string,
+  nowMs = Date.now(),
+  maxAgeMs = LIVE_QUOTA_CACHE_MAX_AGE_MS,
+): ProviderQuotaObservation | null {
+  const scope = codexQuotaScopes.get(scopeKey);
+  const live = scope?.liveQuota;
+  if (!scope || !live) return null;
+  if (scope.accountFingerprint === null || live.authIdentity !== authIdentity) {
+    scope.liveQuota = null;
+    return null;
+  }
+  const ageMs = nowMs - live.observedAtMs;
+  const ttlMs = Math.min(maxAgeMs, live.observation.freshForSeconds * 1_000);
+  if (ageMs < 0 || ageMs >= ttlMs) {
+    scope.liveQuota = null;
+    return null;
+  }
+  return {
+    ...structuredClone(live.observation),
+    freshForSeconds: Math.max(1, live.observation.freshForSeconds - Math.floor(ageMs / 1_000)),
+  };
 }
 
 export function codexAccountFingerprint(account: unknown): string {
@@ -42,7 +116,7 @@ export function getCodexQuotaScopeGeneration(scopeKey: string): number {
 function getCodexQuotaScope(scopeKey: string): CodexQuotaScopeState {
   let state = codexQuotaScopes.get(scopeKey);
   if (!state) {
-    state = { generation: 0, accountFingerprint: null, accountEmail: null };
+    state = { generation: 0, accountFingerprint: null, accountEmail: null, liveQuota: null };
     codexQuotaScopes.set(scopeKey, state);
   }
   return state;
@@ -99,6 +173,7 @@ function rotateCodexQuotaSource(scopeKey: string): void {
   state.generation += 1;
   state.accountFingerprint = null;
   state.accountEmail = null;
+  state.liveQuota = null;
 }
 
 function observeCodexAccount(scopeKey: string, result: any): void {
@@ -106,6 +181,7 @@ function observeCodexAccount(scopeKey: string, result: any): void {
   const fingerprint = codexAccountFingerprint(result?.account);
   if (state.accountFingerprint !== null && state.accountFingerprint !== fingerprint) {
     state.generation += 1;
+    state.liveQuota = null;
   }
   state.accountFingerprint = fingerprint;
   state.accountEmail = normalizeCodexAccountEmail(result?.account?.email);
@@ -220,6 +296,23 @@ export class CodexEventNormalizer {
     return [[key, { ...record, limitId: key }]];
   }
 
+  private recordLiveQuota(event: AdapterEvent): AdapterEvent {
+    if (event.kind === "telemetry" && event.name === "rate_limits" && event.quota.status === "available") {
+      const scope = getCodexQuotaScope(this.quotaScopeKey);
+      if (scope.accountFingerprint !== null) {
+        const authIdentity = readCodexOAuthIdentitySync(this.quotaScopeKey);
+        if (authIdentity !== null) {
+          scope.liveQuota = {
+            observation: structuredClone(event.quota),
+            observedAtMs: Date.now(),
+            authIdentity,
+          };
+        }
+      }
+    }
+    return event;
+  }
+
   private replaceQuotaSnapshots(value: any): AdapterEvent[] {
     this.syncQuotaSourceGeneration();
     this.rateLimitSnapshots.clear();
@@ -227,7 +320,11 @@ export class CodexEventNormalizer {
       this.rateLimitSnapshots.set(key, snapshot);
     }
     this.quotaSnapshotInitialized = true;
-    return [mapCodexQuotaSnapshots([...this.rateLimitSnapshots.values()], codexScopeEpoch(this.quotaScopeKey))];
+    const mapped = mapCodexQuotaSnapshots(
+      [...this.rateLimitSnapshots.values()],
+      codexScopeEpoch(this.quotaScopeKey),
+    );
+    return [this.recordLiveQuota(mapped)];
   }
 
   private mergeQuotaSnapshots(value: any): AdapterEvent[] {
@@ -243,7 +340,11 @@ export class CodexEventNormalizer {
       this.rateLimitSnapshots.set(key, merged);
     }
     if (!this.quotaSnapshotInitialized) return [];
-    return [mapCodexQuotaSnapshots([...this.rateLimitSnapshots.values()], codexScopeEpoch(this.quotaScopeKey))];
+    const mapped = mapCodexQuotaSnapshots(
+      [...this.rateLimitSnapshots.values()],
+      codexScopeEpoch(this.quotaScopeKey),
+    );
+    return [this.recordLiveQuota(mapped)];
   }
 
   adoptThreadId(threadId: string | null): void {

@@ -1531,22 +1531,36 @@ describe("daily 05:00-08:00 randomized serial auto-reset", () => {
   const localMs = (year: number, month: number, day: number, hour: number, minute = 0, second = 0) =>
     new Date(year, month - 1, day, hour, minute, second, 0).getTime();
 
-  function seedBusyDailyAgents(dayStart: number, prevNight: number, ids: string[]) {
+  function seedDirtyIdleDailyAgents(
+    dayStart: number,
+    prevNight: number,
+    ids: string[],
+    completeAt = dayStart + 60_000,
+  ) {
     const slots = ids
       .map((id) => ({ id, slot: dailyResetSlotMs(dayStart, id)! }))
       .sort((a, b) => a.slot.slotMs - b.slot.slotMs || a.id.localeCompare(b.id));
-    let state = createInitialManagerState();
+    let state = createInitialManagerState(120_000, 0);
     for (const { id } of slots) {
-      state = register(state, id);
-      state = wake(state, "busy", prevNight, id).state;
-      state = backendSession(state, `sess-${id}`, { agentId: id, nowMs: prevNight }).state;
+      state = bootRunningAgent({
+        state,
+        agentId: id,
+        sessionInstanceId: `si-${id}`,
+        wakeAt: prevNight,
+        turnId: `t-${id}`,
+        message: { id: `m-${id}`, text: "real work" },
+        sessionId: `sess-${id}`,
+        backendSessionAt: prevNight,
+        completeAt,
+      });
     }
     return { state, slots };
   }
 
-  it("ignores timestamps outside [05:00, 08:00), empty sessions, and freshly created sessions under min age", () => {
+  it("ignores timestamps outside [05:00, 08:00), empty, non-dirty, busy, and under-min-age sessions", () => {
     const tBefore = localMs(2026, 12, 10, 4, 59, 59);
     const tAfter = localMs(2026, 12, 10, 8, 0, 0);
+    const slot = dailyResetSlotMs(localMs(2026, 12, 10, 5, 0), "fresh")!;
     let s = register(register(createInitialManagerState(), "empty"), "fresh");
     s = backendSession(s, "sess-fresh", {
       agentId: "fresh",
@@ -1555,39 +1569,91 @@ describe("daily 05:00-08:00 randomized serial auto-reset", () => {
 
     expect(tick(s, tBefore).effects).toEqual([]);
     expect(tick(s, tAfter).effects).toEqual([]);
-    // Empty session (sessionId === null) and 10s-old session (< 60s) must not trigger.
+    // Empty session (sessionId === null) and 10s-old non-dirty session must not trigger.
     expect(tick(s, localMs(2026, 12, 10, 7, 59, 40)).effects).toEqual([]);
-    // Once session age >= 60s inside window (and past slot), daily reset fires.
-    const slot = dailyResetSlotMs(localMs(2026, 12, 10, 5, 0), "fresh")!;
-    const sOld = backendSession(register(createInitialManagerState(), "fresh"), "sess-fresh", {
+    // Non-dirty session past slot and min age MUST be skipped (0 wakes, 0 tokens).
+    const sCleanOld = backendSession(register(createInitialManagerState(), "fresh"), "sess-fresh", {
       agentId: "fresh",
       nowMs: slot.slotMs - DAILY_RESET_MIN_SESSION_AGE_MS,
     }).state;
-    expect(tick(sOld, slot.slotMs).effects).toEqual([
+    expect(tick(sCleanOld, slot.slotMs).effects).toEqual([]);
+
+    // Dirty session that is actively working MUST wait until non-busy.
+    const sBusy = bootRunningAgent({
+      state: createInitialManagerState(),
+      agentId: "fresh",
+      sessionId: "sess-fresh",
+      backendSessionAt: slot.slotMs - DAILY_RESET_MIN_SESSION_AGE_MS,
+      wakeAt: slot.slotMs - 10_000,
+      turnId: "t-active",
+      message: { id: "m-active", text: "active user task" },
+    });
+    const sBusyDirty = patchAgent(sBusy, { memoryMaintenanceDirty: true }, "fresh");
+    expect(tick(sBusyDirty, slot.slotMs).effects).toEqual([]);
+
+    // Once dirty, non-busy, and session age >= 60s inside window (and past slot), daily reset fires.
+    const sDirtyIdle = bootRunningAgent({
+      state: createInitialManagerState(),
+      agentId: "fresh",
+      sessionId: "sess-fresh",
+      backendSessionAt: slot.slotMs - DAILY_RESET_MIN_SESSION_AGE_MS,
+      wakeAt: slot.slotMs - 50_000,
+      turnId: "t-done",
+      message: { id: "m-done", text: "real task" },
+      completeAt: slot.slotMs - 10_000,
+    });
+    expect(tick(sDirtyIdle, slot.slotMs).effects).toEqual([
       { type: "maintain_idle_memory", agentId: "fresh", sessionId: "sess-fresh", reason: "daily" },
     ]);
   });
 
-  it("triggers continuously active non-empty sessions serially in daily randomized slot order and deduplicates per day", () => {
+  it("triggers dirty idle sessions serially in daily randomized slot order, holds lock across fresh reset until commit, and deduplicates per day", () => {
     const dayStart = localMs(2026, 12, 10, 5, 0);
     const prevNight = localMs(2026, 12, 9, 23, 0);
-    const { state: s, slots } = seedBusyDailyAgents(dayStart, prevNight, ["bot-a", "bot-b", "bot-c"]);
+    const tLate = localMs(2026, 12, 10, 7, 59);
+    const { state: s, slots } = seedDirtyIdleDailyAgents(
+      dayStart,
+      prevNight,
+      ["bot-a", "bot-b", "bot-c"],
+      tLate - 60_000,
+    );
     const [first, second, third] = slots;
 
-    // Even when all bots are continuously active (idleSince === null), ticking at 07:59 fires strictly one at a time in randomized slot order.
-    const tLate = localMs(2026, 12, 10, 7, 59);
+    // Ticking at 07:59 fires strictly one dirty non-busy bot at a time in randomized slot order.
     const firstTick = tick(s, tLate);
     expect(firstTick.effects).toEqual([
       { type: "maintain_idle_memory", agentId: first!.id, sessionId: `sess-${first!.id}`, reason: "daily" },
     ]);
+    expect(firstTick.state.agents[first!.id]).toMatchObject({
+      memoryMaintenanceDirty: true,
+      memoryMaintenanceInFlight: true,
+    });
 
-    // While first bot is still resetting, adjacent ticks do NOT dispatch second bot concurrently.
-    const blockedTick = tick(firstTick.state, tLate + 2_000);
-    expect(blockedTick.effects).toEqual([]);
+    // Clearing old sessionId via preserveMaintenance reset_session MUST NOT prematurely release activeDailyReset!
+    const afterFreshClear = reduceManager(firstTick.state, {
+      type: "reset_session",
+      agentId: first!.id,
+      preserveMaintenance: true,
+    }).state;
+    expect(afterFreshClear.agents[first!.id]).toMatchObject({
+      sessionId: null,
+      memoryMaintenanceDirty: true,
+      memoryMaintenanceInFlight: true,
+    });
+    expect(afterFreshClear.activeDailyReset?.agentId).toBe(first!.id);
+    expect(tick(afterFreshClear, tLate + 2_000).effects).toEqual([]);
 
-    // Once first bot completes reset_session, second bot dispatches immediately on next tick.
-    const afterFirstReset = resetSession(blockedTick.state, first!.id).state;
-    const secondTick = tick(afterFirstReset, tLate + 4_000);
+    // Once first bot calls commit --no-reset (memory_committed), dirty + inFlight clear and second bot dispatches.
+    const afterFirstCommit = reduceManager(afterFreshClear, {
+      type: "memory_committed",
+      agentId: first!.id,
+    }).state;
+    expect(afterFirstCommit.agents[first!.id]).toMatchObject({
+      memoryMaintenanceDirty: false,
+      memoryMaintenanceInFlight: false,
+    });
+    expect(afterFirstCommit.activeDailyReset).toBeNull();
+    const secondTick = tick(afterFirstCommit, tLate + 4_000);
     expect(secondTick.effects).toEqual([
       { type: "maintain_idle_memory", agentId: second!.id, sessionId: `sess-${second!.id}`, reason: "daily" },
     ]);
@@ -1603,63 +1669,57 @@ describe("daily 05:00-08:00 randomized serial auto-reset", () => {
       { type: "maintain_idle_memory", agentId: third!.id, sessionId: `sess-${third!.id}`, reason: "daily" },
     ]);
 
-    // After third resets, no bot triggers again on the same day.
-    const allDone = resetSession(thirdTick.state, third!.id).state;
+    // After third commits, no bot triggers again on the same day.
+    const allDone = reduceManager(thirdTick.state, { type: "memory_committed", agentId: third!.id }).state;
     expect(tick(allDone, localMs(2026, 12, 10, 7, 59, 59)).effects).toEqual([]);
 
-    // Next day with a new non-empty session becomes eligible again.
-    const nextDaySession = backendSession(allDone, "sess-next-day", {
+    // Next day with a new dirty non-empty session becomes eligible again.
+    let nextDaySession = backendSession(allDone, "sess-next-day", {
       agentId: first!.id,
       nowMs: localMs(2026, 12, 10, 20, 0),
     }).state;
+    nextDaySession = patchAgent(nextDaySession, { memoryMaintenanceDirty: true }, first!.id);
     const nextSlot = dailyResetSlotMs(localMs(2026, 12, 11, 5, 0), first!.id)!;
     expect(tick(nextDaySession, nextSlot.slotMs).effects).toEqual([
       { type: "maintain_idle_memory", agentId: first!.id, sessionId: "sess-next-day", reason: "daily" },
     ]);
   });
 
-  it("holds serial daily reset lock while the active bot still has queued or pending maintenance admissions", () => {
+  it("holds serial daily reset lock while maintenance is in-flight and releases when aborted or finished without commit", () => {
     const dayStart = localMs(2026, 12, 10, 5, 0);
     const prevNight = localMs(2026, 12, 9, 23, 0);
-    const { state: s, slots: [first, second] } = seedBusyDailyAgents(dayStart, prevNight, ["bot-a", "bot-b"]);
-
     const tLate = localMs(2026, 12, 10, 7, 50);
+    const { state: s, slots: [first, second] } = seedDirtyIdleDailyAgents(
+      dayStart,
+      prevNight,
+      ["bot-a", "bot-b"],
+      tLate - 60_000,
+    );
+
     const firstTick = tick(s, tLate);
     expect(firstTick.effects).toEqual([
       { type: "maintain_idle_memory", agentId: first!.id, sessionId: `sess-${first!.id}`, reason: "daily" },
     ]);
 
-    // Simulate prior turn completing (idleSince stamped >= startedAtMs) while maintenance is still queued in inbox/pendingAdmissions.
-    const withPendingMaintenance = patchAgent(
+    // Even if idleSince is stamped while maintenance is in-flight, serial lock MUST hold.
+    const withInFlightMaintenance = patchAgent(
       firstTick.state,
-      {
-        status: "running",
-        idleSince: tLate + 1_000,
-        inbox: [{ id: "maint-1", text: "maintenance" }],
-      },
+      { status: "running", idleSince: tLate + 1_000 },
       first!.id,
     );
-    expect(tick(withPendingMaintenance, tLate + 2_000).effects).toEqual([]);
+    expect(tick(withInFlightMaintenance, tLate + 2_000).effects).toEqual([]);
 
-    // Once active work is truly finished (inbox empty, not actively working), serial lock releases for second bot.
-    const trulyIdle = patchAgent(
-      withPendingMaintenance,
-      {
-        inbox: [],
-        execution: {
-          sessionInstanceId: SESSION_INSTANCE,
-          lease: {
-            state: "none",
-            lastTerminal: {
-              identity: { sessionInstanceId: SESSION_INSTANCE, turnId: "t1" },
-              at: tLate + 1_000,
-            },
-          },
-        },
-      },
-      first!.id,
-    );
-    expect(tick(trulyIdle, tLate + 4_000).effects).toEqual([
+    // If maintenance aborts or ends without calling commit, serial lock releases and second bot proceeds.
+    const aborted = reduceManager(withInFlightMaintenance, {
+      type: "memory_maintenance_aborted",
+      agentId: first!.id,
+      block: true,
+    }).state;
+    expect(aborted.agents[first!.id]).toMatchObject({
+      memoryMaintenanceInFlight: false,
+      memoryMaintenanceBlocked: true,
+    });
+    expect(tick(aborted, tLate + 4_000).effects).toEqual([
       { type: "maintain_idle_memory", agentId: second!.id, sessionId: `sess-${second!.id}`, reason: "daily" },
     ]);
   });
@@ -1873,18 +1933,29 @@ describe("idle memory maintenance dirty flag and circuit-breaker", () => {
     });
   });
 
-  it("skips daily 05:00-08:00 reset when circuit-broken while preserving healthy daily reset semantics", () => {
+  it("skips daily 05:00-08:00 reset when circuit-broken or non-dirty while triggering dirty idle bots", () => {
     const prevNight = localMs(2026, 12, 9, 23, 0);
     const slotA = dailyResetSlotMs(localMs(2026, 12, 10, 5, 0), "bot-broken")!;
     const slotB = dailyResetSlotMs(localMs(2026, 12, 10, 5, 0), "bot-healthy")!;
-    const afterBothSlots = Math.max(slotA.slotMs, slotB.slotMs) + 1_000;
+    const slotC = dailyResetSlotMs(localMs(2026, 12, 10, 5, 0), "bot-clean")!;
+    const afterAllSlots = Math.max(slotA.slotMs, slotB.slotMs, slotC.slotMs) + 1_000;
 
-    // Healthy bot has only backend_session (dirty = false, blocked = false) -> daily reset must still fire.
-    let s = register(createInitialManagerState(100_000, 0), "bot-healthy");
-    s = backendSession(s, "sess-healthy", {
+    // Clean bot has only backend_session (dirty = false) -> daily reset MUST skip it.
+    let s = register(createInitialManagerState(100_000, 0), "bot-clean");
+    s = backendSession(s, "sess-clean", { agentId: "bot-clean", nowMs: prevNight }).state;
+
+    // Healthy dirty bot finished real work recently (<3h idle) -> daily reset fires.
+    s = bootRunningAgent({
+      state: s,
       agentId: "bot-healthy",
-      nowMs: prevNight,
-    }).state;
+      sessionInstanceId: "si-healthy",
+      wakeAt: prevNight,
+      turnId: "t-healthy",
+      message: { id: "m-ok", text: "work" },
+      sessionId: "sess-healthy",
+      backendSessionAt: prevNight,
+      completeAt: afterAllSlots - 60_000,
+    });
 
     // Broken bot had a failed turn -> blocked = true -> daily reset must skip it.
     s = bootRunningAgent({
@@ -1900,13 +1971,105 @@ describe("idle memory maintenance dirty flag and circuit-breaker", () => {
       completeExtra: { endReason: "errored" },
     });
 
-    const tick1 = tick(s, afterBothSlots);
+    const tick1 = tick(s, afterAllSlots);
     expect(tick1.effects).toEqual([
       { type: "maintain_idle_memory", agentId: "bot-healthy", sessionId: "sess-healthy", reason: "daily" },
     ]);
 
-    // After bot-healthy finishes daily reset, bot-broken is still skipped.
-    const doneHealthy = resetSession(tick1.state, "bot-healthy").state;
-    expect(tick(doneHealthy, afterBothSlots + 10_000).effects).toEqual([]);
+    // After bot-healthy commits, both bot-clean and bot-broken are skipped.
+    const doneHealthy = reduceManager(tick1.state, { type: "memory_committed", agentId: "bot-healthy" }).state;
+    expect(tick(doneHealthy, afterAllSlots + 10_000).effects).toEqual([]);
+
+    // memory_committed for an unknown agent is a no-op.
+    expect(reduceManager(doneHealthy, { type: "memory_committed", agentId: "unknown-bot" }).state).toBe(doneHealthy);
+  });
+
+  it("blocks maintenance and releases activeDailyReset on maintenance exit or errored turn", () => {
+    const prevNight = localMs(2026, 12, 9, 23, 0);
+    const slot = dailyResetSlotMs(localMs(2026, 12, 10, 5, 0), "bot-daily")!;
+    const wakeAt = slot.slotMs + 1_000;
+
+    let base = bootRunningAgent({
+      state: createInitialManagerState(100_000, 0),
+      agentId: "bot-daily",
+      sessionInstanceId: "si-1",
+      wakeAt: prevNight,
+      turnId: "t-1",
+      message: { id: "m-1", text: "work" },
+      sessionId: "sess-1",
+      backendSessionAt: prevNight,
+      completeAt: wakeAt - 60_000,
+    });
+    base = tick(base, wakeAt).state;
+    expect(base.agents["bot-daily"].memoryMaintenanceInFlight).toBe(true);
+    expect(base.activeDailyReset?.agentId).toBe("bot-daily");
+
+    // 1. Clean exit with empty inbox while maintenance is in-flight blocks maintenance and releases daily lock.
+    const afterEmptyExit = reduceManager(base, {
+      type: "exit",
+      agentId: "bot-daily",
+      terminationSemantics: "idle_stop",
+      nowMs: wakeAt + 1_000,
+    }).state;
+    expect(afterEmptyExit.agents["bot-daily"]).toMatchObject({
+      status: "idle",
+      memoryMaintenanceInFlight: false,
+      memoryMaintenanceBlocked: true,
+    });
+    expect(afterEmptyExit.activeDailyReset).toBeNull();
+
+    // 2. Errored maintenance turn blocks maintenance, clears inFlight, and releases daily lock.
+    let maint = reduceManager(base, {
+      type: "reset_session",
+      agentId: "bot-daily",
+      preserveMaintenance: true,
+    }).state;
+    maint = reduceManager(maint, {
+      type: "rewake_after_reset",
+      agentId: "bot-daily",
+      message: { id: "maint-1", text: "maint", memoryMaintenance: true },
+    }).state;
+    maint = reduceManager(maint, {
+      type: "exit",
+      agentId: "bot-daily",
+      terminationSemantics: "idle_stop",
+      nowMs: wakeAt + 1_000,
+    }).state;
+    maint = spawnRoot(maint, wakeAt + 1_100, "t-maint", undefined, {
+      agentId: "bot-daily",
+      sessionInstanceId: "si-2",
+    });
+    const afterErr = completeRoot(maint, "t-maint", wakeAt + 2_000, {
+      agentId: "bot-daily",
+      sessionInstanceId: "si-2",
+      endReason: "errored",
+    }).state;
+    expect(afterErr.agents["bot-daily"]).toMatchObject({
+      memoryMaintenanceInFlight: false,
+      memoryMaintenanceBlocked: true,
+      memoryMaintenanceDirty: false,
+    });
+    expect(afterErr.activeDailyReset).toBeNull();
+
+    // 3. Manual reset_session clears activeDailyReset when owned by the agent.
+    const afterManualReset = reduceManager(base, { type: "reset_session", agentId: "bot-daily" }).state;
+    expect(afterManualReset.activeDailyReset).toBeNull();
+
+    // 4. Failed exit with queued work in inbox spawns the queued work and releases activeDailyReset.
+    const withQueued = reduceManager(base, {
+      type: "rewake_after_reset",
+      agentId: "bot-daily",
+      message: { id: "real-queued", text: "queued user work" },
+    }).state;
+    const afterFailedExitWithInbox = reduceManager(withQueued, {
+      type: "exit",
+      agentId: "bot-daily",
+      abnormal: true,
+      nowMs: wakeAt + 1_500,
+    });
+    expect(afterFailedExitWithInbox.state.activeDailyReset).toBeNull();
+    expect(afterFailedExitWithInbox.effects).toEqual([
+      expect.objectContaining({ type: "spawn", agentId: "bot-daily" }),
+    ]);
   });
 });

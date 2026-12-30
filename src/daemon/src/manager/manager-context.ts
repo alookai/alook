@@ -152,12 +152,6 @@ export interface ManagerRuntimeHost {
     applyRuntimeConfig?: boolean;
   }): void;
   deliver(agentId: string, message: AgentMsg): boolean;
-  forgetSession(
-    agentId: string,
-    barrierType?: "reset_session" | "nap",
-    forgottenSessionId?: string,
-    pendingIdleResetEvent?: { eventId: string; occurredAt: string },
-  ): boolean;
   forgetSessionSources(
     agentId: string,
     barrierType: SystemEntryType,
@@ -170,7 +164,14 @@ export interface ManagerRuntimeHost {
     agentId: string,
     opts: { runtimeConfig: RuntimeConfig; launchId: string; rewakePrompt?: string; barrierType?: "reset_session" | "nap"; onResetPersisted?: () => void },
   ): Promise<void>;
-  stop(agentId: string, opts?: { expectedSession?: DaemonAgentSession; skipTeardown?: boolean }): Promise<void>;
+  stop(
+    agentId: string,
+    opts?: {
+      expectedSession?: DaemonAgentSession;
+      skipTeardown?: boolean;
+      terminationSemantics?: "owner_request" | "idle_stop";
+    },
+  ): Promise<void>;
   stopManagedSession(lifecycle: ManagedSessionLifecycle): Promise<void>;
   doSpawn(agentId: string, messages: AgentMsg[], resumeSessionId: string | null): void;
   onAgentEvent(agentId: string, event: ManagedEvent, runtimeId: BuiltinBackendId, owner: ActiveSpawnState): void;

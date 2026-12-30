@@ -305,4 +305,23 @@ describe("AgentProcessManager.switchModel", () => {
     expect(s.timelineCalls.some((c) => c.startsWith("forget:"))).toBe(false);
     expect(s.timelineCalls).toContain("fence:a1");
   });
+
+  it("rejects switchModel after stopAll begins shutdown and invokes onAgentTeardown before switching", async () => {
+    const teardowns: Array<{ agentId: string; reason: string }> = [];
+    const { mgr } = makeManager({
+      onAgentTeardown: (agentId, reason) => {
+        teardowns.push({ agentId, reason });
+      },
+    } as Partial<Parameters<typeof makeManager>[0]> & {
+      onAgentTeardown?: (agentId: string, reason: string) => void;
+    });
+    mgr.register("a1");
+    await mgr.switchModel("a1", { runtimeConfig: NAMED_CFG, launchId: "l-td", rewakePrompt: REWAKE });
+    expect(teardowns).toEqual([{ agentId: "a1", reason: "model_switch" }]);
+
+    await mgr.stopAll();
+    await expect(
+      mgr.switchModel("a1", { runtimeConfig: NAMED_CFG, launchId: "l-shut", rewakePrompt: REWAKE }),
+    ).rejects.toThrow(/shutting down/i);
+  });
 });

@@ -3048,4 +3048,34 @@ describe("LogicalAgentSession generic transient cold-start retry", () => {
     await expect(stopP).resolves.toMatchObject({ status: "accepted" });
     await expect(starting).resolves.toEqual({ status: "rejected", reason: "closed" });
   });
+
+  it("clears stale observedModel when live updateSettings applies a model change", async () => {
+    const { session, lane } = makeControlledSession("claude", {
+      updateSettingsImpl: async (input) => ({
+        status: "applied",
+        observed: input,
+      }),
+    });
+    await session.start(userMsg("initial"));
+    lane.emit({
+      kind: "model_observed",
+      observation: { model: "claude-opus-4-6", source: "response" },
+    });
+    expect(session.snapshot().observedModel?.model).toBe("claude-opus-4-6");
+    lane.emit({
+      kind: "turn_end",
+      sessionId: "s-live-model",
+      turnOwner: "claude:test:1",
+    });
+
+    await expect(session.updateSettings({
+      reasoningEffort: null,
+      model: "sonnet",
+    })).resolves.toEqual({
+      status: "applied",
+      observed: { reasoningEffort: null, model: "sonnet" },
+    });
+    expect(session.snapshot().observedModel).toBeUndefined();
+    await session.stop(OWNER_STOP);
+  });
 });

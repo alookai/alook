@@ -58,9 +58,10 @@ export function onTurnStarted(
     const startedCommands = new Set(event.commandIds);
     const startedEntries = a.pendingAdmissions.filter((entry) => startedCommands.has(entry.commandId));
     a.pendingAdmissions = a.pendingAdmissions.filter((entry) => !startedCommands.has(entry.commandId));
-    a.activeTurnReal = startedEntries.length > 0
+    const startedHasReal = startedEntries.length > 0
       ? startedEntries.some((entry) => !entry.exactAgentMsg.memoryMaintenance)
       : a.pendingRealWork;
+    a.activeTurnReal = leaseIsWorking(lease) ? (a.activeTurnReal || startedHasReal) : startedHasReal;
     a.pendingRealWork = false;
     a.execution.lease = {
       state: "active",
@@ -226,30 +227,48 @@ export function onTurnCompleted(
   agent.runtimePhase = "terminal";
   const clearedStallSessionId = endReason === undefined ? agent.stalledSessionId : null;
   if (clearedStallSessionId !== null) agent.stalledSessionId = null;
+  let releaseDailyReset = false;
   if (endReason === "errored") {
     agent.memoryMaintenanceBlocked = true;
     agent.memoryMaintenanceDirty = false;
+    if (agent.memoryMaintenanceInFlight) {
+      agent.memoryMaintenanceInFlight = false;
+      releaseDailyReset = true;
+    }
   } else if (endReason === undefined && agent.activeTurnReal) {
     agent.memoryMaintenanceDirty = true;
     agent.memoryMaintenanceBlocked = false;
+    if (agent.memoryMaintenanceInFlight) {
+      agent.memoryMaintenanceInFlight = false;
+      releaseDailyReset = true;
+    }
+  } else if (agent.memoryMaintenanceInFlight) {
+    agent.memoryMaintenanceInFlight = false;
+    agent.memoryMaintenanceBlocked = true;
+    releaseDailyReset = true;
   }
   agent.activeTurnReal = false;
   syncExecutionProjection(agent);
   const clearEffects: ManagerEffect[] = clearedStallSessionId === null
     ? []
     : [{ type: "clear_stall_recovery", agentId, sessionId: clearedStallSessionId }];
+  const withDailyRelease = (res: ReduceResult): ReduceResult => (
+    releaseDailyReset && state.activeDailyReset?.agentId === agentId
+      ? { ...res, state: { ...res.state, activeDailyReset: null } }
+      : res
+  );
   if (agent.status === "running" && agent.inbox.length > 0 && !agent.resetting) {
     const messages = drainInbox(agent);
     syncRecoveryAttempted(agent, messages);
     agent.pendingRealWork = hasRealWork(messages);
-    return commit(state, agent, [
+    return withDailyRelease(commit(state, agent, [
       ...clearEffects,
       ...messages.map((queued) => ({ type: "send" as const, agentId, message: queued, mode: "idle" as const })),
-    ]);
+    ]));
   }
 
   agent.idleSince = agent.status === "running" && !agent.resetting && !sessionBlocksIdleCleanup(agent) ? nowMs : null;
-  return commit(state, agent, clearEffects);
+  return withDailyRelease(commit(state, agent, clearEffects));
 }
 
 export function onRuntimeSignal(

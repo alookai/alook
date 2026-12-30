@@ -483,4 +483,197 @@ describe("ClaudeDriver", () => {
       version: "2.1.220",
     });
   });
+
+  it("steers with priority=next while compacting and restores priority=now after compaction or turn end", () => {
+    const driver = new ClaudeDriver();
+    const receipt = driver.beginTurn();
+    const rootUuid = receipt.slice("claude:".length);
+    driver.normalizeLine(JSON.stringify({ type: "user", uuid: rootUuid, isReplay: true }));
+
+    expect(JSON.parse(driver.encodeMessage("before compact", "s-1", { mode: "busy" })).priority).toBe("now");
+
+    driver.normalizeLine(JSON.stringify({ type: "system", subtype: "status", status: "compacting" }));
+    expect(JSON.parse(driver.encodeMessage("during compact", "s-1", { mode: "busy" })).priority).toBe("next");
+
+    driver.normalizeLine(JSON.stringify({ type: "system", subtype: "compact_boundary" }));
+    expect(JSON.parse(driver.encodeMessage("after compact", "s-1", { mode: "busy" })).priority).toBe("now");
+
+    driver.normalizeLine(JSON.stringify({ type: "system", subtype: "status", status: "compacting" }));
+    expect(JSON.parse(driver.encodeMessage("during compact 2", "s-1", { mode: "busy" })).priority).toBe("next");
+    // Aborted compaction emits status: null without compact_boundary and must restore priority=now.
+    driver.normalizeLine(JSON.stringify({ type: "system", subtype: "status", status: null }));
+    expect(JSON.parse(driver.encodeMessage("after aborted compact", "s-1", { mode: "busy" })).priority).toBe("now");
+
+    driver.normalizeLine(JSON.stringify({ type: "system", subtype: "status", status: "compacting" }));
+    expect(JSON.parse(driver.encodeMessage("during compact 3", "s-1", { mode: "busy" })).priority).toBe("next");
+    driver.normalizeLine(JSON.stringify({ type: "result", subtype: "success", user_message_uuid: rootUuid }));
+    expect(JSON.parse(driver.encodeMessage("after turn end", "s-1", { mode: "busy" })).priority).toBe("now");
+  });
+
+  it("applies live set_model via control_request and falls back cleanly on effort change, error, or exit", async () => {
+    const stdin = new PassThrough();
+    const write = vi.spyOn(stdin, "write");
+    const child = Object.assign(new EventEmitter(), { stdin });
+    spawnAgentProcess.mockReturnValue(child);
+    const workingDirectory = mkdtempSync(join(tmpdir(), "claude-set-model-"));
+    directories.push(workingDirectory);
+    const ctx = fakeLaunchContext("claude", workingDirectory, {
+      prompt: "hello",
+      config: {
+        runtimeConfig: {
+          model: { kind: "named", name: "opus" },
+          provider: { kind: "default" },
+          mode: "default",
+          reasoningEffort: "high",
+          command: "/custom/claude",
+        },
+      },
+    });
+    const driver = new ClaudeDriver();
+    driver.beginTurn();
+    await driver.spawn(ctx);
+    write.mockClear();
+
+    // Effort mismatch or missing model returns unsupported so caller restarts safely.
+    await expect(driver.updateSettings({ reasoningEffort: "low" })).resolves.toEqual({ status: "unsupported" });
+    await expect(driver.updateSettings({
+      reasoningEffort: "low",
+      model: "sonnet",
+    })).resolves.toEqual({ status: "unsupported" });
+    await expect(driver.updateSettings({ reasoningEffort: "high", model: "bad model!" })).resolves.toMatchObject({
+      status: "failed",
+      error: { code: "invalid_model" },
+    });
+
+    // Live model-only switch sends control_request and correlates control_response.
+    const pendingOk = driver.updateSettings({ reasoningEffort: "high", model: "sonnet" });
+    const reqOk = JSON.parse(String(write.mock.calls[0]![0]));
+    expect(reqOk).toEqual({
+      type: "control_request",
+      request_id: expect.any(String),
+      request: { subtype: "set_model", model: "sonnet" },
+    });
+    expect(driver.normalizeLine(JSON.stringify({
+      type: "control_response",
+      response: { subtype: "success", request_id: reqOk.request_id, response: {} },
+    }))).toEqual([]);
+    await expect(pendingOk).resolves.toEqual({
+      status: "applied",
+      observed: { reasoningEffort: "high", model: "sonnet" },
+    });
+
+    // Unsupported control_response error maps to unsupported.
+    const pendingUnsupported = driver.updateSettings({ reasoningEffort: "high", model: null });
+    const reqNull = JSON.parse(String(write.mock.calls[1]![0]));
+    expect(reqNull.request).toEqual({ subtype: "set_model" });
+    driver.normalizeLine(JSON.stringify({
+      type: "control_response",
+      response: { subtype: "error", request_id: reqNull.request_id, error: "Unknown subtype set_model" },
+    }));
+    await expect(pendingUnsupported).resolves.toMatchObject({ status: "unsupported" });
+
+    // Non-unsupported control_response error maps to settings_update_rejected; malformed lines are ignored.
+    const pendingRejected = driver.updateSettings({ reasoningEffort: "high", model: "sonnet" });
+    const reqRejected = JSON.parse(String(write.mock.calls[2]![0]));
+    expect(driver.normalizeLine(JSON.stringify({ type: "control_response", response: "bad" }))).toEqual([]);
+    expect(driver.normalizeLine(JSON.stringify({
+      type: "control_response",
+      response: { request_id: 123 },
+    }))).toEqual([]);
+    expect(driver.normalizeLine(JSON.stringify({
+      type: "control_response",
+      response: { subtype: "error", request_id: "unknown-id", error: "ignored" },
+    }))).toEqual([]);
+    driver.normalizeLine(JSON.stringify({
+      type: "control_response",
+      response: { subtype: "error", request_id: reqRejected.request_id, error: "Model overloaded" },
+    }));
+    await expect(pendingRejected).resolves.toMatchObject({
+      status: "failed",
+      error: { code: "settings_update_rejected", message: "Model overloaded" },
+    });
+    const pendingEmptyErr = driver.updateSettings({ reasoningEffort: "high", model: "sonnet" });
+    const reqEmptyErr = JSON.parse(String(write.mock.calls[3]![0]));
+    driver.normalizeLine(JSON.stringify({
+      type: "control_response",
+      response: { subtype: "error", request_id: reqEmptyErr.request_id, error: "   " },
+    }));
+    await expect(pendingEmptyErr).resolves.toMatchObject({
+      status: "failed",
+      error: { code: "settings_update_rejected", message: "Claude rejected the set_model control request" },
+    });
+
+    // Synchronous stdin.write throw settles with settings_update_write_failed.
+    write.mockImplementationOnce(() => {
+      throw new Error("EPIPE");
+    });
+    await expect(driver.updateSettings({ reasoningEffort: "high", model: "haiku" })).resolves.toMatchObject({
+      status: "failed",
+      error: { code: "settings_update_write_failed" },
+    });
+
+    // Process exit fails pending set_model requests and clears proc so subsequent updates report unavailable.
+    const pendingExit = driver.updateSettings({ reasoningEffort: "high", model: "haiku" });
+    child.emit("exit", 0, null);
+    await expect(pendingExit).resolves.toMatchObject({
+      status: "failed",
+      error: { code: "settings_process_exited" },
+    });
+    await expect(driver.updateSettings({ reasoningEffort: "high", model: "sonnet" })).resolves.toMatchObject({
+      status: "failed",
+      error: { code: "settings_session_unavailable" },
+    });
+
+    // Process error also fails pending set_model requests and clears proc.
+    const stdin2 = new PassThrough();
+    const child2 = Object.assign(new EventEmitter(), { stdin: stdin2 });
+    spawnAgentProcess.mockReturnValue(child2);
+    driver.beginTurn();
+    await driver.spawn(ctx);
+    const pendingErr = driver.updateSettings({ reasoningEffort: "high", model: "haiku" });
+    child2.emit("error", new Error("spawn EPIPE"));
+    await expect(pendingErr).resolves.toMatchObject({
+      status: "failed",
+      error: { code: "settings_process_error" },
+    });
+    await expect(driver.updateSettings({ reasoningEffort: "high", model: "sonnet" })).resolves.toMatchObject({
+      status: "failed",
+      error: { code: "settings_session_unavailable" },
+    });
+  });
+
+  it("times out an unacknowledged Claude live set_model request", async () => {
+    vi.useFakeTimers();
+    try {
+      const stdin = new PassThrough();
+      const child = Object.assign(new EventEmitter(), { stdin });
+      spawnAgentProcess.mockReturnValue(child);
+      const workingDirectory = mkdtempSync(join(tmpdir(), "claude-set-model-timeout-"));
+      directories.push(workingDirectory);
+      const ctx = fakeLaunchContext("claude", workingDirectory, {
+        prompt: "hello",
+        config: {
+          runtimeConfig: {
+            model: { kind: "named", name: "opus" },
+            provider: { kind: "default" },
+            mode: "default",
+            reasoningEffort: "high",
+            command: "/custom/claude",
+          },
+        },
+      });
+      const driver = new ClaudeDriver();
+      driver.beginTurn();
+      await driver.spawn(ctx);
+
+      const pending = driver.updateSettings({ reasoningEffort: "high", model: "sonnet" });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(pending).resolves.toMatchObject({
+        status: "failed",
+        error: { category: "timeout", code: "settings_update_timeout", retryable: true },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -95,15 +95,50 @@ export function onResetSession(
   event: Extract<ManagerEvent, { type: "reset_session" }>,
 ): ReduceResult {
   if (!state.agents[event.agentId]) return { state, effects: [] };
+  const preserveMaintenance = event.preserveMaintenance === true;
   const next = mutate(state, event.agentId, (a) => {
     a.sessionId = null;
     a.sessionStartedAtMs = null;
     a.stalledSessionId = null;
     a.idleSince = null;
-    a.memoryMaintenanceDirty = false;
-    a.memoryMaintenanceBlocked = false;
+    if (!preserveMaintenance) {
+      a.memoryMaintenanceDirty = false;
+      a.memoryMaintenanceInFlight = false;
+      a.memoryMaintenanceBlocked = false;
+      a.inbox = a.inbox.filter((m) => !m.memoryMaintenance);
+    }
     a.pendingRealWork = false;
     a.activeTurnReal = false;
+  });
+  return !preserveMaintenance && state.activeDailyReset?.agentId === event.agentId
+    ? { ...next, state: { ...next.state, activeDailyReset: null } }
+    : next;
+}
+
+export function onMemoryCommitted(
+  state: ManagerState,
+  event: Extract<ManagerEvent, { type: "memory_committed" }>,
+): ReduceResult {
+  if (!state.agents[event.agentId]) return { state, effects: [] };
+  const next = mutate(state, event.agentId, (a) => {
+    a.memoryMaintenanceDirty = false;
+    a.memoryMaintenanceInFlight = false;
+    a.memoryMaintenanceBlocked = false;
+    a.activeTurnReal = false;
+  });
+  return state.activeDailyReset?.agentId === event.agentId
+    ? { ...next, state: { ...next.state, activeDailyReset: null } }
+    : next;
+}
+
+export function onMemoryMaintenanceAborted(
+  state: ManagerState,
+  event: Extract<ManagerEvent, { type: "memory_maintenance_aborted" }>,
+): ReduceResult {
+  if (!state.agents[event.agentId]) return { state, effects: [] };
+  const next = mutate(state, event.agentId, (a) => {
+    a.memoryMaintenanceInFlight = false;
+    if (event.block) a.memoryMaintenanceBlocked = true;
   });
   return state.activeDailyReset?.agentId === event.agentId
     ? { ...next, state: { ...next.state, activeDailyReset: null } }
@@ -179,13 +214,16 @@ export function onExit(state: ManagerState, event: Extract<ManagerEvent, { type:
     event.commandFailed === true ||
     event.terminationSemantics === "killed_stalled" ||
     event.terminationSemantics === "force_exit";
+  let releaseDailyReset = false;
   if (failedExit) {
     agent.memoryMaintenanceBlocked = true;
     agent.memoryMaintenanceDirty = false;
+    agent.memoryMaintenanceInFlight = false;
+    releaseDailyReset = true;
   }
   syncExecutionProjection(agent);
 
-  agent.inbox = agent.inbox.filter((m) => !m.ephemeral);
+  agent.inbox = agent.inbox.filter((m) => !m.ephemeral && (!failedExit || !m.memoryMaintenance));
   if (event.stripInboxUnread || (event.terminationSemantics === "owner_request" && !agent.resetting)) {
     agent.inbox = agent.inbox.filter((m) => !m.includeWakeFooter);
   }
@@ -200,11 +238,22 @@ export function onExit(state: ManagerState, event: Extract<ManagerEvent, { type:
     const messages = drainInbox(agent);
     syncRecoveryAttempted(agent, messages);
     agent.pendingRealWork = hasRealWork(messages);
-    return commit(state, agent, [
+    const committed = commit(state, agent, [
       ...effects,
       { type: "spawn", agentId, messages, resumeSessionId: agent.sessionId },
     ]);
+    return releaseDailyReset && state.activeDailyReset?.agentId === agentId
+      ? { ...committed, state: { ...committed.state, activeDailyReset: null } }
+      : committed;
+  }
+  if (agent.memoryMaintenanceInFlight) {
+    agent.memoryMaintenanceInFlight = false;
+    agent.memoryMaintenanceBlocked = true;
+    releaseDailyReset = true;
   }
   enterStable(agent, "idle");
-  return commit(state, agent, effects);
+  const committed = commit(state, agent, effects);
+  return releaseDailyReset && state.activeDailyReset?.agentId === agentId
+    ? { ...committed, state: { ...committed.state, activeDailyReset: null } }
+    : committed;
 }

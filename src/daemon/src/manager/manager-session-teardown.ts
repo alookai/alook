@@ -4,6 +4,7 @@ import type { AgentMsg, ManagerEvent } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
 import { abortUnreadForAccountRollover } from "./manager-delivery-pipeline.js";
 import { clearAccountRolloverTimer } from "./manager-runtime-config.js";
+import { forgetAgentSessionState } from "./manager-session-reset.js";
 import {
   SESSION_STOP_GRACE_MS,
   type ActiveSpawnState,
@@ -200,10 +201,11 @@ export function createSessionLifecycleHandlers(
       } else if (!first.ephemeral) {
         host.dispatch({ type: "queue_delivery", agentId, messages: [first] }, state);
       }
-      host.resumeSessions.delete(agentId);
-      host.liveSessions.delete(agentId);
-      host.dispatch({ type: "reset_session", agentId }, state);
-      host.opts.onSessionBoundaryReset?.(agentId, { preservePending: true, sessionForgotten: true });
+      forgetAgentSessionState(host, agentId, {
+        timelineMode: { kind: "already_persisted" },
+        notifyBoundary: { preservePending: true },
+        capturedOwner: state,
+      });
       finalizeTeardownExit({
         exitCode: null,
         exitSignal: null,

@@ -1616,4 +1616,16 @@ describe("Antigravity CLI native ACP", () => {
     expect(await laneDefaultSlot.start({ text: "resume", sessionId: "custom-slot-sess" }))
       .toMatchObject({ ok: false, reason: "reset_required" });
   });
+
+  it("returns unsupported from AgyAcpLane.updateSettings when a model change is requested", async () => {
+    const f = fixture();
+    const lane = new AgyAcpLane(
+      { spawn: async () => ({ process: f.process }) },
+      f.ctx,
+      { handshakeTimeoutMs: 100 },
+    );
+    await expect(
+      lane.updateSettings({ reasoningEffort: "high", model: "gemini-2.5-pro" }),
+    ).resolves.toEqual({ status: "unsupported" });
+  });
 });

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type { RuntimeSettingsUpdateResult } from "@alook/agent-driver";
+import type { RuntimeSettingsUpdate, RuntimeSettingsUpdateResult } from "@alook/agent-driver";
 import { interruptedTurnMessage, type AgentState } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
+import { executeSessionReset, stopOrDeliverFreshSession } from "./manager-session-reset.js";
 import {
   ACCOUNT_ROLLOVER_IMMEDIATE_GRACE_MS,
   SESSION_STOP_GRACE_MS,
@@ -10,7 +11,7 @@ import {
   type RolloverBackendSessionsOptions,
   type RuntimeConfigUpdateResult,
 } from "./manager-trace-types.js";
-import { sanitizeRemoteRuntimeConfig, type RuntimeConfig } from "../runtime-config.js";
+import { runtimeModelName, sanitizeRemoteRuntimeConfig, type RuntimeConfig } from "../runtime-config.js";
 import { clampTimeoutMs } from "../util/security.js";
 
 export function canConvergeRuntimeConfigNow(agent: AgentState | undefined): boolean {
@@ -77,11 +78,10 @@ function runtimeConfigTuple(config: RuntimeConfig): string {
   });
 }
 
-function runtimeLaunchTuple(config: RuntimeConfig): string {
+function runtimeBaseLaunchTuple(config: RuntimeConfig): string {
   return JSON.stringify({
     version: config.version,
     runtime: config.runtime,
-    model: config.model,
     mode: config.mode,
     provider: config.provider ?? null,
     command: config.command ?? null,
@@ -121,15 +121,20 @@ export async function convergeRuntimeConfig(
         host.pendingRuntimeConfigUpdates.delete(agentId);
         return desiredRevision === appliedRevision ? "idempotent" : "stale";
       }
+      const modelChanged = Boolean(applied) && JSON.stringify(applied!.model) !== JSON.stringify(desired.model);
+      const effortChanged = Boolean(applied)
+        && (applied!.reasoningEffort ?? null) !== (desired.reasoningEffort ?? null);
       const canApplyNatively = applied
-        && runtimeLaunchTuple(applied) === runtimeLaunchTuple(desired)
-        && typeof session.updateSettings === "function";
+        && runtimeBaseLaunchTuple(applied) === runtimeBaseLaunchTuple(desired)
+        && typeof session.updateSettings === "function"
+        && (!modelChanged || !effortChanged);
       let result: RuntimeSettingsUpdateResult = { status: "unsupported" };
       if (canApplyNatively) {
+        const settingsUpdate: RuntimeSettingsUpdate = modelChanged
+          ? { reasoningEffort: desired.reasoningEffort ?? null, model: runtimeModelName(desired) ?? null }
+          : { reasoningEffort: desired.reasoningEffort ?? null };
         try {
-          result = await session.updateSettings!({
-            reasoningEffort: desired.reasoningEffort ?? null,
-          });
+          result = await session.updateSettings!(settingsUpdate);
           if (isAborted()) return "saved_for_start";
         } catch (error) {
           if (isAborted()) return "saved_for_start";
@@ -183,13 +188,6 @@ export function isSessionAccountMismatch(
   return recordedOwner.sessionId !== candidateSessionId
     || recordedOwner.accountId !== activeAccountId
     || recordedOwner.sessionScope !== activeSessionScope;
-}
-
-export function clearInMemoryRolloverSession(host: ManagerRuntimeHost, agentId: string): void {
-  host.resumeSessions.delete(agentId);
-  host.liveSessions.delete(agentId);
-  host.opts.timeline?.fenceSession(agentId);
-  host.dispatch({ type: "reset_session", agentId });
 }
 
 export function clearAccountRolloverTimer(host: ManagerRuntimeHost, agentId: string): void {
@@ -321,45 +319,17 @@ export async function restartForRuntimeConfig(
   session: DaemonAgentSession,
   options?: { forgetSession?: boolean },
 ): Promise<void> {
+  if (options?.forgetSession) {
+    await executeSessionReset(host, { kind: "account_rollover", agentId, session });
+    return;
+  }
   if (host.sessions.get(agentId) !== session) return;
   clearAccountRolloverTimer(host, agentId);
   host.markResetting(agentId);
-  if (options?.forgetSession) {
-    const owner = host.activeSpawnState.get(agentId);
-    if (owner) owner.discardEvents = true;
-    clearInMemoryRolloverSession(host, agentId);
-  } else {
-    host.opts.timeline?.fenceSession(agentId);
-  }
-  host.opts.onSessionBoundaryReset?.(agentId, {
-    preservePending: true,
-    ...(options?.forgetSession ? { sessionForgotten: true } : {}),
-  });
+  host.opts.timeline?.fenceSession(agentId);
+  host.opts.onSessionBoundaryReset?.(agentId, { preservePending: true });
   await Promise.resolve(host.opts.onAgentTeardown?.(agentId, "runtime_config")).catch(() => {});
   await host.stop(agentId, { expectedSession: session, skipTeardown: true });
-}
-
-export async function resetSession(
-  host: ManagerRuntimeHost,
-  agentId: string,
-  opts: {
-    runtimeConfig: RuntimeConfig;
-    launchId: string;
-    rewakePrompt?: string;
-    barrierType?: "reset_session" | "nap";
-    onResetPersisted?: () => void;
-  },
-): Promise<void> {
-  await restartAgent(host, agentId, {
-    runtimeConfig: opts.runtimeConfig,
-    launchId: opts.launchId,
-    rewakePrompt: opts.rewakePrompt,
-    forgetSession: true,
-    onResetPersisted: opts.onResetPersisted,
-    barrierType: opts.barrierType ?? "reset_session",
-    abortCause: opts.barrierType === "nap" ? "nap" : "reset",
-    opName: "reset",
-  });
 }
 
 export function prepareLocalReset(
@@ -395,92 +365,41 @@ export function prepareLocalReset(
   };
 }
 
-async function restartAgent(
+export async function switchModel(
   host: ManagerRuntimeHost,
   agentId: string,
-  opts: {
-    runtimeConfig: RuntimeConfig;
-    launchId: string;
-    rewakePrompt?: string;
-    forgetSession: boolean;
-    onResetPersisted?: () => void;
-    barrierType?: "reset_session" | "nap";
-    abortCause: "reset" | "nap" | "model_switch";
-    opName: string;
-  },
+  opts: { runtimeConfig: RuntimeConfig; launchId: string; rewakePrompt: string },
 ): Promise<void> {
   if (host.shuttingDown) throw new Error("Agent manager is shutting down");
-  if (opts.forgetSession && !host.forgetSession(agentId, opts.barrierType ?? "reset_session")) {
-    host.log.error("resume control transition failed; reset aborted", { agentId, barrierType: opts.barrierType });
-    host.emitErrorAudit(agentId, "reset", "resume_control_update_failed", "Reset aborted because resume control could not be persisted");
-    throw new Error("Reset aborted because resume control could not be persisted");
-  }
-  if (opts.forgetSession) opts.onResetPersisted?.();
   if (host.opts.onAgentTeardown) {
-    await Promise.resolve(host.opts.onAgentTeardown(agentId, opts.abortCause)).catch(() => {});
+    await Promise.resolve(host.opts.onAgentTeardown(agentId, "model_switch")).catch(() => {});
   }
   host.opts.onSessionBoundaryReset?.(agentId, {
-    preservePending: !opts.forgetSession || opts.rewakePrompt === undefined,
-    ...(opts.forgetSession ? { sessionForgotten: true } : {}),
-    ...(opts.abortCause === "model_switch" ? { modelSwitched: true } : {}),
+    preservePending: true,
+    modelSwitched: true,
   });
   host.register(agentId, {
     runtimeConfig: opts.runtimeConfig,
     launchId: opts.launchId,
     applyRuntimeConfig: false,
   });
-  if (!opts.forgetSession) host.opts.timeline?.fenceSession(agentId);
-  host.abortCurrentTurn(agentId, opts.abortCause);
-  host.markResetting(agentId);
-  const previousOwner = host.activeSpawnState.get(agentId);
-  if (opts.forgetSession && previousOwner) previousOwner.discardEvents = true;
-  const status = host.state.agents[agentId]?.status;
-  if (status === "idle") {
-    if (opts.rewakePrompt === undefined) {
-      host.dispatch({ type: "exit", agentId });
-      return;
-    }
-    try {
-      host.deliver(agentId, {
-        id: `${opts.launchId}:${opts.abortCause}:rewake`,
-        text: opts.rewakePrompt,
-      });
-    } catch (err) {
-      host.log.error(`agent ${opts.opName} idle-branch spawn threw synchronously`, {
+  host.opts.timeline?.fenceSession(agentId);
+  await stopOrDeliverFreshSession(host, agentId, {
+    abortCause: "model_switch",
+    rewakeMsg: {
+      id: `${opts.launchId}:model_switch:rewake`,
+      text: opts.rewakePrompt,
+    },
+    discardEvents: false,
+    awaitStop: true,
+    onIdleSpawnError: (err) => {
+      host.log.error("agent model switch idle-branch spawn threw synchronously", {
         agentId,
         err: err instanceof Error ? err.message : String(err),
       });
       host.dispatch({ type: "exit", agentId });
       throw err;
-    }
-    return;
-  }
-  if (opts.rewakePrompt !== undefined) {
-    host.enqueueRewake(agentId, {
-      id: `${opts.launchId}:${opts.abortCause}:rewake`,
-      text: opts.rewakePrompt,
-    });
-  }
-  const previousSession = previousOwner?.session ?? host.sessions.get(agentId);
-  const previousLifecycle = previousSession ? host.sessionLifecycles.get(previousSession) : undefined;
-  await host.stop(agentId);
-  if (opts.rewakePrompt === undefined && previousSession) {
-    await (previousLifecycle?.done ?? previousSession.closed).catch(() => {});
-  }
-}
-
-export async function switchModel(
-  host: ManagerRuntimeHost,
-  agentId: string,
-  opts: { runtimeConfig: RuntimeConfig; launchId: string; rewakePrompt: string },
-): Promise<void> {
-  await restartAgent(host, agentId, {
-    runtimeConfig: opts.runtimeConfig,
-    launchId: opts.launchId,
-    rewakePrompt: opts.rewakePrompt,
-    forgetSession: false,
-    abortCause: "model_switch",
-    opName: "model switch",
+    },
   });
 }
 
@@ -561,6 +480,7 @@ export async function stopAgent(
     clearAgentConfig?: boolean;
     expectedSession?: DaemonAgentSession;
     skipTeardown?: boolean;
+    terminationSemantics?: "owner_request" | "idle_stop";
   },
 ): Promise<void> {
   if (opts?.expectedSession && host.sessions.get(agentId) !== opts.expectedSession) return;
@@ -635,11 +555,13 @@ export async function stopAgent(
   if (opts?.expectedSession && host.sessions.get(agentId) !== opts.expectedSession) return;
   const session = host.sessions.get(agentId);
   const owner = host.activeSpawnState.get(agentId);
+  const semantics = opts?.terminationSemantics ?? "owner_request";
+  const stopReason = semantics === "idle_stop" ? "idle_timeout" : "owner_request";
   if (!session) {
     if (owner && !owner.session && !owner.torndown) {
       owner.superseded = true;
       owner.torndown = true;
-      owner.terminationSemantics = "owner_request";
+      owner.terminationSemantics = semantics;
       const strippedInboxUnread = extractStrippedInboxUnread(host, agentId);
       host.liveBackendIds.delete(agentId);
       host.activeSpawnState.delete(agentId);
@@ -647,7 +569,7 @@ export async function stopAgent(
       clearAccountRolloverTimer(host, agentId);
       try {
         host.dispatch(
-          { type: "exit", agentId, terminationSemantics: "owner_request", stripInboxUnread: true },
+          { type: "exit", agentId, terminationSemantics: semantics, stripInboxUnread: true },
           owner,
         );
       } finally {
@@ -660,9 +582,9 @@ export async function stopAgent(
     }
     return;
   }
-  if (owner) owner.terminationSemantics = "owner_request";
+  if (owner) owner.terminationSemantics = semantics;
   host.abortCurrentTurn(agentId, "requested_stop");
-  const receipt = await session.stop({ reason: "owner_request", forceAfterMs: SESSION_STOP_GRACE_MS });
+  const receipt = await session.stop({ reason: stopReason, forceAfterMs: SESSION_STOP_GRACE_MS });
   if (opts?.throwOnStopFailure && receipt?.status === "failed") {
     throw new Error("Agent session stop failed", { cause: receipt.error });
   }

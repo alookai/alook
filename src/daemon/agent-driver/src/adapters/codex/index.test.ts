@@ -1038,6 +1038,117 @@ describe("CodexDriver live reasoning settings", () => {
 
     await vi.advanceTimersByTimeAsync(5_000);
   }));
+
+  it("returns unsupported when updateSettings includes a model change", async () => {
+    const { driver } = await spawnReadyCodex("th_settings_model");
+    await expect(driver.updateSettings({ reasoningEffort: null, model: "gpt-5.4" })).resolves.toEqual({
+      status: "unsupported",
+    });
+  });
+
+  it("omits redundant model on thread/resume for same-model resumes and includes model when switching", async () => {
+    const codexHome = mkTmp();
+    const env = { CODEX_HOME: codexHome };
+    const cfg = (model: string) => ({
+      model: { kind: "named" as const, name: model },
+      mode: "default" as const,
+      environment: env,
+    });
+
+    // Initial thread/start records model for th_prefix.
+    const { driver: d1, proc: p1 } = await spawnReadyCodex(undefined, {
+      config: { runtimeConfig: cfg("gpt-5.4") },
+    });
+    expect(rpcWrites(p1, "thread/start")[0]!.params.model).toBe("gpt-5.4");
+    d1.normalizeLine(JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      result: { thread: { id: "th_prefix" }, model: "gpt-5.4" },
+    }));
+
+    // Resuming same thread on same model omits redundant model field to keep prefix cache stable.
+    const { proc: p2 } = await spawnReadyCodex(undefined, {
+      config: { sessionId: "th_prefix", runtimeConfig: cfg("gpt-5.4") },
+    });
+    const sameResume = rpcWrites(p2, "thread/resume")[0]!;
+    expect(sameResume.params.threadId).toBe("th_prefix");
+    expect(sameResume.params).not.toHaveProperty("model");
+
+    // Switching model on resume explicitly passes the new model and updates tracked model.
+    const { driver: d3, proc: p3 } = await spawnReadyCodex(undefined, {
+      config: { sessionId: "th_prefix", runtimeConfig: cfg("gpt-5.3-codex") },
+    });
+    expect(rpcWrites(p3, "thread/resume")[0]!.params.model).toBe("gpt-5.3-codex");
+    d3.normalizeLine(JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      result: { thread: { id: "th_prefix" }, model: "gpt-5.3-codex" },
+    }));
+
+    // Subsequent resume on the switched model omits redundant model again.
+    const { proc: p4 } = await spawnReadyCodex(undefined, {
+      config: { sessionId: "th_prefix", runtimeConfig: cfg("gpt-5.3-codex") },
+    });
+    expect(rpcWrites(p4, "thread/resume")[0]!.params).not.toHaveProperty("model");
+
+    // Off-root/child thread model observations must NOT pollute root thread model tracking.
+    d3.normalizeLine(JSON.stringify({
+      method: "rawResponse/completed",
+      params: { threadId: "th_child_subagent", response: { model: "gpt-5.4-mini" } },
+    }));
+    const { driver: d5, proc: p5 } = await spawnReadyCodex(undefined, {
+      config: { sessionId: "th_prefix", runtimeConfig: cfg("gpt-5.4-mini") },
+    });
+    expect(rpcWrites(p5, "thread/resume")[0]!.params.model).toBe("gpt-5.4-mini");
+
+    // Model-switching resume whose response omits result.model still updates tracked model on session_init.
+    d5.normalizeLine(JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      result: { thread: { id: "th_prefix" } },
+    }));
+    const { proc: p6 } = await spawnReadyCodex(undefined, {
+      config: { sessionId: "th_prefix", runtimeConfig: cfg("gpt-5.4-mini") },
+    });
+    expect(rpcWrites(p6, "thread/resume")[0]!.params).not.toHaveProperty("model");
+
+    // Mismatched session_init returns reset_required without polluting tracked thread models.
+    const { driver: dMismatch } = await spawnReadyCodex(undefined, {
+      config: { sessionId: "th_expected_mismatch", runtimeConfig: cfg("gpt-5.4") },
+    });
+    const mismatchEvents = dMismatch.normalizeLine(JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      result: { thread: { id: "th_wrong_mismatch" }, model: "gpt-5.4" },
+    }));
+    expect(mismatchEvents).toEqual([
+      expect.objectContaining({ kind: "error", code: "reset_required", scope: "session" }),
+    ]);
+    const { proc: pWrong } = await spawnReadyCodex(undefined, {
+      config: { sessionId: "th_wrong_mismatch", runtimeConfig: cfg("gpt-5.4") },
+    });
+    expect(rpcWrites(pWrong, "thread/resume")[0]!.params.model).toBe("gpt-5.4");
+
+    // Bounded tracking evicts the oldest entry beyond 512 threads while keeping recent entries cached.
+    for (let i = 0; i <= 512; i += 1) {
+      const { driver: dEvict } = await spawnReadyCodex(undefined, {
+        config: { runtimeConfig: cfg("gpt-5.4") },
+      });
+      dEvict.normalizeLine(JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        result: { thread: { id: `th_lru_${i}` }, model: "gpt-5.4" },
+      }));
+    }
+    const { proc: pOldest } = await spawnReadyCodex(undefined, {
+      config: { sessionId: "th_lru_0", runtimeConfig: cfg("gpt-5.4") },
+    });
+    expect(rpcWrites(pOldest, "thread/resume")[0]!.params.model).toBe("gpt-5.4");
+    const { proc: pNewest } = await spawnReadyCodex(undefined, {
+      config: { sessionId: "th_lru_512", runtimeConfig: cfg("gpt-5.4") },
+    });
+    expect(rpcWrites(pNewest, "thread/resume")[0]!.params).not.toHaveProperty("model");
+  });
 });
 
 it("keeps CLI installation healthy but discards a successful catalog after cleanup rejection", async () => {

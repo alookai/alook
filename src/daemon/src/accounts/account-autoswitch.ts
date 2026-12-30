@@ -202,7 +202,8 @@ export class AccountAutoSwitchCoordinator {
     const accountId = rawId === DEFAULT_ACCOUNT_ID ? null : rawId;
     const key = cacheKey(pool, accountId);
     const cached = this.quotaCache.get(key);
-    if (!opts?.force && cached && this.opts.store.getState(pool).activeAccountId !== accountId && this.now() - cached.fetchedAt < this.inactiveTtlMs) return cached;
+    const isActive = this.opts.store.getState(pool).activeAccountId === accountId;
+    if (!opts?.force && cached && !isActive && this.now() - cached.fetchedAt < this.inactiveTtlMs) return cached;
     const existing = this.inFlightProbes.get(key);
     if (existing) return existing;
     let readOptions: QuotaReadOptions;
@@ -219,7 +220,11 @@ export class AccountAutoSwitchCoordinator {
           mirrorSocksToHttp: pool === "agy",
         });
       }
-      return this.probeQuota(pool, accountId, readOptions);
+      return this.probeQuota(
+        pool,
+        accountId,
+        opts?.force ? { ...readOptions, force: true } : readOptions,
+      );
     })()
       .then((raw) => this.recordObservation(pool, accountId, raw))
       .catch(() => {

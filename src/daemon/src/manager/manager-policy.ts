@@ -15,6 +15,8 @@ import {
   onBackendSession,
   onBeginReset,
   onExit,
+  onMemoryCommitted,
+  onMemoryMaintenanceAborted,
   onResetSession,
   onRewakeAfterReset,
   onSpawned,
@@ -73,6 +75,12 @@ export function reduceManager(state: ManagerState, event: ManagerEvent): ReduceR
 
     case "reset_session":
       return onResetSession(state, event);
+
+    case "memory_committed":
+      return onMemoryCommitted(state, event);
+
+    case "memory_maintenance_aborted":
+      return onMemoryMaintenanceAborted(state, event);
 
     case "begin_reset":
       return onBeginReset(state, event);

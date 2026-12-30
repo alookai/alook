@@ -352,4 +352,185 @@ describe("readCodexQuota", () => {
     expect(spawnThrow).toBeNull();
     expect(spawnCalls[0]).toEqual(["-c", "cli_auth_credentials_store=file", "app-server", "--listen", "stdio://"]);
   });
+
+  it("reuses verified live quota snapshots and invalidates on pre-account push, force, re-auth, or logout", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-30T10:00:00.000Z"));
+      const codexHome = makeTmp();
+      writeFileSync(join(codexHome, "auth.json"), JSON.stringify({
+        tokens: { access_token: "oauth-live-a", account_id: "acct-live-a" },
+      }));
+
+      const makeProbeProc = (usedPercent: number, email: string) =>
+        createFakeCodexProcess((msg, emitStdout) => {
+          if (msg.method === "initialize") {
+            emitStdout({ id: msg.id, result: {} });
+          } else if (msg.method === "account/read") {
+            emitStdout({
+              id: msg.id,
+              result: { account: { type: "chatgpt", email, planType: "pro" } },
+            });
+          } else if (msg.method === "account/rateLimits/read") {
+            emitStdout({
+              id: msg.id,
+              result: { rateLimits: { primary: { usedPercent, windowDurationMins: 300 } } },
+            });
+          }
+        });
+
+      // 1. Rate-limit push BEFORE account/read (accountFingerprint === null) must NOT populate live cache.
+      const normalizer = new CodexEventNormalizer(codexHome);
+      normalizer.registerQuotaReadRequest(9);
+      normalizer.normalizeLine(JSON.stringify({
+        id: 9,
+        result: { rateLimits: { planType: "pro", primary: { usedPercent: 18, windowDurationMins: 300 } } },
+      }));
+      const spawn = vi.fn(() => makeProbeProc(25, "a@example.test"));
+      const preAccount = await readCodexQuota({
+        command: "/usr/local/bin/codex",
+        env: { CODEX_HOME: codexHome },
+        spawn: spawn as never,
+        cleanup: async () => {},
+      });
+      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(preAccount).toMatchObject({ status: "available", limits: [expect.objectContaining({ usedPercent: 25 })] });
+
+      // 2. Once account/read populates accountFingerprint, live pushes are cached and reused without spawning.
+      normalizer.registerAccountReadRequest(10);
+      normalizer.normalizeLine(JSON.stringify({
+        id: 10,
+        result: { account: { type: "chatgpt", email: "a@example.test", planType: "pro" } },
+      }));
+      normalizer.normalizeLine(JSON.stringify({
+        method: "account/rateLimits/updated",
+        params: { rateLimits: { primary: { usedPercent: 31, windowDurationMins: 300 } } },
+      }));
+      spawn.mockClear();
+      const cached = await readCodexQuota({
+        command: "/usr/local/bin/codex",
+        env: { CODEX_HOME: codexHome },
+        spawn: spawn as never,
+      });
+      expect(spawn).not.toHaveBeenCalled();
+      expect(cached).toMatchObject({ status: "available", limits: [expect.objectContaining({ usedPercent: 31 })] });
+
+      // 3. Explicit force: true bypasses the live cache and spawns a fresh probe.
+      spawn.mockReturnValueOnce(makeProbeProc(35, "a@example.test"));
+      const forced = await readCodexQuota({
+        command: "/usr/local/bin/codex",
+        env: { CODEX_HOME: codexHome },
+        force: true,
+        spawn: spawn as never,
+        cleanup: async () => {},
+      });
+      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(forced).toMatchObject({ status: "available", limits: [expect.objectContaining({ usedPercent: 35 })] });
+
+      // 4. Re-auth into a different account on the same codexHome invalidates live cache and probes Account B.
+      writeFileSync(join(codexHome, "auth.json"), JSON.stringify({
+        tokens: { access_token: "oauth-live-b", account_id: "acct-live-b" },
+      }));
+      spawn.mockReturnValueOnce(makeProbeProc(77, "b@example.test"));
+      const reauthed = await readCodexQuota({
+        command: "/usr/local/bin/codex",
+        env: { CODEX_HOME: codexHome },
+        spawn: spawn as never,
+        cleanup: async () => {},
+      });
+      expect(spawn).toHaveBeenCalledTimes(2);
+      expect(reauthed).toMatchObject({ status: "available", limits: [expect.objectContaining({ usedPercent: 77 })] });
+
+      // 5. Logout (missing auth.json) on default ~/.codex invalidates cached liveQuota and probes instead of returning stale data.
+      const defaultHome = makeTmp();
+      const defaultCodexDir = join(defaultHome, ".codex");
+      const { mkdirSync } = await import("node:fs");
+      mkdirSync(defaultCodexDir, { recursive: true });
+      writeFileSync(join(defaultCodexDir, "auth.json"), JSON.stringify({
+        tokens: { access_token: "oauth-default", account_id: "acct-default" },
+      }));
+      const defaultNorm = new CodexEventNormalizer(defaultCodexDir);
+      defaultNorm.registerAccountReadRequest(1);
+      defaultNorm.normalizeLine(JSON.stringify({
+        id: 1,
+        result: { account: { type: "chatgpt", email: "def@example.test", planType: "pro" } },
+      }));
+      defaultNorm.registerQuotaReadRequest(2);
+      defaultNorm.normalizeLine(JSON.stringify({
+        id: 2,
+        result: { rateLimits: { primary: { usedPercent: 12, windowDurationMins: 300 } } },
+      }));
+      rmSync(join(defaultCodexDir, "auth.json"));
+      const logoutSpawn = vi.fn(() => createFakeCodexProcess((msg, emitStdout) => {
+        if (msg.method === "initialize") emitStdout({ id: msg.id, result: {} });
+        else if (msg.method === "account/read") emitStdout({ id: msg.id, result: { account: null } });
+      }));
+      const afterLogout = await readCodexQuota({
+        command: "/usr/local/bin/codex",
+        home: defaultHome,
+        env: {},
+        spawn: logoutSpawn as never,
+        cleanup: async () => {},
+      });
+      expect(logoutSpawn).toHaveBeenCalledTimes(1);
+      expect(afterLogout).toMatchObject({ status: "error", code: "unauthorized" });
+
+      // 6. TTL expiration invalidates cached live quota and spawns a fresh probe.
+      const ttlHome = makeTmp();
+      writeFileSync(join(ttlHome, "auth.json"), JSON.stringify({
+        tokens: { access_token: "oauth-ttl", account_id: "acct-ttl" },
+      }));
+      const ttlNorm = new CodexEventNormalizer(ttlHome);
+      ttlNorm.registerAccountReadRequest(1);
+      ttlNorm.normalizeLine(JSON.stringify({
+        id: 1,
+        result: { account: { type: "chatgpt", email: "ttl@example.test", planType: "pro" } },
+      }));
+      ttlNorm.registerQuotaReadRequest(2);
+      ttlNorm.normalizeLine(JSON.stringify({
+        id: 2,
+        result: { rateLimits: { primary: { usedPercent: 22, windowDurationMins: 300 } } },
+      }));
+      vi.advanceTimersByTime(61_000);
+      const ttlSpawn = vi.fn(() => makeProbeProc(44, "ttl@example.test"));
+      const afterTtl = await readCodexQuota({
+        command: "/usr/local/bin/codex",
+        env: { CODEX_HOME: ttlHome },
+        spawn: ttlSpawn as never,
+        cleanup: async () => {},
+      });
+      expect(ttlSpawn).toHaveBeenCalledTimes(1);
+      expect(afterTtl).toMatchObject({ status: "available", limits: [expect.objectContaining({ usedPercent: 44 })] });
+
+      // 7. API-key, empty, and malformed auth.json do not reuse OAuth live quota.
+      writeFileSync(join(ttlHome, "auth.json"), JSON.stringify({ OPENAI_API_KEY: "sk-test-key" }));
+      const apiKeyQuota = await readCodexQuota({
+        command: "/usr/local/bin/codex",
+        env: { CODEX_HOME: ttlHome },
+        spawn: vi.fn() as never,
+      });
+      expect(apiKeyQuota).toBeNull();
+
+      writeFileSync(join(ttlHome, "auth.json"), JSON.stringify({}));
+      const emptyAuthQuota = await readCodexQuota({
+        command: "/usr/local/bin/codex",
+        env: { CODEX_HOME: ttlHome },
+        spawn: vi.fn() as never,
+      });
+      expect(emptyAuthQuota).toMatchObject({ status: "error", code: "unauthorized" });
+
+      writeFileSync(join(ttlHome, "auth.json"), "{not-valid-json");
+      const badJsonSpawn = vi.fn(() => makeProbeProc(55, "ttl@example.test"));
+      const badJsonQuota = await readCodexQuota({
+        command: "/usr/local/bin/codex",
+        env: { CODEX_HOME: ttlHome },
+        spawn: badJsonSpawn as never,
+        cleanup: async () => {},
+      });
+      expect(badJsonSpawn).not.toHaveBeenCalled();
+      expect(badJsonQuota).toMatchObject({ status: "error", code: "unauthorized" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

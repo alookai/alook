@@ -497,6 +497,56 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     }
   });
 
+  it("notifies manager.notifyMemoryCommitted on both --no-reset and reset commits, and skips when timeline write fails", () => {
+    const workdir = mkdtempSync(join(tmpdir(), "alook-commit-notify-"));
+    try {
+      const notifyMemoryCommitted = vi.fn();
+      const prepareLocalReset = vi.fn(() => vi.fn(async () => {}));
+      let recordCommitOk = true;
+      const services = createDaemonLocalServices({
+        localMachineService: {} as never,
+        localPiiStore: {} as never,
+        imConnectorManager: {} as never,
+        localFollowService: {} as never,
+        localSelfUploadCache: {} as never,
+        inboxAckBeacons: {} as never,
+        timeline: { recordCommit: () => recordCommitOk } as never,
+        workdirFor: () => workdir,
+        log: makeLog() as never,
+        hasBot: () => true,
+        getManager: () => ({ prepareLocalReset, notifyMemoryCommitted } as never),
+        getRouter: () => null,
+        getChannel: () => null,
+        emitBotAuditEvent: vi.fn(),
+      });
+
+      const noReset = services.memory.commit(
+        { agentId: "bot-1", launchId: "l1" },
+        { log: "fresh wake review", reset: false },
+      );
+      expect(noReset).toEqual({ no: 0, reset: false });
+      expect(notifyMemoryCommitted).toHaveBeenCalledTimes(1);
+      expect(notifyMemoryCommitted).toHaveBeenLastCalledWith("bot-1");
+
+      const withReset = services.memory.commit(
+        { agentId: "bot-1", launchId: "l1" },
+        { log: "hard reset review", reset: true },
+      );
+      expect(withReset.no).toBe(1);
+      expect(withReset.reset).toBe(true);
+      expect(typeof withReset.resetSession).toBe("function");
+      expect(notifyMemoryCommitted).toHaveBeenCalledTimes(2);
+
+      recordCommitOk = false;
+      expect(() =>
+        services.memory.commit({ agentId: "bot-1", launchId: "l1" }, { log: "failed timeline", reset: false }),
+      ).toThrow("timeline write failed");
+      expect(notifyMemoryCommitted).toHaveBeenCalledTimes(2);
+    } finally {
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  });
+
   it("Round 12 P1-4: createDaemonLocalServices wires botWriteFence into setEmailApproveSendExecutor", async () => {
     let executor: ((cmd: Record<string, unknown>) => Promise<Record<string, unknown>>) | undefined;
     let status: "ok" | "stopped" | "removed" = "stopped";

@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { MEMORY_MAINTENANCE_PROMPT } from "./memory-maintenance-prompt.js";
 import {
   reduceManager,
   type ManagerEffect,
@@ -7,6 +6,7 @@ import {
 } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
 import { clearAccountRolloverTimer } from "./manager-runtime-config.js";
+import { executeSessionReset, forgetAgentSessionState } from "./manager-session-reset.js";
 import {
   SESSION_STOP_GRACE_MS,
   normalizeTerminationCause,
@@ -257,7 +257,15 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
         }
       }
       if (effect.type === "terminate_stalled" && effect.forgetSessionId) {
-        const persisted = host.forgetSessionSources(effect.agentId, "stall_recovery", effect.forgetSessionId);
+        const persisted = forgetAgentSessionState(host, effect.agentId, {
+          timelineMode: {
+            kind: "barrier",
+            barrierType: "stall_recovery",
+            forgottenSessionId: effect.forgetSessionId,
+          },
+          dispatchReset: false,
+          notifyBoundary: false,
+        });
         if (!persisted) {
           host.dispatch({
             type: "stall_control_failed",
@@ -412,16 +420,11 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
       });
       break;
     case "maintain_idle_memory": {
-      const agent = host.state.agents[effect.agentId];
-      if (!agent || agent.sessionId !== effect.sessionId || agent.resetting) break;
-      if (effect.reason !== "daily" && agent.idleSince === null) break;
-      if (host.opts.canRunBackgroundWake && !host.opts.canRunBackgroundWake(effect.agentId, "maintain_idle_memory")) {
-        break;
-      }
-      host.deliver(effect.agentId, {
-        id: `${effect.agentId}:memory-maintenance:${randomUUID()}`,
-        text: MEMORY_MAINTENANCE_PROMPT,
-        memoryMaintenance: true,
+      void executeSessionReset(host, {
+        kind: "maintenance_wake",
+        agentId: effect.agentId,
+        expectedSessionId: effect.sessionId,
+        ...(effect.reason ? { reason: effect.reason } : {}),
       });
       break;
     }

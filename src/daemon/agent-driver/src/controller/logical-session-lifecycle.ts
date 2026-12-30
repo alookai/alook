@@ -210,8 +210,16 @@ export function updateSessionSettings<Specs, Id extends BackendId<Specs>>(
     if (!ctx.lane?.updateSettings) return { status: "unsupported" };
     try {
       const result = await ctx.lane.updateSettings(input);
+      if (input.model !== undefined && (result.status === "applied" || result.status === "acknowledged")) {
+        ctx.observedModel = undefined;
+      }
       const observation = result.status === "applied" && result.observed
-        ? { evidence: "observed" as const, effective: "next_turn" as const, reasoningEffort: result.observed.reasoningEffort }
+        ? {
+            evidence: "observed" as const,
+            effective: "next_turn" as const,
+            reasoningEffort: result.observed.reasoningEffort,
+            ...(result.observed.model ? { model: result.observed.model } : {}),
+          }
         : result.status === "applied" || result.status === "acknowledged"
           ? { evidence: "acknowledged" as const, effective: result.status === "acknowledged" ? result.effective : "unknown" as const }
           : { evidence: result.status === "unsupported" ? "unsupported" as const : "refused" as const, effective: "unknown" as const };

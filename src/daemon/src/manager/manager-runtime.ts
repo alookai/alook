@@ -37,6 +37,7 @@ import {
 import { isActivelyWorking } from "./policy-state-helpers.js";
 import * as trace from "./manager-trace-recorder.js";
 import * as configOps from "./manager-runtime-config.js";
+import { executeSessionReset, forgetAgentSessionState } from "./manager-session-reset.js";
 import * as delivery from "./manager-delivery-pipeline.js";
 import { applyManagerEffect, dispatchManagerEvent } from "./manager-effects.js";
 import { spawnAgentSession } from "./manager-session-spawner.js";
@@ -204,13 +205,18 @@ export class AgentProcessManager {
         configOps.restartForRuntimeConfig(this.host, agentId, session, options),
       register: (agentId: string, launch?: Parameters<AgentProcessManager["register"]>[1]) => this.register(agentId, launch),
       deliver: (agentId: string, message: AgentMsg) => this.deliver(agentId, message),
-      forgetSession: (...args: Parameters<AgentProcessManager["forgetSession"]>) => this.forgetSession(...args),
       forgetSessionSources: (...args: Parameters<ManagerRuntimeHost["forgetSessionSources"]>) => this.forgetSessionSources(...args),
       enqueueRewake: (agentId: string, message: AgentMsg) => this.enqueueRewake(agentId, message),
       markResetting: (agentId: string) => this.markResetting(agentId),
       resetSession: (agentId: string, resetOpts: Parameters<AgentProcessManager["resetSession"]>[1]) => this.resetSession(agentId, resetOpts),
-      stop: (agentId: string, opts?: { expectedSession?: DaemonAgentSession; skipTeardown?: boolean }) =>
-        configOps.stopAgent(this.host, agentId, opts),
+      stop: (
+        agentId: string,
+        opts?: {
+          expectedSession?: DaemonAgentSession;
+          skipTeardown?: boolean;
+          terminationSemantics?: "owner_request" | "idle_stop";
+        },
+      ) => configOps.stopAgent(this.host, agentId, opts),
       stopManagedSession: (lifecycle: ManagedSessionLifecycle) => this.stopManagedSession(lifecycle),
       doSpawn: (agentId: string, messages: AgentMsg[], resumeSessionId: string | null) => this.doSpawn(agentId, messages, resumeSessionId),
       onAgentEvent: (agentId: string, event: ManagedEvent, runtimeId: BuiltinBackendId, owner: ActiveSpawnState) =>
@@ -317,8 +323,7 @@ export class AgentProcessManager {
       if (this.sessions.has(agentId) || this.activeSpawnState.has(agentId)) continue;
       const backendId = this.liveBackendIds.get(agentId) ?? cfgFor(agentId)?.runtime;
       if (usesManagedAccountPool(backendId, targets, cfgFor(agentId))) {
-        configOps.clearInMemoryRolloverSession(this.host, agentId);
-        this.host.opts.onSessionBoundaryReset?.(agentId, { preservePending: true, sessionForgotten: true });
+        void executeSessionReset(this.host, { kind: "account_rollover", agentId });
       }
     }
     if (restarts.length > 0) await Promise.allSettled(restarts);
@@ -350,9 +355,19 @@ export class AgentProcessManager {
     forgottenSessionId?: string,
     pendingIdleResetEvent?: { eventId: string; occurredAt: string },
   ): boolean {
-    if (!this.forgetSessionSources(agentId, barrierType, forgottenSessionId, pendingIdleResetEvent)) return false;
-    this.dispatch({ type: "reset_session", agentId });
-    return true;
+    return forgetAgentSessionState(this.host, agentId, {
+      timelineMode: {
+        kind: "barrier",
+        barrierType,
+        ...(forgottenSessionId !== undefined ? { forgottenSessionId } : {}),
+        ...(pendingIdleResetEvent ? { pendingIdleResetEvent } : {}),
+      },
+      notifyBoundary: false,
+    });
+  }
+
+  notifyMemoryCommitted(agentId: string): void {
+    this.dispatch({ type: "memory_committed", agentId });
   }
 
   private forgetSessionSources(
@@ -388,7 +403,7 @@ export class AgentProcessManager {
     agentId: string,
     opts: { runtimeConfig: RuntimeConfig; launchId: string; rewakePrompt?: string; barrierType?: "reset_session" | "nap"; onResetPersisted?: () => void },
   ): Promise<void> {
-    return configOps.resetSession(this.host, agentId, opts);
+    return executeSessionReset(this.host, { kind: "hard_reset", agentId, ...opts });
   }
 
   switchModel(agentId: string, opts: { runtimeConfig: RuntimeConfig; launchId: string; rewakePrompt: string }): Promise<void> {
