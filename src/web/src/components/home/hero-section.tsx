@@ -20,6 +20,19 @@ import { useLandingMotionPlayback } from "./use-landing-motion-playback";
 
 export type HeroSecondaryCta = { href: string; label: string; kind?: "link" };
 
+function isBlockingHeroImage(image: HTMLImageElement, root: HTMLElement): boolean {
+  if (image.complete) return false;
+  if (image.loading === "lazy" || image.getAttribute("loading")?.toLowerCase() === "lazy") {
+    return false;
+  }
+  for (let node: HTMLElement | null = image; node; node = node === root ? null : node.parentElement) {
+    if (node.hidden || window.getComputedStyle(node).display === "none") {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function HeroSection({
   isLoggedIn,
   kicker,
@@ -81,8 +94,11 @@ export function HeroSection({
   const handlePaperSettled = useCallback(() => setPaperSettled(true), []);
   const { targetRef: heroRef, shouldReset: heroOffscreen } = useLandingMotionPlayback<HTMLElement>("playing");
   useEffect(() => {
-    if (!onReady || !paperSettled || !heroRef.current) return;
-    const pending = new Set(Array.from(heroRef.current.querySelectorAll("img")).filter((image) => !image.complete));
+    const root = heroRef.current;
+    if (!onReady || !paperSettled || !root) return;
+    const pending = new Set(
+      Array.from(root.querySelectorAll("img")).filter((image) => isBlockingHeroImage(image, root)),
+    );
     const images = [...pending];
     const finish = (event: Event) => {
       if (!pending.delete(event.currentTarget as HTMLImageElement)) return;
