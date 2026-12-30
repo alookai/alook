@@ -2,39 +2,14 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import ts from "typescript"
 import {
-  canonicalCallee,
-  collectImportAliases,
-  findCallNodes,
-  findFunctionByName,
-  lineOf,
-  memberAccess,
-  objectExprWiresProperty,
-  propName,
-  scriptKindFor,
-  strLit,
-  unwrap,
-  walkAst,
+  collectImportAliases, findCallNodes, findFunctionByName, lineOf, memberAccess,
+  objectExprWiresProperty, propName, scriptKindFor, stmtAlwaysExits, strLit, unwrap, walkAst,
 } from "./ast-scan-helpers"
 
 export type WriteFenceRule =
-  | "mail-write-fence"
-  | "remote-computer-write-fence"
-  | "im-wechat-outbound-fence"
-  | "daemon-ws-handler-fence"
-  | "clone-and-wsdo-write-fence"
-
-export interface WriteFenceViolation {
-  file: string
-  line: number
-  rule: WriteFenceRule
-  detail: string
-}
-
-interface ParsedFile {
-  file: string
-  sf: ts.SourceFile
-  aliases: ReadonlyMap<string, string>
-}
+  | "mail-write-fence" | "remote-computer-write-fence" | "im-wechat-outbound-fence"
+  | "daemon-ws-handler-fence" | "clone-and-wsdo-write-fence"
+interface Violation { file: string; line: number; rule: WriteFenceRule; detail: string }
 
 export const WRITE_FENCE_TARGET_FILES = {
   proxyLocalMail: "src/daemon/src/credentials/proxy-local-mail.ts",
@@ -55,695 +30,350 @@ export const WRITE_FENCE_TARGET_FILES = {
   wsDoPresence: "src/ws-do/src/ws-durable/machine-presence.ts",
 } as const
 
-type Overrides = Readonly<Record<string, string>> | undefined
+type FileKey = keyof typeof WRITE_FENCE_TARGET_FILES
+type Names = string | readonly string[]
+type Mode = "exit" | "throw" | "call"
+type ScopeSpec = string | { case: string; fn: string } | { cmd: string } | null
+type AdjOpts = { m?: Mode; u?: readonly string[]; min?: number; arg?: string; skip?: readonly string[] }
+type Check =
+  | { op: "after" | "before"; a: readonly string[]; f: readonly string[]; m: Mode } & AdjOpts
+  | { op: "catch"; t: readonly string[]; f: readonly string[]; m: Mode }
+  | { op: "wires"; t: readonly string[]; p: readonly string[]; minArgs?: number }
+  | { op: "propExit"; prop: string; after?: string; before?: string }
+  | { op: "has"; c?: readonly string[]; p?: readonly string[]; min?: number; wire?: string }
+  | { op: "new"; cls: string }
+type Group = readonly [WriteFenceRule, FileKey, ReadonlyArray<readonly [ScopeSpec, readonly Check[]]>]
+type Aliases = ReadonlyMap<string, string>
 
-function loadParsed(root: string, relPath: string, overrides: Overrides): ParsedFile {
-  const source = overrides && Object.hasOwn(overrides, relPath)
-    ? overrides[relPath]!
-    : readFileSync(resolve(root, relPath), "utf8")
-  const sf = ts.createSourceFile(relPath, source, ts.ScriptTarget.Latest, true, scriptKindFor(relPath))
-  return { file: relPath, sf, aliases: collectImportAliases(sf) }
+const F = WRITE_FENCE_TARGET_FILES, arr = (v: Names): readonly string[] => (typeof v === "string" ? [v] : v)
+function findFirst(root: ts.Node, pred: (n: ts.Node) => boolean): ts.Node | null {
+  let found: ts.Node | null = null
+  walkAst(root, (n) => {
+    if (found) return false
+    if (pred(n)) {
+      found = n
+      return false
+    }
+  })
+  return found
+}
+function calls(root: ts.Node, names: readonly string[], a: Aliases, skipCatch = false, arg?: string) {
+  return findCallNodes(root, new Set(names), a).filter((c) => {
+    if (skipCatch) {
+      for (let p = c.parent; p && p !== root; p = p.parent) if (ts.isCatchClause(p)) return false
+    }
+    return !arg || c.arguments.some((x) => {
+      const u = unwrap(x)
+      return ts.isIdentifier(u) && u.text === arg
+    })
+  })
+}
+const hasProp = (root: ts.Node, prop: string) =>
+  Boolean(findFirst(root, (n) => ts.isPropertyAccessExpression(n) && n.name.text === prop))
+const wiresArg = (call: ts.CallExpression, prop: string) => call.arguments.some((arg) => {
+  const u = unwrap(arg), m = memberAccess(u)
+  return (ts.isIdentifier(u) && u.text === prop) || objectExprWiresProperty(u, prop) || Boolean(m && m.prop === prop)
+})
+function findScope(sf: ts.SourceFile, spec: ScopeSpec): ts.Node | null {
+  const byName = (name: string) => findFunctionByName(sf, name) ?? findFirst(sf, (n) =>
+    (ts.isMethodDeclaration(n) && propName(n.name) === name)
+    || (ts.isPropertyAssignment(n) && propName(n.name) === name
+      && (ts.isArrowFunction(unwrap(n.initializer)) || ts.isFunctionExpression(unwrap(n.initializer)))))
+  if (spec === null) return sf
+  if (typeof spec === "string") return byName(spec)
+  if ("case" in spec) {
+    const fnNode = byName(spec.fn)
+    return fnNode ? findFirst(fnNode, (n) => ts.isCaseClause(n) && strLit(n.expression) === spec.case) : null
+  }
+  const hit = findFirst(sf, (n) => {
+    if (!ts.isCallExpression(n) || memberAccess(n.expression)?.prop !== "onCommand" || !n.arguments[0]) return false
+    const cb = unwrap(n.arguments[0])
+    return (ts.isArrowFunction(cb) || ts.isFunctionExpression(cb))
+      && Boolean(findFirst(cb.body, (x) => ts.isStringLiteral(x) && x.text === spec.cmd))
+  })
+  return hit && ts.isCallExpression(hit) ? unwrap(hit.arguments[0]!) : null
+}
+function stmtListOf(node: ts.Node): { list: readonly ts.Statement[]; stmt: ts.Statement; owner: ts.Node } | null {
+  for (let cur: ts.Node | undefined = node; cur?.parent; cur = cur.parent) {
+    const p = cur.parent
+    if ((ts.isBlock(p) || ts.isCaseClause(p) || ts.isSourceFile(p)) && ts.isStatement(cur)) {
+      return { list: p.statements, stmt: cur, owner: p }
+    }
+  }
+  return null
+}
+function hasFallthroughAwait(stmt: ts.Statement, a: Aliases, skip?: readonly string[]): boolean {
+  let found = false
+  const visit = (n: ts.Node) => {
+    if (found || ts.isFunctionLike(n) || ts.isCatchClause(n)) return
+    if (ts.isIfStatement(n)) {
+      visit(n.expression)
+      if (!stmtAlwaysExits(n.thenStatement)) visit(n.thenStatement)
+      if (n.elseStatement && !stmtAlwaysExits(n.elseStatement)) visit(n.elseStatement)
+    } else if (ts.isAwaitExpression(n)) {
+      if (!skip || calls(n.expression, skip, a).length === 0) found = true
+    } else ts.forEachChild(n, visit)
+  }
+  visit(stmt)
+  return found
+}
+const varFromCall = (stmt: ts.Statement | undefined, names: readonly string[], a: Aliases) =>
+  stmt && ts.isVariableStatement(stmt) ? stmt.declarationList.declarations.find(
+    (d) => ts.isIdentifier(d.name) && d.initializer && calls(d.initializer, names, a).length > 0,
+  )?.name.getText() ?? null : null
+function stmtIsFence(
+  stmt: ts.Statement, prev: ts.Statement | undefined, names: readonly string[], a: Aliases, mode: Mode,
+): boolean {
+  if (mode !== "exit") return calls(stmt, names, a, true).length > 0
+  if (ts.isReturnStatement(stmt) && stmt.expression && calls(stmt.expression, names, a).length > 0) return true
+  if (!ts.isIfStatement(stmt)) return false
+  if (stmtAlwaysExits(stmt.thenStatement)) {
+    const v = varFromCall(prev, names, a)
+    if (calls(stmt.expression, names, a).length > 0
+      || (v && findFirst(stmt.expression, (n) => ts.isIdentifier(n) && n.text === v))) return true
+  }
+  if (!ts.isBlock(stmt.thenStatement) || stmt.elseStatement) return false
+  for (let i = 0; i < stmt.thenStatement.statements.length; i += 1) {
+    const s = stmt.thenStatement.statements[i]!
+    if (stmtIsFence(s, stmt.thenStatement.statements[i - 1], names, a, "exit")) return true
+    if (hasFallthroughAwait(s, a)) return false
+  }
+  return false
+}
+function hasAdjacentFence(
+  anchor: ts.CallExpression, dir: "after" | "before",
+  names: readonly string[], a: Aliases, mode: Mode, opts: AdjOpts,
+): boolean {
+  if (dir === "before") {
+    for (let child: ts.Node = anchor, cur: ts.Node | undefined = anchor.parent; cur; child = cur, cur = cur.parent) {
+      if (ts.isFunctionLike(cur)) {
+        if (!(ts.isArrowFunction(cur) && cur.parent && ts.isCallExpression(cur.parent))) break
+        continue
+      }
+      if (ts.isIfStatement(cur) && calls(cur.expression, names, a).length > 0) return true
+      if (ts.isBlock(cur) && ts.isStatement(child)) {
+        const idx = cur.statements.indexOf(child)
+        if (idx > 0 && cur.statements.slice(0, idx).some((s) => hasFallthroughAwait(s, a, opts.skip))) break
+      }
+    }
+  }
+  const step = dir === "after" ? 1 : -1
+  for (let ctx = stmtListOf(anchor); ctx; ) {
+    for (let j = ctx.list.indexOf(ctx.stmt) + step; j >= 0 && j < ctx.list.length; j += step) {
+      const s = ctx.list[j]!
+      if (dir === "after" && opts.u) {
+        const uHits = calls(s, opts.u, a, true)
+        if (uHits.length > 0) {
+          return mode === "call" && calls(s, names, a, true).some((c) => c.getStart() < uHits[0]!.getStart())
+        }
+      }
+      if (stmtIsFence(s, ctx.list[j - 1], names, a, mode)) return true
+      if (dir === "after" && varFromCall(s, names, a)) continue
+      if (hasFallthroughAwait(s, a, opts.skip)) return false
+    }
+    const owner = ctx.owner
+    const p = ts.isBlock(owner) ? owner.parent : null
+    const up = ts.isBlock(owner) && p && ts.isTryStatement(p) && p.tryBlock === owner ? p
+      : ts.isBlock(owner) && p && ts.isIfStatement(p) && (p.thenStatement === owner || p.elseStatement === owner)
+        && !(dir === "after" && stmtAlwaysExits(owner)) ? p : null
+    ctx = up ? stmtListOf(up) : null
+  }
+  return false
+}
+function enclosingCatch(target: ts.CallExpression, names: readonly string[], a: Aliases, mode: Mode): boolean {
+  for (let cur: ts.Node | undefined = target.parent; cur && !ts.isFunctionLike(cur); cur = cur.parent) {
+    if (ts.isTryStatement(cur) && cur.catchClause) {
+      return cur.catchClause.block.statements.some((x, i, s) => stmtIsFence(x, s[i - 1], names, a, mode))
+    }
+  }
+  return false
 }
 
-function assertFence(
-  out: WriteFenceViolation[],
-  ok: boolean,
-  parsed: ParsedFile,
-  node: ts.Node | null,
-  rule: WriteFenceRule,
-  detail: string,
+const af = (a: Names, f: Names, x?: AdjOpts): Check => ({ op: "after", a: arr(a), f: arr(f), m: x?.m ?? "exit", ...x })
+const bf = (a: Names, f: Names, x?: AdjOpts): Check => ({ op: "before", a: arr(a), f: arr(f), m: x?.m ?? "exit", ...x })
+const ct = (t: Names, f: Names, m: Mode = "exit"): Check => ({ op: "catch", t: arr(t), f: arr(f), m })
+const wr = (t: Names, p: Names, minArgs?: number): Check =>
+  ({ op: "wires", t: arr(t), p: p ? arr(p) : [], ...(minArgs ? { minArgs } : {}) })
+const has = (c?: readonly string[], p?: readonly string[], x?: { min?: number; wire?: string }): Check =>
+  ({ op: "has", c, p, ...x })
+const around = (t: Names, f: Names, x?: AdjOpts): Check[] => [bf(t, f), af(t, f, x), ct(t, f)]
+const R1: WriteFenceRule = "mail-write-fence", R2: WriteFenceRule = "remote-computer-write-fence"
+const R3: WriteFenceRule = "im-wechat-outbound-fence", R4: WriteFenceRule = "daemon-ws-handler-fence"
+const R5: WriteFenceRule = "clone-and-wsdo-write-fence"
+const MF = "checkMailOutboundFence", FF = "fenceFailure", SD = "sendDirect", WF = "checkWeChatOutboundAlive"
+const WA = "assertWriteAlive", WI = "isWriteAlive", LB = "listMyBotsHttp"
+const TRG_OP = "executeLocalTriggersOperation", DM_DEL = "addPendingOwnerDmDelete"
+
+const GROUPS: readonly Group[] = [
+  [R1, "proxyLocalMail", [
+    [MF, [has([WA], ["isStopped", "enabled"])]],
+    ["prepareEmailOutbound", [af("enforceEmailPii", MF)]],
+    ["executeEmailSend", [
+      wr(SD, WI), af(SD, MF), ct(SD, MF), af("computeEmailApprovalPayloadDigest", MF, { u: ["saveApproval"] }),
+      af(["postOwnerApprovalCard", "sendOwnerApprovalCard"], MF),
+    ]],
+    ["executeEmailApproveSendCommand", [
+      bf("tryClaimApproval", FF), af("verifyApprovalForDecision", FF, { u: ["enforceEmailPii"] }),
+      af("enforceEmailPii", FF, { u: [SD] }), wr(SD, WI), af(SD, FF), ct(SD, FF),
+    ]],
+    ["handleLocalMailRoute", [
+      af("readBoundedJsonBody", WA, { min: 2 }), wr("createDraft", WI), af("createDraft", MF), ct("createDraft", MF),
+    ]],
+  ]],
+  [R1, "gmailConnector", [
+    ["createDraft", [bf("withImapSession", WI), wr("withImapSession", WI)]],
+    [SD, [bf("smtpClient", WI), wr("smtpClient", WI)]],
+  ]],
+  ...([["smtpClient", "connectAndAuth", ["command", "sendMessage"]],
+    ["imapClient", "connect", ["sendCommand", "login", "appendDraft"]]] as const).map(([f, conn, writers]): Group =>
+    [R1, f, [
+      [null, [{ op: "new", cls: "EmailSocketFence" }]],
+      [conn, [af(["connect", "connectHardcodedTls"], "assertAlive", { m: "throw" })]],
+      ...writers.map((m) => [m, [bf("write", "assertAlive", { m: "throw" })]] as const),
+    ]]),
+  [R2, "proxyLocalComputer", [
+    ["handleRemoteBinaryTransfer", [
+      af(["requestTransferTicket", "sendTunnelRpc", "downloadAndOpenBlob", "checkTextsForPii",
+        "scanAttachmentForPii", "readBinaryFileForTransfer", "sealAndUploadBlob", "atomicWriteBinaryFile"],
+      ["isFenced", "fencePull"]),
+      af("sealAndUploadBlob", "cleanupPushBlob", { m: "call", u: ["sendTunnelRpc"] }),
+    ]],
+    ["handleLocalComputerRoute", [
+      af(["readBoundedRawBody", "checkTextsForPii", "requestTransferTicket", "sendTunnelRpc", "scanLocalPiiResponse"],
+        "isFenced"),
+      wr(["handleRemoteBinaryTransfer", "materializeRemoteScreenshotsAsync"], WA),
+    ]],
+  ]],
+  [R3, "imConnectorManager", [
+    ["sendExternalReply", [bf("sendMessage", "isAlive"), af("sendMessage", "isAlive"), wr("sendMessage", [], 4)]],
+    ["reportEmailOutboundDelivery", [{ op: "propExit", prop: "stopped" }]],
+  ]],
+  [R3, "wechatOutbound", [
+    ["postSendMessageItems", around("fetchImpl", WF, { skip: ["json"] })],
+    ["sendWeChatMessage", [bf("postSendMessageItems", WF), has(["pipelineBounded", WF])]],
+  ]],
+  [R3, "wechatMedia", [
+    [WF, [has(["isStopped", WI], ["enabled"])]], ["uploadOutboundMediaToCdn", around("fetchImpl", WF, { min: 2 })],
+  ]],
+  [R3, "proxyLocalRoutes", [
+    ...(["createLocalWriteAliveCheck", "assertLocalWriteAlive"] as const).map((m) =>
+      [m, [has(["check"], undefined, { min: 2, wire: "requireNotStopped" })]] as const),
+    ["handleLocalOnlyRoute", [has(["capture", WA])]],
+    ...([["memoryCommit", "handleLocalMemoryCommit", WA], ["piiLocal", "handleLocalPii", WA],
+      ["clonesManage", "handleClonesManageRoute", WA], ["clonesChat", "handleClonesChatRoute", WA],
+      ["computerLocal", "handleLocalComputerRoute", WA], ["mailLocal", "handleLocalMailRoute", [WA, WI]],
+      ["triggersLocal", "handleLocalTriggersRoute", WA]] as const)
+      .map(([c, t, p]) => [{ case: c, fn: "handleLocalOnlyRoute" }, [wr(t, p)]] as const),
+    [{ case: "localExternalSend", fn: "tryHandleLocalFirstRoute" }, [
+      wr("handleLocalMailExternalSend", [WA, WI]), wr("localExternalSend", WI),
+      af("resolveAndScanReferencedAttachments", WA, { u: ["localExternalSend"] }), af("localExternalSend", WA),
+    ]],
+    [{ case: "machineDiscoverModels", fn: "tryHandleLocalFirstRoute" }, [
+      af("readBoundedJsonBody", "assertLocalWriteAlive", { u: ["handleMachineDiscoverModels"] }),
+    ]],
+  ]],
+  [R3, "credentialProxy", [["startCredentialProxy", [
+    has(["capture"]), bf("forwardProxyRequest", "assertCloudWriteAlive"), wr("dispatchLocalInboxPull", WA),
+  ]]]],
+  [R4, "daemonWsHandlers", [
+    ["onDeliverImEvent", [
+      has(["capture"]), af("ensureBotRuntime", "checkImFence", { m: "throw", u: ["enrollAgent"] }),
+      af("enrollAgent", "checkImFence", { m: "throw", u: ["deliver"] }),
+    ]],
+    [{ cmd: "email:approve_send" }, [
+      has(["isValidBotPiiId", "isStopping", "capture", "check"]), bf("handleCommand", "check"),
+    ]],
+    [{ cmd: "pii:manage" }, [
+      has(["capture"]), af(LB, "check", { m: "call", u: ["manage"] }),
+      af(LB, "isStopping", { m: "call", u: ["manage"] }),
+    ]],
+    [{ cmd: "local_triggers:manage" }, [
+      has(["capture"]), af(LB, "wasDeletedSince", { m: "call", u: [TRG_OP] }),
+      af(LB, "check", { m: "call", u: [TRG_OP] }), af(LB, "isStopping", { m: "call", u: [TRG_OP] }),
+    ]],
+  ]],
+  ...([["clonesRuntime", "createClone", "launchCloneSession"],
+    ["clonesLifecycle", "recoverCloneInHost", "recoverClone"]] as const).map(([f, n, persist]): Group => [R5, f, [[n, [
+    has(undefined, ["clearEpochs"]), af("createOwnerDmThread", DM_DEL, { m: "call", u: [persist] }),
+    af("createOwnerDmThread", "resolveMainAgent", { m: "call", u: [persist] }), ct(persist, DM_DEL, "call"),
+  ]]]]),
+  [R5, "wsDoTelemetry", [["handleActivityFrame", [
+    bf(["notifyUserOwnedBotRuntime", "reconcileWakeTypingOnActivity", "recordBotModelObservation"], "isAborted"),
+    af("upgradePendingStaleClearForBot", "scheduleHeartbeatAlarm", { m: "call" }),
+  ]]]],
+  [R5, "wsDoReady", [["handleReadyFrame", [
+    bf("transitionMachineSessionEpoch", "isSupersededBeforeD1"),
+    bf("put", "abortIfOfflineSuperseded", { arg: "HANDLE_KEY" }),
+    bf("put", "isReadyEpochStillLive", { arg: "HANDLE_KEY", skip: ["abortIfOfflineSuperseded"] }),
+    af("put", "isForceClosed", { arg: "HANDLE_KEY" }), af("put", "delete", { m: "call", arg: "HANDLE_KEY" }),
+  ]]]],
+  [R5, "wsDoPresence", [["syncIdleMachineOwnedBotRuntime", [
+    { op: "propExit", prop: "pendingSyncMutationGen", after: "notifyUserOwnedBotRuntime",
+      before: "clearPendingStaleClearState" },
+  ]]]],
+]
+
+const scopeLabel = (s: ScopeSpec) =>
+  s === null ? "file" : typeof s === "string" ? s : "case" in s ? `${s.fn} case "${s.case}"` : s.cmd
+function runCheck(
+  out: Violation[], file: string, sf: ts.SourceFile, a: Aliases,
+  scope: ts.Node, rule: WriteFenceRule, lbl: string, c: Check,
 ): void {
-  if (!ok) out.push({ file: parsed.file, line: node ? lineOf(parsed.sf, node) : 1, rule, detail })
-}
-
-function findFn(sf: ts.SourceFile, name: string): ts.FunctionLikeDeclaration | null {
-  const direct = findFunctionByName(sf, name)
-  if (direct) return direct
-  let found: ts.FunctionLikeDeclaration | null = null
-  walkAst(sf, (node) => {
-    if (found) return false
-    if (ts.isMethodDeclaration(node) && propName(node.name) === name) {
-      found = node
-      return false
-    }
-    if (ts.isPropertyAssignment(node) && propName(node.name) === name) {
-      const init = unwrap(node.initializer)
-      if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) {
-        found = init
-        return false
-      }
-    }
-  })
-  return found
-}
-
-function requireFn(
-  out: WriteFenceViolation[],
-  parsed: ParsedFile,
-  name: string,
-  rule: WriteFenceRule,
-): ts.FunctionLikeDeclaration | null {
-  const fn = findFn(parsed.sf, name)
-  assertFence(out, Boolean(fn), parsed, null, rule, `Expected canonical fenced function "${name}"`)
-  return fn
-}
-
-function calls(
-  root: ts.Node,
-  names: readonly string[],
-  aliases: ReadonlyMap<string, string>,
-  excludeCatch = false,
-): ts.CallExpression[] {
-  if (!excludeCatch) return findCallNodes(root, new Set(names), aliases)
-  const target = new Set(names)
-  const found: ts.CallExpression[] = []
-  walkAst(root, (node) => {
-    if (ts.isCatchClause(node)) return false
-    if (ts.isCallExpression(node)) {
-      const name = canonicalCallee(node.expression, aliases)
-      if (name && target.has(name)) found.push(node)
-    }
-  })
-  return found.sort((a, b) => a.getStart() - b.getStart())
-}
-
-const hasBefore = (
-  root: ts.Node, names: readonly string[], pos: number, aliases: ReadonlyMap<string, string>,
-): boolean => calls(root, names, aliases).some((c) => c.getStart() < pos)
-
-const hasAfter = (
-  root: ts.Node, names: readonly string[], pos: number, aliases: ReadonlyMap<string, string>, excludeCatch = false,
-): boolean => calls(root, names, aliases, excludeCatch).some((c) => c.getStart() > pos)
-
-const hasBetween = (
-  root: ts.Node,
-  names: readonly string[],
-  minPos: number,
-  maxPos: number,
-  aliases: ReadonlyMap<string, string>,
-  excludeCatch = false,
-): boolean => calls(root, names, aliases, excludeCatch).some((c) => c.getStart() > minPos && c.getStart() < maxPos)
-
-const wiresArg = (call: ts.CallExpression | undefined, propOrIdent: string): boolean =>
-  Boolean(call?.arguments.some((arg) => {
-    const u = unwrap(arg)
-    if (ts.isIdentifier(u) && u.text === propOrIdent) return true
-    if (objectExprWiresProperty(u, propOrIdent)) return true
-    const m = memberAccess(u)
-    return Boolean(m && m.prop === propOrIdent)
-  }))
-
-function hasCatchCalling(root: ts.Node, names: readonly string[], aliases: ReadonlyMap<string, string>): boolean {
-  let ok = false
-  walkAst(root, (node) => {
-    if (ok) return false
-    if (ts.isCatchClause(node) && calls(node.block, names, aliases).length > 0) {
-      ok = true
-      return false
-    }
-  })
-  return ok
-}
-
-function hasNodeMatching(root: ts.Node, pred: (node: ts.Node) => boolean): boolean {
-  let ok = false
-  walkAst(root, (node) => {
-    if (ok) return false
-    if (pred(node)) {
-      ok = true
-      return false
-    }
-  })
-  return ok
-}
-
-function findCase(root: ts.Node, label: string): ts.CaseClause | null {
-  let found: ts.CaseClause | null = null
-  walkAst(root, (node) => {
-    if (found) return false
-    if (ts.isCaseClause(node) && strLit(node.expression) === label) {
-      found = node
-      return false
-    }
-  })
-  return found
-}
-
-function findOnCommand(sf: ts.SourceFile, cmdType: string): ts.FunctionLikeDeclaration | null {
-  let found: ts.FunctionLikeDeclaration | null = null
-  walkAst(sf, (node) => {
-    if (found || !ts.isCallExpression(node)) return
-    const m = memberAccess(node.expression)
-    if (!m || m.prop !== "onCommand" || !node.arguments[0]) return
-    const cb = unwrap(node.arguments[0])
-    if (!ts.isArrowFunction(cb) && !ts.isFunctionExpression(cb)) return
-    if (hasNodeMatching(cb.body, (n) => ts.isStringLiteral(n) && n.text === cmdType)) {
-      found = cb
-      return false
-    }
-  })
-  return found
-}
-
-function checkMailWriteFence(root: string, overrides: Overrides, out: WriteFenceViolation[]): void {
-  const rule: WriteFenceRule = "mail-write-fence"
-  const mail = loadParsed(root, WRITE_FENCE_TARGET_FILES.proxyLocalMail, overrides)
-  const a = mail.aliases
-
-  const mailFenceHelper = requireFn(out, mail, "checkMailOutboundFence", rule)
-  if (mailFenceHelper) {
-    const hasProp = (prop: string) =>
-      hasNodeMatching(mailFenceHelper, (n) => ts.isPropertyAccessExpression(n) && n.name.text === prop)
-    assertFence(
-      out,
-      calls(mailFenceHelper, ["assertWriteAlive"], a).length > 0 && hasProp("isStopped") && hasProp("enabled"),
-      mail, mailFenceHelper, rule,
-      "checkMailOutboundFence must enforce assertWriteAlive, connector.isStopped, and triggerConfig.enabled",
-    )
-  }
-
-  const prep = requireFn(out, mail, "prepareEmailOutbound", rule)
-  if (prep) {
-    const pii = calls(prep, ["enforceEmailPii"], a)[0]
-    assertFence(
-      out, Boolean(pii && hasAfter(prep, ["checkMailOutboundFence"], pii.getStart(), a)),
-      mail, prep, rule, "prepareEmailOutbound must run checkMailOutboundFence after enforceEmailPii",
-    )
-  }
-
-  const execSend = requireFn(out, mail, "executeEmailSend", rule)
-  if (execSend) {
-    const sd = calls(execSend, ["sendDirect"], a)[0]
-    assertFence(out, wiresArg(sd, "isWriteAlive"), mail, sd ?? execSend, rule,
-      "executeEmailSend must wire isWriteAlive into sendDirect")
-    assertFence(
-      out,
-      Boolean(sd && hasAfter(execSend, ["checkMailOutboundFence"], sd.getStart(), a, true)
-        && hasCatchCalling(execSend, ["checkMailOutboundFence"], a)),
-      mail, sd ?? execSend, rule,
-      "executeEmailSend must re-check checkMailOutboundFence after sendDirect (normal and catch)",
-    )
-    const digest = calls(execSend, ["computeEmailApprovalPayloadDigest"], a)[0]
-    const save = calls(execSend, ["saveApproval"], a)[0]
-    assertFence(
-      out,
-      Boolean(
-        digest && save && hasBetween(execSend, ["checkMailOutboundFence"], digest.getStart(), save.getStart(), a),
-      ),
-      mail, save ?? execSend, rule, "executeEmailSend must checkMailOutboundFence before saveApproval",
-    )
-    const card = calls(execSend, ["postOwnerApprovalCard", "sendOwnerApprovalCard"], a).at(-1)
-    assertFence(
-      out, Boolean(card && hasAfter(execSend, ["checkMailOutboundFence"], card.getStart(), a, true)),
-      mail, card ?? execSend, rule, "executeEmailSend must re-check checkMailOutboundFence after card delivery",
-    )
-  }
-
-  const approve = requireFn(out, mail, "executeEmailApproveSendCommand", rule)
-  if (approve) {
-    const claim = calls(approve, ["tryClaimApproval"], a)[0]
-    const verify = calls(approve, ["verifyApprovalForDecision"], a)[0]
-    const pii = calls(approve, ["enforceEmailPii"], a)[0]
-    const sd = calls(approve, ["sendDirect"], a)[0]
-    assertFence(out, Boolean(claim && hasBefore(approve, ["fenceFailure"], claim.getStart(), a)),
-      mail, claim ?? approve, rule, "executeEmailApproveSendCommand must fence before tryClaimApproval")
-    assertFence(
-      out, Boolean(verify && pii && hasBetween(approve, ["fenceFailure"], verify.getStart(), pii.getStart(), a)),
-      mail, verify ?? approve, rule, "executeEmailApproveSendCommand must fence after verifyApprovalForDecision",
-    )
-    assertFence(
-      out, Boolean(pii && sd && hasBetween(approve, ["fenceFailure"], pii.getStart(), sd.getStart(), a)),
-      mail, pii ?? approve, rule, "executeEmailApproveSendCommand must fence after enforceEmailPii",
-    )
-    assertFence(out, wiresArg(sd, "isWriteAlive"), mail, sd ?? approve, rule,
-      "executeEmailApproveSendCommand must wire isWriteAlive into sendDirect")
-    assertFence(
-      out,
-      Boolean(sd && hasAfter(approve, ["fenceFailure"], sd.getStart(), a, true)
-        && hasCatchCalling(approve, ["fenceFailure"], a)),
-      mail, sd ?? approve, rule, "executeEmailApproveSendCommand must fence after sendDirect (normal and catch)",
-    )
-  }
-
-  const route = requireFn(out, mail, "handleLocalMailRoute", rule)
-  if (route) {
-    const reads = calls(route, ["readBoundedJsonBody"], a)
-    assertFence(out, reads.length >= 2, mail, route, rule, "handleLocalMailRoute must read /drafts and /send bodies")
-    for (const r of reads) {
-      assertFence(out, hasAfter(route, ["assertWriteAlive"], r.getStart(), a, true),
-        mail, r, rule, "handleLocalMailRoute must assertWriteAlive after readBoundedJsonBody")
-    }
-    const draft = calls(route, ["createDraft"], a)[0]
-    assertFence(out, wiresArg(draft, "isWriteAlive"), mail, draft ?? route, rule,
-      "handleLocalMailRoute must wire isWriteAlive into createDraft")
-    assertFence(out, Boolean(draft && hasAfter(route, ["checkMailOutboundFence"], draft.getStart(), a, true)),
-      mail, draft ?? route, rule, "handleLocalMailRoute must checkMailOutboundFence after createDraft")
-  }
-
-  const gmail = loadParsed(root, WRITE_FENCE_TARGET_FILES.gmailConnector, overrides)
-  for (const [fnName, sink] of [["createDraft", "withImapSession"], ["sendDirect", "smtpClient"]] as const) {
-    const fn = requireFn(out, gmail, fnName, rule)
-    if (!fn) continue
-    const sinkCall = calls(fn, [sink], gmail.aliases)[0]
-    assertFence(
-      out,
-      Boolean(
-        sinkCall
-        && hasBefore(fn, ["isWriteAlive"], sinkCall.getStart(), gmail.aliases)
-        && wiresArg(sinkCall, "isWriteAlive"),
-      ),
-      gmail, fn, rule, `GmailConnector.${fnName} must check and wire isWriteAlive into ${sink}`,
-    )
-  }
-
-  for (const [relPath, methods] of [
-    [WRITE_FENCE_TARGET_FILES.smtpClient, ["command", "connectAndAuth", "sendMessage"]],
-    [WRITE_FENCE_TARGET_FILES.imapClient, ["connect", "sendCommand", "login", "appendDraft"]],
-  ] as const) {
-    const parsed = loadParsed(root, relPath, overrides)
-    assertFence(
-      out,
-      hasNodeMatching(parsed.sf, (n) => ts.isNewExpression(n) && ts.isIdentifier(unwrap(n.expression))
-        && (unwrap(n.expression) as ts.Identifier).text === "EmailSocketFence"),
-      parsed, null, rule, `${relPath} must instantiate EmailSocketFence`,
-    )
-    for (const m of methods) {
-      const fn = requireFn(out, parsed, m, rule)
-      if (!fn) continue
-      const asserts = calls(fn, ["assertAlive"], parsed.aliases)
-      assertFence(out, asserts.length > 0, parsed, fn, rule, `${m} must call this.fence.assertAlive`)
-      for (const w of calls(fn, ["write"], parsed.aliases)) {
-        assertFence(out, asserts.some((c) => c.getStart() < w.getStart()),
-          parsed, w, rule, `${m} socket.write must be preceded by assertAlive`)
-      }
-    }
-  }
-}
-
-function checkRemoteComputerWriteFence(root: string, overrides: Overrides, out: WriteFenceViolation[]): void {
-  const rule: WriteFenceRule = "remote-computer-write-fence"
-  const comp = loadParsed(root, WRITE_FENCE_TARGET_FILES.proxyLocalComputer, overrides)
-  const a = comp.aliases
-
-  const transfer = requireFn(out, comp, "handleRemoteBinaryTransfer", rule)
-  if (transfer) {
-    let pullBlock: ts.Statement | null = null
-    walkAst(transfer, (node) => {
-      if (pullBlock) return false
-      if (
-        ts.isIfStatement(node)
-        && ts.isBinaryExpression(unwrap(node.expression))
-        && strLit((unwrap(node.expression) as ts.BinaryExpression).right) === "pull"
-      ) {
-        pullBlock = node.thenStatement
-        return false
-      }
+  const fail = (node: ts.Node | null, detail: string) =>
+    out.push({ file, line: node ? lineOf(sf, node) : 1, rule, detail: `${lbl}: ${detail}` })
+  if (c.op === "new") {
+    if (!findFirst(scope, (n) => ts.isNewExpression(n) && ts.isIdentifier(unwrap(n.expression))
+      && (unwrap(n.expression) as ts.Identifier).text === c.cls)) fail(null, `missing new ${c.cls}()`)
+  } else if (c.op === "propExit") {
+    const lo = c.after ? (calls(scope, [c.after], a)[0]?.getStart() ?? Infinity) : -1
+    const hi = c.before ? (calls(scope, [c.before], a)[0]?.getStart() ?? Infinity) : Infinity
+    const ok = findFirst(scope, (n) => ts.isIfStatement(n) && n.getStart() > lo && n.getStart() < hi
+      && stmtAlwaysExits(n.thenStatement) && hasProp(n.expression, c.prop))
+    if (!ok) fail(scope, `missing if-exit on .${c.prop}`)
+  } else if (c.op === "has") {
+    const cOk = (c.c ?? []).every((k) => {
+      const h = calls(scope, [k], a)
+      return h.length >= (c.min ?? 1) && (!c.wire || h.some((x) => wiresArg(x, c.wire!)))
     })
-    for (const op of [
-      "requestTransferTicket", "sendTunnelRpc", "downloadAndOpenBlob",
-      "readBinaryFileForTransfer", "sealAndUploadBlob", "atomicWriteBinaryFile",
-    ]) {
-      const opCalls = calls(transfer, [op], a)
-      assertFence(out, opCalls.length > 0, comp, transfer, rule, `handleRemoteBinaryTransfer expected ${op}`)
-      for (const c of opCalls) {
-        const scope: ts.Node = pullBlock && c.getStart() < (pullBlock as ts.Node).end ? pullBlock : transfer
-        assertFence(
-          out,
-          hasAfter(scope, ["isFenced", "fencePull"], c.getStart(), a, true),
-          comp, c, rule, `handleRemoteBinaryTransfer must re-check isFenced/fencePull after ${op}`,
-        )
+    if (!cOk || !(c.p ?? []).every((k) => hasProp(scope, k))) fail(scope, `missing ${(c.c ?? c.p ?? []).join("/")}`)
+  } else if (c.op === "wires") {
+    const hits = calls(scope, c.t, a)
+    if (hits.length === 0) fail(scope, `missing call ${c.t.join("/")}`)
+    for (const h of hits) {
+      if ((c.minArgs && h.arguments.length < c.minArgs) || !c.p.every((k) => wiresArg(h, k))) {
+        fail(h, `${c.t.join("/")} must wire ${c.p.join("/") || `${c.minArgs} args`}`)
       }
     }
-    const atomicWrite = calls(transfer, ["atomicWriteBinaryFile"], a)[0]
-    assertFence(
-      out,
-      Boolean(atomicWrite && hasBefore(pullBlock ?? transfer, ["isFenced", "fencePull"], atomicWrite.getStart(), a)),
-      comp, atomicWrite ?? transfer, rule, "handleRemoteBinaryTransfer must fence before atomicWriteBinaryFile",
-    )
-    const upload = calls(transfer, ["sealAndUploadBlob"], a)[0]
-    const pushRpc = calls(transfer, ["sendTunnelRpc"], a).find((c) => upload && c.getStart() > upload.getStart())
-    assertFence(
-      out,
-      Boolean(
-        upload && pushRpc
-        && hasBetween(transfer, ["cleanupPushBlob"], upload.getStart(), pushRpc.getStart(), a, true),
-      ),
-      comp, upload ?? transfer, rule,
-      "handleRemoteBinaryTransfer must call cleanupPushBlob on fence before sendTunnelRpc",
-    )
-  }
-
-  const route = requireFn(out, comp, "handleLocalComputerRoute", rule)
-  if (route) {
-    const postFencedOps = [
-      "readBoundedRawBody", "checkTextsForPii", "requestTransferTicket", "sendTunnelRpc", "scanLocalPiiResponse",
-    ]
-    for (const op of postFencedOps) {
-      const c = calls(route, [op], a)[0]
-      assertFence(out, Boolean(c && hasAfter(route, ["isFenced"], c.getStart(), a, true)),
-        comp, c ?? route, rule, `handleLocalComputerRoute must check isFenced after ${op}`)
+  } else if (c.op === "catch") {
+    const hits = calls(scope, c.t, a)
+    if (hits.length === 0 || !hits.every((h) => enclosingCatch(h, c.f, a, c.m))) {
+      fail(hits[0] ?? scope, `missing ${c.f.join("/")} in ${c.t.join("/")} catch`)
     }
-    for (const sink of ["handleRemoteBinaryTransfer", "materializeRemoteScreenshotsAsync"]) {
-      const c = calls(route, [sink], a)[0]
-      assertFence(out, wiresArg(c, "assertWriteAlive"), comp, c ?? route, rule,
-        `handleLocalComputerRoute must wire assertWriteAlive into ${sink}`)
-    }
-  }
-}
-
-function checkImWechatAndProxyFence(root: string, overrides: Overrides, out: WriteFenceViolation[]): void {
-  const rule: WriteFenceRule = "im-wechat-outbound-fence"
-  const imMgr = loadParsed(root, WRITE_FENCE_TARGET_FILES.imConnectorManager, overrides)
-  const extReply = requireFn(out, imMgr, "sendExternalReply", rule)
-  if (extReply) {
-    const send = calls(extReply, ["sendMessage"], imMgr.aliases)[0]
-    assertFence(
-      out,
-      Boolean(send && hasBefore(extReply, ["isAlive"], send.getStart(), imMgr.aliases)
-        && hasAfter(extReply, ["isAlive"], send.getStart(), imMgr.aliases) && send.arguments.length >= 4),
-      imMgr, send ?? extReply, rule,
-      "sendExternalReply must check isAlive before & after adapter.sendMessage and forward opts",
-    )
-  }
-  const repEmail = requireFn(out, imMgr, "reportEmailOutboundDelivery", rule)
-  if (repEmail) {
-    assertFence(out, hasNodeMatching(repEmail, (n) => ts.isPropertyAccessExpression(n) && n.name.text === "stopped"),
-      imMgr, repEmail, rule, "reportEmailOutboundDelivery must bail out when this.stopped")
-  }
-
-  const wxOut = loadParsed(root, WRITE_FENCE_TARGET_FILES.wechatOutbound, overrides)
-  const postItems = requireFn(out, wxOut, "postSendMessageItems", rule)
-  if (postItems) {
-    const f = calls(postItems, ["fetchImpl"], wxOut.aliases)[0]
-    assertFence(
-      out,
-      Boolean(f && hasBefore(postItems, ["checkWeChatOutboundAlive"], f.getStart(), wxOut.aliases)
-        && hasAfter(postItems, ["checkWeChatOutboundAlive"], f.getStart(), wxOut.aliases, true)
-        && hasCatchCalling(postItems, ["checkWeChatOutboundAlive"], wxOut.aliases)),
-      wxOut, f ?? postItems, rule,
-      "postSendMessageItems must call checkWeChatOutboundAlive before/after fetch and in catch",
-    )
-  }
-  const sendWx = requireFn(out, wxOut, "sendWeChatMessage", rule)
-  if (sendWx) {
-    const post = calls(sendWx, ["postSendMessageItems"], wxOut.aliases)[0]
-    const pipe = calls(sendWx, ["pipelineBounded"], wxOut.aliases)[0]
-    assertFence(out, Boolean(post && hasBefore(sendWx, ["checkWeChatOutboundAlive"], post.getStart(), wxOut.aliases)),
-      wxOut, post ?? sendWx, rule, "sendWeChatMessage must checkWeChatOutboundAlive before postSendMessageItems")
-    assertFence(out, Boolean(pipe && calls(pipe, ["checkWeChatOutboundAlive"], wxOut.aliases).length > 0),
-      wxOut, pipe ?? sendWx, rule, "sendWeChatMessage must checkWeChatOutboundAlive in attachment pipeline")
-  }
-
-  const wxMedia = loadParsed(root, WRITE_FENCE_TARGET_FILES.wechatMedia, overrides)
-  const wxFenceHelper = requireFn(out, wxMedia, "checkWeChatOutboundAlive", rule)
-  if (wxFenceHelper) {
-    const hasEnabled = hasNodeMatching(
-      wxFenceHelper,
-      (n) => ts.isPropertyAccessExpression(n) && n.name.text === "enabled",
-    )
-    assertFence(
-      out,
-      calls(wxFenceHelper, ["isStopped"], wxMedia.aliases).length > 0
-        && calls(wxFenceHelper, ["isWriteAlive"], wxMedia.aliases).length > 0
-        && hasEnabled,
-      wxMedia, wxFenceHelper, rule,
-      "checkWeChatOutboundAlive must enforce isStopped, isWriteAlive, and trigger enabled",
-    )
-  }
-  const upload = requireFn(out, wxMedia, "uploadOutboundMediaToCdn", rule)
-  if (upload) {
-    const fetches = calls(upload, ["fetchImpl"], wxMedia.aliases)
-    assertFence(
-      out,
-      fetches.length > 0 && hasBefore(upload, ["checkWeChatOutboundAlive"], fetches[0]!.getStart(), wxMedia.aliases),
-      wxMedia, upload, rule, "uploadOutboundMediaToCdn must checkWeChatOutboundAlive before first fetch",
-    )
-    for (const f of fetches) {
-      assertFence(out, hasAfter(upload, ["checkWeChatOutboundAlive"], f.getStart(), wxMedia.aliases, true),
-        wxMedia, f, rule, "uploadOutboundMediaToCdn must checkWeChatOutboundAlive after each fetch")
-    }
-    assertFence(out, hasCatchCalling(upload, ["checkWeChatOutboundAlive"], wxMedia.aliases),
-      wxMedia, upload, rule, "uploadOutboundMediaToCdn must checkWeChatOutboundAlive in catch")
-  }
-
-  const routes = loadParsed(root, WRITE_FENCE_TARGET_FILES.proxyLocalRoutes, overrides)
-  for (const helperName of ["createLocalWriteAliveCheck", "assertLocalWriteAlive"] as const) {
-    const helperFn = requireFn(out, routes, helperName, rule)
-    if (!helperFn) continue
-    const checkCalls = calls(helperFn, ["check"], routes.aliases)
-    assertFence(
-      out,
-      checkCalls.length >= 2 && checkCalls.some((c) => wiresArg(c, "requireNotStopped")),
-      routes, helperFn, rule,
-      `${helperName} must re-check broker and botWriteFence with requireNotStopped`,
-    )
-  }
-  const localOnly = requireFn(out, routes, "handleLocalOnlyRoute", rule)
-  if (localOnly) {
-    const cap = calls(localOnly, ["capture"], routes.aliases)[0]
-    assertFence(out, Boolean(cap && hasAfter(localOnly, ["assertWriteAlive"], cap.getStart(), routes.aliases)),
-      routes, localOnly, rule, "handleLocalOnlyRoute must capture botWriteFence and assertWriteAlive")
-    for (const [label, fnName, needLive] of [
-      ["memoryCommit", "handleLocalMemoryCommit", false], ["piiLocal", "handleLocalPii", false],
-      ["clonesManage", "handleClonesManageRoute", false], ["clonesChat", "handleClonesChatRoute", false],
-      ["computerLocal", "handleLocalComputerRoute", false], ["mailLocal", "handleLocalMailRoute", true],
-      ["triggersLocal", "handleLocalTriggersRoute", false],
-    ] as const) {
-      const clause = findCase(localOnly, label)
-      const c = clause ? calls(clause, [fnName], routes.aliases)[0] : undefined
-      assertFence(out, wiresArg(c, "assertWriteAlive"), routes, c ?? clause ?? localOnly, rule,
-        `handleLocalOnlyRoute case "${label}" must wire assertWriteAlive into ${fnName}`)
-      if (needLive) {
-        assertFence(out, wiresArg(c, "isWriteAlive"), routes, c ?? localOnly, rule,
-          `handleLocalOnlyRoute case "${label}" must wire isWriteAlive`)
+  } else {
+    const hits = calls(scope, c.a, a, false, c.arg)
+    if (hits.length < (c.min ?? 1)) fail(scope, `expected >=${c.min ?? 1} ${c.a.join("/")}`)
+    for (const h of hits) {
+      if (!hasAdjacentFence(h, c.op, c.f, a, c.m, c)) {
+        fail(h, `missing ${c.f.join("/")} ${c.op} ${c.a.join("/")}${c.arg ? `(${c.arg})` : ""}`)
       }
     }
   }
-
-  const localFirst = requireFn(out, routes, "tryHandleLocalFirstRoute", rule)
-  if (localFirst) {
-    const extCase = findCase(localFirst, "localExternalSend")
-    assertFence(out, Boolean(extCase), routes, localFirst, rule, 'tryHandleLocalFirstRoute missing "localExternalSend"')
-    if (extCase) {
-      const mailSend = calls(extCase, ["handleLocalMailExternalSend"], routes.aliases)[0]
-      const wxSend = calls(extCase, ["localExternalSend"], routes.aliases)[0]
-      const resolveAtt = calls(extCase, ["resolveAndScanReferencedAttachments"], routes.aliases)[0]
-      assertFence(out, wiresArg(mailSend, "assertWriteAlive") && wiresArg(mailSend, "isWriteAlive"),
-        routes, mailSend ?? extCase, rule, "localExternalSend must wire write fences into handleLocalMailExternalSend")
-      assertFence(
-        out,
-        Boolean(
-          wiresArg(wxSend, "isWriteAlive")
-          && wxSend
-          && hasAfter(extCase, ["assertWriteAlive"], wxSend.getStart(), routes.aliases, true),
-        ),
-        routes, wxSend ?? extCase, rule, "localExternalSend must wire isWriteAlive and re-check assertWriteAlive",
-      )
-      assertFence(
-        out,
-        Boolean(
-          resolveAtt && wxSend
-          && hasBetween(extCase, ["assertWriteAlive"], resolveAtt.getStart(), wxSend.getStart(), routes.aliases),
-        ),
-        routes, resolveAtt ?? extCase, rule, "localExternalSend must assertWriteAlive after attachment resolution",
-      )
-    }
-    const discCase = findCase(localFirst, "machineDiscoverModels")
-    if (discCase) {
-      const rb = calls(discCase, ["readBoundedJsonBody"], routes.aliases)[0]
-      const dc = calls(discCase, ["handleMachineDiscoverModels"], routes.aliases)[0]
-      assertFence(
-        out,
-        Boolean(
-          rb && dc && hasBetween(discCase, ["assertLocalWriteAlive"], rb.getStart(), dc.getStart(), routes.aliases),
-        ),
-        routes, discCase, rule, "machineDiscoverModels must assertLocalWriteAlive after readBoundedJsonBody",
-      )
+}
+export function scanWriteFenceViolations(root: string, overrides?: Readonly<Record<string, string>>): Violation[] {
+  const out: Violation[] = []
+  for (const [rule, fileKey, entries] of GROUPS) {
+    const rel = F[fileKey]
+    const src = overrides && Object.hasOwn(overrides, rel) ? overrides[rel]! : readFileSync(resolve(root, rel), "utf8")
+    const sf = ts.createSourceFile(rel, src, ts.ScriptTarget.Latest, true, scriptKindFor(rel))
+    const aliases = collectImportAliases(sf)
+    for (const [spec, checks] of entries) {
+      const lbl = scopeLabel(spec), scope = findScope(sf, spec)
+      if (!scope) {
+        out.push({ file: rel, line: 1, rule, detail: `Missing canonical fenced scope ${lbl}` })
+        continue
+      }
+      for (const check of checks) runCheck(out, rel, sf, aliases, scope, rule, lbl, check)
     }
   }
-
-  const proxy = loadParsed(root, WRITE_FENCE_TARGET_FILES.credentialProxy, overrides)
-  const startProxy = requireFn(out, proxy, "startCredentialProxy", rule)
-  if (startProxy) {
-    const fwd = calls(startProxy, ["forwardProxyRequest"], proxy.aliases)[0]
-    assertFence(
-      out,
-      Boolean(fwd && calls(startProxy, ["capture"], proxy.aliases).length > 0
-        && hasBefore(startProxy, ["assertCloudWriteAlive"], fwd.getStart(), proxy.aliases)),
-      proxy, fwd ?? startProxy, rule,
-      "startCredentialProxy must capture botWriteFence and assertCloudWriteAlive before forwardProxyRequest",
-    )
-    for (const pull of calls(startProxy, ["dispatchLocalInboxPull"], proxy.aliases)) {
-      assertFence(out, wiresArg(pull, "assertWriteAlive"), proxy, pull, rule,
-        "startCredentialProxy must wire assertWriteAlive into dispatchLocalInboxPull")
-    }
-  }
-}
-
-function checkDaemonWsHandlerFence(root: string, overrides: Overrides, out: WriteFenceViolation[]): void {
-  const rule: WriteFenceRule = "daemon-ws-handler-fence"
-  const ws = loadParsed(root, WRITE_FENCE_TARGET_FILES.daemonWsHandlers, overrides)
-  const a = ws.aliases
-
-  const onDeliver = requireFn(out, ws, "onDeliverImEvent", rule)
-  if (onDeliver) {
-    const ensure = calls(onDeliver, ["ensureBotRuntime"], a)[0]
-    const enroll = calls(onDeliver, ["enrollAgent"], a)[0]
-    const deliver = calls(onDeliver, ["deliver"], a)[0]
-    assertFence(out, Boolean(ensure && hasBefore(onDeliver, ["capture"], ensure.getStart(), a)),
-      ws, ensure ?? onDeliver, rule, "onDeliverImEvent must capture writeFence before ensureBotRuntime")
-    assertFence(
-      out,
-      Boolean(ensure && enroll && hasBetween(onDeliver, ["checkImFence"], ensure.getStart(), enroll.getStart(), a)),
-      ws, ensure ?? onDeliver, rule, "onDeliverImEvent must checkImFence after ensureBotRuntime",
-    )
-    assertFence(
-      out,
-      Boolean(enroll && deliver && hasBetween(onDeliver, ["checkImFence"], enroll.getStart(), deliver.getStart(), a)),
-      ws, enroll ?? onDeliver, rule, "onDeliverImEvent must checkImFence after enrollAgent before deliver",
-    )
-  }
-
-  const imCmd = findOnCommand(ws.sf, "email:approve_send")
-  assertFence(out, Boolean(imCmd), ws, null, rule, 'Missing onCommand handler for "email:approve_send"')
-  if (imCmd) {
-    const hc = calls(imCmd, ["handleCommand"], a)[0]
-    assertFence(
-      out,
-      Boolean(
-        hc && hasBefore(imCmd, ["isValidBotPiiId"], hc.getStart(), a)
-        && hasBefore(imCmd, ["isStopping"], hc.getStart(), a)
-        && hasBefore(imCmd, ["capture"], hc.getStart(), a)
-        && hasBefore(imCmd, ["check"], hc.getStart(), a),
-      ),
-      ws, hc ?? imCmd, rule, "IM/email handler must validate botId, isStopping, and writeFence before handleCommand",
-    )
-  }
-
-  const piiCmd = findOnCommand(ws.sf, "pii:manage")
-  assertFence(out, Boolean(piiCmd), ws, null, rule, 'Missing onCommand handler for "pii:manage"')
-  if (piiCmd) {
-    const list = calls(piiCmd, ["listMyBotsHttp"], a)[0]
-    const manage = calls(piiCmd, ["manage"], a)[0]
-    assertFence(
-      out,
-      Boolean(list && manage && hasBefore(piiCmd, ["capture"], list.getStart(), a)
-        && hasBetween(piiCmd, ["check"], list.getStart(), manage.getStart(), a)
-        && hasBetween(piiCmd, ["isStopping"], list.getStart(), manage.getStart(), a)),
-      ws, manage ?? piiCmd, rule, "pii:manage must fence across listMyBotsHttp before localPiiStore.manage",
-    )
-  }
-
-  const trigCmd = findOnCommand(ws.sf, "local_triggers:manage")
-  assertFence(out, Boolean(trigCmd), ws, null, rule, 'Missing onCommand handler for "local_triggers:manage"')
-  if (trigCmd) {
-    const list = calls(trigCmd, ["listMyBotsHttp"], a)[0]
-    const execOp = calls(trigCmd, ["executeLocalTriggersOperation"], a)[0]
-    assertFence(
-      out,
-      Boolean(list && execOp && hasBefore(trigCmd, ["capture"], list.getStart(), a)
-        && hasBetween(trigCmd, ["wasDeletedSince"], list.getStart(), execOp.getStart(), a)
-        && hasBetween(trigCmd, ["check"], list.getStart(), execOp.getStart(), a)
-        && hasBetween(trigCmd, ["isStopping"], list.getStart(), execOp.getStart(), a)),
-      ws, execOp ?? trigCmd, rule,
-      "local_triggers:manage must fence across listMyBotsHttp (wasDeletedSince + check + isStopping)",
-    )
-  }
-}
-
-function checkCloneAndWsDoFence(root: string, overrides: Overrides, out: WriteFenceViolation[]): void {
-  const rule: WriteFenceRule = "clone-and-wsdo-write-fence"
-
-  for (const [relPath, fnName, persistCall] of [
-    [WRITE_FENCE_TARGET_FILES.clonesRuntime, "createClone", "launchCloneSession"],
-    [WRITE_FENCE_TARGET_FILES.clonesLifecycle, "recoverCloneInHost", "recoverClone"],
-  ] as const) {
-    const parsed = loadParsed(root, relPath, overrides)
-    const fn = requireFn(out, parsed, fnName, rule)
-    if (!fn) continue
-    const dm = calls(fn, ["createOwnerDmThread"], parsed.aliases)[0]
-    const persist = calls(fn, [persistCall], parsed.aliases)[0]
-    assertFence(
-      out,
-      Boolean(dm && persist
-        && hasNodeMatching(fn, (n) => ts.isPropertyAccessExpression(n) && n.name.text === "clearEpochs")
-        && hasBetween(fn, ["addPendingOwnerDmDelete"], dm.getStart(), persist.getStart(), parsed.aliases)
-        && hasBetween(fn, ["resolveMainAgent"], dm.getStart(), persist.getStart(), parsed.aliases)
-        && hasCatchCalling(fn, ["addPendingOwnerDmDelete"], parsed.aliases)),
-      parsed, dm ?? fn, rule,
-      `${fnName} must re-check clearEpochs/resolveMainAgent and roll back owner DM via addPendingOwnerDmDelete`,
-    )
-  }
-
-  const telemetry = loadParsed(root, WRITE_FENCE_TARGET_FILES.wsDoTelemetry, overrides)
-  const actFn = requireFn(out, telemetry, "handleActivityFrame", rule)
-  if (actFn) {
-    const a = telemetry.aliases
-    const notify = calls(actFn, ["notifyUserOwnedBotRuntime"], a)[0]
-    const reconcile = calls(actFn, ["reconcileWakeTypingOnActivity"], a)[0]
-    const model = calls(actFn, ["recordBotModelObservation"], a)[0]
-    const upgrade = calls(actFn, ["upgradePendingStaleClearForBot"], a)[0]
-    assertFence(
-      out,
-      Boolean(notify && reconcile && model
-        && hasBefore(actFn, ["isAborted"], notify.getStart(), a)
-        && hasBefore(actFn, ["isAborted"], reconcile.getStart(), a)
-        && hasBefore(actFn, ["isAborted"], model.getStart(), a)),
-      telemetry, actFn, rule, "handleActivityFrame must gate runtime/typing/model writes with isAborted()",
-    )
-    assertFence(
-      out, Boolean(upgrade && hasAfter(actFn, ["scheduleHeartbeatAlarm"], upgrade.getStart(), a, true)),
-      telemetry, actFn, rule, "handleActivityFrame must call scheduleHeartbeatAlarm after stale-clear upgrade",
-    )
-  }
-
-  const ready = loadParsed(root, WRITE_FENCE_TARGET_FILES.wsDoReady, overrides)
-  const readyFn = requireFn(out, ready, "handleReadyFrame", rule)
-  if (readyFn) {
-    const a = ready.aliases
-    const trans = calls(readyFn, ["transitionMachineSessionEpoch"], a)[0]
-    assertFence(out, Boolean(trans && hasBefore(readyFn, ["isSupersededBeforeD1"], trans.getStart(), a)),
-      ready, trans ?? readyFn, rule, "handleReadyFrame must check isSupersededBeforeD1 before session transition")
-    const isHandleKeyCall = (c: ts.CallExpression) =>
-      c.arguments.some((arg) => ts.isIdentifier(unwrap(arg)) && (unwrap(arg) as ts.Identifier).text === "HANDLE_KEY")
-    const put = calls(readyFn, ["put"], a).find(isHandleKeyCall)
-    const del = calls(readyFn, ["delete"], a).find(isHandleKeyCall)
-    assertFence(
-      out,
-      Boolean(put && del && del.getStart() > put.getStart()
-        && hasBefore(readyFn, ["isReadyEpochStillLive"], put.getStart(), a)
-        && hasBefore(readyFn, ["abortIfOfflineSuperseded"], put.getStart(), a)
-        && hasBetween(readyFn, ["isForceClosed"], put.getStart(), del.getStart(), a)),
-      ready, put ?? readyFn, rule,
-      "handleReadyFrame must fence HANDLE_KEY storage.put and roll back via storage.delete(HANDLE_KEY) on force-close",
-    )
-  }
-
-  const presence = loadParsed(root, WRITE_FENCE_TARGET_FILES.wsDoPresence, overrides)
-  const syncIdle = requireFn(out, presence, "syncIdleMachineOwnedBotRuntime", rule)
-  if (syncIdle) {
-    const notify = calls(syncIdle, ["notifyUserOwnedBotRuntime"], presence.aliases)[0]
-    const clearStale = calls(syncIdle, ["clearPendingStaleClearState"], presence.aliases)[0]
-    const genPos: number[] = []
-    walkAst(syncIdle, (n) => {
-      if (ts.isPropertyAccessExpression(n) && n.name.text === "pendingSyncMutationGen") genPos.push(n.getStart())
-    })
-    assertFence(
-      out,
-      Boolean(notify && clearStale && genPos.some((p) => p < notify.getStart())
-        && genPos.some((p) => p > notify.getStart() && p < clearStale.getStart())),
-      presence, syncIdle, rule,
-      "syncIdleMachineOwnedBotRuntime must guard clearPendingStaleClearState with pendingSyncMutationGen",
-    )
-  }
-}
-
-export function scanWriteFenceViolations(root: string, sourceOverrides?: Overrides): WriteFenceViolation[] {
-  const violations: WriteFenceViolation[] = []
-  checkMailWriteFence(root, sourceOverrides, violations)
-  checkRemoteComputerWriteFence(root, sourceOverrides, violations)
-  checkImWechatAndProxyFence(root, sourceOverrides, violations)
-  checkDaemonWsHandlerFence(root, sourceOverrides, violations)
-  checkCloneAndWsDoFence(root, sourceOverrides, violations)
-  return violations
+  return out
 }

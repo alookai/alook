@@ -666,6 +666,16 @@ jobs:
       - name: Fetch latest live release tag for migration contracts
         run: |
           set -euo pipefail
+          need_tag=$(node -e '
+            const fs = require("node:fs");
+            const p = fs.existsSync(".ci/execution-plan.json")
+              ? JSON.parse(fs.readFileSync(".ci/execution-plan.json", "utf8")) : null;
+            const list = [...(p?.suites?.ci_contracts ?? []), ...(p?.suites?.smoke ?? [])];
+            const ok = !p || p.execution_mode === "full"
+              || list.some((f) => f.includes("d1-destructive-migration-contract"));
+            process.stdout.write(ok ? "1" : "0");
+          ')
+          if [[ "$need_tag" != "1" ]]; then exit 0; fi
           latest_tag=$(git ls-remote --tags --refs origin 'refs/tags/v[0-9]*.[0-9]*.*' \
             | awk '$2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/ { sub("^refs/tags/", "", $2); print $2 }' \
             | sort -V | tail -n 1)

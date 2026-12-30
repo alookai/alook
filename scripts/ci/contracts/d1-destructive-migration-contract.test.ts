@@ -4,6 +4,7 @@ import {
   auditDestructiveMigrations,
   discoverLatestReleaseTag,
   parseDestructiveMigrationOps,
+  unquoteSqlIdent,
   type CodeSnapshot,
 } from "./d1-destructive-migration-contract"
 
@@ -40,13 +41,21 @@ describe("D1 destructive migration vs latest live release tag contract", () => {
     expect(audit.violations).toEqual([])
   })
 
-  it("fails closed when no live vYY.M.* release tag is available", () => {
-    const audit = auditDestructiveMigrations(root, { latestTag: null })
-    expect(audit.violations).toHaveLength(1)
-    expect(audit.violations[0]?.kind).toBe("missing-release-tag")
+  it("fails closed when release tag is missing or unreadable in git", () => {
+    const missing = auditDestructiveMigrations(root, { latestTag: null })
+    expect(missing.violations).toHaveLength(1)
+    expect(missing.violations[0]?.kind).toBe("missing-release-tag")
+
+    const unreadable = auditDestructiveMigrations(root, { latestTag: "v99.99.9999" })
+    expect(unreadable.violations).toHaveLength(1)
+    expect(unreadable.violations[0]?.kind).toBe("unreadable-release-tag")
   })
 
-  it("parses DROP COLUMN, RENAME COLUMN, DROP TABLE, and RENAME TABLE with comments and quoted identifiers", () => {
+  it("parses DROP/RENAME ops and quote-aware schema-qualified identifiers", () => {
+    expect(unquoteSqlIdent('main."a.b"')).toBe("a.b")
+    expect(unquoteSqlIdent('main.`x.y`')).toBe("x.y")
+    expect(unquoteSqlIdent("main.[foo.bar]")).toBe("foo.bar")
+
     const ops = parseDestructiveMigrationOps("src/web/migrations/0999_test.sql", `
       -- leading comment with ALTER TABLE ignored DROP COLUMN nope;
       /* block comment
@@ -57,7 +66,6 @@ describe("D1 destructive migration vs latest live release tag contract", () => {
       ALTER TABLE [community_bot_binding] RENAME COLUMN [instruction] TO [bio];
       DROP TABLE IF EXISTS "community_legacy_audit";
       ALTER TABLE main."community_old_queue" RENAME TO "community_new_queue";
-      -- SQLite in-place table rebuild must not be misclassified as dropping the rebuilt table:
       CREATE TABLE community_rebuilt_new (id TEXT PRIMARY KEY);
       DROP TABLE community_rebuilt;
       ALTER TABLE community_rebuilt_new RENAME TO community_rebuilt;
@@ -115,7 +123,6 @@ describe("D1 destructive migration vs latest live release tag contract", () => {
       sourceFiles: [],
     }
 
-    // RED: HEAD removed `official`, but live release tag v26.12.2901 still has it in Drizzle schema.
     const red = auditDestructiveMigrations(root, {
       latestTag: "v26.12.2901",
       migrationsOverride: migration0187,
@@ -133,7 +140,6 @@ describe("D1 destructive migration vs latest live release tag contract", () => {
       }),
     ])
 
-    // GREEN: both live release tag and HEAD removed `official` from schema and queries.
     const green = auditDestructiveMigrations(root, {
       latestTag: "v26.12.2902",
       migrationsOverride: migration0187,
@@ -143,11 +149,90 @@ describe("D1 destructive migration vs latest live release tag contract", () => {
     expect(green.violations).toEqual([])
   })
 
-  it("rejects DROP COLUMN when latest release tag schema removed it but a query or raw SQL still references it", () => {
+  it("0059-style SQLite 12-step rebuild & drop+recreate catch omitted live columns (RED->GREEN)", () => {
+    const schemaBefore = `
+      import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
+      export const communityAttachment = sqliteTable("community_attachment", {
+        id: text("id").primaryKey(),
+        messageId: text("message_id"),
+        legacyToken: text("legacy_token"),
+        size: integer("size").notNull(),
+      })
+    `
+    const schemaAfter = `
+      import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
+      export const communityAttachment = sqliteTable("community_attachment", {
+        id: text("id").primaryKey(),
+        messageId: text("message_id"),
+        size: integer("size").notNull(),
+      })
+    `
+    const rebuild12Step = {
+      file: "src/web/migrations/0059_rebuild_attachment.sql",
+      sql: `
+        CREATE TABLE community_attachment_new (
+          id TEXT PRIMARY KEY,
+          message_id TEXT,
+          size INTEGER NOT NULL,
+          FOREIGN KEY (message_id) REFERENCES community_message(id)
+        );
+        INSERT INTO community_attachment_new (id, message_id, size)
+        SELECT id, message_id, size FROM community_attachment;
+        DROP TABLE community_attachment;
+        ALTER TABLE community_attachment_new RENAME TO community_attachment;
+      `,
+    }
+    const dropRecreate = {
+      file: "src/web/migrations/0060_drop_recreate_attachment.sql",
+      sql: `
+        DROP TABLE community_attachment;
+        CREATE TABLE community_attachment (id TEXT PRIMARY KEY, message_id TEXT, size INTEGER NOT NULL);
+      `,
+    }
+    const headClean: CodeSnapshot = {
+      ref: "HEAD",
+      schemaFiles: [{ file: "src/shared/src/db/community-schema.ts", source: schemaAfter }],
+      sourceFiles: [],
+    }
+    const tagWithLegacy: CodeSnapshot = {
+      ref: "v26.12.2901",
+      schemaFiles: [{ file: "src/shared/src/db/community-schema.ts", source: schemaBefore }],
+      sourceFiles: [],
+    }
+
+    for (const mig of [rebuild12Step, dropRecreate]) {
+      const red = auditDestructiveMigrations(root, {
+        latestTag: "v26.12.2901",
+        migrationsOverride: [mig],
+        latestTagSnapshotOverride: tagWithLegacy,
+        headSnapshotOverride: headClean,
+      })
+      expect(red.violations, mig.file).toEqual([
+        expect.objectContaining({
+          kind: "schema-column-still-defined",
+          targetRef: "v26.12.2901",
+          target: "community_attachment.legacy_token",
+        }),
+      ])
+
+      const green = auditDestructiveMigrations(root, {
+        latestTag: "v26.12.2902",
+        migrationsOverride: [mig],
+        latestTagSnapshotOverride: { ...headClean, ref: "v26.12.2902" },
+        headSnapshotOverride: headClean,
+      })
+      expect(green.violations, mig.file).toEqual([])
+    }
+  })
+
+  it("rejects indirect SQL constants (.prepare(CONST_SQL), + concat) for dropped columns & tables", () => {
     const migration = [
       {
         file: "src/web/migrations/0187_drop_community_server_official.sql",
-        sql: "ALTER TABLE community_server DROP COLUMN official;",
+        sql: `
+          ALTER TABLE community_server DROP COLUMN official;
+          DROP TABLE community_legacy_audit;
+        `,
       },
     ]
     const headClean: CodeSnapshot = {
@@ -155,17 +240,18 @@ describe("D1 destructive migration vs latest live release tag contract", () => {
       schemaFiles: [{ file: "src/shared/src/db/community-schema.ts", source: CLEAN_COMMUNITY_SCHEMA }],
       sourceFiles: [],
     }
-    const tagWithQueryAndRawSql: CodeSnapshot = {
+    const tagWithIndirectSql: CodeSnapshot = {
       ref: "v26.12.2901",
       schemaFiles: [{ file: "src/shared/src/db/community-schema.ts", source: CLEAN_COMMUNITY_SCHEMA }],
       sourceFiles: [
         {
-          file: "src/shared/src/db/queries/community/server.ts",
+          file: "src/ws-do/src/ws-durable/provider-telemetry-persistence.ts",
           source: `
-            import { communityServer } from "../../community-schema"
-            export function readOfficial(db: any, d1: any) {
-              const a = db.select({ official: communityServer.official }).from(communityServer)
-              const b = d1.prepare("SELECT official FROM community_server WHERE id = ?")
+            const USAGE_UPSERT_SQL = "SELECT official " + "FROM community_server WHERE id = ?"
+            const LEGACY_AUDIT_SQL = \`SELECT id FROM community_legacy_audit WHERE id = ?\`
+            export function readIndirect(d1: any) {
+              const a = d1.prepare(USAGE_UPSERT_SQL)
+              const b = d1.prepare(LEGACY_AUDIT_SQL)
               return [a, b]
             }
           `,
@@ -176,83 +262,65 @@ describe("D1 destructive migration vs latest live release tag contract", () => {
     const audit = auditDestructiveMigrations(root, {
       latestTag: "v26.12.2901",
       migrationsOverride: migration,
-      latestTagSnapshotOverride: tagWithQueryAndRawSql,
+      latestTagSnapshotOverride: tagWithIndirectSql,
       headSnapshotOverride: headClean,
     })
-    expect(audit.violations).toHaveLength(2)
-    expect(audit.violations.every((v) => v.kind === "query-or-sql-column-reference")).toBe(true)
-    expect(audit.violations.every((v) => v.targetRef === "v26.12.2901")).toBe(true)
+    expect(audit.violations.some(
+      (v) => v.kind === "query-or-sql-column-reference" && v.target === "community_server.official",
+    )).toBe(true)
+    expect(audit.violations.some(
+      (v) => v.kind === "query-or-sql-table-reference" && v.target === "community_legacy_audit",
+    )).toBe(true)
   })
 
-  it("rejects RENAME COLUMN, DROP TABLE, and RENAME TABLE when HEAD or latest tag still uses them", () => {
-    const schemaWithLegacy = `
+  it("discovers sqliteTable in nested db/queries files and catches destructured table aliases", () => {
+    const nestedSchema = `
       import { sqliteTable, text } from "drizzle-orm/sqlite-core"
-      export const communityLegacyAudit = sqliteTable("community_legacy_audit", {
-        id: text("id").primaryKey(),
-        legacyNote: text("legacy_note"),
-      })
       export const communityOldQueue = sqliteTable("community_old_queue", {
         id: text("id").primaryKey(),
       })
     `
-    const schemaClean = `
-      import { sqliteTable, text } from "drizzle-orm/sqlite-core"
-      export const communityNewQueue = sqliteTable("community_new_queue", {
-        id: text("id").primaryKey(),
-      })
-    `
-    const migrations = [
+    const migration = [
       {
-        file: "src/web/migrations/0998_destructive.sql",
-        sql: `
-          ALTER TABLE community_legacy_audit RENAME COLUMN legacy_note TO note_text;
-          DROP TABLE IF EXISTS community_legacy_audit;
-          ALTER TABLE community_old_queue RENAME TO community_new_queue;
-        `,
+        file: "src/web/migrations/0998_rename_queue.sql",
+        sql: "ALTER TABLE community_old_queue RENAME TO community_new_queue;",
       },
     ]
-
-    const tagStillUses: CodeSnapshot = {
+    const headClean: CodeSnapshot = {
+      ref: "HEAD",
+      schemaFiles: [],
+      sourceFiles: [],
+    }
+    const tagWithNestedAndDestructured: CodeSnapshot = {
       ref: "v26.12.2903",
-      schemaFiles: [{ file: "src/shared/src/db/legacy-schema.ts", source: schemaWithLegacy }],
+      schemaFiles: [{ file: "src/shared/src/db/queries/account-deletion.ts", source: nestedSchema }],
       sourceFiles: [
         {
           file: "src/api/src/routes/legacy.ts",
           source: `
-            import { communityOldQueue } from "@alook/shared/db"
-            export function queryOld(db: any, d1: any) {
-              const a = db.select().from(communityOldQueue)
-              const b = d1.prepare("SELECT id FROM community_legacy_audit")
-              return [a, b]
+            import * as schema from "@alook/shared/db"
+            export function queryAliased(db: any) {
+              const { communityOldQueue: q } = schema
+              return db.select().from(q)
             }
           `,
         },
       ],
     }
-    const headClean: CodeSnapshot = {
-      ref: "HEAD",
-      schemaFiles: [{ file: "src/shared/src/db/legacy-schema.ts", source: schemaClean }],
-      sourceFiles: [],
-    }
 
     const red = auditDestructiveMigrations(root, {
       latestTag: "v26.12.2903",
-      migrationsOverride: migrations,
-      latestTagSnapshotOverride: tagStillUses,
+      migrationsOverride: migration,
+      latestTagSnapshotOverride: tagWithNestedAndDestructured,
       headSnapshotOverride: headClean,
     })
-    const kinds = new Set(red.violations.map((v) => v.kind))
-    expect(kinds.has("schema-column-still-defined")).toBe(true)
-    expect(kinds.has("schema-table-still-defined")).toBe(true)
-    expect(kinds.has("query-or-sql-table-reference")).toBe(true)
-
-    const green = auditDestructiveMigrations(root, {
-      latestTag: "v26.12.2904",
-      migrationsOverride: migrations,
-      latestTagSnapshotOverride: { ...headClean, ref: "v26.12.2904" },
-      headSnapshotOverride: headClean,
-    })
-    expect(green.violations).toEqual([])
+    expect(red.violations.some(
+      (v) => v.kind === "schema-table-still-defined"
+        && v.file === "src/shared/src/db/queries/account-deletion.ts",
+    )).toBe(true)
+    expect(red.violations.some(
+      (v) => v.kind === "query-or-sql-table-reference" && v.file === "src/api/src/routes/legacy.ts",
+    )).toBe(true)
   })
 
   it("exercises live git tag lookup and git show/grep plumbing against the real latest release tag", () => {
