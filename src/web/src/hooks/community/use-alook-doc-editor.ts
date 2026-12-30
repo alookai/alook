@@ -214,6 +214,7 @@ export function useAlookDocEditor({
   const [linkDraftUrl, setLinkDraftUrl] = useState("")
   const dirtyReportedRef = useRef(false)
   const dirtyDuringCompositionRef = useRef(false)
+  const compositionReconcileTokenRef = useRef(0)
 
   const initialContent = useMemo<DocNode>(() => {
     if (initialDoc) {
@@ -278,21 +279,39 @@ export function useAlookDocEditor({
     [],
   )
 
+  const markDirty = useCallback(() => {
+    if (dirtyReportedRef.current) return
+    dirtyReportedRef.current = true
+    stateRef.current.onDirtyChange(true)
+  }, [])
+
   const syncAfterDocEdit = useCallback((current: Editor) => {
-    if (!dirtyReportedRef.current) {
-      dirtyReportedRef.current = true
-      stateRef.current.onDirtyChange(true)
-    }
+    markDirty()
     const nextSlash = detectSlashTrigger(current, articleRef.current)
     setSlash(nextSlash)
     setSlashIndex(0)
-  }, [articleRef])
+  }, [articleRef, markDirty])
 
   const flushCompositionEdit = useCallback((current: Editor | null) => {
     if (!dirtyDuringCompositionRef.current) return
     dirtyDuringCompositionRef.current = false
     if (current && !current.isDestroyed) syncAfterDocEdit(current)
   }, [syncAfterDocEdit])
+
+  const scheduleCompositionReconcile = useCallback((afterLeaveComposition = false) => {
+    const token = ++compositionReconcileTokenRef.current
+    const run = () => {
+      if (compositionReconcileTokenRef.current !== token) return
+      const current = stateRef.current.editor
+      if (!current || current.isDestroyed || current.view?.composing) return
+      flushCompositionEdit(current)
+    }
+    if (afterLeaveComposition) {
+      void Promise.resolve().then(() => Promise.resolve().then(run))
+    } else {
+      void Promise.resolve().then(run)
+    }
+  }, [flushCompositionEdit])
 
   const editorProps = useMemo<NonNullable<Parameters<typeof useEditor>[0]["editorProps"]>>(
     () => ({
@@ -308,6 +327,12 @@ export function useAlookDocEditor({
         },
         compositionend: () => {
           flushCompositionEdit(stateRef.current.editor)
+          scheduleCompositionReconcile(true)
+          return false
+        },
+        compositioncancel: () => {
+          flushCompositionEdit(stateRef.current.editor)
+          scheduleCompositionReconcile(true)
           return false
         },
       },
@@ -347,7 +372,7 @@ export function useAlookDocEditor({
         return false
       },
     }),
-    [executeSlashItem, flushCompositionEdit],
+    [executeSlashItem, flushCompositionEdit, scheduleCompositionReconcile],
   )
 
   const editor = useEditor({
@@ -359,6 +384,8 @@ export function useAlookDocEditor({
     onUpdate: ({ editor: current }) => {
       if (current.view?.composing) {
         dirtyDuringCompositionRef.current = true
+        markDirty()
+        scheduleCompositionReconcile()
         return
       }
       syncAfterDocEdit(current)

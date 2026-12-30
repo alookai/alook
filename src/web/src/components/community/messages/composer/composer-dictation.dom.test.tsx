@@ -1,6 +1,6 @@
 import { createElement } from "react"
 import type { TiptapEditorHTMLElement } from "@tiptap/react"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { tid } from "@/lib/community/testids"
@@ -9,6 +9,68 @@ import { Composer, type ComposerProps } from "./composer"
 vi.mock("@/hooks/use-hover-capable", () => ({
   useHoverCapable: () => false,
 }))
+
+const ZERO_DOM_RECT: DOMRect = {
+  top: 0,
+  left: 0,
+  right: 0,
+  bottom: 0,
+  width: 0,
+  height: 0,
+  x: 0,
+  y: 0,
+  toJSON: () => ({}),
+}
+
+let origGetClientRects: PropertyDescriptor | undefined
+let origGetBoundingClientRect: PropertyDescriptor | undefined
+let installedGetClientRects = false
+let installedGetBoundingClientRect = false
+
+beforeEach(() => {
+  if (typeof Range === "undefined") return
+  origGetClientRects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects")
+  origGetBoundingClientRect = Object.getOwnPropertyDescriptor(Range.prototype, "getBoundingClientRect")
+  if (typeof Range.prototype.getClientRects !== "function") {
+    Object.defineProperty(Range.prototype, "getClientRects", {
+      configurable: true,
+      writable: true,
+      value: () => ({
+        length: 0,
+        item: () => null,
+        [Symbol.iterator]: function* () {},
+      } as DOMRectList),
+    })
+    installedGetClientRects = true
+  } else {
+    installedGetClientRects = false
+  }
+  if (typeof Range.prototype.getBoundingClientRect !== "function") {
+    Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+      configurable: true,
+      writable: true,
+      value: () => ZERO_DOM_RECT,
+    })
+    installedGetBoundingClientRect = true
+  } else {
+    installedGetBoundingClientRect = false
+  }
+})
+
+afterEach(() => {
+  if (typeof Range === "undefined") return
+  if (installedGetClientRects) {
+    if (origGetClientRects) Object.defineProperty(Range.prototype, "getClientRects", origGetClientRects)
+    else Reflect.deleteProperty(Range.prototype, "getClientRects")
+  }
+  if (installedGetBoundingClientRect) {
+    if (origGetBoundingClientRect) {
+      Object.defineProperty(Range.prototype, "getBoundingClientRect", origGetBoundingClientRect)
+    } else {
+      Reflect.deleteProperty(Range.prototype, "getBoundingClientRect")
+    }
+  }
+})
 
 function composerProps(overrides: Partial<ComposerProps> = {}): ComposerProps {
   return {
@@ -203,6 +265,175 @@ describe("Composer first-character dictation & composition stability", () => {
       expect(paragraph.getAttribute("class")).toBeNull()
       expect(paragraph.getAttribute("data-placeholder")).toBeNull()
       expect(editable).toHaveFocus()
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it("enables Send during active IME composition without compositionend and delivers on tap", async () => {
+    const onAcceptSend = vi.fn(() => true)
+    const view = render(createElement(Composer, composerProps({ onAcceptSend })))
+    await waitFor(() => {
+      expect(view.container.querySelector(".tiptap p")).not.toBeNull()
+    })
+
+    const editable = view.container.querySelector<TiptapEditorHTMLElement>(".tiptap")!
+    const editor = editable.editor!
+    const paragraph = editable.querySelector("p")!
+    const sendButton = view.getByTestId(tid.composerSend)
+    const overlay = view.container.querySelector('[data-slot="composer-placeholder"]')
+    expect(sendButton).toBeDisabled()
+
+    const setOptionsSpy = vi.spyOn(editor, "setOptions")
+    const setPropsSpy = vi.spyOn(editor.view, "setProps")
+    const updateStateSpy = vi.spyOn(editor.view, "updateState")
+    try {
+      editable.focus()
+      await act(async () => {
+        fireEvent.compositionStart(editable)
+      })
+      expect(editor.view.composing).toBe(true)
+
+      await act(async () => {
+        editor.commands.insertContent("你好世界") // cjk-fixture
+        updateStateSpy.mockClear()
+      })
+      expect(sendButton).not.toBeDisabled()
+      expect(overlay).toHaveAttribute("data-visible", "false")
+      expect(setOptionsSpy).not.toHaveBeenCalled()
+      expect(setPropsSpy).not.toHaveBeenCalled()
+      expect(updateStateSpy).not.toHaveBeenCalled()
+      expect(paragraph.getAttribute("class")).toBeNull()
+
+      await act(async () => {
+        fireEvent.click(sendButton)
+        await Promise.resolve()
+      })
+      // cjk-fixture
+      expect(onAcceptSend).toHaveBeenCalledExactlyOnceWith("你好世界", undefined, undefined)
+      expect(sendButton).toBeDisabled()
+      expect(overlay).toHaveAttribute("data-visible", "true")
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it("reconciles Send enablement, draft flush, and placeholder after silent ProseMirror endComposition", async () => {
+    const onAcceptSend = vi.fn(() => true)
+    const onDraftChange = vi.fn()
+    const view = render(createElement(Composer, composerProps({ onAcceptSend, onDraftChange })))
+    await waitFor(() => {
+      expect(view.container.querySelector(".tiptap p")).not.toBeNull()
+    })
+
+    const editable = view.container.querySelector<TiptapEditorHTMLElement>(".tiptap")!
+    const editor = editable.editor!
+    const sendButton = view.getByTestId(tid.composerSend)
+    const overlay = view.container.querySelector('[data-slot="composer-placeholder"]')
+    expect(sendButton).toBeDisabled()
+
+    try {
+      editable.focus()
+      await act(async () => {
+        fireEvent.compositionStart(editable)
+      })
+      expect(editor.view.composing).toBe(true)
+      onDraftChange.mockClear()
+
+      // Simulate ProseMirror endComposition: forceFlush fires onUpdate while view.composing is still true,
+      // then clearComposition clears view.input.composing = false without emitting compositionend.
+      await act(async () => {
+        editor.commands.insertContent("语音测试") // cjk-fixture
+        ;(editor.view as unknown as { input: { composing: boolean } }).input.composing = false
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      expect(sendButton).not.toBeDisabled()
+      expect(onDraftChange).toHaveBeenCalledTimes(1)
+
+      // Clearing content restores placeholder, proving isComposingRef was not stranded true.
+      await act(async () => {
+        editor.commands.clearContent()
+      })
+      expect(sendButton).toBeDisabled()
+      expect(overlay).toHaveAttribute("data-visible", "true")
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it("reconciles Send enablement when compositionend fires before ProseMirror flushes pending DOM text", async () => {
+    const onAcceptSend = vi.fn(() => true)
+    const view = render(createElement(Composer, composerProps({ onAcceptSend })))
+    await waitFor(() => {
+      expect(view.container.querySelector(".tiptap p")).not.toBeNull()
+    })
+
+    const editable = view.container.querySelector<TiptapEditorHTMLElement>(".tiptap")!
+    const paragraph = editable.querySelector("p")!
+    const sendButton = view.getByTestId(tid.composerSend)
+    const overlay = view.container.querySelector('[data-slot="composer-placeholder"]')
+    expect(sendButton).toBeDisabled()
+
+    try {
+      editable.focus()
+      await act(async () => {
+        fireEvent.compositionStart(editable)
+        paragraph.textContent = "语音输入" // cjk-fixture
+        fireEvent.compositionEnd(editable)
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      await waitFor(() => {
+        expect(sendButton).not.toBeDisabled()
+      })
+      expect(overlay).toHaveAttribute("data-visible", "false")
+
+      await act(async () => {
+        fireEvent.click(sendButton)
+        await Promise.resolve()
+      })
+      // cjk-fixture
+      expect(onAcceptSend).toHaveBeenCalledExactlyOnceWith("语音输入", undefined, undefined)
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it("marks forumThreadBody dirty on first dictated character while still composing", async () => {
+    const onDirty = vi.fn()
+    const view = render(createElement(Composer, {
+      channel: "forum",
+      context: "channel",
+      members: [],
+      sendContract: "deferred",
+      mode: "forumThreadBody",
+      placeholder: "What do you want to discuss?",
+      onDeferredSubmit: async () => {},
+      onDirty,
+    }))
+    await waitFor(() => {
+      expect(view.container.querySelector(".tiptap p")).not.toBeNull()
+    })
+
+    const editable = view.container.querySelector<TiptapEditorHTMLElement>(".tiptap")!
+    const editor = editable.editor!
+    const setOptionsSpy = vi.spyOn(editor, "setOptions")
+    const setPropsSpy = vi.spyOn(editor.view, "setProps")
+    const updateStateSpy = vi.spyOn(editor.view, "updateState")
+    try {
+      editable.focus()
+      await act(async () => {
+        fireEvent.compositionStart(editable)
+        editor.commands.insertContent("讨论内容") // cjk-fixture
+        updateStateSpy.mockClear()
+      })
+      expect(onDirty).toHaveBeenCalledExactlyOnceWith(true)
+      expect(setOptionsSpy).not.toHaveBeenCalled()
+      expect(setPropsSpy).not.toHaveBeenCalled()
+      expect(updateStateSpy).not.toHaveBeenCalled()
     } finally {
       view.unmount()
     }

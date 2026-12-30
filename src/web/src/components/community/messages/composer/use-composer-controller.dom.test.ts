@@ -117,6 +117,10 @@ type EditorOptions = {
     handleDOMEvents: {
       compositionstart: () => boolean
       compositionend: () => boolean
+      compositioncancel?: () => boolean
+      input?: (_view: unknown, event: Event) => boolean
+      beforeinput?: (_view: unknown, event: Event) => boolean
+      keydown?: (_view: unknown, event: KeyboardEvent) => boolean
       paste: (_view: unknown, event: ClipboardEvent) => boolean
     }
     handlePaste: (_view: unknown, event: ClipboardEvent, slice?: unknown) => boolean
@@ -1891,6 +1895,154 @@ describe("useComposerController", () => {
       editorOptions.editorProps.handleDOMEvents.compositionend()
     })
     expect(controllerView.sendDisabled).toBe(false)
+    view.unmount()
+  })
+
+  it("reconciles stuck composing state on input, beforeinput, keydown, compositioncancel, and send flush", async () => {
+    const onAcceptSend = vi.fn(() => true)
+    const onDraftChange = vi.fn()
+    const onDirty = vi.fn()
+    let docEmpty = true
+    const forceFlush = vi.fn(() => {
+      docEmpty = false
+    })
+    const fallbackFlush = vi.fn(() => {
+      docEmpty = false
+    })
+    const mockEditor: TestEditor = {
+      ...editor,
+      isEmpty: false,
+      getText: vi.fn(() => "dictated text"),
+      getJSON: vi.fn(() => ({ type: "doc", content: [{ type: "paragraph" }] })),
+      state: {
+        ...editor.state,
+        doc: {
+          ...editor.state.doc,
+          isEmpty: () => docEmpty,
+        },
+      },
+      view: {
+        ...editor.view,
+        composing: false,
+        domObserver: { forceFlush },
+      } as TestEditor["view"],
+    }
+    mocks.useEditor.mockImplementation((opts: EditorOptions) => {
+      editorOptions = opts
+      return mockEditor
+    })
+    const view = render(createElement(Harness, {
+      ...acceptedProps(onAcceptSend),
+      draftKey: "channel/c-reconcile",
+      onDraftChange,
+      onDirty,
+    }))
+    await act(async () => { editorOptions.onCreate?.({ editor: mockEditor }) })
+    expect(controllerView.sendDisabled).toBe(true)
+
+    // 1. Composition update while view.composing is true immediately enables Send & marks dirty.
+    await act(async () => {
+      editorOptions.editorProps.handleDOMEvents.compositionstart()
+      mockEditor.view.composing = true
+      docEmpty = false
+      editorOptions.onUpdate({ editor: mockEditor })
+    })
+    expect(controllerView.sendDisabled).toBe(false)
+    expect(onDirty).toHaveBeenCalledWith(true)
+    expect(mocks.writeDraft).not.toHaveBeenCalled()
+
+    // 2. Composing InputEvent does not clear composing state; non-composing input clears & flushes draft.
+    const composingInput = new InputEvent("input", { isComposing: true })
+    await act(async () => {
+      editorOptions.editorProps.handleDOMEvents.input?.(mockEditor.view, composingInput)
+    })
+    expect(mocks.writeDraft).not.toHaveBeenCalled()
+
+    mockEditor.view.composing = false
+    const nonComposingInput = new InputEvent("input", { isComposing: false })
+    await act(async () => {
+      editorOptions.editorProps.handleDOMEvents.input?.(mockEditor.view, nonComposingInput)
+    })
+    expect(mocks.writeDraft).toHaveBeenCalledTimes(1)
+
+    // 3. Non-composing beforeinput (and plain Event) & non-composing keydown also unstick isComposingRef.
+    mocks.writeDraft.mockClear()
+    await act(async () => {
+      editorOptions.editorProps.handleDOMEvents.compositionstart()
+      mockEditor.view.composing = true
+      editorOptions.onUpdate({ editor: mockEditor })
+      mockEditor.view.composing = false
+      editorOptions.editorProps.handleDOMEvents.beforeinput?.(
+        mockEditor.view,
+        new InputEvent("beforeinput", { isComposing: false }),
+      )
+    })
+    expect(mocks.writeDraft).toHaveBeenCalledTimes(1)
+
+    mocks.writeDraft.mockClear()
+    await act(async () => {
+      editorOptions.editorProps.handleDOMEvents.compositionstart()
+      mockEditor.view.composing = true
+      editorOptions.onUpdate({ editor: mockEditor })
+      mockEditor.view.composing = false
+      editorOptions.editorProps.handleDOMEvents.keydown?.(mockEditor.view, {
+        key: "a",
+        isComposing: false,
+        keyCode: 65,
+        preventDefault: vi.fn(),
+      } as unknown as KeyboardEvent)
+    })
+    expect(mocks.writeDraft).toHaveBeenCalledTimes(1)
+
+    // 4. compositioncancel clears composing state and restores placeholder when doc is empty.
+    docEmpty = true
+    await act(async () => {
+      editorOptions.onUpdate({ editor: mockEditor })
+      editorOptions.editorProps.handleDOMEvents.compositionstart()
+      expect(controllerView.showPlaceholder).toBe(false)
+      editorOptions.editorProps.handleDOMEvents.compositioncancel?.()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(controllerView.showPlaceholder).toBe(true)
+
+    // 5. send() calls domObserver.forceFlush(true) before reading doc, and supports flush() fallback.
+    docEmpty = true
+    await act(async () => {
+      controllerView.onSend()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(forceFlush).toHaveBeenCalledWith(true)
+    expect(onAcceptSend).toHaveBeenCalledExactlyOnceWith("dictated text", undefined, "everyone")
+
+    onAcceptSend.mockClear()
+    docEmpty = true
+    ;(mockEditor.view as unknown as { domObserver: { flush: typeof fallbackFlush } }).domObserver = {
+      flush: fallbackFlush,
+    }
+    await act(async () => {
+      controllerView.onSend()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(fallbackFlush).toHaveBeenCalledOnce()
+    expect(onAcceptSend).toHaveBeenCalledExactlyOnceWith("dictated text", undefined, "everyone")
+
+    // 6. send() clears stuck isComposingRef when view.composing is already false (even if send is empty/aborted).
+    docEmpty = true
+    mockEditor.view.composing = false
+    ;(mockEditor.view as unknown as { domObserver?: unknown }).domObserver = undefined
+    await act(async () => {
+      editorOptions.editorProps.handleDOMEvents.compositionstart()
+    })
+    expect(controllerView.showPlaceholder).toBe(false)
+    await act(async () => {
+      controllerView.onSend()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(controllerView.showPlaceholder).toBe(true)
     view.unmount()
   })
 })
