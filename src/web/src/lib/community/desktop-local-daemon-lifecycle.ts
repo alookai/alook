@@ -171,6 +171,16 @@ export function buildDesktopBootRetryTelemetryState(params: {
   return Object.keys(state).length > 0 ? state : undefined
 }
 
+export function formatDesktopBootRetryMessage(
+  state?: {
+    probeReason?: string | null
+    ipcFailureReason?: string | null
+  } | null,
+): string {
+  const reason = state?.probeReason || state?.ipcFailureReason
+  return reason ? `Desktop runtime boot retry (${reason})` : "Desktop runtime boot retry"
+}
+
 export type LocalBootStage =
   | { kind: "pending"; step: "checking" }
   | { kind: "pending"; step: "starting"; stage: DesktopRuntimeStartingStage; startedAtMs: number }

@@ -27,6 +27,7 @@ import {
   resetBusinessSchemaLifecycleForTests,
 } from "../business-schema-lifecycle"
 import { WEB_BUILD_ID } from "../web-build"
+import { formatDesktopBootRetryMessage } from "./desktop-local-daemon-lifecycle"
 import {
   classifyBootIpcError,
   formatBootByteProgress,
@@ -939,7 +940,9 @@ describe("desktop-runtime-boot store", () => {
         }),
       })
       const wae = toClientErrorWaeDataPoint(listenParsed.events[0]!)
-      expect(wae.blobs).toHaveLength(13)
+      expect(wae.blobs).toHaveLength(20)
+      expect(wae.blobs.slice(13, 19)).toEqual(["", "", "", "", "", ""])
+      expect(wae.blobs[19]).toBe("boot_listen:corrupt_boot_snapshot")
       expect(wae.doubles).toHaveLength(2)
     }
     unsubListen()
@@ -1132,5 +1135,75 @@ describe("desktop-runtime-boot store", () => {
     expect(getLastDesktopBootIpcFailureReason()).toBeNull()
     expect(getLastDesktopNativeBootBlockingState()).toBeNull()
     unsub2()
+  })
+
+  it("splits ui_retry messages and WAE fingerprints by blocking reason with zero-PII state", async () => {
+    const { sendBeacon, readEvents } = stubBeaconCollector("AlookDesktop/26.12.3002")
+    stubTauriWindow({ appVersion: "26.12.3002" })
+
+    const cases = [
+      {
+        state: { stallStage: "bridge_verify", probeReason: "bridge_unavailable" },
+        expectedMessage: "Desktop runtime boot retry (bridge_unavailable)",
+        expectedBootDetail: "bridge_verify:bridge_unavailable",
+      },
+      {
+        state: { stallStage: "local_discovery", probeReason: "offline" },
+        expectedMessage: "Desktop runtime boot retry (offline)",
+        expectedBootDetail: "local_discovery:offline",
+      },
+      {
+        state: { stallStage: "boot_watchdog", ipcFailureReason: "ipc_timeout" as const },
+        expectedMessage: "Desktop runtime boot retry (ipc_timeout)",
+        expectedBootDetail: "boot_watchdog:ipc_timeout",
+      },
+      {
+        state: undefined,
+        expectedMessage: "Desktop runtime boot retry",
+        expectedBootDetail: null,
+      },
+    ]
+
+    const fingerprints = new Set<string>()
+    for (const item of cases) {
+      resetClientErrorTelemetryForTests()
+      sendBeacon.mockClear()
+      const message = formatDesktopBootRetryMessage(item.state)
+      expect(message).toBe(item.expectedMessage)
+
+      const emitted = reportDesktopBootClientError(message, {
+        kind: "ui_retry",
+        code: "ui_retry",
+        force: true,
+        ...(item.state ? { state: item.state } : {}),
+      })
+      expect(emitted).toBe(true)
+
+      const events = await readEvents()
+      expect(events).toHaveLength(1)
+      expect(events[0]).toMatchObject({
+        kind: "ui_retry",
+        code: "ui_retry",
+        message: item.expectedMessage,
+      })
+
+      const parsed = parseApiClientErrorBatch({ events })
+      expect(parsed.ok).toBe(true)
+      if (parsed.ok) {
+        const wae = toClientErrorWaeDataPoint(parsed.events[0]!)
+        expect(wae.blobs[5]).toBe("ui_retry")
+        expect(wae.blobs[9]).toBe("ui_retry")
+        fingerprints.add(wae.blobs[7]!)
+        if (item.expectedBootDetail) {
+          expect(wae.blobs).toHaveLength(20)
+          expect(wae.blobs.slice(13, 19)).toEqual(["", "", "", "", "", ""])
+          expect(wae.blobs[19]).toBe(item.expectedBootDetail)
+        } else {
+          expect(wae.blobs).toHaveLength(13)
+        }
+      }
+    }
+
+    expect(fingerprints.size).toBe(cases.length)
   })
 })

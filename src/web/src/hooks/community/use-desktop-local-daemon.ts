@@ -32,6 +32,7 @@ import {
   buildDesktopBootRetryTelemetryState,
   buildDesktopRuntimeBootState,
   confirmLocalMachineDeletedOnPrimary,
+  formatDesktopBootRetryMessage,
   isBridgeVerifiedForMachine,
   isBrowserOffline,
   isEarlyBridgePassThroughInstallSource,
@@ -865,7 +866,7 @@ export function useDesktopRuntimeBoot({
       nativeBlocking: getLastDesktopNativeBootBlockingState(),
       localBlocking,
     })
-    reportDesktopBootClientError("Desktop runtime boot retry", {
+    reportDesktopBootClientError(formatDesktopBootRetryMessage(retryState), {
       kind: "ui_retry",
       code: "ui_retry",
       force: true,
@@ -878,9 +879,7 @@ export function useDesktopRuntimeBoot({
     setLocalStageForAccount({ kind: "pending", step: "checking" })
     // Rust launcher owns slot repair/re-provision on proven slot failure; Web only retries
     // native runtime prep when the live native boot stream itself is in "error".
-    if (nativeIsError) {
-      void retryDesktopRuntimeBootNative()
-    }
+    if (nativeIsError) void retryDesktopRuntimeBootNative()
     void reloadIfNewerDocumentAvailable(2_000).catch(() => false)
     setRetryNonce((value) => value + 1)
   }, [accountId, localBlocking, setLocalStageForAccount])
