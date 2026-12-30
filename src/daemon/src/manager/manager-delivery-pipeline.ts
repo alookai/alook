@@ -1,4 +1,5 @@
 import type { AgentMessage } from "@alook/agent-driver";
+import { clampBotOpDurationMs, emitBotSteer } from "../telemetry/op-telemetry-buffer.js";
 import type { AgentMsg } from "./manager-policy.js";
 import type { FailedCommandOpts, ManagerRuntimeHost } from "./manager-context.js";
 import { hasPendingBoundaryUpdate } from "./manager-runtime-config.js";
@@ -92,6 +93,7 @@ export function beginPendingDelivery(
     span,
     mode,
     driverObserved: false,
+    submittedAtMs: host.now(),
   });
   host.dispatch({
     type: "admission_started",
@@ -126,6 +128,14 @@ export function acknowledgePendingDelivery(
   }, owner);
 }
 
+function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, max = 64): void {
+  if (map.size >= max) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
 export function settlePendingDelivery(
   host: ManagerRuntimeHost,
   owner: ActiveSpawnState,
@@ -135,6 +145,16 @@ export function settlePendingDelivery(
   const pending = owner.pendingDeliverySpans.get(commandId);
   if (!pending) return undefined;
   owner.pendingDeliverySpans.delete(commandId);
+  if (outcome === "accepted") {
+    const submittedAt = pending.submittedAtMs ?? host.now();
+    if (pending.mode === "idle") {
+      setBoundedMapEntry(owner.acceptedIdleDeliveries, commandId, submittedAt);
+    } else if (!pending.steerTelemetryEmitted) {
+      pending.steerTelemetryEmitted = true;
+      setBoundedMapEntry(owner.acceptedBusySteers, commandId, submittedAt);
+      emitBotSteer(host.opts.onOpTelemetry, "bot_wake", "ok", clampBotOpDurationMs(submittedAt, host.now()));
+    }
+  }
   host.dispatch({
     type: "admission_settled",
     agentId: owner.agentId,
@@ -284,6 +304,25 @@ export function handleFailedCommand(host: ManagerRuntimeHost, opts: FailedComman
         ? "rejected"
         : "failed",
   );
+  if (
+    pending?.mode === "busy"
+    && !pending.steerTelemetryEmitted
+    && (pending.driverObserved || code === "send_failed")
+  ) {
+    pending.steerTelemetryEmitted = true;
+    const steerOutcome = turnBoundarySteeringCancelled || nonOwnerAbortClose || cleanStopCancel
+      ? "cancelled"
+      : "error";
+    const errorCode = turnBoundarySteeringCancelled ? "turn_boundary_cancelled" : code;
+    emitBotSteer(
+      host.opts.onOpTelemetry,
+      "bot_wake",
+      steerOutcome,
+      clampBotOpDurationMs(pending.submittedAtMs, host.now()),
+      errorCode,
+      "send_failed",
+    );
+  }
   owner.inputDeliveries.delete(commandId);
   // On non-owner session aborts or abort+stopSession paths, keep `inFlightLaunchId` intact
   // until `onSessionBoundaryReset` runs so the wake is atomically preserved (established) or
@@ -348,6 +387,11 @@ export function submitSessionSend(
       stopSession: () => { void session.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS }); },
     });
   let sent: ReturnType<DaemonAgentSession["send"]>;
+  const pendingBeforeSend = owner.pendingDeliverySpans.get(input.id);
+  if (pendingBeforeSend) {
+    pendingBeforeSend.mode = hasExistingRoot ? "busy" : "idle";
+    pendingBeforeSend.submittedAtMs ??= host.now();
+  }
   try {
     sent = session.send(input);
     markPendingDeliveryObserved(owner, input.id);

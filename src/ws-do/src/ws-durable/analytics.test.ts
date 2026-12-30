@@ -49,7 +49,9 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
     const defaults = { actorId: "u_owner", clientType: "daemon" as const, platform: "macos" as const, appVersion: "0.1.114" }
 
     expect(flushDaemonAnalyticsEvents(env, null, defaults)).toBe(0)
-    expect(flushDaemonAnalyticsEvents({}, [{ kind: "operation", name: "bot.ttft" }], defaults)).toBe(0)
+    expect(flushDaemonAnalyticsEvents({}, [{
+      kind: "operation", name: "bot.ttft", surface: "bot_wake", target: "cold", outcome: "ok",
+    }], defaults)).toBe(0)
     expect(recordWsDoAnalyticsEvent(env, { kind: "operation", name: "ws.test", outcome: "ok" })).toBe(true)
     expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
       blobs: ["operation", "ws.test", "", "api", "server", wsDoPkg.version, "", "", "ok", "", ""],
@@ -72,7 +74,17 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
       [
         null,
         [],
-        { kind: "operation", name: "bot.ttft", actorId: "spoofed", clientType: "web", platform: "web", outcome: "ok", durationMs: 320 },
+        {
+          kind: "operation",
+          name: "bot.ttft",
+          surface: "bot_wake",
+          target: "cold",
+          actorId: "spoofed",
+          clientType: "web",
+          platform: "web",
+          outcome: "ok",
+          durationMs: 320,
+        },
         { kind: "lifecycle", name: "daemon.ws_reconnect", outcome: "ok", value: 2 },
         {
           kind: "operation",
@@ -84,8 +96,15 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
           durationMs: 410,
         },
         { kind: "operation", name: "daemon.agent_turn", surface: "agy", outcome: "ok", endReason: "raw_pii_text" },
-        { kind: "operation", name: "bot.ttft", outcome: "ok", value: 1.5 },
-        { kind: "operation", name: "bot.ttft", outcome: "ok", value: ANALYTICS_PUBLIC_MAX_VALUE + 1 },
+        { kind: "operation", name: "bot.ttft", surface: "bot_wake", target: "cold", outcome: "ok", value: 1.5 },
+        {
+          kind: "operation",
+          name: "bot.ttft",
+          surface: "bot_wake",
+          target: "cold",
+          outcome: "ok",
+          value: ANALYTICS_PUBLIC_MAX_VALUE + 1,
+        },
         { kind: "feature", name: "feature.use", target: "ignored" },
         { kind: "activity", name: "session.active" },
         { kind: "operation", name: "invalid name!" },
@@ -94,7 +113,7 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
     )
     expect(written).toBe(3)
     expect(writeDataPoint.mock.calls.map((c) => c[0].blobs)).toEqual([
-      ["operation", "bot.ttft", "u_owner", "daemon", "macos", "0.1.114", "", "", "ok", "", ""],
+      ["operation", "bot.ttft", "u_owner", "daemon", "macos", "0.1.114", "bot_wake", "cold", "ok", "", ""],
       ["lifecycle", "daemon.ws_reconnect", "u_owner", "daemon", "macos", "0.1.114", "", "", "ok", "", ""],
       [
         "operation",
@@ -116,7 +135,9 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
     const thirty = Array.from({ length: ANALYTICS_MAX_BATCH_EVENTS + 5 }, (_, i) => ({
       kind: "operation",
       name: "bot.ttft",
-      target: `item_${i}`,
+      surface: i % 2 === 0 ? "bot_wake" : "local_clone",
+      target: i % 2 === 0 ? "cold" : "warm",
+      outcome: "ok",
     }))
     expect(flushDaemonAnalyticsEvents(env, thirty, defaults)).toBe(ANALYTICS_MAX_BATCH_EVENTS)
     expect(writeDataPoint).toHaveBeenCalledTimes(ANALYTICS_MAX_BATCH_EVENTS)

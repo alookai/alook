@@ -24,7 +24,7 @@ export type CloneSessionEvent =
   | { type: "session_activity"; observation: SessionActivityObservation }
   | { type: "model_observed"; model: string }
   | { type: "turn_started" }
-  | { type: "turn_activity" }
+  | { type: "turn_activity"; output?: boolean }
   | { type: "turn_completed"; interrupted?: boolean }
   | { type: "steer_returned"; reason: string; commandId?: string }
   | { type: "turn_failed"; reason: string; code?: string }
@@ -323,12 +323,13 @@ export function adaptDaemonSessionForClone(
   let observedModel: string | null = null;
   const MAX_TRACKED_STEER_IDS = 64;
   const steeredCommandIds = new Set<string>();
-  const trackSteeredCommandId = (id: string) => {
-    if (steeredCommandIds.size >= MAX_TRACKED_STEER_IDS) {
-      const oldest = steeredCommandIds.values().next().value;
-      if (oldest !== undefined) steeredCommandIds.delete(oldest);
+  const queuedSteerIds = new Set<string>();
+  const trackBounded = (set: Set<string>, id: string) => {
+    if (set.size >= MAX_TRACKED_STEER_IDS) {
+      const oldest = set.values().next().value;
+      if (oldest !== undefined) set.delete(oldest);
     }
-    steeredCommandIds.add(id);
+    set.add(id);
   };
 
   const emit = (event: CloneSessionEvent) => {
@@ -401,11 +402,15 @@ export function adaptDaemonSessionForClone(
             case "turn_started":
               emit({ type: "turn_started" });
               break;
+            case "assistant_message_delta":
+            case "assistant_reasoning_delta":
+            case "assistant_message_completed":
+            case "assistant_reasoning_completed":
+            case "tool_started":
+              emit({ type: "turn_activity", output: true });
+              break;
             case "backend_turn_started":
             case "work_heartbeat":
-            case "assistant_reasoning_completed":
-            case "assistant_message_completed":
-            case "tool_started":
             case "tool_finished":
             case "compaction_started":
             case "compaction_finished":
@@ -430,8 +435,16 @@ export function adaptDaemonSessionForClone(
               break;
             case "command_failed": {
               const cmdId = typeof event.commandId === "string" ? event.commandId : undefined;
-              if (event.scope === "input" || (cmdId !== undefined && steeredCommandIds.delete(cmdId))) {
-                if (cmdId !== undefined) steeredCommandIds.delete(cmdId);
+              const wasSteer = cmdId !== undefined && steeredCommandIds.delete(cmdId);
+              const wasQueuedSteer = cmdId !== undefined && queuedSteerIds.delete(cmdId);
+              if (event.scope === "input" || wasSteer || wasQueuedSteer) {
+                if (wasQueuedSteer && cmdId) {
+                  emit({
+                    type: "steer_returned",
+                    reason: event.error?.message ?? event.error?.code ?? "command_failed",
+                    commandId: cmdId,
+                  });
+                }
                 break;
               }
               emit({
@@ -443,6 +456,7 @@ export function adaptDaemonSessionForClone(
             }
             case "command_returned": {
               const returnedId = event.message?.id ?? event.input?.commandId;
+              if (returnedId) queuedSteerIds.delete(returnedId);
               if (returnedId && steeredCommandIds.delete(returnedId)) {
                 emit({ type: "steer_returned", reason: event.reason || "command_returned", commandId: returnedId });
               } else {
@@ -500,16 +514,19 @@ export function adaptDaemonSessionForClone(
       if (input.steer) {
         if (!started) return { delivered: false };
         const id = randomUUID();
-        trackSteeredCommandId(id);
+        trackBounded(steeredCommandIds, id);
         try {
           const receipt = await session.send({ id, kind: "user" as const, text: input.text, delivery: "steer_only" });
           if (receipt.status === "accepted" || receipt.status === "queued") {
+            if (receipt.status === "queued") trackBounded(queuedSteerIds, id);
             return { delivered: true, commandId: id };
           }
           steeredCommandIds.delete(id);
+          queuedSteerIds.delete(id);
           return { delivered: false };
         } catch (err) {
           steeredCommandIds.delete(id);
+          queuedSteerIds.delete(id);
           throw err;
         }
       }

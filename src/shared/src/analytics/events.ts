@@ -36,6 +36,15 @@ export const ANALYTICS_MAX_VALUE = 1_000_000
 export const ANALYTICS_PUBLIC_MAX_VALUE = 1_000
 export const ANALYTICS_ANON_PREFIX = "anon_"
 
+export const BOT_TTFT_EVENT = "bot.ttft" as const
+export const BOT_STEER_EVENT = "bot.steer" as const
+export const BOT_TELEMETRY_SURFACES = ["bot_wake", "local_clone"] as const
+export const BOT_TTFT_TARGETS = ["cold", "warm"] as const
+export const BOT_STEER_TARGETS = ["mid_turn"] as const
+export type BotTelemetrySurface = (typeof BOT_TELEMETRY_SURFACES)[number]
+export type BotTtftTarget = (typeof BOT_TTFT_TARGETS)[number]
+export type BotSteerTarget = (typeof BOT_STEER_TARGETS)[number]
+
 export type AnalyticsEventKind = (typeof ANALYTICS_EVENT_KINDS)[number]
 export type AnalyticsEventOutcome = (typeof ANALYTICS_EVENT_OUTCOMES)[number]
 export type AnalyticsClientType = (typeof ANALYTICS_CLIENT_TYPES)[number]
@@ -242,6 +251,25 @@ export function parseAnalyticsEvent(
     || endReason === null
   ) {
     return null
+  }
+  if (r.name === BOT_TTFT_EVENT) {
+    if (
+      r.kind !== "operation"
+      || !(BOT_TELEMETRY_SURFACES as readonly string[]).includes(surface)
+      || !(BOT_TTFT_TARGETS as readonly string[]).includes(target)
+      || outcome !== "ok"
+    ) {
+      return null
+    }
+  } else if (r.name === BOT_STEER_EVENT) {
+    if (
+      r.kind !== "operation"
+      || !(BOT_TELEMETRY_SURFACES as readonly string[]).includes(surface)
+      || !(BOT_STEER_TARGETS as readonly string[]).includes(target)
+      || outcome === ""
+    ) {
+      return null
+    }
   }
 
   let value = 1

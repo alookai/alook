@@ -1,6 +1,12 @@
 import type { BuiltinBackendId, SessionActivityObservation } from "@alook/agent-driver";
 import { tokenUsageCapability, type TurnEndReason } from "@alook/shared";
 import { ANALYTICS_PUBLIC_MAX_VALUE } from "@alook/shared/analytics";
+import {
+  clampBotOpDurationMs,
+  emitBotSteer,
+  emitBotTtft,
+  type DaemonOpEvent,
+} from "../telemetry/op-telemetry-buffer.js";
 import { isPoolRateLimitError } from "../accounts/account-autoswitch.js";
 import { clampTimeoutMs } from "../util/security.js";
 import {
@@ -43,9 +49,18 @@ export interface ActiveCloneEntry {
   steeringInFlight: boolean;
   steerReturnedWhileInFlight: boolean;
   inFlightReturnedSteerIds: Set<string>;
-  committedSteerReverts: Array<{ commandId?: string; revert: () => void }>;
+  committedSteerReverts: Array<{
+    commandId?: string;
+    startedAtMs?: number;
+    hasUserMessages?: boolean;
+    revert: () => void;
+  }>;
   workingReported: boolean;
   workingSince: string | null;
+  spawnStartedAtMs?: number;
+  completedTurnsInSession?: number;
+  turnIsCold?: boolean;
+  turnTtftRecorded?: boolean;
   turnStartedForCurrentSend: boolean;
   turnStartedAtMs?: number | null;
   turnHasTokenUsage?: boolean;
@@ -95,6 +110,7 @@ export interface CloneEventHost {
   readonly tokenCounters?: Map<string, TokenMilestoneCounter>;
   readonly rateLimitRecovery?: Map<string, CloneRateLimitRecoveryState>;
   onMemoryTokenTelemetry?: (event: MemoryTokenTelemetryEvent) => void;
+  onOpTelemetry?: (event: DaemonOpEvent) => void;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
   onRuntimeSessionEstablished?: (runtimeId: string) => void;
   onRuntimeError?: (info: { agentId: string; backendId: BuiltinBackendId; code: string; message: string; accountId?: string | null }) => void;
@@ -266,7 +282,7 @@ export function emitCloneTurnEnd(
   entry.turnStartedAtMs = null;
   entry.turnHasTokenUsage = false;
   entry.turnUsageUnavailable = false;
-  const durationMs = startedAt !== null ? Math.max(0, Date.now() - startedAt) : 0;
+  const durationMs = startedAt !== null ? Math.max(0, Math.round(performance.now() - startedAt)) : 0;
   try {
     host.onCloneTurnEnded?.({
       agentId: entry.agentId,
@@ -422,14 +438,31 @@ export function handleCloneSessionEvent(
       return;
     }
     case "turn_activity": {
-      if (entry.busy) armEntryStuckTurnTimer(host, entry);
+      if (entry.busy) {
+        armEntryStuckTurnTimer(host, entry);
+        if (event.output === true && !entry.turnTtftRecorded) {
+          entry.turnTtftRecorded = true;
+          const isCold = entry.turnIsCold === true;
+          const startedAt = isCold
+            ? (entry.spawnStartedAtMs ?? entry.turnStartedAtMs)
+            : entry.turnStartedAtMs;
+          entry.spawnStartedAtMs = undefined;
+          emitBotTtft(
+            host.onOpTelemetry,
+            "local_clone",
+            isCold ? "cold" : "warm",
+            clampBotOpDurationMs(startedAt, performance.now()),
+          );
+        }
+      }
       return;
     }
     case "steer_returned": {
+      let reverted: ActiveCloneEntry["committedSteerReverts"][number] | undefined;
       if (event.commandId) {
         const idx = entry.committedSteerReverts.findIndex((item) => item.commandId === event.commandId);
         if (idx >= 0) {
-          entry.committedSteerReverts.splice(idx, 1)[0]?.revert();
+          reverted = entry.committedSteerReverts.splice(idx, 1)[0];
         } else if (entry.steeringInFlight) {
           entry.inFlightReturnedSteerIds.add(event.commandId);
           return;
@@ -442,12 +475,22 @@ export function handleCloneSessionEvent(
             }
           }
           if (untaggedIdx < 0) return;
-          entry.committedSteerReverts.splice(untaggedIdx, 1)[0]?.revert();
+          reverted = entry.committedSteerReverts.splice(untaggedIdx, 1)[0];
         }
       } else if (entry.steeringInFlight) {
         entry.steerReturnedWhileInFlight = true;
       } else {
-        entry.committedSteerReverts.pop()?.revert();
+        reverted = entry.committedSteerReverts.pop();
+      }
+      reverted?.revert();
+      if (reverted?.hasUserMessages) {
+        emitBotSteer(
+          host.onOpTelemetry,
+          "local_clone",
+          "cancelled",
+          clampBotOpDurationMs(reverted.startedAtMs, performance.now()),
+          "steer_returned",
+        );
       }
       entry.dirty = true;
       if (!entry.busy && !entry.steeringInFlight) {
@@ -483,6 +526,8 @@ export function handleCloneSessionEvent(
         host.rateLimitRecovery?.delete(recoveryKey);
       }
       entry.busy = false;
+      entry.completedTurnsInSession = (entry.completedTurnsInSession ?? 0) + 1;
+      entry.turnTtftRecorded = false;
       entry.turnStartedForCurrentSend = false;
       settleCloneTurnEnd(host, entry);
       return;
@@ -515,6 +560,7 @@ export function handleCloneSessionEvent(
         return;
       }
       emitCloneTurnEnd(host, entry, "errored");
+      entry.spawnStartedAtMs = undefined;
       entry.pendingCommit = null;
       entry.busy = false;
       entry.turnStartedForCurrentSend = false;
@@ -641,6 +687,18 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
       if (pulled.messages.length > 0) entry.dirty = true;
       return true;
     };
+    const steerStartedAtMs = performance.now();
+    const recordSteer = (outcome: "ok" | "cancelled" | "error", errorCode?: string): void => {
+      if (pulled.messages.length === 0) return;
+      emitBotSteer(
+        host.onOpTelemetry,
+        "local_clone",
+        outcome,
+        clampBotOpDurationMs(steerStartedAtMs, performance.now()),
+        errorCode,
+        "send_failed",
+      );
+    };
     try {
       const outcome = await entry.session.send({ text, steer: true });
       if (abortIfStale()) return;
@@ -648,9 +706,11 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
         || Boolean(outcome?.commandId && entry.inFlightReturnedSteerIds.has(outcome.commandId));
       if (returnedThisSteer || (outcome && outcome.delivered === false)) {
         steerRefused = true;
+        recordSteer("cancelled", returnedThisSteer ? "steer_returned" : "steer_refused");
         if (pulled.messages.length > 0) entry.dirty = true;
         return;
       }
+      recordSteer("ok");
       if (pulled.messages.length > 0) {
         pulled.commitDelivery();
         host.rateLimitRecovery?.delete(cloneEntryKey(entry.agentId, entry.handle));
@@ -660,6 +720,8 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
       }
       entry.committedSteerReverts.push({
         ...(outcome?.commandId ? { commandId: outcome.commandId } : {}),
+        startedAtMs: steerStartedAtMs,
+        hasUserMessages: pulled.messages.length > 0,
         revert: () => {
           if (pulled.messages.length > 0) pulled.revertDelivery();
           if (counter && pendingMilestone !== null) counter.revert(pendingMilestone);
@@ -670,6 +732,10 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
     } catch (err) {
       if (abortIfStale()) return;
       steerRefused = true;
+      const errCode = typeof (err as { code?: unknown } | undefined)?.code === "string"
+        ? (err as { code: string }).code
+        : "send_failed";
+      recordSteer("error", errCode);
       if (pulled.messages.length > 0) entry.dirty = true;
       host.onError?.(entry.agentId, entry.handle, err);
     } finally {
@@ -724,7 +790,9 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
   entry.dirty = pulled.hasMore;
   entry.busy = true;
   entry.turnStartedForCurrentSend = false;
-  entry.turnStartedAtMs = Date.now();
+  entry.turnIsCold = entry.spawnStartedAtMs !== undefined && (entry.completedTurnsInSession ?? 0) === 0;
+  entry.turnTtftRecorded = false;
+  entry.turnStartedAtMs = performance.now();
   entry.turnHasTokenUsage = false;
   entry.turnUsageUnavailable = false;
   entry.turnEndRecorded = false;
@@ -765,6 +833,7 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
     }
     if (entry.stuckTurnTimer) { clearTimeout(entry.stuckTurnTimer); entry.stuckTurnTimer = null; }
     emitCloneTurnEnd(host, entry, "errored");
+    entry.spawnStartedAtMs = undefined;
     entry.pendingCommit = null;
     entry.busy = false;
     entry.turnStartedForCurrentSend = false;

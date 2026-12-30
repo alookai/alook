@@ -222,4 +222,48 @@ describe("unified analytics contract", () => {
     expect(sanitizeAnalyticsSlug(null, "fallback")).toBe("fallback")
     expect(sanitizeAnalyticsSlug(undefined)).toBe("")
   })
+
+  it("enforces strict runtime enum allowlists on bot.ttft and bot.steer and rejects workbench", () => {
+    const defaults = { actorId: "u_owner", clientType: "daemon" as const, platform: "macos" as const }
+    expect(parseAnalyticsEvent({
+      kind: "operation",
+      name: "bot.ttft",
+      surface: "bot_wake",
+      target: "cold",
+      outcome: "ok",
+      durationMs: 120,
+    }, defaults)).not.toBeNull()
+    expect(parseAnalyticsEvent({
+      kind: "operation",
+      name: "bot.ttft",
+      surface: "local_clone",
+      target: "warm",
+      outcome: "ok",
+      durationMs: 45,
+    }, defaults)).not.toBeNull()
+    expect(parseAnalyticsEvent({
+      kind: "operation",
+      name: "bot.steer",
+      surface: "bot_wake",
+      target: "mid_turn",
+      outcome: "timeout",
+      errorCode: "expire_admission",
+      durationMs: 500,
+    }, defaults)).not.toBeNull()
+
+    // Reject retired workbench naming, unknown surface/target, wrong kind, or invalid outcome.
+    const invalidEvents = [
+      { kind: "operation", name: "bot.ttft", surface: "workbench", target: "cold", outcome: "ok" },
+      { kind: "operation", name: "bot.ttft", surface: "bot_wake", target: "arbitrary_slug", outcome: "ok" },
+      { kind: "operation", name: "bot.ttft", surface: "bot_wake", target: "cold", outcome: "error" },
+      { kind: "operation", name: "bot.ttft", outcome: "ok" },
+      { kind: "lifecycle", name: "bot.ttft", surface: "bot_wake", target: "cold", outcome: "ok" },
+      { kind: "operation", name: "bot.steer", surface: "workbench", target: "mid_turn", outcome: "ok" },
+      { kind: "operation", name: "bot.steer", surface: "foo", target: "bar", outcome: "ok" },
+      { kind: "operation", name: "bot.steer", surface: "local_clone", target: "mid_turn" },
+    ]
+    for (const ev of invalidEvents) {
+      expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).toBeNull()
+    }
+  })
 })

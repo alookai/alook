@@ -102,6 +102,8 @@ export interface PendingDeliveryTrace {
   span: ActiveTurnSpan | null;
   mode: "busy" | "idle";
   driverObserved: boolean;
+  submittedAtMs?: number;
+  steerTelemetryEmitted?: boolean;
 }
 
 export interface ActiveSpawnState {
@@ -131,7 +133,10 @@ export interface ActiveSpawnState {
   admissionExpired: boolean;
   spawnOrdinal: number;
   spawnStartedAtMs: number;
+  completedTurnsInSpawn: number;
+  turnIsCold: boolean;
   turnStartedAtMs: number | null;
+  turnWarmStartedAtMs: number | null;
   turnTtftRecorded: boolean;
   launchIdSnapshot: string | null;
   initialUnreadLaunchId: string | null;
@@ -139,6 +144,8 @@ export interface ActiveSpawnState {
   activeSpan: ActiveTurnSpan | null;
   timelineTurnOwner: TimelineTurnOwner | null;
   pendingDeliverySpans: Map<string, PendingDeliveryTrace>;
+  acceptedIdleDeliveries: Map<string, number>;
+  acceptedBusySteers: Map<string, number>;
   inputDeliveries: Map<string, AgentMsg>;
   pendingUnreadMessages: Map<string, AgentMsg>;
   unreadHooks: Map<

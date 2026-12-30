@@ -54,6 +54,7 @@ export interface CreateDaemonLocalClonesRuntimeDeps {
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
   onCloneTurnEnded?: (info: CloneTurnEndedEvent) => void;
   onCloneMemoryTokenTelemetry?: (event: MemoryTokenTelemetryEvent) => void;
+  onOpTelemetry?: LocalCloneRuntimeOptions["onOpTelemetry"];
   activeAccountIdFor?: (backendId: BuiltinBackendId, options?: { hasCustomEndpoint?: boolean }) => string | null;
   resolveAccountEnv?: ResolveAccountEnvFn;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
@@ -295,6 +296,7 @@ export function createDaemonLocalCloneRuntime(
     onCloneProviderQuota: deps.onCloneProviderQuota,
     onCloneTurnEnded: deps.onCloneTurnEnded,
     onMemoryTokenTelemetry: deps.onCloneMemoryTokenTelemetry,
+    onOpTelemetry: deps.onOpTelemetry,
     activeAccountIdFor: deps.activeAccountIdFor,
     onRuntimeSpawnFailed: deps.onRuntimeSpawnFailed,
     onRuntimeSessionEstablished: deps.onRuntimeSessionEstablished,

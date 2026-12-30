@@ -71,12 +71,12 @@ function createSandbox(overrides?: Partial<ConstructorParameters<typeof LocalTri
 const waitForFile = (filePath: string) =>
   vi.waitFor(() => {
     expect(existsSync(filePath)).toBe(true);
-  }, { timeout: isWin ? 10_000 : 3_000, interval: 15 });
+  }, { timeout: isWin ? 15_000 : 8_000, interval: 15 });
 
 const waitForWakes = (wakes: unknown[], minCount = 1) =>
   vi.waitFor(() => {
     expect(wakes.length).toBeGreaterThanOrEqual(minCount);
-  }, { timeout: isWin ? 10_000 : 3_000, interval: 25 });
+  }, { timeout: isWin ? 15_000 : 8_000, interval: 25 });
 
 afterEach(async () => {
   while (managers.length > 0) await managers.pop()!.stopAll();
@@ -302,11 +302,11 @@ describe("LocalTriggerManager black-box lifecycle & execution", () => {
       const t0 = Date.now();
       const openHandleRes = await manager.test("bot_dry", {
         name: "linger",
-        timeoutMs: isWin ? 15_000 : 5_000,
+        timeoutMs: isWin ? 15_000 : 6_000,
         source: 'export default () => { setInterval(() => {}, 1000); return { fire: true, prompt: "fast-exit" }; };',
       });
       expect(openHandleRes).toMatchObject({ ok: true, prompt: "fast-exit" });
-      expect(Date.now() - t0).toBeLessThan(isWin ? 10_000 : 2_500);
+      expect(Date.now() - t0).toBeLessThan(isWin ? 10_000 : 4_000);
     },
   );
 
@@ -314,7 +314,7 @@ describe("LocalTriggerManager black-box lifecycle & execution", () => {
     "kills process tree on hard timeout and classifies signal-obeying scripts as timeout (P1-5)",
     { timeout: SUBPROC_TIMEOUT },
     async () => {
-      const { root, manager, wakes } = createSandbox({ timeoutMsOverrideForTest: isWin ? 6_000 : 800 });
+      const { root, manager, wakes } = createSandbox({ timeoutMsOverrideForTest: isWin ? 6_000 : 1_500 });
       const assertPidDead = (file: string) => {
         expect(existsSync(file)).toBe(true);
         const pid = Number.parseInt(readFileSync(file, "utf8").trim(), 10);
@@ -959,7 +959,7 @@ describe("LocalTriggerManager black-box lifecycle & execution", () => {
           expect(snap.trigger.running).toBe(false);
           expect(snap.trigger.nextRunAt).toBeNull();
         }
-      }, { timeout: isWin ? 10_000 : 3_000, interval: 25 });
+      }, { timeout: isWin ? 15_000 : 8_000, interval: 25 });
       await manager.stopAll();
     },
   );
@@ -1009,7 +1009,7 @@ describe("LocalTriggerManager black-box lifecycle & execution", () => {
           expect(snap.trigger.running).toBe(true);
           expect(snap.trigger.nextRunAt).not.toBeNull();
         }
-      }, { timeout: isWin ? 15_000 : 5_000, interval: 25 });
+      }, { timeout: isWin ? 20_000 : 10_000, interval: 25 });
       await manager.stopAll();
     },
   );

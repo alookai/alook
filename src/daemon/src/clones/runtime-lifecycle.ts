@@ -517,6 +517,7 @@ export async function launchCloneSession(
     }
     if (!resumeSessionId) clearCloneTokenCounter(host.eventHost, agentId, record.handle);
 
+    const launchStartedAtMs = performance.now();
     let session!: CloneManagedSession;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       voucher = host.broker.mintClone(
@@ -624,6 +625,8 @@ export async function launchCloneSession(
       committedSteerReverts: [],
       workingReported: false,
       workingSince: null,
+      ...(inFlight.pendingWake ? { spawnStartedAtMs: launchStartedAtMs } : {}),
+      completedTurnsInSession: 0,
       turnStartedForCurrentSend: false,
       dirty: false,
       stopping: false,

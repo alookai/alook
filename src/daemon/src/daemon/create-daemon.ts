@@ -527,6 +527,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       name: "daemon.memory_token_reminder",
       ...event,
     }),
+    onOpTelemetry: telemetry.recordOpTelemetry,
     activeAccountIdFor,
     resolveAccountEnv,
     onRuntimeSpawnFailed: (runtimeId, reason) => {

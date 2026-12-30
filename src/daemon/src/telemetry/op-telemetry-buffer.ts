@@ -1,5 +1,17 @@
 import { TURN_END_REASONS, type TurnEndReason } from "@alook/shared";
-import { ANALYTICS_MAX_BATCH_EVENTS, ANALYTICS_MAX_DURATION_MS, ANALYTICS_PUBLIC_MAX_VALUE, isValidAnalyticsSlug, type AnalyticsEventInput, type AnalyticsEventOutcome } from "@alook/shared/analytics";
+import {
+  ANALYTICS_MAX_BATCH_EVENTS,
+  ANALYTICS_MAX_DURATION_MS,
+  ANALYTICS_PUBLIC_MAX_VALUE,
+  BOT_STEER_EVENT,
+  BOT_TTFT_EVENT,
+  isValidAnalyticsSlug,
+  type AnalyticsEventInput,
+  type AnalyticsEventOutcome,
+  type BotSteerTarget,
+  type BotTelemetrySurface,
+  type BotTtftTarget,
+} from "@alook/shared/analytics";
 
 export interface DaemonOpEvent {
   kind: "operation" | "lifecycle";
@@ -16,6 +28,63 @@ export interface DaemonOpEvent {
 export function sanitizeAnalyticsSlug(raw: string | undefined): string | undefined {
   const cleaned = raw?.trim().toLowerCase().replace(/[^a-z0-9_.-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48);
   return cleaned && isValidAnalyticsSlug(cleaned) ? cleaned : undefined;
+}
+
+const BOT_OP_MAX_DURATION_MS = 3_600_000;
+
+function normalizeBotOpDurationMs(durationMs: number): number {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return 0;
+  return Math.min(Math.round(durationMs), BOT_OP_MAX_DURATION_MS);
+}
+
+export function clampBotOpDurationMs(startedAtMs: number | null | undefined, nowMs: number): number {
+  if (typeof startedAtMs !== "number" || !Number.isFinite(startedAtMs)) return 0;
+  return normalizeBotOpDurationMs(nowMs - startedAtMs);
+}
+
+export function emitBotTtft(
+  onOpTelemetry: ((event: DaemonOpEvent) => void) | undefined,
+  surface: BotTelemetrySurface,
+  target: BotTtftTarget,
+  durationMs: number,
+): void {
+  if (!onOpTelemetry) return;
+  try {
+    onOpTelemetry({
+      kind: "operation",
+      name: BOT_TTFT_EVENT,
+      surface,
+      target,
+      outcome: "ok",
+      durationMs: normalizeBotOpDurationMs(durationMs),
+    });
+  } catch {}
+}
+
+export function emitBotSteer(
+  onOpTelemetry: ((event: DaemonOpEvent) => void) | undefined,
+  surface: BotTelemetrySurface,
+  outcome: AnalyticsEventOutcome,
+  durationMs: number,
+  errorCode?: string,
+  fallbackErrorCode = "steer_failed",
+): void {
+  if (!onOpTelemetry) return;
+  const target: BotSteerTarget = "mid_turn";
+  const resolvedError = outcome === "ok"
+    ? undefined
+    : (sanitizeAnalyticsSlug(errorCode) ?? fallbackErrorCode);
+  try {
+    onOpTelemetry({
+      kind: "operation",
+      name: BOT_STEER_EVENT,
+      surface,
+      target,
+      outcome,
+      ...(resolvedError ? { errorCode: resolvedError } : {}),
+      durationMs: normalizeBotOpDurationMs(durationMs),
+    });
+  } catch {}
 }
 
 function toInput(ev: DaemonOpEvent, valOverride?: number): AnalyticsEventInput {
