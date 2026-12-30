@@ -432,4 +432,4 @@ export function isMainEntry(metaUrl, argv1 = process.argv[1], platform = process
     : entryPath === modulePath
 }
 
-if (isMainEntry(import.meta.url)) await runMain()
+if (isMainEntry(import.meta.url)) void runMain()
