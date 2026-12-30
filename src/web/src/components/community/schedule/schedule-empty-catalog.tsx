@@ -1,5 +1,16 @@
 "use client"
 
+import { common_action_jump } from "#paraglide/messages/common_action_jump"
+import { community_bots_create_title } from "#paraglide/messages/community_bots_create_title"
+import { community_schedule_choose_bot_label } from "#paraglide/messages/community_schedule_choose_bot_label"
+import { community_schedule_empty_no_bots_desc } from "#paraglide/messages/community_schedule_empty_no_bots_desc"
+import { community_schedule_empty_no_bots_title } from "#paraglide/messages/community_schedule_empty_no_bots_title"
+import { community_schedule_empty_range_period } from "#paraglide/messages/community_schedule_empty_range_period"
+import { community_schedule_empty_range_title } from "#paraglide/messages/community_schedule_empty_range_title"
+import {
+  community_schedule_empty_starter_subtitle,
+} from "#paraglide/messages/community_schedule_empty_starter_subtitle"
+import { community_schedule_show_all_bots } from "#paraglide/messages/community_schedule_show_all_bots"
 import { useState } from "react"
 import { Activity, ArrowRight, Bell, Bookmark, Bot, CalendarDays, ChevronDown, FileText } from "@/components/icons/lucide"
 import { EmptyState } from "@/components/community/empty-state"
@@ -128,7 +139,7 @@ export function ScheduleEmptyCatalog({
             className="min-h-10 w-full shrink-0 gap-1.5 sm:min-h-8 sm:w-auto"
             onClick={() => onJumpToSchedule(outsideRangeJump.targetDate)}
           >
-            <span>Jump</span>
+            <span>{common_action_jump()}</span>
             <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
           </Button>
         </div>
@@ -142,7 +153,7 @@ export function ScheduleEmptyCatalog({
               className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
               onClick={onClearBotFilter}
             >
-              <span>Show all bots</span>
+              <span>{community_schedule_show_all_bots()}</span>
             </Button>
           ) : null}
 
@@ -213,7 +224,7 @@ export function ScheduleEmptyCatalog({
         <div className="flex flex-1 flex-col items-center justify-center px-6 py-12">
           <EmptyState
             icon={CalendarDays}
-            label="No scheduled tasks in these dates."
+            label={community_schedule_empty_range_period()}
           />
         </div>
       )
@@ -222,8 +233,8 @@ export function ScheduleEmptyCatalog({
       <div className="flex flex-1 flex-col items-center justify-center px-6 py-12">
         <EmptyState
           icon={Bot}
-          label="No scheduled tasks yet"
-          description="Schedules are run by your bots. Create a bot first to automate recurring digests, checks, and reminders."
+          label={community_schedule_empty_no_bots_title()}
+          description={community_schedule_empty_no_bots_desc()}
           action={
             onOpenBots ? (
               <Button
@@ -233,7 +244,7 @@ export function ScheduleEmptyCatalog({
                 className="min-h-11 sm:min-h-9"
                 onClick={onOpenBots}
               >
-                Create a bot
+                {community_bots_create_title()}
               </Button>
             ) : undefined
           }
@@ -271,7 +282,7 @@ export function ScheduleEmptyCatalog({
                   className="min-h-11 sm:min-h-9"
                   onClick={onClearBotFilter}
                 >
-                  Show all bots
+                  {community_schedule_show_all_bots()}
                 </Button>
               ) : null}
             </>
@@ -290,11 +301,14 @@ export function ScheduleEmptyCatalog({
         <div data-slot="empty-state-icon" className="grid size-12 place-items-center rounded-full bg-muted text-muted-foreground">
           <CalendarDays aria-hidden="true" className="size-6" />
         </div>
-        <h2 className="text-base font-medium text-foreground">No scheduled tasks in these dates</h2>
+        <h2 className="text-base font-medium text-foreground">
+          {community_schedule_empty_range_title()}
+        </h2>
         <p className="max-w-md text-xs leading-relaxed text-muted-foreground">
           <span>
-            Pick a starter schedule to draft a message to{" "}
-            {directBot ? directBot.name : "one of your bots"}, or ask a bot to schedule anything.
+            {community_schedule_empty_starter_subtitle({
+              target: directBot ? directBot.name : "one of your bots",
+            })}
           </span>
         </p>
       </div>
@@ -342,7 +356,9 @@ export function ScheduleEmptyCatalog({
 
               {isExpanded && onAskBot ? (
                 <div className="flex flex-wrap items-center gap-1.5 bg-muted/35 px-4 py-2.5">
-                  <span className="mr-1 text-xs text-muted-foreground">Choose bot:</span>
+                  <span className="mr-1 text-xs text-muted-foreground">
+                    {community_schedule_choose_bot_label()}
+                  </span>
                   {bots.map((bot) => (
                     <Button
                       key={bot.id}

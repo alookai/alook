@@ -1,5 +1,64 @@
 "use client"
 
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { common_action_remove } from "#paraglide/messages/common_action_remove"
+import { common_state_copied } from "#paraglide/messages/common_state_copied"
+import { community_bots_tasks_active } from "#paraglide/messages/community_bots_tasks_active"
+import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
+import {
+  community_machines_accounts_actions_label,
+} from "#paraglide/messages/community_machines_accounts_actions_label"
+import { community_machines_accounts_add } from "#paraglide/messages/community_machines_accounts_add"
+import {
+  community_machines_accounts_below_percent,
+} from "#paraglide/messages/community_machines_accounts_below_percent"
+import {
+  community_machines_accounts_cancel_rename,
+} from "#paraglide/messages/community_machines_accounts_cancel_rename"
+import { community_machines_accounts_code_label } from "#paraglide/messages/community_machines_accounts_code_label"
+import { community_machines_accounts_copy_code } from "#paraglide/messages/community_machines_accounts_copy_code"
+import { community_machines_accounts_copy_link } from "#paraglide/messages/community_machines_accounts_copy_link"
+import {
+  community_machines_accounts_dialog_title,
+} from "#paraglide/messages/community_machines_accounts_dialog_title"
+import { community_machines_accounts_heading } from "#paraglide/messages/community_machines_accounts_heading"
+import {
+  community_machines_accounts_limit_reached,
+} from "#paraglide/messages/community_machines_accounts_limit_reached"
+import { community_machines_accounts_move_down } from "#paraglide/messages/community_machines_accounts_move_down"
+import { community_machines_accounts_move_up } from "#paraglide/messages/community_machines_accounts_move_up"
+import { community_machines_accounts_name_aria } from "#paraglide/messages/community_machines_accounts_name_aria"
+import {
+  community_machines_accounts_open_sign_in,
+} from "#paraglide/messages/community_machines_accounts_open_sign_in"
+import {
+  community_machines_accounts_priority_order,
+} from "#paraglide/messages/community_machines_accounts_priority_order"
+import {
+  community_machines_accounts_quota_unavailable,
+} from "#paraglide/messages/community_machines_accounts_quota_unavailable"
+import {
+  community_machines_accounts_refresh_quotas,
+} from "#paraglide/messages/community_machines_accounts_refresh_quotas"
+import { community_machines_accounts_rename } from "#paraglide/messages/community_machines_accounts_rename"
+import { community_machines_accounts_save_name } from "#paraglide/messages/community_machines_accounts_save_name"
+import {
+  community_machines_accounts_sign_in_again,
+} from "#paraglide/messages/community_machines_accounts_sign_in_again"
+import { community_machines_accounts_signed_out } from "#paraglide/messages/community_machines_accounts_signed_out"
+import {
+  community_machines_accounts_stored_locally,
+} from "#paraglide/messages/community_machines_accounts_stored_locally"
+import {
+  community_machines_accounts_switch_threshold,
+} from "#paraglide/messages/community_machines_accounts_switch_threshold"
+import {
+  community_machines_accounts_switching_soon,
+} from "#paraglide/messages/community_machines_accounts_switching_soon"
+import {
+  community_shell_daemon_update_status_ready,
+} from "#paraglide/messages/community_shell_daemon_update_status_ready"
+import { pricing_limit_agents_suffix } from "#paraglide/messages/pricing_limit_agents_suffix"
 import { useId, useRef, useState } from "react"
 import { isImeConfirming } from "@/lib/ime"
 import { isReactiveOnlyAccountPool, resolveMachineAccountPoolId, type MachineAccountLoginFlow, type MachineAccountPoolId, type MachineAccountPoolState, type MachineAccountSummary } from "@alook/shared"
@@ -80,9 +139,9 @@ function AccountStatusLine({ account, isActive, autoSwitchEnabled, canAutoSwitch
     return (
       <span className="flex min-w-0 items-center gap-1.5 text-xs">
         <CircleAlert aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
-        <span className="truncate text-warning">Signed out</span>
+        <span className="truncate text-warning">{community_machines_accounts_signed_out()}</span>
         <span aria-hidden="true" className="text-muted-foreground/55">·</span>
-        <span className="shrink-0 font-medium text-foreground">Sign in again</span>
+        <span className="shrink-0 font-medium text-foreground">{community_machines_accounts_sign_in_again()}</span>
       </span>
     )
   }
@@ -101,12 +160,18 @@ function AccountStatusLine({ account, isActive, autoSwitchEnabled, canAutoSwitch
       return (
         <span className="flex min-w-0 items-center gap-1.5 text-xs">
           <CircleAlert aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
-          <span className="shrink-0 font-medium text-warning">Limit reached</span>
+          <span className="shrink-0 font-medium text-warning">
+            {community_machines_accounts_limit_reached()}
+          </span>
           {countdown ? <><span aria-hidden="true" className="text-muted-foreground/55">·</span><span className="truncate text-muted-foreground">{countdown}</span></> : null}
         </span>
       )
     }
-    return <span className="truncate text-xs text-muted-foreground">Ready</span>
+    return (
+      <span className="truncate text-xs text-muted-foreground">
+        {community_shell_daemon_update_status_ready()}
+      </span>
+    )
   }
   const planName = account.quota?.status === "available" ? account.quota.planName?.trim() || null : null
   const planPrefix = planName ? (
@@ -119,7 +184,11 @@ function AccountStatusLine({ account, isActive, autoSwitchEnabled, canAutoSwitch
   ) : null
   const limit = accountPrimaryLimit(account)
   if (!limit) {
-    const unavailable = <span className="truncate text-xs text-muted-foreground">Quota unavailable</span>
+    const unavailable = (
+      <span className="truncate text-xs text-muted-foreground">
+        {community_machines_accounts_quota_unavailable()}
+      </span>
+    )
     if (!planPrefix) return unavailable
     return (
       <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
@@ -140,7 +209,12 @@ function AccountStatusLine({ account, isActive, autoSwitchEnabled, canAutoSwitch
         <span className="font-mono">{pct}%</span> left
       </span>
       {switchingSoon ? (
-        <><span aria-hidden="true" className="text-muted-foreground/55">·</span><span className="truncate font-medium text-warning">Switching soon</span></>
+        <>
+          <span aria-hidden="true" className="text-muted-foreground/55">·</span>
+          <span className="truncate font-medium text-warning">
+            {community_machines_accounts_switching_soon()}
+          </span>
+        </>
       ) : countdown ? (
         <><span aria-hidden="true" className="text-muted-foreground/55">·</span><span className="truncate text-muted-foreground">{countdown}</span></>
       ) : null}
@@ -195,32 +269,76 @@ function InlineSignInCard({ poolId, flow, disabled, cancelDisabled, onSubmitCode
           <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none" />
           <span className="truncate">{submittingCode ? "Verifying sign-in…" : "Waiting for sign-in…"}</span>
         </span>
-        <Button type="button" variant="ghost" size="sm" disabled={cancelDisabled} className="-my-1.5 -mr-1.5 h-11 shrink-0 px-2.5 text-xs text-muted-foreground hover:text-foreground sm:my-0 sm:mr-0 sm:h-7 sm:px-2" onClick={() => void onCancel?.(flow.flowId)}>
-          Cancel
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={cancelDisabled}
+          className={
+            "-my-1.5 -mr-1.5 h-11 shrink-0 px-2.5 text-xs text-muted-foreground "
+            + "hover:text-foreground sm:my-0 sm:mr-0 sm:h-7 sm:px-2"
+          }
+          onClick={() => void onCancel?.(flow.flowId)}
+        >
+          {common_action_cancel()}
         </Button>
       </div>
       {flow.userCode ? (
         <div data-slot="invite-link-well" className="flex items-center justify-between gap-2 rounded-xl px-3 py-1.5">
           <div className="flex min-w-0 items-baseline gap-2.5">
-            <span className="shrink-0 text-xs text-muted-foreground">Code</span>
-            <code className="truncate font-mono text-sm font-semibold tracking-widest text-foreground select-all">{flow.userCode}</code>
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {community_machines_accounts_code_label()}
+            </span>
+            <code className="truncate font-mono text-sm font-semibold tracking-widest text-foreground select-all">
+              {flow.userCode}
+            </code>
           </div>
-          <IconButton type="button" variant="ghost" size="icon-xs" tooltip={copiedKey === "code" ? "Copied" : "Copy sign-in code"} aria-label="Copy sign-in code" className="-mr-1 size-11 shrink-0 sm:mr-0 sm:size-7" onClick={() => void copyValue("code", flow.userCode, "Sign-in code copied")}>
-            {copiedKey === "code" ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            tooltip={copiedKey === "code" ? common_state_copied() : community_machines_accounts_copy_code()}
+            aria-label={community_machines_accounts_copy_code()}
+            className="-mr-1 size-11 shrink-0 sm:mr-0 sm:size-7"
+            onClick={() => void copyValue("code", flow.userCode, "Sign-in code copied")}
+          >
+            {copiedKey === "code"
+              ? <Check className="size-3.5" aria-hidden="true" />
+              : <Copy className="size-3.5" aria-hidden="true" />}
           </IconButton>
         </div>
       ) : null}
       {flow.verificationUrl ? (
         <div className="flex items-center gap-2">
           <Button
-            variant="default" size="sm" nativeButton={false} className="min-h-11 flex-1 gap-1.5 sm:min-h-8"
-            render={<a href={flow.verificationUrl} target="_blank" rel="noopener noreferrer" onClick={(e) => void handleMessageExternalLinkClick(e, flow.verificationUrl)} />}
+            variant="default"
+            size="sm"
+            nativeButton={false}
+            className="min-h-11 flex-1 gap-1.5 sm:min-h-8"
+            render={
+              <a
+                href={flow.verificationUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => void handleMessageExternalLinkClick(e, flow.verificationUrl)}
+              />
+            }
           >
-            Open sign-in page
+            {community_machines_accounts_open_sign_in()}
             <ExternalLink className="size-3.5" aria-hidden="true" />
           </Button>
-          <IconButton type="button" variant="secondary" size="icon-sm" tooltip={copiedKey === "link" ? "Copied" : "Copy sign-in link"} aria-label="Copy sign-in link" className="size-11 shrink-0 sm:size-8" onClick={() => void copyValue("link", flow.verificationUrl, "Sign-in link copied")}>
-            {copiedKey === "link" ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+          <IconButton
+            type="button"
+            variant="secondary"
+            size="icon-sm"
+            tooltip={copiedKey === "link" ? common_state_copied() : community_machines_accounts_copy_link()}
+            aria-label={community_machines_accounts_copy_link()}
+            className="size-11 shrink-0 sm:size-8"
+            onClick={() => void copyValue("link", flow.verificationUrl, "Sign-in link copied")}
+          >
+            {copiedKey === "link"
+              ? <Check className="size-3.5" aria-hidden="true" />
+              : <Copy className="size-3.5" aria-hidden="true" />}
           </IconButton>
         </div>
       ) : null}
@@ -298,16 +416,42 @@ export function MachineRuntimeAccountsSection({
       <div className="flex min-w-0 flex-col gap-2">
         <div className="flex min-h-7 items-center justify-between gap-2 px-0.5">
           <div className="flex min-w-0 items-baseline gap-1.5">
-            <span className="text-xs font-medium text-muted-foreground">Accounts</span>
-            {canAutoSwitch && pool.autoSwitchEnabled ? <span className="truncate text-xs text-muted-foreground">· Priority order</span> : null}
+            <span className="text-xs font-medium text-muted-foreground">
+              {community_machines_accounts_heading()}
+            </span>
+            {canAutoSwitch && pool.autoSwitchEnabled ? (
+              <span className="truncate text-xs text-muted-foreground">
+                {`· ${community_machines_accounts_priority_order()}`}
+              </span>
+            ) : null}
           </div>
           {onRefresh && machineOnline && !reactiveOnly ? (
-            <IconButton type="button" variant="ghost" size="icon-xs" disabled={disabled} tooltip="Refresh quotas" aria-label="Refresh quotas" className="-my-2 -mr-2 size-11 shrink-0 text-muted-foreground hover:text-foreground sm:my-0 sm:mr-0 sm:size-7" onClick={() => void onRefresh()}>
-              <RefreshCw aria-hidden="true" className={cn("size-3.5", busy && "animate-spin motion-reduce:animate-none")} />
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              disabled={disabled}
+              tooltip={community_machines_accounts_refresh_quotas()}
+              aria-label={community_machines_accounts_refresh_quotas()}
+              className={
+                "-my-2 -mr-2 size-11 shrink-0 text-muted-foreground "
+                + "hover:text-foreground sm:my-0 sm:mr-0 sm:size-7"
+              }
+              onClick={() => void onRefresh()}
+            >
+              <RefreshCw
+                aria-hidden="true"
+                className={cn("size-3.5", busy && "animate-spin motion-reduce:animate-none")}
+              />
             </IconButton>
           ) : null}
         </div>
-        <div role="radiogroup" aria-label="Accounts" data-slot="invite-link-well" className="flex min-w-0 flex-col gap-1 rounded-2xl p-1.5">
+        <div
+          role="radiogroup"
+          aria-label={community_machines_accounts_heading()}
+          data-slot="invite-link-well"
+          className="flex min-w-0 flex-col gap-1 rounded-2xl p-1.5"
+        >
           {sortedAccounts.map((account, index) => {
             const isActive = account.id === activeId
             const canMove = sortedAccounts.length > 1
@@ -346,7 +490,11 @@ export function MachineRuntimeAccountsSection({
                     }}
                   >
                     <Input
-                      autoFocus value={renameDraft} maxLength={64} aria-label="Account name" className="h-11 min-w-0 flex-1 text-sm sm:h-8"
+                      autoFocus
+                      value={renameDraft}
+                      maxLength={64}
+                      aria-label={community_machines_accounts_name_aria()}
+                      className="h-11 min-w-0 flex-1 text-sm sm:h-8"
                       onChange={(e) => setRenameDraft(e.target.value)}
                       onKeyDown={(event) => {
                         if (event.key !== "Escape" || isImeConfirming(event)) return
@@ -355,8 +503,27 @@ export function MachineRuntimeAccountsSection({
                         exitRename()
                       }}
                     />
-                    <IconButton type="submit" variant="ghost" size="icon-xs" tooltip="Save name" aria-label="Save name" className="size-11 shrink-0 text-primary sm:size-7"><Check className="size-3.5" aria-hidden="true" /></IconButton>
-                    <IconButton type="button" variant="ghost" size="icon-xs" tooltip="Cancel" aria-label="Cancel rename" className="size-11 shrink-0 text-muted-foreground sm:size-7" onClick={exitRename}><X className="size-3.5" aria-hidden="true" /></IconButton>
+                    <IconButton
+                      type="submit"
+                      variant="ghost"
+                      size="icon-xs"
+                      tooltip={community_machines_accounts_save_name()}
+                      aria-label={community_machines_accounts_save_name()}
+                      className="size-11 shrink-0 text-primary sm:size-7"
+                    >
+                      <Check className="size-3.5" aria-hidden="true" />
+                    </IconButton>
+                    <IconButton
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      tooltip={common_action_cancel()}
+                      aria-label={community_machines_accounts_cancel_rename()}
+                      className="size-11 shrink-0 text-muted-foreground sm:size-7"
+                      onClick={exitRename}
+                    >
+                      <X className="size-3.5" aria-hidden="true" />
+                    </IconButton>
                   </form>
                 ) : (
                   <button
@@ -396,7 +563,16 @@ export function MachineRuntimeAccountsSection({
                           </span>
                         ) : null}
                         {canAutoSwitch && pool.autoSwitchEnabled ? <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">#{index + 1}</span> : null}
-                        {isActive && canMove ? <span className="shrink-0 rounded-full bg-primary/12 px-1.5 py-0.5 text-xs leading-none font-medium text-primary dark:bg-primary/25 dark:text-foreground">Active</span> : null}
+                        {isActive && canMove ? (
+                          <span
+                            className={
+                              "shrink-0 rounded-full bg-primary/12 px-1.5 py-0.5 text-xs "
+                              + "leading-none font-medium text-primary dark:bg-primary/25 dark:text-foreground"
+                            }
+                          >
+                            {community_bots_tasks_active()}
+                          </span>
+                        ) : null}
                       </span>
                       <AccountStatusLine account={account} isActive={isActive} autoSwitchEnabled={pool.autoSwitchEnabled} canAutoSwitch={canAutoSwitch} thresholdPercent={pool.switchThresholdPercent} reactiveOnly={reactiveOnly} />
                     </span>
@@ -408,21 +584,33 @@ export function MachineRuntimeAccountsSection({
                     {hoverCapable ? (
                       <Tooltip>
                         <DropdownMenuTrigger render={<TooltipTrigger render={menuButton} />} />
-                        <TooltipContent>Account actions</TooltipContent>
+                        <TooltipContent>{community_machines_accounts_actions_label()}</TooltipContent>
                       </Tooltip>
                     ) : (
                       <DropdownMenuTrigger render={menuButton} />
                     )}
-                    <DropdownMenuContent finalFocus={false} side={isMobile ? "bottom" : "right"} align={isMobile ? "end" : "start"} sideOffset={isMobile ? 4 : 8} className="min-w-40">
+                    <DropdownMenuContent
+                      finalFocus={false}
+                      side={isMobile ? "bottom" : "right"}
+                      align={isMobile ? "end" : "start"}
+                      sideOffset={isMobile ? 4 : 8}
+                      className="min-w-40"
+                    >
                       {canMove ? (
                         <>
-                          <DropdownMenuItem disabled={index === 0} onClick={() => void actions?.onReorderAccount?.(account.id, "up")}>
+                          <DropdownMenuItem
+                            disabled={index === 0}
+                            onClick={() => void actions?.onReorderAccount?.(account.id, "up")}
+                          >
                             <ArrowUp className="size-3.5" aria-hidden="true" />
-                            Move up
+                            {community_machines_accounts_move_up()}
                           </DropdownMenuItem>
-                          <DropdownMenuItem disabled={index === sortedAccounts.length - 1} onClick={() => void actions?.onReorderAccount?.(account.id, "down")}>
+                          <DropdownMenuItem
+                            disabled={index === sortedAccounts.length - 1}
+                            onClick={() => void actions?.onReorderAccount?.(account.id, "down")}
+                          >
                             <ArrowDown className="size-3.5" aria-hidden="true" />
-                            Move down
+                            {community_machines_accounts_move_down()}
                           </DropdownMenuItem>
                         </>
                       ) : null}
@@ -436,11 +624,14 @@ export function MachineRuntimeAccountsSection({
                             }}
                           >
                             <Pencil className="size-3.5" aria-hidden="true" />
-                            Rename
+                            {community_machines_accounts_rename()}
                           </DropdownMenuItem>
-                          <DropdownMenuItem variant="destructive" onClick={() => void actions?.onRemoveAccount?.(account.id)}>
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onClick={() => void actions?.onRemoveAccount?.(account.id)}
+                          >
                             <Trash2 className="size-3.5" aria-hidden="true" />
-                            Remove
+                            {common_action_remove()}
                           </DropdownMenuItem>
                         </>
                       ) : null}
@@ -476,7 +667,9 @@ export function MachineRuntimeAccountsSection({
         </div>
         {!reactiveOnly && pool.autoSwitchEnabled ? (
           <div className="flex min-w-0 items-center justify-between gap-3">
-            <span className="truncate text-xs font-medium text-muted-foreground">Switch threshold</span>
+            <span className="truncate text-xs font-medium text-muted-foreground">
+              {community_machines_accounts_switch_threshold()}
+            </span>
             <Select
               value={String(pool.switchThresholdPercent)}
               disabled={disabled}
@@ -486,13 +679,19 @@ export function MachineRuntimeAccountsSection({
                 if (Number.isFinite(pct) && pct > 0) void actions?.onSetAutoSwitch?.(true, pct)
               }}
             >
-              <SelectTrigger size="sm" aria-label={`Auto-switch threshold: Below ${pool.switchThresholdPercent}%`} className="min-w-28 shrink-0 text-xs font-medium tabular-nums data-[size=sm]:h-8">
-                <SelectValue>{`Below ${pool.switchThresholdPercent}%`}</SelectValue>
+              <SelectTrigger
+                size="sm"
+                aria-label={`Auto-switch threshold: Below ${pool.switchThresholdPercent}%`}
+                className="min-w-28 shrink-0 text-xs font-medium tabular-nums data-[size=sm]:h-8"
+              >
+                <SelectValue>
+                  {community_machines_accounts_below_percent({ percent: pool.switchThresholdPercent })}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent align="end" sideOffset={4} alignItemWithTrigger={false} className="min-w-36">
                 {AUTO_SWITCH_THRESHOLD_OPTIONS.map((pct) => (
                   <SelectItem key={pct} value={String(pct)} className="text-xs tabular-nums sm:min-h-8">
-                    Below {pct}%
+                    {community_machines_accounts_below_percent({ percent: pct })}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -512,12 +711,12 @@ export function MachineRuntimeAccountsSection({
         ) : (
           <Button type="button" variant="default" size="sm" disabled={disabled} data-testid={machineId ? tid.machineRuntimeAddAccount(machineId, runtimeId) : undefined} className="min-h-11 w-full gap-1.5 sm:min-h-9" onClick={() => void actions?.onStartLogin?.()}>
             <Plus className="size-4" aria-hidden="true" />
-            Add account
+            {community_machines_accounts_add()}
           </Button>
         )}
         <p className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
           <Lock className="size-3 shrink-0" aria-hidden="true" />
-          <span>Stored only on this computer</span>
+          <span>{community_machines_accounts_stored_locally()}</span>
         </p>
       </div>
     </div>
@@ -555,7 +754,7 @@ function MachineAccountsDialogBody({
               className="max-w-full overflow-x-auto overscroll-x-contain snap-x snap-proximity scroll-fade-x scroll-fade-4 scroll-px-3 scrollbar-none py-2 -my-2"
             >
               <TabsList
-                aria-label="AI agents"
+                aria-label={pricing_limit_agents_suffix()}
                 onKeyDown={onProviderRailKeyDown}
                 className="w-max max-w-none flex-nowrap"
               >
@@ -643,10 +842,18 @@ export function MachineAccountsDialog({
           <div aria-hidden="true" className="mx-auto mt-2.5 mb-1 h-1 w-9 shrink-0 rounded-full bg-muted-foreground/30" />
           <div className="flex shrink-0 items-start justify-between gap-2 px-4 pt-1 pb-3">
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <SheetTitle className="truncate">Manage accounts</SheetTitle>
+              <SheetTitle className="truncate">{community_machines_accounts_dialog_title()}</SheetTitle>
               <SheetDescription className="truncate text-xs text-muted-foreground">{machineName}</SheetDescription>
             </div>
-            <IconButton type="button" variant="ghost" size="icon-sm" tooltip="Close" aria-label="Close" className="-mr-2 size-11 shrink-0 text-muted-foreground hover:text-foreground" onClick={() => onOpenChange(false)}>
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              tooltip={community_bots_tasks_close_tooltip()}
+              aria-label={community_bots_tasks_close_tooltip()}
+              className="-mr-2 size-11 shrink-0 text-muted-foreground hover:text-foreground"
+              onClick={() => onOpenChange(false)}
+            >
               <XIcon className="size-4" aria-hidden="true" />
             </IconButton>
           </div>
@@ -664,7 +871,7 @@ export function MachineAccountsDialog({
         className="flex max-h-[min(46rem,calc(var(--app-overlay-safe-height)-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-md"
       >
         <DialogHeader className="shrink-0 px-5 pt-4 pb-2.5 pr-12">
-          <DialogTitle>Manage accounts</DialogTitle>
+          <DialogTitle>{community_machines_accounts_dialog_title()}</DialogTitle>
           <DialogDescription className="text-xs leading-relaxed">
             {machineName} · {activeReactive ? "Switch automatically when a usage limit is reached." : "Switch automatically when usage runs low."}
           </DialogDescription>

@@ -1,16 +1,14 @@
 "use client"
 
+import { community_schedule_attention_needed_aria } from "#paraglide/messages/community_schedule_attention_needed_aria"
+import { community_schedule_days_of_week_aria } from "#paraglide/messages/community_schedule_days_of_week_aria"
+import { community_schedule_empty_day } from "#paraglide/messages/community_schedule_empty_day"
 import {
-  useCallback,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type MouseEvent,
-  type PointerEvent,
-  type ReactNode,
-  type TransitionEvent,
+  community_schedule_overlapping_tasks_count,
+} from "#paraglide/messages/community_schedule_overlapping_tasks_count"
+import {
+  useCallback, useId, useMemo, useRef, useState,
+  type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type TransitionEvent,
 } from "react"
 import { prefersReducedMotion } from "@/lib/reduced-motion"
 import { CalendarDays, Check, RefreshCw, TriangleAlertIcon } from "@/components/icons/lucide"
@@ -25,24 +23,10 @@ import { cn } from "@/lib/utils"
 import { ScheduleActorAvatar } from "./schedule-actor"
 import { ScheduleLedgerEventBody } from "./schedule-agenda-view"
 import {
-  addLocalDays,
-  CASCADE_STEP_PX,
-  formatHourLabel,
-  formatLocalTimeZoneFull,
-  formatLocalTimeZoneShort,
-  formatMobileDayHeading,
-  formatOccurrenceStartTime,
-  formatOccurrenceTime,
-  formatWeekdayShort,
-  isSameLocalDay,
-  layoutDayOccurrences,
-  localDayKey,
-  MAX_CASCADE_DEPTH,
-  resolveOccurrenceAck,
-  WEEK_HOUR_HEIGHT_PX,
-  WEEK_HOURS,
-  type PositionedDayBlock,
-  type PositionedOverflowGroup,
+  addLocalDays, CASCADE_STEP_PX, formatHourLabel, formatLocalTimeZoneFull, formatLocalTimeZoneShort,
+  formatMobileDayHeading, formatOccurrenceStartTime, formatOccurrenceTime, formatWeekdayShort,
+  isSameLocalDay, layoutDayOccurrences, localDayKey, MAX_CASCADE_DEPTH, resolveOccurrenceAck,
+  WEEK_HOUR_HEIGHT_PX, WEEK_HOURS, type PositionedDayBlock, type PositionedOverflowGroup,
 } from "./schedule-date"
 import {
   advanceScheduleDaySwipe,
@@ -147,7 +131,7 @@ function ScheduleOverflowRail({
             {slotTime}
           </span>
           <span className="text-xs tabular-nums text-muted-foreground">
-            {overflow.items.length} overlapping tasks
+            {community_schedule_overlapping_tasks_count({ count: overflow.items.length })}
           </span>
         </div>
         <ScrollArea className="max-h-72" contentClassName="flex flex-col gap-1 p-1.5">
@@ -245,7 +229,7 @@ function MobileDayPane({
     <ScheduleAgendaInlineSkeleton />
   ) : items.length === 0 ? (
     <div className="flex flex-1 items-center justify-center px-6 py-16">
-      <EmptyState icon={CalendarDays} label="No scheduled tasks for this day." />
+      <EmptyState icon={CalendarDays} label={community_schedule_empty_day()} />
     </div>
   ) : (
     <div className="flex flex-col gap-5 px-2 pt-2 pb-6">
@@ -544,7 +528,7 @@ export function ScheduleWeekView({
           <div className={styles.dayStrip}>
             <div
               role="tablist"
-              aria-label="Days of week"
+              aria-label={community_schedule_days_of_week_aria()}
               className={styles.dayStripTrack}
             >
               {selectedDayIndex >= 0 ? (
@@ -898,7 +882,10 @@ export function ScheduleWeekView({
                                   </span>
                                 ) : null}
                                 {degraded ? (
-                                  <TriangleAlertIcon className="size-3 shrink-0 text-warning" aria-label="Attention needed" />
+                                  <TriangleAlertIcon
+                                    className="size-3 shrink-0 text-warning"
+                                    aria-label={community_schedule_attention_needed_aria()}
+                                  />
                                 ) : settled ? (
                                   <Check className="size-3 shrink-0 text-approval-pass" aria-hidden />
                                 ) : null}
@@ -921,7 +908,10 @@ export function ScheduleWeekView({
                                     </span>
                                   ) : null}
                                   {degraded ? (
-                                    <TriangleAlertIcon className="size-3 shrink-0 text-warning" aria-label="Attention needed" />
+                                    <TriangleAlertIcon
+                                      className="size-3 shrink-0 text-warning"
+                                      aria-label={community_schedule_attention_needed_aria()}
+                                    />
                                   ) : settled ? (
                                     <Check className="size-3 shrink-0 text-approval-pass" aria-hidden />
                                   ) : event.recurrence.recurring && !isNarrow ? (

@@ -1,5 +1,21 @@
 "use client"
 
+import {
+  community_bots_local_triggers_delete_action,
+} from "#paraglide/messages/community_bots_local_triggers_delete_action"
+import { community_machines_action_reconnect } from "#paraglide/messages/community_machines_action_reconnect"
+import { community_machines_actions_label } from "#paraglide/messages/community_machines_actions_label"
+import { community_machines_menu_disconnect } from "#paraglide/messages/community_machines_menu_disconnect"
+import { community_machines_menu_install_update } from "#paraglide/messages/community_machines_menu_install_update"
+import { community_machines_menu_manage_accounts } from "#paraglide/messages/community_machines_menu_manage_accounts"
+import { community_machines_menu_reconnect } from "#paraglide/messages/community_machines_menu_reconnect"
+import { community_machines_menu_restart } from "#paraglide/messages/community_machines_menu_restart"
+import { community_machines_runtime_error_detail } from "#paraglide/messages/community_machines_runtime_error_detail"
+import { community_machines_runtime_error_title } from "#paraglide/messages/community_machines_runtime_error_title"
+import { community_machines_state_disconnecting } from "#paraglide/messages/community_machines_state_disconnecting"
+import { community_machines_state_reconnecting } from "#paraglide/messages/community_machines_state_reconnecting"
+import { community_machines_state_restarting } from "#paraglide/messages/community_machines_state_restarting"
+import { errors_updating } from "#paraglide/messages/errors_updating"
 import { PresenceStatus } from "../presence-status"
 import { useMemo, useState, type ReactNode } from "react"
 import { ArrowUp, Check, Copy, Monitor, MoreVertical } from "@/components/icons/lucide"
@@ -178,7 +194,7 @@ function MachineCardBody({
     <Button
       variant="ghost"
       size="icon"
-      aria-label="Machine actions"
+      aria-label={community_machines_actions_label()}
       data-testid={tid.machineActions(machine.id)}
       className="grid size-11 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground sm:size-8"
     >
@@ -240,7 +256,7 @@ function MachineCardBody({
                 variant="error"
                 compact
                 className="mt-2"
-                title="AI agent not ready"
+                title={community_machines_runtime_error_title()}
                 action={(
                   <Button
                     type="button"
@@ -258,14 +274,14 @@ function MachineCardBody({
                   </Button>
                 )}
               >
-                Needed{" "}
-                {machine.lastRuntimeError.requested
-                  ? runtimeLabel(machine.lastRuntimeError.requested)
-                  : "an AI agent"}
-                , found:{" "}
-                {machine.lastRuntimeError.available.length > 0
-                  ? machine.lastRuntimeError.available.map(runtimeLabel).join(", ")
-                  : "none"}
+                {community_machines_runtime_error_detail({
+                  requested: machine.lastRuntimeError.requested
+                    ? runtimeLabel(machine.lastRuntimeError.requested)
+                    : "an AI agent",
+                  available: machine.lastRuntimeError.available.length > 0
+                    ? machine.lastRuntimeError.available.map(runtimeLabel).join(", ")
+                    : "none",
+                })}
               </Alert>
             )}
           </div>
@@ -291,7 +307,7 @@ function MachineCardBody({
             {hoverCapable ? (
               <Tooltip>
                 <DropdownMenuTrigger render={<TooltipTrigger render={actionsTriggerButton} />} />
-                <TooltipContent>Machine actions</TooltipContent>
+                <TooltipContent>{community_machines_actions_label()}</TooltipContent>
               </Tooltip>
             ) : (
               <DropdownMenuTrigger render={actionsTriggerButton} />
@@ -303,7 +319,7 @@ function MachineCardBody({
                   onClick={() => openAccountsDialog()}
                   disabled={refreshing || stopping || updating}
                 >
-                  Manage accounts…
+                  {community_machines_menu_manage_accounts()}
                 </DropdownMenuItem>
               )}
               {onRefresh && (isOnline || refreshing) && (
@@ -315,9 +331,9 @@ function MachineCardBody({
                   {refreshing ? (
                     <span className="inline-flex items-center gap-1.5">
                       <Spinner size="sm" />
-                      <span>Restarting…</span>
+                      <span>{community_machines_state_restarting()}</span>
                     </span>
-                  ) : <span>Restart…</span>}
+                  ) : <span>{community_machines_menu_restart()}</span>}
                 </DropdownMenuItem>
               )}
               {(onUpdate || updating) && (
@@ -329,9 +345,9 @@ function MachineCardBody({
                   {updating ? (
                     <span className="inline-flex items-center gap-1.5">
                       <Spinner size="sm" />
-                      <span>Updating…</span>
+                      <span>{errors_updating()}</span>
                     </span>
-                  ) : <span>Install update…</span>}
+                  ) : <span>{community_machines_menu_install_update()}</span>}
                 </DropdownMenuItem>
               )}
               {isOnline ? (
@@ -344,9 +360,9 @@ function MachineCardBody({
                     {stopping ? (
                       <span className="inline-flex items-center gap-1.5">
                         <Spinner size="sm" />
-                        <span>Disconnecting…</span>
+                        <span>{community_machines_state_disconnecting()}</span>
                       </span>
-                    ) : <span>Disconnect…</span>}
+                    ) : <span>{community_machines_menu_disconnect()}</span>}
                   </DropdownMenuItem>
                 )
               ) : (
@@ -354,13 +370,13 @@ function MachineCardBody({
                   {reconnecting ? (
                     <span className="inline-flex items-center gap-1.5">
                       <Spinner size="sm" />
-                      <span>Reconnecting…</span>
+                      <span>{community_machines_state_reconnecting()}</span>
                     </span>
-                  ) : <span>Reconnect…</span>}
+                  ) : <span>{community_machines_menu_reconnect()}</span>}
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem onClick={onDelete} disabled={refreshing || updating} className="text-destructive">
-                Delete
+                {community_bots_local_triggers_delete_action()}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -378,7 +394,7 @@ function MachineCardBody({
             data-reconnecting={reconnecting ? "true" : undefined}
             onClick={onReconnect}
           >
-            <span>Reconnect</span>
+            <span>{community_machines_action_reconnect()}</span>
           </Button>
         </div>
       )}

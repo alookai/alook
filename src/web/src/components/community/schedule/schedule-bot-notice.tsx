@@ -1,5 +1,8 @@
 "use client"
 
+import { community_bots_privacy_open_my_bots } from "#paraglide/messages/community_bots_privacy_open_my_bots"
+import { community_schedule_choose_bot_to_message } from "#paraglide/messages/community_schedule_choose_bot_to_message"
+import { community_schedule_notice_aria } from "#paraglide/messages/community_schedule_notice_aria"
 import { useState } from "react"
 import { Bot, ChevronDown, ExternalLink } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
@@ -33,7 +36,7 @@ export function ScheduleBotNotice({
   return (
     <div
       role="note"
-      aria-label="How schedules are managed"
+      aria-label={community_schedule_notice_aria()}
       className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/50 bg-muted/35 px-4 py-2 dark:bg-white/3 sm:px-6"
     >
       <p className="min-w-0 text-xs leading-relaxed text-muted-foreground">
@@ -53,7 +56,7 @@ export function ScheduleBotNotice({
             onClick={onOpenBots}
             className={NOTICE_ACTION_CLASS}
           >
-            <span>Open My Bots</span>
+            <span>{community_bots_privacy_open_my_bots()}</span>
             <ExternalLink className="size-3 shrink-0 text-muted-foreground" aria-hidden />
           </Button>
         ) : null
@@ -92,7 +95,7 @@ export function ScheduleBotNotice({
           </PopoverTrigger>
           <PopoverContent align="end" className="w-56 p-1.5">
             <div className="px-2 py-1 text-2xs font-medium text-muted-foreground">
-              Choose a bot to message
+              {community_schedule_choose_bot_to_message()}
             </div>
             <div className="flex flex-col gap-0.5">
               {bots.map((bot) => (

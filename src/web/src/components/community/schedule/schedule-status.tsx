@@ -1,8 +1,21 @@
 "use client"
 
+import { community_bots_tasks_running } from "#paraglide/messages/community_bots_tasks_running"
+import { community_schedule_recurrence_one_time } from "#paraglide/messages/community_schedule_recurrence_one_time"
+import {
+  community_schedule_source_cannot_post_badge,
+} from "#paraglide/messages/community_schedule_source_cannot_post_badge"
+import { community_schedule_source_deleted_badge } from "#paraglide/messages/community_schedule_source_deleted_badge"
+import {
+  community_schedule_source_deleted_compact,
+} from "#paraglide/messages/community_schedule_source_deleted_compact"
+import { community_schedule_source_lost_badge } from "#paraglide/messages/community_schedule_source_lost_badge"
+import { community_schedule_source_lost_compact } from "#paraglide/messages/community_schedule_source_lost_compact"
+import { community_schedule_source_private_badge } from "#paraglide/messages/community_schedule_source_private_badge"
+import { community_schedule_status_completed } from "#paraglide/messages/community_schedule_status_completed"
+import { community_schedule_status_pending } from "#paraglide/messages/community_schedule_status_pending"
 import type { CSSProperties } from "react"
 import { assertNever } from "@alook/shared"
-import * as m from "#paraglide/messages"
 import { parseDisplayRefParts } from "@/lib/community/messages/channel-ref"
 import {
   Check,
@@ -66,7 +79,7 @@ export function ScheduleRecurrenceBadge({
     if (compact) return null
     return (
       <Badge variant="secondary" className={cn(SCHEDULE_BADGE_CLASS, "bg-muted text-muted-foreground")}>
-        One-time
+        {community_schedule_recurrence_one_time()}
       </Badge>
     )
   }
@@ -88,7 +101,7 @@ export function SchedulePrivateChatPill({ className }: { className?: string }) {
       )}
     >
       <Lock className="size-3 shrink-0" aria-hidden />
-      <span>{m.community_schedule_source_private_badge()}</span>
+      <span>{community_schedule_source_private_badge()}</span>
     </span>
   )
 }
@@ -108,16 +121,16 @@ export function ScheduleSourceStatusBadge({
       return null
     case "lost_access":
       label = compact
-        ? m.community_schedule_source_lost_compact()
-        : m.community_schedule_source_lost_badge()
+        ? community_schedule_source_lost_compact()
+        : community_schedule_source_lost_badge()
       break
     case "cannot_post":
-      label = m.community_schedule_source_cannot_post_badge()
+      label = community_schedule_source_cannot_post_badge()
       break
     case "message_deleted":
       label = compact
-        ? m.community_schedule_source_deleted_compact()
-        : m.community_schedule_source_deleted_badge()
+        ? community_schedule_source_deleted_compact()
+        : community_schedule_source_deleted_badge()
       break
     default:
       return assertNever(kind, "ScheduleSourceKind")
@@ -149,28 +162,49 @@ export function ScheduleRunStatusBadge({
       return (
         <Badge variant="ghost" className={cn(SCHEDULE_BADGE_CLASS, "bg-approval-pass/12 text-approval-pass hover:bg-approval-pass/12 hover:text-approval-pass", className)}>
           <Check className="size-3 shrink-0" aria-hidden />
-          <span>Completed</span>
+          <span>{community_schedule_status_completed()}</span>
         </Badge>
       )
     case "dispatched":
       return (
-        <Badge variant="ghost" className={cn(SCHEDULE_BADGE_CLASS, "bg-primary/15 text-primary hover:bg-primary/15 hover:text-primary", className)}>
+        <Badge
+          variant="ghost"
+          className={cn(
+            SCHEDULE_BADGE_CLASS,
+            "bg-primary/15 text-primary hover:bg-primary/15 hover:text-primary",
+            className,
+          )}
+        >
           <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-primary" />
-          <span>Running</span>
+          <span>{community_bots_tasks_running()}</span>
         </Badge>
       )
     case "pending":
       return (
-        <Badge variant="ghost" className={cn(SCHEDULE_BADGE_CLASS, "bg-warning/15 text-warning hover:bg-warning/15 hover:text-warning", className)}>
+        <Badge
+          variant="ghost"
+          className={cn(
+            SCHEDULE_BADGE_CLASS,
+            "bg-warning/15 text-warning hover:bg-warning/15 hover:text-warning",
+            className,
+          )}
+        >
           <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
-          <span>Pending</span>
+          <span>{community_schedule_status_pending()}</span>
         </Badge>
       )
     case "blocked_access":
       return (
-        <Badge variant="ghost" className={cn(SCHEDULE_BADGE_CLASS, "bg-warning/15 text-warning hover:bg-warning/15 hover:text-warning", className)}>
+        <Badge
+          variant="ghost"
+          className={cn(
+            SCHEDULE_BADGE_CLASS,
+            "bg-warning/15 text-warning hover:bg-warning/15 hover:text-warning",
+            className,
+          )}
+        >
           <TriangleAlertIcon className="size-3 shrink-0" aria-hidden />
-          <span>Can&apos;t post</span>
+          <span>{community_schedule_source_cannot_post_badge()}</span>
         </Badge>
       )
   }

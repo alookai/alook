@@ -371,6 +371,7 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     fireEvent.click(signInAnchor)
     expect(mocks.handleExternalLink).toHaveBeenCalledOnce()
     fireEvent.click(screen.getByRole("button", { name: "Copy sign-in code" }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
     fireEvent.click(screen.getByRole("button", { name: "Copy sign-in link" }))
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2))
     writeText.mockRejectedValueOnce(new Error("denied"))
