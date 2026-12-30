@@ -182,4 +182,18 @@ describe("claude rate-limit and auth classification", () => {
       { kind: "turn_end", sessionId: "s_auth", outcome: "failed" },
     ]);
   });
+
+  it("handles pathological long inputs in linear time without polynomial backtracking", () => {
+    const start = performance.now();
+    expect(parseClaudeResetTime(`resets in ${"0".repeat(20_000)}`, nowMs)).toBeUndefined();
+    expect(parseClaudeResetTime(`resets Apr 1${" ".repeat(20_000)}x`, nowMs)).toBeUndefined();
+    expect(classifyClaudeError({ message: `401 ${"a".repeat(20_000)}`, nowMs })).toBeNull();
+    expect(classifyClaudeError({ message: `oauth ${"a".repeat(20_000)}`, nowMs })).toBeNull();
+    expect(classifyClaudeError({ message: "OAuth token expired", nowMs })).toMatchObject({
+      code: "claude.unauthorized",
+      kind: "auth",
+      retryable: false,
+    });
+    expect(performance.now() - start).toBeLessThan(250);
+  });
 });

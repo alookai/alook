@@ -21,13 +21,21 @@ const CLAUDE_AUTH_RE = new RegExp(
     "\\bfix external api key\\b",
     "\\bauthentication[_ ]?(?:error|failed|required)\\b",
     "\\bfailed to authenticate\\b",
-    "\\boauth\\b.*\\b(?:expired|invalid|revoked|login)\\b",
     "\\bunauthorized\\b",
-    "\\b401\\b.*\\b(?:auth|key|login|token|credential|unauthor)",
-    "\\b(?:auth|key|login|token|credential|unauthor).*\\b401\\b",
   ].join("|"),
   "i",
 );
+
+const CLAUDE_OAUTH_RE = /\boauth\b/i;
+const CLAUDE_OAUTH_STATE_RE = /\b(?:expired|invalid|revoked|login)\b/i;
+const CLAUDE_HTTP_401_RE = /\b401\b/;
+const CLAUDE_401_CONTEXT_RE = /\b(?:auth|key|login|token|credential|unauthor)/i;
+
+function isClaudeAuthText(message: string): boolean {
+  if (CLAUDE_AUTH_RE.test(message)) return true;
+  if (CLAUDE_OAUTH_RE.test(message) && CLAUDE_OAUTH_STATE_RE.test(message)) return true;
+  return CLAUDE_HTTP_401_RE.test(message) && CLAUDE_401_CONTEXT_RE.test(message);
+}
 
 const CLAUDE_USAGE_LIMIT_RE = new RegExp(
   [
@@ -102,33 +110,29 @@ const TZ_ALIAS_MAP: Readonly<Record<string, string>> = {
 const ISO_RESET_RE = new RegExp(
   [
     "\\b(?:resets?(?:\\s+at)?|try again (?:at|after)|until)\\s+",
-    "(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:?\\d{2}))",
+    "(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d{1,6})?)?(?:Z|[+-]\\d{2}:?\\d{2}))",
   ].join(""),
   "i",
 );
-const RELATIVE_RESET_RE = new RegExp(
-  [
-    "\\b(?:resets?|try again|retry)\\s+(?:in|after)\\s+",
-    "((?:\\d+\\s*(?:days?|d|hours?|hrs?|hr|h|minutes?|mins?|min|m|seconds?|secs?|sec|s)\\s*)+)",
-  ].join(""),
-  "i",
-);
-const RELATIVE_UNIT_RE = /(\d+)\s*(days?|d|hours?|hrs?|hr|h|minutes?|mins?|min|m|seconds?|secs?|sec|s)\b/gi;
+const RELATIVE_PREFIX_RE = /\b(?:resets?|try again|retry)\s+(?:in|after)\s+/gi;
+const RELATIVE_UNIT_RE =
+  /^(\d{1,6})[ \t]*(days?|d|hours?|hrs?|hr|h|minutes?|mins?|min|m|seconds?|secs?|sec|s)\b[ \t]*/i;
 const DATE_TIME_RESET_RE = new RegExp(
   [
     "\\b(?:resets?|try again)\\s+(?:at\\s+)?([A-Za-z]{3,9})\\s+(\\d{1,2})(?:st|nd|rd|th)?",
-    "(?:,\\s*|\\s+at\\s+|\\s+)(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",
-    "(?:\\s*\\(([^)]+)\\)|\\s+(UTC|GMT))?",
+    "(?:,\\s*|\\s+(?:at\\s+)?)(\\d{1,2})(?::(\\d{2}))?(?:[ \\t]*(am|pm))?",
+    "(?:[ \\t]*\\(([^)\\r\\n]{1,64})\\)|[ \\t]+(UTC|GMT))?",
   ].join(""),
   "i",
 );
 const TIME_ONLY_RESET_RE = new RegExp(
   [
-    "\\b(?:resets?|try again)\\s+(?:at\\s+)?(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?",
-    "(?:\\s*\\(([^)]+)\\)|\\s+(UTC|GMT))(?=\\b|\\s|[.,;)]|$)",
+    "\\b(?:resets?|try again)\\s+(?:at\\s+)?(\\d{1,2})(?::(\\d{2}))?(?:[ \\t]*(am|pm))?",
+    "(?:[ \\t]*\\(([^)\\r\\n]{1,64})\\)|[ \\t]+(UTC|GMT))(?=\\b|\\s|[.,;)]|$)",
   ].join(""),
   "i",
 );
+const NUMERIC_EPOCH_RE = /^\d{1,16}(?:\.\d{1,6})?$/;
 
 export interface ClaudeRateLimitHint {
   readonly status?: string;
@@ -165,7 +169,7 @@ function parseEpochOrIsoReset(value: unknown, nowMs: number): string | undefined
   if (typeof value === "string") {
     const trimmed = value.trim();
     if (!trimmed) return undefined;
-    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    if (NUMERIC_EPOCH_RE.test(trimmed)) {
       const numeric = Number(trimmed);
       if (!Number.isFinite(numeric) || numeric <= 0) return undefined;
       return clampResetMs(numeric >= 1e12 ? numeric : numeric * 1_000, nowMs);
@@ -278,6 +282,28 @@ export function parseClaudeRateLimitEvent(event: unknown, nowMs = Date.now()): C
   };
 }
 
+function parseRelativeDurationMs(text: string): number {
+  RELATIVE_PREFIX_RE.lastIndex = 0;
+  for (const prefix of text.matchAll(RELATIVE_PREFIX_RE)) {
+    let cursor = prefix.index + prefix[0].length;
+    let deltaMs = 0;
+    while (cursor < text.length) {
+      const unitMatch = RELATIVE_UNIT_RE.exec(text.slice(cursor));
+      if (!unitMatch) break;
+      cursor += unitMatch[0].length;
+      const amount = Number(unitMatch[1]);
+      const unit = unitMatch[2]!.toLowerCase();
+      if (!Number.isFinite(amount) || amount <= 0) continue;
+      if (unit.startsWith("d")) deltaMs += amount * DAY_MS;
+      else if (unit.startsWith("h")) deltaMs += amount * 60 * 60_000;
+      else if (unit.startsWith("m")) deltaMs += amount * 60_000;
+      else if (unit.startsWith("s")) deltaMs += amount * 1_000;
+    }
+    if (deltaMs > 0) return deltaMs;
+  }
+  return 0;
+}
+
 export function parseClaudeResetTime(text: string, nowMs = Date.now()): string | undefined {
   if (!text) return undefined;
 
@@ -287,21 +313,8 @@ export function parseClaudeResetTime(text: string, nowMs = Date.now()): string |
     if (iso) return iso;
   }
 
-  const relMatch = RELATIVE_RESET_RE.exec(text);
-  if (relMatch?.[1]) {
-    let deltaMs = 0;
-    RELATIVE_UNIT_RE.lastIndex = 0;
-    for (const match of relMatch[1].matchAll(RELATIVE_UNIT_RE)) {
-      const amount = Number(match[1]);
-      const unit = match[2]!.toLowerCase();
-      if (!Number.isFinite(amount) || amount <= 0) continue;
-      if (unit.startsWith("d")) deltaMs += amount * DAY_MS;
-      else if (unit.startsWith("h")) deltaMs += amount * 60 * 60_000;
-      else if (unit.startsWith("m")) deltaMs += amount * 60_000;
-      else if (unit.startsWith("s")) deltaMs += amount * 1_000;
-    }
-    if (deltaMs > 0) return clampResetMs(nowMs + deltaMs, nowMs);
-  }
+  const relativeMs = parseRelativeDurationMs(text);
+  if (relativeMs > 0) return clampResetMs(nowMs + relativeMs, nowMs);
 
   const dateMatch = DATE_TIME_RESET_RE.exec(text);
   if (dateMatch) {
@@ -364,7 +377,7 @@ export function classifyClaudeError(input: {
   const structured = input.error?.trim().toLowerCase() ?? "";
   const hint = input.rateLimitHint;
 
-  if (AUTH_ERROR_ENUMS.has(structured) || CLAUDE_AUTH_RE.test(message)) {
+  if (AUTH_ERROR_ENUMS.has(structured) || isClaudeAuthText(message)) {
     return {
       code: "claude.unauthorized",
       kind: "auth",

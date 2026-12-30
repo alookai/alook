@@ -16,11 +16,13 @@ const RUNTIME_AUTH_ERROR_RE = new RegExp(
     "\\bgrok login\\b",
     "\\bdevin auth login\\b",
     "\\bcursor-agent login\\b",
-    "\\b(?:xai|grok|anthropic|openai)_api_key\\b.*\\b(?:missing|invalid|required|not set)\\b",
-    "\\bhttp\\s*401\\b",
+    "\\bhttp[ \\t]?401\\b",
   ].join("|"),
   "i",
 );
+
+const RUNTIME_API_KEY_ENV_RE = /\b(?:xai|grok|anthropic|openai)_api_key\b/i;
+const RUNTIME_API_KEY_STATE_RE = /\b(?:missing|invalid|required|not set)\b/i;
 
 const RUNTIME_RATE_LIMIT_RE = new RegExp(
   [
@@ -28,7 +30,6 @@ const RUNTIME_RATE_LIMIT_RE = new RegExp(
     "\\btoo many requests\\b",
     "\\bquota exceeded\\b",
     "\\busage limit\\b",
-    "\\bhttp\\s*429\\b",
     "\\b429\\b",
   ].join("|"),
   "i",
@@ -61,7 +62,8 @@ export function isRuntimeAuthError(
   const { code, text } = extractErrorCodeAndText(error, rawMessage);
   if (code === 401) return true;
   if (code !== undefined && options?.authRpcCodes?.includes(code)) return true;
-  return RUNTIME_AUTH_ERROR_RE.test(text);
+  if (RUNTIME_AUTH_ERROR_RE.test(text)) return true;
+  return RUNTIME_API_KEY_ENV_RE.test(text) && RUNTIME_API_KEY_STATE_RE.test(text);
 }
 
 export function isRuntimeRateLimitError(error: unknown, rawMessage?: string): boolean {

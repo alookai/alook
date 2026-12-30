@@ -15,6 +15,7 @@ describe("runtime error classification helper", () => {
     expect(isRuntimeAuthError({ data: { message: "Invalid API key" } })).toBe(true);
     expect(isRuntimeAuthError({ code: 500, message: "Internal server error" })).toBe(false);
     expect(isRuntimeAuthError(new Error("Tool execution timed out"))).toBe(false);
+    expect(isRuntimeAuthError(new Error(`XAI_API_KEY ${"a".repeat(20_000)}`))).toBe(false);
   });
 
   it("detects rate-limit errors by status code or message patterns", () => {
