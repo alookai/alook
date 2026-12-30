@@ -225,4 +225,75 @@ describe("createDynamicPartnerDecorations", () => {
     expect(tamperedView.container.querySelectorAll("img")).toHaveLength(0)
     tamperedView.unmount()
   })
+
+  it("renders conversationTopStrip as mainBackdrop and optional ambient raster layers cleanly", () => {
+    const entry = makeEntry("full-slots-pack", {
+      conversationTopStrip: {
+        type: "r2-image",
+        assetKeyLight: "full-slots-pack/0123456789abcdef.webp",
+        assetKeyDark: "full-slots-pack/fedcba9876543210.webp",
+        heightPx: 36,
+        opacityLight: 0.3,
+        opacityDark: 0.35,
+      },
+      conversation: {
+        type: "r2-image",
+        assetKeyLight: "full-slots-pack/1111111111111111.webp",
+        assetKeyDark: "full-slots-pack/2222222222222222.webp",
+        ambientAssetKeyLight: "full-slots-pack/3333333333333333.webp",
+        ambientAssetKeyDark: "full-slots-pack/4444444444444444.webp",
+        ambientOpacityLight: 0.2,
+        ambientOpacityDark: 0.28,
+        anchor: "fill",
+        fit: "cover",
+        maxWidthPx: 680,
+        opacityLight: 0.32,
+        opacityDark: 0.34,
+      },
+    })
+
+    const decorations = createDynamicPartnerDecorations(entry)!
+    expect(decorations.mainBackdrop).toBeDefined()
+    expect(decorations.conversationBackdrop).toBeDefined()
+
+    const Main = decorations.mainBackdrop!
+    const Conv = decorations.conversationBackdrop!
+    const view = render(
+      <div>
+        <Main mode="dark" />
+        <Conv mode="light" />
+      </div>,
+    )
+    const imgs = view.container.querySelectorAll("img")
+    expect(imgs).toHaveLength(3)
+    expect(imgs[0]?.getAttribute("src")).toBe(
+      "/api/public/theme-packs/assets/full-slots-pack/fedcba9876543210.webp",
+    )
+    expect(imgs[1]?.getAttribute("src")).toBe(
+      "/api/public/theme-packs/assets/full-slots-pack/3333333333333333.webp",
+    )
+    expect(imgs[2]?.getAttribute("src")).toBe(
+      "/api/public/theme-packs/assets/full-slots-pack/1111111111111111.webp",
+    )
+    view.unmount()
+
+    // Tampered .svg ambient asset key must not render an ambient <img>
+    const badAmbient = makeEntry("bad-ambient-pack", {
+      conversation: {
+        type: "r2-image",
+        assetKeyLight: "bad-ambient-pack/1111111111111111.webp",
+        assetKeyDark: "bad-ambient-pack/2222222222222222.webp",
+        ambientAssetKeyLight: "bad-ambient-pack/3333333333333333.svg",
+        ambientAssetKeyDark: "bad-ambient-pack/4444444444444444.svg",
+        anchor: "bottom-right",
+        maxWidthPx: 220,
+        opacityLight: 0.2,
+        opacityDark: 0.2,
+      },
+    })
+    const BadConv = createDynamicPartnerDecorations(badAmbient)!.conversationBackdrop!
+    const badView = render(<BadConv mode="light" />)
+    expect(badView.container.querySelectorAll("img")).toHaveLength(1)
+    badView.unmount()
+  })
 })

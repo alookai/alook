@@ -1,7 +1,15 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
+import {
+  MAX_PARTNER_THEME_CONFIG_JSON_BYTES,
+  verifyRasterAssetMagicBytes,
+} from "../../src/shared/src/community/partner-theme-pack"
+import {
+  LEGACY_PARTNER_PACK_IDS,
+  exportLegacyPartnerPacks,
+} from "../theme-packs/export-legacy-partners"
 import {
   MAX_PARTNER_THEME_ASSET_BYTES,
   buildThemePackUpsertSql,
@@ -197,5 +205,37 @@ describe("partner theme pack publish CLI helpers", () => {
     })
     expect(applyResult.dryRun).toBe(false)
     expect(executed).toHaveLength(2)
+  })
+
+  it("exports all 3 legacy partner packs to 2x transparent webp assets and validated D1 seed SQL", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "legacy-partner-export-"))
+    tempDirs.push(outDir)
+
+    const result = await exportLegacyPartnerPacks({
+      outDir,
+      format: "webp",
+      remote: false,
+      now: "2026-12-30T12:00:00.000Z",
+    })
+
+    expect(result.packs.map((p) => p.id)).toEqual([...LEGACY_PARTNER_PACK_IDS])
+    expect(existsSync(result.sqlFilePath)).toBe(true)
+    expect(result.combinedSql).toContain("INSERT INTO partner_theme_packs")
+
+    for (const pack of result.packs) {
+      expect(Buffer.byteLength(pack.bundle.configJson, "utf8")).toBeLessThanOrEqual(
+        MAX_PARTNER_THEME_CONFIG_JSON_BYTES,
+      )
+      expect(pack.assets.length).toBeGreaterThanOrEqual(6)
+      for (const asset of pack.assets) {
+        expect(asset.sizeBytes).toBeLessThanOrEqual(MAX_PARTNER_THEME_ASSET_BYTES)
+        const diskBytes = new Uint8Array(readFileSync(asset.filePath))
+        expect(verifyRasterAssetMagicBytes("webp", diskBytes)).toBe(true)
+      }
+      for (const cmd of pack.commands) {
+        expect(cmd.env.CI).toBe("true")
+        expect(cmd.env.BROWSER).toBe("false")
+      }
+    }
   })
 })

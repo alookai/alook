@@ -19,6 +19,9 @@ import {
 import {
   community_settings_server_theme_partner,
 } from "#paraglide/messages/community_settings_server_theme_partner"
+import {
+  canListPartnerThemePackInCatalog,
+} from "@alook/shared/partner-theme-pack"
 import { parseServerThemeConfig } from "@alook/shared/server-theme"
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Eye } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
@@ -456,8 +459,14 @@ export function ServerSettingsAdminTheme({
     const dynamicOptions: PartnerThemePickerOption[] = []
     for (const entry of listDynamicPartnerThemePacks()) {
       if (BUILTIN_PACK_ID_SET.has(entry.id)) continue
-      if (entry.status === "draft") continue
-      if (entry.status === "archived" && entry.id !== activePackId) continue
+      if (
+        !canListPartnerThemePackInCatalog(
+          { id: entry.id, status: entry.status, eligibleServerIds: null },
+          { serverId: "picker", activePackId },
+        )
+      ) {
+        continue
+      }
       dynamicOptions.push({
         id: entry.id,
         label: entry.label,

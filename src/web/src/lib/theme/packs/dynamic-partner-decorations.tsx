@@ -1,23 +1,23 @@
 "use client"
 
 import { memo, type CSSProperties } from "react"
-import type {
-  PartnerThemeCatalogEntry,
-  PartnerThemeDecoration,
-  PartnerThemeDecorationAnchor,
+import {
+  R2_RASTER_ASSET_KEY_RE,
+  type PartnerThemeCatalogEntry,
+  type PartnerThemeDecoration,
+  type PartnerThemeDecorationAnchor,
+  type PartnerThemeTopStripDecoration,
 } from "@alook/shared/partner-theme-pack"
 import type { ThemeMode } from "../registry-core"
 import type { ThemePackDecorations } from "../pack-registry-runtime"
 import safeZone from "./theme-safe-zone.module.css"
-
-const R2_RASTER_ASSET_KEY_RE =
-  /^[a-z0-9][a-z0-9_-]{0,63}\/[a-f0-9]{16}\.(?:webp|png|avif)$/
 
 type DecorationSlot = "sidebar" | "conversation" | "invite"
 
 function getAnchorClass(anchor: PartnerThemeDecorationAnchor | undefined): string {
   if (anchor === "top-right") return safeZone.anchorTopRight
   if (anchor === "bottom-left") return safeZone.anchorBottomLeft
+  if (anchor === "fill") return safeZone.anchorFill
   return safeZone.anchorBottomRight
 }
 
@@ -55,6 +55,34 @@ function buildDiagonalSpectrumStyle(
   }
 }
 
+function renderAmbientLayer(
+  decoration: PartnerThemeDecoration,
+  mode: ThemeMode,
+  slot: DecorationSlot,
+) {
+  if (decoration.type !== "r2-image") return null
+  const ambientKey =
+    mode === "dark" ? decoration.ambientAssetKeyDark : decoration.ambientAssetKeyLight
+  if (!ambientKey || !R2_RASTER_ASSET_KEY_RE.test(ambientKey)) return null
+  const opacity =
+    mode === "dark"
+      ? (decoration.ambientOpacityDark ?? decoration.opacityDark)
+      : (decoration.ambientOpacityLight ?? decoration.opacityLight)
+  return (
+    <img
+      src={`/api/public/theme-packs/assets/${ambientKey}`}
+      alt=""
+      aria-hidden="true"
+      data-theme-ambient-slot={slot}
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+      className={safeZone.ambientBackdropImage}
+      style={{ opacity }}
+    />
+  )
+}
+
 function renderDecorationContent(
   decoration: PartnerThemeDecoration,
   mode: ThemeMode,
@@ -77,6 +105,8 @@ function renderDecorationContent(
   if (!R2_RASTER_ASSET_KEY_RE.test(assetKey)) return null
   const opacity = mode === "dark" ? decoration.opacityDark : decoration.opacityLight
   const anchorClass = getAnchorClass(decoration.anchor)
+  const imgClass =
+    decoration.fit === "cover" ? safeZone.r2CoverImage : safeZone.r2RasterImage
 
   return (
     <div
@@ -91,14 +121,62 @@ function renderDecorationContent(
         loading="lazy"
         decoding="async"
         draggable={false}
-        className={safeZone.r2RasterImage}
+        className={imgClass}
         style={{
-          maxWidth: `${decoration.maxWidthPx}px`,
+          ...(decoration.maxWidthPx !== undefined
+            ? { maxWidth: `${decoration.maxWidthPx}px` }
+            : {}),
           opacity,
         }}
       />
     </div>
   )
+}
+
+function createTopStripBackdrop(
+  packId: string,
+  decoration: Extract<PartnerThemeTopStripDecoration, { type: "r2-image" }>,
+) {
+  const TopStripBackdrop = memo(function DynamicPartnerTopStripBackdrop({
+    mode,
+  }: {
+    mode: ThemeMode
+  }) {
+    const assetKey = mode === "dark" ? decoration.assetKeyDark : decoration.assetKeyLight
+    if (!R2_RASTER_ASSET_KEY_RE.test(assetKey)) return null
+    const opacity = mode === "dark" ? decoration.opacityDark : decoration.opacityLight
+    const heightPx = decoration.heightPx ?? 32
+
+    return (
+      <div
+        aria-hidden="true"
+        data-theme-decoration={`${packId}-top-strip`}
+        className={safeZone.mainHost}
+      >
+        <div data-safe-zone-motif="" className={safeZone.mainMotif}>
+          <div
+            data-theme-template="r2-image"
+            data-theme-slot="conversationTopStrip"
+            className={safeZone.mainHeaderGarland}
+            style={{ height: `${heightPx}px` }}
+          >
+            <img
+              src={`/api/public/theme-packs/assets/${assetKey}`}
+              alt=""
+              aria-hidden="true"
+              loading="lazy"
+              decoding="async"
+              draggable={false}
+              className={safeZone.topStripImage}
+              style={{ opacity }}
+            />
+          </div>
+        </div>
+      </div>
+    )
+  })
+  TopStripBackdrop.displayName = `DynamicPartnerBackdrop(${packId}:topStrip)`
+  return TopStripBackdrop
 }
 
 function createSlotBackdrop(
@@ -136,6 +214,7 @@ function createSlotBackdrop(
         data-theme-decoration={`${packId}-${slot}`}
         className={hostClass}
       >
+        {renderAmbientLayer(decoration, mode, slot)}
         <div className={safeBoxClass}>
           <div data-safe-zone-motif="" className={motifClass}>
             {renderDecorationContent(decoration, mode, slot)}
@@ -160,6 +239,10 @@ export function createDynamicPartnerDecorations(
   const existing = cachedDecorations.get(cacheKey)
   if (existing) return existing
 
+  const topStrip =
+    spec.conversationTopStrip && spec.conversationTopStrip.type !== "none"
+      ? createTopStripBackdrop(entry.id, spec.conversationTopStrip)
+      : undefined
   const sidebar =
     spec.sidebar && spec.sidebar.type !== "none"
       ? createSlotBackdrop(entry.id, "sidebar", spec.sidebar)
@@ -173,13 +256,14 @@ export function createDynamicPartnerDecorations(
       ? createSlotBackdrop(entry.id, "invite", spec.invite)
       : undefined
 
-  if (!sidebar && !conversation && !invite) return null
+  if (!topStrip && !sidebar && !conversation && !invite) return null
 
-  const decorations: ThemePackDecorations = {
+  const result: ThemePackDecorations = {
+    ...(topStrip ? { mainBackdrop: topStrip } : {}),
     ...(sidebar ? { sidebarBackdrop: sidebar } : {}),
     ...(conversation ? { conversationBackdrop: conversation } : {}),
     ...(invite ? { inviteBackdrop: invite } : {}),
   }
-  cachedDecorations.set(cacheKey, decorations)
-  return decorations
+  cachedDecorations.set(cacheKey, result)
+  return result
 }

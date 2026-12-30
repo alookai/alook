@@ -93,7 +93,7 @@ describe("public partner theme pack catalog & R2 raster asset routes", () => {
   })
 
   it(
-    "lists public active/archived packs, excludes private/draft/corrupt rows, and supports weak ETag 304",
+    "lists only public active packs, excludes archived/private/draft/corrupt rows, and supports weak ETag 304",
     async () => {
     q.communityPartnerThemePack.listCatalogPartnerThemePacks.mockResolvedValue([
       makeRow({ id: "pack-active", status: "active", sortOrder: 10 }),
@@ -117,7 +117,7 @@ describe("public partner theme pack catalog & R2 raster asset routes", () => {
 
     const body = (await res.json()) as { schemaVersion: number; packs: Array<Record<string, unknown>> }
     expect(body.schemaVersion).toBe(1)
-    expect(body.packs.map((p) => p.id)).toEqual(["pack-active", "pack-archived"])
+    expect(body.packs.map((p) => p.id)).toEqual(["pack-active"])
     expect(body.packs[0]).not.toHaveProperty("eligibleServerIds")
     expect(body.packs[0]).not.toHaveProperty("eligibleServerIdsJson")
 
@@ -260,34 +260,53 @@ describe("public partner theme pack catalog & R2 raster asset routes", () => {
     expect(res.status).toBe(500)
   })
 
-  it("serves raster R2 assets (webp/png/avif) with forced MIME, sandbox CSP, immutable cache, and 304", async () => {
-    const bytes = new Uint8Array([1, 2, 3, 4])
+  it("serves raster R2 assets with magic-byte validation, sandbox CSP, immutable cache, and 304", async () => {
+    const webpBytes = new Uint8Array([
+      0x52, 0x49, 0x46, 0x46, 0x18, 0x00, 0x00, 0x00,
+      0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20, 0x0a, 0x0b,
+    ])
+    const pngBytes = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x01, 0x02,
+    ])
+    const avifBytes = new Uint8Array([
+      0x00, 0x00, 0x00, 0x1c, 0x66, 0x74, 0x79, 0x70,
+      0x61, 0x76, 0x69, 0x66, 0x00, 0x00, 0x00, 0x00, 0x03, 0x04,
+    ])
+    const fakeSvgPayload = new TextEncoder().encode(
+      "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>",
+    )
     const fakeR2 = makeFakeR2Bucket({
       "theme-packs/partner-berlin/0123456789abcdef.webp": {
-        bytes,
+        bytes: webpBytes,
         contentType: "image/svg+xml",
         etag: '"etag-webp"',
       },
       "theme-packs/partner-berlin/abcdef0123456789.png": {
-        bytes,
+        bytes: pngBytes,
         contentType: "image/png",
         etag: '"etag-png"',
       },
       "theme-packs/partner-berlin/fedcba9876543210.avif": {
-        bytes,
+        bytes: avifBytes,
         contentType: "application/octet-stream",
         etag: '"etag-avif"',
+      },
+      "theme-packs/partner-berlin/2222222222222222.webp": {
+        bytes: fakeSvgPayload,
+        contentType: "image/webp",
+        etag: '"etag-svg-spoof"',
       },
     })
     const env = makeApiEnv("pub-secret", { overrides: { COMMUNITY_MEDIA: fakeR2.bucket } })
 
     const cases = [
-      ["0123456789abcdef.webp", "image/webp", '"etag-webp"'],
-      ["abcdef0123456789.png", "image/png", '"etag-png"'],
-      ["fedcba9876543210.avif", "image/avif", '"etag-avif"'],
+      ["0123456789abcdef.webp", "image/webp", '"etag-webp"', webpBytes],
+      ["abcdef0123456789.png", "image/png", '"etag-png"', pngBytes],
+      ["fedcba9876543210.avif", "image/avif", '"etag-avif"', avifBytes],
     ] as const
 
-    for (const [filename, expectedMime, expectedEtag] of cases) {
+    for (const [filename, expectedMime, expectedEtag, expectedBytes] of cases) {
       const res = await app.fetch(
         new Request(`https://alook.ai/api/public/theme-packs/assets/partner-berlin/${filename}`),
         env,
@@ -299,8 +318,16 @@ describe("public partner theme pack catalog & R2 raster asset routes", () => {
       expect(res.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'")
       expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff")
       expect(res.headers.get("ETag")).toBe(expectedEtag)
-      expect(new Uint8Array(await res.arrayBuffer())).toEqual(bytes)
+      expect(new Uint8Array(await res.arrayBuffer())).toEqual(expectedBytes)
     }
+
+    // SVG bytes masquerading as .webp fail closed with no-store
+    const spoofed = await app.fetch(
+      new Request("https://alook.ai/api/public/theme-packs/assets/partner-berlin/2222222222222222.webp"),
+      env,
+    )
+    expect(spoofed.status).toBe(500)
+    expect(spoofed.headers.get("Cache-Control")).toBe("no-store")
 
     // Conditional 304 via If-None-Match
     const res304 = await app.fetch(

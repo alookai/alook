@@ -21,6 +21,8 @@
   pointer-events: none;
   user-select: none;
   container-type: inline-size;
+  contain: strict;
+  transform: translateZ(0);
 }
 
 .inviteHost {
@@ -129,10 +131,26 @@
   pointer-events: none;
 }
 
+.anchorFill {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 .spectrumBand {
   position: absolute;
   inset: 0;
   pointer-events: none;
+}
+
+.ambientBackdropImage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  user-select: none;
 }
 
 .r2RasterImage {
@@ -142,6 +160,25 @@
   width: auto;
   max-width: 100%;
   object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+
+.r2CoverImage {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+}
+
+.topStripImage {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
   pointer-events: none;
   user-select: none;
 }

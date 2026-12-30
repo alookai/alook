@@ -35,7 +35,7 @@ export function InviteShellFrame({
       >
         <div
           data-alook="invite-landing-card"
-          className="my-auto flex w-full max-w-sm flex-col items-center"
+          className={`my-auto flex w-full max-w-sm flex-col items-center${backdrop ? ` ${styles.cardSurface}` : ""}`}
         >
           {children}
         </div>
