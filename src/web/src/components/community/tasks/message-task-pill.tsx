@@ -2,6 +2,8 @@
 
 import { ArrowUpRight } from "@/components/icons/lucide"
 import { InlineMarkdown } from "@/components/community/messages/markdown/inline-marks"
+import { isPrimaryUnmodifiedPointerDown } from "@/lib/analytics-foundation"
+import { startTaskDetailOpenPointerDownTimer } from "./lazy-task-detail-sheet"
 import {
   formatTaskBlockerLabel,
   formatTaskBlockerTooltip,
@@ -49,6 +51,11 @@ export function MessageTaskPill({ task, onOpen, hideSummary = false, className }
         data-testid={`message-task-pill-${task.id}`}
         data-task-id={task.id}
         data-task-status={task.status}
+        onPointerDown={(event) => {
+          if (onOpen && isPrimaryUnmodifiedPointerDown(event)) {
+            startTaskDetailOpenPointerDownTimer(task.messageId, "message_pill")
+          }
+        }}
         onClick={() => onOpen?.(task)}
         aria-label={ariaLabel}
         title={hideSummary ? plainSummary : undefined}

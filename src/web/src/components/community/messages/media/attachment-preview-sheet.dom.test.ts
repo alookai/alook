@@ -463,4 +463,34 @@ describe("AttachmentPreviewSheet", () => {
     fireEvent.click(shareBtn)
     await flush()
   })
+
+  it("emits media_preview.open pointerdown-to-paint E2E and split spans for attachment_sheet", async () => {
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const { startAttachmentPreviewPointerDownTimer } = await import("../../shell/media-overlays-lazy")
+    const analytics = captureAnalyticsBeaconEvents()
+
+    try {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response("# Span Test", { status: 200 })))
+      startAttachmentPreviewPointerDownTimer("/attachments/a-span")
+      const renderer = render(React.createElement(AttachmentPreviewSheet, {
+        attachment: file({ url: "/attachments/a-span", name: "secret-doc.md" }),
+        open: true,
+        onOpenChange: vi.fn(),
+      }))
+      await flush()
+      await waitFor(() => expect(renderer.container.querySelector("[data-markdown]")).not.toBeNull())
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined))))
+      })
+      const events = await analytics.flushAndRead()
+      expect(events.some((e) => (
+        e.name === "media_preview.open" && e.surface === "attachment_sheet" && e.outcome === "ok"
+      ))).toBe(true)
+      expect(events.some((e) => e.name === "ui.span.paint_gpu" && e.surface === "media_preview.open")).toBe(true)
+      expect(JSON.stringify(events)).not.toContain("secret-doc.md")
+      renderer.unmount()
+    } finally {
+      analytics.restore()
+    }
+  })
 })

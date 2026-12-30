@@ -319,7 +319,7 @@ function createScrollEngine(
     }
     if (Math.abs(geo.scrollTop - clamped) > 0.5) {
       if (writeFence?.smooth && typeof root.scrollTo === "function") root.scrollTo({ top: clamped, behavior: "instant" })
-      if (Math.abs(root.scrollTop - clamped) > 0.5) root.scrollTop = clamped
+      if (!writeFence?.smooth || Math.abs(root.scrollTop - clamped) > 0.5) root.scrollTop = clamped
       const writtenTop = root.scrollTop
       fenceGeneration += 1
       const gen = fenceGeneration

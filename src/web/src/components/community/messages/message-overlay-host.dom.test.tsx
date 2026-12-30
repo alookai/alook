@@ -203,4 +203,23 @@ describe("MessageList shared overlay host", () => {
     vi.useRealTimers()
     view.unmount()
   })
+
+  it("recovers hover toolbar on mouse pointermove when row transitions to interactive while pointer is parked", () => {
+    const view = renderCommunity(
+      <MessageList
+        channel="general"
+        messages={makeMessages(4)}
+        onOpenThread={() => {}}
+        onCopy={() => {}}
+      />,
+    )
+    const row1 = view.getByTestId(tid.message("m1")).querySelector<HTMLElement>("[data-page-swipe-reply-row]")!
+    expect(view.queryAllByRole("button", { name: "More actions" })).toHaveLength(0)
+
+    // Simulate a pointer already inside the row moving slightly after interactivity hydrates
+    // (no fresh pointerenter event fires in Chromium when cursor was already parked inside).
+    fireEvent.pointerMove(row1, { pointerType: "mouse" })
+    expect(view.queryAllByRole("button", { name: "More actions" })).toHaveLength(1)
+    view.unmount()
+  })
 })

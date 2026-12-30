@@ -5,6 +5,7 @@ import { softDeleteBot } from "../../src/db/queries/community/bot"
 import {
   appendBotTaskEvent,
   BOT_TASK_MAX_EVENTS_PER_BOT_MESSAGE,
+  getOwnerBotTaskDetailBundle,
   getOwnerBotTaskDetailData,
   getOwnerBotTaskDetailPreflight,
   hasOwnerBotTasks,
@@ -1196,5 +1197,115 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect(leftId?.authorIsVisibleBot).toBe(false)
     expect(delId?.authorIsVisibleBot).toBe(false)
     expect(selfId?.authorIsVisibleBot).toBe(false)
+  })
+
+  it("merges preflight, ownerUser lookup, and detail hydration into 1 D1 batch wave with Hide-My-Bots parity", async () => {
+    const { sqlite, db } = seedFixture()
+    const t0 = "2026-12-20T00:00:00.000Z"
+    sqlite.exec(`
+      INSERT INTO user (id, email, name, discriminator, isBot, ownerUserId) VALUES
+        ('b_unbound', 'unbound@bot.dev', 'Unbound', '7001', 1, 'u_owner'),
+        ('b_hidden_other', 'hid@bot.dev', 'HidBot', '7002', 1, 'u_other');
+      INSERT INTO community_machine (id, user_id, display_name, status, created_at, updated_at) VALUES
+        ('mach_owner', 'u_owner', 'OwnerMac', 'online', '${t0}', '${t0}');
+      INSERT INTO community_bot_binding (user_id, machine_id, runtime, is_active, created_at) VALUES
+        ('b_alli', 'mach_owner', 'claude', 1, '${t0}'),
+        ('b_sam', 'mach_owner', 'claude', 0, '${t0}');
+      INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
+        ('sm_other_hid', 'srv_1', 'u_other', 'member', 1, '${t0}'),
+        ('sm_b_hid', 'srv_1', 'b_hidden_other', 'member', 1, '${t0}');
+      INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq, reply_to_id) VALUES
+        ('m_parent', 'u_other', 'Earlier context', 'default', '${t0}', 'ch_pub', 50, NULL),
+        ('m_bundle', 'b_hidden_other', 'Hidden bot task', 'default', '${t0}', 'ch_pub', 51, 'm_parent'),
+        ('m_bundle_reply', 'b_alli', 'Reply in chain', 'default', '2026-12-20T00:05:00.000Z', 'ch_pub', 52, 'm_bundle');
+      INSERT INTO community_attachment (
+        id, uploader_id, filename, r2_key, content_type, size, display_mode, created_at
+      ) VALUES
+        ('att_b1', 'u_owner', 'spec.md', 'r2/spec.md', 'text/markdown', 120, 'file', '${t0}');
+      INSERT INTO community_message_attachment (message_id, attachment_id, position) VALUES
+        ('m_bundle', 'att_b1', 0);
+    `)
+    await markMessage(db, {
+      userId: "b_alli",
+      channelId: "ch_pub",
+      messageId: "m_bundle",
+      note: "Waiting on owner",
+      blocked: true,
+      blockedBy: ["u_owner"],
+    })
+    await appendBotTaskEvent(db, {
+      ownerUserId: "u_owner",
+      botId: "b_alli",
+      channelId: "ch_pub",
+      messageId: "m_bundle",
+      kind: "blocked",
+      note: "Waiting on owner",
+      blockedBy: ["u_owner"],
+      createdAt: "2026-12-20T00:02:00.000Z",
+    })
+    await appendBotTaskEvent(db, {
+      ownerUserId: "u_owner",
+      botId: "b_unbound",
+      channelId: "ch_pub",
+      messageId: "m_bundle",
+      kind: "progress",
+      note: "Unbound bot noise",
+      createdAt: "2026-12-20T00:03:00.000Z",
+    })
+
+    const captured: Array<{ sql: string; params: unknown[] }> = []
+    const origPrepare = sqlite.prepare.bind(sqlite)
+    sqlite.prepare = ((sqlText: string) => {
+      const stmt = origPrepare(sqlText)
+      const origAll = stmt.all.bind(stmt)
+      stmt.all = ((...params: unknown[]) => {
+        captured.push({ sql: sqlText, params })
+        return origAll(...params)
+      }) as typeof stmt.all
+      return stmt
+    }) as typeof sqlite.prepare
+
+    const bundle = await getOwnerBotTaskDetailBundle(db, {
+      ownerUserId: "u_owner",
+      messageId: "m_bundle",
+      limit: 30,
+    })
+
+    // All 12 statements run in 1 single runBatch (1 D1 RTT vs previous 2-3 waves)
+    expect(captured).toHaveLength(12)
+    expect(bundle.ownedBots.map((b) => b.id).sort()).toEqual(["b_alli", "b_sam"])
+    expect(bundle.ownerUser).toMatchObject({ id: "u_owner", name: "Owner" })
+    expect(bundle.sourceMessage).toMatchObject({
+      id: "m_bundle",
+      channelId: "ch_pub",
+      authorIsVisibleBot: 0,
+    })
+    expect(bundle.activeMarks.map((m) => m.botId)).toEqual(["b_alli"])
+    expect(bundle.events.map((e) => e.botId)).toEqual(["b_alli"])
+    expect(bundle.directReplies.map((r) => r.id)).toEqual(["m_bundle_reply"])
+    expect(bundle.sourceAttachments.map((a) => a.id)).toEqual(["att_b1"])
+    expect(bundle.sourceReplyTo?.id).toBe("m_parent")
+
+    for (const q of captured) {
+      const plan = origPrepare(`EXPLAIN QUERY PLAN ${q.sql}`).all(...q.params) as Array<{ detail: string }>
+      expect(
+        plan.some((r) => /\bSCAN\b/.test(r.detail) && !/^SCAN (?:rc|reply_chain)$/.test(r.detail)),
+        `Unexpected SCAN in bundle SQL:\n${q.sql}\n${plan.map((r) => r.detail).join("\n")}`,
+      ).toBe(false)
+      expect(
+        plan.some(
+          (r) => r.detail.includes("TEMP B-TREE") && r.detail !== "USE TEMP B-TREE FOR LAST TERM OF ORDER BY",
+        ),
+        `Unexpected TEMP B-TREE in bundle SQL:\n${q.sql}\n${plan.map((r) => r.detail).join("\n")}`,
+      ).toBe(false)
+    }
+
+    // Missing message returns null sourceMessage cleanly in 1 batch
+    const missing = await getOwnerBotTaskDetailBundle(db, {
+      ownerUserId: "u_owner",
+      messageId: "m_missing",
+    })
+    expect(missing.sourceMessage).toBeNull()
+    expect(missing.authRow).toBeUndefined()
   })
 })

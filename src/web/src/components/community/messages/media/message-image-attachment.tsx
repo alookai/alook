@@ -5,7 +5,9 @@ import { Check, Heart, ImageOff, LoaderCircle } from "@/components/icons/lucide"
 import { RemoteContentImage } from "@/components/remote-image/remote-image"
 import { resolveStickerDisplayUrl, useSaveAttachmentToMemes } from "@/hooks/community/use-memes"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
+import { isPrimaryUnmodifiedPointerDown } from "@/lib/analytics-foundation"
 import { useOptionalMediaOverlaysPreload } from "@/stores/community/runtime"
+import { startImageLightboxPointerDownTimer } from "@/components/community/shell/media-overlays-lazy"
 import type { Attachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { captureFlightRect, findLightboxSourceRect, type FlightRect } from "@/lib/motion/lightbox-flight"
@@ -50,6 +52,13 @@ export function MessageImageAttachment({
   const handleActivate = !isSticker && onOpen
     ? (e: React.MouseEvent<HTMLButtonElement>) => onOpen(captureFlightRect(e.currentTarget.closest("[data-remote-image-frame]")?.querySelector("img") ?? e.currentTarget) ?? findLightboxSourceRect(sourceKey))
     : undefined
+  const handleActivatePointerDown = handleActivate
+    ? (e: React.PointerEvent<HTMLButtonElement>) => {
+        if (isPrimaryUnmodifiedPointerDown(e)) {
+          startImageLightboxPointerDownTimer(sourceKey ?? attachment.url)
+        }
+      }
+    : undefined
   const showHoverSavePill = isSticker && hoverCapable && saveMeme.canSave && !contextMenuDisabled
   const frameStyle = isSticker ? stickerImageFrameStyle(attachment.width, attachment.height) : attachmentImageFrameStyle(attachment.width, attachment.height)
 
@@ -66,6 +75,7 @@ export function MessageImageAttachment({
       loading={isSticker ? "eager" : "lazy"}
       fetchPriority={isSticker ? "high" : undefined}
       onActivate={handleActivate}
+      onActivatePointerDown={handleActivatePointerDown}
       onActivateIntent={handleActivate ? preloadMediaOverlays : undefined}
       frameClassName={cn(
         "block max-w-full",

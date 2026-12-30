@@ -1,5 +1,47 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
 import { elementScroll, measureElement, observeElementRect, type Rect, type Virtualizer } from "@tanstack/react-virtual"
+import type { FlatItem } from "@/lib/community/messages/message-list-items"
+import { resolveItemCacheKey as defaultResolveItemCacheKey } from "@/lib/community/messages/message-list-height-key"
+
+export type MessageListHeightCacheAdapter = {
+  normalizeViewportWidthBucket: (viewportWidth?: number) => number
+  recordMeasuredItemSize: (scopeKey: string, itemKey: string, size: number, viewportWidth?: number) => void
+  resolveItemSize: (scopeKey: string, item: FlatItem, viewportWidth?: number) => number
+  resolveItemCacheKey?: (item: FlatItem) => string | null
+  getCachedItemSize?: (scopeKey: string, itemKey: string, viewportWidth?: number) => number | undefined
+  getInitialObservedScrollRect?: (scopeKey: string) => { width: number; height: number; exact?: boolean } | null
+  recordObservedScrollRect?: (scopeKey: string, width: number, height: number) => void
+}
+
+export function isHiddenLeadingItem(item: FlatItem | undefined): boolean {
+  return Boolean(item?.kind === "leading" && (item.hidden || item.leadingState === "hidden"))
+}
+
+export function areStringArraysEqual(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index])
+}
+
+export function resolveVirtualItemCacheKey(cache: MessageListHeightCacheAdapter, item: FlatItem): string | null {
+  return (cache.resolveItemCacheKey ?? defaultResolveItemCacheKey)(item)
+}
+
+export function hasCachedTailMessage(
+  items: readonly FlatItem[],
+  heightCache: MessageListHeightCacheAdapter,
+  scopeKey: string,
+  widthBucket: number | undefined,
+): boolean {
+  const getCached = heightCache.getCachedItemSize
+  if (widthBucket === undefined || !getCached) return false
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i]
+    if (item?.kind === "message") {
+      const cacheKey = resolveVirtualItemCacheKey(heightCache, item)
+      return cacheKey !== null && getCached(scopeKey, cacheKey, widthBucket) !== undefined
+    }
+  }
+  return false
+}
 
 export const COMMUNITY_VIRTUALIZER_REACT_OPTIONS = {
   useFlushSync: false,

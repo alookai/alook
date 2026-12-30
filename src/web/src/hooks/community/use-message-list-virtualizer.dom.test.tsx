@@ -2471,4 +2471,62 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     expect(detachedResizeCalls.length).toBeGreaterThan(0)
     expect(detachedResizeCalls.every((c) => c.defer === true)).toBe(true)
   })
+
+  it("coalesces multi-entry ResizeObserver row updates into one pre-paint following notification", async () => {
+    const scopeKey = "test:ro-batch-coalesce"
+    const items = makeMessageItems("ro-batch", 6)
+    for (const item of items) rowHeightByKey.set(item.key, 80)
+    scrollerSize = { width: 720, height: 640 }
+    const calls: Array<{ totalSize: number; defer: boolean }> = []
+    const control: ScrollBridgeControl = {
+      ...createMockScrollBridgeControl(),
+      getMode: () => "following",
+      notifyTotalSizeChanged: (payload) => {
+        calls.push({ totalSize: payload?.totalSize ?? 0, defer: Boolean(payload?.defer) })
+      },
+    }
+    const { view } = renderVirtualList({
+      items,
+      scopeKey,
+      deferWarmScrollAttach: false,
+      scrollBridgeControl: control,
+      scrollerStyle: overflowStyle(720, 640),
+    })
+    try {
+      const row0 = queryIndex(view, 0)!
+      const row1 = queryIndex(view, 1)!
+      const row2 = queryIndex(view, 2)!
+      const rowRo = findResizeObserver(row0)
+      expect(rowRo).toBeDefined()
+      calls.length = 0
+
+      // Deliver 3 row height changes inside a single ResizeObserver callback batch.
+      const makeEntry = (target: HTMLElement, h: number) => ({
+        target,
+        contentRect: { width: 720, height: h },
+        borderBoxSize: [{ inlineSize: 720, blockSize: h }],
+      })
+      act(() => {
+        rowRo!.callback(
+          [
+            makeEntry(row0, 110),
+            makeEntry(row1, 120),
+            makeEntry(row2, 130),
+          ] as unknown as ResizeObserverEntry[],
+          rowRo!.instance,
+        )
+      })
+      // Synchronous layout notifications are deferred until the end-of-batch microtask.
+      expect(calls).toHaveLength(0)
+
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(calls).toHaveLength(1)
+      expect(calls[0]?.defer).toBe(false)
+      expect(calls[0]?.totalSize).toBe(110 + 120 + 130 + 80 * 3)
+    } finally {
+      view.unmount()
+    }
+  })
 })

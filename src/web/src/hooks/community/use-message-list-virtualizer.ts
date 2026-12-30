@@ -5,11 +5,13 @@ import {
 } from "@tanstack/react-virtual"
 import type { FlatItem } from "@/lib/community/messages/message-list-items"
 import {
-  computeWarmTailRowLimit, isFlatItemLayoutEquivalent, resolveItemCacheKey as defaultResolveItemCacheKey,
+  computeWarmTailRowLimit, isFlatItemLayoutEquivalent,
 } from "@/lib/community/messages/message-list-height-key"
 import {
-  COMMUNITY_VIRTUALIZER_REACT_OPTIONS, measureCommunityVirtualizerElementWithStatus,
-  observeCommunityVirtualizerRect, readCommunityVirtualizerElementSize,
+  COMMUNITY_VIRTUALIZER_REACT_OPTIONS, areStringArraysEqual, hasCachedTailMessage, isHiddenLeadingItem,
+  measureCommunityVirtualizerElementWithStatus, observeCommunityVirtualizerRect,
+  readCommunityVirtualizerElementSize, resolveVirtualItemCacheKey as resolveItemCacheKey,
+  type MessageListHeightCacheAdapter,
 } from "./virtualizer-react-options"
 import { useAnimationFrameStage } from "@/hooks/use-deferred-mount"
 import type { ScrollBridgeControl } from "./use-conversation-scroll"
@@ -19,20 +21,6 @@ import {
 } from "./use-conversation-scroll-geometry"
 
 export { createVirtualizerBridgeProxy, type VirtualizerBridgeProxy }
-
-type MessageListHeightCacheAdapter = {
-  normalizeViewportWidthBucket: (viewportWidth?: number) => number
-  recordMeasuredItemSize: (scopeKey: string, itemKey: string, size: number, viewportWidth?: number) => void
-  resolveItemSize: (scopeKey: string, item: FlatItem, viewportWidth?: number) => number
-  resolveItemCacheKey?: (item: FlatItem) => string | null
-  getCachedItemSize?: (scopeKey: string, itemKey: string, viewportWidth?: number) => number | undefined
-  getInitialObservedScrollRect?: (scopeKey: string) => { width: number; height: number; exact?: boolean } | null
-  recordObservedScrollRect?: (scopeKey: string, width: number, height: number) => void
-}
-
-function isHiddenLeadingItem(item: FlatItem | undefined): boolean {
-  return Boolean(item?.kind === "leading" && (item.hidden || item.leadingState === "hidden"))
-}
 
 const COMPACT_INITIAL_STEPS = [2, 6] as const
 const MESSAGE_LIST_OVERSCAN = 8
@@ -58,35 +46,9 @@ export type UseMessageListVirtualizerOptions = {
   compactOverscan?: boolean
 }
 
-function areStringArraysEqual(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length && left.every((value, index) => value === right[index])
-}
-
 export type UseMessageListVirtualizerResult = {
   virtualizer: ReactVirtualizer<HTMLDivElement, HTMLElement>
   measureRowElement: (node: HTMLElement | null) => void
-}
-
-function resolveItemCacheKey(cache: MessageListHeightCacheAdapter, item: FlatItem): string | null {
-  return (cache.resolveItemCacheKey ?? defaultResolveItemCacheKey)(item)
-}
-
-function hasCachedTailMessage(
-  items: readonly FlatItem[],
-  heightCache: MessageListHeightCacheAdapter,
-  scopeKey: string,
-  widthBucket: number | undefined,
-): boolean {
-  const getCached = heightCache.getCachedItemSize
-  if (widthBucket === undefined || !getCached) return false
-  for (let i = items.length - 1; i >= 0; i -= 1) {
-    const item = items[i]
-    if (item?.kind === "message") {
-      const cacheKey = resolveItemCacheKey(heightCache, item)
-      return cacheKey !== null && getCached(scopeKey, cacheKey, widthBucket) !== undefined
-    }
-  }
-  return false
 }
 
 export function useMessageListVirtualizer({
@@ -198,6 +160,8 @@ export function useMessageListVirtualizer({
   const renderGenerationRef = useRef(0)
   const pendingMountNodesRef = useRef<HTMLElement[]>([])
   const pendingEstimatedKeysRef = useRef<Set<string | number>>(new Set())
+  const inResizeObserverMeasureRef = useRef(false)
+  const pendingResizeObserverFlushRef = useRef<Virtualizer<HTMLDivElement, HTMLElement> | null>(null)
   const resolvingEstimatedKeyRef = useRef<string | number | null>(null)
   const measuredScopeKeyRef = useRef<string | null>(null)
   const hadPreviousScopeRef = useRef(false)
@@ -328,6 +292,7 @@ export function useMessageListVirtualizer({
       entry: ResizeObserverEntry | undefined,
       instance: Virtualizer<HTMLDivElement, HTMLElement>,
     ) => {
+      if (entry) inResizeObserverMeasureRef.current = true
       resolvingEstimatedKeyRef.current = null
       if (instance.shouldAdjustScrollPositionOnItemSizeChange !== shouldAdjustItemSizeChange) {
         instance.shouldAdjustScrollPositionOnItemSizeChange = shouldAdjustItemSizeChange
@@ -623,7 +588,25 @@ export function useMessageListVirtualizer({
       }
     }
     flushPendingMeasured()
+    const fromResizeObserver = inResizeObserverMeasureRef.current
+    inResizeObserverMeasureRef.current = false
     if (isRemeasuringRef.current || suppressSizeNotifyRef.current || isCommittingRowsRef.current) return
+    if (fromResizeObserver && scrollBridgeControlRef.current?.getMode() === "following") {
+      // Coalesce multi-entry ResizeObserver batches into one pre-paint total-size
+      // notification instead of forcing N synchronous readGeometry() layouts mid-batch.
+      const alreadyScheduled = pendingResizeObserverFlushRef.current !== null
+      pendingResizeObserverFlushRef.current = instance
+      if (!alreadyScheduled) {
+        queueMicrotask(() => {
+          const pending = pendingResizeObserverFlushRef.current
+          pendingResizeObserverFlushRef.current = null
+          if (pending && virtualizerRef.current === pending) {
+            flushTotalSizeNotification(pending, false)
+          }
+        })
+      }
+      return
+    }
     flushTotalSizeNotification(instance, scrollBridgeControlRef.current?.getMode() !== "following")
   }, [flushPendingMeasured, flushTotalSizeNotification])
 

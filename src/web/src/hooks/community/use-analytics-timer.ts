@@ -5,10 +5,35 @@ import {
   analyticsNowMs,
   cancelAnalyticsTimer,
   finishAnalyticsTimer,
+  markAccountSwitchPending,
   markAnalyticsTimerPhase,
   peekAnalyticsTimerToken,
   trackAnalyticsEvent,
 } from "@/lib/analytics-foundation"
+
+export function useTrackAccountSwitchPending(userId: string | null): void {
+  const prevUserIdRef = useRef<string | null>(userId)
+  useLayoutEffect(() => {
+    if (prevUserIdRef.current !== userId) {
+      if (prevUserIdRef.current && userId) markAccountSwitchPending("in_app")
+      prevUserIdRef.current = userId
+    }
+  }, [userId])
+}
+
+export function useStartAnalyticsTimerOnKey<T>(
+  activeKey: T | null | undefined,
+  onStart: (key: T) => void,
+): void {
+  const onStartRef = useRef(onStart)
+  useLayoutEffect(() => {
+    onStartRef.current = onStart
+  }, [onStart])
+  useLayoutEffect(() => {
+    if (activeKey == null) return
+    onStartRef.current(activeKey)
+  }, [activeKey])
+}
 
 export function useAnalyticsOpenTimer(key: string, open: boolean, enabled = true): void {
   const prev = useRef(false)

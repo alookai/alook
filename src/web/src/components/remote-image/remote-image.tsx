@@ -11,6 +11,7 @@ import {
   type ReactNode,
   type ImgHTMLAttributes,
   type MouseEvent,
+  type PointerEvent,
 } from "react"
 import { renderFaceSvg } from "@/lib/avatar/face"
 import { cn } from "@/lib/utils"
@@ -145,6 +146,7 @@ type ContentImageProps = Omit<
   retryLabel?: string
   onActivate?: (event: MouseEvent<HTMLButtonElement>) => void
   onActivateIntent?: () => void
+  onActivatePointerDown?: (event: PointerEvent<HTMLButtonElement>) => void
   activateLabel?: string
   onReady?: (image: HTMLImageElement) => void
   onStateChange?: (status: RemoteImageStatus) => void
@@ -167,6 +169,7 @@ function ContentImageAttempt({
   retryLabel = "Retry",
   onActivate,
   onActivateIntent,
+  onActivatePointerDown,
   activateLabel,
   onReady,
   onStateChange,
@@ -265,6 +268,7 @@ function ContentImageAttempt({
           type="button"
           aria-label={activateLabel ?? `Open ${alt}`}
           onClick={onActivate}
+          onPointerDown={onActivatePointerDown}
           onPointerEnter={onActivateIntent}
           onFocus={onActivateIntent}
           onTouchStart={onActivateIntent}

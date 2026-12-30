@@ -130,18 +130,70 @@ export function shouldPersistQueryKey(queryKey: readonly unknown[]): boolean {
   return displayWindowIdentity(queryKey)?.domain === "community" || isCommunityDbCollectionKey(queryKey) || isCommunityListResourceKey(queryKey) || isPageListQueryKey(queryKey) || isDirectoryWindowKey(queryKey) || isBotDirectoryWindowKey(queryKey) || isForumSidebarWindowKey(queryKey) || isServerDirectoryWindowKey(queryKey) || isChannelRefPointersKey(queryKey) || messageWindowIdentity(queryKey) !== undefined
 }
 
+const validatedPersistQueryData = new WeakMap<
+  object,
+  { queryKey: readonly unknown[]; ok: boolean; byKey?: Map<string, boolean> }
+>()
+
+function computeShouldPersistQuery(
+  queryKey: readonly unknown[],
+  data: unknown,
+): boolean {
+  if (messageWindowIdentity(queryKey) !== undefined) {
+    return readPersistedMessageWindow(queryKey, data, 0) !== undefined
+  }
+  if (isCommunityListResourceKey(queryKey)) {
+    return persistentCommunityListResource(queryKey, data) !== undefined
+  }
+  if (isPageListQueryKey(queryKey)) {
+    return readPageListWindow(queryKey, data) !== undefined
+  }
+  if (isDirectoryWindowKey(queryKey)) {
+    return readDirectoryWindow(queryKey, data) !== undefined
+  }
+  if (isBotDirectoryWindowKey(queryKey)) {
+    return readBotDirectoryWindow(queryKey, data) !== undefined
+  }
+  if (displayWindowIdentity(queryKey)?.domain === "community") {
+    return readDisplayWindow(queryKey, data)?.domain === "community"
+  }
+  if (isServerDirectoryWindowKey(queryKey)) {
+    return readServerDirectoryWindow(data)?.serverId === queryKey[2]
+  }
+  if (isChannelRefPointersKey(queryKey)) {
+    return readChannelRefPointers(data) !== undefined
+  }
+  if (isForumSidebarWindowKey(queryKey)) {
+    return readForumSidebarWindowResult(data)?.window.serverId === queryKey[2]
+  }
+  return false
+}
+
 export function shouldPersistQuery(
   queryKey: readonly unknown[],
   data: unknown,
 ): boolean {
-  return isCommunityDbCollectionKey(queryKey) || readPersistedMessageWindow(queryKey, data, 0) !== undefined || persistentCommunityListResource(queryKey, data) !== undefined
-    || readPageListWindow(queryKey, data) !== undefined
-    || readDirectoryWindow(queryKey, data) !== undefined
-    || readBotDirectoryWindow(queryKey, data) !== undefined
-    || readDisplayWindow(queryKey, data)?.domain === "community"
-    || isServerDirectoryWindowKey(queryKey) && readServerDirectoryWindow(data)?.serverId === queryKey[2]
-    || isChannelRefPointersKey(queryKey) && readChannelRefPointers(data) !== undefined
-    || isForumSidebarWindowKey(queryKey) && readForumSidebarWindowResult(data)?.window.serverId === queryKey[2]
+  if (isCommunityDbCollectionKey(queryKey)) return true
+  if (!shouldPersistQueryKey(queryKey)) return false
+  if (data === null || typeof data !== "object") {
+    return computeShouldPersistQuery(queryKey, data)
+  }
+  const cached = validatedPersistQueryData.get(data)
+  if (cached) {
+    if (cached.queryKey === queryKey) return cached.ok
+    const serialized = JSON.stringify(queryKey)
+    const hit = cached.byKey?.get(serialized)
+    if (hit !== undefined) return hit
+    const ok = computeShouldPersistQuery(queryKey, data)
+    if (!cached.byKey) {
+      cached.byKey = new Map([[JSON.stringify(cached.queryKey), cached.ok]])
+    }
+    cached.byKey.set(serialized, ok)
+    return ok
+  }
+  const ok = computeShouldPersistQuery(queryKey, data)
+  validatedPersistQueryData.set(data, { queryKey, ok })
+  return ok
 }
 
 export function shouldDehydrateCommunityQuery(query: { queryKey: readonly unknown[]; state: { status: string; data: unknown } }) {

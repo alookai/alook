@@ -19,6 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { useDesktopPaneItem } from "@/contexts/community/desktop-pane-context"
 import { useDesktopSlotId } from "@/contexts/community/desktop-tabs"
+import { useAnalyticsOpenTimer, useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import type { BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
 import {
@@ -331,6 +332,21 @@ export function AttachmentPreviewSheet({
     : !open ? (retainedData ?? IDLE_STATE)
     : content.isError ? { status: "error", content: null, error: content.error instanceof Error ? content.error.message : "Couldn’t load this attachment" }
     : content.data ?? { status: "loading", content: null, error: null }
+  const previewMatchId = selected ? (selected.id ?? selected.url) : undefined
+  useAnalyticsOpenTimer("media_preview.open", open)
+  useFinishAnalyticsTimerOnPaint(
+    "media_preview.open",
+    Boolean(open && selected && (preview.status === "ready" || preview.status === "error")),
+    previewMatchId,
+    {
+      matchId: previewMatchId,
+      chunkReady: open && Boolean(selected),
+      waiting: open && Boolean(selected) && preview.status === "loading",
+      ...(preview.status === "error"
+        ? { outcome: "error" as const, errorCode: unavailable ? "preview_unavailable" : "preview_load_failed" }
+        : {}),
+    },
+  )
   const size = selected
     ? formatAttachmentSize(selected.sizeBytes) || selected.size
     : ""

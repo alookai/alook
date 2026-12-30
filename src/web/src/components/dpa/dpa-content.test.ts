@@ -82,4 +82,25 @@ describe("Alook Data Processing Addendum (DPA)", () => {
       images: expect.any(Array),
     })
   })
+
+  it("uses descriptive anchor text on every link with zero bare HTTP(S) URLs (Lighthouse link-text SEO)", () => {
+    const framed = renderToStaticMarkup(DpaLayout({ children: createElement(DpaPage) }))
+    const anchors = [...framed.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)].map(([, href, inner]) => ({
+      href,
+      text: inner.replace(/<[^>]+>/g, "").trim(),
+    }))
+
+    expect(anchors.length).toBeGreaterThan(0)
+    const bareUrlAnchors = anchors.filter(({ text }) => /^https?:\/\//i.test(text))
+    expect(bareUrlAnchors).toEqual([])
+    expect(anchors).toEqual(expect.arrayContaining([
+      { href: "/terms", text: "Terms of Service" },
+      { href: "/privacy", text: "Privacy Policy" },
+      { href: "/dpa", text: "Data Processing Addendum" },
+      {
+        href: "https://eur-lex.europa.eu/eli/dec_impl/2021/914/oj",
+        text: "EU SCCs Decision 2021/914",
+      },
+    ]))
+  })
 })

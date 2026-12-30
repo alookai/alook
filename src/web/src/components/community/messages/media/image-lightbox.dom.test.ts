@@ -1365,4 +1365,29 @@ describe("ImageLightbox", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled())
   })
 
+  it("emits media_preview.open pointerdown-to-paint E2E and split spans for image_lightbox", async () => {
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const { startImageLightboxPointerDownTimer } = await import("../../shell/media-overlays-lazy")
+    const analytics = captureAnalyticsBeaconEvents()
+
+    try {
+      startImageLightboxPointerDownTimer("/span-photo.png")
+      const { renderer } = renderLightbox({ originalUrl: "/span-photo.png", name: "span-photo.png" })
+      await loadImage(image(renderer, tid.imageLightboxOriginal), 800, 600)
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined))))
+      })
+      const events = await analytics.flushAndRead()
+      expect(events.some((e) => (
+        e.name === "media_preview.open" && e.surface === "image_lightbox" && e.outcome === "ok"
+      ))).toBe(true)
+      expect(events.some((e) => e.name === "ui.span.fetch" && e.surface === "media_preview.open")).toBe(true)
+      expect(events.some((e) => e.name === "ui.span.paint_gpu" && e.surface === "media_preview.open")).toBe(true)
+      expect(JSON.stringify(events)).not.toContain("span-photo.png")
+      renderer.unmount()
+    } finally {
+      analytics.restore()
+    }
+  })
+
 })

@@ -58,6 +58,7 @@ import { legal_dpa_a3_col_safeguard } from "#paraglide/messages/legal_dpa_a3_col
 import { legal_dpa_a3_heading } from "#paraglide/messages/legal_dpa_a3_heading"
 import { legal_dpa_a3_intro } from "#paraglide/messages/legal_dpa_a3_intro"
 import { legal_dpa_a3_note } from "#paraglide/messages/legal_dpa_a3_note"
+import { legal_dpa_eu_sccs_link_label } from "#paraglide/messages/legal_dpa_eu_sccs_link_label"
 import { legal_dpa_exec_del_date_label } from "#paraglide/messages/legal_dpa_exec_del_date_label"
 import { legal_dpa_exec_del_date_placeholder } from "#paraglide/messages/legal_dpa_exec_del_date_placeholder"
 import { legal_dpa_exec_event_ref_label } from "#paraglide/messages/legal_dpa_exec_event_ref_label"
@@ -79,10 +80,13 @@ import { legal_dpa_exec_placeholder_entity } from "#paraglide/messages/legal_dpa
 import { legal_dpa_exec_placeholder_name } from "#paraglide/messages/legal_dpa_exec_placeholder_name"
 import { legal_dpa_exec_placeholder_title } from "#paraglide/messages/legal_dpa_exec_placeholder_title"
 import { legal_dpa_exec_signature_slot_aria } from "#paraglide/messages/legal_dpa_exec_signature_slot_aria"
+import { legal_dpa_footer_label } from "#paraglide/messages/legal_dpa_footer_label"
 import { legal_dpa_meta_address_label } from "#paraglide/messages/legal_dpa_meta_address_label"
 import { legal_dpa_meta_importer_dba_prefix } from "#paraglide/messages/legal_dpa_meta_importer_dba_prefix"
 import { legal_dpa_meta_importer_dba_suffix } from "#paraglide/messages/legal_dpa_meta_importer_dba_suffix"
 import { legal_privacy_personal_item_name } from "#paraglide/messages/legal_privacy_personal_item_name"
+import { legal_privacy_title } from "#paraglide/messages/legal_privacy_title"
+import { legal_terms_title } from "#paraglide/messages/legal_terms_title"
 import {
   AUTHORIZED_SUB_PROCESSORS,
   DATA_PROCESSING_ADDENDUM,
@@ -94,12 +98,20 @@ export type DpaRow = readonly [label: string, value: ReactNode, mode?: "mono" | 
 const CARD = "rounded-xl bg-muted/40 p-5 print:break-inside-avoid"
 const EUR_LEX = "https://eur-lex.europa.eu/eli/dec_impl/2021/914/oj"
 
-const INLINE_HREFS: Readonly<Record<string, { href: string; external?: boolean; strong?: boolean }>> = {
-  "https://alook.ai/terms": { href: "/terms" },
-  "https://alook.ai/privacy": { href: "/privacy" },
-  "https://alook.ai/dpa": { href: "/dpa" },
-  [EUR_LEX]: { href: EUR_LEX, external: true },
-  "security@alook.ai": { href: `mailto:${DATA_PROCESSING_ADDENDUM.securityEmail}` },
+interface InlineHrefSpec {
+  readonly href: string
+  readonly label?: () => string
+  readonly external?: boolean
+  readonly strong?: boolean
+  readonly noTranslate?: boolean
+}
+
+const INLINE_HREFS: Readonly<Record<string, InlineHrefSpec>> = {
+  "https://alook.ai/terms": { href: "/terms", label: legal_terms_title },
+  "https://alook.ai/privacy": { href: "/privacy", label: legal_privacy_title },
+  "https://alook.ai/dpa": { href: "/dpa", label: legal_dpa_footer_label },
+  [EUR_LEX]: { href: EUR_LEX, label: legal_dpa_eu_sccs_link_label, external: true },
+  "security@alook.ai": { href: `mailto:${DATA_PROCESSING_ADDENDUM.securityEmail}`, noTranslate: true },
   "Annex I": { href: "#annex-i", strong: true },
   "Annex II": { href: "#annex-ii", strong: true },
   "Annex III": { href: "#annex-iii", strong: true },
@@ -135,16 +147,17 @@ export function DpaRichText({ text, lead = "none" }: {
       {text.split(TOKEN_RE).map((part, idx) => {
         const spec = INLINE_HREFS[part]
         if (!spec) return <Fragment key={idx}>{part}</Fragment>
+        const label = spec.label ? spec.label() : part
         return (
           <a
             key={idx}
             href={spec.href}
             className={LEGAL_LINK_CLASS}
-            translate={spec.strong ? undefined : "no"}
+            translate={spec.noTranslate ? "no" : undefined}
             target={spec.external ? "_blank" : undefined}
             rel={spec.external ? "noopener noreferrer" : undefined}
           >
-            {spec.strong ? <strong>{part}</strong> : part}
+            {spec.strong ? <strong>{label}</strong> : label}
           </a>
         )
       })}

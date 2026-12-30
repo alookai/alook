@@ -6,7 +6,11 @@ import { canonicalMediaAttachmentUrl, mediaEdgeFallbackUrl } from "@alook/shared
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { isDataSaverEnabled } from "@/hooks/use-service-worker-entry-warm"
-import { analyticsNowMs } from "@/lib/analytics-foundation"
+import { analyticsNowMs, isPrimaryUnmodifiedPointerDown } from "@/lib/analytics-foundation"
+import {
+  startAttachmentPreviewOpenTimer,
+  startAttachmentPreviewPointerDownTimer,
+} from "@/components/community/shell/media-overlays-lazy"
 import { cn } from "@/lib/utils"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { useOptionalMediaOverlaysPreload } from "@/stores/community/runtime"
@@ -244,6 +248,7 @@ function FileAttachmentCard({
   const presentation = resolveAttachmentPresentation(attachment.name, attachment.contentType)
   const preview = onPreview && openPane && attachment.id
     ? (file: FileAttachment) => {
+        startAttachmentPreviewOpenTimer(file.id ?? file.url)
         const channelId = quoteSource?.channelId
           ?? blockActions.channelId
           ?? buttonRef.current?.closest<HTMLElement>("[data-channel-id]")?.getAttribute("data-channel-id")
@@ -331,6 +336,13 @@ function FileAttachmentCard({
       data-testid={tid.attachmentCard(attachment.name)}
       data-attachment-category={presentation.category}
       onClick={handlePrimaryAction}
+      onPointerDown={canPreview
+        ? (event) => {
+            if (isPrimaryUnmodifiedPointerDown(event)) {
+              startAttachmentPreviewPointerDownTimer(attachment.id ?? attachment.url)
+            }
+          }
+        : undefined}
       onPointerEnter={handlePreviewIntent}
       onFocus={handlePreviewIntent}
       onTouchStart={handlePreviewIntent}

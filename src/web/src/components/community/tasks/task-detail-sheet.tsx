@@ -20,6 +20,7 @@ import { useOptionalCurrentUserId } from "@/contexts/community/current-user"
 import { useFocusedMessageNavigation } from "@/contexts/community/desktop-tabs"
 import { useSendMessage } from "@/hooks/community/mutations/messages"
 import { useUploadFile } from "@/hooks/community/mutations/uploads"
+import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import { useBotTaskDetail } from "@/hooks/community/use-bot-task-detail"
 import {
   assertCommunityLiveSnapshotTokenCurrent,
@@ -93,6 +94,18 @@ export function TaskDetailSheet({
   const viewerProfile = useCanonicalCommunityProfile(viewerId ?? undefined)
   const detail = useBotTaskDetail(open && !previewData ? messageId : null)
   const resolved = previewData ?? detail.data
+  const trackTaskDetail = Boolean(open && !previewData && messageId)
+  useFinishAnalyticsTimerOnPaint(
+    "task_detail.load",
+    trackTaskDetail && (Boolean(resolved) || detail.isError),
+    messageId ?? undefined,
+    {
+      matchId: messageId ?? undefined,
+      chunkReady: trackTaskDetail,
+      waiting: trackTaskDetail && !resolved && !detail.isError,
+      ...(detail.isError ? { outcome: "error" as const } : {}),
+    },
+  )
   const cached = messageId
     ? queryClient
         .getQueryData<BotTasksResponse>(communityKeys.botTasks())

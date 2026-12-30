@@ -3237,4 +3237,52 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(countBlock).not.toMatch(/line-height\s*:/)
     expect(countBlock).not.toMatch(/font-family\s*:/)
   })
+
+  it("emits task_detail.load pointerdown-to-paint E2E and split fetch/render/paint_gpu spans", async () => {
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const { startTaskDetailOpenPointerDownTimer } = await import("./lazy-task-detail-sheet")
+    const analytics = captureAnalyticsBeaconEvents()
+
+    try {
+      const task = makeTask({ id: "msg_span_1", title: "Span breakdown check" })
+      apiFetchMock.mockResolvedValueOnce({
+        task,
+        sourceMessage: null,
+        events: [],
+        replies: [],
+        canReply: false,
+      })
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const registry = createCommunityDbRegistry(queryClient, "owner_1")
+      registerCommunityDbRegistry(registry)
+      startTaskDetailOpenPointerDownTimer("msg_span_1", "tasks_card", false)
+
+      const view = render(
+        <QueryClientProvider client={queryClient}>
+          <CommunityDbProvider registry={registry}>
+            <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
+              <TaskDetailSheet messageId="msg_span_1" open onOpenChange={vi.fn()} />
+            </CurrentUserProvider>
+          </CommunityDbProvider>
+        </QueryClientProvider>,
+      )
+
+      await waitFor(() => {
+        expect(view.getByTestId("task-detail-msg_span_1")).toBeInTheDocument()
+      })
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined))))
+      })
+      const events = await analytics.flushAndRead()
+      expect(events.some((e) => (
+        e.name === "task_detail.load" && e.surface === "tasks_card" && e.outcome === "ok"
+      ))).toBe(true)
+      expect(events.some((e) => e.name === "ui.span.fetch" && e.surface === "task_detail.load")).toBe(true)
+      expect(events.some((e) => e.name === "ui.span.paint_gpu" && e.surface === "task_detail.load")).toBe(true)
+      expect(JSON.stringify(events)).not.toContain("msg_span_1")
+      view.unmount()
+    } finally {
+      analytics.restore()
+    }
+  })
 })

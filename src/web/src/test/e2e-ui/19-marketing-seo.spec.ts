@@ -891,6 +891,7 @@ test(
     "/agents/claude-code",
     "/tools",
     "/tools/agents-md-generator",
+    "/dpa",
   ] as const
 
   const mobileViewports = [
@@ -988,6 +989,9 @@ test(
           }
         }
       }
+      const bareUrlLinks = Array.from(document.querySelectorAll("main a[href]"))
+        .map((el) => (el.textContent ?? "").trim())
+        .filter((text) => /^https?:\/\//i.test(text))
       return {
         vw,
         overflow: document.documentElement.scrollWidth - vw,
@@ -997,6 +1001,7 @@ test(
         h1Right: h1B?.right ?? null,
         h1Height: h1B?.height ?? 0,
         actionOverlapCount,
+        bareUrlLinks,
       }
     })
 
@@ -1008,5 +1013,6 @@ test(
       expect(geom.h1Top, `${tag} h1 below fixed header`).toBeGreaterThanOrEqual(geom.headerBottom - 1)
     }
     expect(geom.actionOverlapCount, `${tag} no overlapping above-the-fold CTAs`).toBe(0)
+    expect(geom.bareUrlLinks, `${tag} descriptive link text (no bare URLs)`).toEqual([])
   })
 })

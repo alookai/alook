@@ -7,10 +7,12 @@ import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
 import { CommunitySelfProfileReadSchema, parseCommunitySelfProfileRead } from "@alook/shared"
 import {
   analyticsNowMs,
+  claimAccountSwitchTimer,
   failAnalyticsTimer,
   finishAnalyticsTimer,
   markAnalyticsTimerPhase,
   peekAnalyticsTimerToken,
+  readInitialBootPreMountMs,
   startAnalyticsTimer,
   trackDailyActivePing,
 } from "@/lib/analytics-foundation"
@@ -123,8 +125,11 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
     attentionQuery.isError
     || (attentionQuery.isSuccess && !attentionQuery.hasEmbeddedReadState)
   )
-  useAccountReadState({ enabled: needsReadStateFallback })
+  const readStateQuery = useAccountReadState({ enabled: needsReadStateFallback })
   useCommunityWs({ viewerUserId: viewerId, deferInitialReadStateToAttention: true })
+  const readStateConverged = !onlineAccount
+    || (attentionQuery.isSuccess && attentionQuery.hasEmbeddedReadState)
+    || readStateQuery.isSuccess
 
   const projection = useCanonicalProfilesProjection([viewerId])
   const projectedSelf = canonicalSelfProfileSchema.safeParse(projection.resourceProfiles.get(viewerId))
@@ -136,6 +141,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   const runtimeBootBlocking = desktopHostEnabled && desktopBootBlocking
   const [stallRetry, setStallRetry] = useState(0)
   const bootMeasuredViewerRef = useRef<string | null>(null)
+  const accountSwitchClaimedViewerRef = useRef<string | null>(null)
   const selfFetchedViewerRef = useRef<string | null>(null)
   const { isSuccess, isFetching, isError, error: selfProfileError, fetchStatus, refetch } = useQuery({
     queryKey: communityKeys.selfProfile(),
@@ -185,7 +191,15 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
             surface: "community",
             target: hasCanonicalSelf ? "warm" : "cold",
             matchId: viewerId,
+            preMountMs: readInitialBootPreMountMs(),
           })
+        }
+        if (accountSwitchClaimedViewerRef.current !== viewerId) {
+          accountSwitchClaimedViewerRef.current = viewerId
+          claimAccountSwitchTimer(viewerId)
+        }
+        if (peekAnalyticsTimerToken("account_switch.converge", viewerId) > 0) {
+          markAnalyticsTimerPhase("account_switch.converge", "fetch_start", viewerId)
         }
         if (trackColdBootFetch) markAnalyticsTimerPhase("app.boot", "fetch_start", viewerId)
         const profile = await loadProfile()
@@ -214,6 +228,9 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
           && (timedOut || isAbortError(effectiveError) || !(effectiveError instanceof BusinessSchemaMismatch))
         ) {
           failAnalyticsTimer("app.boot", effectiveError)
+        }
+        if (peekAnalyticsTimerToken("account_switch.converge", viewerId) > 0) {
+          failAnalyticsTimer("account_switch.converge", effectiveError)
         }
         throw effectiveError
       } finally {
@@ -262,7 +279,25 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
         surface: "community",
         target: hasCanonicalSelf ? "warm" : "cold",
         matchId: viewerId,
+        preMountMs: readInitialBootPreMountMs(),
       })
+    }
+    if (accountSwitchClaimedViewerRef.current !== viewerId) {
+      accountSwitchClaimedViewerRef.current = viewerId
+      claimAccountSwitchTimer(viewerId)
+    }
+    if (peekAnalyticsTimerToken("account_switch.converge", viewerId)) {
+      if (attentionQuery.isFetching || readStateQuery.isFetching) {
+        markAnalyticsTimerPhase("account_switch.converge", "fetch_start", viewerId)
+      }
+      if (!runtimeBootBlocking && selfReady && readStateConverged) {
+        markAnalyticsTimerPhase("account_switch.converge", "fetch_ready", viewerId)
+        finishAnalyticsTimer("account_switch.converge", {
+          afterPaint: true,
+          matchId: viewerId,
+          paintStartAt: analyticsNowMs(),
+        })
+      }
     }
     if (!runtimeBootBlocking && selfReady && peekAnalyticsTimerToken("app.boot", viewerId)) {
       finishAnalyticsTimer("app.boot", {
@@ -290,6 +325,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
       void refetch()
     }
   }, [
+    attentionQuery.isFetching,
     hasCanonicalSelf,
     isError,
     isFetching,
@@ -297,6 +333,8 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
     onlineAccount,
     projection.isError,
     projection.isReady,
+    readStateConverged,
+    readStateQuery.isFetching,
     refetch,
     runtimeBootBlocking,
     selfProfileError,

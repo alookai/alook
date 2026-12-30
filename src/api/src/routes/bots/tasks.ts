@@ -439,10 +439,16 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     if (pageLimit === null) return c.json({ error: "invalid limit" }, 400)
     const db = beforeCursor ? getDb(c.env.DB) : getPrimaryDb(c.env.DB)
 
-    const { ownedBots, sourceMessage, authRow } = await withD1Retry(
-      () => queries.communityBotTask.getOwnerBotTaskDetailPreflight(db, authUser.userId, messageId),
-      { route: "community/bots/tasks/[messageId]:preflight" },
+    const detailData = await withD1Retry(
+      () => queries.communityBotTask.getOwnerBotTaskDetailBundle(db, {
+        ownerUserId: authUser.userId,
+        messageId,
+        ...(beforeCursor ? { before: beforeCursor } : {}),
+        limit: pageLimit,
+      }),
+      { route: "community/bots/tasks/[messageId]:hydrate" },
     )
+    const { ownedBots, ownerUser, sourceMessage, authRow } = detailData
     if (!sourceMessage || sourceMessage.deletedAt !== null || ownedBots.length === 0) {
       return c.json({ error: "task not found" }, 404)
     }
@@ -452,19 +458,6 @@ export const botsTasksRoutes = new Hono<AppEnv>()
 
     const botById = buildBotMap(ownedBots)
     const isHumanOrHiddenAuthor = !sourceMessage.authorIsVisibleBot
-    const detailData = await withD1Retry(
-      () => queries.communityBotTask.getOwnerBotTaskDetailData(db, {
-        ownerUserId: authUser.userId,
-        botIds: [...botById.keys()],
-        messageId,
-        channelId: sourceMessage.channelId,
-        includeDoneEvents: isHumanOrHiddenAuthor,
-        ...(sourceMessage.replyToId ? { sourceReplyToId: sourceMessage.replyToId } : {}),
-        ...(beforeCursor ? { before: beforeCursor } : {}),
-        limit: pageLimit,
-      }),
-      { route: "community/bots/tasks/[messageId]:hydrate" },
-    )
 
     const eligibleActiveMarks = detailData.activeMarks.filter(
       (m) =>
@@ -551,7 +544,9 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     for (const bot of ownedBots) {
       knownBlockers.set(bot.id, formatTaskActor(bot))
     }
-    if (sourceAuthor.id === authUser.userId) {
+    if (ownerUser) {
+      knownBlockers.set(ownerUser.id, formatTaskActor(ownerUser))
+    } else if (sourceAuthor.id === authUser.userId) {
       knownBlockers.set(sourceAuthor.id, formatTaskActor(sourceAuthor))
     }
     const missingBlockerIds = [...blockerIds].filter((id) => !knownBlockers.has(id))

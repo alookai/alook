@@ -1,6 +1,11 @@
 import type { InfiniteData, QueryClient } from "@tanstack/react-query"
 import type { CommunityMessageAttachment, CommunityMessageResource } from "@alook/shared"
-import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
+import {
+  failAnalyticsTimer,
+  markAnalyticsTimerPhase,
+  measureAnalyticsOperation,
+  peekAnalyticsTimerToken,
+} from "@/lib/analytics-foundation"
 import { webSdk } from "@/lib/alook-sdk"
 import { ApiError, CommunityResourceError } from "@/lib/errors"
 import { projectMessageRichContent } from "@/lib/community/messages/message-wire"
@@ -58,14 +63,27 @@ export async function fetchBotTaskDetailPage(
   signal?: AbortSignal,
   surface?: BotTaskDetailLoadSurface,
 ): Promise<BotTaskDetailResponse> {
-  const data = await measureAnalyticsOperation(
-    "task_detail.load",
-    () => webSdk.bots.getTaskDetail<Omit<BotTaskDetailResponse, "sourceMessage" | "replies"> & {
+  const resolvedSurface = surface ?? (pageParam ? "older" : "initial")
+  const runRequest = () =>
+    webSdk.bots.getTaskDetail<Omit<BotTaskDetailResponse, "sourceMessage" | "replies"> & {
       sourceMessage: RawTaskDetailMessage
       replies: RawTaskDetailMessage[]
-    }>(messageId, { before: pageParam }, { signal }),
-    { surface: surface ?? (pageParam ? "older" : "initial") },
-  )
+    }>(messageId, { before: pageParam }, { signal })
+  const trackInOpenTimer = resolvedSurface === "initial"
+    && peekAnalyticsTimerToken("task_detail.load", messageId) > 0
+  let data: Awaited<ReturnType<typeof runRequest>>
+  if (trackInOpenTimer) {
+    markAnalyticsTimerPhase("task_detail.load", "fetch_start", messageId)
+    try {
+      data = await runRequest()
+      markAnalyticsTimerPhase("task_detail.load", "fetch_ready", messageId)
+    } catch (error) {
+      failAnalyticsTimer("task_detail.load", error)
+      throw error
+    }
+  } else {
+    data = await measureAnalyticsOperation("task_detail.load", runRequest, { surface: resolvedSurface })
+  }
   return {
     ...data,
     sourceMessage: normalizeTaskDetailMessage(data.sourceMessage),

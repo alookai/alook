@@ -3,6 +3,7 @@ import { persistQueryClientSave, type PersistQueryClientOptions } from "@tanstac
 const CACHE_EVENT_TYPES = new Set(["added", "removed", "updated"])
 
 export const DEHYDRATE_COALESCE_MS = 200
+const DEHYDRATE_IDLE_TIMEOUT_MS = 1_500
 
 export interface CoalescedQueryPersistHandle {
   flush: () => Promise<void> | undefined
@@ -11,8 +12,8 @@ export interface CoalescedQueryPersistHandle {
 
 /**
  * Subscribes to QueryCache and MutationCache mutations and coalesces `dehydrate(queryClient)`
- * behind a short trailing timer so bursts of cache writes during navigation or network hydration
- * do not synchronously walk and validate the entire cache on every event.
+ * behind a short trailing timer (and `requestIdleCallback` when available) so bursts of cache
+ * writes during navigation or network hydration do not synchronously block interactive frames.
  *
  * Callers must invoke `flush()` synchronously before `persister.flushPendingPersist()` (e.g. on
  * `pagehide` or `visibilitychange(hidden)`) so pending cache updates are dehydrated and queued
@@ -24,6 +25,7 @@ export function subscribeCoalescedQueryPersist(
 ): CoalescedQueryPersistHandle {
   const { coalesceMs, ...saveOptions } = options
   let timer: ReturnType<typeof setTimeout> | null = null
+  let idleId: number | null = null
   let dirty = false
   let unsubscribed = false
 
@@ -35,15 +37,21 @@ export function subscribeCoalescedQueryPersist(
       }
     })
 
-  const clearTimer = () => {
+  const clearScheduled = () => {
     if (timer !== null) {
       clearTimeout(timer)
       timer = null
     }
+    if (idleId !== null) {
+      if (typeof globalThis.cancelIdleCallback === "function") {
+        globalThis.cancelIdleCallback(idleId)
+      }
+      idleId = null
+    }
   }
 
   const flush = (): Promise<void> | undefined => {
-    clearTimer()
+    clearScheduled()
     if (unsubscribed || !dirty) return undefined
     dirty = false
     return runSave()
@@ -56,9 +64,20 @@ export function subscribeCoalescedQueryPersist(
       return
     }
     dirty = true
-    if (timer !== null) return
+    if (timer !== null || idleId !== null) return
     timer = setTimeout(() => {
       timer = null
+      if (unsubscribed || !dirty) return
+      if (typeof globalThis.requestIdleCallback === "function") {
+        idleId = globalThis.requestIdleCallback(
+          () => {
+            idleId = null
+            void flush()
+          },
+          { timeout: DEHYDRATE_IDLE_TIMEOUT_MS },
+        )
+        return
+      }
       void flush()
     }, coalesceMs)
   }
@@ -75,7 +94,7 @@ export function subscribeCoalescedQueryPersist(
     unsubscribe: () => {
       unsubscribed = true
       dirty = false
-      clearTimer()
+      clearScheduled()
       unsubscribeQueryCache()
       unsubscribeMutationCache()
     },
