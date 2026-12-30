@@ -11,6 +11,7 @@ import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-
 import { useNativeKeyboard } from "@/hooks/use-native-keyboard"
 import { useSuppressHydratedSkeleton } from "@/hooks/use-pending-skeleton-host"
 import { tid } from "@/lib/community/testids"
+import { useBreakpoint } from "@/hooks/use-mobile"
 import { useThemePackDecorations } from "@/lib/theme/pack-decorations"
 import { useThemeScope } from "@/lib/theme/theme-scope"
 
@@ -67,10 +68,11 @@ export function ConversationSurface({
     { matchId: channelId, waiting: presented && !secondary && loadingPending },
   )
   const overlayGpuKeyboard = presented && keyboard?.mode === "overlay-gpu"
+  const breakpoint = useBreakpoint()
   const themeScope = useThemeScope()
   const decorations = useThemePackDecorations(themeScope.packId)
   const ConversationBackdrop = decorations?.conversationBackdrop
-  const MainBackdrop = decorations?.mainBackdrop
+  const MainBackdrop = breakpoint !== "mobile" ? decorations?.mainBackdrop : undefined
   const mainBackdropStyle = { "--alook-main-backdrop-top": "0px" } as CSSProperties
 
   return (
