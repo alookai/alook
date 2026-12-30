@@ -366,7 +366,7 @@ describe("real DmView accepted send UI lifecycle", () => {
         ).toBe("decision_card.respond")
       })
       // useDmMessages is mocked here, so acceptMessageIntent arms message.send_optimistic without finishing prematurely.
-      expect(peekAnalyticsTimerToken("message.send_optimistic")).toBeGreaterThan(0)
+      expect(peekAnalyticsTimerToken("message.send_optimistic", "dm_1")).toBeGreaterThan(0)
       cancelAnalyticsTimer("message.send_optimistic")
       expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
         ["operation", "decision_card.respond", "dm", "error", "http_503"],
@@ -381,7 +381,7 @@ describe("real DmView accepted send UI lifecycle", () => {
 
       await act(async () => screen.getByRole("button", { name: "Send" }).click())
       await waitFor(() => expect(mocks.api).toHaveBeenCalledTimes(3))
-      expect(peekAnalyticsTimerToken("message.send_optimistic")).toBeGreaterThan(0)
+      expect(peekAnalyticsTimerToken("message.send_optimistic", "dm_1")).toBeGreaterThan(0)
       cancelAnalyticsTimer("message.send_optimistic")
       expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
         ["operation", "message.send", "dm", "ok", ""],

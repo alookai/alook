@@ -643,17 +643,20 @@ export function useComposerController(
         if (!isCurrent()) return
         const sendable = hasSendableContent(targetEditor.state.doc)
         if (!sendable && preparedFiles.length === 0) return
-        const isInboxReply = /(?:^|:)inbox\//.test(protocol.get().draftKey ?? "")
+        const currentDraftKey = protocol.get().draftKey ?? ""
+        const isInboxReply = /(?:^|:)inbox\//.test(currentDraftKey)
+        const isTaskReply = /(?:^|:)task\//.test(currentDraftKey)
         if (isInboxReply) {
           optimisticKey = "inbox.reply_optimistic"
           optimisticToken = startAnalyticsTimer(optimisticKey, optimisticKey, {
             surface: "inbox",
             target: preparedFiles.length > 0 ? "media" : "text",
           })
-        } else if (latestRef.current.sendContract === "accepted") {
+        } else if (latestRef.current.sendContract === "accepted" && !isTaskReply) {
+          const isDmSurface = latestRef.current.context === "dm" || latestRef.current.context === "dm-contacts"
           optimisticKey = "message.send_optimistic"
           optimisticToken = startAnalyticsTimer(optimisticKey, optimisticKey, {
-            surface: latestRef.current.context === "dm" ? "dm" : "channel",
+            surface: isDmSurface ? "dm" : "channel",
             target: preparedFiles.length > 0 ? "media" : "text",
           })
         }

@@ -27,11 +27,12 @@ export function acceptMessageIntent(runtime: CommunityRuntime, scope: MessageStr
   if (!input.content && !input.attachments?.length) return undefined
   const content = input.content
   const nonce = input.nonce ?? sendNonce()
-  const startedToken = !peekAnalyticsTimerToken("message.send_optimistic")
-    && !peekAnalyticsTimerToken("inbox.reply_optimistic")
+  const startedToken = !peekAnalyticsTimerToken("inbox.reply_optimistic")
     ? startAnalyticsTimer("message.send_optimistic", "message.send_optimistic", {
       surface: scope.kind,
       target: input.attachments?.length ? "media" : "text",
+      matchId: scope.id,
+      preserve: "*",
     })
     : 0
   const createdPreviewUrls: string[] = []

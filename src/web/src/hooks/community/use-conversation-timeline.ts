@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState } from "react"
 import type { QueryClient } from "@tanstack/react-query"
-import { peekAnalyticsTimerToken } from "@/lib/analytics-foundation"
 import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import {
   materializeMessageStream,
@@ -85,25 +84,22 @@ export function useConversationTimeline(input: UseConversationTimelineInput): Ms
   }, [canRead, canonicalBase, denied, presentationResources, reducedOverlay.state, revoked, tag])
 
   const latestOutboxKey = findLatestOutboxKey(reducedOverlay.state)
-  const latestTailId = messages.at(-1)?.id ?? null
-  const pendingSendToken = peekAnalyticsTimerToken("message.send_optimistic")
-  const candidateKey = latestOutboxKey
-    ?? (pendingSendToken > 0 && latestTailId ? `msg:${latestTailId}` : null)
   const [optimisticLatch, setOptimisticLatch] = useState<{
     channelId: string | null
     key: string | null
   }>({ channelId, key: null })
   const activeLatch = optimisticLatch.channelId === channelId
-    ? (candidateKey && candidateKey !== optimisticLatch.key
-      ? { channelId, key: candidateKey }
+    ? (latestOutboxKey && latestOutboxKey !== optimisticLatch.key
+      ? { channelId, key: latestOutboxKey }
       : optimisticLatch)
-    : { channelId, key: candidateKey }
+    : { channelId, key: latestOutboxKey }
   if (activeLatch !== optimisticLatch) setOptimisticLatch(activeLatch)
 
   useFinishAnalyticsTimerOnPaint(
     "message.send_optimistic",
     Boolean(activeLatch.key) && canRead && !revoked && !denied,
     activeLatch.key ? `${channelId ?? ""}:${activeLatch.key}` : undefined,
+    { matchId: channelId ?? undefined },
   )
 
   return messages

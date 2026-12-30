@@ -544,6 +544,19 @@ describe("analytics-foundation client SDK", () => {
       expect(typeof sendBeaconMock.mock.calls[0]?.[1]).toBe("string")
       const wkPayload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
       expect(wkPayload.events[0]).toMatchObject({ name: "ui.click", surface: "webkit" })
+
+      // EdgiOS also runs on iOS WebKit and must use plain string sendBeacon.
+      sendBeaconMock.mockClear()
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        value: [
+          "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
+          "AppleWebKit/605.1.15 EdgiOS/120.0.0.0 Mobile/15E148",
+        ].join(" "),
+      })
+      trackAnalyticsEvent({ kind: "interaction", name: "ui.click", surface: "edgios", target: "save" })
+      flushAnalyticsEvents()
+      expect(typeof sendBeaconMock.mock.calls[0]?.[1]).toBe("string")
     } finally {
       if (prevUa) Object.defineProperty(navigator, "userAgent", prevUa)
     }

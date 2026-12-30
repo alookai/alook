@@ -25,6 +25,7 @@ import { acceptMessageIntent } from "@/lib/community/messages/message-send-inten
 import { useCommunityRuntime, type CommunityRuntime } from "@/stores/community/runtime"
 import { useMessageOverlayIds } from "@/stores/community/message-stream"
 import { renderCommunity } from "@/test/community-owner-harness"
+import { messageResourceFixture } from "@/test/community-resource-fixtures"
 import { InboxInlineReply } from "@/components/community/shell/inbox/inbox-inline-reply"
 import { captureAnalyticsBeaconEvents, stubFakeRafQueue } from "@/test/analytics-test-helpers"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
@@ -376,5 +377,86 @@ describe("pointerdown-timer", () => {
     expect(removeSpy).toHaveBeenCalledWith("pointercancel", expect.any(Function), true)
     expect(removeSpy).toHaveBeenCalledWith("blur", expect.any(Function))
     expect(peekAnalyticsTimerToken("nav", "ch_ttl")).toBe(0)
+  })
+
+  it("scopes message.send_optimistic to target channel so unrelated timelines cannot steal it", async () => {
+    let runtime!: CommunityRuntime
+    const ch1 = { kind: "channel" as const, id: "ch_bg_1", serverId: "srv_1" }
+    const ch2 = { kind: "channel" as const, id: "ch_other_2", serverId: "srv_1" }
+    const preExisting = [messageResourceFixture({
+      id: "m_old",
+      channelId: ch1.id,
+      seq: 1,
+      content: "old msg",
+      authorId: "u_2",
+      authorName: "Bob",
+      authorAvatar: "B",
+    })]
+    const resources = new Map([[preExisting[0]!.id, preExisting[0]!]])
+
+    function BackgroundTimeline({ tick }: { tick: number }) {
+      const client = useQueryClient()
+      const currentRuntime = useCommunityRuntime()
+      runtime = currentRuntime
+      const overlay = useMessageOverlayIds(ch1)
+      const messages = useConversationTimeline({
+        client,
+        channelId: ch1.id,
+        scope: ch1,
+        tag: null,
+        canRead: true,
+        revoked: false,
+        denied: false,
+        canonicalBase: preExisting,
+        presentationResources: resources,
+        overlay,
+      })
+      return <div data-testid="bg-count" data-tick={tick}>{messages.length}</div>
+    }
+
+    const view = renderCommunity(<BackgroundTimeline tick={0} />)
+    try {
+      expect(view.getByTestId("bg-count")).toHaveTextContent("1")
+      // Simulate send in ch_other_2 (e.g. TaskDetailSheet or split-view side pane)
+      act(() => {
+        acceptMessageIntent(runtime, ch2, {
+          content: "reply in ch2",
+          author: { id: "u_1", name: "Alice", avatar: "A" },
+        })
+      })
+      expect(peekAnalyticsTimerToken("message.send_optimistic", ch2.id)).toBeGreaterThan(0)
+      expect(peekAnalyticsTimerToken("message.send_optimistic", ch1.id)).toBe(0)
+
+      // Unrelated re-render of ch_bg_1 with pre-existing tail MUST NOT steal ch_other_2's timer
+      view.rerender(<BackgroundTimeline tick={1} />)
+      raf.flushNext(16)
+      raf.flushNext(16)
+      expect(await analytics.flushAndRead()).toEqual([])
+      expect(peekAnalyticsTimerToken("message.send_optimistic", ch2.id)).toBeGreaterThan(0)
+
+      // Sending in ch_bg_1 binds matchId=ch_bg_1 and preserves Composer's earlier startedAt
+      startAnalyticsTimer("message.send_optimistic", "message.send_optimistic", {
+        surface: "channel",
+        target: "text",
+      })
+      vi.advanceTimersByTime(15)
+      act(() => {
+        acceptMessageIntent(runtime, ch1, {
+          content: "in ch1",
+          author: { id: "u_1", name: "Alice", avatar: "A" },
+        })
+      })
+      raf.flushNext(10)
+      raf.flushNext(14)
+      const events = await analytics.flushAndRead()
+      expect(events[0]).toMatchObject({
+        name: "message.send_optimistic",
+        surface: "channel",
+        target: "text",
+        durationMs: 39,
+      })
+    } finally {
+      view.unmount()
+    }
   })
 })

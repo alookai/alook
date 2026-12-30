@@ -199,7 +199,9 @@ function ensureLifecycle(schedule = false): void {
 
 function isWebKitBeacon(): boolean {
   const ua = typeof navigator !== "undefined" ? navigator.userAgent ?? "" : ""
-  return /AppleWebKit/i.test(ua) && !/Chrome|Chromium|Edg|Android|jsdom/i.test(ua)
+  if (!ua || /jsdom/i.test(ua)) return false
+  if (/(?:iPhone|iPad|iPod)/i.test(ua)) return true
+  return /AppleWebKit/i.test(ua) && !/Chrome|Chromium|Edg|Android/i.test(ua)
 }
 
 function sendBatch(events: NormalizedAnalyticsEvent[]): void {
@@ -370,7 +372,12 @@ export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsT
       }
     }
     const cur = pendingTimers.get(key)
-    if (meta?.preserve && cur?.name === name && cur.surface === meta.preserve) {
+    if (
+      meta?.preserve
+      && cur?.name === name
+      && (meta.preserve === "*" ? !cur.matchId : cur.surface === meta.preserve)
+    ) {
+      if (meta.preserve === "*" && meta.surface) cur.surface = meta.surface
       if (meta.matchId && !cur.matchId) cur.matchId = meta.matchId
       return cur.token
     }

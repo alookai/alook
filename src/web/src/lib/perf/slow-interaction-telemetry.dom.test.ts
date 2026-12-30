@@ -292,6 +292,16 @@ describe("slow-interaction-telemetry (ui.slow_interaction)", () => {
     vi.advanceTimersByTime(SLOW_INTERACTION_COOLDOWN_MS + 500)
     emitEntries([{ name: "click", startTime: performance.now() - 210, duration: 210, interactionId: 118 }])
 
+    // Same-ms visible -> freeze (lastHiddenAt === lastVisibleAt) MUST still fail closed via hiddenOrFrozen.
+    vi.advanceTimersByTime(SLOW_INTERACTION_COOLDOWN_MS + 500)
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+    document.dispatchEvent(new Event("visibilitychange"))
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+    document.dispatchEvent(new Event("visibilitychange"))
+    document.dispatchEvent(new Event("freeze"))
+    emitEntries([{ name: "click", startTime: performance.now() + 10, duration: 240, interactionId: 120 }])
+    document.dispatchEvent(new Event("resume"))
+
     const events = await analytics.flushAndRead()
     expect(events.map((e) => [e.target, e.durationMs])).toEqual([
       ["keydown", 184],

@@ -33,12 +33,14 @@ let sessionEmittedCount = 0
 let lastEmittedAt = Number.NEGATIVE_INFINITY
 let lastHiddenAt = Number.NEGATIVE_INFINITY
 let lastVisibleAt = Number.NEGATIVE_INFINITY
+let hiddenOrFrozen = false
 
 export function resetSlowInteractionTelemetryForTests(): void {
   sessionEmittedCount = 0
   lastEmittedAt = Number.NEGATIVE_INFINITY
   lastHiddenAt = Number.NEGATIVE_INFINITY
   lastVisibleAt = Number.NEGATIVE_INFINITY
+  hiddenOrFrozen = false
 }
 
 function resolveRouteSurface(): "community" | "public" {
@@ -63,6 +65,7 @@ function isValidSlowInteraction(entry: PerformanceEntry, now: number): boolean {
   ) {
     return false
   }
+  if (hiddenOrFrozen) return false
   if (lastHiddenAt > Number.NEGATIVE_INFINITY) {
     if (lastHiddenAt > lastVisibleAt) return false
     const startTime = entry.startTime
@@ -91,9 +94,11 @@ export function attachSlowInteractionTelemetry(): () => void {
   let observer: PerformanceObserver | null = null
   let listenersBound = false
   const markHidden = () => {
+    hiddenOrFrozen = true
     lastHiddenAt = analyticsNowMs()
   }
   const markVisible = () => {
+    hiddenOrFrozen = false
     if (lastHiddenAt > Number.NEGATIVE_INFINITY) lastVisibleAt = analyticsNowMs()
   }
   const onVisibilityChange = () => {
