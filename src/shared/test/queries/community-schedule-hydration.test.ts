@@ -158,6 +158,23 @@ describe("communityScheduleHydration against real migrated SQLite", () => {
     expect(res.extraCreatorUsers).toEqual([])
   })
 
+  it("hydrates extra creator users cleanly when channelIds and messageIds are empty", async () => {
+    const res = await queries.communityScheduleHydration.batchHydrateScheduleSources(db, {
+      callerUserId: "owner",
+      channelIds: [],
+      messageIds: [],
+      botChannelPairs: [],
+      botUserIds: [],
+      extraCreatorUserIds: ["peer_h"],
+    })
+    expect(res.extraCreatorUsers).toEqual([
+      { id: "peer_h", name: "PeerHuman", discriminator: "0002", avatarVersion: 0 },
+    ])
+    expect(res.readableChannels).toEqual([])
+    expect(res.messagesById.size).toBe(0)
+    expect(res.botAuthRowByPairKey.size).toBe(0)
+  })
+
   it("hydrates caller channels, soft-deleted messages, bot notifications, and all chat types", async () => {
     const pairs = [
       { key: "pub_a", channelId: "ch_pub", botUserId: "bot_a" },

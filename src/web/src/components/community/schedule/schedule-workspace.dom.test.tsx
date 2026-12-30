@@ -1005,4 +1005,43 @@ describe("ScheduleWorkspace", () => {
     expect(privView.container).toBeEmptyDOMElement()
     privView.unmount()
   })
+
+  it("falls back to lost_access warning when a live bound-message fetch returns unavailable", async () => {
+    const user = setupUser()
+    const occ = makeTaskOccurrence(
+      "sch_gone_live",
+      "Daily triage",
+      new Date(2026, 10, 25, 11, 0).toISOString(),
+      ALLI,
+      { runStatus: "scheduled" },
+    )
+    occ.event.sourceMessage = {
+      messageId: "msg_gone_live",
+      accessible: true,
+      status: "accessible",
+      deliveryStatus: "ready",
+      channelLabel: "/Acme#1024/engineering#9",
+      channelId: "ch_eng",
+      serverId: "srv_acme",
+      seq: 9,
+    }
+    const unavailable: ScheduleBoundMessageState = { status: "unavailable", message: null }
+    const view = render(
+      makeWorkspaceElement({
+        view: "agenda",
+        bots: [ALLI],
+        occurrences: [occ],
+        boundMessage: unavailable,
+        onAskBot: vi.fn(),
+      }),
+    )
+
+    await user.click(view.getByTestId(tid.scheduleEvent("sch_gone_live")))
+    const sheet = view.getByTestId(tid.scheduleDetailSheet)
+    expect(sheet).toHaveTextContent("Chat unavailable")
+    expect(sheet).toHaveTextContent("Alli lost access to this chat, or it was deleted.")
+    expect(view.queryByTestId(tid.scheduleSourceLink)).toBeNull()
+    expect(view.getByRole("button", { name: "Ask Alli to update or cancel" })).toBeInTheDocument()
+    view.unmount()
+  })
 })

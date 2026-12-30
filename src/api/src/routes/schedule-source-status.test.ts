@@ -128,6 +128,16 @@ describe("Schedule source status 5-branch API contract, precedence & privacy", (
     insertMsg.run("m_dm_del_peer", "bot_a", "Deleted peer DM", "dm_del_peer", 1, nowIso, null)
 
     sqlite.prepare(
+      `INSERT INTO community_channel
+        (id, server_id, category_id, name, type, topic, position, parent_channel_id,
+         creator_id, message_count, archived, parent_message_id, posting_policy,
+         bot_default_permission, last_seq, last_visible_seq, created_at)
+       VALUES ('th_dm_arch', NULL, NULL, 'Archived DM Thread', 'thread', '', 0, 'dm_bots',
+         'bot_a', 1, 1, 'm_dm_live', 'everyone', 'write', 1, 1, ?)`,
+    ).run(nowIso)
+    insertMsg.run("m_dm_arch", "bot_a", "Archived hidden DM thread", "th_dm_arch", 1, nowIso, null)
+
+    sqlite.prepare(
       `INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at)
        VALUES
         ('c1', 'dm_bots', 'bot_a', 'access', 'added', ?),
@@ -173,9 +183,14 @@ describe("Schedule source status 5-branch API contract, precedence & privacy", (
     insertEv.run("ev_b4_arch", "bot_a", "B4 Archived", "", t + 6, t + 6, "m_arch_live", "ch_arch", nowMs, nowMs)
     insertEv.run("ev_b4_ro", "bot_ro", "B4 ReadOnly", "", t + 7, t + 7, "m_open", "ch_open", nowMs, nowMs)
     insertEv.run("ev_b4_muted", "bot_a", "B4 Muted", "", t + 8, t + 8, "m_muted", "ch_muted", nowMs, nowMs)
+    insertEv.run(
+      "ev_b4_hidden_arch", "bot_a", "B4 HiddenArch", "",
+      t + 12, t + 12, "m_dm_arch", "th_dm_arch", nowMs, nowMs,
+    )
     insertEv.run("ev_b5_softdel", "bot_a", "B5 SoftDel", "", t + 9, t + 9, "m_open_softdel", "ch_open", nowMs, nowMs)
     insertEv.run("ev_b5_arch_del", "bot_a", "B5 P2>P3", "", t + 10, t + 10, "m_arch_del", "ch_arch", nowMs, nowMs)
     insertEv.run("ev_b5_hidden_del", "bot_a", "B5 HiddenDel", "", t + 11, t + 11, "m_dm_del", "dm_bots", nowMs, nowMs)
+    insertEv.run("ev_ext_creator", "ext_h", "External creator", "", t + 13, t + 13, "m_open", "ch_open", nowMs, nowMs)
 
     sqlite.prepare(
       `INSERT INTO community_schedule_run
@@ -291,6 +306,16 @@ describe("Schedule source status 5-branch API contract, precedence & privacy", (
       deliveryStatus: "cannot_post",
       ref: "/Acme#1024/muted-ops#1",
     })
+    expect(byId.get("ev_b4_hidden_arch")?.sourceMessage).toEqual({
+      id: "m_dm_arch",
+      accessible: false,
+      status: "inaccessible",
+      deliveryStatus: "cannot_post",
+      ref: null,
+      channelRef: null,
+      seq: null,
+      preview: null,
+    })
 
     // Branch 5: Soft-deleted anchor, P2 > P3 (deleted in archived channel), hidden deleted anchor w/ zero leak
     expect(byId.get("ev_b5_softdel")?.sourceMessage).toMatchObject({
@@ -352,5 +377,16 @@ describe("Schedule source status 5-branch API contract, precedence & privacy", (
     const { event } = (await detailRes.json()) as { event: ScheduleEventDto }
     expect(event.sourceMessage.accessible).toBe(true)
     expect(event.sourceMessage.deliveryStatus).toBe("ready")
+
+    // GET /events/:id for a creator outside household bots resolves late extra creator profile cleanly
+    const extRes = await callApi("/api/community/schedule/events/ev_ext_creator", {
+      headers: humanHeaders(),
+    })
+    expect(extRes.status).toBe(200)
+    const extBody = (await extRes.json()) as {
+      event: ScheduleEventDto & { createdBy: { id: string; handle: string } }
+    }
+    expect(extBody.event.createdBy.id).toBe("ext_h")
+    expect(extBody.event.createdBy.handle).toBe("@External#0002")
   })
 })
