@@ -3,6 +3,7 @@ import { createHash } from "node:crypto"
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { buildTypecheckEnv } from "../../../scripts/ci/runners/run-web-typecheck.mjs"
 import { builtPrecacheEntries } from "./dev-zone-processes.mjs"
 import { publicRuntimeAssetKind } from "../src/lib/service-worker/public-cache"
 
@@ -208,6 +209,12 @@ function readFlagValue(flag: string): string | undefined {
   return value
 }
 
+export function buildReleaseCommandEnv(
+  baseEnv: Record<string, string | undefined> = process.env,
+): NodeJS.ProcessEnv {
+  return buildTypecheckEnv(baseEnv as NodeJS.ProcessEnv)
+}
+
 function main() {
   const outArg = readFlagValue("--out")
   if (!outArg) throw new Error("Usage: build-update-qa-releases --out <scratch directory> [--prev-tag <tag>] [--prev-out <dir>] [--from-web-bundles <dir>] [--web-only]")
@@ -218,7 +225,12 @@ function main() {
   const out = resolve(outArg)
   const repo = fileURLToPath(new URL("../../../", import.meta.url))
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim()
-  const build = (script: string, cwd = repo) => execFileSync("pnpm", ["--filter", "@alook/web", "run", script], { cwd, stdio: "inherit" })
+  const build = (script: string, cwd = repo) =>
+    execFileSync("pnpm", ["--filter", "@alook/web", "run", script], {
+      cwd,
+      stdio: "inherit",
+      env: buildReleaseCommandEnv(),
+    })
   const identity = { head: git("rev-parse", "HEAD"), tree: git("rev-parse", "HEAD^{tree}") }
 
   rmSync(out, { recursive: true, force: true })

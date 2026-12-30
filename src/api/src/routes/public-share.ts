@@ -17,6 +17,7 @@ import { issuePublicPageViewer, pageHostOrigin } from "@alook/shared/page-viewer
 import { isSafeSlideAssetName } from "@alook/shared/slide-markdown"
 import { Hono } from "hono"
 import { getDb } from "../services/db"
+import { resolveCanonicalEdgeCacheOrigin } from "../services/edge-cache-origin"
 import {
   isLoopbackHostname,
   resolveLoopbackForwardedUrl,
@@ -132,8 +133,9 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
         },
       })
     }
+    const cacheOrigin = resolveCanonicalEdgeCacheOrigin(c.env, { requestUrl: c.req.url })
     const cacheVariant = `${page.type}:${compositeEtag}:${page.title}`
-    const cachedDoc = await matchPublicDocEdgeCache(parsed.data, cacheVariant)
+    const cachedDoc = await matchPublicDocEdgeCache(cacheOrigin, parsed.data, cacheVariant)
     if (cachedDoc) return cachedDoc
     const [stored, themeCss] = await Promise.all([
       readDocFromR2(c.env, page.id),
@@ -155,7 +157,12 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
           updatedAt: stored.updatedAt ?? page.createdAt,
           etag: stored.etag,
         })
-    await putPublicDocEdgeCache(parsed.data, response, `${page.type}:${storedEtag}:${page.title}`)
+    await putPublicDocEdgeCache(
+      cacheOrigin,
+      parsed.data,
+      response,
+      `${page.type}:${storedEtag}:${page.title}`,
+    )
     return response
   }
 
@@ -204,7 +211,8 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
   }
   const notFound = () => new Response("Not found", { status: 404, headers: { "Cache-Control": "private, no-store" } })
   if (!parsed.success || !isSafeSlideAssetName(name)) return notFound()
-  const cachedAsset = await matchPublicSlideAssetEdgeCache(parsed.data, name)
+  const cacheOrigin = resolveCanonicalEdgeCacheOrigin(c.env, { requestUrl: c.req.url })
+  const cachedAsset = await matchPublicSlideAssetEdgeCache(cacheOrigin, parsed.data, name)
   if (cachedAsset) {
     const cachedEtag = cachedAsset.headers.get("etag")
     if (cachedEtag && matchesIfNoneMatch(c.req.header("if-none-match"), normalizeDocEtag(cachedEtag))) {
@@ -239,7 +247,7 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
     "private, no-cache",
     notFound,
   )
-  const cacheWrite = putPublicSlideAssetEdgeCache(parsed.data, name, response)
+  const cacheWrite = putPublicSlideAssetEdgeCache(cacheOrigin, parsed.data, name, response)
   const executionCtx = tryGetExecutionCtx(c)
   if (executionCtx) {
     executionCtx.waitUntil(cacheWrite)

@@ -37,6 +37,7 @@ const directUrl = "https://art-public123456.alook.page/_pub/v1/0123456789abcdef0
 function makeEnv(over: Partial<ApiEnv> = {}): ApiEnv {
   return {
     DB: {} as D1Database,
+    BETTER_AUTH_URL: "https://alook.ai",
     ALOOK_PAGE_ORIGIN: "https://page.alook.ai",
     ALOOK_PUBLIC_SHARE_ORIGIN: "https://alook.page",
     ALOOK_PAGE_SERVICE_KEY: "a-private-test-key-that-is-long-enough",
@@ -858,7 +859,7 @@ describe("GET /p/:token public share route", () => {
 
       // Real same-isolate revocation via purgePublicDocEdgeCache evicts cached slide assets immediately -> 404
       const { purgePublicDocEdgeCache } = await import("@alook/shared/doc-storage")
-      await purgePublicDocEdgeCache(validToken)
+      await purgePublicDocEdgeCache("https://alook.ai", validToken)
       mocks.byToken.mockResolvedValueOnce(null)
       const revokedRes = await app.request(
         `https://alook.page/p/${validToken}/assets/slide-1.png`,
@@ -882,7 +883,7 @@ describe("GET /p/:token public share route", () => {
           body: { cancel: cancelSpy },
         }),
       } as unknown as Response
-      await putPublicSlideAssetEdgeCache(validToken, "leak-check.png", fakeResponse)
+      await putPublicSlideAssetEdgeCache("https://alook.ai", validToken, "leak-check.png", fakeResponse)
       expect(cancelSpy).toHaveBeenCalledTimes(1)
     } finally {
       vi.unstubAllGlobals()
@@ -1055,5 +1056,109 @@ describe("GET /p/:token public share route", () => {
     expect((await app.request(
       `https://alook.ai/api/public/pages/${validToken}/dashboard`, {}, makeEnv({ COMMUNITY_MEDIA: undefined }),
     )).status).toBe(503)
+  })
+
+  it("isolates public doc and slide asset edge cache keys across staging and prod with read/purge parity", async () => {
+    const cacheStore = new Map<string, { body: Uint8Array; status: number; headers: [string, string][] }>()
+    const cachePut = vi.fn(async (req: Request, res: Response) => {
+      cacheStore.set(req.url, {
+        body: new Uint8Array(await res.arrayBuffer()),
+        status: res.status,
+        headers: [...res.headers.entries()],
+      })
+    })
+    const cacheMatch = vi.fn(async (req: Request) => {
+      const entry = cacheStore.get(req.url)
+      if (!entry) return undefined
+      return new Response(entry.body.slice(), { status: entry.status, headers: entry.headers })
+    })
+    const cacheDelete = vi.fn(async (req: Request) => cacheStore.delete(req.url))
+    vi.stubGlobal("caches", { default: { match: cacheMatch, put: cachePut, delete: cacheDelete } })
+
+    const makeDocEnv = (authUrl: string, markdown: string, shareOrigin?: string) =>
+      makeEnv({
+        BETTER_AUTH_URL: authUrl,
+        ALOOK_PUBLIC_SHARE_ORIGIN: shareOrigin,
+        ALOOK_PAGE_HOST: undefined,
+        COMMUNITY_MEDIA: {
+          head: vi.fn(async () => ({ etag: "same_etag", httpEtag: '"same_etag"', customMetadata: {} })),
+          get: vi.fn(async () => ({
+            etag: "same_etag",
+            httpEtag: '"same_etag"',
+            customMetadata: {},
+            text: async () => markdown,
+          })),
+        } as unknown as R2Bucket,
+      })
+
+    mocks.byToken.mockResolvedValue({
+      id: "page_doc_iso",
+      artifactId: "doc_iso",
+      ownerUserId: "owner",
+      publicShareToken: validToken,
+      type: "docs",
+      title: "Shared Title",
+      createdAt: "2026-12-30T00:00:00.000Z",
+    })
+
+    try {
+      const stagingRes = await app.request(
+        `https://staging.alook.ai/p/${validToken}`,
+        { headers: { "cf-connecting-ip": "203.0.113.10" } },
+        makeDocEnv("https://staging.alook.ai", "# Staging Body"),
+      )
+      expect(stagingRes.status).toBe(200)
+      expect(await stagingRes.text()).toContain("Staging Body")
+
+      const prodRes = await app.request(
+        `https://alook.page/p/${validToken}`,
+        { headers: { "cf-connecting-ip": "203.0.113.11" } },
+        makeDocEnv("https://alook.ai", "# Prod Body", "https://alook.page"),
+      )
+      expect(prodRes.status).toBe(200)
+      expect(await prodRes.text()).toContain("Prod Body")
+
+      const keys = [...cacheStore.keys()]
+      expect(keys.some((k) => k.startsWith("https://staging.alook.ai/__alook_edge/public-doc/"))).toBe(true)
+      expect(keys.some((k) => k.startsWith("https://alook.ai/__alook_edge/public-doc/"))).toBe(true)
+      expect(keys.some((k) => k.includes("alook.internal"))).toBe(false)
+
+      // Staging host with misconfigured prod env fails closed and never touches caches.default
+      cacheMatch.mockClear()
+      cachePut.mockClear()
+      const misconfigRes = await app.request(
+        `https://staging.alook.ai/p/${validToken}`,
+        { headers: { "cf-connecting-ip": "203.0.113.12" } },
+        makeDocEnv("https://alook.ai", "# Misconfig Body"),
+      )
+      expect(misconfigRes.status).toBe(200)
+      expect(cacheMatch).not.toHaveBeenCalled()
+      expect(cachePut).not.toHaveBeenCalled()
+
+      // Null cacheOrigin safely no-ops across all doc-storage edge cache helpers
+      const {
+        matchPublicDocEdgeCache,
+        matchPublicSlideAssetEdgeCache,
+        purgePublicDocEdgeCache,
+        putPublicDocEdgeCache,
+        putPublicSlideAssetEdgeCache,
+      } = await import("@alook/shared/doc-storage")
+      expect(await matchPublicDocEdgeCache(null, validToken)).toBeNull()
+      expect(await matchPublicSlideAssetEdgeCache(null, validToken, "a.png")).toBeNull()
+      await putPublicDocEdgeCache(null, validToken, new Response("ok"))
+      await putPublicSlideAssetEdgeCache(null, validToken, "a.png", new Response("ok"))
+      await purgePublicDocEdgeCache(null, validToken)
+      expect(cacheMatch).not.toHaveBeenCalled()
+      expect(cachePut).not.toHaveBeenCalled()
+      expect(cacheDelete).not.toHaveBeenCalled()
+
+      // Prod purge evicts only prod origin key and leaves staging key intact
+      const variant = `docs:same_etag:Shared Title`
+      await purgePublicDocEdgeCache("https://alook.ai", validToken, variant)
+      expect([...cacheStore.keys()].every((k) => k.startsWith("https://staging.alook.ai/"))).toBe(true)
+      expect(cacheStore.size).toBe(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

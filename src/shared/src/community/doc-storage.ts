@@ -408,8 +408,8 @@ export async function deletePageAssetsFromR2(
   }
 }
 
-function publicDocEdgeCacheKey(token: string, variant?: string): Request {
-  const base = `https://alook.internal/public-doc/${encodeURIComponent(token)}`
+function publicDocEdgeCacheKey(cacheOrigin: string, token: string, variant?: string): Request {
+  const base = `${cacheOrigin}/__alook_edge/public-doc/${encodeURIComponent(token)}`
   if (!variant) return new Request(base, { method: "GET" })
   const hash = createHash("sha256").update(variant).digest("base64url")
   return new Request(`${base}?v=${encodeURIComponent(hash)}`, { method: "GET" })
@@ -420,11 +420,16 @@ function getDefaultEdgeCache(): Cache | null {
   return cachesObj?.default ?? null
 }
 
-export async function matchPublicDocEdgeCache(token: string, variant?: string): Promise<Response | null> {
+export async function matchPublicDocEdgeCache(
+  cacheOrigin: string | null,
+  token: string,
+  variant?: string,
+): Promise<Response | null> {
+  if (!cacheOrigin) return null
   const cache = getDefaultEdgeCache()
   if (!cache) return null
   try {
-    const hit = await cache.match(publicDocEdgeCacheKey(token, variant))
+    const hit = await cache.match(publicDocEdgeCacheKey(cacheOrigin, token, variant))
     if (!hit) return null
     const headers = new Headers(hit.headers)
     headers.set("Cache-Control", "private, no-cache")
@@ -439,10 +444,12 @@ export async function matchPublicDocEdgeCache(token: string, variant?: string): 
 }
 
 export async function putPublicDocEdgeCache(
+  cacheOrigin: string | null,
   token: string,
   response: Response,
   variant?: string,
 ): Promise<void> {
+  if (!cacheOrigin) return
   const cache = getDefaultEdgeCache()
   if (!cache) return
   try {
@@ -450,7 +457,7 @@ export async function putPublicDocEdgeCache(
     const headers = new Headers(cloned.headers)
     headers.set("Cache-Control", "public, max-age=300")
     await cache.put(
-      publicDocEdgeCacheKey(token, variant),
+      publicDocEdgeCacheKey(cacheOrigin, token, variant),
       new Response(cloned.body, {
         status: cloned.status,
         statusText: cloned.statusText,
@@ -468,22 +475,29 @@ const MAX_TRACKED_SLIDE_ASSET_TOKENS = 256
 const MAX_TRACKED_SLIDE_ASSETS_PER_TOKEN = 64
 const trackedSlideAssetsByToken = new Map<string, Set<string>>()
 
-function publicSlideAssetEdgeCacheKey(token: string, name: string): Request {
+function publicSlideAssetEdgeCacheKey(cacheOrigin: string, token: string, name: string): Request {
+  const encodedToken = encodeURIComponent(token)
+  const encodedName = encodeURIComponent(name)
   return new Request(
-    `https://alook.internal/public-slide-asset/${encodeURIComponent(token)}/${encodeURIComponent(name)}`,
+    `${cacheOrigin}/__alook_edge/public-slide-asset/${encodedToken}/${encodedName}`,
     { method: "GET" },
   )
 }
 
-function recordTrackedSlideAsset(token: string, name: string): void {
-  let names = trackedSlideAssetsByToken.get(token)
+function slideAssetTrackingKey(cacheOrigin: string, token: string): string {
+  return `${cacheOrigin}\0${token}`
+}
+
+function recordTrackedSlideAsset(cacheOrigin: string, token: string, name: string): void {
+  const trackingKey = slideAssetTrackingKey(cacheOrigin, token)
+  let names = trackedSlideAssetsByToken.get(trackingKey)
   if (!names) {
     if (trackedSlideAssetsByToken.size >= MAX_TRACKED_SLIDE_ASSET_TOKENS) {
       const oldestToken = trackedSlideAssetsByToken.keys().next().value
       if (oldestToken !== undefined) trackedSlideAssetsByToken.delete(oldestToken)
     }
     names = new Set()
-    trackedSlideAssetsByToken.set(token, names)
+    trackedSlideAssetsByToken.set(trackingKey, names)
   }
   if (names.size >= MAX_TRACKED_SLIDE_ASSETS_PER_TOKEN && !names.has(name)) {
     const oldestName = names.values().next().value
@@ -492,11 +506,16 @@ function recordTrackedSlideAsset(token: string, name: string): void {
   names.add(name)
 }
 
-export async function matchPublicSlideAssetEdgeCache(token: string, name: string): Promise<Response | null> {
+export async function matchPublicSlideAssetEdgeCache(
+  cacheOrigin: string | null,
+  token: string,
+  name: string,
+): Promise<Response | null> {
+  if (!cacheOrigin) return null
   const cache = getDefaultEdgeCache()
   if (!cache) return null
   try {
-    const hit = await cache.match(publicSlideAssetEdgeCacheKey(token, name))
+    const hit = await cache.match(publicSlideAssetEdgeCacheKey(cacheOrigin, token, name))
     if (!hit) return null
     const headers = new Headers(hit.headers)
     headers.set("Cache-Control", "private, no-cache")
@@ -511,15 +530,21 @@ export async function matchPublicSlideAssetEdgeCache(token: string, name: string
 }
 
 export async function putPublicSlideAssetEdgeCache(
+  cacheOrigin: string | null,
   token: string,
   name: string,
   response: Response,
 ): Promise<void> {
+  if (!cacheOrigin) return
   if (response.status !== 200) return
   const cacheControl = response.headers.get("cache-control") ?? ""
   if (cacheControl.toLowerCase().includes("no-store")) return
   const contentLength = Number(response.headers.get("content-length"))
-  if (!Number.isFinite(contentLength) || contentLength <= 0 || contentLength > PUBLIC_SLIDE_ASSET_EDGE_CACHE_MAX_BYTES) {
+  if (
+    !Number.isFinite(contentLength)
+    || contentLength <= 0
+    || contentLength > PUBLIC_SLIDE_ASSET_EDGE_CACHE_MAX_BYTES
+  ) {
     return
   }
   const cache = getDefaultEdgeCache()
@@ -530,29 +555,34 @@ export async function putPublicSlideAssetEdgeCache(
     const headers = new Headers(cloned.headers)
     headers.set("Cache-Control", `public, max-age=${PUBLIC_SLIDE_ASSET_EDGE_CACHE_TTL_S}`)
     await cache.put(
-      publicSlideAssetEdgeCacheKey(token, name),
+      publicSlideAssetEdgeCacheKey(cacheOrigin, token, name),
       new Response(cloned.body, {
         status: cloned.status,
         statusText: cloned.statusText,
         headers,
       }),
     )
-    recordTrackedSlideAsset(token, name)
+    recordTrackedSlideAsset(cacheOrigin, token, name)
   } catch {
     await cloned?.body?.cancel().catch(() => {})
   }
 }
 
-export async function purgePublicDocEdgeCache(token: string | null | undefined, variant?: string): Promise<void> {
-  if (!token) return
-  const trackedAssets = trackedSlideAssetsByToken.get(token)
-  if (trackedAssets) trackedSlideAssetsByToken.delete(token)
+export async function purgePublicDocEdgeCache(
+  cacheOrigin: string | null,
+  token: string | null | undefined,
+  variant?: string,
+): Promise<void> {
+  if (!cacheOrigin || !token) return
+  const trackingKey = slideAssetTrackingKey(cacheOrigin, token)
+  const trackedAssets = trackedSlideAssetsByToken.get(trackingKey)
+  if (trackedAssets) trackedSlideAssetsByToken.delete(trackingKey)
   const cache = getDefaultEdgeCache()
   if (!cache) return
-  const deletes: Promise<unknown>[] = [cache.delete(publicDocEdgeCacheKey(token, variant))]
+  const deletes: Promise<unknown>[] = [cache.delete(publicDocEdgeCacheKey(cacheOrigin, token, variant))]
   if (trackedAssets) {
     for (const name of trackedAssets) {
-      deletes.push(cache.delete(publicSlideAssetEdgeCacheKey(token, name)))
+      deletes.push(cache.delete(publicSlideAssetEdgeCacheKey(cacheOrigin, token, name)))
     }
   }
   await Promise.allSettled(deletes)

@@ -16,6 +16,7 @@ import { Hono } from "hono"
 import { z } from "zod"
 import { requireCommunityActor, requireHumanAuth } from "../middleware/auth"
 import { recordAnalyticsEvent } from "../services/analytics"
+import { resolveCanonicalEdgeCacheOrigin } from "../services/edge-cache-origin"
 import { resolveLoopbackForwardedUrl } from "../services/html-preview-token"
 import { getDb, getPrimaryDb } from "../services/db"
 import {
@@ -426,7 +427,8 @@ export const pagesRoutes = new Hono<AppEnv>()
         if (page.type === "slides") {
           await deletePageAssetsFromR2(c.env, page.id)
         }
-        await purgePublicDocEdgeCache(page.publicShareToken)
+        const cacheOrigin = resolveCanonicalEdgeCacheOrigin(c.env, { requestUrl: c.req.url })
+        await purgePublicDocEdgeCache(cacheOrigin, page.publicShareToken)
         await queries.communityBotPrivateInbox.deletePendingPrivateInboxEventsForSource(db, "page", page.id)
         await queries.communityPage.deleteOwnedPage(db, page.id, ownerUserId)
         return Response.json({ deleted: true }, { headers: PRIVATE_NO_STORE_HEADERS })
@@ -683,7 +685,8 @@ export const pagesRoutes = new Hono<AppEnv>()
       }
     }
     if (publicShareToken) {
-      await purgePublicDocEdgeCache(publicShareToken)
+      const cacheOrigin = resolveCanonicalEdgeCacheOrigin(c.env, { requestUrl: c.req.url })
+      await purgePublicDocEdgeCache(cacheOrigin, publicShareToken)
     }
     const httpEtag = computeDocHttpEtag(docType, written.etag, written.title, themeSha256)
 
@@ -909,7 +912,8 @@ export const pagesRoutes = new Hono<AppEnv>()
       }
     } else if (isDocBackedPageType(existing.type)) {
       if (!body.publicAccess && existing.publicShareToken) {
-        await purgePublicDocEdgeCache(existing.publicShareToken)
+        const cacheOrigin = resolveCanonicalEdgeCacheOrigin(c.env, { requestUrl: c.req.url })
+        await purgePublicDocEdgeCache(cacheOrigin, existing.publicShareToken)
       }
     } else if (body.publicAccess && updated.publicShareToken) {
       const tokenHash = await queries.communityPage.publicShareTokenHash(updated.publicShareToken)

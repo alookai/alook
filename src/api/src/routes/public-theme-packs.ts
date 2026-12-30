@@ -15,13 +15,14 @@ import { matchesIfNoneMatch, normalizeDocEtag } from "@alook/shared/doc-storage"
 import { Hono } from "hono"
 import { handleRouteInternalError } from "../middleware/error-handler"
 import { getDb } from "../services/db"
+import { resolveCanonicalEdgeCacheOriginDetailed } from "../services/edge-cache-origin"
 import { getConditionalMediaResponse } from "../services/r2-conditional-media"
 import type { AppEnv } from "../types"
 import { tryGetExecutionCtx } from "./route-helpers"
 
 const log = createLogger({ service: "api-public-theme-packs" })
 
-const CANONICAL_CACHE_ORIGIN = "https://alook.ai"
+const EDGE_CACHE_KEY_VERSION = "v2"
 const CATALOG_CACHE_CONTROL =
   "public, max-age=300, s-maxage=300, stale-while-revalidate=3600"
 const ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable"
@@ -90,6 +91,24 @@ function getEdgeDefaultCache(): Cache | null {
   return holder.caches?.default ?? null
 }
 
+function buildThemePacksCacheUrl(origin: string, packParam: string | undefined): string {
+  const base = `${origin}/api/public/theme-packs?cache_v=${EDGE_CACHE_KEY_VERSION}`
+  return packParam ? `${base}&pack=${encodeURIComponent(packParam)}` : base
+}
+
+function resolveEdgeCacheTarget(
+  originResult: ReturnType<typeof resolveCanonicalEdgeCacheOriginDetailed>,
+  packParam: string | undefined,
+): { cache: Cache; key: Request } | null {
+  if (!originResult.ok) return null
+  const cache = getEdgeDefaultCache()
+  if (!cache) return null
+  return {
+    cache,
+    key: new Request(buildThemePacksCacheUrl(originResult.origin, packParam), { method: "GET" }),
+  }
+}
+
 function buildCatalogEtagToken(entries: readonly PartnerThemeCatalogEntry[]): string {
   const fingerprint = entries
     .map((entry) => `${entry.id}:${entry.version}:${entry.updatedAt}`)
@@ -141,16 +160,19 @@ export const publicThemePacksRoutes = new Hono<AppEnv>()
       )
     }
 
-    const cacheUrl = packParam
-      ? `${CANONICAL_CACHE_ORIGIN}/api/public/theme-packs?pack=${encodeURIComponent(packParam)}`
-      : `${CANONICAL_CACHE_ORIGIN}/api/public/theme-packs`
-    const cacheKey = new Request(cacheUrl, { method: "GET" })
-    const edgeCache = getEdgeDefaultCache()
+    const cacheOrigin = resolveCanonicalEdgeCacheOriginDetailed(c.env, {
+      requestUrl: c.req.url,
+      requireRequestHostMatch: true,
+    })
+    if (!cacheOrigin.ok && cacheOrigin.reason !== "unconfigured") {
+      log.warn("public_theme_packs_cache_origin_bypass", { reason: cacheOrigin.reason })
+    }
+    const edgeCache = resolveEdgeCacheTarget(cacheOrigin, packParam)
     const ifNoneMatch = c.req.header("if-none-match")
 
     if (edgeCache) {
       try {
-        const cached = await edgeCache.match(cacheKey)
+        const cached = await edgeCache.cache.match(edgeCache.key)
         if (cached) {
           const cachedEtag = cached.headers.get("ETag")
           if (cachedEtag && matchesIfNoneMatch(ifNoneMatch, normalizeDocEtag(cachedEtag))) {
@@ -221,7 +243,7 @@ export const publicThemePacksRoutes = new Hono<AppEnv>()
 
       if (edgeCache && (!packParam || packs.length > 0)) {
         const cloned = response.clone()
-        const putPromise = edgeCache.put(cacheKey, cloned).catch((err) => {
+        const putPromise = edgeCache.cache.put(edgeCache.key, cloned).catch((err) => {
           void cloned.body?.cancel().catch(() => undefined)
           log.warn("public_theme_packs_cache_put_failed", {
             error: err instanceof Error ? err.message : String(err),
