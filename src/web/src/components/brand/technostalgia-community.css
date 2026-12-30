@@ -1046,6 +1046,55 @@ body[data-tn-page-mode="dark"] {
   box-shadow: 0 0 12px -4px color-mix(in oklab, var(--tn-blue) 70%, transparent);
 }
 
+/* Inline Add reaction: 1:1 composer-send-fill inset 3D keycap in neutral secondary plastic (0px outer lip/spill) */
+.alook-tn button[data-message-reaction-add][data-variant="secondary"][data-size="icon-xs"] {
+  background:
+    linear-gradient(rgb(255 255 255 / 16%), transparent 45%),
+    linear-gradient(var(--tn-plastic-top), var(--tn-plastic) 62%, var(--tn-plastic-side));
+  box-shadow:
+    inset 0 2px 0 rgb(255 255 255 / 42%),
+    inset 0 -2px 0 rgb(0 0 0 / 24%);
+}
+
+.alook-tn button[data-message-reaction-add][data-variant="secondary"][data-size="icon-xs"]::before {
+  transition: opacity 90ms ease-out;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .alook-tn button[data-message-reaction-add][data-variant="secondary"][data-size="icon-xs"]:not(:disabled, [data-disabled]):hover {
+    filter: brightness(1.05);
+  }
+}
+
+.alook-tn button[data-message-reaction-add][data-variant="secondary"][data-size="icon-xs"]:not(:disabled, [aria-disabled="true"], [data-disabled]):active {
+  transform: translateY(1.5px) scale(0.96);
+  box-shadow:
+    inset 0 2px 3px rgb(0 0 0 / 32%),
+    inset 0 -1px 0 rgb(255 255 255 / 16%);
+}
+
+.alook-tn[data-tn-mode="dark"] button[data-message-reaction-add][data-variant="secondary"][data-size="icon-xs"],
+[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) button[data-message-reaction-add][data-variant="secondary"][data-size="icon-xs"] {
+  --neon: 212 212 212;
+  --tn-neon-inner: 20%;
+  --tn-key-reflection: rgb(255 255 255 / 16%);
+  color: var(--tn-text);
+  background:
+    radial-gradient(ellipse at 50% 50%, rgb(var(--neon) / 14%), transparent 80%),
+    linear-gradient(var(--tn-plastic-top), var(--tn-plastic) 50%, var(--tn-paper-raised));
+  box-shadow:
+    inset 0 0 10px rgb(var(--neon) / var(--tn-neon-inner, 20%)),
+    inset 0 1px 0 rgb(255 255 255 / 20%);
+  text-shadow: none;
+}
+
+.alook-tn[data-tn-mode="dark"] button[data-message-reaction-add][data-variant="secondary"][data-size="icon-xs"]:not(:disabled, [aria-disabled="true"], [data-disabled]):active,
+[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) button[data-message-reaction-add][data-variant="secondary"][data-size="icon-xs"]:not(:disabled, [aria-disabled="true"], [data-disabled]):active {
+  box-shadow:
+    inset 0 2px 5px rgb(0 0 0 / 68%),
+    inset 0 1px 0 rgb(var(--neon) / 22%);
+}
+
 /* Forum rows, filter bar, tags */
 .alook-tn [data-slot="community-forum-post"],
 .alook-tn [data-slot="community-forum-post-skeleton"],
@@ -2616,6 +2665,7 @@ html[data-community-shell-active] .alook-tn [data-slot="community-settings-chann
   [data-slot="rail-tasks-glyph"] [data-glyph-halo="blocked-by-you"] { opacity: 0.34 !important; }
   [data-slot="rail-tasks-glyph"] [data-glyph-backlight="blocked-by-you"][data-active="true"] { opacity: 0.72 !important; }
 
+  .alook-tn button[data-message-reaction-add][data-variant="secondary"][data-size="icon-xs"]::before,
   [data-slot="community-server-rail-active-sessions-value"],
   .alook-tn :is([data-testid^="community-server-icon-"], [data-slot="server-rail-home"], [data-embedded-rail-server]) > div {
     transition: none;

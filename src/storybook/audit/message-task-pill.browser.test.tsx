@@ -4,9 +4,12 @@ import "../../web/src/components/brand/technostalgia-community.css"
 import { flushSync } from "react-dom"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, it } from "vitest"
+import { cdp } from "vitest/browser"
 
+import { Message } from "@/components/community/messages/message"
 import { MessageTaskPill } from "@/components/community/tasks/message-task-pill"
 import type { BotTask, BotTaskBlocker, BotTaskParticipant } from "@/lib/community/models/bot-task"
+import type { RenderMsg } from "@/lib/community/models/message"
 
 const LONG_NOTE_180 =
   "Waiting for final owner review on the message-list blocked badge flex geometry across narrow mobile 390px, split-pane desktop 420px, and full-width 640px columns before running CI checks"
@@ -128,6 +131,7 @@ afterEach(() => {
   activeHost?.remove()
   activeHost = null
   document.body.className = ""
+  document.body.removeAttribute("data-tn-mode")
 })
 
 describe("MessageTaskPill blocked badge layout (real Chromium)", () => {
@@ -174,6 +178,177 @@ describe("MessageTaskPill blocked badge layout (real Chromium)", () => {
       expect(m.label.scrollWidth).toBeGreaterThan(m.label.clientWidth)
       expect(m.pill.scrollWidth).toBeLessThanOrEqual(m.pill.clientWidth + 1)
       expect(m.arrowRect.right).toBeLessThanOrEqual(m.pillRect.right + 1)
+    },
+  )
+})
+
+function splitCssShadowLayers(boxShadow: string): string[] {
+  const layers: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < boxShadow.length; i += 1) {
+    const ch = boxShadow[i]
+    if (ch === "(") depth += 1
+    else if (ch === ")") depth = Math.max(0, depth - 1)
+    else if (ch === "," && depth === 0) {
+      layers.push(boxShadow.slice(start, i).trim())
+      start = i + 1
+    }
+  }
+  const tail = boxShadow.slice(start).trim()
+  if (tail) layers.push(tail)
+  return layers
+}
+
+async function mountReactionMessage(mode: "light" | "dark"): Promise<HTMLDivElement> {
+  document.body.className = "alook-tn"
+  document.body.setAttribute("data-tn-mode", mode)
+  document.body.style.margin = "0"
+  const host = document.createElement("div")
+  host.style.width = "480px"
+  host.style.padding = "16px"
+  document.body.appendChild(host)
+  const msg: RenderMsg = {
+    id: `msg-react-${mode}`,
+    seq: 1,
+    type: "chat",
+    grouped: false,
+    authorId: "u-alice",
+    authorName: "Alice",
+    content: "Check the inline Add reaction spacing above the bot task pill.",
+    createdAt: "2026-12-30T14:24:00.000Z",
+    reactions: [{ emoji: "👍", count: 1, me: true, userIds: ["u-alice"] }],
+  }
+  const task: BotTask = {
+    ...makeTask(`task-react-${mode}`, [
+      {
+        botId: "b-alli",
+        botName: "Alli",
+        status: "running",
+        latestNote: "Comparing inset 3D keycap depth",
+        createdAt: "2026-12-30T14:24:00.000Z",
+        updatedAt: "2026-12-30T14:24:05.000Z",
+      },
+    ]),
+    status: "running",
+  }
+  const root = createRoot(host)
+  flushSync(() => {
+    root.render(
+      <Message
+        m={msg}
+        botTask={task}
+        onReact={() => {}}
+        onToggleReaction={() => {}}
+      />,
+    )
+  })
+  activeHost = host
+  activeRoot = root
+  await document.fonts.ready
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  return host
+}
+
+describe("Inline Add reaction inset 3D keycap above MessageTaskPill (real Chromium)", () => {
+  it.each(["light", "dark"] as const)(
+    "keeps 0px outer lip, 0 outer neon spill, inset bevel, specular ::before, and 2px clearance above MessageTaskPill (%s)",
+    async (mode) => {
+      await cdp().send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 })
+      const host = await mountReactionMessage(mode)
+      const getInlineBtn = () =>
+        host.querySelector<HTMLButtonElement>('[data-message-reaction-strip] button[aria-label="Add reaction"]')
+      const btn = getInlineBtn()
+      const pill = host.querySelector<HTMLButtonElement>('[data-slot="message-task-pill"]')
+      expect(btn, "inline Add reaction button should render").not.toBeNull()
+      expect(pill, "MessageTaskPill should render below reactions").not.toBeNull()
+
+      const restRect = btn!.getBoundingClientRect()
+      const pillRect = pill!.getBoundingClientRect()
+      expect(restRect.height).toBeCloseTo(24, 0)
+      expect(restRect.width).toBeCloseTo(28, 0)
+      expect(pillRect.top - restRect.bottom).toBeGreaterThanOrEqual(1.5)
+      expect(pillRect.top - restRect.bottom).toBeLessThanOrEqual(2.5)
+
+      const restStyle = getComputedStyle(btn!)
+      expect(restStyle.borderRadius).toBe("999px")
+      expect(restStyle.borderTopWidth).toBe("0px")
+      expect(restStyle.boxShadow).not.toBe("none")
+      const restLayers = splitCssShadowLayers(restStyle.boxShadow)
+      expect(restLayers.length).toBeGreaterThanOrEqual(2)
+      for (const layer of restLayers) {
+        expect(layer, `${mode} rest shadow layer must be strictly inset`).toContain("inset")
+      }
+      if (mode === "dark") {
+        expect(restStyle.textShadow).toBe("none")
+      }
+
+      expect(btn!.hasAttribute("data-message-reaction-add")).toBe(true)
+      expect(btn!.getAttribute("data-variant")).toBe("secondary")
+      expect(btn!.getAttribute("data-size")).toBe("icon-xs")
+
+      const beforeStyle = getComputedStyle(btn!, "::before")
+      expect(beforeStyle.content).not.toBe("none")
+      expect(beforeStyle.backgroundImage).toContain("linear-gradient")
+
+      // Keyboard :focus-visible outline stays strictly inside the 24x28px button box
+      await cdp().send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab" })
+      await cdp().send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab" })
+      btn!.focus()
+      if (btn!.matches(":focus-visible")) {
+        expect(getComputedStyle(btn!).outlineOffset).toBe("-2px")
+      }
+      btn!.blur()
+
+      // aria-expanded preserves inset-only shadow and strict 24px height
+      btn!.setAttribute("aria-expanded", "true")
+      const expandedStyle = getComputedStyle(btn!)
+      for (const layer of splitCssShadowLayers(expandedStyle.boxShadow)) {
+        expect(layer, `${mode} aria-expanded shadow layer must stay inset`).toContain("inset")
+      }
+      expect(btn!.getBoundingClientRect().height).toBeCloseTo(24, 0)
+      btn!.removeAttribute("aria-expanded")
+
+      // Real hover (which mounts PopoverTrigger and changes data-slot) + :active press
+      // must stay inset-only and never cross the 2px gap onto MessageTaskPill
+      const cx = restRect.left + restRect.width / 2
+      const cy = restRect.top + restRect.height / 2
+      await cdp().send("Input.dispatchMouseEvent", { type: "mouseMoved", x: cx, y: cy })
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      const hoveredBtn = getInlineBtn()
+      expect(hoveredBtn, "inline Add reaction button stays mounted on hover").not.toBeNull()
+      for (const layer of splitCssShadowLayers(getComputedStyle(hoveredBtn!).boxShadow)) {
+        expect(layer, `${mode} hovered shadow layer must stay inset`).toContain("inset")
+      }
+      await cdp().send("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        x: cx,
+        y: cy,
+        button: "left",
+        clickCount: 1,
+      })
+      try {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        const activeBtn = getInlineBtn()
+        expect(activeBtn, "inline Add reaction button stays mounted on press").not.toBeNull()
+        expect(activeBtn!.matches(":active")).toBe(true)
+        const activeStyle = getComputedStyle(activeBtn!)
+        expect(activeStyle.boxShadow).not.toBe("none")
+        for (const layer of splitCssShadowLayers(activeStyle.boxShadow)) {
+          expect(layer, `${mode} :active shadow layer must stay inset`).toContain("inset")
+        }
+        const activeRect = activeBtn!.getBoundingClientRect()
+        expect(pillRect.top - activeRect.bottom).toBeGreaterThan(0.5)
+      } finally {
+        await cdp().send("Input.dispatchMouseEvent", {
+          type: "mouseReleased",
+          x: cx,
+          y: cy,
+          button: "left",
+          clickCount: 1,
+        })
+        await cdp().send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 })
+      }
     },
   )
 })
