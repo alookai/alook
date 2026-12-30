@@ -1,5 +1,10 @@
 "use client"
 
+import { community_shell_pinned } from "#paraglide/messages/community_shell_pinned"
+import { community_shell_threads_empty } from "#paraglide/messages/community_shell_threads_empty"
+import {
+  community_shell_threads_message_count_time,
+} from "#paraglide/messages/community_shell_threads_message_count_time"
 import { EmptyState } from "../empty-state"
 import { MessagesSquare, Pin } from "@/components/icons/lucide"
 import { formatRelativeTime } from "@/lib/community/format-time"
@@ -24,7 +29,11 @@ export function ThreadsPanelList({
   const registry = useOptionalCommunityDbRegistry()
   return (
     <>
-      {threadsKnown ? threads.length === 0 ? <EmptyState icon={MessagesSquare} label="No threads yet" /> : <div className="mb-2 text-xs text-muted-foreground">{threads.length} threads</div> : null}
+      {threadsKnown
+        ? threads.length === 0
+          ? <EmptyState icon={MessagesSquare} label={community_shell_threads_empty()} />
+          : <div className="mb-2 text-xs text-muted-foreground">{threads.length} threads</div>
+        : null}
       <div className="space-y-1">
         {threads.map((thread) => {
           const author = thread.parent.authorId
@@ -47,7 +56,7 @@ export function ThreadsPanelList({
                   {thread.pinnedAt && (
                     <Pin
                       data-testid={tid.threadsPanelPinnedBadge(thread.id)}
-                      aria-label="Pinned"
+                      aria-label={community_shell_pinned()}
                       className="size-3 shrink-0 text-primary"
                     />
                   )}
@@ -59,7 +68,10 @@ export function ThreadsPanelList({
                   {thread.parent.text}
                 </div>
                 <div className="mt-1 text-xs text-muted-foreground" suppressHydrationWarning>
-                  {thread.messageCount} messages · {formatRelativeTime(thread.lastMessageAt)}
+                  {community_shell_threads_message_count_time({
+                    count: thread.messageCount,
+                    time: formatRelativeTime(thread.lastMessageAt),
+                  })}
                 </div>
               </div>
             </button>

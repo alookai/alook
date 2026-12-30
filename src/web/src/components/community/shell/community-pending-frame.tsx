@@ -1,6 +1,8 @@
 "use client"
 
 import type { ReactNode } from "react"
+import { community_shell_loading_page } from "#paraglide/messages/community_shell_loading_page"
+import { community_shell_loading_space } from "#paraglide/messages/community_shell_loading_space"
 import { BotListSkeleton } from "@/components/community/bots/bot-list-skeleton"
 import { BotPiiSkeleton } from "@/components/community/bots/bot-pii-skeleton"
 import { SchedulePageSkeleton } from "@/components/community/schedule/schedule-skeleton"
@@ -18,7 +20,11 @@ import { tid } from "@/lib/community/testids"
 
 function MeRootPendingFrame() {
   return (
-    <main aria-busy="true" aria-label="Loading your space" className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <main
+      aria-busy="true"
+      aria-label={community_shell_loading_space()}
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+    >
       <UnresolvedMainSkeleton />
     </main>
   )
@@ -28,7 +34,7 @@ function RouteResolutionPendingFrame() {
   return (
     <main
       aria-busy="true"
-      aria-label="Loading page"
+      aria-label={community_shell_loading_page()}
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       <UnresolvedMainSkeleton />

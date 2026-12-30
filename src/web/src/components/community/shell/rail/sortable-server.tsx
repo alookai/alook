@@ -3,6 +3,15 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { memo, useEffect, useRef } from "react";
+import { community_shell_rail_invite_to_server } from "#paraglide/messages/community_shell_rail_invite_to_server";
+import { community_shell_rail_leave_server } from "#paraglide/messages/community_shell_rail_leave_server";
+import {
+  community_shell_rail_leave_server_desc,
+} from "#paraglide/messages/community_shell_rail_leave_server_desc";
+import {
+  community_shell_rail_notification_settings,
+} from "#paraglide/messages/community_shell_rail_notification_settings";
+import { community_shell_rail_server_settings } from "#paraglide/messages/community_shell_rail_server_settings";
 import {
   ContextMenu,
   ContextMenuTrigger,
@@ -160,7 +169,7 @@ function SortableServerImpl({
           </div>
           {onOpenInvitePopover && (
             <ContextMenuItem onClick={onOpenInvitePopover}>
-              Invite to Server
+              {community_shell_rail_invite_to_server()}
             </ContextMenuItem>
           )}
           {onOpenNotifications && (
@@ -171,7 +180,7 @@ function SortableServerImpl({
               onClick={onOpenNotifications}
               data-testid={tid.serverNotificationsOpen}
             >
-              Notification Settings
+              {community_shell_rail_notification_settings()}
             </ContextMenuItem>
           )}
           {onOpenSettings && (
@@ -182,7 +191,7 @@ function SortableServerImpl({
               onClick={onOpenSettings}
               data-testid={tid.serverSettingsOpen}
             >
-              Server settings
+              {community_shell_rail_server_settings()}
             </ContextMenuItem>
           )}
           {!server.isOwner && onLeave && (
@@ -196,7 +205,7 @@ function SortableServerImpl({
                 data-testid={tid.serverLeave}
                 className="text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive"
               >
-                Leave server
+                {community_shell_rail_leave_server()}
               </ContextMenuItem>
             </>
           )}
@@ -227,8 +236,8 @@ function SortableServerImpl({
             onOverlayOpenChange?.("confirm", nextOpen)
           }}
           title={`Leave ${server.name}?`}
-          description="You won't see this server's channels anymore, and you'll need a new invite to come back."
-          confirmLabel="Leave server"
+          description={community_shell_rail_leave_server_desc()}
+          confirmLabel={community_shell_rail_leave_server()}
           confirmVariant="destructive"
           onConfirm={() => {
             setConfirmLeave(false)

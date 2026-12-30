@@ -1,6 +1,10 @@
 "use client"
 
 import { useCallback, useMemo, useRef, useState } from "react"
+import { community_shell_inbox_no_marked_messages } from "#paraglide/messages/community_shell_inbox_no_marked_messages"
+import {
+  community_shell_inbox_no_marked_messages_desc,
+} from "#paraglide/messages/community_shell_inbox_no_marked_messages_desc"
 import { Bookmark, X } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
 import { channelHref, dmHref } from "@/lib/community/navigation/community-route"
@@ -312,8 +316,8 @@ export function InboxMarkedTab({
       {!loading && !error && marked.length === 0 && (
         <InboxEmptyCard
           icon={Bookmark}
-          label="No marked messages"
-          description="Mark any message to keep it handy."
+          label={community_shell_inbox_no_marked_messages()}
+          description={community_shell_inbox_no_marked_messages_desc()}
         />
       )}
       {marked.length > 0 && (

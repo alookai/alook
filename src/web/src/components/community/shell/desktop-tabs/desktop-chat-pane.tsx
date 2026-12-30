@@ -11,6 +11,9 @@ import {
   type ReactNode,
   type RefObject,
 } from "react"
+import { community_shell_tabs_panel_aria } from "#paraglide/messages/community_shell_tabs_panel_aria"
+import { community_shell_tabs_resize_panel_aria } from "#paraglide/messages/community_shell_tabs_resize_panel_aria"
+import { community_shell_tabs_side_panel_aria } from "#paraglide/messages/community_shell_tabs_side_panel_aria"
 import { isImeConfirming } from "@/lib/ime"
 import { PanelRight, PanelRightClose } from "lucide-react"
 import { toast } from "sonner"
@@ -135,7 +138,12 @@ export function DesktopPaneTabs({
   return (
     <>
       <div data-slot="desktop-pane-header" className="flex h-12 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-2.5 select-none">
-        <div ref={strip} role="tablist" aria-label="Panel tabs" className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden scrollbar-none">
+        <div
+          ref={strip}
+          role="tablist"
+          aria-label={community_shell_tabs_panel_aria()}
+          className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden scrollbar-none"
+        >
           {items.map((item, index) => {
             const isActive = active === item.key
             const Icon = PANE_ICONS[item.icon ?? "file"]
@@ -350,7 +358,14 @@ export const DesktopChatPane = memo(function DesktopChatPane({
         </div>
       )}
       {split && (
-        <div role="separator" aria-orientation="vertical" aria-label="Resize side panel" aria-valuemin={MIN_PANE_PX} aria-valuemax={maxWidth} aria-valuenow={resolvedWidth ?? MIN_PANE_PX} tabIndex={0}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={community_shell_tabs_resize_panel_aria()}
+          aria-valuemin={MIN_PANE_PX}
+          aria-valuemax={maxWidth}
+          aria-valuenow={resolvedWidth ?? MIN_PANE_PX}
+          tabIndex={0}
           className="group/resize relative z-20 -mx-1 flex w-2 shrink-0 cursor-col-resize items-center justify-center bg-transparent select-none outline-none"
           onPointerDown={e => {
             if (e.button !== 0) return
@@ -380,7 +395,9 @@ export const DesktopChatPane = memo(function DesktopChatPane({
         <div ref={paneWrapRef} hidden={isCollapsedHidden} style={wide ? { width: resolvedWidth !== undefined ? `${resolvedWidth}px` : "44%" } : undefined}
           className={wide ? "isolate flex h-full min-h-0 min-w-0 shrink-0 flex-col hidden:hidden has-data-[fullscreen=true]:z-50" : "absolute inset-0 z-10 flex flex-col hidden:hidden"}>
           <div ref={paneRef} role="region" tabIndex={-1} data-slot="desktop-side-panel" data-desktop-side-pane="" data-pane-state={isExiting ? "exiting" : "open"}
-            aria-label="Side panel" aria-hidden={isExiting || isCollapsedHidden || undefined} inert={isExiting || isCollapsedHidden || undefined}
+            aria-label={community_shell_tabs_side_panel_aria()}
+            aria-hidden={isExiting || isCollapsedHidden || undefined}
+            inert={isExiting || isCollapsedHidden || undefined}
             onAnimationEnd={isExiting ? e => { if (e.target === e.currentTarget) cancelExit() } : undefined}
             className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background outline-none has-data-[fullscreen=true]:animate-none",
               split && cn(styles.paneSurface, "border-l border-border"))}

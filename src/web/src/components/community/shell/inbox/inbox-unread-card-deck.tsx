@@ -1,15 +1,11 @@
 "use client"
 
 import {
-  useCallback,
-  useContext,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
-  type ReactNode,
+  useCallback, useContext, useRef, useState, type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode,
 } from "react"
+import { community_shell_inbox_mark_read } from "#paraglide/messages/community_shell_inbox_mark_read"
+import { community_shell_inbox_release_mark_read } from "#paraglide/messages/community_shell_inbox_release_mark_read"
 import { flushSync } from "react-dom"
 import { InboxDeckStaggerContext, useAnimationFrameStage } from "@/hooks/use-deferred-mount"
 import { prefersReducedMotion } from "@/hooks/community/use-inbox-card-exit"
@@ -912,7 +908,7 @@ export function InboxUnreadCardDeck<T>({
                 )}
               >
                 <ArrowUp className="size-3.5 shrink-0" />
-                <span>Mark read</span>
+                <span>{community_shell_inbox_mark_read()}</span>
               </div>
               <div
                 className={cn(
@@ -923,7 +919,7 @@ export function InboxUnreadCardDeck<T>({
                 )}
               >
                 <Check className="size-3.5 shrink-0" />
-                <span>Release to mark read</span>
+                <span>{community_shell_inbox_release_mark_read()}</span>
               </div>
             </div>
           )}

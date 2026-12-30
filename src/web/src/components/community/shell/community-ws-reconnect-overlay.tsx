@@ -2,6 +2,12 @@
 
 import { useCallback, useSyncExternalStore, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { community_shell_reconnect_cached_hint } from "#paraglide/messages/community_shell_reconnect_cached_hint"
+import {
+  community_shell_reconnect_connection_lost,
+} from "#paraglide/messages/community_shell_reconnect_connection_lost"
+import { community_shell_reconnect_refresh_failed } from "#paraglide/messages/community_shell_reconnect_refresh_failed"
 import { WifiOff } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { tid } from "@/lib/community/testids"
@@ -29,8 +35,12 @@ export function CommunityWsReconnectBoundary({ children }: { children: ReactNode
           className="alook-float-up-enter fixed top-[calc(var(--app-shell-top)+0.75rem)] inset-x-0 mx-auto z-50 flex w-[min(22rem,calc(var(--app-safe-width)-2rem))] items-center gap-3 rounded-lg border bg-popover p-3 text-popover-foreground shadow-(--e2)"
         >
           <div className="min-w-0 flex-1">
-            <p className="font-heading text-sm font-medium">Messages could not refresh</p>
-            <p className="text-xs text-muted-foreground">You can still read messages already loaded here.</p>
+            <p className="font-heading text-sm font-medium">
+              {community_shell_reconnect_refresh_failed()}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {community_shell_reconnect_cached_hint()}
+            </p>
           </div>
           <Button
             type="button"
@@ -40,7 +50,7 @@ export function CommunityWsReconnectBoundary({ children }: { children: ReactNode
             onClick={() => { void retryFailedMessageRepairs(queryClient).catch(() => undefined) }}
             className="shrink-0"
           >
-            Retry
+            {common_action_retry()}
           </Button>
         </div>
       )}
@@ -57,8 +67,12 @@ export function CommunityWsReconnectBoundary({ children }: { children: ReactNode
             <WifiOff className="size-4" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="font-heading text-sm font-medium">Connection lost</p>
-            <p className="text-xs text-muted-foreground">You can still read messages already loaded here.</p>
+            <p className="font-heading text-sm font-medium">
+              {community_shell_reconnect_connection_lost()}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {community_shell_reconnect_cached_hint()}
+            </p>
           </div>
           <Button
             type="button"
@@ -68,7 +82,7 @@ export function CommunityWsReconnectBoundary({ children }: { children: ReactNode
             onClick={reconnectNow}
             className="shrink-0"
           >
-            Retry
+            {common_action_retry()}
           </Button>
         </div>
       )}

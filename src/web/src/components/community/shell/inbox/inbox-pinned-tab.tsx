@@ -1,6 +1,14 @@
 "use client"
 
 import type { ReactNode } from "react"
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { community_shell_inbox_no_pinned_chats } from "#paraglide/messages/community_shell_inbox_no_pinned_chats"
+import {
+  community_shell_inbox_no_pinned_chats_desc,
+} from "#paraglide/messages/community_shell_inbox_no_pinned_chats_desc"
+import { community_shell_inbox_pinned_load_error } from "#paraglide/messages/community_shell_inbox_pinned_load_error"
+import { community_shell_pinned } from "#paraglide/messages/community_shell_pinned"
+import { community_shell_unread } from "#paraglide/messages/community_shell_unread"
 import { PinOff } from "lucide-react"
 import { AlertCircle, type Inbox, LoaderCircle, Pin } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
@@ -120,7 +128,9 @@ export function AttentionLoadError({
               onClick={onRetry}
               className="h-8 rounded-full px-3 text-xs font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
             >
-              {retrying ? <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" /> : <span>Retry</span>}
+              {retrying
+                ? <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
+                : <span>{common_action_retry()}</span>}
             </Button>
           )}
         </div>
@@ -142,7 +152,9 @@ function InboxPinnedSkeleton() {
         <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-3.5 pb-2">
           <div className="flex min-w-0 items-center gap-2">
             <Pin aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="truncate text-sm font-semibold leading-snug tracking-tight text-foreground">Pinned</span>
+            <span className="truncate text-sm font-semibold leading-snug tracking-tight text-foreground">
+              {community_shell_pinned()}
+            </span>
           </div>
           <Skeleton className="h-3 w-12 rounded" />
         </div>
@@ -204,15 +216,15 @@ export function InboxPinnedTab({
           <InboxPinnedSkeleton />
         ) : error ? (
           <AttentionLoadError
-            title="Couldn't load pinned chats"
+            title={community_shell_inbox_pinned_load_error()}
             onRetry={onRetry}
             retrying={retrying}
           />
         ) : (
           <InboxEmptyCard
             icon={Pin}
-            label="No pinned chats"
-            description="Pin a chat from the sidebar to keep it handy here."
+            label={community_shell_inbox_no_pinned_chats()}
+            description={community_shell_inbox_no_pinned_chats_desc()}
           />
         )
       ) : (
@@ -228,7 +240,7 @@ export function InboxPinnedTab({
               <div className="flex min-w-0 items-center gap-2">
                 <Pin aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="truncate text-sm font-semibold leading-snug tracking-tight text-foreground">
-                  Pinned
+                  {community_shell_pinned()}
                 </span>
               </div>
               <span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground">
@@ -299,7 +311,7 @@ export function InboxPinnedTab({
                                 ) : (
                                   <span
                                     data-slot="inbox-pinned-unread-dot"
-                                    aria-label="Unread"
+                                    aria-label={community_shell_unread()}
                                     className="size-2 shrink-0 rounded-full bg-primary"
                                   />
                                 )

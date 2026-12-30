@@ -1,5 +1,8 @@
 "use client"
 import { overlayLoad } from "@/lib/overlay-load"
+import {
+  community_shell_rail_drag_instructions,
+} from "#paraglide/messages/community_shell_rail_drag_instructions"
 import { useCommunityPreviewNavigation } from "../community-preview-navigation"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
@@ -855,7 +858,7 @@ function ServerRailContent({
     >
       <ServerRailDragPreview dnd={dnd} servers={serverById} folderNames={folderNames} state={renderState} activeServerId={isServerView ? activeId : ""} />
       <span id={dragInstructionsId} className="sr-only">
-        Drag to move a server or group. On touch screens, hold before moving. Escape cancels.
+        {community_shell_rail_drag_instructions()}
       </span>
       <span className="sr-only" role="status" aria-live="polite">{announcement}</span>
       {createOpen && (

@@ -2,6 +2,8 @@
 
 import "./desktop-runtime-boot-screen.css"
 
+import { common_action_try_again } from "#paraglide/messages/common_action_try_again"
+import { community_shell_setup_progress_aria } from "#paraglide/messages/community_shell_setup_progress_aria"
 import { AlookLoading } from "@/components/brand/alook-loading/alook-loading"
 import { RefreshCw } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
@@ -107,7 +109,7 @@ export function DesktopRuntimeBootScreen({
 
           <div
             role="progressbar"
-            aria-label="Setup progress"
+            aria-label={community_shell_setup_progress_aria()}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={showProgressBar ? progressPercent : 0}
@@ -167,7 +169,7 @@ export function DesktopRuntimeBootScreen({
                 onClick={onRetry}
               >
                 <RefreshCw className="size-4" aria-hidden="true" />
-                Try again
+                {common_action_try_again()}
               </Button>
             ) : null}
           </div>

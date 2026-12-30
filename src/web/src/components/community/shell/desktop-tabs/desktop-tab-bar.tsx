@@ -1,5 +1,6 @@
 "use client"
 
+import { community_shell_tabs_open_aria } from "#paraglide/messages/community_shell_tabs_open_aria"
 import { useTabStrip } from "@/contexts/community/desktop-tabs"
 import type { DesktopPaneToggleState } from "@/contexts/community/desktop-pane-context"
 import { getNativeDesktopPlatform } from "@/lib/desktop-chrome/tauri-chrome-adapter"
@@ -93,7 +94,7 @@ export function DesktopTabBar({
         />
       )}
 
-      <nav aria-label="Open tabs" className="flex h-full min-w-0 items-center gap-1">
+      <nav aria-label={community_shell_tabs_open_aria()} className="flex h-full min-w-0 items-center gap-1">
         {onSelectHome && (
           <DesktopHomeTab
             active={!tabs.some((tab) => tab.active)}

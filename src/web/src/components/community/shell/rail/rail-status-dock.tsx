@@ -1,6 +1,9 @@
 "use client"
 
 import { createContext, useCallback, useContext, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react"
+import { community_bots_tasks_title } from "#paraglide/messages/community_bots_tasks_title"
+import { community_shell_rail_bots } from "#paraglide/messages/community_shell_rail_bots"
+import { community_shell_rail_dock_menu_label } from "#paraglide/messages/community_shell_rail_dock_menu_label"
 import { MoreHorizontal } from "@/components/icons/lucide"
 import {
   ContextMenu,
@@ -104,20 +107,20 @@ export function RailLowerMenuView({
           className="min-w-44"
         >
           <ContextMenuGroup>
-            <ContextMenuLabel>Bottom-left bar</ContextMenuLabel>
+            <ContextMenuLabel>{community_shell_rail_dock_menu_label()}</ContextMenuLabel>
             <ContextMenuCheckboxItem
               checked={showTasks}
               onCheckedChange={onToggleTasks}
               closeOnClick={false}
             >
-              Tasks
+              {community_bots_tasks_title()}
             </ContextMenuCheckboxItem>
             <ContextMenuCheckboxItem
               checked={showCombo}
               onCheckedChange={onToggleCombo}
               closeOnClick={false}
             >
-              Bots
+              {community_shell_rail_bots()}
             </ContextMenuCheckboxItem>
           </ContextMenuGroup>
         </ContextMenuContent>

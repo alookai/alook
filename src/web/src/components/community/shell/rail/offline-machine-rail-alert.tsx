@@ -1,6 +1,12 @@
 "use client"
 
 import { useState } from "react"
+import {
+  community_shell_rail_offline_machines_open,
+} from "#paraglide/messages/community_shell_rail_offline_machines_open"
+import {
+  community_shell_rail_offline_machines_title,
+} from "#paraglide/messages/community_shell_rail_offline_machines_title"
 import { ArrowRight, Monitor, TriangleAlertIcon } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -93,7 +99,7 @@ export function OfflineMachineRailAlert({
               <TriangleAlertIcon size={14} />
             </span>
             <span className="truncate text-xs font-semibold leading-snug text-foreground">
-              Offline machines
+              {community_shell_rail_offline_machines_title()}
             </span>
           </div>
           <span className="shrink-0 rounded-full bg-destructive/15 px-2 py-0.5 text-xs font-medium tabular-nums text-destructive">
@@ -145,7 +151,7 @@ export function OfflineMachineRailAlert({
             onClick={handleOpenMachines}
             className="w-full justify-between"
           >
-            <span>Open Machines</span>
+            <span>{community_shell_rail_offline_machines_open()}</span>
             <ArrowRight size={14} />
           </Button>
         </div>

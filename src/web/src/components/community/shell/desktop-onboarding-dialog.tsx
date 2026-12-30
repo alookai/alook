@@ -2,7 +2,57 @@
 
 import { useCallback, useId, useState } from "react"
 import { isDesktop, isTauri } from "@alook/shared"
-import * as m from "#paraglide/messages"
+import { common_action_back } from "#paraglide/messages/common_action_back"
+import {
+  community_onboarding_no_agents_detected_failed_many,
+} from "#paraglide/messages/community_onboarding_no_agents_detected_failed_many"
+import {
+  community_onboarding_no_agents_detected_failed_one,
+} from "#paraglide/messages/community_onboarding_no_agents_detected_failed_one"
+import {
+  community_onboarding_no_agents_refresh,
+} from "#paraglide/messages/community_onboarding_no_agents_refresh"
+import {
+  community_onboarding_no_agents_refresh_none,
+} from "#paraglide/messages/community_onboarding_no_agents_refresh_none"
+import {
+  community_onboarding_no_agents_refreshing,
+} from "#paraglide/messages/community_onboarding_no_agents_refreshing"
+import {
+  community_onboarding_no_agents_troubleshoot_refresh,
+} from "#paraglide/messages/community_onboarding_no_agents_troubleshoot_refresh"
+import {
+  community_onboarding_no_agents_troubleshoot_reopen,
+} from "#paraglide/messages/community_onboarding_no_agents_troubleshoot_reopen"
+import {
+  community_shell_onboarding_already_installed,
+} from "#paraglide/messages/community_shell_onboarding_already_installed"
+import { community_shell_onboarding_docs } from "#paraglide/messages/community_shell_onboarding_docs"
+import { community_shell_onboarding_error_title } from "#paraglide/messages/community_shell_onboarding_error_title"
+import { community_shell_onboarding_pick_agent } from "#paraglide/messages/community_shell_onboarding_pick_agent"
+import {
+  community_shell_onboarding_pick_install_desc,
+} from "#paraglide/messages/community_shell_onboarding_pick_install_desc"
+import {
+  community_shell_onboarding_pick_start_desc,
+} from "#paraglide/messages/community_shell_onboarding_pick_start_desc"
+import { community_shell_onboarding_setting_up } from "#paraglide/messages/community_shell_onboarding_setting_up"
+import {
+  community_shell_onboarding_setting_up_aria,
+} from "#paraglide/messages/community_shell_onboarding_setting_up_aria"
+import {
+  community_shell_onboarding_setting_up_desc,
+} from "#paraglide/messages/community_shell_onboarding_setting_up_desc"
+import { community_shell_onboarding_skip } from "#paraglide/messages/community_shell_onboarding_skip"
+import { community_shell_onboarding_terminal_hint } from "#paraglide/messages/community_shell_onboarding_terminal_hint"
+import {
+  community_shell_onboarding_troubleshoot_signin,
+} from "#paraglide/messages/community_shell_onboarding_troubleshoot_signin"
+import {
+  community_shell_onboarding_troubleshoot_terminal,
+} from "#paraglide/messages/community_shell_onboarding_troubleshoot_terminal"
+import { community_shell_setup_progress_aria } from "#paraglide/messages/community_shell_setup_progress_aria"
+import { tools_shell_copied_sr } from "#paraglide/messages/tools_shell_copied_sr"
 import { toast } from "sonner"
 import { ArrowLeft, ArrowUpRight, Check, ChevronDown, Copy, Loader2, RefreshCw } from "@/components/icons/lucide"
 import { AlookLoading } from "@/components/brand/alook-loading/alook-loading"
@@ -120,11 +170,11 @@ export function DesktopOnboardingDialog({
   const detectedFailedAgents = isNoAgents ? (state.detectedFailedAgents ?? []) : []
   const detectedFailedNotice =
     detectedFailedAgents.length === 1
-      ? m.community_onboarding_no_agents_detected_failed_one({
+      ? community_onboarding_no_agents_detected_failed_one({
           agent: detectedFailedAgents[0]!,
         })
       : detectedFailedAgents.length > 1
-        ? m.community_onboarding_no_agents_detected_failed_many({
+        ? community_onboarding_no_agents_detected_failed_many({
             agents: detectedFailedAgents.join(", "),
           })
         : null
@@ -220,17 +270,19 @@ export function DesktopOnboardingDialog({
               )}
             >
               <div className="flex h-24 w-32 items-center justify-center">
-                <AlookLoading size={128} label="Setting up" />
+                <AlookLoading size={128} label={community_shell_onboarding_setting_up_aria()} />
               </div>
               <DialogTitle>
                 <span className="block font-brand text-3xl leading-tight font-bold tracking-tight text-primary">
-                  Setting up…
+                  {community_shell_onboarding_setting_up()}
                 </span>
               </DialogTitle>
-              <DialogDescription className="sr-only">Setting up Alook</DialogDescription>
+              <DialogDescription className="sr-only">
+                {community_shell_onboarding_setting_up_desc()}
+              </DialogDescription>
               <div
                 role="progressbar"
-                aria-label="Setup progress"
+                aria-label={community_shell_setup_progress_aria()}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={connectProgressPercent}
@@ -278,7 +330,7 @@ export function DesktopOnboardingDialog({
                   data-testid={isSkipReady ? tid.desktopOnboardingSkip : undefined}
                   onClick={isSkipReady ? onSkip : undefined}
                 >
-                  Skip for now
+                  {community_shell_onboarding_skip()}
                 </Button>
               </span>
             </div>
@@ -287,10 +339,10 @@ export function DesktopOnboardingDialog({
           <>
             <DialogHeader className="gap-1.5 text-left">
               <DialogTitle className="text-xl leading-snug font-semibold tracking-tight">
-                Pick an agent
+                {community_shell_onboarding_pick_agent()}
               </DialogTitle>
               <DialogDescription className="leading-relaxed">
-                Choose one to get started.
+                {community_shell_onboarding_pick_start_desc()}
               </DialogDescription>
             </DialogHeader>
 
@@ -304,7 +356,7 @@ export function DesktopOnboardingDialog({
                     if (agent) onPickAgent?.(agent)
                   }}
                   disabled={isStarting}
-                  aria-label="Pick an agent"
+                  aria-label={community_shell_onboarding_pick_agent()}
                 >
                   <div
                     className={cn(
@@ -400,12 +452,12 @@ export function DesktopOnboardingDialog({
                     }}
                     className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <span>Docs</span>
+                    <span>{community_shell_onboarding_docs()}</span>
                     <ArrowUpRight aria-hidden="true" className="size-3.5" />
                   </a>
                 </div>
                 <DialogDescription className="leading-relaxed">
-                  Paste and run this in Terminal, finish signing in there, then click Refresh.
+                  {community_shell_onboarding_terminal_hint()}
                 </DialogDescription>
               </DialogHeader>
 
@@ -435,7 +487,7 @@ export function DesktopOnboardingDialog({
                 </div>
                 {selectedInstallCopied ? (
                   <p role="status" className="text-xs font-medium text-primary">
-                    Copied to clipboard
+                    {tools_shell_copied_sr()}
                   </p>
                 ) : null}
                 {detectedFailedNotice ? (
@@ -477,7 +529,7 @@ export function DesktopOnboardingDialog({
                         troubleshootOpen ? "rotate-0" : "-rotate-90",
                       )}
                     />
-                    <span>Already installed?</span>
+                    <span>{community_shell_onboarding_already_installed()}</span>
                   </Button>
                   {troubleshootOpen ? (
                     <ul
@@ -487,15 +539,15 @@ export function DesktopOnboardingDialog({
                       )}
                     >
                       <li>
-                        Open a new Terminal window and check that the agent command runs there.
+                        {community_shell_onboarding_troubleshoot_terminal()}
                       </li>
                       <li>
-                        Sign in to the agent once in Terminal before chatting.
+                        {community_shell_onboarding_troubleshoot_signin()}
                       </li>
                       <li>
                         {state.reprobeUnsupported
-                          ? m.community_onboarding_no_agents_troubleshoot_reopen()
-                          : m.community_onboarding_no_agents_troubleshoot_refresh()}
+                          ? community_onboarding_no_agents_troubleshoot_reopen()
+                          : community_onboarding_no_agents_troubleshoot_refresh()}
                       </li>
                     </ul>
                   ) : null}
@@ -528,8 +580,8 @@ export function DesktopOnboardingDialog({
                   />
                   <span>
                     {state.refreshing
-                      ? m.community_onboarding_no_agents_refreshing()
-                      : m.community_onboarding_no_agents_refresh()}
+                      ? community_onboarding_no_agents_refreshing()
+                      : community_onboarding_no_agents_refresh()}
                   </span>
                 </Button>
                 {showRefreshNone ? (
@@ -539,7 +591,7 @@ export function DesktopOnboardingDialog({
                     data-slot="desktop-onboarding-refresh-status"
                     className="text-center text-xs text-muted-foreground"
                   >
-                    {m.community_onboarding_no_agents_refresh_none()}
+                    {community_onboarding_no_agents_refresh_none()}
                   </p>
                 ) : null}
                 <Button
@@ -551,7 +603,7 @@ export function DesktopOnboardingDialog({
                   onClick={handleBackToInstallList}
                 >
                   <ArrowLeft aria-hidden="true" className="size-3.5" />
-                  <span>Back</span>
+                  <span>{common_action_back()}</span>
                 </Button>
               </div>
             </>
@@ -559,10 +611,10 @@ export function DesktopOnboardingDialog({
             <>
               <DialogHeader className="gap-1.5 text-left">
                 <DialogTitle className="text-xl leading-snug font-semibold tracking-tight">
-                  Pick an agent
+                  {community_shell_onboarding_pick_agent()}
                 </DialogTitle>
                 <DialogDescription className="leading-relaxed">
-                  Choose one to install.
+                  {community_shell_onboarding_pick_install_desc()}
                 </DialogDescription>
               </DialogHeader>
 
@@ -595,7 +647,7 @@ export function DesktopOnboardingDialog({
                       outcome: "ok",
                     })
                   }}
-                  aria-label="Pick an agent"
+                  aria-label={community_shell_onboarding_pick_agent()}
                 >
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     {DESKTOP_AGENT_INSTALL_GUIDES.map((guide) => {
@@ -659,8 +711,8 @@ export function DesktopOnboardingDialog({
                     />
                     <span>
                       {state.refreshing
-                        ? m.community_onboarding_no_agents_refreshing()
-                        : m.community_onboarding_no_agents_refresh()}
+                        ? community_onboarding_no_agents_refreshing()
+                        : community_onboarding_no_agents_refresh()}
                     </span>
                   </Button>
                 ) : null}
@@ -671,7 +723,7 @@ export function DesktopOnboardingDialog({
                     data-slot="desktop-onboarding-refresh-status"
                     className="text-center text-xs text-muted-foreground"
                   >
-                    {m.community_onboarding_no_agents_refresh_none()}
+                    {community_onboarding_no_agents_refresh_none()}
                   </p>
                 ) : null}
                 <Button
@@ -682,7 +734,7 @@ export function DesktopOnboardingDialog({
                   data-testid={tid.desktopOnboardingSkip}
                   onClick={onSkip}
                 >
-                  Skip for now
+                  {community_shell_onboarding_skip()}
                 </Button>
               </div>
             </>
@@ -692,7 +744,7 @@ export function DesktopOnboardingDialog({
             <div className="flex flex-col items-center gap-4">
               <DesktopOnboardingEmblem />
               <DialogHeader className="items-center gap-1.5 text-center">
-                <DialogTitle>Couldn&apos;t finish setup</DialogTitle>
+                <DialogTitle>{community_shell_onboarding_error_title()}</DialogTitle>
                 <DialogDescription className="max-w-[34ch] text-balance leading-relaxed">
                   {state.message}
                 </DialogDescription>
@@ -725,7 +777,7 @@ export function DesktopOnboardingDialog({
                 data-testid={tid.desktopOnboardingSkip}
                 onClick={onSkip}
               >
-                Skip for now
+                {community_shell_onboarding_skip()}
               </Button>
             </div>
           </>

@@ -1,6 +1,9 @@
 "use client"
 
 import type { MouseEvent } from "react"
+import { community_shell_inbox_answer } from "#paraglide/messages/community_shell_inbox_answer"
+import { community_shell_inbox_open_message } from "#paraglide/messages/community_shell_inbox_open_message"
+import { community_shell_inbox_question } from "#paraglide/messages/community_shell_inbox_question"
 import { ArrowUpRight } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Message } from "../../messages/message"
@@ -109,7 +112,15 @@ export function InboxMessagePreview({
           }
         />
       ) : null}
-      {onOpen && <button type="button" className="sr-only focus:not-sr-only focus:underline" onClick={onOpen}>Open message</button>}
+      {onOpen && (
+        <button
+          type="button"
+          className="sr-only focus:not-sr-only focus:underline"
+          onClick={onOpen}
+        >
+          {community_shell_inbox_open_message()}
+        </button>
+      )}
       <div className="relative z-1 flow-root">
         <Message
           m={message}
@@ -166,7 +177,7 @@ export function InboxTodoReferenceRow({
       >
         <span className="flex min-w-0 flex-1 items-center gap-2">
           <Badge variant="secondary" className="shrink-0 text-xs font-medium">
-            Question
+            {community_shell_inbox_question()}
           </Badge>
           <span className="min-w-0 truncate text-sm font-medium leading-snug text-foreground" title={title}>
             {title}
@@ -174,7 +185,7 @@ export function InboxTodoReferenceRow({
         </span>
         {onSelect && (
           <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary">
-            <span>Answer</span>
+            <span>{community_shell_inbox_answer()}</span>
             <ArrowUpRight className="size-3.5" aria-hidden="true" />
           </span>
         )}

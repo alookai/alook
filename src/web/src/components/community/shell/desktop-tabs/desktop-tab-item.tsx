@@ -2,6 +2,13 @@
 
 import type { TooltipRootActions } from "@base-ui/react/tooltip"
 import { useRef } from "react"
+import { community_shell_pinned } from "#paraglide/messages/community_shell_pinned"
+import { community_shell_tabs_close } from "#paraglide/messages/community_shell_tabs_close"
+import { community_shell_tabs_close_others } from "#paraglide/messages/community_shell_tabs_close_others"
+import { community_shell_tabs_close_right } from "#paraglide/messages/community_shell_tabs_close_right"
+import { community_shell_tabs_reopen_closed } from "#paraglide/messages/community_shell_tabs_reopen_closed"
+import { community_shell_unread } from "#paraglide/messages/community_shell_unread"
+import { seo_home_breadcrumb } from "#paraglide/messages/seo_home_breadcrumb"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { Kbd } from "@/components/ui/kbd"
 import { PinOff } from "lucide-react"
@@ -151,7 +158,7 @@ function TabStatusIndicator({
         className="inline-flex shrink-0 items-center"
       >
         <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
-        <span className="sr-only">Unread</span>
+        <span className="sr-only">{community_shell_unread()}</span>
       </span>
     )
   }
@@ -177,7 +184,7 @@ export function DesktopHomeTab({ active, hasLeftInset = false, windowUnfocused =
       )}
     >
       <AlookLogoMark characterOnly className="size-3.5 shrink-0" aria-hidden="true" />
-      <span>Home</span>
+      <span>{seo_home_breadcrumb()}</span>
     </button>
   )
 }
@@ -287,7 +294,7 @@ export function DesktopTabItem({
               className="inline-flex shrink-0 items-center text-primary"
             >
               <Pin className="size-3 shrink-0" aria-hidden="true" />
-              <span className="sr-only">Pinned</span>
+              <span className="sr-only">{community_shell_pinned()}</span>
             </span>
           )}
           </TooltipTrigger>
@@ -329,17 +336,17 @@ export function DesktopTabItem({
         </ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem disabled={!canClose || tab.pinned} onClick={() => onClose(tab.id)}>
-          Close tab
+          {community_shell_tabs_close()}
         </ContextMenuItem>
         <ContextMenuItem disabled={!hasOtherClosableTabs} onClick={() => onCloseOthers(tab.id)}>
-          Close other tabs
+          {community_shell_tabs_close_others()}
         </ContextMenuItem>
         <ContextMenuItem disabled={!hasClosableTabsToRight} onClick={() => onCloseToRight(tab.id)}>
-          Close tabs to the right
+          {community_shell_tabs_close_right()}
         </ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem disabled={!canReopenClosed} onClick={onReopenClosed}>
-          Reopen closed tab
+          {community_shell_tabs_reopen_closed()}
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>

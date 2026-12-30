@@ -19,6 +19,7 @@ const VIEWER_ID = "viewer-1"
 
 const mocks = vi.hoisted(() => ({
   messages: [] as Msg[],
+  accessAllowed: true,
   profiles: new Map<string, { id: string; name: string; kind: "human" | "bot" }>(),
   channels: new Map<string, { id: string; serverId: string | null; type: "text" | "dm" }>(),
 }))
@@ -29,7 +30,7 @@ vi.mock("@/hooks/community/use-inbox-channel-messages", () => ({
     loading: false,
     failed: false,
     empty: mocks.messages.length === 0,
-    accessAllowed: true,
+    accessAllowed: mocks.accessAllowed,
     hasEarlierUnread: false,
     retry: vi.fn(),
   }),
@@ -67,6 +68,7 @@ function makeInboxTopicBursts(): Msg[] {
 beforeEach(() => {
   window.localStorage.clear()
   clearAccountLocalStorage()
+  mocks.accessAllowed = true
   mocks.messages = makeInboxTopicBursts()
   mocks.profiles = new Map([
     [VIEWER_ID, { id: VIEWER_ID, name: "Viewer", kind: "human" }],
@@ -288,5 +290,39 @@ describe("InboxUnreadMessages viewer-centric reply-chain folding", () => {
     fireEvent.click(screen.getByTestId(tid.messageChainFold))
     expect(view.container.querySelector('[data-slot="message-chain-fold-attachments"]')).toBeNull()
     view.unmount()
+  })
+
+  it("renders unavailable and empty unread message states", () => {
+    const qc = new QueryClient()
+    mocks.accessAllowed = false
+    const unavailable = render(
+      <QueryClientProvider client={qc}>
+        <InboxUnreadMessages
+          channelId="ch-inbox-chain-1"
+          channelType="text"
+          throughSeq={1}
+          mentions={[]}
+          viewerUserId={VIEWER_ID}
+        />
+      </QueryClientProvider>,
+    )
+    expect(unavailable.getByText("This conversation is unavailable")).toBeTruthy()
+    unavailable.unmount()
+
+    mocks.accessAllowed = true
+    mocks.messages = []
+    const empty = render(
+      <QueryClientProvider client={qc}>
+        <InboxUnreadMessages
+          channelId="ch-inbox-chain-1"
+          channelType="text"
+          throughSeq={1}
+          mentions={[]}
+          viewerUserId={VIEWER_ID}
+        />
+      </QueryClientProvider>,
+    )
+    expect(empty.getByText("No unread messages")).toBeTruthy()
+    empty.unmount()
   })
 })
