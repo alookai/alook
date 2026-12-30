@@ -1,7 +1,18 @@
 "use client"
 
 import { useCallback, useState, type KeyboardEvent } from "react"
-import * as m from "#paraglide/messages"
+import { community_bots_browse_roles } from "#paraglide/messages/community_bots_browse_roles"
+import { community_bots_privacy_bot_label } from "#paraglide/messages/community_bots_privacy_bot_label"
+import { community_bots_roles_carousel_aria } from "#paraglide/messages/community_bots_roles_carousel_aria"
+import { community_bots_roles_choose_aria } from "#paraglide/messages/community_bots_roles_choose_aria"
+import { community_bots_roles_description } from "#paraglide/messages/community_bots_roles_description"
+import { community_bots_roles_inspect_aria } from "#paraglide/messages/community_bots_roles_inspect_aria"
+import { community_bots_roles_next } from "#paraglide/messages/community_bots_roles_next"
+import { community_bots_roles_offline_note } from "#paraglide/messages/community_bots_roles_offline_note"
+import { community_bots_roles_previous } from "#paraglide/messages/community_bots_roles_previous"
+import { community_bots_roles_start_blank } from "#paraglide/messages/community_bots_roles_start_blank"
+import { community_bots_roles_use_aria } from "#paraglide/messages/community_bots_roles_use_aria"
+import { community_bots_roles_use_cta } from "#paraglide/messages/community_bots_roles_use_cta"
 import { ChevronLeft, ChevronRight } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/community-avatar"
 import { Button } from "@/components/ui/button"
@@ -76,10 +87,10 @@ export function BotRolesDialog({
         <div data-slot="bot-roles-dialog-shell" className="flex min-h-0 min-w-0 flex-1 flex-col">
           <header className={cn(styles.header, "flex shrink-0 flex-col gap-0.5 px-5 pt-4 pb-2")}>
             <DialogTitle className="text-base font-medium text-balance text-foreground">
-              {m.community_bots_browse_roles()}
+              {community_bots_browse_roles()}
             </DialogTitle>
             <DialogDescription className="text-xs leading-relaxed text-muted-foreground">
-              {m.community_bots_roles_description()}
+              {community_bots_roles_description()}
             </DialogDescription>
           </header>
 
@@ -102,11 +113,11 @@ export function BotRolesDialog({
                 ref={setStageRef}
                 className={cn(styles.stage, "touch-none select-none")}
                 aria-roledescription="carousel"
-                aria-label={m.community_bots_roles_carousel_aria()}
+                aria-label={community_bots_roles_carousel_aria()}
                 {...handlers}
               >
                 {([-1, 1] as const).map((dir) => {
-                  const label = dir < 0 ? m.community_bots_roles_previous() : m.community_bots_roles_next()
+                  const label = dir < 0 ? community_bots_roles_previous() : community_bots_roles_next()
                   return (
                     <IconButton
                       key={dir}
@@ -142,8 +153,8 @@ export function BotRolesDialog({
                       aria-current={isActive ? "true" : undefined}
                       aria-label={
                         isActive
-                          ? m.community_bots_roles_use_aria({ role: item.role })
-                          : m.community_bots_roles_inspect_aria({ role: item.role })
+                          ? community_bots_roles_use_aria({ role: item.role })
+                          : community_bots_roles_inspect_aria({ role: item.role })
                       }
                       onClick={() => {
                         if (consumeSuppressedClick()) return
@@ -191,7 +202,7 @@ export function BotRolesDialog({
                                 className={cn(badgeStyles.tone, badgeStyles.enamelPin)}
                               >
                                 <BotRoleIcon id={item.id} className={badgeStyles.enamelPinIcon} />
-                                <span>{m.community_bots_roles_bot_badge()}</span>
+                                <span className="uppercase">{community_bots_privacy_bot_label()}</span>
                               </span>
                             </div>
                             <p className="text-xs leading-relaxed text-muted-foreground">
@@ -219,7 +230,7 @@ export function BotRolesDialog({
               </div>
             </div>
 
-            <div role="group" aria-label={m.community_bots_roles_choose_aria()} className={styles.dotStrip}>
+            <div role="group" aria-label={community_bots_roles_choose_aria()} className={styles.dotStrip}>
               {BOT_ROLE_UI_META.map((item, index) => (
                 <button
                   key={item.id}
@@ -236,17 +247,17 @@ export function BotRolesDialog({
 
             {!hasOnlineMachine ? (
               <p className="px-5 pt-2 text-center text-xs leading-relaxed text-muted-foreground">
-                {m.community_bots_roles_offline_note()}
+                {community_bots_roles_offline_note()}
               </p>
             ) : null}
           </div>
 
           <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-5 pt-6 pb-5">
             <Button type="button" variant="outline" onClick={onStartBlank}>
-              {m.community_bots_roles_start_blank()}
+              {community_bots_roles_start_blank()}
             </Button>
             <Button type="button" onClick={() => onPickRole(activeRole.id)}>
-              {m.community_bots_roles_use_cta()}
+              {community_bots_roles_use_cta()}
             </Button>
           </footer>
         </div>

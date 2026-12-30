@@ -360,7 +360,7 @@ describe("machine daemon update UI", () => {
     const view = render(React.createElement(Scenario))
     act(() => navigation.pushImmediate("/c/me/machines?keep=1"))
     const oldIntent = navigation.captureIntent()
-    fireEvent.click(view.getByRole("button", {name: "Connect a machine"}))
+    fireEvent.click(view.getByRole("button", {name: "Connect machine"}))
     fireEvent.click(within(view.getByTestId("machine-limit-modal")).getByRole("button", {name: "Upgrade plan"}))
     expect(navigation.pendingHref).toBe("/c/me/machines?keep=1&settings=billing")
     expect(oldIntent()).toBe(false)
@@ -476,7 +476,7 @@ describe("machine daemon update UI", () => {
     mocks.machines.current = [machine({ status: "offline" })]
     mocks.capacity.current = { plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 1, ownedCount: 1, onlineCount: 0 }
     const view = render(React.createElement(MachineList))
-    fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
+    fireEvent.click(view.getByRole("button", { name: "Connect machine" }))
     expect(await view.findByText("Need more than 1 machine?")).toBeInTheDocument()
     expect(view.queryByTestId("test-pair-sheet")).not.toBeInTheDocument()
     expect(mocks.apiFetch).not.toHaveBeenCalled()
@@ -490,7 +490,7 @@ describe("machine daemon update UI", () => {
     mocks.capacity.current = { plan: { id: "house", displayName: "House" }, isFounder: false, limit: 2, ownedCount: 1, onlineCount: 1 }
     mocks.capacityPending.current = true
     const view = render(React.createElement(MachineList))
-    const action = view.getByRole("button", { name: "Connect a machine" })
+    const action = view.getByRole("button", { name: "Connect machine" })
     expect(action).toBeDisabled()
     fireEvent.click(action)
     expect(mocks.toastError).not.toHaveBeenCalled()
@@ -506,7 +506,7 @@ describe("machine daemon update UI", () => {
     mocks.machines.current = [machine()]
     mocks.capacity.current = { plan: { id: "house", displayName: "House" }, isFounder: false, limit: 2, ownedCount: 1, onlineCount: 1 }
     const view = render(React.createElement(MachineList))
-    fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
+    fireEvent.click(view.getByRole("button", { name: "Connect machine" }))
     expect(view.getByTestId("test-pair-sheet")).toBeInTheDocument()
     expect(view.queryByTestId("machine-limit-modal")).not.toBeInTheDocument()
   })
@@ -519,7 +519,7 @@ describe("machine daemon update UI", () => {
       return { machines: mocks.machines.current, machineCapacity: mocks.capacity.current }
     })
     const view = render(React.createElement(MachineList))
-    fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
+    fireEvent.click(view.getByRole("button", { name: "Connect machine" }))
     fireEvent.click(view.getByText("Simulate server limit"))
     expect(await view.findByText("Need more than 5 machines?")).toBeInTheDocument()
     expect(view.getByText(/all 5 machine slots \(online and offline\) on the Studio plan/)).toBeInTheDocument()
@@ -532,7 +532,7 @@ describe("machine daemon update UI", () => {
     mocks.capacity.current = { plan: { id: "house", displayName: "House" }, isFounder: false, limit: 2, ownedCount: 1, onlineCount: 1 }
     mocks.query.mockRejectedValueOnce(new Error("unavailable"))
     const view = render(React.createElement(MachineList))
-    fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
+    fireEvent.click(view.getByRole("button", { name: "Connect machine" }))
     fireEvent.click(view.getByText("Simulate server limit"))
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Couldn't refresh your machine allowance."))
     expect(view.queryByTestId("machine-limit-modal")).not.toBeInTheDocument()
@@ -543,7 +543,7 @@ describe("machine daemon update UI", () => {
         kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false,
       }),
     )
-    fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
+    fireEvent.click(view.getByRole("button", { name: "Connect machine" }))
     fireEvent.click(view.getByText("Simulate server limit"))
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Couldn't connect. Try another network."))
 
@@ -553,7 +553,7 @@ describe("machine daemon update UI", () => {
       kind: "timeout", code: "timeout", retryable: true, isJson: false,
     })
     view.rerender(React.createElement(MachineList))
-    fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
+    fireEvent.click(view.getByRole("button", { name: "Connect machine" }))
     expect(mocks.toastError).toHaveBeenCalledWith("Request timed out.")
   })
 
@@ -610,7 +610,7 @@ describe("machine daemon update UI", () => {
       expect(renderer.queryByText("alook.ai/download")).toBeNull()
       const shareBtn = renderer.getByTestId(tid.machineMobileShareLink)
       expect(shareBtn).toHaveTextContent("Send link to computer")
-      expect(renderer.getByTestId(tid.machinePairOpen)).toHaveTextContent("I have a computer nearby")
+      expect(renderer.getByTestId(tid.machinePairOpen)).toHaveTextContent("I have a machine nearby")
 
       // User cancels native share -> silent no-op (no toast, no clipboard, no analytics).
       share.mockRejectedValueOnce(new DOMException("Cancelled", "AbortError"))
@@ -652,7 +652,7 @@ describe("machine daemon update UI", () => {
         target: "desktop_link_share",
       })
 
-      // Clicking "I have a computer nearby" tracks the mobile expand funnel step.
+      // Clicking "I have a machine nearby" tracks the mobile expand funnel step.
       fireEvent.click(renderer.getByTestId(tid.machinePairOpen))
       expect(trackSpy).toHaveBeenLastCalledWith({
         kind: "interaction",

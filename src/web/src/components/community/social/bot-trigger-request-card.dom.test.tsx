@@ -677,7 +677,7 @@ describe("BotTriggerRequestCard", () => {
       <BotTriggerRequestCard request={deleteReq} messageId="msg-del" viewerUserId="other-user" />,
     )
     expect(screen.queryByTestId(tid.botTriggerApprove)).toBeNull()
-    expect(screen.getByRole("status")).toHaveTextContent(/Waiting for the bot’s owner to approve/)
+    expect(screen.getByRole("status")).toHaveTextContent(/Waiting for the bot's owner to approve/)
 
     rerender(
       <BotTriggerRequestCard request={deleteReq} messageId="msg-del" viewerUserId="owner-1" />,
@@ -1028,6 +1028,6 @@ describe("BotTriggerRequestCard", () => {
   it("shows computer setup hint for non-owners on approved email triggers", () => {
     const approvedGmail = approvedPayload(gmailRequest({ requestId: "req-gmail-nonowner" }), "trig-gmail-1")
     renderCard(approvedGmail, "msg-gmail-nonowner", "other-viewer")
-    expect(screen.getByText("Finish connecting Gmail from your computer.")).toBeInTheDocument()
+    expect(screen.getByText("Finish connecting Gmail from your machine.")).toBeInTheDocument()
   })
 })

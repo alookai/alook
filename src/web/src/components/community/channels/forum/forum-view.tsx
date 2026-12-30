@@ -6,7 +6,9 @@ import { community_channels_forum_delete_post_title } from "#paraglide/messages/
 import { community_channels_forum_filter_posts_aria } from "#paraglide/messages/community_channels_forum_filter_posts_aria"
 import { community_channels_forum_filter_posts_placeholder } from "#paraglide/messages/community_channels_forum_filter_posts_placeholder"
 import { community_channels_forum_loading_tags_aria } from "#paraglide/messages/community_channels_forum_loading_tags_aria"
-import { community_channels_forum_new_post } from "#paraglide/messages/community_channels_forum_new_post"
+import {
+  community_channels_forum_new_post_placeholder,
+} from "#paraglide/messages/community_channels_forum_new_post_placeholder"
 import { community_channels_forum_retry_tags } from "#paraglide/messages/community_channels_forum_retry_tags"
 import { community_channels_forum_tag_filters_aria } from "#paraglide/messages/community_channels_forum_tag_filters_aria"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
@@ -423,7 +425,7 @@ export function ForumView({
                   ref={newPostTriggerRef}
                   onClick={() => setComposing(true)}
                 >
-                  <Plus className="size-4" /> {community_channels_forum_new_post()}
+                  <Plus className="size-4" /> {community_channels_forum_new_post_placeholder()}
                 </Button>
               )}
             </div>

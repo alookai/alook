@@ -3,10 +3,10 @@
 import { useCallback, useSyncExternalStore } from "react"
 import {
   TEXT_SCALE_CHANGE_EVENT,
-  TEXT_SCALE_OPTIONS,
   TEXT_SCALE_STORAGE_KEY,
   applyTextScaleToDocument,
   getCurrentTextScaleId,
+  getTextScaleOptions,
   resolveTextScaleId,
   setTextScalePreference,
   type TextScaleId,
@@ -40,5 +40,5 @@ export function useTextScale() {
   const setScaleId = useCallback((next: TextScaleId) => {
     setTextScalePreference(next)
   }, [])
-  return { scaleId, setScaleId, options: TEXT_SCALE_OPTIONS }
+  return { scaleId, setScaleId, options: getTextScaleOptions() }
 }

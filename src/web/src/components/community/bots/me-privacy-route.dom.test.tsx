@@ -417,7 +417,7 @@ describe("MePrivacyPage", () => {
     const emptyView = render(renderAt("/c/me/privacy?tab=visibility"))
     expect(screen.getByRole("heading", { name: "No servers yet", level: 2 })).toBeVisible()
     expect(screen.getByText(/or stay read-only in each server/i)).toBeVisible()
-    expect(screen.getByText(/or stay read-only there/i)).toBeVisible()
+    expect(screen.getByText(/Join or create a server to configure bot visibility\./i)).toBeVisible()
     emptyView.unmount()
 
     // Server list error must show error frame instead of "No servers yet".

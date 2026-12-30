@@ -191,7 +191,7 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     const addBtn = await screen.findByTestId(tid.machineRuntimeAddAccount("m1", "codex-cli"))
     fireEvent.click(addBtn)
     await waitFor(() => expect(ops.at(-1)).toEqual({ type: "login_start", poolId: "codex" }))
-    expect(dialog).toHaveTextContent("Stored only on this computer")
+    expect(dialog).toHaveTextContent("Stored only on this machine")
     for (const pattern of BANNED_INTERNAL_WORDS) {
       expect(dialog.textContent).not.toMatch(pattern)
     }

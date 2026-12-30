@@ -134,8 +134,8 @@ describe("BotLocalTriggersView", () => {
     ).toEqual(["Every 45 sec", "Every minute", "Every 5 min", "Every hour", "Every 2 hr", "Every day", "Every 3 days"])
     mocks.liveState.loading = true
     render(<BotLocalTriggersView embedded />)
-    expect(screen.getByText("Fetching from your computer…")).toBeVisible()
-    expect(screen.getByText("Alook doesn’t store these in the cloud, so loading may take a moment.")).toBeVisible()
+    expect(screen.getByText("Fetching from your machine…")).toBeVisible()
+    expect(screen.getByText("Alook doesn't store these in the cloud, so loading may take a moment.")).toBeVisible()
   })
 
   it("renders trigger states and wires switch, run now, delete, reload, and ask bot", async () => {
@@ -165,7 +165,7 @@ describe("BotLocalTriggersView", () => {
 
     await user.click(screen.getByTestId("local-triggers-ask-bot"))
     expect(mocks.startChat).toHaveBeenCalledWith(
-      expect.objectContaining({ botId: "bot-1", content: "Help me add a trigger." }),
+      expect.objectContaining({ botId: "bot-1", content: "Help me add a local trigger." }),
     )
     await user.click(screen.getByTestId("local-trigger-lt_running-switch"))
     expect(mocks.liveState.setEnabled).toHaveBeenCalledWith("lt_running", false)

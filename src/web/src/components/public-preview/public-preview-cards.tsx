@@ -1,7 +1,13 @@
 "use client"
 
 import type { ReactNode } from "react"
-import * as m from "#paraglide/messages"
+import { common_action_done } from "#paraglide/messages/common_action_done"
+import { common_filter_all } from "#paraglide/messages/common_filter_all"
+import { home_demo_connect_machine_short } from "#paraglide/messages/home_demo_connect_machine_short"
+import { home_preview_machines_heading } from "#paraglide/messages/home_preview_machines_heading"
+import { home_preview_terminal_heading } from "#paraglide/messages/home_preview_terminal_heading"
+import { home_preview_terminal_instructions } from "#paraglide/messages/home_preview_terminal_instructions"
+import { home_preview_terminal_title } from "#paraglide/messages/home_preview_terminal_title"
 import {
   ArrowLeft, Bell, Copy, MessageSquare, Monitor, MoreHorizontal, MoreVertical, MousePointer2, PlusCircle, Send,
   Terminal, Users,
@@ -219,7 +225,7 @@ export function PublicForumView({ posts, tags }: { posts: readonly PreviewForumP
       {tags.length > 0 && (
         <div className="flex flex-wrap gap-2">
           <span className="rounded-full bg-foreground px-3 py-1 text-xs font-medium text-background">
-            {m.common_filter_all()}
+            {common_filter_all()}
           </span>
           {tags.map((tag) => (
             <span key={tag} className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{tag}</span>
@@ -273,8 +279,8 @@ export function PublicConnectMachineFrames(props: {
   const header = (
     <div className="flex flex-1 flex-col gap-6 p-6">
       <header className="flex items-center justify-between">
-        <div className="text-xl font-medium">{m.home_preview_machines_heading()}</div>
-        <Button data-connect-entry>{m.home_preview_connect_machine()}</Button>
+        <div className="text-xl font-medium">{home_preview_machines_heading()}</div>
+        <Button data-connect-entry>{home_demo_connect_machine_short()}</Button>
       </header>
     </div>
   )
@@ -285,12 +291,12 @@ export function PublicConnectMachineFrames(props: {
         <>
           {header}
           <PublicSheetOverlay
-            title={m.home_preview_connect_machine()}
-            footer={<Button variant="secondary">{m.common_action_done()}</Button>}
+            title={home_demo_connect_machine_short()}
+            footer={<Button variant="secondary">{common_action_done()}</Button>}
           >
             <div className="flex flex-col gap-4">
-              <div className="text-sm font-medium text-foreground">{m.home_preview_terminal_heading()}</div>
-              <p className="text-xs text-muted-foreground">{m.home_preview_terminal_instructions()}</p>
+              <div className="text-sm font-medium text-foreground">{home_preview_terminal_heading()}</div>
+              <p className="text-xs text-muted-foreground">{home_preview_terminal_instructions()}</p>
               <div className="flex items-center gap-2 rounded-lg bg-muted p-3">
                 <code className="min-w-0 flex-1 break-all font-mono text-xs text-foreground">{PAIRING_COMMAND}</code>
                 <IconButton type="button" size="icon-sm" variant="secondary" tooltip="Copy command">
@@ -313,7 +319,7 @@ export function PublicConnectMachineFrames(props: {
             data-terminal-header
           >
             <Terminal size={14} aria-hidden="true" />
-            <span>{m.home_preview_terminal_title()}</span>
+            <span>{home_preview_terminal_title()}</span>
             <span className="ml-auto grid">
               <span className={KEYCAP} data-paste-key translate="no">⌘ V</span>
               <span className={KEYCAP} data-enter-key translate="no">Enter ↵</span>
@@ -332,7 +338,7 @@ export function PublicConnectMachineFrames(props: {
       </div>
       {machineFrame(
         <div className="flex flex-1 flex-col gap-6 p-6">
-          <div className="text-xl font-medium">{m.home_preview_machines_heading()}</div>
+          <div className="text-xl font-medium">{home_preview_machines_heading()}</div>
           <PublicMachineCard
             machine={{
               id: "tutorial-machine",

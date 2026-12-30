@@ -16,7 +16,7 @@ export function RubberStamp({
       role="img"
       aria-label={ariaLabel ?? label}
       className={cn(
-        "pointer-events-none relative inline-flex shrink-0 select-none items-center justify-center -rotate-8 px-3 py-2 text-xl font-black leading-none tracking-wide",
+        "pointer-events-none relative inline-flex shrink-0 select-none items-center justify-center -rotate-8 px-3 py-2 text-xl font-black uppercase leading-none tracking-wide",
         tone === "pass" ? "text-approval-pass" : "text-destructive",
         className,
       )}

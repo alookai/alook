@@ -181,8 +181,8 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     await betaCard.hover()
     await page.getByTestId(tid.forumThreadTagBtn(betaId)).click()
     await expect(page.getByTestId(tid.forumTagDialog)).toBeVisible({ timeout: 10_000 })
-    await page.getByPlaceholder("Add a tag…").fill("urgent")
-    await page.getByPlaceholder("Add a tag…").press("Enter")
+    await page.getByPlaceholder("Add a tag").fill("urgent")
+    await page.getByPlaceholder("Add a tag").press("Enter")
     await page.keyboard.press("Escape")
     await expect(page.getByTestId(tid.forumTagDialog)).toHaveCount(0)
     await expect(page.getByTestId(tid.forumTagChip("urgent"))).toBeVisible({ timeout: 15_000 })
@@ -530,7 +530,7 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
       ;(window as unknown as { __alookFsSpinnerCount?: number; __alookFsObs?: MutationObserver }).__alookFsSpinnerCount = 0
       const obs = new MutationObserver(() => {
         const modal = document.querySelector('[data-message-block-fullscreen="html"]')
-        if (modal?.querySelector('[role="status"][aria-label="Loading preview"]')) {
+        if (modal?.querySelector('[role="status"][aria-label="Loading preview…"]')) {
           ;(window as unknown as { __alookFsSpinnerCount: number }).__alookFsSpinnerCount += 1
         }
       })

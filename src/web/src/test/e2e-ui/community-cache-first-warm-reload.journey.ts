@@ -37,7 +37,7 @@ type PersistedQuery = {
 type PersistedSnapshot = { timestamp: number; queries: PersistedQuery[] }
 
 const structuralLoadingSelectors = [
-  '[aria-label="Loading community"]',
+  '[aria-label="Loading Alook"]',
   "[data-message-list-skeleton]",
   `[data-testid^="${tid.pendingMain("")}"]`,
   `[data-testid="${tid.initialRailPending}"]`,
@@ -1034,7 +1034,7 @@ test("a true-cold channel load reuses localized skeletons without a custom boots
       if (document.querySelector('[data-slot="community-restore-bootstrap"]')) {
         state.customBootstrapSeen = true
       }
-      if (document.querySelector('[aria-label="Loading community"]')) {
+      if (document.querySelector('[aria-label="Loading Alook"]')) {
         state.sessionFrameSeen = true
       }
       if (

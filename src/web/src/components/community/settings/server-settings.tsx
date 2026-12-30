@@ -18,7 +18,6 @@ import { community_settings_server_bans_empty_label } from "#paraglide/messages/
 import { community_settings_server_bans_load_error } from "#paraglide/messages/community_settings_server_bans_load_error"
 import { community_settings_server_change_icon } from "#paraglide/messages/community_settings_server_change_icon"
 import { community_settings_server_danger_zone } from "#paraglide/messages/community_settings_server_danger_zone"
-import { community_settings_server_delete_confirm_desc } from "#paraglide/messages/community_settings_server_delete_confirm_desc"
 import { community_settings_server_delete_label } from "#paraglide/messages/community_settings_server_delete_label"
 import { community_settings_server_delete_warning } from "#paraglide/messages/community_settings_server_delete_warning"
 import { community_settings_server_desc_placeholder } from "#paraglide/messages/community_settings_server_desc_placeholder"
@@ -159,7 +158,7 @@ export function ServerSettings({
           open={confirmDelete}
           onOpenChange={setConfirmDelete}
           title={`Delete "${serverName}"?`}
-          description={community_settings_server_delete_confirm_desc()}
+          description={community_settings_server_delete_warning()}
           confirmLabel="Delete Server"
           confirmVariant="destructive"
           onConfirm={() => { setConfirmDelete(false); onDeleteServer?.() }}

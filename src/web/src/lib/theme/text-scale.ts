@@ -1,3 +1,16 @@
+import {
+  community_settings_appearance_text_size_compact,
+} from "#paraglide/messages/community_settings_appearance_text_size_compact"
+import {
+  community_settings_appearance_text_size_large,
+} from "#paraglide/messages/community_settings_appearance_text_size_large"
+import {
+  community_settings_appearance_text_size_xlarge,
+} from "#paraglide/messages/community_settings_appearance_text_size_xlarge"
+import {
+  community_settings_server_theme_default,
+} from "#paraglide/messages/community_settings_server_theme_default"
+
 export const TEXT_SCALE_STORAGE_KEY = "alook-text-scale"
 export const TEXT_SCALE_ATTR = "data-alook-text-scale"
 export const TEXT_SCALE_CHANGE_EVENT = "alook:text-scale-change"
@@ -10,12 +23,14 @@ export interface TextScaleOption {
   readonly factor: number
 }
 
-export const TEXT_SCALE_OPTIONS: readonly TextScaleOption[] = [
-  { id: "compact", label: "Compact", factor: 0.9375 },
-  { id: "default", label: "Default", factor: 1 },
-  { id: "large", label: "Large", factor: 1.125 },
-  { id: "xlarge", label: "Extra Large", factor: 1.25 },
-] as const
+export function getTextScaleOptions(): readonly TextScaleOption[] {
+  return [
+    { id: "compact", label: community_settings_appearance_text_size_compact(), factor: 0.9375 },
+    { id: "default", label: community_settings_server_theme_default(), factor: 1 },
+    { id: "large", label: community_settings_appearance_text_size_large(), factor: 1.125 },
+    { id: "xlarge", label: community_settings_appearance_text_size_xlarge(), factor: 1.25 },
+  ]
+}
 
 const TEXT_SCALE_FACTORS: Readonly<Record<TextScaleId, number>> = {
   compact: 0.9375,

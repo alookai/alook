@@ -148,7 +148,7 @@ it("loads installers from GET /api/releases/catalog with stable loading rows and
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
   render(<DownloadPageClient />)
   expect(screen.getAllByText("Loading…")).toHaveLength(8)
-  expect(screen.queryByText(/We couldn’t load the download list/)).toBeNull()
+  expect(screen.queryByText(/We couldn't load the download list/)).toBeNull()
 
   await act(async () => {
     resolveFetch(Response.json({ installers, unavailable: false }))

@@ -5,9 +5,7 @@ import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { community_bots_model_custom_aria } from "#paraglide/messages/community_bots_model_custom_aria"
 import { community_bots_model_custom_option } from "#paraglide/messages/community_bots_model_custom_option"
 import { community_bots_model_filter_aria } from "#paraglide/messages/community_bots_model_filter_aria"
-import { community_bots_model_filter_placeholder } from "#paraglide/messages/community_bots_model_filter_placeholder"
 import { community_bots_model_loading } from "#paraglide/messages/community_bots_model_loading"
-import { community_bots_model_loading_aria } from "#paraglide/messages/community_bots_model_loading_aria"
 import { community_bots_model_no_matches } from "#paraglide/messages/community_bots_model_no_matches"
 import { tools_codex_model_label } from "#paraglide/messages/tools_codex_model_label"
 import { useEffect, useId, useMemo } from "react"
@@ -196,7 +194,7 @@ export function ModelField({
           {discovery?.isPending && (
             <div
               role="status"
-              aria-label={community_bots_model_loading_aria()}
+              aria-label={community_bots_model_loading()}
               aria-busy="true"
               className="shrink-0 space-y-1 px-2 py-1.5"
             >
@@ -232,7 +230,7 @@ export function ModelField({
                     autoFocus={!menu}
                     data-testid="bot-model-filter-input"
                     value={filterQuery}
-                    placeholder={community_bots_model_filter_placeholder()}
+                    placeholder={community_bots_model_filter_aria()}
                     aria-label={community_bots_model_filter_aria()}
                     onChange={(event) => setFilterQuery(event.target.value)}
                     onKeyDown={(event) => {

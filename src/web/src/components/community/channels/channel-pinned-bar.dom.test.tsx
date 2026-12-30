@@ -228,7 +228,7 @@ describe("ChannelPinnedBar", () => {
       />,
     )
 
-    const dialog = view.getByRole("dialog", { name: "Pinned Messages" })
+    const dialog = view.getByRole("dialog", { name: "Pinned messages" })
     expect(dialog).toBeVisible()
     expect(view.queryByText("Stale author")).toBeNull()
     expect(dialog.querySelector("time")).toHaveAttribute("datetime", "2026-12-28T03:57:00.000Z")
@@ -329,7 +329,7 @@ describe("ChannelPinnedBar", () => {
         onUnpinMessage={vi.fn()}
       />,
     )
-    const dialog = screen.getByRole("dialog", { name: "Pinned Messages" })
+    const dialog = screen.getByRole("dialog", { name: "Pinned messages" })
     expect(dialog).toBeVisible()
     expect(dialog).toHaveAttribute("data-slot", "sheet-content")
     expect(dialog).toHaveAttribute("data-channel-pinned-dialog", "")
@@ -353,7 +353,7 @@ describe("ChannelPinnedBar", () => {
         onUnpinMessage={vi.fn()}
       />,
     )
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Pinned Messages" })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Pinned messages" })).toBeNull())
   })
 
   it("dismisses desktop popover on Escape/Close with focus return, and yields Escape to open child overlays", () => {
@@ -368,7 +368,7 @@ describe("ChannelPinnedBar", () => {
       </div>,
     )
     const trigger = view.getByRole("button", { name: /2 pinned/i })
-    const dialog = view.getByRole("dialog", { name: "Pinned Messages" })
+    const dialog = view.getByRole("dialog", { name: "Pinned messages" })
 
     // Clicking inside dialog, toast, or trigger must not trigger outside dismiss.
     fireEvent.pointerDown(dialog)
@@ -461,7 +461,7 @@ describe("ChannelPinnedBar", () => {
       />,
     )
     expect(view.getByRole("alert")).toHaveTextContent("Could not refresh pinned messages.")
-    expect(view.getByRole("dialog", { name: "Pinned Messages" })).toHaveTextContent("Keep semantic proximity")
+    expect(view.getByRole("dialog", { name: "Pinned messages" })).toHaveTextContent("Keep semantic proximity")
     fireEvent.click(view.getByRole("button", { name: "Jump" }))
     expect(onJump).toHaveBeenCalledExactlyOnceWith(90)
 

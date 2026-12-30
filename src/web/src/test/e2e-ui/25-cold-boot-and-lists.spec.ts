@@ -91,7 +91,7 @@ test.describe("cold auxiliary list canary", () => {
       await page.getByRole("menuitemcheckbox", { name: "Pinned messages", exact: true }).click()
     }
     const assertPinsVisible = async () => {
-      const panel = page.getByRole("dialog", { name: "Pinned Messages", exact: true })
+      const panel = page.getByRole("dialog", { name: "Pinned messages", exact: true })
       await expect(panel).toBeVisible()
       await expect(panel.getByText(body, { exact: true })).toBeVisible()
     }

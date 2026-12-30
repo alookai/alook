@@ -224,7 +224,7 @@ browserTest.describe("production OTP error placement", () => {
 
     await otp.fill("111111")
     await browserExpect(alert).toHaveCount(1)
-    await page.getByRole("button", { name: "Use a different email" }).click()
+    await page.getByRole("button", { name: "Change email" }).click()
     await browserExpect(stepTrack).toHaveAttribute("data-step-view", "email")
     await browserExpect(alert).toHaveCount(0)
     await browserExpect(page.getByRole("textbox", { name: "Email" })).toBeVisible()

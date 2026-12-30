@@ -214,7 +214,7 @@ it("launches starter presets via bot chat and shows Reconnect machine only when 
   state.unavailable = undefined
   state.machineOffline = false
   view.rerender(<BotPiiView />)
-  expect(screen.getByText("Fetching from your computer…")).toBeVisible()
+  expect(screen.getByText("Fetching from your machine…")).toBeVisible()
   expect(screen.getByRole("status", { name: "Loading filters" })).toBeVisible()
 })
 

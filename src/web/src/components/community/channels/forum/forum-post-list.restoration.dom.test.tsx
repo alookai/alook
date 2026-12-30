@@ -133,12 +133,12 @@ it("distinguishes an empty forum, All tag, read-only mode, and active tag/search
   expect(view.getByText("No posts yet")).toBeInTheDocument()
   expect(view.getByText("Start a topic to kick off the conversation.")).toBeInTheDocument()
   expect(view.queryByText(/No posts with this tag/)).toBeNull()
-  expect(view.queryByRole("button", { name: "New Post" })).toBeNull()
+  expect(view.queryByRole("button", { name: "New post" })).toBeNull()
 
   view.rerender(<ForumPostList posts={[]} tag="All" readOnly renderPost={renderPost} loadingContent={<span>Loading</span>} />)
   expect(view.getByText("No posts yet")).toBeInTheDocument()
   expect(view.getByText("Posts shared here will appear in this list.")).toBeInTheDocument()
-  expect(view.queryByRole("button", { name: "New Post" })).toBeNull()
+  expect(view.queryByRole("button", { name: "New post" })).toBeNull()
 
   view.rerender(<ForumPostList posts={[]} tag="bug" onResetFilter={onResetFilter} renderPost={renderPost} loadingContent={<span>Loading</span>} />)
   expect(view.getByText("No posts with this tag")).toBeInTheDocument()

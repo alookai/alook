@@ -23,7 +23,7 @@ import {
   community_schedule_source_cannot_post_heading,
 } from "#paraglide/messages/community_schedule_source_cannot_post_heading"
 import { community_schedule_source_deleted_badge } from "#paraglide/messages/community_schedule_source_deleted_badge"
-import { community_schedule_source_deleted_body } from "#paraglide/messages/community_schedule_source_deleted_body"
+import { community_messages_original_deleted } from "#paraglide/messages/community_messages_original_deleted"
 import { community_schedule_source_lost_badge } from "#paraglide/messages/community_schedule_source_lost_badge"
 import { community_schedule_source_lost_body } from "#paraglide/messages/community_schedule_source_lost_body"
 import { community_schedule_source_private_body } from "#paraglide/messages/community_schedule_source_private_body"
@@ -186,7 +186,7 @@ function sourceWarningCopy(
     case "message_deleted":
       return {
         heading: community_schedule_source_deleted_badge(),
-        body: community_schedule_source_deleted_body(),
+        body: community_messages_original_deleted(),
       }
     default:
       return assertNever(kind, "DegradedScheduleSourceKind")

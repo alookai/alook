@@ -308,7 +308,7 @@ describe("MediaAttachmentBlock", () => {
 
     expect(renderer.container.querySelectorAll("video")).toHaveLength(0)
     expect(byTestId(renderer, tid.mediaStatus("clip.mp4")))
-      .toHaveTextContent("Couldn’t play this file")
+      .toHaveTextContent("Couldn't play this file")
     const stop = byTestId(renderer, tid.mediaCollapse("clip.mp4"))
     expect(stop).toBeVisible()
     expect(stop).toBeDisabled()

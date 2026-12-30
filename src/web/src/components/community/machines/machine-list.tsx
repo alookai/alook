@@ -2,9 +2,7 @@
 import { auth_mobile_button_label } from "#paraglide/messages/auth_mobile_button_label"
 import { auth_mobile_dialog_title } from "#paraglide/messages/auth_mobile_dialog_title"
 import { community_bots_create_title } from "#paraglide/messages/community_bots_create_title"
-import {
-  community_machines_action_download_desktop,
-} from "#paraglide/messages/community_machines_action_download_desktop"
+import { agents_hub_cta_download } from "#paraglide/messages/agents_hub_cta_download"
 import {
   community_machines_disconnect_dialog_desc,
 } from "#paraglide/messages/community_machines_disconnect_dialog_desc"
@@ -21,7 +19,7 @@ import {
 import {
   community_shell_daemon_update_status_ready,
 } from "#paraglide/messages/community_shell_daemon_update_status_ready"
-import { home_preview_connect_machine } from "#paraglide/messages/home_preview_connect_machine"
+import { home_demo_connect_machine_short } from "#paraglide/messages/home_demo_connect_machine_short"
 import { home_preview_machines_heading } from "#paraglide/messages/home_preview_machines_heading"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
@@ -671,7 +669,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                         : undefined
                     }
                   >
-                    {home_preview_connect_machine()}
+                    {home_demo_connect_machine_short()}
                   </Button>
                 </div>
               ) : null}
@@ -847,7 +845,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                     }}
                     disabled={capacityPending}
                   >
-                    {home_preview_connect_machine()}
+                    {home_demo_connect_machine_short()}
                   </Button>
                   {!isDesktopApp ? (
                     <Button
@@ -880,7 +878,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                         }
                         className="size-4"
                       />
-                      {community_machines_action_download_desktop()}
+                      {agents_hub_cta_download()}
                       <ArrowUpRight aria-hidden="true" className="size-4" />
                     </Button>
                   ) : null}

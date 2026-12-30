@@ -593,7 +593,7 @@ describe("CreateBotSheet — success toast Open DM action", () => {
     const emptyView = render({ onOpenMachines })
     expect(emptyView.queryByText(/paired/i)).toBeNull()
     expect(emptyView.getByText(/No connected machines yet/)).toBeVisible()
-    fireEvent.click(emptyView.getByRole("button", { name: "Connect a machine" }))
+    fireEvent.click(emptyView.getByRole("button", { name: "Connect machine" }))
     expect(onOpenMachines).toHaveBeenCalledTimes(1)
     emptyView.unmount()
 
@@ -606,7 +606,7 @@ describe("CreateBotSheet — success toast Open DM action", () => {
 
     setMachines(onlineMachine("m_empty", []))
     const noRuntimeView = render({ onOpenMachines })
-    expect(noRuntimeView.getByText(/No AI agents found on this machine yet/)).toBeVisible()
+    expect(noRuntimeView.getByText(/No AI agents found on this machine\./)).toBeVisible()
     fireEvent.click(noRuntimeView.getByRole("button", { name: "Open Machines" }))
     expect(onOpenMachines).toHaveBeenCalledTimes(3)
     noRuntimeView.unmount()

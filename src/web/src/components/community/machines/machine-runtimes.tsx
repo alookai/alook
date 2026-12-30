@@ -5,7 +5,7 @@ import { community_machines_runtime_app_managed } from "#paraglide/messages/comm
 import {
   community_machines_runtime_copy_update_command,
 } from "#paraglide/messages/community_machines_runtime_copy_update_command"
-import { community_machines_runtime_empty_notice } from "#paraglide/messages/community_machines_runtime_empty_notice"
+import { community_bots_runtime_empty_hint } from "#paraglide/messages/community_bots_runtime_empty_hint"
 import {
   community_machines_runtime_installed_on_prefix,
 } from "#paraglide/messages/community_machines_runtime_installed_on_prefix"
@@ -387,7 +387,7 @@ export function MachineRuntimes({
             </Button>
           ) : undefined}
         >
-          {community_machines_runtime_empty_notice()}
+          {community_bots_runtime_empty_hint()}
         </Alert>
       )
     }

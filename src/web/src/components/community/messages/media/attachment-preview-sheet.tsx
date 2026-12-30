@@ -1,11 +1,8 @@
 "use client"
 
 import { community_messages_code_preview_loading } from "#paraglide/messages/community_messages_code_preview_loading"
-import { community_messages_code_preview_loading_aria } from "#paraglide/messages/community_messages_code_preview_loading_aria"
 import { community_messages_pdf_loading } from "#paraglide/messages/community_messages_pdf_loading"
-import { community_messages_pdf_loading_aria } from "#paraglide/messages/community_messages_pdf_loading_aria"
 import { community_messages_preview_loading } from "#paraglide/messages/community_messages_preview_loading"
-import { community_messages_preview_loading_aria } from "#paraglide/messages/community_messages_preview_loading_aria"
 import { community_messages_preview_unavailable } from "#paraglide/messages/community_messages_preview_unavailable"
 import { tools_cost_usage_col_share } from "#paraglide/messages/tools_cost_usage_col_share"
 import { useCallback, useMemo, useState } from "react"
@@ -56,7 +53,7 @@ export const CodePreview = createPreloadableLazy(
     <div
       data-testid={tid.codePreview}
       role="status"
-      aria-label={community_messages_code_preview_loading_aria()}
+      aria-label={community_messages_code_preview_loading()}
       aria-busy="true"
       className="flex min-h-40 flex-col gap-2.5 p-4"
     >
@@ -78,7 +75,7 @@ export const PdfPreview = createPreloadableLazy(
     <div
       data-testid={tid.pdfPreviewStatus}
       role="status"
-      aria-label={community_messages_pdf_loading_aria()}
+      aria-label={community_messages_pdf_loading()}
       aria-busy="true"
       className="flex min-h-40 flex-col items-center p-4"
     >
@@ -381,7 +378,7 @@ export function AttachmentPreviewSheet({
       {preview.status === "loading" && (
         <div
           role="status"
-          aria-label={community_messages_preview_loading_aria()}
+          aria-label={community_messages_preview_loading()}
           aria-busy="true"
           className="flex min-h-40 flex-col p-4"
         >

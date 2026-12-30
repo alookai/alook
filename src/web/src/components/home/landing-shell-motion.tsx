@@ -1174,7 +1174,7 @@ export function PrototypeInviteSurface({ snapshot, serverName = "Home", inviteLi
             aria-hidden
             className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
           />
-          <Input readOnly placeholder={m.home_demo_search_friends_placeholder()} className="pl-9" />
+          <Input readOnly placeholder={m.community_social_friends_search_placeholder()} className="pl-9" />
         </label>
       </div>
       <div className="px-2 py-2">
@@ -1305,7 +1305,7 @@ function MachineScene({
                 data-motion-target="connect"
                 className={targetClass(snapshot, "connect")}
               >
-                {m.home_preview_connect_machine()}
+                {m.home_demo_connect_machine_short()}
               </Button>
               <Button variant="ghost">{m.home_demo_guide_me()}</Button>
             </div>
@@ -1323,7 +1323,7 @@ function MachineScene({
               </div>
               <p className="text-sm text-muted-foreground">{m.home_demo_machines_subline()}</p>
             </div>
-            <Button>{m.home_preview_connect_machine()}</Button>
+            <Button>{m.home_demo_connect_machine_short()}</Button>
           </header>
 
           <div
@@ -1335,10 +1335,10 @@ function MachineScene({
         </div>
       </div>
 
-      <PrototypeSheet label={m.home_preview_connect_machine()} open={pairOpen}>
+      <PrototypeSheet label={m.home_demo_connect_machine_short()} open={pairOpen}>
         <SheetHeader>
           <div className="font-heading text-lg leading-tight font-semibold tracking-tight">
-            {m.home_preview_connect_machine()}
+            {m.home_demo_connect_machine_short()}
           </div>
         </SheetHeader>
           <SheetBody className="flex flex-col gap-6">

@@ -2,9 +2,18 @@
 
 import { community_settings_appearance_palette_aria } from "#paraglide/messages/community_settings_appearance_palette_aria"
 import { community_settings_appearance_palette_label } from "#paraglide/messages/community_settings_appearance_palette_label"
+import {
+  community_settings_appearance_style_clean_warm,
+} from "#paraglide/messages/community_settings_appearance_style_clean_warm"
 import { community_settings_appearance_style_label } from "#paraglide/messages/community_settings_appearance_style_label"
+import {
+  community_settings_appearance_style_technostalgia,
+} from "#paraglide/messages/community_settings_appearance_style_technostalgia"
 import { community_settings_appearance_text_size_label } from "#paraglide/messages/community_settings_appearance_text_size_label"
 import { community_settings_theme_label } from "#paraglide/messages/community_settings_theme_label"
+import { community_settings_theme_mode_dark } from "#paraglide/messages/community_settings_theme_mode_dark"
+import { community_settings_theme_mode_light } from "#paraglide/messages/community_settings_theme_mode_light"
+import { community_settings_theme_mode_system } from "#paraglide/messages/community_settings_theme_mode_system"
 import { memo, type CSSProperties } from "react"
 import { flushSync } from "react-dom"
 import { Monitor, Moon, Sun } from "@/components/icons/lucide"
@@ -39,17 +48,17 @@ import { ThemePackSwatch } from "./server-settings-theme"
 import styles from "./appearance-settings.module.css"
 
 const THEME_OPTIONS = [
-  { value: "system", label: "System", icon: Monitor },
-  { value: "light", label: "Light", icon: Sun },
-  { value: "dark", label: "Dark", icon: Moon },
+  { value: "system", getLabel: community_settings_theme_mode_system, icon: Monitor },
+  { value: "light", getLabel: community_settings_theme_mode_light, icon: Sun },
+  { value: "dark", getLabel: community_settings_theme_mode_dark, icon: Moon },
 ] as const
 
 const STYLE_OPTIONS: readonly {
   readonly id: PersonalStylePack
-  readonly label: string
+  readonly getLabel: () => string
 }[] = [
-  { id: "technostalgia", label: "Technostalgia" },
-  { id: "clean-warm", label: "Clean Warm" },
+  { id: "technostalgia", getLabel: community_settings_appearance_style_technostalgia },
+  { id: "clean-warm", getLabel: community_settings_appearance_style_clean_warm },
 ] as const
 
 function buildModeSwatchSpec(
@@ -99,7 +108,7 @@ function AppearanceThemeModeSection({
         {community_settings_theme_label()}
       </FieldLegend>
       <div className={styles.modeGrid}>
-        {THEME_OPTIONS.map(({ value, label, icon: Icon }) => (
+        {THEME_OPTIONS.map(({ value, getLabel, icon: Icon }) => (
           <button
             key={value}
             type="button"
@@ -130,7 +139,7 @@ function AppearanceThemeModeSection({
             )}
             <span className={styles.modeLabel}>
               <Icon aria-hidden="true" className="size-3.5" />
-              <span>{label}</span>
+              <span>{getLabel()}</span>
             </span>
           </button>
         ))}
@@ -267,7 +276,7 @@ const AppearanceSettingsForm = memo(function AppearanceSettingsForm({
                 value={option.id}
                 data-testid={tid.appearanceStyleOption(option.id)}
               >
-                {option.label}
+                {option.getLabel()}
               </TabsTrigger>
             ))}
           </TabsList>

@@ -9,7 +9,7 @@ import { community_channels_delete_channel_desc } from "#paraglide/messages/comm
 import { community_channels_invites } from "#paraglide/messages/community_channels_invites"
 import { community_channels_no_channels } from "#paraglide/messages/community_channels_no_channels"
 import { community_channels_overview } from "#paraglide/messages/community_channels_overview"
-import { community_channels_server_settings } from "#paraglide/messages/community_channels_server_settings"
+import { community_shell_rail_server_settings } from "#paraglide/messages/community_shell_rail_server_settings"
 import { community_channels_trust } from "#paraglide/messages/community_channels_trust"
 import { community_shell_rail_leave_server } from "#paraglide/messages/community_shell_rail_leave_server"
 import { community_shell_rail_leave_server_desc } from "#paraglide/messages/community_shell_rail_leave_server_desc"
@@ -668,7 +668,7 @@ function ChannelSidebarContent({
                       </DropdownMenuItem>
                     ) : onOpenSettings && !isAdmin ? (
                       <DropdownMenuItem onPointerEnter={preloadServerSettings} onFocus={preloadServerSettings} onTouchStart={preloadServerSettings} onClick={() => onOpenSettings("notifications")} data-testid={tid.serverSettingsOpen}>
-                        <Settings className="size-4" /> {community_channels_server_settings()}
+                        <Settings className="size-4" /> {community_shell_rail_server_settings()}
                       </DropdownMenuItem>
                     ) : null}
                     {onOpenSettings && (

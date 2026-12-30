@@ -428,7 +428,7 @@ describe("ForumView filter bar / composer swap", () => {
   it("shows the New Post trigger by default (not the composer)", () => {
     const html = render([makePost()])
     // The trigger button renders on first paint, in the filter bar slot.
-    expect(html).toContain("New Post")
+    expect(html).toContain("New post")
     // The composer's aria-label region only exists in composing mode.
     expect(html).not.toContain('aria-label="Create post"')
   })

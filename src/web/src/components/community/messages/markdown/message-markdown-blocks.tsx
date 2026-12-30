@@ -6,7 +6,6 @@ import { community_messages_diagram_controls_aria } from "#paraglide/messages/co
 import { community_messages_diagram_label } from "#paraglide/messages/community_messages_diagram_label"
 import { community_messages_diagram_load_error } from "#paraglide/messages/community_messages_diagram_load_error"
 import { community_messages_diagram_loading } from "#paraglide/messages/community_messages_diagram_loading"
-import { community_messages_diagram_loading_aria } from "#paraglide/messages/community_messages_diagram_loading_aria"
 import { community_messages_quote_block } from "#paraglide/messages/community_messages_quote_block"
 import { useFocusedMessageNavigation } from "@/contexts/community/desktop-tabs"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
@@ -881,7 +880,7 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
         {loading && !markup && (
           <div
             role="status"
-            aria-label={community_messages_diagram_loading_aria()}
+            aria-label={community_messages_diagram_loading()}
             aria-busy="true"
             data-share-pending="true"
             className="flex flex-col items-center justify-center py-6"

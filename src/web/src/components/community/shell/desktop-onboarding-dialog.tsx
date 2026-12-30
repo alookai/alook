@@ -40,9 +40,6 @@ import {
 } from "#paraglide/messages/community_shell_onboarding_pick_start_desc"
 import { community_shell_onboarding_setting_up } from "#paraglide/messages/community_shell_onboarding_setting_up"
 import {
-  community_shell_onboarding_setting_up_aria,
-} from "#paraglide/messages/community_shell_onboarding_setting_up_aria"
-import {
   community_shell_onboarding_setting_up_desc,
 } from "#paraglide/messages/community_shell_onboarding_setting_up_desc"
 import { community_shell_onboarding_skip } from "#paraglide/messages/community_shell_onboarding_skip"
@@ -288,7 +285,7 @@ export function DesktopOnboardingDialog({
               )}
             >
               <div className="flex h-24 w-32 items-center justify-center">
-                <AlookLoading size={128} label={community_shell_onboarding_setting_up_aria()} />
+                <AlookLoading size={128} label={community_shell_onboarding_setting_up()} />
               </div>
               <DialogTitle>
                 <span className="block font-brand text-3xl leading-tight font-bold tracking-tight text-primary">

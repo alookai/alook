@@ -39,14 +39,8 @@ import {
   community_machines_pair_preparing_command,
 } from "#paraglide/messages/community_machines_pair_preparing_command"
 import {
-  community_machines_pair_preparing_command_aria,
-} from "#paraglide/messages/community_machines_pair_preparing_command_aria"
-import {
   community_machines_pair_preparing_prompt,
 } from "#paraglide/messages/community_machines_pair_preparing_prompt"
-import {
-  community_machines_pair_preparing_prompt_aria,
-} from "#paraglide/messages/community_machines_pair_preparing_prompt_aria"
 import { community_machines_pair_prompt_label } from "#paraglide/messages/community_machines_pair_prompt_label"
 import { community_machines_pair_tab_agent } from "#paraglide/messages/community_machines_pair_tab_agent"
 import { community_machines_pair_tab_manual } from "#paraglide/messages/community_machines_pair_tab_manual"
@@ -61,12 +55,8 @@ import {
 import {
   community_machines_pair_terminal_key_type,
 } from "#paraglide/messages/community_machines_pair_terminal_key_type"
-import {
-  community_machines_pair_terminal_linux_label,
-} from "#paraglide/messages/community_machines_pair_terminal_linux_label"
-import {
-  community_machines_pair_terminal_macos_label,
-} from "#paraglide/messages/community_machines_pair_terminal_macos_label"
+import { download_platform_linux } from "#paraglide/messages/download_platform_linux"
+import { download_platform_macos } from "#paraglide/messages/download_platform_macos"
 import {
   community_machines_pair_terminal_powershell_app,
 } from "#paraglide/messages/community_machines_pair_terminal_powershell_app"
@@ -80,9 +70,7 @@ import {
 import {
   community_machines_pair_terminal_type_comma,
 } from "#paraglide/messages/community_machines_pair_terminal_type_comma"
-import {
-  community_machines_pair_terminal_windows_label,
-} from "#paraglide/messages/community_machines_pair_terminal_windows_label"
+import { download_platform_windows } from "#paraglide/messages/download_platform_windows"
 import { PresenceStatus } from "../presence-status"
 import { useCreateAtom } from "@tanstack/react-store";
 import { useMutation } from "@tanstack/react-query"
@@ -478,7 +466,7 @@ export function PairMachineSheet({
               <SkeletonGroup
                 role="status"
                 aria-busy="true"
-                aria-label={community_machines_pair_preparing_prompt_aria()}
+                aria-label={community_machines_pair_preparing_prompt()}
                 data-slot="pair-prompt-skeleton"
                 className="flex flex-col gap-2.5 rounded-lg border bg-muted/30 p-3"
               >
@@ -767,7 +755,7 @@ function Step1({
         <SkeletonGroup
           role="status"
           aria-busy="true"
-          aria-label={community_machines_pair_preparing_command_aria()}
+          aria-label={community_machines_pair_preparing_command()}
           data-slot="pair-command-skeleton"
           className="flex items-center gap-2 rounded-lg border bg-muted/30 p-3"
         >
@@ -851,7 +839,7 @@ function Step1({
               <ul className="space-y-1 pl-4 list-disc text-xs leading-relaxed text-muted-foreground">
                 <li>
                   <span className="font-medium text-foreground">
-                    {community_machines_pair_terminal_macos_label()}
+                    {`${download_platform_macos()}:`}
                   </span>{" "}
                   {community_machines_pair_terminal_press()}{" "}
                   <kbd className="font-mono text-xs">⌘ + Space</kbd>
@@ -861,7 +849,7 @@ function Step1({
                 </li>
                 <li>
                   <span className="font-medium text-foreground">
-                    {community_machines_pair_terminal_windows_label()}
+                    {`${download_platform_windows()}:`}
                   </span>{" "}
                   {community_machines_pair_terminal_press_the()}{" "}
                   <kbd className="font-mono text-xs">Win</kbd>{" "}
@@ -875,7 +863,7 @@ function Step1({
                 </li>
                 <li>
                   <span className="font-medium text-foreground">
-                    {community_machines_pair_terminal_linux_label()}
+                    {`${download_platform_linux()}:`}
                   </span>{" "}
                   {community_machines_pair_terminal_press()}{" "}
                   <kbd className="font-mono text-xs">Ctrl + Alt + T</kbd>.

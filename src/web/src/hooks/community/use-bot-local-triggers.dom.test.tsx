@@ -149,7 +149,7 @@ describe("useBotLocalTriggers", () => {
   it("recovers serverCodes, clears stale offline error on reconnect, and stops error polls", async () => {
     const offline = renderTriggers(false)
     expect(offline.result.current.machineOffline).toBe(true)
-    expect(offline.result.current.unavailable).toBe("This computer is offline. Reconnect to view local triggers.")
+    expect(offline.result.current.unavailable).toBe("This machine is offline. Reconnect to view local triggers.")
     expect(await offline.result.current.reload()).toBe(false)
     expect(await offline.result.current.runNow("lt_build_1")).toBe(false)
 
@@ -161,11 +161,11 @@ describe("useBotLocalTriggers", () => {
     expect(extractLocalTriggerErrorCode(null)).toBeUndefined()
 
     const listCases: Array<[unknown, "unavailable" | "error", string]> = [
-      [upgradeErr, "unavailable", "Update Alook on this computer to view local triggers."],
+      [upgradeErr, "unavailable", "Update Alook on this machine to view local triggers."],
       [
         classifiedApiError(504, "LOCAL_TRIGGERS_TIMEOUT"),
         "error",
-        "Your computer took too long to respond. Reload to try again.",
+        "Your machine took too long to respond. Reload to try again.",
       ],
       [new Error("boom"), "error", "Couldn't load local triggers. Reload to try again."],
     ]

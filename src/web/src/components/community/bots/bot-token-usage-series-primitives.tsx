@@ -8,7 +8,7 @@ import { community_bots_token_usage_est_value } from "#paraglide/messages/commun
 import {
   community_bots_token_usage_no_agent_time,
 } from "#paraglide/messages/community_bots_token_usage_no_agent_time"
-import { community_bots_token_usage_no_day_usage } from "#paraglide/messages/community_bots_token_usage_no_day_usage"
+import { community_bots_quota_no_usage_day } from "#paraglide/messages/community_bots_quota_no_usage_day"
 import { community_bots_token_usage_no_usage } from "#paraglide/messages/community_bots_token_usage_no_usage"
 import { home_demo_today } from "#paraglide/messages/home_demo_today"
 import { tools_cost_usage_col_tokens } from "#paraglide/messages/tools_cost_usage_col_tokens"
@@ -122,7 +122,7 @@ export function TokenMixShareBar({
       <div className="flex min-h-8 flex-col justify-center gap-2">
         <div aria-hidden className="h-1.5 w-full rounded-full bg-muted/60" />
         <span className="text-xs text-muted-foreground">
-          {community_bots_token_usage_no_day_usage()}
+          {community_bots_quota_no_usage_day()}
         </span>
       </div>
     )

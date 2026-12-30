@@ -9,7 +9,7 @@ describe("ContactPage", () => {
     const mainHtml = html.match(/<main[\s\S]*<\/main>/)?.[0] ?? ""
 
     expect(mainHtml).toContain("Contact")
-    expect(mainHtml).toContain("Let’s ")
+    expect(mainHtml).toContain("Let&#x27;s ")
     expect(mainHtml).toContain("talk")
     expect(mainHtml).toContain("Gus")
     expect(mainHtml).toContain("Builder &amp; Founder of Alook")

@@ -10,7 +10,6 @@ import { community_billing_current_period_ends } from "#paraglide/messages/commu
 import { community_billing_keep_current_plan } from "#paraglide/messages/community_billing_keep_current_plan"
 import { community_billing_loading_aria } from "#paraglide/messages/community_billing_loading_aria"
 import { community_billing_loading_plans } from "#paraglide/messages/community_billing_loading_plans"
-import { community_billing_loading_plans_aria } from "#paraglide/messages/community_billing_loading_plans_aria"
 import { community_billing_manage } from "#paraglide/messages/community_billing_manage"
 import { community_billing_offer_stub_bots } from "#paraglide/messages/community_billing_offer_stub_bots"
 import { community_billing_past_due_notice } from "#paraglide/messages/community_billing_past_due_notice"
@@ -209,7 +208,7 @@ export function BillingContent({ billing }: { billing: BillingController }) {
       <SkeletonGroup
         role="status"
         aria-busy="true"
-        aria-label={community_billing_loading_plans_aria()}
+        aria-label={community_billing_loading_plans()}
         data-slot="billing-plans-skeleton"
         className="flex flex-col gap-4"
       >

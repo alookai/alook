@@ -582,12 +582,12 @@ describe("ThreadChannelSurface ownership", () => {
       kind: null,
       onOpenThread: props.onOpenChild,
     }))
-    const pinnedDialog = renderer!.getByRole("dialog", { name: "Pinned Messages" })
+    const pinnedDialog = renderer!.getByRole("dialog", { name: "Pinned messages" })
     expect(pinnedDialog).toBeVisible()
     expect(pinnedDialog).toHaveTextContent("Pinned note")
     fireEvent.click(renderer!.getByRole("button", { name: "Jump" }))
     expect(mocks.jumpToSeq).toHaveBeenCalledWith(4)
-    expect(renderer!.queryByRole("dialog", { name: "Pinned Messages" })).toBeNull()
+    expect(renderer!.queryByRole("dialog", { name: "Pinned messages" })).toBeNull()
     const contextProps = mockedMessageContextSheet.mock.calls.at(-1)![0]
     expect(contextProps).toEqual(expect.objectContaining({
       open: true,

@@ -302,7 +302,7 @@ describe("ShellFrameView", () => {
     const target: CommunityCheckpointPlan = { ...committedCheckpoint("/c/me/friends", "list"), main: { kind: "module-route", href: "/c/me/friends", module: "friends" } }
     const view = render(createElement(ShellFrameView, { ...common, checkpoint: root }))
     expect(view.container.querySelector('[data-slot="community-shell-root"]')).toBeNull()
-    expect(view.container.querySelector('[aria-label="Loading community"][aria-busy="true"]')).not.toBeNull()
+    expect(view.container.querySelector('[aria-label="Loading Alook"][aria-busy="true"]')).not.toBeNull()
     expect(view.container.querySelector('[data-server-rail], [data-user-bar], [data-shell-overlays]')).toBeNull()
     expect(view.container.querySelector('[data-module-target="/c"]')).not.toBeNull()
     view.rerender(createElement(ShellFrameView, { ...common, breakpoint: "desktop", checkpoint: target, routeCommitted: false }))

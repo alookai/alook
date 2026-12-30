@@ -1466,7 +1466,7 @@ describe("BotWebhooksSheet", () => {
     expect(await view.findByTestId(tid.botLocalTriggerPanel)).toBeInTheDocument()
     expect(
       view.getByText(
-        "Watch local files, logs, or tools on your computer and wake Maia only on matches.",
+        "Watch local files, logs, or tools on your machine and wake Maia on matches.",
       ),
     ).toBeInTheDocument()
 
@@ -1485,7 +1485,7 @@ describe("BotWebhooksSheet", () => {
       expect.objectContaining({
         botId: "bot_1",
         content: "Help me add a local trigger.",
-        errorMessage: "Couldn’t open chat with this bot. Try again.",
+        errorMessage: "Couldn't open chat with this bot. Try again.",
       }),
     )
     expect(onOpenChange).toHaveBeenCalledWith(false)
