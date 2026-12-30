@@ -885,4 +885,299 @@ describe("ScrollArea", () => {
     expect(rootB).toHaveAttribute("data-overflow-y-start")
     view.unmount()
   })
+
+  it("subtracts vertical and horizontal track padding and border from thumb geometry, drag travel, and track clicks", async () => {
+    const view = render(
+      <ScrollAreaRoot className="h-50 w-50">
+        <ScrollAreaViewport data-testid="padded-viewport">
+          <ScrollAreaContent>
+            <div>Overflowing content</div>
+          </ScrollAreaContent>
+        </ScrollAreaViewport>
+        <ScrollBar keepMounted orientation="vertical" className="py-2" />
+        <ScrollBar keepMounted orientation="horizontal" />
+      </ScrollAreaRoot>,
+    )
+
+    const viewport = view.getByTestId("padded-viewport")
+    defineViewportSize(viewport, {
+      clientHeight: 200,
+      scrollHeight: 1000,
+      clientWidth: 200,
+      scrollWidth: 1000,
+    })
+
+    const vBar = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-scrollbar"][data-orientation="vertical"]')!
+    const vThumb = vBar.querySelector<HTMLElement>('[data-slot="scroll-area-thumb"]')!
+    const hBar = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-scrollbar"][data-orientation="horizontal"]')!
+    const hThumb = hBar.querySelector<HTMLElement>('[data-slot="scroll-area-thumb"]')!
+
+    // Vertical: 200px outer track, asymmetric padding (3px top, 9px bottom) + border (1px top, 2px bottom) = 15px inset -> 185px inner track.
+    // Horizontal: 200px outer track, padding (2px left, 2px right) + border (1px left, 3px right) = 8px inset -> 192px inner track.
+    vBar.style.paddingTop = "3px"
+    vBar.style.paddingBottom = "9px"
+    vBar.style.borderTopWidth = "1px"
+    vBar.style.borderBottomWidth = "2px"
+    hBar.style.paddingLeft = "2px"
+    hBar.style.paddingRight = "2px"
+    hBar.style.borderLeftWidth = "1px"
+    hBar.style.borderRightWidth = "3px"
+
+    Object.defineProperty(vBar, "offsetHeight", { configurable: true, value: 200 })
+    Object.defineProperty(hBar, "offsetWidth", { configurable: true, value: 200 })
+    vBar.getBoundingClientRect = () => ({
+      top: 10,
+      bottom: 210,
+      left: 0,
+      right: 10,
+      height: 200,
+      width: 10,
+      x: 0,
+      y: 10,
+      toJSON: () => ({}),
+    })
+    hBar.getBoundingClientRect = () => ({
+      top: 200,
+      bottom: 210,
+      left: 20,
+      right: 220,
+      height: 10,
+      width: 200,
+      x: 20,
+      y: 200,
+      toJSON: () => ({}),
+    })
+
+    // Scroll to bottom-right maxScroll (800, 800):
+    // Vertical innerTrack = 185, thumbHeight = round(200/1000 * 185) = 37, maxThumbOffsetY = 185 - 37 = 148.
+    // Horizontal innerTrack = 192, thumbWidth = round(200/1000 * 192) = 38, maxThumbOffsetX = 192 - 38 = 154.
+    await act(async () => {
+      viewport.scrollTop = 800
+      viewport.scrollLeft = 800
+      fireEvent.scroll(viewport)
+      await Promise.resolve()
+    })
+    expect(vThumb.style.height).toBe("37px")
+    expect(vThumb.style.transform).toBe("translate3d(0,148px,0)")
+    expect(hThumb.style.width).toBe("38px")
+    expect(hThumb.style.transform).toBe("translate3d(154px,0,0)")
+
+    Object.defineProperty(vThumb, "offsetHeight", { configurable: true, value: 37 })
+    Object.defineProperty(hThumb, "offsetWidth", { configurable: true, value: 38 })
+    vThumb.setPointerCapture = vi.fn()
+    vThumb.releasePointerCapture = vi.fn()
+    vThumb.hasPointerCapture = vi.fn(() => true)
+    hThumb.setPointerCapture = vi.fn()
+    hThumb.releasePointerCapture = vi.fn()
+    hThumb.hasPointerCapture = vi.fn(() => true)
+
+    // Drag vertical thumb from top (0) by exact maxThumbOffset (148px) -> reaches exact maxScroll (800).
+    viewport.scrollTop = 0
+    await act(async () => {
+      fireEvent.pointerDown(vThumb, { button: 0, pointerId: 1, clientY: 20 })
+      fireEvent.pointerMove(vThumb, { pointerId: 1, buttons: 1, clientY: 168 })
+      fireEvent.pointerUp(vThumb, { pointerId: 1 })
+    })
+    expect(viewport.scrollTop).toBe(800)
+    expect(vThumb.style.transform).toBe("translate3d(0,148px,0)")
+
+    // Drag horizontal thumb from left (0) by exact maxThumbOffset (154px) -> reaches exact maxScroll (800).
+    viewport.scrollLeft = 0
+    await act(async () => {
+      fireEvent.pointerDown(hThumb, { button: 0, pointerId: 2, clientX: 30 })
+      fireEvent.pointerMove(hThumb, { pointerId: 2, buttons: 1, clientX: 184 })
+      fireEvent.pointerUp(hThumb, { pointerId: 2 })
+    })
+    expect(viewport.scrollLeft).toBe(800)
+    expect(hThumb.style.transform).toBe("translate3d(154px,0,0)")
+
+    // Track pointerdown accounts for insetStart (4px vertical, 3px horizontal) and insetEnd (11px vertical, 5px horizontal).
+    // Vertical start center = rect.top(10) + insetStart(4) + thumb/2(18.5) = 32.5 -> ratio 0.
+    // Vertical mid center = 32.5 + 148 / 2 = 106.5 -> ratio 0.5 -> scrollTop 400.
+    // Vertical end center = rect.bottom(210) - insetEnd(11) - thumb/2(18.5) = 180.5 -> ratio 1 -> scrollTop 800.
+    await act(async () => {
+      fireEvent.pointerDown(vBar, { button: 0, clientY: 32.5 })
+    })
+    expect(viewport.scrollTop).toBe(0)
+    await act(async () => {
+      fireEvent.pointerDown(vBar, { button: 0, clientY: 106.5 })
+    })
+    expect(viewport.scrollTop).toBe(400)
+    await act(async () => {
+      fireEvent.pointerDown(vBar, { button: 0, clientY: 180.5 })
+    })
+    expect(viewport.scrollTop).toBe(800)
+
+    // Horizontal start center = rect.left(20) + insetStart(3) + thumb/2(19) = 42 -> ratio 0.
+    // Horizontal mid center = 42 + 154 / 2 = 119 -> ratio 0.5 -> scrollLeft 400.
+    // Horizontal end center = rect.right(220) - insetEnd(5) - thumb/2(19) = 196 -> ratio 1 -> scrollLeft 800.
+    await act(async () => {
+      fireEvent.pointerDown(hBar, { button: 0, clientX: 42 })
+    })
+    expect(viewport.scrollLeft).toBe(0)
+    await act(async () => {
+      fireEvent.pointerDown(hBar, { button: 0, clientX: 119 })
+    })
+    expect(viewport.scrollLeft).toBe(400)
+    await act(async () => {
+      fireEvent.pointerDown(hBar, { button: 0, clientX: 196 })
+    })
+    expect(viewport.scrollLeft).toBe(800)
+  })
+
+  it("caches track insets with zero getComputedStyle calls on warm scrolls and drag moves, and invalidates on resize", async () => {
+    const tracker = installResizeObserverTracker()
+    const view = render(
+      <ScrollAreaRoot className="h-50 w-40">
+        <ScrollAreaViewport data-testid="cache-inset-viewport">
+          <ScrollAreaContent>
+            <div>Scrollable content</div>
+          </ScrollAreaContent>
+        </ScrollAreaViewport>
+        <ScrollBar orientation="vertical" className="py-2" />
+      </ScrollAreaRoot>,
+    )
+
+    const viewport = view.getByTestId("cache-inset-viewport")
+    defineViewportSize(viewport, { clientHeight: 200, scrollHeight: 1000 })
+
+    const vpObs = tracker.forTarget(viewport)!
+    await act(async () => {
+      vpObs.callback([], {} as ResizeObserver)
+    })
+    await flushFrame()
+
+    const vBar = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-scrollbar"]')!
+    const vThumb = vBar.querySelector<HTMLElement>('[data-slot="scroll-area-thumb"]')!
+    expect(vBar).not.toBeNull()
+
+    vBar.style.paddingTop = "8px"
+    vBar.style.paddingBottom = "8px"
+    Object.defineProperty(vBar, "offsetHeight", { configurable: true, value: 200 })
+
+    const computedStyleSpy = vi.spyOn(window, "getComputedStyle")
+
+    // First scroll after scrollbar mount reads computed style once and caches inner track height (200 - 16 = 184).
+    await act(async () => {
+      viewport.scrollTop = 800
+      fireEvent.scroll(viewport)
+    })
+    await flushFrame()
+    expect(computedStyleSpy).toHaveBeenCalledTimes(1)
+    expect(vThumb.style.height).toBe("37px")
+    expect(vThumb.style.transform).toBe("translate3d(0,147px,0)")
+
+    // Subsequent warm scrolls perform zero getComputedStyle reads.
+    computedStyleSpy.mockClear()
+    await act(async () => {
+      viewport.scrollTop = 400
+      fireEvent.scroll(viewport)
+    })
+    await flushFrame()
+    await act(async () => {
+      viewport.scrollTop = 200
+      fireEvent.scroll(viewport)
+    })
+    await flushFrame()
+    expect(computedStyleSpy).not.toHaveBeenCalled()
+
+    // Thumb pointermove dragging performs zero getComputedStyle reads.
+    Object.defineProperty(vThumb, "offsetHeight", { configurable: true, value: 37 })
+    vThumb.setPointerCapture = vi.fn()
+    vThumb.releasePointerCapture = vi.fn()
+    vThumb.hasPointerCapture = vi.fn(() => true)
+    await act(async () => {
+      fireEvent.pointerDown(vThumb, { button: 0, pointerId: 3, clientY: 50 })
+    })
+    computedStyleSpy.mockClear()
+    await act(async () => {
+      fireEvent.pointerMove(vThumb, { pointerId: 3, buttons: 1, clientY: 80 })
+      fireEvent.pointerMove(vThumb, { pointerId: 3, buttons: 1, clientY: 110 })
+      fireEvent.pointerUp(vThumb, { pointerId: 3 })
+    })
+    expect(computedStyleSpy).not.toHaveBeenCalled()
+
+    // Scrollbar ResizeObserver invalidates cached insets and picks up updated padding.
+    vBar.style.paddingTop = "2px"
+    vBar.style.paddingBottom = "2px"
+    computedStyleSpy.mockClear()
+    const barObs = tracker.forTarget(vBar)!
+    await act(async () => {
+      barObs.callback([], {} as ResizeObserver)
+    })
+    await flushIdleResize()
+    expect(computedStyleSpy).toHaveBeenCalledTimes(1)
+    // Inner track is now 200 - 4 = 196 -> thumbHeight = round(200/1000 * 196) = 39.
+    expect(vThumb.style.height).toBe("39px")
+  })
+
+  it("handles NaN/empty styles, padding exceeding track size, and tracks shorter than the minimum thumb size", async () => {
+    const view = render(
+      <ScrollAreaRoot className="h-50 w-40">
+        <ScrollAreaViewport data-testid="edge-viewport">
+          <ScrollAreaContent>
+            <div>Tall content</div>
+          </ScrollAreaContent>
+        </ScrollAreaViewport>
+        <ScrollBar keepMounted orientation="vertical" />
+      </ScrollAreaRoot>,
+    )
+
+    const viewport = view.getByTestId("edge-viewport")
+    defineViewportSize(viewport, { clientHeight: 200, scrollHeight: 1000 })
+    const vBar = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-scrollbar"]')!
+    const vThumb = vBar.querySelector<HTMLElement>('[data-slot="scroll-area-thumb"]')!
+
+    // (a) Non-numeric / empty computed style values safely fall back to 0.
+    let fakeStyle: Record<string, string> = {
+      paddingTop: "",
+      paddingBottom: "auto",
+      borderTopWidth: "NaN",
+      borderBottomWidth: "",
+    }
+    vi.spyOn(window, "getComputedStyle").mockImplementation(() => fakeStyle as unknown as CSSStyleDeclaration)
+    Object.defineProperty(vBar, "offsetHeight", { configurable: true, value: 200 })
+
+    await act(async () => {
+      viewport.scrollTop = 800
+      fireEvent.scroll(viewport)
+      await Promise.resolve()
+    })
+    expect(vThumb.style.height).toBe("40px")
+    expect(vThumb.style.transform).toBe("translate3d(0,160px,0)")
+
+    // (b) Track shorter than MIN_THUMB_SIZE_PX (24px outer - 16px padding = 8px inner) clamps thumb to 8px with 0px offset.
+    Object.defineProperty(vBar, "offsetHeight", { configurable: true, value: 24 })
+    fakeStyle = {
+      paddingTop: "8px",
+      paddingBottom: "8px",
+      borderTopWidth: "0px",
+      borderBottomWidth: "0px",
+    }
+    await act(async () => {
+      viewport.scrollTop = 800
+      fireEvent.scroll(viewport)
+      await Promise.resolve()
+    })
+    expect(vThumb.style.height).toBe("8px")
+    expect(vThumb.style.transform).toBe("translate3d(0,0px,0)")
+
+    // (c) Padding exceeding track height clamps inner track to 0 without negative height or NaN.
+    Object.defineProperty(vBar, "offsetHeight", { configurable: true, value: 12 })
+    fakeStyle = {
+      paddingTop: "10px",
+      paddingBottom: "10px",
+      borderTopWidth: "0px",
+      borderBottomWidth: "0px",
+    }
+    vThumb.style.height = ""
+    vThumb.style.transform = ""
+    await act(async () => {
+      viewport.scrollTop = 800
+      fireEvent.scroll(viewport)
+      await Promise.resolve()
+    })
+    expect(vThumb.style.height).toBe("")
+    expect(vThumb.style.transform).toBe("")
+  })
 })
