@@ -12,6 +12,14 @@ import {
   type PartnerThemeTokenKey,
 } from "../../src/shared/src/community/partner-theme-pack"
 import {
+  buildNerdconfConfig,
+  buildNerdconfSlotSvgs,
+  NERDCONF_PACK_ID,
+  NERDCONF_PACK_META,
+  NERDCONF_STORYBOOK_ASSET_KEYS,
+  type NerdconfSlotAssetKeys,
+} from "./nerdconf-pack"
+import {
   buildThemePackUpsertSql,
   buildWranglerPublishCommands,
   hashThemePackAsset,
@@ -33,6 +41,12 @@ export const LEGACY_PARTNER_PACK_IDS = [
   "sf-build-night",
 ] as const
 export type LegacyPartnerPackId = (typeof LEGACY_PARTNER_PACK_IDS)[number]
+
+export const PARTNER_SEED_PACK_IDS = [
+  ...LEGACY_PARTNER_PACK_IDS,
+  NERDCONF_PACK_ID,
+] as const
+export type PartnerSeedPackId = (typeof PARTNER_SEED_PACK_IDS)[number]
 
 interface LegacyPackMeta {
   readonly id: LegacyPartnerPackId
@@ -257,11 +271,73 @@ function renderSlotSvgs(Component: RenderableBackdrop): { ambient: string | null
 }
 
 export interface ExportedLegacyPartnerPack {
-  readonly id: LegacyPartnerPackId
+  readonly id: PartnerSeedPackId
   readonly bundle: ValidatedThemePackPublishBundle
   readonly assets: PreparedThemePackAsset[]
   readonly sql: string
   readonly commands: WranglerPublishCommand[]
+}
+
+export async function renderNerdconfStorybookAssets(
+  publicAssetsRootDir: string,
+): Promise<readonly string[]> {
+  const nerdconfDir = join(publicAssetsRootDir, NERDCONF_PACK_ID)
+  mkdirSync(nerdconfDir, { recursive: true })
+  return Promise.all(
+    buildNerdconfSlotSvgs().map(async (item) => {
+      const assetKey = NERDCONF_STORYBOOK_ASSET_KEYS[item.key]
+      const fileName = assetKey.slice(NERDCONF_PACK_ID.length + 1)
+      const bytes = await rasterizeSvg2x(item.svg, "webp")
+      const outPath = join(nerdconfDir, fileName)
+      writeFileSync(outPath, bytes)
+      return outPath
+    }),
+  )
+}
+
+async function exportNerdconfPartnerPack(options: {
+  readonly outDir: string
+  readonly format: "webp" | "png"
+  readonly remote: boolean
+  readonly d1Database: string
+  readonly r2Bucket: string
+  readonly now: string
+}): Promise<ExportedLegacyPartnerPack> {
+  const packDir = join(options.outDir, NERDCONF_PACK_ID)
+  mkdirSync(packDir, { recursive: true })
+  const keyMap: Partial<Record<keyof NerdconfSlotAssetKeys, string>> = {}
+  const assets = await Promise.all(
+    buildNerdconfSlotSvgs().map(async (item) => {
+      const bytes = await rasterizeSvg2x(item.svg, options.format)
+      const hashed = hashThemePackAsset(NERDCONF_PACK_ID, options.format, bytes)
+      const filePath = join(packDir, `${item.fileName}.${options.format}`)
+      writeFileSync(filePath, bytes)
+      keyMap[item.key] = hashed.assetKey
+      return { filePath, ...hashed }
+    }),
+  )
+
+  const bundle = validateThemePackPublishBundle({
+    id: NERDCONF_PACK_META.id,
+    label: NERDCONF_PACK_META.label,
+    description: NERDCONF_PACK_META.description,
+    status: "active",
+    sortOrder: NERDCONF_PACK_META.sortOrder,
+    eligibleServerIds: null,
+    now: options.now,
+    config: buildNerdconfConfig(keyMap as NerdconfSlotAssetKeys),
+  })
+  const sql = buildThemePackUpsertSql(bundle)
+  const packSqlPath = join(packDir, `${NERDCONF_PACK_ID}.sql`)
+  writeFileSync(packSqlPath, `${sql}\n`, "utf8")
+  const commands = buildWranglerPublishCommands({
+    d1Database: options.d1Database,
+    r2Bucket: options.r2Bucket,
+    sqlFilePath: packSqlPath,
+    assets,
+    remote: options.remote,
+  })
+  return { id: NERDCONF_PACK_ID, bundle, assets, sql, commands }
 }
 
 export async function exportLegacyPartnerPacks(options: {
@@ -360,6 +436,17 @@ export async function exportLegacyPartnerPacks(options: {
     })
     packs.push({ id: packId, bundle, assets, sql, commands })
   }
+
+  packs.push(
+    await exportNerdconfPartnerPack({
+      outDir: options.outDir,
+      format,
+      remote,
+      d1Database,
+      r2Bucket,
+      now,
+    }),
+  )
 
   const combinedSql = packs.map((p) => p.sql).join("\n\n")
   const sqlFilePath = join(options.outDir, "seed-legacy-partners.sql")

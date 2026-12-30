@@ -1,4 +1,8 @@
 import type { PartnerThemeCatalogEntry } from "@alook/shared/partner-theme-pack"
+import {
+  NERDCONF_STORYBOOK_ASSET_KEYS,
+  buildNerdconfCatalogEntry,
+} from "../../../../scripts/theme-packs/nerdconf-pack"
 import { DEMO_MESSAGES } from "@/components/home/landing-interactive-shell-data"
 import type { Msg, RenderMsg } from "@/lib/community/models/message"
 import type { Category } from "@/lib/community/models/navigation"
@@ -169,6 +173,30 @@ export const TOKYO_AI_CATEGORIES: Category[] = [
     channels: [
       { id: "tokyo-evals", name: "agent-evals", type: "text", active: false, unread: true },
       { id: "tokyo-infra", name: "inference-ops", type: "text", active: false, unread: false },
+    ],
+  },
+]
+
+export const NERDCONF_DB_PARTNER_PACK: PartnerThemeCatalogEntry = buildNerdconfCatalogEntry(
+  NERDCONF_STORYBOOK_ASSET_KEYS,
+)
+
+export const NERDCONF_CATEGORIES: Category[] = [
+  {
+    id: "nerdconf-main",
+    name: "NERDCONF",
+    channels: [
+      { id: "demo-general", name: "general", type: "text", active: true, unread: false },
+      { id: "nerdconf-builds", name: "ship-builds", type: "forum", active: false, unread: true, unarchivedPostCount: 14 },
+      { id: "nerdconf-stage", name: "demo-stage", type: "text", active: false, unread: false },
+    ],
+  },
+  {
+    id: "nerdconf-tracks",
+    name: "Hackathon",
+    channels: [
+      { id: "nerdconf-sponsors", name: "sponsor-challenges", type: "text", active: false, unread: true },
+      { id: "nerdconf-office", name: "office-hours", type: "text", active: false, unread: false },
     ],
   },
 ]

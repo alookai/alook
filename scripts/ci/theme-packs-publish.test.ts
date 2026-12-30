@@ -4,12 +4,20 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   MAX_PARTNER_THEME_CONFIG_JSON_BYTES,
+  MAX_PARTNER_THEME_DECORATION_OPACITY,
+  parsePartnerThemeCatalogEntry,
   verifyRasterAssetMagicBytes,
 } from "../../src/shared/src/community/partner-theme-pack"
 import {
-  LEGACY_PARTNER_PACK_IDS,
+  PARTNER_SEED_PACK_IDS,
   exportLegacyPartnerPacks,
+  renderNerdconfStorybookAssets,
 } from "../theme-packs/export-legacy-partners"
+import {
+  NERDCONF_STORYBOOK_ASSET_KEYS,
+  buildNerdconfCatalogEntry,
+  buildNerdconfSlotSvgs,
+} from "../theme-packs/nerdconf-pack"
 import {
   MAX_PARTNER_THEME_ASSET_BYTES,
   buildThemePackUpsertSql,
@@ -207,7 +215,7 @@ describe("partner theme pack publish CLI helpers", () => {
     expect(executed).toHaveLength(2)
   })
 
-  it("exports all 3 legacy partner packs to 2x transparent webp assets and validated D1 seed SQL", async () => {
+  it("exports all 4 partner packs (including nerdconf) to 2x transparent webp assets and validated D1 seed SQL", async () => {
     const outDir = mkdtempSync(join(tmpdir(), "legacy-partner-export-"))
     tempDirs.push(outDir)
 
@@ -218,7 +226,13 @@ describe("partner theme pack publish CLI helpers", () => {
       now: "2026-12-30T12:00:00.000Z",
     })
 
-    expect(result.packs.map((p) => p.id)).toEqual([...LEGACY_PARTNER_PACK_IDS])
+    expect(result.packs.map((p) => p.id)).toEqual([...PARTNER_SEED_PACK_IDS])
+    expect(result.packs.map((p) => p.id)).toEqual([
+      "ai-builders",
+      "ai-agents-berlin",
+      "sf-build-night",
+      "nerdconf",
+    ])
     expect(existsSync(result.sqlFilePath)).toBe(true)
     expect(result.combinedSql).toContain("INSERT INTO partner_theme_packs")
 
@@ -237,5 +251,52 @@ describe("partner theme pack publish CLI helpers", () => {
         expect(cmd.env.BROWSER).toBe("false")
       }
     }
+
+    const nerdconf = result.packs.find((p) => p.id === "nerdconf")
+    expect(nerdconf).toBeDefined()
+    expect(nerdconf!.bundle.label).toBe("NERDCONF")
+    expect(nerdconf!.assets.length).toBe(12)
+    const parsed = parsePartnerThemeCatalogEntry({
+      id: nerdconf!.bundle.id,
+      label: nerdconf!.bundle.label,
+      description: nerdconf!.bundle.description,
+      status: nerdconf!.bundle.status,
+      sortOrder: nerdconf!.bundle.sortOrder,
+      schemaVersion: 1,
+      version: 1,
+      updatedAt: nerdconf!.bundle.now,
+      config: JSON.parse(nerdconf!.bundle.configJson),
+    })
+    expect(parsed.success).toBe(true)
+    if (parsed.success) {
+      expect(parsed.data.config.tokens.light["--muted"]).toBe("#e0ece0")
+      expect(parsed.data.config.tokens.dark["--muted"]).toBe("#191f19")
+      for (const slot of ["conversation", "sidebar", "invite"] as const) {
+        const dec = parsed.data.config.decoration?.[slot]
+        expect(dec?.type).toBe("r2-image")
+        if (dec?.type === "r2-image") {
+          expect(dec.opacityLight).toBeLessThanOrEqual(MAX_PARTNER_THEME_DECORATION_OPACITY)
+          expect(dec.opacityDark).toBeLessThanOrEqual(MAX_PARTNER_THEME_DECORATION_OPACITY)
+          expect(dec.ambientAssetKeyLight).toMatch(/^nerdconf\/[a-f0-9]{16}\.webp$/)
+          expect(dec.ambientAssetKeyDark).toMatch(/^nerdconf\/[a-f0-9]{16}\.webp$/)
+        }
+      }
+    }
+
+    const previewDir = mkdtempSync(join(tmpdir(), "nerdconf-storybook-assets-"))
+    tempDirs.push(previewDir)
+    const rendered = await renderNerdconfStorybookAssets(previewDir)
+    expect(rendered).toHaveLength(12)
+    for (const filePath of rendered) {
+      expect(verifyRasterAssetMagicBytes("webp", new Uint8Array(readFileSync(filePath)))).toBe(true)
+    }
+    const previewEntry = buildNerdconfCatalogEntry(NERDCONF_STORYBOOK_ASSET_KEYS)
+    expect(parsePartnerThemeCatalogEntry(previewEntry).success).toBe(true)
+
+    const svgsByKey = new Map(buildNerdconfSlotSvgs().map((item) => [item.key, item.svg]))
+    expect(svgsByKey.get("sidebarMotifLight")).not.toContain("mini-ufo")
+    expect(svgsByKey.get("sidebarMotifDark")).not.toContain("mini-ufo")
+    expect(svgsByKey.get("conversationMotifLight")).toContain("mini-ufo")
+    expect(svgsByKey.get("conversationMotifDark")).toContain("mini-ufo")
   })
 })

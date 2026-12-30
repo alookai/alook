@@ -30,6 +30,8 @@ import terracottaPack from "@/lib/theme/packs/terracotta"
 import { createThemeScope, ThemeScopeProvider } from "@/lib/theme/theme-scope"
 import {
   FESTIVE_LIGHTS_CATEGORIES,
+  NERDCONF_CATEGORIES,
+  NERDCONF_DB_PARTNER_PACK,
   SAMPLE_DB_PARTNER_PACK,
   TOKYO_AI_CATEGORIES,
 } from "./server-themes-fixtures"
@@ -54,10 +56,14 @@ registerLoadedThemePack("festive-lights", festiveLightsPack)
 registerLoadedThemePack("ai-builders", aiBuildersPack)
 registerLoadedThemePack("ai-agents-berlin", aiAgentsBerlinPack)
 registerLoadedThemePack("sf-build-night", sfBuildNightPack)
-registerPartnerThemePacks([SAMPLE_DB_PARTNER_PACK])
+registerPartnerThemePacks([SAMPLE_DB_PARTNER_PACK, NERDCONF_DB_PARTNER_PACK])
 registerLoadedThemePack(SAMPLE_DB_PARTNER_PACK.id, {
   bodyClass: "",
   decorations: createDynamicPartnerDecorations(SAMPLE_DB_PARTNER_PACK),
+})
+registerLoadedThemePack(NERDCONF_DB_PARTNER_PACK.id, {
+  bodyClass: "",
+  decorations: createDynamicPartnerDecorations(NERDCONF_DB_PARTNER_PACK),
 })
 
 function ServerThemePickerStory({
@@ -666,6 +672,104 @@ export const PickerWithDbPartnerDark: Story = {
         "true",
       )
       await expect(canvas.getByRole("radio", { name: /^AI Agents Berlin$/i })).toBeVisible()
+    })
+  },
+}
+
+export const PickerWithNerdconfLight: Story = {
+  globals: { theme: "light" },
+  render: () => <ServerThemePickerStory initialTheme="nerdconf" serverName="NERDCONF" />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const seasonalToggle = await canvas.findByTestId(tid.serverThemeSeasonalToggle)
+    await userEvent.click(seasonalToggle)
+    await waitFor(async () => {
+      const partnerToggle = canvas.getByTestId(tid.serverThemePartnerToggle)
+      await expect(seasonalToggle).toHaveAttribute("aria-expanded", "true")
+      await expect(partnerToggle).toHaveAttribute("aria-expanded", "true")
+      await expect(canvas.getByRole("radio", { name: /^Festive Lights$/i })).toBeVisible()
+      await expect(canvas.getByRole("radio", { name: /^NERDCONF$/i })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      )
+      for (const label of ["AI Builders", "AI Agents Berlin", "SF Build Night"]) {
+        await expect(canvas.getByRole("radio", { name: new RegExp(`^${label}$`, "i") })).toBeVisible()
+      }
+    })
+  },
+}
+
+export const PickerWithNerdconfDark: Story = {
+  globals: { theme: "dark" },
+  render: () => <ServerThemePickerStory initialTheme="nerdconf" serverName="NERDCONF" />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const seasonalToggle = await canvas.findByTestId(tid.serverThemeSeasonalToggle)
+    await userEvent.click(seasonalToggle)
+    await waitFor(async () => {
+      const partnerToggle = canvas.getByTestId(tid.serverThemePartnerToggle)
+      await expect(seasonalToggle).toHaveAttribute("aria-expanded", "true")
+      await expect(partnerToggle).toHaveAttribute("aria-expanded", "true")
+      await expect(canvas.getByRole("radio", { name: /^Festive Lights$/i })).toBeVisible()
+      await expect(canvas.getByRole("radio", { name: /^NERDCONF$/i })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      )
+      for (const label of ["AI Builders", "AI Agents Berlin", "SF Build Night"]) {
+        await expect(canvas.getByRole("radio", { name: new RegExp(`^${label}$`, "i") })).toBeVisible()
+      }
+    })
+  },
+}
+
+export const NerdconfChatSplitLight: Story = {
+  globals: { theme: "light" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <SplitScreenStory
+      packId="nerdconf"
+      serverName="NERDCONF"
+      initial="NC"
+      categories={NERDCONF_CATEGORIES}
+      mode="light"
+      sidebarWidthPx={228}
+      secondaryChannel="demo-stage"
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    await waitFor(async () => {
+      await expect(
+        canvasElement.querySelector('[data-theme-decoration="nerdconf-sidebar"] img'),
+      ).not.toBeNull()
+      await expect(
+        canvasElement.querySelectorAll('[data-theme-decoration="nerdconf-conversation"] img').length,
+      ).toBeGreaterThanOrEqual(4)
+    })
+  },
+}
+
+export const NerdconfChatSplitDark: Story = {
+  globals: { theme: "dark" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <SplitScreenStory
+      packId="nerdconf"
+      serverName="NERDCONF"
+      initial="NC"
+      categories={NERDCONF_CATEGORIES}
+      mode="dark"
+      sidebarWidthPx={228}
+      secondaryChannel="demo-stage"
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    await waitFor(async () => {
+      await expect(
+        canvasElement.querySelector('[data-theme-decoration="nerdconf-sidebar"] img'),
+      ).not.toBeNull()
+      await expect(
+        canvasElement.querySelectorAll('[data-theme-decoration="nerdconf-conversation"] img').length,
+      ).toBeGreaterThanOrEqual(4)
     })
   },
 }
