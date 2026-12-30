@@ -623,7 +623,7 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
       'button[data-slot="memory-update-mute-button"]',
     ) as HTMLButtonElement | null
     expect(muteButton).not.toBeNull()
-    expect(muteButton?.textContent).toBe("Mute notifications")
+    expect(muteButton?.textContent).toBe("Mute")
 
     onParentClick.mockClear()
     fireEvent.click(muteButton!)

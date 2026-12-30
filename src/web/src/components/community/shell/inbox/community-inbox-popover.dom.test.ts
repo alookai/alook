@@ -2329,7 +2329,7 @@ describe("InboxPopover inline reply in Unreads", () => {
     const card = view.getByTestId(tid.inboxUnreadCard("dm-mem-mute"))
     const muteBtn = card.querySelector('button[data-slot="memory-update-mute-button"]') as HTMLButtonElement | null
     expect(muteBtn).not.toBeNull()
-    expect(muteBtn?.textContent).toBe("Mute notifications")
+    expect(muteBtn?.textContent).toBe("Mute")
 
     fireEvent.click(muteBtn!)
     expect(openUserSettings).toHaveBeenCalledExactlyOnceWith("notifications")

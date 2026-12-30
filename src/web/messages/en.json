@@ -1766,7 +1766,7 @@
   "community_messages_memes_send_aria": "Send meme",
   "community_messages_memes_upload": "Upload meme",
   "community_messages_memory_update_empty": "Memory updated.",
-  "community_messages_memory_update_mute_notifications": "Mute notifications",
+  "community_messages_memory_update_mute_notifications": "Mute",
   "community_messages_memory_update_notes": "Notes",
   "community_messages_memory_update_summary": "Memory · {detail}",
   "community_messages_memory_update_truncated": "Earlier lines shown; remaining changes were truncated.",
