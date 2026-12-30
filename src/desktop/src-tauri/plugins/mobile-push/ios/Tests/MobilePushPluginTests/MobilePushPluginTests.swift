@@ -797,4 +797,102 @@ final class MobilePushPluginTests: XCTestCase {
     migratedStore.saveActivation(route)
     XCTAssertEqual(migratedStore.peekActivation()?.deepLinkPath, "/c/channels/s1/ch_1?seq=42")
   }
+
+  func testHomeWidgetStorePersistsDedupesSeparatesEmptyFromSignedOutAndClears() {
+    let suite = "alook.test.widget.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    var reloads = 0
+    var nowMs: Int64 = 1_767_000_000_000
+    let store = AlookHomeWidgetStore(
+      defaults: defaults,
+      nowMs: { nowMs },
+      reloadHandler: { reloads += 1 }
+    )
+
+    // Initial state is signed out with default deep link.
+    XCTAssertNil(store.read())
+    XCTAssertEqual(alookHomeWidgetResolveDisplayMode(store.read()), .signedOut)
+    XCTAssertEqual(
+      alookHomeWidgetPrimaryDeepLink(.signedOut).absoluteString,
+      "ai.alook://live?path=/c/me/bots"
+    )
+
+    let activeState = AlookLiveStatusContentState(
+      version: 1,
+      revision: 3,
+      updatedAtMs: nowMs,
+      liveCount: 2,
+      tasksCount: 3,
+      needsYouCount: 1,
+      tasksGlyphState: "blocked_by_you",
+      phase: "active",
+      liveBots: [AlookLiveStatusBot(id: "b1", name: "Alli", avatarUrl: nil)],
+      items: [
+        AlookLiveStatusRow(
+          kind: "needs_you",
+          title: "Approve deploy",
+          subtitle: "Waiting on you",
+          deepLink: "/c/channels/srv_1/ch_9?seq=7",
+          accent: "amber",
+          updatedAtMs: nowMs
+        ),
+      ]
+    )
+
+    XCTAssertTrue(store.write(viewerUserId: "u1", state: activeState))
+    XCTAssertEqual(reloads, 1)
+    let mode = alookHomeWidgetResolveDisplayMode(store.read())
+    XCTAssertEqual(mode, .active(activeState))
+    let linkUrl = alookHomeWidgetPrimaryDeepLink(mode)
+    let components = URLComponents(url: linkUrl, resolvingAgainstBaseURL: false)
+    XCTAssertEqual(components?.scheme, "ai.alook")
+    XCTAssertEqual(components?.host, "live")
+    XCTAssertEqual(
+      components?.queryItems?.first(where: { $0.name == "path" })?.value,
+      "/c/channels/srv_1/ch_9?seq=7"
+    )
+    XCTAssertEqual(alookLiveStatusSanitizedSubtitle(activeState.items[0].subtitle), "")
+
+    // Duplicate exact state does not trigger redundant timeline reload.
+    XCTAssertFalse(store.write(viewerUserId: "u1", state: activeState))
+    XCTAssertEqual(reloads, 1)
+
+    // Stale lower revision for same viewer is ignored.
+    let staleState = AlookLiveStatusContentState(
+      version: 1, revision: 2, updatedAtMs: nowMs - 1000, liveCount: 1, tasksCount: 0,
+      needsYouCount: 0, tasksGlyphState: "idle", phase: "active", liveBots: [], items: []
+    )
+    XCTAssertFalse(store.write(viewerUserId: "u1", state: staleState))
+    XCTAssertEqual(reloads, 1)
+
+    // Signed-in empty (ended 0·0 with non-empty viewer) maps to .empty, NOT .signedOut.
+    nowMs += 5000
+    let emptyState = AlookLiveStatusContentState(
+      version: 1, revision: 4, updatedAtMs: nowMs, liveCount: 0, tasksCount: 0,
+      needsYouCount: 0, tasksGlyphState: "idle", phase: "ended", liveBots: [], items: []
+    )
+    XCTAssertTrue(store.write(viewerUserId: "u1", state: emptyState))
+    XCTAssertEqual(reloads, 2)
+    XCTAssertEqual(alookHomeWidgetResolveDisplayMode(store.read()), .empty)
+    XCTAssertEqual(
+      alookHomeWidgetPrimaryDeepLink(.empty).absoluteString,
+      "ai.alook://live?path=/c/me/bots"
+    )
+
+    // Sign-out wipes cached snapshot and reloads once.
+    XCTAssertTrue(store.clear())
+    XCTAssertEqual(reloads, 3)
+    XCTAssertNil(store.read())
+    XCTAssertEqual(alookHomeWidgetResolveDisplayMode(store.read()), .signedOut)
+    XCTAssertFalse(store.clear())
+    XCTAssertEqual(reloads, 3)
+
+    // Corrupt or oversized stored payload fails closed to nil (.signedOut).
+    defaults.set(Data("not-json".utf8), forKey: alookHomeWidgetDefaultsKey)
+    XCTAssertNil(store.read())
+    defaults.set(Data(repeating: 0x41, count: alookHomeWidgetMaxStoredBytes + 1), forKey: alookHomeWidgetDefaultsKey)
+    XCTAssertNil(store.read())
+  }
 }

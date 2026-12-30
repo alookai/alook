@@ -2,13 +2,15 @@ import ActivityKit
 import SwiftUI
 import WidgetKit
 
-private enum LivePalette {
+enum LivePalette {
   static let mascotOrange = Color(red: 1.0, green: 0.60, blue: 0.082)
   static let emerald = Color(red: 0.133, green: 0.773, blue: 0.369)
+  static let emeraldLightLed = Color(red: 0.082, green: 0.502, blue: 0.239)
   static let amber = Color(red: 0.984, green: 0.749, blue: 0.141)
+  static let amberLightLed = Color(red: 0.851, green: 0.467, blue: 0.024)
   static let amberTextLight = Color(red: 0.68, green: 0.38, blue: 0.02)
   static let lightCardBg = Color(red: 0.980, green: 0.965, blue: 0.933)
-  static let darkCardBg = Color(red: 0.067, green: 0.071, blue: 0.078)
+  static let darkCardBg = Color(red: 0.078, green: 0.086, blue: 0.102)
   static let avatarPalette: [Color] = [
     Color(red: 0.27, green: 0.68, blue: 0.66),
     Color(red: 0.54, green: 0.35, blue: 0.62),
@@ -72,14 +74,24 @@ struct DotMatrixLedView: View {
   let count: Int
   let isAttention: Bool
   let dotSize: CGFloat
+  var onDarkSurface: Bool = true
+  var isIdle: Bool = false
 
   var body: some View {
     let text = alookLiveStatusFormatCompactCount(count)
     let glyphs = text.compactMap { alookLiveStatusDotGlyphs[$0] }
     let step = dotSize + max(0.7, dotSize * 0.42)
     let glyphSpacing = max(1.4, dotSize * 0.9)
-    let litColor = isAttention ? LivePalette.amber : LivePalette.emerald
-    let unlitColor = Color.white.opacity(0.14)
+    let litColor: Color = {
+      if isIdle {
+        return onDarkSurface ? Color.white.opacity(0.28) : Color.black.opacity(0.26)
+      }
+      if isAttention {
+        return onDarkSurface ? LivePalette.amber : LivePalette.amberLightLed
+      }
+      return onDarkSurface ? LivePalette.emerald : LivePalette.emeraldLightLed
+    }()
+    let unlitColor = onDarkSurface ? Color.white.opacity(0.11) : Color.black.opacity(0.09)
     let totalCols = glyphs.reduce(0) { $0 + ($1.first?.count ?? 0) }
     let totalWidth = CGFloat(totalCols) * step + CGFloat(max(0, glyphs.count - 1)) * glyphSpacing
     let totalHeight = 7.0 * step
@@ -107,7 +119,41 @@ struct DotMatrixLedView: View {
   }
 }
 
-private struct LiveAvatarStackView: View {
+struct LiveAvatarChipsView: View {
+  let layout: AlookLiveAvatarSlotLayout
+  let onDarkSurface: Bool
+  var size: CGFloat = 18
+
+  var body: some View {
+    HStack(spacing: -5) {
+      ForEach(Array(layout.visibleBots.enumerated()), id: \.element.id) { index, bot in
+        let initial = String(bot.name.prefix(1)).uppercased()
+        ZStack {
+          Circle().fill(LivePalette.avatarColor(for: bot.id))
+          Text(initial)
+            .font(.system(size: max(8, size * 0.48), weight: .bold))
+            .foregroundStyle(.white)
+        }
+        .frame(width: size, height: size)
+        .overlay(Circle().stroke(LivePalette.emerald, lineWidth: 1.5))
+        .zIndex(Double(index))
+      }
+      if layout.overflowCount > 0 {
+        ZStack {
+          Circle().fill(onDarkSurface ? Color.white.opacity(0.16) : Color.black.opacity(0.08))
+          Text("+\(layout.overflowCount)")
+            .font(.system(size: max(7, size * 0.42), weight: .bold, design: .rounded))
+            .foregroundStyle(onDarkSurface ? Color.white : Color.primary)
+        }
+        .frame(width: size, height: size)
+        .overlay(Circle().stroke(LivePalette.emerald, lineWidth: 1.5))
+        .zIndex(Double(layout.visibleBots.count + 1))
+      }
+    }
+  }
+}
+
+struct LiveAvatarStackView: View {
   let state: AlookLiveStatusContentState
   let onDarkSurface: Bool
 
@@ -116,50 +162,31 @@ private struct LiveAvatarStackView: View {
     HStack(spacing: 6) {
       AlookMascotView(size: 18)
       if layout.showLiveCluster {
-        Text("Live")
-          .font(.system(size: 12, weight: .semibold))
-          .foregroundStyle(onDarkSurface ? Color.white.opacity(0.92) : Color.primary)
-        HStack(spacing: -5) {
-          ForEach(Array(layout.visibleBots.enumerated()), id: \.element.id) { index, bot in
-            let initial = String(bot.name.prefix(1)).uppercased()
-            ZStack {
-              Circle().fill(LivePalette.avatarColor(for: bot.id))
-              Text(initial)
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(.white)
-            }
-            .frame(width: 18, height: 18)
-            .overlay(Circle().stroke(LivePalette.emerald, lineWidth: 1.5))
-            .zIndex(Double(index))
-          }
-          if layout.overflowCount > 0 {
-            ZStack {
-              Circle().fill(onDarkSurface ? Color.white.opacity(0.16) : Color.black.opacity(0.08))
-              Text("+\(layout.overflowCount)")
-                .font(.system(size: 8, weight: .bold, design: .rounded))
-                .foregroundStyle(onDarkSurface ? Color.white : Color.primary)
-            }
-            .frame(width: 18, height: 18)
-            .overlay(Circle().stroke(LivePalette.emerald, lineWidth: 1.5))
-            .zIndex(Double(layout.visibleBots.count + 1))
-          }
+        HStack(spacing: 6) {
+          Text("Live")
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(onDarkSurface ? Color.white.opacity(0.92) : Color.primary)
+          LiveAvatarChipsView(layout: layout, onDarkSurface: onDarkSurface, size: 18)
         }
+        .privacySensitive()
       }
     }
   }
 }
 
-private struct TasksCountPillView: View {
+struct TasksCountPillView: View {
   let state: AlookLiveStatusContentState
   let onDarkSurface: Bool
+  var compact: Bool = false
 
   var body: some View {
     let isAttention = state.needsYouCount > 0
     let label: String = {
       if isAttention {
-        return state.tasksCount > state.needsYouCount
-          ? "\(state.needsYouCount) needs you · \(state.tasksCount)"
-          : "\(state.needsYouCount) needs you"
+        if compact || state.tasksCount <= state.needsYouCount {
+          return "\(state.needsYouCount) needs you"
+        }
+        return "\(state.needsYouCount) needs you · \(state.tasksCount)"
       }
       if state.tasksCount > 0 {
         return "Tasks \(state.tasksCount)"
@@ -174,16 +201,16 @@ private struct TasksCountPillView: View {
       : (onDarkSurface ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
 
     Text(label)
-      .font(.system(size: 11, weight: .semibold))
+      .font(.system(size: compact ? 10 : 11, weight: .semibold))
       .foregroundStyle(fg)
-      .padding(.horizontal, 8)
-      .padding(.vertical, 3)
+      .padding(.horizontal, compact ? 7 : 8)
+      .padding(.vertical, compact ? 2.5 : 3)
       .background(Capsule().fill(bg))
       .lineLimit(1)
   }
 }
 
-private struct LiveStatusRowsView: View {
+struct LiveStatusRowsView: View {
   let state: AlookLiveStatusContentState
   let onDarkSurface: Bool
 

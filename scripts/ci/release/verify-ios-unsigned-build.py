@@ -281,6 +281,7 @@ def verify(entitlements_path: Path, source_info_path: Path, ipa_path: Path) -> N
             packaged_info,
             EXPECTED_LIVE_ACTIVITY_BUNDLE_ID,
             EXPECTED_LIVE_ACTIVITY_POINT,
+            require_user_defaults_reason="1C8F.1",
         )
     except (AssertionError, KeyError):
         print(
