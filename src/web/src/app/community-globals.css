@@ -1,4 +1,5 @@
 @import "./community-preview.css";
+@import "../components/community/messages/media/video-attachment.css";
 
 @media (min-width: 640px) {
   html[data-community-shell-layout] [data-slot="community-shell-root"] [data-slot="resizable-panel-group"][id="community-shell"] > [data-slot="resizable-panel"][id="sidebar"] {
@@ -789,4 +790,18 @@ html[data-preview-root] .chat-placeholder-overlay {
 [data-testid="community-composer-accessory-rail"] { container: accessory-rail / inline-size; }
 @container accessory-rail (max-width: 520px) {
   [data-slot="composer-accessory-trailing"][data-stack-when-squeezed="true"] { position: absolute; right: 0; bottom: calc(100% + 6px); height: 2rem; }
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .alook-bot-creation-card:hover {
+    animation: alook-bot-creation-sway 300ms ease-in-out;
+    transform-origin: center 70%;
+  }
+}
+
+@keyframes alook-bot-creation-sway {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-1deg); }
+  60% { transform: rotate(0.8deg); }
+  85% { transform: rotate(-0.3deg); }
 }

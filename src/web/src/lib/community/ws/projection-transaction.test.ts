@@ -4,7 +4,7 @@ import {
   getCommunityWsProjectionFlushError,
   runCommunityWsProjectionTransaction,
 } from "./projection-transaction"
-import { invalidateInbox } from "./invalidation-projections"
+import { invalidateChannelMessages, invalidateInbox } from "./invalidation-projections"
 
 describe("community WS projection transaction", () => {
   it("has no flush error metadata for primitive or null errors", () => {
@@ -343,5 +343,121 @@ describe("community WS projection transaction", () => {
     expect(() => runCommunityWsProjectionTransaction(queryClient, (transaction) => {
       transaction.invalidate("inbox", { queryKey: ["community", "inbox"] })
     })).toThrow(flushError)
+  })
+
+  it("flushes invalidateChannelMessages with cancelRefetch: false, schedules one trailing refresh after in-flight settles, and never downgrades strict invalidation", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const key = ["community", "channel", "ch_live", "messages"] as const
+    let callCount = 0
+    let releaseT0!: (value: { rev: number }) => void
+    let t0Signal: AbortSignal | undefined
+    const queryFn = vi.fn(async ({ signal }: { signal: AbortSignal }) => {
+      callCount += 1
+      if (callCount === 1) return { rev: 0 }
+      if (callCount === 2) {
+        t0Signal = signal
+        return new Promise<{ rev: number }>((resolve) => { releaseT0 = resolve })
+      }
+      return { rev: 2 }
+    })
+    const observer = new QueryObserver(queryClient, {
+      queryKey: key,
+      queryFn,
+      staleTime: Infinity,
+    })
+    const unsubscribe = observer.subscribe(() => {})
+    try {
+      await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual({ rev: 0 }))
+
+      // T0 fetch starts in-flight (reading stale rev: 1 before T1 WS event)
+      const t0Fetch = observer.refetch()
+      await vi.waitFor(() => expect(t0Signal).toBeDefined())
+
+      // T1 WS invalidations arrive mid-flight (multiple events coalesce into one trailing refresh)
+      runCommunityWsProjectionTransaction(queryClient, (transaction) => {
+        invalidateChannelMessages(transaction, "ch_live")
+      })
+      runCommunityWsProjectionTransaction(queryClient, (transaction) => {
+        invalidateChannelMessages(transaction, "ch_live")
+      })
+      // Must NOT abort in-flight T0 fetch
+      expect(t0Signal?.aborted).toBe(false)
+
+      // T2: T0 resolves with stale rev: 1 -> trailing refresh must fire once and bring rev: 2
+      releaseT0({ rev: 1 })
+      await t0Fetch
+      await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual({ rev: 2 }))
+      expect(queryFn).toHaveBeenCalledTimes(3)
+      expect(t0Signal?.aborted).toBe(false)
+
+      // Strict invalidation must NEVER be downgraded by a later cancelRefetch: false in the same tx,
+      // and an earlier cancelRefetch: false MUST upgrade to strict when a later strict invalidation joins.
+      const spy = vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue()
+      runCommunityWsProjectionTransaction(queryClient, (transaction) => {
+        transaction.invalidate("strict-first", { queryKey: key })
+        transaction.invalidate("strict-first", { queryKey: key }, { cancelRefetch: false })
+        transaction.invalidate("noncancel-first", { queryKey: key }, { cancelRefetch: false })
+        transaction.invalidate("noncancel-first", { queryKey: key })
+      })
+      expect(spy.mock.calls).toEqual([
+        [{ queryKey: key }],
+        [{ queryKey: key }],
+      ])
+    } finally {
+      unsubscribe()
+      queryClient.clear()
+    }
+  })
+
+  it("marks inactive queries invalidated after an in-flight fetch settles without refetching until resubscribed", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const key = ["community", "channel", "ch_away", "messages"] as const
+    let callCount = 0
+    let releaseT0!: (value: { rev: number }) => void
+    const queryFn = vi.fn(async () => {
+      callCount += 1
+      if (callCount === 1) return { rev: 0 }
+      if (callCount === 2) {
+        return new Promise<{ rev: number }>((resolve) => { releaseT0 = resolve })
+      }
+      return { rev: 2 }
+    })
+    const observer = new QueryObserver(queryClient, {
+      queryKey: key,
+      queryFn,
+      staleTime: Infinity,
+    })
+    const unsubscribe = observer.subscribe(() => {})
+    let resubscribe: (() => void) | undefined
+    try {
+      await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual({ rev: 0 }))
+
+      // T0 fetch starts in-flight; T1 WS invalidation arrives; user navigates away before T0 resolves
+      const t0Fetch = observer.refetch()
+      await vi.waitFor(() => expect(queryFn).toHaveBeenCalledTimes(2))
+      runCommunityWsProjectionTransaction(queryClient, (transaction) => {
+        invalidateChannelMessages(transaction, "ch_away")
+      })
+      unsubscribe()
+
+      // T2: stale T0 resolves while inactive -> trailing invalidation restores isInvalidated without fetching
+      releaseT0({ rev: 1 })
+      await t0Fetch
+      await vi.waitFor(() => expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true))
+      expect(queryFn).toHaveBeenCalledTimes(2)
+
+      // Revisiting the channel sees the invalidated query and immediately fetches fresh rev: 2
+      const revisitObserver = new QueryObserver(queryClient, {
+        queryKey: key,
+        queryFn,
+        staleTime: Infinity,
+      })
+      resubscribe = revisitObserver.subscribe(() => {})
+      await vi.waitFor(() => expect(revisitObserver.getCurrentResult().data).toEqual({ rev: 2 }))
+      expect(queryFn).toHaveBeenCalledTimes(3)
+    } finally {
+      resubscribe?.()
+      queryClient.clear()
+    }
   })
 })

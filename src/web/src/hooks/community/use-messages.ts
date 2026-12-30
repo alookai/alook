@@ -103,7 +103,15 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
   const initial: InitialMessageWindow = selectedWindow?.initial ?? { mode: "newest" }
   const options = messageWindowOptions(client, enabled ? channelId : "__none__", initial, tag)
   const queryKey = selectedWindow?.key ?? options.queryKey
-  const query = useInfiniteQuery({ ...options, queryKey, staleTime: Infinity, enabled: enabled && presented, subscribed: enabled })
+  const originalQuery = client.getQueryCache().find<MessageWindowData>({ queryKey, exact: true })
+  const preserveInFlight = originalQuery?.state.fetchStatus === "fetching"
+  const query = useInfiniteQuery({
+    ...options,
+    queryKey,
+    staleTime: Infinity,
+    enabled: enabled && (presented || preserveInFlight),
+    subscribed: enabled,
+  })
   const repairKey: QueryKey = [...queryKey, "reconcile"]
   const repairOptions = client.getQueryCache().find<{ latestSeq: number }>({ queryKey: repairKey, exact: true })?.options
   const repair = useQuery({ ...(repairOptions?.queryFn ? repairOptions : messageReconcileOptions(client, {
@@ -111,7 +119,6 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
   }, queryKey)),
     queryKey: repairKey, enabled: false, subscribed: enabled, notifyOnChangeProps: "all" })
   const repairQuery = client.getQueryCache().find({ queryKey: repairKey, exact: true })
-  const originalQuery = client.getQueryCache().find<MessageWindowData>({ queryKey, exact: true })
   const owner = useMemo(() => ({
     present,
     retries,

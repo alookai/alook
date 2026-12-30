@@ -1,7 +1,33 @@
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
 import { OpenArtifactCard } from "./open-artifact-card"
 import { tid } from "@/lib/community/testids"
+
+const preloadSpies = vi.hoisted(() => ({
+  openArtifactSheet: vi.fn(async () => undefined),
+  docSheetSurface: vi.fn(async () => undefined),
+}))
+
+vi.mock("./open-artifact-lazy", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./open-artifact-lazy")>()
+  return {
+    ...actual,
+    preloadOpenArtifactSheet: preloadSpies.openArtifactSheet,
+  }
+})
+
+vi.mock("@/components/community/pages/alook-doc-sheet-lazy", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/community/pages/alook-doc-sheet-lazy")>()
+  return {
+    ...actual,
+    preloadAlookDocSheetSurface: preloadSpies.docSheetSurface,
+  }
+})
+
+afterEach(() => {
+  preloadSpies.openArtifactSheet.mockClear()
+  preloadSpies.docSheetSurface.mockClear()
+})
 
 describe("OpenArtifactCard", () => {
   it("renders a real cover image inside the convex plastic-glass frame with zero iframes and invokes onOpen", () => {
@@ -267,5 +293,38 @@ describe("OpenArtifactCard", () => {
     expect(onPrefetch).toHaveBeenCalledTimes(1)
     fireEvent.click(kpiBtn)
     expect(onOpen).toHaveBeenCalledWith({ ...dashWithKpis, sourceMessageId: "msg_dash_1" })
+  })
+
+  it("skips passive Doc/Sheet CSS preload on mount inside user-bar popovers while keeping channel mount & pointerdown prefetch", () => {
+    const docPage = {
+      kind: "alook_page" as const,
+      id: "pg_inbox_doc",
+      type: "docs",
+      title: "Architecture Brief",
+      excerpt: "Zero stylesheet injection during popover cold open.",
+    }
+
+    const popoverView = render(
+      <div data-alook="user-bar-extension" data-extension="inbox">
+        <OpenArtifactCard page={docPage} />
+      </div>,
+    )
+    expect(preloadSpies.openArtifactSheet).not.toHaveBeenCalled()
+    expect(preloadSpies.docSheetSurface).not.toHaveBeenCalled()
+
+    const inboxBtn = screen.getByTestId(tid.openArtifactCard("pg_inbox_doc"))
+    fireEvent.pointerDown(inboxBtn)
+    expect(preloadSpies.openArtifactSheet).toHaveBeenCalledTimes(1)
+    expect(preloadSpies.docSheetSurface).toHaveBeenCalledTimes(1)
+    popoverView.unmount()
+
+    preloadSpies.openArtifactSheet.mockClear()
+    preloadSpies.docSheetSurface.mockClear()
+
+    // In the primary channel surface, passive mount-time preload remains immediate for instant Doc open.
+    const channelView = render(<OpenArtifactCard page={docPage} />)
+    expect(preloadSpies.openArtifactSheet).toHaveBeenCalledTimes(1)
+    expect(preloadSpies.docSheetSurface).toHaveBeenCalledTimes(1)
+    channelView.unmount()
   })
 })

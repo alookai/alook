@@ -46,8 +46,11 @@ describe("ServerRail Home brand mark", () => {
     expect(afterMatch![1]).not.toMatch(/\bright:\s*-/)
 
     expect(globalsCss).not.toContain(".alook-rail-active-tab-top-bridge")
+    // Scope :has() with direct child combinators so deep rail mutations (e.g. popover focus guards)
+    // do not trigger Blink subtree style invalidation across the entire [data-community-rail].
+    expect(globalsCss).not.toContain('[data-community-rail]:has(.alook-rail-active-tab[data-flush-top="true"])')
     expect(globalsCss).toMatch(
-      /\[data-community-rail\]:has\(\.alook-rail-active-tab\[data-flush-top="true"\]\)\s*\+\s*\*\s*>\s*\[data-alook="app-surface"\]\s*\{[^}]*border-top-left-radius:\s*0\s*;/s,
+      /\[data-community-rail\]:has\(>\s*nav\s*>\s*\.alook-rail-active-tab\[data-flush-top="true"\]\)\s*\+\s*\*\s*>\s*\[data-alook="app-surface"\]\s*\{[^}]*border-top-left-radius:\s*0\s*;/s,
     )
   })
 })

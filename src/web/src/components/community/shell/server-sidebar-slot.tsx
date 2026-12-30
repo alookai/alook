@@ -31,6 +31,7 @@ import {
   normalizeCommunityHref,
 } from "@/lib/community/navigation/community-route"
 import { useBreakpoint } from "@/hooks/use-mobile"
+import { useDeferredMount } from "@/hooks/use-deferred-mount"
 import { ForumPostCountsProvider } from "@/components/community/channels/forum/forum-post-count"
 import { ServerFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
 import { ChannelSidebarRevealBoundary } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
@@ -543,8 +544,17 @@ function ServerSidebar({
     setSettingsDialog({ serverId, open: false, section: "overview" })
   }, [serverId, setSettingsDialog])
 
+  const hasForumChannels = useMemo(
+    () => categories.some((category) => category.channels.some((channel) => channel.type === "forum")),
+    [categories],
+  )
+  const isViewingForum = currentChannelMeta?.type === "forum" || activeForumThreadId !== null
+  const forumCountsReady = sidebarDataReady && forumSidebar.projectionReady && hasForumChannels
+  const { mounted: forumCountsDeferredReady } = useDeferredMount(!isViewingForum, 350, forumCountsReady)
+  const forumCountsEnabled = forumCountsReady && (isViewingForum || forumCountsDeferredReady)
+
   const sidebar = useCallback((opts: { noHeader?: boolean } = {}) => (
-    <ForumPostCountsProvider serverId={serverId} enabled={sidebarDataReady && forumSidebar.projectionReady}>
+    <ForumPostCountsProvider serverId={serverId} enabled={forumCountsEnabled}>
     <ServerFollowingBotsProvider serverId={serverId} enabled={sidebarDataReady}>
     <ChannelSidebarRevealBoundary
       key={channelTreeScopeKey}
@@ -562,6 +572,7 @@ function ServerSidebar({
     categories,
     channelProps,
     channelTreeScopeKey,
+    forumCountsEnabled,
     forumSidebar.projectionReady,
     serverId,
     sidebarDataReady,

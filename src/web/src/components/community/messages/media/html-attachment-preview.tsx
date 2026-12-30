@@ -73,6 +73,7 @@ import {
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { MessageBlockFullscreenModal } from "../markdown/message-block-fullscreen-modal"
 import { useCopyFeedback } from "@/hooks/community/use-copy-feedback"
+import { useConversationPresentation } from "@/contexts/view-activity"
 
 const MAX_FULLSCREEN_HTML_PREVIEW_HEIGHT = 20_000
 const MIN_FULLSCREEN_HTML_PREVIEW_HEIGHT = 80
@@ -622,7 +623,8 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
     handleTrackPointerDown,
     handleThumbPointerDown,
   } = useHtmlPreviewViewport({ rootRef: root, frameRef: frame, naturalHeight, expanded })
-  const mounted = useHtmlPreviewVisibility({ rootRef: root, container })
+  const presented = useConversationPresentation()
+  const mounted = useHtmlPreviewVisibility({ rootRef: root, container, presented })
   const source = usePreviewSource(attachment, mounted)
   const {
     resolvedTheme,

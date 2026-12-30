@@ -1610,4 +1610,106 @@ describe("focused message reconnect catch-up", () => {
       client.clear()
     }
   })
+
+  it("awaits an in-flight newest fetch instead of cancelling it during reconcileWindow", async () => {
+    const { client } = await createCommunityQueryOwner("a")
+    const key = communityKeys.channelMessages("ch-inflight-newest")
+    const basePage = messageReadPageFixture({
+      messages: messageSeedFixture("ch-inflight-newest", [
+        { id: "m_1", seq: 1, createdAt: "2026-08-15T00:00:01.000Z" },
+      ]),
+      latestSeq: 1,
+      hasMoreNewer: false,
+      hasMoreOlder: false,
+    })
+    const freshPage = messageReadPageFixture({
+      messages: messageSeedFixture("ch-inflight-newest", [
+        { id: "m_1", seq: 1, createdAt: "2026-08-15T00:00:01.000Z" },
+        { id: "m_2", seq: 2, createdAt: "2026-08-15T00:00:02.000Z" },
+      ]),
+      latestSeq: 2,
+      hasMoreNewer: false,
+      hasMoreOlder: false,
+    })
+    let releaseRefetch!: (page: typeof freshPage) => void
+    let refetchSignal: AbortSignal | undefined
+    let callCount = 0
+    const observer = new InfiniteQueryObserver(client, {
+      queryKey: key,
+      queryFn: async ({ signal }) => {
+        callCount += 1
+        if (callCount === 1) return basePage
+        refetchSignal = signal
+        return new Promise<typeof freshPage>((resolve) => {
+          releaseRefetch = resolve
+        })
+      },
+      initialPageParam: { mode: "newest" as const },
+      getNextPageParam: () => undefined,
+    })
+    const unsubscribe = observer.subscribe(() => undefined)
+    try {
+      await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true))
+      const inFlight = observer.refetch()
+      await vi.waitFor(() => expect(refetchSignal).toBeDefined())
+      apiFetchMock.mockResolvedValueOnce(freshPage)
+      const reconcile = reconcileFocusedMessageQueries(client, "channel", "ch-inflight-newest")
+      await Promise.resolve()
+      expect(refetchSignal?.aborted).toBe(false)
+      releaseRefetch(freshPage)
+      await Promise.all([inFlight, reconcile])
+      expect(refetchSignal?.aborted).toBe(false)
+      expect(cachedMessageIds(client, key)).toEqual(["m_1", "m_2"])
+
+      // Also recovers cleanly if the awaited in-flight newest fetch rejects before reconcile runs
+      const rejectChannelId = "ch-inflight-reject"
+      const rejectBasePage = messageReadPageFixture({
+        messages: messageSeedFixture(rejectChannelId, [
+          { id: "m_r1", seq: 1, createdAt: "2026-08-15T00:00:01.000Z" },
+        ]),
+        latestSeq: 1,
+        hasMoreNewer: false,
+        hasMoreOlder: false,
+      })
+      const rejectFreshPage = messageReadPageFixture({
+        messages: messageSeedFixture(rejectChannelId, [
+          { id: "m_r1", seq: 1, createdAt: "2026-08-15T00:00:01.000Z" },
+          { id: "m_r2", seq: 2, createdAt: "2026-08-15T00:00:02.000Z" },
+        ]),
+        latestSeq: 2,
+        hasMoreNewer: false,
+        hasMoreOlder: false,
+      })
+      let rejectRefetch: ((err: Error) => void) | undefined
+      let failCallCount = 0
+      const failingObserver = new InfiniteQueryObserver(client, {
+        queryKey: communityKeys.channelMessages(rejectChannelId),
+        queryFn: async () => {
+          failCallCount += 1
+          if (failCallCount === 1) return rejectBasePage
+          return new Promise<typeof rejectFreshPage>((_, reject) => { rejectRefetch = reject })
+        },
+        initialPageParam: { mode: "newest" as const },
+        getNextPageParam: () => undefined,
+        retry: false,
+      })
+      const unsubFail = failingObserver.subscribe(() => undefined)
+      try {
+        await vi.waitFor(() => expect(failingObserver.getCurrentResult().isSuccess).toBe(true))
+        const failingInFlight = failingObserver.refetch()
+        await vi.waitFor(() => expect(rejectRefetch).toBeDefined())
+        apiFetchMock.mockResolvedValueOnce(rejectFreshPage)
+        const reconcileAfterReject = reconcileFocusedMessageQueries(client, "channel", rejectChannelId)
+        await Promise.resolve()
+        rejectRefetch!(new Error("transient network blip"))
+        await Promise.all([failingInFlight, reconcileAfterReject])
+        expect(cachedMessageIds(client, communityKeys.channelMessages(rejectChannelId))).toEqual(["m_r1", "m_r2"])
+      } finally {
+        unsubFail()
+      }
+    } finally {
+      unsubscribe()
+      client.clear()
+    }
+  })
 })

@@ -103,9 +103,15 @@ function fallbackCopyQuote(quote: ComposerQuoteInput): void {
 
 export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
   function Composer(props, ref) {
+    const active = useConversationActivity()
+    const inSidePane = Boolean(useDesktopPaneItem())
     const shouldDefer = Boolean(props.deferEditorMount) && !props.replyingTo
     const deferDelayMs = activeComposerLazy.isLoaded() ? 0 : (props.deferEditorDelayMs ?? 0)
-    const { mounted, focusRequested, activateNow } = useDeferredMount(shouldDefer, deferDelayMs)
+    const { mounted, focusRequested, activateNow } = useDeferredMount(
+      shouldDefer,
+      deferDelayMs,
+      !props.deferEditorPaused && (!inSidePane || active),
+    )
     const shellContainerRef = useRef<HTMLDivElement | null>(null)
     const activeHandleRef = useRef<ComposerHandle | null>(null)
     const pendingActionsRef = useRef<PendingComposerAction[]>([])
@@ -132,8 +138,6 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
       return true
     }, [activateNow])
 
-    const active = useConversationActivity()
-    const inSidePane = Boolean(useDesktopPaneItem())
     const footerSlot = useConversationFooterSlot()
     const slotId = useDesktopSlotId()
     const canAcceptSlotQuotes =

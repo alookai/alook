@@ -470,18 +470,30 @@ export function useHtmlPreviewViewport({
 export function useHtmlPreviewVisibility({
   rootRef,
   container,
+  presented = true,
 }: {
   rootRef: RefObject<HTMLDivElement | null>
   container: HTMLElement | null
+  presented?: boolean
 }) {
   const hasIntersectionObserver = typeof window !== "undefined" && Boolean(window.IntersectionObserver)
   const [mounted, setMounted] = useState<boolean>(() => !hasIntersectionObserver)
+  const presentedRef = useRef(presented)
+  useLayoutEffect(() => {
+    presentedRef.current = presented
+  }, [presented])
 
   useEffect(() => {
     const element = rootRef.current
     if (!element || !hasIntersectionObserver) return
     const scrollRoot = container ?? findScrollContainer(element)
     return subscribeHtmlPreviewIntersection(element, scrollRoot, (intersecting) => {
+      if (
+        !intersecting
+        && (!presentedRef.current || (scrollRoot !== null && scrollRoot.getClientRects().length === 0))
+      ) {
+        return
+      }
       setMounted((prev) => (prev === intersecting ? prev : intersecting))
     })
   }, [container, hasIntersectionObserver, rootRef])

@@ -8,6 +8,25 @@ import {
 } from "@tanstack/react-query"
 
 const projectionFlushErrors = new WeakMap<object, unknown>()
+const trailingRefreshQueries = new WeakSet<Query>()
+
+function scheduleTrailingInvalidation(
+  queryClient: QueryClient,
+  query: Query,
+) {
+  const inFlightPromise = query.promise
+  if (!inFlightPromise || trailingRefreshQueries.has(query)) return
+  trailingRefreshQueries.add(query)
+  const runTrailing = () => {
+    trailingRefreshQueries.delete(query)
+    if (queryClient.getQueryCache().get(query.queryHash) !== query) return
+    void queryClient.invalidateQueries(
+      { queryKey: query.queryKey, exact: true },
+      { cancelRefetch: false },
+    )
+  }
+  void inFlightPromise.then(runTrailing, runTrailing)
+}
 
 export function getCommunityWsProjectionFlushError(error: unknown) {
   if (
@@ -19,12 +38,17 @@ export function getCommunityWsProjectionFlushError(error: unknown) {
 
 export type CommunityWsProjectionTransaction = {
   project: <T>(effect: () => T) => T
-  invalidate: (owner: string, filters: InvalidateQueryFilters) => void
+  invalidate: (
+    owner: string,
+    filters: InvalidateQueryFilters,
+    options?: { cancelRefetch?: boolean },
+  ) => void
   fence: (owner: string, filters: InvalidateQueryFilters, isCurrent?: () => boolean) => void
 }
 
 type PendingInvalidation = {
   filters: InvalidateQueryFilters
+  cancelRefetch?: boolean
   cancellation?: Promise<void>
   originalQueries?: ReadonlySet<Query>
   replacements?: Array<{ query: Query; options: QueryExecuteOptions }>
@@ -39,10 +63,18 @@ function createProjectionTransaction(
 
   return {
     project: (effect) => effect(),
-    invalidate: (owner, filters) => {
+    invalidate: (owner, filters, options) => {
       if (flushed) throw new Error("community WS projection transaction already flushed")
       const identity = hashKey([owner, filters])
-      if (!pending.has(identity)) pending.set(identity, { filters })
+      const existing = pending.get(identity)
+      if (!existing) {
+        pending.set(identity, {
+          filters,
+          ...(options?.cancelRefetch !== undefined ? { cancelRefetch: options.cancelRefetch } : {}),
+        })
+      } else if (existing.cancelRefetch === false && options?.cancelRefetch !== false) {
+        existing.cancelRefetch = undefined
+      }
     },
     fence: (owner, filters, isCurrent) => {
       if (flushed) throw new Error("community WS projection transaction already flushed")
@@ -70,7 +102,8 @@ function createProjectionTransaction(
     flushInvalidations: () => {
       if (flushed) return
       flushed = true
-      for (const { filters, cancellation, originalQueries, replacements, isCurrent } of pending.values()) {
+      for (const entry of pending.values()) {
+        const { filters, cancelRefetch, cancellation, originalQueries, replacements, isCurrent } = entry
         if (cancellation) {
           void cancellation.then(async () => {
             if (isCurrent && !isCurrent()) return
@@ -87,6 +120,17 @@ function createProjectionTransaction(
               .filter(({ query }) => queryClient.getQueryCache().get(query.queryHash) === query && query.isActive())
               .map(({ options }) => queryClient.query({ ...options, select: undefined })))
           }).catch(() => {})
+        } else if (cancelRefetch === false) {
+          const inFlight = queryClient
+            .getQueryCache()
+            .findAll(filters)
+            .filter((query) => query.state.fetchStatus === "fetching")
+          void queryClient.invalidateQueries(filters, { cancelRefetch: false })
+          for (const query of inFlight) {
+            scheduleTrailingInvalidation(queryClient, query)
+          }
+        } else if (cancelRefetch !== undefined) {
+          void queryClient.invalidateQueries(filters, { cancelRefetch })
         } else {
           void queryClient.invalidateQueries(filters)
         }

@@ -547,6 +547,15 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       }
     }
 
+    const knownBlockers = new Map<string, ApiBotTaskBlocker>()
+    for (const bot of ownedBots) {
+      knownBlockers.set(bot.id, formatTaskActor(bot))
+    }
+    if (sourceAuthor.id === authUser.userId) {
+      knownBlockers.set(sourceAuthor.id, formatTaskActor(sourceAuthor))
+    }
+    const missingBlockerIds = [...blockerIds].filter((id) => !knownBlockers.has(id))
+
     const attachmentMessageIds = pageRawReplies.filter((r) => r.hasAttachments !== false).map((r) => r.id)
     const missingReplyIds = [
       ...new Set(
@@ -557,7 +566,7 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     ]
     type AttachmentRows = Awaited<ReturnType<typeof queries.communityAttachment.listByMessageIds>>
     type HydratedReplyRows = Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>>
-    const [[attachmentRows, hydratedReplyTargets], blockerById] = await Promise.all([
+    const [[attachmentRows, hydratedReplyTargets], fetchedBlockers] = await Promise.all([
       attachmentMessageIds.length === 0 && missingReplyIds.length === 0
         ? Promise.resolve<[AttachmentRows, HydratedReplyRows]>([[], []])
         : withD1Retry(
@@ -571,8 +580,11 @@ export const botsTasksRoutes = new Hono<AppEnv>()
             ]),
             { route: "community/bots/tasks/[messageId]:hydrate-page" },
           ),
-      resolveBlockerMap(db, blockerIds),
+      resolveBlockerMap(db, missingBlockerIds),
     ])
+    const blockerById = fetchedBlockers.size === 0
+      ? knownBlockers
+      : new Map([...knownBlockers, ...fetchedBlockers])
 
     const byBot = new Map<string, ApiBotTaskParticipant>()
     for (const m of eligibleActiveMarks) {

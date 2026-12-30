@@ -57,15 +57,26 @@ export function ThemeColorSync() {
     if (!resolvedTheme) return;
 
     let frame: number | null = null;
+    let stylesheetTimer: ReturnType<typeof setTimeout> | null = null;
     let deferredDuringTransition = false;
     let observer: MutationObserver | null = null;
+    const clearScheduled = () => {
+      if (frame !== null) {
+        window.cancelAnimationFrame(frame);
+        frame = null;
+      }
+      if (stylesheetTimer !== null) {
+        clearTimeout(stylesheetTimer);
+        stylesheetTimer = null;
+      }
+    };
     const scheduleSync = () => {
       if (isThemeViewTransitionActive()) {
         deferredDuringTransition = true;
         return;
       }
       deferredDuringTransition = false;
-      if (frame !== null) window.cancelAnimationFrame(frame);
+      clearScheduled();
       frame = window.requestAnimationFrame(() => {
         frame = null;
         if (isThemeViewTransitionActive()) {
@@ -75,6 +86,18 @@ export function ThemeColorSync() {
         syncThemeColorToVisibleBackground();
         observer?.takeRecords();
       });
+    };
+    const scheduleStylesheetSync = () => {
+      if (isThemeViewTransitionActive()) {
+        deferredDuringTransition = true;
+        return;
+      }
+      if (frame !== null) return;
+      if (stylesheetTimer !== null) clearTimeout(stylesheetTimer);
+      stylesheetTimer = setTimeout(() => {
+        stylesheetTimer = null;
+        scheduleSync();
+      }, 180);
     };
 
     const unsubscribeSettled = onThemeViewTransitionSettled(() => {
@@ -88,11 +111,19 @@ export function ThemeColorSync() {
     window.addEventListener("alook:theme-surface-change", scheduleSync);
 
     observer = new MutationObserver((records) => {
-      if (records.some(shouldInvalidateCacheForMutation)) {
+      const hasStylesheetMutation = records.some(shouldInvalidateCacheForMutation);
+      if (hasStylesheetMutation) {
         invalidateThemeColorCache();
       }
       if (records.some(shouldSyncForMutation)) {
-        scheduleSync();
+        const onlyStylesheetMutations =
+          hasStylesheetMutation
+          && records.every((record) => !shouldSyncForMutation(record) || shouldInvalidateCacheForMutation(record));
+        if (onlyStylesheetMutations) {
+          scheduleStylesheetSync();
+        } else {
+          scheduleSync();
+        }
       }
     });
     observer.observe(document.head, {
@@ -126,7 +157,7 @@ export function ThemeColorSync() {
       window.removeEventListener(THEME_PACK_CHANGE_EVENT, scheduleSync);
       window.removeEventListener("alook:theme-surface-change", scheduleSync);
       observer.disconnect();
-      if (frame !== null) window.cancelAnimationFrame(frame);
+      clearScheduled();
     };
   }, [isCommunityRoute, resolvedTheme]);
 
