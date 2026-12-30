@@ -92,6 +92,26 @@
 .protectionCell h3 { margin: 0; color: var(--landing-text, var(--foreground)); font-size: 1.0625rem; line-height: 1.35; }
 .protectionCell p { margin: 8px 0 0; color: var(--landing-text-muted, var(--muted-foreground)); font-size: 0.90625rem; line-height: 1.65; }
 
+/* Section 3b: Cloud hosting, sub-processors, GDPR/DPA & disclosure (0 divider lines) */
+.hostingGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin-top: 36px; }
+.tonalCard { min-width: 0; border-radius: 14px; padding: 20px 22px; background: color-mix(in oklab, var(--muted, #efe7d8) 45%, transparent); }
+:global(.dark) .tonalCard, [data-tn-mode="dark"] .tonalCard { background: rgb(255 255 255 / 4%); }
+.tonalCard h3 { margin: 0; color: var(--landing-text, var(--foreground)); font-size: 1rem; line-height: 1.35; }
+.tonalCard p { margin: 8px 0 0; color: var(--landing-text-muted, var(--muted-foreground)); font-size: 0.875rem; line-height: 1.6; }
+
+.subProcessorList { display: flex; flex-direction: column; gap: 12px; margin-top: 32px; }
+.subProcessorCard { border-radius: 14px; padding: 18px 22px; background: color-mix(in oklab, var(--muted, #efe7d8) 45%, transparent); }
+:global(.dark) .subProcessorCard, [data-tn-mode="dark"] .subProcessorCard { background: rgb(255 255 255 / 4%); }
+.subProcessorMeta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 28px; margin: 0; }
+.subProcessorMeta dt { color: var(--landing-text-muted, var(--muted-foreground)); font-family: var(--font-dm-mono), var(--font-mono), monospace; font-size: 0.71875rem; line-height: 1.4; }
+.subProcessorMeta dd { margin: 4px 0 0; color: var(--landing-text, var(--foreground)); font-size: 0.875rem; line-height: 1.55; }
+.subProcessorAffiliates { color: var(--landing-text-muted, var(--muted-foreground)); font-style: italic; }
+.subProcessorNote { margin: 16px 0 0; border-radius: 12px; padding: 14px 18px; background: color-mix(in oklab, var(--muted, #efe7d8) 32%, transparent); color: var(--landing-text-muted, var(--muted-foreground)); font-size: 0.84375rem; line-height: 1.6; }
+:global(.dark) .subProcessorNote, [data-tn-mode="dark"] .subProcessorNote { background: rgb(255 255 255 / 3%); }
+
+.complianceGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-top: 36px; }
+.complianceLinks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin-top: 14px; }
+
 /* Section 5: Compact frameless self-hosting */
 .commandBar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 16px; margin-top: 28px; padding: 14px 16px 14px 18px; border: 1px solid var(--landing-border, var(--tn-line)); border-radius: 12px; background: var(--tn-paper-raised, var(--card)); }
 :global(.dark) .commandBar, [data-tn-mode="dark"] .commandBar { background: #0d0d0f; border-color: rgb(255 255 255 / 12%); }
@@ -111,13 +131,13 @@
 .selfHostFooter { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 36px; color: var(--landing-text-muted, var(--muted-foreground)); font-size: 0.875rem; }
 
 @media (max-width: 899px) {
-  .filterLayout { grid-template-columns: 1fr; }
+  .filterLayout, .hostingGrid { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 639px) {
   .heroBand { padding: 36px 16px; }
   .container { width: calc(100% - 32px); padding: 44px 0 64px; }
-  .boundarySplit, .protectionsGrid, .commandList { grid-template-columns: 1fr; }
+  .boundarySplit, .protectionsGrid, .commandList, .complianceGrid, .subProcessorMeta { grid-template-columns: 1fr; }
   .copyButton { min-height: 44px; padding-inline: 14px; }
 }
 

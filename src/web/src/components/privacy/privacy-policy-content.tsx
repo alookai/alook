@@ -152,8 +152,56 @@ export function PrivacyPolicyContent({
         </section>
 
         <section>
+          <h2 className="mt-10 mb-4 text-xl font-semibold">
+            {m.legal_privacy_gdpr_heading()}
+          </h2>
+          <h3 className="mt-8 mb-3 text-lg font-medium">
+            {m.legal_privacy_gdpr_bases_heading()}
+          </h3>
+          <p className="text-foreground/80">{m.legal_privacy_gdpr_bases_intro()}</p>
+          <ul className="mt-3 list-disc space-y-2 pl-6 text-foreground/80">
+            <li>
+              <strong>{m.legal_privacy_gdpr_base_contract_lead()}</strong>
+              {m.legal_privacy_gdpr_base_contract_body()}
+            </li>
+            <li>
+              <strong>{m.legal_privacy_gdpr_base_interest_lead()}</strong>
+              {m.legal_privacy_gdpr_base_interest_body()}
+            </li>
+            <li>
+              <strong>{m.legal_privacy_gdpr_base_consent_lead()}</strong>
+              {m.legal_privacy_gdpr_base_consent_body_prefix()}
+              <a href="/privacy#analytics-choices" className={linkClass}>
+                {m.legal_privacy_cookies_link()}
+              </a>
+              {"."}
+            </li>
+            <li>
+              <strong>{m.legal_privacy_gdpr_base_legal_lead()}</strong>
+              {m.legal_privacy_gdpr_base_legal_body()}
+            </li>
+          </ul>
+          <h3 className="mt-8 mb-3 text-lg font-medium">
+            {m.legal_privacy_gdpr_transfers_heading()}
+          </h3>
+          <p className="text-foreground/80">
+            {m.legal_privacy_gdpr_transfers_prefix()}
+            <a href="/dpa" className={linkClass}>
+              {m.legal_dpa_footer_label()}
+            </a>
+            {"."}
+          </p>
+        </section>
+
+        <section>
           <h2 className="mt-10 mb-4 text-xl font-semibold">{m.legal_privacy_rights_heading()}</h2>
-          <p className="text-foreground/80">{m.legal_privacy_rights_body()}</p>
+          <p className="text-foreground/80">
+            {m.legal_privacy_rights_body()}
+            <a href="mailto:security@alook.ai" className={linkClass} translate="no">
+              security@alook.ai
+            </a>
+            {"."}
+          </p>
         </section>
 
         <section id="account-deletion" className="scroll-mt-24">

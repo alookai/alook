@@ -57,6 +57,7 @@ describe("Alook Data Processing Addendum (DPA)", () => {
       expect(body).toContain(`href="#${anchor}"`)
     }
 
+    expect(body).not.toMatch(/hotjar/i)
     expect(body).not.toMatch(/<hr\b/i)
     expect(body).not.toMatch(/\bborder(?:-[tb])?\b/)
     expect(body).not.toMatch(/\bdivide-[xy]\b/)

@@ -212,6 +212,15 @@ describe("HTTP cache configuration", () => {
     expect(headers).toContain("/fonts/*\n  Access-Control-Allow-Origin: *")
     expect(headers).toContain("/.well-known/apple-app-site-association\n  Content-Type: application/json")
     expect(headers).toContain("/.well-known/assetlinks.json\n  Content-Type: application/json")
+    expect(matchingPolicies("public/_headers", "/.well-known/security.txt")).toEqual(["public, max-age=3600"])
+    expect(matchingHeaders("public/_headers", "/.well-known/security.txt", "Content-Type")).toEqual([
+      "text/plain; charset=utf-8",
+    ])
+    const securityTxt = readFileSync(path.join(root, "public/.well-known/security.txt"), "utf8")
+    expect(securityTxt).toContain("Contact: mailto:security@alook.ai")
+    expect(securityTxt).toMatch(/^Expires:\s+\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/m)
+    expect(securityTxt).toContain("Canonical: https://alook.ai/.well-known/security.txt")
+    expect(securityTxt).toContain("Policy: https://alook.ai/security")
 
     const redirects = readFileSync(path.join(root, "public/_redirects"), "utf8")
     expect(redirects).toContain("/templates /usecases 301")

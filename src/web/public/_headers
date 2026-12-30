@@ -192,6 +192,10 @@
 /.well-known/assetlinks.json
   Content-Type: application/json
 
+/.well-known/security.txt
+  Cache-Control: public, max-age=3600
+  Content-Type: text/plain; charset=utf-8
+
 /*.md
   ! Cache-Control
   Cache-Control: public, max-age=3600

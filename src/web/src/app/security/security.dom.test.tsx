@@ -77,5 +77,28 @@ describe("SecurityPage", () => {
     }
     expect(markdown).toContain("Home → Privacy")
     expect(markdown).toContain("Hide My Bots")
+
+    // Cloud hosting, authorized sub-processors (strictly DPA Annex III), GDPR DPA & disclosure
+    expect(screen.getByText("Cloud hosting, encryption, and EU self-hosting")).toBeInTheDocument()
+    expect(screen.getByText("Authorized sub-processors")).toBeInTheDocument()
+    expect(screen.getByText("Cloudflare, Inc.")).toBeInTheDocument()
+    expect(screen.getByText("Resend, Inc.")).toBeInTheDocument()
+    expect(screen.getByText("Stripe, Inc.")).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: /Data Processing Addendum \(DPA\)/ })).toHaveAttribute("href", "/dpa")
+    expect(screen.getByRole("link", { name: "Read the full DPA" })).toHaveAttribute("href", "/dpa")
+    expect(screen.getByRole("link", { name: "security@alook.ai" })).toHaveAttribute(
+      "href",
+      "mailto:security@alook.ai",
+    )
+    expect(screen.getByRole("link", { name: "View /.well-known/security.txt" })).toHaveAttribute(
+      "href",
+      "/.well-known/security.txt",
+    )
+    expect(markdown).toContain("Cloudflare, Inc.")
+    expect(markdown).toContain("Resend, Inc.")
+    expect(markdown).toContain("Stripe, Inc.")
+    expect(markdown).toContain("https://alook.ai/dpa")
+    expect(markdown).toContain("https://alook.ai/.well-known/security.txt")
+    expect(container.querySelector("hr")).toBeNull()
   })
 })
