@@ -1,6 +1,6 @@
 {
   "name": "@alook/sdk",
-  "version": "26.12.3001",
+  "version": "26.12.3002",
   "description": "Official TypeScript/JavaScript SDK for Alook — REST control plane and live WebSocket streams.",
   "license": "Apache-2.0",
   "homepage": "https://alook.ai",

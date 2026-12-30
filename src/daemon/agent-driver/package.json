@@ -1,6 +1,6 @@
 {
   "name": "@alook/agent-driver",
-  "version": "26.12.3001",
+  "version": "26.12.3002",
   "private": true,
   "description": "Private workspace logical-session drivers for supported AI coding agents.",
   "license": "Apache-2.0",

@@ -1,6 +1,6 @@
 {
   "name": "@alook/page-host",
-  "version": "26.12.3001",
+  "version": "26.12.3002",
   "private": true,
   "type": "module",
   "scripts": {

@@ -1,5 +1,11 @@
 [
   {
+    "version": "v26.12.3002",
+    "date": "2026-12-30",
+    "summary": "Desktop & mobile native release, faster account quotas, and cache isolation",
+    "highlightCount": 4
+  },
+  {
     "version": "v26.12.3001",
     "date": "2026-12-30",
     "summary": "Desktop autostart, faster chat navigation, and self-hosted reliability",
