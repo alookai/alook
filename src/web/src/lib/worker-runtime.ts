@@ -6,6 +6,7 @@ import {
 } from "./badge-edge"
 import { requestBlogDiscoveryManifest, type BlogDiscoveryRpc } from "./blog-worker-client"
 import { isCommunityApplicationPath } from "./community/navigation/application-route"
+import { BASE_LOCALE, resolveRequestLocale } from "./i18n/locale"
 import { handleMediaEdgeRequest } from "./media-edge"
 import { buildRootLlmsTxt, LLMS_TXT_SITE_URL } from "./root-llms"
 import { buildRootSitemap, serializeRootSitemap } from "./root-sitemap"
@@ -23,7 +24,10 @@ export interface WebWorkerEnv {
 }
 
 const PRIVATE_DOCUMENT_CACHE_CONTROL = "private, no-cache, no-store, max-age=0, must-revalidate"
+const PUBLIC_DOCUMENT_CACHE_CONTROL = "public, max-age=60, s-maxage=3600, stale-while-revalidate=86400"
+const COOKIE_PERSONALIZED_CACHE_CONTROL = "private, no-cache"
 const PUBLIC_DISCOVERY_CACHE_CONTROL = "public, max-age=3600"
+const LOCALE_VARY_HEADER = "Accept-Language, Cookie"
 const BASE_SECURITY_HEADERS: Record<string, string> = {
   "Strict-Transport-Security": "max-age=31536000",
   "X-Content-Type-Options": "nosniff",
@@ -33,6 +37,41 @@ const BASE_SECURITY_HEADERS: Record<string, string> = {
   "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
   "Permissions-Policy": "camera=(), geolocation=(), payment=(), usb=()",
 }
+const PUBLIC_LOCALIZED_EXACT_ROUTES = new Set([
+  "/",
+  "/sign-in",
+  "/sign-in/mobile",
+  "/pricing",
+  "/download",
+  "/security",
+  "/changelog",
+  "/contact",
+  "/privacy",
+  "/terms",
+  "/dpa",
+  "/multiplayer-ai",
+  "/chatgpt-group-chat",
+  "/claude-group-chat",
+  "/discord-alternative",
+  "/ai-team-chat",
+  "/slack-alternative",
+  "/agents",
+  "/compare",
+  "/tools",
+])
+const PUBLIC_LOCALIZED_PREFIXES = [
+  "/agents/",
+  "/compare/",
+  "/tools/",
+] as const
+const CAMPAIGN_ALTERNATE_MD_ROUTES = new Set([
+  "/multiplayer-ai",
+  "/chatgpt-group-chat",
+  "/claude-group-chat",
+  "/discord-alternative",
+  "/ai-team-chat",
+  "/slack-alternative",
+])
 const INVITE_TOKEN_PATH_PATTERN = /^\/c\/invite\/[A-Za-z0-9_-]{6,64}\/?$/
 const PUBLIC_DASHBOARD_PATH_PATTERN = /^\/d\/[A-Za-z0-9_-]{43}\/?$/
 const BLOG_WORKER_PREFIXES = ["/blog", "/og/blog", "/guides", "/tutorials", "/usecases"] as const
@@ -126,6 +165,127 @@ async function fetchHtmlAsset(
   return new Response(body, { status, headers })
 }
 
+function isLocalizedPublicRscPath(pathname: string): boolean {
+  if (!pathname.endsWith(".txt")) return false
+  if (pathname === "/robots.txt" || pathname === "/llms.txt") return false
+  if (pathname === "/index.txt" || pathname.startsWith("/__next.")) return true
+  const withoutTxt = pathname.slice(0, -4)
+  if (PUBLIC_LOCALIZED_EXACT_ROUTES.has(withoutTxt)) return true
+  if (PUBLIC_LOCALIZED_PREFIXES.some((prefix) => withoutTxt.startsWith(prefix))) return true
+  const segments = pathname.split("/").filter(Boolean)
+  const firstSegment = segments[0] ? `/${segments[0]}` : "/"
+  return (
+    segments.some((seg) => seg.startsWith("__next."))
+    && (
+      PUBLIC_LOCALIZED_EXACT_ROUTES.has(firstSegment)
+      || PUBLIC_LOCALIZED_PREFIXES.some((prefix) => pathname.startsWith(prefix))
+    )
+  )
+}
+
+function isLocalizedPublicHtmlPath(normalizedPath: string): boolean {
+  if (PUBLIC_LOCALIZED_EXACT_ROUTES.has(normalizedPath)) return true
+  if (
+    PUBLIC_LOCALIZED_PREFIXES.some((prefix) => normalizedPath.startsWith(prefix))
+    && !/\.[a-z0-9]+$/i.test(normalizedPath)
+  ) {
+    return true
+  }
+  return false
+}
+
+function buildLocalizedPublicHeaders(
+  normalizedPath: string,
+  isRscPayload: boolean,
+  hasExplicitCookie: boolean,
+  upstreamContentType: string | null,
+): Headers {
+  const headers = new Headers(BASE_SECURITY_HEADERS)
+  headers.set(
+    "Content-Type",
+    isRscPayload
+      ? upstreamContentType || "text/x-component; charset=utf-8"
+      : "text/html; charset=utf-8",
+  )
+  headers.set("Vary", LOCALE_VARY_HEADER)
+
+  const isSignIn =
+    normalizedPath === "/sign-in"
+    || normalizedPath.startsWith("/sign-in/")
+    || normalizedPath === "/sign-in.txt"
+  if (isSignIn) {
+    headers.set("Cache-Control", PRIVATE_DOCUMENT_CACHE_CONTROL)
+    headers.set("X-Robots-Tag", "noindex, nofollow")
+    if (
+      normalizedPath === "/sign-in/mobile"
+      || normalizedPath.startsWith("/sign-in/mobile/")
+      || normalizedPath === "/sign-in/mobile.txt"
+    ) {
+      headers.set("Referrer-Policy", "no-referrer")
+    }
+    return headers
+  }
+
+  headers.set(
+    "Cache-Control",
+    hasExplicitCookie
+      ? COOKIE_PERSONALIZED_CACHE_CONTROL
+      : PUBLIC_DOCUMENT_CACHE_CONTROL,
+  )
+
+  if (!isRscPayload && normalizedPath.startsWith("/tools/")) {
+    headers.delete("X-Frame-Options")
+    headers.set("Content-Security-Policy", "frame-ancestors *")
+  }
+
+  if (!isRscPayload && CAMPAIGN_ALTERNATE_MD_ROUTES.has(normalizedPath)) {
+    headers.set(
+      "Link",
+      `<https://alook.ai${normalizedPath}.md>; rel="alternate"; type="text/markdown"`,
+    )
+  }
+
+  return headers
+}
+
+async function serveLocalizedPublicAsset(
+  request: Request,
+  assets: Fetcher,
+  normalizedPath: string,
+  isRscPayload: boolean,
+): Promise<Response | null> {
+  const { locale, hasExplicitCookie } = resolveRequestLocale(request.headers)
+  const candidates: string[] = []
+  if (locale !== BASE_LOCALE) {
+    candidates.push(
+      normalizedPath === "/"
+        ? `/_locales/${locale}`
+        : `/_locales/${locale}${normalizedPath}`,
+    )
+  }
+  candidates.push(normalizedPath)
+
+  for (const candidate of candidates) {
+    const response = await assets.fetch(buildAssetSubrequest(request, candidate))
+    if (!response.ok) {
+      void response.body?.cancel?.().catch(() => undefined)
+      continue
+    }
+    const headers = buildLocalizedPublicHeaders(
+      normalizedPath,
+      isRscPayload,
+      hasExplicitCookie,
+      response.headers.get("Content-Type"),
+    )
+    const body = request.method === "HEAD" ? null : response.body
+    if (request.method === "HEAD") {
+      void response.body?.cancel?.().catch(() => undefined)
+    }
+    return new Response(body, { status: 200, headers })
+  }
+  return null
+}
+
 async function serveNotFound(request: Request, assets: Fetcher | undefined): Promise<Response> {
   const notFoundHeaders = {
     "Cache-Control": "no-store",
@@ -216,6 +376,10 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
         })
       }
 
+      if (url.pathname === "/_locales" || url.pathname.startsWith("/_locales/")) {
+        return await serveNotFound(sanitized, env.ASSETS)
+      }
+
       if (url.pathname === "/__media-edge-cache" || url.pathname.startsWith("/__media-edge-cache/")) {
         return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } })
       }
@@ -301,6 +465,17 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
       const normalizedPath = url.pathname.length > 1
         ? url.pathname.replace(/\/+$/, "")
         : url.pathname
+
+      if (env.ASSETS && isLocalizedPublicRscPath(normalizedPath)) {
+        const rsc = await serveLocalizedPublicAsset(sanitized, env.ASSETS, normalizedPath, true)
+        if (rsc) return rsc
+      }
+
+      if (env.ASSETS && isLocalizedPublicHtmlPath(normalizedPath)) {
+        const html = await serveLocalizedPublicAsset(sanitized, env.ASSETS, normalizedPath, false)
+        if (html) return html
+      }
+
       if (
         (normalizedPath === "/c" || normalizedPath.startsWith("/c/")) &&
         isCommunityApplicationPath(normalizedPath) &&

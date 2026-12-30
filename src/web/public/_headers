@@ -158,6 +158,10 @@
   Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate
   X-Robots-Tag: noindex, nofollow
 
+/sign-in
+  Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate
+  X-Robots-Tag: noindex, nofollow
+
 /sign-in/mobile
   Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate
   ! Referrer-Policy

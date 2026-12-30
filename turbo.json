@@ -76,7 +76,7 @@
     },
     "@alook/web#messages:compile": {
       "inputs": [
-        "messages/en.json",
+        "messages/*.json",
         "project.inlang/**",
         "scripts/ensure-paraglide.mjs",
         "package.json"
@@ -98,7 +98,7 @@
       ],
       "inputs": [
         "package.json",
-        "messages/en.json",
+        "messages/*.json",
         "messages/seo-guides.json",
         "project.inlang/**",
         "tsconfig*.json",
@@ -140,7 +140,7 @@
       ],
       "inputs": [
         "package.json",
-        "messages/en.json",
+        "messages/*.json",
         "messages/seo-guides.json",
         "project.inlang/**",
         "tsconfig*.json",
@@ -184,7 +184,7 @@
       ],
       "inputs": [
         "package.json",
-        "messages/en.json",
+        "messages/*.json",
         "messages/seo-guides.json",
         "project.inlang/**",
         "tsconfig*.json",
@@ -473,7 +473,7 @@
       ],
       "inputs": [
         "package.json",
-        "messages/en.json",
+        "messages/*.json",
         "messages/seo-guides.json",
         "project.inlang/**",
         "tsconfig*.json",
@@ -578,7 +578,7 @@
       ],
       "inputs": [
         "package.json",
-        "messages/en.json",
+        "messages/*.json",
         "messages/seo-guides.json",
         "project.inlang/**",
         "tsconfig*.json",

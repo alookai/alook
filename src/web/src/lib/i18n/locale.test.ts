@@ -1,0 +1,271 @@
+import { afterEach, describe, expect, it, vi } from "vitest"
+import {
+  BASE_LOCALE,
+  LOCALE_COOKIE_NAME,
+  LOCALE_ENDONYMS,
+  buildLocaleBootstrapScript,
+  buildLocaleCookieHeader,
+  evaluateClientLocaleBootstrap,
+  getBuildTimeLocale,
+  isClientShellPath,
+  isLocalePreference,
+  isSupportedLocale,
+  normalizeLocaleTag,
+  parseLocaleCookie,
+  resolveLocaleFromAcceptLanguage,
+  resolveLocaleFromLanguages,
+  resolveRequestLocale,
+  toAnalyticsLocaleSlug,
+} from "./locale"
+
+describe("i18n locale resolver", () => {
+  const originalBuildLocale = process.env.ALOOK_BUILD_LOCALE
+
+  afterEach(() => {
+    if (originalBuildLocale === undefined) {
+      delete process.env.ALOOK_BUILD_LOCALE
+    } else {
+      process.env.ALOOK_BUILD_LOCALE = originalBuildLocale
+    }
+  })
+
+  it("maps Simplified Chinese variants to zh-CN, excludes Traditional Chinese, and falls back to en", () => {
+    for (const tag of ["zh", "zh-CN", "zh-cn", "zh_CN", "zh-SG", "zh-Hans", "zh-Hans-CN", "zh-Hans-SG", "zh-chs"]) {
+      expect(normalizeLocaleTag(tag), tag).toBe("zh-CN")
+    }
+    for (const tag of ["en", "en-US", "en_GB", "EN-au"]) {
+      expect(normalizeLocaleTag(tag), tag).toBe("en")
+    }
+    for (const tag of ["zh-TW", "zh-HK", "zh-MO", "zh-Hant", "zh-Hant-TW", "fr-FR", "ja", "", "   "]) {
+      expect(normalizeLocaleTag(tag), tag).toBeNull()
+    }
+    expect(normalizeLocaleTag(null)).toBeNull()
+    expect(normalizeLocaleTag(123)).toBeNull()
+    expect(isSupportedLocale("en")).toBe(true)
+    expect(isSupportedLocale("zh-CN")).toBe(true)
+    expect(isSupportedLocale("fr")).toBe(false)
+    expect(isLocalePreference("auto")).toBe(true)
+    expect(isLocalePreference("zh-CN")).toBe(true)
+    expect(isLocalePreference("de")).toBe(false)
+    expect(LOCALE_ENDONYMS.auto).toBe("Auto")
+    expect(LOCALE_ENDONYMS.en).toBe("English")
+    expect(LOCALE_ENDONYMS["zh-CN"]).toBe("\u7b80\u4f53\u4e2d\u6587")
+  })
+
+  it("parses alook_locale cookies and negotiates Accept-Language with q-values", () => {
+    expect(parseLocaleCookie(null)).toBeNull()
+    expect(parseLocaleCookie("theme=dark; alook_locale=zh-CN; other=1")).toBe("zh-CN")
+    expect(parseLocaleCookie("alook_locale=zh%2DCN")).toBe("zh-CN")
+    expect(parseLocaleCookie("alook_locale=%E0%A4%A")).toBeNull()
+    expect(parseLocaleCookie("alook_locale=fr-FR")).toBeNull()
+    expect(parseLocaleCookie("broken-pair; alook_locale=en")).toBe("en")
+
+    expect(resolveLocaleFromAcceptLanguage("zh-Hans-CN,zh;q=0.9,en;q=0.8")).toBe("zh-CN")
+    expect(resolveLocaleFromAcceptLanguage("zh-TW,zh-HK;q=0.9,en-US;q=0.8")).toBe("en")
+    expect(resolveLocaleFromAcceptLanguage("zh-CN;q=0,en;q=0.5")).toBe("en")
+    expect(resolveLocaleFromAcceptLanguage("zh-SG;q=invalid,en;q=0.5")).toBe("en")
+    expect(resolveLocaleFromAcceptLanguage("fr-FR,de-DE;q=0.8")).toBeNull()
+    expect(resolveLocaleFromAcceptLanguage("zh-CN", ["en"])).toBeNull()
+    expect(resolveLocaleFromAcceptLanguage(null)).toBeNull()
+
+    expect(resolveLocaleFromLanguages(["zh-Hant-TW", "zh-SG", "en-US"])).toBe("zh-CN")
+    expect(resolveLocaleFromLanguages(["fr-FR"], ["en", "zh-CN"])).toBeNull()
+    expect(resolveLocaleFromLanguages([])).toBeNull()
+  })
+
+  it("resolves request locale with cookie precedence over Accept-Language and clamps to active locales", () => {
+    const fromCookie = resolveRequestLocale(
+      new Headers({
+        cookie: `${LOCALE_COOKIE_NAME}=zh-CN`,
+        "accept-language": "en-US,en;q=0.9",
+      }),
+    )
+    expect(fromCookie).toEqual({ locale: "zh-CN", source: "cookie", hasExplicitCookie: true })
+
+    const clamped = resolveRequestLocale(
+      new Headers({ cookie: `${LOCALE_COOKIE_NAME}=zh-CN` }),
+      ["en"],
+    )
+    expect(clamped).toEqual({ locale: "en", source: "cookie", hasExplicitCookie: true })
+
+    const fromHeader = resolveRequestLocale(
+      new Headers({ "accept-language": "zh-SG,en;q=0.7" }),
+    )
+    expect(fromHeader).toEqual({ locale: "zh-CN", source: "accept_language", hasExplicitCookie: false })
+
+    const fallback = resolveRequestLocale(new Headers({ "accept-language": "fr-FR" }))
+    expect(fallback).toEqual({ locale: BASE_LOCALE, source: "default", hasExplicitCookie: false })
+  })
+
+  it("handles build-time locale, client shell paths, cookie headers, and analytics slugs", () => {
+    delete process.env.ALOOK_BUILD_LOCALE
+    expect(getBuildTimeLocale()).toBe("en")
+    process.env.ALOOK_BUILD_LOCALE = "zh-CN"
+    expect(getBuildTimeLocale()).toBe("zh-CN")
+    process.env.ALOOK_BUILD_LOCALE = "fr"
+    expect(getBuildTimeLocale()).toBe("en")
+
+    expect(isClientShellPath("/c")).toBe(true)
+    expect(isClientShellPath("/c/channels/s1/c1")).toBe(true)
+    expect(isClientShellPath("/d/token")).toBe(true)
+    expect(isClientShellPath("/pricing")).toBe(false)
+
+    expect(toAnalyticsLocaleSlug("auto")).toBe("auto")
+    expect(toAnalyticsLocaleSlug("en")).toBe("en")
+    expect(toAnalyticsLocaleSlug("zh-CN")).toBe("zh-cn")
+
+    expect(buildLocaleCookieHeader("zh-CN", true)).toContain("alook_locale=zh-CN")
+    expect(buildLocaleCookieHeader("zh-CN", true)).toContain("Secure")
+    expect(buildLocaleCookieHeader(null, false)).toContain("Max-Age=0")
+    expect(buildLocaleCookieHeader(null, false)).not.toContain("Secure")
+    expect(buildLocaleBootstrapScript("en", ["en"])).toContain("data-alook-ssr-locale")
+    expect(buildLocaleBootstrapScript("en", ["en"]).length).toBeLessThan(260)
+  })
+
+  it("prevents reload loops on cookie-blocked SSR pages while syncing writable overrides once", () => {
+    const reload = vi.fn()
+
+    // 1. Client shell (/c) applies desired locale directly without reload.
+    const shell = evaluateClientLocaleBootstrap({
+      ssrLocale: "en",
+      pathname: "/c/me",
+      activeLocales: ["en", "zh-CN"],
+      cookieHeader: "",
+      writeCookie: () => {},
+      readCookie: () => "",
+      readLocalStorage: () => "zh-CN",
+      readSessionGuard: () => null,
+      writeSessionGuard: () => {},
+      languages: ["en-US"],
+      isHttps: true,
+      reload,
+    })
+    expect(shell.runtimeLocale).toBe("zh-CN")
+    expect(shell.didReload).toBe(false)
+    expect(shell.bootRecord.outcome).toBe("ok")
+
+    // 2. Prerendered SSR page matching cookie hydrates cleanly.
+    const matched = evaluateClientLocaleBootstrap({
+      ssrLocale: "zh-CN",
+      pathname: "/pricing",
+      activeLocales: ["en", "zh-CN"],
+      cookieHeader: "alook_locale=zh-CN",
+      writeCookie: () => {},
+      readCookie: () => "alook_locale=zh-CN",
+      readLocalStorage: () => null,
+      readSessionGuard: () => null,
+      writeSessionGuard: () => {},
+      languages: ["en-US"],
+      isHttps: true,
+      reload,
+    })
+    expect(matched.runtimeLocale).toBe("zh-CN")
+    expect(matched.didReload).toBe(false)
+    expect(matched.bootRecord.outcome).toBe("ok")
+
+    // 3. Explicit localStorage override with writable cookie triggers at most 1 reload.
+    let cookieStore = ""
+    let guardStore: string | null = null
+    const firstSync = evaluateClientLocaleBootstrap({
+      ssrLocale: "en",
+      pathname: "/",
+      activeLocales: ["en", "zh-CN"],
+      cookieHeader: "",
+      writeCookie: (val) => { cookieStore = val },
+      readCookie: () => cookieStore,
+      readLocalStorage: () => "zh-CN",
+      readSessionGuard: () => guardStore,
+      writeSessionGuard: (val) => { guardStore = val },
+      languages: ["en-US"],
+      isHttps: true,
+      reload,
+    })
+    expect(firstSync.didReload).toBe(true)
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(guardStore).toBe("en->zh-CN")
+
+    // Second pass with guard already set does not reload again.
+    const guardedSecond = evaluateClientLocaleBootstrap({
+      ssrLocale: "en",
+      pathname: "/",
+      activeLocales: ["en", "zh-CN"],
+      cookieHeader: "",
+      writeCookie: (val) => { cookieStore = val },
+      readCookie: () => cookieStore,
+      readLocalStorage: () => "zh-CN",
+      readSessionGuard: () => guardStore,
+      writeSessionGuard: (val) => { guardStore = val },
+      languages: ["en-US"],
+      isHttps: true,
+      reload,
+    })
+    expect(guardedSecond.didReload).toBe(false)
+    expect(guardedSecond.runtimeLocale).toBe("en")
+    expect(guardedSecond.bootRecord.errorCode).toBe("ssr_cookie_drift")
+    expect(reload).toHaveBeenCalledTimes(1)
+
+    // 4. Cookie-blocked browser: 0 reloads, hydrates safely with ssrLocale.
+    const blocked = evaluateClientLocaleBootstrap({
+      ssrLocale: "en",
+      pathname: "/pricing",
+      activeLocales: ["en", "zh-CN"],
+      cookieHeader: "",
+      writeCookie: () => {},
+      readCookie: () => "",
+      readLocalStorage: () => "zh-CN",
+      readSessionGuard: () => null,
+      writeSessionGuard: () => {},
+      languages: ["zh-Hans-CN"],
+      isHttps: true,
+      reload,
+    })
+    expect(blocked.didReload).toBe(false)
+    expect(blocked.runtimeLocale).toBe("en")
+    expect(blocked.bootRecord).toEqual({
+      locale: "en",
+      desired: "zh-CN",
+      source: "local_storage",
+      outcome: "error",
+      errorCode: "cookie_blocked",
+    })
+    expect(reload).toHaveBeenCalledTimes(1)
+
+    // 5. Cookie setter throws: caught cleanly, 0 reloads.
+    const throwingCookie = evaluateClientLocaleBootstrap({
+      ssrLocale: "en",
+      pathname: "/pricing",
+      activeLocales: ["en", "zh-CN"],
+      cookieHeader: "",
+      writeCookie: () => { throw new Error("SecurityError") },
+      readCookie: () => "",
+      readLocalStorage: () => "zh-CN",
+      readSessionGuard: () => null,
+      writeSessionGuard: () => {},
+      languages: ["zh-Hans-CN"],
+      isHttps: true,
+      reload,
+    })
+    expect(throwingCookie.didReload).toBe(false)
+    expect(throwingCookie.bootRecord.errorCode).toBe("cookie_blocked")
+
+    // 6. Auto-detected navigator mismatch without localStorage does not reload.
+    const navMismatch = evaluateClientLocaleBootstrap({
+      ssrLocale: "en",
+      pathname: "/",
+      activeLocales: ["en", "zh-CN"],
+      cookieHeader: "",
+      writeCookie: () => {},
+      readCookie: () => "",
+      readLocalStorage: () => null,
+      readSessionGuard: () => null,
+      writeSessionGuard: () => {},
+      languages: ["zh-Hans"],
+      isHttps: true,
+      reload,
+    })
+    expect(navMismatch.didReload).toBe(false)
+    expect(navMismatch.runtimeLocale).toBe("en")
+    expect(navMismatch.bootRecord.source).toBe("navigator")
+    expect(navMismatch.bootRecord.errorCode).toBe("ssr_cookie_drift")
+  })
+})

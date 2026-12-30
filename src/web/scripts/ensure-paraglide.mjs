@@ -19,11 +19,107 @@ import { fileURLToPath } from "node:url"
 const DEFAULT_WEB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const COMPILER_ARGS = [
   "compile", "--project", "./project.inlang",
-  "--strategy", "baseLocale", "--disable-async-local-storage",
+  "--strategy", "custom-alookLocale", "baseLocale",
+  "--disable-async-local-storage",
   "--output-structure", "message-modules", "--emit-ts-declarations",
-  "--is-development", "false", "--experimental-static-locale", '"en"',
+  "--is-development", "false",
   "--no-emit-git-ignore", "--no-emit-prettier-ignore", "--no-emit-readme",
 ]
+const MINIMAL_RUNTIME_VERSION = "alook-minimal-runtime-v4"
+
+/**
+ * Builds a minimal, side-effect-free, zero-URL-prefix Paraglide runtime (<1 KiB)
+ * replacing Paraglide's 87 KiB monolith so client bundles stay strictly within
+ * / and /c budgets while supporting multi-locale custom-alookLocale resolution
+ * across browser and static export SSR.
+ *
+ * @param {{ baseLocale: string; locales: string[] }} config
+ */
+function buildMinimalParaglideRuntime({ baseLocale, locales }) {
+  const uniqueLocales = [...new Set(locales)]
+  const isSingleLocale = uniqueLocales.length <= 1
+  const commonHeader = [
+    "/* eslint-disable */",
+    `export const baseLocale = ${JSON.stringify(baseLocale)};`,
+    `export const locales = /** @type {const} */ (${JSON.stringify(uniqueLocales)});`,
+    `export const strategy = ["custom-alookLocale", "baseLocale"];`,
+    "export const isServer = typeof window === \"undefined\";",
+    "export const isDevelopment = false;",
+    `export const experimentalStaticLocale = ${isSingleLocale ? JSON.stringify(baseLocale) : "undefined"};`,
+  ]
+  if (isSingleLocale) {
+    return [
+      ...commonHeader,
+      "export function isLocale(locale) { return locale === baseLocale; }",
+      "export function toLocale(value) {",
+      "  return typeof value === \"string\" && value.toLowerCase() === baseLocale.toLowerCase() ? baseLocale : undefined;",
+      "}",
+      "export function assertIsLocale(input) {",
+      "  const loc = toLocale(input);",
+      "  if (loc) return loc;",
+      "  throw new Error(`Invalid locale: ${input}`);",
+      "}",
+      "export function defineCustomClientStrategy() {}",
+      "export let getLocale = () => baseLocale;",
+      "export let setLocale = (newLocale) => { assertIsLocale(newLocale); };",
+      "export function overwriteGetLocale(fn) { getLocale = fn; }",
+      "export function overwriteSetLocale(fn) { setLocale = fn; }",
+      "",
+    ].join("\n")
+  }
+  return [
+    ...commonHeader,
+    "/** @type {Map<string, { getLocale: () => string | undefined; setLocale?: (l: string) => void }> | undefined} */",
+    "let _customClientStrategies;",
+    "/** @type {string | undefined} */",
+    "let _overrideLocale;",
+    "export function isLocale(locale) {",
+    "  return typeof locale === \"string\" && locales.includes(/** @type {any} */ (locale));",
+    "}",
+    "export function toLocale(value) {",
+    "  if (typeof value !== \"string\") return undefined;",
+    "  const lower = value.toLowerCase();",
+    "  return locales.find((loc) => loc.toLowerCase() === lower);",
+    "}",
+    "export function assertIsLocale(input) {",
+    "  const loc = toLocale(input);",
+    "  if (loc) return loc;",
+    "  throw new Error(`Invalid locale: ${input}`);",
+    "}",
+    "export function defineCustomClientStrategy(name, handler) {",
+    "  (_customClientStrategies ??= new Map()).set(name, handler);",
+    "}",
+    "function resolveDefaultAlookLocale() {",
+    "  if (typeof window !== \"undefined\") {",
+    "    const booted = /** @type {any} */ (globalThis).__ALOOK_LOCALE__;",
+    "    if (isLocale(booted)) return booted;",
+    "    try {",
+    "      const m = document.cookie.match(/(?:^|;\\s*)alook_locale=([^;]*)/);",
+    "      const raw = m ? decodeURIComponent(m[1]) : undefined;",
+    "      if (isLocale(raw)) return raw;",
+    "    } catch {}",
+    "    return undefined;",
+    "  }",
+    "  if (typeof process !== \"undefined\" && process.env) {",
+    "    const buildLocale = process.env.ALOOK_BUILD_LOCALE;",
+    "    if (isLocale(buildLocale)) return buildLocale;",
+    "  }",
+    "  return undefined;",
+    "}",
+    "export let getLocale = () => {",
+    "  if (_overrideLocale !== undefined && isLocale(_overrideLocale)) return _overrideLocale;",
+    "  const custom = _customClientStrategies?.get(\"custom-alookLocale\")?.getLocale();",
+    "  if (typeof custom === \"string\" && isLocale(custom)) return custom;",
+    "  return resolveDefaultAlookLocale() ?? baseLocale;",
+    "};",
+    "export let setLocale = (newLocale) => {",
+    "  _overrideLocale = assertIsLocale(newLocale);",
+    "};",
+    "export function overwriteGetLocale(fn) { getLocale = fn; }",
+    "export function overwriteSetLocale(fn) { setLocale = fn; }",
+    "",
+  ].join("\n")
+}
 const REQUIRED_OUTPUTS = [".stamp", "messages.js", "messages.d.ts", "runtime.js", "runtime.d.ts"]
 const SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4))
 
@@ -68,9 +164,27 @@ function readInstalledVersion(webRoot, pkgName) {
   }
 }
 
+export function readConfiguredLocales(webRoot = DEFAULT_WEB_ROOT) {
+  const settingsPath = join(webRoot, "project.inlang/settings.json")
+  if (!existsSync(settingsPath)) {
+    throw new Error(`Missing Paraglide input file: ${settingsPath}`)
+  }
+  const settings = JSON.parse(readFileSync(settingsPath, "utf8"))
+  const baseLocale = typeof settings?.baseLocale === "string" ? settings.baseLocale : "en"
+  const locales = Array.isArray(settings?.locales)
+    ? settings.locales.filter((locale) => typeof locale === "string" && locale.length > 0)
+    : [baseLocale]
+  return { baseLocale, locales }
+}
+
 export function computeParaglideStamp(webRoot = DEFAULT_WEB_ROOT) {
   const hash = createHash("sha256")
-  for (const rel of ["messages/en.json", "project.inlang/settings.json"]) {
+  const { locales } = readConfiguredLocales(webRoot)
+  const inputFiles = [
+    "project.inlang/settings.json",
+    ...[...new Set(locales)].sort().map((locale) => `messages/${locale}.json`),
+  ]
+  for (const rel of inputFiles) {
     const filePath = join(webRoot, rel)
     if (!existsSync(filePath)) {
       throw new Error(`Missing Paraglide input file: ${filePath}`)
@@ -85,6 +199,8 @@ export function computeParaglideStamp(webRoot = DEFAULT_WEB_ROOT) {
   hash.update(readInstalledVersion(webRoot, "@inlang/plugin-message-format"))
   hash.update("\0")
   hash.update(COMPILER_ARGS.join("\0"))
+  hash.update("\0")
+  hash.update(MINIMAL_RUNTIME_VERSION)
   return hash.digest("hex")
 }
 
@@ -233,6 +349,11 @@ export function ensureParaglide(
         const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim()
         throw new Error(`Paraglide compile failed (exit ${result.status ?? "null"})${output ? `:\n${output}` : ""}`)
       }
+    }
+    const runtimePath = join(tmpDir, "runtime.js")
+    if (existsSync(runtimePath)) {
+      const configured = readConfiguredLocales(resolvedRoot)
+      writeFileSync(runtimePath, buildMinimalParaglideRuntime(configured), "utf8")
     }
     writeFileSync(join(tmpDir, ".stamp"), `${stamp}\n`, "utf8")
     atomicSwapDirectory(tmpDir, targetDir)

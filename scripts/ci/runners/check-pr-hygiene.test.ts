@@ -290,6 +290,10 @@ describe("validateDiff", () => {
     expect(isAllowlistedCjkPath("src/web/src/lib/cjk-boundary.test.ts")).toBe(true)
     expect(isAllowlistedCjkPath("src/web/src/i18n/messages.ts")).toBe(true)
     expect(isAllowlistedCjkPath("src/web/src/locales/zh.json")).toBe(true)
+    expect(isAllowlistedCjkPath("src/web/messages/zh-CN.json")).toBe(true)
+    expect(isAllowlistedCjkPath("src/web/messages/ja.json")).toBe(true)
+    expect(isAllowlistedCjkPath("src/web/messages/en.json")).toBe(false)
+    expect(isAllowlistedCjkPath("src/web/messages/seo-guides.json")).toBe(false)
     expect(isAllowlistedCjkPath("src/web/src/components/message.tsx")).toBe(false)
 
     const diff = [

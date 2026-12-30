@@ -5,6 +5,7 @@ import {
   countHardcodedCopyInSource,
   scanParaglideUsageAndIsolationInSource,
   validateHardcodedCopyRatchet,
+  validateLocaleParityCatalog,
   validateMessagesCatalog,
   validateWebCopyHygiene,
   type HardcodedCopyRatchet,
@@ -203,5 +204,36 @@ describe("web copy hygiene, Paraglide tree-shaking, seo-guides isolation, and ha
       'Hardcoded-copy ratchet for "src/web/src/components/shrunk.tsx" can be tightened: actual=2, allowed=5; lower its cap in web-hardcoded-copy-ratchet.json.',
       'Unratcheted file "src/web/src/components/new-hardcoded.tsx" has 1 hardcoded UI string(s). Move copy into src/web/messages/en.json instead of adding to web-hardcoded-copy-ratchet.json.',
     ])
+  })
+
+  it("enforces 100% key parity, placeholder parity, non-empty, sorting, and anti-jargon on non-en locale catalogs", () => {
+    const baseRecord = {
+      $schema: "https://inlang.com/schema/inlang-message-format",
+      common_action_save: "Save",
+      common_greeting: "Hello {name}, {count} left",
+      common_retry: "Retry",
+    }
+
+    const badZh = JSON.stringify({
+      common_retry: "   ",
+      common_greeting: "\u4f60\u597d {wrong}",
+      common_orphan: "Extra",
+    })
+    const badResult = validateLocaleParityCatalog("zh-CN", badZh, baseRecord)
+    expect(badResult.violations.some((v) => v.includes("$schema"))).toBe(true)
+    expect(badResult.violations.some((v) => v.includes("sorted lexicographically"))).toBe(true)
+    expect(badResult.violations.some((v) => v.includes('missing key "common_action_save"'))).toBe(true)
+    expect(badResult.violations.some((v) => v.includes('orphan key "common_orphan"'))).toBe(true)
+    expect(badResult.violations.some((v) => v.includes("must not be empty"))).toBe(true)
+    expect(badResult.violations.some((v) => v.includes("placeholder mismatch"))).toBe(true)
+
+    // Non-en catalogs allow CJK and shared translated values while enforcing exact keys + {params}.
+    const goodZh = JSON.stringify({
+      $schema: "https://inlang.com/schema/inlang-message-format",
+      common_action_save: "\u4fdd\u5b58",
+      common_greeting: "\u4f60\u597d {name}\uff0c\u5269\u4f59 {count}",
+      common_retry: "\u4fdd\u5b58",
+    })
+    expect(validateLocaleParityCatalog("zh-CN", goodZh, baseRecord).violations).toEqual([])
   })
 })
