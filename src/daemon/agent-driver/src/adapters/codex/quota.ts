@@ -16,6 +16,8 @@ import {
   codexAccountFingerprint,
   getCodexQuotaScopeGeneration,
   getLiveCodexQuotaSnapshot,
+  invalidateLiveCodexQuota,
+  parseCodexAuthRecord,
   setObservedCodexAccountEmail,
 } from "./normalizer.js";
 import { mapCodexQuotaSnapshots } from "./telemetry.js";
@@ -24,15 +26,16 @@ export type CodexQuotaReadOptions = QuotaReadOptions & DiscoveryProcessDependenc
   backend?: CodexBackendId; probeDeps?: ProbeDeps;
 };
 
-async function inspectCodexAuth(codexHome: string, readCreds?: (p: string) => Promise<string>): Promise<{ kind: "oauth"; identity: string } | { kind: "api_key" | "missing" }> {
+async function inspectCodexAuth(
+  codexHome: string,
+  readCreds?: (p: string) => Promise<string>,
+): Promise<{ kind: "oauth"; identity: string } | { kind: "api_key" | "missing" }> {
   const authPath = join(codexHome, "auth.json");
   try {
-    const rec = asRecord(JSON.parse(readCreds ? await readCreds(authPath) : await readFile(authPath, "utf8")));
-    const tokens = asRecord(rec?.tokens);
-    const token = (typeof tokens?.access_token === "string" && tokens.access_token.trim()) || (typeof rec?.access_token === "string" && rec.access_token.trim()) || "";
-    if (token) return { kind: "oauth", identity: `${typeof tokens?.account_id === "string" ? tokens.account_id : ""}\0${token}` };
-    return typeof rec?.OPENAI_API_KEY === "string" && rec.OPENAI_API_KEY.trim() ? { kind: "api_key" } : { kind: "missing" };
-  } catch { return { kind: "missing" }; }
+    return parseCodexAuthRecord(readCreds ? await readCreds(authPath) : await readFile(authPath, "utf8"));
+  } catch {
+    return { kind: "missing" };
+  }
 }
 
 function extractSnapshots(value: unknown): Record<string, unknown>[] {
@@ -71,12 +74,16 @@ export async function readCodexQuota(options: CodexQuotaReadOptions = {}): Promi
     setObservedCodexAccountEmail(codexHome, null);
     return null;
   }
-  if (readEnvCaseInsensitive(env, "CODEX_HOME") && auth.kind === "missing") {
-    setObservedCodexAccountEmail(codexHome, null);
-    return quotaSource(providerKey, `${codexHome}\0unauthorized`).error("unauthorized", false);
+  if (auth.kind === "missing") {
+    invalidateLiveCodexQuota(codexHome);
+    if (readEnvCaseInsensitive(env, "CODEX_HOME")) {
+      setObservedCodexAccountEmail(codexHome, null);
+      return quotaSource(providerKey, `${codexHome}\0unauthorized`).error("unauthorized", false);
+    }
+  } else if (!options.force && auth.kind === "oauth") {
+    const liveQuota = getLiveCodexQuotaSnapshot(codexHome, auth.identity);
+    if (liveQuota) return liveQuota;
   }
-  const liveQuota = getLiveCodexQuotaSnapshot(codexHome);
-  if (liveQuota) return liveQuota;
   const command = resolveCodexCommand(options.command, { ...options.probeDeps, homeDir: home }, platform, options.backend ?? "codex-cli");
   if (!command) return null;
   const spec = resolveSpawnSpec("codex", codexAppServerArgs(env), command, { ...options.probeDeps, homeDir: home }, platform);

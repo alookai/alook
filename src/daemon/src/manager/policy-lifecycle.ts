@@ -105,6 +105,7 @@ export function onResetSession(
       a.memoryMaintenanceDirty = false;
       a.memoryMaintenanceInFlight = false;
       a.memoryMaintenanceBlocked = false;
+      a.inbox = a.inbox.filter((m) => !m.memoryMaintenance);
     }
     a.pendingRealWork = false;
     a.activeTurnReal = false;
@@ -123,6 +124,7 @@ export function onMemoryCommitted(
     a.memoryMaintenanceDirty = false;
     a.memoryMaintenanceInFlight = false;
     a.memoryMaintenanceBlocked = false;
+    a.activeTurnReal = false;
   });
   return state.activeDailyReset?.agentId === event.agentId
     ? { ...next, state: { ...next.state, activeDailyReset: null } }
@@ -221,7 +223,7 @@ export function onExit(state: ManagerState, event: Extract<ManagerEvent, { type:
   }
   syncExecutionProjection(agent);
 
-  agent.inbox = agent.inbox.filter((m) => !m.ephemeral);
+  agent.inbox = agent.inbox.filter((m) => !m.ephemeral && (!failedExit || !m.memoryMaintenance));
   if (event.stripInboxUnread || (event.terminationSemantics === "owner_request" && !agent.resetting)) {
     agent.inbox = agent.inbox.filter((m) => !m.includeWakeFooter);
   }

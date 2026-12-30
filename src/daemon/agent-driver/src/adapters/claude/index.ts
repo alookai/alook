@@ -267,8 +267,20 @@ export class ClaudeDriver implements BackendAdapter {
       }
     }
     if (this.compacting) {
-      const parsed = tryParseJsonLine(line) as { type?: unknown; parent_tool_use_id?: unknown } | null;
-      if (parsed?.type === "result" && !parsed.parent_tool_use_id) {
+      const parsed = tryParseJsonLine(line) as {
+        type?: unknown;
+        subtype?: unknown;
+        status?: unknown;
+        parent_tool_use_id?: unknown;
+      } | null;
+      if (
+        parsed
+        && !parsed.parent_tool_use_id
+        && (
+          parsed.type === "result"
+          || (parsed.type === "system" && parsed.subtype === "status" && parsed.status !== "compacting")
+        )
+      ) {
         this.compacting = false;
       }
     }

@@ -172,19 +172,8 @@ export function onTick(state: ManagerState, nowMs: number): ReduceResult {
     const active = agents[activeDailyReset.agentId];
     if (
       !active
+      || !active.memoryMaintenanceInFlight
       || nowMs - activeDailyReset.startedAtMs >= DAILY_RESET_ACTIVE_TIMEOUT_MS
-      || (
-        !active.memoryMaintenanceInFlight
-        && (
-          active.sessionId === null
-          || (
-            nowMs > activeDailyReset.startedAtMs
-            && active.idleSince !== null
-            && active.idleSince >= activeDailyReset.startedAtMs
-            && !isActivelyWorking(active)
-          )
-        )
-      )
     ) {
       activeDailyReset = null;
     }

@@ -216,7 +216,9 @@ describe("AccountAutoSwitchCoordinator", () => {
     const root = makeTmp();
     let nowMs = 1_000_000;
     const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
-    const probeQuota = vi.fn(async () => quotaWithRemaining(88));
+    const probeQuota = vi.fn(
+      async (_pool: string, _id: string | null, _opts?: { force?: boolean }) => quotaWithRemaining(88),
+    );
     const coordinator = new AccountAutoSwitchCoordinator({
       store,
       probeQuota,
@@ -229,13 +231,15 @@ describe("AccountAutoSwitchCoordinator", () => {
     expect(probeQuota).not.toHaveBeenCalled();
     expect(reused.minRemainingPercent).toBe(64);
 
-    // Explicit force or expired TTL still probes.
+    // Explicit force forwards force: true to probeQuota; expired TTL probes without force.
     await coordinator.probeAccount("codex", null, { force: true });
     expect(probeQuota).toHaveBeenCalledTimes(1);
+    expect(probeQuota).toHaveBeenLastCalledWith("codex", null, expect.objectContaining({ force: true }));
 
     nowMs += 61_000;
     await coordinator.probeAccount("codex", null);
     expect(probeQuota).toHaveBeenCalledTimes(2);
+    expect(probeQuota.mock.calls[1]?.[2]?.force).toBeUndefined();
   });
 
   it("clears stale Codex quota on applyAccountSwitchedQuota(null)", () => {

@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
-import * as path from "node:path";
 import type { BuiltinBackendId } from "@alook/agent-driver";
 import { MAX_CHANNEL_NAME_LENGTH, MAX_THREAD_NAME_LENGTH, truncateChannelTitle }
   from "@alook/shared/constants/community";
@@ -286,43 +285,6 @@ export function drainAllPendingOwnerDmDeletesInHost(
   }
 }
 
-function refreshCloneAgentsMd(
-  host: CloneLifecycleHost,
-  agentId: string,
-  handle: string,
-  main: MainAgentCloneContext,
-): void {
-  const updated = host.store.getClone(agentId, handle);
-  const cloneDir = cloneWorkspaceDir(host.workspaceRootDir, agentId, handle);
-  if (!updated || !fs.existsSync(cloneDir)) return;
-  const dest = path.join(cloneDir, "AGENTS.md");
-  // Never rewrite AGENTS.md after initial creation or once a session has started,
-  // so mid-session title/ref changes preserve the clone's KV prefix cache.
-  const key = host.entryKey(agentId, updated.handle);
-  if (
-    fs.existsSync(dest)
-    || Boolean(updated.externalSessionId)
-    || host.entries.has(key)
-    || host.inFlightStarts.has(key)
-  ) {
-    return;
-  }
-  const refreshed = buildCloneSystemPrompt({
-    cloneHandle: updated.handle,
-    parentHandle: main.handle,
-    purpose: updated.purpose,
-    ...(updated.ownerDmRef ? { ownerDmRef: updated.ownerDmRef } : {}),
-    hostConfig: { ...main.hostConfig, agentHandle: `@${updated.handle}` },
-  });
-  const tmp = `${dest}.tmp.${process.pid}.${Date.now()}`;
-  try {
-    fs.writeFileSync(tmp, refreshed, { encoding: "utf8", mode: 0o600 });
-    fs.renameSync(tmp, dest);
-  } catch {
-    try { fs.unlinkSync(tmp); } catch {}
-  }
-}
-
 export function syncOwnerDmThreadTitleInHost(
   host: CloneLifecycleHost,
   agentId: string,
@@ -333,8 +295,6 @@ export function syncOwnerDmThreadTitleInHost(
   const found = host.store.findByOwnerDmChannelId(agentId, channelId);
   if (!found || found.deleted) return false;
   if (!host.store.setClonePurpose(agentId, found.record.handle, title)) return false;
-  const main = host.resolveMainAgent(agentId);
-  if (main) refreshCloneAgentsMd(host, agentId, found.record.handle, main);
   host.onClonesChanged?.(agentId);
   return true;
 }
@@ -411,7 +371,6 @@ export async function wakeOrCreateSidechatCloneInHost(
       && !(DEFAULT_SIDECHAT_TITLE_RE.test(nextTitle) && !DEFAULT_SIDECHAT_TITLE_RE.test(found.record.purpose.trim())),
     );
     const purposeChanged = allowTitleSync && host.store.setClonePurpose(p.agentId, handle, nextTitle);
-    if (refChanged || purposeChanged) refreshCloneAgentsMd(host, p.agentId, handle, main);
     if (purposeChanged) host.onClonesChanged?.(p.agentId);
     if (shouldWake) host.wakeClone(p.agentId, handle);
     return true;

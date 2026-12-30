@@ -500,6 +500,12 @@ describe("ClaudeDriver", () => {
 
     driver.normalizeLine(JSON.stringify({ type: "system", subtype: "status", status: "compacting" }));
     expect(JSON.parse(driver.encodeMessage("during compact 2", "s-1", { mode: "busy" })).priority).toBe("next");
+    // Aborted compaction emits status: null without compact_boundary and must restore priority=now.
+    driver.normalizeLine(JSON.stringify({ type: "system", subtype: "status", status: null }));
+    expect(JSON.parse(driver.encodeMessage("after aborted compact", "s-1", { mode: "busy" })).priority).toBe("now");
+
+    driver.normalizeLine(JSON.stringify({ type: "system", subtype: "status", status: "compacting" }));
+    expect(JSON.parse(driver.encodeMessage("during compact 3", "s-1", { mode: "busy" })).priority).toBe("next");
     driver.normalizeLine(JSON.stringify({ type: "result", subtype: "success", user_message_uuid: rootUuid }));
     expect(JSON.parse(driver.encodeMessage("after turn end", "s-1", { mode: "busy" })).priority).toBe("now");
   });

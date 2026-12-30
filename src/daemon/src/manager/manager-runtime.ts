@@ -205,13 +205,18 @@ export class AgentProcessManager {
         configOps.restartForRuntimeConfig(this.host, agentId, session, options),
       register: (agentId: string, launch?: Parameters<AgentProcessManager["register"]>[1]) => this.register(agentId, launch),
       deliver: (agentId: string, message: AgentMsg) => this.deliver(agentId, message),
-      forgetSession: (...args: Parameters<AgentProcessManager["forgetSession"]>) => this.forgetSession(...args),
       forgetSessionSources: (...args: Parameters<ManagerRuntimeHost["forgetSessionSources"]>) => this.forgetSessionSources(...args),
       enqueueRewake: (agentId: string, message: AgentMsg) => this.enqueueRewake(agentId, message),
       markResetting: (agentId: string) => this.markResetting(agentId),
       resetSession: (agentId: string, resetOpts: Parameters<AgentProcessManager["resetSession"]>[1]) => this.resetSession(agentId, resetOpts),
-      stop: (agentId: string, opts?: { expectedSession?: DaemonAgentSession; skipTeardown?: boolean }) =>
-        configOps.stopAgent(this.host, agentId, opts),
+      stop: (
+        agentId: string,
+        opts?: {
+          expectedSession?: DaemonAgentSession;
+          skipTeardown?: boolean;
+          terminationSemantics?: "owner_request" | "idle_stop";
+        },
+      ) => configOps.stopAgent(this.host, agentId, opts),
       stopManagedSession: (lifecycle: ManagedSessionLifecycle) => this.stopManagedSession(lifecycle),
       doSpawn: (agentId: string, messages: AgentMsg[], resumeSessionId: string | null) => this.doSpawn(agentId, messages, resumeSessionId),
       onAgentEvent: (agentId: string, event: ManagedEvent, runtimeId: BuiltinBackendId, owner: ActiveSpawnState) =>
@@ -392,7 +397,7 @@ export class AgentProcessManager {
     agentId: string,
     opts: { runtimeConfig: RuntimeConfig; launchId: string; rewakePrompt?: string; barrierType?: "reset_session" | "nap"; onResetPersisted?: () => void },
   ): Promise<void> {
-    return configOps.resetSession(this.host, agentId, opts);
+    return executeSessionReset(this.host, { kind: "hard_reset", agentId, ...opts });
   }
 
   switchModel(agentId: string, opts: { runtimeConfig: RuntimeConfig; launchId: string; rewakePrompt: string }): Promise<void> {

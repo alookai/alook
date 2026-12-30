@@ -943,6 +943,130 @@ describe("AgentProcessManager — idle memory maintenance", () => {
     expect(stopFirst).toHaveBeenCalledOnce();
     await mgr.stopAll();
   });
+
+  it("preserves idle_stop semantics on running maintenance_wake (no teardown stop) and handles unread/reset/steer/commit races", async () => {
+    // 1. P1-1 + P2-4a: running maintenance_wake preserves idle_stop (skips onAgentTeardown('stop') & endReason='interrupted')
+    //    and strips unread arriving during the stop window with retryable onUnreadDropped.
+    {
+      let now = 0;
+      const first = fakeSession("maint-stop-1");
+      const fresh = fakeSession("maint-stop-2");
+      const onAgentTeardown = vi.fn();
+      const onTurnEnded = vi.fn();
+      const onUnreadDropped = vi.fn();
+      const stopSpy = vi.spyOn(first, "stop");
+      const factory = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(fresh);
+      const mgr = createTestManager({
+        sessionFactory: factory,
+        onAgentTeardown,
+        onTurnEnded,
+        onUnreadDropped,
+        now: () => now,
+        idleTimeoutMs: 0,
+        idleResetTimeoutMs: 1_000,
+      });
+      mgr.register("a1");
+      await startAndInit(mgr, first, { msg: { id: "real-1", text: "work" }, sessionId: "s-1", turnEnd: true });
+
+      now = 1_000;
+      dispatchTick(mgr, now);
+      await vi.waitFor(() => expect(stopSpy).toHaveBeenCalledWith(expect.objectContaining({ reason: "idle_timeout" })));
+      // Unread arrives while oldSession is stopping.
+      mgr.deliver("a1", {
+        id: "u-race",
+        text: "unread during stop",
+        includeWakeFooter: true,
+        unreadLaunchId: "l-race",
+      });
+      await first.fire("exit", { reason: "requested", code: 0 });
+      expect(onAgentTeardown).not.toHaveBeenCalled();
+      expect(onTurnEnded).not.toHaveBeenCalledWith(expect.objectContaining({ endReason: "interrupted" }));
+      expect(onUnreadDropped).toHaveBeenCalledWith("a1", "l-race", true);
+      expect(factory).toHaveBeenCalledTimes(2);
+      expect(factory.mock.calls[1]![0].ctx.prompt).toBe(MEMORY_MAINTENANCE_PROMPT);
+      fresh.startResolver?.();
+      await Promise.resolve();
+      await fresh.fire("runtime_event", { kind: "session_init", sessionId: "s-fresh" });
+      mgr.notifyMemoryCommitted("a1");
+      await fresh.fire("runtime_event", { kind: "turn_end", sessionId: "s-fresh" });
+      expect(mgr.snapshot().agents.a1).toMatchObject({
+        memoryMaintenanceDirty: false,
+        memoryMaintenanceInFlight: false,
+      });
+      await mgr.stopAll();
+    }
+
+    // 2. P2-4b + P2-4c: mid-maintenance real steer keeps dirty=true (no false blocked), and manual-turn commit stays clean.
+    {
+      const slot = dailyResetSlotMs(new Date(2026, 11, 10, 5, 0, 0, 0).getTime(), "a1")!;
+      let now = slot.slotMs - 120_000;
+      const first = fakeSession("maint-steer-1");
+      const fresh = fakeSession("maint-steer-2");
+      const factory = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(fresh);
+      const mgr = createTestManager({
+        sessionFactory: factory,
+        now: () => now,
+        idleTimeoutMs: 0,
+        idleResetTimeoutMs: 3 * 60 * 60_000,
+      });
+      mgr.register("a1");
+      await startAndInit(mgr, first, { msg: { id: "real-init", text: "init" }, sessionId: "s-init", turnEnd: true });
+      now = slot.slotMs;
+      dispatchTick(mgr, now);
+      await first.fire("exit", { reason: "requested", code: 0 });
+      fresh.startResolver?.();
+      await Promise.resolve();
+      await fresh.fire("runtime_event", { kind: "session_init", sessionId: "s-daily-fresh" });
+      expect(mgr.snapshot().activeDailyReset?.agentId).toBe("a1");
+
+      // Real user message steers mid-maintenance turn.
+      mgr.deliver("a1", { id: "steer-user", text: "urgent question" });
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.activeTurnReal).toBe(true));
+      await fresh.fire("runtime_event", { kind: "turn_end", sessionId: "s-daily-fresh" });
+      expect(mgr.snapshot().agents.a1).toMatchObject({
+        memoryMaintenanceDirty: true,
+        memoryMaintenanceInFlight: false,
+        memoryMaintenanceBlocked: false,
+      });
+      expect(mgr.snapshot().activeDailyReset).toBeNull();
+
+      // Manual commit --no-reset during a real turn must NOT be re-dirtied on turn_end.
+      mgr.deliver("a1", { id: "manual-turn", text: "do commit --no-reset" });
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.activeTurnReal).toBe(true));
+      mgr.notifyMemoryCommitted("a1");
+      await fresh.fire("runtime_event", { kind: "turn_end", sessionId: "s-daily-fresh" });
+      expect(mgr.snapshot().agents.a1.memoryMaintenanceDirty).toBe(false);
+      await mgr.stopAll();
+    }
+
+    // 3. P2-4d: agent:reset racing a stopping maintenance_wake strips stale maintenance prompt ahead of REWAKE_PROMPT.
+    {
+      let now = 0;
+      const first = fakeSession("maint-reset-race-1");
+      const afterReset = fakeSession("maint-reset-race-2");
+      const factory = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(afterReset);
+      const mgr = createTestManager({
+        sessionFactory: factory,
+        now: () => now,
+        idleTimeoutMs: 0,
+        idleResetTimeoutMs: 1_000,
+      });
+      mgr.register("a1");
+      await startAndInit(mgr, first, { msg: { id: "w1", text: "work" }, sessionId: "s-race", turnEnd: true });
+      now = 1_000;
+      dispatchTick(mgr, now);
+      // Before old session exits, owner issues explicit resetSession.
+      await mgr.resetSession("a1", {
+        runtimeConfig: B1_RUNTIME_CONFIG,
+        launchId: "owner-reset",
+        rewakePrompt: "owner rewake only",
+      });
+      await first.fire("exit", { reason: "requested", code: 0 });
+      expect(factory).toHaveBeenCalledTimes(2);
+      expect(factory.mock.calls[1]![0].ctx.prompt).toBe("owner rewake only");
+      await mgr.stopAll();
+    }
+  });
 });
 
 describe("AgentProcessManager runtime config revisions", () => {

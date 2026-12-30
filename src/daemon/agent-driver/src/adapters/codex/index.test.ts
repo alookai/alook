@@ -1090,6 +1090,27 @@ describe("CodexDriver live reasoning settings", () => {
       config: { sessionId: "th_prefix", runtimeConfig: cfg("gpt-5.3-codex") },
     });
     expect(rpcWrites(p4, "thread/resume")[0]!.params).not.toHaveProperty("model");
+
+    // Off-root/child thread model observations must NOT pollute root thread model tracking.
+    d3.normalizeLine(JSON.stringify({
+      method: "rawResponse/completed",
+      params: { threadId: "th_child_subagent", response: { model: "gpt-5.4-mini" } },
+    }));
+    const { driver: d5, proc: p5 } = await spawnReadyCodex(undefined, {
+      config: { sessionId: "th_prefix", runtimeConfig: cfg("gpt-5.4-mini") },
+    });
+    expect(rpcWrites(p5, "thread/resume")[0]!.params.model).toBe("gpt-5.4-mini");
+
+    // Model-switching resume whose response omits result.model still updates tracked model on session_init.
+    d5.normalizeLine(JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      result: { thread: { id: "th_prefix" } },
+    }));
+    const { proc: p6 } = await spawnReadyCodex(undefined, {
+      config: { sessionId: "th_prefix", runtimeConfig: cfg("gpt-5.4-mini") },
+    });
+    expect(rpcWrites(p6, "thread/resume")[0]!.params).not.toHaveProperty("model");
   });
 });
 

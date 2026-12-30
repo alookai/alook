@@ -1,10 +1,12 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { modelObservation } from "../../internal/model-observation.js";
 import type { ProviderQuotaObservation } from "../../contract.js";
 import type { AdapterEvent } from "../../internal/adapter.js";
 import { quotaSource } from "../../internal/quota-reader.js";
 import { CodexThreadUsageFallback, mapCodexQuotaSnapshots, mapCodexSettledUsage } from "./telemetry.js";
 import { contextUsageTelemetry, SettledUsageProjector } from "../../internal/token-usage.js";
-import { tryParseJsonLine } from "../../internal/utils.js";
+import { asRecord, tryParseJsonLine } from "../../internal/utils.js";
 
 const LIVE_QUOTA_CACHE_MAX_AGE_MS = 60_000;
 
@@ -14,8 +16,42 @@ type CodexQuotaScopeState = {
   generation: number;
   accountFingerprint: string | null;
   accountEmail: string | null;
-  liveQuota: { observation: AvailableQuotaObservation; observedAtMs: number } | null;
+  liveQuota: {
+    observation: AvailableQuotaObservation;
+    observedAtMs: number;
+    authIdentity: string;
+  } | null;
 };
+
+export function parseCodexAuthRecord(
+  raw: string,
+): { kind: "oauth"; identity: string } | { kind: "api_key" | "missing" } {
+  try {
+    const rec = asRecord(JSON.parse(raw));
+    const tokens = asRecord(rec?.tokens);
+    const token = (typeof tokens?.access_token === "string" && tokens.access_token.trim())
+      || (typeof rec?.access_token === "string" && rec.access_token.trim())
+      || "";
+    if (token) {
+      const accountId = typeof tokens?.account_id === "string" ? tokens.account_id : "";
+      return { kind: "oauth", identity: `${accountId}\0${token}` };
+    }
+    return typeof rec?.OPENAI_API_KEY === "string" && rec.OPENAI_API_KEY.trim()
+      ? { kind: "api_key" }
+      : { kind: "missing" };
+  } catch {
+    return { kind: "missing" };
+  }
+}
+
+function readCodexOAuthIdentitySync(codexHome: string): string | null {
+  try {
+    const auth = parseCodexAuthRecord(readFileSync(join(codexHome, "auth.json"), "utf8"));
+    return auth.kind === "oauth" ? auth.identity : null;
+  } catch {
+    return null;
+  }
+}
 
 const codexQuotaScopes = new Map<string, CodexQuotaScopeState>();
 
@@ -37,16 +73,30 @@ export function setObservedCodexAccountEmail(scopeKey: string, email: unknown): 
   if (scope.accountEmail === null) scope.liveQuota = null;
 }
 
+export function invalidateLiveCodexQuota(scopeKey: string): void {
+  const scope = codexQuotaScopes.get(scopeKey);
+  if (scope) scope.liveQuota = null;
+}
+
 export function getLiveCodexQuotaSnapshot(
   scopeKey: string,
+  authIdentity: string,
   nowMs = Date.now(),
   maxAgeMs = LIVE_QUOTA_CACHE_MAX_AGE_MS,
 ): ProviderQuotaObservation | null {
-  const live = codexQuotaScopes.get(scopeKey)?.liveQuota;
-  if (!live) return null;
+  const scope = codexQuotaScopes.get(scopeKey);
+  const live = scope?.liveQuota;
+  if (!scope || !live) return null;
+  if (scope.accountFingerprint === null || live.authIdentity !== authIdentity) {
+    scope.liveQuota = null;
+    return null;
+  }
   const ageMs = nowMs - live.observedAtMs;
   const ttlMs = Math.min(maxAgeMs, live.observation.freshForSeconds * 1_000);
-  if (ageMs < 0 || ageMs >= ttlMs) return null;
+  if (ageMs < 0 || ageMs >= ttlMs) {
+    scope.liveQuota = null;
+    return null;
+  }
   return {
     ...structuredClone(live.observation),
     freshForSeconds: Math.max(1, live.observation.freshForSeconds - Math.floor(ageMs / 1_000)),
@@ -248,10 +298,17 @@ export class CodexEventNormalizer {
 
   private recordLiveQuota(event: AdapterEvent): AdapterEvent {
     if (event.kind === "telemetry" && event.name === "rate_limits" && event.quota.status === "available") {
-      getCodexQuotaScope(this.quotaScopeKey).liveQuota = {
-        observation: structuredClone(event.quota),
-        observedAtMs: Date.now(),
-      };
+      const scope = getCodexQuotaScope(this.quotaScopeKey);
+      if (scope.accountFingerprint !== null) {
+        const authIdentity = readCodexOAuthIdentitySync(this.quotaScopeKey);
+        if (authIdentity !== null) {
+          scope.liveQuota = {
+            observation: structuredClone(event.quota),
+            observedAtMs: Date.now(),
+            authIdentity,
+          };
+        }
+      }
     }
     return event;
   }

@@ -335,24 +335,6 @@ export async function restartForRuntimeConfig(
   await host.stop(agentId, { expectedSession: session, skipTeardown: true });
 }
 
-export async function resetSession(
-  host: ManagerRuntimeHost,
-  agentId: string,
-  opts: {
-    runtimeConfig: RuntimeConfig;
-    launchId: string;
-    rewakePrompt?: string;
-    barrierType?: "reset_session" | "nap";
-    onResetPersisted?: () => void;
-  },
-): Promise<void> {
-  await executeSessionReset(host, {
-    kind: "hard_reset",
-    agentId,
-    ...opts,
-  });
-}
-
 export function prepareLocalReset(
   host: ManagerRuntimeHost,
   agentId: string,
@@ -508,6 +490,7 @@ export async function stopAgent(
     clearAgentConfig?: boolean;
     expectedSession?: DaemonAgentSession;
     skipTeardown?: boolean;
+    terminationSemantics?: "owner_request" | "idle_stop";
   },
 ): Promise<void> {
   if (opts?.expectedSession && host.sessions.get(agentId) !== opts.expectedSession) return;
@@ -582,11 +565,13 @@ export async function stopAgent(
   if (opts?.expectedSession && host.sessions.get(agentId) !== opts.expectedSession) return;
   const session = host.sessions.get(agentId);
   const owner = host.activeSpawnState.get(agentId);
+  const semantics = opts?.terminationSemantics ?? "owner_request";
+  const stopReason = semantics === "idle_stop" ? "idle_timeout" : "owner_request";
   if (!session) {
     if (owner && !owner.session && !owner.torndown) {
       owner.superseded = true;
       owner.torndown = true;
-      owner.terminationSemantics = "owner_request";
+      owner.terminationSemantics = semantics;
       const strippedInboxUnread = extractStrippedInboxUnread(host, agentId);
       host.liveBackendIds.delete(agentId);
       host.activeSpawnState.delete(agentId);
@@ -594,7 +579,7 @@ export async function stopAgent(
       clearAccountRolloverTimer(host, agentId);
       try {
         host.dispatch(
-          { type: "exit", agentId, terminationSemantics: "owner_request", stripInboxUnread: true },
+          { type: "exit", agentId, terminationSemantics: semantics, stripInboxUnread: true },
           owner,
         );
       } finally {
@@ -607,9 +592,9 @@ export async function stopAgent(
     }
     return;
   }
-  if (owner) owner.terminationSemantics = "owner_request";
+  if (owner) owner.terminationSemantics = semantics;
   host.abortCurrentTurn(agentId, "requested_stop");
-  const receipt = await session.stop({ reason: "owner_request", forceAfterMs: SESSION_STOP_GRACE_MS });
+  const receipt = await session.stop({ reason: stopReason, forceAfterMs: SESSION_STOP_GRACE_MS });
   if (opts?.throwOnStopFailure && receipt?.status === "failed") {
     throw new Error("Agent session stop failed", { cause: receipt.error });
   }

@@ -233,7 +233,7 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
    */
   private pendingInitialPrompt: string | null = null;
   private requestedSessionId?: string;
-  private requestedModel?: string;
+  private sentModelOnLaunch?: string;
   private pendingInitialInputs: readonly InputReference[] = [];
   private readonly pendingInputs = new Map<number, { inputs: readonly InputReference[]; steer: boolean; settled?: boolean }>();
   private readonly pendingSettingsUpdates = new Map<number, {
@@ -444,7 +444,7 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
       );
 
       const f = resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig);
-      this.requestedModel = f.model;
+      this.sentModelOnLaunch = undefined;
       const resuming = Boolean(ctx.config.sessionId);
       const freshParams: Record<string, unknown> = {
         cwd: ctx.workingDirectory,
@@ -471,10 +471,16 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
           threadId: ctx.config.sessionId,
           excludeTurns: true,
         };
-        if (f.model && priorModel !== f.model) resumeParams.model = f.model;
+        if (f.model && priorModel !== f.model) {
+          resumeParams.model = f.model;
+          this.sentModelOnLaunch = f.model;
+        }
         proc.stdin?.write(jsonRpcRequest("thread/resume", resumeParams, this.nextRequestId()) + "\n");
       } else {
-        if (f.model) freshParams.model = f.model;
+        if (f.model) {
+          freshParams.model = f.model;
+          this.sentModelOnLaunch = f.model;
+        }
         proc.stdin?.write(jsonRpcRequest("thread/start", freshParams, this.nextRequestId()) + "\n");
       }
       this.requestAccountQuotaSnapshot();
@@ -506,23 +512,31 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
         this.requestedSessionId = undefined;
       }
     }
+    const isRootEvent = (event: AdapterEvent): boolean =>
+      !event.attribution || event.attribution.scope === "root";
+    let observedRootConfigModel = false;
     for (const event of events) {
-      if (event.kind === "configuration_observed" && event.observation.model) {
+      if (event.kind === "configuration_observed" && isRootEvent(event) && event.observation.model) {
         rememberThreadModel(this.codexHomeRoot, this.eventNormalizer.currentSessionId, event.observation.model);
-        continue;
-      }
-      if (event.kind === "model_observed" && event.observation.model) {
+        observedRootConfigModel = true;
+      } else if (
+        event.kind === "model_observed"
+        && isRootEvent(event)
+        && event.observation.source !== "aggregate"
+        && event.observation.model
+      ) {
         rememberThreadModel(this.codexHomeRoot, this.eventNormalizer.currentSessionId, event.observation.model);
-        continue;
       }
+    }
+    for (const event of events) {
       if (event.kind !== "session_init") continue;
       if (this.requestedSessionId && event.sessionId !== this.requestedSessionId) {
         this.pendingInitialPrompt = null;
         return [{ kind: "error", code: "reset_required", scope: "session", message: "Codex did not restore the requested thread" }];
       }
       event.acquisition = { status: this.requestedSessionId ? "resumed" : "created", evidence: "native_api" };
-      if (this.requestedModel && !knownThreadModel(this.codexHomeRoot, event.sessionId)) {
-        rememberThreadModel(this.codexHomeRoot, event.sessionId, this.requestedModel);
+      if (!observedRootConfigModel && this.sentModelOnLaunch) {
+        rememberThreadModel(this.codexHomeRoot, event.sessionId, this.sentModelOnLaunch);
       }
     }
     if (this.pendingInitialPrompt !== null && events.some((event) => event.kind === "session_init")) {

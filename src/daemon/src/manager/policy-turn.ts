@@ -58,9 +58,10 @@ export function onTurnStarted(
     const startedCommands = new Set(event.commandIds);
     const startedEntries = a.pendingAdmissions.filter((entry) => startedCommands.has(entry.commandId));
     a.pendingAdmissions = a.pendingAdmissions.filter((entry) => !startedCommands.has(entry.commandId));
-    a.activeTurnReal = startedEntries.length > 0
+    const startedHasReal = startedEntries.length > 0
       ? startedEntries.some((entry) => !entry.exactAgentMsg.memoryMaintenance)
       : a.pendingRealWork;
+    a.activeTurnReal = leaseIsWorking(lease) ? (a.activeTurnReal || startedHasReal) : startedHasReal;
     a.pendingRealWork = false;
     a.execution.lease = {
       state: "active",

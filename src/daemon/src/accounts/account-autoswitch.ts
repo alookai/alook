@@ -230,7 +230,11 @@ export class AccountAutoSwitchCoordinator {
           mirrorSocksToHttp: pool === "agy",
         });
       }
-      return this.probeQuota(pool, accountId, readOptions);
+      return this.probeQuota(
+        pool,
+        accountId,
+        opts?.force ? { ...readOptions, force: true } : readOptions,
+      );
     })()
       .then((raw) => this.recordObservation(pool, accountId, raw))
       .catch(() => {

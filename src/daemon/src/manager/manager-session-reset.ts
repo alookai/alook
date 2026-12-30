@@ -86,7 +86,11 @@ async function stopOrDeliverFreshSession(
   const previousSession = previousOwner?.session ?? host.sessions.get(agentId);
   const previousLifecycle = previousSession ? host.sessionLifecycles.get(previousSession) : undefined;
   const stopPromise = opts.terminationSemantics
-    ? host.stop(agentId, { ...(previousSession ? { expectedSession: previousSession } : {}), skipTeardown: true })
+    ? host.stop(agentId, {
+        ...(previousSession ? { expectedSession: previousSession } : {}),
+        skipTeardown: true,
+        terminationSemantics: opts.terminationSemantics,
+      })
     : host.stop(agentId);
   if (!opts.awaitStop) {
     void stopPromise.catch(() => {});
