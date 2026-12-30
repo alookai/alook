@@ -606,7 +606,7 @@ test('Alook tightened trace, leak ceiling, and static transition configs reject 
   assert.ok(alookConfig.trace.styleRecalcBlastBudgets.has('mobile_viewport_navigation'))
   assert.deepEqual(
     alookConfig.trace.styleRecalcBlastBudgets.get('tasks_rail_popover_toggle'),
-    { maxRatio: 0.3, minElements: 200 },
+    { maxRatio: 0.25, minElements: 200 },
   )
 
   const tasksRailBaselinePass = analyzeScenarioTrace({
@@ -614,7 +614,7 @@ test('Alook tightened trace, leak ceiling, and static transition configs reject 
     totalDomNodes: 1612,
     options: alookConfig.trace,
     traceEvents: [
-      { ph: 'X', name: 'UpdateLayoutTree', dur: 1200, args: { elementCount: 416 } },
+      { ph: 'X', name: 'UpdateLayoutTree', dur: 1200, args: { elementCount: 380 } },
     ],
   })
   assert.equal(tasksRailBaselinePass.hazards.length, 0)
@@ -624,7 +624,7 @@ test('Alook tightened trace, leak ceiling, and static transition configs reject 
     totalDomNodes: 1612,
     options: alookConfig.trace,
     traceEvents: [
-      { ph: 'X', name: 'UpdateLayoutTree', dur: 1200, args: { elementCount: 500 } },
+      { ph: 'X', name: 'UpdateLayoutTree', dur: 1200, args: { elementCount: 416 } },
     ],
   })
   assert.deepEqual(

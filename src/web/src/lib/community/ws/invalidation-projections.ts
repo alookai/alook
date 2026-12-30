@@ -95,9 +95,11 @@ export function invalidateChannelMessages(
   projection: CommunityWsProjectionTransaction,
   channelId: string,
 ) {
-  projection.invalidate("channel-messages", {
-    queryKey: communityKeys.channelMessages(channelId),
-  })
+  projection.invalidate(
+    "channel-messages",
+    { queryKey: communityKeys.channelMessages(channelId) },
+    { cancelRefetch: false },
+  )
 }
 
 export function invalidatePins(

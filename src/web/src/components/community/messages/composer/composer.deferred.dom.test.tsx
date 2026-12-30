@@ -468,4 +468,60 @@ describe("Composer deferred mobile mount", () => {
     expect(document.activeElement).toBe(quoteBtn)
     quoteView.unmount()
   })
+
+  it("pauses deferred auto-mount when paused or in an inactive desktop sidepane, while preserving retained mobile mount", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const renderComposer = (deferEditorPaused: boolean, active = true, sidePane = false) => {
+      const inner = (
+        <ConversationActivityContext.Provider value={active}>
+          <Composer {...baseProps({ deferEditorMount: true, deferEditorDelayMs: 20, deferEditorPaused })} />
+        </ConversationActivityContext.Provider>
+      )
+      return (
+        <QueryClientProvider client={queryClient}>
+          {sidePane ? (
+            <DesktopPaneItemContext.Provider value={{ active, close: () => {}, guard: () => () => {} }}>
+              {inner}
+            </DesktopPaneItemContext.Provider>
+          ) : inner}
+        </QueryClientProvider>
+      )
+    }
+    const view = render(renderComposer(true, true))
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 80))
+    })
+    expect(view.getByTestId(tid.composerInput).querySelector(".ProseMirror")).toBeNull()
+
+    // Resuming once cold channel messages paint mounts the editor cleanly
+    view.rerender(renderComposer(false, true))
+    await waitFor(() => {
+      expect(view.getByTestId(tid.composerInput).querySelector('[contenteditable="true"]')).not.toBeNull()
+    }, { timeout: 5_000 })
+    view.unmount()
+
+    // Inactive desktop sidepane must never auto-mount its deferred editor until activated
+    const inactiveSidePane = render(renderComposer(false, false, true))
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 80))
+    })
+    expect(inactiveSidePane.getByTestId(tid.composerInput).querySelector(".ProseMirror")).toBeNull()
+
+    // Activating the desktop sidepane mounts the editor cleanly
+    inactiveSidePane.rerender(renderComposer(false, true, true))
+    await waitFor(() => {
+      expect(inactiveSidePane.getByTestId(tid.composerInput).querySelector('[contenteditable="true"]')).not.toBeNull()
+    }, { timeout: 5_000 })
+    inactiveSidePane.unmount()
+
+    // Non-sidepane retained mobile parent (inert backdrop, deferEditorPaused=false) still mounts its composer
+    const retainedMobileParent = render(renderComposer(false, false, false))
+    await waitFor(() => {
+      expect(retainedMobileParent.getByTestId(tid.composerInput).querySelector(".ProseMirror")).not.toBeNull()
+      expect(retainedMobileParent.getByTestId(tid.composerFileInput)).not.toBeNull()
+    }, { timeout: 5_000 })
+    retainedMobileParent.unmount()
+  })
 })

@@ -89,7 +89,11 @@ export function useInboxCardExit<T>({
     })
     settleTimerRef.current = window.setTimeout(() => {
       settleTimerRef.current = null
-      measureNow()
+      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current)
+      rafRef.current = window.requestAnimationFrame(() => {
+        rafRef.current = null
+        measureNow()
+      })
     }, 320)
   }, [measureNow])
 

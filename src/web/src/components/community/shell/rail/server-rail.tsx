@@ -170,7 +170,7 @@ function ServerRailFrame({
             data-folder-motion={folderMotionActive ? "true" : undefined}
             className={renderLowerSection
               ? `flex w-full shrink-0 flex-col items-center gap-2 ${items ? "pt-1" : "pt-2"} pb-2`
-              : `flex w-full shrink-0 flex-col items-center gap-2 ${items ? "pt-1" : "pt-2"} pb-[calc(var(--community-rail-bottom-inset,0px)+0.5rem)] group-has-[[data-slot=community-server-rail-footer]:not(:empty)]/rail:pb-2`}
+              : `flex w-full shrink-0 flex-col items-center gap-2 ${items ? "pt-1" : "pt-2"} pb-[calc(var(--community-rail-bottom-inset,0px)+0.5rem)] group-has-[>[data-slot=community-server-rail-footer]:not(:empty)]/rail:pb-2`}
             style={bottomInsetStyle}
           >
             {add}

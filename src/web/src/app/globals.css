@@ -2039,7 +2039,9 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
   }
 }
 
-[data-community-rail]:has(.alook-rail-active-tab[data-flush-top="true"]) + * > [data-alook="app-surface"] {
+/* Direct child combinators prevent Blink from marking deep rail descendants
+   (e.g. popover focus-guard mutations in the footer) as :has() invalidation triggers. */
+[data-community-rail]:has(> nav > .alook-rail-active-tab[data-flush-top="true"]) + * > [data-alook="app-surface"] {
   border-top-left-radius: 0;
 }
 

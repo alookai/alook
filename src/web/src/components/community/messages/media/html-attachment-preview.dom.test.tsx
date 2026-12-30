@@ -1519,4 +1519,85 @@ describe("HTML preview full message compositions", () => {
     sidePaneView.unmount()
     inlineHost.unmount()
   })
+
+  it("preserves ready status and mounted iframe with 0 skeleton flashes across retained channel hide/revisit", async () => {
+    const { ConversationPresentationContext } = await import("@/contexts/view-activity")
+    clearHtmlPreviewSandboxUnavailable()
+    const html = "<!doctype html><html><body><p>Retained preview</p></body></html>"
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(html, { status: 200 })))
+
+    const callbacks = new Map<Element, (entries: IntersectionObserverEntry[]) => void>()
+    class MockIntersectionObserver {
+      private cb: IntersectionObserverCallback
+      constructor(cb: IntersectionObserverCallback) { this.cb = cb }
+      observe(target: Element) {
+        const observer = this as unknown as IntersectionObserver
+        callbacks.set(target, (entries) => this.cb(entries, observer))
+        this.cb([{ target, isIntersecting: true } as IntersectionObserverEntry], observer)
+      }
+      unobserve(target: Element) { callbacks.delete(target) }
+      disconnect() { callbacks.clear() }
+      takeRecords() { return [] }
+      root = null
+      rootMargin = ""
+      thresholds = []
+    }
+    vi.stubGlobal("IntersectionObserver", MockIntersectionObserver)
+
+    const owner = createApplicationOwner("retained-preview-viewer")
+    owners.push(owner)
+    const previewFile = { ...file, id: "a-retained-1", url: "/api/community/channels/c1/attachments/a-retained-1" }
+    const renderView = (presented: boolean) => (
+      <ApplicationOwnerProvider owner={owner}>
+        <ConversationPresentationContext value={presented}>
+          <MessageBlockActionsContext value={true}>
+            <HtmlAttachmentPreview attachment={previewFile} />
+          </MessageBlockActionsContext>
+        </ConversationPresentationContext>
+      </ApplicationOwnerProvider>
+    )
+    const view = render(renderView(true))
+    const host = view.getByTestId(tid.htmlPreview(previewFile.id))
+    const initialFrame = view.getByTestId(tid.htmlPreviewFrame(previewFile.id)) as HTMLIFrameElement
+    frameMessage(initialFrame, { type: "alook-html-shell-ready" })
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith(previewFile.url, expect.anything()))
+    frameMessage(initialFrame, { type: "alook-html-ready" })
+    frameMessage(initialFrame, { type: "alook-html-theme-applied", colorScheme: "light" })
+    expect(host).toHaveAttribute("data-html-preview-status", "ready")
+
+    // Switching away hides the retained channel pane (presented=false) and IntersectionObserver fires isIntersecting=false
+    view.rerender(renderView(false))
+    act(() => {
+      callbacks.get(host)?.([
+        { target: host, isIntersecting: false } as unknown as IntersectionObserverEntry,
+      ])
+    })
+    expect(host).toHaveAttribute("data-html-preview-status", "ready")
+    expect(host.querySelector('[data-slot="skeleton"]')).toBeNull()
+    expect(view.getByTestId(tid.htmlPreviewFrame(previewFile.id))).toBe(initialFrame)
+
+    // Revisiting the retained channel keeps the exact iframe node with 0 loading flashes and 0 skeleton nodes
+    view.rerender(renderView(true))
+    act(() => {
+      callbacks.get(host)?.([
+        { target: host, isIntersecting: true } as unknown as IntersectionObserverEntry,
+      ])
+    })
+    expect(host).toHaveAttribute("data-html-preview-status", "ready")
+    expect(host.querySelector('[data-slot="skeleton"]')).toBeNull()
+    expect(view.getByTestId(tid.htmlPreviewFrame(previewFile.id))).toBe(initialFrame)
+    view.unmount()
+
+    // Non-retained remount from warm memory cache reports honest "loading" status while deferring skeleton spinner
+    const warmView = render(renderView(true))
+    const warmHost = warmView.getByTestId(tid.htmlPreview(previewFile.id))
+    expect(warmHost).toHaveAttribute("data-html-preview-status", "loading")
+    expect(warmHost.querySelector('[data-slot="skeleton"]')).toBeNull()
+    const warmFrame = warmView.getByTestId(tid.htmlPreviewFrame(previewFile.id)) as HTMLIFrameElement
+    frameMessage(warmFrame, { type: "alook-html-shell-ready" })
+    frameMessage(warmFrame, { type: "alook-html-ready" })
+    frameMessage(warmFrame, { type: "alook-html-theme-applied", colorScheme: "light" })
+    expect(warmHost).toHaveAttribute("data-html-preview-status", "ready")
+    warmView.unmount()
+  })
 })

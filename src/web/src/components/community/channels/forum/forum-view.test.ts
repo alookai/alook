@@ -339,7 +339,10 @@ describe("ForumView platform post actions", () => {
       expect(button).not.toContain("sm:opacity-0")
       expect(button).not.toContain("transition-opacity")
     }
-    expect(html).toContain("opacity-0 group-focus-within/card:opacity-100 group-hover/card:opacity-100 has-data-popup-open:opacity-100")
+    expect(html).toContain("opacity-0 group-focus-within/card:opacity-100 group-hover/card:opacity-100")
+    // Regression: avoid Tailwind has-data-popup-open:* (`:has([data-popup-open])`), which triggers
+    // Blink ancestor style invalidation on every popover toggle across the entire community shell.
+    expect(html).not.toContain("has-data-popup-open:")
     expect(archiveButton).toContain('aria-label="Archive post"')
     expect(archiveButton).toContain('aria-pressed="false"')
     expect(archiveButton).toContain("disabled:opacity-50")

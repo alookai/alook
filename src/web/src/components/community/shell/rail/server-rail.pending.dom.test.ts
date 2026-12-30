@@ -405,9 +405,25 @@ describe("ServerRail one-in-flight structural guard", () => {
     const explicitAdd = explicit.container.querySelector<HTMLElement>('[data-slot="community-server-rail-add"]')
     const explicitFooter = explicit.container.querySelector<HTMLElement>('[data-slot="community-server-rail-footer"]')
     expect(explicitAdd?.style.getPropertyValue("--community-rail-bottom-inset")).toBe("24px")
+    expect(explicitAdd?.className).toContain("group-has-[>[data-slot=community-server-rail-footer]:not(:empty)]/rail:pb-2")
+    expect(explicitAdd?.className).not.toContain("group-has-[[data-slot=community-server-rail-footer]")
     expect(explicitFooter?.style.getPropertyValue("--community-rail-bottom-inset")).toBe("24px")
     expect(explicitFooter?.style.paddingBottom).toBe("calc(var(--community-rail-bottom-inset, 0px) + 0.5rem)")
     explicit.unmount()
+
+    const withLower = render(createElement(ServerRail, {
+      servers,
+      folders: [],
+      view: "server",
+      bottomInset: 24,
+      footer: createElement("div", { "data-testid": "rail-footer-child" }, "footer"),
+      renderLowerSection: (content) => content,
+      onHome: vi.fn(),
+    }))
+    const lowerAdd = withLower.container.querySelector<HTMLElement>('[data-slot="community-server-rail-add"]')
+    expect(lowerAdd?.className).toContain("pb-2")
+    expect(lowerAdd?.className).not.toContain("group-has-")
+    withLower.unmount()
 
     const inherited = render(createElement(ServerRail, {
       servers,

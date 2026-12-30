@@ -340,8 +340,17 @@ export function messageReconcileOptions(queryClient: QueryClient, scope: GapRepa
   const receipt: MessageRepairReceipt = { token, window: originalQuery, scope, key, owner }
   const fetchMeta = originalQuery?.state.fetchStatus === "fetching" ? originalQuery.state.fetchMeta : null
   let pendingDirection = fetchMeta === viewportFillFetchMeta ? undefined : fetchMeta?.fetchMore?.direction
-  const pendingOlderPromise = awaitOlder && fetchMeta !== viewportFillFetchMeta && fetchMeta?.fetchMore?.direction === "forward"
-    ? originalQuery?.promise : undefined
+  const isInFlightNewestFetch =
+    originalQuery?.state.fetchStatus === "fetching"
+    && fetchMeta !== viewportFillFetchMeta
+    && !fetchMeta?.fetchMore
+    && messageWindowIdentity(key)?.initial.mode === "newest"
+  const pendingInFlightPromise = (
+    (awaitOlder && fetchMeta !== viewportFillFetchMeta && fetchMeta?.fetchMore?.direction === "forward")
+    || isInFlightNewestFetch
+  )
+    ? originalQuery?.promise
+    : undefined
   let paginationReplayed = false
   let landingPage = landing
   let prefetched: { param: MessagesPageParam; page: MessagesReadPage } | undefined
@@ -364,11 +373,11 @@ export function messageReconcileOptions(queryClient: QueryClient, scope: GapRepa
         assert()
         const data = originalQuery?.state.data
         if (!isMessageCache(data) || !data.pageParams[0]) return { latestSeq: 0 }
-        if (pendingOlderPromise) {
+        if (pendingInFlightPromise) {
           let onAbort: (() => void) | undefined
           try {
             await Promise.race([
-              pendingOlderPromise.catch(() => undefined),
+              pendingInFlightPromise.catch(() => undefined),
               new Promise<void>((resolve) => {
                 if (signal.aborted) resolve()
                 else {

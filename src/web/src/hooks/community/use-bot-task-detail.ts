@@ -12,6 +12,7 @@ import { ApiError, CommunityResourceError } from "@/lib/errors"
 import {
   cancelBotTaskDetailRefresh,
   fetchBotTaskDetailPage,
+  scheduleBotTaskDetailNewestRefresh,
 } from "@/lib/community/ws/bot-task-detail-refresh"
 import { communityKeys } from "@/lib/query-keys"
 import {
@@ -70,7 +71,9 @@ export function useBotTaskDetail(messageId: string | null | undefined) {
     getNextPageParam: (lastPage) =>
       lastPage.hasMoreOlder && lastPage.nextBeforeCursor ? lastPage.nextBeforeCursor : undefined,
     staleTime: 0,
-    refetchOnMount: "always",
+    // Avoid serial multi-page refetch across all historical pages when reopening a
+    // multi-page task; mount effect schedules a single head-page merge instead.
+    refetchOnMount: (query) => (query.state.data?.pages.length ?? 0) <= 1 ? "always" : false,
     refetchOnWindowFocus: false,
     retry: (failureCount, err) => {
       if ((err instanceof ApiError || err instanceof CommunityResourceError) && err.status === 404) {
@@ -83,6 +86,10 @@ export function useBotTaskDetail(messageId: string | null | undefined) {
 
   useEffect(() => {
     if (!messageId) return undefined
+    const cachedData = queryClient.getQueryData<InfiniteData<BotTaskDetailResponse, string | null>>(queryKey)
+    if (cachedData && cachedData.pages.length > 1) {
+      scheduleBotTaskDetailNewestRefresh(queryClient, messageId, { delayMs: 0 })
+    }
     return () => {
       const cached = queryClient.getQueryCache().find({ queryKey, exact: true })
       if (!cached || cached.getObserversCount() === 0) {

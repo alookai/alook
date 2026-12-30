@@ -790,14 +790,34 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     // Detail: 200 hydrated with owned-bot participants only (foreign peer marks/events dropped), replies, events, blockedBy/holdBy hydration, and ZERO authorIsBot/isBot/discriminator leak
     q.user.getUsersByIdsInternal.mockClear()
     q.communityAttachment.listByMessageIds.mockClear()
-    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_1", channelId: "ch_1", authorId: "owner_1", authorName: "Owner", authorImage: null, authorAvatarVersion: 0, content: "Ship Phase 2", type: "default", seq: 41, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:55:00.000Z" })
+    q.communityMessage.getMessage.mockResolvedValueOnce({
+      id: "msg_1",
+      channelId: "ch_1",
+      authorId: "owner_1",
+      authorName: "Gus",
+      authorImage: null,
+      authorAvatarVersion: 0,
+      content: "Ship Phase 2",
+      type: "default",
+      seq: 41,
+      replyToId: null,
+      deletedAt: null,
+      createdAt: "2026-12-22T00:55:00.000Z",
+    })
     mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
       ok: true,
       value: { surface: "channel", channel: { id: "ch_1", name: "design-review", type: "text", serverId: "srv_1", parentChannelId: null, archived: false }, canSend: true },
     })
     q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
       activeMarks: [
-        { botId: "bot_1", note: "Need input", blocked: 1, blockedBy: '["owner_1"]', createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:10:00.000Z" },
+        {
+          botId: "bot_1",
+          note: "Need input",
+          blocked: 1,
+          blockedBy: '["owner_1","u_teammate"]',
+          createdAt: "2026-12-22T01:00:00.000Z",
+          updatedAt: "2026-12-22T01:10:00.000Z",
+        },
         { botId: "bot_foreign_peer", note: "Peer work", blocked: 0, hold: 1, blockedBy: null, holdBy: '["u_secret"]', createdAt: "2026-12-22T01:02:00.000Z", updatedAt: "2026-12-22T01:07:00.000Z" },
       ],
       doneEvents: [
@@ -808,19 +828,43 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
         { id: "e_peer", botId: "bot_foreign_peer", kind: "hold", note: "Foreign hold", blockedBy: '["u_secret"]', createdAt: "2026-12-22T01:09:00.000Z" },
         { id: "e2", botId: "bot_1", kind: "blocked", note: "Need input", blockedBy: '["owner_1"]', createdAt: "2026-12-22T01:10:00.000Z" },
       ],
-      directReplies: [{ id: "r1", channelId: "ch_1", authorId: "owner_1", content: "Go with A", type: "default", seq: 42, replyToId: "msg_1", createdAt: "2026-12-22T01:09:00.000Z", hasAttachments: false, authorName: "Owner", authorImage: null, authorAvatarVersion: 0 }],
+      directReplies: [
+        {
+          id: "r1",
+          channelId: "ch_1",
+          authorId: "owner_1",
+          content: "Go with A",
+          type: "default",
+          seq: 42,
+          replyToId: "msg_1",
+          createdAt: "2026-12-22T01:09:00.000Z",
+          hasAttachments: false,
+          authorName: "Gus",
+          authorImage: null,
+          authorAvatarVersion: 0,
+        },
+      ],
       threadReplies: [{ id: "r2", channelId: "th_1", authorId: "bot_1", content: "Thread note", type: "default", seq: 1, replyToId: null, createdAt: "2026-12-22T01:11:00.000Z", hasAttachments: false, authorName: "Alli", authorImage: null, authorAvatarVersion: 0 }],
       threadArchived: true,
       sourceHasAttachments: false,
     })
     q.user.getUsersByIdsInternal.mockResolvedValueOnce([
-      { id: "owner_1", name: "Gus", discriminator: "1813", image: null, avatarVersion: 0, isBot: false, deletedAt: null },
+      {
+        id: "u_teammate",
+        name: "Maya",
+        discriminator: "2222",
+        image: null,
+        avatarVersion: 0,
+        isBot: false,
+        deletedAt: null,
+      },
     ])
 
     const detailRes = await req.human("GET", "/api/community/bots/tasks/msg_1", { env })
     expect(detailRes.status).toBe(200)
+    // Reuses known sourceAuthor (owner_1) without an extra D1 read; fetches only unknown teammate blocker and never u_secret
     expect(q.user.getUsersByIdsInternal).toHaveBeenCalledTimes(1)
-    expect(q.user.getUsersByIdsInternal).toHaveBeenCalledWith(expect.anything(), ["owner_1"])
+    expect(q.user.getUsersByIdsInternal).toHaveBeenCalledWith(expect.anything(), ["u_teammate"])
     expect(q.communityAttachment.listByMessageIds).not.toHaveBeenCalled()
     expect(q.communityUserProfile.resolveHiddenBotIds).not.toHaveBeenCalled()
 
@@ -837,10 +881,13 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       canReply: boolean
     }
     expect(detailBody.task.status).toBe("blocked")
-    expect(detailBody.task.author).toEqual({ id: "owner_1", name: "Owner", avatar: "O" })
+    expect(detailBody.task.author).toEqual({ id: "owner_1", name: "Gus", avatar: "G" })
     expect("isBot" in detailBody.task.author!).toBe(false)
     expect("discriminator" in detailBody.task.author!).toBe(false)
-    expect(detailBody.task.blockedBy).toEqual([{ id: "owner_1", name: "Gus", avatar: "G" }])
+    expect(detailBody.task.blockedBy).toEqual([
+      { id: "owner_1", name: "Gus", avatar: "G" },
+      { id: "u_teammate", name: "Maya", avatar: "M" },
+    ])
     expect(detailBody.events[1]!.blockedBy).toEqual([{ id: "owner_1", name: "Gus", avatar: "G" }])
     expect("isBot" in detailBody.task.blockedBy![0]!).toBe(false)
     expect("discriminator" in detailBody.task.blockedBy![0]!).toBe(false)

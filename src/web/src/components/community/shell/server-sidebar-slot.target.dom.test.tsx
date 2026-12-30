@@ -420,3 +420,127 @@ it("leaves active, inactive, pinned-only, and failing sidebar threads with guard
   await act(async () => { pendingRequest!.resolve(undefined) })
   await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/c/channels/target/forum_1"))
 })
+
+it("gates forum-counts when a server has no forum channels and defers non-forum boot fetches past initial paint", async () => {
+  const { client, registry } = await createCommunityQueryOwner()
+  const server = {
+    id: "target",
+    name: "Target server",
+    discriminator: "0001",
+    description: "",
+    icon: null,
+    ownerId: "viewer",
+  }
+  const serverResource = serverResourceFixture({ id: "target", name: "Target server", ownerId: "viewer" })
+  const textChannel = channelResourceFixture({ id: "text_1", serverId: "target", name: "general", type: "text" })
+  const forumChannel = channelResourceFixture({ id: "forum_1", serverId: "target", name: "Ideas", type: "forum" })
+  const forumCountUrls: string[] = []
+  mocks.load.mockImplementation((url: string) => {
+    if (url === "/api/community/servers/target/forum-counts") {
+      forumCountUrls.push(url)
+      return Promise.resolve({ serverId: "target", counts: { forum_1: 3 } })
+    }
+    if (url === "/api/community/servers/target/categories") return Promise.resolve({ categories: [] })
+    if (url === "/api/community/servers/target/channels") return Promise.resolve({ channels: [textChannel] })
+    if (url.startsWith("/api/community/servers/target/channels?")) {
+      return Promise.resolve({
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+        serverId: "target",
+        channels: [],
+        canonicalChannels: [],
+        retainedChannel: null,
+        retainedDisposition: null,
+        serverNow: new Date().toISOString(),
+        resources: fullResourceBundleFixture("viewer", [serverResource], [textChannel]),
+      })
+    }
+    return new Promise(() => {})
+  })
+  const proof = { kind: "structural" as const, token: captureCommunityLiveSnapshotToken(client), signal: undefined }
+  await publishCommunityLiveSnapshot(client, {
+    snapshot: {
+      kind: "servers",
+      data: serverRailResponseFixture(
+        { servers: [{ ...server, initial: "T", active: false, unread: false, mentions: 0 }] },
+        "viewer",
+      ),
+    },
+    proof,
+  })
+  await publishCommunityLiveSnapshot(client, {
+    snapshot: {
+      kind: "server-detail",
+      data: serverDirectoryFixture({
+        ...server,
+        categories: [{
+          id: "cat_1",
+          name: "Main",
+          private: false,
+          channels: [{ id: "text_1", name: "general", active: true, unread: false, muted: false, type: "text" }],
+        }],
+      }),
+    },
+    proof,
+  })
+  await publishCommunityForumSidebar(client, {
+    serverId: "target",
+    resources: fullResourceBundleFixture("viewer", [serverResource], [textChannel]),
+    channels: [],
+    openers: [],
+    proof: { token: captureCommunityLiveSnapshotToken(client) },
+  })
+  mocks.pathname = "/c/channels/target/text_1"
+  mocks.search = ""
+  const token = createOwnerServerDeleteRouteToken(client)
+  const renderSlot = (href: string) => (
+    <CommunityTestProvider client={client} registry={registry}>
+      <CurrentUserProvider initialUser={{ id: "viewer", name: "Viewer", avatar: "V", email: "viewer@example.test" }}>
+        <CommunityRouteContext value={{
+          frame: { ...normalizeCommunityHref(href), revision: 1 },
+          navigation: { captureIntent: () => () => true, navigationPending: false, pendingHref: null },
+          ownerDeleteRouteScope: { serverId: "target", token },
+        } as never}>
+          <ServerSidebarSlot serverId="target" href={href} routeCommitted />
+        </CommunityRouteContext>
+      </CurrentUserProvider>
+    </CommunityTestProvider>
+  )
+
+  // 1. Server with 0 forum channels NEVER fetches /forum-counts even after deferral window elapses
+  const view = render(renderSlot("/c/channels/target/text_1"))
+  await act(async () => { await new Promise((r) => setTimeout(r, 420)) })
+  expect(forumCountUrls).toHaveLength(0)
+
+  // 2. Server with a forum channel viewed directly on /forum_1 fetches /forum-counts immediately
+  await act(async () => {
+    await publishCommunityLiveSnapshot(client, {
+      snapshot: {
+        kind: "server-detail",
+        data: serverDirectoryFixture({
+          ...server,
+          categories: [{
+            id: "cat_1",
+            name: "Main",
+            private: false,
+            channels: [
+              { id: "text_1", name: "general", active: false, unread: false, muted: false, type: "text" },
+              { id: "forum_1", name: "Ideas", active: true, unread: false, muted: false, type: "forum" },
+            ],
+          }],
+        }),
+      },
+      proof: { kind: "structural", token: captureCommunityLiveSnapshotToken(client), signal: undefined },
+    })
+    await publishCommunityForumSidebar(client, {
+      serverId: "target",
+      resources: fullResourceBundleFixture("viewer", [serverResource], [textChannel, forumChannel]),
+      channels: [],
+      openers: [],
+      proof: { token: captureCommunityLiveSnapshotToken(client) },
+    })
+  })
+  mocks.pathname = "/c/channels/target/forum_1"
+  view.rerender(renderSlot("/c/channels/target/forum_1"))
+  await waitFor(() => expect(forumCountUrls).toHaveLength(1))
+  view.unmount()
+})

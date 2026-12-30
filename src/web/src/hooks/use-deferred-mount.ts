@@ -3,7 +3,7 @@
 import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
 import { isImeConfirming } from "@/lib/ime"
 
-export function useDeferredMount(defer: boolean, delayMs = 0) {
+export function useDeferredMount(defer: boolean, delayMs = 0, autoMount = true) {
   const [mounted, setMounted] = useState(!defer)
   const [focusRequested, setFocusRequested] = useState(false)
 
@@ -12,7 +12,7 @@ export function useDeferredMount(defer: boolean, delayMs = 0) {
   }
 
   useEffect(() => {
-    if (!defer || mounted) return
+    if (!defer || mounted || !autoMount) return
     let secondFrameId: number | null = null
     let postFrameTimer: ReturnType<typeof setTimeout> | null = null
     const firstFrameId = window.requestAnimationFrame(() => {
@@ -29,7 +29,7 @@ export function useDeferredMount(defer: boolean, delayMs = 0) {
       if (secondFrameId !== null) window.cancelAnimationFrame(secondFrameId)
       if (postFrameTimer !== null) clearTimeout(postFrameTimer)
     }
-  }, [defer, delayMs, mounted])
+  }, [autoMount, defer, delayMs, mounted])
 
   const activateNow = useCallback((requestFocus = false) => {
     if (requestFocus) setFocusRequested(true)

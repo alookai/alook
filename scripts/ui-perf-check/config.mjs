@@ -125,7 +125,8 @@ export const MOBILE_INBOX_DRAWER_FLOOR_BUDGET = {
   maxMessagesPaintedMs: 900,
 }
 
-// Tightened 50% from 2 -> 1; live warm_channel_switch still flashes 1 skeleton node pending Web fix.
+// Tightened 50% from 2 -> 1; retained panes keep mounted previews ready via useHtmlPreviewVisibility,
+// while unretained desktop ChannelTargetPane remounts still emit 1 honest loading host during iframe handshake.
 export const RICH_PREVIEW_REVISIT_FLOOR_BUDGET = {
   maxSkeletonFlashes: 1,
   maxIframeRemounts: 0,
@@ -350,8 +351,8 @@ export const alookConfig = defineUiPerfCheckConfig({
       thread_first_open_and_create: { maxRatio: 0.5, minElements: 200 },
       mobile_viewport_navigation: { maxRatio: 0.5, minElements: 200 },
       member_sidebar_toggle: { maxRatio: 0.5, minElements: 200 },
-      // Calibrated above live TasksRailGlyph + BotTasksOverview baseline (416/1612 = 25.8%); tighten back to 0.25 after Web fix.
-      tasks_rail_popover_toggle: { maxRatio: 0.3, minElements: 200 },
+      // Tightened back to default 0.25 after isolating TasksRailGlyph from inherited color toggle on open.
+      tasks_rail_popover_toggle: { maxRatio: 0.25, minElements: 200 },
     },
     zeroFullLayoutScenarios: [
       'message_hover_sweep',

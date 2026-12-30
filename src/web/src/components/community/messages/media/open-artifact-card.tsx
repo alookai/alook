@@ -1,7 +1,7 @@
 "use client"
 
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { preconnect } from "react-dom"
 import { usePreloadWhen } from "@/hooks/use-preload-when"
 import { ArrowUpRight, BarChart3, File, FileText, MinusIcon, Presentation, TrendingDown, TrendingUp } from "@/components/icons/lucide"
@@ -211,8 +211,11 @@ export function OpenArtifactCard({
     }
     onPrefetch?.()
   }
-  usePreloadWhen(!disabled, preloadOpenArtifactSheet)
-  usePreloadWhen(!disabled && isDoc, preloadAlookDocSheetSurface)
+  const cardRef = useRef<HTMLButtonElement | null>(null)
+  // Defer passive Doc/Sheet CSS preload inside transient popovers (e.g. Inbox) so opening
+  // does not inject a new <link rel="stylesheet"> and trigger full-document style invalidation.
+  usePreloadWhen(!disabled, preloadOpenArtifactSheet, cardRef, '[data-alook="user-bar-extension"]')
+  usePreloadWhen(!disabled && isDoc, preloadAlookDocSheetSurface, cardRef, '[data-alook="user-bar-extension"]')
   const openPane = useOpenDesktopPane()
   const { schedule: schedulePrefetch, cancel: cancelPrefetch } = useDebouncedIntentCallback(
     onPrefetch || isNativeMarkdown || isDashboard ? triggerImmediatePrefetch : undefined,
@@ -221,6 +224,7 @@ export function OpenArtifactCard({
 
   return (
     <button
+      ref={cardRef}
       type="button"
       disabled={disabled}
       data-testid={tid.openArtifactCard(page.id)}

@@ -345,6 +345,7 @@ export function ChannelMessageSurfaceShell({
                   autoFocus={autoFocusComposer}
                   deferEditorMount={deferEditorMount}
                   deferEditorDelayMs={deferEditorDelayMs}
+                  deferEditorPaused={autoFocusComposer && (!inputActive || activeFeed.isLoading)}
                   draftKey={draftKey}
                 />
               ) : (

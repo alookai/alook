@@ -20,6 +20,7 @@ type DetailCursor = {
 
 type RefreshSlot = {
   timer?: ReturnType<typeof setTimeout>
+  delayMs?: number
   controller?: AbortController
   pending: boolean
 }
@@ -183,10 +184,17 @@ function getOrCreateSlots(queryClient: QueryClient): Map<string, RefreshSlot> {
   return slots
 }
 
-function armRefreshTimer(queryClient: QueryClient, messageId: string, slot: RefreshSlot): void {
+function armRefreshTimer(
+  queryClient: QueryClient,
+  messageId: string,
+  slot: RefreshSlot,
+  delayMs = REFRESH_COALESCE_MS,
+): void {
   const key = communityKeys.botTaskDetail(messageId)
+  slot.delayMs = delayMs
   slot.timer = setTimeout(() => {
     slot.timer = undefined
+    slot.delayMs = undefined
     const slots = slotsByClient.get(queryClient)
     if (slots?.get(messageId) !== slot) return
 
@@ -258,10 +266,14 @@ function armRefreshTimer(queryClient: QueryClient, messageId: string, slot: Refr
           activeSlots.delete(messageId)
         }
       })
-  }, REFRESH_COALESCE_MS)
+  }, delayMs)
 }
 
-export function scheduleBotTaskDetailNewestRefresh(queryClient: QueryClient, messageId: string): void {
+export function scheduleBotTaskDetailNewestRefresh(
+  queryClient: QueryClient,
+  messageId: string,
+  options?: { delayMs?: number },
+): void {
   const key = communityKeys.botTaskDetail(messageId)
   const query = queryClient.getQueryCache().find({ queryKey: key, exact: true })
   if (!query || query.getObserversCount() === 0) return
@@ -276,6 +288,14 @@ export function scheduleBotTaskDetailNewestRefresh(queryClient: QueryClient, mes
     slot.pending = true
     return
   }
-  if (slot.timer) return
-  armRefreshTimer(queryClient, messageId, slot)
+  const requestedDelay = options?.delayMs ?? REFRESH_COALESCE_MS
+  if (slot.timer) {
+    if (requestedDelay < (slot.delayMs ?? REFRESH_COALESCE_MS)) {
+      clearTimeout(slot.timer)
+      slot.timer = undefined
+      armRefreshTimer(queryClient, messageId, slot, requestedDelay)
+    }
+    return
+  }
+  armRefreshTimer(queryClient, messageId, slot, requestedDelay)
 }

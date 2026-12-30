@@ -1882,6 +1882,65 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     hookA.unmount()
   })
 
+  it("staggers delayed background refreshes without aborting in-flight loads and avoids multi-page serial refetch on remount", async () => {
+    const { client, wrapper } = createTaskEnv()
+    const makeReply = (n: number) =>
+      makeChatMsg(`r_opt_${n}`, `Reply ${n}`, {
+        seq: n,
+        createdAt: `2026-12-22T02:0${n}:00.000Z`,
+      })
+    const page0 = makeDetailPage(MULTI_BOT_TASKS[0]!, {
+      sourceMessage: makeChatMsg("m_opt", "Optimize detail"),
+      replies: [makeReply(2), makeReply(3)],
+      hasMoreOlder: true,
+      nextBeforeCursor: "2026-12-22T02:02:00.000Z|r_opt_2",
+    })
+    const page1 = makeDetailPage(MULTI_BOT_TASKS[0]!, {
+      sourceMessage: makeChatMsg("m_opt", "Optimize detail"),
+      replies: [makeReply(1)],
+      hasMoreOlder: false,
+      nextBeforeCursor: null,
+    })
+
+    // 1. Custom delayMs staggers background refresh past initial burst without aborting in-flight work
+    apiFetchMock.mockResolvedValueOnce(page0)
+    const hook = renderHook(() => useBotTaskDetail("m_opt"), { wrapper })
+    await waitFor(() => expect(hook.result.current.data?.replies.map((r) => r.id)).toEqual(["r_opt_2", "r_opt_3"]))
+
+    apiFetchMock.mockClear()
+    apiFetchMock.mockResolvedValueOnce({ ...page0, replies: [makeReply(2), makeReply(3), makeReply(4)] })
+    scheduleBotTaskDetailNewestRefresh(client, "m_opt", { delayMs: 80 })
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)) })
+    expect(apiFetchMock).not.toHaveBeenCalled()
+    await waitFor(() => expect(hook.result.current.data?.replies.map((r) => r.id)).toContain("r_opt_4"))
+
+    // 2. Load older page -> unmount -> remount triggers ONLY 1 head-page RTT (never serial ?before= replay)
+    apiFetchMock.mockResolvedValueOnce(page1)
+    act(() => { hook.result.current.loadOlder() })
+    await waitFor(() => expect(hook.result.current.data?.replies.map((r) => r.id)).toContain("r_opt_1"))
+    hook.unmount()
+
+    apiFetchMock.mockClear()
+    apiFetchMock.mockResolvedValueOnce({ ...page0, replies: [makeReply(2), makeReply(3), makeReply(4), makeReply(5)] })
+    const remounted = renderHook(() => useBotTaskDetail("m_opt"), { wrapper })
+    await waitFor(() => expect(remounted.result.current.data?.replies.map((r) => r.id)).toContain("r_opt_5"))
+    expect(apiFetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/community/bots/tasks/m_opt"])
+
+    // 3. Accelerating an already-armed 500ms timer with delayMs: 0 clears the slow timer and fires immediately
+    apiFetchMock.mockClear()
+    apiFetchMock.mockResolvedValueOnce({
+      ...page0,
+      replies: [makeReply(2), makeReply(3), makeReply(4), makeReply(5), makeReply(6)],
+    })
+    scheduleBotTaskDetailNewestRefresh(client, "m_opt", { delayMs: 500 })
+    scheduleBotTaskDetailNewestRefresh(client, "m_opt", { delayMs: 0 })
+    await waitFor(() => expect(remounted.result.current.data?.replies.map((r) => r.id)).toContain("r_opt_6"), {
+      timeout: 250,
+    })
+    expect(apiFetchMock).toHaveBeenCalledTimes(1)
+    remounted.unmount()
+  })
+
   it("R5 P1-2 & P2-6: prevents flicker on WS-before-ack and main-channel replies via liveIds, and enables group_dm side-thread mention roster", async () => {
     const { registry, wrapper } = createTaskEnv()
     const chScope = { kind: "channel" as const, id: "ch1", serverId: "srv1" }

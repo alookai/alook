@@ -141,4 +141,51 @@ describe("entry-owned message activation", () => {
     expect(signal.aborted).toBe(true)
     request.resolve(fixture())
   })
+
+  it("preserves an in-flight newest message fetch when ConversationPresentationContext flips false", async () => {
+    const { ConversationPresentationContext } = await import("@/contexts/view-activity")
+    const owner = await createCommunityQueryOwner()
+    const packet = fixture()
+    load.mockResolvedValueOnce(packet)
+    let presented = true
+    const wrapper = ({ children }: React.PropsWithChildren) => (
+      <QueryClientProvider client={owner.client}>
+        <CommunityDbProvider registry={owner.registry}>
+          <ConversationPresentationContext value={presented}>{children}</ConversationPresentationContext>
+        </CommunityDbProvider>
+      </QueryClientProvider>
+    )
+    const hook = renderHook(() => useMessages("c1", { serverId: "s1" }), { wrapper })
+    await waitFor(() => expect(hook.result.current.initialPositionKnown).toBe(true))
+
+    const nextPage = deferred<ReturnType<typeof messageReadPageFixture>>()
+    let refetchSignal: AbortSignal | undefined
+    load.mockImplementationOnce((_url: string, init?: { signal?: AbortSignal }) => {
+      refetchSignal = init?.signal
+      return nextPage.promise
+    })
+    let refetchPromise!: ReturnType<typeof hook.result.current.refetch>
+    act(() => {
+      refetchPromise = hook.result.current.refetch({ cancelRefetch: false })
+    })
+    await waitFor(() => expect(refetchSignal).toBeDefined())
+
+    presented = false
+    act(() => { hook.rerender() })
+    expect(refetchSignal?.aborted).toBe(false)
+
+    await act(async () => {
+      nextPage.resolve(
+        messageReadPageFixture({
+          messages: packet.messages,
+          latestSeq: 1,
+          hasMoreNewer: false,
+          hasMoreOlder: false,
+        }),
+      )
+      await refetchPromise
+    })
+    expect(refetchSignal?.aborted).toBe(false)
+    hook.unmount()
+  })
 })

@@ -206,18 +206,34 @@ describe("TasksRailGlyph & TasksRailTriggerView", () => {
     expect(svg.querySelectorAll('[data-glyph-dot="primary"]')).toHaveLength(19)
     expect(svg.querySelectorAll('[data-glyph-halo="running"]')).toHaveLength(28)
     expect(svg.querySelectorAll('[data-glyph-wave="true"]')).toHaveLength(28)
+    // Running ticker animates 4 mask sweep rects (not 56 individual <circle> nodes) to bound Blink recalc
+    // and omits invisible off-cell circles / unused radialGradient to keep rail recalc blast radius < 25%.
+    const sweepBars = [...svg.querySelectorAll<SVGRectElement>("[data-glyph-sweep-bar]")]
+    expect(sweepBars.map((bar) => bar.getAttribute("data-glyph-sweep-bar"))).toEqual(["0", "2", "4", "6"])
+    expect(svg.querySelector("[data-glyph-cells-layer]")?.getAttribute("mask")).toMatch(/^url\(#.+\)$/)
+    expect([...svg.querySelectorAll("defs stop")].map((s) => s.getAttribute("stop-color"))).toEqual([
+      "var(--tb-mask-white, white)",
+      "var(--tb-mask-white, white)",
+      "var(--tb-mask-white, white)",
+    ])
+    expect(svg.querySelector("defs mask > rect")?.getAttribute("fill")).toBe("var(--tb-mask-white, white)")
+    expect(svg.querySelectorAll('[data-glyph-dot="off"]')).toHaveLength(0)
+    expect(svg.querySelectorAll('[data-glyph-halo="off"]')).toHaveLength(0)
+    expect(svg.querySelector("radialGradient")).toBeNull()
     expect(svg.querySelector('[data-glyph-dot="primary"]')).toHaveAttribute("fill", "var(--status-online)")
     expect(svg.querySelector('[data-glyph-backlight="blocked-by-you"]')).toHaveAttribute("data-active", "false")
 
-    // Wave runs exclusively on rows 0, 2, 4, 6 with negative delays for immediate paint sweep
-    const waveDelays: number[] = []
+    // Wave runs exclusively on rows 0, 2, 4, 6 via 4 sweep bars with negative delays (no dead per-cell --wave-delay)
+    const waveDelays = sweepBars.map((bar) => {
+      const delay = Number.parseFloat(bar.style.getPropertyValue("--wave-delay"))
+      expect(delay).toBeLessThanOrEqual(0)
+      expect(delay).toBeGreaterThan(-7.5)
+      return delay
+    })
     const waveRows = new Set(
       [...svg.querySelectorAll<SVGCircleElement>('[data-glyph-wave="true"]')].map((circle) => {
         const cell = circle.closest<SVGGElement>("[data-glyph-cell]")!
-        const delay = Number.parseFloat(cell.style.getPropertyValue("--wave-delay"))
-        expect(delay).toBeLessThanOrEqual(0)
-        expect(delay).toBeGreaterThan(-7.5)
-        waveDelays.push(delay)
+        expect(cell.style.getPropertyValue("--wave-delay")).toBe("")
         return Math.floor(Number(cell.getAttribute("data-glyph-cell")) / 7)
       }),
     )
@@ -273,7 +289,7 @@ describe("TasksRailGlyph & TasksRailTriggerView", () => {
     expect(morph3.querySelectorAll('circle[data-dot-phase="halo"]')).toHaveLength(14)
     expect(morph3.querySelectorAll('circle[data-dot-phase="flash"]')).toHaveLength(35)
     expect(svg.querySelectorAll('[data-glyph-dot="primary"]')).toHaveLength(14)
-    expect(svg.querySelectorAll('[data-glyph-halo="off"]')).toHaveLength(49)
+    expect(svg.querySelectorAll("[data-glyph-halo]")).toHaveLength(0)
     expect(svg.querySelector('[data-glyph-dot="primary"]')).toHaveAttribute("fill", "currentColor")
 
     // Transition hold -> running: all 49 cells fill solidly (19 lit+halo, 30 flash) before wave settles
@@ -294,7 +310,24 @@ describe("TasksRailGlyph & TasksRailTriggerView", () => {
     expect(css).toContain('[data-slot="rail-tasks-glyph"] circle[data-dot-phase="halo"] { animation: tn-dot-halo 620ms ease-in-out both; }')
     expect(css).toMatch(/\[data-slot="rail-tasks-glyph"\] circle:is\(\[data-dot-phase="lit"\], \[data-dot-phase="flash"\]\)\s*\{\s*animation:\s*tn-dot-flash 620ms ease-in-out both;\s*\}/)
     expect(css).not.toMatch(/tn-task-led-morph-(ignite|fade)/)
+    expect(css).toContain('[data-slot="rail-tasks-glyph"] [data-glyph-sweep-bar]')
+    expect(css).toMatch(
+      /\[data-slot="community-server-rail-tasks"\]\[data-tasks-state="hold"\]\s*>\s*\[data-slot="rail-tasks-glyph-frame"\]\s*\{\s*opacity:\s*0\.8;\s*\}/,
+    )
+    expect(css).toMatch(
+      /\[data-slot="community-server-rail-tasks"\]:hover\s*>\s*\[data-slot="rail-tasks-glyph-frame"\]\s*\{[^}]*opacity:\s*1;/,
+    )
+    expect(css).not.toContain("tn-task-led-wave")
+    // Regression: global Tailwind has-aria-expanded:* (`:has([aria-expanded=true])`) on TableRow
+    // invalidates the entire ServerRail subtree on every rail popover toggle in Blink.
+    const tableSource = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), "../../../ui/table.tsx"),
+      "utf8",
+    )
+    expect(tableSource).not.toContain("has-aria-expanded:")
     const reducedBlock = css.match(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? ""
+    expect(reducedBlock).toContain('[data-slot="rail-tasks-glyph"] [data-glyph-sweep-bar]')
+    expect(reducedBlock).toContain('[data-slot="rail-tasks-glyph"] [data-glyph-cells-layer]')
     expect(reducedBlock).toContain('[data-slot="rail-tasks-glyph"] circle[data-dot-phase]')
     expect(reducedBlock).toContain('[data-slot="rail-tasks-glyph"] [data-glyph-morph="true"]')
 
@@ -331,6 +364,13 @@ describe("TasksRailGlyph & TasksRailTriggerView", () => {
     const runOverBlockedBtn = runningOverBlocked.getByTestId(RAIL_DOCK_TID.tasks)
     expect(runOverBlockedBtn).toHaveAttribute("data-tasks-state", "running")
     expect(runOverBlockedBtn).toHaveAttribute("aria-label", "3 open tasks")
+    // Trigger button must never toggle inherited text color or descendant group selectors across 49-cell SVG
+    expect(runOverBlockedBtn.className).toContain("text-foreground")
+    expect(runOverBlockedBtn.className).not.toContain("data-[open=true]:text-foreground")
+    expect(runOverBlockedBtn.className).not.toContain("hover:text-foreground")
+    expect(runOverBlockedBtn.className).not.toContain("group/tasks")
+    const runningSvg = runOverBlockedBtn.querySelector<SVGSVGElement>('[data-slot="rail-tasks-glyph"]')!
+    expect(runningSvg.style.contain).toBe("layout style")
     runningOverBlocked.unmount()
 
     // Blocked (other) outranks hold when nothing is running or blocked-by-you
@@ -342,11 +382,20 @@ describe("TasksRailGlyph & TasksRailTriggerView", () => {
     expect(otherBtn).toHaveAttribute("aria-label", "2 open tasks, blocked")
     blockedOther.unmount()
 
-    // Hold-only renders quiet muted hold glyph with accessible label
+    // Hold-only renders quiet muted hold glyph with accessible label and button-level CSS opacity emphasis (full hit-box)
     const holdOnly = render(<TasksRailTriggerView tasks={[holdTask, DONE_TASK]} viewerUserId="viewer-1" />)
     const holdBtn = holdOnly.getByTestId(RAIL_DOCK_TID.tasks)
     expect(holdBtn).toHaveAttribute("data-tasks-state", "hold")
     expect(holdBtn).toHaveAttribute("aria-label", "1 task on hold")
+    expect(holdBtn.className).not.toContain("data-[open=true]:text-foreground")
+    const holdFrame = holdBtn.querySelector<HTMLElement>('[data-slot="rail-tasks-glyph-frame"]')!
+    expect(holdFrame.className).not.toContain("hover:opacity-100")
+    // Toggling popover open must never write inline styles onto the 49 <g> LED cells
+    const firstCell = holdBtn.querySelector<SVGGElement>("[data-glyph-cell='0']")!
+    const setPropSpy = vi.spyOn(firstCell.style, "setProperty")
+    fireEvent.click(holdBtn)
+    expect(setPropSpy).not.toHaveBeenCalled()
+    setPropSpy.mockRestore()
     holdOnly.unmount()
 
     // Empty & done-only render nothing

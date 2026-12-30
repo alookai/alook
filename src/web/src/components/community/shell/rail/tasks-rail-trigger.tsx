@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useId, useState, type CSSProperties } from "react"
+import { memo, useCallback, useId, useState, type CSSProperties } from "react"
 import { TASK_RAIL_GLYPH_CLASS } from "@/components/community/tasks/task-status-indicator"
 import taskStyles from "@/components/community/tasks/message-task-pill.module.css"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -69,21 +69,29 @@ const STATE_MATRICES: Readonly<Record<TasksRailGlyphState, readonly string[]>> =
 }
 
 const RUNNING_ROWS = new Set([0, 2, 4, 6])
+const RUNNING_ROW_INDICES = [0, 2, 4, 6] as const
 const RUNNING_WAVE_PERIOD_S = 7.5
+const RUNNING_SWEEP_WIDTH = +(MATRIX_DIM * 1.45).toFixed(2)
+const RUNNING_ROW_BARS = RUNNING_ROW_INDICES.map((row) => {
+  const waveFraction = ((0.6 + (row / 2) * 0.25) % 1 + 1) % 1
+  const wavePhase = waveFraction * RUNNING_WAVE_PERIOD_S
+  return {
+    row,
+    y: +(row * MATRIX_PITCH - 0.5).toFixed(2),
+    height: +(MATRIX_HALO_R * 2 + 1).toFixed(2),
+    style: { "--wave-delay": `${-wavePhase.toFixed(2)}s` } as CSSProperties,
+  }
+})
 
 const MATRIX_CELLS = Array.from({ length: MATRIX_SIZE * MATRIX_SIZE }, (_, index) => {
   const row = Math.floor(index / MATRIX_SIZE)
   const col = index % MATRIX_SIZE
-  const waveFraction = ((0.6 + (row / 2) * 0.25 - col * 0.08) % 1 + 1) % 1
-  const wavePhase = waveFraction * RUNNING_WAVE_PERIOD_S
   return {
     index,
     row,
     col,
     cx: +(col * MATRIX_PITCH + MATRIX_DOT_R).toFixed(2),
     cy: +(row * MATRIX_PITCH + MATRIX_DOT_R).toFixed(2),
-    // Negative staggered delay so the 4-row emerald LED ticker sweeps left-to-right immediately on paint
-    waveDelay: `${-wavePhase.toFixed(2)}s`,
   }
 })
 
@@ -129,7 +137,7 @@ const LazyBotTasksOverview = createPreloadableLazy(
   { label: "bot tasks" },
 )
 
-export function TasksRailGlyph({
+export const TasksRailGlyph = memo(function TasksRailGlyph({
   state,
   size = 22,
   className,
@@ -151,6 +159,8 @@ export function TasksRailGlyph({
   const isBlockedByYou = state === "blocked-by-you"
   const isRunning = state === "running"
   const isHold = state === "hold"
+  const sweepGradId = `${glowId}-sg`
+  const sweepMaskId = `${glowId}-sm`
   const litFill = isHold
     ? "currentColor"
     : isRunning
@@ -168,14 +178,56 @@ export function TasksRailGlyph({
       height={size}
       viewBox={`0 0 ${MATRIX_DIM} ${MATRIX_DIM}`}
       aria-hidden="true"
+      style={{ contain: "layout style" }}
       className={cn("block overflow-visible", TASK_RAIL_GLYPH_CLASS, className)}
     >
       <defs>
-        <radialGradient id={glowId} cx="50%" cy="46%" r="52%">
-          <stop offset="0%" style={{ stopColor: "var(--tb-urgent-glow, var(--tb-dot-bg))", stopOpacity: 0.48 }} />
-          <stop offset="56%" style={{ stopColor: "var(--tb-urgent-glow, var(--tb-dot-bg))", stopOpacity: 0.14 }} />
-          <stop offset="100%" style={{ stopColor: "var(--tb-urgent-glow, var(--tb-dot-bg))", stopOpacity: 0 }} />
-        </radialGradient>
+        {isBlockedByYou && (
+          <radialGradient id={glowId} cx="50%" cy="46%" r="52%">
+            <stop offset="0%" style={{ stopColor: "var(--tb-urgent-glow, var(--tb-dot-bg))", stopOpacity: 0.48 }} />
+            <stop offset="56%" style={{ stopColor: "var(--tb-urgent-glow, var(--tb-dot-bg))", stopOpacity: 0.14 }} />
+            <stop offset="100%" style={{ stopColor: "var(--tb-urgent-glow, var(--tb-dot-bg))", stopOpacity: 0 }} />
+          </radialGradient>
+        )}
+        {isRunning && (
+          <>
+            <linearGradient id={sweepGradId} x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="var(--tb-mask-white, white)" stopOpacity="0" />
+              <stop offset="50%" stopColor="var(--tb-mask-white, white)" stopOpacity="1" />
+              <stop offset="100%" stopColor="var(--tb-mask-white, white)" stopOpacity="0" />
+            </linearGradient>
+            <mask
+              id={sweepMaskId}
+              maskUnits="userSpaceOnUse"
+              x={-2}
+              y={-2}
+              width={MATRIX_DIM + 4}
+              height={MATRIX_DIM + 4}
+              style={{ maskType: "alpha" }}
+            >
+              <rect
+                x={-2}
+                y={-2}
+                width={MATRIX_DIM + 4}
+                height={MATRIX_DIM + 4}
+                fill="var(--tb-mask-white, white)"
+                fillOpacity="0.12"
+              />
+              {RUNNING_ROW_BARS.map((bar) => (
+                <rect
+                  key={bar.row}
+                  data-glyph-sweep-bar={bar.row}
+                  x={-RUNNING_SWEEP_WIDTH}
+                  y={bar.y}
+                  width={RUNNING_SWEEP_WIDTH}
+                  height={bar.height}
+                  fill={`url(#${sweepGradId})`}
+                  style={bar.style}
+                />
+              ))}
+            </mask>
+          </>
+        )}
       </defs>
       <circle
         data-glyph-backlight="blocked-by-you"
@@ -183,42 +235,47 @@ export function TasksRailGlyph({
         cx={MATRIX_CENTER}
         cy={MATRIX_CENTER}
         r={+(MATRIX_DIM * 0.58).toFixed(2)}
-        fill={`url(#${glowId})`}
+        fill={isBlockedByYou ? `url(#${glowId})` : "none"}
       />
 
-      {/* 49 persistent LED matrix cells: never unmounted across state transitions */}
-      {MATRIX_CELLS.map((cell) => {
-        const lit = isCellLit(state, cell.row, cell.col)
-        const runningTrack = isRunning && RUNNING_ROWS.has(cell.row)
-        const dotVisible = runningTrack || lit
-        const cellStyle = { "--wave-delay": cell.waveDelay } as CSSProperties
+      {/* 49 persistent LED matrix cells: never unmounted across state transitions; omit invisible off-cell circles */}
+      <g data-glyph-cells-layer="" mask={isRunning ? `url(#${sweepMaskId})` : undefined}>
+        {MATRIX_CELLS.map((cell) => {
+          const lit = isCellLit(state, cell.row, cell.col)
+          const runningTrack = isRunning && RUNNING_ROWS.has(cell.row)
+          const dotVisible = runningTrack || lit
+          const showHalo = (isBlockedByYou && lit) || runningTrack
 
-        return (
-          <g
-            key={cell.index}
-            data-glyph-cell={cell.index}
-            data-glyph-lit={dotVisible ? "true" : "false"}
-            style={cellStyle}
-          >
-            <circle
-              data-glyph-halo={isBlockedByYou && lit ? "blocked-by-you" : runningTrack ? "running" : "off"}
-              cx={cell.cx}
-              cy={cell.cy}
-              r={MATRIX_HALO_R}
-              fill={isBlockedByYou ? "var(--tb-urgent-glow, var(--tb-dot-bg))" : litFill}
-            />
-            <circle
-              data-glyph-dot={lit ? "primary" : runningTrack ? "wave" : "off"}
-              data-glyph-wave={runningTrack ? "true" : undefined}
-              data-glyph-tone={state}
-              cx={cell.cx}
-              cy={cell.cy}
-              r={isBlockedByYou && lit ? MATRIX_URGENT_DOT_R : MATRIX_DOT_R}
-              fill={litFill}
-            />
-          </g>
-        )
-      })}
+          return (
+            <g
+              key={cell.index}
+              data-glyph-cell={cell.index}
+              data-glyph-lit={dotVisible ? "true" : "false"}
+            >
+              {showHalo && (
+                <circle
+                  data-glyph-halo={isBlockedByYou && lit ? "blocked-by-you" : "running"}
+                  cx={cell.cx}
+                  cy={cell.cy}
+                  r={MATRIX_HALO_R}
+                  fill={isBlockedByYou ? "var(--tb-urgent-glow, var(--tb-dot-bg))" : litFill}
+                />
+              )}
+              {dotVisible && (
+                <circle
+                  data-glyph-dot={lit ? "primary" : "wave"}
+                  data-glyph-wave={runningTrack ? "true" : undefined}
+                  data-glyph-tone={state}
+                  cx={cell.cx}
+                  cy={cell.cy}
+                  r={isBlockedByYou && lit ? MATRIX_URGENT_DOT_R : MATRIX_DOT_R}
+                  fill={litFill}
+                />
+              )}
+            </g>
+          )
+        })}
+      </g>
 
       {/* Full-grid 7x7 phosphor fill matching DotMatrixNumeral's 620ms state transition */}
       {activeTransition && (
@@ -246,7 +303,7 @@ export function TasksRailGlyph({
       )}
     </svg>
   )
-}
+})
 
 export function resolveTasksRailGlyphState(
   tasks: readonly Pick<BotTask, "status" | "blockedBy">[],
@@ -330,13 +387,15 @@ export function TasksRailTriggerView({
           aria-label={triggerAriaLabel}
           onFocus={preload}
           className={cn(
-            "relative grid size-11 shrink-0 place-items-center rounded-lg border-0 bg-transparent p-0 transition-transform duration-150 hover:bg-sidebar-accent/70 active:scale-95 data-[open=true]:bg-sidebar-accent/70 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-9 sm:w-10",
-            state === "blocked-by-you"
-              ? "text-foreground"
-              : "text-foreground/80 hover:text-foreground data-[open=true]:text-foreground",
+            "relative grid size-11 shrink-0 place-items-center rounded-lg border-0 bg-transparent p-0",
+            "text-foreground transition-transform duration-150 hover:bg-sidebar-accent/70 active:scale-95",
+            "data-[open=true]:bg-sidebar-accent/70 motion-reduce:transition-none",
+            "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-9 sm:w-10",
           )}
         >
-          <TasksRailGlyph state={state} />
+          <span data-slot="rail-tasks-glyph-frame" className="inline-flex">
+            <TasksRailGlyph state={state} />
+          </span>
         </button>
       )}
       renderBody={({ pinned, isMobile, close }) => (

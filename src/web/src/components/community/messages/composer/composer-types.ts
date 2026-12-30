@@ -93,6 +93,7 @@ type ComposerBaseProps = {
   shouldAutoFocus?: () => boolean
   deferEditorMount?: boolean
   deferEditorDelayMs?: number
+  deferEditorPaused?: boolean
   mode?: ComposerMode
   placeholder?: string
   enableMemes?: boolean

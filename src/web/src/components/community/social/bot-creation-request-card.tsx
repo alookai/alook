@@ -20,7 +20,6 @@ import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { isAbortError } from "@/lib/errors"
 import { tid } from "@/lib/community/testids"
 import type { OpenProfile } from "./profile-types"
-import styles from "./bot-creation-request-card.module.css"
 
 export function BotCreationRequestCard({ request, messageId, viewerUserId, onOpenProfile }: {
   request: BotCreationPayload
@@ -98,7 +97,7 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
   const heading = <><span className="min-w-0 truncate">{name}</span>{identity && <span className="ml-1.5 shrink-0 text-sm font-normal tracking-wide text-muted-foreground">#{discriminator}</span>}</>
   const badgeClass = "min-w-0 max-w-full shrink-0 whitespace-nowrap text-left"
 
-  return <article className={`${styles.card} relative flex h-70 w-70 min-w-0 shrink-0 snap-start flex-col overflow-hidden rounded-xl border border-border bg-popover p-2`} aria-label={bot.name}>
+  return <article className="alook-bot-creation-card relative flex h-70 w-70 min-w-0 shrink-0 snap-start flex-col overflow-hidden rounded-xl border border-border bg-popover p-2" aria-label={bot.name}>
     {status !== "pending" && (
       <RubberStamp
         label={status === "approved" ? "APPROVED" : "DECLINED"}

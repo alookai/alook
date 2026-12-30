@@ -336,20 +336,32 @@ it("caches community frame paint during active ViewTransition and invalidates on
     expect(spy).not.toHaveBeenCalled();
 
     window.dispatchEvent(new Event(THEME_PACK_CHANGE_EVENT));
+    // Stylesheet mutations arriving during an active ViewTransition also defer cleanly until settle.
+    const duringTransitionStyle = document.createElement("style");
+    document.head.appendChild(duringTransitionStyle);
     await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
     expect(spy).not.toHaveBeenCalled();
 
     // Settling the ViewTransition flushes the deferred ThemeColorSync verification pass.
     releaseThemeSwitchGuardForTransition(1);
     await waitFor(() => expect(spy).toHaveBeenCalled());
+    duringTransitionStyle.remove();
 
-    // Injecting a stylesheet into <head> invalidates cached frame paint colors.
+    // Injecting back-to-back lazy stylesheets into <head> coalesces into a single deferred read
+    // so cold overlay opens do not fire synchronous mid-open getComputedStyle reflows.
     spy.mockClear();
     computedBg = "rgb(240, 236, 228)";
     const styleEl = document.createElement("style");
+    const linkEl = document.createElement("link");
+    linkEl.rel = "stylesheet";
     document.head.appendChild(styleEl);
+    document.head.appendChild(linkEl);
+    await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
+    expect(spy).not.toHaveBeenCalled();
     await waitFor(() => expect(color()).toBe("rgb(240, 236, 228)"));
+    expect(spy).toHaveBeenCalledTimes(1);
     styleEl.remove();
+    linkEl.remove();
   } finally {
     resetThemeSwitchGuardForTest();
     invalidateThemeColorCache();

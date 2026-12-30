@@ -133,7 +133,7 @@ function reconcileBotTaskDetailQueries(
   for (const query of queryClient.getQueryCache().getAll()) {
     if (!isBotTaskDetailKey(query.queryKey)) continue
     if (query.getObserversCount() > 0) {
-      scheduleBotTaskDetailNewestRefresh(queryClient, query.queryKey[2])
+      scheduleBotTaskDetailNewestRefresh(queryClient, query.queryKey[2], { delayMs: 500 })
     } else if (options?.markInactiveStale) {
       void invalidateQueryKey(queryClient, query.queryKey, "none", true)
     }

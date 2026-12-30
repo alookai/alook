@@ -27,7 +27,7 @@ import {
   resolveEffectiveMode,
   type ThemeMode,
 } from "./registry"
-import { getDynamicPartnerThemePack } from "./pack-registry-runtime"
+import { getDynamicPartnerThemePack, getThemePackLoadVersion } from "./pack-registry-runtime"
 import {
   getThemeColorCacheEpoch,
   isThemeViewTransitionActive,
@@ -449,7 +449,7 @@ export function useHydratedThemeScope(
   scope: ResolvedThemeScope | null,
 ): ResolvedThemeScope | null {
   const bundle = useEnsureThemePack(scope?.packId)
-  const packLoadVersion = useThemePackLoadVersion()
+  const packLoadVersion = getThemePackLoadVersion()
   return useMemo(() => {
     void packLoadVersion
     if (!scope) return null

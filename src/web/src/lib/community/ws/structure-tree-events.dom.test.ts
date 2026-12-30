@@ -590,7 +590,10 @@ describe("useCommunityWs — child_create patches parent thread badge with count
         type: "thread" as const,
       },
     } satisfies CommunityChildChannelCreate)
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: parentMessagesKey })
+    expect(invalidateSpy).toHaveBeenCalledWith(
+      { queryKey: parentMessagesKey },
+      { cancelRefetch: false },
+    )
 
     await act(() => { capturedQueryClient.setQueryData(parentMessagesKey, {
       pages: [{
