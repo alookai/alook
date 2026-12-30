@@ -194,11 +194,19 @@ fn main() {
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=src/network_monitor_macos.m");
+        println!("cargo:rerun-if-changed=src/autostart_macos.m");
+        println!("cargo:rerun-if-changed=macos/ai.alook.desktop.autostart.plist");
         println!("cargo:rustc-link-lib=framework=Network");
+        println!("cargo:rustc-link-lib=framework=Foundation");
+        println!("cargo:rustc-link-lib=framework=ServiceManagement");
         cc::Build::new()
             .file("src/network_monitor_macos.m")
             .flag("-fobjc-arc")
             .compile("alook_network_monitor_macos");
+        cc::Build::new()
+            .file("src/autostart_macos.m")
+            .flag("-fobjc-arc")
+            .compile("alook_autostart_macos");
     }
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
@@ -238,6 +246,9 @@ fn main() {
             "set_window_theme",
             "set_unread_badge",
             "close_splashscreen",
+            "desktop_autostart_status",
+            "desktop_autostart_set_enabled",
+            "desktop_autostart_open_settings",
             "desktop_clipboard_write_image",
             "desktop_system_idle_snapshot",
             "computer_permissions_status",

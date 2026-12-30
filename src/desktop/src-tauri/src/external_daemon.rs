@@ -40,7 +40,7 @@ impl DaemonRuntimeResolution {
 fn path_env_value(env: &[(String, String)]) -> Option<&str> {
     env.iter().find(|(k, _)| if cfg!(windows) { k.eq_ignore_ascii_case("PATH") } else { k == "PATH" }).map(|(_, v)| v.as_str())
 }
-fn strip_windows_verbatim_prefix_for_platform(path: &Path, is_windows: bool) -> PathBuf {
+pub(crate) fn strip_windows_verbatim_prefix_for_platform(path: &Path, is_windows: bool) -> PathBuf {
     if !is_windows {
         return path.to_path_buf();
     }

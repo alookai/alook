@@ -79,6 +79,9 @@ pub(crate) fn schedule_dmg_auto_eject(app: &AppHandle) {
 }
 
 fn maybe_prompt_move_to_applications<R: Runtime>(app: &AppHandle<R>) {
+    if crate::autostart::is_silent_boot_requested() {
+        return;
+    }
     if !should_run_install_lifecycle(cfg!(debug_assertions), crate::app_origin::is_dev_mode()) {
         return;
     }

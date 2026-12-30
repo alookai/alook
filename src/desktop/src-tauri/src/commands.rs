@@ -19,6 +19,52 @@ pub fn should_hide_on_close_for_tray(window_label: &str, tray_available: bool) -
 }
 
 #[cfg(target_os = "linux")]
+pub(crate) fn is_linux_tray_created() -> bool {
+    TRAY_CREATED.load(Ordering::Acquire)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn spawn_linux_silent_tray_watchdog(app: AppHandle) {
+    const POLL_ATTEMPTS: usize = 20;
+    const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
+    const QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(150);
+
+    tauri::async_runtime::spawn(async move {
+        for attempt in 0..POLL_ATTEMPTS {
+            let (watcher_owned, host_registered) =
+                tokio::time::timeout(QUERY_TIMEOUT, crate::linux_dbus::query_status_notifier_state_async())
+                    .await
+                    .unwrap_or((false, false));
+            let tray_ready = crate::linux_dbus::resolve_tray_host_available(
+                is_linux_tray_created(),
+                watcher_owned,
+                host_registered,
+            );
+            let timed_out = attempt + 1 >= POLL_ATTEMPTS;
+            match crate::autostart::decide_linux_tray_watchdog_step(
+                crate::autostart::is_silent_boot_active(),
+                tray_ready,
+                timed_out,
+            ) {
+                crate::autostart::LinuxTrayWatchdogDecision::StaySilent => return,
+                crate::autostart::LinuxTrayWatchdogDecision::RevealMain => {
+                    let reveal_app = app.clone();
+                    let _ = app.run_on_main_thread(move || {
+                        if crate::autostart::is_silent_boot_active() {
+                            show_main_window(&reveal_app);
+                        }
+                    });
+                    return;
+                }
+                crate::autostart::LinuxTrayWatchdogDecision::KeepWaiting => {
+                    tokio::time::sleep(POLL_INTERVAL).await;
+                }
+            }
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
 fn linux_tray_available() -> bool {
     let created = TRAY_CREATED.load(Ordering::Acquire);
     if !created {
@@ -302,7 +348,10 @@ fn try_close_splashscreen(
     let _ = diagnostic_main;
     if SPLASH_CLOSED.load(Ordering::SeqCst) {
         #[cfg(target_os = "linux")]
-        if crate::linux_dmabuf::should_mark_healthy_on_splash_close(from_frontend, true) {
+        if crate::linux_dmabuf::should_mark_healthy_on_splash_close(
+            from_frontend,
+            crate::autostart::has_main_ever_been_shown(),
+        ) {
             crate::linux_dmabuf::mark_boot_healthy();
         }
         #[cfg(all(target_os = "macos", debug_assertions))]
@@ -340,6 +389,9 @@ fn try_close_splashscreen(
         }
         return false;
     };
+    if crate::autostart::is_silent_boot_active() {
+        return complete_silent_splash_handoff(handle);
+    }
     let shown = main.show();
     #[cfg(all(target_os = "macos", debug_assertions))]
     if diagnostic_main.is_some() {
@@ -354,7 +406,9 @@ fn try_close_splashscreen(
         eprintln!("startup main window unavailable: {error}");
         return false;
     }
-    crate::window_state::note_main_shown();
+    if crate::autostart::mark_main_shown_first_time() {
+        crate::window_state::note_main_shown();
+    }
     #[cfg(all(target_os = "macos", debug_assertions))]
     if let Some(captured) = diagnostic_main.as_deref_mut() {
         *captured = Some(main.clone());
@@ -398,9 +452,22 @@ fn try_close_splashscreen(
     }
     SPLASH_CLOSED.store(true, Ordering::SeqCst);
     #[cfg(target_os = "linux")]
-    if crate::linux_dmabuf::should_mark_healthy_on_splash_close(from_frontend, true) {
+    if crate::linux_dmabuf::should_mark_healthy_on_splash_close(
+        from_frontend,
+        crate::autostart::has_main_ever_been_shown(),
+    ) {
         crate::linux_dmabuf::mark_boot_healthy();
     }
+    true
+}
+
+#[cfg(desktop)]
+fn complete_silent_splash_handoff(handle: &AppHandle) -> bool {
+    if let Some(splash) = handle.get_webview_window("splash") {
+        let _ = splash.close();
+    }
+    SPLASH_CLOSED.store(true, Ordering::SeqCst);
+    crate::window_lifecycle::record_transition(handle, true);
     true
 }
 
@@ -481,14 +548,20 @@ pub fn set_window_theme(
 #[cfg(desktop)]
 pub fn show_main_window(app: &AppHandle) {
     if !SPLASH_CLOSED.load(Ordering::SeqCst) {
+        crate::autostart::abort_silent_boot();
         if let Some(splash) = app.get_webview_window("splash") {
             let _ = splash.show();
             let _ = splash.set_focus();
         }
         return;
     }
+    #[cfg(target_os = "macos")]
+    crate::autostart::promote_macos_to_regular_and_activate();
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
+        if crate::autostart::mark_main_shown_first_time() {
+            crate::window_state::note_main_shown();
+        }
         let _ = window.unminimize();
         let _ = window.set_focus();
         crate::window_lifecycle::record_transition(app, false);
@@ -899,10 +972,12 @@ mod tests {
 
         let app_source = include_str!("lib.rs");
         let cargo_manifest = include_str!("../Cargo.toml");
-        for removed in ["autostart", "global_shortcut"] {
+        for removed in ["tauri_plugin_autostart", "tauri_plugin_global_shortcut"] {
             assert!(!app_source.contains(removed));
             assert!(!cargo_manifest.contains(&removed.replace('_', "-")));
         }
+        assert!(!cargo_manifest.contains("autostart"));
+        assert!(!cargo_manifest.contains("global-shortcut"));
     }
 
     #[test]

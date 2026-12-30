@@ -1,5 +1,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 mod app_origin;
+#[cfg(desktop)]
+pub mod autostart;
 mod commands;
 mod current_listener;
 #[cfg(all(desktop, target_os = "macos"))]
@@ -107,19 +109,25 @@ mod macos_window;
 pub fn run() {
     startup_log::mark(startup_log::Phase::RustEntry);
     native_telemetry::install_panic_hook();
+    #[cfg(desktop)]
+    autostart::init_launch_mode();
 
     let builder = webview_recovery::register_protocol(tauri::Builder::default());
     #[cfg(all(desktop, not(target_os = "macos")))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
         system_notifications::intake_args(app, &args);
-        commands::show_main_window(app);
+        if autostart::should_reveal_on_second_instance(&args) {
+            commands::show_main_window(app);
+        }
     }));
     #[cfg(target_os = "macos")]
     let builder = builder
         .plugin(macos_app_install::init())
         .plugin(macos_single_instance::init(|app, args, _cwd| {
             system_notifications::intake_args(app, &args);
-            commands::show_main_window(app);
+            if autostart::should_reveal_on_second_instance(&args) {
+                commands::show_main_window(app);
+            }
         }));
     let builder = builder
         .manage(file_save_runtime::FileSaveState::default())
@@ -335,6 +343,9 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         unread_badge::set_unread_badge,
         native_geometry::native_geometry_snapshot,
         commands::close_splashscreen,
+        autostart::desktop_autostart_status,
+        autostart::desktop_autostart_set_enabled,
+        autostart::desktop_autostart_open_settings,
         desktop_clipboard::desktop_clipboard_write_image,
         desktop_idle::desktop_system_idle_snapshot,
         computer_permissions::computer_permissions_status,
@@ -373,6 +384,10 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         startup_log::install(app.handle());
         window_state::init(app.handle());
         window_lifecycle::register_app_handle(app.handle());
+        #[cfg(target_os = "macos")]
+        if autostart::is_silent_boot_active() {
+            autostart::apply_macos_silent_boot_policy();
+        }
         desktop_network_monitor::start();
         #[cfg(target_os = "linux")]
         linux_dbus::start_session_monitor(app.handle().clone());
@@ -424,6 +439,15 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         }
         zoom::restore(app)?;
         commands::setup_tray(app)?;
+        #[cfg(target_os = "linux")]
+        if autostart::is_silent_boot_active() {
+            if !commands::is_linux_tray_created() {
+                autostart::abort_silent_boot();
+            } else {
+                commands::spawn_linux_silent_tray_watchdog(app.handle().clone());
+            }
+        }
+        autostart::sync_registered_path_on_startup();
         updater::auto_check_updates(app.handle().clone());
         daemon_coordinator::register_resource_dir(app.handle());
         daemon_coordinator::spawn_startup_prewarm(app.handle().clone());
@@ -631,6 +655,10 @@ fn run_app(builder: tauri::Builder<tauri::Wry>) {
             desktop_network_monitor::stop();
             #[cfg(target_os = "linux")]
             linux_dbus::stop_session_monitor();
+            #[cfg(target_os = "linux")]
+            linux_dmabuf::mark_boot_healthy();
+            #[cfg(target_os = "macos")]
+            autostart::release_macos_silent_boot_activity();
             startup_log::mark(startup_log::Phase::ProcessExit);
             startup_log::publish();
             #[cfg(desktop)]

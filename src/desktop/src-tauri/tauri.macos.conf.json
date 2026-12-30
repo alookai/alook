@@ -8,6 +8,9 @@
       "infoPlist": "Info.macos.plist",
       "signingIdentity": "-",
       "hardenedRuntime": true,
+      "files": {
+        "Library/LaunchAgents/ai.alook.desktop.autostart.plist": "macos/ai.alook.desktop.autostart.plist"
+      },
       "dmg": {
         "background": "dmg-background@2x.png"
       }

@@ -165,9 +165,11 @@ jobs:
             const out = process.argv[2];
             const alookAssetsCar = process.argv[3];
             const shimBin = process.argv[4];
+            const autostartPlist = process.argv[5];
             const files = {
               "Resources/Assets.car": alookAssetsCar,
               "MacOS/alook-cli-shim": shimBin,
+              "Library/LaunchAgents/ai.alook.desktop.autostart.plist": autostartPlist,
             };
             function walk(dir) {
               for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -181,7 +183,12 @@ jobs:
             }
             walk(root);
             fs.writeFileSync(out, JSON.stringify({ bundle: { macOS: { files } } }, null, 2));
-          ' "$helper_app" "$tauri_helper_config" "$icons_dir/alook/Assets.car" "$shim_bin"
+          ' \
+            "$helper_app" \
+            "$tauri_helper_config" \
+            "$icons_dir/alook/Assets.car" \
+            "$shim_bin" \
+            "$PWD/src/desktop/src-tauri/macos/ai.alook.desktop.autostart.plist"
           {
             echo "ALOOK_MACOS_ICONS_DIR=$icons_dir"
             echo "ALOOK_MACOS_HELPER_DIR=$helper_dir"

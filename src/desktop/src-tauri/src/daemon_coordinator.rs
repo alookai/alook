@@ -3048,6 +3048,10 @@ pub async fn desktop_set_active_account(
 ) -> Result<u64, String> {
     crate::native_command_guard::guard(&window)?;
     crate::local_preview_proxy::close_all(window.app_handle());
+    #[cfg(target_os = "macos")]
+    if crate::autostart::is_silent_boot_active() {
+        crate::autostart::schedule_macos_silent_boot_activity_release();
+    }
     Ok(set_active_account_user_id(user_id))
 }
 
