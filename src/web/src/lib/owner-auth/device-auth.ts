@@ -169,8 +169,19 @@ async function writeStoredDeviceRecord(rec: StoredDeviceAuthRecord, ownerUserId?
   }
 }
 
-export async function clearAllStoredDeviceAuth(): Promise<void> {
+export async function clearAllStoredDeviceAuth(expectedEpoch?: number): Promise<void> {
+  if (expectedEpoch !== undefined && getOwnerAccountEpoch() !== expectedEpoch) return
   cachedRecordsByKey.clear()
+  try {
+    if (typeof localStorage !== "undefined") {
+      const staleKeys: string[] = []
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const k = localStorage.key(i)
+        if (k?.startsWith("alook:owner-device-cert-present:")) staleKeys.push(k)
+      }
+      for (const k of staleKeys) localStorage.removeItem(k)
+    }
+  } catch { /* storage unavailable */ }
   if (typeof indexedDB === "undefined") return
   await idbWrite((s) => s.clear()).catch(() => undefined)
 }

@@ -181,21 +181,36 @@ describe("auth client sign out", () => {
     }
   })
 
-  it("releases the session sign-out lease before awaiting stored device auth cleanup", async () => {
-    let resolveClear!: () => void
-    const clearPromise = new Promise<void>((resolve) => { resolveClear = resolve })
-    mocks.clearAllStoredDeviceAuth.mockReturnValueOnce(clearPromise)
-    const transport = await import("./session-transport")
-    const sessionFetch = transport.sessionFetch(vi.fn(async () => new Response("ok")))
+  it("holds the session sign-out lease during signOut and releases it before awaiting stored device auth cleanup", async () => {
+    const transportMod = await import("./session-transport")
+    const nativeFetch = vi.fn(async () => new Response("ok"))
+    const fakeWindow = { location: { origin: "https://alook.test" }, fetch: nativeFetch as typeof fetch }
+    vi.stubGlobal("window", fakeWindow)
+    try {
+      transportMod.installSessionTransport()
+      vi.stubGlobal("fetch", fakeWindow.fetch)
+      const sessionFetch = transportMod.sessionFetch(nativeFetch)
+      let resolveSignOut!: (v: { data: null; error: null }) => void
+      mocks.underlyingSignOut.mockReturnValueOnce(new Promise((resolve) => { resolveSignOut = resolve }))
+      let resolveClear!: () => void
+      mocks.clearAllStoredDeviceAuth.mockReturnValueOnce(new Promise<void>((resolve) => { resolveClear = resolve }))
 
-    const pendingSignOut = signOut()
-    await vi.waitFor(() => expect(mocks.clearAllStoredDeviceAuth).toHaveBeenCalledOnce())
-    // While clearAllStoredDeviceAuth is still pending, the session transport lease MUST already be released
-    // so BetterAuth's post-signOut /get-session refetch is never aborted with AbortError.
-    await expect(sessionFetch("/api/auth/get-session")).resolves.toBeInstanceOf(Response)
+      const pendingSignOut = signOut()
+      await vi.waitFor(() => expect(mocks.underlyingSignOut).toHaveBeenCalledOnce())
+      // While underlying signOut is in flight, activeLease MUST block concurrent /api/auth/get-session calls.
+      await expect(sessionFetch("https://alook.test/api/auth/get-session")).rejects.toMatchObject({ name: "AbortError" })
 
-    resolveClear()
-    await expect(pendingSignOut).resolves.toEqual({ data: null, error: null })
+      resolveSignOut({ data: null, error: null })
+      await vi.waitFor(() => expect(mocks.clearAllStoredDeviceAuth).toHaveBeenCalledOnce())
+      expect(mocks.clearAllStoredDeviceAuth).toHaveBeenCalledWith(expect.any(Number))
+      // While clearAllStoredDeviceAuth is still pending, activeLease MUST already be released.
+      await expect(sessionFetch("https://alook.test/api/auth/get-session")).resolves.toMatchObject({ status: 200 })
+
+      resolveClear()
+      await expect(pendingSignOut).resolves.toEqual({ data: null, error: null })
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
 })

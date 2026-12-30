@@ -46,7 +46,7 @@ async function signOutOriginal(assertOriginal: () => void, args: Parameters<type
   ])
   mobileNotifications.suspendMobileSystemNotificationRegistration()
   let signedOutResult: Awaited<ReturnType<typeof authClient.signOut>>
-  let shouldClearDeviceAuth = false
+  let signOutEpoch: number | undefined
   try {
     await lease.drain(options?.signal ?? undefined)
     const installationId = await mobileNotifications.unregisterCurrentMobileSystemNotification(lease.fetch, {
@@ -74,7 +74,7 @@ async function signOutOriginal(assertOriginal: () => void, args: Parameters<type
       assertActive()
       clearFirstTouchAttribution()
       ownerAuthMod.clearDesktopOwnerAuthCaches()
-      shouldClearDeviceAuth = true
+      signOutEpoch = ownerAuthMod.getOwnerAccountEpoch()
       if (accountId) {
         void desktopNotifications.clearDesktopSystemNotificationsForViewer(accountId).catch(() => undefined)
         void mobileNotifications.clearMobileSystemNotificationsForViewer(accountId).catch(() => undefined)
@@ -92,9 +92,9 @@ async function signOutOriginal(assertOriginal: () => void, args: Parameters<type
     try { assertActive(); mobileNotifications.resumeMobileSystemNotificationRegistration() } catch {}
     throw error
   } finally { lease.release() }
-  if (shouldClearDeviceAuth) {
+  if (signOutEpoch !== undefined) {
     await import("@/lib/owner-auth/device-auth")
-      .then((mod) => mod.clearAllStoredDeviceAuth())
+      .then((mod) => mod.clearAllStoredDeviceAuth(signOutEpoch))
       .catch(() => undefined)
   }
   return signedOutResult

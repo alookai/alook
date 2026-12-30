@@ -168,7 +168,7 @@ describe("Owner Egress V2 Static & Boot-Bundle Contracts", () => {
 
     const authSrc = fs.readFileSync(path.join(WEB_SRC_DIR, "lib/auth-client.ts"), "utf8")
     expect(authSrc).toContain("clearDesktopOwnerAuthCaches()")
-    expect(authSrc).toContain("clearAllStoredDeviceAuth()")
+    expect(authSrc).toContain("clearAllStoredDeviceAuth(signOutEpoch)")
 
     const runtimeUpdSrc = fs.readFileSync(path.join(WEB_SRC_DIR, "lib/community/bots/runtime-updates.ts"), "utf8")
     expect(runtimeUpdSrc).toContain("withOwnerSign")

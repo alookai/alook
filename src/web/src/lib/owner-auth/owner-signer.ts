@@ -15,9 +15,9 @@ import {
 } from "./sign-context"
 import {
   emitOwnerAuthRequired, gateUserWsOutboundFrame, getAccountProtectionEnabled,
-  getActiveOwnerUserId, getActiveOwnerWsSender, getDesktopRole, hasAuthorizedDeviceCertHint,
-  registerIncomingOwnerDeviceDispatcher, rememberActiveOwnerUserId,
-  setAccountProtectionEnabled, setDesktopRole, setDeviceCertHint,
+  getActiveOwnerUserId, getActiveOwnerWsSender, getDesktopRole, getOwnerAccountEpoch,
+  hasAuthorizedDeviceCertHint, registerIncomingOwnerDeviceDispatcher, registerOwnerCacheClearer,
+  rememberActiveOwnerUserId, setAccountProtectionEnabled, setDesktopRole, setDeviceCertHint,
 } from "./egress-stub"
 import {
   getStoredDeviceAuth, handleOwnerDeviceWsFrame, randomBase64Url, signEnvelopeWithDeviceCert,
@@ -74,6 +74,11 @@ let outdatedBinary = false
 let bootstrapInFlight: Promise<OwnerTrustBootstrapResult | null> | null = null
 const protectionProbeInFlight = new Map<string, Promise<boolean>>()
 const serverRootKeyIdByOwner = new Map<string, string | null>()
+registerOwnerCacheClearer(() => {
+  bootstrapInFlight = null
+  protectionProbeInFlight.clear()
+  serverRootKeyIdByOwner.clear()
+})
 const listeners = {
   request: new Set<(frame: RequestFrame) => void>(),
   submit: new Set<(frame: SubmitFrame) => void>(),
@@ -271,6 +276,7 @@ async function probeOwnerInventory(
 ): Promise<boolean> {
   const existing = protectionProbeInFlight.get(ownerId)
   if (existing) return existing
+  const epoch = getOwnerAccountEpoch()
   const run = probe()
     .then((res) => {
       if (!isPlainRecord(res) || !isPlainRecord(res.inventory)) {
@@ -280,8 +286,10 @@ async function probeOwnerInventory(
         ? (res.inventory.rootKeyId.trim() || null)
         : null
       const enabled = Boolean(rootKeyId)
-      serverRootKeyIdByOwner.set(ownerId, rootKeyId)
-      setAccountProtectionEnabled(ownerId, enabled)
+      if (epoch === getOwnerAccountEpoch()) {
+        serverRootKeyIdByOwner.set(ownerId, rootKeyId)
+        setAccountProtectionEnabled(ownerId, enabled)
+      }
       return enabled
     })
     .catch((err) => {
