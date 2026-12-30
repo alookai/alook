@@ -1,6 +1,6 @@
 "use client"
 
-import { community_shell_pinned } from "#paraglide/messages/community_shell_pinned"
+import { common_label_pinned } from "#paraglide/messages/common_label_pinned"
 import { community_shell_threads_empty } from "#paraglide/messages/community_shell_threads_empty"
 import {
   community_shell_threads_message_count_time,
@@ -56,7 +56,7 @@ export function ThreadsPanelList({
                   {thread.pinnedAt && (
                     <Pin
                       data-testid={tid.threadsPanelPinnedBadge(thread.id)}
-                      aria-label={community_shell_pinned()}
+                      aria-label={common_label_pinned()}
                       className="size-3 shrink-0 text-primary"
                     />
                   )}

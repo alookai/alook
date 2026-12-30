@@ -4,6 +4,7 @@ import {
   memo, useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore, type RefObject,
 } from "react"
 import { messagePreviewText } from "@alook/shared"
+import { common_action_jump } from "#paraglide/messages/common_action_jump"
 import {
   community_shell_quick_switcher_close_aria,
 } from "#paraglide/messages/community_shell_quick_switcher_close_aria"
@@ -20,9 +21,6 @@ import {
 import {
   community_shell_quick_switcher_filter_people,
 } from "#paraglide/messages/community_shell_quick_switcher_filter_people"
-import {
-  community_shell_quick_switcher_hint_jump,
-} from "#paraglide/messages/community_shell_quick_switcher_hint_jump"
 import {
   community_shell_quick_switcher_hint_move,
 } from "#paraglide/messages/community_shell_quick_switcher_hint_move"
@@ -681,7 +679,7 @@ function QuickSwitcherPaletteBody({
           </span>
           <span className="inline-flex items-center gap-1.5">
             <kbd className={styles.keycap}>↵</kbd>
-            <span>{community_shell_quick_switcher_hint_jump()}</span>
+            <span>{common_action_jump()}</span>
           </span>
         </div>
       </div>

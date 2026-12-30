@@ -2,10 +2,10 @@
 
 import { useMemo, useState } from "react"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { common_optional_note_aria } from "#paraglide/messages/common_optional_note_aria"
+import { common_optional_note_placeholder } from "#paraglide/messages/common_optional_note_placeholder"
 import { community_shell_feedback_send } from "#paraglide/messages/community_shell_feedback_send"
 import { community_shell_share_load_failed } from "#paraglide/messages/community_shell_share_load_failed"
-import { community_shell_share_note_aria } from "#paraglide/messages/community_shell_share_note_aria"
-import { community_shell_share_note_placeholder } from "#paraglide/messages/community_shell_share_note_placeholder"
 import { community_shell_share_title } from "#paraglide/messages/community_shell_share_title"
 import { isImeConfirming } from "@/lib/ime"
 import {
@@ -291,9 +291,9 @@ function ShareInTargetPickerView({
             data-testid={tid.shareInMessageInput}
             value={note}
             onChange={(event) => onNoteChange(event.target.value)}
-            placeholder={community_shell_share_note_placeholder()}
+            placeholder={common_optional_note_placeholder()}
             maxLength={500}
-            aria-label={community_shell_share_note_aria()}
+            aria-label={common_optional_note_aria()}
             disabled={sending}
             className="h-9 rounded-xl text-sm"
             onKeyDown={(event) => {
