@@ -1,5 +1,88 @@
 "use client"
 
+import { common_action_done } from "#paraglide/messages/common_action_done"
+import { common_or } from "#paraglide/messages/common_or"
+import { common_status_online } from "#paraglide/messages/common_status_online"
+import { community_bots_trigger_connected } from "#paraglide/messages/community_bots_trigger_connected"
+import {
+  community_machines_mobile_computer_nearby,
+} from "#paraglide/messages/community_machines_mobile_computer_nearby"
+import {
+  community_machines_pair_agent_step_title,
+} from "#paraglide/messages/community_machines_pair_agent_step_title"
+import {
+  community_machines_pair_any_local_agent,
+} from "#paraglide/messages/community_machines_pair_any_local_agent"
+import {
+  community_machines_pair_auto_connect_desc,
+} from "#paraglide/messages/community_machines_pair_auto_connect_desc"
+import {
+  community_machines_pair_connected_ready,
+} from "#paraglide/messages/community_machines_pair_connected_ready"
+import { community_machines_pair_help_intro } from "#paraglide/messages/community_machines_pair_help_intro"
+import {
+  community_machines_pair_help_privacy_desc,
+} from "#paraglide/messages/community_machines_pair_help_privacy_desc"
+import {
+  community_machines_pair_help_privacy_title,
+} from "#paraglide/messages/community_machines_pair_help_privacy_title"
+import { community_machines_pair_method_aria } from "#paraglide/messages/community_machines_pair_method_aria"
+import {
+  community_machines_pair_mobile_install_desc,
+} from "#paraglide/messages/community_machines_pair_mobile_install_desc"
+import {
+  community_machines_pair_node_requirement,
+} from "#paraglide/messages/community_machines_pair_node_requirement"
+import { community_machines_pair_paste_into } from "#paraglide/messages/community_machines_pair_paste_into"
+import { community_machines_pair_platforms } from "#paraglide/messages/community_machines_pair_platforms"
+import {
+  community_machines_pair_preparing_command,
+} from "#paraglide/messages/community_machines_pair_preparing_command"
+import {
+  community_machines_pair_preparing_command_aria,
+} from "#paraglide/messages/community_machines_pair_preparing_command_aria"
+import {
+  community_machines_pair_preparing_prompt,
+} from "#paraglide/messages/community_machines_pair_preparing_prompt"
+import {
+  community_machines_pair_preparing_prompt_aria,
+} from "#paraglide/messages/community_machines_pair_preparing_prompt_aria"
+import { community_machines_pair_prompt_label } from "#paraglide/messages/community_machines_pair_prompt_label"
+import { community_machines_pair_tab_agent } from "#paraglide/messages/community_machines_pair_tab_agent"
+import { community_machines_pair_tab_manual } from "#paraglide/messages/community_machines_pair_tab_manual"
+import { community_machines_pair_terminal_app } from "#paraglide/messages/community_machines_pair_terminal_app"
+import { community_machines_pair_terminal_dot } from "#paraglide/messages/community_machines_pair_terminal_dot"
+import {
+  community_machines_pair_terminal_enter_suffix,
+} from "#paraglide/messages/community_machines_pair_terminal_enter_suffix"
+import {
+  community_machines_pair_terminal_help_trigger,
+} from "#paraglide/messages/community_machines_pair_terminal_help_trigger"
+import {
+  community_machines_pair_terminal_key_type,
+} from "#paraglide/messages/community_machines_pair_terminal_key_type"
+import {
+  community_machines_pair_terminal_linux_label,
+} from "#paraglide/messages/community_machines_pair_terminal_linux_label"
+import {
+  community_machines_pair_terminal_macos_label,
+} from "#paraglide/messages/community_machines_pair_terminal_macos_label"
+import {
+  community_machines_pair_terminal_powershell_app,
+} from "#paraglide/messages/community_machines_pair_terminal_powershell_app"
+import { community_machines_pair_terminal_press } from "#paraglide/messages/community_machines_pair_terminal_press"
+import {
+  community_machines_pair_terminal_press_the,
+} from "#paraglide/messages/community_machines_pair_terminal_press_the"
+import {
+  community_machines_pair_terminal_return_suffix,
+} from "#paraglide/messages/community_machines_pair_terminal_return_suffix"
+import {
+  community_machines_pair_terminal_type_comma,
+} from "#paraglide/messages/community_machines_pair_terminal_type_comma"
+import {
+  community_machines_pair_terminal_windows_label,
+} from "#paraglide/messages/community_machines_pair_terminal_windows_label"
 import { PresenceStatus } from "../presence-status"
 import { useCreateAtom } from "@tanstack/react-store";
 import { useMutation } from "@tanstack/react-query"
@@ -290,7 +373,7 @@ export function PairMachineSheet({
       bodyClassName="flex flex-col gap-6"
       footer={(requestClose) => (
         <Button variant="secondary" onClick={requestClose}>
-          Done
+          {common_action_done()}
         </Button>
       )}
     >
@@ -298,7 +381,7 @@ export function PairMachineSheet({
         <div data-testid={tid.machinePairMobileGuide} className="flex flex-col gap-4">
           <div className="flex flex-col gap-2.5">
             <p className="text-sm text-muted-foreground">
-              Install Alook Desktop to run local coding agents.
+              {community_machines_pair_mobile_install_desc()}
             </p>
             <Button
               type="button"
@@ -324,7 +407,7 @@ export function PairMachineSheet({
               </span>
             </Button>
             <p className="text-center text-xs text-muted-foreground">
-              macOS · Windows · Linux
+              {community_machines_pair_platforms()}
             </p>
           </div>
 
@@ -340,7 +423,7 @@ export function PairMachineSheet({
           >
             <span className="inline-flex items-center gap-2">
               <TerminalIcon aria-hidden="true" className="size-4 text-muted-foreground" />
-              <span>I have a computer nearby</span>
+              <span>{community_machines_mobile_computer_nearby()}</span>
             </span>
             <ChevronRight aria-hidden="true" className="size-4 text-muted-foreground" />
           </Button>
@@ -353,9 +436,9 @@ export function PairMachineSheet({
           }}
           className="flex flex-col gap-6"
         >
-        <TabsList aria-label="Machine connection method" className="w-fit">
-          <TabsTrigger value="agent">With AI agent</TabsTrigger>
-          <TabsTrigger value="manual">Manual setup</TabsTrigger>
+        <TabsList aria-label={community_machines_pair_method_aria()} className="w-fit">
+          <TabsTrigger value="agent">{community_machines_pair_tab_agent()}</TabsTrigger>
+          <TabsTrigger value="manual">{community_machines_pair_tab_manual()}</TabsTrigger>
         </TabsList>
 
         <TabsContent value="agent" className="flex flex-col gap-6">
@@ -363,7 +446,7 @@ export function PairMachineSheet({
             <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <Marker n={1} done={!generating && !generationError && Boolean(command)} />
               <h3 className="font-heading text-sm font-medium leading-tight tracking-tight text-foreground">
-                Paste into your AI agent
+                {community_machines_pair_agent_step_title()}
               </h3>
               <MachinePairHelpPopover
                 triggerLabel="Is this safe?"
@@ -382,7 +465,9 @@ export function PairMachineSheet({
                   {label}
                 </Badge>
               ))}
-              <span className="text-xs text-muted-foreground">+ any local agent</span>
+              <span className="text-xs text-muted-foreground">
+                {community_machines_pair_any_local_agent()}
+              </span>
             </div>
             {generationError ? (
               <GenerationErrorBanner
@@ -393,11 +478,11 @@ export function PairMachineSheet({
               <SkeletonGroup
                 role="status"
                 aria-busy="true"
-                aria-label="Preparing your setup prompt"
+                aria-label={community_machines_pair_preparing_prompt_aria()}
                 data-slot="pair-prompt-skeleton"
                 className="flex flex-col gap-2.5 rounded-lg border bg-muted/30 p-3"
               >
-                <span className="sr-only">Preparing your setup prompt…</span>
+                <span className="sr-only">{community_machines_pair_preparing_prompt()}</span>
                 <div className="flex items-center justify-between gap-2">
                   <Skeleton className="h-4 w-36" />
                   <Skeleton className="h-7 w-16 rounded-md" />
@@ -409,7 +494,7 @@ export function PairMachineSheet({
             ) : (
               <PromptCopyPreview
                 value={agentPrompt}
-                label="Prompt for your AI agent"
+                label={community_machines_pair_prompt_label()}
                 copied={promptCopied}
                 onCopy={copyAgentPrompt}
                 onManualCopy={() => setPromptCopied(true)}
@@ -590,14 +675,16 @@ function MachinePairHelpPopover({
           <div className="flex flex-col gap-2">
             <PopoverTitle className="text-lg leading-tight tracking-tight">{title}</PopoverTitle>
             <p className="text-sm leading-relaxed text-muted-foreground">
-              Your AI agent runs on your computer. This setup only lets it send and receive Alook messages.
+              {community_machines_pair_help_intro()}
             </p>
           </div>
           <MachinePairMessageDiagram />
           <div className="flex flex-col gap-2">
-            <h4 className="text-base font-semibold leading-tight">Your files stay on your computer</h4>
+            <h4 className="text-base font-semibold leading-tight">
+              {community_machines_pair_help_privacy_title()}
+            </h4>
             <p className="text-sm leading-relaxed text-muted-foreground">
-              Only chat messages pass through Alook — nothing else is uploaded.
+              {community_machines_pair_help_privacy_desc()}
             </p>
           </div>
         </ScrollArea>
@@ -659,16 +746,16 @@ function Step1({
       </header>
       {showDesktopAutoConnect ? (
         <p className="text-sm text-muted-foreground">
-          Click below to connect automatically — or use the terminal command below if that doesn&apos;t work.
+          {community_machines_pair_auto_connect_desc()}
         </p>
       ) : (
         <p className="text-sm text-muted-foreground">
-          Paste it into{" "}
+          {community_machines_pair_paste_into()}{" "}
           <span className="inline-flex items-center gap-1 align-middle text-foreground">
             <TerminalIcon aria-hidden className="size-3.5" />
-            Terminal.
+            {community_machines_pair_terminal_dot()}
           </span>{" "}
-          Needs Node.js 22.12+ installed — or use the AI agent tab to set it up for you.
+          {community_machines_pair_node_requirement()}
         </p>
       )}
       {generationError ? (
@@ -680,11 +767,11 @@ function Step1({
         <SkeletonGroup
           role="status"
           aria-busy="true"
-          aria-label="Preparing your command"
+          aria-label={community_machines_pair_preparing_command_aria()}
           data-slot="pair-command-skeleton"
           className="flex items-center gap-2 rounded-lg border bg-muted/30 p-3"
         >
-          <span className="sr-only">Preparing your command…</span>
+          <span className="sr-only">{community_machines_pair_preparing_command()}</span>
           <Skeleton className="h-4 flex-1" />
           <Skeleton className="size-6 shrink-0 rounded-md" />
         </SkeletonGroup>
@@ -758,13 +845,41 @@ function Step1({
                 aria-hidden
                 className={`size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${terminalHelpOpen ? "rotate-0" : "-rotate-90"}`}
               />
-              How do I open Terminal?
+              {community_machines_pair_terminal_help_trigger()}
             </Button>
             {terminalHelpOpen ? (
               <ul className="space-y-1 pl-4 list-disc text-xs leading-relaxed text-muted-foreground">
-                <li><span className="font-medium text-foreground">macOS:</span> Press <kbd className="font-mono text-xs">⌘ + Space</kbd>, type <span className="font-mono text-xs">Terminal</span>, and press Return.</li>
-                <li><span className="font-medium text-foreground">Windows:</span> Press the <kbd className="font-mono text-xs">Win</kbd> key, type <span className="font-mono text-xs">Terminal</span> or <span className="font-mono text-xs">PowerShell</span>, and press Enter.</li>
-                <li><span className="font-medium text-foreground">Linux:</span> Press <kbd className="font-mono text-xs">Ctrl + Alt + T</kbd>.</li>
+                <li>
+                  <span className="font-medium text-foreground">
+                    {community_machines_pair_terminal_macos_label()}
+                  </span>{" "}
+                  {community_machines_pair_terminal_press()}{" "}
+                  <kbd className="font-mono text-xs">⌘ + Space</kbd>
+                  {community_machines_pair_terminal_type_comma()}{" "}
+                  <span className="font-mono text-xs">{community_machines_pair_terminal_app()}</span>
+                  {community_machines_pair_terminal_return_suffix()}
+                </li>
+                <li>
+                  <span className="font-medium text-foreground">
+                    {community_machines_pair_terminal_windows_label()}
+                  </span>{" "}
+                  {community_machines_pair_terminal_press_the()}{" "}
+                  <kbd className="font-mono text-xs">Win</kbd>{" "}
+                  {community_machines_pair_terminal_key_type()}{" "}
+                  <span className="font-mono text-xs">{community_machines_pair_terminal_app()}</span>{" "}
+                  {common_or()}{" "}
+                  <span className="font-mono text-xs">
+                    {community_machines_pair_terminal_powershell_app()}
+                  </span>
+                  {community_machines_pair_terminal_enter_suffix()}
+                </li>
+                <li>
+                  <span className="font-medium text-foreground">
+                    {community_machines_pair_terminal_linux_label()}
+                  </span>{" "}
+                  {community_machines_pair_terminal_press()}{" "}
+                  <kbd className="font-mono text-xs">Ctrl + Alt + T</kbd>.
+                </li>
               </ul>
             ) : null}
           </div>
@@ -791,15 +906,15 @@ function Step2({
         <header className="flex items-center gap-2">
           <Marker n={2} done />
           <Heading className="font-heading text-sm font-medium leading-tight tracking-tight text-foreground">
-            Connected
+            {community_bots_trigger_connected()}
           </Heading>
         </header>
         <div className="flex flex-col gap-1 text-sm">
           <span className="flex items-center gap-2">
             <span className="text-base font-medium text-foreground">{connectedHostname}</span>
-            <PresenceStatus online label="Online" />
+            <PresenceStatus online label={common_status_online()} />
           </span>
-          <span className="text-muted-foreground">is ready for your bot friends.</span>
+          <span className="text-muted-foreground">{community_machines_pair_connected_ready()}</span>
         </div>
       </section>
     )

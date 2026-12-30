@@ -1,5 +1,9 @@
 "use client"
 
+import { common_action_back } from "#paraglide/messages/common_action_back"
+import { community_schedule_loading_aria } from "#paraglide/messages/community_schedule_loading_aria"
+import { community_schedule_updating_list_aria } from "#paraglide/messages/community_schedule_updating_list_aria"
+import { community_schedule_updating_week_aria } from "#paraglide/messages/community_schedule_updating_week_aria"
 import { ChevronLeft } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -25,7 +29,7 @@ export function ScheduleWeekInlineSkeleton() {
     <SkeletonGroup
       role="status"
       aria-busy="true"
-      aria-label="Updating week tasks"
+      aria-label={community_schedule_updating_week_aria()}
       data-schedule-inline-skeleton="week"
       className="pointer-events-none absolute inset-0 z-20 grid grid-cols-7"
     >
@@ -52,7 +56,7 @@ export function ScheduleAgendaInlineSkeleton() {
     <SkeletonGroup
       role="status"
       aria-busy="true"
-      aria-label="Updating schedule list"
+      aria-label={community_schedule_updating_list_aria()}
       data-schedule-inline-skeleton="agenda"
       className="flex flex-col gap-2"
     >
@@ -101,7 +105,7 @@ export function SchedulePageSkeleton({
     <SkeletonGroup
       role="status"
       aria-busy="true"
-      aria-label="Loading schedule"
+      aria-label={community_schedule_loading_aria()}
       className="flex min-h-0 flex-1 flex-col bg-background"
     >
       <header className="relative shrink-0 border-b border-border/55 px-4 py-2.5 sm:px-6 sm:py-3">
@@ -113,7 +117,7 @@ export function SchedulePageSkeleton({
                   variant="ghost"
                   size="icon-sm"
                   className="shrink-0 text-muted-foreground hover:text-foreground sm:hidden"
-                  aria-label="Back"
+                  aria-label={common_action_back()}
                   onClick={onBack}
                 >
                   <ChevronLeft className="size-5" />

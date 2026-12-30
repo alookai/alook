@@ -306,4 +306,38 @@ describe("MachineRuntimes healthy CLI update popover", () => {
       ),
     ).toBeInTheDocument()
   })
+
+  it("shows Up to date alongside install method inside multi-account runtime popover", async () => {
+    const view = render(
+      <MachineRuntimes
+        machineId="m1"
+        machineName="Studio Mac"
+        machineOnline
+        machineCapabilities={[RUNTIME_UPDATE_CAPABILITY]}
+        latestVersions={{ claude: "1.0.5" }}
+        runtimes={[
+          {
+            id: "claude",
+            status: "healthy",
+            version: "1.0.5",
+            installMethod: "npm",
+            updateCapability: "supported",
+          },
+        ]}
+        getRuntimePool={() => ({
+          poolId: "claude",
+          activeAccountId: "default",
+          autoSwitchEnabled: false,
+          switchThresholdPercent: 5,
+          accounts: [
+            { id: "default", label: "Default", isDefault: true, order: 0, status: "ready" },
+            { id: "work", label: "Work", isDefault: false, order: 1, status: "ready" },
+          ],
+        })}
+      />,
+    )
+    fireEvent.click(view.getByTestId(tid.machineRuntimeChip("m1", "claude")))
+    const popover = await view.findByTestId(tid.machineRuntimePopover("m1", "claude"))
+    expect(popover).toHaveTextContent("Up to date")
+  })
 })

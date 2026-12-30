@@ -1,8 +1,34 @@
 "use client"
 
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { community_schedule_detail_empty_message } from "#paraglide/messages/community_schedule_detail_empty_message"
+import { community_schedule_detail_load_error } from "#paraglide/messages/community_schedule_detail_load_error"
+import {
+  community_schedule_detail_loading_message_aria,
+} from "#paraglide/messages/community_schedule_detail_loading_message_aria"
+import { community_schedule_detail_next_run } from "#paraglide/messages/community_schedule_detail_next_run"
+import { community_schedule_detail_repeats } from "#paraglide/messages/community_schedule_detail_repeats"
+import {
+  community_schedule_detail_replies_here_hint,
+} from "#paraglide/messages/community_schedule_detail_replies_here_hint"
+import { community_schedule_detail_result_label } from "#paraglide/messages/community_schedule_detail_result_label"
+import { community_schedule_detail_scheduled_by } from "#paraglide/messages/community_schedule_detail_scheduled_by"
+import {
+  community_schedule_detail_where_it_replies,
+} from "#paraglide/messages/community_schedule_detail_where_it_replies"
+import {
+  community_schedule_source_cannot_post_body,
+} from "#paraglide/messages/community_schedule_source_cannot_post_body"
+import {
+  community_schedule_source_cannot_post_heading,
+} from "#paraglide/messages/community_schedule_source_cannot_post_heading"
+import { community_schedule_source_deleted_badge } from "#paraglide/messages/community_schedule_source_deleted_badge"
+import { community_schedule_source_deleted_body } from "#paraglide/messages/community_schedule_source_deleted_body"
+import { community_schedule_source_lost_badge } from "#paraglide/messages/community_schedule_source_lost_badge"
+import { community_schedule_source_lost_body } from "#paraglide/messages/community_schedule_source_lost_body"
+import { community_schedule_source_private_body } from "#paraglide/messages/community_schedule_source_private_body"
 import { useState } from "react"
 import { assertNever } from "@alook/shared"
-import * as m from "#paraglide/messages"
 import { Check, TriangleAlertIcon } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/community-avatar"
 import { AttachmentCard } from "@/components/community/messages/media/attachment-card"
@@ -67,7 +93,7 @@ function BoundMessageSkeleton() {
   return (
     <div
       role="status"
-      aria-label="Loading bound message"
+      aria-label={community_schedule_detail_loading_message_aria()}
       data-schedule-bound-message="loading"
       className="flex items-start gap-2.5"
     >
@@ -135,7 +161,7 @@ function BoundMessageRendered({ message }: { message: ScheduleBoundMessage }) {
         ) : null}
 
         {!visibleContent && visibleAttachments.length === 0 ? (
-          <p className="text-sm italic text-muted-foreground">Empty message</p>
+          <p className="text-sm italic text-muted-foreground">{community_schedule_detail_empty_message()}</p>
         ) : null}
       </div>
     </div>
@@ -149,18 +175,18 @@ function sourceWarningCopy(
   switch (kind) {
     case "lost_access":
       return {
-        heading: m.community_schedule_source_lost_badge(),
-        body: m.community_schedule_source_lost_body({ botName }),
+        heading: community_schedule_source_lost_badge(),
+        body: community_schedule_source_lost_body({ botName }),
       }
     case "cannot_post":
       return {
-        heading: m.community_schedule_source_cannot_post_heading(),
-        body: m.community_schedule_source_cannot_post_body({ botName }),
+        heading: community_schedule_source_cannot_post_heading(),
+        body: community_schedule_source_cannot_post_body({ botName }),
       }
     case "message_deleted":
       return {
-        heading: m.community_schedule_source_deleted_badge(),
-        body: m.community_schedule_source_deleted_body(),
+        heading: community_schedule_source_deleted_badge(),
+        body: community_schedule_source_deleted_body(),
       }
     default:
       return assertNever(kind, "DegradedScheduleSourceKind")
@@ -198,7 +224,7 @@ function BoundMessageSection({
     <section className="flex flex-col gap-3 px-4 py-4 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-xs font-medium text-muted-foreground">
-          Where it replies
+          {community_schedule_detail_where_it_replies()}
         </h3>
         {showLinkPill ? (
           <div className="text-xs">
@@ -215,7 +241,7 @@ function BoundMessageSection({
 
       {effectiveKind === "private_active" ? (
         <p role="status" className="text-xs leading-relaxed text-muted-foreground">
-          <span>{m.community_schedule_source_private_body({ botName })}</span>
+          <span>{community_schedule_source_private_body({ botName })}</span>
         </p>
       ) : warningCopy ? (
         <div role="status" className="flex min-w-0 flex-col gap-1 text-sm">
@@ -242,12 +268,12 @@ function BoundMessageSection({
             </p>
           ) : (
             <p className="text-xs text-muted-foreground">
-              Scheduled tasks reply to this message.
+              {community_schedule_detail_replies_here_hint()}
             </p>
           )}
           {boundMessage?.status === "error" ? (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span>Couldn’t load the full message.</span>
+              <span>{community_schedule_detail_load_error()}</span>
               {boundMessage.onRetry ? (
                 <Button
                   type="button"
@@ -256,7 +282,7 @@ function BoundMessageSection({
                   className="h-11 px-2 text-xs sm:h-7"
                   onClick={boundMessage.onRetry}
                 >
-                  Retry
+                  {common_action_retry()}
                 </Button>
               ) : null}
             </div>
@@ -368,7 +394,7 @@ export function ScheduleDetailSheet({
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
                     <Check className="size-3.5 shrink-0 text-approval-pass" aria-hidden />
-                    <span>Result</span>
+                    <span>{community_schedule_detail_result_label()}</span>
                   </span>
                   {occurrenceAck.ackedAt ? (
                     <span className="font-mono text-xs tabular-nums text-muted-foreground">
@@ -384,7 +410,7 @@ export function ScheduleDetailSheet({
 
             <dl className="grid grid-cols-[6.25rem_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2.5 text-sm">
               <dt className="text-xs font-medium text-muted-foreground">
-                Scheduled by
+                {community_schedule_detail_scheduled_by()}
               </dt>
               <dd className="min-w-0">
                 <MentionPill label={creatorMentionLabel}>
@@ -395,7 +421,7 @@ export function ScheduleDetailSheet({
               {event.recurrence.recurring ? (
                 <>
                   <dt className="text-xs font-medium text-muted-foreground">
-                    Repeats
+                    {community_schedule_detail_repeats()}
                   </dt>
                   <dd className="min-w-0 text-sm font-medium text-foreground">
                     {event.recurrence.ruleText || event.recurrence.label}
@@ -406,7 +432,7 @@ export function ScheduleDetailSheet({
               {event.recurrence.recurring && event.recurrence.nextRunAt ? (
                 <>
                   <dt className="text-xs font-medium text-muted-foreground">
-                    Next run
+                    {community_schedule_detail_next_run()}
                   </dt>
                   <dd className="min-w-0 text-sm tabular-nums text-foreground">
                     {formatFullDateTime(event.recurrence.nextRunAt)}

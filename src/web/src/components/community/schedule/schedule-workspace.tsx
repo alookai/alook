@@ -1,5 +1,14 @@
 "use client"
 
+import { common_action_back } from "#paraglide/messages/common_action_back"
+import { community_schedule_all_bots } from "#paraglide/messages/community_schedule_all_bots"
+import { community_schedule_filter_by_bot_aria } from "#paraglide/messages/community_schedule_filter_by_bot_aria"
+import { community_schedule_heading } from "#paraglide/messages/community_schedule_heading"
+import { community_schedule_loading_range_aria } from "#paraglide/messages/community_schedule_loading_range_aria"
+import { home_demo_agenda } from "#paraglide/messages/home_demo_agenda"
+import { home_demo_schedule_view_aria } from "#paraglide/messages/home_demo_schedule_view_aria"
+import { home_demo_today } from "#paraglide/messages/home_demo_today"
+import { home_demo_week } from "#paraglide/messages/home_demo_week"
 import { useMemo, useState } from "react"
 import { Bot, ChevronDown, ChevronLeft, ChevronRight } from "@/components/icons/lucide"
 import { ConversationResolutionErrorFrame } from "@/components/community/channels/conversation-resolution-error-frame"
@@ -90,7 +99,7 @@ function ScheduleDesktopNavTray({
         className={styles.todayKey}
         onClick={jumpToToday}
       >
-        Today
+        {home_demo_today()}
       </button>
       {hoverCapable ? (
         <Tooltip>
@@ -251,7 +260,7 @@ export function ScheduleWorkspace({
 
   const botSelectItems = useMemo(
     () => [
-      { value: ALL_BOTS_VALUE, label: "All bots" },
+      { value: ALL_BOTS_VALUE, label: community_schedule_all_bots() },
       ...bots.map((bot) => ({
         value: bot.id,
         label: bot.name,
@@ -305,7 +314,7 @@ export function ScheduleWorkspace({
       className="flex min-h-0 flex-1 flex-col bg-background"
     >
       <h1 id="schedule-heading" className="sr-only">
-        Schedule
+        {community_schedule_heading()}
       </h1>
 
       <header className="relative shrink-0 border-b border-border/55 bg-background px-4 py-2.5 sm:px-6 sm:py-3">
@@ -318,7 +327,7 @@ export function ScheduleWorkspace({
                   variant="ghost"
                   size="icon-sm"
                   className="shrink-0 text-muted-foreground hover:text-foreground sm:hidden"
-                  aria-label="Back"
+                  aria-label={common_action_back()}
                   onClick={onBack}
                 >
                   <ChevronLeft className="size-5" />
@@ -393,7 +402,7 @@ export function ScheduleWorkspace({
                 className={styles.todayKey}
                 onClick={jumpToToday}
               >
-                Today
+                {home_demo_today()}
               </button>
               <button
                 type="button"
@@ -424,7 +433,7 @@ export function ScheduleWorkspace({
                 }}
               >
                 <SelectTrigger
-                  aria-label="Filter by bot"
+                  aria-label={community_schedule_filter_by_bot_aria()}
                   className={cn(styles.filterPill, "w-36 sm:w-40")}
                 >
                   <SelectValue>
@@ -437,13 +446,13 @@ export function ScheduleWorkspace({
                     ) : (
                       <span className="flex min-w-0 items-center gap-1.5 text-foreground/85">
                         <Bot className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                        <span className="truncate">All bots</span>
+                        <span className="truncate">{community_schedule_all_bots()}</span>
                       </span>
                     )}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value={ALL_BOTS_VALUE}>All bots</SelectItem>
+                  <SelectItem value={ALL_BOTS_VALUE}>{community_schedule_all_bots()}</SelectItem>
                   {bots.map((bot) => (
                     <SelectItem key={bot.id} value={bot.id}>
                       <span className="flex min-w-0 items-center gap-2">
@@ -464,9 +473,9 @@ export function ScheduleWorkspace({
               }}
               className="shrink-0"
             >
-              <TabsList aria-label="Schedule view">
-                <TabsTrigger value="week">Week</TabsTrigger>
-                <TabsTrigger value="agenda">Agenda</TabsTrigger>
+              <TabsList aria-label={home_demo_schedule_view_aria()}>
+                <TabsTrigger value="week">{home_demo_week()}</TabsTrigger>
+                <TabsTrigger value="agenda">{home_demo_agenda()}</TabsTrigger>
               </TabsList>
             </Tabs>
           </div>
@@ -475,7 +484,7 @@ export function ScheduleWorkspace({
         {refreshing ? (
           <div
             role="progressbar"
-            aria-label="Loading schedule range"
+            aria-label={community_schedule_loading_range_aria()}
             className={cn(styles.loadingRail, styles.contentFadeIn)}
           >
             <div className={styles.loadingRailBar} />

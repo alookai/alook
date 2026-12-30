@@ -1,5 +1,9 @@
 "use client"
 
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { community_machines_action_restart } from "#paraglide/messages/community_machines_action_restart"
+import { community_machines_refresh_dialog_desc } from "#paraglide/messages/community_machines_refresh_dialog_desc"
+import { community_machines_refresh_dialog_title } from "#paraglide/messages/community_machines_refresh_dialog_title"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import { machineName } from "@/lib/community/bots/machine-name"
 import { tid } from "@/lib/community/testids"
@@ -23,15 +27,23 @@ export function MachineRefreshDialog({ machine, onOpenChange, onConfirm }: {
     <AlertDialog open={Boolean(machine)} onOpenChange={onOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Restart {machine ? machineName(machine) : "machine"}?</AlertDialogTitle>
+          <AlertDialogTitle>
+            {community_machines_refresh_dialog_title({
+              machine: machine ? machineName(machine) : "machine",
+            })}
+          </AlertDialogTitle>
           <AlertDialogDescription>
-            Restarts Alook on this machine so it picks up newly installed AI agents or sign-in changes. Active bots will pause briefly and reconnect automatically.
+            {community_machines_refresh_dialog_desc()}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" data-testid={tid.machineRefreshConfirm} onClick={() => machine && onConfirm(machine)}>
-            Restart
+          <AlertDialogCancel>{common_action_cancel()}</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            data-testid={tid.machineRefreshConfirm}
+            onClick={() => machine && onConfirm(machine)}
+          >
+            {community_machines_action_restart()}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

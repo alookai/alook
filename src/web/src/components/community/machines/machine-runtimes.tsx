@@ -1,7 +1,29 @@
 "use client"
 
+import { common_state_copied } from "#paraglide/messages/common_state_copied"
+import { community_machines_runtime_app_managed } from "#paraglide/messages/community_machines_runtime_app_managed"
+import {
+  community_machines_runtime_copy_update_command,
+} from "#paraglide/messages/community_machines_runtime_copy_update_command"
+import { community_machines_runtime_empty_notice } from "#paraglide/messages/community_machines_runtime_empty_notice"
+import {
+  community_machines_runtime_installed_on_prefix,
+} from "#paraglide/messages/community_machines_runtime_installed_on_prefix"
+import {
+  community_machines_runtime_not_ready_body_default,
+} from "#paraglide/messages/community_machines_runtime_not_ready_body_default"
+import {
+  community_machines_runtime_not_ready_body_named,
+} from "#paraglide/messages/community_machines_runtime_not_ready_body_named"
+import {
+  community_machines_runtime_not_ready_title,
+} from "#paraglide/messages/community_machines_runtime_not_ready_title"
+import {
+  community_machines_runtime_technical_details,
+} from "#paraglide/messages/community_machines_runtime_technical_details"
+import { community_machines_runtime_up_to_date } from "#paraglide/messages/community_machines_runtime_up_to_date"
+import { community_machines_this_computer } from "#paraglide/messages/community_machines_this_computer"
 import { useState, type CSSProperties } from "react"
-import { community_machines_this_computer } from "#paraglide/messages"
 import {
   hasNewerSemver,
   resolveMachineAccountPoolId,
@@ -142,11 +164,13 @@ export function HealthyRuntimePopoverChip({
         ) : currentLabel && !hasAccountsPanel ? (
           <p className="text-xs text-muted-foreground">
             <span className="font-mono">{currentLabel}</span>
-            {supportsAuto && Boolean(latestLabel) ? <span> · Up to date</span> : null}
+            {supportsAuto && Boolean(latestLabel) ? (
+              <span>{` · ${community_machines_runtime_up_to_date()}`}</span>
+            ) : null}
           </p>
         ) : !currentLabel ? (
           <p className="text-xs text-muted-foreground">
-            Installed on{" "}
+            <span>{community_machines_runtime_installed_on_prefix()}</span>{" "}
             {machineName ? (
               <span className="font-medium text-foreground">{machineName}</span>
             ) : (
@@ -157,7 +181,12 @@ export function HealthyRuntimePopoverChip({
         {hasAccountsPanel ? (
           (supportsAuto && Boolean(latestLabel) && !hasUpdate) || methodCaption ? (
             <p className="text-xs text-muted-foreground">
-              {[supportsAuto && Boolean(latestLabel) && !hasUpdate ? "Up to date" : null, methodCaption].filter(Boolean).join(" · ")}
+              {[
+                supportsAuto && Boolean(latestLabel) && !hasUpdate
+                  ? community_machines_runtime_up_to_date()
+                  : null,
+                methodCaption,
+              ].filter(Boolean).join(" · ")}
             </p>
           ) : null
         ) : methodCaption ? (
@@ -166,16 +195,30 @@ export function HealthyRuntimePopoverChip({
       </div>
 
       {isAppManaged ? (
-        <p className="text-xs text-muted-foreground">Managed by its desktop app</p>
+        <p className="text-xs text-muted-foreground">{community_machines_runtime_app_managed()}</p>
       ) : hasUpdate && canClick ? (
-        <Button type="button" size="sm" disabled={isPending} className="w-full gap-1.5" data-testid={btnTestId} onClick={() => void handleTrigger()}>
+        <Button
+          type="button"
+          size="sm"
+          disabled={isPending}
+          className="w-full gap-1.5"
+          data-testid={btnTestId}
+          onClick={() => void handleTrigger()}
+        >
           {isPending ? <Spinner size="sm" /> : <ArrowUp className="size-3.5" aria-hidden />}
           <span>{isPending ? "Requesting…" : "Update"}</span>
         </Button>
       ) : hasManualUpdate && manualCommand ? (
         <div className="flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2.5 py-1.5">
           <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">{manualCommand}</code>
-          <IconButton type="button" variant="ghost" size="icon-xs" tooltip={copiedCmd ? "Copied" : "Copy update command"} aria-label="Copy update command" onClick={() => void copyManualCommand()}>
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            tooltip={copiedCmd ? common_state_copied() : community_machines_runtime_copy_update_command()}
+            aria-label={community_machines_runtime_copy_update_command()}
+            onClick={() => void copyManualCommand()}
+          >
             {copiedCmd ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
           </IconButton>
         </div>
@@ -344,7 +387,7 @@ export function MachineRuntimes({
             </Button>
           ) : undefined}
         >
-          No AI agents found on this computer — install Claude Code, Codex, or Gemini, then restart Alook.
+          {community_machines_runtime_empty_notice()}
         </Alert>
       )
     }
@@ -446,10 +489,13 @@ function UnhealthyRuntimePopoverChip({
       <PopoverContent side="bottom" align="start" collisionPadding={16} className="w-[min(20rem,320px,calc(var(--app-safe-width)-2rem))] p-4">
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-1">
-            <PopoverTitle className="text-sm font-medium text-foreground">{label} isn&apos;t ready</PopoverTitle>
+            <PopoverTitle className="text-sm font-medium text-foreground">
+              {community_machines_runtime_not_ready_title({ runtime: label })}
+            </PopoverTitle>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Make sure {label} is installed and signed in on {machineName || "this machine"}, then restart{" "}
-              {machineName ? "Alook there." : "Alook."}
+              {machineName
+                ? community_machines_runtime_not_ready_body_named({ runtime: label, machine: machineName })
+                : community_machines_runtime_not_ready_body_default({ runtime: label })}
             </p>
           </div>
           {runtime.lastError ? (
@@ -462,8 +508,14 @@ function UnhealthyRuntimePopoverChip({
                 onClick={() => setDetailsOpen((open) => !open)}
                 className="-ml-2 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
               >
-                <ChevronDown aria-hidden className={cn("size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none", detailsOpen ? "rotate-0" : "-rotate-90")} />
-                Technical details
+                <ChevronDown
+                  aria-hidden
+                  className={cn(
+                    "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                    detailsOpen ? "rotate-0" : "-rotate-90",
+                  )}
+                />
+                {community_machines_runtime_technical_details()}
               </Button>
               {detailsOpen ? (
                 <code className="block rounded-md bg-muted/50 p-2 font-mono text-xs leading-relaxed wrap-anywhere text-destructive">

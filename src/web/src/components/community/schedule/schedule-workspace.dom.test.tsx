@@ -1044,4 +1044,45 @@ describe("ScheduleWorkspace", () => {
     expect(view.getByRole("button", { name: "Ask Alli to update or cancel" })).toBeInTheDocument()
     view.unmount()
   })
+
+  it("renders single-line degraded week alert icon and Empty message for empty ready bound message", async () => {
+    const user = setupUser()
+    const start = new Date(2026, 10, 25, 11, 0)
+    const end = new Date(2026, 10, 25, 11, 30)
+    const shortDegraded = makeTaskOccurrence(
+      "sch_short_degraded",
+      "Brief blocked check",
+      start.toISOString(),
+      ALLI,
+      { endAt: end.toISOString(), runStatus: "blocked_access" },
+    )
+    shortDegraded.event.durationMinutes = 30
+    const emptyBound: ScheduleBoundMessageState = {
+      status: "ready",
+      message: {
+        id: "msg_empty_bound",
+        authorId: "usr_1",
+        authorName: "Alice",
+        authorAvatar: "A",
+        content: "",
+        attachments: [],
+        createdAt: start.toISOString(),
+      },
+    }
+    const view = render(
+      makeWorkspaceElement({
+        view: "week",
+        bots: [ALLI],
+        occurrences: [shortDegraded],
+        boundMessage: emptyBound,
+      }),
+    )
+
+    const blocks = view.getAllByTestId(tid.scheduleEvent("sch_short_degraded"))
+    const weekBlock = blocks.find((el) => el.querySelector('[aria-label="Attention needed"]'))
+    expect(weekBlock).toBeDefined()
+    await user.click(weekBlock!)
+    expect(view.getByTestId(tid.scheduleDetailSheet)).toHaveTextContent("Empty message")
+    view.unmount()
+  })
 })

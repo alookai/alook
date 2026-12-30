@@ -1,5 +1,27 @@
 "use client"
-import { auth_mobile_button_label, auth_mobile_dialog_title } from "#paraglide/messages"
+import { auth_mobile_button_label } from "#paraglide/messages/auth_mobile_button_label"
+import { auth_mobile_dialog_title } from "#paraglide/messages/auth_mobile_dialog_title"
+import { community_bots_create_title } from "#paraglide/messages/community_bots_create_title"
+import {
+  community_machines_action_download_desktop,
+} from "#paraglide/messages/community_machines_action_download_desktop"
+import {
+  community_machines_disconnect_dialog_desc,
+} from "#paraglide/messages/community_machines_disconnect_dialog_desc"
+import { community_machines_load_error_title } from "#paraglide/messages/community_machines_load_error_title"
+import {
+  community_machines_mobile_computer_nearby,
+} from "#paraglide/messages/community_machines_mobile_computer_nearby"
+import { community_machines_ready_for_bots_suffix } from "#paraglide/messages/community_machines_ready_for_bots_suffix"
+import { community_machines_update_dialog_desc } from "#paraglide/messages/community_machines_update_dialog_desc"
+import {
+  community_onboarding_machine_gallery_title,
+} from "#paraglide/messages/community_onboarding_machine_gallery_title"
+import {
+  community_shell_daemon_update_status_ready,
+} from "#paraglide/messages/community_shell_daemon_update_status_ready"
+import { home_preview_connect_machine } from "#paraglide/messages/home_preview_connect_machine"
+import { home_preview_machines_heading } from "#paraglide/messages/home_preview_machines_heading"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { getCommunityRuntime } from "@/stores/community/runtime"
@@ -143,7 +165,7 @@ export function MachineUpdateDialog({
       open={!!machine}
       onOpenChange={onOpenChange}
       title={`Update ${machine ? machineName(machine) : "this machine"}?`}
-      description="Alook on this machine will install the latest update and restart. Active bots on this machine will pause and reconnect automatically when the update finishes."
+      description={community_machines_update_dialog_desc()}
       confirmLabel="Install update"
       confirmTestId={tid.machineUpdateConfirm}
       onConfirm={() => { if (machine) onConfirm(machine) }}
@@ -467,7 +489,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     ? bots.filter((b) => b.machineId === confirmDelete.id)
     : []
 
-  const backBar = <HomeMobileHeader title="Machines" onBack={onBack} />
+  const backBar = <HomeMobileHeader title={home_preview_machines_heading()} onBack={onBack} />
   const limitDialog = isSelfHosted ? null : <MachineLimitDialog open={limitOpen} onOpenChange={setLimitOpen} onViewPlan={viewPlan} summary={capacity} offers={billing.data?.offers} reconnect={pairMode.kind === "reconnect"} />
   const usage = isSelfHosted ? null : <MachineCapacityUsage summary={capacity} onViewPlan={viewPlan} />
   const isAtCapacity = !isSelfHosted && Boolean(capacity && capacity.limit > 0 && capacity.ownedCount >= capacity.limit)
@@ -484,7 +506,14 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         {backBar}
-        <ConversationResolutionErrorFrame as="div" title="Couldn't load your machines" source="machines" error={machinesError} retrying={retryingMachines} onRetry={() => { void retryMachines() }} />
+        <ConversationResolutionErrorFrame
+          as="div"
+          title={community_machines_load_error_title()}
+          source="machines"
+          error={machinesError}
+          retrying={retryingMachines}
+          onRetry={() => { void retryMachines() }}
+        />
       </div>
     )
   }
@@ -533,7 +562,15 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         <div data-slot="home-tab-column" className={cn(HOME_TAB_COLUMN_CLASS, "flex flex-col gap-6", isEmpty && "flex-1")}>
           <header data-slot="community-machines-heading" className={MACHINE_LIST_HEADING_CLASS}>
             <div data-slot="community-machines-heading-copy" className={MACHINE_LIST_HEADING_COPY_CLASS}>
-              <h1 className={onBack ? "text-xl font-medium text-foreground max-sm:sr-only" : "text-xl font-medium text-foreground"}>Machines</h1>
+              <h1
+                className={
+                  onBack
+                    ? "text-xl font-medium text-foreground max-sm:sr-only"
+                    : "text-xl font-medium text-foreground"
+                }
+              >
+                {home_preview_machines_heading()}
+              </h1>
               {usage}
             </div>
             <div
@@ -543,8 +580,8 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
               <IconButton
                 variant="ghost"
                 size="icon"
-                tooltip="How machines work"
-                aria-label="How machines work"
+                tooltip={community_onboarding_machine_gallery_title()}
+                aria-label={community_onboarding_machine_gallery_title()}
                 onClick={() => setHelpOpen(true)}
                 className="text-muted-foreground hover:text-foreground"
               >
@@ -581,7 +618,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                         : undefined
                     }
                   >
-                    Connect a machine
+                    {home_preview_connect_machine()}
                   </Button>
                 </div>
               ) : null}
@@ -597,7 +634,10 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
               className="flex flex-col gap-2 rounded-xl border border-border/80 bg-card/80 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
             >
               <p className="min-w-0 text-sm text-muted-foreground">
-                <span className="font-medium text-foreground">Ready</span> — add one or more bots.
+                <span className="font-medium text-foreground">
+                  {community_shell_daemon_update_status_ready()}
+                </span>{" "}
+                {community_machines_ready_for_bots_suffix()}
               </p>
               <Button
                 variant="secondary"
@@ -613,7 +653,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                   getCommunityRuntime(queryClient).ui.get().uiHandlers.navigatePath?.("/c/me/bots")
                 }}
               >
-                Create a bot
+                {community_bots_create_title()}
                 <ArrowRight className="size-3.5" aria-hidden="true" />
               </Button>
             </div>
@@ -707,7 +747,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                     }}
                     disabled={capacityPending}
                   >
-                    I have a computer nearby
+                    {community_machines_mobile_computer_nearby()}
                   </Button>
                 </div>
               ) : (
@@ -722,7 +762,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                     onClick={openPair}
                     disabled={capacityPending}
                   >
-                    Connect a machine
+                    {home_preview_connect_machine()}
                   </Button>
                   {!isDesktopApp ? (
                     <Button
@@ -752,7 +792,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                         }
                         className="size-4"
                       />
-                      Download Desktop app
+                      {community_machines_action_download_desktop()}
                       <ArrowUpRight aria-hidden="true" className="size-4" />
                     </Button>
                   ) : null}
@@ -801,7 +841,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         open={Boolean(confirmStop)}
         onOpenChange={(open) => !open && setStopMachineId(null)}
         title={`Disconnect ${confirmStop ? machineName(confirmStop) : "this machine"}?`}
-        description="Bots running on this machine will go offline until you reconnect it."
+        description={community_machines_disconnect_dialog_desc()}
         confirmLabel="Disconnect"
         onConfirm={() => {
           if (!confirmStop) return

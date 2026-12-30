@@ -1,5 +1,6 @@
 "use client"
 
+import { home_preview_machines_heading } from "#paraglide/messages/home_preview_machines_heading"
 import { Card } from "@/components/ui/card"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -38,7 +39,10 @@ export function MachineListSkeleton({
 } = {}) {
   return (
     <SkeletonGroup className="flex min-h-0 flex-1 flex-col alook-rounded-inherit">
-      <HomeMobileHeader title="Machines" reserveBackSlot={reserveBackSlot || Boolean(onBack)} />
+      <HomeMobileHeader
+        title={home_preview_machines_heading()}
+        reserveBackSlot={reserveBackSlot || Boolean(onBack)}
+      />
       <ScrollArea className="min-h-0 flex-1" viewportClassName="scroll-fade-y scroll-fade-4" contentClassName="flex flex-col gap-6 p-6">
         <div data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex flex-col gap-6`}>
           <header data-slot="community-machines-heading" className={MACHINE_LIST_HEADING_CLASS}>
