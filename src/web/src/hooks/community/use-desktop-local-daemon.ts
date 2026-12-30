@@ -26,21 +26,26 @@ import {
   recordAutoPairGuardBlocked,
   startLocalDaemon,
   subscribeLocalDaemonState,
-  type LocalDaemonMachine,
   type LocalDaemonStateSnapshot,
 } from "@/lib/community/desktop-local-daemon"
 import {
+  buildDesktopBootRetryTelemetryState,
   buildDesktopRuntimeBootState,
   confirmLocalMachineDeletedOnPrimary,
   isBridgeVerifiedForMachine,
   isBrowserOffline,
   isEarlyBridgePassThroughInstallSource,
   isExternalBridgeInstallSource,
+  isTerminalPassThroughStage,
   makeGenericBootErrorStage,
   makeOfflineBootErrorStage,
+  normalizeDesktopBootProbeReason,
+  pickBestOwnedLocalMachine,
   runUnifiedCmtAutoPair,
   waitForAbortableDelay,
   withBootTimeout,
+  type DesktopBootBlockingState,
+  type DesktopBootStallStage,
   type DesktopRuntimeBootStateProjection,
   type LocalBootStage,
 } from "@/lib/community/desktop-local-daemon-lifecycle"
@@ -49,6 +54,7 @@ import {
   DESKTOP_RUNTIME_BOOT_STARTING_TICK_MS,
   getDesktopRuntimeBootSnapshot,
   getLastDesktopBootIpcFailureReason,
+  getLastDesktopNativeBootBlockingState,
   isDesktopRuntimeBootShellIncompatible,
   reloadIfNewerDocumentAvailable,
   reportDesktopBootClientError,
@@ -82,31 +88,6 @@ export type LocalReconnectOutcome =
   | { status: "fallback"; reason?: string }
 
 export type DesktopRuntimeBootState = DesktopRuntimeBootStateProjection
-
-function isTerminalPassThroughStage(stage: LocalBootStage): boolean {
-  return (
-    stage.kind === "connected"
-    || stage.kind === "incompatible_shell"
-    || stage.kind === "reconnect_required"
-    || (stage.kind === "no_local_needed" && stage.reason !== "signed_out_or_non_desktop")
-  )
-}
-
-function pickBestOwnedLocalMachine(
-  machines: readonly LocalDaemonMachine[],
-  accountId: string,
-  excludeMachineId?: string,
-): LocalDaemonMachine | undefined {
-  const owned = machines.filter(
-    (m) => m.ownerUserId === accountId && m.machineId !== excludeMachineId,
-  )
-  return (
-    owned.find((m) => m.running && m.hasLaunchRecord)
-    ?? owned.find((m) => !m.busy && m.hasLaunchRecord)
-    ?? owned.find((m) => m.hasLaunchRecord)
-    ?? owned[0]
-  )
-}
 
 export function useLocalDaemonState(): LocalDaemonStateSnapshot {
   return useSyncExternalStore(
@@ -145,11 +126,16 @@ export function useDesktopRuntimeBoot({
 
   const { machines } = useMachines({ enabled: desktop })
 
-  const [stageState, setStageState] = useState<{ accountId: string; stage: LocalBootStage }>(() => ({
+  const [stageState, setStageState] = useState<{
+    accountId: string
+    stage: LocalBootStage
+    blocking: DesktopBootBlockingState | null
+  }>(() => ({
     accountId,
     stage: desktop
       ? { kind: "pending", step: "checking" }
       : { kind: "no_local_needed", reason: "signed_out_or_non_desktop" },
+    blocking: null,
   }))
   const [revealedCheckKey, setRevealedCheckKey] = useState<string | null>(null)
   const [startingTickNowMs, setStartingTickNowMs] = useState(0)
@@ -161,6 +147,7 @@ export function useDesktopRuntimeBoot({
       : desktop
         ? { kind: "pending", step: "checking" }
         : { kind: "no_local_needed", reason: "signed_out_or_non_desktop" }
+  const localBlocking = stageState.accountId === accountId ? stageState.blocking : null
 
   const checkKey = `${accountId}:${retryNonce}`
   const latestRef = useRef({
@@ -196,10 +183,12 @@ export function useDesktopRuntimeBoot({
   }, [])
 
   const setLocalStageForAccount = useCallback(
-    (stage: LocalBootStage) => {
+    (stage: LocalBootStage, blocking?: DesktopBootBlockingState) => {
       const label = stage.kind === "pending" ? stage.step : stage.kind
       recordClientErrorBreadcrumb(`boot:${label}`)
-      setStageState({ accountId, stage })
+      const nextBlocking =
+        stage.kind === "error" || stage.kind === "discovery_unknown" ? (blocking ?? null) : null
+      setStageState({ accountId, stage, blocking: nextBlocking })
     },
     [accountId],
   )
@@ -268,12 +257,12 @@ export function useDesktopRuntimeBoot({
       stepTimedOut = true
       stepController.abort()
     }
-    const commitStage = (stage: LocalBootStage) => {
+    const commitStage = (stage: LocalBootStage, blocking?: DesktopBootBlockingState) => {
       if (isAbortedByLifecycle()) return
       if (isTerminalPassThroughStage(stage)) {
         terminalLatchRef.current = latchKey
       }
-      setLocalStageForAccount(stage)
+      setLocalStageForAccount(stage, blocking)
     }
     const reportExternalReuseOnce = (machineId: string, durationMs: number) => {
       const key = `${accountId}:${machineId}`
@@ -281,20 +270,39 @@ export function useDesktopRuntimeBoot({
       externalReusedReportedRef.current.add(key)
       reportExternalBridgeReused(durationMs)
     }
+    const commitOfflineBootError = (stallStage: DesktopBootStallStage) => {
+      commitStage(makeOfflineBootErrorStage(), { probeReason: "offline", stallStage })
+    }
+    const commitDiscoveryUnknown = (reason: string, stallStage: DesktopBootStallStage) => {
+      const probeReason = normalizeDesktopBootProbeReason(reason)
+      if (!isBrowserOffline()) {
+        reportDesktopBootClientError(`Desktop local discovery unknown (${probeReason})`, {
+          kind: "native_boot_failed",
+          code: "discovery_unknown",
+          state: { probeReason, stallStage },
+        })
+      }
+      commitStage({ kind: "discovery_unknown", reason }, { probeReason, stallStage })
+    }
     const commitSilentGenericBootError = (
       reason: string,
       message: string,
-      checkOffline = false,
+      stallStage: DesktopBootStallStage,
+      options?: { checkOffline?: boolean; code?: string; endpoint?: string },
     ) => {
-      if (checkOffline && isBrowserOffline()) {
-        commitStage(makeOfflineBootErrorStage())
+      if (options?.checkOffline && isBrowserOffline()) {
+        commitOfflineBootError(stallStage)
         return
       }
       reportDesktopBootClientError(message, {
         kind: "native_boot_failed",
-        code: reason,
+        code: options?.code ?? reason,
+        ...(options?.endpoint ? { state: { endpoint: options.endpoint } } : {}),
       })
-      commitStage(makeGenericBootErrorStage(reason))
+      commitStage(makeGenericBootErrorStage(reason), {
+        probeReason: normalizeDesktopBootProbeReason(reason),
+        stallStage,
+      })
     }
 
     const run = async () => {
@@ -312,7 +320,8 @@ export function useDesktopRuntimeBoot({
             commitSilentGenericBootError(
               "account_sync_failed",
               "Desktop account sync failed (account_sync_failed)",
-              true,
+              "account_sync",
+              { checkOffline: true },
             )
           }
           return
@@ -359,11 +368,11 @@ export function useDesktopRuntimeBoot({
             commitStage({ kind: "incompatible_shell" })
             return
           }
-          commitStage(
-            isBrowserOffline()
-              ? makeOfflineBootErrorStage()
-              : { kind: "discovery_unknown", reason: discovery.reason },
-          )
+          if (isBrowserOffline()) {
+            commitOfflineBootError("local_discovery")
+          } else {
+            commitDiscoveryUnknown(discovery.reason, "local_discovery")
+          }
           return
         }
         let knownMachines = discovery.machines
@@ -393,7 +402,7 @@ export function useDesktopRuntimeBoot({
               commitStage({ kind: "connected", machineId: recheckedBridge.machineId })
               return
             }
-            commitStage({ kind: "discovery_unknown", reason: "bridge_unavailable" })
+            commitDiscoveryUnknown("bridge_unavailable", "bridge_verify")
             return
           }
           if (owned.busy) {
@@ -426,11 +435,11 @@ export function useDesktopRuntimeBoot({
                   commitStage({ kind: "incompatible_shell" })
                   return
                 }
-                commitStage(
-                  isBrowserOffline()
-                    ? makeOfflineBootErrorStage()
-                    : { kind: "discovery_unknown", reason: rediscovery.reason },
-                )
+                if (isBrowserOffline()) {
+                  commitOfflineBootError("busy_recheck")
+                } else {
+                  commitDiscoveryUnknown(rediscovery.reason, "busy_recheck")
+                }
                 return
               }
               knownMachines = rediscovery.machines
@@ -453,7 +462,10 @@ export function useDesktopRuntimeBoot({
                 },
               },
             )
-            commitStage(makeGenericBootErrorStage("machine_busy"))
+            commitStage(makeGenericBootErrorStage("machine_busy"), {
+              probeReason: busyReason ?? "machine_busy",
+              stallStage: "busy_recheck",
+            })
             return
           }
           const syncedSnapshot = getSyncedDesktopAccountSnapshot()
@@ -461,7 +473,8 @@ export function useDesktopRuntimeBoot({
             commitSilentGenericBootError(
               "account_sync_mismatch",
               "Desktop account snapshot mismatch (account_sync_mismatch)",
-              true,
+              "account_sync",
+              { checkOffline: true },
             )
             return
           }
@@ -479,12 +492,12 @@ export function useDesktopRuntimeBoot({
               )
             } catch {
               if (isAbortedByLifecycle()) return
-              commitStage({ kind: "discovery_unknown", reason: "primary_verify_timeout" })
+              commitDiscoveryUnknown("primary_verify_timeout", "primary_verify")
               return
             }
             if (isAbortedByLifecycle()) return
             if (primaryStatus === "aborted") {
-              commitStage({ kind: "discovery_unknown", reason: "primary_verify_aborted" })
+              commitDiscoveryUnknown("primary_verify_aborted", "primary_verify")
               return
             }
             if (primaryStatus === "deleted") {
@@ -508,13 +521,16 @@ export function useDesktopRuntimeBoot({
                   const rediscovery = await discoverLocalDaemonMachines()
                   if (isAbortedByLifecycle()) return
                   if (rediscovery.status === "unknown") {
-                    commitStage(
-                      rediscovery.reason === "incompatible_shell" || isDesktopRuntimeBootShellIncompatible()
-                        ? { kind: "incompatible_shell" }
-                        : isBrowserOffline()
-                          ? makeOfflineBootErrorStage()
-                          : { kind: "discovery_unknown", reason: rediscovery.reason },
-                    )
+                    if (
+                      rediscovery.reason === "incompatible_shell"
+                      || isDesktopRuntimeBootShellIncompatible()
+                    ) {
+                      commitStage({ kind: "incompatible_shell" })
+                    } else if (isBrowserOffline()) {
+                      commitOfflineBootError("deleted_cleanup")
+                    } else {
+                      commitDiscoveryUnknown(rediscovery.reason, "deleted_cleanup")
+                    }
                     return
                   }
                   if (
@@ -522,7 +538,7 @@ export function useDesktopRuntimeBoot({
                       (m) => m.ownerUserId === accountId && m.machineId === owned.machineId,
                     )
                   ) {
-                    commitStage({ kind: "discovery_unknown", reason: "cleanup_rotated" })
+                    commitDiscoveryUnknown("cleanup_rotated", "deleted_cleanup")
                     return
                   }
                   knownMachines = rediscovery.machines
@@ -534,14 +550,15 @@ export function useDesktopRuntimeBoot({
                   }
                   cleanedDeletedOwned = true
                 } else {
-                  commitStage({ kind: "discovery_unknown", reason: "cleanup_rotated" })
+                  commitDiscoveryUnknown("cleanup_rotated", "deleted_cleanup")
                   return
                 }
               } else {
-                commitStage({
-                  kind: "discovery_unknown",
-                  reason: cleanup.outcome === "unknown_liveness" ? "unknown_liveness" : `cleanup_${cleanup.outcome}`,
-                })
+                const reason =
+                  cleanup.outcome === "unknown_liveness"
+                    ? "unknown_liveness"
+                    : `cleanup_${cleanup.outcome}`
+                commitDiscoveryUnknown(reason, "deleted_cleanup")
                 return
               }
             }
@@ -572,6 +589,7 @@ export function useDesktopRuntimeBoot({
               commitSilentGenericBootError(
                 "start_busy",
                 "Desktop local start busy (start_busy)",
+                "start_local",
               )
               return
             }
@@ -588,26 +606,24 @@ export function useDesktopRuntimeBoot({
                 commitStage({ kind: "connected", machineId: verifiedBridge.machineId })
                 return
               }
-              commitStage({ kind: "discovery_unknown", reason: "bridge_unavailable" })
+              commitDiscoveryUnknown("bridge_unavailable", "start_local")
               return
             }
             commitSilentGenericBootError(
               "start_failed",
               "Desktop local start failed (start_failed)",
-              true,
+              "start_local",
+              { checkOffline: true },
             )
             return
           } catch {
             if (isAbortedByLifecycle()) return
-            if (isBrowserOffline()) {
-              commitStage(makeOfflineBootErrorStage())
-              return
-            }
-            reportDesktopBootClientError("Desktop local start failed (launch_error_or_timeout)", {
-              kind: "native_boot_failed",
-              code: "native_boot_failed",
-            })
-            commitStage(makeGenericBootErrorStage("launch_error_or_timeout"))
+            commitSilentGenericBootError(
+              "launch_error_or_timeout",
+              "Desktop local start failed (launch_error_or_timeout)",
+              "start_local",
+              { checkOffline: true, code: "native_boot_failed" },
+            )
             return
           } finally {
             runToken.inFlight = false
@@ -616,7 +632,7 @@ export function useDesktopRuntimeBoot({
 
         // 3. Confirmed Known([]) for this account: block offline cold starts; never pair while signed out.
         if (isBrowserOffline()) {
-          commitStage(makeOfflineBootErrorStage())
+          commitOfflineBootError("local_boot")
           return
         }
         if (!latestRef.current.onlineAccount) {
@@ -661,10 +677,7 @@ export function useDesktopRuntimeBoot({
             if (outcome.machineId) {
               commitStage({ kind: "connected", machineId: outcome.machineId })
             } else {
-              commitStage({
-                kind: "discovery_unknown",
-                reason: "missing_paired_machine_id",
-              })
+              commitDiscoveryUnknown("missing_paired_machine_id", "auto_pair")
             }
             return
           }
@@ -675,7 +688,7 @@ export function useDesktopRuntimeBoot({
           }
 
           if (outcome.kind === "discovery_unknown") {
-            commitStage({ kind: "discovery_unknown", reason: outcome.reason })
+            commitDiscoveryUnknown(outcome.reason, "auto_pair")
             return
           }
 
@@ -683,6 +696,7 @@ export function useDesktopRuntimeBoot({
             commitSilentGenericBootError(
               "pair_in_progress",
               "Desktop auto-pair already in progress (pair_in_progress)",
+              "auto_pair",
             )
             return
           }
@@ -694,25 +708,28 @@ export function useDesktopRuntimeBoot({
               code: "native_boot_failed",
               state: { endpoint: "/api/community/machines/pair" },
             })
-            commitStage(
-              offline
-                ? makeOfflineBootErrorStage()
-                : makeGenericBootErrorStage("pair_submit_failed"),
-            )
+            if (offline) {
+              commitOfflineBootError("auto_pair")
+            } else {
+              commitStage(makeGenericBootErrorStage("pair_submit_failed"), {
+                probeReason: "pair_submit_failed",
+                stallStage: "auto_pair",
+              })
+            }
             return
           }
 
           if (outcome.kind === "request_failed") {
-            if (isBrowserOffline()) {
-              commitStage(makeOfflineBootErrorStage())
-              return
-            }
-            reportDesktopBootClientError("Desktop auto-pair failed (pair_request_failed)", {
-              kind: "native_boot_failed",
-              code: "native_boot_failed",
-              state: { endpoint: "/api/community/machines/pair" },
-            })
-            commitStage(makeGenericBootErrorStage("pair_request_failed"))
+            commitSilentGenericBootError(
+              "pair_request_failed",
+              "Desktop auto-pair failed (pair_request_failed)",
+              "auto_pair",
+              {
+                checkOffline: true,
+                code: "native_boot_failed",
+                endpoint: "/api/community/machines/pair",
+              },
+            )
             return
           }
 
@@ -724,16 +741,16 @@ export function useDesktopRuntimeBoot({
           }
         } catch {
           if (isAbortedByLifecycle()) return
-          if (isBrowserOffline()) {
-            commitStage(makeOfflineBootErrorStage())
-            return
-          }
-          reportDesktopBootClientError("Desktop auto-pair failed (pair_timeout)", {
-            kind: "native_boot_failed",
-            code: "native_boot_failed",
-            state: { endpoint: "/api/community/machines/pair" },
-          })
-          commitStage(makeGenericBootErrorStage("pair_timeout"))
+          commitSilentGenericBootError(
+            "pair_timeout",
+            "Desktop auto-pair failed (pair_timeout)",
+            "auto_pair",
+            {
+              checkOffline: true,
+              code: "native_boot_failed",
+              endpoint: "/api/community/machines/pair",
+            },
+          )
         } finally {
           runToken.inFlight = false
         }
@@ -742,7 +759,8 @@ export function useDesktopRuntimeBoot({
         commitSilentGenericBootError(
           "unexpected_boot_error",
           "Desktop boot failed (unexpected_boot_error)",
-          true,
+          "local_boot",
+          { checkOffline: true },
         )
       }
     }
@@ -829,12 +847,18 @@ export function useDesktopRuntimeBoot({
 
   const onRetry = useCallback(() => {
     recordClientErrorBreadcrumb("boot:retry")
-    const ipcFailureReason = getLastDesktopBootIpcFailureReason()
+    const nativeIsError = getDesktopRuntimeBootSnapshot().phase === "error"
+    const retryState = buildDesktopBootRetryTelemetryState({
+      nativeIsError,
+      ipcFailureReason: getLastDesktopBootIpcFailureReason(),
+      nativeBlocking: getLastDesktopNativeBootBlockingState(),
+      localBlocking,
+    })
     reportDesktopBootClientError("Desktop runtime boot retry", {
       kind: "ui_retry",
       code: "ui_retry",
       force: true,
-      ...(ipcFailureReason ? { state: { ipcFailureReason } } : {}),
+      ...(retryState ? { state: retryState } : {}),
     })
     if (getLocalDaemonStateSnapshot().autoPairGuardBlockedAccountId === accountId) {
       recordAutoPairGuardBlocked(null)
@@ -843,12 +867,12 @@ export function useDesktopRuntimeBoot({
     setLocalStageForAccount({ kind: "pending", step: "checking" })
     // Rust launcher owns slot repair/re-provision on proven slot failure; Web only retries
     // native runtime prep when the live native boot stream itself is in "error".
-    if (getDesktopRuntimeBootSnapshot().phase === "error") {
+    if (nativeIsError) {
       void retryDesktopRuntimeBootNative()
     }
     void reloadIfNewerDocumentAvailable(2_000).catch(() => false)
     setRetryNonce((value) => value + 1)
-  }, [accountId, setLocalStageForAccount])
+  }, [accountId, localBlocking, setLocalStageForAccount])
 
   return buildDesktopRuntimeBootState({
     desktop,
