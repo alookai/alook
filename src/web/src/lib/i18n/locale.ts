@@ -371,30 +371,27 @@ export function buildLocaleBootstrapScript(
   const ma = String(LOCALE_COOKIE_MAX_AGE_SECONDS)
 
   return (
-    `(function(){try{var s=${ssr},a=${act},d=document.documentElement;`
+    `(()=>{try{let s=${ssr},a=${act},d=document.documentElement,W=window,L=location,`
+    + `ok=v=>a.includes(v),rc=()=>{try{let m=document.cookie.match(/(?:^|;\\s*)${LOCALE_COOKIE_NAME}=([^;]*)/),`
+    + `v=m?decodeURIComponent(m[1]):"";return ok(v)?v:null}catch{return null}},`
+    + `de="en",sr="default",c=rc(),l,t,n;`
     + `d.setAttribute(${ssrAttr},s);`
-    + `var ok=function(v){return a.indexOf(v)!==-1};`
-    + `var rc=function(){try{var m=document.cookie.match(/(?:^|;\\s*)`
-    + `${LOCALE_COOKIE_NAME}=([^;]*)/);`
-    + `var v=m?decodeURIComponent(m[1]):"";return ok(v)?v:null}catch(e){return null}};`
-    + `var de="en",sr="default",c=rc();`
-    + `if(c){de=c;sr="cookie"}else{var l=null;`
-    + `try{var r=localStorage.getItem(${ls});if(ok(r))l=r}catch(e){}`
-    + `if(l){de=l;sr="local_storage"}else{for(var nl=navigator.languages||[],i=0;i<nl.length;i++){`
-    + `var t=String(nl[i]||"").trim().toLowerCase().replace(/_/g,"-");`
-    + `var n=/^en(?:-|$)/.test(t)?"en":/^zh(?:-(?:cn|sg|chs|hans(?:-|$)))?$/.test(t)?"zh-CN":null;`
-    + `if(n&&ok(n)){de=n;sr="navigator";break}}}}`
-    + `var p=location.pathname,sh=/^\\/[cd](?:\\/|$)/.test(p),fn=sh?de:s,ou="ok",er;`
-    + `if(!sh&&de!==s){var bl=false;if(sr==="local_storage"){`
-    + `var tk=s+"->"+de,pv=null;try{pv=sessionStorage.getItem(${gd})}catch(e){}`
+    + `if(c)de=c,sr="cookie";else{try{let r=localStorage.getItem(${ls});if(ok(r))l=r}catch{}`
+    + `if(l)de=l,sr="local_storage";else for(let x of navigator.languages||[]){`
+    + `t=String(x||"").trim().toLowerCase().replace(/_/g,"-");`
+    + `n=/^en(?:-|$)/.test(t)?"en":/^zh(?:-(?:cn|sg|chs|hans(?:-|$)))?$/.test(t)?"zh-CN":0;`
+    + `if(n&&ok(n)){de=n;sr="navigator";break}}}`
+    + `let sh=/^\\/[cd](?:\\/|$)/.test(L.pathname),fn=sh?de:s,ou="ok",er;`
+    + `if(!sh&&de!==s){let bl=0;if(sr==="local_storage"){`
+    + `let tk=s+"->"+de,pv;try{pv=sessionStorage.getItem(${gd})}catch{}`
     + `try{document.cookie=${ck}+"="+encodeURIComponent(de)+"; Path=/; Max-Age=${ma}; SameSite=Lax"`
-    + `+(location.protocol==="https:"?"; Secure":"");`
-    + `if(rc()!==de)bl=true;else if(pv!==tk){`
-    + `try{sessionStorage.setItem(${gd},tk)}catch(e){}location.reload();return}}catch(e){bl=true}}`
+    + `+(L.protocol==="https:"?"; Secure":"");`
+    + `if(rc()!==de)bl=1;else if(pv!==tk){`
+    + `try{sessionStorage.setItem(${gd},tk)}catch{}L.reload();return}}catch{bl=1}}`
     + `ou="error";er=bl?"cookie_blocked":"ssr_cookie_drift"}`
-    + `window.__ALOOK_LOCALE__=fn;d.lang=fn;`
-    + `window.__ALOOK_LOCALE_BOOT__={locale:fn,desired:de,source:sr,outcome:ou,errorCode:er}`
-    + `}catch(e){window.__ALOOK_LOCALE__=${ssr}}})();`
+    + `W.__ALOOK_LOCALE__=fn;d.lang=fn;`
+    + `W.__ALOOK_LOCALE_BOOT__={locale:fn,desired:de,source:sr,outcome:ou,errorCode:er}`
+    + `}catch{window.__ALOOK_LOCALE__=${ssr}}})();`
   )
 }
 

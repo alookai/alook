@@ -41,9 +41,11 @@ beforeEach(() => {
 })
 
 describe("InviteShellPage signup tracking and token parsing", () => {
-  it("keeps no-referrer and noindex metadata", () => {
+  it("keeps no-referrer and noindex metadata and emits the Layer-1 pre-hydration boot guard", () => {
     expect(metadata.referrer).toBe("no-referrer")
     expect(metadata.robots).toEqual({ index: false, follow: false })
+    const ssrHtml = renderToString(<InviteShellPage />)
+    expect(ssrHtml).toContain("alook:business-schema-update-attempt")
   })
 
   it("tracks sign_up once and suppresses auto-onboarding without setting a pending cookie", () => {

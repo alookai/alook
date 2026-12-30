@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -25,7 +26,7 @@ const COMPILER_ARGS = [
   "--is-development", "false",
   "--no-emit-git-ignore", "--no-emit-prettier-ignore", "--no-emit-readme",
 ]
-const MINIMAL_RUNTIME_VERSION = "alook-minimal-runtime-v4"
+const MINIMAL_RUNTIME_VERSION = "alook-minimal-runtime-v5"
 
 /**
  * Builds a minimal, side-effect-free, zero-URL-prefix Paraglide runtime (<1 KiB)
@@ -67,6 +68,10 @@ function buildMinimalParaglideRuntime({ baseLocale, locales }) {
       "",
     ].join("\n")
   }
+  const altLocale = uniqueLocales.find((loc) => loc !== baseLocale)
+  const msgHelper = uniqueLocales.length === 2 && altLocale
+    ? `export function _m(a, b, o) { return (o?.locale ?? getLocale()) === ${JSON.stringify(altLocale)} ? b : a; }`
+    : "export function _m(m, o) { return m[o?.locale ?? getLocale()] ?? m[baseLocale]; }"
   return [
     ...commonHeader,
     "/** @type {Map<string, { getLocale: () => string | undefined; setLocale?: (l: string) => void }> | undefined} */",
@@ -89,7 +94,10 @@ function buildMinimalParaglideRuntime({ baseLocale, locales }) {
     "export function defineCustomClientStrategy(name, handler) {",
     "  (_customClientStrategies ??= new Map()).set(name, handler);",
     "}",
-    "function resolveDefaultAlookLocale() {",
+    "export let getLocale = () => {",
+    "  if (_overrideLocale !== undefined) return _overrideLocale;",
+    "  const custom = _customClientStrategies?.get(\"custom-alookLocale\")?.getLocale();",
+    "  if (isLocale(custom)) return custom;",
     "  if (typeof window !== \"undefined\") {",
     "    const booted = /** @type {any} */ (globalThis).__ALOOK_LOCALE__;",
     "    if (isLocale(booted)) return booted;",
@@ -98,20 +106,13 @@ function buildMinimalParaglideRuntime({ baseLocale, locales }) {
     "      const raw = m ? decodeURIComponent(m[1]) : undefined;",
     "      if (isLocale(raw)) return raw;",
     "    } catch {}",
-    "    return undefined;",
-    "  }",
-    "  if (typeof process !== \"undefined\" && process.env) {",
+    "  } else if (typeof process !== \"undefined\" && process.env) {",
     "    const buildLocale = process.env.ALOOK_BUILD_LOCALE;",
     "    if (isLocale(buildLocale)) return buildLocale;",
     "  }",
-    "  return undefined;",
-    "}",
-    "export let getLocale = () => {",
-    "  if (_overrideLocale !== undefined && isLocale(_overrideLocale)) return _overrideLocale;",
-    "  const custom = _customClientStrategies?.get(\"custom-alookLocale\")?.getLocale();",
-    "  if (typeof custom === \"string\" && isLocale(custom)) return custom;",
-    "  return resolveDefaultAlookLocale() ?? baseLocale;",
+    "  return baseLocale;",
     "};",
+    msgHelper,
     "export let setLocale = (newLocale) => {",
     "  _overrideLocale = assertIsLocale(newLocale);",
     "};",
@@ -119,6 +120,63 @@ function buildMinimalParaglideRuntime({ baseLocale, locales }) {
     "export function overwriteSetLocale(fn) { setLocale = fn; }",
     "",
   ].join("\n")
+}
+
+const SIMPLE_DUAL_LOCALE_RE = new RegExp(
+  "export const ([A-Za-z0-9_$]+) = [\\s\\S]*?\\(\\(inputs = \\{\\}, options = \\{\\}\\) => \\{\\n"
+  + "\\tvoid inputs;\\n"
+  + "\\tconst locale = experimentalStaticLocale \\?\\? options\\.locale \\?\\? getLocale\\(\\)\\n"
+  + "\\tif \\(locale === (\"(?:[^\"\\\\]|\\\\.)*\")\\) return \\/\\*\\* @type \\{LocalizedString\\} \\*\\/ \\((\"(?:[^\"\\\\]|\\\\.)*\")\\)\\n"
+  + "\\treturn \\/\\*\\* @type \\{LocalizedString\\} \\*\\/ \\((\"(?:[^\"\\\\]|\\\\.)*\")\\)\\n"
+  + "\\}\\);",
+)
+
+/**
+ * Compacts Paraglide's generated multi-locale leaf modules so Turbopack emits
+ * a single shared `_m` lookup instead of repeating `experimentalStaticLocale ??
+ * options.locale ?? getLocale()` in every message chunk. Type declarations
+ * (`.d.ts`) and runtime `(inputs, options)` semantics remain identical.
+ *
+ * @param {string} outDir
+ * @param {{ baseLocale: string; locales: string[] }} config
+ */
+function compactCompiledMessages(outDir, { baseLocale, locales }) {
+  const uniqueLocales = [...new Set(locales)]
+  if (uniqueLocales.length <= 1) return
+  const messagesDir = join(outDir, "messages")
+  if (!existsSync(messagesDir)) return
+  const altLocale = uniqueLocales.length === 2
+    ? uniqueLocales.find((loc) => loc !== baseLocale)
+    : undefined
+  const expectedAltLit = altLocale ? JSON.stringify(altLocale) : null
+
+  for (const entry of readdirSync(messagesDir)) {
+    if (!entry.endsWith(".js") || entry === "_index.js") continue
+    const filePath = join(messagesDir, entry)
+    const src = readFileSync(filePath, "utf8")
+    if (expectedAltLit) {
+      const match = src.match(SIMPLE_DUAL_LOCALE_RE)
+      if (match) {
+        const [, exportName, branchLocaleLit, altValLit, baseValLit] = match
+        if (branchLocaleLit === expectedAltLit) {
+          const next = baseValLit === altValLit
+            ? `/* eslint-disable */\nexport const ${exportName} = () => ${baseValLit};\n`
+            : `/* eslint-disable */\nimport { _m } from '../runtime.js';\nexport const ${exportName} = (_, o) => _m(${baseValLit}, ${altValLit}, o);\n`
+          writeFileSync(filePath, next, "utf8")
+          continue
+        }
+      }
+    }
+    if (src.includes("experimentalStaticLocale")) {
+      const compacted = src
+        .replace(
+          "import { getLocale, experimentalStaticLocale } from '../runtime.js';",
+          "import { getLocale } from '../runtime.js';",
+        )
+        .replaceAll("experimentalStaticLocale ?? ", "")
+      writeFileSync(filePath, compacted, "utf8")
+    }
+  }
 }
 const REQUIRED_OUTPUTS = [".stamp", "messages.js", "messages.d.ts", "runtime.js", "runtime.d.ts"]
 const SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4))
@@ -354,6 +412,7 @@ export function ensureParaglide(
     if (existsSync(runtimePath)) {
       const configured = readConfiguredLocales(resolvedRoot)
       writeFileSync(runtimePath, buildMinimalParaglideRuntime(configured), "utf8")
+      compactCompiledMessages(tmpDir, configured)
     }
     writeFileSync(join(tmpDir, ".stamp"), `${stamp}\n`, "utf8")
     atomicSwapDirectory(tmpDir, targetDir)

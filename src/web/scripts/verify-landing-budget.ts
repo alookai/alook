@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { gzipSync } from "node:zlib"
@@ -497,10 +497,59 @@ export function assertLandingBuildBudget(
   }
 }
 
+export function verifyLocalizedLandingHtmlBudgets(
+  webRoot: string,
+  budget: LandingBuildBudget = LANDING_BUILD_BUDGET,
+): Array<{ locale: string; htmlRawBytes: number; htmlGzipBytes: number }> {
+  const localesDir = join(webRoot, "out/_locales")
+  if (!existsSync(localesDir)) return []
+  const measured: Array<{ locale: string; htmlRawBytes: number; htmlGzipBytes: number }> = []
+  const violations: string[] = []
+  for (const entry of readdirSync(localesDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isDirectory()) continue
+    const htmlPath = join(localesDir, entry.name, "index.html")
+    if (!existsSync(htmlPath)) continue
+    const html = readFileSync(htmlPath, "utf8")
+    const htmlBuffer = Buffer.from(html, "utf8")
+    const htmlRawBytes = htmlBuffer.length
+    const htmlGzipBytes = gzipSync(htmlBuffer, { level: 9 }).length
+    measured.push({ locale: entry.name, htmlRawBytes, htmlGzipBytes })
+    const prefix = `[/ _locales/${entry.name}]`
+    if (htmlRawBytes > budget.maxHtmlRawBytes) {
+      violations.push(
+        `${prefix} SSR HTML raw size ${formatKiB(htmlRawBytes)} exceeds ${formatKiB(budget.maxHtmlRawBytes)}`,
+      )
+    }
+    if (htmlGzipBytes > budget.maxHtmlGzipBytes) {
+      violations.push(
+        `${prefix} SSR HTML gzip size ${formatKiB(htmlGzipBytes)} exceeds ${formatKiB(budget.maxHtmlGzipBytes)}`,
+      )
+    }
+    if (/<iframe\b[^>]*\bsrc="\/demo(?:[?"#]|$)/i.test(html)) {
+      violations.push(`${prefix} SSR HTML eagerly mounts <iframe src="/demo">; keep it viewport-gated.`)
+    }
+    if (!/<picture\b[^>]*>[\s\S]*?<source\b[^>]*media="\(prefers-color-scheme:\s*dark\)"[^>]*srcSet="\/landing\/typewriter-workspace-dark\.webp"[\s\S]*?<img\b[^>]*src="\/landing\/typewriter-workspace\.webp"[^>]*fetchPriority="high"[\s\S]*?<\/picture>/i.test(html)) {
+      violations.push(`${prefix} SSR HTML is missing the single-image Hero LCP <picture>.`)
+    }
+    for (const marker of FORBIDDEN_PUBLIC_HTML_SUBSTRINGS) {
+      if (html.includes(marker)) {
+        violations.push(`${prefix} Forbidden SSR HTML marker "${marker}" leaked into public document`)
+      }
+    }
+  }
+  if (violations.length > 0) {
+    throw new Error(
+      `Localized landing HTML budget violated:\n${violations.map((v) => `  - ${v}`).join("\n")}`,
+    )
+  }
+  return measured
+}
+
 export function verifyLandingBudget(webRoot: string): LandingBuildMetrics {
   const nextDir = join(webRoot, ".next")
   const metrics = measureLandingBuildOutput(nextDir, { includePublicRoutes: true })
   assertLandingBuildBudget(metrics)
+  verifyLocalizedLandingHtmlBudgets(webRoot)
   return metrics
 }
 

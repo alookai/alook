@@ -16,7 +16,6 @@ import { ThemeColorSync } from "@/components/theme/theme-color-sync";
 import { ServiceWorkerRegistration } from "@/components/runtime/service-worker-registration";
 import { siteMetadata, siteStructuredData, siteViewport } from "@/lib/seo/site-metadata";
 import { serializeJsonLd } from "@/lib/seo/json-ld";
-import { communityShellLayoutBootstrapScript } from "@/components/community/shell/shell-frame-geometry";
 import {
   DEFAULT_THEME_PACK_ID,
   THEME_MODE_ATTR,
@@ -26,14 +25,13 @@ import {
 import { textScaleBootstrapScript } from "@/lib/theme/text-scale";
 import { webviewGestureContainmentBootstrapScript } from "@/lib/native-app-routes";
 import { ThemePackProvider } from "@/lib/theme/theme-context";
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version";
 import { locales as configuredLocales } from "#paraglide/runtime";
 import {
   buildLocaleBootstrapScript,
   getBuildTimeLocale,
   isSupportedLocale,
 } from "@/lib/i18n/locale";
-import { buildPreHydrationBootGuardScript, WEB_BUILD_ID } from "@/lib/web-build";
+import { WEB_BUILD_ID } from "@/lib/web-build";
 import { caveat, dmMono, dmSans, literata } from "./fonts";
 
 export const viewport: Viewport = siteViewport;
@@ -59,15 +57,9 @@ export default function RootLayout({
         <meta name="alook-web-build" content={WEB_BUILD_ID} />
         <script
           dangerouslySetInnerHTML={{
-            __html: buildPreHydrationBootGuardScript(WEB_BUILD_ID, BUSINESS_SCHEMA_VERSION),
-          }}
-        />
-        <script
-          dangerouslySetInnerHTML={{
             __html: buildLocaleBootstrapScript(ssrLocale, activeLocales),
           }}
         />
-        <script dangerouslySetInnerHTML={{ __html: communityShellLayoutBootstrapScript }} />
         <script dangerouslySetInnerHTML={{ __html: buildThemePackBootstrapScript() }} />
         <script dangerouslySetInnerHTML={{ __html: textScaleBootstrapScript }} />
         <link rel="manifest" href="/manifest.json" />

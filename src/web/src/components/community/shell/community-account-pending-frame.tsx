@@ -3,7 +3,7 @@ import { community_shell_loading_community } from "#paraglide/messages/community
 import { community_shell_loading_page } from "#paraglide/messages/community_shell_loading_page"
 import { AppSurface } from "@/components/ui/app-surface"
 import { resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
-import { tid } from "@/lib/community/testids"
+import { publicTid } from "@/lib/public-testids"
 import { Shell } from "./shell"
 import { UnresolvedMainSkeleton } from "./unresolved-main-skeleton"
 
@@ -18,7 +18,7 @@ export function CommunityAccountPendingFrame({
 }) {
   return <Shell
     fullViewport={startupSurface}
-    data-testid={tid.initialFrame}
+    data-testid={publicTid.initialFrame}
     data-community-startup-frame={startupSurface ? "" : undefined}
     data-community-route-kind={resolveCommunityModulePlan(pathname).route}
     aria-busy="true"
@@ -31,7 +31,7 @@ export function CommunityAccountPendingFrame({
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <AppSurface
         className="rounded-none border-0 bg-transparent"
-        data-testid={children == null ? tid.pendingMain("route-resolution") : undefined}
+        data-testid={children == null ? publicTid.pendingMain("route-resolution") : undefined}
         data-community-main-kind={children == null ? "route-resolution" : undefined}
         data-community-target-href={children == null ? "/c" : undefined}
         aria-busy={children == null ? true : undefined}

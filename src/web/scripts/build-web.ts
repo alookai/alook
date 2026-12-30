@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { spawnSync } from "node:child_process"
-import { existsSync, renameSync, rmSync } from "node:fs"
+import { cpSync, existsSync, renameSync, rmSync } from "node:fs"
 import { createRequire } from "node:module"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -26,6 +26,7 @@ const { baseLocale, locales } = readConfiguredLocales(webRoot)
 const nonBaseLocales = locales.filter((locale: string) => locale !== baseLocale)
 const buildId = randomUUID()
 const outDir = join(webRoot, "out")
+const nextDir = join(webRoot, ".next")
 
 rmSync(join(outDir, "_locales"), { recursive: true, force: true })
 
@@ -39,8 +40,11 @@ if (baseStatus !== 0) {
   let failedStatus = 0
   if (nonBaseLocales.length > 0) {
     const baseOutBackup = join(webRoot, `.out-base-${process.pid}`)
+    const baseNextBackup = join(webRoot, `.next-base-${process.pid}`)
     rmSync(baseOutBackup, { recursive: true, force: true })
+    rmSync(baseNextBackup, { recursive: true, force: true })
     renameSync(outDir, baseOutBackup)
+    if (existsSync(nextDir)) cpSync(nextDir, baseNextBackup, { recursive: true })
     try {
       for (const locale of nonBaseLocales) {
         const status = runNextBuild({
@@ -62,6 +66,10 @@ if (baseStatus !== 0) {
     } finally {
       if (existsSync(outDir)) rmSync(outDir, { recursive: true, force: true })
       if (existsSync(baseOutBackup)) renameSync(baseOutBackup, outDir)
+      if (existsSync(baseNextBackup)) {
+        if (existsSync(nextDir)) rmSync(nextDir, { recursive: true, force: true })
+        renameSync(baseNextBackup, nextDir)
+      }
     }
   }
 

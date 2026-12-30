@@ -16,16 +16,20 @@ function createFixtureWebRoot(messages: Record<string, string> = { common_ok: "O
   mkdirSync(join(dir, "messages"), { recursive: true })
   mkdirSync(join(dir, "project.inlang"), { recursive: true })
   writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "paraglide-fixture", private: true }), "utf8")
-  writeFileSync(
-    join(dir, "project.inlang/settings.json"),
-    readFileSync(join(WEB_ROOT, "project.inlang/settings.json"), "utf8"),
-    "utf8",
+  const settingsRaw = readFileSync(join(WEB_ROOT, "project.inlang/settings.json"), "utf8")
+  writeFileSync(join(dir, "project.inlang/settings.json"), settingsRaw, "utf8")
+  const parsedSettings = JSON.parse(settingsRaw) as { locales?: string[] }
+  const locales = Array.isArray(parsedSettings.locales) && parsedSettings.locales.length > 0
+    ? parsedSettings.locales
+    : ["en"]
+  const catalogJson = JSON.stringify(
+    { $schema: "https://inlang.com/schema/inlang-message-format", ...messages },
+    null,
+    2,
   )
-  writeFileSync(
-    join(dir, "messages/en.json"),
-    JSON.stringify({ $schema: "https://inlang.com/schema/inlang-message-format", ...messages }, null, 2),
-    "utf8",
-  )
+  for (const locale of locales) {
+    writeFileSync(join(dir, `messages/${locale}.json`), catalogJson, "utf8")
+  }
   symlinkSync(
     join(WEB_ROOT, "node_modules"),
     join(dir, "node_modules"),
@@ -137,8 +141,12 @@ console.log(JSON.stringify(res));`
     expect(readdirSync(join(fixture, ".cache"))).toEqual(["paraglide"])
   })
 
-  it("hashes all configured locales in settings.json and registers custom-alookLocale runtime strategy", () => {
-    const fixture = createFixtureWebRoot({ common_save: "Save" })
+  it("hashes all configured locales in settings.json and registers custom-alookLocale runtime strategy", async () => {
+    const fixture = createFixtureWebRoot({
+      common_save: "Save",
+      common_brand: "Alook",
+      common_greet: "Hello {name}",
+    })
     writeFileSync(
       join(fixture, "project.inlang/settings.json"),
       JSON.stringify(
@@ -157,7 +165,13 @@ console.log(JSON.stringify(res));`
     writeFileSync(
       join(fixture, "messages/zh-CN.json"),
       JSON.stringify(
-        { $schema: "https://inlang.com/schema/inlang-message-format", common_save: "Save ZH" },
+        {
+          $schema: "https://inlang.com/schema/inlang-message-format",
+          common_save: "Save ZH",
+          common_brand: "Alook",
+          // cjk-fixture
+          common_greet: "你好 {name}",
+        },
         null,
         2,
       ),
@@ -171,11 +185,36 @@ console.log(JSON.stringify(res));`
     expect(runtimeJs).toContain("__ALOOK_LOCALE__")
     expect(runtimeJs).toContain("defineCustomClientStrategy")
     expect(runtimeJs).toContain("experimentalStaticLocale = undefined")
+    expect(runtimeJs).toContain("export function _m(")
+
+    const compactedSimple = readFileSync(join(fixture, ".cache/paraglide/messages/common_save.js"), "utf8")
+    expect(compactedSimple).toContain("import { _m } from '../runtime.js'")
+    expect(compactedSimple).not.toContain("experimentalStaticLocale")
+
+    const identicalConst = readFileSync(join(fixture, ".cache/paraglide/messages/common_brand.js"), "utf8")
+    expect(identicalConst).not.toContain("import ")
+    expect(identicalConst).toContain('() => "Alook"')
+
+    const compactedParam = readFileSync(join(fixture, ".cache/paraglide/messages/common_greet.js"), "utf8")
+    expect(compactedParam).not.toContain("experimentalStaticLocale")
+
+    const saveMod = await import(join(fixture, ".cache/paraglide/messages/common_save.js"))
+    const greetMod = await import(join(fixture, ".cache/paraglide/messages/common_greet.js"))
+    expect(saveMod.common_save({}, { locale: "en" })).toBe("Save")
+    expect(saveMod.common_save({}, { locale: "zh-CN" })).toBe("Save ZH")
+    // cjk-fixture
+    expect(greetMod.common_greet({ name: "Ada" }, { locale: "zh-CN" })).toBe("你好 Ada")
 
     writeFileSync(
       join(fixture, "messages/zh-CN.json"),
       JSON.stringify(
-        { $schema: "https://inlang.com/schema/inlang-message-format", common_save: "Save ZH v2" },
+        {
+          $schema: "https://inlang.com/schema/inlang-message-format",
+          common_save: "Save ZH v2",
+          common_brand: "Alook",
+          // cjk-fixture
+          common_greet: "你好 {name}",
+        },
         null,
         2,
       ),
