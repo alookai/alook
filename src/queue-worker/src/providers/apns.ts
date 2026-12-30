@@ -1,3 +1,4 @@
+import type { LiveStatusSnapshotV1 } from "@alook/shared"
 import { base64Url, pemToBytes, type PushProviderResult } from "./token-encoding"
 import type { PushDismissPayload, PushNotificationPayload } from "../notification-payload"
 import {
@@ -22,11 +23,26 @@ type ApnsTokenConfig = Pick<ApnsConfig, "teamId" | "keyId" | "privateKey">
 
 const APNS_PROVIDER_TOKEN_REFRESH_INTERVAL_MS = 50 * 60 * 1000
 const APNS_PROVIDER_TOKEN_EXPIRATION_INTERVAL_MS = 60 * 60 * 1000
+const APNS_LIVE_ACTIVITY_STALE_SEC = 1800
+const APNS_LIVE_ACTIVITY_ATTRIBUTES_TYPE = "AlookLiveStatusAttributes"
+
+type ApnsLiveActivityEvent = "start" | "update" | "end"
 
 export interface ApnsSendInput {
   providerToken: string
   providerEnvironment: "sandbox" | "production"
   payload: PushNotificationPayload
+  rich?: boolean
+  config: ApnsConfig
+}
+
+export interface ApnsLiveActivityInput {
+  providerToken: string
+  providerEnvironment: "sandbox" | "production"
+  event: ApnsLiveActivityEvent
+  priority: "10" | "5"
+  snapshot: LiveStatusSnapshotV1
+  nowSec?: number
   config: ApnsConfig
 }
 
@@ -158,6 +174,8 @@ export async function sendApnsNotification(
   input: ApnsSendInput,
   dependencies: ApnsDependencies = defaultDependencies,
 ): Promise<PushProviderResult> {
+  const rich = input.rich === true
+  const richMeta = rich ? input.payload.rich : undefined
   return sendApnsRequest({
     ...input,
     headers: {
@@ -171,8 +189,50 @@ export async function sendApnsNotification(
         alert: { title: input.payload.title, body: input.payload.body },
         sound: "default",
         "thread-id": input.payload.route.targetId,
+        ...(rich ? { "mutable-content": 1 } : {}),
       },
       ...input.payload.route,
+      ...(richMeta
+        ? {
+            ...(richMeta.senderId ? { senderId: richMeta.senderId } : {}),
+            senderName: richMeta.senderName,
+            ...(richMeta.senderAvatarUrl ? { senderAvatarUrl: richMeta.senderAvatarUrl } : {}),
+            ...(richMeta.mediaThumbUrl ? { mediaThumbUrl: richMeta.mediaThumbUrl } : {}),
+          }
+        : {}),
+    },
+  }, dependencies)
+}
+
+export async function sendApnsLiveActivityNotification(
+  input: ApnsLiveActivityInput,
+  dependencies: ApnsDependencies = defaultDependencies,
+): Promise<PushProviderResult> {
+  const nowSec = input.nowSec ?? Math.floor(Date.now() / 1000)
+  return sendApnsRequest({
+    providerToken: input.providerToken,
+    providerEnvironment: input.providerEnvironment,
+    config: input.config,
+    headers: {
+      "apns-push-type": "liveactivity",
+      "apns-topic": `${input.config.topic}.push-type.liveactivity`,
+      "apns-priority": input.priority,
+    },
+    body: {
+      aps: {
+        timestamp: nowSec,
+        event: input.event,
+        "content-state": input.snapshot,
+        "stale-date": nowSec + APNS_LIVE_ACTIVITY_STALE_SEC,
+        "relevance-score": input.snapshot.needsYouCount > 0 ? 100 : 50,
+        ...(input.event === "start"
+          ? {
+              "attributes-type": APNS_LIVE_ACTIVITY_ATTRIBUTES_TYPE,
+              attributes: { schemaVersion: input.snapshot.version },
+            }
+          : {}),
+        ...(input.event === "end" ? { "dismissal-date": nowSec } : {}),
+      },
     },
   }, dependencies)
 }

@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { buildLiveStatusSnapshot, serializeLiveStatusSnapshot } from "@alook/shared"
 import {
   createFcmAccessToken,
   createFcmAccessTokenProvider,
   sendFcmDismissNotification,
+  sendFcmLiveStatusNotification,
   sendFcmNotification,
 } from "./fcm"
 
@@ -596,5 +598,112 @@ describe("FCM HTTP v1 adapter", () => {
       scope: "server",
       issuedAtMs: "1700000000002",
     })
+  })
+
+  it("sends high-priority data-only FCM message_alert when directReply=true (N-1 safe)", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => (
+      Response.json({ name: "projects/test-project/messages/3" })
+    ))
+    const richPayload = {
+      ...payload,
+      route: { ...payload.route, targetKind: "server" as const, serverId: "srv_1", seq: 19 },
+      rich: {
+        senderId: "usr_alice",
+        senderName: "Alice",
+        conversationTitle: payload.title,
+        canDirectReply: true,
+        senderAvatarUrl: "https://alook.ai/api/community/users/usr_alice/avatar?exp=1700000600&sig=abc",
+        mediaThumbUrl: "https://alook.ai/media/edge/v1/c/ch_1/a/att_1/thumb/tok.sig",
+      },
+    }
+
+    await expect(sendFcmNotification({
+      providerToken: "provider-token",
+      accessToken: "access-token",
+      payload: richPayload,
+      directReply: true,
+      config: { projectId: "test-project" },
+    }, fetchMock as typeof fetch)).resolves.toEqual({ outcome: "sent" })
+
+    const [, init] = fetchMock.mock.calls[0]!
+    const body = JSON.parse(String(init?.body)) as { message: Record<string, unknown> }
+    expect(body.message.notification).toBeUndefined()
+    expect(body.message).toEqual({
+      token: "provider-token",
+      data: {
+        kind: "message_alert",
+        title: payload.title,
+        body: payload.body,
+        senderId: "usr_alice",
+        senderName: "Alice",
+        conversationTitle: payload.title,
+        canDirectReply: "true",
+        senderAvatarUrl: richPayload.rich.senderAvatarUrl,
+        mediaThumbUrl: richPayload.rich.mediaThumbUrl,
+        notificationId: payload.route.notificationId,
+        messageId: payload.route.messageId,
+        targetId: payload.route.targetId,
+        viewerUserId: payload.route.viewerUserId,
+        targetKind: "server",
+        serverId: "srv_1",
+        seq: "19",
+      },
+      android: {
+        priority: "high",
+        collapse_key: payload.notificationId,
+      },
+    })
+  })
+
+  it("sends data-only FCM live_status payloads with collapse_key and priority under 4 KiB", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => (
+      Response.json({ name: "projects/test-project/messages/4" })
+    ))
+    const snapshot = buildLiveStatusSnapshot({
+      revision: 12,
+      updatedAtMs: 1_700_000_000_000,
+      liveCount: 2,
+      activeTasksCount: 1,
+      needsYouCount: 1,
+      liveBots: [{ id: "bot_1", name: "Alli" }],
+    })
+
+    await expect(sendFcmLiveStatusNotification({
+      providerToken: "android-token",
+      accessToken: "access-token",
+      snapshot,
+      highPriority: true,
+      config: { projectId: "test-project" },
+    }, fetchMock as typeof fetch)).resolves.toEqual({ outcome: "sent" })
+
+    const [, highInit] = fetchMock.mock.calls[0]!
+    const highBody = JSON.parse(String(highInit?.body)) as { message: Record<string, unknown> }
+    expect(Buffer.byteLength(String(highInit?.body), "utf8")).toBeLessThan(4096)
+    expect(highBody.message.notification).toBeUndefined()
+    expect(highBody.message).toEqual({
+      token: "android-token",
+      data: {
+        kind: "live_status",
+        revision: "12",
+        phase: "active",
+        snapshot: serializeLiveStatusSnapshot(snapshot),
+      },
+      android: {
+        priority: "high",
+        collapse_key: "alook_live_status",
+      },
+    })
+
+    await expect(sendFcmLiveStatusNotification({
+      providerToken: "android-token",
+      accessToken: "access-token",
+      snapshot,
+      highPriority: false,
+      config: { projectId: "test-project" },
+    }, fetchMock as typeof fetch)).resolves.toEqual({ outcome: "sent" })
+    const [, normalInit] = fetchMock.mock.calls[1]!
+    expect(
+      (JSON.parse(String(normalInit?.body)) as { message: { android: { priority: string } } }).message.android.priority,
+    ).toBe("normal")
   })
 })

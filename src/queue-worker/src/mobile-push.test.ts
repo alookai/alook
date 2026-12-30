@@ -20,6 +20,7 @@ vi.mock("@alook/shared", async (importOriginal) => {
 })
 
 import { queries } from "@alook/shared/db"
+import { buildPushNotificationPayload } from "./notification-payload"
 import { createMobilePushBatchContext, processMobilePush } from "./mobile-push"
 import { createPemCredentialFingerprint } from "./providers/token-cache"
 import { createFcmAccessTokenProvider } from "./providers/fcm"
@@ -1217,5 +1218,76 @@ describe("desktop-active mobile push deferral and suppression", () => {
     expect(settled.slice(1, 100).every((r) => r.status === "fulfilled")).toBe(true)
     // u-100..u-104 land in chunk 1 -> must reject
     expect(settled.slice(100).every((r) => r.status === "rejected")).toBe(true)
+  })
+
+  it("gates APNs rich_ios and FCM direct_reply_android flags by device capabilities (N-1 safe)", async () => {
+    const sendApns = vi.fn(async (_input: unknown) => ({ outcome: "sent" as const }))
+    const sendFcm = vi.fn(async (_input: unknown) => ({ outcome: "sent" as const }))
+    const runtimeEnv = {
+      ...env,
+      MEDIA_SIGNING_SECRET: "push-media-signing-secret-32-chars",
+      ALOOK_PUBLIC_URL: "https://alook.ai",
+    } as Env
+
+    const runWithDevice = async (device: queries.communityPushDevice.ActivePushDevice) => {
+      const deps = {
+        ...dependencies(),
+        buildPayload: buildPushNotificationPayload,
+        listDevicesForUsers: vi.fn(async () => new Map([["user-1", [device]]])),
+        getTarget: vi.fn(async () => ({
+          messageId: "message-1",
+          channelId: "channel-1",
+          authorId: "usr_alice",
+          authorName: "Alice#1234",
+          authorAvatarUrl: "/api/community/users/usr_alice/avatar?v=2",
+          canDirectReply: true,
+          content: "Hello",
+          conversationKind: "dm" as const,
+          serverName: null,
+          channelName: null,
+          parentChannelName: null,
+          attachments: [],
+        })),
+        sendApns: sendApns as unknown as NonNullable<Parameters<typeof processMobilePush>[3]>["sendApns"],
+        sendFcm: sendFcm as unknown as NonNullable<Parameters<typeof processMobilePush>[3]>["sendFcm"],
+      }
+      await processMobilePush(
+        {} as never,
+        runtimeEnv,
+        { version: 1, kind: "mobile-push", messageId: "message-1", userId: "user-1" },
+        deps,
+      )
+    }
+
+    // Capable iOS device gets rich: true + signed avatar URL.
+    await runWithDevice({
+      ...defaultDevices[0]!,
+      capabilities: queries.communityPushDevice.PUSH_CAPABILITY_RICH_IOS,
+    })
+    expect(sendApns).toHaveBeenLastCalledWith(expect.objectContaining({
+      rich: true,
+      payload: expect.objectContaining({
+        rich: expect.objectContaining({
+          senderId: "usr_alice",
+          senderName: "Alice",
+          senderAvatarUrl: expect.stringMatching(/^https:\/\/alook\.ai\/api\/community\/users\/usr_alice\/avatar\?v=2&exp=/),
+        }),
+      }),
+    }))
+
+    // Legacy iOS device (capabilities=0) omits rich flag.
+    await runWithDevice({ ...defaultDevices[0]!, capabilities: 0 })
+    expect(sendApns.mock.calls[1]?.[0]).not.toHaveProperty("rich")
+
+    // Capable Android device gets directReply: true.
+    await runWithDevice({
+      ...defaultDevices[1]!,
+      capabilities: queries.communityPushDevice.PUSH_CAPABILITY_DIRECT_REPLY_ANDROID,
+    })
+    expect(sendFcm).toHaveBeenLastCalledWith(expect.objectContaining({ directReply: true }))
+
+    // Legacy Android device (capabilities=0) omits directReply flag.
+    await runWithDevice({ ...defaultDevices[1]!, capabilities: 0 })
+    expect(sendFcm.mock.calls[1]?.[0]).not.toHaveProperty("directReply")
   })
 })

@@ -1,6 +1,10 @@
 import { createLogger, type AlookQueueTask } from "@alook/shared"
 import { dispatchOneUnreadWake, type UnreadWakeBatchContext } from "@alook/shared/wake-dispatch"
 import type { Database } from "@alook/shared/db"
+import {
+  processMobileLiveStatusTask,
+  type MobileLiveStatusBatchContext,
+} from "./mobile-live-status"
 import { processMobilePush, type MobilePushBatchContext } from "./mobile-push"
 import {
   processMobilePushDismiss,
@@ -13,18 +17,21 @@ type TaskHandlerDependencies = {
   dispatchWake: typeof dispatchOneUnreadWake
   processMobilePush: typeof processMobilePush
   processMobilePushDismiss?: typeof processMobilePushDismiss
+  processMobileLiveStatus?: typeof processMobileLiveStatusTask
 }
 
 const defaultDependencies: TaskHandlerDependencies = {
   dispatchWake: dispatchOneUnreadWake,
   processMobilePush,
   processMobilePushDismiss,
+  processMobileLiveStatus: processMobileLiveStatusTask,
 }
 
 type TaskHandlerOptions = {
   waitUntil?: (promise: Promise<unknown>) => void
   mobilePushBatchContext?: MobilePushBatchContext
   mobilePushDismissBatchContext?: MobilePushDismissBatchContext
+  mobileLiveStatusBatchContext?: MobileLiveStatusBatchContext
   botWakeBatchContext?: UnreadWakeBatchContext
 }
 
@@ -92,11 +99,30 @@ export async function executeQueueTask(
   }
 
   if (task.kind === "mobile-live-status") {
-    log.info("mobile_live_status_task_deferred", {
-      kind: task.kind,
-      viewerUserId: task.viewerUserId,
-      revision: task.revision,
-    })
+    const runLiveStatus = dependencies.processMobileLiveStatus ?? processMobileLiveStatusTask
+    try {
+      const result = await runLiveStatus(
+        db,
+        env,
+        task,
+        undefined,
+        options?.mobileLiveStatusBatchContext,
+      )
+      log.info("mobile_live_status_task_complete", {
+        kind: task.kind,
+        viewerUserId: task.viewerUserId,
+        revision: task.revision,
+        ...result,
+      })
+    } catch (error) {
+      log.warn("mobile_live_status_task_failed", {
+        kind: task.kind,
+        viewerUserId: task.viewerUserId,
+        revision: task.revision,
+        errorName: error instanceof Error ? error.name : "unknown",
+      })
+      throw error
+    }
     return
   }
 

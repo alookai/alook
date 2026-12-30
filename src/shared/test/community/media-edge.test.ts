@@ -9,8 +9,10 @@ import {
   matchesHttpIfRangeEtag,
   parseMediaByteRange,
   signMediaEdgeUrl,
+  signPushAvatarUrl,
   signPushMediaEdgeUrl,
   verifyMediaEdgePathname,
+  verifyPushAvatarSignature,
 } from "../../src/community/media-edge"
 
 const SECRET = "test-media-signing-secret-32-bytes-01"
@@ -262,5 +264,96 @@ describe("media-edge shared token, URL, RFC 9110, and R2 fetch", () => {
       r2Key: THUMB_KEY,
       contentType: "image/jpeg",
     }, "short", now)).toBeNull()
+  })
+
+  it("signPushAvatarUrl & verifyPushAvatarSignature enforce 10-min TTL and Hide My Bots safety", () => {
+    const now = 1_700_000_000
+    const signedVersioned = signPushAvatarUrl("/api/community/users/usr_1/avatar?v=3", SECRET, now)
+    expect(signedVersioned).toBeTruthy()
+    const parsedV = new URL(`https://alook.test${signedVersioned!}`)
+    expect(parsedV.pathname).toBe("/api/community/users/usr_1/avatar")
+    expect(verifyPushAvatarSignature({
+      userId: "usr_1",
+      version: parsedV.searchParams.get("v"),
+      exp: parsedV.searchParams.get("exp"),
+      sig: parsedV.searchParams.get("sig"),
+    }, SECRET, now)).toEqual({ ok: true, remainingSec: PUSH_MEDIA_TTL_SEC })
+    expect(verifyPushAvatarSignature({
+      userId: "usr_1",
+      version: parsedV.searchParams.get("v"),
+      exp: parsedV.searchParams.get("exp"),
+      sig: parsedV.searchParams.get("sig"),
+    }, SECRET, now + PUSH_MEDIA_TTL_SEC)).toEqual({ ok: false, reason: "expired" })
+    // Cross-user or tampered version/sig fails closed.
+    expect(verifyPushAvatarSignature({
+      userId: "usr_2",
+      version: parsedV.searchParams.get("v"),
+      exp: parsedV.searchParams.get("exp"),
+      sig: parsedV.searchParams.get("sig"),
+    }, SECRET, now)).toEqual({ ok: false, reason: "invalid" })
+    expect(verifyPushAvatarSignature({
+      userId: "usr_1",
+      version: "4",
+      exp: parsedV.searchParams.get("exp"),
+      sig: parsedV.searchParams.get("sig"),
+    }, SECRET, now)).toEqual({ ok: false, reason: "invalid" })
+
+    const signedUnversioned = signPushAvatarUrl("/api/community/users/bot_hidden/avatar", SECRET, now)
+    expect(signedUnversioned).toBeTruthy()
+    const parsedU = new URL(`https://alook.test${signedUnversioned!}`)
+    expect(parsedU.searchParams.get("v")).toBeNull()
+    expect(verifyPushAvatarSignature({
+      userId: "bot_hidden",
+      version: null,
+      exp: parsedU.searchParams.get("exp"),
+      sig: parsedU.searchParams.get("sig"),
+    }, SECRET, now)).toEqual({ ok: true, remainingSec: PUSH_MEDIA_TTL_SEC })
+
+    // Rejects bot-scoped paths, external URLs, traversal, and missing/short secret.
+    for (const badPath of [
+      null,
+      undefined,
+      "",
+      "/api/community/bots/bot_1/avatar",
+      "/api/community/bots/bot_1/avatar?v=2",
+      "https://evil.example/avatar.png",
+      "/api/community/users/../bots/avatar",
+      "/api/community/users/usr_1/avatar?v=0",
+    ]) {
+      expect(signPushAvatarUrl(badPath, SECRET, now)).toBeNull()
+    }
+    expect(signPushAvatarUrl("/api/community/users/usr_1/avatar", "short", now)).toBeNull()
+    expect(verifyPushAvatarSignature({ userId: "usr_1", exp: "1", sig: "bad" }, "short", now)).toEqual({
+      ok: false,
+      reason: "invalid",
+    })
+    expect(verifyPushAvatarSignature({ userId: "../bad", exp: "1", sig: "a".repeat(43) }, SECRET, now)).toEqual({
+      ok: false,
+      reason: "invalid",
+    })
+    expect(
+      verifyPushAvatarSignature(
+        { userId: "usr_1", version: "0", exp: "1", sig: "a".repeat(43) },
+        SECRET,
+        now,
+      ),
+    ).toEqual({
+      ok: false,
+      reason: "invalid",
+    })
+    expect(verifyPushAvatarSignature({ userId: "usr_1", exp: "notnum", sig: "a".repeat(43) }, SECRET, now)).toEqual({
+      ok: false,
+      reason: "invalid",
+    })
+    expect(
+      verifyPushAvatarSignature(
+        { userId: "usr_1", exp: "999999999999999999999", sig: "a".repeat(43) },
+        SECRET,
+        now,
+      ),
+    ).toEqual({
+      ok: false,
+      reason: "invalid",
+    })
   })
 })

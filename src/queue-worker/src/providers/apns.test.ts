@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { buildLiveStatusSnapshot } from "@alook/shared"
 import {
   createApnsProviderTokenProvider,
   PushProviderError,
   sendApnsDismissNotification,
+  sendApnsLiveActivityNotification,
   sendApnsNotification,
 } from "./apns"
 
@@ -423,6 +425,166 @@ describe("APNs adapter", () => {
       viewerUserId: "user-1",
       scope: "dm",
       issuedAtMs: 1_700_000_000_001,
+    })
+  })
+
+  it("sets mutable-content and sanitized rich metadata only when rich=true (N-1 safe)", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => (
+      new Response(null, { status: 200 })
+    ))
+    const richPayload = {
+      ...payload,
+      rich: {
+        senderId: "usr_alice",
+        senderName: "Alice",
+        conversationTitle: payload.title,
+        canDirectReply: true,
+        senderAvatarUrl: "https://alook.ai/api/community/users/usr_alice/avatar?exp=1700000600&sig=abc",
+        mediaThumbUrl: "https://alook.ai/media/edge/v1/c/ch_1/a/att_1/thumb/tok.sig",
+      },
+    }
+
+    await expect(sendApnsNotification({ ...input("production"), payload: richPayload, rich: true }, {
+      fetch: fetchMock as typeof fetch,
+      getProviderToken: vi.fn(async () => "signed-token"),
+    })).resolves.toEqual({ outcome: "sent" })
+
+    const [, richInit] = fetchMock.mock.calls[0]!
+    expect(JSON.parse(String(richInit?.body))).toEqual({
+      aps: {
+        alert: { title: payload.title, body: payload.body },
+        sound: "default",
+        "thread-id": "channel-1",
+        "mutable-content": 1,
+      },
+      ...payload.route,
+      senderId: "usr_alice",
+      senderName: "Alice",
+      senderAvatarUrl: richPayload.rich.senderAvatarUrl,
+      mediaThumbUrl: richPayload.rich.mediaThumbUrl,
+    })
+
+    // Legacy device (rich omitted) never includes mutable-content or rich fields.
+    await expect(sendApnsNotification({ ...input("production"), payload: richPayload }, {
+      fetch: fetchMock as typeof fetch,
+      getProviderToken: vi.fn(async () => "signed-token"),
+    })).resolves.toEqual({ outcome: "sent" })
+    const [, legacyInit] = fetchMock.mock.calls[1]!
+    const legacyBody = JSON.parse(String(legacyInit?.body)) as { aps: Record<string, unknown>; senderName?: unknown }
+    expect(legacyBody.aps["mutable-content"]).toBeUndefined()
+    expect(legacyBody.senderName).toBeUndefined()
+  })
+
+  it("sends APNs Live Activity start, update, and end pushes with required headers and fields", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => (
+      new Response(null, { status: 200 })
+    ))
+    const deps = {
+      fetch: fetchMock as typeof fetch,
+      getProviderToken: vi.fn(async () => "signed-token"),
+    }
+    const activeSnapshot = buildLiveStatusSnapshot({
+      revision: 5,
+      updatedAtMs: 1_700_000_000_000,
+      liveCount: 2,
+      activeTasksCount: 1,
+      needsYouCount: 1,
+      liveBots: [{ id: "bot_1", name: "Alli" }],
+      items: [{
+        kind: "needs_you",
+        title: "Approve deploy",
+        subtitle: "",
+        deepLink: "/c/channels/srv_1/ch_1?seq=42",
+        accent: "amber",
+        updatedAtMs: 1_700_000_000_000,
+      }],
+    })
+
+    await expect(sendApnsLiveActivityNotification({
+      providerToken: "la-start-token",
+      providerEnvironment: "production",
+      event: "start",
+      priority: "10",
+      snapshot: activeSnapshot,
+      nowSec: 1_700_000_000,
+      config: input().config,
+    }, deps)).resolves.toEqual({ outcome: "sent" })
+
+    const [, startInit] = fetchMock.mock.calls[0]!
+    expect(startInit?.headers).toMatchObject({
+      "apns-push-type": "liveactivity",
+      "apns-topic": "app.test.push-type.liveactivity",
+      "apns-priority": "10",
+    })
+    expect(JSON.parse(String(startInit?.body))).toEqual({
+      aps: {
+        timestamp: 1_700_000_000,
+        event: "start",
+        "attributes-type": "AlookLiveStatusAttributes",
+        attributes: { schemaVersion: 1 },
+        "content-state": activeSnapshot,
+        "stale-date": 1_700_001_800,
+        "relevance-score": 100,
+      },
+    })
+
+    const routineSnapshot = buildLiveStatusSnapshot({
+      revision: 6,
+      updatedAtMs: 1_700_000_010_000,
+      liveCount: 1,
+      activeTasksCount: 0,
+      needsYouCount: 0,
+    })
+    await expect(sendApnsLiveActivityNotification({
+      providerToken: "la-push-token",
+      providerEnvironment: "sandbox",
+      event: "update",
+      priority: "5",
+      snapshot: routineSnapshot,
+      nowSec: 1_700_000_010,
+      config: input().config,
+    }, deps)).resolves.toEqual({ outcome: "sent" })
+    const [, updateInit] = fetchMock.mock.calls[1]!
+    expect(updateInit?.headers).toMatchObject({
+      "apns-push-type": "liveactivity",
+      "apns-priority": "5",
+    })
+    expect(JSON.parse(String(updateInit?.body))).toEqual({
+      aps: {
+        timestamp: 1_700_000_010,
+        event: "update",
+        "content-state": routineSnapshot,
+        "stale-date": 1_700_001_810,
+        "relevance-score": 50,
+      },
+    })
+
+    const endedSnapshot = buildLiveStatusSnapshot({
+      revision: 7,
+      updatedAtMs: 1_700_000_020_000,
+      liveCount: 0,
+      activeTasksCount: 0,
+      needsYouCount: 0,
+    })
+    await expect(sendApnsLiveActivityNotification({
+      providerToken: "la-push-token",
+      providerEnvironment: "production",
+      event: "end",
+      priority: "10",
+      snapshot: endedSnapshot,
+      nowSec: 1_700_000_020,
+      config: input().config,
+    }, deps)).resolves.toEqual({ outcome: "sent" })
+    const [, endInit] = fetchMock.mock.calls[2]!
+    expect(JSON.parse(String(endInit?.body))).toEqual({
+      aps: {
+        timestamp: 1_700_000_020,
+        event: "end",
+        "content-state": endedSnapshot,
+        "stale-date": 1_700_001_820,
+        "relevance-score": 50,
+        "dismissal-date": 1_700_000_020,
+      },
     })
   })
 })

@@ -1,7 +1,21 @@
-import { buildCommunityNotificationCopy, type MobilePushDismissScope } from "@alook/shared"
+import {
+  buildCommunityNotificationCopy,
+  sanitizeLiveStatusText,
+  type MobilePushDismissScope,
+} from "@alook/shared"
+import { signPushAvatarUrl, signPushMediaEdgeUrl } from "@alook/shared/media-edge"
 import type { queries } from "@alook/shared/db"
 
 type PushNotificationTargetKind = "dm" | "server"
+
+interface PushNotificationRichMetadata {
+  senderId?: string
+  senderName: string
+  conversationTitle: string
+  canDirectReply: boolean
+  senderAvatarUrl?: string
+  mediaThumbUrl?: string
+}
 
 export interface PushNotificationPayload {
   notificationId: string
@@ -16,6 +30,14 @@ export interface PushNotificationPayload {
     serverId?: string
     seq?: number
   }
+  rich?: PushNotificationRichMetadata
+}
+
+export interface BuildPushNotificationPayloadOptions {
+  mediaSigningSecret?: string
+  publicUrl?: string
+  hidePreview?: boolean
+  nowSec?: number
 }
 
 export interface PushDismissPayload {
@@ -93,10 +115,31 @@ export function buildPushNotificationCopy(
   })
 }
 
+function resolvePublicMediaUrl(
+  signedPath: string | null,
+  publicUrl: string | undefined,
+): string | undefined {
+  if (!signedPath) return undefined
+  const trimmed = publicUrl?.trim()
+  if (!trimmed) return signedPath
+  try {
+    const parsed = new URL(trimmed)
+    const isSafeHttp =
+      parsed.protocol === "https:"
+      || (parsed.protocol === "http:"
+        && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1"))
+    if (!isSafeHttp) return signedPath
+    return `${parsed.origin}${signedPath}`
+  } catch {
+    return signedPath
+  }
+}
+
 export async function buildPushNotificationPayload(
   target: queries.communityNotificationTarget.PushNotificationTarget,
   userId: string,
   precomputedCopy?: PushNotificationCopy,
+  options?: BuildPushNotificationPayloadOptions,
 ): Promise<PushNotificationPayload> {
   const notificationId = await deriveNotificationId({
     messageId: target.messageId,
@@ -113,6 +156,29 @@ export async function buildPushNotificationPayload(
       || target.conversationKind === "group_dm_thread"
     )
   const targetKind: PushNotificationTargetKind = isDmConversation ? "dm" : "server"
+  const senderName = sanitizeLiveStatusText(target.authorName, 64) || "Alook"
+  const canSignMedia = !options?.hidePreview && Boolean(options?.mediaSigningSecret?.trim())
+  const nowSec = options?.nowSec
+  const signedAvatarPath = canSignMedia
+    ? signPushAvatarUrl(target.authorAvatarUrl, options?.mediaSigningSecret, nowSec)
+    : null
+  const signedMediaThumbPath =
+    canSignMedia && target.firstMediaThumb
+      ? signPushMediaEdgeUrl(
+          {
+            channelId: target.channelId,
+            attachmentId: target.firstMediaThumb.attachmentId,
+            kind: target.firstMediaThumb.kind,
+            r2Key: target.firstMediaThumb.r2Key,
+            contentType: target.firstMediaThumb.contentType,
+            size: target.firstMediaThumb.sizeBytes,
+          },
+          options?.mediaSigningSecret,
+          nowSec,
+        )
+      : null
+  const senderAvatarUrl = resolvePublicMediaUrl(signedAvatarPath, options?.publicUrl)
+  const mediaThumbUrl = resolvePublicMediaUrl(signedMediaThumbPath, options?.publicUrl)
 
   return {
     notificationId,
@@ -124,7 +190,17 @@ export async function buildPushNotificationPayload(
       targetKind,
       viewerUserId: userId,
       ...(target.serverId ? { serverId: target.serverId } : {}),
-      ...(typeof target.seq === "number" && Number.isSafeInteger(target.seq) && target.seq > 0 ? { seq: target.seq } : {}),
+      ...(typeof target.seq === "number" && Number.isSafeInteger(target.seq) && target.seq > 0
+        ? { seq: target.seq }
+        : {}),
+    },
+    rich: {
+      ...(target.authorId ? { senderId: target.authorId } : {}),
+      senderName,
+      conversationTitle: copy.title,
+      canDirectReply: Boolean(target.canDirectReply),
+      ...(senderAvatarUrl ? { senderAvatarUrl } : {}),
+      ...(mediaThumbUrl ? { mediaThumbUrl } : {}),
     },
   }
 }
