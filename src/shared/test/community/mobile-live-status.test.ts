@@ -145,11 +145,11 @@ describe("mobile live status projection contract", () => {
     }
   });
 
-  it("bounds liveBots to 3 deduplicated Hide-My-Bots-safe entries for avatar stacks and +N overflow", () => {
+  it("bounds liveBots to 4 deduplicated Hide-My-Bots-safe entries for avatar stacks and +N overflow", () => {
     const built = buildLiveStatusSnapshot({
       revision: 5,
       updatedAtMs: 1_700_000_000_300,
-      liveCount: 5,
+      liveCount: 6,
       activeTasksCount: 0,
       needsYouCount: 0,
       liveBots: [
@@ -157,7 +157,8 @@ describe("mobile live status projection contract", () => {
         sampleBot({ id: "bot_1", name: "Duplicate", avatarUrl: "/api/community/users/bot_1/avatar?v=4" }),
         sampleBot({ id: "bot_2", name: "Cecilia#9876", avatarUrl: "/api/community/bots/bot_2/avatar" }),
         sampleBot({ id: "bot_3", name: "Milo", avatarUrl: undefined }),
-        sampleBot({ id: "bot_4", name: "Overflow" }),
+        sampleBot({ id: "bot_4", name: "Nova", avatarUrl: "/api/community/users/bot_4/avatar?v=2" }),
+        sampleBot({ id: "bot_5", name: "Overflow" }),
         sampleBot({ id: "bad/id", name: "Invalid" }),
       ],
       items: [
@@ -171,14 +172,15 @@ describe("mobile live status projection contract", () => {
       ],
     });
 
-    expect(built.liveCount).toBe(5);
+    expect(built.liveCount).toBe(6);
     expect(built.liveBots).toHaveLength(LIVE_STATUS_MAX_LIVE_BOTS);
-    expect(built.liveCount - built.liveBots.length).toBe(2); // +2 overflow badge
+    expect(built.liveCount - built.liveBots.length).toBe(2);
     expect(built.liveBots).toEqual([
       { id: "bot_1", name: "Alli", avatarUrl: "/api/community/users/bot_1/avatar?v=3" },
       // Bot-scoped avatar URL stripped fail-closed to protect Hide My Bots
       { id: "bot_2", name: "Cecilia" },
       { id: "bot_3", name: "Milo" },
+      { id: "bot_4", name: "Nova", avatarUrl: "/api/community/users/bot_4/avatar?v=2" },
     ]);
     expect(parseLiveStatusSnapshot(serializeLiveStatusSnapshot(built))).toEqual(built);
 
@@ -303,7 +305,7 @@ describe("mobile live status projection contract", () => {
     ).toBeNull();
   });
 
-  it("enforces the 1.5 KiB byte budget even with max multibyte CJK/emoji strings and 3 liveBots", () => {
+  it("enforces the 1.5 KiB byte budget even with max multibyte CJK/emoji strings and 4 liveBots", () => {
     const heavy = buildLiveStatusSnapshot({
       revision: 9,
       updatedAtMs: 1_700_000_000_999,
@@ -325,6 +327,11 @@ describe("mobile live status projection contract", () => {
           id: "d".repeat(120),
           name: "⚡".repeat(32),
           avatarUrl: `/api/community/users/${"d".repeat(120)}/avatar?v=99`,
+        }),
+        sampleBot({
+          id: "e".repeat(120),
+          name: "✨".repeat(32),
+          avatarUrl: `/api/community/users/${"e".repeat(120)}/avatar?v=99`,
         }),
       ],
       items: [
@@ -407,12 +414,13 @@ describe("mobile live status projection contract", () => {
       { ...valid, liveCount: 1, liveBots: [sampleBot({ id: "b1" }), sampleBot({ id: "b2" })] },
       {
         ...valid,
-        liveCount: 4,
+        liveCount: 5,
         liveBots: [
           sampleBot({ id: "b1" }),
           sampleBot({ id: "b2" }),
           sampleBot({ id: "b3" }),
           sampleBot({ id: "b4" }),
+          sampleBot({ id: "b5" }),
         ],
       },
       { ...valid, liveCount: 2, liveBots: [sampleBot({ id: "b1" }), sampleBot({ id: "b1" })] },

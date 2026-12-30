@@ -1,7 +1,7 @@
 export const LIVE_STATUS_SCHEMA_VERSION = 1 as const;
 export const LIVE_STATUS_MAX_BYTES = 1536;
 export const LIVE_STATUS_MAX_ITEMS = 2;
-export const LIVE_STATUS_MAX_LIVE_BOTS = 3;
+export const LIVE_STATUS_MAX_LIVE_BOTS = 4;
 export const LIVE_STATUS_MAX_BOT_NAME_CHARS = 32;
 export const LIVE_STATUS_MAX_TITLE_CHARS = 48;
 export const LIVE_STATUS_MAX_SUBTITLE_CHARS = 36;
