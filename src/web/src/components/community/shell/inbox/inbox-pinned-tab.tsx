@@ -7,7 +7,7 @@ import {
   community_shell_inbox_no_pinned_chats_desc,
 } from "#paraglide/messages/community_shell_inbox_no_pinned_chats_desc"
 import { community_shell_inbox_pinned_load_error } from "#paraglide/messages/community_shell_inbox_pinned_load_error"
-import { community_shell_pinned } from "#paraglide/messages/community_shell_pinned"
+import { common_label_pinned } from "#paraglide/messages/common_label_pinned"
 import { community_shell_unread } from "#paraglide/messages/community_shell_unread"
 import { PinOff } from "lucide-react"
 import { AlertCircle, type Inbox, LoaderCircle, Pin } from "@/components/icons/lucide"
@@ -153,7 +153,7 @@ function InboxPinnedSkeleton() {
           <div className="flex min-w-0 items-center gap-2">
             <Pin aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="truncate text-sm font-semibold leading-snug tracking-tight text-foreground">
-              {community_shell_pinned()}
+              {common_label_pinned()}
             </span>
           </div>
           <Skeleton className="h-3 w-12 rounded" />
@@ -240,7 +240,7 @@ export function InboxPinnedTab({
               <div className="flex min-w-0 items-center gap-2">
                 <Pin aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="truncate text-sm font-semibold leading-snug tracking-tight text-foreground">
-                  {community_shell_pinned()}
+                  {common_label_pinned()}
                 </span>
               </div>
               <span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground">
