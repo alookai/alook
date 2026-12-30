@@ -37,6 +37,7 @@ vi.mock("next/navigation", () => ({
 }))
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: mocks.userId }),
+  useOptionalCurrentUserId: () => mocks.userId,
 }))
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false, useBreakpoint: () => mocks.breakpoint }))
 vi.mock("./rail/use-shell-rail-controller", () => ({

@@ -318,6 +318,7 @@ export function InboxMarkedTab({
           icon={Bookmark}
           label={community_shell_inbox_no_marked_messages()}
           description={community_shell_inbox_no_marked_messages_desc()}
+          telemetryVariant="marked_empty"
         />
       )}
       {marked.length > 0 && (

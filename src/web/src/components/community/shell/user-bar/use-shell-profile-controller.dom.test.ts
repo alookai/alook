@@ -74,6 +74,7 @@ vi.mock("@/lib/api/client", () => ({
 }))
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => mocks.currentUser,
+  useOptionalCurrentUserId: () => mocks.currentUser.id,
 }))
 vi.mock("@/stores/community", async (importOriginal) => ({ ...await importOriginal<typeof import("@/stores/community")>(),
   useCommunityStore: Object.assign(vi.fn(), {

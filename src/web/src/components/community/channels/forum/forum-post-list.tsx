@@ -21,6 +21,10 @@ import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from
 import { VirtualRows } from "../../messages/list/virtual-cursor-list"
 import { useInitialPositionTransition } from "../../messages/list/initial-position-transition"
 import { useConversationActivity } from "@/contexts/view-activity"
+import {
+  trackEmptyStateCtaClick,
+  useTrackEmptyStateShown,
+} from "@/hooks/community/use-empty-state-telemetry"
 import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { useSuppressHydratedSkeleton } from "@/hooks/use-pending-skeleton-host"
 
@@ -208,6 +212,8 @@ function ForumPostListOwner({ posts, loading, tag, hasSearchQuery = false, readO
   const readPositionReady = active && (!posts.length ? !loading : positionReady)
   const hasActiveTag = Boolean(tag && tag !== "All")
   const hasActiveFilter = hasActiveTag || hasSearchQuery
+  const forumEmptyVariant = hasSearchQuery ? "search_empty" : hasActiveTag ? "tag_empty" : "empty"
+  useTrackEmptyStateShown("forum", forumEmptyVariant, !loading && posts.length === 0)
   const emptyLabel = hasSearchQuery
     ? "No matching posts"
     : hasActiveTag
@@ -219,7 +225,16 @@ function ForumPostListOwner({ posts, loading, tag, hasSearchQuery = false, readO
       ? "Posts shared here will appear in this list."
       : "Start a topic to kick off the conversation."
   const emptyAction = hasActiveFilter && onResetFilter ? (
-    <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-9" onClick={onResetFilter}>
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="min-h-11 sm:min-h-9"
+      onClick={() => {
+        trackEmptyStateCtaClick("forum", forumEmptyVariant, "reset_filter")
+        onResetFilter()
+      }}
+    >
       {community_channels_forum_reset_filter()}
     </Button>
   ) : undefined

@@ -173,7 +173,10 @@ vi.mock("@/hooks/community/mutations", () => ({
     return { mutateAsync: mocks.createDm }
   },
 }))
-vi.mock("@/contexts/community/current-user", () => ({ useCurrentUser: () => ({ id: "viewer", name: "Viewer", avatar: "V" }) }))
+vi.mock("@/contexts/community/current-user", () => ({
+  useCurrentUser: () => ({ id: "viewer", name: "Viewer", avatar: "V" }),
+  useOptionalCurrentUserId: () => "viewer",
+}))
 vi.mock("@/hooks/community/use-dm-message-sender", () => ({ useDmMessageSender: () => ({ accept: mocks.acceptDm }) }))
 vi.mock("sonner", () => ({
   toast: { success: mocks.toastSuccess, error: mocks.toastError },
@@ -1429,6 +1432,54 @@ describe("useBotListController", () => {
     expect(captured.current?.billingOpen).toBe(true)
     expect(captured.current?.createOpen).toBe(false)
     cappedView.unmount()
+  })
+
+  it("derives needsAgent fail-closed and opens AgentInstallDialog with the chosen agent id", async () => {
+    mocks.target = null
+    mocks.bots = []
+    mocks.machines = [
+      { id: "mac1", displayName: "My Mac", hostname: "mac", status: "online", availableRuntimes: [] },
+    ]
+    const captured: { current: BotListController | null } = { current: null }
+    function Harness() {
+      const state = useBotListController()
+      React.useLayoutEffect(() => { captured.current = state })
+      return renderBotListView({}, state)
+    }
+
+    const view = rtlRender(React.createElement(Harness))
+    expect(captured.current?.needsAgent).toBe(true)
+    act(() => { captured.current?.openInstallAgent?.("claude") })
+    expect(captured.current?.installAgentOpen).toBe(true)
+    expect(captured.current?.installAgentId).toBe("claude")
+    await act(async () => {
+      await captured.current?.refreshMachinesForInstall?.()
+    })
+    view.unmount()
+
+    mocks.machines = [
+      { id: "mac1", displayName: "My Mac", hostname: "mac", status: "online", availableRuntimes: undefined },
+    ]
+    const unhydratedView = rtlRender(React.createElement(Harness))
+    expect(captured.current?.needsAgent).toBe(false)
+    unhydratedView.unmount()
+
+    mocks.machines = [
+      { id: "mac1", displayName: "My Mac", hostname: "mac", status: "offline", availableRuntimes: [] },
+    ]
+    const offlineView = rtlRender(React.createElement(Harness))
+    expect(captured.current?.needsAgent).toBe(false)
+    offlineView.unmount()
+
+    mocks.bots = [{ ...bot("b1", "mac1"), presence: "offline" }]
+    const filterView = rtlRender(React.createElement(Harness))
+    act(() => { captured.current?.setStatusFilter?.("online") })
+    expect(captured.current?.statusFilter).toBe("online")
+    mocks.bots = [{ ...bot("b1", "mac1"), presence: "online" }]
+    filterView.rerender(React.createElement(Harness))
+    act(() => { captured.current?.setStatusFilter?.("offline") })
+    expect(captured.current?.statusFilter).toBe("offline")
+    filterView.unmount()
   })
 
 })

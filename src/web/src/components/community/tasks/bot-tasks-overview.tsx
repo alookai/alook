@@ -18,6 +18,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useOptionalCurrentUserId } from "@/contexts/community/current-user"
 import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
+import {
+  useTrackEmptyStateShown,
+  type EmptyStateVariantMap,
+} from "@/hooks/community/use-empty-state-telemetry"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { useCanonicalServersById } from "@/lib/community-db/projections"
 import { formatRelativeTime } from "@/lib/community/format-time"
@@ -297,6 +301,13 @@ export function BotTasksOverview({
     setSelectedTab("needs_you")
   }
   const activeTab: OverviewTabKey = openCount > 0 ? selectedTab : "needs_you"
+  const tasksEmptyVariant: EmptyStateVariantMap["tasks"] | null =
+    openCount === 0
+      ? "all_empty"
+      : buckets[activeTab].length === 0
+        ? (`tab_${activeTab}` as const)
+        : null
+  useTrackEmptyStateShown("tasks", tasksEmptyVariant, !isPreview && tasksEmptyVariant !== null)
 
   const handleTabChange = (nextValue: unknown) => {
     if (!isOverviewTabKey(nextValue) || nextValue === activeTab) return

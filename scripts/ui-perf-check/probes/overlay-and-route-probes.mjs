@@ -912,11 +912,21 @@ export async function runHomeModuleRoutesProbe({
   }
 
   const ts = '2026-01-01T00:00:00.000Z'
+  const healthyRuntime = { id: 'claude', status: 'healthy' }
   const fallbackMachine = {
     id: 'perf-roles-machine', hostname: 'perf-roles-host', displayName: 'Perf Roles Host',
     platform: 'darwin', arch: 'arm64', osRelease: '24.0', daemonVersion: CURRENT_DAEMON_VERSION,
-    lastSeenAt: null, status: 'online', availableRuntimes: [], createdAt: ts, updatedAt: ts,
+    lastSeenAt: null, status: 'online', availableRuntimes: [healthyRuntime], createdAt: ts, updatedAt: ts,
   }
+  const hasHealthyOnlineMachine = (list) => list.some(
+    (m) => m?.status === 'online'
+      && Array.isArray(m.availableRuntimes)
+      && m.availableRuntimes.some((rt) => (
+        typeof rt === 'string'
+          ? (rt !== 'codex' && rt !== 'antigravity')
+          : (rt?.status !== 'unhealthy' && rt?.id !== 'codex' && rt?.id !== 'antigravity')
+      )),
+  )
   const isEmptyBotsOverrideUrl = (url) =>
     url.pathname === '/api/community/bots' || url.pathname === '/api/community/machines'
   const emptyBotsHandler = async (route) => {
@@ -926,7 +936,14 @@ export async function runHomeModuleRoutesProbe({
     const body = await response.json()
     const pathname = new URL(route.request().url()).pathname
     if (pathname === '/api/community/bots') return route.fulfill({ response, json: { ...body, bots: [] } })
-    const machines = Array.isArray(body?.machines) && body.machines.length > 0 ? body.machines : [fallbackMachine]
+    const rawMachines = Array.isArray(body?.machines) && body.machines.length > 0
+      ? body.machines
+      : [fallbackMachine]
+    const machines = hasHealthyOnlineMachine(rawMachines)
+      ? rawMachines
+      : rawMachines.map((m, i) => (
+          i === 0 ? { ...m, status: 'online', availableRuntimes: [healthyRuntime] } : m
+        ))
     return route.fulfill({ response, json: { ...body, machines } })
   }
   const routed = typeof page.route === 'function'

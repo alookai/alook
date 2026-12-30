@@ -36,6 +36,7 @@ const refState = { persistent: false, reset() { this.persistent = false } }
 
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: "viewer-1", name: "Viewer", avatar: "V" }),
+  useOptionalCurrentUserId: () => "viewer-1",
 }))
 
 vi.mock("./read-coordinator", async () => ({

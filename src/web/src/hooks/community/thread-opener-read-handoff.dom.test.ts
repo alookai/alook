@@ -30,6 +30,7 @@ vi.mock("next/navigation", () => ({
 }))
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: "viewer" }),
+  useOptionalCurrentUserId: () => "viewer",
 }))
 vi.mock("./read-coordinator", () => ({
   registerReadSurface: (...args: unknown[]) => mocks.register(...args),

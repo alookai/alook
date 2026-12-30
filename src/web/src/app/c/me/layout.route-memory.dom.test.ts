@@ -38,6 +38,7 @@ vi.mock("next/navigation", () => ({
 }))
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: "viewer-1" }),
+  useOptionalCurrentUserId: () => "viewer-1",
 }))
 vi.mock("@/components/community/shell/shell-frame", () => ({
   ShellFrame: ({

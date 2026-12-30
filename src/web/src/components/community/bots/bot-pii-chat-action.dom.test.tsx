@@ -3,7 +3,10 @@ import { fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { BotPiiChatAction } from "./bot-pii-chat-action"
 
 const mocks = vi.hoisted(() => ({ create: vi.fn(), accept: vi.fn(), push: vi.fn(), toast: vi.fn(), assert: vi.fn(), cancel: vi.fn() }))
-vi.mock("@/contexts/community/current-user", () => ({ useCurrentUser: () => ({ id: "owner", name: "Owner", avatar: null }) }))
+vi.mock("@/contexts/community/current-user", () => ({
+  useCurrentUser: () => ({ id: "owner", name: "Owner", avatar: null }),
+  useOptionalCurrentUserId: () => "owner",
+}))
 vi.mock("@/contexts/community/module-route", () => ({ useCommunityRouter: () => ({ push: mocks.push }) }))
 vi.mock("@/hooks/community/mutations", () => ({ useCreateOrGetDm: () => ({ mutateAsync: mocks.create }) }))
 vi.mock("@/hooks/community/use-dm-message-sender", () => ({ useDmMessageSender: () => ({ accept: mocks.accept }) }))

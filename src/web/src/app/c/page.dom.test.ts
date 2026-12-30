@@ -13,6 +13,7 @@ vi.mock("next/navigation", () => ({
 }))
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: mocks.userId }),
+  useOptionalCurrentUserId: () => mocks.userId,
 }))
 vi.mock("@/components/community/shell/community-pending-frame", () => ({
   CommunityPendingFrame: (props: Record<string, unknown>) => (

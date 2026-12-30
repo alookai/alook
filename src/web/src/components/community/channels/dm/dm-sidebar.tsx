@@ -27,6 +27,10 @@ import { consumeVoluntaryGroupDmExit, markVoluntaryGroupDmExit } from "@/hooks/c
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { useLatestRef } from "@/hooks/use-latest-ref"
 import {
+  trackEmptyStateCtaClick,
+  useTrackEmptyStateShown,
+} from "@/hooks/community/use-empty-state-telemetry"
+import {
   exitDeletedBotChatTarget,
   normalizeSidechatTopic,
   resolveBotClonePurpose,
@@ -492,6 +496,7 @@ export const DmSidebar = memo(function DmSidebar({
     onPickDm(id)
   }, [onPickDm])
   useSkeletonRevealMotion({ ref: listContentRef, loading: Boolean(loading && dms.length === 0) })
+  useTrackEmptyStateShown("dm_sidebar", "empty", !loadError && !loading && dms.length === 0)
   const isFriendsActive = friendsActive ?? (activeDm === null && !machinesActive && !botsActive && !privacyActive && !scheduleActive)
   const requestCount = compactRequestCount(friendRequestCount)
   const shortcuts: Array<{
@@ -660,7 +665,13 @@ export const DmSidebar = memo(function DmSidebar({
                         size="sm"
                         data-testid={tid.dmEmptyStartBot}
                         className="h-11 px-3 sm:h-8"
-                        onClick={botsActive ? (onNewBot ?? onShowBots) : (onShowBots ?? onNewBot)}
+                        onClick={() => {
+                          trackEmptyStateCtaClick("dm_sidebar", "empty", "setup_bot")
+                          const handler = botsActive
+                            ? (onNewBot ?? onShowBots)
+                            : (onShowBots ?? onNewBot)
+                          handler?.()
+                        }}
                       >
                         <Bot aria-hidden="true" className="size-3.5" />
                         Set up a bot
@@ -673,7 +684,10 @@ export const DmSidebar = memo(function DmSidebar({
                         size="sm"
                         data-testid={tid.dmEmptyAddFriend}
                         className="h-11 px-3 sm:h-8"
-                        onClick={onNewFriend}
+                        onClick={() => {
+                          trackEmptyStateCtaClick("dm_sidebar", "empty", "add_friend")
+                          onNewFriend()
+                        }}
                       >
                         <UserPlus aria-hidden="true" className="size-3.5" />
                         Add a friend

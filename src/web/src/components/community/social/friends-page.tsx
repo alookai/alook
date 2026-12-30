@@ -72,6 +72,10 @@ import { actionableIncomingRequests, compactRequestCount } from "@/lib/community
 import { useFriendRequestActionState } from "@/hooks/community/use-friend-request-action-state"
 import { useDebouncedValue } from "@/hooks/use-debounced-value"
 import {
+  trackEmptyStateCtaClick,
+  useTrackEmptyStateShown,
+} from "@/hooks/community/use-empty-state-telemetry"
+import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
   measureCommunityVirtualizerElement,
   observeCommunityVirtualizerRect,
@@ -307,6 +311,17 @@ export function FriendsPage({
       || (f.discriminator ? `#${f.discriminator}`.includes(q) : false)
     )
   }, [friends, debouncedFilter, presenceFilter])
+
+  const friendsEmptyVariant = debouncedFilter.trim()
+    ? "search_empty"
+    : presenceFilter === "online"
+      ? "online_empty"
+      : "empty"
+  useTrackEmptyStateShown(
+    "friends",
+    friendsEmptyVariant,
+    (activeTab ?? "all") === "all" && !loading && filteredFriends.length === 0,
+  )
 
   const contextFriendRef = useRef<Friend | null>(null)
   const [contextFriend, setContextFriend] = useState<Friend | null>(null)
@@ -599,19 +614,46 @@ export function FriendsPage({
                 : undefined}
               emptyAction={debouncedFilter.trim()
                 ? (
-                  <Button type="button" variant="outline" size="sm" className="h-11 px-4 sm:h-9" onClick={() => setFilter("")}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-11 px-4 sm:h-9"
+                    onClick={() => {
+                      trackEmptyStateCtaClick("friends", "search_empty", "clear_search")
+                      setFilter("")
+                    }}
+                  >
                     Clear search
                   </Button>
                 )
                 : presenceFilter === "online"
                   ? (
-                    <Button type="button" variant="outline" size="sm" className="h-11 px-4 sm:h-9" onClick={() => setPresenceFilter("all")}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-11 px-4 sm:h-9"
+                      onClick={() => {
+                        trackEmptyStateCtaClick("friends", "online_empty", "show_all_friends")
+                        setPresenceFilter("all")
+                      }}
+                    >
                       Show all friends
                     </Button>
                   )
                   : onActiveTabChange
                     ? (
-                      <Button type="button" size="sm" className="h-11 px-4 sm:h-9" data-testid={tid.friendsEmptyAdd} onClick={() => onActiveTabChange("new")}>
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="h-11 px-4 sm:h-9"
+                        data-testid={tid.friendsEmptyAdd}
+                        onClick={() => {
+                          trackEmptyStateCtaClick("friends", "empty", "add_friend")
+                          onActiveTabChange("new")
+                        }}
+                      >
                         <UserPlus aria-hidden="true" className="size-4" />
                         Add a friend
                       </Button>

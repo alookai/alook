@@ -22,6 +22,7 @@ import type { NotifLevel } from "@alook/shared"
 import type { ChannelNotifLevel } from "@/components/community/channels/channel-header"
 import type { MessageHeaderTitleState } from "./message-header"
 import { ConversationSurface } from "./conversation-surface"
+import type { MessageListProps } from "@/components/community/messages/list/message-list"
 import { buildMessageListProps } from "./build-message-list-props"
 import { ChannelReadOnlyBanner, ChannelReadOnlyWriterNotice } from "./channel-read-only"
 
@@ -176,6 +177,7 @@ export function ChannelMessageSurfaceShell({
   resolveUserName,
   header,
   hero,
+  emptyStateTelemetry,
   composerAccessoryEnd,
   composerPlaceholder,
   autoFocusComposer,
@@ -203,6 +205,7 @@ export function ChannelMessageSurfaceShell({
   onOpenPanelThread: (threadId: string) => void
   header: ReactNode
   hero?: ReactNode
+  emptyStateTelemetry?: MessageListProps["emptyStateTelemetry"]
   composerAccessoryEnd?: ReactNode
   composerPlaceholder?: string
   autoFocusComposer: boolean
@@ -285,6 +288,7 @@ export function ChannelMessageSurfaceShell({
               messageListProps={{
                 ...buildMessageListProps(activeFeed),
                 hero,
+                emptyStateTelemetry,
                 hasFloatingTopBar: serverId !== null && pinned.length > 0,
                 onOpenContextId: controller.openContextId,
                 onOpenContextSeq: controller.openContextSeq,

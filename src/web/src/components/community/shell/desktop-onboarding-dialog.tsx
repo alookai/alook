@@ -3,6 +3,8 @@
 import { useCallback, useId, useState } from "react"
 import { isDesktop, isTauri } from "@alook/shared"
 import { common_action_back } from "#paraglide/messages/common_action_back"
+import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
+import { community_machines_install_agent_aria } from "#paraglide/messages/community_machines_install_agent_aria"
 import {
   community_onboarding_no_agents_detected_failed_many,
 } from "#paraglide/messages/community_onboarding_no_agents_detected_failed_many"
@@ -86,6 +88,7 @@ import { useTransientState } from "@/hooks/use-transient-state"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import {
+  extractFailedDetectedDesktopAgents,
   isDesktopOnboardingCompleted,
   trackDesktopOnboardingEvent,
   useDesktopOnboardingCompleted,
@@ -93,6 +96,15 @@ import {
   type DesktopOnboardingConnectStage,
   type DesktopOnboardingViewState,
 } from "@/lib/community/desktop-onboarding"
+import {
+  firstOnlineMachineWithoutHealthyRuntime,
+  hasHealthyRuntime,
+  type MachineSummary,
+} from "@/lib/community/bots/machines"
+import {
+  isLocalBridgeReprobeUnsupported,
+  reprobeLocalBridgeRuntimes,
+} from "@/lib/community/notifications/desktop-local-bridge"
 import {
   DESKTOP_AGENT_INSTALL_GUIDES,
   getDesktopAgentInstallCommand,
@@ -130,6 +142,8 @@ export function DesktopOnboardingDialog({
   open,
   state,
   platform,
+  initialAgentId = null,
+  dismissLabel,
   onPickAgent,
   onRefresh,
   onRetry,
@@ -139,6 +153,8 @@ export function DesktopOnboardingDialog({
   open: boolean
   state: DesktopOnboardingViewState
   platform?: DesktopOnboardingInstallPlatform
+  initialAgentId?: DesktopAgentInstallGuide["id"] | null
+  dismissLabel?: string
   onPickAgent?: (agent: DesktopOnboardingAgent) => void
   onRefresh?: () => void
   onRetry?: () => void
@@ -150,9 +166,11 @@ export function DesktopOnboardingDialog({
   const isNoAgents = state.kind === "no-agents"
   const downloadEnvironment = useDownloadEnvironment(undefined, open && isNoAgents && !platform)
   const installPlatform = platform ?? resolveDesktopInstallPlatform(downloadEnvironment.platform)
-  const noAgentsScope = `${open}:${state.kind}`
+  const noAgentsScope = `${open}:${state.kind}:${initialAgentId ?? ""}`
   const [prevNoAgentsScope, setPrevNoAgentsScope] = useState(noAgentsScope)
-  const [installAgentId, setInstallAgentId] = useState<DesktopAgentInstallGuide["id"] | null>(null)
+  const [installAgentId, setInstallAgentId] = useState<DesktopAgentInstallGuide["id"] | null>(
+    () => (open && isNoAgents ? initialAgentId : null),
+  )
   const [troubleshootOpen, setTroubleshootOpen] = useState(false)
   const [mutedFeedbackStep, setMutedFeedbackStep] = useState<string | null>(null)
   const [copiedAgentId, setCopiedAgentId] = useTransientState<string>(
@@ -161,7 +179,7 @@ export function DesktopOnboardingDialog({
   )
   if (prevNoAgentsScope !== noAgentsScope) {
     setPrevNoAgentsScope(noAgentsScope)
-    setInstallAgentId(null)
+    setInstallAgentId(open && isNoAgents ? initialAgentId : null)
     setTroubleshootOpen(false)
     setMutedFeedbackStep(null)
     setCopiedAgentId(null)
@@ -436,7 +454,9 @@ export function DesktopOnboardingDialog({
                     >
                       <ProviderLogo provider={selectedInstallGuide.id} className="size-5" />
                     </span>
-                    <span className="truncate">{`Install ${selectedInstallGuide.name}`}</span>
+                    <span className="truncate">
+                      {community_machines_install_agent_aria({ agent: selectedInstallGuide.name })}
+                    </span>
                   </DialogTitle>
                   <a
                     href={selectedInstallGuide.docsUrl}
@@ -734,7 +754,7 @@ export function DesktopOnboardingDialog({
                   data-testid={tid.desktopOnboardingSkip}
                   onClick={onSkip}
                 >
-                  {community_shell_onboarding_skip()}
+                  {dismissLabel ?? community_shell_onboarding_skip()}
                 </Button>
               </div>
             </>
@@ -875,6 +895,77 @@ export function DesktopOnboardingPrompt({
       key={accountId}
       accountId={accountId}
       hasActiveShellOverlay={hasActiveShellOverlay}
+    />
+  )
+}
+
+function resolveMachineInstallPlatform(
+  machine: MachineSummary | null | undefined,
+): DesktopOnboardingInstallPlatform | undefined {
+  if (machine?.platform === "win32") return "windows"
+  if (machine?.platform === "linux") return "linux"
+  if (machine?.platform === "darwin") return "macos"
+  return undefined
+}
+
+export function AgentInstallDialog({
+  open,
+  onOpenChange,
+  initialAgentId = null,
+  machines = [],
+  onRefreshMachines,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  initialAgentId?: DesktopAgentInstallGuide["id"] | null
+  machines?: readonly MachineSummary[]
+  onRefreshMachines?: () => Promise<readonly MachineSummary[] | void>
+}) {
+  const [refreshing, setRefreshing] = useState(false)
+  const [refreshNoneScope, setRefreshNoneScope] = useState<string | null>(null)
+  const [reprobeUnsupported, setReprobeUnsupported] = useState(isLocalBridgeReprobeUnsupported)
+  const targetMachine = firstOnlineMachineWithoutHealthyRuntime(machines)
+  const scopeKey = `${open}:${targetMachine?.id ?? ""}:${initialAgentId ?? ""}`
+  const detectedFailedAgents = extractFailedDetectedDesktopAgents(targetMachine)
+  const handleRefresh = useCallback(() => {
+    if (refreshing) return
+    setRefreshing(true)
+    setRefreshNoneScope(null)
+    void (async () => {
+      try {
+        if (targetMachine && isTauri() && isDesktop()) {
+          const reprobe = await reprobeLocalBridgeRuntimes(targetMachine.id).catch(() => null)
+          if (reprobe?.unsupported) setReprobeUnsupported(true)
+        }
+        const refreshed = (await onRefreshMachines?.()) ?? machines
+        if (refreshed.some((machine) => hasHealthyRuntime(machine))) {
+          onOpenChange(false)
+        } else {
+          setRefreshNoneScope(scopeKey)
+        }
+      } catch {
+        setRefreshNoneScope(scopeKey)
+      } finally {
+        setRefreshing(false)
+      }
+    })()
+  }, [machines, onOpenChange, onRefreshMachines, refreshing, scopeKey, targetMachine])
+
+  return (
+    <DesktopOnboardingDialog
+      open={open}
+      state={{
+        kind: "no-agents",
+        refreshing,
+        detectedFailedAgents,
+        refreshFeedback: !refreshing && refreshNoneScope === scopeKey ? "none-found" : null,
+        reprobeUnsupported,
+      }}
+      platform={resolveMachineInstallPlatform(targetMachine)}
+      initialAgentId={initialAgentId}
+      dismissLabel={community_bots_tasks_close_tooltip()}
+      onRefresh={handleRefresh}
+      onSkip={() => onOpenChange(false)}
     />
   )
 }

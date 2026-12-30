@@ -1003,7 +1003,7 @@ function UnreadsTab({
       )}
       {!loading && !error && nothingUnread && (
         <InboxEmptyCard
-          icon={Check}
+          icon={Check} telemetryVariant="unreads_caught_up"
           label={community_shell_inbox_caught_up()}
           description={community_shell_inbox_caught_up_desc()}
         />

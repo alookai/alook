@@ -155,6 +155,7 @@ vi.mock("@/stores/community/message-stream", async (importOriginal) => ({ ...awa
 }))
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: "viewer_1", name: "Viewer", avatar: "V" }),
+  useOptionalCurrentUserId: () => "viewer_1",
 }))
 vi.mock("@/hooks/community/use-community-ws", () => ({
   communityWsSubscribe: vi.fn(),

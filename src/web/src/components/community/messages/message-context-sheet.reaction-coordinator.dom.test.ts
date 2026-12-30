@@ -44,6 +44,7 @@ vi.mock("@/components/ui/skeleton", () => ({ Skeleton: () => null }))
 vi.mock("../dividers", () => ({ DateDivider: () => null }))
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: "viewer_1" }),
+  useOptionalCurrentUserId: () => "viewer_1",
 }))
 vi.mock("@/stores/community", async () => {
   const actual = await vi.importActual<typeof import("@/stores/community")>("@/stores/community")

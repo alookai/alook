@@ -7,6 +7,7 @@ import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { UserPlus } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { EntityIcon } from "@/components/community/entity-icon"
+import { trackEmptyStateCtaClick } from "@/hooks/community/use-empty-state-telemetry"
 import { PRIVATE_CHANNEL_LEAVE_DESCRIPTION } from "./channel-read-only"
 import {
   ChannelMessageSurfaceShell,
@@ -129,7 +130,12 @@ export function TextChannelSurface(props: SharedChannelSurfaceProps & {
             variant="outline"
             size="sm"
             className="min-h-11 gap-1.5 sm:min-h-9"
-            onClick={memberPanelProps.onAddMember}
+            onClick={() => {
+              trackEmptyStateCtaClick("text_channel", "solo_private", "add_members", {
+                preview: embedded,
+              })
+              memberPanelProps.onAddMember?.()
+            }}
           >
             <UserPlus aria-hidden="true" className="size-4" />
             {community_channels_add_members()}
@@ -187,6 +193,10 @@ export function TextChannelSurface(props: SharedChannelSurfaceProps & {
       onOpenPanelThread={onOpenThread}
       header={headerElement}
       hero={soloPrivateHero}
+      emptyStateTelemetry={{
+        surface: "text_channel",
+        variant: isSoloPrivateChannel ? "solo_private" : "default",
+      }}
       autoFocusComposer={breakpoint === "desktop" && !embedded && !secondary}
       deferEditorMount={breakpoint !== "unknown" || embedded || secondary}
       deferEditorDelayMs={250}

@@ -25,6 +25,7 @@ vi.mock("@/hooks/community/use-servers", () => ({ useServers: () => ({ servers: 
 vi.mock("sonner", () => ({ toast: vi.fn() }))
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: "viewer-1" }),
+  useOptionalCurrentUserId: () => "viewer-1",
 }))
 vi.mock("@/lib/community/channels/eject-server", async (original) => ({
   ...await original<typeof import("@/lib/community/channels/eject-server")>(),

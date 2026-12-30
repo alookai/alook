@@ -20,6 +20,7 @@ const mockGetRecentCommunityRoutes = vi.hoisted(() => vi.fn())
 
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: "u-viewer", name: "Viewer" }),
+  useOptionalCurrentUserId: () => "u-viewer",
 }))
 vi.mock("@/hooks/community/use-friends", () => ({
   useFriends: () => ({ blocked: [] }),

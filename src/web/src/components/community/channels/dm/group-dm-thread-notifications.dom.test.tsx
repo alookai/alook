@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: "viewer", name: "Viewer", avatar: "V" }),
+  useOptionalCurrentUserId: () => "viewer",
 }))
 vi.mock("@/hooks/use-mobile", () => ({
   useBreakpoint: () => mocks.breakpoint,

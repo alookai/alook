@@ -155,6 +155,7 @@ vi.mock("@/stores/community", async (importOriginal) => {
 })
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: "viewer-1" }),
+  useOptionalCurrentUserId: () => "viewer-1",
 }))
 vi.mock("@/hooks/community/use-servers", () => ({
   serverProjectedQueryFn: () => vi.fn(),

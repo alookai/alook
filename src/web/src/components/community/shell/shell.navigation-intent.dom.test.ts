@@ -85,7 +85,10 @@ vi.mock("@/components/community/channels/dm/dm-sidebar", () => ({
 vi.mock("@/components/community/channels/dm/dm-sidebar-skeleton", () => ({
   DmSidebarSkeleton: () => null,
 }))
-vi.mock("@/contexts/community/current-user", () => ({ useCurrentUser: () => ({ id: "viewer" }) }))
+vi.mock("@/contexts/community/current-user", () => ({
+  useCurrentUser: () => ({ id: "viewer" }),
+  useOptionalCurrentUserId: () => "viewer",
+}))
 vi.mock("@/components/community/channels/channel-route", () => ({
   ChannelRoute: ({ channelId, targetHref, routeCommitted }: {
     channelId: string

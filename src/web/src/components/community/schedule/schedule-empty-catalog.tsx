@@ -15,6 +15,10 @@ import { useState } from "react"
 import { Activity, ArrowRight, Bell, Bookmark, Bot, CalendarDays, ChevronDown, FileText } from "@/components/icons/lucide"
 import { EmptyState } from "@/components/community/empty-state"
 import { Button } from "@/components/ui/button"
+import {
+  trackEmptyStateCtaClick,
+  useTrackEmptyStateShown,
+} from "@/hooks/community/use-empty-state-telemetry"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { ScheduleActorAvatar } from "./schedule-actor"
@@ -86,6 +90,14 @@ export function ScheduleEmptyCatalog({
   const [expandedTemplateId, setExpandedTemplateId] = useState<string | null>(null)
   const [jumpBotPickerOpen, setJumpBotPickerOpen] = useState(false)
   const directBot = selectedBot ?? (bots.length === 1 ? bots[0] ?? null : null)
+  const emptyVariant = outsideRangeJump && onJumpToSchedule
+    ? "range_jump"
+    : bots.length === 0
+      ? (botsLoading ? null : "no_bots")
+      : selectedBot
+        ? "bot_filtered"
+        : "starter_catalog"
+  useTrackEmptyStateShown("schedule_catalog", emptyVariant, emptyVariant !== null)
 
   if (outsideRangeJump && onJumpToSchedule) {
     const jumpTimeLabel = formatScheduleJumpTime(outsideRangeJump.iso)
@@ -137,7 +149,10 @@ export function ScheduleEmptyCatalog({
             type="button"
             size="sm"
             className="min-h-10 w-full shrink-0 gap-1.5 sm:min-h-8 sm:w-auto"
-            onClick={() => onJumpToSchedule(outsideRangeJump.targetDate)}
+            onClick={() => {
+              trackEmptyStateCtaClick("schedule_catalog", "range_jump", "jump")
+              onJumpToSchedule(outsideRangeJump.targetDate)
+            }}
           >
             <span>{common_action_jump()}</span>
             <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
@@ -151,7 +166,10 @@ export function ScheduleEmptyCatalog({
               variant="ghost"
               size="sm"
               className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
-              onClick={onClearBotFilter}
+              onClick={() => {
+                trackEmptyStateCtaClick("schedule_catalog", "range_jump", "clear_bot_filter")
+                onClearBotFilter()
+              }}
             >
               <span>{community_schedule_show_all_bots()}</span>
             </Button>
@@ -165,7 +183,10 @@ export function ScheduleEmptyCatalog({
               disabled={askingBot}
               aria-busy={askingBot}
               className="h-8 gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-foreground"
-              onClick={() => onAskBot(directBot.id)}
+              onClick={() => {
+                trackEmptyStateCtaClick("schedule_catalog", "range_jump", "ask_bot")
+                onAskBot(directBot.id)
+              }}
             >
               <ScheduleActorAvatar actor={directBot} size={15} />
               <span>{askingBot ? "Opening chat…" : `Ask ${directBot.name} to schedule`}</span>
@@ -199,6 +220,7 @@ export function ScheduleEmptyCatalog({
                 disabled={askingBot}
                 onClick={() => {
                   setJumpBotPickerOpen(false)
+                  trackEmptyStateCtaClick("schedule_catalog", "range_jump", "ask_bot")
                   onAskBot(bot.id)
                 }}
                 className={cn(
@@ -242,7 +264,10 @@ export function ScheduleEmptyCatalog({
                 size="sm"
                 data-testid={includeEmptyTestId ? tid.scheduleAskBot : undefined}
                 className="min-h-11 sm:min-h-9"
-                onClick={onOpenBots}
+                onClick={() => {
+                  trackEmptyStateCtaClick("schedule_catalog", "no_bots", "create_bot")
+                  onOpenBots()
+                }}
               >
                 {community_bots_create_title()}
               </Button>
@@ -269,7 +294,10 @@ export function ScheduleEmptyCatalog({
                   disabled={askingBot}
                   aria-busy={askingBot}
                   className="min-h-11 sm:min-h-9"
-                  onClick={() => onAskBot(selectedBot.id)}
+                  onClick={() => {
+                    trackEmptyStateCtaClick("schedule_catalog", "bot_filtered", "ask_bot")
+                    onAskBot(selectedBot.id)
+                  }}
                 >
                   <span>{askingBot ? "Opening chat…" : `Ask ${selectedBot.name}`}</span>
                 </Button>
@@ -280,7 +308,10 @@ export function ScheduleEmptyCatalog({
                   variant="outline"
                   size="sm"
                   className="min-h-11 sm:min-h-9"
-                  onClick={onClearBotFilter}
+                  onClick={() => {
+                    trackEmptyStateCtaClick("schedule_catalog", "bot_filtered", "clear_bot_filter")
+                    onClearBotFilter()
+                  }}
                 >
                   {community_schedule_show_all_bots()}
                 </Button>
@@ -333,6 +364,7 @@ export function ScheduleEmptyCatalog({
                 onClick={() => {
                   if (!onAskBot || askingBot) return
                   if (directBot) {
+                    trackEmptyStateCtaClick("schedule_catalog", "starter_catalog", "pick_template")
                     onAskBot(directBot.id, template.prompt)
                     return
                   }
@@ -369,6 +401,7 @@ export function ScheduleEmptyCatalog({
                       className="min-h-11 gap-1.5 px-2.5 text-xs sm:min-h-8"
                       onClick={() => {
                         setExpandedTemplateId(null)
+                        trackEmptyStateCtaClick("schedule_catalog", "starter_catalog", "pick_template")
                         onAskBot(bot.id, template.prompt)
                       }}
                     >

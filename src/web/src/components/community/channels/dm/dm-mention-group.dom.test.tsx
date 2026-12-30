@@ -40,6 +40,7 @@ vi.mock("@/lib/api/client", () => ({
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => "desktop", useIsMobile: () => false }))
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: "u_me", name: "Gus", avatar: "G" }),
+  useOptionalCurrentUserId: () => "u_me",
 }))
 vi.mock("@/hooks/community/use-dms", () => ({
   useDms: () => ({

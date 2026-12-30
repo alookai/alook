@@ -8,6 +8,7 @@ import type { ConversationListScope } from "@/lib/community/navigation/conversat
 import type { EntityKind } from "@/lib/community/models/navigation"
 import type { CommunityConversationEntryRead } from "@alook/shared"
 import type { BotTask } from "@/lib/community/models/bot-task"
+import type { EmptyStateVariantMap } from "@/hooks/community/use-empty-state-telemetry"
 
 export type MessageListProps = {
   channelId?: string
@@ -101,6 +102,9 @@ export type MessageListProps = {
   foldMessageChains?: boolean
   tasksByMessageId?: ReadonlyMap<string, BotTask>
   onOpenTask?: (task: BotTask) => void
+  emptyStateTelemetry?:
+    | { surface: "dm_hero"; variant: EmptyStateVariantMap["dm_hero"] }
+    | { surface: "text_channel"; variant: EmptyStateVariantMap["text_channel"] }
 }
 
 export type ResolvedMessageListProps = MessageListProps & {

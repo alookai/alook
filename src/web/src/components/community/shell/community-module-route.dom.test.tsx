@@ -28,7 +28,10 @@ vi.mock("@/lib/business-schema-lifecycle", async (original) => {
   }
 })
 vi.mock("next/navigation", () => ({ useRouter: () => ({push: vi.fn(), replace: mocks.routerReplace}), useSearchParams: () => new URLSearchParams("old=1") }))
-vi.mock("@/contexts/community/current-user", () => ({ useCurrentUser: () => ({id: "viewer"}) }))
+vi.mock("@/contexts/community/current-user", () => ({
+  useCurrentUser: () => ({id: "viewer"}),
+  useOptionalCurrentUserId: () => "viewer",
+}))
 vi.mock("@/lib/community/navigation/last-me-location", () => ({isRememberableMeLocation: () => true, setLastMeLocation: (...args: unknown[]) => mocks.rememberMe(...args)}))
 vi.mock("@/lib/community/navigation/last-community-route", () => ({commitLastCommunityRoute: (...args: unknown[]) => mocks.rememberCommunity(...args)}))
 vi.mock("./community-pending-frame", () => ({CommunityPendingFrame: () => <div>Loading module</div>}))

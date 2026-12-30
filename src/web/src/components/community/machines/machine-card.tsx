@@ -81,6 +81,7 @@ interface MachineCardProps {
   stopping?: boolean
   onRefresh?: () => void
   refreshing?: boolean
+  suppressEmptyRuntimeNotice?: boolean
   latestRuntimeVersions?: Readonly<Record<string, string | null>>
   onTriggerRuntimeUpdate?: (input: RuntimeUpdateTarget) => unknown | Promise<unknown>
   onTriggerMachineRuntimeUpdates?: (machineId: string, runtimeIds: readonly string[]) => unknown | Promise<unknown>
@@ -112,6 +113,7 @@ function MachineCardBody({
   stopping = false,
   onRefresh,
   refreshing = false,
+  suppressEmptyRuntimeNotice = false,
   latestRuntimeVersions,
   onTriggerRuntimeUpdate,
   onTriggerMachineRuntimeUpdates,
@@ -249,7 +251,7 @@ function MachineCardBody({
               onOpenMobileAccounts={canManageAccounts ? openAccountsDialog : undefined}
               onRefresh={onRefresh}
               refreshing={refreshing}
-              suppressEmptyNotice={Boolean(machine.lastRuntimeError)}
+              suppressEmptyNotice={Boolean(machine.lastRuntimeError) || suppressEmptyRuntimeNotice}
             />
             {machine.lastRuntimeError && (
               <Alert

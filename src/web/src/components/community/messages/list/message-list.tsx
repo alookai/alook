@@ -25,6 +25,7 @@ import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { useSuppressHydratedSkeleton } from "@/hooks/use-pending-skeleton-host"
 import { useConversationFooterSlot } from "../composer/conversation-footer-shell"
 import type { MessageListProps, ResolvedMessageListProps } from "./message-list-types"
+export type { MessageListProps } from "./message-list-types"
 import {
   getCachedItemSize,
   getInitialObservedScrollRect,
@@ -44,6 +45,7 @@ import {
 import { MessageUpdateMotionContext, useMessageArrivalMotion } from "./message-update-motion"
 import { ConversationPresentationContext, useConversationActivity } from "@/contexts/view-activity"
 import { useChannelBotTasksMap } from "@/hooks/community/use-bot-tasks"
+import { useTrackEmptyStateShown } from "@/hooks/community/use-empty-state-telemetry"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import type { BotTask } from "@/lib/community/models/bot-task"
 
@@ -263,6 +265,18 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
   const capsuleHeight = footerSlot?.capsuleHeight ?? 0
   const [virtualizerBridgeProxy] = useState(createVirtualizerBridgeProxy)
   const controller = useMessageListController(resolvedProps, capsuleHeight, virtualizerBridgeProxy)
+  const emptyHeroActive =
+    ((resolvedProps.messages.length === 0 && !(resolvedProps.privateEvents?.length))
+      || controller.items.length === 0)
+    && Boolean(resolvedProps.historyStartKnown)
+    && !(resolvedProps.messages.length === 0 && Boolean(resolvedProps.initialLoadError))
+    && controller.initialPosition.phase !== "skeleton"
+    && !resolvedProps.embedded
+  useTrackEmptyStateShown(
+    resolvedProps.emptyStateTelemetry?.surface ?? "text_channel",
+    resolvedProps.emptyStateTelemetry?.variant ?? null,
+    Boolean(resolvedProps.emptyStateTelemetry) && emptyHeroActive,
+  )
   const resolveUserName = props.resolveUserName
   const resolveExtraQuotableMessage = props.resolveExtraQuotableMessage
   const resolveQuotableMessage = useCallback((messageId: string) => {

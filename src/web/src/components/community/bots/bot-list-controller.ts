@@ -18,6 +18,11 @@ import { isApiErrorCode } from "@/lib/errors"
 import { removeCommunityParam } from "@/lib/community/navigation/community-route"
 import { commitCommunityApplicationHistory } from "@/lib/community/navigation/application-location"
 import { machineName as resolveMachineName } from "@/lib/community/bots/machine-name"
+import { needsAgentOnOnlineMachines } from "@/lib/community/bots/machines"
+import {
+  useTrackEmptyStateShown,
+  type EmptyStateVariantMap,
+} from "@/hooks/community/use-empty-state-telemetry"
 import { useMachines } from "@/hooks/community/use-machines"
 import { useBilling } from "@/hooks/community/use-billing"
 import { botUsageOptions } from "@/lib/community/bots/bots"
@@ -39,6 +44,7 @@ import { useCommunityWsSelector } from "@/stores/community/ws-store"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 
 import type { BotRoleTemplateId } from "@/lib/community/bots/bot-role-templates"
+import type { DesktopAgentInstallGuide } from "@/lib/community/desktop-onboarding-agents"
 import type { BotListController, BotStatusFilter } from "./bot-list-types"
 import type { UsageWindowDays } from "./bot-token-usage-model"
 
@@ -93,6 +99,10 @@ export function useBotListController(): BotListController {
   const botRuntimeHydrated = useCommunityWsSelector(ws, (state) => state.botRuntimeHydrated)
   const [createOpen, setCreateOpen] = useAtom(useCreateAtom(false))
   const [rolesOpen, setRolesOpen] = useAtom(useCreateAtom(false))
+  const [installAgentOpen, setInstallAgentOpen] = useAtom(useCreateAtom(false))
+  const [installAgentId, setInstallAgentId] = useAtom(
+    useCreateAtom<DesktopAgentInstallGuide["id"] | null>(null),
+  )
   const [initialCreateTemplateId, setInitialCreateTemplateId] = useAtom(
     useCreateAtom<BotRoleTemplateId | null>(null),
   )
@@ -234,6 +244,16 @@ export function useBotListController(): BotListController {
     })
     setRolesOpen(true)
   }
+
+  const openInstallAgent = (agentId: DesktopAgentInstallGuide["id"]) => {
+    setInstallAgentId(agentId)
+    setInstallAgentOpen(true)
+  }
+
+  const refreshMachinesForInstall = useCallback(async () => {
+    const res = await refetchMachines({ cancelRefetch: false })
+    return res?.data?.machines ?? machines
+  }, [machines, refetchMachines])
 
   const openCreateWithTemplate = (id: BotRoleTemplateId | null) => {
     setRolesOpen(false)
@@ -546,6 +566,44 @@ export function useBotListController(): BotListController {
     }))
   }, [botUsageQuery.data, groups])
 
+  const initialError = botsQuery.data === undefined && botsQuery.isError
+  const needsMachine = !machinesLoading && !machinesUnknown && !machinesError && machines.length === 0
+  const needsAgent =
+    !needsMachine
+    && needsAgentOnOnlineMachines(machines, {
+      loading: machinesLoading,
+      unknown: machinesUnknown,
+      error: machinesError,
+    })
+  const botsEmptyVariant: EmptyStateVariantMap["bots"] | null = (() => {
+    if (bots.length === 0) {
+      if (machinesError) return "machines_error"
+      if (machinesLoading || machinesUnknown) return null
+      if (needsMachine) return "no_machine"
+      return needsAgent ? "needs_agent" : "ready"
+    }
+    if (statusFilter === "all") return null
+    const onlineCount = bots.filter((bot) => {
+      const runtime = botRuntimeById.get(bot.id)
+      const presence = profilesByUserId.get(bot.id)?.presence ?? bot.presence
+      if (bot.isActive === undefined && !runtime) return presence === "online"
+      return resolveOwnedBotOnlineState(
+        bot,
+        presence,
+        runtime,
+        botRuntimeHydrated,
+      ).online
+    }).length
+    if (statusFilter === "online" && onlineCount === 0) return "filter_online"
+    if (statusFilter === "offline" && onlineCount === bots.length) return "filter_offline"
+    return null
+  })()
+  useTrackEmptyStateShown(
+    "bots",
+    botsEmptyVariant,
+    !(isLoading && bots.length === 0) && !initialError,
+  )
+
   return {
     viewPlan,
     billingOpen,
@@ -559,7 +617,7 @@ export function useBotListController(): BotListController {
     pendingActiveBotIds,
     setBotActive,
     isLoading,
-    initialError: botsQuery.data === undefined && botsQuery.isError,
+    initialError,
     initialLoadError: botsQuery.error,
     retryInitialLoad: () => { void botsQuery.refetch() },
     retryingInitialLoad: botsQuery.isFetching,
@@ -567,6 +625,7 @@ export function useBotListController(): BotListController {
     machinesLoading,
     machinesUnknown,
     machinesError,
+    needsAgent,
     retryingMachines: machinesQuery.isFetching,
     retryMachines,
     profilesByUserId,
@@ -577,6 +636,11 @@ export function useBotListController(): BotListController {
     setCreateOpen,
     rolesOpen,
     setRolesOpen,
+    installAgentOpen,
+    setInstallAgentOpen,
+    installAgentId,
+    openInstallAgent,
+    refreshMachinesForInstall,
     initialCreateTemplateId,
     openBrowseRoles,
     openCreateWithTemplate,

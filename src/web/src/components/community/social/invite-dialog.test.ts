@@ -66,6 +66,7 @@ vi.mock("@/hooks/community/use-dm-message-sender", () => ({
 }))
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: "viewer", name: "Viewer", avatar: "V" }),
+  useOptionalCurrentUserId: () => "viewer",
 }))
 vi.mock("@/lib/product-analytics", () => ({
   captureProductAnalytics: ({ event }: { event: string }) => {
