@@ -629,6 +629,12 @@ pub(crate) fn classify_boot_error_reason(raw_error: &str) -> &'static str {
     if lower.contains("minisign") || lower.contains("signature") {
         return "minisign_failed";
     }
+    if lower.contains("managed node runtime health check timed out") {
+        return "node_health_timeout";
+    }
+    if lower.contains("managed daemon slot health check timed out") {
+        return "slot_health_timeout";
+    }
     if lower.contains("timed out") || lower.contains("timeout") || lower.contains("within 60 seconds") {
         return "timeout";
     }
@@ -1503,7 +1509,7 @@ async fn verify_node_binary_health(
             &probe_env,
             None,
             SLOT_HEALTH_CHECK_TIMEOUT,
-            "node_health_timeout: Managed Node runtime health check timed out.".to_string(),
+            "Managed Node runtime health check timed out.".to_string(),
         )
     })
     .await
@@ -1538,7 +1544,7 @@ async fn verify_staged_slot_health(
             &probe_env,
             None,
             SLOT_HEALTH_CHECK_TIMEOUT,
-            "slot_health_timeout: Managed daemon slot health check timed out.".to_string(),
+            "Managed daemon slot health check timed out.".to_string(),
         )
     })
     .await
@@ -5318,13 +5324,13 @@ mod tests {
             ),
             (
                 NativeBootFailureStage::Verification,
-                "node_health_timeout: Managed Node runtime health check timed out.",
+                "Managed Node runtime health check timed out.",
                 "artifact_verify_failed.node_health_timeout",
                 "node_health_timeout",
             ),
             (
                 NativeBootFailureStage::Verification,
-                "slot_health_timeout: Managed daemon slot health check timed out.",
+                "Managed daemon slot health check timed out.",
                 "artifact_verify_failed.slot_health_timeout",
                 "slot_health_timeout",
             ),
@@ -5338,6 +5344,12 @@ mod tests {
             assert_eq!(dedup_suffix, format!("{stage_code}:{expected_reason}"));
             assert!(code.len() <= 48);
             assert_eq!(crate::native_telemetry::sanitize_analytics_slug(&code), code);
+            if matches!(stage, NativeBootFailureStage::Verification) {
+                let user_copy = sanitize_boot_error_message(raw);
+                assert_eq!(user_copy, "Check your connection and try again.");
+                assert!(!raw.contains(expected_reason));
+                assert!(!user_copy.contains(expected_reason));
+            }
 
             let analytics = crate::native_telemetry::build_analytics_event(
                 "operation",

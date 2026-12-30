@@ -1789,19 +1789,23 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
 
     // (c) Non-stale controller does NOT defer handover even while dirty/locked
     sessionStorage.clear()
-    useCleanProbe(() => false)
-    const freshController = makeFakeWorker("activated", { buildId: WEB_BUILD_ID })
-    const waitingWorker = makeFakeWorker("installed")
-    const freshReg = makeFakeRegistration({ active: freshController, waiting: waitingWorker })
-    stubSwNavigator(freshReg, { controller: freshController })
-    await withMounted(<ServiceWorkerRegistration />, async () => {
-      await advance(6_500)
-      const debug = (
-        window as Window & { __ALOOK_SW_DEBUG__?: { handoverDeferred: number } }
-      ).__ALOOK_SW_DEBUG__
-      expect(debug?.handoverDeferred).toBe(0)
-      expect(freshReg.unregister).not.toHaveBeenCalled()
-    })
+    const unsubNonStaleDirty = registerAutoReloadCleanlinessProbe(() => false)
+    try {
+      const freshController = makeFakeWorker("activated", { buildId: WEB_BUILD_ID })
+      const waitingWorker = makeFakeWorker("installed")
+      const freshReg = makeFakeRegistration({ active: freshController, waiting: waitingWorker })
+      stubSwNavigator(freshReg, { controller: freshController })
+      await withMounted(<ServiceWorkerRegistration />, async () => {
+        await advance(6_500)
+        const debug = (
+          window as Window & { __ALOOK_SW_DEBUG__?: { handoverDeferred: number } }
+        ).__ALOOK_SW_DEBUG__
+        expect(debug?.handoverDeferred).toBe(0)
+        expect(freshReg.unregister).not.toHaveBeenCalled()
+      })
+    } finally {
+      unsubNonStaleDirty()
+    }
 
     // (d) Rejected force-register update() records update_rejected without bumping timeouts
     sessionStorage.clear()
@@ -1821,5 +1825,38 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       expect(debug?.lastStage).toBe("update_rejected")
       expect(debug?.timeouts).toBe(0)
     })
+
+    // (e) Waiting-recovery deferral survives benign focus on the same waiting worker,
+    //     but cancels when a newer waiting worker supersedes it
+    for (const replaceWaiting of [false, true]) {
+      sessionStorage.clear()
+      releasePushActivationLock()
+      useCleanProbe(() => true)
+      const replaceWait = stubLocation(APP_URL)
+      const staleCtrl = makeFakeWorker("activated", { buildId: "prev-stale-build" })
+      const stuckWaiting = makeFakeWorker("installed")
+      const waitReg = makeFakeRegistration({ active: staleCtrl, waiting: stuckWaiting })
+      stubSwNavigator(waitReg, { controller: staleCtrl })
+      await withMounted(<ServiceWorkerRegistration />, async () => {
+        await advance(5_500)
+        armPushActivationLock(1_500)
+        await advance(500)
+        expect(waitReg.unregister).not.toHaveBeenCalled()
+
+        if (replaceWaiting) {
+          waitReg.waiting = makeFakeWorker("installed")
+        }
+        await dispatch(window, "focus")
+        await advance(1_500)
+
+        if (replaceWaiting) {
+          expect(waitReg.unregister).not.toHaveBeenCalled()
+          expect(replaceWait).not.toHaveBeenCalled()
+        } else {
+          expect(waitReg.unregister).toHaveBeenCalledTimes(1)
+          expect(replaceWait).toHaveBeenCalledExactlyOnceWith(APP_URL)
+        }
+      })
+    }
   })
 })

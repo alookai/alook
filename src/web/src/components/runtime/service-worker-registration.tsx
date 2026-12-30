@@ -205,6 +205,7 @@ export function ServiceWorkerRegistration() {
       handoverEscalated: 0,
     }
     const updateSwDebug = (patch?: Partial<typeof swDebug>) => {
+      if (disposed) return
       if (patch) Object.assign(swDebug, patch)
       if (typeof window !== "undefined") {
         (window as Window & { __ALOOK_SW_DEBUG__?: Readonly<typeof swDebug> }).__ALOOK_SW_DEBUG__ = { ...swDebug }
@@ -467,7 +468,7 @@ export function ServiceWorkerRegistration() {
       }
       if (registration.waiting) {
         clearStaleControllerRetry()
-        clearPendingHandover()
+        if (trackedWaiting !== registration.waiting) clearPendingHandover()
         clearInstallingListener()
         watchWaitingWorker(registration, registration.waiting)
         return
@@ -606,6 +607,7 @@ export function ServiceWorkerRegistration() {
                   Promise.resolve(existing.update()),
                   SW_LIFECYCLE_DEADLINE_MS,
                 )
+                if (disposed) return
                 if (!updateResult.timedOut) {
                   lastSwUpdateAtRef.current = Date.now()
                   pokeWaitingWorker(existing)
@@ -613,7 +615,7 @@ export function ServiceWorkerRegistration() {
                 } else {
                   updateSwDebug({ lastStage: "update_timeout", timeouts: swDebug.timeouts + 1 })
                 }
-                if (!disposed) scheduleStaleControllerCheck(existing)
+                scheduleStaleControllerCheck(existing)
                 return
               } catch {
                 // An uninstalling registration still resolves from getRegistration("/") while
@@ -650,28 +652,25 @@ export function ServiceWorkerRegistration() {
           // Per W3C SW Register Step 6, re-registering an identical scope/scriptURL can resurrect
           // an uninstalling registration without triggering Update; run an explicit update check
           // even when a stale waiting worker is present so newer /sw.js can supersede it.
-          let updateSucceeded = false
-          let updateTimedOut = false
+          let updateOutcome: "updated" | "timeout" | "rejected" = "rejected"
           try {
             const updateResult = await withSwDeadline(
               Promise.resolve(registration.update()),
               SW_LIFECYCLE_DEADLINE_MS,
             )
-            updateTimedOut = updateResult.timedOut
-            updateSucceeded = !updateResult.timedOut
+            updateOutcome = updateResult.timedOut ? "timeout" : "updated"
           } catch {}
-          if (updateSucceeded) {
+          if (disposed) return
+          if (updateOutcome === "updated") {
             lastSwUpdateAtRef.current = Date.now()
             updateSwDebug({ lastStage: "updated" })
-          } else if (updateTimedOut) {
+          } else if (updateOutcome === "timeout") {
             updateSwDebug({ lastStage: "update_timeout", timeouts: swDebug.timeouts + 1 })
           } else {
             updateSwDebug({ lastStage: "update_rejected" })
           }
-          if (!disposed) {
-            pokeWaitingWorker(registration)
-            scheduleStaleControllerCheck(registration)
-          }
+          pokeWaitingWorker(registration)
+          scheduleStaleControllerCheck(registration)
           return
         }
         lastSwUpdateAtRef.current = Date.now()
