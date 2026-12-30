@@ -163,6 +163,7 @@ export interface TunnelIngressCheckDeps {
   hasLocalBot: (agentId: string) => boolean;
   isAllowedRemoteBot?: (agentId: string) => boolean | Promise<boolean>;
   isAllowedPeerMachine?: (machineId: string) => boolean | Promise<boolean>;
+  authPrechecked?: boolean;
   logWarn?: (msg: string, fields?: Record<string, unknown>) => void;
 }
 
@@ -170,30 +171,35 @@ export async function gateRemoteTunnelIngress(
   cmd: MachineTunnelReqFrame,
   deps: TunnelIngressCheckDeps,
 ): Promise<MachineTunnelResFrame | null> {
-  if (cmd.kind !== "rpc") return tunnelErrFrame(cmd.requestId, 400, "INVALID_TUNNEL", "invalid tunnel rpc frame");
-  if (deps.hasLocalBot(cmd.agentId) || (deps.selfMachineId && cmd.sourceMachineId === deps.selfMachineId)) {
-    return tunnelErrFrame(cmd.requestId, 400, "SELF_MACHINE_FORBIDDEN", "cannot tunnel to bot's own machine");
-  }
-  if (!isValidLocalMachineId(cmd.sourceMachineId)) {
-    return tunnelErrFrame(cmd.requestId, 400, "INVALID_TUNNEL", "invalid source machine id");
-  }
-  const botAllowed = isValidBotPiiId(cmd.agentId)
-    && (deps.isAllowedRemoteBot ? await deps.isAllowedRemoteBot(cmd.agentId) : false);
-  if (!botAllowed) {
-    deps.logWarn?.("rejected unauthorized remote computer tunnel RPC", {
-      agentId: cmd.agentId, sourceMachineId: cmd.sourceMachineId,
-    });
-    return tunnelErrFrame(
-      cmd.requestId, 403, "REMOTE_BOT_FORBIDDEN", "Remote machine access is not enabled for this bot on this machine.",
-    );
-  }
-  if (deps.isAllowedPeerMachine && !(await deps.isAllowedPeerMachine(cmd.sourceMachineId))) {
-    deps.logWarn?.("rejected unauthorized peer machine remote computer tunnel RPC", {
-      agentId: cmd.agentId, sourceMachineId: cmd.sourceMachineId,
-    });
-    return tunnelErrFrame(
-      cmd.requestId, 403, "REMOTE_MACHINE_FORBIDDEN", "Source machine is not authorized for remote execution.",
-    );
+  if (!deps.authPrechecked) {
+    if (cmd.kind !== "rpc") return tunnelErrFrame(cmd.requestId, 400, "INVALID_TUNNEL", "invalid tunnel rpc frame");
+    if (deps.hasLocalBot(cmd.agentId) || (deps.selfMachineId && cmd.sourceMachineId === deps.selfMachineId)) {
+      return tunnelErrFrame(cmd.requestId, 400, "SELF_MACHINE_FORBIDDEN", "cannot tunnel to bot's own machine");
+    }
+    if (!isValidLocalMachineId(cmd.sourceMachineId)) {
+      return tunnelErrFrame(cmd.requestId, 400, "INVALID_TUNNEL", "invalid source machine id");
+    }
+    const botAllowed = isValidBotPiiId(cmd.agentId)
+      && (deps.isAllowedRemoteBot ? await deps.isAllowedRemoteBot(cmd.agentId) : false);
+    if (!botAllowed) {
+      deps.logWarn?.("rejected unauthorized remote computer tunnel RPC", {
+        agentId: cmd.agentId, sourceMachineId: cmd.sourceMachineId,
+      });
+      return tunnelErrFrame(
+        cmd.requestId,
+        403,
+        "REMOTE_BOT_FORBIDDEN",
+        "Remote machine access is not enabled for this bot on this machine.",
+      );
+    }
+    if (deps.isAllowedPeerMachine && !(await deps.isAllowedPeerMachine(cmd.sourceMachineId))) {
+      deps.logWarn?.("rejected unauthorized peer machine remote computer tunnel RPC", {
+        agentId: cmd.agentId, sourceMachineId: cmd.sourceMachineId,
+      });
+      return tunnelErrFrame(
+        cmd.requestId, 403, "REMOTE_MACHINE_FORBIDDEN", "Source machine is not authorized for remote execution.",
+      );
+    }
   }
   if (!deps.peerKeyPinStore || !deps.replayGuard || !deps.e2eeKey) {
     return tunnelErrFrame(cmd.requestId, 503, "tunnel_unavailable", "remote E2EE trust store unavailable");
@@ -512,6 +518,10 @@ export class DaemonGateway {
     body: Record<string, unknown>,
   ): { ok: true; changed: boolean } | { ok: false; error: string } {
     return sanitizeHistoryJsonBody(body, this.isPinned());
+  }
+
+  recordTunnelIngressReject(code: string): void {
+    this.emitReject("owner_auth.tunnel_reject", "ingress", code);
   }
 
   async gateTunnelIngress(

@@ -329,9 +329,12 @@ export async function handleMachineUpdated(
 ) {
   const original = captureMachinesPublication(queryClient)
   let becameOnline = false
+  let versionChanged = false
   const published = await publishMachines(queryClient, original,
     (prev) => {
-      becameOnline = event.machine.status === "online" && prev?.machines.find(machine => machine.id === event.machine.id)?.status !== "online"
+      const prevMachine = prev?.machines.find((machine) => machine.id === event.machine.id)
+      becameOnline = event.machine.status === "online" && prevMachine?.status !== "online"
+      versionChanged = Boolean(prevMachine && prevMachine.daemonVersion !== event.machine.daemonVersion)
       if (!prev) return { machines: [event.machine], complete: false }
       const idx = prev.machines.findIndex((m) => m.id === event.machine.id)
       if (idx === -1) return replaceMachines(prev, [event.machine, ...prev.machines])
@@ -348,7 +351,9 @@ export async function handleMachineUpdated(
   if (queryClient.getQueryCache().get(original.query.queryHash) !== original.query) return
   if (becameOnline) onMachineOnline?.()
   const current = queryClient.getQueryData<MachinesResponse>(original.query.queryKey)
-  if (current?.complete === false || current?.observed === false) void queryClient.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
+  if (becameOnline || versionChanged || current?.complete === false || current?.observed === false) {
+    void queryClient.invalidateQueries({ queryKey: communityKeys.machines(), exact: true, refetchType: "active" })
+  }
 }
 
 export async function handleMachineRemoved(

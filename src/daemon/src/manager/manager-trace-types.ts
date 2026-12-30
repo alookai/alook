@@ -275,6 +275,7 @@ export interface ManagerRuntimeOpts {
   };
   sessionFactory?: SessionFactory;
   credentialProxy?: HostLaunchContext["credentialProxy"];
+  isOwnerPinned?: () => boolean;
   staleThresholdMs?: number;
   idleTimeoutMs?: number;
   idleResetTimeoutMs?: number;
@@ -390,6 +391,7 @@ type OptionalRuntimeOptKeys =
   | "sessionFactory"
   | "now"
   | "credentialProxy"
+  | "isOwnerPinned"
   | "onAgentSession"
   | "onAgentActivity"
   | "onTurnStarted"

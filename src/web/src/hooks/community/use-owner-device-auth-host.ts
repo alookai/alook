@@ -576,6 +576,7 @@ export function useOwnerDeviceAuthHost(
           toast.success(m.community_machines_trusted_switch_ok())
         }
         void qc.invalidateQueries(invQuery())
+        void qc.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
       }
     } catch {
       if (ref.current.viewerId !== startViewer) return

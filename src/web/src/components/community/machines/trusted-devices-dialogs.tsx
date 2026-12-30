@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog"
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
 import { Spinner } from "@/components/ui/spinner"
+import { useIsMobile } from "@/hooks/use-mobile"
 import {
   inferTrustedDeviceKind,
   useRefocusOnError,
@@ -497,10 +498,11 @@ export function DesktopApprovalPrompt({
   code: string
   onCancel?: () => void
 }) {
+  const isMobile = useIsMobile()
   return (
     <Dialog
       open={open}
-      modal
+      modal={isMobile || "trap-focus"}
       swipeEnabled={false}
       disablePointerDismissal
       onOpenChange={(_next, details) => {
@@ -536,8 +538,9 @@ export function DeviceProtectionHelpDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
+  const isMobile = useIsMobile()
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={onOpenChange} modal={isMobile || "trap-focus"}>
       <DialogContent data-testid="device-protection-help-dialog" className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{m.community_machines_protection_help_title()}</DialogTitle>

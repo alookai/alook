@@ -2,13 +2,13 @@ import type * as http from "node:http";
 import type { URL } from "node:url";
 import type { ComputerDriver, ComputerErrorCode } from "@alook/computer-driver";
 import { openAndSealTunnel, type MachineE2eeKeyPair } from "../clones/e2ee.js";
-import type { PeerKeyPinStore, TunnelReplayGuard } from "../clones/e2ee-trust.js";
+import { tunnelErrFrame, type PeerKeyPinStore, type TunnelReplayGuard } from "../clones/e2ee-trust.js";
 import { gateRemoteTunnelIngress, type DaemonGateway } from "../auth/daemon-gateway.js";
 import { createDaemonComputerDriver } from "../cli/computer-driver-factory.js";
 import { scanAttachmentForPii } from "../pii/attachment-filter.js";
 import { PiiError } from "../pii/evaluator.js";
 import { checkTextsForPii, logPiiFailure, writePiiError, type PiiLogSink, type PiiProxy } from "../pii/proxy.js";
-import { MACHINE_INHERITED_PII_ID } from "../pii/store.js";
+import { isValidBotPiiId, MACHINE_INHERITED_PII_ID } from "../pii/store.js";
 import {
   isValidLocalMachineId,
   REMOTE_TRANSFER_CIPHERTEXT_TAG_BYTES,
@@ -773,27 +773,49 @@ export async function handleRemoteComputerTunnelReq(
     logWarn?: (msg: string, fields?: Record<string, unknown>) => void;
   },
 ): Promise<MachineTunnelResFrame> {
-  if (!deps.isAllowedRemoteBot || !(await deps.isAllowedRemoteBot(cmd.agentId))) {
-    return {
-      type: "machine:tunnel_res",
-      requestId: cmd.requestId,
-      status: 403,
-      code: "bot_not_authorized",
-      error: "remote bot is not authorized for this machine",
-    };
+  if (cmd.kind !== "rpc") {
+    deps.ownerIngress?.recordTunnelIngressReject("INVALID_TUNNEL");
+    return tunnelErrFrame(cmd.requestId, 400, "INVALID_TUNNEL", "invalid tunnel rpc frame");
   }
-  if (!deps.isAllowedPeerMachine || !(await deps.isAllowedPeerMachine(cmd.sourceMachineId))) {
-    return {
-      type: "machine:tunnel_res",
-      requestId: cmd.requestId,
-      status: 403,
-      code: "peer_machine_not_authorized",
-      error: "source machine is not authorized for this account",
-    };
+  if (deps.hasLocalBot(cmd.agentId) || (deps.selfMachineId && cmd.sourceMachineId === deps.selfMachineId)) {
+    deps.ownerIngress?.recordTunnelIngressReject("SELF_MACHINE_FORBIDDEN");
+    return tunnelErrFrame(cmd.requestId, 400, "SELF_MACHINE_FORBIDDEN", "cannot tunnel to bot's own machine");
+  }
+  if (!isValidLocalMachineId(cmd.sourceMachineId)) {
+    deps.ownerIngress?.recordTunnelIngressReject("INVALID_TUNNEL");
+    return tunnelErrFrame(cmd.requestId, 400, "INVALID_TUNNEL", "invalid source machine id");
+  }
+  const allowed = isValidBotPiiId(cmd.agentId)
+    && (deps.isAllowedRemoteBot ? await deps.isAllowedRemoteBot(cmd.agentId) : false);
+  if (!allowed) {
+    deps.logWarn?.("rejected unauthorized remote computer tunnel RPC", {
+      agentId: cmd.agentId,
+      sourceMachineId: cmd.sourceMachineId,
+    });
+    deps.ownerIngress?.recordTunnelIngressReject("REMOTE_BOT_FORBIDDEN");
+    return tunnelErrFrame(
+      cmd.requestId,
+      403,
+      "REMOTE_BOT_FORBIDDEN",
+      "Remote machine access is not enabled for this bot on this machine.",
+    );
+  }
+  if (deps.isAllowedPeerMachine && !(await deps.isAllowedPeerMachine(cmd.sourceMachineId))) {
+    deps.logWarn?.("rejected unauthorized peer machine remote computer tunnel RPC", {
+      agentId: cmd.agentId,
+      sourceMachineId: cmd.sourceMachineId,
+    });
+    deps.ownerIngress?.recordTunnelIngressReject("REMOTE_MACHINE_FORBIDDEN");
+    return tunnelErrFrame(
+      cmd.requestId,
+      403,
+      "REMOTE_MACHINE_FORBIDDEN",
+      "Source machine is not authorized for remote execution.",
+    );
   }
   const denied = deps.ownerIngress
-    ? await deps.ownerIngress.gateTunnelIngress(cmd, deps)
-    : await gateRemoteTunnelIngress(cmd, deps);
+    ? await deps.ownerIngress.gateTunnelIngress(cmd, { ...deps, authPrechecked: true })
+    : await gateRemoteTunnelIngress(cmd, { ...deps, authPrechecked: true });
   if (denied) return denied;
   const { peerKeyPinStore, replayGuard, e2eeKey } = deps;
   if (!peerKeyPinStore || !replayGuard || !e2eeKey) {
@@ -845,7 +867,10 @@ export async function handleRemoteComputerTunnelReq(
         if (inner.allowMutations !== true) {
           return {
             status: 403,
-            body: { error: "remote computer mutations require send capability", code: "forbidden" },
+            body: {
+              error: 'Voucher lacks write capability required for computer operation "push".',
+              code: "permission_denied",
+            },
           };
         }
         const bytes = inner.bytes;

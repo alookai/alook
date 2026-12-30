@@ -11,6 +11,7 @@ import {
 const mocks = vi.hoisted(() => ({
   botsQueryFn: vi.fn(),
   listWebhooks: vi.fn(),
+  getOwnerSecurityInventory: vi.fn(),
   trackAnalyticsEvent: vi.fn(),
   signingActive: false,
 }))
@@ -27,6 +28,9 @@ vi.mock("@/lib/community/bots/bots", () => ({
 }))
 
 vi.mock("@/lib/alook-sdk", () => ({
+  webInternalTransport: {
+    getOwnerSecurityInventory: (...args: unknown[]) => mocks.getOwnerSecurityInventory(...args),
+  },
   webSdk: {
     bots: {
       listWebhooks: (...args: unknown[]) => mocks.listWebhooks(...args),
@@ -77,6 +81,7 @@ describe("resolveBotForOwnerSign & resolveBotWebhookForOwnerSign (cold-cache ens
   beforeEach(() => {
     mocks.botsQueryFn.mockReset()
     mocks.listWebhooks.mockReset()
+    mocks.getOwnerSecurityInventory.mockReset()
     mocks.trackAnalyticsEvent.mockReset()
     mocks.signingActive = false
     resetOwnerStubForTest()
@@ -99,12 +104,41 @@ describe("resolveBotForOwnerSign & resolveBotWebhookForOwnerSign (cold-cache ens
     expect(mocks.botsQueryFn).not.toHaveBeenCalled()
     expect(mocks.listWebhooks).not.toHaveBeenCalled()
 
-    // Cold cache + unknown protection -> 0 extra network fetches (owner-signer probes /inventory if needed).
+    // Cold cache + unknown protection with NO active owner -> 0 extra network fetches (isolated unit tests).
     resetOwnerStubForTest()
     expect(await resolveBotForOwnerSign(client, "bot_1")).toBeUndefined()
     expect(mocks.botsQueryFn).not.toHaveBeenCalled()
+    expect(mocks.getOwnerSecurityInventory).not.toHaveBeenCalled()
+
+    // P0-2: Cold cache + active owner + unknown protection (Desktop Main Computer before /inventory resolves)
+    // probes /inventory; if protected, fetches /bots and returns verified machineId.
+    const coldProtectedClient = new QueryClient()
+    rememberActiveOwnerUserId("u_cold_primary")
+    mocks.getOwnerSecurityInventory.mockResolvedValueOnce({ inventory: { rootKeyId: "rk_primary" } })
+    mocks.botsQueryFn.mockResolvedValueOnce({ bots: [{ id: "bot_1", machineId: "cm_primary" }] })
+    expect((await resolveBotForOwnerSign(coldProtectedClient, "bot_1"))?.machineId).toBe("cm_primary")
+    expect(mocks.getOwnerSecurityInventory).toHaveBeenCalledTimes(1)
+    expect(mocks.botsQueryFn).toHaveBeenCalledTimes(1)
+    mocks.botsQueryFn.mockReset()
+
+    // P0-2: Cold cache + active owner + unprotected /inventory -> caches false and skips /bots fetch.
+    const coldUnprotectedClient = new QueryClient()
+    resetOwnerStubForTest()
+    rememberActiveOwnerUserId("u_cold_unprotected")
+    mocks.getOwnerSecurityInventory.mockResolvedValueOnce({ inventory: { rootKeyId: null } })
+    expect(await resolveBotForOwnerSign(coldUnprotectedClient, "bot_1")).toBeUndefined()
+    expect(mocks.botsQueryFn).not.toHaveBeenCalled()
+
+    // P0-2: Cold cache + active owner + /inventory 503 -> fails closed with OwnerEgressDeniedError.
+    const coldErrClient = new QueryClient()
+    resetOwnerStubForTest()
+    rememberActiveOwnerUserId("u_cold_err")
+    mocks.getOwnerSecurityInventory.mockRejectedValueOnce(new Error("503 unavailable"))
+    await expect(resolveBotForOwnerSign(coldErrClient, "bot_1")).rejects.toThrow(OwnerEgressDeniedError)
+    expect(mocks.botsQueryFn).not.toHaveBeenCalled()
 
     // Cold cache + explicitly protected -> fetches metadata.
+    resetOwnerStubForTest()
     rememberActiveOwnerUserId("u_protected")
     setAccountProtectionEnabled("u_protected", true)
     mocks.botsQueryFn.mockResolvedValueOnce({ bots: [{ id: "bot_1", machineId: "cm_cold" }] })

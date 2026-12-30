@@ -489,7 +489,7 @@ describe("owner-device-pairing & owner-security DO V2", () => {
     const removedStatusRes = await durable.fetch(new Request("http://internal/owner-security-status"));
     expect(removedStatusRes.status).toBe(426);
 
-    const pushRes = await durable.fetch(new Request("http://internal/push", {
+    const pushRes = await durable.fetch(new Request("http://internal/owner-revocation-list", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({

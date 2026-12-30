@@ -305,3 +305,93 @@ export async function fetchSchedulesForSeed(
   }
   return { items, allOk };
 }
+
+const SCHEDULE_SEED_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 15_000] as const;
+
+export function createScheduleSeedController(deps: {
+  serverUrl: string;
+  stopSignal: AbortSignal;
+  isStopping: () => boolean;
+  needsScheduleSeed: () => boolean;
+  seedExistingSchedulesFromCloud: (
+    serverUrl: string,
+    botIds: readonly string[],
+    getKey: (id: string) => string | undefined,
+    canMarkSeeded: () => boolean,
+  ) => Promise<boolean>;
+  isBotCacheReady: () => boolean;
+  listBotIds: () => string[];
+  getEnrolledKey: (id: string) => string | undefined;
+  enrollAgent: (id: string) => Promise<string>;
+  isUnknownBotError: (err: unknown) => boolean;
+}): { trigger: (attempt?: number) => void; clearTimer: () => void } {
+  let inFlight = false;
+  let restartRequested = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const clearTimer = () => {
+    if (!timer) return;
+    clearTimeout(timer);
+    timer = null;
+  };
+  const scheduleRetry = (nextAttempt: number) => {
+    if (nextAttempt >= SCHEDULE_SEED_RETRY_DELAYS_MS.length || deps.isStopping() || deps.stopSignal.aborted) return;
+    timer = setTimeout(() => trigger(nextAttempt + 1), SCHEDULE_SEED_RETRY_DELAYS_MS[nextAttempt]!);
+    timer.unref?.();
+  };
+  const trigger = (attempt = 0) => {
+    if (!deps.needsScheduleSeed() || deps.isStopping() || deps.stopSignal.aborted) return;
+    if (inFlight) {
+      if (attempt === 0) restartRequested = true;
+      return;
+    }
+    clearTimer();
+    if (!deps.isBotCacheReady()) {
+      scheduleRetry(attempt);
+      return;
+    }
+    const botIds = deps.listBotIds();
+    const seededBotIds = new Set(botIds);
+    inFlight = true;
+    void (async () => {
+      let enrollFailed = false;
+      const seedableIds: string[] = [];
+      for (const id of botIds) {
+        if (deps.isStopping() || deps.stopSignal.aborted) return false;
+        if (!deps.getEnrolledKey(id)) {
+          try {
+            await deps.enrollAgent(id);
+          } catch (err) {
+            if (deps.isUnknownBotError(err)) continue;
+            enrollFailed = true;
+            continue;
+          }
+        }
+        seedableIds.push(id);
+      }
+      if (deps.isStopping() || deps.stopSignal.aborted) return false;
+      return deps.seedExistingSchedulesFromCloud(
+        deps.serverUrl,
+        seedableIds,
+        (id) => deps.getEnrolledKey(id),
+        () => !enrollFailed && deps.listBotIds().every((id) => seededBotIds.has(id)),
+      );
+    })()
+      .then((ok) => {
+        inFlight = false;
+        const restart = restartRequested;
+        restartRequested = false;
+        if (deps.isStopping() || deps.stopSignal.aborted || !deps.needsScheduleSeed()) return;
+        const gainedNewBots = deps.listBotIds().some((id) => !seededBotIds.has(id));
+        if (restart || gainedNewBots) trigger(0);
+        else if (!ok) scheduleRetry(attempt);
+      })
+      .catch(() => {
+        inFlight = false;
+        const restart = restartRequested;
+        restartRequested = false;
+        if (restart) trigger(0);
+        else if (deps.needsScheduleSeed()) scheduleRetry(attempt);
+      });
+  };
+  return { trigger, clearTimer };
+}

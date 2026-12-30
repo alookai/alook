@@ -290,10 +290,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
       botDeletedEpochs.set(botId, (botDeletedEpochs.get(botId) ?? 0) + 1);
     }
     const clonesWipe = Promise.resolve(
-      deps.getLocalClones?.()?.onBotCommand(
-        botId,
-        opts.deleted || !deps.ownerIngress?.isPinned() ? "removed" : "stop",
-      ),
+      deps.getLocalClones?.()?.onBotCommand(botId, opts.deleted ? "removed" : "stop"),
     );
     revokeRemoteBot(botId);
     enrolledKeys.delete(botId);

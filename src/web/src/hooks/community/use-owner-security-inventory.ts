@@ -357,11 +357,12 @@ export async function refreshDesktopPrimaryAndCrl(
   return syncedAt
 }
 
-async function fetchOwnerSecurity(qc: QueryClient, viewerId?: string | null) {
+async function fetchOwnerSecurity(qc: QueryClient, viewerId?: string | null, signal?: AbortSignal) {
   const ownerSigner = await loadOwnerSigner()
   const desktop = ownerSigner.isDesktopOwnerAuthAvailable()
   const server = await fetchOwnerSecurityServer(qc, viewerId)
   if (!server) throw new Error("inventory_fetch_failed")
+  if (signal?.aborted) return undefined as never
   const inv = server.inventory
   const protectionEnabled = Boolean(inv?.rootKeyId)
   if (!protectionEnabled) {
@@ -417,7 +418,7 @@ async function fetchOwnerSecurity(qc: QueryClient, viewerId?: string | null) {
     && local.cert.expiresAt > nowMs
     && local.cert.maxLifetimeExp > nowMs,
   )
-  if (local?.cert && !localCertUnexpired) {
+  if (local?.cert && !localCertUnexpired && !signal?.aborted) {
     await deviceAuthMod.clearStoredDeviceCert(ownerKey).catch(() => {})
   }
   if (!desktop && localCertUnexpired && local?.ownerRootPubKey && inv) {
@@ -439,7 +440,7 @@ async function fetchOwnerSecurity(qc: QueryClient, viewerId?: string | null) {
   }
 
   const localVerified = localCertUnexpired
-  if ((!desktop || viewerRole === "secondary_desktop") && inv?.rootKeyId && !localVerified) {
+  if ((!desktop || viewerRole === "secondary_desktop") && inv?.rootKeyId && !localVerified && !signal?.aborted) {
     emitOwnerAuthRequired({
       kind: "control", scope: "owner:inventory", pathname: "/c/me/privacy?tab=devices",
     })
@@ -473,7 +474,7 @@ export function useOwnerSecurityInventory({
 
   const q = useQuery({
     queryKey: [...communityKeys.ownerSecurityInventory(), viewerId?.trim() || ""],
-    queryFn: () => fetchOwnerSecurity(qc, viewerId),
+    queryFn: ({ signal }) => fetchOwnerSecurity(qc, viewerId, signal),
     enabled,
     staleTime: 60_000,
     retry: 1,
@@ -531,6 +532,7 @@ export function useOwnerSecurityInventory({
         toast.success(m.community_machines_trusted_enable_ok())
       }
       void qc.invalidateQueries({ queryKey: communityKeys.ownerSecurityInventory() })
+      void qc.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
     } catch (err) {
       if (!isLive()) return
       const errorCode = err instanceof Error && err.message === "unavailable" ? "unavailable" : "enable_failed"
@@ -577,6 +579,7 @@ export function useOwnerSecurityInventory({
           toast.success(m.community_machines_trusted_switch_ok())
         }
         void qc.invalidateQueries({ queryKey: communityKeys.ownerSecurityInventory() })
+        void qc.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
         return
       }
       const ownerSigner = await loadOwnerSigner()
@@ -599,6 +602,7 @@ export function useOwnerSecurityInventory({
       if (synced) toast.success(m.community_machines_trusted_remove_ok())
       else toast.warning(m.community_machines_trusted_remove_sync_pending())
       void qc.invalidateQueries({ queryKey: communityKeys.ownerSecurityInventory() })
+      void qc.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
     } catch (err) {
       if (!isLive()) return
       const errorCode =

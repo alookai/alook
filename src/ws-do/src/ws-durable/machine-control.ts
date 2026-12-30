@@ -253,7 +253,7 @@ export async function handleMachineControlFetch(
     } catch {
       // Non-JSON /push payload does not affect typing cache invalidation.
     }
-    const sent = forwardToCommunityMachine(context, body, isOwnerOnlyPushFrame(body) ? "ownerSig" : undefined).sent
+    const sent = forwardToCommunityMachine(context, body).sent
     if (sent > 0) await hooks.recordPendingRestarts(body)
     return Response.json({ sent })
   }
@@ -556,16 +556,6 @@ type MachineForwardCapability =
   | "emailConnector"
   | "remoteComputer"
   | "ownerSig"
-
-function isOwnerOnlyPushFrame(message: string): boolean {
-  if (!message.includes('"owner:revocation_list"')) return false
-  try {
-    const parsed = JSON.parse(message) as { type?: unknown }
-    return parsed?.type === "owner:revocation_list"
-  } catch {
-    return false
-  }
-}
 
 function stripOwnerAuthForLegacyDaemon(message: string): string {
   if (!message.includes('"ownerAuth"')) return message

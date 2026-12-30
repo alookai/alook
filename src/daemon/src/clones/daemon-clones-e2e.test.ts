@@ -840,7 +840,7 @@ describe("createDaemon local clones E2E + simplified parent lifecycle", () => {
       "bot-e2e",
     );
     expect(fs.existsSync(agentWorkspaceDir)).toBe(true);
-    currentWs().pushFrame({ type: "bot:removed", botId: "bot-e2e" });
+    currentWs().pushFrame({ type: "bot:removed", botId: "bot-e2e", reason: "deleted" });
     await vi.waitFor(() => expect(resumedClone1.stopped).toBe(true));
     await vi.waitFor(() => expect(fs.existsSync(jsonlPath)).toBe(false));
     await vi.waitFor(() => expect(fs.existsSync(clonesJsonPath)).toBe(false));
@@ -1674,7 +1674,7 @@ describe("createDaemon — merge local clones working status and token usage int
     const c2Workdir = path.join(wsParentDir, c2.handle.replace(/[^A-Za-z0-9._-]/g, "_"));
     expect(fs.existsSync(c1Workdir)).toBe(true);
     expect(fs.existsSync(c2Workdir)).toBe(true);
-    env2.currentWs().pushFrame({ type: "bot:removed", botId: "bot-parent" });
+    env2.currentWs().pushFrame({ type: "bot:removed", botId: "bot-parent", reason: "deleted" });
     await vi.waitFor(() => expect(fs.existsSync(c1Workdir)).toBe(false));
     await vi.waitFor(() => expect(fs.existsSync(c2Workdir)).toBe(false));
     expect(fs.existsSync(path.join(clonesStateDir, "bot-parent.clones.json"))).toBe(false);

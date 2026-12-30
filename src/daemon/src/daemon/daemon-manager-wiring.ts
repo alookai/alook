@@ -89,6 +89,7 @@ export interface DaemonManagerOptionsDeps {
   invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;
   log: Logger;
   isStopping: () => boolean;
+  isOwnerPinned?: () => boolean;
   getManager: () => AgentProcessManager | null;
   getRouter: () => AgentRouter | null;
   getFollowWatchdog: () => ChannelFollowWatchdog | null;
@@ -205,6 +206,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       return opts.driverFor(agentId, runtimeConfig);
     },
     sessionFactory: deps.sessionFactory,
+    ...(deps.isOwnerPinned ? { isOwnerPinned: deps.isOwnerPinned } : {}),
     onRuntimeSpawnFailed: (runtimeId, reason) => {
       deps.getRouter()?.recordRuntimeSpawnFailure(runtimeId, reason);
     },

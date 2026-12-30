@@ -15,14 +15,12 @@ import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
 import { botProfilePatch, botUsageOptions, botsOptions, type BotSummary, type BotUsageResponse, type BotsResourceResponse } from "@/lib/community/bots/bots"
-import { getAccountProtectionEnabled } from "@/lib/owner-auth/egress-stub"
 import {
   OwnerEgressDeniedError,
-  isOwnerSigningActive,
   withOwnerSign,
   type OwnerSignSpec,
 } from "@/lib/owner-auth/sign-context"
-import { resolveBotForOwnerSign } from "./resolve-bot-sign-meta"
+import { isOwnerSignMetadataRequired, resolveBotForOwnerSign } from "./resolve-bot-sign-meta"
 
 
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
@@ -166,7 +164,7 @@ export function useSetBotActive() {
     const profile = context.registry?.collections.profiles.get(id)
     const botName = profile?.name?.trim()
     const botDesc = profile?.aboutMe?.trim()
-    const requireSignMeta = isOwnerSigningActive() || getAccountProtectionEnabled() !== false
+    const requireSignMeta = isOwnerSignMetadataRequired()
     if (active && cachedBot?.machineId && !botName && requireSignMeta) {
       throw new OwnerEgressDeniedError("OWNER_SIGN_META_UNAVAILABLE", "Missing bot profile metadata for signing")
     }
@@ -235,7 +233,7 @@ export function useUpdateBot() {
     const nextName = (input.name !== undefined ? input.name : (profile?.name ?? "")).trim()
     const nextDesc = (input.description !== undefined ? input.description : (profile?.aboutMe ?? "")).trim()
     const profileChanged = input.name !== undefined || input.description !== undefined
-    const requireSignMeta = isOwnerSigningActive() || getAccountProtectionEnabled() !== false
+    const requireSignMeta = isOwnerSignMetadataRequired()
     if (profileChanged && cachedBot?.machineId && !nextName && requireSignMeta) {
       throw new OwnerEgressDeniedError("OWNER_SIGN_META_UNAVAILABLE", "Missing bot profile metadata for signing")
     }

@@ -803,6 +803,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     invalidateAgentUnreadBoundary,
     log,
     isStopping: () => stopping,
+    isOwnerPinned: () => Boolean(localServices.ownerIngress?.isPinned()),
     getManager: () => managerRef,
     getRouter: () => router,
     getFollowWatchdog: () => followSync.getWatchdog(),

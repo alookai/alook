@@ -7,6 +7,7 @@ import {
 } from "@alook/shared";
 import type { MachineAccountsService } from "../accounts/account-service.js";
 import type { DaemonGateway } from "../auth/daemon-gateway.js";
+import { createScheduleSeedController } from "../auth/owner-schedule-ledger.js";
 import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import type { DaemonLocalClonesRuntime } from "../clones/daemon-runtime.js";
 import type { MachineE2eeKeyPair } from "../clones/e2ee.js";
@@ -403,6 +404,11 @@ export function registerDaemonWsHandlers(
         botSync.revokeRemoteBot?.(cmd.agentId);
         return;
       case "pii:manage":
+        log.warn("rejected pii:manage at owner gateway", {
+          botId: cmd.botId,
+          requestId: cmd.requestId,
+          code: err.code,
+        });
         channel.reportPiiResult({
           type: "pii_result", botId: cmd.botId, requestId: cmd.requestId,
           result: { status: "error", code: "PII_INVALID_REQUEST" },
@@ -882,82 +888,22 @@ export function registerDaemonWsHandlers(
     recovery.bumpLocalMessageEpoch(agentId);
     recovery.clearInterruptedTurnBestEffort(agentId);
   });
-  let scheduleSeedInFlight = false;
-  let scheduleSeedRestartRequested = false;
-  let scheduleSeedTimer: ReturnType<typeof setTimeout> | null = null;
-  const SCHEDULE_SEED_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 15_000] as const;
-  const clearScheduleSeedTimer = () => {
-    if (scheduleSeedTimer) {
-      clearTimeout(scheduleSeedTimer);
-      scheduleSeedTimer = null;
-    }
-  };
-  deps.stopSignal.addEventListener("abort", clearScheduleSeedTimer, { once: true });
-  channel.onClose?.(clearScheduleSeedTimer);
-  const scheduleSeedRetry = (nextAttempt: number) => {
-    if (nextAttempt >= SCHEDULE_SEED_RETRY_DELAYS_MS.length || deps.isStopping() || deps.stopSignal.aborted) return;
-    scheduleSeedTimer = setTimeout(
-      () => triggerScheduleSeed(nextAttempt + 1),
-      SCHEDULE_SEED_RETRY_DELAYS_MS[nextAttempt]!,
-    );
-    scheduleSeedTimer.unref?.();
-  };
-  const triggerScheduleSeed = (attempt = 0) => {
-    const oi = deps.ownerIngress;
-    if (!oi?.needsScheduleSeed() || deps.isStopping() || deps.stopSignal.aborted) return;
-    if (scheduleSeedInFlight) {
-      if (attempt === 0) scheduleSeedRestartRequested = true;
-      return;
-    }
-    clearScheduleSeedTimer();
-    if (!botSync.isBotCacheReady()) {
-      scheduleSeedRetry(attempt);
-      return;
-    }
-    const botIds = botSync.listBotIds();
-    const seededBotIds = new Set(botIds);
-    scheduleSeedInFlight = true;
-    void (async () => {
-      let enrollFailed = false;
-      const seedableIds: string[] = [];
-      for (const id of botIds) {
-        if (deps.isStopping() || deps.stopSignal.aborted) return false;
-        if (!botSync.getEnrolledKey(id)) {
-          try {
-            await botSync.enrollAgent(id);
-          } catch (err) {
-            if (err instanceof UnknownBotError) continue;
-            enrollFailed = true;
-            continue;
-          }
-        }
-        seedableIds.push(id);
-      }
-      if (deps.isStopping() || deps.stopSignal.aborted) return false;
-      return oi.seedExistingSchedulesFromCloud(
-        opts.serverUrl,
-        seedableIds,
-        (id) => botSync.getEnrolledKey(id),
-        () => !enrollFailed && botSync.listBotIds().every((id) => seededBotIds.has(id)),
-      );
-    })()
-      .then((ok) => {
-        scheduleSeedInFlight = false;
-        const restart = scheduleSeedRestartRequested;
-        scheduleSeedRestartRequested = false;
-        if (deps.isStopping() || deps.stopSignal.aborted || !oi.needsScheduleSeed()) return;
-        const gainedNewBots = botSync.listBotIds().some((id) => !seededBotIds.has(id));
-        if (restart || gainedNewBots) triggerScheduleSeed(0);
-        else if (!ok) scheduleSeedRetry(attempt);
-      })
-      .catch(() => {
-        scheduleSeedInFlight = false;
-        const restart = scheduleSeedRestartRequested;
-        scheduleSeedRestartRequested = false;
-        if (restart) triggerScheduleSeed(0);
-        else if (oi.needsScheduleSeed()) scheduleSeedRetry(attempt);
-      });
-  };
+  const scheduleSeed = createScheduleSeedController({
+    serverUrl: opts.serverUrl,
+    stopSignal: deps.stopSignal,
+    isStopping: deps.isStopping,
+    needsScheduleSeed: () => Boolean(deps.ownerIngress?.needsScheduleSeed()),
+    seedExistingSchedulesFromCloud: (url, ids, getKey, canMark) =>
+      deps.ownerIngress!.seedExistingSchedulesFromCloud(url, ids, getKey, canMark),
+    isBotCacheReady: () => botSync.isBotCacheReady(),
+    listBotIds: () => botSync.listBotIds(),
+    getEnrolledKey: (id) => botSync.getEnrolledKey(id),
+    enrollAgent: (id) => botSync.enrollAgent(id),
+    isUnknownBotError: (err) => err instanceof UnknownBotError,
+  });
+  deps.stopSignal.addEventListener("abort", scheduleSeed.clearTimer, { once: true });
+  channel.onClose?.(scheduleSeed.clearTimer);
+  const triggerScheduleSeed = scheduleSeed.trigger;
 
   channel.onCommand((cmd) => {
     const accepted = botSync.handleBotFrame(cmd);
