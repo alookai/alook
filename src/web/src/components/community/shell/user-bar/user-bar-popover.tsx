@@ -15,7 +15,7 @@ import { USER_BAR_INTERACTIVE_SELECTOR } from "@/hooks/community/use-inbox-outsi
 import { cn } from "@/lib/utils"
 import inboxStyles from "../inbox/community-inbox-popover.module.css"
 
-export function UserBarPopover({ open = true, anchor, children, inbox, modeKey, dismissNonce = 0, onDismiss, onEscape, dismissSuspended = false }: {
+export function UserBarPopover({ open = true, anchor, children, inbox, modeKey, dismissNonce = 0, onDismiss, onEscape, onInitialFocus, dismissSuspended = false }: {
   open?: boolean
   anchor: RefObject<HTMLElement | null>
   children: ReactNode
@@ -24,6 +24,7 @@ export function UserBarPopover({ open = true, anchor, children, inbox, modeKey, 
   dismissNonce?: number
   onDismiss: () => void
   onEscape: () => void
+  onInitialFocus?: () => void
   dismissSuspended?: boolean
 }) {
   const [localDismissNonce, setLocalDismissNonce] = useState(0)
@@ -119,6 +120,8 @@ export function UserBarPopover({ open = true, anchor, children, inbox, modeKey, 
           sideOffset={8}
           collisionPadding={8}
           sticky
+          trackAvailableSize={false}
+          trackAnchorAncestors={false}
           collisionAvoidance={{ side: "shift", align: "shift", fallbackAxisSide: "none" }}
           className={displayed.inbox ? "pointer-events-none" : undefined}
         >
@@ -131,7 +134,11 @@ export function UserBarPopover({ open = true, anchor, children, inbox, modeKey, 
               "border-0 bg-transparent p-0 shadow-none",
               displayed.inbox ? "pointer-events-none w-146" : "w-80 origin-bottom-left",
             )}
-            initialFocus={() => cardRef.current?.querySelector<HTMLElement>(`[data-testid="${tid.userBarExtension}"]`) ?? false}
+            initialFocus={() => {
+              const target = cardRef.current?.querySelector<HTMLElement>(`[data-testid="${tid.userBarExtension}"]`) ?? false
+              if (target) onInitialFocus?.()
+              return target
+            }}
             finalFocus={false}
           >
             {displayed.inbox && (

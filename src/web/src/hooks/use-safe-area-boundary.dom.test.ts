@@ -6,7 +6,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu"
 import { Select, SelectContent, SelectTrigger } from "@/components/ui/select"
-import { useSafeAreaBoundary } from "./use-safe-area-boundary"
+import { useSafeAreaBoundary, useWarmSafeAreaBoundary } from "./use-safe-area-boundary"
 
 function makeRect(top: number, left: number, width: number, height: number): DOMRect {
   return {
@@ -258,5 +258,79 @@ describe("useSafeAreaBoundary singleton", () => {
     const h4 = renderHook(() => useSafeAreaBoundary())
     expect(h4.result.current).toMatchObject({ top: 0, left: 0, width: 1024, height: 768 })
     h4.unmount()
+  })
+
+  it("pre-warms cachedRect post-layout so cold popover opens skip sync getBoundingClientRect while preserving invalidation", () => {
+    vi.useFakeTimers()
+    try {
+      let observerDisconnected = 0
+      const observedCallbacks: ResizeObserverCallback[] = []
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          private readonly cb: ResizeObserverCallback
+          constructor(cb: ResizeObserverCallback) { this.cb = cb }
+          observe() { observedCallbacks.push(this.cb) }
+          unobserve() {}
+          disconnect() { observerDisconnected += 1 }
+        },
+      )
+
+      const bounds = document.createElement("div")
+      bounds.setAttribute("data-slot", "app-safe-bounds")
+      let currentRect = makeRect(0, 0, 1280, 800)
+      const getRectSpy = vi.spyOn(bounds, "getBoundingClientRect").mockImplementation(() => ({ ...currentRect }))
+      document.body.appendChild(bounds)
+
+      // Ensure module cache is cold before pre-warm.
+      window.dispatchEvent(new Event("resize"))
+
+      const rafQueue: FrameRequestCallback[] = []
+      vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+        rafQueue.push(cb)
+        return rafQueue.length
+      })
+      vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
+
+      const warmer = renderHook(() => useWarmSafeAreaBoundary())
+      expect(getRectSpy).not.toHaveBeenCalled()
+      act(() => {
+        while (rafQueue.length > 0) rafQueue.shift()!(16)
+      })
+      expect(observedCallbacks).toHaveLength(1)
+      act(() => {
+        observedCallbacks[0]!([], {} as ResizeObserver)
+        observedCallbacks[0]!([], {} as ResizeObserver)
+        vi.advanceTimersByTime(10)
+      })
+      expect(getRectSpy).toHaveBeenCalledTimes(1)
+      expect(observerDisconnected).toBe(1)
+
+      // Cold consumer mount hits the pre-warmed cache with 0 synchronous layout reads.
+      const consumer = renderHook(() => useSafeAreaBoundary())
+      expect(getRectSpy).toHaveBeenCalledTimes(1)
+      expect(consumer.result.current).toMatchObject({ width: 1280, height: 800 })
+      consumer.unmount()
+
+      // Passive invalidation still clears cachedRect on keyboard change when unmounted.
+      currentRect = makeRect(0, 0, 1280, 480)
+      window.dispatchEvent(new Event("alook:keyboard-change"))
+      const afterKb = renderHook(() => useSafeAreaBoundary())
+      expect(getRectSpy).toHaveBeenCalledTimes(2)
+      expect(afterKb.result.current).toMatchObject({ width: 1280, height: 480 })
+      afterKb.unmount()
+      warmer.unmount()
+
+      // Unmounting while warm rAF is pending cancels cleanly without reading layout.
+      window.dispatchEvent(new Event("resize"))
+      const earlyWarmer = renderHook(() => useWarmSafeAreaBoundary())
+      earlyWarmer.unmount()
+      act(() => {
+        vi.advanceTimersByTime(10)
+      })
+      expect(getRectSpy).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

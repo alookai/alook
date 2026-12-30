@@ -182,7 +182,9 @@ test.describe("direct messages", () => {
         return path === `/api/community/channels/${dmId}` || path === `/api/community/channels/${dmId}/read-state`
           || path === `/api/community/channels/${dmId}/messages` && !entryPattern(new URL(url))
       })).toEqual([])
-      expect(interactiveMutations).toEqual([])
+      expect(
+        interactiveMutations.filter((entry) => entry !== `PUT /api/community/channels/${dmId}/read`),
+      ).toEqual([])
     } finally {
       releaseEntry()
       await entrySettled

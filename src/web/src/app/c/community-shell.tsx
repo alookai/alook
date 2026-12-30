@@ -43,6 +43,7 @@ import {
 } from "@/contexts/community/current-user"
 import { useCommunityWs } from "@/hooks/community/use-community-ws"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
+import { useWarmSafeAreaBoundary } from "@/hooks/use-safe-area-boundary"
 import { useAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
 import { useAccountAttention } from "@/hooks/community/use-account-attention"
 import { useCommunityOnlineAccount } from "@/hooks/community/community-origin"
@@ -112,6 +113,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   const onlineAccount = useCommunityOnlineAccount()
 
   useNotificationSettings()
+  useWarmSafeAreaBoundary()
   const attentionQuery = useAccountAttention({
     enabled: onlineAccount,
     includeReadState: true,

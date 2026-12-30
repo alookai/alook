@@ -332,6 +332,10 @@ test.describe("mobile layout", () => {
 
     // Verify idle right-side memes trigger stays compact (32px) alongside the Festive Lights send keycap
     // with clean clearance inside the Festive Lights composer border.
+    const mobileComposerMemesTrigger = page
+      .locator('[data-mobile-page-active="true"] [data-slot="community-composer-base"]')
+      .getByTestId(tid.composerMemesTrigger)
+    await expect(mobileComposerMemesTrigger).toBeVisible({ timeout: 20_000 })
     const mobileIdleMemes = await page.evaluate((memesTestId) => {
       const base = document.querySelector<HTMLElement>('[data-mobile-page-active="true"] [data-slot="community-composer-base"]')
         ?? document.querySelector<HTMLElement>('[data-slot="community-composer-base"]')

@@ -364,6 +364,25 @@ describe("UserBarExtensionSlot", () => {
     expect(focus).toHaveBeenCalledWith({ preventScroll: true })
     focus.mockRestore()
   })
+
+  it("defers popup initial focus to the host popover when non-interactive", () => {
+    const focus = vi.spyOn(HTMLElement.prototype, "focus")
+    const onInitialFocus = vi.fn()
+    const renderer = render(createElement(UserBarExtensionSlot, {
+      active: "inbox",
+      inbox: createElement("button", null, "Inbox action"),
+      onDismiss: vi.fn(),
+      interactive: false,
+      presentation: "popup",
+      focusOnOpen: true,
+      onInitialFocus,
+    }))
+
+    expect(focus).not.toHaveBeenCalled()
+    expect(onInitialFocus).not.toHaveBeenCalled()
+    renderer.unmount()
+    focus.mockRestore()
+  })
 })
 
 it("assigns distinct fallback IDs to simultaneous standalone extension cards", () => {

@@ -115,6 +115,11 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
       }
     })
   }
+  const clearPendingExtensionFocus = () => {
+    if (extension && pendingExtensionFocus === extension.active) {
+      setPendingExtensionFocus("none")
+    }
+  }
   const extensionContent = extension && extension.active !== "none" ? (
     <UserBarExtensionSlot
       id={extensionId}
@@ -129,11 +134,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
       presentation={mobile ? "slot" : "popup"}
       userBarHeightCss={userBarHeightCss}
       focusOnOpen={pendingExtensionFocus === extension.active}
-      onInitialFocus={() => {
-        if (pendingExtensionFocus === extension.active) {
-          setPendingExtensionFocus("none")
-        }
-      }}
+      onInitialFocus={clearPendingExtensionFocus}
     />
   ) : null
   const renderedInboxBar = isValidElement<{
@@ -174,6 +175,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
             dismissNonce={popoverDismissNonce}
             onDismiss={extension.onDismiss}
             onEscape={dismissExtensionWithFocus}
+            onInitialFocus={clearPendingExtensionFocus}
             dismissSuspended={extension.dismissSuspended}
           >
             {extensionContent}
