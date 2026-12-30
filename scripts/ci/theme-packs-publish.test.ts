@@ -10,9 +10,12 @@ import {
 } from "../../src/shared/src/community/partner-theme-pack"
 import {
   PARTNER_SEED_PACK_IDS,
+  bakeSvgForMode,
   exportLegacyPartnerPacks,
+  renderLegacyPartnerStorybookAssets,
   renderNerdconfStorybookAssets,
 } from "../theme-packs/export-legacy-partners"
+import { LEGACY_PARTNER_SEEDS } from "../theme-packs/legacy-partner-sources/preview-entries"
 import {
   NERDCONF_STORYBOOK_ASSET_KEYS,
   buildNerdconfCatalogEntry,
@@ -290,6 +293,11 @@ describe("partner theme pack publish CLI helpers", () => {
     for (const filePath of rendered) {
       expect(verifyRasterAssetMagicBytes("webp", new Uint8Array(readFileSync(filePath)))).toBe(true)
     }
+    const legacyRendered = await renderLegacyPartnerStorybookAssets(previewDir)
+    expect(legacyRendered).toHaveLength(36)
+    for (const filePath of legacyRendered) {
+      expect(verifyRasterAssetMagicBytes("webp", new Uint8Array(readFileSync(filePath)))).toBe(true)
+    }
     const previewEntry = buildNerdconfCatalogEntry(NERDCONF_STORYBOOK_ASSET_KEYS)
     expect(parsePartnerThemeCatalogEntry(previewEntry).success).toBe(true)
 
@@ -298,5 +306,99 @@ describe("partner theme pack publish CLI helpers", () => {
     expect(svgsByKey.get("sidebarMotifDark")).not.toContain("mini-ufo")
     expect(svgsByKey.get("conversationMotifLight")).toContain("mini-ufo")
     expect(svgsByKey.get("conversationMotifDark")).toContain("mini-ufo")
+
+    // Exact 1:1 TSX placement metadata for all 3 legacy packs
+    const byId = new Map(
+      result.packs.map((p) => [p.id, JSON.parse(p.bundle.configJson)]),
+    )
+    expect(byId.get("ai-builders").decoration.sidebar).toMatchObject({
+      anchor: "bottom",
+      fit: "contain",
+      position: "bottom",
+      ambientPosition: "center",
+    })
+    expect(byId.get("ai-builders").decoration.conversation).toMatchObject({
+      anchor: "right",
+      fit: "contain",
+      position: "right",
+      maxWidthPx: 640,
+      ambientPosition: "center",
+    })
+    for (const id of ["ai-agents-berlin", "sf-build-night"] as const) {
+      expect(byId.get(id).decoration.sidebar).toMatchObject({
+        anchor: "bottom",
+        fit: "contain",
+        position: "bottom-left",
+        ambientPosition: "bottom",
+      })
+      expect(byId.get(id).decoration.conversation).toMatchObject({
+        anchor: "fill",
+        fit: "cover",
+        position: "right",
+        ambientPosition: "right",
+      })
+      expect(byId.get(id).decoration.invite).toMatchObject({
+        anchor: "fill",
+        fit: "cover",
+        position: "center",
+        ambientPosition: "center",
+      })
+    }
+    // Verify restored 260x640 sidebar and 680x700 conversation viewBoxes & SFBN LED rail
+    const berlinSidebar = LEGACY_PARTNER_SEEDS["ai-agents-berlin"].slots.sidebar().motif
+    expect(berlinSidebar).toContain('viewBox="0 0 260 640"')
+    expect(berlinSidebar).toContain('points="-24,640 168,448 214,448 22,640"')
+    const berlinConv = LEGACY_PARTNER_SEEDS["ai-agents-berlin"].slots.conversation().motif
+    expect(berlinConv).toContain('viewBox="0 0 680 700"')
+    expect(berlinConv).toContain('transform="translate(364 256) rotate(-12)"')
+    const sfbnSidebar = LEGACY_PARTNER_SEEDS["sf-build-night"].slots.sidebar().motif
+    expect(sfbnSidebar).toContain('viewBox="0 0 260 640"')
+    expect(sfbnSidebar).toContain('x="0" y="340" width="3" height="260"')
+    const sfbnConv = LEGACY_PARTNER_SEEDS["sf-build-night"].slots.conversation().motif
+    expect(sfbnConv).toContain('viewBox="0 0 680 700"')
+    expect(sfbnConv).toContain('translate(332 178) scale(0.56)')
+    // nerdconf remains untouched
+    expect(byId.get("nerdconf").decoration.sidebar).toMatchObject({
+      anchor: "bottom-left",
+      fit: "contain",
+      maxWidthPx: 220,
+    })
+  })
+
+  it("bakes oklch tokens to hex, preserves mask gradients in defs, and boosts rgba strokes and opacity", () => {
+    const rawSvg = [
+      '<svg viewBox="0 0 280 184" fill="none">',
+      "<defs>",
+      '<radialGradient id="g-mask" cx="50%" cy="50%" r="50%">',
+      '<stop offset="0%" stop-color="var(--mask-white)" stop-opacity="0.72"/>',
+      '<stop offset="70%" stop-color="var(--mask-white)" stop-opacity="0.22"/>',
+      "</radialGradient>",
+      '<linearGradient id="g-glow" x1="0" y1="0" x2="1" y2="0">',
+      '<stop offset="0%" stop-color="var(--primary)" stop-opacity="0.20"/>',
+      "</linearGradient>",
+      '<mask id="m1"><rect width="280" height="184" fill="url(#g-mask)"/></mask>',
+      "</defs>",
+      '<path d="M0 0H280" stroke="var(--grid)" stroke-width="1"/>',
+      '<g opacity="0.24"><rect width="10" height="10" fill="var(--primary)"/></g>',
+      "</svg>",
+    ].join("")
+
+    const baked = bakeSvgForMode(rawSvg, {
+      "--primary": "oklch(0.9 0.008 80)",
+      "--mask-white": "#ffffff",
+      "--grid": "rgba(255, 255, 255, 0.06)",
+    })
+    expect(baked).not.toContain("oklch(")
+    expect(baked).not.toContain("#000000")
+    expect(baked).toContain('fill="#e1ddd8"')
+    // Mask gradient referenced by url(#g-mask) inside <mask> stays un-boosted
+    expect(baked).toContain('stop-opacity="0.72"')
+    expect(baked).toContain('stop-opacity="0.22"')
+    // Non-mask gradient stop-opacity is boosted (0.20 / 0.35 = 0.571)
+    expect(baked).toContain('stop-opacity="0.571"')
+    // rgba grid stroke is alpha-boosted (0.06 / 0.35 = 0.171)
+    expect(baked).toContain("rgba(255, 255, 255, 0.171)")
+    // bare opacity="0.24" is boosted (0.24 / 0.35 = 0.686)
+    expect(baked).toContain('opacity="0.686"')
   })
 })

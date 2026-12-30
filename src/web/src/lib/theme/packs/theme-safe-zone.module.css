@@ -76,6 +76,13 @@
   pointer-events: none;
 }
 
+.fullBleedBox {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
 .convMotif {
   position: absolute;
   inset: 0;
@@ -131,6 +138,20 @@
   pointer-events: none;
 }
 
+.anchorBottom {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.anchorRight {
+  position: absolute;
+  inset-block: 0;
+  right: 0;
+  width: 100%;
+  pointer-events: none;
+}
+
 .anchorFill {
   position: absolute;
   inset: 0;
@@ -169,6 +190,15 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+}
+
+.r2ContainFillImage {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
   pointer-events: none;
   user-select: none;
 }

@@ -16,16 +16,21 @@ import studioPack from "@/lib/theme/packs/studio"
 import terminalPack from "@/lib/theme/packs/terminal"
 import terracottaPack from "@/lib/theme/packs/terracotta"
 import {
+  AI_BUILDERS_CATEGORIES,
+  BERLIN_CATEGORIES,
   FESTIVE_LIGHTS_CATEGORIES,
+  LEGACY_DB_PARTNER_PACKS,
   NERDCONF_CATEGORIES,
   NERDCONF_DB_PARTNER_PACK,
   SAMPLE_DB_PARTNER_PACK,
+  SF_BUILD_NIGHT_CATEGORIES,
   TOKYO_AI_CATEGORIES,
 } from "./server-themes-fixtures"
 import {
   assertDynamicPartnerShell,
   assertNarrowDynamicPartnerSplitHidden,
   assertPerPaneFestiveLightsSplit,
+  DynamicPartnerInviteStory,
   SafeZoneDesktopShellStory,
   SplitScreenStory,
 } from "./server-themes-harnesses"
@@ -36,15 +41,17 @@ registerLoadedThemePack("terminal", terminalPack)
 registerLoadedThemePack("nordic", nordicPack)
 registerLoadedThemePack("terracotta", terracottaPack)
 registerLoadedThemePack("festive-lights", festiveLightsPack)
-registerPartnerThemePacks([SAMPLE_DB_PARTNER_PACK, NERDCONF_DB_PARTNER_PACK])
-registerLoadedThemePack(SAMPLE_DB_PARTNER_PACK.id, {
-  bodyClass: "",
-  decorations: createDynamicPartnerDecorations(SAMPLE_DB_PARTNER_PACK),
-})
-registerLoadedThemePack(NERDCONF_DB_PARTNER_PACK.id, {
-  bodyClass: "",
-  decorations: createDynamicPartnerDecorations(NERDCONF_DB_PARTNER_PACK),
-})
+registerPartnerThemePacks([
+  ...LEGACY_DB_PARTNER_PACKS,
+  SAMPLE_DB_PARTNER_PACK,
+  NERDCONF_DB_PARTNER_PACK,
+])
+for (const pack of [...LEGACY_DB_PARTNER_PACKS, SAMPLE_DB_PARTNER_PACK, NERDCONF_DB_PARTNER_PACK]) {
+  registerLoadedThemePack(pack.id, {
+    bodyClass: "",
+    decorations: createDynamicPartnerDecorations(pack),
+  })
+}
 
 function ServerThemePickerStory({
   initialTheme,
@@ -419,4 +426,209 @@ export const NerdconfChatSplitDark: Story = {
       ).toBeGreaterThanOrEqual(4)
     })
   },
+}
+
+async function assertDynamicRasterShell(canvasElement: HTMLElement, packId: string) {
+  await waitFor(async () => {
+    await expect(
+      canvasElement.querySelectorAll(`[data-theme-decoration="${packId}-sidebar"] img`).length,
+    ).toBeGreaterThanOrEqual(2)
+    await expect(
+      canvasElement.querySelectorAll(`[data-theme-decoration="${packId}-conversation"] img`).length,
+    ).toBeGreaterThanOrEqual(2)
+  })
+}
+
+async function assertDynamicRasterInvite(canvasElement: HTMLElement, packId: string) {
+  await waitFor(async () => {
+    await expect(
+      canvasElement.querySelectorAll(`[data-theme-decoration="${packId}-invite"] img`).length,
+    ).toBeGreaterThanOrEqual(2)
+  })
+}
+
+export const AiBuildersDynamicShellLight: Story = {
+  globals: { theme: "light" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <SafeZoneDesktopShellStory
+      packId="ai-builders"
+      serverName="AI Builders"
+      initial="AI"
+      categories={AI_BUILDERS_CATEGORIES}
+      mode="light"
+    />
+  ),
+  play: async ({ canvasElement }) => assertDynamicRasterShell(canvasElement, "ai-builders"),
+}
+
+export const AiBuildersDynamicShellDark: Story = {
+  globals: { theme: "dark" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <SafeZoneDesktopShellStory
+      packId="ai-builders"
+      serverName="AI Builders"
+      initial="AI"
+      categories={AI_BUILDERS_CATEGORIES}
+      mode="dark"
+    />
+  ),
+  play: async ({ canvasElement }) => assertDynamicRasterShell(canvasElement, "ai-builders"),
+}
+
+export const AiBuildersDynamicInviteLight: Story = {
+  globals: { theme: "light" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <DynamicPartnerInviteStory
+      packId="ai-builders"
+      mode="light"
+      title="AI Builders"
+      subtitle="Engineers and founders shipping real AI systems from Singapore and worldwide."
+      badge="AI"
+      members="612 members · Free to join"
+    />
+  ),
+  play: async ({ canvasElement }) => assertDynamicRasterInvite(canvasElement, "ai-builders"),
+}
+
+export const AiBuildersDynamicInviteDark: Story = {
+  globals: { theme: "dark" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <DynamicPartnerInviteStory
+      packId="ai-builders"
+      mode="dark"
+      title="AI Builders"
+      subtitle="Engineers and founders shipping real AI systems from Singapore and worldwide."
+      badge="AI"
+      members="612 members · Free to join"
+    />
+  ),
+  play: async ({ canvasElement }) => assertDynamicRasterInvite(canvasElement, "ai-builders"),
+}
+
+export const BerlinDynamicShellLight: Story = {
+  globals: { theme: "light" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <SafeZoneDesktopShellStory
+      packId="ai-agents-berlin"
+      serverName="AI Agents Berlin"
+      initial="AB"
+      categories={BERLIN_CATEGORIES}
+      mode="light"
+    />
+  ),
+  play: async ({ canvasElement }) => assertDynamicRasterShell(canvasElement, "ai-agents-berlin"),
+}
+
+export const BerlinDynamicShellDark: Story = {
+  globals: { theme: "dark" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <SafeZoneDesktopShellStory
+      packId="ai-agents-berlin"
+      serverName="AI Agents Berlin"
+      initial="AB"
+      categories={BERLIN_CATEGORIES}
+      mode="dark"
+    />
+  ),
+  play: async ({ canvasElement }) => assertDynamicRasterShell(canvasElement, "ai-agents-berlin"),
+}
+
+export const BerlinDynamicInviteLight: Story = {
+  globals: { theme: "light" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <DynamicPartnerInviteStory
+      packId="ai-agents-berlin"
+      mode="light"
+      title="AI Agents Berlin"
+      subtitle="Builders, researchers, and engineers shipping autonomous agents in Berlin."
+      badge="AB"
+      members="418 members · Free to join"
+    />
+  ),
+  play: async ({ canvasElement }) => assertDynamicRasterInvite(canvasElement, "ai-agents-berlin"),
+}
+
+export const BerlinDynamicInviteDark: Story = {
+  globals: { theme: "dark" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <DynamicPartnerInviteStory
+      packId="ai-agents-berlin"
+      mode="dark"
+      title="AI Agents Berlin"
+      subtitle="Builders, researchers, and engineers shipping autonomous agents in Berlin."
+      badge="AB"
+      members="418 members · Free to join"
+    />
+  ),
+  play: async ({ canvasElement }) => assertDynamicRasterInvite(canvasElement, "ai-agents-berlin"),
+}
+
+export const SfBuildNightDynamicShellLight: Story = {
+  globals: { theme: "light" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <SafeZoneDesktopShellStory
+      packId="sf-build-night"
+      serverName="SF Build Night"
+      initial="SF"
+      categories={SF_BUILD_NIGHT_CATEGORIES}
+      mode="light"
+    />
+  ),
+  play: async ({ canvasElement }) => assertDynamicRasterShell(canvasElement, "sf-build-night"),
+}
+
+export const SfBuildNightDynamicShellDark: Story = {
+  globals: { theme: "dark" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <SafeZoneDesktopShellStory
+      packId="sf-build-night"
+      serverName="SF Build Night"
+      initial="SF"
+      categories={SF_BUILD_NIGHT_CATEGORIES}
+      mode="dark"
+    />
+  ),
+  play: async ({ canvasElement }) => assertDynamicRasterShell(canvasElement, "sf-build-night"),
+}
+
+export const SfBuildNightDynamicInviteLight: Story = {
+  globals: { theme: "light" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <DynamicPartnerInviteStory
+      packId="sf-build-night"
+      mode="light"
+      title="SF Build Night"
+      subtitle="Founder Social Club × Runware Media Track — live agentic GPU demos in San Francisco."
+      badge="SF"
+      members="296 members · Free to join"
+    />
+  ),
+  play: async ({ canvasElement }) => assertDynamicRasterInvite(canvasElement, "sf-build-night"),
+}
+
+export const SfBuildNightDynamicInviteDark: Story = {
+  globals: { theme: "dark" },
+  parameters: { isolatedThemeSurface: true },
+  render: () => (
+    <DynamicPartnerInviteStory
+      packId="sf-build-night"
+      mode="dark"
+      title="SF Build Night"
+      subtitle="Founder Social Club × Runware Media Track — live agentic GPU demos in San Francisco."
+      badge="SF"
+      members="296 members · Free to join"
+    />
+  ),
+  play: async ({ canvasElement }) => assertDynamicRasterInvite(canvasElement, "sf-build-night"),
 }

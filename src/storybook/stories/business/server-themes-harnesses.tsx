@@ -2,6 +2,7 @@ import { useMemo, useState } from "react"
 import { expect, fn, waitFor } from "storybook/test"
 import { USE_SERVER_DEFAULT } from "@alook/shared"
 import { AccountFixtures } from "../../preview/business-fixtures"
+import { InviteShellFrame } from "@/app/(public-community)/c/invite-shell/invite-shell-frame"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { ChannelPinnedBar } from "@/components/community/channels/channel-pinned-bar"
 import { ConversationSurface } from "@/components/community/channels/conversation-surface"
@@ -11,6 +12,7 @@ import { Message } from "@/components/community/messages/message"
 import { CommunityShellLayout } from "@/components/community/shell/community-shell-layout"
 import { ServerRail } from "@/components/community/shell/rail/server-rail"
 import { UserBar } from "@/components/community/shell/user-bar/user-bar"
+import { Button } from "@/components/ui/button"
 import { DEMO_SERVERS } from "@/components/home/landing-interactive-shell-data"
 import { CommunityModuleRouteContext } from "@/contexts/community/module-route"
 import type { Category } from "@/lib/community/models/navigation"
@@ -177,6 +179,58 @@ function SafeZonePinnedConversation({
         />
       )}
     />
+  )
+}
+
+export function DynamicPartnerInviteStory({
+  packId,
+  mode,
+  title,
+  subtitle,
+  badge,
+  members,
+}: {
+  packId: string
+  mode: "light" | "dark"
+  title: string
+  subtitle: string
+  badge: string
+  members: string
+}) {
+  const scope = useMemo(
+    () => createThemeScope({ scopeId: `story-dyn-invite:${packId}:${mode}`, packId, mode }),
+    [packId, mode],
+  )
+  const scopeDomProps = useMemo(() => getThemeScopeDomProps(scope), [scope])
+  const InviteBackdrop = getLoadedThemePackDecorations(packId)?.inviteBackdrop
+
+  return (
+    <AccountFixtures>
+      <ThemeScopeProvider scope={scope}>
+        <InviteShellFrame
+          scopeDomProps={scopeDomProps}
+          backdrop={InviteBackdrop ? <InviteBackdrop mode={mode} /> : null}
+        >
+          <div
+            className={
+              "mx-auto mb-4 grid size-14 place-items-center rounded-2xl bg-primary "
+              + "text-lg font-bold text-primary-foreground"
+            }
+          >
+            {badge}
+          </div>
+          <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+            You&apos;re invited to join
+          </p>
+          <h1 className="mt-1 text-xl font-semibold tracking-tight text-foreground">{title}</h1>
+          <p className="mt-2 text-sm text-muted-foreground">{subtitle}</p>
+          <div className="mt-5 w-full">
+            <Button className="w-full">Accept Invite</Button>
+          </div>
+          <p className="mt-3 text-xs text-muted-foreground">{members}</p>
+        </InviteShellFrame>
+      </ThemeScopeProvider>
+    </AccountFixtures>
   )
 }
 

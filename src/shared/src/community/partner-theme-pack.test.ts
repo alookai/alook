@@ -902,4 +902,89 @@ describe("partner theme pack schema and safe decorative template contract", () =
       stripImmutableThemeTokens({ "--primary": "#112233", "--destructive": "#ff0000" }),
     ).toEqual({ "--primary": "#112233" })
   })
+
+  it("supports additive bottom/right anchors and optional position/ambientPosition placement metadata", () => {
+    const validPlacement = buildValidConfig({
+      decoration: {
+        sidebar: {
+          type: "r2-image",
+          assetKeyLight: "ai-builders/0123456789abcdef.webp",
+          assetKeyDark: "ai-builders/fedcba9876543210.webp",
+          ambientAssetKeyLight: "ai-builders/1111111111111111.webp",
+          ambientAssetKeyDark: "ai-builders/2222222222222222.webp",
+          ambientOpacityLight: 0.35,
+          ambientOpacityDark: 0.35,
+          anchor: "bottom",
+          fit: "contain",
+          position: "bottom",
+          ambientPosition: "center",
+          opacityLight: 0.35,
+          opacityDark: 0.35,
+        },
+        conversation: {
+          type: "r2-image",
+          assetKeyLight: "ai-builders/3333333333333333.webp",
+          assetKeyDark: "ai-builders/4444444444444444.webp",
+          ambientAssetKeyLight: "ai-builders/5555555555555555.webp",
+          ambientAssetKeyDark: "ai-builders/6666666666666666.webp",
+          anchor: "right",
+          fit: "contain",
+          position: "right",
+          ambientPosition: "right",
+          maxWidthPx: 640,
+          opacityLight: 0.35,
+          opacityDark: 0.35,
+        },
+      },
+    })
+    const parsed = validatePartnerThemePackConfig(validPlacement)
+    expect(parsed.success).toBe(true)
+    if (parsed.success) {
+      expect(parsed.data.decoration?.sidebar).toMatchObject({
+        anchor: "bottom",
+        fit: "contain",
+        position: "bottom",
+        ambientPosition: "center",
+      })
+      expect(parsed.data.decoration?.conversation).toMatchObject({
+        anchor: "right",
+        fit: "contain",
+        position: "right",
+        ambientPosition: "right",
+        maxWidthPx: 640,
+      })
+    }
+
+    const badPos = buildValidConfig({
+      decoration: {
+        sidebar: {
+          type: "r2-image",
+          assetKeyLight: "pack/0123456789abcdef.webp",
+          assetKeyDark: "pack/0123456789abcdef.webp",
+          anchor: "bottom",
+          fit: "contain",
+          position: "diagonal-center" as never,
+          opacityLight: 0.2,
+          opacityDark: 0.2,
+        },
+      },
+    })
+    expect(validatePartnerThemePackConfig(badPos).success).toBe(false)
+
+    const badAmbientPos = buildValidConfig({
+      decoration: {
+        sidebar: {
+          type: "r2-image",
+          assetKeyLight: "pack/0123456789abcdef.webp",
+          assetKeyDark: "pack/0123456789abcdef.webp",
+          anchor: "fill",
+          fit: "cover",
+          ambientPosition: "invalid-edge" as never,
+          opacityLight: 0.2,
+          opacityDark: 0.2,
+        },
+      },
+    })
+    expect(validatePartnerThemePackConfig(badAmbientPos).success).toBe(false)
+  })
 })

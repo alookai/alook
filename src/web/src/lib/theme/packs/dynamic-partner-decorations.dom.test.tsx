@@ -416,4 +416,102 @@ describe("createDynamicPartnerDecorations", () => {
     resolveDeferred("blob:https://alook.ai/late-blob")
     await Promise.resolve()
   })
+
+  it(
+    "renders bottom, right, and positioned fill/cover/contain r2-image slots with exact placement styles",
+    async () => {
+    const entry = makeEntry("placement-parity-pack", {
+      sidebar: {
+        type: "r2-image",
+        assetKeyLight: "placement-parity-pack/1111111111111111.webp",
+        assetKeyDark: "placement-parity-pack/2222222222222222.webp",
+        ambientAssetKeyLight: "placement-parity-pack/3333333333333333.webp",
+        ambientAssetKeyDark: "placement-parity-pack/4444444444444444.webp",
+        anchor: "bottom",
+        fit: "contain",
+        position: "bottom",
+        ambientPosition: "bottom",
+        opacityLight: 0.35,
+        opacityDark: 0.35,
+      },
+      conversation: {
+        type: "r2-image",
+        assetKeyLight: "placement-parity-pack/5555555555555555.webp",
+        assetKeyDark: "placement-parity-pack/6666666666666666.webp",
+        ambientAssetKeyLight: "placement-parity-pack/7777777777777777.webp",
+        ambientAssetKeyDark: "placement-parity-pack/8888888888888888.webp",
+        anchor: "right",
+        fit: "contain",
+        position: "right",
+        ambientPosition: "right",
+        maxWidthPx: 640,
+        opacityLight: 0.35,
+        opacityDark: 0.35,
+      },
+    })
+    const decos = createDynamicPartnerDecorations(entry)!
+    const Sidebar = decos.sidebarBackdrop!
+    const Conv = decos.conversationBackdrop!
+
+    const view = render(
+      <div>
+        <Sidebar mode="light" />
+        <Conv mode="dark" />
+      </div>,
+    )
+    await waitFor(() => {
+      expect(view.container.querySelectorAll("img")).toHaveLength(4)
+    })
+
+    const sbAmbient = view.container.querySelector<HTMLImageElement>(
+      '[data-theme-ambient-slot="sidebar"]',
+    )
+    const sbMotifWrap = view.container.querySelector<HTMLElement>(
+      '[data-theme-slot="sidebar"]',
+    )
+    const sbBox = view.container.querySelector<HTMLElement>(
+      '[data-theme-decoration="placement-parity-pack-sidebar"] [data-theme-box]',
+    )
+    const sbMotifImg = sbMotifWrap?.querySelector<HTMLImageElement>("img")
+    expect(sbBox?.getAttribute("data-theme-box")).toBe("full")
+    expect(sbAmbient?.style.objectPosition).toBe("center bottom")
+    expect(sbMotifImg?.style.objectPosition).toBe("center bottom")
+    expect(sbMotifWrap?.style.maxWidth).toBe("")
+
+    const cvAmbient = view.container.querySelector<HTMLImageElement>(
+      '[data-theme-ambient-slot="conversation"]',
+    )
+    const cvMotifWrap = view.container.querySelector<HTMLElement>(
+      '[data-theme-slot="conversation"]',
+    )
+    const cvBox = view.container.querySelector<HTMLElement>(
+      '[data-theme-decoration="placement-parity-pack-conversation"] [data-theme-box]',
+    )
+    const cvMotifImg = cvMotifWrap?.querySelector<HTMLImageElement>("img")
+    expect(cvBox?.getAttribute("data-theme-box")).toBe("full")
+    expect(cvAmbient?.style.objectPosition).toBe("right center")
+    expect(cvMotifWrap?.style.maxWidth).toBe("640px")
+    expect(cvMotifImg?.style.objectPosition).toBe("right center")
+    view.unmount()
+
+    // Corner-anchored packs (such as nerdconf) stay inside the safe-zone inset box
+    const cornerEntry = makeEntry("corner-safe-pack", {
+      sidebar: {
+        type: "r2-image",
+        assetKeyLight: "corner-safe-pack/1111111111111111.webp",
+        assetKeyDark: "corner-safe-pack/2222222222222222.webp",
+        anchor: "bottom-left",
+        fit: "contain",
+        maxWidthPx: 220,
+        opacityLight: 0.3,
+        opacityDark: 0.3,
+      },
+    })
+    const CornerSidebar = createDynamicPartnerDecorations(cornerEntry)!.sidebarBackdrop!
+    const cornerView = render(<CornerSidebar mode="dark" />)
+    expect(
+      cornerView.container.querySelector('[data-theme-box]')?.getAttribute("data-theme-box"),
+    ).toBe("safe")
+    cornerView.unmount()
+  })
 })
