@@ -9,6 +9,8 @@
 /gen/apple/exported_binaries/
 /gen/apple/alook-desktop_iOS/Info.plist
 /gen/apple/AlookShareExtension/Info.plist
+/gen/apple/AlookNotificationServiceExtension/Info.plist
+/gen/apple/AlookLiveActivityExtension/Info.plist
 !/gen/android/
 /gen/android/.gradle/
 /gen/android/.tauri/

@@ -40,6 +40,10 @@ targets:
       path: alook-desktop_iOS/Info.plist
       properties:
         ITSAppUsesNonExemptEncryption: false
+        NSSupportsLiveActivities: true
+        NSSupportsLiveActivitiesFrequentUpdates: true
+        NSUserActivityTypes:
+          - INSendMessageIntent
         UIBackgroundModes:
           - remote-notification
         LSRequiresIPhoneOS: true
@@ -71,6 +75,7 @@ targets:
           - applinks:auth.alook.ai
           - applinks:alook.ai
           - webcredentials:auth.alook.ai
+        com.apple.developer.usernotifications.communication: true
         com.apple.security.application-groups:
           - group.ai.alook.ios
         aps-environment: $(APS_ENVIRONMENT)
@@ -101,6 +106,12 @@ targets:
       groups: [app]
     dependencies:
       - target: AlookShareExtension
+        embed: true
+        codeSign: true
+      - target: AlookNotificationServiceExtension
+        embed: true
+        codeSign: true
+      - target: AlookLiveActivityExtension
         embed: true
         codeSign: true
       - framework: libapp.a
@@ -175,3 +186,92 @@ targets:
       - sdk: ImageIO.framework
       - sdk: UIKit.framework
       - sdk: UniformTypeIdentifiers.framework
+  AlookNotificationServiceExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: AlookNotificationServiceExtension/NotificationService.swift
+      - path: AlookNotificationServiceExtension/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    info:
+      path: AlookNotificationServiceExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Alook
+        CFBundleShortVersionString: 26.12.2903
+        CFBundleVersion: "1"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    entitlements:
+      path: AlookNotificationServiceExtension/AlookNotificationServiceExtension.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.ai.alook.ios
+    settings:
+      base:
+        PRODUCT_NAME: AlookNotificationServiceExtension
+        PRODUCT_BUNDLE_IDENTIFIER: ai.alook.ios.notification-service
+        SWIFT_VERSION: "5.0"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        ENABLE_BITCODE: false
+        ARCHS: [arm64]
+        EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64
+      configs:
+        release:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+          DEVELOPMENT_TEAM: 5RF24VHDQB
+          PROVISIONING_PROFILE_SPECIFIER: Alook iOS Notification Service App Store Connect
+    dependencies:
+      - sdk: CoreGraphics.framework
+      - sdk: ImageIO.framework
+      - sdk: Intents.framework
+      - sdk: UniformTypeIdentifiers.framework
+      - sdk: UserNotifications.framework
+  AlookLiveActivityExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.2"
+    sources:
+      - path: AlookLiveActivityExtension/AlookLiveActivityBundle.swift
+      - path: AlookLiveActivityExtension/AlookLiveActivityViews.swift
+      - path: AlookLiveActivityExtension/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: ../../plugins/mobile-push/ios/Sources/AlookLiveStatusAttributes.swift
+    info:
+      path: AlookLiveActivityExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Alook
+        CFBundleShortVersionString: 26.12.2903
+        CFBundleVersion: "1"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: AlookLiveActivityExtension/AlookLiveActivityExtension.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.ai.alook.ios
+    settings:
+      base:
+        PRODUCT_NAME: AlookLiveActivityExtension
+        PRODUCT_BUNDLE_IDENTIFIER: ai.alook.ios.live-activity
+        SWIFT_VERSION: "5.0"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        ENABLE_BITCODE: false
+        ARCHS: [arm64]
+        EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64
+      configs:
+        release:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+          DEVELOPMENT_TEAM: 5RF24VHDQB
+          PROVISIONING_PROFILE_SPECIFIER: Alook iOS Live Activity App Store Connect
+    dependencies:
+      - sdk: ActivityKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: WidgetKit.framework

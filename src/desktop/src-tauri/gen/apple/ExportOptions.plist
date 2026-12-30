@@ -16,6 +16,10 @@
         <string>Alook iOS App Store Connect</string>
         <key>ai.alook.ios.share-extension</key>
         <string>Alook iOS Share Extension App Store Connect</string>
+        <key>ai.alook.ios.notification-service</key>
+        <string>Alook iOS Notification Service App Store Connect</string>
+        <key>ai.alook.ios.live-activity</key>
+        <string>Alook iOS Live Activity App Store Connect</string>
     </dict>
 </dict>
 </plist>

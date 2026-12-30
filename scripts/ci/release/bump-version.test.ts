@@ -68,6 +68,14 @@ function createBumpFixture(currentVersion = "0.1.127", changelog = EXISTING_CHAN
       "    info:",
       "      properties:",
       `        CFBundleShortVersionString: ${currentVersion}`,
+      "  AlookNotificationServiceExtension:",
+      "    info:",
+      "      properties:",
+      `        CFBundleShortVersionString: ${currentVersion}`,
+      "  AlookLiveActivityExtension:",
+      "    info:",
+      "      properties:",
+      `        CFBundleShortVersionString: ${currentVersion}`,
       "",
     ].join("\n"),
   )
@@ -659,12 +667,16 @@ describe("bump-version-lib strict Markdown parser", () => {
       "    CFBundleShortVersionString: 0.1.127",
       "  AlookShareExtension:",
       "    CFBundleShortVersionString: 0.1.127",
+      "  AlookNotificationServiceExtension:",
+      "    CFBundleShortVersionString: 0.1.127",
+      "  AlookLiveActivityExtension:",
+      "    CFBundleShortVersionString: 0.1.127",
       "",
     ].join("\n")
     const updated = updateIosProjectShortVersion(sample, "26.12.2801")
     expect(updated.previousVersion).toBe("0.1.127")
-    expect(updated.count).toBe(2)
-    expect(updated.content.match(/CFBundleShortVersionString: 26\.12\.2801/g)).toHaveLength(2)
+    expect(updated.count).toBe(4)
+    expect(updated.content.match(/CFBundleShortVersionString: 26\.12\.2801/g)).toHaveLength(4)
     expect(() => updateIosProjectShortVersion("targets:\n  empty: {}\n", "26.12.2801")).toThrow(
       /CFBundleShortVersionString is missing/,
     )
@@ -768,7 +780,7 @@ describe("bump-version.mjs CLI behavior", () => {
         fixture
           .read("src/desktop/src-tauri/gen/apple/project.yml")
           .match(/CFBundleShortVersionString: 26\.12\.2801/g),
-      ).toHaveLength(2)
+      ).toHaveLength(4)
       expect(committedFiles).toContain(CHANGELOG_SUMMARY_RELATIVE_PATH)
       expect(committedFiles).toContain("src/desktop/.deploy-version")
       expect(committedFiles).toContain("src/desktop/.deploy-version-mobile")

@@ -148,6 +148,8 @@ jobs:
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
           IOS_MOBILE_PROVISION: ${{ secrets.IOS_MOBILE_PROVISION }}
           IOS_SHARE_EXTENSION_MOBILE_PROVISION: ${{ secrets.IOS_SHARE_EXTENSION_MOBILE_PROVISION }}
+          IOS_NOTIFICATION_SERVICE_MOBILE_PROVISION: ${{ secrets.IOS_NOTIFICATION_SERVICE_MOBILE_PROVISION }}
+          IOS_LIVE_ACTIVITY_MOBILE_PROVISION: ${{ secrets.IOS_LIVE_ACTIVITY_MOBILE_PROVISION }}
         run: |
           set -euo pipefail
           umask 077
@@ -183,9 +185,15 @@ jobs:
 
           install_profile "$IOS_MOBILE_PROVISION" "host"
           install_profile "$IOS_SHARE_EXTENSION_MOBILE_PROVISION" "share-extension"
+          install_profile "$IOS_NOTIFICATION_SERVICE_MOBILE_PROVISION" "notification-service"
+          install_profile "$IOS_LIVE_ACTIVITY_MOBILE_PROVISION" "live-activity"
 
-          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${GITHUB_RUN_NUMBER}" \
-            src-tauri/gen/apple/AlookShareExtension/Info.plist
+          for ext_plist in \
+            src-tauri/gen/apple/AlookShareExtension/Info.plist \
+            src-tauri/gen/apple/AlookNotificationServiceExtension/Info.plist \
+            src-tauri/gen/apple/AlookLiveActivityExtension/Info.plist; do
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${GITHUB_RUN_NUMBER}" "$ext_plist"
+          done
 
           security create-keychain -p "$keychain_password" "$keychain_path"
           security set-keychain-settings -lut 21600 "$keychain_path"
@@ -258,11 +266,15 @@ jobs:
               ]
               assert info.get("UIRequiresFullScreen") is True
               assert info.get("UIRequiresFullScreen~iphone") is False
+              assert info.get("NSSupportsLiveActivities") is True
+              assert info.get("NSSupportsLiveActivitiesFrequentUpdates") is True
+              assert info.get("NSUserActivityTypes") == ["INSendMessageIntent"]
               assert info["CFBundleURLTypes"] == [
                   {"CFBundleURLName": "ai.alook.ios.ai.alook", "CFBundleURLSchemes": ["ai.alook"]}
               ]
               assert entitlements["application-identifier"] == "5RF24VHDQB.ai.alook.ios"
               assert entitlements["com.apple.developer.team-identifier"] == "5RF24VHDQB"
+              assert entitlements["com.apple.developer.usernotifications.communication"] is True
               assert entitlements["com.apple.developer.associated-domains"] == [
                   "applinks:auth.alook.ai",
                   "applinks:alook.ai",
@@ -342,6 +354,35 @@ jobs:
               )
               raise
           PY
+
+          for ext_spec in \
+            "AlookNotificationServiceExtension:ai.alook.ios.notification-service:com.apple.usernotifications.service" \
+            "AlookLiveActivityExtension:ai.alook.ios.live-activity:com.apple.widgetkit-extension"; do
+            IFS=: read -r ext_name ext_bundle_id ext_point <<< "$ext_spec"
+            ext_dir="$app_path/PlugIns/${ext_name}.appex"
+            test -d "$ext_dir"
+            codesign --verify --strict --verbose=2 "$ext_dir"
+            ext_ent="$extract_dir/signed-${ext_name}-entitlements.plist"
+            codesign -d --entitlements :- "$ext_dir" > "$ext_ent"
+            python3 - "$ext_dir/Info.plist" "$ext_ent" "$ext_bundle_id" "$ext_point" \
+              "$tauri_version" "$GITHUB_RUN_NUMBER" <<'PY'
+          import plistlib
+          import sys
+
+          with open(sys.argv[1], "rb") as info_file:
+              ext_info = plistlib.load(info_file)
+          with open(sys.argv[2], "rb") as ent_file:
+              ext_ent = plistlib.load(ent_file)
+          bundle_id, ext_point, short_ver, build_ver = sys.argv[3:7]
+          assert ext_info["CFBundleIdentifier"] == bundle_id
+          assert ext_info["CFBundleShortVersionString"] == short_ver
+          assert ext_info["CFBundleVersion"] == build_ver
+          assert ext_info["NSExtension"]["NSExtensionPointIdentifier"] == ext_point
+          assert ext_ent["application-identifier"] == f"5RF24VHDQB.{bundle_id}"
+          assert ext_ent["com.apple.developer.team-identifier"] == "5RF24VHDQB"
+          assert ext_ent["com.apple.security.application-groups"] == ["group.ai.alook.ios"]
+          PY
+          done
 
       - name: Upload signed IPA artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

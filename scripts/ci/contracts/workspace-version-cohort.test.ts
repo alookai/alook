@@ -27,6 +27,10 @@ it("bumps the manifest cohort including Storybook while retaining independent pa
         "    CFBundleShortVersionString: 0.1.9",
         "  AlookShareExtension:",
         "    CFBundleShortVersionString: 0.1.9",
+        "  AlookNotificationServiceExtension:",
+        "    CFBundleShortVersionString: 0.1.9",
+        "  AlookLiveActivityExtension:",
+        "    CFBundleShortVersionString: 0.1.9",
         "",
       ].join("\n"),
     )
@@ -69,7 +73,7 @@ it("bumps the manifest cohort including Storybook while retaining independent pa
       read("src/desktop/src-tauri/gen/apple/project.yml").match(
         /CFBundleShortVersionString: 26\.12\.1601/g,
       ),
-    ).toHaveLength(2)
+    ).toHaveLength(4)
     expect(read("src/desktop/.deploy-version")).toBe("keep-desktop\n")
     expect(read("src/desktop/.deploy-version-mobile")).toBe("keep-mobile\n")
     expect(read("src/web/wrangler.toml")).toBe('name = "alook-web"\n')

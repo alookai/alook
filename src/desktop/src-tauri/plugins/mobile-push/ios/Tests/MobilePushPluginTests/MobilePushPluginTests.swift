@@ -675,4 +675,126 @@ final class MobilePushPluginTests: XCTestCase {
     XCTAssertNil(mobilePushIosHapticKind(style: "heavy"))
     XCTAssertNil(mobilePushIosHapticKind(style: "LIGHT"))
   }
+
+  func testLiveStatusContentStateMatchesApnsPayloadSchema() {
+    let apnsJson = """
+    {"version":1,"revision":7,"updatedAtMs":1767000000000,"liveCount":2,"tasksCount":3,\
+    "needsYouCount":1,"tasksGlyphState":"blocked_by_you","phase":"active",\
+    "liveBots":[{"id":"bot_1","name":"Alli","avatarUrl":"/api/community/users/bot_1/avatar"},\
+    {"id":"bot_2","name":"Cecilia"}],\
+    "items":[{"kind":"needs_you","title":"Approve deploy","subtitle":"",\
+    "deepLink":"/c/channels/srv_1/ch_1?seq=12","accent":"amber","updatedAtMs":1767000000000}]}
+    """
+    let decoded = alookLiveStatusDecodeSnapshot(apnsJson)
+    XCTAssertNotNil(decoded)
+    XCTAssertEqual(decoded?.liveCount, 2)
+    XCTAssertEqual(decoded?.tasksCount, 3)
+    XCTAssertEqual(decoded?.needsYouCount, 1)
+    XCTAssertEqual(decoded?.liveBots.count, 2)
+    XCTAssertEqual(decoded?.items.first?.deepLink, "/c/channels/srv_1/ch_1?seq=12")
+
+    // Rejects invalid version, oversized payload, and bad deep link.
+    XCTAssertNil(alookLiveStatusDecodeSnapshot("{\"version\":2,\"revision\":1}"))
+    XCTAssertNil(alookLiveStatusDecodeSnapshot(String(repeating: "a", count: 1600)))
+    let badLink = apnsJson.replacingOccurrences(of: "/c/channels/srv_1/ch_1?seq=12", with: "//evil.test/x")
+    XCTAssertNil(alookLiveStatusDecodeSnapshot(badLink))
+  }
+
+  func testLiveStatusDotGlyphsAvatarSlotsAndCopyMinimalism() {
+    XCTAssertEqual(alookLiveStatusDotGlyphs["0"]?.count, 7)
+    XCTAssertEqual(alookLiveStatusDotGlyphs["2"]?.count, 7)
+    XCTAssertEqual(alookLiveStatusDotGlyphs["9"]?.count, 7)
+    XCTAssertEqual(alookLiveStatusDotGlyphs["+"]?.count, 7)
+    XCTAssertEqual(alookLiveStatusFormatCompactCount(0), "0")
+    XCTAssertEqual(alookLiveStatusFormatCompactCount(2), "2")
+    XCTAssertEqual(alookLiveStatusFormatCompactCount(120), "99+")
+
+    let bots = (1...4).map { AlookLiveStatusBot(id: "b\($0)", name: "Bot\($0)", avatarUrl: nil) }
+    let zero = alookLiveStatusAvatarSlots(liveCount: 0, liveBots: [])
+    XCTAssertFalse(zero.showLiveCluster)
+    XCTAssertEqual(zero.visibleBots.count, 0)
+    XCTAssertEqual(zero.overflowCount, 0)
+
+    let four = alookLiveStatusAvatarSlots(liveCount: 4, liveBots: bots)
+    XCTAssertTrue(four.showLiveCluster)
+    XCTAssertEqual(four.visibleBots.count, 4)
+    XCTAssertEqual(four.overflowCount, 0)
+
+    let five = alookLiveStatusAvatarSlots(liveCount: 5, liveBots: bots)
+    XCTAssertTrue(five.showLiveCluster)
+    XCTAssertEqual(five.visibleBots.count, 3)
+    XCTAssertEqual(five.overflowCount, 2)
+
+    XCTAssertEqual(alookLiveStatusSanitizedSubtitle("Waiting on you"), "")
+    XCTAssertEqual(alookLiveStatusSanitizedSubtitle("  waiting on you  "), "")
+    XCTAssertEqual(alookLiveStatusSanitizedSubtitle("Needs DB sign-off"), "Needs DB sign-off")
+  }
+
+  func testLiveStatusDeepLinkTrustedMediaAndRevisionGuard() {
+    XCTAssertTrue(alookIsValidLiveStatusDeepLink("/c/me/bots"))
+    XCTAssertTrue(alookIsValidLiveStatusDeepLink("/c/channels/s1/c2?seq=9"))
+    XCTAssertFalse(alookIsValidLiveStatusDeepLink("//evil.example/c/me/bots"))
+    XCTAssertFalse(alookIsValidLiveStatusDeepLink("/c/me/../admin"))
+    XCTAssertEqual(
+      alookLiveStatusDeepLinkURL("/c/me/bots").absoluteString,
+      "ai.alook://live?path=/c/me/bots"
+    )
+
+    XCTAssertNotNil(alookLiveStatusTrustedMediaURL("https://alook.ai/api/community/users/u1/avatar?sig=abc"))
+    XCTAssertNotNil(alookLiveStatusTrustedMediaURL("https://media.alook.ai/thumb/1?exp=1"))
+    XCTAssertNil(alookLiveStatusTrustedMediaURL("http://alook.ai/api/community/users/u1/avatar"))
+    XCTAssertNil(alookLiveStatusTrustedMediaURL("https://evil.example/avatar.png"))
+    XCTAssertNil(alookLiveStatusTrustedMediaURL("https://alook.ai/api/community/bots/b1/avatar"))
+
+    let guardState = MobileLiveActivityRevisionGuard()
+    let rev5 = AlookLiveStatusContentState(
+      version: 1, revision: 5, updatedAtMs: 1000, liveCount: 1, tasksCount: 0, needsYouCount: 0,
+      tasksGlyphState: "idle", phase: "active", liveBots: [], items: []
+    )
+    let rev4 = AlookLiveStatusContentState(
+      version: 1, revision: 4, updatedAtMs: 900, liveCount: 1, tasksCount: 0, needsYouCount: 0,
+      tasksGlyphState: "idle", phase: "active", liveBots: [], items: []
+    )
+    let ended = AlookLiveStatusContentState(
+      version: 1, revision: 6, updatedAtMs: 2000, liveCount: 0, tasksCount: 0, needsYouCount: 0,
+      tasksGlyphState: "idle", phase: "ended", liveBots: [], items: []
+    )
+    XCTAssertTrue(guardState.shouldApply(viewerUserId: "u1", state: rev5))
+    XCTAssertFalse(guardState.shouldApply(viewerUserId: "u1", state: rev4))
+    XCTAssertTrue(guardState.shouldApply(viewerUserId: "u1", state: ended))
+    XCTAssertTrue(guardState.shouldApply(viewerUserId: "u1", state: rev4))
+  }
+
+  func testAppGroupDismissalLedgerMigratesAndSharesWithExtension() {
+    let stdSuite = "alook.test.std.\(UUID().uuidString)"
+    let grpSuite = "alook.test.grp.\(UUID().uuidString)"
+    let stdDefaults = UserDefaults(suiteName: stdSuite)!
+    let grpDefaults = UserDefaults(suiteName: grpSuite)!
+    defer {
+      stdDefaults.removePersistentDomain(forName: stdSuite)
+      grpDefaults.removePersistentDomain(forName: grpSuite)
+    }
+    let nowMs: Int64 = 1_767_000_000_000
+    let legacyStore = MobilePushStore(defaults: stdDefaults, sharedDefaults: stdDefaults, nowMs: { nowMs })
+    let dismissal = MobilePushDismissal(
+      viewerUserId: "v1", targetId: "ch_1", scope: nil, readThroughSeq: 42, issuedAtMs: nowMs
+    )
+    legacyStore.recordDismissal(dismissal)
+    XCTAssertNotNil(stdDefaults.data(forKey: "alook.mobilePush.dismissalLedger"))
+
+    let migratedStore = MobilePushStore(defaults: stdDefaults, sharedDefaults: grpDefaults, nowMs: { nowMs })
+    XCTAssertNil(stdDefaults.data(forKey: "alook.mobilePush.dismissalLedger"))
+    XCTAssertNotNil(grpDefaults.data(forKey: "alook.mobilePush.dismissalLedger"))
+    let route = MobilePushRoute(
+      notificationId: "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+      messageId: "m1",
+      targetId: "ch_1",
+      viewerUserId: "v1",
+      seq: 42,
+      deepLinkPath: "/c/channels/s1/ch_1?seq=42"
+    )
+    XCTAssertTrue(migratedStore.shouldSuppressAlert(route))
+    migratedStore.saveActivation(route)
+    XCTAssertEqual(migratedStore.peekActivation()?.deepLinkPath, "/c/channels/s1/ch_1?seq=42")
+  }
 }

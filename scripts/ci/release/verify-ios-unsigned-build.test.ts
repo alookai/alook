@@ -12,6 +12,7 @@ const validEntitlements = {
     "applinks:alook.ai",
     "webcredentials:auth.alook.ai",
   ],
+  "com.apple.developer.usernotifications.communication": true,
   "com.apple.security.application-groups": ["group.ai.alook.ios"],
   "aps-environment": "$(APS_ENVIRONMENT)",
 }
@@ -28,6 +29,9 @@ const commonInfo = {
   UIRequiresFullScreen: true,
   "UIRequiresFullScreen~iphone": false,
   ITSAppUsesNonExemptEncryption: false,
+  NSSupportsLiveActivities: true,
+  NSSupportsLiveActivitiesFrequentUpdates: true,
+  NSUserActivityTypes: ["INSendMessageIntent"],
 }
 
 const validSourceInfo = {
@@ -82,6 +86,44 @@ const validShareExtPrivacy = {
   ],
 }
 
+const validNseInfo = {
+  CFBundleIdentifier: "ai.alook.ios.notification-service",
+  CFBundleShortVersionString: "0.1.127",
+  CFBundleVersion: "1",
+  NSExtension: {
+    NSExtensionPointIdentifier: "com.apple.usernotifications.service",
+    NSExtensionPrincipalClass: "AlookNotificationServiceExtension.NotificationService",
+  },
+}
+
+const validNsePrivacy = {
+  NSPrivacyTracking: false,
+  NSPrivacyTrackingDomains: [],
+  NSPrivacyCollectedDataTypes: [],
+  NSPrivacyAccessedAPITypes: [
+    {
+      NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryUserDefaults",
+      NSPrivacyAccessedAPITypeReasons: ["1C8F.1"],
+    },
+  ],
+}
+
+const validLiveActivityInfo = {
+  CFBundleIdentifier: "ai.alook.ios.live-activity",
+  CFBundleShortVersionString: "0.1.127",
+  CFBundleVersion: "1",
+  NSExtension: {
+    NSExtensionPointIdentifier: "com.apple.widgetkit-extension",
+  },
+}
+
+const validLiveActivityPrivacy = {
+  NSPrivacyTracking: false,
+  NSPrivacyTrackingDomains: [],
+  NSPrivacyCollectedDataTypes: [],
+  NSPrivacyAccessedAPITypes: [],
+}
+
 const validPrivacyManifest = {
   NSPrivacyTracking: false,
   NSPrivacyTrackingDomains: [],
@@ -119,6 +161,10 @@ function runVerifier(
   privacyManifest: PrivacyManifestFixture = { kind: "plist", data: validPrivacyManifest },
   shareExtInfo: PrivacyManifestFixture = { kind: "plist", data: validShareExtInfo },
   shareExtPrivacy: PrivacyManifestFixture = { kind: "plist", data: validShareExtPrivacy },
+  nseInfo: PrivacyManifestFixture = { kind: "plist", data: validNseInfo },
+  nsePrivacy: PrivacyManifestFixture = { kind: "plist", data: validNsePrivacy },
+  liveInfo: PrivacyManifestFixture = { kind: "plist", data: validLiveActivityInfo },
+  livePrivacy: PrivacyManifestFixture = { kind: "plist", data: validLiveActivityPrivacy },
 ) {
   const root = mkdtempSync(resolve(tmpdir(), "alook-ios-unsigned-verify-"))
   const entitlementsPath = resolve(root, "alook-desktop_iOS.entitlements")
@@ -136,24 +182,28 @@ with open(sys.argv[1], "wb") as f:
 with open(sys.argv[2], "wb") as f:
     plistlib.dump(json.loads(sys.argv[5]), f)
 privacy = json.loads(sys.argv[7])
-ext_info = json.loads(sys.argv[8])
-ext_privacy = json.loads(sys.argv[9])
+ext_specs = [
+    ("AlookShareExtension.appex", json.loads(sys.argv[8]), json.loads(sys.argv[9])),
+    ("AlookNotificationServiceExtension.appex", json.loads(sys.argv[10]), json.loads(sys.argv[11])),
+    ("AlookLiveActivityExtension.appex", json.loads(sys.argv[12]), json.loads(sys.argv[13])),
+]
 with zipfile.ZipFile(sys.argv[3], "w") as zf:
     zf.writestr("Payload/Alook.app/Info.plist", plistlib.dumps(json.loads(sys.argv[6]), fmt=plistlib.FMT_BINARY))
     if privacy["kind"] == "plist":
         zf.writestr("Payload/Alook.app/PrivacyInfo.xcprivacy", plistlib.dumps(privacy["data"], fmt=plistlib.FMT_XML))
     elif privacy["kind"] == "raw":
         zf.writestr("Payload/Alook.app/PrivacyInfo.xcprivacy", privacy["bytes"].encode("utf-8"))
-    if ext_info["kind"] == "plist":
-        zf.writestr(
-            "Payload/Alook.app/PlugIns/AlookShareExtension.appex/Info.plist",
-            plistlib.dumps(ext_info["data"], fmt=plistlib.FMT_BINARY),
-        )
-    if ext_privacy["kind"] == "plist":
-        zf.writestr(
-            "Payload/Alook.app/PlugIns/AlookShareExtension.appex/PrivacyInfo.xcprivacy",
-            plistlib.dumps(ext_privacy["data"], fmt=plistlib.FMT_XML),
-        )
+    for appex, e_info, e_priv in ext_specs:
+        if e_info["kind"] == "plist":
+            zf.writestr(
+                f"Payload/Alook.app/PlugIns/{appex}/Info.plist",
+                plistlib.dumps(e_info["data"], fmt=plistlib.FMT_BINARY),
+            )
+        if e_priv["kind"] == "plist":
+            zf.writestr(
+                f"Payload/Alook.app/PlugIns/{appex}/PrivacyInfo.xcprivacy",
+                plistlib.dumps(e_priv["data"], fmt=plistlib.FMT_XML),
+            )
 `,
         entitlementsPath,
         sourceInfoPath,
@@ -164,6 +214,10 @@ with zipfile.ZipFile(sys.argv[3], "w") as zf:
         JSON.stringify(privacyManifest),
         JSON.stringify(shareExtInfo),
         JSON.stringify(shareExtPrivacy),
+        JSON.stringify(nseInfo),
+        JSON.stringify(nsePrivacy),
+        JSON.stringify(liveInfo),
+        JSON.stringify(livePrivacy),
       ],
       { encoding: "utf8", timeout: 10_000 },
     )
@@ -412,5 +466,40 @@ describe("verify-ios-unsigned-build.py", () => {
     )
     expect(extUsesUserDefaults.status).not.toBe(0)
     expect(extUsesUserDefaults.stderr).toContain("Actual Share Extension PrivacyInfo.xcprivacy:")
+  })
+
+  it("fails when Notification Service or Live Activity extensions or communication entitlement are missing", () => {
+    const missingComm = runVerifier(
+      { ...validEntitlements, "com.apple.developer.usernotifications.communication": false },
+      validSourceInfo,
+      validPackagedInfo,
+    )
+    expect(missingComm.status).not.toBe(0)
+
+    const missingNse = runVerifier(
+      validEntitlements,
+      validSourceInfo,
+      validPackagedInfo,
+      { kind: "plist", data: validPrivacyManifest },
+      { kind: "plist", data: validShareExtInfo },
+      { kind: "plist", data: validShareExtPrivacy },
+      { kind: "missing" },
+    )
+    expect(missingNse.status).not.toBe(0)
+    expect(missingNse.stderr).toContain("AlookNotificationServiceExtension.appex/Info.plist")
+
+    const missingLive = runVerifier(
+      validEntitlements,
+      validSourceInfo,
+      validPackagedInfo,
+      { kind: "plist", data: validPrivacyManifest },
+      { kind: "plist", data: validShareExtInfo },
+      { kind: "plist", data: validShareExtPrivacy },
+      { kind: "plist", data: validNseInfo },
+      { kind: "plist", data: validNsePrivacy },
+      { kind: "missing" },
+    )
+    expect(missingLive.status).not.toBe(0)
+    expect(missingLive.stderr).toContain("AlookLiveActivityExtension.appex/Info.plist")
   })
 })
