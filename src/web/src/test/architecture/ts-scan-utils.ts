@@ -5,32 +5,66 @@ import ts from "typescript"
 
 export const SRC_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
+const sourceTextCache = new Map<string, string>()
 const parsedFileCache = new Map<string, ts.SourceFile>()
 
+const SKIPPED_PRODUCTION_DIRS = new Set([
+  "test",
+  "test-fixtures",
+  "__tests__",
+  "paraglide",
+  ".next",
+  "node_modules",
+])
+
 export function parseTsFixture(source: string, fileName = "fixture.ts"): ts.SourceFile {
-  return ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, fileName.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+  return ts.createSourceFile(
+    fileName,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    fileName.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  )
+}
+
+export function readSource(relativeFile: string): string {
+  const cached = sourceTextCache.get(relativeFile)
+  if (cached !== undefined) return cached
+  const content = readFileSync(path.join(SRC_ROOT, relativeFile), "utf8")
+  sourceTextCache.set(relativeFile, content)
+  return content
 }
 
 export function parseTs(relativeFile: string): ts.SourceFile {
   const cached = parsedFileCache.get(relativeFile)
   if (cached) return cached
   const fullPath = path.join(SRC_ROOT, relativeFile)
-  const sf = parseTsFixture(readFileSync(fullPath, "utf8"), fullPath)
+  const sf = parseTsFixture(readSource(relativeFile), fullPath)
   parsedFileCache.set(relativeFile, sf)
   return sf
 }
 
-export function walkProductionTs(dir: string, out: string[] = [], baseDir = SRC_ROOT): string[] {
+function collectProductionTs(dir: string, out: string[], baseDir: string): void {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name)
     if (entry.isDirectory()) {
-      if (entry.name !== "test" && entry.name !== "test-fixtures" && entry.name !== "__tests__") walkProductionTs(full, out, baseDir)
+      if (!SKIPPED_PRODUCTION_DIRS.has(entry.name)) {
+        collectProductionTs(full, out, baseDir)
+      }
       continue
     }
-    if (/\.(?:ts|tsx)$/.test(entry.name) && !/\.(?:test|spec|stories)\./.test(entry.name) && !entry.name.endsWith(".d.ts")) {
+    if (
+      /\.(?:ts|tsx)$/.test(entry.name)
+      && !/\.(?:test|spec|stories)\./.test(entry.name)
+      && !entry.name.endsWith(".d.ts")
+    ) {
       out.push(path.relative(baseDir, full).replaceAll("\\", "/"))
     }
   }
+}
+
+export function walkProductionTs(dir: string, out: string[] = [], baseDir = SRC_ROOT): string[] {
+  collectProductionTs(dir, out, baseDir)
   return out.sort()
 }
 

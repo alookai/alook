@@ -13,6 +13,7 @@ import {
   findConstInit,
   parseTs,
   parseTsFixture,
+  readSource,
   resolveRelativeModule,
   unwrapTsExpression,
   walkProductionTs,
@@ -31,6 +32,24 @@ const STORAGE_ADAPTER_SPECS = [
 ] as const
 
 const SHARED_WRITER_EXPORTS = new Map<string, string>(SHARED_WRITER_SPECS.map((s) => [s.fn, s.file]))
+const ALWAYS_AUDIT_LOCAL_STORAGE_FILES = new Set<string>([
+  ...SHARED_WRITER_SPECS.map((s) => s.file),
+  ...STORAGE_ADAPTER_SPECS.map((s) => s.file),
+])
+const LOCAL_STORAGE_PREFILTER_TOKENS = Array.from(new Set<string>([
+  "localStorage",
+  ...SHARED_WRITER_SPECS.flatMap((s) => {
+    const stem = s.file.replace(/\.[cm]?[jt]sx?$/, "")
+    const baseStem = stem.split("/").at(-1)
+    return baseStem ? [s.fn, stem, baseStem] : [s.fn, stem]
+  }),
+  ...STORAGE_ADAPTER_SPECS.map((s) => s.symbol),
+]))
+
+function shouldAuditLocalStorageFile(relFile: string, source: string): boolean {
+  if (ALWAYS_AUDIT_LOCAL_STORAGE_FILES.has(relFile) || relFile.endsWith("forum-tag-selection.ts")) return true
+  return LOCAL_STORAGE_PREFILTER_TOKENS.some((token) => source.includes(token))
+}
 const REQUIRED_SHELL_ACCOUNT_KEYED_SLOTS = [
   "DmSidebarSlot",
   "DmRouteSlot",
@@ -364,7 +383,9 @@ describe("localStorage account-hygiene static AST contract", () => {
 
   it("ensures every production localStorage write across src/web/src/** is covered with exact adapter/helper site counts", () => {
     const counts = { shared: new Map<string, number>(), adapters: new Map<string, number>() }
-    const violations = walkProductionTs(SRC_ROOT).flatMap((file) => auditLocalStorageSourceFile(parseTs(file), file, counts))
+    const violations = walkProductionTs(SRC_ROOT)
+      .filter((file) => shouldAuditLocalStorageFile(file, readSource(file)))
+      .flatMap((file) => auditLocalStorageSourceFile(parseTs(file), file, counts))
     expect(violations).toEqual([])
     for (const s of SHARED_WRITER_SPECS) expect(counts.shared.get(`${s.file}#${s.fn}`)).toBe(s.expectedSites)
     for (const a of STORAGE_ADAPTER_SPECS) expect(counts.adapters.get(`${a.file}#${a.symbol}`)).toBe(a.expectedSites)
