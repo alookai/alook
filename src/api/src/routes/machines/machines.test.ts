@@ -404,6 +404,9 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
         return Response.json({ ok: true })
       }
       if (url.includes("/forward-batch-reset")) return Response.json({ sent: -3 })
+      if (url.includes("/owner-security/inventory")) {
+        return Response.json({ inventory: { revocationRev: 0, trustedDevices: [] }, revocationList: null })
+      }
       if (forceCloseDone < doNames.length) broadcastStartedBeforeForceCloseDone = true
       activeBroadcast++
       maxActiveBroadcast = Math.max(maxActiveBroadcast, activeBroadcast)

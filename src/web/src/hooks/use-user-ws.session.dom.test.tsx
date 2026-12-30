@@ -168,7 +168,10 @@ describe("real BetterAuth SDK WebSocket ownership", () => {
     await waitFor(() => expect(authClient.$store.atoms.session.get().data).toBeNull())
     expect(current.readyState).toBe(SessionSocket.CLOSED)
     const sent = current.sent.length
-    act(() => { view.result.current.send({ type: "fixture-after-logout" }); current.message({ type: "task.updated", taskId: "retired-b" }) })
+    act(() => {
+      view.result.current.send({ type: "community:typing.start", channelId: "ch_after_logout" })
+      current.message({ type: "task.updated", taskId: "retired-b" })
+    })
     expect(current.sent).toHaveLength(sent)
     expect(onMessage).toHaveBeenCalledOnce()
   })

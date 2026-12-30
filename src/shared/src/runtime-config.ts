@@ -111,8 +111,6 @@ const ALLOWED_REMOTE_RUNTIME_CONFIG_KEYS = new Set([
   "mode",
   "reasoningEffort",
   "runtimeConfigRevision",
-  "agentName",
-  "agentHandle",
 ]);
 
 export function stripUntrustedRuntimeConfigOverrides(value: unknown): unknown {

@@ -2,6 +2,7 @@ import type { BootIpcFailureReason } from "@alook/shared/client-errors"
 import type { QueryClient } from "@tanstack/react-query"
 import { webSdk } from "@/lib/alook-sdk"
 import { ApiError, CommunityApiError, isAbortError, isApiErrorCode } from "@/lib/errors"
+import { getAccountProtectionEnabled, getDesktopRole } from "@/lib/owner-auth/egress-stub"
 import { communityKeys } from "@/lib/query-keys"
 import {
   discoverLocalDaemonMachines,
@@ -580,4 +581,11 @@ export async function runUnifiedCmtAutoPair({
     if (isPairConflictError(error)) return { kind: "ineligible", reason: "machine_limit_reached" }
     return { kind: "request_failed" }
   }
+}
+
+export function maybeBootstrapConnectedMainDaemon(accountId: string): void {
+  if (getAccountProtectionEnabled(accountId) !== true || getDesktopRole(accountId) !== "main_computer") return
+  void import("@/lib/owner-auth/owner-signer")
+    .then((mod) => mod.bootstrapLocalDaemonOwnerTrust(mod.resolveCurrentOwnerHandle(accountId)))
+    .catch(() => {})
 }

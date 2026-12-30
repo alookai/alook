@@ -1,4 +1,5 @@
 import { isEmailReplyRef } from "@alook/shared/email-trigger-contract";
+import type { ProxyOwnerIngressPolicy } from "../auth/daemon-gateway.js";
 import {
   LOCAL_CLONES_PATH,
   LOCAL_COMPUTER_PATH,
@@ -93,6 +94,7 @@ export interface ProxyRouteSpec {
   requestTransform?: RequestTransform | ((method: string) => RequestTransform | undefined);
   responseTransform?: readonly ResponseTransform[];
   responseObserver?: ResponseObserver;
+  ownerIngress: ProxyOwnerIngressPolicy;
 }
 
 export interface MatchedProxyRoute {
@@ -121,13 +123,17 @@ function isSelfMachine(ctx: LocalityPredicateContext): boolean {
   return Boolean(ctx.hasLocalMachineService && ctx.machineId && ctx.params.id === ctx.machineId);
 }
 
-type RouteBuilderExtra = Omit<ProxyRouteSpec, "id" | "methods" | "pattern" | "capability" | "locality">;
+type RouteBuilderExtra = Omit<
+  ProxyRouteSpec,
+  "id" | "methods" | "pattern" | "capability" | "locality" | "ownerIngress"
+>;
 
 function cloudRoute(
   id: string,
   methods: readonly string[],
   pattern: RegExp,
   capability: ProxyRouteSpec["capability"],
+  ownerIngress: ProxyOwnerIngressPolicy,
   extra?: RouteBuilderExtra,
 ): ProxyRouteSpec {
   return {
@@ -136,6 +142,7 @@ function cloudRoute(
     pattern,
     capability,
     auditOperation: null,
+    ownerIngress,
     ...extra,
     locality: { kind: "cloud_only" },
   };
@@ -147,6 +154,7 @@ function localRoute(
   pattern: RegExp,
   handler: LocalHandlerId,
   capability: ProxyRouteSpec["capability"],
+  ownerIngress: ProxyOwnerIngressPolicy,
   extra?: RouteBuilderExtra,
 ): ProxyRouteSpec {
   return {
@@ -155,6 +163,7 @@ function localRoute(
     pattern,
     capability,
     auditOperation: null,
+    ownerIngress,
     ...extra,
     locality: { kind: "local_only", handler },
   };
@@ -174,6 +183,7 @@ function deniedRoute(
     pattern,
     ...(capability !== undefined ? { capability } : {}),
     auditOperation: null,
+    ownerIngress: "public_or_self_state",
     locality: { kind: "denied", status, code, error },
   };
 }
@@ -192,6 +202,7 @@ function selfMachineRoute(
     params: (match) => ({ id: decodeSegment(match[1]!) }),
     capability: "read",
     auditOperation: null,
+    ownerIngress: "public_or_self_state",
     locality: {
       kind: "local_first",
       shouldHandleLocally: isSelfMachine,
@@ -213,6 +224,7 @@ function localMailRoute(
     new RegExp(`^${escapeRegExp(LOCAL_MAIL_PATH)}${suffix}$`),
     "mailLocal",
     method === "GET" ? "read" : "send",
+    "public_or_self_state",
     extra,
   );
 }
@@ -222,7 +234,7 @@ function localTriggerRoute(
 ): ProxyRouteSpec {
   return localRoute(
     id, [method], new RegExp(`^${LOCAL_TRIGGERS_RE}${suffix}$`), "triggersLocal",
-    method === "GET" ? "read" : "send", withId ? { params: decodeTriggerId } : undefined,
+    method === "GET" ? "read" : "send", "public_or_self_state", withId ? { params: decodeTriggerId } : undefined,
   );
 }
 
@@ -234,6 +246,7 @@ const decodeChannelId = (match: RegExpExecArray) => ({ channelId: decodeSegment(
 const getReadElseSend = (method: string) => (method === "GET" ? "read" : "send");
 const nonGetMainOnly = (method: string) => method !== "GET";
 const methodAudit = (map: Readonly<Record<string, string>>) => (method: string) => map[method] ?? null;
+const PUB: ProxyOwnerIngressPolicy = "public_or_self_state";
 
 export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
   // ── Local-only daemon routes (`/__alook/local/*`) ──────────────────────
@@ -243,6 +256,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     new RegExp(`^${escapeRegExp(LOCAL_MEMORY_COMMIT_PATH)}$`),
     "memoryCommit",
     "send",
+    PUB,
     { exactUrl: { path: LOCAL_MEMORY_COMMIT_PATH, queryMismatchStatus: 405, methodMismatchStatus: 405 } },
   ),
   localRoute(
@@ -251,6 +265,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     new RegExp(`^${escapeRegExp(LOCAL_PII_PATH)}$`),
     "piiLocal",
     getReadElseSend,
+    PUB,
   ),
   localRoute(
     "local.computer",
@@ -258,6 +273,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     new RegExp(`^${escapeRegExp(LOCAL_COMPUTER_PATH)}$`),
     "computerLocal",
     "read",
+    PUB,
     {
       exactUrl: {
         path: LOCAL_COMPUTER_PATH,
@@ -273,22 +289,25 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     new RegExp(`^${LOCAL_CLONES_RE}/messages$`),
     "clonesChat",
     "read",
+    PUB,
   ),
-  localRoute("local.clones.members", ["GET"], new RegExp(`^${LOCAL_CLONES_RE}/members$`), "clonesChat", "read"),
-  localRoute("local.clones.list", ["GET"], new RegExp(`^${LOCAL_CLONES_RE}$`), "clonesManage", "read"),
-  localRoute("local.clones.create", ["POST"], new RegExp(`^${LOCAL_CLONES_RE}$`), "clonesManage", "send"),
-  localRoute("local.clones.deleted", ["GET"], new RegExp(`^${LOCAL_CLONES_RE}/deleted$`), "clonesManage", "read"),
+  localRoute("local.clones.members", ["GET"], new RegExp(`^${LOCAL_CLONES_RE}/members$`), "clonesChat", "read", PUB),
+  localRoute("local.clones.list", ["GET"], new RegExp(`^${LOCAL_CLONES_RE}$`), "clonesManage", "read", PUB),
+  localRoute("local.clones.create", ["POST"], new RegExp(`^${LOCAL_CLONES_RE}$`), "clonesManage", "send", PUB),
+  localRoute("local.clones.deleted", ["GET"], new RegExp(`^${LOCAL_CLONES_RE}/deleted$`), "clonesManage", "read", PUB),
   localRoute(
     "local.clones.recover",
     ["POST"],
     new RegExp(`^${LOCAL_CLONES_RE}/([^/]+)/recover$`),
     "clonesManage",
     "send",
+    PUB,
     { params: decodeHandle },
   ),
-  localRoute("local.clones.delete", ["DELETE"], new RegExp(`^${LOCAL_CLONES_RE}/([^/]+)$`), "clonesManage", "send", {
-    params: decodeHandle,
-  }),
+  localRoute(
+    "local.clones.delete", ["DELETE"], new RegExp(`^${LOCAL_CLONES_RE}/([^/]+)$`), "clonesManage", "send", PUB,
+    { params: decodeHandle },
+  ),
   localMailRoute("local.mail.accounts", "GET", "/accounts"),
   localMailRoute("local.mail.messages", "GET", "/messages"),
   localMailRoute("local.mail.message", "GET", "/messages/([^/]+)", {
@@ -324,7 +343,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
   ),
 
   // ── Machines: self-machine `local_first`, owner list `cloud_only`, rest 403
-  cloudRoute("machines.list", ["GET"], /^\/api\/community\/machines$/, "read"),
+  cloudRoute("machines.list", ["GET"], /^\/api\/community\/machines$/, "read", PUB),
   selfMachineRoute("machines.info", ["GET"], /^\/api\/community\/machines\/([^/]+)$/, "machineInfo"),
   selfMachineRoute("machines.models", ["GET"], /^\/api\/community\/machines\/([^/]+)\/models$/, "machineModels"),
   selfMachineRoute(
@@ -351,6 +370,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     capability: "send",
     auditOperation: "send",
     requestTransform: "piiExternalSend",
+    ownerIngress: "public_or_self_state",
     locality: {
       kind: "local_first",
       shouldHandleLocally: (ctx) =>
@@ -361,31 +381,34 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
       handler: "localExternalSend",
     },
   },
-  cloudRoute("messages.forward", ["POST"], /^\/api\/community\/messages\/forward$/, "send", {
+  cloudRoute("messages.forward", ["POST"], /^\/api\/community\/messages\/forward$/, "send", PUB, {
     auditOperation: "send",
     requestTransform: "piiForward",
     responseTransform: ["ingestLocalWakes"],
   }),
 
   // ── Channel messages & attachments (strictly `cloud_only`) ─────────────
-  cloudRoute("channels.messages.seq", ["GET"], /^\/api\/community\/channels\/([^/]+)\/messages\/seq\/[^/]+$/, "read", {
-    auditOperation: "resolve",
-  }),
-  cloudRoute("channels.messages.send", ["POST"], /^\/api\/community\/channels\/([^/]+)\/messages\/?$/, "send", {
+  cloudRoute("channels.messages.seq", ["GET"], /^\/api\/community\/channels\/([^/]+)\/messages\/seq\/[^/]+$/, "read",
+    "owner_sanitized_history", {
+      params: decodeChannelId, auditOperation: "resolve",
+    }),
+  cloudRoute("channels.messages.send", ["POST"], /^\/api\/community\/channels\/([^/]+)\/messages\/?$/, "send", PUB, {
     params: decodeChannelId,
     auditOperation: "send",
     channelScoped: "send",
     requestTransform: "piiSend",
     responseTransform: ["ingestLocalWakes"],
   }),
-  cloudRoute("channels.messages.read", ["GET"], /^\/api\/community\/channels\/([^/]+)\/messages\/?$/, "read", {
-    auditOperation: "read",
-  }),
+  cloudRoute("channels.messages.read", ["GET"], /^\/api\/community\/channels\/([^/]+)\/messages\/?$/, "read",
+    "owner_sanitized_history", {
+      params: decodeChannelId, auditOperation: "read",
+    }),
   cloudRoute(
     "channels.attachments.download",
     ["GET", "POST"],
     /^\/api\/community\/channels\/([^/]+)\/attachments\/([^/]+)\/?$/,
     "attach",
+    PUB,
     {
       params: (match) => ({ channelId: decodeSegment(match[1]!), attachmentId: decodeSegment(match[2]!) }),
       auditOperation: "attachmentDownload",
@@ -397,6 +420,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     ["POST"],
     /^\/api\/community\/channels\/([^/]+)\/attachments\/?$/,
     "attach",
+    PUB,
     {
       params: decodeChannelId,
       auditOperation: "attachmentUpload",
@@ -410,6 +434,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     ["GET", "DELETE"],
     /^\/api\/community\/channels\/[^/]+\/members(?:\/self)?$/,
     "server",
+    PUB,
     {
       auditOperation: methodAudit({ GET: "channelMember" }),
       mainOnly: nonGetMainOnly,
@@ -420,12 +445,13 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     ["DELETE"],
     /^\/api\/community\/channels\/[^/]+\/participants\/self$/,
     "server",
+    PUB,
   ),
-  cloudRoute("channels.create", ["POST"], /^\/api\/community\/channels$/, "server", {
+  cloudRoute("channels.create", ["POST"], /^\/api\/community\/channels$/, "server", PUB, {
     auditOperation: "createChannel",
     requestTransform: "piiJsonStrings",
   }),
-  cloudRoute("channels.rename", ["PATCH"], /^\/api\/community\/channels\/resolve$/, "send", {
+  cloudRoute("channels.rename", ["PATCH"], /^\/api\/community\/channels\/resolve$/, "send", PUB, {
     channelScoped: "rename",
     requestTransform: "piiJsonStrings",
   }),
@@ -436,6 +462,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     ["GET", "PUT", "DELETE"],
     /^\/api\/community\/messages\/([^/]+)\/properties$/,
     getReadElseSend,
+    PUB,
     {
       params: (match) => ({ messageId: decodeSegment(match[1]!) }),
       auditOperation: methodAudit({
@@ -449,51 +476,56 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
       responseTransform: ["syncChannelFollow"],
     },
   ),
-  cloudRoute("messages.resolve", ["GET"], /^\/api\/community\/messages\/[^/]+$/, "read", { auditOperation: "resolve" }),
+  cloudRoute("messages.resolve", ["GET"], /^\/api\/community\/messages\/[^/]+$/, "read",
+    "owner_sanitized_history", { auditOperation: "resolve" }),
 
   // ── Users (inbox, marks, profile, avatar) ──────────────────────────────
-  cloudRoute("users.inbox.pull", ["POST"], /^\/api\/community\/users\/me\/inbox\/pull$/, "read", {
-    auditOperation: "inboxPull",
-    responseObserver: "inboxPull",
-  }),
-  cloudRoute("users.inbox.ack", ["POST"], /^\/api\/community\/users\/me\/inbox\/ack$/, "send", {
+  cloudRoute("users.inbox.pull", ["POST"], /^\/api\/community\/users\/me\/inbox\/pull$/, "read",
+    "owner_signed_messages_inbox", {
+      auditOperation: "inboxPull",
+      responseObserver: "inboxPull",
+    }),
+  cloudRoute("users.inbox.ack", ["POST"], /^\/api\/community\/users\/me\/inbox\/ack$/, "send", PUB, {
     channelScoped: "ack",
     responseObserver: "inboxAck",
   }),
-  cloudRoute("users.inbox.snapshot", ["GET", "POST"], /^\/api\/community\/users\/me\/inbox\/snapshot$/, "read", {
+  cloudRoute("users.inbox.snapshot", ["GET", "POST"], /^\/api\/community\/users\/me\/inbox\/snapshot$/, "read", PUB, {
     auditOperation: "inboxSnapshot",
   }),
-  cloudRoute("users.marks", ["GET"], /^\/api\/community\/users\/me\/marks$/, "read", { auditOperation: "markList" }),
-  cloudRoute("users.profile", ["GET", "PATCH"], /^\/api\/community\/users\/me\/profile$/, "profile", {
+  cloudRoute("users.marks", ["GET"], /^\/api\/community\/users\/me\/marks$/, "read",
+    "owner_sanitized_history", { auditOperation: "markList" }),
+  cloudRoute("users.profile", ["GET", "PATCH"], /^\/api\/community\/users\/me\/profile$/, "profile", PUB, {
     auditOperation: methodAudit({ PATCH: "profileBioUpdate" }),
     requestTransform: (method) => (method === "PATCH" ? "piiJsonStrings" : undefined),
   }),
-  cloudRoute("users.avatar", ["POST"], /^\/api\/community\/users\/me\/avatar$/, "profile", {
+  cloudRoute("users.avatar", ["POST"], /^\/api\/community\/users\/me\/avatar$/, "profile", PUB, {
     auditOperation: "profileAvatarUpdate",
     requestTransform: "piiAttachmentUpload",
   }),
-  cloudRoute("users.notifications.list", ["GET"], /^\/api\/community\/users\/me\/notifications$/, "read"),
+  cloudRoute("users.notifications.list", ["GET"], /^\/api\/community\/users\/me\/notifications$/, "read", PUB),
   cloudRoute(
     "users.notifications.channel",
     ["PUT", "DELETE"],
     /^\/api\/community\/users\/me\/notifications\/channel\/resolve$/,
     "profile",
+    PUB,
   ),
   cloudRoute(
     "users.notifications.server",
     ["PUT", "DELETE"],
     /^\/api\/community\/users\/me\/notifications\/server\/resolve$/,
     "profile",
+    PUB,
   ),
 
   // ── Servers & invites ──────────────────────────────────────────────────
-  cloudRoute("servers.channels.all", ["GET"], /^\/api\/community\/servers\/channels$/, "server", {
+  cloudRoute("servers.channels.all", ["GET"], /^\/api\/community\/servers\/channels$/, "server", PUB, {
     auditOperation: "listChannels",
   }),
-  cloudRoute("servers.channels.one", ["GET"], /^\/api\/community\/servers\/[^/]+\/channels$/, "server", {
+  cloudRoute("servers.channels.one", ["GET"], /^\/api\/community\/servers\/[^/]+\/channels$/, "server", PUB, {
     auditOperation: "listChannels",
   }),
-  cloudRoute("servers.members", ["GET"], /^\/api\/community\/servers\/[^/]+\/members$/, "server", {
+  cloudRoute("servers.members", ["GET"], /^\/api\/community\/servers\/[^/]+\/members$/, "server", PUB, {
     auditOperation: "listMembers",
   }),
   cloudRoute(
@@ -501,102 +533,108 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     ["POST"],
     /^\/api\/community\/servers\/[^/]+\/categories$/,
     "server",
+    PUB,
     {
       auditOperation: "createCategory",
       requestTransform: "piiJsonStrings",
     },
   ),
-  cloudRoute("servers.leave", ["POST"], /^\/api\/community\/servers\/[^/]+\/leave$/, "server"),
-  cloudRoute("servers.list", ["GET", "POST"], /^\/api\/community\/servers$/, "server", { mainOnly: nonGetMainOnly }),
-  cloudRoute("invites.join", ["POST"], /^\/api\/community\/invites\/[^/]+\/join$/, "server"),
+  cloudRoute("servers.leave", ["POST"], /^\/api\/community\/servers\/[^/]+\/leave$/, "server", PUB),
+  cloudRoute("servers.list", ["GET", "POST"], /^\/api\/community\/servers$/, "server", PUB, {
+    mainOnly: nonGetMainOnly,
+  }),
+  cloudRoute("invites.join", ["POST"], /^\/api\/community\/invites\/[^/]+\/join$/, "server", PUB),
 
   // ── Friends ────────────────────────────────────────────────────────────
-  cloudRoute("friends.list", ["GET"], /^\/api\/community\/friends\/(accepted|pending)$/, "friend", {
+  cloudRoute("friends.list", ["GET"], /^\/api\/community\/friends\/(accepted|pending)$/, "friend", PUB, {
     auditOperation: "listFriends",
   }),
-  cloudRoute("friends.blocked", ["GET"], /^\/api\/community\/friends\/blocked$/, "friend"),
-  cloudRoute("friends.request", ["POST"], /^\/api\/community\/friends\/request$/, "friend", {
+  cloudRoute("friends.blocked", ["GET"], /^\/api\/community\/friends\/blocked$/, "friend", PUB),
+  cloudRoute("friends.request", ["POST"], /^\/api\/community\/friends\/request$/, "friend", PUB, {
     auditOperation: "friendRequest",
   }),
-  cloudRoute("friends.remove", ["DELETE"], /^\/api\/community\/friends\/[^/]+$/, "friend", {
+  cloudRoute("friends.remove", ["DELETE"], /^\/api\/community\/friends\/[^/]+$/, "friend", PUB, {
     auditOperation: "friendRemove",
   }),
 
   // ── Bots, platform feedback, schedule, pages ───────────────────────────
-  cloudRoute("bots.list", ["GET"], /^\/api\/community\/bots$/, "read"),
-  cloudRoute("bots.creationRequests", ["POST"], /^\/api\/community\/bots\/creation-requests$/, "send", {
+  cloudRoute("bots.list", ["GET"], /^\/api\/community\/bots$/, "read", PUB),
+  cloudRoute("bots.creationRequests", ["POST"], /^\/api\/community\/bots\/creation-requests$/, "send", PUB, {
     requestTransform: "piiJsonStrings",
   }),
-  cloudRoute("servers.setupRequests", ["POST"], /^\/api\/community\/servers\/setup-requests$/, "send", {
+  cloudRoute("servers.setupRequests", ["POST"], /^\/api\/community\/servers\/setup-requests$/, "send", PUB, {
     requestTransform: "piiJsonStrings",
   }),
-  cloudRoute("bots.me.webhooks.list", ["GET"], /^\/api\/community\/bots\/me\/webhooks$/, "read", {
-    auditOperation: "triggerList",
-  }),
+  cloudRoute("bots.me.webhooks.list", ["GET"], /^\/api\/community\/bots\/me\/webhooks$/, "read",
+    "owner_clamped_sync", { auditOperation: "triggerList" }),
   cloudRoute(
     "bots.me.webhooks.deliveries",
     ["GET"],
     /^\/api\/community\/bots\/me\/webhooks\/[^/]+\/deliveries$/,
     "read",
+    PUB,
     { auditOperation: "triggerDeliveries" },
   ),
-  cloudRoute("bots.me.webhooks.test", ["POST"], /^\/api\/community\/bots\/me\/webhooks\/[^/]+\/test$/, "send", {
+  cloudRoute("bots.me.webhooks.test", ["POST"], /^\/api\/community\/bots\/me\/webhooks\/[^/]+\/test$/, "send", PUB, {
     auditOperation: "triggerTest",
   }),
-  cloudRoute("bots.me.webhooks.imQr", ["GET"], /^\/api\/community\/bots\/me\/webhooks\/[^/]+\/im-qr$/, "read", {
+  cloudRoute("bots.me.webhooks.imQr", ["GET"], /^\/api\/community\/bots\/me\/webhooks\/[^/]+\/im-qr$/, "read", PUB, {
     auditOperation: "triggerQrStatus",
   }),
-  cloudRoute("bots.triggerRequests", ["POST"], /^\/api\/community\/bots\/trigger-requests$/, "send", {
+  cloudRoute("bots.triggerRequests", ["POST"], /^\/api\/community\/bots\/trigger-requests$/, "send", PUB, {
     auditOperation: "triggerRequest",
     requestTransform: "piiJsonStrings",
   }),
-  cloudRoute("platform.feedback", ["POST"], /^\/api\/community\/platform\/feedback$/, "send", {
+  cloudRoute("platform.feedback", ["POST"], /^\/api\/community\/platform\/feedback$/, "send", PUB, {
     requestTransform: "piiJsonStrings",
   }),
-  cloudRoute("schedule.events.collection", ["GET", "POST"], /^\/api\/community\/schedule\/events$/, getReadElseSend, {
-    auditOperation: methodAudit({ GET: "scheduleList", POST: "scheduleCreate" }),
-    channelScoped: "schedule",
-    requestTransform: (method) => (method === "POST" ? "piiJsonStrings" : undefined),
-  }),
+  cloudRoute("schedule.events.collection", ["GET", "POST"], /^\/api\/community\/schedule\/events$/, getReadElseSend,
+    PUB, {
+      auditOperation: methodAudit({ GET: "scheduleList", POST: "scheduleCreate" }),
+      channelScoped: "schedule",
+      requestTransform: (method) => (method === "POST" ? "piiJsonStrings" : undefined),
+    }),
   cloudRoute(
     "schedule.events.item",
     ["GET", "PATCH", "DELETE"],
     /^\/api\/community\/schedule\/events\/[^/]+$/,
     getReadElseSend,
+    PUB,
     {
       auditOperation: methodAudit({ GET: "scheduleGet", PATCH: "scheduleUpdate", DELETE: "scheduleDelete" }),
       mainOnly: nonGetMainOnly,
       requestTransform: (method) => (method === "PATCH" ? "piiJsonStrings" : undefined),
     },
   ),
-  cloudRoute("pages.doc.read", ["GET"], /^\/api\/community\/pages\/[^/]+\/doc$/, "read"),
-  cloudRoute("pages.doc.write", ["PUT"], /^\/api\/community\/pages\/[^/]+\/doc$/, "send", {
+  cloudRoute("pages.doc.read", ["GET"], /^\/api\/community\/pages\/[^/]+\/doc$/, "read", PUB),
+  cloudRoute("pages.doc.write", ["PUT"], /^\/api\/community\/pages\/[^/]+\/doc$/, "send", PUB, {
     requestTransform: "piiDocWrite",
   }),
-  cloudRoute("pages.state.read", ["GET"], /^\/api\/community\/pages\/[^/]+\/state$/, "read"),
-  cloudRoute("pages.state.write", ["PUT"], /^\/api\/community\/pages\/[^/]+\/state$/, "send", {
+  cloudRoute("pages.state.read", ["GET"], /^\/api\/community\/pages\/[^/]+\/state$/, "read", PUB),
+  cloudRoute("pages.state.write", ["PUT"], /^\/api\/community\/pages\/[^/]+\/state$/, "send", PUB, {
     requestTransform: "piiJsonStrings",
   }),
-  cloudRoute("pages.cover", ["PUT"], /^\/api\/community\/pages\/[^/]+\/cover$/, "attach", {
+  cloudRoute("pages.cover", ["PUT"], /^\/api\/community\/pages\/[^/]+\/cover$/, "attach", PUB, {
     requestTransform: "piiAttachmentUpload",
   }),
-  cloudRoute("pages.cover.read", ["GET"], /^\/api\/community\/pages\/[^/]+\/cover$/, "read"),
-  cloudRoute("pages.assets.upload", ["POST"], /^\/api\/community\/pages\/[^/]+\/assets$/, "attach", {
+  cloudRoute("pages.cover.read", ["GET"], /^\/api\/community\/pages\/[^/]+\/cover$/, "read", PUB),
+  cloudRoute("pages.assets.upload", ["POST"], /^\/api\/community\/pages\/[^/]+\/assets$/, "attach", PUB, {
     requestTransform: "piiAttachmentUpload",
   }),
-  cloudRoute("pages.assets.read", ["GET"], /^\/api\/community\/pages\/[^/]+\/assets\/[^/]+$/, "read"),
-  cloudRoute("pages.operations", ["POST"], /^\/api\/community\/pages\/[^/]+\/operations$/, "send", {
+  cloudRoute("pages.assets.read", ["GET"], /^\/api\/community\/pages\/[^/]+\/assets\/[^/]+$/, "read", PUB),
+  cloudRoute("pages.operations", ["POST"], /^\/api\/community\/pages\/[^/]+\/operations$/, "send", PUB, {
     requestTransform: "piiJsonStrings",
   }),
-  cloudRoute("pages.update", ["PUT"], /^\/api\/community\/pages\/[^/]+$/, "attach", {
+  cloudRoute("pages.update", ["PUT"], /^\/api\/community\/pages\/[^/]+$/, "attach", PUB, {
     requestTransform: "piiPageUpload",
   }),
-  cloudRoute("pages.delete", ["DELETE"], /^\/api\/community\/pages\/[^/]+$/, "send"),
+  cloudRoute("pages.delete", ["DELETE"], /^\/api\/community\/pages\/[^/]+$/, "send", PUB),
   cloudRoute(
     "pages.collection",
     ["GET", "POST"],
     /^\/api\/community\/pages$/,
     (method) => (method === "GET" ? "read" : "attach"),
+    PUB,
     { requestTransform: (method) => (method === "POST" ? "piiPageUpload" : undefined) },
   ),
 

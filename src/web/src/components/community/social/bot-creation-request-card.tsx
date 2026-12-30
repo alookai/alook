@@ -23,6 +23,7 @@ import { useBotCreationDecision } from "@/hooks/community/mutations/bot-creation
 import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { isAbortError } from "@/lib/errors"
+import { isOwnerSignCancelled } from "@/lib/owner-auth/sign-context"
 import { tid } from "@/lib/community/testids"
 import type { OpenProfile } from "./profile-types"
 
@@ -36,11 +37,21 @@ export function BotCreationRequestCard({ request, messageId, viewerUserId, onOpe
   const count = request.bots.length
   const pending = request.status === "pending"
   const actionable = pending && viewerUserId === request.ownerUserId
-  const error = actionable && !isAbortError(decide.error) ? decide.error : null
+  const error = actionable && !isAbortError(decide.error) && !isOwnerSignCancelled(decide.error)
+    ? decide.error
+    : null
   const submit = (decision: "approve" | "decline") => {
     if (decide.isPending) return
+    const bots = decision === "approve" && request.bots.length > 0
+      ? request.bots.map((bot) => ({
+        botId: bot.itemId,
+        machineId: bot.machineId,
+        name: bot.name,
+        ...(bot.description.trim() ? { description: bot.description.trim() } : {}),
+      }))
+      : undefined
     decide.mutate(
-      { requestId: request.requestId, messageId, decision },
+      { requestId: request.requestId, messageId, decision, ...(bots ? { bots } : {}) },
       {
         onSuccess: () => {
           triggerMobileHaptic(decision === "approve" ? "success" : "warning")

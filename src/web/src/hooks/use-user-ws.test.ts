@@ -1333,7 +1333,7 @@ describe("useUserWs", () => {
 
     goOffline()
     const offlineFrameCount = ws.sent.length
-    latestHookResult!.send({ type: "check_daemon_status" })
+    latestHookResult!.send({ type: "community:typing.start", channelId: "ch_1" })
     latestHookResult!.reconnectNow()
     dispatchWindowFocus()
     mockDocument.dispatch("resume")
@@ -1411,7 +1411,7 @@ describe("useUserWs", () => {
     const sentCount = ws.sent.length
 
     mockNavigator.onLine = false
-    latestHookResult!.send({ type: "check_daemon_status" })
+    latestHookResult!.send({ type: "community:typing.start", channelId: "ch_1" })
     expect(ws.sent).toHaveLength(sentCount)
     expect(vi.getTimerCount()).toBe(authenticatedTimerCount)
 
@@ -2135,7 +2135,8 @@ describe("useUserWs", () => {
     await startHook()
     await vi.advanceTimersByTimeAsync(100)
 
-    expect(() => latestHookResult!.send({ type: "test" })).not.toThrow()
+    expect(() => latestHookResult!.send({ type: "community:typing.start", channelId: "ch_1" })).not.toThrow()
+    expect(() => latestHookResult!.send({ type: "unclassified:evil" })).toThrow("Unclassified outbound User WS frame")
     expect(MockWebSocket.instances.length).toBe(0)
   })
 

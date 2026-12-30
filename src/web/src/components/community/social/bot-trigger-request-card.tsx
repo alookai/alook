@@ -53,6 +53,7 @@ import {
 import { getErrorMessage } from "@/lib/api/client"
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
+import { isOwnerSignCancelled } from "@/lib/owner-auth/sign-context"
 import { BotTriggerProposalDetails } from "./bot-trigger-proposal-details"
 
 function actionEyebrow(request: BotTriggerRequestPayload, providerLabel: string): string {
@@ -208,7 +209,9 @@ export function BotTriggerRequestCard({
 
   const isEmail = effectiveRequest.category === "email"
   const isBusy = decide.isPending || connectEmail.isPending
-  const mutationError = actionable && !isAbortError(decide.error) ? decide.error : null
+  const mutationError = actionable && !isAbortError(decide.error) && !isOwnerSignCancelled(decide.error)
+    ? decide.error
+    : null
   const displayError = validationError ?? mutationError?.message ?? null
 
   const triggerId =
@@ -261,6 +264,7 @@ export function BotTriggerRequestCard({
         requestId: effectiveRequest.requestId,
         messageId,
         decision: "decline",
+        triggerRequest: effectiveRequest,
       })
       triggerMobileHaptic("warning")
       setLocalDecision(res)
@@ -377,6 +381,7 @@ export function BotTriggerRequestCard({
       const res = await decide.mutateAsync({
         requestId: effectiveRequest.requestId,
         messageId,
+        triggerRequest: effectiveRequest,
         ...parsedBody.data,
       })
       triggerMobileHaptic("success")

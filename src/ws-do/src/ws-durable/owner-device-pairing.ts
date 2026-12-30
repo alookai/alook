@@ -1,0 +1,429 @@
+import { SDK_WS_SESSION_PREFIX, utf8ByteLength } from "@alook/shared"
+import {
+  OWNER_AUTH_CLOCK_SKEW_MS,
+  OwnerDeviceWsFrameSchema,
+  OwnerSecurityInventoryPutSchema,
+  verifyOwnerRevocationListSignature,
+  verifyOwnerSecurityInventoryProof,
+  type OwnerRevocationList,
+  type OwnerSecurityInventory,
+} from "@alook/shared/owner-auth"
+import {
+  isWebSocketOpen,
+  safeSendWebSocket,
+  type ConnectionState,
+  type UserConnectionState,
+  type WsDurableContext,
+} from "./internal"
+
+const OWNER_DEVICE_PAIR_TTL_MS = 180_000
+const MAX_PENDING_OWNER_DEVICE_REQUESTS = 8
+const MAX_OWNER_DEVICE_PAIR_ATTEMPTS = 3
+const MAX_OWNER_DEVICE_REQUESTS_PER_MINUTE = 10
+const OWNER_DEVICE_RATE_WINDOW_MS = 60_000
+const MAX_OWNER_DEVICE_FRAME_BYTES = 4_096
+const OWNER_SECURITY_STATE_KEY = "owner_security_state_v1"
+const OWNER_INVENTORY_REPLAY_MAX_NONCES = 256
+const OWNER_PAIRING_PENDING_KEY = "owner_pairing_pending_v1"
+const OWNER_PAIRING_RATE_KEY = "owner_pairing_rate_v1"
+
+interface PersistedPendingReq {
+  requestId: string
+  userId: string
+  requesterSessionId: string | null
+  expiresAt: number
+  stage: "requested" | "challenged"
+  attempts?: number
+}
+interface StoredSecurityState {
+  inventory?: OwnerSecurityInventory
+  revocationList?: OwnerRevocationList
+  rootPubKey?: string
+  replayLastIat?: number
+  replayNonces?: Record<string, number>
+}
+
+const liveRequesterWsByState = new WeakMap<DurableObjectState, Map<string, WebSocket>>()
+
+const errJson = (error: string, code: string, status: number) => Response.json({ error, code }, { status })
+const broadcast = (sockets: readonly WebSocket[], payload: unknown): void => {
+  const wire = JSON.stringify(payload)
+  for (const sock of sockets) safeSendWebSocket(sock, wire)
+}
+
+function getLiveRequesterMap(ctx: DurableObjectState): Map<string, WebSocket> {
+  let map = liveRequesterWsByState.get(ctx)
+  if (!map) {
+    map = new Map()
+    liveRequesterWsByState.set(ctx, map)
+  }
+  return map
+}
+
+function setSocketPendingFlag(ws: WebSocket, value: boolean): void {
+  try {
+    const s = ws.deserializeAttachment() as ConnectionState | null | undefined
+    if (s?.type === "user" && Boolean(s.hasPendingOwnerPairing) !== value) {
+      ws.serializeAttachment({ ...s, hasPendingOwnerPairing: value })
+    }
+  } catch {
+    // Socket may already be closed; attachment update is best-effort.
+  }
+}
+
+function listOnlineDesktopSockets(context: WsDurableContext, userId: string): WebSocket[] {
+  const out: WebSocket[] = []
+  for (const ws of context.ctx.getWebSockets()) {
+    if (!isWebSocketOpen(ws)) continue
+    const s = ws.deserializeAttachment() as ConnectionState | null | undefined
+    if (s?.type === "user" && s.authenticated && s.userId === userId
+      && s.clientKind === "desktop" && !s.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) {
+      out.push(ws)
+    }
+  }
+  return out
+}
+
+function resolveRequesterSockets(context: WsDurableContext, entry: PersistedPendingReq): WebSocket[] {
+  const live = getLiveRequesterMap(context.ctx).get(entry.requestId)
+  if (live && isWebSocketOpen(live)) return [live]
+  const out: WebSocket[] = []
+  for (const ws of context.ctx.getWebSockets()) {
+    if (!isWebSocketOpen(ws)) continue
+    const s = ws.deserializeAttachment() as ConnectionState | null | undefined
+    if (s?.type !== "user" || !s.authenticated || s.userId !== entry.userId) continue
+    if (s.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) continue
+    if (
+      s.hasPendingOwnerPairing === true
+      && (entry.requesterSessionId ? s.sessionId === entry.requesterSessionId : s.clientKind !== "desktop")
+    ) {
+      out.push(ws)
+    }
+  }
+  return out
+}
+
+function prunePendingRecord(
+  context: WsDurableContext,
+  raw: Record<string, PersistedPendingReq> | undefined,
+  now: number,
+): { pending: Record<string, PersistedPendingReq>; dirty: boolean } {
+  const pending: Record<string, PersistedPendingReq> = {}
+  let dirty = false
+  for (const [id, entry] of Object.entries(raw ?? {})) {
+    if (entry && entry.expiresAt > now) {
+      pending[id] = entry
+    } else {
+      dirty = true
+      getLiveRequesterMap(context.ctx).delete(id)
+    }
+  }
+  return { pending, dirty }
+}
+
+async function savePending(context: WsDurableContext, pending: Record<string, PersistedPendingReq>): Promise<void> {
+  if (Object.keys(pending).length === 0) {
+    await context.ctx.storage.delete(OWNER_PAIRING_PENDING_KEY)
+  } else {
+    await context.ctx.storage.put(OWNER_PAIRING_PENDING_KEY, pending)
+  }
+}
+
+async function clearPendingEntry(
+  context: WsDurableContext,
+  pending: Record<string, PersistedPendingReq>,
+  requestId: string,
+  requesterSockets: readonly WebSocket[],
+): Promise<void> {
+  const entry = pending[requestId]
+  delete pending[requestId]
+  const liveMap = getLiveRequesterMap(context.ctx)
+  liveMap.delete(requestId)
+  if (entry) {
+    for (const sock of requesterSockets) {
+      const stillHas = Object.values(pending).some(
+        (p) => liveMap.get(p.requestId) === sock
+          || Boolean(entry.requesterSessionId && p.requesterSessionId === entry.requesterSessionId),
+      )
+      if (!stillHas) setSocketPendingFlag(sock, false)
+    }
+  }
+  await savePending(context, pending)
+}
+
+export async function cleanupPendingOwnerDeviceRequestsForSocket(
+  context: WsDurableContext,
+  ws: WebSocket,
+  userId: string,
+  sessionId?: string | null,
+): Promise<void> {
+  // Zero DO storage reads on normal disconnects; socket attachment survives DO hibernation.
+  const state = ws.deserializeAttachment() as ConnectionState | null | undefined
+  const liveMap = getLiveRequesterMap(context.ctx)
+  let trackedInMem = false
+  for (const sock of liveMap.values()) {
+    if (sock === ws) {
+      trackedInMem = true
+      break
+    }
+  }
+  if (!trackedInMem && !(state?.type === "user" && state.hasPendingOwnerPairing === true)) return
+  const raw = await context.ctx.storage.get<Record<string, PersistedPendingReq>>(OWNER_PAIRING_PENDING_KEY)
+  const { pending, dirty } = prunePendingRecord(context, raw, Date.now())
+  const cancelledIds: string[] = []
+  for (const [id, entry] of Object.entries(pending)) {
+    const matchesLive = liveMap.get(id) === ws
+    const matchesSession = Boolean(sessionId && entry.requesterSessionId === sessionId)
+    if (entry.userId === userId && (matchesLive || matchesSession)) {
+      delete pending[id]
+      liveMap.delete(id)
+      cancelledIds.push(id)
+    }
+  }
+  setSocketPendingFlag(ws, false)
+  if (cancelledIds.length > 0 || dirty) await savePending(context, pending)
+  if (cancelledIds.length === 0) return
+  const desktops = listOnlineDesktopSockets(context, userId)
+  for (const requestId of cancelledIds) {
+    broadcast(desktops, { type: "owner_device:reject", requestId, reason: "cancelled" })
+  }
+}
+
+export async function handleOwnerDeviceWsFrame(
+  context: WsDurableContext,
+  ws: WebSocket,
+  state: UserConnectionState,
+  parsed: Record<string, unknown>,
+  rawMessage: string,
+): Promise<boolean> {
+  const type = typeof parsed.type === "string" ? parsed.type : ""
+  if (!type.startsWith("owner_device:")) return false
+  if (state.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) return true
+  const sendStatus = (requestId: string, status: string) =>
+    safeSendWebSocket(ws, JSON.stringify({ type: "owner_device:status", requestId, status }))
+  const rawReqId = typeof parsed.requestId === "string" ? parsed.requestId : ""
+  if (rawMessage.length > MAX_OWNER_DEVICE_FRAME_BYTES || utf8ByteLength(rawMessage) > MAX_OWNER_DEVICE_FRAME_BYTES) {
+    if (rawReqId) sendStatus(rawReqId, "invalid")
+    return true
+  }
+  const checked = OwnerDeviceWsFrameSchema.safeParse(parsed)
+  if (!checked.success) {
+    if (rawReqId) sendStatus(rawReqId, "invalid")
+    return true
+  }
+  const frame = checked.data
+  const now = Date.now()
+  const liveMap = getLiveRequesterMap(context.ctx)
+
+  if (frame.type === "owner_device:request") {
+    const batch = await context.ctx.storage.get([OWNER_PAIRING_PENDING_KEY, OWNER_PAIRING_RATE_KEY])
+    const rawPending = batch.get(OWNER_PAIRING_PENDING_KEY) as Record<string, PersistedPendingReq> | undefined
+    const rawHits = (batch.get(OWNER_PAIRING_RATE_KEY) as number[] | undefined) ?? []
+    const { pending, dirty } = prunePendingRecord(context, rawPending, now)
+    const desktops = listOnlineDesktopSockets(context, state.userId)
+    if (desktops.length === 0) {
+      if (dirty) await savePending(context, pending)
+      sendStatus(frame.requestId, "desktop_offline")
+      return true
+    }
+    if (Object.hasOwn(pending, frame.requestId)) {
+      if (dirty) await savePending(context, pending)
+      sendStatus(frame.requestId, "invalid")
+      return true
+    }
+    const recentHits = rawHits.filter((ts) => ts > now - OWNER_DEVICE_RATE_WINDOW_MS)
+    if (
+      recentHits.length >= MAX_OWNER_DEVICE_REQUESTS_PER_MINUTE
+      || Object.keys(pending).length >= MAX_PENDING_OWNER_DEVICE_REQUESTS
+    ) {
+      if (dirty) await savePending(context, pending)
+      sendStatus(frame.requestId, "rate_limited")
+      return true
+    }
+    recentHits.push(now)
+    pending[frame.requestId] = {
+      requestId: frame.requestId,
+      userId: state.userId,
+      requesterSessionId: state.sessionId ?? null,
+      expiresAt: now + OWNER_DEVICE_PAIR_TTL_MS,
+      stage: "requested",
+    }
+    liveMap.set(frame.requestId, ws)
+    setSocketPendingFlag(ws, true)
+    await context.ctx.storage.put({
+      [OWNER_PAIRING_PENDING_KEY]: pending,
+      [OWNER_PAIRING_RATE_KEY]: recentHits,
+    })
+    broadcast(desktops, frame)
+    return true
+  }
+
+  const rawPending = await context.ctx.storage.get<Record<string, PersistedPendingReq>>(OWNER_PAIRING_PENDING_KEY)
+  const { pending, dirty } = prunePendingRecord(context, rawPending, now)
+  const entry = pending[frame.requestId]
+  if (!entry || entry.userId !== state.userId) {
+    if (dirty) await savePending(context, pending)
+    return true
+  }
+  const isRequester = liveMap.has(frame.requestId)
+    ? liveMap.get(frame.requestId) === ws
+    : Boolean(
+      state.hasPendingOwnerPairing === true
+      && state.sessionId
+      && entry.requesterSessionId === state.sessionId,
+    )
+  const requesters = resolveRequesterSockets(context, entry)
+
+  // Strict state machine: requested -> challenged -> submit (up to 3 attempts) -> settled.
+  if (frame.type === "owner_device:challenge" && state.clientKind === "desktop" && entry.stage === "requested") {
+    entry.stage = "challenged"
+    entry.expiresAt = now + OWNER_DEVICE_PAIR_TTL_MS
+    await savePending(context, pending)
+    broadcast(requesters, frame)
+  } else if (
+    frame.type === "owner_device:submit"
+    && isRequester
+    && entry.stage === "challenged"
+    && (entry.attempts ?? 0) < MAX_OWNER_DEVICE_PAIR_ATTEMPTS
+  ) {
+    entry.attempts = (entry.attempts ?? 0) + 1
+    await savePending(context, pending)
+    broadcast(listOnlineDesktopSockets(context, state.userId), frame)
+  } else if (frame.type === "owner_device:approve" && state.clientKind === "desktop") {
+    broadcast(requesters, frame)
+    await clearPendingEntry(context, pending, frame.requestId, requesters)
+  } else if (frame.type === "owner_device:reject" && (isRequester || state.clientKind === "desktop")) {
+    const targets = isRequester ? listOnlineDesktopSockets(context, state.userId) : requesters
+    broadcast(targets, isRequester ? { ...frame, reason: frame.reason ?? "cancelled" } : frame)
+    const keepForRetry = !isRequester && frame.reason === "wrong_code" && (frame.attemptsLeft ?? 0) > 0
+    if (!keepForRetry) {
+      await clearPendingEntry(context, pending, frame.requestId, requesters)
+    } else if (dirty) {
+      await savePending(context, pending)
+    }
+  } else if (dirty) {
+    await savePending(context, pending)
+  }
+  return true
+}
+
+export async function handleOwnerSecurityInternalFetch(
+  context: WsDurableContext,
+  request: Request,
+  url: URL,
+): Promise<Response | null> {
+  const doUserId = request.headers.get("x-alook-owner-user-id")?.trim() || ""
+
+  if (url.pathname === "/internal/owner-security/inventory" && request.method === "GET") {
+    const state = await context.ctx.storage.get<StoredSecurityState>(OWNER_SECURITY_STATE_KEY)
+    return Response.json({
+      inventory: state?.inventory ?? { revocationRev: state?.revocationList?.rev ?? 0, trustedDevices: [] },
+      revocationList: state?.revocationList ?? null,
+    })
+  }
+  if (url.pathname === "/internal/owner-security/inventory" && request.method === "PUT") {
+    let raw: unknown
+    try {
+      raw = await request.json()
+    } catch {
+      return Response.json({ error: "invalid JSON" }, { status: 400 })
+    }
+    const parsed = OwnerSecurityInventoryPutSchema.safeParse(raw)
+    if (!parsed.success) return Response.json({ error: "invalid owner security inventory" }, { status: 400 })
+    const { revocationList: proofList, ownerAuth: env, replaceRoot, ...invData } = parsed.data
+
+    const stored = await context.ctx.storage.get<StoredSecurityState>(OWNER_SECURITY_STATE_KEY)
+    const storedRev = stored?.revocationList
+    const storedInv = stored?.inventory
+    const pinnedRootPub = stored?.rootPubKey || storedInv?.rootPubKey || ""
+    const pinnedRootKeyId = storedRev?.issuerKeyId || storedInv?.rootKeyId || ""
+    const reqPub = invData.rootPubKey ?? ""
+    const reqKeyId = invData.rootKeyId ?? ""
+    const isRootTakeover = replaceRoot === true && Boolean(pinnedRootPub && reqPub && reqPub !== pinnedRootPub)
+
+    if (!isRootTakeover && pinnedRootPub && ((reqPub && reqPub !== pinnedRootPub)
+      || (reqKeyId && pinnedRootKeyId && reqKeyId !== pinnedRootKeyId))) {
+      return errJson("root key does not match pinned owner root", "OWNER_UNTRUSTED_SIGNER", 403)
+    }
+    const expectedRootPub = isRootTakeover ? reqPub : (pinnedRootPub || reqPub || (env?.pubKey ?? ""))
+    if (!expectedRootPub || !env || env.scope !== "owner:inventory" || env.cert || env.exp === undefined) {
+      return errJson("root-signed owner:inventory proof required", "OWNER_ROOT_REQUIRED", 403)
+    }
+    const now = Date.now()
+    const expectedOwner = doUserId || env.ownerUserId
+    const validAuth = (!reqKeyId || reqKeyId === env.keyId) && (await verifyOwnerSecurityInventoryProof({
+      inventory: invData,
+      ownerAuth: env,
+      expectedRootPubKey: expectedRootPub,
+      expectedOwnerUserId: expectedOwner,
+      nowMs: now,
+    }))
+    if (!validAuth) return errJson("invalid root-signed owner:inventory proof", "OWNER_ROOT_REQUIRED", 403)
+    if (isRootTakeover && !proofList) {
+      return errJson("root-signed revocationList required for root replacement", "OWNER_SIG_REQUIRED", 400)
+    }
+    const prunedNonces: Record<string, number> = {}
+    if (!isRootTakeover) {
+      for (const [nonce, expiresAt] of Object.entries(stored?.replayNonces ?? {})) {
+        if (expiresAt >= now) prunedNonces[nonce] = expiresAt
+      }
+      if (env.iat < (stored?.replayLastIat ?? 0) || Object.hasOwn(prunedNonces, env.nonce)) {
+        return errJson("replayed or stale owner:inventory proof", "OWNER_SIG_REPLAYED", 409)
+      }
+    }
+    if (proofList) {
+      if (!(await verifyOwnerRevocationListSignature(proofList, expectedRootPub, expectedOwner))) {
+        return errJson("invalid root-signed revocationList proof", "OWNER_SIG_INVALID", 403)
+      }
+      if (!isRootTakeover && storedRev && proofList.rev < storedRev.rev) {
+        return errJson("revocation revision must not decrease", "OWNER_REVOCATION_STALE", 409)
+      }
+    }
+
+    prunedNonces[env.nonce] = env.exp + OWNER_AUTH_CLOCK_SKEW_MS
+    const nonceKeys = Object.keys(prunedNonces)
+    if (nonceKeys.length > OWNER_INVENTORY_REPLAY_MAX_NONCES) {
+      nonceKeys.sort((a, b) => (prunedNonces[a] ?? 0) - (prunedNonces[b] ?? 0))
+      for (const drop of nonceKeys.slice(0, nonceKeys.length - OWNER_INVENTORY_REPLAY_MAX_NONCES)) {
+        delete prunedNonces[drop]
+      }
+    }
+
+    const storedRevNum = isRootTakeover ? 0 : (storedRev?.rev ?? 0)
+    const revAdvanced = Boolean(proofList && (isRootTakeover || !storedRev || proofList.rev > storedRevNum))
+    const revRefreshed = Boolean(
+      !isRootTakeover && proofList && storedRev && proofList.rev === storedRevNum
+      && proofList.issuedAt >= storedRev.issuedAt
+      && proofList.expiresAt >= storedRev.expiresAt
+      && (proofList.issuedAt > storedRev.issuedAt || proofList.expiresAt > storedRev.expiresAt),
+    )
+    const shouldPersistRev = revAdvanced || revRefreshed
+    const nextRevList = shouldPersistRev && proofList ? proofList : (isRootTakeover ? undefined : storedRev)
+    const nextPublic: OwnerSecurityInventory = {
+      ...invData,
+      rootPubKey: expectedRootPub,
+      rootKeyId: isRootTakeover ? env.keyId : (pinnedRootKeyId || env.keyId),
+      revocationRev: isRootTakeover ? (proofList?.rev ?? 0) : Math.max(storedRevNum, proofList?.rev ?? 0),
+      updatedAt: now,
+      ownerAuth: env,
+    }
+    const nextState: StoredSecurityState = {
+      inventory: nextPublic,
+      ...(nextRevList ? { revocationList: nextRevList } : {}),
+      rootPubKey: expectedRootPub,
+      replayLastIat: env.iat,
+      replayNonces: prunedNonces,
+    }
+    await context.ctx.storage.put(OWNER_SECURITY_STATE_KEY, nextState)
+    return Response.json({
+      inventory: nextPublic,
+      revocationList: nextRevList ?? null,
+      revocationAdvanced: shouldPersistRev,
+    })
+  }
+  if (url.pathname === "/internal/owner-security/revocations" && request.method === "GET") {
+    const state = await context.ctx.storage.get<StoredSecurityState>(OWNER_SECURITY_STATE_KEY)
+    return Response.json({ revocationList: state?.revocationList ?? null })
+  }
+  return null
+}

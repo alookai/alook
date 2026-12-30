@@ -1,4 +1,5 @@
 import { isValidLocalMachineId, MachineUpdateRuntimeCommandSchema } from "@alook/shared"
+import { OwnerAuthEnvelopeSchema } from "@alook/shared/owner-auth"
 import { relayTunnelToMachine } from "../ws-durable/machine-control"
 import {
   dispatchMachineCommandRoute,
@@ -26,7 +27,25 @@ export async function handleMachineLifecycleCommand({ request, env, url, traceId
   const reqLog = log.child({ traceId, machineId })
   reqLog.debug("forwarding machine lifecycle command", { command })
 
-  const outcome = await forwardMachineCommand(env, machineId, destination, JSON.stringify({ type: command }), { gated })
+  let frame: Record<string, unknown> = { type: command }
+  if (command === "machine:update") {
+    const rawText = await request.text().catch(() => "")
+    if (rawText.trim().length > 0) {
+      let parsedJson: unknown
+      try { parsedJson = JSON.parse(rawText) } catch {
+        return Response.json({ error: "invalid json" }, { status: 400 })
+      }
+      const rawAuth = parsedJson && typeof parsedJson === "object" && !Array.isArray(parsedJson)
+        ? (parsedJson as Record<string, unknown>).ownerAuth
+        : undefined
+      if (rawAuth !== undefined) {
+        const checked = OwnerAuthEnvelopeSchema.safeParse(rawAuth)
+        if (!checked.success) return Response.json({ error: "invalid ownerAuth" }, { status: 400 })
+        frame = { type: command, ownerAuth: checked.data }
+      }
+    }
+  }
+  const outcome = await forwardMachineCommand(env, machineId, destination, JSON.stringify(frame), { gated })
   if (outcome.kind === "resolution-failed") {
     reqLog.error("failed to resolve machine doNames", { command, err: outcome.cause })
     return Response.json({ error: "failed to resolve machine" }, { status: 503 })

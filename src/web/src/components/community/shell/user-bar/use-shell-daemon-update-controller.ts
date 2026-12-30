@@ -9,6 +9,8 @@ import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useMachines, type MachineSummary } from "@/hooks/community/use-machines"
 import type { ApiRequestOptions } from "@/lib/api/client"
 import { webSdk } from "@/lib/alook-sdk"
+import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
+import { isOwnerSignCancelled } from "@/lib/owner-auth/sign-context"
 import { businessSchemaLifecycle, resolveLatestDaemonVersion } from "@/lib/business-schema-lifecycle"
 import {
   beginMachineUpdates,
@@ -46,10 +48,16 @@ export async function requestMachineUpdate(machineId: string, options?: ApiReque
   const timeoutSignal = AbortSignal.timeout(MACHINE_UPDATE_REQUEST_TIMEOUT_MS)
   const signal = options?.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal
   try {
-    await webSdk.machines.updateDaemon(machineId, {
-      ...options,
-      signal,
-    })
+    await webSdk.machines.updateDaemon(
+      machineId,
+      withOwnerSign(
+        { ...options, signal },
+        {
+          kind: "control", scope: "machine:update", machineId,
+          payload: { type: "machine:update", machineId },
+        },
+      ),
+    )
   } catch (error) {
     if (timeoutSignal.aborted && !options?.signal?.aborted) {
       throw new DOMException(
@@ -113,7 +121,7 @@ export async function dispatchMachineUpdateRequests(
   results.forEach((result, index) => {
     const machineId = machineIds[index]!
     if (result.status === "fulfilled") acceptedMachineIds.push(machineId)
-    else {
+    else if (!isOwnerSignCancelled(result.reason)) {
       failedMachineIds.push(machineId)
       failureReasons[machineId] = formatMachineUpdateRequestError(result.reason)
     }

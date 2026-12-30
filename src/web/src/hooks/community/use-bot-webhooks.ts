@@ -25,6 +25,9 @@ import {
   type EmailConnectResult,
 } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
+import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
+import { buildImPolicyControlSpec, buildImPolicyUpdateSpec } from "./im-policy-sign"
+import { resolveBotForOwnerSign, resolveBotWebhookForOwnerSign } from "./resolve-bot-sign-meta"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
 import { webSdk } from "@/lib/alook-sdk"
@@ -53,6 +56,12 @@ export function useBotWebhooks(
   const origin = useCommunityMutationOrigin()
   const source = useCommunityViewSource(`bot-webhooks:${botId}`, open)
   const queryKey = communityKeys.botWebhooks(botId)
+  const resolveMachineId = async () => (await resolveBotForOwnerSign(client, botId))?.machineId
+  const resolveWebhook = (webhookId: string, view: ReturnType<typeof source.capture>) =>
+    resolveBotWebhookForOwnerSign(
+      client, botId, webhookId,
+      () => origin.run((opts) => webSdk.bots.listWebhooks(botId, opts), { signal: view.signal, assertActive: view }),
+    )
 
   const query = useQuery<{ webhooks: BotWebhookSummary[] }>({
     queryKey,
@@ -78,8 +87,17 @@ export function useBotWebhooks(
     mutationFn: async (input) => {
       const view = source.capture()
       view()
+      const provider = input.provider === "wechat" || input.provider === "gmail" ? input.provider : null
+      const machineId = provider ? await resolveMachineId() : undefined
+      view()
+      const spec = provider
+        ? buildImPolicyControlSpec({
+          botId, machineId, provider,
+          action: "upsert", fields: input as Record<string, unknown>,
+        })
+        : null
       const raw = await origin.run(
-        (options) => webSdk.bots.createWebhook(botId, input, options),
+        (options) => webSdk.bots.createWebhook(botId, input, withOwnerSign(options, spec)),
         { signal: view.signal, assertActive: view },
       )
       view()
@@ -106,8 +124,17 @@ export function useBotWebhooks(
     mutationFn: async ({ webhookId, input }) => {
       const view = source.capture()
       view()
+      const [existing, machineId] = await Promise.all([resolveWebhook(webhookId, view), resolveMachineId()])
+      view()
+      const provider = existing?.provider === "wechat" || existing?.provider === "gmail" ? existing.provider : null
+      const spec = provider
+        ? buildImPolicyUpdateSpec({
+          botId, triggerId: webhookId, machineId,
+          provider, existing, patch: input as Record<string, unknown>,
+        })
+        : null
       const raw = await origin.run(
-        (options) => webSdk.bots.updateWebhook(botId, webhookId, input, options),
+        (options) => webSdk.bots.updateWebhook(botId, webhookId, input, withOwnerSign(options, spec)),
         { signal: view.signal, assertActive: view },
       )
       view()
@@ -132,8 +159,16 @@ export function useBotWebhooks(
     mutationFn: async (webhookId) => {
       const view = source.capture()
       view()
+      const [existing, machineId] = await Promise.all([resolveWebhook(webhookId, view), resolveMachineId()])
+      view()
+      const provider = existing?.provider === "wechat" || existing?.provider === "gmail" ? existing.provider : null
+      const spec = provider
+        ? buildImPolicyControlSpec({
+          botId, triggerId: webhookId, machineId, provider, action: "delete",
+        })
+        : null
       await origin.run(
-        (options) => webSdk.bots.deleteWebhook(botId, webhookId, options),
+        (options) => webSdk.bots.deleteWebhook(botId, webhookId, withOwnerSign(options, spec)),
         { signal: view.signal, assertActive: view },
       )
       view()
@@ -211,8 +246,17 @@ export function useBotWebhooks(
     mutationFn: async ({ webhookId, senderId }) => {
       const view = source.capture()
       view()
+      const [existing, machineId] = await Promise.all([resolveWebhook(webhookId, view), resolveMachineId()])
+      view()
+      const provider = existing?.provider === "wechat" || existing?.provider === "gmail" ? existing.provider : null
+      const spec = provider
+        ? buildImPolicyControlSpec({
+          botId, triggerId: webhookId, machineId,
+          provider, action: "allow_sender", senderId,
+        })
+        : null
       const raw = await origin.run(
-        (options) => webSdk.bots.allowWebhookSender(botId, webhookId, senderId, options),
+        (options) => webSdk.bots.allowWebhookSender(botId, webhookId, senderId, withOwnerSign(options, spec)),
         { signal: view.signal, assertActive: view },
       )
       view()
@@ -235,8 +279,16 @@ export function useBotWebhooks(
     mutationFn: async (triggerId) => {
       const view = source.capture()
       view()
+      const machineId = await resolveMachineId()
+      view()
+      const spec = machineId
+        ? {
+          kind: "control" as const, scope: "im:qr_start", machineId,
+          payload: { type: "im:qr_start", botId, triggerId, provider: "wechat" },
+        }
+        : null
       const raw = await origin.run(
-        (options) => webSdk.bots.startImQr(botId, triggerId, options),
+        (options) => webSdk.bots.startImQr(botId, triggerId, withOwnerSign(options, spec)),
         { signal: view.signal, assertActive: view },
       )
       view()
@@ -274,8 +326,19 @@ export function useBotWebhooks(
     mutationFn: async ({ triggerId, input }) => {
       const view = source.capture()
       view()
+      const machineId = await resolveMachineId()
+      view()
+      const spec = machineId
+        ? {
+          kind: "control" as const, scope: "email:connect", machineId,
+          payload: {
+            type: "email:connect", botId, triggerId, provider: "gmail",
+            accountEmail: input.accountEmail.trim().toLowerCase(),
+          },
+        }
+        : null
       const raw = await origin.run(
-        (options) => webSdk.bots.connectEmailTrigger(botId, triggerId, input, options),
+        (options) => webSdk.bots.connectEmailTrigger(botId, triggerId, input, withOwnerSign(options, spec)),
         { signal: view.signal, assertActive: view },
       )
       view()

@@ -29,6 +29,7 @@ export type ConnectionState =
     focusRenewedAt?: number
     clientKind?: UserWsClientKind
     desktopActiveUntil?: number
+    hasPendingOwnerPairing?: boolean
   }
   | {
     type: "community-machine"
@@ -47,6 +48,9 @@ export type ConnectionState =
     machineRefresh?: boolean
     machineStop?: boolean
     remoteComputer?: boolean
+    ownerSig?: boolean
+    ownerSigEnforced?: boolean
+    ownerMsgSig?: boolean
     controlHeartbeat?: boolean
     lastHeartbeatAckAt?: number
     pendingHeartbeatNonce?: string

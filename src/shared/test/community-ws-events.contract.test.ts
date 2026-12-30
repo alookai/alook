@@ -352,8 +352,8 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // optional email lives on non-strict MachineAccountSummarySchema (stripped by N-1 v26 browsers),
 // and optional emailSendApproval on community:message.updated had zero N-1 emitter.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
-  version: 26,
-  fingerprint: "c14c85dcf188a0975c5a1bbe3d43d65c315cebb16e24dbec4649b4867a7b4da1",
+  version: 27,
+  fingerprint: "258c1bd44931ba89f97c626422ec69aba106f5103d715be85e9087e00664da8b",
 } as const
 
 function assertCommunityWsContractLock(

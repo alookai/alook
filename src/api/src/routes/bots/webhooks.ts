@@ -7,11 +7,13 @@ import {
   EMAIL_CONNECT_COMMAND_TYPE,
   EmailConnectRequestSchema,
   EmailSendApprovalDecideRequestSchema,
+  ImQrStartRequestSchema,
   WS_EVENTS,
   buildBotWebhookEventPrompt,
   computeBotTriggerConnectionStatus,
 } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
+import { OptionalOwnerAuthBodySchema, type OwnerAuthEnvelope } from "@alook/shared/owner-auth"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import {
@@ -157,6 +159,14 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     const webhookId = c.req.param("webhookId")
     const db = getPrimaryDb(c.env.DB)
 
+    let ownerAuth: import("@alook/shared/owner-auth").OwnerAuthEnvelope | undefined
+    const rawBody = await c.req.raw.clone().json().catch(() => null)
+    if (rawBody !== null) {
+      const parsedBody = OptionalOwnerAuthBodySchema.safeParse(rawBody)
+      if (!parsedBody.success) return c.json({ error: "invalid ownerAuth payload" }, 400)
+      ownerAuth = parsedBody.data.ownerAuth
+    }
+
     const bot = await queries.communityBot.getBotOwnedBy(db, botId, authUser.userId)
     const result = await executeDeleteBotWebhook(
       c.env,
@@ -165,6 +175,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       bot ? { id: bot.id, machineId: bot.machineId ?? null } : null,
       botId,
       webhookId,
+      ownerAuth,
     )
     if (!result.ok) return c.json({ error: result.error }, result.status)
 
@@ -186,6 +197,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       { id: bot.id, machineId: bot.machineId ?? null },
       webhookId,
       data.senderId,
+      data.ownerAuth,
     )
     if (!result.ok) return c.json({ error: result.error }, result.status)
 
@@ -266,12 +278,29 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       return c.json({ error: "This machine is offline.", code: "machine_offline" }, 409)
     }
 
+    let ownerAuth: OwnerAuthEnvelope | undefined
+    const rawBodyText = await c.req.raw.text().catch(() => "")
+    if (rawBodyText.trim().length > 0) {
+      let parsedBody: unknown
+      try {
+        parsedBody = JSON.parse(rawBodyText)
+      } catch {
+        return c.json({ error: "Invalid JSON body." }, 400)
+      }
+      const parsedQrReq = ImQrStartRequestSchema.safeParse(parsedBody)
+      if (!parsedQrReq.success) {
+        return c.json({ error: "Invalid QR login request." }, 400)
+      }
+      ownerAuth = parsedQrReq.data.ownerAuth
+    }
+
     const started = await startImQrLoginOnMachine(c.env, bot.machineId, {
       type: "im:qr_start",
       requestId: `imqr_${generateApiId(12)}`,
       botId,
       triggerId: trigger.id,
       provider: "wechat",
+      ...(ownerAuth ? { ownerAuth } : {}),
     })
 
     if (!started.ok) {
@@ -415,6 +444,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       provider: "gmail",
       accountEmail: data.accountEmail,
       appPassword: data.appPassword,
+      ...(data.ownerAuth ? { ownerAuth: data.ownerAuth } : {}),
     })
     if (!connected.ok) {
       const status = connected.code === "timeout" ? 504 : connected.code === "unavailable" ? 503 : 409
@@ -463,6 +493,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       approvalId,
       decision: body.decision,
       digest: body.digest,
+      ...(body.ownerAuth ? { ownerAuth: body.ownerAuth } : {}),
     })
     if (!result.ok) {
       const status = result.code === "timeout" ? 504 : result.code === "unavailable" ? 503 : 409

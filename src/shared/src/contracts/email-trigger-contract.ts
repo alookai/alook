@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OwnerAuthEnvelopeSchema } from "./owner-auth-contract";
 
 export const EMAIL_CONNECTOR_CAPABILITY = "email-connector-v1";
 export const BOT_EMAIL_PROVIDERS = ["gmail"] as const;
@@ -135,6 +136,7 @@ const IdStr = z.string().min(1).max(128);
 export const EmailConnectRequestSchema = z.strictObject({
   accountEmail: StrictEmailAddressSchema,
   appPassword: GmailAppPasswordSchema,
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
 });
 
 export const EmailConnectCommandSchema = z.strictObject({
@@ -145,6 +147,7 @@ export const EmailConnectCommandSchema = z.strictObject({
   provider: BotEmailProviderSchema,
   accountEmail: StrictEmailAddressSchema,
   appPassword: GmailAppPasswordSchema,
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
 });
 export type EmailConnectCommand = z.output<typeof EmailConnectCommandSchema>;
 
@@ -220,6 +223,7 @@ export const EmailSendApprovalDecideRequestSchema = z.strictObject({
   decision: z.enum(["approve", "reject"]),
   digest: Sha256HexSchema,
   messageId: IdStr.optional(),
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
 });
 
 export const EmailApproveSendCommandSchema = z.strictObject({
@@ -229,6 +233,7 @@ export const EmailApproveSendCommandSchema = z.strictObject({
   approvalId: IdStr,
   decision: z.enum(["approve", "reject"]),
   digest: Sha256HexSchema,
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
 });
 export type EmailApproveSendCommand = z.infer<typeof EmailApproveSendCommandSchema>;
 

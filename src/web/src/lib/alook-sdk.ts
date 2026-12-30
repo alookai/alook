@@ -1,10 +1,55 @@
 import { createAlookClient } from "@alook/sdk/client"
-import { bindTransportMethods, cookieAuth, createAlookTransport, type AlookRequestOptions } from "@alook/sdk/transport"
+import {
+  bindTransportMethods,
+  cookieAuth,
+  createAlookTransport,
+  type AlookRequestOptions,
+  type AlookTransportHooks,
+} from "@alook/sdk/transport"
 import { apiFetch } from "@/lib/api/client"
+import { OwnerEgressDeniedError, normalizeOwnerAuthPath } from "@/lib/owner-auth/sign-context"
 
-const rawTransport = createAlookTransport({ baseUrl: "", auth: cookieAuth() })
+const RAW_BLOCKED_PATTERNS: readonly [readonly string[], RegExp][] = [
+  [["POST"], /^\/api\/community\/channels\/[^/]+\/messages$/],
+  [["POST"], /^\/api\/community\/messages\/forward$/],
+  [["PUT"], /^\/api\/community\/owner-security\/inventory$/],
+  [["POST"], /^\/api\/community\/bots\/[^/]+\/(?:pii|local-triggers|diagnostics|webhooks)$/],
+  [["POST"], /^\/api\/community\/bots\/[^/]+\/webhooks\/[^/]+\/(?:allow-sender|im-qr)$/],
+  [["POST"], /^\/api\/community\/bots\/[^/]+\/triggers\/[^/]+\/email\/connect$/],
+  [["POST"], /^\/api\/community\/bots\/[^/]+\/email-approvals\/[^/]+\/decide$/],
+  [["POST"], /^\/api\/community\/machines\/[^/]+\/(?:accounts|update|runtimes\/[^/]+\/update)$/],
+  [["DELETE"], /^\/api\/community\/machines\/[^/]+$/],
+  [["POST"], /^\/api\/community\/bots$/],
+  [["PATCH", "DELETE"], /^\/api\/community\/bots\/[^/]+(?:\/(?:active|webhooks\/[^/]+))?$/],
+  [["PATCH"], /^\/api\/community\/bots\/(?:creation|trigger)-requests\/[^/]+$/],
+]
+
+export function assertRawTransportAllowed(method: string, rawPath: string): void {
+  const upper = method.toUpperCase()
+  if (upper === "GET" || upper === "HEAD" || upper === "OPTIONS") return
+  const pathname = normalizeOwnerAuthPath(rawPath)
+  for (const [methods, re] of RAW_BLOCKED_PATTERNS) {
+    if (methods.includes(upper) && re.test(pathname)) {
+      throw new OwnerEgressDeniedError(
+        "RAW_TRANSPORT_SIGNING_BYPASS",
+        `Signed mutation must use apiFetch: ${upper} ${pathname}`,
+      )
+    }
+  }
+}
+
+const rawEgressHooks: AlookTransportHooks = {
+  beforeRequest: ({ path, options }) => {
+    assertRawTransportAllowed(options.method ?? "GET", path)
+    return undefined
+  },
+}
+
+const rawTransport = createAlookTransport({ baseUrl: "", auth: cookieAuth(), hooks: rawEgressHooks })
 const rawFor = (fetchImpl?: typeof fetch) =>
-  fetchImpl ? createAlookTransport({ baseUrl: "", auth: cookieAuth(), fetch: fetchImpl }) : rawTransport
+  fetchImpl
+    ? createAlookTransport({ baseUrl: "", auth: cookieAuth(), fetch: fetchImpl, hooks: rawEgressHooks })
+    : rawTransport
 const lazyApiFetch = <T>(path: string, options?: AlookRequestOptions) => apiFetch<T>(path, options)
 
 export const webSdk = createAlookClient({

@@ -11,6 +11,7 @@ import {
   SELF_UPDATE_MIN_DAEMON_VERSION,
 } from "@alook/shared"
 import { queries } from "@alook/shared/db"
+import { OwnerAuthEnvelopeSchema, type OwnerAuthEnvelope } from "@alook/shared/owner-auth"
 import { Hono, type Context } from "hono"
 import { requireCookieHumanAuth, requireHumanAuth } from "../../middleware/auth"
 import { recordAnalyticsEvent } from "../../services/analytics"
@@ -174,7 +175,23 @@ export const machineControlRoutes = new Hono<AppEnv>()
         409,
       )
     }
-    const result = await pushMachineUpdate(c.env, resolved.machineId)
+    let ownerAuth: OwnerAuthEnvelope | undefined
+    const rawBodyText = await c.req.text().catch(() => "")
+    if (rawBodyText.trim().length > 0) {
+      let rawBody: unknown
+      try { rawBody = JSON.parse(rawBodyText) } catch {
+        return c.json({ error: "invalid json" }, 400)
+      }
+      const rawAuth = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+        ? (rawBody as Record<string, unknown>).ownerAuth
+        : undefined
+      if (rawAuth !== undefined) {
+        const parsedAuth = OwnerAuthEnvelopeSchema.safeParse(rawAuth)
+        if (!parsedAuth.success) return c.json({ error: "invalid ownerAuth" }, 400)
+        ownerAuth = parsedAuth.data
+      }
+    }
+    const result = await pushMachineUpdate(c.env, resolved.machineId, ownerAuth)
     if (result.deliveryError) return c.json({ error: "Couldn't start the update on this machine. Try again." }, 503)
     if (result.sent === 0) return c.json({ error: offlineMessage }, 409)
     return c.json({ dispatched: true }, 200)
@@ -214,7 +231,24 @@ export const machineControlRoutes = new Hono<AppEnv>()
         )
       }
 
-      const result = await pushMachineRuntimeUpdate(c.env, resolved.machineId, runtimeId)
+      let ownerAuth: OwnerAuthEnvelope | undefined
+      const rawBodyText = await c.req.text().catch(() => "")
+      if (rawBodyText.trim().length > 0) {
+        let rawBody: unknown
+        try { rawBody = JSON.parse(rawBodyText) } catch {
+          return c.json({ error: "invalid json" }, 400)
+        }
+        const rawAuth = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+          ? (rawBody as Record<string, unknown>).ownerAuth
+          : undefined
+        if (rawAuth !== undefined) {
+          const parsedAuth = OwnerAuthEnvelopeSchema.safeParse(rawAuth)
+          if (!parsedAuth.success) return c.json({ error: "invalid ownerAuth" }, 400)
+          ownerAuth = parsedAuth.data
+        }
+      }
+
+      const result = await pushMachineRuntimeUpdate(c.env, resolved.machineId, runtimeId, ownerAuth)
       return lifecycleCommandResponse(c, result, {
         deliveryError: "Couldn't start the AI agent update. Try again.",
         unsupported: {

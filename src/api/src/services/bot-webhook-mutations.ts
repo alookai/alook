@@ -18,6 +18,7 @@ import {
   type StoredBotWebhook,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
+import type { OwnerAuthEnvelope } from "@alook/shared/owner-auth"
 import type { ApiCommunityActor } from "../types"
 import {
   decryptOutboundImCreds,
@@ -154,6 +155,7 @@ async function syncBotTriggerToMachine(
   botId: string,
   machineId: string | null,
   webhook: StoredBotWebhook,
+  ownerAuth?: OwnerAuthEnvelope,
 ): Promise<void> {
   if (!machineId || webhook.transport !== "daemon_poll" || !isDaemonTriggerProvider(webhook.provider)) {
     return
@@ -177,6 +179,7 @@ async function syncBotTriggerToMachine(
           readScope: webhook.config.readScope ?? DEFAULT_EMAIL_READ_SCOPE,
         }
       : {}),
+    ...(ownerAuth ? { ownerAuth } : {}),
   })
 }
 
@@ -380,7 +383,7 @@ export async function executeCreateBotWebhook(
     }
   }
 
-  await syncBotTriggerToMachine(env, bot.id, bot.machineId, created.webhook)
+  await syncBotTriggerToMachine(env, bot.id, bot.machineId, created.webhook, body.ownerAuth)
 
   const machineContext = await getBotMachineContext(db, ownerUserId, bot.machineId)
   return {
@@ -684,7 +687,28 @@ export async function executeUpdateBotWebhook(
     await queries.communityBotWebhook.deleteBotImReplyRefsByTrigger(db, webhookId)
   }
 
-  await syncBotTriggerToMachine(env, bot.id, bot.machineId, updated)
+  const isToggleOnly = body.enabled !== undefined
+    && Object.keys(body).every(
+      (k) => k === "enabled" || k === "ownerAuth" || (body as Record<string, unknown>)[k] === undefined,
+    )
+  if (
+    isToggleOnly
+    && bot.machineId
+    && updated.transport === "daemon_poll"
+    && isDaemonTriggerProvider(updated.provider)
+  ) {
+    await pushImConfigSyncToMachine(env, bot.machineId, {
+      type: "im:config_sync",
+      botId: bot.id,
+      triggerId: updated.id,
+      provider: updated.provider,
+      action: "set_enabled",
+      enabled: updated.enabled,
+      ...(body.ownerAuth ? { ownerAuth: body.ownerAuth } : {}),
+    })
+  } else {
+    await syncBotTriggerToMachine(env, bot.id, bot.machineId, updated, body.ownerAuth)
+  }
 
   const [lastDelivery, machineContext] = await Promise.all([
     queries.communityBotWebhook.getLatestDeliveryForWebhook(db, webhookId),
@@ -722,6 +746,7 @@ export async function executeDeleteBotWebhook(
   bot: ApiOwnedTriggerBot | null,
   botId: string,
   webhookId: string,
+  ownerAuth?: OwnerAuthEnvelope,
 ): Promise<
   | { ok: true; existing: StoredBotWebhook }
   | { ok: false; status: 404; error: string }
@@ -758,6 +783,7 @@ export async function executeDeleteBotWebhook(
       triggerId: existing.id,
       provider: existing.provider,
       action: "delete",
+      ...(ownerAuth ? { ownerAuth } : {}),
     })
   }
 
@@ -771,6 +797,7 @@ export async function executeAllowBotImSender(
   bot: ApiOwnedTriggerBot,
   webhookId: string,
   senderId: string,
+  ownerAuth?: OwnerAuthEnvelope,
 ): Promise<
   | { ok: true; webhook: BotWebhookSummary; added: boolean }
   | { ok: false; status: 400 | 404; error: string }
@@ -795,7 +822,24 @@ export async function executeAllowBotImSender(
     return { ok: false, status: 400, error: "maximum allowed senders reached" }
   }
 
-  await syncBotTriggerToMachine(env, bot.id, bot.machineId, result.webhook)
+  if (
+    ownerAuth
+    && result.webhook.transport === "daemon_poll"
+    && isDaemonTriggerProvider(result.webhook.provider)
+    && bot.machineId
+  ) {
+    await pushImConfigSyncToMachine(env, bot.machineId, {
+      type: "im:config_sync",
+      botId: bot.id,
+      triggerId: result.webhook.id,
+      provider: result.webhook.provider,
+      action: "allow_sender",
+      senderId,
+      ownerAuth,
+    })
+  } else {
+    await syncBotTriggerToMachine(env, bot.id, bot.machineId, result.webhook, ownerAuth)
+  }
 
   const [machineContext, lastDelivery] = await Promise.all([
     getBotMachineContext(db, ownerUserId, bot.machineId),

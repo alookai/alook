@@ -1,16 +1,5 @@
 import { getAlookPageEmbeds } from "../../../community/page";
-import {
-  and,
-  desc,
-  eq,
-  gt,
-  inArray,
-  isNotNull,
-  isNull,
-  ne,
-  or,
-  sql,
-} from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
   accountChannelCursor,
@@ -33,7 +22,6 @@ import { buildMessageAttachmentsQuery, sortBatchedAttachments } from "./batch-re
 import { buildUserMarkAnchorsQuery } from "./mark";
 import { buildBumpReadCursorsBatchStatements } from "./read-state";
 import {
-  formatCanonicalRef,
   formatSeq,
   type AgentAttachmentRef,
   type Message,
@@ -56,13 +44,14 @@ import {
   formatForwardedMessageAgentText,
   mergeForwardedPageEmbeds,
 } from "../../../community/forward";
+import { findRawOwnerMessageAuthEmbed } from "../../../contracts/owner-auth-contract";
 import { formatHandle } from "../../../lib/discriminator";
 import type { VisibleTopLevelChannel } from "./channel";
 import type { ReadableHomeAnchorChannel } from "./dm";
 import { batchUnreadCandidatesAndThreads } from "./inbox";
 import { agentMentionUnreadConditions, pickResyncWakeMessageIds } from "./inbox-unread-helpers";
 import { listParticipatingThreadIds } from "./thread";
-import { reachIsParticipantSet, type StoredChannelType } from "../../../lib/community-roles";
+import { reachIsParticipantSet } from "../../../lib/community-roles";
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import { withD1Retry } from "../../resilience";
@@ -73,8 +62,11 @@ import {
   type NotificationSettingLookup,
 } from "./notification-eligibility";
 import {
+  buildScopeInfo,
+  classifySenderRelation,
   formatAgentSender,
   resolveAgentReplyRefs,
+  resolveSenderFriendRelations,
   resolveUnreadNoticeChannel,
   resolveUnreadNoticeChannelsBatch,
   unreadNoticeChannelKey,
@@ -128,39 +120,6 @@ function chunkedQuery<T>(
       retryRoute ? withD1Retry(() => run(batch), { route: retryRoute }) : run(batch),
     ),
   ).then((rows) => rows.flat());
-}
-
-function buildScopeInfo(
-  ch: PrefetchedScopeChannel,
-  ctx: {
-    peerSegment?: string;
-    parent?: { id: string; name: string | null; type: string | null };
-    rootSeq?: number;
-    serverHandle?: string;
-  },
-): PrefetchedScopeInfo | null {
-  const storedType = (ch.type ?? "text") as StoredChannelType;
-  const emitType: StoredChannelType =
-    ch.parentChannelId && ch.parentMessageId && ctx.parent && ctx.rootSeq !== undefined
-      ? "thread"
-      : storedType;
-  const ref = formatCanonicalRef({
-    type: emitType,
-    serverHandle: ctx.serverHandle,
-    name: ch.name ?? undefined,
-    parentName: ctx.parent?.name ?? undefined,
-    rootSeq: ctx.rootSeq,
-    peerSegment: ctx.peerSegment,
-    groupId:
-      storedType === "group_dm"
-        ? ch.id
-        : ctx.parent?.type === "group_dm"
-          ? ctx.parent.id
-          : undefined,
-  });
-  return ref === null
-    ? null
-    : { ref, isThread: emitType === "thread", isDm: storedType === "dm", isForum: storedType === "forum" };
 }
 
 async function resolveScopeRefs(
@@ -294,21 +253,32 @@ export async function toAgentMessages(
     ? rows.filter((r) => !opts.prefetchedScopeRefs!.has(r.channelId))
     : rows;
   const authorIds = [...new Set(rows.map((r) => r.authorId))];
+  const botOwnerId = opts?.botOwnerId;
   const missingAuthorIds = opts?.prefetchedUsers
-    ? authorIds.filter((id) => !opts.prefetchedUsers!.has(id))
+    ? authorIds.filter((id) => {
+        const u = opts.prefetchedUsers!.get(id);
+        return !u || (Boolean(botOwnerId) && u.ownerUserId === undefined && id !== botOwnerId);
+      })
     : authorIds;
+  const friendCandidateIds = botOwnerId
+    ? authorIds.filter((id) => {
+        const u = opts?.prefetchedUsers?.get(id);
+        return id !== botOwnerId && id !== viewerId && !(u?.isBot && u.ownerUserId === botOwnerId);
+      })
+    : [];
   const missingReplyRows = opts?.prefetchedReplyRefs
-    ? rows.filter(
-        (r) => r.replyToId && !opts.prefetchedReplyRefs!.has(`${r.channelId}\u0000${r.replyToId}`),
-      )
+    ? rows.filter((r) => r.replyToId && !opts.prefetchedReplyRefs!.has(`${r.channelId}\u0000${r.replyToId}`))
     : rows;
-  const [fetchedRefs, fetchedUsers, fetchedReplies, resolvedAtts] = await Promise.all([
+  const [fetchedRefs, fetchedUsers, fetchedReplies, resolvedAtts, friendRelations] = await Promise.all([
     missingScopes.length > 0
       ? resolveScopeRefs(db, missingScopes, viewerId, opts?.prefetchedChannels)
       : Promise.resolve(new Map<string, PrefetchedScopeInfo>()),
     chunkedQuery(missingAuthorIds, (ids) =>
       db
-        .select({ id: user.id, name: user.name, discriminator: user.discriminator })
+        .select({
+          id: user.id, name: user.name, discriminator: user.discriminator,
+          isBot: user.isBot, ownerUserId: user.ownerUserId,
+        })
         .from(user)
         .where(inArray(user.id, ids)),
     ),
@@ -316,6 +286,9 @@ export async function toAgentMessages(
       ? resolveAgentReplyRefs(db, missingReplyRows)
       : Promise.resolve(new Map<string, ReplyRef>()),
     attachmentsByMessageId ? Promise.resolve(attachmentsByMessageId) : Promise.resolve(undefined),
+    botOwnerId && friendCandidateIds.length > 0
+      ? resolveSenderFriendRelations(db, botOwnerId, viewerId, friendCandidateIds)
+      : Promise.resolve({ ownerFriendIds: new Set<string>(), botFriendIds: new Set<string>() }),
   ]);
   const refs = new Map<string, PrefetchedScopeInfo>([...(opts?.prefetchedScopeRefs ?? []), ...fetchedRefs]);
   const userById = new Map<string, PrefetchedAgentUser>(opts?.prefetchedUsers);
@@ -346,13 +319,24 @@ export async function toAgentMessages(
     if (pages.length) content.pages = pages;
     const replyTo = r.replyToId ? replyById.get(`${r.channelId}\u0000${r.replyToId}`) : undefined;
     if (replyTo) content.replyTo = replyTo;
+    const emitOwnerAuth = opts?.includeOwnerAuth === true && Boolean(botOwnerId);
+    const rawOwnerAuth = emitOwnerAuth ? findRawOwnerMessageAuthEmbed(rawEmbeds) : undefined;
+    const ownerAuth = emitOwnerAuth && rawOwnerAuth?.envelope?.ownerUserId === botOwnerId
+      ? rawOwnerAuth
+      : undefined;
+    const author = userById.get(r.authorId);
     return {
       seq: formatSeq(r.seq),
       channel: scope.ref,
-      sender: formatAgentSender(userById.get(r.authorId), rawEmbeds),
+      sender: formatAgentSender(author, rawEmbeds),
       content,
       ...(scope.isForum ? { hint: `This is a forum post, please reply in ${scope.ref}/${formatSeq(r.seq)}.` } : {}),
       time: r.createdAt,
+      ...(botOwnerId
+        ? { relation: classifySenderRelation(r.authorId, botOwnerId, author, friendRelations) }
+        : {}),
+      ...(emitOwnerAuth ? { _authorId: r.authorId } : {}),
+      ...(ownerAuth ? { _ownerAuth: ownerAuth } : {}),
     };
   });
 }
@@ -758,6 +742,8 @@ export async function listUnreadMessagesForAgent(
         ...SEQ_MESSAGE_COLUMNS,
         authorName: user.name,
         authorDiscriminator: user.discriminator,
+        authorIsBot: user.isBot,
+        authorOwnerUserId: user.ownerUserId,
       })
       .from(communityChannel);
     return applyPolicyUnread(db, botUserId, sortedIds, mentionsOnly, base)
@@ -774,6 +760,8 @@ export async function listUnreadMessagesForAgent(
         id: r.authorId,
         name: r.authorName,
         discriminator: r.authorDiscriminator,
+        isBot: r.authorIsBot,
+        ownerUserId: r.authorOwnerUserId,
       });
     }
     return true;
@@ -781,7 +769,9 @@ export async function listUnreadMessagesForAgent(
   uniqueRows.sort((a, b) =>
     a.channelId === b.channelId ? a.seq - b.seq : a.channelId < b.channelId ? -1 : 1,
   );
-  return uniqueRows.slice(0, opts.max).map(({ authorName: _n, authorDiscriminator: _d, ...rest }) => rest);
+  return uniqueRows
+    .slice(0, opts.max)
+    .map(({ authorName: _n, authorDiscriminator: _d, authorIsBot: _b, authorOwnerUserId: _o, ...rest }) => rest);
 }
 
 export async function hasDeliverableUnreadForAgentScope(

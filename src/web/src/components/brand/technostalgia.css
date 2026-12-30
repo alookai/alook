@@ -504,7 +504,12 @@
 }
 
 :is(.alook-tn, .alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]))
-  :is([data-slot="input"], [data-slot="textarea"]):not([class~="border-0"])[aria-invalid="true"] {
+  :is(
+    [data-slot="input"]:not([class~="border-0"])[aria-invalid="true"],
+    [data-slot="textarea"]:not([class~="border-0"])[aria-invalid="true"],
+    [data-slot="input-otp-slot"][aria-invalid="true"],
+    [data-slot="input-otp-slot"][aria-invalid="true"][data-active="true"]
+  ) {
   background: var(--tn-invalid-bg) !important;
   box-shadow: var(--tn-invalid-shadow) !important;
 }

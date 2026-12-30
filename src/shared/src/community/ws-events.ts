@@ -6,6 +6,7 @@ import {
   DaemonUpdateStatusPhaseSchema,
 } from "../contracts/machine-update-contract"
 import { EmailSendApprovalEmbedSchema } from "../contracts/email-trigger-contract"
+import type { OwnerAuthEnvelope } from "../contracts/owner-auth-contract"
 import { z } from "zod"
 import {
   COMMUNITY_BROWSER_EVENT_MAX_BYTES,
@@ -770,6 +771,7 @@ export type BotAddedFrame = {
   ownerName: string
   ownerDiscriminator: string
   seedMemoryMd?: string
+  ownerAuth?: OwnerAuthEnvelope
 }
 
 export type BotUpdatedFrame = {

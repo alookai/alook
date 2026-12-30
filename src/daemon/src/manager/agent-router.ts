@@ -13,9 +13,14 @@ import {
   requiresExplicitModel,
   type ProviderQuotaSnapshot,
 } from "@alook/shared";
+import {
+  OWNER_MSG_SIG_CAPABILITY,
+  OWNER_SIG_VERIFY_CAPABILITY,
+} from "@alook/shared/owner-auth";
 import { CONTROL_HEARTBEAT_CAPABILITY, MACHINE_STOP_CAPABILITY, RUNTIME_MODEL_DISCOVERY_CAPABILITY, RUNTIME_UPDATE_CAPABILITY } from "../server/contract.js";
 import { getDriver, type AgentBackend } from "../drivers/index.js";
 import type { BotWriteFence, BotWriteFenceStatus, BotWriteFenceToken } from "../daemon/daemon-bot-sync.js";
+import type { DaemonGateway } from "../auth/daemon-gateway.js";
 import { LocalMachineService } from "../daemon/local-machine-service.js";
 import type { AgentProcessManager } from "./manager-runtime.js";
 import { sanitizeRemoteRuntimeConfig } from "../runtime-config.js";
@@ -95,6 +100,7 @@ export interface AgentRouterOpts {
   deviceFingerprint?: string;
   e2eePubKey?: string;
   hostFingerprint?: string;
+  ownerIngress?: Pick<DaemonGateway, "getReadySecurityFields">;
   timeZone?: string | (() => string);
   providerQuotas?: () => ProviderQuotaSnapshot[];
   runningAgents?: () => string[];
@@ -205,6 +211,7 @@ export class AgentRouter {
     const timeZone = typeof this.opts.timeZone === "function"
       ? this.opts.timeZone()
       : this.opts.timeZone;
+    const ownerSecurity = this.opts.ownerIngress?.getReadySecurityFields();
     return {
       runtimeReport: this.machine.listRuntimes(),
       capabilities: [
@@ -219,6 +226,7 @@ export class AgentRouter {
         ...(this.opts.channel.reportRuntimeModels ? [RUNTIME_MODEL_DISCOVERY_CAPABILITY] : []),
         RUNTIME_UPDATE_CAPABILITY,
         REMOTE_COMPUTER_CAPABILITY,
+        ...(ownerSecurity?.capabilities ?? [OWNER_SIG_VERIFY_CAPABILITY, OWNER_MSG_SIG_CAPABILITY]),
       ],
       runningAgents: this.opts.runningAgents ? this.opts.runningAgents() : [...this.running],
       ...(this.opts.runningMainAgents ? { runningMainAgents: this.opts.runningMainAgents() } : {}),
@@ -231,6 +239,11 @@ export class AgentRouter {
       ...(this.opts.deviceFingerprint ? { deviceFingerprint: this.opts.deviceFingerprint } : {}),
       ...(this.opts.e2eePubKey ? { e2eePubKey: this.opts.e2eePubKey } : {}),
       ...(this.opts.hostFingerprint ? { hostFingerprint: this.opts.hostFingerprint } : {}),
+      ...(ownerSecurity?.machineBotKeyId ? { machineBotKeyId: ownerSecurity.machineBotKeyId } : {}),
+      ...(ownerSecurity?.machineBotPubKey ? { machineBotPubKey: ownerSecurity.machineBotPubKey } : {}),
+      ...(ownerSecurity?.machineBotCertExpiresAt !== undefined
+        ? { machineBotCertExpiresAt: ownerSecurity.machineBotCertExpiresAt }
+        : {}),
       ...(this.opts.providerQuotas ? { providerQuotas: this.opts.providerQuotas() } : {}),
     };
   }
@@ -314,6 +327,10 @@ export class AgentRouter {
   markLocallyStarted(agentId: string): void {
     if (this.running.has(agentId)) return;
     this.running.add(agentId);
+    this.scheduleReadyFrameResend();
+  }
+
+  notifyOwnerTrustChanged(): void {
     this.scheduleReadyFrameResend();
   }
 

@@ -1,0 +1,704 @@
+import { z } from "zod";
+import {
+  OWNER_HMAC_TAG_RE,
+  OWNER_P256_POINT_RE,
+  OWNER_PAIR_CONFIRM_A_DOMAIN,
+  OWNER_PAIR_CONFIRM_B_DOMAIN,
+  computeSpake2TagBase64Url,
+} from "./owner-auth-pake";
+
+export {
+  OWNER_HMAC_TAG_RE,
+  OWNER_P256_POINT_RE,
+  OWNER_PAIR_CODE_RE,
+  OWNER_PAIR_CONFIRM_A_DOMAIN,
+  OWNER_PAIR_CONFIRM_B_DOMAIN,
+  OWNER_PAIR_SESSION_TTL_MS,
+  buildSpake2PairingContext,
+  constantTimeEqualBytes,
+  deriveSpake2PasswordScalar,
+  spake2FinishB,
+  type Spake2KeySchedule,
+} from "./owner-auth-pake";
+
+export const OWNER_SIG_VERIFY_CAPABILITY = "owner-sig-v1";
+export const OWNER_SIG_ENFORCED_CAPABILITY = "owner-sig-enforced-v1";
+export const OWNER_MSG_SIG_CAPABILITY = "owner-msg-sig-v1";
+export const OWNER_AUTH_CAPABILITY_HEADER = "x-alook-owner-auth-v1";
+
+export const OWNER_AUTH_CTRL_DOMAIN = "alook-owner-ctrl-v1\n";
+export const OWNER_AUTH_CERT_DOMAIN = "alook-owner-cert-v1\n";
+export const OWNER_AUTH_REVOKE_DOMAIN = "alook-owner-revoke-v1\n";
+export const OWNER_AUTH_MSG_DOMAIN = "alook-owner-msg-v1\n";
+export const OWNER_AUTH_RENEW_DOMAIN = "alook-owner-renew-v1\n";
+export const OWNER_MESSAGE_AUTH_EMBED_KIND = "owner_message_auth" as const;
+export const OWNER_UNVERIFIED_TAG = "[UNVERIFIED]" as const;
+
+export const OWNER_AUTH_EPHEMERAL_MAX_TTL_MS = 120_000;
+export const OWNER_AUTH_CLOCK_SKEW_MS = 30_000;
+export const OWNER_DEVICE_CERT_MAX_TTL_MS = 14 * 86_400_000;
+export const OWNER_DEVICE_MAX_LIFETIME_MS = 90 * 86_400_000;
+export const OWNER_REVOCATION_MAX_TTL_MS = 7 * 86_400_000;
+const OWNER_AUTH_MAX_JSON_DEPTH = 32;
+
+export const OWNER_AUTH_SCOPES = [
+  "pii:manage", "accounts:manage", "email:approve_send", "email:connect", "im:qr_start", "im:policy",
+  "local_clones:teardown_remote", "local_triggers:manage", "bot:bind", "bot:delete", "bot:message",
+  "diagnostics:collect", "machine:delete", "machine:update", "message:send", "owner:rebind", "owner:inventory",
+] as const;
+const OwnerAuthScopeSchema = z.enum(OWNER_AUTH_SCOPES);
+export type OwnerAuthScope = z.infer<typeof OwnerAuthScopeSchema>;
+
+const OWNER_BOT_MESSAGE_SCOPE = "bot:message" as const;
+export const OWNER_ROOT_ONLY_SCOPES = ["owner:rebind", "owner:inventory"] as const;
+const OwnerDelegatableScopeSchema = OwnerAuthScopeSchema.exclude([...OWNER_ROOT_ONLY_SCOPES, OWNER_BOT_MESSAGE_SCOPE]);
+
+export const OWNER_ALL_DELEGATABLE_SCOPES = "all_delegatable" as const;
+const OwnerCertAllowedScopesSchema = z.union([
+  z.literal(OWNER_ALL_DELEGATABLE_SCOPES),
+  z.tuple([z.literal(OWNER_BOT_MESSAGE_SCOPE)]),
+  z.array(OwnerDelegatableScopeSchema).min(1).max(24),
+]);
+export type OwnerCertAllowedScopes = z.infer<typeof OwnerCertAllowedScopesSchema>;
+
+export const isBotMessageCertScopes = (allowedScopes: OwnerCertAllowedScopes): boolean =>
+  Array.isArray(allowedScopes) && allowedScopes.length === 1 && allowedScopes[0] === OWNER_BOT_MESSAGE_SCOPE;
+
+export function isScopeAllowedByCert(allowedScopes: OwnerCertAllowedScopes, scope: OwnerAuthScope): boolean {
+  if ((OWNER_ROOT_ONLY_SCOPES as readonly string[]).includes(scope)) return false;
+  if (scope === OWNER_BOT_MESSAGE_SCOPE) return isBotMessageCertScopes(allowedScopes);
+  if (isBotMessageCertScopes(allowedScopes)) return false;
+  return allowedScopes === OWNER_ALL_DELEGATABLE_SCOPES || (allowedScopes as readonly string[]).includes(scope);
+}
+
+export const OWNER_AUTH_ERROR_CODES = [
+  "OWNER_TRUST_CORRUPT", "OWNER_TRUST_ALREADY_PINNED", "OWNER_TRUST_UNPINNED", "OWNER_REBIND_UNAUTHORIZED",
+  "OWNER_INVALID_INPUT", "OWNER_SIG_REQUIRED", "OWNER_SIG_MALFORMED", "OWNER_USER_MISMATCH", "OWNER_MACHINE_MISMATCH",
+  "OWNER_SCOPE_MISMATCH", "OWNER_TTL_EXCEEDED", "OWNER_CLOCK_SKEW", "OWNER_SIG_EXPIRED", "OWNER_PAYLOAD_HASH_MISMATCH",
+  "OWNER_KEY_ID_MISMATCH", "OWNER_UNTRUSTED_SIGNER", "OWNER_ROOT_REQUIRED", "OWNER_REVOCATION_STALE",
+  "OWNER_REVOCATION_EXPIRED", "OWNER_DEVICE_REVOKED", "OWNER_CERT_INVALID", "OWNER_CERT_TTL_EXCEEDED",
+  "OWNER_CERT_EXPIRED", "OWNER_CERT_SCOPE_DENIED", "OWNER_CERT_SIG_INVALID", "OWNER_SIG_INVALID",
+  "OWNER_SIG_REPLAYED", "OWNER_REPLAY_CORRUPT", "OWNER_REPLAY_CAPACITY_EXCEEDED",
+] as const;
+export type OwnerAuthErrorCode = (typeof OWNER_AUTH_ERROR_CODES)[number];
+
+export const OWNER_ED25519_PUBKEY_RE = /^[A-Za-z0-9_-]{43}$/;
+export const OWNER_ED25519_SIG_RE = /^[A-Za-z0-9_-]{86}$/;
+export const OWNER_KEY_ID_RE = /^[A-Za-z0-9_-]{22}$/;
+const OWNER_NONCE_RE = /^[A-Za-z0-9_-]{16,128}$/;
+const OWNER_PAYLOAD_HASH_RE = /^[0-9a-f]{64}$/;
+
+const OwnerIdStr = z.string().min(1).max(128);
+const OwnerPubKeySchema = z.string().regex(OWNER_ED25519_PUBKEY_RE);
+const OwnerSigSchema = z.string().regex(OWNER_ED25519_SIG_RE);
+const OwnerKeyIdSchema = z.string().regex(OWNER_KEY_ID_RE);
+const TimestampMsSchema = z.number().int().nonnegative();
+const LabelStr = z.string().trim().min(1).max(120);
+const HashHexStr = z.string().regex(OWNER_PAYLOAD_HASH_RE);
+const NonceStr = z.string().regex(OWNER_NONCE_RE);
+const P256PointStr = z.string().regex(OWNER_P256_POINT_RE);
+const HmacTagStr = z.string().regex(OWNER_HMAC_TAG_RE);
+
+export const OwnerDeviceCertSchema = z.strictObject({
+  v: z.literal(1),
+  ownerUserId: OwnerIdStr,
+  deviceKeyId: OwnerKeyIdSchema,
+  devicePubKey: OwnerPubKeySchema,
+  deviceLabel: LabelStr,
+  allowedScopes: OwnerCertAllowedScopesSchema,
+  issuedAt: TimestampMsSchema,
+  expiresAt: TimestampMsSchema,
+  enrolledAt: TimestampMsSchema,
+  maxLifetimeExp: TimestampMsSchema,
+  issuerKeyId: OwnerKeyIdSchema,
+  issuerSig: OwnerSigSchema,
+});
+export type OwnerDeviceCert = z.infer<typeof OwnerDeviceCertSchema>;
+
+export const OwnerRevocationListSchema = z.strictObject({
+  v: z.literal(1),
+  ownerUserId: OwnerIdStr,
+  rev: z.number().int().nonnegative(),
+  revokedKeyIds: z.array(OwnerKeyIdSchema).max(256),
+  issuedAt: TimestampMsSchema,
+  expiresAt: z.number().int().positive(),
+  issuerKeyId: OwnerKeyIdSchema,
+  issuerSig: OwnerSigSchema,
+});
+export type OwnerRevocationList = z.infer<typeof OwnerRevocationListSchema>;
+
+/** Unified Ed25519 owner-auth envelope covering control (`alook-owner-ctrl-v1`) and message (`alook-owner-msg-v1`). */
+export const OwnerAuthEnvelopeSchema = z.strictObject({
+  v: z.literal(1),
+  alg: z.literal("ed25519").optional(),
+  keyId: OwnerKeyIdSchema,
+  pubKey: OwnerPubKeySchema.optional(),
+  cert: OwnerDeviceCertSchema.optional(),
+  minRevocationRev: z.number().int().nonnegative().optional(),
+  ownerUserId: OwnerIdStr,
+  machineId: OwnerIdStr.optional(),
+  scope: OwnerAuthScopeSchema,
+  nonce: NonceStr,
+  iat: TimestampMsSchema,
+  exp: TimestampMsSchema.optional(),
+  payloadHash: HashHexStr,
+  sig: OwnerSigSchema,
+});
+export type OwnerAuthEnvelope = z.infer<typeof OwnerAuthEnvelopeSchema>;
+
+export const OptionalOwnerAuthBodySchema = z.strictObject({
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
+  remoteTeardownOwnerAuth: OwnerAuthEnvelopeSchema.optional(),
+});
+
+export const OwnerMessageAuthInputSchema = z.strictObject({
+  envelope: OwnerAuthEnvelopeSchema,
+  clientMsgId: OwnerIdStr,
+  attachmentIds: z.array(OwnerIdStr).max(32).optional(),
+});
+export type OwnerMessageAuthInput = z.infer<typeof OwnerMessageAuthInputSchema>;
+
+export const OwnerMessageAuthEmbedSchema = OwnerMessageAuthInputSchema.extend({
+  kind: z.literal(OWNER_MESSAGE_AUTH_EMBED_KIND),
+  v: z.literal(1),
+  forwardSourceMessageIds: z.array(OwnerIdStr).min(1).max(64).optional(),
+  forwardSourceMessageRefs: z.array(z.string().min(1).max(256)).min(1).max(16).optional(),
+  forwardComment: z.string().max(4096).optional(),
+});
+export type OwnerMessageAuthEmbed = z.infer<typeof OwnerMessageAuthEmbedSchema>;
+
+export const OWNER_DEVICE_WS_TYPES = [
+  "owner_device:request", "owner_device:challenge", "owner_device:submit",
+  "owner_device:approve", "owner_device:reject", "owner_device:status",
+] as const;
+
+export const OwnerDeviceWsFrameSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("owner_device:request"),
+    requestId: OwnerIdStr,
+    kind: z.enum(["pair", "renew"]),
+    devicePubKey: OwnerPubKeySchema.optional(),
+    deviceKeyId: OwnerKeyIdSchema.optional(),
+    deviceLabel: LabelStr,
+    requestedScopes: OwnerCertAllowedScopesSchema.optional(),
+    currentCert: OwnerDeviceCertSchema.optional(),
+    renewPopSig: OwnerSigSchema.optional(),
+    iat: TimestampMsSchema.optional(),
+    nonce: NonceStr.optional(),
+  }),
+  z.strictObject({
+    type: z.literal("owner_device:challenge"),
+    requestId: OwnerIdStr,
+    ownerRootPubKey: OwnerPubKeySchema,
+    rootKeyId: OwnerKeyIdSchema,
+    desktopLabel: LabelStr.optional(),
+    pakeA: P256PointStr,
+  }),
+  z.strictObject({
+    type: z.literal("owner_device:submit"),
+    requestId: OwnerIdStr,
+    devicePubKey: OwnerPubKeySchema,
+    deviceKeyId: OwnerKeyIdSchema,
+    deviceLabel: LabelStr,
+    pakeB: P256PointStr,
+    confirmB: HmacTagStr,
+  }),
+  z.strictObject({
+    type: z.literal("owner_device:approve"),
+    requestId: OwnerIdStr,
+    ownerRootPubKey: OwnerPubKeySchema,
+    cert: OwnerDeviceCertSchema,
+    minRevocationRev: z.number().int().nonnegative().optional(),
+    confirmA: HmacTagStr.optional(),
+  }),
+  z.strictObject({
+    type: z.literal("owner_device:reject"),
+    requestId: OwnerIdStr,
+    reason: z.enum([
+      "denied", "cancelled", "expired", "revoked", "invalid", "wrong_code", "too_many_attempts",
+    ]).optional(),
+    attemptsLeft: z.number().int().min(0).max(3).optional(),
+  }),
+  z.strictObject({
+    type: z.literal("owner_device:status"),
+    requestId: OwnerIdStr,
+    status: z.enum(["desktop_offline", "pending", "expired", "rate_limited", "invalid"]),
+  }),
+]);
+export type OwnerDeviceWsFrame = z.infer<typeof OwnerDeviceWsFrameSchema>;
+
+export const OwnerRevocationListHostCommandSchema = z.strictObject({
+  type: z.literal("owner:revocation_list"),
+  revocationList: OwnerRevocationListSchema,
+});
+export type OwnerRevocationListHostCommand = z.infer<typeof OwnerRevocationListHostCommandSchema>;
+
+export interface MachineBotReadyFields {
+  machineBotKeyId?: string;
+  machineBotPubKey?: string;
+  machineBotCertExpiresAt?: number;
+}
+
+const OwnerTrustedDeviceSummarySchema = z.strictObject({
+  deviceKeyId: OwnerKeyIdSchema,
+  deviceLabel: LabelStr,
+  approvedAt: TimestampMsSchema,
+  lastActiveAt: TimestampMsSchema,
+  expiresAt: TimestampMsSchema.optional(),
+  allowedScopes: OwnerCertAllowedScopesSchema.optional(),
+});
+type OwnerTrustedDeviceSummary = z.infer<typeof OwnerTrustedDeviceSummarySchema>;
+
+export const OwnerSecurityInventorySchema = z.strictObject({
+  rootKeyId: OwnerKeyIdSchema.nullable().optional(),
+  rootPubKey: OwnerPubKeySchema.nullable().optional(),
+  primaryDeviceLabel: z.string().max(120).nullable().optional(),
+  revocationRev: z.number().int().nonnegative().default(0),
+  trustedDevices: z.array(OwnerTrustedDeviceSummarySchema).max(64).default([]),
+  updatedAt: TimestampMsSchema.optional(),
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
+});
+export type OwnerSecurityInventory = z.infer<typeof OwnerSecurityInventorySchema>;
+
+export const OwnerSecurityInventoryPutSchema = OwnerSecurityInventorySchema.extend({
+  revocationList: OwnerRevocationListSchema.optional(),
+  replaceRoot: z.boolean().optional(),
+});
+
+export const OwnerMachineSecurityMetadataSchema = z.object({
+  ownerSig: z.boolean(),
+  ownerSigEnforced: z.boolean(),
+  ownerMsgSig: z.boolean(),
+  machineBotKeyId: OwnerKeyIdSchema.optional(),
+  machineBotPubKey: OwnerPubKeySchema.optional(),
+  machineBotCertExpiresAt: TimestampMsSchema.optional(),
+});
+export type OwnerMachineSecurityMetadata = z.infer<typeof OwnerMachineSecurityMetadataSchema>;
+
+export function extractMachineOwnerSecurity(metadataJson?: string | null): OwnerMachineSecurityMetadata | undefined {
+  if (!metadataJson || !metadataJson.includes('"ownerSecurity"')) return undefined;
+  try {
+    const checked = OwnerMachineSecurityMetadataSchema.safeParse(JSON.parse(metadataJson)?.ownerSecurity);
+    return checked.success ? checked.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export type OwnerSignedPayload =
+  | { type: "pii:manage"; botId: string; operation: Record<string, unknown> }
+  | { type: "accounts:manage"; operation: Record<string, unknown> }
+  | { type: "email:approve_send"; botId: string; approvalId: string; decision: "approve" | "reject"; digest: string }
+  | { type: "email:connect"; botId: string; triggerId: string; provider: string; accountEmail: string }
+  | { type: "im:qr_start"; botId: string; triggerId: string; provider: string }
+  | {
+    type: "im:config_sync";
+    botId: string;
+    triggerId?: string;
+    provider: string;
+    action: "upsert" | "delete" | "allow_sender" | "set_enabled";
+    senderId?: string;
+    enabled?: boolean;
+    name?: string;
+    accessPolicy?: string;
+    allowedSenders?: readonly string[];
+    outboundPolicy?: string;
+    readScope?: string;
+    folderOrLabel?: string;
+    accountEmail?: string | null;
+    instruction?: string;
+  }
+  | { type: "local_clones:teardown_remote"; agentId: string }
+  | { type: "local_triggers:manage"; botId: string; operation: Record<string, unknown> }
+  | { type: "bot:added"; botId?: string; name: string; description?: string; seedMemoryMd?: string }
+  | { type: "bot:updated"; botId: string; name?: string; description?: string }
+  | { type: "bot:delete"; botId: string }
+  | { type: "diagnostics:collect"; reportId?: string; agentId?: string; clientNonce?: string }
+  | { type: "machine:delete"; machineId: string }
+  | { type: "machine:update"; machineId: string; targetVersion?: string }
+  | { type: "machine:update_runtime"; machineId: string; runtimeId: string }
+  | { type: "owner:rebind"; ownerUserId: string; newOwnerRootPubKey: string }
+  | {
+    type: "owner:inventory";
+    ownerUserId: string;
+    primaryDeviceLabel: string | null;
+    trustedDevices: readonly OwnerTrustedDeviceSummary[];
+  }
+  | {
+    type: "message:send";
+    conversationRef: string;
+    senderUserId: string;
+    clientMsgId: string;
+    textHash: string;
+    attachmentIds: readonly string[];
+    replyToRef: string | null;
+    dmRecipientHandle?: string;
+  }
+  | {
+    type: "message:forward";
+    conversationRef: string;
+    senderUserId: string;
+    clientMsgId: string;
+    commentHash: string;
+    sourceMessageIds: readonly string[];
+    dmRecipientHandle?: string;
+  }
+  | {
+    type: "bot:message";
+    conversationRef: string;
+    senderHandle: string;
+    clientMsgId: string;
+    textHash: string;
+    attachmentIds: readonly string[];
+    replyToRef: string | null;
+    dmRecipientHandle?: string;
+    pageId?: string;
+  }
+  | {
+    type: "bot:forward";
+    conversationRef: string;
+    senderHandle: string;
+    clientMsgId: string;
+    commentHash: string;
+    sourceMessageRefs: readonly string[];
+    dmRecipientHandle?: string;
+  };
+
+export const normalizeOwnerHandle = (handle: string | undefined): string | undefined =>
+  handle?.trim().replace(/^@/, "").toLowerCase() || undefined;
+
+export function normalizeOwnerSignedPayload<T extends OwnerSignedPayload>(payload: T): T {
+  if (
+    payload.type === "message:send"
+    || payload.type === "bot:message"
+    || payload.type === "message:forward"
+    || payload.type === "bot:forward"
+  ) {
+    const { dmRecipientHandle, ...rest } = payload;
+    const normRecipient = normalizeOwnerHandle(dmRecipientHandle);
+    const shared = normRecipient ? { dmRecipientHandle: normRecipient } : {};
+    if (payload.type === "message:forward") {
+      return { ...rest, ...shared, sourceMessageIds: [...payload.sourceMessageIds] } as unknown as T;
+    }
+    if (payload.type === "bot:forward") {
+      return {
+        ...rest,
+        ...shared,
+        conversationRef: payload.conversationRef.trim().toLowerCase(),
+        senderHandle: normalizeOwnerHandle(payload.senderHandle) ?? "",
+        sourceMessageRefs: [...payload.sourceMessageRefs],
+      } as unknown as T;
+    }
+    const attachmentIds = [...payload.attachmentIds].sort(compareAscii);
+    if (payload.type === "bot:message") {
+      const { pageId, ...botRest } = rest as Omit<
+        Extract<OwnerSignedPayload, { type: "bot:message" }>,
+        "dmRecipientHandle"
+      >;
+      const trimmedPageId = pageId?.trim() || undefined;
+      return {
+        ...botRest,
+        ...shared,
+        conversationRef: payload.conversationRef.trim().toLowerCase(),
+        senderHandle: normalizeOwnerHandle(payload.senderHandle) ?? "",
+        attachmentIds,
+        replyToRef: payload.replyToRef ?? null,
+        ...(trimmedPageId ? { pageId: trimmedPageId } : {}),
+      } as unknown as T;
+    }
+    return {
+      ...rest,
+      ...shared,
+      attachmentIds,
+      replyToRef: payload.replyToRef ?? null,
+    } as unknown as T;
+  }
+  if (payload.type === "im:config_sync" && payload.allowedSenders) {
+    return { ...payload, allowedSenders: [...payload.allowedSenders] };
+  }
+  return payload;
+}
+
+export const compareAscii = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+export const bytesToBase64Url = (bytes: Uint8Array): string =>
+  btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+export function base64UrlToBytes(input: string): Uint8Array | null {
+  try {
+    const norm = input.replace(/-/g, "+").replace(/_/g, "/");
+    const bin = atob(norm + (norm.length % 4 === 0 ? "" : "=".repeat(4 - (norm.length % 4))));
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export async function verifyEd25519Signature(
+  pubKeyB64Url: string,
+  signingInput: string,
+  sigB64Url: string,
+): Promise<boolean> {
+  if (!OWNER_ED25519_PUBKEY_RE.test(pubKeyB64Url) || !OWNER_ED25519_SIG_RE.test(sigB64Url)) return false;
+  const rawPub = base64UrlToBytes(pubKeyB64Url);
+  const rawSig = base64UrlToBytes(sigB64Url);
+  if (!rawPub || rawPub.byteLength !== 32 || !rawSig || rawSig.byteLength !== 64) return false;
+  try {
+    const key = await crypto.subtle.importKey("raw", new Uint8Array(rawPub), { name: "Ed25519" }, false, ["verify"]);
+    return await crypto.subtle.verify(
+      { name: "Ed25519" },
+      key,
+      new Uint8Array(rawSig),
+      new TextEncoder().encode(signingInput),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Deterministic sorted-key canonical JSON rejecting non-safe numbers (NaN/Infinity/floats) and excessive nesting. */
+export function canonicalizeOwnerAuthJson(value: unknown, depth = 0, seen?: WeakSet<object>): string {
+  if (depth > OWNER_AUTH_MAX_JSON_DEPTH) throw new Error("OWNER_AUTH_CANONICAL_DEPTH_EXCEEDED");
+  if (value === null) return "null";
+  const t = typeof value;
+  if (t === "boolean" || t === "string") return JSON.stringify(value);
+  if (t === "number") {
+    if (!Number.isFinite(value as number) || !Number.isSafeInteger(value as number)) {
+      throw new Error("OWNER_AUTH_CANONICAL_UNSAFE_NUMBER");
+    }
+    return Object.is(value, -0) ? "0" : String(value);
+  }
+  if (t !== "object") throw new Error("OWNER_AUTH_CANONICAL_UNSUPPORTED_TYPE");
+  const obj = value as object;
+  const visited = seen ?? new WeakSet<object>();
+  if (visited.has(obj)) throw new Error("OWNER_AUTH_CANONICAL_CYCLE");
+  visited.add(obj);
+  try {
+    if (typeof (value as { toJSON?: unknown }).toJSON === "function") {
+      return canonicalizeOwnerAuthJson((value as { toJSON: () => unknown }).toJSON(), depth + 1, visited);
+    }
+    if (Array.isArray(value)) {
+      return `[${value
+        .map((item) => (item === undefined ? "null" : canonicalizeOwnerAuthJson(item, depth + 1, visited)))
+        .join(",")}]`;
+    }
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record).filter((key) => record[key] !== undefined).sort(compareAscii);
+    return `{${keys
+      .map((key) => `${JSON.stringify(key)}:${canonicalizeOwnerAuthJson(record[key], depth + 1, visited)}`)
+      .join(",")}}`;
+  } finally {
+    visited.delete(obj);
+  }
+}
+
+/** Single domain-separated canonical signing input builder for all owner-auth domains. */
+export const buildOwnerSigningInput = (domain: string, fields: Record<string, unknown>): string =>
+  domain + canonicalizeOwnerAuthJson(fields);
+
+/** Computes Party B (New Device) SPAKE2 pairing confirmation tag binding device identity. */
+export const computePairingConfirmB = (
+  kcB: Uint8Array,
+  fields: { requestId: string; devicePubKey: string; deviceLabel: string },
+): Promise<string> => computeSpake2TagBase64Url(
+  kcB,
+  buildOwnerSigningInput(OWNER_PAIR_CONFIRM_B_DOMAIN, fields),
+  bytesToBase64Url,
+);
+
+/** Computes Party A (Main Computer) SPAKE2 pairing confirmation tag binding root & device key. */
+export const computePairingConfirmA = (
+  kcA: Uint8Array,
+  fields: { requestId: string; devicePubKey: string; rootKeyId: string },
+): Promise<string> => computeSpake2TagBase64Url(
+  kcA,
+  buildOwnerSigningInput(OWNER_PAIR_CONFIRM_A_DOMAIN, fields),
+  bytesToBase64Url,
+);
+
+/** Shared structural validation for OwnerDeviceCert (reused by Daemon & Web). */
+export function validateOwnerCertStructure(
+  cert: OwnerDeviceCert,
+  expected: { ownerUserId: string; pubKey?: string; keyId?: string; scope?: OwnerAuthScope; issuerKeyId?: string },
+  checkTimeMs: number,
+  keyIdMatchesPubKey?: (pubKey: string, keyId: string) => boolean,
+): { ok: true } | { ok: false; code: OwnerAuthErrorCode; error: string } {
+  const err = (code: OwnerAuthErrorCode, error: string) => ({ ok: false as const, code, error });
+  if (cert.ownerUserId !== expected.ownerUserId) return err("OWNER_USER_MISMATCH", "Cert ownerUserId mismatch.");
+  if (expected.pubKey && cert.devicePubKey !== expected.pubKey) {
+    return err("OWNER_CERT_INVALID", "Cert pubKey mismatch.");
+  }
+  if (expected.keyId && cert.deviceKeyId !== expected.keyId) {
+    return err("OWNER_KEY_ID_MISMATCH", "Cert keyId mismatch.");
+  }
+  if (keyIdMatchesPubKey && !keyIdMatchesPubKey(cert.devicePubKey, cert.deviceKeyId)) {
+    return err("OWNER_KEY_ID_MISMATCH", "Cert deviceKeyId mismatch.");
+  }
+  if (expected.issuerKeyId && cert.issuerKeyId !== expected.issuerKeyId) {
+    return err("OWNER_UNTRUSTED_SIGNER", "Cert issuerKeyId mismatch.");
+  }
+  if (cert.enrolledAt > cert.issuedAt) return err("OWNER_CERT_INVALID", "Cert enrolledAt exceeds issuedAt.");
+  if (cert.maxLifetimeExp < cert.enrolledAt || cert.maxLifetimeExp - cert.enrolledAt > OWNER_DEVICE_MAX_LIFETIME_MS) {
+    return err("OWNER_CERT_TTL_EXCEEDED", "Cert cumulative lifetime exceeds 90 days.");
+  }
+  if (cert.expiresAt > cert.maxLifetimeExp || cert.expiresAt < cert.issuedAt
+    || cert.expiresAt - cert.issuedAt > OWNER_DEVICE_CERT_MAX_TTL_MS) {
+    return err("OWNER_CERT_TTL_EXCEEDED", "Cert TTL exceeds 14 days.");
+  }
+  if (checkTimeMs < cert.issuedAt - OWNER_AUTH_CLOCK_SKEW_MS) return err("OWNER_CLOCK_SKEW", "Cert not yet valid.");
+  if (checkTimeMs > cert.expiresAt + OWNER_AUTH_CLOCK_SKEW_MS) return err("OWNER_CERT_EXPIRED", "Cert expired.");
+  if (expected.scope && !isScopeAllowedByCert(cert.allowedScopes, expected.scope)) {
+    return err("OWNER_CERT_SCOPE_DENIED", `Cert does not allow scope '${expected.scope}'.`);
+  }
+  return { ok: true };
+}
+
+export async function computeSha256Hex(bytesOrString: Uint8Array | string): Promise<string> {
+  const bytes = typeof bytesOrString === "string"
+    ? new TextEncoder().encode(bytesOrString)
+    : new Uint8Array(bytesOrString);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export const computeOwnerPayloadHash = (payload: unknown): Promise<string> =>
+  computeSha256Hex(canonicalizeOwnerAuthJson(payload));
+
+export async function computeOwnerKeyId(rawPubKeyBytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(rawPubKeyBytes));
+  return bytesToBase64Url(new Uint8Array(digest, 0, 16));
+}
+
+async function verifyOwnerKeyIdMatch(pubKeyB64Url: string, keyId: string): Promise<boolean> {
+  const raw = base64UrlToBytes(pubKeyB64Url);
+  return Boolean(raw && raw.byteLength === 32 && (await computeOwnerKeyId(raw)) === keyId);
+}
+
+export async function verifyOwnerRevocationListSignature(
+  list: OwnerRevocationList,
+  rootPubKey: string,
+  expectedOwnerUserId?: string,
+): Promise<boolean> {
+  if (expectedOwnerUserId && list.ownerUserId !== expectedOwnerUserId) return false;
+  if (list.expiresAt < list.issuedAt || list.expiresAt - list.issuedAt > OWNER_REVOCATION_MAX_TTL_MS) return false;
+  if (!(await verifyOwnerKeyIdMatch(rootPubKey, list.issuerKeyId))) return false;
+  const { issuerSig, ...unsigned } = list;
+  return verifyEd25519Signature(rootPubKey, buildOwnerSigningInput(OWNER_AUTH_REVOKE_DOMAIN, unsigned), issuerSig);
+}
+
+export async function verifyOwnerSecurityInventoryProof(input: {
+  inventory: Pick<OwnerSecurityInventory, "primaryDeviceLabel" | "trustedDevices">;
+  ownerAuth: OwnerAuthEnvelope;
+  expectedRootPubKey: string;
+  expectedOwnerUserId: string;
+  nowMs?: number;
+  skipTtlCheck?: boolean;
+}): Promise<boolean> {
+  const env = input.ownerAuth;
+  if (env.cert || env.scope !== "owner:inventory" || env.ownerUserId !== input.expectedOwnerUserId) return false;
+  if (env.pubKey && env.pubKey !== input.expectedRootPubKey) return false;
+  if (!(await verifyOwnerKeyIdMatch(input.expectedRootPubKey, env.keyId))) return false;
+  if (!input.skipTtlCheck) {
+    const now = input.nowMs ?? Date.now();
+    if (env.exp === undefined || env.exp < env.iat || env.exp - env.iat > OWNER_AUTH_EPHEMERAL_MAX_TTL_MS
+      || env.iat > now + OWNER_AUTH_CLOCK_SKEW_MS || now > env.exp + OWNER_AUTH_CLOCK_SKEW_MS) return false;
+  }
+  const expectedHash = await computeOwnerPayloadHash({
+    type: "owner:inventory",
+    ownerUserId: input.expectedOwnerUserId,
+    primaryDeviceLabel: input.inventory.primaryDeviceLabel ?? null,
+    trustedDevices: input.inventory.trustedDevices,
+  });
+  if (env.payloadHash !== expectedHash) return false;
+  const signingInput = buildOwnerSigningInput(OWNER_AUTH_CTRL_DOMAIN, {
+    v: env.v, keyId: env.keyId, ownerUserId: env.ownerUserId, machineId: env.machineId || undefined,
+    scope: env.scope, nonce: env.nonce, iat: env.iat, exp: env.exp,
+    payloadHash: env.payloadHash, minRevocationRev: env.minRevocationRev,
+  });
+  return verifyEd25519Signature(input.expectedRootPubKey, signingInput, env.sig);
+}
+
+export async function verifyOwnerControlEnvelope(input: {
+  ownerAuth: OwnerAuthEnvelope;
+  expectedRootPubKey: string;
+  expectedRootKeyId: string;
+  expectedOwnerUserId: string;
+  expectedScope: OwnerAuthScope;
+  expectedMachineId?: string;
+  expectedPayload: unknown;
+  revokedKeyIds?: readonly string[];
+  currentRevocationRev?: number;
+  nowMs?: number;
+}): Promise<boolean> {
+  const env = input.ownerAuth;
+  const now = input.nowMs ?? Date.now();
+  if (env.scope !== input.expectedScope || env.ownerUserId !== input.expectedOwnerUserId) return false;
+  if (input.expectedMachineId && env.machineId !== input.expectedMachineId) return false;
+  if (
+    env.exp === undefined
+    || env.exp < env.iat
+    || env.exp - env.iat > OWNER_AUTH_EPHEMERAL_MAX_TTL_MS
+    || env.iat > now + OWNER_AUTH_CLOCK_SKEW_MS
+    || now > env.exp + OWNER_AUTH_CLOCK_SKEW_MS
+  ) {
+    return false;
+  }
+  const expectedHash = await computeOwnerPayloadHash(
+    normalizeOwnerSignedPayload(input.expectedPayload as OwnerSignedPayload),
+  );
+  if (env.payloadHash !== expectedHash) return false;
+  let verifyPubKey = input.expectedRootPubKey;
+  if (env.cert) {
+    const cert = env.cert;
+    const struct = validateOwnerCertStructure(
+      cert,
+      {
+        ownerUserId: input.expectedOwnerUserId,
+        pubKey: env.pubKey,
+        keyId: env.keyId,
+        scope: input.expectedScope,
+        issuerKeyId: input.expectedRootKeyId,
+      },
+      now,
+    );
+    if (!struct.ok || (input.revokedKeyIds?.includes(cert.deviceKeyId) ?? false)) return false;
+    if (!(await verifyOwnerKeyIdMatch(cert.devicePubKey, cert.deviceKeyId))) return false;
+    const { issuerSig, ...unsignedCert } = cert;
+    const certOk = await verifyEd25519Signature(
+      input.expectedRootPubKey,
+      buildOwnerSigningInput(OWNER_AUTH_CERT_DOMAIN, unsignedCert),
+      issuerSig,
+    );
+    if (!certOk) return false;
+    verifyPubKey = cert.devicePubKey;
+  } else {
+    if (env.keyId !== input.expectedRootKeyId) return false;
+    if (env.pubKey && env.pubKey !== input.expectedRootPubKey) return false;
+    if (!(await verifyOwnerKeyIdMatch(input.expectedRootPubKey, env.keyId))) return false;
+  }
+  if (
+    env.minRevocationRev !== undefined
+    && input.currentRevocationRev !== undefined
+    && input.currentRevocationRev < env.minRevocationRev
+  ) {
+    return false;
+  }
+  const signingInput = buildOwnerSigningInput(OWNER_AUTH_CTRL_DOMAIN, {
+    v: env.v, keyId: env.keyId, ownerUserId: env.ownerUserId, machineId: env.machineId || undefined,
+    scope: env.scope, nonce: env.nonce, iat: env.iat, exp: env.exp,
+    payloadHash: env.payloadHash, minRevocationRev: env.minRevocationRev,
+  });
+  return verifyEd25519Signature(verifyPubKey, signingInput, env.sig);
+}
+
+/** Zero-Zod fast finder for read-path projection (daemon performs full schema + cryptographic verification). */
+export function findRawOwnerMessageAuthEmbed(
+  embeds: readonly unknown[] | undefined,
+): OwnerMessageAuthEmbed | undefined {
+  return embeds?.find(
+    (item): item is OwnerMessageAuthEmbed =>
+      Boolean(item && typeof item === "object" && (item as { kind?: unknown }).kind === OWNER_MESSAGE_AUTH_EMBED_KIND),
+  );
+}

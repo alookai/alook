@@ -17,6 +17,7 @@ import {
   type CommunityResourceProfile,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
+import { OWNER_MESSAGE_AUTH_EMBED_KIND, OwnerMessageAuthInputSchema } from "@alook/shared/owner-auth"
 import { createMessageWithThread } from "./create-channels"
 import { fanOutToChannel } from "./fanout"
 import {
@@ -145,9 +146,24 @@ export async function handleHumanSend(
   } = {},
 ): Promise<Response> {
   const { db, env } = deps
-  const body = raw as { nonce?: unknown; attachments?: unknown; preserveReadState?: unknown }
+  const body = raw as {
+    nonce?: unknown
+    attachments?: unknown
+    preserveReadState?: unknown
+    ownerMessageAuth?: unknown
+  }
   const clientNonce = typeof body?.nonce === "string" ? body.nonce : undefined
   const preserveReadState = body?.preserveReadState === true
+  let parsedOwnerMessageAuthEmbed: string | undefined
+  if (body?.ownerMessageAuth !== undefined) {
+    const parsedAuth = OwnerMessageAuthInputSchema.safeParse(body.ownerMessageAuth)
+    if (!parsedAuth.success) {
+      return Response.json({ error: "invalid ownerMessageAuth" }, { status: 400 })
+    }
+    parsedOwnerMessageAuthEmbed = JSON.stringify([
+      { kind: OWNER_MESSAGE_AUTH_EMBED_KIND, v: 1, ...parsedAuth.data },
+    ])
+  }
   const isDirectChannelId = descriptor.ref === undefined
   const canParallelizeTargetResolve =
     isDirectChannelId || (!descriptor.createDmIfMissing && !descriptor.createThreadIfMissing)
@@ -264,6 +280,7 @@ export async function handleHumanSend(
         ? { resolvedChannelIsPrivate: resolvedForumAccess.isPrivate }
         : {}),
       ...(prefetchedSeq !== undefined ? { initialSeq: prefetchedSeq } : {}),
+      ...(parsedOwnerMessageAuthEmbed ? { embeds: parsedOwnerMessageAuthEmbed } : {}),
       source: "web",
     })
     if (!created.ok) return Response.json({ error: created.error }, { status: created.status })
@@ -538,6 +555,7 @@ export async function handleHumanSend(
     beforeWrite: async () => toRateLimitBlocked(await rateLimitPromise),
     ...(prefetchedSeq !== undefined ? { initialSeq: prefetchedSeq } : {}),
     attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
+    ...(parsedOwnerMessageAuthEmbed ? { embeds: parsedOwnerMessageAuthEmbed } : {}),
     ...(preserveReadState ? { preserveReadState: true } : {}),
   })
   if (!result.ok) {

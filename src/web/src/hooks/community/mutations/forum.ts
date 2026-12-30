@@ -20,6 +20,9 @@ import {
   type QueryKey,
 } from "@tanstack/react-query"
 import { webSdk } from "@/lib/alook-sdk"
+import { resolveCanonicalMessageSignSpec } from "@/lib/community/messages/owner-message-sign-context"
+import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
+import { isOwnerSigningActive } from "@/lib/owner-auth/sign-context"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { communityKeys } from "@/lib/query-keys"
 import type { UploadFileResult } from "@/lib/community/media/attachment-upload"
@@ -73,20 +76,30 @@ export function useCreateForumThread() {
         "message" | "profiles" | "relatedMessages" | "deduped" | "thread" | "initialReply"
       >
       type Reply = Pick<CommunityMessagePosted, "message" | "profiles" | "relatedMessages" | "deduped">
+      const useTwoStepSignedForum = isOwnerSigningActive(token.viewerId)
       const openerBody = {
         content: name,
-        attachments: attachmentIds,
         mentionType,
         nonce: `${nonce}:opener`,
-        initialReply: {
-          content,
-          ...(attachmentIds ? { attachments: attachmentIds } : {}),
-          nonce: `${nonce}:reply`,
-        },
+        ...(!useTwoStepSignedForum
+          ? {
+              ...(attachmentIds ? { attachments: attachmentIds } : {}),
+              initialReply: {
+                content,
+                ...(attachmentIds ? { attachments: attachmentIds } : {}),
+                nonce: `${nonce}:reply`,
+              },
+            }
+          : {}),
       }
+      const openerSignSpec = resolveCanonicalMessageSignSpec(origin.registry, channelId, token.viewerId)
       const structure = await measureAnalyticsOperation(
         "message.send",
-        () => origin.runWith(token, (o) => webSdk.messages.send<Opener>(channelId, openerBody, o), guard),
+        () => origin.runWith(
+          token,
+          (o) => webSdk.messages.send<Opener>(channelId, openerBody, withOwnerSign(o, openerSignSpec)),
+          guard,
+        ),
         { surface: "forum" },
       )
       assert()
@@ -107,8 +120,13 @@ export function useCreateForumThread() {
       }
       assert()
       const replyBody = { content, attachments: attachmentIds, nonce: `${nonce}:reply` }
+      const replySignSpec = resolveCanonicalMessageSignSpec(origin.registry, structure.threadId, token.viewerId)
       const reply = structure.initialReply
-        ?? await origin.runWith(token, (o) => webSdk.messages.send<Reply>(structure.threadId, replyBody, o), guard)
+        ?? await origin.runWith(
+          token,
+          (o) => webSdk.messages.send<Reply>(structure.threadId, replyBody, withOwnerSign(o, replySignSpec)),
+          guard,
+        )
       assert()
       if (reply.message) {
         const projectedReply = projectPostedMessage(reply.message, `${nonce}:reply`, structure.threadId)

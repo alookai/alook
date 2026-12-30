@@ -255,6 +255,25 @@ describe("community bots session, pii, and diagnostics routes", () => {
       await expect(res.json()).resolves.toEqual({ triggers: [] })
     }
     expect(wsFetch).toHaveBeenCalledTimes(3)
+
+    // Forwards optional ownerAuth into WS-DO local_triggers:manage command
+    const sampleOwnerAuth = {
+      v: 1, alg: "ed25519", keyId: "B".repeat(22), pubKey: "A".repeat(43),
+      ownerUserId: "human-1", machineId: "cm-1", scope: "local_triggers:manage",
+      nonce: "N".repeat(24), iat: 1_700_000_000_000, exp: 1_700_000_060_000,
+      payloadHash: "a".repeat(64), sig: "C".repeat(86),
+    }
+    const signedRes = await req.human("POST", "/api/community/bots/bot-1/local-triggers", {
+      headers: { Origin: "https://alook.ai" },
+      body: { operation: { action: "delete", triggerId: "lt_abcdef" }, ownerAuth: sampleOwnerAuth },
+      env,
+    })
+    expect(signedRes.status).toBe(200)
+    const lastInit = (wsFetch.mock.calls.at(-1) as unknown as [unknown, RequestInit])[1]
+    expect(JSON.parse(String(lastInit.body))).toMatchObject({
+      type: "local_triggers:manage",
+      ownerAuth: sampleOwnerAuth,
+    })
   })
 
   it("handles POST /:id/diagnostics rate limit 429, attempted 202, and offline auto-fail 200", async () => {

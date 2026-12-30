@@ -1231,6 +1231,7 @@
         "CommunityBootstrap",
         "CommunityShell",
         "LazyDesktopRuntimeBootHost",
+        "LazyOwnerDeviceAuthHost",
         "ProfileAccountBoundary"
       ],
       "kind": "environment",
@@ -3248,7 +3249,8 @@
       "application": "Web",
       "candidates": [
         "MePrivacyPage",
-        "PrivacyPageShell"
+        "PrivacyPageShell",
+        "TrustedDevicesTab"
       ],
       "kind": "composition",
       "examples": [
@@ -4399,7 +4401,8 @@
         "MachineCard",
         "MachineCardBody",
         "MachineCardFrame",
-        "MachineCardWithAccounts"
+        "MachineCardWithAccounts",
+        "ProtectionBadge"
       ],
       "kind": "composition",
       "examples": [
@@ -4589,6 +4592,62 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/machines/trusted-devices-dialogs.tsx",
+      "application": "Web",
+      "candidates": [
+        "DesktopApprovalPrompt",
+        "DeviceApprovalRequestDialog",
+        "DeviceProtectionHelpDialog",
+        "DeviceRow",
+        "Icon",
+        "SecurityCodeBox"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-trusted-devices--mobile-enter-code",
+          "region": "Mobile DeviceApprovalRequestDialog with 6-digit numeric verification code input"
+        },
+        {
+          "story": "web-business-trusted-devices--desktop-show-code",
+          "region": "Main Computer DesktopApprovalPrompt showing the 6-digit verification code"
+        },
+        {
+          "story": "web-business-trusted-devices--desktop-secondary-blocking",
+          "region": "Non-dismissible blocking verification modal for secondary desktop with Sign out and Lost your main computer? escape hatches"
+        },
+        {
+          "story": "web-business-trusted-devices--help-dialog",
+          "region": "On-demand DeviceProtectionHelpDialog plain-language protection overview"
+        }
+      ],
+      "reason": "The authored stories mount the real DeviceApprovalRequestDialog, DesktopApprovalPrompt, and DeviceProtectionHelpDialog components."
+    },
+    {
+      "source": "src/web/src/components/community/machines/trusted-devices-section.tsx",
+      "application": "Web",
+      "candidates": [
+        "TrustedDevicesSection",
+        "TrustedDevicesTab"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-trusted-devices--trusted-devices-main-computer",
+          "region": "TrustedDevicesSection (main computer role)"
+        },
+        {
+          "story": "web-business-trusted-devices--trusted-devices-secondary-desktop",
+          "region": "TrustedDevicesSection showing emergency local recovery on secondary desktop"
+        },
+        {
+          "story": "web-business-trusted-devices--trusted-devices-mobile",
+          "region": "TrustedDevicesSection 390px mobile layout with quiet main-computer guidance"
+        }
+      ],
+      "reason": "The authored stories mount TrustedDevicesSection across all 3 viewerRole states."
     },
     {
       "source": "src/web/src/components/community/members/add-members-dialog.tsx",
@@ -7964,6 +8023,16 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/shell/owner-device-auth-host.tsx",
+      "application": "Web",
+      "candidates": [
+        "OwnerDeviceAuthHost"
+      ],
+      "kind": "environment",
+      "examples": [],
+      "reason": "Global authenticated WS/owner-auth host renders null at rest and lazily mounts the non-dismissible DeviceApprovalRequestDialog (covered by Web/Business/Trusted Devices stories); runtime pairing, desktop approval, and takeover wiring are verified by owner-device-auth-host.dom.test.tsx."
+    },
+    {
       "source": "src/web/src/components/community/shell/owner-server-delete-route-guard.tsx",
       "application": "Web",
       "candidates": [
@@ -8523,6 +8592,22 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/shell/user-bar/main-computer-setup-banner.tsx",
+      "application": "Web",
+      "candidates": [
+        "MainComputerSetupBanner",
+        "MainComputerSetupBannerView"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-trusted-devices--sidebar-setup-main-computer-warning",
+          "region": "Compact Desktop-only sidebar warning pill shown above UserBar when machines exist and no main computer is configured"
+        }
+      ],
+      "reason": "The authored story mounts MainComputerSetupBannerView; live Desktop/machine/inventory gating is verified by main-computer-setup-banner.dom.test.tsx."
     },
     {
       "source": "src/web/src/components/community/shell/user-bar/user-bar-extension-drawer.tsx",
@@ -16243,6 +16328,102 @@
       "title": "Web/Business/Timeline navigation",
       "name": "Split And Narrow",
       "source": "src/storybook/stories/business/timeline-navigation.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--trusted-devices-opt-in-desktop",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Trusted Devices Opt In Desktop",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--trusted-devices-opt-in-mobile",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Trusted Devices Opt In Mobile",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--trusted-devices-main-computer",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Trusted Devices Main Computer",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--trusted-devices-secondary-desktop",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Trusted Devices Secondary Desktop",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--trusted-devices-mobile",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Trusted Devices Mobile",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--mobile-waiting",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Mobile Waiting",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--mobile-enter-code",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Mobile Enter Code",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--mobile-enter-code-error",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Mobile Enter Code Error",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--mobile-code-failed",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Mobile Code Failed",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--desktop-show-code",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Desktop Show Code",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--mobile-desktop-offline",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Mobile Desktop Offline",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--desktop-secondary-blocking",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Desktop Secondary Blocking",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--desktop-replace-main-computer-confirm",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Desktop Replace Main Computer Confirm",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--mobile-lost-main-computer",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Mobile Lost Main Computer",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--help-dialog",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Help Dialog",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--sidebar-setup-main-computer-warning",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Sidebar Setup Main Computer Warning",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
     },
     {
       "id": "web-business-user-bar-machine-update--available",

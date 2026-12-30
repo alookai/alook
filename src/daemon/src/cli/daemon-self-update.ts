@@ -10,6 +10,7 @@ import {
   type DaemonUpdateStatusCode,
   type DaemonUpdateStatusPhase,
 } from "@alook/shared/community-cli-contract";
+import { LOCAL_BRIDGE_NATIVE_REBIND_SECRET_ENV } from "../auth/daemon-gateway.js";
 import { sanitizeChildEnv } from "@alook/shared/child-env";
 import { applySystemProxyEnv, detectSystemProxy, hasExplicitProxyEnv } from "../daemon/system-proxy.js";
 import type { Logger } from "../logger.js";
@@ -105,6 +106,7 @@ export interface DaemonUpdateIntent extends DaemonOwnership {
 export interface DaemonSelfUpdateContext extends DaemonOwnerContext {
   installSource?: DaemonInstallSource;
   daemonVersion?: string;
+  nativeRebindSecret?: string;
 }
 
 export interface SelfUpdateDeps {
@@ -653,9 +655,15 @@ export function createDaemonSelfUpdateHandler(
     }
     const childEnv = sanitizeChildEnv(
       managedLaunch ? managedLaunch.env : rawEnv,
-      managedLaunch ? managedLaunch.envOverrides : {
-        npm_config_prefer_online: "true",
-        [SELF_UPDATE_INJECTED_PROXY_KEYS_ENV]: injectedProxyKeys.length > 0 ? injectedProxyKeys.join(",") : undefined,
+      {
+        ...(managedLaunch
+          ? managedLaunch.envOverrides
+          : {
+              npm_config_prefer_online: "true",
+              [SELF_UPDATE_INJECTED_PROXY_KEYS_ENV]:
+                injectedProxyKeys.length > 0 ? injectedProxyKeys.join(",") : undefined,
+            }),
+        ...(context.nativeRebindSecret ? { [LOCAL_BRIDGE_NATIVE_REBIND_SECRET_ENV]: context.nativeRebindSecret } : {}),
       },
     );
     const spawnFn = deps.spawnProcess ?? spawn;

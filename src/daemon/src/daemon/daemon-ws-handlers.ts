@@ -6,6 +6,8 @@ import {
   type LocalTriggerRpcResult,
 } from "@alook/shared";
 import type { MachineAccountsService } from "../accounts/account-service.js";
+import type { DaemonGateway } from "../auth/daemon-gateway.js";
+import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import type { DaemonLocalClonesRuntime } from "../clones/daemon-runtime.js";
 import type { MachineE2eeKeyPair } from "../clones/e2ee.js";
 import type { PeerKeyPinStore, TunnelReplayGuard } from "../clones/e2ee-trust.js";
@@ -18,6 +20,7 @@ import {
 import { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { Logger } from "../logger.js";
 import type { AgentProcessManager, AgentRouter } from "../manager/index.js";
+import { UnknownBotError } from "../manager/agent-router.js";
 import { AUDIT_ERROR_MESSAGE_MAX_LEN, scrubAuditSecrets } from "../manager/tool-audit-extractor.js";
 import type { RuntimeConfig } from "../runtime-config.js";
 import { isValidBotPiiId, type PiiStore } from "../pii/store.js";
@@ -154,6 +157,10 @@ export interface RegisterDaemonWsHandlersDeps {
   e2eeKey?: MachineE2eeKeyPair;
   peerKeyPinStore?: PeerKeyPinStore;
   replayGuard?: TunnelReplayGuard;
+  ownerIngress?: DaemonGateway;
+  onOpTelemetry?: (event: DaemonOpEvent) => void;
+  revocationSyncRetryDelaysMs?: readonly number[];
+  revocationRefreshIntervalMs?: number;
   computerController?: ComputerProxyController;
   selfSleepScheduler: DaemonSelfSleepScheduler | null;
   botSync: DaemonBotSyncController;
@@ -248,7 +255,9 @@ async function executeLocalTriggersOperation(
   }
 }
 
-export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): void {
+export function registerDaemonWsHandlers(
+  deps: RegisterDaemonWsHandlersDeps,
+): { onOwnerTrustChanged: () => void } {
   const {
     opts,
     channel,
@@ -336,8 +345,9 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
           }
           return;
         }
+        const validTriggers = data.triggers.filter((t) => typeof t?.botId === "string" && isValidBotPiiId(t.botId));
         imConnectorManager.syncTriggers(
-          data.triggers.filter((t) => typeof t?.botId === "string" && isValidBotPiiId(t.botId)),
+          deps.ownerIngress ? deps.ownerIngress.clampImTriggers(validTriggers) : validTriggers,
         );
         pendingAuthoritativeImSync = false;
       }
@@ -369,15 +379,83 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
   const resolvePinStore = (): PeerKeyPinStore | undefined => deps.peerKeyPinStore;
   const resolveReplayGuard = (): TunnelReplayGuard | undefined => deps.replayGuard;
   const remoteComputerController = deps.computerController ?? createLazyComputerDriverController();
+  const revocationSync = deps.ownerIngress?.createRevocationSyncController({
+    serverUrl: opts.serverUrl,
+    machineKey: opts.machineKey,
+    stopSignal: deps.stopSignal,
+    isStopping: deps.isStopping,
+    retryDelaysMs: deps.revocationSyncRetryDelaysMs,
+    refreshIntervalMs: deps.revocationRefreshIntervalMs,
+    log,
+    onOpTelemetry: deps.onOpTelemetry,
+  });
+  let channelOpen = false;
+  const clearRevocationTimers = () => revocationSync?.clear();
+  const startRevocationSyncAndRefresh = (fromLocalBootstrap = false) => revocationSync?.start(fromLocalBootstrap);
+  deps.stopSignal.addEventListener("abort", clearRevocationTimers, { once: true });
+  channel.onClose?.(() => {
+    channelOpen = false;
+    clearRevocationTimers();
+  });
+  channel.setOwnerIngressRejectionHandler?.((cmd, err) => {
+    switch (cmd.type) {
+      case "local_clones:teardown_remote":
+        botSync.revokeRemoteBot?.(cmd.agentId);
+        return;
+      case "pii:manage":
+        channel.reportPiiResult({
+          type: "pii_result", botId: cmd.botId, requestId: cmd.requestId,
+          result: { status: "error", code: err.code },
+        });
+        return;
+      case "local_triggers:manage":
+        channel.reportLocalTriggersResult({
+          type: "local_triggers_result", botId: cmd.botId, requestId: cmd.requestId,
+          result: { status: "error", code: err.code },
+        });
+        return;
+      case "accounts:manage":
+        channel.reportAccountsResult({
+          type: "accounts_result", requestId: cmd.requestId,
+          snapshot: deps.accountsService?.buildSnapshot() ?? { revision: 0, pools: [] },
+          error: { code: err.code, message: err.error },
+        });
+        return;
+      case "email:approve_send":
+        channel.reportEmailApproveSendResult({
+          type: "email:approve_send_result", requestId: cmd.requestId, botId: cmd.botId,
+          approvalId: cmd.approvalId, ok: false, code: "invalid_request", error: err.error,
+        });
+        return;
+      case "email:connect":
+        channel.reportEmailConnectResult({
+          type: "email:connect_result", requestId: cmd.requestId, botId: cmd.botId,
+          triggerId: cmd.triggerId, provider: cmd.provider, ok: false, code: "invalid_request", error: err.error,
+        });
+        return;
+      case "im:qr_start":
+        channel.reportImStatus({
+          type: "im_status", requestId: cmd.requestId, botId: cmd.botId,
+          triggerId: cmd.triggerId, provider: cmd.provider, status: "error", error: err.error,
+        });
+        return;
+      default:
+        return;
+    }
+  });
   // Machine lifecycle commands are claimed before diagnostics, bot observers,
   // and AgentRouter; updates never enter agent lifecycle routing.
   channel.onCommand((command) => {
+    if (command.type === "owner:revocation_list") return WS_CONTROL_COMMAND_CONSUMED;
     if (command.type === "local_clones:teardown_remote") {
       botSync.revokeRemoteBot?.(command.agentId);
       try {
         resolvePinStore()?.clear(command.agentId);
       } catch (err) {
-        log.warn("failed to clear peer E2EE pins on remote teardown", { agentId: command.agentId, error: String(err) });
+        log.warn("failed to clear peer E2EE pins on remote teardown", {
+          agentId: command.agentId,
+          error: String(err),
+        });
       }
       return WS_CONTROL_COMMAND_CONSUMED;
     }
@@ -396,6 +474,7 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       ...(botSync.isAllowedPeerMachine
         ? { isAllowedPeerMachine: (machineId: string) => botSync.isAllowedPeerMachine!(machineId) }
         : {}),
+      ownerIngress: deps.ownerIngress,
       signal: reqSignal,
       logWarn: (msg, fields) => log.warn(msg, fields),
     }).then(
@@ -478,7 +557,57 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       (command.type === "im:qr_start" || command.type === "email:connect")
       && !imConnectorManager.hasTrigger?.(command.botId, command.triggerId);
     imCommandGeneration += 1;
-    void imConnectorManager.handleCommand(command).catch(() => {
+    if (command.type === "im:config_sync" && (command.action === "allow_sender" || command.action === "set_enabled")) {
+      const merged = command.action === "allow_sender" && command.senderId
+        ? deps.ownerIngress?.applyAuthorizedImDelta(command.botId, command.triggerId, {
+          action: "allow_sender",
+          senderId: command.senderId,
+        })
+        : command.action === "set_enabled" && typeof command.enabled === "boolean"
+          ? deps.ownerIngress?.applyAuthorizedImDelta(command.botId, command.triggerId, {
+            action: "set_enabled",
+            enabled: command.enabled,
+          })
+          : null;
+      const base = merged ?? imConnectorManager.getTriggerConfig?.(command.botId, command.triggerId);
+      if (base) {
+        const nextAllowed = command.action === "allow_sender" && command.senderId && !merged
+          ? [...new Set([...base.allowedSenders, command.senderId])]
+          : base.allowedSenders;
+        const nextEnabled = command.action === "set_enabled" && typeof command.enabled === "boolean"
+          ? command.enabled
+          : base.enabled;
+        const nextConfig = {
+          botId: command.botId,
+          triggerId: command.triggerId,
+          provider: base.provider,
+          enabled: nextEnabled,
+          name: base.name,
+          accessPolicy: base.accessPolicy,
+          allowedSenders: nextAllowed,
+          instruction: base.instruction,
+          ...(base.accountEmail !== undefined ? { accountEmail: base.accountEmail } : {}),
+          ...(base.folderOrLabel !== undefined ? { folderOrLabel: base.folderOrLabel } : {}),
+          ...(base.outboundPolicy !== undefined ? { outboundPolicy: base.outboundPolicy } : {}),
+          ...(base.readScope !== undefined ? { readScope: base.readScope } : {}),
+        };
+        void imConnectorManager.handleCommand({ type: "im:config_sync", action: "upsert", ...nextConfig })
+          .then(() => {
+            if (!merged && deps.ownerIngress?.isPinned()) deps.ownerIngress.recordAuthorizedImPolicy(nextConfig);
+          })
+          .catch(() => { log.warn("im delta command failed", { action: command.action }); });
+      }
+      return WS_CONTROL_COMMAND_CONSUMED;
+    }
+    void imConnectorManager.handleCommand(command).then(() => {
+      if (command.type !== "im:config_sync") return;
+      if (command.action === "delete") {
+        deps.ownerIngress?.removeAuthorizedImPolicy(command.botId, command.triggerId);
+      } else if (deps.ownerIngress?.isPinned()) {
+        const updated = imConnectorManager.getTriggerConfig?.(command.botId, command.triggerId);
+        if (updated) deps.ownerIngress.recordAuthorizedImPolicy(updated);
+      }
+    }).catch(() => {
       log.warn("im command failed", { type: command.type });
     });
     if (needsAuthoritativeSync) {
@@ -730,9 +859,6 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       return;
     }
     if (cmd.type === "bot:added") {
-      if (!isValidBotPiiId(cmd.botId)) return;
-      imCommandGeneration += 1;
-      requestAuthoritativeImSync();
       return;
     }
     if (cmd.type !== "agent:stop" && cmd.type !== "bot:removed") return;
@@ -756,14 +882,98 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     recovery.bumpLocalMessageEpoch(agentId);
     recovery.clearInterruptedTurnBestEffort(agentId);
   });
+  let scheduleSeedInFlight = false;
+  let scheduleSeedRestartRequested = false;
+  let scheduleSeedTimer: ReturnType<typeof setTimeout> | null = null;
+  const SCHEDULE_SEED_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 15_000] as const;
+  const clearScheduleSeedTimer = () => {
+    if (scheduleSeedTimer) {
+      clearTimeout(scheduleSeedTimer);
+      scheduleSeedTimer = null;
+    }
+  };
+  deps.stopSignal.addEventListener("abort", clearScheduleSeedTimer, { once: true });
+  channel.onClose?.(clearScheduleSeedTimer);
+  const scheduleSeedRetry = (nextAttempt: number) => {
+    if (nextAttempt >= SCHEDULE_SEED_RETRY_DELAYS_MS.length || deps.isStopping() || deps.stopSignal.aborted) return;
+    scheduleSeedTimer = setTimeout(
+      () => triggerScheduleSeed(nextAttempt + 1),
+      SCHEDULE_SEED_RETRY_DELAYS_MS[nextAttempt]!,
+    );
+    scheduleSeedTimer.unref?.();
+  };
+  const triggerScheduleSeed = (attempt = 0) => {
+    const oi = deps.ownerIngress;
+    if (!oi?.needsScheduleSeed() || deps.isStopping() || deps.stopSignal.aborted) return;
+    if (scheduleSeedInFlight) {
+      if (attempt === 0) scheduleSeedRestartRequested = true;
+      return;
+    }
+    clearScheduleSeedTimer();
+    if (!botSync.isBotCacheReady()) {
+      scheduleSeedRetry(attempt);
+      return;
+    }
+    const botIds = botSync.listBotIds();
+    const seededBotIds = new Set(botIds);
+    scheduleSeedInFlight = true;
+    void (async () => {
+      let enrollFailed = false;
+      const seedableIds: string[] = [];
+      for (const id of botIds) {
+        if (deps.isStopping() || deps.stopSignal.aborted) return false;
+        if (!botSync.getEnrolledKey(id)) {
+          try {
+            await botSync.enrollAgent(id);
+          } catch (err) {
+            if (err instanceof UnknownBotError) continue;
+            enrollFailed = true;
+            continue;
+          }
+        }
+        seedableIds.push(id);
+      }
+      if (deps.isStopping() || deps.stopSignal.aborted) return false;
+      return oi.seedExistingSchedulesFromCloud(
+        opts.serverUrl,
+        seedableIds,
+        (id) => botSync.getEnrolledKey(id),
+        () => !enrollFailed && botSync.listBotIds().every((id) => seededBotIds.has(id)),
+      );
+    })()
+      .then((ok) => {
+        scheduleSeedInFlight = false;
+        const restart = scheduleSeedRestartRequested;
+        scheduleSeedRestartRequested = false;
+        if (deps.isStopping() || deps.stopSignal.aborted || !oi.needsScheduleSeed()) return;
+        const gainedNewBots = botSync.listBotIds().some((id) => !seededBotIds.has(id));
+        if (restart || gainedNewBots) triggerScheduleSeed(0);
+        else if (!ok) scheduleSeedRetry(attempt);
+      })
+      .catch(() => {
+        scheduleSeedInFlight = false;
+        const restart = scheduleSeedRestartRequested;
+        scheduleSeedRestartRequested = false;
+        if (restart) triggerScheduleSeed(0);
+        else if (oi.needsScheduleSeed()) scheduleSeedRetry(attempt);
+      });
+  };
+
   channel.onCommand((cmd) => {
-    botSync.handleBotFrame(cmd);
+    const accepted = botSync.handleBotFrame(cmd);
+    if (cmd.type === "bot:added" && accepted) {
+      imCommandGeneration += 1;
+      requestAuthoritativeImSync();
+      triggerScheduleSeed(0);
+    }
   });
 
   channel.onOpen((openInfo) => {
     if (deps.isStopping()) return;
-    void recovery
-      .restoreLocalWork(openInfo)
+    channelOpen = true;
+    startRevocationSyncAndRefresh();
+    triggerScheduleSeed(0);
+    void recovery.restoreLocalWork(openInfo)
       .catch((error) => log.warn("local work restore failed", { error: String(error) }));
     void recovery.resyncPendingDiagnostics();
     clearImTriggerRetry();
@@ -778,4 +988,13 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     }
     deps.refreshMachineQuotas();
   });
+
+  return {
+    onOwnerTrustChanged: () => {
+      if ((channelOpen || channel.status === "open") && deps.ownerIngress?.isPinned()) {
+        startRevocationSyncAndRefresh(true);
+        triggerScheduleSeed(0);
+      }
+    },
+  };
 }

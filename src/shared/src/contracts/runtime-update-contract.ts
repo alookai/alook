@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OwnerAuthEnvelopeSchema } from "./owner-auth-contract";
 
 export const RUNTIME_UPDATE_CAPABILITY = "runtime-update-v1";
 
@@ -44,6 +45,7 @@ export function isKnownRuntimeId(value: string): value is KnownRuntimeId {
 export const MachineUpdateRuntimeCommandSchema = z.strictObject({
   type: z.literal("machine:update_runtime"),
   runtimeId: KnownRuntimeIdSchema,
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
 });
 export type MachineUpdateRuntimeCommand = z.infer<typeof MachineUpdateRuntimeCommandSchema>;
 

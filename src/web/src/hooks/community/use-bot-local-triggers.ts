@@ -11,6 +11,8 @@ import * as m from "#paraglide/messages"
 import { webSdk } from "@/lib/alook-sdk"
 import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { communityKeys } from "@/lib/query-keys"
+import { isOwnerSignCancelled } from "@/lib/owner-auth/sign-context"
+import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
 
@@ -121,7 +123,21 @@ export function useBotLocalTriggers(botId: string, machineId: string, online: bo
       const raw = await measureAnalyticsOperation(
         "privacy.local_triggers.mutate",
         () => origin.run(
-          (options) => webSdk.bots.runLocalTriggersOperation(botId, operation, options),
+          (options) => webSdk.bots.runLocalTriggersOperation(
+            botId,
+            operation,
+            withOwnerSign(
+              options,
+              operation.action !== "list"
+                ? {
+                  kind: "control",
+                  scope: "local_triggers:manage",
+                  machineId,
+                  payload: { type: "local_triggers:manage", botId, operation },
+                }
+                : null,
+            ),
+          ),
           { signal: view.signal, assertActive: view },
         ),
         { surface: "privacy", target: analyticsTargetForLocalTriggerAction(operation.action), errorCode },
@@ -134,6 +150,7 @@ export function useBotLocalTriggers(botId: string, machineId: string, online: bo
     },
     onMutate: () => setMutationFailure(undefined),
     onError: (err, operation) => {
+      if (isOwnerSignCancelled(err)) return
       const code = extractLocalTriggerErrorCode(err)
       if (code === "TRIGGER_NOT_FOUND") {
         void client.invalidateQueries({ queryKey: key, exact: true }).catch(() => undefined)

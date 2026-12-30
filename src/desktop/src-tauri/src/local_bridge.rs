@@ -216,7 +216,7 @@ pub(crate) struct HttpResponse {
 
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum IpcErrorKind {
+pub(crate) enum IpcErrorKind {
     PipeOwnerRejected,
     PipeNotFound,
     PipeAccessDenied,
@@ -258,7 +258,7 @@ impl IpcErrorKind {
 }
 
 #[derive(Debug)]
-enum IpcHttpOutcome {
+pub(crate) enum IpcHttpOutcome {
     Response(HttpResponse),
     Error(IpcErrorKind),
 }
@@ -498,6 +498,17 @@ pub(crate) fn format_http_request_with_owner(
     bearer_token: Option<&str>,
     expected_owner: Option<&str>,
 ) -> Vec<u8> {
+    format_http_request_with_headers(method, path, body, bearer_token, expected_owner, &[])
+}
+
+pub(crate) fn format_http_request_with_headers(
+    method: &str,
+    path: &str,
+    body: Option<&[u8]>,
+    bearer_token: Option<&str>,
+    expected_owner: Option<&str>,
+    extra_headers: &[(&str, &str)],
+) -> Vec<u8> {
     let mut request = String::new();
     request.push_str(method);
     request.push(' ');
@@ -513,6 +524,17 @@ pub(crate) fn format_http_request_with_owner(
         request.push_str(": ");
         request.push_str(&owner);
         request.push_str("\r\n");
+    }
+    for (name, value) in extra_headers {
+        let valid_name = !name.is_empty()
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+        let valid_value = !value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0);
+        if valid_name && valid_value {
+            request.push_str(name);
+            request.push_str(": ");
+            request.push_str(value);
+            request.push_str("\r\n");
+        }
     }
     if let Some(payload) = body {
         request.push_str("Content-Type: application/json\r\n");
@@ -605,7 +627,7 @@ fn classify_unix_connect_error(err: &std::io::Error) -> IpcErrorKind {
 }
 
 #[cfg(unix)]
-async fn send_ipc_http_bounded_outcome(
+pub(crate) async fn send_ipc_http_bounded_outcome(
     endpoint: &str,
     request_bytes: Vec<u8>,
     timeout: Duration,
@@ -831,7 +853,7 @@ fn classify_windows_open_error(err: &std::io::Error) -> IpcErrorKind {
 }
 
 #[cfg(windows)]
-async fn send_ipc_http_bounded_outcome(
+pub(crate) async fn send_ipc_http_bounded_outcome(
     endpoint: &str,
     request_bytes: Vec<u8>,
     timeout: Duration,

@@ -71,6 +71,7 @@ export interface CredentialProxyOptions {
   pullSendAlignment?: PullSendAlignmentGuardOptions;
   ackBeacons?: InboxAckBeaconStore;
   resolveOwnerHandle?: (agentId: string) => string | undefined;
+  resolveBotHandle?: (agentId: string) => string | undefined;
   piiErrorAlertCooldownMs?: number;
   computerDriverFactory?: ComputerDriverFactory;
   computerController?: ComputerProxyController;

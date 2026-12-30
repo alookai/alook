@@ -32,6 +32,7 @@ import {
   removeLastUpdateStatusMarker,
   type DaemonUpdateStatusEvent,
 } from "./daemon-self-update.js";
+import { OwnerTrustStore } from "../auth/owner-trust-store.js";
 import { cleanupOwnStaleDaemonLogs, purgeDeletedMachineStorageDetailed } from "./daemon-storage-cleanup.js";
 import {
   acquireLaunchLock,
@@ -73,6 +74,7 @@ export interface PreparedDaemon {
   deviceFingerprint?: string;
   ownerToken: string;
   startedAt: string;
+  nativeRebindSecret?: string;
 }
 
 export interface DaemonReadyReceipt {
@@ -267,7 +269,8 @@ export function createDaemonProcessLogger(
 
 export type AuthRejectedPostStopOutcome =
   | "purged_deleted" | "purged_deleted_partial_fail" | "kept_auth_401_credentials"
-  | "skipped_rotated_or_mismatched" | "skipped_live_or_unknown" | "skipped_lock_busy" | "noop";
+  | "skipped_rotated_or_mismatched" | "skipped_live_or_unknown" | "skipped_lock_busy"
+  | "skipped_pinned_trust_preserved" | "noop";
 
 function briefSyncPause(ms: number): void {
   try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch {}
@@ -300,6 +303,17 @@ export function handleAuthRejectedPostStop(args: {
       return "skipped_rotated_or_mismatched";
     }
     if (reason === "machine_deleted") {
+      // P0-5: Unsigned AUTH_REJECTED(machine_deleted) MUST NOT wipe pinned owner trust, journal, or bot workspaces.
+      const trustStore = new OwnerTrustStore({
+        daemonDir: daemonDirById(args.baseDir, args.machineId),
+        machineId: args.machineId,
+      });
+      if (trustStore.isPinned()) {
+        args.log?.warn("auth_rejected(machine_deleted) preserved pinned owner trust & workspaces on disk", {
+          machineId: args.machineId,
+        });
+        return "skipped_pinned_trust_preserved";
+      }
       const purgeResult = purgeDeletedMachineStorageDetailed({
         baseDir: args.baseDir, machineId: args.machineId, deletedBotIds: args.info?.deletedBotIds,
         preserveLaunchLock: true, log: args.log,
@@ -483,6 +497,7 @@ export async function runPreparedDaemon(
       ownerToken: prepared.ownerToken,
       installSource,
       daemonVersion: prepared.daemonVersion,
+      ...(prepared.nativeRebindSecret ? { nativeRebindSecret: prepared.nativeRebindSecret } : {}),
     }, {
       logger: log,
       stopSignal: shutdownAbort.signal,
@@ -491,6 +506,7 @@ export async function runPreparedDaemon(
     daemon = await createDaemon({
       machineId: prepared.machineId,
       ...(prepared.ownerUserId ? { ownerUserId: prepared.ownerUserId } : {}),
+      ...(prepared.nativeRebindSecret ? { nativeRebindSecret: prepared.nativeRebindSecret } : {}),
       installSource,
       daemonDir: prepared.daemonDir,
       daemonDataDir: prepared.baseDir,
@@ -528,6 +544,7 @@ export async function runPreparedDaemon(
         machineId: prepared.machineId, baseDir: prepared.baseDir, pid: process.pid,
         startedAt: prepared.startedAt, ownerToken: prepared.ownerToken,
         installSource: prepared.installSource,
+        ...(prepared.nativeRebindSecret ? { nativeRebindSecret: prepared.nativeRebindSecret } : {}),
       }),
       onStopRequested: () => {
         void shutdown(0, { kind: "stop" });

@@ -17,6 +17,11 @@ import { createLazyComputerDriverController } from "../credentials/proxy-local-c
 import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import { loadOrCreateMachineE2eeKey } from "../clones/e2ee.js";
 import { PeerKeyPinStore, TunnelReplayGuard } from "../clones/e2ee-trust.js";
+import {
+  buildOwnerTrustSeeds,
+  createDaemonOwnerGateway,
+  resolveOwnerHandleForAgent,
+} from "../auth/daemon-gateway.js";
 import { readHostFingerprint } from "../util/device-fingerprint.js";
 import { resolveDaemonInstallSource } from "../cli/daemon-install-source.js";
 import { resolveLocalBridgePath } from "../credentials/local-paths.js";
@@ -60,7 +65,7 @@ import {
   parseRuntimeRawTraceAgentIds,
   RUNTIME_RAW_TRACE_AGENT_IDS_ENV,
 } from "./daemon-raw-trace.js";
-import { createDaemonRecovery } from "./daemon-recovery.js";
+import { createDaemonRecovery, createMachineIdentityVerifier } from "./daemon-recovery.js";
 import { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
 import { createDaemonTelemetry } from "./daemon-telemetry.js";
 import {
@@ -313,6 +318,15 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   };
 
   const inboxAckBeacons = new InboxAckBeaconStore();
+  const ownerIngress = createDaemonOwnerGateway({
+    ownerTrustStore: opts.ownerTrustStore,
+    daemonDir: opts.daemonDir ?? opts.fsmTraceDir ?? workingDirectoryBase,
+    machineId: opts.machineId,
+    clockNow: opts.clockNow,
+    nativeRebindSecret: opts.nativeRebindSecret,
+    getPrevImConfig: (botId, triggerId) => imConnectorManager.getTriggerConfig(botId, triggerId),
+    onTelemetry: telemetry.recordOpTelemetry,
+  });
   const e2eeKeyFile = opts.machineId ? `e2ee-key-${opts.machineId}.json` : "e2ee-key.json";
   const e2eeKey = loadOrCreateMachineE2eeKey(
     join(opts.daemonDir ?? opts.fsmTraceDir ?? workingDirectoryBase, e2eeKeyFile),
@@ -372,6 +386,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       deleted ? localTriggersRef?.purgeAgent(botId) : localTriggersRef?.stopForAgent(botId)
     ) ?? Promise.resolve(),
     onBotsReady: (botIds) => localTriggersRef?.resumePersistedAgents(botIds),
+    ...(ownerIngress ? { ownerIngress } : {}),
     seedBotMemory: (botId, seedMemoryMd) => {
       try {
         ensureAgentWorkdirAndSeedMemory(workingDirectoryBase, botId, seedMemoryMd, log);
@@ -623,6 +638,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     ...opts.runtimeReprobe,
   });
 
+  let wsHandlersRef: { onOwnerTrustChanged: () => void } | null = null;
   const installSource = resolveDaemonInstallSource({ explicit: opts.installSource });
   const localServices = createDaemonLocalServices({
     machineId: opts.machineId,
@@ -641,6 +657,16 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     inboxAckBeacons,
     e2eeKey,
     peerKeyPinStore,
+    ...(ownerIngress
+      ? {
+        ownerIngress,
+        onOwnerTrustChanged: (change) => {
+          if (change?.readyChanged !== false) router?.notifyOwnerTrustChanged();
+          if (change?.trustRootChanged !== false) wsHandlersRef?.onOwnerTrustChanged();
+        },
+        getOwnerTrustSeeds: () => buildOwnerTrustSeeds(botSync, () => imConnectorManager.listTriggerConfigs()),
+      }
+      : {}),
     timeline,
     memoryTurnTracker,
     workdirFor,
@@ -654,9 +680,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     emitBotAuditEvent,
   });
 
-  const resolveOwnerHandle = (agentId: string): string | undefined => {
+  const resolveOwnerHandle = (agentId: string): string | undefined =>
+    resolveOwnerHandleForAgent(botSync, ownerIngress, agentId);
+  const resolveBotHandle = (agentId: string): string | undefined => {
     const bot = botSync.getBot(agentId);
-    return bot?.ownerName && bot?.ownerDiscriminator ? formatHandle(bot.ownerName, bot.ownerDiscriminator) : undefined;
+    return bot?.name && bot?.discriminator ? formatHandle(bot.name, bot.discriminator) : undefined;
   };
   const isOwnerDmWake = (cmd: { agentId: string; unreadNotice: { channelId?: string; channel: string } }): boolean => {
     const cid = cmd.unreadNotice.channelId;
@@ -679,6 +707,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       getManager: () => managerRef,
       getChannel: () => channelRef,
       resolveOwnerHandle,
+      resolveBotHandle,
       computerController,
       emitBotAuditEvent,
       onOutboundMessageSent: (agentId) => livenessReminder.observeOutboundMessage(agentId),
@@ -703,37 +732,23 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     })
     : null;
 
-  let normalizedServerBaseEnd = opts.serverUrl.length;
-  while (normalizedServerBaseEnd > 0 && opts.serverUrl.charCodeAt(normalizedServerBaseEnd - 1) === 47) {
-    normalizedServerBaseEnd -= 1;
-  }
-  const normalizedServerBaseUrl = opts.serverUrl.slice(0, normalizedServerBaseEnd);
-
   const channel = new WsControlChannel({
     url: opts.serverWsUrl,
     headers: { Authorization: `Bearer ${opts.machineKey}` },
     webSocketFactory: opts.webSocketFactory as never,
-    verifyMachineIdentity: async () => {
-      if (stopping || stopAbort.signal.aborted) return "transient";
-      try {
-        const res = await fetch(`${normalizedServerBaseUrl}/api/community/daemon/identity`, {
-          method: "GET",
-          headers: { authorization: `Bearer ${opts.machineKey}` },
-          redirect: "error",
-          signal: AbortSignal.any([stopAbort.signal, AbortSignal.timeout(5_000)]),
-        });
-        if (res.status === 401) return "unauthorized";
-        if (res.status === 200) return "valid";
-        return "transient";
-      } catch {
-        return "transient";
-      }
-    },
+    verifyMachineIdentity: createMachineIdentityVerifier({
+      serverUrl: opts.serverUrl,
+      machineKey: opts.machineKey,
+      isStopping: () => stopping,
+      stopSignal: stopAbort.signal,
+    }),
+    managedSlotUpdate: installSource === "managed-slot",
     onAuthRejected: opts.onAuthRejected,
     onTelemetry: telemetry.recordWsControlTelemetry,
     onBotAuditEventAck: ({ agentId, eventId }) =>
       timeline.acknowledgeIdleResetEvent(agentId, eventId),
     shouldBypassWakeCoordinator: isOwnerDmWake,
+    ...(ownerIngress ? { ownerIngress } : {}),
     ...(opts.clockNow ? { now: opts.clockNow } : {}),
     logger: log.child("ws"),
   });
@@ -752,6 +767,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getChannel: () => channelRef,
     getFollowWatchdog: () => followSync.getWatchdog(),
     listExcludeChannelIds: (agentId) => localClones.runtime.listActiveOwnerDmChannelIds(agentId),
+    ownerIngress: localServices.ownerIngress,
+    resolveOwnerHandle,
+    resolveBotHandle,
   });
   prepareUnreadDeliveryRef = prepareUnreadDelivery;
 
@@ -831,6 +849,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     }),
     e2eePubKey: e2eeKey.pubKeyB64Url,
     hostFingerprint,
+    ...(ownerIngress ? { ownerIngress } : {}),
     appendRecentContext,
     wakeCooldown,
     stopSignal: stopAbort.signal,
@@ -869,7 +888,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     recovery.clearInterruptedTurnBestEffort(agentId);
   };
 
-  registerDaemonWsHandlers({
+  wsHandlersRef = registerDaemonWsHandlers({
     opts,
     channel,
     imConnectorManager,
@@ -882,6 +901,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     e2eeKey,
     peerKeyPinStore,
     replayGuard: tunnelReplayGuard,
+    ...(ownerIngress ? { ownerIngress, onOpTelemetry: telemetry.recordOpTelemetry } : {}),
     computerController,
     selfSleepScheduler,
     botSync,
@@ -919,14 +939,12 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     reportMachineUpdateStatus: (frame) => channel.reportMachineUpdateStatus(frame),
     proxyUrl: proxy.url,
     installSource,
-    localBridge: localBridge
-      ? {
-        endpoint: localBridge.socketPath,
-        protocolVersion: localBridge.protocolVersion,
-        ownerUserId: opts.ownerUserId ?? null,
-        installSource: localBridge.installSource,
-      }
-      : null,
+    localBridge: localBridge ? {
+      endpoint: localBridge.socketPath,
+      protocolVersion: localBridge.protocolVersion,
+      ownerUserId: opts.ownerUserId ?? null,
+      installSource: localBridge.installSource,
+    } : null,
     stop: () => {
       if (stopPromise) return stopPromise;
       stopping = true;
@@ -937,31 +955,27 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       const failures: unknown[] = [];
       try {
         recovery.snapshotInterruptedTurnsForShutdown(manager);
-      } catch (error) { failures.push(error); }
+      } catch (error) {
+        failures.push(error);
+      }
       stopPromise = Promise.resolve().then(async () => {
+        const safe = async (fn: () => unknown) => {
+          try { await fn(); } catch (error) { failures.push(error); }
+        };
         try {
-          try { await telemetry.activeRuntimeTracker.flushAll(); } catch (error) { failures.push(error); }
-          try { await accountLoginManager.cancelAll(); } catch (error) { failures.push(error); }
-          try { imConnectorManager.stopAll(); } catch (error) { failures.push(error); }
-          const teardownResults = await Promise.allSettled([
+          await safe(() => telemetry.activeRuntimeTracker.flushAll());
+          await safe(() => accountLoginManager.cancelAll());
+          await safe(() => imConnectorManager.stopAll());
+          for (const r of await Promise.allSettled([
             Promise.resolve().then(() => localTriggers.stopAll()),
             Promise.resolve().then(() => localClones.runtime.closeAll()),
             Promise.resolve().then(() => manager.stopAll()),
-          ]);
-          for (const result of teardownResults) {
-            if (result.status === "rejected") failures.push(result.reason);
-          }
-          try { await localPiiStore.close(); } catch (error) { failures.push(error); }
-          try {
-            await computerController.dispose();
-          } catch (error) {
-            failures.push(error);
-          }
-          try { await localBridge?.close(); } catch (error) { failures.push(error); }
-          try { await proxy.close(); } catch (error) { failures.push(error); }
+          ])) if (r.status === "rejected") failures.push(r.reason);
+          await safe(() => localPiiStore.close());
+          await safe(() => computerController.dispose());
+          await safe(() => localBridge?.close());
+          await safe(() => proxy.close());
         } finally {
-          // stopAll joins factories, closed results and the unique consumers.
-          // No accepted source can append usage after this sealing point.
           await telemetry.sealAndDrain();
           diagnosticTrace.source?.close();
         }

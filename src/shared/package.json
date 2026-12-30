@@ -60,6 +60,7 @@
     "./partner-theme-pack": "./src/community/partner-theme-pack.ts",
     "./email-templates": "./src/lib/email-templates.ts",
     "./email-trigger-contract": "./src/contracts/email-trigger-contract.ts",
+    "./owner-auth": "./src/contracts/owner-auth-contract.ts",
     "./r2-retry": "./src/lib/r2-retry.ts",
     "./content-disposition": "./src/lib/content-disposition.ts",
     "./ws-do-client": "./src/community/ws-do-client.ts",

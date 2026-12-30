@@ -14,6 +14,11 @@ import {
   REMOTE_COMPUTER_CAPABILITY,
 } from "@alook/shared"
 import {
+  OWNER_MSG_SIG_CAPABILITY,
+  OWNER_SIG_ENFORCED_CAPABILITY,
+  OWNER_SIG_VERIFY_CAPABILITY,
+} from "@alook/shared/owner-auth"
+import {
   COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS,
   CONTROL_HEARTBEAT_CAPABILITY,
   MACHINE_STOP_CAPABILITY,
@@ -266,6 +271,9 @@ export async function handleReadyFrame(
       machineStop: ready.capabilities.includes(MACHINE_STOP_CAPABILITY),
       machineRefresh: ready.capabilities.includes(MACHINE_REFRESH_CAPABILITY),
       remoteComputer: ready.capabilities.includes(REMOTE_COMPUTER_CAPABILITY),
+      ownerSig: ready.capabilities.includes(OWNER_SIG_VERIFY_CAPABILITY),
+      ownerSigEnforced: ready.capabilities.includes(OWNER_SIG_ENFORCED_CAPABILITY),
+      ownerMsgSig: ready.capabilities.includes(OWNER_MSG_SIG_CAPABILITY),
       ...(heartbeatEnabled ? { lastHeartbeatAckAt: Date.now() } : {}),
       pendingHeartbeatNonce: undefined,
       platform: normalizeAnalyticsPlatform(ready.platform),
@@ -328,7 +336,24 @@ export async function handleReadyFrame(
     const availableRuntimes: CommunityMachineRuntime[] = ready.runtimeReport
     const deviceFingerprint = ready.deviceFingerprint
 
-    const metadataPatch: Record<string, string> = {}
+    const hasOwnerSecurity =
+      ready.capabilities.includes(OWNER_SIG_VERIFY_CAPABILITY)
+      || ready.capabilities.includes(OWNER_SIG_ENFORCED_CAPABILITY)
+      || ready.capabilities.includes(OWNER_MSG_SIG_CAPABILITY)
+      || Boolean(ready.machineBotKeyId || ready.machineBotPubKey)
+    const metadataPatch: Record<string, unknown> = {}
+    if (hasOwnerSecurity) {
+      metadataPatch.ownerSecurity = {
+        ownerSig: ready.capabilities.includes(OWNER_SIG_VERIFY_CAPABILITY),
+        ownerSigEnforced: ready.capabilities.includes(OWNER_SIG_ENFORCED_CAPABILITY),
+        ownerMsgSig: ready.capabilities.includes(OWNER_MSG_SIG_CAPABILITY),
+        ...(ready.machineBotKeyId ? { machineBotKeyId: ready.machineBotKeyId } : {}),
+        ...(ready.machineBotPubKey ? { machineBotPubKey: ready.machineBotPubKey } : {}),
+        ...(ready.machineBotCertExpiresAt !== undefined
+          ? { machineBotCertExpiresAt: ready.machineBotCertExpiresAt }
+          : {}),
+      }
+    }
     if (ready.e2eePubKey) metadataPatch.e2eePubKey = ready.e2eePubKey
     if (ready.hostFingerprint) metadataPatch.hostFingerprint = ready.hostFingerprint
     const serializedMetadata =

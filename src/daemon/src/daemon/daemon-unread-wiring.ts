@@ -1,3 +1,4 @@
+import { OWNER_AUTH_CAPABILITY_HEADER } from "@alook/shared/owner-auth";
 import type { LocalCloneRuntime } from "../clones/runtime.js";
 import { executeEmailApproveSendCommand } from "../credentials/proxy-local-mail.js";
 import { stripTrailingSlashes } from "../credentials/credential-broker.js";
@@ -36,7 +37,7 @@ import {
 import { appendMemoryCommit } from "../memory/commit.js";
 import type { MemoryTurnTracker } from "../memory/turn-diff.js";
 import type { PiiStore } from "../pii/store.js";
-import type { Cursor, InboxPullResponse, Message } from "../server/contract.js";
+import type { Cursor, DaemonImTriggerConfig, InboxPullResponse, Message } from "../server/contract.js";
 import type { WsControlChannel } from "../server/ws-control-channel.js";
 import type { createTimelineRecorder } from "../timeline/index.js";
 import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
@@ -48,6 +49,9 @@ import type { LocalSelfUploadCache } from "./local-self-upload-cache.js";
 import type { DaemonLocalServices, LocalChannelFollowService } from "./local-services.js";
 import type { RuntimeReprobeResult } from "./runtime-self-heal.js";
 import type { LocalTriggerManager } from "../triggers/manager.js";
+import type { OwnerBotProfilePin } from "../auth/owner-trust-store.js";
+import type { DaemonGateway } from "../auth/daemon-gateway.js";
+import { OWNER_VERIFY_MAX_BUFFER_BYTES } from "../credentials/json-response-pipeline.js";
 
 type RunningCredentialProxy = Awaited<ReturnType<typeof startCredentialProxy>>;
 
@@ -68,6 +72,13 @@ export interface DaemonLocalServicesDeps {
   inboxAckBeacons: InboxAckBeaconStore;
   e2eeKey?: MachineE2eeKeyPair;
   peerKeyPinStore?: PeerKeyPinStore;
+  ownerIngress?: DaemonGateway;
+  onOwnerTrustChanged?: (change?: { readyChanged?: boolean; trustRootChanged?: boolean }) => void;
+  getOwnerTrustSeeds?: () => {
+    seedBotIds: string[];
+    seedBotProfiles?: Record<string, OwnerBotProfilePin>;
+    seedImTriggers: DaemonImTriggerConfig[];
+  };
   timeline: ReturnType<typeof createTimelineRecorder>;
   memoryTurnTracker?: MemoryTurnTracker;
   workdirFor: (agentId: string) => string;
@@ -162,6 +173,9 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
     ackBeacons: deps.inboxAckBeacons,
     ...(deps.e2eeKey ? { e2eeKey: deps.e2eeKey } : {}),
     ...(deps.peerKeyPinStore ? { peerKeyPinStore: deps.peerKeyPinStore } : {}),
+    ...(deps.ownerIngress ? { ownerIngress: deps.ownerIngress } : {}),
+    ...(deps.onOwnerTrustChanged ? { onOwnerTrustChanged: deps.onOwnerTrustChanged } : {}),
+    ...(deps.getOwnerTrustSeeds ? { getOwnerTrustSeeds: deps.getOwnerTrustSeeds } : {}),
     wakeIngress: (frame) => {
       const channel = deps.getChannel();
       return channel ? channel.ingestLocalWake(frame) : Promise.resolve("rejected");
@@ -181,6 +195,7 @@ export interface DaemonCredentialProxyCallbacksDeps {
   getManager: () => AgentProcessManager | null;
   getChannel: () => WsControlChannel | null;
   resolveOwnerHandle?: (agentId: string) => string | undefined;
+  resolveBotHandle?: (agentId: string) => string | undefined;
   computerController?: ComputerProxyController;
   emitBotAuditEvent: EmitBotAuditEventFn;
   onOutboundMessageSent?: (agentId: string) => void;
@@ -194,6 +209,7 @@ export function createDaemonCredentialProxyOptions(
     localServices: deps.localServices,
     log: typeof deps.log.child === "function" ? deps.log.child("pii") : deps.log,
     ...(deps.resolveOwnerHandle ? { resolveOwnerHandle: deps.resolveOwnerHandle } : {}),
+    ...(deps.resolveBotHandle ? { resolveBotHandle: deps.resolveBotHandle } : {}),
     ...(deps.computerController ? { computerController: deps.computerController } : {}),
     ...(deps.onOutboundMessageSent ? { onOutboundMessageSent: deps.onOutboundMessageSent } : {}),
     ...(deps.onOpTelemetry ? { onOpTelemetry: deps.onOpTelemetry } : {}),
@@ -253,6 +269,9 @@ export interface DaemonUnreadDeliveryDeps {
   getChannel: () => WsControlChannel | null;
   getFollowWatchdog: () => ChannelFollowWatchdog | null;
   listExcludeChannelIds?: (agentId: string) => string[];
+  ownerIngress?: DaemonGateway;
+  resolveOwnerHandle?: (agentId: string) => string | undefined;
+  resolveBotHandle?: (agentId: string) => string | undefined;
 }
 
 interface AckCursorEntry { channel: string; channelId: string; seq: number }
@@ -291,6 +310,41 @@ function mergeAckCursorLists(a: readonly AckCursorEntry[], b: readonly AckCursor
     }
   }
   return [...byKey.values()];
+}
+
+function computeSafeDroppedCursors(
+  rawMessages: readonly Message[],
+  deliveredMessages: readonly Message[],
+  serverAckCursors?: ReadonlyArray<{ channel: string; channelId: string; seq: number }>,
+): Cursor[] {
+  if (rawMessages.length <= deliveredMessages.length) return [];
+  const deliveredKeys = new Set(deliveredMessages.map(messageDedupeKey));
+  const minSurvivingSeqByChannel = new Map<string, number>();
+  for (const m of deliveredMessages) {
+    const seq = parsePositiveSeq(m.seq);
+    if (seq === null || !m.channel) continue;
+    const k = normalizeChannelKey(m.channel);
+    const prev = minSurvivingSeqByChannel.get(k);
+    if (prev === undefined || seq < prev) minSurvivingSeqByChannel.set(k, seq);
+  }
+  const channelIdByKey = new Map(
+    (serverAckCursors ?? []).map((c) => [normalizeChannelKey(c.channel), c.channelId]),
+  );
+  const safeByChannel = new Map<string, Cursor>();
+  for (const m of rawMessages) {
+    if (deliveredKeys.has(messageDedupeKey(m)) || !m.channel) continue;
+    const seq = parsePositiveSeq(m.seq);
+    if (seq === null) continue;
+    const k = normalizeChannelKey(m.channel);
+    const minSurviving = minSurvivingSeqByChannel.get(k);
+    if (minSurviving !== undefined && seq >= minSurviving) continue;
+    const prev = safeByChannel.get(k);
+    if (!prev || seq > prev.seq) {
+      const channelId = channelIdByKey.get(k);
+      safeByChannel.set(k, { channel: m.channel, ...(channelId ? { channelId } : {}), seq });
+    }
+  }
+  return [...safeByChannel.values()];
 }
 
 export interface PrepareUnreadDeliveryController {
@@ -349,8 +403,10 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
         headers: {
           authorization: `Bearer ${runnerKey}`,
           "content-type": "application/json",
+          "accept-encoding": "identity",
           "x-agent-id": agentId,
           "x-client": "daemon",
+          [OWNER_AUTH_CAPABILITY_HEADER]: "1",
         },
         body: JSON.stringify(
           autoAck
@@ -364,12 +420,49 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
         ? await deps.proxy.fetchUpstream("/api/community/users/me/inbox/pull", init)
         : await fetch(`${serverBase}/api/community/users/me/inbox/pull`, init);
       if (!res.ok) return null;
-      const parsed = (await res.json()) as unknown;
+      const rawEnc = (res.headers?.get?.("content-encoding") ?? "").trim().toLowerCase();
+      if (deps.ownerIngress?.isPinned() && rawEnc && rawEnc !== "identity") return null;
+      let parsed: unknown;
+      const bodyStream = "body" in res ? res.body : null;
+      if (bodyStream && typeof bodyStream.getReader === "function") {
+        const reader = bodyStream.getReader();
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value) continue;
+            total += value.byteLength;
+            if (total > OWNER_VERIFY_MAX_BUFFER_BYTES) {
+              await reader.cancel().catch(() => {});
+              return null;
+            }
+            chunks.push(value);
+          }
+        } finally {
+          reader.releaseLock();
+        }
+        parsed = JSON.parse(Buffer.concat(chunks, total).toString("utf8")) as unknown;
+      } else if (typeof (res as { bytes?: () => Promise<Uint8Array> }).bytes === "function") {
+        const rawBytes = await (res as { bytes: () => Promise<Uint8Array> }).bytes();
+        if (rawBytes.byteLength > OWNER_VERIFY_MAX_BUFFER_BYTES) return null;
+        parsed = JSON.parse(Buffer.from(rawBytes).toString("utf8")) as unknown;
+      } else if (typeof (res as { text?: () => Promise<string> }).text === "function") {
+        const rawText = await (res as { text: () => Promise<string> }).text();
+        if (Buffer.byteLength(rawText, "utf8") > OWNER_VERIFY_MAX_BUFFER_BYTES) return null;
+        parsed = JSON.parse(rawText) as unknown;
+      } else {
+        parsed = await res.json();
+      }
       if (
         !parsed
         || typeof parsed !== "object"
         || Array.isArray(parsed)
         || !Array.isArray((parsed as { messages?: unknown }).messages)
+        || !(parsed as { messages: unknown[] }).messages.every(
+          (item) => Boolean(item && typeof item === "object" && !Array.isArray(item)),
+        )
       ) {
         return null;
       }
@@ -389,6 +482,32 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
       });
       return null;
     }
+  };
+
+  const ackDroppedInboxCursors = (agentId: string, cursors: readonly Cursor[]): void => {
+    const runnerKey = deps.getEnrolledKey(agentId);
+    if (!runnerKey || deps.isStopping() || cursors.length === 0) return;
+    const init = {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${runnerKey}`,
+        "content-type": "application/json",
+        "x-agent-id": agentId,
+        "x-client": "daemon",
+      },
+      body: JSON.stringify({ cursors }),
+      signal: AbortSignal.any([deps.stopSignal, AbortSignal.timeout(JIT_INBOX_PULL_TIMEOUT_MS)]),
+    };
+    const serverBase = stripTrailingSlashes(deps.serverUrl);
+    const req = deps.useProxyUpstreamPool
+      ? deps.proxy.fetchUpstream("/api/community/users/me/inbox/ack", init)
+      : fetch(`${serverBase}/api/community/users/me/inbox/ack`, init);
+    void req.catch((err) => {
+      deps.log.warn("best-effort ack of dropped spoofed inbox cursors failed", {
+        agentId,
+        err: err instanceof Error ? err.message : String(err),
+      });
+    });
   };
 
   const prepare = async (
@@ -424,6 +543,19 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
       const hasStashedBeforePull = (unacceptedServerAckedByAgent.get(agentId)?.messages.length ?? 0) > 0;
       const requestAutoAck = autoAck && !hasStashedBeforePull;
       const pull = await pullAgentInboxForDelivery(agentId, requestAutoAck);
+      if (pull && deps.ownerIngress) {
+        const rawMessages = pull.messages;
+        pull.messages = deps.ownerIngress.verifyInboxMessages(rawMessages, {
+          actorKey: agentId,
+          botSelfUserId: agentId,
+          botSelfHandle: deps.resolveBotHandle?.(agentId),
+          fallbackOwnerHandle: deps.resolveOwnerHandle?.(agentId),
+        });
+        if (!requestAutoAck && pull.messages.length < rawMessages.length) {
+          const safeDropped = computeSafeDroppedCursors(rawMessages, pull.messages, pull.ackCursors);
+          if (safeDropped.length > 0) ackDroppedInboxCursors(agentId, safeDropped);
+        }
+      }
       if (autoAck) deps.inboxAckBeacons.clearActiveTurn(agentId);
       const stashed = unacceptedServerAckedByAgent.get(agentId);
       if (!pull && !stashed) return fallbackResult(message.text);
@@ -497,6 +629,15 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
         inlinedMessages: formatted.inlinedMessages,
         onAccepted: () => {
           if (!isCurrentEpoch()) return;
+          if (autoAck && formatted.inlinedMessages.length > 0 && deps.ownerIngress) {
+            const deliveredCursors: Array<{ channel: string; seq: number }> = [];
+            for (const m of formatted.inlinedMessages) {
+              if (m.relation !== "owner" && m.relation !== "household_bot") continue;
+              const seqNum = parsePositiveSeq(m.seq);
+              if (seqNum !== null) deliveredCursors.push({ channel: m.channel, seq: seqNum });
+            }
+            if (deliveredCursors.length > 0) deps.ownerIngress.recordInboxAckedCursors(agentId, deliveredCursors);
+          }
           const hasRemainingStash = clearStashedMessages(agentId, formatted.inlinedMessages);
           const followWatchdog = deps.getFollowWatchdog();
           for (const cursor of freshWatchdogCursors) {

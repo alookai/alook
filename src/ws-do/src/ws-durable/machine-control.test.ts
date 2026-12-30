@@ -1,4 +1,19 @@
-import { CONTROL_HEARTBEAT_CAPABILITY } from "@alook/shared"
+import {
+  CONTROL_HEARTBEAT_CAPABILITY,
+  EmailApproveSendCommandSchema,
+  EmailConnectCommandSchema,
+  ImConfigSyncCommandSchema,
+  ImQrStartCommandSchema,
+  LocalClonesTeardownRemoteCommandSchema,
+  MachineAccountsManageCommandSchema,
+  MachineTunnelReqFrameSchema,
+  PiiCommandSchema,
+} from "@alook/shared"
+import {
+  OWNER_SIG_ENFORCED_CAPABILITY,
+  OWNER_SIG_VERIFY_CAPABILITY,
+} from "@alook/shared/owner-auth"
+import { z } from "zod"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createMockWebSocket } from "../__mocks__/cf"
 import {
@@ -16,8 +31,10 @@ import {
   mockListBotsForMachine,
   mockListServerIdsForUser,
   mockStubFetch,
+  mockUpsertMachineByMachineId,
   readStubFetchCalls,
   resetHarness,
+  createConnectedMachineDO,
   createMachineDO,
   createMachineSocket,
   createUserSocket,
@@ -1172,5 +1189,431 @@ describe("on-demand model discovery dispatch", () => {
     } finally {
       mockStubFetch.mockReset().mockResolvedValue(new Response("ok"))
     }
+  })
+
+  describe("ownerAuth N-1 daemon compatibility", () => {
+    const sampleOwnerAuth = {
+      v: 1 as const,
+      alg: "ed25519" as const,
+      keyId: "B".repeat(22),
+      pubKey: "A".repeat(43),
+      ownerUserId: "u_1",
+      machineId: "cm_1",
+      scope: "pii:manage" as const,
+      nonce: "D".repeat(24),
+      iat: 1_700_000_000_000,
+      exp: 1_700_000_060_000,
+      payloadHash: "a".repeat(64),
+      sig: "C".repeat(86),
+    }
+
+    it("records ownerSig and ownerSigEnforced from ready capabilities on socket attachment", async () => {
+      mockUpsertMachineByMachineId.mockResolvedValueOnce({
+        machine: { id: "cm_1", userId: "u_1", status: "online", availableRuntimes: [] },
+        priorStatus: "offline",
+        priorAvailableRuntimes: [],
+        priorDaemonVersion: "",
+      })
+      const { durable, ws } = createConnectedMachineDO({ userId: "u_1", machineId: "cm_1" })
+      await durable.webSocketMessage(
+        ws as never,
+        JSON.stringify({
+          type: "ready",
+          runtimeReport: [],
+          capabilities: [
+            CONTROL_HEARTBEAT_CAPABILITY,
+            OWNER_SIG_VERIFY_CAPABILITY,
+            OWNER_SIG_ENFORCED_CAPABILITY,
+          ],
+          runningAgents: [],
+        }),
+      )
+      const attachment = ws.deserializeAttachment() as { ownerSig?: boolean; ownerSigEnforced?: boolean }
+      expect(attachment.ownerSig).toBe(true)
+      expect(attachment.ownerSigEnforced).toBe(true)
+    })
+
+    it("strips ownerAuth for N-1 daemons without owner-sig-v1 while forwarding intact to new daemons", async () => {
+      const { durable, getWebSockets } = createDO()
+      const legacy = createMockWebSocket()
+      const modern = createMockWebSocket()
+      legacy.serializeAttachment({
+        type: "community-machine",
+        authenticated: true,
+        machineId: "cm_1",
+        userId: "u_1",
+        pii: true,
+        imConnector: true,
+        ownerSig: false,
+      })
+      modern.serializeAttachment({
+        type: "community-machine",
+        authenticated: true,
+        machineId: "cm_1",
+        userId: "u_1",
+        pii: true,
+        imConnector: true,
+        ownerSig: true,
+      })
+      getWebSockets.mockReturnValue([legacy, modern])
+
+      const piiCmd = {
+        type: "pii:manage",
+        botId: "bot_1",
+        requestId: "req_pii_1",
+        operation: { action: "remove", pluginId: "p1", expectedRevision: 1 },
+        ownerAuth: sampleOwnerAuth,
+      }
+      const piiRes = await durable.fetch(new Request("http://internal/pii", {
+        method: "POST",
+        body: JSON.stringify(piiCmd),
+      }))
+      expect(piiRes.status).toBe(200)
+      expect(await piiRes.json()).toEqual({ sent: 2, unsupported: 0 })
+
+      const legacyPii = JSON.parse(legacy.send.mock.calls[0]![0] as string)
+      const modernPii = JSON.parse(modern.send.mock.calls[0]![0] as string)
+      expect(legacyPii.ownerAuth).toBeUndefined()
+      expect(legacyPii).toEqual({
+        type: "pii:manage",
+        botId: "bot_1",
+        requestId: "req_pii_1",
+        operation: { action: "remove", pluginId: "p1", expectedRevision: 1 },
+      })
+      expect(modernPii).toEqual(piiCmd)
+
+      const botAddedCmd = {
+        type: "bot:added",
+        botId: "bot_2",
+        name: "Maia",
+        discriminator: "6751",
+        ownerName: "gus",
+        ownerDiscriminator: "1813",
+        ownerAuth: { ...sampleOwnerAuth, scope: "bot:bind" },
+      }
+      const pushRes = await durable.fetch(new Request("http://internal/push", {
+        method: "POST",
+        body: JSON.stringify(botAddedCmd),
+      }))
+      expect(pushRes.status).toBe(200)
+      expect(await pushRes.json()).toEqual({ sent: 2 })
+
+      const legacyPush = JSON.parse(legacy.send.mock.calls[1]![0] as string)
+      const modernPush = JSON.parse(modern.send.mock.calls[1]![0] as string)
+      expect(legacyPush.ownerAuth).toBeUndefined()
+      expect(modernPush).toEqual(botAddedCmd)
+    })
+
+    it("P1-8: strips ownerAuth on pre-ready/legacy sockets and parses exact frame type", async () => {
+      const { durable, getWebSockets } = createDO()
+      const preReady = createMockWebSocket()
+      const legacy = createMockWebSocket()
+      preReady.serializeAttachment({
+        type: "community-machine",
+        authenticated: true,
+        machineId: "cm_1",
+        userId: "u_1",
+      })
+      legacy.serializeAttachment({
+        type: "community-machine",
+        authenticated: true,
+        machineId: "cm_1",
+        userId: "u_1",
+        ownerSig: false,
+      })
+      getWebSockets.mockReturnValue([preReady, legacy])
+
+      const botAddedCmd = {
+        type: "bot:added",
+        botId: "bot_3",
+        name: "Maia",
+        discriminator: "6751",
+        ownerName: "gus",
+        ownerDiscriminator: "1813",
+        seedMemoryMd: 'mentions "type":"owner:rebind" in prose',
+        ownerAuth: { ...sampleOwnerAuth, scope: "bot:bind" },
+      }
+      const res = await durable.fetch(new Request("http://internal/push", {
+        method: "POST",
+        body: JSON.stringify(botAddedCmd),
+      }))
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ sent: 2 })
+      expect(JSON.parse(preReady.send.mock.calls[0]![0] as string).ownerAuth).toBeUndefined()
+      expect(JSON.parse(legacy.send.mock.calls[0]![0] as string).ownerAuth).toBeUndefined()
+      expect(JSON.parse(legacy.send.mock.calls[0]![0] as string).seedMemoryMd).toBe(botAddedCmd.seedMemoryMd)
+    })
+
+    it(
+      "Quadrant 1: strips ownerAuth from every control frame for N-1 daemons so N-1 strict schemas parse",
+      async () => {
+      const { durable, store, getWebSockets } = createDO()
+      store.set("community-machine-identity", {
+        userId: "u_1",
+        machineId: "cm_legacy",
+        credentialHash: "hash-q1",
+      })
+      const nMinus1 = createMockWebSocket()
+      nMinus1.serializeAttachment({
+        type: "community-machine",
+        authenticated: true,
+        machineId: "cm_legacy",
+        userId: "u_1",
+        controlHeartbeat: true,
+        pii: true,
+        accounts: true,
+        imConnector: true,
+        emailConnector: true,
+        remoteComputer: true,
+        ownerSig: false,
+      })
+      getWebSockets.mockReturnValue([nMinus1])
+
+      // Simulate exact N-1 strict schemas (before ownerAuth existed on wire commands).
+      const strictWithoutOwnerAuth = <T extends z.ZodRawShape>(schema: z.ZodObject<T>) =>
+        z.strictObject(schema.omit({ ownerAuth: true } as never).shape)
+      const LegacyPiiSchema = strictWithoutOwnerAuth(PiiCommandSchema)
+      const LegacyAccountsSchema = strictWithoutOwnerAuth(MachineAccountsManageCommandSchema)
+      const LegacyImSyncSchema = strictWithoutOwnerAuth(ImConfigSyncCommandSchema)
+      const LegacyImQrSchema = strictWithoutOwnerAuth(ImQrStartCommandSchema)
+      const LegacyEmailConnectSchema = strictWithoutOwnerAuth(EmailConnectCommandSchema)
+      const LegacyEmailApproveSchema = strictWithoutOwnerAuth(EmailApproveSendCommandSchema)
+      const LegacyTeardownSchema = strictWithoutOwnerAuth(LocalClonesTeardownRemoteCommandSchema)
+      const LegacyBotAddedSchema = z.strictObject({
+        type: z.literal("bot:added"),
+        botId: z.string(),
+        name: z.string(),
+        discriminator: z.string(),
+        ownerName: z.string(),
+        ownerDiscriminator: z.string(),
+      })
+
+      const dispatches: Array<{
+        path: string
+        body: Record<string, unknown>
+        legacySchema: z.ZodType
+        expectRejectedWithOwnerAuth?: boolean
+      }> = [
+        {
+          path: "/pii",
+          body: {
+            type: "pii:manage",
+            botId: "bot_1",
+            requestId: "q1_pii",
+            operation: { action: "remove", pluginId: "p1", expectedRevision: 1 },
+            ownerAuth: { ...sampleOwnerAuth, scope: "pii:manage" },
+          },
+          legacySchema: LegacyPiiSchema,
+          expectRejectedWithOwnerAuth: true,
+        },
+        {
+          path: "/accounts",
+          body: {
+            type: "accounts:manage",
+            requestId: "q1_acc",
+            operation: { type: "switch", poolId: "claude", accountId: null, expectedRevision: 0 },
+            ownerAuth: { ...sampleOwnerAuth, scope: "accounts:manage" },
+          },
+          legacySchema: LegacyAccountsSchema,
+          expectRejectedWithOwnerAuth: true,
+        },
+        {
+          path: "/im",
+          body: {
+            type: "im:config_sync",
+            botId: "bot_1",
+            triggerId: "tr_1",
+            provider: "wechat",
+            action: "upsert",
+            accessPolicy: "anyone",
+            ownerAuth: { ...sampleOwnerAuth, scope: "im:policy" },
+          },
+          legacySchema: LegacyImSyncSchema,
+          expectRejectedWithOwnerAuth: true,
+        },
+        {
+          path: "/im",
+          body: {
+            type: "im:qr_start",
+            requestId: "q1_qr",
+            botId: "bot_1",
+            triggerId: "tr_1",
+            provider: "wechat",
+            ownerAuth: { ...sampleOwnerAuth, scope: "im:qr_start" },
+          },
+          legacySchema: LegacyImQrSchema,
+          expectRejectedWithOwnerAuth: true,
+        },
+        {
+          path: "/im",
+          body: {
+            type: "email:connect",
+            requestId: "q1_econ",
+            botId: "bot_1",
+            triggerId: "tr_2",
+            provider: "gmail",
+            accountEmail: "owner@example.com",
+            appPassword: "abcdefghijklmnop",
+            ownerAuth: { ...sampleOwnerAuth, scope: "email:connect" },
+          },
+          legacySchema: LegacyEmailConnectSchema,
+          expectRejectedWithOwnerAuth: true,
+        },
+        {
+          path: "/im",
+          body: {
+            type: "email:approve_send",
+            requestId: "q1_eapp",
+            botId: "bot_1",
+            approvalId: "ap_1",
+            decision: "approve",
+            digest: "a".repeat(64),
+            ownerAuth: { ...sampleOwnerAuth, scope: "email:approve_send" },
+          },
+          legacySchema: LegacyEmailApproveSchema,
+          expectRejectedWithOwnerAuth: true,
+        },
+        {
+          path: "/push",
+          body: {
+            type: "bot:added",
+            botId: "bot_9",
+            name: "Maia",
+            discriminator: "6751",
+            ownerName: "gus",
+            ownerDiscriminator: "1813",
+            ownerAuth: { ...sampleOwnerAuth, scope: "bot:bind" },
+          },
+          legacySchema: LegacyBotAddedSchema,
+          expectRejectedWithOwnerAuth: true,
+        },
+        {
+          path: "/push",
+          body: {
+            type: "local_clones:teardown_remote",
+            agentId: "bot_9",
+            ownerAuth: { ...sampleOwnerAuth, scope: "local_clones:teardown_remote" },
+          },
+          legacySchema: LegacyTeardownSchema,
+          expectRejectedWithOwnerAuth: true,
+        },
+      ]
+
+      for (const item of dispatches) {
+        if (item.expectRejectedWithOwnerAuth) {
+          expect(item.legacySchema.safeParse(item.body).success).toBe(false)
+        }
+        const callIdx = nMinus1.send.mock.calls.length
+        const res = await durable.fetch(new Request(`http://internal${item.path}`, {
+          method: "POST",
+          body: JSON.stringify(item.body),
+        }))
+        expect(res.status).toBe(200)
+        const wire = JSON.parse(nMinus1.send.mock.calls[callIdx]![0] as string) as Record<string, unknown>
+        expect(wire.ownerAuth).toBeUndefined()
+        expect(item.legacySchema.safeParse(wire).success).toBe(true)
+      }
+
+      // Remote tunnel carries ownerAuth inside E2EE ciphertext envelope (not top-level), so N-1 frame stays strict.
+      const tunnelFrame = {
+        type: "machine:tunnel_req" as const,
+        requestId: "q1_tun_1",
+        kind: "rpc" as const,
+        agentId: "bot_1",
+        sourceMachineId: "cm_src",
+        sourcePubKey: "A".repeat(43),
+        envelope: { epk: "A".repeat(43), iv: "a".repeat(16), tag: "b".repeat(22), ct: "Y2lwaGVydGV4dA" },
+      }
+      const tunnelIdx = nMinus1.send.mock.calls.length
+      const tunnelPending = durable.fetch(new Request("http://internal/tunnel", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(tunnelFrame),
+      }))
+      await vi.waitFor(() => expect(nMinus1.send.mock.calls.length).toBeGreaterThan(tunnelIdx))
+      const wireTunnel = JSON.parse(nMinus1.send.mock.calls[tunnelIdx]![0] as string)
+      expect(MachineTunnelReqFrameSchema.safeParse(wireTunnel).success).toBe(true)
+      await durable.webSocketMessage(
+        nMinus1 as never,
+        JSON.stringify({
+          type: "machine:tunnel_res",
+          requestId: "q1_tun_1",
+          status: 200,
+          envelope: { epk: "A".repeat(43), iv: "a".repeat(16), tag: "b".repeat(22), ct: "Y2lwaGVydGV4dA" },
+        }),
+      )
+      expect((await tunnelPending).status).toBe(200)
+    })
+
+    it(
+      "Quadrant 4: serves mixed fleet under same owner (2 pinned + 1 N-1 legacy) without cross-contamination",
+      async () => {
+      const fleetOwner = "u_mixed_fleet"
+      const mkFleetNode = async (machineId: string, capabilities: string[]) => {
+        mockUpsertMachineByMachineId.mockResolvedValueOnce({
+          machine: { id: machineId, userId: fleetOwner, status: "online", availableRuntimes: [] },
+          priorStatus: "offline",
+          priorAvailableRuntimes: [],
+          priorDaemonVersion: "",
+        })
+        const node = createConnectedMachineDO({ userId: fleetOwner, machineId })
+        await node.durable.webSocketMessage(
+          node.ws as never,
+          JSON.stringify({
+            type: "ready",
+            runtimeReport: [],
+            capabilities,
+            runningAgents: [],
+          }),
+        )
+        node.ws.send.mockClear()
+        return node
+      }
+
+      const desktop = await mkFleetNode("cm_desktop_1", [
+        CONTROL_HEARTBEAT_CAPABILITY,
+        "pii-v1",
+        OWNER_SIG_VERIFY_CAPABILITY,
+        OWNER_SIG_ENFORCED_CAPABILITY,
+      ])
+      const remoteSsh = await mkFleetNode("cm_remote_2", [
+        CONTROL_HEARTBEAT_CAPABILITY,
+        "pii-v1",
+        OWNER_SIG_VERIFY_CAPABILITY,
+        OWNER_SIG_ENFORCED_CAPABILITY,
+      ])
+      const legacyN1 = await mkFleetNode("cm_legacy_3", [
+        CONTROL_HEARTBEAT_CAPABILITY,
+        "pii-v1",
+      ])
+
+      const sendSignedPii = async (
+        node: Awaited<ReturnType<typeof mkFleetNode>>,
+        machineId: string,
+      ) => {
+        const cmd = {
+          type: "pii:manage",
+          botId: "bot_fleet",
+          requestId: `req_${machineId}`,
+          operation: { action: "remove", pluginId: "p1", expectedRevision: 1 },
+          ownerAuth: { ...sampleOwnerAuth, ownerUserId: fleetOwner, machineId, scope: "pii:manage" as const },
+        }
+        const res = await node.durable.fetch(new Request("http://internal/pii", {
+          method: "POST",
+          body: JSON.stringify(cmd),
+        }))
+        expect(res.status).toBe(200)
+        return JSON.parse(node.ws.send.mock.calls[0]![0] as string) as Record<string, unknown>
+      }
+
+      const wireDesktop = await sendSignedPii(desktop, "cm_desktop_1")
+      const wireRemote = await sendSignedPii(remoteSsh, "cm_remote_2")
+      const wireLegacy = await sendSignedPii(legacyN1, "cm_legacy_3")
+
+      expect(wireDesktop.ownerAuth).toMatchObject({ ownerUserId: fleetOwner, machineId: "cm_desktop_1" })
+      expect(wireRemote.ownerAuth).toMatchObject({ ownerUserId: fleetOwner, machineId: "cm_remote_2" })
+      expect(wireLegacy.ownerAuth).toBeUndefined()
+      expect(PiiCommandSchema.omit({ ownerAuth: true }).safeParse(wireLegacy).success).toBe(true)
+    })
   })
 })

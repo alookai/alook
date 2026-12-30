@@ -841,12 +841,8 @@ export async function runMobileViewportNavigation({
 }
 
 export async function runHomeModuleRoutesProbe({
-  page,
-  cdp,
-  coveredSurfaces,
-  scenarioTraces,
-  settleFramesFn = settleFrames,
-  withCdpTraceFn = withAlookCdpTrace,
+  page, cdp, coveredSurfaces, scenarioTraces,
+  settleFramesFn = settleFrames, withCdpTraceFn = withAlookCdpTrace,
 }) {
   const presentLinks = []
   for (const href of HOME_MODULE_ROUTE_PATHS) {
@@ -895,6 +891,13 @@ export async function runHomeModuleRoutesProbe({
         '[data-testid="community-machine-mobile-sign-in-open"]:visible',
         '[data-testid="community-machine-mobile-sign-in-dialog"]',
       )
+    } else if (href === '/c/me/privacy') {
+      await clickFirstVisible('[data-testid="privacy-tab-devices"]')
+      await exerciseDialog(
+        'button[aria-label="How device protection works"]:visible',
+        '[data-testid="device-protection-help-dialog"]',
+      )
+      await clickFirstVisible('[data-testid="privacy-tab-filters"]')
     } else if (href === '/c/me/bots') {
       await exerciseDialog(
         BOTS_ROLES_TRIGGER,

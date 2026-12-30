@@ -126,11 +126,25 @@ vi.mock("@/lib/utils", () => ({
 }))
 
 vi.mock("./bot-form-fields", () => ({
-  BotFormFields: ({ setDescription }: { setDescription: (value: string) => void }) =>
-    require("react").createElement("button", {
-      "data-testid": "set-description",
-      onClick: () => setDescription("Updated description"),
-    }),
+  BotFormFields: ({
+    setName,
+    setDescription,
+  }: {
+    setName: (value: string) => void
+    setDescription: (value: string) => void
+  }) =>
+    require("react").createElement(
+      "div",
+      null,
+      require("react").createElement("button", {
+        "data-testid": "set-name",
+        onClick: () => setName("Renamed Bot"),
+      }),
+      require("react").createElement("button", {
+        "data-testid": "set-description",
+        onClick: () => setDescription("Updated description"),
+      }),
+    ),
   BotRemoteMachinesField: ({ checked, onCheckedChange, disabled }: { checked: boolean; onCheckedChange: (v: boolean) => void; disabled?: boolean }) =>
     require("react").createElement("button", {
       type: "button",
@@ -649,6 +663,35 @@ describe("EditBotSheet — current unhealthy runtime stays selectable (Alli #128
     await act(async () => { fireEvent.click(saveButton(view)) })
     expect(updateMutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: BOT.id, description: "Updated description" }))
     expect(updateMutateAsync.mock.calls[0]![0]).not.toHaveProperty("model")
+    expect(updateMutateAsync.mock.calls[0]![0]).not.toHaveProperty("name")
     view.unmount()
+  })
+
+  it("sends only changed name/description fields so name-only & setting edits omit unchanged fields", async () => {
+    useMachinesMock.mockReturnValue(HEALTHY_MACHINES)
+    updateMutateAsync.mockResolvedValue({
+      bot: { ...BOT, name: "Renamed Bot", description: "" },
+      applied: true,
+      deliveryError: false,
+      application: "next_turn",
+    })
+
+    // 1. Name-only edit on a bot with empty description omits `description`.
+    const nameView = renderSheet({ ...BOT, description: "" })
+    fireEvent.click(nameView.getByTestId("set-name"))
+    await act(async () => { fireEvent.click(saveButton(nameView)) })
+    expect(updateMutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: BOT.id, name: "Renamed Bot" }))
+    expect(updateMutateAsync.mock.calls[0]![0]).not.toHaveProperty("description")
+    nameView.unmount()
+
+    // 2. Setting-only edit (allowRemoteMachines) omits both `name` and `description`.
+    updateMutateAsync.mockClear()
+    const toggleView = renderSheet({ ...BOT, description: "Keep me" })
+    act(() => { fireEvent.click(toggleView.getByTestId("bot-allow-remote-machines-switch")) })
+    await act(async () => { fireEvent.click(saveButton(toggleView)) })
+    expect(updateMutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: BOT.id, allowRemoteMachines: false }))
+    expect(updateMutateAsync.mock.calls[0]![0]).not.toHaveProperty("name")
+    expect(updateMutateAsync.mock.calls[0]![0]).not.toHaveProperty("description")
+    toggleView.unmount()
   })
 })

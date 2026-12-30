@@ -203,6 +203,82 @@ describe("community bots creation-requests and trigger-requests routes", () => {
         }),
       ]),
     }))
+
+    // R3-P1-1: Multi-bot creation-request approval forwards distinct ownerAuthByBotId[botId] on bot:added
+    const mkAuth = (nonce: string) => ({
+      v: 1 as const,
+      alg: "ed25519" as const,
+      keyId: "B".repeat(22),
+      pubKey: "A".repeat(43),
+      ownerUserId: "owner-1",
+      machineId: "mach-1",
+      scope: "bot:bind" as const,
+      nonce,
+      iat: 1_700_000_000_000,
+      exp: 1_700_000_060_000,
+      payloadHash: "a".repeat(64),
+      sig: "C".repeat(86),
+    })
+    const authA = mkAuth("A".repeat(24))
+    const authB = mkAuth("B".repeat(24))
+    q.communityBotCreation.decideCreationRequest.mockResolvedValueOnce({
+      changed: true,
+      row: {
+        id: "cr-multi",
+        status: "approved",
+        channelId: "dm-owner",
+        messageId: "msg-multi",
+        bots: [
+          {
+            description: "First",
+            machineId: "mach-1",
+            createdBot: {
+              id: "bot-a",
+              name: "Alpha",
+              discriminator: "1111",
+              runtime: "claude",
+              modelName: null,
+              reasoningEffort: null,
+              runtimeConfigRevision: 0,
+            },
+          },
+          {
+            description: "Second",
+            machineId: "mach-1",
+            createdBot: {
+              id: "bot-b",
+              name: "Beta",
+              discriminator: "2222",
+              runtime: "claude",
+              modelName: null,
+              reasoningEffort: null,
+              runtimeConfigRevision: 0,
+            },
+          },
+        ],
+      },
+    })
+    q.communityBotCreation.projectCreationRequest.mockReturnValueOnce({ id: "cr-multi", status: "approved" })
+    const multiWsBodies: unknown[] = []
+    const multiWsFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      if (typeof init?.body === "string") multiWsBodies.push(JSON.parse(init.body))
+      return Response.json({ sent: 1 })
+    })
+    const multiRes = await req.human("PATCH", "/api/community/bots/creation-requests/cr-multi", {
+      body: { decision: "approve", ownerAuthByBotId: { "bot-a": authA, "bot-b": authB } },
+      env: makeEnv(multiWsFetch),
+    })
+    expect(multiRes.status).toBe(200)
+    expect(multiWsBodies).toContainEqual(expect.objectContaining({
+      type: "bot:added",
+      botId: "bot-a",
+      ownerAuth: authA,
+    }))
+    expect(multiWsBodies).toContainEqual(expect.objectContaining({
+      type: "bot:added",
+      botId: "bot-b",
+      ownerAuth: authB,
+    }))
   })
 
   it("rejects forbidden secret fields on POST trigger-requests and releases claim if approval fails", async () => {

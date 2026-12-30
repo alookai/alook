@@ -32,9 +32,13 @@ export type MachineBackendQuota = {
   dailyHistory?: DailyQuotaHistoryEntry[]
 }
 
-export type MachineSummary = CommunityMachineIdentityCache & Partial<Pick<CommunityMachineSummary, "status" | "lastSeenAt" | "availableRuntimes" | "lastRuntimeError">> & {
-  quota?: MachineBackendQuota[]
-}
+export type MachineSummary = CommunityMachineIdentityCache
+  & Partial<
+    Pick<CommunityMachineSummary, "status" | "lastSeenAt" | "availableRuntimes" | "lastRuntimeError" | "ownerSecurity">
+  >
+  & {
+    quota?: MachineBackendQuota[]
+  }
 
 export type MachineObservations = { machineCapacity?: MachineCapacitySummary; quotas: Array<{ machineId: string; quota: MachineBackendQuota[] }> }
 

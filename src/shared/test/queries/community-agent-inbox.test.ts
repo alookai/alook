@@ -1482,4 +1482,56 @@ describe("hasDeliverableUnreadForAgentScope", () => {
       sqlite.close();
     }
   });
+
+  it("classifies 5-tier relation (owner/household_bot/owner_friend/bot_friend/stranger)", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      sqlite.exec(`
+        INSERT INTO user (id, name, email, discriminator, isBot, ownerUserId) VALUES
+          ('u_owner', 'Gus', 'gus@user.test', '1813', 0, NULL),
+          ('b_self', 'Maia', 'maia@bot.test', '6751', 1, 'u_owner'),
+          ('b_sib', 'Cecilia', 'cecilia@bot.test', '7971', 1, 'u_owner'),
+          ('u_friend_a', 'Alice', 'alice@user.test', '1001', 0, NULL),
+          ('u_friend_b', 'Bob', 'bob@user.test', '1002', 0, NULL),
+          ('u_bot_friend', 'Carol', 'carol@user.test', '1004', 0, NULL),
+          ('u_pending', 'Pending', 'pend@user.test', '1003', 0, NULL),
+          ('u_stranger', 'Eve', 'eve@user.test', '9999', 0, NULL);
+        INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES
+          ('srv_rel', 'Studio', '0042', 'u_owner', '2026-09-01T00:00:00Z');
+        INSERT INTO community_channel (id, server_id, name, type, created_at) VALUES
+          ('ch_rel', 'srv_rel', 'general', 'text', '2026-09-01T00:00:00Z');
+        INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at) VALUES
+          ('fr_1', 'u_owner', 'u_friend_a', 'accepted', '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z'),
+          ('fr_2', 'u_friend_b', 'u_owner', 'accepted', '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z'),
+          ('fr_3', 'u_owner', 'u_pending', 'pending', '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z'),
+          ('fr_4', 'b_self', 'u_bot_friend', 'accepted', '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z');
+      `);
+      const rows = [
+        rawMsg({ id: "m1", channelId: "ch_rel", authorId: "u_owner", seq: 1, content: "hi" }),
+        rawMsg({ id: "m2", channelId: "ch_rel", authorId: "b_sib", seq: 2, content: "hi" }),
+        rawMsg({ id: "m3", channelId: "ch_rel", authorId: "u_friend_a", seq: 3, content: "hi" }),
+        rawMsg({ id: "m4", channelId: "ch_rel", authorId: "u_friend_b", seq: 4, content: "hi" }),
+        rawMsg({ id: "m5", channelId: "ch_rel", authorId: "u_bot_friend", seq: 5, content: "hi" }),
+        rawMsg({ id: "m6", channelId: "ch_rel", authorId: "u_pending", seq: 6, content: "hi" }),
+        rawMsg({ id: "m7", channelId: "ch_rel", authorId: "u_stranger", seq: 7, content: "hi" }),
+      ];
+      const out = await agentInbox.toAgentMessages(db, rows, "b_self", undefined, { botOwnerId: "u_owner" });
+      expect(out.map((m) => m.relation)).toEqual([
+        "owner",
+        "household_bot",
+        "owner_friend",
+        "owner_friend",
+        "bot_friend",
+        "stranger",
+        "stranger",
+      ]);
+      // Owner-only batch skips friendship queries cleanly (still classifies "owner").
+      const ownerOnly = await agentInbox.toAgentMessages(db, [rows[0]!], "b_self", undefined, {
+        botOwnerId: "u_owner",
+      });
+      expect(ownerOnly[0]?.relation).toBe("owner");
+    } finally {
+      sqlite.close();
+    }
+  });
 });

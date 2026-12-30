@@ -13,6 +13,7 @@ import {
   StrictEmailAddressSchema,
   isEmailReplyRef,
 } from "./email-trigger-contract";
+import { OwnerAuthEnvelopeSchema } from "./owner-auth-contract";
 
 export const IM_CONNECTOR_CAPABILITY = "im-connector-v1";
 
@@ -78,12 +79,17 @@ export const BotImAttachmentRefSchema = z.strictObject({
 });
 export type BotImAttachmentRef = z.infer<typeof BotImAttachmentRefSchema>;
 
+export const ImQrStartRequestSchema = z.strictObject({
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
+});
+
 export const ImQrStartCommandSchema = z.strictObject({
   type: z.literal("im:qr_start"),
   requestId: z.string().min(1).max(128),
   botId: z.string().min(1).max(128),
   triggerId: z.string().min(1).max(128),
   provider: BotDaemonImProviderSchema,
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
 });
 export type ImQrStartCommand = z.infer<typeof ImQrStartCommandSchema>;
 
@@ -92,7 +98,8 @@ export const ImConfigSyncCommandSchema = z.strictObject({
   botId: z.string().min(1).max(128),
   triggerId: z.string().min(1).max(128),
   provider: BotDaemonTriggerProviderSchema,
-  action: z.enum(["upsert", "delete"]),
+  action: z.enum(["upsert", "delete", "allow_sender", "set_enabled"]),
+  senderId: z.string().min(1).max(BOT_IM_SENDER_ID_MAX_LENGTH).optional(),
   enabled: z.boolean().optional(),
   name: z.string().min(1).max(80).optional(),
   accessPolicy: BotImAccessPolicySchema.optional(),
@@ -102,6 +109,7 @@ export const ImConfigSyncCommandSchema = z.strictObject({
   folderOrLabel: SafeEmailHeaderStringSchema.max(EMAIL_FOLDER_MAX_LENGTH).optional(),
   outboundPolicy: EmailOutboundPolicySchema.optional(),
   readScope: EmailReadScopeSchema.optional(),
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
 });
 export type ImConfigSyncCommand = z.infer<typeof ImConfigSyncCommandSchema>;
 

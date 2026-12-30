@@ -8,6 +8,7 @@ import {
   type LocalTriggerResultFrame,
   type PiiResultFrame,
 } from "@alook/shared";
+import type { OwnerAuthErrorCode } from "@alook/shared/owner-auth";
 import { clampTimeoutMs } from "../util/security.js";
 import type {
   HostControlChannel,
@@ -17,7 +18,6 @@ import type {
   AgentSessionReport,
   SessionErrorFrame,
   WebSocketLike,
-  WebSocketFactory,
   HostAgentActivity,
   HostBotAuditEventFrame,
   HostRuntimeModelsFrame,
@@ -29,32 +29,35 @@ import type {
 import { HostCommandSchema } from "./contract.js";
 import { createLogger, type Logger } from "../logger.js";
 import { WakeCoordinator, type PullObservationToken } from "../manager/wake-coordinator.js";
+import {
+  WS_CONTROL_COMMAND_CONSUMED,
+  type AgentCommandAckError,
+  type AgentCommandAckStatus,
+  type CommandListener,
+  type ControlChannelOpenInfo,
+  type ControlChannelStatus,
+  type LocalWakeBoundaryCounters,
+  type LocalWakeIngressOutcome,
+  type MachineIdentityVerificationResult,
+  type OutboundFrame,
+  type WakeDesiredListener,
+  type WakeIngressSource,
+  type WsControlChannelOpts,
+} from "./ws-control-channel-types.js";
 
-export type { WebSocketLike, WebSocketFactory } from "./contract.js";
-
-export type ControlChannelStatus = "idle" | "connecting" | "open" | "reconnecting" | "closed";
-interface ControlChannelOpenInfo {
-  readonly isInitialConnect: boolean;
-  readonly disconnectedDurationMs: number;
-}
-export type WakeIngressSource = "ws" | "local";
-export type LocalWakeIngressOutcome = "accepted" | "suppressed" | "rejected";
-export interface LocalWakeBoundaryCounters {
-  localWin: number;
-  wsWin: number;
-  localErr: number;
-}
-
-/**
- * A synchronous, channel-owned dispatch result used by a pre-router consumer
- * to claim one command. Promises never consume: the decision must be visible
- * before the dispatcher advances to the next FIFO listener.
- */
-export const WS_CONTROL_COMMAND_CONSUMED = Symbol("ws-control-command-consumed");
-type CommandListener = (
-  cmd: HostCommand,
-) => void | Promise<void> | typeof WS_CONTROL_COMMAND_CONSUMED;
-type WakeDesiredListener = (cmd: Extract<HostCommand, { type: "agent:wake" }>) => void;
+export {
+  WS_CONTROL_COMMAND_CONSUMED,
+  type AgentCommandAckError,
+  type AgentCommandAckStatus,
+  type AuthRejectedInfo,
+  type ControlChannelStatus,
+  type LocalWakeBoundaryCounters,
+  type LocalWakeIngressOutcome,
+  type WakeIngressSource,
+  type WebSocketFactory,
+  type WebSocketLike,
+  type WsControlChannelOpts,
+} from "./ws-control-channel-types.js";
 
 /** Heartbeat: how often we ping the server WebSocket. */
 const DEFAULT_PING_INTERVAL_MS = 15_000;
@@ -68,80 +71,6 @@ const DEFAULT_RECONNECT_BASE_MS = 500;
 const DEFAULT_RECONNECT_MAX_MS = 30_000;
 /** Reliable audit receipt timeout; retried forever with this bounded cadence. */
 const DEFAULT_AUDIT_ACK_RETRY_MS = 5_000;
-
-export interface AuthRejectedInfo {
-  reason?: "machine_deleted" | "auth_401_verified";
-  deletedBotIds?: string[];
-}
-
-type MachineIdentityVerificationResult = "valid" | "unauthorized" | "transient";
-
-export interface WsControlChannelOpts {
-  url: string;
-  /** Auth headers (e.g. Authorization, X-Agent-Id) — host-supplied. */
-  headers?: Record<string, string>;
-  webSocketFactory: WebSocketFactory;
-  /** Exponential-backoff reconnect schedule. */
-  reconnect?: {
-    baseMs?: number;
-    maxMs?: number;
-    maxAttempts?: number;
-  };
-  /** Heartbeat: ping every `pingIntervalMs`, declare dead after `pongTimeoutMs`. */
-  heartbeat?: { pingIntervalMs?: number; pongTimeoutMs?: number };
-  /** Receipt retry cadence for durable audit completions. */
-  auditAckRetryMs?: number;
-  /** Clears the matching local durable fact; false keeps retrying. */
-  onBotAuditEventAck?: (info: { agentId: AgentId; eventId: string }) => boolean;
-  /** Authoritative identity probe invoked after `>= 2` consecutive WS 401 upgrade rejections. */
-  verifyMachineIdentity?: () => Promise<MachineIdentityVerificationResult>;
-  /** Called on explicit `AUTH_REJECTED` frame or confirmed `verifyMachineIdentity()` 401. */
-  onAuthRejected?: (info?: AuthRejectedInfo) => void;
-  onTelemetry?: (event: { kind: "reconnect"; attempt: number; durationMs: number } | { kind: "pong_timeout" }) => void;
-  /** When true, bypass main-bot WakeCoordinator and dispatch wake directly (e.g. bound Owner DM child thread). */
-  shouldBypassWakeCoordinator?: (cmd: Extract<HostCommand, { type: "agent:wake" }>) => boolean;
-  now?: () => number;
-  /** Defaults to `createLogger({ header: "@alook/daemon:ws" })`. */
-  logger?: Logger;
-}
-
-/** Outbound (host → server) control frames. `ready` is spread flat to match `HostReadyMessageSchema`. */
-export type AgentCommandAckStatus = "ok" | "error";
-export type AgentCommandAckError = { code: string; message: string };
-
-type OutboundFrame =
-  | EmailConnectResultFrame
-  | EmailApproveSendResultFrame
-  | LocalTriggerResultFrame
-  | MachineAccountsResultFrame
-  | ({ type: "ready" } & HostReady)
-  | { type: "agent_session"; agentId: AgentId; sessionId: string; launchId: string }
-  | ({ type: "agent_activity" } & HostAgentActivity)
-  | ({ type: "machine_telemetry" } & HostMachineTelemetry)
-  | {
-      type: "agent_wake_ack";
-      agentId: AgentId;
-      launchId: string;
-      status: AgentCommandAckStatus;
-      error?: AgentCommandAckError;
-    }
-  | {
-      type: "agent_stopped_ack";
-      agentId: AgentId;
-      launchId?: string;
-      status: AgentCommandAckStatus;
-      error?: AgentCommandAckError;
-    }
-  | { type: "ping" }
-  | { type: "machine_heartbeat_ack"; nonce: string }
-  | { type: "diagnostics_ack"; reportId: string }
-  | HostBotAuditEventFrame
-  | HostRuntimeModelsFrame
-  | PiiResultFrame
-  | ImStatusFrame
-  | MachineUpdateStatusFrame
-  | MachineTunnelResFrame
-  | SessionErrorFrame;
 
 type ResyncProvider = () => {
   ready: HostReady;
@@ -159,6 +88,10 @@ export class WsControlChannel implements HostControlChannel {
 
   private commandCbs: CommandListener[] = [];
   private wakeDesiredCbs: WakeDesiredListener[] = [];
+  private ownerIngressRejectionHandler?: (
+    cmd: HostCommand,
+    rejection: { code: OwnerAuthErrorCode; error: string },
+  ) => void;
   private resyncHooks: Array<(info: ControlChannelOpenInfo) => void> = [];
   private closeHooks: Array<() => void> = [];
   private ws: WebSocketLike | null = null;
@@ -233,6 +166,12 @@ export class WsControlChannel implements HostControlChannel {
   /** Observe only wakes that advance an agent/channel desired watermark. */
   onWakeDesiredAdvance(cb: WakeDesiredListener): void {
     this.wakeDesiredCbs.push(cb);
+  }
+
+  setOwnerIngressRejectionHandler(
+    cb: (cmd: HostCommand, rejection: { code: OwnerAuthErrorCode; error: string }) => void,
+  ): void {
+    this.ownerIngressRejectionHandler = cb;
   }
 
   /**
@@ -801,9 +740,21 @@ export class WsControlChannel implements HostControlChannel {
   }
 
   private async dispatchIngressCommand(
-    cmd: HostCommand,
+    rawCmd: HostCommand,
     source: WakeIngressSource = "ws",
   ): Promise<"accepted" | "suppressed" | void> {
+    let cmd = rawCmd;
+    if (this.opts.ownerIngress) {
+      const gated = this.opts.ownerIngress.gateWsCommand(rawCmd, {
+        managedSlotUpdate: this.opts.managedSlotUpdate,
+      });
+      if (!gated.ok) {
+        this.log.warn("rejected host command at owner ingress gate", { type: rawCmd.type, code: gated.code });
+        (this.ownerIngressRejectionHandler ?? this.opts.onOwnerIngressRejected)?.(rawCmd, gated);
+        return;
+      }
+      cmd = gated.command;
+    }
     if (cmd.type === "machine:heartbeat") {
       this.sendFrame({ type: "machine_heartbeat_ack", nonce: cmd.nonce });
       return;

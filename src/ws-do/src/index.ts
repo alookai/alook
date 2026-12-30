@@ -32,6 +32,7 @@ import {
 } from "./routes/community-machine-switch"
 import { handleHealth, handleInternalReady } from "./routes/health"
 import { handleOwnerSchedule } from "./routes/owner-schedule"
+import { handleOwnerSecurity } from "./routes/owner-security"
 import { handleBatchPresence } from "./routes/presence"
 import { handleRateLimit } from "./routes/rate-limit"
 import { log, type RouterContext } from "./router-context"
@@ -151,6 +152,8 @@ export default {
     response = await handleMachineForceClose(context)
     if (response) return response
     response = await handleOwnerSchedule(context)
+    if (response) return response
+    response = await handleOwnerSecurity(context)
     if (response) return response
 
     return handleUpgrade(context)

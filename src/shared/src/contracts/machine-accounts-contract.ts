@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ProviderQuotaObservationSchema } from "../models/provider-telemetry";
+import { OwnerAuthEnvelopeSchema } from "./owner-auth-contract";
 
 export const MACHINE_ACCOUNTS_CAPABILITY = "accounts-v1";
 export const MACHINE_ACCOUNTS_REACTIVE_CAPABILITY = "accounts-v1-reactive";
@@ -93,6 +94,7 @@ export const MachineAccountsOperationSchema = z.discriminatedUnion("type", [
 export const MachineAccountsRequestSchema = z.strictObject({
   requestId: requestIdSchema,
   operation: MachineAccountsOperationSchema,
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
 });
 export const MachineAccountsManageCommandSchema = MachineAccountsRequestSchema.extend({
   type: z.literal("accounts:manage"),

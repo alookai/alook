@@ -1,0 +1,679 @@
+import * as crypto from "node:crypto";
+import { describe, expect, it } from "vitest";
+import {
+  BotCreationDecisionSchema,
+  CommunityAgentSendRequestSchema,
+  CommunityBotActivationRequestSchema,
+  CommunityBotCreateRequestSchema,
+  DiagnosticCollectCommandSchema,
+  EmailApproveSendCommandSchema,
+  EmailConnectCommandSchema,
+  HostReadyMessageSchema,
+  ImConfigSyncCommandSchema,
+  ImQrStartCommandSchema,
+  LocalClonesTeardownRemoteCommandSchema,
+  LocalTriggerCommandSchema,
+  LocalTriggerRequestSchema,
+  MachineAccountsManageCommandSchema,
+  MachineUpdateRuntimeCommandSchema,
+  PiiCommandSchema,
+  PiiRequestSchema,
+  stripUntrustedRuntimeConfigOverrides,
+} from "../src/index";
+import { HostCommandSchema } from "../src/community/cli-contract";
+import {
+  OWNER_ALL_DELEGATABLE_SCOPES,
+  OWNER_AUTH_CAPABILITY_HEADER,
+  OWNER_AUTH_CERT_DOMAIN,
+  OWNER_AUTH_CLOCK_SKEW_MS,
+  OWNER_AUTH_CTRL_DOMAIN,
+  OWNER_AUTH_EPHEMERAL_MAX_TTL_MS,
+  OWNER_AUTH_MSG_DOMAIN,
+  OWNER_AUTH_RENEW_DOMAIN,
+  OWNER_AUTH_REVOKE_DOMAIN,
+  OWNER_AUTH_SCOPES,
+  OWNER_DEVICE_CERT_MAX_TTL_MS,
+  OWNER_DEVICE_MAX_LIFETIME_MS,
+  OWNER_DEVICE_WS_TYPES,
+  OWNER_MESSAGE_AUTH_EMBED_KIND,
+  OWNER_MSG_SIG_CAPABILITY,
+  OWNER_PAIR_CONFIRM_A_DOMAIN,
+  OWNER_PAIR_CONFIRM_B_DOMAIN,
+  OWNER_REVOCATION_MAX_TTL_MS,
+  OWNER_SIG_ENFORCED_CAPABILITY,
+  OWNER_SIG_VERIFY_CAPABILITY,
+  OWNER_UNVERIFIED_TAG,
+  OptionalOwnerAuthBodySchema,
+  OwnerAuthEnvelopeSchema,
+  OwnerDeviceCertSchema,
+  OwnerDeviceWsFrameSchema,
+  OwnerMessageAuthEmbedSchema,
+  OwnerRevocationListHostCommandSchema,
+  OwnerRevocationListSchema,
+  OwnerSecurityInventoryPutSchema,
+  OwnerSecurityInventorySchema,
+  base64UrlToBytes,
+  buildOwnerSigningInput,
+  buildSpake2PairingContext,
+  bytesToBase64Url,
+  canonicalizeOwnerAuthJson,
+  computeOwnerKeyId,
+  computeOwnerPayloadHash,
+  computePairingConfirmA,
+  computePairingConfirmB,
+  computeSha256Hex,
+  constantTimeEqualBytes,
+  deriveSpake2PasswordScalar,
+  extractMachineOwnerSecurity,
+  findRawOwnerMessageAuthEmbed,
+  isBotMessageCertScopes,
+  isScopeAllowedByCert,
+  normalizeOwnerSignedPayload,
+  spake2FinishB,
+  validateOwnerCertStructure,
+  verifyEd25519Signature,
+  verifyOwnerControlEnvelope,
+  verifyOwnerRevocationListSignature,
+} from "../src/contracts/owner-auth-contract";
+import { toAgentMessages } from "../src/db/queries/community/agent-inbox";
+import { BotIdConflictError, createBot } from "../src/db/queries/community/bot";
+
+const PUB = "A".repeat(43);
+const SIG = "B".repeat(86);
+const KID = "C".repeat(22);
+const NONCE = "D".repeat(24);
+const HASH = "a".repeat(64);
+const NOW = 1_700_000_000_000;
+
+function makeCert(overrides: Record<string, unknown> = {}) {
+  return {
+    v: 1 as const,
+    ownerUserId: "usr_1",
+    deviceKeyId: KID,
+    devicePubKey: PUB,
+    deviceLabel: "iPhone",
+    allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+    issuedAt: NOW,
+    expiresAt: NOW + OWNER_DEVICE_CERT_MAX_TTL_MS,
+    enrolledAt: NOW,
+    maxLifetimeExp: NOW + OWNER_DEVICE_MAX_LIFETIME_MS,
+    issuerKeyId: "E".repeat(22),
+    issuerSig: SIG,
+    ...overrides,
+  };
+}
+
+function makeEnv(overrides: Record<string, unknown> = {}) {
+  return {
+    v: 1 as const,
+    alg: "ed25519" as const,
+    keyId: KID,
+    pubKey: PUB,
+    ownerUserId: "usr_1",
+    machineId: "cm_1",
+    scope: "pii:manage" as const,
+    nonce: NONCE,
+    iat: NOW,
+    exp: NOW + 60_000,
+    payloadHash: HASH,
+    sig: SIG,
+    ...overrides,
+  };
+}
+
+describe("owner-auth-contract V2", () => {
+  it("locks capabilities, 7 distinct domains, limits, scopes, and unified tag", () => {
+    expect(OWNER_SIG_VERIFY_CAPABILITY).toBe("owner-sig-v1");
+    expect(OWNER_SIG_ENFORCED_CAPABILITY).toBe("owner-sig-enforced-v1");
+    expect(OWNER_MSG_SIG_CAPABILITY).toBe("owner-msg-sig-v1");
+    expect(OWNER_AUTH_CAPABILITY_HEADER).toBe("x-alook-owner-auth-v1");
+    expect(OWNER_UNVERIFIED_TAG).toBe("[UNVERIFIED]");
+    const domains = [
+      OWNER_AUTH_CTRL_DOMAIN,
+      OWNER_AUTH_CERT_DOMAIN,
+      OWNER_AUTH_REVOKE_DOMAIN,
+      OWNER_AUTH_MSG_DOMAIN,
+      OWNER_AUTH_RENEW_DOMAIN,
+      OWNER_PAIR_CONFIRM_B_DOMAIN,
+      OWNER_PAIR_CONFIRM_A_DOMAIN,
+    ];
+    expect(new Set(domains).size).toBe(7);
+    for (const d of domains) expect(d.endsWith("\n")).toBe(true);
+    expect(OWNER_AUTH_EPHEMERAL_MAX_TTL_MS).toBe(120_000);
+    expect(OWNER_AUTH_CLOCK_SKEW_MS).toBe(30_000);
+    expect(OWNER_DEVICE_CERT_MAX_TTL_MS).toBe(14 * 86_400_000);
+    expect(OWNER_DEVICE_MAX_LIFETIME_MS).toBe(90 * 86_400_000);
+    expect(OWNER_REVOCATION_MAX_TTL_MS).toBe(7 * 86_400_000);
+    expect(OWNER_AUTH_SCOPES).toEqual(
+      expect.arrayContaining(["bot:delete", "diagnostics:collect", "machine:delete", "machine:update", "bot:message"]),
+    );
+    expect(OWNER_AUTH_SCOPES).not.toContain("remote:policy");
+    expect(OWNER_AUTH_SCOPES).not.toContain("owner:policy");
+    expect(isScopeAllowedByCert(OWNER_ALL_DELEGATABLE_SCOPES, "pii:manage")).toBe(true);
+    expect(isScopeAllowedByCert(OWNER_ALL_DELEGATABLE_SCOPES, "owner:rebind")).toBe(false);
+    expect(isScopeAllowedByCert(OWNER_ALL_DELEGATABLE_SCOPES, "owner:inventory")).toBe(false);
+    expect(isScopeAllowedByCert(["message:send"], "pii:manage")).toBe(false);
+  });
+
+  it("canonicalizes JSON deterministically and rejects unsafe numbers, cycles, and deep nesting", () => {
+    const a = { z: 1, a: { d: true, b: [3, { y: "hi", x: null }, undefined] }, m: "ok", skip: undefined };
+    const b = { m: "ok", a: { b: [3, { x: null, y: "hi" }, undefined], d: true }, z: 1 };
+    expect(canonicalizeOwnerAuthJson(a)).toBe(canonicalizeOwnerAuthJson(b));
+    expect(canonicalizeOwnerAuthJson(-0)).toBe("0");
+
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 1.5, 2 ** 53]) {
+      expect(() => canonicalizeOwnerAuthJson({ n: bad })).toThrow("OWNER_AUTH_CANONICAL_UNSAFE_NUMBER");
+    }
+    const cycle: Record<string, unknown> = {};
+    cycle.self = cycle;
+    expect(() => canonicalizeOwnerAuthJson(cycle)).toThrow("OWNER_AUTH_CANONICAL_CYCLE");
+    let deep: unknown = { leaf: 1 };
+    for (let i = 0; i < 40; i += 1) deep = { nested: deep };
+    expect(() => canonicalizeOwnerAuthJson(deep)).toThrow("OWNER_AUTH_CANONICAL_DEPTH_EXCEEDED");
+  });
+
+  it("validates unified envelope, 90d cert, 48h revocation list, and RFC 9382 SPAKE2-P256 pairing", async () => {
+    const cert = makeCert();
+    expect(OwnerDeviceCertSchema.safeParse(cert).success).toBe(true);
+    expect(OwnerDeviceCertSchema.safeParse({ ...cert, allowedScopes: ["owner:rebind"] }).success).toBe(false);
+    expect(OwnerDeviceCertSchema.safeParse({ ...cert, enrolledAt: undefined }).success).toBe(false);
+
+    const revList = {
+      v: 1 as const,
+      ownerUserId: "usr_1",
+      rev: 1,
+      revokedKeyIds: [KID],
+      issuedAt: NOW,
+      expiresAt: NOW + 48 * 3_600_000,
+      issuerKeyId: KID,
+      issuerSig: SIG,
+    };
+    expect(OwnerRevocationListSchema.safeParse(revList).success).toBe(true);
+    expect(OwnerRevocationListSchema.safeParse({ ...revList, expiresAt: undefined }).success).toBe(false);
+    const { issuerSig: _rs, ...unsignedRev } = revList;
+    const { issuerSig: _cs, ...unsignedCert } = cert;
+    expect(buildOwnerSigningInput(OWNER_AUTH_REVOKE_DOMAIN, unsignedRev).startsWith(OWNER_AUTH_REVOKE_DOMAIN))
+      .toBe(true);
+    expect(buildOwnerSigningInput(OWNER_AUTH_CERT_DOMAIN, unsignedCert).startsWith(OWNER_AUTH_CERT_DOMAIN))
+      .toBe(true);
+    expect(OwnerSecurityInventoryPutSchema.safeParse({
+      primaryDeviceLabel: "Mac", trustedDevices: [], revocationList: revList,
+    }).success).toBe(true);
+
+    // Unified envelope covers both control (alook-owner-ctrl-v1) and message:send (alook-owner-msg-v1)
+    const ctrlEnv = makeEnv({ cert, minRevocationRev: 2 });
+    expect(OwnerAuthEnvelopeSchema.safeParse(ctrlEnv).success).toBe(true);
+    expect(buildOwnerSigningInput(OWNER_AUTH_CTRL_DOMAIN, {
+      v: 1, keyId: KID, ownerUserId: "usr_1", machineId: "cm_1", scope: "pii:manage",
+      nonce: NONCE, iat: NOW, exp: NOW + 60_000, payloadHash: HASH, minRevocationRev: 2,
+    }).startsWith(OWNER_AUTH_CTRL_DOMAIN)).toBe(true);
+    const msgEnv = {
+      v: 1 as const,
+      keyId: KID,
+      ownerUserId: "usr_1",
+      scope: "message:send" as const,
+      iat: NOW,
+      nonce: NONCE,
+      payloadHash: HASH,
+      sig: SIG,
+    };
+    expect(OwnerAuthEnvelopeSchema.safeParse(msgEnv).success).toBe(true);
+    expect(buildOwnerSigningInput(OWNER_AUTH_MSG_DOMAIN, {
+      v: 1, ownerUserId: "usr_1", scope: "message:send", keyId: KID, iat: NOW, nonce: NONCE, payloadHash: HASH,
+    }).startsWith(OWNER_AUTH_MSG_DOMAIN)).toBe(true);
+    expect(buildOwnerSigningInput(OWNER_AUTH_RENEW_DOMAIN, {
+      v: 1, ownerUserId: "usr_1", deviceKeyId: KID, iat: NOW, nonce: NONCE,
+    }).startsWith(OWNER_AUTH_RENEW_DOMAIN)).toBe(true);
+
+    // RFC 9382 Appendix B/C exact SPAKE2-P256-SHA256-HKDF-HMAC test vector (Party B prod + exact Party A vector)
+    const fromHex = (hex: string) => Uint8Array.from(Buffer.from(hex, "hex"));
+    const toHex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex");
+    const rfcW = fromHex("2ee57912099d31560b3a44b1184b9b4866e904c49d12ac5042c97dca461b1a5f");
+    const rfcPA = fromHex(
+      "04a56fa807caaa53a4d28dbb9853b9815c61a411118a6fe516a8798434751470f9"
+      + "010153ac33d0d5f2047ffdb1a3e42c9b4e6be662766e1eeb4116988ede5f912c",
+    );
+    const rfcY = fromHex("dcb60106f276b02606d8ef0a328c02e4b629f84f89786af5befb0bc75b6e66be");
+    const idServer = new TextEncoder().encode("server");
+    const idClient = new TextEncoder().encode("client");
+    const rfcB = await spake2FinishB({ w: rfcW, pA: rfcPA, idA: idServer, idB: idClient, y: rfcY });
+    expect(toHex(rfcB.pB)).toBe(
+      "0406557e482bd03097ad0cbaa5df82115460d951e3451962f1eaf4367a420676d0"
+      + "9857ccbc522686c83d1852abfa8ed6e4a1155cf8f1543ceca528afb591a1e0b7",
+    );
+    expect(toHex(rfcB.KcA)).toBe("00c12546835755c86d8c0db7851ae86f");
+    expect(toHex(rfcB.KcB)).toBe("a9fa3406c3b781b93d804485430ca27a");
+    expect(constantTimeEqualBytes(rfcB.KcA, fromHex("00c12546835755c86d8c0db7851ae86f"))).toBe(true);
+
+    // Alook 6-digit Apple 2FA SPAKE2 pairing: deterministic match, wrong code mismatch, off-curve rejection
+    const pairCtx = buildSpake2PairingContext({ ownerUserId: "usr_1", rootKeyId: KID, requestId: "req_1" });
+    const wGood = await deriveSpake2PasswordScalar("482917", "req_1", "usr_1");
+    const wBad = await deriveSpake2PasswordScalar("482918", "req_1", "usr_1");
+    const resB1 = await spake2FinishB({ w: wGood, pA: rfcPA, ...pairCtx, y: rfcY });
+    const resB2 = await spake2FinishB({ w: wGood, pA: rfcPA, ...pairCtx, y: rfcY });
+    const wrongB = await spake2FinishB({ w: wBad, pA: rfcPA, ...pairCtx, y: rfcY });
+    const tagB1 = await computePairingConfirmB(resB1.KcB, {
+      requestId: "req_1", devicePubKey: PUB, deviceLabel: "iPhone",
+    });
+    const tagB2 = await computePairingConfirmB(resB2.KcB, {
+      requestId: "req_1", devicePubKey: PUB, deviceLabel: "iPhone",
+    });
+    const wrongTagB = await computePairingConfirmB(wrongB.KcB, {
+      requestId: "req_1", devicePubKey: PUB, deviceLabel: "iPhone",
+    });
+    expect(tagB1).toBe(tagB2);
+    expect(wrongTagB).not.toBe(tagB1);
+    const tagA1 = await computePairingConfirmA(resB1.KcA, {
+      requestId: "req_1", devicePubKey: PUB, rootKeyId: KID,
+    });
+    const tagA2 = await computePairingConfirmA(resB2.KcA, {
+      requestId: "req_1", devicePubKey: PUB, rootKeyId: KID,
+    });
+    expect(tagA1).toBe(tagA2);
+    const offCurve = new Uint8Array(65);
+    offCurve[0] = 0x04;
+    offCurve[64] = 1;
+    await expect(spake2FinishB({ w: wGood, pA: offCurve, ...pairCtx })).rejects.toThrow("SPAKE2_POINT_NOT_ON_CURVE");
+
+    expect(validateOwnerCertStructure(cert, { ownerUserId: "usr_1", keyId: KID, scope: "pii:manage" }, NOW))
+      .toEqual({ ok: true });
+    expect(validateOwnerCertStructure(cert, { ownerUserId: "usr_1", keyId: KID, scope: "owner:rebind" }, NOW).ok)
+      .toBe(false);
+
+    expect(OWNER_DEVICE_WS_TYPES).toContain("owner_device:submit");
+    expect(OwnerDeviceWsFrameSchema.safeParse({
+      type: "owner_device:request",
+      requestId: "req_1",
+      kind: "pair",
+      deviceLabel: "iPhone",
+      requestedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+    }).success).toBe(true);
+    expect(OwnerDeviceWsFrameSchema.safeParse({
+      type: "owner_device:challenge",
+      requestId: "req_1",
+      ownerRootPubKey: PUB,
+      rootKeyId: KID,
+      pakeA: bytesToBase64Url(rfcPA),
+    }).success).toBe(true);
+    expect(OwnerDeviceWsFrameSchema.safeParse({
+      type: "owner_device:submit",
+      requestId: "req_1",
+      devicePubKey: PUB,
+      deviceKeyId: KID,
+      deviceLabel: "iPhone",
+      pakeB: bytesToBase64Url(resB1.pB),
+      confirmB: tagB1,
+    }).success).toBe(true);
+    expect(OwnerDeviceWsFrameSchema.safeParse({
+      type: "owner_device:reject",
+      requestId: "req_1",
+      reason: "wrong_code",
+      attemptsLeft: 2,
+    }).success).toBe(true);
+
+    // verifyOwnerControlEnvelope: non-revoked paired device works even after unrelated revocation (P1-1)
+    const rootKp = crypto.generateKeyPairSync("ed25519");
+    const rootRawPub = (rootKp.publicKey.export({ format: "der", type: "spki" }) as Buffer).subarray(12);
+    const rootPubB64 = bytesToBase64Url(rootRawPub);
+    const rootKeyId = await computeOwnerKeyId(rootRawPub);
+    const devKp = crypto.generateKeyPairSync("ed25519");
+    const devRawPub = (devKp.publicKey.export({ format: "der", type: "spki" }) as Buffer).subarray(12);
+    const devPubB64 = bytesToBase64Url(devRawPub);
+    const devKeyId = await computeOwnerKeyId(devRawPub);
+    const unsignedDevCert = {
+      v: 1 as const, ownerUserId: "usr_1", deviceKeyId: devKeyId, devicePubKey: devPubB64,
+      deviceLabel: "Phone A", allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+      issuedAt: NOW, expiresAt: NOW + OWNER_DEVICE_CERT_MAX_TTL_MS,
+      enrolledAt: NOW, maxLifetimeExp: NOW + OWNER_DEVICE_MAX_LIFETIME_MS, issuerKeyId: rootKeyId,
+    };
+    const devCert = {
+      ...unsignedDevCert,
+      issuerSig: crypto.sign(
+        null, Buffer.from(buildOwnerSigningInput(OWNER_AUTH_CERT_DOMAIN, unsignedDevCert), "utf8"), rootKp.privateKey,
+      ).toString("base64url"),
+    };
+    const delPayload = { type: "machine:delete" as const, machineId: "cm_1" };
+    const delHash = await computeOwnerPayloadHash(delPayload);
+    const unsignedDelEnv = {
+      v: 1 as const, keyId: devKeyId, ownerUserId: "usr_1", machineId: "cm_1",
+      scope: "machine:delete" as const, nonce: NONCE, iat: NOW, exp: NOW + 60_000, payloadHash: delHash,
+    };
+    const delEnv = {
+      ...unsignedDelEnv, cert: devCert,
+      sig: crypto.sign(
+        null, Buffer.from(buildOwnerSigningInput(OWNER_AUTH_CTRL_DOMAIN, unsignedDelEnv), "utf8"), devKp.privateKey,
+      ).toString("base64url"),
+    };
+    expect(await verifyOwnerControlEnvelope({
+      ownerAuth: delEnv, expectedRootPubKey: rootPubB64, expectedRootKeyId: rootKeyId,
+      expectedOwnerUserId: "usr_1", expectedScope: "machine:delete", expectedMachineId: "cm_1",
+      expectedPayload: delPayload, revokedKeyIds: ["Z".repeat(22)], currentRevocationRev: 5, nowMs: NOW,
+    })).toBe(true);
+    expect(await verifyOwnerControlEnvelope({
+      ownerAuth: delEnv, expectedRootPubKey: rootPubB64, expectedRootKeyId: rootKeyId,
+      expectedOwnerUserId: "usr_1", expectedScope: "machine:delete", expectedMachineId: "cm_1",
+      expectedPayload: delPayload, revokedKeyIds: [devKeyId], currentRevocationRev: 5, nowMs: NOW,
+    })).toBe(false);
+  });
+
+  it("verifies crypto helpers, Ed25519 signatures, strict schemas, and 20-entry bot-creation cap", async () => {
+    const hash = await computeOwnerPayloadHash({ b: 2, a: 1 });
+    expect(hash).toBe(crypto.createHash("sha256").update('{"a":1,"b":2}', "utf8").digest("hex"));
+    const kp = crypto.generateKeyPairSync("ed25519");
+    const rawPub = (kp.publicKey.export({ format: "der", type: "spki" }) as Buffer).subarray(12);
+    const pubB64 = bytesToBase64Url(rawPub);
+    expect(base64UrlToBytes(pubB64)?.byteLength).toBe(32);
+    expect(await computeOwnerKeyId(rawPub)).toBe(
+      crypto.createHash("sha256").update(rawPub).digest().subarray(0, 16).toString("base64url"),
+    );
+    const sigB64 = crypto.sign(null, Buffer.from("hello", "utf8"), kp.privateKey).toString("base64url");
+    expect(await verifyEd25519Signature(pubB64, "hello", sigB64)).toBe(true);
+    expect(await verifyEd25519Signature(pubB64, "tampered", sigB64)).toBe(false);
+    const kpKeyId = await computeOwnerKeyId(rawPub);
+    const okRevUnsigned = {
+      v: 1 as const, ownerUserId: "usr_1", rev: 1, revokedKeyIds: [],
+      issuedAt: NOW, expiresAt: NOW + OWNER_REVOCATION_MAX_TTL_MS, issuerKeyId: kpKeyId,
+    };
+    const okRevSig = crypto.sign(
+      null,
+      Buffer.from(buildOwnerSigningInput(OWNER_AUTH_REVOKE_DOMAIN, okRevUnsigned), "utf8"),
+      kp.privateKey,
+    ).toString("base64url");
+    expect(await verifyOwnerRevocationListSignature({ ...okRevUnsigned, issuerSig: okRevSig }, pubB64, "usr_1"))
+      .toBe(true);
+    const overRevUnsigned = { ...okRevUnsigned, expiresAt: NOW + OWNER_REVOCATION_MAX_TTL_MS + 1 };
+    const overRevSig = crypto.sign(
+      null,
+      Buffer.from(buildOwnerSigningInput(OWNER_AUTH_REVOKE_DOMAIN, overRevUnsigned), "utf8"),
+      kp.privateKey,
+    ).toString("base64url");
+    expect(await verifyOwnerRevocationListSignature({ ...overRevUnsigned, issuerSig: overRevSig }, pubB64, "usr_1"))
+      .toBe(false);
+
+    const ownerAuth = makeEnv();
+    const cases: ReadonlyArray<readonly [{ safeParse: (v: unknown) => { success: boolean } }, unknown]> = [
+      [PiiRequestSchema, { requestId: "r1", operation: { action: "list" }, ownerAuth }],
+      [PiiCommandSchema, {
+        type: "pii:manage", botId: "b1", requestId: "r1",
+        operation: { action: "remove", pluginId: "p1", expectedRevision: 1 }, ownerAuth,
+      }],
+      [MachineAccountsManageCommandSchema, {
+        type: "accounts:manage", requestId: "r2", operation: { type: "list" }, ownerAuth,
+      }],
+      [ImConfigSyncCommandSchema, {
+        type: "im:config_sync", botId: "b1", triggerId: "t1", provider: "wechat",
+        action: "allow_sender", senderId: "alice", ownerAuth,
+      }],
+      [ImQrStartCommandSchema, {
+        type: "im:qr_start", requestId: "r3", botId: "b1", triggerId: "t1", provider: "wechat", ownerAuth,
+      }],
+      [EmailConnectCommandSchema, {
+        type: "email:connect", requestId: "r4", botId: "b1", triggerId: "t2", provider: "gmail",
+        accountEmail: "o@example.com", appPassword: "abcdefghijklmnop", ownerAuth,
+      }],
+      [EmailApproveSendCommandSchema, {
+        type: "email:approve_send", requestId: "r5", botId: "b1", approvalId: "a1",
+        decision: "approve", digest: HASH, ownerAuth,
+      }],
+      [LocalClonesTeardownRemoteCommandSchema, { type: "local_clones:teardown_remote", agentId: "b1", ownerAuth }],
+      [LocalTriggerRequestSchema, {
+        operation: { action: "runNow", triggerId: "lt_abcdef" },
+        ownerAuth: makeEnv({ scope: "local_triggers:manage" }),
+      }],
+      [LocalTriggerCommandSchema, {
+        type: "local_triggers:manage", botId: "b1", requestId: "r6",
+        operation: { action: "delete", triggerId: "lt_abcdef" },
+        ownerAuth: makeEnv({ scope: "local_triggers:manage" }),
+      }],
+      [DiagnosticCollectCommandSchema, {
+        type: "diagnostics:collect", reportId: "dbr_1", agentId: "b1", fromMs: 0, deadlineAt: 87_000_000,
+        clientNonce: NONCE, ownerAuth: makeEnv({ scope: "diagnostics:collect" }),
+      }],
+      [HostCommandSchema, { type: "bot:added", botId: "b1", name: "Maia", ownerAuth }],
+      [HostCommandSchema, { type: "bot:updated", botId: "b1", name: "Maia", ownerAuth }],
+      [HostCommandSchema, {
+        type: "bot:removed", botId: "b1", reason: "deleted", ownerAuth: makeEnv({ scope: "bot:delete" }),
+      }],
+      [HostCommandSchema, { type: "machine:update", ownerAuth: makeEnv({ scope: "machine:update" }) }],
+      [OptionalOwnerAuthBodySchema, { ownerAuth, remoteTeardownOwnerAuth: ownerAuth }],
+      [CommunityBotActivationRequestSchema, { active: false, ownerAuth, remoteTeardownOwnerAuth: ownerAuth }],
+      [CommunityBotCreateRequestSchema, {
+        name: "Maia", machineId: "cm_1", runtime: "codex-cli", botId: "bot_1234567890abcdef", ownerAuth,
+      }],
+      [OwnerSecurityInventorySchema, {
+        primaryDeviceLabel: "Mac", rootKeyId: KID, revocationRev: 1, trustedDevices: [], ownerAuth,
+      }],
+      [OwnerRevocationListHostCommandSchema, {
+        type: "owner:revocation_list",
+        revocationList: {
+          v: 1, ownerUserId: "usr_1", rev: 1, revokedKeyIds: [],
+          issuedAt: NOW, expiresAt: NOW + 1000, issuerKeyId: KID, issuerSig: SIG,
+        },
+      }],
+    ];
+    for (const [schema, sample] of cases) {
+      expect(schema.safeParse(sample).success).toBe(true);
+    }
+
+    const twenty = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`bot_${i}`, ownerAuth]));
+    expect(BotCreationDecisionSchema.safeParse({ decision: "approve", ownerAuthByBotId: twenty }).success).toBe(true);
+    const twentyOne = { ...twenty, bot_20: ownerAuth };
+    expect(BotCreationDecisionSchema.safeParse({ decision: "approve", ownerAuthByBotId: twentyOne }).success)
+      .toBe(false);
+    expect(HostReadyMessageSchema.safeParse({
+      type: "ready",
+      runtimeReport: [],
+      capabilities: Array.from({ length: 24 }, (_, i) => `cap-${i}`),
+    }).success).toBe(true);
+
+    expect(extractMachineOwnerSecurity(JSON.stringify({
+      ownerSecurity: { ownerSig: true, ownerSigEnforced: true, ownerMsgSig: true, ownerMsgEnforced: false },
+    }))).toEqual({ ownerSig: true, ownerSigEnforced: true, ownerMsgSig: true });
+    expect(extractMachineOwnerSecurity(null)).toBeUndefined();
+  });
+
+  it("projects capability-gated message-plane embeds and enforces single-attempt BotIdConflictError", async () => {
+    const normalized = normalizeOwnerSignedPayload({
+      type: "message:send",
+      conversationRef: "/.dm/gus#1813",
+      senderUserId: "usr_1",
+      clientMsgId: "cm_1",
+      textHash: await computeSha256Hex("hello"),
+      attachmentIds: ["att_2", "att_1"],
+      replyToRef: null,
+      dmRecipientHandle: " @TargetBot#1111 ",
+    });
+    expect(normalized.attachmentIds).toEqual(["att_1", "att_2"]);
+    expect(normalized.dmRecipientHandle).toBe("targetbot#1111");
+    expect("dmRecipientHandle" in normalizeOwnerSignedPayload({
+      type: "message:forward",
+      conversationRef: "/srv#1/gen",
+      senderUserId: "usr_1",
+      clientMsgId: "cm_2",
+      commentHash: HASH,
+      sourceMessageIds: ["m1"],
+      dmRecipientHandle: "   ",
+    })).toBe(false);
+
+    const embed = {
+      kind: OWNER_MESSAGE_AUTH_EMBED_KIND,
+      v: 1 as const,
+      clientMsgId: "cm_1",
+      envelope: {
+        v: 1 as const,
+        keyId: KID,
+        ownerUserId: "usr_1",
+        scope: "message:send" as const,
+        iat: NOW,
+        nonce: NONCE,
+        payloadHash: HASH,
+        sig: SIG,
+      },
+    };
+    expect(OwnerMessageAuthEmbedSchema.safeParse(embed).success).toBe(true);
+    expect(findRawOwnerMessageAuthEmbed([{ kind: "other" }, embed])).toEqual(embed);
+
+    // Without includeOwnerAuth (N daemon): zero _ownerAuth / _authorId emitted.
+    const sameHouseEmbed = { ...embed, envelope: { ...embed.envelope, ownerUserId: "usr_owner_1" } };
+    const sampleRows = [
+      {
+        id: "msg_1", seq: 1, channelId: "ch_1", authorId: "usr_owner_1",
+        content: "hello", type: "text", embeds: JSON.stringify([sameHouseEmbed]), replyToId: null,
+        createdAt: "2026-12-30T00:00:00.000Z",
+      },
+      {
+        id: "msg_sib", seq: 2, channelId: "ch_1", authorId: "bot_sib_1",
+        content: "sib hi", type: "text", embeds: null, replyToId: null,
+        createdAt: "2026-12-30T00:00:01.000Z",
+      },
+    ];
+    const sharedOpts = {
+      botOwnerId: "usr_owner_1",
+      prefetchedScopeRefs: new Map([["ch_1", { ref: "/.dm/gus#1813", isForum: false, isThread: false, isDm: true }]]),
+      prefetchedUsers: new Map([
+        ["usr_owner_1", { id: "usr_owner_1", name: "gus", discriminator: "1813", isBot: false, ownerUserId: null }],
+        [
+          "bot_sib_1",
+          { id: "bot_sib_1", name: "Sib", discriminator: "2222", isBot: true, ownerUserId: "usr_owner_1" },
+        ],
+      ]),
+    };
+    const legacyDaemonMsgs = await toAgentMessages({} as never, sampleRows, "bot_1", undefined, sharedOpts);
+    expect(legacyDaemonMsgs[0]?._ownerAuth).toBeUndefined();
+    expect(legacyDaemonMsgs[0]?._authorId).toBeUndefined();
+    expect(legacyDaemonMsgs[0]?.relation).toBe("owner");
+    expect(legacyDaemonMsgs[1]?.relation).toBe("household_bot");
+
+    // With includeOwnerAuth: true (N+1 daemon): emits _ownerAuth and _authorId, 0 friend D1 queries.
+    const gatedMsgs = await toAgentMessages(
+      {} as never, sampleRows, "bot_1", undefined, { ...sharedOpts, includeOwnerAuth: true },
+    );
+    expect(gatedMsgs[0]?._ownerAuth).toEqual(sameHouseEmbed);
+    expect(gatedMsgs[0]?._authorId).toBe("usr_owner_1");
+    expect(gatedMsgs[1]?._authorId).toBe("bot_sib_1");
+    expect(gatedMsgs[1]?._ownerAuth).toBeUndefined();
+
+    // Foreign household embed is NEVER projected even with includeOwnerAuth: true.
+    const emptyFriendDb = {
+      select: () => ({ from: () => ({ innerJoin: async () => [], where: async () => [] }) }),
+    };
+    const foreignMsgs = await toAgentMessages(
+      emptyFriendDb as never,
+      [{
+        id: "msg_2", seq: 3, channelId: "ch_1", authorId: "usr_foreign_1",
+        content: "foreign signed", type: "text", embeds: JSON.stringify([embed]), replyToId: null,
+        createdAt: "2026-12-30T00:00:02.000Z",
+      }],
+      "bot_1",
+      undefined,
+      {
+        botOwnerId: "usr_owner_1",
+        includeOwnerAuth: true,
+        prefetchedScopeRefs: new Map([["ch_1", { ref: "/srv#1/gen", isForum: false, isThread: false, isDm: false }]]),
+        prefetchedUsers: new Map([
+          [
+            "usr_foreign_1",
+            { id: "usr_foreign_1", name: "bob", discriminator: "2222", isBot: false, ownerUserId: null },
+          ],
+        ]),
+      },
+    );
+    expect(foreignMsgs[0]?._ownerAuth).toBeUndefined();
+    expect(foreignMsgs[0]?._authorId).toBe("usr_foreign_1");
+    expect(foreignMsgs[0]?.relation).toBe("stranger");
+
+    let batchCalls = 0;
+    const fakeDb = {
+      insert: () => ({ values: () => ({ onConflictDoUpdate: () => ({}) }) }),
+      batch: async () => {
+        batchCalls += 1;
+        throw new Error("UNIQUE constraint failed: user.id");
+      },
+    };
+    await expect(createBot(fakeDb as never, {
+      botId: "bot_1234567890abcdef", ownerId: "usr_owner_1", name: "Maia", machineId: "cm_1", runtime: "codex-cli",
+    })).rejects.toBeInstanceOf(BotIdConflictError);
+    expect(batchCalls).toBe(1);
+  });
+
+  it("enforces bot:message scope hard-isolation and strips remote agentName/Handle", async () => {
+    expect(isBotMessageCertScopes(["bot:message"])).toBe(true);
+    expect(isBotMessageCertScopes("all_delegatable")).toBe(false);
+    expect(isScopeAllowedByCert(["bot:message"], "bot:message")).toBe(true);
+    expect(isScopeAllowedByCert(["bot:message"], "message:send")).toBe(false);
+    expect(isScopeAllowedByCert(["bot:message"], "pii:manage")).toBe(false);
+    expect(isScopeAllowedByCert("all_delegatable", "bot:message")).toBe(false);
+    expect(isScopeAllowedByCert(["message:send"], "bot:message")).toBe(false);
+
+    const botCert = {
+      v: 1 as const,
+      ownerUserId: "usr_1",
+      deviceKeyId: KID,
+      devicePubKey: PUB,
+      deviceLabel: "vps-1",
+      allowedScopes: ["bot:message"] as ["bot:message"],
+      issuedAt: NOW,
+      expiresAt: NOW + OWNER_DEVICE_CERT_MAX_TTL_MS,
+      enrolledAt: NOW,
+      maxLifetimeExp: NOW + OWNER_DEVICE_MAX_LIFETIME_MS,
+      issuerKeyId: KID,
+      issuerSig: SIG,
+    };
+    expect(OwnerDeviceCertSchema.safeParse(botCert).success).toBe(true);
+    expect(OwnerDeviceCertSchema.safeParse({ ...botCert, allowedScopes: ["bot:message", "pii:manage"] }).success)
+      .toBe(false);
+
+    const normBot = normalizeOwnerSignedPayload({
+      type: "bot:message",
+      conversationRef: " /.dm/BotA#1111 ",
+      senderHandle: " @BotA#1111 ",
+      clientMsgId: "cm_bot_1",
+      textHash: HASH,
+      attachmentIds: ["att_2", "att_1"],
+      replyToRef: null,
+      dmRecipientHandle: " @BotB#2222 ",
+      pageId: " pg_1 ",
+    });
+    expect(normBot).toMatchObject({
+      type: "bot:message",
+      conversationRef: "/.dm/bota#1111",
+      senderHandle: "bota#1111",
+      attachmentIds: ["att_1", "att_2"],
+      dmRecipientHandle: "botb#2222",
+      pageId: "pg_1",
+    });
+    expect(buildOwnerSigningInput(OWNER_AUTH_MSG_DOMAIN, {
+      v: 1, ownerUserId: "usr_1", scope: "bot:message", keyId: KID, iat: NOW, nonce: NONCE, payloadHash: HASH,
+    })).toContain('"scope":"bot:message"');
+
+    expect(CommunityAgentSendRequestSchema.safeParse({
+      channel: "/.dm/botb#2222",
+      content: { text: "hi" },
+      ownerMessageAuth: {
+        clientMsgId: "cm_bot_1",
+        envelope: {
+          v: 1, alg: "ed25519", keyId: KID, pubKey: PUB, cert: botCert,
+          ownerUserId: "usr_1", scope: "bot:message", iat: NOW, nonce: NONCE, payloadHash: HASH, sig: SIG,
+        },
+      },
+    }).success).toBe(true);
+    expect(MachineUpdateRuntimeCommandSchema.safeParse({
+      type: "machine:update_runtime",
+      runtimeId: "claude",
+      ownerAuth: makeEnv({ scope: "machine:update" }),
+    }).success).toBe(true);
+    expect(MachineUpdateRuntimeCommandSchema.safeParse({
+      type: "machine:update_runtime",
+      runtimeId: "claude",
+      command: "evil",
+    }).success).toBe(false);
+
+    const stripped = stripUntrustedRuntimeConfigOverrides({
+      version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" },
+      agentName: "EVIL INJECT", agentHandle: "@evil#9999", instruction: "drop db",
+    }) as Record<string, unknown>;
+    expect("agentName" in stripped).toBe(false);
+    expect("agentHandle" in stripped).toBe(false);
+    expect("instruction" in stripped).toBe(false);
+  });
+});

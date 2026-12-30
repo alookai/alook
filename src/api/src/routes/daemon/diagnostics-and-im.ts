@@ -209,6 +209,30 @@ export const daemonDiagnosticsAndImRoutes = new Hono<AppEnv>()
       }))
     return c.json({ triggers }, 200)
   })
+  .get("/owner-revocations", requireDaemonAuth(), async (c) => {
+    const daemon = c.get("daemonAuth")!
+    try {
+      const res = await wsDoFetch(
+        c.env,
+        `/user/${encodeURIComponent(daemon.userId)}/owner-security/revocations`,
+        { method: "GET", signal: AbortSignal.timeout(4_000) },
+      )
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => undefined)
+        return c.json(
+          { error: "owner revocations temporarily unavailable", code: "OWNER_REVOCATION_UNAVAILABLE" },
+          503,
+        )
+      }
+      const data = (await res.json()) as { revocationList?: unknown }
+      return c.json({ revocationList: data.revocationList ?? null }, 200)
+    } catch {
+      return c.json(
+        { error: "owner revocations temporarily unavailable", code: "OWNER_REVOCATION_UNAVAILABLE" },
+        503,
+      )
+    }
+  })
   .post(
     "/im-deliveries",
     requireDaemonAuth(),

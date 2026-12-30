@@ -113,6 +113,30 @@ describe("ws-do router", () => {
       }
     })
 
+    it("forwards valid ownerAuth on machine:update and rejects malformed ownerAuth", async () => {
+      mockGetActiveDoNamesForMachine.mockResolvedValue(["do-a"])
+      suite.doMock.stubFetch.mockResolvedValueOnce(new Response(JSON.stringify({ sent: 1 }), { status: 200 }))
+      const ownerAuth = {
+        v: 1, alg: "ed25519", keyId: "A".repeat(22), pubKey: "B".repeat(43),
+        ownerUserId: "usr_1", machineId: "machine-1", scope: "machine:update",
+        nonce: "N".repeat(24), iat: 1_700_000_000_000, exp: 1_700_000_060_000,
+        payloadHash: "a".repeat(64), sig: "C".repeat(86),
+      }
+      const okRes = await suite.handler.fetch(new Request(
+        "http://localhost/community-machine/by-id/machine-1/forward-update",
+        { method: "POST", body: JSON.stringify({ ownerAuth, command: "ignored" }) },
+      ), suite.env as any)
+      expect(okRes.status).toBe(200)
+      const forwarded = suite.doMock.stubFetch.mock.calls[0]![0] as Request
+      expect(await forwarded.clone().json()).toEqual({ type: "machine:update", ownerAuth })
+
+      const badRes = await suite.handler.fetch(new Request(
+        "http://localhost/community-machine/by-id/machine-1/forward-update",
+        { method: "POST", body: JSON.stringify({ ownerAuth: { bad: true } }) },
+      ), suite.env as any)
+      expect(badRes.status).toBe(400)
+    })
+
     it("returns 503 when resolution fails or every live DO delivery is transiently inconclusive", async () => {
       mockGetActiveDoNamesForMachine.mockRejectedValueOnce(new Error("D1 down"))
       const resolutionFailure = await suite.handler.fetch(new Request(

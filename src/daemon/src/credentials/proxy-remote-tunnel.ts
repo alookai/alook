@@ -17,6 +17,7 @@ import {
   sameHostForbiddenBody,
   type MachineTunnelResFrame,
 } from "../server/contract.js";
+import type { DaemonGateway } from "../auth/daemon-gateway.js";
 import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
 import type { UpstreamFetchInit, UpstreamFetchResponse } from "./proxy-attachment-transport.js";
 import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
@@ -70,6 +71,7 @@ export function createRemoteTunnelClient(deps: {
   selfHostFingerprint?: string;
   e2eeKey?: MachineE2eeKeyPair;
   peerKeyPinStore?: PeerKeyPinStore;
+  ownerIngress?: DaemonGateway;
   timeoutMs?: number;
   onOpTelemetry?: (event: DaemonOpEvent) => void;
 }): RemoteTunnelClient {
@@ -231,6 +233,14 @@ export function createRemoteTunnelClient(deps: {
     },
 
     async sendTunnelRpc(targetMachineId, reg, inner, signal) {
+      if (deps.ownerIngress) {
+        const egress = deps.ownerIngress.gateTunnelEgress({
+          agentId: reg.agentId,
+          targetMachineId,
+          selfMachineId: deps.selfMachineId,
+        });
+        if (!egress.ok) return tunnelErr(egress.status, egress.code, egress.error);
+      }
       if (!deps.selfMachineId || !deps.e2eeKey) {
         return tunnelErr(503, "tunnel_unavailable", "remote machine E2EE tunnel unavailable");
       }

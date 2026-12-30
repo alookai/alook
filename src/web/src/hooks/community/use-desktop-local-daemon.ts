@@ -44,6 +44,7 @@ import {
   makeGenericBootErrorStage,
   makeInitialLocalBootStage,
   makeOfflineBootErrorStage,
+  maybeBootstrapConnectedMainDaemon,
   normalizeDesktopBootProbeReason,
   pickBestOwnedLocalMachine,
   runBridgeVerifyRecheck,
@@ -259,6 +260,7 @@ export function useDesktopRuntimeBoot({
         terminalLatchRef.current = latchKey
       }
       setLocalStageForAccount(stage, blocking)
+      if (stage.kind === "connected") maybeBootstrapConnectedMainDaemon(accountId)
     }
     const reportExternalReuseOnce = (machineId: string, durationMs: number) => {
       const key = `${accountId}:${machineId}`
@@ -612,7 +614,7 @@ export function useDesktopRuntimeBoot({
             }
             if (started.success && !started.alreadyRunning) {
               reportDesktopBootTiming({ bootKind: "restart", bootTotalMs: Date.now() - startAt, ...(started.bootTiming ? { bootTiming: started.bootTiming } : {}) })
-              void refreshLocalBridgeStatus()
+              void refreshLocalBridgeStatus().catch(() => {})
               commitStage({ kind: "connected", machineId: owned.machineId })
               return
             }

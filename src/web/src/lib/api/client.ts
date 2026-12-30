@@ -8,6 +8,7 @@ import {
 import { discoverDocumentUpdate, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { reportClientError } from "@/lib/client-errors"
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
+import { isOwnerSignCancelled, needsLazyOwnerSigning, stripOwnerSignContext } from "@/lib/owner-auth/sign-context"
 import {
   ApiError, formatApiError, getErrorMessage, isAbortError, UnauthorizedError, type FormattedApiError,
 } from "@/lib/errors"
@@ -211,10 +212,17 @@ const webTransport = createAlookTransport({
       redirectToSignIn(authenticationAccount)
     },
 
-    beforeRequest: ({ options, target, qualify }) => {
+    beforeRequest: ({ path, options, target, qualify }) => {
       qualify()
       const needsBridge = target?.resource === "posted"
-      if (!MOCK_NET && !needsBridge) return undefined
+      const method = (options.method ?? "GET").toUpperCase()
+      const pathname = normalizeApiPathname(path)
+      const isMutation = method !== "GET" && method !== "HEAD" && method !== "OPTIONS"
+      const ownerAccount = typeof options.authenticationAccount === "string" ? options.authenticationAccount : undefined
+      const needsOwnerAuth = isMutation && needsLazyOwnerSigning(method, pathname, options, ownerAccount)
+      if (!MOCK_NET && !needsBridge && !needsOwnerAuth) {
+        return stripOwnerSignContext(options) !== options ? stripOwnerSignContext(options) : undefined
+      }
       return (async () => {
         if (MOCK_NET) {
           if (!mockNetworkLogged) {
@@ -223,20 +231,48 @@ const webTransport = createAlookTransport({
           }
           await new Promise((resolve) => setTimeout(resolve, MOCK_DELAY_MS))
         }
-        if (!needsBridge) return undefined
 
-        qualify()
-        const mod = await import("@/lib/community/notifications/desktop-local-bridge")
-        qualify()
-        const entry = Object.entries(mod.getLocalBridgeHeader())[0]
-        if (!entry) return undefined
+        let current: AlookRequestOptions = options
+        let changed = false
 
-        const [headerName, machineId] = entry
-        const headers = new Headers(options.headers)
-        if (!headers.has(headerName)) headers.set(headerName, machineId)
-        const next: AlookRequestOptions = { ...options, headers }
-        localBridgeContexts.set(next, { machineId, module: mod })
-        return next
+        if (needsOwnerAuth) {
+          qualify()
+          const signer = await import("@/lib/owner-auth/owner-signer")
+          qualify()
+          const probeProtection = () =>
+            webTransport.request<{ inventory?: { rootKeyId?: string | null } }>(
+              "/api/community/owner-security/inventory",
+              { ...(options.authenticationAccount ? { authenticationAccount: options.authenticationAccount } : {}) },
+            )
+          const signed = await signer.prepareSignedHttpRequest(path, current, qualify, probeProtection)
+          if (signed) {
+            current = signed
+            changed = true
+          }
+        } else {
+          const stripped = stripOwnerSignContext(current)
+          if (stripped !== current) {
+            current = stripped
+            changed = true
+          }
+        }
+
+        if (needsBridge) {
+          qualify()
+          const mod = await import("@/lib/community/notifications/desktop-local-bridge")
+          qualify()
+          const entry = Object.entries(mod.getLocalBridgeHeader())[0]
+          if (entry) {
+            const [headerName, machineId] = entry
+            const headers = new Headers(current.headers)
+            if (!headers.has(headerName)) headers.set(headerName, machineId)
+            current = { ...current, headers }
+            localBridgeContexts.set(current, { machineId, module: mod })
+            changed = true
+          }
+        }
+
+        return changed ? current : undefined
       })()
     },
 
@@ -256,10 +292,11 @@ export const assertCommunityContractHeader = (response: Response, path?: string)
 export const apiFetch = <T>(path: string, options?: ApiRequestOptions): Promise<T> =>
   webTransport.request<T>(path, options)
 
-export { formatApiError, getErrorMessage, type FormattedApiError }
+export { formatApiError, getErrorMessage, isOwnerSignCancelled, type FormattedApiError }
 
 export function toastApiError(err: unknown, fallback: string, assertActive?: () => void): void {
-  if (isAbortError(err)) return
+  if (isAbortError(err) || isOwnerSignCancelled(err)) return
+  if (err && typeof err === "object" && (err as { code?: unknown }).code === "OWNER_AUTH_REQUIRED") return
   triggerMobileHaptic("error")
   void import("sonner")
     .then(({ toast }) => {

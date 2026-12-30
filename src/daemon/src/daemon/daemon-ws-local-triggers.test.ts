@@ -13,6 +13,10 @@ import { MACHINE_INHERITED_PII_ID, PiiStore } from "../pii/store.js";
 import { WS_CONTROL_COMMAND_CONSUMED } from "../server/ws-control-channel.js";
 import { LocalTriggerManager } from "../triggers/manager.js";
 import { LocalTriggerError } from "../triggers/types.js";
+import { buildScheduleEventPrompt } from "@alook/shared";
+import { DaemonGateway } from "../auth/daemon-gateway.js";
+import { OwnerTrustStore } from "../auth/owner-trust-store.js";
+import { generateEd25519KeyPair } from "../auth/owner-auth.test-helpers.js";
 import { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
 import { registerDaemonWsHandlers, type RegisterDaemonWsHandlersDeps } from "./daemon-ws-handlers.js";
 
@@ -900,5 +904,204 @@ describe("daemon WS reserved machine ID and invalid botId guards", () => {
     releaseManage({ type: "accounts_result", requestId: "req_stop_mid", snapshot: { revision: 1, pools: [] } });
     await new Promise((r) => setTimeout(r, 15));
     expect(accountsReported).toHaveLength(0);
+  });
+
+  it("V12 P0-1: triggerScheduleSeed enrolls idle bots, marks 0-bot machines seeded, and re-seeds concurrent bot:added", async () => {
+    const noop = vi.fn();
+    const makeStoreGw = () => {
+      const d = mkdtempSync(join(tmpdir(), "alook-seed-ws-"));
+      const root = generateEd25519KeyPair();
+      const store = new OwnerTrustStore({ daemonDir: d, machineId: "cm_seed_1" });
+      store.bootstrap({ ownerUserId: "u_1", ownerRootPubKey: root.pubKey });
+      return { dir: d, store, gw: new DaemonGateway(store) };
+    };
+
+    const dirs: string[] = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    try {
+      // (a) Idle bound bot is actively enrolled via botSync.enrollAgent and seeded cleanly on channel.onOpen!
+      const a = makeStoreGw();
+      dirs.push(a.dir);
+      const keysA = new Map<string, string>();
+      const enrollA = vi.fn(async (id: string) => {
+        keysA.set(id, `rk_${id}`);
+        return `rk_${id}`;
+      });
+      fetchSpy.mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes("/schedule/events")) {
+          const cid = new URL(url).searchParams.get("creatorId")!;
+          return new Response(JSON.stringify({
+            events: [{
+              id: `sch_${cid}`, title: "Idle Task", description: "Run",
+              createdBy: { id: cid }, sourceMessage: { ref: "/.dm/gus#1813#1" },
+            }],
+          }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        return new Response(JSON.stringify({ triggers: [] }), { status: 200 });
+      });
+      const openHooksA: Array<(info: { isInitialConnect: boolean }) => void> = [];
+      registerDaemonWsHandlers({
+        opts: { serverUrl: "http://127.0.0.1:9999", machineKey: "mk" },
+        channel: {
+          onCommand: noop, onWakeDesiredAdvance: noop, onClose: noop,
+          onOpen: (cb: (info: { isInitialConnect: boolean }) => void) => openHooksA.push(cb),
+          reportLocalTriggersResult: noop, reportPiiResult: noop, reportAccountsResult: noop,
+          reportImStatus: noop, reportEmailConnectResult: noop, reportEmailApproveSendResult: noop,
+          reportRuntimeModels: noop, reportMachineUpdateStatus: noop, reportMachineTunnelRes: noop,
+          invalidateAgentWakeCoverage: noop,
+        },
+        imConnectorManager: { handleCommand: vi.fn(async () => {}), hasTrigger: () => false, syncTriggers: noop },
+        localPiiStore: { manage: noop },
+        localTriggers: {},
+        inboxAckBeacons: { clearAgent: noop },
+        ownerIngress: a.gw,
+        selfSleepScheduler: null,
+        botSync: {
+          listBotIds: () => ["bot_idle"],
+          isBotCacheReady: () => true,
+          getEnrolledKey: (id: string) => keysA.get(id),
+          enrollAgent: enrollA,
+          handleBotFrame: () => true,
+        },
+        recovery: { restoreLocalWork: vi.fn(async () => {}), resyncPendingDiagnostics: vi.fn(async () => {}) },
+        stopSignal: new AbortController().signal,
+        log: { info: noop, warn: noop, error: noop, debug: noop, child: noop },
+        isStopping: () => false,
+        getFollowWatchdog: () => null,
+        invalidateAgentUnreadBoundary: noop,
+        refreshMachineQuotas: noop,
+      } as unknown as RegisterDaemonWsHandlersDeps);
+      openHooksA[0]!({ isInitialConnect: true });
+      await vi.waitFor(() => expect(a.gw.needsScheduleSeed()).toBe(false));
+      expect(enrollA).toHaveBeenCalledWith("bot_idle");
+      expect(a.gw.gateWsCommand({
+        type: "agent:event",
+        agentId: "bot_idle",
+        launchId: "schrun_sch_bot_idle",
+        config: { runtime: "codex-cli" } as never,
+        prompt: buildScheduleEventPrompt({
+          eventId: "sch_bot_idle", title: "Idle Task", description: "Run", scheduledAtMs: Date.now(),
+          channelRef: "/.dm/gus#1813", seq: 1, channelType: "dm",
+        }),
+      })).toMatchObject({ ok: true });
+
+      // (b) 0-bot pinned machine sets schedulesSeeded = true immediately once botSync.isBotCacheReady() is true
+      const b = makeStoreGw();
+      dirs.push(b.dir);
+      const openHooksB: Array<(info: { isInitialConnect: boolean }) => void> = [];
+      registerDaemonWsHandlers({
+        opts: { serverUrl: "http://127.0.0.1:9999", machineKey: "mk" },
+        channel: {
+          onCommand: noop, onWakeDesiredAdvance: noop, onClose: noop,
+          onOpen: (cb: (info: { isInitialConnect: boolean }) => void) => openHooksB.push(cb),
+          reportLocalTriggersResult: noop, reportPiiResult: noop, reportAccountsResult: noop,
+          reportImStatus: noop, reportEmailConnectResult: noop, reportEmailApproveSendResult: noop,
+          reportRuntimeModels: noop, reportMachineUpdateStatus: noop, reportMachineTunnelRes: noop,
+          invalidateAgentWakeCoverage: noop,
+        },
+        imConnectorManager: { handleCommand: vi.fn(async () => {}), hasTrigger: () => false, syncTriggers: noop },
+        localPiiStore: { manage: noop },
+        localTriggers: {},
+        inboxAckBeacons: { clearAgent: noop },
+        ownerIngress: b.gw,
+        selfSleepScheduler: null,
+        botSync: {
+          listBotIds: () => [],
+          isBotCacheReady: () => true,
+          getEnrolledKey: () => undefined,
+          enrollAgent: vi.fn(),
+          handleBotFrame: () => true,
+        },
+        recovery: { restoreLocalWork: vi.fn(async () => {}), resyncPendingDiagnostics: vi.fn(async () => {}) },
+        stopSignal: new AbortController().signal,
+        log: { info: noop, warn: noop, error: noop, debug: noop, child: noop },
+        isStopping: () => false,
+        getFollowWatchdog: () => null,
+        invalidateAgentUnreadBoundary: noop,
+        refreshMachineQuotas: noop,
+      } as unknown as RegisterDaemonWsHandlersDeps);
+      openHooksB[0]!({ isInitialConnect: true });
+      await vi.waitFor(() => expect(b.gw.needsScheduleSeed()).toBe(false));
+
+      // (c) Concurrent bot:added during in-flight seed re-seeds new bot before setting schedulesSeeded = true
+      const c = makeStoreGw();
+      dirs.push(c.dir);
+      const botsC = ["bot_1"];
+      const keysC = new Map<string, string>([["bot_1", "rk_1"]]);
+      let releaseFirstFetch!: () => void;
+      let firstFetchBlocked = false;
+      fetchSpy.mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes("/schedule/events")) {
+          const cid = new URL(url).searchParams.get("creatorId")!;
+          if (cid === "bot_1" && !firstFetchBlocked) {
+            firstFetchBlocked = true;
+            await new Promise<void>((r) => { releaseFirstFetch = r; });
+          }
+          return new Response(JSON.stringify({
+            events: [{
+              id: `sch_${cid}`, title: `Task ${cid}`, description: "Go",
+              createdBy: { id: cid }, sourceMessage: { ref: "/.dm/gus#1813#2" },
+            }],
+          }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        return new Response(JSON.stringify({ triggers: [] }), { status: 200 });
+      });
+      const openHooksC: Array<(info: { isInitialConnect: boolean }) => void> = [];
+      registerDaemonWsHandlers({
+        opts: { serverUrl: "http://127.0.0.1:9999", machineKey: "mk" },
+        channel: {
+          onCommand: noop, onWakeDesiredAdvance: noop, onClose: noop,
+          onOpen: (cb: (info: { isInitialConnect: boolean }) => void) => openHooksC.push(cb),
+          reportLocalTriggersResult: noop, reportPiiResult: noop, reportAccountsResult: noop,
+          reportImStatus: noop, reportEmailConnectResult: noop, reportEmailApproveSendResult: noop,
+          reportRuntimeModels: noop, reportMachineUpdateStatus: noop, reportMachineTunnelRes: noop,
+          invalidateAgentWakeCoverage: noop,
+        },
+        imConnectorManager: { handleCommand: vi.fn(async () => {}), hasTrigger: () => false, syncTriggers: noop },
+        localPiiStore: { manage: noop },
+        localTriggers: {},
+        inboxAckBeacons: { clearAgent: noop },
+        ownerIngress: c.gw,
+        selfSleepScheduler: null,
+        botSync: {
+          listBotIds: () => [...botsC],
+          isBotCacheReady: () => true,
+          getEnrolledKey: (id: string) => keysC.get(id),
+          enrollAgent: async (id: string) => {
+            keysC.set(id, `rk_${id}`);
+            return `rk_${id}`;
+          },
+          handleBotFrame: () => true,
+        },
+        recovery: { restoreLocalWork: vi.fn(async () => {}), resyncPendingDiagnostics: vi.fn(async () => {}) },
+        stopSignal: new AbortController().signal,
+        log: { info: noop, warn: noop, error: noop, debug: noop, child: noop },
+        isStopping: () => false,
+        getFollowWatchdog: () => null,
+        invalidateAgentUnreadBoundary: noop,
+        refreshMachineQuotas: noop,
+      } as unknown as RegisterDaemonWsHandlersDeps);
+      openHooksC[0]!({ isInitialConnect: true });
+      await vi.waitFor(() => expect(firstFetchBlocked).toBe(true));
+      // New bot arrives while seed for bot_1 is in-flight!
+      botsC.push("bot_2");
+      releaseFirstFetch();
+      await vi.waitFor(() => expect(c.gw.needsScheduleSeed()).toBe(false));
+      expect(c.gw.gateWsCommand({
+        type: "agent:event",
+        agentId: "bot_2",
+        launchId: "schrun_sch_bot_2",
+        config: { runtime: "codex-cli" } as never,
+        prompt: buildScheduleEventPrompt({
+          eventId: "sch_bot_2", title: "Task bot_2", description: "Go", scheduledAtMs: Date.now(),
+          channelRef: "/.dm/gus#1813", seq: 2, channelType: "dm",
+        }),
+      })).toMatchObject({ ok: true });
+    } finally {
+      fetchSpy.mockRestore();
+      for (const d of dirs) rmSync(d, { recursive: true, force: true });
+    }
   });
 });

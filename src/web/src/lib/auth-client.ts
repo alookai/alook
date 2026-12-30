@@ -32,6 +32,7 @@ async function signOutOriginal(assertOriginal: () => void, args: Parameters<type
     deviceSchema,
     mobileShareIn,
     mediaCacheMod,
+    ownerAuthMod,
   ] = await Promise.all([
     import("@/lib/community/notifications/desktop-system-notification"),
     import("@/lib/community/notifications/mobile-system-notification"),
@@ -41,6 +42,7 @@ async function signOutOriginal(assertOriginal: () => void, args: Parameters<type
     import("@/lib/community/notifications/notification-device-schema"),
     import("@/lib/community/share-in/mobile-share-in"),
     import("@/lib/media-cache"),
+    import("@/lib/owner-auth/egress-stub"),
   ])
   mobileNotifications.suspendMobileSystemNotificationRegistration()
   try {
@@ -69,6 +71,10 @@ async function signOutOriginal(assertOriginal: () => void, args: Parameters<type
     else {
       assertActive()
       clearFirstTouchAttribution()
+      ownerAuthMod.clearDesktopOwnerAuthCaches()
+      await import("@/lib/owner-auth/device-auth")
+        .then((mod) => mod.clearAllStoredDeviceAuth())
+        .catch(() => undefined)
       if (accountId) {
         void desktopNotifications.clearDesktopSystemNotificationsForViewer(accountId).catch(() => undefined)
         void mobileNotifications.clearMobileSystemNotificationsForViewer(accountId).catch(() => undefined)

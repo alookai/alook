@@ -18,6 +18,7 @@ import {
   isBotActivityActive,
   isBotActivityStatus,
 } from "../../../community/bot-activity-presets";
+import { extractMachineOwnerSecurity } from "../../../contracts/owner-auth-contract";
 import { COMMUNITY_MACHINE_PAIR_TOKEN_TTL_MS } from "../../../constants";
 import { isPresenceOnline } from "../../../lib/status";
 import type {
@@ -795,6 +796,7 @@ export async function deleteMachineForUser(
 }
 
 export function toSummary(row: MachineRow): CommunityMachineSummary {
+  const ownerSecurity = extractMachineOwnerSecurity(row.metadata);
   return {
     id: row.id,
     hostname: row.hostname,
@@ -806,6 +808,7 @@ export function toSummary(row: MachineRow): CommunityMachineSummary {
     lastSeenAt: row.lastSeenAt,
     status: (row.status as "online" | "offline") ?? "offline",
     availableRuntimes: row.availableRuntimes,
+    ...(ownerSecurity ? { ownerSecurity } : {}),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };

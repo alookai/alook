@@ -1,5 +1,6 @@
 import { isDesktop, isTauri, tauriInvoke } from "@alook/shared/mode"
 import { LOCAL_MACHINE_ID_HEADER } from "@alook/shared/community-cli-contract"
+import { clearDesktopOwnerAuthCaches } from "@/lib/owner-auth/egress-stub"
 import { isOutdatedNativeError } from "../native-error"
 
 const HEALTHY_TTL_MS = 15_000
@@ -312,6 +313,7 @@ export function syncDesktopActiveAccount(userId: string | null): Promise<void> {
     if (!isDesktopBridgeRuntime() || accountSyncOutdated) return
     if (lastSyncedAccount !== null && lastSyncedAccount.userId === normalized) return
     lastSyncedAccount = null
+    clearDesktopOwnerAuthCaches()
     markLocalBridgeUnavailable()
     try {
       const rawGen = await tauriInvoke<number>("desktop_set_active_account", { userId: normalized })

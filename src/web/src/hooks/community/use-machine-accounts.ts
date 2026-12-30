@@ -24,6 +24,8 @@ import { communityKeys } from "@/lib/query-keys"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { useMachineCommandRpc } from "./use-machine-command-rpc"
 import { webSdk } from "@/lib/alook-sdk"
+import { isOwnerSignCancelled } from "@/lib/owner-auth/sign-context"
+import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
 
 export function hasMachineAccountsCapability(capabilities: readonly string[] | undefined): boolean {
   return capabilities === undefined || capabilities.includes(MACHINE_ACCOUNTS_CAPABILITY)
@@ -65,8 +67,20 @@ export function useMachineAccounts(
   const runRpc = useMachineCommandRpc<MachineAccountsCacheEntry, MachineAccountsOperation>({
     scopeKey: `machine-accounts:${machine.id}`,
     queryKey: key,
-    dispatch: (requestId, operation, options) =>
-      webSdk.machines.runAccountsOperation(machine.id, requestId, operation, options),
+    dispatch: (requestId, operation, options) => webSdk.machines.runAccountsOperation(
+      machine.id,
+      requestId,
+      operation,
+      withOwnerSign(
+        options,
+        operation.type !== "list"
+          ? {
+            kind: "control", scope: "accounts:manage", machineId: machine.id,
+            payload: { type: "accounts:manage", operation },
+          }
+          : null,
+      ),
+    ),
     active: canQuery,
     canStart: (current, op) => !current?.pendingRequestId || op.type === "login_cancel",
     onStart: (requestId, operation) => {
@@ -94,6 +108,18 @@ export function useMachineAccounts(
     },
     onFail: (requestId, op, reason, error) => {
       const silent = silentRequestsRef.current.delete(requestId)
+      if (isOwnerSignCancelled(error)) {
+        client.setQueryData<MachineAccountsCacheEntry>(key, (prev) =>
+          prev?.pendingRequestId === requestId
+            ? {
+                snapshot: prev.snapshot,
+                lastEvent: prev.lastEvent,
+                ...(prev.reactiveUpdateRequired ? { reactiveUpdateRequired: true } : {}),
+              }
+            : prev,
+        )
+        return
+      }
       const code = reason === "request" ? extractApiErrorCode(error) : undefined
       const isReactiveUpgradeOnly =
         code === "DAEMON_UPDATE_REQUIRED" && "poolId" in op && isReactiveOnlyAccountPool(op.poolId)

@@ -109,6 +109,7 @@ const RECONCILED_COMMUNITY_KEY_FACTORIES: Readonly<
       | "bugReport"
       | "memes"
       | "runtimeLatestVersions"
+      | "ownerSecurityInventory"
     >,
     () => readonly unknown[]
   >

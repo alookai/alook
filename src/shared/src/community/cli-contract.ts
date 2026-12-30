@@ -16,14 +16,19 @@ export * from "../contracts/machine-accounts-contract";
 import { UntrustedRuntimeConfigSchema } from "./runtime-config-schema";
 import { EmailApproveSendCommandSchema, EmailConnectCommandSchema, type EmailApproveSendResultFrame, type EmailConnectResultFrame } from "../contracts/email-trigger-contract";
 import { ImConfigSyncCommandSchema, ImQrStartCommandSchema, type ExternalSendRequest, type ImCommand, type ImStatusFrame } from "../contracts/im-contract";
+import {
+  OwnerAuthEnvelopeSchema, OwnerRevocationListHostCommandSchema,
+  type MachineBotReadyFields,
+  type OwnerAuthEnvelope,
+  type OwnerRevocationListHostCommand,
+} from "../contracts/owner-auth-contract";
 export * from "../contracts/im-contract";
 import type { BotFeedbackInput } from "./feedback";
 import type { ForwardRequest } from "./forward";
 import type { ExternalReplySendResponse, MailServerApi } from "./cli-mail-contract";
 export type { ExternalReplySendResponse, MailAccountsResponse, MailDraftCreateRequest, MailSendRequest, MailServerApi } from "./cli-mail-contract";
 import { BotInitialMemorySchema } from "./bot-initial-memory";
-import type { BotMemoryUpdateAgentPayload } from "./bot-memory-update";
-import type { DecisionCardAgentPayload, DecisionCardInput } from "./decision-card";
+import type { DecisionCardInput } from "./decision-card";
 import type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest, PlatformTriggerRequest } from "./platform";
 import type { AlookDocPageKind, AlookDocPageResult, AlookDocUpdate, AlookPageEmbed, AlookPageStateServerApi } from "./page";
 import type { ScheduleCreateRequest, ScheduleEvent, ScheduleListResponse, ScheduleUpdateRequest } from "./schedule";
@@ -213,75 +218,15 @@ export type {
   FileHandle,
 };
 
-/** Cited message preview on a reply — seq + sender only, no body. */
-export interface ReplyRef {
-  /** Display form "#N" — matches `Message.seq` (string), NOT the numeric `Seq`. */
-  seq: string;
-  /** Sender global handle (`name#0042`), e.g. "@ana#0012". */
-  sender: string;
-}
-
-export interface SendMessageContent {
-  text: string;
-  [extra: string]: unknown;
-}
-
-export interface MessageContent {
-  pages?: import("./page").AlookPageEmbed[];
-  /** Present on ordinary messages (and fallback rows without structured payloads). */
-  text?: string;
-  /** Structured decision card payload matching `--ask` with public `@handle` mentions (no internal user IDs). */
-  question?: DecisionCardAgentPayload;
-  /** Structured `bot_memory_updated` diff & timestamp (no internal `botId` or `eventId`). */
-  memoryUpdate?: BotMemoryUpdateAgentPayload;
-  /** Populated only on the read side (`inboxPull`, `send` response, `resolve`). */
-  attachments?: AgentAttachmentRef[];
-  /**
-   * Present only on the read side, and only when this message replies to an
-   * in-scope, non-deleted message. Lives inside `content` alongside
-   * `text`/`question`/`memoryUpdate`/`attachments`. On the write side the reply
-   * intent travels as the top-level `SendRequest.replyToSeq`, not here — the route
-   * ignores any `content.replyTo` on input.
-   */
-  replyTo?: ReplyRef;
-  /** Future: embeds, etc. — added without breaking `text`. */
-  [extra: string]: unknown;
-}
-
-export interface Message {
-  /** Per-channel sequence in display form, e.g. "#12". */
-  seq: string;
-  /** Path ref of the containing channel/DM. */
-  channel: ChannelRef;
-  /** Sender global handle (`name#0042`), e.g. "@gustavo#4821". */
-  sender: string;
-  content: MessageContent;
-  /** Read-side action guidance for the message's containing surface. */
-  hint?: string;
-  /** ISO-8601. */
-  time: string;
-}
-
-/* ------------------------------------------------------------------ */
-/* Cursors & pagination                                                */
-/* ------------------------------------------------------------------ */
-
-/**
- * Per-channel read/ack waterline. `channel` is the path ref; `seq` is the
- * numeric high-water mark consumed.
- */
-export interface Cursor {
-  channel: ChannelRef;
-  channelId?: string;
-  seq: Seq;
-}
-
-export interface Page<T> {
-  items: T[];
-  hasMore: boolean;
-  /** Seq of the newest item in this page, for advancing a cursor. */
-  latestSeq?: Seq;
-}
+export type {
+  Cursor,
+  Message,
+  MessageContent,
+  Page,
+  ReplyRef,
+  SendMessageContent,
+} from "./cli-contract-messages";
+import type { Cursor, Message, Page, SendMessageContent } from "./cli-contract-messages";
 
 /* ------------------------------------------------------------------ */
 /* Inbox projection                                                    */
@@ -846,6 +791,7 @@ interface BotLifecycleProfileFields {
 
 export type HostCommand =
   | { type: "machine:heartbeat"; nonce: string }
+  | OwnerRevocationListHostCommand
   | RuntimeModelDiscoveryCommand
   | PiiCommand
   | LocalTriggerCommand
@@ -911,12 +857,17 @@ export type HostCommand =
   | { type: "machine:reset_all"; resets: Array<{ agentId: AgentId; config: RuntimeConfig; launchId: string }> }
   | z.infer<typeof MachineRefreshCommandSchema>
   | MachineUpdateRuntimeCommand
-  | { type: "machine:update" }
+  | { type: "machine:update"; ownerAuth?: OwnerAuthEnvelope }
   | { type: "machine:stop" }
   // ─── Bot lifecycle events (server → daemon) ────────────────────────────
-  | ({ type: "bot:added" } & BotLifecycleProfileFields & { seedMemoryMd?: string })
-  | ({ type: "bot:updated" } & BotLifecycleProfileFields)
-  | { type: "bot:removed"; botId: AgentId; reason?: "deleted" }
+  | ({ type: "bot:added" } & BotLifecycleProfileFields & {
+    seedMemoryMd?: string;
+    ownerAuth?: OwnerAuthEnvelope;
+  })
+  | ({ type: "bot:updated" } & BotLifecycleProfileFields & {
+    ownerAuth?: OwnerAuthEnvelope;
+  })
+  | { type: "bot:removed"; botId: AgentId; reason?: "deleted"; ownerAuth?: OwnerAuthEnvelope }
   | { type: "sidechat:deleted"; botId: AgentId; channelId: ChannelId }
   | { type: "sidechat:renamed"; botId: AgentId; channelId: ChannelId; name: string }
   | DiagnosticCollectCommand | RemoteClonesHostCommand | MachineAccountsManageCommand;
@@ -940,7 +891,7 @@ export interface HostReadyRuntime {
 }
 
 /** What the host reports to the server on connect (the registration handshake). */
-export interface HostReady {
+export interface HostReady extends MachineBotReadyFields {
   /**
    * Runtime descriptors. Legacy `runtimes: string[]` has been dropped from
    * the wire — `MIN_CLI_VERSION` gates old daemons off. The daemon MUST ship
@@ -1584,12 +1535,29 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
   }),
   MachineRefreshCommandSchema,
   MachineUpdateRuntimeCommandSchema,
-  z.strictObject({ type: z.literal("machine:update") }),
+  z.strictObject({
+    type: z.literal("machine:update"),
+    ownerAuth: OwnerAuthEnvelopeSchema.optional(),
+  }),
   z.strictObject({ type: z.literal("machine:stop") }),
   // `bot:*` frames mutate/evict the daemon's `botsById` cache; keep descriptive fields optional.
-  z.object({ type: z.literal("bot:added"), ...botProfileFields, seedMemoryMd: BotInitialMemorySchema.optional() }),
-  z.object({ type: z.literal("bot:updated"), ...botProfileFields }),
-  z.object({ type: z.literal("bot:removed"), botId: z.string().min(1), reason: z.literal("deleted").optional() }),
+  z.object({
+    type: z.literal("bot:added"),
+    ...botProfileFields,
+    seedMemoryMd: BotInitialMemorySchema.optional(),
+    ownerAuth: OwnerAuthEnvelopeSchema.optional(),
+  }),
+  z.object({
+    type: z.literal("bot:updated"),
+    ...botProfileFields,
+    ownerAuth: OwnerAuthEnvelopeSchema.optional(),
+  }),
+  z.object({
+    type: z.literal("bot:removed"),
+    botId: z.string().min(1),
+    reason: z.literal("deleted").optional(),
+    ownerAuth: OwnerAuthEnvelopeSchema.optional(),
+  }),
   z.object({ type: z.literal("sidechat:deleted"), botId: z.string().min(1), channelId: z.string().min(1) }),
   z.object({
     type: z.literal("sidechat:renamed"),
@@ -1598,6 +1566,7 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
     name: z.string().min(1),
   }),
   DiagnosticCollectCommandSchema,
+  OwnerRevocationListHostCommandSchema,
   ...RemoteClonesHostCommandSchema.options,
 ]);
 

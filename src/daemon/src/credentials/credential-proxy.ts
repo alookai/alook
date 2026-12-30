@@ -131,6 +131,7 @@ export async function startCredentialProxy(
     selfHostFingerprint: localServices?.hostFingerprint,
     e2eeKey: localServices?.e2eeKey,
     peerKeyPinStore: localServices?.peerKeyPinStore,
+    ownerIngress: localServices?.ownerIngress,
     ...(options.upstreamTimeoutMs !== undefined ? { timeoutMs: options.upstreamTimeoutMs } : {}),
     ...(options.onOpTelemetry ? { onOpTelemetry: options.onOpTelemetry } : {}),
   });
@@ -635,6 +636,16 @@ export async function startCredentialProxy(
       }
       if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
 
+      const botSelfHandle = options.resolveBotHandle?.(reg.agentId);
+      const isBotForward = matched?.spec.id === "messages.forward";
+      if ((isCommunitySend || isBotForward) && filteredBody && botSelfHandle && localServices?.ownerIngress) {
+        filteredBody = localServices.ownerIngress.signOutboundBotMessage({
+          body: filteredBody,
+          botSelfHandle,
+          isForward: isBotForward,
+        });
+      }
+
       // ── 7–8. Response transforms & upstream forwarding ───────────────────
       forwardProxyRequest({
         req,
@@ -672,6 +683,9 @@ export async function startCredentialProxy(
         onPullSettled: reg.clone ? undefined : onPullSettled,
         pendingPullObservations,
         reportInboxPullObservationError,
+        ownerIngress: localServices?.ownerIngress,
+        botSelfHandle,
+        fallbackOwnerHandle: options.resolveOwnerHandle?.(reg.agentId),
         ...(clonesService
           ? {
               onChannelRenamed: (agentId: string, channelId: string, name: string) => {

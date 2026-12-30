@@ -107,7 +107,12 @@ async function handleHumanGet(
   )
 }
 
-async function handleBotResolve(db: Database, botUserId: string, url: URL): Promise<Response> {
+async function handleBotResolve(
+  db: Database,
+  botUserId: string,
+  url: URL,
+  botOwnerId?: string,
+): Promise<Response> {
   const params = url.searchParams
   const ref = params.get("ref")
   const seqRaw = params.get("seq")
@@ -144,7 +149,14 @@ async function handleBotResolve(db: Database, botUserId: string, url: URL): Prom
   ])
   const [attachmentRows, message] = await Promise.all([
     queries.communityAttachment.listByMessageIds(db, [row.id]),
-    queries.communityAgentInbox.toAgentMessage(db, row, botUserId, undefined, prefetchedChannels),
+    queries.communityAgentInbox.toAgentMessage(
+      db,
+      row,
+      botUserId,
+      undefined,
+      prefetchedChannels,
+      botOwnerId ? { botOwnerId } : undefined,
+    ),
   ])
   if (attachmentRows.length > 0) {
     message.content.attachments = attachmentRows.map((a) => ({
@@ -166,7 +178,12 @@ export const messageItemRoutes = new Hono<AppEnv>()
     const db = getDb(c.env.DB)
 
     if (isAgentActor(actor)) {
-      return handleBotResolve(db, actor.userId, new URL(c.req.url))
+      return handleBotResolve(
+        db,
+        actor.userId,
+        new URL(c.req.url),
+        actor.kind === "bot" ? actor.ownerUserId : undefined,
+      )
     }
     return handleHumanGet(db, actor.userId, c.req.param("id"), COMMUNITY_RESOURCE_CONTRACT_VERSION)
   })

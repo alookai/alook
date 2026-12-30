@@ -6,13 +6,15 @@ import { community_bots_privacy_heading } from "#paraglide/messages/community_bo
 import { community_bots_privacy_sections_aria } from "#paraglide/messages/community_bots_privacy_sections_aria"
 import { community_bots_privacy_tab_filters } from "#paraglide/messages/community_bots_privacy_tab_filters"
 import { community_bots_privacy_tab_visibility } from "#paraglide/messages/community_bots_privacy_tab_visibility"
-import { Activity, EyeOff, Shield } from "@/components/icons/lucide"
+import { community_machines_tab_trusted } from "#paraglide/messages/community_machines_tab_trusted"
+import { Activity, EyeOff, Shield, Smartphone } from "@/components/icons/lucide"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useCommunityModuleLocation } from "@/contexts/community/module-route"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { privacyHref, type PrivacyTab } from "@/lib/community/navigation/community-route"
 import { tid } from "@/lib/community/testids"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { useUiHandlers } from "@/stores/community"
 import { HomeMobileHeader } from "../home-mobile-header"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
@@ -20,12 +22,17 @@ import { BotLocalTriggersView } from "./bot-local-triggers-view"
 import { BotPiiView } from "./bot-pii-view"
 import { BotVisibilityView } from "./bot-visibility-panel"
 
+const TrustedDevicesTab = createPreloadableLazy(
+  () => import("../machines/trusted-devices-section").then((mod) => mod.TrustedDevicesTab),
+).Component
+
 export function PrivacyPageShell({
   activeTab,
   onTabChange,
   filtersContent,
   triggersContent,
   visibilityContent,
+  devicesContent,
   onBack,
   showMobileHeader = true,
 }: {
@@ -34,6 +41,7 @@ export function PrivacyPageShell({
   filtersContent: ReactNode
   triggersContent?: ReactNode
   visibilityContent: ReactNode
+  devicesContent?: ReactNode
   onBack?: () => void
   showMobileHeader?: boolean
 }) {
@@ -63,11 +71,24 @@ export function PrivacyPageShell({
           <Tabs
             value={activeTab}
             onValueChange={(value) => {
-              if (value === "filters" || value === "triggers" || value === "visibility") onTabChange(value)
+              if (
+                value === "filters"
+                || value === "triggers"
+                || value === "visibility"
+                || value === "devices"
+              ) onTabChange(value)
             }}
             className="flex flex-1 flex-col gap-6"
           >
             <TabsList scrollable aria-label={community_bots_privacy_sections_aria()} scrollClassName="shrink-0">
+              <TabsTrigger
+                value="devices"
+                data-testid={tid.privacyTab("devices")}
+                className="px-3 sm:px-4"
+              >
+                <Smartphone aria-hidden="true" className="size-4" />
+                {community_machines_tab_trusted()}
+              </TabsTrigger>
               <TabsTrigger
                 value="filters"
                 data-testid={tid.privacyTab("filters")}
@@ -94,6 +115,9 @@ export function PrivacyPageShell({
               </TabsTrigger>
             </TabsList>
 
+            <TabsContent value="devices" className="flex flex-1 flex-col">
+              {devicesContent}
+            </TabsContent>
             <TabsContent value="filters" className="flex flex-1 flex-col">
               {filtersContent}
             </TabsContent>
@@ -114,15 +138,21 @@ export default function MePrivacyPage() {
   const handlers = useUiHandlers()
   const { router, searchParams } = useCommunityModuleLocation()
   const requestedTab = searchParams.get("tab")?.trim()
-  const activeTab: PrivacyTab =
-    requestedTab === "visibility"
-      ? "visibility"
-      : requestedTab === "triggers"
-        ? "triggers"
-        : "filters"
   const requestedBotId = searchParams.get("bot")?.trim() || undefined
   const requestedFilterId = searchParams.get("filter")?.trim() || undefined
   const requestedServerId = searchParams.get("server")?.trim() || undefined
+  const activeTab: PrivacyTab =
+    requestedTab === "visibility" || requestedTab === "bots"
+      ? "visibility"
+      : requestedTab === "triggers"
+        ? "triggers"
+        : requestedTab === "filters" || requestedTab === "pii"
+          ? "filters"
+          : requestedTab === "devices"
+            ? "devices"
+            : requestedBotId || requestedFilterId
+              ? "filters"
+              : "devices"
 
   return (
     <PrivacyPageShell
@@ -140,8 +170,10 @@ export default function MePrivacyPage() {
           router.replace(privacyHref(undefined, undefined, { tab: "visibility", serverId: requestedServerId }))
         } else if (nextTab === "triggers") {
           router.replace(privacyHref(requestedBotId, undefined, { tab: "triggers" }))
+        } else if (nextTab === "filters") {
+          router.replace(privacyHref(requestedBotId, undefined, { tab: "filters" }))
         } else {
-          router.replace(privacyHref(requestedBotId))
+          router.replace(privacyHref(undefined, undefined, { tab: "devices" }))
         }
       }}
       filtersContent={(
@@ -156,7 +188,8 @@ export default function MePrivacyPage() {
           }}
           onDismissFilterHighlight={(botId) => {
             if (requestedFilterId) {
-              router.replace(privacyHref(botId ?? requestedBotId))
+              const targetBot = botId ?? requestedBotId
+              router.replace(targetBot ? privacyHref(targetBot) : privacyHref(undefined, undefined, { tab: "filters" }))
             }
           }}
           onReconnectMachine={(machineId) => {
@@ -188,6 +221,7 @@ export default function MePrivacyPage() {
           }}
         />
       )}
+      devicesContent={activeTab === "devices" ? <TrustedDevicesTab enabled /> : null}
     />
   )
 }

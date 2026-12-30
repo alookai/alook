@@ -16,6 +16,7 @@ import {
   type CommunityMachineRuntime,
 } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
+import { OptionalOwnerAuthBodySchema, type OwnerAuthEnvelope } from "@alook/shared/owner-auth"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { validateJson } from "../../middleware/validation"
@@ -256,8 +257,12 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       )
       if (!ok) return c.json({ error: "bot not found" }, 404)
       if (!nextAllowRemoteMachines) {
+        const teardownAuth =
+          body.remoteTeardownOwnerAuth
+          ?? (body.ownerAuth?.scope === "local_clones:teardown_remote" ? body.ownerAuth : undefined)
         await fanOutRemoteLocalClonesTeardown(c.env, db, authUser.userId, id, before.machineId, {
           includeHostMachine: true,
+          ...(teardownAuth ? { ownerAuth: teardownAuth } : {}),
         })
       }
     }
@@ -316,9 +321,10 @@ export const botsCoreRoutes = new Hono<AppEnv>()
         botId: id,
         name: updated.name,
         discriminator: updated.discriminator,
-        description: updated.description || undefined,
+        description: body.description !== undefined ? (updated.description ?? "") : (updated.description || undefined),
         ownerName: owner.name,
         ownerDiscriminator: owner.discriminator,
+        ...(body.ownerAuth ? { ownerAuth: body.ownerAuth } : {}),
       })
     }
 
@@ -487,6 +493,16 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     })
   })
   .delete("/:id", requireHumanAuth(), async (c) => {
+    let ownerAuth: OwnerAuthEnvelope | undefined
+    let remoteTeardownOwnerAuth: OwnerAuthEnvelope | undefined
+    if (c.req.header("content-type")?.includes("application/json")) {
+      const [parsedJson, bodyErr] = await parseJsonBody<unknown>(c.req.raw)
+      if (bodyErr) return bodyErr
+      const parsedBody = OptionalOwnerAuthBodySchema.safeParse(parsedJson)
+      if (!parsedBody.success) return c.json({ error: "invalid request body" }, 400)
+      ownerAuth = parsedBody.data.ownerAuth
+      remoteTeardownOwnerAuth = parsedBody.data.remoteTeardownOwnerAuth
+    }
     const [ctx, err] = await resolveOwnedBotPrimary(c)
     if (err) return err
     const { bot: before, botId: id, db } = ctx
@@ -521,7 +537,14 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       botId: id,
       ownerId: authUser.userId,
       snapshot: deleteSnapshot,
-      teardownRemoteLocalClones: { hostMachineId: before.machineId },
+      ...(before.allowRemoteMachines !== false
+        ? {
+            teardownRemoteLocalClones: {
+              hostMachineId: before.machineId,
+              ...(remoteTeardownOwnerAuth ? { ownerAuth: remoteTeardownOwnerAuth } : {}),
+            },
+          }
+        : {}),
     })
     if (fanoutTasks.length > 0) {
       const fanoutWork = runBoundedTasks(fanoutTasks, DELETE_FANOUT_MAX_ACTIVE)
@@ -537,6 +560,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
         type: "bot:removed",
         botId: id,
         reason: "deleted",
+        ...(ownerAuth ? { ownerAuth } : {}),
       })
     }
 
@@ -574,13 +598,16 @@ export const botsCoreRoutes = new Hono<AppEnv>()
         await (body.active
           ? fanOutBotActivation(fanoutDeps, {
               ownerId: authUser.userId,
-              bots: [result.bot],
+              bots: [{ ...result.bot, ...(body.ownerAuth ? { ownerAuth: body.ownerAuth } : {}) }],
               emitFollowUpdates: true,
             })
           : fanOutBotDeactivation(fanoutDeps, {
               ownerId: authUser.userId,
               bot: result.bot,
               route: "bots-core",
+              ...(body.remoteTeardownOwnerAuth ?? body.ownerAuth
+                ? { ownerAuth: body.remoteTeardownOwnerAuth ?? body.ownerAuth }
+                : {}),
             }))
       }
 

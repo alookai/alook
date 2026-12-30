@@ -26,6 +26,7 @@ import { formatAttachmentSize } from "@/lib/community/media/attachment-presentat
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
+import { isOwnerSignCancelled } from "@/lib/owner-auth/sign-context"
 
 function EnvelopeRecipientRow({ label, addresses }: { label: string; addresses?: readonly string[] }) {
   if (!addresses?.length) return null
@@ -74,7 +75,7 @@ export function EmailSendApprovalCard({
       await onDecision?.(decision)
       triggerMobileHaptic(decision === "approve" ? "success" : "warning")
     } catch (cause) {
-      if (!isAbortError(cause)) {
+      if (!isAbortError(cause) && !isOwnerSignCancelled(cause)) {
         setError(
           cause instanceof Error && cause.message
             ? cause.message

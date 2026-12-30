@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OWNER_AUTH_ERROR_CODES, OwnerAuthEnvelopeSchema } from "./owner-auth-contract";
 
 export const PII_CAPABILITY = "pii-v1";
 export const PII_MAX_PLUGINS = 32;
@@ -29,6 +30,7 @@ export const PiiOperationSchema = z.discriminatedUnion("action", [
 export const PiiRequestSchema = z.strictObject({
   requestId: z.string().min(1).max(128),
   operation: PiiOperationSchema,
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
 });
 export const PiiCommandSchema = PiiRequestSchema.extend({
   type: z.literal("pii:manage"),
@@ -38,6 +40,7 @@ export const PiiErrorCodeSchema = z.enum([
   "PII_CONFLICT", "PII_UNAVAILABLE", "PII_PLUGIN_NOT_FOUND", "PII_BOT_NOT_FOUND",
   "PII_PLUGIN_FAILED", "PII_PLUGIN_TIMEOUT", "PII_INVALID_RESULT", "PII_OUTPUT_TOO_LARGE",
   "PII_INVALID_SOURCE", "PII_CONFIG_UNAVAILABLE", "PII_SOURCE_TOO_LARGE", "PII_INVALID_REQUEST",
+  ...OWNER_AUTH_ERROR_CODES,
 ]);
 export const PiiResultSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("complete"), snapshot: PiiSnapshotSchema, output: piiTextSchema.optional(), triggeredFilters: z.array(PiiPluginSchema.pick({ id: true, name: true })).max(PII_MAX_PLUGINS).optional() }),

@@ -6,6 +6,8 @@ import { useCreateStore, useSelector } from "@tanstack/react-store"
 import { useCommunityViewSource } from "./use-community-view-source"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { webSdk } from "@/lib/alook-sdk"
+import { isOwnerSignCancelled, withOwnerSign, type OwnerSignSpec } from "@/lib/owner-auth/sign-context"
+import { resolveBotForOwnerSign } from "./resolve-bot-sign-meta"
 
 import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
@@ -237,9 +239,17 @@ export function useBotBugReport({ agentId, open }: { agentId: string; open: bool
     mutationKey: createKey,
     mutationFn: async ({ nonce, token, assert }: { nonce: string; token: ReturnType<typeof origin.begin>["token"]; assert: ReturnType<typeof source.capture> }) => {
       assert()
+      const machineId = (await resolveBotForOwnerSign(queryClient, agentId))?.machineId
+      assert()
+      const spec: OwnerSignSpec | null = machineId
+        ? {
+          kind: "control", scope: "diagnostics:collect", machineId,
+          payload: { type: "diagnostics:collect", agentId, clientNonce: nonce },
+        }
+        : null
       const response = await origin.runWith(
         token,
-        (options) => webSdk.bots.createDiagnosticsReport(agentId, nonce, options),
+        (options) => webSdk.bots.createDiagnosticsReport(agentId, nonce, withOwnerSign(options, spec)),
         { signal: assert.signal, assertActive: assert },
       )
       assert()
@@ -280,7 +290,11 @@ export function useBotBugReport({ agentId, open }: { agentId: string; open: bool
   let state: BugReportState = { ...initialBugReportState, clientNonce: intent.nonce }
   if (creation.variables?.nonce === intent.nonce) {
     if (creation.isPending) state = { ...state, phase: "submitting" }
-    else if (creation.error && !(creation.error instanceof DOMException && creation.error.name === "AbortError")) {
+    else if (
+      creation.error
+      && !(creation.error instanceof DOMException && creation.error.name === "AbortError")
+      && !isOwnerSignCancelled(creation.error)
+    ) {
       state = applyBugReportFailure(state, creation.error instanceof InvalidBugReportPayloadError ? { type: "invalid_payload" } : createActionFromApiError(creation.error))
     }
   }

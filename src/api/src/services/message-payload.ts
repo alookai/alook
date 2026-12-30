@@ -1,5 +1,26 @@
-import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, canonicalCommunityUserImage, communityMessageProfileIds, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, DECISION_CARD_MESSAGE_TYPE, stripAllPiiFlagsFromAttachment, stripPiiRedactionEmbeds, type ActorVisibilityScope, type BotCreationPayload, type BotTriggerRequestPayload, type CommunityContract, type CommunityMessageAttachment, type CommunityMessageResource, type CommunityResourceProfile, type FriendApprovalPayload, type MentionType, type ServerSetupPayload } from "@alook/shared"
+import {
+  attachDecisionCardResponders,
+  attachDecisionCardViewerDismissed,
+  BUSINESS_SCHEMA_VERSION,
+  canonicalCommunityUserImage,
+  communityMessageProfileIds,
+  CommunityMessageResourceSchema,
+  CommunityMessageResourcesSchema,
+  DECISION_CARD_MESSAGE_TYPE,
+  stripAllPiiFlagsFromAttachment,
+  type ActorVisibilityScope,
+  type BotCreationPayload,
+  type BotTriggerRequestPayload,
+  type CommunityContract,
+  type CommunityMessageAttachment,
+  type CommunityMessageResource,
+  type CommunityResourceProfile,
+  type FriendApprovalPayload,
+  type MentionType,
+  type ServerSetupPayload,
+} from "@alook/shared"
 import { queries, type Database, type MessageAuthorRole } from "@alook/shared/db"
+import { OWNER_MESSAGE_AUTH_EMBED_KIND } from "@alook/shared/owner-auth"
 import { groupAttachments, groupReactions, projectMessageWireType } from "./member-dto"
 
 export type ApiReactionSummary = NonNullable<CommunityMessageResource["reactions"]>[number]
@@ -278,9 +299,7 @@ function mapMessageResource(
       ? ctx.dismissedQuestionMessageIds.has(row.id)
       : undefined
   let embeds: unknown[] | undefined = Array.isArray(row.embeds)
-    ? stripPiiRedactionEmbeds(row.embeds)?.filter(
-        (item) => !(item && typeof item === "object" && (item as { kind?: unknown }).kind === "bot_trigger_request"),
-      )
+    ? stripViewerHiddenEmbeds(row.embeds, true)
     : undefined
   if (embeds !== undefined && checkedResponders !== undefined) {
     embeds = attachDecisionCardResponders(embeds, checkedResponders)
@@ -347,6 +366,28 @@ export function mapMessageForWs(
   )
 }
 
+function isViewerHiddenEmbed(item: unknown, stripTriggerRequest: boolean): boolean {
+  if (!item || typeof item !== "object") return false
+  const kind = (item as { kind?: unknown }).kind
+  return (
+    kind === "pii_redactions"
+    || kind === OWNER_MESSAGE_AUTH_EMBED_KIND
+    || (stripTriggerRequest && kind === "bot_trigger_request")
+  )
+}
+
+function stripViewerHiddenEmbeds(embeds: unknown[], stripTriggerRequest: boolean): unknown[] {
+  let out: unknown[] | null = null
+  for (let i = 0; i < embeds.length; i += 1) {
+    if (isViewerHiddenEmbed(embeds[i], stripTriggerRequest)) {
+      if (out === null) out = embeds.slice(0, i)
+      continue
+    }
+    if (out !== null) out.push(embeds[i])
+  }
+  return out ?? embeds
+}
+
 export function stripMessageRowPiiFilterMetadataForViewer<
   T extends { authorOwnerUserId?: string | null; embeds?: unknown },
 >(row: T, _viewerId?: string): Omit<T, "authorOwnerUserId"> {
@@ -354,7 +395,7 @@ export function stripMessageRowPiiFilterMetadataForViewer<
   if (!Array.isArray(rest.embeds)) {
     return rest
   }
-  const stripped = stripPiiRedactionEmbeds(rest.embeds)
+  const stripped = stripViewerHiddenEmbeds(rest.embeds, false)
   return stripped === rest.embeds ? rest : { ...rest, embeds: stripped }
 }
 

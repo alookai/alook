@@ -1,0 +1,602 @@
+use super::*;
+use owner_auth_keystore::InMemoryKeyStore;
+use ring::signature::{UnparsedPublicKey, ED25519};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+
+static OWNER_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+fn make_temp_dir(label: &str) -> PathBuf {
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("alook-owner-r4-{label}-{}-{seq}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn kp_from_byte(b: u8) -> (Ed25519KeyPair, String, String) {
+    let kp = Ed25519KeyPair::from_seed_unchecked(&[b; 32]).unwrap();
+    let pub_b64 = URL_SAFE_NO_PAD.encode(kp.public_key().as_ref());
+    let key_id = compute_key_id(kp.public_key().as_ref()).unwrap();
+    (kp, pub_b64, key_id)
+}
+
+#[test]
+fn keystore_7d_crl_3_5d_auto_renew_and_signed_devices_tamper_rejection() {
+    let _guard = OWNER_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    clear_identity_cache_for_account_switch();
+    let dir = make_temp_dir("keystore");
+    let ks = InMemoryKeyStore::new();
+    let now = 1_750_000_000_000u64;
+
+    let s1 = get_state_in(&dir, "u_alice", Some("MacBook Pro"), &ks, now).unwrap();
+    assert_eq!(s1.root_pub_key.len(), 43);
+    assert_eq!(s1.root_key_id.len(), 22);
+    assert!(s1.signed_inventory.is_some());
+    assert_eq!(s1.revocation_list.expires_at, now + OWNER_REVOCATION_LIST_TTL_MS);
+
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().to_string();
+        assert!(!name.contains("owner-identity"), "unexpected plaintext identity file: {name}");
+    }
+
+    // Fast path keeps exact cached CRL while remaining TTL >= 3.5d.
+    let first_sig = s1.revocation_list.issuer_sig.clone();
+    let s_fast = get_state_in(&dir, "u_alice", None, &ks, now + 86_400_000).unwrap();
+    assert_eq!(s_fast.revocation_list.issuer_sig, first_sig);
+
+    // Remaining TTL < 3.5d triggers automatic root re-sign with fresh 7d expiresAt!
+    let t_renew = now + 4 * 86_400_000;
+    let s_renewed = get_state_in(&dir, "u_alice", None, &ks, t_renew).unwrap();
+    assert_eq!(s_renewed.revocation_list.rev, 0);
+    assert_eq!(s_renewed.revocation_list.expires_at, t_renew + OWNER_REVOCATION_LIST_TTL_MS);
+    assert_ne!(s_renewed.revocation_list.issuer_sig, first_sig);
+
+    // RED-P1-4: tampering owner-devices-<account>.json fails closed with structured [devices_store_corrupt]!
+    let devices_file = dir.join("owner-devices-u_alice.json");
+    let mut parsed: Value = serde_json::from_slice(&std::fs::read(&devices_file).unwrap()).unwrap();
+    parsed["state"]["revocationRev"] = Value::from(99u64);
+    std::fs::write(&devices_file, serde_json::to_vec(&parsed).unwrap()).unwrap();
+    clear_identity_cache_for_account_switch();
+    let err = get_state_in(&dir, "u_alice", None, &ks, t_renew + 1_000).unwrap_err();
+    assert!(err.starts_with("[devices_store_corrupt]"));
+
+    // SEC-P2-3: Unix O_NOFOLLOW rejects symlinked devices store fail-closed!
+    #[cfg(unix)]
+    {
+        let real_copy = dir.join("real-copy.json");
+        std::fs::write(&real_copy, b"{}").unwrap();
+        let sym_path = dir.join("owner-devices-u_sym.json");
+        std::os::unix::fs::symlink(&real_copy, &sym_path).unwrap();
+        assert!(get_state_in(&dir, "u_sym", None, &ks, now).unwrap_err().starts_with("[devices_store_corrupt]"));
+    }
+
+    let bob = get_state_in(&dir, "u_bob", None, &ks, now).unwrap();
+    assert_ne!(bob.root_pub_key, s1.root_pub_key);
+    ks.store_pkcs8(&dir, "u_bob", b"corrupt-key-bytes").unwrap();
+    clear_identity_cache_for_account_switch();
+    assert!(get_state_in(&dir, "u_bob", None, &ks, now).unwrap_err().starts_with("[keychain_unavailable]"));
+
+    let _ = ks.delete_pkcs8(&dir, "u_alice");
+    let _ = ks.delete_pkcs8(&dir, "u_bob");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn canonical_json_handles_utf16_floats_and_rejects_unsafe_integers() {
+    let a = serde_json::json!({ "z": 1, "a": { "d": true, "b": [3, { "y": "hi", "x": null }], "c": "ok" } });
+    let b = serde_json::json!({ "a": { "c": "ok", "b": [3, { "x": null, "y": "hi" }], "d": true }, "z": 1 });
+    assert_eq!(canonical_json(&a).unwrap(), canonical_json(&b).unwrap());
+
+    let floats = serde_json::json!({ "zero": 0.0, "negZero": -0.0, "whole": 1.0, "negWhole": -42.0 });
+    assert_eq!(canonical_json(&floats).unwrap(), r#"{"negWhole":-42,"negZero":0,"whole":1,"zero":0}"#);
+    assert!(canonical_json(&serde_json::json!({ "frac": 1.5 })).is_err());
+    assert!(canonical_json(&serde_json::json!({ "big": 9_007_199_254_740_992i64 })).is_err());
+    assert!(canonical_json(&serde_json::json!({ "bigNeg": -9_007_199_254_740_992i64 })).is_err());
+    assert!(canonical_json(&serde_json::json!({ "safe": 9_007_199_254_740_991i64 })).is_ok());
+}
+
+#[test]
+fn dialogs_show_all_control_fields_truncation_counts_and_zero_jargon_or_raw_ids() {
+    let hostile = "My\nFake\rCode: 123 456\x00\u{202E}evil\u{2066}\u{200F}Phone";
+    assert_eq!(sanitize_dialog_label(hostile), "MyFakeCode: 123 456evilPhone");
+
+    let long_text = "x".repeat(80);
+    let summary = describe_scopes_human(&DeviceAllowedScopes::Preset("all_delegatable".into()));
+    assert!(!summary.to_ascii_lowercase().contains("assistant"));
+    assert!(!summary.to_ascii_lowercase().contains("local service"));
+
+    let long_name = "y".repeat(72);
+    for &(raw, _, _) in SCOPES {
+        assert!(!summary.contains(raw), "raw scope leaked: {raw}");
+        let (title, msg, _) = format_control_confirm_dialog(
+            raw,
+            Some("cm_prod_1"),
+            &serde_json::json!({
+                "name": long_name, "description": long_text, "instruction": long_text, "seedMemoryMd": long_text,
+                "provider": "gmail", "senderId": "s@example.com", "folderOrLabel": "INBOX",
+                "triggerId": "tr_1", "digest": "abc123", "approvalId": "ap_1", "poolId": "pl_1",
+                "accountId": "ac_1", "label": "Work", "botId": "bot_1", "ruleId": "r_1",
+                "targetVersion": "26.12.30", "operation": { "type": "upsert_pool", "enabled": true },
+                "allowedSenders": ["a@example.com", "b@example.com"],
+            }),
+        );
+        assert!(!title.contains(raw) && !msg.contains(raw));
+        assert!(msg.contains(&format!("Name: {}…", "y".repeat(64))));
+        assert!(msg.contains("Operation: upsert_pool"));
+        assert!(msg.contains("Instruction: ") && msg.contains("… (80 chars total)"));
+        assert!(msg.contains("Folder: INBOX"));
+        assert!(msg.contains("Label: Work"));
+        assert!(msg.contains("Version: 26.12.30"));
+        assert!(msg.contains("Enabled: Yes"));
+        for raw_id in ["cm_prod_1", "bot_1", "tr_1", "abc123", "ap_1", "pl_1", "ac_1", "r_1"] {
+            assert!(!msg.contains(raw_id), "raw internal ID leaked into OS dialog: {raw_id}");
+        }
+    }
+
+    assert!(validate_cert_scopes(&DeviceAllowedScopes::List(vec!["bot:message".into()])).is_ok());
+    assert!(validate_cert_scopes(&DeviceAllowedScopes::List(vec![
+        "message:send".into(), "bot:message".into(),
+    ])).is_err());
+    assert!(!is_valid_scope("remote:policy") && !is_valid_scope("owner:policy"));
+}
+
+#[test]
+fn unified_sign_blocks_privileged_scopes_and_enforces_rev_floor() {
+    let _guard = OWNER_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    clear_identity_cache_for_account_switch();
+    let dir = make_temp_dir("sign");
+    let ks = InMemoryKeyStore::new();
+    let now = 1_750_000_000_000u64;
+    // Read-only get_existing_state_in & sign_in MUST NOT generate a Keychain key when uninitialized!
+    assert!(get_existing_state_in(&dir, "u_alice", None, &ks, now).unwrap().is_none());
+    assert!(
+        sign_in(&dir, "u_alice", "message:send", None, &serde_json::json!({}), None, &ks, now)
+            .unwrap_err()
+            .starts_with("[sign_failed]"),
+    );
+    let state = get_state_in(&dir, "u_alice", None, &ks, now).unwrap();
+    // Track A P2-1: sign_in MUST reject an unpromoted (is_primary == false) Keychain key!
+    assert!(
+        sign_in(&dir, "u_alice", "message:send", None, &serde_json::json!({}), None, &ks, now)
+            .unwrap_err()
+            .starts_with("[sign_failed]"),
+    );
+    mark_primary_in(&dir, "u_alice", None, &ks).unwrap();
+    let (raw_pub, _) = decode_ed25519_pubkey(&state.root_pub_key).unwrap();
+
+    for (scope, mid) in [
+        ("pii:manage", Some("cm_1")), ("diagnostics:collect", Some("cm_1")),
+        ("machine:update", Some("cm_1")), ("message:send", None),
+    ] {
+        let payload = serde_json::json!({ "scope": scope, "ok": true });
+        let env = sign_in(&dir, "u_alice", scope, mid, &payload, None, &ks, now).unwrap();
+        assert_eq!(env.payload_hash, compute_payload_hash(&payload).unwrap());
+        let domain = if scope == "message:send" { OWNER_AUTH_MSG_DOMAIN } else { OWNER_AUTH_CTRL_DOMAIN };
+        let mut obj = serde_json::json!({
+            "v": 1, "keyId": env.key_id, "ownerUserId": "u_alice", "scope": scope,
+            "nonce": env.nonce, "iat": env.iat, "payloadHash": env.payload_hash,
+        });
+        if let Some(m) = obj.as_object_mut() {
+            if let Some(x) = &env.machine_id { m.insert("machineId".into(), Value::String(x.clone())); }
+            if let Some(e) = env.exp { m.insert("exp".into(), Value::from(e)); }
+        }
+        let raw_sig = URL_SAFE_NO_PAD.decode(env.sig.as_bytes()).unwrap();
+        UnparsedPublicKey::new(&ED25519, &raw_pub)
+            .verify(signing_input(domain, &obj).unwrap().as_bytes(), &raw_sig)
+            .unwrap();
+    }
+
+    for blocked in ["owner:rebind", "owner:inventory", "bot:message", "remote:policy", "owner:policy"] {
+        assert!(
+            sign_in(&dir, "u_alice", blocked, None, &serde_json::json!({}), None, &ks, now)
+                .unwrap_err()
+                .starts_with("[sign_failed]"),
+        );
+    }
+
+    let (_, _, dev_id) = kp_from_byte(0x33);
+    revoke_device_in(&dir, "u_alice", &dev_id, &ks, now + 1000).unwrap();
+    let floored = sign_in(&dir, "u_alice", "pii:manage", Some("cm_1"), &serde_json::json!({}), None, &ks, now + 2000)
+        .unwrap();
+    assert_eq!(floored.min_revocation_rev, Some(1));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn hex_to_bytes(hex: &str) -> Vec<u8> {
+    (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+}
+
+fn bytes_to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[test]
+fn spake2_rfc9382_vectors_and_apple_2fa_pairing_lifecycle() {
+    let _guard = OWNER_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    clear_identity_cache_for_account_switch();
+
+    // 1. Exact RFC 9382 Appendix B/C SPAKE2-P256-SHA256-HKDF-HMAC test vector
+    let rfc_w: [u8; 32] = hex_to_bytes("2ee57912099d31560b3a44b1184b9b4866e904c49d12ac5042c97dca461b1a5f")
+        .try_into().unwrap();
+    let rfc_x: [u8; 32] = hex_to_bytes("43dd0fd7215bdcb482879fca3220c6a968e66d70b1356cac18bb26c84a78d729")
+        .try_into().unwrap();
+    let rfc_y: [u8; 32] = hex_to_bytes("dcb60106f276b02606d8ef0a328c02e4b629f84f89786af5befb0bc75b6e66be")
+        .try_into().unwrap();
+    let (_, p_a) = owner_auth_pake::spake2_start_a(&rfc_w, Some(rfc_x)).unwrap();
+    assert_eq!(
+        bytes_to_hex(&p_a),
+        "04a56fa807caaa53a4d28dbb9853b9815c61a411118a6fe516a8798434751470f9\
+         010153ac33d0d5f2047ffdb1a3e42c9b4e6be662766e1eeb4116988ede5f912c",
+    );
+    let (p_b, keys_b) = owner_auth_pake::spake2_finish_b_for_test(
+        &rfc_w, &p_a, b"server", b"client", &[], rfc_y,
+    ).unwrap();
+    assert_eq!(
+        bytes_to_hex(&p_b),
+        "0406557e482bd03097ad0cbaa5df82115460d951e3451962f1eaf4367a420676d0\
+         9857ccbc522686c83d1852abfa8ed6e4a1155cf8f1543ceca528afb591a1e0b7",
+    );
+    let keys_a = owner_auth_pake::spake2_finish_a(
+        &rfc_x, &rfc_w, &p_a, &p_b, b"server", b"client", &[],
+    ).unwrap();
+    assert_eq!(keys_a.kc_a, keys_b.kc_a);
+    assert_eq!(keys_a.kc_b, keys_b.kc_b);
+    assert_eq!(bytes_to_hex(&keys_a.kc_a), "00c12546835755c86d8c0db7851ae86f");
+    assert_eq!(bytes_to_hex(&keys_a.kc_b), "a9fa3406c3b781b93d804485430ca27a");
+
+    // 2. Full Apple 2FA 6-digit SPAKE2 pairing: wrong code retry, lockout, tampered pubkey, off-curve, valid cert
+    let dir = make_temp_dir("pairing");
+    let ks = InMemoryKeyStore::new();
+    let t0 = 1_750_000_000_000u64;
+    let state = get_state_in(&dir, "u_alice", None, &ks, t0).unwrap();
+    let scopes = DeviceAllowedScopes::Preset("all_delegatable".into());
+
+    // Must be primary to start pairing
+    assert!(start_pairing_in(&dir, "u_alice", "req_unprim", "iPhone", &scopes, None, &ks, t0).is_err());
+    mark_primary_in(&dir, "u_alice", Some(true), &ks).unwrap();
+    assert!(is_pending_local_rebind_in(&dir, "u_alice", &ks).unwrap());
+    mark_primary_in(&dir, "u_alice", Some(false), &ks).unwrap();
+    assert!(!is_pending_local_rebind_in(&dir, "u_alice", &ks).unwrap());
+
+    let (dev_kp, dev_pub, dev_key_id) = kp_from_byte(0x21);
+    let req_id = "req_pair_0001";
+    let started = start_pairing_in(
+        &dir, "u_alice", req_id, "Gus iPhone", &scopes, Some("MacBook Pro"), &ks, t0,
+    ).unwrap();
+    let code = started["code"].as_str().unwrap().to_string();
+    assert_eq!(code.len(), 6);
+    assert!(code.chars().all(|c| c.is_ascii_digit()));
+    let pake_a_bytes: [u8; 65] = URL_SAFE_NO_PAD.decode(started["pakeA"].as_str().unwrap()).unwrap().try_into().unwrap();
+    let (id_a, id_b, aad) = owner_auth_pake::build_pairing_context("u_alice", &state.root_key_id, req_id);
+
+    // Attempt 1: wrong code -> wrong_code with attemptsLeft: 2
+    let wrong_code = if code == "000000" { "000001" } else { "000000" };
+    let w_wrong = owner_auth_pake::derive_spake2_password_scalar(wrong_code, req_id, "u_alice");
+    let (p_b_wrong, kb_wrong) = owner_auth_pake::spake2_finish_b_for_test(
+        &w_wrong, &pake_a_bytes, &id_a, &id_b, &aad, [0x11; 32],
+    ).unwrap();
+    let bad_tag_b = owner_auth_pake::compute_confirm_tag_b64url(
+        &kb_wrong.kc_b,
+        &signing_input(owner_auth_pake::OWNER_PAIR_CONFIRM_B_DOMAIN, &serde_json::json!({
+            "requestId": req_id, "devicePubKey": dev_pub, "deviceLabel": "Gus iPhone",
+        })).unwrap(),
+    );
+    let r1 = finish_pairing_in(
+        &dir, "u_alice", req_id, &dev_pub, "Gus iPhone",
+        &URL_SAFE_NO_PAD.encode(p_b_wrong), &bad_tag_b, None, &ks, t0 + 1_000,
+    ).unwrap();
+    assert_eq!(r1["status"], "wrong_code");
+    assert_eq!(r1["attemptsLeft"], 2);
+
+    // Attempt 2: tampered devicePubKey fails confirmB -> wrong_code with attemptsLeft: 1
+    let w_good = owner_auth_pake::derive_spake2_password_scalar(&code, req_id, "u_alice");
+    let (p_b_good, kb_good) = owner_auth_pake::spake2_finish_b_for_test(
+        &w_good, &pake_a_bytes, &id_a, &id_b, &aad, [0x22; 32],
+    ).unwrap();
+    let tag_b_good = owner_auth_pake::compute_confirm_tag_b64url(
+        &kb_good.kc_b,
+        &signing_input(owner_auth_pake::OWNER_PAIR_CONFIRM_B_DOMAIN, &serde_json::json!({
+            "requestId": req_id, "devicePubKey": dev_pub, "deviceLabel": "Gus iPhone",
+        })).unwrap(),
+    );
+    let (_, evil_pub, _) = kp_from_byte(0x99);
+    let r2 = finish_pairing_in(
+        &dir, "u_alice", req_id, &evil_pub, "Gus iPhone",
+        &URL_SAFE_NO_PAD.encode(p_b_good), &tag_b_good, None, &ks, t0 + 2_000,
+    ).unwrap();
+    assert_eq!(r2["status"], "wrong_code");
+    assert_eq!(r2["attemptsLeft"], 1);
+
+    // Attempt 3: valid code & matching devicePubKey -> approved + verifiable confirmA!
+    let r3 = finish_pairing_in(
+        &dir, "u_alice", req_id, &dev_pub, "Gus iPhone",
+        &URL_SAFE_NO_PAD.encode(p_b_good), &tag_b_good, None, &ks, t0 + 3_000,
+    ).unwrap();
+    assert_eq!(r3["status"], "approved");
+
+    // Own P1-1: MITM deviceLabel substitution between StartPairing (OS prompt) and FinishPairing is rejected!
+    let lbl_req = "req_lbl_spoof_1";
+    let lbl_s = start_pairing_in(&dir, "u_alice", lbl_req, "Work MacBook", &scopes, None, &ks, t0 + 3_500).unwrap();
+    let lbl_pa: [u8; 65] = URL_SAFE_NO_PAD.decode(lbl_s["pakeA"].as_str().unwrap()).unwrap().try_into().unwrap();
+    let lbl_w = owner_auth_pake::derive_spake2_password_scalar(lbl_s["code"].as_str().unwrap(), lbl_req, "u_alice");
+    let (lid1, lid2, laad1) = owner_auth_pake::build_pairing_context("u_alice", &state.root_key_id, lbl_req);
+    let (lbl_pb, lbl_kb) = owner_auth_pake::spake2_finish_b_for_test(
+        &lbl_w, &lbl_pa, &lid1, &lid2, &laad1, [0x29; 32],
+    ).unwrap();
+    let spoofed_tag_b = owner_auth_pake::compute_confirm_tag_b64url(
+        &lbl_kb.kc_b,
+        &signing_input(owner_auth_pake::OWNER_PAIR_CONFIRM_B_DOMAIN, &serde_json::json!({
+            "requestId": lbl_req, "devicePubKey": dev_pub, "deviceLabel": "Chrome on Linux",
+        })).unwrap(),
+    );
+    let lbl_res = finish_pairing_in(
+        &dir, "u_alice", lbl_req, &dev_pub, "Chrome on Linux",
+        &URL_SAFE_NO_PAD.encode(lbl_pb), &spoofed_tag_b, None, &ks, t0 + 3_600,
+    ).unwrap();
+    assert_eq!(lbl_res["status"], "wrong_code");
+    let cert: OwnerDeviceCert = serde_json::from_value(r3["cert"].clone()).unwrap();
+    assert_eq!(cert.allowed_scopes, scopes);
+    let expected_confirm_a = owner_auth_pake::compute_confirm_tag_b64url(
+        &kb_good.kc_a,
+        &signing_input(owner_auth_pake::OWNER_PAIR_CONFIRM_A_DOMAIN, &serde_json::json!({
+            "requestId": req_id, "devicePubKey": dev_pub, "rootKeyId": state.root_key_id,
+        })).unwrap(),
+    );
+    assert_eq!(r3["confirmA"].as_str(), Some(expected_confirm_a.as_str()));
+
+    // Lockout after 3 wrong attempts + off-curve rejection
+    let lock_req = "req_lock_1";
+    let lock_s = start_pairing_in(&dir, "u_alice", lock_req, "iPad", &scopes, None, &ks, t0 + 4_000).unwrap();
+    let lock_pa: [u8; 65] = URL_SAFE_NO_PAD.decode(lock_s["pakeA"].as_str().unwrap()).unwrap().try_into().unwrap();
+    let mut off_curve = [0u8; 65];
+    off_curve[0] = 0x04;
+    off_curve[64] = 1;
+    assert!(finish_pairing_in(
+        &dir, "u_alice", lock_req, &dev_pub, "iPad",
+        &URL_SAFE_NO_PAD.encode(off_curve), &tag_b_good, None, &ks, t0 + 4_500,
+    ).is_err());
+    let (lid_a, lid_b, laad) = owner_auth_pake::build_pairing_context("u_alice", &state.root_key_id, lock_req);
+    let (lpb, _) = owner_auth_pake::spake2_finish_b_for_test(
+        &w_wrong, &lock_pa, &lid_a, &lid_b, &laad, [0x33; 32],
+    ).unwrap();
+    let _ = finish_pairing_in(
+        &dir, "u_alice", lock_req, &dev_pub, "iPad",
+        &URL_SAFE_NO_PAD.encode(lpb), &bad_tag_b, None, &ks, t0 + 4_600,
+    ).unwrap();
+    let locked = finish_pairing_in(
+        &dir, "u_alice", lock_req, &dev_pub, "iPad",
+        &URL_SAFE_NO_PAD.encode(lpb), &bad_tag_b, None, &ks, t0 + 4_700,
+    ).unwrap();
+    assert_eq!(locked["status"], "too_many_attempts");
+    assert!(finish_pairing_in(
+        &dir, "u_alice", lock_req, &dev_pub, "iPad",
+        &URL_SAFE_NO_PAD.encode(lpb), &bad_tag_b, None, &ks, t0 + 4_800,
+    ).is_err());
+
+    // bot:message scope pairing + silent renew + 7d CRL on revoke
+    let (_, vps_pub, vps_key_id) = kp_from_byte(0x55);
+    let bot_scopes = DeviceAllowedScopes::List(vec!["bot:message".into()]);
+    let vps_s = start_pairing_in(&dir, "u_alice", "req_vps_1", "VPS Worker", &bot_scopes, None, &ks, t0 + 5_000).unwrap();
+    let vps_pa: [u8; 65] = URL_SAFE_NO_PAD.decode(vps_s["pakeA"].as_str().unwrap()).unwrap().try_into().unwrap();
+    let vps_w = owner_auth_pake::derive_spake2_password_scalar(vps_s["code"].as_str().unwrap(), "req_vps_1", "u_alice");
+    let (vid_a, vid_b, vaad) = owner_auth_pake::build_pairing_context("u_alice", &state.root_key_id, "req_vps_1");
+    let (vps_pb, vps_kb) = owner_auth_pake::spake2_finish_b_for_test(
+        &vps_w, &vps_pa, &vid_a, &vid_b, &vaad, [0x44; 32],
+    ).unwrap();
+    let vps_tag = owner_auth_pake::compute_confirm_tag_b64url(
+        &vps_kb.kc_b,
+        &signing_input(owner_auth_pake::OWNER_PAIR_CONFIRM_B_DOMAIN, &serde_json::json!({
+            "requestId": "req_vps_1", "devicePubKey": vps_pub, "deviceLabel": "VPS Worker",
+        })).unwrap(),
+    );
+    let vps_res = finish_pairing_in(
+        &dir, "u_alice", "req_vps_1", &vps_pub, "VPS Worker",
+        &URL_SAFE_NO_PAD.encode(vps_pb), &vps_tag, None, &ks, t0 + 5_100,
+    ).unwrap();
+    let vps_cert: OwnerDeviceCert = serde_json::from_value(vps_res["cert"].clone()).unwrap();
+    assert_eq!(vps_cert.allowed_scopes, bot_scopes);
+    assert_eq!(lookup_device_label_in(&dir, "u_alice", &vps_key_id, &ks).unwrap().as_deref(), Some("VPS Worker"));
+    assert!(lookup_device_label_in(&dir, "u_alice", "🚀🔥invalid-key-id", &ks).is_err());
+
+    let t_renew = t0 + 13_000 + 8 * 86_400_000;
+    let r_nonce = "renew_nonce_persist_0001";
+    let pop_in = signing_input(OWNER_AUTH_RENEW_DOMAIN, &serde_json::json!({
+        "v": 1, "ownerUserId": "u_alice", "deviceKeyId": dev_key_id, "iat": t_renew, "nonce": r_nonce,
+    })).unwrap();
+    let pop_sig = URL_SAFE_NO_PAD.encode(dev_kp.sign(pop_in.as_bytes()).as_ref());
+    let (renewed, _) = renew_device_in(&dir, "u_alice", &cert, &pop_sig, t_renew, r_nonce, &ks, t_renew).unwrap();
+    assert!(renewed.expires_at > cert.expires_at);
+    clear_identity_cache_for_account_switch();
+    assert!(
+        renew_device_in(&dir, "u_alice", &cert, &pop_sig, t_renew, r_nonce, &ks, t_renew)
+            .unwrap_err()
+            .starts_with("[renew_failed]"),
+    );
+
+    let (crl, devs, rev) = revoke_device_in(&dir, "u_alice", &dev_key_id, &ks, t_renew + 1000).unwrap();
+    assert_eq!(rev, 1);
+    assert_eq!(devs.len(), 1);
+    assert_eq!(crl.expires_at, t_renew + 1000 + OWNER_REVOCATION_LIST_TTL_MS);
+
+    clear_identity_cache_for_account_switch();
+    let reloaded = get_state_in(&dir, "u_alice", None, &ks, t_renew + 2000).unwrap();
+    assert!(reloaded.is_primary);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn commands_enforce_4_command_acl_and_zero_raw_key_id_or_jargon_in_dialogs() {
+    use tauri::ipc::Origin;
+
+    let src = include_str!("owner_auth.rs");
+    assert_eq!(src.matches("CmdCtx::guard(&window)?").count(), 4);
+    assert_eq!(src.matches("!ctx.confirm(").count(), 4);
+    assert!(!src.contains("(ID:"));
+    assert!(!src.contains("Device ID:"));
+    assert!(!src.contains("sign actions"));
+    assert!(!src.contains("send signed actions"));
+    assert!(!src.contains("X-Alook-Native-Rebind-Confirmed"));
+    assert!(!src.contains("\"Approve Device\""));
+    assert!(!src.contains("\"Authorize\""));
+    assert!(!src.contains("verified messages"));
+    assert!(!src.contains("verified bot-to-bot"));
+    assert!(!src.contains("primary computer"));
+    assert!(!src.contains("Primary Computer"));
+
+    let mut context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+    let authority = context.runtime_authority_mut();
+    let prod = Origin::Remote { url: url::Url::parse(crate::app_origin::PRODUCTION_APP_TARGET).unwrap() };
+    let evil = Origin::Remote { url: url::Url::parse("https://evil.example/c").unwrap() };
+    for cmd in [
+        "owner_auth_get_state", "owner_auth_sign", "owner_auth_pairing", "owner_auth_sync_local_daemon",
+    ] {
+        assert!(authority.resolve_access(cmd, "main", "main", &prod).is_some());
+        assert!(authority.resolve_access(cmd, "other", "other", &prod).is_none());
+        assert!(authority.resolve_access(cmd, "main", "main", &evil).is_none());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bridge_sync_sends_rev0_7d_crl_and_ephemeral_rebind_secret_header() {
+    use std::sync::Mutex;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::UnixListener;
+
+    let dir = make_temp_dir("bridge");
+    let sock_path = dir.join("b.sock");
+    let tok_path = dir.join("b.tok");
+    std::fs::write(&tok_path, "secret_bridge_token").unwrap();
+    let listener = UnixListener::bind(&sock_path).unwrap();
+    let captured = Arc::new(Mutex::new(Vec::<String>::new()));
+    let cap_bg = Arc::clone(&captured);
+
+    let server = tokio::spawn(async move {
+        let (_, m_pub, m_id) = kp_from_byte(0x77);
+        let responses = [
+            (200u16, format!(r#"{{"ok":true,"machineAuth":{{"keyId":"{m_id}","pubKey":"{m_pub}"}}}}"#)),
+            (200u16, r#"{"ok":true}"#.to_string()),
+            (409u16, r#"{"ok":false}"#.to_string()),
+            (200u16, format!(r#"{{"pinned":true,"machineAuth":{{"keyId":"{m_id}","pubKey":"{m_pub}"}}}}"#)),
+            (200u16, r#"{"ok":true}"#.to_string()),
+            (200u16, r#"{"ok":true}"#.to_string()),
+        ];
+        for (status, body) in responses {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = s.read(&mut buf).await.unwrap();
+            cap_bg.lock().unwrap().push(String::from_utf8_lossy(&buf[..n]).into_owned());
+            let resp = format!(
+                "HTTP/1.1 {status} OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len(),
+            );
+            s.write_all(resp.as_bytes()).await.unwrap();
+        }
+    });
+
+    let target = crate::local_bridge::ResolvedBridgeTarget {
+        endpoint: sock_path.to_string_lossy().into_owned(),
+        token_path: Some(tok_path),
+        expected_owner: Some("u_alice".into()),
+    };
+    let ks: Arc<dyn OwnerKeyStore> = Arc::new(InMemoryKeyStore::new());
+    let now = 1_750_000_000_000u64;
+    let snap = get_state_in(&dir, "u_alice", None, ks.as_ref(), now).unwrap();
+    assert_eq!(
+        post_bridge_sync(&target, "u_alice", &snap, false, Some("@gus#1813"), Some((dir.clone(), Arc::clone(&ks), now)))
+            .await.unwrap().status,
+        "bootstrapped",
+    );
+    assert_eq!(
+        post_bridge_sync(&target, "u_alice", &snap, false, None, Some((dir.clone(), Arc::clone(&ks), now)))
+            .await.unwrap().status,
+        "already_pinned",
+    );
+    assert_eq!(
+        post_bridge_sync(&target, "u_alice", &snap, true, Some("@gus#1813"), None).await.unwrap().status,
+        "rebound",
+    );
+    server.await.unwrap();
+
+    let reqs = captured.lock().unwrap();
+    assert!(reqs[0].starts_with("POST /v1/owner-trust/bootstrap HTTP/1.1\r\n"));
+    assert!(reqs[0].contains("\"revocationList\"") && reqs[0].contains("\"expiresAt\""));
+    assert!(reqs[1].starts_with("POST /v1/owner-trust/machine-cert HTTP/1.1\r\n"));
+    assert!(reqs[5].contains(&format!("{NATIVE_REBIND_SECRET_HEADER}: {}\r\n", native_rebind_secret())));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cross_language_r6_vector_signs_all_domains_including_initial_reply_and_7d_crl() {
+    let (root, root_pub, root_key_id) = kp_from_byte(0x42);
+    let (dev, dev_pub, dev_key_id) = kp_from_byte(0x24);
+    let now = 1_750_000_000_000u64;
+    let scopes = DeviceAllowedScopes::Preset("all_delegatable".into());
+    let bot_scopes = DeviceAllowedScopes::List(vec!["bot:message".into()]);
+    let payload = serde_json::json!({
+        "type": "pii:manage", "botId": "bot_1",
+        "operation": { "action": "remove", "pluginId": "email", "expectedRevision": 1 },
+    });
+    let env = sign_envelope(
+        &root, &root_key_id, &root_pub, "u_interop", "pii:manage", Some("cm_1"), &payload, Some(1), now,
+    ).unwrap();
+    let msg_payload = serde_json::json!({
+        "type": "message:send", "conversationRef": "/.dm/gus#1813/#583",
+        "dmRecipientHandle": "maia#6751", "senderUserId": "u_interop", "clientMsgId": "cmsg_1",
+        "textHash": sha256_hex(b"hi"), "attachmentIds": [], "replyToRef": null,
+    });
+    let msg_env = sign_envelope(
+        &root, &root_key_id, &root_pub, "u_interop", "message:send", None, &msg_payload, Some(1), now,
+    ).unwrap();
+    let fwd_payload = serde_json::json!({
+        "type": "message:forward", "conversationRef": "/Alook#5620/general",
+        "senderUserId": "u_interop", "clientMsgId": "cfwd_1", "commentHash": sha256_hex(b"FYI"),
+        "sourceMessageIds": ["m1", "m2"],
+    });
+    let fwd_env = sign_envelope(
+        &root, &root_key_id, &root_pub, "u_interop", "message:send", None, &fwd_payload, Some(1), now,
+    ).unwrap();
+    let bot_msg_payload = serde_json::json!({
+        "type": "bot:message", "conversationRef": "/alook#5620/general",
+        "senderHandle": "maia#6751", "clientMsgId": "bmsg_1", "textHash": sha256_hex(b"bot hi"),
+        "attachmentIds": [], "replyToRef": null,
+    });
+    let bot_msg_env = sign_envelope(
+        &dev, &dev_key_id, &dev_pub, "u_interop", "bot:message", None, &bot_msg_payload, Some(1), now,
+    ).unwrap();
+    let inv_payload = serde_json::json!({
+        "type": "owner:inventory", "ownerUserId": "u_interop",
+        "primaryDeviceLabel": "MacBook Pro", "trustedDevices": [],
+    });
+    let inv_env = sign_envelope(
+        &root, &root_key_id, &root_pub, "u_interop", "owner:inventory", None, &inv_payload, Some(1), now,
+    ).unwrap();
+    let max_exp = now + OWNER_DEVICE_MAX_LIFETIME_MS;
+    let cert = sign_device_cert(
+        &root, &root_key_id, "u_interop", &dev_pub, "Phone", &scopes, now, max_exp, None, now,
+    ).unwrap();
+    let bot_cert = sign_device_cert(
+        &root, &root_key_id, "u_interop", &dev_pub, "VPS Worker", &bot_scopes, now, max_exp, None, now,
+    ).unwrap();
+    let crl = sign_revocation_list(
+        &root, &root_key_id, "u_interop", 1, std::slice::from_ref(&dev_key_id), now,
+    ).unwrap();
+    let renew_sig = sign_domain_json(&dev, OWNER_AUTH_RENEW_DOMAIN, &serde_json::json!({
+        "v": 1, "ownerUserId": "u_interop", "deviceKeyId": dev_key_id, "iat": now, "nonce": "renew_nonce_12345678",
+    })).unwrap();
+    if std::env::var("ALOOK_DUMP_OWNER_VECTOR").is_ok() {
+        let vec_json = serde_json::json!({
+            "now": now, "rootPubKey": root_pub, "rootKeyId": root_key_id,
+            "devPubKey": dev_pub, "devKeyId": dev_key_id, "scopes": scopes, "botScopes": bot_scopes,
+            "ctrlPayload": payload, "ctrlEnv": env, "msgPayload": msg_payload, "msgEnv": msg_env,
+            "fwdPayload": fwd_payload, "fwdEnv": fwd_env, "botMsgPayload": bot_msg_payload, "botMsgEnv": bot_msg_env,
+            "invPayload": inv_payload, "invEnv": inv_env, "cert": cert, "botCert": bot_cert,
+            "crl": crl, "renewSig": renew_sig,
+        });
+        println!("OWNER_VECTOR_JSON={vec_json}");
+    }
+    assert_eq!(crl.expires_at, now + OWNER_REVOCATION_LIST_TTL_MS);
+    assert_eq!(bot_cert.allowed_scopes, bot_scopes);
+}

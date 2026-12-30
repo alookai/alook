@@ -123,6 +123,7 @@ import { webSdk } from "@/lib/alook-sdk"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { buildPairMachineAgentPrompt } from "@/lib/community/fix-prompt"
 import { tid } from "@/lib/community/testids"
+import { OWNER_ED25519_PUBKEY_RE } from "@alook/shared/owner-auth"
 import { isLocalServiceEnvironment, WS_DO_PORT_DEFAULT } from "@/lib/utils"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { websocketUrl } from "@/lib/websocket-url"
@@ -146,7 +147,11 @@ function resolveDaemonTag(daemonVersion?: string | null): string {
 export type PairCommandEndpoints = {
   wsPort?: number
   selfHosted?: boolean
+  ownerPubKey?: string | null
+  ownerHandle?: string | null
 }
+
+const SAFE_OWNER_HANDLE_RE = /^[A-Za-z0-9._-]+#[0-9]{4,}$/
 
 export function buildPairCommand(
   machineKey: string,
@@ -159,10 +164,24 @@ export function buildPairCommand(
   const action = machineId
     ? `reconnect --id ${machineId} --machine-key ${machineKey}`
     : `start --machine-key ${machineKey}`
-  const command = `${bin} ${action}`
-  if (!isLocal && !endpoints?.selfHosted) return command
-  const { serverUrl, wsUrl } = pairEndpoints(isLocal, endpoints?.wsPort)
-  return `${command} --server-url ${serverUrl} --ws-url ${wsUrl}`
+  let command = `${bin} ${action}`
+  if (isLocal || endpoints?.selfHosted) {
+    const { serverUrl, wsUrl } = pairEndpoints(isLocal, endpoints?.wsPort)
+    command = `${command} --server-url ${serverUrl} --ws-url ${wsUrl}`
+  }
+  const ownerPubKey = !machineId && typeof endpoints?.ownerPubKey === "string"
+    ? endpoints.ownerPubKey.trim()
+    : ""
+  if (OWNER_ED25519_PUBKEY_RE.test(ownerPubKey)) {
+    command = `${command} --owner-pubkey ${ownerPubKey}`
+    const cleanHandle = typeof endpoints?.ownerHandle === "string"
+      ? endpoints.ownerHandle.trim().replace(/^@+/, "")
+      : ""
+    if (SAFE_OWNER_HANDLE_RE.test(cleanHandle)) {
+      command = `${command} --owner-handle ${cleanHandle}`
+    }
+  }
+  return command
 }
 
 function pairEndpoints(isLocal: boolean, wsPort?: number): { serverUrl: string; wsUrl: string } {
@@ -275,6 +294,8 @@ export function PairMachineSheet({
   }, [shouldGenerateToken, openKey, source, generatedForKey, generate])
   const {
     runtimeCapability,
+    ownerPubKey,
+    ownerHandle,
     checkingRuntime,
     connecting,
     started,
@@ -292,7 +313,18 @@ export function PairMachineSheet({
     successMessage: isReconnect ? "Reconnecting machine…" : "This computer is connecting",
     errorFallback: "Couldn't connect this computer automatically. Run the command below in a terminal instead.",
   })
-  const command = pendingTokenId ? buildPairCommand(pendingTokenId, mode.kind === "reconnect" ? mode.machineId : undefined, daemonVersion, pairMeta) : ""
+  const pairCommandOptions: PairCommandEndpoints | undefined =
+    pairMeta || ownerPubKey
+      ? { ...pairMeta, ...(ownerPubKey ? { ownerPubKey } : {}), ...(ownerHandle ? { ownerHandle } : {}) }
+      : undefined
+  const command = pendingTokenId
+    ? buildPairCommand(
+        pendingTokenId,
+        mode.kind === "reconnect" ? mode.machineId : undefined,
+        daemonVersion,
+        pairCommandOptions,
+      )
+    : ""
   const copyCommand = async () => {
     if (!command) return
     const assert = source.capture()

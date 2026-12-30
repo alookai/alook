@@ -179,7 +179,10 @@ const HOME_ROUTE_SPECS: Partial<
   "me-friends": { routeKey: "/c/me/friends", defaultTitle: "Friends", section: "friends", allowedParams: ["tab"] },
   "me-machines": { routeKey: "/c/me/machines", defaultTitle: "Machines", section: "machines" },
   "me-bots": { routeKey: "/c/me/bots", defaultTitle: "Bots", section: "bots", allowedParams: ["machineId"] },
-  "me-privacy": { routeKey: "/c/me/privacy", defaultTitle: "Privacy", section: "privacy", allowedParams: ["bot", "filter"] },
+  "me-privacy": {
+    routeKey: "/c/me/privacy", defaultTitle: "Privacy", section: "privacy",
+    allowedParams: ["tab", "bot", "filter", "server"],
+  },
   "me-schedule": { routeKey: "/c/me/schedule", defaultTitle: "Schedule", section: "schedule" },
   "me-root": { routeKey: "/c/me", defaultTitle: "Home", section: "root" },
 }

@@ -90,6 +90,8 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
     .option("--base-dir <path>", "data directory for agent workspaces and pidfile (or ALOOK_DATA_DIR env)")
     .option("--startup-receipt <path>", "write versioned private startup milestone receipt JSON to path")
     .option("--install-source <source>", "daemon install source (npm or managed-slot)")
+    .option("--owner-pubkey <b64url>", "pin Ed25519 owner root public key locally on first start")
+    .option("--owner-handle <handle>", "pin owner Alook handle (e.g. name#1234) locally on first start")
     .option("--foreground", "run in the current process and tee daemon logs to the terminal")
     .action(async function (this: Command) {
       const localOpts = this.opts();
@@ -104,6 +106,8 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
         throw new CliError(startModeError);
       }
       const { daemonStart, daemonStartById } = await import("./daemon-start.js");
+      const ownerPubKey = localOpts.ownerPubKey as string | undefined;
+      const ownerHandle = localOpts.ownerHandle as string | undefined;
       if (id) {
         await daemonStartById({
           id,
@@ -111,6 +115,8 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
           foreground: localOpts.foreground === true,
           ...(launchOpts.startupReceiptPath ? { startupReceiptPath: launchOpts.startupReceiptPath } : {}),
           ...(launchOpts.installSource ? { installSource: launchOpts.installSource } : {}),
+          ...(ownerPubKey ? { ownerPubKey } : {}),
+          ...(ownerHandle ? { ownerHandle } : {}),
         });
         return;
       }
@@ -118,6 +124,8 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
       await daemonStart({
         machineKey,
         ...launchOpts,
+        ...(ownerPubKey ? { ownerPubKey } : {}),
+        ...(ownerHandle ? { ownerHandle } : {}),
         foreground: localOpts.foreground === true,
       });
     });
@@ -229,8 +237,9 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
     .argument("[id]", "daemon id from `alook daemon list` (omit if only one daemon)")
     .option("--base-dir <path>", "data directory (or ALOOK_DATA_DIR env)")
     .action(async function (this: Command, id: string | undefined) {
+      const baseDir = this.opts().baseDir as string | undefined;
       const { daemonStatus } = await import("./daemon-start.js");
-      const status = daemonStatus({ id, baseDir: this.opts().baseDir as string | undefined });
+      const status = daemonStatus({ id, baseDir });
 
       if (status.ambiguous) {
         printEnvelope({
@@ -239,7 +248,117 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
         });
         return;
       }
-      printEnvelope({ success: { status } });
+      const { getDaemonOwnerSecuritySummary } = await import("../auth/owner-trust-cli.js");
+      const ownerSecurity = getDaemonOwnerSecuritySummary({ id, baseDir });
+      printEnvelope({
+        success: {
+          status,
+          ...(ownerSecurity?.pinned ? { ownerSecurity } : {}),
+        },
+      });
+    });
+
+  silentCommand(daemon, "trust-owner", "pin or rebind this machine's trusted Ed25519 owner root public key")
+    .argument("<pubKey>", "43-char base64url Ed25519 owner root public key")
+    .option("--id <machineId>", "daemon machine id (omit if only one saved machine exists)")
+    .option("--owner-user-id <userId>", "owner user id (defaults to saved machine credential)")
+    .option("--owner-handle <handle>", "pin owner Alook handle (e.g. name#1234)")
+    .option("--bot-cert <jsonOrFile>", "install a root-signed bot:message machine certificate JSON or file path")
+    .option(
+      "--seed-bot-id <botId>",
+      "authorized bot id to seed on initial pin (repeatable)",
+      (val: string, prev: string[]) => [...prev, val],
+      [] as string[],
+    )
+    .option("--base-dir <path>", "data directory (or ALOOK_DATA_DIR env)")
+    .action(async function (this: Command, pubKey: string) {
+      const localOpts = this.opts();
+      const { daemonTrustOwner } = await import("../auth/owner-trust-cli.js");
+      try {
+        const seedBotIds = Array.isArray(localOpts.seedBotId) ? (localOpts.seedBotId as string[]) : [];
+        const { machineId, trust, machineAuth, seededBotIds, seededImTriggerCount } = await daemonTrustOwner({
+          pubKey,
+          id: localOpts.id as string | undefined,
+          ownerUserId: localOpts.ownerUserId as string | undefined,
+          ownerHandle: localOpts.ownerHandle as string | undefined,
+          botCertArg: localOpts.botCert as string | undefined,
+          ...(seedBotIds.length > 0 ? { seedBotIds } : {}),
+          baseDir: localOpts.baseDir as string | undefined,
+        });
+        printEnvelope({
+          success: {
+            machineId,
+            ownerUserId: trust.ownerUserId,
+            rootKeyId: trust.rootKeyId,
+            pinnedAt: trust.pinnedAt,
+            ...(seededBotIds.length > 0 ? { seededBotIds } : {}),
+            seededImTriggerCount,
+            ...(machineAuth
+              ? {
+                  machineBotKeyId: machineAuth.keyId,
+                  machineBotPubKey: machineAuth.pubKey,
+                  ...(machineAuth.certExpiresAt !== undefined
+                    ? { machineBotCertExpiresAt: machineAuth.certExpiresAt }
+                    : {}),
+                }
+              : {}),
+          },
+        });
+      } catch (err) {
+        throw new CliError(err instanceof Error ? err.message : String(err));
+      }
+    });
+
+  silentCommand(daemon, "pair-bots", "pair this machine's bot signing key via desktop approval")
+    .requiredOption("--ws-url <url>", "user WebSocket URL (e.g. wss://alook.ai/api/ws)")
+    .option("--token <token>", "owner WebSocket auth token (or ALOOK_WS_TOKEN env)")
+    .option("--label <label>", "device label shown on desktop approval prompt")
+    .option("--id <machineId>", "daemon machine id (omit if only one saved machine exists)")
+    .option("--base-dir <path>", "data directory (or ALOOK_DATA_DIR env)")
+    .action(async function (this: Command) {
+      const localOpts = this.opts();
+      const authToken = (localOpts.token as string | undefined)
+        ?? consumeEnvVarCaseInsensitive("ALOOK_WS_TOKEN");
+      const { daemonPairBots } = await import("../auth/owner-trust-cli.js");
+      try {
+        const res = await daemonPairBots({
+          wsUrl: localOpts.wsUrl as string,
+          ...(authToken ? { authToken } : {}),
+          label: localOpts.label as string | undefined,
+          id: localOpts.id as string | undefined,
+          baseDir: localOpts.baseDir as string | undefined,
+        });
+        printEnvelope({ success: res });
+      } catch (err) {
+        throw new CliError(err instanceof Error ? err.message : String(err));
+      }
+    });
+
+  silentCommand(daemon, "revoke-owner-device", "apply a root-signed owner device revocation list locally")
+    .option("--file <path>", "path to signed OwnerRevocationList JSON file")
+    .option("--json <json>", "inline signed OwnerRevocationList JSON")
+    .option("--id <machineId>", "daemon machine id (omit if only one saved machine exists)")
+    .option("--base-dir <path>", "data directory (or ALOOK_DATA_DIR env)")
+    .action(async function (this: Command) {
+      const localOpts = this.opts();
+      const { daemonRevokeOwnerDevice } = await import("../auth/owner-trust-cli.js");
+      try {
+        const { machineId, trust } = daemonRevokeOwnerDevice({
+          filePath: localOpts.file as string | undefined,
+          rawJson: localOpts.json as string | undefined,
+          id: localOpts.id as string | undefined,
+          baseDir: localOpts.baseDir as string | undefined,
+        });
+        printEnvelope({
+          success: {
+            machineId,
+            revocationRev: trust.revocationRev,
+            revokedKeyIds: trust.revokedKeyIds,
+          },
+        });
+      } catch (err) {
+        throw new CliError(err instanceof Error ? err.message : String(err));
+      }
     });
 
   silentCommand(daemon, "probe", "probe local AI agent backends the same way the daemon does")

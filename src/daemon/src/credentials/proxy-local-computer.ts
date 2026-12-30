@@ -2,21 +2,13 @@ import type * as http from "node:http";
 import type { URL } from "node:url";
 import type { ComputerDriver, ComputerErrorCode } from "@alook/computer-driver";
 import { openAndSealTunnel, type MachineE2eeKeyPair } from "../clones/e2ee.js";
-import {
-  E2EE_KEY_MISMATCH_ACTIONABLE_ERROR,
-  E2EE_KEY_PIN_MISMATCH_CODE,
-  E2EE_PIN_STORE_CORRUPT_CODE,
-  E2EE_PIN_STORE_CORRUPT_ERROR,
-  E2eeTrustStoreError,
-  tunnelErrFrame,
-  type PeerKeyPinStore,
-  type TunnelReplayGuard,
-} from "../clones/e2ee-trust.js";
+import type { PeerKeyPinStore, TunnelReplayGuard } from "../clones/e2ee-trust.js";
+import { gateRemoteTunnelIngress, type DaemonGateway } from "../auth/daemon-gateway.js";
 import { createDaemonComputerDriver } from "../cli/computer-driver-factory.js";
 import { scanAttachmentForPii } from "../pii/attachment-filter.js";
 import { PiiError } from "../pii/evaluator.js";
 import { checkTextsForPii, logPiiFailure, writePiiError, type PiiLogSink, type PiiProxy } from "../pii/proxy.js";
-import { isValidBotPiiId, MACHINE_INHERITED_PII_ID } from "../pii/store.js";
+import { MACHINE_INHERITED_PII_ID } from "../pii/store.js";
 import {
   isValidLocalMachineId,
   REMOTE_TRANSFER_CIPHERTEXT_TAG_BYTES,
@@ -776,55 +768,24 @@ export async function handleRemoteComputerTunnelReq(
     hasLocalBot: (agentId: string) => boolean;
     isAllowedRemoteBot?: (agentId: string) => boolean | Promise<boolean>;
     isAllowedPeerMachine?: (machineId: string) => boolean | Promise<boolean>;
+    ownerIngress?: DaemonGateway;
     signal?: AbortSignal;
     logWarn?: (msg: string, fields?: Record<string, unknown>) => void;
   },
 ): Promise<MachineTunnelResFrame> {
-  if (cmd.kind !== "rpc") return tunnelErrFrame(cmd.requestId, 400, "INVALID_TUNNEL", "invalid tunnel rpc frame");
-  if (deps.hasLocalBot(cmd.agentId) || (deps.selfMachineId && cmd.sourceMachineId === deps.selfMachineId)) {
-    return tunnelErrFrame(cmd.requestId, 400, "SELF_MACHINE_FORBIDDEN", "cannot tunnel to bot's own machine");
-  }
-  if (!isValidLocalMachineId(cmd.sourceMachineId)) {
-    return tunnelErrFrame(cmd.requestId, 400, "INVALID_TUNNEL", "invalid source machine id");
-  }
-  const allowed = isValidBotPiiId(cmd.agentId)
-    && (deps.isAllowedRemoteBot ? await deps.isAllowedRemoteBot(cmd.agentId) : false);
-  if (!allowed) {
-    deps.logWarn?.("rejected unauthorized remote computer tunnel RPC", {
-      agentId: cmd.agentId,
-      sourceMachineId: cmd.sourceMachineId,
-    });
-    return tunnelErrFrame(
-      cmd.requestId,
-      403,
-      "REMOTE_BOT_FORBIDDEN",
-      "Remote machine access is not enabled for this bot on this machine.",
-    );
-  }
-  if (deps.isAllowedPeerMachine && !(await deps.isAllowedPeerMachine(cmd.sourceMachineId))) {
-    deps.logWarn?.("rejected unauthorized peer machine remote computer tunnel RPC", {
-      agentId: cmd.agentId,
-      sourceMachineId: cmd.sourceMachineId,
-    });
-    return tunnelErrFrame(
-      cmd.requestId,
-      403,
-      "REMOTE_MACHINE_FORBIDDEN",
-      "Source machine is not authorized for remote execution.",
-    );
-  }
-  const { peerKeyPinStore, replayGuard } = deps;
-  if (!peerKeyPinStore || !replayGuard) return tunnelErrFrame(cmd.requestId, 503, "tunnel_unavailable", "remote E2EE trust store unavailable");
-  try {
-    if (!peerKeyPinStore.check(cmd.agentId, cmd.sourceMachineId, cmd.sourcePubKey, true).ok) {
-      deps.logWarn?.("rejected remote computer tunnel RPC due to E2EE key pin mismatch", { agentId: cmd.agentId, sourceMachineId: cmd.sourceMachineId });
-      return tunnelErrFrame(cmd.requestId, 403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR);
-    }
-  } catch (err) {
-    deps.logWarn?.("rejected remote computer tunnel RPC due to unreadable E2EE pin store", { agentId: cmd.agentId, sourceMachineId: cmd.sourceMachineId, error: String(err) });
-    return err instanceof E2eeTrustStoreError
-      ? tunnelErrFrame(cmd.requestId, 503, err.code, err.message)
-      : tunnelErrFrame(cmd.requestId, 503, E2EE_PIN_STORE_CORRUPT_CODE, E2EE_PIN_STORE_CORRUPT_ERROR);
+  const denied = deps.ownerIngress
+    ? await deps.ownerIngress.gateTunnelIngress(cmd, deps)
+    : await gateRemoteTunnelIngress(cmd, deps);
+  if (denied) return denied;
+  const { peerKeyPinStore, replayGuard, e2eeKey } = deps;
+  if (!peerKeyPinStore || !replayGuard || !e2eeKey) {
+    return {
+      type: "machine:tunnel_res",
+      requestId: cmd.requestId,
+      status: 503,
+      code: "tunnel_unavailable",
+      error: "remote E2EE trust store unavailable",
+    };
   }
 
   return openAndSealTunnel<Record<string, unknown>, { status: number; body: unknown }>({
@@ -833,11 +794,11 @@ export async function handleRemoteComputerTunnelReq(
     e2eeKey: deps.e2eeKey,
     replayGuard,
     handle: async (inner) => {
-      peerKeyPinStore.pin(cmd.agentId, cmd.sourceMachineId, cmd.sourcePubKey, true);
       if (!isPlainObject(inner)) {
         return { status: 400, body: { error: "unsupported remote tunnel payload", code: "unsupported_operation" } };
       }
       const piiSubjects = deps.piiProxy ? resolveRemoteTunnelPiiSubjects(deps.piiProxy, cmd.agentId) : [];
+      peerKeyPinStore.pin(cmd.agentId, cmd.sourceMachineId, cmd.sourcePubKey, true);
 
       if (inner.kind === "file_pull") {
         const spec = parseBlobSpec(inner.transfer, "upload");
@@ -866,10 +827,7 @@ export async function handleRemoteComputerTunnelReq(
         if (inner.allowMutations !== true) {
           return {
             status: 403,
-            body: {
-              error: 'Voucher lacks write capability required for computer operation "push".',
-              code: "permission_denied",
-            },
+            body: { error: "remote computer mutations require send capability", code: "forbidden" },
           };
         }
         const bytes = inner.bytes;
