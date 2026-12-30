@@ -13,6 +13,8 @@ import {
 import { cancelAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { useEditor, type Editor, type JSONContent } from "@tiptap/react"
 import { DOMParser as PMDOMParser } from "@tiptap/pm/model"
+import type { EditorView } from "@tiptap/pm/view"
+import { isImeConfirming } from "@/lib/ime"
 import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { useFileAttachments } from "@/hooks/use-file-attachments"
 import { notifyAutoReloadBlockerChanged } from "@/lib/service-worker/auto-reload-guard"
@@ -61,6 +63,19 @@ type ComposerDocState = {
   bareEmpty: boolean
   sendable: boolean
   showPlaceholder: boolean
+}
+
+type FlushableDomObserver = {
+  forceFlush?: (always?: boolean) => void
+  flush?: () => void
+}
+
+function flushViewDomObserver(view: EditorView | undefined): void {
+  const observer = (
+    view as (EditorView & { domObserver?: FlushableDomObserver }) | undefined
+  )?.domObserver
+  if (observer?.forceFlush) observer.forceFlush(true)
+  else observer?.flush?.()
 }
 
 function readDocState(editor: Editor): { bareEmpty: boolean; sendable: boolean } {
@@ -113,6 +128,7 @@ export function useComposerController(
   const hoverCapable = useHoverCapable()
   const isComposingRef = useRef(false)
   const dirtyDuringCompositionRef = useRef(false)
+  const compositionReconcileTokenRef = useRef(0)
   const refreshBackOwnerRef = useRef<(() => void) | undefined>(undefined)
   const docStateAtom = useCreateAtom<ComposerDocState>({
     bareEmpty: true,
@@ -205,11 +221,16 @@ export function useComposerController(
   }, [])
 
   const syncDocState = useCallback(
-    (target: Editor, override?: { bareEmpty: boolean; sendable: boolean }) => {
+    (
+      target: Editor,
+      override?: { bareEmpty: boolean; sendable: boolean },
+      composingOverride?: boolean,
+    ) => {
       const raw = override ?? readDocState(target)
+      const composing = composingOverride ?? isComposingRef.current
       const next: ComposerDocState = {
         ...raw,
-        showPlaceholder: raw.bareEmpty && !isComposingRef.current,
+        showPlaceholder: raw.bareEmpty && !composing,
       }
       const current = docStateAtom.get()
       if (
@@ -312,6 +333,28 @@ export function useComposerController(
     }
   }, [protocol, syncCommittedDraft, syncDocState])
 
+  const scheduleCompositionReconcile = useCallback((afterLeaveComposition = false) => {
+    const token = ++compositionReconcileTokenRef.current
+    const run = () => {
+      if (compositionReconcileTokenRef.current !== token) return
+      const target = editorRef.current
+      if (!target || target.isDestroyed || target.view?.composing) return
+      setComposing(false)
+      flushPendingComposition(target, true)
+    }
+    if (afterLeaveComposition) {
+      void Promise.resolve().then(() => Promise.resolve().then(run))
+    } else {
+      void Promise.resolve().then(run)
+    }
+  }, [flushPendingComposition, setComposing])
+
+  const clearStuckComposition = useCallback((view: EditorView) => {
+    if (!isComposingRef.current || view.composing) return
+    setComposing(false)
+    flushPendingComposition(editorRef.current, true)
+  }, [flushPendingComposition, setComposing])
+
   const domKeyDownGuard = useMemo(() => createComposerDomKeyDownGuard(), [])
   const extensions = useMemo(
     () => [
@@ -353,6 +396,26 @@ export function useComposerController(
           setComposing(false)
           domKeyDownGuard.onCompositionEnd()
           flushPendingComposition(editorRef.current, true)
+          scheduleCompositionReconcile(true)
+          return false
+        },
+        compositioncancel: () => {
+          setComposing(false)
+          domKeyDownGuard.onCompositionStart()
+          flushPendingComposition(editorRef.current, true)
+          scheduleCompositionReconcile(true)
+          return false
+        },
+        input: (view, event) => {
+          if (!(event instanceof InputEvent) || !event.isComposing) {
+            clearStuckComposition(view)
+          }
+          return false
+        },
+        beforeinput: (view, event) => {
+          if (!(event instanceof InputEvent) || !event.isComposing) {
+            clearStuckComposition(view)
+          }
           return false
         },
         focusout: (view, event) => {
@@ -362,7 +425,10 @@ export function useComposerController(
           }
           return false
         },
-        keydown: (view, event) => domKeyDownGuard.onKeyDown(view, event),
+        keydown: (view, event) => {
+          if (!isImeConfirming(event)) clearStuckComposition(view)
+          return domKeyDownGuard.onKeyDown(view, event)
+        },
         paste: (_view, event) => {
           if (!protocol.get().active) { event.preventDefault(); return true }
           const files = clipboardFiles(event.clipboardData?.items)
@@ -410,9 +476,11 @@ export function useComposerController(
       },
     }),
     [
+      clearStuckComposition,
       domKeyDownGuard,
       flushPendingComposition,
       protocol,
+      scheduleCompositionReconcile,
       setComposing,
       suggestions.channelRefPopupRef,
       suggestions.mentionPopupRef,
@@ -428,18 +496,18 @@ export function useComposerController(
       syncDocState(createdEditor)
     },
     onUpdate: ({ editor: updatedEditor }) => {
-      if (updatedEditor.view?.composing || isComposingRef.current) {
+      const composing = Boolean(updatedEditor.view?.composing || isComposingRef.current)
+      const nextState = readDocState(updatedEditor)
+      syncDocState(updatedEditor, nextState, composing)
+      const suppressed = protocol.get().suppress
+      if (!suppressed) emitDirtyTransition(updatedEditor, nextState.sendable)
+      if (composing) {
         dirtyDuringCompositionRef.current = true
-        const current = docStateAtom.get()
-        if (current.showPlaceholder) {
-          docStateAtom.set({ ...current, showPlaceholder: false })
-        }
-        if (!protocol.get().suppress) fireTyping()
+        scheduleCompositionReconcile()
+        if (!suppressed) fireTyping()
         return
       }
-      const nextState = readDocState(updatedEditor)
-      syncDocState(updatedEditor, nextState)
-      if (protocol.get().suppress) return
+      if (suppressed) return
       fireTyping()
       syncCommittedDraft(updatedEditor, nextState.sendable)
     },
@@ -448,7 +516,7 @@ export function useComposerController(
     },
     onBlur: ({ editor: blurredEditor }) => {
       setComposing(false)
-      flushPendingComposition(blurredEditor)
+      flushPendingComposition(blurredEditor, true)
       resetPopups(blurredEditor)
       const key = protocol.get().draftKey
       if (key && !latestRef.current.isForumThreadBody) flushComposerDraft(key)
@@ -460,7 +528,7 @@ export function useComposerController(
     if (!active) {
       clearTypingTimer()
       setComposing(false)
-      flushPendingComposition(editor)
+      flushPendingComposition(editor, true)
       if (editor?.isFocused) {
         editor.commands.blur()
       }
@@ -537,7 +605,7 @@ export function useComposerController(
     if (hasContent && (currentEditor.isFocused || !persistedChannelDraft)) return true
     if (latestRef.current.replyingTo) return true
     if (latestRef.current.readPendingFiles().length > 0) return true
-    if (sendInFlightRef.current || isComposingRef.current) return true
+    if (sendInFlightRef.current || isComposingRef.current || Boolean(currentEditor.view?.composing)) return true
     return false
   })
   useLayoutEffect(() => {
@@ -639,6 +707,10 @@ export function useComposerController(
       }
       try {
         if (!isCurrent()) return
+        flushViewDomObserver(targetEditor.view)
+        if (!targetEditor.view?.composing && isComposingRef.current) {
+          setComposing(false)
+        }
         const preparedFiles = await latestRef.current.awaitPendingFiles()
         if (!isCurrent()) return
         const sendable = hasSendableContent(targetEditor.state.doc)
