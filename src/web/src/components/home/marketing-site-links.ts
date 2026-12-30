@@ -29,9 +29,11 @@ export const MARKETING_FOOTER_COLUMNS = [
     title: m.nav_footer_col_solutions(),
     links: [
       { href: "/multiplayer-ai", label: m.nav_multiplayer_ai(), usesDocumentNavigation: false },
+      { href: "/ai-team-chat", label: m.nav_ai_team_chat(), usesDocumentNavigation: false },
       { href: "/chatgpt-group-chat", label: m.nav_chatgpt_group_chat(), usesDocumentNavigation: false },
       { href: "/claude-group-chat", label: m.nav_claude_group_chat(), usesDocumentNavigation: false },
       { href: "/discord-alternative", label: m.nav_discord_alternative(), usesDocumentNavigation: false },
+      { href: "/slack-alternative", label: m.nav_slack_alternative(), usesDocumentNavigation: false },
     ],
   },
   {
