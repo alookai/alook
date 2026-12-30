@@ -402,7 +402,8 @@ export async function snapshotMobileSystemNotificationRegistration(): Promise<Mo
   mobileSystemNotificationCapabilitiesStore.setState(() => ({
     capabilities,
     liveStatusCapable:
-      capabilities.includes("live_activity_ios")
+      capabilities.includes("rich_ios")
+      || capabilities.includes("live_activity_ios")
       || capabilities.includes("live_updates_android"),
     promotedNotificationsEnabled: snapshot.promotedNotificationsEnabled ?? null,
   }))

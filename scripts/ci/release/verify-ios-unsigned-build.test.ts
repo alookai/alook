@@ -121,7 +121,12 @@ const validLiveActivityPrivacy = {
   NSPrivacyTracking: false,
   NSPrivacyTrackingDomains: [],
   NSPrivacyCollectedDataTypes: [],
-  NSPrivacyAccessedAPITypes: [],
+  NSPrivacyAccessedAPITypes: [
+    {
+      NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryUserDefaults",
+      NSPrivacyAccessedAPITypeReasons: ["1C8F.1"],
+    },
+  ],
 }
 
 const validPrivacyManifest = {
@@ -501,5 +506,22 @@ describe("verify-ios-unsigned-build.py", () => {
     )
     expect(missingLive.status).not.toBe(0)
     expect(missingLive.stderr).toContain("AlookLiveActivityExtension.appex/Info.plist")
+
+    const missingLiveUserDefaults = runVerifier(
+      validEntitlements,
+      validSourceInfo,
+      validPackagedInfo,
+      { kind: "plist", data: validPrivacyManifest },
+      { kind: "plist", data: validShareExtInfo },
+      { kind: "plist", data: validShareExtPrivacy },
+      { kind: "plist", data: validNseInfo },
+      { kind: "plist", data: validNsePrivacy },
+      { kind: "plist", data: validLiveActivityInfo },
+      {
+        kind: "plist",
+        data: { ...validLiveActivityPrivacy, NSPrivacyAccessedAPITypes: [] },
+      },
+    )
+    expect(missingLiveUserDefaults.status).not.toBe(0)
   })
 })

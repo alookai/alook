@@ -238,9 +238,11 @@ targets:
     sources:
       - path: AlookLiveActivityExtension/AlookLiveActivityBundle.swift
       - path: AlookLiveActivityExtension/AlookLiveActivityViews.swift
+      - path: AlookLiveActivityExtension/AlookHomeWidgetViews.swift
       - path: AlookLiveActivityExtension/PrivacyInfo.xcprivacy
         buildPhase: resources
       - path: ../../plugins/mobile-push/ios/Sources/AlookLiveStatusAttributes.swift
+      - path: ../../plugins/mobile-push/ios/Sources/AlookHomeWidgetStore.swift
     info:
       path: AlookLiveActivityExtension/Info.plist
       properties:

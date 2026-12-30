@@ -5,5 +5,6 @@ import WidgetKit
 struct AlookLiveActivityBundle: WidgetBundle {
   var body: some Widget {
     AlookLiveActivityWidget()
+    AlookHomeWidget()
   }
 }

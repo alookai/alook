@@ -839,6 +839,24 @@ describe("mobile notification activation", () => {
       liveStatusCapable: true,
       promotedNotificationsEnabled: true,
     })
+
+    // iOS Home Screen Widget sync still runs when Live Activities are disabled (rich_ios only).
+    nativeMocks.invoke.mockResolvedValueOnce({ ...raw, capabilities: ["rich_ios"] })
+    await snapshotMobileSystemNotificationRegistration()
+    expect(mobileSystemNotificationCapabilitiesStore.get()).toEqual({
+      capabilities: ["rich_ios"],
+      liveStatusCapable: true,
+      promotedNotificationsEnabled: true,
+    })
+
+    // Legacy mobile binary without capabilities keeps liveStatusCapable false.
+    nativeMocks.invoke.mockResolvedValueOnce({ ...raw, capabilities: [] })
+    await snapshotMobileSystemNotificationRegistration()
+    expect(mobileSystemNotificationCapabilitiesStore.get()).toEqual({
+      capabilities: [],
+      liveStatusCapable: false,
+      promotedNotificationsEnabled: true,
+    })
   })
 
   it("forwards capabilities on registration, hands off Direct Reply token fail-soft, and clears safely", async () => {

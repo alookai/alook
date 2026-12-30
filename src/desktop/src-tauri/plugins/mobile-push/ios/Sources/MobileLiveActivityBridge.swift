@@ -101,6 +101,11 @@ final class MobileLiveActivityBridge: @unchecked Sendable {
       completion()
       return
     }
+    if viewerUserId.isEmpty {
+      AlookHomeWidgetStore.shared.clear()
+    } else {
+      AlookHomeWidgetStore.shared.write(viewerUserId: viewerUserId, state: state)
+    }
     guard revisionGuard.shouldApply(viewerUserId: viewerUserId, state: state) else {
       completion()
       return
@@ -119,6 +124,7 @@ final class MobileLiveActivityBridge: @unchecked Sendable {
 
   func endAll(completion: (() -> Void)? = nil) {
     revisionGuard.reset()
+    AlookHomeWidgetStore.shared.clear()
     #if canImport(ActivityKit)
     if #available(iOS 16.2, *) {
       Task.detached(priority: .userInitiated) { [weak self] in
