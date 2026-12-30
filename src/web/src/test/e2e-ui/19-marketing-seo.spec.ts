@@ -646,8 +646,8 @@ test("homepage initial scrollY=0 load stays within deterministic network and tra
 test("homepage hero trust strip and interactive demo typing indicator keep clean non-overlapping geometry", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" })
   for (const viewport of [
-    { width: 1440, height: 900 },
     { width: 390, height: 844 },
+    { width: 1440, height: 900 },
   ]) {
     await page.setViewportSize(viewport)
     await page.goto("/")

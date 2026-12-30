@@ -91,3 +91,64 @@ it("renders the trust strip directly inside the hero CTA row when provided", () 
   expect(note).toBeVisible();
   expect(note.closest(".hero-ctas")).not.toBeNull();
 });
+
+it("signals hero readiness immediately when artwork decoration only has incomplete lazy images", () => {
+  vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(false);
+  const ready = vi.fn();
+  render(
+    <HeroSection
+      isLoggedIn={false}
+      onReady={ready}
+      artworkDecoration={<img src="flurry-avatar.png" alt="Lazy decoration" loading="lazy" />}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Finish paper" }));
+  expect(ready).toHaveBeenCalledTimes(1);
+});
+
+it("signals hero readiness immediately when eager hero images are inside display-none or hidden wrappers", () => {
+  vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(false);
+  const ready = vi.fn();
+  render(
+    <HeroSection
+      isLoggedIn={false}
+      onReady={ready}
+      artworkDecoration={(
+        <>
+          <div style={{ display: "none" }}>
+            <img src="mobile-hidden.png" alt="Display none hero" />
+          </div>
+          <div hidden>
+            <img src="attr-hidden.png" alt="Hidden hero" />
+          </div>
+        </>
+      )}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Finish paper" }));
+  expect(ready).toHaveBeenCalledTimes(1);
+});
+
+it("still waits for visible eager hero images while skipping lazy and hidden images", () => {
+  vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(false);
+  const ready = vi.fn();
+  render(
+    <HeroSection
+      isLoggedIn={false}
+      onReady={ready}
+      backgroundDecoration={<img src="visible-hero.png" alt="Visible eager hero" />}
+      artworkDecoration={(
+        <>
+          <img src="lazy-hero.png" alt="Lazy hero" loading="lazy" />
+          <div style={{ display: "none" }}>
+            <img src="hidden-hero.png" alt="Hidden hero" />
+          </div>
+        </>
+      )}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Finish paper" }));
+  expect(ready).not.toHaveBeenCalled();
+  fireEvent.load(screen.getByAltText("Visible eager hero"));
+  expect(ready).toHaveBeenCalledTimes(1);
+});
