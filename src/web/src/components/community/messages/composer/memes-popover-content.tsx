@@ -147,7 +147,7 @@ export function MemesPopoverContent({ open = true, onSelectMeme, onClose }: Meme
                     <IconButton
                       type="button" variant="ghost" size="icon" tooltip="Remove meme" aria-label="Remove meme"
                       onClick={(e) => { e.stopPropagation(); handleDelete(meme) }}
-                      className="pointer-events-none absolute top-1 right-1 grid size-5 cursor-pointer place-items-center rounded-md border border-border/70 bg-background/90 text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/tile:pointer-events-auto group-hover/tile:opacity-100 group-focus-within/tile:pointer-events-auto group-focus-within/tile:opacity-100 hover:bg-destructive/15 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+                      className="pointer-events-none absolute top-1 right-1 grid size-5 cursor-pointer place-items-center rounded-md border border-border/70 bg-background text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/tile:pointer-events-auto group-hover/tile:opacity-100 group-focus-within/tile:pointer-events-auto group-focus-within/tile:opacity-100 hover:bg-muted hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
                     >
                       <Trash2 className="size-2.5" />
                     </IconButton>

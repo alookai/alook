@@ -339,7 +339,7 @@ export const DesktopChatPane = memo(function DesktopChatPane({
             data-slot="desktop-pane-expand"
             data-testid="desktop-pane-expand"
             onClick={expandPanel}
-            className="relative size-8 rounded-md border border-border/60 bg-background text-muted-foreground shadow-(--e1) hover:bg-accent hover:text-foreground"
+            className="relative size-8 rounded-md border border-border/60 bg-background text-muted-foreground shadow-(--e1) hover:bg-muted hover:text-foreground"
           >
             <PanelRight className="size-4 shrink-0" aria-hidden="true" />
             <span

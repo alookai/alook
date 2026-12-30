@@ -455,7 +455,17 @@ function ProfileCardContent({
                     render={children}` (which clones this exact element) or
                     nesting an interactive `Tooltip.Trigger` inside a
                     `<button>` that's already a trigger for something else. */}
-                <Button variant="ghost" size="sm" title={statusText || undefined} style={{ translate: "0 -50%" }} className="h-auto absolute left-full top-[68.5px] ml-2 flex max-w-32 items-center gap-2 rounded-full border border-border bg-secondary px-2 py-0.5 text-xs whitespace-nowrap text-secondary-foreground shadow-(--e1) hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  title={statusText || undefined}
+                  style={{ translate: "0 -50%" }}
+                  className={cn(
+                    "h-auto absolute left-full top-[68.5px] ml-2 flex max-w-32 items-center gap-2 rounded-full",
+                    "border border-border bg-secondary px-2 py-0.5 text-xs whitespace-nowrap text-secondary-foreground",
+                    "shadow-(--e1) hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                  )}
+                >
                   {hasStatus(statusEmoji, statusText) ? (
                     <>
                       {statusEmoji && <span>{statusEmoji}</span>}

@@ -844,4 +844,32 @@ describe("ProfileCard owned-bot botRuntimeById SSOT & Hide My Bots isolation", (
     hiddenView.unmount()
     client.clear()
   })
+
+  it("uses an opaque hover background on the floating self status pill", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const view = render(createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      createElement(ProfileCard, {
+        embedded: true,
+        data: {
+          name: "Ren",
+          userId: "user_1",
+          avatar: "R",
+          about: "",
+          mutual: 0,
+        },
+        x: 0,
+        y: 0,
+        bp: "desktop",
+        onClose: () => undefined,
+        isSelf: true,
+      }),
+    ))
+    const statusButton = view.getByRole("button", { name: "Set a status" })
+    expect(statusButton).toHaveClass("bg-secondary", "hover:bg-muted")
+    expect(statusButton).not.toHaveClass("hover:bg-accent")
+    view.unmount()
+    queryClient.clear()
+  })
 })

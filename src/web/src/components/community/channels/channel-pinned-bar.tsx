@@ -285,7 +285,7 @@ export function ChannelPinnedBar(props: PinnedFeedProps & { open: boolean; onOpe
           className={cn(
             "absolute left-3 right-3 top-2.5 z-20 flex min-h-11 items-center gap-2 rounded-xl",
             "border border-border/80 bg-card px-3 py-2 text-left text-card-foreground shadow-(--e1)",
-            "transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring",
+            "transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
             "focus-visible:outline-none sm:min-h-10 sm:py-1.5",
           )}
         >
