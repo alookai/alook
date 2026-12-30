@@ -166,7 +166,17 @@ const externalLinksCapability = JSON.parse(
 ) as ExternalLinksCapability
 const desktopMacConfig = JSON.parse(
   readFileSync(resolve(import.meta.dirname, "../../../src/desktop/src-tauri/tauri.macos.conf.json"), "utf8"),
-) as { bundle?: { macOS?: { entitlements?: string; hardenedRuntime?: boolean; signingIdentity?: string } } }
+) as {
+  bundle?: {
+    macOS?: {
+      entitlements?: string
+      hardenedRuntime?: boolean
+      infoPlist?: string
+      minimumSystemVersion?: string
+      signingIdentity?: string
+    }
+  }
+}
 const desktopLinuxConfig = JSON.parse(
   readFileSync(resolve(import.meta.dirname, "../../../src/desktop/src-tauri/tauri.linux.conf.json"), "utf8"),
 ) as {
@@ -2348,6 +2358,31 @@ describe("Desktop updater release", () => {
     expect(desktopReleaseWorkflow).toContain("Developer ID signed")
     expect(desktopReleaseWorkflow).not.toContain("ad-hoc signed and are not notarized")
     expect(desktopReleaseWorkflow).not.toContain("Privacy & Security")
+  })
+
+  it("keeps macOS minimumSystemVersion 13.3 aligned across bundle, CI, Podfile, icon, and verifier", () => {
+    const expectedMinMacos = "13.3"
+    expect(desktopMacConfig.bundle?.macOS?.minimumSystemVersion).toBe(expectedMinMacos)
+
+    expect(iosPodfile).toContain(`platform :osx, '${expectedMinMacos}'`)
+    expect(iosPodfile).not.toContain("platform :osx, '11.0'")
+    expect(iosPodfile).toContain("platform :ios, '15.0'")
+
+    const parsedCi = sharedYaml.parse(ciWorkflow, { uniqueKeys: true }) as {
+      jobs?: Record<string, { env?: Record<string, string> }>
+    }
+    expect(parsedCi.jobs?.["desktop-apple"]?.env?.MACOSX_DEPLOYMENT_TARGET).toBe(expectedMinMacos)
+
+    const compileMacosIconScript = readFileSync(
+      resolve(repositoryRoot, "scripts/ci/release/compile-macos-icon.mjs"),
+      "utf8",
+    )
+    expect(compileMacosIconScript).toContain(`const DEFAULT_MIN_MACOS = "${expectedMinMacos}"`)
+    expect(compileMacosIconScript).not.toContain('const DEFAULT_MIN_MACOS = "11.0"')
+    expect(compileMacosIconScript).toContain(`[--min-macos ${expectedMinMacos}]`)
+
+    expect(desktopMacVerifier).toContain("Print :LSMinimumSystemVersion")
+    expect(desktopMacVerifier).toContain(`[[ "$min_system_version" == "${expectedMinMacos}" ]]`)
   })
 
   it("signs Windows releases via Azure Artifact Signing OIDC and verifies embedded executables fail-closed", () => {

@@ -76,6 +76,13 @@ assert_app() {
   [[ "$version" == "$EXPECTED_VERSION" ]]
   [[ "$identifier" == "ai.alook.desktop" ]]
 
+  local min_system_version
+  min_system_version=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app_path/Contents/Info.plist")
+  [[ "$min_system_version" == "13.3" ]] || {
+    echo "$label must set LSMinimumSystemVersion=13.3, got: $min_system_version" >&2
+    return 1
+  }
+
   executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app_path/Contents/Info.plist")
   architectures=$(lipo -archs "$app_path/Contents/MacOS/$executable")
   [[ "$architectures" == "$binary_arch" ]] || { echo "$label has unexpected architecture: $architectures" >&2; return 1; }

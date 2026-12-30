@@ -488,6 +488,11 @@ fn macos_objc_objects_link_under_nodefaultlibs_at_minimum_system_version() {
         .and_then(|m| m.get("minimumSystemVersion"))
         .and_then(|v| v.as_str())
         .expect("bundle.macOS.minimumSystemVersion must be configured");
+    let min_major: u32 = min_version
+        .split('.')
+        .next()
+        .and_then(|part| part.parse().ok())
+        .expect("bundle.macOS.minimumSystemVersion must start with a numeric major version");
 
     let mut objc_files: Vec<PathBuf> = std::fs::read_dir(manifest_dir.join("src"))
         .expect("src dir must be readable")
@@ -563,10 +568,17 @@ fn macos_objc_objects_link_under_nodefaultlibs_at_minimum_system_version() {
                 .filter(|line| line.contains("_OBJC_CLASS_$_SMAppService"))
                 .collect();
             for line in sm_lines {
-                assert!(
-                    line.contains("weak external"),
-                    "SMAppService class symbol must be weak external at {min_flag}, got: {line}"
-                );
+                if min_major < 13 {
+                    assert!(
+                        line.contains("weak external"),
+                        "SMAppService class symbol must be weak external at {min_flag}, got: {line}"
+                    );
+                } else {
+                    assert!(
+                        line.contains("external") && !line.contains("weak external"),
+                        "SMAppService class symbol must be external at {min_flag}, got: {line}"
+                    );
+                }
             }
         }
         obj_paths.push(obj);
