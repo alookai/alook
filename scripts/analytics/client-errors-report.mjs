@@ -6,7 +6,14 @@ const ISO_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const DATASET_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const BROWSER_OS_FILTER_RE = /^[a-z0-9_./-]{1,32}$/;
-export const ALLOWED_PLATFORMS = new Set(["web", "desktop_macos", "desktop_windows", "desktop_linux", "ios", "android"]);
+export const ALLOWED_PLATFORMS = new Set([
+  "web",
+  "desktop_macos",
+  "desktop_windows",
+  "desktop_linux",
+  "ios",
+  "android",
+]);
 export const ALLOWED_KINDS = new Set([
   "js_error",
   "unhandled_rejection",
@@ -182,10 +189,14 @@ export function formatClientErrorsReportMarkdown(r) {
     ["4. Daily Trend (UTC+8)", r.dailyTrend],
     ...(r.versionCompare ? [["5. Version Release Comparison", r.versionCompare]] : []),
   ];
+  const ver = r.window.version ? `, v${r.window.version}` : "";
+  const note =
+    `_Note: Counts are weighted by \`_sample_interval\` (max=${r.maxSampleInterval}); `
+    + "records contain zero user or actor identifiers._";
   return [
-    `# Client Error Telemetry Report (${r.window.since} .. ${r.window.until}${r.window.version ? `, v${r.window.version}` : ""})`,
+    `# Client Error Telemetry Report (${r.window.since} .. ${r.window.until}${ver})`,
     ...sections.map(([title, rows]) => `## ${title}\n${formatTable(rows)}`),
-    `_Note: Counts are weighted by \`_sample_interval\` (max=${r.maxSampleInterval}); records contain zero user or actor identifiers._`,
+    note,
   ].join("\n\n");
 }
 

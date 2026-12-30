@@ -368,7 +368,20 @@ describe("wae-report.mjs CLI & SQL builder", () => {
       ]);
       expect(report.desktopOnboarding).toEqual([]);
       expect(report.lifecycleEvents).toEqual([
-        { event_name: "native.startup", surface: "desktop", target: "cold", outcome: "ok", error_code: "", client_type: "desktop", platform: "macos", app_version: "0.1.109", events: 3, unique_actors: 2, p50_ms: 42, p95_ms: 85 },
+        {
+          event_name: "native.startup",
+          surface: "desktop",
+          target: "cold",
+          outcome: "ok",
+          error_code: "",
+          client_type: "desktop",
+          platform: "macos",
+          app_version: "0.1.109",
+          events: 3,
+          unique_actors: 2,
+          p50_ms: 42,
+          p95_ms: 85,
+        },
       ]);
       expect(report.featureAdoption).toEqual([
         { event_name: "tasks_overview.toggle_group", feature: "done", surface: "tasks", client_type: "web", app_version: "0.1.109", uses: 5, unique_actors: 2 },
