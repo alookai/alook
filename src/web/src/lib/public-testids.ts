@@ -21,6 +21,8 @@ export const publicTid = {
   landingFeatureTransition: "landing-feature-transition",
   landingSectionCta: (id: string) => `landing-section-cta-${id}`,
   alookLogo: "community-alook-logo",
+  initialFrame: "community-initial-frame",
+  pendingMain: (kind: string) => `community-pending-main-${kind}`,
   scheduleEvent: (id: string) => `community-schedule-event-${id}`,
   signInStepTrack: "sign-in-step-track",
   signInMobileCodeOpen: "sign-in-mobile-code-open",

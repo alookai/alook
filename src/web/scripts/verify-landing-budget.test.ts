@@ -9,6 +9,7 @@ import {
   assertLandingBuildBudget,
   measureLandingBuildOutput,
   verifyLandingBudget,
+  verifyLocalizedLandingHtmlBudgets,
 } from "./verify-landing-budget"
 
 const tempDirs: string[] = []
@@ -278,5 +279,35 @@ describe("verify-landing-budget", () => {
     writeFileSync(join(nextDir, "static/chunks/home.js"), "console.log('home')", "utf8")
     writeFileSync(join(nextDir, "server/app/pricing.html"), plainHtml, "utf8")
     expect(() => verifyLandingBudget(webRoot)).toThrow(/\[\/pricing\] Paraglide tree-shaking canary/)
+  })
+
+  it("enforces the same landing HTML budget on staged out/_locales/<locale>/index.html exports", () => {
+    const webRoot = mkdtempSync(join(tmpdir(), "localized-landing-budget-"))
+    tempDirs.push(webRoot)
+    const zhDir = join(webRoot, "out/_locales/zh-CN")
+    mkdirSync(zhDir, { recursive: true })
+    const cleanZhHtml = `<!doctype html><html lang="zh-CN"><head></head><body><main>${CLEAN_LCP_PICTURE}</main></body></html>`
+    writeFileSync(join(zhDir, "index.html"), cleanZhHtml, "utf8")
+
+    const measured = verifyLocalizedLandingHtmlBudgets(webRoot)
+    expect(measured).toHaveLength(1)
+    expect(measured[0]?.locale).toBe("zh-CN")
+
+    expect(() =>
+      verifyLocalizedLandingHtmlBudgets(webRoot, {
+        ...LANDING_BUILD_BUDGET,
+        maxHtmlRawBytes: 10,
+        maxHtmlGzipBytes: 10,
+      }),
+    ).toThrow(/\[\/ _locales\/zh-CN\] SSR HTML raw size[\s\S]*SSR HTML gzip size/)
+
+    writeFileSync(
+      join(zhDir, "index.html"),
+      `<!doctype html><html lang="zh-CN"><head><link href="/fonts/ma-shan-zheng/5.3.2/400.css"/></head><body><iframe src="/demo"></iframe></body></html>`,
+      "utf8",
+    )
+    expect(() => verifyLocalizedLandingHtmlBudgets(webRoot)).toThrow(
+      /\[\/ _locales\/zh-CN\] SSR HTML eagerly mounts <iframe src="\/demo">[\s\S]*missing the single-image Hero LCP <picture>[\s\S]*\/fonts\/ma-shan-zheng\//,
+    )
   })
 })

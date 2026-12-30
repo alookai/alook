@@ -77,11 +77,12 @@ describe("Settings card All-or-Nothing Wrapping geometry (real Chromium)", () =>
       expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth + 1)
 
       const rows = Array.from(card.children) as HTMLElement[]
-      expect(rows).toHaveLength(2)
+      expect(rows.length).toBeGreaterThanOrEqual(2)
 
       const metrics = rows.map((row) => {
         const label = row.querySelector<HTMLElement>('[data-slot="label"]')!
-        const tabsList = row.querySelector<HTMLElement>('[data-slot="tabs-list"]')!
+        const tabsList = row.querySelector<HTMLElement>('[data-slot="tabs-list"]')
+        const control = tabsList ?? row.querySelector<HTMLElement>('[role="combobox"], button')!
         const triggers = Array.from(row.querySelectorAll<HTMLElement>('[data-slot="tabs-trigger"]'))
         const rowStyle = getComputedStyle(row)
         expect(rowStyle.borderTopWidth).toBe("0px")
@@ -90,27 +91,33 @@ describe("Settings card All-or-Nothing Wrapping geometry (real Chromium)", () =>
         for (const trigger of triggers) {
           expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth + 1)
         }
-        const tStyle = getComputedStyle(triggers[0]!)
+        const tStyle = triggers[0] ? getComputedStyle(triggers[0]) : null
         const labelRect = label.getBoundingClientRect()
-        const tabsRect = tabsList.getBoundingClientRect()
+        const controlRect = control.getBoundingClientRect()
         return {
           direction: rowStyle.flexDirection,
-          stacked: tabsRect.top >= labelRect.bottom - 1,
-          tabsLeft: tabsRect.left,
-          tabsRight: tabsRect.right,
-          typography: [tStyle.fontSize, tStyle.fontWeight, tStyle.paddingLeft, tStyle.paddingRight],
+          stacked: controlRect.top >= labelRect.bottom - 1,
+          controlLeft: controlRect.left,
+          controlRight: controlRect.right,
+          typography: tStyle
+            ? [tStyle.fontSize, tStyle.fontWeight, tStyle.paddingLeft, tStyle.paddingRight]
+            : null,
         }
       })
 
-      expect(metrics[0]!.direction).toBe(expectedDirection)
-      expect(metrics[1]!.direction).toBe(expectedDirection)
-      expect(metrics[0]!.stacked).toBe(expectedDirection === "column")
-      expect(metrics[1]!.stacked).toBe(expectedDirection === "column")
-      expect(metrics[0]!.typography).toEqual(metrics[1]!.typography)
-      const edgeDelta = expectedDirection === "column"
-        ? Math.abs(metrics[0]!.tabsLeft - metrics[1]!.tabsLeft)
-        : Math.abs(metrics[0]!.tabsRight - metrics[1]!.tabsRight)
-      expect(edgeDelta).toBeLessThanOrEqual(1)
+      for (const m of metrics) {
+        expect(m.direction).toBe(expectedDirection)
+        expect(m.stacked).toBe(expectedDirection === "column")
+      }
+      const tabsMetrics = metrics.filter((m) => m.typography !== null)
+      expect(tabsMetrics.length).toBeGreaterThanOrEqual(2)
+      for (let i = 1; i < tabsMetrics.length; i++) {
+        expect(tabsMetrics[i]!.typography).toEqual(tabsMetrics[0]!.typography)
+        const edgeDelta = expectedDirection === "column"
+          ? Math.abs(tabsMetrics[0]!.controlLeft - tabsMetrics[i]!.controlLeft)
+          : Math.abs(tabsMetrics[0]!.controlRight - tabsMetrics[i]!.controlRight)
+        expect(edgeDelta).toBeLessThanOrEqual(1)
+      }
     },
   )
 
@@ -132,8 +139,9 @@ describe("Settings card All-or-Nothing Wrapping geometry (real Chromium)", () =>
       flushSync(() => {
         for (const sw of sdkSwitches) sw.click()
       })
-      const advancedBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("button"))
-        .find((btn) => btn.textContent?.trim() === "Request limits")!
+      const advancedBtn = host.querySelector<HTMLButtonElement>(
+        'button[aria-controls="automation-rate-limits"]',
+      )!
       flushSync(() => {
         advancedBtn.click()
       })
@@ -177,9 +185,10 @@ describe("Settings card All-or-Nothing Wrapping geometry (real Chromium)", () =>
     const header = host.querySelector<HTMLElement>('[data-slot="inbox-header"]')!
     const title = host.querySelector<HTMLElement>('[data-slot="inbox-header-title"]')!
     const tabList = host.querySelector<HTMLElement>(`[data-testid="${tid.inboxTabList}"]`)!
-    const markedTab = Array.from(tabList.querySelectorAll<HTMLElement>('[role="tab"]'))
-      .find((tab) => tab.textContent?.trim() === "Marked")!
-    const markAllBtn = header.querySelector<HTMLElement>('button[aria-label="Mark all read"]')!
+    const tabs = Array.from(tabList.querySelectorAll<HTMLElement>('[role="tab"]'))
+    expect(tabs.length).toBeGreaterThanOrEqual(2)
+    const markedTab = tabs.at(-1)!
+    const markAllBtn = header.querySelector<HTMLElement>(":scope > button")!
 
     const titleRect = title.getBoundingClientRect()
     expect(titleRect.width).toBeLessThanOrEqual(1)
@@ -216,8 +225,9 @@ describe("Settings card All-or-Nothing Wrapping geometry (real Chromium)", () =>
     )
     const narrowTabList = narrowHost.querySelector<HTMLElement>(`[data-testid="${tid.inboxTabList}"]`)!
     const narrowScroll = narrowTabList.closest<HTMLElement>('[data-slot="tabs-list-scroll"]')!
-    const narrowMarked = Array.from(narrowTabList.querySelectorAll<HTMLElement>('[role="tab"]'))
-      .find((tab) => tab.textContent?.trim() === "Marked")!
+    const narrowTabs = Array.from(narrowTabList.querySelectorAll<HTMLElement>('[role="tab"]'))
+    expect(narrowTabs.length).toBeGreaterThanOrEqual(2)
+    const narrowMarked = narrowTabs.at(-1)!
     expect(getComputedStyle(narrowTabList).maxWidth).toBe("none")
     expect(narrowScroll.scrollWidth).toBeGreaterThan(narrowScroll.clientWidth)
     expect(narrowTabList.getBoundingClientRect().right).toBeGreaterThanOrEqual(
