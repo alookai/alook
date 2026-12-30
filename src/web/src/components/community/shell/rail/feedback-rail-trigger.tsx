@@ -2,7 +2,7 @@
 
 import { useCallback, useState } from "react"
 import * as m from "#paraglide/messages"
-import { MessageSquareHeart } from "@/components/icons/lucide"
+import { PenLine } from "@/components/icons/lucide"
 import { Popover, PopoverTrigger } from "@/components/ui/popover"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
@@ -88,7 +88,7 @@ export function FeedbackRailTriggerView({ initialOpen = false }: { initialOpen?:
                         ],
                     )}
                   >
-                    <MessageSquareHeart className="size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <PenLine className="size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                   </button>
                 )}
               />

@@ -122,6 +122,7 @@ describe("ServerRail Zen Feedback", () => {
     const downloadLink = getByTestId(tid.serverRailDownload)
 
     expect(feedbackBtn).toHaveAttribute("aria-label", "Share feedback")
+    expect(feedbackBtn.querySelector("svg.lucide-pen-line")).not.toBeNull()
     expect(feedbackBtn.className).toContain("motion-reduce:transition-none")
     expect(addBtn.compareDocumentPosition(searchBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(searchBtn.compareDocumentPosition(feedbackBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
