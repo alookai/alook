@@ -1,1 +1,3 @@
 -keep class ai.alook.plugin.mobilepush.AlookFirebaseMessagingService { *; }
+-keep class ai.alook.plugin.mobilepush.AlookSmallWidgetProvider { *; }
+-keep class ai.alook.plugin.mobilepush.AlookMediumWidgetProvider { *; }

@@ -16,6 +16,30 @@
             android:name="ai.alook.plugin.mobilepush.DirectReplyReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name="ai.alook.plugin.mobilepush.AlookSmallWidgetProvider"
+            android:label="@string/alook_widget_small_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/alook_widget_small_info" />
+        </receiver>
+
+        <receiver
+            android:name="ai.alook.plugin.mobilepush.AlookMediumWidgetProvider"
+            android:label="@string/alook_widget_medium_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/alook_widget_medium_info" />
+        </receiver>
+
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="alook_messages" />

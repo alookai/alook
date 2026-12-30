@@ -202,12 +202,25 @@ internal object MobileLiveStatusNotifier {
                 .edit { remove(KEY_LAST_REVISION).remove(KEY_LAST_VIEWER) }
         }
         NotificationManagerCompat.from(context).cancel(LIVE_STATUS_TAG, LIVE_STATUS_ID)
+        runCatching {
+            if (MobileWidgetSnapshotStore(context).clear()) {
+                AlookHomeWidgetUpdater.updateAll(context)
+            }
+        }
     }
 
     fun applySnapshotJson(context: Context, viewerUserId: String?, snapshotJson: String?): Boolean =
         parseMobileLiveStatusSnapshot(snapshotJson)?.let { applySnapshot(context, viewerUserId, it) } ?: false
 
     fun applySnapshot(context: Context, viewerUserId: String?, snapshot: MobileLiveStatusSnapshot): Boolean {
+        runCatching {
+            val widgetChanged = if (viewerUserId.isNullOrEmpty()) {
+                MobileWidgetSnapshotStore(context).clear()
+            } else {
+                MobileWidgetSnapshotStore(context).write(viewerUserId, snapshot)
+            }
+            if (widgetChanged) AlookHomeWidgetUpdater.updateAll(context)
+        }
         val prefs = context.getSharedPreferences(LIVE_STATUS_PREFS, Context.MODE_PRIVATE)
         synchronized(lock) {
             val lastViewer = prefs.getString(KEY_LAST_VIEWER, null)
