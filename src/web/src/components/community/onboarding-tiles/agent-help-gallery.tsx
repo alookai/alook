@@ -1,5 +1,23 @@
 "use client"
 
+import { community_bots_privacy_bot_label } from "#paraglide/messages/community_bots_privacy_bot_label"
+import { community_members_hidden_badge } from "#paraglide/messages/community_members_hidden_badge"
+import {
+  community_onboarding_agent_background_alt,
+} from "#paraglide/messages/community_onboarding_agent_background_alt"
+import {
+  community_onboarding_agent_background_label,
+} from "#paraglide/messages/community_onboarding_agent_background_label"
+import { community_onboarding_agent_card_label } from "#paraglide/messages/community_onboarding_agent_card_label"
+import { community_onboarding_agent_doc_label } from "#paraglide/messages/community_onboarding_agent_doc_label"
+import { community_onboarding_agent_gallery_desc } from "#paraglide/messages/community_onboarding_agent_gallery_desc"
+import { community_onboarding_agent_gallery_title } from "#paraglide/messages/community_onboarding_agent_gallery_title"
+import { community_onboarding_agent_memory_alt } from "#paraglide/messages/community_onboarding_agent_memory_alt"
+import { community_onboarding_agent_privacy_alt } from "#paraglide/messages/community_onboarding_agent_privacy_alt"
+import { community_onboarding_agent_rich_alt } from "#paraglide/messages/community_onboarding_agent_rich_alt"
+import { community_onboarding_agent_schedule_alt } from "#paraglide/messages/community_onboarding_agent_schedule_alt"
+import { community_onboarding_gallery_slides } from "#paraglide/messages/community_onboarding_gallery_slides"
+import { home_demo_chat } from "#paraglide/messages/home_demo_chat"
 import { cn } from "@/lib/utils"
 import { HelpGalleryDialog, type HelpGallerySlide } from "./help-gallery-dialog"
 import {
@@ -11,7 +29,7 @@ export function MemoryTile({ idPrefix = "ot-memory" }: { idPrefix?: string }) {
   return (
     <TileSvg
       idPrefix={idPrefix}
-      label="Your bot remembers your preferences, notes, and history across chats, even after a restart."
+      label={community_onboarding_agent_memory_alt()}
     >
       {(id) => (
         <>
@@ -82,7 +100,7 @@ export function BotParallelWorkTile({ idPrefix = "ot-bot-parallel" }: { idPrefix
   return (
     <TileSvg
       idPrefix={idPrefix}
-      label="Your bot keeps chatting with you while handling longer work in the background and tracking active tasks."
+      label={community_onboarding_agent_background_alt()}
     >
       {(id) => (
         <>
@@ -91,7 +109,7 @@ export function BotParallelWorkTile({ idPrefix = "ot-bot-parallel" }: { idPrefix
             <TileAvatar discId={id.disc} faceId={id.faceA} size={22} ringFill="var(--tn-surface, var(--card))" />
           </g>
           <text x="51" y="43" fontSize="8.5" fontWeight="600" className={styles.ink}>
-            Chat
+            {home_demo_chat()}
           </text>
 
           <g data-ot-anim="" className={styles.bpChat1}>
@@ -106,7 +124,7 @@ export function BotParallelWorkTile({ idPrefix = "ot-bot-parallel" }: { idPrefix
 
           <rect x="94" y="20" width="92" height="90" rx="11" className={styles.recessed} />
           <text x="104" y="36" fontSize="8" fontWeight="600" className={cn(styles.mono, styles.mutedInk)}>
-            Background
+            {community_onboarding_agent_background_label()}
           </text>
 
           <TileStepRows variant="compact" labelWidths={[30, 34]} checkId={id.check} />
@@ -120,7 +138,7 @@ export function BotRichOutputTile({ idPrefix = "ot-bot-rich" }: { idPrefix?: str
   return (
     <TileSvg
       idPrefix={idPrefix}
-      label="Bots share interactive cards, live Docs, Slides, and shareable Pages right inside chat."
+      label={community_onboarding_agent_rich_alt()}
     >
       {(id) => (
         <>
@@ -134,7 +152,7 @@ export function BotRichOutputTile({ idPrefix = "ot-bot-rich" }: { idPrefix?: str
 
           <g data-ot-anim="" className={styles.brCard1}>
             <text x="176" y="27.5" textAnchor="end" fontSize="7.5" fontWeight="600" className={cn(styles.mono, styles.mutedInk)}>
-              Card
+              {community_onboarding_agent_card_label()}
             </text>
             <rect x="74" y="43" width="102" height="18" rx="6" className={styles.blueTint} />
             <circle cx="84" cy="52" r="3" className={styles.blueFill} />
@@ -148,7 +166,7 @@ export function BotRichOutputTile({ idPrefix = "ot-bot-rich" }: { idPrefix?: str
 
           <g data-ot-anim="" data-ot-rm="hide" className={styles.brCard2}>
             <text x="176" y="27.5" textAnchor="end" fontSize="7.5" fontWeight="600" className={cn(styles.mono, styles.mutedInk)}>
-              Doc
+              {community_onboarding_agent_doc_label()}
             </text>
             <rect x="75" y="44" width="56" height="5" rx="2.5" className={styles.ink} opacity="0.8" />
             <rect x="75" y="55" width="98" height="3" rx="1.5" className={styles.mutedInk} opacity="0.5" />
@@ -161,7 +179,7 @@ export function BotRichOutputTile({ idPrefix = "ot-bot-rich" }: { idPrefix?: str
 
           <g data-ot-anim="" data-ot-rm="hide" className={styles.brCard3}>
             <text x="176" y="27.5" textAnchor="end" fontSize="7.5" fontWeight="600" className={cn(styles.mono, styles.mutedInk)}>
-              Slides
+              {community_onboarding_gallery_slides()}
             </text>
             <rect x="74" y="42" width="102" height="54" rx="7" className={styles.screen} />
             <rect x="82" y="50" width="38" height="4.5" rx="2" className={styles.ink} opacity="0.8" />
@@ -186,7 +204,7 @@ export function BotScheduleTriggerTile({ idPrefix = "ot-bot-schedule" }: { idPre
   return (
     <TileSvg
       idPrefix={idPrefix}
-      label="Set recurring schedules or connect email and apps so your bot follows up on time."
+      label={community_onboarding_agent_schedule_alt()}
     >
       {(id) => (
         <>
@@ -235,7 +253,7 @@ export function BotPrivacyTile({ idPrefix = "ot-bot-privacy" }: { idPrefix?: str
   return (
     <TileSvg
       idPrefix={idPrefix}
-      label="Hide your bots as regular members in servers, block sensitive data locally, and choose where they act."
+      label={community_onboarding_agent_privacy_alt()}
     >
       {(id) => (
         <>
@@ -246,7 +264,7 @@ export function BotPrivacyTile({ idPrefix = "ot-bot-privacy" }: { idPrefix?: str
               <rect x="-32" y="-11" width="64" height="22" rx="11" className={styles.blueTint} opacity="0.65" />
               <TileIcon id={id.shield} x={-24} y={-6.5} size={13} style={{ color: "var(--tn-blue, var(--primary))" }} />
               <text x="6" y="3" textAnchor="middle" fontSize="8" fontWeight="600" className={styles.ink}>
-                Hidden
+                {community_members_hidden_badge()}
               </text>
             </g>
           </g>
@@ -267,7 +285,7 @@ export function BotPrivacyTile({ idPrefix = "ot-bot-privacy" }: { idPrefix?: str
             <g data-ot-anim="" data-ot-rm="hide" className={styles.bvBotTag}>
               <rect x="-12" y="18" width="24" height="11" rx="5.5" className={styles.blueTint} />
               <text x="0" y="25.8" textAnchor="middle" fontSize="7" fontWeight="600" className={styles.ink}>
-                Bot
+                {community_bots_privacy_bot_label()}
               </text>
             </g>
           </g>
@@ -321,8 +339,8 @@ export function AgentHelpGallery({
     <HelpGalleryDialog
       open={open}
       onOpenChange={onOpenChange}
-      title="How your bots work"
-      description="Five things your bots can do for you."
+      title={community_onboarding_agent_gallery_title()}
+      description={community_onboarding_agent_gallery_desc()}
       slides={AGENT_HELP_SLIDES}
       idPrefixBase="agent-help"
       testId="agent-help-gallery"

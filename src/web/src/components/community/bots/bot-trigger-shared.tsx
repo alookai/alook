@@ -1,25 +1,41 @@
 "use client"
 
+import { community_bots_trigger_clear_event } from "#paraglide/messages/community_bots_trigger_clear_event"
+import { community_bots_trigger_clear_match_rules } from "#paraglide/messages/community_bots_trigger_clear_match_rules"
+import { community_bots_trigger_connect_in } from "#paraglide/messages/community_bots_trigger_connect_in"
+import { community_bots_trigger_connected_via } from "#paraglide/messages/community_bots_trigger_connected_via"
+import { community_bots_trigger_copy_err_enter } from "#paraglide/messages/community_bots_trigger_copy_err_enter"
+import { community_bots_trigger_copy_err_manual } from "#paraglide/messages/community_bots_trigger_copy_err_manual"
+import { community_bots_trigger_copy_pairing_code } from "#paraglide/messages/community_bots_trigger_copy_pairing_code"
+import { community_bots_trigger_event_filter } from "#paraglide/messages/community_bots_trigger_event_filter"
+import { community_bots_trigger_feishu_enc_label } from "#paraglide/messages/community_bots_trigger_feishu_enc_label"
+import { community_bots_trigger_feishu_enc_ph } from "#paraglide/messages/community_bots_trigger_feishu_enc_ph"
+import { community_bots_trigger_feishu_sec_hint } from "#paraglide/messages/community_bots_trigger_feishu_sec_hint"
+import { community_bots_trigger_feishu_sec_toggle } from "#paraglide/messages/community_bots_trigger_feishu_sec_toggle"
+import { community_bots_trigger_feishu_ver_label } from "#paraglide/messages/community_bots_trigger_feishu_ver_label"
+import { community_bots_trigger_feishu_ver_ph } from "#paraglide/messages/community_bots_trigger_feishu_ver_ph"
+import { community_bots_trigger_key_saved } from "#paraglide/messages/community_bots_trigger_key_saved"
+import { community_bots_trigger_open_handle } from "#paraglide/messages/community_bots_trigger_open_handle"
+import { community_bots_trigger_paste_key_from } from "#paraglide/messages/community_bots_trigger_paste_key_from"
+import { community_bots_trigger_qr_error } from "#paraglide/messages/community_bots_trigger_qr_error"
+import { community_bots_trigger_qr_generate } from "#paraglide/messages/community_bots_trigger_qr_generate"
+import { community_bots_trigger_qr_generating } from "#paraglide/messages/community_bots_trigger_qr_generating"
+import { community_bots_trigger_qr_refresh } from "#paraglide/messages/community_bots_trigger_qr_refresh"
+import { community_bots_trigger_qr_rescan } from "#paraglide/messages/community_bots_trigger_qr_rescan"
+import { community_bots_trigger_qr_scanned } from "#paraglide/messages/community_bots_trigger_qr_scanned"
+import { community_bots_trigger_verify_account } from "#paraglide/messages/community_bots_trigger_verify_account"
+import { community_bots_trigger_waiting_message } from "#paraglide/messages/community_bots_trigger_waiting_message"
+import { community_bots_trigger_wechat_qr_hint } from "#paraglide/messages/community_bots_trigger_wechat_qr_hint"
+import { community_bots_trigger_wechat_qr_req } from "#paraglide/messages/community_bots_trigger_wechat_qr_req"
+import { community_bots_trigger_wechat_start } from "#paraglide/messages/community_bots_trigger_wechat_start"
+import { community_bots_webhook_limit_duplicates } from "#paraglide/messages/community_bots_webhook_limit_duplicates"
 import { useState, type ReactNode } from "react"
 import {
-  BOT_WEBHOOK_PROVIDER_META,
-  BOT_WEBHOOK_SECRET_MAX_LENGTH,
-  BOT_WEBHOOK_SECRET_MIN_LENGTH,
-  BotWebhookUpdateSchema,
-  formatCoalesceSummary,
-  formatPayloadFilterRule,
-  isFeishuFamilyProvider,
-  type BotWebhookCoalesce,
-  type BotWebhookPayloadFilter,
-  type BotWebhookProvider,
+  BOT_WEBHOOK_PROVIDER_META, BOT_WEBHOOK_SECRET_MAX_LENGTH, BOT_WEBHOOK_SECRET_MIN_LENGTH,
+  BotWebhookUpdateSchema, formatCoalesceSummary, formatPayloadFilterRule, isFeishuFamilyProvider,
+  type BotWebhookCoalesce, type BotWebhookPayloadFilter, type BotWebhookProvider,
 } from "@alook/shared"
-import {
-  Check,
-  ChevronDown,
-  CircleCheck,
-  Copy,
-  RefreshCw,
-} from "@/components/icons/lucide"
+import { Check, ChevronDown, CircleCheck, Copy, RefreshCw } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -168,7 +184,9 @@ export function SetupStepsList({
 }) {
   return (
     <div className={boxed ? "space-y-1.5 rounded-lg bg-muted/40 p-2.5" : "space-y-2"}>
-      <p className="text-xs font-medium text-foreground">Connect in {label}</p>
+      <p className="text-xs font-medium text-foreground">
+        {community_bots_trigger_connect_in({ provider: label })}
+      </p>
       <ol className="list-decimal space-y-1 pl-4 text-xs leading-5 text-muted-foreground">
         {steps.map((step) => (
           <li key={step}>{step}</li>
@@ -233,7 +251,7 @@ export function CopyableWellField({
       </div>
       {copyState === "error" ? (
         <p role="status" className="text-xs text-muted-foreground">
-          Copy failed. Select the field and copy it manually.
+          {community_bots_trigger_copy_err_manual()}
         </p>
       ) : null}
     </div>
@@ -271,7 +289,7 @@ export function ExternalSecretSaveForm({
     return (
       <p className={cn("flex items-center gap-2 text-foreground", compact ? "text-xs" : "text-sm")}>
         <Check className="size-4 shrink-0 text-status-online" aria-hidden />
-        <span>Security key saved — {meta.label} triggers are active.</span>
+        <span>{community_bots_trigger_key_saved({ provider: meta.label })}</span>
       </p>
     )
   }
@@ -303,7 +321,7 @@ export function ExternalSecretSaveForm({
       }}
     >
       <Label htmlFor={id} className={compact ? "text-xs" : undefined}>
-        Paste key from {meta.label}
+        {community_bots_trigger_paste_key_from({ provider: meta.label })}
       </Label>
       <div className={compact ? "flex items-center gap-1.5" : "flex items-center gap-2"}>
         <Input
@@ -374,7 +392,7 @@ export function ImPairingCodeWell({
     <>
       <div className={compact ? "space-y-0.5" : "space-y-1 pt-1"}>
         <p className={cn("font-medium text-foreground", compact ? "text-xs" : "text-sm")}>
-          Verify your {meta.label} account
+          {community_bots_trigger_verify_account({ provider: meta.label })}
         </p>
         <p className="text-xs leading-5 text-muted-foreground">
           {tgHandle
@@ -403,7 +421,7 @@ export function ImPairingCodeWell({
               variant="ghost"
               size={compact ? "sm" : undefined}
               className={cn(control, "shrink-0 gap-1.5", compact ? "px-2.5" : "px-3")}
-              aria-label="Copy pairing code"
+              aria-label={community_bots_trigger_copy_pairing_code()}
               onClick={() => {
                 void copy(code)
               }}
@@ -420,7 +438,7 @@ export function ImPairingCodeWell({
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1.5">
               <span aria-hidden="true" className="inline-block size-1.5 rounded-full bg-warning" />
-              <span>Waiting for your message…</span>
+              <span>{community_bots_trigger_waiting_message()}</span>
             </span>
             {tgHandle ? (
               <a
@@ -432,14 +450,14 @@ export function ImPairingCodeWell({
                 }}
                 className="font-medium text-foreground underline underline-offset-2"
               >
-                Open @{tgHandle}
+                {community_bots_trigger_open_handle({ handle: tgHandle })}
               </a>
             ) : null}
           </div>
 
           {copyState === "error" ? (
             <p role="status" className="text-xs text-muted-foreground">
-              Copy failed. Enter {code} manually in {meta.label}.
+              {community_bots_trigger_copy_err_enter({ code, provider: meta.label })}
             </p>
           ) : null}
         </div>
@@ -548,7 +566,7 @@ export function WeChatQrStage({
     return (
       <div className={compact ? "space-y-2.5" : "space-y-4"}>
         <p className={cn("text-warning", compact ? "text-xs" : "text-sm")} data-testid={statusTestId}>
-          Start {machineLabel} to link WeChat.
+          {community_bots_trigger_wechat_start({ machine: machineLabel })}
         </p>
         <div className={cn("flex gap-2", compact ? "justify-start" : "justify-end")}>
           {backAction}
@@ -560,7 +578,7 @@ export function WeChatQrStage({
             data-testid={generateTestId}
             disabled
           >
-            Generate QR code
+            {community_bots_trigger_qr_generate()}
           </Button>
         </div>
       </div>
@@ -573,9 +591,9 @@ export function WeChatQrStage({
         className={cn("flex flex-col items-center", compact ? "gap-2.5 py-2" : "gap-3 py-4")}
         data-testid={statusTestId}
       >
-        <Skeleton className={`${skeletonSizeClass} rounded-xl`} aria-label="Generating QR code" />
+        <Skeleton className={`${skeletonSizeClass} rounded-xl`} aria-label={community_bots_trigger_qr_generating()} />
         <p className="text-xs text-muted-foreground">
-          Requesting WeChat QR code from {machineLabel}…
+          {community_bots_trigger_wechat_qr_req({ machine: machineLabel })}
         </p>
       </div>
     )
@@ -594,7 +612,7 @@ export function WeChatQrStage({
             className={cn("shrink-0 text-status-online", compact ? "size-4" : "size-5")}
             aria-hidden
           />
-          <span>Connected via {machineLabel}</span>
+          <span>{community_bots_trigger_connected_via({ machine: machineLabel })}</span>
         </div>
         {accountLabel ? (
           <p className="font-mono text-xs text-muted-foreground">{accountLabel}</p>
@@ -608,7 +626,7 @@ export function WeChatQrStage({
             data-testid={generateTestId}
             onClick={onGenerate}
           >
-            Re-scan QR
+            {community_bots_trigger_qr_rescan()}
           </Button>
           {doneAction}
         </div>
@@ -643,13 +661,13 @@ export function WeChatQrStage({
             <div
               className={`flex ${skeletonSizeClass} items-center justify-center text-center text-xs text-black/70`}
             >
-              Couldn&apos;t show QR code — click Refresh QR to try again.
+              {community_bots_trigger_qr_error()}
             </div>
           )}
           {qrStatus === "scanned" ? (
             <div className="absolute inset-0 flex items-center justify-center p-3 text-center">
               <span className="rounded-lg bg-black/90 px-2.5 py-1 text-xs font-medium text-white">
-                Scanned — confirm on phone
+                {community_bots_trigger_qr_scanned()}
               </span>
             </div>
           ) : null}
@@ -669,7 +687,7 @@ export function WeChatQrStage({
             data-testid={generateTestId}
             onClick={onGenerate}
           >
-            Refresh QR
+            {community_bots_trigger_qr_refresh()}
           </Button>
         </div>
       </div>
@@ -695,7 +713,7 @@ export function WeChatQrStage({
           className={cn("text-muted-foreground", compact ? "text-xs" : "text-sm")}
           data-testid={statusTestId}
         >
-          Generate a QR code and scan it with WeChat on your phone.
+          {community_bots_trigger_wechat_qr_hint()}
         </p>
       )}
       <div className={cn("flex gap-2", compact ? "justify-start" : "justify-end")}>
@@ -735,7 +753,7 @@ export function TriggerProposalFilterDetails({
     <>
       {showEvent ? (
         <div className="space-y-1">
-          <p className="text-muted-foreground">Event filter</p>
+          <p className="text-muted-foreground">{community_bots_trigger_event_filter()}</p>
           {eventFilter && eventFilter.length > 0 ? (
             <div className="flex flex-wrap gap-1">
               {eventFilter.map((ev) => (
@@ -745,7 +763,7 @@ export function TriggerProposalFilterDetails({
               ))}
             </div>
           ) : (
-            <p className="text-foreground">Clear filter (accept all events)</p>
+            <p className="text-foreground">{community_bots_trigger_clear_event()}</p>
           )}
         </div>
       ) : null}
@@ -769,14 +787,14 @@ export function TriggerProposalFilterDetails({
               ))}
             </div>
           ) : (
-            <p className="text-foreground">Clear match rules</p>
+            <p className="text-foreground">{community_bots_trigger_clear_match_rules()}</p>
           )}
         </div>
       ) : null}
 
       {showCoalesce ? (
         <div className="space-y-0.5">
-          <p className="text-muted-foreground">Limit duplicate alerts</p>
+          <p className="text-muted-foreground">{community_bots_webhook_limit_duplicates()}</p>
           <p className={cn("wrap-anywhere text-foreground", coalesce && "font-mono")}>
             {coalesce ? formatCoalesceSummary(coalesce) : "Turn off duplicate limit"}
           </p>
@@ -887,31 +905,31 @@ export function ImProviderCredentialFields({
           <DisclosureToggle
             open={feishuSecurityOpen}
             onToggle={() => setFeishuSecurityOpen((open) => !open)}
-            label="Security keys (optional)"
+            label={community_bots_trigger_feishu_sec_toggle()}
             compact={compact}
           />
           {feishuSecurityOpen ? (
             <div className={compact ? "space-y-2.5 pt-1" : "space-y-3 pt-1"}>
               <p className="text-xs leading-5 text-muted-foreground">
-                Fill these in only if you turned on Verification Token or Encryption in Feishu/Lark.
+                {community_bots_trigger_feishu_sec_hint()}
               </p>
               <MonoInputField
                 id={`${idPrefix}-feishu-verify`}
-                label="Verification Token"
+                label={community_bots_trigger_feishu_ver_label()}
                 testId={testIds.feishuVerificationToken}
                 value={values.feishuVerificationToken}
                 onChange={(value) => onChange("feishuVerificationToken", value)}
-                placeholder="Optional Verification Token"
+                placeholder={community_bots_trigger_feishu_ver_ph()}
                 disabled={disabled}
                 compact
               />
               <MonoInputField
                 id={`${idPrefix}-feishu-encrypt`}
-                label="Encrypt Key"
+                label={community_bots_trigger_feishu_enc_label()}
                 testId={testIds.feishuEncryptKey}
                 value={values.feishuEncryptKey}
                 onChange={(value) => onChange("feishuEncryptKey", value)}
-                placeholder="Optional Encrypt Key"
+                placeholder={community_bots_trigger_feishu_enc_ph()}
                 disabled={disabled}
                 compact
               />

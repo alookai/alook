@@ -1,5 +1,9 @@
 "use client"
 
+import { community_bots_token_usage_agent_time } from "#paraglide/messages/community_bots_token_usage_agent_time"
+import { community_bots_token_usage_all_days } from "#paraglide/messages/community_bots_token_usage_all_days"
+import { community_bots_token_usage_last_days } from "#paraglide/messages/community_bots_token_usage_last_days"
+import { home_demo_today } from "#paraglide/messages/home_demo_today"
 import { useMemo } from "react"
 import { formatEstimatedUsd } from "@alook/shared"
 import { Button } from "@/components/ui/button"
@@ -171,7 +175,7 @@ export function InteractiveUsageChart({
           {!isActiveMode && <EstimatedCostPill cost={estimatedCost} selectedDay={selected} />}
           {!isActiveMode && inlineActiveValue && (
             <MetricTooltipPill
-              label="Agent time"
+              label={community_bots_token_usage_agent_time()}
               value={inlineActiveValue}
               tooltip={selected
                 ? "Total active time for this bot and its background tasks on this day (excludes idle time)."
@@ -197,7 +201,7 @@ export function InteractiveUsageChart({
               </>
             ) : (
               <>
-                {showPeriodLabel && <span>Last {windowDays} days</span>}
+                {showPeriodLabel && <span>{community_bots_token_usage_last_days({ days: windowDays })}</span>}
                 {hasModeData && (
                   <>
                     <span>{showPeriodLabel ? " · Avg " : "Avg "}</span>
@@ -230,11 +234,11 @@ export function InteractiveUsageChart({
             onClick={() => onSelectDay(null)}
             className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
           >
-            All {windowDays}d
+            {community_bots_token_usage_all_days({ days: windowDays })}
           </Button>
         ) : todayValue ? (
           <span className="inline-flex items-baseline gap-1.5 text-xs text-muted-foreground">
-            <span>Today</span>
+            <span>{home_demo_today()}</span>
             <span className="font-mono font-medium tabular-nums text-foreground">
               {todayValue}
             </span>

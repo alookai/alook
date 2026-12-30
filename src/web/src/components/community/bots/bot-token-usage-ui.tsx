@@ -1,5 +1,7 @@
 "use client"
 
+import { community_bots_token_usage_active_time } from "#paraglide/messages/community_bots_token_usage_active_time"
+import { tools_cost_usage_col_tokens } from "#paraglide/messages/tools_cost_usage_col_tokens"
 import type { ReactNode } from "react"
 import { ChevronRight } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
@@ -89,10 +91,10 @@ export function DetailMetricTabs({
     <Tabs value={value} onValueChange={(next) => { if (next === "tokens" || next === "active_time") onChange(next) }}>
       <TabsList size="sm" className="shrink-0">
         <TabsTrigger value="tokens" data-testid={metricTestId("tokens")}>
-          Tokens
+          {tools_cost_usage_col_tokens()}
         </TabsTrigger>
         <TabsTrigger value="active_time" data-testid={metricTestId("active_time")}>
-          Active time
+          {community_bots_token_usage_active_time()}
         </TabsTrigger>
       </TabsList>
     </Tabs>

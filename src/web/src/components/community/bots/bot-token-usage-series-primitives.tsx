@@ -1,5 +1,17 @@
 "use client"
 
+import { community_bots_token_usage_agent_time } from "#paraglide/messages/community_bots_token_usage_agent_time"
+import {
+  community_bots_token_usage_agent_time_only,
+} from "#paraglide/messages/community_bots_token_usage_agent_time_only"
+import { community_bots_token_usage_est_value } from "#paraglide/messages/community_bots_token_usage_est_value"
+import {
+  community_bots_token_usage_no_agent_time,
+} from "#paraglide/messages/community_bots_token_usage_no_agent_time"
+import { community_bots_token_usage_no_day_usage } from "#paraglide/messages/community_bots_token_usage_no_day_usage"
+import { community_bots_token_usage_no_usage } from "#paraglide/messages/community_bots_token_usage_no_usage"
+import { home_demo_today } from "#paraglide/messages/home_demo_today"
+import { tools_cost_usage_col_tokens } from "#paraglide/messages/tools_cost_usage_col_tokens"
 import { Badge } from "@/components/ui/badge"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import type { BotUsageDay } from "@/hooks/community/use-bots"
@@ -109,7 +121,9 @@ export function TokenMixShareBar({
     return (
       <div className="flex min-h-8 flex-col justify-center gap-2">
         <div aria-hidden className="h-1.5 w-full rounded-full bg-muted/60" />
-        <span className="text-xs text-muted-foreground">No usage recorded on this day.</span>
+        <span className="text-xs text-muted-foreground">
+          {community_bots_token_usage_no_day_usage()}
+        </span>
       </div>
     )
   }
@@ -178,7 +192,13 @@ export function EstimatedCostPill({
     hasApproxCache ? "Reused conversation text uses the lower reused-input rate." : null,
   ].filter(Boolean).join(" ")
 
-  return <MetricTooltipPill label="Est. value" value={label} tooltip={tooltipNote} />
+  return (
+    <MetricTooltipPill
+      label={community_bots_token_usage_est_value()}
+      value={label}
+      tooltip={tooltipNote}
+    />
+  )
 }
 
 export function DayTooltipBody({
@@ -199,7 +219,7 @@ export function DayTooltipBody({
     <div className="flex items-baseline justify-between gap-4">
       <span className="font-medium">
         {formatUsageDayLabel(day.day)}
-        {day.period === "in_progress" && <span className="ml-1 opacity-75">Today</span>}
+        {day.period === "in_progress" && <span className="ml-1 opacity-75">{home_demo_today()}</span>}
       </span>
       <span className="font-mono font-medium tabular-nums">
         {metricMode === "active_time"
@@ -214,14 +234,22 @@ export function DayTooltipBody({
       <div className="flex flex-col gap-1">
         {header}
         {day.activeUnavailable ? (
-          <span className="opacity-75">No agent time recorded</span>
+          <span className="opacity-75">{community_bots_token_usage_no_agent_time()}</span>
         ) : !day.unavailable ? (
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 opacity-85">
-            <TooltipMetricItem label="Tokens" value={formatCompactTokens(day.total)} />
-            {dayCostLabel && <TooltipMetricItem label="Est. value" value={dayCostLabel} />}
+            <TooltipMetricItem
+              label={tools_cost_usage_col_tokens()}
+              value={formatCompactTokens(day.total)}
+            />
+            {dayCostLabel && (
+              <TooltipMetricItem
+                label={community_bots_token_usage_est_value()}
+                value={dayCostLabel}
+              />
+            )}
           </div>
         ) : (
-          <span className="opacity-75">Agent time only</span>
+          <span className="opacity-75">{community_bots_token_usage_agent_time_only()}</span>
         )}
       </div>
     )
@@ -233,7 +261,7 @@ export function DayTooltipBody({
     <div className="flex flex-col gap-1">
       {header}
       {day.unavailable && !rawDay && !hasActive ? (
-        <span className="opacity-75">No usage recorded</span>
+        <span className="opacity-75">{community_bots_token_usage_no_usage()}</span>
       ) : (
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 opacity-85">
           {(!day.unavailable || rawDay) && segments.map((segment) => (
@@ -243,8 +271,18 @@ export function DayTooltipBody({
               {segment.key === "cache" && dayCachePct !== null && <span>{` (${dayCachePct}%)`}</span>}
             </span>
           ))}
-          {hasActive && <TooltipMetricItem label="Agent time" value={formatActiveDuration(day.activeMs)} />}
-          {dayCostLabel && <TooltipMetricItem label="Est. value" value={dayCostLabel} />}
+          {hasActive && (
+            <TooltipMetricItem
+              label={community_bots_token_usage_agent_time()}
+              value={formatActiveDuration(day.activeMs)}
+            />
+          )}
+          {dayCostLabel && (
+            <TooltipMetricItem
+              label={community_bots_token_usage_est_value()}
+              value={dayCostLabel}
+            />
+          )}
         </div>
       )}
     </div>

@@ -109,14 +109,45 @@ describe("BotTokenUsagePanel", () => {
       estimatedCostUsd: 4.5,
       estimatedCostPartial: false,
     }
-    const tokenView = rtlRender(React.createElement(DayTooltipBody, { day, metricMode: "tokens" }))
+    const tokenView = rtlRender(
+      React.createElement(DayTooltipBody, { day, metricMode: "tokens", showActiveTime: true }),
+    )
     expect(tokenView.container).toHaveTextContent("Est. value")
+    expect(tokenView.container).toHaveTextContent("Agent time")
     expect(tokenView.container).not.toHaveTextContent("Est. API")
     tokenView.unmount()
 
     const activeView = rtlRender(React.createElement(DayTooltipBody, { day, metricMode: "active_time" }))
     expect(activeView.container).toHaveTextContent("Est. value")
     expect(activeView.container).not.toHaveTextContent("Est. API")
+    activeView.unmount()
+
+    const emptyTokenView = rtlRender(
+      React.createElement(DayTooltipBody, {
+        day: { ...day, unavailable: true, activeMs: 0, activeUnavailable: true },
+        metricMode: "tokens",
+      }),
+    )
+    expect(emptyTokenView.container).toHaveTextContent("No usage recorded")
+    emptyTokenView.unmount()
+
+    const noAgentTimeView = rtlRender(
+      React.createElement(DayTooltipBody, {
+        day: { ...day, activeUnavailable: true },
+        metricMode: "active_time",
+      }),
+    )
+    expect(noAgentTimeView.container).toHaveTextContent("No agent time recorded")
+    noAgentTimeView.unmount()
+
+    const agentTimeOnlyView = rtlRender(
+      React.createElement(DayTooltipBody, {
+        day: { ...day, unavailable: true, activeUnavailable: false },
+        metricMode: "active_time",
+      }),
+    )
+    expect(agentTimeOnlyView.container).toHaveTextContent("Agent time only")
+    agentTimeOnlyView.unmount()
   })
 
   it("renders total overview, switches By bot / By machine leaderboard, and opens machine detail dialog", () => {

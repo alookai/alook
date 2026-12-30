@@ -1,5 +1,24 @@
 "use client"
 
+import { community_bots_email_address_label } from "#paraglide/messages/community_bots_email_address_label"
+import { community_bots_email_address_placeholder } from "#paraglide/messages/community_bots_email_address_placeholder"
+import {
+  community_bots_email_allowed_senders_hint,
+} from "#paraglide/messages/community_bots_email_allowed_senders_hint"
+import {
+  community_bots_email_allowed_senders_label,
+} from "#paraglide/messages/community_bots_email_allowed_senders_label"
+import { community_bots_email_app_password_guide } from "#paraglide/messages/community_bots_email_app_password_guide"
+import {
+  community_bots_email_app_password_spaces_hint,
+} from "#paraglide/messages/community_bots_email_app_password_spaces_hint"
+import { community_bots_email_folder_hint } from "#paraglide/messages/community_bots_email_folder_hint"
+import { community_bots_email_folder_label } from "#paraglide/messages/community_bots_email_folder_label"
+import { community_bots_email_local_storage_note } from "#paraglide/messages/community_bots_email_local_storage_note"
+import {
+  community_settings_server_theme_default,
+} from "#paraglide/messages/community_settings_server_theme_default"
+import { home_preview_inbox } from "#paraglide/messages/home_preview_inbox"
 import { useState } from "react"
 import {
   BOT_WEBHOOK_PROVIDER_META,
@@ -203,7 +222,11 @@ function PolicyRadioGroup<T extends string>({
               <span className="min-w-0 flex-1 space-y-0.5">
                 <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-foreground">
                   <span>{option.label}</span>
-                  {option.isDefault ? <Badge variant="outline" className="text-xs font-normal">Default</Badge> : null}
+                  {option.isDefault ? (
+                    <Badge variant="outline" className="text-xs font-normal">
+                      {community_settings_server_theme_default()}
+                    </Badge>
+                  ) : null}
                 </span>
                 <span className="block text-xs leading-5 text-muted-foreground">{option.description}</span>
               </span>
@@ -233,17 +256,31 @@ export function EmailAccountCredentialInputs({
   return (
     <div className={compact ? "space-y-3" : "space-y-4"}>
       <div className="space-y-1.5">
-        <Label htmlFor={`${idPrefix}-address`} className={compact ? "text-xs font-medium text-foreground" : undefined}>Gmail address</Label>
+        <Label
+          htmlFor={`${idPrefix}-address`}
+          className={compact ? "text-xs font-medium text-foreground" : undefined}
+        >
+          {community_bots_email_address_label()}
+        </Label>
         <Input
-          id={`${idPrefix}-address`} data-testid={testIds?.accountEmail ?? tid.botEmailAddressInput}
-          type="email" className={inputControl} value={accountEmail} placeholder="you@gmail.com"
+          id={`${idPrefix}-address`}
+          data-testid={testIds?.accountEmail ?? tid.botEmailAddressInput}
+          type="email"
+          className={inputControl}
+          value={accountEmail}
+          placeholder={community_bots_email_address_placeholder()}
           autoComplete="email" spellCheck={false} required disabled={disabled}
           onChange={(event) => onAccountEmailChange(event.target.value)}
         />
       </div>
 
       <div className="flex flex-col gap-1.5">
-        <DisclosureToggle open={guideOpen} onToggle={() => setGuideOpen((open) => !open)} label="How to get a 16-letter Google App Password" compact />
+        <DisclosureToggle
+          open={guideOpen}
+          onToggle={() => setGuideOpen((open) => !open)}
+          label={community_bots_email_app_password_guide()}
+          compact
+        />
         {guideOpen ? <SetupStepsList label={gmailMeta.label} steps={gmailMeta.setupSteps} boxed /> : null}
       </div>
 
@@ -270,10 +307,12 @@ export function EmailAccountCredentialInputs({
             {showPassword ? <EyeOff className="size-3.5" aria-hidden /> : <Eye className="size-3.5" aria-hidden />}
           </IconButton>
         </div>
-        <p className="text-xs leading-5 text-muted-foreground">Spaces in Google&apos;s 16-letter code are accepted automatically.</p>
+        <p className="text-xs leading-5 text-muted-foreground">
+          {community_bots_email_app_password_spaces_hint()}
+        </p>
         <p className="text-xs leading-5 text-muted-foreground">
           <Lock className="mr-1.5 inline-block size-3 align-[-0.14em] text-status-online" aria-hidden />
-          Stored only on your computer — never saved to Alook&apos;s servers.
+          {community_bots_email_local_storage_note()}
         </p>
       </div>
     </div>
@@ -302,25 +341,38 @@ export function BotEmailTriggerFields({
       />
       <div className="space-y-4">
         <div className="space-y-1.5">
-          <Label htmlFor="bot-email-allowed-senders">Allowed senders</Label>
+          <Label htmlFor="bot-email-allowed-senders">
+            {community_bots_email_allowed_senders_label()}
+          </Label>
           <Textarea
             id="bot-email-allowed-senders" data-testid={tid.botEmailAllowedSendersInput}
             rows={2} value={draft.allowedSendersText} spellCheck={false} disabled={disabled}
             placeholder={draft.accountEmail.trim() || "you@gmail.com"} className="font-mono text-xs"
             onChange={(event) => onChange({ ...draft, allowedSendersText: event.target.value })}
           />
-          <p className="text-xs leading-5 text-muted-foreground">Defaults to your own Gmail address. Add extra email addresses, one per line.</p>
+          <p className="text-xs leading-5 text-muted-foreground">
+            {community_bots_email_allowed_senders_hint()}
+          </p>
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="bot-email-folder">Mailbox folder or label</Label>
+          <Label htmlFor="bot-email-folder">
+            {community_bots_email_folder_label()}
+          </Label>
           <Input
-            id="bot-email-folder" data-testid={tid.botEmailFolderInput}
-            className={control} value={draft.folderOrLabel} maxLength={EMAIL_FOLDER_MAX_LENGTH}
-            placeholder="Inbox" autoComplete="off" disabled={disabled}
+            id="bot-email-folder"
+            data-testid={tid.botEmailFolderInput}
+            className={control}
+            value={draft.folderOrLabel}
+            maxLength={EMAIL_FOLDER_MAX_LENGTH}
+            placeholder={home_preview_inbox()}
+            autoComplete="off"
+            disabled={disabled}
             onChange={(event) => onChange({ ...draft, folderOrLabel: event.target.value })}
           />
-          <p className="text-xs leading-5 text-muted-foreground">Defaults to Inbox. Enter any Gmail label name to watch a specific folder.</p>
+          <p className="text-xs leading-5 text-muted-foreground">
+            {community_bots_email_folder_hint()}
+          </p>
         </div>
 
         <PolicyRadioGroup

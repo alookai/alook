@@ -1,5 +1,19 @@
 "use client"
 
+import { community_bots_machine_label } from "#paraglide/messages/community_bots_machine_label"
+import { community_onboarding_machine_cross_alt } from "#paraglide/messages/community_onboarding_machine_cross_alt"
+import { community_onboarding_machine_files_label } from "#paraglide/messages/community_onboarding_machine_files_label"
+import {
+  community_onboarding_machine_gallery_desc,
+} from "#paraglide/messages/community_onboarding_machine_gallery_desc"
+import {
+  community_onboarding_machine_gallery_title,
+} from "#paraglide/messages/community_onboarding_machine_gallery_title"
+import { community_onboarding_machine_local_alt } from "#paraglide/messages/community_onboarding_machine_local_alt"
+import { community_onboarding_machine_local_title } from "#paraglide/messages/community_onboarding_machine_local_title"
+import { community_onboarding_machine_multi_alt } from "#paraglide/messages/community_onboarding_machine_multi_alt"
+import { community_onboarding_machine_work_title } from "#paraglide/messages/community_onboarding_machine_work_title"
+import { seo_home_breadcrumb } from "#paraglide/messages/seo_home_breadcrumb"
 import { cn } from "@/lib/utils"
 import { HelpGalleryDialog, type HelpGallerySlide } from "./help-gallery-dialog"
 import { MachineConnectTile } from "./machine-connect-tile"
@@ -20,11 +34,17 @@ export function MachinePrivacyTile({ idPrefix = "ot-machine-privacy" }: { idPref
   return (
     <TileSvg
       idPrefix={idPrefix}
-      label="Your files and AI tools stay on your computer. Local filters let safe messages through and block sensitive data before leaving."
+      label={community_onboarding_machine_local_alt()}
     >
       {(id) => (
         <>
-          <TileWindow x={14} y={18} width={84} height={94} title="Local" />
+          <TileWindow
+            x={14}
+            y={18}
+            width={84}
+            height={94}
+            title={community_onboarding_machine_local_title()}
+          />
 
           <g transform="translate(37 56)">
             <TileAvatar discId={id.disc} faceId={id.faceA} size={24} ringFill="var(--tn-surface, var(--card))" />
@@ -33,7 +53,7 @@ export function MachinePrivacyTile({ idPrefix = "ot-machine-privacy" }: { idPref
           <rect x="24" y="76" width="64" height="24" rx="6" className={styles.recessed} />
           <TileIcon id={id.folderLock} x={31} y={81} size={14} />
           <text x="51" y="91" fontSize="8" fontWeight="500" className={cn(styles.mono, styles.mutedInk)}>
-            Files
+            {community_onboarding_machine_files_label()}
           </text>
 
           <line x1="118" y1="20" x2="118" y2="110" className={styles.trackDashed} />
@@ -71,7 +91,7 @@ export function MachineBotsTile({ idPrefix = "ot-machine-bots" }: { idPrefix?: s
   return (
     <TileSvg
       idPrefix={idPrefix}
-      label="One machine can host multiple bots. All hosted bots stay online when the machine is awake and go offline together when it sleeps."
+      label={community_onboarding_machine_multi_alt()}
     >
       {(id) => (
         <>
@@ -98,7 +118,7 @@ export function MachineBotsTile({ idPrefix = "ot-machine-bots" }: { idPrefix?: s
             <rect x="-42" y="-14" width="84" height="28" rx="9" className={styles.surface} />
             <TileIcon id={id.monitor} x={-32} y={-9} size={18} />
             <text x="2" y="3" textAnchor="middle" fontSize="7.8" fontWeight="600" className={styles.ink}>
-              Machine
+              {community_bots_machine_label()}
             </text>
             <g transform="translate(30 0)">
               <TilePulseRing r={6.5} className={cn(styles.onlineStroke, styles.mbMachineWakeRing)} />
@@ -116,19 +136,26 @@ export function MachineCrossControlTile({ idPrefix = "ot-machine-cross" }: { idP
   return (
     <TileSvg
       idPrefix={idPrefix}
-      label="A bot on one machine can run commands, edit files, or use apps on your other online machine over an encrypted link."
+      label={community_onboarding_machine_cross_alt()}
     >
       {(id) => (
         <>
           <line x1="72" y1="65" x2="128" y2="65" className={styles.trackDashed} />
 
-          <TileWindow x={14} y={26} width={58} height={78} title="Home" headerHeight={17} />
+          <TileWindow x={14} y={26} width={58} height={78} title={seo_home_breadcrumb()} headerHeight={17} />
           <g transform="translate(43 72)">
             <TilePulseRing r={15} className={cn(styles.onlineStroke, styles.mxBotHalo)} />
             <TileAvatar discId={id.disc} faceId={id.faceA} size={26} ringFill="var(--tn-surface, var(--card))" />
           </g>
 
-          <TileWindow x={128} y={26} width={58} height={78} title="Work" headerHeight={17} />
+          <TileWindow
+            x={128}
+            y={26}
+            width={58}
+            height={78}
+            title={community_onboarding_machine_work_title()}
+            headerHeight={17}
+          />
           <rect x="136" y="52" width="42" height="38" rx="6" className={styles.screen} />
           <line x1="142" y1="62" x2="158" y2="62" className={styles.track} opacity="0.7" />
           <line x1="142" y1="70" x2="170" y2="70" className={styles.track} opacity="0.55" />
@@ -190,8 +217,8 @@ export function MachineHelpGallery({
     <HelpGalleryDialog
       open={open}
       onOpenChange={onOpenChange}
-      title="How machines work"
-      description="Four essentials for connecting your computers."
+      title={community_onboarding_machine_gallery_title()}
+      description={community_onboarding_machine_gallery_desc()}
       slides={MACHINE_HELP_SLIDES}
       idPrefixBase="machine-help"
       testId="machine-help-gallery"

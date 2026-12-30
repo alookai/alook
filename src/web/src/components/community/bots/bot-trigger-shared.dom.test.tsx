@@ -4,7 +4,12 @@ import type { BotWebhookDelivery } from "@alook/shared"
 import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import { EmailAccountCredentialInputs } from "./bot-email-trigger-fields"
-import { DisclosureToggle, ExternalSecretSaveForm, ImPairingCodeWell } from "./bot-trigger-shared"
+import {
+  DisclosureToggle,
+  ExternalSecretSaveForm,
+  ImPairingCodeWell,
+  TriggerProposalFilterDetails,
+} from "./bot-trigger-shared"
 import {
   BotTriggerHistoryList,
   BotTriggersListPanel,
@@ -340,6 +345,36 @@ describe("BotTriggersListPanel mobile readability", () => {
     expect(btn.querySelector("svg")).toHaveClass("mt-0.5")
     fireEvent.click(btn)
     expect(onToggle).toHaveBeenCalledOnce()
+    ui.unmount()
+  })
+
+  it("renders update clear-filter states in TriggerProposalFilterDetails", () => {
+    const ui = render(
+      <TriggerProposalFilterDetails
+        mode="update"
+        eventFilter={null}
+        payloadFilter={null}
+        coalesce={null}
+      />,
+    )
+    expect(ui.getByText("Event filter")).toBeInTheDocument()
+    expect(ui.getByText("Clear filter (accept all events)")).toBeInTheDocument()
+    expect(ui.getByText("Clear match rules")).toBeInTheDocument()
+    expect(ui.getByText("Limit duplicate alerts")).toBeInTheDocument()
+    ui.unmount()
+  })
+
+  it("renders loading skeleton status for BotTriggerHistoryList", () => {
+    const ui = render(
+      <BotTriggerHistoryList
+        webhook={sampleItem("im-loading", "im")}
+        deliveries={[]}
+        isLoading={true}
+        isError={false}
+        isRefreshing={false}
+      />,
+    )
+    expect(ui.getByRole("status", { name: "Loading trigger history" })).toBeInTheDocument()
     ui.unmount()
   })
 })

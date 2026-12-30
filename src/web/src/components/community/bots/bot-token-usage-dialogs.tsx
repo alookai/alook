@@ -1,5 +1,8 @@
 "use client"
 
+import {
+  community_bots_token_usage_by_agent_model,
+} from "#paraglide/messages/community_bots_token_usage_by_agent_model"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useMemo, type ReactNode } from "react"
 import { ChevronRight } from "@/components/icons/lucide"
@@ -242,7 +245,7 @@ function BotUsageDetailDialog({
       {sortedBreakdowns.length > 0 && (
         <div className="flex min-w-0 flex-col gap-2 pt-2">
           <span className="text-xs font-medium text-muted-foreground">
-            By AI agent and model
+            {community_bots_token_usage_by_agent_model()}
           </span>
           <div className="flex min-w-0 flex-col gap-1">
             {sortedBreakdowns.map((entry) => (
