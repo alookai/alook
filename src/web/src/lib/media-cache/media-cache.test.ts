@@ -608,4 +608,140 @@ describe("dedicated media cache policy and store", () => {
       vi.stubGlobal("indexedDB", originalIdb)
     }
   })
+
+  it(
+    "isolates theme-assets under reserved public scope with credentials omit, category usage, and independent clear",
+    async () => {
+      const themeUrl = "/api/public/theme-packs/assets/tokyo-lab/0123456789abcdef.webp"
+      const mediaUrl = "/api/community/channels/ch_1/attachments/att_media_1"
+      expect(mediaCache.canonicalizeUrl(themeUrl, ORIGIN)).toBe(themeUrl)
+      expect(
+        mediaCache.canonicalizeUrl("/api/public/theme-packs/assets/tokyo-lab/0123456789abcdef.svg", ORIGIN),
+      ).toBeNull()
+      expect(
+        await mediaCache.resolveThemeAssetUrl(
+          "/api/public/theme-packs/assets/tokyo-lab/0123456789abcdef.svg",
+          { origin: ORIGIN },
+        ),
+      ).toBeNull()
+
+      const themeBytes = new Uint8Array(300).fill(9)
+      const mediaBytes = new Uint8Array(500).fill(4)
+      const themeFetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+        expect(init?.credentials).toBe("omit")
+        return new Response(themeBytes, {
+          status: 200,
+          headers: { "Content-Type": "image/webp", "Content-Length": String(themeBytes.byteLength) },
+        })
+      })
+      const mediaFetcher = vi.fn(async () => new Response(mediaBytes, {
+        status: 200,
+        headers: { "Content-Type": "image/png", "Content-Length": String(mediaBytes.byteLength) },
+      }))
+
+      const themeBlob = await mediaCache.resolveThemeAssetUrl(themeUrl, {
+        origin: ORIGIN,
+        fetcher: themeFetcher as unknown as typeof fetch,
+      })
+      expect(themeBlob).toMatch(/^blob:/)
+      expect(mediaCache.peekThemeAssetUrl(themeUrl, ORIGIN)).toBe(themeBlob)
+      // Second resolve hits warm pool with zero network calls
+      expect(
+        await mediaCache.resolveThemeAssetUrl(themeUrl, {
+          origin: ORIGIN,
+          fetcher: themeFetcher as unknown as typeof fetch,
+        }),
+      ).toBe(themeBlob)
+      expect(themeFetcher).toHaveBeenCalledTimes(1)
+
+      const mediaBlob = await mediaCache.resolveObjectUrl("acct_user_1", mediaUrl, {
+        origin: ORIGIN,
+        fetcher: mediaFetcher as unknown as typeof fetch,
+      })
+      expect(mediaBlob).toMatch(/^blob:/)
+
+      // Category-filtered usage prevents double counting
+      expect(await mediaCache.getUsageBytes(undefined, { category: "media" })).toBe(500)
+      expect(await mediaCache.getUsageBytes(undefined, { category: "theme-assets" })).toBe(300)
+      expect(await mediaCache.getUsageBytes()).toBe(800)
+
+      // Account retirement clears account media but preserves shared theme-assets
+      await mediaCache.clearAccount("acct_user_1")
+      expect(await mediaCache.getUsageBytes(undefined, { category: "media" })).toBe(0)
+      expect(await mediaCache.getUsageBytes(undefined, { category: "theme-assets" })).toBe(300)
+      expect(mediaCache.peekThemeAssetUrl(themeUrl, ORIGIN)).toBe(themeBlob)
+
+      // Re-seed media and verify clearCategory("media") leaves theme-assets intact
+      await mediaCache.resolveObjectUrl("acct_user_2", mediaUrl, {
+        origin: ORIGIN,
+        fetcher: mediaFetcher as unknown as typeof fetch,
+      })
+      await mediaCache.clearCategory("media")
+      expect(await mediaCache.getUsageBytes(undefined, { category: "media" })).toBe(0)
+      expect(await mediaCache.getUsageBytes(undefined, { category: "theme-assets" })).toBe(300)
+      expect(mediaCache.peekThemeAssetUrl(themeUrl, ORIGIN)).toBe(themeBlob)
+
+      // clearAccount on reserved scope is a no-op; clearCategory("theme-assets") clears theme assets only
+      await mediaCache.resolveObjectUrl("acct_user_2", mediaUrl, {
+        origin: ORIGIN,
+        fetcher: mediaFetcher as unknown as typeof fetch,
+      })
+      await mediaCache.clearAccount("__theme-assets__")
+      expect(await mediaCache.getUsageBytes(undefined, { category: "theme-assets" })).toBe(300)
+
+      await mediaCache.clearCategory("theme-assets")
+      expect(await mediaCache.getUsageBytes(undefined, { category: "theme-assets" })).toBe(0)
+      expect(mediaCache.peekThemeAssetUrl(themeUrl, ORIGIN)).toBeNull()
+      expect(await mediaCache.getUsageBytes(undefined, { category: "media" })).toBe(500)
+
+      // Legacy v1 rows without an explicit `category` field classify cleanly via URL
+      const req = indexedDB.open(mediaCache.dbName)
+      await new Promise<void>((resolve, reject) => {
+        req.onsuccess = () => {
+          const db = req.result
+          const tx = db.transaction(mediaCache.storeName, "readwrite")
+          tx.objectStore(mediaCache.storeName).put({
+            key: `__theme-assets__:${themeUrl}`,
+            accountId: "__theme-assets__",
+            url: themeUrl,
+            data: themeBytes.buffer.slice(0),
+            contentType: "image/webp",
+            size: themeBytes.byteLength,
+            lastAccessedAt: Date.now(),
+          })
+          tx.oncomplete = () => {
+            db.close()
+            resolve()
+          }
+          tx.onerror = () => reject(tx.error)
+        }
+        req.onerror = () => reject(req.error)
+      })
+      expect(await mediaCache.getUsageBytes(undefined, { category: "theme-assets" })).toBe(300)
+
+      // clearCategory("media") cancels in-flight media fetches and reads without touching theme-assets
+      let resolvePendingFetch: ((res: Response) => void) | undefined
+      const pendingMediaFetch = mediaCache.warmCache(
+        "acct_pending",
+        "/api/community/channels/ch_1/attachments/att_pending",
+        {
+          origin: ORIGIN,
+          fetcher: (() => new Promise<Response>((resolve) => { resolvePendingFetch = resolve })) as typeof fetch,
+        },
+      )
+      const pendingRead = mediaCache.readCachedObjectUrl(
+        "acct_user_2",
+        "/api/community/channels/ch_1/attachments/att_media_1",
+        { origin: ORIGIN },
+      )
+      await mediaCache.clearCategory("media")
+      resolvePendingFetch?.(new Response(mediaBytes, {
+        status: 200,
+        headers: { "Content-Type": "image/png", "Content-Length": String(mediaBytes.byteLength) },
+      }))
+      expect(await pendingMediaFetch).toBeNull()
+      await pendingRead
+      expect(await mediaCache.getUsageBytes(undefined, { category: "theme-assets" })).toBe(300)
+    },
+  )
 })

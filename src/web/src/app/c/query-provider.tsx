@@ -59,6 +59,11 @@ import {
 import { invalidateGenUiSourceMemoryCache, warmGenUiMemorySources } from "@/lib/community/media/genui-source-cache"
 import { warmVideoMemoryDimensions } from "@/lib/community/media/video-preview-cache"
 import { mediaCache } from "@/lib/media-cache"
+import { hydratePartnerThemeTokenCache } from "@/lib/theme/partner-theme-token-cache"
+
+if (typeof window !== "undefined") {
+  hydratePartnerThemeTokenCache()
+}
 
 registerAccountCacheResetHook(clearKnownLoadedImageSources)
 registerAccountCacheResetHook(clearKnownLoadedHtmlPreviewUrls)

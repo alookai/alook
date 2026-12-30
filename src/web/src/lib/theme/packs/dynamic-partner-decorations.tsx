@@ -8,9 +8,38 @@ import {
   type PartnerThemeDecorationAnchor,
   type PartnerThemeTopStripDecoration,
 } from "@alook/shared/partner-theme-pack"
+import { useThemeAssetUrl } from "@/hooks/use-theme-asset-url"
 import type { ThemeMode } from "../registry-core"
 import type { ThemePackDecorations } from "../pack-registry-runtime"
 import safeZone from "./theme-safe-zone.module.css"
+
+function CachedThemeRasterImage({
+  assetKey,
+  className,
+  style,
+  ambientSlot,
+}: {
+  assetKey: string
+  className: string
+  style: CSSProperties
+  ambientSlot?: DecorationSlot
+}) {
+  const resolvedSrc = useThemeAssetUrl(assetKey)
+  if (!resolvedSrc) return null
+  return (
+    <img
+      src={resolvedSrc}
+      alt=""
+      aria-hidden="true"
+      data-theme-ambient-slot={ambientSlot}
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+      className={className}
+      style={style}
+    />
+  )
+}
 
 type DecorationSlot = "sidebar" | "conversation" | "invite"
 
@@ -69,14 +98,9 @@ function renderAmbientLayer(
       ? (decoration.ambientOpacityDark ?? decoration.opacityDark)
       : (decoration.ambientOpacityLight ?? decoration.opacityLight)
   return (
-    <img
-      src={`/api/public/theme-packs/assets/${ambientKey}`}
-      alt=""
-      aria-hidden="true"
-      data-theme-ambient-slot={slot}
-      loading="lazy"
-      decoding="async"
-      draggable={false}
+    <CachedThemeRasterImage
+      assetKey={ambientKey}
+      ambientSlot={slot}
       className={safeZone.ambientBackdropImage}
       style={{ opacity }}
     />
@@ -114,13 +138,8 @@ function renderDecorationContent(
       data-theme-slot={slot}
       className={anchorClass}
     >
-      <img
-        src={`/api/public/theme-packs/assets/${assetKey}`}
-        alt=""
-        aria-hidden="true"
-        loading="lazy"
-        decoding="async"
-        draggable={false}
+      <CachedThemeRasterImage
+        assetKey={assetKey}
         className={imgClass}
         style={{
           ...(decoration.maxWidthPx !== undefined
@@ -160,13 +179,8 @@ function createTopStripBackdrop(
             className={safeZone.mainHeaderGarland}
             style={{ height: `${heightPx}px` }}
           >
-            <img
-              src={`/api/public/theme-packs/assets/${assetKey}`}
-              alt=""
-              aria-hidden="true"
-              loading="lazy"
-              decoding="async"
-              draggable={false}
+            <CachedThemeRasterImage
+              assetKey={assetKey}
               className={safeZone.topStripImage}
               style={{ opacity }}
             />

@@ -221,7 +221,7 @@ export function ToolTextInputCard(p: TextInputCardProps) {
           }}
         >
           <RotateCcw className="size-3.5" aria-hidden="true" />
-          {m.tools_shell_clear()}
+          {m.common_action_clear()}
         </Button>
       </div>
       <div className="flex flex-col gap-1.5">

@@ -182,6 +182,35 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
                 </Button>
               </div>
             </div>
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0 space-y-0.5">
+                <span className="block text-sm font-medium text-foreground">
+                  {m.community_settings_storage_theme_assets_label()}
+                </span>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {m.community_settings_storage_theme_assets_desc()}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-3">
+                <span
+                  data-testid={tid.settingsThemeAssetsCacheSize}
+                  className="text-sm tabular-nums text-muted-foreground"
+                >
+                  {formatStorageSize(storage.themeAssetsSize)}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  data-testid={tid.settingsThemeAssetsCacheClear}
+                  aria-label={m.community_settings_storage_clear_theme_assets()}
+                  disabled={storage.clearingThemeAssets}
+                  loading={storage.clearingThemeAssets}
+                  onClick={() => { void storage.clearThemeAssets() }}
+                >
+                  <span>{m.common_action_clear()}</span>
+                </Button>
+              </div>
+            </div>
           </div>
         </section>
         {showVersionFooter ? <AdvancedVersionFooter /> : null}
