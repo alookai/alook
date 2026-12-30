@@ -1,4 +1,5 @@
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { common_label_pinned } from "#paraglide/messages/common_label_pinned"
 import { community_shell_inbox_caught_up } from "#paraglide/messages/community_shell_inbox_caught_up"
 import { community_shell_inbox_caught_up_desc } from "#paraglide/messages/community_shell_inbox_caught_up_desc"
 import {
@@ -15,7 +16,6 @@ import {
 } from "#paraglide/messages/community_shell_inbox_reply_directly_placeholder"
 import { community_shell_inbox_tab_marked } from "#paraglide/messages/community_shell_inbox_tab_marked"
 import { community_shell_inbox_tab_unreads } from "#paraglide/messages/community_shell_inbox_tab_unreads"
-import { community_shell_pinned } from "#paraglide/messages/community_shell_pinned"
 import { home_preview_inbox } from "#paraglide/messages/home_preview_inbox"
 import { copyTextWithFeedback } from "@/lib/clipboard"
 import { CheckCheck } from "lucide-react"
@@ -1259,7 +1259,7 @@ export const InboxPopover = memo(function InboxPopover({
               ) : null}
             </span>
           </TabsTrigger>
-          <TabsTrigger value="pinned">{community_shell_pinned()}</TabsTrigger>
+          <TabsTrigger value="pinned">{common_label_pinned()}</TabsTrigger>
           <TabsTrigger value="marked">{community_shell_inbox_tab_marked()}</TabsTrigger>
         </TabsList>
         {showMarkAllRead && (

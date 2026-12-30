@@ -2,7 +2,7 @@
 
 import type { TooltipRootActions } from "@base-ui/react/tooltip"
 import { useRef } from "react"
-import { community_shell_pinned } from "#paraglide/messages/community_shell_pinned"
+import { common_label_pinned } from "#paraglide/messages/common_label_pinned"
 import { community_shell_tabs_close } from "#paraglide/messages/community_shell_tabs_close"
 import { community_shell_tabs_close_others } from "#paraglide/messages/community_shell_tabs_close_others"
 import { community_shell_tabs_close_right } from "#paraglide/messages/community_shell_tabs_close_right"
@@ -294,7 +294,7 @@ export function DesktopTabItem({
               className="inline-flex shrink-0 items-center text-primary"
             >
               <Pin className="size-3 shrink-0" aria-hidden="true" />
-              <span className="sr-only">{community_shell_pinned()}</span>
+              <span className="sr-only">{common_label_pinned()}</span>
             </span>
           )}
           </TooltipTrigger>
