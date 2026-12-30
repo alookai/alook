@@ -1,7 +1,11 @@
 "use client"
 
 import type { ReactNode } from "react"
-import * as m from "#paraglide/messages"
+import { community_bots_local_triggers_tab } from "#paraglide/messages/community_bots_local_triggers_tab"
+import { community_bots_privacy_heading } from "#paraglide/messages/community_bots_privacy_heading"
+import { community_bots_privacy_sections_aria } from "#paraglide/messages/community_bots_privacy_sections_aria"
+import { community_bots_privacy_tab_filters } from "#paraglide/messages/community_bots_privacy_tab_filters"
+import { community_bots_privacy_tab_visibility } from "#paraglide/messages/community_bots_privacy_tab_visibility"
 import { Activity, EyeOff, Shield } from "@/components/icons/lucide"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -35,7 +39,7 @@ export function PrivacyPageShell({
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {showMobileHeader ? <HomeMobileHeader title="Privacy" onBack={onBack} /> : null}
+      {showMobileHeader ? <HomeMobileHeader title={community_bots_privacy_heading()} onBack={onBack} /> : null}
       <ScrollArea
         className="@container flex min-h-0 flex-1 flex-col"
         viewportClassName="scroll-fade-y scroll-fade-4"
@@ -51,7 +55,9 @@ export function PrivacyPageShell({
           className={`${HOME_TAB_COLUMN_CLASS} flex flex-1 flex-col gap-6 sm:gap-8`}
         >
           <header className="max-sm:sr-only">
-            <h1 id="privacy-heading" className="text-xl font-medium text-foreground">Privacy</h1>
+            <h1 id="privacy-heading" className="text-xl font-medium text-foreground">
+              {community_bots_privacy_heading()}
+            </h1>
           </header>
 
           <Tabs
@@ -61,14 +67,14 @@ export function PrivacyPageShell({
             }}
             className="flex flex-1 flex-col gap-6"
           >
-            <TabsList scrollable aria-label="Privacy sections" scrollClassName="shrink-0">
+            <TabsList scrollable aria-label={community_bots_privacy_sections_aria()} scrollClassName="shrink-0">
               <TabsTrigger
                 value="filters"
                 data-testid={tid.privacyTab("filters")}
                 className="px-3 sm:px-4"
               >
                 <Shield aria-hidden="true" className="size-4" />
-                Local Filters
+                {community_bots_privacy_tab_filters()}
               </TabsTrigger>
               <TabsTrigger
                 value="triggers"
@@ -76,7 +82,7 @@ export function PrivacyPageShell({
                 className="px-3 sm:px-4"
               >
                 <Activity aria-hidden="true" className="size-4" />
-                {m.community_bots_local_triggers_tab()}
+                {community_bots_local_triggers_tab()}
               </TabsTrigger>
               <TabsTrigger
                 value="visibility"
@@ -84,7 +90,7 @@ export function PrivacyPageShell({
                 className="px-3 sm:px-4"
               >
                 <EyeOff aria-hidden="true" className="size-4" />
-                Bot Visibility
+                {community_bots_privacy_tab_visibility()}
               </TabsTrigger>
             </TabsList>
 

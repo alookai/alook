@@ -1,6 +1,15 @@
 "use client"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { community_bots_model_custom_aria } from "#paraglide/messages/community_bots_model_custom_aria"
+import { community_bots_model_custom_option } from "#paraglide/messages/community_bots_model_custom_option"
+import { community_bots_model_filter_aria } from "#paraglide/messages/community_bots_model_filter_aria"
+import { community_bots_model_filter_placeholder } from "#paraglide/messages/community_bots_model_filter_placeholder"
+import { community_bots_model_loading } from "#paraglide/messages/community_bots_model_loading"
+import { community_bots_model_loading_aria } from "#paraglide/messages/community_bots_model_loading_aria"
+import { community_bots_model_no_matches } from "#paraglide/messages/community_bots_model_no_matches"
+import { tools_codex_model_label } from "#paraglide/messages/tools_codex_model_label"
 import { useEffect, useId, useMemo } from "react"
 import { isImeConfirming } from "@/lib/ime"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -169,7 +178,7 @@ export function ModelField({
       >
         <SelectTrigger
           data-testid={tid.botModelSelect}
-          aria-label="Model"
+          aria-label={tools_codex_model_label()}
           aria-required={required}
           aria-describedby={showHint ? hintId : undefined}
           aria-invalid={Boolean(effectiveError)}
@@ -185,8 +194,13 @@ export function ModelField({
           className={cn("flex flex-col overflow-y-hidden **:[[role=listbox]]:flex **:[[role=listbox]]:min-h-0 **:[[role=listbox]]:flex-col", menu && "max-h-none")}
         >
           {discovery?.isPending && (
-            <div role="status" aria-label="Loading models" aria-busy="true" className="shrink-0 space-y-1 px-2 py-1.5">
-              <span className="sr-only">Loading models…</span>
+            <div
+              role="status"
+              aria-label={community_bots_model_loading_aria()}
+              aria-busy="true"
+              className="shrink-0 space-y-1 px-2 py-1.5"
+            >
+              <span className="sr-only">{community_bots_model_loading()}</span>
               {["w-32", "w-24", "w-28"].map((width, index) => (
                 <div key={index} aria-hidden="true" className="flex h-8 items-center rounded-md px-1.5">
                   <Skeleton className={`h-3.5 ${width} rounded`} />
@@ -199,14 +213,16 @@ export function ModelField({
               <p role="alert" className="min-w-0 flex-1 text-xs text-destructive">{discovery.error}</p>
               <Button type="button" variant="ghost" size="sm" className="h-11 shrink-0 sm:h-8"
                 onClick={(event) => { event.stopPropagation(); discovery.retry() }}>
-                Retry
+                {common_action_retry()}
               </Button>
             </div>
           )}
           {modelIds.length === 0 ? (
             <>
               {!required && <BotSelectMenuItem value={MODEL_SELECT_DEFAULT}>{defaultLabel}</BotSelectMenuItem>}
-              <BotSelectMenuItem value={MODEL_SELECT_CUSTOM}>Custom…</BotSelectMenuItem>
+              <BotSelectMenuItem value={MODEL_SELECT_CUSTOM}>
+                {community_bots_model_custom_option()}
+              </BotSelectMenuItem>
             </>
           ) : (
             <>
@@ -216,8 +232,8 @@ export function ModelField({
                     autoFocus={!menu}
                     data-testid="bot-model-filter-input"
                     value={filterQuery}
-                    placeholder="Filter models…"
-                    aria-label="Filter models"
+                    placeholder={community_bots_model_filter_placeholder()}
+                    aria-label={community_bots_model_filter_aria()}
                     onChange={(event) => setFilterQuery(event.target.value)}
                     onKeyDown={(event) => {
                       if (isImeConfirming(event)) return
@@ -240,7 +256,11 @@ export function ModelField({
                   />
                 </div>
                 {!required && <BotSelectMenuItem value={MODEL_SELECT_DEFAULT}>{defaultLabel}</BotSelectMenuItem>}
-                {allowCustom && <BotSelectMenuItem value={MODEL_SELECT_CUSTOM}>Custom…</BotSelectMenuItem>}
+                {allowCustom && (
+                  <BotSelectMenuItem value={MODEL_SELECT_CUSTOM}>
+                    {community_bots_model_custom_option()}
+                  </BotSelectMenuItem>
+                )}
                 {(!required || allowCustom) && <SelectSeparator className="mx-1 my-1.5" />}
               </div>
               <ScrollArea
@@ -264,7 +284,7 @@ export function ModelField({
                 ))}
                 {normalizedFilter && filteredModels.length === 0 ? (
                   <p role="status" className="px-2 py-2 text-xs text-muted-foreground">
-                    No matching models
+                    {community_bots_model_no_matches()}
                   </p>
                 ) : null}
               </ScrollArea>
@@ -275,7 +295,7 @@ export function ModelField({
       {showCustomInput && (
         <Input
           data-testid="bot-model-custom-input"
-          aria-label="Custom model"
+          aria-label={community_bots_model_custom_aria()}
           aria-required={required}
           aria-describedby={showHint ? hintId : undefined}
           aria-invalid={Boolean(effectiveError)}

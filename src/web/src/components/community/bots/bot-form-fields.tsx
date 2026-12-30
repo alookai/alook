@@ -1,5 +1,9 @@
 "use client"
 
+import { community_bots_form_allow_remote_desc } from "#paraglide/messages/community_bots_form_allow_remote_desc"
+import { community_bots_form_allow_remote_label } from "#paraglide/messages/community_bots_form_allow_remote_label"
+import { community_bots_form_desc_placeholder } from "#paraglide/messages/community_bots_form_desc_placeholder"
+import { community_bots_form_name_placeholder } from "#paraglide/messages/community_bots_form_name_placeholder"
 import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
@@ -57,7 +61,7 @@ export function BotFormFields({
             value={name}
             maxLength={COMMUNITY_BOT_NAME_MAX}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Name your bot"
+            placeholder={community_bots_form_name_placeholder()}
             autoFocus
             aria-invalid={Boolean(nameError)}
             aria-describedby={nameError ? "bot-name-error" : undefined}
@@ -85,7 +89,7 @@ export function BotFormFields({
         value={description}
         maxLength={COMMUNITY_BOT_DESCRIPTION_MAX}
         onChange={(e) => setDescription(e.target.value)}
-        placeholder="What is this bot for?"
+        placeholder={community_bots_form_desc_placeholder()}
         rows={1}
         className="-mx-1.5 w-[calc(100%+0.75rem)] rounded-md border-0 bg-transparent px-1.5 py-1 text-sm text-foreground shadow-none outline-none transition-colors placeholder:text-muted-foreground/60 hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:ring-0"
       />
@@ -105,15 +109,16 @@ export function BotRemoteMachinesField({
   return (
     <div className="flex items-start justify-between gap-3 pt-2">
       <div className="min-w-0 flex-1 space-y-1">
-        <div className="text-sm font-medium text-foreground">Allow operating other machines</div>
+        <div className="text-sm font-medium text-foreground">
+          {community_bots_form_allow_remote_label()}
+        </div>
         <p className="text-xs leading-snug text-muted-foreground">
-          Let this bot run tasks and edit files on your other online machines. Turn off to keep it on its main machine
-          only.
+          {community_bots_form_allow_remote_desc()}
         </p>
       </div>
       <Switch
         data-testid={tid.botAllowRemoteMachinesSwitch}
-        aria-label="Allow operating other machines"
+        aria-label={community_bots_form_allow_remote_label()}
         checked={checked}
         disabled={disabled}
         onCheckedChange={onCheckedChange}

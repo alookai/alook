@@ -1,6 +1,7 @@
 "use client"
 
 import type { ComponentType } from "react"
+import { community_bots_pii_presets_empty_title } from "#paraglide/messages/community_bots_pii_presets_empty_title"
 import { ChevronRight, CreditCard, KeyRound, LockKeyhole, Mail, Shield } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { SURFACE_TONAL_CLASS } from "@/components/ui/surface"
@@ -137,7 +138,7 @@ export function BotPiiStarterPresets({
     <PrivacyStarterPresets
       slot="pii-starter-presets"
       icon={Shield}
-      title="No filters yet"
+      title={community_bots_pii_presets_empty_title()}
       description={`Pick a starter preset to ask ${botName} to block sensitive info on your computer.`}
       presets={PII_STARTER_PRESETS}
       testIdPrefix="pii-preset"

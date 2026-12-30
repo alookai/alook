@@ -1,6 +1,10 @@
 "use client"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
+import { community_members_search_placeholder } from "#paraglide/messages/community_members_search_placeholder"
+import {
+  community_messages_annotate_action_add,
+} from "#paraglide/messages/community_messages_annotate_action_add"
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
@@ -96,7 +100,7 @@ export const AddMemberRow = memo(function AddMemberRow({
         disabled={disabled || restricted}
         onClick={() => onAdd(candidate.userId)}
       >
-        <span>Add</span>
+        <span>{community_messages_annotate_action_add()}</span>
       </Button>
     </div>
   )
@@ -234,7 +238,7 @@ export function AddMembersDialog({
                 setQuery(next)
                 onSearch?.(next)
               }}
-              placeholder="Search members"
+              placeholder={community_members_search_placeholder()}
               className="h-10 rounded-xl pl-9.5 text-sm"
             />
           </label>

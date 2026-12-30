@@ -1,4 +1,21 @@
 "use client"
+import { community_bots_privacy_bot_label } from "#paraglide/messages/community_bots_privacy_bot_label"
+import { community_members_bot_permissions } from "#paraglide/messages/community_members_bot_permissions"
+import { community_members_channel_permission } from "#paraglide/messages/community_members_channel_permission"
+import { community_members_channel_posting_aria } from "#paraglide/messages/community_members_channel_posting_aria"
+import { community_members_leave } from "#paraglide/messages/community_members_leave"
+import { community_members_loading_more_aria } from "#paraglide/messages/community_members_loading_more_aria"
+import { community_members_owner_badge } from "#paraglide/messages/community_members_owner_badge"
+import { community_members_perm_can_post } from "#paraglide/messages/community_members_perm_can_post"
+import { community_members_perm_can_write } from "#paraglide/messages/community_members_perm_can_write"
+import { community_members_perm_no_access } from "#paraglide/messages/community_members_perm_no_access"
+import { community_members_perm_read_only } from "#paraglide/messages/community_members_perm_read_only"
+import { community_members_perm_reset_default } from "#paraglide/messages/community_members_perm_reset_default"
+import { community_members_remove_confirm_desc } from "#paraglide/messages/community_members_remove_confirm_desc"
+import { community_members_remove_member } from "#paraglide/messages/community_members_remove_member"
+import { community_members_role_menu } from "#paraglide/messages/community_members_role_menu"
+import { community_members_search_placeholder } from "#paraglide/messages/community_members_search_placeholder"
+import { download_state_loading } from "#paraglide/messages/download_state_loading"
 import { observeVisibilitySentinel } from "@/lib/observe-visibility-sentinel"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -15,13 +32,8 @@ import {
   ContextMenuRadioGroup, ContextMenuRadioItem,
 } from "@/components/ui/context-menu"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel,
+  DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
@@ -35,9 +47,7 @@ import { Tabs, TabsCount, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { getErrorMessage, toastApiError } from "@/lib/api/client"
 import {
-  COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
-  scrollCommunityVirtualizerElement,
-  useDeferredVirtualizerScrollElement,
+  COMMUNITY_VIRTUALIZER_REACT_OPTIONS, scrollCommunityVirtualizerElement, useDeferredVirtualizerScrollElement,
 } from "@/hooks/community/virtualizer-react-options"
 import { hasStatus } from "../social/status-presets"
 import { tid } from "@/lib/community/testids"
@@ -47,15 +57,8 @@ import type { MemberManageContext } from "@/components/community/members/member-
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 import type { ReadOnlyPostersConfig } from "@/hooks/community/use-channel-posters"
 import {
-  canManageServer,
-  canManageServerMember,
-  isPresenceOffline,
-  isPresenceOnline,
-  isServerOwner,
-  ROLES,
-  type ChannelBotDefaultPermission,
-  type ChannelPermission,
-  type CommunityRole as Role,
+  canManageServer, canManageServerMember, isPresenceOffline, isPresenceOnline, isServerOwner, ROLES,
+  type ChannelBotDefaultPermission, type ChannelPermission, type CommunityRole as Role,
 } from "@alook/shared"
 import { MemberIdentityRow } from "./member-identity-row"
 import { HiddenBotBadge, type HiddenBotScope } from "./hidden-bot-badge"
@@ -399,7 +402,7 @@ export function MemberList({
         open={!!kickTargetId}
         onOpenChange={(o) => { if (!o && !kicking) setKickTargetId(null) }}
         title={`Remove ${kickTarget?.name ?? "this member"} from this server?`}
-        description="They will be removed from this server but can rejoin with an invite."
+        description={community_members_remove_confirm_desc()}
         confirmLabel="Remove"
         loadingLabel="Removing…"
         loading={kicking}
@@ -458,7 +461,7 @@ export function MemberList({
                 <Search className="absolute left-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   className="h-9 pl-8"
-                  placeholder="Search members"
+                  placeholder={community_members_search_placeholder()}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                 />
@@ -473,7 +476,7 @@ export function MemberList({
                       size="icon"
                       type="button"
                       disabled={botPermissionsDisabled}
-                      aria-label="Bot permissions"
+                      aria-label={community_members_bot_permissions()}
                       data-testid={tid.memberListBotPermissionsTrigger}
                       data-bot-permission={botDefaultPermission}
                       className={cn(
@@ -500,13 +503,13 @@ export function MemberList({
                       >
                         {triggerIcon}
                       </DropdownMenuTrigger>
-                      <TooltipContent>Bot permissions</TooltipContent>
+                      <TooltipContent>{community_members_bot_permissions()}</TooltipContent>
                     </Tooltip>
                   )
                 })()}
                 <DropdownMenuContent align="end" className="w-72">
                   <DropdownMenuGroup>
-                    <DropdownMenuLabel>Bot permissions</DropdownMenuLabel>
+                    <DropdownMenuLabel>{community_members_bot_permissions()}</DropdownMenuLabel>
                     <DropdownMenuRadioGroup
                       value={botDefaultPermission}
                       onValueChange={(value) => {
@@ -557,7 +560,7 @@ export function MemberList({
               <TabsList
                 scrollable
                 size="sm"
-                aria-label="Channel posting access"
+                aria-label={community_members_channel_posting_aria()}
                 className="min-w-full"
               >
                 <TabsTrigger
@@ -565,7 +568,7 @@ export function MemberList({
                   data-testid={tid.memberListTabCanPost}
                   className="justify-center tabular-nums"
                 >
-                  <span>Can post</span>
+                  <span>{community_members_perm_can_post()}</span>
                   <TabsCount>{canPostMembers.length}</TabsCount>
                 </TabsTrigger>
                 <TabsTrigger
@@ -573,7 +576,7 @@ export function MemberList({
                   data-testid={tid.memberListTabReadOnly}
                   className="justify-center tabular-nums"
                 >
-                  <span>Read-only</span>
+                  <span>{community_members_perm_read_only()}</span>
                   <TabsCount>{readOnlyMembers.length}</TabsCount>
                 </TabsTrigger>
                 {showNoAccessTab && (
@@ -582,7 +585,7 @@ export function MemberList({
                     data-testid={tid.memberListTabNoAccess}
                     className="justify-center tabular-nums"
                   >
-                    <span>No access</span>
+                    <span>{community_members_perm_no_access()}</span>
                     <TabsCount>{noAccessMembers.length}</TabsCount>
                   </TabsTrigger>
                 )}
@@ -637,8 +640,13 @@ export function MemberList({
             {hasMore && (
               <div ref={sentinelRef} className="py-2">
                 {loadingMore && (
-                  <div role="status" aria-label="Loading more members" aria-busy="true" className="space-y-1">
-                    <span className="sr-only">Loading…</span>
+                  <div
+                    role="status"
+                    aria-label={community_members_loading_more_aria()}
+                    aria-busy="true"
+                    className="space-y-1"
+                  >
+                    <span className="sr-only">{download_state_loading()}</span>
                     {[0, 1].map((i) => (
                       <div key={i} aria-hidden="true" className="flex items-center gap-2.5 rounded-md px-1.5 py-1.5">
                         <Skeleton className="size-8 shrink-0 rounded-full" />
@@ -757,7 +765,7 @@ function MemberRow({
             disabled={posterPending}
           >
             <Lock className="size-4" />
-            Channel permission
+            {community_members_channel_permission()}
           </ContextMenuSubTrigger>
           <ContextMenuSubContent>
             <ContextMenuRadioGroup
@@ -774,21 +782,21 @@ function MemberRow({
                 data-testid={tid.memberPermissionOption(mem.userId, "write")}
                 closeOnClick
               >
-                Can write
+                {community_members_perm_can_write()}
               </ContextMenuRadioItem>
               <ContextMenuRadioItem
                 value="read"
                 data-testid={tid.memberPermissionOption(mem.userId, "read")}
                 closeOnClick
               >
-                Read-only
+                {community_members_perm_read_only()}
               </ContextMenuRadioItem>
               <ContextMenuRadioItem
                 value="none"
                 data-testid={tid.memberPermissionOption(mem.userId, "none")}
                 closeOnClick
               >
-                No access
+                {community_members_perm_no_access()}
               </ContextMenuRadioItem>
             </ContextMenuRadioGroup>
             {activeOverride !== undefined && readOnlyPosters?.onResetPermission && (
@@ -799,7 +807,7 @@ function MemberRow({
                   disabled={posterPending}
                   onClick={() => readOnlyPosters.onResetPermission?.(mem)}
                 >
-                  Reset to channel default
+                  {community_members_perm_reset_default()}
                 </ContextMenuItem>
               </>
             )}
@@ -825,12 +833,16 @@ function MemberRow({
         secondary={hasStatus(mem.statusEmoji, mem.statusText) ? `${mem.statusEmoji} ${mem.statusText}` : (mem.sub || undefined)}
       />
       {mem.isCreator && (
-        <Badge variant="secondary" className="h-4.5 px-1.5 py-0 text-muted-foreground">Owner</Badge>
+        <Badge variant="secondary" className="h-4.5 px-1.5 py-0 text-muted-foreground">
+          {community_members_owner_badge()}
+        </Badge>
       )}
       {isHiddenOwnBot ? (
         <HiddenBotBadge userId={mem.userId} scope={hiddenBotScope} />
       ) : mem.kind === "bot" ? (
-        <Badge variant="secondary" className="h-4.5 px-1.5 py-0 text-muted-foreground">Bot</Badge>
+        <Badge variant="secondary" className="h-4.5 px-1.5 py-0 text-muted-foreground">
+          {community_bots_privacy_bot_label()}
+        </Badge>
       ) : null}
     </button>
   )
@@ -863,11 +875,11 @@ function MemberRow({
           {posterToggleItem && (canLeave || canRemove) && <ContextMenuSeparator />}
           {canLeave ? (
             <ContextMenuItem onClick={() => onRequestManage("leave", mem)} className="text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive">
-              <LogOut className="size-4" /> Leave
+              <LogOut className="size-4" /> {community_members_leave()}
             </ContextMenuItem>
           ) : canRemove ? (
             <ContextMenuItem onClick={() => onRequestManage("remove", mem)} className="text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive">
-              <UserMinus className="size-4" /> Remove {mem.name}
+              <UserMinus className="size-4" /> {community_members_remove_member({ name: mem.name })}
             </ContextMenuItem>
           ) : null}
         </ContextMenuContent>
@@ -889,7 +901,7 @@ function MemberRow({
             <ContextMenuSub>
               <ContextMenuSubTrigger disabled={!onSetRole}>
                 <Shield className="size-4" />
-                Role
+                {community_members_role_menu()}
               </ContextMenuSubTrigger>
               <ContextMenuSubContent>
                 <ContextMenuRadioGroup
@@ -909,7 +921,7 @@ function MemberRow({
             </ContextMenuSub>
             <ContextMenuSeparator />
             <ContextMenuItem disabled={!onKick} onClick={() => onKick?.(mem)} className="text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive">
-              <UserMinus className="size-4" /> Remove {mem.name}
+              <UserMinus className="size-4" /> {community_members_remove_member({ name: mem.name })}
             </ContextMenuItem>
           </>
         )}

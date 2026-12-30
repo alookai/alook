@@ -1,6 +1,11 @@
 "use client"
 
 import { useRef, type ReactNode } from "react"
+import {
+  community_bots_local_triggers_delete_action,
+} from "#paraglide/messages/community_bots_local_triggers_delete_action"
+import { community_bots_pii_actions_tooltip } from "#paraglide/messages/community_bots_pii_actions_tooltip"
+import { community_bots_pii_execution_order_aria } from "#paraglide/messages/community_bots_pii_execution_order_aria"
 import type { PiiPlugin } from "@alook/shared"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { MoreHorizontal, Trash2 } from "@/components/icons/lucide"
@@ -75,7 +80,10 @@ export function BotPiiList({
         )
       ) : (
         <>
-          <ol className={cn(styles.surface, styles.list, "overflow-hidden rounded-xl")} aria-label="Filter execution order">
+          <ol
+            className={cn(styles.surface, styles.list, "overflow-hidden rounded-xl")}
+            aria-label={community_bots_pii_execution_order_aria()}
+          >
             {plugins.map((plugin, index) => {
               const isHighlighted = activeHighlightId === plugin.id
               return (
@@ -135,12 +143,19 @@ export function BotPiiList({
                           <DropdownMenuTrigger render={<TooltipTrigger render={triggerButton} />}>
                             <MoreHorizontal className="size-4" />
                           </DropdownMenuTrigger>
-                          <TooltipContent>Filter actions</TooltipContent>
+                          <TooltipContent>{community_bots_pii_actions_tooltip()}</TooltipContent>
                         </Tooltip>
                       )
                     })()}
                     <DropdownMenuContent align="end">
-                      <DropdownMenuItem variant="destructive" className="whitespace-nowrap" onClick={() => setDeletingId(plugin.id)}><Trash2 className="size-4" />Delete</DropdownMenuItem>
+                      <DropdownMenuItem
+                        variant="destructive"
+                        className="whitespace-nowrap"
+                        onClick={() => setDeletingId(plugin.id)}
+                      >
+                        <Trash2 className="size-4" />
+                        {community_bots_local_triggers_delete_action()}
+                      </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </div>

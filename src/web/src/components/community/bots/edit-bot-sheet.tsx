@@ -1,6 +1,23 @@
 "use client"
 
 import { createStore, useAtom, useCreateAtom } from "@tanstack/react-store";
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { community_bots_edit_description } from "#paraglide/messages/community_bots_edit_description"
+import {
+  community_bots_edit_offline_runtime_hint,
+} from "#paraglide/messages/community_bots_edit_offline_runtime_hint"
+import {
+  community_bots_edit_switch_runtime_confirm,
+} from "#paraglide/messages/community_bots_edit_switch_runtime_confirm"
+import {
+  community_bots_edit_switch_runtime_desc,
+} from "#paraglide/messages/community_bots_edit_switch_runtime_desc"
+import {
+  community_bots_edit_switch_runtime_title,
+} from "#paraglide/messages/community_bots_edit_switch_runtime_title"
+import {
+  community_bots_privacy_reconnect_machine,
+} from "#paraglide/messages/community_bots_privacy_reconnect_machine"
 import { useQueryClient } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
 import { isAbortError } from "@/lib/errors"
@@ -313,7 +330,7 @@ export function EditBotSheet({
         onOpenChange={handleOpenChange}
         dirty={dirty && !isSubmitting}
         title={`Edit ${bot?.name ?? "bot"}`}
-        description="Changes apply on the next reply."
+        description={community_bots_edit_description()}
         bodyClassName="flex flex-col gap-6"
         footer={(requestClose) => (
           <>
@@ -350,7 +367,9 @@ export function EditBotSheet({
               {machineOffline ? (
                 <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
                   <WifiOff aria-hidden="true" className="size-3.5 shrink-0" />
-                  <span className="min-w-0 flex-1">Machine offline — reconnect it to switch AI agent or model.</span>
+                  <span className="min-w-0 flex-1">
+                    {community_bots_edit_offline_runtime_hint()}
+                  </span>
                   <Button
                     type="button"
                     variant="outline"
@@ -358,7 +377,7 @@ export function EditBotSheet({
                     className="min-h-11 shrink-0 sm:min-h-7"
                     onClick={() => handleOpenMachines(selectedMachine?.id)}
                   >
-                    Reconnect machine
+                    {community_bots_privacy_reconnect_machine()}
                   </Button>
                 </div>
               ) : null}
@@ -392,13 +411,16 @@ export function EditBotSheet({
       <AlertDialog open={confirmProviderSwitch} onOpenChange={setConfirmProviderSwitch}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Switch AI agent and restart this bot?</AlertDialogTitle>
+            <AlertDialogTitle>{community_bots_edit_switch_runtime_title()}</AlertDialogTitle>
             <AlertDialogDescription>
-              Switching from {runtimeLabel(bot?.runtime ?? "")} to {runtimeLabel(runtime)} restarts this bot cleanly. Your chat history and saved memory stay safe.
+              {community_bots_edit_switch_runtime_desc({
+                from: runtimeLabel(bot?.runtime ?? ""),
+                to: runtimeLabel(runtime),
+              })}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{common_action_cancel()}</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
               onClick={() => {
@@ -406,7 +428,7 @@ export function EditBotSheet({
                 void performSubmit()
               }}
             >
-              Switch AI agent
+              {community_bots_edit_switch_runtime_confirm()}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

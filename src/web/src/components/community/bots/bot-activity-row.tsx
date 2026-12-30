@@ -1,6 +1,10 @@
 "use client"
 
 import type { ReactNode } from "react"
+import { community_bots_activity_details_title } from "#paraglide/messages/community_bots_activity_details_title"
+import { community_bots_activity_triggered_by } from "#paraglide/messages/community_bots_activity_triggered_by"
+import { community_bots_activity_truncated } from "#paraglide/messages/community_bots_activity_truncated"
+import { pricing_action_scheduled } from "#paraglide/messages/pricing_action_scheduled"
 import {
   BOT_WEBHOOK_PROVIDER_META,
   formatCanonicalMessageRef,
@@ -237,7 +241,7 @@ function RowBody({ event }: { event: AuditEvent }) {
       const detail = summary ? `Triggered by ${source} — ${summary}` : `Triggered by ${source}`
       return (
         <TruncatedAuditLog fullText={detail} data-testid="bot-activity-event-wake_trigger">
-          <span className="text-muted-foreground">Triggered by</span>{" "}
+          <span className="text-muted-foreground">{community_bots_activity_triggered_by()}</span>{" "}
           {showProvider ? (
             <>
               {providerLabel} <span className="text-muted-foreground/60">·</span> {triggerName}
@@ -264,7 +268,7 @@ function RowBody({ event }: { event: AuditEvent }) {
         : `Scheduled · ${title}`
       return (
         <TruncatedAuditLog fullText={detail} data-testid="bot-activity-event-wake_trigger">
-          <span className="text-muted-foreground">Scheduled</span>{" "}
+          <span className="text-muted-foreground">{pricing_action_scheduled()}</span>{" "}
           <span className="text-muted-foreground/60">·</span> {title}
           {channelLabel ? (
             <>
@@ -299,7 +303,11 @@ function RowBody({ event }: { event: AuditEvent }) {
     return (
       <div className="flex min-w-0 items-center gap-2" data-testid="bot-activity-event-text">
         <TruncatedAuditLog fullText={fullText}>{text || "Text unavailable"}</TruncatedAuditLog>
-        {truncated && <span className="shrink-0 text-2xs text-muted-foreground">Truncated</span>}
+        {truncated && (
+          <span className="shrink-0 text-2xs text-muted-foreground">
+            {community_bots_activity_truncated()}
+          </span>
+        )}
       </div>
     )
   }
@@ -343,7 +351,7 @@ function TruncatedAuditLog({
     <Dialog>
       <DialogTrigger render={trigger} />
       <DialogContent>
-        <DialogTitle className="pr-11">Activity details</DialogTitle>
+        <DialogTitle className="pr-11">{community_bots_activity_details_title()}</DialogTitle>
         <ScrollArea
           className="rounded-none"
           viewportProps={{ "data-testid": tid.botActivityDetail }}

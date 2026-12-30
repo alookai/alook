@@ -1,6 +1,6 @@
 import React from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createMatchMediaMock, fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { createMatchMediaMock, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { tid } from "@/lib/community/testids"
 import { ApiError } from "@/lib/errors"
@@ -53,6 +53,7 @@ const membershipsState = vi.hoisted(() => ({
   isFetching: false,
   error: undefined as unknown,
   useDefaultData: true,
+  customData: undefined as typeof defaultMembershipsData | undefined,
 }))
 vi.mock("@/hooks/community/use-bot-memberships", () => ({
   useBotMemberships: () => ({
@@ -62,14 +63,31 @@ vi.mock("@/hooks/community/use-bot-memberships", () => ({
     isError: membershipsState.isError,
     isFetching: membershipsState.isFetching,
     error: membershipsState.error,
-    data: membershipsState.useDefaultData ? defaultMembershipsData : undefined,
+    data: membershipsState.customData ?? (membershipsState.useDefaultData ? defaultMembershipsData : undefined),
     capture: () => () => {},
     leave: leaveMock,
     refetch: refetchMock,
   }),
 }))
 vi.mock("../shell/community-sheet", () => ({
-  CommunitySheet: ({ children, description }: React.PropsWithChildren<{ description: React.ReactNode }>) => <div>{description}{children}</div>,
+  CommunitySheet: ({
+    children,
+    description,
+    onOpenChange,
+  }: React.PropsWithChildren<{
+    description: React.ReactNode
+    onOpenChange?: (open: boolean) => void
+  }>) => (
+    <div>
+      {onOpenChange && (
+        <button type="button" onClick={() => onOpenChange(false)}>
+          Close
+        </button>
+      )}
+      {description}
+      {children}
+    </div>
+  ),
 }))
 vi.mock("@/components/avatar", () => ({
   AgentAvatar: ({ name, avatarUrl, seed, size }: { name: string; avatarUrl: string; seed: string; size: number }) => <span data-avatar-name={name} data-avatar-url={avatarUrl} data-avatar-seed={seed} data-avatar-size={size} />,
@@ -180,5 +198,34 @@ describe("bot membership owner restrictions", () => {
     expect(view.getByRole("alert")).toHaveTextContent("Couldn't refresh servers and channels.")
     fireEvent.click(view.getByRole("button", { name: "Retry" }))
     expect(refetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it("renders empty-channel server fallback and forwards sheet close", () => {
+    const onOpenChange = vi.fn()
+    membershipsState.customData = {
+      servers: [
+        {
+          id: "empty-srv",
+          name: "Empty Server",
+          handle: "Empty#1234",
+          icon: null,
+          canLeave: true,
+          channels: [],
+        },
+      ],
+      groupDms: [],
+    }
+    try {
+      const view = render(
+        <TooltipProvider delay={0}>
+          <BotMembershipsSheet bot={{ id: "bot", name: "Bot" }} open onOpenChange={onOpenChange} />
+        </TooltipProvider>,
+      )
+      expect(view.getByText("No channels available")).toBeTruthy()
+      fireEvent.click(screen.getByRole("button", { name: "Close" }))
+      expect(onOpenChange).toHaveBeenCalledWith(false)
+    } finally {
+      membershipsState.customData = undefined
+    }
   })
 })

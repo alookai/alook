@@ -1,3 +1,5 @@
+import { community_bots_list_actions_tooltip } from "#paraglide/messages/community_bots_list_actions_tooltip"
+import { community_bots_list_restart_all } from "#paraglide/messages/community_bots_list_restart_all"
 import { Network, Activity, ChevronDown, Link2, Monitor, MoreVertical, RotateCcw } from "@/components/icons/lucide";
 import { isPresenceOnline } from "@alook/shared"
 import { animateExpandReveal } from "@/hooks/use-surface-continuity-motion"
@@ -34,7 +36,7 @@ function BotActionsMenuTrigger() {
           />
         }
       />
-      <TooltipContent>Bot actions</TooltipContent>
+      <TooltipContent>{community_bots_list_actions_tooltip()}</TooltipContent>
     </Tooltip>
   )
 }
@@ -101,7 +103,7 @@ export function renderBotMachineGroup(
             onClick={() => controller.setConfirmResetMachine(machineId)}
           >
             <RotateCcw className="size-3.5" />
-            Restart all
+            {community_bots_list_restart_all()}
           </Button>
         </div>
         <div className="pl-5">

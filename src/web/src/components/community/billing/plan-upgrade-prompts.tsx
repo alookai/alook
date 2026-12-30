@@ -1,6 +1,10 @@
 "use client"
 
 import type { BillingOffer } from "@alook/shared"
+import { community_billing_upgrade_got_it } from "#paraglide/messages/community_billing_upgrade_got_it"
+import { community_billing_upgrade_not_now } from "#paraglide/messages/community_billing_upgrade_not_now"
+import { community_billing_upgrade_plan } from "#paraglide/messages/community_billing_upgrade_plan"
+import { community_billing_upgrade_view_plan } from "#paraglide/messages/community_billing_upgrade_view_plan"
 import { ArrowRight } from "@/components/icons/lucide"
 import { PlanBotDots } from "@/components/pricing/plan-bot-dots"
 import { Button } from "@/components/ui/button"
@@ -105,13 +109,13 @@ export function CapacityLimitFooterActions({ upgradeable, onClose, onViewPlan }:
   const openPlans = () => { onClose(); onViewPlan() }
   return upgradeable ? (
     <>
-      <Button variant="outline" onClick={onClose}>Not now</Button>
-      <Button onClick={openPlans}>Upgrade plan</Button>
+      <Button variant="outline" onClick={onClose}>{community_billing_upgrade_not_now()}</Button>
+      <Button onClick={openPlans}>{community_billing_upgrade_plan()}</Button>
     </>
   ) : (
     <>
-      <Button variant="outline" onClick={openPlans}>View plan</Button>
-      <Button onClick={onClose}>Got it</Button>
+      <Button variant="outline" onClick={openPlans}>{community_billing_upgrade_view_plan()}</Button>
+      <Button onClick={onClose}>{community_billing_upgrade_got_it()}</Button>
     </>
   )
 }
@@ -146,7 +150,7 @@ export function CapacityUpgradeStrip({ kind, summary, offers, onUpgrade, testId 
             onUpgrade()
           }}
         >
-          Upgrade plan
+          {community_billing_upgrade_plan()}
           <ArrowRight className="size-3.5" aria-hidden="true" />
         </Button>
       </div>

@@ -1,6 +1,13 @@
 "use client"
 
 import type { MachineSummary } from "@/hooks/community/use-machines"
+import { community_bots_machine_all_offline_hint } from "#paraglide/messages/community_bots_machine_all_offline_hint"
+import { community_bots_machine_empty_hint } from "#paraglide/messages/community_bots_machine_empty_hint"
+import { community_bots_machine_label } from "#paraglide/messages/community_bots_machine_label"
+import {
+  community_shell_rail_offline_machines_open,
+} from "#paraglide/messages/community_shell_rail_offline_machines_open"
+import { home_preview_connect_machine } from "#paraglide/messages/home_preview_connect_machine"
 import { isPresenceOnline } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
@@ -19,14 +26,14 @@ export function BotMachineField({ machines, machineId, onChange, onOpenMachines,
 }) {
   return (
           <div className="flex flex-col gap-2">
-            <Label className="text-xs text-muted-foreground">Machine</Label>
+            <Label className="text-xs text-muted-foreground">{community_bots_machine_label()}</Label>
             {machines.length === 0 ? (
               <div
                 data-slot="bot-machine-empty"
                 className="flex flex-col items-start gap-2.5 rounded-lg bg-muted/35 p-3"
               >
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  No connected machines yet. Connect a machine to host this bot.
+                  {community_bots_machine_empty_hint()}
                 </p>
                 {onOpenMachines ? (
                   <Button
@@ -36,7 +43,7 @@ export function BotMachineField({ machines, machineId, onChange, onOpenMachines,
                     className="min-h-11 sm:min-h-8"
                     onClick={onOpenMachines}
                   >
-                    Connect a machine
+                    {home_preview_connect_machine()}
                   </Button>
                 ) : null}
               </div>
@@ -46,7 +53,7 @@ export function BotMachineField({ machines, machineId, onChange, onOpenMachines,
                 name={radioName}
                 onValueChange={(value) => onChange(value as string)}
                 className="flex flex-col gap-2"
-                aria-label="Machine"
+                aria-label={community_bots_machine_label()}
                 data-testid="bot-machine-picker"
               >
                 {machines.map((m) => {
@@ -93,7 +100,7 @@ export function BotMachineField({ machines, machineId, onChange, onOpenMachines,
                 className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/35 p-3"
               >
                 <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">
-                  All machines are offline. Reconnect one on Machines to create a bot.
+                  {community_bots_machine_all_offline_hint()}
                 </p>
                 {onOpenMachines ? (
                   <Button
@@ -103,7 +110,7 @@ export function BotMachineField({ machines, machineId, onChange, onOpenMachines,
                     className="min-h-11 shrink-0 sm:min-h-8"
                     onClick={onOpenMachines}
                   >
-                    Open Machines
+                    {community_shell_rail_offline_machines_open()}
                   </Button>
                 ) : null}
               </div>

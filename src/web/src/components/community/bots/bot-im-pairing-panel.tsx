@@ -1,6 +1,8 @@
 "use client"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
+import { community_bots_im_pairing_verified_desc } from "#paraglide/messages/community_bots_im_pairing_verified_desc"
+import { community_bots_im_pairing_verified_title } from "#paraglide/messages/community_bots_im_pairing_verified_title"
 import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookSummary } from "@alook/shared"
 import { CircleCheck } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
@@ -47,9 +49,11 @@ export function ImPairingSection({
       >
         <CircleCheck className="mt-0.5 size-4 shrink-0 text-status-online" aria-hidden />
         <div className="min-w-0 flex-1 space-y-0.5">
-          <p className="text-sm font-medium text-foreground">Account verified</p>
+          <p className="text-sm font-medium text-foreground">
+            {community_bots_im_pairing_verified_title()}
+          </p>
           <p className="text-xs leading-5 text-muted-foreground">
-            You can chat with {botName} in {meta.label} right away.
+            {community_bots_im_pairing_verified_desc({ botName, platform: meta.label })}
           </p>
         </div>
       </div>

@@ -1,7 +1,12 @@
 "use client"
 
 import { memo, useCallback, useContext, useMemo, useRef, useState } from "react"
-import * as messages from "#paraglide/messages"
+import {
+  community_bots_tasks_detail_progress_aria,
+} from "#paraglide/messages/community_bots_tasks_detail_progress_aria"
+import {
+  community_bots_tasks_reply_unavailable,
+} from "#paraglide/messages/community_bots_tasks_reply_unavailable"
 import { messagePreviewText, type CommunityChannelResource, type MentionType } from "@alook/shared"
 import { LoaderCircle } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/community-avatar"
@@ -647,7 +652,7 @@ export function TaskDetailView({
         <ScrollAreaViewport
           ref={viewportRef}
           onScroll={handleViewportScroll}
-          aria-label="Task conversation and progress"
+          aria-label={community_bots_tasks_detail_progress_aria()}
           className="h-full w-full overflow-x-hidden overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4"
         >
           <MessageOverlayHostProvider>
@@ -758,7 +763,7 @@ export function TaskDetailView({
           data-slot="task-detail-reply-disabled"
           className="shrink-0 px-4 py-2.5 text-center text-xs text-muted-foreground"
         >
-          {messages.community_bots_tasks_reply_unavailable()}
+          {community_bots_tasks_reply_unavailable()}
         </p>
       ) : null}
     </div>

@@ -2,6 +2,19 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useLayoutEffect } from "react"
+import {
+  community_bots_memberships_empty_channels,
+} from "#paraglide/messages/community_bots_memberships_empty_channels"
+import { community_bots_memberships_group_chats } from "#paraglide/messages/community_bots_memberships_group_chats"
+import { community_bots_memberships_load_error } from "#paraglide/messages/community_bots_memberships_load_error"
+import { community_bots_memberships_loading_aria } from "#paraglide/messages/community_bots_memberships_loading_aria"
+import {
+  community_bots_memberships_private_channel_aria,
+} from "#paraglide/messages/community_bots_memberships_private_channel_aria"
+import {
+  community_bots_memberships_refresh_error,
+} from "#paraglide/messages/community_bots_memberships_refresh_error"
+import { community_bots_memberships_title } from "#paraglide/messages/community_bots_memberships_title"
 import { LogOut, MessageSquareLock, Network, Users } from "@/components/icons/lucide";
 import { AgentAvatar } from "@/components/avatar"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -41,18 +54,54 @@ export function BotMembershipsSheet({ bot, open, onOpenChange }: {
   const groupDms = memberships.data?.groupDms ?? []
   const servers = memberships.data?.servers ?? []
   return <>
-    <CommunitySheet open={open} onOpenChange={(next) => { if (!next) setTarget(null); onOpenChange(next) }} title="Servers & channels" description={<span className="flex min-w-0 items-center gap-2"><AgentAvatar name={bot.name} avatarUrl={bot.image} seed={bot.id} size={24} /><span className="min-w-0 truncate" title={bot.name}>{bot.name}</span></span>} contentTestId={tid.botMembershipsSheet} bodyClassName="flex flex-col">
+    <CommunitySheet
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setTarget(null)
+        onOpenChange(next)
+      }}
+      title={community_bots_memberships_title()}
+      description={(
+        <span className="flex min-w-0 items-center gap-2">
+          <AgentAvatar name={bot.name} avatarUrl={bot.image} seed={bot.id} size={24} />
+          <span className="min-w-0 truncate" title={bot.name}>{bot.name}</span>
+        </span>
+      )}
+      contentTestId={tid.botMembershipsSheet}
+      bodyClassName="flex flex-col"
+    >
       {memberships.isError && memberships.data && (
         <ConversationResolutionErrorFrame
-          as="div" title="Couldn't refresh servers and channels." source="bot_memberships_refresh"
-          error={memberships.error} retrying={memberships.isFetching} onRetry={() => { void memberships.refetch() }}
+          as="div"
+          title={community_bots_memberships_refresh_error()}
+          source="bot_memberships_refresh"
+          error={memberships.error}
+          retrying={memberships.isFetching}
+          onRetry={() => { void memberships.refetch() }}
         />
       )}
-      {memberships.isPending && !memberships.data ? <div className="space-y-6" aria-label="Loading servers and channels" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="space-y-3"><Skeleton className="h-4 w-36" /><Skeleton className="ml-6 h-9 w-3/4" /><Skeleton className="ml-6 h-9 w-2/3" /></div>)}</div>
-        : memberships.isError && !memberships.data ? (
+      {memberships.isPending && !memberships.data ? (
+        <div
+          className="space-y-6"
+          aria-label={community_bots_memberships_loading_aria()}
+          aria-busy="true"
+        >
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="space-y-3">
+              <Skeleton className="h-4 w-36" />
+              <Skeleton className="ml-6 h-9 w-3/4" />
+              <Skeleton className="ml-6 h-9 w-2/3" />
+            </div>
+          ))}
+        </div>
+      ) : memberships.isError && !memberships.data ? (
           <ConversationResolutionErrorFrame
-            as="div" title="Couldn't load servers and channels." source="bot_memberships"
-            error={memberships.error} retrying={memberships.isFetching} onRetry={() => { void memberships.refetch() }}
+            as="div"
+            title={community_bots_memberships_load_error()}
+            source="bot_memberships"
+            error={memberships.error}
+            retrying={memberships.isFetching}
+            onRetry={() => { void memberships.refetch() }}
           />
         )
         : servers.length === 0 && groupDms.length === 0 ? <EmptyState icon={Network} label={`${bot.name} hasn't joined any servers or group chats.`} />
@@ -63,17 +112,35 @@ export function BotMembershipsSheet({ bot, open, onOpenChange }: {
               <h3 className="min-w-0 flex-1 truncate text-sm font-medium" title={server.name}>{server.name}</h3>
               <IconButton variant="ghost" size="icon" className="size-11 shrink-0 text-muted-foreground hover:text-destructive" disabled={!memberships.confirmed || memberships.pending || !server.canLeave} tooltipWhenDisabled aria-label={`Leave ${server.name}`} tooltip={!memberships.confirmed ? "Refresh to confirm membership" : server.canLeave ? "Leave server" : "The server owner cannot leave"} data-testid={tid.botMembershipsLeave(server.id)} onClick={() => select({ kind: "server", id: server.id, ref: server.handle, name: server.name })}><LogOut className="size-4" aria-hidden="true" /></IconButton>
             </div>
-            {server.channels.length === 0 ? <p className="py-3 pl-6 text-sm text-muted-foreground">No channels available</p> : server.channels.map((channel) => <div key={channel.id} data-testid={tid.botMembershipsChannel(channel.id)} className="flex min-h-11 items-center gap-2 rounded-md">
-              <span className="flex w-4 shrink-0 justify-center">{channel.visibility === "private" && <MessageSquareLock className="size-3 translate-x-2 text-muted-foreground" aria-label="Private channel" />}</span>
+            {server.channels.length === 0 ? (
+              <p className="py-3 pl-6 text-sm text-muted-foreground">
+                {community_bots_memberships_empty_channels()}
+              </p>
+            ) : server.channels.map((channel) => (
+              <div
+                key={channel.id}
+                data-testid={tid.botMembershipsChannel(channel.id)}
+                className="flex min-h-11 items-center gap-2 rounded-md"
+              >
+                <span className="flex w-4 shrink-0 justify-center">
+                  {channel.visibility === "private" && (
+                    <MessageSquareLock
+                      className="size-3 translate-x-2 text-muted-foreground"
+                      aria-label={community_bots_memberships_private_channel_aria()}
+                    />
+                  )}
+                </span>
               <EntityIcon kind={channel.type} className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate text-sm" title={channel.name}>{channel.name}</span>
               <IconButton variant="ghost" size="icon" className="size-11 shrink-0 text-muted-foreground hover:text-destructive" disabled={!memberships.confirmed || memberships.pending || (channel.visibility === "private" ? !channel.canLeave : !server.canLeave)} tooltipWhenDisabled aria-label={`Leave ${channel.name}`} tooltip={!memberships.confirmed ? "Refresh to confirm membership" : !channel.canLeave && !server.canLeave ? "The server owner cannot leave" : "Leave channel"} data-testid={tid.botMembershipsLeave(channel.id)} onClick={() => select(channel.visibility === "private" ? { kind: "channel", id: channel.id, ref: channel.id, resourceId: channel.channelId, name: channel.name, serverName: server.name } : { kind: "server", id: server.id, ref: server.handle, name: server.name, publicChannelName: channel.name })}><LogOut className="size-4" aria-hidden="true" /></IconButton>
-            </div>)}
+            </div>))}
           </section>)}
           {groupDms.length > 0 && <section data-testid={tid.botMembershipsGroupDms}>
             <div className="flex min-h-11 items-center gap-2">
               <Users className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <h3 className="min-w-0 flex-1 truncate text-sm font-medium">Group chats</h3>
+              <h3 className="min-w-0 flex-1 truncate text-sm font-medium">
+                {community_bots_memberships_group_chats()}
+              </h3>
             </div>
             {groupDms.map((group) => <div key={group.id} data-testid={tid.botMembershipsChannel(group.id)} className="flex min-h-11 items-center gap-2 rounded-md">
               <span className="flex w-4 shrink-0 justify-center" />
