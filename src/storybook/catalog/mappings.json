@@ -7975,6 +7975,24 @@
     ],
     "reason": "Mounted inside UserSettings Advanced sub-tabs on macOS Desktop; native OS System Settings deep-links and TCC status checks require desktop runtime evidence."
   },
+  "src/web/src/components/community/settings/desktop-startup-settings.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-desktop-startup-settings--default-off-light",
+        "region": "UserSettings > Advanced > Startup default off launch-at-login toggle (Light)"
+      },
+      {
+        "story": "web-business-desktop-startup-settings--macos-approval-required-dark",
+        "region": "UserSettings > Advanced > Startup macOS approval required state with Open Settings action (Dark)"
+      },
+      {
+        "story": "web-business-desktop-startup-settings--os-disabled-dark",
+        "region": "UserSettings > Advanced > Startup OS-disabled state without dead settings link (Dark)"
+      }
+    ],
+    "reason": "Mounted inside UserSettings Advanced sub-tabs on Desktop; native OS login-item registration and System Settings deep-links require desktop runtime evidence."
+  },
   "src/web/src/components/ui/step-number.tsx": {
     "kind": "direct",
     "examples": [
