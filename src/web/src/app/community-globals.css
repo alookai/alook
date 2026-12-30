@@ -622,6 +622,12 @@ html[data-alook-desktop-tab-chrome="active"][data-alook-desktop-chrome-surface="
   overflow: hidden;
 }
 
+:where([data-slot="dialog-content"][data-alook="bleed-dialog"]) {
+  --dialog-bleed-inset: 0px;
+  padding: 0;
+  gap: 0;
+}
+
 :where([data-slot="dialog-content"][data-alook="settings-dialog"]),
 :where([data-alook="settings-shell"]) {
   background-color: var(--settings-frame, var(--sidebar));

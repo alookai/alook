@@ -16,6 +16,8 @@ export const ALOOK_THEME_ANCHORS = {
   "settings-nav": "Navigation rail (vertical on desktop, tab bar on mobile) inside SettingsShell.",
   "settings-content": "Inset scrollable content pane inside SettingsShell.",
   "stage-dialog": "Full-bleed stage dialog owning its own internal layout (share export, etc.).",
+  "bleed-dialog":
+    "Organic sticker dialog with full-bleed inner surface masked to the inner paper face.",
   "schedule-workspace": "Schedule calendar/agenda workspace inside /c.",
   "artifact-sheet": "Alook Page / Open Artifact viewer sheet.",
   "profile-card": "User or bot profile card surface.",
@@ -34,6 +36,7 @@ export const ALOOK_PUBLIC_SLOTS = [
   "checkbox",
   "dialog-content",
   "dialog-overlay",
+  "dialog-surface",
   "dropdown-menu-content",
   "dropdown-menu-item",
   "field",

@@ -61,6 +61,7 @@ function DialogContent({
   children,
   showCloseButton = true,
   disableContentAnimation = false,
+  fullBleed = false,
   onClick,
   onContextMenu,
   onPointerCancel,
@@ -80,6 +81,7 @@ function DialogContent({
   overlayClassName?: string
   overlayStyle?: React.CSSProperties
   disableContentAnimation?: boolean
+  fullBleed?: boolean
 }) {
   const hoverCapable = useHoverCapable()
   const popupRef = React.useRef<HTMLDivElement>(null)
@@ -88,7 +90,10 @@ function DialogContent({
   const closeButton = showCloseButton ? (
     <Button
       variant="ghost"
-      className="absolute top-2.5 right-2.5 sm:top-2 sm:right-2"
+      className={cn(
+        "absolute top-2.5 right-2.5 sm:top-2 sm:right-2",
+        fullBleed && "z-10",
+      )}
       size="icon-sm"
     />
   ) : null
@@ -99,9 +104,11 @@ function DialogContent({
       <SwipeViewport className="app-safe-viewport app-safe-overlay-viewport app-safe-portal-viewport fixed z-50">
       <SwipePopup
         data-slot="dialog-content"
+        data-alook={fullBleed ? "bleed-dialog" : undefined}
         data-alook-dialog-motion={disableContentAnimation ? undefined : ""}
         className={cn(
-          "app-safe-popup scrollbar-none fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 outline-none sm:max-w-sm",
+          "app-safe-popup scrollbar-none fixed top-1/2 left-1/2 z-50 w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-popover text-sm text-popover-foreground ring-1 ring-foreground/10 outline-none sm:max-w-sm",
+          fullBleed ? "flex flex-col gap-0 p-0" : "grid gap-4 p-4",
           className
         )}
         {...props}
@@ -119,7 +126,16 @@ function DialogContent({
         onTouchMove={onTouchMove}
         onTouchStart={onTouchStart}
       >
-        {children}
+        {fullBleed ? (
+          <div
+            data-slot="dialog-surface"
+            className="alook-rounded-inherit flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          >
+            {children}
+          </div>
+        ) : (
+          children
+        )}
         {closeButton && (
           hoverCapable ? (
             <Tooltip>

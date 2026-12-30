@@ -16487,6 +16487,30 @@
       "source": "src/storybook/stories/foundations/dialog.stories.tsx"
     },
     {
+      "id": "web-foundations-dialog--full-bleed-hero",
+      "title": "Web/Foundations/Dialog",
+      "name": "Full Bleed Hero",
+      "source": "src/storybook/stories/foundations/dialog.stories.tsx"
+    },
+    {
+      "id": "web-foundations-dialog--full-bleed-hero-dark",
+      "title": "Web/Foundations/Dialog",
+      "name": "Full Bleed Hero Dark",
+      "source": "src/storybook/stories/foundations/dialog.stories.tsx"
+    },
+    {
+      "id": "web-foundations-dialog--full-bleed-hero-clean",
+      "title": "Web/Foundations/Dialog",
+      "name": "Full Bleed Hero Clean",
+      "source": "src/storybook/stories/foundations/dialog.stories.tsx"
+    },
+    {
+      "id": "web-foundations-dialog--full-bleed-hero-clean-dark",
+      "title": "Web/Foundations/Dialog",
+      "name": "Full Bleed Hero Clean Dark",
+      "source": "src/storybook/stories/foundations/dialog.stories.tsx"
+    },
+    {
       "id": "web-foundations-form-fields--profile",
       "title": "Web/Foundations/Form fields",
       "name": "Profile",
