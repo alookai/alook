@@ -13,6 +13,8 @@ export type LocalBridgeStatus = {
   installSource?: string | null
 }
 
+export type LocalBridgeRefreshError = "ipc_error"
+
 export type LocalBridgeReprobeResult = {
   ok: boolean
   healthyCount: number
@@ -52,6 +54,7 @@ let cached: CachedStatus | null = null
 let statusSnapshot: LocalBridgeStatus = UNAVAILABLE_STATUS
 let inFlight: Promise<LocalBridgeStatus> | null = null
 let outdatedBinary = false
+let lastRefreshError: LocalBridgeRefreshError | null = null
 let reprobeUnsupported = false
 let accountSyncOutdated = false
 let lastSyncedAccount: SyncedDesktopAccountSnapshot | null = null
@@ -146,6 +149,7 @@ export async function refreshLocalBridgeStatus(): Promise<LocalBridgeStatus> {
         ? result.installSource.trim()
         : undefined
       const available = result?.available === true && machineId !== null
+      lastRefreshError = null
       return commitCachedStatus({
         available,
         machineId: available ? machineId : null,
@@ -157,6 +161,9 @@ export async function refreshLocalBridgeStatus(): Promise<LocalBridgeStatus> {
     } catch (error) {
       if (isOutdatedNativeError(error)) {
         outdatedBinary = true
+        lastRefreshError = null
+      } else {
+        lastRefreshError = "ipc_error"
       }
       return commitCachedStatus({ available: false, machineId: null, checkedAt: Date.now() })
     } finally {
@@ -183,7 +190,17 @@ export async function ensureLocalBridgeStatus(): Promise<LocalBridgeStatus> {
   return refreshLocalBridgeStatus()
 }
 
+export function getLastLocalBridgeRefreshError(): LocalBridgeRefreshError | null {
+  if (!isDesktopBridgeRuntime() || outdatedBinary) return null
+  return lastRefreshError
+}
+
+export function isLocalBridgeOutdated(): boolean {
+  return outdatedBinary
+}
+
 export function markLocalBridgeUnavailable(): void {
+  lastRefreshError = null
   commitCachedStatus({ available: false, machineId: null, checkedAt: 0 })
 }
 
@@ -323,6 +340,7 @@ export function resetDesktopLocalBridgeForTest(): void {
   statusSnapshot = UNAVAILABLE_STATUS
   inFlight = null
   outdatedBinary = false
+  lastRefreshError = null
   reprobeUnsupported = false
   accountSyncOutdated = false
   lastSyncedAccount = null

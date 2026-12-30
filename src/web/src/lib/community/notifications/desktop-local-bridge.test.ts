@@ -25,8 +25,10 @@ import { apiFetch } from "@/lib/api/client"
 import {
   ensureLocalBridgeStatus,
   getCachedLocalBridgeStatus,
+  getLastLocalBridgeRefreshError,
   getLocalBridgeHeader,
   getSyncedDesktopAccountSnapshot,
+  isLocalBridgeOutdated,
   isLocalBridgeReprobeUnsupported,
   markLocalBridgeUnavailable,
   pushLocalWakesBestEffort,
@@ -391,5 +393,41 @@ describe("desktop-local-bridge", () => {
       unsupported: true,
     })
     expect(isLocalBridgeReprobeUnsupported()).toBe(true)
+  })
+
+  it(
+    "Desktop: tracks lastRefreshError and isLocalBridgeOutdated without mutating LocalBridgeStatus",
+    async () => {
+    expect(getLastLocalBridgeRefreshError()).toBeNull()
+    expect(isLocalBridgeOutdated()).toBe(false)
+
+    runtime.tauri = true
+    runtime.desktop = true
+
+    // Non-outdated IPC throw records ipc_error while keeping LocalBridgeStatus exact.
+    runtime.tauriInvoke.mockRejectedValueOnce(new Error("ipc transport failed"))
+    expect(await refreshLocalBridgeStatus()).toEqual({ available: false, machineId: null })
+    expect(getLastLocalBridgeRefreshError()).toBe("ipc_error")
+    expect(isLocalBridgeOutdated()).toBe(false)
+
+    // Account switch (via markLocalBridgeUnavailable) clears stale ipc_error.
+    runtime.tauriInvoke.mockResolvedValueOnce(5)
+    await syncDesktopActiveAccount("u_bob")
+    expect(getLastLocalBridgeRefreshError()).toBeNull()
+
+    // Another IPC throw followed by a clean unavailable response clears ipc_error.
+    runtime.tauriInvoke.mockRejectedValueOnce(new Error("ipc timeout"))
+    expect(await refreshLocalBridgeStatus()).toEqual({ available: false, machineId: null })
+    expect(getLastLocalBridgeRefreshError()).toBe("ipc_error")
+
+    runtime.tauriInvoke.mockResolvedValueOnce({ available: false, machineId: null })
+    expect(await refreshLocalBridgeStatus()).toEqual({ available: false, machineId: null })
+    expect(getLastLocalBridgeRefreshError()).toBeNull()
+
+    // Outdated native command error latches isLocalBridgeOutdated and clears lastRefreshError.
+    runtime.tauriInvoke.mockRejectedValueOnce(new Error("Command daemon_local_bridge_status not found"))
+    expect(await refreshLocalBridgeStatus()).toEqual({ available: false, machineId: null })
+    expect(isLocalBridgeOutdated()).toBe(true)
+    expect(getLastLocalBridgeRefreshError()).toBeNull()
   })
 })
