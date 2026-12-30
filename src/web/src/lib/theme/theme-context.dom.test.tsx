@@ -65,7 +65,7 @@ afterEach(() => {
 
 describe("ThemePackProvider", () => {
   it("applies default theme pack metadata and ignores stale personal localStorage server themes on /c routes", () => {
-    localStorage.setItem(LEGACY_THEME_PACK_STORAGE_KEY, "shipmas")
+    localStorage.setItem(LEGACY_THEME_PACK_STORAGE_KEY, "festive-lights")
     const events: Event[] = []
     const onPackChange = (event: Event) => events.push(event)
     window.addEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
@@ -215,7 +215,7 @@ describe("ThemePackProvider", () => {
     document.documentElement.style.removeProperty("--app-startup-background")
     document.documentElement.style.backgroundColor = ""
     document.documentElement.style.colorScheme = ""
-    localStorage.setItem(LEGACY_THEME_PACK_STORAGE_KEY, "shipmas")
+    localStorage.setItem(LEGACY_THEME_PACK_STORAGE_KEY, "festive-lights")
     localStorage.setItem("theme", "dark")
     try {
       new Function(themePackBootstrapScript)()

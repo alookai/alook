@@ -3,19 +3,20 @@
 import { useSyncExternalStore } from "react"
 import { subscribeThemeInteraction } from "../pack-registry-runtime"
 
-export type ShipmasLightMode = "twinkle" | "chase" | "steady"
+export type FestiveLightsLightMode = "twinkle" | "chase" | "steady"
 
-export interface ShipmasInteractiveState {
-  readonly lightMode: ShipmasLightMode
+export interface FestiveLightsInteractiveState {
+  readonly lightMode: FestiveLightsLightMode
   readonly snowBurstId: number
   readonly snowActive: boolean
 }
 
-const LIGHT_MODE_ORDER: readonly ShipmasLightMode[] = ["twinkle", "chase", "steady"]
+const LIGHT_MODE_ORDER: readonly FestiveLightsLightMode[] = ["twinkle", "chase", "steady"]
 const SNOW_DURATION_MS = 4600
-const FESTIVE_TRIGGER_PATTERN = /🎄|🎅|❄️|☃️|⛄|🎁|shipmas|merry\s*christmas|ho\s*ho\s*ho|let\s*it\s*snow/i
+const FESTIVE_TRIGGER_PATTERN =
+  /🎄|🎅|❄️|☃️|⛄|🎁|merry\s*christmas|happy\s*holidays|ho\s*ho\s*ho|let\s*it\s*snow/i
 
-let state: ShipmasInteractiveState = {
+let state: FestiveLightsInteractiveState = {
   lightMode: "twinkle",
   snowBurstId: 0,
   snowActive: false,
@@ -30,26 +31,26 @@ function emit() {
   }
 }
 
-function getShipmasInteractiveState(): ShipmasInteractiveState {
+function getFestiveLightsInteractiveState(): FestiveLightsInteractiveState {
   return state
 }
 
-function subscribeShipmasInteractiveState(listener: () => void): () => void {
+function subscribeFestiveLightsInteractiveState(listener: () => void): () => void {
   listeners.add(listener)
   return () => {
     listeners.delete(listener)
   }
 }
 
-export function useShipmasInteractiveState(): ShipmasInteractiveState {
+export function useFestiveLightsInteractiveState(): FestiveLightsInteractiveState {
   return useSyncExternalStore(
-    subscribeShipmasInteractiveState,
-    getShipmasInteractiveState,
-    getShipmasInteractiveState,
+    subscribeFestiveLightsInteractiveState,
+    getFestiveLightsInteractiveState,
+    getFestiveLightsInteractiveState,
   )
 }
 
-export function cycleShipmasLightMode(): void {
+export function cycleFestiveLightsMode(): void {
   const index = LIGHT_MODE_ORDER.indexOf(state.lightMode)
   const nextMode = LIGHT_MODE_ORDER[(index + 1) % LIGHT_MODE_ORDER.length] ?? "twinkle"
   state = {
@@ -59,7 +60,7 @@ export function cycleShipmasLightMode(): void {
   emit()
 }
 
-export function triggerShipmasSnowBurst(): void {
+export function triggerFestiveLightsSnowBurst(): void {
   if (snowTimer) {
     clearTimeout(snowTimer)
     snowTimer = null
@@ -82,6 +83,6 @@ export function triggerShipmasSnowBurst(): void {
 
 subscribeThemeInteraction((event) => {
   if (event.type === "message_sent" && FESTIVE_TRIGGER_PATTERN.test(event.text)) {
-    triggerShipmasSnowBurst()
+    triggerFestiveLightsSnowBurst()
   }
 })

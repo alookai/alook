@@ -206,15 +206,23 @@ export const alookConfig = defineUiPerfCheckConfig({
       'src/web/src/app/pricing/pricing.module.css::.ticketStubWrap::filter',
       'src/web/src/components/brand/blog-reading.css:::scope > h2 > a::before::box-shadow',
       'src/web/src/components/brand/paper-sticker.module.css::.sticker::filter',
-      'src/web/src/components/brand/shipmas.module.css::.easterEggIconBtn::box-shadow',
-      'src/web/src/components/brand/shipmas.module.css::.theme [data-channel-tree-row]::box-shadow',
-      'src/web/src/components/brand/shipmas.module.css::.theme [data-message-reaction]::box-shadow',
-      'src/web/src/components/brand/shipmas.module.css::.theme [data-slot="button"][data-variant="default"]:not([data-composer-send-size])::box-shadow,filter',
-      'src/web/src/components/brand/shipmas.module.css::.theme [data-slot="button"][data-variant="outline"], .theme [data-slot="button"][data-variant="secondary"]::box-shadow',
-      'src/web/src/components/brand/shipmas.module.css::.theme [data-slot="community-composer-base"] [data-slot="button"][data-composer-send-size] > [data-slot="composer-send-fill"]::box-shadow,filter',
-      'src/web/src/components/brand/shipmas.module.css::.theme [data-slot="community-composer-base"] > [data-slot="button"][data-variant="ghost"]::box-shadow',
-      'src/web/src/components/brand/shipmas.module.css::.theme [data-slot="message-header-actions"] :is([data-slot="button"], button)::box-shadow',
-      'src/web/src/components/brand/shipmas.module.css::.theme aside[data-alook="channel-sidebar"] header [data-slot="button"]::box-shadow',
+      'src/web/src/components/brand/festive-lights.module.css::.easterEggIconBtn::box-shadow',
+      'src/web/src/components/brand/festive-lights.module.css::.theme [data-channel-tree-row]::box-shadow',
+      'src/web/src/components/brand/festive-lights.module.css::.theme [data-message-reaction]::box-shadow',
+      'src/web/src/components/brand/festive-lights.module.css::'
+        + '.theme [data-slot="button"][data-variant="default"]:not([data-composer-send-size])::box-shadow,filter',
+      'src/web/src/components/brand/festive-lights.module.css::'
+        + '.theme [data-slot="button"][data-variant="outline"], '
+        + '.theme [data-slot="button"][data-variant="secondary"]::box-shadow',
+      'src/web/src/components/brand/festive-lights.module.css::'
+        + '.theme [data-slot="community-composer-base"] '
+        + '[data-slot="button"][data-composer-send-size] > [data-slot="composer-send-fill"]::box-shadow,filter',
+      'src/web/src/components/brand/festive-lights.module.css::'
+        + '.theme [data-slot="community-composer-base"] > [data-slot="button"][data-variant="ghost"]::box-shadow',
+      'src/web/src/components/brand/festive-lights.module.css::'
+        + '.theme [data-slot="message-header-actions"] :is([data-slot="button"], button)::box-shadow',
+      'src/web/src/components/brand/festive-lights.module.css::'
+        + '.theme aside[data-alook="channel-sidebar"] header [data-slot="button"]::box-shadow',
       'src/web/src/components/brand/technostalgia-community.css::.alook-tn :is([data-channel-tree-row], [data-slot="settings-channel-row"], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-testid^="community-dm-row-"], [data-slot="forward-dm-row"])::box-shadow',
       'src/web/src/components/brand/technostalgia-community.css::.alook-tn :is([data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-checkbox-item"], [data-slot="dropdown-menu-radio-item"], [data-slot="dropdown-menu-sub-trigger"], [data-slot="context-menu-item"], [data-slot="context-menu-checkbox-item"], [data-slot="context-menu-radio-item"], [data-slot="context-menu-sub-trigger"], [data-slot="select-item"])::box-shadow',
       'src/web/src/components/brand/technostalgia-community.css::.alook-tn :is(input, textarea)[class~="border-0"][class~="bg-transparent"]:is([class~="px-0"], [class~="p-0"]):where(:not([data-slot="decision-answer"]))::box-shadow',

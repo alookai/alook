@@ -96,13 +96,13 @@ afterEach(() => {
 describe("ThemeScopeProvider and scoped portal inheritance", () => {
   it("lazily loads non-default pack assets on demand and mounts a sibling portal host with pack class, independent mode, and token overrides", async () => {
     expect(isThemePackLoaded("technostalgia")).toBe(true)
-    expect(isThemePackLoaded("shipmas")).toBe(false)
+    expect(isThemePackLoaded("festive-lights")).toBe(false)
 
     const serverScope = resolveServerThemeScope({
       serverId: "srv-1",
       serverThemeRaw: JSON.stringify({
         v: 1,
-        pack: "shipmas",
+        pack: "festive-lights",
         mode: "dark",
         tokens: { dark: { accent: "#f2b84b", radiusScale: "sharp" } },
       }),
@@ -117,7 +117,7 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
           <ScopeProbe />
           <Dialog open>
             <DialogContent>
-              <DialogTitle>Shipmas Server Settings</DialogTitle>
+              <DialogTitle>Festive Lights Server Settings</DialogTitle>
             </DialogContent>
           </Dialog>
         </ThemeScopeProvider>
@@ -125,7 +125,7 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     )
 
     expect(screen.getByTestId("scope-id")).toHaveTextContent("server:srv-1")
-    expect(screen.getByTestId("scope-pack")).toHaveTextContent("shipmas")
+    expect(screen.getByTestId("scope-pack")).toHaveTextContent("festive-lights")
     expect(screen.getByTestId("scope-mode")).toHaveTextContent("dark")
     expect(screen.getByTestId("scope-dark")).toHaveTextContent("true")
 
@@ -134,23 +134,23 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     )
     expect(host).not.toBeNull()
     expect(host?.parentElement).toBe(document.body)
-    expect(host?.getAttribute(THEME_PACK_ATTR)).toBe("shipmas")
+    expect(host?.getAttribute(THEME_PACK_ATTR)).toBe("festive-lights")
     expect(host?.getAttribute(THEME_SCOPE_MODE_ATTR)).toBe("dark")
     await waitFor(() => {
-      expect(isThemePackLoaded("shipmas")).toBe(true)
-      expect(host?.classList.contains(getLoadedThemePackBodyClass("shipmas"))).toBe(true)
+      expect(isThemePackLoaded("festive-lights")).toBe(true)
+      expect(host?.classList.contains(getLoadedThemePackBodyClass("festive-lights"))).toBe(true)
     })
-    expect(getLoadedThemePackDecorations("shipmas")?.sidebarBackdrop).toBeDefined()
-    expect(getLoadedThemePackDecorations("shipmas")?.sidebarFooter).toBeDefined()
-    expect(getLoadedThemePackDecorations("shipmas")?.mainBackdrop).toBeDefined()
-    expect(getLoadedThemePackDecorations("shipmas")?.inviteBackdrop).toBeDefined()
+    expect(getLoadedThemePackDecorations("festive-lights")?.sidebarBackdrop).toBeDefined()
+    expect(getLoadedThemePackDecorations("festive-lights")?.sidebarFooter).toBeDefined()
+    expect(getLoadedThemePackDecorations("festive-lights")?.mainBackdrop).toBeDefined()
+    expect(getLoadedThemePackDecorations("festive-lights")?.inviteBackdrop).toBeDefined()
     expect(host?.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(false)
     const expectedDarkPrimary = derivePaletteTokens({ accent: "#f2b84b" }, "dark")["--primary"]
     expect(host?.style.getPropertyValue("--primary")).toBe(expectedDarkPrimary)
     expect(host?.style.getPropertyValue("--radius")).toBe("0.375rem")
     expect(host?.style.getPropertyValue("--background")).toBe("")
 
-    const dialogTitle = screen.getByText("Shipmas Server Settings")
+    const dialogTitle = screen.getByText("Festive Lights Server Settings")
     expect(host?.contains(dialogTitle)).toBe(true)
 
     view.unmount()
@@ -223,7 +223,7 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
   it("keeps nested dialogs interactive inside a scoped portal host", () => {
     const serverScope = createThemeScope({
       scopeId: "server:srv-nested",
-      packId: "shipmas",
+      packId: "festive-lights",
       mode: "dark",
     })
 
@@ -252,7 +252,7 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     expect(nestedDialog.closest("[data-base-ui-inert]")).toBeNull()
   })
 
-  it("renders native Light shipmas and ai-builders for light users and degrades explicit forced-dark configs to light-safe accent mode until opt-in", () => {
+  it("renders native Light festive-lights and ai-builders for light users and degrades explicit forced-dark configs to light-safe accent mode until opt-in", () => {
     const base = resolveServerThemeScope({
       serverId: "srv-2",
       serverThemeRaw: JSON.stringify({ v: 1, pack: "technostalgia", mode: "dark" }),
@@ -271,16 +271,16 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     })
     expect(overridden.mode).toBe("light")
 
-    // Native dual-mode Light Shipmas & AI Builders for Light users
-    const shipmasLightNative = resolveServerThemeScope({
-      serverId: "srv-shipmas",
-      serverThemeRaw: "shipmas",
+    // Native dual-mode Light Festive Lights & AI Builders for Light users
+    const festiveLightsLightNative = resolveServerThemeScope({
+      serverId: "srv-festive-lights",
+      serverThemeRaw: "festive-lights",
       shellPackId: "technostalgia",
       shellMode: "light",
     })
-    expect(shipmasLightNative.packId).toBe("shipmas")
-    expect(shipmasLightNative.mode).toBe("light")
-    expect(shipmasLightNative.degradedToAccentOnly).toBe(false)
+    expect(festiveLightsLightNative.packId).toBe("festive-lights")
+    expect(festiveLightsLightNative.mode).toBe("light")
+    expect(festiveLightsLightNative.degradedToAccentOnly).toBe(false)
 
     const aiBuildersLightNative = resolveServerThemeScope({
       serverId: "srv-ai-builders",
@@ -293,21 +293,21 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     expect(aiBuildersLightNative.degradedToAccentOnly).toBe(false)
 
     // Explicit forced-dark structured server config degrades cleanly for Light users until dark opt-in
-    const forcedDarkShipmasRaw = JSON.stringify({ v: 1, pack: "shipmas", mode: "dark" })
-    const shipmasLightSafe = resolveServerThemeScope({
-      serverId: "srv-shipmas",
-      serverThemeRaw: forcedDarkShipmasRaw,
+    const forcedDarkFestiveLightsRaw = JSON.stringify({ v: 1, pack: "festive-lights", mode: "dark" })
+    const festiveLightsLightSafe = resolveServerThemeScope({
+      serverId: "srv-festive-lights",
+      serverThemeRaw: forcedDarkFestiveLightsRaw,
       shellPackId: "technostalgia",
       shellMode: "light",
     })
-    const expectedShipmasLight = derivePaletteTokens({ accent: "#c73518" }, "light")
-    expect(shipmasLightSafe.packId).toBe("technostalgia")
-    expect(shipmasLightSafe.mode).toBe("light")
-    expect(shipmasLightSafe.degradedToAccentOnly).toBe(true)
-    expect(shipmasLightSafe.sourcePackId).toBe("shipmas")
-    expect(shipmasLightSafe.inlineStyle?.["--primary"]).toBe(expectedShipmasLight["--primary"])
-    expect(shipmasLightSafe.inlineStyle?.["--tn-blue"]).toBe(expectedShipmasLight["--tn-blue"])
-    expect(shipmasLightSafe.inlineStyle?.["--background"]).toBeUndefined()
+    const expectedFestiveLightsLight = derivePaletteTokens({ accent: "#c73518" }, "light")
+    expect(festiveLightsLightSafe.packId).toBe("technostalgia")
+    expect(festiveLightsLightSafe.mode).toBe("light")
+    expect(festiveLightsLightSafe.degradedToAccentOnly).toBe(true)
+    expect(festiveLightsLightSafe.sourcePackId).toBe("festive-lights")
+    expect(festiveLightsLightSafe.inlineStyle?.["--primary"]).toBe(expectedFestiveLightsLight["--primary"])
+    expect(festiveLightsLightSafe.inlineStyle?.["--tn-blue"]).toBe(expectedFestiveLightsLight["--tn-blue"])
+    expect(festiveLightsLightSafe.inlineStyle?.["--background"]).toBeUndefined()
 
     const forcedDarkAiRaw = JSON.stringify({ v: 1, pack: "ai-builders", mode: "dark" })
     const aiBuildersLightSafe = resolveServerThemeScope({
@@ -324,27 +324,27 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     expect(aiBuildersLightSafe.inlineStyle?.["--primary"]).toBe(expectedAiLight["--primary"])
     expect(aiBuildersLightSafe.inlineStyle?.["--tn-blue"]).toBe(expectedAiLight["--tn-blue"])
 
-    const shipmasDarkOptIn = resolveServerThemeScope({
-      serverId: "srv-shipmas",
-      serverThemeRaw: forcedDarkShipmasRaw,
+    const festiveLightsDarkOptIn = resolveServerThemeScope({
+      serverId: "srv-festive-lights",
+      serverThemeRaw: forcedDarkFestiveLightsRaw,
       userModeOverride: "dark",
       shellPackId: "technostalgia",
       shellMode: "light",
     })
-    expect(shipmasDarkOptIn.packId).toBe("shipmas")
-    expect(shipmasDarkOptIn.mode).toBe("dark")
-    expect(shipmasDarkOptIn.degradedToAccentOnly).toBe(false)
-    expect(shipmasDarkOptIn.sourcePackId).toBeUndefined()
+    expect(festiveLightsDarkOptIn.packId).toBe("festive-lights")
+    expect(festiveLightsDarkOptIn.mode).toBe("dark")
+    expect(festiveLightsDarkOptIn.degradedToAccentOnly).toBe(false)
+    expect(festiveLightsDarkOptIn.sourcePackId).toBeUndefined()
 
-    const shipmasForDarkUser = resolveServerThemeScope({
-      serverId: "srv-shipmas",
-      serverThemeRaw: "shipmas",
+    const festiveLightsForDarkUser = resolveServerThemeScope({
+      serverId: "srv-festive-lights",
+      serverThemeRaw: "festive-lights",
       shellPackId: "technostalgia",
       shellMode: "dark",
     })
-    expect(shipmasForDarkUser.packId).toBe("shipmas")
-    expect(shipmasForDarkUser.mode).toBe("dark")
-    expect(shipmasForDarkUser.degradedToAccentOnly).toBe(false)
+    expect(festiveLightsForDarkUser.packId).toBe("festive-lights")
+    expect(festiveLightsForDarkUser.mode).toBe("dark")
+    expect(festiveLightsForDarkUser.degradedToAccentOnly).toBe(false)
 
     setServerThemeModeOverride("srv-2", "light")
     expect(localStorage.getItem("alook-server-theme-mode-overrides")).toContain("\"srv-2\":\"light\"")
@@ -409,8 +409,8 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
 
   it("falls back to the user's personal shell theme when opted out per server", () => {
     const optedOut = resolveServerThemeScope({
-      serverId: "srv-shipmas",
-      serverThemeRaw: "shipmas",
+      serverId: "srv-festive-lights",
+      serverThemeRaw: "festive-lights",
       userOptedOut: true,
       shellPackId: "technostalgia",
       shellMode: "light",
@@ -419,9 +419,9 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     expect(optedOut.mode).toBe("light")
     expect(optedOut.inlineStyle).toBeUndefined()
 
-    setServerThemeOptOut("srv-shipmas", true)
-    expect(localStorage.getItem("alook-server-theme-opt-outs")).toBe(JSON.stringify({ "srv-shipmas": true }))
-    setServerThemeOptOut("srv-shipmas", false)
+    setServerThemeOptOut("srv-festive-lights", true)
+    expect(localStorage.getItem("alook-server-theme-opt-outs")).toBe(JSON.stringify({ "srv-festive-lights": true }))
+    setServerThemeOptOut("srv-festive-lights", false)
     expect(localStorage.getItem("alook-server-theme-opt-outs")).toBeNull()
   })
 
@@ -447,36 +447,36 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
 
     view.rerender(
       <ThemePackProvider>
-        <ServerScopeProbe themeRaw="shipmas" />
+        <ServerScopeProbe themeRaw="festive-lights" />
       </ThemePackProvider>,
     )
-    expect(screen.getByTestId("resolved-server-scope")).toHaveTextContent("shipmas:light:full")
+    expect(screen.getByTestId("resolved-server-scope")).toHaveTextContent("festive-lights:light:full")
 
-    const forcedDarkShipmas = JSON.stringify({ v: 1, pack: "shipmas", mode: "dark" })
+    const forcedDarkFestiveLights = JSON.stringify({ v: 1, pack: "festive-lights", mode: "dark" })
     view.rerender(
       <ThemePackProvider>
-        <ServerScopeProbe themeRaw={forcedDarkShipmas} />
+        <ServerScopeProbe themeRaw={forcedDarkFestiveLights} />
       </ThemePackProvider>,
     )
     expect(screen.getByTestId("resolved-server-scope")).toHaveTextContent(
-      "technostalgia:light:degraded:shipmas",
+      "technostalgia:light:degraded:festive-lights",
     )
 
     act(() => {
       setServerThemeModeOverride("srv-default", "dark")
     })
-    expect(screen.getByTestId("resolved-server-scope")).toHaveTextContent("shipmas:dark:full")
+    expect(screen.getByTestId("resolved-server-scope")).toHaveTextContent("festive-lights:dark:full")
 
     act(() => {
       setServerThemeModeOverride("srv-default", "inherit")
     })
     expect(screen.getByTestId("resolved-server-scope")).toHaveTextContent(
-      "technostalgia:light:degraded:shipmas",
+      "technostalgia:light:degraded:festive-lights",
     )
 
     const pageScopedHost = createThemeScope({
       scopeId: "server:srv-page",
-      packId: "shipmas",
+      packId: "festive-lights",
       mode: "dark",
     })
     view.rerender(
@@ -676,7 +676,7 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     })
     const serverA = createThemeScope({
       scopeId: "server:srv-a",
-      packId: "shipmas",
+      packId: "festive-lights",
       mode: "dark",
       inlineStyle: { "--srv-a-token": "#aa0000" },
     })
@@ -718,7 +718,7 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     expect(document.body.querySelectorAll(`[${THEME_PORTAL_HOST_ATTR}="shell"]`)).toHaveLength(1)
     expect(screen.getByTestId("stable-dialog-probe").closest(`[${THEME_PORTAL_HOST_ATTR}]`)).toBe(initialHost)
     expect(initialHost?.getAttribute(THEME_PORTAL_HOST_ATTR)).toBe("server:srv-a")
-    expect(initialHost?.getAttribute(THEME_PACK_ATTR)).toBe("shipmas")
+    expect(initialHost?.getAttribute(THEME_PACK_ATTR)).toBe("festive-lights")
     expect(initialHost?.style.getPropertyValue("--srv-a-token")).toBe("#aa0000")
     expect(initialHost?.style.getPropertyValue("--shell-token")).toBe("")
 

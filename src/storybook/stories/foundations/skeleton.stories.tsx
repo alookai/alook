@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { expect, waitFor } from "storybook/test"
-import shipmas from "@/components/brand/shipmas.module.css"
+import festiveLights from "@/components/brand/festive-lights.module.css"
 import technostalgia from "@/components/brand/technostalgia-community"
 import { Card } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -135,16 +135,16 @@ export const DefaultTheme: Story = {
   ),
 }
 
-export const ShipmasTheme: Story = {
+export const FestiveLightsTheme: Story = {
   parameters: { isolatedThemeSurface: true, docs: { story: { inline: false } } },
   globals: { theme: "dark" },
   render: () => (
     <div
-      data-alook-theme="shipmas"
+      data-alook-theme="festive-lights"
       data-theme-mode="dark"
-      className={`${shipmas.theme} w-full max-w-3xl rounded-xl p-1`}
+      className={`${festiveLights.theme} w-full max-w-3xl rounded-xl p-1`}
     >
-      <SkeletonShowcaseSpecimen label="Shipmas Dark" />
+      <SkeletonShowcaseSpecimen label="Festive Lights Dark" />
     </div>
   ),
 }

@@ -122,16 +122,16 @@ describe("canonical full resource admission", () => {
   it("preserves server theme and policies when a partial resource update omits them", () => {
     const themed = canonicalServerRow({
       ...serverResourceFixture({ name: "Holiday HQ" }),
-      theme: "shipmas",
+      theme: "festive-lights",
       invitePolicy: "admins_only",
     })
-    expect(themed.theme).toBe("shipmas")
+    expect(themed.theme).toBe("festive-lights")
 
     const afterIncludeRefs = canonicalServerRow(
       serverResourceFixture({ id: themed.id, name: "Holiday HQ" }),
       themed,
     )
-    expect(afterIncludeRefs.theme).toBe("shipmas")
+    expect(afterIncludeRefs.theme).toBe("festive-lights")
     expect(afterIncludeRefs.invitePolicy).toBe("admins_only")
 
     const resetTheme = canonicalServerRow(

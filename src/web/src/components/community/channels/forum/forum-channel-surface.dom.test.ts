@@ -415,10 +415,10 @@ describe("ForumChannelSurface ownership", () => {
   it("mounts per-pane desktop MainBackdrop inside forum body with zero top header offset", async () => {
     const { createThemeScope, ThemeScopeProvider } = await import("@/lib/theme/theme-scope")
     const { registerLoadedThemePack } = await import("@/lib/theme/pack-registry-runtime")
-    const { default: shipmasPack } = await import("@/lib/theme/packs/shipmas")
-    registerLoadedThemePack("shipmas", shipmasPack)
+    const { default: festiveLightsPack } = await import("@/lib/theme/packs/festive-lights")
+    registerLoadedThemePack("festive-lights", festiveLightsPack)
 
-    const scope = createThemeScope({ scopeId: "forum:shipmas", packId: "shipmas", mode: "dark" })
+    const scope = createThemeScope({ scopeId: "forum:festive-lights", packId: "festive-lights", mode: "dark" })
     function WithThemeScope({ children }: { children?: React.ReactNode }) {
       return ThemeScopeProvider({ scope, children: children ?? null })
     }
@@ -438,6 +438,6 @@ describe("ForumChannelSurface ownership", () => {
     )
     expect(backdrop).not.toBeNull()
     expect(backdrop?.style.getPropertyValue("--alook-main-backdrop-top")).toBe("0px")
-    expect(backdrop?.querySelector('[data-theme-decoration="shipmas-main"]')).not.toBeNull()
+    expect(backdrop?.querySelector('[data-theme-decoration="festive-lights-main"]')).not.toBeNull()
   })
 })

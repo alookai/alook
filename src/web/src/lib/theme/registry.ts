@@ -48,7 +48,7 @@ export interface ThemePackSwatchSpec {
   readonly ctaRadius?: string
 }
 
-type ThemePackCategory = "default" | "partner"
+type ThemePackCategory = "default" | "seasonal" | "partner"
 
 export interface ThemePackDefinition {
   readonly id: ThemePackId
@@ -302,9 +302,9 @@ export const THEME_PACKS: readonly ThemePackDefinition[] = [
     customizability: FULL_CUSTOMIZABILITY,
   },
   {
-    ...THEME_PACK_RUNTIME_META.shipmas,
-    category: "partner",
-    label: "Shipmas",
+    ...THEME_PACK_RUNTIME_META["festive-lights"],
+    category: "seasonal",
+    label: "Festive Lights",
     description: "Cozy holiday cabin with fairy lights and snow.",
     lightFallbackAccent: "#c73518",
     paletteTokens: STANDARD_PALETTE_TOKENS,

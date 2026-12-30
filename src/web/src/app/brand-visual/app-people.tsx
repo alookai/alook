@@ -431,7 +431,7 @@ function InviteSpecimens() {
                   <span>Or, send a server invite link to a friend</span>
                 </div>
                 <div className="mt-2.5 flex items-center gap-2">
-                  <Input readOnly value="https://alook.ai/c/invite/shipmas-2026" className="h-9 font-mono text-xs" />
+                  <Input readOnly value="https://alook.ai/c/invite/festive-lights-2026" className="h-9 font-mono text-xs" />
                   <Button size="sm">Copy</Button>
                 </div>
               </footer>

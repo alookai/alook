@@ -4,7 +4,7 @@ import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import technostalgiaBaseCssRaw from "@/components/brand/technostalgia.css?raw"
 import technostalgiaCommunityCssRaw from "@/components/brand/technostalgia-community.css?raw"
-import shipmasCssRaw from "@/components/brand/shipmas.module.css?raw"
+import festiveLightsCssRaw from "@/components/brand/festive-lights.module.css?raw"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import { THEME_PORTAL_HOST_ATTR } from "@/lib/theme/pack-contract"
 import { THEME_PACK_ATTR } from "@/lib/theme/registry"
@@ -391,8 +391,8 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
 
   it("keeps sidebar backdrop strictly non-interactive behind channel content and mounts footer controls below the list", async () => {
     const serverThemeScope = createThemeScope({
-      scopeId: "server:s-shipmas",
-      packId: "shipmas",
+      scopeId: "server:s-festive-lights",
+      packId: "festive-lights",
       mode: "dark",
     })
 
@@ -437,9 +437,9 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
   })
 
   it("keeps CommunityShellLayout permanently scoped across default and themed server switches without mutating document.body or recreating the shell portal host", async () => {
-    const shipmasScope = createThemeScope({
-      scopeId: "server:s-shipmas",
-      packId: "shipmas",
+    const festiveLightsScope = createThemeScope({
+      scopeId: "server:s-festive-lights",
+      packId: "festive-lights",
       mode: "dark",
     })
 
@@ -505,36 +505,36 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
             createElement(
               TooltipProvider,
               null,
-              createElement(CommunityShellLayout, { ...baseProps, serverThemeScope: shipmasScope }),
+              createElement(CommunityShellLayout, { ...baseProps, serverThemeScope: festiveLightsScope }),
             ),
           ),
         )
       })
 
       await waitFor(() => {
-        const shipmasClass = getLoadedThemePackBodyClass("shipmas")
-        expect(shipmasClass.length).toBeGreaterThan(0)
-        expect(appSurface.classList.contains(shipmasClass)).toBe(true)
+        const festiveLightsClass = getLoadedThemePackBodyClass("festive-lights")
+        expect(festiveLightsClass.length).toBeGreaterThan(0)
+        expect(appSurface.classList.contains(festiveLightsClass)).toBe(true)
       })
 
-      const shipmasClass = getLoadedThemePackBodyClass("shipmas")
+      const festiveLightsClass = getLoadedThemePackBodyClass("festive-lights")
       expect(bodyClassMutations).toEqual([])
       expect(document.body.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(false)
-      expect(document.body.classList.contains(shipmasClass)).toBe(false)
+      expect(document.body.classList.contains(festiveLightsClass)).toBe(false)
       expect(document.body.querySelector(`[${THEME_PORTAL_HOST_ATTR}="shell"]`)).toBe(initialShellPortalHost)
-      expect(document.body.querySelector(`[${THEME_PORTAL_HOST_ATTR}="server:s-shipmas"]`)).not.toBeNull()
+      expect(document.body.querySelector(`[${THEME_PORTAL_HOST_ATTR}="server:s-festive-lights"]`)).not.toBeNull()
 
       expect(rail.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(true)
-      expect(rail.classList.contains(shipmasClass)).toBe(false)
+      expect(rail.classList.contains(festiveLightsClass)).toBe(false)
       expect(userBarOverlay.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(true)
-      expect(userBarOverlay.classList.contains(shipmasClass)).toBe(false)
+      expect(userBarOverlay.classList.contains(festiveLightsClass)).toBe(false)
       expect(appSurface.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(false)
-      expect(appSurface.classList.contains(shipmasClass)).toBe(true)
-      // Cross-polarity guard: Light shell never copies dark Shipmas --sidebar into the UserBar underlay.
+      expect(appSurface.classList.contains(festiveLightsClass)).toBe(true)
+      // Cross-polarity guard: Light shell never copies dark Festive Lights --sidebar into the UserBar underlay.
       expect(shellRoot.style.getPropertyValue("--shell-active-sidebar-bg")).toBe("")
       expect(shellRoot.style.getPropertyValue("--shell-active-sidebar-edge")).toBe("")
 
-      // Same-polarity (Dark shell + Dark Shipmas) syncs the active sidebar seam cleanly.
+      // Same-polarity (Dark shell + Dark Festive Lights) syncs the active sidebar seam cleanly.
       const darkShellScope = createThemeScope({
         scopeId: "shell",
         packId: "technostalgia",
@@ -551,7 +551,7 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
               createElement(CommunityShellLayout, {
                 ...baseProps,
                 shellThemeScope: darkShellScope,
-                serverThemeScope: shipmasScope,
+                serverThemeScope: festiveLightsScope,
               }),
             ),
           ),
@@ -577,9 +577,9 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
       expect(bodyClassMutations).toEqual([])
       expect(document.body.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(false)
       expect(document.body.querySelector(`[${THEME_PORTAL_HOST_ATTR}="shell"]`)).toBe(initialShellPortalHost)
-      expect(document.body.querySelector(`[${THEME_PORTAL_HOST_ATTR}="server:s-shipmas"]`)).toBeNull()
+      expect(document.body.querySelector(`[${THEME_PORTAL_HOST_ATTR}="server:s-festive-lights"]`)).toBeNull()
       expect(appSurface.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(true)
-      expect(appSurface.classList.contains(shipmasClass)).toBe(false)
+      expect(appSurface.classList.contains(festiveLightsClass)).toBe(false)
       expect(shellRoot.style.getPropertyValue("--shell-active-sidebar-bg")).toBe("")
       expect(shellRoot.style.getPropertyValue("--shell-active-sidebar-edge")).toBe("")
     } finally {
@@ -596,10 +596,10 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
     view.unmount()
   })
 
-  it("keeps unified rail spacing (8px) and Technostalgia surface rules consistent across default and Shipmas servers with zero cross-scope leakage", async () => {
-    const shipmasScope = createThemeScope({
-      scopeId: "server:s-shipmas",
-      packId: "shipmas",
+  it("keeps unified rail spacing (8px) and Technostalgia surface rules consistent across default and Festive Lights servers with zero cross-scope leakage", async () => {
+    const festiveLightsScope = createThemeScope({
+      scopeId: "server:s-festive-lights",
+      packId: "festive-lights",
       mode: "dark",
     })
     document.documentElement.setAttribute("data-community-shell-active", "true")
@@ -640,14 +640,14 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
         ),
       )
 
-    const view = render(renderShell(shipmasScope))
+    const view = render(renderShell(festiveLightsScope))
 
     await waitFor(() => {
-      expect(getLoadedThemePackBodyClass("shipmas").length).toBeGreaterThan(0)
+      expect(getLoadedThemePackBodyClass("festive-lights").length).toBeGreaterThan(0)
     })
 
     const tnClass = DEFAULT_THEME_PACK_BODY_CLASS
-    const shipmasClass = getLoadedThemePackBodyClass("shipmas")
+    const festiveLightsClass = getLoadedThemePackBodyClass("festive-lights")
 
     const compileModuleCss = (raw: string, themeClass: string) =>
       raw
@@ -655,7 +655,11 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
         .replace(/\.theme\b/g, `.${themeClass}`)
 
     const styleEl = document.createElement("style")
-    styleEl.textContent = `${technostalgiaBaseCssRaw}\n${technostalgiaCommunityCssRaw}\n${compileModuleCss(shipmasCssRaw, shipmasClass)}`
+    styleEl.textContent = [
+      technostalgiaBaseCssRaw,
+      technostalgiaCommunityCssRaw,
+      compileModuleCss(festiveLightsCssRaw, festiveLightsClass),
+    ].join("\n")
     document.head.appendChild(styleEl)
 
     try {
@@ -665,14 +669,14 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
       const userBarOverlay = view.container.querySelector<HTMLElement>('[data-slot="community-user-bar-overlay"]')!
       const mainHeader = view.getByTestId("main-header")
 
-      // Shipmas server active: rail keeps unified 8px gap and Technostalgia nav isolation, while AppSurface stays isolated from Technostalgia rules.
+      // Festive Lights server active: rail keeps unified 8px gap and Technostalgia nav isolation, while AppSurface stays isolated from Technostalgia rules.
       expect(getComputedStyle(railList).gap).toBe("8px")
       expect(getComputedStyle(railNav).position).toBe("relative")
       expect(getComputedStyle(railNav).isolation).toBe("isolate")
       expect(getComputedStyle(userBarOverlay).backgroundColor).toBe("rgba(0, 0, 0, 0)")
       expect(appSurface.matches(`.${tnClass}[data-slot="community-app-surface"]`)).toBe(false)
-      expect(appSurface.matches(`.${shipmasClass}[data-slot="community-app-surface"]`)).toBe(true)
-      expect(railList.closest(`.${shipmasClass}`)).toBeNull()
+      expect(appSurface.matches(`.${festiveLightsClass}[data-slot="community-app-surface"]`)).toBe(true)
+      expect(railList.closest(`.${festiveLightsClass}`)).toBeNull()
       expect(mainHeader.closest(`.${tnClass}`)).toBeNull()
       expect(getComputedStyle(mainHeader).borderBottomColor).toBe("rgb(1, 2, 3)")
 
@@ -686,7 +690,7 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
       expect(getComputedStyle(railNav).isolation).toBe("isolate")
       expect(getComputedStyle(userBarOverlay).backgroundColor).toBe("rgba(0, 0, 0, 0)")
       expect(appSurface.matches(`.${tnClass}[data-slot="community-app-surface"]`)).toBe(true)
-      expect(appSurface.matches(`.${shipmasClass}[data-slot="community-app-surface"]`)).toBe(false)
+      expect(appSurface.matches(`.${festiveLightsClass}[data-slot="community-app-surface"]`)).toBe(false)
       expect(getComputedStyle(appSurface).borderWidth).toBe("0px")
       expect(getComputedStyle(mainHeader).borderBottomColor).toBe("rgba(0, 0, 0, 0)")
     } finally {

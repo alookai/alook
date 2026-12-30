@@ -114,9 +114,9 @@ describe("server theme config schema", () => {
   })
 
   it("defaults omitted mode and layout sub-fields consistently", () => {
-    expect(parseServerThemeConfig(JSON.stringify({ v: 1, pack: "shipmas" }))).toEqual({
+    expect(parseServerThemeConfig(JSON.stringify({ v: 1, pack: "festive-lights" }))).toEqual({
       v: 1,
-      pack: "shipmas",
+      pack: "festive-lights",
       mode: "inherit",
     })
     expect(

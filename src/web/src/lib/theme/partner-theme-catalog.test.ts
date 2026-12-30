@@ -96,7 +96,7 @@ describe("partner-theme-catalog runtime fetcher", () => {
   it("performs zero fetches for built-in pack IDs and invalid slugs", async () => {
     expect(await ensurePartnerThemePackLoaded("technostalgia")).toBeNull()
     expect(await ensurePartnerThemePackLoaded("ai-agents-berlin")).toBeNull()
-    expect(await ensurePartnerThemePackLoaded("shipmas")).toBeNull()
+    expect(await ensurePartnerThemePackLoaded("festive-lights")).toBeNull()
     expect(await ensurePartnerThemePackLoaded("../evil")).toBeNull()
     expect(await ensurePartnerThemePackLoaded("UPPERCASE")).toBeNull()
     expect(await ensurePartnerThemePackLoaded("")).toBeNull()

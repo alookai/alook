@@ -35,7 +35,7 @@ describe("static /demo page with client searchParams", () => {
   })
 
   it("parses tn, theme, and serverTheme query params via useSearchParams()", () => {
-    mocks.searchParams = new URLSearchParams("tn=dark&theme=ai-builders&serverTheme=shipmas:dark")
+    mocks.searchParams = new URLSearchParams("tn=dark&theme=ai-builders&serverTheme=festive-lights:dark")
     const { container } = render(createElement(DemoPage))
     const root = container.firstElementChild as HTMLElement
     expect(root.getAttribute("data-tn-mode")).toBe("dark")
@@ -46,7 +46,7 @@ describe("static /demo page with client searchParams", () => {
         mode: "dark",
       }),
       serverThemeMap: {
-        "demo-studio": JSON.stringify({ v: 1, pack: "shipmas", mode: "dark" }),
+        "demo-studio": JSON.stringify({ v: 1, pack: "festive-lights", mode: "dark" }),
       },
     })
   })

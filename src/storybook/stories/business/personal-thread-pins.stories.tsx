@@ -2,7 +2,7 @@ import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { expect, fn, userEvent, waitFor } from "storybook/test"
 import { USE_SERVER_DEFAULT } from "@alook/shared"
-import shipmas from "@/components/brand/shipmas.module.css"
+import festiveLights from "@/components/brand/festive-lights.module.css"
 import technostalgia from "@/components/brand/technostalgia-community"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { DmFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
@@ -241,7 +241,7 @@ function PersonalThreadPinsShowcase({
   pack = "default",
   dark = false,
 }: {
-  pack?: "default" | "technostalgia" | "shipmas"
+  pack?: "default" | "technostalgia" | "festive-lights"
   dark?: boolean
 }) {
   const tree = useChannelTree(SIDEBAR_CATEGORIES)
@@ -283,11 +283,16 @@ function PersonalThreadPinsShowcase({
       }))
   }
 
-  const themeClass = pack === "technostalgia" ? technostalgia.theme : pack === "shipmas" ? shipmas.theme : ""
+  const themeClass =
+    pack === "technostalgia"
+      ? technostalgia.theme
+      : pack === "festive-lights"
+        ? festiveLights.theme
+        : ""
   const modeAttrs =
     pack === "technostalgia"
       ? { "data-tn-mode": dark ? "dark" : "light" }
-      : pack === "shipmas"
+      : pack === "festive-lights"
         ? { "data-theme-mode": dark ? "dark" : "light" }
         : {}
 
@@ -481,9 +486,9 @@ export const TechnostalgiaDark: Story = {
   },
 }
 
-export const ShipmasDark: Story = {
+export const FestiveLightsDark: Story = {
   globals: { theme: "dark" },
-  render: () => <PersonalThreadPinsShowcase pack="shipmas" dark />,
+  render: () => <PersonalThreadPinsShowcase pack="festive-lights" dark />,
   play: async ({ canvasElement }) => {
     await assertPinnedThreadSidebarRadii(canvasElement)
   },

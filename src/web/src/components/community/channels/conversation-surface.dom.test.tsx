@@ -5,7 +5,7 @@ import { ConversationActivityContext, ConversationPresentationContext } from "@/
 import { finishAnalyticsTimer, flushAnalyticsEvents, resetAnalyticsFoundationForTests, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { registerLoadedThemePack } from "@/lib/theme/pack-registry-runtime"
 import aiBuildersPack from "@/lib/theme/packs/ai-builders"
-import shipmasPack from "@/lib/theme/packs/shipmas"
+import festiveLightsPack from "@/lib/theme/packs/festive-lights"
 import { createThemeScope, ThemeScopeProvider } from "@/lib/theme/theme-scope"
 import { ConversationSurface } from "./conversation-surface"
 import { PendingSkeletonHostContext } from "@/hooks/use-pending-skeleton-host"
@@ -397,8 +397,8 @@ describe("ConversationSurface", () => {
   })
 
   it("mounts per-pane MainBackdrop below z-20 inside each split ConversationSurface with unique SVG IDs", () => {
-    registerLoadedThemePack("shipmas", shipmasPack)
-    const scope = createThemeScope({ scopeId: "srv-shipmas", packId: "shipmas", mode: "dark" })
+    registerLoadedThemePack("festive-lights", festiveLightsPack)
+    const scope = createThemeScope({ scopeId: "srv-festive-lights", packId: "festive-lights", mode: "dark" })
     const view = render(
       <ThemeScopeProvider scope={scope} mountPortalHost={false}>
         <div data-testid="split-primary">

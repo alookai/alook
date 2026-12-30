@@ -2032,7 +2032,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
   it.each([
     "src/web/src/components/brand/technostalgia.css",
     "src/web/src/components/brand/technostalgia-community.css",
-    "src/web/src/components/brand/shipmas.module.css",
+    "src/web/src/components/brand/festive-lights.module.css",
     "src/web/src/lib/theme/registry.ts",
     "src/web/src/lib/theme/theme-styles.ts",
     "src/web/src/app/layout.tsx",

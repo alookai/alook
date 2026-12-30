@@ -42,7 +42,7 @@ export const KNOWN_SERVER_THEME_PACK_IDS = [
   "terminal",
   "nordic",
   "terracotta",
-  "shipmas",
+  "festive-lights",
   "ai-builders",
   "ai-agents-berlin",
   "sf-build-night",

@@ -22,7 +22,7 @@ vi.mock("@/hooks/community/mutations/forward", () => ({
   }),
 }))
 
-import shipmas from "@/components/brand/shipmas.module.css"
+import festiveLights from "@/components/brand/festive-lights.module.css"
 import technostalgia from "@/components/brand/technostalgia-community"
 import { ForwardMessageDialog } from "@/components/community/messages/forward-message-dialog"
 import { ServerRail } from "@/components/community/shell/rail/server-rail"
@@ -220,12 +220,12 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
     { label: "Default Dark", dark: true },
     { label: "Technostalgia Light", shellClassName: technostalgia.theme, dark: false },
     { label: "Technostalgia Dark", shellClassName: technostalgia.theme, dark: true },
-    { label: "Shipmas isolated (Light outer mode)", shellClassName: shipmas.theme, dark: false },
-    { label: "Shipmas isolated (Dark outer mode)", shellClassName: shipmas.theme, dark: true },
+    { label: "Festive Lights isolated (Light outer mode)", shellClassName: festiveLights.theme, dark: false },
+    { label: "Festive Lights isolated (Dark outer mode)", shellClassName: festiveLights.theme, dark: true },
     {
-      label: "Shipmas server inside Technostalgia shell (Dark)",
+      label: "Festive Lights server inside Technostalgia shell (Dark)",
       railClassName: technostalgia.theme,
-      surfaceClassName: shipmas.theme,
+      surfaceClassName: festiveLights.theme,
       dark: true,
     },
   ]

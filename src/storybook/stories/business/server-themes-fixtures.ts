@@ -173,22 +173,22 @@ export const TOKYO_AI_CATEGORIES: Category[] = [
   },
 ]
 
-export const SHIPMAS_CATEGORIES: Category[] = [
+export const FESTIVE_LIGHTS_CATEGORIES: Category[] = [
   {
-    id: "shipmas-main",
-    name: "Shipmas HQ",
+    id: "festive-main",
+    name: "Festive Studio",
     channels: [
       { id: "demo-general", name: "general", type: "text", active: true, unread: false },
-      { id: "shipmas-launches", name: "launches", type: "forum", active: false, unread: true, unarchivedPostCount: 12 },
-      { id: "shipmas-changelog", name: "changelog", type: "text", active: false, unread: false },
+      { id: "festive-launches", name: "launches", type: "forum", active: false, unread: true, unarchivedPostCount: 12 },
+      { id: "festive-changelog", name: "changelog", type: "text", active: false, unread: false },
     ],
   },
   {
-    id: "shipmas-workshop",
+    id: "festive-workshop",
     name: "Workshop",
     channels: [
-      { id: "shipmas-demos", name: "demo-stage", type: "text", active: false, unread: true },
-      { id: "shipmas-ops", name: "deploy-ops", type: "text", active: false, unread: false },
+      { id: "festive-demos", name: "demo-stage", type: "text", active: false, unread: true },
+      { id: "festive-ops", name: "deploy-ops", type: "text", active: false, unread: false },
     ],
   },
 ]

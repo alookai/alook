@@ -20,6 +20,9 @@ import {
   community_settings_server_theme_partner,
 } from "#paraglide/messages/community_settings_server_theme_partner"
 import {
+  community_settings_server_theme_seasonal,
+} from "#paraglide/messages/community_settings_server_theme_seasonal"
+import {
   canListPartnerThemePackInCatalog,
 } from "@alook/shared/partner-theme-pack"
 import { parseServerThemeConfig } from "@alook/shared/server-theme"
@@ -337,6 +340,14 @@ interface PartnerThemePickerOption {
 }
 
 const DEFAULT_CATEGORY_PACKS = THEME_PACKS.filter((pack) => pack.category === "default")
+const SEASONAL_CATEGORY_PACKS: readonly PartnerThemePickerOption[] = THEME_PACKS
+  .filter((pack) => pack.category === "seasonal")
+  .map((pack) => ({
+    id: pack.id,
+    label: pack.label,
+    swatch: pack.swatch,
+    darkSwatch: pack.darkSwatch,
+  }))
 const PARTNER_CATEGORY_PACKS: readonly PartnerThemePickerOption[] = THEME_PACKS
   .filter((pack) => pack.category === "partner")
   .map((pack) => ({
@@ -346,6 +357,75 @@ const PARTNER_CATEGORY_PACKS: readonly PartnerThemePickerOption[] = THEME_PACKS
     darkSwatch: pack.darkSwatch,
   }))
 const BUILTIN_PACK_ID_SET: ReadonlySet<string> = new Set(THEME_PACKS.map((pack) => pack.id))
+
+function CollapsibleThemePackSection({
+  label,
+  testId,
+  options,
+  activePackId,
+  isSectionActive,
+  disabled,
+  onSelect,
+}: {
+  label: string
+  testId: string
+  options: readonly PartnerThemePickerOption[]
+  activePackId: string
+  isSectionActive: boolean
+  disabled: boolean
+  onSelect: (packId: string) => void
+}) {
+  const [openOverride, setOpenOverride] = useState<boolean | null>(null)
+  const [prevActive, setPrevActive] = useState(isSectionActive)
+  if (isSectionActive !== prevActive) {
+    setPrevActive(isSectionActive)
+    if (isSectionActive) setOpenOverride(true)
+  }
+  const expanded = openOverride ?? isSectionActive
+  const panelId = useId()
+
+  if (options.length === 0) return null
+
+  return (
+    <div className="space-y-3 border-t border-border/60 pt-2">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        data-testid={testId}
+        aria-expanded={expanded}
+        aria-controls={panelId}
+        onClick={() => setOpenOverride(!expanded)}
+        className="-ml-2 gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+      >
+        <ChevronDown
+          aria-hidden="true"
+          className={cn(
+            "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+            expanded ? "rotate-0" : "-rotate-90",
+          )}
+        />
+        <span>{label}</span>
+      </Button>
+      {expanded && (
+        <div
+          id={panelId}
+          className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+        >
+          {options.map((pack) => (
+            <ThemePackOptionCard
+              key={pack.id}
+              pack={pack}
+              selected={pack.id === activePackId}
+              disabled={disabled}
+              onSelect={() => onSelect(pack.id)}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
 
 function GeneralThemePaletteCard({
   pack,
@@ -415,7 +495,7 @@ function ThemePackOptionCard({
       onClick={onSelect}
       className={cn(
         "stagger-fade flex flex-col gap-2.5 rounded-xl border p-2.5 text-left transition-colors",
-        "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none",
         "disabled:pointer-events-none disabled:opacity-60",
         selected
           ? "border-primary bg-accent/55"
@@ -477,17 +557,11 @@ export function ServerSettingsAdminTheme({
     return [...PARTNER_CATEGORY_PACKS, ...dynamicOptions]
   }, [activePackId, packLoadVersion])
 
+  const isSeasonalActive =
+    isThemePackId(activePackId) && getThemePack(activePackId).category === "seasonal"
   const isPartnerActive = isThemePackId(activePackId)
     ? getThemePack(activePackId).category === "partner"
     : activePackId !== DEFAULT_THEME_PACK_ID
-  const [partnerOpenOverride, setPartnerOpenOverride] = useState<boolean | null>(null)
-  const [prevPartnerActive, setPrevPartnerActive] = useState(isPartnerActive)
-  if (isPartnerActive !== prevPartnerActive) {
-    setPrevPartnerActive(isPartnerActive)
-    if (isPartnerActive) setPartnerOpenOverride(true)
-  }
-  const partnerExpanded = partnerOpenOverride ?? isPartnerActive
-  const partnerPanelId = useId()
   const disabled = saving || !onUpdateTheme
 
   const handleSelectPack = (packId: string) => {
@@ -516,45 +590,25 @@ export function ServerSettingsAdminTheme({
           ))}
         </div>
 
-        {partnerOptions.length > 0 && (
-          <div className="space-y-3 border-t border-border/60 pt-2">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              data-testid={tid.serverThemePartnerToggle}
-              aria-expanded={partnerExpanded}
-              aria-controls={partnerPanelId}
-              onClick={() => setPartnerOpenOverride(!partnerExpanded)}
-              className="-ml-2 gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
-            >
-              <ChevronDown
-                aria-hidden="true"
-                className={cn(
-                  "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-                  partnerExpanded ? "rotate-0" : "-rotate-90",
-                )}
-              />
-              <span>{community_settings_server_theme_partner()}</span>
-            </Button>
-            {partnerExpanded && (
-              <div
-                id={partnerPanelId}
-                className="grid grid-cols-1 gap-3 sm:grid-cols-2"
-              >
-                {partnerOptions.map((pack) => (
-                  <ThemePackOptionCard
-                    key={pack.id}
-                    pack={pack}
-                    selected={pack.id === activePackId}
-                    disabled={disabled}
-                    onSelect={() => handleSelectPack(pack.id)}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+        <CollapsibleThemePackSection
+          label={community_settings_server_theme_seasonal()}
+          testId={tid.serverThemeSeasonalToggle}
+          options={SEASONAL_CATEGORY_PACKS}
+          activePackId={activePackId}
+          isSectionActive={isSeasonalActive}
+          disabled={disabled}
+          onSelect={handleSelectPack}
+        />
+
+        <CollapsibleThemePackSection
+          label={community_settings_server_theme_partner()}
+          testId={tid.serverThemePartnerToggle}
+          options={partnerOptions}
+          activePackId={activePackId}
+          isSectionActive={isPartnerActive}
+          disabled={disabled}
+          onSelect={handleSelectPack}
+        />
       </div>
     </div>
   )

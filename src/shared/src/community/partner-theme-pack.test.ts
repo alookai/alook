@@ -775,7 +775,7 @@ describe("partner theme pack schema and safe decorative template contract", () =
   it("enforces single-source-of-truth eligibility rules across base, seasonal, and dynamic packs", () => {
     expect(classifyThemePackKind("technostalgia")).toBe("base")
     expect(classifyThemePackKind("forest")).toBe("base")
-    expect(classifyThemePackKind("shipmas")).toBe("seasonal")
+    expect(classifyThemePackKind("festive-lights")).toBe("seasonal")
     expect(classifyThemePackKind("partner-tokyo")).toBe("dynamic")
 
     expect(

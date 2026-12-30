@@ -28,19 +28,19 @@ describe("theme registry", () => {
   it("resolves default and unknown pack ids safely to technostalgia", () => {
     expect(DEFAULT_THEME_PACK_ID).toBe("technostalgia")
     expect(isThemePackId("technostalgia")).toBe(true)
-    expect(isThemePackId("shipmas")).toBe(true)
+    expect(isThemePackId("festive-lights")).toBe(true)
     expect(isThemePackId("nonexistent")).toBe(false)
     expect(resolveThemePackId(null)).toBe("technostalgia")
     expect(resolveThemePackId(undefined)).toBe("technostalgia")
     expect(resolveThemePackId("default")).toBe("technostalgia")
-    expect(resolveThemePackId("shipmas")).toBe("shipmas")
+    expect(resolveThemePackId("festive-lights")).toBe("festive-lights")
     expect(resolveThemePackId("unknown-pack")).toBe("technostalgia")
     expect(getThemePack("technostalgia").id).toBe("technostalgia")
-    expect(getThemePack("shipmas").id).toBe("shipmas")
-    expect(getThemePack("shipmas").supportedModes).toEqual(["light", "dark"])
-    expect(getThemePack("shipmas").defaultMode).toBe("light")
-    expect(getThemePack("shipmas").swatch.bg).toBe("#fbf4e6")
-    expect(getThemePack("shipmas").darkSwatch.bg).toBe("#0f0d09")
+    expect(getThemePack("festive-lights").id).toBe("festive-lights")
+    expect(getThemePack("festive-lights").supportedModes).toEqual(["light", "dark"])
+    expect(getThemePack("festive-lights").defaultMode).toBe("light")
+    expect(getThemePack("festive-lights").swatch.bg).toBe("#fbf4e6")
+    expect(getThemePack("festive-lights").darkSwatch.bg).toBe("#0f0d09")
   })
 
   it("scopes app theme packs strictly to /c, /demo, and /brand-visual", () => {
@@ -144,8 +144,8 @@ describe("theme registry", () => {
     expect(runQuery("/demo", "?theme=constructor")).toBe("technostalgia")
     expect(runQuery("/demo", "?theme=__proto__")).toBe("technostalgia")
     expect(runQuery("/brand-visual", "?theme=toString")).toBe("technostalgia")
-    expect(runQuery("/demo", "?theme=shipmas")).toBe("shipmas")
-    expect(runQuery("/c/me", "?theme=shipmas")).toBe("technostalgia")
+    expect(runQuery("/demo", "?theme=festive-lights")).toBe("festive-lights")
+    expect(runQuery("/c/me", "?theme=festive-lights")).toBe("technostalgia")
     expect(CLEAN_WARM_STARTUP_BACKGROUND.dark).toBe("#100c0a")
     expect(themePackBootstrapScript).toContain("popover|secondary")
     expect(Buffer.byteLength(themePackBootstrapScript, "utf8")).toBeLessThanOrEqual(2560)
@@ -154,22 +154,22 @@ describe("theme registry", () => {
     expect(cleanWarmBodyClassBootstrapScript).not.toMatch(/\b(?:const|let)\b|=>|`/)
   })
 
-  it("keeps Shipmas active channel rows and category headers immune to technostalgia dark !important overrides", () => {
+  it("keeps Festive Lights active channel rows and category headers immune to technostalgia dark !important overrides", () => {
     const css = readFileSync(
-      resolve(__dirname, "../../components/brand/shipmas.module.css"),
+      resolve(__dirname, "../../components/brand/festive-lights.module.css"),
       "utf8",
     )
     const activeRowBlock = css.match(/\.theme \[data-channel-tree-row\]\[data-active="true"\]\s*\{[^}]*\}/)
-    expect(activeRowBlock?.[0]).toContain("background-color: var(--shipmas-cream) !important;")
+    expect(activeRowBlock?.[0]).toContain("background-color: var(--festive-lights-cream) !important;")
     expect(activeRowBlock?.[0]).toContain("background-image: none !important;")
-    expect(activeRowBlock?.[0]).toContain("color: var(--shipmas-ink) !important;")
-    expect(activeRowBlock?.[0]).toContain("box-shadow: 3px 3px 0 var(--shipmas-vermilion) !important;")
+    expect(activeRowBlock?.[0]).toContain("color: var(--festive-lights-ink) !important;")
+    expect(activeRowBlock?.[0]).toContain("box-shadow: 3px 3px 0 var(--festive-lights-vermilion) !important;")
 
     const categoryBlock = css.match(/\.theme \[data-slot="channel-category-header"\]\s*\{[^}]*\}/)
-    expect(categoryBlock?.[0]).toContain("color: var(--shipmas-teal) !important;")
+    expect(categoryBlock?.[0]).toContain("color: var(--festive-lights-teal) !important;")
     expect(categoryBlock?.[0]).toContain("font-size: 0.6875rem !important;")
 
-    // Frameless inputs and forum thread body composers must remain borderless in Shipmas.
+    // Frameless inputs and forum thread body composers must remain borderless in Festive Lights.
     expect(css).toContain('.theme [data-slot="input"]:not([data-variant="frameless"], [class~="border-0"])')
     expect(css).toContain('.theme [data-slot="community-composer-base"]:not([class~="bg-transparent"])')
     // Switch tabs must leave room for the active tab's 2px vermilion offset shadow without clipping.
@@ -183,7 +183,7 @@ describe("theme registry", () => {
     expect(css).toContain("--status-online: #22c55e;")
     expect(css).toContain("--status-offline: #6b6b6b;")
 
-    // Active sidebar threads get distinct Shipmas styling without clobbering pin/bot contrast.
+    // Active sidebar threads get distinct Festive Lights styling without clobbering pin/bot contrast.
     expect(css).toContain('[data-slot="forum-sidebar-thread-row"][data-active="true"]')
   })
 
@@ -228,11 +228,13 @@ describe("theme registry", () => {
     expect(source).not.toMatch(/from\s+["']@alook\/shared["']/)
   })
 
-  it("categorizes general vs partner packs and lazily loads all five native Light+Dark themes", async () => {
+  it("categorizes general, seasonal, and partner packs and lazily loads native Light+Dark themes", async () => {
     const defaultIds = THEME_PACKS.filter((p) => p.category === "default").map((p) => p.id)
+    const seasonalIds = THEME_PACKS.filter((p) => p.category === "seasonal").map((p) => p.id)
     const partnerIds = THEME_PACKS.filter((p) => p.category === "partner").map((p) => p.id)
     expect(defaultIds).toEqual(["technostalgia", "studio", "forest", "terminal", "nordic", "terracotta"])
-    expect(partnerIds).toEqual(["shipmas", "ai-builders", "ai-agents-berlin", "sf-build-night"])
+    expect(seasonalIds).toEqual(["festive-lights"])
+    expect(partnerIds).toEqual(["ai-builders", "ai-agents-berlin", "sf-build-night"])
 
     const auditedPacks = [
       { id: "studio", category: "default" },

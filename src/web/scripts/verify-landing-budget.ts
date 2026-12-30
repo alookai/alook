@@ -62,7 +62,7 @@ export const FORBIDDEN_PUBLIC_CSS_SUBSTRINGS: readonly string[] = [
   "alook-tn-page",
   "community-reaction-chip-",
   "data-tn-page-mode",
-  "--shipmas-",
+  "--festive-lights-",
   "consent-avatar-peek",
   ".tiptap",
   ".ProseMirror",

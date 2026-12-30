@@ -51,7 +51,7 @@ const AFTER_INSET_TOKEN_RE = /(?:^|:)after:-?inset(?:-[xy])?-(?!auto$)/
 const TABS_SLOT_SELECTOR_RE = /\[data-slot="tabs-(?:list|trigger)"\]/
 const TABS_CRUSHER_PROP_RE = /^(?:height|min-height|max-height|padding|padding-block|padding-top|padding-bottom)$/i
 const EXEMPT_TABS_CSS_FILES = new Set([
-  "src/web/src/components/brand/shipmas.module.css",
+  "src/web/src/components/brand/festive-lights.module.css",
 ])
 
 function isProductionTsx(relPath: string): boolean {

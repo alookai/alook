@@ -1463,6 +1463,7 @@
   "community_settings_server_theme_default": "Default",
   "community_settings_server_theme_group_label": "Server theme",
   "community_settings_server_theme_partner": "Partner",
+  "community_settings_server_theme_seasonal": "Seasonal",
   "community_settings_storage_saved_images_desc": "Images saved on this device so they open faster.",
   "community_settings_storage_temp_files_desc": "App data saved on this device to load chats faster.",
   "community_shell_daemon_update_status_failed": "Failed",

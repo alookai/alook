@@ -57,7 +57,7 @@ afterEach(() => {
 
 it("renders Theme -> Palette -> Settings Form using shared ThemePackSwatch and UI Tabs without server-only packs", () => {
   const view = render(<AppearanceSettings />)
-  expect(screen.queryByRole("button", { name: "Shipmas" })).not.toBeInTheDocument()
+  expect(screen.queryByRole("button", { name: "Festive Lights" })).not.toBeInTheDocument()
   expect(screen.queryByRole("button", { name: "AI Builders" })).not.toBeInTheDocument()
 
   const themeGroup = screen.getByRole("group", { name: "Theme" })

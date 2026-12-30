@@ -7,7 +7,7 @@ import { DmFollowingBotsProvider } from "@/components/community/channels/channel
 import { DmHeader } from "@/components/community/channels/dm/dm-header"
 import { ChannelSidebarTreeOwner } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
 import { GroupDmAvatar } from "@/components/community/group-dm-avatar"
-import shipmas from "@/components/brand/shipmas.module.css"
+import festiveLights from "@/components/brand/festive-lights.module.css"
 import technostalgia from "@/components/brand/technostalgia-community"
 
 const GROUP_MEMBERS = [
@@ -405,13 +405,13 @@ export const MobileTechnostalgia: Story = {
   render: () => <ConversationHeadersMatrix pack="technostalgia" mobile />,
 }
 
-export const ShipmasBadges: Story = {
+export const FestiveLightsBadges: Story = {
   parameters: { isolatedThemeSurface: true, docs: { story: { inline: false } } },
   globals: { theme: "dark" },
   render: () => (
     <div
-      className={`${shipmas.theme} w-full max-w-2xl bg-background text-foreground`}
-      data-alook-theme="shipmas"
+      className={`${festiveLights.theme} w-full max-w-2xl bg-background text-foreground`}
+      data-alook-theme="festive-lights"
       data-theme-mode="dark"
     >
       <ChannelHeader channel="release-team" kind="text" isPrivate rightPanel={null} onToggle={fn()} notifLevel="Only @mentions" onSetNotifLevel={fn()} />
@@ -434,12 +434,12 @@ export const ShipmasBadges: Story = {
   },
 }
 
-export const ShipmasSurfaceContract: Story = {
+export const FestiveLightsSurfaceContract: Story = {
   parameters: { isolatedThemeSurface: true, docs: { story: { inline: false } } },
   globals: { theme: "dark" },
   render: () => {
     const runningBot = {
-      id: "bot-shipmas",
+      id: "bot-festive-lights",
       name: "ShipBot",
       discriminator: "4001",
       avatar: null,
@@ -448,8 +448,8 @@ export const ShipmasSurfaceContract: Story = {
     }
     return (
       <div
-        className={`${shipmas.theme} flex w-full max-w-3xl flex-col gap-4 rounded-xl bg-background p-4 text-foreground`}
-        data-alook-theme="shipmas"
+        className={`${festiveLights.theme} flex w-full max-w-3xl flex-col gap-4 rounded-xl bg-background p-4 text-foreground`}
+        data-alook-theme="festive-lights"
         data-theme-mode="dark"
       >
         <div className="flex flex-col gap-2">
@@ -480,8 +480,8 @@ export const ShipmasSurfaceContract: Story = {
         <div className="flex w-64 shrink-0 flex-col rounded-lg bg-sidebar">
           <DmFollowingBotsProvider enabled={false} previewChannels={{ "ch-ship-active": [runningBot] }}>
             <ChannelSidebarTreeOwner
-              scopeKey="story:shipmas-contract-active"
-              serverName="Merry Shipmas"
+              scopeKey="story:festive-lights-contract-active"
+              serverName="Festive Studio"
               categories={[
                 {
                   id: "cat-pub",
@@ -500,8 +500,8 @@ export const ShipmasSurfaceContract: Story = {
         </div>
         <div className="flex w-64 shrink-0 flex-col rounded-lg bg-sidebar">
           <ChannelSidebarTreeOwner
-            scopeKey="story:shipmas-contract-thread"
-            serverName="Merry Shipmas"
+            scopeKey="story:festive-lights-contract-thread"
+            serverName="Festive Studio"
             categories={[
               {
                 id: "cat-pub",
@@ -537,7 +537,7 @@ export const ShipmasSurfaceContract: Story = {
   },
   play: async ({ canvasElement }) => {
     await expect(document.documentElement.getAttribute("data-tn-mode")).toBe("dark")
-    // Header lock & read-only corner badge SVGs must retain visible light muted ink (not Shipmas dark ink).
+    // Header lock & read-only corner badge SVGs must retain visible light muted ink (not Festive Lights dark ink).
     const privateBadgeSvg = canvasElement.querySelector<SVGSVGElement>('[data-slot="channel-header-private"] svg')!
     const readOnlyBadgeSvg = canvasElement.querySelector<SVGSVGElement>('[data-slot="channel-header-read-only"] svg')!
     await expect(getComputedStyle(privateBadgeSvg).color).not.toBe("rgb(18, 13, 9)")
@@ -547,7 +547,7 @@ export const ShipmasSurfaceContract: Story = {
     await expect(getComputedStyle(activeRow).backgroundColor).toBe("rgb(246, 231, 200)")
     await expect(getComputedStyle(activeRow).color).toBe("rgb(18, 13, 9)")
 
-    // Running bot avatar inside active Shipmas row must NOT be forced to Shipmas dark ink color.
+    // Running bot avatar inside active Festive Lights row must NOT be forced to Festive Lights dark ink color.
     const botAvatar = activeRow.querySelector<HTMLElement>('[data-slot="channel-row-following-bots"] [data-slot="avatar"]')!
     await expect(getComputedStyle(botAvatar).color).not.toBe("rgb(18, 13, 9)")
 
