@@ -7013,6 +7013,29 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/settings/desktop-startup-settings.tsx",
+      "application": "Web",
+      "candidates": [
+        "DesktopStartupSettings"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-desktop-startup-settings--default-off-light",
+          "region": "UserSettings > Advanced > Startup default off launch-at-login toggle (Light)"
+        },
+        {
+          "story": "web-business-desktop-startup-settings--macos-approval-required-dark",
+          "region": "UserSettings > Advanced > Startup macOS approval required state with Open Settings action (Dark)"
+        },
+        {
+          "story": "web-business-desktop-startup-settings--os-disabled-dark",
+          "region": "UserSettings > Advanced > Startup OS-disabled state without dead settings link (Dark)"
+        }
+      ],
+      "reason": "Mounted inside UserSettings Advanced sub-tabs on Desktop; native OS login-item registration and System Settings deep-links require desktop runtime evidence."
+    },
+    {
       "source": "src/web/src/components/community/settings/server-bot-privacy-panel.tsx",
       "application": "Web",
       "candidates": [
@@ -14106,6 +14129,54 @@
       "title": "Web/Business/Desktop Onboarding",
       "name": "Connection Error",
       "source": "src/storybook/stories/business/desktop-onboarding-dialog.stories.tsx"
+    },
+    {
+      "id": "web-business-desktop-startup-settings--default-off-light",
+      "title": "Web/Business/Desktop Startup Settings",
+      "name": "Default Off Light",
+      "source": "src/storybook/stories/business/desktop-startup-settings.stories.tsx"
+    },
+    {
+      "id": "web-business-desktop-startup-settings--default-off-dark",
+      "title": "Web/Business/Desktop Startup Settings",
+      "name": "Default Off Dark",
+      "source": "src/storybook/stories/business/desktop-startup-settings.stories.tsx"
+    },
+    {
+      "id": "web-business-desktop-startup-settings--enabled-on-light",
+      "title": "Web/Business/Desktop Startup Settings",
+      "name": "Enabled On Light",
+      "source": "src/storybook/stories/business/desktop-startup-settings.stories.tsx"
+    },
+    {
+      "id": "web-business-desktop-startup-settings--enabled-on-dark",
+      "title": "Web/Business/Desktop Startup Settings",
+      "name": "Enabled On Dark",
+      "source": "src/storybook/stories/business/desktop-startup-settings.stories.tsx"
+    },
+    {
+      "id": "web-business-desktop-startup-settings--macos-approval-required-light",
+      "title": "Web/Business/Desktop Startup Settings",
+      "name": "Macos Approval Required Light",
+      "source": "src/storybook/stories/business/desktop-startup-settings.stories.tsx"
+    },
+    {
+      "id": "web-business-desktop-startup-settings--macos-approval-required-dark",
+      "title": "Web/Business/Desktop Startup Settings",
+      "name": "Macos Approval Required Dark",
+      "source": "src/storybook/stories/business/desktop-startup-settings.stories.tsx"
+    },
+    {
+      "id": "web-business-desktop-startup-settings--os-disabled-light",
+      "title": "Web/Business/Desktop Startup Settings",
+      "name": "Os Disabled Light",
+      "source": "src/storybook/stories/business/desktop-startup-settings.stories.tsx"
+    },
+    {
+      "id": "web-business-desktop-startup-settings--os-disabled-dark",
+      "title": "Web/Business/Desktop Startup Settings",
+      "name": "Os Disabled Dark",
+      "source": "src/storybook/stories/business/desktop-startup-settings.stories.tsx"
     },
     {
       "id": "web-business-desktop-tab-bar--mac-os-integrated-chrome",

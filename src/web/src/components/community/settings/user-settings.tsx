@@ -20,6 +20,7 @@ import {
   KeyRound,
   Monitor,
   Bell,
+  Power,
 } from "@/components/icons/lucide"
 import { isTauri } from "@alook/shared/mode"
 import { Alert } from "@/components/ui/alert"
@@ -49,6 +50,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { AppearanceSettings } from "./appearance-settings"
 import { SettingsPhotoPickerButton } from "./settings-photo-picker-button"
 import { ComputerUsePermissions } from "./computer-use-permissions"
+import { DesktopStartupSettings } from "./desktop-startup-settings"
 import { WebNotificationSettings } from "./web-notification-settings"
 import type { WebNotificationSettingsSnapshot } from "@/lib/community/notifications/web-system-notification"
 import {
@@ -56,16 +58,22 @@ import {
   type ComputerPermissionsController,
   type ComputerPermissionsStatus,
 } from "@/lib/computer-permissions"
+import {
+  isDesktopAutostartRuntime,
+  type DesktopAutostartController,
+  type DesktopAutostartStatus,
+} from "@/lib/desktop-autostart"
 import type { UserSettingsInitialTab } from "@/stores/community/ui-store"
 
 export type { UserSettingsInitialTab } from "@/stores/community/ui-store"
 
 type UserSettingsTab = "profile" | "appearance" | "advanced" | "privacy" | "terms" | "billing"
-type AdvancedSubTab = "storage" | "automation" | "notifications" | "computer_use"
+type AdvancedSubTab = "storage" | "automation" | "notifications" | "startup" | "computer_use"
 
 function resolveInitialTabs(
   initialTab: UserSettingsInitialTab,
   computerUseEnabled: boolean,
+  desktopStartupEnabled: boolean,
 ): { tab: UserSettingsTab; advancedSubTab: AdvancedSubTab } {
   if (initialTab === "storage") {
     return { tab: "advanced", advancedSubTab: "storage" }
@@ -75,6 +83,9 @@ function resolveInitialTabs(
   }
   if (initialTab === "notifications") {
     return { tab: "advanced", advancedSubTab: "notifications" }
+  }
+  if (initialTab === "startup") {
+    return { tab: "advanced", advancedSubTab: desktopStartupEnabled ? "startup" : "storage" }
   }
   if (initialTab === "computer_use" || initialTab === "computer-use") {
     return { tab: "advanced", advancedSubTab: computerUseEnabled ? "computer_use" : "storage" }
@@ -228,6 +239,9 @@ export function UserSettings({
   computerPermissionsController,
   computerPermissionsInitialStatus,
   computerPermissionsResetDialogOpen,
+  desktopStartupEnabled: desktopStartupEnabledProp,
+  desktopAutostartController,
+  desktopAutostartInitialStatus,
   webNotificationsEnabled: webNotificationsEnabledProp,
   webNotificationsInitialSnapshot,
   botMemoryUpdatesInitialEnabled,
@@ -254,6 +268,9 @@ export function UserSettings({
   computerPermissionsController?: ComputerPermissionsController
   computerPermissionsInitialStatus?: ComputerPermissionsStatus
   computerPermissionsResetDialogOpen?: boolean
+  desktopStartupEnabled?: boolean
+  desktopAutostartController?: DesktopAutostartController
+  desktopAutostartInitialStatus?: DesktopAutostartStatus
   webNotificationsEnabled?: boolean
   webNotificationsInitialSnapshot?: WebNotificationSettingsSnapshot
   botMemoryUpdatesInitialEnabled?: boolean
@@ -283,21 +300,27 @@ export function UserSettings({
   const deploymentConfig = useDeploymentConfig(billingEnabledProp === undefined)
   const billingEnabled = billingEnabledProp ?? deploymentConfig.billingEnabled
   const computerUseEnabled = computerUseEnabledProp ?? isMacosDesktopRuntime()
+  const desktopStartupEnabled = desktopStartupEnabledProp ?? isDesktopAutostartRuntime()
   const webNotificationsEnabled = webNotificationsEnabledProp ?? !isTauri()
   const tabs = billingEnabled
     ? USER_SETTINGS_TABS
     : USER_SETTINGS_TABS.filter((item) => item.value !== "billing")
-  const initialResolved = resolveInitialTabs(initialTab, computerUseEnabled)
+  const initialResolved = resolveInitialTabs(
+    initialTab,
+    computerUseEnabled,
+    desktopStartupEnabled,
+  )
   const [tab, setTab] = useAtom(useCreateAtom<UserSettingsTab>(initialResolved.tab))
   const [advancedSubTab, setAdvancedSubTab] = useAtom(useCreateAtom<AdvancedSubTab>(initialResolved.advancedSubTab))
   useEffect(() => {
-    const resolved = resolveInitialTabs(initialTab, computerUseEnabled)
+    const resolved = resolveInitialTabs(initialTab, computerUseEnabled, desktopStartupEnabled)
     setTab(resolved.tab)
     setAdvancedSubTab(resolved.advancedSubTab)
-  }, [initialTab, computerUseEnabled, setTab, setAdvancedSubTab])
+  }, [initialTab, computerUseEnabled, desktopStartupEnabled, setTab, setAdvancedSubTab])
   const activeTab: UserSettingsTab = !billingEnabled && tab === "billing" ? "profile" : tab
   const activeAdvancedSubTab: AdvancedSubTab =
-    !computerUseEnabled && advancedSubTab === "computer_use"
+    (!computerUseEnabled && advancedSubTab === "computer_use")
+    || (!desktopStartupEnabled && advancedSubTab === "startup")
       ? "storage"
       : advancedSubTab
   const billing = useBilling(billingReturn, billingEnabled && activeTab === "billing")
@@ -459,6 +482,7 @@ export function UserSettings({
                     nextValue === "storage"
                     || nextValue === "automation"
                     || nextValue === "notifications"
+                    || nextValue === "startup"
                     || nextValue === "computer_use"
                   ) {
                     setAdvancedSubTab(nextValue)
@@ -479,6 +503,12 @@ export function UserSettings({
                     <Bell aria-hidden="true" className="size-4" />
                     Notifications
                   </TabsTrigger>
+                  {desktopStartupEnabled ? (
+                    <TabsTrigger value="startup">
+                      <Power aria-hidden="true" className="size-4" />
+                      <span>{m.community_settings_startup_tab()}</span>
+                    </TabsTrigger>
+                  ) : null}
                   {computerUseEnabled ? (
                     <TabsTrigger value="computer_use">
                       <Monitor aria-hidden="true" className="size-4" />
@@ -505,6 +535,16 @@ export function UserSettings({
                     />
                   ) : null}
                 </TabsContent>
+                {desktopStartupEnabled ? (
+                  <TabsContent value="startup" className="flex min-h-0 flex-1 flex-col">
+                    {activeTab === "advanced" && activeAdvancedSubTab === "startup" ? (
+                      <DesktopStartupSettings
+                        controller={desktopAutostartController}
+                        initialStatus={desktopAutostartInitialStatus}
+                      />
+                    ) : null}
+                  </TabsContent>
+                ) : null}
                 {computerUseEnabled ? (
                   <TabsContent value="computer_use" className="flex min-h-0 flex-1 flex-col">
                     {activeTab === "advanced" && activeAdvancedSubTab === "computer_use" ? (
