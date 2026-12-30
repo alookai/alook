@@ -3,6 +3,7 @@ import { copyFile, readFile, writeFile } from "node:fs/promises"
 import { prepareBlogImages } from "../../web/blog/scripts/prepare-images.mjs"
 import { ensureParaglide } from "../../web/scripts/ensure-paraglide.mjs"
 import { prepareHtmlPreview } from "@alook/shared/html-attachment-preview"
+import { renderNerdconfStorybookAssets } from "../../../scripts/theme-packs/export-legacy-partners"
 
 ensureParaglide(fileURLToPath(new URL("../../web/", import.meta.url)))
 
@@ -12,3 +13,6 @@ await writeFile(new URL("../public/preview/attachment.html", import.meta.url), p
 const rawTall = await readFile(new URL("../fixtures/attachment-tall.html", import.meta.url), "utf8")
 await writeFile(new URL("../public/preview/attachment-tall.html", import.meta.url), prepareHtmlPreview(rawTall))
 await prepareBlogImages(fileURLToPath(new URL("../../web/blog/", import.meta.url)))
+await renderNerdconfStorybookAssets(
+  fileURLToPath(new URL("../public/api/public/theme-packs/assets", import.meta.url)),
+)
