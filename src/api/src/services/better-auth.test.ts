@@ -527,4 +527,116 @@ describe("createAuth anti-abuse & forensic hardening", () => {
       }),
     ).rejects.toMatchObject({ statusCode: 400 })
   })
+
+  it("revokes Direct Reply tokens on remote session deletion while keeping mobile sign-out scoped", async () => {
+    const { queries } = await import("@alook/shared/db")
+    const disableSpy = vi.spyOn(queries.communityPushDevice, "disablePushDevice").mockResolvedValue(true)
+    const clearSpy = vi.spyOn(queries.communityPushDevice, "clearUserDirectReplyTokenHashes").mockResolvedValue(1)
+    try {
+      const capture = vi.fn((options: unknown) => options)
+      createAuth(makeEnv(), {
+        betterAuth: capture as never,
+        getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })) as never,
+      })
+      const opts = capture.mock.calls[0]?.[0] as {
+        databaseHooks: {
+          session: {
+            delete: { after: (s: { id: string; userId: string }, ctx?: { request?: Request }) => Promise<void> }
+          }
+        }
+      }
+      const after = opts.databaseHooks.session.delete.after
+
+      // 1. Single-device mobile sign-out disables only that installation.
+      await after(
+        { id: "s1", userId: "u_1" },
+        {
+          request: new Request("https://alook.ai/api/auth/sign-out", {
+            headers: { "X-Alook-Push-Installation-Id": "inst-android-self" },
+          }),
+        },
+      )
+      expect(disableSpy).toHaveBeenCalledWith(
+        { kind: "primary-db" },
+        expect.objectContaining({ userId: "u_1", installationId: "inst-android-self" }),
+      )
+      expect(clearSpy).not.toHaveBeenCalled()
+
+      // 2. Web/Desktop /sign-out (no installation header) and passive /get-session expiry are no-ops.
+      disableSpy.mockClear()
+      clearSpy.mockClear()
+      await after({ id: "s2a", userId: "u_1" }, { request: new Request("https://alook.ai/api/auth/sign-out") })
+      await after({ id: "s2b", userId: "u_1" }, { request: new Request("https://alook.ai/api/auth/get-session") })
+      await after(
+        { id: "s2c", userId: "u_1" },
+        {
+          request: new Request("https://alook.ai/api/auth/get-session", {
+            headers: { "X-Alook-Push-Installation-Id": "inst-android-self" },
+          }),
+        },
+      )
+      expect(disableSpy).not.toHaveBeenCalled()
+      expect(clearSpy).not.toHaveBeenCalled()
+
+      // 3. Mobile /change-password & /revoke-other-sessions clear other devices & dedupe per Request.
+      const revokeOtherReq = new Request("https://alook.ai/api/auth/revoke-other-sessions", {
+        headers: { "X-Alook-Push-Installation-Id": "inst-android-self" },
+      })
+      await after({ id: "s3a", userId: "u_1" }, { request: revokeOtherReq })
+      await after({ id: "s3b", userId: "u_1" }, { request: revokeOtherReq })
+      expect(disableSpy).not.toHaveBeenCalled()
+      expect(clearSpy).toHaveBeenCalledTimes(1)
+      expect(clearSpy).toHaveBeenCalledWith(
+        { kind: "primary-db" },
+        expect.objectContaining({ userId: "u_1", excludeInstallationId: "inst-android-self" }),
+      )
+
+      clearSpy.mockClear()
+      await after(
+        { id: "s3c", userId: "u_1" },
+        {
+          request: new Request("https://alook.ai/api/auth/change-password", {
+            headers: { "X-Alook-Push-Installation-Id": "inst-android-self" },
+          }),
+        },
+      )
+      expect(disableSpy).not.toHaveBeenCalled()
+      expect(clearSpy).toHaveBeenCalledWith(
+        { kind: "primary-db" },
+        expect.objectContaining({ userId: "u_1", excludeInstallationId: "inst-android-self" }),
+      )
+
+      // 4. /revoke-session, /revoke-sessions, and /delete-user fail-closed (clear all even with header).
+      for (const path of ["/api/auth/revoke-session", "/api/auth/revoke-sessions", "/api/auth/delete-user"]) {
+        clearSpy.mockClear()
+        await after(
+          { id: `s4-${path}`, userId: "u_1" },
+          {
+            request: new Request(`https://alook.ai${path}`, {
+              headers: { "X-Alook-Push-Installation-Id": "inst-android-self" },
+            }),
+          },
+        )
+        expect(disableSpy).not.toHaveBeenCalled()
+        expect(clearSpy).toHaveBeenCalledWith(
+          { kind: "primary-db" },
+          expect.objectContaining({ userId: "u_1" }),
+        )
+        expect(clearSpy.mock.calls[0]?.[1]).not.toHaveProperty("excludeInstallationId")
+      }
+
+      // 5. Dedup is per (request, userId) and rolls back on transient DB error so subsequent rows retry.
+      clearSpy.mockClear()
+      clearSpy.mockRejectedValueOnce(new Error("transient D1 error")).mockResolvedValue(1)
+      const retryReq = new Request("https://alook.ai/api/auth/revoke-sessions")
+      await after({ id: "s5a", userId: "u_1" }, { request: retryReq })
+      await after({ id: "s5b", userId: "u_1" }, { request: retryReq })
+      await after({ id: "s5c", userId: "u_2" }, { request: retryReq })
+      expect(clearSpy).toHaveBeenCalledTimes(3)
+      expect(clearSpy.mock.calls.map((c) => c[1].userId)).toEqual(["u_1", "u_1", "u_2"])
+    } finally {
+      disableSpy.mockRestore()
+      clearSpy.mockRestore()
+    }
+  })
 })

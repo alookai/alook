@@ -257,6 +257,25 @@ function isAllowedUserImageValue(value: unknown): boolean {
 }
 
 const newSignupRequests = new WeakSet<object>()
+const directReplyClearedUsers = new WeakMap<Request, Set<string>>()
+
+const REVOKE_ALL_DIRECT_REPLY_PATHS = [
+  "/revoke-sessions",
+  "/revoke-session",
+  "/delete-user",
+  "/delete-user/callback",
+] as const
+const REVOKE_OTHER_DIRECT_REPLY_PATHS = ["/revoke-other-sessions", "/change-password"] as const
+
+function classifySessionDeletePushCleanup(
+  pathname: string,
+): "sign_out" | "clear_all" | "clear_others" | "noop" {
+  const normalized = pathname.replace(/\/+$/, "")
+  if (normalized.endsWith("/sign-out")) return "sign_out"
+  if (REVOKE_ALL_DIRECT_REPLY_PATHS.some((s) => normalized.endsWith(s))) return "clear_all"
+  if (REVOKE_OTHER_DIRECT_REPLY_PATHS.some((s) => normalized.endsWith(s))) return "clear_others"
+  return "noop"
+}
 
 function throwInvalidEmailError(): never {
   throw new APIError("BAD_REQUEST", {
@@ -806,21 +825,43 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
               revokeUserSessionsInWsDo(env, session.userId, session.id),
               deps,
             )
-            const rawInstallationId = ctx?.request?.headers.get(API_PUSH_INSTALLATION_ID_HEADER)?.trim()
-            if (!rawInstallationId) return
-            const parsedInstallationId = installationIdSchema.safeParse(rawInstallationId)
-            if (!parsedInstallationId.success) return
-            try {
-              await queries.communityPushDevice.disablePushDevice(
-                primaryDbImpl(env.DB),
-                {
+            const req = ctx?.request
+            if (!req) return
+            const action = classifySessionDeletePushCleanup(new URL(req.url).pathname)
+            if (action === "noop") return
+            const rawInstallationId = req.headers.get(API_PUSH_INSTALLATION_ID_HEADER)?.trim()
+            const parsedInstallationId = rawInstallationId
+              ? installationIdSchema.safeParse(rawInstallationId)
+              : null
+            const now = new Date().toISOString()
+            const db = primaryDbImpl(env.DB)
+            if (action === "sign_out") {
+              if (!parsedInstallationId?.success) return
+              try {
+                await queries.communityPushDevice.disablePushDevice(db, {
                   userId: session.userId,
                   installationId: parsedInstallationId.data,
-                  now: new Date().toISOString(),
-                },
-              )
+                  now,
+                })
+              } catch {
+                // Best-effort cleanup scoped strictly to this signing-out installation.
+              }
+              return
+            }
+            const clearedUsers = directReplyClearedUsers.get(req) ?? new Set<string>()
+            if (clearedUsers.has(session.userId)) return
+            clearedUsers.add(session.userId)
+            directReplyClearedUsers.set(req, clearedUsers)
+            try {
+              await queries.communityPushDevice.clearUserDirectReplyTokenHashes(db, {
+                userId: session.userId,
+                ...(action === "clear_others" && parsedInstallationId?.success
+                  ? { excludeInstallationId: parsedInstallationId.data }
+                  : {}),
+                now,
+              })
             } catch {
-              // Best-effort cleanup scoped strictly to this signing-out installation.
+              clearedUsers.delete(session.userId)
             }
           },
         },

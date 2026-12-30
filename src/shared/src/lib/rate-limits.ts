@@ -64,6 +64,9 @@ export const RATE_LIMITS = {
   "auth:mobileHandoffCodeIp": {
     windowMs: 900_000, max: 10, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded",
   },
+  "auth:mobileHandoffCodeGlobal": {
+    windowMs: 60_000, max: 60, failClosed: true, auth: "unauthenticated", keyKind: "token", storage: "sharded",
+  },
   "auth:mobileHandoffExchangeIp": {
     windowMs: 60_000, max: 45, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded",
   },
@@ -126,6 +129,14 @@ export const RATE_LIMITS = {
     failClosed: true,
     auth: "authenticated",
     keyKind: "user",
+    storage: "sharded",
+  },
+  "community:directReplyIp": {
+    windowMs: 60_000,
+    max: 60,
+    failClosed: true,
+    auth: "unauthenticated",
+    keyKind: "ip",
     storage: "sharded",
   },
   "newsletter:subscribe": { windowMs: LONG_SHARDED_RATE_LIMIT_WINDOW_MAX_MS, max: 10, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },

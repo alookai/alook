@@ -6,6 +6,7 @@ import * as coreSchema from "../../src/db/schema";
 import * as communitySchema from "../../src/db/community-schema";
 import type { Database } from "../../src/db";
 import {
+  DIRECT_REPLY_TOKEN_TTL_MS,
   PUSH_CAPABILITY_DIRECT_REPLY_ANDROID,
   PUSH_CAPABILITY_LIVE_ACTIVITY_IOS,
   PUSH_CAPABILITY_LIVE_UPDATES_ANDROID,
@@ -13,6 +14,7 @@ import {
   authenticateDirectReplyDevice,
   clearPushDeviceDirectReplyTokenHash,
   clearPushDeviceLiveActivityPushToken,
+  clearUserDirectReplyTokenHashes,
   decodePushDeviceCapabilities,
   disablePushDevice,
   encodePushDeviceCapabilities,
@@ -476,18 +478,36 @@ describe("community push device queries", () => {
         liveActivityPushTokenEncrypted: "enc-live-push",
       });
 
-      // Authenticate Direct Reply succeeds for active human and fails closed on invalid cases.
+      // Authenticate Direct Reply succeeds within TTL and fails closed on expired/invalid cases.
       await expect(authenticateDirectReplyDevice(migrated.db, {
         installationId: "inst-ios",
         tokenHash: replyHash,
+        now: "2026-09-12T00:07:00.000Z",
       })).resolves.toEqual({ userId: "u_human", installationId: "inst-ios", platform: "ios" });
       await expect(authenticateDirectReplyDevice(migrated.db, {
         installationId: "inst-ios",
+        tokenHash: replyHash,
+        now: new Date(Date.parse("2026-09-12T00:06:00.000Z") + DIRECT_REPLY_TOKEN_TTL_MS).toISOString(),
+      })).resolves.toEqual({ userId: "u_human", installationId: "inst-ios", platform: "ios" });
+      await expect(authenticateDirectReplyDevice(migrated.db, {
+        installationId: "inst-ios",
+        tokenHash: replyHash,
+        now: new Date(Date.parse("2026-09-12T00:06:00.000Z") + DIRECT_REPLY_TOKEN_TTL_MS + 1).toISOString(),
+      })).resolves.toBeNull();
+      await expect(authenticateDirectReplyDevice(migrated.db, {
+        installationId: "inst-ios",
+        tokenHash: replyHash,
+        now: "not-a-date",
+      })).resolves.toBeNull();
+      await expect(authenticateDirectReplyDevice(migrated.db, {
+        installationId: "inst-ios",
         tokenHash: "f".repeat(64),
+        now: "2026-09-12T00:07:00.000Z",
       })).resolves.toBeNull();
       await expect(authenticateDirectReplyDevice(migrated.db, {
         installationId: "",
         tokenHash: replyHash,
+        now: "2026-09-12T00:07:00.000Z",
       })).resolves.toBeNull();
 
       // Clear active Live Activity push token while keeping push-to-start token.
@@ -514,6 +534,7 @@ describe("community push device queries", () => {
       await expect(authenticateDirectReplyDevice(migrated.db, {
         installationId: "inst-ios",
         tokenHash: replyHash,
+        now: "2026-09-12T00:10:00.000Z",
       })).resolves.toBeNull();
 
       // Direct Reply auth rejects bots, soft-deleted users, and disabled devices.
@@ -535,6 +556,7 @@ describe("community push device queries", () => {
         await expect(authenticateDirectReplyDevice(migrated.db, {
           installationId: inst,
           tokenHash: h,
+          now: "2026-09-12T00:11:00.000Z",
         })).resolves.toBeNull();
       }
 
@@ -554,6 +576,7 @@ describe("community push device queries", () => {
       await expect(authenticateDirectReplyDevice(migrated.db, {
         installationId: "inst-ios",
         tokenHash: otherHash,
+        now: "2026-09-12T00:13:00.000Z",
       })).resolves.toBeNull();
 
       await setPushDeviceDirectReplyTokenHash(migrated.db, {
@@ -575,6 +598,70 @@ describe("community push device queries", () => {
         live_activity_start_token_encrypted: null,
         disabled_at: "2026-09-12T00:14:00.000Z",
       });
+
+      // clearUserDirectReplyTokenHashes wipes active user tokens (with optional self-exclusion)
+      const h1 = "3".repeat(64);
+      const h2 = "4".repeat(64);
+      const hOther = "5".repeat(64);
+      for (const [uid, inst, h] of [
+        ["u_human", "inst-and-1", h1],
+        ["u_human", "inst-and-2", h2],
+        ["u_other", "inst-and-other", hOther],
+      ] as const) {
+        await registerPushDevice(migrated.db, registration({
+          userId: uid,
+          installationId: inst,
+          platform: "android",
+          providerEnvironment: "production",
+          providerTokenHash: h,
+          now: "2026-09-12T01:00:00.000Z",
+        }));
+        await setPushDeviceDirectReplyTokenHash(migrated.db, {
+          userId: uid,
+          installationId: inst,
+          tokenHash: h,
+          now: "2026-09-12T01:00:00.000Z",
+        });
+      }
+      expect(await clearUserDirectReplyTokenHashes(migrated.db, {
+        userId: "u_human",
+        excludeInstallationId: "inst-and-1",
+        now: "2026-09-12T01:05:00.000Z",
+      })).toBe(1);
+      await expect(authenticateDirectReplyDevice(migrated.db, {
+        installationId: "inst-and-1",
+        tokenHash: h1,
+        now: "2026-09-12T01:06:00.000Z",
+      })).resolves.toEqual({ userId: "u_human", installationId: "inst-and-1", platform: "android" });
+      await expect(authenticateDirectReplyDevice(migrated.db, {
+        installationId: "inst-and-2",
+        tokenHash: h2,
+        now: "2026-09-12T01:06:00.000Z",
+      })).resolves.toBeNull();
+      expect(await clearUserDirectReplyTokenHashes(migrated.db, {
+        userId: "u_human",
+        now: "2026-09-12T01:07:00.000Z",
+      })).toBe(1);
+      await expect(authenticateDirectReplyDevice(migrated.db, {
+        installationId: "inst-and-1",
+        tokenHash: h1,
+        now: "2026-09-12T01:08:00.000Z",
+      })).resolves.toBeNull();
+      // Other user's token remains intact.
+      await expect(authenticateDirectReplyDevice(migrated.db, {
+        installationId: "inst-and-other",
+        tokenHash: hOther,
+        now: "2026-09-12T01:08:00.000Z",
+      })).resolves.toEqual({ userId: "u_other", installationId: "inst-and-other", platform: "android" });
+      // NULL issued_at fails closed.
+      migrated.sqlite.prepare(
+        "UPDATE community_push_device SET direct_reply_token_issued_at = NULL WHERE installation_id = 'inst-and-other'",
+      ).run();
+      await expect(authenticateDirectReplyDevice(migrated.db, {
+        installationId: "inst-and-other",
+        tokenHash: hOther,
+        now: "2026-09-12T01:08:00.000Z",
+      })).resolves.toBeNull();
     } finally {
       migrated.sqlite.close();
     }
