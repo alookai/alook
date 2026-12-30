@@ -32,22 +32,19 @@ import {
 import { parseSeq } from "@alook/shared"
 import { WsControlChannel } from "../../../src/daemon/src/server/ws-control-channel"
 import type { HostCommand } from "../../../src/daemon/src/server/contract"
-import { nanoid, seedPairedBot, cleanupPairedBot, type DaemonItFixture } from "./seed-helpers"
+import {
+  nanoid,
+  seedPairedBot,
+  cleanupPairedBot,
+  assertResOk,
+  waitForAsync,
+  waitForMachineOnline,
+  type DaemonItFixture,
+} from "./seed-helpers"
 
 const APP_URL = process.env.APP_URL ?? "http://localhost:3000"
 const WS_DO_URL = process.env.WS_DO_URL ?? "ws://localhost:8789"
 const TEST_DAEMON_VERSION = "0.1.7"
-
-// Assert a response is ok, but on failure surface the STATUS + body — a bare
-// `expect(res.ok).toBe(true)` only tells you "false", which is undiagnosable in
-// CI (is it a 401 key-timing? a 500 handler throw? a transport timeout?). This
-// turns the opaque failure into an actionable signature.
-async function assertResOk(res: Response, label: string): Promise<void> {
-  if (res.ok) return
-  let body = ""
-  try { body = (await res.text()).slice(0, 500) } catch { body = "<unreadable body>" }
-  throw new Error(`${label}: expected ok, got HTTP ${res.status} ${res.statusText} — body: ${body}`)
-}
 
 async function waitFor<T>(check: () => T | undefined, timeoutMs = 15_000, intervalMs = 200): Promise<T> {
   const deadline = Date.now() + timeoutMs
@@ -55,30 +52,6 @@ async function waitFor<T>(check: () => T | undefined, timeoutMs = 15_000, interv
     const v = check()
     if (v !== undefined) return v
     if (Date.now() > deadline) throw new Error("waitFor: timed out")
-    await new Promise((r) => setTimeout(r, intervalMs))
-  }
-}
-
-async function waitForAsync<T>(
-  check: () => Promise<T | undefined>,
-  timeoutMs = 15_000,
-  intervalMs = 200,
-  describeTimeout?: () => string,
-): Promise<T> {
-  const deadline = Date.now() + timeoutMs
-  let lastDetail = "no attempt yet"
-  for (; ;) {
-    try {
-      const v = await check()
-      if (v !== undefined) return v
-      lastDetail = "check returned undefined"
-    } catch (err) {
-      lastDetail = err instanceof Error ? err.message : String(err)
-    }
-    if (Date.now() > deadline) {
-      const extra = describeTimeout ? `; ${describeTimeout()}` : ""
-      throw new Error(`waitForAsync: timed out (${lastDetail}${extra})`)
-    }
     await new Promise((r) => setTimeout(r, intervalMs))
   }
 }
@@ -101,62 +74,6 @@ async function waitForChannelReply(
     const readBody = JSON.parse(raw) as { messages: Array<{ content: string }> }
     return readBody.messages.some((m) => m.content === replyText) ? true : undefined
   }, timeoutMs)
-}
-
-async function waitForMachineOnline(
-  machineId: string,
-  ownerCookie: string,
-  expectedDaemonVersion: string,
-  activeChannel: WsControlChannel,
-  timeoutMs = 15_000,
-): Promise<void> {
-  let lastHttpStatus: number | null = null
-  let lastStatus: string | undefined
-  let lastDaemonVersion: string | undefined
-  let lastBodySnippet: string | null = null
-  const outcome = await waitForAsync<"online" | "closed">(
-    async () => {
-      if (activeChannel.status === "closed") return "closed"
-      const res = await sessionRequest("/api/community/machines?view=list", ownerCookie)
-      lastHttpStatus = res.status
-      const raw = await res.text()
-      if (!res.ok) {
-        lastBodySnippet = raw.slice(0, 200)
-        throw new Error(`machine list read failed status=${res.status} body=${lastBodySnippet}`)
-      }
-      if (!raw.trim()) {
-        lastBodySnippet = "<empty body>"
-        throw new Error("machine list read returned empty body")
-      }
-      lastBodySnippet = raw.slice(0, 200)
-      const body = JSON.parse(raw) as {
-        machines: Array<{ id: string; status: string; daemonVersion: string }>
-      }
-      const machine = body.machines.find((m) => m.id === machineId)
-      lastStatus = machine?.status
-      lastDaemonVersion = machine?.daemonVersion
-      lastBodySnippet = null
-      return machine?.status === "online" && machine.daemonVersion === expectedDaemonVersion
-        ? "online"
-        : undefined
-    },
-    timeoutMs,
-    200,
-    () => {
-      const statusPart = `status=${lastStatus === undefined ? "missing" : JSON.stringify(lastStatus)}`
-      const verPart = `daemonVersion=${lastDaemonVersion === undefined ? "missing" : JSON.stringify(lastDaemonVersion)}`
-      const bodyPart = lastBodySnippet !== null ? ` body=${JSON.stringify(lastBodySnippet)}` : ""
-      return [
-        `httpStatus=${lastHttpStatus ?? "none"}`,
-        statusPart,
-        verPart,
-        `channelStatus=${activeChannel.status}${bodyPart}`,
-      ].join(" ")
-    },
-  )
-  if (outcome === "closed") {
-    throw new Error("control channel closed before machine reached online status")
-  }
 }
 
 let seed: TestSeed
