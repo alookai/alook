@@ -76,7 +76,9 @@ describe("community notification target query", () => {
       messageId: "message-dm",
       channelId: "dm-1",
       seq: 11,
+      authorId: "author-1",
       authorName: "Alice",
+      canDirectReply: true,
       content: "**hello**",
       conversationKind: "dm",
       serverName: null,
@@ -92,7 +94,9 @@ describe("community notification target query", () => {
       channelId: "channel-1",
       serverId: "server-1",
       seq: 12,
+      authorId: "author-1",
       authorName: "Alice",
+      canDirectReply: true,
       content: "**hello**",
       conversationKind: "channel",
       serverName: "Studio",
@@ -113,7 +117,9 @@ describe("community notification target query", () => {
         channelId,
         serverId: "server-1",
         seq,
+        authorId: "author-1",
         authorName: "Alice",
+        canDirectReply: true,
         content: "**hello**",
         conversationKind: "thread",
         serverName: "Studio",
@@ -130,7 +136,9 @@ describe("community notification target query", () => {
       channelId: "thread-blank",
       serverId: "server-blank",
       seq: 15,
+      authorId: "author-blank",
       authorName: "   ",
+      canDirectReply: true,
       content: "**hello**",
       conversationKind: "thread",
       serverName: "   ",
@@ -146,7 +154,9 @@ describe("community notification target query", () => {
       channelId: "thread-orphan",
       serverId: "server-missing",
       seq: 16,
+      authorId: "author-1",
       authorName: "Alice",
+      canDirectReply: true,
       content: "**hello**",
       conversationKind: "thread",
       serverName: null,
@@ -276,5 +286,68 @@ describe("community notification target query", () => {
       title: "Launch Crew · QA",
       body: "Alice: Ship it",
     });
+  });
+
+  it("projects canonical human-indistinguishable bot avatars, safe push media thumbs, and fail-closed canDirectReply", async () => {
+    const thumbKey = `attachment-thumbnails/sha256/${"a".repeat(64)}`;
+    const fileKey = `attachments/sha256/${"b".repeat(64)}`;
+    sqlite.prepare(
+      "INSERT INTO user (id, name, email, discriminator, isBot, image, avatarVersion) VALUES ('bot-hidden', 'Helper', 'helper@bot.test', '7777', 1, '/api/community/bots/bot-hidden/avatar?v=3', 3)",
+    ).run();
+    sqlite.prepare(
+      "INSERT INTO community_message (id, author_id, content, channel_id, seq, type, created_at) VALUES ('msg-bot-thumb', 'bot-hidden', 'Preview ready', 'channel-1', 20, 'chat', '2026-09-12T00:00:05Z'), ('msg-file-img', 'author-1', 'Small png', 'channel-1', 21, 'chat', '2026-09-12T00:00:06Z'), ('msg-sys', 'author-1', 'Thread created', 'channel-1', 22, 'thread_created', '2026-09-12T00:00:07Z'), ('msg-forum-root', 'author-1', 'Root', 'forum-1', 23, 'chat', '2026-09-12T00:00:08Z')",
+    ).run();
+    await db.insert(communityAttachment).values([
+      {
+        id: "att-thumb",
+        uploaderId: "bot-hidden",
+        r2Key: `attachments/sha256/${"c".repeat(64)}`,
+        thumbnailR2Key: thumbKey,
+        filename: "video.mp4",
+        contentType: "video/mp4",
+        size: 1_500_000,
+        createdAt: "2026-09-12T00:00:05.000Z",
+      },
+      {
+        id: "att-small-png",
+        uploaderId: "author-1",
+        r2Key: fileKey,
+        filename: "card.png",
+        contentType: "image/png",
+        size: 64_000,
+        createdAt: "2026-09-12T00:00:06.000Z",
+      },
+    ]);
+    await db.insert(communityMessageAttachment).values([
+      { messageId: "msg-bot-thumb", attachmentId: "att-thumb", position: 0 },
+      { messageId: "msg-file-img", attachmentId: "att-small-png", position: 0 },
+    ]);
+
+    const botTarget = await getPushNotificationTarget(db, "msg-bot-thumb");
+    // Hide My Bots: avatar URL is canonical /users/.../avatar (never /bots/...), and no isBot or #7777 leaks.
+    expect(botTarget?.authorAvatarUrl).toBe("/api/community/users/bot-hidden/avatar?v=3");
+    expect(botTarget).not.toHaveProperty("isBot");
+    expect(botTarget?.firstMediaThumb).toEqual({
+      attachmentId: "att-thumb",
+      kind: "thumb",
+      r2Key: thumbKey,
+      contentType: "image/jpeg",
+      sizeBytes: null,
+    });
+    expect(botTarget?.canDirectReply).toBe(true);
+
+    const imgTarget = await getPushNotificationTarget(db, "msg-file-img");
+    expect(imgTarget?.firstMediaThumb).toEqual({
+      attachmentId: "att-small-png",
+      kind: "file",
+      r2Key: fileKey,
+      contentType: "image/png",
+      sizeBytes: 64_000,
+    });
+
+    const sysTarget = await getPushNotificationTarget(db, "msg-sys");
+    expect(sysTarget?.canDirectReply).toBe(false);
+    const forumTarget = await getPushNotificationTarget(db, "msg-forum-root");
+    expect(forumTarget?.canDirectReply).toBe(false);
   });
 });

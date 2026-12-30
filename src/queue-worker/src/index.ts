@@ -120,6 +120,15 @@ function extractDlqFields(msg: Message<unknown>): {
         payloadJson,
       }
     }
+    if (task.kind === "mobile-live-status") {
+      return {
+        id: fallbackId,
+        kind: task.kind,
+        messageId: String(task.revision),
+        targetId: task.viewerUserId,
+        payloadJson,
+      }
+    }
     const targetId = task.kind === "bot-wake" ? task.botUserId : task.userId
     return {
       id: fallbackId,
@@ -254,9 +263,9 @@ async function waitForDevHttpRetry(delayMs: number): Promise<void> {
 }
 
 function queueTaskLogRef(task: AlookQueueTask): string {
-  return task.kind === "mobile-push-dismiss"
-    ? (task.targetId ?? task.scope ?? "")
-    : task.messageId
+  if (task.kind === "mobile-push-dismiss") return task.targetId ?? task.scope ?? ""
+  if (task.kind === "mobile-live-status") return String(task.revision)
+  return task.messageId
 }
 
 async function resolveDevHttpTask(
@@ -355,10 +364,12 @@ export default {
         ? "bot_wake"
         : task.kind === "mobile-push-dismiss"
           ? "mobile_push_dismiss"
-          : "mobile_push"
+          : task.kind === "mobile-live-status"
+            ? "mobile_live_status"
+            : "mobile_push"
       const actorId = task.kind === "mobile-push"
         ? task.userId
-        : task.kind === "mobile-push-dismiss"
+        : task.kind === "mobile-push-dismiss" || task.kind === "mobile-live-status"
           ? task.viewerUserId
           : undefined
       try {

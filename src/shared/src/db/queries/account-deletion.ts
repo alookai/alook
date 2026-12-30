@@ -17,6 +17,7 @@ import {
   communityFriendship,
   communityMention,
   communityMessage,
+  communityPushDevice,
   communityServer,
   communityServerMember,
   communityUserMeme,
@@ -490,6 +491,15 @@ export async function beginAccountDeletion(db: Database, userId: string) {
       .where(and(isNull(user.deletedAt), or(eq(user.id, userId), and(eq(user.ownerUserId, userId), eq(user.isBot, true))))),
     db.delete(session).where(eq(session.userId, userId)),
     db.delete(communityServerMember).where(inArray(communityServerMember.userId, identitiesQuery)),
+    db.update(communityPushDevice).set({
+      disabledAt: now,
+      liveActivityStartTokenEncrypted: null,
+      liveActivityPushTokenEncrypted: null,
+      liveActivityUpdatedAt: null,
+      directReplyTokenHash: null,
+      directReplyTokenIssuedAt: null,
+      updatedAt: now,
+    }).where(and(eq(communityPushDevice.userId, userId), isNull(communityPushDevice.disabledAt))),
     db.update(user).set({ updatedAt: now }).where(eq(user.id, userId)),
   ])
 }

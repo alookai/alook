@@ -145,11 +145,40 @@ describe("account deletion snapshot and delete queries", () => {
     run("INSERT INTO user (id, email, name, discriminator) VALUES ('owner', 'owner@test', 'Owner', '0001'), ('other', 'other@test', 'Other', '0002')")
     run("INSERT INTO user (id, email, name, discriminator, isBot, ownerUserId) VALUES ('bot', 'bot@test', 'Bot', '0003', 1, 'owner')")
     run("INSERT INTO session (id, userId, token, expiresAt) VALUES ('s1', 'owner', 'test', '2099-01-01T00:00:00.000Z')")
+    run(
+      [
+        "INSERT INTO community_push_device",
+        "(id, user_id, installation_id, platform, provider_environment,",
+        "provider_token_encrypted, provider_token_hash,",
+        "live_activity_start_token_encrypted, live_activity_push_token_encrypted,",
+        "direct_reply_token_hash, direct_reply_token_issued_at,",
+        "last_seen_at, created_at, updated_at)",
+        "VALUES",
+        "('d_owner', 'owner', 'inst-owner', 'ios', 'production', 'enc1', ?, 'enc-start', 'enc-push', ?, ?, ?, ?, ?),",
+        "('d_other', 'other', 'inst-other', 'android', 'production', 'enc2', ?, NULL, NULL, ?, ?, ?, ?, ?)",
+      ].join(" "),
+      "a".repeat(64),
+      "b".repeat(64),
+      now,
+      now,
+      now,
+      now,
+      "c".repeat(64),
+      "d".repeat(64),
+      now,
+      now,
+      now,
+      now,
+    )
     run("INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES ('shared_srv', 'Shared', '1001', 'other', ?), ('owned_srv', 'Owned', '1002', 'owner', ?)", now, now)
     run("INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES ('m_owner_shared', 'shared_srv', 'owner', 'member', ?), ('m_bot_shared', 'shared_srv', 'bot', 'member', ?), ('m_other_shared', 'shared_srv', 'other', 'owner', ?), ('m_owner_owned', 'owned_srv', 'owner', 'owner', ?), ('m_other_owned', 'owned_srv', 'other', 'member', ?)", now, now, now, now, now)
     await beginAccountDeletion(db, "owner")
     expect(sqlite.prepare("SELECT id FROM user WHERE deletedAt IS NOT NULL ORDER BY id").all()).toEqual([{ id: "bot" }, { id: "owner" }])
     expect(sqlite.prepare("SELECT id FROM session").all()).toEqual([])
+    expect(sqlite.prepare("SELECT id, disabled_at IS NOT NULL AS disabled, live_activity_start_token_encrypted AS la_start, live_activity_push_token_encrypted AS la_push, direct_reply_token_hash AS dr_hash FROM community_push_device ORDER BY id").all()).toEqual([
+      { id: "d_other", disabled: 0, la_start: null, la_push: null, dr_hash: "d".repeat(64) },
+      { id: "d_owner", disabled: 1, la_start: null, la_push: null, dr_hash: null },
+    ])
     expect(sqlite.prepare("SELECT id FROM community_server_member ORDER BY id").all()).toEqual([
       { id: "m_other_owned" },
       { id: "m_other_shared" },

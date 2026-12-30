@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from "vitest"
 import { canonicalMediaAttachmentUrl, mediaEdgeFallbackUrl } from "../../src/constants/community"
 import {
+  PUSH_MEDIA_MAX_BYTES,
+  PUSH_MEDIA_TTL_SEC,
   computeMediaEdgeBucketExpiry,
   fetchR2MediaObject,
   matchesHttpIfNoneMatch,
   matchesHttpIfRangeEtag,
   parseMediaByteRange,
   signMediaEdgeUrl,
+  signPushMediaEdgeUrl,
   verifyMediaEdgePathname,
 } from "../../src/community/media-edge"
 
@@ -194,5 +197,70 @@ describe("media-edge shared token, URL, RFC 9110, and R2 fetch", () => {
     expect(headRes).toMatchObject({ kind: "ok" })
     expect(preferHeadCase.head).toHaveBeenCalledTimes(1)
     expect(preferHeadCase.get).not.toHaveBeenCalled()
+  })
+
+  it("signPushMediaEdgeUrl enforces 10-min TTL, 256 KiB cap, safe image MIME allowlist, and verifies via media-edge", () => {
+    const now = 1_700_000_000
+    const signedThumb = signPushMediaEdgeUrl({
+      channelId: "ch_1",
+      attachmentId: "att_1",
+      kind: "thumb",
+      r2Key: THUMB_KEY,
+      contentType: "image/jpeg",
+      size: 48_000,
+    }, SECRET, now)
+    expect(signedThumb).toBeTruthy()
+    expect(verifyMediaEdgePathname(signedThumb!, SECRET, now)).toEqual({
+      ok: true,
+      kind: "thumb",
+      r2Key: THUMB_KEY,
+      contentType: "image/jpeg",
+      size: 48_000,
+      remainingSec: PUSH_MEDIA_TTL_SEC,
+    })
+    expect(verifyMediaEdgePathname(signedThumb!, SECRET, now + PUSH_MEDIA_TTL_SEC)).toEqual({
+      ok: false,
+      status: 403,
+      reason: "expired",
+    })
+
+    // Rejects oversized, non-image, invalid key, bad secret, or invalid IDs.
+    expect(signPushMediaEdgeUrl({
+      channelId: "ch_1",
+      attachmentId: "att_1",
+      kind: "file",
+      r2Key: FILE_KEY,
+      contentType: "image/png",
+      size: PUSH_MEDIA_MAX_BYTES + 1,
+    }, SECRET, now)).toBeNull()
+    expect(signPushMediaEdgeUrl({
+      channelId: "ch_1",
+      attachmentId: "att_1",
+      kind: "file",
+      r2Key: FILE_KEY,
+      contentType: "video/mp4",
+      size: 1024,
+    }, SECRET, now)).toBeNull()
+    expect(signPushMediaEdgeUrl({
+      channelId: "../bad",
+      attachmentId: "att_1",
+      kind: "thumb",
+      r2Key: THUMB_KEY,
+      contentType: "image/jpeg",
+    }, SECRET, now)).toBeNull()
+    expect(signPushMediaEdgeUrl({
+      channelId: "ch_1",
+      attachmentId: "att_1",
+      kind: "thumb",
+      r2Key: FILE_KEY,
+      contentType: "image/jpeg",
+    }, SECRET, now)).toBeNull()
+    expect(signPushMediaEdgeUrl({
+      channelId: "ch_1",
+      attachmentId: "att_1",
+      kind: "thumb",
+      r2Key: THUMB_KEY,
+      contentType: "image/jpeg",
+    }, "short", now)).toBeNull()
   })
 })

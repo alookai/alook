@@ -6,10 +6,22 @@ import * as coreSchema from "../../src/db/schema";
 import * as communitySchema from "../../src/db/community-schema";
 import type { Database } from "../../src/db";
 import {
+  PUSH_CAPABILITY_DIRECT_REPLY_ANDROID,
+  PUSH_CAPABILITY_LIVE_ACTIVITY_IOS,
+  PUSH_CAPABILITY_LIVE_UPDATES_ANDROID,
+  PUSH_CAPABILITY_RICH_IOS,
+  authenticateDirectReplyDevice,
+  clearPushDeviceDirectReplyTokenHash,
+  clearPushDeviceLiveActivityPushToken,
+  decodePushDeviceCapabilities,
   disablePushDevice,
+  encodePushDeviceCapabilities,
+  hasPushDeviceCapability,
   listActivePushDevices,
   listActivePushTargetsForUsers,
   registerPushDevice,
+  setPushDeviceDirectReplyTokenHash,
+  updatePushDeviceLiveActivityTokens,
   type RegisterPushDeviceInput,
 } from "../../src/db/queries/community/push-device";
 import { createMigratedDb } from "../helpers/migrated-db";
@@ -34,6 +46,12 @@ describe("community push device queries", () => {
         provider_token_encrypted TEXT NOT NULL,
         provider_token_hash TEXT NOT NULL,
         app_version TEXT,
+        capabilities INTEGER NOT NULL DEFAULT 0,
+        live_activity_start_token_encrypted TEXT,
+        live_activity_push_token_encrypted TEXT,
+        live_activity_updated_at TEXT,
+        direct_reply_token_hash TEXT,
+        direct_reply_token_issued_at TEXT,
         last_seen_at TEXT NOT NULL,
         disabled_at TEXT,
         created_at TEXT NOT NULL,
@@ -107,6 +125,7 @@ describe("community push device queries", () => {
         platform: "ios",
         providerEnvironment: "sandbox",
         appVersion: "1.0.0",
+        capabilities: 0,
         lastSeenAt: "2026-09-12T00:00:00.000Z",
         disabledAt: null,
       },
@@ -364,6 +383,198 @@ describe("community push device queries", () => {
       const ids = active.map((d) => d.installationId).sort();
       expect(ids[0]).toBe("inst-cap-04");
       expect(ids[ids.length - 1]).toBe("inst-cap-19");
+    } finally {
+      migrated.sqlite.close();
+    }
+  });
+
+  it("encodes/decodes capability bitmasks and manages Live Activity & Direct Reply tokens fail-closed", async () => {
+    const mask = encodePushDeviceCapabilities([
+      "rich_ios",
+      "live_activity_ios",
+      "direct_reply_android",
+      "live_updates_android",
+    ]);
+    expect(mask).toBe(
+      PUSH_CAPABILITY_RICH_IOS
+      | PUSH_CAPABILITY_LIVE_ACTIVITY_IOS
+      | PUSH_CAPABILITY_DIRECT_REPLY_ANDROID
+      | PUSH_CAPABILITY_LIVE_UPDATES_ANDROID,
+    );
+    expect(decodePushDeviceCapabilities(mask)).toEqual([
+      "rich_ios",
+      "direct_reply_android",
+      "live_activity_ios",
+      "live_updates_android",
+    ]);
+    expect(encodePushDeviceCapabilities([])).toBe(0);
+    expect(decodePushDeviceCapabilities(-5)).toEqual([]);
+    expect(hasPushDeviceCapability(mask, PUSH_CAPABILITY_RICH_IOS)).toBe(true);
+    expect(hasPushDeviceCapability(0, PUSH_CAPABILITY_RICH_IOS)).toBe(false);
+
+    const migrated = createMigratedDb();
+    try {
+      migrated.sqlite.exec(`
+        INSERT INTO user (id, name, email, discriminator, isBot, deletedAt) VALUES
+          ('u_human', 'Human', 'h@test', '0001', 0, NULL),
+          ('u_other', 'Other', 'o@test', '0002', 0, NULL),
+          ('u_deleted', 'Deleted', 'd@test', '0003', 0, '2026-09-01T00:00:00Z'),
+          ('u_bot', 'Bot', 'b@test', '0004', 1, NULL);
+      `);
+      const iosCaps = encodePushDeviceCapabilities(["rich_ios", "live_activity_ios"]);
+      const reg = await registerPushDevice(migrated.db, registration({
+        userId: "u_human",
+        installationId: "inst-ios",
+        capabilities: iosCaps,
+      }));
+      expect(reg).toMatchObject({ ok: true, device: { capabilities: iosCaps } });
+
+      expect(await updatePushDeviceLiveActivityTokens(migrated.db, {
+        userId: "u_human",
+        installationId: "inst-ios",
+        now: "2026-09-12T00:05:00.000Z",
+      })).toBe(false);
+      expect(await updatePushDeviceLiveActivityTokens(migrated.db, {
+        userId: "u_other",
+        installationId: "inst-ios",
+        startTokenEncrypted: "enc-start",
+        now: "2026-09-12T00:05:00.000Z",
+      })).toBe(false);
+      expect(await updatePushDeviceLiveActivityTokens(migrated.db, {
+        userId: "u_human",
+        installationId: "inst-ios",
+        startTokenEncrypted: "enc-start",
+        pushTokenEncrypted: "enc-live-push",
+        now: "2026-09-12T00:05:00.000Z",
+      })).toBe(true);
+
+      const replyHash = "e".repeat(64);
+      expect(await setPushDeviceDirectReplyTokenHash(migrated.db, {
+        userId: "u_human",
+        installationId: "inst-ios",
+        tokenHash: "not-a-sha256",
+        now: "2026-09-12T00:06:00.000Z",
+      })).toBe(false);
+      expect(await setPushDeviceDirectReplyTokenHash(migrated.db, {
+        userId: "u_human",
+        installationId: "inst-ios",
+        tokenHash: replyHash,
+        now: "2026-09-12T00:06:00.000Z",
+      })).toBe(true);
+
+      // Same-owner re-registration preserves aux tokens.
+      await registerPushDevice(migrated.db, registration({
+        userId: "u_human",
+        installationId: "inst-ios",
+        capabilities: iosCaps,
+        now: "2026-09-12T00:07:00.000Z",
+      }));
+      const activeSameOwner = await listActivePushDevices(migrated.db, "u_human");
+      expect(activeSameOwner[0]).toMatchObject({
+        capabilities: iosCaps,
+        liveActivityStartTokenEncrypted: "enc-start",
+        liveActivityPushTokenEncrypted: "enc-live-push",
+      });
+
+      // Authenticate Direct Reply succeeds for active human and fails closed on invalid cases.
+      await expect(authenticateDirectReplyDevice(migrated.db, {
+        installationId: "inst-ios",
+        tokenHash: replyHash,
+      })).resolves.toEqual({ userId: "u_human", installationId: "inst-ios", platform: "ios" });
+      await expect(authenticateDirectReplyDevice(migrated.db, {
+        installationId: "inst-ios",
+        tokenHash: "f".repeat(64),
+      })).resolves.toBeNull();
+      await expect(authenticateDirectReplyDevice(migrated.db, {
+        installationId: "",
+        tokenHash: replyHash,
+      })).resolves.toBeNull();
+
+      // Clear active Live Activity push token while keeping push-to-start token.
+      expect(await clearPushDeviceLiveActivityPushToken(migrated.db, {
+        userId: "u_human",
+        installationId: "inst-ios",
+        now: "2026-09-12T00:08:00.000Z",
+      })).toBe(true);
+      expect((await listActivePushDevices(migrated.db, "u_human"))[0]).toMatchObject({
+        liveActivityStartTokenEncrypted: "enc-start",
+        liveActivityPushTokenEncrypted: null,
+      });
+
+      // Cross-account transfer with token proof atomically wipes aux tokens.
+      await registerPushDevice(migrated.db, registration({
+        userId: "u_other",
+        installationId: "inst-ios",
+        now: "2026-09-12T00:09:00.000Z",
+      }));
+      expect((await listActivePushDevices(migrated.db, "u_other"))[0]).toMatchObject({
+        liveActivityStartTokenEncrypted: null,
+        liveActivityPushTokenEncrypted: null,
+      });
+      await expect(authenticateDirectReplyDevice(migrated.db, {
+        installationId: "inst-ios",
+        tokenHash: replyHash,
+      })).resolves.toBeNull();
+
+      // Direct Reply auth rejects bots, soft-deleted users, and disabled devices.
+      for (const [uid, inst, h] of [
+        ["u_deleted", "inst-del", "1".repeat(64)],
+        ["u_bot", "inst-bot", "2".repeat(64)],
+      ] as const) {
+        await registerPushDevice(migrated.db, registration({
+          userId: uid,
+          installationId: inst,
+          providerTokenHash: h,
+        }));
+        await setPushDeviceDirectReplyTokenHash(migrated.db, {
+          userId: uid,
+          installationId: inst,
+          tokenHash: h,
+          now: "2026-09-12T00:10:00.000Z",
+        });
+        await expect(authenticateDirectReplyDevice(migrated.db, {
+          installationId: inst,
+          tokenHash: h,
+        })).resolves.toBeNull();
+      }
+
+      // Clear & disable wipe Direct Reply token cleanly.
+      const otherHash = "9".repeat(64);
+      await setPushDeviceDirectReplyTokenHash(migrated.db, {
+        userId: "u_other",
+        installationId: "inst-ios",
+        tokenHash: otherHash,
+        now: "2026-09-12T00:11:00.000Z",
+      });
+      expect(await clearPushDeviceDirectReplyTokenHash(migrated.db, {
+        userId: "u_other",
+        installationId: "inst-ios",
+        now: "2026-09-12T00:12:00.000Z",
+      })).toBe(true);
+      await expect(authenticateDirectReplyDevice(migrated.db, {
+        installationId: "inst-ios",
+        tokenHash: otherHash,
+      })).resolves.toBeNull();
+
+      await setPushDeviceDirectReplyTokenHash(migrated.db, {
+        userId: "u_other",
+        installationId: "inst-ios",
+        tokenHash: otherHash,
+        now: "2026-09-12T00:13:00.000Z",
+      });
+      await disablePushDevice(migrated.db, {
+        userId: "u_other",
+        installationId: "inst-ios",
+        now: "2026-09-12T00:14:00.000Z",
+      });
+      const disabledRow = migrated.sqlite.prepare(
+        "SELECT direct_reply_token_hash, live_activity_start_token_encrypted, disabled_at FROM community_push_device WHERE installation_id = 'inst-ios'",
+      ).get();
+      expect(disabledRow).toEqual({
+        direct_reply_token_hash: null,
+        live_activity_start_token_encrypted: null,
+        disabled_at: "2026-09-12T00:14:00.000Z",
+      });
     } finally {
       migrated.sqlite.close();
     }

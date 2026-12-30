@@ -10,6 +10,14 @@ const migration = readFileSync(
   "utf8",
 );
 
+const richMigration = readFileSync(
+  new URL(
+    "../../../web/migrations/0188_mobile_push_rich_and_live_status.sql",
+    import.meta.url,
+  ),
+  "utf8",
+);
+
 describe("community push device migration", () => {
   let sqlite: Sqlite.Database;
 
@@ -119,6 +127,29 @@ describe("community push device migration", () => {
     expect(sqlite.prepare(
       "SELECT COUNT(*) AS count FROM community_push_device",
     ).get()).toEqual({ count: 0 });
+    expect(sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+
+  it("applies additive migration 0188 with capabilities=0 default and nullable token columns", () => {
+    sqlite.prepare("INSERT INTO user (id) VALUES (?)").run("user-1");
+    insertDevice();
+
+    sqlite.exec(richMigration);
+
+    const row = sqlite.prepare(
+      "SELECT capabilities, live_activity_start_token_encrypted, live_activity_push_token_encrypted, live_activity_updated_at, direct_reply_token_hash, direct_reply_token_issued_at FROM community_push_device WHERE id = 'device-row-1'",
+    ).get();
+    expect(row).toEqual({
+      capabilities: 0,
+      live_activity_start_token_encrypted: null,
+      live_activity_push_token_encrypted: null,
+      live_activity_updated_at: null,
+      direct_reply_token_hash: null,
+      direct_reply_token_issued_at: null,
+    });
+
+    // Legacy inserts omitting new columns continue to succeed with safe defaults.
+    expect(() => insertDevice({ id: "device-row-2", installation_id: "installation-2" })).not.toThrow();
     expect(sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
 });

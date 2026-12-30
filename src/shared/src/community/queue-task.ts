@@ -27,10 +27,23 @@ export type MobilePushDismissQueueTaskV1 = {
   excludeInstallationId?: string
 }
 
+export type MobileLiveStatusUrgency = "immediate" | "coalesced"
+
+export type MobileLiveStatusQueueTaskV1 = {
+  version: 1
+  kind: "mobile-live-status"
+  viewerUserId: string
+  revision: number
+  issuedAtMs: number
+  urgency?: MobileLiveStatusUrgency
+  excludeInstallationId?: string
+}
+
 export type AlookQueueTask =
   | BotWakeQueueTaskV1
   | MobilePushQueueTaskV1
   | MobilePushDismissQueueTaskV1
+  | MobileLiveStatusQueueTaskV1
 
 export function queueTaskIdentity(task: AlookQueueTask): string {
   if (task.kind === "mobile-push-dismiss") {
@@ -41,6 +54,16 @@ export function queueTaskIdentity(task: AlookQueueTask): string {
       task.scope ?? null,
       task.readThroughSeq ?? null,
       task.issuedAtMs,
+      task.excludeInstallationId ?? null,
+    ])
+  }
+  if (task.kind === "mobile-live-status") {
+    return JSON.stringify([
+      task.kind,
+      task.viewerUserId,
+      task.revision,
+      task.issuedAtMs,
+      task.urgency ?? null,
       task.excludeInstallationId ?? null,
     ])
   }
@@ -88,6 +111,10 @@ function isPositiveSafeInt(value: unknown): value is number {
 
 function isDismissScope(value: unknown): value is MobilePushDismissScope {
   return value === "dm" || value === "server" || value === "all"
+}
+
+function isLiveStatusUrgency(value: unknown): value is MobileLiveStatusUrgency {
+  return value === "immediate" || value === "coalesced"
 }
 
 export function parseQueueTask(value: unknown): QueueTaskParseResult {
@@ -192,6 +219,43 @@ export function parseQueueTask(value: unknown): QueueTaskParseResult {
         ...(hasTarget ? { targetId: value.targetId as string } : {}),
         ...(hasScope ? { scope: value.scope as MobilePushDismissScope } : {}),
         ...(hasSeq ? { readThroughSeq: value.readThroughSeq as number } : {}),
+        ...(hasExclude ? { excludeInstallationId: value.excludeInstallationId as string } : {}),
+      },
+    }
+  }
+
+  if (value.kind === "mobile-live-status") {
+    const hasUrgency = hasOwn(value, "urgency")
+    const hasExclude = hasOwn(value, "excludeInstallationId")
+    const expectedKeys = [
+      "version",
+      "kind",
+      "viewerUserId",
+      "revision",
+      "issuedAtMs",
+      ...(hasUrgency ? ["urgency"] : []),
+      ...(hasExclude ? ["excludeInstallationId"] : []),
+    ]
+    if (
+      !hasExactKeys(value, expectedKeys)
+      || !isNonEmptyId(value.viewerUserId)
+      || !isPositiveSafeInt(value.revision)
+      || !isPositiveSafeInt(value.issuedAtMs)
+      || (hasUrgency && !isLiveStatusUrgency(value.urgency))
+      || (hasExclude && !isNonEmptyId(value.excludeInstallationId))
+    ) {
+      return { ok: false, reason: "malformed" }
+    }
+    return {
+      ok: true,
+      source: "v1",
+      task: {
+        version: 1,
+        kind: "mobile-live-status",
+        viewerUserId: value.viewerUserId,
+        revision: value.revision,
+        issuedAtMs: value.issuedAtMs,
+        ...(hasUrgency ? { urgency: value.urgency as MobileLiveStatusUrgency } : {}),
         ...(hasExclude ? { excludeInstallationId: value.excludeInstallationId as string } : {}),
       },
     }

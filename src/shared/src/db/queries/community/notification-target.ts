@@ -10,19 +10,41 @@ import { user } from "../../schema";
 import { communityBotCreationRequest } from "../../bot-creation-schema";
 import { communityServerSetupRequest } from "../../server-setup-schema";
 import { communityBotTriggerRequest } from "../../bot-trigger-request-schema";
+import { canonicalCommunityUserImage } from "../../../community/actor-egress";
 import { parseRawEmbedsArray } from "../../../community/decision-card";
-import { ATTACHMENT_DISPLAY_MODE_STICKER } from "../../../constants/community";
+import {
+  PUSH_MEDIA_MAX_BYTES,
+  SAFE_THUMBNAIL_MEDIA_EDGE_TYPES,
+  normalizeMediaContentType,
+} from "../../../community/media-edge";
+import { isSystemMessageType } from "../../../community/message-types";
+import { ATTACHMENT_DISPLAY_MODE_STICKER, type MediaEdgeKind } from "../../../constants/community";
 import type { CommunityNotificationConversationKind } from "../../../lib/community-notification-copy";
 import type { MessagePreviewInput } from "../../../lib/message-preview";
 import { dedupNonEmptyIds, runBatch, runChunkedBatchDynamic } from "../../batch";
 import type { Database } from "../..";
+
+const MEDIA_EDGE_FILE_KEY_RE = /^attachments\/sha256\/[a-f0-9]{64}$/;
+const MEDIA_EDGE_THUMB_KEY_RE = /^attachment-thumbnails\/sha256\/[a-f0-9]{64}$/;
+
+export interface PushNotificationMediaThumb {
+  attachmentId: string;
+  kind: MediaEdgeKind;
+  r2Key: string;
+  contentType: string;
+  sizeBytes: number | null;
+}
 
 export interface PushNotificationTarget extends Pick<MessagePreviewInput, "attachments" | "approval" | "botCreation" | "serverSetup" | "botTrigger" | "systemKind" | "embeds"> {
   messageId: string;
   channelId: string;
   serverId?: string;
   seq?: number;
+  authorId?: string;
   authorName: string;
+  authorAvatarUrl?: string;
+  firstMediaThumb?: PushNotificationMediaThumb;
+  canDirectReply?: boolean;
   content: string;
   conversationKind: CommunityNotificationConversationKind;
   serverName: string | null;
@@ -40,7 +62,10 @@ function buildPushNotificationTargetQueries(db: Database, messageId: string) {
       messageId: sql<string>`${communityMessage.id}`.as("message_id"),
       channelId: communityMessage.channelId,
       seq: communityMessage.seq,
+      authorId: communityMessage.authorId,
       authorName: sql<string>`${user.name}`.as("author_name"),
+      authorImage: sql<string | null>`${user.image}`.as("author_image"),
+      authorAvatarVersion: sql<number>`${user.avatarVersion}`.as("author_avatar_version"),
       content: communityMessage.content,
       type: sql<string | null>`${communityMessage.type}`.as("message_type"),
       requestId: sql<string | null>`${communityBotCreationRequest.id}`.as("bot_creation_request_id"),
@@ -91,6 +116,8 @@ function buildPushNotificationTargetQueries(db: Database, messageId: string) {
       contentType: communityAttachment.contentType,
       sizeBytes: communityAttachment.size,
       displayMode: communityAttachment.displayMode,
+      r2Key: communityAttachment.r2Key,
+      thumbnailR2Key: communityAttachment.thumbnailR2Key,
     })
     .from(communityAttachment)
     .innerJoin(communityMessageAttachment, eq(communityMessageAttachment.attachmentId, communityAttachment.id))
@@ -106,18 +133,68 @@ function buildPushNotificationTargetQueries(db: Database, messageId: string) {
 type TargetMessageRow = Awaited<ReturnType<typeof buildPushNotificationTargetQueries>["messageQuery"]>[number];
 type TargetAttachmentRow = Awaited<ReturnType<typeof buildPushNotificationTargetQueries>["attachmentsQuery"]>[number];
 
+function pickFirstPushMediaThumb(
+  attachments: readonly TargetAttachmentRow[],
+): PushNotificationMediaThumb | undefined {
+  for (const att of attachments) {
+    if (att.thumbnailR2Key && MEDIA_EDGE_THUMB_KEY_RE.test(att.thumbnailR2Key)) {
+      return {
+        attachmentId: att.id,
+        kind: "thumb",
+        r2Key: att.thumbnailR2Key,
+        contentType: "image/jpeg",
+        sizeBytes: null,
+      };
+    }
+    const ct = normalizeMediaContentType(att.contentType);
+    const fitsCap = att.sizeBytes == null || (att.sizeBytes >= 0 && att.sizeBytes <= PUSH_MEDIA_MAX_BYTES);
+    if (
+      MEDIA_EDGE_FILE_KEY_RE.test(att.r2Key)
+      && SAFE_THUMBNAIL_MEDIA_EDGE_TYPES.has(ct)
+      && fitsCap
+    ) {
+      return {
+        attachmentId: att.id,
+        kind: "file",
+        r2Key: att.r2Key,
+        contentType: ct,
+        sizeBytes: att.sizeBytes ?? null,
+      };
+    }
+  }
+  return undefined;
+}
+
 function mapPushNotificationTarget(
   message: TargetMessageRow | undefined,
   attachments: TargetAttachmentRow[],
 ): PushNotificationTarget | null {
   if (!message) return null;
   const parsedEmbeds = parseRawEmbedsArray(message.embeds);
+  // Canonical human/bot-indistinguishable avatar URL (zero Hide My Bots leakage).
+  const authorAvatarUrl = canonicalCommunityUserImage(
+    message.authorId,
+    message.authorImage,
+    message.authorAvatarVersion,
+  );
+  const firstMediaThumb = pickFirstPushMediaThumb(attachments);
+  const canDirectReply =
+    !isSystemMessageType(message.type)
+    && message.channelType !== "forum"
+    && !message.friendshipId
+    && !message.requestId
+    && !message.serverSetupRequestId
+    && !message.botTriggerRequestId;
   return {
     messageId: message.messageId,
     channelId: message.channelId,
     ...(message.channelServerId ? { serverId: message.channelServerId } : {}),
     ...(typeof message.seq === "number" && Number.isSafeInteger(message.seq) && message.seq > 0 ? { seq: message.seq } : {}),
+    authorId: message.authorId,
     authorName: message.authorName,
+    ...(authorAvatarUrl ? { authorAvatarUrl } : {}),
+    ...(firstMediaThumb ? { firstMediaThumb } : {}),
+    canDirectReply,
     content: message.content,
     conversationKind: message.channelType === "dm"
       ? "dm"
@@ -135,7 +212,7 @@ function mapPushNotificationTarget(
     serverName: message.serverName,
     channelName: message.channelName,
     parentChannelName: message.parentChannelName,
-    attachments: attachments.map(({ displayMode, ...rest }) =>
+    attachments: attachments.map(({ displayMode, r2Key: _r2Key, thumbnailR2Key: _thumbKey, ...rest }) =>
       displayMode === ATTACHMENT_DISPLAY_MODE_STICKER
         ? { ...rest, displayMode }
         : rest

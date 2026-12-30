@@ -147,4 +147,25 @@ describe("queue task handler", () => {
       errorName: "Error",
     })
   })
+
+  it("defers mobile-live-status tasks cleanly without invoking message push", async () => {
+    const processMobilePush = vi.fn()
+    await executeQueueTask({} as never, {} as Env, {
+      version: 1,
+      kind: "mobile-live-status",
+      viewerUserId: "user-1",
+      revision: 4,
+      issuedAtMs: 1_700_000_000_000,
+      urgency: "immediate",
+    }, {
+      dispatchWake: vi.fn(),
+      processMobilePush,
+    })
+    expect(processMobilePush).not.toHaveBeenCalled()
+    expect(mockLogInfo).toHaveBeenCalledWith("mobile_live_status_task_deferred", {
+      kind: "mobile-live-status",
+      viewerUserId: "user-1",
+      revision: 4,
+    })
+  })
 })
