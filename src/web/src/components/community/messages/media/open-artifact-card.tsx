@@ -1,5 +1,6 @@
 "use client"
 
+import { community_messages_action_open } from "#paraglide/messages/community_messages_action_open"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { useRef, useState } from "react"
 import { preconnect } from "react-dom"
@@ -311,7 +312,7 @@ export function OpenArtifactCard({
           </span>
           {" "}
           <span className={styles.openCue}>
-            <span>Open</span>
+            <span>{community_messages_action_open()}</span>
             <ArrowUpRight className="size-3.5 shrink-0" aria-hidden="true" />
           </span>
         </span>

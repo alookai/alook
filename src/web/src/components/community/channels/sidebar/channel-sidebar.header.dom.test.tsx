@@ -1,8 +1,9 @@
 import { expect, it, vi } from "vitest"
-import { fireEvent, render, setupUser } from "@/test/react-dom-harness"
+import { fireEvent, render, setupUser, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CurrentUserProvider } from "@/contexts/community/current-user"
+import { tid } from "@/lib/community/testids"
 import { ChannelSidebar } from "./channel-sidebar"
 import { useChannelTree } from "./use-channel-tree"
 
@@ -278,4 +279,90 @@ it("loads Ma Shan Zheng for CJK category headers on an English server without an
   expect(document.getElementById("alook-brand-cjk-font")).not.toBeNull()
   cjkCategoryView.unmount()
   document.getElementById("alook-brand-cjk-font")?.remove()
+})
+
+it("routes admin header menu, sidebar context menu, and channel member management actions", async () => {
+  const { client, registry } = await createCommunityQueryOwner()
+  const openSettings = vi.fn()
+  const createChannel = vi.fn().mockResolvedValue("ch_created")
+  const createCategory = vi.fn().mockResolvedValue("cat_created")
+
+  function AdminSidebar() {
+    const tree = useChannelTree([
+      {
+        id: "cat_priv",
+        name: "Private",
+        private: true,
+        channels: [
+          { id: "ch_priv", name: "private-room", type: "text", active: true, unread: false },
+        ],
+      },
+    ])
+    return (
+      <ChannelSidebar
+        tree={tree}
+        serverName="Admin server"
+        serverId="srv_admin"
+        activeChannel="ch_priv"
+        setActiveChannel={vi.fn()}
+        isAdmin
+        onOpenSettings={openSettings}
+        onCreateChannel={createChannel}
+        onCreateCategory={createCategory}
+      />
+    )
+  }
+
+  const view = render(
+    <CommunityTestProvider client={client} registry={registry}>
+      <CurrentUserProvider
+        initialUser={{ id: "viewer", email: "viewer@example.test", name: "Viewer", avatar: "V" }}
+      >
+        <AdminSidebar />
+      </CurrentUserProvider>
+    </CommunityTestProvider>,
+  )
+  const user = setupUser()
+  const headerButton = view.getByRole("button", { name: "Admin server" })
+
+  for (const [label, tab] of [
+    ["Trust", "trust"],
+    ["Members", "members"],
+    ["Invites", "invites"],
+  ] as const) {
+    await user.click(headerButton)
+    await user.click(await view.findByRole("menuitem", { name: label }))
+    expect(openSettings).toHaveBeenCalledWith(tab)
+  }
+
+  await user.click(headerButton)
+  await user.click(await view.findByRole("menuitem", { name: "Create channel" }))
+  expect(await view.findByRole("dialog")).toBeVisible()
+  await user.keyboard("{Escape}")
+  await waitFor(() => expect(view.queryByRole("dialog")).toBeNull())
+
+  await user.click(headerButton)
+  await user.click(await view.findByRole("menuitem", { name: "Create category" }))
+  expect(await view.findByRole("dialog")).toBeVisible()
+  await user.keyboard("{Escape}")
+  await waitFor(() => expect(view.queryByRole("dialog")).toBeNull())
+
+  const sidebarScroll = view.getByTestId(tid.channelSidebarScroll)
+  fireEvent.contextMenu(sidebarScroll)
+  await user.click(await view.findByRole("menuitem", { name: "Create channel" }))
+  expect(await view.findByRole("dialog")).toBeVisible()
+  await user.keyboard("{Escape}")
+  await waitFor(() => expect(view.queryByRole("dialog")).toBeNull())
+
+  fireEvent.contextMenu(sidebarScroll)
+  await user.click(await view.findByRole("menuitem", { name: "Create category" }))
+  expect(await view.findByRole("dialog")).toBeVisible()
+  await user.keyboard("{Escape}")
+  await waitFor(() => expect(view.queryByRole("dialog")).toBeNull())
+
+  const privateChannelLink = view.getByTestId(tid.channelRow("ch_priv"))
+  fireEvent.contextMenu(privateChannelLink)
+  await user.click(await view.findByRole("menuitem", { name: "Manage members" }))
+  expect(await view.findByRole("dialog")).toBeVisible()
+  view.unmount()
 })

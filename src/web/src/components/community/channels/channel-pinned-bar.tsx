@@ -1,5 +1,12 @@
 "use client"
 
+import { common_action_jump } from "#paraglide/messages/common_action_jump"
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { community_channels_pinned_empty } from "#paraglide/messages/community_channels_pinned_empty"
+import { community_channels_pinned_heading } from "#paraglide/messages/community_channels_pinned_heading"
+import { community_channels_pinned_load_error } from "#paraglide/messages/community_channels_pinned_load_error"
+import { community_channels_pinned_refresh_error } from "#paraglide/messages/community_channels_pinned_refresh_error"
+import { community_channels_pinned_retry_aria } from "#paraglide/messages/community_channels_pinned_retry_aria"
 import { useMemo, useRef, useState } from "react"
 import { PinOff } from "lucide-react"
 import { messagePreviewText } from "@alook/shared"
@@ -79,16 +86,26 @@ function PinnedMessagesBody(
     <>
       {pinnedError && (
         <div role="alert" className="mb-3 flex items-center gap-2 font-sans text-sm text-muted-foreground">
-          <span>Could not {pinnedKnown ? "refresh" : "load"} pinned messages.</span>
+          <span>
+            {pinnedKnown
+              ? community_channels_pinned_refresh_error()
+              : community_channels_pinned_load_error()}
+          </span>
           <Button
-            type="button" variant="ghost" size="sm" aria-label="Retry pinned messages"
-            disabled={!onRetryPinned} onClick={() => void onRetryPinned?.()}
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={community_channels_pinned_retry_aria()}
+            disabled={!onRetryPinned}
+            onClick={() => void onRetryPinned?.()}
           >
-            Retry
+            {common_action_retry()}
           </Button>
         </div>
       )}
-      {pinnedKnown && pinned.length === 0 && <EmptyState icon={Pin} label="No pinned messages yet" />}
+      {pinnedKnown && pinned.length === 0 && (
+        <EmptyState icon={Pin} label={community_channels_pinned_empty()} />
+      )}
       {pinned.length > 0 && (
         <div className="flex flex-col gap-5">
           {pinned.map((message) => {
@@ -125,7 +142,7 @@ function PinnedMessagesBody(
                           mobile && "min-h-11 min-w-11 px-3",
                         )}
                       >
-                        Jump
+                        {common_action_jump()}
                       </Button>
                     )}
                     {canManagePins && onUnpinMessage && (
@@ -228,10 +245,12 @@ export function ChannelPinnedBar(props: PinnedFeedProps & { open: boolean; onOpe
         <Pin aria-hidden="true" className="size-4 shrink-0 text-primary" />
         {isMobile ? (
           <SheetTitle className="truncate font-sans text-sm font-semibold text-foreground">
-            Pinned Messages
+            {community_channels_pinned_heading()}
           </SheetTitle>
         ) : (
-          <h2 className="truncate font-sans text-sm font-semibold text-foreground">Pinned Messages</h2>
+          <h2 className="truncate font-sans text-sm font-semibold text-foreground">
+            {community_channels_pinned_heading()}
+          </h2>
         )}
         {latest && (
           <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs tabular-nums text-muted-foreground">
@@ -337,7 +356,7 @@ export function ChannelPinnedBar(props: PinnedFeedProps & { open: boolean; onOpe
         <div
           ref={dialogRef}
           role="dialog"
-          aria-label="Pinned Messages"
+          aria-label={community_channels_pinned_heading()}
           data-slot="channel-pinned-dialog"
           data-channel-pinned-dialog=""
           style={{ maxHeight: "min(28rem, calc(100% - 4.5rem))" }}

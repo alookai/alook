@@ -1,5 +1,6 @@
 "use client"
 
+import { community_channels_forum_loading_post_aria } from "#paraglide/messages/community_channels_forum_loading_post_aria"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
@@ -22,7 +23,7 @@ export function ForumPostSkeleton({ postId, grouped = true }: { postId?: string;
       data-testid={postId === undefined ? undefined : tid.forumThreadCard(postId)}
       role="status"
       aria-busy="true"
-      aria-label="Loading post"
+      aria-label={community_channels_forum_loading_post_aria()}
       className={cn("flex flex-col", POST_ROW_CLASS)}
     >
       <div className="flex min-h-8 items-center"><Skeleton className="h-4 w-2/3 rounded" /></div>

@@ -1,5 +1,13 @@
 "use client"
 
+import { community_messages_media_loading } from "#paraglide/messages/community_messages_media_loading"
+import { community_messages_media_play_video } from "#paraglide/messages/community_messages_media_play_video"
+import { community_messages_media_retry_download } from "#paraglide/messages/community_messages_media_retry_download"
+import { community_messages_video_back_to_more_aria } from "#paraglide/messages/community_messages_video_back_to_more_aria"
+import { community_messages_video_controls_aria } from "#paraglide/messages/community_messages_video_controls_aria"
+import { community_messages_video_speed } from "#paraglide/messages/community_messages_video_speed"
+import { community_messages_video_speed_aria } from "#paraglide/messages/community_messages_video_speed_aria"
+import { home_release_legend_more } from "#paraglide/messages/home_release_legend_more"
 import { canonicalMediaAttachmentUrl, mediaEdgeFallbackUrl } from "@alook/shared/constants/community"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
@@ -73,7 +81,11 @@ function VideoControls({ attachment, download, transfer, expanded, onExpand }: {
   return <>
     <Controls.Root visibility={expanded ? "always" : "auto"}>
       {!expanded && <Controls.Backdrop className="video-controls-backdrop" />}
-      <Controls.Content className="video-controls video-controls-content video-controls-wrap" role="toolbar" aria-label="Video controls">
+      <Controls.Content
+        className="video-controls video-controls-content video-controls-wrap"
+        role="toolbar"
+        aria-label={community_messages_video_controls_aria()}
+      >
         <Controls.Group className="video-controls-start">
           <PlayButton className="media-button media-play-button" data-testid={tid.mediaPlay(attachment.name)}>
             <Play className="media-button-icon media-play-button-play-icon" />
@@ -112,10 +124,18 @@ function VideoControls({ attachment, download, transfer, expanded, onExpand }: {
         </Controls.Group>
         <Controls.Group className="video-controls-end">
           <Menu.Root side="top" align="end">
-            <Menu.Trigger className="media-button" aria-label="More"><MoreHorizontal className="media-button-icon" /></Menu.Trigger>
-            <Menu.Popup className="media-popup media-menu-popup media-popup-surface media-menu-resizable-popup"
-              onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
-              <Menu.Content className="media-menu-content scrollbar-none" aria-label="More">
+            <Menu.Trigger className="media-button" aria-label={home_release_legend_more()}>
+              <MoreHorizontal className="media-button-icon" />
+            </Menu.Trigger>
+            <Menu.Popup
+              className="media-popup media-menu-popup media-popup-surface media-menu-resizable-popup"
+              onPointerDown={event => event.stopPropagation()}
+              onClick={event => event.stopPropagation()}
+            >
+              <Menu.Content
+                className="media-menu-content scrollbar-none"
+                aria-label={home_release_legend_more()}
+              >
                 {transfer.canSaveToPhotos && (
                   <Menu.Item
                     className="media-menu-trigger-item"
@@ -154,16 +174,37 @@ function VideoControls({ attachment, download, transfer, expanded, onExpand }: {
                 <Menu.Root>
                   <PlaybackRateRadioGroup.Root>
                     <Menu.Trigger className="media-menu-trigger-item">
-                      <Gauge className="media-menu-trigger-item-icon" /><span>Speed</span>
-                      <span className="media-menu-hint"><PlaybackRateRadioGroup.Value className="media-menu-hint-label" /><ChevronRight className="media-menu-forward-chevron" /></span>
+                      <Gauge className="media-menu-trigger-item-icon" />
+                      <span>{community_messages_video_speed()}</span>
+                      <span className="media-menu-hint">
+                        <PlaybackRateRadioGroup.Value className="media-menu-hint-label" />
+                        <ChevronRight className="media-menu-forward-chevron" />
+                      </span>
                     </Menu.Trigger>
-                    <Menu.Content className="media-menu-content scrollbar-none" aria-label="Playback speed">
-                      <Menu.Item className="media-menu-back-item" aria-label="Back to More"><ChevronLeft className="media-menu-back-chevron" /><span>Speed</span></Menu.Item>
+                    <Menu.Content
+                      className="media-menu-content scrollbar-none"
+                      aria-label={community_messages_video_speed_aria()}
+                    >
+                      <Menu.Item
+                        className="media-menu-back-item"
+                        aria-label={community_messages_video_back_to_more_aria()}
+                      >
+                        <ChevronLeft className="media-menu-back-chevron" />
+                        <span>{community_messages_video_speed()}</span>
+                      </Menu.Item>
                       <Menu.Separator className="media-menu-separator" />
-                      <PlaybackRateRadioGroup.Options className="media-menu-radio-group" aria-label="Playback speed" renderItem={(props, state) => <Menu.RadioItem {...props} className="media-menu-radio-item">
-                        <span>{state.label}</span>
-                        <Menu.ItemIndicator forceMount className="media-menu-item-indicator"><Check className="media-menu-radio-item-icon" /></Menu.ItemIndicator>
-                      </Menu.RadioItem>} />
+                      <PlaybackRateRadioGroup.Options
+                        className="media-menu-radio-group"
+                        aria-label={community_messages_video_speed_aria()}
+                        renderItem={(props, state) => (
+                          <Menu.RadioItem {...props} className="media-menu-radio-item">
+                            <span>{state.label}</span>
+                            <Menu.ItemIndicator forceMount className="media-menu-item-indicator">
+                              <Check className="media-menu-radio-item-icon" />
+                            </Menu.ItemIndicator>
+                          </Menu.RadioItem>
+                        )}
+                      />
                     </Menu.Content>
                   </PlaybackRateRadioGroup.Root>
                 </Menu.Root>
@@ -483,7 +524,9 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
 
   const downloadError = download.state.status === "error" && <div className="alook-video-download-error" role="alert">
     <span>{fileDownloadStatusText(download.state)}</span>
-    <button type="button" onClick={() => { void download.start() }}>Retry download</button>
+    <button type="button" onClick={() => { void download.start() }}>
+      {community_messages_media_retry_download()}
+    </button>
   </div>
 
   const player = <VideoPlayer>
@@ -555,11 +598,15 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
         return (
           <Tooltip>
             <TooltipTrigger render={startButton} />
-            <TooltipContent>Play video</TooltipContent>
+            <TooltipContent>{community_messages_media_play_video()}</TooltipContent>
           </Tooltip>
         )
       })()}
-      {!ready && !error && <span className="sr-only" role="status">Loading media…</span>}
+      {!ready && !error && (
+        <span className="sr-only" role="status">
+          {community_messages_media_loading()}
+        </span>
+      )}
       {error && <div className="alook-video-error"><p role="alert">{error}</p><button type="button" onClick={error.startsWith("Playback was blocked") ? play : retry} data-testid={tid.mediaRetry(attachment.name)}>{error.startsWith("Playback was blocked") ? "Try playing" : "Retry"} {attachment.name}</button></div>}
       </div>
       {(activated || expanded) && (

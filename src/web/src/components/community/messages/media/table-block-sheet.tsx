@@ -1,5 +1,6 @@
 "use client"
 
+import { community_messages_table_title } from "#paraglide/messages/community_messages_table_title"
 import "../markdown/streamdown-message.css"
 import {
   Children,
@@ -175,7 +176,7 @@ export function TableBlockSheet({
       minWidth={MIN_TABLE_SHEET_WIDTH}
       fullscreenKind="table"
       streamdownAttr="table-fullscreen"
-      title="Table"
+      title={community_messages_table_title()}
       description={description}
       toolbarLabel="Table preview actions"
       wrapTestId={tid.tablePreviewWrap}

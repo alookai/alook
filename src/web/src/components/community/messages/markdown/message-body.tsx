@@ -1,5 +1,9 @@
 "use client"
 
+import { common_action_try_again } from "#paraglide/messages/common_action_try_again"
+import { community_messages_markdown_format_error } from "#paraglide/messages/community_messages_markdown_format_error"
+import { community_messages_markdown_loading } from "#paraglide/messages/community_messages_markdown_loading"
+import { community_messages_markdown_retry_aria } from "#paraglide/messages/community_messages_markdown_retry_aria"
 import { createPreloadableResource } from "@/lib/preloadable-lazy"
 import { Fragment, memo } from "react"
 import { Button } from "@/components/ui/button"
@@ -78,11 +82,24 @@ function RichMessageBody(props: MessageBodyProps) {
       plugins={needsFull ? plugins ?? previewPlugins : previewPlugins}
       pendingPlugins={needsFull && !plugins && !failed}
     />
-    {needsFull && !plugins && phase === "slow" && <span role="status" className="text-xs text-muted-foreground">Still loading formatting…</span>}
+    {needsFull && !plugins && phase === "slow" && (
+      <span role="status" className="text-xs text-muted-foreground">
+        {community_messages_markdown_loading()}
+      </span>
+    )}
     {needsFull && failed && (
       <div role="alert" className="mt-1 flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
-        Some formatting couldn’t load.
-        <Button type="button" variant="link" size="sm" className="h-auto px-0 text-xs" aria-label="Retry formatting" onClick={retry}>Try again</Button>
+        <span>{community_messages_markdown_format_error()}</span>
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          className="h-auto px-0 text-xs"
+          aria-label={community_messages_markdown_retry_aria()}
+          onClick={retry}
+        >
+          {common_action_try_again()}
+        </Button>
       </div>
     )}
   </>

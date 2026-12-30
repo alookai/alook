@@ -1,5 +1,15 @@
 "use client"
 
+import { common_label_pinned } from "#paraglide/messages/common_label_pinned"
+import { community_channels_dm_contacts } from "#paraglide/messages/community_channels_dm_contacts"
+import { community_channels_dm_empty_desc } from "#paraglide/messages/community_channels_dm_empty_desc"
+import { community_channels_dm_empty_label } from "#paraglide/messages/community_channels_dm_empty_label"
+import { community_channels_dm_load_error } from "#paraglide/messages/community_channels_dm_load_error"
+import { community_channels_dm_new_bot } from "#paraglide/messages/community_channels_dm_new_bot"
+import { community_channels_dm_new_chat } from "#paraglide/messages/community_channels_dm_new_chat"
+import { community_channels_dm_new_contact } from "#paraglide/messages/community_channels_dm_new_contact"
+import { community_channels_dm_new_friend } from "#paraglide/messages/community_channels_dm_new_friend"
+import { community_channels_dm_new_group } from "#paraglide/messages/community_channels_dm_new_group"
 import { EmptyState } from "../../empty-state"
 import { CommunityNavigationLink } from "../../shell/community-navigation-link"
 import { dmHref } from "@/lib/community/navigation/community-route"
@@ -165,7 +175,7 @@ function NewBotChatMenuItem({ dmId, botId, onOpenSidechat }: {
       }}
     >
       {createThread.isPending ? <BotTaskSpinner /> : <Plus className="size-4" />}
-      <span>New chat</span>
+      <span>{community_channels_dm_new_chat()}</span>
     </ContextMenuItem>
   )
 }
@@ -308,7 +318,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
             <span data-slot="dm-sidebar-pinned-indicator" className={styles.slot}>
               <Pin
                 data-testid={tid.dmPinnedBadge(dm.id)}
-                aria-label="Pinned"
+                aria-label={common_label_pinned()}
                 className="size-3.5 shrink-0 text-primary"
               />
             </span>
@@ -563,7 +573,7 @@ export const DmSidebar = memo(function DmSidebar({
             data-slot="dm-sidebar-contacts-header"
             className="flex items-center justify-between gap-2 px-2 pt-1 pb-1.5 text-xs font-semibold text-muted-foreground/80 select-none"
           >
-            <span className="min-w-0 truncate">Contacts</span>
+            <span className="min-w-0 truncate">{community_channels_dm_contacts()}</span>
             <DropdownMenu>
               <Tooltip>
                 <DropdownMenuTrigger
@@ -584,7 +594,7 @@ export const DmSidebar = memo(function DmSidebar({
                 >
                   <Plus className="size-3.5" />
                 </DropdownMenuTrigger>
-                <TooltipContent>New contact</TooltipContent>
+                <TooltipContent>{community_channels_dm_new_contact()}</TooltipContent>
               </Tooltip>
               <DropdownMenuContent
                 align="end"
@@ -598,7 +608,7 @@ export const DmSidebar = memo(function DmSidebar({
                   onClick={onNewFriend ?? onShowFriends}
                 >
                   <UserPlus className="size-4" />
-                  <span>New Friend</span>
+                  <span>{community_channels_dm_new_friend()}</span>
                 </DropdownMenuItem>
                 {(onNewBot || onShowBots) && (
                   <DropdownMenuItem
@@ -606,7 +616,7 @@ export const DmSidebar = memo(function DmSidebar({
                     onClick={onNewBot ?? onShowBots}
                   >
                     <Bot className="size-4" />
-                    <span>New Bot</span>
+                    <span>{community_channels_dm_new_bot()}</span>
                   </DropdownMenuItem>
                 )}
                 {onCreateGroupDm && (
@@ -615,7 +625,7 @@ export const DmSidebar = memo(function DmSidebar({
                     onClick={onCreateGroupDm}
                   >
                     <Users className="size-4" />
-                    <span>New Group</span>
+                    <span>{community_channels_dm_new_group()}</span>
                   </DropdownMenuItem>
                 )}
               </DropdownMenuContent>
@@ -627,15 +637,20 @@ export const DmSidebar = memo(function DmSidebar({
         <ScrollAreaViewport ref={viewportRef} data-slot="dm-sidebar-list" className="min-h-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 px-2 pb-4">
           <ScrollAreaContent ref={listContentRef} className="flex min-h-full flex-col">
             {loadError ? (
-              <ConversationResolutionErrorFrame as="div" title="Couldn't load direct messages" source="dm_sidebar" {...loadError} />
+              <ConversationResolutionErrorFrame
+                as="div"
+                title={community_channels_dm_load_error()}
+                source="dm_sidebar"
+                {...loadError}
+              />
             ) : loading && dms.length === 0 ? (
               <DmRowsSkeleton />
             ) : dms.length === 0 ? (
               <EmptyState
                 compact
                 icon={MessagesSquare}
-                label="No direct messages yet"
-                description="Add a friend or set up a bot to start a conversation."
+                label={community_channels_dm_empty_label()}
+                description={community_channels_dm_empty_desc()}
                 action={(onShowBots || onNewBot || onNewFriend) ? (
                   <>
                     {(onShowBots || onNewBot) && (

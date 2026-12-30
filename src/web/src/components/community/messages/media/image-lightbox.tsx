@@ -1,5 +1,13 @@
 "use client"
 
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
+import { community_messages_lightbox_close_aria } from "#paraglide/messages/community_messages_lightbox_close_aria"
+import { community_messages_lightbox_controls_aria } from "#paraglide/messages/community_messages_lightbox_controls_aria"
+import { community_messages_lightbox_load_error } from "#paraglide/messages/community_messages_lightbox_load_error"
+import { community_messages_lightbox_loading_aria } from "#paraglide/messages/community_messages_lightbox_loading_aria"
+import { community_messages_lightbox_loading_original } from "#paraglide/messages/community_messages_lightbox_loading_original"
+import { community_messages_lightbox_nav_aria } from "#paraglide/messages/community_messages_lightbox_nav_aria"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import {
@@ -295,7 +303,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
     >
       <div
         role="toolbar"
-        aria-label="Image controls"
+        aria-label={community_messages_lightbox_controls_aria()}
         data-closing={closing ? "true" : undefined}
         className={
           "alook-lightbox-chrome relative z-20 flex max-w-full shrink-0 items-center gap-1 self-center "
@@ -420,7 +428,16 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
         )}
         <span role="status" className="sr-only">{downloadStatus}</span>
         <Separator orientation="vertical" aria-hidden className="mx-0.5 h-5 data-vertical:self-auto" />
-        <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" aria-label="Close image preview" tooltip="Close" onClick={onClose}><XIcon /></IconButton>
+        <IconButton
+          variant="ghost"
+          size="icon"
+          className="size-11 sm:size-9"
+          aria-label={community_messages_lightbox_close_aria()}
+          tooltip={community_bots_tasks_close_tooltip()}
+          onClick={onClose}
+        >
+          <XIcon />
+        </IconButton>
       </div>
       <div
         ref={frameRef}
@@ -490,7 +507,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
             className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"
           >
             <Skeleton aria-hidden className="h-44 w-64 rounded-lg bg-muted/80" />
-            <span className="sr-only">Loading original image</span>
+            <span className="sr-only">{community_messages_lightbox_loading_aria()}</span>
           </div>
         )}
       </div>
@@ -503,7 +520,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
           className="alook-lightbox-chrome pointer-events-none absolute bottom-3 left-1/2 z-10 flex w-max max-w-full -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-background/90 px-3 py-1.5 text-xs font-medium text-muted-foreground shadow-sm backdrop-blur-sm"
         >
           <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
-          <span>Loading original…</span>
+          <span>{community_messages_lightbox_loading_original()}</span>
         </div>
       )}
       {originalStatus === "error" && (
@@ -512,14 +529,14 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
           role="status"
           className="absolute bottom-3 left-1/2 z-10 flex min-h-11 w-max max-w-full -translate-x-1/2 items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2 text-sm shadow-sm"
         >
-          <span>Failed to load original image</span>
+          <span>{community_messages_lightbox_load_error()}</span>
           <Button variant="ghost" size="sm"
             type="button"
             data-testid={tid.imageLightboxRetry}
             onClick={retryOriginal}
             className="h-12 min-w-12 rounded-md px-3 font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9 sm:min-w-0"
           >
-            Retry
+            {common_action_retry()}
           </Button>
         </div>
       )}
@@ -565,11 +582,18 @@ function PreviewGallery({ image, onClose, registerCloseRunner, closing }: {
         transitionKind={transitionKind}
       />
     </div>
-    {images.length > 1 && <div role="toolbar" aria-label="Image navigation" data-closing={closing ? "true" : undefined} className="alook-lightbox-chrome relative z-20 flex shrink-0 items-center gap-2 self-center rounded-lg border border-border bg-background p-1">
+    {images.length > 1 && (
+      <div
+        role="toolbar"
+        aria-label={community_messages_lightbox_nav_aria()}
+        data-closing={closing ? "true" : undefined}
+        className="alook-lightbox-chrome relative z-20 flex shrink-0 items-center gap-2 self-center rounded-lg border border-border bg-background p-1"
+      >
       <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Previous image" disabled={index === 0} onClick={() => navigate(-1)}><ChevronLeftIcon /></IconButton>
       <span role="status" aria-live="polite" aria-atomic="true" className="min-w-12 text-center text-sm tabular-nums" aria-label={`Image ${index + 1} of ${images.length}`}>{index + 1} / {images.length}</span>
       <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Next image" disabled={index === images.length - 1} onClick={() => navigate(1)}><ChevronRightIcon /></IconButton>
-    </div>}
+      </div>
+    )}
   </>
 }
 

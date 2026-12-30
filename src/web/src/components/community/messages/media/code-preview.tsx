@@ -1,5 +1,6 @@
 "use client"
 
+import { community_messages_code_wrap } from "#paraglide/messages/community_messages_code_wrap"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useEffect, useRef } from "react"
 import { Check, Copy, WrapText } from "@/components/icons/lucide"
@@ -70,7 +71,7 @@ export function CodePreview({
           onClick={() => setWrap((value) => !value)}
         >
           <WrapText className="size-3.5" />
-          Wrap
+          {community_messages_code_wrap()}
         </Button>
         <Button
           data-testid={tid.codePreviewCopy}

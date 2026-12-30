@@ -1,5 +1,10 @@
 "use client"
 
+import { community_channels_bot_no_access } from "#paraglide/messages/community_channels_bot_no_access"
+import { community_channels_delete_channel } from "#paraglide/messages/community_channels_delete_channel"
+import { community_channels_delete_channel_desc } from "#paraglide/messages/community_channels_delete_channel_desc"
+import { community_channels_edit_channel } from "#paraglide/messages/community_channels_edit_channel"
+import { community_channels_manage_members } from "#paraglide/messages/community_channels_manage_members"
 import { memo, useCallback, useState } from "react"
 import { ForumPostCount } from "../forum/forum-post-count"
 import { ChannelRowFollowingBots } from "../channel-following-bots"
@@ -172,7 +177,7 @@ export const SortableChannel = memo(function SortableChannel({
           >
             <BotOff className="size-3.5" />
           </TooltipTrigger>
-          <TooltipContent>Bot permissions: No access</TooltipContent>
+          <TooltipContent>{community_channels_bot_no_access()}</TooltipContent>
         </Tooltip>
       ) : null}
       {isMuted ? (
@@ -205,15 +210,25 @@ export const SortableChannel = memo(function SortableChannel({
               {(onEdit || onManageMembers || canDelete) && <ContextMenuSeparator />}
             </>
           )}
-          {onEdit && <ContextMenuItem onClick={() => onEdit(ch, categoryId)}><Pencil className="size-4" /> Edit channel</ContextMenuItem>}
-          {onManageMembers && <ContextMenuItem onClick={() => onManageMembers(ch)}><Users className="size-4" /> Manage members</ContextMenuItem>}
+          {onEdit && (
+            <ContextMenuItem onClick={() => onEdit(ch, categoryId)}>
+              <Pencil className="size-4" /> {community_channels_edit_channel()}
+            </ContextMenuItem>
+          )}
+          {onManageMembers && (
+            <ContextMenuItem onClick={() => onManageMembers(ch)}>
+              <Users className="size-4" /> {community_channels_manage_members()}
+            </ContextMenuItem>
+          )}
           {canDelete && (
             <>
               {onEdit && <ContextMenuSeparator />}
               <ContextMenuItem
                 onClick={triggerDelete}
                 className="text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive"
-              ><Trash2 className="size-4" /> Delete channel</ContextMenuItem>
+              >
+                <Trash2 className="size-4" /> {community_channels_delete_channel()}
+              </ContextMenuItem>
             </>
           )}
         </ContextMenuContent>}
@@ -233,7 +248,7 @@ export const SortableChannel = memo(function SortableChannel({
           open={confirmingDelete}
           onOpenChange={setConfirmingDelete}
           title={`Delete /${ch.name}?`}
-          description="This channel and its message history will be removed for everyone. This can't be undone."
+          description={community_channels_delete_channel_desc()}
           confirmLabel="Delete channel"
           onConfirm={() => { setConfirmingDelete(false); onDelete(ch.id) }}
         />

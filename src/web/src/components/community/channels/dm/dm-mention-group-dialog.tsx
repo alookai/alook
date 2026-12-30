@@ -1,5 +1,11 @@
 "use client"
 
+import { community_channels_dm_mention_always_send_here } from "#paraglide/messages/community_channels_dm_mention_always_send_here"
+import { community_channels_dm_mention_creating } from "#paraglide/messages/community_channels_dm_mention_creating"
+import { community_channels_dm_mention_group_desc } from "#paraglide/messages/community_channels_dm_mention_group_desc"
+import { community_channels_dm_mention_group_title } from "#paraglide/messages/community_channels_dm_mention_group_title"
+import { community_channels_dm_mention_send_here } from "#paraglide/messages/community_channels_dm_mention_send_here"
+import { community_channels_dm_mention_start_group } from "#paraglide/messages/community_channels_dm_mention_start_group"
 import { LoaderCircle } from "@/components/icons/lucide"
 import { AvatarGroup, AvatarGroupCount } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
@@ -53,10 +59,10 @@ export function DmMentionGroupDialog({
 
           <DialogHeader className="items-center gap-1.5 text-center">
             <DialogTitle className="font-heading text-lg font-bold leading-snug tracking-tight text-foreground text-balance">
-              Start a group chat?
+              {community_channels_dm_mention_group_title()}
             </DialogTitle>
             <DialogDescription className="max-w-[30ch] text-sm leading-relaxed text-muted-foreground text-balance">
-              Create a group with {formatProposedGroupNames(members)}, and send your message there?
+              {community_channels_dm_mention_group_desc({ names: formatProposedGroupNames(members) })}
             </DialogDescription>
           </DialogHeader>
 
@@ -78,7 +84,7 @@ export function DmMentionGroupDialog({
               onClick={onDismiss}
               className="h-11 w-full border-foreground/15 bg-background/95 hover:bg-card dark:border-foreground/20 dark:bg-foreground/10 dark:hover:bg-foreground/15 sm:h-10"
             >
-              Send here
+              {community_channels_dm_mention_send_here()}
             </Button>
             <Button
               type="button"
@@ -93,9 +99,11 @@ export function DmMentionGroupDialog({
               {pending ? (
                 <>
                   <LoaderCircle aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
-                  <span>Creating…</span>
+                  <span>{community_channels_dm_mention_creating()}</span>
                 </>
-              ) : <span>Start group</span>}
+              ) : (
+                <span>{community_channels_dm_mention_start_group()}</span>
+              )}
             </Button>
           </div>
 
@@ -108,7 +116,7 @@ export function DmMentionGroupDialog({
             onClick={onMute}
             className="h-8 rounded-full px-3 text-xs font-medium text-muted-foreground hover:text-foreground sm:h-7"
           >
-            Always send here
+            {community_channels_dm_mention_always_send_here()}
           </Button>
         </div>
       </DialogContent>

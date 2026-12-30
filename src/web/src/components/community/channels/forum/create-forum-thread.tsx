@@ -1,5 +1,11 @@
 "use client"
 
+import { community_channels_forum_add_attachment } from "#paraglide/messages/community_channels_forum_add_attachment"
+import { community_channels_forum_body_placeholder } from "#paraglide/messages/community_channels_forum_body_placeholder"
+import { community_channels_forum_create_post_aria } from "#paraglide/messages/community_channels_forum_create_post_aria"
+import { community_channels_forum_new_post_placeholder } from "#paraglide/messages/community_channels_forum_new_post_placeholder"
+import { community_channels_forum_upload_file } from "#paraglide/messages/community_channels_forum_upload_file"
+import { community_messages_annotate_action_add } from "#paraglide/messages/community_messages_annotate_action_add"
 import { Input } from "@/components/ui/input"
 import { useAtom, useCreateAtom, useCreateStore } from "@tanstack/react-store";
 import { useCallback, useRef, useMemo, useEffect, useState } from "react"
@@ -47,7 +53,7 @@ function ForumThreadAddMenu({ onUpload }: { onUpload: () => void }) {
     <Button variant="ghost" size="icon"
       type="button"
       className="grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
-      aria-label="Add"
+      aria-label={community_messages_annotate_action_add()}
     />
   )
   return (
@@ -57,7 +63,7 @@ function ForumThreadAddMenu({ onUpload }: { onUpload: () => void }) {
           <DropdownMenuTrigger render={<TooltipTrigger render={triggerButton} />}>
             <PlusCircle className="size-5" />
           </DropdownMenuTrigger>
-          <TooltipContent>Add attachment</TooltipContent>
+          <TooltipContent>{community_channels_forum_add_attachment()}</TooltipContent>
         </Tooltip>
       ) : (
         <DropdownMenuTrigger render={triggerButton}>
@@ -66,7 +72,7 @@ function ForumThreadAddMenu({ onUpload }: { onUpload: () => void }) {
       )}
       <DropdownMenuContent side="top" align="start" className="w-44">
         <DropdownMenuItem onClick={onUpload}>
-          <Upload className="size-4" /> Upload a File
+          <Upload className="size-4" /> {community_channels_forum_upload_file()}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -210,7 +216,7 @@ export function CreateForumThread({
     <>
       <div
         role="region"
-        aria-label="Create post"
+        aria-label={community_channels_forum_create_post_aria()}
         onKeyDown={(e) => {
           if (e.key === "Escape" && !e.defaultPrevented && !isImeConfirming(e)) {
             e.stopPropagation()
@@ -237,7 +243,7 @@ export function CreateForumThread({
             }}
             onChange={(e) => setTitle(e.target.value)}
             onKeyDown={(event) => onEnterSubmit(focusBody, { onEscape: onCancelGuarded })(event)}
-            placeholder="New post"
+            placeholder={community_channels_forum_new_post_placeholder()}
             autoFocus
             maxLength={MAX_CHANNEL_NAME_LENGTH}
             className="w-full min-w-0 bg-transparent text-2xl font-semibold outline-none placeholder:text-muted-foreground"
@@ -262,7 +268,7 @@ export function CreateForumThread({
           mentionCandidates={mentionCandidates}
           channelRefCandidates={channelRefCandidates ?? []}
           channelRefCandidateSource={channelRefCandidateSource}
-          placeholder="What do you want to discuss?"
+          placeholder={community_channels_forum_body_placeholder()}
           draftKey={`forum-post:${forumChannelId}`}
           onDeferredSubmit={handleBodySubmit}
           onDirty={setBodyHasContent}

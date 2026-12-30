@@ -1,3 +1,5 @@
+import { community_channels_dm_legacy_mentions_note } from "#paraglide/messages/community_channels_dm_legacy_mentions_note"
+import { community_channels_dm_notifications_aria } from "#paraglide/messages/community_channels_dm_notifications_aria"
 import { RotateCcw } from "@/components/icons/lucide";
 import { NOTIF_LEVELS, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
@@ -84,7 +86,7 @@ function DmNotifDropdown({ level, onSetLevel }: { level: NotifLevel; onSetLevel?
       size="icon-sm"
       data-notif-state={notifState}
       className={muted ? "text-destructive" : legacyMentions ? "text-foreground" : "text-muted-foreground hover:text-foreground"}
-      aria-label="Direct message notifications"
+      aria-label={community_channels_dm_notifications_aria()}
     />
   )
   const triggerIcon = <NotifBellGlyph state={notifState} />
@@ -105,7 +107,7 @@ function DmNotifDropdown({ level, onSetLevel }: { level: NotifLevel; onSetLevel?
       <DropdownMenuContent align="end" className="w-60">
         {legacyMentions && (
           <div className="px-2 py-1.5 text-xs text-muted-foreground">
-            Currently set to replies only. Choose Every message or Muted to update.
+            {community_channels_dm_legacy_mentions_note()}
           </div>
         )}
         <DropdownMenuRadioGroup

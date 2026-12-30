@@ -1,5 +1,9 @@
 "use client"
 
+import { community_channels_category_settings } from "#paraglide/messages/community_channels_category_settings"
+import { community_channels_create_channel } from "#paraglide/messages/community_channels_create_channel"
+import { community_channels_delete_category } from "#paraglide/messages/community_channels_delete_category"
+import { community_channels_delete_category_desc } from "#paraglide/messages/community_channels_delete_category_desc"
 import { IconButton } from "@/components/ui/icon-button"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
@@ -170,15 +174,25 @@ export const SortableCategory = memo(function SortableCategory({
         </ContextMenuTrigger>
         {hasMenu && menuActivated && <ContextMenuContent className="w-48">
           <div className="truncate px-2 py-2 text-xs font-semibold text-muted-foreground">{name}</div>
-          {onAddChannel && <ContextMenuItem onClick={() => onAddChannel(catDndId)}><Plus className="size-4" /> Create channel</ContextMenuItem>}
-          {onSettings && <ContextMenuItem onClick={() => onSettings(catDndId)}><Settings className="size-4" /> Category settings</ContextMenuItem>}
+          {onAddChannel && (
+            <ContextMenuItem onClick={() => onAddChannel(catDndId)}>
+              <Plus className="size-4" /> {community_channels_create_channel()}
+            </ContextMenuItem>
+          )}
+          {onSettings && (
+            <ContextMenuItem onClick={() => onSettings(catDndId)}>
+              <Settings className="size-4" /> {community_channels_category_settings()}
+            </ContextMenuItem>
+          )}
           {canDelete && (
             <>
               <ContextMenuSeparator />
               <ContextMenuItem
                 onClick={triggerDelete}
                 className="text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive"
-              ><Trash2 className="size-4" /> Delete category</ContextMenuItem>
+              >
+                <Trash2 className="size-4" /> {community_channels_delete_category()}
+              </ContextMenuItem>
             </>
           )}
         </ContextMenuContent>}
@@ -203,7 +217,7 @@ export const SortableCategory = memo(function SortableCategory({
           open={confirmingDelete}
           onOpenChange={setConfirmingDelete}
           title={`Delete ${name}?`}
-          description="Channels inside this category will also be removed. This can't be undone."
+          description={community_channels_delete_category_desc()}
           confirmLabel="Delete category"
           onConfirm={() => { setConfirmingDelete(false); onDelete(catDndId) }}
         />

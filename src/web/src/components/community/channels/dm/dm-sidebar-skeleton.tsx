@@ -1,5 +1,6 @@
 "use client"
 
+import { community_channels_dm_sidebar_loading_aria } from "#paraglide/messages/community_channels_dm_sidebar_loading_aria"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -29,7 +30,7 @@ export function DmSidebarSkeleton() {
       ref={skeletonGroupRef}
       data-skeleton-group=""
       data-testid={tid.dmSidebarPending}
-      aria-label="Loading direct messages"
+      aria-label={community_channels_dm_sidebar_loading_aria()}
       aria-busy={true}
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >

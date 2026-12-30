@@ -1,5 +1,6 @@
 "use client"
 
+import { home_demo_thread_title } from "#paraglide/messages/home_demo_thread_title"
 import {
   useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode,
 } from "react"
@@ -392,7 +393,7 @@ export function DmRoute({
                   <section
                     data-alook="thread-panel"
                     data-testid={tid.threadSplitPanel}
-                    aria-label="Thread"
+                    aria-label={home_demo_thread_title()}
                     className="flex min-h-0 min-w-0 flex-1 flex-col"
                   >
                     {threadPane}

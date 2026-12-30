@@ -1,5 +1,8 @@
 "use client"
 
+import { community_messages_pdf_loading } from "#paraglide/messages/community_messages_pdf_loading"
+import { community_messages_pdf_loading_aria } from "#paraglide/messages/community_messages_pdf_loading_aria"
+import { community_messages_pdf_loading_page } from "#paraglide/messages/community_messages_pdf_loading_page"
 import { EmptyState } from "../../empty-state"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useRef } from "react"
@@ -185,7 +188,9 @@ function PdfPage({
           aria-busy="true"
           className="absolute inset-0 flex flex-col gap-3 p-6"
         >
-          <span className="sr-only">Loading page {pageNumber}…</span>
+          <span className="sr-only">
+            {community_messages_pdf_loading_page({ page: pageNumber })}
+          </span>
           <Skeleton aria-hidden="true" className="h-5 w-1/3 rounded" />
           <Skeleton aria-hidden="true" className="h-3.5 w-full rounded" />
           <Skeleton aria-hidden="true" className="h-3.5 w-11/12 rounded" />
@@ -282,11 +287,11 @@ export function PdfPreview({ data }: { data: Uint8Array<ArrayBuffer> }) {
         <div
           data-testid={tid.pdfPreviewStatus}
           role="status"
-          aria-label="Loading PDF"
+          aria-label={community_messages_pdf_loading_aria()}
           aria-busy="true"
           className="p-4"
         >
-          <span className="sr-only">Loading PDF…</span>
+          <span className="sr-only">{community_messages_pdf_loading()}</span>
           <div aria-hidden="true" className="mx-auto flex w-full max-w-5xl flex-col gap-4">
             <div className="aspect-8.5/11 w-full space-y-3 rounded-lg bg-background p-6 shadow-(--e1)">
               <Skeleton className="h-5 w-1/3 rounded" />
