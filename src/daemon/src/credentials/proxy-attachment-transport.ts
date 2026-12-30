@@ -8,6 +8,7 @@ import { parseSlideAssetPath, parseSlideBlocks, parseSlidesDeck } from "@alook/s
 import { scopeSlideThemeCss } from "@alook/shared/slide-theme-css";
 import type * as http from "http";
 import type * as https from "https";
+import { brotliDecompressSync, gunzipSync, inflateRawSync, inflateSync } from "node:zlib";
 import type { URL } from "url";
 import type { CachedSelfUploadAttachment } from "../daemon/local-self-upload-cache.js";
 import type { DaemonLocalServices } from "../daemon/local-services.js";
@@ -796,6 +797,68 @@ export function createSelfUploadCapture(
   };
 }
 
+const MAX_CONTENT_ENCODING_LAYERS = 3;
+
+function payloadTooLargeError(maxBytes: number): Error & { status: number; code: string } {
+  return Object.assign(new Error(`upstream response exceeds ${maxBytes} bytes`), {
+    status: 413,
+    code: "payload_too_large",
+  });
+}
+
+function isZlibOutputTooLarge(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return code === "ERR_BUFFER_TOO_LARGE";
+}
+
+function decompressLayer(buf: Buffer, encoding: string, maxBytes: number): Buffer {
+  const opts = { maxOutputLength: maxBytes };
+  if (encoding === "gzip" || encoding === "x-gzip") return gunzipSync(buf, opts);
+  if (encoding === "br") return brotliDecompressSync(buf, opts);
+  if (encoding === "deflate") {
+    try {
+      return inflateSync(buf, opts);
+    } catch (err) {
+      if ((err as { code?: unknown } | null)?.code === "Z_DATA_ERROR") {
+        return inflateRawSync(buf, opts);
+      }
+      throw err;
+    }
+  }
+  throw new Error(`unsupported upstream content-encoding: ${encoding}`);
+}
+
+function decodeUpstreamResponseBody(
+  combined: Buffer,
+  rawEncoding: string | null | undefined,
+  maxBytes: number,
+): { body: Buffer; decoded: boolean } {
+  if (!rawEncoding || combined.byteLength === 0) return { body: combined, decoded: false };
+  const encodings = rawEncoding
+    .split(",")
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean);
+  if (encodings.length === 0 || encodings.every((enc) => enc === "identity")) {
+    return { body: combined, decoded: false };
+  }
+  if (encodings.length > MAX_CONTENT_ENCODING_LAYERS) {
+    throw new Error(`too many upstream content-encoding layers (${encodings.length})`);
+  }
+  let current = combined;
+  for (let i = encodings.length - 1; i >= 0; i -= 1) {
+    const enc = encodings[i]!;
+    if (enc === "identity") continue;
+    try {
+      current = decompressLayer(current, enc, maxBytes);
+    } catch (err) {
+      if (isZlibOutputTooLarge(err)) throw payloadTooLargeError(maxBytes);
+      throw err;
+    }
+    if (current.byteLength > maxBytes) throw payloadTooLargeError(maxBytes);
+  }
+  return { body: current, decoded: true };
+}
+
 export function createUpstreamFetch(
   upstream: URL,
   upstreamClient: typeof http | typeof https,
@@ -812,6 +875,9 @@ export function createUpstreamFetch(
         ...(init.headers ?? {}),
         connection: "keep-alive",
       };
+      if (!Object.keys(headers).some((key) => key.toLowerCase() === "accept-encoding")) {
+        headers["accept-encoding"] = "identity";
+      }
       if (bodyBuf !== undefined) {
         headers["content-length"] = String(bodyBuf.byteLength);
       }
@@ -842,12 +908,7 @@ export function createUpstreamFetch(
             settled = true;
             cleanupAbort();
             upstreamRes.destroy();
-            reject(
-              Object.assign(new Error(`upstream response exceeds ${maxBytes} bytes`), {
-                status: 413,
-                code: "payload_too_large",
-              }),
-            );
+            reject(payloadTooLargeError(maxBytes));
             return;
           }
           const chunks: Buffer[] = [];
@@ -859,12 +920,7 @@ export function createUpstreamFetch(
               settled = true;
               cleanupAbort();
               upstreamRes.destroy();
-              reject(
-                Object.assign(new Error(`upstream response exceeds ${maxBytes} bytes`), {
-                  status: 413,
-                  code: "payload_too_large",
-                }),
-              );
+              reject(payloadTooLargeError(maxBytes));
               return;
             }
             chunks.push(chunk);
@@ -881,14 +937,33 @@ export function createUpstreamFetch(
             cleanupAbort();
             const status = upstreamRes.statusCode ?? 0;
             const combined = Buffer.concat(chunks, totalBytes);
+            let body: Buffer;
+            let decoded: boolean;
+            try {
+              const res = decodeUpstreamResponseBody(
+                combined,
+                firstHeaderValue(upstreamRes.headers["content-encoding"]),
+                maxBytes,
+              );
+              body = res.body;
+              decoded = res.decoded;
+            } catch (err) {
+              reject(err);
+              return;
+            }
             resolve({
               ok: status >= 200 && status < 300,
               status,
               headers: {
-                get: (name: string) => firstHeaderValue(upstreamRes.headers[name.toLowerCase()]),
+                get: (name: string) => {
+                  const lower = name.toLowerCase();
+                  if (decoded && lower === "content-encoding") return null;
+                  if (decoded && lower === "content-length") return String(body.byteLength);
+                  return firstHeaderValue(upstreamRes.headers[lower]);
+                },
               },
-              json: async () => JSON.parse(combined.toString("utf8")),
-              bytes: async () => new Uint8Array(combined.buffer, combined.byteOffset, combined.byteLength),
+              json: async () => JSON.parse(body.toString("utf8")),
+              bytes: async () => new Uint8Array(body.buffer, body.byteOffset, body.byteLength),
             });
           });
         },
