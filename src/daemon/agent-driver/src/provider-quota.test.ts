@@ -639,4 +639,92 @@ describe("readBuiltinProviderQuota", () => {
       }
     }
   });
+
+  it("bypasses settled cache and unauthorized backoff on force: true while coalescing in-flight reads and preserving accountKey isolation", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-30T12:00:00.000Z"));
+
+    const availA: ProviderQuotaObservation = {
+      status: "available",
+      sourceEpoch: "A".repeat(22),
+      freshForSeconds: 300,
+      limits: [],
+    };
+    const availB: ProviderQuotaObservation = {
+      status: "available",
+      sourceEpoch: "B".repeat(22),
+      freshForSeconds: 300,
+      limits: [],
+    };
+    const unauth: ProviderQuotaObservation = {
+      status: "error",
+      sourceEpoch: "U".repeat(22),
+      code: "unauthorized",
+      retryable: false,
+    };
+
+    let resolveInFlight!: (v: ProviderQuotaObservation | null) => void;
+    const inFlight = new Promise<ProviderQuotaObservation | null>((r) => { resolveInFlight = r; });
+
+    // 1. Concurrent force: true joins already in-flight forced read without double-spawning,
+    //    while force: true bypasses a non-forced in-flight read and clearAuthBackoff evicts stale in-flight reads
+    let resolveNonForce!: (v: ProviderQuotaObservation | null) => void;
+    const nonForceInFlight = new Promise<ProviderQuotaObservation | null>((r) => {
+      resolveNonForce = r;
+    });
+    const agyReader = vi.fn()
+      .mockReturnValueOnce(nonForceInFlight)
+      .mockReturnValueOnce(inFlight)
+      .mockResolvedValueOnce(availB)
+      .mockResolvedValueOnce(unauth)
+      .mockResolvedValueOnce(availA);
+    const readQuota = createBuiltinProviderQuotaReader({ agy: agyReader });
+
+    const pNonForce = readQuota("agy", { accountKey: "agy:acc_1" });
+    const pForce1 = readQuota("agy", { accountKey: "agy:acc_1", force: true });
+    const pForce2 = readQuota("agy", { accountKey: "agy:acc_1", force: true });
+    expect(agyReader).toHaveBeenCalledTimes(2);
+    resolveNonForce(unauth);
+    resolveInFlight(availA);
+    expect(await pNonForce).toEqual(unauth);
+    expect(await Promise.all([pForce1, pForce2])).toEqual([availA, availA]);
+
+    // 2. Within 240s cache TTL, non-force hits cache while force: true bypasses settled cache
+    vi.advanceTimersByTime(30_000);
+    await expect(readQuota("agy", { accountKey: "agy:acc_1" })).resolves.toMatchObject({
+      status: "available",
+      freshForSeconds: 270,
+    });
+    expect(agyReader).toHaveBeenCalledTimes(2);
+    await expect(readQuota("agy", { accountKey: "agy:acc_1", force: true })).resolves.toEqual(availB);
+    expect(agyReader).toHaveBeenCalledTimes(3);
+
+    // 3. Unauthorized 30m backoff on acc_2 is bypassed & reset by force: true without touching acc_1
+    await expect(readQuota("agy", { accountKey: "agy:acc_2" })).resolves.toEqual(unauth);
+    expect(agyReader).toHaveBeenCalledTimes(4);
+    vi.advanceTimersByTime(2 * 60_000);
+    await expect(readQuota("agy", { accountKey: "agy:acc_2" })).resolves.toEqual(unauth);
+    expect(agyReader).toHaveBeenCalledTimes(4);
+    await expect(readQuota("agy", { accountKey: "agy:acc_2", force: true })).resolves.toEqual(availA);
+    expect(agyReader).toHaveBeenCalledTimes(5);
+    // acc_1 cache remains intact (still within 240s TTL)
+    await expect(readQuota("agy", { accountKey: "agy:acc_1" })).resolves.toMatchObject({ status: "available" });
+    expect(agyReader).toHaveBeenCalledTimes(5);
+
+    // 4. clearAuthBackoff() evicts in-flight pre-reset read so post-reset callers never receive stale unauthorized
+    let resolveStaleInFlight!: (v: ProviderQuotaObservation | null) => void;
+    const staleReader = vi.fn()
+      .mockReturnValueOnce(new Promise<ProviderQuotaObservation | null>((r) => {
+        resolveStaleInFlight = r;
+      }))
+      .mockResolvedValueOnce(availB);
+    const resetQuota = createBuiltinProviderQuotaReader({ agy: staleReader });
+    const preReset = resetQuota("agy", { accountKey: "agy:acc_reset" });
+    resetQuota.clearAuthBackoff("agy", "agy:acc_reset");
+    const postReset = resetQuota("agy", { accountKey: "agy:acc_reset" });
+    expect(staleReader).toHaveBeenCalledTimes(2);
+    resolveStaleInFlight(unauth);
+    expect(await preReset).toEqual(unauth);
+    expect(await postReset).toEqual(availB);
+  });
 });

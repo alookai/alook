@@ -17,7 +17,8 @@ import {
   type MachineAccountsSnapshot,
   type MachineAccountSummary,
 } from "@alook/shared";
-import type { AccountAutoSwitchCoordinator } from "./account-autoswitch.js";
+import type { AccountAutoSwitchCoordinator, AccountProbeSample } from "./account-autoswitch.js";
+import type { DaemonOpEvent } from "../telemetry/index.js";
 import {
   AGY_TOKEN_SLOTS,
   readAgyTokenSlots,
@@ -36,9 +37,13 @@ import {
   type AccountPool,
   type AccountStore,
   type AccountSwitchReason,
+  type CachedAccountQuota,
 } from "./account-store.js";
 
 const DEFAULT_AGY_STATUS_TTL_MS = 60_000;
+const DEFAULT_COALESCE_MS = 150;
+const DEFAULT_REFRESH_TIMEOUT_MS = 15_000;
+const ACTIVE_MANAGE_WINDOW_MS = 15 * 60_000;
 const MAX_EMAIL_CACHE_ENTRIES = 32;
 const CLAUDE_CUSTOM_AUTH_ENV_KEYS = [
   "ANTHROPIC_API_KEY",
@@ -63,22 +68,92 @@ function fileStatSig(filePath: string): string {
   }
 }
 
+function snapshotFingerprint(snapshot: MachineAccountsSnapshot): string {
+  return JSON.stringify(snapshot, (k, v) =>
+    k === "freshForSeconds" ? undefined : k === "usedPercent" && typeof v === "number" ? Math.round(v * 10) : v,
+  );
+}
+
+function summarizePoolSamples(
+  surface: "accounts_refresh" | "accounts_open",
+  pool: AccountPool,
+  samples: readonly AccountProbeSample[],
+): DaemonOpEvent | null {
+  if (samples.length === 0 || isReactiveOnlyAccountPool(pool)) return null;
+  let maxDurationMs = 0;
+  let errorCode: string | undefined;
+  for (const sample of samples) {
+    if (sample.durationMs > maxDurationMs) maxDurationMs = sample.durationMs;
+    if (!errorCode) {
+      if (sample.observation?.status === "error") errorCode = sample.observation.code;
+      else if (sample.observation === null) errorCode = sample.threw ? "unavailable" : "no_credentials";
+    }
+  }
+  return {
+    kind: "operation",
+    name: "daemon.quota_probe",
+    surface,
+    target: pool,
+    outcome: errorCode ? "error" : "ok",
+    ...(errorCode ? { errorCode } : {}),
+    durationMs: maxDurationMs,
+    value: samples.length,
+  };
+}
+
+function shouldProbeQuotaOnOpen(entry: CachedAccountQuota | null, nowMs: number): boolean {
+  if (entry === null || entry.observation === null) return true;
+  if (entry.observation.status === "error") return entry.observation.retryable;
+  const freshMs = Math.max(1, entry.observation.freshForSeconds) * 1_000;
+  return nowMs - entry.fetchedAt >= freshMs;
+}
+
 export class MachineAccountsService {
   private readonly statCache = new Map<string, { sig: string; value: unknown }>();
   private agyStatusCache: { cacheKey: string; email?: string; fetchedAt: number } | null = null;
   private agyStatusInFlight: { cacheKey: string; promise: Promise<string | undefined> } | null = null;
   private readonly pendingListProbes = new Set<string>();
+  private disposed = false;
+  private lastManageAt: number | null = null;
+  private lastEmittedFingerprint: string | null = null;
+  private coalesceTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly activeRefreshWaiters = new Set<{ timer: ReturnType<typeof setTimeout>; resolve: () => void }>();
 
   constructor(private readonly opts: {
     store: AccountStore;
     coordinator: AccountAutoSwitchCoordinator;
     loginManager: AccountLoginManager;
     onUnsolicitedResult?: (frame: MachineAccountsResultFrame) => void;
+    onOpTelemetry?: (event: DaemonOpEvent) => void;
     env?: () => NodeJS.ProcessEnv;
     now?: () => number;
     readDefaultAgyEmail?: (env: NodeJS.ProcessEnv) => Promise<string | undefined>;
     agyStatusTtlMs?: number;
+    coalesceMs?: number;
+    refreshTimeoutMs?: number;
   }) {}
+
+  dispose(): void {
+    this.disposed = true;
+    this.cancelCoalescedEmit();
+    for (const waiter of this.activeRefreshWaiters) {
+      clearTimeout(waiter.timer);
+      waiter.resolve();
+    }
+    this.activeRefreshWaiters.clear();
+  }
+
+  recordEmittedSnapshot(snapshot: MachineAccountsSnapshot): void {
+    this.lastEmittedFingerprint = snapshotFingerprint(snapshot);
+  }
+
+  notifyQuotaObserved(opts?: { userInitiated?: boolean }): void {
+    if (this.disposed) return;
+    const nowMs = this.now();
+    if (opts?.userInitiated) this.lastManageAt = nowMs;
+    if (this.lastManageAt === null || nowMs - this.lastManageAt > ACTIVE_MANAGE_WINDOW_MS) return;
+    this.scheduleCoalescedSnapshotEmit();
+  }
 
   private readEnv(): NodeJS.ProcessEnv {
     return this.opts.env ? this.opts.env() : process.env;
@@ -90,6 +165,13 @@ export class MachineAccountsService {
 
   private agyStatusTtlMs(): number {
     return this.opts.agyStatusTtlMs ?? DEFAULT_AGY_STATUS_TTL_MS;
+  }
+
+  private cancelCoalescedEmit(): void {
+    if (this.coalesceTimer) {
+      clearTimeout(this.coalesceTimer);
+      this.coalesceTimer = null;
+    }
   }
 
   private resolveAgyLocation(env: NodeJS.ProcessEnv): {
@@ -125,11 +207,27 @@ export class MachineAccountsService {
     );
   }
 
-  private emitSnapshotUpdate(): void {
+  private emitSnapshotIfChanged(): void {
+    if (this.disposed) return;
+    const snapshot = this.buildSnapshot();
+    const fp = snapshotFingerprint(snapshot);
+    if (fp === this.lastEmittedFingerprint) return;
+    this.lastEmittedFingerprint = fp;
     this.opts.onUnsolicitedResult?.({
       type: "accounts_result",
-      snapshot: this.buildSnapshot(),
+      snapshot,
     });
+  }
+
+  private scheduleCoalescedSnapshotEmit(): void {
+    if (this.disposed || this.coalesceTimer) return;
+    const delayMs = Math.max(0, this.opts.coalesceMs ?? DEFAULT_COALESCE_MS);
+    const timer = setTimeout(() => {
+      if (this.coalesceTimer === timer) this.coalesceTimer = null;
+      this.emitSnapshotIfChanged();
+    }, delayMs);
+    timer.unref?.();
+    this.coalesceTimer = timer;
   }
 
   private refreshDefaultAgyEmail(
@@ -137,7 +235,7 @@ export class MachineAccountsService {
     env: NodeJS.ProcessEnv,
     opts: { force?: boolean; emitOnChange?: boolean } = {},
   ): Promise<string | undefined> {
-    if (!this.opts.coordinator.isPoolInstalled("agy")) return Promise.resolve(undefined);
+    if (this.disposed || !this.opts.coordinator.isPoolInstalled("agy")) return Promise.resolve(undefined);
     const cached = this.agyStatusCache;
     const isFresh = Boolean(
       cached && cached.cacheKey === cacheKey && this.now() - cached.fetchedAt < this.agyStatusTtlMs(),
@@ -150,9 +248,9 @@ export class MachineAccountsService {
       .then((raw) => sanitizeAccountEmail(raw))
       .catch(() => undefined)
       .then((email) => {
-        if (this.resolveAgyLocation(this.readEnv()).cacheKey !== cacheKey) return email;
+        if (this.disposed || this.resolveAgyLocation(this.readEnv()).cacheKey !== cacheKey) return email;
         this.agyStatusCache = { cacheKey, ...(email ? { email } : {}), fetchedAt: this.now() };
-        if (opts.emitOnChange && email !== prevEmail) this.emitSnapshotUpdate();
+        if (opts.emitOnChange && email !== prevEmail) this.scheduleCoalescedSnapshotEmit();
         return email;
       })
       .finally(() => {
@@ -210,33 +308,53 @@ export class MachineAccountsService {
     return cached?.cacheKey === cacheKey ? cached.email : undefined;
   }
 
-  private probeMissingActiveAndDefaultQuotas(): void {
+  private probeMissingOrStaleQuotas(): void {
+    if (this.disposed) return;
     const { store, coordinator } = this.opts;
+    const nowMs = this.now();
     for (const pool of ACCOUNT_POOLS) {
       if (isReactiveOnlyAccountPool(pool) || !coordinator.isPoolInstalled(pool)) continue;
-      const activeId = store.getState(pool).activeAccountId;
-      const slots: Array<string | null> = activeId === null ? [null] : [activeId, null];
+      const list = store.list(pool);
+      const activeId = list.activeAccountId;
+      const slots: Array<string | null> = [];
+      const seen = new Set<string>();
+      const pushSlot = (slot: string | null) => {
+        const key = slot ?? DEFAULT_ACCOUNT_ID;
+        if (seen.has(key)) return;
+        seen.add(key);
+        slots.push(slot);
+      };
+      pushSlot(activeId);
+      pushSlot(null);
+      for (const row of list.accounts) {
+        pushSlot(row.isDefault ? null : row.id);
+      }
+      const poolSamples: AccountProbeSample[] = [];
+      const poolTasks: Array<Promise<unknown>> = [];
       for (const slot of slots) {
-        if (coordinator.getCachedQuota(pool, slot) !== null) continue;
+        if (!shouldProbeQuotaOnOpen(coordinator.getCachedQuota(pool, slot), nowMs)) continue;
         const key = `${pool}:${slot ?? DEFAULT_ACCOUNT_ID}`;
         if (this.pendingListProbes.has(key)) continue;
         this.pendingListProbes.add(key);
-        const beforeEmail = slot === null
-          ? this.resolveDefaultAccountEmail(pool, { triggerAsyncAgy: false })
-          : undefined;
-        void coordinator.probeAccount(pool, slot)
-          .then((entry) => {
-            const afterEmail = slot === null
-              ? this.resolveDefaultAccountEmail(pool, { triggerAsyncAgy: false })
-              : undefined;
-            if (entry.observation !== null || afterEmail !== beforeEmail) {
-              this.emitSnapshotUpdate();
-            }
+        const task = coordinator.probeAccount(pool, slot, {
+          retryErrors: true,
+          onProbeSample: (sample) => { poolSamples.push(sample); },
+        })
+          .then(() => {
+            this.scheduleCoalescedSnapshotEmit();
           })
           .catch(() => {})
           .finally(() => {
             this.pendingListProbes.delete(key);
           });
+        poolTasks.push(task);
+      }
+      if (poolTasks.length > 0 && this.opts.onOpTelemetry) {
+        void Promise.allSettled(poolTasks).then(() => {
+          if (this.disposed) return;
+          const ev = summarizePoolSamples("accounts_open", pool, poolSamples);
+          if (ev) this.opts.onOpTelemetry?.(ev);
+        });
       }
     }
   }
@@ -260,7 +378,7 @@ export class MachineAccountsService {
           const quota = this.opts.coordinator.getCachedQuota(pool, row.isDefault ? null : row.id)?.observation
             ?? undefined;
           const email = sanitizeAccountEmail(
-            row.isDefault ? this.resolveDefaultAccountEmail(pool) : row.email,
+            row.isDefault ? this.resolveDefaultAccountEmail(pool, { triggerAsyncAgy: !this.disposed }) : row.email,
           );
           const status: MachineAccountSummary["status"] = !row.isDefault && loginAcctId === row.id
             ? "logging_in"
@@ -296,11 +414,13 @@ export class MachineAccountsService {
     nextAccountId: string | null;
     reason: AccountSwitchReason;
   }): void {
-    if (info.reason === "manual") return;
+    if (info.reason === "manual" || this.disposed) return;
     const reason = info.reason === "auto_rate_limit" ? "rate_limited" : "quota_threshold";
+    const snapshot = this.buildSnapshot();
+    this.lastEmittedFingerprint = snapshotFingerprint(snapshot);
     this.opts.onUnsolicitedResult?.({
       type: "accounts_result",
-      snapshot: this.buildSnapshot(),
+      snapshot,
       event: {
         kind: "auto_switched",
         poolId: info.pool,
@@ -312,9 +432,12 @@ export class MachineAccountsService {
   }
 
   emitLoginProgress(pool: AccountPool, flow: MachineAccountLoginFlow): void {
+    if (this.disposed) return;
+    const snapshot = this.buildSnapshot({ [pool]: flow });
+    this.lastEmittedFingerprint = snapshotFingerprint(snapshot);
     this.opts.onUnsolicitedResult?.({
       type: "accounts_result",
-      snapshot: this.buildSnapshot({ [pool]: flow }),
+      snapshot,
       event: { kind: "login_progress", poolId: pool },
     });
   }
@@ -323,32 +446,100 @@ export class MachineAccountsService {
     requestId: string,
     error?: { code: MachineAccountsErrorCode; message: string },
   ): MachineAccountsResultFrame {
+    this.cancelCoalescedEmit();
+    const snapshot = this.buildSnapshot();
+    this.lastEmittedFingerprint = snapshotFingerprint(snapshot);
     return {
       type: "accounts_result",
       requestId,
-      snapshot: this.buildSnapshot(),
+      snapshot,
       ...(error ? { error: { code: error.code, message: error.message.slice(0, 300) } } : {}),
     };
   }
 
+  private async handleRefreshList(requestId: string): Promise<MachineAccountsResultFrame> {
+    if (this.disposed) return this.reply(requestId);
+    const { coordinator } = this.opts;
+    const startedAt = this.now();
+    const env = this.readEnv();
+    const { geminiRoot, appDataDir, cacheKey } = this.resolveAgyLocation(env);
+    if (!this.readAgyFileEmailCached(geminiRoot, appDataDir)) {
+      void this.refreshDefaultAgyEmail(cacheKey, env, { force: true, emitOnChange: true });
+    }
+
+    let probedCount = 0;
+    const samplesByPool = new Map<AccountPool, AccountProbeSample[]>();
+    const onAccountProbed = () => {
+      probedCount += 1;
+      this.scheduleCoalescedSnapshotEmit();
+    };
+    const allProbes = Promise.all(
+      ACCOUNT_POOLS.map((pool) =>
+        coordinator.refreshPoolQuotas(pool, {
+          force: true,
+          onAccountProbed,
+          onProbeSample: (sample) => {
+            let list = samplesByPool.get(pool);
+            if (!list) {
+              list = [];
+              samplesByPool.set(pool, list);
+            }
+            list.push(sample);
+          },
+        }),
+      ),
+    );
+    void allProbes.catch(() => {});
+
+    let timedOut = false;
+    let deadlineResolve!: () => void;
+    const deadlinePromise = new Promise<void>((resolve) => {
+      deadlineResolve = resolve;
+    });
+    const timeoutMs = Math.max(1, this.opts.refreshTimeoutMs ?? DEFAULT_REFRESH_TIMEOUT_MS);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      deadlineResolve();
+    }, timeoutMs);
+    timer.unref?.();
+    const waiter = { timer, resolve: deadlineResolve };
+    this.activeRefreshWaiters.add(waiter);
+    try {
+      await Promise.race([allProbes.then(() => undefined), deadlinePromise]);
+    } finally {
+      clearTimeout(waiter.timer);
+      this.activeRefreshWaiters.delete(waiter);
+    }
+
+    if (!this.disposed && this.opts.onOpTelemetry) {
+      for (const [pool, samples] of samplesByPool) {
+        const ev = summarizePoolSamples("accounts_refresh", pool, samples);
+        if (ev) this.opts.onOpTelemetry(ev);
+      }
+      this.opts.onOpTelemetry({
+        kind: "operation",
+        name: "daemon.accounts_refresh",
+        surface: "manage_accounts",
+        target: "refresh_all",
+        outcome: timedOut ? "timeout" : "ok",
+        ...(timedOut ? { errorCode: "refresh_timeout" } : {}),
+        durationMs: Math.max(0, Math.round(this.now() - startedAt)),
+        ...(probedCount > 0 ? { value: probedCount } : {}),
+      });
+    }
+    return this.reply(requestId);
+  }
+
   async handleManage({ requestId, operation: op }: MachineAccountsManageCommand): Promise<MachineAccountsResultFrame> {
     const { store, coordinator, loginManager } = this.opts;
+    if (!this.disposed) this.lastManageAt = this.now();
     try {
       switch (op.type) {
         case "list":
           if (op.refreshQuota) {
-            const env = this.readEnv();
-            const { geminiRoot, appDataDir, cacheKey } = this.resolveAgyLocation(env);
-            const agyRefresh = this.readAgyFileEmailCached(geminiRoot, appDataDir)
-              ? Promise.resolve(undefined)
-              : this.refreshDefaultAgyEmail(cacheKey, env, { force: true });
-            await Promise.all([
-              ...ACCOUNT_POOLS.map((p) => coordinator.refreshPoolQuotas(p, { force: true })),
-              agyRefresh,
-            ]);
-          } else {
-            this.probeMissingActiveAndDefaultQuotas();
+            return await this.handleRefreshList(requestId);
           }
+          this.probeMissingOrStaleQuotas();
           return this.reply(requestId);
         case "switch": {
           const prevId = store.getState(op.poolId).activeAccountId;

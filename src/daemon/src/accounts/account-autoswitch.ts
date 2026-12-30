@@ -25,9 +25,23 @@ import {
 
 const HYSTERESIS_MARGIN = 5;
 const WARNING_MARGIN = 10;
-const MAX_PROBE_CONCURRENCY = 3;
+const MAX_PROBE_CONCURRENCY = 6;
+const MAX_GLOBAL_PROBE_CONCURRENCY = 8;
 const MAX_RATE_LIMIT_COOLDOWN_MS = 14 * 24 * 60 * 60_000;
 const RATE_LIMIT_RE = /(?:rate[ _-]?limit|usage[ _-]?limit|quota[ _-]?(?:exceeded|exhausted)|usage[ _-]?quota.{0,24}exhausted|too[ _-]?many[ _-]?requests|hit your (?:usage |rate )?limit|\b429\b)/i;
+
+export type AccountProbeSample = {
+  pool: AccountPool;
+  observation: ProviderQuotaObservation | null;
+  threw?: boolean;
+  durationMs: number;
+};
+
+type InFlightProbeEntry = {
+  promise: Promise<CachedAccountQuota>;
+  force: boolean;
+  started: boolean;
+};
 
 const matchesRateLimitText = (code: string, message: string): boolean =>
   RATE_LIMIT_RE.test(code) || RATE_LIMIT_RE.test(message);
@@ -80,10 +94,13 @@ export class AccountAutoSwitchCoordinator {
   private readonly defaultCooldownMs: number;
   private readonly now: () => number;
   private readonly quotaCache = new Map<string, CachedAccountQuota>();
-  private readonly inFlightProbes = new Map<string, Promise<CachedAccountQuota>>();
+  private readonly probeGenByKey = new Map<string, number>();
+  private readonly inFlightProbes = new Map<string, InFlightProbeEntry>();
   private readonly inFlightSwitches = new Map<AccountPool, { reason: "auto_threshold" | "auto_rate_limit"; promise: Promise<boolean> }>();
   private readonly pendingRateLimitRetry = new Set<AccountPool>();
   private readonly manualPinnedAccountByPool = new Map<AccountPool, string | null>();
+  private activeProbeCount = 0;
+  private readonly probeWaitQueue: Array<() => void> = [];
 
   constructor(private readonly opts: {
     store: AccountStore;
@@ -103,6 +120,12 @@ export class AccountAutoSwitchCoordinator {
       cachedObservation: ProviderQuotaObservation | null;
     }) => void | Promise<void>;
     onQuotaRefreshed?: (pool: AccountPool, accountId: string | null, observation: ProviderQuotaObservation | null) => void;
+    onQuotaObserved?: (
+      pool: AccountPool,
+      accountId: string | null,
+      observation: ProviderQuotaObservation | null,
+      userInitiated?: boolean,
+    ) => void;
   }) {
     this.probeQuota = opts.probeQuota ?? ((pool, _id, readOpts) => (pool === "codex" ? readCodexQuota(readOpts) : readBuiltinProviderQuota(pool, readOpts)));
     this.platform = opts.platform ?? process.platform;
@@ -180,8 +203,19 @@ export class AccountAutoSwitchCoordinator {
     return this.opts.isPoolInstalled ? this.opts.isPoolInstalled(pool) : true;
   }
 
+  private bumpProbeGen(key: string): number {
+    const next = (this.probeGenByKey.get(key) ?? 0) + 1;
+    this.probeGenByKey.set(key, next);
+    this.inFlightProbes.delete(key);
+    return next;
+  }
+
   getCachedQuota(pool: AccountPool, accountId: string | null): CachedAccountQuota | null { return this.quotaCache.get(cacheKey(pool, accountId)) ?? null; }
-  clearCachedQuota(pool: AccountPool, accountId: string | null): void { this.quotaCache.delete(cacheKey(pool, accountId)); }
+  clearCachedQuota(pool: AccountPool, accountId: string | null): void {
+    const key = cacheKey(pool, accountId);
+    this.bumpProbeGen(key);
+    this.quotaCache.delete(key);
+  }
   clearManualPin(pool: AccountPool): void { this.manualPinnedAccountByPool.delete(pool); }
 
   private recordObservation(pool: AccountPool, accountId: string | null, raw: ProviderQuotaObservation | null): CachedAccountQuota {
@@ -196,16 +230,64 @@ export class AccountAutoSwitchCoordinator {
     return entry;
   }
 
-  async probeAccount(pool: AccountPool, rawId: string | null, opts?: { force?: boolean }): Promise<CachedAccountQuota> {
-    const empty = (): CachedAccountQuota => ({ observation: null, minRemainingPercent: null, earliestResetAt: null, fetchedAt: this.now() });
+  private acquireProbeSlot(): Promise<void> | null {
+    if (this.activeProbeCount < MAX_GLOBAL_PROBE_CONCURRENCY) {
+      this.activeProbeCount += 1;
+      return null;
+    }
+    return new Promise<void>((resolve) => {
+      this.probeWaitQueue.push(() => {
+        this.activeProbeCount += 1;
+        resolve();
+      });
+    });
+  }
+
+  private releaseProbeSlot(): void {
+    this.activeProbeCount -= 1;
+    const next = this.probeWaitQueue.shift();
+    if (next) next();
+  }
+
+  async probeAccount(
+    pool: AccountPool,
+    rawId: string | null,
+    opts?: {
+      force?: boolean;
+      retryErrors?: boolean;
+      onProbeSample?: (sample: AccountProbeSample) => void;
+    },
+  ): Promise<CachedAccountQuota> {
+    const empty = (): CachedAccountQuota => ({
+      observation: null,
+      minRemainingPercent: null,
+      earliestResetAt: null,
+      fetchedAt: this.now(),
+    });
     if (isReactiveOnlyAccountPool(pool)) return empty();
     const accountId = rawId === DEFAULT_ACCOUNT_ID ? null : rawId;
     const key = cacheKey(pool, accountId);
     const cached = this.quotaCache.get(key);
     const isActive = this.opts.store.getState(pool).activeAccountId === accountId;
-    if (!opts?.force && cached && !isActive && this.now() - cached.fetchedAt < this.inactiveTtlMs) return cached;
+    const bypassForRetry = Boolean(
+      opts?.retryErrors
+      && cached
+      && (cached.observation === null || (cached.observation.status === "error" && cached.observation.retryable)),
+    );
+    const effectiveTtlMs = cached?.observation?.status === "available"
+      ? Math.min(this.inactiveTtlMs, Math.max(1, cached.observation.freshForSeconds) * 1_000)
+      : this.inactiveTtlMs;
+    if (!opts?.force && cached && !bypassForRetry && !isActive && this.now() - cached.fetchedAt < effectiveTtlMs) {
+      return cached;
+    }
     const existing = this.inFlightProbes.get(key);
-    if (existing) return existing;
+    if (existing) {
+      if (!opts?.force || existing.force) return existing.promise;
+      if (!existing.started) {
+        existing.force = true;
+        return existing.promise;
+      }
+    }
     let readOptions: QuotaReadOptions;
     try { readOptions = this.buildQuotaReadOptions(pool, accountId); }
     catch {
@@ -213,31 +295,71 @@ export class AccountAutoSwitchCoordinator {
       this.quotaCache.set(key, fb);
       return fb;
     }
+    const myGen = this.bumpProbeGen(key);
+    const entry: InFlightProbeEntry = {
+      promise: Promise.resolve(empty()),
+      force: Boolean(opts?.force),
+      started: false,
+    };
     const task = (async () => {
-      if (readOptions.env) {
-        await injectSystemProxyEnv(readOptions.env, this.platform, {
-          detect: this.opts.detectSystemProxy,
-          mirrorSocksToHttp: pool === "agy",
-        });
-      }
-      return this.probeQuota(
-        pool,
-        accountId,
-        opts?.force ? { ...readOptions, force: true } : readOptions,
-      );
-    })()
-      .then((raw) => this.recordObservation(pool, accountId, raw))
-      .catch(() => {
+      const wait = this.acquireProbeSlot();
+      if (wait) await wait;
+      entry.started = true;
+      let raw: ProviderQuotaObservation | null;
+      let startedAt = 0;
+      try {
+        if (this.probeGenByKey.get(key) !== myGen) return this.quotaCache.get(key) ?? empty();
+        startedAt = this.now();
+        if (readOptions.env) {
+          await injectSystemProxyEnv(readOptions.env, this.platform, {
+            detect: this.opts.detectSystemProxy,
+            mirrorSocksToHttp: pool === "agy",
+          });
+        }
+        raw = await this.probeQuota(
+          pool,
+          accountId,
+          entry.force ? { ...readOptions, force: true } : readOptions,
+        );
+      } catch {
+        if (this.probeGenByKey.get(key) !== myGen) return this.quotaCache.get(key) ?? empty();
+        const durationMs = Math.max(0, Math.round(this.now() - startedAt));
+        opts?.onProbeSample?.({ pool, observation: null, threw: true, durationMs });
         const fb = cached ?? empty();
         this.quotaCache.set(key, fb);
         return fb;
-      })
-      .finally(() => { if (this.inFlightProbes.get(key) === task) this.inFlightProbes.delete(key); });
-    this.inFlightProbes.set(key, task);
+      } finally {
+        this.releaseProbeSlot();
+      }
+      if (this.probeGenByKey.get(key) !== myGen) return this.quotaCache.get(key) ?? empty();
+      const durationMs = Math.max(0, Math.round(this.now() - startedAt));
+      opts?.onProbeSample?.({ pool, observation: raw, durationMs });
+      try {
+        return this.recordObservation(pool, accountId, raw);
+      } catch {
+        if (this.probeGenByKey.get(key) !== myGen) return this.quotaCache.get(key) ?? empty();
+        const fb = cached ?? empty();
+        this.quotaCache.set(key, fb);
+        return fb;
+      }
+    })()
+      .finally(() => {
+        if (this.inFlightProbes.get(key) === entry) this.inFlightProbes.delete(key);
+      });
+    entry.promise = task;
+    this.inFlightProbes.set(key, entry);
     return task;
   }
 
-  async refreshPoolQuotas(pool: AccountPool, opts?: { force?: boolean; includeActive?: boolean }): Promise<Map<string, CachedAccountQuota>> {
+  async refreshPoolQuotas(
+    pool: AccountPool,
+    opts?: {
+      force?: boolean;
+      includeActive?: boolean;
+      onAccountProbed?: (accountId: string | null, entry: CachedAccountQuota) => void;
+      onProbeSample?: (sample: AccountProbeSample) => void;
+    },
+  ): Promise<Map<string, CachedAccountQuota>> {
     const results = new Map<string, CachedAccountQuota>();
     if (isReactiveOnlyAccountPool(pool)) return results;
     if (this.opts.isPoolInstalled && !this.opts.isPoolInstalled(pool)) return results;
@@ -246,13 +368,22 @@ export class AccountAutoSwitchCoordinator {
     await Promise.all(Array.from({ length: Math.min(MAX_PROBE_CONCURRENCY, targets.length) }, async () => {
       while (next < targets.length) {
         const row = targets[next++]!;
-        results.set(row.id, await this.probeAccount(pool, row.isDefault ? null : row.id, { force: opts?.force }));
+        const slotId = row.isDefault ? null : row.id;
+        const entry = await this.probeAccount(pool, slotId, {
+          force: opts?.force,
+          onProbeSample: opts?.onProbeSample,
+        });
+        results.set(row.id, entry);
+        opts?.onAccountProbed?.(slotId, entry);
       }
     }));
     return results;
   }
 
-  async notifyLoginCompleted(pool: AccountPool, accountId: string): Promise<void> { await this.probeAccount(pool, accountId, { force: true }); }
+  async notifyLoginCompleted(pool: AccountPool, accountId: string): Promise<void> {
+    const entry = await this.probeAccount(pool, accountId, { force: true });
+    this.opts.onQuotaObserved?.(pool, accountId, entry.observation, true);
+  }
 
   async notifyManualSwitch(
     pool: AccountPool,
@@ -268,6 +399,7 @@ export class AccountAutoSwitchCoordinator {
       if (this.opts.store.getActiveAccount(pool).accountId === nextAccountId) {
         this.opts.onQuotaRefreshed?.(pool, nextAccountId, entry.observation);
       }
+      this.opts.onQuotaObserved?.(pool, nextAccountId, entry.observation, true);
     }).catch(() => {});
   }
 
@@ -276,7 +408,9 @@ export class AccountAutoSwitchCoordinator {
     if (!pool) return false;
     const state = this.opts.store.getState(pool);
     const targetId = observedAccountId !== undefined ? observedAccountId : state.activeAccountId;
+    this.bumpProbeGen(cacheKey(pool, targetId));
     const entry = this.recordObservation(pool, targetId, raw);
+    this.opts.onQuotaObserved?.(pool, targetId, entry.observation, false);
     if (targetId !== state.activeAccountId || !state.autoSwitchEnabled || entry.minRemainingPercent === null) return false;
     if (this.manualPinnedAccountByPool.has(pool) && this.manualPinnedAccountByPool.get(pool) === targetId) {
       if (entry.minRemainingPercent >= state.switchThresholdPercent + HYSTERESIS_MARGIN) this.manualPinnedAccountByPool.delete(pool);

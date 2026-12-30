@@ -11,6 +11,8 @@ import {
   MachineAccountsResultFrameSchema,
   type MachineAccountsResultFrame,
 } from "@alook/shared";
+import { parseAnalyticsEvent } from "@alook/shared/analytics";
+import type { DaemonOpEvent } from "../telemetry/index.js";
 import { AgentProcessManager } from "../manager/manager-runtime.js";
 import { AgentRouter } from "../manager/agent-router.js";
 import { createDaemon } from "../daemon/create-daemon.js";
@@ -707,5 +709,398 @@ describe("MachineAccountsService & WS contract", () => {
     // Subsequent list open with warm cache does not re-probe
     await service.handleManage({ type: "accounts:manage", requestId: "req_3", operation: listOp });
     expect(probeQuota).toHaveBeenCalledTimes(3);
+  });
+
+  it("probes all inactive extra accounts, null observations, retryable errors, and expired entries on open while suppressing unchanged unsolicited pushes", async () => {
+    const root = makeTmp();
+    let nowMs = Date.parse("2026-12-30T12:00:00.000Z");
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root, now: () => nowMs });
+    store.addOrUpdateAccount("agy", { id: "acc_active", label: "Active", email: "active@agy.test" });
+    store.addOrUpdateAccount("agy", { id: "acc_extra_1", label: "Extra 1", email: "extra1@agy.test" });
+    store.addOrUpdateAccount("agy", { id: "acc_extra_2", label: "Extra 2", email: "extra2@agy.test" });
+    store.switchAccount("agy", "acc_active");
+
+    const callOrder: Array<string | null> = [];
+    let extra1Attempt = 0;
+    let extra2Attempt = 0;
+    const probeQuota = vi.fn(async (_pool: string, accountId: string | null) => {
+      callOrder.push(accountId);
+      if (accountId === "acc_extra_1") {
+        extra1Attempt += 1;
+        return extra1Attempt === 1 ? null : quotaWithRemaining(66, "Pro");
+      }
+      if (accountId === "acc_extra_2") {
+        extra2Attempt += 1;
+        return extra2Attempt === 1
+          ? ({ status: "error", sourceEpoch: "E".repeat(22), code: "network", retryable: true } as const)
+          : quotaWithRemaining(77, "Pro");
+      }
+      return quotaWithRemaining(88, "Pro");
+    });
+
+    const unsolicited: MachineAccountsResultFrame[] = [];
+    const openTelemetry: DaemonOpEvent[] = [];
+    let serviceRef: MachineAccountsService | null = null;
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      now: () => nowMs,
+      probeQuota: probeQuota as never,
+      isPoolInstalled: (pool) => pool === "agy",
+      onQuotaObserved: () => { serviceRef?.notifyQuotaObserved(); },
+    });
+    const loginManager = new AccountLoginManager({ store, hostHomeDir: root, spawn: () => fakeLoginChild() });
+    const service = new MachineAccountsService({
+      store,
+      coordinator,
+      loginManager,
+      now: () => nowMs,
+      coalesceMs: 10,
+      onUnsolicitedResult: (frame) => { unsolicited.push(MachineAccountsResultFrameSchema.parse(frame)); },
+      onOpTelemetry: (ev) => { openTelemetry.push(ev); },
+    });
+    serviceRef = service;
+
+    // Before any manage op (outside active manage window), even with extra accounts,
+    // daemon-telemetry observeActiveQuota emits ZERO unsolicited WS frames (0 WS-DO D1 writes)
+    await coordinator.observeActiveQuota("agy", quotaWithRemaining(91, "Pro"), "acc_active");
+    await new Promise((r) => setTimeout(r, 25));
+    expect(unsolicited).toHaveLength(0);
+
+    // Open Manage Accounts (refreshQuota: false) -> immediately includes telemetry active quota AND probes default + inactive extras
+    const opened = await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_open_1",
+      operation: { type: "list", refreshQuota: false },
+    });
+    const agyOpened = opened.snapshot.pools.find((p) => p.poolId === "agy")!;
+    expect(agyOpened.accounts.find((a) => a.id === "acc_active")?.quota).toMatchObject({
+      status: "available",
+      limits: [expect.objectContaining({ usedPercent: 9 })],
+    });
+
+    // Wait for background fill of default + acc_extra_1 (null) + acc_extra_2 (retryable network error)
+    await vi.waitFor(() => {
+      expect(callOrder).toEqual([null, "acc_extra_1", "acc_extra_2"]);
+      const latest = unsolicited.at(-1)!.snapshot.pools.find((p) => p.poolId === "agy")!;
+      expect(latest.accounts.find((a) => a.isDefault)?.quota?.status).toBe("available");
+      expect(latest.accounts.find((a) => a.id === "acc_extra_2")?.quota).toMatchObject({
+        status: "error",
+        code: "network",
+      });
+    });
+
+    // Within active manage window, repeating identical observation emits ZERO redundant unsolicited frames,
+    // while an actual quota change emits a coalesced update
+    const countBeforeRepeat = unsolicited.length;
+    await coordinator.observeActiveQuota("agy", quotaWithRemaining(91, "Pro"), "acc_active");
+    await new Promise((r) => setTimeout(r, 25));
+    expect(unsolicited).toHaveLength(countBeforeRepeat);
+
+    await coordinator.observeActiveQuota("agy", quotaWithRemaining(55, "Pro"), "acc_active");
+    await vi.waitFor(() => {
+      expect(unsolicited.length).toBeGreaterThan(countBeforeRepeat);
+    });
+
+    // Re-opening retries null (acc_extra_1) and retryable error (acc_extra_2) without re-probing fresh active/default
+    callOrder.length = 0;
+    await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_open_2",
+      operation: { type: "list", refreshQuota: false },
+    });
+    await vi.waitFor(() => {
+      expect(callOrder).toEqual(["acc_extra_1", "acc_extra_2"]);
+      const latest = unsolicited.at(-1)!.snapshot.pools.find((p) => p.poolId === "agy")!;
+      expect(latest.accounts.find((a) => a.id === "acc_extra_1")?.quota?.status).toBe("available");
+      expect(latest.accounts.find((a) => a.id === "acc_extra_2")?.quota?.status).toBe("available");
+    });
+
+    // Warm 0ms cache-hit open emits ZERO daemon.quota_probe telemetry events
+    const telemetryCountBeforeWarmOpen = openTelemetry.length;
+    await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_open_warm",
+      operation: { type: "list", refreshQuota: false },
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    expect(openTelemetry).toHaveLength(telemetryCountBeforeWarmOpen);
+
+    // Advancing past freshForSeconds (300s) expires entries and triggers re-probe on open
+    callOrder.length = 0;
+    nowMs += 301_000;
+    await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_open_expired",
+      operation: { type: "list", refreshQuota: false },
+    });
+    await vi.waitFor(() => {
+      expect(callOrder[0]).toBe("acc_active");
+      expect(callOrder[1]).toBeNull();
+      expect(callOrder).toHaveLength(4);
+    });
+
+    service.recordEmittedSnapshot(service.buildSnapshot());
+    service.dispose();
+  });
+
+  it("streams unsolicited updates on refreshQuota: true without straggler blocking, bounds timeout with late tail push, and emits valid 0-PII telemetry", async () => {
+    const root = makeTmp();
+    let nowMs = Date.parse("2026-12-30T12:00:00.000Z");
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root, now: () => nowMs });
+    store.addOrUpdateAccount("agy", {
+      id: "acc_slow_secret",
+      label: "Slow Account",
+      email: "private.owner@example.com",
+    });
+
+    let releaseSlowAgy!: () => void;
+    let releaseAgyEmail!: (email: string) => void;
+    const slowAgyGate = new Promise<void>((r) => { releaseSlowAgy = r; });
+
+    const probeQuota = vi.fn(async (pool: string, accountId: string | null) => {
+      if (pool === "claude") {
+        nowMs += 10;
+        return quotaWithRemaining(80, "Max");
+      }
+      if (pool === "codex") {
+        nowMs += 15;
+        return quotaWithRemaining(65, "Plus");
+      }
+      if (pool === "agy" && accountId === "acc_slow_secret") {
+        await slowAgyGate;
+        nowMs += 50;
+        return quotaWithRemaining(42, "Pro");
+      }
+      nowMs += 20;
+      return quotaWithRemaining(90, "Pro");
+    });
+
+    const unsolicited: MachineAccountsResultFrame[] = [];
+    const telemetryEvents: DaemonOpEvent[] = [];
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      now: () => nowMs,
+      probeQuota: probeQuota as never,
+      isPoolInstalled: (pool) => pool === "claude" || pool === "codex" || pool === "agy",
+    });
+    const loginManager = new AccountLoginManager({ store, hostHomeDir: root, spawn: () => fakeLoginChild() });
+    const service = new MachineAccountsService({
+      store,
+      coordinator,
+      loginManager,
+      now: () => nowMs,
+      coalesceMs: 10,
+      refreshTimeoutMs: 250,
+      readDefaultAgyEmail: () => new Promise<string>((r) => { releaseAgyEmail = r; }),
+      onUnsolicitedResult: (frame) => { unsolicited.push(MachineAccountsResultFrameSchema.parse(frame)); },
+      onOpTelemetry: (ev) => { telemetryEvents.push(ev); },
+    });
+
+    const refreshPromise = service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_refresh_stream",
+      operation: { type: "list", refreshQuota: true },
+    });
+
+    // Fast pools (Claude + Codex + default AGY) stream unsolicited frame (no requestId) BEFORE refresh finishes
+    await vi.waitFor(() => {
+      expect(unsolicited.length).toBeGreaterThanOrEqual(1);
+      const streamed = unsolicited.at(-1)!;
+      expect(streamed.requestId).toBeUndefined();
+      expect(streamed.snapshot.pools.find((p) => p.poolId === "claude")?.accounts[0]?.quota?.status).toBe("available");
+      expect(streamed.snapshot.pools.find((p) => p.poolId === "codex")?.accounts[0]?.quota?.status).toBe("available");
+    });
+
+    // Bounded refresh timeout settles final requestId frame even while slow AGY probe + AGY email are still pending
+    const finalReply = await refreshPromise;
+    expect(finalReply.requestId).toBe("req_refresh_stream");
+    expect(finalReply.snapshot.pools.find((p) => p.poolId === "claude")?.accounts[0]?.quota?.status).toBe("available");
+    const slowInFinal = finalReply.snapshot.pools
+      .find((p) => p.poolId === "agy")
+      ?.accounts.find((a) => a.id === "acc_slow_secret");
+    expect(slowInFinal?.quota).toBeUndefined();
+
+    // Late straggler finishes -> pushes unsolicited snapshot with its quota; AGY email finishes -> coalesced unsolicited email
+    const beforeTailCount = unsolicited.length;
+    releaseSlowAgy();
+    await vi.waitFor(() => {
+      expect(unsolicited.length).toBeGreaterThan(beforeTailCount);
+      const latest = unsolicited.at(-1)!.snapshot;
+      expect(
+        latest.pools.find((p) => p.poolId === "agy")?.accounts.find((a) => a.id === "acc_slow_secret")?.quota,
+      ).toMatchObject({ status: "available", limits: [expect.objectContaining({ usedPercent: 58 })] });
+    });
+
+    releaseAgyEmail("default.agy@example.com");
+    await vi.waitFor(() => {
+      expect(unsolicited.at(-1)!.snapshot.pools.find((p) => p.poolId === "agy")?.accounts[0]?.email)
+        .toBe("default.agy@example.com");
+    });
+
+    // 0-PII WAE telemetry contract: bounded per-pool summary (<= 3 pool events + 1 refresh event)
+    expect(telemetryEvents.filter((e) => e.name === "daemon.quota_probe")).toHaveLength(3);
+    expect(telemetryEvents).toContainEqual(expect.objectContaining({
+      kind: "operation",
+      name: "daemon.accounts_refresh",
+      surface: "manage_accounts",
+      target: "refresh_all",
+      outcome: "timeout",
+      errorCode: "refresh_timeout",
+    }));
+    for (const ev of telemetryEvents) {
+      const normalized = parseAnalyticsEvent(ev, { actorId: "u_test", clientType: "daemon", platform: "macos" });
+      expect(normalized).not.toBeNull();
+    }
+    const serialized = JSON.stringify(telemetryEvents);
+    expect(serialized).not.toContain("private.owner@example.com");
+    expect(serialized).not.toContain("default.agy@example.com");
+    expect(serialized).not.toContain("acc_slow_secret");
+    expect(serialized).not.toContain(root);
+
+    service.dispose();
+  });
+
+  it("bounds telemetry to <= 4 events for 30 accounts and prevents dispose() from spawning AGY email", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    for (let i = 1; i <= 9; i += 1) {
+      store.addOrUpdateAccount("claude", { id: `cl_${i}`, label: `Claude ${i}` });
+      store.addOrUpdateAccount("codex", { id: `cx_${i}`, label: `Codex ${i}` });
+      store.addOrUpdateAccount("agy", { id: `ag_${i}`, label: `AGY ${i}` });
+    }
+
+    const telemetryEvents: DaemonOpEvent[] = [];
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      probeQuota: async () => quotaWithRemaining(80, "Pro"),
+      isPoolInstalled: (pool) => pool === "claude" || pool === "codex" || pool === "agy",
+    });
+    const loginManager = new AccountLoginManager({ store, hostHomeDir: root, spawn: () => fakeLoginChild() });
+    const service = new MachineAccountsService({
+      store,
+      coordinator,
+      loginManager,
+      coalesceMs: 10,
+      readDefaultAgyEmail: async () => undefined,
+      onOpTelemetry: (ev) => { telemetryEvents.push(ev); },
+    });
+
+    await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_30_accts",
+      operation: { type: "list", refreshQuota: true },
+    });
+    // 30 accounts across 3 pools -> at most 3 daemon.quota_probe + 1 daemon.accounts_refresh = 4 events (<< 25 cap)
+    expect(telemetryEvents).toHaveLength(4);
+    expect(telemetryEvents.filter((e) => e.name === "daemon.quota_probe")).toHaveLength(3);
+    expect(telemetryEvents).toContainEqual(expect.objectContaining({
+      name: "daemon.accounts_refresh",
+      outcome: "ok",
+      value: 30,
+    }));
+    service.dispose();
+
+    // dispose() while handleRefreshList is in flight unblocks immediately and never spawns readDefaultAgyEmail
+    const agyEmailSpy = vi.fn(async () => "never@agy.test");
+    const stuckStore = new AccountStore({ alookHome: join(makeTmp(), ".alook"), hostHomeDir: root });
+    const stuckCoord = new AccountAutoSwitchCoordinator({
+      store: stuckStore,
+      probeQuota: () => new Promise(() => {}),
+      isPoolInstalled: (pool) => pool === "claude",
+    });
+    const stuckService = new MachineAccountsService({
+      store: stuckStore,
+      coordinator: stuckCoord,
+      loginManager,
+      refreshTimeoutMs: 60_000,
+      readDefaultAgyEmail: agyEmailSpy,
+      onOpTelemetry: (ev) => { telemetryEvents.push(ev); },
+    });
+    const beforeDisposeTelemetry = telemetryEvents.length;
+    const inFlightRefresh = stuckService.handleManage({
+      type: "accounts:manage",
+      requestId: "req_disposed_midflight",
+      operation: { type: "list", refreshQuota: true },
+    });
+    stuckService.dispose();
+    const afterDispose = await inFlightRefresh;
+    expect(afterDispose.requestId).toBe("req_disposed_midflight");
+    expect(agyEmailSpy).not.toHaveBeenCalled();
+    expect(telemetryEvents).toHaveLength(beforeDisposeTelemetry);
+  });
+
+  it("enforces 15m manage window, activates on switch or login without prior list, and blocks probes after dispose", async () => {
+    const root = makeTmp();
+    let nowMs = Date.parse("2026-12-30T12:00:00.000Z");
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root, now: () => nowMs });
+    store.addOrUpdateAccount("agy", { id: "acc_1", label: "Acc 1" });
+    store.addOrUpdateAccount("agy", { id: "acc_2", label: "Acc 2" });
+
+    const probeQuota = vi.fn(async () => quotaWithRemaining(82, "Pro"));
+    const unsolicited: MachineAccountsResultFrame[] = [];
+    let serviceRef: MachineAccountsService | null = null;
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      now: () => nowMs,
+      probeQuota: probeQuota as never,
+      isPoolInstalled: (pool) => pool === "agy",
+      onQuotaObserved: (_p, _id, _obs, userInitiated) => {
+        serviceRef?.notifyQuotaObserved({ userInitiated });
+      },
+    });
+    const loginManager = new AccountLoginManager({ store, hostHomeDir: root, spawn: () => fakeLoginChild() });
+    const service = new MachineAccountsService({
+      store,
+      coordinator,
+      loginManager,
+      now: () => nowMs,
+      coalesceMs: 10,
+      onUnsolicitedResult: (frame) => { unsolicited.push(MachineAccountsResultFrameSchema.parse(frame)); },
+    });
+    serviceRef = service;
+
+    // 1. Before any manage op, background observeActiveQuota stays silent
+    await coordinator.observeActiveQuota("agy", quotaWithRemaining(90, "Pro"), null);
+    await new Promise((r) => setTimeout(r, 25));
+    expect(unsolicited).toHaveLength(0);
+
+    // 2. Direct switch WITHOUT prior list() opens the active manage window
+    await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_switch_only",
+      operation: { type: "switch", poolId: "agy", accountId: "acc_1", expectedRevision: store.getRevision() },
+    });
+    await vi.waitFor(() => {
+      expect(unsolicited.length).toBeGreaterThanOrEqual(1);
+    });
+    const afterSwitchCount = unsolicited.length;
+    await coordinator.observeActiveQuota("agy", quotaWithRemaining(75, "Pro"), "acc_1");
+    await vi.waitFor(() => {
+      expect(unsolicited.length).toBeGreaterThan(afterSwitchCount);
+    });
+
+    // 3. Advancing past the 15-minute window silences background observeActiveQuota (0 D1 writes)
+    nowMs += 15 * 60_000 + 1;
+    const beforeExpired = unsolicited.length;
+    await coordinator.observeActiveQuota("agy", quotaWithRemaining(40, "Pro"), "acc_1");
+    await new Promise((r) => setTimeout(r, 25));
+    expect(unsolicited).toHaveLength(beforeExpired);
+
+    // 4. User-initiated login completion re-opens the window and pushes quota without prior list()
+    await coordinator.notifyLoginCompleted("agy", "acc_2");
+    await vi.waitFor(() => {
+      expect(unsolicited.length).toBeGreaterThan(beforeExpired);
+    });
+
+    // 5. After dispose(), list(refreshQuota: false) does not start any new background probes
+    service.dispose();
+    const probesBeforeDisposedList = probeQuota.mock.calls.length;
+    await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_after_dispose",
+      operation: { type: "list", refreshQuota: false },
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    expect(probeQuota.mock.calls.length).toBe(probesBeforeDisposedList);
   });
 });

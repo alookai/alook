@@ -145,7 +145,8 @@ export interface RegisterDaemonWsHandlersDeps {
   channel: WsControlChannel;
   imConnectorManager: ImConnectorManager;
   runtimeUpdater?: Pick<RuntimeUpdater, "handleCommand">;
-  accountsService?: Pick<MachineAccountsService, "handleManage" | "buildSnapshot" | "shouldPushInitialSnapshot">;
+  accountsService?: Pick<MachineAccountsService, "handleManage" | "buildSnapshot" | "shouldPushInitialSnapshot">
+    & Partial<Pick<MachineAccountsService, "recordEmittedSnapshot">>;
   localPiiStore: PiiStore;
   localTriggers?: Pick<LocalTriggerManager, "status" | "start" | "stop" | "runNow" | "delete">;
   inboxAckBeacons: InboxAckBeaconStore;
@@ -487,6 +488,7 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
   });
   channel.onCommand((command) => {
     if (command.type !== "accounts:manage") return;
+    if (deps.isStopping()) return WS_CONTROL_COMMAND_CONSUMED;
     void (async () => {
       if (!deps.accountsService) {
         channel.reportAccountsResult({
@@ -499,18 +501,20 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       }
       try {
         const frame = await deps.accountsService.handleManage(command);
-        channel.reportAccountsResult(frame);
+        if (!deps.isStopping()) channel.reportAccountsResult(frame);
       } catch (err) {
         log.warn("accounts:manage failed", {
           requestId: command.requestId,
           error: err instanceof Error ? err.message : String(err),
         });
-        channel.reportAccountsResult({
-          type: "accounts_result",
-          requestId: command.requestId,
-          snapshot: deps.accountsService.buildSnapshot(),
-          error: { code: "ACCOUNTS_UNAVAILABLE", message: "Account operation failed" },
-        });
+        if (!deps.isStopping()) {
+          channel.reportAccountsResult({
+            type: "accounts_result",
+            requestId: command.requestId,
+            snapshot: deps.accountsService.buildSnapshot(),
+            error: { code: "ACCOUNTS_UNAVAILABLE", message: "Account operation failed" },
+          });
+        }
       }
     })();
     return WS_CONTROL_COMMAND_CONSUMED;
@@ -765,10 +769,12 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     clearImTriggerRetry();
     void syncImTriggers(imTriggerSyncEpoch);
     if (deps.accountsService?.shouldPushInitialSnapshot()) {
+      const snapshot = deps.accountsService.buildSnapshot();
       channel.reportAccountsResult({
         type: "accounts_result",
-        snapshot: deps.accountsService.buildSnapshot(),
+        snapshot,
       });
+      deps.accountsService.recordEmittedSnapshot?.(snapshot);
     }
     deps.refreshMachineQuotas();
   });
