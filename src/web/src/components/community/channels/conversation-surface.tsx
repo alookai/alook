@@ -15,6 +15,8 @@ import { useBreakpoint } from "@/hooks/use-mobile"
 import { useThemePackDecorations } from "@/lib/theme/pack-decorations"
 import { useThemeScope } from "@/lib/theme/theme-scope"
 
+const DESKTOP_MAIN_BACKDROP_STYLE = { "--alook-main-backdrop-top": "0px" } as CSSProperties
+
 type ConversationSurfaceSubtype = "dm" | "text" | "thread"
 
 type ConversationFooterAttributes = Omit<HTMLAttributes<HTMLDivElement>, "children"> & {
@@ -73,7 +75,6 @@ export function ConversationSurface({
   const decorations = useThemePackDecorations(themeScope.packId)
   const ConversationBackdrop = decorations?.conversationBackdrop
   const MainBackdrop = breakpoint !== "mobile" ? decorations?.mainBackdrop : undefined
-  const mainBackdropStyle = { "--alook-main-backdrop-top": "0px" } as CSSProperties
 
   return (
     <>
@@ -101,7 +102,7 @@ export function ConversationSurface({
             aria-hidden
             data-slot="community-main-backdrop"
             data-pane-main-backdrop=""
-            style={mainBackdropStyle}
+            style={DESKTOP_MAIN_BACKDROP_STYLE}
             className="pointer-events-none absolute inset-0 z-10 overflow-hidden max-sm:hidden"
           >
             <MainBackdrop mode={themeScope.mode} />

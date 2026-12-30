@@ -12,6 +12,8 @@ import type { RightPanel } from "@/components/community/shell/panel-types"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { useThemePackDecorations } from "@/lib/theme/pack-decorations"
 import { useThemeScope } from "@/lib/theme/theme-scope"
+
+const DESKTOP_MAIN_BACKDROP_STYLE = { "--alook-main-backdrop-top": "0px" } as CSSProperties
 import { ChannelHeader, type ChannelNotifLevel } from "@/components/community/channels/channel-header"
 import type { ChannelMemberPanelProps } from "@/components/community/members/channel-member-view-model"
 import { CommunityPanel } from "@/components/community/shell/community-panel"
@@ -142,7 +144,6 @@ export function ForumChannelSurface({
   const themeScope = useThemeScope()
   const decorations = useThemePackDecorations(themeScope.packId)
   const MainBackdrop = breakpoint !== "mobile" ? decorations?.mainBackdrop : undefined
-  const mainBackdropStyle = { "--alook-main-backdrop-top": "0px" } as CSSProperties
 
   return (
     <>
@@ -173,7 +174,7 @@ export function ForumChannelSurface({
               aria-hidden
               data-slot="community-main-backdrop"
               data-pane-main-backdrop=""
-              style={mainBackdropStyle}
+              style={DESKTOP_MAIN_BACKDROP_STYLE}
               className="pointer-events-none absolute inset-0 z-10 overflow-hidden max-sm:hidden"
             >
               <MainBackdrop mode={themeScope.mode} />
