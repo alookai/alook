@@ -10,8 +10,12 @@ import {
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCookieHumanAuth } from "../middleware/auth"
-import { getAuth, runWithAuthExecutionContext } from "../services/better-auth"
 import { constantTimeStringEqual } from "../services/bot-webhook-crypto"
+import {
+  issueSealedOneTimeToken,
+  MOBILE_HANDOFF_OTT_DOMAIN,
+  verifyAndConsumeOneTimeToken,
+} from "../services/cross-device-qr-auth"
 import { getPrimaryDb } from "../services/db"
 import {
   buildMobileHandoffOttAad,
@@ -19,7 +23,6 @@ import {
   computeEffectiveHandoffStatus,
   decryptMobileHandoffOtt,
   deriveCoarseDeviceHint,
-  encryptMobileHandoffOtt,
   generateMobileHandoffSecret,
   generateSixDigitCode,
   hashMobileHandoffCode,
@@ -33,7 +36,12 @@ import {
 } from "../services/native-oauth"
 import { checkRateLimit } from "../services/rate-limit"
 import { isProductionMode, resolveRateLimitIpKey } from "../services/request-security"
-import type { AppEnv } from "../types"
+import type { ApiEnv, AppEnv } from "../types"
+import {
+  classifyOttVerifyError,
+  recordQrAuthError,
+  recordQrAuthMetric,
+} from "./cross-device-qr-helpers"
 import { tryGetExecutionCtx } from "./route-helpers"
 
 const MAX_CODE_COLLISION_RETRIES = 3
@@ -76,11 +84,13 @@ async function bestEffort(action: string, work: () => Promise<unknown>): Promise
 }
 
 async function createWithRetry(
+  env: Pick<ApiEnv, "ANALYTICS">,
   db: ReturnType<typeof getPrimaryDb>,
   userId: string,
   secret: string,
   baseUrl: string,
   remaining: number,
+  startedAt: number,
 ): Promise<Response> {
   const sessionId = generateMobileHandoffSecret()
   const qrToken = generateMobileHandoffSecret()
@@ -91,6 +101,10 @@ async function createWithRetry(
   ])
   try {
     const row = await queries.mobileHandoff.createHandoff(db, { id: sessionId, userId, qrTokenHash, codeHash })
+    recordQrAuthMetric(env, {
+      kind: "operation", name: "qr_auth.create", surface: "mobile_handoff", target: "qr",
+      outcome: "ok", durationMs: Date.now() - startedAt,
+    })
     return nativeOauthJson({
       sessionId: row.id,
       qrUrl: buildMobileHandoffQrUrl(baseUrl, qrToken),
@@ -100,9 +114,10 @@ async function createWithRetry(
     })
   } catch (error) {
     if (isUniqueConstraintError(error) && remaining > 1) {
-      return createWithRetry(db, userId, secret, baseUrl, remaining - 1)
+      return createWithRetry(env, db, userId, secret, baseUrl, remaining - 1, startedAt)
     }
     handoffLog.error("mobile handoff create unavailable")
+    recordQrAuthError(env, "qr_auth.create", "mobile_handoff", "qr", "db_unavailable", Date.now() - startedAt)
     return errJson("temporarily_unavailable", 503)
   }
 }
@@ -117,21 +132,27 @@ async function failExchangeAndRespond(
 
 export const mobileHandoffRoutes = new Hono<AppEnv>()
   .post("/create", requireCookieHumanAuth(), async (c) => {
+    const startedAt = Date.now()
     const contentType = c.req.header("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase()
     if (contentType && contentType !== "application/json") {
       return errJson("invalid_request", 415)
     }
     const auth = c.get("humanAuth")!
     const rate = await checkRateLimit(c.env, "auth:mobileHandoffCreate", auth.userId)
-    if (!rate.allowed) return rateLimited(rate.retryAfterSec)
+    if (!rate.allowed) {
+      recordQrAuthError(c.env, "qr_auth.create", "mobile_handoff", "qr", "rate_limited")
+      return rateLimited(rate.retryAfterSec)
+    }
     const cfg = getAuthConfig(c.env)
     if (!cfg) return errJson("temporarily_unavailable", 503)
     return createWithRetry(
+      c.env,
       getPrimaryDb(c.env.DB),
       auth.userId,
       cfg.secret,
       cfg.baseUrl,
       MAX_CODE_COLLISION_RETRIES,
+      startedAt,
     )
   })
   .post("/status", requireCookieHumanAuth(), async (c) => {
@@ -187,14 +208,20 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
     })
     if (!claimedRes.ok) return claimedRes.response
     const claimed = claimedRes.value
+    const scanSurf = "qrToken" in parsed.data ? "mobile_handoff_qr" : "mobile_handoff_code"
     if (!claimed) {
       if (parsed.data.sessionId) {
         await bestEffort("failed attempt counter", () =>
           queries.mobileHandoff.recordFailedAttempt(db, parsed.data.sessionId!),
         )
       }
+      recordQrAuthError(c.env, "qr_auth.scan", scanSurf, "forward_claim", "token_invalid")
       return errJson("invalid_or_expired", 400)
     }
+    recordQrAuthMetric(c.env, {
+      kind: "operation", name: "qr_auth.scan", surface: scanSurf, target: "forward_claim",
+      outcome: "ok", durationMs: Math.max(0, (claimed.scannedAt ?? Date.now()) - claimed.createdAt),
+    })
     return nativeOauthJson({
       claimId: claimed.id,
       status: "scanned" as const,
@@ -233,33 +260,36 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
       return errJson("invalid_state", 409)
     }
 
-    let ott: string
-    try {
-      const generated = await runWithAuthExecutionContext(tryGetExecutionCtx(c), () =>
-        getAuth(c.env).api.generateOneTimeToken({ headers: c.req.raw.headers, returnHeaders: true }),
-      )
-      ott = generated.response.token
-    } catch {
+    const sealed = await issueSealedOneTimeToken({
+      env: c.env,
+      executionCtx: tryGetExecutionCtx(c),
+      headers: c.req.raw.headers,
+      secret: cfg.secret,
+      domain: MOBILE_HANDOFF_OTT_DOMAIN,
+      aad: buildMobileHandoffOttAad(current.id, auth.userId, current.claimChallenge),
+    })
+    if (!sealed) {
       handoffLog.warn("mobile handoff token generation failed")
+      recordQrAuthError(c.env, "qr_auth.decision", "mobile_handoff_approve", "direct_confirm", "ott_generate_failed")
       return errJson("temporarily_unavailable", 503)
     }
 
-    const aad = buildMobileHandoffOttAad(current.id, auth.userId, current.claimChallenge)
-    const [ottCiphertext, ottHash] = await Promise.all([
-      encryptMobileHandoffOtt(ott, cfg.secret, aad),
-      sha256Hex(ott),
-    ])
     const approvedRes = await runDb("approve", () =>
       queries.mobileHandoff.approveHandoff(db, {
         sessionId: current.id,
         userId: auth.userId,
         claimChallenge: current.claimChallenge!,
-        ottCiphertext,
-        ottHash,
+        ottCiphertext: sealed.ottCiphertext,
+        ottHash: sealed.ottHash,
       }),
     )
     if (!approvedRes.ok) return approvedRes.response
     if (!approvedRes.value) return errJson("invalid_state", 409)
+    recordQrAuthMetric(c.env, {
+      kind: "operation", name: "qr_auth.decision", surface: "mobile_handoff_approve", target: "direct_confirm",
+      outcome: "ok",
+      durationMs: Math.max(0, (approvedRes.value.approvedAt ?? Date.now()) - (current.scannedAt ?? current.createdAt)),
+    })
     return nativeOauthJson({
       status: "approved" as const,
       expiresAt: approvedRes.value.confirmExpiresAt ?? approvedRes.value.expiresAt,
@@ -320,14 +350,14 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
       return failExchangeAndRespond(db, claimed.id)
     }
 
-    let verifiedHeaders: Headers
-    try {
-      const verified = await runWithAuthExecutionContext(tryGetExecutionCtx(c), () =>
-        getAuth(c.env).api.verifyOneTimeToken({ body: { token: ott }, returnHeaders: true }),
-      )
-      verifiedHeaders = verified.headers
-    } catch {
+    const verified = await verifyAndConsumeOneTimeToken({
+      env: c.env,
+      executionCtx: tryGetExecutionCtx(c),
+      ott,
+    })
+    if (!verified.ok) {
       handoffLog.warn("mobile handoff OTT verification failed")
+      recordQrAuthError(c.env, "qr_auth.exchange", "mobile_handoff", "forward", classifyOttVerifyError(verified.error))
       return failExchangeAndRespond(db, claimed.id)
     }
 
@@ -337,8 +367,12 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
     if (!consumedRes.ok) return consumedRes.response
     if (!consumedRes.value) return errJson("invalid_handoff", 409)
 
+    recordQrAuthMetric(c.env, {
+      kind: "operation", name: "qr_auth.exchange", surface: "mobile_handoff", target: "forward",
+      outcome: "ok", durationMs: Math.max(0, (consumedRes.value.consumedAt ?? Date.now()) - claimed.createdAt),
+    })
     const responseHeaders = new Headers()
-    copySetCookieHeaders(verifiedHeaders, responseHeaders)
+    copySetCookieHeaders(verified.headers, responseHeaders)
     return nativeOauthJson(
       { status: "authenticated" as const, redirectPath: DEFAULT_REDIRECT_PATH },
       { headers: responseHeaders },

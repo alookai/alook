@@ -47,6 +47,7 @@ import {
 import { buildClearAnalyticsUidCookies } from "../services/session-auth"
 import type { ApiEnv, AppEnv } from "../types"
 import { mobileHandoffRoutes } from "./mobile-handoff"
+import { qrSigninRoutes } from "./qr-signin"
 import { tryGetExecutionCtx } from "./route-helpers"
 
 const AUTH_BASE_PATH = "/api/auth"
@@ -607,6 +608,7 @@ export const authRoutes = new Hono<AppEnv>()
     })
   })
   .route("/mobile-handoff", mobileHandoffRoutes)
+  .route("/qr-signin", qrSigninRoutes)
   .get("/config", (c) => {
     const mode = resolveMode({ nodeEnv: c.env.NODE_ENV ?? process.env.NODE_ENV })
     const isProd = mode === "production" || (mode === "dev" && c.env.DEV_AUTH_OTP === "1")

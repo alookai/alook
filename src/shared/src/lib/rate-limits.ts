@@ -67,6 +67,18 @@ export const RATE_LIMITS = {
   "auth:mobileHandoffExchangeIp": {
     windowMs: 60_000, max: 45, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded",
   },
+  "auth:qrSigninCreateIp": {
+    windowMs: 60_000, max: 10, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded",
+  },
+  "auth:qrSigninPollIp": {
+    windowMs: 60_000, max: 60, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded",
+  },
+  "auth:qrSigninScanUser": {
+    windowMs: 60_000, max: 20, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded",
+  },
+  "auth:qrSigninDecisionUser": {
+    windowMs: 60_000, max: 20, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded",
+  },
   "billing:publicPricing": { windowMs: 60_000, max: 20, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
   "community:inviteJoinUser": { windowMs: 600_000, max: 10, failClosed: true, auth: "authenticated", keyKind: "user", storage: "durable" },
   "community:inviteJoinIp": { windowMs: 600_000, max: 15, failClosed: true, auth: "authenticated", keyKind: "ip", storage: "sharded" },
