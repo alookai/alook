@@ -109,6 +109,9 @@ describe("Frameless sticker attachments and 1-click Save", () => {
     const saveBtn = view.getByTestId(tid.attachmentSaveMeme)
     expect(saveBtn).toHaveTextContent("Save")
     expect(saveBtn.getAttribute("data-saved")).toBe("false")
+    expect(saveBtn).toHaveClass("bg-background", "hover:bg-muted")
+    expect(saveBtn).not.toHaveClass("bg-background/95")
+    expect(saveBtn).not.toHaveClass("hover:bg-accent")
 
     fireEvent.click(saveBtn)
     await waitFor(() =>

@@ -506,6 +506,8 @@ describe("Phase 2 side panel width cap, t3code tabs, isolation, and exit motion"
 
     const expand = screen.getByTestId("desktop-pane-expand")
     expect(expand).toHaveAccessibleName("Expand side panel (2)")
+    expect(expand).toHaveClass("bg-background", "hover:bg-muted")
+    expect(expand).not.toHaveClass("hover:bg-accent")
 
     // Expanding restores the exact active tab and preserved local draft
     fireEvent.click(expand)

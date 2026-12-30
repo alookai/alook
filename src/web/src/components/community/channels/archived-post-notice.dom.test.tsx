@@ -43,6 +43,8 @@ describe("ArchivedPostNotice & ArchivedForumPostNotice", () => {
 
     const pill = screen.getByTestId(tid.archivedPostRestorePill)
     expect(pill).toHaveTextContent("Archived post")
+    expect(pill).toHaveClass("bg-popover", "hover:bg-muted")
+    expect(pill).not.toHaveClass("dark:hover:bg-accent")
 
     // Open and dismiss via Cancel -> no restore call and no telemetry.
     fireEvent.click(pill)

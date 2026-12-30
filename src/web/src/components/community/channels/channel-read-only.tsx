@@ -52,7 +52,7 @@ export function ChannelReadOnlyWriterNotice({
           className={cn(
             "inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/80 px-2.5 text-xs font-medium leading-none text-foreground/90 transition-colors hover:border-border hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             inline
-              ? "h-full bg-popover shadow-(--e2) dark:bg-popover dark:hover:bg-accent"
+              ? "h-full bg-popover shadow-(--e2)"
               : "bg-muted/45 py-1",
           )}
         >

@@ -383,7 +383,9 @@ describe("ServerSettings Trust, Bot Privacy, and Read-only controls", () => {
 
     const inlineAdmin = render(<ChannelReadOnlyWriterNotice inline canManagePosters onManagePosters={onManagePosters} />)
     expect(inlineAdmin.getByTestId(tid.channelReadOnlyWriterNotice)).toHaveClass("h-full", "shrink-0")
-    expect(inlineAdmin.getByTestId(tid.channelReadOnlyManagePosters)).toHaveClass("h-full", "bg-popover")
+    const inlineManageButton = inlineAdmin.getByTestId(tid.channelReadOnlyManagePosters)
+    expect(inlineManageButton).toHaveClass("h-full", "bg-popover", "hover:bg-muted")
+    expect(inlineManageButton).not.toHaveClass("dark:hover:bg-accent")
     inlineAdmin.unmount()
   })
 })

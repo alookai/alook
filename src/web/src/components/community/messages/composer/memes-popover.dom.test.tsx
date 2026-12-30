@@ -173,6 +173,9 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
 
     const removeButtons = screen.getAllByRole("button", { name: "Remove meme" })
     expect(removeButtons).toHaveLength(2)
+    expect(removeButtons[0]!).toHaveClass("bg-background", "hover:bg-muted", "hover:text-destructive")
+    expect(removeButtons[0]!).not.toHaveClass("bg-background/90")
+    expect(removeButtons[0]!).not.toHaveClass("hover:bg-destructive/15")
     fireEvent.click(removeButtons[1]!)
     await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes/meme_2", { method: "DELETE" }))
     expect(onSelectMeme).not.toHaveBeenCalled()

@@ -69,7 +69,6 @@ export function ArchivedPostNotice({
               "bg-popover px-2.5 text-xs font-medium leading-none text-foreground/90 shadow-(--e2)",
               "transition-colors hover:border-border hover:bg-muted hover:text-foreground",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              "dark:bg-popover dark:hover:bg-accent",
             )}
           >
             <Archive className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
