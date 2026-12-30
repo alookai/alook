@@ -4,6 +4,11 @@ import { useMemo, type ReactNode } from "react"
 import { CalendarDays, Check } from "@/components/icons/lucide"
 import { EmptyState } from "@/components/community/empty-state"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import {
+  isOccurrenceDegraded,
+  isScheduleSourceDegraded,
+  resolveScheduleSourceKind,
+} from "@/lib/community/bots/schedule"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { ScheduleActorAvatar } from "./schedule-actor"
@@ -15,6 +20,7 @@ import {
 } from "./schedule-date"
 import {
   ScheduleBotDot,
+  SchedulePrivateChatPill,
   ScheduleRecurrenceBadge,
   ScheduleRunStatusBadge,
   ScheduleSourceRefPill,
@@ -42,9 +48,13 @@ export function ScheduleLedgerEventBody({
   const runStatus = occurrence.runStatus ?? event.lastExecution?.status ?? null
   const ack = resolveOccurrenceAck(occurrence)
   const hasAckResult = Boolean(ack.ackResult)
-  const showSourceStatus = !event.sourceMessage.accessible && runStatus !== "blocked_access"
+  const sourceKind = resolveScheduleSourceKind(event.sourceMessage)
+  const showSourceStatus = isScheduleSourceDegraded(event.sourceMessage)
   const showRunStatus = Boolean(
-    runStatus && runStatus !== "scheduled" && !(hasAckResult && runStatus === "completed"),
+    runStatus
+      && runStatus !== "scheduled"
+      && !(hasAckResult && runStatus === "completed")
+      && !(showSourceStatus && runStatus === "blocked_access"),
   )
   const showExecutionChunk = hasAckResult || showSourceStatus || showRunStatus
 
@@ -92,12 +102,16 @@ export function ScheduleLedgerEventBody({
             {event.description}
           </p>
         ) : null}
-        {event.sourceMessage.accessible ? (
+        {event.sourceMessage.accessible || sourceKind === "private_active" ? (
           <div
             data-slot="schedule-agenda-source"
             className="flex min-w-0 flex-wrap items-center pt-0.5 text-xs text-muted-foreground"
           >
-            <ScheduleSourceRefPill source={event.sourceMessage} />
+            {event.sourceMessage.accessible ? (
+              <ScheduleSourceRefPill source={event.sourceMessage} />
+            ) : (
+              <SchedulePrivateChatPill />
+            )}
           </div>
         ) : null}
       </div>
@@ -131,7 +145,6 @@ export function ScheduleLedgerEventBody({
               {showSourceStatus ? (
                 <ScheduleSourceStatusBadge
                   source={event.sourceMessage}
-                  runStatus={runStatus}
                   compact={compactBadges}
                 />
               ) : null}
@@ -238,8 +251,7 @@ export function ScheduleAgendaView({
                 <div className="flex min-w-0 flex-col gap-5">
                   {group.items.map((occurrence) => {
                     const { event } = occurrence
-                    const runStatus = occurrence.runStatus ?? event.lastExecution?.status ?? null
-                    const degraded = !event.sourceMessage.accessible || runStatus === "blocked_access"
+                    const degraded = isOccurrenceDegraded(occurrence)
                     return (
                       <div key={occurrence.occurrenceKey}>
                         <div

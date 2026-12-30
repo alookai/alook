@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query"
 import {
+  assertNever,
   type CommunityMessageRead,
   type ScheduleActorSummary,
   type ScheduleEvent,
@@ -7,6 +8,7 @@ import {
   type ScheduleOccurrenceStatus,
   type ScheduleRecurrence,
   type ScheduleRunStatus,
+  type ScheduleSourceDeliveryStatus,
   type ScheduleSourceMessageStatus,
 } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
@@ -46,10 +48,19 @@ export type ScheduleActor = {
   avatarUrl?: string | null
 }
 
+export type ScheduleSourceKind =
+  | "accessible"
+  | "private_active"
+  | "lost_access"
+  | "cannot_post"
+  | "message_deleted"
+
 export type ScheduleSourceMessageView = {
   messageId: string
   accessible: boolean
   status?: ScheduleSourceMessageStatus | (string & {})
+  deliveryStatus?: ScheduleSourceDeliveryStatus
+  sourceKind?: ScheduleSourceKind
   channelLabel?: string | null
   channelId?: string | null
   serverId?: string | null
@@ -171,11 +182,71 @@ function mapActor(
   }
 }
 
-function unavailableSourceReason(status: ScheduleSourceMessageStatus): string {
-  if (status === "deleted") {
-    return "The original message was deleted, so its details are hidden and scheduled replies are paused."
+export function resolveScheduleSourceKind(
+  source: Pick<
+    ScheduleSourceMessageView,
+    "accessible" | "status" | "deliveryStatus" | "sourceKind"
+  >,
+): ScheduleSourceKind {
+  if (source.sourceKind) return source.sourceKind
+  if (source.deliveryStatus) {
+    switch (source.deliveryStatus) {
+      case "ready":
+        return source.accessible ? "accessible" : "private_active"
+      case "cannot_post":
+        return "cannot_post"
+      case "lost_access":
+        return "lost_access"
+      case "message_deleted":
+        return "message_deleted"
+      default:
+        return assertNever(source.deliveryStatus, "ScheduleSourceDeliveryStatus")
+    }
   }
-  return "You no longer have access to the original chat, so its details are hidden and scheduled replies are paused."
+  if (source.accessible) return "accessible"
+  if (source.status === "deleted") return "message_deleted"
+  return "lost_access"
+}
+
+export function isScheduleSourceDegraded(
+  source: Pick<
+    ScheduleSourceMessageView,
+    "accessible" | "status" | "deliveryStatus" | "sourceKind"
+  >,
+): boolean {
+  const kind = resolveScheduleSourceKind(source)
+  switch (kind) {
+    case "accessible":
+    case "private_active":
+      return false
+    case "lost_access":
+    case "cannot_post":
+    case "message_deleted":
+      return true
+    default:
+      return assertNever(kind, "ScheduleSourceKind")
+  }
+}
+
+export function isOccurrenceDegraded(occurrence: ScheduleOccurrenceItem): boolean {
+  const runStatus = occurrence.runStatus ?? occurrence.event.lastExecution?.status ?? null
+  return isScheduleSourceDegraded(occurrence.event.sourceMessage) || runStatus === "blocked_access"
+}
+
+function unavailableSourceReason(kind: ScheduleSourceKind, botName: string): string | null {
+  switch (kind) {
+    case "accessible":
+    case "private_active":
+      return null
+    case "message_deleted":
+      return "The original message was deleted."
+    case "cannot_post":
+      return `This chat is archived or read-only for ${botName}.`
+    case "lost_access":
+      return `${botName} lost access to this chat, or it was deleted.`
+    default:
+      return assertNever(kind, "ScheduleSourceKind")
+  }
 }
 
 function mapScheduleEventDto(
@@ -186,6 +257,11 @@ function mapScheduleEventDto(
   const endMs = Date.parse(dto.startAt) + dto.durationMinutes * 60_000
   const endAt = Number.isFinite(endMs) ? new Date(endMs).toISOString() : null
   const accessible = dto.sourceMessage.accessible
+  const sourceKind = resolveScheduleSourceKind({
+    accessible,
+    status: dto.sourceMessage.status,
+    deliveryStatus: dto.sourceMessage.deliveryStatus,
+  })
 
   return {
     id: dto.id,
@@ -205,12 +281,16 @@ function mapScheduleEventDto(
       messageId: dto.sourceMessage.id,
       accessible,
       status: dto.sourceMessage.status,
+      ...(dto.sourceMessage.deliveryStatus
+        ? { deliveryStatus: dto.sourceMessage.deliveryStatus }
+        : {}),
+      sourceKind,
       channelLabel: accessible ? (dto.sourceMessage.ref ?? dto.sourceMessage.channelRef) : null,
       channelId: accessible ? (dto.sourceMessage.channelId ?? null) : null,
       serverId: accessible ? (dto.sourceMessage.serverId ?? null) : null,
       seq: accessible ? (dto.sourceMessage.seq ?? null) : null,
       excerpt: accessible ? dto.sourceMessage.preview : null,
-      unavailableReason: accessible ? null : unavailableSourceReason(dto.sourceMessage.status),
+      unavailableReason: unavailableSourceReason(sourceKind, dto.createdBy.name),
     },
     lastExecution: dto.lastExecution
       ? {

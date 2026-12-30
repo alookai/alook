@@ -6,6 +6,7 @@ export type {
   ScheduleOccurrenceItem,
   ScheduleOccurrenceRunStatus,
   ScheduleRecurrenceSummary,
+  ScheduleSourceKind,
   ScheduleSourceMessageView,
   ScheduleViewMode,
 } from "@/lib/community/bots/schedule"

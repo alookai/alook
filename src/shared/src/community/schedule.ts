@@ -58,6 +58,14 @@ export const ScheduleSourceMessageStatusSchema = z.enum([
 ])
 export type ScheduleSourceMessageStatus = z.infer<typeof ScheduleSourceMessageStatusSchema>
 
+export const ScheduleSourceDeliveryStatusSchema = z.enum([
+  "ready",
+  "cannot_post",
+  "lost_access",
+  "message_deleted",
+])
+export type ScheduleSourceDeliveryStatus = z.infer<typeof ScheduleSourceDeliveryStatusSchema>
+
 export const ScheduleActorSummarySchema = z.strictObject({
   id: z.string().min(1),
   handle: z.string().min(1),
@@ -81,6 +89,7 @@ export const ScheduleSourceMessageSchema = z.strictObject({
   id: z.string().min(1),
   accessible: z.boolean(),
   status: ScheduleSourceMessageStatusSchema,
+  deliveryStatus: ScheduleSourceDeliveryStatusSchema.optional(),
   ref: z.string().nullable(),
   channelRef: z.string().nullable(),
   channelId: z.string().min(1).nullable().optional(),

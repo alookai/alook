@@ -6,8 +6,11 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { messageResourceFixture, singleMessageReadFixture } from "@/test/community-resource-fixtures"
 import {
   formatScheduleRecurrence,
+  isOccurrenceDegraded,
+  isScheduleSourceDegraded,
   mapScheduleListResponse,
   presentScheduleBoundMessage,
+  resolveScheduleSourceKind,
   scheduleSourceMessageQueryOptions,
   type ScheduleListResponseDto,
 } from "./schedule"
@@ -160,7 +163,137 @@ describe("schedule client mapping", () => {
     expect(lost?.sourceMessage.unavailableReason).toContain("deleted")
 
     const noAccess = mapped.events.find((e) => e.id === "sch_no_access")
-    expect(noAccess?.sourceMessage.unavailableReason).toContain("no longer have access to the original chat")
+    expect(noAccess?.sourceMessage.sourceKind).toBe("lost_access")
+    expect(noAccess?.sourceMessage.unavailableReason).toContain("lost access to this chat")
+    expect(isScheduleSourceDegraded(noAccess!.sourceMessage)).toBe(true)
+  })
+
+  it("maps all 5 source branches and preserves N-1 fallback when deliveryStatus is omitted", () => {
+    const baseEvent = {
+      description: "",
+      createdBy: { id: "bot_alli", handle: "@Alli#6011", name: "Alli", avatarVersion: 1, isBot: true },
+      startAt: "2026-11-26T01:00:00.000Z",
+      durationMinutes: 30,
+      timeZone: "UTC",
+      recurrence: null,
+      nextRunAt: null,
+      lastExecution: null,
+      createdAt: "2026-11-25T04:00:00.000Z",
+      updatedAt: "2026-11-25T04:00:00.000Z",
+    }
+    const response: ScheduleListResponseDto = {
+      creators: [baseEvent.createdBy],
+      events: [
+        {
+          ...baseEvent,
+          id: "e_private_ok",
+          title: "Hidden healthy DM",
+          sourceMessage: {
+            id: "m_priv",
+            accessible: false,
+            status: "inaccessible",
+            deliveryStatus: "ready",
+            ref: null,
+            channelRef: null,
+            seq: null,
+            preview: null,
+          },
+        },
+        {
+          ...baseEvent,
+          id: "e_cannot_post",
+          title: "Read-only channel",
+          sourceMessage: {
+            id: "m_ro",
+            accessible: true,
+            status: "accessible",
+            deliveryStatus: "cannot_post",
+            ref: "/Acme#1024/announcements#8",
+            channelRef: "/Acme#1024/announcements",
+            channelId: "ch_ann",
+            serverId: "srv_acme",
+            seq: 8,
+            preview: "Announcements anchor",
+          },
+        },
+        {
+          ...baseEvent,
+          id: "e_lost_readable",
+          title: "Kicked from server channel",
+          sourceMessage: {
+            id: "m_kick",
+            accessible: true,
+            status: "accessible",
+            deliveryStatus: "lost_access",
+            ref: "/Acme#1024/ops#2",
+            channelRef: "/Acme#1024/ops",
+            channelId: "ch_ops",
+            serverId: "srv_acme",
+            seq: 2,
+            preview: "Ops anchor",
+          },
+        },
+        {
+          ...baseEvent,
+          id: "e_deleted",
+          title: "Deleted anchor",
+          sourceMessage: {
+            id: "m_del",
+            accessible: false,
+            status: "deleted",
+            deliveryStatus: "message_deleted",
+            ref: null,
+            channelRef: null,
+            seq: null,
+            preview: null,
+          },
+        },
+      ],
+      occurrences: [
+        {
+          eventId: "e_private_ok",
+          occurrenceKey: "e_private_ok:1",
+          startAt: baseEvent.startAt,
+          endAt: "2026-11-26T01:30:00.000Z",
+          runStatus: "dispatched",
+        },
+        {
+          eventId: "e_cannot_post",
+          occurrenceKey: "e_cannot_post:1",
+          startAt: baseEvent.startAt,
+          endAt: "2026-11-26T01:30:00.000Z",
+          runStatus: "scheduled",
+        },
+      ],
+    }
+
+    const mapped = mapScheduleListResponse(response)
+    const byId = new Map(mapped.events.map((e) => [e.id, e]))
+
+    expect(byId.get("e_private_ok")?.sourceMessage).toMatchObject({
+      accessible: false,
+      sourceKind: "private_active",
+      channelLabel: null,
+      excerpt: null,
+      unavailableReason: null,
+    })
+    expect(isScheduleSourceDegraded(byId.get("e_private_ok")!.sourceMessage)).toBe(false)
+    expect(isOccurrenceDegraded(mapped.occurrences[0]!)).toBe(false)
+
+    expect(byId.get("e_cannot_post")?.sourceMessage).toMatchObject({
+      accessible: true,
+      sourceKind: "cannot_post",
+      channelLabel: "/Acme#1024/announcements#8",
+    })
+    expect(isOccurrenceDegraded(mapped.occurrences[1]!)).toBe(true)
+
+    expect(byId.get("e_lost_readable")?.sourceMessage.sourceKind).toBe("lost_access")
+    expect(byId.get("e_deleted")?.sourceMessage.sourceKind).toBe("message_deleted")
+
+    // N-1 fallback without deliveryStatus
+    expect(resolveScheduleSourceKind({ accessible: true, status: "accessible" })).toBe("accessible")
+    expect(resolveScheduleSourceKind({ accessible: false, status: "deleted" })).toBe("message_deleted")
+    expect(resolveScheduleSourceKind({ accessible: false, status: "inaccessible" })).toBe("lost_access")
   })
 
   it("invalidates active schedule queries on community:schedule.changed", async () => {

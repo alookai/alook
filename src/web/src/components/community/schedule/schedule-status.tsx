@@ -1,14 +1,18 @@
 "use client"
 
 import type { CSSProperties } from "react"
+import { assertNever } from "@alook/shared"
+import * as m from "#paraglide/messages"
 import { parseDisplayRefParts } from "@/lib/community/messages/channel-ref"
 import {
   Check,
+  Lock,
   RefreshCw,
   TriangleAlertIcon,
 } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { ChannelPill } from "@/components/community/messages/markdown/inline-marks"
+import { resolveScheduleSourceKind } from "@/lib/community/bots/schedule"
 import { tagHue } from "@/lib/community/channels/tag-color"
 import { cn } from "@/lib/utils"
 import type {
@@ -74,21 +78,60 @@ export function ScheduleRecurrenceBadge({
   )
 }
 
+export function SchedulePrivateChatPill({ className }: { className?: string }) {
+  return (
+    <span
+      data-slot="schedule-private-chat-pill"
+      className={cn(
+        "inline-flex items-center gap-1 rounded-lg bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground",
+        className,
+      )}
+    >
+      <Lock className="size-3 shrink-0" aria-hidden />
+      <span>{m.community_schedule_source_private_badge()}</span>
+    </span>
+  )
+}
+
 export function ScheduleSourceStatusBadge({
   source,
-  runStatus,
   compact = false,
 }: {
   source: ScheduleSourceMessageView
-  runStatus?: ScheduleOccurrenceRunStatus | null
   compact?: boolean
 }) {
-  if (source.accessible) return null
-  if (runStatus === "blocked_access") return null
+  const kind = resolveScheduleSourceKind(source)
+  let label: string | null = null
+  switch (kind) {
+    case "accessible":
+    case "private_active":
+      return null
+    case "lost_access":
+      label = compact
+        ? m.community_schedule_source_lost_compact()
+        : m.community_schedule_source_lost_badge()
+      break
+    case "cannot_post":
+      label = m.community_schedule_source_cannot_post_badge()
+      break
+    case "message_deleted":
+      label = compact
+        ? m.community_schedule_source_deleted_compact()
+        : m.community_schedule_source_deleted_badge()
+      break
+    default:
+      return assertNever(kind, "ScheduleSourceKind")
+  }
   return (
-    <Badge variant="ghost" className={cn(SCHEDULE_BADGE_CLASS, "bg-warning/15 text-warning hover:bg-warning/15 hover:text-warning")}>
+    <Badge
+      variant="ghost"
+      className={cn(
+        SCHEDULE_BADGE_CLASS,
+        "bg-warning/15 text-warning hover:bg-warning/15 hover:text-warning",
+      )}
+    >
       <TriangleAlertIcon className="size-3 shrink-0" aria-hidden />
-      <span>{compact ? "No chat" : "Chat unavailable"}</span>
+      <span>{label}</span>
     </Badge>
   )
 }

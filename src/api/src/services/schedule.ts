@@ -14,6 +14,7 @@ import {
   type ScheduleOccurrence,
   type ScheduleOccurrenceRunMeta,
   type ScheduleRecurrence,
+  type ScheduleSourceDeliveryStatus,
   type ScheduleSourceMessage,
   type StoredScheduleEvent,
   type StoredScheduleRun,
@@ -96,6 +97,84 @@ function summarizeMessagePreview(content: string | null | undefined): string | n
   return messagePreviewCoreText({ content }, { maxLineLength: 140 }) || null
 }
 
+function resolveHydratedSourceMessage(params: {
+  event: StoredScheduleEvent
+  access: { accessible: boolean; channelRef: string | null; serverId: string | null } | undefined
+  msg: { id: string; channelId: string; seq: number; content: string; deletedAt?: string | null } | undefined
+  botAccessState: "ready" | "cannot_post" | "lost_access" | undefined
+  redactForSiblingBot: boolean
+}): ScheduleSourceMessage {
+  const { event, access, msg, botAccessState, redactForSiblingBot } = params
+  const viewerCanRead = Boolean(access?.accessible)
+  const anchorLive = Boolean(msg && msg.channelId === event.sourceChannelId && !msg.deletedAt)
+
+  const makeViewerVisible = (deliveryStatus?: ScheduleSourceDeliveryStatus): ScheduleSourceMessage => {
+    const channelRef = access?.channelRef ?? null
+    return {
+      id: event.sourceMessageId,
+      accessible: true,
+      status: "accessible",
+      ...(deliveryStatus ? { deliveryStatus } : {}),
+      ref: channelRef ? formatCanonicalMessageRef(channelRef, msg!.seq) : null,
+      channelRef,
+      channelId: event.sourceChannelId,
+      serverId: access?.serverId ?? null,
+      seq: msg!.seq,
+      preview: summarizeMessagePreview(msg!.content),
+    }
+  }
+
+  const makeHidden = (
+    status: "inaccessible" | "deleted",
+    deliveryStatus?: ScheduleSourceDeliveryStatus,
+  ): ScheduleSourceMessage => ({
+    id: event.sourceMessageId,
+    accessible: false,
+    status,
+    ...(deliveryStatus ? { deliveryStatus } : {}),
+    ref: null,
+    channelRef: null,
+    seq: null,
+    preview: null,
+  })
+
+  if (redactForSiblingBot && !viewerCanRead) {
+    return makeHidden("inaccessible")
+  }
+
+  // Fallback mock-DB path where creator-bot kernel auth was not evaluated.
+  if (botAccessState === undefined) {
+    if (!viewerCanRead) return makeHidden("inaccessible")
+    if (!anchorLive) return makeHidden("deleted")
+    return makeViewerVisible()
+  }
+
+  // P1: Bot lost access / chat deleted / unfriended / blocked / DM peer deleted.
+  if (botAccessState === "lost_access") {
+    if (viewerCanRead && anchorLive) return makeViewerVisible("lost_access")
+    return makeHidden("inaccessible", "lost_access")
+  }
+
+  // P2: Anchor message deleted (soft or hard), including inside viewer-hidden chats.
+  if (!anchorLive) {
+    return makeHidden("deleted", "message_deleted")
+  }
+
+  // P3: Channel/parent archived, bot read-only, or bot effective notification level === "nothing".
+  if (botAccessState === "cannot_post") {
+    if (viewerCanRead) return makeViewerVisible("cannot_post")
+    return makeHidden("inaccessible", "cannot_post")
+  }
+
+  // P4: Viewer hidden, bot can still post normally (neutral healthy state).
+  if (!viewerCanRead) {
+    return makeHidden("inaccessible", "ready")
+  }
+
+  // P5: Both viewer and bot can access/post.
+  return makeViewerVisible("ready")
+}
+
 export async function hydrateScheduleEvents(
   db: Database,
   ownerUserId: string,
@@ -120,16 +199,22 @@ export async function hydrateScheduleEvents(
   >()
   const messageMap = new Map<
     string,
-    { id: string; channelId: string; seq: number; content: string }
+    { id: string; channelId: string; seq: number; content: string; deletedAt?: string | null }
   >()
+  const botAccessByPairKey = new Map<string, "ready" | "cannot_post" | "lost_access">()
 
   const missingCreatorIds = (ids: readonly string[]) =>
     [...new Set(ids.filter((id) => Boolean(id) && !creatorMap.has(id)))]
-  const addCreatorUsers = (users: ReadonlyArray<{ id: string; name: string; discriminator: string; avatarVersion: number }>) => {
+  const addCreatorUsers = (
+    users: ReadonlyArray<{ id: string; name: string; discriminator: string; avatarVersion: number }>,
+  ) => {
     for (const u of users) {
       creatorMap.set(u.id, {
-        id: u.id, handle: `@${formatHandle(u.name, u.discriminator)}`,
-        name: u.name, avatarVersion: u.avatarVersion, isBot: u.id !== ownerUserId,
+        id: u.id,
+        handle: `@${formatHandle(u.name, u.discriminator)}`,
+        name: u.name,
+        avatarVersion: u.avatarVersion,
+        isBot: u.id !== ownerUserId,
       })
     }
   }
@@ -137,37 +222,48 @@ export async function hydrateScheduleEvents(
   const isRealDb = typeof (db as { select?: unknown })?.select === "function"
   if (isRealDb) {
     const preMissing = knownCreators !== undefined ? missingCreatorIds(eventCreatorIds) : []
-    const [fetchedCreators, extraUsers, readableChannels] = await Promise.all([
+    const botChannelPairs = storedEvents.map((event) => ({
+      key: `${event.sourceChannelId}\0${event.createdByUserId}`,
+      channelId: event.sourceChannelId,
+      botUserId: event.createdByUserId,
+    }))
+    const [fetchedCreators, hydrated] = await Promise.all([
       knownCreators === undefined ? listHouseholdCreators(db, ownerUserId) : Promise.resolve(null),
-      preMissing.length > 0
-        ? withD1Retry(() => queries.user.getUsersByIds(db, preMissing), { route: "schedule:extra-creators" })
-        : Promise.resolve([]),
       withD1Retry(
-        () => queries.communityChannel.listReadableMessageChannelsForUser(db, callerUserId, distinctChannelIds),
-        { route: "schedule:readable-channels" },
+        () =>
+          queries.communityScheduleHydration.batchHydrateScheduleSources(db, {
+            callerUserId,
+            channelIds: distinctChannelIds,
+            messageIds: distinctMessageIds,
+            botChannelPairs,
+            botUserIds: eventCreatorIds,
+            extraCreatorUserIds: preMissing,
+          }),
+        { route: "schedule:hydrate-sources" },
       ),
     ])
     for (const creator of fetchedCreators ?? []) creatorMap.set(creator.id, creator)
-    addCreatorUsers(extraUsers)
+    addCreatorUsers(hydrated.extraCreatorUsers)
     const postMissing = knownCreators === undefined ? missingCreatorIds(eventCreatorIds) : []
 
-    const readableById = new Map(readableChannels.map((ch) => [ch.id, ch]))
+    const readableById = new Map(hydrated.readableChannels.map((ch) => [ch.id, ch]))
     const accessibleChannelIds = distinctChannelIds.filter((id) => readableById.has(id))
-    const [refByChannelId, msgRows, lateExtraUsers] = await Promise.all([
+    const [refByChannelId, lateExtraUsers] = await Promise.all([
       accessibleChannelIds.length > 0
         ? withD1Retry(
-            () => queries.communityBatchReads.resolveChannelRefsBatch(db, callerUserId, readableChannels),
+            () =>
+              queries.communityBatchReads.resolveChannelRefsBatch(
+                db,
+                callerUserId,
+                hydrated.readableChannels,
+              ),
             { route: "schedule:channel-refs" },
           )
         : Promise.resolve(new Map<string, string>()),
-      accessibleChannelIds.length > 0
-        ? withD1Retry(
-            () => queries.communityMessage.getMessagesByIdsInChannels(db, distinctMessageIds, accessibleChannelIds),
-            { route: "schedule:source-messages" },
-          )
-        : Promise.resolve([]),
       postMissing.length > 0
-        ? withD1Retry(() => queries.user.getUsersByIds(db, postMissing), { route: "schedule:extra-creators" })
+        ? withD1Retry(() => queries.user.getUsersByIds(db, postMissing), {
+            route: "schedule:extra-creators",
+          })
         : Promise.resolve([]),
     ])
     addCreatorUsers(lateExtraUsers)
@@ -184,8 +280,21 @@ export async function hydrateScheduleEvents(
         })
       }
     }
-    for (const row of msgRows) {
-      messageMap.set(row.id, row)
+    for (const [msgId, row] of hydrated.messagesById) {
+      messageMap.set(msgId, row)
+    }
+    for (const pair of botChannelPairs) {
+      if (botAccessByPairKey.has(pair.key)) continue
+      const row = hydrated.botAuthRowByPairKey.get(pair.key)
+      const notifLookup = hydrated.notifLookupByBotId.get(pair.botUserId)
+      botAccessByPairKey.set(
+        pair.key,
+        queries.communityScheduleHydration.evaluateBotScheduleSourceAccess(
+          row,
+          pair.botUserId,
+          notifLookup,
+        ),
+      )
     }
   } else {
     if (knownCreators === undefined) {
@@ -287,48 +396,17 @@ export async function hydrateScheduleEvents(
       isBot: true,
     }
 
-    const access = channelAccessMap.get(event.sourceChannelId)
-    let sourceMessage: ScheduleSourceMessage
-    if (!access?.accessible) {
-      sourceMessage = {
-        id: event.sourceMessageId,
-        accessible: false,
-        status: "inaccessible",
-        ref: null,
-        channelRef: null,
-        seq: null,
-        preview: null,
-      }
-    } else {
-      const msg = messageMap.get(event.sourceMessageId)
-      if (!msg || msg.channelId !== event.sourceChannelId) {
-        sourceMessage = {
-          id: event.sourceMessageId,
-          accessible: false,
-          status: "deleted",
-          ref: null,
-          channelRef: null,
-          seq: null,
-          preview: null,
-        }
-      } else {
-        const channelRef = access.channelRef
-        sourceMessage = {
-          id: event.sourceMessageId,
-          accessible: true,
-          status: "accessible",
-          ref: channelRef ? formatCanonicalMessageRef(channelRef, msg.seq) : null,
-          channelRef,
-          channelId: event.sourceChannelId,
-          serverId: access.serverId,
-          seq: msg.seq,
-          preview: summarizeMessagePreview(msg.content),
-        }
-      }
-    }
+    const pairKey = `${event.sourceChannelId}\0${event.createdByUserId}`
+    const redactForSiblingBot = isBotCaller && event.createdByUserId !== callerUserId
+    const sourceMessage = resolveHydratedSourceMessage({
+      event,
+      access: channelAccessMap.get(event.sourceChannelId),
+      msg: messageMap.get(event.sourceMessageId),
+      botAccessState: isRealDb ? botAccessByPairKey.get(pairKey) : undefined,
+      redactForSiblingBot,
+    })
 
-    const redactInaccessible =
-      isBotCaller && event.createdByUserId !== callerUserId && !sourceMessage.accessible
+    const redactInaccessible = redactForSiblingBot && !sourceMessage.accessible
 
     return {
       id: event.id,
