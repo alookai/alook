@@ -257,30 +257,23 @@ function isAllowedUserImageValue(value: unknown): boolean {
 }
 
 const newSignupRequests = new WeakSet<object>()
-const directReplyClearedRequests = new WeakSet<Request>()
+const directReplyClearedUsers = new WeakMap<Request, Set<string>>()
 
-const REVOKE_ALL_DIRECT_REPLY_PATHS = new Set([
+const REVOKE_ALL_DIRECT_REPLY_PATHS = [
   "/revoke-sessions",
+  "/revoke-session",
   "/delete-user",
   "/delete-user/callback",
-])
-const REVOKE_OTHER_DIRECT_REPLY_PATHS = new Set([
-  "/revoke-other-sessions",
-  "/change-password",
-  "/revoke-session",
-])
+] as const
+const REVOKE_OTHER_DIRECT_REPLY_PATHS = ["/revoke-other-sessions", "/change-password"] as const
 
 function classifySessionDeletePushCleanup(
   pathname: string,
 ): "sign_out" | "clear_all" | "clear_others" | "noop" {
   const normalized = pathname.replace(/\/+$/, "")
   if (normalized.endsWith("/sign-out")) return "sign_out"
-  for (const suffix of REVOKE_ALL_DIRECT_REPLY_PATHS) {
-    if (normalized.endsWith(suffix)) return "clear_all"
-  }
-  for (const suffix of REVOKE_OTHER_DIRECT_REPLY_PATHS) {
-    if (normalized.endsWith(suffix)) return "clear_others"
-  }
+  if (REVOKE_ALL_DIRECT_REPLY_PATHS.some((s) => normalized.endsWith(s))) return "clear_all"
+  if (REVOKE_OTHER_DIRECT_REPLY_PATHS.some((s) => normalized.endsWith(s))) return "clear_others"
   return "noop"
 }
 
@@ -855,8 +848,10 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
               }
               return
             }
-            if (directReplyClearedRequests.has(req)) return
-            directReplyClearedRequests.add(req)
+            const clearedUsers = directReplyClearedUsers.get(req) ?? new Set<string>()
+            if (clearedUsers.has(session.userId)) return
+            clearedUsers.add(session.userId)
+            directReplyClearedUsers.set(req, clearedUsers)
             try {
               await queries.communityPushDevice.clearUserDirectReplyTokenHashes(db, {
                 userId: session.userId,
@@ -866,7 +861,7 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
                 now,
               })
             } catch {
-              // Best-effort revocation; active mobile devices re-mint on foreground launch.
+              clearedUsers.delete(session.userId)
             }
           },
         },

@@ -606,16 +606,14 @@ describe("createAuth anti-abuse & forensic hardening", () => {
         expect.objectContaining({ userId: "u_1", excludeInstallationId: "inst-android-self" }),
       )
 
-      // 4. Web /revoke-session, /revoke-sessions, and /delete-user clear all Direct Reply tokens.
+      // 4. /revoke-session, /revoke-sessions, and /delete-user fail-closed (clear all even with header).
       for (const path of ["/api/auth/revoke-session", "/api/auth/revoke-sessions", "/api/auth/delete-user"]) {
         clearSpy.mockClear()
         await after(
           { id: `s4-${path}`, userId: "u_1" },
           {
             request: new Request(`https://alook.ai${path}`, {
-              headers: path === "/api/auth/revoke-session"
-                ? {}
-                : { "X-Alook-Push-Installation-Id": "inst-android-self" },
+              headers: { "X-Alook-Push-Installation-Id": "inst-android-self" },
             }),
           },
         )
@@ -626,6 +624,16 @@ describe("createAuth anti-abuse & forensic hardening", () => {
         )
         expect(clearSpy.mock.calls[0]?.[1]).not.toHaveProperty("excludeInstallationId")
       }
+
+      // 5. Dedup is per (request, userId) and rolls back on transient DB error so subsequent rows retry.
+      clearSpy.mockClear()
+      clearSpy.mockRejectedValueOnce(new Error("transient D1 error")).mockResolvedValue(1)
+      const retryReq = new Request("https://alook.ai/api/auth/revoke-sessions")
+      await after({ id: "s5a", userId: "u_1" }, { request: retryReq })
+      await after({ id: "s5b", userId: "u_1" }, { request: retryReq })
+      await after({ id: "s5c", userId: "u_2" }, { request: retryReq })
+      expect(clearSpy).toHaveBeenCalledTimes(3)
+      expect(clearSpy.mock.calls.map((c) => c[1].userId)).toEqual(["u_1", "u_1", "u_2"])
     } finally {
       disableSpy.mockRestore()
       clearSpy.mockRestore()

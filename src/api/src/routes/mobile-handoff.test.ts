@@ -745,12 +745,47 @@ describe("POST /api/auth/mobile-handoff/* routes", () => {
   })
 
   it("enforces global 6-digit code breaker without blocking QR claims", async () => {
-    const createRes = await postHandoff("create", undefined, desktopHeaders())
+    const writeDataPoint = vi.fn()
+    const analyticsEnv = { ...testEnv, ANALYTICS: { writeDataPoint } } as unknown as ApiEnv
+    const createRes = await postHandoff("create", undefined, desktopHeaders(), analyticsEnv)
     expect(createRes.status).toBe(200)
     const created = (await createRes.json()) as { sessionId: string; code: string; qrUrl: string }
     const qrToken = created.qrUrl.split("#t=")[1]!
     const challenge = await pkceChallenge(VERIFIER)
 
+    // CodeIp runs before CodeGlobal so one noisy IP cannot burn the shared global budget.
+    mockCheckRateLimit.mockClear()
+    writeDataPoint.mockClear()
+    mockCheckRateLimit.mockImplementation(async (_env: unknown, policy: string) =>
+      policy === "auth:mobileHandoffCodeIp"
+        ? { allowed: false, retryAfterSec: 17 }
+        : { allowed: true },
+    )
+    const ipBlocked = await postHandoff(
+      "claim",
+      { code: created.code, claimChallenge: challenge },
+      sameOriginHeaders({ "CF-Connecting-IP": "198.51.100.76" }),
+      analyticsEnv,
+    )
+    expect(ipBlocked.status).toBe(429)
+    expect(ipBlocked.headers.get("Retry-After")).toBe("17")
+    expect(mockCheckRateLimit.mock.calls.map((call) => call[1])).toEqual([
+      "auth:mobileHandoffClaimIp",
+      "auth:mobileHandoffCodeIp",
+    ])
+    expect(writeDataPoint).toHaveBeenCalledWith(
+      expect.objectContaining({
+        blobs: expect.arrayContaining([
+          "qr_auth.scan",
+          "mobile_handoff_code",
+          "forward_claim",
+          "rate_limited",
+        ]),
+      }),
+    )
+
+    mockCheckRateLimit.mockClear()
+    writeDataPoint.mockClear()
     mockCheckRateLimit.mockImplementation(async (_env: unknown, policy: string) =>
       policy === "auth:mobileHandoffCodeGlobal"
         ? { allowed: false, retryAfterSec: 42 }
@@ -760,16 +795,33 @@ describe("POST /api/auth/mobile-handoff/* routes", () => {
       "claim",
       { code: created.code, claimChallenge: challenge },
       sameOriginHeaders({ "CF-Connecting-IP": "198.51.100.77" }),
+      analyticsEnv,
     )
     expect(blockedCode.status).toBe(429)
     expect(blockedCode.headers.get("Retry-After")).toBe("42")
+    expect(mockCheckRateLimit.mock.calls.map((call) => call[1])).toEqual([
+      "auth:mobileHandoffClaimIp",
+      "auth:mobileHandoffCodeIp",
+      "auth:mobileHandoffCodeGlobal",
+    ])
     expect(mockCheckRateLimit).toHaveBeenCalledWith(expect.anything(), "auth:mobileHandoffCodeGlobal", "global")
+    expect(writeDataPoint).toHaveBeenCalledWith(
+      expect.objectContaining({
+        blobs: expect.arrayContaining([
+          "qr_auth.scan",
+          "mobile_handoff_code",
+          "forward_claim",
+          "rate_limited",
+        ]),
+      }),
+    )
 
     // High-entropy QR token claim bypasses the 6-digit global code breaker and succeeds.
     const qrClaim = await postHandoff(
       "claim",
       { qrToken, claimChallenge: challenge },
       sameOriginHeaders({ "CF-Connecting-IP": "198.51.100.78" }),
+      analyticsEnv,
     )
     expect(qrClaim.status).toBe(200)
   })

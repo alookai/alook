@@ -534,6 +534,7 @@ describe("community push device queries", () => {
       await expect(authenticateDirectReplyDevice(migrated.db, {
         installationId: "inst-ios",
         tokenHash: replyHash,
+        now: "2026-09-12T00:10:00.000Z",
       })).resolves.toBeNull();
 
       // Direct Reply auth rejects bots, soft-deleted users, and disabled devices.
@@ -555,6 +556,7 @@ describe("community push device queries", () => {
         await expect(authenticateDirectReplyDevice(migrated.db, {
           installationId: inst,
           tokenHash: h,
+          now: "2026-09-12T00:11:00.000Z",
         })).resolves.toBeNull();
       }
 
@@ -574,6 +576,7 @@ describe("community push device queries", () => {
       await expect(authenticateDirectReplyDevice(migrated.db, {
         installationId: "inst-ios",
         tokenHash: otherHash,
+        now: "2026-09-12T00:13:00.000Z",
       })).resolves.toBeNull();
 
       await setPushDeviceDirectReplyTokenHash(migrated.db, {
