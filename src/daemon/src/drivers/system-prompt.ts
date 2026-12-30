@@ -75,7 +75,10 @@ function communicationSection(): string {
     "",
     "### Sending, refs, and channels",
     "",
-    "- **Sending**: always pass message bodies via `--stdin` heredoc, never on the command line. You may initiate in accessible channels/DMs; reuse existing attachment IDs when forwarding unchanged files.",
+    "- **Sending**: pass message bodies via `--stdin` heredoc or UTF-8 `--file <path>`, never on the command line "
+      + "(on Windows PowerShell 5.1, prefer `--file <path>` written as UTF-8 or set "
+      + "`$OutputEncoding = [System.Text.UTF8Encoding]::new($false)` before piping into `--stdin`). "
+      + "You may initiate in accessible channels/DMs; reuse existing attachment IDs when forwarding unchanged files.",
     "- **Refs & replying**: conversation refs (`--target`) are channel /demo#1234/general, DM `/.dm/demo#1234`, "
       + "group `/.group/<id>`, and side thread `<conv_ref>/#N` (e.g. /demo#1234/general/#42). The N-th message in "
       + "any conversation is `<conv_ref>#N` (e.g. /demo#1234/general#42); pass `msg_ref` to `--reply` to quote. In "
@@ -300,7 +303,9 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
       + `(\`${channelBase}/#1#4\` -> \`${channelBase}/#1\`, \`/.dm/<peer>/#<N>#<M>\` -> `
       + "`/.dm/<peer>/#<N>`); pass `msg_ref` to `--reply` to quote. `content.replyTo.msg_ref` does not "
       + "change `--target`. Follow `hint` when present.",
-    "- **Sending**: always pass the body via `--stdin` heredoc, never on the command line. Write full refs "
+    "- **Sending**: pass the body via `--stdin` heredoc or UTF-8 `--file <path>`, never on the command line "
+      + "(on Windows PowerShell 5.1, prefer `--file <path>` written as UTF-8 or set "
+      + "`$OutputEncoding = [System.Text.UTF8Encoding]::new($false)` before piping into `--stdin`). Write full refs "
       + "and @mentions as plain text (never in backticks, never bare `#N`). Never put "
       + `${channelBase} refs or private DM/group refs into unrelated cloud-facing outputs.`,
     "- **Reading history**: seq numbers climb monotonically — use `channel history --channel <ref> --around` to anchor around a referenced `msg_ref`, or `--after` / `--before` to page unseen ranges. Reading does not notify others.",

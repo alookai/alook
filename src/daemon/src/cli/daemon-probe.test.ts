@@ -159,4 +159,35 @@ describe("daemonProbe", () => {
     expect(parsed.hint).toContain("codex-app");
     expect(parsed.hint).toContain("codex-cli");
   });
+
+  it("surfaces claude_root_not_allowed code and actionable remediation message from daemonProbe", async () => {
+    const remediation =
+      "Claude Code cannot run as root (uid=0) with --dangerously-skip-permissions. "
+      + "Run the Alook daemon as a non-root user, or set IS_SANDBOX=1 inside an isolated container or sandbox.";
+    const report = await daemonProbe({
+      backend: "claude",
+      currentEnv: true,
+      listIds: () => ["claude"],
+      probeBackend: async () => ({
+        status: "unhealthy",
+        capabilities: DUMMY_CAPS,
+        error: {
+          category: "runtime_unavailable",
+          code: "claude_root_not_allowed",
+          message: remediation,
+          retryable: true,
+        },
+      }),
+    });
+    expect(report.backends).toEqual([
+      {
+        id: "claude",
+        status: "unhealthy",
+        error: {
+          code: "claude_root_not_allowed",
+          message: remediation,
+        },
+      },
+    ]);
+  });
 });

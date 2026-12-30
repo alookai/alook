@@ -512,7 +512,16 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
         throw new CliError("page state set: pass exactly one of --patch <json>, --file <path>, or --stdin");
       }
       const { ALOOK_PAGE_STATE_MAX_BYTES } = await import("@alook/shared");
-      const rawJson = rawPatch ?? (await readLiteralInput({ command: "page state set", stdinSelected: Boolean(opts.stdin), stdin, filePath, fileOption: "--file", maxBytes: ALOOK_PAGE_STATE_MAX_BYTES })) ?? "";
+      const rawJson = rawPatch ?? (await readLiteralInput({
+        command: "page state set",
+        stdinSelected: Boolean(opts.stdin),
+        stdin,
+        filePath,
+        fileOption: "--file",
+        maxBytes: ALOOK_PAGE_STATE_MAX_BYTES,
+        strictUtf8: true,
+        utf8ErrorLabel: "valid UTF-8 JSON",
+      })) ?? "";
       let parsed: unknown;
       try {
         parsed = JSON.parse(rawJson);

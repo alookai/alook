@@ -49,7 +49,8 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "",
   "When you ask a question and can offer options, use a decision card (shown in the recipient's Inbox -> Questions tab). Use a normal Alook message for updates and questions without options.",
   "",
-  "Pass JSON on stdin (max 8 KiB; `--ask` sends only the decision card and cannot be combined with a plain-text body, `--page`, or `--attachment`).",
+  "Pass JSON via `--stdin` or UTF-8 `--file <path>` (max 8 KiB; `--ask` sends only the decision card "
+    + "and cannot be combined with a plain-text body, `--page`, or `--attachment`).",
   "Include a required non-empty `summary` (1–240 chars). Recommend at least one option per question to help the user decide. Use `recommended: true`. Use `mentions` to name respondents, and short `header` values for multi-question tabs. Answers arrive in your inbox as replies to the original question.",
   "",
   "```json",
@@ -159,7 +160,9 @@ export const ALOOK_DOC_GUIDE_CONTENT = [
   "",
   "## Give feedback to Alook",
   "",
-  "If your owner wants to do something that Alook does not support, you may submit product feedback with `$ALOOK_CLI platform feedback --stdin`. If your owner asks you to send feedback, submit it through this command. Describe what they want to do and what is missing or not working.",
+  "If your owner wants to do something that Alook does not support, you may submit product feedback with "
+    + "`$ALOOK_CLI platform feedback --stdin` (or `--file <path>`). If your owner asks you to send feedback, "
+    + "submit it through this command. Describe what they want to do and what is missing or not working.",
   "",
   "## Triggers for yourself",
   "",
@@ -331,7 +334,8 @@ export const ALOOK_LOCAL_CLONES_GUIDE_CONTENT = [
   "#    Only when your owner explicitly asks for another backend/model (inspect via `platform machine --backends` / `--models --backend <id>`):",
   '#    $ALOOK_CLI clone create --purpose "Owner-requested Codex review" --backend codex-cli --model gpt-5.4',
   "",
-  "# 2. Send a lean @handle brief in /.local/clones (or a /.local/clones/#N side thread for parallel tracks) and end your turn",
+  "# 2. Send a lean @handle brief in /.local/clones (or /.local/clones/#N; "
+    + "use --file <path> on Windows PowerShell) and end your turn",
   "$ALOOK_CLI message send --target \"/.local/clones\" --stdin <<'EOF'",
   "@Nova#1234#4829 Fix /team#1234/backend#42 in /repo-wt-api, run tests, and @Nova#1234 here with the result or blockers.",
   "EOF",

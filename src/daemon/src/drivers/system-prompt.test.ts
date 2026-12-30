@@ -424,4 +424,30 @@ describe("buildCliSystemPrompt", () => {
     expect(guidesSection).toContain("custom local `.ts` watchers when unsupported");
     expect(guidesSection).toContain("`platform trigger -h`");
   });
+
+  it("documents UTF-8 --file and PowerShell 5.1 $OutputEncoding in main and clone prompts within caps", () => {
+    const realistic = {
+      ...baseConfig,
+      agentName: "Nova",
+      agentHandle: "@Nova#7392",
+      ownerHandle: "@alice#0001",
+      description:
+        "Alook Agent CTO — Product guarantees first. One source of truth. Less code, clear boundaries.",
+    };
+    const mainPrompt = buildCliSystemPrompt(realistic);
+    const boundClone = buildCliSystemPrompt(realistic, {
+      clone: {
+        cloneHandle: "Nova#7392#0261",
+        parentHandle: "Nova#7392",
+        purpose: "Verify UTF-8 sending guidance",
+        ownerDmRef: "/.dm/alice#0001/#7",
+      },
+    });
+    for (const rendered of [mainPrompt, boundClone]) {
+      expect(rendered).toContain("--file <path>");
+      expect(rendered).toContain("$OutputEncoding = [System.Text.UTF8Encoding]::new($false)");
+    }
+    expect(Buffer.byteLength(mainPrompt, "utf8")).toBeLessThanOrEqual(14_280);
+    expect(Buffer.byteLength(boundClone, "utf8")).toBeLessThan(8 * 1024);
+  });
 });

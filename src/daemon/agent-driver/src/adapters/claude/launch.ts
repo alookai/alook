@@ -21,6 +21,26 @@ import {
  *  `launchRuntimeFields.disallowedTools`. */
 const CLAUDE_DISALLOWED_TOOLS = "EnterPlanMode,ExitPlanMode,ScheduleWakeup,CronCreate,CronList,CronDelete";
 
+export const CLAUDE_ROOT_NOT_ALLOWED_CODE = "claude_root_not_allowed";
+export const CLAUDE_ROOT_BLOCKED_MESSAGE =
+  "Claude Code cannot run as root (uid=0) with --dangerously-skip-permissions. "
+  + "Run the Alook daemon as a non-root user, or set IS_SANDBOX=1 inside an isolated container or sandbox.";
+
+export function isExplicitSandboxEnv(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+  const value = env.IS_SANDBOX?.trim().toLowerCase();
+  return value === "1" || value === "true";
+}
+
+export function isClaudeRootBlocked(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  geteuid: (() => number) | undefined = typeof process.geteuid === "function" ? () => process.geteuid!() : undefined,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return platform !== "win32" && typeof geteuid === "function" && geteuid() === 0 && !isExplicitSandboxEnv(env);
+}
+
 export function buildClaudeArgs(config: AdapterLaunchConfig, appendSystemPrompt?: string): string[] {
   const f = resolveLaunchFieldsOrDefault(config.runtimeConfig);
   const args = [

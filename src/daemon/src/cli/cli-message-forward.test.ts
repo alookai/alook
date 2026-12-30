@@ -1,3 +1,6 @@
+import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import * as path from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ForwardRequest } from "@alook/shared";
@@ -132,6 +135,49 @@ describe("cli message forward", () => {
     );
     expect(tooBig.env.success).toBeUndefined();
     expect(tooBig.env.error).toContain("max 1024 UTF-8 bytes");
+  });
+
+  it("reads optional UTF-8 --file comment (stripping BOM) and rejects --stdin + --file conflict", async () => {
+    const received: ForwardRequest[] = [];
+    const dir = fs.mkdtempSync(path.join(tmpdir(), "alook-fwd-file-"));
+    try {
+      const commentFile = path.join(dir, "comment.txt");
+      const comment = "中文转发说明 🚀"; // cjk-fixture
+      fs.writeFileSync(
+        commentFile,
+        Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(comment, "utf8")]),
+      );
+      const ok = await runForward(
+        ["--target", "/team#0001/digest", "-m", "/team#0001/general#1", "--file", commentFile],
+        {
+          api: {
+            forward: async (req) => {
+              received.push(req);
+              return {
+                state: "sent",
+                message: {
+                  seq: "#17",
+                  channel: "/team#0001/digest",
+                  sender: "@bot#0001",
+                  content: { text: req.comment ?? "" },
+                  time: "2026-12-28T10:00:00.000Z",
+                },
+              };
+            },
+          },
+        },
+      );
+      expect(ok.code).toBe(0);
+      expect(received[0]?.comment).toBe(comment);
+
+      const conflict = await runForward(
+        ["--target", "/team#0001/digest", "-m", "/team#0001/general#1", "--stdin", "--file", commentFile],
+        { stdinText: "inline" },
+      );
+      expect(conflict.env.error).toContain("mutually exclusive");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("rejects empty refs, mixed channels, /.local/* refs, and target with #seq", async () => {

@@ -104,6 +104,8 @@ async function buildProgram(stdin: CliInputStream, argv: readonly string[]): Pro
         stdinSelected: true,
         stdin,
         maxBytes: stdinOpts?.maxBytes ?? BOT_FEEDBACK_MAX_BYTES,
+        ...(stdinOpts?.strictUtf8 ? { strictUtf8: true } : {}),
+        ...(stdinOpts?.utf8ErrorLabel ? { utf8ErrorLabel: stdinOpts.utf8ErrorLabel } : {}),
       });
     },
     isPlatformTriggerLocalInvocation(argv)

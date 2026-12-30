@@ -75,11 +75,28 @@ export interface CliIo {
   stdin?: CliInputStream;
 }
 
+function decodeLiteralUtf8(
+  raw: Buffer,
+  args: { command: string; sourceLabel: string; strictUtf8?: boolean; utf8ErrorLabel?: string },
+): string {
+  if (args.strictUtf8) {
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(raw);
+    } catch {
+      const label = args.utf8ErrorLabel ?? "valid UTF-8";
+      throw new CliError(`${args.command}: ${args.sourceLabel} must be ${label}`);
+    }
+  }
+  const hasBom = raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf;
+  return (hasBom ? raw.subarray(3) : raw).toString("utf8");
+}
+
 /**
  * Read a free-form UTF-8 value without putting it in argv. `--stdin` is always
  * explicit so an omitted body can never hang waiting for an interactive
- * terminal. Both sources are byte-literal: validation may inspect `trim()`,
- * but the value returned to the caller is never decoded, trimmed, or rewritten.
+ * terminal. Both sources strip at most one leading UTF-8 BOM (PowerShell 5.1
+ * `Set-Content -Encoding UTF8` prepends a BOM) and stay byte-literal otherwise
+ * (CRLF and whitespace are preserved).
  */
 export async function readLiteralInput(args: {
   command: string;
@@ -89,8 +106,10 @@ export async function readLiteralInput(args: {
   fileOption?: string;
   maxBytes?: number;
   strictUtf8?: boolean;
+  utf8ErrorLabel?: string;
 }): Promise<string | undefined> {
-  const { command, stdinSelected, stdin, filePath, fileOption } = args;
+  const { command, stdinSelected, stdin, filePath } = args;
+  const fileOption = args.fileOption ?? "--file";
   if (stdinSelected && filePath !== undefined) {
     throw new CliError(`${command}: --stdin and ${fileOption} are mutually exclusive`);
   }
@@ -98,7 +117,7 @@ export async function readLiteralInput(args: {
   if (stdinSelected) {
     if (!stdin) throw new CliError(`${command}: stdin is unavailable`);
     if (stdin.isTTY === true) {
-      const suffix = fileOption ? `; use ${fileOption} in an interactive terminal` : "";
+      const suffix = args.fileOption ? `; use ${args.fileOption} in an interactive terminal` : "";
       throw new CliError(`${command}: --stdin requires piped input${suffix}`);
     }
     try {
@@ -107,18 +126,18 @@ export async function readLiteralInput(args: {
       for await (const chunk of stdin) {
         const bytes = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : Buffer.from(chunk);
         byteCount += bytes.byteLength;
-        if (args.maxBytes !== undefined && byteCount > args.maxBytes) throw new CliError(`${command}: input exceeds ${args.maxBytes} UTF-8 bytes`);
+        if (args.maxBytes !== undefined && byteCount > args.maxBytes) {
+          throw new CliError(`${command}: input exceeds ${args.maxBytes} UTF-8 bytes`);
+        }
         chunks.push(bytes);
       }
       const raw = Buffer.concat(chunks);
-      if (args.strictUtf8) {
-        try {
-          return new TextDecoder("utf-8", { fatal: true }).decode(raw);
-        } catch {
-          throw new CliError(`${command}: --stdin must be valid UTF-8 JSON`);
-        }
-      }
-      return raw.toString("utf8");
+      return decodeLiteralUtf8(raw, {
+        command,
+        sourceLabel: "--stdin",
+        strictUtf8: args.strictUtf8,
+        utf8ErrorLabel: args.utf8ErrorLabel,
+      });
     } catch (err) {
       if (err instanceof CliError) throw err;
       throw new CliError(`${command}: cannot read stdin: ${(err as Error).message}`);
@@ -128,8 +147,23 @@ export async function readLiteralInput(args: {
   if (filePath !== undefined) {
     const fs = await import("fs/promises");
     try {
-      if (args.maxBytes !== undefined && (await fs.stat(filePath)).size > args.maxBytes) throw new CliError(`${command}: input exceeds ${args.maxBytes} UTF-8 bytes`);
-      return await fs.readFile(filePath, "utf8");
+      const stat = await fs.stat(filePath);
+      if (!stat.isFile()) {
+        throw new CliError(`${command}: ${fileOption} must be a regular file`);
+      }
+      if (args.maxBytes !== undefined && stat.size > args.maxBytes) {
+        throw new CliError(`${command}: input exceeds ${args.maxBytes} UTF-8 bytes`);
+      }
+      const raw = await fs.readFile(filePath);
+      if (args.maxBytes !== undefined && raw.byteLength > args.maxBytes) {
+        throw new CliError(`${command}: input exceeds ${args.maxBytes} UTF-8 bytes`);
+      }
+      return decodeLiteralUtf8(raw, {
+        command,
+        sourceLabel: fileOption,
+        strictUtf8: args.strictUtf8,
+        utf8ErrorLabel: args.utf8ErrorLabel,
+      });
     } catch (err) {
       if (err instanceof CliError) throw err;
       throw new CliError(`${command}: cannot read file: ${(err as Error).message}`);
