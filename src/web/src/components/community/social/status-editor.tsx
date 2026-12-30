@@ -1,5 +1,8 @@
 "use client"
 
+import { community_social_status_choose_emoji_aria } from "#paraglide/messages/community_social_status_choose_emoji_aria"
+import { community_social_status_clear } from "#paraglide/messages/community_social_status_clear"
+import { community_social_status_placeholder } from "#paraglide/messages/community_social_status_placeholder"
 import { Button } from "@/components/ui/button"
 import { isImeConfirming } from "@/lib/ime"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
@@ -73,7 +76,7 @@ export function StatusEditor({
           <EmojiPickerPopover side="top" align="start" onPick={(e) => onChange(e, draftTextTrimmed() || null)}>
             <Button variant="ghost" size="icon"
               className="grid size-8 shrink-0 place-items-center rounded-md border border-border text-base hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              aria-label="Choose emoji"
+              aria-label={community_social_status_choose_emoji_aria()}
             >
               {emoji || "🙂"}
             </Button>
@@ -87,7 +90,7 @@ export function StatusEditor({
               commitText()
               setBoth(false)
             }}
-            placeholder="Custom status…"
+            placeholder={community_social_status_placeholder()}
             maxLength={MAX_STATUS_TEXT_LENGTH}
             className="h-8"
           />
@@ -97,7 +100,7 @@ export function StatusEditor({
             onClick={() => { onChange(null, null); setBoth(false) }}
             className="h-auto justify-start p-0 flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none rounded"
           >
-            <X className="size-3.5" /> Clear status
+            <X className="size-3.5" /> {community_social_status_clear()}
           </Button>
         )}
       </PopoverContent>

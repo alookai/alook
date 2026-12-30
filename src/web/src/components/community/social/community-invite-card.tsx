@@ -1,5 +1,6 @@
 "use client"
 
+import { community_social_invite_go_to_server } from "#paraglide/messages/community_social_invite_go_to_server"
 import { useCommunityRouter } from "@/contexts/community/module-route"
 import { useUiHandlers } from "@/stores/community"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -197,7 +198,7 @@ export function CommunityInviteCard({
             router.push(`/c/channels/${alreadyMemberServerId}`)
           }}
         >
-          Go to Server
+          {community_social_invite_go_to_server()}
         </Button>
       ) : presentation.action === "join" ? (
         <Button

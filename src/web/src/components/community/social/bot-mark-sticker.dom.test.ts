@@ -363,4 +363,14 @@ describe("BotMarkSticker", () => {
       "Working without a marked message. Messages this bot marks appear here.",
     )
   })
+
+  it("shows unavailable state with retry action when initial marks load fails", () => {
+    const refetch = vi.fn()
+    Object.assign(mocks.result, { marks: [], hasData: false, isLoading: false, isError: true, refetch })
+    const { renderer } = render()
+    fireEvent.click(renderer.getByTestId("community-bot-mark-sticker-tab-marks"))
+    expect(renderer.container).toHaveTextContent("Marked messages unavailable")
+    fireEvent.click(renderer.getByRole("button", { name: "Retry" }))
+    expect(refetch).toHaveBeenCalledOnce()
+  })
 })

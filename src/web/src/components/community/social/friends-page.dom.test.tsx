@@ -572,4 +572,80 @@ describe("FriendsPage explicit friend removal with confirmation", () => {
     expect(searchInput).toHaveValue("")
     await waitFor(() => expect(populatedView.getByText("Bob")).toBeVisible())
   })
+
+  it("handles unblocking users and context-menu friend removal", async () => {
+    const onUnblock = vi.fn()
+    const onRemoveFriend = vi.fn().mockResolvedValue(undefined)
+
+    const view = renderPage(
+      <FriendsPage
+        friends={[
+          {
+            id: "f-alice",
+            userId: "u-alice",
+            name: "Alice",
+            discriminator: "1001",
+            avatar: "A",
+            avatarVersion: 1,
+            status: "online",
+            sub: "",
+          },
+        ]}
+        pending={[]}
+        blocked={[{ id: "b-1", userId: "u-blocked", name: "Evan", avatar: "E", avatarVersion: 1 }]}
+        activeTab="all"
+        onUnblock={onUnblock}
+        onRemoveFriend={onRemoveFriend}
+      />,
+    )
+
+    fireEvent.click(view.getByRole("button", { name: "Unblock" }))
+    expect(onUnblock).toHaveBeenCalledWith("u-blocked")
+
+    const friendButton = view.getByRole("button", { name: /^Alice/ })
+    fireEvent.contextMenu(friendButton.parentElement!)
+    fireEvent.click(await view.findByRole("menuitem", { name: "Remove friend" }))
+    expect(view.getByText("Remove Alice from friends?")).toBeInTheDocument()
+    fireEvent.click(view.getByTestId(tid.friendRemoveConfirm))
+    await waitFor(() => expect(onRemoveFriend).toHaveBeenCalledWith("f-alice"))
+  })
+
+  it("cancels outgoing requests and retries failed incoming friend accepts", async () => {
+    const onCancelRequest = vi.fn()
+    const onAccept = vi.fn()
+      .mockRejectedValueOnce(new Error("Temporary error"))
+      .mockResolvedValueOnce(undefined)
+
+    function RequestsHarness() {
+      const acceptMutation = useMutation({
+        mutationKey: ["community", "friend-request", "accept"],
+        gcTime: Infinity,
+        mutationFn: async ({ friendshipId }: { friendshipId: string }) => {
+          await onAccept(friendshipId)
+        },
+      })
+      return (
+        <FriendsPage
+          friends={[]}
+          pending={[
+            { id: "p-in", userId: "u-in", name: "Casey", avatar: "C", avatarVersion: 1, kind: "incoming" },
+            { id: "p-out", userId: "u-out", name: "Drew", avatar: "D", avatarVersion: 1, kind: "outgoing" },
+          ]}
+          blocked={[]}
+          activeTab="new"
+          onCancelRequest={onCancelRequest}
+          onAccept={(friendshipId) => acceptMutation.mutateAsync({ friendshipId })}
+        />
+      )
+    }
+    const requestsView = renderPage(<RequestsHarness />)
+
+    fireEvent.click(requestsView.getByRole("button", { name: "Cancel" }))
+    expect(onCancelRequest).toHaveBeenCalledWith({ id: "p-out" })
+
+    fireEvent.click(requestsView.getByRole("button", { name: "Accept Casey's friend request" }))
+    const retryBtn = await requestsView.findByRole("button", { name: "Retry" })
+    fireEvent.click(retryBtn)
+    await waitFor(() => expect(onAccept).toHaveBeenCalledTimes(2))
+  })
 })

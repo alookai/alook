@@ -1,5 +1,13 @@
 "use client"
 
+import { community_social_bot_audit_earlier_omitted_aria } from "#paraglide/messages/community_social_bot_audit_earlier_omitted_aria"
+import { community_social_bot_audit_empty } from "#paraglide/messages/community_social_bot_audit_empty"
+import { community_social_bot_audit_in_progress_aria } from "#paraglide/messages/community_social_bot_audit_in_progress_aria"
+import { community_social_bot_audit_loading_aria } from "#paraglide/messages/community_social_bot_audit_loading_aria"
+import { community_social_bot_audit_only_you } from "#paraglide/messages/community_social_bot_audit_only_you"
+import { community_social_bot_audit_recent_activity } from "#paraglide/messages/community_social_bot_audit_recent_activity"
+import { community_social_bot_audit_refresh_failed } from "#paraglide/messages/community_social_bot_audit_refresh_failed"
+import { community_social_bot_audit_unavailable } from "#paraglide/messages/community_social_bot_audit_unavailable"
 import "./bot-audit-preview.css"
 import { useMountedClock } from "@/hooks/use-mounted-clock"
 
@@ -63,10 +71,10 @@ export function BotAuditPreview({
       </span>
       <div className="flex h-9 shrink-0 items-center gap-2 px-3">
         <Activity className="size-3.5 text-muted-foreground" aria-hidden />
-        <span className="shrink-0 text-xs font-medium text-foreground">Recent activity</span>
+        <span className="shrink-0 text-xs font-medium text-foreground">{community_social_bot_audit_recent_activity()}</span>
         <span className="ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap text-2xs text-muted-foreground">
           <Lock className="size-3" aria-hidden />
-          Only you can see this
+          {community_social_bot_audit_only_you()}
         </span>
         <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
       </div>
@@ -103,7 +111,7 @@ function BotAuditTimeline({
       {showEarlier && (
         <div
           data-testid={tid.botAuditPreviewEarlier}
-          aria-label="Earlier activity omitted"
+          aria-label={community_social_bot_audit_earlier_omitted_aria()}
           className={tone === "note"
             ? "flex min-h-5 shrink-0 items-center px-0.5 text-left text-sm font-semibold leading-5 text-black"
             : "flex min-h-5 shrink-0 items-center px-3 text-left text-sm font-semibold leading-5 text-black"}
@@ -111,11 +119,11 @@ function BotAuditTimeline({
           …
         </div>
       )}
-      {isError && hasData && <PreviewStateRow label="Could not refresh activity" tone={tone} />}
+      {isError && hasData && <PreviewStateRow label={community_social_bot_audit_refresh_failed()} tone={tone} />}
       {isLoading && !hasData ? (
         <PreviewSkeleton />
       ) : isError && !hasData ? (
-        <PreviewStateRow label="Activity unavailable" tone={tone} />
+        <PreviewStateRow label={community_social_bot_audit_unavailable()} tone={tone} />
       ) : events.length > 0 ? (
         events.map((event) => (
           <div
@@ -142,7 +150,7 @@ function BotAuditTimeline({
           </div>
         ))
       ) : (
-        <PreviewStateRow label="No recent activity" tone={tone} />
+        <PreviewStateRow label={community_social_bot_audit_empty()} tone={tone} />
       )}
       {active && <BotAuditActiveRow latestEventAt={events.at(-1)?.createdAt} tone={tone} />}
     </div>
@@ -195,7 +203,11 @@ export function BotAuditActiveRow({
       >
         {formatAuditPreviewTime(displayedAt)}
       </time>}
-      <span className="flex items-center gap-1" role={!showTime ? "status" : undefined} aria-label="Bot activity in progress">
+      <span
+        className="flex items-center gap-1"
+        role={!showTime ? "status" : undefined}
+        aria-label={community_social_bot_audit_in_progress_aria()}
+      >
         {showTime && <span className={tone === "note" ? "mr-1 text-xs text-black" : "mr-1 text-xs text-primary/70"}>running</span>}
         {!showTime ? <ThreeBodyIndicator /> : [0, 1, 2].map((index) => (
           <span
@@ -214,7 +226,10 @@ export function BotAuditActiveRow({
 
 function PreviewSkeleton() {
   return (
-    <SkeletonGroup className="flex min-h-0 flex-1 flex-col gap-1 px-3 py-1" aria-label="Loading recent activity">
+    <SkeletonGroup
+      className="flex min-h-0 flex-1 flex-col gap-1 px-3 py-1"
+      aria-label={community_social_bot_audit_loading_aria()}
+    >
       {[0, 1, 2, 3].map((index) => (
         <div key={index} className="flex h-5 items-center gap-2">
           <Skeleton className="h-2 w-10 rounded" />

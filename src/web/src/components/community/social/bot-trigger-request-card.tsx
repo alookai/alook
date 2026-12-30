@@ -1,5 +1,14 @@
 "use client"
 
+import { community_bots_webhook_security_key_label } from "#paraglide/messages/community_bots_webhook_security_key_label"
+import { community_social_bot_trigger_approve_first_hint } from "#paraglide/messages/community_social_bot_trigger_approve_first_hint"
+import { community_social_bot_trigger_copy_once_hint } from "#paraglide/messages/community_social_bot_trigger_copy_once_hint"
+import { community_social_bot_trigger_finish_on_computer } from "#paraglide/messages/community_social_bot_trigger_finish_on_computer"
+import { community_social_bot_trigger_request_aria } from "#paraglide/messages/community_social_bot_trigger_request_aria"
+import { community_social_bot_trigger_wechat_dms_only } from "#paraglide/messages/community_social_bot_trigger_wechat_dms_only"
+import { community_social_bot_trigger_wechat_qr_heading } from "#paraglide/messages/community_social_bot_trigger_wechat_qr_heading"
+import { community_social_bot_trigger_wechat_scan_qr } from "#paraglide/messages/community_social_bot_trigger_wechat_scan_qr"
+import { community_social_waiting_bot_owner_approval } from "#paraglide/messages/community_social_waiting_bot_owner_approval"
 import { useId, useState } from "react"
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import {
@@ -580,7 +589,7 @@ export function BotTriggerRequestCard({
               />
               {!isUpdateCredentials ? (
                 <p className="text-xs leading-5 text-muted-foreground">
-                  Approve first to get the connection link, then paste the security key from {meta.label} below.
+                  {community_social_bot_trigger_approve_first_hint({ provider: meta.label })}
                 </p>
               ) : null}
             </>
@@ -595,7 +604,7 @@ export function BotTriggerRequestCard({
         >
           {revealedUrl || revealedSecret ? (
             <p className="text-xs leading-5 text-muted-foreground">
-              Copy this now to finish setting up {meta.label} — it’s only shown once.
+              {community_social_bot_trigger_copy_once_hint({ provider: meta.label })}
             </p>
           ) : null}
 
@@ -612,7 +621,7 @@ export function BotTriggerRequestCard({
           {revealedSecret ? (
             <CopyableWellField
               id={`${idPrefix}-revealed-secret`}
-              label="Security key"
+              label={community_bots_webhook_security_key_label()}
               value={revealedSecret}
               testId={tid.botTriggerSecretValue}
               compact
@@ -683,8 +692,8 @@ export function BotTriggerRequestCard({
             className="space-y-3 pt-1"
           >
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-medium text-foreground">Link WeChat via QR</p>
-              <span className="text-xs text-muted-foreground">1:1 DMs only</span>
+              <p className="text-xs font-medium text-foreground">{community_social_bot_trigger_wechat_qr_heading()}</p>
+              <span className="text-xs text-muted-foreground">{community_social_bot_trigger_wechat_dms_only()}</span>
             </div>
             <WeChatQrStage
               botId={effectiveRequest.requesterId}
@@ -720,7 +729,7 @@ export function BotTriggerRequestCard({
               }}
             >
               <Smartphone aria-hidden className="size-3.5" />
-              Scan WeChat QR
+              {community_social_bot_trigger_wechat_scan_qr()}
             </Button>
           </div>
         )
@@ -798,7 +807,7 @@ export function BotTriggerRequestCard({
             </div>
           ) : (
             <div className="pt-1 text-xs text-muted-foreground">
-              Finish connecting {meta.label} from your computer.
+              {community_social_bot_trigger_finish_on_computer({ provider: meta.label })}
             </div>
           )
         ) : (
@@ -821,7 +830,7 @@ export function BotTriggerRequestCard({
   return (
     <section
       className="flex w-full max-w-100 min-w-0 flex-col gap-2"
-      aria-label="Bot trigger request"
+      aria-label={community_social_bot_trigger_request_aria()}
       data-testid={tid.botTriggerRequestCard}
       data-message-interactive-surface=""
       data-request-status={effectiveRequest.status}
@@ -876,7 +885,7 @@ export function BotTriggerRequestCard({
           {cardBody}
           {pending ? (
             <p role="status" className="text-xs font-medium text-muted-foreground">
-              Waiting for the bot’s owner to approve
+              {community_social_waiting_bot_owner_approval()}
             </p>
           ) : null}
         </>

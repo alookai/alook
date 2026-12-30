@@ -1,5 +1,9 @@
 "use client"
 
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
+import { community_pages_conflict_overwrite_mine } from "#paraglide/messages/community_pages_conflict_overwrite_mine"
+import { community_pages_conflict_reload_latest } from "#paraglide/messages/community_pages_conflict_reload_latest"
 import { useDesktopPaneItem } from "@/contexts/community/desktop-pane-context"
 import { AlookLoading } from "@/components/brand/alook-loading/alook-loading"
 import { AlertCircle, Lock, Maximize, Minimize, RefreshCw, XIcon } from "@/components/icons/lucide"
@@ -76,10 +80,14 @@ export function ArtifactErrorState({
         {error.retryable && (
           <Button type="button" variant="outline" data-testid={tid.openArtifactRetry} onClick={onRetry} className="gap-1.5">
             <RefreshCw className="size-3.5" aria-hidden="true" />
-            <span>Retry</span>
+            <span>{common_action_retry()}</span>
           </Button>
         )}
-        {onClose ? <Button type="button" variant="outline" onClick={onClose}>Close</Button> : null}
+        {onClose ? (
+          <Button type="button" variant="outline" onClick={onClose}>
+            {community_bots_tasks_close_tooltip()}
+          </Button>
+        ) : null}
       </div>
     </div>
   )
@@ -92,8 +100,26 @@ export function ArtifactConflictBanner({
     <div role="alert" data-testid={tid.docConflictBanner} className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/70 px-4 py-2 text-xs">
       <p className="text-foreground">{message}</p>
       <div className="flex items-center gap-2">
-        <Button type="button" size="sm" variant="outline" disabled={saving} onClick={onReload} className="h-7 px-2.5 text-xs">Reload latest</Button>
-        <Button type="button" size="sm" variant="default" disabled={saving} onClick={onOverwrite} className="h-7 px-2.5 text-xs">Overwrite with mine</Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={saving}
+          onClick={onReload}
+          className="h-7 px-2.5 text-xs"
+        >
+          {community_pages_conflict_reload_latest()}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="default"
+          disabled={saving}
+          onClick={onOverwrite}
+          className="h-7 px-2.5 text-xs"
+        >
+          {community_pages_conflict_overwrite_mine()}
+        </Button>
       </div>
     </div>
   )

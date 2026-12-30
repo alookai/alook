@@ -107,6 +107,14 @@ describe("EmailSendApprovalCard", () => {
     expect(view.getByText(/Waiting for the bot's owner to approve/)).toBeInTheDocument()
   })
 
+  it("renders Expired badge and non-sent notice when approval status is expired", () => {
+    const view = render(
+      <EmailSendApprovalCard embed={makeEmbed({ status: "expired" })} botName="Helper" canDecide={false} />,
+    )
+    expect(view.getByText("Expired")).toBeInTheDocument()
+    expect(view.getByText("Approval expired — email was not sent.")).toBeInTheDocument()
+  })
+
   it("syncs local embed to expired on 410 and invalidates channel messages on 409 (P1-5)", async () => {
     const embed = makeEmbed()
     const invalidateSpy = vi.spyOn(QueryClient.prototype, "invalidateQueries")

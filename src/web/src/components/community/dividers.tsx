@@ -1,3 +1,4 @@
+import { common_label_new } from "#paraglide/messages/common_label_new"
 import { Separator } from "@/components/ui/separator"
 import { tid } from "@/lib/community/testids"
 
@@ -36,7 +37,7 @@ export function NewDivider({ dateLabel }: { dateLabel?: string }) {
         ].join(" ")}
         style={{ color: "var(--destructive-foreground)" }}
       >
-        New
+        {common_label_new()}
       </span>
     </div>
   )

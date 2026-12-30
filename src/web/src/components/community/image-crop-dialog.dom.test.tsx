@@ -223,4 +223,20 @@ describe("ImageCropDialog zoom slider inside overlay Dialog", () => {
       document.removeEventListener("touchend", onTouch)
     }
   })
+
+  it("closes the dialog when Cancel is clicked", () => {
+    render(
+      <ImageCropDialog
+        imageSrc="blob:crop-source"
+        originalFileName="avatar.png"
+        maskShape="circle"
+        onCancel={vi.fn()}
+        onCropped={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+    const popup = document.querySelector<HTMLElement>('[data-slot="dialog-content"]')
+    expect(popup === null || !popup.hasAttribute("data-open")).toBe(true)
+  })
 })

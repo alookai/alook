@@ -303,4 +303,21 @@ describe("AlookDashboardView", () => {
     const paragraphs = Array.from(plainRoot.querySelectorAll("p")).map((p) => p.textContent)
     expect(paragraphs).toEqual(["First line.", "Second paragraph."])
   })
+
+  it("displays truncated row summary when a table exceeds the client cell budget", () => {
+    const columns = Array.from({ length: 250 }, (_, idx) => ({
+      key: `c${idx}`,
+      label: `Col ${idx}`,
+      type: "text" as const,
+    }))
+    const rows = Array.from({ length: 50 }, (_, rIdx) =>
+      columns.map((_, cIdx) => `R${rIdx}C${cIdx}`),
+    )
+    const content: DashboardContent = {
+      datasets: { items: { columns, rows } },
+      widgets: [{ id: "tbl", type: "table", title: "Wide table", dataset: "items" }],
+    }
+    render(<AlookDashboardView title="Inventory" content={content} />)
+    expect(screen.getByText("Showing 40 of 50 rows")).toBeInTheDocument()
+  })
 })

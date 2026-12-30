@@ -1,5 +1,10 @@
 "use client"
 
+import { community_social_bot_creation_approving_many } from "#paraglide/messages/community_social_bot_creation_approving_many"
+import { community_social_bot_creation_approving_one } from "#paraglide/messages/community_social_bot_creation_approving_one"
+import { community_social_bot_creation_proposed_aria } from "#paraglide/messages/community_social_bot_creation_proposed_aria"
+import { community_social_bot_creation_request_aria } from "#paraglide/messages/community_social_bot_creation_request_aria"
+import { community_social_waiting_bot_owner_approval } from "#paraglide/messages/community_social_waiting_bot_owner_approval"
 import { Monitor, Box, Gauge } from "@/components/icons/lucide";
 import { ScrollArea } from "@base-ui/react/scroll-area"
 import {
@@ -47,13 +52,13 @@ export function BotCreationRequestCard({ request, messageId, viewerUserId, onOpe
   return (
     <section
       className={`flex w-full min-w-0 flex-col ${count > 1 ? "max-w-2xl" : "max-w-80"}`}
-      aria-label="Bot creation request"
+      aria-label={community_social_bot_creation_request_aria()}
       data-testid={tid.botCreationRequestCard}
       data-request-status={request.status}
       data-message-interactive-surface=""
     >
       <ScrollArea.Root className={count > 1 ? "-ml-2 min-w-0 pb-4" : "-ml-2 min-w-0"} data-swipe-ignore="">
-        <ScrollArea.Viewport role="group" aria-label="Proposed bots" tabIndex={0}
+        <ScrollArea.Viewport role="group" aria-label={community_social_bot_creation_proposed_aria()} tabIndex={0}
           className="min-w-0 snap-x snap-mandatory scroll-px-2 overscroll-x-contain rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
           <ScrollArea.Content className="flex gap-4 p-2">
             {request.bots.map((bot) => <BotProposal key={bot.itemId} bot={bot} status={request.status} onOpenProfile={onOpenProfile} />)}
@@ -66,7 +71,9 @@ export function BotCreationRequestCard({ request, messageId, viewerUserId, onOpe
       {actionable ? (
         <div className="flex flex-col gap-2">
           <p className="text-xs text-muted-foreground">
-            Approving creates {count === 1 ? "a new bot" : `${count} new bots`} on your machine.
+            {count === 1
+              ? community_social_bot_creation_approving_one()
+              : community_social_bot_creation_approving_many({ count: String(count) })}
           </p>
           {error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error.message}</p>}
           <div className="flex justify-start gap-2" aria-busy={decide.isPending}>
@@ -81,7 +88,7 @@ export function BotCreationRequestCard({ request, messageId, viewerUserId, onOpe
           </div>
         </div>
       ) : !pending ? null : <p role="status" className="text-xs font-medium text-muted-foreground">
-        Waiting for the bot’s owner to approve
+        {community_social_waiting_bot_owner_approval()}
       </p>}
     </section>
   )

@@ -1,5 +1,8 @@
 "use client"
 
+import { community_messages_on_this_page } from "#paraglide/messages/community_messages_on_this_page"
+import { community_pages_doc_copy_code_aria } from "#paraglide/messages/community_pages_doc_copy_code_aria"
+import { community_pages_doc_empty } from "#paraglide/messages/community_pages_doc_empty"
 import { Fragment, useCallback, useMemo, useState } from "react"
 import { Check, Copy } from "@/components/icons/lucide"
 import { MessageExternalLink } from "@/components/community/messages/markdown/message-external-link"
@@ -42,7 +45,7 @@ function CodeBlockView({ language, code }: { language: string; code: string }) {
           type="button"
           className={styles.codeCopy}
           onClick={handleCopy}
-          aria-label="Copy code"
+          aria-label={community_pages_doc_copy_code_aria()}
         >
           {copied ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
           <span>{copied ? "Copied" : "Copy"}</span>
@@ -345,14 +348,14 @@ export function AlookDocReader({
           </div>
           <div className={`${styles.prose} ${styles.readerProse}`}>
             {markdown.trim() ? renderedBlocks : (
-              <p className="text-muted-foreground">Empty document.</p>
+              <p className="text-muted-foreground">{community_pages_doc_empty()}</p>
             )}
           </div>
         </article>
 
         {hasToc && (
-          <nav className={styles.tocRail} aria-label="On this page">
-            <p className={styles.tocHeading}>On this page</p>
+          <nav className={styles.tocRail} aria-label={community_messages_on_this_page()}>
+            <p className={styles.tocHeading}>{community_messages_on_this_page()}</p>
             <ul className={styles.tocList}>
               {parsed.headings.map((heading) => (
                 <li key={heading.id}>

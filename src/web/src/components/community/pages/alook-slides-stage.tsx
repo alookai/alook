@@ -1,5 +1,10 @@
 "use client"
 
+import { community_pages_slides_content_aria } from "#paraglide/messages/community_pages_slides_content_aria"
+import { community_pages_slides_drop_image } from "#paraglide/messages/community_pages_slides_drop_image"
+import { community_pages_slides_label_aria } from "#paraglide/messages/community_pages_slides_label_aria"
+import { community_pages_slides_label_placeholder } from "#paraglide/messages/community_pages_slides_label_placeholder"
+import { community_pages_slides_title_label } from "#paraglide/messages/community_pages_slides_title_label"
 import { Fragment, useRef, useState } from "react"
 import { parseSlideInline, partitionSlideBlocks, resolveSlideImageSrc, type SlideBlock, type SlideItem } from "@alook/shared/slide-markdown"
 import { MessageExternalLink } from "@/components/community/messages/markdown/message-external-link"
@@ -72,8 +77,24 @@ function SlideContent({ slide, assetBaseUrl, clickStep, editable, onChangeSlide 
     const { prefix, title, rest } = splitEditableHeading(slide.body, slide.layout === "cover" ? "#" : "##")
     return (
       <div className={styles.inlineEditor}>
-        <input type="text" value={slide.kicker ?? ""} onChange={(e) => onChangeSlide({ kicker: e.target.value || undefined })} placeholder="Small label above title" aria-label="Slide label" className={`${styles.inlineKicker} alook-slide-kicker`} />
-        {!isQuote && <input type="text" value={title} onChange={(e) => onChangeSlide({ body: joinEditableHeading(prefix, e.target.value, rest) })} placeholder="Slide title" aria-label="Slide title" className={`${styles.inlineTitle} alook-slide-title`} />}
+        <input
+          type="text"
+          value={slide.kicker ?? ""}
+          onChange={(e) => onChangeSlide({ kicker: e.target.value || undefined })}
+          placeholder={community_pages_slides_label_placeholder()}
+          aria-label={community_pages_slides_label_aria()}
+          className={`${styles.inlineKicker} alook-slide-kicker`}
+        />
+        {!isQuote && (
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => onChangeSlide({ body: joinEditableHeading(prefix, e.target.value, rest) })}
+            placeholder={community_pages_slides_title_label()}
+            aria-label={community_pages_slides_title_label()}
+            className={`${styles.inlineTitle} alook-slide-title`}
+          />
+        )}
         <textarea
           value={isQuote ? slide.body : rest}
           onChange={(e) => {
@@ -85,7 +106,7 @@ function SlideContent({ slide, assetBaseUrl, clickStep, editable, onChangeSlide 
               ? "Start each line with > (example: > Quote text)"
               : "Write text, bullet points, or drop an image…"
           }
-          aria-label="Slide content"
+          aria-label={community_pages_slides_content_aria()}
           className={styles.inlineBody}
         />
       </div>
@@ -101,7 +122,7 @@ function SlideContent({ slide, assetBaseUrl, clickStep, editable, onChangeSlide 
         <div className="alook-slide-media">
           {part.image
             ? renderBlocks([part.image], assetBaseUrl, false, 0, "sm")
-            : <div className="flex h-64 w-full items-center justify-center rounded-xl border border-dashed border-current/20 text-sm opacity-50">Drop an image</div>}
+            : <div className="flex h-64 w-full items-center justify-center rounded-xl border border-dashed border-current/20 text-sm opacity-50">{community_pages_slides_drop_image()}</div>}
         </div>
       </div>
     )

@@ -1,5 +1,14 @@
 "use client"
 
+import { common_filter_all } from "#paraglide/messages/common_filter_all"
+import { community_pages_dashboard_as_of } from "#paraglide/messages/community_pages_dashboard_as_of"
+import { community_pages_dashboard_clear_filters } from "#paraglide/messages/community_pages_dashboard_clear_filters"
+import { community_pages_dashboard_filters_aria } from "#paraglide/messages/community_pages_dashboard_filters_aria"
+import { community_pages_dashboard_no_matching_data } from "#paraglide/messages/community_pages_dashboard_no_matching_data"
+import { community_pages_dashboard_showing_rows } from "#paraglide/messages/community_pages_dashboard_showing_rows"
+import { community_pages_dashboard_takeaway } from "#paraglide/messages/community_pages_dashboard_takeaway"
+import { community_pages_dashboard_updated } from "#paraglide/messages/community_pages_dashboard_updated"
+import { community_pages_opening_dashboard } from "#paraglide/messages/community_pages_opening_dashboard"
 import { useMemo, useState } from "react"
 import type { Element as HastElement } from "hast"
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize"
@@ -385,7 +394,12 @@ function TableCardBody({
         </TableBody>
       </Table>
       {truncated && visible.length > 0 ? (
-        <p className="font-mono text-xs text-muted-foreground">Showing {visible.length} of {computed.rows.length} rows</p>
+        <p className="font-mono text-xs text-muted-foreground">
+          {community_pages_dashboard_showing_rows({
+            visible: String(visible.length),
+            total: String(computed.rows.length),
+          })}
+        </p>
       ) : null}
     </div>
   )
@@ -455,7 +469,7 @@ function DashboardBody({
           {freshness ? (
             <Badge variant="default" className="max-w-full min-w-0 font-mono text-xs tabular-nums">
               <span className="size-1.5 shrink-0 rounded-full bg-(--status-online)" aria-hidden="true" />
-              <span className="truncate leading-snug">Updated · {freshness}</span>
+              <span className="truncate leading-snug">{community_pages_dashboard_updated({ freshness })}</span>
             </Badge>
           ) : null}
           <h1 className={cn(
@@ -475,7 +489,11 @@ function DashboardBody({
           ) : null}
         </header>
         {content.filters?.length ? (
-          <div className="flex flex-wrap items-center gap-3" role="search" aria-label="Dashboard filters">
+          <div
+            className="flex flex-wrap items-center gap-3"
+            role="search"
+            aria-label={community_pages_dashboard_filters_aria()}
+          >
             {content.filters.map((f) => {
               const val = Object.hasOwn(filterState, f.id)
                 ? filterState[f.id]!
@@ -499,17 +517,19 @@ function DashboardBody({
               return opts.length <= 4 ? (
                 <Tabs key={f.id} value={val} onValueChange={onPick("tabs")} className="max-w-full">
                   <TabsList scrollable aria-label={f.label}>
-                    <TabsTrigger value={DASHBOARD_FILTER_ALL}>All</TabsTrigger>
+                    <TabsTrigger value={DASHBOARD_FILTER_ALL}>{common_filter_all()}</TabsTrigger>
                     {opts.map((o) => <TabsTrigger key={o} value={o}>{o}</TabsTrigger>)}
                   </TabsList>
                 </Tabs>
               ) : (
                 <Select key={f.id} value={val} onValueChange={onPick("select")}>
                   <SelectTrigger aria-label={f.label} className="min-w-36 data-[size=default]:h-11 sm:data-[size=default]:h-9">
-                    <SelectValue>{`${f.label}: ${val === DASHBOARD_FILTER_ALL ? "All" : val}`}</SelectValue>
+                    <SelectValue>
+                      {`${f.label}: ${val === DASHBOARD_FILTER_ALL ? common_filter_all() : val}`}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value={DASHBOARD_FILTER_ALL}>All</SelectItem>
+                    <SelectItem value={DASHBOARD_FILTER_ALL}>{common_filter_all()}</SelectItem>
                     {opts.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}
                   </SelectContent>
                 </Select>
@@ -524,7 +544,7 @@ function DashboardBody({
                 }}
                 className="h-11 text-muted-foreground sm:h-9"
               >
-                Clear filters
+                {community_pages_dashboard_clear_filters()}
               </Button>
             ) : null}
           </div>
@@ -538,7 +558,9 @@ function DashboardBody({
                 <div key={widget.id} className={cls}>
                   <Card className={cn("gap-2.5 bg-(--tn-surface-2) py-5", tn.paper)}>
                     <CardHeader className="px-5">
-                      <span className="font-brand text-xl font-bold leading-none text-primary">Takeaway</span>
+                      <span className="font-brand text-xl font-bold leading-none text-primary">
+                        {community_pages_dashboard_takeaway()}
+                      </span>
                       {widget.title ? <CardTitle className="text-base">{widget.title}</CardTitle> : null}
                     </CardHeader>
                     <CardContent className="min-w-0 px-5">
@@ -573,12 +595,18 @@ function DashboardBody({
                     </Progress>
                   )
                 })}
-                {!rows.length ? <p className="py-8 text-center font-mono text-xs text-muted-foreground">No matching data</p> : null}
+                {!rows.length ? (
+                  <p className="py-8 text-center font-mono text-xs text-muted-foreground">
+                    {community_pages_dashboard_no_matching_data()}
+                  </p>
+                ) : null}
               </div>
             ) : widget.type === "table" ? (
               <TableCardBody widget={widget} dataset={ds} rows={rows} maxRows={tableRowLimits.get(widget.id) ?? 0} />
             ) : !chartData?.categories.length ? (
-              <p className="py-10 text-center font-mono text-xs text-muted-foreground">No matching data</p>
+              <p className="py-10 text-center font-mono text-xs text-muted-foreground">
+                {community_pages_dashboard_no_matching_data()}
+              </p>
             ) : widget.type === "pie" ? (
               <PieDonutChart data={chartData} />
             ) : (
@@ -595,7 +623,7 @@ function DashboardBody({
                   <CardContent className="flex-1 px-5">{body}</CardContent>
                   {ds.asOf ? (
                     <CardFooter className="bg-muted/35 px-5 py-3 font-mono text-xs text-muted-foreground">
-                      As of {ds.asOf}
+                      {community_pages_dashboard_as_of({ date: ds.asOf })}
                     </CardFooter>
                   ) : null}
                 </Card>
@@ -628,7 +656,15 @@ export function DashboardSurfaceState({
   renderView?: (node: React.ReactNode) => React.ReactNode
 }) {
   const parsed = useMemo(() => (data ? parseDashboardContent(data.markdown) : null), [data])
-  if (loading && !data) return <PageLoadingOverlay compact label="Opening Dashboard…" testId={loadingTestId} />
+  if (loading && !data) {
+    return (
+      <PageLoadingOverlay
+        compact
+        label={community_pages_opening_dashboard()}
+        testId={loadingTestId}
+      />
+    )
+  }
   if (fetchError) return <ArtifactErrorState error={fetchError} onRetry={onRetry} onClose={onClose} />
   if (!data || !parsed) return null
   if (!parsed.ok) {

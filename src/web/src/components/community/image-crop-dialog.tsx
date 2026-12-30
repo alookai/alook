@@ -1,5 +1,8 @@
 "use client"
 
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { common_image_crop_title } from "#paraglide/messages/common_image_crop_title"
+import { common_image_crop_zoom_aria } from "#paraglide/messages/common_image_crop_zoom_aria"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useRef, useState } from "react"
 import Cropper, { type Area } from "react-easy-crop"
@@ -75,7 +78,7 @@ export function ImageCropDialog({
     }}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Crop image</DialogTitle>
+          <DialogTitle>{common_image_crop_title()}</DialogTitle>
         </DialogHeader>
         <div data-base-ui-swipe-ignore="" className="relative h-80 w-full overflow-hidden rounded-md bg-muted">
           <Cropper
@@ -92,7 +95,7 @@ export function ImageCropDialog({
           />
         </div>
         <Slider
-          aria-label="Zoom"
+          aria-label={common_image_crop_zoom_aria()}
           min={ICON_CROP_MIN_ZOOM}
           max={ICON_CROP_MAX_ZOOM}
           step={0.01}
@@ -107,7 +110,7 @@ export function ImageCropDialog({
           </SliderControl>
         </Slider>
         <DialogFooter>
-          <Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
+          <Button variant="ghost" onClick={() => setOpen(false)}>{common_action_cancel()}</Button>
           <Button onClick={save} disabled={!cropPixels || saving}>
             {saving ? "Saving…" : "Save"}
           </Button>
