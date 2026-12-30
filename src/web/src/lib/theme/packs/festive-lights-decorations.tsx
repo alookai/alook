@@ -2,14 +2,14 @@
 
 import { memo, useId, type CSSProperties } from "react"
 import { IconButton } from "@/components/ui/icon-button"
-import shipmas from "@/components/brand/shipmas.module.css"
+import festiveLights from "@/components/brand/festive-lights.module.css"
 import safeZone from "./theme-safe-zone.module.css"
 import {
-  cycleShipmasLightMode,
-  triggerShipmasSnowBurst,
-  useShipmasInteractiveState,
-  type ShipmasLightMode,
-} from "./shipmas-state"
+  cycleFestiveLightsMode,
+  triggerFestiveLightsSnowBurst,
+  useFestiveLightsInteractiveState,
+  type FestiveLightsLightMode,
+} from "./festive-lights-state"
 
 function useSvgId(prefix: string) {
   const raw = useId().replace(/[^a-zA-Z0-9_-]/g, "")
@@ -28,27 +28,34 @@ interface FairyBulb {
 }
 
 const FAIRY_BULBS: readonly FairyBulb[] = [
-  { cx: 24, cy: 522, tilt: 12, colorVar: "var(--shipmas-bulb-amber)", colorKey: "amber", label: "Amber bulb 1" },
-  { cx: 64, cy: 536, tilt: 7, colorVar: "var(--shipmas-bulb-teal)", colorKey: "teal", label: "Teal bulb 2" },
-  { cx: 106, cy: 545, tilt: 2, colorVar: "var(--shipmas-bulb-red)", colorKey: "red", label: "Red bulb 3" },
-  { cx: 148, cy: 548, tilt: 0, colorVar: "var(--shipmas-bulb-warm)", colorKey: "warm", label: "Warm bulb 4" },
-  { cx: 190, cy: 544, tilt: -3, colorVar: "var(--shipmas-bulb-pine)", colorKey: "pine", label: "Pine bulb 5" },
-  { cx: 230, cy: 534, tilt: -8, colorVar: "var(--shipmas-bulb-red)", colorKey: "red", label: "Red bulb 6" },
-  { cx: 264, cy: 520, tilt: -14, colorVar: "var(--shipmas-bulb-amber)", colorKey: "amber", label: "Amber bulb 7" },
+  { cx: 24, cy: 522, tilt: 12, colorVar: "var(--festive-lights-bulb-amber)", colorKey: "amber", label: "Amber bulb 1" },
+  { cx: 64, cy: 536, tilt: 7, colorVar: "var(--festive-lights-bulb-teal)", colorKey: "teal", label: "Teal bulb 2" },
+  { cx: 106, cy: 545, tilt: 2, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red", label: "Red bulb 3" },
+  { cx: 148, cy: 548, tilt: 0, colorVar: "var(--festive-lights-bulb-warm)", colorKey: "warm", label: "Warm bulb 4" },
+  { cx: 190, cy: 544, tilt: -3, colorVar: "var(--festive-lights-bulb-pine)", colorKey: "pine", label: "Pine bulb 5" },
+  { cx: 230, cy: 534, tilt: -8, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red", label: "Red bulb 6" },
+  {
+    cx: 264,
+    cy: 520,
+    tilt: -14,
+    colorVar: "var(--festive-lights-bulb-amber)",
+    colorKey: "amber",
+    label: "Amber bulb 7",
+  },
 ]
 
 const MAIN_FAIRY_BULBS: readonly FairyBulb[] = [
-  { cx: 56, cy: 3, tilt: 7, colorVar: "var(--shipmas-bulb-amber)", colorKey: "amber", label: "Amber" },
-  { cx: 144, cy: 5, tilt: 5, colorVar: "var(--shipmas-bulb-red)", colorKey: "red", label: "Red" },
-  { cx: 236, cy: 7, tilt: 3, colorVar: "var(--shipmas-bulb-teal)", colorKey: "teal", label: "Teal" },
-  { cx: 332, cy: 8.5, tilt: 2, colorVar: "var(--shipmas-bulb-warm)", colorKey: "warm", label: "Warm" },
-  { cx: 430, cy: 9.5, tilt: 1, colorVar: "var(--shipmas-bulb-pine)", colorKey: "pine", label: "Pine" },
-  { cx: 528, cy: 10, tilt: 0, colorVar: "var(--shipmas-bulb-red)", colorKey: "red", label: "Red" },
-  { cx: 626, cy: 9.5, tilt: -1, colorVar: "var(--shipmas-bulb-amber)", colorKey: "amber", label: "Amber" },
-  { cx: 724, cy: 8.5, tilt: -2, colorVar: "var(--shipmas-bulb-teal)", colorKey: "teal", label: "Teal" },
-  { cx: 820, cy: 7, tilt: -3, colorVar: "var(--shipmas-bulb-warm)", colorKey: "warm", label: "Warm" },
-  { cx: 912, cy: 5, tilt: -5, colorVar: "var(--shipmas-bulb-pine)", colorKey: "pine", label: "Pine" },
-  { cx: 1004, cy: 3, tilt: -7, colorVar: "var(--shipmas-bulb-red)", colorKey: "red", label: "Red" },
+  { cx: 56, cy: 3, tilt: 7, colorVar: "var(--festive-lights-bulb-amber)", colorKey: "amber", label: "Amber" },
+  { cx: 144, cy: 5, tilt: 5, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red", label: "Red" },
+  { cx: 236, cy: 7, tilt: 3, colorVar: "var(--festive-lights-bulb-teal)", colorKey: "teal", label: "Teal" },
+  { cx: 332, cy: 8.5, tilt: 2, colorVar: "var(--festive-lights-bulb-warm)", colorKey: "warm", label: "Warm" },
+  { cx: 430, cy: 9.5, tilt: 1, colorVar: "var(--festive-lights-bulb-pine)", colorKey: "pine", label: "Pine" },
+  { cx: 528, cy: 10, tilt: 0, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red", label: "Red" },
+  { cx: 626, cy: 9.5, tilt: -1, colorVar: "var(--festive-lights-bulb-amber)", colorKey: "amber", label: "Amber" },
+  { cx: 724, cy: 8.5, tilt: -2, colorVar: "var(--festive-lights-bulb-teal)", colorKey: "teal", label: "Teal" },
+  { cx: 820, cy: 7, tilt: -3, colorVar: "var(--festive-lights-bulb-warm)", colorKey: "warm", label: "Warm" },
+  { cx: 912, cy: 5, tilt: -5, colorVar: "var(--festive-lights-bulb-pine)", colorKey: "pine", label: "Pine" },
+  { cx: 1004, cy: 3, tilt: -7, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red", label: "Red" },
 ]
 
 const SNOW_SPECKS: readonly (readonly [number, number, number, number])[] = [
@@ -102,13 +109,13 @@ const SNOW_FLAKES: readonly SnowFlakeSpec[] = [
   { leftPct: 87, sizePx: 6, delayMs: 1020, durationMs: 2900, driftPx: -14, spinDeg: 120, glyph: "dot" },
 ]
 
-function bulbAnimationClass(mode: ShipmasLightMode): string {
-  if (mode === "chase") return shipmas.bulbChase
-  if (mode === "twinkle") return shipmas.bulbTwinkle
+function bulbAnimationClass(mode: FestiveLightsLightMode): string {
+  if (mode === "chase") return festiveLights.bulbChase
+  if (mode === "twinkle") return festiveLights.bulbTwinkle
   return ""
 }
 
-function bulbAnimationStyle(mode: ShipmasLightMode, index: number): CSSProperties | undefined {
+function bulbAnimationStyle(mode: FestiveLightsLightMode, index: number): CSSProperties | undefined {
   if (mode === "steady") return undefined
   if (mode === "chase") {
     return { animationDelay: `${index * 180}ms` }
@@ -118,11 +125,11 @@ function bulbAnimationStyle(mode: ShipmasLightMode, index: number): CSSPropertie
 }
 
 const BULB_PALETTE = [
-  { key: "amber", colorVar: "var(--shipmas-bulb-amber)" },
-  { key: "red", colorVar: "var(--shipmas-bulb-red)" },
-  { key: "teal", colorVar: "var(--shipmas-bulb-teal)" },
-  { key: "warm", colorVar: "var(--shipmas-bulb-warm)" },
-  { key: "pine", colorVar: "var(--shipmas-bulb-pine)" },
+  { key: "amber", colorVar: "var(--festive-lights-bulb-amber)" },
+  { key: "red", colorVar: "var(--festive-lights-bulb-red)" },
+  { key: "teal", colorVar: "var(--festive-lights-bulb-teal)" },
+  { key: "warm", colorVar: "var(--festive-lights-bulb-warm)" },
+  { key: "pine", colorVar: "var(--festive-lights-bulb-pine)" },
 ] as const
 
 type BulbGlowSpec = {
@@ -193,7 +200,7 @@ function FairyBulbStrand({
 }: {
   bulbs: readonly FairyBulb[]
   glowPrefix: string
-  mode: ShipmasLightMode
+  mode: FestiveLightsLightMode
   geometry: BulbGeometry
 }) {
   return (
@@ -213,8 +220,8 @@ function FairyBulbStrand({
               width={geometry.capW}
               height={geometry.capH}
               rx={geometry.capRx}
-              fill="var(--shipmas-cord)"
-              stroke="var(--shipmas-bulb-cap-stroke)"
+              fill="var(--festive-lights-cord)"
+              stroke="var(--festive-lights-bulb-cap-stroke)"
               strokeOpacity={geometry.capStrokeOpacity}
               strokeWidth={geometry.capStrokeWidth}
             />
@@ -224,7 +231,7 @@ function FairyBulbStrand({
               cy={geometry.sheenCy}
               rx={geometry.sheenRx}
               ry={geometry.sheenRy}
-              fill="var(--shipmas-bulb-sheen)"
+              fill="var(--festive-lights-bulb-sheen)"
               opacity={geometry.sheenOpacity}
             />
           </g>
@@ -289,14 +296,14 @@ const INVITE_BULB_GEOMETRY: BulbGeometry = {
 }
 
 /**
- * Shipmas channel-panel SVG stage backdrop (strictly non-interactive):
+ * Festive Lights channel-panel SVG stage backdrop (strictly non-interactive):
  * - Warm glowing vintage Christmas fairy light bulbs draped on a catenary wire
  * - Radial tungsten sunburst rays, snowfall specks, diamond stars (✦), and
  *   bottom gold marquee pin-lights (▪)
  */
-export const ShipmasSidebarBackdrop = memo(function ShipmasSidebarBackdrop() {
-  const { lightMode } = useShipmasInteractiveState()
-  const id = useSvgId("shipmas-sb")
+export const FestiveLightsSidebarBackdrop = memo(function FestiveLightsSidebarBackdrop() {
+  const { lightMode } = useFestiveLightsInteractiveState()
+  const id = useSvgId("festive-lights-sb")
   const sidebarGlowId = id("glow")
   const sidebarRaysId = id("rays")
   const bulbGlowPrefix = id("bulb")
@@ -304,7 +311,7 @@ export const ShipmasSidebarBackdrop = memo(function ShipmasSidebarBackdrop() {
 
   return (
     <div
-      data-theme-decoration="shipmas-sidebar"
+      data-theme-decoration="festive-lights-sidebar"
       className={safeZone.sidebarHost}
     >
       <div className={safeZone.sidebarSafeBox}>
@@ -317,14 +324,14 @@ export const ShipmasSidebarBackdrop = memo(function ShipmasSidebarBackdrop() {
           >
             <defs>
               <radialGradient id={sidebarGlowId} cx="52%" cy="88%" r="54%">
-                <stop offset="0%" stopColor="var(--shipmas-gold)" stopOpacity="0.08" />
+                <stop offset="0%" stopColor="var(--festive-lights-gold)" stopOpacity="0.08" />
                 <stop offset="44%" stopColor="var(--muted-foreground)" stopOpacity="0.025" />
                 <stop offset="100%" stopColor="var(--sidebar)" stopOpacity="0" />
               </radialGradient>
               <radialGradient id={sidebarRaysId} cx="52%" cy="88%" r="72%">
-                <stop offset="0%" stopColor="var(--shipmas-ray-color)" stopOpacity="0.06" />
-                <stop offset="54%" stopColor="var(--shipmas-gold)" stopOpacity="0.022" />
-                <stop offset="100%" stopColor="var(--shipmas-gold)" stopOpacity="0" />
+                <stop offset="0%" stopColor="var(--festive-lights-ray-color)" stopOpacity="0.06" />
+                <stop offset="54%" stopColor="var(--festive-lights-gold)" stopOpacity="0.022" />
+                <stop offset="100%" stopColor="var(--festive-lights-gold)" stopOpacity="0" />
               </radialGradient>
               <FairyBulbGlowDefs prefix={bulbGlowPrefix} spec={SIDEBAR_GLOW_SPEC} />
             </defs>
@@ -345,7 +352,7 @@ export const ShipmasSidebarBackdrop = memo(function ShipmasSidebarBackdrop() {
                   cx={x}
                   cy={y}
                   r={r}
-                  fill="var(--shipmas-snow-color)"
+                  fill="var(--festive-lights-snow-color)"
                   opacity={opacity}
                 />
               ))}
@@ -353,19 +360,19 @@ export const ShipmasSidebarBackdrop = memo(function ShipmasSidebarBackdrop() {
               {/* 4-point studio diamond stars */}
               <path
                 d="M236 456 L238.5 463.5 L246 466 L238.5 468.5 L236 476 L233.5 468.5 L226 466 L233.5 463.5 Z"
-                fill="var(--shipmas-vermilion)"
+                fill="var(--festive-lights-vermilion)"
                 opacity="0.6"
               />
               <path
                 d="M44 474 L45.5 478.5 L50 480 L45.5 481.5 L44 486 L42.5 481.5 L38 480 L42.5 478.5 Z"
-                fill="var(--shipmas-gold)"
+                fill="var(--festive-lights-gold)"
                 opacity="0.52"
               />
 
               {/* Vintage fairy light catenary wire */}
               <path
                 d="M-8 504 Q142 562 288 500"
-                stroke="var(--shipmas-cord)"
+                stroke="var(--festive-lights-cord)"
                 strokeWidth="1.6"
                 opacity="0.88"
               />
@@ -391,7 +398,7 @@ export const ShipmasSidebarBackdrop = memo(function ShipmasSidebarBackdrop() {
             fill="none"
           >
             {[18, 54, 90, 126, 162, 198, 234, 266].map((x) => (
-              <rect key={x} x={x} y="1.5" width="3" height="3" fill="var(--shipmas-gold)" />
+              <rect key={x} x={x} y="1.5" width="3" height="3" fill="var(--festive-lights-gold)" />
             ))}
           </svg>
         </div>
@@ -401,23 +408,23 @@ export const ShipmasSidebarBackdrop = memo(function ShipmasSidebarBackdrop() {
 })
 
 /**
- * Compact Shipmas Easter egg footer controls mounted in normal flex flow below
+ * Compact Festive Lights Easter egg footer controls mounted in normal flex flow below
  * the scrollable channel list so they never overlap or intercept channel clicks.
  */
-export function ShipmasSidebarControls() {
-  const { lightMode } = useShipmasInteractiveState()
+export function FestiveLightsSidebarControls() {
+  const { lightMode } = useFestiveLightsInteractiveState()
   return (
     <div
-      data-slot="shipmas-controls"
+      data-slot="festive-lights-controls"
       className="flex items-center justify-center gap-2 px-3 py-1.5"
     >
       <IconButton
         variant="ghost"
         size="icon-xs"
         tooltip="❄"
-        onClick={triggerShipmasSnowBurst}
+        onClick={triggerFestiveLightsSnowBurst}
         aria-label="Winter snow"
-        className={shipmas.easterEggIconBtn}
+        className={festiveLights.easterEggIconBtn}
       >
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07" />
@@ -427,10 +434,10 @@ export function ShipmasSidebarControls() {
         variant="ghost"
         size="icon-xs"
         tooltip="✦"
-        onClick={cycleShipmasLightMode}
+        onClick={cycleFestiveLightsMode}
         aria-label="Fairy lights"
         data-light-mode={lightMode}
-        className={shipmas.easterEggIconBtn}
+        className={festiveLights.easterEggIconBtn}
       >
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2Z" />
@@ -444,22 +451,22 @@ export function ShipmasSidebarControls() {
 }
 
 /**
- * Shipmas main message-panel stage overlay:
+ * Festive Lights main message-panel stage overlay:
  * - Vintage glowing Christmas fairy lights draped cleanly below the 48px channel
  *   header divider (synced live with sidebar Twinkle / Chase / Steady mode)
  * - Subtle top-corner 4-point diamond stars (✦)
  * - On-demand GPU snowfall burst (4.6s, pointer-events: none) triggered by the
- *   "❄ Snow" stamp or festive chat messages (🎄 / shipmas / merry christmas)
+ *   "❄ Snow" stamp or festive chat messages (🎄 / happy holidays / merry christmas)
  */
-export const ShipmasMainBackdrop = memo(function ShipmasMainBackdrop() {
-  const { lightMode, snowActive, snowBurstId } = useShipmasInteractiveState()
-  const id = useSvgId("shipmas-main")
+export const FestiveLightsMainBackdrop = memo(function FestiveLightsMainBackdrop() {
+  const { lightMode, snowActive, snowBurstId } = useFestiveLightsInteractiveState()
+  const id = useSvgId("festive-lights-main")
   const bulbGlowPrefix = id("bulb")
 
   return (
     <div
       aria-hidden="true"
-      data-theme-decoration="shipmas-main"
+      data-theme-decoration="festive-lights-main"
       className={safeZone.mainHost}
     >
       {/* Slim vintage Christmas fairy lights hugging the pane header seam, hidden <480px */}
@@ -476,7 +483,7 @@ export const ShipmasMainBackdrop = memo(function ShipmasMainBackdrop() {
 
           <path
             d="M-16 0.5 Q530 19 1076 0.5"
-            stroke="var(--shipmas-cord)"
+            stroke="var(--festive-lights-cord)"
             strokeWidth="1.3"
             opacity="0.76"
           />
@@ -491,12 +498,12 @@ export const ShipmasMainBackdrop = memo(function ShipmasMainBackdrop() {
           {/* Subtle corner 4-point studio diamond stars */}
           <path
             d="M18 14 L19.2 17.6 L22.8 18.8 L19.2 20 L18 23.6 L16.8 20 L13.2 18.8 L16.8 17.6 Z"
-            fill="var(--shipmas-gold)"
+            fill="var(--festive-lights-gold)"
             opacity="0.38"
           />
           <path
             d="M1042 14 L1043.2 17.6 L1046.8 18.8 L1043.2 20 L1042 23.6 L1040.8 20 L1037.2 18.8 L1040.8 17.6 Z"
-            fill="var(--shipmas-vermilion)"
+            fill="var(--festive-lights-vermilion)"
             opacity="0.42"
           />
         </svg>
@@ -506,17 +513,17 @@ export const ShipmasMainBackdrop = memo(function ShipmasMainBackdrop() {
       {snowActive && (
         <div
           key={snowBurstId}
-          data-slot="shipmas-snow-burst"
+          data-slot="festive-lights-snow-burst"
           className="pointer-events-none absolute inset-0 overflow-hidden"
         >
           {SNOW_FLAKES.map((flake, index) => (
             <span
               key={index}
-              className={shipmas.snowFlake}
+              className={festiveLights.snowFlake}
               style={{
                 left: `${flake.leftPct}%`,
                 fontSize: `${flake.sizePx}px`,
-                color: flake.gold ? "var(--shipmas-gold-ink)" : "var(--shipmas-snow-color)",
+                color: flake.gold ? "var(--festive-lights-gold-ink)" : "var(--festive-lights-snow-color)",
                 animationDelay: `${flake.delayMs}ms`,
                 animationDuration: `${flake.durationMs}ms`,
                 ["--snow-drift" as string]: `${flake.driftPx}px`,
@@ -533,25 +540,25 @@ export const ShipmasMainBackdrop = memo(function ShipmasMainBackdrop() {
 })
 
 const INVITE_FAIRY_BULBS: readonly FairyBulb[] = [
-  { cx: 120, cy: 26, tilt: 12, colorVar: "var(--shipmas-bulb-amber)", colorKey: "amber", label: "Amber" },
-  { cx: 260, cy: 52, tilt: 8, colorVar: "var(--shipmas-bulb-teal)", colorKey: "teal", label: "Teal" },
-  { cx: 410, cy: 70, tilt: 4, colorVar: "var(--shipmas-bulb-red)", colorKey: "red", label: "Red" },
-  { cx: 565, cy: 80, tilt: 1, colorVar: "var(--shipmas-bulb-warm)", colorKey: "warm", label: "Warm" },
-  { cx: 720, cy: 84, tilt: 0, colorVar: "var(--shipmas-bulb-pine)", colorKey: "pine", label: "Pine" },
-  { cx: 875, cy: 80, tilt: -1, colorVar: "var(--shipmas-bulb-red)", colorKey: "red", label: "Red" },
-  { cx: 1030, cy: 70, tilt: -4, colorVar: "var(--shipmas-bulb-amber)", colorKey: "amber", label: "Amber" },
-  { cx: 1180, cy: 52, tilt: -8, colorVar: "var(--shipmas-bulb-teal)", colorKey: "teal", label: "Teal" },
-  { cx: 1320, cy: 26, tilt: -12, colorVar: "var(--shipmas-bulb-warm)", colorKey: "warm", label: "Warm" },
+  { cx: 120, cy: 26, tilt: 12, colorVar: "var(--festive-lights-bulb-amber)", colorKey: "amber", label: "Amber" },
+  { cx: 260, cy: 52, tilt: 8, colorVar: "var(--festive-lights-bulb-teal)", colorKey: "teal", label: "Teal" },
+  { cx: 410, cy: 70, tilt: 4, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red", label: "Red" },
+  { cx: 565, cy: 80, tilt: 1, colorVar: "var(--festive-lights-bulb-warm)", colorKey: "warm", label: "Warm" },
+  { cx: 720, cy: 84, tilt: 0, colorVar: "var(--festive-lights-bulb-pine)", colorKey: "pine", label: "Pine" },
+  { cx: 875, cy: 80, tilt: -1, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red", label: "Red" },
+  { cx: 1030, cy: 70, tilt: -4, colorVar: "var(--festive-lights-bulb-amber)", colorKey: "amber", label: "Amber" },
+  { cx: 1180, cy: 52, tilt: -8, colorVar: "var(--festive-lights-bulb-teal)", colorKey: "teal", label: "Teal" },
+  { cx: 1320, cy: 26, tilt: -12, colorVar: "var(--festive-lights-bulb-warm)", colorKey: "warm", label: "Warm" },
 ]
 
 /**
- * Shipmas full-stage backdrop for `/c/invite/:token`:
+ * Festive Lights full-stage backdrop for `/c/invite/:token`:
  * - Vintage glowing Christmas fairy lights draped across the top of the viewport
  * - Centered warm tungsten sunburst rays radiating behind the invite card
  * - Subtle snowfall specks, 4-point studio diamond stars, and marquee pin-lights
  */
-export function ShipmasInviteBackdrop() {
-  const id = useSvgId("shipmas-inv")
+export function FestiveLightsInviteBackdrop() {
+  const id = useSvgId("festive-lights-inv")
   const stageGlowId = id("stage-glow")
   const raysId = id("rays")
   const bulbGlowPrefix = id("bulb")
@@ -560,7 +567,7 @@ export function ShipmasInviteBackdrop() {
   return (
     <div
       aria-hidden="true"
-      data-theme-decoration="shipmas-invite"
+      data-theme-decoration="festive-lights-invite"
       className={safeZone.inviteHost}
     >
       <svg
@@ -571,14 +578,14 @@ export function ShipmasInviteBackdrop() {
       >
         <defs>
           <radialGradient id={stageGlowId} cx="50%" cy="49%" r="44%">
-            <stop offset="0%" stopColor="var(--shipmas-gold)" stopOpacity="0.16" />
+            <stop offset="0%" stopColor="var(--festive-lights-gold)" stopOpacity="0.16" />
             <stop offset="45%" stopColor="var(--muted-foreground)" stopOpacity="0.05" />
             <stop offset="100%" stopColor="var(--background)" stopOpacity="0" />
           </radialGradient>
           <radialGradient id={raysId} cx="50%" cy="49%" r="58%">
-            <stop offset="0%" stopColor="var(--shipmas-ray-color)" stopOpacity="0.1" />
-            <stop offset="55%" stopColor="var(--shipmas-gold)" stopOpacity="0.035" />
-            <stop offset="100%" stopColor="var(--shipmas-gold)" stopOpacity="0" />
+            <stop offset="0%" stopColor="var(--festive-lights-ray-color)" stopOpacity="0.1" />
+            <stop offset="55%" stopColor="var(--festive-lights-gold)" stopOpacity="0.035" />
+            <stop offset="100%" stopColor="var(--festive-lights-gold)" stopOpacity="0" />
           </radialGradient>
         </defs>
 
@@ -605,7 +612,7 @@ export function ShipmasInviteBackdrop() {
             {/* Draped vintage Christmas fairy lights across the top edge */}
             <path
               d="M-20 4 Q720 148 1460 4"
-              stroke="var(--shipmas-cord)"
+              stroke="var(--festive-lights-cord)"
               strokeWidth="2.2"
               opacity="0.9"
             />
@@ -619,22 +626,22 @@ export function ShipmasInviteBackdrop() {
             {/* Studio 4-point diamond stars */}
             <path
               d="M286 244 L289 253 L298 256 L289 259 L286 268 L283 259 L274 256 L283 253 Z"
-              fill="var(--shipmas-vermilion)"
+              fill="var(--festive-lights-vermilion)"
               opacity="0.55"
             />
             <path
               d="M1152 288 L1154.5 295.5 L1162 298 L1154.5 300.5 L1152 308 L1149.5 300.5 L1142 298 L1149.5 295.5 Z"
-              fill="var(--shipmas-gold)"
+              fill="var(--festive-lights-gold)"
               opacity="0.48"
             />
             <path
               d="M342 664 L344 670 L350 672 L344 674 L342 680 L340 674 L334 672 L340 670 Z"
-              fill="var(--shipmas-teal)"
+              fill="var(--festive-lights-teal)"
               opacity="0.42"
             />
             <path
               d="M1088 648 L1090 654 L1096 656 L1090 658 L1088 664 L1086 658 L1080 656 L1086 654 Z"
-              fill="var(--shipmas-vermilion)"
+              fill="var(--festive-lights-vermilion)"
               opacity="0.46"
             />
           </svg>
@@ -647,7 +654,7 @@ export function ShipmasInviteBackdrop() {
             fill="none"
           >
             {Array.from({ length: 24 }, (_, i) => 30 + i * 60).map((x) => (
-              <rect key={x} x={x} y="2" width="4" height="4" fill="var(--shipmas-gold)" />
+              <rect key={x} x={x} y="2" width="4" height="4" fill="var(--festive-lights-gold)" />
             ))}
           </svg>
         </div>

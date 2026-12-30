@@ -104,7 +104,7 @@ describe("Composer deferred mobile mount", () => {
     view.unmount()
   })
 
-  it("reuses ComposerStaticShell with Shipmas keycap slot parity across deferred chat, forum body, and inert Inbox shells", () => {
+  it("reuses ComposerStaticShell with Festive Lights keycap slot parity across deferred chat, forum body, and inert Inbox shells", () => {
     vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 1)
     vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
 
@@ -122,10 +122,10 @@ describe("Composer deferred mobile mount", () => {
     expect(chatBase).not.toHaveAttribute("aria-hidden")
     expect(chatBase).toHaveClass("pointer-events-auto", "bg-muted")
     expect(chatBase.querySelectorAll("button")).toHaveLength(0)
-    // Shipmas selector parity: `> [data-slot="button"][data-variant="ghost"]` for attach + memes
+    // Festive Lights selector parity: `> [data-slot="button"][data-variant="ghost"]` for attach + memes
     const ghostKeys = chatBase.querySelectorAll(':scope > [data-slot="button"][data-variant="ghost"]')
     expect(ghostKeys).toHaveLength(2)
-    // Shipmas selector parity: `[data-slot="button"][data-variant="default"][data-composer-send-size="default"] > [data-slot="composer-send-fill"]`
+    // Festive Lights selector parity: `[data-slot="button"][data-variant="default"][data-composer-send-size="default"] > [data-slot="composer-send-fill"]`
     const sendKey = chatBase.querySelector('[data-slot="button"][data-variant="default"][data-composer-send-size="default"]')!
     expect(sendKey).not.toBeNull()
     expect(sendKey.querySelector(':scope > [data-slot="composer-send-fill"]')).not.toBeNull()
@@ -150,7 +150,7 @@ describe("Composer deferred mobile mount", () => {
     expect(forumBase.querySelector('[data-composer-send-size]')).toBeNull()
     deferredForum.unmount()
 
-    // Inert Inbox chat & inline variants: aria-hidden, pointer-events-none, zero buttons, zero testids, Shipmas keycap parity
+    // Inert Inbox chat & inline variants: aria-hidden, pointer-events-none, zero buttons, zero testids, Festive Lights keycap parity
     const inertChat = render(<ComposerStaticShell placeholder="Reply in /general…" showSend={false} />)
     const inertChatBase = inertChat.container.querySelector<HTMLElement>('[data-slot="community-composer-base"]')!
     expect(inertChatBase).toHaveAttribute("aria-hidden", "true")

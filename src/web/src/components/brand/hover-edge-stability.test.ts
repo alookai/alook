@@ -109,22 +109,22 @@ describe("hover-edge stability CSS contracts", () => {
     )
   })
 
-  it("preserves Shipmas hero tilt & shadow collapse and equips <kbd> / QuickSwitcher keycaps with :active press", () => {
-    const shipmasCss = readCss("components/brand/shipmas.module.css")
-    expect(shipmasCss).toMatch(
+  it("preserves Festive Lights hero tilt & shadow collapse and equips <kbd> / QuickSwitcher keycaps with :active press", () => {
+    const festiveLightsCss = readCss("components/brand/festive-lights.module.css")
+    expect(festiveLightsCss).toMatch(
       /\.theme\s+:is\(\[data-channel-header-icon\][^\n]*\[data-slot="message-list-hero-icon"\][^\n]*\):hover::after\s*\{[^}]*inset-inline:\s*-3px;[^}]*bottom:\s*-4px;[^}]*height:\s*5px;/,
     )
-    expect(shipmasCss).toMatch(
+    expect(festiveLightsCss).toMatch(
       /\.theme\s+\[data-slot="message-list-hero-icon"\]:not\(\[data-slot="skeleton"\]\):hover\s*\{[^}]*transform:\s*rotate\(-2\.5deg\)\s*translateY\(-1px\)/,
     )
-    expect(shipmasCss).toMatch(
-      /\.theme\s+\[data-slot="message-list-hero-icon"\]:not\(\[data-slot="skeleton"\]\):active\s*\{[^}]*transform:\s*rotate\(-2\.5deg\)\s*translate\(2px,\s*2px\)[^}]*box-shadow:\s*0 0 0 var\(--shipmas-vermilion\)\s*!important/,
+    expect(festiveLightsCss).toMatch(
+      /\.theme\s+\[data-slot="message-list-hero-icon"\]:not\(\[data-slot="skeleton"\]\):active\s*\{[^}]*transform:\s*rotate\(-2\.5deg\)\s*translate\(2px,\s*2px\)[^}]*box-shadow:\s*0 0 0 var\(--festive-lights-vermilion\)\s*!important/,
     )
-    expect(shipmasCss).toMatch(
-      /\.theme\s+\[data-channel-header-icon\]:not\(\[data-slot="skeleton"\],\s*:disabled,\s*\[aria-disabled="true"\],\s*\[data-disabled\]\):active\s*\{[^}]*transform:\s*translate\(2px,\s*2px\)[^}]*box-shadow:\s*0 0 0 var\(--shipmas-vermilion\)\s*!important/,
+    expect(festiveLightsCss).toMatch(
+      /\.theme\s+\[data-channel-header-icon\]:not\(\[data-slot="skeleton"\],\s*:disabled,\s*\[aria-disabled="true"\],\s*\[data-disabled\]\):active\s*\{[^}]*transform:\s*translate\(2px,\s*2px\)[^}]*box-shadow:\s*0 0 0 var\(--festive-lights-vermilion\)\s*!important/,
     )
-    expect(shipmasCss).toMatch(
-      /\.theme\s+\[data-slot="dialog-close"\]\[data-slot="dialog-close"\]:not\(:disabled,\s*\[aria-disabled="true"\],\s*\[data-disabled\]\):active\s*\{[^}]*transform:\s*translate\(2px,\s*2px\)[^}]*box-shadow:\s*0 0 0 var\(--shipmas-vermilion\)/,
+    expect(festiveLightsCss).toMatch(
+      /\.theme\s+\[data-slot="dialog-close"\]\[data-slot="dialog-close"\]:not\(:disabled,\s*\[aria-disabled="true"\],\s*\[data-disabled\]\):active\s*\{[^}]*transform:\s*translate\(2px,\s*2px\)[^}]*box-shadow:\s*0 0 0 var\(--festive-lights-vermilion\)/,
     )
 
     const baseCss = readCss("components/brand/technostalgia.css")

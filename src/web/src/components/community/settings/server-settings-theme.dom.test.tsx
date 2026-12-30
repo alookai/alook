@@ -80,7 +80,7 @@ function SettingsHarness({
   const [section, setSection] = useState<SettingsSection>(initialSection)
   const editor = useServerSettingsEditor({
     serverId: "srv-theme-1",
-    name: "Shipmas HQ",
+    name: "Festive Studio",
     desc: "",
     open: true,
     onSave: vi.fn(),
@@ -93,7 +93,7 @@ function SettingsHarness({
       onClose={vi.fn()}
       guardClose={false}
       serverId="srv-theme-1"
-      serverName="Shipmas HQ"
+      serverName="Festive Studio"
       serverTheme={serverTheme}
       isAdmin={isAdmin}
       isOwner={isAdmin}
@@ -113,7 +113,7 @@ describe("ServerSettings theme & personal appearance", () => {
     resetPersonalAppearanceCacheForTest()
   })
 
-  it("lets admins switch to Overview -> Theme and select Shipmas", async () => {
+  it("lets admins switch to Overview -> Theme and select Seasonal or Partner packs", async () => {
     const user = userEvent.setup()
     const onUpdateTheme = vi.fn()
     renderCommunity(
@@ -196,10 +196,13 @@ describe("ServerSettings theme & personal appearance", () => {
     expect(screen.queryByText(/Follows each member/i)).toBeNull()
     expect(screen.queryByText(/Members keep their own rail/i)).toBeNull()
 
+    const seasonalToggle = screen.getByTestId(tid.serverThemeSeasonalToggle)
+    expect(seasonalToggle).toHaveTextContent("Seasonal")
+    expect(seasonalToggle).toHaveAttribute("aria-expanded", "false")
     const partnerToggle = screen.getByTestId(tid.serverThemePartnerToggle)
     expect(partnerToggle).toHaveTextContent("Partner")
     expect(partnerToggle).toHaveAttribute("aria-expanded", "false")
-    expect(screen.queryByRole("radio", { name: /^Shipmas$/i })).toBeNull()
+    expect(screen.queryByRole("radio", { name: /^Festive Lights$/i })).toBeNull()
     expect(screen.queryByRole("radio", { name: /^AI Builders$/i })).toBeNull()
 
     await user.click(defaultOption)
@@ -210,14 +213,27 @@ describe("ServerSettings theme & personal appearance", () => {
     await user.click(studioOption)
     expect(onUpdateTheme).toHaveBeenCalledWith("studio")
 
+    await user.click(seasonalToggle)
+    expect(seasonalToggle).toHaveAttribute("aria-expanded", "true")
+    const festiveLightsOption = screen.getByRole("radio", { name: /^Festive Lights$/i })
+    expect(festiveLightsOption).toHaveClass("stagger-fade")
+    expect(festiveLightsOption).toHaveAttribute("aria-checked", "false")
+    expect(festiveLightsOption.querySelector('[style*="--swatch-bg"]')).not.toBeNull()
+
+    await user.click(festiveLightsOption)
+    expect(onUpdateTheme).toHaveBeenCalledWith("festive-lights")
+
+    await user.click(seasonalToggle)
+    expect(seasonalToggle).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByRole("radio", { name: /^Festive Lights$/i })).toBeNull()
+
     await user.click(partnerToggle)
     expect(partnerToggle).toHaveAttribute("aria-expanded", "true")
 
-    const shipmasOption = screen.getByRole("radio", { name: /^Shipmas$/i })
     const aiBuildersOption = screen.getByRole("radio", { name: /^AI Builders$/i })
     const berlinOption = screen.getByRole("radio", { name: /^AI Agents Berlin$/i })
     const sfOption = screen.getByRole("radio", { name: /^SF Build Night$/i })
-    for (const opt of [shipmasOption, aiBuildersOption, berlinOption, sfOption]) {
+    for (const opt of [aiBuildersOption, berlinOption, sfOption]) {
       expect(opt).toHaveClass("stagger-fade")
       expect(opt).toHaveAttribute("aria-checked", "false")
       expect(opt.querySelector('[style*="--swatch-bg"]')).not.toBeNull()
@@ -232,12 +248,9 @@ describe("ServerSettings theme & personal appearance", () => {
     await user.click(sfOption)
     expect(onUpdateTheme).toHaveBeenCalledWith("sf-build-night")
 
-    await user.click(shipmasOption)
-    expect(onUpdateTheme).toHaveBeenCalledWith("shipmas")
-
     await user.click(partnerToggle)
     expect(partnerToggle).toHaveAttribute("aria-expanded", "false")
-    expect(screen.queryByRole("radio", { name: /^Shipmas$/i })).toBeNull()
+    expect(screen.queryByRole("radio", { name: /^AI Builders$/i })).toBeNull()
   })
 
   it("auto-expands Partner when serverTheme switches to a partner pack and stays collapsible", async () => {
@@ -284,14 +297,14 @@ describe("ServerSettings theme & personal appearance", () => {
     view.unmount()
   })
 
-  it("lets admins reset Shipmas back to null (Default) inside Overview -> Theme and updates live preview panes", async () => {
+  it("lets admins reset Festive Lights back to null (Default) inside Overview -> Theme", async () => {
     const user = userEvent.setup()
     const onUpdateTheme = vi.fn()
     renderCommunity(
       <SettingsHarness
         isAdmin
         initialSection="overview"
-        serverTheme="shipmas"
+        serverTheme="festive-lights"
         onUpdateTheme={onUpdateTheme}
       />,
     )
@@ -299,13 +312,18 @@ describe("ServerSettings theme & personal appearance", () => {
     await user.click(screen.getByRole("tab", { name: /^Theme$/i }))
 
     const previewFrame = document.querySelector<HTMLElement>('[data-slot="server-theme-split-preview"]')!
-    expect(previewFrame.querySelector('[data-preview-pane="light"]')?.getAttribute("data-alook-theme")).toBe("shipmas")
-    expect(previewFrame.querySelector('[data-preview-pane="dark"]')?.getAttribute("data-alook-theme")).toBe("shipmas")
+    expect(
+      previewFrame.querySelector('[data-preview-pane="light"]')?.getAttribute("data-alook-theme"),
+    ).toBe("festive-lights")
+    expect(
+      previewFrame.querySelector('[data-preview-pane="dark"]')?.getAttribute("data-alook-theme"),
+    ).toBe("festive-lights")
 
-    expect(screen.getByTestId(tid.serverThemePartnerToggle)).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByTestId(tid.serverThemeSeasonalToggle)).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByTestId(tid.serverThemePartnerToggle)).toHaveAttribute("aria-expanded", "false")
     const defaultOption = screen.getByRole("radio", { name: /^Default$/i })
-    const shipmasOption = screen.getByRole("radio", { name: /^Shipmas$/i })
-    expect(shipmasOption).toHaveAttribute("aria-checked", "true")
+    const festiveOption = screen.getByRole("radio", { name: /^Festive Lights$/i })
+    expect(festiveOption).toHaveAttribute("aria-checked", "true")
 
     await user.click(defaultOption)
     expect(onUpdateTheme).toHaveBeenCalledWith(null)
@@ -313,36 +331,38 @@ describe("ServerSettings theme & personal appearance", () => {
 
   it("hides Overview from non-admin members and shows dark opt-in only when a server forces dark mode", async () => {
     const user = userEvent.setup()
-    const forcedDarkShipmas = JSON.stringify({ v: 1, pack: "shipmas", mode: "dark" })
+    const forcedDarkFestive = JSON.stringify({ v: 1, pack: "festive-lights", mode: "dark" })
     const view = renderCommunity(
       <SettingsHarness
         isAdmin={false}
         initialSection="appearance"
-        serverTheme="shipmas"
+        serverTheme="festive-lights"
       />,
     )
 
-    // Native dual-mode Shipmas works in Light mode without requiring a dark opt-in switch.
+    // Native dual-mode Festive Lights works in Light mode without requiring a dark opt-in switch.
     expect(screen.queryByTestId(tid.settingsTab("overview"))).toBeNull()
     expect(screen.queryByTestId(tid.settingsTab("theme"))).toBeNull()
     expect(screen.getByTestId(tid.settingsTab("appearance"))).toBeInTheDocument()
     expect(screen.queryByTestId(tid.serverThemeDarkOptIn)).toBeNull()
-    expect(screen.getByText(/Shipmas HQ uses the Shipmas theme/i)).toBeInTheDocument()
+    expect(screen.getByText(/Festive Studio uses the Festive Lights theme/i)).toBeInTheDocument()
 
     view.unmount()
     renderCommunity(
       <SettingsHarness
         isAdmin={false}
         initialSection="appearance"
-        serverTheme={forcedDarkShipmas}
+        serverTheme={forcedDarkFestive}
       />,
     )
 
     const toggle = screen.getByRole("switch", { name: /Show this server's custom theme/i })
     expect(toggle).toHaveAttribute("aria-checked", "true")
-    expect(screen.getByText(/Using your light background with Shipmas's accent colors\./i)).toBeInTheDocument()
     expect(
-      screen.getByText(/Shipmas HQ uses the Shipmas theme\./i),
+      screen.getByText(/Using your light background with Festive Lights's accent colors\./i),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Festive Studio uses the Festive Lights theme\./i),
     ).toBeInTheDocument()
 
     const darkOptIn = screen.getByTestId(tid.serverThemeDarkOptIn)
@@ -355,7 +375,7 @@ describe("ServerSettings theme & personal appearance", () => {
     )
     expect(
       screen.getByText(
-        "Viewing Shipmas HQ in Shipmas's full dark theme while keeping your light sidebar and account bar.",
+        "Viewing Festive Studio in Festive Lights's full dark theme while keeping your light sidebar and account bar.",
       ),
     ).toBeInTheDocument()
 
@@ -382,7 +402,7 @@ describe("ServerSettings theme & personal appearance", () => {
       <SettingsHarness
         isAdmin={false}
         initialSection="appearance"
-        serverTheme="shipmas"
+        serverTheme="festive-lights"
       />,
     )
     const toggle = screen.getByRole("switch", { name: /Show this server's custom theme/i })
@@ -402,7 +422,7 @@ describe("ServerSettings theme & personal appearance", () => {
       <SettingsHarness
         isAdmin={false}
         initialSection="appearance"
-        serverTheme="shipmas"
+        serverTheme="festive-lights"
       />,
     )
     expect(screen.getByRole("switch", { name: /Show this server's custom theme/i })).not.toHaveAttribute("aria-disabled", "true")
@@ -410,7 +430,7 @@ describe("ServerSettings theme & personal appearance", () => {
     expect(screen.queryByText(/Global Accent only mode is active/i)).toBeNull()
   })
 
-  it("keeps ServerSettings Dialog mounted on Overview -> Theme across Default <-> Shipmas and Appearance opt-out transitions", async () => {
+  it("keeps ServerSettings Dialog mounted on Overview -> Theme across Default <-> Festive Lights and opt-out transitions", async () => {
     const user = userEvent.setup()
     let dialogBodyMounts = 0
     let dialogBodyUnmounts = 0
@@ -463,12 +483,12 @@ describe("ServerSettings theme & personal appearance", () => {
     )
     expect(initialHost?.getAttribute(THEME_PORTAL_HOST_ATTR)).toBe("inherited")
 
-    // Switch to Overview -> Theme and toggle Default -> Shipmas -> Default without resetting overviewTab.
+    // Switch to Overview -> Theme and toggle Default -> Festive Lights -> Default without resetting overviewTab.
     await user.click(screen.getByRole("tab", { name: /^Theme$/i }))
     expect(screen.getByRole("tab", { name: /^Theme$/i })).toHaveAttribute("aria-selected", "true")
 
-    await user.click(screen.getByTestId(tid.serverThemePartnerToggle))
-    await user.click(screen.getByRole("radio", { name: /^Shipmas$/i }))
+    await user.click(screen.getByTestId(tid.serverThemeSeasonalToggle))
+    await user.click(screen.getByRole("radio", { name: /^Festive Lights$/i }))
     expect(dialogBodyMounts).toBe(1)
     expect(dialogBodyUnmounts).toBe(0)
     expect(screen.getByRole("tab", { name: /^Theme$/i })).toHaveAttribute("aria-selected", "true")
@@ -483,8 +503,8 @@ describe("ServerSettings theme & personal appearance", () => {
     expect(screen.getByTestId(tid.serverThemePreviewHandle)).toBeInTheDocument()
     expect(initialHost?.getAttribute(THEME_PORTAL_HOST_ATTR)).toBe("inherited")
 
-    // Re-enable Shipmas, open Appearance, and toggle opt-out (server:srv-theme-1 <-> null) without remounting.
-    await user.click(screen.getByRole("radio", { name: /^Shipmas$/i }))
+    // Re-enable Festive Lights, open Appearance, and toggle opt-out without remounting.
+    await user.click(screen.getByRole("radio", { name: /^Festive Lights$/i }))
     expect(initialHost?.getAttribute(THEME_PORTAL_HOST_ATTR)).toBe("server:srv-theme-1")
     await user.click(screen.getByTestId(tid.settingsTab("appearance")))
     const optOutSwitch = screen.getByRole("switch", { name: /Show this server's custom theme/i })
@@ -518,7 +538,7 @@ describe("ServerSettings theme & personal appearance", () => {
       <Dialog open onOpenChange={onOpenChange}>
         <DialogContent showCloseButton={false}>
           <DialogTitle className="sr-only">Server Settings</DialogTitle>
-          <SettingsHarness isAdmin initialSection="overview" serverTheme="shipmas" />
+          <SettingsHarness isAdmin initialSection="overview" serverTheme="festive-lights" />
         </DialogContent>
       </Dialog>,
     )
@@ -757,7 +777,7 @@ describe("ServerSettings theme & personal appearance", () => {
         />,
       )
       expect(
-        screen.getByText(/Shipmas HQ uses the Tokyo Picker Lab theme\./i),
+        screen.getByText(/Festive Studio uses the Tokyo Picker Lab theme\./i),
       ).toBeInTheDocument()
       appearanceView.unmount()
     } finally {
@@ -777,7 +797,7 @@ describe("ServerSettings theme & personal appearance", () => {
         <SettingsHarness
           isAdmin
           initialSection="overview"
-          serverTheme="shipmas"
+          serverTheme="festive-lights"
           onUpdateTheme={vi.fn()}
         />,
       )
@@ -785,7 +805,7 @@ describe("ServerSettings theme & personal appearance", () => {
       await waitFor(() => {
         expect(fetchMock).toHaveBeenCalledTimes(1)
       })
-      expect(screen.getByRole("radio", { name: /^Shipmas$/i })).toBeVisible()
+      expect(screen.getByRole("radio", { name: /^Festive Lights$/i })).toBeVisible()
       view.unmount()
     } finally {
       vi.unstubAllGlobals()

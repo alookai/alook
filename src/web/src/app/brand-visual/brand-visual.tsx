@@ -290,7 +290,7 @@ export function BrandVisual() {
   const { resolvedTheme } = useTheme()
   const [previewPackId, setPreviewPackId] = useState<ThemePackId>(DEFAULT_THEME_PACK_ID)
   const [overrideMode, setOverrideMode] = useState<"light" | "dark" | null>(null)
-  const [serverSpecimenPackId, setServerSpecimenPackId] = useState<ThemePackId>("shipmas")
+  const [serverSpecimenPackId, setServerSpecimenPackId] = useState<ThemePackId>("festive-lights")
   const [serverSpecimenMode, setServerSpecimenMode] = useState<"light" | "dark">("dark")
   const serverSpecimenPack = getThemePack(serverSpecimenPackId)
   const serverSpecimenSingleMode = serverSpecimenPack.supportedModes.length === 1 ? serverSpecimenPack.supportedModes[0] : null

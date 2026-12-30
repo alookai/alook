@@ -236,16 +236,16 @@ test.describe("mobile layout", () => {
     await expect(page.getByTestId(tid.businessSchemaUpdate)).toHaveCount(0)
   })
 
-  test("Shipmas server theme keeps message panel top fairy lights visible on mobile and desktop", async ({ caseActors }) => {
+  test("Festive Lights server theme keeps message panel top fairy lights visible on mobile and desktop", async ({ caseActors }) => {
     test.setTimeout(120_000)
 
     const actors = await caseActors(["alice"])
     const { asUser } = actors
     const { seedServer, seedChannel, seedMessage } = actors.seed
 
-    const serverId = await seedServer("alice", `Shipmas Lights ${Date.now()}`)
+    const serverId = await seedServer("alice", `Festive Lights ${Date.now()}`)
     const channelId = await seedChannel("alice", serverId, "cozy-chat")
-    await seedMessage("alice", channelId, "Welcome to the Shipmas cabin!")
+    await seedMessage("alice", channelId, "Welcome to the Festive Lights cabin!")
     await seedMessage("alice", channelId, "Checking the top fairy lights on mobile and desktop.")
 
     const { page } = await asUser("alice")
@@ -254,34 +254,34 @@ test.describe("mobile layout", () => {
       const res = await fetch(`/api/community/servers/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json", ...headers },
-        body: JSON.stringify({ theme: "shipmas" }),
+        body: JSON.stringify({ theme: "festive-lights" }),
       })
       return res.status
     }, { id: serverId, headers: CURRENT_COMMUNITY_FIXTURE_HEADERS })
     expect(patchRes).toBe(200)
 
-    // Reload at 390x844 mobile list view: default Light user immediately gets native Light Shipmas
+    // Reload at 390x844 mobile list view: default Light user immediately gets native Light Festive Lights
     // with visible fairy-light sidebar decorations and no dark opt-in required.
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto(`/c/channels/${serverId}`)
     const channelRow = page.getByTestId(tid.channelRow(channelId))
     await expect(channelRow).toBeVisible({ timeout: 20_000 })
     const appSurface = page.locator('[data-slot="community-app-surface"]')
-    await expect(appSurface).toHaveAttribute("data-alook-theme", "shipmas")
+    await expect(appSurface).toHaveAttribute("data-alook-theme", "festive-lights")
     await expect(appSurface).toHaveAttribute("data-theme-mode", "light")
-    await expect(page.locator('[data-theme-decoration="shipmas-sidebar"]')).toBeVisible({ timeout: 20_000 })
+    await expect(page.locator('[data-theme-decoration="festive-lights-sidebar"]')).toBeVisible({ timeout: 20_000 })
 
     // Tap into the channel (message panel) on mobile.
     await channelRow.click()
     await expect.poll(() => new URL(page.url()).pathname).toBe(`/c/channels/${serverId}/${channelId}`)
     await expect(page.getByTestId(tid.composerInput)).toBeVisible({ timeout: 20_000 })
-    await expect(page.getByText("Welcome to the Shipmas cabin!")).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByText("Welcome to the Festive Lights cabin!")).toBeVisible({ timeout: 20_000 })
 
     // Strictly 1 main decoration exists (no duplicate SVG gradient IDs) and lives
     // inside the active mobile page content above the opaque SwipePopup surface.
-    const mobileMainDecos = page.locator('[data-theme-decoration="shipmas-main"]')
+    const mobileMainDecos = page.locator('[data-theme-decoration="festive-lights-main"]')
     await expect(mobileMainDecos).toHaveCount(1, { timeout: 20_000 })
-    const mobileNestedDeco = page.locator('[data-mobile-page-active="true"] [data-slot="mobile-page-content"] [data-theme-decoration="shipmas-main"]')
+    const mobileNestedDeco = page.locator('[data-mobile-page-active="true"] [data-slot="mobile-page-content"] [data-theme-decoration="festive-lights-main"]')
     await expect(mobileNestedDeco).toHaveCount(1)
     await expect(mobileNestedDeco).toBeVisible()
 
@@ -310,9 +310,9 @@ test.describe("mobile layout", () => {
       backdropAfterTarget: true,
     })
 
-    // Verify Shipmas mobile send button visual key stays compact (32px) with clean clearance
+    // Verify Festive Lights mobile send button visual key stays compact (32px) with clean clearance
     // inside the composer border in both idle (empty) and active (typing) states.
-    const checkShipmasSendClearance = async () => page.evaluate(() => {
+    const checkFestiveLightsSendClearance = async () => page.evaluate(() => {
       const base = document.querySelector<HTMLElement>('[data-mobile-page-active="true"] [data-slot="community-composer-base"]')
         ?? document.querySelector<HTMLElement>('[data-slot="community-composer-base"]')
       const btn = base?.querySelector<HTMLElement>('[data-composer-send-size]')
@@ -330,8 +330,8 @@ test.describe("mobile layout", () => {
       }
     })
 
-    // Verify idle right-side memes trigger stays compact (32px) alongside the Shipmas send keycap
-    // with clean clearance inside the Shipmas composer border.
+    // Verify idle right-side memes trigger stays compact (32px) alongside the Festive Lights send keycap
+    // with clean clearance inside the Festive Lights composer border.
     const mobileIdleMemes = await page.evaluate((memesTestId) => {
       const base = document.querySelector<HTMLElement>('[data-mobile-page-active="true"] [data-slot="community-composer-base"]')
         ?? document.querySelector<HTMLElement>('[data-slot="community-composer-base"]')
@@ -351,9 +351,9 @@ test.describe("mobile layout", () => {
     expect(mobileIdleMemes!.rightClearance).toBeGreaterThanOrEqual(8)
 
     await page.getByTestId(tid.composerInput).click()
-    await page.keyboard.type("Merry Shipmas!")
+    await page.keyboard.type("Festive Studio!")
     await expect(page.getByTestId(tid.composerSend)).toBeEnabled({ timeout: 10_000 })
-    const mobileTyping = await checkShipmasSendClearance()
+    const mobileTyping = await checkFestiveLightsSendClearance()
     expect(mobileTyping).not.toBeNull()
     expect(mobileTyping!.outerShadow).toBe("none")
     expect(mobileTyping!.fillHeight).toBeLessThanOrEqual(34)
@@ -363,22 +363,22 @@ test.describe("mobile layout", () => {
     // Verify desktop (1280x800) also shows strictly 1 visible fairy-lights garland above the message list
     // and clean composer send clearance.
     await page.setViewportSize({ width: 1280, height: 800 })
-    await expect(page.locator('[data-theme-decoration="shipmas-main"]')).toHaveCount(1, { timeout: 20_000 })
-    await expect(page.locator('[data-theme-decoration="shipmas-main"]')).toBeVisible()
-    const desktopSvgBox = await page.locator('[data-theme-decoration="shipmas-main"] svg').first().boundingBox()
+    await expect(page.locator('[data-theme-decoration="festive-lights-main"]')).toHaveCount(1, { timeout: 20_000 })
+    await expect(page.locator('[data-theme-decoration="festive-lights-main"]')).toBeVisible()
+    const desktopSvgBox = await page.locator('[data-theme-decoration="festive-lights-main"] svg').first().boundingBox()
     expect(desktopSvgBox).not.toBeNull()
     expect(desktopSvgBox!.width).toBeGreaterThan(600)
     expect(desktopSvgBox!.height).toBeGreaterThan(20)
     expect(desktopSvgBox!.y).toBeGreaterThanOrEqual(40)
     expect(desktopSvgBox!.y).toBeLessThanOrEqual(60)
-    const desktopTyping = await checkShipmasSendClearance()
+    const desktopTyping = await checkFestiveLightsSendClearance()
     expect(desktopTyping).not.toBeNull()
     expect(desktopTyping!.outerShadow).toBe("none")
     expect(desktopTyping!.fillHeight).toBeLessThanOrEqual(34)
     expect(desktopTyping!.bottomClearance).toBeGreaterThanOrEqual(8)
     expect(desktopTyping!.rightClearance).toBeGreaterThanOrEqual(8)
 
-    // Same-polarity Light shell + native Light Shipmas syncs the active sidebar seam cleanly,
+    // Same-polarity Light shell + native Light Festive Lights syncs the active sidebar seam cleanly,
     // while explicit cross-polarity dark opt-in must never bleed dark --sidebar into --shell-active-sidebar-bg.
     const lightSeamBg = await page.evaluate(() =>
       document.querySelector<HTMLElement>('[data-slot="community-shell-root"]')?.style.getPropertyValue("--shell-active-sidebar-bg") ?? "",
@@ -389,7 +389,7 @@ test.describe("mobile layout", () => {
       window.localStorage.setItem("alook-server-theme-mode-overrides", JSON.stringify({ [id]: "dark" }))
     }, serverId)
     await page.reload()
-    await expect(appSurface).toHaveAttribute("data-alook-theme", "shipmas")
+    await expect(appSurface).toHaveAttribute("data-alook-theme", "festive-lights")
     await expect(appSurface).toHaveAttribute("data-theme-mode", "dark")
     const darkSeamBg = await page.evaluate(() =>
       document.querySelector<HTMLElement>('[data-slot="community-shell-root"]')?.style.getPropertyValue("--shell-active-sidebar-bg") ?? "",

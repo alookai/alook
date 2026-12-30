@@ -34,7 +34,7 @@ export type ThemePackId =
   | "terminal"
   | "nordic"
   | "terracotta"
-  | "shipmas"
+  | "festive-lights"
   | "ai-builders"
   | "ai-agents-berlin"
   | "sf-build-night"
@@ -103,8 +103,8 @@ export const THEME_PACK_RUNTIME_META: Readonly<Record<ThemePackId, ThemePackRunt
       dark: "#130e0c",
     },
   },
-  shipmas: {
-    id: "shipmas",
+  "festive-lights": {
+    id: "festive-lights",
     supportedModes: ["light", "dark"],
     defaultMode: "light",
     startupBackground: {

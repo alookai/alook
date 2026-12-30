@@ -13,7 +13,7 @@ import { RailIcon } from "@/components/community/shell/rail/rail-icon"
 import { ServerIcon } from "@/components/community/server-icon"
 import { AppSurface } from "@/components/ui/app-surface"
 import technostalgia from "@/components/brand/technostalgia-community"
-import shipmas from "@/components/brand/shipmas.module.css"
+import festiveLights from "@/components/brand/festive-lights.module.css"
 import { tid } from "@/lib/community/testids"
 import { COMMUNITY_SIDEBAR_DEFAULT_WIDTH, COMMUNITY_SIDEBAR_MAX_WIDTH, COMMUNITY_SIDEBAR_MIN_WIDTH } from "@/components/community/shell/shell-frame-geometry"
 
@@ -86,7 +86,7 @@ function RailSeamAndUnreadExample({
   dark = false,
 }: {
   view?: "server" | "dm"
-  pack?: "default" | "technostalgia" | "shipmas"
+  pack?: "default" | "technostalgia" | "festive-lights"
   dark?: boolean
 }) {
   const [activeView, setActiveView] = useState<"server" | "dm">(view)
@@ -104,11 +104,16 @@ function RailSeamAndUnreadExample({
       ],
     },
   ]
-  const themeClass = pack === "technostalgia" ? technostalgia.theme : pack === "shipmas" ? shipmas.theme : ""
+  const themeClass =
+    pack === "technostalgia"
+      ? technostalgia.theme
+      : pack === "festive-lights"
+        ? festiveLights.theme
+        : ""
   const modeAttrs =
     pack === "technostalgia"
       ? { "data-tn-mode": dark ? "dark" : "light" }
-      : pack === "shipmas"
+      : pack === "festive-lights"
         ? { "data-theme-mode": dark ? "dark" : "light" }
         : {}
   return (
@@ -241,8 +246,8 @@ export const RailSeamTechnostalgiaDark: Story = {
   },
 }
 
-export const RailSeamShipmas: Story = {
-  render: () => <RailSeamAndUnreadExample pack="shipmas" dark />,
+export const RailSeamFestiveLights: Story = {
+  render: () => <RailSeamAndUnreadExample pack="festive-lights" dark />,
   play: async ({ canvasElement }) => {
     await assertRailVerticalSymmetry(canvasElement)
   },

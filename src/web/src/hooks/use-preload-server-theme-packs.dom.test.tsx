@@ -42,20 +42,20 @@ describe("usePreloadServerThemePacks", () => {
       <PreloadProbe
         themes={[
           null,
-          "shipmas",
-          JSON.stringify({ v: 1, pack: "shipmas", mode: "dark" }),
+          "festive-lights",
+          JSON.stringify({ v: 1, pack: "festive-lights", mode: "dark" }),
         ]}
       />,
     )
 
     expect(preloadSpy).toHaveBeenCalledTimes(1)
-    expect(preloadSpy).toHaveBeenCalledWith("shipmas")
+    expect(preloadSpy).toHaveBeenCalledWith("festive-lights")
 
     view.rerender(
       <PreloadProbe
         themes={[
           "technostalgia",
-          JSON.stringify({ v: 1, pack: "shipmas", mode: "dark" }),
+          JSON.stringify({ v: 1, pack: "festive-lights", mode: "dark" }),
         ]}
       />,
     )
@@ -71,11 +71,11 @@ describe("usePreloadServerThemePacks", () => {
 
     view.rerender(
       <PreloadProbe
-        themes={[null, "technostalgia", "shipmas", JSON.stringify({ v: 1, pack: "tokyo-ai-lab" })]}
+        themes={[null, "technostalgia", "festive-lights", JSON.stringify({ v: 1, pack: "tokyo-ai-lab" })]}
       />,
     )
     expect(preloadSpy).toHaveBeenCalledTimes(2)
-    expect(preloadSpy).toHaveBeenCalledWith("shipmas")
+    expect(preloadSpy).toHaveBeenCalledWith("festive-lights")
     expect(preloadSpy).toHaveBeenCalledWith("tokyo-ai-lab")
     view.unmount()
   })

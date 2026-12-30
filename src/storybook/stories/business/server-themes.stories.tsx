@@ -20,23 +20,23 @@ import {
 import { createDynamicPartnerDecorations } from "@/lib/theme/packs/dynamic-partner-decorations"
 import aiAgentsBerlinPack from "@/lib/theme/packs/ai-agents-berlin"
 import aiBuildersPack from "@/lib/theme/packs/ai-builders"
+import festiveLightsPack from "@/lib/theme/packs/festive-lights"
 import forestPack from "@/lib/theme/packs/forest"
 import nordicPack from "@/lib/theme/packs/nordic"
 import sfBuildNightPack from "@/lib/theme/packs/sf-build-night"
-import shipmasPack from "@/lib/theme/packs/shipmas"
 import studioPack from "@/lib/theme/packs/studio"
 import terminalPack from "@/lib/theme/packs/terminal"
 import terracottaPack from "@/lib/theme/packs/terracotta"
 import { createThemeScope, ThemeScopeProvider } from "@/lib/theme/theme-scope"
 import {
+  FESTIVE_LIGHTS_CATEGORIES,
   SAMPLE_DB_PARTNER_PACK,
-  SHIPMAS_CATEGORIES,
   TOKYO_AI_CATEGORIES,
 } from "./server-themes-fixtures"
 import {
   assertDynamicPartnerShell,
   assertNarrowBerlinSplitHidden,
-  assertPerPaneShipmasSplit,
+  assertPerPaneFestiveLightsSplit,
   SafeZoneDesktopShellStory,
   SplitScreenStory,
   StoryServerRail,
@@ -50,7 +50,7 @@ registerLoadedThemePack("forest", forestPack)
 registerLoadedThemePack("terminal", terminalPack)
 registerLoadedThemePack("nordic", nordicPack)
 registerLoadedThemePack("terracotta", terracottaPack)
-registerLoadedThemePack("shipmas", shipmasPack)
+registerLoadedThemePack("festive-lights", festiveLightsPack)
 registerLoadedThemePack("ai-builders", aiBuildersPack)
 registerLoadedThemePack("ai-agents-berlin", aiAgentsBerlinPack)
 registerLoadedThemePack("sf-build-night", sfBuildNightPack)
@@ -98,7 +98,7 @@ const meta = {
     layout: "fullscreen",
     docs: {
       description: {
-        component: "Server theme picker with 2x3 general themes and collapsible Partner category.",
+        component: "Server theme picker with 2x3 general themes and collapsible Seasonal and Partner sections.",
       },
     },
   },
@@ -119,10 +119,13 @@ export const PickerDefaultCollapsed: Story = {
       for (const label of ["Studio", "Forest", "Terminal", "Nordic", "Terracotta"]) {
         await expect(canvas.getByRole("radio", { name: new RegExp(`^${label}$`, "i") })).toBeVisible()
       }
-      const toggle = canvas.getByTestId(tid.serverThemePartnerToggle)
-      await expect(toggle).toHaveTextContent("Partner")
-      await expect(toggle).toHaveAttribute("aria-expanded", "false")
-      await expect(canvas.queryByRole("radio", { name: /^Shipmas$/i })).toBeNull()
+      const seasonalToggle = canvas.getByTestId(tid.serverThemeSeasonalToggle)
+      await expect(seasonalToggle).toHaveTextContent("Seasonal")
+      await expect(seasonalToggle).toHaveAttribute("aria-expanded", "false")
+      const partnerToggle = canvas.getByTestId(tid.serverThemePartnerToggle)
+      await expect(partnerToggle).toHaveTextContent("Partner")
+      await expect(partnerToggle).toHaveAttribute("aria-expanded", "false")
+      await expect(canvas.queryByRole("radio", { name: /^Festive Lights$/i })).toBeNull()
     })
   },
 }
@@ -309,11 +312,15 @@ export const PickerPartnerExpanded: Story = {
     await waitFor(async () => {
       const toggle = canvas.getByTestId(tid.serverThemePartnerToggle)
       await expect(toggle).toHaveAttribute("aria-expanded", "true")
+      await expect(canvas.getByTestId(tid.serverThemeSeasonalToggle)).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      )
       await expect(canvas.getByRole("radio", { name: /^AI Agents Berlin$/i })).toHaveAttribute(
         "aria-checked",
         "true",
       )
-      for (const label of ["Shipmas", "AI Builders", "SF Build Night"]) {
+      for (const label of ["AI Builders", "SF Build Night", "Tokyo AI Lab"]) {
         await expect(canvas.getByRole("radio", { name: new RegExp(`^${label}$`, "i") })).toBeVisible()
       }
     })
@@ -477,12 +484,17 @@ export const PickerMobile: Story = {
   render: () => <ServerThemePickerStory initialTheme={null} serverName="Alook Studio" mobile />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    const toggle = await canvas.findByTestId(tid.serverThemePartnerToggle)
-    await expect(toggle).toHaveAttribute("aria-expanded", "false")
-    await userEvent.click(toggle)
+    const seasonalToggle = await canvas.findByTestId(tid.serverThemeSeasonalToggle)
+    const partnerToggle = await canvas.findByTestId(tid.serverThemePartnerToggle)
+    await expect(seasonalToggle).toHaveAttribute("aria-expanded", "false")
+    await expect(partnerToggle).toHaveAttribute("aria-expanded", "false")
+    await userEvent.click(seasonalToggle)
+    await userEvent.click(partnerToggle)
     await waitFor(async () => {
-      await expect(toggle).toHaveAttribute("aria-expanded", "true")
-      await expect(canvas.getByRole("radio", { name: /^Shipmas$/i })).toBeVisible()
+      await expect(seasonalToggle).toHaveAttribute("aria-expanded", "true")
+      await expect(partnerToggle).toHaveAttribute("aria-expanded", "true")
+      await expect(canvas.getByRole("radio", { name: /^Festive Lights$/i })).toBeVisible()
+      await expect(canvas.getByRole("radio", { name: /^AI Builders$/i })).toBeVisible()
     })
   },
 }
@@ -551,51 +563,51 @@ export const SplitScreenNarrowSafeZoneDark: Story = {
   play: async ({ canvasElement }) => assertNarrowBerlinSplitHidden(canvasElement),
 }
 
-export const ShipmasSplitScreenLight: Story = {
+export const FestiveLightsSplitScreenLight: Story = {
   globals: { theme: "light" },
   parameters: { isolatedThemeSurface: true },
   render: () => (
     <SplitScreenStory
-      packId="shipmas"
-      serverName="Shipmas HQ"
-      initial="SH"
-      categories={SHIPMAS_CATEGORIES}
+      packId="festive-lights"
+      serverName="Festive Studio"
+      initial="FL"
+      categories={FESTIVE_LIGHTS_CATEGORIES}
       mode="light"
       sidebarWidthPx={176}
       secondaryChannel="launches"
       primaryPinnedBar={false}
     />
   ),
-  play: async ({ canvasElement }) => assertPerPaneShipmasSplit(canvasElement),
+  play: async ({ canvasElement }) => assertPerPaneFestiveLightsSplit(canvasElement),
 }
 
-export const ShipmasSplitScreenDark: Story = {
+export const FestiveLightsSplitScreenDark: Story = {
   globals: { theme: "dark" },
   parameters: { isolatedThemeSurface: true },
   render: () => (
     <SplitScreenStory
-      packId="shipmas"
-      serverName="Shipmas HQ"
-      initial="SH"
-      categories={SHIPMAS_CATEGORIES}
+      packId="festive-lights"
+      serverName="Festive Studio"
+      initial="FL"
+      categories={FESTIVE_LIGHTS_CATEGORIES}
       mode="dark"
       sidebarWidthPx={176}
       secondaryChannel="launches"
       primaryPinnedBar={false}
     />
   ),
-  play: async ({ canvasElement }) => assertPerPaneShipmasSplit(canvasElement),
+  play: async ({ canvasElement }) => assertPerPaneFestiveLightsSplit(canvasElement),
 }
 
-export const ShipmasSplitNarrowLight: Story = {
+export const FestiveLightsSplitNarrowLight: Story = {
   globals: { theme: "light" },
   parameters: { isolatedThemeSurface: true },
   render: () => (
     <SplitScreenStory
-      packId="shipmas"
-      serverName="Shipmas HQ"
-      initial="SH"
-      categories={SHIPMAS_CATEGORIES}
+      packId="festive-lights"
+      serverName="Festive Studio"
+      initial="FL"
+      categories={FESTIVE_LIGHTS_CATEGORIES}
       mode="light"
       sidebarWidthPx={176}
       primaryWidthPx={420}
@@ -605,10 +617,10 @@ export const ShipmasSplitNarrowLight: Story = {
   play: async ({ canvasElement }) => {
     await waitFor(async () => {
       const narrowMotif = canvasElement.querySelector(
-        '[data-slot="split-primary-pane"] [data-theme-decoration="shipmas-main"] [data-safe-zone-motif]',
+        '[data-slot="split-primary-pane"] [data-theme-decoration="festive-lights-main"] [data-safe-zone-motif]',
       )
       const wideMotif = canvasElement.querySelector(
-        '[data-slot="split-secondary-pane"] [data-theme-decoration="shipmas-main"] [data-safe-zone-motif]',
+        '[data-slot="split-secondary-pane"] [data-theme-decoration="festive-lights-main"] [data-safe-zone-motif]',
       )
       await expect(narrowMotif && getComputedStyle(narrowMotif).display).toBe("none")
       await expect(wideMotif && getComputedStyle(wideMotif).display).not.toBe("none")
@@ -621,9 +633,13 @@ export const PickerWithDbPartnerLight: Story = {
   render: () => <ServerThemePickerStory initialTheme="tokyo-ai-lab" serverName="Tokyo AI Lab" />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
+    const seasonalToggle = await canvas.findByTestId(tid.serverThemeSeasonalToggle)
+    await userEvent.click(seasonalToggle)
     await waitFor(async () => {
-      const toggle = canvas.getByTestId(tid.serverThemePartnerToggle)
-      await expect(toggle).toHaveAttribute("aria-expanded", "true")
+      const partnerToggle = canvas.getByTestId(tid.serverThemePartnerToggle)
+      await expect(seasonalToggle).toHaveAttribute("aria-expanded", "true")
+      await expect(partnerToggle).toHaveAttribute("aria-expanded", "true")
+      await expect(canvas.getByRole("radio", { name: /^Festive Lights$/i })).toBeVisible()
       await expect(canvas.getByRole("radio", { name: /^Tokyo AI Lab$/i })).toHaveAttribute(
         "aria-checked",
         "true",
@@ -638,9 +654,13 @@ export const PickerWithDbPartnerDark: Story = {
   render: () => <ServerThemePickerStory initialTheme="tokyo-ai-lab" serverName="Tokyo AI Lab" />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
+    const seasonalToggle = await canvas.findByTestId(tid.serverThemeSeasonalToggle)
+    await userEvent.click(seasonalToggle)
     await waitFor(async () => {
-      const toggle = canvas.getByTestId(tid.serverThemePartnerToggle)
-      await expect(toggle).toHaveAttribute("aria-expanded", "true")
+      const partnerToggle = canvas.getByTestId(tid.serverThemePartnerToggle)
+      await expect(seasonalToggle).toHaveAttribute("aria-expanded", "true")
+      await expect(partnerToggle).toHaveAttribute("aria-expanded", "true")
+      await expect(canvas.getByRole("radio", { name: /^Festive Lights$/i })).toBeVisible()
       await expect(canvas.getByRole("radio", { name: /^Tokyo AI Lab$/i })).toHaveAttribute(
         "aria-checked",
         "true",

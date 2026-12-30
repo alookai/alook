@@ -915,7 +915,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
 
     // Theme-independent BotTaskSpinner applies Tailwind spin + reduced-motion utilities outside .alook-tn
     const standalone = renderDom(
-      <div data-theme-pack="shipmas">
+      <div data-theme-pack="festive-lights">
         <BotTaskSpinner />
         <BotTaskSpinner dataSlot="parallel-task-spinner" label="Working" />
       </div>,

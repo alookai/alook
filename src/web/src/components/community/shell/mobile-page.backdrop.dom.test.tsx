@@ -8,7 +8,7 @@ import { MobilePage } from "./mobile-page"
 
 vi.mock("@/lib/theme/theme-scope", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/theme/theme-scope")>()),
-  useThemeScope: () => ({ packId: "shipmas", mode: "dark", source: "server" }),
+  useThemeScope: () => ({ packId: "festive-lights", mode: "dark", source: "server" }),
 }))
 
 vi.mock("@/lib/theme/pack-decorations", () => ({
@@ -16,7 +16,7 @@ vi.mock("@/lib/theme/pack-decorations", () => ({
     packId
       ? {
           mainBackdrop: ({ mode }: { mode: string }) => (
-            <div data-testid="mock-shipmas-backdrop" data-mode={mode} />
+            <div data-testid="mock-festive-lights-backdrop" data-mode={mode} />
           ),
         }
       : null
@@ -58,7 +58,7 @@ describe("MobilePage theme MainBackdrop placement", () => {
     const backdrop = container.querySelector('[data-slot="community-main-backdrop"]')
     expect(surface).not.toBeNull()
     expect(backdrop).not.toBeNull()
-    expect(container.querySelectorAll('[data-testid="mock-shipmas-backdrop"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[data-testid="mock-festive-lights-backdrop"]')).toHaveLength(1)
     // Paint order regression guard: backdrop must follow the channel surface sibling.
     expect(Boolean(surface!.compareDocumentPosition(backdrop!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
   })

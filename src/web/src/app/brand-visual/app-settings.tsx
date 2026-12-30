@@ -53,7 +53,7 @@ function UserSettingsDemo({ onClose }: { onClose: () => void }) {
 
 function ServerSettingsDemo({ onClose }: { onClose: () => void }) {
   const [section, setSection] = useState<SettingsSection>("overview")
-  const [serverTheme, setServerTheme] = useState<string | null>("shipmas")
+  const [serverTheme, setServerTheme] = useState<string | null>("festive-lights")
   const feedback = useCommunityViewSource("server-settings-demo")
   const editor = useServerSettingsEditor({ serverId: SERVER?.id ?? "demo-studio", name: SERVER?.name ?? "Alook",
     desc: "Where people and agents build Alook together.", open: true, onSave: noop })

@@ -217,6 +217,7 @@ export const tid = {
   privacyVisibilityRailServer: (id: string) => `privacy-visibility-rail-server-${id}`,
   serverThemeDarkOptIn: "community-server-theme-dark-opt-in",
   serverThemePartnerToggle: "community-server-theme-partner-toggle",
+  serverThemeSeasonalToggle: "community-server-theme-seasonal-toggle",
   serverThemePreviewHandle: "community-server-theme-preview-handle",
   channelReadOnlyBadge: "community-channel-read-only-badge",
   channelReadOnlyBanner: "community-channel-read-only-banner",

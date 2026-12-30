@@ -184,7 +184,7 @@ const PACK_CSS_PATHS: Readonly<Record<string, PackCssConfig>> = Object.fromEntri
         paths: [resolve(repoRoot, `src/web/src/components/brand/${pack.id}.module.css`)],
         themeSelector: ".theme",
         strictServerPack: true,
-        allowLegacyOverrides: pack.id === "shipmas",
+        allowLegacyOverrides: pack.id === "festive-lights",
       },
     ]
   }),

@@ -639,19 +639,19 @@ describe("useComposerHeightMotion", () => {
     const env = stubMotionEnvironment(false)
     const ro = stubResizeObserver()
     try {
-      const probe = renderProbe({ scopeKey: "shipmas-ch", morphKey: "0:0:0" })
+      const probe = renderProbe({ scopeKey: "festive-lights-ch", morphKey: "0:0:0" })
       const base = probe.base()
       const clip = probe.clip()
       const content = probe.content()
 
-      // Shipmas 2px top + 2px bottom border => borderY = 4px
+      // Festive Lights 2px top + 2px bottom border => borderY = 4px
       setBoxMetrics(base, 52, 48)
       setBoxMetrics(content, 48, 48, 600)
       ro.emit(content, 600, 48)
 
       setBoxMetrics(base, 128, 124)
       setBoxMetrics(content, 124, 124, 600)
-      probe.rerender({ scopeKey: "shipmas-ch", morphKey: "0:1:0" })
+      probe.rerender({ scopeKey: "festive-lights-ch", morphKey: "0:1:0" })
       expect(env.animate).toHaveBeenCalledTimes(1)
       expect(env.animate.mock.calls[0]?.[0]).toEqual([{ height: "52px" }, { height: "128px" }])
       expect(base.style.overflow).toBe("")
@@ -660,7 +660,7 @@ describe("useComposerHeightMotion", () => {
       // Mid-animation retarget when visual height is currently 90px (borderY = 4px)
       setBoxMetrics(base, 90, 86)
       setBoxMetrics(content, 48, 48, 600)
-      probe.rerender({ scopeKey: "shipmas-ch", morphKey: "0:0:0" })
+      probe.rerender({ scopeKey: "festive-lights-ch", morphKey: "0:0:0" })
       expect(env.cancel).toHaveBeenCalledTimes(1)
       expect(env.animate).toHaveBeenCalledTimes(2)
       expect(env.animate.mock.calls[1]).toEqual([
@@ -671,14 +671,14 @@ describe("useComposerHeightMotion", () => {
       // Retarget when current visual height already equals target height (< 2px delta) cancels without re-animating
       setBoxMetrics(base, 90, 86)
       setBoxMetrics(content, 86, 86, 600)
-      probe.rerender({ scopeKey: "shipmas-ch", morphKey: "1:0:0" })
+      probe.rerender({ scopeKey: "festive-lights-ch", morphKey: "1:0:0" })
       expect(env.cancel).toHaveBeenCalledTimes(2)
       expect(env.animate).toHaveBeenCalledTimes(2)
 
       // Width resize via ResizeObserver cancels active animation without animating
       setBoxMetrics(base, 128, 124)
       setBoxMetrics(content, 124, 124, 600)
-      probe.rerender({ scopeKey: "shipmas-ch", morphKey: "1:1:0" })
+      probe.rerender({ scopeKey: "festive-lights-ch", morphKey: "1:1:0" })
       expect(env.animate).toHaveBeenCalledTimes(3)
       ro.emit(content, 480, 140)
       expect(env.cancel).toHaveBeenCalledTimes(3)
@@ -689,13 +689,13 @@ describe("useComposerHeightMotion", () => {
       // Width change coinciding with morphKey change snaps without animating
       setBoxMetrics(base, 92, 88)
       setBoxMetrics(content, 88, 88, 360)
-      probe.rerender({ scopeKey: "shipmas-ch", morphKey: "0:0:0" })
+      probe.rerender({ scopeKey: "festive-lights-ch", morphKey: "0:0:0" })
       expect(env.animate).toHaveBeenCalledTimes(3)
       expect(probe.slot().style.minHeight).toBe("92px")
 
       // Zero-size content on morphKey change clears baseline without animating
       setBoxMetrics(content, 0, 0, 0)
-      probe.rerender({ scopeKey: "shipmas-ch", morphKey: "1:0:0" })
+      probe.rerender({ scopeKey: "festive-lights-ch", morphKey: "1:0:0" })
       expect(env.animate).toHaveBeenCalledTimes(3)
       expect(probe.slot().style.minHeight).toBe("")
 

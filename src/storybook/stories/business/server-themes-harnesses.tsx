@@ -241,6 +241,7 @@ export function SplitScreenStory({
   const shellDomProps = useMemo(() => getThemeScopeDomProps(shellScope), [shellScope])
   const serverDomProps = useMemo(() => getThemeScopeDomProps(serverScope), [serverScope])
   const SidebarBackdrop = getLoadedThemePackDecorations(packId)?.sidebarBackdrop
+  const SidebarFooter = getLoadedThemePackDecorations(packId)?.sidebarFooter
   const shellCls = [
     shellDomProps.className,
     "relative flex h-screen w-screen overflow-hidden bg-app-frame text-foreground",
@@ -269,7 +270,10 @@ export function SplitScreenStory({
               >
                 {SidebarBackdrop && <SidebarBackdrop mode={mode} />}
                 <div className="relative z-1 flex min-h-0 flex-1 flex-col pb-16">
-                  <StorySidebarTree scopeKey={`split:${packId}`} categories={categories} serverName={serverName} />
+                  <div className="flex min-h-0 flex-1 flex-col">
+                    <StorySidebarTree scopeKey={`split:${packId}`} categories={categories} serverName={serverName} />
+                  </div>
+                  {SidebarFooter && <SidebarFooter mode={mode} />}
                 </div>
               </aside>
               <section
@@ -304,7 +308,7 @@ export function SplitScreenStory({
   )
 }
 
-export async function assertPerPaneShipmasSplit(canvasElement: HTMLElement) {
+export async function assertPerPaneFestiveLightsSplit(canvasElement: HTMLElement) {
   await waitFor(async () => {
     const primaryPane = canvasElement.querySelector<HTMLElement>('[data-slot="split-primary-pane"]')
     const secondaryPane = canvasElement.querySelector<HTMLElement>('[data-slot="split-secondary-pane"]')

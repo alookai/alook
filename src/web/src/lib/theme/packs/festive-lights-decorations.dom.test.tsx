@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { describe, expect, it } from "vitest"
-import { render } from "@/test/react-dom-harness"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { act, fireEvent, render } from "@/test/react-dom-harness"
+import { emitThemeInteraction } from "../pack-registry-runtime"
 import { THEME_PACKS } from "../registry"
 import { ensureThemePackLoaded } from "../theme-styles"
 import {
@@ -15,40 +16,98 @@ import {
   AiBuildersSidebarBackdrop,
 } from "./ai-builders-decorations"
 import {
+  FestiveLightsInviteBackdrop,
+  FestiveLightsMainBackdrop,
+  FestiveLightsSidebarBackdrop,
+  FestiveLightsSidebarControls,
+} from "./festive-lights-decorations"
+import {
   SfBuildNightConversationBackdrop,
   SfBuildNightInviteBackdrop,
   SfBuildNightSidebarBackdrop,
 } from "./sf-build-night-decorations"
-import {
-  ShipmasInviteBackdrop,
-  ShipmasMainBackdrop,
-  ShipmasSidebarBackdrop,
-} from "./shipmas-decorations"
 
 const BRAND_DIR = resolve(import.meta.dirname, "../../../components/brand")
 
-describe("shipmas-decorations", () => {
-  it("memoizes ShipmasSidebarBackdrop and ShipmasMainBackdrop so unchanged parent renders preserve SVG nodes", () => {
+describe("festive-lights-decorations", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("memoizes sidebar and main backdrops so unchanged parent renders preserve SVG nodes", () => {
     function Host({ tick }: { tick: number }) {
       return (
         <div data-tick={tick}>
-          <ShipmasSidebarBackdrop />
-          <ShipmasMainBackdrop />
+          <FestiveLightsSidebarBackdrop />
+          <FestiveLightsMainBackdrop />
         </div>
       )
     }
 
     const view = render(<Host tick={0} />)
-    const initialSidebarSvg = view.container.querySelector('[data-theme-decoration="shipmas-sidebar"] svg')
-    const initialMainSvg = view.container.querySelector('[data-theme-decoration="shipmas-main"] svg')
+    const initialSidebarSvg = view.container.querySelector('[data-theme-decoration="festive-lights-sidebar"] svg')
+    const initialMainSvg = view.container.querySelector('[data-theme-decoration="festive-lights-main"] svg')
     expect(initialSidebarSvg).not.toBeNull()
     expect(initialMainSvg).not.toBeNull()
 
     view.rerender(<Host tick={1} />)
-    expect(view.container.querySelector('[data-theme-decoration="shipmas-sidebar"] svg')).toBe(initialSidebarSvg)
-    expect(view.container.querySelector('[data-theme-decoration="shipmas-main"] svg')).toBe(initialMainSvg)
-    expect(typeof ShipmasSidebarBackdrop).toBe("object")
-    expect(typeof ShipmasMainBackdrop).toBe("object")
+    expect(
+      view.container.querySelector('[data-theme-decoration="festive-lights-sidebar"] svg'),
+    ).toBe(initialSidebarSvg)
+    expect(
+      view.container.querySelector('[data-theme-decoration="festive-lights-main"] svg'),
+    ).toBe(initialMainSvg)
+    expect(typeof FestiveLightsSidebarBackdrop).toBe("object")
+    expect(typeof FestiveLightsMainBackdrop).toBe("object")
+
+    view.unmount()
+  })
+
+  it("cycles light modes and triggers snow bursts via controls and generic festive messages", () => {
+    vi.useFakeTimers()
+    const view = render(
+      <div>
+        <FestiveLightsSidebarBackdrop />
+        <FestiveLightsSidebarControls />
+        <FestiveLightsMainBackdrop />
+      </div>,
+    )
+
+    const lightsBtn = view.container.querySelector<HTMLButtonElement>('button[aria-label="Fairy lights"]')!
+    const snowBtn = view.container.querySelector<HTMLButtonElement>('button[aria-label="Winter snow"]')!
+    expect(lightsBtn.getAttribute("data-light-mode")).toBe("twinkle")
+
+    // Cycle twinkle -> chase -> steady -> twinkle
+    fireEvent.click(lightsBtn)
+    expect(lightsBtn.getAttribute("data-light-mode")).toBe("chase")
+    fireEvent.click(lightsBtn)
+    expect(lightsBtn.getAttribute("data-light-mode")).toBe("steady")
+    fireEvent.click(lightsBtn)
+    expect(lightsBtn.getAttribute("data-light-mode")).toBe("twinkle")
+
+    // Trigger snow via control button and re-trigger while active to reset timer
+    expect(view.container.querySelector('[data-slot="festive-lights-snow-burst"]')).toBeNull()
+    fireEvent.click(snowBtn)
+    expect(view.container.querySelector('[data-slot="festive-lights-snow-burst"]')).not.toBeNull()
+    fireEvent.click(snowBtn)
+    act(() => {
+      vi.advanceTimersByTime(4700)
+    })
+    expect(view.container.querySelector('[data-slot="festive-lights-snow-burst"]')).toBeNull()
+
+    // Generic festive keywords trigger snowfall; legacy non-festive slug does not
+    act(() => {
+      emitThemeInteraction({ type: "message_sent", text: "shipmas release notes" })
+    })
+    expect(view.container.querySelector('[data-slot="festive-lights-snow-burst"]')).toBeNull()
+    act(() => {
+      emitThemeInteraction({ type: "message_sent", text: "Happy holidays everyone!" })
+    })
+    expect(view.container.querySelector('[data-slot="festive-lights-snow-burst"]')).not.toBeNull()
+    act(() => {
+      vi.advanceTimersByTime(4700)
+    })
+    expect(view.container.querySelector('[data-slot="festive-lights-snow-burst"]')).toBeNull()
 
     view.unmount()
   })
@@ -93,7 +152,7 @@ describe("shipmas-decorations", () => {
     }
 
     expect(checkedPackIds).toEqual(
-      expect.arrayContaining(["shipmas", "ai-builders", "ai-agents-berlin", "sf-build-night"]),
+      expect.arrayContaining(["festive-lights", "ai-builders", "ai-agents-berlin", "sf-build-night"]),
     )
 
     for (const cssFile of brandModuleCssFiles) {
@@ -115,7 +174,10 @@ describe("shipmas-decorations", () => {
           )!
           const computed = getComputedStyle(el)
           expect(computed.contain, `${cssFile} (${decorationName}) must set contain: strict`).toBe("strict")
-          expect(computed.transform, `${cssFile} (${decorationName}) must set transform: translateZ(0)`).toBe("translateZ(0)")
+          expect(
+            computed.transform,
+            `${cssFile} (${decorationName}) must set transform: translateZ(0)`,
+          ).toBe("translateZ(0)")
         } finally {
           view.unmount()
           styleEl.remove()
@@ -124,14 +186,14 @@ describe("shipmas-decorations", () => {
     }
   })
 
-  it("generates unique SVG defs IDs when two ShipmasMainBackdrop panes mount simultaneously", () => {
+  it("generates unique SVG defs IDs when two FestiveLightsMainBackdrop panes mount simultaneously", () => {
     const view = render(
       <div>
         <div data-pane="primary">
-          <ShipmasMainBackdrop />
+          <FestiveLightsMainBackdrop />
         </div>
         <div data-pane="secondary">
-          <ShipmasMainBackdrop />
+          <FestiveLightsMainBackdrop />
         </div>
       </div>,
     )
@@ -156,13 +218,13 @@ describe("shipmas-decorations", () => {
     view.unmount()
   })
 
-  it("generates unique SVG defs IDs across dual sidebar and invite Shipmas backdrops", () => {
+  it("generates unique SVG defs IDs across dual sidebar and invite Festive Lights backdrops", () => {
     const view = render(
       <div>
-        <ShipmasSidebarBackdrop />
-        <ShipmasSidebarBackdrop />
-        <ShipmasInviteBackdrop />
-        <ShipmasInviteBackdrop />
+        <FestiveLightsSidebarBackdrop />
+        <FestiveLightsSidebarBackdrop />
+        <FestiveLightsInviteBackdrop />
+        <FestiveLightsInviteBackdrop />
       </div>,
     )
 

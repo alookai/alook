@@ -197,7 +197,7 @@ describe("M2-A personal appearance, zero-FOUC bootstrap, and global server-theme
 
     const personalOnlyScope = resolveServerThemeScope({
       serverId: "srv-1",
-      serverThemeRaw: "shipmas",
+      serverThemeRaw: "festive-lights",
       serverPolicy: "personal-only",
       shellPackId: "technostalgia",
       shellMode: "light",
@@ -213,7 +213,7 @@ describe("M2-A personal appearance, zero-FOUC bootstrap, and global server-theme
 
     const accentOnlyDarkScope = resolveServerThemeScope({
       serverId: "srv-1",
-      serverThemeRaw: "shipmas",
+      serverThemeRaw: "festive-lights",
       serverPolicy: "accent-only",
       shellPackId: "technostalgia",
       shellMode: "dark",
@@ -225,7 +225,7 @@ describe("M2-A personal appearance, zero-FOUC bootstrap, and global server-theme
     expect(accentOnlyDarkScope.mode).toBe("dark")
     expect(accentOnlyDarkScope.stylePack).toBe("clean-warm")
     expect(accentOnlyDarkScope.degradedToAccentOnly).toBe(true)
-    expect(accentOnlyDarkScope.sourcePackId).toBe("shipmas")
+    expect(accentOnlyDarkScope.sourcePackId).toBe("festive-lights")
     expect(accentOnlyDarkScope.inlineStyle?.["--primary"]).toBeTruthy()
     expect(accentOnlyDarkScope.inlineStyle?.["--background"]).toBe(
       compilePersonalPresetInlineStyle("amber", "dark", "clean-warm")?.["--background"],
@@ -283,7 +283,7 @@ describe("M2-A personal appearance, zero-FOUC bootstrap, and global server-theme
 
     const observed: { current: ReturnType<typeof useServerThemeScope> } = { current: null }
     function ServerScopeProbe() {
-      observed.current = useServerThemeScope("srv-runtime-follow", "shipmas")
+      observed.current = useServerThemeScope("srv-runtime-follow", "festive-lights")
       return null
     }
 
@@ -293,7 +293,7 @@ describe("M2-A personal appearance, zero-FOUC bootstrap, and global server-theme
       </ThemePackProvider>,
     )
     expect(readPersonalAppearance().serverPolicy).toBe("personal-only")
-    expect(observed.current?.packId).toBe("shipmas")
+    expect(observed.current?.packId).toBe("festive-lights")
     expect(observed.current?.degradedToAccentOnly).toBe(false)
 
     // Per-server opt-out still overrides to personal theme cleanly.

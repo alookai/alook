@@ -7026,6 +7026,7 @@
       "source": "src/web/src/components/community/settings/server-settings-theme.tsx",
       "application": "Web",
       "candidates": [
+        "CollapsibleThemePackSection",
         "GeneralThemePaletteCard",
         "ServerSettingsAdminTheme",
         "ServerSettingsPersonalAppearance",
@@ -13897,15 +13898,15 @@
       "source": "src/storybook/stories/business/conversation-headers.stories.tsx"
     },
     {
-      "id": "web-business-conversation-headers--shipmas-badges",
+      "id": "web-business-conversation-headers--festive-lights-badges",
       "title": "Web/Business/Conversation Headers",
-      "name": "Shipmas Badges",
+      "name": "Festive Lights Badges",
       "source": "src/storybook/stories/business/conversation-headers.stories.tsx"
     },
     {
-      "id": "web-business-conversation-headers--shipmas-surface-contract",
+      "id": "web-business-conversation-headers--festive-lights-surface-contract",
       "title": "Web/Business/Conversation Headers",
-      "name": "Shipmas Surface Contract",
+      "name": "Festive Lights Surface Contract",
       "source": "src/storybook/stories/business/conversation-headers.stories.tsx"
     },
     {
@@ -14251,9 +14252,9 @@
       "source": "src/storybook/stories/business/forward-message.stories.tsx"
     },
     {
-      "id": "web-business-forward-message--shipmas-darker-sidebar",
+      "id": "web-business-forward-message--festive-lights-darker-sidebar",
       "title": "Web/Business/Forward Message",
-      "name": "Shipmas Darker Sidebar",
+      "name": "Festive Lights Darker Sidebar",
       "source": "src/storybook/stories/business/forward-message.stories.tsx"
     },
     {
@@ -15085,9 +15086,9 @@
       "source": "src/storybook/stories/business/navigation.stories.tsx"
     },
     {
-      "id": "web-business-navigation--rail-seam-shipmas",
+      "id": "web-business-navigation--rail-seam-festive-lights",
       "title": "Web/Business/Navigation",
-      "name": "Rail Seam Shipmas",
+      "name": "Rail Seam Festive Lights",
       "source": "src/storybook/stories/business/navigation.stories.tsx"
     },
     {
@@ -15217,9 +15218,9 @@
       "source": "src/storybook/stories/business/personal-thread-pins.stories.tsx"
     },
     {
-      "id": "web-business-personal-thread-pins--shipmas-dark",
+      "id": "web-business-personal-thread-pins--festive-lights-dark",
       "title": "Web/Business/Personal thread pins",
-      "name": "Shipmas Dark",
+      "name": "Festive Lights Dark",
       "source": "src/storybook/stories/business/personal-thread-pins.stories.tsx"
     },
     {
@@ -15649,21 +15650,21 @@
       "source": "src/storybook/stories/business/server-themes.stories.tsx"
     },
     {
-      "id": "web-business-server-themes--shipmas-split-screen-light",
+      "id": "web-business-server-themes--festive-lights-split-screen-light",
       "title": "Web/Business/Server Themes",
-      "name": "Shipmas Split Screen Light",
+      "name": "Festive Lights Split Screen Light",
       "source": "src/storybook/stories/business/server-themes.stories.tsx"
     },
     {
-      "id": "web-business-server-themes--shipmas-split-screen-dark",
+      "id": "web-business-server-themes--festive-lights-split-screen-dark",
       "title": "Web/Business/Server Themes",
-      "name": "Shipmas Split Screen Dark",
+      "name": "Festive Lights Split Screen Dark",
       "source": "src/storybook/stories/business/server-themes.stories.tsx"
     },
     {
-      "id": "web-business-server-themes--shipmas-split-narrow-light",
+      "id": "web-business-server-themes--festive-lights-split-narrow-light",
       "title": "Web/Business/Server Themes",
-      "name": "Shipmas Split Narrow Light",
+      "name": "Festive Lights Split Narrow Light",
       "source": "src/storybook/stories/business/server-themes.stories.tsx"
     },
     {
@@ -16579,9 +16580,9 @@
       "source": "src/storybook/stories/foundations/skeleton.stories.tsx"
     },
     {
-      "id": "web-foundations-skeleton--shipmas-theme",
+      "id": "web-foundations-skeleton--festive-lights-theme",
       "title": "Web/Foundations/Skeleton",
-      "name": "Shipmas Theme",
+      "name": "Festive Lights Theme",
       "source": "src/storybook/stories/foundations/skeleton.stories.tsx"
     },
     {

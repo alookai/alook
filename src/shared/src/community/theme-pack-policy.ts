@@ -15,7 +15,7 @@ export const BASE_SERVER_THEME_PACK_IDS = [
   "terracotta",
 ] as const
 
-export const SEASONAL_SERVER_THEME_PACK_IDS = ["shipmas"] as const
+export const SEASONAL_SERVER_THEME_PACK_IDS = ["festive-lights"] as const
 
 const BASE_PACK_SET: ReadonlySet<string> = new Set(BASE_SERVER_THEME_PACK_IDS)
 const SEASONAL_PACK_SET: ReadonlySet<string> = new Set(SEASONAL_SERVER_THEME_PACK_IDS)

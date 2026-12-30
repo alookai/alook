@@ -41,14 +41,14 @@ describe("readComputedEmbedTheme", () => {
   it("reads themeId and tokens from the nearest scoped theme ancestor before documentElement", () => {
     document.documentElement.setAttribute(THEME_PACK_ATTR, "technostalgia")
     const serverSurface = document.createElement("div")
-    serverSurface.setAttribute(THEME_PACK_ATTR, "shipmas")
+    serverSurface.setAttribute(THEME_PACK_ATTR, "festive-lights")
     serverSurface.style.setProperty("--background", "#0f0d09")
     const frameHost = document.createElement("div")
     serverSurface.appendChild(frameHost)
     document.body.appendChild(serverSurface)
     try {
       const embed = readComputedEmbedTheme(frameHost, true, ["background"])
-      expect(embed.themeId).toBe("shipmas")
+      expect(embed.themeId).toBe("festive-lights")
       expect(embed.variables["--background"]).toBe("#0f0d09")
     } finally {
       serverSurface.remove()

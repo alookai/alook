@@ -290,7 +290,7 @@ export const ServerSettingsThemePicker: Story = {
       const aiOption = canvasElement.querySelector<HTMLElement>('[data-theme-pack-option="ai-builders"]')
       await expect(aiOption).not.toBeNull()
       await expect(aiOption?.getAttribute("aria-checked")).toBe("true")
-      await expect(canvasElement.querySelector('[data-theme-pack-option="shipmas"]')).not.toBeNull()
+      await expect(canvasElement.querySelector('[data-theme-pack-option="ai-agents-berlin"]')).not.toBeNull()
       await expect(canvasElement.querySelector('[data-theme-pack-option="technostalgia"]')).not.toBeNull()
     })
   },

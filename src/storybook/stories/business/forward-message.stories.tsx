@@ -2,7 +2,7 @@ import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { expect, userEvent, waitFor, within } from "storybook/test"
 import type { ForwardedMessageEmbed } from "@alook/shared"
-import shipmas from "@/components/brand/shipmas.module.css"
+import festiveLights from "@/components/brand/festive-lights.module.css"
 import technostalgia from "@/components/brand/technostalgia-community"
 import { Button } from "@/components/ui/button"
 import { DmFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
@@ -22,7 +22,7 @@ import { sortDmsByActivity } from "@/lib/community/channels/dm-order"
 import type { Attachment, RenderMsg } from "@/lib/community/models/message"
 import type { Category } from "@/lib/community/models/navigation"
 import type { DM } from "@/lib/community/models/people"
-import { ShipmasSidebarBackdrop, ShipmasSidebarControls } from "@/lib/theme/packs/shipmas-decorations"
+import { FestiveLightsSidebarBackdrop, FestiveLightsSidebarControls } from "@/lib/theme/packs/festive-lights-decorations"
 import { AccountFixtures } from "../../preview/business-fixtures"
 
 const SAMPLE_MESSAGES: RenderMsg[] = [
@@ -355,7 +355,7 @@ const PINNED_SIDEBAR_INITIAL: DM[] = [
   },
 ]
 
-const SHIPMAS_CATEGORIES: Category[] = [
+const FESTIVE_LIGHTS_CATEGORIES: Category[] = [
   {
     id: "cat-public",
     name: "Public",
@@ -467,18 +467,18 @@ function PinnedDmSidebarShowcase() {
   )
 }
 
-function ShipmasSidebarShowcase() {
+function FestiveLightsSidebarShowcase() {
   const [activeChannel, setActiveChannel] = useState("ch-general")
-  const tree = useChannelTree(SHIPMAS_CATEGORIES)
+  const tree = useChannelTree(FESTIVE_LIGHTS_CATEGORIES)
   return (
     <AccountFixtures>
       <div
-        data-alook-theme="shipmas"
+        data-alook-theme="festive-lights"
         data-theme-mode="dark"
-        className={`${shipmas.theme} flex h-155 w-full max-w-xs flex-col overflow-hidden rounded-xl border border-border bg-sidebar text-sidebar-foreground shadow-md`}
+        className={`${festiveLights.theme} flex h-155 w-full max-w-xs flex-col overflow-hidden rounded-xl border border-border bg-sidebar text-sidebar-foreground shadow-md`}
       >
         <div className="relative flex min-h-0 flex-1 flex-col">
-          <ShipmasSidebarBackdrop />
+          <FestiveLightsSidebarBackdrop />
           <div className="relative z-1 flex min-h-0 flex-1 flex-col">
             <ChannelSidebar
               tree={tree}
@@ -486,7 +486,7 @@ function ShipmasSidebarShowcase() {
               activeChannel={activeChannel}
               setActiveChannel={setActiveChannel}
             />
-            <ShipmasSidebarControls />
+            <FestiveLightsSidebarControls />
           </div>
         </div>
       </div>
@@ -864,10 +864,10 @@ function wcagContrastRatio(a: string, b: string): number {
   return (lighter + 0.05) / (darker + 0.05)
 }
 
-export const ShipmasDarkerSidebar: Story = {
+export const FestiveLightsDarkerSidebar: Story = {
   parameters: { isolatedThemeSurface: true },
   globals: { theme: "dark" },
-  render: () => <ShipmasSidebarShowcase />,
+  render: () => <FestiveLightsSidebarShowcase />,
   play: async ({ canvasElement }) => {
     await waitFor(async () => {
       await expect(document.documentElement.getAttribute("data-tn-mode")).toBe("dark")

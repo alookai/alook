@@ -43,8 +43,8 @@ function loadBuiltinThemePackModule(
       return import("./packs/nordic")
     case "terracotta":
       return import("./packs/terracotta")
-    case "shipmas":
-      return import("./packs/shipmas")
+    case "festive-lights":
+      return import("./packs/festive-lights")
     case "ai-builders":
       return import("./packs/ai-builders")
     case "ai-agents-berlin":

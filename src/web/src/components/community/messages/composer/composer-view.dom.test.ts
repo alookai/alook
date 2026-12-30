@@ -1359,7 +1359,7 @@ describe("ComposerView", () => {
     expect(clipWrapper).toHaveClass("rounded-(--community-composer-top-radius)")
     expect(composerContent.contains(replyBar)).toBe(true)
     expect(composerContent.contains(view.getByTestId(tid.composerInput))).toBe(true)
-    // Primary bottom controls stay direct children of community-composer-base (Shipmas `>` selector contract)
+    // Primary bottom controls stay direct children of community-composer-base (Festive Lights `>` selector contract)
     expect(view.getByTestId(tid.composerAttach).parentElement).toBe(composerBase)
     expect(view.getByTestId(tid.composerMemesTrigger).parentElement).toBe(composerBase)
     expect(view.getByTestId(tid.composerSend).parentElement).toBe(composerBase)

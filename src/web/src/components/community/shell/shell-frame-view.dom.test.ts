@@ -1334,12 +1334,12 @@ describe("ShellFrameView", () => {
           { id: "s1", name: "Alpha", initial: "A", active: false, unread: false, mentions: 0, theme: null },
           {
             id: "s2",
-            name: "Shipmas HQ",
+            name: "Festive Studio",
             initial: "S",
             active: false,
             unread: false,
             mentions: 0,
-            theme: JSON.stringify({ v: 1, pack: "shipmas", mode: "dark" }),
+            theme: JSON.stringify({ v: 1, pack: "festive-lights", mode: "dark" }),
           },
         ],
       },
@@ -1350,7 +1350,7 @@ describe("ShellFrameView", () => {
       createElement("main-content"),
     ))
     expect(preloadSpy).toHaveBeenCalledTimes(1)
-    expect(preloadSpy).toHaveBeenCalledWith("shipmas")
+    expect(preloadSpy).toHaveBeenCalledWith("festive-lights")
 
     preloadSpy.mockRestore()
     view.unmount()

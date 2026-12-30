@@ -1,5 +1,5 @@
-/* ── Shipmas Server Theme Pack ───────────────────────────────────────────
-   Dual-mode festive pack inspired by merryshipmas.com:
+/* ── Festive Lights Server Theme Pack ───────────────────────────────────────────
+   Dual-mode festive pack inspired by merryfestive-lights.com:
    - Light (base `.theme`): warm vintage cream paper (#fbf4e6), deep espresso
      ink (#1c140e), seafoam pine accents (#0f6e5c), butter-ivory stickers with
      vermilion offset shadows, and jewel-toned daylight fairy lights.
@@ -10,7 +10,7 @@
 .theme {
   color-scheme: light;
 
-  /* ── Surface & Chrome Tokens (Light — Warm Daylight Merry Shipmas) ── */
+  /* ── Surface & Chrome Tokens (Light — Warm Daylight Merry Festive Lights) ── */
   --background: #fbf4e6;
   --app-bg: #fbf4e6;
   --app-frame: #efe2c8;
@@ -91,63 +91,63 @@
 
   /* ── Typography & Palette Accents (Light) ── */
   --font-heading: var(--font-dm-sans), system-ui, sans-serif;
-  --shipmas-ink: #1c140e;
-  --shipmas-cream: #fff6dc;
-  --shipmas-heading: #1c140e;
-  --shipmas-heading-shadow: rgba(217, 59, 31, 0.24);
-  --shipmas-gold: #eab034;
-  --shipmas-gold-ink: #965704;
-  --shipmas-teal: #0f6e5c;
-  --shipmas-vermilion: #d93b1f;
-  --shipmas-crimson: #b82914;
-  --shipmas-on-vermilion: #fffaf0;
-  --shipmas-composer-icon-fg: #fffaf0;
-  --shipmas-cord: #4a3b2c;
-  --shipmas-bulb-amber: #e59a10;
-  --shipmas-bulb-red: #d93829;
-  --shipmas-bulb-teal: #118a78;
-  --shipmas-bulb-warm: #f5b82e;
-  --shipmas-bulb-pine: #1e824c;
-  --shipmas-bulb-cap-stroke: #1c140e;
-  --shipmas-bulb-sheen: #fffdf7;
-  --shipmas-ray-color: #c98b24;
-  --shipmas-snow-color: #8c7258;
-  --shipmas-surface-well: #fff9ec;
-  --shipmas-surface-elevated: #fffaf0;
-  --shipmas-surface-frame: #f2e6cf;
-  --shipmas-surface-tab-track: #efe2c8;
-  --shipmas-surface-thread-active: #f7e6c4;
-  --shipmas-surface-quote: #f5ebda;
-  --shipmas-surface-reaction: #fff8ea;
-  --shipmas-surface-invite-card: rgba(255, 250, 240, 0.94);
-  --shipmas-surface-easter: rgba(255, 250, 240, 0.92);
-  --shipmas-easter-fg: rgba(28, 20, 14, 0.8);
-  --shipmas-easter-chase-border: rgba(184, 122, 16, 0.62);
-  --shipmas-shadow-hard: rgba(28, 20, 14, 0.2);
-  --shipmas-border-strong: rgba(28, 20, 14, 0.34);
-  --shipmas-border-medium: rgba(28, 20, 14, 0.24);
-  --shipmas-border-soft: rgba(28, 20, 14, 0.16);
-  --shipmas-selection-bg: rgba(234, 176, 52, 0.32);
-  --shipmas-scrollbar: rgba(28, 20, 14, 0.18);
-  --shipmas-scrollbar-hover: rgba(28, 20, 14, 0.32);
-  --shipmas-send-disabled-fg: rgba(28, 20, 14, 0.44);
-  --shipmas-send-disabled-bg: rgba(28, 20, 14, 0.06);
-  --shipmas-send-disabled-border: rgba(28, 20, 14, 0.2);
-  --shipmas-mention-bg: rgba(15, 110, 92, 0.12);
-  --shipmas-mention-border: rgba(15, 110, 92, 0.32);
-  --shipmas-mention-everyone-bg: rgba(234, 176, 52, 0.22);
-  --shipmas-mention-everyone-border: rgba(150, 87, 4, 0.38);
-  --shipmas-canvas-glow: rgba(234, 176, 52, 0.11);
-  --shipmas-canvas-glow-mid: rgba(234, 176, 52, 0.03);
-  --shipmas-canvas-dot: rgba(28, 20, 14, 0.045);
-  --shipmas-header-border: rgba(184, 122, 16, 0.28);
-  --shipmas-header-wash: rgba(234, 176, 52, 0.08);
-  --shipmas-divider-dash: rgba(184, 122, 16, 0.34);
-  --shipmas-divider-border: rgba(184, 122, 16, 0.55);
+  --festive-lights-ink: #1c140e;
+  --festive-lights-cream: #fff6dc;
+  --festive-lights-heading: #1c140e;
+  --festive-lights-heading-shadow: rgba(217, 59, 31, 0.24);
+  --festive-lights-gold: #eab034;
+  --festive-lights-gold-ink: #965704;
+  --festive-lights-teal: #0f6e5c;
+  --festive-lights-vermilion: #d93b1f;
+  --festive-lights-crimson: #b82914;
+  --festive-lights-on-vermilion: #fffaf0;
+  --festive-lights-composer-icon-fg: #fffaf0;
+  --festive-lights-cord: #4a3b2c;
+  --festive-lights-bulb-amber: #e59a10;
+  --festive-lights-bulb-red: #d93829;
+  --festive-lights-bulb-teal: #118a78;
+  --festive-lights-bulb-warm: #f5b82e;
+  --festive-lights-bulb-pine: #1e824c;
+  --festive-lights-bulb-cap-stroke: #1c140e;
+  --festive-lights-bulb-sheen: #fffdf7;
+  --festive-lights-ray-color: #c98b24;
+  --festive-lights-snow-color: #8c7258;
+  --festive-lights-surface-well: #fff9ec;
+  --festive-lights-surface-elevated: #fffaf0;
+  --festive-lights-surface-frame: #f2e6cf;
+  --festive-lights-surface-tab-track: #efe2c8;
+  --festive-lights-surface-thread-active: #f7e6c4;
+  --festive-lights-surface-quote: #f5ebda;
+  --festive-lights-surface-reaction: #fff8ea;
+  --festive-lights-surface-invite-card: rgba(255, 250, 240, 0.94);
+  --festive-lights-surface-easter: rgba(255, 250, 240, 0.92);
+  --festive-lights-easter-fg: rgba(28, 20, 14, 0.8);
+  --festive-lights-easter-chase-border: rgba(184, 122, 16, 0.62);
+  --festive-lights-shadow-hard: rgba(28, 20, 14, 0.2);
+  --festive-lights-border-strong: rgba(28, 20, 14, 0.34);
+  --festive-lights-border-medium: rgba(28, 20, 14, 0.24);
+  --festive-lights-border-soft: rgba(28, 20, 14, 0.16);
+  --festive-lights-selection-bg: rgba(234, 176, 52, 0.32);
+  --festive-lights-scrollbar: rgba(28, 20, 14, 0.18);
+  --festive-lights-scrollbar-hover: rgba(28, 20, 14, 0.32);
+  --festive-lights-send-disabled-fg: rgba(28, 20, 14, 0.44);
+  --festive-lights-send-disabled-bg: rgba(28, 20, 14, 0.06);
+  --festive-lights-send-disabled-border: rgba(28, 20, 14, 0.2);
+  --festive-lights-mention-bg: rgba(15, 110, 92, 0.12);
+  --festive-lights-mention-border: rgba(15, 110, 92, 0.32);
+  --festive-lights-mention-everyone-bg: rgba(234, 176, 52, 0.22);
+  --festive-lights-mention-everyone-border: rgba(150, 87, 4, 0.38);
+  --festive-lights-canvas-glow: rgba(234, 176, 52, 0.11);
+  --festive-lights-canvas-glow-mid: rgba(234, 176, 52, 0.03);
+  --festive-lights-canvas-dot: rgba(28, 20, 14, 0.045);
+  --festive-lights-header-border: rgba(184, 122, 16, 0.28);
+  --festive-lights-header-wash: rgba(234, 176, 52, 0.08);
+  --festive-lights-divider-dash: rgba(184, 122, 16, 0.34);
+  --festive-lights-divider-border: rgba(184, 122, 16, 0.55);
 
   background-color: var(--background);
   color: var(--foreground);
-  caret-color: var(--shipmas-gold-ink);
+  caret-color: var(--festive-lights-gold-ink);
 }
 
 .theme[data-theme-mode="dark"] {
@@ -228,70 +228,70 @@
   --forum-tag-bg-c: 0.03;
 
   /* ── Typography & Palette Accents (Dark) ── */
-  --shipmas-ink: #120d09;
-  --shipmas-cream: #f6e7c8;
-  --shipmas-heading: #f6e7c8;
-  --shipmas-heading-shadow: #c73518;
-  --shipmas-gold: #f2b84b;
-  --shipmas-gold-ink: #f2b84b;
-  --shipmas-teal: #6fc2b0;
-  --shipmas-vermilion: #ff5433;
-  --shipmas-crimson: #c73518;
-  --shipmas-on-vermilion: #f6e7c8;
-  --shipmas-composer-icon-fg: #120d09;
-  --shipmas-cord: #3a3026;
-  --shipmas-bulb-amber: #f6c453;
-  --shipmas-bulb-red: #e84d3d;
-  --shipmas-bulb-teal: #5bc7c0;
-  --shipmas-bulb-warm: #fff0c2;
-  --shipmas-bulb-pine: #73c99b;
-  --shipmas-bulb-cap-stroke: #f6e7c8;
-  --shipmas-bulb-sheen: #f6e7c8;
-  --shipmas-ray-color: #f6e7c8;
-  --shipmas-snow-color: #f6e7c8;
-  --shipmas-surface-well: #16110c;
-  --shipmas-surface-elevated: #1c1610;
-  --shipmas-surface-frame: #15110c;
-  --shipmas-surface-tab-track: #14100b;
-  --shipmas-surface-thread-active: #241c13;
-  --shipmas-surface-quote: #17120d;
-  --shipmas-surface-reaction: #1d1711;
-  --shipmas-surface-invite-card: rgba(21, 17, 12, 0.92);
-  --shipmas-surface-easter: rgba(26, 21, 16, 0.88);
-  --shipmas-easter-fg: rgba(246, 231, 200, 0.82);
-  --shipmas-easter-chase-border: rgba(242, 184, 75, 0.55);
-  --shipmas-shadow-hard: #050403;
-  --shipmas-border-strong: rgba(246, 231, 200, 0.34);
-  --shipmas-border-medium: rgba(246, 231, 200, 0.24);
-  --shipmas-border-soft: rgba(246, 231, 200, 0.16);
-  --shipmas-selection-bg: rgba(242, 184, 75, 0.3);
-  --shipmas-scrollbar: rgba(246, 231, 200, 0.16);
-  --shipmas-scrollbar-hover: rgba(246, 231, 200, 0.28);
-  --shipmas-send-disabled-fg: rgba(246, 231, 200, 0.52);
-  --shipmas-send-disabled-bg: rgba(246, 231, 200, 0.08);
-  --shipmas-send-disabled-border: rgba(246, 231, 200, 0.22);
-  --shipmas-mention-bg: rgba(111, 194, 176, 0.16);
-  --shipmas-mention-border: rgba(111, 194, 176, 0.38);
-  --shipmas-mention-everyone-bg: rgba(242, 184, 75, 0.2);
-  --shipmas-mention-everyone-border: rgba(242, 184, 75, 0.48);
-  --shipmas-canvas-glow: rgba(242, 184, 75, 0.065);
-  --shipmas-canvas-glow-mid: rgba(242, 184, 75, 0.015);
-  --shipmas-canvas-dot: rgba(246, 231, 200, 0.024);
-  --shipmas-header-border: rgba(242, 184, 75, 0.24);
-  --shipmas-header-wash: rgba(242, 184, 75, 0.05);
-  --shipmas-divider-dash: rgba(242, 184, 75, 0.28);
-  --shipmas-divider-border: rgba(242, 184, 75, 0.55);
+  --festive-lights-ink: #120d09;
+  --festive-lights-cream: #f6e7c8;
+  --festive-lights-heading: #f6e7c8;
+  --festive-lights-heading-shadow: #c73518;
+  --festive-lights-gold: #f2b84b;
+  --festive-lights-gold-ink: #f2b84b;
+  --festive-lights-teal: #6fc2b0;
+  --festive-lights-vermilion: #ff5433;
+  --festive-lights-crimson: #c73518;
+  --festive-lights-on-vermilion: #f6e7c8;
+  --festive-lights-composer-icon-fg: #120d09;
+  --festive-lights-cord: #3a3026;
+  --festive-lights-bulb-amber: #f6c453;
+  --festive-lights-bulb-red: #e84d3d;
+  --festive-lights-bulb-teal: #5bc7c0;
+  --festive-lights-bulb-warm: #fff0c2;
+  --festive-lights-bulb-pine: #73c99b;
+  --festive-lights-bulb-cap-stroke: #f6e7c8;
+  --festive-lights-bulb-sheen: #f6e7c8;
+  --festive-lights-ray-color: #f6e7c8;
+  --festive-lights-snow-color: #f6e7c8;
+  --festive-lights-surface-well: #16110c;
+  --festive-lights-surface-elevated: #1c1610;
+  --festive-lights-surface-frame: #15110c;
+  --festive-lights-surface-tab-track: #14100b;
+  --festive-lights-surface-thread-active: #241c13;
+  --festive-lights-surface-quote: #17120d;
+  --festive-lights-surface-reaction: #1d1711;
+  --festive-lights-surface-invite-card: rgba(21, 17, 12, 0.92);
+  --festive-lights-surface-easter: rgba(26, 21, 16, 0.88);
+  --festive-lights-easter-fg: rgba(246, 231, 200, 0.82);
+  --festive-lights-easter-chase-border: rgba(242, 184, 75, 0.55);
+  --festive-lights-shadow-hard: #050403;
+  --festive-lights-border-strong: rgba(246, 231, 200, 0.34);
+  --festive-lights-border-medium: rgba(246, 231, 200, 0.24);
+  --festive-lights-border-soft: rgba(246, 231, 200, 0.16);
+  --festive-lights-selection-bg: rgba(242, 184, 75, 0.3);
+  --festive-lights-scrollbar: rgba(246, 231, 200, 0.16);
+  --festive-lights-scrollbar-hover: rgba(246, 231, 200, 0.28);
+  --festive-lights-send-disabled-fg: rgba(246, 231, 200, 0.52);
+  --festive-lights-send-disabled-bg: rgba(246, 231, 200, 0.08);
+  --festive-lights-send-disabled-border: rgba(246, 231, 200, 0.22);
+  --festive-lights-mention-bg: rgba(111, 194, 176, 0.16);
+  --festive-lights-mention-border: rgba(111, 194, 176, 0.38);
+  --festive-lights-mention-everyone-bg: rgba(242, 184, 75, 0.2);
+  --festive-lights-mention-everyone-border: rgba(242, 184, 75, 0.48);
+  --festive-lights-canvas-glow: rgba(242, 184, 75, 0.065);
+  --festive-lights-canvas-glow-mid: rgba(242, 184, 75, 0.015);
+  --festive-lights-canvas-dot: rgba(246, 231, 200, 0.024);
+  --festive-lights-header-border: rgba(242, 184, 75, 0.24);
+  --festive-lights-header-wash: rgba(242, 184, 75, 0.05);
+  --festive-lights-divider-dash: rgba(242, 184, 75, 0.28);
+  --festive-lights-divider-border: rgba(242, 184, 75, 0.55);
 }
 
 /* ── Browser Surfaces: selection & subtle warm scrollbars ── */
-.theme ::selection { background-color: var(--shipmas-selection-bg); color: var(--foreground); }
-.theme ::-webkit-scrollbar-thumb { background-color: var(--shipmas-scrollbar); border-radius: 2px; }
-.theme ::-webkit-scrollbar-thumb:hover { background-color: var(--shipmas-scrollbar-hover); }
+.theme ::selection { background-color: var(--festive-lights-selection-bg); color: var(--foreground); }
+.theme ::-webkit-scrollbar-thumb { background-color: var(--festive-lights-scrollbar); border-radius: 2px; }
+.theme ::-webkit-scrollbar-thumb:hover { background-color: var(--festive-lights-scrollbar-hover); }
 
 /* ── Sidebar & Server Title ── */
 .theme [data-slot="sidebar-surface"] { background-color: var(--sidebar); }
 .theme aside[data-alook="channel-sidebar"] { background-color: transparent; }
-.theme [data-theme-decoration="shipmas-sidebar"] { contain: strict; transform: translateZ(0); }
+.theme [data-theme-decoration="festive-lights-sidebar"] { contain: strict; transform: translateZ(0); }
 
 /* Reserve right gutter for the 10px overlay scrollbar + 3px vermilion shadow. */
 .theme aside[data-alook="channel-sidebar"] [data-slot="scroll-area-viewport"] {
@@ -299,31 +299,31 @@
 }
 
 .theme [data-slot="community-sidebar-server-name"] {
-  color: var(--shipmas-heading);
-  text-shadow: 2px 2px 0 var(--shipmas-heading-shadow);
+  color: var(--festive-lights-heading);
+  text-shadow: 2px 2px 0 var(--festive-lights-heading-shadow);
   letter-spacing: 0.02em;
 }
 
 /* Server Header Invite (+) Icon Button: Neobrutalist Cream/Vermilion Block Key */
 .theme aside[data-alook="channel-sidebar"] header [data-slot="button"] {
   border-radius: 3px;
-  background-color: var(--shipmas-cream);
-  color: var(--shipmas-ink);
-  border: 2px solid var(--shipmas-ink);
-  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+  background-color: var(--festive-lights-cream);
+  color: var(--festive-lights-ink);
+  border: 2px solid var(--festive-lights-ink);
+  box-shadow: 2px 2px 0 var(--festive-lights-vermilion);
   transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
 }
 
 .theme aside[data-alook="channel-sidebar"] header [data-slot="button"]:hover:not(:disabled) {
-  background-color: var(--shipmas-gold);
-  color: var(--shipmas-ink);
+  background-color: var(--festive-lights-gold);
+  color: var(--festive-lights-ink);
   transform: translate(-1px, -1px);
-  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+  box-shadow: 3px 3px 0 var(--festive-lights-vermilion);
 }
 
 .theme aside[data-alook="channel-sidebar"] header [data-slot="button"]:active:not(:disabled) {
   transform: translate(2px, 2px);
-  box-shadow: 0 0 0 var(--shipmas-vermilion);
+  box-shadow: 0 0 0 var(--festive-lights-vermilion);
 }
 
 /* Category labels: mid-century seafoam pine eyebrow */
@@ -333,12 +333,12 @@
   font-weight: 700 !important;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--shipmas-teal) !important;
+  color: var(--festive-lights-teal) !important;
 }
 
 .theme [data-slot="channel-category-header"] > svg,
 .theme [data-slot="channel-category-header"] > button > svg {
-  color: var(--shipmas-teal) !important;
+  color: var(--festive-lights-teal) !important;
 }
 
 /* Channel rows: active channel = Cream Sticker + Vermilion Hard Shadow */
@@ -349,18 +349,18 @@
 }
 
 .theme [data-channel-tree-row][data-active="true"] {
-  background: var(--shipmas-cream) !important;
-  background-color: var(--shipmas-cream) !important;
+  background: var(--festive-lights-cream) !important;
+  background-color: var(--festive-lights-cream) !important;
   background-image: none !important;
-  color: var(--shipmas-ink) !important;
-  border-color: var(--shipmas-ink);
-  box-shadow: 3px 3px 0 var(--shipmas-vermilion) !important;
+  color: var(--festive-lights-ink) !important;
+  border-color: var(--festive-lights-ink);
+  box-shadow: 3px 3px 0 var(--festive-lights-vermilion) !important;
   font-weight: 700;
 }
 
 .theme [data-channel-tree-row][data-active="true"] > :not([data-slot="channel-row-following-bots"]),
 .theme [data-channel-tree-row][data-active="true"] > :not([data-slot="channel-row-following-bots"]) > svg {
-  color: var(--shipmas-ink) !important;
+  color: var(--festive-lights-ink) !important;
   opacity: 1;
 }
 
@@ -369,11 +369,11 @@
 }
 
 .theme [data-slot="forum-sidebar-thread-row"][data-active="true"] {
-  background: var(--shipmas-surface-thread-active) !important;
-  background-color: var(--shipmas-surface-thread-active) !important;
+  background: var(--festive-lights-surface-thread-active) !important;
+  background-color: var(--festive-lights-surface-thread-active) !important;
   color: var(--foreground) !important;
-  border: 1.5px solid var(--shipmas-gold);
-  box-shadow: 2px 2px 0 var(--shipmas-vermilion) !important;
+  border: 1.5px solid var(--festive-lights-gold);
+  box-shadow: 2px 2px 0 var(--festive-lights-vermilion) !important;
   font-weight: 700;
 }
 
@@ -381,19 +381,19 @@
 .theme [data-channel-header-icon]:not([data-slot="skeleton"]) {
   position: relative;
   border-radius: 3px !important;
-  background: var(--shipmas-cream) !important;
-  color: var(--shipmas-ink) !important;
-  border: 2px solid var(--shipmas-ink);
-  box-shadow: 2px 2px 0 var(--shipmas-vermilion) !important;
+  background: var(--festive-lights-cream) !important;
+  color: var(--festive-lights-ink) !important;
+  border: 2px solid var(--festive-lights-ink);
+  box-shadow: 2px 2px 0 var(--festive-lights-vermilion) !important;
   transition: transform 90ms ease-out;
 }
 
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   .theme [data-channel-header-icon]:not([data-slot="skeleton"], :disabled, [aria-disabled="true"], [data-disabled]):hover {
-    background: var(--shipmas-gold) !important;
-    color: var(--shipmas-ink) !important;
+    background: var(--festive-lights-gold) !important;
+    color: var(--festive-lights-ink) !important;
     transform: translate(-1px, -1px);
-    box-shadow: 3px 3px 0 var(--shipmas-vermilion) !important;
+    box-shadow: 3px 3px 0 var(--festive-lights-vermilion) !important;
   }
 
   .theme :is([data-channel-header-icon]:not([data-slot="skeleton"], :disabled, [aria-disabled="true"], [data-disabled]), [data-slot="message-list-hero-icon"]:not([data-slot="skeleton"])):hover::after {
@@ -408,67 +408,67 @@
 .theme [data-channel-header-icon]:not([data-slot="skeleton"], :disabled, [aria-disabled="true"], [data-disabled]):active {
   translate: none;
   transform: translate(2px, 2px);
-  box-shadow: 0 0 0 var(--shipmas-vermilion) !important;
+  box-shadow: 0 0 0 var(--festive-lights-vermilion) !important;
 }
 
 .theme [data-slot="message-header-actions"] :is([data-slot="button"], button) {
   border-radius: 3px;
-  background-color: var(--shipmas-cream);
-  color: var(--shipmas-ink);
-  border: 2px solid var(--shipmas-ink);
-  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+  background-color: var(--festive-lights-cream);
+  color: var(--festive-lights-ink);
+  border: 2px solid var(--festive-lights-ink);
+  box-shadow: 2px 2px 0 var(--festive-lights-vermilion);
   transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
 }
 
 .theme [data-slot="message-header-actions"] :is([data-slot="button"], button):hover:not(:disabled) {
-  background-color: var(--shipmas-gold);
-  color: var(--shipmas-ink);
+  background-color: var(--festive-lights-gold);
+  color: var(--festive-lights-ink);
   transform: translate(-1px, -1px);
-  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+  box-shadow: 3px 3px 0 var(--festive-lights-vermilion);
 }
 
 .theme [data-slot="message-header-actions"] :is([data-slot="button"], button):active:not(:disabled) {
   transform: translate(2px, 2px);
-  box-shadow: 0 0 0 var(--shipmas-vermilion);
+  box-shadow: 0 0 0 var(--festive-lights-vermilion);
 }
 
 .theme [data-slot="message-header-actions"] :is([data-slot="button"], button)[data-popup-open],
 .theme [data-slot="message-header-actions"] :is([data-slot="button"], button)[aria-expanded="true"],
 .theme [data-slot="message-header-actions"] :is([data-slot="button"], button)[aria-pressed="true"] {
-  background-color: var(--shipmas-gold);
-  color: var(--shipmas-ink);
-  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+  background-color: var(--festive-lights-gold);
+  color: var(--festive-lights-ink);
+  box-shadow: 2px 2px 0 var(--festive-lights-vermilion);
 }
 
 /* ── Channel Welcome Hero Icon: Tilted Neobrutalist Cream Sticker ── */
 .theme [data-slot="message-list-hero-icon"]:not([data-slot="skeleton"]) {
   position: relative;
   border-radius: 3px !important;
-  background: var(--shipmas-cream) !important;
-  color: var(--shipmas-ink) !important;
-  border: 2px solid var(--shipmas-ink);
-  box-shadow: 4px 4px 0 var(--shipmas-vermilion) !important;
+  background: var(--festive-lights-cream) !important;
+  color: var(--festive-lights-ink) !important;
+  border: 2px solid var(--festive-lights-ink);
+  box-shadow: 4px 4px 0 var(--festive-lights-vermilion) !important;
   transform: rotate(-2.5deg);
   transition: transform 90ms ease-out;
 }
 
 .theme [data-slot="message-list-hero-icon"]:not([data-slot="skeleton"]) > * {
-  color: var(--shipmas-ink) !important;
+  color: var(--festive-lights-ink) !important;
   font-weight: 800;
 }
 
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   .theme [data-slot="message-list-hero-icon"]:not([data-slot="skeleton"]):hover {
-    background: var(--shipmas-gold) !important;
+    background: var(--festive-lights-gold) !important;
     transform: rotate(-2.5deg) translateY(-1px);
-    box-shadow: 5px 5px 0 var(--shipmas-vermilion) !important;
+    box-shadow: 5px 5px 0 var(--festive-lights-vermilion) !important;
   }
 }
 
 .theme [data-slot="message-list-hero-icon"]:not([data-slot="skeleton"]):active {
   translate: none;
   transform: rotate(-2.5deg) translate(2px, 2px);
-  box-shadow: 0 0 0 var(--shipmas-vermilion) !important;
+  box-shadow: 0 0 0 var(--festive-lights-vermilion) !important;
 }
 
 /* ── New Unread Divider Neobrutalist Ticket Tag ── */
@@ -477,46 +477,46 @@
   font-family: var(--font-mono);
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  background-color: var(--shipmas-vermilion);
-  color: var(--shipmas-on-vermilion);
-  border: 2px solid var(--shipmas-ink);
-  box-shadow: 2px 2px 0 var(--shipmas-gold);
+  background-color: var(--festive-lights-vermilion);
+  color: var(--festive-lights-on-vermilion);
+  border: 2px solid var(--festive-lights-ink);
+  box-shadow: 2px 2px 0 var(--festive-lights-gold);
 }
 
 /* ── Composer Neobrutalist Console Frame & Color-Block Keys ── */
 .theme [data-slot="community-composer-base"]:not([class~="bg-transparent"]) {
   position: relative;
   border-radius: 4px;
-  background-color: var(--shipmas-surface-well);
-  border: 2px solid var(--shipmas-border-strong);
-  box-shadow: 3px 3px 0 var(--shipmas-shadow-hard);
+  background-color: var(--festive-lights-surface-well);
+  border: 2px solid var(--festive-lights-border-strong);
+  box-shadow: 3px 3px 0 var(--festive-lights-shadow-hard);
 }
 
 .theme [data-slot="community-composer-base"]:not([class~="bg-transparent"]):focus-within {
-  border-color: var(--shipmas-gold);
-  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+  border-color: var(--festive-lights-gold);
+  box-shadow: 3px 3px 0 var(--festive-lights-vermilion);
 }
 
 /* Composer Attach (+) & Emoji Keys: Bold Neobrutalist Seafoam Teal Block Key */
 .theme [data-slot="community-composer-base"] > [data-slot="button"][data-variant="ghost"] {
   border-radius: 3px;
-  background-color: var(--shipmas-teal);
-  color: var(--shipmas-composer-icon-fg);
-  border: 2px solid var(--shipmas-ink);
-  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+  background-color: var(--festive-lights-teal);
+  color: var(--festive-lights-composer-icon-fg);
+  border: 2px solid var(--festive-lights-ink);
+  box-shadow: 2px 2px 0 var(--festive-lights-vermilion);
   transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
 }
 
 .theme [data-slot="community-composer-base"] > [data-slot="button"][data-variant="ghost"]:hover:not(:disabled) {
-  background-color: var(--shipmas-gold);
-  color: var(--shipmas-ink);
+  background-color: var(--festive-lights-gold);
+  color: var(--festive-lights-ink);
   transform: translate(-1px, -1px);
-  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+  box-shadow: 3px 3px 0 var(--festive-lights-vermilion);
 }
 
 .theme [data-slot="community-composer-base"] > [data-slot="button"][data-variant="ghost"]:active:not(:disabled) {
   transform: translate(2px, 2px);
-  box-shadow: 0 0 0 var(--shipmas-vermilion);
+  box-shadow: 0 0 0 var(--festive-lights-vermilion);
 }
 
 /* Composer Send Button: outer touch target stays transparent/borderless; paint key on inner fill */
@@ -526,12 +526,12 @@
   background-image: none;
   border: 0;
   box-shadow: none;
-  color: var(--shipmas-send-disabled-fg);
+  color: var(--festive-lights-send-disabled-fg);
   transform: none;
 }
 
 .theme [data-slot="community-composer-base"] [data-slot="button"][data-composer-send-size]:enabled {
-  color: var(--shipmas-ink);
+  color: var(--festive-lights-ink);
 }
 
 .theme [data-slot="community-composer-base"] [data-slot="button"][data-composer-send-size] > [data-slot="composer-send-fill"] {
@@ -539,35 +539,35 @@
   border-radius: 3px;
   opacity: 1;
   transform: scale(1);
-  background-color: var(--shipmas-send-disabled-bg);
+  background-color: var(--festive-lights-send-disabled-bg);
   background-image: none;
-  border: 1.5px solid var(--shipmas-send-disabled-border);
+  border: 1.5px solid var(--festive-lights-send-disabled-border);
   box-shadow: none;
   transition: transform 120ms ease, box-shadow 120ms ease, filter 120ms ease, background-color 120ms ease, border-color 120ms ease;
 }
 
 .theme [data-slot="community-composer-base"] [data-slot="button"][data-composer-send-size]:enabled > [data-slot="composer-send-fill"] {
-  background-color: var(--shipmas-gold);
+  background-color: var(--festive-lights-gold);
   background-image: linear-gradient(112deg, #df9f34 0%, #f7d680 38%, #eab44c 72%, #f4cc72 100%);
-  border: 2px solid var(--shipmas-ink);
-  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+  border: 2px solid var(--festive-lights-ink);
+  box-shadow: 2px 2px 0 var(--festive-lights-vermilion);
 }
 
 .theme [data-slot="community-composer-base"] [data-slot="button"][data-composer-send-size="sm"]:enabled > [data-slot="composer-send-fill"] {
-  box-shadow: 1.5px 1.5px 0 var(--shipmas-vermilion);
+  box-shadow: 1.5px 1.5px 0 var(--festive-lights-vermilion);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .theme [data-slot="community-composer-base"] [data-slot="button"][data-composer-send-size]:enabled:hover > [data-slot="composer-send-fill"] {
     filter: brightness(1.06);
     transform: translate(-1px, -1px);
-    box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+    box-shadow: 3px 3px 0 var(--festive-lights-vermilion);
   }
 }
 
 .theme [data-slot="community-composer-base"] [data-slot="button"][data-composer-send-size]:enabled:active > [data-slot="composer-send-fill"] {
   transform: translate(1px, 1px);
-  box-shadow: 0 0 0 var(--shipmas-vermilion);
+  box-shadow: 0 0 0 var(--festive-lights-vermilion);
 }
 
 @media (width < 640px) {
@@ -581,50 +581,50 @@
 /* ── Global Neobrutalist Primary, Outline & Secondary Buttons ── */
 .theme [data-slot="button"][data-variant="default"]:not([data-composer-send-size]) {
   border-radius: 3px;
-  background-color: var(--shipmas-gold);
+  background-color: var(--festive-lights-gold);
   background-image: linear-gradient(112deg, #df9f34 0%, #f7d680 38%, #eab44c 72%, #f4cc72 100%);
-  color: var(--shipmas-ink);
+  color: var(--festive-lights-ink);
   font-weight: 800;
   letter-spacing: 0.02em;
-  border: 2px solid var(--shipmas-ink);
-  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+  border: 2px solid var(--festive-lights-ink);
+  box-shadow: 3px 3px 0 var(--festive-lights-vermilion);
   transition: transform 120ms ease, box-shadow 120ms ease, filter 120ms ease;
 }
 
 .theme [data-slot="button"][data-variant="default"]:not([data-composer-send-size]):hover:not(:disabled) {
   filter: brightness(1.06);
   transform: translate(-1px, -1px);
-  box-shadow: 4px 4px 0 var(--shipmas-vermilion);
+  box-shadow: 4px 4px 0 var(--festive-lights-vermilion);
 }
 
 .theme [data-slot="button"][data-variant="default"]:not([data-composer-send-size]):active:not(:disabled) {
   transform: translate(2px, 2px);
-  box-shadow: 0 0 0 var(--shipmas-vermilion);
+  box-shadow: 0 0 0 var(--festive-lights-vermilion);
 }
 
 .theme [data-slot="button"][data-variant="outline"],
 .theme [data-slot="button"][data-variant="secondary"] {
   border-radius: 3px;
-  background-color: var(--shipmas-cream);
-  color: var(--shipmas-ink);
+  background-color: var(--festive-lights-cream);
+  color: var(--festive-lights-ink);
   font-weight: 700;
-  border: 2px solid var(--shipmas-ink);
-  box-shadow: 2px 2px 0 var(--shipmas-teal);
+  border: 2px solid var(--festive-lights-ink);
+  box-shadow: 2px 2px 0 var(--festive-lights-teal);
   transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
 }
 
 .theme [data-slot="button"][data-variant="outline"]:hover:not(:disabled),
 .theme [data-slot="button"][data-variant="secondary"]:hover:not(:disabled) {
-  background-color: var(--shipmas-gold);
-  color: var(--shipmas-ink);
+  background-color: var(--festive-lights-gold);
+  color: var(--festive-lights-ink);
   transform: translate(-1px, -1px);
-  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+  box-shadow: 3px 3px 0 var(--festive-lights-vermilion);
 }
 
 .theme [data-slot="button"][data-variant="outline"]:active:not(:disabled),
 .theme [data-slot="button"][data-variant="secondary"]:active:not(:disabled) {
   transform: translate(2px, 2px);
-  box-shadow: 0 0 0 var(--shipmas-vermilion);
+  box-shadow: 0 0 0 var(--festive-lights-vermilion);
 }
 
 .theme [data-slot="button"][data-variant="ghost"] { border-radius: 3px; }
@@ -632,41 +632,41 @@
 /* ── Cream Ticket & Seafoam Badges ── */
 .theme [data-slot="badge"][data-variant="default"] {
   border-radius: 2px;
-  background-color: var(--shipmas-cream);
-  color: var(--shipmas-ink);
+  background-color: var(--festive-lights-cream);
+  color: var(--festive-lights-ink);
   font-family: var(--font-mono);
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  border: 2px solid var(--shipmas-ink);
-  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+  border: 2px solid var(--festive-lights-ink);
+  box-shadow: 2px 2px 0 var(--festive-lights-vermilion);
 }
 
 .theme [data-slot="badge"][data-variant="secondary"],
 .theme [data-slot="badge"][data-variant="outline"] {
   border-radius: 2px;
-  background-color: var(--shipmas-surface-elevated);
-  color: var(--shipmas-teal);
+  background-color: var(--festive-lights-surface-elevated);
+  color: var(--festive-lights-teal);
   font-family: var(--font-mono);
   font-weight: 700;
   letter-spacing: 0.06em;
-  border: 2px solid var(--shipmas-teal);
-  box-shadow: 2px 2px 0 var(--shipmas-shadow-hard);
+  border: 2px solid var(--festive-lights-teal);
+  box-shadow: 2px 2px 0 var(--festive-lights-shadow-hard);
 }
 
 /* ── Inputs & Textareas ── */
 .theme [data-slot="input"]:not([data-variant="frameless"], [class~="border-0"]),
 .theme [data-slot="textarea"]:not([class~="border-0"]) {
   border-radius: 3px !important;
-  background-color: var(--shipmas-surface-well) !important;
-  border: 2px solid var(--shipmas-border-strong) !important;
+  background-color: var(--festive-lights-surface-well) !important;
+  border: 2px solid var(--festive-lights-border-strong) !important;
   box-shadow: none !important;
 }
 
 .theme [data-slot="input"]:not([data-variant="frameless"], [class~="border-0"]):focus-visible,
 .theme [data-slot="textarea"]:not([class~="border-0"]):focus-visible {
-  border-color: var(--shipmas-gold) !important;
-  box-shadow: 2px 2px 0 var(--shipmas-vermilion) !important;
+  border-color: var(--festive-lights-gold) !important;
+  box-shadow: 2px 2px 0 var(--festive-lights-vermilion) !important;
 }
 
 /* ── Neobrutalist Popovers, Menus, Dialogs & Tooltips ── */
@@ -677,25 +677,25 @@
 .theme [data-slot="dialog-content"] {
   border-radius: 4px;
   background-color: var(--popover);
-  border: 2px solid var(--shipmas-border-strong);
-  box-shadow: 5px 5px 0 var(--shipmas-shadow-hard);
+  border: 2px solid var(--festive-lights-border-strong);
+  box-shadow: 5px 5px 0 var(--festive-lights-shadow-hard);
 }
 
 .theme [data-slot="tooltip-content"] {
   border-radius: 3px;
-  background-color: var(--shipmas-cream);
-  color: var(--shipmas-ink);
+  background-color: var(--festive-lights-cream);
+  color: var(--festive-lights-ink);
   font-weight: 700;
-  border: 2px solid var(--shipmas-ink);
-  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+  border: 2px solid var(--festive-lights-ink);
+  box-shadow: 2px 2px 0 var(--festive-lights-vermilion);
 }
 
 /* ── Cards, Tabs & Switches ── */
 .theme [data-slot="card"] {
   border-radius: 4px;
   background-color: var(--card);
-  border: 2px solid var(--shipmas-border-medium);
-  box-shadow: 4px 4px 0 var(--shipmas-shadow-hard);
+  border: 2px solid var(--festive-lights-border-medium);
+  box-shadow: 4px 4px 0 var(--festive-lights-shadow-hard);
 }
 
 .theme :is([data-slot="skeleton"], [data-skeleton-shimmer="true"]) {
@@ -707,8 +707,8 @@
   padding: 4px 6px 6px 4px !important;
   gap: 4px;
   border-radius: 3px !important;
-  background-color: var(--shipmas-surface-tab-track) !important;
-  border: 2px solid var(--shipmas-border-medium) !important;
+  background-color: var(--festive-lights-surface-tab-track) !important;
+  border: 2px solid var(--festive-lights-border-medium) !important;
   box-shadow: none !important;
 }
 
@@ -717,21 +717,21 @@
 
 .theme [data-slot="tabs-list"]:not([data-orientation="vertical"]) [data-slot="tabs-trigger"][data-active] {
   border-radius: 2px !important;
-  background: var(--shipmas-cream) !important;
-  background-color: var(--shipmas-cream) !important;
-  color: var(--shipmas-ink) !important;
+  background: var(--festive-lights-cream) !important;
+  background-color: var(--festive-lights-cream) !important;
+  color: var(--festive-lights-ink) !important;
   font-weight: 700;
   text-shadow: none !important;
-  box-shadow: 2px 2px 0 var(--shipmas-vermilion) !important;
+  box-shadow: 2px 2px 0 var(--festive-lights-vermilion) !important;
 }
 
-.theme [data-slot="switch"][data-checked] { background-color: var(--shipmas-gold); }
+.theme [data-slot="switch"][data-checked] { background-color: var(--festive-lights-gold); }
 
 /* ── Server Settings Shell ── */
 .theme [data-alook="settings-dialog"] {
   border-radius: 4px;
-  border: 2px solid var(--shipmas-border-strong);
-  box-shadow: 6px 6px 0 var(--shipmas-shadow-hard);
+  border: 2px solid var(--festive-lights-border-strong);
+  box-shadow: 6px 6px 0 var(--festive-lights-shadow-hard);
 }
 
 .theme [data-alook="settings-nav"] {
@@ -749,46 +749,46 @@
 .theme [data-alook="settings-nav"] [data-slot="tabs-trigger"] { border-radius: 3px; border: 2px solid transparent; }
 
 .theme [data-alook="settings-nav"] [data-slot="tabs-trigger"][data-active] {
-  background-color: var(--shipmas-cream);
-  color: var(--shipmas-ink);
-  border-color: var(--shipmas-ink);
-  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+  background-color: var(--festive-lights-cream);
+  color: var(--festive-lights-ink);
+  border-color: var(--festive-lights-ink);
+  box-shadow: 3px 3px 0 var(--festive-lights-vermilion);
   font-weight: 700;
 }
 
-.theme [data-alook="settings-nav"] [data-slot="tabs-trigger"][data-active] > svg { color: var(--shipmas-ink); }
+.theme [data-alook="settings-nav"] [data-slot="tabs-trigger"][data-active] > svg { color: var(--festive-lights-ink); }
 
 .theme [data-alook="settings-header"] {
   background-color: var(--sidebar);
   border-bottom: 1px solid var(--sidebar-border);
 }
 
-.theme [data-alook="settings-header"] h1 { color: var(--shipmas-heading); font-weight: 800; letter-spacing: 0.01em; }
+.theme [data-alook="settings-header"] h1 { color: var(--festive-lights-heading); font-weight: 800; letter-spacing: 0.01em; }
 
 .theme [data-alook="settings-header"] [data-slot="button"],
 .theme [data-slot="dialog-close"][data-slot="dialog-close"] {
   border-radius: 3px;
-  background-color: var(--shipmas-cream);
-  color: var(--shipmas-ink);
-  border: 2px solid var(--shipmas-ink);
-  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+  background-color: var(--festive-lights-cream);
+  color: var(--festive-lights-ink);
+  border: 2px solid var(--festive-lights-ink);
+  box-shadow: 2px 2px 0 var(--festive-lights-vermilion);
   transition: transform 90ms ease-out;
 }
 
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   .theme [data-alook="settings-header"] [data-slot="button"]:not(:disabled, [aria-disabled="true"], [data-disabled]):hover,
   .theme [data-slot="dialog-close"][data-slot="dialog-close"]:not(:disabled, [aria-disabled="true"], [data-disabled]):hover {
-    background-color: var(--shipmas-gold);
-    color: var(--shipmas-ink);
+    background-color: var(--festive-lights-gold);
+    color: var(--festive-lights-ink);
     transform: translate(-1px, -1px);
-    box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+    box-shadow: 3px 3px 0 var(--festive-lights-vermilion);
   }
 }
 
 .theme [data-alook="settings-header"] [data-slot="button"]:not(:disabled, [aria-disabled="true"], [data-disabled]):active,
 .theme [data-slot="dialog-close"][data-slot="dialog-close"]:not(:disabled, [aria-disabled="true"], [data-disabled]):active {
   transform: translate(2px, 2px);
-  box-shadow: 0 0 0 var(--shipmas-vermilion);
+  box-shadow: 0 0 0 var(--festive-lights-vermilion);
 }
 
 .theme [data-alook="settings-content"] { border-radius: 0; background-color: var(--background); }
@@ -796,9 +796,9 @@
 /* ── Invite Dialog & People Picker ── */
 .theme [data-slot="invite-link-well"] {
   border-radius: 4px;
-  background-color: var(--shipmas-surface-frame);
-  border: 2px solid var(--shipmas-border-medium);
-  box-shadow: 3px 3px 0 var(--shipmas-shadow-hard);
+  background-color: var(--festive-lights-surface-frame);
+  border: 2px solid var(--festive-lights-border-medium);
+  box-shadow: 3px 3px 0 var(--festive-lights-shadow-hard);
 }
 
 .theme [data-slot="people-picker-row"] { border-radius: 3px; }
@@ -808,16 +808,16 @@
 
 .theme [data-alook="invite-landing-card"] {
   border-radius: 4px;
-  background-color: var(--shipmas-surface-invite-card);
-  border: 2px solid var(--shipmas-border-strong);
-  box-shadow: 6px 6px 0 var(--shipmas-shadow-hard);
+  background-color: var(--festive-lights-surface-invite-card);
+  border: 2px solid var(--festive-lights-border-strong);
+  box-shadow: 6px 6px 0 var(--festive-lights-shadow-hard);
   padding: 2rem 1.75rem;
 }
 
 .theme [data-alook="invite-landing-icon"] > * {
   border-radius: 4px;
-  border: 2px solid var(--shipmas-ink);
-  box-shadow: 4px 4px 0 var(--shipmas-vermilion);
+  border: 2px solid var(--festive-lights-ink);
+  box-shadow: 4px 4px 0 var(--festive-lights-vermilion);
 }
 
 .theme [data-alook="invite-landing-eyebrow"] {
@@ -825,38 +825,38 @@
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--shipmas-teal);
+  color: var(--festive-lights-teal);
 }
 
 .theme [data-alook="invite-landing-title"] {
-  color: var(--shipmas-heading);
-  text-shadow: 3px 3px 0 var(--shipmas-heading-shadow);
+  color: var(--festive-lights-heading);
+  text-shadow: 3px 3px 0 var(--festive-lights-heading-shadow);
 }
 
 /* ── Message Panel: Warm Craft Atmosphere & Holiday Ticket Controls ── */
 .theme [data-slot="community-conversation-surface"] {
   background-color: var(--background);
   background-image:
-    radial-gradient(56% 20% at 50% 0%, var(--shipmas-canvas-glow) 0%, var(--shipmas-canvas-glow-mid) 55%, transparent 100%),
-    radial-gradient(circle at 1px 1px, var(--shipmas-canvas-dot) 1px, transparent 0);
+    radial-gradient(56% 20% at 50% 0%, var(--festive-lights-canvas-glow) 0%, var(--festive-lights-canvas-glow-mid) 55%, transparent 100%),
+    radial-gradient(circle at 1px 1px, var(--festive-lights-canvas-dot) 1px, transparent 0);
   background-size: 100% 100%, 28px 28px;
 }
 
 .theme [data-alook="shell-main"] > #community-main-content > header,
 .theme [data-alook="shell-main"] #community-main-content header[role="banner"] {
-  border-bottom-color: var(--shipmas-header-border);
-  background-image: linear-gradient(180deg, var(--shipmas-header-wash) 0%, transparent 100%);
+  border-bottom-color: var(--festive-lights-header-border);
+  background-image: linear-gradient(180deg, var(--festive-lights-header-wash) 0%, transparent 100%);
 }
 
 .theme [data-slot="message-list-hero-icon"] ~ h2 {
-  color: var(--shipmas-heading);
-  text-shadow: 2px 2px 0 var(--shipmas-heading-shadow);
+  color: var(--festive-lights-heading);
+  text-shadow: 2px 2px 0 var(--festive-lights-heading-shadow);
   letter-spacing: 0.01em;
 }
 
 .theme [data-slot="message-date-divider"] [data-slot="separator"] {
   background: transparent;
-  border-top: 1px dashed var(--shipmas-divider-dash);
+  border-top: 1px dashed var(--festive-lights-divider-dash);
   height: 0;
 }
 
@@ -866,10 +866,10 @@
   gap: 0.375rem;
   padding: 0.125rem 0.625rem;
   border-radius: 2px;
-  background-color: var(--shipmas-surface-elevated);
+  background-color: var(--festive-lights-surface-elevated);
   color: var(--foreground);
-  border: 1.5px solid var(--shipmas-divider-border);
-  box-shadow: 2px 2px 0 var(--shipmas-shadow-hard);
+  border: 1.5px solid var(--festive-lights-divider-border);
+  box-shadow: 2px 2px 0 var(--festive-lights-shadow-hard);
   font-family: var(--font-mono);
   font-size: 0.6875rem;
   font-weight: 700;
@@ -880,80 +880,80 @@
 .theme [data-slot="message-date-divider"] > span::before,
 .theme [data-slot="message-date-divider"] > span::after {
   content: "✦";
-  color: var(--shipmas-gold-ink);
+  color: var(--festive-lights-gold-ink);
   font-size: 0.625rem;
 }
 
 .theme [data-message-reaction] {
   border-radius: 3px;
-  background-color: var(--shipmas-surface-reaction);
+  background-color: var(--festive-lights-surface-reaction);
   color: var(--foreground);
-  border: 1.5px solid var(--shipmas-border-strong);
-  box-shadow: 2px 2px 0 var(--shipmas-shadow-hard);
+  border: 1.5px solid var(--festive-lights-border-strong);
+  box-shadow: 2px 2px 0 var(--festive-lights-shadow-hard);
   transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease, border-color 120ms ease;
 }
 
 .theme [data-message-reaction]:hover:not(:disabled) {
   transform: translate(-1px, -1px);
-  border-color: var(--shipmas-gold);
-  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+  border-color: var(--festive-lights-gold);
+  box-shadow: 3px 3px 0 var(--festive-lights-vermilion);
 }
 
 .theme [data-message-reaction][aria-pressed="true"] {
-  background-color: var(--shipmas-gold);
-  color: var(--shipmas-ink);
-  border-color: var(--shipmas-ink);
-  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+  background-color: var(--festive-lights-gold);
+  color: var(--festive-lights-ink);
+  border-color: var(--festive-lights-ink);
+  box-shadow: 2px 2px 0 var(--festive-lights-vermilion);
   font-weight: 700;
 }
 
 .theme [data-message-controls] {
   border-radius: 4px;
-  background-color: var(--shipmas-surface-elevated);
-  border: 2px solid var(--shipmas-border-strong);
-  box-shadow: 3px 3px 0 var(--shipmas-shadow-hard);
+  background-color: var(--festive-lights-surface-elevated);
+  border: 2px solid var(--festive-lights-border-strong);
+  box-shadow: 3px 3px 0 var(--festive-lights-shadow-hard);
 }
 
 .theme [data-slot="message-blockquote"] {
   border-radius: 3px;
-  background-color: var(--shipmas-surface-quote);
-  border: 1.5px solid var(--shipmas-border-soft);
-  border-left: 3px solid var(--shipmas-teal);
-  box-shadow: 2px 2px 0 var(--shipmas-shadow-hard);
+  background-color: var(--festive-lights-surface-quote);
+  border: 1.5px solid var(--festive-lights-border-soft);
+  border-left: 3px solid var(--festive-lights-teal);
+  box-shadow: 2px 2px 0 var(--festive-lights-shadow-hard);
 }
 
 .theme [data-streamdown="code-block"],
 .theme [data-community-message-body] pre {
   border-radius: 4px;
-  border-color: var(--shipmas-border-medium);
-  box-shadow: 3px 3px 0 var(--shipmas-shadow-hard);
+  border-color: var(--festive-lights-border-medium);
+  box-shadow: 3px 3px 0 var(--festive-lights-shadow-hard);
 }
 
 .theme [data-slot="mention-pill"] {
   border-radius: 3px;
-  background-color: var(--shipmas-mention-bg);
-  color: var(--shipmas-teal);
-  border: 1px solid var(--shipmas-mention-border);
+  background-color: var(--festive-lights-mention-bg);
+  color: var(--festive-lights-teal);
+  border: 1px solid var(--festive-lights-mention-border);
   font-weight: 600;
 }
 
 .theme [data-slot="mention-pill"][data-everyone="true"] {
-  background-color: var(--shipmas-mention-everyone-bg);
-  color: var(--shipmas-gold-ink);
-  border-color: var(--shipmas-mention-everyone-border);
+  background-color: var(--festive-lights-mention-everyone-bg);
+  color: var(--festive-lights-gold-ink);
+  border-color: var(--festive-lights-mention-everyone-border);
 }
 
 .theme [data-slot="community-composer-base"]:not([class~="bg-transparent"]):focus-within::after {
-  content: "✦ SHIPMAS";
+  content: "✦ FESTIVE LIGHTS";
   position: absolute;
   top: -18px;
   right: 10px;
   padding: 1px 6px;
   border-radius: 2px;
-  background-color: var(--shipmas-vermilion);
-  color: var(--shipmas-on-vermilion);
-  border: 1.5px solid var(--shipmas-ink);
-  box-shadow: 2px 2px 0 var(--shipmas-gold);
+  background-color: var(--festive-lights-vermilion);
+  color: var(--festive-lights-on-vermilion);
+  border: 1.5px solid var(--festive-lights-ink);
+  box-shadow: 2px 2px 0 var(--festive-lights-gold);
   font-family: var(--font-mono);
   font-size: 9px;
   font-weight: 800;
@@ -962,7 +962,7 @@
   pointer-events: none;
 }
 
-/* ── Shipmas Easter Egg Control Keys ── */
+/* ── Festive Lights Easter Egg Control Keys ── */
 .easterEggIconBtn {
   display: inline-flex;
   align-items: center;
@@ -970,53 +970,53 @@
   width: 26px;
   height: 26px;
   border-radius: 3px;
-  background-color: var(--shipmas-surface-easter);
-  color: var(--shipmas-easter-fg);
-  border: 1.5px solid var(--shipmas-border-medium);
-  box-shadow: 2px 2px 0 var(--shipmas-shadow-hard);
+  background-color: var(--festive-lights-surface-easter);
+  color: var(--festive-lights-easter-fg);
+  border: 1.5px solid var(--festive-lights-border-medium);
+  box-shadow: 2px 2px 0 var(--festive-lights-shadow-hard);
   cursor: pointer;
   transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
 .easterEggIconBtn:hover {
-  background-color: var(--shipmas-cream);
-  color: var(--shipmas-ink);
-  border-color: var(--shipmas-ink);
+  background-color: var(--festive-lights-cream);
+  color: var(--festive-lights-ink);
+  border-color: var(--festive-lights-ink);
   transform: translate(-1px, -1px);
-  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+  box-shadow: 3px 3px 0 var(--festive-lights-vermilion);
 }
 
 .easterEggIconBtn:active {
   transform: translate(1px, 1px);
-  box-shadow: 0 0 0 var(--shipmas-vermilion);
+  box-shadow: 0 0 0 var(--festive-lights-vermilion);
 }
 
 .easterEggIconBtn[data-light-mode="chase"] {
-  color: var(--shipmas-gold-ink);
-  border-color: var(--shipmas-easter-chase-border);
+  color: var(--festive-lights-gold-ink);
+  border-color: var(--festive-lights-easter-chase-border);
 }
 
 /* ── Pure GPU Fairy-Light & Snowfall Animations ── */
-@keyframes shipmasBulbTwinkle {
+@keyframes festive-lightsBulbTwinkle {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.64; }
 }
 
-@keyframes shipmasBulbChase {
+@keyframes festive-lightsBulbChase {
   0%, 100% { opacity: 0.45; }
   25% { opacity: 1; }
   55% { opacity: 0.55; }
 }
 
-@keyframes shipmasSnowFall {
+@keyframes festive-lightsSnowFall {
   0% { opacity: 0; transform: translate3d(0, -18px, 0) rotate(0deg); }
   12% { opacity: 0.88; }
   84% { opacity: 0.72; }
   100% { opacity: 0; transform: translate3d(var(--snow-drift, 18px), 92vh, 0) rotate(var(--snow-spin, 180deg)); }
 }
 
-.bulbTwinkle { animation: shipmasBulbTwinkle 3.2s ease-in-out infinite; }
-.bulbChase { animation: shipmasBulbChase 1.98s ease-in-out infinite; }
+.bulbTwinkle { animation: festive-lightsBulbTwinkle 3.2s ease-in-out infinite; }
+.bulbChase { animation: festive-lightsBulbChase 1.98s ease-in-out infinite; }
 
 .snowFlake {
   position: absolute;
@@ -1024,7 +1024,7 @@
   line-height: 1;
   opacity: 0;
   will-change: transform, opacity;
-  animation-name: shipmasSnowFall;
+  animation-name: festive-lightsSnowFall;
   animation-timing-function: linear;
   animation-fill-mode: both;
   text-shadow: 0 0 6px rgba(242, 184, 75, 0.35);
