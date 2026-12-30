@@ -3,6 +3,7 @@ import { verifyGitHubOidcToken } from "../services/github-oidc"
 import { fetchLatestDaemonVersion } from "../services/npm"
 import { checkRateLimit } from "../services/rate-limit"
 import { isProductionMode, resolveRateLimitIpKey } from "../services/request-security"
+import { tryGetExecutionCtx } from "./route-helpers"
 import { compareVersions, parseStableSemver } from "@alook/shared"
 import {
   RELEASE_CACHE_SECONDS as API_RELEASE_CACHE_SECONDS,
@@ -15,6 +16,9 @@ import {
 import type { AppEnv } from "../types"
 
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" }
+const DAEMON_LATEST_VERSION_CACHE_HEADERS = {
+  "Cache-Control": "public, max-age=60, stale-while-revalidate=300",
+}
 
 function unavailableResponse(): Response {
   return Response.json(
@@ -89,15 +93,17 @@ async function readBoundedBodyText(
 }
 
 export const daemonLatestVersionRoutes = new Hono<AppEnv>()
-  .get("/latest-version", async () => {
-    const result = await fetchLatestDaemonVersion()
+  .get("/latest-version", async (c) => {
+    const execCtx = tryGetExecutionCtx(c)
+    const waitUntil = execCtx ? (p: Promise<unknown>) => execCtx.waitUntil(p) : undefined
+    const result = await fetchLatestDaemonVersion({ kv: c.env.CACHE_KV, waitUntil })
     if (!result) {
       return Response.json(
-        { error: "failed to fetch latest daemon version from npm" },
-        { status: 502 },
+        { error: "failed to fetch latest daemon version" },
+        { status: 502, headers: NO_STORE_HEADERS },
       )
     }
-    return Response.json(result)
+    return Response.json(result, { headers: DAEMON_LATEST_VERSION_CACHE_HEADERS })
   })
 
 export const desktopUpdateRoutes = new Hono<AppEnv>()

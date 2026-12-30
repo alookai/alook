@@ -367,4 +367,173 @@ describe("getRuntimeLatestVersions", () => {
     expect(waitUntil).toHaveBeenCalledTimes(1);
     expect(fetchFn).toHaveBeenCalledTimes(7);
   });
+
+  it("sends explicit User-Agent and Accept headers and parses N-1 KV entries without npmBackoffUntil", async () => {
+    const nowMs = Date.parse("2026-12-30T09:00:00.000Z");
+    const { kv, store } = createMemoryKv();
+    store.set(
+      RUNTIME_LATEST_VERSIONS_KV_KEY,
+      JSON.stringify({
+        versions: { claude: "2.1.40" },
+        fetchedAt: "2026-12-30T08:55:00.000Z",
+        expiresAt: nowMs + 60_000,
+      }),
+    );
+    const cached = await getRuntimeLatestVersions({ kv, now: () => nowMs });
+    expect(cached.versions.claude).toBe("2.1.40");
+
+    const seenHeaders: Array<{ accept: string | null; ua: string | null }> = [];
+    const fetchFn = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      seenHeaders.push({
+        accept: headers.get("accept"),
+        ua: headers.get("user-agent"),
+      });
+      return Response.json({ version: "2.1.60" });
+    }) as unknown as typeof fetch;
+
+    const { kv: coldKv } = createMemoryKv();
+    await getRuntimeLatestVersions({ kv: coldKv, fetchFn, now: () => nowMs });
+    expect(seenHeaders.length).toBeGreaterThan(0);
+    for (const h of seenHeaders) {
+      expect(h.accept).toBe("application/json");
+      expect(h.ua).toBe("Alook-API/1.0 (+https://alook.ai)");
+    }
+  });
+
+  it("backs off npm on 429 (default 300s / Retry-After), skips 60s retry storms, and keeps non-npm live", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const nowMs = Date.parse("2026-12-30T10:00:00.000Z");
+      const { kv, store } = createMemoryKv();
+      const cancelSpy = vi.fn(async () => undefined);
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.startsWith("https://registry.npmjs.org/")) {
+          return {
+            ok: false,
+            status: 429,
+            headers: new Headers(),
+            body: { cancel: cancelSpy },
+          } as unknown as Response;
+        }
+        if (url.includes("antigravity-cli-auto-updater")) {
+          return Response.json({ version: "1.9.0" });
+        }
+        return Response.json({
+          agents: [
+            { id: "cursor", version: "2.0.1" },
+            { id: "devin", version: "3.0.1" },
+          ],
+        });
+      });
+      const fetchFn = fetchMock as unknown as typeof fetch;
+
+      const cold = await getRuntimeLatestVersions({ kv, fetchFn, now: () => nowMs });
+      expect(cold.versions.agy).toBe("1.9.0");
+      expect(cold.versions.cursor).toBe("2.0.1");
+      expect(cold.versions.claude).toBeNull();
+      expect(cancelSpy).toHaveBeenCalledTimes(5);
+
+      const stored = JSON.parse(store.get(RUNTIME_LATEST_VERSIONS_KV_KEY)!) as {
+        expiresAt: number;
+        npmBackoffUntil?: number;
+      };
+      expect(stored.npmBackoffUntil).toBe(nowMs + 300_000);
+      expect(stored.expiresAt).toBe(nowMs + 300_000);
+
+      // 0-PII summary warn: zero URLs or headers leaked.
+      expect(warnSpy).toHaveBeenCalledWith(
+        "runtime_latest_versions_upstream_failed",
+        expect.objectContaining({
+          failedCount: 5,
+          rateLimitedCount: 5,
+          maxRetryAfterSec: 300,
+        }),
+      );
+      const serializedWarn = JSON.stringify(warnSpy.mock.calls[0]?.[1]);
+      expect(serializedWarn).not.toContain("registry.npmjs.org");
+      expect(serializedWarn).not.toContain("Alook-API");
+
+      // Sibling isolate sharing the same KV honors persisted backoff even if expiresAt is forced stale.
+      const siblingKv: RuntimeVersionKvCache = {
+        get: vi.fn(async (key: string) => {
+          const raw = store.get(key);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw) as Record<string, unknown>;
+          return JSON.stringify({ ...parsed, expiresAt: nowMs + 60_000 });
+        }),
+        put: kv.put,
+      };
+      fetchMock.mockClear();
+      const refreshed = await getRuntimeLatestVersions({
+        kv: siblingKv,
+        fetchFn,
+        now: () => nowMs + 120_000,
+      });
+      expect(refreshed.versions.agy).toBe("1.9.0");
+      // Only non-npm sources (agy + acp-registry) were fetched; all 5 npm sources skipped.
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      for (const [url] of fetchMock.mock.calls) {
+        expect(String(url)).not.toContain("registry.npmjs.org");
+      }
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("persists clamped Retry-After backoff on stale and cold all-429 failures without hammering npm", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const nowMs = Date.parse("2026-12-30T11:00:00.000Z");
+      const { kv, store, putSpy } = seedStaleKv(nowMs, { claude: "2.1.50" });
+      const { scheduled, waitUntil } = makeWaitUntil();
+      const httpDate = new Date(nowMs + 480_000).toUTCString();
+      const rateLimitedFetch = vi.fn(async (input: string | URL | Request) => {
+        if (String(input).startsWith("https://registry.npmjs.org/")) {
+          return new Response("too many", {
+            status: 429,
+            headers: { "Retry-After": httpDate },
+          });
+        }
+        return new Response("busy", { status: 503, headers: { "Retry-After": "999999" } });
+      }) as unknown as typeof fetch;
+
+      const staleRes = await getRuntimeLatestVersions({
+        kv,
+        fetchFn: rateLimitedFetch,
+        now: () => nowMs,
+        waitUntil,
+      });
+      expect(staleRes.versions.claude).toBe("2.1.50");
+      await Promise.all(scheduled);
+      expect(putSpy).toHaveBeenCalledTimes(1);
+      const persisted = JSON.parse(store.get(RUNTIME_LATEST_VERSIONS_KV_KEY)!) as {
+        expiresAt: number;
+        npmBackoffUntil?: number;
+      };
+      expect(persisted.npmBackoffUntil).toBe(nowMs + 480_000);
+      expect(persisted.expiresAt).toBe(nowMs + 480_000);
+
+      // Cold all-429 with low Retry-After clamps to 60s and persists backoff in KV.
+      const { kv: coldKv, store: coldStore } = createMemoryKv();
+      const coldFetch = vi.fn(async () => (
+        new Response("too many", { status: 429, headers: { "Retry-After": "5" } })
+      )) as unknown as typeof fetch;
+      const coldRes = await getRuntimeLatestVersions({
+        kv: coldKv,
+        fetchFn: coldFetch,
+        now: () => nowMs,
+      });
+      expect(coldRes.versions.claude).toBeNull();
+      const coldPersisted = JSON.parse(coldStore.get(RUNTIME_LATEST_VERSIONS_KV_KEY)!) as {
+        expiresAt: number;
+        npmBackoffUntil?: number;
+      };
+      expect(coldPersisted.npmBackoffUntil).toBe(nowMs + 60_000);
+      expect(coldPersisted.expiresAt).toBe(nowMs + 60_000);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
 });
