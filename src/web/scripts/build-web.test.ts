@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { DEFAULT_HEAP_MB } from "../../../scripts/ci/runners/run-web-typecheck.mjs"
 
-const { spawnSyncMock, ensureParaglideMock } = vi.hoisted(() => ({
+const { spawnSyncMock, ensureParaglideMock, readConfiguredLocalesMock } = vi.hoisted(() => ({
   spawnSyncMock: vi.fn(() => ({ status: 1, error: undefined })),
   ensureParaglideMock: vi.fn(),
+  readConfiguredLocalesMock: vi.fn(() => ({ baseLocale: "en", locales: ["en"] })),
 }))
 
 vi.mock("node:child_process", () => ({
@@ -12,6 +13,7 @@ vi.mock("node:child_process", () => ({
 
 vi.mock("./ensure-paraglide.mjs", () => ({
   ensureParaglide: ensureParaglideMock,
+  readConfiguredLocales: readConfiguredLocalesMock,
 }))
 
 async function runBuildScript(nodeOptions?: string): Promise<Record<string, string | undefined>> {
@@ -21,10 +23,12 @@ async function runBuildScript(nodeOptions?: string): Promise<Record<string, stri
   else process.env.NODE_OPTIONS = nodeOptions
   spawnSyncMock.mockClear()
   ensureParaglideMock.mockClear()
+  readConfiguredLocalesMock.mockClear()
   vi.resetModules()
   try {
     await import("./build-web")
     expect(ensureParaglideMock).toHaveBeenCalledTimes(1)
+    expect(readConfiguredLocalesMock).toHaveBeenCalledTimes(1)
     expect(spawnSyncMock).toHaveBeenCalledTimes(1)
     const call = spawnSyncMock.mock.calls[0] as unknown as [
       string,

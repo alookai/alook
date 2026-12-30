@@ -136,4 +136,55 @@ console.log(JSON.stringify(res));`
     expect(recovered.compiled).toBe(true)
     expect(readdirSync(join(fixture, ".cache"))).toEqual(["paraglide"])
   })
+
+  it("hashes all configured locales in settings.json and registers custom-alookLocale runtime strategy", () => {
+    const fixture = createFixtureWebRoot({ common_save: "Save" })
+    writeFileSync(
+      join(fixture, "project.inlang/settings.json"),
+      JSON.stringify(
+        {
+          $schema: "https://inlang.com/schema/project-settings",
+          baseLocale: "en",
+          locales: ["en", "zh-CN"],
+          modules: ["./node_modules/@inlang/plugin-message-format/dist/index.js"],
+          "plugin.inlang.messageFormat": { pathPattern: "./messages/{locale}.json" },
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    )
+    writeFileSync(
+      join(fixture, "messages/zh-CN.json"),
+      JSON.stringify(
+        { $schema: "https://inlang.com/schema/inlang-message-format", common_save: "Save ZH" },
+        null,
+        2,
+      ),
+      "utf8",
+    )
+
+    const initial = ensureParaglide(fixture)
+    expect(initial.compiled).toBe(true)
+    const runtimeJs = readFileSync(join(fixture, ".cache/paraglide/runtime.js"), "utf8")
+    expect(runtimeJs).toContain('"custom-alookLocale"')
+    expect(runtimeJs).toContain("__ALOOK_LOCALE__")
+    expect(runtimeJs).toContain("defineCustomClientStrategy")
+    expect(runtimeJs).toContain("experimentalStaticLocale = undefined")
+
+    writeFileSync(
+      join(fixture, "messages/zh-CN.json"),
+      JSON.stringify(
+        { $schema: "https://inlang.com/schema/inlang-message-format", common_save: "Save ZH v2" },
+        null,
+        2,
+      ),
+      "utf8",
+    )
+    const nextStamp = computeParaglideStamp(fixture)
+    expect(nextStamp).not.toBe(initial.stamp)
+    const recompiled = ensureParaglide(fixture)
+    expect(recompiled.compiled).toBe(true)
+    expect(readFileSync(join(fixture, ".cache/paraglide/messages/common_save.js"), "utf8")).toContain("Save ZH v2")
+  })
 })

@@ -43,6 +43,10 @@ export const ALLOWLISTED_CJK_PATH_RULES = [
     name: "daemon-pii-cjk-rules",
     pattern: /^src\/daemon\/src\/pii\//,
   },
+  {
+    name: "web-paraglide-non-en-catalogs",
+    pattern: /^src\/web\/messages\/(?!en\.json$)[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-[A-Z]{2})?\.json$/,
+  },
 ]
 
 export const ALLOWLISTED_HOME_PATH_USERNAMES = new Set([

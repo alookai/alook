@@ -6,6 +6,7 @@ import {
   isUiPerfTelemetryAllowed,
   trackAnalyticsEvent,
 } from "@/lib/analytics-foundation"
+import { reportLocaleBootTelemetry } from "@/lib/i18n/boot-telemetry"
 
 const SLOW_INTERACTION_THRESHOLD_MS = 150
 export const MAX_SLOW_INTERACTION_MS = 60_000
@@ -86,6 +87,7 @@ function isValidSlowInteraction(entry: PerformanceEntry, now: number): boolean {
 
 export function attachSlowInteractionTelemetry(): () => void {
   if (!isUiPerfTelemetryAllowed()) return () => {}
+  reportLocaleBootTelemetry(trackAnalyticsEvent)
   if (sessionEmittedCount >= MAX_SLOW_INTERACTIONS_PER_SESSION) return () => {}
   if (typeof PerformanceObserver !== "function") return () => {}
   const supported = PerformanceObserver.supportedEntryTypes

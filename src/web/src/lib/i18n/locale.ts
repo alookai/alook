@@ -1,0 +1,526 @@
+export const BASE_LOCALE = "en" as const
+const SUPPORTED_LOCALES = ["en", "zh-CN"] as const
+export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number]
+export type LocalePreference = "auto" | SupportedLocale
+
+export const LOCALE_COOKIE_NAME = "alook_locale"
+export const LOCALE_STORAGE_KEY = "alook-locale"
+export const SSR_LOCALE_ATTR = "data-alook-ssr-locale"
+const LOCALE_RELOAD_GUARD_KEY = "alook:i18n:reload-guard"
+const LOCALE_COOKIE_MAX_AGE_SECONDS = 31_536_000
+
+export const LOCALE_ENDONYMS: Readonly<Record<LocalePreference, string>> = {
+  auto: "Auto",
+  en: "English",
+  "zh-CN": "简体中文",
+}
+
+type LocaleResolutionSource =
+  | "cookie"
+  | "local_storage"
+  | "accept_language"
+  | "navigator"
+  | "default"
+
+type LocaleBootOutcome = "ok" | "error"
+type LocaleBootErrorCode =
+  | "cookie_blocked"
+  | "ssr_cookie_drift"
+  | "invalid_stored_locale"
+
+export interface LocaleBootRecord {
+  locale: SupportedLocale
+  desired: SupportedLocale
+  source: LocaleResolutionSource
+  outcome: LocaleBootOutcome
+  errorCode?: LocaleBootErrorCode
+}
+
+export interface RequestLocaleResolution {
+  locale: SupportedLocale
+  source: "cookie" | "accept_language" | "default"
+  hasExplicitCookie: boolean
+}
+
+const CLIENT_SHELL_PREFIXES = ["/c", "/d"] as const
+
+export function isSupportedLocale(value: unknown): value is SupportedLocale {
+  return value === "en" || value === "zh-CN"
+}
+
+export function isLocalePreference(value: unknown): value is LocalePreference {
+  return value === "auto" || isSupportedLocale(value)
+}
+
+/**
+ * Normalizes a BCP-47 language tag into a supported Alook locale.
+ * Simplified Chinese tags (zh, zh-CN, zh-SG, zh-Hans, zh-Hans-*) map to "zh-CN".
+ * Explicit Traditional Chinese tags (zh-TW, zh-HK, zh-MO, zh-Hant*) return null so
+ * negotiation falls through to the next preferred language and ultimately "en".
+ */
+export function normalizeLocaleTag(rawTag: unknown): SupportedLocale | null {
+  if (typeof rawTag !== "string") return null
+  const normalized = rawTag.trim().toLowerCase().replace(/_/g, "-")
+  if (!normalized) return null
+  if (normalized === "en" || normalized.startsWith("en-")) return "en"
+  if (
+    normalized === "zh-tw"
+    || normalized === "zh-hk"
+    || normalized === "zh-mo"
+    || normalized === "zh-hant"
+    || normalized.startsWith("zh-hant-")
+  ) {
+    return null
+  }
+  if (
+    normalized === "zh"
+    || normalized === "zh-cn"
+    || normalized === "zh-sg"
+    || normalized === "zh-chs"
+    || normalized === "zh-hans"
+    || normalized.startsWith("zh-hans-")
+  ) {
+    return "zh-CN"
+  }
+  return null
+}
+
+export function parseLocaleCookie(cookieHeader: string | null | undefined): SupportedLocale | null {
+  if (!cookieHeader) return null
+  const parts = cookieHeader.split(";")
+  for (const part of parts) {
+    const eqIndex = part.indexOf("=")
+    if (eqIndex <= 0) continue
+    const name = part.slice(0, eqIndex).trim()
+    if (name !== LOCALE_COOKIE_NAME) continue
+    const rawValue = part.slice(eqIndex + 1).trim()
+    let decoded = rawValue
+    try {
+      decoded = decodeURIComponent(rawValue)
+    } catch {
+      // Keep raw value when percent-decoding fails.
+    }
+    return isSupportedLocale(decoded) ? decoded : null
+  }
+  return null
+}
+
+export function resolveLocaleFromAcceptLanguage(
+  header: string | null | undefined,
+  activeLocales: readonly SupportedLocale[] = SUPPORTED_LOCALES,
+): SupportedLocale | null {
+  if (!header) return null
+  const activeSet = new Set<SupportedLocale>(activeLocales)
+  const weighted = header
+    .split(",")
+    .map((entry, index) => {
+      const [rawTag = "", ...params] = entry.split(";").map((part) => part.trim())
+      let q = 1
+      for (const param of params) {
+        if (/^q=/i.test(param)) {
+          const parsed = Number(param.slice(2).trim())
+          q = Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : 0
+        }
+      }
+      return { rawTag, q, index }
+    })
+    .filter((item) => item.q > 0 && item.rawTag.length > 0)
+    .sort((a, b) => b.q - a.q || a.index - b.index)
+
+  for (const item of weighted) {
+    const matched = normalizeLocaleTag(item.rawTag)
+    if (matched && activeSet.has(matched)) return matched
+  }
+  return null
+}
+
+export function resolveLocaleFromLanguages(
+  languages: readonly string[] | null | undefined,
+  activeLocales: readonly SupportedLocale[] = SUPPORTED_LOCALES,
+): SupportedLocale | null {
+  if (!languages || languages.length === 0) return null
+  const activeSet = new Set<SupportedLocale>(activeLocales)
+  for (const lang of languages) {
+    const matched = normalizeLocaleTag(lang)
+    if (matched && activeSet.has(matched)) return matched
+  }
+  return null
+}
+
+export function resolveRequestLocale(
+  headers: Headers,
+  activeLocales: readonly SupportedLocale[] = SUPPORTED_LOCALES,
+): RequestLocaleResolution {
+  const activeSet = new Set<SupportedLocale>(activeLocales)
+  const cookieLocale = parseLocaleCookie(headers.get("cookie"))
+  if (cookieLocale) {
+    return {
+      locale: activeSet.has(cookieLocale) ? cookieLocale : BASE_LOCALE,
+      source: "cookie",
+      hasExplicitCookie: true,
+    }
+  }
+  const negotiated = resolveLocaleFromAcceptLanguage(
+    headers.get("accept-language"),
+    activeLocales,
+  )
+  if (negotiated) {
+    return {
+      locale: negotiated,
+      source: "accept_language",
+      hasExplicitCookie: false,
+    }
+  }
+  return {
+    locale: BASE_LOCALE,
+    source: "default",
+    hasExplicitCookie: false,
+  }
+}
+
+export function getBuildTimeLocale(): SupportedLocale {
+  if (typeof process === "undefined") return BASE_LOCALE
+  const candidate = process.env.ALOOK_BUILD_LOCALE
+  return isSupportedLocale(candidate) ? candidate : BASE_LOCALE
+}
+
+export function isClientShellPath(pathname: string): boolean {
+  for (const prefix of CLIENT_SHELL_PREFIXES) {
+    if (pathname === prefix || pathname.startsWith(`${prefix}/`)) return true
+  }
+  return false
+}
+
+export function toAnalyticsLocaleSlug(value: LocalePreference): "auto" | "en" | "zh-cn" {
+  if (value === "zh-CN") return "zh-cn"
+  return value
+}
+
+export function buildLocaleCookieHeader(
+  locale: SupportedLocale | null,
+  secure: boolean,
+): string {
+  const attrs = locale === null
+    ? `${LOCALE_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`
+    : `${LOCALE_COOKIE_NAME}=${encodeURIComponent(locale)}; Path=/; `
+      + `Max-Age=${LOCALE_COOKIE_MAX_AGE_SECONDS}; SameSite=Lax`
+  return secure ? `${attrs}; Secure` : attrs
+}
+
+export function readStoredLocalePreference(): LocalePreference {
+  if (typeof document !== "undefined") {
+    try {
+      const fromCookie = parseLocaleCookie(document.cookie)
+      if (fromCookie) return fromCookie
+    } catch {
+      // Sandboxed iframe or opaque origin may deny cookie reads.
+    }
+  }
+  if (typeof window !== "undefined") {
+    try {
+      const raw = window.localStorage.getItem(LOCALE_STORAGE_KEY)
+      if (isSupportedLocale(raw)) return raw
+    } catch {
+      // Storage access denied.
+    }
+  }
+  return "auto"
+}
+
+export interface ClientBootstrapEnvironment {
+  ssrLocale: SupportedLocale
+  pathname: string
+  activeLocales: readonly SupportedLocale[]
+  cookieHeader: string
+  writeCookie: (value: string) => void
+  readCookie: () => string
+  readLocalStorage: () => string | null
+  readSessionGuard: () => string | null
+  writeSessionGuard: (value: string) => void
+  languages: readonly string[]
+  isHttps: boolean
+  reload: () => void
+}
+
+export interface ClientBootstrapResult {
+  runtimeLocale: SupportedLocale
+  didReload: boolean
+  bootRecord: LocaleBootRecord
+}
+
+/**
+ * Evaluates pre-hydration locale alignment.
+ * On prerendered SSR pages, if desired locale differs from the baked SSR HTML:
+ * - Only explicit localStorage overrides attempt a single guarded cookie+reload sync.
+ * - If cookies are blocked or the reload guard already fired, hydration stays on
+ *   `ssrLocale` so React never throws #418/#425 and zero reload loops occur.
+ */
+export function evaluateClientLocaleBootstrap(
+  env: ClientBootstrapEnvironment,
+): ClientBootstrapResult {
+  const activeSet = new Set<SupportedLocale>(env.activeLocales)
+  const clamp = (loc: SupportedLocale | null): SupportedLocale | null =>
+    loc && activeSet.has(loc) ? loc : null
+
+  const cookieLocale = clamp(parseLocaleCookie(env.cookieHeader))
+  let desired: SupportedLocale = BASE_LOCALE
+  let source: LocaleResolutionSource = "default"
+
+  if (cookieLocale) {
+    desired = cookieLocale
+    source = "cookie"
+  } else {
+    const storedRaw = env.readLocalStorage()
+    const storedLocale = clamp(isSupportedLocale(storedRaw) ? storedRaw : null)
+    if (storedLocale) {
+      desired = storedLocale
+      source = "local_storage"
+    } else {
+      const navLocale = resolveLocaleFromLanguages(env.languages, env.activeLocales)
+      if (navLocale) {
+        desired = navLocale
+        source = "navigator"
+      }
+    }
+  }
+
+  if (isClientShellPath(env.pathname)) {
+    return {
+      runtimeLocale: desired,
+      didReload: false,
+      bootRecord: {
+        locale: desired,
+        desired,
+        source,
+        outcome: "ok",
+      },
+    }
+  }
+
+  if (desired === env.ssrLocale) {
+    return {
+      runtimeLocale: env.ssrLocale,
+      didReload: false,
+      bootRecord: {
+        locale: env.ssrLocale,
+        desired,
+        source,
+        outcome: "ok",
+      },
+    }
+  }
+
+  let cookieBlocked = false
+  if (source === "local_storage") {
+    const guardToken = `${env.ssrLocale}->${desired}`
+    const alreadyReloaded = env.readSessionGuard() === guardToken
+    try {
+      env.writeCookie(buildLocaleCookieHeader(desired, env.isHttps))
+      const verified = parseLocaleCookie(env.readCookie()) === desired
+      if (!verified) {
+        cookieBlocked = true
+      } else if (!alreadyReloaded) {
+        env.writeSessionGuard(guardToken)
+        env.reload()
+        return {
+          runtimeLocale: env.ssrLocale,
+          didReload: true,
+          bootRecord: {
+            locale: env.ssrLocale,
+            desired,
+            source,
+            outcome: "ok",
+          },
+        }
+      }
+    } catch {
+      cookieBlocked = true
+    }
+  }
+
+  return {
+    runtimeLocale: env.ssrLocale,
+    didReload: false,
+    bootRecord: {
+      locale: env.ssrLocale,
+      desired,
+      source,
+      outcome: "error",
+      errorCode: cookieBlocked ? "cookie_blocked" : "ssr_cookie_drift",
+    },
+  }
+}
+
+export function buildLocaleBootstrapScript(
+  ssrLocale: SupportedLocale,
+  activeLocales: readonly SupportedLocale[] = SUPPORTED_LOCALES,
+): string {
+  const ssr = JSON.stringify(ssrLocale)
+  const ssrAttr = JSON.stringify(SSR_LOCALE_ATTR)
+  if (activeLocales.length <= 1) {
+    return (
+      `(function(){var d=document.documentElement;d.setAttribute(${ssrAttr},${ssr});`
+      + `window.__ALOOK_LOCALE__=${ssr};`
+      + `window.__ALOOK_LOCALE_BOOT__={locale:${ssr},desired:${ssr},source:"default",outcome:"ok"};})();`
+    )
+  }
+  const act = JSON.stringify(activeLocales)
+  const ck = JSON.stringify(LOCALE_COOKIE_NAME)
+  const ls = JSON.stringify(LOCALE_STORAGE_KEY)
+  const gd = JSON.stringify(LOCALE_RELOAD_GUARD_KEY)
+  const ma = String(LOCALE_COOKIE_MAX_AGE_SECONDS)
+
+  return (
+    `(function(){try{var s=${ssr},a=${act},d=document.documentElement;`
+    + `d.setAttribute(${ssrAttr},s);`
+    + `var ok=function(v){return a.indexOf(v)!==-1};`
+    + `var rc=function(){try{var m=document.cookie.match(/(?:^|;\\s*)`
+    + `${LOCALE_COOKIE_NAME}=([^;]*)/);`
+    + `var v=m?decodeURIComponent(m[1]):"";return ok(v)?v:null}catch(e){return null}};`
+    + `var de="en",sr="default",c=rc();`
+    + `if(c){de=c;sr="cookie"}else{var l=null;`
+    + `try{var r=localStorage.getItem(${ls});if(ok(r))l=r}catch(e){}`
+    + `if(l){de=l;sr="local_storage"}else{for(var nl=navigator.languages||[],i=0;i<nl.length;i++){`
+    + `var t=String(nl[i]||"").trim().toLowerCase().replace(/_/g,"-");`
+    + `var n=/^en(?:-|$)/.test(t)?"en":/^zh(?:-(?:cn|sg|chs|hans(?:-|$)))?$/.test(t)?"zh-CN":null;`
+    + `if(n&&ok(n)){de=n;sr="navigator";break}}}}`
+    + `var p=location.pathname,sh=/^\\/[cd](?:\\/|$)/.test(p),fn=sh?de:s,ou="ok",er;`
+    + `if(!sh&&de!==s){var bl=false;if(sr==="local_storage"){`
+    + `var tk=s+"->"+de,pv=null;try{pv=sessionStorage.getItem(${gd})}catch(e){}`
+    + `try{document.cookie=${ck}+"="+encodeURIComponent(de)+"; Path=/; Max-Age=${ma}; SameSite=Lax"`
+    + `+(location.protocol==="https:"?"; Secure":"");`
+    + `if(rc()!==de)bl=true;else if(pv!==tk){`
+    + `try{sessionStorage.setItem(${gd},tk)}catch(e){}location.reload();return}}catch(e){bl=true}}`
+    + `ou="error";er=bl?"cookie_blocked":"ssr_cookie_drift"}`
+    + `window.__ALOOK_LOCALE__=fn;d.lang=fn;`
+    + `window.__ALOOK_LOCALE_BOOT__={locale:fn,desired:de,source:sr,outcome:ou,errorCode:er}`
+    + `}catch(e){window.__ALOOK_LOCALE__=${ssr}}})();`
+  )
+}
+
+export interface ApplyLocalePreferenceOptions {
+  reload?: boolean
+  surface?: string
+  now?: () => number
+  reloadPage?: () => void
+  trackEvent?: (event: {
+    kind: "interaction"
+    name: "i18n.locale_switch"
+    surface: string
+    target: "auto" | "en" | "zh-cn"
+    outcome: "ok" | "error"
+    errorCode?: string
+    durationMs: number
+  }) => void
+}
+
+export interface ApplyLocalePreferenceResult {
+  ok: boolean
+  preference: LocalePreference | null
+  errorCode?: "invalid_locale" | "cookie_write_failed" | "storage_denied"
+}
+
+function emitTelemetryFallback(event: {
+  kind: "interaction" | "operation"
+  name: string
+  surface: string
+  target: string
+  entrySource?: string
+  outcome: "ok" | "error"
+  errorCode?: string
+  durationMs?: number
+}): void {
+  void import("@/lib/analytics-foundation")
+    .then(({ trackAnalyticsEvent }) => {
+      trackAnalyticsEvent(event)
+    })
+    .catch(() => {})
+}
+
+export function applyLocalePreference(
+  nextPreference: string,
+  options: ApplyLocalePreferenceOptions = {},
+): ApplyLocalePreferenceResult {
+  const now = options.now ?? (() => (
+    typeof performance !== "undefined" && typeof performance.now === "function"
+      ? performance.now()
+      : Date.now()
+  ))
+  const startedAt = now()
+  const surface = options.surface ?? "appearance_settings"
+  const emit = options.trackEvent ?? emitTelemetryFallback
+
+  if (!isLocalePreference(nextPreference)) {
+    emit({
+      kind: "interaction",
+      name: "i18n.locale_switch",
+      surface,
+      target: "auto",
+      outcome: "error",
+      errorCode: "invalid_locale",
+      durationMs: Math.max(0, Math.round(now() - startedAt)),
+    })
+    return { ok: false, preference: null, errorCode: "invalid_locale" }
+  }
+
+  let cookieError = false
+  let storageError = false
+  const isHttps = typeof window !== "undefined" && window.location?.protocol === "https:"
+  const nextLocale = nextPreference === "auto" ? null : nextPreference
+
+  if (typeof document !== "undefined") {
+    try {
+      document.cookie = buildLocaleCookieHeader(nextLocale, isHttps)
+      const verified = parseLocaleCookie(document.cookie)
+      if (nextLocale !== null && verified !== nextLocale) {
+        cookieError = true
+      }
+    } catch {
+      cookieError = true
+    }
+  }
+
+  if (typeof window !== "undefined") {
+    try {
+      if (nextLocale === null) {
+        window.localStorage.removeItem(LOCALE_STORAGE_KEY)
+      } else {
+        window.localStorage.setItem(LOCALE_STORAGE_KEY, nextLocale)
+      }
+    } catch {
+      storageError = true
+    }
+    try {
+      window.sessionStorage.removeItem(LOCALE_RELOAD_GUARD_KEY)
+    } catch {
+      // Ignore sessionStorage restrictions.
+    }
+  }
+
+  const errorCode = cookieError
+    ? "cookie_write_failed"
+    : storageError
+      ? "storage_denied"
+      : undefined
+
+  emit({
+    kind: "interaction",
+    name: "i18n.locale_switch",
+    surface,
+    target: toAnalyticsLocaleSlug(nextPreference),
+    outcome: errorCode ? "error" : "ok",
+    ...(errorCode ? { errorCode } : {}),
+    durationMs: Math.max(0, Math.round(now() - startedAt)),
+  })
+
+  if (options.reload !== false && typeof window !== "undefined") {
+    const reloadPage = options.reloadPage ?? (() => window.location.reload())
+    reloadPage()
+  }
+
+  return {
+    ok: !errorCode,
+    preference: nextPreference,
+    ...(errorCode ? { errorCode } : {}),
+  }
+}

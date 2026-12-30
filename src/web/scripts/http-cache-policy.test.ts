@@ -91,6 +91,42 @@ describe("HTTP cache configuration", () => {
     expect(matchingPolicies("blog/public/_headers", pathname)).toHaveLength(1)
   })
 
+  it("keeps static assets bypassing Main run_worker_first while routing localized HTML, RSC .txt, and /_locales/*", () => {
+    const rules = parseRunWorkerFirstRules(readFileSync(path.join(root, "wrangler.toml"), "utf8"))
+    expect(rules).not.toBeNull()
+    for (const staticAsset of [
+      "/_next/static/chunks/content-hash.js",
+      "/landing/people/lin.webp",
+      "/fonts/ma-shan-zheng/5.3.2/400.css",
+      "/alook.svg",
+      "/manifest.json",
+      "/sw.js",
+      "/version.json",
+      "/robots.txt",
+      "/index.md",
+      "/pricing.md",
+      "/agents/claude-code.md",
+      "/compare/alook-vs-slack.md",
+      "/contact/gus-photo.jpeg",
+    ]) {
+      expect(matchesWorkerFirst(rules!, staticAsset), staticAsset).toBe(false)
+    }
+    for (const workerRoute of [
+      "/",
+      "/index.txt",
+      "/pricing",
+      "/pricing.txt",
+      "/pricing/__next.pricing.__PAGE__.txt",
+      "/sign-in",
+      "/sign-in/mobile",
+      "/agents/claude-code",
+      "/tools/agents-md-generator",
+      "/_locales/zh-CN/pricing",
+    ]) {
+      expect(matchesWorkerFirst(rules!, workerRoute), workerRoute).toBe(true)
+    }
+  })
+
   it.each([
     "/",
     "/pricing",

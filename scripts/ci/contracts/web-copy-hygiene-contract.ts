@@ -174,28 +174,128 @@ function extractMessageStrings(value: unknown, key: string, violations: string[]
   return []
 }
 
-function validatePlaceholders(key: string, text: string, violations: string[]): void {
+function extractPlaceholders(text: string): Set<string> {
+  const names = new Set<string>()
+  for (const match of text.matchAll(PLACEHOLDER_RE)) {
+    const name = match[1] ?? ""
+    if (VALID_PLACEHOLDER_NAME_RE.test(name)) {
+      names.add(name)
+    }
+  }
+  return names
+}
+
+function validatePlaceholders(
+  key: string,
+  text: string,
+  violations: string[],
+  catalogLabel = "messages/en.json",
+): void {
   let depth = 0
   for (const ch of text) {
     if (ch === "{") depth += 1
     else if (ch === "}") {
       depth -= 1
       if (depth < 0) {
-        violations.push(`messages/en.json key "${key}" has unbalanced closing brace "}".`)
+        violations.push(`${catalogLabel} key "${key}" has unbalanced closing brace "}".`)
         return
       }
     }
   }
   if (depth !== 0) {
-    violations.push(`messages/en.json key "${key}" has unbalanced opening brace "{".`)
+    violations.push(`${catalogLabel} key "${key}" has unbalanced opening brace "{".`)
     return
   }
   for (const match of text.matchAll(PLACEHOLDER_RE)) {
     const name = match[1] ?? ""
     if (!VALID_PLACEHOLDER_NAME_RE.test(name)) {
-      violations.push(`messages/en.json key "${key}" has invalid placeholder "{${name}}".`)
+      violations.push(`${catalogLabel} key "${key}" has invalid placeholder "{${name}}".`)
     }
   }
+}
+
+export function validateLocaleParityCatalog(
+  locale: string,
+  rawLocaleJson: string,
+  baseRecord: Readonly<Record<string, unknown>>,
+): { keys: string[]; violations: string[] } {
+  const catalogLabel = `messages/${locale}.json`
+  const violations: string[] = []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(rawLocaleJson)
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error)
+    return { keys: [], violations: [`${catalogLabel} is not valid JSON: ${msg}`] }
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { keys: [], violations: [`${catalogLabel} must be a top-level JSON object.`] }
+  }
+  const record = parsed as Record<string, unknown>
+  if (record.$schema !== EXPECTED_SCHEMA_URL) {
+    violations.push(`${catalogLabel} must set "$schema": "${EXPECTED_SCHEMA_URL}".`)
+  }
+  const keys = Object.keys(record).filter((k) => k !== "$schema")
+  const sorted = [...keys].sort(compareCodePoint)
+  if (keys.some((k, idx) => k !== sorted[idx])) {
+    violations.push(`${catalogLabel} keys must remain sorted lexicographically.`)
+  }
+
+  const baseKeys = Object.keys(baseRecord).filter((k) => k !== "$schema")
+  const baseKeySet = new Set(baseKeys)
+  const localeKeySet = new Set(keys)
+
+  for (const baseKey of baseKeys) {
+    if (!localeKeySet.has(baseKey)) {
+      violations.push(
+        `${catalogLabel} is missing key "${baseKey}" required by messages/en.json (100% parity).`,
+      )
+    }
+  }
+  for (const key of keys) {
+    if (!baseKeySet.has(key)) {
+      violations.push(
+        `${catalogLabel} has orphan key "${key}" not present in messages/en.json.`,
+      )
+      continue
+    }
+    const baseTexts = extractMessageStrings(baseRecord[key], key, [])
+    const localeTexts = extractMessageStrings(record[key], key, violations)
+    for (const text of localeTexts) {
+      if (text.trim().length === 0) {
+        violations.push(`${catalogLabel} key "${key}" must not be empty or whitespace-only.`)
+      }
+      validatePlaceholders(key, text, violations, catalogLabel)
+      const isToolsKey = key.startsWith("tools_")
+      for (const rule of BANNED_MESSAGE_JARGON) {
+        if (rule.allowInTools && isToolsKey) continue
+        if (rule.pattern.test(text)) {
+          violations.push(
+            `${catalogLabel} key "${key}" violates anti-jargon rule (${rule.label}).`,
+          )
+        }
+      }
+    }
+    const expectedParams = new Set<string>()
+    for (const text of baseTexts) {
+      for (const name of extractPlaceholders(text)) expectedParams.add(name)
+    }
+    const actualParams = new Set<string>()
+    for (const text of localeTexts) {
+      for (const name of extractPlaceholders(text)) actualParams.add(name)
+    }
+    const missingParams = [...expectedParams].filter((p) => !actualParams.has(p)).sort()
+    const extraParams = [...actualParams].filter((p) => !expectedParams.has(p)).sort()
+    if (missingParams.length > 0 || extraParams.length > 0) {
+      const detail = [
+        missingParams.length > 0 ? `missing {${missingParams.join("}, {")}}` : "",
+        extraParams.length > 0 ? `extra {${extraParams.join("}, {")}}` : "",
+      ].filter(Boolean).join("; ")
+      violations.push(`${catalogLabel} key "${key}" placeholder mismatch vs en.json (${detail}).`)
+    }
+  }
+
+  return { keys, violations }
 }
 
 export function validateMessagesCatalog(
@@ -434,6 +534,7 @@ export function validateWebCopyHygiene(
   ratchet: HardcodedCopyRatchet,
   options?: {
     messagesJsonOverride?: string
+    localeCatalogsOverride?: Readonly<Record<string, string>>
     seoGuidesJsonOverride?: string | null
     usageFilesOverride?: ReadonlyArray<{ file: string; source: string }>
     ratchetFilesOverride?: ReadonlyArray<{ file: string; source: string }>
@@ -444,6 +545,48 @@ export function validateWebCopyHygiene(
   const rawMessages = options?.messagesJsonOverride ?? readFileSync(messagesPath, "utf8")
   const catalog = validateMessagesCatalog(rawMessages)
   violations.push(...catalog.violations)
+
+  let baseRecord: Record<string, unknown> | null = null
+  try {
+    const parsedBase = JSON.parse(rawMessages)
+    if (parsedBase && typeof parsedBase === "object" && !Array.isArray(parsedBase)) {
+      baseRecord = parsedBase as Record<string, unknown>
+    }
+  } catch {
+    baseRecord = null
+  }
+
+  if (baseRecord) {
+    if (options?.localeCatalogsOverride) {
+      for (const [locale, rawLocaleJson] of Object.entries(options.localeCatalogsOverride)) {
+        if (locale === "en") continue
+        violations.push(...validateLocaleParityCatalog(locale, rawLocaleJson, baseRecord).violations)
+      }
+    } else if (!options?.messagesJsonOverride) {
+      const settingsPath = resolve(rootDir, "src/web/project.inlang/settings.json")
+      if (existsSync(settingsPath)) {
+        const settings = JSON.parse(readFileSync(settingsPath, "utf8")) as {
+          baseLocale?: string
+          locales?: string[]
+        }
+        const baseLocale = settings.baseLocale ?? "en"
+        const nonBaseLocales = (settings.locales ?? []).filter((loc) => loc !== baseLocale)
+        for (const locale of nonBaseLocales) {
+          const localePath = resolve(rootDir, `src/web/messages/${locale}.json`)
+          if (!existsSync(localePath)) {
+            violations.push(
+              `Missing locale catalog "src/web/messages/${locale}.json" declared in project.inlang/settings.json.`,
+            )
+            continue
+          }
+          const rawLocaleJson = readFileSync(localePath, "utf8")
+          violations.push(
+            ...validateLocaleParityCatalog(locale, rawLocaleJson, baseRecord).violations,
+          )
+        }
+      }
+    }
+  }
 
   const seoGuidesPath = resolve(rootDir, "src/web/messages/seo-guides.json")
   const rawSeoGuides =

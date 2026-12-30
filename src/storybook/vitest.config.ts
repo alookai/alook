@@ -9,9 +9,15 @@ import {
   storybookResolveAliases,
   stubStorybookZoneUtilitiesPlugin,
 } from "./preview/zone-utilities-alias.ts"
+import {
+  PSEUDO_LOCALE_TAG,
+  createStorybookPseudoLocalePlugin,
+} from "../web/scripts/pseudo-locale.mjs"
 
 const here = dirname(fileURLToPath(import.meta.url))
+const webRoot = resolve(here, "../web")
 const theme = process.env.STORYBOOK_THEME === "dark" ? "dark" : "light"
+const pseudoLocaleEnabled = process.env.STORYBOOK_LOCALE === PSEUDO_LOCALE_TAG
 const requestedWorkers = Number(process.env.STORYBOOK_MAX_WORKERS)
 const browserContextWorkers = Number.isInteger(requestedWorkers) && requestedWorkers > 0
   ? requestedWorkers
@@ -49,6 +55,7 @@ export default defineConfig({
               return null
             },
           },
+          ...(pseudoLocaleEnabled ? [createStorybookPseudoLocalePlugin(webRoot)] : []),
           storybookTest({
             configDir: resolve(here, ".storybook"),
             disableAddonDocs: false,
@@ -56,7 +63,11 @@ export default defineConfig({
           }),
         ],
         test: {
-          name: theme === "dark" ? "storybook-dark" : "storybook",
+          name: pseudoLocaleEnabled
+            ? "storybook-pseudo-locale"
+            : theme === "dark"
+              ? "storybook-dark"
+              : "storybook",
           isolate: false,
           testTimeout: 30_000,
           hookTimeout: 30_000,
@@ -83,7 +94,10 @@ export default defineConfig({
         },
       },
       {
-        plugins: [stubStorybookZoneUtilitiesPlugin()],
+        plugins: [
+          stubStorybookZoneUtilitiesPlugin(),
+          ...(pseudoLocaleEnabled ? [createStorybookPseudoLocalePlugin(webRoot)] : []),
+        ],
         resolve: {
           alias: [...storybookResolveAliases],
           dedupe: ["react", "react-dom", "@tanstack/react-query", "@tanstack/react-store", "@tanstack/store"],

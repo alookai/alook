@@ -1,0 +1,162 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, describe, expect, it } from "vitest"
+import {
+  extractNextStaticRefs,
+  isLocalizableExportArtifact,
+  stageLocalizedExportArtifacts,
+} from "./dual-locale-export"
+import {
+  createStorybookPseudoLocalePlugin,
+  generatePseudoLocaleCatalog,
+  pseudolocalizeText,
+} from "./pseudo-locale.mjs"
+
+const tempDirs: string[] = []
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+function writeFixtureFile(root: string, rel: string, content: string): void {
+  const full = join(root, rel)
+  mkdirSync(join(full, ".."), { recursive: true })
+  writeFileSync(full, content, "utf8")
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true })
+  }
+})
+
+describe("dual-locale static export staging", () => {
+  it("stages localized HTML and RSC .txt payloads while verifying identical Pass 1 _next/static chunks", () => {
+    const baseOut = makeTempDir("alook-base-out-")
+    const zhOut = makeTempDir("alook-zh-out-")
+    const sharedHtmlEn = '<!doctype html><html lang="en"><script src="/_next/static/chunks/app-abc.js"></script><link href="/_next/static/css/main-123.css"/></html>'
+    const sharedHtmlZh = '<!doctype html><html lang="zh-CN"><script src="/_next/static/chunks/app-abc.js"></script><link href="/_next/static/css/main-123.css"/></html>'
+
+    writeFixtureFile(baseOut, "_next/static/chunks/app-abc.js", "console.log(1)")
+    writeFixtureFile(baseOut, "_next/static/css/main-123.css", "body{}")
+    writeFixtureFile(baseOut, "index.html", sharedHtmlEn)
+    writeFixtureFile(baseOut, "pricing.html", sharedHtmlEn)
+    writeFixtureFile(baseOut, "pricing.txt", "0:en-rsc")
+    writeFixtureFile(baseOut, "c.html", "<html>shell</html>")
+    writeFixtureFile(baseOut, "robots.txt", "User-agent: *")
+
+    writeFixtureFile(zhOut, "_next/static/chunks/app-abc.js", "console.log(1)")
+    writeFixtureFile(zhOut, "_next/static/css/main-123.css", "body{}")
+    writeFixtureFile(zhOut, "index.html", sharedHtmlZh)
+    writeFixtureFile(zhOut, "pricing.html", sharedHtmlZh)
+    writeFixtureFile(zhOut, "pricing.txt", "0:zh-rsc")
+    writeFixtureFile(zhOut, "pricing/__next.pricing.__PAGE__.txt", "1:zh-segment")
+    writeFixtureFile(zhOut, "c.html", "<html>shell</html>")
+    writeFixtureFile(zhOut, "404.html", "<html>404</html>")
+    writeFixtureFile(zhOut, "robots.txt", "User-agent: *")
+    writeFixtureFile(zhOut, "alook.svg", "<svg/>")
+
+    const result = stageLocalizedExportArtifacts({
+      baseOutDir: baseOut,
+      localeOutDir: zhOut,
+      locale: "zh-CN",
+    })
+    expect(result).toEqual({
+      locale: "zh-CN",
+      copiedHtmlCount: 2,
+      copiedRscCount: 2,
+      verifiedStaticRefCount: 4,
+    })
+    expect(readFileSync(join(baseOut, "_locales/zh-CN/pricing.html"), "utf8")).toContain('lang="zh-CN"')
+    expect(readFileSync(join(baseOut, "_locales/zh-CN/pricing.txt"), "utf8")).toBe("0:zh-rsc")
+    expect(readFileSync(join(baseOut, "_locales/zh-CN/pricing/__next.pricing.__PAGE__.txt"), "utf8")).toBe(
+      "1:zh-segment",
+    )
+    expect(existsSync(join(baseOut, "_locales/zh-CN/c.html"))).toBe(false)
+    expect(existsSync(join(baseOut, "_locales/zh-CN/404.html"))).toBe(false)
+    expect(existsSync(join(baseOut, "_locales/zh-CN/robots.txt"))).toBe(false)
+    expect(existsSync(join(baseOut, "_locales/zh-CN/alook.svg"))).toBe(false)
+  })
+
+  it("fails closed when Pass 2 localized HTML references divergent or missing Pass 1 _next/static chunks", () => {
+    const baseOut = makeTempDir("alook-base-div-")
+    const zhOut = makeTempDir("alook-zh-div-")
+
+    writeFixtureFile(baseOut, "_next/static/chunks/app-pass1.js", "1")
+    writeFixtureFile(baseOut, "pricing.html", '<script src="/_next/static/chunks/app-pass1.js"></script>')
+    writeFixtureFile(zhOut, "pricing.html", '<script src="/_next/static/chunks/app-pass2.js"></script>')
+
+    expect(() =>
+      stageLocalizedExportArtifacts({ baseOutDir: baseOut, localeOutDir: zhOut, locale: "zh-CN" }),
+    ).toThrow(/divergent \/_next\/static\/ chunks/)
+
+    // Missing Pass 1 asset file even if refs match.
+    writeFixtureFile(zhOut, "pricing.html", '<script src="/_next/static/chunks/app-pass1.js"></script>')
+    rmSync(join(baseOut, "_next/static/chunks/app-pass1.js"))
+    expect(() =>
+      stageLocalizedExportArtifacts({ baseOutDir: baseOut, localeOutDir: zhOut, locale: "zh-CN" }),
+    ).toThrow(/missing Pass 1 asset/)
+
+    // Extra HTML file absent from Pass 1.
+    writeFixtureFile(zhOut, "orphan.html", '<script src="/_next/static/chunks/app-pass1.js"></script>')
+    expect(() =>
+      stageLocalizedExportArtifacts({ baseOutDir: baseOut, localeOutDir: zhOut, locale: "zh-CN" }),
+    ).toThrow(/without a matching base export HTML file/)
+
+    expect(extractNextStaticRefs('<script src="/_next/static/chunks/a.js"/><link href="/_next/static/css/b.css"/>'))
+      .toEqual(["/_next/static/chunks/a.js", "/_next/static/css/b.css"])
+    expect(isLocalizableExportArtifact("pricing.html")).toBe(true)
+    expect(isLocalizableExportArtifact("pricing.txt")).toBe(true)
+    expect(isLocalizableExportArtifact("c/me.html")).toBe(false)
+    expect(isLocalizableExportArtifact(".well-known/security.txt")).toBe(false)
+    expect(isLocalizableExportArtifact("llms.txt")).toBe(false)
+  })
+})
+
+describe("+35% en-XA pseudo-locale generator and Storybook plugin", () => {
+  it("expands copy deterministically by at least 35% while preserving {param} placeholders verbatim", () => {
+    const sample = "Invite {count} members to {serverName}"
+    const pseudo = pseudolocalizeText(sample)
+    expect(pseudo).toBe(pseudolocalizeText(sample))
+    expect(pseudo.startsWith("[")).toBe(true)
+    expect(pseudo.endsWith("]")).toBe(true)
+    expect(pseudo).toContain("{count}")
+    expect(pseudo).toContain("{serverName}")
+    expect(pseudo.length).toBeGreaterThanOrEqual(Math.ceil(sample.length * 1.35))
+    expect(pseudolocalizeText("")).toBe("")
+
+    const catalog = generatePseudoLocaleCatalog({
+      $schema: "https://inlang.com/schema/inlang-message-format",
+      common_save: "Save",
+      common_greeting: "Hello {name}",
+    })
+    expect(catalog.$schema).toBe("https://inlang.com/schema/inlang-message-format")
+    expect(catalog.common_greeting).toContain("{name}")
+
+    const webDir = makeTempDir("alook-pseudo-web-")
+    writeFixtureFile(
+      webDir,
+      "messages/en.json",
+      JSON.stringify({
+        $schema: "https://inlang.com/schema/inlang-message-format",
+        common_save: "Save",
+        common_greeting: "Hello {name}",
+      }),
+    )
+    const plugin = createStorybookPseudoLocalePlugin(webDir)
+    expect(plugin.resolveId("react")).toBeNull()
+    const leafId = plugin.resolveId("#paraglide/messages/common_greeting")!
+    const leafCode = plugin.load(leafId)!
+    expect(leafCode).toContain("export const common_greeting =")
+    expect(leafCode).toContain("{name}")
+
+    const barrelId = plugin.resolveId("#paraglide/messages")!
+    const barrelCode = plugin.load(barrelId)!
+    expect(barrelCode).toContain("export const common_save =")
+    expect(barrelCode).toContain("export const common_greeting =")
+    expect(plugin.load("other")).toBeNull()
+  })
+})
