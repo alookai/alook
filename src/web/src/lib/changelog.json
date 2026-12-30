@@ -1,5 +1,17 @@
 [
   {
+    "version": "v26.12.3001",
+    "date": "2026-12-30",
+    "summary": "Desktop autostart, faster chat navigation, and self-hosted reliability",
+    "highlights": [
+      "Added native Launch at login and silent startup support across macOS, Windows, and Linux desktops, refined the macOS monochrome tray icon with a knockout unread indicator, and hardened desktop boot and local bridge diagnostics.",
+      "Made channel switching, Tasks panel updates, and Inbox popovers noticeably faster, added a permanent Needs you tab in Tasks and per-item Mute in Inbox, kept voice and IME composition reliable, and resolved mobile overflow and readability issues.",
+      "Fixed self-hosted gzip response decoding so local agents receive and reply to messages reliably, unified fresh-session agent memory maintenance with idle-skip and driver cache improvements, and hardened Gmail and remote-machine lifecycle guards.",
+      "Completed community UI localization migration, added partner and seasonal theme packs with persistent asset caching, published the official GDPR Data Processing Addendum at /dpa, and added backend support for rich mobile notifications and live status."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v26.12.3001"
+  },
+  {
     "version": "v26.12.2903",
     "date": "2026-12-29",
     "summary": "Native desktop & mobile upgrades, Linux parity, and unified CLI shim",

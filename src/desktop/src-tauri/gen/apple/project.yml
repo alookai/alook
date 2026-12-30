@@ -60,7 +60,7 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 26.12.2903
+        CFBundleShortVersionString: 26.12.3001
         CFBundleVersion: "1"
         NSPhotoLibraryAddUsageDescription: Allow Alook to save photos and videos to Photos.
         NSCameraUsageDescription: Allow Alook to take photos and videos to send in messages.
@@ -148,7 +148,7 @@ targets:
       path: AlookShareExtension/Info.plist
       properties:
         CFBundleDisplayName: Alook
-        CFBundleShortVersionString: 26.12.2903
+        CFBundleShortVersionString: 26.12.3001
         CFBundleVersion: "1"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
@@ -198,7 +198,7 @@ targets:
       path: AlookNotificationServiceExtension/Info.plist
       properties:
         CFBundleDisplayName: Alook
-        CFBundleShortVersionString: 26.12.2903
+        CFBundleShortVersionString: 26.12.3001
         CFBundleVersion: "1"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
@@ -247,7 +247,7 @@ targets:
       path: AlookLiveActivityExtension/Info.plist
       properties:
         CFBundleDisplayName: Alook
-        CFBundleShortVersionString: 26.12.2903
+        CFBundleShortVersionString: 26.12.3001
         CFBundleVersion: "1"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension

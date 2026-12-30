@@ -1,5 +1,11 @@
 [
   {
+    "version": "v26.12.3001",
+    "date": "2026-12-30",
+    "summary": "Desktop autostart, faster chat navigation, and self-hosted reliability",
+    "highlightCount": 4
+  },
+  {
     "version": "v26.12.2903",
     "date": "2026-12-29",
     "summary": "Native desktop & mobile upgrades, Linux parity, and unified CLI shim",
