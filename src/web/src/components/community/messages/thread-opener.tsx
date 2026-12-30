@@ -1,5 +1,12 @@
 "use client"
 
+import { common_action_jump } from "#paraglide/messages/common_action_jump"
+import { community_messages_jump_to_message } from "#paraglide/messages/community_messages_jump_to_message"
+import { community_messages_thread_original_deleted } from "#paraglide/messages/community_messages_thread_original_deleted"
+import { community_messages_thread_original_unavailable } from "#paraglide/messages/community_messages_thread_original_unavailable"
+import { community_messages_thread_retry_original } from "#paraglide/messages/community_messages_thread_retry_original"
+import { community_messages_thread_started_from } from "#paraglide/messages/community_messages_thread_started_from"
+import { community_messages_thread_started_from_message } from "#paraglide/messages/community_messages_thread_started_from_message"
 import { useCallback, useMemo } from "react"
 import { withImageGallery } from "./media/image-preview-gallery"
 
@@ -120,9 +127,9 @@ export function ThreadOpener({
       <div data-thread-opener data-msg-deleted="true" className="flex flex-col gap-2">
         <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
           <Hash className="size-3.5" />
-          <span>Thread started from a message</span>
+          <span>{community_messages_thread_started_from_message()}</span>
         </div>
-        <p className="text-sm italic text-muted-foreground">Original message was deleted.</p>
+        <p className="text-sm italic text-muted-foreground">{community_messages_thread_original_deleted()}</p>
       </div>
     )
   }
@@ -135,11 +142,18 @@ export function ThreadOpener({
       <div className="flex flex-col gap-2">
         <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
           <Hash className="size-3.5" />
-          <span>Thread started from a message</span>
+          <span>{community_messages_thread_started_from_message()}</span>
         </div>
-        <p className="text-sm italic text-muted-foreground">Original message is unavailable.</p>
-        <Button variant="ghost" size="sm" className="h-11 self-start sm:h-8" disabled={isFetching}
-          onClick={() => { void refetch({ cancelRefetch: false }) }}>Retry original message</Button>
+        <p className="text-sm italic text-muted-foreground">{community_messages_thread_original_unavailable()}</p>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-11 self-start sm:h-8"
+          disabled={isFetching}
+          onClick={() => { void refetch({ cancelRefetch: false }) }}
+        >
+          {community_messages_thread_retry_original()}
+        </Button>
       </div>
     )
   }
@@ -157,7 +171,7 @@ export function ThreadOpener({
     <div data-thread-opener className="group relative flex flex-col gap-2">
       <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
         <Hash className="size-3.5" />
-        <span>Thread started from</span>
+        <span>{community_messages_thread_started_from()}</span>
       </div>
 
       {onJump && (
@@ -168,11 +182,11 @@ export function ThreadOpener({
             "absolute right-0 top-0 flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
             hoverCapable ? "opacity-0 group-hover:opacity-100" : "opacity-100",
           )}
-          aria-label="Jump to message"
-          title="Jump to message"
+          aria-label={community_messages_jump_to_message()}
+          title={community_messages_jump_to_message()}
         >
           <ArrowUpRight className="size-3.5" />
-          Jump
+          {common_action_jump()}
         </Button>
       )}
 

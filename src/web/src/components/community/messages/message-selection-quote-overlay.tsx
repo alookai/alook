@@ -1,5 +1,7 @@
 "use client"
 
+import { community_messages_action_quote } from "#paraglide/messages/community_messages_action_quote"
+import { community_messages_quote_toolbar_aria } from "#paraglide/messages/community_messages_quote_toolbar_aria"
 import type { MouseEvent, PointerEvent } from "react"
 import { createPortal } from "react-dom"
 import { Reply } from "@/components/icons/lucide"
@@ -56,7 +58,7 @@ export function SelectionQuotePill({
       data-placement={position.placement}
       {...{ [SELECTION_QUOTE_ATTR]: "floating" }}
       role="toolbar"
-      aria-label="Selection quote action"
+      aria-label={community_messages_quote_toolbar_aria()}
       className="fixed z-40 inline-flex items-center"
       style={{
         left: `${position.left}px`,
@@ -73,7 +75,7 @@ export function SelectionQuotePill({
         onClick={onQuote}
       >
         <Reply aria-hidden="true" className="size-3.5" />
-        <span>Quote</span>
+        <span>{community_messages_action_quote()}</span>
       </Button>
     </div>,
     portalContainer ?? document.body,

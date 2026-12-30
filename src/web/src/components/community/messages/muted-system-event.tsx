@@ -1,6 +1,11 @@
 "use client"
 
-import * as m from "#paraglide/messages"
+import { community_messages_memory_update_empty } from "#paraglide/messages/community_messages_memory_update_empty"
+import { community_messages_memory_update_mute_notifications } from "#paraglide/messages/community_messages_memory_update_mute_notifications"
+import { community_messages_memory_update_notes } from "#paraglide/messages/community_messages_memory_update_notes"
+import { community_messages_memory_update_summary } from "#paraglide/messages/community_messages_memory_update_summary"
+import { community_messages_memory_update_truncated } from "#paraglide/messages/community_messages_memory_update_truncated"
+import { community_messages_privacy_details_hidden } from "#paraglide/messages/community_messages_privacy_details_hidden"
 import { memo, useMemo, useState, type ReactNode } from "react"
 import type React from "react"
 import {
@@ -229,11 +234,13 @@ function MemoryUpdateEditorialBody({
         <div data-slot="memory-update-pii-hidden" className="space-y-0.5">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <Shield className="size-3.5 shrink-0 text-muted-foreground/70" aria-hidden />
-            <span>Details hidden by privacy filter</span>
+            <span>{community_messages_privacy_details_hidden()}</span>
           </div>
           {update.memoryChanged ? (
             <p className="pl-5 text-xs text-muted-foreground/75">
-              Memory · {formatLineCountDetail(update.addedLines, update.removedLines)}
+              {community_messages_memory_update_summary({
+                detail: formatLineCountDetail(update.addedLines, update.removedLines),
+              })}
             </p>
           ) : null}
         </div>
@@ -285,18 +292,18 @@ function MemoryUpdateEditorialBody({
 
       {update.truncated ? (
         <p className="text-xs text-muted-foreground/65">
-          Earlier lines shown; remaining changes were truncated.
+          {community_messages_memory_update_truncated()}
         </p>
       ) : isEmpty ? (
         <p className="text-xs text-muted-foreground/65">
-          Memory updated.
+          {community_messages_memory_update_empty()}
         </p>
       ) : null}
 
       {hasExperiences ? (
         <div data-slot="memory-update-experiences" className="space-y-1">
           <div className="text-xs font-medium tracking-wide text-muted-foreground/75">
-            Notes
+            {community_messages_memory_update_notes()}
           </div>
           <ul className="space-y-1">
             {update.experiences!.map((exp) => {
@@ -417,7 +424,7 @@ export const MutedSystemEventRow = memo(function MutedSystemEventRow({
                 className="relative inline-flex min-h-5 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 text-xs whitespace-nowrap text-muted-foreground transition-colors before:absolute before:-inset-y-2 before:inset-x-0 before:content-[''] hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:before:hidden"
               >
                 <BellOff isAnimated={false} aria-hidden className="size-3.5 shrink-0" />
-                <span>{m.community_messages_memory_update_mute_notifications()}</span>
+                <span>{community_messages_memory_update_mute_notifications()}</span>
               </button>
             ) : null}
           </div>

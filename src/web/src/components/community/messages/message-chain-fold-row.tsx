@@ -1,5 +1,6 @@
 "use client"
 
+import { community_messages_original_deleted } from "#paraglide/messages/community_messages_original_deleted"
 import { memo } from "react"
 import { ChevronDown } from "@/components/icons/lucide"
 import { Avatar } from "../community-avatar"
@@ -53,7 +54,7 @@ function ChainRootReplyHeader({
   const avatarLabel = (replyTo.authorId ? profile?.avatar : undefined) ?? replyTo.authorAvatar ?? avatarInitial(authorName)
   const interactive = Boolean(onJumpTo && !replyTo.deleted)
   const body = replyTo.deleted ? (
-    <span className="truncate italic text-muted-foreground">Original message was deleted</span>
+    <span className="truncate italic text-muted-foreground">{community_messages_original_deleted()}</span>
   ) : (
     <>
       <span aria-hidden="true" className="inline-flex shrink-0">

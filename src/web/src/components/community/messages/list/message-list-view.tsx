@@ -1,3 +1,4 @@
+import { community_messages_list_loading_older } from "#paraglide/messages/community_messages_list_loading_older"
 import { overlayLoad } from "@/lib/overlay-load"
 import type { ReactNode, RefObject } from "react"
 import { createPortal } from "react-dom"
@@ -199,7 +200,7 @@ export function renderMessageListView(
                         <div className="mt-auto flex flex-col">
                           {!props.historyStartKnown && props.isFetchingOlder ? (
                             <div className="flex h-8 items-center justify-center text-xs text-muted-foreground">
-                              <span role="status">Loading older messages…</span>
+                              <span role="status">{community_messages_list_loading_older()}</span>
                             </div>
                           ) : props.historyStartKnown ? <div className="mb-6">{renderMessageListHero(props)}</div> : null}
                         </div>

@@ -16,6 +16,7 @@ const dialogMocks = vi.hoisted(() => ({
   props: vi.fn(),
   useReactionDetails: vi.fn(),
   actorsOverride: null as Array<{ userId: string; profile: { id: string; name: string; discriminator: string; avatar: string; avatarVersion: number } }> | null,
+  isLoading: false,
 }))
 
 vi.mock("@/hooks/community/use-reaction-details", () => ({
@@ -27,7 +28,7 @@ vi.mock("@/hooks/community/use-reaction-details", () => ({
         scope: { kind: "server", serverId: "server_1", channelId: "channel_1" },
         actors: dialogMocks.actorsOverride ?? defaultActors,
       },
-      isLoading: false,
+      isLoading: dialogMocks.isLoading,
     }
   },
 }))
@@ -416,6 +417,30 @@ describe("restoreReactionFocus", () => {
       expect(dialog.textContent).toContain("Reactor 0")
     } finally {
       dialogMocks.actorsOverride = null
+      vi.useRealTimers()
+    }
+  })
+
+  it("shows fallback message label and loading status skeleton when preview is empty and details are loading", () => {
+    vi.useFakeTimers()
+    dialogMocks.isLoading = true
+    try {
+      const view = render(React.createElement(MessageReactions, {
+        messageId: "m-empty-loading",
+        authorName: "Alice",
+        messagePreview: "",
+        reactions: [{ emoji: "👍", count: 1, me: false, userIds: ["user_1"] }],
+        hoverCapable: false,
+        tooltipActive: false,
+      }))
+      const chip = view.getByTestId(tid.reactionChip("m-empty-loading", "👍"))
+      fireEvent.pointerDown(chip, { pointerType: "touch", clientX: 10, clientY: 10 })
+      act(() => { vi.advanceTimersByTime(450) })
+      const dialog = view.container.querySelector("[data-mock-dialog-content]")!
+      expect(dialog.textContent).toContain("Message")
+      expect(dialog.querySelector('[role="status"][aria-label="Loading reactions"]')).not.toBeNull()
+    } finally {
+      dialogMocks.isLoading = false
       vi.useRealTimers()
     }
   })

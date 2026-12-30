@@ -1,5 +1,6 @@
 "use client"
 
+import { community_messages_route_open_inbox } from "#paraglide/messages/community_messages_route_open_inbox"
 import { AlertCircle } from "@/components/icons/lucide";
 import { useEffect, useLayoutEffect, useRef } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -135,7 +136,7 @@ export function MessageRoute({ messageId }: { messageId: string }) {
     <p role="alert" data-testid={tid.messageRouteAlert(messageId)} className="text-sm text-muted-foreground">{unavailable ? "This conversation is unavailable." : "Could not open this conversation."}</p>
     <div className="flex gap-2">
       {!unavailable && <Button variant="outline" size="lg" disabled={query.isFetching} onClick={() => void query.refetch()}>{query.isFetching ? "Retrying…" : "Retry"}</Button>}
-      <Button size="lg" onClick={openInbox}>Open Inbox</Button>
+      <Button size="lg" onClick={openInbox}>{community_messages_route_open_inbox()}</Button>
     </div>
   </main>
 }

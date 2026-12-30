@@ -1,5 +1,6 @@
 "use client"
 
+import { community_messages_forwarded_more_count } from "#paraglide/messages/community_messages_forwarded_more_count"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import type { ReactNode } from "react"
 import { BarChart3, ChevronRight, File, FileText, ImageIcon, Presentation } from "@/components/icons/lucide"
@@ -225,7 +226,7 @@ export function ForwardedMessageCard({
       ))}
       {hiddenCount > 0 && (
         <p className="pt-0.5 text-xs font-medium text-muted-foreground">
-          +{hiddenCount} more messages
+          {community_messages_forwarded_more_count({ count: hiddenCount })}
         </p>
       )}
     </div>

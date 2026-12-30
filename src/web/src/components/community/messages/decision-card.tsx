@@ -1,5 +1,16 @@
 "use client"
 
+import { common_action_hide } from "#paraglide/messages/common_action_hide"
+import { common_action_next } from "#paraglide/messages/common_action_next"
+import { common_action_show } from "#paraglide/messages/common_action_show"
+import { common_label_other } from "#paraglide/messages/common_label_other"
+import { community_messages_decision_answer_sent } from "#paraglide/messages/community_messages_decision_answer_sent"
+import { community_messages_decision_answered } from "#paraglide/messages/community_messages_decision_answered"
+import { community_messages_decision_dismissed } from "#paraglide/messages/community_messages_decision_dismissed"
+import { community_messages_decision_other_placeholder } from "#paraglide/messages/community_messages_decision_other_placeholder"
+import { community_messages_decision_recommended } from "#paraglide/messages/community_messages_decision_recommended"
+import { community_messages_decision_responded_aria } from "#paraglide/messages/community_messages_decision_responded_aria"
+import { community_messages_decision_select_all } from "#paraglide/messages/community_messages_decision_select_all"
 import { useMemo, useState, type ReactNode } from "react"
 import { isImeConfirming } from "@/lib/ime"
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
@@ -122,7 +133,7 @@ function AssigneeMention({
       >
         @{name}
       </MentionPill>
-      {answered && <Check className="size-3 text-primary" aria-label="Responded" />}
+      {answered && <Check className="size-3 text-primary" aria-label={community_messages_decision_responded_aria()} />}
     </span>
   )
 }
@@ -445,7 +456,7 @@ export function DecisionCard({
         <span className="wrap-anywhere">{option.label}</span>
         {option.recommended && (
           <Badge variant="secondary" className="text-2xs font-medium">
-            Recommended
+            {community_messages_decision_recommended()}
           </Badge>
         )}
       </span>
@@ -476,7 +487,7 @@ export function DecisionCard({
           value={entry.otherText}
           disabled={disabled}
           maxLength={DECISION_CARD_OTHER_TEXT_MAX_LENGTH}
-          placeholder="Write your answer..."
+          placeholder={community_messages_decision_other_placeholder()}
           aria-label={`Other answer for ${question.header ?? question.question}`}
           data-slot="decision-answer"
           data-testid={tid.decisionCardOtherInput(question.id)}
@@ -494,7 +505,7 @@ export function DecisionCard({
         className="min-h-11 items-center gap-3 px-2.5 py-2 has-data-disabled:opacity-60 sm:min-h-9"
       >
         {control}
-        <span className="text-sm font-medium leading-snug text-foreground">Other</span>
+        <span className="text-sm font-medium leading-snug text-foreground">{common_label_other()}</span>
       </FieldLabel>
     )
   )
@@ -544,13 +555,13 @@ export function DecisionCard({
           ),
           question.multiSelect ? (
             <Checkbox
-              aria-label="Other"
+              aria-label={common_label_other()}
               checked={entry.otherSelected}
               disabled={disabled}
               onCheckedChange={() => toggleMultiOther(question)}
             />
           ) : (
-            <RadioGroupItem aria-label="Other" value={OTHER_RADIO_VALUE} disabled={disabled} />
+            <RadioGroupItem aria-label={common_label_other()} value={OTHER_RADIO_VALUE} disabled={disabled} />
           ),
         )}
       </>
@@ -567,7 +578,7 @@ export function DecisionCard({
                 </Badge>
               )}
               {question.multiSelect && (
-                <span className="text-xs text-muted-foreground">Select all that apply</span>
+                <span className="text-xs text-muted-foreground">{community_messages_decision_select_all()}</span>
               )}
             </div>
           )}
@@ -599,17 +610,17 @@ export function DecisionCard({
   const statusBadge = viewerHasResponded ? (
     <Badge variant="secondary" className="shrink-0 gap-1 text-2xs font-medium">
       <Check isAnimated={false} className="size-3 text-primary" aria-hidden />
-      <span>Answered</span>
+      <span>{community_messages_decision_answered()}</span>
     </Badge>
   ) : viewerDismissed ? (
     <Badge variant="secondary" className="shrink-0 text-2xs font-medium text-muted-foreground">
-      Dismissed
+      {community_messages_decision_dismissed()}
     </Badge>
   ) : viewerNotMentioned ? (
     hasAssignees && respondedAssigneeCount === card.assignees.length ? (
       <Badge variant="secondary" className="shrink-0 gap-1 text-2xs font-medium">
         <Check isAnimated={false} className="size-3 text-primary" aria-hidden />
-        <span>Answered</span>
+        <span>{community_messages_decision_answered()}</span>
       </Badge>
     ) : (
       <Badge variant="secondary" className="shrink-0 text-2xs font-medium tabular-nums text-muted-foreground">
@@ -704,7 +715,7 @@ export function DecisionCard({
           </span>
           {" "}
           <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground">
-            <span>Show</span>
+            <span>{common_action_show()}</span>
             <ChevronDown isAnimated={false} className="size-4" aria-hidden />
           </span>
         </button>
@@ -742,7 +753,7 @@ export function DecisionCard({
                   onClick={() => setExpandedOverride(false)}
                   className="-mr-1.5 inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7"
                 >
-                  <span>Hide</span>
+                  <span>{common_action_hide()}</span>
                   <ChevronDown isAnimated={false} className="size-4 rotate-180" aria-hidden />
                 </button>
               )}
@@ -816,7 +827,7 @@ export function DecisionCard({
                 data-testid={tid.decisionCardNext}
                 onClick={advanceToNextQuestion}
               >
-                Next
+                {common_action_next()}
               </Button>
             ) : isMultiQuestion ? (
               <span className="text-xs text-muted-foreground">
@@ -827,7 +838,7 @@ export function DecisionCard({
             {submittedNotice && (
               <span role="status" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                 <Check className="size-3.5 text-primary" aria-hidden />
-                <span>Answer sent</span>
+                <span>{community_messages_decision_answer_sent()}</span>
               </span>
             )}
           </div>

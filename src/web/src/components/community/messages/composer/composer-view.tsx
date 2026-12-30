@@ -1,5 +1,14 @@
 "use client"
 
+import { community_messages_attachment_prepare_failed } from "#paraglide/messages/community_messages_attachment_prepare_failed"
+import { community_messages_attachment_preparing } from "#paraglide/messages/community_messages_attachment_preparing"
+import { community_messages_composer_add_file } from "#paraglide/messages/community_messages_composer_add_file"
+import { community_messages_composer_choose_files } from "#paraglide/messages/community_messages_composer_choose_files"
+import { community_messages_composer_drop_files } from "#paraglide/messages/community_messages_composer_drop_files"
+import { community_messages_composer_photo_library } from "#paraglide/messages/community_messages_composer_photo_library"
+import { community_messages_composer_take_photo } from "#paraglide/messages/community_messages_composer_take_photo"
+import { community_messages_memes_label } from "#paraglide/messages/community_messages_memes_label"
+import { community_messages_memes_open_aria } from "#paraglide/messages/community_messages_memes_open_aria"
 import {
   useContext,
   useRef,
@@ -74,7 +83,7 @@ function MemesPopoverSkeleton() {
   return (
     <SkeletonGroup
       role="status"
-      aria-label="Memes"
+      aria-label={community_messages_memes_label()}
       aria-busy="true"
       className="flex w-[calc(100vw-1.5rem)] max-w-full flex-col sm:w-80"
     >
@@ -188,7 +197,7 @@ function PendingAttachmentChip({
       )}
       {pendingFile.preparing && (
         <span role="status" className="sr-only">
-          Preparing…
+          {community_messages_attachment_preparing()}
         </span>
       )}
       <IconButton
@@ -202,7 +211,7 @@ function PendingAttachmentChip({
       </IconButton>
       {pendingFile.preparationFailed && (
         <span role="alert" className="basis-full text-destructive">
-          Couldn’t attach this file. Remove it and add it again.
+          {community_messages_attachment_prepare_failed()}
         </span>
       )}
     </div>
@@ -331,7 +340,7 @@ export function ComposerView({
     <Button
       variant="ghost" size="icon" type="button" data-testid={tid.composerMemesTrigger}
       data-send-active={!sendDisabled ? "true" : undefined}
-      disabled={memesDisabled} aria-label="Open memes"
+      disabled={memesDisabled} aria-label={community_messages_memes_open_aria()}
       onPointerEnter={warmMemesPicker} onPointerDown={warmMemesPicker} onFocus={warmMemesPicker}
       className="community-composer-memes alook-btn-touch absolute right-12 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground sm:right-11"
     >
@@ -360,7 +369,7 @@ export function ComposerView({
       size="icon"
       type="button"
       data-testid={attachTestId ?? tid.composerAttach}
-      aria-label="Add file"
+      aria-label={community_messages_composer_add_file()}
       className="alook-btn-touch absolute left-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
       onMouseDown={preserveEditorFocusOnMouseDown}
     />
@@ -407,7 +416,7 @@ export function ComposerView({
               className={`alook-fade-in pointer-events-none absolute inset-0 z-10 grid place-items-center border-2 border-dashed border-ring bg-background/80 ${composerRadius}`}
             >
               <p className="text-sm font-medium text-muted-foreground">
-                Drop files here
+                {community_messages_composer_drop_files()}
               </p>
             </div>
           )}
@@ -541,7 +550,7 @@ export function ComposerView({
                   <DropdownMenuTrigger render={<TooltipTrigger render={androidAttachTriggerButton} />}>
                     <PlusCircle className="size-5" />
                   </DropdownMenuTrigger>
-                  <TooltipContent>Add file</TooltipContent>
+                  <TooltipContent>{community_messages_composer_add_file()}</TooltipContent>
                 </Tooltip>
               ) : (
                 <DropdownMenuTrigger render={androidAttachTriggerButton}>
@@ -562,21 +571,21 @@ export function ComposerView({
                   onClick={(event) => handleAndroidAttachItemClick(event, () => cameraInputRef.current?.click())}
                 >
                   <Camera className="size-4 text-muted-foreground" />
-                  <span>Take photo</span>
+                  <span>{community_messages_composer_take_photo()}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   className="min-h-11 gap-2.5 px-2.5"
                   onClick={(event) => handleAndroidAttachItemClick(event, () => photoLibraryInputRef.current?.click())}
                 >
                   <ImageIcon className="size-4 text-muted-foreground" />
-                  <span>Photo library</span>
+                  <span>{community_messages_composer_photo_library()}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   className="min-h-11 gap-2.5 px-2.5"
                   onClick={(event) => handleAndroidAttachItemClick(event, onUploadFile)}
                 >
                   <FileIcon className="size-4 text-muted-foreground" />
-                  <span>Choose files</span>
+                  <span>{community_messages_composer_choose_files()}</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -599,7 +608,7 @@ export function ComposerView({
             {hoverCapable ? (
               <Tooltip>
                 <PopoverTrigger render={<TooltipTrigger render={memesTriggerButton} />} />
-                <TooltipContent>Memes</TooltipContent>
+                <TooltipContent>{community_messages_memes_label()}</TooltipContent>
               </Tooltip>
             ) : (
               <PopoverTrigger render={memesTriggerButton} />
@@ -613,7 +622,7 @@ export function ComposerView({
               collisionPadding={{ top: 8, bottom: 8, left: 12, right: 12 }}
               collisionAvoidance={{ side: "none", align: "shift", fallbackAxisSide: "none" }}
               initialFocus={(openType) => openType === "keyboard"}
-              aria-label="Memes"
+              aria-label={community_messages_memes_label()}
               className="flex max-h-[min(22rem,var(--available-height,calc(100dvh-var(--app-shell-top,0px)-6rem)))] w-auto max-w-[min(24rem,var(--available-width,calc(100vw-1.5rem)))] flex-col overflow-hidden p-0 sm:max-w-[min(20rem,var(--available-width,calc(100vw-1.5rem)))]"
             >
               <memesPopoverLazy.Component loadControl={{ active: memesOpen, dismiss: () => setMemesOpen(false) }} open={memesOpen} onSelectMeme={onSelectMeme} onClose={() => setMemesOpen(false)} />

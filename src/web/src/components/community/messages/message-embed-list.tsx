@@ -1,5 +1,7 @@
 "use client"
 
+import { community_messages_embed_image_alt } from "#paraglide/messages/community_messages_embed_image_alt"
+import { community_messages_embed_thumbnail_alt } from "#paraglide/messages/community_messages_embed_thumbnail_alt"
 import { withImageGallery } from "./media/image-preview-gallery"
 import { MessageExternalLink } from "./markdown/message-external-link"
 import { AttachmentCard } from "./media/attachment-card"
@@ -155,7 +157,7 @@ export function MessageEmbedList({
                 {embed.image && (
                   <RemoteContentImage
                     src={embed.image.url}
-                    alt="Embed image"
+                    alt={community_messages_embed_image_alt()}
                     width={embed.image.width}
                     height={embed.image.height}
                     loading="lazy"
@@ -187,7 +189,7 @@ export function MessageEmbedList({
               {embed.thumbnail && (
                 <RemoteContentImage
                   src={embed.thumbnail.url}
-                  alt="Embed thumbnail"
+                  alt={community_messages_embed_thumbnail_alt()}
                   loading="lazy"
                   frameClassName="size-16 shrink-0 rounded-md"
                   imageClassName="rounded-md object-cover"

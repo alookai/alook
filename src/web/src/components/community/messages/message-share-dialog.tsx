@@ -1,5 +1,9 @@
 "use client"
 
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { community_messages_share_preparing } from "#paraglide/messages/community_messages_share_preparing"
+import { community_messages_share_reset_highlight } from "#paraglide/messages/community_messages_share_reset_highlight"
+import { tools_cost_usage_col_share } from "#paraglide/messages/tools_cost_usage_col_share"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
@@ -400,13 +404,13 @@ export function MessageShareDialog({ m, open, onClose }: {
                 <>
                   <span>{session.message}</span>
                   <Button size="sm" variant="outline" onClick={() => setPrepareAttempt((value) => value + 1)}>
-                    Retry
+                    {common_action_retry()}
                   </Button>
                 </>
               ) : (
                 <>
                   <Spinner />
-                  <span>Preparing share image…</span>
+                  <span>{community_messages_share_preparing()}</span>
                 </>
               )}
             </div>
@@ -437,7 +441,7 @@ export function MessageShareDialog({ m, open, onClose }: {
               disabled={busy !== null}
             >
               <Highlighter />
-              <span>Reset highlight</span>
+              <span>{community_messages_share_reset_highlight()}</span>
             </Button>
           ) : (
             <div className="hidden sm:block" />
@@ -466,7 +470,7 @@ export function MessageShareDialog({ m, open, onClose }: {
                 disabled={busy !== null || session.status !== "ready"}
               >
                 {busy === "share" ? <Spinner /> : <Share2 />}
-                <span>Share</span>
+                <span>{tools_cost_usage_col_share()}</span>
               </Button>
             )}
             {transferCaps.copyImage && (
