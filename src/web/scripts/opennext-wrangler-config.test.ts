@@ -29,6 +29,58 @@ function bindingNames(toml: string): string[] {
   return [...toml.matchAll(/^binding\s*=\s*"([^"]+)"$/gm)].map((match) => match[1])
 }
 
+function expectNarrowWebRunWorkerFirst(toml: string): string[] {
+  expect(toml).not.toMatch(/^run_worker_first\s*=\s*true\s*$/m)
+  const rules = parseRunWorkerFirstRules(toml)
+  expect(rules).not.toBeNull()
+  expect(rules!).not.toContain("/*")
+  expect(rules!.some((rule) => rule.startsWith("!/"))).toBe(true)
+  for (const rule of rules!) {
+    expect(rule.match(/\*/g)?.length ?? 0, rule).toBeLessThanOrEqual(1)
+  }
+  for (const workerRoute of [
+    "/",
+    "/index.txt",
+    "/__next._tree.txt",
+    "/_locales/zh-CN/index.html",
+    "/sign-in",
+    "/sign-in.txt",
+    "/pricing",
+    "/pricing.txt",
+    "/download",
+    "/download.txt",
+    "/agents",
+    "/agents/codex",
+    "/compare",
+    "/compare/slack",
+    "/tools",
+    "/tools/json-formatter",
+  ]) {
+    expect(matchesWorkerFirst(rules!, workerRoute), workerRoute).toBe(true)
+  }
+  for (const staticAsset of [
+    "/_next/static/chunks/app.js",
+    "/fonts/dm-sans-600.ttf",
+    "/alook.svg",
+    "/favicon.ico",
+    "/sw.js",
+    "/manifest.json",
+    "/c",
+    "/c/server/channel",
+    "/llms.md",
+    "/agents/codex.md",
+    "/compare/slack.md",
+    "/contact/hero.webp",
+    "/contact/card.png",
+    "/contact/photo.jpeg",
+    "/tools/preview.webp",
+    "/tools/icon.png",
+  ]) {
+    expect(matchesWorkerFirst(rules!, staticAsset), staticAsset).toBe(false)
+  }
+  return rules!
+}
+
 describe("Wrangler and Workers configuration", () => {
   it("uses one exact Wrangler dependency identity across the workspace", () => {
     const manifests = [
@@ -116,7 +168,7 @@ describe("Wrangler and Workers configuration", () => {
     expect(webProdToml).toContain('directory = "out"')
     expect(webProdToml).toContain('html_handling = "drop-trailing-slash"')
     expect(webProdToml).toContain('not_found_handling = "none"')
-    expect(webProdToml).toContain("run_worker_first = false")
+    expectNarrowWebRunWorkerFirst(webProdToml)
     expect(webProdToml).toContain('new_sqlite_classes = ["DOQueueHandler"]')
     expect(webProdToml).toContain('deleted_classes = ["DOQueueHandler"]')
     expect(webProdToml).toContain('binding = "BLOG_WORKER"')
@@ -200,11 +252,12 @@ describe("Wrangler and Workers configuration", () => {
     }
   })
 
-  it("keeps the thin Web Worker and Blog Worker unpinned at the edge while keeping static assets first", () => {
+  it("keeps the thin Web Worker and Blog Worker unpinned at the edge while keeping static assets bypassed", () => {
     const webToml = readRepositoryFile("src/web/wrangler.toml")
+    const webProdToml = webToml.split(/^[ \t]*\[env\./m)[0]
     expect(webToml).not.toMatch(/^\[placement\]\s*$/m)
     expect(webToml).not.toMatch(/^[ \t]*mode\s*=\s*"smart"\s*$/m)
-    expect(webToml).toContain("run_worker_first = false")
+    expectNarrowWebRunWorkerFirst(webProdToml)
 
     const blogToml = readRepositoryFile("src/web/blog/wrangler.toml")
     expect(blogToml).not.toMatch(/^\[placement\]\s*$/m)
@@ -393,9 +446,10 @@ describe("Wrangler and Workers configuration", () => {
           binding: '"ASSETS"',
           html_handling: '"drop-trailing-slash"',
           not_found_handling: '"none"',
-          run_worker_first: "false",
+          run_worker_first: "[",
         },
       ])
+      expect(expectNarrowWebRunWorkerFirst(staging)).toEqual(parseRunWorkerFirstRules(prod))
       expect(readTableEntries(staging, "[[env.staging.services]]")).toEqual([])
       expect(readTableEntries(staging, "[[env.staging.r2_buckets]]")).toEqual([
         { binding: '"COMMUNITY_MEDIA"', bucket_name: '"alook-community-media-staging"' },
