@@ -1,5 +1,9 @@
 "use client"
 
+import { community_social_server_setup_invited_members_aria } from "#paraglide/messages/community_social_server_setup_invited_members_aria"
+import { community_social_server_setup_open } from "#paraglide/messages/community_social_server_setup_open"
+import { community_social_server_setup_request_aria } from "#paraglide/messages/community_social_server_setup_request_aria"
+import { community_social_waiting_bot_owner_approval } from "#paraglide/messages/community_social_waiting_bot_owner_approval"
 import { ArrowUpRight, Check, X } from "@/components/icons/lucide"
 import type { ServerSetupMemberPreview, ServerSetupPayload } from "@alook/shared"
 import { Button } from "@/components/ui/button"
@@ -83,7 +87,7 @@ export function ServerSetupRequestCard({
   return (
     <section
       className="flex w-full max-w-100 min-w-0 flex-col gap-2"
-      aria-label="Server setup request"
+      aria-label={community_social_server_setup_request_aria()}
       data-testid={tid.serverSetupRequestCard}
       data-request-status={request.status}
       data-message-interactive-surface=""
@@ -151,7 +155,7 @@ export function ServerSetupRequestCard({
           <div className="flex min-w-0 items-center gap-2">
             <div
               role="group"
-              aria-label="Invited members"
+              aria-label={community_social_server_setup_invited_members_aria()}
               className="flex items-center -space-x-1.5"
             >
               {visibleMembers.map((member) => (
@@ -179,7 +183,7 @@ export function ServerSetupRequestCard({
               data-testid={tid.serverSetupOpen}
               onClick={() => uiHandlers.navigate?.(request.createdServer!.id, request.createdServer!.defaultChannelId)}
             >
-              Open server
+              {community_social_server_setup_open()}
               <ArrowUpRight aria-hidden className="size-3.5" />
             </Button>
           )}
@@ -215,7 +219,7 @@ export function ServerSetupRequestCard({
         </div>
       ) : !pending ? null : (
         <p role="status" className="text-xs font-medium text-muted-foreground">
-          Waiting for the bot’s owner to approve
+          {community_social_waiting_bot_owner_approval()}
         </p>
       )}
     </section>

@@ -1,5 +1,16 @@
 "use client"
 
+import { common_label_to } from "#paraglide/messages/common_label_to"
+import { community_social_email_approval_aria } from "#paraglide/messages/community_social_email_approval_aria"
+import { community_social_email_bcc } from "#paraglide/messages/community_social_email_bcc"
+import { community_social_email_cc } from "#paraglide/messages/community_social_email_cc"
+import { community_social_email_from } from "#paraglide/messages/community_social_email_from"
+import { community_social_email_preview_truncated } from "#paraglide/messages/community_social_email_preview_truncated"
+import { community_social_email_requested_by } from "#paraglide/messages/community_social_email_requested_by"
+import { community_social_email_status_declined } from "#paraglide/messages/community_social_email_status_declined"
+import { community_social_email_status_expired } from "#paraglide/messages/community_social_email_status_expired"
+import { community_social_email_status_sent } from "#paraglide/messages/community_social_email_status_sent"
+import { community_social_email_waiting_owner_approval } from "#paraglide/messages/community_social_email_waiting_owner_approval"
 import { useState } from "react"
 import { BOT_WEBHOOK_PROVIDER_META, type EmailSendApprovalEmbed } from "@alook/shared"
 import { Check, CircleCheck, FileText, TriangleAlertIcon, X } from "@/components/icons/lucide"
@@ -78,7 +89,7 @@ export function EmailSendApprovalCard({
   return (
     <section
       className="flex w-full max-w-100 min-w-0 flex-col gap-2"
-      aria-label="Send email approval"
+      aria-label={community_social_email_approval_aria()}
       data-testid={tid.emailSendApprovalCard}
       data-approval-status={status}
       data-message-interactive-surface=""
@@ -93,31 +104,35 @@ export function EmailSendApprovalCard({
               <span className="truncate text-xs font-medium text-muted-foreground">{eyebrow}</span>
               {status === "approved" ? (
                 <Badge variant="secondary" className="shrink-0 gap-1 text-approval-pass">
-                  <Check aria-hidden className="size-3" />Sent
+                  <Check aria-hidden className="size-3" />{community_social_email_status_sent()}
                 </Badge>
               ) : status === "rejected" ? (
                 <Badge variant="secondary" className="shrink-0 gap-1 text-destructive">
-                  <X aria-hidden className="size-3" />Declined
+                  <X aria-hidden className="size-3" />{community_social_email_status_declined()}
                 </Badge>
               ) : status === "expired" ? (
-                <Badge variant="secondary" className="shrink-0 text-muted-foreground">Expired</Badge>
+                <Badge variant="secondary" className="shrink-0 text-muted-foreground">
+                  {community_social_email_status_expired()}
+                </Badge>
               ) : null}
             </div>
             <p title={subjectTitle} className="truncate text-base font-semibold leading-snug tracking-tight text-foreground">
               {subjectTitle}
             </p>
-            <p className="truncate text-xs text-muted-foreground">Requested by {botName}</p>
+            <p className="truncate text-xs text-muted-foreground">
+              {community_social_email_requested_by({ name: botName })}
+            </p>
           </div>
         </div>
 
         <dl className="space-y-1.5 rounded-lg bg-muted/40 p-2.5 text-xs">
           <div className="flex items-baseline gap-2">
-            <dt className="w-10 shrink-0 text-muted-foreground">From</dt>
+            <dt className="w-10 shrink-0 text-muted-foreground">{community_social_email_from()}</dt>
             <dd className="min-w-0 flex-1 truncate font-mono text-foreground">{embed.accountEmail}</dd>
           </div>
-          <EnvelopeRecipientRow label="To" addresses={summary.to} />
-          <EnvelopeRecipientRow label="Cc" addresses={summary.cc} />
-          <EnvelopeRecipientRow label="Bcc" addresses={summary.bcc} />
+          <EnvelopeRecipientRow label={common_label_to()} addresses={summary.to} />
+          <EnvelopeRecipientRow label={community_social_email_cc()} addresses={summary.cc} />
+          <EnvelopeRecipientRow label={community_social_email_bcc()} addresses={summary.bcc} />
         </dl>
 
         <OverlayScrollArea
@@ -134,7 +149,7 @@ export function EmailSendApprovalCard({
             className="flex items-center gap-1.5 rounded-lg border border-warning/35 bg-warning/10 px-2.5 py-1.5 text-xs font-medium text-warning"
           >
             <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
-            <span>Preview truncated — {summary.bodyCharLength.toLocaleString()} chars total</span>
+            <span>{community_social_email_preview_truncated({ count: summary.bodyCharLength.toLocaleString() })}</span>
           </div>
         ) : null}
 
@@ -189,7 +204,7 @@ export function EmailSendApprovalCard({
         </>
       ) : pending ? (
         <p role="status" className="text-xs font-medium text-muted-foreground">
-          Waiting for the bot&apos;s owner to approve
+          {community_social_email_waiting_owner_approval()}
         </p>
       ) : null}
     </section>

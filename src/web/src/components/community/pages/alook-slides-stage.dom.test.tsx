@@ -29,6 +29,14 @@ describe("SlideStage inline editing", () => {
         onChangeSlide={onChangeSlide}
       />,
     )
+    const labelInput = screen.getByLabelText("Slide label")
+    fireEvent.change(labelInput, { target: { value: "Overview" } })
+    expect(onChangeSlide).toHaveBeenCalledWith({ kicker: "Overview" })
+
+    const titleInput = screen.getByLabelText("Slide title")
+    fireEvent.change(titleInput, { target: { value: "Roadmap" } })
+    expect(onChangeSlide).toHaveBeenCalledWith({ body: "## Roadmap\n\n- First point" })
+
     const bodyInput = screen.getByLabelText("Slide content")
     expect(bodyInput).toHaveAttribute("placeholder", "Write text, bullet points, or drop an image…")
     fireEvent.change(bodyInput, { target: { value: "- Updated point" } })
@@ -48,5 +56,16 @@ describe("SlideStage inline editing", () => {
     fireEvent.change(quoteInput, { target: { value: "> Ship clarity" } })
     expect(onChangeSlide).toHaveBeenCalledWith({ body: "> Ship clarity" })
     view.unmount()
+  })
+
+  it("shows image drop placeholder for split layout slides without an image", () => {
+    const splitSlide: SlideItem = {
+      layout: "split",
+      tone: "surface",
+      clicks: false,
+      body: "## Split slide\n\nSummary text",
+    }
+    render(<SlideStage slide={splitSlide} assetBaseUrl="" clickStep={0} />)
+    expect(screen.getByText("Drop an image")).toBeInTheDocument()
   })
 })

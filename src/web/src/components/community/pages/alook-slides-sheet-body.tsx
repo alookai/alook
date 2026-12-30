@@ -1,5 +1,28 @@
 "use client"
 
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { community_onboarding_gallery_slides } from "#paraglide/messages/community_onboarding_gallery_slides"
+import { community_pages_opening_slides } from "#paraglide/messages/community_pages_opening_slides"
+import { community_pages_slides_accent } from "#paraglide/messages/community_pages_slides_accent"
+import { community_pages_slides_add_image } from "#paraglide/messages/community_pages_slides_add_image"
+import { community_pages_slides_apply_to_slide } from "#paraglide/messages/community_pages_slides_apply_to_slide"
+import { community_pages_slides_background } from "#paraglide/messages/community_pages_slides_background"
+import { community_pages_slides_custom_color_aria } from "#paraglide/messages/community_pages_slides_custom_color_aria"
+import { community_pages_slides_custom_theme } from "#paraglide/messages/community_pages_slides_custom_theme"
+import { community_pages_slides_deck_theme } from "#paraglide/messages/community_pages_slides_deck_theme"
+import { community_pages_slides_font } from "#paraglide/messages/community_pages_slides_font"
+import { community_pages_slides_grid } from "#paraglide/messages/community_pages_slides_grid"
+import { community_pages_slides_image_drop_hint } from "#paraglide/messages/community_pages_slides_image_drop_hint"
+import { community_pages_slides_image_heading } from "#paraglide/messages/community_pages_slides_image_heading"
+import { community_pages_slides_layout } from "#paraglide/messages/community_pages_slides_layout"
+import { community_pages_slides_layout_heading } from "#paraglide/messages/community_pages_slides_layout_heading"
+import { community_pages_slides_list_aria } from "#paraglide/messages/community_pages_slides_list_aria"
+import { community_pages_slides_markdown_heading } from "#paraglide/messages/community_pages_slides_markdown_heading"
+import { community_pages_slides_navigation_aria } from "#paraglide/messages/community_pages_slides_navigation_aria"
+import { community_pages_slides_reveal_bullets } from "#paraglide/messages/community_pages_slides_reveal_bullets"
+import { community_pages_slides_slide_number } from "#paraglide/messages/community_pages_slides_slide_number"
+import { community_pages_slides_text } from "#paraglide/messages/community_pages_slides_text"
+import { home_demo_edit } from "#paraglide/messages/home_demo_edit"
 import { useDesktopPaneGuard, useDesktopPaneItem } from "@/contexts/community/desktop-pane-context"
 import { useCallback, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
@@ -206,19 +229,37 @@ export function AlookSlidesSheetSurface({
           </div>
 
           <div className="flex shrink-0 items-center gap-2 rounded-full border border-border bg-card px-1.5 py-1 text-foreground shadow-sm sm:gap-0.5">
-            <Button type="button" variant={showGrid ? "secondary" : "ghost"} size="sm" data-testid={tid.slidesGridTrigger} onClick={() => setShowGrid((v) => !v)} className="hidden h-8 px-2 text-xs font-medium sm:inline-flex">Grid</Button>
-            <Button type="button" variant={showMd ? "secondary" : "ghost"} size="sm" data-testid={tid.slidesMdTrigger} onClick={() => setShowMd((v) => !v)} className="h-8 gap-1 px-2 text-xs font-medium">
-              <Code2Icon className="size-3.5" aria-hidden="true" /><span className="hidden sm:inline">Text</span>
+            <Button
+              type="button"
+              variant={showGrid ? "secondary" : "ghost"}
+              size="sm"
+              data-testid={tid.slidesGridTrigger}
+              onClick={() => setShowGrid((v) => !v)}
+              className="hidden h-8 px-2 text-xs font-medium sm:inline-flex"
+            >
+              {community_pages_slides_grid()}
+            </Button>
+            <Button
+              type="button"
+              variant={showMd ? "secondary" : "ghost"}
+              size="sm"
+              data-testid={tid.slidesMdTrigger}
+              onClick={() => setShowMd((v) => !v)}
+              className="h-8 gap-1 px-2 text-xs font-medium"
+            >
+              <Code2Icon className="size-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">{community_pages_slides_text()}</span>
             </Button>
 
             {editing && (
               <>
                 <Popover>
                   <PopoverTrigger render={<Button type="button" variant="ghost" size="sm" data-testid={tid.slidesLayoutTrigger} className="h-8 gap-1 px-2 text-xs font-medium" />}>
-                    <ListFilter className="size-3.5" aria-hidden="true" /><span className="hidden sm:inline">Layout</span>
+                    <ListFilter className="size-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">{community_pages_slides_layout()}</span>
                   </PopoverTrigger>
                   <PopoverContent align="end" className="w-56 p-3">
-                    <p className="mb-2 text-xs font-medium text-foreground">Slide layout</p>
+                    <p className="mb-2 text-xs font-medium text-foreground">{community_pages_slides_layout_heading()}</p>
                     <div className="grid grid-cols-2 gap-1.5">
                       {SLIDE_LAYOUTS.map((l) => (
                         <Button
@@ -234,7 +275,7 @@ export function AlookSlidesSheetSurface({
                       ))}
                     </div>
                     <label className="mt-3 flex items-center justify-between gap-2 text-xs text-foreground">
-                      <span>Reveal bullets one by one</span>
+                      <span>{community_pages_slides_reveal_bullets()}</span>
                       <Checkbox checked={currentSlide.clicks} onCheckedChange={(checked) => updateCurrentSlide({ clicks: Boolean(checked) })} />
                     </label>
                   </PopoverContent>
@@ -250,7 +291,7 @@ export function AlookSlidesSheetSurface({
                               type="button"
                               variant="ghost"
                               size="icon"
-                              aria-label="Add image"
+                              aria-label={community_pages_slides_add_image()}
                               data-testid={tid.slidesImageTrigger}
                             />
                           }
@@ -259,13 +300,13 @@ export function AlookSlidesSheetSurface({
                     >
                       <ImagePlus className="size-4" aria-hidden="true" />
                     </PopoverTrigger>
-                    <TooltipContent>Add image</TooltipContent>
+                    <TooltipContent>{community_pages_slides_add_image()}</TooltipContent>
                   </Tooltip>
                   <PopoverContent align="end" className="w-60 p-3">
-                    <p className="mb-2 text-xs font-medium text-foreground">Slide image</p>
+                    <p className="mb-2 text-xs font-medium text-foreground">{community_pages_slides_image_heading()}</p>
                     <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleImageUpload(f); e.target.value = "" }} />
                     <Button type="button" size="sm" variant="secondary" disabled={uploadingImg} onClick={() => fileInputRef.current?.click()} className="w-full text-xs">{uploadingImg ? "Uploading…" : "Upload image (up to 5 MB)"}</Button>
-                    <p className="mt-2 text-xs text-muted-foreground">Or drag and drop onto the slide.</p>
+                    <p className="mt-2 text-xs text-muted-foreground">{community_pages_slides_image_drop_hint()}</p>
                   </PopoverContent>
                 </Popover>
               </>
@@ -278,10 +319,10 @@ export function AlookSlidesSheetSurface({
               <PopoverContent align="end" className="w-64 p-3">
                 <div className="flex flex-col gap-3">
                   <div>
-                    <p className="mb-1.5 text-xs font-medium text-foreground">Deck theme</p>
+                    <p className="mb-1.5 text-xs font-medium text-foreground">{community_pages_slides_deck_theme()}</p>
                     {doc?.themeCss && (
                       <Button type="button" size="sm" variant={activeThemeCss ? "default" : "outline"} aria-pressed={Boolean(activeThemeCss)} onClick={() => setUseCustomTheme(true)} className="mb-1.5 h-7 w-full justify-between px-2.5 text-xs">
-                        <span>Custom theme</span>
+                        <span>{community_pages_slides_custom_theme()}</span>
                       </Button>
                     )}
                     <div className="grid grid-cols-2 gap-1.5">
@@ -298,7 +339,9 @@ export function AlookSlidesSheetSurface({
                     </div>
                   </div>
                   <div>
-                    <p id={`${scopeId}-font-label`} className="mb-1.5 text-xs font-medium text-foreground">Font</p>
+                    <p id={`${scopeId}-font-label`} className="mb-1.5 text-xs font-medium text-foreground">
+                      {community_pages_slides_font()}
+                    </p>
                     <Tabs value={deck.font} onValueChange={(v) => { if (SLIDE_FONTS.includes(v as (typeof SLIDE_FONTS)[number])) commitDeck((p) => ({ ...p, font: v as (typeof SLIDE_FONTS)[number] })) }}>
                       <TabsList size="sm" aria-labelledby={`${scopeId}-font-label`} className="grid w-full grid-cols-3">
                         {SLIDE_FONTS.map((f) => <TabsTrigger key={f} value={f} className="capitalize">{f}</TabsTrigger>)}
@@ -306,7 +349,7 @@ export function AlookSlidesSheetSurface({
                     </Tabs>
                   </div>
                   <div>
-                    <p className="mb-1.5 text-xs font-medium text-foreground">Accent</p>
+                    <p className="mb-1.5 text-xs font-medium text-foreground">{community_pages_slides_accent()}</p>
                     <div className="grid grid-cols-3 justify-items-center gap-y-6 py-2 sm:flex sm:items-center sm:gap-1.5 sm:py-0">
                       {SLIDE_ACCENT_SWATCHES.map((hex) => <button key={hex} type="button" aria-label={`Accent ${hex}`} onClick={() => commitDeck((p) => ({ ...p, accent: hex }))} className={cn("relative size-6 rounded-full border outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 max-sm:after:absolute max-sm:after:content-[''] alook-icon-touch", deck.accent?.toLowerCase() === hex.toLowerCase() ? "ring-2 ring-ring" : "border-border")} style={{ background: hex }} />)}
                     </div>
@@ -316,7 +359,7 @@ export function AlookSlidesSheetSurface({
                         value={customHex}
                         onChange={(e) => setCustomHex(e.target.value)}
                         placeholder="#3D67A8"
-                        aria-label="Custom slide color"
+                        aria-label={community_pages_slides_custom_color_aria()}
                         className="h-7 min-w-0 flex-1 rounded-md bg-background px-2 font-mono text-xs"
                       />
                       <Button
@@ -329,13 +372,13 @@ export function AlookSlidesSheetSurface({
                           if (valid) updateCurrentSlide({ accent: valid })
                         }}
                       >
-                        Apply to this slide
+                        {community_pages_slides_apply_to_slide()}
                       </Button>
                     </div>
                   </div>
                   <div>
                     <p id={`${scopeId}-tone-label`} className="mb-1.5 text-xs font-medium text-foreground">
-                      Slide background
+                      {community_pages_slides_background()}
                     </p>
                     <Tabs
                       value={currentSlide.tone}
@@ -361,13 +404,26 @@ export function AlookSlidesSheetSurface({
             {!editing ? (
               <>
                 <Button type="button" variant="ghost" size="sm" data-testid={tid.slidesEditButton} onClick={handleEnterEdit} className="h-8 gap-1 px-2 text-xs font-medium">
-                  <Pencil className="size-3.5" aria-hidden="true" /><span>Edit</span>
+                  <Pencil className="size-3.5" aria-hidden="true" /><span>{home_demo_edit()}</span>
                 </Button>
                 {page && doc?.canManageShare && shareTrigger(page.id)}
               </>
             ) : (
               <>
-                <Button type="button" variant="ghost" size="sm" disabled={saving} data-testid={tid.slidesCancelButton} onClick={() => { setEditing(false); setConflict(null) }} className="h-8 px-2 text-xs font-medium">Cancel</Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={saving}
+                  data-testid={tid.slidesCancelButton}
+                  onClick={() => {
+                    setEditing(false)
+                    setConflict(null)
+                  }}
+                  className="h-8 px-2 text-xs font-medium"
+                >
+                  {common_action_cancel()}
+                </Button>
                 <Button type="button" variant="default" size="sm" disabled={saving || !isDirty} data-testid={tid.slidesSaveButton} onClick={() => { void performSave() }} className="h-8 px-2.5 text-xs font-medium">{saving ? "Saving…" : "Save"}</Button>
               </>
             )}
@@ -395,15 +451,23 @@ export function AlookSlidesSheetSurface({
         />
       )}
 
-      {docQuery.isPending && !doc && <PageLoadingOverlay compact label="Opening Slides…" testId={tid.openArtifactStatus} />}
+      {docQuery.isPending && !doc && (
+        <PageLoadingOverlay
+          compact
+          label={community_pages_opening_slides()}
+          testId={tid.openArtifactStatus}
+        />
+      )}
       {errorInfo && <ArtifactErrorState error={errorInfo} onRetry={() => { void docQuery.refetch() }} onClose={onClose} />}
 
       {doc && (
         <div className={styles.workspace}>
           {editing && !showGrid && (
-            <SideTag className={`${styles.filmstrip} text-foreground`} aria-label="Slides list">
+            <SideTag className={`${styles.filmstrip} text-foreground`} aria-label={community_pages_slides_list_aria()}>
               <div className="flex items-center justify-between border-b border-border px-2.5 py-2">
-                <span className="text-xs font-medium text-muted-foreground">Slides</span>
+                <span className="text-xs font-medium text-muted-foreground">
+                  {community_onboarding_gallery_slides()}
+                </span>
                 <div className="flex items-center gap-0.5">
                   <IconButton type="button" variant="ghost" size="icon-sm" tooltip="Move up" disabled={safeIdx === 0} onClick={() => handleMoveSlide(-1)} className="size-6"><ArrowUp className="size-3" /></IconButton>
                   <IconButton type="button" variant="ghost" size="icon-sm" tooltip="Move down" disabled={safeIdx >= deck.slides.length - 1} onClick={() => handleMoveSlide(1)} className="size-6"><ArrowDown className="size-3" /></IconButton>
@@ -431,7 +495,9 @@ export function AlookSlidesSheetSurface({
                   {deck.slides.map((s, idx) => (
                     <button key={idx} type="button" onClick={() => { setSlideIdx(idx); setClickStep(0); setShowGrid(false) }} className={cn("flex flex-col items-center gap-2 rounded-xl border border-border bg-card p-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring", idx === safeIdx ? "ring-2 ring-primary" : "hover:bg-accent/40")}>
                       <SlideThumb slide={s} deckAccent={deck.accent} assetBaseUrl={assetBaseUrl} width={220} />
-                      <span className="font-mono text-xs tabular-nums text-muted-foreground">Slide {idx + 1}</span>
+                      <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                        {community_pages_slides_slide_number({ number: String(idx + 1) })}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -441,10 +507,25 @@ export function AlookSlidesSheetSurface({
             )}
 
             {!showGrid && (
-              <nav className={`${styles.navPill} text-foreground`} aria-label="Slide navigation">
+              <nav
+                className={`${styles.navPill} text-foreground`}
+                aria-label={community_pages_slides_navigation_aria()}
+              >
                 <IconButton type="button" variant="ghost" size="icon-sm" data-testid={tid.slidesPrev} tooltip="Previous slide" disabled={safeIdx === 0 && clickStep === 0} onClick={goPrev} className="size-7 shrink-0 rounded-full"><ChevronLeft className="size-4" /></IconButton>
                 <div className="hidden min-w-0 items-center gap-1.5 overflow-hidden px-1.5 py-1.5 sm:flex">
-                  {deck.slides.map((_, idx) => <button key={idx} type="button" aria-label={`Slide ${idx + 1}`} data-active={idx === safeIdx ? "true" : "false"} onClick={() => { setSlideIdx(idx); setClickStep(0) }} className={styles.dotBtn} />)}
+                  {deck.slides.map((_, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      aria-label={community_pages_slides_slide_number({ number: String(idx + 1) })}
+                      data-active={idx === safeIdx ? "true" : "false"}
+                      onClick={() => {
+                        setSlideIdx(idx)
+                        setClickStep(0)
+                      }}
+                      className={styles.dotBtn}
+                    />
+                  ))}
                 </div>
                 <span className={cn("shrink-0 whitespace-nowrap px-1 font-mono text-xs tabular-nums text-muted-foreground", showHeader && "sm:hidden")}>{counterLabel}</span>
                 <IconButton type="button" variant="ghost" size="icon-sm" data-testid={tid.slidesNext} tooltip="Next slide" disabled={safeIdx === deck.slides.length - 1 && (editing || clickStep >= maxClicks)} onClick={goNext} className="size-7 shrink-0 rounded-full"><ChevronRight className="size-4" /></IconButton>
@@ -455,10 +536,20 @@ export function AlookSlidesSheetSurface({
           {showMd && (
             <SideTag className="flex w-72 shrink-0 flex-col border-l border-border bg-card sm:w-80">
               <div className="flex items-center justify-between border-b border-border px-3 py-2">
-                <span className="font-mono text-xs font-medium text-foreground">Slide text</span>
+                <span className="font-mono text-xs font-medium text-foreground">
+                  {community_pages_slides_markdown_heading()}
+                </span>
                 <IconButton type="button" variant="ghost" size="icon-sm" tooltip="Close slide text" onClick={() => setShowMd(false)} className="size-6"><XIcon className="size-3.5" /></IconButton>
               </div>
-              <textarea value={activeMarkdown} readOnly={!editing} onChange={(e) => { if (editing) setDraftMarkdown(e.target.value) }} aria-label="Slide text" className="min-h-0 flex-1 resize-none bg-transparent p-3 font-mono text-xs leading-relaxed text-foreground outline-none" />
+              <textarea
+                value={activeMarkdown}
+                readOnly={!editing}
+                onChange={(e) => {
+                  if (editing) setDraftMarkdown(e.target.value)
+                }}
+                aria-label={community_pages_slides_markdown_heading()}
+                className="min-h-0 flex-1 resize-none bg-transparent p-3 font-mono text-xs leading-relaxed text-foreground outline-none"
+              />
             </SideTag>
           )}
         </div>

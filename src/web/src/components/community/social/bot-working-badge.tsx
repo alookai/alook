@@ -1,5 +1,6 @@
 "use client"
 
+import { community_social_parallel_tasks_heading } from "#paraglide/messages/community_social_parallel_tasks_heading"
 import type { BotCloneSummary } from "@alook/shared"
 import { ChevronRight } from "@/components/icons/lucide"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -163,7 +164,7 @@ export function BotWorkingBadgeView({
         <header className="flex min-h-10 shrink-0 items-center gap-2 px-4 pt-2 pb-1">
           <FollowingBotsWorkingIndicator active={activeTaskCount > 0} size="sm" />
           <h2 className="truncate text-xs font-semibold leading-normal tracking-tight text-foreground">
-            Parallel tasks
+            {community_social_parallel_tasks_heading()}
           </h2>
           <span className="shrink-0 text-xs leading-normal text-muted-foreground tabular-nums">
             {tasks.length}

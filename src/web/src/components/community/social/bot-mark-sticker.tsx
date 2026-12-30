@@ -1,5 +1,15 @@
 "use client"
 
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { community_shell_inbox_no_marked_messages } from "#paraglide/messages/community_shell_inbox_no_marked_messages"
+import { community_social_bot_activity_heading } from "#paraglide/messages/community_social_bot_activity_heading"
+import { community_social_bot_marks_list_aria } from "#paraglide/messages/community_social_bot_marks_list_aria"
+import { community_social_bot_marks_loading } from "#paraglide/messages/community_social_bot_marks_loading"
+import { community_social_bot_marks_no_note } from "#paraglide/messages/community_social_bot_marks_no_note"
+import { community_social_bot_marks_refresh_failed } from "#paraglide/messages/community_social_bot_marks_refresh_failed"
+import { community_social_bot_marks_tab } from "#paraglide/messages/community_social_bot_marks_tab"
+import { community_social_bot_marks_unavailable } from "#paraglide/messages/community_social_bot_marks_unavailable"
+import { community_social_parallel_tasks_heading } from "#paraglide/messages/community_social_parallel_tasks_heading"
 import { useState } from "react"
 import type { BotCloneSummary } from "@alook/shared"
 import { Bookmark, CircleStop, LoaderCircle } from "@/components/icons/lucide"
@@ -114,7 +124,7 @@ export function BotMarkStickerView({
   const marksBody = (
     <ScrollAreaRoot className={`${styles.bodySurface} min-h-0 flex-1`}>
       <ScrollAreaViewport
-        aria-label="Marked messages"
+        aria-label={community_social_bot_marks_list_aria()}
         className="size-full overflow-x-hidden overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4"
       >
         <ScrollAreaContent className="flex min-h-full flex-col">
@@ -123,7 +133,7 @@ export function BotMarkStickerView({
               role="status"
               className={`${styles.statusBar} flex items-center gap-2 px-4 py-2 text-xs`}
             >
-              <span className="min-w-0 flex-1">Could not refresh marked messages</span>
+              <span className="min-w-0 flex-1">{community_social_bot_marks_refresh_failed()}</span>
               {onRetryMarks && (
                 <Button
                   variant="ghost"
@@ -132,7 +142,7 @@ export function BotMarkStickerView({
                   disabled={marksRefreshing}
                   onClick={onRetryMarks}
                 >
-                  Retry
+                  {common_action_retry()}
                 </Button>
               )}
             </div>
@@ -141,7 +151,7 @@ export function BotMarkStickerView({
           {isLoading && !marksKnown ? (
             <MarksLoading />
           ) : isError && !marksKnown ? (
-            <StickerState label="Marked messages unavailable" action={onRetryMarks ? (
+            <StickerState label={community_social_bot_marks_unavailable()} action={onRetryMarks ? (
               <Button
                 variant="ghost"
                 size="sm"
@@ -149,7 +159,7 @@ export function BotMarkStickerView({
                 disabled={marksRefreshing}
                 onClick={onRetryMarks}
               >
-                Retry
+                {common_action_retry()}
               </Button>
             ) : undefined} />
           ) : marks.length === 0 ? (
@@ -210,7 +220,7 @@ export function BotMarkStickerView({
                         </>
                       ) : (
                         <p className={styles.emptyNote}>
-                          No note yet
+                          {community_social_bot_marks_no_note()}
                         </p>
                       )}
                     </div>
@@ -271,13 +281,13 @@ export function BotMarkStickerView({
     <section
       data-slot="bot-mark-sticker"
       data-testid={tid.botMarkSticker}
-      aria-label="Bot activity"
+      aria-label={community_social_bot_activity_heading()}
       className={styles.card}
     >
       <header className={styles.header}>
         <FollowingBotsWorkingIndicator active={active} size="sm" />
         <span className={`${styles.brandTitle} shrink-0`}>
-          Bot activity
+          {community_social_bot_activity_heading()}
         </span>
         {active && (
           <div className={styles.orbitWrap}>
@@ -329,7 +339,7 @@ export function BotMarkStickerView({
                 data-testid={tid.botMarkStickerTabTasks}
                 className="tabular-nums"
               >
-                <span>Parallel tasks</span>
+                <span>{community_social_parallel_tasks_heading()}</span>
                 {orderedTasks.length > 0 ? <TabsCount>{orderedTasks.length}</TabsCount> : null}
               </TabsTrigger>
               <TabsTrigger
@@ -337,7 +347,7 @@ export function BotMarkStickerView({
                 data-testid={tid.botMarkStickerTabMarks}
                 className="tabular-nums"
               >
-                <span>Marks</span>
+                <span>{community_social_bot_marks_tab()}</span>
                 {marks.length > 0 ? <TabsCount>{marks.length}</TabsCount> : null}
               </TabsTrigger>
             </TabsList>
@@ -370,8 +380,8 @@ export function BotMarkStickerView({
 
 function MarksLoading() {
   return (
-    <div role="status" aria-label="Loading marked messages" className={styles.loadingList}>
-      <span className="sr-only">Loading marked messages</span>
+    <div role="status" aria-label={community_social_bot_marks_loading()} className={styles.loadingList}>
+      <span className="sr-only">{community_social_bot_marks_loading()}</span>
       {[0, 1].map((index) => (
         <div key={index} aria-hidden="true" className={`${styles.entry} space-y-2`}>
           <Skeleton className="h-2.5 w-12 rounded" />
@@ -392,7 +402,7 @@ function EmptyMarks({ active }: { active: boolean }) {
     <div className={`${styles.stateWrap} flex flex-1 flex-col items-center justify-center px-4`}>
       <EmptyState
         icon={Bookmark}
-        label="No marked messages"
+        label={community_shell_inbox_no_marked_messages()}
         description={
           active
             ? "Working without a marked message. Messages this bot marks appear here."

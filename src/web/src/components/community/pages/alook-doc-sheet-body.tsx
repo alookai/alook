@@ -1,5 +1,9 @@
 "use client"
 
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { community_pages_doc_preparing_editor } from "#paraglide/messages/community_pages_doc_preparing_editor"
+import { community_pages_opening_doc } from "#paraglide/messages/community_pages_opening_doc"
+import { home_demo_edit } from "#paraglide/messages/home_demo_edit"
 import { useDesktopPaneGuard, useDesktopPaneItem } from "@/contexts/community/desktop-pane-context"
 import { useCallback, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
@@ -39,7 +43,7 @@ import styles from "./alook-doc-editorial.module.css"
 
 const alookDocEditorLazy = createPreloadableLazy(
   () => import("./alook-doc-editor").then((mod) => mod.AlookDocEditor),
-  () => <PageLoadingOverlay compact label="Preparing editor…" testId={tid.openArtifactStatus} />,
+  () => <PageLoadingOverlay compact label={community_pages_doc_preparing_editor()} testId={tid.openArtifactStatus} />,
 )
 const LazyAlookDocEditor = alookDocEditorLazy.Component
 
@@ -196,12 +200,22 @@ export function AlookDocSheetSurface({
           onPointerEnter={warmEditorChunk} onPointerDown={warmEditorChunk} onFocus={warmEditorChunk} onClick={handleEnterEdit}
           className={cn(actionBtn, "gap-1.5")}>
           <Pencil className="size-3.5 shrink-0" aria-hidden="true" />
-          <span>Edit</span>
+          <span>{home_demo_edit()}</span>
         </Button>
       )}
       {editing && (
         <>
-          <Button type="button" variant="ghost" size="sm" disabled={saving} data-testid={tid.docCancelButton} onClick={handleCancelEdit} className={actionBtn}>Cancel</Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={saving}
+            data-testid={tid.docCancelButton}
+            onClick={handleCancelEdit}
+            className={actionBtn}
+          >
+            {common_action_cancel()}
+          </Button>
           <Button type="button" variant="default" size="sm" disabled={saving || !isDirty} data-testid={tid.docSaveButton} onClick={() => { void performSave() }}
             className={cn(actionBtn, "px-3")}>{saving ? "Saving…" : "Save"}</Button>
         </>
@@ -275,7 +289,7 @@ export function AlookDocSheetSurface({
         {docQuery.isPending && !doc && (
           <PageLoadingOverlay
             compact
-            label="Opening Doc…"
+            label={community_pages_opening_doc()}
             testId={tid.openArtifactStatus}
           />
         )}

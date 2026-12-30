@@ -1,5 +1,6 @@
 "use client"
 
+import { common_action_back } from "#paraglide/messages/common_action_back"
 import { ChevronLeft } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -25,7 +26,7 @@ export function HomeMobileHeader({
           size="icon-sm"
           onClick={onBack}
           className="shrink-0 text-muted-foreground hover:text-foreground"
-          aria-label="Back"
+          aria-label={common_action_back()}
         >
           <ChevronLeft className="size-5" />
         </Button>

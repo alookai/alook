@@ -1,5 +1,8 @@
 "use client"
 
+import { community_social_parallel_task_idle } from "#paraglide/messages/community_social_parallel_task_idle"
+import { community_social_parallel_task_working } from "#paraglide/messages/community_social_parallel_task_working"
+import { community_social_parallel_tasks_heading } from "#paraglide/messages/community_social_parallel_tasks_heading"
 import type { BotCloneSummary } from "@alook/shared"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Activity } from "@/components/icons/lucide"
@@ -45,7 +48,7 @@ export function BotParallelTasksList({
   return (
     <ScrollAreaRoot className={cn("min-h-0 flex-1", className)}>
       <ScrollAreaViewport
-        aria-label="Parallel tasks"
+        aria-label={community_social_parallel_tasks_heading()}
         className={cn(
           "size-full rounded-b-xl overflow-x-hidden overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4",
           viewportClassName,
@@ -87,7 +90,10 @@ export function BotParallelTasksList({
                   >
                     <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
                       {isWorking ? (
-                        <BotTaskSpinner dataSlot="parallel-task-spinner" label="Working" />
+                        <BotTaskSpinner
+                          dataSlot="parallel-task-spinner"
+                          label={community_social_parallel_task_working()}
+                        />
                       ) : (
                         <span
                           data-slot="parallel-task-idle-dot"
@@ -145,7 +151,9 @@ export function BotParallelTasksList({
                                   {hasModel && (
                                     <span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
                                   )}
-                                  <span className="shrink-0 text-muted-foreground/80">Idle</span>
+                                  <span className="shrink-0 text-muted-foreground/80">
+                                    {community_social_parallel_task_idle()}
+                                  </span>
                                 </>
                               )}
                               {elapsed && (

@@ -1,5 +1,6 @@
 "use client"
 
+import { community_social_friends_load_failed } from "#paraglide/messages/community_social_friends_load_failed"
 import { useContext, useRef } from "react"
 import { QueryClientContext } from "@tanstack/react-query"
 import { ConversationResolutionErrorFrame } from "@/components/community/channels/conversation-resolution-error-frame"
@@ -42,7 +43,17 @@ export default function MeFriendsPage() {
   const createOrGetDm = useCreateOrGetDm()
 
   if (isInitialError) {
-    return <ConversationResolutionErrorFrame title="Couldn't load friends" source="friends" error={friendsError} retrying={isFetching} onRetry={() => { void refetch({ cancelRefetch: false }) }} />
+    return (
+      <ConversationResolutionErrorFrame
+        title={community_social_friends_load_failed()}
+        source="friends"
+        error={friendsError}
+        retrying={isFetching}
+        onRetry={() => {
+          void refetch({ cancelRefetch: false })
+        }}
+      />
+    )
   }
 
   return (

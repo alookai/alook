@@ -1,5 +1,12 @@
 "use client"
 
+import { community_social_bot_trigger_account } from "#paraglide/messages/community_social_bot_trigger_account"
+import { community_social_bot_trigger_allowed_senders } from "#paraglide/messages/community_social_bot_trigger_allowed_senders"
+import { community_social_bot_trigger_app_id } from "#paraglide/messages/community_social_bot_trigger_app_id"
+import { community_social_bot_trigger_delete_prefix } from "#paraglide/messages/community_social_bot_trigger_delete_prefix"
+import { community_social_bot_trigger_delete_suffix } from "#paraglide/messages/community_social_bot_trigger_delete_suffix"
+import { community_social_bot_trigger_instruction } from "#paraglide/messages/community_social_bot_trigger_instruction"
+import { community_social_bot_trigger_proposed_changes } from "#paraglide/messages/community_social_bot_trigger_proposed_changes"
 import { BOT_WEBHOOK_PROVIDER_META, type BotTriggerRequestPayload } from "@alook/shared"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -13,7 +20,9 @@ import { cn } from "@/lib/utils"
 function AllowedSendersList({ senders, emptyLabel }: { senders: readonly string[]; emptyLabel?: string }) {
   return (
     <div className="space-y-1">
-      <p className="text-muted-foreground">Allowed senders ({senders.length})</p>
+      <p className="text-muted-foreground">
+        {community_social_bot_trigger_allowed_senders({ count: String(senders.length) })}
+      </p>
       {senders.length > 0 ? (
         <div className="flex flex-wrap gap-1">
           {senders.map((sender) => (
@@ -32,7 +41,7 @@ function AllowedSendersList({ senders, emptyLabel }: { senders: readonly string[
 function InstructionBlock({ text, emptyLabel }: { text: string; emptyLabel?: string }) {
   return (
     <div className="space-y-0.5 rounded-lg bg-muted/40 p-2">
-      <p className="font-medium text-foreground">Instruction</p>
+      <p className="font-medium text-foreground">{community_social_bot_trigger_instruction()}</p>
       <p className="wrap-anywhere whitespace-pre-wrap leading-5 text-muted-foreground">
         {text || emptyLabel}
       </p>
@@ -104,11 +113,11 @@ export function BotTriggerProposalDetails({
         ) : null}
 
         {showFeishuAppIdRow && spec.feishuAppId ? (
-          <dl><KeyValueRow label="App ID" value={spec.feishuAppId} mono /></dl>
+          <dl><KeyValueRow label={community_social_bot_trigger_app_id()} value={spec.feishuAppId} mono /></dl>
         ) : null}
 
         {showEmailAccountRow && spec.accountEmail ? (
-          <dl><KeyValueRow label="Account" value={spec.accountEmail} mono /></dl>
+          <dl><KeyValueRow label={community_social_bot_trigger_account()} value={spec.accountEmail} mono /></dl>
         ) : null}
 
         {spec.allowedSenders && spec.allowedSenders.length > 0 ? (
@@ -172,7 +181,7 @@ export function BotTriggerProposalDetails({
 
     return (
       <div className="space-y-2 pt-1 text-xs">
-        <p className="font-medium text-foreground">Proposed changes</p>
+        <p className="font-medium text-foreground">{community_social_bot_trigger_proposed_changes()}</p>
         {rows.length > 0 ? (
           <dl className="space-y-1.5">
             {rows.map((row) => <KeyValueRow key={row.key} label={row.label} value={row.value} mono={row.mono} />)}
@@ -214,8 +223,9 @@ export function BotTriggerProposalDetails({
   if (request.action === "delete" && request.status === "pending") {
     return (
       <div className="rounded-lg border border-destructive/25 bg-destructive/5 p-2.5 text-xs leading-5 text-destructive">
-        Permanently removes <span className="font-medium">{request.targetName}</span>. New{" "}
-        {meta.label} activity will no longer notify this bot.
+        {community_social_bot_trigger_delete_prefix()}{" "}
+        <span className="font-medium">{request.targetName}</span>
+        {community_social_bot_trigger_delete_suffix({ provider: meta.label })}
       </div>
     )
   }

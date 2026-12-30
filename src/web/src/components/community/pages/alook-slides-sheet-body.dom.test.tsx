@@ -133,4 +133,36 @@ describe("AlookSlidesSheetSurface", () => {
     document.getElementById("alook-brand-cjk-font")?.remove()
     mockDocData.markdown = "# Slide One\n\nBody text\n\n---\n\n## Slide Two\n\nDetails"
   })
+
+  it("updates markdown in the Slide text editor and exits edit mode on Cancel", () => {
+    render(
+      <AlookSlidesSheetSurface
+        openNonce={1}
+        page={{ kind: "alook_page", id: "page_slides_1", title: "Q4 Deck", type: "slides" }}
+        open
+        fullscreen={false}
+        onToggleFullscreen={vi.fn()}
+        onClose={vi.fn()}
+        titleSlot={(title) => <h1>{title}</h1>}
+        shareTrigger={() => null}
+      />,
+    )
+
+    fireEvent.click(screen.getByTestId(tid.slidesEditButton))
+    fireEvent.click(screen.getByTestId(tid.slidesMdTrigger))
+
+    const mdInput = screen.getByLabelText("Slide text")
+    fireEvent.change(mdInput, { target: { value: "# Updated Slide" } })
+    expect(mdInput).toHaveValue("# Updated Slide")
+
+    fireEvent.click(screen.getByTestId(tid.slidesCancelButton))
+    expect(screen.getByTestId(tid.slidesEditButton)).toBeInTheDocument()
+    expect(screen.getByLabelText("Slide text")).toHaveAttribute("readonly")
+
+    fireEvent.click(screen.getByRole("button", { name: "Slide 2" }))
+    expect(screen.getByTestId(tid.slidesCounter)).toHaveTextContent("02 / 02")
+
+    fireEvent.click(screen.getByTestId(tid.slidesGridTrigger))
+    expect(screen.getByText("Slide 2")).toBeInTheDocument()
+  })
 })

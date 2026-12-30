@@ -1,5 +1,14 @@
 "use client"
 
+import { common_action_back } from "#paraglide/messages/common_action_back"
+import { community_members_hidden_badge } from "#paraglide/messages/community_members_hidden_badge"
+import { community_social_profile_close } from "#paraglide/messages/community_social_profile_close"
+import { community_social_profile_open_dm } from "#paraglide/messages/community_social_profile_open_dm"
+import { community_social_profile_request_sent } from "#paraglide/messages/community_social_profile_request_sent"
+import { community_social_profile_send_message } from "#paraglide/messages/community_social_profile_send_message"
+import { community_social_profile_set_status } from "#paraglide/messages/community_social_profile_set_status"
+import { community_social_profile_view_as_others } from "#paraglide/messages/community_social_profile_view_as_others"
+import { community_social_profile_viewing_as_others } from "#paraglide/messages/community_social_profile_viewing_as_others"
 import { Button } from "@/components/ui/button"
 import { isImeConfirming } from "@/lib/ime"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
@@ -367,16 +376,18 @@ function ProfileCardContent({
                 {previewingAsOthers ? (
                   <>
                     <Eye className="size-3 shrink-0" aria-hidden="true" />
-                    <span className="min-w-0 truncate">Viewing as others</span>
+                    <span className="min-w-0 truncate">{community_social_profile_viewing_as_others()}</span>
                     <span aria-hidden="true" className="shrink-0 opacity-50">·</span>
-                    <span className="shrink-0 opacity-80">Back</span>
+                    <span className="shrink-0 opacity-80">{common_action_back()}</span>
                   </>
                 ) : (
                   <>
                     <EyeOff className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span className="shrink-0">Hidden</span>
+                    <span className="shrink-0">{community_members_hidden_badge()}</span>
                     <span aria-hidden="true" className="shrink-0 text-muted-foreground/60">·</span>
-                    <span className="min-w-0 truncate text-muted-foreground">View as others</span>
+                    <span className="min-w-0 truncate text-muted-foreground">
+                      {community_social_profile_view_as_others()}
+                    </span>
                   </>
                 )}
               </TooltipTrigger>
@@ -472,7 +483,7 @@ function ProfileCardContent({
                       {statusText && <span className="min-w-0 truncate">{statusText}</span>}
                     </>
                   ) : (
-                    <span className="text-muted-foreground">Set a status</span>
+                    <span className="text-muted-foreground">{community_social_profile_set_status()}</span>
                   )}
                 </Button>
               </StatusEditor>
@@ -605,7 +616,7 @@ function ProfileCardContent({
                         />
                       }
                     />
-                    <TooltipContent>Send message</TooltipContent>
+                    <TooltipContent>{community_social_profile_send_message()}</TooltipContent>
                   </Tooltip>
                 </div>
                 <Tooltip>
@@ -615,14 +626,14 @@ function ProfileCardContent({
                         type="button"
                         variant="outline"
                         size="icon-lg"
-                        aria-label="Open DM"
+                        aria-label={community_social_profile_open_dm()}
                         onClick={openDm}
                       >
                         <MessagesSquare className="size-4" />
                       </Button>
                     }
                   />
-                  <TooltipContent>Open DM</TooltipContent>
+                  <TooltipContent>{community_social_profile_open_dm()}</TooltipContent>
                 </Tooltip>
               </div>
             </TooltipProvider>
@@ -670,7 +681,7 @@ function ProfileCardContent({
                   className="h-11 w-full gap-2 sm:h-9"
                 >
                   <Check className="size-4" aria-hidden="true" />
-                  <span>Request sent</span>
+                  <span>{community_social_profile_request_sent()}</span>
                 </Button>
               )}
             </div>
@@ -759,7 +770,7 @@ function ProfileCardContent({
           className="data-[side=bottom]:border-t-0 bg-transparent p-3 shadow-none"
         >
           <SheetTitle className="sr-only">{name} profile</SheetTitle>
-          <SheetClose className="sr-only">Close profile</SheetClose>
+          <SheetClose className="sr-only">{community_social_profile_close()}</SheetClose>
           <div className="flex flex-col gap-2">
             {secondaryCards}
             <div

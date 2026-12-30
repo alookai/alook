@@ -153,4 +153,9 @@ describe("AlookDocReader mailto routing and clipboard feedback", () => {
     )
     expect(container.querySelector('[class*="readerProse"]')).not.toBeNull()
   })
+
+  it("renders empty document copy when markdown is blank", () => {
+    render(<AlookDocReader title="Blank Doc" markdown="   " fullscreen={false} />)
+    expect(screen.getByText("Empty document.")).toBeInTheDocument()
+  })
 })

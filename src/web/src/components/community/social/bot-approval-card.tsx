@@ -1,5 +1,8 @@
 "use client"
 
+import { auth_mobile_action_approve } from "#paraglide/messages/auth_mobile_action_approve"
+import { community_social_bot_approval_deny } from "#paraglide/messages/community_social_bot_approval_deny"
+import { community_social_bot_approval_prompt } from "#paraglide/messages/community_social_bot_approval_prompt"
 import { toast } from "sonner"
 import type { FriendApprovalPayload } from "@alook/shared"
 import { useOwnerDecision } from "@/hooks/community/mutations/friends"
@@ -58,7 +61,7 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
       <div className="min-w-0 flex-1">
         <div className="truncate font-medium">{otherHandle}</div>
         <div className="text-xs text-muted-foreground">
-          {other.name} wants to chat with {bot.name}. If you approve, they can message {bot.name} directly.
+          {community_social_bot_approval_prompt({ otherName: other.name, botName: bot.name })}
         </div>
       </div>
     </div>
@@ -95,7 +98,7 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
           onClick={() => onDecide("approve")}
           disabled={decide.isPending}
         >
-          Approve
+          {auth_mobile_action_approve()}
         </Button>
         <Button
           size="lg"
@@ -104,7 +107,7 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
           onClick={() => onDecide("deny")}
           disabled={decide.isPending}
         >
-          Deny
+          {community_social_bot_approval_deny()}
         </Button>
       </div>
     </div>
