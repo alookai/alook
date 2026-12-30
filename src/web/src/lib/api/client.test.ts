@@ -10,7 +10,44 @@ vi.mock("sonner", () => ({
   },
 }))
 
-import { formatApiError, getErrorMessage, toastApiError, type FormattedApiError } from "./client"
+import {
+  formatApiError,
+  getErrorMessage,
+  toastApiError,
+  type FormattedApiError,
+} from "./client"
+import {
+  COMMUNITY_CONTRACT_HEADER,
+  COMMUNITY_CONTRACT_VERSION,
+} from "@alook/shared/community-contract"
+
+function makeLaggingResponse(status = 200, body: unknown = { ok: true }, extraHeaders?: Record<string, string>) {
+  return Response.json(body, {
+    status,
+    headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION - 1), ...extraHeaders },
+  })
+}
+
+function makeApiErr(
+  status: number,
+  kind: ApiErrorKind,
+  code: string,
+  opts: { message?: string; retryable?: boolean; isJson?: boolean; endpoint?: string; traceId?: string } = {},
+) {
+  return new ApiError(
+    opts.message ?? "Error",
+    status,
+    undefined,
+    opts.endpoint,
+    {
+      kind,
+      code,
+      retryable: opts.retryable ?? (status === 0 || status === 429 || status >= 500),
+      isJson: opts.isJson ?? (status >= 400 && status < 500),
+      ...(opts.traceId ? { traceId: opts.traceId } : {}),
+    },
+  )
+}
 
 describe("getErrorMessage & formatApiError", () => {
   it("returns the ApiError's message when non-empty", () => {
@@ -237,7 +274,6 @@ it("binds a community read to its account and cancels an explicit mismatch witho
 
 describe("registerCommunityReadDecoder", () => {
   it("invokes the registered decoder synchronously without dynamic import fallback", async () => {
-    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
     const { apiFetch, registerCommunityReadDecoder } = await import("./client")
     const payload = { contractVersion: COMMUNITY_CONTRACT_VERSION, changed: true, targetSeq: 7, revision: 1 }
     const decoder = vi.fn((_path, _method, _res, value) => ({ decoded: true, value }))
@@ -263,7 +299,6 @@ describe("registerCommunityReadDecoder", () => {
   })
 
   it("falls back to dynamic decodeCommunityReadResponse when unregistered", async () => {
-    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
     const { apiFetch, registerCommunityReadDecoder } = await import("./client")
     const payload = { contractVersion: COMMUNITY_CONTRACT_VERSION, channelId: "ch_1", changed: true, targetSeq: 9, revision: 2 }
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
@@ -282,7 +317,6 @@ describe("registerCommunityReadDecoder", () => {
 describe("HTTP community contract direction", () => {
   it("triggers schema update only when server version is greater, and throws retryable CommunityResourceError when server lags behind", async () => {
     vi.useFakeTimers()
-    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
     const schemaLifecycle = await import("@/lib/business-schema-lifecycle")
     const { apiFetch } = await import("./client")
     const upgrade = vi.spyOn(schemaLifecycle, "requestBusinessSchemaUpdate").mockImplementation(
@@ -329,7 +363,6 @@ describe("HTTP community contract direction", () => {
 describe("safe-read skew retry on server < client", () => {
   it("retries GET on lagging contract, cancels unread body, and recovers with zero telemetry or SW update", async () => {
     vi.useFakeTimers()
-    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
     const schemaLifecycle = await import("@/lib/business-schema-lifecycle")
     const clientErrors = await import("@/lib/client-errors")
     const { apiFetch } = await import("./client")
@@ -342,10 +375,7 @@ describe("safe-read skew retry on server < client", () => {
     vi.stubGlobal("fetch", vi.fn(async () => {
       calls += 1
       if (calls <= 2) {
-        const lagging = Response.json({ stale: true }, {
-          status: 200,
-          headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION - 1) },
-        })
+        const lagging = makeLaggingResponse(200, { stale: true })
         Object.defineProperty(lagging, "body", { value: { cancel: cancelSpy } })
         return lagging
       }
@@ -374,7 +404,6 @@ describe("safe-read skew retry on server < client", () => {
 
   it("retries HEAD safely and recovers when backend catches up", async () => {
     vi.useFakeTimers()
-    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
     const { apiFetch } = await import("./client")
     let calls = 0
 
@@ -401,17 +430,11 @@ describe("safe-read skew retry on server < client", () => {
 
   it.each(["POST", "PUT", "PATCH", "DELETE"] as const)("never replays %s mutations on server < client", async (method) => {
     vi.useFakeTimers()
-    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
     const clientErrors = await import("@/lib/client-errors")
     const { apiFetch } = await import("./client")
 
     const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => false)
-    const fetchMock = vi.fn(async () =>
-      Response.json({ ok: true }, {
-        status: 200,
-        headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION - 1) },
-      }),
-    )
+    const fetchMock = vi.fn(async () => makeLaggingResponse())
     vi.stubGlobal("fetch", fetchMock)
 
     try {
@@ -430,7 +453,6 @@ describe("safe-read skew retry on server < client", () => {
 
   it("exhausts after 4 GET attempts (bounded <= 1600ms total sleep), emitting server_behind_client and discoverDocumentUpdate once", async () => {
     vi.useFakeTimers()
-    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
     const schemaLifecycle = await import("@/lib/business-schema-lifecycle")
     const clientErrors = await import("@/lib/client-errors")
     const { apiFetch } = await import("./client")
@@ -439,12 +461,7 @@ describe("safe-read skew retry on server < client", () => {
     vi.setSystemTime(Date.now() + 120_000)
     const discover = vi.spyOn(schemaLifecycle, "discoverDocumentUpdate").mockResolvedValue(undefined)
     const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => false)
-    const fetchMock = vi.fn(async () =>
-      Response.json({ ok: true }, {
-        status: 200,
-        headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION - 1) },
-      }),
-    )
+    const fetchMock = vi.fn(async () => makeLaggingResponse())
     vi.stubGlobal("fetch", fetchMock)
 
     try {
@@ -467,17 +484,11 @@ describe("safe-read skew retry on server < client", () => {
 
   it("cancels immediately when AbortSignal fires mid-backoff with zero extra fetches and zero dangling timers", async () => {
     vi.useFakeTimers()
-    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
     const clientErrors = await import("@/lib/client-errors")
     const { apiFetch } = await import("./client")
 
     const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => false)
-    const fetchMock = vi.fn(async () =>
-      Response.json({ ok: true }, {
-        status: 200,
-        headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION - 1) },
-      }),
-    )
+    const fetchMock = vi.fn(async () => makeLaggingResponse())
     vi.stubGlobal("fetch", fetchMock)
     const controller = new AbortController()
 
@@ -502,17 +513,11 @@ describe("safe-read skew retry on server < client", () => {
 
   it("stops retrying when assertActive retires mid-backoff with zero extra fetches", async () => {
     vi.useFakeTimers()
-    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
     const clientErrors = await import("@/lib/client-errors")
     const { apiFetch } = await import("./client")
 
     const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => false)
-    const fetchMock = vi.fn(async () =>
-      Response.json({ ok: true }, {
-        status: 200,
-        headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION - 1) },
-      }),
-    )
+    const fetchMock = vi.fn(async () => makeLaggingResponse())
     vi.stubGlobal("fetch", fetchMock)
     let active = true
     const assertActive = () => {
@@ -539,7 +544,6 @@ describe("safe-read skew retry on server < client", () => {
 
   it("preserves 401, 409 session mismatch, and 429 immediately without skew retry or false server_behind_client telemetry", async () => {
     vi.useFakeTimers()
-    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
     const schemaLifecycle = await import("@/lib/business-schema-lifecycle")
     const clientErrors = await import("@/lib/client-errors")
     const { apiFetch } = await import("./client")
@@ -548,35 +552,24 @@ describe("safe-read skew retry on server < client", () => {
     const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => false)
     const assign = vi.fn()
     vi.stubGlobal("window", { location: { origin: "https://alook.test", assign } })
-    const lower = String(COMMUNITY_CONTRACT_VERSION - 1)
 
     try {
       const mismatchFetch = vi.fn(async () =>
-        Response.json({ error: "mismatch" }, {
-          status: 409,
-          headers: { [SESSION_ACCOUNT_MISMATCH_HEADER]: "1", [COMMUNITY_CONTRACT_HEADER]: lower },
-        }),
+        makeLaggingResponse(409, { error: "mismatch" }, { [SESSION_ACCOUNT_MISMATCH_HEADER]: "1" }),
       )
       vi.stubGlobal("fetch", mismatchFetch)
       await expect(apiFetch("/api/community/servers")).rejects.toMatchObject({ name: "AbortError" })
       expect(mismatchFetch).toHaveBeenCalledTimes(1)
 
-      const unauthFetch = vi.fn(async () =>
-        Response.json({ error: "unauth" }, {
-          status: 401,
-          headers: { [COMMUNITY_CONTRACT_HEADER]: lower },
-        }),
-      )
+      const unauthFetch = vi.fn(async () => makeLaggingResponse(401, { error: "unauth" }))
       vi.stubGlobal("fetch", unauthFetch)
       await expect(apiFetch("/api/community/servers")).rejects.toMatchObject({ status: 401 })
       expect(unauthFetch).toHaveBeenCalledTimes(1)
 
-      const rateLimitedLaggingFetch = vi.fn(async () =>
-        Response.json({ contractVersion: COMMUNITY_CONTRACT_VERSION - 1, error: { code: "rate_limited", message: "slow down", retryable: true } }, {
-          status: 429,
-          headers: { [COMMUNITY_CONTRACT_HEADER]: lower },
-        }),
-      )
+      const rateLimitedLaggingFetch = vi.fn(async () => makeLaggingResponse(429, {
+        contractVersion: COMMUNITY_CONTRACT_VERSION - 1,
+        error: { code: "rate_limited", message: "slow down", retryable: true },
+      }))
       vi.stubGlobal("fetch", rateLimitedLaggingFetch)
       const rateLimitErr = await apiFetch("/api/community/servers").catch((err) => err)
       expect(rateLimitErr).toBeInstanceOf(ApiError)
@@ -698,97 +691,51 @@ describe("API request failure auto-telemetry", () => {
     const report = vi.spyOn(clientErrors, "reportClientError").mockReturnValue(true)
 
     try {
+      const netErr = () => makeApiErr(0, "network", "network_error")
+      const timeoutErr = () => makeApiErr(0, "timeout", "timeout")
+      const rateErr = () => makeApiErr(429, "rate_limited", "rate_limited")
+      const permErr = () => makeApiErr(403, "permission", "not_allowed")
       const funnelCases: Array<[string, string, ApiError, string, string]> = [
-        [
-          "POST",
-          "/api/community/machines/pair",
-          new ApiError("Network error", 0, undefined, undefined, {
-            kind: "network", code: "network_error", retryable: true, isJson: false,
-          }),
-          "network_error",
-          "/api/community/machines/:id",
-        ],
+        ["POST", "/api/community/machines/pair", netErr(), "network_error", "/api/community/machines/:id"],
         [
           "POST",
           "/api/community/machines/cm_123/reconnect",
-          new ApiError("Request timed out", 0, undefined, undefined, {
-            kind: "timeout", code: "timeout", retryable: true, isJson: false,
-          }),
+          timeoutErr(),
           "timeout",
           "/api/community/machines/:id/reconnect",
         ],
         [
           "POST",
           "/api/community/servers/srv_1/invites",
-          new ApiError("Too many requests", 429, undefined, undefined, {
-            kind: "rate_limited", code: "rate_limited", retryable: true, isJson: true,
-          }),
+          rateErr(),
           "rate_limited",
           "/api/community/servers/:id/invites",
         ],
         [
           "POST",
           "/api/community/invites/inv_tok/join",
-          new ApiError("Not allowed", 403, undefined, undefined, {
-            kind: "permission", code: "not_allowed", retryable: false, isJson: true,
-          }),
+          permErr(),
           "permission_denied",
           "/api/community/invites/:id/join",
         ],
-        [
-          "POST",
-          "/api/community/billing/checkout",
-          new ApiError("Network error", 0, undefined, undefined, {
-            kind: "network", code: "network_error", retryable: true, isJson: false,
-          }),
-          "network_error",
-          "/api/community/billing/checkout",
-        ],
+        ["POST", "/api/community/billing/checkout", netErr(), "network_error", "/api/community/billing/checkout"],
         [
           "POST",
           "/api/community/users/me/account-deletion/code",
-          new ApiError("Request timed out", 0, undefined, undefined, {
-            kind: "timeout", code: "timeout", retryable: true, isJson: false,
-          }),
+          timeoutErr(),
           "timeout",
           "/api/community/users/me/account-deletion/code",
         ],
         [
           "POST",
           "/api/community/me/delete-account/confirm",
-          new ApiError("Too many requests", 429, undefined, undefined, {
-            kind: "rate_limited", code: "rate_limited", retryable: true, isJson: true,
-          }),
+          rateErr(),
           "rate_limited",
           "/api/community/me/delete-account/confirm",
         ],
-        [
-          "POST",
-          "/api/community/bots",
-          new ApiError("Not allowed", 403, undefined, undefined, {
-            kind: "permission", code: "not_allowed", retryable: false, isJson: true,
-          }),
-          "permission_denied",
-          "/api/community/bots",
-        ],
-        [
-          "POST",
-          "/api/community/servers",
-          new ApiError("Too many requests", 429, undefined, undefined, {
-            kind: "rate_limited", code: "rate_limited", retryable: true, isJson: true,
-          }),
-          "rate_limited",
-          "/api/community/servers",
-        ],
-        [
-          "POST",
-          "/api/community/channels",
-          new ApiError("Network error", 0, undefined, undefined, {
-            kind: "network", code: "network_error", retryable: true, isJson: false,
-          }),
-          "network_error",
-          "/api/community/channels",
-        ],
+        ["POST", "/api/community/bots", permErr(), "permission_denied", "/api/community/bots"],
+        ["POST", "/api/community/servers", rateErr(), "rate_limited", "/api/community/servers"],
+        ["POST", "/api/community/channels", netErr(), "network_error", "/api/community/channels"],
       ]
 
       for (const [method, path, err, expectedCode, expectedEndpoint] of funnelCases) {
@@ -798,11 +745,7 @@ describe("API request failure auto-telemetry", () => {
           boundary: "api_critical_funnel",
           code: expectedCode,
           noStack: true,
-          state: {
-            httpStatus: err.status,
-            endpoint: expectedEndpoint,
-            isJson: err.isJson,
-          },
+          state: { httpStatus: err.status, endpoint: expectedEndpoint, isJson: err.isJson },
         })
       }
 
@@ -810,58 +753,28 @@ describe("API request failure auto-telemetry", () => {
 
       // Non-critical endpoints skip network, timeout, 429, and JSON 403.
       for (const [method, path, err] of [
-        [
-          "GET",
-          "/api/community/servers",
-          new ApiError("Slow down", 429, undefined, undefined, {
-            kind: "rate_limited", code: "rate_limited", retryable: true, isJson: true,
-          }),
-        ],
-        [
-          "GET",
-          "/api/community/bots",
-          new ApiError("Offline", 0, undefined, undefined, {
-            kind: "network", code: "network_error", retryable: true, isJson: false,
-          }),
-        ],
-        [
-          "GET",
-          "/api/community/channels/ch_1",
-          new ApiError("Timed out", 0, undefined, undefined, {
-            kind: "timeout", code: "timeout", retryable: true, isJson: false,
-          }),
-        ],
-        [
-          "GET",
-          "/api/community/servers/s1/invites",
-          new ApiError("Denied", 403, undefined, undefined, {
-            kind: "permission", code: "not_allowed", retryable: false, isJson: true,
-          }),
-        ],
+        ["GET", "/api/community/servers", makeApiErr(429, "rate_limited", "rate_limited")],
+        ["GET", "/api/community/bots", makeApiErr(0, "network", "network_error")],
+        ["GET", "/api/community/channels/ch_1", makeApiErr(0, "timeout", "timeout")],
+        ["GET", "/api/community/servers/s1/invites", makeApiErr(403, "permission", "not_allowed")],
         // Exotic 4xx on critical funnel is also skipped.
-        [
-          "POST",
-          "/api/community/bots",
-          new ApiError("Too large", 413, undefined, undefined, {
-            kind: "unknown", code: "http_413", retryable: false, isJson: true,
-          }),
-        ],
+        ["POST", "/api/community/bots", makeApiErr(413, "unknown", "http_413")],
       ] as const) {
         expect(reportApiRequestFailure(err, { method, path })).toBe(false)
       }
 
       // Routine statuses are skipped even on critical funnels.
       for (const status of [400, 401, 404, 409, 410, 422]) {
-        const err = new ApiError("Routine", status, undefined, undefined, {
-          kind: "validation", code: "invalid_input", retryable: false, isJson: true,
-        })
-        expect(reportApiRequestFailure(err, { method: "POST", path: "/api/community/machines/pair" })).toBe(false)
+        expect(
+          reportApiRequestFailure(makeApiErr(status, "validation", "invalid_input"), {
+            method: "POST",
+            path: "/api/community/machines/pair",
+          }),
+        ).toBe(false)
       }
 
       // Self-telemetry & analytics endpoints never recurse, even on 5xx or non-JSON 403.
-      const fatal500 = new ApiError("Something went wrong — please try again", 500, undefined, undefined, {
-        kind: "server", code: "server_error", retryable: true, isJson: false,
-      })
+      const fatal500 = makeApiErr(500, "server", "server_error", { isJson: false })
       for (const selfPath of [
         "/api/client-errors",
         "/api/client-errors/batch",

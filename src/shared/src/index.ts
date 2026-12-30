@@ -877,6 +877,14 @@ export type {
 } from "./db/queries/community/bot-webhook";
 export type { AccountReadState, AccountReadStateSnapshot } from "./db/queries/community/read-state";
 export { mapWithConcurrency, pipelineBounded, runBoundedSettled, runBoundedTasks } from "./lib/concurrency";
+export {
+  createKvSwrStore,
+  fetchUpstreamJsonPayload,
+  type KvSwrCache,
+  type KvSwrState,
+  type UpstreamJsonFailureReason,
+  type UpstreamJsonFetchResult,
+} from "./lib/kv-swr";
 export { detectRasterImageMime } from "./lib/raster-image-mime";
 export { consumeEnvVarCaseInsensitive, sanitizeChildEnv } from "./lib/child-env";
 export { RecordFirstHumanMessageSchema, RecordUserAttributionSchema } from "./schemas";

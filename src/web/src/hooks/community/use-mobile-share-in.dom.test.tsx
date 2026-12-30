@@ -454,11 +454,35 @@ describe("useMobileShareInGate", () => {
   })
 })
 
+const makeBatch = (overrides: Partial<ShareInBatch> = {}): ShareInBatch => ({
+  batchId: BATCH_ID,
+  receivedAtMs: 1_766_900_000_000,
+  files: [],
+  ...overrides,
+})
+
+function renderShareDialog(
+  batch: ShareInBatch,
+  opts: Partial<React.ComponentProps<typeof ShareInTargetPickerDialog>> = {},
+) {
+  const onComplete = opts.onComplete ?? vi.fn().mockResolvedValue(undefined)
+  const onDiscard = opts.onDiscard ?? vi.fn().mockResolvedValue(undefined)
+  const element = (
+    <ShareInTargetPickerDialog
+      open
+      batch={batch}
+      author={AUTHOR}
+      onComplete={onComplete}
+      onDiscard={onDiscard}
+      {...opts}
+    />
+  )
+  return { view: render(element), onComplete, onDiscard }
+}
+
 describe("ShareInTargetPickerDialog single-select shell & send flow", () => {
   it("loads image/video/file/link previews, enforces strict single-select across DM/channel/thread tabs, revokes blob URLs, and acks", async () => {
-    const batch: ShareInBatch = {
-      batchId: BATCH_ID,
-      receivedAtMs: 1_766_900_000_000,
+    const batch = makeBatch({
       url: "https://alook.ai/changelog",
       files: [
         { fileId: "img-1", name: "photo.jpg", mime: "image/jpeg", bytes: 4_096 },
@@ -467,23 +491,11 @@ describe("ShareInTargetPickerDialog single-select shell & send flow", () => {
         { fileId: "sheet-1", name: "metrics.csv", mime: "text/csv", bytes: 1_024 },
         { fileId: "raw-1", name: "README", mime: "application/octet-stream", bytes: 512 },
       ],
-    }
+    })
     mocks.readFileMock.mockImplementation(async (_batchId: string, meta: { name: string; mime: string }) => (
       new File(["bytes"], meta.name, { type: meta.mime })
     ))
-
-    const onComplete = vi.fn().mockResolvedValue(undefined)
-    const onDiscard = vi.fn().mockResolvedValue(undefined)
-
-    render(
-      <ShareInTargetPickerDialog
-        open
-        batch={batch}
-        author={AUTHOR}
-        onComplete={onComplete}
-        onDiscard={onDiscard}
-      />,
-    )
+    const { onComplete } = renderShareDialog(batch)
 
     const dialog = screen.getByTestId(tid.shareInDialog)
     expect(screen.getByText("Share to")).toBeTruthy()
@@ -566,25 +578,8 @@ describe("ShareInTargetPickerDialog single-select shell & send flow", () => {
   })
 
   it("sends cleanly to a DM target and preserves nonce across retry on failure", async () => {
-    const batch: ShareInBatch = {
-      batchId: BATCH_ID,
-      receivedAtMs: 1_766_900_000_000,
-      text: "Status update",
-      files: [],
-    }
     mocks.sendDmMutateAsync.mockRejectedValueOnce(new Error("network"))
-    const onComplete = vi.fn().mockResolvedValue(undefined)
-    const onDiscard = vi.fn().mockResolvedValue(undefined)
-
-    render(
-      <ShareInTargetPickerDialog
-        open
-        batch={batch}
-        author={AUTHOR}
-        onComplete={onComplete}
-        onDiscard={onDiscard}
-      />,
-    )
+    const { onComplete } = renderShareDialog(makeBatch({ text: "Status update" }))
 
     fireEvent.click(screen.getByTestId("share-in-quick-pick-dm-1"))
     fireEvent.click(screen.getByTestId(tid.shareInSend))
@@ -603,25 +598,11 @@ describe("ShareInTargetPickerDialog single-select shell & send flow", () => {
   })
 
   it("routes file uploads to dmId vs channelId and allocates a fresh nonce when switching targets after failure", async () => {
-    const batch: ShareInBatch = {
-      batchId: BATCH_ID,
-      receivedAtMs: 1_766_900_000_000,
-      files: [{ fileId: "doc-1", name: "brief.pdf", mime: "application/pdf", bytes: 2_048 }],
-    }
     mocks.readFileMock.mockResolvedValue(new File(["pdf-bytes"], "brief.pdf", { type: "application/pdf" }))
     mocks.sendDmMutateAsync.mockRejectedValueOnce(new Error("dm-down"))
-    const onComplete = vi.fn().mockResolvedValue(undefined)
-    const onDiscard = vi.fn().mockResolvedValue(undefined)
-
-    render(
-      <ShareInTargetPickerDialog
-        open
-        batch={batch}
-        author={AUTHOR}
-        onComplete={onComplete}
-        onDiscard={onDiscard}
-      />,
-    )
+    const { onComplete } = renderShareDialog(makeBatch({
+      files: [{ fileId: "doc-1", name: "brief.pdf", mime: "application/pdf", bytes: 2_048 }],
+    }))
 
     await waitFor(() => expect(screen.getByText("brief.pdf")).toBeTruthy())
 
@@ -648,25 +629,11 @@ describe("ShareInTargetPickerDialog single-select shell & send flow", () => {
   })
 
   it("renders failed file chip, disables Send when file preparation fails, and discards cleanly on Cancel", async () => {
-    const batch: ShareInBatch = {
-      batchId: BATCH_ID,
-      receivedAtMs: 1_766_900_000_000,
+    mocks.readFileMock.mockRejectedValueOnce(new Error("unreadable"))
+    const { onDiscard } = renderShareDialog(makeBatch({
       text: "With broken photo",
       files: [{ fileId: "img-1", name: "broken.png", mime: "image/png", bytes: 512 }],
-    }
-    mocks.readFileMock.mockRejectedValueOnce(new Error("unreadable"))
-    const onComplete = vi.fn().mockResolvedValue(undefined)
-    const onDiscard = vi.fn().mockResolvedValue(undefined)
-
-    render(
-      <ShareInTargetPickerDialog
-        open
-        batch={batch}
-        author={AUTHOR}
-        onComplete={onComplete}
-        onDiscard={onDiscard}
-      />,
-    )
+    }))
 
     await waitFor(() => expect(screen.getByText("Couldn’t prepare shared files")).toBeTruthy())
     expect(screen.getByText("broken.png")).toBeTruthy()
@@ -680,24 +647,9 @@ describe("ShareInTargetPickerDialog single-select shell & send flow", () => {
   })
 
   it("rejects >4,000-char combined messages and supports search + single-select preview mode + URL fallback", async () => {
-    const batch: ShareInBatch = {
-      batchId: BATCH_ID,
-      receivedAtMs: 1_766_900_000_000,
+    const { view, onComplete, onDiscard } = renderShareDialog(makeBatch({
       text: "x".repeat(MAX_MESSAGE_CONTENT_LENGTH - 5),
-      files: [],
-    }
-    const onComplete = vi.fn().mockResolvedValue(undefined)
-    const onDiscard = vi.fn().mockResolvedValue(undefined)
-
-    const view = render(
-      <ShareInTargetPickerDialog
-        open
-        batch={batch}
-        author={AUTHOR}
-        onComplete={onComplete}
-        onDiscard={onDiscard}
-      />,
-    )
+    }))
 
     const search = screen.getByTestId(tid.shareInSearchInput)
     fireEvent.change(search, { target: { value: "general" } })
@@ -718,23 +670,18 @@ describe("ShareInTargetPickerDialog single-select shell & send flow", () => {
     view.unmount()
 
     const previewSend = vi.fn()
-    const previewView = render(
-      <ShareInTargetPickerDialog
-        open
-        batch={{ batchId: BATCH_ID, receivedAtMs: 1_766_900_000_000, url: "https://alook.ai/", files: [] }}
-        author={AUTHOR}
-        onComplete={onComplete}
-        onDiscard={onDiscard}
-        preview={{
-          quickPickTargets: [SAMPLE_DMS[0]!, SAMPLE_CHANNELS[0]!],
-          dmTargets: SAMPLE_DMS,
-          servers: SAMPLE_SERVERS,
-          channelsByServer: { "srv-1": SAMPLE_CHANNELS },
-          initialSelectedId: "dm-1",
-          onSend: previewSend,
-        }}
-      />,
-    )
+    const { view: previewView } = renderShareDialog(makeBatch({ url: "https://alook.ai/" }), {
+      onComplete,
+      onDiscard,
+      preview: {
+        quickPickTargets: [SAMPLE_DMS[0]!, SAMPLE_CHANNELS[0]!],
+        dmTargets: SAMPLE_DMS,
+        servers: SAMPLE_SERVERS,
+        channelsByServer: { "srv-1": SAMPLE_CHANNELS },
+        initialSelectedId: "dm-1",
+        onSend: previewSend,
+      },
+    })
     expect(screen.getByText("alook.ai")).toBeTruthy()
     expect(screen.getByText("https://alook.ai/")).toBeTruthy()
 
@@ -758,50 +705,24 @@ describe("ShareInTargetPickerDialog single-select shell & send flow", () => {
     previewView.unmount()
 
     // Malformed URL fallback in ShareInPreviewStrip
-    render(
-      <ShareInTargetPickerDialog
-        open
-        batch={{ batchId: BATCH_ID, receivedAtMs: 1_766_900_000_000, url: "not a url", files: [] }}
-        author={AUTHOR}
-        onComplete={onComplete}
-        onDiscard={onDiscard}
-        preview={{
-          quickPickTargets: [SAMPLE_DMS[0]!],
-          dmTargets: SAMPLE_DMS,
-          servers: SAMPLE_SERVERS,
-          channelsByServer: { "srv-1": SAMPLE_CHANNELS },
-        }}
-      />,
-    )
+    renderShareDialog(makeBatch({ url: "not a url" }), {
+      onComplete,
+      onDiscard,
+      preview: {
+        quickPickTargets: [SAMPLE_DMS[0]!],
+        dmTargets: SAMPLE_DMS,
+        servers: SAMPLE_SERVERS,
+        channelsByServer: { "srv-1": SAMPLE_CHANNELS },
+      },
+    })
     expect(screen.getByText("Link")).toBeTruthy()
     expect(screen.getByText("not a url")).toBeTruthy()
   })
 
   it("renders empty states, loading state, private category/forum nodes, Escape cancel, and total failure toast", async () => {
-    mocks.pickerData = {
-      dmTargets: [],
-      channelTargets: [],
-      servers: SAMPLE_SERVERS,
-      loading: true,
-    }
-    const onComplete = vi.fn().mockResolvedValue(undefined)
-    const onDiscard = vi.fn().mockResolvedValue(undefined)
-    const batch: ShareInBatch = {
-      batchId: BATCH_ID,
-      receivedAtMs: 1_766_900_000_000,
-      text: "Hello",
-      files: [],
-    }
-
-    const view = render(
-      <ShareInTargetPickerDialog
-        open
-        batch={batch}
-        author={AUTHOR}
-        onComplete={onComplete}
-        onDiscard={onDiscard}
-      />,
-    )
+    mocks.pickerData = { dmTargets: [], channelTargets: [], servers: SAMPLE_SERVERS, loading: true }
+    const batch = makeBatch({ text: "Hello" })
+    const { view, onComplete, onDiscard } = renderShareDialog(batch)
     expect(screen.getByText("No direct messages")).toBeTruthy()
     fireEvent.change(screen.getByTestId(tid.shareInSearchInput), { target: { value: "zzz" } })
     expect(screen.getByText("No matching chats")).toBeTruthy()
@@ -809,12 +730,7 @@ describe("ShareInTargetPickerDialog single-select shell & send flow", () => {
     fireEvent.click(screen.getByTestId("share-in-rail-server-srv-1"))
     expect(screen.getByText("Loading channels…")).toBeTruthy()
 
-    mocks.pickerData = {
-      dmTargets: [],
-      channelTargets: [],
-      servers: SAMPLE_SERVERS,
-      loading: false,
-    }
+    mocks.pickerData = { dmTargets: [], channelTargets: [], servers: SAMPLE_SERVERS, loading: false }
     view.rerender(
       <ShareInTargetPickerDialog
         open
@@ -889,42 +805,22 @@ describe("ShareInTargetPickerDialog single-select shell & send flow", () => {
     await waitFor(() => expect(onDiscard).toHaveBeenCalledWith(BATCH_ID))
     view.unmount()
 
-    const tooManyBatch: ShareInBatch = {
+    const { view: tooManyView } = renderShareDialog(makeBatch({
       batchId: "223e4567-e89b-42d3-a456-426614174000",
-      receivedAtMs: 1_766_900_000_000,
       files: Array.from({ length: 11 }, (_, i) => ({
         fileId: `f-${i}`,
         name: `img-${i}.png`,
         mime: "image/png",
         bytes: 128,
       })),
-    }
-    const tooManyView = render(
-      <ShareInTargetPickerDialog
-        open
-        batch={tooManyBatch}
-        author={AUTHOR}
-        onComplete={onComplete}
-        onDiscard={onDiscard}
-      />,
-    )
+    }), { onComplete, onDiscard })
     expect(screen.getByText("You can share up to 10 files")).toBeTruthy()
     tooManyView.unmount()
 
-    const oversizedBatch: ShareInBatch = {
+    renderShareDialog(makeBatch({
       batchId: "323e4567-e89b-42d3-a456-426614174000",
-      receivedAtMs: 1_766_900_000_000,
       files: [{ fileId: "big-1", name: "huge.bin", mime: "application/octet-stream", bytes: 26 * 1024 * 1024 }],
-    }
-    render(
-      <ShareInTargetPickerDialog
-        open
-        batch={oversizedBatch}
-        author={AUTHOR}
-        onComplete={onComplete}
-        onDiscard={onDiscard}
-      />,
-    )
+    }), { onComplete, onDiscard })
     await waitFor(() => expect(screen.getByText("Couldn’t prepare shared files")).toBeTruthy())
   })
 })

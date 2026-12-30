@@ -158,7 +158,7 @@ export async function sendTelegramAttachments(
   return { ok: true, messageId: lastMessageId }
 }
 
-export function feishuApiBase(region: BotImFeishuRegion): string {
+function feishuApiBase(region: BotImFeishuRegion): string {
   return region === "global" ? "https://open.larksuite.com" : "https://open.feishu.cn"
 }
 
@@ -284,16 +284,20 @@ async function sendFeishuTypedMessage(
   return { ok: true, messageId: asString(json.data?.message_id) }
 }
 
-export async function sendFeishuMessage(
+export async function withFeishuTenantToken<T>(
   env: ApiExternalSendEnv,
   triggerId: string,
   region: BotImFeishuRegion,
   appId: string,
   appSecret: string,
-  target: Extract<ApiCloudImReplyTarget, { platform: "feishu" }>,
-  text: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<{ ok: true; messageId: string | null } | { ok: false; error: string }> {
+  fetchImpl: typeof fetch,
+  fallbackError: string,
+  unreachableError: string,
+  run: (
+    base: string,
+    token: string,
+  ) => Promise<({ ok: true } & T) | { ok: false; error: string; tokenExpired?: boolean }>,
+): Promise<({ ok: true } & T) | { ok: false; error: string }> {
   const base = feishuApiBase(region)
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const tokenResult = await getFeishuTenantAccessToken(
@@ -307,21 +311,37 @@ export async function sendFeishuMessage(
     )
     if (!tokenResult.ok) return tokenResult
     try {
-      const result = await sendFeishuTypedMessage(
-        base,
-        tokenResult.token,
-        target,
-        "text",
-        { text },
-        fetchImpl,
-      )
+      const result = await run(base, tokenResult.token)
       if (!result.ok && attempt === 0 && result.tokenExpired) continue
       return result.ok ? result : { ok: false, error: result.error }
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : "Feishu send unreachable" }
+      return { ok: false, error: err instanceof Error ? err.message : unreachableError }
     }
   }
-  return { ok: false, error: "Feishu send failed" }
+  return { ok: false, error: fallbackError }
+}
+
+export async function sendFeishuMessage(
+  env: ApiExternalSendEnv,
+  triggerId: string,
+  region: BotImFeishuRegion,
+  appId: string,
+  appSecret: string,
+  target: Extract<ApiCloudImReplyTarget, { platform: "feishu" }>,
+  text: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; messageId: string | null } | { ok: false; error: string }> {
+  return withFeishuTenantToken<{ messageId: string | null }>(
+    env,
+    triggerId,
+    region,
+    appId,
+    appSecret,
+    fetchImpl,
+    "Feishu send failed",
+    "Feishu send unreachable",
+    (base, token) => sendFeishuTypedMessage(base, token, target, "text", { text }, fetchImpl),
+  )
 }
 
 async function uploadFeishuAttachment(

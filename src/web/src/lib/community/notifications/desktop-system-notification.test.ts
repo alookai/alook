@@ -67,42 +67,59 @@ const serverRows = [{
     unread: false,
     mentions: 0,
 }]
+const makeChannelRow = (overrides: Record<string, unknown> = {}) => ({
+  topic: "",
+  messageCount: 0,
+  createdAt: "2026-10-01T00:00:00Z",
+  id: "channel_1",
+  serverId: "server_1" as string | null,
+  categoryId: null,
+  name: "general" as string | null,
+  type: "text" as "text" | "thread" | "group_dm" | "dm",
+  parentChannelId: null as string | null,
+  parentMessageId: null as string | null,
+  creatorId: null as string | null,
+  position: 0,
+  archived: false,
+  muted: false,
+  tags: [] as string[],
+  pending: false,
+  lastMessageAt: null as string | null,
+  ...overrides,
+})
 const channelRows = [
-  { topic: "", messageCount: 0, createdAt: "2026-10-01T00:00:00Z",
+  { ...makeChannelRow(), unread: false },
+  {
+    ...makeChannelRow({
+      id: "thread_1",
+      name: "Release notes",
+      type: "thread" as const,
+      parentChannelId: "channel_1",
+      parentMessageId: "message_0",
+      creatorId: "author_1",
+    }),
+    unread: false,
+  },
+]
+const makeColdChannelEntry = (overrides: Record<string, unknown> = {}) =>
+  conversationEntryFromChannel({
     id: "channel_1",
     serverId: "server_1",
-    categoryId: null,
     name: "general",
-    type: "text" as const,
+    type: "text",
     parentChannelId: null,
     parentMessageId: null,
     creatorId: null,
-    position: 0,
     archived: false,
-    muted: false,
-    unread: false,
-    tags: [],
-    pending: false,
     lastMessageAt: null,
-  },
-  { topic: "", messageCount: 0, createdAt: "2026-10-01T00:00:00Z",
-    id: "thread_1",
-    serverId: "server_1",
-    categoryId: null,
-    name: "Release notes",
-    type: "thread" as const,
-    parentChannelId: "channel_1",
-    parentMessageId: "message_0",
-    creatorId: "author_1",
-    position: 0,
-    archived: false,
-    muted: false,
-    unread: false,
-    tags: [],
-    pending: false,
-    lastMessageAt: null,
-  },
-]
+    createdAt: "2026-09-12T00:00:00.000Z",
+    ...overrides,
+  } as Parameters<typeof conversationEntryFromChannel>[0], "viewer_1")
+const enableDiagnostics = (impl: () => undefined = () => undefined) => {
+  vi.stubEnv("NODE_ENV", "development")
+  vi.stubEnv("NEXT_PUBLIC_ALOOK_NOTIFICATION_DIAGNOSTICS", "208")
+  return vi.spyOn(console, "info").mockImplementation(impl)
+}
 
 const owners: CommunityDbRegistry[] = []
 async function createClient() {
@@ -144,35 +161,40 @@ describe("isolated notification diagnostics", () => {
   })
 
   it("preserves one invocation and the original rejection object while omitting its contents", async () => {
-    vi.stubEnv("NODE_ENV", "development")
-    vi.stubEnv("NEXT_PUBLIC_ALOOK_NOTIFICATION_DIAGNOSTICS", "208")
-    const log = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    const log = enableDiagnostics()
     const failure = new Error("private error payload")
     invoke.mockRejectedValueOnce(failure)
     await expect(dismissDesktopSystemNotification("notification_fixture")).rejects.toBe(failure)
-    expect(invoke).toHaveBeenCalledExactlyOnceWith("desktop_system_notification_dismiss",
-      { notificationId: "notification_fixture" })
+    expect(invoke).toHaveBeenCalledExactlyOnceWith(
+      "desktop_system_notification_dismiss",
+      { notificationId: "notification_fixture" },
+    )
     const events = log.mock.calls.map(([, raw]) => JSON.parse(raw as string))
     expect(events.map(event => event.stage)).toEqual(["invoke.id.start", "invoke.id.error"])
-    expect(events[1].data).toEqual({ notificationId: "notification_fixture", errorType: "object", nativeError: null })
+    expect(events[1].data).toEqual({
+      notificationId: "notification_fixture",
+      errorType: "object",
+      nativeError: null,
+    })
     expect(JSON.stringify(events)).not.toContain("private error payload")
   })
 
   it("records the native error string and keeps its original rejection", async () => {
-    vi.stubEnv("NODE_ENV", "development")
-    vi.stubEnv("NEXT_PUBLIC_ALOOK_NOTIFICATION_DIAGNOSTICS", "208")
-    const log = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    const log = enableDiagnostics()
     invoke.mockRejectedValueOnce("notification_unavailable")
     const target = { kind: "dm" as const, channelId: "dm_1" }
-    await expect(dismissDesktopSystemNotificationConversation("viewer_1", target)).rejects.toBe("notification_unavailable")
-    expect(invoke).toHaveBeenCalledExactlyOnceWith("desktop_system_notification_dismiss_conversation", { viewerUserId: "viewer_1", target })
+    await expect(dismissDesktopSystemNotificationConversation("viewer_1", target)).rejects.toBe(
+      "notification_unavailable",
+    )
+    expect(invoke).toHaveBeenCalledExactlyOnceWith(
+      "desktop_system_notification_dismiss_conversation",
+      { viewerUserId: "viewer_1", target },
+    )
     expect(JSON.parse(log.mock.calls[1]![1] as string).data.nativeError).toBe("notification_unavailable")
   })
 
   it("keeps success and failure when local logging throws, and emits nothing for mobile", async () => {
-    vi.stubEnv("NODE_ENV", "development")
-    vi.stubEnv("NEXT_PUBLIC_ALOOK_NOTIFICATION_DIAGNOSTICS", "208")
-    const log = vi.spyOn(console, "info").mockImplementation(() => { throw new Error("closed logger") })
+    const log = enableDiagnostics(() => { throw new Error("closed logger") })
     const target = { kind: "dm" as const, channelId: "dm_1" }
     invoke.mockResolvedValueOnce(undefined).mockRejectedValueOnce("untrusted_caller")
     await expect(dismissDesktopSystemNotificationConversation("viewer_1", target)).resolves.toBeUndefined()
@@ -256,93 +278,51 @@ describe("desktop system notification candidates", () => {
   it("resolves a cold channel name before formatting the desktop copy", async () => {
     const queryClient = await createClient()
     await seedCanonicalDirectory(queryClient, { channels: false })
-    channelMetadataMocks.fetch.mockResolvedValue(conversationEntryFromChannel({
-      id: "channel_1",
-      serverId: "server_1",
-      name: "general",
-      type: "text",
-      parentChannelId: null,
-      parentMessageId: null,
-      creatorId: null,
-      archived: false,
-      lastMessageAt: null,
-      createdAt: "2026-09-12T00:00:00.000Z",
-    }, "viewer_1"))
-    await expect(resolveDesktopSystemNotificationCandidate(
-      create,
-      bump,
-      "viewer_1",
-      queryClient,
-    )).resolves.toMatchObject({
-      title: "Studio · #general",
-      body: "Ada: Hello there",
-    })
-    expect(channelMetadataMocks.fetch).toHaveBeenCalledWith("/api/community/channels/channel_1/messages?entry=1&window=tail&includeRefs=1", expect.objectContaining({ signal: expect.any(AbortSignal), authenticationAccount: "viewer_1" }))
+    channelMetadataMocks.fetch.mockResolvedValue(makeColdChannelEntry())
+    await expect(
+      resolveDesktopSystemNotificationCandidate(create, bump, "viewer_1", queryClient),
+    ).resolves.toMatchObject({ title: "Studio · #general", body: "Ada: Hello there" })
+    expect(channelMetadataMocks.fetch).toHaveBeenCalledWith(
+      "/api/community/channels/channel_1/messages?entry=1&window=tail&includeRefs=1",
+      expect.objectContaining({ signal: expect.any(AbortSignal), authenticationAccount: "viewer_1" }),
+    )
   })
 
   it("uses the default empty snapshot while resolving cold channel metadata", async () => {
     const queryClient = await createClient()
-    channelMetadataMocks.fetch.mockResolvedValue(conversationEntryFromChannel({
-      id: "channel_1",
-      serverId: "server_1",
-      name: "general",
-      type: "text",
-      parentChannelId: null,
-      parentMessageId: null,
-      creatorId: null,
-      archived: false,
-      lastMessageAt: null,
-      createdAt: "2026-09-12T00:00:00.000Z",
-    }, "viewer_1"))
-
-    await expect(resolveDesktopSystemNotificationCandidate(
-      create,
-      bump,
-      "viewer_1",
-      queryClient,
-    )).resolves.toMatchObject({
-      title: "Server · #general",
-      body: "Ada: Hello there",
-    })
-    expect(channelMetadataMocks.fetch).toHaveBeenCalledWith("/api/community/channels/channel_1/messages?entry=1&window=tail&includeRefs=1", expect.objectContaining({ signal: expect.any(AbortSignal), authenticationAccount: "viewer_1" }))
+    channelMetadataMocks.fetch.mockResolvedValue(makeColdChannelEntry())
+    await expect(
+      resolveDesktopSystemNotificationCandidate(create, bump, "viewer_1", queryClient),
+    ).resolves.toMatchObject({ title: "Server · #general", body: "Ada: Hello there" })
+    expect(channelMetadataMocks.fetch).toHaveBeenCalledWith(
+      "/api/community/channels/channel_1/messages?entry=1&window=tail&includeRefs=1",
+      expect.objectContaining({ signal: expect.any(AbortSignal), authenticationAccount: "viewer_1" }),
+    )
   })
 
   it("resolves cold thread and parent channel names before formatting the desktop copy", async () => {
     const queryClient = await createClient()
     await seedCanonicalDirectory(queryClient, { channels: false })
-    channelMetadataMocks.fetch.mockResolvedValueOnce(conversationEntryFromChannel({
-      id: "thread_1",
-      serverId: "server_1",
-      name: "Release notes",
-      type: "thread",
-      parentChannelId: "channel_1",
-      parentMessageId: "message_0",
-      creatorId: "author_1",
-      archived: false,
-      lastMessageAt: null,
-      createdAt: "2026-09-12T00:00:00.000Z",
-    }, "viewer_1")).mockResolvedValueOnce(conversationEntryFromChannel({
-      id: "channel_1",
-      serverId: "server_1",
-      name: "general",
-      type: "text",
-      parentChannelId: null,
-      parentMessageId: null,
-      creatorId: null,
-      archived: false,
-      lastMessageAt: null,
-      createdAt: "2026-09-12T00:00:00.000Z",
-    }, "viewer_1"))
+    channelMetadataMocks.fetch
+      .mockResolvedValueOnce(makeColdChannelEntry({
+        id: "thread_1",
+        name: "Release notes",
+        type: "thread",
+        parentChannelId: "channel_1",
+        parentMessageId: "message_0",
+        creatorId: "author_1",
+      }))
+      .mockResolvedValueOnce(makeColdChannelEntry())
     await expect(resolveDesktopSystemNotificationCandidate(
       { ...create, channelId: "thread_1" },
       { ...bump, channelId: "thread_1" },
       "viewer_1",
       queryClient,
-    )).resolves.toMatchObject({
-      title: "Studio · #general · Release notes",
-      body: "Ada: Hello there",
-    })
-    expect(channelMetadataMocks.fetch.mock.calls.map(([path]) => path)).toEqual(["/api/community/channels/thread_1/messages?entry=1&window=tail&includeRefs=1", "/api/community/channels/channel_1/messages?entry=1&window=tail&includeRefs=1"])
+    )).resolves.toMatchObject({ title: "Studio · #general · Release notes", body: "Ada: Hello there" })
+    expect(channelMetadataMocks.fetch.mock.calls.map(([path]) => path)).toEqual([
+      "/api/community/channels/thread_1/messages?entry=1&window=tail&includeRefs=1",
+      "/api/community/channels/channel_1/messages?entry=1&window=tail&includeRefs=1",
+    ])
   })
 
   it("uses complete current-account collections without metadata I/O", async () => {
@@ -560,39 +540,19 @@ describe("desktop system notification activation bridge", () => {
   it("formats group_dm desktop notifications with group name and author-prefixed body", async () => {
     const queryClient = await createClient()
     const registry = getCommunityDbRegistry(queryClient)!
-    await registry.collections.channels.utils.writeInsert({
+    await registry.collections.channels.utils.writeInsert(makeChannelRow({
       id: "grp12345",
       serverId: null,
-      categoryId: null,
       name: "Launch Crew",
       type: "group_dm",
-      topic: "",
-      position: 0,
-      parentChannelId: null,
-      parentMessageId: null,
       creatorId: "author_1",
       messageCount: 1,
-      archived: false,
-      muted: false,
       lastMessageAt: "2026-09-12T00:00:00.000Z",
       createdAt: "2026-09-12T00:00:00.000Z",
-      tags: [],
-      pending: false,
-    })
-    const groupCreate: CommunityMessageCreate = {
-      type: "community:message.create",
-      channelId: "grp12345",
-      profiles: [],
-      message: create.message,
-    }
-    const groupBump: UnreadBump = {
-      type: "community:unread.bump",
-      userId: "viewer_1",
-      channelId: "grp12345",
-    }
+    }))
     const candidate = await resolveDesktopSystemNotificationCandidate(
-      groupCreate,
-      groupBump,
+      { type: "community:message.create", channelId: "grp12345", profiles: [], message: create.message },
+      { type: "community:unread.bump", userId: "viewer_1", channelId: "grp12345" },
       "viewer_1",
       queryClient,
     )
@@ -600,12 +560,7 @@ describe("desktop system notification activation bridge", () => {
       viewerUserId: "viewer_1",
       title: "Launch Crew",
       body: "Ada: Hello there",
-      target: {
-        kind: "dm",
-        channelId: "grp12345",
-        messageId: "message_1",
-        seq: 7,
-      },
+      target: { kind: "dm", channelId: "grp12345", messageId: "message_1", seq: 7 },
     })
     expect(channelMetadataMocks.fetch).not.toHaveBeenCalled()
   })
@@ -614,60 +569,38 @@ describe("desktop system notification activation bridge", () => {
     const queryClient = await createClient()
     const registry = getCommunityDbRegistry(queryClient)!
     await registry.collections.channels.utils.writeInsert([
-      {
+      makeChannelRow({
         id: "grp12345",
         serverId: null,
-        categoryId: null,
         name: "Launch Crew",
         type: "group_dm",
-        topic: "",
-        position: 0,
-        parentChannelId: null,
-        parentMessageId: null,
         creatorId: "author_1",
         messageCount: 1,
-        archived: false,
-        muted: false,
         lastMessageAt: "2026-09-12T00:00:00.000Z",
         createdAt: "2026-09-12T00:00:00.000Z",
-        tags: [],
-        pending: false,
-      },
-      {
+      }),
+      makeChannelRow({
         id: "th_grp_1",
         serverId: null,
-        categoryId: null,
         name: "Release notes",
         type: "thread",
-        topic: "",
-        position: 0,
         parentChannelId: "grp12345",
         parentMessageId: "op_1",
         creatorId: "author_1",
         messageCount: 2,
-        archived: false,
-        muted: false,
         lastMessageAt: "2026-09-12T00:01:00.000Z",
         createdAt: "2026-09-12T00:01:00.000Z",
-        tags: [],
-        pending: false,
-      },
+      }),
     ])
-    const threadCreate: CommunityMessageCreate = {
-      type: "community:message.create",
-      channelId: "th_grp_1",
-      parentChannelId: "grp12345",
-      profiles: [],
-      message: create.message,
-    }
-    const threadBump: UnreadBump = {
-      type: "community:unread.bump",
-      userId: "viewer_1",
-      channelId: "th_grp_1",
-    }
     const candidate = await resolveDesktopSystemNotificationCandidate(
-      threadCreate,
-      threadBump,
+      {
+        type: "community:message.create",
+        channelId: "th_grp_1",
+        parentChannelId: "grp12345",
+        profiles: [],
+        message: create.message,
+      },
+      { type: "community:unread.bump", userId: "viewer_1", channelId: "th_grp_1" },
       "viewer_1",
       queryClient,
     )
@@ -675,12 +608,7 @@ describe("desktop system notification activation bridge", () => {
       viewerUserId: "viewer_1",
       title: "Launch Crew · Release notes",
       body: "Ada: Hello there",
-      target: {
-        kind: "dm",
-        channelId: "th_grp_1",
-        messageId: "message_1",
-        seq: 7,
-      },
+      target: { kind: "dm", channelId: "th_grp_1", messageId: "message_1", seq: 7 },
     })
     expect(channelMetadataMocks.fetch).not.toHaveBeenCalled()
   })

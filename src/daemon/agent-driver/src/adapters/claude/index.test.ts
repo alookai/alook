@@ -45,6 +45,48 @@ afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
+const CLAUDE_MODEL_IDS = ["opus", "sonnet", "haiku"] as const;
+
+function makeClaudeModels(efforts: readonly string[]) {
+  const supportedReasoningEfforts = efforts.map((value) => ({ value }));
+  return CLAUDE_MODEL_IDS.map((id) => ({ id, supportedReasoningEfforts }));
+}
+
+function makeFakeClaudeProcess() {
+  const stdin = new PassThrough();
+  const write = vi.spyOn(stdin, "write");
+  const process = Object.assign(new EventEmitter(), {
+    stdin,
+    exitCode: null,
+    signalCode: null,
+    kill: vi.fn(() => true),
+  });
+  return { stdin, write, process };
+}
+
+function makeClaudeLaunchCtx(
+  prefix: string,
+  extraConfig: Record<string, unknown> = {},
+  extraRuntime: Record<string, unknown> = {},
+) {
+  const workingDirectory = mkdtempSync(join(tmpdir(), prefix));
+  directories.push(workingDirectory);
+  const ctx = fakeLaunchContext("claude", workingDirectory, {
+    prompt: "hello",
+    config: {
+      ...extraConfig,
+      runtimeConfig: {
+        model: { kind: "default" },
+        provider: { kind: "default" },
+        mode: "default",
+        command: "/custom/claude",
+        ...extraRuntime,
+      },
+    },
+  });
+  return { workingDirectory, ctx };
+}
+
 describe("parseClaudeEffortOptions", () => {
   it("parses wrapped --effort choices in CLI order", () => {
     expect(parseClaudeEffortOptions(CLAUDE_HELP_WITH_EFFORT)).toEqual([
@@ -108,38 +150,7 @@ describe("ClaudeDriver", () => {
       version: "2.1.220",
       reasoning: {
         updateMode: "context_preserving_restart",
-        models: [
-          {
-            id: "opus",
-            supportedReasoningEfforts: [
-              { value: "low" },
-              { value: "medium" },
-              { value: "high" },
-              { value: "xhigh" },
-              { value: "max" },
-            ],
-          },
-          {
-            id: "sonnet",
-            supportedReasoningEfforts: [
-              { value: "low" },
-              { value: "medium" },
-              { value: "high" },
-              { value: "xhigh" },
-              { value: "max" },
-            ],
-          },
-          {
-            id: "haiku",
-            supportedReasoningEfforts: [
-              { value: "low" },
-              { value: "medium" },
-              { value: "high" },
-              { value: "xhigh" },
-              { value: "max" },
-            ],
-          },
-        ],
+        models: makeClaudeModels(["low", "medium", "high", "xhigh", "max"]),
       },
     });
     expect(resolveClaudeCommand).toHaveBeenCalledTimes(1);
@@ -157,11 +168,7 @@ describe("ClaudeDriver", () => {
       version: "2.1.220",
       reasoning: {
         updateMode: "context_preserving_restart",
-        models: [
-          { id: "opus", supportedReasoningEfforts: [{ value: "low" }, { value: "high" }] },
-          { id: "sonnet", supportedReasoningEfforts: [{ value: "low" }, { value: "high" }] },
-          { id: "haiku", supportedReasoningEfforts: [{ value: "low" }, { value: "high" }] },
-        ],
+        models: makeClaudeModels(["low", "high"]),
       },
     });
     expect(resolveClaudeCommand).not.toHaveBeenCalled();
@@ -180,11 +187,7 @@ describe("ClaudeDriver", () => {
       version: "1.2.3",
       reasoning: {
         updateMode: "unsupported",
-        models: [
-          { id: "opus", supportedReasoningEfforts: [] },
-          { id: "sonnet", supportedReasoningEfforts: [] },
-          { id: "haiku", supportedReasoningEfforts: [] },
-        ],
+        models: makeClaudeModels([]),
       },
     };
     expect(await new ClaudeDriver().probe()).toEqual(expected);
@@ -225,24 +228,9 @@ describe("ClaudeDriver", () => {
   });
 
   it("spawns the configured command and writes the initial stream-json message", async () => {
-    const stdin = new PassThrough();
-    const write = vi.spyOn(stdin, "write");
-    const process = Object.assign(new EventEmitter(), { stdin });
+    const { write, process } = makeFakeClaudeProcess();
     spawnAgentProcess.mockReturnValue(process);
-    const workingDirectory = mkdtempSync(join(tmpdir(), "claude-driver-"));
-    directories.push(workingDirectory);
-    const ctx = fakeLaunchContext("claude", workingDirectory, {
-      prompt: "hello",
-      config: {
-        sessionId: "session-1",
-        runtimeConfig: {
-          model: { kind: "default" },
-          provider: { kind: "default" },
-          mode: "default",
-          command: "/custom/claude",
-        },
-      },
-    });
+    const { workingDirectory, ctx } = makeClaudeLaunchCtx("claude-driver-", { sessionId: "session-1" });
 
     const driver = new ClaudeDriver();
     const receipt = driver.beginTurn();
@@ -257,14 +245,7 @@ describe("ClaudeDriver", () => {
   });
 
   it("interrupts an active turn with a native control request without signaling the process", async () => {
-    const stdin = new PassThrough();
-    const write = vi.spyOn(stdin, "write");
-    const process = Object.assign(new EventEmitter(), {
-      stdin,
-      exitCode: null,
-      signalCode: null,
-      kill: vi.fn(() => true),
-    });
+    const { write, process } = makeFakeClaudeProcess();
     const driver = new ClaudeDriver();
     const receipt = driver.beginTurn();
     const root = receipt.slice("claude:".length);
@@ -284,14 +265,7 @@ describe("ClaudeDriver", () => {
   });
 
   it("defers a pre-root-ack interrupt until root replay and writes one native frame", async () => {
-    const stdin = new PassThrough();
-    const write = vi.spyOn(stdin, "write");
-    const process = Object.assign(new EventEmitter(), {
-      stdin,
-      exitCode: null,
-      signalCode: null,
-      kill: vi.fn(() => true),
-    });
+    const { write, process } = makeFakeClaudeProcess();
     const driver = new ClaudeDriver();
     const receipt = driver.beginTurn();
     const root = receipt.slice("claude:".length);
@@ -319,13 +293,7 @@ describe("ClaudeDriver", () => {
   });
 
   it("accepts a B-owned terminal after Claude's ownerless interrupted A boundary", async () => {
-    const stdin = new PassThrough();
-    const process = Object.assign(new EventEmitter(), {
-      stdin,
-      exitCode: null,
-      signalCode: null,
-      kill: vi.fn(() => true),
-    });
+    const { process } = makeFakeClaudeProcess();
     const driver = new ClaudeDriver();
     const receipt = driver.beginTurn();
     const root = receipt.slice("claude:".length);
@@ -354,13 +322,7 @@ describe("ClaudeDriver", () => {
   });
 
   it("ends an interrupted turn on Claude's ownerless aborted-streaming terminal", async () => {
-    const stdin = new PassThrough();
-    const process = Object.assign(new EventEmitter(), {
-      stdin,
-      exitCode: null,
-      signalCode: null,
-      kill: vi.fn(() => true),
-    });
+    const { process } = makeFakeClaudeProcess();
     const driver = new ClaudeDriver();
     const receipt = driver.beginTurn();
     const root = receipt.slice("claude:".length);
@@ -401,13 +363,7 @@ describe("ClaudeDriver", () => {
   });
 
   it("ends a pre-ack interrupt on Claude's ownerless aborted-tools terminal", async () => {
-    const stdin = new PassThrough();
-    const process = Object.assign(new EventEmitter(), {
-      stdin,
-      exitCode: null,
-      signalCode: null,
-      kill: vi.fn(() => true),
-    });
+    const { process } = makeFakeClaudeProcess();
     const driver = new ClaudeDriver();
     const receipt = driver.beginTurn();
     const root = receipt.slice("claude:".length);
@@ -440,14 +396,7 @@ describe("ClaudeDriver", () => {
   });
 
   it("does not send a control request when no Claude turn is active", async () => {
-    const stdin = new PassThrough();
-    const write = vi.spyOn(stdin, "write");
-    const process = Object.assign(new EventEmitter(), {
-      stdin,
-      exitCode: null,
-      signalCode: null,
-      kill: vi.fn(() => true),
-    });
+    const { write, process } = makeFakeClaudeProcess();
 
     await expect(new ClaudeDriver().interrupt(
       { requestId: "interrupt-1", reason: "owner_request" },
@@ -475,19 +424,7 @@ describe("ClaudeDriver", () => {
     expect(probeFalseSandbox.status).toBe("unhealthy");
     expect(probeFalseSandbox.lastError).toBe("claude_root_not_allowed");
 
-    const workingDirectory = mkdtempSync(join(tmpdir(), "claude-root-blocked-"));
-    directories.push(workingDirectory);
-    const ctx = fakeLaunchContext("claude", workingDirectory, {
-      prompt: "hello",
-      config: {
-        runtimeConfig: {
-          model: { kind: "default" },
-          provider: { kind: "default" },
-          mode: "default",
-          command: "/custom/claude",
-        },
-      },
-    });
+    const { ctx } = makeClaudeLaunchCtx("claude-root-blocked-");
     await expect(rootDriver.spawn(ctx)).rejects.toMatchObject({
       code: "claude_root_not_allowed",
       message: expect.stringContaining("non-root"),
@@ -516,23 +453,9 @@ describe("ClaudeDriver", () => {
     expect(probed.version).toBe("2.1.220");
     expect(probeCommandOutputAsync).toHaveBeenCalledOnce();
 
-    const stdin = new PassThrough();
-    const child = Object.assign(new EventEmitter(), { stdin });
+    const { process: child } = makeFakeClaudeProcess();
     spawnAgentProcess.mockReturnValue(child);
-    const workingDirectory = mkdtempSync(join(tmpdir(), "claude-root-sandbox-"));
-    directories.push(workingDirectory);
-    const ctx = fakeLaunchContext("claude", workingDirectory, {
-      prompt: "hello",
-      config: {
-        runtimeConfig: {
-          model: { kind: "default" },
-          provider: { kind: "default" },
-          mode: "default",
-          command: "/custom/claude",
-          environment: { IS_SANDBOX: "1" },
-        },
-      },
-    });
+    const { ctx } = makeClaudeLaunchCtx("claude-root-sandbox-", {}, { environment: { IS_SANDBOX: "1" } });
     rootDriver.beginTurn();
     await expect(rootDriver.spawn(ctx)).resolves.toEqual({ process: child });
     expect(spawnAgentProcess).toHaveBeenCalledWith(

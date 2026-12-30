@@ -181,6 +181,95 @@ function useNotifications() { return useNativeSystemNotifications("viewer", rout
 function presentation(identity:unknown) {
   return (window as Window & {alookNativeNotificationPresentationV1?:(value:unknown)=>boolean}).alookNativeNotificationPresentationV1?.(identity)
 }
+
+type QueryOwner = Awaited<ReturnType<typeof createCommunityQueryOwner>>
+
+function makeOwnedWrapper(
+  owner: QueryOwner,
+  opts?: { userId?: string; withRoute?: boolean },
+) {
+  const withRoute = opts?.withRoute ?? true
+  return function OwnedWrapper({ children }: PropsWithChildren) {
+    return createElement(
+      CommunityTestProvider,
+      {
+        client: owner.client,
+        registry: owner.registry,
+        ...(opts?.userId ? { userId: opts.userId } : {}),
+        retainOwner: true,
+      },
+      withRoute ? createElement(wrapper, null, children) : children,
+    )
+  }
+}
+
+function makeSessionDismissalQueue() {
+  return createNativeSystemNotificationDismissalQueue({
+    getItem: (key) => window.sessionStorage.getItem(key),
+    setItem: (key, value) => window.sessionStorage.setItem(key, value),
+    removeItem: (key) => window.sessionStorage.removeItem(key),
+    now: () => Date.now(),
+  })
+}
+
+function makeWebActivation(overrides: {
+  notificationId: string
+  viewerUserId: string
+  targetId: string
+  messageId: string
+  href: string
+  pathname: string
+  serverId?: string
+  seq?: number
+}) {
+  return { version: 1 as const, ...overrides }
+}
+
+function setupMobilePlatform(opts?: {
+  granted?: boolean
+  snapshot?: Record<string, unknown>
+}) {
+  hookMocks.desktop = false
+  hookMocks.mobile = true
+  if (opts?.granted) {
+    hookMocks.mobileListen.mockResolvedValue(vi.fn())
+    hookMocks.mobileCheck.mockResolvedValue("granted")
+    hookMocks.mobileSnapshot.mockResolvedValue(
+      opts.snapshot ?? {
+        installationId: "11111111-1111-4111-8111-111111111111",
+        platform: "android",
+        providerEnvironment: "production",
+        providerToken: "0123456789abcdef",
+      },
+    )
+    hookMocks.mobilePost.mockResolvedValue(undefined)
+    hookMocks.mobileAck.mockResolvedValue(undefined)
+    hookMocks.mobilePeek.mockReset()
+    hookMocks.mobilePeek.mockResolvedValueOnce(null)
+  }
+}
+
+async function withNoUncaughtErrors(fn: () => Promise<void>) {
+  const uncaughtErrors: unknown[] = []
+  const unhandledRejections: unknown[] = []
+  const onWindowError = (event: ErrorEvent) => {
+    event.preventDefault()
+    uncaughtErrors.push(event.error)
+  }
+  const onUnhandledRejection = (reason: unknown) => {
+    unhandledRejections.push(reason)
+  }
+  window.addEventListener("error", onWindowError)
+  process.on("unhandledRejection", onUnhandledRejection)
+  try {
+    await fn()
+    expect(uncaughtErrors).toEqual([])
+    expect(unhandledRejections).toEqual([])
+  } finally {
+    window.removeEventListener("error", onWindowError)
+    process.off("unhandledRejection", onUnhandledRejection)
+  }
+}
 beforeEach(()=>{
   vi.resetAllMocks()
   hookMocks.desktop=true;hookMocks.mobile=false;consumer.current=null;intentRevision=0
@@ -311,12 +400,7 @@ describe("notification activation",()=>{
     hookMocks.mobilePeek.mockResolvedValueOnce(clicked).mockResolvedValueOnce(null)
     const fetch = vi.fn(() => new Promise<Response>(() => undefined))
     vi.stubGlobal("fetch", fetch)
-    const queue = createNativeSystemNotificationDismissalQueue({
-      getItem: (key) => window.sessionStorage.getItem(key),
-      setItem: (key, value) => window.sessionStorage.setItem(key, value),
-      removeItem: (key) => window.sessionStorage.removeItem(key),
-      now: () => Date.now(),
-    })
+    const queue = makeSessionDismissalQueue()
     let queuedAtNavigation: string | null = null
     vi.mocked(route.navigation.pushImmediate).mockImplementation((href) => {
       queuedAtNavigation = queue.peek("mobile", "viewer", href)
@@ -586,11 +670,7 @@ describe("current native conversation",()=>{
     hookMocks.mobileCheck.mockResolvedValue("denied")
     hookMocks.mobilePeek.mockResolvedValue(null)
     const owner = await createCommunityQueryOwner("viewer_1")
-    const wrapped = ({ children }: PropsWithChildren) => createElement(
-      CommunityTestProvider,
-      { client: owner.client, registry: owner.registry, userId: "viewer_1", retainOwner: true },
-      children,
-    )
+    const wrapped = makeOwnedWrapper(owner, { userId: "viewer_1", withRoute: false })
     const rendered = renderOwnedHook(
       () => useNativeSystemNotifications("viewer_1", route.frame, route.navigation, consumer),
       { wrapper: wrapped },
@@ -626,11 +706,7 @@ describe("current native conversation",()=>{
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: "offline" }), { status: 503 }))
     vi.stubGlobal("fetch", fetchMock)
     hookMocks.peek.mockResolvedValueOnce(activation).mockResolvedValueOnce(null)
-    const wrapped = ({ children }: PropsWithChildren) => createElement(
-      CommunityTestProvider,
-      { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
-      createElement(wrapper, null, children),
-    )
+    const wrapped = makeOwnedWrapper(owner, { userId: "viewer" })
 
     const rendered = renderOwnedHook(useNotifications, { wrapper: wrapped })
     await waitFor(() => expect(route.navigation.pushImmediate).toHaveBeenCalledExactlyOnceWith("/c/channels/server_1/channel_1?seq=4"))
@@ -653,11 +729,7 @@ describe("current native conversation",()=>{
 
     const clicked = { notificationId: activation.notificationId, messageId: "m_new", targetId: "c1", viewerUserId: "viewer" }
     hookMocks.mobilePeek.mockResolvedValueOnce(clicked).mockResolvedValueOnce(null)
-    const wrapped = ({ children }: PropsWithChildren) => createElement(
-      CommunityTestProvider,
-      { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
-      createElement(wrapper, null, children),
-    )
+    const wrapped = makeOwnedWrapper(owner, { userId: "viewer" })
     const rendered = renderOwnedHook(useNotifications, { wrapper: wrapped })
     await waitFor(() => expect(route.navigation.pushImmediate).toHaveBeenCalledExactlyOnceWith("/c/me/c1"))
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
@@ -708,12 +780,7 @@ describe("current native conversation",()=>{
 
       // Strip ?seq= via replace (cross-channel or post-scroll cleanup) and verify a second notification dismisses.
       const secondId = "5f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e"
-      const queue = createNativeSystemNotificationDismissalQueue({
-        getItem: (key) => window.sessionStorage.getItem(key),
-        setItem: (key, value) => window.sessionStorage.setItem(key, value),
-        removeItem: (key) => window.sessionStorage.removeItem(key),
-        now: () => Date.now(),
-      })
+      const queue = makeSessionDismissalQueue()
       queue.queue("desktop", "viewer", secondId, "/c/channels/server_1/channel_1", "channel_1")
       route = {
         ...route,
@@ -733,12 +800,7 @@ describe("current native conversation",()=>{
     const id1 = "11111111-1111-4111-8111-111111111111"
     const id2 = "22222222-2222-4222-8222-222222222222"
     const id3 = "33333333-3333-4333-8333-333333333333"
-    const queue = createNativeSystemNotificationDismissalQueue({
-      getItem: (key) => window.sessionStorage.getItem(key),
-      setItem: (key, value) => window.sessionStorage.setItem(key, value),
-      removeItem: (key) => window.sessionStorage.removeItem(key),
-      now: () => Date.now(),
-    })
+    const queue = makeSessionDismissalQueue()
 
     // Drain multiple entries sequentially.
     setRoute("/c/channels/server_1/channel_1")
@@ -799,11 +861,7 @@ describe("current native conversation",()=>{
     hookMocks.mobile = true
     setRoute("/c/me/friends")
     const owner = await createCommunityQueryOwner("viewer")
-    const wrapped = ({ children }: PropsWithChildren) => createElement(
-      CommunityTestProvider,
-      { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
-      createElement(wrapper, null, children),
-    )
+    const wrapped = makeOwnedWrapper(owner, { userId: "viewer" })
 
     const withServerAndSeq = {
       notificationId: "66666666-6666-4666-8666-666666666666",
@@ -896,8 +954,7 @@ describe("current native conversation",()=>{
     const mismatchReply = vi.fn()
     act(() => {
       onActivate(
-        {
-          version: 1,
+        makeWebActivation({
           notificationId: "v1:other:msg_1",
           viewerUserId: "other",
           targetId: "channel_2",
@@ -906,7 +963,7 @@ describe("current native conversation",()=>{
           seq: 2,
           href: "/c/channels/server_1/channel_2?seq=2",
           pathname: "/c/channels/server_1/channel_2",
-        },
+        }),
         mismatchReply,
       )
     })
@@ -916,8 +973,7 @@ describe("current native conversation",()=>{
     const acceptedReply = vi.fn()
     act(() => {
       onActivate(
-        {
-          version: 1,
+        makeWebActivation({
           notificationId: "v1:viewer:msg_2",
           viewerUserId: "viewer",
           targetId: "channel_2",
@@ -926,7 +982,7 @@ describe("current native conversation",()=>{
           seq: 5,
           href: "/c/channels/server_1/channel_2?seq=5",
           pathname: "/c/channels/server_1/channel_2",
-        },
+        }),
         acceptedReply,
       )
     })
@@ -941,15 +997,14 @@ describe("current native conversation",()=>{
 
     const retiredReply = vi.fn()
     onActivate(
-      {
-        version: 1,
+      makeWebActivation({
         notificationId: "v1:viewer:msg_3",
         viewerUserId: "viewer",
         targetId: "channel_2",
         messageId: "msg_3",
         href: "/c/me/channel_2",
         pathname: "/c/me/channel_2",
-      },
+      }),
       retiredReply,
     )
     expect(retiredReply).toHaveBeenCalledWith({ accepted: false, reason: "unavailable" })
@@ -958,32 +1013,14 @@ describe("current native conversation",()=>{
   it(
     "wakes mobile activation drain on native resume/pageshow without visibilitychange and emits zero-PII diag",
     async () => {
-      hookMocks.desktop = false
-      hookMocks.mobile = true
       hookMocks.lifecycleHandlers = null
       hookMocks.lifecycleUnlisten.mockReset()
       hookMocks.reportClientError.mockReset()
-      hookMocks.mobileListen.mockResolvedValue(vi.fn())
-      hookMocks.mobileCheck.mockResolvedValue("granted")
-      hookMocks.mobileSnapshot.mockResolvedValue({
-        installationId: "11111111-1111-4111-8111-111111111111",
-        platform: "android",
-        providerEnvironment: "production",
-        providerToken: "0123456789abcdef",
-      })
-      hookMocks.mobilePost.mockResolvedValue(undefined)
-      hookMocks.mobileAck.mockResolvedValue(undefined)
-      hookMocks.mobilePeek.mockReset()
-      hookMocks.mobilePeek.mockResolvedValueOnce(null)
+      setupMobilePlatform({ granted: true })
 
       setRoute("/c/me")
       const owner = await createCommunityQueryOwner("viewer")
-      const wrapped = ({ children }: PropsWithChildren) =>
-        createElement(
-          CommunityTestProvider,
-          { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
-          createElement(wrapper, null, children),
-        )
+      const wrapped = makeOwnedWrapper(owner, { userId: "viewer" })
       const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
       const rendered = renderOwnedHook(useNotifications, { wrapper: wrapped })
       try {
@@ -1102,12 +1139,7 @@ describe("current native conversation",()=>{
 
       setRoute("/c/channels/server_1/channel_1")
       const owner = await createCommunityQueryOwner("viewer")
-      const wrapped = ({ children }: PropsWithChildren) =>
-        createElement(
-          CommunityTestProvider,
-          { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
-          createElement(wrapper, null, children),
-        )
+      const wrapped = makeOwnedWrapper(owner, { userId: "viewer" })
       const rendered = renderOwnedHook(
         () => {
           const dismissConv = useNotifications()
@@ -1216,12 +1248,7 @@ describe("current native conversation",()=>{
         })
 
         const owner = await createCommunityQueryOwner("viewer")
-        const wrapped = ({ children }: PropsWithChildren) =>
-          createElement(
-            CommunityTestProvider,
-            { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
-            createElement(wrapper, null, children),
-          )
+        const wrapped = makeOwnedWrapper(owner, { userId: "viewer" })
         const rendered = renderOwnedHook(
           () => {
             useNotifications()
@@ -1298,12 +1325,7 @@ describe("current native conversation",()=>{
       owner.registry.bindAuthentication(() => activeViewer, async () => {})
       owner.registry.confirmAuthentication()
 
-      const wrapped = ({ children }: PropsWithChildren) =>
-        createElement(
-          CommunityTestProvider,
-          { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
-          createElement(wrapper, null, children),
-        )
+      const wrapped = makeOwnedWrapper(owner, { userId: "viewer" })
       const rendered = renderOwnedHook(
         () => {
           useNotifications()
@@ -1389,44 +1411,25 @@ describe("current native conversation",()=>{
         removeItem: (storageKey) => window.localStorage.removeItem(storageKey),
       })
 
-      const wrapped = ({ children }: PropsWithChildren) =>
-        createElement(
-          CommunityTestProvider,
-          { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
-          createElement(wrapper, null, children),
-        )
+      const wrapped = makeOwnedWrapper(owner, { userId: "viewer" })
       const rendered = renderOwnedHook(useNotifications, { wrapper: wrapped })
       await waitFor(() => expect(hookMocks.peek).toHaveBeenCalledTimes(1))
 
-      const uncaughtErrors: unknown[] = []
-      const unhandledRejections: unknown[] = []
-      const onWindowError = (event: ErrorEvent) => {
-        event.preventDefault()
-        uncaughtErrors.push(event.error)
-      }
-      const onUnhandledRejection = (reason: unknown) => {
-        unhandledRejections.push(reason)
-      }
-      window.addEventListener("error", onWindowError)
-      process.on("unhandledRejection", onUnhandledRejection)
-
       try {
-        expect(conversationQueue.queue("desktop", "viewer", target)).toBe(true)
-        activeViewer = "other_account"
-        act(() => {
-          window.dispatchEvent(new Event("focus"))
+        await withNoUncaughtErrors(async () => {
+          expect(conversationQueue.queue("desktop", "viewer", target)).toBe(true)
+          activeViewer = "other_account"
+          act(() => {
+            window.dispatchEvent(new Event("focus"))
+          })
+          await act(async () => {
+            await Promise.resolve()
+            await Promise.resolve()
+          })
+          expect(hookMocks.dismissConversation).not.toHaveBeenCalled()
+          expect(conversationQueue.pending("desktop", "viewer")).toHaveLength(1)
         })
-        await act(async () => {
-          await Promise.resolve()
-          await Promise.resolve()
-        })
-        expect(uncaughtErrors).toEqual([])
-        expect(unhandledRejections).toEqual([])
-        expect(hookMocks.dismissConversation).not.toHaveBeenCalled()
-        expect(conversationQueue.pending("desktop", "viewer")).toHaveLength(1)
       } finally {
-        window.removeEventListener("error", onWindowError)
-        process.off("unhandledRejection", onUnhandledRejection)
         rendered.unmount()
       }
     },
@@ -1443,79 +1446,54 @@ describe("current native conversation",()=>{
       owner.registry.bindAuthentication(() => activeViewer, async () => {})
       owner.registry.confirmAuthentication()
 
-      const pendingQueue = createNativeSystemNotificationDismissalQueue({
-        getItem: (storageKey) => window.sessionStorage.getItem(storageKey),
-        setItem: (storageKey, value) => window.sessionStorage.setItem(storageKey, value),
-        removeItem: (storageKey) => window.sessionStorage.removeItem(storageKey),
-        now: () => Date.now(),
-      })
-
-      const wrapped = ({ children }: PropsWithChildren) =>
-        createElement(
-          CommunityTestProvider,
-          { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
-          createElement(wrapper, null, children),
-        )
+      const pendingQueue = makeSessionDismissalQueue()
+      const wrapped = makeOwnedWrapper(owner, { userId: "viewer" })
       const rendered = renderOwnedHook(useNotifications, { wrapper: wrapped })
       await waitFor(() => expect(hookMocks.peek).toHaveBeenCalledTimes(1))
 
-      const uncaughtErrors: unknown[] = []
-      const unhandledRejections: unknown[] = []
-      const onWindowError = (event: ErrorEvent) => {
-        event.preventDefault()
-        uncaughtErrors.push(event.error)
-      }
-      const onUnhandledRejection = (reason: unknown) => {
-        unhandledRejections.push(reason)
-      }
-      window.addEventListener("error", onWindowError)
-      process.on("unhandledRejection", onUnhandledRejection)
-
       try {
-        const pendingId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
-        expect(
-          pendingQueue.queue(
-            "desktop",
-            "viewer",
-            pendingId,
-            "/c/channels/server_1/channel_1",
-            "channel_1",
-          ),
-        ).toBe(true)
-        const realGetItem = Storage.prototype.getItem
-        let retiredOnPeek = false
-        const getItemSpy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (
-          this: Storage,
-          storageKey: string,
-        ) {
-          const result = realGetItem.call(this, storageKey)
-          if (this === window.sessionStorage && !retiredOnPeek) {
-            retiredOnPeek = true
-            activeViewer = "other_account"
+        await withNoUncaughtErrors(async () => {
+          const pendingId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+          expect(
+            pendingQueue.queue(
+              "desktop",
+              "viewer",
+              pendingId,
+              "/c/channels/server_1/channel_1",
+              "channel_1",
+            ),
+          ).toBe(true)
+          const realGetItem = Storage.prototype.getItem
+          let retiredOnPeek = false
+          const getItemSpy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (
+            this: Storage,
+            storageKey: string,
+          ) {
+            const result = realGetItem.call(this, storageKey)
+            if (this === window.sessionStorage && !retiredOnPeek) {
+              retiredOnPeek = true
+              activeViewer = "other_account"
+            }
+            return result
+          })
+          try {
+            act(() => {
+              window.dispatchEvent(new Event("focus"))
+            })
+            await act(async () => {
+              await Promise.resolve()
+              await Promise.resolve()
+            })
+          } finally {
+            getItemSpy.mockRestore()
           }
-          return result
+          expect(retiredOnPeek).toBe(true)
+          expect(hookMocks.dismiss).not.toHaveBeenCalled()
+          expect(
+            pendingQueue.peek("desktop", "viewer", "/c/channels/server_1/channel_1"),
+          ).toBe(pendingId)
         })
-        try {
-          act(() => {
-            window.dispatchEvent(new Event("focus"))
-          })
-          await act(async () => {
-            await Promise.resolve()
-            await Promise.resolve()
-          })
-        } finally {
-          getItemSpy.mockRestore()
-        }
-        expect(retiredOnPeek).toBe(true)
-        expect(uncaughtErrors).toEqual([])
-        expect(unhandledRejections).toEqual([])
-        expect(hookMocks.dismiss).not.toHaveBeenCalled()
-        expect(
-          pendingQueue.peek("desktop", "viewer", "/c/channels/server_1/channel_1"),
-        ).toBe(pendingId)
       } finally {
-        window.removeEventListener("error", onWindowError)
-        process.off("unhandledRejection", onUnhandledRejection)
         rendered.unmount()
       }
     },
@@ -1537,11 +1515,7 @@ describe("current native conversation",()=>{
       seq: 9,
     }
     hookMocks.mobilePeek.mockResolvedValueOnce(clicked).mockResolvedValueOnce(null)
-    const wrapped = ({ children }: PropsWithChildren) => createElement(
-      CommunityTestProvider,
-      { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
-      createElement(wrapper, null, children),
-    )
+    const wrapped = makeOwnedWrapper(owner, { userId: "viewer" })
 
     const rendered = renderOwnedHook(useNotifications, { wrapper: wrapped })
     await waitFor(() => {
@@ -1579,25 +1553,20 @@ describe("current native conversation",()=>{
     hookMocks.webDismissConversation.mockRejectedValueOnce(new Error("sw unavailable"))
     setRoute("/c/me")
     const owner = await createCommunityQueryOwner("viewer")
-    const wrapped = ({ children }: PropsWithChildren) => createElement(
-      CommunityTestProvider,
-      { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
-      createElement(wrapper, null, children),
-    )
+    const wrapped = makeOwnedWrapper(owner, { userId: "viewer" })
     const rendered = renderOwnedHook(useNotifications, { wrapper: wrapped })
     await waitFor(() => expect(activateHandler).toBeTypeOf("function"))
 
     const mismatchReply = vi.fn()
     activateHandler!(
-      {
-        version: 1,
+      makeWebActivation({
         notificationId: "v1:other:m1",
         viewerUserId: "other_viewer",
         targetId: "dm_1",
         messageId: "m1",
         href: "/c/me/dm_1",
         pathname: "/c/me/dm_1",
-      },
+      }),
       mismatchReply,
     )
     expect(mismatchReply).toHaveBeenCalledWith({ accepted: false, reason: "viewer-mismatch" })
@@ -1611,15 +1580,14 @@ describe("current native conversation",()=>{
 
     const okReply = vi.fn()
     activateHandler!(
-      {
-        version: 1,
+      makeWebActivation({
         notificationId: "v1:viewer:m2",
         viewerUserId: "viewer",
         targetId: "dm_2",
         messageId: "m2",
         href: "/c/me/dm_2",
         pathname: "/c/me/dm_2",
-      },
+      }),
       okReply,
     )
     expect(okReply).toHaveBeenCalledWith({ accepted: true })
@@ -1643,38 +1611,35 @@ describe("current native conversation",()=>{
     rendered.unmount()
     const staleReply = vi.fn()
     activateHandler!(
-      {
-        version: 1,
+      makeWebActivation({
         notificationId: "v1:viewer:m3",
         viewerUserId: "viewer",
         targetId: "dm_3",
         messageId: "m3",
         href: "/c/me/dm_3",
         pathname: "/c/me/dm_3",
-      },
+      }),
       staleReply,
     )
     expect(staleReply).toHaveBeenCalledWith({ accepted: false, reason: "unavailable" })
   })
 
   it("routes mobile activations with canonical deepLinkPath, syncs Live Activity tokens, and clears Direct Reply token on viewer switch", async () => {
-    hookMocks.desktop = false
-    hookMocks.mobile = true
     const laStart = "a".repeat(64)
-    hookMocks.mobileListen.mockResolvedValue(vi.fn())
-    hookMocks.mobileCheck.mockResolvedValue("granted")
-    hookMocks.mobileSnapshot.mockResolvedValue({
-      installationId: "123e4567-e89b-42d3-a456-426614174000",
-      platform: "ios",
-      providerEnvironment: "production",
-      providerToken: "token-00000000000",
-      capabilities: ["live_activity_ios"],
-      liveActivityStartToken: laStart,
+    setupMobilePlatform({
+      granted: true,
+      snapshot: {
+        installationId: "123e4567-e89b-42d3-a456-426614174000",
+        platform: "ios",
+        providerEnvironment: "production",
+        providerToken: "token-00000000000",
+        capabilities: ["live_activity_ios"],
+        liveActivityStartToken: laStart,
+      },
     })
-    hookMocks.mobilePost.mockResolvedValue(undefined)
-    hookMocks.mobileAck.mockResolvedValue(undefined)
     hookMocks.mobilePostLiveActivityToken.mockResolvedValue(undefined)
     hookMocks.mobilePeek
+      .mockReset()
       .mockResolvedValueOnce({
         notificationId: "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
         messageId: "msg_live",
@@ -1701,13 +1666,7 @@ describe("current native conversation",()=>{
         useNativeSystemNotifications(userId, route.frame as never, route.navigation as never, consumer),
       {
         initialProps: { userId: "viewer" },
-        wrapper: ({ children }: PropsWithChildren) =>
-          createElement(CommunityTestProvider, {
-            client: owner.client,
-            registry: owner.registry,
-            userId: "viewer",
-            retainOwner: true,
-          }, children),
+        wrapper: makeOwnedWrapper(owner, { userId: "viewer", withRoute: false }),
       },
     )
 

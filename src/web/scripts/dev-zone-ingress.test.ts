@@ -82,6 +82,79 @@ async function listen(server: http.Server): Promise<number> {
   return (server.address() as AddressInfo).port
 }
 
+async function startIngress(
+  backends: ZoneBackendsInput,
+  extra: Omit<TestZoneIngressOptions, "port" | "backends"> = {},
+): Promise<number> {
+  const ingress = createTestZoneIngress({ port: 0, backends, ...extra })
+  await ingress.listen()
+  closers.push(() => ingress.close())
+  return (ingress.server.address() as AddressInfo).port
+}
+
+function sendUpgrade(
+  port: number,
+  path: string,
+  protocol: string,
+  payload: string,
+  timeoutMessage: string,
+): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const socket = net.createConnection({ host: "127.0.0.1", port })
+    let received = ""
+    socket.setTimeout(2_000, () => reject(new Error(timeoutMessage)))
+    socket.on("connect", () => {
+      socket.write(
+        `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: ${protocol}\r\n\r\n${payload}`,
+      )
+    })
+    socket.on("data", (chunk) => {
+      received += chunk.toString()
+      if (received.includes(payload)) {
+        socket.end()
+        resolve(received)
+      }
+    })
+    socket.on("error", reject)
+  })
+}
+
+async function startQaFaultIngress(prefix: string) {
+  const controlDir = mkdtempSync(join(tmpdir(), prefix))
+  closers.push(async () => {
+    rmSync(controlDir, { recursive: true, force: true })
+  })
+  const mainPort = await listen(
+    http.createServer((request, response) => {
+      response.writeHead(200, { "content-type": "application/json" })
+      response.end(JSON.stringify({ url: request.url }))
+    }),
+  )
+  const blogPort = await listen(http.createServer())
+  const ingressPort = await startIngress(
+    {
+      main: { hostname: "127.0.0.1", port: mainPort },
+      blog: { hostname: "127.0.0.1", port: blogPort },
+    },
+    { qaFaultControlDir: controlDir },
+  )
+  return { controlDir, ingressPort, faultsPath: join(controlDir, "faults.json") }
+}
+
+async function withNoUnhandledRejections(fn: () => Promise<void>) {
+  const unhandled: unknown[] = []
+  const onUnhandled = (reason: unknown) => {
+    unhandled.push(reason)
+  }
+  process.on("unhandledRejection", onUnhandled)
+  try {
+    await fn()
+    expect(unhandled).toEqual([])
+  } finally {
+    process.off("unhandledRejection", onUnhandled)
+  }
+}
+
 describe("development zone selection", () => {
   it("matches the approved Cloudflare route prefixes exactly", () => {
     expect(API_ROUTE_PREFIX).toBe("/api")
@@ -162,16 +235,10 @@ describe("development zone selection", () => {
 
     const mainPort = await listen(makeBackend("main"))
     const blogPort = await listen(makeBackend("blog"))
-    const ingress = createTestZoneIngress({
-      port: 0,
-      backends: {
-        main: { hostname: "127.0.0.1", port: mainPort },
-        blog: { hostname: "127.0.0.1", port: blogPort },
-      },
+    const ingressPort = await startIngress({
+      main: { hostname: "127.0.0.1", port: mainPort },
+      blog: { hostname: "127.0.0.1", port: blogPort },
     })
-    await ingress.listen()
-    closers.push(() => ingress.close())
-    const ingressPort = (ingress.server.address() as AddressInfo).port
 
     const response = await fetch(`http://127.0.0.1:${ingressPort}/blog/post?q=1`, {
       method: "POST",
@@ -206,35 +273,12 @@ describe("development zone selection", () => {
     })
     const mainPort = await listen(main)
     const blogPort = await listen(http.createServer())
-    const ingress = createTestZoneIngress({
-      port: 0,
-      backends: {
-        main: { hostname: "127.0.0.1", port: mainPort },
-        blog: { hostname: "127.0.0.1", port: blogPort },
-      },
+    const ingressPort = await startIngress({
+      main: { hostname: "127.0.0.1", port: mainPort },
+      blog: { hostname: "127.0.0.1", port: blogPort },
     })
-    await ingress.listen()
-    closers.push(() => ingress.close())
-    const ingressPort = (ingress.server.address() as AddressInfo).port
 
-    const result = await new Promise<string>((resolve, reject) => {
-      const socket = net.createConnection({ host: "127.0.0.1", port: ingressPort })
-      let received = ""
-      socket.setTimeout(2_000, () => reject(new Error("upgrade timed out")))
-      socket.on("connect", () => {
-        socket.write(
-          `GET /api/ws HTTP/1.1\r\nHost: 127.0.0.1:${ingressPort}\r\nConnection: Upgrade\r\nUpgrade: test\r\n\r\nping`,
-        )
-      })
-      socket.on("data", (chunk) => {
-        received += chunk.toString()
-        if (received.includes("ping")) {
-          socket.end()
-          resolve(received)
-        }
-      })
-      socket.on("error", reject)
-    })
+    const result = await sendUpgrade(ingressPort, "/api/ws", "test", "ping", "upgrade timed out")
 
     expect(result).toContain("101 Switching Protocols")
     expect(result).toContain("ping")
@@ -251,32 +295,20 @@ describe("development zone selection", () => {
     const blogPort = await listen(makeHealthBackend("blog"))
     const apiPort = await listen(makeHealthBackend("api"))
 
-    const withApi = createZoneIngress({
-      port: 0,
-      backends: {
-        main: { hostname: "127.0.0.1", port: mainPort },
-        blog: { hostname: "127.0.0.1", port: blogPort },
-        api: { hostname: "127.0.0.1", port: apiPort },
-      },
+    const withApiPort = await startIngress({
+      main: { hostname: "127.0.0.1", port: mainPort },
+      blog: { hostname: "127.0.0.1", port: blogPort },
+      api: { hostname: "127.0.0.1", port: apiPort },
     })
-    await withApi.listen()
-    closers.push(() => withApi.close())
-    const withApiPort = (withApi.server.address() as AddressInfo).port
     const apiRes = await fetch(`http://127.0.0.1:${withApiPort}/api/health`)
     expect(apiRes.status).toBe(200)
     expect(apiRes.headers.get("x-owner")).toBe("api")
     await expect(apiRes.json()).resolves.toEqual({ status: "ok" })
 
-    const withoutApi = createTestZoneIngress({
-      port: 0,
-      backends: {
-        main: { hostname: "127.0.0.1", port: mainPort },
-        blog: { hostname: "127.0.0.1", port: blogPort },
-      },
+    const withoutApiPort = await startIngress({
+      main: { hostname: "127.0.0.1", port: mainPort },
+      blog: { hostname: "127.0.0.1", port: blogPort },
     })
-    await withoutApi.listen()
-    closers.push(() => withoutApi.close())
-    const withoutApiPort = (withoutApi.server.address() as AddressInfo).port
     const fallbackRes = await fetch(`http://127.0.0.1:${withoutApiPort}/api/health`)
     expect(fallbackRes.status).toBe(200)
     expect(fallbackRes.headers.get("x-owner")).toBe("main")
@@ -301,58 +333,31 @@ describe("development zone selection", () => {
     const mainPort = await listen(makeOwnerBackend("main"))
     const blogPort = await listen(makeOwnerBackend("blog"))
     const apiPort = await listen(makeOwnerBackend("api"))
-    const ingress = createZoneIngress({
-      port: 0,
-      backends: {
-        main: { hostname: "127.0.0.1", port: mainPort },
-        blog: { hostname: "127.0.0.1", port: blogPort },
-        api: { hostname: "127.0.0.1", port: apiPort },
-      },
+    const ingressPort = await startIngress({
+      main: { hostname: "127.0.0.1", port: mainPort },
+      blog: { hostname: "127.0.0.1", port: blogPort },
+      api: { hostname: "127.0.0.1", port: apiPort },
     })
-    await ingress.listen()
-    closers.push(() => ingress.close())
-    const ingressPort = (ingress.server.address() as AddressInfo).port
 
-    const getAttachment = await fetch(`http://127.0.0.1:${ingressPort}/api/community/channels/c1/attachments/a1`)
-    expect(getAttachment.headers.get("x-owner")).toBe("api")
+    for (const [path, method] of [
+      ["/api/community/channels/c1/attachments/a1", "GET"],
+      ["/api/community/channels/c1/attachments/a1/thumbnail", "GET"],
+      ["/api/community/channels/c1/attachments", "POST"],
+      ["/api/daemon/heartbeat", "POST"],
+      ["/api/daemon/latest-version", "GET"],
+      ["/api/ws/token", "GET"],
+    ] as const) {
+      const res = await fetch(`http://127.0.0.1:${ingressPort}${path}`, { method })
+      expect(res.headers.get("x-owner")).toBe("api")
+    }
 
-    const getThumbnail = await fetch(`http://127.0.0.1:${ingressPort}/api/community/channels/c1/attachments/a1/thumbnail`)
-    expect(getThumbnail.headers.get("x-owner")).toBe("api")
-
-    const postAttachment = await fetch(`http://127.0.0.1:${ingressPort}/api/community/channels/c1/attachments`, {
-      method: "POST",
-    })
-    expect(postAttachment.headers.get("x-owner")).toBe("api")
-
-    const legacyDaemon = await fetch(`http://127.0.0.1:${ingressPort}/api/daemon/heartbeat`, {
-      method: "POST",
-    })
-    expect(legacyDaemon.headers.get("x-owner")).toBe("api")
-
-    const latestDaemon = await fetch(`http://127.0.0.1:${ingressPort}/api/daemon/latest-version`)
-    expect(latestDaemon.headers.get("x-owner")).toBe("api")
-
-    const wsToken = await fetch(`http://127.0.0.1:${ingressPort}/api/ws/token`)
-    expect(wsToken.headers.get("x-owner")).toBe("api")
-
-    const wsUpgrade = await new Promise<string>((resolve, reject) => {
-      const socket = net.createConnection({ host: "127.0.0.1", port: ingressPort })
-      let received = ""
-      socket.setTimeout(2_000, () => reject(new Error("ws upgrade timed out")))
-      socket.on("connect", () => {
-        socket.write(
-          `GET /api/ws/user?userId=u1 HTTP/1.1\r\nHost: 127.0.0.1:${ingressPort}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\nhello`,
-        )
-      })
-      socket.on("data", (chunk) => {
-        received += chunk.toString()
-        if (received.includes("hello")) {
-          socket.end()
-          resolve(received)
-        }
-      })
-      socket.on("error", reject)
-    })
+    const wsUpgrade = await sendUpgrade(
+      ingressPort,
+      "/api/ws/user?userId=u1",
+      "websocket",
+      "hello",
+      "ws upgrade timed out",
+    )
     expect(wsUpgrade).toContain("101 Switching Protocols")
     expect(wsUpgrade).toContain("X-Owner: api")
     expect(wsUpgrade).toContain("X-Path: /api/ws/user?userId=u1")
@@ -375,17 +380,11 @@ describe("development zone selection", () => {
 
     const sharedPort = await listen(shared)
     const blogPort = await listen(http.createServer())
-    const ingress = createTestZoneIngress({
-      port: 0,
-      backends: {
-        main: { hostname: "127.0.0.1", port: sharedPort },
-        blog: { hostname: "127.0.0.1", port: blogPort },
-        api: { hostname: "127.0.0.1", port: sharedPort, headers: { [DEV_ZONE_HEADER]: "api" } },
-      },
+    const ingressPort = await startIngress({
+      main: { hostname: "127.0.0.1", port: sharedPort },
+      blog: { hostname: "127.0.0.1", port: blogPort },
+      api: { hostname: "127.0.0.1", port: sharedPort, headers: { [DEV_ZONE_HEADER]: "api" } },
     })
-    await ingress.listen()
-    closers.push(() => ingress.close())
-    const ingressPort = (ingress.server.address() as AddressInfo).port
 
     const apiRes = await fetch(`http://127.0.0.1:${ingressPort}/api/health`)
     expect(apiRes.headers.get("x-resolved-zone")).toBe("api")
@@ -397,24 +396,13 @@ describe("development zone selection", () => {
     })
     expect(spoofedMain.headers.get("x-resolved-zone")).toBe("main")
 
-    const wsUpgrade = await new Promise<string>((resolve, reject) => {
-      const socket = net.createConnection({ host: "127.0.0.1", port: ingressPort })
-      let received = ""
-      socket.setTimeout(2_000, () => reject(new Error("shared-port ws upgrade timed out")))
-      socket.on("connect", () => {
-        socket.write(
-          `GET /api/ws/user?userId=u2 HTTP/1.1\r\nHost: 127.0.0.1:${ingressPort}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\nping`,
-        )
-      })
-      socket.on("data", (chunk) => {
-        received += chunk.toString()
-        if (received.includes("ping")) {
-          socket.end()
-          resolve(received)
-        }
-      })
-      socket.on("error", reject)
-    })
+    const wsUpgrade = await sendUpgrade(
+      ingressPort,
+      "/api/ws/user?userId=u2",
+      "websocket",
+      "ping",
+      "shared-port ws upgrade timed out",
+    )
     expect(wsUpgrade).toContain("101 Switching Protocols")
     expect(wsUpgrade).toContain("X-Resolved-Zone: api")
   })
@@ -433,32 +421,10 @@ describe("development zone selection", () => {
 
 describe("QA upgrade delay fault injection", () => {
   it("delays /c and /c/... schema-update navigations once per fault id without delaying non-community routes", async () => {
-    const controlDir = mkdtempSync(join(tmpdir(), "alook-dev-zone-ingress-"))
-    closers.push(async () => {
-      rmSync(controlDir, { recursive: true, force: true })
-    })
-
-    const mainPort = await listen(
-      http.createServer((request, response) => {
-        response.writeHead(200, { "content-type": "application/json" })
-        response.end(JSON.stringify({ url: request.url }))
-      }),
-    )
-    const blogPort = await listen(http.createServer())
-    const ingress = createTestZoneIngress({
-      port: 0,
-      backends: {
-        main: { hostname: "127.0.0.1", port: mainPort },
-        blog: { hostname: "127.0.0.1", port: blogPort },
-      },
-      qaFaultControlDir: controlDir,
-    })
-    await ingress.listen()
-    closers.push(() => ingress.close())
-    const ingressPort = (ingress.server.address() as AddressInfo).port
+    const { controlDir, ingressPort, faultsPath } = await startQaFaultIngress("alook-dev-zone-ingress-")
 
     const writeFaults = (faults: Record<string, unknown>) => {
-      writeFileSync(join(controlDir, "faults.json"), JSON.stringify(faults))
+      writeFileSync(faultsPath, JSON.stringify(faults))
     }
     const readReceipt = () =>
       JSON.parse(readFileSync(join(controlDir, "fault-receipt.json"), "utf8")) as {
@@ -513,37 +479,9 @@ describe("QA upgrade delay fault injection", () => {
   })
 
   it("handles faults.json disappearing mid-request without crashing and resets fault state on ENOENT", async () => {
-    const controlDir = mkdtempSync(join(tmpdir(), "alook-dev-zone-ingress-race-"))
-    closers.push(async () => {
-      rmSync(controlDir, { recursive: true, force: true })
-    })
+    const { ingressPort, faultsPath } = await startQaFaultIngress("alook-dev-zone-ingress-race-")
 
-    const mainPort = await listen(
-      http.createServer((request, response) => {
-        response.writeHead(200, { "content-type": "application/json" })
-        response.end(JSON.stringify({ url: request.url }))
-      }),
-    )
-    const blogPort = await listen(http.createServer())
-    const ingress = createTestZoneIngress({
-      port: 0,
-      backends: {
-        main: { hostname: "127.0.0.1", port: mainPort },
-        blog: { hostname: "127.0.0.1", port: blogPort },
-      },
-      qaFaultControlDir: controlDir,
-    })
-    await ingress.listen()
-    closers.push(() => ingress.close())
-    const ingressPort = (ingress.server.address() as AddressInfo).port
-    const faultsPath = join(controlDir, "faults.json")
-
-    const unhandled: unknown[] = []
-    const onUnhandled = (reason: unknown) => {
-      unhandled.push(reason)
-    }
-    process.on("unhandledRejection", onUnhandled)
-    try {
+    await withNoUnhandledRejections(async () => {
       writeFileSync(faultsPath, JSON.stringify({ id: "toctou-race", upgradeDelayMs: 60 }))
       fsHooks.onExistsSync = (path) => {
         if (String(path) === faultsPath) rmSync(faultsPath, { force: true })
@@ -554,7 +492,6 @@ describe("QA upgrade delay fault injection", () => {
       fsHooks.onExistsSync = undefined
       expect(raceRes.status).toBe(200)
       await expect(raceRes.json()).resolves.toEqual({ url: "/c" })
-      expect(unhandled).toEqual([])
 
       writeFileSync(faultsPath, JSON.stringify({ id: "rearm-after-enoent", upgradeDelayMs: 60 }))
       const firstStartedAt = Date.now()
@@ -572,44 +509,13 @@ describe("QA upgrade delay fault injection", () => {
       const secondRes = await fetch(`http://127.0.0.1:${ingressPort}/c?__alook_schema_update=26:next`)
       expect(secondRes.status).toBe(200)
       expect(Date.now() - secondStartedAt).toBeGreaterThanOrEqual(45)
-      expect(unhandled).toEqual([])
-    } finally {
-      process.off("unhandledRejection", onUnhandled)
-    }
+    })
   })
 
   it("ignores ENOENT if qaFaultControlDir disappears before writing a fault receipt", async () => {
-    const controlDir = mkdtempSync(join(tmpdir(), "alook-dev-zone-ingress-receipt-"))
-    closers.push(async () => {
-      rmSync(controlDir, { recursive: true, force: true })
-    })
+    const { controlDir, ingressPort, faultsPath } = await startQaFaultIngress("alook-dev-zone-ingress-receipt-")
 
-    const mainPort = await listen(
-      http.createServer((request, response) => {
-        response.writeHead(200, { "content-type": "application/json" })
-        response.end(JSON.stringify({ url: request.url }))
-      }),
-    )
-    const blogPort = await listen(http.createServer())
-    const ingress = createTestZoneIngress({
-      port: 0,
-      backends: {
-        main: { hostname: "127.0.0.1", port: mainPort },
-        blog: { hostname: "127.0.0.1", port: blogPort },
-      },
-      qaFaultControlDir: controlDir,
-    })
-    await ingress.listen()
-    closers.push(() => ingress.close())
-    const ingressPort = (ingress.server.address() as AddressInfo).port
-    const faultsPath = join(controlDir, "faults.json")
-
-    const unhandled: unknown[] = []
-    const onUnhandled = (reason: unknown) => {
-      unhandled.push(reason)
-    }
-    process.on("unhandledRejection", onUnhandled)
-    try {
+    await withNoUnhandledRejections(async () => {
       writeFileSync(faultsPath, JSON.stringify({ id: "disappearing-dir", upgradeDelayMs: 60 }))
       fsHooks.onReadFileSync = (path) => {
         if (String(path) === faultsPath) rmSync(controlDir, { recursive: true, force: true })
@@ -620,9 +526,6 @@ describe("QA upgrade delay fault injection", () => {
       fsHooks.onReadFileSync = undefined
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ url: "/c" })
-      expect(unhandled).toEqual([])
-    } finally {
-      process.off("unhandledRejection", onUnhandled)
-    }
+    })
   })
 })

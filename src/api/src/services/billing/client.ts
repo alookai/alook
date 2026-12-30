@@ -22,7 +22,7 @@ export function billingClient(env: Pick<ApiEnv, "STRIPE_SECRET_KEY">) {
 
 export function assertStripeMode(
   env: Pick<ApiEnv, "STRIPE_SECRET_KEY">,
-  object: { livemode: boolean },
+  object: { livemode?: boolean },
 ) {
   const live = /^(sk|rk)_live_/.test(env.STRIPE_SECRET_KEY ?? "")
   if (object.livemode !== live) throw new ApiBillingError("BILLING_ENVIRONMENT_MISMATCH", 503)

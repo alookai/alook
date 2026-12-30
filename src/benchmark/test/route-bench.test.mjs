@@ -92,6 +92,43 @@ import {
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const MIGRATIONS_DIR = resolve(REPO_ROOT, 'src/web/migrations')
 
+async function withTempDir(prefix, fn) {
+  const dir = await mkdtemp(join(os.tmpdir(), prefix))
+  try {
+    return await fn(dir)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+function runMockRouteBench(opts, executeBrowserProbe) {
+  return runRouteBench(
+    {
+      baseUrl: 'https://staging.alook.ai',
+      scale: 'small',
+      routes: 'text',
+      coldSamples: 1,
+      warmSamples: 1,
+      ...opts,
+    },
+    {
+      verifySession: async () => {},
+      verifyFixture: async () => ({ serverCount: 15 }),
+      executeBrowserProbe,
+    },
+  )
+}
+
+function runDomBreakdown(doc, topN = 5) {
+  const fn = vm.runInNewContext(`(${collectDomBreakdownInPage.toString()})`, {
+    document: {
+      querySelectorAll: (s) => doc.querySelectorAll(s),
+      getElementsByTagName: (t) => doc.getElementsByTagName(t),
+    },
+  })
+  return sanitizeDomBreakdown(fn({ regionSelectors: DOM_REGION_SELECTORS, topN }), { topN })
+}
+
 test('assertSafeD1Target enforces staging vs local isolation and hard-refuses prod DB', async () => {
   const staging = assertSafeD1Target({ target: 'staging', repoRoot: REPO_ROOT })
   assert.equal(staging.target, 'staging')
@@ -122,8 +159,7 @@ test('assertSafeD1Target enforces staging vs local isolation and hard-refuses pr
   )
 
   // Hard-refuse tampered wrangler.toml pointing staging env to prod DB ID
-  const tmpDir = await mkdtemp(join(os.tmpdir(), 'alook-route-bench-toml-'))
-  try {
+  await withTempDir('alook-route-bench-toml-', async (tmpDir) => {
     const poisonedToml = join(tmpDir, 'wrangler.toml')
     await writeFile(
       poisonedToml,
@@ -140,9 +176,7 @@ database_id = "${FORBIDDEN_PROD_D1_ID}"
       () => assertSafeD1Target({ target: 'staging', wranglerConfig: poisonedToml, repoRoot: REPO_ROOT }),
       /Refusing production D1 binding/i,
     )
-  } finally {
-    await rm(tmpDir, { recursive: true, force: true })
-  }
+  })
 
   // Local mode hard-refuses --remote and builds --local --persist-to args
   assert.throws(
@@ -501,8 +535,7 @@ test('report aggregation computes accurate P50/P95 and blocks any secret/cookie/
   assert.throws(() => assertNoSecretLeak(`leaked ${accounts[0].token}`, secretValues, 'test'), /Secret leak detected/i)
   assert.throws(() => assertNoSecretLeak(`Cookie: ${accounts[0].cookie}`, secretValues, 'test'), /Secret leak detected/i)
 
-  const outDir = await mkdtemp(join(os.tmpdir(), 'alook-route-bench-report-'))
-  try {
+  await withTempDir('alook-route-bench-report-', async (outDir) => {
     const fakeSamples = [10, 20, 30, 40, 100].map((v, idx) => ({
       ok: true,
       routeType: 'text',
@@ -523,35 +556,22 @@ test('report aggregation computes accurate P50/P95 and blocks any secret/cookie/
       domNodesDelta: 50 + idx * 10,
     }))
 
-    const { report, summaryMd } = await runRouteBench(
-      {
-        baseUrl: 'https://staging.alook.ai',
-        scale: 'small',
-        routes: 'text',
-        coldSamples: 5,
-        warmSamples: 1,
-        sessionSeed: seed,
-        authSecret,
-        outDir,
-      },
-      {
-        verifySession: async () => {},
-        verifyFixture: async () => ({ serverCount: 15 }),
-        executeBrowserProbe: async () => ({
-          browserVersion: 'test-chromium',
-          pageErrors: 0,
-          samples: fakeSamples,
-          peaks: {
-            peakJsHeapUsedMb: 46,
-            peakDomNodes: 1290,
-            peakCdpNodes: 2180,
-            initialJsHeapUsedMb: 40,
-            finalJsHeapUsedMb: 46,
-            initialDomNodes: 1200,
-            finalDomNodes: 1290,
-          },
-        }),
-      },
+    const { report, summaryMd } = await runMockRouteBench(
+      { coldSamples: 5, sessionSeed: seed, authSecret, outDir },
+      async () => ({
+        browserVersion: 'test-chromium',
+        pageErrors: 0,
+        samples: fakeSamples,
+        peaks: {
+          peakJsHeapUsedMb: 46,
+          peakDomNodes: 1290,
+          peakCdpNodes: 2180,
+          initialJsHeapUsedMb: 40,
+          finalJsHeapUsedMb: 46,
+          initialDomNodes: 1200,
+          finalDomNodes: 1290,
+        },
+      }),
     )
 
     assert.equal(report.byRouteAndMode.text.cold.apiTtfbMs.p50, 30)
@@ -581,9 +601,7 @@ test('report aggregation computes accurate P50/P95 and blocks any secret/cookie/
       samples: fakeSamples,
     })
     assert.ok(routeBenchMarkdown(pureSummary).includes('High-Cardinality Route-Switch Benchmark'))
-  } finally {
-    await rm(outDir, { recursive: true, force: true })
-  }
+  })
 })
 
 function createVirtualizedFakePage({
@@ -882,8 +900,7 @@ test('runRouteBench writes partial report.json and summary.md in try/finally on 
   })
   const secretValues = collectSecretRedactionValues({ sessionSeed: seed, betterAuthSecret: authSecret, accounts })
 
-  const outDir = await mkdtemp(join(os.tmpdir(), 'alook-route-bench-partial-'))
-  try {
+  await withTempDir('alook-route-bench-partial-', async (outDir) => {
     const partialSamples = [18, 26].map((v, idx) => ({
       ok: true,
       routeType: 'text',
@@ -905,49 +922,36 @@ test('runRouteBench writes partial report.json and summary.md in try/finally on 
     }))
 
     await assert.rejects(
-      () => runRouteBench(
-        {
-          baseUrl: 'https://staging.alook.ai',
-          scale: 'small',
-          routes: 'text,forum',
-          coldSamples: 2,
-          warmSamples: 1,
-          sessionSeed: seed,
-          authSecret,
-          outDir,
-        },
-        {
-          verifySession: async () => {},
-          verifyFixture: async () => ({ serverCount: 15 }),
-          executeBrowserProbe: async ({ onSample, onState }) => {
-            onState?.({
-              browserVersion: 'test-chromium',
-              pageErrors: 0,
-              phase: 'route-sample',
-              routeType: 'text',
-              mode: 'cold',
-              sampleIndex: 0,
-              targetId: partialSamples[0].targetId,
-              peaks: {
-                peakJsHeapUsedMb: 41,
-                peakDomNodes: 1160,
-                peakCdpNodes: 1960,
-                initialJsHeapUsedMb: 38,
-                finalJsHeapUsedMb: 41,
-                initialDomNodes: 1100,
-                finalDomNodes: 1160,
-              },
-            })
-            for (const s of partialSamples) onSample?.(s)
-            onState?.({
-              phase: 'route-sample',
-              routeType: 'forum',
-              mode: 'cold',
-              sampleIndex: 0,
-              targetId: 'lt_scale_ch_f_0001_0001',
-            })
-            throw new Error('scrollVirtualizedListToTarget timed out after 30000ms: target="community-channel-row-lt_scale_ch_f_0001_0001"')
-          },
+      () => runMockRouteBench(
+        { routes: 'text,forum', coldSamples: 2, sessionSeed: seed, authSecret, outDir },
+        async ({ onSample, onState }) => {
+          onState?.({
+            browserVersion: 'test-chromium',
+            pageErrors: 0,
+            phase: 'route-sample',
+            routeType: 'text',
+            mode: 'cold',
+            sampleIndex: 0,
+            targetId: partialSamples[0].targetId,
+            peaks: {
+              peakJsHeapUsedMb: 41,
+              peakDomNodes: 1160,
+              peakCdpNodes: 1960,
+              initialJsHeapUsedMb: 38,
+              finalJsHeapUsedMb: 41,
+              initialDomNodes: 1100,
+              finalDomNodes: 1160,
+            },
+          })
+          for (const s of partialSamples) onSample?.(s)
+          onState?.({
+            phase: 'route-sample',
+            routeType: 'forum',
+            mode: 'cold',
+            sampleIndex: 0,
+            targetId: 'lt_scale_ch_f_0001_0001',
+          })
+          throw new Error('scrollVirtualizedListToTarget timed out after 30000ms: target="community-channel-row-lt_scale_ch_f_0001_0001"')
         },
       ),
       /scrollVirtualizedListToTarget timed out/i,
@@ -980,31 +984,15 @@ test('runRouteBench writes partial report.json and summary.md in try/finally on 
     assert.match(summaryDisk, /Completed 2\/6 samples/)
     assert.match(summaryDisk, /route=forum/)
     assert.match(summaryDisk, /\| `text` \| cold \| 2\/2 \|/)
-  } finally {
-    await rm(outDir, { recursive: true, force: true })
-  }
+  })
 
   // Secret leak in mid-run failure error string MUST be rejected by assertNoSecretLeak and NOT persisted.
-  const leakDir = await mkdtemp(join(os.tmpdir(), 'alook-route-bench-leak-'))
-  try {
+  await withTempDir('alook-route-bench-leak-', async (leakDir) => {
     await assert.rejects(
-      () => runRouteBench(
-        {
-          baseUrl: 'https://staging.alook.ai',
-          scale: 'small',
-          routes: 'text',
-          coldSamples: 1,
-          warmSamples: 1,
-          sessionSeed: seed,
-          authSecret,
-          outDir: leakDir,
-        },
-        {
-          verifySession: async () => {},
-          verifyFixture: async () => ({ serverCount: 15 }),
-          executeBrowserProbe: async () => {
-            throw new Error(`Probe aborted with leaked auth token: ${authSecret}`)
-          },
+      () => runMockRouteBench(
+        { sessionSeed: seed, authSecret, outDir: leakDir },
+        async () => {
+          throw new Error(`Probe aborted with leaked auth token: ${authSecret}`)
         },
       ),
       /Secret leak detected/i,
@@ -1013,9 +1001,7 @@ test('runRouteBench writes partial report.json and summary.md in try/finally on 
     const writtenFiles = await readdir(leakDir)
     assert.equal(writtenFiles.includes('report.json'), false, 'Leaked report.json must never be written to disk')
     assert.equal(writtenFiles.includes('summary.md'), false, 'Leaked summary.md must never be written to disk')
-  } finally {
-    await rm(leakDir, { recursive: true, force: true })
-  }
+  })
 })
 
 test('CLI flags default cpuProfile to true, support --no-cpu-profile opt-out, and reject contradictions', () => {
@@ -1657,14 +1643,7 @@ test('per-region DOM breakdown counts verified src/web landmarks without double-
   body.appendChild(new MiniElement('div', { 'data-slot': 'popover-backdrop' }))
   body.appendChild(new MiniElement('div', { 'data-slot': 'context-menu-backdrop' }))
 
-  const fn = vm.runInNewContext(`(${collectDomBreakdownInPage.toString()})`, {
-    document: {
-      querySelectorAll: (s) => doc.querySelectorAll(s),
-      getElementsByTagName: (t) => doc.getElementsByTagName(t),
-    },
-  })
-  const rawBreakdown = fn({ regionSelectors: DOM_REGION_SELECTORS, topN: 5 })
-  const breakdown = sanitizeDomBreakdown(rawBreakdown, { topN: 5 })
+  const breakdown = runDomBreakdown(doc)
 
   assert.equal(breakdown.regions.ServerRail, 6)
   assert.equal(breakdown.regions.ChannelSidebar, 5)
@@ -1692,13 +1671,7 @@ test('per-region DOM breakdown counts verified src/web landmarks without double-
   forumBody.appendChild(new MiniElement('div', { 'data-slot': 'community-rail-folder-backdrop' }))
   forumBody.appendChild(new MiniElement('div', { 'data-slot': 'message-block-action-bar-overlay' }))
 
-  const forumFn = vm.runInNewContext(`(${collectDomBreakdownInPage.toString()})`, {
-    document: {
-      querySelectorAll: (s) => forumDoc.querySelectorAll(s),
-      getElementsByTagName: (t) => forumDoc.getElementsByTagName(t),
-    },
-  })
-  const forumBreakdown = sanitizeDomBreakdown(forumFn({ regionSelectors: DOM_REGION_SELECTORS, topN: 5 }), { topN: 5 })
+  const forumBreakdown = runDomBreakdown(forumDoc)
   assert.equal(forumBreakdown.regions.ForumPostList, 4)
   assert.equal(forumBreakdown.regions.MessageList, 0, 'ForumPostList [data-message-list-content] must not match MessageList')
   assert.equal(forumBreakdown.regions.Overlays, 0, 'Persistent community/message chrome must not match Overlays')
@@ -1712,13 +1685,7 @@ test('per-region DOM breakdown counts verified src/web landmarks without double-
   alertOverlay.appendChild(new MiniElement('span'))
   const sheetOverlay = streamBody.appendChild(new MiniElement('div', { 'data-slot': 'sheet-overlay' }))
   sheetOverlay.appendChild(new MiniElement('span'))
-  const streamFn = vm.runInNewContext(`(${collectDomBreakdownInPage.toString()})`, {
-    document: {
-      querySelectorAll: (s) => streamDoc.querySelectorAll(s),
-      getElementsByTagName: (t) => streamDoc.getElementsByTagName(t),
-    },
-  })
-  const streamBreakdown = sanitizeDomBreakdown(streamFn({ regionSelectors: DOM_REGION_SELECTORS, topN: 5 }), { topN: 5 })
+  const streamBreakdown = runDomBreakdown(streamDoc)
   assert.equal(streamBreakdown.regions.MessageList, 3)
   assert.equal(streamBreakdown.regions.ForumPostList, 0)
   assert.equal(streamBreakdown.regions.Overlays, 4)
@@ -1864,67 +1831,53 @@ test('summary.md renders full attribution tables, preserves backward-compatible 
     },
   ]
 
-  const outDir = await mkdtemp(join(os.tmpdir(), 'alook-route-bench-attr-'))
-  try {
-    const { report, summaryMd } = await runRouteBench(
-      {
-        baseUrl: 'https://staging.alook.ai',
-        scale: 'small',
-        routes: 'text',
-        coldSamples: 1,
-        warmSamples: 1,
-        sessionSeed: seed,
-        authSecret,
-        outDir,
-      },
-      {
-        verifySession: async () => {},
-        verifyFixture: async () => ({ serverCount: 15 }),
-        executeBrowserProbe: async () => ({
-          browserVersion: 'test-chromium',
-          pageErrors: 0,
-          samples: richSamples,
-          peaks: {
-            peakJsHeapUsedMb: 46.5,
-            peakDomNodes: 1420,
-            peakCdpNodes: 2160,
-            peakJsEventListeners: 422,
-            initialJsHeapUsedMb: 44,
-            finalJsHeapUsedMb: 46.5,
-            initialDomNodes: 1380,
-            finalDomNodes: 1420,
-            initialCdpNodes: 2100,
-            finalCdpNodes: 2160,
-            initialJsEventListeners: 410,
-            finalJsEventListeners: 422,
-            initialDomBreakdown: sampleBreakdown,
-            peakDomBreakdown: sampleBreakdown,
-            finalDomBreakdown: sampleBreakdown,
+  await withTempDir('alook-route-bench-attr-', async (outDir) => {
+    const { report, summaryMd } = await runMockRouteBench(
+      { sessionSeed: seed, authSecret, outDir },
+      async () => ({
+        browserVersion: 'test-chromium',
+        pageErrors: 0,
+        samples: richSamples,
+        peaks: {
+          peakJsHeapUsedMb: 46.5,
+          peakDomNodes: 1420,
+          peakCdpNodes: 2160,
+          peakJsEventListeners: 422,
+          initialJsHeapUsedMb: 44,
+          finalJsHeapUsedMb: 46.5,
+          initialDomNodes: 1380,
+          finalDomNodes: 1420,
+          initialCdpNodes: 2100,
+          finalCdpNodes: 2160,
+          initialJsEventListeners: 410,
+          finalJsEventListeners: 422,
+          initialDomBreakdown: sampleBreakdown,
+          peakDomBreakdown: sampleBreakdown,
+          finalDomBreakdown: sampleBreakdown,
+        },
+        cpuProfiles: {
+          text: {
+            targetId: 'lt_scale_ch_t_0001_0002',
+            ok: true,
+            switchMs: 132,
+            sampleCount: 40,
+            totalProfileMs: 130,
+            activeCpuMs: 95,
+            idleMs: 35,
+            hotFunctions: [
+              {
+                functionName: 'reconcileMessageList',
+                url: '/_next/static/chunks/messages.js',
+                lineNumber: 88,
+                hitCount: 18,
+                selfMs: 42.5,
+                totalMs: 71.0,
+                selfPct: 44.74,
+              },
+            ],
           },
-          cpuProfiles: {
-            text: {
-              targetId: 'lt_scale_ch_t_0001_0002',
-              ok: true,
-              switchMs: 132,
-              sampleCount: 40,
-              totalProfileMs: 130,
-              activeCpuMs: 95,
-              idleMs: 35,
-              hotFunctions: [
-                {
-                  functionName: 'reconcileMessageList',
-                  url: '/_next/static/chunks/messages.js',
-                  lineNumber: 88,
-                  hitCount: 18,
-                  selfMs: 42.5,
-                  totalMs: 71.0,
-                  selfPct: 44.74,
-                },
-              ],
-            },
-          },
-        }),
-      },
+        },
+      }),
     )
 
     // Backward-compatible top-level report.json keys
@@ -1977,94 +1930,60 @@ test('summary.md renders full attribution tables, preserves backward-compatible 
       cpuProfileEnabled: false,
     })
     assert.match(routeBenchMarkdown(noCpuReport), /disabled via `--no-cpu-profile`/)
-  } finally {
-    await rm(outDir, { recursive: true, force: true })
-  }
+  })
 
   // Secret leak inside attribution payload on BOTH full and try/finally partial failure paths MUST abort before disk writes
-  const fullLeakDir = await mkdtemp(join(os.tmpdir(), 'alook-route-bench-attr-leak-full-'))
-  try {
+  await withTempDir('alook-route-bench-attr-leak-full-', async (fullLeakDir) => {
     await assert.rejects(
-      () => runRouteBench(
-        {
-          baseUrl: 'https://staging.alook.ai',
-          scale: 'small',
-          routes: 'text',
-          coldSamples: 1,
-          warmSamples: 1,
-          sessionSeed: seed,
-          authSecret,
-          outDir: fullLeakDir,
-        },
-        {
-          verifySession: async () => {},
-          verifyFixture: async () => ({ serverCount: 15 }),
-          executeBrowserProbe: async () => ({
-            browserVersion: 'test-chromium',
-            pageErrors: 0,
-            samples: richSamples,
-            cpuProfiles: {
-              text: {
-                ok: true,
-                switchMs: 50,
-                sampleCount: 1,
-                totalProfileMs: 50,
-                activeCpuMs: 50,
-                idleMs: 0,
-                hotFunctions: [{ functionName: `fn_${accounts[0].token}`, url: '/a.js', lineNumber: 1, hitCount: 1, selfMs: 50, totalMs: 50, selfPct: 100 }],
-              },
+      () => runMockRouteBench(
+        { sessionSeed: seed, authSecret, outDir: fullLeakDir },
+        async () => ({
+          browserVersion: 'test-chromium',
+          pageErrors: 0,
+          samples: richSamples,
+          cpuProfiles: {
+            text: {
+              ok: true,
+              switchMs: 50,
+              sampleCount: 1,
+              totalProfileMs: 50,
+              activeCpuMs: 50,
+              idleMs: 0,
+              hotFunctions: [{ functionName: `fn_${accounts[0].token}`, url: '/a.js', lineNumber: 1, hitCount: 1, selfMs: 50, totalMs: 50, selfPct: 100 }],
             },
-          }),
-        },
+          },
+        }),
       ),
       /Secret leak detected/i,
     )
     assert.deepEqual(await readdir(fullLeakDir), [])
-  } finally {
-    await rm(fullLeakDir, { recursive: true, force: true })
-  }
+  })
 
-  const partialLeakDir = await mkdtemp(join(os.tmpdir(), 'alook-route-bench-attr-leak-partial-'))
-  try {
+  await withTempDir('alook-route-bench-attr-leak-partial-', async (partialLeakDir) => {
     await assert.rejects(
-      () => runRouteBench(
-        {
-          baseUrl: 'https://staging.alook.ai',
-          scale: 'small',
-          routes: 'text,forum',
-          coldSamples: 1,
-          warmSamples: 1,
-          sessionSeed: seed,
-          authSecret,
-          outDir: partialLeakDir,
-        },
-        {
-          verifySession: async () => {},
-          verifyFixture: async () => ({ serverCount: 15 }),
-          executeBrowserProbe: async ({ onSample, onState }) => {
-            onSample?.({
-              ...richSamples[0],
-              apiRequests: [
-                {
-                  method: 'GET',
-                  path: '/api/community/channels/x/messages',
-                  status: 200,
-                  ttfbMs: 20,
-                  serverTiming: [{ name: 'd1', durMs: 10, desc: `leaked ${seed}` }],
-                },
-              ],
-            })
-            onState?.({ phase: 'route-sample', routeType: 'forum', mode: 'cold', sampleIndex: 0 })
-            throw new Error('Mid-run timeout')
-          },
+      () => runMockRouteBench(
+        { routes: 'text,forum', sessionSeed: seed, authSecret, outDir: partialLeakDir },
+        async ({ onSample, onState }) => {
+          onSample?.({
+            ...richSamples[0],
+            apiRequests: [
+              {
+                method: 'GET',
+                path: '/api/community/channels/x/messages',
+                status: 200,
+                ttfbMs: 20,
+                serverTiming: [{ name: 'd1', durMs: 10, desc: `leaked ${seed}` }],
+              },
+            ],
+          })
+          onState?.({ phase: 'route-sample', routeType: 'forum', mode: 'cold', sampleIndex: 0 })
+          throw new Error('Mid-run timeout')
         },
       ),
       /Secret leak detected/i,
     )
     assert.deepEqual(await readdir(partialLeakDir), [])
-  } finally {
-    await rm(partialLeakDir, { recursive: true, force: true })
-  }
+  })
 
   // Confirm sanitizeAttributionText strips Better Auth cookie markers directly
   assert.equal(
@@ -2073,59 +1992,45 @@ test('summary.md renders full attribution tables, preserves backward-compatible 
   )
 
   // Mid-run failure after route 1 finishes timed samples + diagnostic CPU profile persists partial attribution safely
-  const partialAttrDir = await mkdtemp(join(os.tmpdir(), 'alook-route-bench-attr-partial-ok-'))
-  try {
+  await withTempDir('alook-route-bench-attr-partial-ok-', async (partialAttrDir) => {
     await assert.rejects(
-      () => runRouteBench(
-        {
-          baseUrl: 'https://staging.alook.ai',
-          scale: 'small',
-          routes: 'text,forum',
-          coldSamples: 1,
-          warmSamples: 1,
-          sessionSeed: seed,
-          authSecret,
-          outDir: partialAttrDir,
-        },
-        {
-          verifySession: async () => {},
-          verifyFixture: async () => ({ serverCount: 15 }),
-          executeBrowserProbe: async ({ onSample, onState }) => {
-            onSample?.(richSamples[0])
-            onState?.({
-              browserVersion: 'test-chromium',
-              pageErrors: 0,
-              phase: 'cpu-profile',
-              routeType: 'text',
-              mode: 'diagnostic',
-              sampleIndex: 0,
-              targetId: 'lt_scale_ch_t_0001_0002',
-              cpuProfiles: {
-                text: {
-                  targetId: 'lt_scale_ch_t_0001_0002',
-                  ok: true,
-                  switchMs: 120,
-                  sampleCount: 20,
-                  totalProfileMs: 120,
-                  activeCpuMs: 90,
-                  idleMs: 30,
-                  hotFunctions: [
-                    {
-                      functionName: 'reconcileMessageList',
-                      url: '/_next/static/chunks/messages.js',
-                      lineNumber: 88,
-                      hitCount: 12,
-                      selfMs: 36,
-                      totalMs: 60,
-                      selfPct: 40,
-                    },
-                  ],
-                },
+      () => runMockRouteBench(
+        { routes: 'text,forum', sessionSeed: seed, authSecret, outDir: partialAttrDir },
+        async ({ onSample, onState }) => {
+          onSample?.(richSamples[0])
+          onState?.({
+            browserVersion: 'test-chromium',
+            pageErrors: 0,
+            phase: 'cpu-profile',
+            routeType: 'text',
+            mode: 'diagnostic',
+            sampleIndex: 0,
+            targetId: 'lt_scale_ch_t_0001_0002',
+            cpuProfiles: {
+              text: {
+                targetId: 'lt_scale_ch_t_0001_0002',
+                ok: true,
+                switchMs: 120,
+                sampleCount: 20,
+                totalProfileMs: 120,
+                activeCpuMs: 90,
+                idleMs: 30,
+                hotFunctions: [
+                  {
+                    functionName: 'reconcileMessageList',
+                    url: '/_next/static/chunks/messages.js',
+                    lineNumber: 88,
+                    hitCount: 12,
+                    selfMs: 36,
+                    totalMs: 60,
+                    selfPct: 40,
+                  },
+                ],
               },
-            })
-            onState?.({ phase: 'route-sample', routeType: 'forum', mode: 'cold', sampleIndex: 0, targetId: 'lt_scale_ch_f_0001_0001' })
-            throw new Error('Forum route timed out during cold sample 0')
-          },
+            },
+          })
+          onState?.({ phase: 'route-sample', routeType: 'forum', mode: 'cold', sampleIndex: 0, targetId: 'lt_scale_ch_f_0001_0001' })
+          throw new Error('Forum route timed out during cold sample 0')
         },
       ),
       /Forum route timed out/i,
@@ -2143,7 +2048,5 @@ test('summary.md renders full attribution tables, preserves backward-compatible 
     assert.equal(partialReport.attribution.loaf.byRouteAndMode.text.warm.entryCount, 1)
     assert.match(partialSummaryRaw, /Status: FAILED/)
     assert.match(partialSummaryRaw, /reconcileMessageList/)
-  } finally {
-    await rm(partialAttrDir, { recursive: true, force: true })
-  }
+  })
 })

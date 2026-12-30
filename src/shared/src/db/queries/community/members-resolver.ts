@@ -355,33 +355,11 @@ export async function resolveScopeMembers(
   const queryText = opts?.q?.trim();
 
   if (!isPrivate) {
+    const conditions = [eq(communityServerMember.serverId, serverId), isNull(user.deletedAt)];
     if (queryText) {
       const pattern = `${escapeLikePattern(queryText)}%`;
-      const conditions = [
-        eq(communityServerMember.serverId, serverId),
-        isNull(user.deletedAt),
-        sql`${user.name} LIKE ${pattern} ESCAPE '\\'`,
-      ];
-      if (opts?.cursor) {
-        conditions.push(gt(communityServerMember.userId, opts.cursor));
-      }
-      const searchQuery = db
-        .select({ userId: communityServerMember.userId, role: communityServerMember.role })
-        .from(communityServerMember)
-        .innerJoin(user, eq(user.id, communityServerMember.userId))
-        .where(and(...conditions))
-        .orderBy(asc(communityServerMember.userId));
-      const rows = opts?.limit !== undefined ? await searchQuery.limit(opts.limit) : await searchQuery;
-      return rows.map((r) => {
-        const role = (r.role as CommunityRole) ?? "member";
-        return {
-          userId: r.userId,
-          role,
-          source: canManageServer(role) ? "admin" : "inherited",
-        };
-      });
+      conditions.push(sql`${user.name} LIKE ${pattern} ESCAPE '\\'`);
     }
-    const conditions = [eq(communityServerMember.serverId, serverId), isNull(user.deletedAt)];
     if (opts?.cursor) {
       conditions.push(gt(communityServerMember.userId, opts.cursor));
     }

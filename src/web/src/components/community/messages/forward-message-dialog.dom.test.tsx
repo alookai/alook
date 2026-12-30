@@ -78,83 +78,94 @@ const DMS: ForwardTarget[] = [
   },
 ]
 
+const ACME_CHANNEL_BASE = {
+  serverId: "srv-acme",
+  serverName: "Acme HQ",
+  serverInitial: "A",
+  categoryId: "cat-public",
+  categoryName: "Public",
+  categoryPosition: 0,
+  canWrite: true,
+}
+
 const CHANNELS_BY_SERVER: Record<string, ForwardTarget[]> = {
   "srv-acme": [
     {
+      ...ACME_CHANNEL_BASE,
       id: "ch-general",
       kind: "channel",
       label: "general",
       subtitle: "Acme HQ",
       href: "/c/channels/srv-acme/ch-general",
-      serverId: "srv-acme",
-      serverName: "Acme HQ",
-      serverInitial: "A",
-      categoryId: "cat-public",
-      categoryName: "Public",
-      categoryPosition: 0,
       position: 0,
-      canWrite: true,
       activityAt: "2026-12-09T11:00:00.000Z",
       visitedRank: 1,
     },
     {
+      ...ACME_CHANNEL_BASE,
       id: "ch-readonly",
       kind: "channel",
       label: "announcements",
       subtitle: "Acme HQ",
       href: "/c/channels/srv-acme/ch-readonly",
-      serverId: "srv-acme",
-      serverName: "Acme HQ",
-      serverInitial: "A",
-      categoryId: "cat-public",
-      categoryName: "Public",
-      categoryPosition: 0,
       position: 1,
       canWrite: false,
       readOnlyReason: "Read-only",
       activityAt: "2026-12-09T09:00:00.000Z",
     },
     {
+      ...ACME_CHANNEL_BASE,
       id: "th-pinned-side",
       kind: "thread",
       label: "Release checklist",
       subtitle: "Acme HQ · /general",
       href: "/c/channels/srv-acme/th-pinned-side",
-      serverId: "srv-acme",
-      serverName: "Acme HQ",
-      serverInitial: "A",
-      categoryId: "cat-public",
-      categoryName: "Public",
-      categoryPosition: 0,
       position: 0,
       pinnedAt: "2026-12-09T11:30:00.000Z",
       parentChannelId: "ch-general",
       parentChannelName: "general",
       parentChannelType: "text",
-      canWrite: true,
       activityAt: "2026-12-09T11:30:00.000Z",
     },
     {
+      ...ACME_CHANNEL_BASE,
       id: "th-forum-issue",
       kind: "thread",
       label: "Forward picker parity",
       subtitle: "Acme HQ · /issues",
       href: "/c/channels/srv-acme/th-forum-issue",
-      serverId: "srv-acme",
-      serverName: "Acme HQ",
-      serverInitial: "A",
-      categoryId: "cat-public",
-      categoryName: "Public",
-      categoryPosition: 0,
       position: 2,
       pinnedAt: "2026-12-09T11:45:00.000Z",
       parentChannelId: "ch-issues",
       parentChannelName: "issues",
       parentChannelType: "forum",
-      canWrite: true,
       activityAt: "2026-12-09T11:45:00.000Z",
     },
   ],
+}
+
+type DialogProps = React.ComponentProps<typeof ForwardMessageDialog>
+type DialogOverrides = Omit<Partial<DialogProps>, "previewData"> & {
+  previewData?: Partial<NonNullable<DialogProps["previewData"]>>
+}
+function makeDialogElement(overrides: DialogOverrides = {}) {
+  const { previewData, ...rest } = overrides
+  return (
+    <ForwardMessageDialog
+      open
+      onOpenChange={vi.fn()}
+      sourceChannelId="ch-source"
+      messages={MESSAGES}
+      previewData={{
+        quickPickTargets: [DMS[0]!],
+        dmTargets: DMS,
+        servers: SERVERS,
+        channelsByServer: CHANNELS_BY_SERVER,
+        ...previewData,
+      }}
+      {...rest}
+    />
+  )
 }
 
 describe("ForwardMessageDialog", () => {
@@ -166,22 +177,11 @@ describe("ForwardMessageDialog", () => {
   it("lets users browse quick picks, switch server rail to channels, respect read-only state, and forward", async () => {
     const onOpenChange = vi.fn()
     const onForwarded = vi.fn()
-
-    const view = render(
-      <ForwardMessageDialog
-        open
-        onOpenChange={onOpenChange}
-        sourceChannelId="ch-source"
-        messages={MESSAGES}
-        onForwarded={onForwarded}
-        previewData={{
-          quickPickTargets: [DMS[0]!, CHANNELS_BY_SERVER["srv-acme"]![0]!],
-          dmTargets: DMS,
-          servers: SERVERS,
-          channelsByServer: CHANNELS_BY_SERVER,
-        }}
-      />,
-    )
+    const view = render(makeDialogElement({
+      onOpenChange,
+      onForwarded,
+      previewData: { quickPickTargets: [DMS[0]!, CHANNELS_BY_SERVER["srv-acme"]![0]!] },
+    }))
 
     expect(view.getByTestId(tid.forwardDialog)).toBeTruthy()
     expect(view.getByTestId(tid.forwardDialog)).toHaveClass(
@@ -214,20 +214,7 @@ describe("ForwardMessageDialog", () => {
   })
 
   it("filters targets across DMs and channels via search input", () => {
-    const view = render(
-      <ForwardMessageDialog
-        open
-        onOpenChange={vi.fn()}
-        sourceChannelId="ch-source"
-        messages={MESSAGES}
-        previewData={{
-          quickPickTargets: [DMS[0]!],
-          dmTargets: DMS,
-          servers: SERVERS,
-          channelsByServer: CHANNELS_BY_SERVER,
-        }}
-      />,
-    )
+    const view = render(makeDialogElement())
 
     fireEvent.change(view.getByTestId(tid.forwardSearchInput), { target: { value: "general" } })
     expect(view.getByTestId("forward-target-ch-general")).toBeTruthy()
@@ -236,43 +223,23 @@ describe("ForwardMessageDialog", () => {
 
   it("shows only a compact selected message count in the header instead of full message text", () => {
     const longBody = "A very long selected message body that should never bloat the forward dialog header."
-    const view = render(
-      <ForwardMessageDialog
-        open
-        onOpenChange={vi.fn()}
-        sourceChannelId="ch-source"
-        messages={[{ ...MESSAGES[0]!, content: longBody }]}
-        previewData={{
-          quickPickTargets: [],
-          dmTargets: DMS,
-          servers: SERVERS,
-          channelsByServer: CHANNELS_BY_SERVER,
-        }}
-      />,
-    )
+    const view = render(makeDialogElement({
+      messages: [{ ...MESSAGES[0]!, content: longBody }],
+      previewData: { quickPickTargets: [] },
+    }))
 
     expect(view.getByText("Forward message")).toBeTruthy()
     expect(view.getByText("1 message selected")).toBeTruthy()
     expect(view.queryByText(longBody, { exact: false })).toBeNull()
 
-    view.rerender(
-      <ForwardMessageDialog
-        open
-        onOpenChange={vi.fn()}
-        sourceChannelId="ch-source"
-        messages={[
-          { ...MESSAGES[0]!, id: "m-1", content: longBody },
-          { ...MESSAGES[0]!, id: "m-2", content: "Second selected message" },
-          { ...MESSAGES[0]!, id: "m-3", content: "Third selected message" },
-        ]}
-        previewData={{
-          quickPickTargets: [],
-          dmTargets: DMS,
-          servers: SERVERS,
-          channelsByServer: CHANNELS_BY_SERVER,
-        }}
-      />,
-    )
+    view.rerender(makeDialogElement({
+      messages: [
+        { ...MESSAGES[0]!, id: "m-1", content: longBody },
+        { ...MESSAGES[0]!, id: "m-2", content: "Second selected message" },
+        { ...MESSAGES[0]!, id: "m-3", content: "Third selected message" },
+      ],
+      previewData: { quickPickTargets: [] },
+    }))
 
     expect(view.getByText("Forward messages")).toBeTruthy()
     expect(view.getByText("3 messages selected")).toBeTruthy()
@@ -317,20 +284,12 @@ describe("ForwardMessageDialog", () => {
       activityAt: "2026-12-09T11:05:00.000Z",
     }
 
-    const view = render(
-      <ForwardMessageDialog
-        open
-        onOpenChange={vi.fn()}
-        sourceChannelId="ch-source"
-        messages={MESSAGES}
-        previewData={{
-          quickPickTargets: [DMS[0]!, groupDm, privateChannel, fallbackChannel],
-          dmTargets: [DMS[0]!, groupDm, DMS[1]!],
-          servers: SERVERS,
-          channelsByServer: CHANNELS_BY_SERVER,
-        }}
-      />,
-    )
+    const view = render(makeDialogElement({
+      previewData: {
+        quickPickTargets: [DMS[0]!, groupDm, privateChannel, fallbackChannel],
+        dmTargets: [DMS[0]!, groupDm, DMS[1]!],
+      },
+    }))
 
     const dialog = view.getByTestId(tid.forwardDialog)
     expect(dialog.querySelector('[data-slot="separator"]')).toBeNull()
@@ -391,21 +350,7 @@ describe("ForwardMessageDialog", () => {
 
   it("renders nested sidebar threads under text and forum parents, keeps forum parents non-selectable, and omits pinned DM separators", async () => {
     const onForwarded = vi.fn()
-    const view = render(
-      <ForwardMessageDialog
-        open
-        onOpenChange={vi.fn()}
-        sourceChannelId="ch-source"
-        messages={MESSAGES}
-        onForwarded={onForwarded}
-        previewData={{
-          quickPickTargets: [DMS[0]!],
-          dmTargets: DMS,
-          servers: SERVERS,
-          channelsByServer: CHANNELS_BY_SERVER,
-        }}
-      />,
-    )
+    const view = render(makeDialogElement({ onForwarded }))
 
     // Pinned and regular DMs render continuously with no divider separator inside the DM list
     const targetList = view.baseElement.querySelector('[data-slot="forward-target-list"]')!
@@ -433,21 +378,7 @@ describe("ForwardMessageDialog", () => {
 
   it("ignores Enter in remark input during IME composition (keyCode 229) and submits on clean Enter", async () => {
     const onForwarded = vi.fn()
-    const view = render(
-      <ForwardMessageDialog
-        open
-        onOpenChange={vi.fn()}
-        sourceChannelId="ch-source"
-        messages={MESSAGES}
-        onForwarded={onForwarded}
-        previewData={{
-          quickPickTargets: [DMS[0]!],
-          dmTargets: DMS,
-          servers: SERVERS,
-          channelsByServer: CHANNELS_BY_SERVER,
-        }}
-      />,
-    )
+    const view = render(makeDialogElement({ onForwarded }))
 
     fireEvent.click(view.getByTestId("forward-target-dm-claire"))
     const remark = view.getByTestId(tid.forwardNoteInput)

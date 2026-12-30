@@ -49,6 +49,67 @@ function makeNativeCapabilities(overrides: Record<string, unknown> = {}) {
   }
 }
 
+function makeTransferCapsOverride(
+  overrides: Partial<Parameters<typeof setTransferCapabilitiesOverrideForTest>[0]> = {},
+) {
+  return {
+    copyText: true,
+    copyImage: true,
+    saveImageToPhotos: true,
+    saveVideoToPhotos: true,
+    saveToFiles: true,
+    shareText: true,
+    shareFile: true,
+    maxFileBytes: 100 * 1024 * 1024,
+    maxCopyImageBytes: 10 * 1024 * 1024,
+    nativeMobileTransfer: true,
+    ...overrides,
+  }
+}
+
+function makePngBlob(type = "image/png", bytes: readonly number[] = [0x89, 0x50, 0x4e, 0x47, 1, 2]) {
+  return new Blob([new Uint8Array(bytes)], { type })
+}
+
+function makeFileSaveInvoke(handlers: {
+  capabilities?: () => unknown
+  onBegin?: (payload: { attemptId: string; mime: string }) => void
+  onCommit?: (payload: { attemptId: string; bytes: number }) => unknown
+  onCommitAction?: (payload: { attemptId: string; bytes: number; action: string }) => unknown
+  onShareText?: (args?: Record<string, unknown>) => unknown
+  allowCancel?: boolean
+}) {
+  return vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+    if (cmd === "mobile_transfer_capabilities") {
+      return handlers.capabilities ? handlers.capabilities() : makeNativeCapabilities()
+    }
+    if (cmd === "file_save_begin") {
+      const payload = args!.payload as { attemptId: string; mime: string }
+      handlers.onBegin?.(payload)
+      return { attemptId: payload.attemptId }
+    }
+    if (cmd === "file_save_write_chunk") {
+      const p = args!.payload as { attemptId: string; sequence: number; offset: number; data: string }
+      return {
+        attemptId: p.attemptId,
+        sequence: p.sequence + 1,
+        bytes: p.offset + Buffer.from(p.data, "base64").byteLength,
+      }
+    }
+    if (cmd === "file_save_commit" && handlers.onCommit) {
+      return handlers.onCommit(args!.payload as { attemptId: string; bytes: number })
+    }
+    if (cmd === "file_save_commit_action" && handlers.onCommitAction) {
+      return handlers.onCommitAction(args!.payload as { attemptId: string; bytes: number; action: string })
+    }
+    if (cmd === "mobile_share_out_text" && handlers.onShareText) {
+      return handlers.onShareText(args)
+    }
+    if (cmd === "file_save_cancel" && handlers.allowCancel) return undefined
+    throw new Error(`unexpected ${cmd}`)
+  })
+}
+
 afterEach(() => {
   resetTransferCapabilitiesForTest()
   Reflect.deleteProperty(window, "__TAURI__")
@@ -214,24 +275,12 @@ describe("unified outbound transfer actions", () => {
   it("streams saveToPhotos via file_save_commit_action on new mobile binaries and maps destinations", async () => {
     vi.stubGlobal("Blob", NodeBlob)
     let attemptId = ""
-    const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
-      if (cmd === "mobile_transfer_capabilities") return makeNativeCapabilities()
-      if (cmd === "file_save_begin") {
-        const payload = args!.payload as { attemptId: string; mime: string }
+    const invoke = makeFileSaveInvoke({
+      onBegin: (payload) => {
         attemptId = payload.attemptId
         expect(payload.mime).toBe("video/mp4")
-        return { attemptId }
-      }
-      if (cmd === "file_save_write_chunk") {
-        const payload = args!.payload as { attemptId: string; sequence: number; offset: number; data: string }
-        return {
-          attemptId: payload.attemptId,
-          sequence: payload.sequence + 1,
-          bytes: payload.offset + Buffer.from(payload.data, "base64").byteLength,
-        }
-      }
-      if (cmd === "file_save_commit_action") {
-        const payload = args!.payload as { attemptId: string; bytes: number; action: string }
+      },
+      onCommitAction: (payload) => {
         expect(payload.action).toBe("save_to_photos")
         return {
           attemptId: payload.attemptId,
@@ -242,8 +291,7 @@ describe("unified outbound transfer actions", () => {
           sha256: "a".repeat(64),
           destination: "movies",
         }
-      }
-      throw new Error(`unexpected ${cmd}`)
+      },
     })
     installTauri(invoke, "Android")
 
@@ -264,24 +312,11 @@ describe("unified outbound transfer actions", () => {
   it("keeps legacy file_save_commit payload untouched on v0.1.101/v0.1.127 binaries", async () => {
     vi.stubGlobal("Blob", NodeBlob)
     const commitPayloads: Record<string, unknown>[] = []
-    const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
-      if (cmd === "mobile_transfer_capabilities") {
+    const invoke = makeFileSaveInvoke({
+      capabilities: () => {
         throw new Error("Command mobile_transfer_capabilities not found")
-      }
-      if (cmd === "file_save_begin") {
-        const payload = args!.payload as { attemptId: string }
-        return { attemptId: payload.attemptId }
-      }
-      if (cmd === "file_save_write_chunk") {
-        const payload = args!.payload as { attemptId: string; sequence: number; offset: number; data: string }
-        return {
-          attemptId: payload.attemptId,
-          sequence: payload.sequence + 1,
-          bytes: payload.offset + Buffer.from(payload.data, "base64").byteLength,
-        }
-      }
-      if (cmd === "file_save_commit") {
-        const payload = args!.payload as { attemptId: string; bytes: number }
+      },
+      onCommit: (payload) => {
         commitPayloads.push(payload)
         return {
           attemptId: payload.attemptId,
@@ -292,8 +327,7 @@ describe("unified outbound transfer actions", () => {
           sha256: "b".repeat(64),
           destination: "files",
         }
-      }
-      throw new Error(`unexpected ${cmd}`)
+      },
     })
     installTauri(invoke, "iPhone")
 
@@ -309,15 +343,13 @@ describe("unified outbound transfer actions", () => {
   })
 
   it("routes shareOutText to mobile_share_out_text on new mobile binaries", async () => {
-    const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
-      if (cmd === "mobile_transfer_capabilities") return makeNativeCapabilities()
-      if (cmd === "mobile_share_out_text") {
+    const invoke = makeFileSaveInvoke({
+      onShareText: (args) => {
         expect(args).toEqual({
           payload: { title: "Alook", text: "Hello", url: "https://alook.ai/download" },
         })
         return { status: "started", destination: "share" }
-      }
-      throw new Error(`unexpected ${cmd}`)
+      },
     })
     installTauri(invoke, "iPhone")
 
@@ -327,22 +359,8 @@ describe("unified outbound transfer actions", () => {
 
   it("routes shareOutMedia to file_save_commit_action(share_out) on new mobile binaries", async () => {
     vi.stubGlobal("Blob", NodeBlob)
-    const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
-      if (cmd === "mobile_transfer_capabilities") return makeNativeCapabilities()
-      if (cmd === "file_save_begin") {
-        const payload = args!.payload as { attemptId: string }
-        return { attemptId: payload.attemptId }
-      }
-      if (cmd === "file_save_write_chunk") {
-        const payload = args!.payload as { attemptId: string; sequence: number; offset: number; data: string }
-        return {
-          attemptId: payload.attemptId,
-          sequence: payload.sequence + 1,
-          bytes: payload.offset + Buffer.from(payload.data, "base64").byteLength,
-        }
-      }
-      if (cmd === "file_save_commit_action") {
-        const payload = args!.payload as { attemptId: string; bytes: number; action: string }
+    const invoke = makeFileSaveInvoke({
+      onCommitAction: (payload) => {
         expect(payload.action).toBe("share_out")
         return {
           attemptId: payload.attemptId,
@@ -353,8 +371,7 @@ describe("unified outbound transfer actions", () => {
           sha256: "c".repeat(64),
           destination: "share",
         }
-      }
-      throw new Error(`unexpected ${cmd}`)
+      },
     })
     installTauri(invoke, "iPhone")
 
@@ -438,18 +455,10 @@ describe("unified outbound transfer actions", () => {
     const failingInvoke = vi.fn().mockRejectedValue(new Error("boom"))
     installTauri(failingInvoke, "iPhone")
 
-    const copyErr = await copyImage({
-      kind: "blob",
-      blob: new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2])], { type: "image/png" }),
-      name: "shot.png",
-    })
+    const copyErr = await copyImage({ kind: "blob", blob: makePngBlob(), name: "shot.png" })
     expect(copyErr).toMatchObject({ status: "error", message: "Couldn’t copy" })
 
-    const saveErr = await saveToPhotos({
-      kind: "blob",
-      blob: new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2])], { type: "image/png" }),
-      name: "shot.png",
-    })
+    const saveErr = await saveToPhotos({ kind: "blob", blob: makePngBlob(), name: "shot.png" })
     expect(saveErr).toMatchObject({ status: "error", message: "Couldn’t save" })
 
     resetTransferCapabilitiesForTest()
@@ -464,22 +473,9 @@ describe("unified outbound transfer actions", () => {
 
   it("maps permission_denied and unsupported_media errors from file_save_commit_action cleanly", async () => {
     vi.stubGlobal("Blob", NodeBlob)
-    const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
-      if (cmd === "file_save_begin") {
-        const payload = args!.payload as { attemptId: string }
-        return { attemptId: payload.attemptId }
-      }
-      if (cmd === "file_save_write_chunk") {
-        const payload = args!.payload as { attemptId: string; sequence: number; offset: number; data: string }
-        return {
-          attemptId: payload.attemptId,
-          sequence: payload.sequence + 1,
-          bytes: payload.offset + Buffer.from(payload.data, "base64").byteLength,
-        }
-      }
-      if (cmd === "file_save_commit_action") throw "permission_denied"
-      if (cmd === "file_save_cancel") return undefined
-      throw new Error(`unexpected ${cmd}`)
+    const invoke = makeFileSaveInvoke({
+      onCommitAction: () => { throw "permission_denied" },
+      allowCancel: true,
     })
     installTauri(invoke, "iPhone")
 
@@ -722,21 +718,8 @@ describe("unified outbound transfer actions", () => {
 
     // Native mobile URL paths for saveToPhotos, saveToFiles, and cancelled/error mapping
     resetTransferCapabilitiesForTest()
-    const nativeInvoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
-      if (cmd === "mobile_transfer_capabilities") return makeNativeCapabilities()
-      if (cmd === "file_save_begin") {
-        return { attemptId: (args!.payload as { attemptId: string }).attemptId }
-      }
-      if (cmd === "file_save_write_chunk") {
-        const p = args!.payload as { attemptId: string; sequence: number; offset: number; data: string }
-        return {
-          attemptId: p.attemptId,
-          sequence: p.sequence + 1,
-          bytes: p.offset + Buffer.from(p.data, "base64").byteLength,
-        }
-      }
-      if (cmd === "file_save_commit_action") {
-        const p = args!.payload as { attemptId: string; bytes: number; action: string }
+    const nativeInvoke = makeFileSaveInvoke({
+      onCommitAction: (p) => {
         if (p.action === "save_to_photos") return { attemptId: p.attemptId, status: "cancelled" }
         return {
           attemptId: p.attemptId,
@@ -747,9 +730,8 @@ describe("unified outbound transfer actions", () => {
           sha256: "e".repeat(64),
           destination: "files",
         }
-      }
-      if (cmd === "file_save_cancel") return undefined
-      throw new Error(`unexpected ${cmd}`)
+      },
+      allowCancel: true,
     })
     installTauri(nativeInvoke, "iPhone")
     vi.stubGlobal("fetch", vi.fn(async () => new Response("bytes", {
@@ -803,37 +785,21 @@ describe("unified outbound transfer actions", () => {
     // Native mobile shareOutText cancelled / busy + shareOutMedia URL
     resetTransferCapabilitiesForTest()
     let mode = "cancelled"
-    const nativeInvoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
-      if (cmd === "mobile_transfer_capabilities") return makeNativeCapabilities()
-      if (cmd === "mobile_share_out_text") {
+    const nativeInvoke = makeFileSaveInvoke({
+      onShareText: () => {
         if (mode === "cancelled") return { status: "cancelled" }
         if (mode === "thrown-cancelled") throw "cancelled"
         throw "busy"
-      }
-      if (cmd === "file_save_begin") {
-        return { attemptId: (args!.payload as { attemptId: string }).attemptId }
-      }
-      if (cmd === "file_save_write_chunk") {
-        const p = args!.payload as { attemptId: string; sequence: number; offset: number; data: string }
-        return {
-          attemptId: p.attemptId,
-          sequence: p.sequence + 1,
-          bytes: p.offset + Buffer.from(p.data, "base64").byteLength,
-        }
-      }
-      if (cmd === "file_save_commit_action") {
-        const p = args!.payload as { attemptId: string; bytes: number }
-        return {
-          attemptId: p.attemptId,
-          status: "started",
-          name: "pic.png",
-          mime: "image/png",
-          bytes: p.bytes,
-          sha256: "f".repeat(64),
-          destination: "share",
-        }
-      }
-      throw new Error(`unexpected ${cmd}`)
+      },
+      onCommitAction: (p) => ({
+        attemptId: p.attemptId,
+        status: "started",
+        name: "pic.png",
+        mime: "image/png",
+        bytes: p.bytes,
+        sha256: "f".repeat(64),
+        destination: "share",
+      }),
     })
     installTauri(nativeInvoke, "iPhone")
     expect(await shareOutText({ text: "x" })).toEqual({ status: "cancelled" })
@@ -969,21 +935,8 @@ describe("unified outbound transfer actions", () => {
     // 2. Native mobile saveToPhotos error via mapFileSaveResult + file-download save_to_files + URL contentType fallback
     resetTransferCapabilitiesForTest()
     let failPhotos = true
-    const nativeInvoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
-      if (cmd === "mobile_transfer_capabilities") return makeNativeCapabilities()
-      if (cmd === "file_save_begin") {
-        return { attemptId: (args!.payload as { attemptId: string }).attemptId }
-      }
-      if (cmd === "file_save_write_chunk") {
-        const p = args!.payload as { attemptId: string; sequence: number; offset: number; data: string }
-        return {
-          attemptId: p.attemptId,
-          sequence: p.sequence + 1,
-          bytes: p.offset + Buffer.from(p.data, "base64").byteLength,
-        }
-      }
-      if (cmd === "file_save_commit_action") {
-        const p = args!.payload as { attemptId: string; bytes: number; action: string }
+    const nativeInvoke = makeFileSaveInvoke({
+      onCommitAction: (p) => {
         if (p.action === "save_to_photos" && failPhotos) throw "permission_denied"
         return {
           attemptId: p.attemptId,
@@ -994,9 +947,8 @@ describe("unified outbound transfer actions", () => {
           sha256: "a".repeat(64),
           destination: p.action === "save_to_photos" ? "photos" : "files",
         }
-      }
-      if (cmd === "file_save_cancel") return undefined
-      throw new Error(`unexpected ${cmd}`)
+      },
+      allowCancel: true,
     })
     installTauri(nativeInvoke, "iPhone")
     expect(await saveToPhotos({ kind: "blob", blob: pngBlob, name: "photo.png" }))
@@ -1066,18 +1018,7 @@ describe("unified outbound transfer actions", () => {
     // 4. MessageImageAttachment hides redundant Save file when Save photo is available, and shows
     //    Save file with error toast when Save photo is unavailable
     vi.useRealTimers()
-    setTransferCapabilitiesOverrideForTest({
-      copyText: true,
-      copyImage: true,
-      saveImageToPhotos: true,
-      saveVideoToPhotos: true,
-      saveToFiles: true,
-      shareText: true,
-      shareFile: true,
-      maxFileBytes: 100 * 1024 * 1024,
-      maxCopyImageBytes: 10 * 1024 * 1024,
-      nativeMobileTransfer: true,
-    })
+    setTransferCapabilitiesOverrideForTest(makeTransferCapsOverride())
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")))
     const imgView = render(React.createElement(MessageImageAttachment, {
       attachment: { kind: "image", id: "img-1", name: "shot.png", url: "/shot.png", width: 200, height: 150 },
@@ -1091,18 +1032,9 @@ describe("unified outbound transfer actions", () => {
     fireEvent.click(copyItem)
     imgView.unmount()
 
-    setTransferCapabilitiesOverrideForTest({
-      copyText: true,
-      copyImage: true,
-      saveImageToPhotos: false,
-      saveVideoToPhotos: false,
-      saveToFiles: true,
-      shareText: true,
-      shareFile: true,
-      maxFileBytes: 100 * 1024 * 1024,
-      maxCopyImageBytes: 10 * 1024 * 1024,
-      nativeMobileTransfer: true,
-    })
+    setTransferCapabilitiesOverrideForTest(
+      makeTransferCapsOverride({ saveImageToPhotos: false, saveVideoToPhotos: false }),
+    )
     const fallbackView = render(React.createElement(MessageImageAttachment, {
       attachment: { kind: "image", id: "img-2", name: "shot.png", url: "/shot.png", width: 200, height: 150 },
       testId: "ctx-photo-fallback",

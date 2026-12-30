@@ -958,18 +958,70 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
           },
         };
       };
+      const makeFilterPii = (
+        onFilter: (text: string) => void | Promise<void>,
+      ): PiiProxy => ({
+        filterWithResult: async (_s: string, text: string) => {
+          await onFilter(text);
+          return { text, blocked: false, triggeredFilters: [] };
+        },
+        local: () => [],
+      }) as unknown as PiiProxy;
+      const makePullUploadRpc = (
+        env: ReturnType<typeof makeBlobEnv>,
+        pullBytes: Buffer,
+        onUploaded?: () => void,
+      ): RemoteTunnelClient["sendTunnelRpc"] => async (_m, _r, inner) => {
+        const t = (inner as { transfer: Parameters<typeof sealAndUploadBlob>[1] }).transfer;
+        await sealAndUploadBlob("http://blob.local", t, pullBytes, env.fetchBlob);
+        onUploaded?.();
+        return {
+          status: 200,
+          body: { success: { path: "/remote/in.bin", bytes: pullBytes.byteLength, sha256: sha256Hex(pullBytes) } },
+        };
+      };
+      const makeShotUploadRpc = (
+        env: ReturnType<typeof makeBlobEnv>,
+        pngBytes: Buffer,
+      ): RemoteTunnelClient["sendTunnelRpc"] => async (_m, _r, inner) => {
+        const st = (inner as { screenshotTransfer: Parameters<typeof sealAndUploadBlob>[1] }).screenshotTransfer;
+        await sealAndUploadBlob("http://blob.local", st, pngBytes, env.fetchBlob);
+        return {
+          status: 200,
+          body: {
+            success: {
+              result: {
+                screenshot: {
+                  format: "png",
+                  transferBlob: { transferId: st.transferId, bytes: pngBytes.byteLength, sha256: sha256Hex(pngBytes) },
+                },
+              },
+            },
+          },
+        };
+      };
+      const PUSH_BODY = { op: "push", params: { path: "/remote/out.bin", fromPath: srcFile } };
+      const CAPTURE_BODY = { op: "run", params: { code: "return await c.captureDisplay();" } };
+      const pullBody = (name: string) => ({
+        op: "pull",
+        params: { path: "/remote/in.bin", saveTo: path.join(workDir, name) },
+      });
 
-      // 1. push fenced during requestTransferTicket -> 403, 0 R2 uploads, 0 RPCs.
-      {
+      // 1, 3, 5: push/pull/screenshot-ticket run fenced during requestTransferTicket -> 403, 0 RPCs.
+      for (const [n, body, checkBlobs] of [
+        [1, PUSH_BODY, true],
+        [3, pullBody("never1.bin"), false],
+        [5, CAPTURE_BODY, false],
+      ] as const) {
         const env = makeBlobEnv();
         let alive = true;
         const rpcSpy = vi.fn();
         const res = await runRoute({
-          body: { op: "push", params: { path: "/remote/out.bin", fromPath: srcFile } },
+          body,
           remoteTunnel: {
             requestTransferTicket: async () => {
               alive = false;
-              return ticket(1);
+              return ticket(n);
             },
             sendTunnelRpc: rpcSpy,
           },
@@ -977,8 +1029,10 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
           isAlive: () => alive,
         });
         expect(res.status).toBe(403);
-        expect(res.body).toMatchObject({ code: "bot_inactive" });
-        expect(env.blobs.size).toBe(0);
+        if (checkBlobs) {
+          expect(res.body).toMatchObject({ code: "bot_inactive" });
+          expect(env.blobs.size).toBe(0);
+        }
         expect(rpcSpy).not.toHaveBeenCalled();
       }
 
@@ -993,38 +1047,14 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
           return r;
         }) as typeof fetch;
         const res = await runRoute({
-          body: { op: "push", params: { path: "/remote/out.bin", fromPath: srcFile } },
-          remoteTunnel: {
-            requestTransferTicket: async () => ticket(2),
-            sendTunnelRpc: rpcSpy,
-          },
+          body: PUSH_BODY,
+          remoteTunnel: { requestTransferTicket: async () => ticket(2), sendTunnelRpc: rpcSpy },
           fetchBlob: gatedFetch,
           isAlive: () => alive,
         });
         expect(res.status).toBe(403);
         expect(env.deletes).toContain(tidOf(2));
         expect(env.blobs.size).toBe(0);
-        expect(rpcSpy).not.toHaveBeenCalled();
-      }
-
-      // 3. pull fenced during requestTransferTicket -> 403, 0 file_pull RPCs.
-      {
-        const env = makeBlobEnv();
-        let alive = true;
-        const rpcSpy = vi.fn();
-        const res = await runRoute({
-          body: { op: "pull", params: { path: "/remote/in.bin", saveTo: path.join(workDir, "never1.bin") } },
-          remoteTunnel: {
-            requestTransferTicket: async () => {
-              alive = false;
-              return ticket(3);
-            },
-            sendTunnelRpc: rpcSpy,
-          },
-          fetchBlob: env.fetchBlob,
-          isAlive: () => alive,
-        });
-        expect(res.status).toBe(403);
         expect(rpcSpy).not.toHaveBeenCalled();
       }
 
@@ -1050,23 +1080,10 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
           return r;
         }) as typeof fetch;
         const res = await runRoute({
-          body: { op: "pull", params: { path: "/remote/in.bin", saveTo: pullDest } },
+          body: pullBody("never-written.bin"),
           remoteTunnel: {
             requestTransferTicket: async () => ticket(4),
-            sendTunnelRpc: async (_m, _r, inner) => {
-              const t = (inner as { transfer: Parameters<typeof sealAndUploadBlob>[1] }).transfer;
-              await sealAndUploadBlob("http://blob.local", t, pullBytes, env.fetchBlob);
-              return {
-                status: 200,
-                body: {
-                  success: {
-                    path: "/remote/in.bin",
-                    bytes: pullBytes.byteLength,
-                    sha256: sha256Hex(pullBytes),
-                  },
-                },
-              };
-            },
+            sendTunnelRpc: makePullUploadRpc(env, pullBytes),
           },
           fetchBlob: gatedFetch,
           piiProxy: { filterWithResult: filterSpy, local: () => [] } as unknown as PiiProxy,
@@ -1081,27 +1098,6 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
         expect(onPiiError).not.toHaveBeenCalled();
       }
 
-      // 5. Screenshot-ticket run fenced during requestTransferTicket -> 403, 0 computer RPCs.
-      {
-        const env = makeBlobEnv();
-        let alive = true;
-        const rpcSpy = vi.fn();
-        const res = await runRoute({
-          body: { op: "run", params: { code: "return await c.captureDisplay();" } },
-          remoteTunnel: {
-            requestTransferTicket: async () => {
-              alive = false;
-              return ticket(5);
-            },
-            sendTunnelRpc: rpcSpy,
-          },
-          fetchBlob: env.fetchBlob,
-          isAlive: () => alive,
-        });
-        expect(res.status).toBe(403);
-        expect(rpcSpy).not.toHaveBeenCalled();
-      }
-
       // 6. Screenshot-ticket run fenced during downloadOverflow -> 403, R2 blob deleted, 0 PNG written.
       {
         const env = makeBlobEnv();
@@ -1113,30 +1109,10 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
           return r;
         }) as typeof fetch;
         const res = await runRoute({
-          body: { op: "run", params: { code: "return await c.captureDisplay();" } },
+          body: CAPTURE_BODY,
           remoteTunnel: {
             requestTransferTicket: async () => ticket(6),
-            sendTunnelRpc: async (_m, _r, inner) => {
-              const st = (inner as { screenshotTransfer: Parameters<typeof sealAndUploadBlob>[1] }).screenshotTransfer;
-              await sealAndUploadBlob("http://blob.local", st, pngBytes, env.fetchBlob);
-              return {
-                status: 200,
-                body: {
-                  success: {
-                    result: {
-                      screenshot: {
-                        format: "png",
-                        transferBlob: {
-                          transferId: st.transferId,
-                          bytes: pngBytes.byteLength,
-                          sha256: sha256Hex(pngBytes),
-                        },
-                      },
-                    },
-                  },
-                },
-              };
-            },
+            sendTunnelRpc: makeShotUploadRpc(env, pngBytes),
           },
           fetchBlob: gatedFetch,
           isAlive: () => alive,
@@ -1151,7 +1127,7 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
         let alive = true;
         const pullDest = path.join(workDir, "never-rpc.bin");
         const res = await runRoute({
-          body: { op: "pull", params: { path: "/remote/in.bin", saveTo: pullDest } },
+          body: pullBody("never-rpc.bin"),
           remoteTunnel: {
             requestTransferTicket: async () => ticket(7),
             sendTunnelRpc: async () => {
@@ -1172,7 +1148,7 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
         const env = makeBlobEnv();
         let alive = true;
         const res = await runRoute({
-          body: { op: "run", params: { code: "return await c.captureDisplay();" } },
+          body: CAPTURE_BODY,
           remoteTunnel: {
             requestTransferTicket: async () => ticket(8),
             sendTunnelRpc: async () => {
@@ -1193,7 +1169,7 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
         let alive = true;
         let scanCount = 0;
         const res = await runRoute({
-          body: { op: "run", params: { code: "return await c.captureDisplay();" } },
+          body: CAPTURE_BODY,
           remoteTunnel: {
             requestTransferTicket: async () => ticket(9),
             sendTunnelRpc: async () => ({
@@ -1202,14 +1178,10 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
             }),
           },
           fetchBlob: env.fetchBlob,
-          piiProxy: {
-            filterWithResult: async (_s: string, text: string) => {
-              scanCount += 1;
-              if (scanCount >= 2) alive = false;
-              return { text, blocked: false, triggeredFilters: [] };
-            },
-            local: () => [],
-          } as unknown as PiiProxy,
+          piiProxy: makeFilterPii(() => {
+            scanCount += 1;
+            if (scanCount >= 2) alive = false;
+          }),
           isAlive: () => alive,
         });
         expect(res.status).toBe(403);
@@ -1222,39 +1194,20 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
         let alive = true;
         let rpcDone = false;
         const pullDest = path.join(workDir, "never-catch.bin");
-        const pullBytes = Buffer.from("pulled-body", "utf8");
         const onPiiError = vi.fn();
         const res = await runRoute({
-          body: { op: "pull", params: { path: "/remote/in.bin", saveTo: pullDest } },
+          body: pullBody("never-catch.bin"),
           remoteTunnel: {
             requestTransferTicket: async () => ticket(10),
-            sendTunnelRpc: async (_m, _r, inner) => {
-              const t = (inner as { transfer: Parameters<typeof sealAndUploadBlob>[1] }).transfer;
-              await sealAndUploadBlob("http://blob.local", t, pullBytes, env.fetchBlob);
-              rpcDone = true;
-              return {
-                status: 200,
-                body: {
-                  success: {
-                    path: "/remote/in.bin",
-                    bytes: pullBytes.byteLength,
-                    sha256: sha256Hex(pullBytes),
-                  },
-                },
-              };
-            },
+            sendTunnelRpc: makePullUploadRpc(env, Buffer.from("pulled-body", "utf8"), () => { rpcDone = true; }),
           },
           fetchBlob: env.fetchBlob,
-          piiProxy: {
-            filterWithResult: async (_s: string, text: string) => {
-              if (rpcDone) {
-                alive = false;
-                throw new PiiError("PII_BLOCKED");
-              }
-              return { text, blocked: false, triggeredFilters: [] };
-            },
-            local: () => [],
-          } as unknown as PiiProxy,
+          piiProxy: makeFilterPii(() => {
+            if (rpcDone) {
+              alive = false;
+              throw new PiiError("PII_BLOCKED");
+            }
+          }),
           onPiiError,
           isAlive: () => alive,
         });
@@ -1270,22 +1223,15 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
         let alive = true;
         const onPiiError = vi.fn();
         const res = await runRoute({
-          body: { op: "push", params: { path: "/remote/out.bin", fromPath: srcFile } },
-          remoteTunnel: {
-            requestTransferTicket: vi.fn(),
-            sendTunnelRpc: vi.fn(),
-          },
+          body: PUSH_BODY,
+          remoteTunnel: { requestTransferTicket: vi.fn(), sendTunnelRpc: vi.fn() },
           fetchBlob: env.fetchBlob,
-          piiProxy: {
-            filterWithResult: async (_s: string, text: string) => {
-              if (text.includes("push-payload-bytes")) {
-                alive = false;
-                throw new PiiError("PII_BLOCKED");
-              }
-              return { text, blocked: false, triggeredFilters: [] };
-            },
-            local: () => [],
-          } as unknown as PiiProxy,
+          piiProxy: makeFilterPii((text) => {
+            if (text.includes("push-payload-bytes")) {
+              alive = false;
+              throw new PiiError("PII_BLOCKED");
+            }
+          }),
           onPiiError,
           isAlive: () => alive,
         });
@@ -1306,42 +1252,18 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
           return r;
         }) as typeof fetch;
         const res = await runRoute({
-          body: { op: "run", params: { code: "return await c.captureDisplay();" } },
+          body: CAPTURE_BODY,
           remoteTunnel: {
             requestTransferTicket: async () => ticket(12),
-            sendTunnelRpc: async (_m, _r, inner) => {
-              const st = (inner as { screenshotTransfer: Parameters<typeof sealAndUploadBlob>[1] }).screenshotTransfer;
-              await sealAndUploadBlob("http://blob.local", st, pngBytes, env.fetchBlob);
-              return {
-                status: 200,
-                body: {
-                  success: {
-                    result: {
-                      screenshot: {
-                        format: "png",
-                        transferBlob: {
-                          transferId: st.transferId,
-                          bytes: pngBytes.byteLength,
-                          sha256: sha256Hex(pngBytes),
-                        },
-                      },
-                    },
-                  },
-                },
-              };
-            },
+            sendTunnelRpc: makeShotUploadRpc(env, pngBytes),
           },
           fetchBlob: trackFetch,
-          piiProxy: {
-            filterWithResult: async (_s: string, text: string) => {
-              if (downloaded) {
-                alive = false;
-                throw new PiiError("PII_BLOCKED");
-              }
-              return { text, blocked: false, triggeredFilters: [] };
-            },
-            local: () => [],
-          } as unknown as PiiProxy,
+          piiProxy: makeFilterPii(() => {
+            if (downloaded) {
+              alive = false;
+              throw new PiiError("PII_BLOCKED");
+            }
+          }),
           onPiiError,
           isAlive: () => alive,
         });
@@ -1356,7 +1278,7 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
         let alive = true;
         let rpcReturned = false;
         const res = await runRoute({
-          body: { op: "pull", params: { path: "/remote/in.bin", saveTo: path.join(workDir, "err-pull.bin") } },
+          body: pullBody("err-pull.bin"),
           remoteTunnel: {
             requestTransferTicket: async () => ticket(13),
             sendTunnelRpc: async () => {
@@ -1365,13 +1287,9 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
             },
           },
           fetchBlob: env.fetchBlob,
-          piiProxy: {
-            filterWithResult: async (_s: string, text: string) => {
-              if (rpcReturned) alive = false;
-              return { text, blocked: false, triggeredFilters: [] };
-            },
-            local: () => [],
-          } as unknown as PiiProxy,
+          piiProxy: makeFilterPii(() => {
+            if (rpcReturned) alive = false;
+          }),
           isAlive: () => alive,
         });
         expect(res.status).toBe(403);
@@ -1387,38 +1305,19 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
         let rpcDone = false;
         let postCalls = 0;
         const pullDest = path.join(workDir, `never-pii-${idx}.bin`);
-        const pullBytes = Buffer.from("pulled-pii-body", "utf8");
         const res = await runRoute({
-          body: { op: "pull", params: { path: "/remote/in.bin", saveTo: pullDest } },
+          body: pullBody(`never-pii-${idx}.bin`),
           remoteTunnel: {
             requestTransferTicket: async () => ticket(idx),
-            sendTunnelRpc: async (_m, _r, inner) => {
-              const t = (inner as { transfer: Parameters<typeof sealAndUploadBlob>[1] }).transfer;
-              await sealAndUploadBlob("http://blob.local", t, pullBytes, env.fetchBlob);
-              rpcDone = true;
-              return {
-                status: 200,
-                body: {
-                  success: {
-                    path: "/remote/in.bin",
-                    bytes: pullBytes.byteLength,
-                    sha256: sha256Hex(pullBytes),
-                  },
-                },
-              };
-            },
+            sendTunnelRpc: makePullUploadRpc(env, Buffer.from("pulled-pii-body", "utf8"), () => { rpcDone = true; }),
           },
           fetchBlob: env.fetchBlob,
-          piiProxy: {
-            filterWithResult: async (_s: string, text: string) => {
-              if (rpcDone) {
-                postCalls += 1;
-                if (postCalls === tripOnPostCall) alive = false;
-              }
-              return { text, blocked: false, triggeredFilters: [] };
-            },
-            local: () => [],
-          } as unknown as PiiProxy,
+          piiProxy: makeFilterPii(() => {
+            if (rpcDone) {
+              postCalls += 1;
+              if (postCalls === tripOnPostCall) alive = false;
+            }
+          }),
           isAlive: () => alive,
         });
         expect(res.status).toBe(403);
@@ -1431,7 +1330,7 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
         const env = makeBlobEnv();
         let alive = true;
         const res = await runRoute({
-          body: { op: "push", params: { path: "/remote/out.bin", fromPath: srcFile } },
+          body: PUSH_BODY,
           remoteTunnel: {
             requestTransferTicket: async () => ticket(16),
             sendTunnelRpc: async () => {

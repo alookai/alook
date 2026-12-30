@@ -82,6 +82,36 @@ function pendingReport(nowMs = Date.now()) {
   }
 }
 
+function callsByMethod(method: "GET" | "POST") {
+  return apiFetchMock.mock.calls.filter(
+    ([, init]) => (init as RequestInit | undefined)?.method === method,
+  )
+}
+
+async function confirmAndFlush(
+  result: { current: BugReportHookResult },
+  flushCount = 1,
+) {
+  await act(async () => {
+    await result.current.confirm()
+  })
+  for (let i = 0; i < flushCount; i += 1) await flushMicrotasks()
+}
+
+function mockAbortableStatusFetch() {
+  let signal: AbortSignal | undefined
+  apiFetchMock
+    .mockResolvedValueOnce({ report: pendingReport(), delivery: "accepted" })
+    .mockImplementationOnce(
+      (_path: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          signal = init.signal as AbortSignal
+          signal.addEventListener("abort", () => reject(new Error("aborted")))
+        }),
+    )
+  return () => signal
+}
+
 beforeEach(() => {
   onlineManager.setOnline(true)
   apiFetchMock.mockReset()
@@ -243,10 +273,7 @@ describe("useBotBugReport", () => {
     })
 
     const hook = renderBugReportHook()
-    await act(async () => {
-      await hook.result.current.confirm()
-    })
-    await flushMicrotasks()
+    await confirmAndFlush(hook.result)
     expect(hook.result.current.state).toMatchObject({
       phase: "uploaded",
       terminal: true,
@@ -313,14 +340,9 @@ describe("useBotBugReport", () => {
 
     hook.setOpen(true)
     expect(hook.result.current.state).toEqual(initialBugReportState)
-    await act(async () => {
-      await hook.result.current.confirm()
-    })
-    await flushMicrotasks()
+    await confirmAndFlush(hook.result)
     expect(hook.result.current.state).toMatchObject(expected)
-    expect(apiFetchMock.mock.calls.filter(([, init]) =>
-      (init as RequestInit | undefined)?.method === "POST",
-    )).toHaveLength(2)
+    expect(callsByMethod("POST")).toHaveLength(2)
     hook.renderer.unmount()
   })
 
@@ -330,25 +352,15 @@ describe("useBotBugReport", () => {
       .mockResolvedValue({ report: pendingReport() })
 
     const hook = renderBugReportHook()
-    await act(async () => {
-      await hook.result.current.confirm()
-    })
-    await flushMicrotasks()
-    await flushMicrotasks()
+    await confirmAndFlush(hook.result, 2)
     expect(hook.result.current.state).toMatchObject({
       phase: "collecting",
       reportId: "dbr_pending",
       clientNonce: "00000000-0000-4000-8000-000000000001",
       terminal: false,
     })
-    const postsBeforeClose = apiFetchMock.mock.calls.filter(([, init]) =>
-      (init as RequestInit | undefined)?.method === "POST",
-    ).length
-    expect(postsBeforeClose).toBe(1)
-    const getsBeforeClose = apiFetchMock.mock.calls.filter(([, init]) =>
-      (init as RequestInit | undefined)?.method === "GET",
-    ).length
-    expect(getsBeforeClose).toBeGreaterThanOrEqual(1)
+    expect(callsByMethod("POST")).toHaveLength(1)
+    expect(callsByMethod("GET").length).toBeGreaterThanOrEqual(1)
 
     hook.setOpen(false)
     expect(hook.result.current.state).toMatchObject({
@@ -356,29 +368,16 @@ describe("useBotBugReport", () => {
       reportId: "dbr_pending",
       clientNonce: "00000000-0000-4000-8000-000000000001",
     })
-    const getsWhileClosed = apiFetchMock.mock.calls.filter(([, init]) =>
-      (init as RequestInit | undefined)?.method === "GET",
-    ).length
+    const getsWhileClosed = callsByMethod("GET").length
 
     hook.setOpen(true)
     await flushMicrotasks()
     await vi.waitFor(() => {
-      const getsAfterReopen = apiFetchMock.mock.calls.filter(([, init]) =>
-        (init as RequestInit | undefined)?.method === "GET",
-      ).length
-      expect(getsAfterReopen).toBeGreaterThan(getsWhileClosed)
+      expect(callsByMethod("GET").length).toBeGreaterThan(getsWhileClosed)
     })
 
-    await act(async () => {
-      await hook.result.current.confirm()
-    })
-    await flushMicrotasks()
-    await flushMicrotasks()
-
-    const postsAfterReopen = apiFetchMock.mock.calls.filter(([, init]) =>
-      (init as RequestInit | undefined)?.method === "POST",
-    )
-    expect(postsAfterReopen).toHaveLength(1)
+    await confirmAndFlush(hook.result, 2)
+    expect(callsByMethod("POST")).toHaveLength(1)
     expect(globalThis.crypto.randomUUID).toHaveBeenCalledTimes(1)
     expect(hook.result.current.state).toMatchObject({
       phase: "collecting",
@@ -397,10 +396,7 @@ describe("useBotBugReport", () => {
     apiFetchMock.mockRejectedValueOnce(new ApiError("server detail must not leak", status))
 
     const { renderer, result } = renderBugReportHook()
-    await act(async () => {
-      await result.current.confirm()
-    })
-    await flushMicrotasks()
+    await confirmAndFlush(result)
     expect(result.current.state).toMatchObject({
       phase: "failed",
       terminal,
@@ -419,21 +415,11 @@ describe("useBotBugReport", () => {
       .mockResolvedValueOnce({ report: pendingReport() })
 
     const { renderer, result } = renderBugReportHook()
-    await act(async () => {
-      await result.current.confirm()
-    })
-    await flushMicrotasks()
+    await confirmAndFlush(result)
     expect(result.current.state).toMatchObject({ phase: "failed", terminal: false })
 
-    await act(async () => {
-      await result.current.confirm()
-    })
-    await flushMicrotasks()
-    await flushMicrotasks()
-
-    const postCalls = apiFetchMock.mock.calls.filter(([, init]) =>
-      (init as RequestInit | undefined)?.method === "POST",
-    )
+    await confirmAndFlush(result, 2)
+    const postCalls = callsByMethod("POST")
     expect(postCalls).toHaveLength(2)
     expect(postCalls.map(([, init]) => ({ method: init.method, body: init.body, headers: init.headers, authenticationAccount: init.authenticationAccount }))).toEqual([
       expect.objectContaining({ method: "POST", body: postCalls[0]?.[1].body, authenticationAccount: "viewer" }),
@@ -453,62 +439,38 @@ describe("useBotBugReport", () => {
     act(() => {
       void result.current.confirm()
     })
-    expect(apiFetchMock.mock.calls.filter(([, init]) =>
-      (init as RequestInit | undefined)?.method === "POST",
-    )).toHaveLength(2)
+    expect(callsByMethod("POST")).toHaveLength(2)
     renderer.unmount()
   })
 
   it("aborts the exact in-flight status query and stops polling when the dialog closes", async () => {
     vi.useFakeTimers()
     vi.setSystemTime(0)
-    let statusSignal: AbortSignal | undefined
-    apiFetchMock
-      .mockResolvedValueOnce({ report: pendingReport(), delivery: "accepted" })
-      .mockImplementationOnce((_path: string, init: RequestInit) => new Promise((_resolve, reject) => {
-        statusSignal = init.signal as AbortSignal
-        statusSignal.addEventListener("abort", () => reject(new Error("aborted")))
-      }))
+    const getStatusSignal = mockAbortableStatusFetch()
 
     const hook = renderBugReportHook()
-    await act(async () => {
-      await hook.result.current.confirm()
-    })
-    await flushMicrotasks()
-    await vi.waitFor(() => expect(statusSignal).toBeDefined())
+    await confirmAndFlush(hook.result)
+    await vi.waitFor(() => expect(getStatusSignal()).toBeDefined())
 
     hook.setOpen(false)
-    expect(statusSignal?.aborted).toBe(true)
-    const getCount = apiFetchMock.mock.calls.filter(([, init]) =>
-      (init as RequestInit | undefined)?.method === "GET",
-    ).length
+    expect(getStatusSignal()?.aborted).toBe(true)
+    const getCount = callsByMethod("GET").length
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60_000)
     })
-    expect(apiFetchMock.mock.calls.filter(([, init]) =>
-      (init as RequestInit | undefined)?.method === "GET",
-    )).toHaveLength(getCount)
+    expect(callsByMethod("GET")).toHaveLength(getCount)
     hook.renderer.unmount()
   })
 
   it("aborts the exact in-flight status query on unmount", async () => {
-    let statusSignal: AbortSignal | undefined
-    apiFetchMock
-      .mockResolvedValueOnce({ report: pendingReport(), delivery: "accepted" })
-      .mockImplementationOnce((_path: string, init: RequestInit) => new Promise((_resolve, reject) => {
-        statusSignal = init.signal as AbortSignal
-        statusSignal.addEventListener("abort", () => reject(new Error("aborted")))
-      }))
+    const getStatusSignal = mockAbortableStatusFetch()
 
     const hook = renderBugReportHook()
-    await act(async () => {
-      await hook.result.current.confirm()
-    })
-    await flushMicrotasks()
-    await vi.waitFor(() => expect(statusSignal).toBeDefined())
+    await confirmAndFlush(hook.result)
+    await vi.waitFor(() => expect(getStatusSignal()).toBeDefined())
 
     act(() => hook.renderer.unmount())
-    expect(statusSignal?.aborted).toBe(true)
+    expect(getStatusSignal()?.aborted).toBe(true)
   })
 
   it("refetches only while the adopted report remains collecting", async () => {
@@ -519,21 +481,13 @@ describe("useBotBugReport", () => {
       .mockResolvedValue({ report: pendingReport() })
 
     const hook = renderBugReportHook()
-    await act(async () => {
-      await hook.result.current.confirm()
-    })
-    await flushMicrotasks()
-    await flushMicrotasks()
-    expect(apiFetchMock.mock.calls.filter(([, init]) =>
-      (init as RequestInit | undefined)?.method === "GET",
-    )).toHaveLength(1)
+    await confirmAndFlush(hook.result, 2)
+    expect(callsByMethod("GET")).toHaveLength(1)
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(BUG_REPORT_POLL_INTERVAL_MS)
     })
-    expect(apiFetchMock.mock.calls.filter(([, init]) =>
-      (init as RequestInit | undefined)?.method === "GET",
-    )).toHaveLength(2)
+    expect(callsByMethod("GET")).toHaveLength(2)
     hook.renderer.unmount()
   })
 
@@ -546,8 +500,7 @@ describe("useBotBugReport", () => {
     const report = { ...pendingReport(), status, failureCode, completedAt: 1_000 }
     apiFetchMock.mockResolvedValueOnce({ report, delivery: "accepted" })
     const hook = renderBugReportHook()
-    await act(async () => { await hook.result.current.confirm() })
-    await flushMicrotasks()
+    await confirmAndFlush(hook.result)
     expect(hook.result.current.state.phase).toBe(phase)
     expect(hook.queryClient.getQueryData(communityKeys.bugReport(report.reportId))).toEqual(report)
     await act(async () => {
@@ -555,7 +508,7 @@ describe("useBotBugReport", () => {
       onlineManager.setOnline(true)
       await vi.advanceTimersByTimeAsync(60_000)
     })
-    expect(apiFetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "GET")).toHaveLength(0)
+    expect(callsByMethod("GET")).toHaveLength(0)
     expect(hook.result.current.state.phase).toBe(phase)
     expect(hook.queryClient.getQueryData(communityKeys.bugReport(report.reportId))).toEqual(report)
     hook.renderer.unmount()
@@ -579,24 +532,16 @@ describe("useBotBugReport", () => {
       })
 
     const hook = renderBugReportHook()
-    await act(async () => {
-      await hook.result.current.confirm()
-    })
-    await flushMicrotasks()
-    await flushMicrotasks()
+    await confirmAndFlush(hook.result, 2)
     expect(hook.result.current.state.phase).toBe(phase)
 
-    const getCount = apiFetchMock.mock.calls.filter(([, init]) =>
-      (init as RequestInit | undefined)?.method === "GET",
-    ).length
+    const getCount = callsByMethod("GET").length
     await act(async () => {
       onlineManager.setOnline(false)
       onlineManager.setOnline(true)
       await vi.advanceTimersByTimeAsync(60_000)
     })
-    expect(apiFetchMock.mock.calls.filter(([, init]) =>
-      (init as RequestInit | undefined)?.method === "GET",
-    )).toHaveLength(getCount)
+    expect(callsByMethod("GET")).toHaveLength(getCount)
     hook.renderer.unmount()
   })
 
@@ -614,11 +559,7 @@ describe("useBotBugReport", () => {
     })
 
     const hook = renderBugReportHook()
-    await act(async () => {
-      await hook.result.current.confirm()
-    })
-    await flushMicrotasks()
-    await flushMicrotasks()
+    await confirmAndFlush(hook.result, 2)
 
     expect(hook.result.current.state).toMatchObject({
       phase: "failed",
@@ -644,11 +585,7 @@ describe("useBotBugReport", () => {
     apiFetchMock.mockResolvedValue({ report })
 
     const hook = renderBugReportHook()
-    await act(async () => {
-      await hook.result.current.confirm()
-    })
-    await flushMicrotasks()
-    await flushMicrotasks()
+    await confirmAndFlush(hook.result, 2)
     expect(hook.result.current.state.phase).toBe("collecting")
 
     const registry = getCommunityDbRegistry(hook.queryClient)!

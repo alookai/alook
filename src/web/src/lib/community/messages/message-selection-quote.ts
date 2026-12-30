@@ -418,7 +418,7 @@ export function buildHtmlPreviewBlockQuote(filename: string): BlockQuotePayload 
   }
 }
 
-function elementFromNode(node: Node | null): Element | null {
+export function elementFromNode(node: Node | null): Element | null {
   if (!node) return null
   if (node.nodeType === 1) return node as Element
   return node.parentElement
@@ -443,23 +443,22 @@ function isRectNonEmpty(rect: SelectionQuoteRect | DOMRect | null | undefined): 
   return Boolean(rect && (rect.width > 0 || rect.height > 0))
 }
 
-function toSelectionQuoteRect(rect: SelectionQuoteRect | DOMRect): SelectionQuoteRect {
+export function getElementSelectionRect(
+  el: { getBoundingClientRect?: () => DOMRect } | null | undefined,
+): SelectionQuoteRect | null {
+  const raw = typeof el?.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null
+  if (!isRectNonEmpty(raw)) return null
   return {
-    top: rect.top,
-    left: rect.left,
-    right: rect.right,
-    bottom: rect.bottom,
-    width: rect.width,
-    height: rect.height,
+    top: raw.top,
+    left: raw.left,
+    right: raw.right,
+    bottom: raw.bottom,
+    width: raw.width,
+    height: raw.height,
   }
 }
 
-function getElementSelectionRect(el: { getBoundingClientRect?: () => DOMRect }): SelectionQuoteRect | null {
-  const raw = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null
-  return isRectNonEmpty(raw) ? toSelectionQuoteRect(raw) : null
-}
-
-function extractRangeRect(range: Range): SelectionQuoteRect | null {
+export function extractRangeRect(range: Range): SelectionQuoteRect | null {
   const bounding = getElementSelectionRect(range)
   if (bounding) return bounding
   if (typeof range.getClientRects !== "function") return null

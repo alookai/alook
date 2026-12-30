@@ -1,4 +1,9 @@
 import { isMobile, isTauri } from "@alook/shared/mode"
+import {
+  currentTauriInvoke,
+  isUnsupportedTauriCommandError,
+  type TauriInvokeFn,
+} from "./community/notifications/tauri-coalesced-invoke"
 
 export type MobileHapticStyle =
   | "light"
@@ -8,35 +13,7 @@ export type MobileHapticStyle =
   | "warning"
   | "error"
 
-type TauriInvokeFn = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
-
-type TauriHapticWindow = Window & {
-  __TAURI__?: {
-    core?: {
-      invoke?: TauriInvokeFn
-    }
-  }
-}
-
 const unsupportedInvokes = new WeakSet<TauriInvokeFn>()
-
-function currentTauriInvoke(): TauriInvokeFn | null {
-  if (typeof window === "undefined") return null
-  const invoke = (window as TauriHapticWindow).__TAURI__?.core?.invoke
-  return typeof invoke === "function" ? invoke : null
-}
-
-function isUnsupportedHapticCommandError(error: unknown): boolean {
-  const message = typeof error === "string"
-    ? error
-    : error instanceof Error
-      ? error.message
-      : ""
-  const lower = message.toLowerCase()
-  return lower.includes("not found")
-    || lower.includes("not allowed")
-    || lower.includes("unknown command")
-}
 
 export function triggerMobileHaptic(style: MobileHapticStyle): void {
   if (!isTauri() || !isMobile()) return
@@ -44,12 +21,12 @@ export function triggerMobileHaptic(style: MobileHapticStyle): void {
   if (!invoke || unsupportedInvokes.has(invoke)) return
   try {
     void Promise.resolve(invoke("trigger_mobile_haptic", { style })).catch((error: unknown) => {
-      if (isUnsupportedHapticCommandError(error)) {
+      if (isUnsupportedTauriCommandError(error)) {
         unsupportedInvokes.add(invoke)
       }
     })
   } catch (error) {
-    if (isUnsupportedHapticCommandError(error)) {
+    if (isUnsupportedTauriCommandError(error)) {
       unsupportedInvokes.add(invoke)
     }
   }

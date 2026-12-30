@@ -212,11 +212,66 @@ function MockHtmlPaneBody({
   )
 }
 
+const DEFAULT_QUOTE_SOURCE = { messageId: "m_a", channelId: "ch_a", messageSeq: 42 }
+const ALICE_QUOTE_SOURCE = { ...DEFAULT_QUOTE_SOURCE, authorName: "Alice" }
+const DEFAULT_FRAME_RECT = { top: 20, left: 20, right: 120, bottom: 40, width: 100, height: 20 }
+
 function mountWide(element: React.ReactElement) {
   const view = renderCommunity(element)
   const host = view.container.firstElementChild!
   act(() => { resizeCallbacks.get(host)?.(1080) })
   return view
+}
+
+function openPrimarySidePane(
+  paneContent: DesktopPaneContent,
+  extras?: { secondaryContent?: DesktopPaneContent; primaryChildren?: React.ReactNode },
+) {
+  const view = mountWide(
+    <OpenerHarness
+      paneContent={paneContent}
+      secondaryContent={extras?.secondaryContent}
+      primaryChildren={extras?.primaryChildren}
+    />,
+  )
+  fireEvent.click(screen.getByRole("button", { name: "Open Primary Pane" }))
+  mockPaneGeometry(view.container)
+  return view
+}
+
+function makeCodeBlockPane(key: DesktopPaneContent["key"], title: string, code: string): DesktopPaneContent {
+  return {
+    key,
+    title,
+    icon: "code",
+    quoteSource: DEFAULT_QUOTE_SOURCE,
+    body: (close) => (
+      <CodeBlockSheet open onOpenChange={(next) => { if (!next) close() }} code={code} language="ts" />
+    ),
+  }
+}
+
+function reportActiveIframe(
+  host: ReturnType<typeof useMessageSelectionQuoteHost>,
+  frame: HTMLIFrameElement,
+  text: string,
+  clearSelection: () => void,
+  rect = DEFAULT_FRAME_RECT,
+) {
+  act(() => {
+    host?.reportIframeSelection({ frame, selection: { kind: "active", text, rect }, clearSelection })
+  })
+}
+
+function reportClearIframe(
+  host: ReturnType<typeof useMessageSelectionQuoteHost>,
+  frame: HTMLIFrameElement,
+  reason: "blur" | "selection",
+  clearSelection: () => void,
+) {
+  act(() => {
+    host?.reportIframeSelection({ frame, selection: { kind: "clear", reason }, clearSelection })
+  })
 }
 
 function collectNonGutterTextNodes(root: Element): Text[] {
@@ -237,19 +292,13 @@ describe("DesktopChatPane split-pane selection quoting", () => {
   it("quotes single-line and multi-line selections in CodePreview while skipping line-number gutter", async () => {
     const quotes = registerComposerForSlot("ch_a")
     const code = "function greet(name: string) {\n  if (name) {\n\n    return name\n  }\n}"
-    const view = mountWide(
-      <OpenerHarness
-        paneContent={{
-          key: "attachment:code-1",
-          title: "greet.ts",
-          icon: "code",
-          quoteSource: { messageId: "m_a", channelId: "ch_a", messageSeq: 42, authorName: "Alice" },
-          body: <CodePreview content={code} language="typescript" />,
-        }}
-      />,
-    )
-    fireEvent.click(screen.getByRole("button", { name: "Open Primary Pane" }))
-    mockPaneGeometry(view.container)
+    const view = openPrimarySidePane({
+      key: "attachment:code-1",
+      title: "greet.ts",
+      icon: "code",
+      quoteSource: ALICE_QUOTE_SOURCE,
+      body: <CodePreview content={code} language="typescript" />,
+    })
 
     await waitFor(() => {
       expect(view.container.querySelectorAll("[data-code-preview-line]").length).toBeGreaterThan(0)
@@ -310,34 +359,28 @@ describe("DesktopChatPane split-pane selection quoting", () => {
     mocks.fetchAttachment.mockResolvedValue(
       new Response(markdown, { status: 200, headers: { "content-type": "text/markdown" } }),
     )
-    const quoteSource = { messageId: "m_a", channelId: "ch_a", messageSeq: 42, authorName: "Alice" }
-    const view = mountWide(
-      <OpenerHarness
-        paneContent={{
-          key: "attachment:md-att",
-          title: "notes.md",
-          icon: "file",
-          quoteSource,
-          body: (close) => (
-            <AttachmentPreviewSheet
-              embedded
-              open
-              quoteSource={quoteSource}
-              attachment={{
-                id: "md-att",
-                kind: "file",
-                name: "notes.md",
-                url: "/api/files/md-att",
-                size: "1 KB",
-              }}
-              onOpenChange={(next) => { if (!next) close() }}
-            />
-          ),
-        }}
-      />,
-    )
-    fireEvent.click(screen.getByRole("button", { name: "Open Primary Pane" }))
-    mockPaneGeometry(view.container)
+    const quoteSource = ALICE_QUOTE_SOURCE
+    const view = openPrimarySidePane({
+      key: "attachment:md-att",
+      title: "notes.md",
+      icon: "file",
+      quoteSource,
+      body: (close) => (
+        <AttachmentPreviewSheet
+          embedded
+          open
+          quoteSource={quoteSource}
+          attachment={{
+            id: "md-att",
+            kind: "file",
+            name: "notes.md",
+            url: "/api/files/md-att",
+            size: "1 KB",
+          }}
+          onOpenChange={(next) => { if (!next) close() }}
+        />
+      ),
+    })
 
     await waitFor(() => {
       expect(screen.getByText("Intro paragraph for notes.")).toBeInTheDocument()
@@ -371,28 +414,22 @@ describe("DesktopChatPane split-pane selection quoting", () => {
 
   it("quotes TableBlockSheet selections as TSV and ignores header controls", () => {
     const quotes = registerComposerForSlot("ch_a")
-    const view = mountWide(
-      <OpenerHarness
-        paneContent={{
-          key: "block:table-1",
-          title: "Table",
-          icon: "table",
-          quoteSource: { messageId: "m_a", channelId: "ch_a", messageSeq: 42 },
-          body: (close) => (
-            <TableBlockSheet open onOpenChange={(next) => { if (!next) close() }}>
-              <thead>
-                <tr><th>Metric</th><th>Value</th></tr>
-              </thead>
-              <tbody>
-                <tr><td>Latency</td><td>12ms</td></tr>
-              </tbody>
-            </TableBlockSheet>
-          ),
-        }}
-      />,
-    )
-    fireEvent.click(screen.getByRole("button", { name: "Open Primary Pane" }))
-    mockPaneGeometry(view.container)
+    const view = openPrimarySidePane({
+      key: "block:table-1",
+      title: "Table",
+      icon: "table",
+      quoteSource: DEFAULT_QUOTE_SOURCE,
+      body: (close) => (
+        <TableBlockSheet open onOpenChange={(next) => { if (!next) close() }}>
+          <thead>
+            <tr><th>Metric</th><th>Value</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Latency</td><td>12ms</td></tr>
+          </tbody>
+        </TableBlockSheet>
+      ),
+    })
 
     const cells = view.container.querySelectorAll("th, td")
     act(() => {
@@ -415,32 +452,17 @@ describe("DesktopChatPane split-pane selection quoting", () => {
     const clearSelection = vi.fn()
     const hostRef: { current: ReturnType<typeof useMessageSelectionQuoteHost> } = { current: null }
 
-    const view = mountWide(
-      <OpenerHarness
-        paneContent={{
-          key: "attachment:html-1",
-          title: "preview.html",
-          icon: "html",
-          quoteSource: { messageId: "m_a", channelId: "ch_a", messageSeq: 42 },
-          body: <MockHtmlPaneBody title="preview.html" onHost={(h) => { hostRef.current = h }} />,
-        }}
-      />,
-    )
-    fireEvent.click(screen.getByRole("button", { name: "Open Primary Pane" }))
-    mockPaneGeometry(view.container)
+    const view = openPrimarySidePane({
+      key: "attachment:html-1",
+      title: "preview.html",
+      icon: "html",
+      quoteSource: DEFAULT_QUOTE_SOURCE,
+      body: <MockHtmlPaneBody title="preview.html" onHost={(h) => { hostRef.current = h }} />,
+    })
 
     const frame = view.container.querySelector("iframe")!
-    act(() => {
-      hostRef.current?.reportIframeSelection({
-        frame,
-        selection: {
-          kind: "active",
-          text: "Revenue up 24%",
-          rect: { top: 40, left: 20, right: 160, bottom: 60, width: 140, height: 20 },
-        },
-        clearSelection,
-      })
-    })
+    const iframeRect = { top: 40, left: 20, right: 160, bottom: 60, width: 140, height: 20 }
+    reportActiveIframe(hostRef.current, frame, "Revenue up 24%", clearSelection, iframeRect)
     expect(screen.getByTestId(tid.messageSelectionQuotePill)).toBeInTheDocument()
 
     // 1st Escape dismisses pill WITHOUT closing right pane tab
@@ -450,17 +472,7 @@ describe("DesktopChatPane split-pane selection quoting", () => {
     expect(view.container.querySelector("[data-desktop-side-pane]")).not.toBeNull()
 
     // Re-report selection and click Quote -> inserts & clears iframe selection
-    act(() => {
-      hostRef.current?.reportIframeSelection({
-        frame,
-        selection: {
-          kind: "active",
-          text: "Revenue up 24%",
-          rect: { top: 40, left: 20, right: 160, bottom: 60, width: 140, height: 20 },
-        },
-        clearSelection,
-      })
-    })
+    reportActiveIframe(hostRef.current, frame, "Revenue up 24%", clearSelection, iframeRect)
     fireEvent.click(screen.getByTestId(tid.messageSelectionQuotePill).querySelector("button")!)
     expect(clearSelection).toHaveBeenCalled()
     expect(quotes[0]).toMatchObject({
@@ -477,21 +489,7 @@ describe("DesktopChatPane split-pane selection quoting", () => {
 
   it("fails closed on no composer, cross-channel, hidden tab, and dismisses on capture-phase scroll", () => {
     // 1. No composer -> no pill
-    const viewNoComposer = mountWide(
-      <OpenerHarness
-        paneContent={{
-          key: "block:code-ro",
-          title: "Code",
-          icon: "code",
-          quoteSource: { messageId: "m_a", channelId: "ch_a", messageSeq: 42 },
-          body: (close) => (
-            <CodeBlockSheet open onOpenChange={(next) => { if (!next) close() }} code="const x = 1" language="ts" />
-          ),
-        }}
-      />,
-    )
-    fireEvent.click(screen.getByRole("button", { name: "Open Primary Pane" }))
-    mockPaneGeometry(viewNoComposer.container)
+    const viewNoComposer = openPrimarySidePane(makeCodeBlockPane("block:code-ro", "Code", "const x = 1"))
     const codeEl = viewNoComposer.container.querySelector("code")!
     act(() => { selectRange(codeEl.firstChild!, 0, codeEl.firstChild!, 5) })
     expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
@@ -499,21 +497,7 @@ describe("DesktopChatPane split-pane selection quoting", () => {
 
     // 2. Cross-channel composer (ch_b while preview is from ch_a) -> fail closed
     registerComposerForSlot("ch_b")
-    const viewCross = mountWide(
-      <OpenerHarness
-        paneContent={{
-          key: "block:code-cross",
-          title: "Code",
-          icon: "code",
-          quoteSource: { messageId: "m_a", channelId: "ch_a", messageSeq: 42 },
-          body: (close) => (
-            <CodeBlockSheet open onOpenChange={(next) => { if (!next) close() }} code="const y = 2" language="ts" />
-          ),
-        }}
-      />,
-    )
-    fireEvent.click(screen.getByRole("button", { name: "Open Primary Pane" }))
-    mockPaneGeometry(viewCross.container)
+    const viewCross = openPrimarySidePane(makeCodeBlockPane("block:code-cross", "Code", "const y = 2"))
     const crossCode = viewCross.container.querySelector("code")!
     act(() => { selectRange(crossCode.firstChild!, 0, crossCode.firstChild!, 5) })
     expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
@@ -521,30 +505,9 @@ describe("DesktopChatPane split-pane selection quoting", () => {
 
     // 3. Same-channel composer -> inner ScrollAreaViewport scroll & tab switch dismiss pill
     registerComposerForSlot("ch_a")
-    const viewScroll = mountWide(
-      <OpenerHarness
-        paneContent={{
-          key: "block:code-scroll",
-          title: "Code A",
-          icon: "code",
-          quoteSource: { messageId: "m_a", channelId: "ch_a", messageSeq: 42 },
-          body: (close) => (
-            <CodeBlockSheet open onOpenChange={(next) => { if (!next) close() }} code="const z = 3" language="ts" />
-          ),
-        }}
-        secondaryContent={{
-          key: "block:code-other",
-          title: "Code B",
-          icon: "code",
-          quoteSource: { messageId: "m_a", channelId: "ch_a", messageSeq: 42 },
-          body: (close) => (
-            <CodeBlockSheet open onOpenChange={(next) => { if (!next) close() }} code="const w = 4" language="ts" />
-          ),
-        }}
-      />,
-    )
-    fireEvent.click(screen.getByRole("button", { name: "Open Primary Pane" }))
-    mockPaneGeometry(viewScroll.container)
+    const viewScroll = openPrimarySidePane(makeCodeBlockPane("block:code-scroll", "Code A", "const z = 3"), {
+      secondaryContent: makeCodeBlockPane("block:code-other", "Code B", "const w = 4"),
+    })
     const scrollCode = viewScroll.container.querySelector("code")!
     act(() => { selectRange(scrollCode.firstChild!, 0, scrollCode.firstChild!, 5) })
     expect(screen.getByTestId(tid.messageSelectionQuotePill)).toBeInTheDocument()
@@ -591,24 +554,20 @@ describe("DesktopChatPane split-pane selection quoting", () => {
       )
     }
 
-    const view = mountWide(
-      <OpenerHarness
-        primaryChildren={<PrimaryListWithSelection />}
-        paneContent={{
-          key: "attachment:md-1",
-          title: "notes.md",
-          icon: "file",
-          quoteSource: { messageId: "m_a", channelId: "ch_a", messageSeq: 42 },
-          body: (
-            <div data-sidepane-quote-body="markdown">
-              <MessageBody text="Sidepane markdown line" />
-            </div>
-          ),
-        }}
-      />,
+    const view = openPrimarySidePane(
+      {
+        key: "attachment:md-1",
+        title: "notes.md",
+        icon: "file",
+        quoteSource: DEFAULT_QUOTE_SOURCE,
+        body: (
+          <div data-sidepane-quote-body="markdown">
+            <MessageBody text="Sidepane markdown line" />
+          </div>
+        ),
+      },
+      { primaryChildren: <PrimaryListWithSelection /> },
     )
-    fireEvent.click(screen.getByRole("button", { name: "Open Primary Pane" }))
-    mockPaneGeometry(view.container)
 
     const primaryText = view.container.querySelector('[data-msg-id="m_a"] p')!.firstChild!
     act(() => { selectRange(primaryText, 0, primaryText, 7, new DOMRect(40, 120, 120, 20)) })
@@ -702,43 +661,22 @@ describe("DesktopChatPane split-pane selection quoting", () => {
       const clearSelection = vi.fn()
       const hostRef: { current: ReturnType<typeof useMessageSelectionQuoteHost> } = { current: null }
 
-      const view = mountWide(
-        <OpenerHarness
-          paneContent={{
-            key: "attachment:html-blur",
-            title: "blur-test.html",
-            icon: "html",
-            quoteSource: { messageId: "m_a", channelId: "ch_a", messageSeq: 42 },
-            body: <MockHtmlPaneBody title="blur-test.html" onHost={(h) => { hostRef.current = h }} />,
-          }}
-        />,
-      )
-      fireEvent.click(screen.getByRole("button", { name: "Open Primary Pane" }))
-      mockPaneGeometry(view.container)
-      const frame = view.container.querySelector("iframe")!
-      const reportActive = () => act(() => {
-        hostRef.current?.reportIframeSelection({
-          frame,
-          selection: {
-            kind: "active",
-            text: "Selected line",
-            rect: { top: 40, left: 20, right: 160, bottom: 60, width: 140, height: 20 },
-          },
-          clearSelection,
-        })
+      const view = openPrimarySidePane({
+        key: "attachment:html-blur",
+        title: "blur-test.html",
+        icon: "html",
+        quoteSource: DEFAULT_QUOTE_SOURCE,
+        body: <MockHtmlPaneBody title="blur-test.html" onHost={(h) => { hostRef.current = h }} />,
       })
+      const frame = view.container.querySelector("iframe")!
+      const rect = { top: 40, left: 20, right: 160, bottom: 60, width: 140, height: 20 }
+      const reportActive = () => reportActiveIframe(hostRef.current, frame, "Selected line", clearSelection, rect)
 
       // Blur dismissal waits for grace period unless pointer holds pill
       reportActive()
       const pill = screen.getByTestId(tid.messageSelectionQuotePill)
       fireEvent.pointerDown(pill)
-      act(() => {
-        hostRef.current?.reportIframeSelection({
-          frame,
-          selection: { kind: "clear", reason: "blur" },
-          clearSelection,
-        })
-      })
+      reportClearIframe(hostRef.current, frame, "blur", clearSelection)
       expect(screen.getByTestId(tid.messageSelectionQuotePill)).toBeInTheDocument()
       fireEvent(window, new Event("pointerup"))
       act(() => { vi.advanceTimersByTime(200) })
@@ -746,25 +684,13 @@ describe("DesktopChatPane split-pane selection quoting", () => {
 
       // Direct blur without pill pointer hold dismisses after blur grace delay
       reportActive()
-      act(() => {
-        hostRef.current?.reportIframeSelection({
-          frame,
-          selection: { kind: "clear", reason: "blur" },
-          clearSelection,
-        })
-      })
+      reportClearIframe(hostRef.current, frame, "blur", clearSelection)
       act(() => { vi.advanceTimersByTime(300) })
       expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
 
       // Clear selection event dismisses immediately
       reportActive()
-      act(() => {
-        hostRef.current?.reportIframeSelection({
-          frame,
-          selection: { kind: "clear", reason: "selection" },
-          clearSelection,
-        })
-      })
+      reportClearIframe(hostRef.current, frame, "selection", clearSelection)
       expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
 
       // Outside pointerdown dismisses active iframe pill
@@ -785,13 +711,7 @@ describe("DesktopChatPane split-pane selection quoting", () => {
       // Touch cancel on pill clears pending blur dismiss
       reportActive()
       fireEvent.touchStart(screen.getByTestId(tid.messageSelectionQuotePill))
-      act(() => {
-        hostRef.current?.reportIframeSelection({
-          frame,
-          selection: { kind: "clear", reason: "blur" },
-          clearSelection,
-        })
-      })
+      reportClearIframe(hostRef.current, frame, "blur", clearSelection)
       fireEvent(window, new Event("touchcancel"))
       expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
     } finally {
@@ -886,34 +806,28 @@ describe("DesktopChatPane split-pane selection quoting", () => {
     const clearB = vi.fn()
     const hostRef: { current: ReturnType<typeof useMessageSelectionQuoteHost> } = { current: null }
 
-    const view = mountWide(
-      <OpenerHarness
-        paneContent={{
-          key: "attachment:drag-1",
-          title: "drag.md",
-          icon: "file",
-          quoteSource: { messageId: "m_a", channelId: "ch_a", messageSeq: 42 },
-          body: (
-            <div>
-              <div data-sidepane-quote-body="code" data-code-language="ts">
-                <code>alpha<br />beta</code>
-              </div>
-              <MockHtmlPaneBody title="frame-a.html" onHost={(h) => { hostRef.current = h }} />
-              <div data-sidepane-quote-body="html">
-                <iframe
-                  ref={(el) => {
-                    if (el) el.getBoundingClientRect = () => new DOMRect(420, 480, 500, 200)
-                  }}
-                  title="frame-b.html"
-                />
-              </div>
-            </div>
-          ),
-        }}
-      />,
-    )
-    fireEvent.click(screen.getByRole("button", { name: "Open Primary Pane" }))
-    mockPaneGeometry(view.container)
+    const view = openPrimarySidePane({
+      key: "attachment:drag-1",
+      title: "drag.md",
+      icon: "file",
+      quoteSource: DEFAULT_QUOTE_SOURCE,
+      body: (
+        <div>
+          <div data-sidepane-quote-body="code" data-code-language="ts">
+            <code>alpha<br />beta</code>
+          </div>
+          <MockHtmlPaneBody title="frame-a.html" onHost={(h) => { hostRef.current = h }} />
+          <div data-sidepane-quote-body="html">
+            <iframe
+              ref={(el) => {
+                if (el) el.getBoundingClientRect = () => new DOMRect(420, 480, 500, 200)
+              }}
+              title="frame-b.html"
+            />
+          </div>
+        </div>
+      ),
+    })
 
     const codeBody = view.container.querySelector<HTMLElement>('[data-sidepane-quote-body="code"]')!
     const alphaNode = codeBody.querySelector("code")!.firstChild!
@@ -955,57 +869,23 @@ describe("DesktopChatPane split-pane selection quoting", () => {
     // Reporting iframe selection clears previous iframe & DOM selection; hidden visibility clears iframe pill
     const [frameA, frameB] = Array.from(view.container.querySelectorAll("iframe"))
     act(() => { selectRange(alphaNode, 0, alphaNode, 5) })
-    act(() => {
-      hostRef.current?.reportIframeSelection({
-        frame: frameA!,
-        selection: {
-          kind: "active",
-          text: "From frame A",
-          rect: { top: 20, left: 20, right: 120, bottom: 40, width: 100, height: 20 },
-        },
-        clearSelection: clearA,
-      })
-    })
+    reportActiveIframe(hostRef.current, frameA!, "From frame A", clearA)
     expect(screen.getByTestId(tid.messageSelectionQuotePill)).toBeInTheDocument()
-    act(() => {
-      hostRef.current?.reportIframeSelection({
-        frame: frameB!,
-        selection: {
-          kind: "active",
-          text: "From frame B",
-          rect: { top: 20, left: 20, right: 120, bottom: 40, width: 100, height: 20 },
-        },
-        clearSelection: clearB,
-      })
-    })
+    reportActiveIframe(hostRef.current, frameB!, "From frame B", clearB)
     expect(clearA).toHaveBeenCalledTimes(1)
 
     // Clipped-out iframe selection clears active iframe quote
-    act(() => {
-      hostRef.current?.reportIframeSelection({
-        frame: frameB!,
-        selection: {
-          kind: "active",
-          text: "Scrolled offscreen",
-          rect: { top: -80, left: 20, right: 120, bottom: -50, width: 100, height: 30 },
-        },
-        clearSelection: clearB,
-      })
-    })
+    reportActiveIframe(
+      hostRef.current,
+      frameB!,
+      "Scrolled offscreen",
+      clearB,
+      { top: -80, left: 20, right: 120, bottom: -50, width: 100, height: 30 },
+    )
     expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
 
     // document.hidden dismisses active iframe pill
-    act(() => {
-      hostRef.current?.reportIframeSelection({
-        frame: frameA!,
-        selection: {
-          kind: "active",
-          text: "Visible again",
-          rect: { top: 20, left: 20, right: 120, bottom: 40, width: 100, height: 20 },
-        },
-        clearSelection: clearA,
-      })
-    })
+    reportActiveIframe(hostRef.current, frameA!, "Visible again", clearA)
     const hiddenDesc = Object.getOwnPropertyDescriptor(document, "hidden")
     Object.defineProperty(document, "hidden", { configurable: true, get: () => true })
     fireEvent(document, new Event("visibilitychange"))

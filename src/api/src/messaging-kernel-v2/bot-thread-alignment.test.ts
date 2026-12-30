@@ -44,6 +44,61 @@ describe("Bot thread & channel alignment invariants", () => {
         .get(channelId, userId),
     )
 
+  const postHuman = (
+    channelId: string,
+    content: string,
+    cookie = h.tokens.aliceCookie,
+    extra?: Record<string, unknown>,
+  ) =>
+    h.callApi(`/api/community/channels/${channelId}/messages`, {
+      method: "POST",
+      headers: h.humanHeaders(cookie),
+      body: JSON.stringify({ content, ...extra }),
+    })
+
+  const setBotNotificationLevel = (ref: string, level: "all" | "mentions" | "nothing") =>
+    h.callApi(
+      `/api/community/users/me/notifications/channel/resolve?ref=${encodeURIComponent(ref)}`,
+      { method: "PUT", headers: h.botHeaders(h.tokens.botRwBearer), body: JSON.stringify({ level }) },
+    )
+
+  const pullChannelMessages = async (bearer: string, channelRef: string) => {
+    const res = await pullBot(bearer)
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      messages: Array<{ channel: string; seq: string; content?: { text?: string } }>
+    }
+    return body.messages.filter((m) => m.channel === channelRef)
+  }
+
+  const getArchivedFlag = (channelId = h.ids.forumArchivedPostId) =>
+    (h.sqlite.prepare("SELECT archived FROM community_channel WHERE id = ?").get(channelId) as { archived: number })
+      .archived
+
+  const getArchivedPostTags = () =>
+    (
+      h.sqlite
+        .prepare("SELECT tag FROM community_message_tag WHERE message_id = 'msg-fpost-2' ORDER BY tag ASC")
+        .all() as Array<{ tag: string }>
+    ).map((r) => r.tag)
+
+  const findUnarchiveBroadcast = () =>
+    h.counters.wsDoRpcs.find((rpc) => {
+      const s = JSON.stringify(rpc.body)
+      return s.includes("community:channel.child_update")
+        && s.includes(h.ids.forumArchivedPostId)
+        && s.includes('"archived":false')
+    })
+
+  const enrollBotInArchivedPost = () =>
+    queries.communityThread.addThreadParticipant(h.db, {
+      threadChannelId: h.ids.forumArchivedPostId,
+      userId: "bot-rw",
+      source: "added",
+      floorMode: "zero",
+      initialHasUnread: false,
+    })
+
   const createThread = async (messageId: string, name: string) => {
     const res = await h.callApi("/api/community/channels", {
       method: "POST",
@@ -56,22 +111,12 @@ describe("Bot thread & channel alignment invariants", () => {
 
   it("blocks non-participant bots on existing text side thread, enrolls with floor_seq=0 + has_unread=1, and recovers via inbox pull", async () => {
     // Alice posts #2 in /Kernel#0001/general and creates a brand-new side thread with #1.
-    const rootRes = await h.callApi(`/api/community/channels/${h.ids.pubChannelId}/messages`, {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.aliceCookie),
-      body: JSON.stringify({ content: "Topic root" }),
-    })
+    const rootRes = await postHuman(h.ids.pubChannelId, "Topic root")
     expect(rootRes.status).toBe(201)
     const rootMsg = ((await rootRes.json()) as { message: { id: string; seq: number } }).message
 
     const threadId = await createThread(rootMsg.id, "Topic thread")
-
-    const firstReply = await h.callApi(`/api/community/channels/${threadId}/messages`, {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.aliceCookie),
-      body: JSON.stringify({ content: "Author #1 context" }),
-    })
-    expect(firstReply.status).toBe(201)
+    expect((await postHuman(threadId, "Author #1 context")).status).toBe(201)
     await h.flushWaitUntil()
 
     const threadRef = `/Kernel#0001/general/#${rootMsg.seq}`
@@ -83,11 +128,7 @@ describe("Bot thread & channel alignment invariants", () => {
       content: { text: "Bot 1 blind send" },
     })
     expect(blocked1.status).toBe(200)
-    await expect(blocked1.json()).resolves.toMatchObject({
-      state: "blocked",
-      reason: "unaligned",
-      latestSeq: 1,
-    })
+    await expect(blocked1.json()).resolves.toMatchObject({ state: "blocked", reason: "unaligned", latestSeq: 1 })
     expect(hasNotifyRow("bot-rw", threadId)).toBe(true)
     expect(getCursor("bot-rw", threadId)).toMatchObject({
       participating: 1,
@@ -97,12 +138,7 @@ describe("Bot thread & channel alignment invariants", () => {
     })
 
     // inbox pull delivers #1 and advances read_seq=1, has_unread=0.
-    const pull1 = await pullBot(h.tokens.botRwBearer)
-    expect(pull1.status).toBe(200)
-    const pull1Body = (await pull1.json()) as {
-      messages: Array<{ channel: string; seq: string; content?: { text?: string } }>
-    }
-    const threadMsgs1 = pull1Body.messages.filter((m) => m.channel === threadRef)
+    const threadMsgs1 = await pullChannelMessages(h.tokens.botRwBearer, threadRef)
     expect(threadMsgs1).toHaveLength(1)
     expect(threadMsgs1[0]?.content?.text).toBe("Author #1 context")
     expect(getCursor("bot-rw", threadId)).toMatchObject({ read_seq: 1, has_unread: 0 })
@@ -121,16 +157,8 @@ describe("Bot thread & channel alignment invariants", () => {
       content: { text: "Bot 2 blind send" },
     })
     expect(blocked2.status).toBe(200)
-    await expect(blocked2.json()).resolves.toMatchObject({
-      state: "blocked",
-      reason: "unaligned",
-      latestSeq: 2,
-    })
-    const pull2 = await pullBot(h.tokens.botCoBearer)
-    const pull2Body = (await pull2.json()) as {
-      messages: Array<{ channel: string; seq: string }>
-    }
-    expect(pull2Body.messages.filter((m) => m.channel === threadRef).map((m) => m.seq)).toEqual(["#1", "#2"])
+    await expect(blocked2.json()).resolves.toMatchObject({ state: "blocked", reason: "unaligned", latestSeq: 2 })
+    expect((await pullChannelMessages(h.tokens.botCoBearer, threadRef)).map((m) => m.seq)).toEqual(["#1", "#2"])
 
     const sent3 = await postBot(h.tokens.botCoBearer, {
       channel: threadRef,
@@ -142,19 +170,10 @@ describe("Bot thread & channel alignment invariants", () => {
 
   it("blocks non-participant bot on existing forum post and group_dm side thread, then recovers via inbox pull", async () => {
     // 1. Forum post with #1 reply from Alice; bot-rw is not a participant.
-    const forumRes = await h.callApi(`/api/community/channels/${h.ids.forumChannelId}/messages`, {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.aliceCookie),
-      body: JSON.stringify({ content: "New forum topic" }),
-    })
+    const forumRes = await postHuman(h.ids.forumChannelId, "New forum topic")
     expect(forumRes.status).toBe(201)
     const forumBody = (await forumRes.json()) as { message: { seq: number }; threadId: string }
-    const forumReply = await h.callApi(`/api/community/channels/${forumBody.threadId}/messages`, {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.aliceCookie),
-      body: JSON.stringify({ content: "Forum reply #1" }),
-    })
-    expect(forumReply.status).toBe(201)
+    expect((await postHuman(forumBody.threadId, "Forum reply #1")).status).toBe(201)
 
     const forumPostRef = `/Kernel#0001/ideas/#${forumBody.message.seq}`
     const fBlocked = await postBot(h.tokens.botRwBearer, {
@@ -165,9 +184,7 @@ describe("Bot thread & channel alignment invariants", () => {
     await expect(fBlocked.json()).resolves.toMatchObject({ state: "blocked", reason: "unaligned", latestSeq: 1 })
     expect(getCursor("bot-rw", forumBody.threadId)).toMatchObject({ participating: 1, floor_seq: 0, has_unread: 1 })
 
-    const fPull = await pullBot(h.tokens.botRwBearer)
-    const fPullBody = (await fPull.json()) as { messages: Array<{ channel: string; seq: string }> }
-    expect(fPullBody.messages.filter((m) => m.channel === forumPostRef).map((m) => m.seq)).toEqual(["#1"])
+    expect((await pullChannelMessages(h.tokens.botRwBearer, forumPostRef)).map((m) => m.seq)).toEqual(["#1"])
 
     const fSent = await postBot(h.tokens.botRwBearer, {
       channel: forumPostRef,
@@ -177,21 +194,12 @@ describe("Bot thread & channel alignment invariants", () => {
     await expect(fSent.json()).resolves.toMatchObject({ state: "sent", message: { seq: "#2" } })
 
     // 2. Group DM side thread with #1 from Alice; bot-rw is a group member but NOT a thread participant.
-    const gdmRootRes = await h.callApi(`/api/community/channels/${h.ids.groupDmId}/messages`, {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.aliceCookie),
-      body: JSON.stringify({ content: "Group topic" }),
-    })
+    const gdmRootRes = await postHuman(h.ids.groupDmId, "Group topic")
     expect(gdmRootRes.status).toBe(201)
     const gdmRoot = ((await gdmRootRes.json()) as { message: { id: string; seq: number } }).message
 
     const gdmThreadId = await createThread(gdmRoot.id, "Group topic thread")
-    const gdmReply = await h.callApi(`/api/community/channels/${gdmThreadId}/messages`, {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.aliceCookie),
-      body: JSON.stringify({ content: "Group thread #1" }),
-    })
-    expect(gdmReply.status).toBe(201)
+    expect((await postHuman(gdmThreadId, "Group thread #1")).status).toBe(201)
 
     const gdmThreadRef = `/.group/${h.ids.groupDmId}/#${gdmRoot.seq}`
     const gBlocked = await postBot(h.tokens.botRwBearer, {
@@ -202,9 +210,7 @@ describe("Bot thread & channel alignment invariants", () => {
     await expect(gBlocked.json()).resolves.toMatchObject({ state: "blocked", reason: "unaligned", latestSeq: 1 })
     expect(getCursor("bot-rw", gdmThreadId)).toMatchObject({ participating: 1, floor_seq: 0, has_unread: 1 })
 
-    const gPull = await pullBot(h.tokens.botRwBearer)
-    const gPullBody = (await gPull.json()) as { messages: Array<{ channel: string; seq: string }> }
-    expect(gPullBody.messages.filter((m) => m.channel === gdmThreadRef).map((m) => m.seq)).toEqual(["#1"])
+    expect((await pullChannelMessages(h.tokens.botRwBearer, gdmThreadRef)).map((m) => m.seq)).toEqual(["#1"])
 
     const gSent = await postBot(h.tokens.botRwBearer, {
       channel: gdmThreadRef,
@@ -215,11 +221,7 @@ describe("Bot thread & channel alignment invariants", () => {
   })
 
   it("handles concurrent first-send race on a brand-new empty side thread without bypassing alignment", async () => {
-    const rootRes = await h.callApi(`/api/community/channels/${h.ids.pubChannelId}/messages`, {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.aliceCookie),
-      body: JSON.stringify({ content: "Race root" }),
-    })
+    const rootRes = await postHuman(h.ids.pubChannelId, "Race root")
     expect(rootRes.status).toBe(201)
     const rootMsg = ((await rootRes.json()) as { message: { id: string; seq: number } }).message
     const threadRef = `/Kernel#0001/general/#${rootMsg.seq}`
@@ -240,9 +242,7 @@ describe("Bot thread & channel alignment invariants", () => {
     expect(loser?.body.reason).toBe("unaligned")
 
     // Loser pulls #1 and retries cleanly.
-    const loserPull = await pullBot(loser!.bearer)
-    const loserPullBody = (await loserPull.json()) as { messages: Array<{ channel: string; seq: string }> }
-    expect(loserPullBody.messages.filter((m) => m.channel === threadRef).map((m) => m.seq)).toEqual(["#1"])
+    expect((await pullChannelMessages(loser!.bearer, threadRef)).map((m) => m.seq)).toEqual(["#1"])
 
     const retry = await postBot(loser!.bearer, { channel: threadRef, content: { text: "Loser retry" } })
     await expect(retry.json()).resolves.toMatchObject({ state: "sent", message: { seq: "#2" } })
@@ -251,11 +251,7 @@ describe("Bot thread & channel alignment invariants", () => {
   it("enforces AuthZ-first and replay-first with zero side-effect thread enrollment, and allows empty/non-deliverable threads cleanly", async () => {
     // 1. Read-only channel thread -> 403 and zero notify/cursor rows created for bot-ro.
     const roThreadId = await createThread("msg-ro-1", "Readonly thread")
-    await h.callApi(`/api/community/channels/${roThreadId}/messages`, {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.aliceCookie),
-      body: JSON.stringify({ content: "RO #1" }),
-    })
+    await postHuman(roThreadId, "RO #1")
     const roBlocked = await postBot(h.tokens.botRoBearer, {
       channel: "/Kernel#0001/announcements/#1",
       content: { text: "Forbidden write" },
@@ -282,11 +278,7 @@ describe("Bot thread & channel alignment invariants", () => {
     // Remove auto-seeded parent author bot-rw so bot-rw is strictly non-participant.
     await queries.communityChannel.deleteThreadParticipantWithCreatorHandoff(h.db, nonceThreadId, "bot-rw")
     h.sqlite.prepare("DELETE FROM account_channel_cursor WHERE account_id = 'bot-rw' AND channel_id = ?").run(nonceThreadId)
-    await h.callApi(`/api/community/channels/${nonceThreadId}/messages`, {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.aliceCookie),
-      body: JSON.stringify({ content: "Unread in nonce thread" }),
-    })
+    await postHuman(nonceThreadId, "Unread in nonce thread")
 
     const crossNonce = await postBot(h.tokens.botRwBearer, {
       channel: `/Kernel#0001/general/#${seedSeq}`,
@@ -298,14 +290,7 @@ describe("Bot thread & channel alignment invariants", () => {
     expect(getCursor("bot-rw", nonceThreadId)).toBeUndefined()
 
     // 3. Mentions-only parent channel with unmentioned #1 in side thread -> unenrolled bot sends cleanly on first try!
-    await h.callApi(
-      `/api/community/users/me/notifications/channel/resolve?ref=${encodeURIComponent("/Kernel#0001/general")}`,
-      {
-        method: "PUT",
-        headers: h.botHeaders(h.tokens.botRwBearer),
-        body: JSON.stringify({ level: "mentions" }),
-      },
-    )
+    await setBotNotificationLevel("/Kernel#0001/general", "mentions")
     const mentionsSend = await postBot(h.tokens.botRwBearer, {
       channel: `/Kernel#0001/general/#${seedSeq}`,
       content: { text: "Unmentioned thread send succeeds" },
@@ -316,21 +301,13 @@ describe("Bot thread & channel alignment invariants", () => {
 
   it("prevents permanent deadlocks whenever floor_seq > read_seq (explicit add, mention-then-delete, mentions-only re-add, and leave/re-send)", async () => {
     const createThreadWithMessages = async (count: number, opts?: { mentionBotOnLast?: boolean }) => {
-      const rootRes = await h.callApi(`/api/community/channels/${h.ids.pubChannelId}/messages`, {
-        method: "POST",
-        headers: h.humanHeaders(h.tokens.aliceCookie),
-        body: JSON.stringify({ content: `Floor root ${Math.random()}` }),
-      })
+      const rootRes = await postHuman(h.ids.pubChannelId, `Floor root ${Math.random()}`)
       const rootMsg = ((await rootRes.json()) as { message: { id: string; seq: number } }).message
       const threadId = await createThread(rootMsg.id, "Floor thread")
       const msgIds: string[] = []
       for (let i = 1; i <= count; i += 1) {
         const text = opts?.mentionBotOnLast && i === count ? `Ping @BotRW#1001 #${i}` : `History #${i}`
-        const mRes = await h.callApi(`/api/community/channels/${threadId}/messages`, {
-          method: "POST",
-          headers: h.humanHeaders(h.tokens.aliceCookie),
-          body: JSON.stringify({ content: text }),
-        })
+        const mRes = await postHuman(threadId, text)
         msgIds.push(((await mRes.json()) as { message: { id: string } }).message.id)
       }
       return { threadId, threadRef: `/Kernel#0001/general/#${rootMsg.seq}`, msgIds }
@@ -347,8 +324,7 @@ describe("Bot thread & channel alignment invariants", () => {
       source: "added",
     })
     expect(getCursor("bot-rw", tA.threadId)).toMatchObject({ participating: 1, floor_seq: 3, read_seq: 0, has_unread: 0 })
-    const pullA = await pullBot(h.tokens.botRwBearer)
-    expect(((await pullA.json()) as { messages: Array<{ channel: string }> }).messages.filter((m) => m.channel === tA.threadRef)).toHaveLength(0)
+    expect(await pullChannelMessages(h.tokens.botRwBearer, tA.threadRef)).toHaveLength(0)
     const sendA = await postBot(h.tokens.botRwBearer, { channel: tA.threadRef, content: { text: "No deadlock after add" } })
     await expect(sendA.json()).resolves.toMatchObject({ state: "sent", message: { seq: "#4" } })
 
@@ -376,41 +352,18 @@ describe("Bot thread & channel alignment invariants", () => {
     await pullBot(h.tokens.botRwBearer)
     expect(getCursor("bot-rw", tC.threadId)).toMatchObject({ read_seq: 2, has_unread: 0 })
     await queries.communityChannel.deleteThreadParticipantWithCreatorHandoff(h.db, tC.threadId, "bot-rw")
-    for (const text of ["While away #3", "While away #4"]) {
-      await h.callApi(`/api/community/channels/${tC.threadId}/messages`, {
-        method: "POST",
-        headers: h.humanHeaders(h.tokens.aliceCookie),
-        body: JSON.stringify({ content: text }),
-      })
-    }
+    for (const text of ["While away #3", "While away #4"]) await postHuman(tC.threadId, text)
     const blockC = await postBot(h.tokens.botRwBearer, { channel: tC.threadRef, content: { text: "Rejoin send" } })
     await expect(blockC.json()).resolves.toMatchObject({ state: "blocked", reason: "unaligned", latestSeq: 4 })
-    const pullC = await pullBot(h.tokens.botRwBearer)
-    const pulledC = ((await pullC.json()) as { messages: Array<{ channel: string; seq: string }> }).messages
-      .filter((m) => m.channel === tC.threadRef)
-      .map((m) => m.seq)
-    expect(pulledC).toEqual(["#3", "#4"])
+    expect((await pullChannelMessages(h.tokens.botRwBearer, tC.threadRef)).map((m) => m.seq)).toEqual(["#3", "#4"])
     const sendC = await postBot(h.tokens.botRwBearer, { channel: tC.threadRef, content: { text: "Rejoined aligned send" } })
     await expect(sendC.json()).resolves.toMatchObject({ state: "sent", message: { seq: "#5" } })
 
     // Case D: mentions-only channel + leave thread with unread mention #1 + #2..#3 posted + re-added -> NO deadlock!
     const tD = await createThreadWithMessages(1, { mentionBotOnLast: true })
-    await h.callApi(
-      `/api/community/users/me/notifications/channel/resolve?ref=${encodeURIComponent(tD.threadRef)}`,
-      {
-        method: "PUT",
-        headers: h.botHeaders(h.tokens.botRwBearer),
-        body: JSON.stringify({ level: "mentions" }),
-      },
-    )
+    await setBotNotificationLevel(tD.threadRef, "mentions")
     await queries.communityChannel.deleteThreadParticipantWithCreatorHandoff(h.db, tD.threadId, "bot-rw")
-    for (const text of ["No mention #2", "No mention #3"]) {
-      await h.callApi(`/api/community/channels/${tD.threadId}/messages`, {
-        method: "POST",
-        headers: h.humanHeaders(h.tokens.aliceCookie),
-        body: JSON.stringify({ content: text }),
-      })
-    }
+    for (const text of ["No mention #2", "No mention #3"]) await postHuman(tD.threadId, text)
     await queries.communityThread.addThreadParticipant(h.db, {
       threadChannelId: tD.threadId,
       userId: "bot-rw",
@@ -422,17 +375,9 @@ describe("Bot thread & channel alignment invariants", () => {
 
   it("does not deadlock on archived forum post with unread replies", async () => {
     // Tag opener msg-fpost-2 as archived so readArchivedForumPost recognizes the archived forum post.
-    h.sqlite
-      .prepare("INSERT OR IGNORE INTO community_message_tag (id, message_id, channel_id, tag) VALUES ('tag-fpost-2-arch', 'msg-fpost-2', ?, 'archived')")
-      .run(h.ids.forumChannelId)
+    seedArchivedPostTags(["archived"])
     // Seed an unread reply in the archived forum post (ch-forum-archived, opener seq #2) where bot-rw participates.
-    await queries.communityThread.addThreadParticipant(h.db, {
-      threadChannelId: h.ids.forumArchivedPostId,
-      userId: "bot-rw",
-      source: "added",
-      floorMode: "zero",
-      initialHasUnread: false,
-    })
+    await enrollBotInArchivedPost()
     await queries.communityMessage.createMessage(h.db, {
       authorId: "alice",
       authorKind: "human",
@@ -443,9 +388,7 @@ describe("Bot thread & channel alignment invariants", () => {
     })
 
     // inbox pull ignores archived channels, so sending must not block unaligned.
-    const pullRes = await pullBot(h.tokens.botRwBearer)
-    const pulled = ((await pullRes.json()) as { messages: Array<{ channel: string }> }).messages
-    expect(pulled.some((m) => m.channel === "/Kernel#0001/ideas/#2")).toBe(false)
+    expect(await pullChannelMessages(h.tokens.botRwBearer, "/Kernel#0001/ideas/#2")).toHaveLength(0)
 
     const sendRes = await postBot(h.tokens.botRwBearer, {
       channel: "/Kernel#0001/ideas/#2",
@@ -454,10 +397,7 @@ describe("Bot thread & channel alignment invariants", () => {
     expect(sendRes.status).toBe(200)
     await expect(sendRes.json()).resolves.toMatchObject({ state: "sent" })
     // Bot sends must NOT auto-unarchive the forum post.
-    const chAfterBot = h.sqlite
-      .prepare("SELECT archived FROM community_channel WHERE id = ?")
-      .get(h.ids.forumArchivedPostId) as { archived: number }
-    expect(chAfterBot.archived).toBe(1)
+    expect(getArchivedFlag()).toBe(1)
   })
 
   const seedArchivedPostTags = (tags: string[]) => {
@@ -473,120 +413,68 @@ describe("Bot thread & channel alignment invariants", () => {
   it("auto-unarchives archived forum post on human reply and delivers to bot on inbox pull", async () => {
     // Tag opener msg-fpost-2 as archived + roadmap (alice is the author; bob is a non-author member).
     seedArchivedPostTags(["archived", "roadmap"])
-    await queries.communityThread.addThreadParticipant(h.db, {
-      threadChannelId: h.ids.forumArchivedPostId,
-      userId: "bot-rw",
-      source: "added",
-      floorMode: "zero",
-      initialHasUnread: false,
-    })
+    await enrollBotInArchivedPost()
 
     // Sanity: non-forum archived channel still rejects human sends with 403.
-    h.sqlite
-      .prepare("UPDATE community_channel SET archived = 1 WHERE id = ?")
-      .run(h.ids.sideThreadId)
-    const archivedSideRes = await h.callApi(`/api/community/channels/${h.ids.sideThreadId}/messages`, {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.bobCookie),
-      body: JSON.stringify({ content: "Blocked on non-forum archived thread" }),
-    })
-    expect(archivedSideRes.status).toBe(403)
+    h.sqlite.prepare("UPDATE community_channel SET archived = 1 WHERE id = ?").run(h.ids.sideThreadId)
+    expect((await postHuman(h.ids.sideThreadId, "Blocked on non-forum archived thread", h.tokens.bobCookie)).status)
+      .toBe(403)
 
     h.resetCounters()
 
     // Non-author human (bob) replies in the archived forum post -> succeeds & auto-unarchives!
-    const humanRes = await h.callApi(`/api/community/channels/${h.ids.forumArchivedPostId}/messages`, {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.bobCookie),
-      body: JSON.stringify({ content: "Reopening with a follow-up question for bot" }),
-    })
+    const humanRes = await postHuman(
+      h.ids.forumArchivedPostId,
+      "Reopening with a follow-up question for bot",
+      h.tokens.bobCookie,
+    )
     expect(humanRes.status).toBe(201)
     await h.flushWaitUntil()
 
     // 1. DB archived flag cleared and 'archived' tag removed while keeping 'roadmap'.
-    const chAfterHuman = h.sqlite
-      .prepare("SELECT archived FROM community_channel WHERE id = ?")
-      .get(h.ids.forumArchivedPostId) as { archived: number }
-    expect(chAfterHuman.archived).toBe(0)
-    const remainingTags = (
-      h.sqlite
-        .prepare("SELECT tag FROM community_message_tag WHERE message_id = 'msg-fpost-2' ORDER BY tag ASC")
-        .all() as Array<{ tag: string }>
-    ).map((r) => r.tag)
-    expect(remainingTags).toEqual(["roadmap"])
+    expect(getArchivedFlag()).toBe(0)
+    expect(getArchivedPostTags()).toEqual(["roadmap"])
 
     // 2. WS CHILD_CHANNEL_UPDATE broadcast sent to parent forum with archived: false & updated tags.
-    const unarchiveBroadcast = h.counters.wsDoRpcs.find((rpc) => {
-      const serialized = JSON.stringify(rpc.body)
-      return (
-        serialized.includes("community:channel.child_update")
-        && serialized.includes(h.ids.forumArchivedPostId)
-        && serialized.includes('"archived":false')
-      )
-    })
+    const unarchiveBroadcast = findUnarchiveBroadcast()
     expect(unarchiveBroadcast).toBeDefined()
     expect(JSON.stringify(unarchiveBroadcast?.body)).toContain('"tags":["roadmap"]')
 
     // 3. Participating bot cursor has_unread=1 and inbox pull immediately delivers bob's reply!
     expect(getCursor("bot-rw", h.ids.forumArchivedPostId)?.has_unread).toBe(1)
-    const pullRes = await pullBot(h.tokens.botRwBearer)
-    expect(pullRes.status).toBe(200)
-    const pulled = ((await pullRes.json()) as {
-      messages: Array<{ channel: string; content?: { text?: string } }>
-    }).messages
-    expect(
-      pulled.some(
-        (m) =>
-          m.channel === "/Kernel#0001/ideas/#2"
-          && m.content?.text === "Reopening with a follow-up question for bot",
-      ),
-    ).toBe(true)
+    const pulled = await pullChannelMessages(h.tokens.botRwBearer, "/Kernel#0001/ideas/#2")
+    expect(pulled.some((m) => m.content?.text === "Reopening with a follow-up question for bot")).toBe(true)
   })
 
   it("keeps archived forum post untouched on rejected empty or invalid-attachment human sends", async () => {
     seedArchivedPostTags(["archived", "roadmap"])
-    const countBefore = (
-      h.sqlite
-        .prepare("SELECT COUNT(*) AS n FROM community_message WHERE channel_id = ?")
-        .get(h.ids.forumArchivedPostId) as { n: number }
-    ).n
+    const countMessages = () =>
+      (
+        h.sqlite
+          .prepare("SELECT COUNT(*) AS n FROM community_message WHERE channel_id = ?")
+          .get(h.ids.forumArchivedPostId) as { n: number }
+      ).n
+    const countBefore = countMessages()
 
     h.resetCounters()
 
     // 1. Empty human message -> 400; archived=1 & 'archived' tag remain intact, 0 broadcasts.
-    const emptyRes = await h.callApi(`/api/community/channels/${h.ids.forumArchivedPostId}/messages`, {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.bobCookie),
-      body: JSON.stringify({ content: "   " }),
-    })
-    expect(emptyRes.status).toBe(400)
+    expect((await postHuman(h.ids.forumArchivedPostId, "   ", h.tokens.bobCookie)).status).toBe(400)
     await h.flushWaitUntil()
 
     // 2. Invalid/missing attachment -> 400/404; archived=1 & 'archived' tag remain intact, 0 broadcasts.
-    const badAttachRes = await h.callApi(`/api/community/channels/${h.ids.forumArchivedPostId}/messages`, {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.bobCookie),
-      body: JSON.stringify({ content: "with bad file", attachments: ["att_missing_999"] }),
-    })
+    const badAttachRes = await postHuman(
+      h.ids.forumArchivedPostId,
+      "with bad file",
+      h.tokens.bobCookie,
+      { attachments: ["att_missing_999"] },
+    )
     expect([400, 404]).toContain(badAttachRes.status)
     await h.flushWaitUntil()
 
-    const countAfter = (
-      h.sqlite
-        .prepare("SELECT COUNT(*) AS n FROM community_message WHERE channel_id = ?")
-        .get(h.ids.forumArchivedPostId) as { n: number }
-    ).n
-    expect(countAfter).toBe(countBefore)
-    const chAfter = h.sqlite
-      .prepare("SELECT archived FROM community_channel WHERE id = ?")
-      .get(h.ids.forumArchivedPostId) as { archived: number }
-    expect(chAfter.archived).toBe(1)
-    const tagsAfter = (
-      h.sqlite
-        .prepare("SELECT tag FROM community_message_tag WHERE message_id = 'msg-fpost-2' ORDER BY tag ASC")
-        .all() as Array<{ tag: string }>
-    ).map((r) => r.tag)
-    expect(tagsAfter).toEqual(["archived", "roadmap"])
+    expect(countMessages()).toBe(countBefore)
+    expect(getArchivedFlag()).toBe(1)
+    expect(getArchivedPostTags()).toEqual(["archived", "roadmap"])
     const unarchiveBroadcasts = h.counters.wsDoRpcs.filter((rpc) =>
       JSON.stringify(rpc.body).includes("community:channel.child_update"),
     )
@@ -595,20 +483,10 @@ describe("Bot thread & channel alignment invariants", () => {
 
   it("auto-unarchives archived forum post on human forward and delivers to bot on inbox pull", async () => {
     seedArchivedPostTags(["archived", "roadmap"])
-    await queries.communityThread.addThreadParticipant(h.db, {
-      threadChannelId: h.ids.forumArchivedPostId,
-      userId: "bot-rw",
-      source: "added",
-      floorMode: "zero",
-      initialHasUnread: false,
-    })
+    await enrollBotInArchivedPost()
 
     // Seed a source message in general to forward into the archived forum post.
-    const srcRes = await h.callApi(`/api/community/channels/${h.ids.pubChannelId}/messages`, {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.aliceCookie),
-      body: JSON.stringify({ content: "Forwardable context" }),
-    })
+    const srcRes = await postHuman(h.ids.pubChannelId, "Forwardable context")
     expect(srcRes.status).toBe(201)
     const srcMsgId = ((await srcRes.json()) as { message: { id: string } }).message.id
 
@@ -627,38 +505,15 @@ describe("Bot thread & channel alignment invariants", () => {
     expect(fwdRes.status).toBe(201)
     await h.flushWaitUntil()
 
-    const chAfter = h.sqlite
-      .prepare("SELECT archived FROM community_channel WHERE id = ?")
-      .get(h.ids.forumArchivedPostId) as { archived: number }
-    expect(chAfter.archived).toBe(0)
-    const remainingTags = (
-      h.sqlite
-        .prepare("SELECT tag FROM community_message_tag WHERE message_id = 'msg-fpost-2' ORDER BY tag ASC")
-        .all() as Array<{ tag: string }>
-    ).map((r) => r.tag)
-    expect(remainingTags).toEqual(["roadmap"])
-
-    const unarchiveBroadcast = h.counters.wsDoRpcs.find((rpc) => {
-      const serialized = JSON.stringify(rpc.body)
-      return (
-        serialized.includes("community:channel.child_update")
-        && serialized.includes(h.ids.forumArchivedPostId)
-        && serialized.includes('"archived":false')
-      )
-    })
-    expect(unarchiveBroadcast).toBeDefined()
+    expect(getArchivedFlag()).toBe(0)
+    expect(getArchivedPostTags()).toEqual(["roadmap"])
+    expect(findUnarchiveBroadcast()).toBeDefined()
     expect(getCursor("bot-rw", h.ids.forumArchivedPostId)?.has_unread).toBe(1)
 
-    const pullRes = await pullBot(h.tokens.botRwBearer)
-    expect(pullRes.status).toBe(200)
-    const pulled = ((await pullRes.json()) as {
-      messages: Array<{ channel: string; content?: { text?: string } }>
-    }).messages
+    const pulled = await pullChannelMessages(h.tokens.botRwBearer, "/Kernel#0001/ideas/#2")
     expect(
       pulled.some(
-        (m) =>
-          m.channel === "/Kernel#0001/ideas/#2"
-          && m.content?.text?.includes("Forwarding into archived post")
+        (m) => m.content?.text?.includes("Forwarding into archived post")
           && m.content?.text?.includes("Forwardable context"),
       ),
     ).toBe(true)
@@ -685,25 +540,9 @@ describe("Bot thread & channel alignment invariants", () => {
     await expect(okRes.json()).resolves.toEqual({ tags: ["bug", "roadmap"] })
     await h.flushWaitUntil()
 
-    const chAfter = h.sqlite
-      .prepare("SELECT archived FROM community_channel WHERE id = ?")
-      .get(h.ids.forumArchivedPostId) as { archived: number }
-    expect(chAfter.archived).toBe(0)
-    const remainingTags = (
-      h.sqlite
-        .prepare("SELECT tag FROM community_message_tag WHERE message_id = 'msg-fpost-2' ORDER BY tag ASC")
-        .all() as Array<{ tag: string }>
-    ).map((r) => r.tag)
-    expect(remainingTags).toEqual(["bug", "roadmap"])
-
-    const broadcast = h.counters.wsDoRpcs.find((rpc) => {
-      const serialized = JSON.stringify(rpc.body)
-      return (
-        serialized.includes("community:channel.child_update")
-        && serialized.includes(h.ids.forumArchivedPostId)
-        && serialized.includes('"archived":false')
-      )
-    })
+    expect(getArchivedFlag()).toBe(0)
+    expect(getArchivedPostTags()).toEqual(["bug", "roadmap"])
+    const broadcast = findUnarchiveBroadcast()
     expect(broadcast).toBeDefined()
     expect(JSON.stringify(broadcast?.body)).toContain('"tags":["bug","roadmap"]')
   })
@@ -737,14 +576,7 @@ describe("Bot thread & channel alignment invariants", () => {
 
     // 2. Forum top-level in mentions-only mode: concurrent unmentioned opener triggers seq_conflict -> retries once!
     vi.restoreAllMocks()
-    await h.callApi(
-      `/api/community/users/me/notifications/channel/resolve?ref=${encodeURIComponent("/Kernel#0001/ideas")}`,
-      {
-        method: "PUT",
-        headers: h.botHeaders(h.tokens.botRwBearer),
-        body: JSON.stringify({ level: "mentions" }),
-      },
-    )
+    await setBotNotificationLevel("/Kernel#0001/ideas", "mentions")
     let forumInjected = false
     vi.spyOn(queries.communityMessage, "createMessage").mockImplementation(async (db, data: any) => {
       if (!forumInjected && data.channelId === h.ids.forumChannelId && data.expectedSeq !== undefined) {
@@ -834,14 +666,7 @@ describe("Bot thread & channel alignment invariants", () => {
 
     // 5. Deliverable concurrent seq_conflict on forum top-level (all notifications) returns blocked: unaligned.
     vi.restoreAllMocks()
-    await h.callApi(
-      `/api/community/users/me/notifications/channel/resolve?ref=${encodeURIComponent("/Kernel#0001/ideas")}`,
-      {
-        method: "PUT",
-        headers: h.botHeaders(h.tokens.botRwBearer),
-        body: JSON.stringify({ level: "all" }),
-      },
-    )
+    await setBotNotificationLevel("/Kernel#0001/ideas", "all")
     let forumDeliverableInjected = false
     vi.spyOn(queries.communityMessage, "createMessage").mockImplementation(async (db, data: any) => {
       if (!forumDeliverableInjected && data.channelId === h.ids.forumChannelId && data.expectedSeq !== undefined) {
@@ -923,12 +748,7 @@ describe("Bot thread & channel alignment invariants", () => {
     ).toBe(false)
 
     // 3. skipOwnerDmAlignment with piggybacked target ackCursors still advances DB read cursor.
-    const dmMsgRes = await h.callApi(`/api/community/channels/${h.ids.dmAliceBotId}/messages`, {
-      method: "POST",
-      headers: h.humanHeaders(h.tokens.aliceCookie),
-      body: JSON.stringify({ content: "Owner DM #2" }),
-    })
-    expect(dmMsgRes.status).toBe(201)
+    expect((await postHuman(h.ids.dmAliceBotId, "Owner DM #2")).status).toBe(201)
     const dmSend = await handleBotSend(
       { db: h.db, env: h.env, executionCtx: h.execCtx },
       "bot-rw",

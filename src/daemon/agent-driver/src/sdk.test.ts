@@ -56,6 +56,39 @@ function sdkTestLane(receipt = "fresh-receipt") {
   };
 }
 
+function makeClaudeRegistry(createAdapter: () => ClaudeDriver) {
+  return createAgentDriverRegistry<BuiltinBackendSpecs>([{
+    id: "claude",
+    contractVersion: 2,
+    capabilities: claudeCapabilities,
+    createAdapter,
+  }]);
+}
+
+async function withTempDir(prefix: string, fn: (dir: string) => Promise<void>) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  try {
+    await fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function expectAdapterContractInvalid(
+  sdk: ReturnType<typeof createAgentDriverSdkWithRegistry<BuiltinBackendSpecs>>,
+  prepare: ReturnType<typeof vi.spyOn>,
+) {
+  await expect(sdk.probe({ backend: "claude" })).resolves.toMatchObject({
+    status: "unhealthy",
+    error: { code: "adapter_contract_invalid", retryable: false },
+  });
+  await expect(sdk.open(claudeInput)).resolves.toMatchObject({
+    ok: false,
+    error: { code: "adapter_contract_invalid", retryable: false },
+  });
+  expect(prepare).not.toHaveBeenCalled();
+}
+
 describe("createAgentDriverSdk", () => {
   it("exposes the built-ins with default options", () => {
     expect(createAgentDriverSdk().backendIds).toEqual(["claude", "codex-app", "codex-cli", "cursor", "devin", "grok", "opencode", "pi", "agy", "qoder", "copilot", "cursor-sdk", "pi-durable"]);
@@ -234,26 +267,20 @@ describe("createAgentDriverSdk", () => {
   });
 
   it("creates a fresh workspace before public instruction materialization and lane open", async () => {
-    const base = mkdtempSync(join(tmpdir(), "agent-driver-fresh-workspace-"));
-    const workingDirectory = join(base, "nested", "agent");
-    const host = createFakeAgentDriverHost();
-    const adapter = new ClaudeDriver();
-    vi.spyOn(adapter, "beginTurn").mockReturnValue("fresh-receipt");
-    const lane = sdkTestLane();
-    const openLane = vi.spyOn(adapter, "openLane").mockImplementation(async (ctx) => {
-      expect(ctx.workingDirectory).toBe(workingDirectory);
-      expect(readFileSync(join(workingDirectory, "AGENTS.md"), "utf8")).toBe("Fresh instructions.");
-      expect(readFileSync(join(workingDirectory, "CLAUDE.md"), "utf8")).toBe("Fresh instructions.");
-      return lane;
-    });
-    const registry = createAgentDriverRegistry<BuiltinBackendSpecs>([{
-      id: "claude",
-      contractVersion: 2,
-      capabilities: claudeCapabilities,
-      createAdapter: () => adapter,
-    }]);
+    await withTempDir("agent-driver-fresh-workspace-", async (base) => {
+      const workingDirectory = join(base, "nested", "agent");
+      const host = createFakeAgentDriverHost();
+      const adapter = new ClaudeDriver();
+      vi.spyOn(adapter, "beginTurn").mockReturnValue("fresh-receipt");
+      const lane = sdkTestLane();
+      const openLane = vi.spyOn(adapter, "openLane").mockImplementation(async (ctx) => {
+        expect(ctx.workingDirectory).toBe(workingDirectory);
+        expect(readFileSync(join(workingDirectory, "AGENTS.md"), "utf8")).toBe("Fresh instructions.");
+        expect(readFileSync(join(workingDirectory, "CLAUDE.md"), "utf8")).toBe("Fresh instructions.");
+        return lane;
+      });
+      const registry = makeClaudeRegistry(() => adapter);
 
-    try {
       const opened = await createAgentDriverSdkWithRegistry({ registry, host }).open({
         ...claudeInput,
         launch: {
@@ -270,30 +297,22 @@ describe("createAgentDriverSdk", () => {
       await opened.session.stop({ reason: "shutdown", forceAfterMs: 1 });
       expect(lane.stop).toHaveBeenCalledTimes(1);
       expect(host.releases).toHaveLength(1);
-    } finally {
-      rmSync(base, { recursive: true, force: true });
-    }
+    });
   });
 
   it("creates a fresh workspace for empty instructions before lane open", async () => {
-    const base = mkdtempSync(join(tmpdir(), "agent-driver-empty-workspace-"));
-    const workingDirectory = join(base, "nested", "agent");
-    const host = createFakeAgentDriverHost();
-    const adapter = new ClaudeDriver();
-    vi.spyOn(adapter, "beginTurn").mockReturnValue("fresh-receipt");
-    const lane = sdkTestLane();
-    const openLane = vi.spyOn(adapter, "openLane").mockImplementation(async () => {
-      expect(existsSync(workingDirectory)).toBe(true);
-      return lane;
-    });
-    const registry = createAgentDriverRegistry<BuiltinBackendSpecs>([{
-      id: "claude",
-      contractVersion: 2,
-      capabilities: claudeCapabilities,
-      createAdapter: () => adapter,
-    }]);
+    await withTempDir("agent-driver-empty-workspace-", async (base) => {
+      const workingDirectory = join(base, "nested", "agent");
+      const host = createFakeAgentDriverHost();
+      const adapter = new ClaudeDriver();
+      vi.spyOn(adapter, "beginTurn").mockReturnValue("fresh-receipt");
+      const lane = sdkTestLane();
+      const openLane = vi.spyOn(adapter, "openLane").mockImplementation(async () => {
+        expect(existsSync(workingDirectory)).toBe(true);
+        return lane;
+      });
+      const registry = makeClaudeRegistry(() => adapter);
 
-    try {
       const opened = await createAgentDriverSdkWithRegistry({ registry, host }).open({
         ...claudeInput,
         launch: { ...claudeInput.launch, workingDirectory },
@@ -305,28 +324,19 @@ describe("createAgentDriverSdk", () => {
       expect(openLane).toHaveBeenCalledTimes(1);
       await opened.session.stop({ reason: "shutdown", forceAfterMs: 1 });
       expect(host.releases).toHaveLength(1);
-    } finally {
-      rmSync(base, { recursive: true, force: true });
-    }
+    });
   });
 
   it("preserves existing workspace content while materializing instructions", async () => {
-    const workingDirectory = mkdtempSync(join(tmpdir(), "agent-driver-existing-workspace-"));
-    const marker = join(workingDirectory, "keep.txt");
-    writeFileSync(marker, "keep me");
-    const host = createFakeAgentDriverHost();
-    const adapter = new ClaudeDriver();
-    vi.spyOn(adapter, "beginTurn").mockReturnValue("fresh-receipt");
-    const lane = sdkTestLane();
-    vi.spyOn(adapter, "openLane").mockResolvedValue(lane);
-    const registry = createAgentDriverRegistry<BuiltinBackendSpecs>([{
-      id: "claude",
-      contractVersion: 2,
-      capabilities: claudeCapabilities,
-      createAdapter: () => adapter,
-    }]);
+    await withTempDir("agent-driver-existing-workspace-", async (workingDirectory) => {
+      const marker = join(workingDirectory, "keep.txt");
+      writeFileSync(marker, "keep me");
+      const host = createFakeAgentDriverHost();
+      const adapter = new ClaudeDriver();
+      vi.spyOn(adapter, "beginTurn").mockReturnValue("fresh-receipt");
+      vi.spyOn(adapter, "openLane").mockResolvedValue(sdkTestLane());
+      const registry = makeClaudeRegistry(() => adapter);
 
-    try {
       const opened = await createAgentDriverSdkWithRegistry({ registry, host }).open({
         ...claudeInput,
         launch: {
@@ -342,26 +352,18 @@ describe("createAgentDriverSdk", () => {
       expect(readFileSync(marker, "utf8")).toBe("keep me");
       await opened.session.stop({ reason: "shutdown", forceAfterMs: 1 });
       expect(host.releases).toHaveLength(1);
-    } finally {
-      rmSync(workingDirectory, { recursive: true, force: true });
-    }
+    });
   });
 
   it("fails closed before physical lane open when the workspace path is not a directory", async () => {
-    const base = mkdtempSync(join(tmpdir(), "agent-driver-invalid-workspace-"));
-    const workingDirectory = join(base, "not-a-directory");
-    writeFileSync(workingDirectory, "occupied");
-    const host = createFakeAgentDriverHost();
-    const adapter = new ClaudeDriver();
-    const openLane = vi.spyOn(adapter, "openLane").mockResolvedValue(sdkTestLane());
-    const registry = createAgentDriverRegistry<BuiltinBackendSpecs>([{
-      id: "claude",
-      contractVersion: 2,
-      capabilities: claudeCapabilities,
-      createAdapter: () => adapter,
-    }]);
+    await withTempDir("agent-driver-invalid-workspace-", async (base) => {
+      const workingDirectory = join(base, "not-a-directory");
+      writeFileSync(workingDirectory, "occupied");
+      const host = createFakeAgentDriverHost();
+      const adapter = new ClaudeDriver();
+      const openLane = vi.spyOn(adapter, "openLane").mockResolvedValue(sdkTestLane());
+      const registry = makeClaudeRegistry(() => adapter);
 
-    try {
       const opened = await createAgentDriverSdkWithRegistry({ registry, host }).open({
         ...claudeInput,
         launch: {
@@ -384,9 +386,7 @@ describe("createAgentDriverSdk", () => {
       expect(openLane).not.toHaveBeenCalled();
       expect(opened.session.snapshot().diagnostics.metrics.physicalOpenCount).toBe(0);
       expect(host.releases).toHaveLength(1);
-    } finally {
-      rmSync(base, { recursive: true, force: true });
-    }
+    });
   });
 
   it("opens a sixth backend through only its public adapter registration", async () => {
@@ -462,27 +462,12 @@ describe("createAgentDriverSdk", () => {
   it("fails adapter identity validation before host preparation", async () => {
     const host = createFakeAgentDriverHost();
     const prepare = vi.spyOn(host, "prepareExecution");
-    const registry = createAgentDriverRegistry<BuiltinBackendSpecs>([{
-      id: "claude",
-      contractVersion: 2,
-      capabilities: claudeCapabilities,
-      createAdapter: () => {
-        const adapter = new ClaudeDriver();
-        Object.defineProperty(adapter, "id", { value: "codex" });
-        return adapter;
-      },
-    }]);
-    const sdk = createAgentDriverSdkWithRegistry({ registry, host });
-
-    await expect(sdk.probe({ backend: "claude" })).resolves.toMatchObject({
-      status: "unhealthy",
-      error: { code: "adapter_contract_invalid", retryable: false },
+    const registry = makeClaudeRegistry(() => {
+      const adapter = new ClaudeDriver();
+      Object.defineProperty(adapter, "id", { value: "codex" });
+      return adapter;
     });
-    await expect(sdk.open(claudeInput)).resolves.toMatchObject({
-      ok: false,
-      error: { code: "adapter_contract_invalid", retryable: false },
-    });
-    expect(prepare).not.toHaveBeenCalled();
+    await expectAdapterContractInvalid(createAgentDriverSdkWithRegistry({ registry, host }), prepare);
   });
 
   it("reports a malformed optional recent-context hook as an adapter contract error", async () => {
@@ -491,12 +476,7 @@ describe("createAgentDriverSdk", () => {
       configurable: true,
       value: "not-a-function",
     });
-    const registry = createAgentDriverRegistry<BuiltinBackendSpecs>([{
-      id: "claude",
-      contractVersion: 2,
-      capabilities: claudeCapabilities,
-      createAdapter: () => adapter,
-    }]);
+    const registry = makeClaudeRegistry(() => adapter);
     const sdk = createAgentDriverSdkWithRegistry({ registry, host: createFakeAgentDriverHost() });
 
     await expect(sdk.discoverRecentContext({
@@ -531,18 +511,8 @@ describe("createAgentDriverSdk", () => {
         createAdapter,
       }),
     } as unknown as AgentDriverRegistry<BuiltinBackendSpecs>;
-    const sdk = createAgentDriverSdkWithRegistry({ registry, host });
-
-    await expect(sdk.probe({ backend: "claude" })).resolves.toMatchObject({
-      status: "unhealthy",
-      error: { code: "adapter_contract_invalid", retryable: false },
-    });
-    await expect(sdk.open(claudeInput)).resolves.toMatchObject({
-      ok: false,
-      error: { code: "adapter_contract_invalid", retryable: false },
-    });
+    await expectAdapterContractInvalid(createAgentDriverSdkWithRegistry({ registry, host }), prepare);
     expect(createAdapter).not.toHaveBeenCalled();
-    expect(prepare).not.toHaveBeenCalled();
   });
 
   it("accepts an opaque third-party transport kind without protocol-name branching", async () => {
@@ -561,12 +531,7 @@ describe("createAgentDriverSdk", () => {
       },
     });
     vi.spyOn(adapter, "probe").mockResolvedValue({ status: "healthy", version: "7.0.0" });
-    const registry = createAgentDriverRegistry<BuiltinBackendSpecs>([{
-      id: "claude",
-      contractVersion: 2,
-      capabilities: claudeCapabilities,
-      createAdapter: () => adapter,
-    }]);
+    const registry = makeClaudeRegistry(() => adapter);
 
     await expect(createAgentDriverSdkWithRegistry({ registry }).probe({ backend: "claude" }))
       .resolves.toMatchObject({ status: "healthy", version: "7.0.0" });
@@ -600,28 +565,13 @@ describe("createAgentDriverSdk", () => {
     const host = createFakeAgentDriverHost();
     const prepare = vi.spyOn(host, "prepareExecution");
     const valid = new ClaudeDriver();
-    const registry = createAgentDriverRegistry<BuiltinBackendSpecs>([{
-      id: "claude",
-      contractVersion: 2,
-      capabilities: claudeCapabilities,
-      createAdapter: () => {
-        for (const [key, value] of Object.entries(override)) {
-          Object.defineProperty(valid, key, { configurable: true, value });
-        }
-        return valid as never;
-      },
-    }]);
-    const sdk = createAgentDriverSdkWithRegistry({ registry, host });
-
-    await expect(sdk.probe({ backend: "claude" })).resolves.toMatchObject({
-      status: "unhealthy",
-      error: { code: "adapter_contract_invalid", retryable: false },
+    const registry = makeClaudeRegistry(() => {
+      for (const [key, value] of Object.entries(override)) {
+        Object.defineProperty(valid, key, { configurable: true, value });
+      }
+      return valid as never;
     });
-    await expect(sdk.open(claudeInput)).resolves.toMatchObject({
-      ok: false,
-      error: { code: "adapter_contract_invalid", retryable: false },
-    });
-    expect(prepare).not.toHaveBeenCalled();
+    await expectAdapterContractInvalid(createAgentDriverSdkWithRegistry({ registry, host }), prepare);
   });
 
   it("scrubs adapter lastErrorDetail into BackendProbe.error.message while keeping stable error code", async () => {
@@ -631,12 +581,7 @@ describe("createAgentDriverSdk", () => {
       lastError: "UNKNOWN_spawn_-4094_exe_direct",
       lastErrorDetail: "spawn failed at C:\\Users\\Alice\\opencode.exe, token sk-ant-secret999",
     });
-    const registry = createAgentDriverRegistry<BuiltinBackendSpecs>([{
-      id: "claude",
-      contractVersion: 2,
-      capabilities: claudeCapabilities,
-      createAdapter: () => adapter,
-    }]);
+    const registry = makeClaudeRegistry(() => adapter);
     const sdk = createAgentDriverSdkWithRegistry({ registry, host: createFakeAgentDriverHost() });
     const res = await sdk.probe({ backend: "claude" });
     expect(res.status).toBe("unhealthy");
