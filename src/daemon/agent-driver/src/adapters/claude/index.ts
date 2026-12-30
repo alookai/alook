@@ -232,11 +232,21 @@ export class ClaudeDriver implements BackendAdapter {
       shell: probeSpec.shell,
     });
     this.proc = proc;
-    proc.once?.("exit", () => {
+    const settleProcessEnd = (code: string, message: string): void => {
+      if (this.proc === proc) this.proc = null;
       this.compacting = false;
-      this.failPendingSettingsUpdates(
+      this.failPendingSettingsUpdates(code, message);
+    };
+    proc.once?.("exit", () => {
+      settleProcessEnd(
         "settings_process_exited",
         "Claude exited before acknowledging the settings update",
+      );
+    });
+    proc.once?.("error", (err) => {
+      settleProcessEnd(
+        "settings_process_error",
+        `Claude process errored before acknowledging the settings update: ${String(err)}`,
       );
     });
 

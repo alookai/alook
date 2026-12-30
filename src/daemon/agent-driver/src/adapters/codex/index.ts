@@ -514,29 +514,31 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
     }
     const isRootEvent = (event: AdapterEvent): boolean =>
       !event.attribution || event.attribution.scope === "root";
+    for (const event of events) {
+      if (event.kind !== "session_init") continue;
+      if (this.requestedSessionId && event.sessionId !== this.requestedSessionId) {
+        this.pendingInitialPrompt = null;
+        return [{
+          kind: "error",
+          code: "reset_required",
+          scope: "session",
+          message: "Codex did not restore the requested thread",
+        }];
+      }
+      event.acquisition = { status: this.requestedSessionId ? "resumed" : "created", evidence: "native_api" };
+    }
     let observedRootConfigModel = false;
     for (const event of events) {
       if (event.kind === "configuration_observed" && isRootEvent(event) && event.observation.model) {
         rememberThreadModel(this.codexHomeRoot, this.eventNormalizer.currentSessionId, event.observation.model);
         observedRootConfigModel = true;
-      } else if (
-        event.kind === "model_observed"
-        && isRootEvent(event)
-        && event.observation.source !== "aggregate"
-        && event.observation.model
-      ) {
-        rememberThreadModel(this.codexHomeRoot, this.eventNormalizer.currentSessionId, event.observation.model);
       }
     }
-    for (const event of events) {
-      if (event.kind !== "session_init") continue;
-      if (this.requestedSessionId && event.sessionId !== this.requestedSessionId) {
-        this.pendingInitialPrompt = null;
-        return [{ kind: "error", code: "reset_required", scope: "session", message: "Codex did not restore the requested thread" }];
-      }
-      event.acquisition = { status: this.requestedSessionId ? "resumed" : "created", evidence: "native_api" };
-      if (!observedRootConfigModel && this.sentModelOnLaunch) {
-        rememberThreadModel(this.codexHomeRoot, event.sessionId, this.sentModelOnLaunch);
+    if (!observedRootConfigModel && this.sentModelOnLaunch) {
+      for (const event of events) {
+        if (event.kind === "session_init" && isRootEvent(event)) {
+          rememberThreadModel(this.codexHomeRoot, event.sessionId, this.sentModelOnLaunch);
+        }
       }
     }
     if (this.pendingInitialPrompt !== null && events.some((event) => event.kind === "session_init")) {

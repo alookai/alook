@@ -474,6 +474,61 @@ describe("readCodexQuota", () => {
       });
       expect(logoutSpawn).toHaveBeenCalledTimes(1);
       expect(afterLogout).toMatchObject({ status: "error", code: "unauthorized" });
+
+      // 6. TTL expiration invalidates cached live quota and spawns a fresh probe.
+      const ttlHome = makeTmp();
+      writeFileSync(join(ttlHome, "auth.json"), JSON.stringify({
+        tokens: { access_token: "oauth-ttl", account_id: "acct-ttl" },
+      }));
+      const ttlNorm = new CodexEventNormalizer(ttlHome);
+      ttlNorm.registerAccountReadRequest(1);
+      ttlNorm.normalizeLine(JSON.stringify({
+        id: 1,
+        result: { account: { type: "chatgpt", email: "ttl@example.test", planType: "pro" } },
+      }));
+      ttlNorm.registerQuotaReadRequest(2);
+      ttlNorm.normalizeLine(JSON.stringify({
+        id: 2,
+        result: { rateLimits: { primary: { usedPercent: 22, windowDurationMins: 300 } } },
+      }));
+      vi.advanceTimersByTime(61_000);
+      const ttlSpawn = vi.fn(() => makeProbeProc(44, "ttl@example.test"));
+      const afterTtl = await readCodexQuota({
+        command: "/usr/local/bin/codex",
+        env: { CODEX_HOME: ttlHome },
+        spawn: ttlSpawn as never,
+        cleanup: async () => {},
+      });
+      expect(ttlSpawn).toHaveBeenCalledTimes(1);
+      expect(afterTtl).toMatchObject({ status: "available", limits: [expect.objectContaining({ usedPercent: 44 })] });
+
+      // 7. API-key, empty, and malformed auth.json do not reuse OAuth live quota.
+      writeFileSync(join(ttlHome, "auth.json"), JSON.stringify({ OPENAI_API_KEY: "sk-test-key" }));
+      const apiKeyQuota = await readCodexQuota({
+        command: "/usr/local/bin/codex",
+        env: { CODEX_HOME: ttlHome },
+        spawn: vi.fn() as never,
+      });
+      expect(apiKeyQuota).toBeNull();
+
+      writeFileSync(join(ttlHome, "auth.json"), JSON.stringify({}));
+      const emptyAuthQuota = await readCodexQuota({
+        command: "/usr/local/bin/codex",
+        env: { CODEX_HOME: ttlHome },
+        spawn: vi.fn() as never,
+      });
+      expect(emptyAuthQuota).toMatchObject({ status: "error", code: "unauthorized" });
+
+      writeFileSync(join(ttlHome, "auth.json"), "{not-valid-json");
+      const badJsonSpawn = vi.fn(() => makeProbeProc(55, "ttl@example.test"));
+      const badJsonQuota = await readCodexQuota({
+        command: "/usr/local/bin/codex",
+        env: { CODEX_HOME: ttlHome },
+        spawn: badJsonSpawn as never,
+        cleanup: async () => {},
+      });
+      expect(badJsonSpawn).not.toHaveBeenCalled();
+      expect(badJsonQuota).toMatchObject({ status: "error", code: "unauthorized" });
     } finally {
       vi.useRealTimers();
     }

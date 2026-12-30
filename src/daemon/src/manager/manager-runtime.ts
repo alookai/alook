@@ -37,7 +37,7 @@ import {
 import { isActivelyWorking } from "./policy-state-helpers.js";
 import * as trace from "./manager-trace-recorder.js";
 import * as configOps from "./manager-runtime-config.js";
-import { executeSessionReset } from "./manager-session-reset.js";
+import { executeSessionReset, forgetAgentSessionState } from "./manager-session-reset.js";
 import * as delivery from "./manager-delivery-pipeline.js";
 import { applyManagerEffect, dispatchManagerEvent } from "./manager-effects.js";
 import { spawnAgentSession } from "./manager-session-spawner.js";
@@ -355,9 +355,15 @@ export class AgentProcessManager {
     forgottenSessionId?: string,
     pendingIdleResetEvent?: { eventId: string; occurredAt: string },
   ): boolean {
-    if (!this.forgetSessionSources(agentId, barrierType, forgottenSessionId, pendingIdleResetEvent)) return false;
-    this.dispatch({ type: "reset_session", agentId });
-    return true;
+    return forgetAgentSessionState(this.host, agentId, {
+      timelineMode: {
+        kind: "barrier",
+        barrierType,
+        ...(forgottenSessionId !== undefined ? { forgottenSessionId } : {}),
+        ...(pendingIdleResetEvent ? { pendingIdleResetEvent } : {}),
+      },
+      notifyBoundary: false,
+    });
   }
 
   notifyMemoryCommitted(agentId: string): void {

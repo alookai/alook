@@ -1111,6 +1111,43 @@ describe("CodexDriver live reasoning settings", () => {
       config: { sessionId: "th_prefix", runtimeConfig: cfg("gpt-5.4-mini") },
     });
     expect(rpcWrites(p6, "thread/resume")[0]!.params).not.toHaveProperty("model");
+
+    // Mismatched session_init returns reset_required without polluting tracked thread models.
+    const { driver: dMismatch } = await spawnReadyCodex(undefined, {
+      config: { sessionId: "th_expected_mismatch", runtimeConfig: cfg("gpt-5.4") },
+    });
+    const mismatchEvents = dMismatch.normalizeLine(JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      result: { thread: { id: "th_wrong_mismatch" }, model: "gpt-5.4" },
+    }));
+    expect(mismatchEvents).toEqual([
+      expect.objectContaining({ kind: "error", code: "reset_required", scope: "session" }),
+    ]);
+    const { proc: pWrong } = await spawnReadyCodex(undefined, {
+      config: { sessionId: "th_wrong_mismatch", runtimeConfig: cfg("gpt-5.4") },
+    });
+    expect(rpcWrites(pWrong, "thread/resume")[0]!.params.model).toBe("gpt-5.4");
+
+    // Bounded tracking evicts the oldest entry beyond 512 threads while keeping recent entries cached.
+    for (let i = 0; i <= 512; i += 1) {
+      const { driver: dEvict } = await spawnReadyCodex(undefined, {
+        config: { runtimeConfig: cfg("gpt-5.4") },
+      });
+      dEvict.normalizeLine(JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        result: { thread: { id: `th_lru_${i}` }, model: "gpt-5.4" },
+      }));
+    }
+    const { proc: pOldest } = await spawnReadyCodex(undefined, {
+      config: { sessionId: "th_lru_0", runtimeConfig: cfg("gpt-5.4") },
+    });
+    expect(rpcWrites(pOldest, "thread/resume")[0]!.params.model).toBe("gpt-5.4");
+    const { proc: pNewest } = await spawnReadyCodex(undefined, {
+      config: { sessionId: "th_lru_512", runtimeConfig: cfg("gpt-5.4") },
+    });
+    expect(rpcWrites(pNewest, "thread/resume")[0]!.params).not.toHaveProperty("model");
   });
 });
 

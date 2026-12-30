@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { RuntimeSettingsUpdate, RuntimeSettingsUpdateResult } from "@alook/agent-driver";
 import { interruptedTurnMessage, type AgentState } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
-import { executeSessionReset } from "./manager-session-reset.js";
+import { executeSessionReset, stopOrDeliverFreshSession } from "./manager-session-reset.js";
 import {
   ACCOUNT_ROLLOVER_IMMEDIATE_GRACE_MS,
   SESSION_STOP_GRACE_MS,
@@ -121,12 +121,9 @@ export async function convergeRuntimeConfig(
         host.pendingRuntimeConfigUpdates.delete(agentId);
         return desiredRevision === appliedRevision ? "idempotent" : "stale";
       }
-      const modelChanged = applied
-        ? JSON.stringify(applied.model) !== JSON.stringify(desired.model)
-        : false;
-      const effortChanged = applied
-        ? (applied.reasoningEffort ?? null) !== (desired.reasoningEffort ?? null)
-        : false;
+      const modelChanged = Boolean(applied) && JSON.stringify(applied!.model) !== JSON.stringify(desired.model);
+      const effortChanged = Boolean(applied)
+        && (applied!.reasoningEffort ?? null) !== (desired.reasoningEffort ?? null);
       const canApplyNatively = applied
         && runtimeBaseLaunchTuple(applied) === runtimeBaseLaunchTuple(desired)
         && typeof session.updateSettings === "function"
@@ -387,30 +384,23 @@ export async function switchModel(
     applyRuntimeConfig: false,
   });
   host.opts.timeline?.fenceSession(agentId);
-  host.abortCurrentTurn(agentId, "model_switch");
-  host.markResetting(agentId);
-  const status = host.state.agents[agentId]?.status;
-  if (status === "idle") {
-    try {
-      host.deliver(agentId, {
-        id: `${opts.launchId}:model_switch:rewake`,
-        text: opts.rewakePrompt,
-      });
-    } catch (err) {
+  await stopOrDeliverFreshSession(host, agentId, {
+    abortCause: "model_switch",
+    rewakeMsg: {
+      id: `${opts.launchId}:model_switch:rewake`,
+      text: opts.rewakePrompt,
+    },
+    discardEvents: false,
+    awaitStop: true,
+    onIdleSpawnError: (err) => {
       host.log.error("agent model switch idle-branch spawn threw synchronously", {
         agentId,
         err: err instanceof Error ? err.message : String(err),
       });
       host.dispatch({ type: "exit", agentId });
       throw err;
-    }
-    return;
-  }
-  host.enqueueRewake(agentId, {
-    id: `${opts.launchId}:model_switch:rewake`,
-    text: opts.rewakePrompt,
+    },
   });
-  await host.stop(agentId);
 }
 
 export function clearAgentStateInHost(host: ManagerRuntimeHost, agentId: string): void {

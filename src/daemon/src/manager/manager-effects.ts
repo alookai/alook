@@ -6,7 +6,7 @@ import {
 } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
 import { clearAccountRolloverTimer } from "./manager-runtime-config.js";
-import { executeSessionReset } from "./manager-session-reset.js";
+import { executeSessionReset, forgetAgentSessionState } from "./manager-session-reset.js";
 import {
   SESSION_STOP_GRACE_MS,
   normalizeTerminationCause,
@@ -257,7 +257,15 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
         }
       }
       if (effect.type === "terminate_stalled" && effect.forgetSessionId) {
-        const persisted = host.forgetSessionSources(effect.agentId, "stall_recovery", effect.forgetSessionId);
+        const persisted = forgetAgentSessionState(host, effect.agentId, {
+          timelineMode: {
+            kind: "barrier",
+            barrierType: "stall_recovery",
+            forgottenSessionId: effect.forgetSessionId,
+          },
+          dispatchReset: false,
+          notifyBoundary: false,
+        });
         if (!persisted) {
           host.dispatch({
             type: "stall_control_failed",

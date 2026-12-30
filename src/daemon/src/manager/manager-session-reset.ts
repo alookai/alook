@@ -9,9 +9,15 @@ import type { SystemEntryType } from "../timeline/types.js";
 
 export interface ForgetSessionStateOptions {
   readonly timelineMode:
-    | { readonly kind: "barrier"; readonly barrierType: SystemEntryType; readonly forgottenSessionId?: string }
+    | {
+        readonly kind: "barrier";
+        readonly barrierType: SystemEntryType;
+        readonly forgottenSessionId?: string;
+        readonly pendingIdleResetEvent?: { readonly eventId: string; readonly occurredAt: string };
+      }
     | { readonly kind: "fence_only" }
     | { readonly kind: "already_persisted" };
+  readonly dispatchReset?: boolean;
   readonly preserveMaintenance?: boolean;
   readonly notifyBoundary?: { readonly preservePending: boolean } | false;
   readonly capturedOwner?: ActiveSpawnState;
@@ -29,17 +35,22 @@ export function forgetAgentSessionState(
   options: ForgetSessionStateOptions,
 ): boolean {
   if (options.timelineMode.kind === "barrier") {
-    const { barrierType, forgottenSessionId } = options.timelineMode;
-    if (!host.forgetSessionSources(agentId, barrierType, forgottenSessionId)) return false;
+    const { barrierType, forgottenSessionId, pendingIdleResetEvent } = options.timelineMode;
+    const persisted = pendingIdleResetEvent
+      ? host.forgetSessionSources(agentId, barrierType, forgottenSessionId, pendingIdleResetEvent)
+      : host.forgetSessionSources(agentId, barrierType, forgottenSessionId);
+    if (!persisted) return false;
   } else {
     if (options.timelineMode.kind === "fence_only") host.opts.timeline?.fenceSession(agentId);
     host.resumeSessions.delete(agentId);
     host.liveSessions.delete(agentId);
   }
-  host.dispatch(
-    { type: "reset_session", agentId, ...(options.preserveMaintenance ? { preserveMaintenance: true } : {}) },
-    options.capturedOwner,
-  );
+  if (options.dispatchReset !== false) {
+    host.dispatch(
+      { type: "reset_session", agentId, ...(options.preserveMaintenance ? { preserveMaintenance: true } : {}) },
+      options.capturedOwner,
+    );
+  }
   if (options.notifyBoundary !== false) {
     host.opts.onSessionBoundaryReset?.(agentId, {
       preservePending: options.notifyBoundary?.preservePending ?? true,
@@ -49,12 +60,13 @@ export function forgetAgentSessionState(
   return true;
 }
 
-async function stopOrDeliverFreshSession(
+export async function stopOrDeliverFreshSession(
   host: ManagerRuntimeHost,
   agentId: string,
   opts: {
-    abortCause: "reset" | "nap";
+    abortCause: "reset" | "nap" | "model_switch";
     rewakeMsg?: AgentMsg;
+    discardEvents?: boolean;
     terminationSemantics?: "idle_stop";
     awaitStop: boolean;
     onIdleSpawnError: (err: unknown) => void;
@@ -64,7 +76,7 @@ async function stopOrDeliverFreshSession(
   host.markResetting(agentId);
   const previousOwner = host.activeSpawnState.get(agentId);
   if (previousOwner) {
-    previousOwner.discardEvents = true;
+    if (opts.discardEvents !== false) previousOwner.discardEvents = true;
     if (opts.terminationSemantics) {
       previousOwner.suppressExitLog = true;
       previousOwner.terminationSemantics = opts.terminationSemantics;

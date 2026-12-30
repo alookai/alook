@@ -7014,4 +7014,148 @@ describe("JIT pre-delivery unread preparation", () => {
       await mgr.stopAll();
     }
   });
+
+  it("handles maintenance-wake barrier failure, idle spawn throw, hard-reset teardown/throw, and unapplied config", async () => {
+    // 1. maintenance_wake aborts and blocks when timeline.forgetSession fails to persist the barrier.
+    {
+      let now = 1_000;
+      const audits: Array<{ code: string; agentId: string }> = [];
+      const session = b1Session([], "codex", "turn-bar-1");
+      const timeline = {
+        barrierGeneration: () => 0,
+        beginTurn: () => {},
+        recordAssistantMessage: () => {},
+        finalizeTurn: () => {},
+        fenceSession: () => {},
+        setSession: () => true,
+        resumeSessionId: () => null,
+        forgetSession: () => false,
+      };
+      const { mgr } = b1Manager({
+        sessions: [session],
+        now: () => now,
+        idleTimeoutMs: 0,
+        idleResetTimeoutMs: 1_000,
+        timeline,
+        onBotAuditEvent: (agentId, event) => {
+          if (event.kind === "error") {
+            audits.push({ code: String(event.payload.code ?? ""), agentId });
+          }
+        },
+      });
+      await b1DeliverInit(mgr, session, {
+        msg: { id: "bar-1", seq: 1, text: "real work" },
+        sessionId: "s-bar-fail",
+        turnEnd: true,
+      });
+      now = 3_000;
+      dispatchTick(mgr, now);
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.memoryMaintenanceBlocked).toBe(true));
+      expect(audits).toContainEqual({ code: "resume_control_update_failed", agentId: "a1" });
+      await mgr.stopAll();
+    }
+
+    // 2. Daily maintenance_wake on an idle agent recovers cleanly if the fresh spawn throws synchronously.
+    {
+      const prevNight = new Date(2026, 11, 9, 23, 0, 0, 0).getTime();
+      const morning = new Date(2026, 11, 10, 7, 59, 0, 0).getTime();
+      let now = prevNight;
+      const first = b1Session([], "codex", "turn-idle-throw");
+      let spawnCount = 0;
+      const { mgr } = b1Manager({
+        now: () => now,
+        idleTimeoutMs: 0,
+        idleResetTimeoutMs: 24 * 60 * 60_000,
+        sessionFactory: () => {
+          spawnCount += 1;
+          if (spawnCount === 1) return first;
+          throw new Error("fresh maintenance spawn boom");
+        },
+      });
+      await b1DeliverInit(mgr, first, {
+        msg: { id: "night-1", seq: 1, text: "work before sleep" },
+        sessionId: "s-idle-throw",
+        turnEnd: true,
+      });
+      await mgr.stop("a1");
+      await first.fire("exit", { reason: "requested", code: 0 });
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.status).toBe("idle"));
+
+      now = morning;
+      dispatchTick(mgr, now);
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.memoryMaintenanceBlocked).toBe(true));
+      expect(mgr.snapshot().agents.a1.status).toBe("idle");
+      expect(mgr.snapshot().agents.a1.sessionId).toBeNull();
+      await mgr.stopAll();
+    }
+
+    // 3. hard_reset invokes onAgentTeardown and recovers from idle-branch synchronous spawn throws.
+    {
+      const teardowns: Array<{ agentId: string; reason: string }> = [];
+      const { mgr } = b1Manager({
+        onAgentTeardown: (agentId, reason) => {
+          teardowns.push({ agentId, reason });
+        },
+        sessionFactory: () => {
+          throw new Error("hard reset spawn boom");
+        },
+      });
+      mgr.register("a1");
+      await expect(mgr.resetSession("a1", {
+        runtimeConfig: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "reset-l1",
+        rewakePrompt: "fresh start",
+      })).rejects.toThrow(/hard reset spawn boom/);
+      expect(teardowns).toContainEqual({ agentId: "a1", reason: "reset" });
+      expect(mgr.snapshot().agents.a1.status).toBe("idle");
+      await mgr.stopAll();
+    }
+
+    // 4. updateRuntimeConfig on a live session started without an initial runtimeConfig restarts safely.
+    {
+      const s1 = b1Session([], "codex", "turn-no-applied");
+      const s2 = b1Session([], "codex", "turn-after-cfg");
+      const { mgr } = b1Manager({ sessions: [s1, s2] });
+      await b1DeliverInit(mgr, s1, {
+        msg: { id: "no-cfg-1", seq: 1, text: "hello" },
+        sessionId: "s-no-cfg",
+        turnEnd: true,
+      });
+      const updatePromise = mgr.updateRuntimeConfig("a1", {
+        version: 1,
+        runtime: "codex",
+        model: { kind: "named", name: "gpt-5.4" },
+        mode: { kind: "default" },
+        runtimeConfigRevision: 1,
+      });
+      await vi.waitFor(() => expect(s1.stop).toHaveBeenCalled());
+      await s1.fire("exit", { reason: "requested", code: 0 });
+      await expect(updatePromise).resolves.toBe("saved_for_start");
+      await mgr.stopAll();
+    }
+
+    // 5. maintenance_wake aborts cleanly without forgetting the session when canRunBackgroundWake denies.
+    {
+      let now = 1_000;
+      const session = b1Session([], "codex", "turn-bg-deny");
+      const { mgr } = b1Manager({
+        sessions: [session],
+        now: () => now,
+        idleTimeoutMs: 0,
+        idleResetTimeoutMs: 1_000,
+        canRunBackgroundWake: () => false,
+      });
+      await b1DeliverInit(mgr, session, {
+        msg: { id: "bg-1", seq: 1, text: "real work" },
+        sessionId: "s-keep-on-deny",
+        turnEnd: true,
+      });
+      now = 3_000;
+      dispatchTick(mgr, now);
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.memoryMaintenanceInFlight).toBe(false));
+      expect(mgr.snapshot().agents.a1.sessionId).toBe("s-keep-on-deny");
+      expect(session.stop).not.toHaveBeenCalled();
+      await mgr.stopAll();
+    }
+  });
 });

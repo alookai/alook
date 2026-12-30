@@ -1979,5 +1979,97 @@ describe("idle memory maintenance dirty flag and circuit-breaker", () => {
     // After bot-healthy commits, both bot-clean and bot-broken are skipped.
     const doneHealthy = reduceManager(tick1.state, { type: "memory_committed", agentId: "bot-healthy" }).state;
     expect(tick(doneHealthy, afterAllSlots + 10_000).effects).toEqual([]);
+
+    // memory_committed for an unknown agent is a no-op.
+    expect(reduceManager(doneHealthy, { type: "memory_committed", agentId: "unknown-bot" }).state).toBe(doneHealthy);
+  });
+
+  it("blocks maintenance and releases activeDailyReset on maintenance exit or errored turn", () => {
+    const prevNight = localMs(2026, 12, 9, 23, 0);
+    const slot = dailyResetSlotMs(localMs(2026, 12, 10, 5, 0), "bot-daily")!;
+    const wakeAt = slot.slotMs + 1_000;
+
+    let base = bootRunningAgent({
+      state: createInitialManagerState(100_000, 0),
+      agentId: "bot-daily",
+      sessionInstanceId: "si-1",
+      wakeAt: prevNight,
+      turnId: "t-1",
+      message: { id: "m-1", text: "work" },
+      sessionId: "sess-1",
+      backendSessionAt: prevNight,
+      completeAt: wakeAt - 60_000,
+    });
+    base = tick(base, wakeAt).state;
+    expect(base.agents["bot-daily"].memoryMaintenanceInFlight).toBe(true);
+    expect(base.activeDailyReset?.agentId).toBe("bot-daily");
+
+    // 1. Clean exit with empty inbox while maintenance is in-flight blocks maintenance and releases daily lock.
+    const afterEmptyExit = reduceManager(base, {
+      type: "exit",
+      agentId: "bot-daily",
+      terminationSemantics: "idle_stop",
+      nowMs: wakeAt + 1_000,
+    }).state;
+    expect(afterEmptyExit.agents["bot-daily"]).toMatchObject({
+      status: "idle",
+      memoryMaintenanceInFlight: false,
+      memoryMaintenanceBlocked: true,
+    });
+    expect(afterEmptyExit.activeDailyReset).toBeNull();
+
+    // 2. Errored maintenance turn blocks maintenance, clears inFlight, and releases daily lock.
+    let maint = reduceManager(base, {
+      type: "reset_session",
+      agentId: "bot-daily",
+      preserveMaintenance: true,
+    }).state;
+    maint = reduceManager(maint, {
+      type: "rewake_after_reset",
+      agentId: "bot-daily",
+      message: { id: "maint-1", text: "maint", memoryMaintenance: true },
+    }).state;
+    maint = reduceManager(maint, {
+      type: "exit",
+      agentId: "bot-daily",
+      terminationSemantics: "idle_stop",
+      nowMs: wakeAt + 1_000,
+    }).state;
+    maint = spawnRoot(maint, wakeAt + 1_100, "t-maint", undefined, {
+      agentId: "bot-daily",
+      sessionInstanceId: "si-2",
+    });
+    const afterErr = completeRoot(maint, "t-maint", wakeAt + 2_000, {
+      agentId: "bot-daily",
+      sessionInstanceId: "si-2",
+      endReason: "errored",
+    }).state;
+    expect(afterErr.agents["bot-daily"]).toMatchObject({
+      memoryMaintenanceInFlight: false,
+      memoryMaintenanceBlocked: true,
+      memoryMaintenanceDirty: false,
+    });
+    expect(afterErr.activeDailyReset).toBeNull();
+
+    // 3. Manual reset_session clears activeDailyReset when owned by the agent.
+    const afterManualReset = reduceManager(base, { type: "reset_session", agentId: "bot-daily" }).state;
+    expect(afterManualReset.activeDailyReset).toBeNull();
+
+    // 4. Failed exit with queued work in inbox spawns the queued work and releases activeDailyReset.
+    const withQueued = reduceManager(base, {
+      type: "rewake_after_reset",
+      agentId: "bot-daily",
+      message: { id: "real-queued", text: "queued user work" },
+    }).state;
+    const afterFailedExitWithInbox = reduceManager(withQueued, {
+      type: "exit",
+      agentId: "bot-daily",
+      abnormal: true,
+      nowMs: wakeAt + 1_500,
+    });
+    expect(afterFailedExitWithInbox.state.activeDailyReset).toBeNull();
+    expect(afterFailedExitWithInbox.effects).toEqual([
+      expect.objectContaining({ type: "spawn", agentId: "bot-daily" }),
+    ]);
   });
 });

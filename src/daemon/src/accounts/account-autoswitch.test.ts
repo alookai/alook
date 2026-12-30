@@ -212,12 +212,17 @@ describe("AccountAutoSwitchCoordinator", () => {
     expect(probeQuota).not.toHaveBeenCalled();
   });
 
-  it("reuses fresh live-pushed Codex quota on active account without spawning a probe subprocess", async () => {
+  it("delegates active Codex probeAccount to probeQuota so auth logout/re-auth is never masked", async () => {
     const root = makeTmp();
-    let nowMs = 1_000_000;
+    const nowMs = 1_000_000;
     const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
     const probeQuota = vi.fn(
-      async (_pool: string, _id: string | null, _opts?: { force?: boolean }) => quotaWithRemaining(88),
+      async (_pool: string, _id: string | null, _opts?: { force?: boolean }): Promise<ProviderQuotaObservation> => ({
+        status: "error",
+        sourceEpoch: "codex:default",
+        code: "unauthorized",
+        retryable: false,
+      }),
     );
     const coordinator = new AccountAutoSwitchCoordinator({
       store,
@@ -227,19 +232,19 @@ describe("AccountAutoSwitchCoordinator", () => {
     });
 
     await coordinator.observeActiveQuota("codex-cli", quotaWithRemaining(64), null);
-    const reused = await coordinator.probeAccount("codex", null);
-    expect(probeQuota).not.toHaveBeenCalled();
-    expect(reused.minRemainingPercent).toBe(64);
-
-    // Explicit force forwards force: true to probeQuota; expired TTL probes without force.
-    await coordinator.probeAccount("codex", null, { force: true });
+    // Even within the 60s window and without force, active Codex delegates to probeQuota
+    // (where readCodexQuota verifies auth.json identity before reusing live cache).
+    const afterLogout = await coordinator.probeAccount("codex", null);
     expect(probeQuota).toHaveBeenCalledTimes(1);
-    expect(probeQuota).toHaveBeenLastCalledWith("codex", null, expect.objectContaining({ force: true }));
+    expect(probeQuota.mock.calls[0]?.[2]?.force).toBeUndefined();
+    expect(afterLogout.observation).toMatchObject({ status: "error", code: "unauthorized" });
 
-    nowMs += 61_000;
-    await coordinator.probeAccount("codex", null);
+    // Explicit force forwards force: true to probeQuota.
+    probeQuota.mockResolvedValueOnce(quotaWithRemaining(88));
+    const forced = await coordinator.probeAccount("codex", null, { force: true });
     expect(probeQuota).toHaveBeenCalledTimes(2);
-    expect(probeQuota.mock.calls[1]?.[2]?.force).toBeUndefined();
+    expect(probeQuota).toHaveBeenLastCalledWith("codex", null, expect.objectContaining({ force: true }));
+    expect(forced.minRemainingPercent).toBe(88);
   });
 
   it("clears stale Codex quota on applyAccountSwitchedQuota(null)", () => {

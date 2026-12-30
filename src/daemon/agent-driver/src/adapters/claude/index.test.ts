@@ -572,12 +572,108 @@ describe("ClaudeDriver", () => {
     }));
     await expect(pendingUnsupported).resolves.toMatchObject({ status: "unsupported" });
 
-    // Process exit fails pending set_model requests immediately.
+    // Non-unsupported control_response error maps to settings_update_rejected; malformed lines are ignored.
+    const pendingRejected = driver.updateSettings({ reasoningEffort: "high", model: "sonnet" });
+    const reqRejected = JSON.parse(String(write.mock.calls[2]![0]));
+    expect(driver.normalizeLine(JSON.stringify({ type: "control_response", response: "bad" }))).toEqual([]);
+    expect(driver.normalizeLine(JSON.stringify({
+      type: "control_response",
+      response: { request_id: 123 },
+    }))).toEqual([]);
+    expect(driver.normalizeLine(JSON.stringify({
+      type: "control_response",
+      response: { subtype: "error", request_id: "unknown-id", error: "ignored" },
+    }))).toEqual([]);
+    driver.normalizeLine(JSON.stringify({
+      type: "control_response",
+      response: { subtype: "error", request_id: reqRejected.request_id, error: "Model overloaded" },
+    }));
+    await expect(pendingRejected).resolves.toMatchObject({
+      status: "failed",
+      error: { code: "settings_update_rejected", message: "Model overloaded" },
+    });
+    const pendingEmptyErr = driver.updateSettings({ reasoningEffort: "high", model: "sonnet" });
+    const reqEmptyErr = JSON.parse(String(write.mock.calls[3]![0]));
+    driver.normalizeLine(JSON.stringify({
+      type: "control_response",
+      response: { subtype: "error", request_id: reqEmptyErr.request_id, error: "   " },
+    }));
+    await expect(pendingEmptyErr).resolves.toMatchObject({
+      status: "failed",
+      error: { code: "settings_update_rejected", message: "Claude rejected the set_model control request" },
+    });
+
+    // Synchronous stdin.write throw settles with settings_update_write_failed.
+    write.mockImplementationOnce(() => {
+      throw new Error("EPIPE");
+    });
+    await expect(driver.updateSettings({ reasoningEffort: "high", model: "haiku" })).resolves.toMatchObject({
+      status: "failed",
+      error: { code: "settings_update_write_failed" },
+    });
+
+    // Process exit fails pending set_model requests and clears proc so subsequent updates report unavailable.
     const pendingExit = driver.updateSettings({ reasoningEffort: "high", model: "haiku" });
     child.emit("exit", 0, null);
     await expect(pendingExit).resolves.toMatchObject({
       status: "failed",
       error: { code: "settings_process_exited" },
     });
+    await expect(driver.updateSettings({ reasoningEffort: "high", model: "sonnet" })).resolves.toMatchObject({
+      status: "failed",
+      error: { code: "settings_session_unavailable" },
+    });
+
+    // Process error also fails pending set_model requests and clears proc.
+    const stdin2 = new PassThrough();
+    const child2 = Object.assign(new EventEmitter(), { stdin: stdin2 });
+    spawnAgentProcess.mockReturnValue(child2);
+    driver.beginTurn();
+    await driver.spawn(ctx);
+    const pendingErr = driver.updateSettings({ reasoningEffort: "high", model: "haiku" });
+    child2.emit("error", new Error("spawn EPIPE"));
+    await expect(pendingErr).resolves.toMatchObject({
+      status: "failed",
+      error: { code: "settings_process_error" },
+    });
+    await expect(driver.updateSettings({ reasoningEffort: "high", model: "sonnet" })).resolves.toMatchObject({
+      status: "failed",
+      error: { code: "settings_session_unavailable" },
+    });
+  });
+
+  it("times out an unacknowledged Claude live set_model request", async () => {
+    vi.useFakeTimers();
+    try {
+      const stdin = new PassThrough();
+      const child = Object.assign(new EventEmitter(), { stdin });
+      spawnAgentProcess.mockReturnValue(child);
+      const workingDirectory = mkdtempSync(join(tmpdir(), "claude-set-model-timeout-"));
+      directories.push(workingDirectory);
+      const ctx = fakeLaunchContext("claude", workingDirectory, {
+        prompt: "hello",
+        config: {
+          runtimeConfig: {
+            model: { kind: "named", name: "opus" },
+            provider: { kind: "default" },
+            mode: "default",
+            reasoningEffort: "high",
+            command: "/custom/claude",
+          },
+        },
+      });
+      const driver = new ClaudeDriver();
+      driver.beginTurn();
+      await driver.spawn(ctx);
+
+      const pending = driver.updateSettings({ reasoningEffort: "high", model: "sonnet" });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(pending).resolves.toMatchObject({
+        status: "failed",
+        error: { category: "timeout", code: "settings_update_timeout", retryable: true },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

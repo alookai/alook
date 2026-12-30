@@ -203,17 +203,7 @@ export class AccountAutoSwitchCoordinator {
     const key = cacheKey(pool, accountId);
     const cached = this.quotaCache.get(key);
     const isActive = this.opts.store.getState(pool).activeAccountId === accountId;
-    const canReuseActiveLiveCodex = pool === "codex"
-      && isActive
-      && cached?.observation?.status === "available"
-      && this.now() - cached.fetchedAt < Math.min(this.inactiveTtlMs, cached.observation.freshForSeconds * 1_000);
-    if (
-      !opts?.force
-      && cached
-      && (canReuseActiveLiveCodex || (!isActive && this.now() - cached.fetchedAt < this.inactiveTtlMs))
-    ) {
-      return cached;
-    }
+    if (!opts?.force && cached && !isActive && this.now() - cached.fetchedAt < this.inactiveTtlMs) return cached;
     const existing = this.inFlightProbes.get(key);
     if (existing) return existing;
     let readOptions: QuotaReadOptions;
