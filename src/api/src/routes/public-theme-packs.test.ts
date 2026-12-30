@@ -374,4 +374,85 @@ describe("public partner theme pack catalog & R2 raster asset routes", () => {
     )
     expect(errRes.status).toBe(500)
   })
+
+  it("streams multi-chunk raster R2 bodies, forwards cancellation, and handles mid-peek stream errors", async () => {
+    const chunk1 = new Uint8Array([
+      0x52, 0x49, 0x46, 0x46, 0x20, 0x00, 0x00, 0x00,
+      0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
+    ])
+    const chunk2 = new Uint8Array([0x0a, 0x0b, 0x0c, 0x0d])
+    const expectedCombined = new Uint8Array([...chunk1, ...chunk2])
+
+    const makeMultiChunkR2 = (onCancel?: (reason: unknown) => void) =>
+      ({
+        get: vi.fn(async () => {
+          let emitted = 0
+          const body = new ReadableStream<Uint8Array>({
+            pull(controller) {
+              if (emitted === 0) {
+                emitted += 1
+                controller.enqueue(chunk1)
+              } else if (emitted === 1) {
+                emitted += 1
+                controller.enqueue(chunk2)
+              } else {
+                controller.close()
+              }
+            },
+            cancel(reason) {
+              onCancel?.(reason)
+            },
+          })
+          return {
+            body,
+            httpEtag: '"etag-multi"',
+            size: expectedCombined.byteLength,
+            httpMetadata: { contentType: "image/webp" },
+            writeHttpMetadata(headers: Headers) {
+              headers.set("content-type", "image/webp")
+            },
+          }
+        }),
+      }) as unknown as R2Bucket
+
+    // Multi-chunk stream delivers full body (peeked head + remaining chunks)
+    const multiRes = await app.fetch(
+      new Request("https://alook.ai/api/public/theme-packs/assets/partner-berlin/0123456789abcdef.webp"),
+      makeApiEnv("pub-secret", { overrides: { COMMUNITY_MEDIA: makeMultiChunkR2() } }),
+    )
+    expect(multiRes.status).toBe(200)
+    expect(new Uint8Array(await multiRes.arrayBuffer())).toEqual(expectedCombined)
+
+    // Cancelling the response stream forwards cancellation to the underlying R2 reader
+    const cancelSpy = vi.fn()
+    const cancelRes = await app.fetch(
+      new Request("https://alook.ai/api/public/theme-packs/assets/partner-berlin/0123456789abcdef.webp"),
+      makeApiEnv("pub-secret", { overrides: { COMMUNITY_MEDIA: makeMultiChunkR2(cancelSpy) } }),
+    )
+    expect(cancelRes.status).toBe(200)
+    await cancelRes.body?.cancel("client-abort")
+    expect(cancelSpy).toHaveBeenCalledWith("client-abort")
+
+    // Mid-peek read failure cancels underlying reader and returns 500
+    const failingStreamR2 = {
+      get: vi.fn(async () => ({
+        body: new ReadableStream<Uint8Array>({
+          pull() {
+            return Promise.reject(new Error("stream read failed"))
+          },
+        }),
+        httpEtag: '"etag-err"',
+        size: 32,
+        httpMetadata: { contentType: "image/webp" },
+        writeHttpMetadata(headers: Headers) {
+          headers.set("content-type", "image/webp")
+        },
+      })),
+    } as unknown as R2Bucket
+    const streamErrRes = await app.fetch(
+      new Request("https://alook.ai/api/public/theme-packs/assets/partner-berlin/0123456789abcdef.webp"),
+      makeApiEnv("pub-secret", { overrides: { COMMUNITY_MEDIA: failingStreamR2 } }),
+    )
+    expect(streamErrRes.status).toBe(500)
+  })
 })

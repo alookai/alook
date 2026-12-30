@@ -638,6 +638,124 @@ describe("partner theme pack schema and safe decorative template contract", () =
       },
     })
     expect(validatePartnerThemePackConfig(badStrip).success).toBe(false)
+
+    const noneStrip = buildValidConfig({
+      decoration: { conversationTopStrip: { type: "none" } },
+    })
+    expect(validatePartnerThemePackConfig(noneStrip).success).toBe(true)
+
+    const badNoneStrip = {
+      ...buildValidConfig(),
+      decoration: { conversationTopStrip: { type: "none", extra: 1 } },
+    }
+    expect(validatePartnerThemePackConfig(badNoneStrip).success).toBe(false)
+  })
+
+  it("reports structured validation issues for malformed nested containers and field bounds", () => {
+    const base = buildValidConfig()
+    const malformedConfigs: Array<{ payload: unknown; expectedPath: string }> = [
+      { payload: { ...base, tokens: null }, expectedPath: "tokens" },
+      { payload: { ...base, tokens: { light: null, dark: base.tokens.dark } }, expectedPath: "tokens.light" },
+      { payload: { ...base, swatch: null }, expectedPath: "swatch" },
+      { payload: { ...base, swatch: { light: null, dark: base.swatch.dark } }, expectedPath: "swatch.light" },
+      {
+        payload: {
+          ...base,
+          swatch: { light: { ...base.swatch.light, primary: "not-hex" }, dark: base.swatch.dark },
+        },
+        expectedPath: "swatch.light.primary",
+      },
+      { payload: { ...base, decoration: "invalid" }, expectedPath: "decoration" },
+      {
+        payload: { ...base, decoration: { conversationTopStrip: null } },
+        expectedPath: "decoration.conversationTopStrip",
+      },
+      {
+        payload: {
+          ...base,
+          decoration: { conversationTopStrip: { type: "diagonal-spectrum" } },
+        },
+        expectedPath: "decoration.conversationTopStrip.type",
+      },
+      { payload: { ...base, decoration: { conversation: null } }, expectedPath: "decoration.conversation" },
+      {
+        payload: {
+          ...base,
+          decoration: {
+            conversation: {
+              type: "diagonal-spectrum",
+              angleDeg: 45,
+              stopsLight: ["#000000", "not-hex"],
+              stopsDark: ["#000000", "#ffffff"],
+              opacityLight: 0.1,
+              opacityDark: 0.5,
+            },
+          },
+        },
+        expectedPath: "decoration.conversation.stopsLight[1]",
+      },
+      {
+        payload: {
+          ...base,
+          decoration: {
+            conversation: {
+              type: "r2-image",
+              assetKeyLight: "pack/0123456789abcdef.webp",
+              assetKeyDark: "pack/fedcba9876543210.webp",
+              ambientAssetKeyLight: "pack/1111111111111111.webp",
+              ambientAssetKeyDark: "pack/2222222222222222.svg",
+              ambientOpacityDark: 0.5,
+              anchor: "center",
+              fit: "stretch",
+              maxWidthPx: 220,
+              opacityLight: 0.2,
+              opacityDark: 0.5,
+            },
+          },
+        },
+        expectedPath: "decoration.conversation.ambientAssetKeyDark",
+      },
+    ]
+
+    for (const { payload, expectedPath } of malformedConfigs) {
+      const res = validatePartnerThemePackConfig(payload)
+      expect(res.success, `expected failure for ${expectedPath}`).toBe(false)
+      if (!res.success) {
+        expect(res.issues.some((issue) => issue.path === expectedPath)).toBe(true)
+      }
+    }
+
+    // Catalog entry non-object, forbidden key, and metadata field validation
+    expect(parsePartnerThemeCatalogEntry(null).success).toBe(false)
+    expect(parsePartnerThemeCatalogEntry(JSON.parse('{"__proto__":{"polluted":true}}')).success).toBe(false)
+    const badMeta = parsePartnerThemeCatalogEntry({
+      id: "partner-berlin",
+      label: "   ",
+      description: "x".repeat(201),
+      status: "active",
+      sortOrder: 10001,
+      schemaVersion: 1,
+      config: base,
+      version: 0,
+      updatedAt: "",
+    })
+    expect(badMeta.success).toBe(false)
+    if (!badMeta.success) {
+      const paths = badMeta.issues.map((issue) => issue.path)
+      expect(paths).toEqual(
+        expect.arrayContaining(["label", "description", "sortOrder", "version", "updatedAt"]),
+      )
+    }
+
+    // Eligible server ID item validation
+    expect(parsePartnerThemeEligibleServerIds('[""]').success).toBe(false)
+    expect(parsePartnerThemeEligibleServerIds("[123]").success).toBe(false)
+
+    // Contrast check skips translucent/non-solid tokens gracefully without crashing
+    const translucentCfg = buildValidConfig()
+    translucentCfg.tokens.light["--link"] = "rgba(10, 20, 30, 0.8)"
+    translucentCfg.tokens.dark["--link"] = "oklch(0.7 0.1 250 / 80%)"
+    expect(checkPartnerThemeContrast(translucentCfg)).toEqual({ ok: true, issues: [] })
   })
 
   it("verifies raster magic bytes and rejects SVG/HTML polyglots", () => {
@@ -692,8 +810,33 @@ describe("partner theme pack schema and safe decorative template contract", () =
     ).toBe(true)
 
     expect(
+      canSelectServerThemePack({ packId: null, serverId: "srv_1", currentServerPackId: null }),
+    ).toEqual({ allowed: true, reason: "default" })
+    expect(
+      canSelectServerThemePack({ packId: "default", serverId: "srv_1", currentServerPackId: null }),
+    ).toEqual({ allowed: true, reason: "default" })
+    expect(
+      canSelectServerThemePack({ packId: "BAD SLUG!", serverId: "srv_1", currentServerPackId: null }),
+    ).toMatchObject({ allowed: false, code: "invalid_pack_id" })
+    expect(
       canSelectServerThemePack({ packId: "forest", serverId: "srv_1", currentServerPackId: null }),
     ).toEqual({ allowed: true, reason: "builtin" })
+    expect(
+      canSelectServerThemePack({
+        packId: "p-missing",
+        serverId: "srv_1",
+        currentServerPackId: null,
+        dynamicPack: null,
+      }),
+    ).toMatchObject({ allowed: false, code: "pack_not_found" })
+    expect(
+      canSelectServerThemePack({
+        packId: "p-active",
+        serverId: "srv_1",
+        currentServerPackId: null,
+        dynamicPack: { id: "p-active", status: "active", eligibleServerIds: null },
+      }),
+    ).toEqual({ allowed: true, reason: "active" })
     expect(
       canSelectServerThemePack({
         packId: "p-draft",
@@ -727,6 +870,8 @@ describe("partner theme pack schema and safe decorative template contract", () =
       }),
     ).toMatchObject({ allowed: false, code: "server_not_eligible" })
 
+    expect(canRenderServerThemePack({ packId: "default" })).toBe(true)
+    expect(canRenderServerThemePack({ packId: "forest" })).toBe(true)
     expect(
       canRenderServerThemePack({
         packId: "p-arch",

@@ -212,6 +212,21 @@ describe("partner-theme-catalog runtime fetcher", () => {
   it("rejects malformed payloads, CSS injection, and SVG/external r2-image keys", async () => {
     const cases: Array<{ slug: string; body: unknown }> = [
       { slug: "bad-payload", body: { notPacks: true } },
+      { slug: "bad-non-object-pack", body: { packs: [null, { id: "bad-non-object-pack", config: null }] } },
+      {
+        slug: "bad-non-object-tokens",
+        body: {
+          packs: [
+            {
+              ...makeCatalogEntry("bad-non-object-tokens"),
+              config: {
+                ...makeCatalogEntry("bad-non-object-tokens").config,
+                tokens: { light: null, dark: {} },
+              },
+            },
+          ],
+        },
+      },
       { slug: "bad-slug-mismatch", body: { packs: [makeCatalogEntry("other-slug")] } },
       {
         slug: "bad-css-url",

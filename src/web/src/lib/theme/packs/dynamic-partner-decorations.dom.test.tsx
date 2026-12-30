@@ -277,6 +277,36 @@ describe("createDynamicPartnerDecorations", () => {
     )
     view.unmount()
 
+    // Dark mode ambient opacity and fill anchor without maxWidthPx
+    const darkView = render(<Conv mode="dark" />)
+    const darkImgs = darkView.container.querySelectorAll("img")
+    expect(darkImgs).toHaveLength(2)
+    expect(darkImgs[0]?.getAttribute("src")).toBe(
+      "/api/public/theme-packs/assets/full-slots-pack/4444444444444444.webp",
+    )
+    expect(darkImgs[0]?.style.opacity).toBe("0.28")
+    darkView.unmount()
+
+    const fillNoMaxWidth = makeEntry("fill-no-maxwidth-pack", {
+      conversation: {
+        type: "r2-image",
+        assetKeyLight: "fill-no-maxwidth-pack/1111111111111111.webp",
+        assetKeyDark: "fill-no-maxwidth-pack/2222222222222222.webp",
+        ambientAssetKeyLight: "fill-no-maxwidth-pack/3333333333333333.webp",
+        ambientAssetKeyDark: "fill-no-maxwidth-pack/4444444444444444.webp",
+        anchor: "fill",
+        opacityLight: 0.25,
+        opacityDark: 0.3,
+      },
+    })
+    const FillConv = createDynamicPartnerDecorations(fillNoMaxWidth)!.conversationBackdrop!
+    const fillView = render(<FillConv mode="dark" />)
+    const fillImgs = fillView.container.querySelectorAll("img")
+    expect(fillImgs).toHaveLength(2)
+    expect(fillImgs[0]?.style.opacity).toBe("0.3")
+    expect(fillImgs[1]?.style.maxWidth).toBe("")
+    fillView.unmount()
+
     // Tampered .svg ambient asset key must not render an ambient <img>
     const badAmbient = makeEntry("bad-ambient-pack", {
       conversation: {
