@@ -2139,7 +2139,9 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     expect(h.server.readSeq("/Alook#5620/ch-dead")).toBe(2);
   });
 
-  it("57. Issue #3164 regression: JIT inbox pull via proxy.fetchUpstream delivers gzip-compressed self-hosted responses", async () => {
+  it(
+    "57. Issue #3164 regression: JIT inbox pull via proxy.fetchUpstream delivers gzip-compressed responses",
+    async () => {
     const h = await openHarness({ useProxyUpstreamPool: true, gzipPullResponses: true });
     pushAndWake(h, "/Alook#5620/ch-gzip", "ch_gzip", 1, "hello-from-gzip-selfhosted", "l_gzip_1");
     await waitPrompts(h, 1);
