@@ -79,6 +79,33 @@ describe("layout-parity-audit (real Chromium)", () => {
       kind: "group-responsive-parity",
       selector: 'div[data-testid="nested-group"]',
     })
+
+    // Inner flex <label> + help <button> wrapper MUST resolve to the real outer setting row.
+    const helpBtnMixed = mountHtml(`
+      <div data-testid="help-btn-group" style="width: 400px">
+        <div style="${ROW_STACKED}">
+          <div style="display: flex; align-items: center; gap: 4px">
+            <label data-slot="label">Text size</label>
+            <button type="button" aria-label="Help">?</button>
+          </div>
+          <div data-slot="tabs-list" style="${TABS_STYLE}"><button>Default</button><button>Large</button></div>
+        </div>
+        <div style="${ROW_INLINE}">
+          <div style="display: flex; align-items: center; gap: 4px">
+            <label data-slot="label">Style</label>
+            <button type="button" aria-label="Help">?</button>
+          </div>
+          <div data-slot="tabs-list" style="${TABS_STYLE}"><button>Clean</button><button>Warm</button></div>
+        </div>
+      </div>
+    `)
+    expect(checkGroupResponsiveParity(helpBtnMixed, "viewport:390x844")).toEqual([
+      expect.objectContaining({
+        stage: "viewport:390x844",
+        kind: "group-responsive-parity",
+        selector: 'div[data-testid="help-btn-group"]',
+      }),
+    ])
   })
 
   it("enforces baseline alignment for span and bare-text TabsTrigger counts while exempting pill TabsCount", () => {
@@ -108,12 +135,17 @@ describe("layout-parity-audit (real Chromium)", () => {
       <button data-slot="tabs-trigger" data-testid="tab-bare-bad" style="${TRIG_CENTER}">
         Needs you <span style="font-size: 11px; line-height: 1">2</span>
       </button>
+      <button data-slot="tabs-trigger" data-testid="tab-nested-bad" style="${TRIG_CENTER}">
+        <span>Needs you</span>
+        <span><span style="font-size: 11px; line-height: 1">2</span></span>
+      </button>
     `)
     const violations = checkTabsTriggerInlineCountBaseline(centeredMismatch, "baseline")
-    expect(violations).toHaveLength(2)
+    expect(violations).toHaveLength(3)
     expect(violations.map((v) => v.selector)).toEqual([
       'button[data-testid="tab-bad"]',
       'button[data-testid="tab-bare-bad"]',
+      'button[data-testid="tab-nested-bad"]',
     ])
   })
 })

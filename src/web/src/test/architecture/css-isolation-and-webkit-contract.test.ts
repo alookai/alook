@@ -139,7 +139,6 @@ function findCssRasterTextureViolations(css: string, file: string): string[] {
   for (const match of stripped.matchAll(CSS_IMAGE_SET_START_RE)) {
     const openIdx = (match.index ?? 0) + match[0].length - 1
     const closeIdx = findClose(stripped, openIdx, "(", ")")
-    if (closeIdx < 0) continue
     // Strip nested url(...) inside image-set(...) so only bare quoted strings are inspected here.
     const body = stripped.slice(openIdx + 1, closeIdx).replace(CSS_URL_RE, "")
     for (const qm of body.matchAll(CSS_QUOTED_STRING_RE)) {
@@ -151,15 +150,39 @@ function findCssRasterTextureViolations(css: string, file: string): string[] {
   return hits
 }
 
+function combineStringSegments(left: string[], right: string[]): string[] {
+  const out: string[] = []
+  for (const l of left) {
+    for (const r of right) {
+      out.push(`${l}${r}`)
+      if (out.length >= 16) return out
+    }
+  }
+  return out
+}
+
 function collectStaticStringSegments(expr: ts.Expression): string[] {
   const unwrapped = unwrapTsExpression(expr)
   if (ts.isStringLiteral(unwrapped) || ts.isNoSubstitutionTemplateLiteral(unwrapped)) {
     return [unwrapped.text]
   }
   if (ts.isTemplateExpression(unwrapped)) {
-    const joined = unwrapped.head.text
-      + unwrapped.templateSpans.map((span) => `__EXPR__${span.literal.text}`).join("")
-    return [joined]
+    let variants = [unwrapped.head.text]
+    for (const span of unwrapped.templateSpans) {
+      const inner = collectStaticStringSegments(span.expression)
+      const mid = inner.length > 0 ? inner : ["__EXPR__"]
+      variants = combineStringSegments(variants, mid.map((seg) => `${seg}${span.literal.text}`))
+    }
+    return variants
+  }
+  if (ts.isBinaryExpression(unwrapped) && unwrapped.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const left = collectStaticStringSegments(unwrapped.left)
+    const right = collectStaticStringSegments(unwrapped.right)
+    if (left.length === 0 && right.length === 0) return []
+    return combineStringSegments(
+      left.length > 0 ? left : ["__EXPR__"],
+      right.length > 0 ? right : ["__EXPR__"],
+    )
   }
   if (ts.isConditionalExpression(unwrapped)) {
     return [
@@ -237,7 +260,6 @@ function collectPublicAssetViolations(): string[] {
     BLOG_SRC_ROOT,
     path.join(REPO_ROOT, "src/storybook/stories"),
     path.join(REPO_ROOT, "src/benchmark/src"),
-    path.join(REPO_ROOT, "src/app/test"),
   ]
   const corpusChunks: string[] = []
   for (const metaFile of ["_headers", "manifest.json", "_redirects"]) {
@@ -245,10 +267,9 @@ function collectPublicAssetViolations(): string[] {
     if (existsSync(full)) corpusChunks.push(readFileSync(full, "utf8"))
   }
   for (const root of refCorpusRoots) {
-    const isTestRoot = root.endsWith(path.join("src", "app", "test"))
     for (const file of walkFiles(root)) {
       if (!/\.(?:ts|tsx|js|jsx|mjs|cjs|css|json|md|mdx|html)$/i.test(file)) continue
-      if (!isTestRoot && TEST_FILE_PATH_RE.test(file)) continue
+      if (TEST_FILE_PATH_RE.test(file)) continue
       corpusChunks.push(readFileSync(file, "utf8"))
     }
   }
@@ -555,15 +576,18 @@ describe("CSS cross-surface isolation and WebKit layout compatibility contracts"
     const badTsx = parseTsFixture(
       [
         'const host = "https://cdn.example.com"',
+        "const dark = true",
         'export const A = () => <div style={{ backgroundImage: `url("/leak.png")`,',
         '  maskImage: `image-set("/m.webp" 1x)` }} />',
         'export const Tpl = () => <div style={{ backgroundImage: `url("${host}/tpl-leak.png")` }} />',
+        'export const CondTpl = () => <div style={{ backgroundImage: `url("${dark ? "/d.png" : "/l.webp"}")` }} />',
+        'export const Bin = () => <div style={{ backgroundImage: "url(\'" + host + "/bin.jpg\')" }} />',
         `export const B = () => <div style={{ backgroundImage: "url('data:image/svg+xml,${"A".repeat(4 * 1024)}')" }} />`,
         'export const Good = () => <div style={{ backgroundImage: "radial-gradient(circle, red, blue)" }} />',
       ].join("\n"),
       "fixture.tsx",
     )
-    expect(findJsxInlineStyleImageViolations(badTsx, "fixture.tsx")).toHaveLength(4)
+    expect(findJsxInlineStyleImageViolations(badTsx, "fixture.tsx")).toHaveLength(7)
 
     expect(isPublicAssetReferenced('<img src="/contact/gus-photo.jpeg" />', "contact/gus-photo.jpeg")).toBe(true)
     expect(isPublicAssetReferenced("const name = 'gus-photo.jpeg'", "contact/gus-photo.jpeg")).toBe(false)

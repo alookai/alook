@@ -294,6 +294,7 @@ test.describe("Mobile WebKit real touch core stability", () => {
     await expectNoErrorOverlays(anonPage)
     expect(publicTrackers.pageErrors).toEqual([])
     expect(publicTrackers.serverErrors).toEqual([])
+    expect(publicTrackers.clientErrors).toEqual([])
     await caseResources.closeContext(anonContext)
 
     const actors = await caseActors(["alice"])
@@ -349,6 +350,7 @@ test.describe("Mobile WebKit real touch core stability", () => {
 
     expect(authTrackers.pageErrors).toEqual([])
     expect(authTrackers.serverErrors).toEqual([])
+    expect(authTrackers.clientErrors).toEqual([])
   })
 
   test("built-in meme first-tap sends JSON builtinMemeSlug and touch long-press opens sticker context menus", async ({ caseActors }) => {

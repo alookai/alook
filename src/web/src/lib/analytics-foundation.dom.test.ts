@@ -516,6 +516,21 @@ describe("analytics-foundation client SDK", () => {
     expect(Number(warmPayload.events[2]?.durationMs)).toBeGreaterThanOrEqual(33)
     expect(warmPayload.events[2]?.value).toBe(19)
 
+    // emitPhaseSpans: false emits only the primary operation event (no render/paint_gpu amplification).
+    sendBeaconMock.mockClear()
+    startAnalyticsTimer("search.query", "search.query", {
+      surface: "quick_switcher",
+      target: "warm",
+      emitPhaseSpans: false,
+    })
+    vi.advanceTimersByTime(10)
+    expect(finishAnalyticsTimer("search.query", { afterPaint: true })).toBe(true)
+    raf.flushNext(14)
+    raf.flushNext(16)
+    flushAnalyticsEvents()
+    const noSpanPayload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+    expect(noSpanPayload.events.map((e) => e.name)).toEqual(["search.query"])
+
     // WebKit/Safari UA sends plain UTF-8 string via sendBeacon (never Blob) to avoid unload 0-byte 400s.
     sendBeaconMock.mockClear()
     const prevUa = Object.getOwnPropertyDescriptor(navigator, "userAgent")

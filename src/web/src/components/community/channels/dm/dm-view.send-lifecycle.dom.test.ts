@@ -354,16 +354,6 @@ describe("real DmView accepted send UI lifecycle", () => {
         .mockImplementationOnce((_path: string, options: { body: string }) => Promise.resolve(posted(JSON.parse(options.body))))
         .mockImplementationOnce((_path: string, options: { body: string }) => Promise.resolve(posted(JSON.parse(options.body))))
 
-      const readAllOps = async () => {
-        await act(async () => {
-          await new Promise<void>((resolve) => {
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-          })
-        })
-        return (await analytics.flushAndRead())
-          .map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])
-      }
-
       await act(async () => {
         const receipt = await listProps.onSubmitDecisionCard!("q_dm_1", "Confirm rollout: Yes", "retry_nonce")
         expect(receipt).toEqual({ replyToId: "q_dm_1", queued: true })
@@ -375,29 +365,29 @@ describe("real DmView accepted send UI lifecycle", () => {
             ?.analyticsOperation,
         ).toBe("decision_card.respond")
       })
-      expect(await readAllOps()).toEqual([
+      // useDmMessages is mocked here, so acceptMessageIntent arms message.send_optimistic without finishing prematurely.
+      expect(peekAnalyticsTimerToken("message.send_optimistic")).toBeGreaterThan(0)
+      cancelAnalyticsTimer("message.send_optimistic")
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
         ["operation", "decision_card.respond", "dm", "error", "http_503"],
-        ["operation", "message.send_optimistic", "dm", "ok", ""],
-        ["operation", "ui.span.render", "message.send_optimistic", "ok", ""],
-        ["operation", "ui.span.paint_gpu", "message.send_optimistic", "ok", ""],
       ])
 
       await act(async () => screen.getByRole("button", { name: "Retry" }).click())
       await waitFor(() => expect(mocks.api).toHaveBeenCalledTimes(2))
       await waitFor(() => expect(owner.registry.collections.messages.get("confirmed")?.channelId).toBe("dm_1"))
-      expect(await readAllOps()).toEqual([
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
         ["operation", "decision_card.respond", "dm", "ok", ""],
       ])
 
       await act(async () => screen.getByRole("button", { name: "Send" }).click())
       await waitFor(() => expect(mocks.api).toHaveBeenCalledTimes(3))
-      expect(await readAllOps()).toEqual([
+      expect(peekAnalyticsTimerToken("message.send_optimistic")).toBeGreaterThan(0)
+      cancelAnalyticsTimer("message.send_optimistic")
+      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
         ["operation", "message.send", "dm", "ok", ""],
-        ["operation", "message.send_optimistic", "dm", "ok", ""],
-        ["operation", "ui.span.render", "message.send_optimistic", "ok", ""],
-        ["operation", "ui.span.paint_gpu", "message.send_optimistic", "ok", ""],
       ])
     } finally {
+      cancelAnalyticsTimer("message.send_optimistic")
       view.unmount()
       analytics.restore()
     }

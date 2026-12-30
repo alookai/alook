@@ -486,4 +486,40 @@ describe("Composer committed send lifecycle", () => {
       }),
     ])
   })
+
+  it("starts inbox.reply_optimistic on inbox draftKey deferred sends and cancels if deferredSubmit rejects", async () => {
+    const { cancelAnalyticsTimer, peekAnalyticsTimerToken } = await import("@/lib/analytics-foundation")
+    const onDeferredSubmit = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("boom"))
+    const view = render(React.createElement(Composer, {
+      channel: "general",
+      context: "channel",
+      draftKey: "inbox/ch_1",
+      members: [],
+      sendContract: "deferred",
+      onDeferredSubmit,
+    } satisfies ComposerProps))
+    try {
+      await act(async () => {
+        firstEditorOptions!.editorProps.handleKeyDown({} as never, {
+          key: "Enter", shiftKey: false, isComposing: false, preventDefault: vi.fn(),
+        } as unknown as KeyboardEvent)
+        await Promise.resolve()
+      })
+      expect(onDeferredSubmit).toHaveBeenCalledTimes(1)
+      expect(peekAnalyticsTimerToken("inbox.reply_optimistic")).toBeGreaterThan(0)
+      cancelAnalyticsTimer("inbox.reply_optimistic")
+
+      await act(async () => {
+        firstEditorOptions!.editorProps.handleKeyDown({} as never, {
+          key: "Enter", shiftKey: false, isComposing: false, preventDefault: vi.fn(),
+        } as unknown as KeyboardEvent)
+        await Promise.resolve()
+      })
+      expect(onDeferredSubmit).toHaveBeenCalledTimes(2)
+      expect(peekAnalyticsTimerToken("inbox.reply_optimistic")).toBe(0)
+    } finally {
+      cancelAnalyticsTimer("inbox.reply_optimistic")
+      view.unmount()
+    }
+  })
 })

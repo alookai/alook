@@ -310,6 +310,7 @@ function QuickSwitcherPaletteBody({
 }) {
   const [query, setQuery] = useState("")
   const [querySeq, setQuerySeq] = useState(0)
+  const querySeqRef = useRef(0)
   const [activeIndex, setActiveIndex] = useState(0)
   const [inputFocused, setInputFocused] = useState(true)
   const [navigatingList, setNavigatingList] = useState(false)
@@ -355,15 +356,14 @@ function QuickSwitcherPaletteBody({
 
   const recordSearchQueryChange = useCallback((nextValue: string) => {
     if (nextValue.trim().length > 0) {
-      setQuerySeq((prev) => {
-        const nextSeq = prev + 1
-        startAnalyticsTimer("search.query", "search.query", {
-          surface: "quick_switcher",
-          target: "warm",
-          matchId: String(nextSeq),
-        })
-        return nextSeq
+      const nextSeq = ++querySeqRef.current
+      startAnalyticsTimer("search.query", "search.query", {
+        surface: "quick_switcher",
+        target: "warm",
+        matchId: String(nextSeq),
+        emitPhaseSpans: false,
       })
+      setQuerySeq(nextSeq)
     } else {
       cancelAnalyticsTimer("search.query")
     }
@@ -479,6 +479,7 @@ function QuickSwitcherPaletteBody({
                 tooltip="Clear search"
                 onClick={() => {
                   setQuery("")
+                  recordSearchQueryChange("")
                   setActiveIndex(0)
                   setNavigatingList(false)
                   setInputFocused(true)

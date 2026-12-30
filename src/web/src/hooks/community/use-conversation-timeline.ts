@@ -1,7 +1,9 @@
 "use client"
 
-import { useEffect, useMemo } from "react"
+import { useEffect, useMemo, useState } from "react"
 import type { QueryClient } from "@tanstack/react-query"
+import { peekAnalyticsTimerToken } from "@/lib/analytics-foundation"
+import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import {
   materializeMessageStream,
   reduceMessageOverlay,
@@ -28,6 +30,18 @@ type UseConversationTimelineInput = Readonly<{
 
 function messageMatchesTag(message: Msg, tag: string | null): boolean {
   return !tag || message.thread?.tags?.includes(tag) === true
+}
+
+function findLatestOutboxKey(overlay: MessageOverlayIds): string | null {
+  let latestOrdinal = -1
+  let latestKey: string | null = null
+  for (const intent of overlay.outboxByNonce.values()) {
+    if (intent.localOrdinal > latestOrdinal) {
+      latestOrdinal = intent.localOrdinal
+      latestKey = `${intent.localOrdinal}:${intent.nonce}`
+    }
+  }
+  return latestKey
 }
 
 export function useConversationTimeline(input: UseConversationTimelineInput): Msg[] {
@@ -60,7 +74,7 @@ export function useConversationTimeline(input: UseConversationTimelineInput): Ms
     })
   }, [canonicalBase, channelId, client, overlayNeedsSync, pruneContained, scope])
 
-  return useMemo<Msg[]>(() => {
+  const messages = useMemo<Msg[]>(() => {
     if (!canRead || revoked || denied) return []
     const materialized = materializeMessageStream(
       canonicalBase,
@@ -69,4 +83,28 @@ export function useConversationTimeline(input: UseConversationTimelineInput): Ms
     )
     return tag ? materialized.filter((message) => messageMatchesTag(message, tag)) : materialized
   }, [canRead, canonicalBase, denied, presentationResources, reducedOverlay.state, revoked, tag])
+
+  const latestOutboxKey = findLatestOutboxKey(reducedOverlay.state)
+  const latestTailId = messages.at(-1)?.id ?? null
+  const pendingSendToken = peekAnalyticsTimerToken("message.send_optimistic")
+  const candidateKey = latestOutboxKey
+    ?? (pendingSendToken > 0 && latestTailId ? `msg:${latestTailId}` : null)
+  const [optimisticLatch, setOptimisticLatch] = useState<{
+    channelId: string | null
+    key: string | null
+  }>({ channelId, key: null })
+  const activeLatch = optimisticLatch.channelId === channelId
+    ? (candidateKey && candidateKey !== optimisticLatch.key
+      ? { channelId, key: candidateKey }
+      : optimisticLatch)
+    : { channelId, key: candidateKey }
+  if (activeLatch !== optimisticLatch) setOptimisticLatch(activeLatch)
+
+  useFinishAnalyticsTimerOnPaint(
+    "message.send_optimistic",
+    Boolean(activeLatch.key) && canRead && !revoked && !denied,
+    activeLatch.key ? `${channelId ?? ""}:${activeLatch.key}` : undefined,
+  )
+
+  return messages
 }

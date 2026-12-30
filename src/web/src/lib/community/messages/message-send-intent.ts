@@ -1,8 +1,6 @@
 import { isBuiltinMemeUrl } from "@alook/shared"
 import {
-  analyticsNowMs,
   cancelAnalyticsTimer,
-  finishAnalyticsTimer,
   peekAnalyticsTimerToken,
   startAnalyticsTimer,
 } from "@/lib/analytics-foundation"
@@ -78,16 +76,6 @@ export function acceptMessageIntent(runtime: CommunityRuntime, scope: MessageStr
     if (startedToken) cancelAnalyticsTimer("message.send_optimistic", startedToken)
     for (const url of createdPreviewUrls) URL.revokeObjectURL(url)
     return undefined
-  }
-  if (startedToken) {
-    queueMicrotask(() => {
-      if (peekAnalyticsTimerToken("message.send_optimistic") === startedToken) {
-        finishAnalyticsTimer("message.send_optimistic", {
-          afterPaint: true,
-          paintStartAt: analyticsNowMs(),
-        })
-      }
-    })
   }
   return nonce
 }

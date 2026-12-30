@@ -1236,4 +1236,31 @@ describe("useShellInboxController", () => {
       mocks.inboxOpen = true
     }
   })
+
+  it("starts inbox.open telemetry on pointerdown when closed and preserves it across onOpenChange(true)", async () => {
+    const {
+      cancelInboxOpenTelemetry,
+      isInboxOpenTelemetryPending,
+    } = await import("@/lib/community/inbox/inbox-open-telemetry-state")
+    mocks.inboxOpen = false
+    try {
+      const hook = await renderController()
+      expect(isInboxOpenTelemetryPending()).toBe(false)
+      act(() => {
+        hook.current.onOpenPointerDown()
+      })
+      expect(isInboxOpenTelemetryPending()).toBe(true)
+      act(() => {
+        hook.current.onOpenChange(true)
+      })
+      expect(isInboxOpenTelemetryPending()).toBe(true)
+      act(() => {
+        hook.current.onOpenChange(false)
+      })
+      expect(isInboxOpenTelemetryPending()).toBe(false)
+    } finally {
+      cancelInboxOpenTelemetry()
+      mocks.inboxOpen = true
+    }
+  })
 })

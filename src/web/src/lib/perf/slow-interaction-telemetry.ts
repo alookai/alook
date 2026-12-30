@@ -64,6 +64,7 @@ function isValidSlowInteraction(entry: PerformanceEntry, now: number): boolean {
     return false
   }
   if (lastHiddenAt > Number.NEGATIVE_INFINITY) {
+    if (lastHiddenAt > lastVisibleAt) return false
     const startTime = entry.startTime
     const hasStartTime = typeof startTime === "number" && Number.isFinite(startTime) && startTime > 0
     if (hasStartTime) {

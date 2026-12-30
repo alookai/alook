@@ -466,4 +466,88 @@ describe("inbox-open-telemetry", () => {
     expect(events[3]).toMatchObject({ name: "inbox.open", target: "cold_messages", outcome: "error" })
     expect(events[4]).toMatchObject({ name: "inbox.open", target: "warm", outcome: "ok" })
   })
+
+  it("stamps chunk_ready/fetch_ready at render entry so ui.span.render measures real commit time", () => {
+    let now = 100
+    vi.spyOn(performance, "now").mockImplementation(() => now)
+    const { payloads } = installBeaconCapture()
+    const rafs: FrameRequestCallback[] = []
+    vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => {
+      rafs.push(cb)
+      return rafs.length
+    }))
+    vi.stubGlobal("cancelAnimationFrame", vi.fn())
+    const flushFinishRafs = (step1: number, step2: number) => {
+      now += step1
+      rafs.splice(0, rafs.length).forEach((cb) => cb(now))
+      now += step2
+      rafs.splice(0, rafs.length).forEach((cb) => cb(now))
+    }
+
+    // 1. Messages hook: coldChunk + coldMessages with render cost between render entry and effect commit.
+    beginInboxOpenTelemetry("desktop", true)
+    now = 140
+    const msgHook = renderHook(
+      (props: { loading: boolean; flattenedCount: number; renderMs: number }) => {
+        useInboxMessagesOpenTelemetry({
+          accessAllowed: true,
+          loading: props.loading,
+          failed: false,
+          empty: false,
+          messageCount: props.flattenedCount,
+          flattenedCount: props.flattenedCount,
+        })
+        now += props.renderMs
+      },
+      { initialProps: { loading: true, flattenedCount: 0, renderMs: 0 } },
+    )
+    now = 240
+    act(() => {
+      msgHook.rerender({ loading: false, flattenedCount: 3, renderMs: 18 })
+    })
+    flushFinishRafs(12, 14)
+    msgHook.unmount()
+
+    // 2. Unreads hook: coldMessages transitioning loading -> ready with non-zero render duration.
+    now = 500
+    beginInboxOpenTelemetry("mobile", false)
+    const unreadsHook = renderHook(
+      (props: { loading: boolean; renderMs: number }) => {
+        useInboxUnreadsOpenTelemetry({
+          hasEntries: false,
+          activeEntryKind: null,
+          liveUnreadMessages: false,
+          hasCustomRenderer: false,
+          hasFriendRequests: !props.loading,
+          loading: props.loading,
+          error: false,
+        })
+        now += props.renderMs
+      },
+      { initialProps: { loading: true, renderMs: 0 } },
+    )
+    now = 580
+    act(() => {
+      unreadsHook.rerender({ loading: false, renderMs: 15 })
+    })
+    flushFinishRafs(10, 12)
+    unreadsHook.unmount()
+
+    flushAnalyticsEvents()
+    const all = payloads.flatMap((batch) => batch.events)
+    const spans = (idx: number) => all.slice(idx, idx + 5).map((e) => [e.name, e.durationMs])
+    expect(spans(0)).toEqual([
+      ["inbox.open", 184],
+      ["ui.span.chunk", 40],
+      ["ui.span.fetch", 100],
+      ["ui.span.render", 18],
+      ["ui.span.paint_gpu", 26],
+    ])
+    expect(all.slice(5).map((e) => [e.name, e.durationMs])).toEqual([
+      ["inbox.open", 117],
+      ["ui.span.fetch", 80],
+      ["ui.span.render", 15],
+      ["ui.span.paint_gpu", 22],
+    ])
+  })
 })

@@ -674,4 +674,48 @@ describe("QuickSwitcherDialog integration", () => {
       analytics.restore()
     }
   })
+
+  it("emits bounded search.query without phase spans for onChange and applyPrefix, and cancels on unmount", async () => {
+    const analytics = captureAnalyticsBeaconEvents()
+    const view = render(
+      <QuickSwitcherPalette
+        items={SAMPLE_ITEMS}
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    )
+    const flushFrames = async () => {
+      await act(async () => {
+        await new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        })
+      })
+    }
+    try {
+      const input = screen.getByRole("combobox", { name: "Jump to server, channel, or conversation" })
+      fireEvent.change(input, { target: { value: "gen" } })
+      await flushFrames()
+      const typedEvents = await analytics.flushAndRead()
+      expect(typedEvents.map((e) => [e.name, e.surface, e.target])).toEqual([
+        ["search.query", "quick_switcher", "warm"],
+      ])
+
+      fireEvent.click(screen.getByRole("button", { name: /People/i }))
+      expect(input).toHaveValue("@gen")
+      await flushFrames()
+      const prefixEvents = await analytics.flushAndRead()
+      expect(prefixEvents.map((e) => [e.name, e.surface, e.target])).toEqual([
+        ["search.query", "quick_switcher", "warm"],
+      ])
+
+      // Clearing search cancels without emitting, and unmounting mid-query cancels before paint.
+      fireEvent.click(screen.getByRole("button", { name: "Clear search" }))
+      fireEvent.change(input, { target: { value: "unmounted" } })
+      view.unmount()
+      await flushFrames()
+      expect(await analytics.flushAndRead()).toEqual([])
+    } finally {
+      analytics.restore()
+    }
+  })
 })

@@ -12,8 +12,9 @@ export type LayoutParityViolation = {
 type AuditRoot = Document | HTMLElement
 
 const NUMERIC_COUNT_RE = /^\d+\+?$/
-const INTERACTIVE_CONTROL_SELECTOR =
-  '[data-slot="tabs-list"], [role="switch"], input, select, textarea, button'
+const PRIMARY_CONTROL_SELECTOR =
+  '[data-slot="tabs-list"], [role="switch"], [role="combobox"], input, select, textarea'
+const INTERACTIVE_CONTROL_SELECTOR = `${PRIMARY_CONTROL_SELECTOR}, button`
 const PORTALED_OVERLAY_SELECTOR =
   '[data-slot="popover-content"], [data-slot="dialog-content"], [data-slot="sheet-content"]'
 
@@ -66,10 +67,12 @@ function inspectRowState(row: HTMLElement): { stacked: boolean; axis: "row" | "c
   if (!isElementVisible(row)) return null
   const style = getComputedStyle(row)
   if (!style.display.includes("flex")) return null
-  const label = row.querySelector<HTMLElement>('[data-slot="label"]')
-  if (!label || !isElementVisible(label)) return null
-  const control = Array.from(row.querySelectorAll<HTMLElement>(INTERACTIVE_CONTROL_SELECTOR))
+  const labels = Array.from(row.querySelectorAll<HTMLElement>('[data-slot="label"]')).filter(isElementVisible)
+  if (labels.length !== 1) return null
+  const label = labels[0]!
+  const findControl = (selector: string) => Array.from(row.querySelectorAll<HTMLElement>(selector))
     .find((candidate) => candidate !== label && !label.contains(candidate) && isElementVisible(candidate))
+  const control = findControl(PRIMARY_CONTROL_SELECTOR) ?? findControl(INTERACTIVE_CONTROL_SELECTOR)
   if (!control) return null
   const labelRect = label.getBoundingClientRect()
   const controlRect = control.getBoundingClientRect()
@@ -82,11 +85,15 @@ function inspectRowState(row: HTMLElement): { stacked: boolean; axis: "row" | "c
 
 function findSettingRowForLabel(label: HTMLElement, stopAt: AuditRoot): HTMLElement | null {
   let cursor = label.parentElement
+  let bestRow: HTMLElement | null = null
   for (let hops = 0; cursor && cursor !== stopAt && cursor !== document.body && hops < 4; hops += 1) {
-    if (inspectRowState(cursor)) return cursor
+    const visibleLabels = Array.from(cursor.querySelectorAll<HTMLElement>('[data-slot="label"]'))
+      .filter(isElementVisible)
+    if (visibleLabels.length > 1) break
+    if (inspectRowState(cursor)) bestRow = cursor
     cursor = cursor.parentElement
   }
-  return null
+  return bestRow
 }
 
 export function checkGroupResponsiveParity(root: AuditRoot, stage: string): LayoutParityViolation[] {
@@ -147,23 +154,30 @@ export function checkTabsTriggerInlineCountBaseline(root: AuditRoot, stage: stri
         })
 
       for (const countEl of countCandidates) {
-        const parent = countEl.parentElement
-        if (!parent || !trigger.contains(parent)) continue
         const isLabelText = (raw: string | null) => {
           const t = (raw ?? "").trim()
           return t.length > 0 && !NUMERIC_COUNT_RE.test(t)
         }
-        const labelEl = Array.from(parent.children).find((s): s is HTMLElement => (
-          s instanceof HTMLElement && s !== countEl && isElementVisible(s) && isLabelText(s.textContent)
-        ))
-        const labelTextNode = labelEl
-          ? null
-          : Array.from(parent.childNodes).find((n) => (
-            n.nodeType === Node.TEXT_NODE && isLabelText(n.textContent)
-          )) ?? null
-        if (!labelEl && !labelTextNode) continue
+        let container = countEl.parentElement
+        let countBranch: HTMLElement = countEl
+        let labelEl: HTMLElement | undefined
+        let labelTextNode: ChildNode | null = null
+        for (let hops = 0; container && trigger.contains(container) && hops < 3; hops += 1) {
+          labelEl = Array.from(container.children).find((s): s is HTMLElement => (
+            s instanceof HTMLElement && s !== countBranch && isElementVisible(s) && isLabelText(s.textContent)
+          ))
+          labelTextNode = labelEl
+            ? null
+            : Array.from(container.childNodes).find((n) => (
+              n.nodeType === Node.TEXT_NODE && isLabelText(n.textContent)
+            )) ?? null
+          if (labelEl || labelTextNode) break
+          countBranch = container
+          container = container.parentElement
+        }
+        if (!container || (!labelEl && !labelTextNode)) continue
 
-        const labelFontPx = parsePx(getComputedStyle(labelEl ?? parent).fontSize)
+        const labelFontPx = parsePx(getComputedStyle(labelEl ?? container).fontSize)
         const countFontPx = parsePx(getComputedStyle(countEl).fontSize)
         if (Math.abs(labelFontPx - countFontPx) < 0.5) continue
 
@@ -174,7 +188,7 @@ export function checkTabsTriggerInlineCountBaseline(root: AuditRoot, stage: stri
         const countRect = countEl.getBoundingClientRect()
         if (Math.abs(labelRect.top - countRect.top) >= Math.max(labelRect.height, countRect.height)) continue
 
-        const parentStyle = getComputedStyle(parent)
+        const parentStyle = getComputedStyle(container)
         if (parentStyle.display.includes("flex") && parentStyle.alignItems === "baseline") continue
 
         const countBottom = measureTextBottom(countEl)

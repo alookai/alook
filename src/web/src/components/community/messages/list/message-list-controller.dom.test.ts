@@ -1308,4 +1308,29 @@ describe("useMessageListController", () => {
       view.unmount()
     }
   })
+
+  it("cancels an unmeasured anchor.jump timer on unmount without clobbering a newer jump token", () => {
+    const view = rtlRender(React.createElement(Probe, { value: props({ messages: [peer(1), peer(2)] }) }))
+    startAnalyticsTimer("anchor.jump", "anchor.jump", { surface: "channel", target: "in_window" })
+    visibleMessageIds = []
+    act(() => latest.jumpTo("m2"))
+    expect(peekAnalyticsTimerToken("anchor.jump")).toBeGreaterThan(0)
+    view.unmount()
+    expect(peekAnalyticsTimerToken("anchor.jump")).toBe(0)
+
+    // Starting a new jump before the prior effect cleans up must keep the newer token alive.
+    const view2 = rtlRender(React.createElement(Probe, { value: props({ messages: [peer(1), peer(2)] }) }))
+    try {
+      startAnalyticsTimer("anchor.jump", "anchor.jump", { surface: "channel", target: "in_window" })
+      act(() => latest.jumpTo("m1"))
+      const newerToken = startAnalyticsTimer("anchor.jump", "anchor.jump", {
+        surface: "channel",
+        target: "in_window",
+      })
+      act(() => latest.jumpTo("m2"))
+      expect(peekAnalyticsTimerToken("anchor.jump")).toBe(newerToken)
+    } finally {
+      view2.unmount()
+    }
+  })
 })

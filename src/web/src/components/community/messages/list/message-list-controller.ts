@@ -3,7 +3,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { isImeConfirming } from "@/lib/ime"
-import { finishAnalyticsTimer } from "@/lib/analytics-foundation"
+import { cancelAnalyticsTimer, finishAnalyticsTimer, peekAnalyticsTimerToken } from "@/lib/analytics-foundation"
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import { isApprovalCardMessage, type RenderMsg } from "@/lib/community/models/message"
 import { flattenMessageItems, stabilizeFirstRowGrouping, type FirstMessageGrouping, type LeadingItemState } from "@/lib/community/messages/message-list-items"
@@ -547,6 +547,7 @@ export function useMessageListController({
     let attempts = 0
     let lastScrollTop = scrollRef.current?.scrollTop ?? 0
     let jumpMeasured = false
+    const jumpTimerToken = peekAnalyticsTimerToken("anchor.jump")
     const armClear = () => {
       if (!active) return
       jumpVisibilityFrameRef.current = null
@@ -594,6 +595,7 @@ export function useMessageListController({
     jumpVisibilityFrameRef.current = window.requestAnimationFrame(waitUntilVisible)
     return () => {
       active = false
+      if (!jumpMeasured && jumpTimerToken) cancelAnalyticsTimer("anchor.jump", jumpTimerToken)
       if (jumpClearTimerRef.current !== null) clearTimeout(jumpClearTimerRef.current)
       if (jumpVisibilityFrameRef.current !== null) window.cancelAnimationFrame(jumpVisibilityFrameRef.current)
     }

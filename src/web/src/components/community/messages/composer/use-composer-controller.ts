@@ -8,11 +8,9 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
   type ForwardedRef,
 } from "react"
 import { cancelAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
-import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import { useEditor, type Editor, type JSONContent } from "@tiptap/react"
 import { DOMParser as PMDOMParser } from "@tiptap/pm/model"
 import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
@@ -618,8 +616,6 @@ export function useComposerController(
     () => { const current = protocol.get(); return `${current.generation}:${current.scopeVersion}` },
   ), [editor, protocol, scope, suppressSuggestions])
   useLayoutEffect(() => () => pickerKeyboard.retire(), [active, pickerKeyboard])
-  const [optimisticSendSeq, setOptimisticSendSeq] = useState(0)
-  useFinishAnalyticsTimerOnPaint("message.send_optimistic", optimisticSendSeq > 0, String(optimisticSendSeq))
 
   const send = useCallback(() => {
     pickerKeyboard.retire()
@@ -647,7 +643,7 @@ export function useComposerController(
         if (!isCurrent()) return
         const sendable = hasSendableContent(targetEditor.state.doc)
         if (!sendable && preparedFiles.length === 0) return
-        const isInboxReply = protocol.get().draftKey?.startsWith("inbox/") === true
+        const isInboxReply = /(?:^|:)inbox\//.test(protocol.get().draftKey ?? "")
         if (isInboxReply) {
           optimisticKey = "inbox.reply_optimistic"
           optimisticToken = startAnalyticsTimer(optimisticKey, optimisticKey, {
@@ -691,6 +687,8 @@ export function useComposerController(
             cancelOptimistic()
             return
           }
+          // Once accepted into messageStream, useConversationTimeline finishes the timer post-commit.
+          if (!isInboxReply) optimisticToken = 0
         } else if (meta) {
           await deferredSubmit?.(markdown, payload, mentionType, meta)
         } else {
@@ -713,10 +711,6 @@ export function useComposerController(
         latestRef.current.transferPendingFiles()
         protocol.setState((state) => ({ ...state, nextLongPasteIndex: 1 }))
         resetPopups()
-        if (accepted && !isInboxReply && optimisticToken) {
-          setOptimisticSendSeq((n) => n + 1)
-          optimisticToken = 0
-        }
       } catch {
         cancelOptimistic()
         // Keep draft intact and unlock single-flight gate in finally.

@@ -266,11 +266,13 @@ describe("slow-interaction-telemetry (ui.slow_interaction)", () => {
     vi.advanceTimersByTime(SLOW_INTERACTION_COOLDOWN_MS + 500)
     emitEntries([{ name: "click", startTime: performance.now() - 250, duration: 250, interactionId: 113 }])
 
-    // freeze -> resume without visibilitychange updates lastVisibleAt & guards both startTime and !hasStartTime.
+    // freeze -> entry while STILL frozen (before resume, even with startTime > lastHiddenAt) MUST fail closed.
     vi.advanceTimersByTime(SLOW_INTERACTION_COOLDOWN_MS + 500)
     const beforeFreeze = performance.now()
     document.dispatchEvent(new Event("freeze"))
-    vi.advanceTimersByTime(8_000)
+    vi.advanceTimersByTime(2_000)
+    emitEntries([{ name: "keydown", startTime: performance.now() - 250, duration: 250, interactionId: 119 }])
+    vi.advanceTimersByTime(6_000)
     document.dispatchEvent(new Event("resume"))
     emitEntries([
       { name: "keydown", startTime: beforeFreeze + 500, duration: 2_000, interactionId: 114 },

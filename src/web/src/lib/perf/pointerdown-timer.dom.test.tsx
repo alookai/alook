@@ -19,6 +19,12 @@ import {
   startPageOpenTimer,
 } from "@/components/community/messages/media/open-artifact-lazy"
 import { CommunityNavigationLink } from "@/components/community/shell/community-navigation-link"
+import { useQueryClient } from "@tanstack/react-query"
+import { useConversationTimeline } from "@/hooks/community/use-conversation-timeline"
+import { acceptMessageIntent } from "@/lib/community/messages/message-send-intent"
+import { useCommunityRuntime, type CommunityRuntime } from "@/stores/community/runtime"
+import { useMessageOverlayIds } from "@/stores/community/message-stream"
+import { renderCommunity } from "@/test/community-owner-harness"
 import { InboxInlineReply } from "@/components/community/shell/inbox/inbox-inline-reply"
 import { captureAnalyticsBeaconEvents, stubFakeRafQueue } from "@/test/analytics-test-helpers"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
@@ -303,5 +309,72 @@ describe("pointerdown-timer", () => {
     expect(events[0]?.value).toBe(17)
     for (const evt of events) expect(parseAnalyticsEvent(evt)).not.toBeNull()
     view.unmount()
+  })
+
+  it("finishes non-composer acceptMessageIntent post-commit with non-zero render + paint_gpu spans", async () => {
+    let runtime!: CommunityRuntime
+    const scope = { kind: "dm" as const, id: "dm_opt_1" }
+    const emptyBase: never[] = []
+    const emptyResources = new Map()
+    let renderCostMs = 0
+
+    function TimelineProbe() {
+      const client = useQueryClient()
+      const currentRuntime = useCommunityRuntime()
+      runtime = currentRuntime
+      const overlay = useMessageOverlayIds(scope)
+      const messages = useConversationTimeline({
+        client,
+        channelId: scope.id,
+        scope,
+        tag: null,
+        canRead: true,
+        revoked: false,
+        denied: false,
+        canonicalBase: emptyBase,
+        presentationResources: emptyResources,
+        overlay,
+      })
+      if (renderCostMs > 0) {
+        vi.advanceTimersByTime(renderCostMs)
+        renderCostMs = 0
+      }
+      return <div data-testid="msg-count">{messages.length}</div>
+    }
+
+    const view = renderCommunity(<TimelineProbe />)
+    try {
+      expect(view.getByTestId("msg-count")).toHaveTextContent("0")
+      renderCostMs = 23
+      act(() => {
+        const nonce = acceptMessageIntent(runtime, scope, {
+          content: "Confirm rollout: Yes",
+          author: { id: "u_1", name: "Alice", avatar: "A" },
+        })
+        expect(nonce).toBeTruthy()
+      })
+      expect(view.getByTestId("msg-count")).toHaveTextContent("1")
+      raf.flushNext(12)
+      raf.flushNext(17)
+      const events = await analytics.flushAndRead()
+      expect(events.map((e) => [e.name, e.surface, e.target, e.durationMs])).toEqual([
+        ["message.send_optimistic", "dm", "text", 52],
+        ["ui.span.render", "message.send_optimistic", "render", 23],
+        ["ui.span.paint_gpu", "message.send_optimistic", "paint_gpu", 29],
+      ])
+      expect(events[0]?.value).toBe(17)
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it("detaches pointerdown listeners on TTL eviction before starting a newer timer", () => {
+    const removeSpy = vi.spyOn(window, "removeEventListener")
+    startPointerDownAnalyticsTimer("nav", "channel.switch", { surface: "channel", matchId: "ch_ttl" })
+    vi.advanceTimersByTime(61_000)
+    startAnalyticsTimer("other.key", "page.open", { surface: "doc" })
+    expect(removeSpy).toHaveBeenCalledWith("pointercancel", expect.any(Function), true)
+    expect(removeSpy).toHaveBeenCalledWith("blur", expect.any(Function))
+    expect(peekAnalyticsTimerToken("nav", "ch_ttl")).toBe(0)
   })
 })

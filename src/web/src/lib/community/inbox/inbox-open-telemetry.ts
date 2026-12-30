@@ -201,6 +201,15 @@ export function completeInboxOpenTelemetry(outcome: AnalyticsEventOutcome = "ok"
   return true
 }
 
+function stampInboxOpenRenderPhases(readyToComplete: boolean): void {
+  const pending = getActiveInboxOpen()
+  if (!pending || pending.completing) return
+  if (pending.coldChunk) markAnalyticsTimerPhase(INBOX_OPEN_TIMER_KEY, "chunk_ready")
+  if (readyToComplete && pending.coldMessages) {
+    markAnalyticsTimerPhase(INBOX_OPEN_TIMER_KEY, "fetch_ready")
+  }
+}
+
 export function useInboxMessagesOpenTelemetry({
   accessAllowed,
   loading,
@@ -216,6 +225,9 @@ export function useInboxMessagesOpenTelemetry({
   messageCount: number
   flattenedCount: number
 }): void {
+  // Stamp phase readiness at render entry so React render/commit cost maps to ui.span.render.
+  stampInboxOpenRenderPhases(!accessAllowed || !(loading && messageCount === 0))
+
   useEffect(() => {
     if (!accessAllowed) {
       completeInboxOpenTelemetry("ok")
@@ -255,6 +267,11 @@ export function useInboxUnreadsOpenTelemetry({
   loading?: boolean
   error?: boolean
 }): void {
+  const readyToComplete = hasEntries
+    ? activeEntryKind === "todo" || !liveUnreadMessages || hasCustomRenderer
+    : hasFriendRequests || !loading
+  stampInboxOpenRenderPhases(readyToComplete)
+
   useEffect(() => () => {
     const pending = getActiveInboxOpen()
     if (pending && !pending.completing) cancelInboxOpenTelemetry()

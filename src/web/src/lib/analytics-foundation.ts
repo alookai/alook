@@ -51,6 +51,8 @@ export type AnalyticsTimerMeta = {
   /** When true, reuse an already-active pointerdown timer for the same (name, matchId) so startedAt stays at pointerdown. */
   preservePointerDown?: boolean
   pointerDown?: boolean
+  /** Defaults to true. Set false on high-frequency warm timers (e.g. search.query) to avoid 3x event amplification. */
+  emitPhaseSpans?: boolean
 }
 export type AnalyticsTimerPhase = "chunk_ready" | "fetch_start" | "fetch_ready"
 type PendingTimer = {
@@ -62,6 +64,7 @@ type PendingTimer = {
   entrySource?: string
   matchId?: string
   pointerDown?: boolean
+  emitPhaseSpans?: boolean
   detachPointerDown?: () => void
   chunkReadyAt?: number
   fetchStartAt?: number
@@ -360,7 +363,12 @@ export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsT
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return 0
     ensureLifecycle()
     const now = analyticsNowMs()
-    for (const [k, e] of pendingTimers) if (now - e.startedAt > PENDING_TIMER_TTL_MS) pendingTimers.delete(k)
+    for (const [k, e] of pendingTimers) {
+      if (now - e.startedAt > PENDING_TIMER_TTL_MS) {
+        detachTimerPointerDown(e)
+        pendingTimers.delete(k)
+      }
+    }
     const cur = pendingTimers.get(key)
     if (meta?.preserve && cur?.name === name && cur.surface === meta.preserve) {
       if (meta.matchId && !cur.matchId) cur.matchId = meta.matchId
@@ -378,6 +386,7 @@ export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsT
       if (meta.surface) cur.surface = meta.surface
       if (meta.target) cur.target = meta.target
       if (meta.matchId && !cur.matchId) cur.matchId = meta.matchId
+      if (meta.emitPhaseSpans !== undefined) cur.emitPhaseSpans = meta.emitPhaseSpans
       return cur.token
     }
     cancelPendingRaf(key)
@@ -398,6 +407,7 @@ export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsT
       entrySource: meta?.entrySource,
       matchId: meta?.matchId,
       pointerDown: meta?.pointerDown,
+      emitPhaseSpans: meta?.emitPhaseSpans,
     })
     return token
   } catch {
@@ -443,7 +453,7 @@ export function cancelAnalyticsTimer(key: string, token?: number): void {
   cancelPendingRaf(key)
 }
 
-export function cancelPointerDownAnalyticsTimer(key: string, token: number): void {
+function cancelPointerDownAnalyticsTimer(key: string, token: number): void {
   const cur = pendingTimers.get(key)
   if (cur?.token === token && cur.pointerDown) {
     detachTimerPointerDown(cur)
@@ -538,7 +548,7 @@ function emitTimerPhaseSpans(
   paintStartAt: number | undefined,
   worstFrameValue: number | undefined,
 ): void {
-  if (!isUiPerfTelemetryAllowed()) return
+  if (entry.emitPhaseSpans === false || !isUiPerfTelemetryAllowed()) return
   if (!entry.coldChunk && !entry.coldFetch && paintStartAt === undefined) return
   if (entry.coldChunk && entry.chunkReadyAt !== undefined) {
     trackAnalyticsEvent({
