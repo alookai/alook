@@ -37,10 +37,15 @@ import {
   isEarlyBridgePassThroughInstallSource,
   isExternalBridgeInstallSource,
   isTerminalPassThroughStage,
+  LOCAL_BRIDGE_VERIFY_RETRY_DELAYS_MS,
+  LOCAL_BUSY_RECHECK_DELAY_MS,
+  LOCAL_BUSY_RECHECK_MAX_ATTEMPTS,
   makeGenericBootErrorStage,
+  makeInitialLocalBootStage,
   makeOfflineBootErrorStage,
   normalizeDesktopBootProbeReason,
   pickBestOwnedLocalMachine,
+  runBridgeVerifyRecheck,
   runUnifiedCmtAutoPair,
   waitForAbortableDelay,
   withBootTimeout,
@@ -77,8 +82,6 @@ import { communityKeys } from "@/lib/query-keys"
  * settle cleanly before Web aborts a cold-boot pairing attempt.
  */
 export const LOCAL_BOOT_STEP_TIMEOUT_MS = 75_000
-const LOCAL_BUSY_RECHECK_MAX_ATTEMPTS = 2
-const LOCAL_BUSY_RECHECK_DELAY_MS = 1_500
 
 export type LocalReconnectOutcome =
   | { status: "started" }
@@ -110,11 +113,13 @@ export function useDesktopRuntimeBoot({
   onlineAccount = true,
   localStepTimeoutMs = LOCAL_BOOT_STEP_TIMEOUT_MS,
   busyRecheckDelayMs = LOCAL_BUSY_RECHECK_DELAY_MS,
+  bridgeVerifyRecheckDelaysMs = LOCAL_BRIDGE_VERIFY_RETRY_DELAYS_MS,
 }: {
   accountId: string
   onlineAccount?: boolean
   localStepTimeoutMs?: number
   busyRecheckDelayMs?: number
+  bridgeVerifyRecheckDelaysMs?: readonly number[]
 }): DesktopRuntimeBootState {
   const desktop = isTauri() && isDesktop()
   const queryClient = useQueryClient()
@@ -130,23 +135,13 @@ export function useDesktopRuntimeBoot({
     accountId: string
     stage: LocalBootStage
     blocking: DesktopBootBlockingState | null
-  }>(() => ({
-    accountId,
-    stage: desktop
-      ? { kind: "pending", step: "checking" }
-      : { kind: "no_local_needed", reason: "signed_out_or_non_desktop" },
-    blocking: null,
-  }))
+  }>(() => ({ accountId, stage: makeInitialLocalBootStage(desktop), blocking: null }))
   const [revealedCheckKey, setRevealedCheckKey] = useState<string | null>(null)
   const [startingTickNowMs, setStartingTickNowMs] = useState(0)
   const [retryNonce, setRetryNonce] = useState(0)
 
   const localStage: LocalBootStage =
-    stageState.accountId === accountId
-      ? stageState.stage
-      : desktop
-        ? { kind: "pending", step: "checking" }
-        : { kind: "no_local_needed", reason: "signed_out_or_non_desktop" }
+    stageState.accountId === accountId ? stageState.stage : makeInitialLocalBootStage(desktop)
   const localBlocking = stageState.accountId === accountId ? stageState.blocking : null
 
   const checkKey = `${accountId}:${retryNonce}`
@@ -273,13 +268,17 @@ export function useDesktopRuntimeBoot({
     const commitOfflineBootError = (stallStage: DesktopBootStallStage) => {
       commitStage(makeOfflineBootErrorStage(), { probeReason: "offline", stallStage })
     }
-    const commitDiscoveryUnknown = (reason: string, stallStage: DesktopBootStallStage) => {
+    const commitDiscoveryUnknown = (
+      reason: string,
+      stallStage: DesktopBootStallStage,
+      extraState?: { recoveryAttempt?: number; elapsedMs?: number },
+    ) => {
       const probeReason = normalizeDesktopBootProbeReason(reason)
       if (!isBrowserOffline()) {
         reportDesktopBootClientError(`Desktop local discovery unknown (${probeReason})`, {
           kind: "native_boot_failed",
           code: "discovery_unknown",
-          state: { probeReason, stallStage },
+          state: { probeReason, stallStage, ...extraState },
         })
       }
       commitStage({ kind: "discovery_unknown", reason }, { probeReason, stallStage })
@@ -378,8 +377,27 @@ export function useDesktopRuntimeBoot({
         let knownMachines = discovery.machines
         let candidate = pickBestOwnedLocalMachine(knownMachines, accountId)
         let triedSiblingPass = false
+        let bridgeVerifyAttempts = 0
         let busyRecheckAttempts = 0
         let busyRecheckStartedAt: number | null = null
+        const verifyBridge = (
+          expectedMachineId: string,
+          stallStage: DesktopBootStallStage,
+          rediscoverOnRetry: boolean,
+        ) => runBridgeVerifyRecheck({
+          accountId,
+          expectedMachineId,
+          stallStage,
+          retryDelaysMs: bridgeVerifyRecheckDelaysMs,
+          ...(rediscoverOnRetry ? { initialAttempts: bridgeVerifyAttempts } : {}),
+          rediscoverOnRetry,
+          signal: stepController.signal,
+          isCancelled: isStepCancelled,
+          isShellIncompatible: isDesktopRuntimeBootShellIncompatible,
+          commitStage,
+          commitOfflineBootError,
+          commitDiscoveryUnknown,
+        })
 
         while (candidate) {
           const owned = candidate
@@ -396,14 +414,12 @@ export function useDesktopRuntimeBoot({
             return
           }
           if (owned.running) {
-            const recheckedBridge = await refreshLocalBridgeStatus().catch(() => null)
-            if (isAbortedByLifecycle()) return
-            if (isBridgeVerifiedForMachine(recheckedBridge, accountId, owned.machineId)) {
-              commitStage({ kind: "connected", machineId: recheckedBridge.machineId })
-              return
-            }
-            commitDiscoveryUnknown("bridge_unavailable", "bridge_verify")
-            return
+            const res = await verifyBridge(owned.machineId, "bridge_verify", true)
+            if (res === "done") return
+            bridgeVerifyAttempts = res.nextAttempts
+            knownMachines = res.machines
+            candidate = pickBestOwnedLocalMachine(knownMachines, accountId)
+            continue
           }
           if (owned.busy) {
             busyRecheckStartedAt ??= Date.now()
@@ -600,13 +616,7 @@ export function useDesktopRuntimeBoot({
               return
             }
             if (started.alreadyRunning) {
-              const verifiedBridge = await refreshLocalBridgeStatus().catch(() => null)
-              if (isStepCancelled()) return
-              if (isBridgeVerifiedForMachine(verifiedBridge, accountId, owned.machineId)) {
-                commitStage({ kind: "connected", machineId: verifiedBridge.machineId })
-                return
-              }
-              commitDiscoveryUnknown("bridge_unavailable", "start_local")
+              await verifyBridge(owned.machineId, "start_local", false)
               return
             }
             commitSilentGenericBootError(
@@ -775,6 +785,7 @@ export function useDesktopRuntimeBoot({
     }
   }, [
     accountId,
+    bridgeVerifyRecheckDelaysMs,
     busyRecheckDelayMs,
     desktop,
     ensureAccountSynced,

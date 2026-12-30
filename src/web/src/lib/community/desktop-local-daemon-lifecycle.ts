@@ -12,7 +12,15 @@ import {
   type LocalDaemonMachine,
 } from "./desktop-local-daemon"
 import type { DesktopBootReceiptTiming, DesktopRuntimeBootPhase, DesktopRuntimeBootSnapshot, DesktopRuntimeStartingStage } from "./desktop-runtime-boot"
-import { getSyncedDesktopAccountSnapshot, refreshLocalBridgeStatus } from "./notifications/desktop-local-bridge"
+import { isOutdatedNativeError } from "./native-error"
+import {
+  getLastLocalBridgeRefreshError,
+  getSyncedDesktopAccountSnapshot,
+  isLocalBridgeOutdated,
+  refreshLocalBridgeStatus,
+  type LocalBridgeRefreshError,
+  type LocalBridgeStatus,
+} from "./notifications/desktop-local-bridge"
 
 const OFFLINE_BOOT_ERROR_MESSAGE = "You’re offline. Reconnect and try again."
 const GENERIC_BOOT_ERROR_MESSAGE = "Check your connection and try again."
@@ -59,6 +67,9 @@ export const DESKTOP_BOOT_PROBE_REASON_MAP = {
   account_unsynced: "account_unsynced",
   account_mismatch: "account_mismatch",
   bridge_unavailable: "bridge_unavailable",
+  bridge_refresh_error: "bridge_refresh_error",
+  bridge_owner_mismatch: "bridge_owner_mismatch",
+  bridge_machine_mismatch: "bridge_machine_mismatch",
   primary_verify_timeout: "primary_verify_timeout",
   primary_verify_aborted: "primary_verify_aborted",
   cleanup_rotated: "cleanup_rotated",
@@ -257,13 +268,178 @@ export function isEarlyBridgePassThroughInstallSource(installSource: string | nu
   return installSource == null || isExternalBridgeInstallSource(installSource)
 }
 
+export const LOCAL_BUSY_RECHECK_MAX_ATTEMPTS = 2
+export const LOCAL_BUSY_RECHECK_DELAY_MS = 1_500
+export const LOCAL_BRIDGE_VERIFY_RETRY_DELAYS_MS = [500, 1_000] as const
+
+export function makeInitialLocalBootStage(desktop: boolean): LocalBootStage {
+  return desktop
+    ? { kind: "pending", step: "checking" }
+    : { kind: "no_local_needed", reason: "signed_out_or_non_desktop" }
+}
+
+type BridgeVerifyFailureReason =
+  | "bridge_refresh_error"
+  | "bridge_unavailable"
+  | "bridge_owner_mismatch"
+  | "bridge_machine_mismatch"
+
+export type LocalBridgeProbeOutcome =
+  | {
+      kind: "verified"
+      bridge: { available: true; ownerUserId: string; machineId: string; installSource?: string | null }
+    }
+  | { kind: "outdated" }
+  | { kind: "failed"; reason: BridgeVerifyFailureReason; retryable: boolean }
+
 export function isBridgeVerifiedForMachine(
-  bridge: { available?: boolean; ownerUserId?: string | null; machineId?: string | null; installSource?: string | null } | null | undefined,
+  bridge:
+    | { available?: boolean; ownerUserId?: string | null; machineId?: string | null; installSource?: string | null }
+    | null
+    | undefined,
   accountId: string,
   expectedMachineId?: string | null,
 ): bridge is { available: true; ownerUserId: string; machineId: string; installSource?: string | null } {
   if (!bridge?.available || bridge.ownerUserId !== accountId || !bridge.machineId) return false
   return !expectedMachineId || bridge.machineId === expectedMachineId
+}
+
+export function classifyBridgeVerifyFailure(params: {
+  bridge:
+    | { available?: boolean; ownerUserId?: string | null; machineId?: string | null; installSource?: string | null }
+    | null
+    | undefined
+  accountId: string
+  expectedMachineId?: string | null
+  refreshError?: LocalBridgeRefreshError | "thrown" | null
+}): Exclude<LocalBridgeProbeOutcome, { kind: "outdated" }> {
+  if (params.refreshError) {
+    return { kind: "failed", reason: "bridge_refresh_error", retryable: true }
+  }
+  if (isBridgeVerifiedForMachine(params.bridge, params.accountId, params.expectedMachineId)) {
+    return { kind: "verified", bridge: params.bridge }
+  }
+  if (!params.bridge?.available) {
+    return { kind: "failed", reason: "bridge_unavailable", retryable: true }
+  }
+  if (params.bridge.ownerUserId !== params.accountId) {
+    return { kind: "failed", reason: "bridge_owner_mismatch", retryable: false }
+  }
+  return { kind: "failed", reason: "bridge_machine_mismatch", retryable: false }
+}
+
+async function probeLocalBridgeOnce(
+  accountId: string,
+  expectedMachineId?: string | null,
+): Promise<LocalBridgeProbeOutcome> {
+  let bridge: LocalBridgeStatus | null
+  try {
+    bridge = await refreshLocalBridgeStatus()
+  } catch (error) {
+    if (isOutdatedNativeError(error)) {
+      return { kind: "outdated" }
+    }
+    return { kind: "failed", reason: "bridge_refresh_error", retryable: true }
+  }
+  if (isLocalBridgeOutdated()) {
+    return { kind: "outdated" }
+  }
+  const refreshError = !bridge?.available ? getLastLocalBridgeRefreshError() : null
+  return classifyBridgeVerifyFailure({ bridge, accountId, expectedMachineId, refreshError })
+}
+
+export type BridgeVerifyRecheckResult =
+  | "done"
+  | { kind: "rediscovered"; machines: readonly LocalDaemonMachine[]; nextAttempts: number }
+
+export async function runBridgeVerifyRecheck(params: {
+  accountId: string
+  expectedMachineId: string
+  stallStage: DesktopBootStallStage
+  retryDelaysMs: readonly number[]
+  initialAttempts?: number
+  rediscoverOnRetry: boolean
+  signal: AbortSignal
+  isCancelled: () => boolean
+  isShellIncompatible: () => boolean
+  commitStage: (stage: LocalBootStage, blocking?: DesktopBootBlockingState) => void
+  commitOfflineBootError: (stallStage: DesktopBootStallStage) => void
+  commitDiscoveryUnknown: (
+    reason: string,
+    stallStage: DesktopBootStallStage,
+    extraState?: { recoveryAttempt?: number; elapsedMs?: number },
+  ) => void
+}): Promise<BridgeVerifyRecheckResult> {
+  const startedAt = Date.now()
+  let attempts = params.initialAttempts ?? 0
+  const elapsedMs = () => Math.min(86_400_000, Math.max(0, Math.round(Date.now() - startedAt)))
+  let probe = await probeLocalBridgeOnce(params.accountId, params.expectedMachineId)
+  if (params.isCancelled()) return "done"
+
+  while (true) {
+    if (probe.kind === "verified") {
+      params.commitStage({ kind: "connected", machineId: probe.bridge.machineId })
+      return "done"
+    }
+    if (probe.kind === "outdated") {
+      params.commitStage({ kind: "incompatible_shell" })
+      return "done"
+    }
+    if (!probe.retryable || attempts >= params.retryDelaysMs.length) {
+      params.commitDiscoveryUnknown(probe.reason, params.stallStage, {
+        recoveryAttempt: attempts,
+        elapsedMs: elapsedMs(),
+      })
+      return "done"
+    }
+
+    const delayMs = params.retryDelaysMs[attempts]!
+    attempts += 1
+    const waited = await waitForAbortableDelay(delayMs, params.signal)
+    if (!waited || params.isCancelled()) return "done"
+
+    if (params.rediscoverOnRetry) {
+      const [nextProbe, rediscovery] = await Promise.all([
+        probeLocalBridgeOnce(params.accountId, params.expectedMachineId),
+        discoverLocalDaemonMachines(),
+      ])
+      if (params.isCancelled()) return "done"
+      if (nextProbe.kind === "verified") {
+        params.commitStage({ kind: "connected", machineId: nextProbe.bridge.machineId })
+        return "done"
+      }
+      if (nextProbe.kind === "outdated") {
+        params.commitStage({ kind: "incompatible_shell" })
+        return "done"
+      }
+      if (!nextProbe.retryable) {
+        params.commitDiscoveryUnknown(nextProbe.reason, params.stallStage, {
+          recoveryAttempt: attempts,
+          elapsedMs: elapsedMs(),
+        })
+        return "done"
+      }
+      if (rediscovery.status === "unknown") {
+        if (rediscovery.reason === "incompatible_shell" || params.isShellIncompatible()) {
+          params.commitStage({ kind: "incompatible_shell" })
+        } else if (isBrowserOffline()) {
+          params.commitOfflineBootError(params.stallStage)
+        } else {
+          params.commitDiscoveryUnknown(rediscovery.reason, params.stallStage)
+        }
+        return "done"
+      }
+      const refreshedOwned = pickBestOwnedLocalMachine(rediscovery.machines, params.accountId)
+      if (!refreshedOwned || refreshedOwned.machineId !== params.expectedMachineId || !refreshedOwned.running) {
+        return { kind: "rediscovered", machines: rediscovery.machines, nextAttempts: attempts }
+      }
+      probe = nextProbe
+      continue
+    }
+
+    probe = await probeLocalBridgeOnce(params.accountId, params.expectedMachineId)
+    if (params.isCancelled()) return "done"
+  }
 }
 
 function isConfirmedMachineNotFoundError(error: unknown): boolean {
