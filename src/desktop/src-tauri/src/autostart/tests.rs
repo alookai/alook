@@ -464,6 +464,156 @@ fn macos_detached_trampoline_survives_parent_group_sigterm() {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn macos_objc_objects_link_under_nodefaultlibs_at_minimum_system_version() {
+    use std::ffi::{c_char, c_void, CString};
+    use std::process::Command;
+
+    extern "C" {
+        fn alook_macos_sm_agent_status(plist_name: *const c_char) -> i32;
+        fn alook_macos_begin_silent_boot_activity() -> *mut c_void;
+        fn alook_macos_end_silent_boot_activity(token: *mut c_void);
+    }
+
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let macos_conf_raw = std::fs::read_to_string(manifest_dir.join("tauri.macos.conf.json"))
+        .expect("tauri.macos.conf.json must be readable");
+    let macos_conf: serde_json::Value =
+        serde_json::from_str(&macos_conf_raw).expect("tauri.macos.conf.json must be valid JSON");
+    let min_version = macos_conf
+        .get("bundle")
+        .and_then(|b| b.get("macOS"))
+        .and_then(|m| m.get("minimumSystemVersion"))
+        .and_then(|v| v.as_str())
+        .expect("bundle.macOS.minimumSystemVersion must be configured");
+
+    let mut objc_files: Vec<PathBuf> = std::fs::read_dir(manifest_dir.join("src"))
+        .expect("src dir must be readable")
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            let ext = path.extension().and_then(|e| e.to_str())?;
+            matches!(ext, "m" | "mm").then_some(path)
+        })
+        .collect();
+    objc_files.sort();
+    assert!(
+        objc_files
+            .iter()
+            .any(|p| p.file_name() == Some(OsStr::new("autostart_macos.m"))),
+        "expected autostart_macos.m in src/"
+    );
+    assert!(
+        objc_files
+            .iter()
+            .any(|p| p.file_name() == Some(OsStr::new("network_monitor_macos.m"))),
+        "expected network_monitor_macos.m in src/"
+    );
+
+    let cc = std::env::var_os("CC").unwrap_or_else(|| OsString::from("/usr/bin/cc"));
+    let temp = tempfile::tempdir().expect("tempdir must be created");
+    let mut obj_paths = Vec::with_capacity(objc_files.len());
+    let min_flag = format!("-mmacosx-version-min={min_version}");
+
+    for src in &objc_files {
+        let stem = src.file_stem().and_then(|s| s.to_str()).unwrap();
+        let obj = temp.path().join(format!("{stem}.o"));
+        let compile = Command::new(&cc)
+            .args([
+                "-c",
+                "-fobjc-arc",
+                &min_flag,
+                "-Werror=unguarded-availability-new",
+            ])
+            .arg(src)
+            .arg("-o")
+            .arg(&obj)
+            .output()
+            .expect("cc must execute");
+        assert!(
+            compile.status.success(),
+            "failed compiling {} at {min_flag}:\n{}",
+            src.display(),
+            String::from_utf8_lossy(&compile.stderr)
+        );
+
+        let nm = Command::new("/usr/bin/nm")
+            .arg("-m")
+            .arg(&obj)
+            .output()
+            .expect("nm must execute");
+        assert!(
+            nm.status.success(),
+            "nm failed for {}:\n{}",
+            obj.display(),
+            String::from_utf8_lossy(&nm.stderr)
+        );
+        let symbols = String::from_utf8_lossy(&nm.stdout);
+        for forbidden in ["___isPlatformVersionAtLeast", "___isOSVersionAtLeast"] {
+            assert!(
+                !symbols.contains(forbidden),
+                "{} emitted forbidden compiler-rt availability symbol {forbidden} at {min_flag}:\n{symbols}",
+                src.display()
+            );
+        }
+        if src.file_name() == Some(OsStr::new("autostart_macos.m")) {
+            let sm_lines: Vec<&str> = symbols
+                .lines()
+                .filter(|line| line.contains("_OBJC_CLASS_$_SMAppService"))
+                .collect();
+            for line in sm_lines {
+                assert!(
+                    line.contains("weak external"),
+                    "SMAppService class symbol must be weak external at {min_flag}, got: {line}"
+                );
+            }
+        }
+        obj_paths.push(obj);
+    }
+
+    let dylib = temp.path().join("objc_nodefaultlibs_probe.dylib");
+    let link = Command::new(&cc)
+        .args(["-dynamiclib", &min_flag, "-nodefaultlibs"])
+        .args(&obj_paths)
+        .args([
+            "-framework",
+            "Foundation",
+            "-framework",
+            "ServiceManagement",
+            "-framework",
+            "Network",
+            "-framework",
+            "CoreFoundation",
+            "-lobjc",
+            "-lSystem",
+        ])
+        .arg("-o")
+        .arg(&dylib)
+        .output()
+        .expect("cc linker probe must execute");
+    assert!(
+        link.status.success(),
+        "macOS ObjC objects failed -nodefaultlibs link at {min_flag}:\n{}",
+        String::from_utf8_lossy(&link.stderr)
+    );
+
+    let empty = CString::new("").unwrap();
+    assert_eq!(unsafe { alook_macos_sm_agent_status(empty.as_ptr()) }, 3);
+    let plist = CString::new(MACOS_AGENT_PLIST_NAME).unwrap();
+    let status = unsafe { alook_macos_sm_agent_status(plist.as_ptr()) };
+    assert!(
+        matches!(status, -1..=3),
+        "unexpected SMAppService status code: {status}"
+    );
+    let token = unsafe { alook_macos_begin_silent_boot_activity() };
+    assert!(!token.is_null(), "silent boot activity token must be non-null");
+    unsafe {
+        alook_macos_end_silent_boot_activity(token);
+        alook_macos_end_silent_boot_activity(std::ptr::null_mut());
+    }
+}
+
 #[test]
 fn desktop_command_manifest_and_permissions_stay_in_sync() {
     let build_rs = include_str!("../../build.rs");

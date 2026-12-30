@@ -19,9 +19,13 @@ static NSString *alookDesktopNetworkPathFingerprint(nw_path_t path) {
     BOOL other = nw_path_uses_interface_type(path, nw_interface_type_other);
     BOOL expensive = nw_path_is_expensive(path);
     BOOL constrained = NO;
-    if (@available(macOS 10.15, *)) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+    if ([[NSProcessInfo processInfo]
+            isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){10, 15, 0}]) {
         constrained = nw_path_is_constrained(path);
     }
+#pragma clang diagnostic pop
 
     NSMutableArray<NSString *> *interfaces = [NSMutableArray array];
     nw_path_enumerate_interfaces(path, ^bool(nw_interface_t interface) {

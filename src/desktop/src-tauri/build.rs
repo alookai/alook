@@ -180,6 +180,27 @@ fn validate_manifest_contracts() {
     }
 }
 
+fn read_macos_minimum_system_version() -> String {
+    println!("cargo:rerun-if-changed=tauri.macos.conf.json");
+    let raw = std::fs::read_to_string("tauri.macos.conf.json")
+        .expect("tauri.macos.conf.json must be readable");
+    let config: serde_json::Value =
+        serde_json::from_str(&raw).expect("tauri.macos.conf.json must be valid JSON");
+    let version = config
+        .get("bundle")
+        .and_then(|b| b.get("macOS"))
+        .and_then(|m| m.get("minimumSystemVersion"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .expect("tauri.macos.conf.json must define bundle.macOS.minimumSystemVersion");
+    assert!(
+        version.bytes().all(|b| b.is_ascii_digit() || b == b'.') && version.contains('.'),
+        "tauri.macos.conf.json bundle.macOS.minimumSystemVersion must be a numeric version, got: {version}"
+    );
+    version.to_owned()
+}
+
 fn main() {
     configure_apple_team_id();
     validate_manifest_contracts();
@@ -193,19 +214,30 @@ fn main() {
             .compile("alook_startup_log_ios");
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
         println!("cargo:rerun-if-changed=src/network_monitor_macos.m");
         println!("cargo:rerun-if-changed=src/autostart_macos.m");
         println!("cargo:rerun-if-changed=macos/ai.alook.desktop.autostart.plist");
         println!("cargo:rustc-link-lib=framework=Network");
         println!("cargo:rustc-link-lib=framework=Foundation");
         println!("cargo:rustc-link-lib=framework=ServiceManagement");
+        let configured_minimum = read_macos_minimum_system_version();
+        let macos_minimum = std::env::var("MACOSX_DEPLOYMENT_TARGET")
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .unwrap_or(configured_minimum);
         cc::Build::new()
+            .env("MACOSX_DEPLOYMENT_TARGET", &macos_minimum)
             .file("src/network_monitor_macos.m")
             .flag("-fobjc-arc")
+            .flag("-Werror=unguarded-availability-new")
             .compile("alook_network_monitor_macos");
         cc::Build::new()
+            .env("MACOSX_DEPLOYMENT_TARGET", &macos_minimum)
             .file("src/autostart_macos.m")
             .flag("-fobjc-arc")
+            .flag("-Werror=unguarded-availability-new")
             .compile("alook_autostart_macos");
     }
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
