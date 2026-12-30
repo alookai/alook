@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentEvent, AgentMessage, AgentSession, AgentSessionResult, BuiltinBackendId, BuiltinBackendSpecs } from "@alook/agent-driver";
 import { createDaemon, type RunningDaemon } from "./create-daemon.js";
@@ -31,19 +32,36 @@ interface MockAlookServer {
   holdNextPullResponse: () => () => void;
   ackRequests: Array<Record<string, unknown>>;
   pullRequests: Array<Record<string, unknown>>;
+  pullAcceptEncodings: Array<string | undefined>;
   sendRequests: Array<Record<string, unknown>>;
   close: () => Promise<void>;
 }
 
-function sendJson(res: http.ServerResponse, payload: unknown): void {
+function sendJson(res: http.ServerResponse, payload: unknown, gzip = false): void {
+  const raw = Buffer.from(JSON.stringify(payload), "utf8");
+  if (gzip) {
+    const compressed = gzipSync(raw);
+    res.writeHead(200, {
+      "content-type": "application/json",
+      "content-encoding": "gzip",
+      "content-length": String(compressed.byteLength),
+    });
+    res.end(compressed);
+    return;
+  }
   res.writeHead(200, { "content-type": "application/json" });
-  res.end(JSON.stringify(payload));
+  res.end(raw);
 }
 
 async function startMockAlookServer(
   botId: string,
   extraBotIds: string[] = [],
-  serverOpts: { ignoreAckPulled?: boolean; ignoreMaxBytes?: boolean; failAckChannels?: ReadonlySet<string> } = {},
+  serverOpts: {
+    ignoreAckPulled?: boolean;
+    ignoreMaxBytes?: boolean;
+    failAckChannels?: ReadonlySet<string>;
+    gzipPullResponses?: boolean;
+  } = {},
 ): Promise<MockAlookServer> {
   const allBotIds = [botId, ...extraBotIds];
   const messages: MockServerMessage[] = [];
@@ -51,6 +69,7 @@ async function startMockAlookServer(
   const readStateById = new Map<string, number>();
   const ackRequests: Array<Record<string, unknown>> = [];
   const pullRequests: Array<Record<string, unknown>> = [];
+  const pullAcceptEncodings: Array<string | undefined> = [];
   const sendRequests: Array<Record<string, unknown>> = [];
   let nextPullGate: Promise<void> | null = null;
 
@@ -108,6 +127,7 @@ async function startMockAlookServer(
       }
       if (url === "/api/community/users/me/inbox/pull") {
         pullRequests.push(body);
+        pullAcceptEncodings.push(req.headers["accept-encoding"]);
         const respondPull = () => {
           const preCursors = Array.isArray(body.ackCursors) ? body.ackCursors as Array<{ channel: string; channelId?: string; seq: number }> : [];
           const preApplied = preCursors.length > 0 ? bump(preCursors).applied : [];
@@ -161,7 +181,7 @@ async function startMockAlookServer(
             ...(preCursors.length > 0 || shouldAckPulled
               ? { ackApplied: [...mergedApplied.values()], ackFailed: failedAckCursors }
               : {}),
-          });
+          }, serverOpts.gzipPullResponses === true);
         };
         if (nextPullGate) {
           const gate = nextPullGate;
@@ -232,6 +252,7 @@ async function startMockAlookServer(
     },
     ackRequests,
     pullRequests,
+    pullAcceptEncodings,
     sendRequests,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
@@ -306,6 +327,10 @@ interface HarnessOptions {
   ignoreMaxBytes?: boolean;
   /** Simulate partial transient `ackFailed` for specific lowercased channel refs during `ackPulled: true`. */
   failAckChannels?: ReadonlySet<string>;
+  /** Compress `POST /me/inbox/pull` responses with gzip (simulating self-hosted reverse proxy #3164). */
+  gzipPullResponses?: boolean;
+  /** Route JIT inbox pulls through `proxy.fetchUpstream()` matching production `daemon-runner.ts`. */
+  useProxyUpstreamPool?: boolean;
 }
 
 function makeTurnBoundaryRejection(message: string) {
@@ -346,6 +371,7 @@ async function createContractHarness(opts: HarnessOptions = {}): Promise<Contrac
     ignoreAckPulled: opts.ignoreAckPulled,
     ignoreMaxBytes: opts.ignoreMaxBytes,
     failAckChannels: opts.failAckChannels,
+    gzipPullResponses: opts.gzipPullResponses,
   });
   const workingDirectoryBase = mkdtempSync(join(tmpdir(), "alook-unread-contract-"));
   for (const id of [botId, ...extraBotIds]) {
@@ -370,6 +396,7 @@ async function createContractHarness(opts: HarnessOptions = {}): Promise<Contrac
     serverWsUrl: `${server.url.replace(/^http/, "ws")}/ws`,
     machineKey: "cmk_contract",
     workingDirectoryBase,
+    useProxyUpstreamPool: opts.useProxyUpstreamPool,
     capabilities: ["send", "read"],
     runtimeReport: [
       { id: "codex", status: "healthy", version: "1.0.0" },
@@ -2110,5 +2137,18 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
 
     expect(h.server.pullRequests).toHaveLength(2);
     expect(h.server.readSeq("/Alook#5620/ch-dead")).toBe(2);
+  });
+
+  it(
+    "57. Issue #3164 regression: JIT inbox pull via proxy.fetchUpstream delivers gzip-compressed responses",
+    async () => {
+    const h = await openHarness({ useProxyUpstreamPool: true, gzipPullResponses: true });
+    pushAndWake(h, "/Alook#5620/ch-gzip", "ch_gzip", 1, "hello-from-gzip-selfhosted", "l_gzip_1");
+    await waitPrompts(h, 1);
+
+    const prompt = h.sessions[0]!.deliveredPrompts[0]!.text;
+    expect(prompt).toContain("hello-from-gzip-selfhosted");
+    expect(h.server.pullAcceptEncodings[0]).toBe("identity");
+    expect(h.server.readSeq("/Alook#5620/ch-gzip")).toBe(1);
   });
 });

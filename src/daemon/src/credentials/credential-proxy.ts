@@ -444,9 +444,7 @@ export async function startCredentialProxy(
           matched,
           reg,
           broker,
-          upstream,
-          upstreamClient,
-          upstreamAgent,
+          fetchUpstream,
           upstreamTimeoutMs: options.upstreamTimeoutMs,
           selfMachineId,
           machineService,
@@ -524,7 +522,7 @@ export async function startCredentialProxy(
       };
 
       const refGateBase = {
-        upstream, upstreamClient, upstreamAgent, broker, reg, selfUploads, piiProxy,
+        fetchUpstream, broker, reg, selfUploads, piiProxy,
         timeoutMs: options.upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS,
       };
       const cloudRefAttachmentIds = matched.spec.id === "messages.externalSend"
@@ -547,7 +545,7 @@ export async function startCredentialProxy(
         const onClose = () => pageAbort.abort();
         res.once("close", onClose);
         const pageCheck = await resolveAndScanReferencedPage({
-          ...refGateBase, pageId: sentPageId, fetchUpstream, signal: pageAbort.signal,
+          ...refGateBase, pageId: sentPageId, signal: pageAbort.signal,
         }).finally(() => res.removeListener("close", onClose));
         if (!pageCheck.ok) {
           writeRefGateFailure(pageCheck, "page");
@@ -561,7 +559,7 @@ export async function startCredentialProxy(
         const onClose = () => fwdAbort.abort();
         res.once("close", onClose);
         const fwdCheck = await resolveAndScanForwardedMessages({
-          ...refGateBase, messageRefs: forwardMessageRefs, fetchUpstream, signal: fwdAbort.signal,
+          ...refGateBase, messageRefs: forwardMessageRefs, signal: fwdAbort.signal,
         }).finally(() => res.removeListener("close", onClose));
         if (!fwdCheck.ok) {
           writeRefGateFailure(fwdCheck, "forward");

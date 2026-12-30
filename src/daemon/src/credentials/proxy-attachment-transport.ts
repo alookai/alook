@@ -8,6 +8,7 @@ import { parseSlideAssetPath, parseSlideBlocks, parseSlidesDeck } from "@alook/s
 import { scopeSlideThemeCss } from "@alook/shared/slide-theme-css";
 import type * as http from "http";
 import type * as https from "https";
+import { brotliDecompressSync, gunzipSync, inflateRawSync, inflateSync } from "node:zlib";
 import type { URL } from "url";
 import type { CachedSelfUploadAttachment } from "../daemon/local-self-upload-cache.js";
 import type { DaemonLocalServices } from "../daemon/local-services.js";
@@ -94,10 +95,10 @@ export function resolveUpstreamTimeoutMs(
   }
 }
 
-function fetchUpstreamAttachmentViaPool(
-  upstream: URL,
-  upstreamClient: typeof http | typeof https,
-  upstreamAgent: http.Agent,
+export type UpstreamFetchFn = (pathname: string, init: UpstreamFetchInit) => Promise<UpstreamFetchResponse>;
+
+async function fetchUpstreamAttachment(
+  fetchUpstream: UpstreamFetchFn,
   broker: CredentialBroker,
   reg: InternalRegistration,
   attachmentId: string,
@@ -109,135 +110,58 @@ function fetchUpstreamAttachmentViaPool(
 > {
   const basePath = `/api/community/channels/resolve/attachments/${encodeURIComponent(attachmentId)}`;
   const pathname = options?.purpose ? `${basePath}?purpose=${encodeURIComponent(options.purpose)}` : basePath;
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (
-      result:
-        | { ok: true; attachment: LocalExternalSendAttachment }
-        | { ok: false; status: number; error: string; code?: string; hint?: string },
-    ) => {
-      if (settled) return;
-      settled = true;
-      resolve(result);
+  let res: UpstreamFetchResponse;
+  try {
+    res = await fetchUpstream(pathname, {
+      method: "GET",
+      headers: {
+        authorization: `Bearer ${reg.runnerKey}`,
+        [broker.headerNames.agentId.toLowerCase()]: reg.agentId,
+        [broker.headerNames.client.toLowerCase()]: broker.clientLabel,
+        [broker.headerNames.capabilities.toLowerCase()]: [...reg.capabilities].join(","),
+      },
+      maxBytes: MAX_LOCAL_IM_ATTACHMENT_BYTES,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    if ((err as { status?: unknown } | null)?.status === 413) {
+      return { ok: false, status: 413, error: `Attachment exceeds max size (${attachmentId})` };
+    }
+    if ((err as { name?: unknown } | null)?.name === "TimeoutError") {
+      return { ok: false, status: 502, error: `Attachment download timed out (${attachmentId})` };
+    }
+    return {
+      ok: false,
+      status: 502,
+      error: err instanceof Error ? err.message : "Failed to fetch attachment for local IM send",
     };
-
-    const upstreamReq = upstreamClient.request(
-      {
-        protocol: upstream.protocol,
-        hostname: upstream.hostname,
-        port: upstream.port || (upstream.protocol === "https:" ? 443 : 80),
-        method: "GET",
-        path: joinPath(upstream.pathname, pathname),
-        headers: {
-          authorization: `Bearer ${reg.runnerKey}`,
-          [broker.headerNames.agentId.toLowerCase()]: reg.agentId,
-          [broker.headerNames.client.toLowerCase()]: broker.clientLabel,
-          [broker.headerNames.capabilities.toLowerCase()]: [...reg.capabilities].join(","),
-          connection: "keep-alive",
-        },
-        agent: upstreamAgent,
-      },
-      (res) => {
-        const status = res.statusCode ?? 0;
-        if (status < 200 || status >= 300) {
-          const errChunks: Buffer[] = [];
-          let errLen = 0;
-          res.on("data", (chunk: Buffer) => {
-            if (errLen < 4096) {
-              errChunks.push(chunk.subarray(0, 4096 - errLen));
-              errLen += chunk.byteLength;
-            }
-          });
-          res.on("end", () => {
-            const outStatus = mapAttachmentErrorStatus(status);
-            let error = `Attachment unavailable (${attachmentId}: HTTP ${status})`;
-            let code: string | undefined;
-            let hint: string | undefined;
-            try {
-              const parsed = JSON.parse(Buffer.concat(errChunks).toString("utf8")) as Record<string, unknown>;
-              if (typeof parsed.error === "string" && parsed.error) error = parsed.error;
-              if (typeof parsed.code === "string" && parsed.code) code = parsed.code;
-              if (typeof parsed.hint === "string" && parsed.hint) hint = parsed.hint;
-            } catch {
-              // Non-JSON upstream error body; fall back to default status message.
-            }
-            finish({
-              ok: false,
-              status: outStatus,
-              error,
-              ...(code ? { code } : {}),
-              ...(hint ? { hint } : {}),
-            });
-          });
-          res.on("error", () => {
-            finish({
-              ok: false,
-              status: mapAttachmentErrorStatus(status),
-              error: `Attachment unavailable (${attachmentId}: HTTP ${status})`,
-            });
-          });
-          return;
-        }
-        const declared = Number(firstHeaderValue(res.headers["content-length"]) ?? "");
-        if (Number.isFinite(declared) && declared > MAX_LOCAL_IM_ATTACHMENT_BYTES) {
-          res.destroy();
-          finish({ ok: false, status: 413, error: `Attachment exceeds max size (${attachmentId})` });
-          return;
-        }
-        const chunks: Buffer[] = [];
-        let total = 0;
-        res.on("data", (chunk: Buffer) => {
-          if (settled) return;
-          total += chunk.byteLength;
-          if (total > MAX_LOCAL_IM_ATTACHMENT_BYTES) {
-            res.destroy();
-            finish({ ok: false, status: 413, error: `Attachment exceeds max size (${attachmentId})` });
-            return;
-          }
-          chunks.push(chunk);
-        });
-        res.on("error", (err) => {
-          finish({
-            ok: false,
-            status: 502,
-            error: err instanceof Error ? err.message : "Failed to fetch attachment for local IM send",
-          });
-        });
-        res.on("end", () => {
-          if (settled) return;
-          const combined = total === 0 ? Buffer.alloc(0) : Buffer.concat(chunks, total);
-          const bytes = new Uint8Array(combined.buffer, combined.byteOffset, combined.byteLength);
-          const rawContentType = firstHeaderValue(res.headers["content-type"]) ?? "application/octet-stream";
-          finish({
-            ok: true,
-            attachment: {
-              bytes,
-              filename: decodeAttachmentHeaderFilename(firstHeaderValue(res.headers["x-alook-filename"]), attachmentId),
-              contentType: rawContentType.split(";")[0]?.trim() || "application/octet-stream",
-              size: bytes.byteLength,
-            },
-          });
-        });
-      },
-    );
-
-    upstreamReq.on("error", (err) => {
-      finish({
-        ok: false,
-        status: 502,
-        error: err instanceof Error ? err.message : "Failed to fetch attachment for local IM send",
-      });
-    });
-    upstreamReq.setTimeout(timeoutMs, () => {
-      upstreamReq.destroy();
-      finish({
-        ok: false,
-        status: 502,
-        error: `Attachment download timed out (${attachmentId})`,
-      });
-    });
-    upstreamReq.end();
-  });
+  }
+  if (!res.ok) {
+    const parsed = await readJsonObject(res);
+    const error = typeof parsed?.error === "string" && parsed.error
+      ? parsed.error
+      : `Attachment unavailable (${attachmentId}: HTTP ${res.status})`;
+    const code = typeof parsed?.code === "string" && parsed.code ? parsed.code : undefined;
+    const hint = typeof parsed?.hint === "string" && parsed.hint ? parsed.hint : undefined;
+    return {
+      ok: false,
+      status: mapAttachmentErrorStatus(res.status),
+      error,
+      ...(code ? { code } : {}),
+      ...(hint ? { hint } : {}),
+    };
+  }
+  const bytes = await res.bytes!();
+  const rawContentType = res.headers?.get("content-type") ?? "application/octet-stream";
+  return {
+    ok: true,
+    attachment: {
+      bytes,
+      filename: decodeAttachmentHeaderFilename(res.headers?.get("x-alook-filename") ?? null, attachmentId),
+      contentType: rawContentType.split(";")[0]?.trim() || "application/octet-stream",
+      size: bytes.byteLength,
+    },
+  };
 }
 
 export type ReferencedAttachmentsGateResult =
@@ -248,9 +172,7 @@ export type ReferencedAttachmentsGateResult =
 export async function resolveAndScanReferencedAttachments(params: {
   attachmentIds: readonly string[];
   needBytes: boolean;
-  upstream: URL;
-  upstreamClient: typeof http | typeof https;
-  upstreamAgent: http.Agent;
+  fetchUpstream: UpstreamFetchFn;
   broker: CredentialBroker;
   reg: InternalRegistration;
   timeoutMs: number;
@@ -261,9 +183,7 @@ export async function resolveAndScanReferencedAttachments(params: {
   const {
     attachmentIds,
     needBytes,
-    upstream,
-    upstreamClient,
-    upstreamAgent,
+    fetchUpstream,
     broker,
     reg,
     timeoutMs,
@@ -317,10 +237,8 @@ export async function resolveAndScanReferencedAttachments(params: {
       if (needBytes) resolved.push(cached);
       continue;
     }
-    const fetched = await fetchUpstreamAttachmentViaPool(
-      upstream,
-      upstreamClient,
-      upstreamAgent,
+    const fetched = await fetchUpstreamAttachment(
+      fetchUpstream,
       broker,
       reg,
       attachmentId,
@@ -358,7 +276,6 @@ export type ReferencedPageGateResult =
 type PageFetchFail = Extract<ReferencedPageGateResult, { ok: false; kind: "fetch" }>;
 type PageGateParams = Omit<Parameters<typeof resolveAndScanReferencedAttachments>[0], "attachmentIds" | "needBytes"> & {
   pageId: string;
-  fetchUpstream: (pathname: string, init: UpstreamFetchInit) => Promise<UpstreamFetchResponse>;
   signal?: AbortSignal;
 };
 
@@ -434,7 +351,6 @@ async function fetchPageUpstream(
         [p.broker.headerNames.agentId.toLowerCase()]: p.reg.agentId,
         [p.broker.headerNames.client.toLowerCase()]: p.broker.clientLabel,
         [p.broker.headerNames.capabilities.toLowerCase()]: [...p.reg.capabilities].join(","),
-        "accept-encoding": "identity",
       },
       maxBytes,
       signal: p.signal ? AbortSignal.any([timeout, p.signal]) : timeout,
@@ -796,6 +712,67 @@ export function createSelfUploadCapture(
   };
 }
 
+const MAX_CONTENT_ENCODING_LAYERS = 3;
+
+function payloadTooLargeError(maxBytes: number): Error & { status: number; code: string } {
+  return Object.assign(new Error(`upstream response exceeds ${maxBytes} bytes`), {
+    status: 413,
+    code: "payload_too_large",
+  });
+}
+
+function isZlibOutputTooLarge(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return code === "ERR_BUFFER_TOO_LARGE";
+}
+
+function decompressLayer(buf: Buffer, encoding: string, maxBytes: number): Buffer {
+  const opts = { maxOutputLength: maxBytes };
+  if (encoding === "gzip" || encoding === "x-gzip") return gunzipSync(buf, opts);
+  if (encoding === "br") return brotliDecompressSync(buf, opts);
+  if (encoding === "deflate") {
+    try {
+      return inflateSync(buf, opts);
+    } catch (err) {
+      if ((err as { code?: unknown } | null)?.code === "Z_DATA_ERROR") {
+        return inflateRawSync(buf, opts);
+      }
+      throw err;
+    }
+  }
+  throw new Error(`unsupported upstream content-encoding: ${encoding}`);
+}
+
+function decodeUpstreamResponseBody(
+  combined: Buffer,
+  rawEncoding: string | null | undefined,
+  maxBytes: number,
+): { body: Buffer; decoded: boolean } {
+  if (!rawEncoding || combined.byteLength === 0) return { body: combined, decoded: false };
+  const encodings = rawEncoding
+    .split(",")
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean);
+  if (encodings.length === 0 || encodings.every((enc) => enc === "identity")) {
+    return { body: combined, decoded: false };
+  }
+  if (encodings.length > MAX_CONTENT_ENCODING_LAYERS) {
+    throw new Error(`too many upstream content-encoding layers (${encodings.length})`);
+  }
+  let current = combined;
+  for (let i = encodings.length - 1; i >= 0; i -= 1) {
+    const enc = encodings[i]!;
+    if (enc === "identity") continue;
+    try {
+      current = decompressLayer(current, enc, maxBytes);
+    } catch (err) {
+      if (isZlibOutputTooLarge(err)) throw payloadTooLargeError(maxBytes);
+      throw err;
+    }
+  }
+  return { body: current, decoded: true };
+}
+
 export function createUpstreamFetch(
   upstream: URL,
   upstreamClient: typeof http | typeof https,
@@ -812,6 +789,9 @@ export function createUpstreamFetch(
         ...(init.headers ?? {}),
         connection: "keep-alive",
       };
+      if (!Object.keys(headers).some((key) => key.toLowerCase() === "accept-encoding")) {
+        headers["accept-encoding"] = "identity";
+      }
       if (bodyBuf !== undefined) {
         headers["content-length"] = String(bodyBuf.byteLength);
       }
@@ -842,12 +822,7 @@ export function createUpstreamFetch(
             settled = true;
             cleanupAbort();
             upstreamRes.destroy();
-            reject(
-              Object.assign(new Error(`upstream response exceeds ${maxBytes} bytes`), {
-                status: 413,
-                code: "payload_too_large",
-              }),
-            );
+            reject(payloadTooLargeError(maxBytes));
             return;
           }
           const chunks: Buffer[] = [];
@@ -859,12 +834,7 @@ export function createUpstreamFetch(
               settled = true;
               cleanupAbort();
               upstreamRes.destroy();
-              reject(
-                Object.assign(new Error(`upstream response exceeds ${maxBytes} bytes`), {
-                  status: 413,
-                  code: "payload_too_large",
-                }),
-              );
+              reject(payloadTooLargeError(maxBytes));
               return;
             }
             chunks.push(chunk);
@@ -881,14 +851,33 @@ export function createUpstreamFetch(
             cleanupAbort();
             const status = upstreamRes.statusCode ?? 0;
             const combined = Buffer.concat(chunks, totalBytes);
+            let body: Buffer;
+            let decoded: boolean;
+            try {
+              const res = decodeUpstreamResponseBody(
+                combined,
+                firstHeaderValue(upstreamRes.headers["content-encoding"]),
+                maxBytes,
+              );
+              body = res.body;
+              decoded = res.decoded;
+            } catch (err) {
+              reject(err);
+              return;
+            }
             resolve({
               ok: status >= 200 && status < 300,
               status,
               headers: {
-                get: (name: string) => firstHeaderValue(upstreamRes.headers[name.toLowerCase()]),
+                get: (name: string) => {
+                  const lower = name.toLowerCase();
+                  if (decoded && lower === "content-encoding") return null;
+                  if (decoded && lower === "content-length") return String(body.byteLength);
+                  return firstHeaderValue(upstreamRes.headers[lower]);
+                },
               },
-              json: async () => JSON.parse(combined.toString("utf8")),
-              bytes: async () => new Uint8Array(combined.buffer, combined.byteOffset, combined.byteLength),
+              json: async () => JSON.parse(body.toString("utf8")),
+              bytes: async () => new Uint8Array(body.buffer, body.byteOffset, body.byteLength),
             });
           });
         },

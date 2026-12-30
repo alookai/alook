@@ -1,6 +1,5 @@
 import { isEmailReplyRef } from "@alook/shared";
 import type * as http from "http";
-import type * as https from "https";
 import type { URL } from "url";
 import type { BotWriteFence, BotWriteFenceToken } from "../daemon/daemon-bot-sync.js";
 import type { DaemonLocalServices } from "../daemon/local-services.js";
@@ -22,6 +21,7 @@ import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
 import {
   resolveAndScanReferencedAttachments,
   type LocalExternalSendAttachment,
+  type UpstreamFetchFn,
 } from "./proxy-attachment-transport.js";
 import { readBoundedJsonBody, writeJson } from "./proxy-body-helpers.js";
 import {
@@ -337,9 +337,7 @@ export interface LocalFirstRouteContext {
   matched: MatchedProxyRoute;
   reg: InternalRegistration;
   broker: CredentialBroker;
-  upstream: URL;
-  upstreamClient: typeof http | typeof https;
-  upstreamAgent: http.Agent;
+  fetchUpstream: UpstreamFetchFn;
   upstreamTimeoutMs: number | undefined;
   selfMachineId: string | undefined;
   machineService: DaemonLocalServices["machine"] | undefined;
@@ -374,9 +372,7 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
     matched,
     reg,
     broker,
-    upstream,
-    upstreamClient,
-    upstreamAgent,
+    fetchUpstream,
     upstreamTimeoutMs,
     selfMachineId,
     machineService,
@@ -467,9 +463,7 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
         const resolved = await resolveAndScanReferencedAttachments({
           attachmentIds: extFiltered.attachments,
           needBytes: true,
-          upstream,
-          upstreamClient,
-          upstreamAgent,
+          fetchUpstream,
           broker,
           reg,
           timeoutMs: upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS,
