@@ -419,7 +419,9 @@ async function acquireManagedCurrentLock(
       }
     }
   } finally {
-    fs.rmSync(tmp, { force: true });
+    try {
+      fs.rmSync(tmp, { force: true, maxRetries: 3, retryDelay: 50 });
+    } catch {}
   }
   return () => releaseOwnedLockWithRetry(lockPath, ownerToken, internalOpts.unlinkSync, internalOpts.sleepFn);
 }

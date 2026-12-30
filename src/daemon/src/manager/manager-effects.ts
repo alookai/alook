@@ -13,6 +13,7 @@ import {
   type ActiveSpawnState,
 } from "./manager-trace-types.js";
 import { deriveActivitySnapshot } from "./manager-trace-recorder.js";
+import { clampBotOpDurationMs, emitBotSteer } from "../telemetry/op-telemetry-buffer.js";
 
 const STALL_TIMEOUT_AUDIT_MESSAGE =
   "No response before timeout. Check your AI agent sign-in or network connection, then try again.";
@@ -381,6 +382,17 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
       host.opts.onSessionBoundaryReset?.(effect.agentId, { preservePending: true });
       void Promise.resolve(host.opts.onAgentTeardown?.(effect.agentId, "stalled")).catch(() => {});
       for (const commandId of effect.commandIds) {
+        const expired = owner.pendingDeliverySpans.get(commandId);
+        if (expired?.mode === "busy" && !expired.steerTelemetryEmitted) {
+          expired.steerTelemetryEmitted = true;
+          emitBotSteer(
+            host.opts.onOpTelemetry,
+            "bot_wake",
+            "timeout",
+            clampBotOpDurationMs(expired.submittedAtMs, host.now()),
+            "expire_admission",
+          );
+        }
         owner.pendingDeliverySpans.delete(commandId);
         host.takeUnreadRejecter(effect.agentId, owner, commandId)?.(false);
       }

@@ -2,12 +2,10 @@ import { randomUUID } from "node:crypto";
 import type { BuiltinBackendId } from "@alook/agent-driver";
 import { tokenUsageCapability, type TurnEndReason } from "@alook/shared";
 import {
-  BOT_STEER_EVENT,
-  BOT_TTFT_EVENT,
-  type BotSteerTarget,
-  type BotTelemetrySurface,
-  type BotTtftTarget,
-} from "@alook/shared/analytics";
+  clampBotOpDurationMs,
+  emitBotSteer,
+  emitBotTtft,
+} from "../telemetry/op-telemetry-buffer.js";
 import type { ManagerEvent } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
 import { enqueueAccountSwitchRecoveryIfIdle } from "./manager-runtime-config.js";
@@ -165,9 +163,18 @@ export function handleAgentEvent(
     host.opts.onProviderQuota?.({ agentId, backendId: runtimeId, quota: event.quota, accountId: owner.accountId });
   }
   if (event.type === "turn_started") {
-    owner.turnStartedAtMs = host.now();
+    const startedAtMs = host.now();
+    owner.turnStartedAtMs = startedAtMs;
     owner.turnTtftRecorded = false;
     owner.turnIsCold = owner.completedTurnsInSpawn === 0;
+    let warmStartMs: number | null = null;
+    for (const commandId of event.commandIds) {
+      const ts = owner.pendingDeliverySpans.get(commandId)?.submittedAtMs
+        ?? owner.acceptedIdleDeliveries.get(commandId);
+      owner.acceptedIdleDeliveries.delete(commandId);
+      if (ts !== undefined && (warmStartMs === null || ts < warmStartMs)) warmStartMs = ts;
+    }
+    owner.turnWarmStartedAtMs = warmStartMs ?? startedAtMs;
     owner.turnHasTokenUsage = false;
     owner.turnUsageUnavailable = false;
     owner.turnEndRecorded = false;
@@ -206,12 +213,11 @@ export function handleAgentEvent(
     )
   ) {
     owner.turnTtftRecorded = true;
-    const turnTtftMs = Math.max(0, host.now() - owner.turnStartedAtMs);
-    const botTtftTarget: BotTtftTarget = owner.turnIsCold ? "cold" : "warm";
-    const botTtftMs = Math.max(
-      0,
-      host.now() - (owner.turnIsCold ? owner.spawnStartedAtMs : owner.turnStartedAtMs),
-    );
+    const nowMs = host.now();
+    const turnTtftMs = Math.max(0, nowMs - owner.turnStartedAtMs);
+    const botTtftStartMs = owner.turnIsCold
+      ? owner.spawnStartedAtMs
+      : (owner.turnWarmStartedAtMs ?? owner.turnStartedAtMs);
     try {
       host.opts.onOpTelemetry?.({
         kind: "operation",
@@ -222,17 +228,12 @@ export function handleAgentEvent(
         durationMs: turnTtftMs,
       });
     } catch {}
-    try {
-      const surface: BotTelemetrySurface = "bot_wake";
-      host.opts.onOpTelemetry?.({
-        kind: "operation",
-        name: BOT_TTFT_EVENT,
-        surface,
-        target: botTtftTarget,
-        outcome: "ok",
-        durationMs: botTtftMs,
-      });
-    } catch {}
+    emitBotTtft(
+      host.opts.onOpTelemetry,
+      "bot_wake",
+      owner.turnIsCold ? "cold" : "warm",
+      clampBotOpDurationMs(botTtftStartMs, nowMs),
+    );
   }
   if (event.type === "assistant_message_completed" && event.text.length > 0) {
     const timelineTurnOwner = owner.timelineTurnOwner;
@@ -250,29 +251,34 @@ export function handleAgentEvent(
     }
   }
   if (event.type === "command_returned" && !sessionSuperseded) {
-    const returnedPending = owner.pendingDeliverySpans.get(event.input.commandId);
-    if (returnedPending?.mode === "busy") {
-      const surface: BotTelemetrySurface = "bot_wake";
-      const target: BotSteerTarget = "mid_turn";
-      const durationMs = Math.max(0, host.now() - (returnedPending.submittedAtMs ?? host.now()));
-      try {
-        host.opts.onOpTelemetry?.({
-          kind: "operation",
-          name: BOT_STEER_EVENT,
-          surface,
-          target,
-          outcome: "cancelled",
-          errorCode: "steer_returned",
-          durationMs,
-        });
-      } catch {}
-    }
-    const original = owner.inputDeliveries.get(event.input.commandId);
+    const cmdId = event.input.commandId;
+    const original = owner.inputDeliveries.get(cmdId);
     const input = original?.preparedInput;
     if (!original || !input || (input.attemptId ?? input.id) !== event.input.attemptId) return;
-    const unreadHook = owner.unreadHooks.get(event.input.commandId);
-    owner.inputDeliveries.delete(event.input.commandId);
-    host.clearCommandHooks(owner, event.input.commandId);
+    const returnedPending = owner.pendingDeliverySpans.get(cmdId);
+    if (returnedPending?.mode === "busy" && !returnedPending.steerTelemetryEmitted) {
+      returnedPending.steerTelemetryEmitted = true;
+      emitBotSteer(
+        host.opts.onOpTelemetry,
+        "bot_wake",
+        "cancelled",
+        clampBotOpDurationMs(returnedPending.submittedAtMs, host.now()),
+        "steer_returned",
+      );
+    } else if (owner.acceptedBusySteers.has(cmdId)) {
+      const acceptedAtMs = owner.acceptedBusySteers.get(cmdId);
+      owner.acceptedBusySteers.delete(cmdId);
+      emitBotSteer(
+        host.opts.onOpTelemetry,
+        "bot_wake",
+        "cancelled",
+        clampBotOpDurationMs(acceptedAtMs, host.now()),
+        "steer_returned",
+      );
+    }
+    const unreadHook = owner.unreadHooks.get(cmdId);
+    owner.inputDeliveries.delete(cmdId);
+    host.clearCommandHooks(owner, cmdId);
     const retryable = event.evidence !== "unknown" && event.retryable;
     if (unreadHook) {
       // Hard Rule: manager-runtime never re-queues ephemeral unread deliveries.

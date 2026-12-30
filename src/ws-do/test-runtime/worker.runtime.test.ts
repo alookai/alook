@@ -168,21 +168,35 @@ describe("ws-do workerd runtime", () => {
     }))
     await expect((await checkCold()).json()).resolves.toEqual({ allowed: true })
     await expect((await checkCold()).json()).resolves.toMatchObject({ allowed: false })
+    await runInDurableObject(coldStub, async (_instance, state) => {
+      await state.storage.put("state", { count: 1, windowStart: Date.now() - 2_000, windowEnd: Date.now() - 1_000 })
+      await state.storage.setAlarm(Date.now() - 1_000)
+    })
+    expect(await runDurableObjectAlarm(coldStub)).toBe(true)
+    await runInDurableObject(coldStub, async (_instance, state) => {
+      expect(await state.storage.getAlarm()).toBeNull()
+    })
 
     // 2. Warm in-memory hot window rolls over automatically after windowMs elapses.
     const id = runtimeEnv.RATE_LIMIT_DO.idFromName(`runtime-${crypto.randomUUID()}`)
     const stub = runtimeEnv.RATE_LIMIT_DO.get(id)
-    const checkWarm = () => stub.fetch(new Request("https://worker.test/check", {
+    const checkWarm = (windowMs: number) => stub.fetch(new Request("https://worker.test/check", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ windowMs: 25, max: 1 }),
+      body: JSON.stringify({ windowMs, max: 1 }),
     }))
-    await expect((await checkWarm()).json()).resolves.toEqual({ allowed: true })
-    await new Promise((resolve) => setTimeout(resolve, 40))
-    await expect((await checkWarm()).json()).resolves.toEqual({ allowed: true })
-    // Drain the 25ms cleanup alarm so workerd never fires a lingering SQLite alarm during subsequent tests/teardown.
-    await new Promise((resolve) => setTimeout(resolve, 35))
-    await runDurableObjectAlarm(stub)
+    await expect((await checkWarm(20)).json()).resolves.toEqual({ allowed: true })
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    await expect((await checkWarm(60_000)).json()).resolves.toEqual({ allowed: true })
+    // Deterministically expire and drain the 60s cleanup alarm without racing a live short timer.
+    await runInDurableObject(stub, async (_instance, state) => {
+      await state.storage.put("state", { count: 1, windowStart: Date.now() - 2_000, windowEnd: Date.now() - 1_000 })
+      await state.storage.setAlarm(Date.now() - 1_000)
+    })
+    expect(await runDurableObjectAlarm(stub)).toBe(true)
+    await runInDurableObject(stub, async (_instance, state) => {
+      expect(await state.storage.getAlarm()).toBeNull()
+    })
 
     const invalid = await stub.fetch(new Request("https://worker.test/check", {
       method: "POST",

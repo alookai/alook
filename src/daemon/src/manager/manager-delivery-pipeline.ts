@@ -1,9 +1,5 @@
 import type { AgentMessage } from "@alook/agent-driver";
-import {
-  BOT_STEER_EVENT,
-  type BotSteerTarget,
-  type BotTelemetrySurface,
-} from "@alook/shared/analytics";
+import { clampBotOpDurationMs, emitBotSteer } from "../telemetry/op-telemetry-buffer.js";
 import type { AgentMsg } from "./manager-policy.js";
 import type { FailedCommandOpts, ManagerRuntimeHost } from "./manager-context.js";
 import { hasPendingBoundaryUpdate } from "./manager-runtime-config.js";
@@ -141,20 +137,23 @@ export function settlePendingDelivery(
   const pending = owner.pendingDeliverySpans.get(commandId);
   if (!pending) return undefined;
   owner.pendingDeliverySpans.delete(commandId);
-  if (pending.mode === "busy" && outcome === "accepted") {
-    const surface: BotTelemetrySurface = "bot_wake";
-    const target: BotSteerTarget = "mid_turn";
-    const durationMs = Math.max(0, host.now() - (pending.submittedAtMs ?? host.now()));
-    try {
-      host.opts.onOpTelemetry?.({
-        kind: "operation",
-        name: BOT_STEER_EVENT,
-        surface,
-        target,
-        outcome: "ok",
-        durationMs,
-      });
-    } catch {}
+  if (outcome === "accepted") {
+    const submittedAt = pending.submittedAtMs ?? host.now();
+    if (pending.mode === "idle") {
+      if (owner.acceptedIdleDeliveries.size >= 64) {
+        const oldest = owner.acceptedIdleDeliveries.keys().next().value;
+        if (oldest !== undefined) owner.acceptedIdleDeliveries.delete(oldest);
+      }
+      owner.acceptedIdleDeliveries.set(commandId, submittedAt);
+    } else if (!pending.steerTelemetryEmitted) {
+      pending.steerTelemetryEmitted = true;
+      if (owner.acceptedBusySteers.size >= 64) {
+        const oldest = owner.acceptedBusySteers.keys().next().value;
+        if (oldest !== undefined) owner.acceptedBusySteers.delete(oldest);
+      }
+      owner.acceptedBusySteers.set(commandId, submittedAt);
+      emitBotSteer(host.opts.onOpTelemetry, "bot_wake", "ok", clampBotOpDurationMs(submittedAt, host.now()));
+    }
   }
   host.dispatch({
     type: "admission_settled",
@@ -305,25 +304,24 @@ export function handleFailedCommand(host: ManagerRuntimeHost, opts: FailedComman
         ? "rejected"
         : "failed",
   );
-  if (pending?.mode === "busy" && (pending.driverObserved || code === "send_failed")) {
-    const surface: BotTelemetrySurface = "bot_wake";
-    const target: BotSteerTarget = "mid_turn";
+  if (
+    pending?.mode === "busy"
+    && !pending.steerTelemetryEmitted
+    && (pending.driverObserved || code === "send_failed")
+  ) {
+    pending.steerTelemetryEmitted = true;
     const steerOutcome = turnBoundarySteeringCancelled || nonOwnerAbortClose || cleanStopCancel
       ? "cancelled"
       : "error";
     const errorCode = turnBoundarySteeringCancelled ? "turn_boundary_cancelled" : code;
-    const durationMs = Math.max(0, host.now() - (pending.submittedAtMs ?? host.now()));
-    try {
-      host.opts.onOpTelemetry?.({
-        kind: "operation",
-        name: BOT_STEER_EVENT,
-        surface,
-        target,
-        outcome: steerOutcome,
-        errorCode,
-        durationMs,
-      });
-    } catch {}
+    emitBotSteer(
+      host.opts.onOpTelemetry,
+      "bot_wake",
+      steerOutcome,
+      clampBotOpDurationMs(pending.submittedAtMs, host.now()),
+      errorCode,
+      "send_failed",
+    );
   }
   owner.inputDeliveries.delete(commandId);
   // On non-owner session aborts or abort+stopSession paths, keep `inFlightLaunchId` intact
@@ -392,7 +390,7 @@ export function submitSessionSend(
   const pendingBeforeSend = owner.pendingDeliverySpans.get(input.id);
   if (pendingBeforeSend) {
     pendingBeforeSend.mode = hasExistingRoot ? "busy" : "idle";
-    pendingBeforeSend.submittedAtMs = host.now();
+    pendingBeforeSend.submittedAtMs ??= host.now();
   }
   try {
     sent = session.send(input);
