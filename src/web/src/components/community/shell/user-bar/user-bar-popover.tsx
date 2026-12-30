@@ -15,7 +15,18 @@ import { USER_BAR_INTERACTIVE_SELECTOR } from "@/hooks/community/use-inbox-outsi
 import { cn } from "@/lib/utils"
 import inboxStyles from "../inbox/community-inbox-popover.module.css"
 
-export function UserBarPopover({ open = true, anchor, children, inbox, modeKey, dismissNonce = 0, onDismiss, onEscape, onInitialFocus, dismissSuspended = false }: {
+export function UserBarPopover({
+  open = true,
+  anchor,
+  children,
+  inbox,
+  modeKey,
+  dismissNonce = 0,
+  onDismiss,
+  onEscape,
+  onInitialFocus,
+  dismissSuspended = false,
+}: {
   open?: boolean
   anchor: RefObject<HTMLElement | null>
   children: ReactNode
@@ -135,7 +146,10 @@ export function UserBarPopover({ open = true, anchor, children, inbox, modeKey, 
               displayed.inbox ? "pointer-events-none w-146" : "w-80 origin-bottom-left",
             )}
             initialFocus={() => {
-              const target = cardRef.current?.querySelector<HTMLElement>(`[data-testid="${tid.userBarExtension}"]`) ?? false
+              const target =
+                cardRef.current?.querySelector<HTMLElement>(
+                  `[data-testid="${tid.userBarExtension}"]`,
+                ) ?? false
               if (target) onInitialFocus?.()
               return target
             }}

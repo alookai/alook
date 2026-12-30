@@ -284,7 +284,11 @@ describe("useInboxWarmup", () => {
       { channelId: "ch-other", throughSeq: 20, serverId: "srv-1" },
     ]
     const Wrapper = ({ children }: PropsWithChildren) =>
-      createElement(QueryClientProvider, { client: owner.client }, createElement(CommunityDbProvider, { registry: owner.registry }, children))
+      createElement(
+        QueryClientProvider,
+        { client: owner.client },
+        createElement(CommunityDbProvider, { registry: owner.registry }, children),
+      )
     const hook = renderHook(() => useInboxWarmup(owner.client, targets, vi.fn()), { wrapper: Wrapper })
     try {
       await act(async () => {
