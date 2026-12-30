@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
@@ -21,6 +22,7 @@ import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Channel
 import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import com.google.firebase.messaging.FirebaseMessaging
@@ -74,6 +76,19 @@ class SetBadgeCountArgs {
 @InvokeArg
 class TriggerHapticArgs {
     var style: String = ""
+}
+
+@InvokeArg
+class SetDirectReplyTokenArgs {
+    var token: String? = null
+    var ownerUserId: String? = null
+    var apiBaseUrl: String? = null
+}
+
+@InvokeArg
+class SyncLiveStatusArgs {
+    var viewerUserId: String = ""
+    var snapshotJson: String = ""
 }
 
 // HapticFeedbackConstants.CONFIRM (16) and REJECT (17) were added in API 30 (Android 11).
@@ -133,6 +148,7 @@ internal fun mobilePushPermissionState(
 )
 class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
     private val store = MobilePushStore(activity.applicationContext)
+    private val directReplyStore = DirectReplyTokenStore(activity.applicationContext)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val listenerLock = Any()
     private var listener: Channel? = null
@@ -187,6 +203,16 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
         refreshToken()
         try {
             val registration = store.registration()
+            val capabilities = JSArray().apply {
+                put("direct_reply_android")
+                put("live_updates_android")
+            }
+            val promotedEnabled = if (Build.VERSION.SDK_INT >= 36) {
+                activity.getSystemService(NotificationManager::class.java)
+                    ?.canPostPromotedNotifications() == true
+            } else {
+                false
+            }
             val response = JSObject()
             response.put("installationId", store.installationId())
             response.put("platform", "android")
@@ -194,6 +220,8 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
             response.put("providerToken", registration.currentToken)
             response.put("previousProviderToken", registration.previousToken())
             response.put("appVersion", appVersion())
+            response.put("capabilities", capabilities)
+            response.put("promotedNotificationsEnabled", promotedEnabled)
             invoke.resolve(response)
         } catch (_: Exception) {
             invoke.reject("Native push storage is unavailable", "store_unavailable")
@@ -242,6 +270,9 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
             }
             if (route.seq != null) {
                 response.put("seq", route.seq)
+            }
+            if (route.deepLinkPath != null) {
+                response.put("deepLinkPath", route.deepLinkPath)
             }
             invoke.resolve(response)
         } catch (_: Exception) {
@@ -318,6 +349,8 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
         runCatching { store.clearViewerPending(args.viewerUserId) }
+        runCatching { directReplyStore.clearIfOwnerMatches(args.viewerUserId) }
+        runCatching { MobileLiveStatusNotifier.cancel(activity.applicationContext) }
         dismissMatchingNotifications(invoke) { tag ->
             mobilePushNotificationTagMatchesViewer(tag, args.viewerUserId)
         }
@@ -438,6 +471,67 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    @Command
+    fun setDirectReplyToken(invoke: Invoke) {
+        val args = runCatching { invoke.parseArgs(SetDirectReplyTokenArgs::class.java) }.getOrNull()
+            ?: return invoke.reject("Direct reply token payload is invalid", "invalid_request")
+        val token = args.token ?: run {
+            runCatching { directReplyStore.clear() }
+            return invoke.resolve()
+        }
+        val owner = args.ownerUserId?.takeIf { it.isNotEmpty() }
+        if (!validDirectReplyToken(token) || (owner != null && !validMobilePushTargetId(owner))) {
+            return invoke.reject("Direct reply token payload is invalid", "invalid_request")
+        }
+        val saved = runCatching {
+            val baseUrl = normalizeTrustedApiBaseUrl(args.apiBaseUrl)
+            directReplyStore.save(DirectReplyRecord(token, owner, store.installationId(), baseUrl))
+        }.getOrDefault(false)
+        if (!saved) invoke.reject("Direct reply storage is unavailable", "store_unavailable") else invoke.resolve()
+    }
+
+    @Command
+    fun syncLiveStatus(invoke: Invoke) {
+        val args = runCatching { invoke.parseArgs(SyncLiveStatusArgs::class.java) }.getOrNull()
+            ?: return invoke.reject("Live status payload is invalid", "invalid_request")
+        val viewer = args.viewerUserId.takeIf { it.isNotEmpty() }
+        if (viewer != null && !validMobilePushTargetId(viewer)) {
+            return invoke.reject("Live status viewer is invalid", "invalid_request")
+        }
+        runCatching {
+            MobileLiveStatusNotifier.applySnapshotJson(activity.applicationContext, viewer, args.snapshotJson)
+        }
+        invoke.resolve()
+    }
+
+    @Command
+    fun openLiveStatusSettings(invoke: Invoke) {
+        if (activity.isDestroyed || activity.isFinishing) return invoke.resolve()
+        activity.runOnUiThread {
+            try {
+                if (activity.isDestroyed || activity.isFinishing) return@runOnUiThread
+                val primary = settingsIntentFor(
+                    if (Build.VERSION.SDK_INT >= 36) Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS else null,
+                )
+                runCatching { activity.startActivity(primary) }.onFailure {
+                    runCatching { activity.startActivity(settingsIntentFor(null)) }
+                }
+            } finally {
+                invoke.resolve()
+            }
+        }
+    }
+
+    private fun settingsIntentFor(preferredAction: String?): Intent {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            return Intent(preferredAction ?: Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+        }
+        return Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = android.net.Uri.fromParts("package", activity.packageName, null)
+        }
+    }
+
     private fun resolvePermission(invoke: Invoke) {
         val response = JSObject()
         response.put("permissionState", permissionState())
@@ -481,6 +575,7 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
             intent.getStringExtra("serverId"),
             seqRaw,
             intent.getStringExtra("targetKind"),
+            intent.getStringExtra("deepLinkPath"),
         ) ?: return
         val secret = intent.getStringExtra(EXTRA_INTENT_SECRET)
         val componentMatchesLauncher = intent.component?.let {
@@ -505,6 +600,7 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
             intent.removeExtra("targetKind")
             intent.removeExtra("serverId")
             intent.removeExtra("seq")
+            intent.removeExtra("deepLinkPath")
             intent.removeExtra(EXTRA_INTENT_SECRET)
             scheduleSignal()
         } catch (_: Exception) {

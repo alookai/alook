@@ -1,8 +1,9 @@
 use crate::current_listener::CurrentListener;
 use crate::mobile_system_notification::{
-    validate_activation, validate_notification_id, validate_permission, validate_provider_token,
-    validate_snapshot, validate_target_id, Activation, MobileSystemNotificationError,
-    PermissionResponse, RegistrationSnapshot,
+    validate_activation, validate_direct_reply_token, validate_live_status_snapshot_json,
+    validate_notification_id, validate_permission, validate_provider_token, validate_snapshot,
+    validate_target_id, Activation, MobileSystemNotificationError, PermissionResponse,
+    RegistrationSnapshot,
 };
 use crate::native_command_guard::guard;
 use std::sync::Mutex;
@@ -146,6 +147,10 @@ pub async fn mobile_system_notification_snapshot(
         provider_token: native.provider_token,
         previous_provider_token: native.previous_provider_token,
         app_version: native.app_version,
+        capabilities: native.capabilities,
+        live_activity_start_token: native.live_activity_start_token,
+        live_activity_push_token: native.live_activity_push_token,
+        promoted_notifications_enabled: native.promoted_notifications_enabled,
     })
 }
 
@@ -194,6 +199,7 @@ pub async fn mobile_system_notification_peek_activation(
         target_kind: value.target_kind,
         server_id: value.server_id,
         seq: value.seq,
+        deep_link_path: value.deep_link_path,
     }))
 }
 
@@ -325,6 +331,75 @@ pub fn mobile_system_notification_unlisten(
             MobileSystemNotificationError::new("state_unavailable", "Listener state is unavailable")
         })?
         .remove(registration_id);
+    Ok(())
+}
+
+fn guard_trusted(window: &WebviewWindow) -> Result<(), MobileSystemNotificationError> {
+    guard(window).map_err(|code| MobileSystemNotificationError::new(code, "Caller is not trusted"))
+}
+
+fn trusted_window_origin(window: &WebviewWindow) -> String {
+    window
+        .url()
+        .ok()
+        .and_then(|url| {
+            let host = url.host_str().filter(|_| url.scheme() == "https")?;
+            Some(match url.port() {
+                Some(port) => format!("https://{host}:{port}"),
+                None => format!("https://{host}"),
+            })
+        })
+        .unwrap_or_else(|| crate::app_origin::PRODUCTION_ORIGIN.to_string())
+}
+
+#[tauri::command]
+pub async fn mobile_direct_reply_set_token(
+    window: WebviewWindow,
+    token: Option<String>,
+    owner_user_id: Option<String>,
+) -> Result<(), MobileSystemNotificationError> {
+    guard_trusted(&window)?;
+    if let Some(ref raw_token) = token {
+        validate_direct_reply_token(raw_token)?;
+    }
+    if let Some(ref owner) = owner_user_id {
+        validate_target_id(owner)?;
+    }
+    let origin = Some(trusted_window_origin(&window));
+    window.app_handle().mobile_push().set_direct_reply_token(token, owner_user_id, origin).await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn mobile_direct_reply_clear_token(
+    window: WebviewWindow,
+) -> Result<(), MobileSystemNotificationError> {
+    guard_trusted(&window)?;
+    window.app_handle().mobile_push().set_direct_reply_token(None, None, None).await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn mobile_live_status_sync(
+    window: WebviewWindow,
+    viewer_user_id: String,
+    snapshot: serde_json::Value,
+) -> Result<(), MobileSystemNotificationError> {
+    guard_trusted(&window)?;
+    if !viewer_user_id.is_empty() {
+        validate_target_id(&viewer_user_id)?;
+    }
+    let snapshot_json = validate_live_status_snapshot_json(&snapshot)?;
+    window.app_handle().mobile_push().sync_live_status(viewer_user_id, snapshot_json).await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn mobile_live_status_open_settings(
+    window: WebviewWindow,
+) -> Result<(), MobileSystemNotificationError> {
+    guard_trusted(&window)?;
+    window.app_handle().mobile_push().open_live_status_settings().await?;
     Ok(())
 }
 

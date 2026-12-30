@@ -13,6 +13,10 @@ commands.allow = [
   "mobile_system_notification_clear_viewer",
   "mobile_system_notification_listen",
   "mobile_system_notification_unlisten",
+  "mobile_direct_reply_set_token",
+  "mobile_direct_reply_clear_token",
+  "mobile_live_status_sync",
+  "mobile_live_status_open_settings",
   "set_unread_badge",
   "trigger_mobile_haptic",
 ]

@@ -16,6 +16,14 @@ pub struct RegistrationSnapshot {
     pub provider_token: Option<String>,
     pub previous_provider_token: Option<String>,
     pub app_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_activity_start_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_activity_push_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub promoted_notifications_enabled: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -32,6 +40,8 @@ pub struct Activation {
     pub server_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seq: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deep_link_path: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -88,4 +98,22 @@ pub struct SetBadgeRequest {
 #[serde(rename_all = "camelCase")]
 pub struct TriggerHapticRequest {
     pub style: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetDirectReplyTokenRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_user_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_base_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncLiveStatusRequest {
+    pub viewer_user_id: String,
+    pub snapshot_json: String,
 }

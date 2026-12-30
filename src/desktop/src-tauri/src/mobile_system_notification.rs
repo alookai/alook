@@ -15,6 +15,14 @@ pub struct RegistrationSnapshot {
     pub provider_token: Option<String>,
     pub previous_provider_token: Option<String>,
     pub app_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live_activity_start_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live_activity_push_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub promoted_notifications_enabled: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -31,6 +39,8 @@ pub struct Activation {
     pub server_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seq: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deep_link_path: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -84,6 +94,75 @@ fn valid_token(value: &str) -> bool {
     (16..=4096).contains(&value.len()) && !value.chars().any(char::is_control)
 }
 
+fn valid_hex_live_activity_token(value: &str) -> bool {
+    (64..=512).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn valid_capability_flag(value: &str) -> bool {
+    matches!(
+        value,
+        "rich_ios" | "direct_reply_android" | "live_activity_ios" | "live_updates_android"
+    )
+}
+
+fn valid_deep_link_path(value: &str) -> bool {
+    if value.is_empty()
+        || value.len() > 300
+        || value.contains("..")
+        || value.contains("//")
+        || value.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return false;
+    }
+    let (path, query) = value.split_once('?').map_or((value, None), |(p, q)| (p, Some(q)));
+    if let Some(q) = query {
+        let valid_seq = q
+            .strip_prefix("seq=")
+            .filter(|s| !s.is_empty() && !s.starts_with('0'))
+            .and_then(|s| s.parse::<u64>().ok())
+            .is_some_and(|n| n > 0);
+        if !valid_seq {
+            return false;
+        }
+    }
+    if path == "/c/me/bots" {
+        return true;
+    }
+    if let Some(target) = path.strip_prefix("/c/me/") {
+        return safe_id(target);
+    }
+    path.strip_prefix("/c/channels/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(server_id, channel_id)| safe_id(server_id) && safe_id(channel_id))
+}
+
+#[cfg_attr(not(mobile), allow(dead_code))]
+pub fn validate_direct_reply_token(token: &str) -> Result<(), MobileSystemNotificationError> {
+    let valid = token
+        .strip_prefix("adr_")
+        .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+    if valid {
+        Ok(())
+    } else {
+        Err(MobileSystemNotificationError::new("invalid_request", "Direct reply token is invalid"))
+    }
+}
+
+#[cfg_attr(not(mobile), allow(dead_code))]
+pub fn validate_live_status_snapshot_json(
+    value: &serde_json::Value,
+) -> Result<String, MobileSystemNotificationError> {
+    if !value.is_object() {
+        return Err(MobileSystemNotificationError::new("invalid_request", "Live status snapshot must be an object"));
+    }
+    let serialized = serde_json::to_string(value)
+        .map_err(|_| MobileSystemNotificationError::new("invalid_request", "Live status snapshot is invalid"))?;
+    if serialized.len() > 1536 {
+        return Err(MobileSystemNotificationError::new("invalid_request", "Live status snapshot exceeds maximum size"));
+    }
+    Ok(serialized)
+}
+
 pub fn validate_permission(
     permission: PermissionResponse,
 ) -> Result<PermissionResponse, MobileSystemNotificationError> {
@@ -124,6 +203,17 @@ pub fn validate_snapshot(
             .app_version
             .as_deref()
             .is_some_and(|version| version.is_empty() || version.len() > 128)
+        || snapshot.capabilities.as_ref().is_some_and(|caps| {
+            caps.len() > 4 || caps.iter().any(|flag| !valid_capability_flag(flag))
+        })
+        || snapshot
+            .live_activity_start_token
+            .as_deref()
+            .is_some_and(|token| !valid_hex_live_activity_token(token))
+        || snapshot
+            .live_activity_push_token
+            .as_deref()
+            .is_some_and(|token| !valid_hex_live_activity_token(token))
     {
         return Err(MobileSystemNotificationError::new(
             "invalid_native_response",
@@ -178,6 +268,10 @@ pub fn validate_activation(
                 .as_deref()
                 .is_some_and(|server| !safe_id(server))
             || value.seq.is_some_and(|seq| seq == 0)
+            || value
+                .deep_link_path
+                .as_deref()
+                .is_some_and(|path| !valid_deep_link_path(path))
         {
             return Err(MobileSystemNotificationError::new(
                 "invalid_native_response",
@@ -200,6 +294,10 @@ mod tests {
             provider_token: Some("0123456789abcdef".to_string()),
             previous_provider_token: None,
             app_version: Some("0.1.36".to_string()),
+            capabilities: None,
+            live_activity_start_token: None,
+            live_activity_push_token: None,
+            promoted_notifications_enabled: None,
         }
     }
 
@@ -280,6 +378,7 @@ mod tests {
             target_kind: Some("server".to_string()),
             server_id: Some("server_1".to_string()),
             seq: Some(42),
+            deep_link_path: Some("/c/channels/server_1/channel-2?seq=42".to_string()),
         };
         assert!(validate_activation(Some(value)).is_ok());
         assert!(validate_activation(None).is_ok());
@@ -292,6 +391,7 @@ mod tests {
             target_kind: Some("dm".to_string()),
             server_id: None,
             seq: Some(5),
+            deep_link_path: None,
         };
         let dm_json = serde_json::to_string(&dm_value).unwrap();
         assert!(dm_json.contains("\"targetKind\":\"dm\""));
@@ -306,11 +406,12 @@ mod tests {
             target_kind: None,
             server_id: None,
             seq: None,
+            deep_link_path: None,
         };
         assert!(!serde_json::to_string(&legacy)
             .unwrap()
             .contains("targetKind"));
-        assert!(validate_activation(Some(legacy)).is_ok());
+        assert!(validate_activation(Some(legacy.clone())).is_ok());
 
         let invalid = Activation {
             notification_id: "bad".to_string(),
@@ -320,6 +421,7 @@ mod tests {
             target_kind: None,
             server_id: None,
             seq: None,
+            deep_link_path: None,
         };
         assert!(validate_activation(Some(invalid)).is_err());
 
@@ -331,6 +433,7 @@ mod tests {
             target_kind: None,
             server_id: None,
             seq: None,
+            deep_link_path: None,
         };
         assert!(validate_activation(Some(invalid_viewer)).is_err());
 
@@ -342,6 +445,7 @@ mod tests {
             target_kind: Some("group".to_string()),
             server_id: None,
             seq: None,
+            deep_link_path: None,
         };
         assert!(validate_activation(Some(invalid_kind)).is_err());
 
@@ -353,6 +457,7 @@ mod tests {
             target_kind: Some("dm".to_string()),
             server_id: Some("server_1".to_string()),
             seq: Some(1),
+            deep_link_path: None,
         };
         assert!(validate_activation(Some(contradictory_dm)).is_err());
 
@@ -364,6 +469,7 @@ mod tests {
             target_kind: None,
             server_id: Some("../server".to_string()),
             seq: Some(42),
+            deep_link_path: None,
         };
         assert!(validate_activation(Some(invalid_server)).is_err());
 
@@ -375,8 +481,45 @@ mod tests {
             target_kind: None,
             server_id: Some("server_1".to_string()),
             seq: Some(0),
+            deep_link_path: None,
         };
         assert!(validate_activation(Some(invalid_seq)).is_err());
+
+        for bad_link in [
+            "//evil.example/c/me/bots",
+            "https://evil.example/c/me/bots",
+            "/c/me/../admin",
+            "/c/me/bots?foo=1",
+            "/c/me/bots?seq=0",
+        ] {
+            assert!(validate_activation(Some(Activation {
+                deep_link_path: Some(bad_link.to_string()),
+                ..legacy.clone()
+            }))
+            .is_err());
+        }
+    }
+
+    #[test]
+    fn validates_direct_reply_tokens_capabilities_and_live_status_budget() {
+        assert!(validate_direct_reply_token(&format!("adr_{}", "a".repeat(64))).is_ok());
+        assert!(validate_direct_reply_token("short").is_err());
+        assert!(validate_direct_reply_token(&format!("adr_{}", "A".repeat(64))).is_err());
+
+        let mut cap_snap = snapshot();
+        cap_snap.capabilities = Some(vec![
+            "direct_reply_android".to_string(),
+            "live_updates_android".to_string(),
+        ]);
+        cap_snap.promoted_notifications_enabled = Some(true);
+        assert!(validate_snapshot(cap_snap.clone()).is_ok());
+        cap_snap.capabilities = Some(vec!["unknown".to_string()]);
+        assert!(validate_snapshot(cap_snap).is_err());
+
+        let ok_json = serde_json::json!({ "version": 1, "phase": "active" });
+        assert!(validate_live_status_snapshot_json(&ok_json).is_ok());
+        let big_json = serde_json::json!({ "pad": "x".repeat(2000) });
+        assert!(validate_live_status_snapshot_json(&big_json).is_err());
     }
 
     #[test]
