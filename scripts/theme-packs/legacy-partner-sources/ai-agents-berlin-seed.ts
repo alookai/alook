@@ -196,19 +196,19 @@ function buildSidebarSlot(): LegacySlotSvgs {
   })
 
   const motif = buildMotifSvg(
-    "0 0 260 520",
+    "0 0 260 640",
     "xMidYMax slice",
     [
       "<defs>",
       `<linearGradient id="aab-sb-spec" x1="0%" y1="100%" x2="100%" y2="0%">${bauhausStops(0.28)}</linearGradient>`,
       "</defs>",
-      '<polygon points="-24,520 168,328 214,328 22,520" fill="url(#aab-sb-spec)"/>',
-      '<polygon points="36,520 198,358 206,358 44,520" fill="var(--aab-cobalt)" fill-opacity="0.14"/>',
-      '<polygon points="16,462 98,462 88,480 6,480" fill="var(--aab-ribbon-fill)" fill-opacity="0.06"',
+      '<polygon points="-24,640 168,448 214,448 22,640" fill="url(#aab-sb-spec)"/>',
+      '<polygon points="36,640 198,478 206,478 44,640" fill="var(--aab-cobalt)" fill-opacity="0.14"/>',
+      '<polygon points="16,582 98,582 88,600 6,600" fill="var(--aab-ribbon-fill)" fill-opacity="0.06"',
       ' stroke="var(--aab-magenta)" stroke-opacity="0.22" stroke-width="0.85"/>',
       '<g stroke="var(--aab-cobalt)" stroke-opacity="0.24" stroke-width="0.85">',
-      '<path d="M16 424 H28 M22 418 V430"/>',
-      '<line x1="16" y1="496" x2="112" y2="496" stroke-opacity="0.18"/>',
+      '<path d="M16 544 H28 M22 538 V550"/>',
+      '<line x1="16" y1="616" x2="112" y2="616" stroke-opacity="0.18"/>',
       "</g>",
     ].join(""),
   )
@@ -245,20 +245,20 @@ function buildConversationSlot(): LegacySlotSvgs {
     beforeGrid: '<rect x="0" y="0" width="680" height="700" fill="url(#aab-cv-glow)"/>',
   })
 
-  const vTicks = [72, 152, 232, 312, 392, 472]
+  const vTicks = [96, 184, 272, 360, 448, 536, 624]
     .map((y) => `<line x1="630" y1="${y}" x2="642" y2="${y}"/>`)
     .join("")
   const motif = buildMotifSvg(
-    "0 0 680 560",
-    "xMaxYMid meet",
+    "0 0 680 700",
+    "xMaxYMid slice",
     [
       "<defs>",
       `<linearGradient id="aab-cv-spec" x1="0%" y1="100%" x2="100%" y2="0%">${bauhausStops(0.14)}</linearGradient>`,
       "</defs>",
-      '<polygon points="348,560 680,228 680,312 432,560" fill="url(#aab-cv-spec)"/>',
-      '<line x1="316" y1="560" x2="680" y2="196" stroke="var(--aab-cobalt)"',
+      '<polygon points="348,700 680,368 680,452 432,700" fill="url(#aab-cv-spec)"/>',
+      '<line x1="316" y1="700" x2="680" y2="336" stroke="var(--aab-cobalt)"',
       ' stroke-opacity="0.16" stroke-width="1"/>',
-      '<g transform="translate(396 232) rotate(-12)">',
+      '<g transform="translate(364 256) rotate(-12)">',
       '<polygon points="16,0 248,0 232,46 0,46" fill="var(--aab-ribbon-fill)" fill-opacity="0.035"',
       ' stroke="var(--aab-cobalt)" stroke-opacity="0.18" stroke-width="0.9"/>',
       '<polygon points="44,58 228,58 214,96 30,96" fill="url(#aab-cv-spec)"',
@@ -273,9 +273,9 @@ function buildConversationSlot(): LegacySlotSvgs {
       ' font-weight="700" letter-spacing="0.26em">BERLIN</text>',
       "</g>",
       '<g stroke="var(--aab-hairline)" stroke-width="0.85">',
-      '<line x1="636" y1="32" x2="636" y2="528"/>',
+      '<line x1="636" y1="56" x2="636" y2="644"/>',
       vTicks,
-      '<path d="M604 32 H616 M610 26 V38 M604 528 H616 M610 522 V534"',
+      '<path d="M604 56 H616 M610 50 V62 M604 644 H616 M610 638 V650"',
       ' stroke="var(--aab-cobalt)" stroke-opacity="0.22"/>',
       "</g>",
     ].join(""),

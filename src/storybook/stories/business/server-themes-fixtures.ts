@@ -1,5 +1,9 @@
 import type { PartnerThemeCatalogEntry } from "@alook/shared/partner-theme-pack"
 import {
+  LEGACY_PARTNER_PACK_IDS,
+  buildLegacyPartnerStorybookEntry,
+} from "../../../../scripts/theme-packs/legacy-partner-sources/preview-entries"
+import {
   NERDCONF_STORYBOOK_ASSET_KEYS,
   buildNerdconfCatalogEntry,
 } from "../../../../scripts/theme-packs/nerdconf-pack"
@@ -180,6 +184,76 @@ export const TOKYO_AI_CATEGORIES: Category[] = [
 export const NERDCONF_DB_PARTNER_PACK: PartnerThemeCatalogEntry = buildNerdconfCatalogEntry(
   NERDCONF_STORYBOOK_ASSET_KEYS,
 )
+
+export const LEGACY_DB_PARTNER_PACKS: readonly PartnerThemeCatalogEntry[] =
+  LEGACY_PARTNER_PACK_IDS.map((packId) => buildLegacyPartnerStorybookEntry(packId))
+
+export const AI_BUILDERS_CATEGORIES: Category[] = [
+  {
+    id: "ab-main",
+    name: "AI Builders",
+    channels: [
+      { id: "demo-general", name: "general", type: "text", active: true, unread: false },
+      { id: "ab-demos", name: "ship-demos", type: "forum", active: false, unread: true, unarchivedPostCount: 14 },
+      { id: "ab-singapore", name: "singapore-hub", type: "text", active: false, unread: false },
+    ],
+  },
+  {
+    id: "ab-engineering",
+    name: "Engineering",
+    channels: [
+      { id: "ab-agents", name: "agent-patterns", type: "text", active: false, unread: true },
+      { id: "ab-infra", name: "evals-and-infra", type: "text", active: false, unread: false },
+    ],
+  },
+]
+
+export const BERLIN_CATEGORIES: Category[] = [
+  {
+    id: "aab-main",
+    name: "Hackathon",
+    channels: [
+      { id: "demo-general", name: "general", type: "text", active: true, unread: false },
+      { id: "aab-demos", name: "demo-stage", type: "forum", active: false, unread: true, unarchivedPostCount: 11 },
+      { id: "aab-announcements", name: "announcements", type: "text", active: false, unread: false },
+    ],
+  },
+  {
+    id: "aab-tracks",
+    name: "Tracks",
+    channels: [
+      { id: "aab-voice", name: "voice-agents", type: "text", active: false, unread: true },
+      { id: "aab-tools", name: "tool-calling", type: "text", active: false, unread: false },
+    ],
+  },
+]
+
+export const SF_BUILD_NIGHT_CATEGORIES: Category[] = [
+  {
+    id: "sfbn-main",
+    name: "Build Night",
+    channels: [
+      { id: "demo-general", name: "general", type: "text", active: true, unread: false },
+      {
+        id: "sfbn-media",
+        name: "runware-media-track",
+        type: "forum",
+        active: false,
+        unread: true,
+        unarchivedPostCount: 9,
+      },
+      { id: "sfbn-shipping", name: "ship-log", type: "text", active: false, unread: false },
+    ],
+  },
+  {
+    id: "sfbn-labs",
+    name: "GPU Studio",
+    channels: [
+      { id: "sfbn-pipelines", name: "realtime-pipelines", type: "text", active: false, unread: true },
+      { id: "sfbn-founders", name: "founder-demos", type: "text", active: false, unread: false },
+    ],
+  },
+]
 
 export const NERDCONF_CATEGORIES: Category[] = [
   {

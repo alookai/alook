@@ -3,17 +3,20 @@ import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import sharp from "sharp"
 import {
-  ALLOWED_PARTNER_THEME_TOKEN_KEYS,
   MAX_PARTNER_THEME_ASSET_BYTES,
   MAX_PARTNER_THEME_DECORATION_OPACITY,
   type PartnerThemeDecorationR2Image,
-  type PartnerThemeSwatch,
-  type PartnerThemeTokenKey,
 } from "../../src/shared/src/community/partner-theme-pack"
-import { AI_AGENTS_BERLIN_SEED } from "./legacy-partner-sources/ai-agents-berlin-seed"
-import { AI_BUILDERS_SEED } from "./legacy-partner-sources/ai-builders-seed"
-import { SF_BUILD_NIGHT_SEED } from "./legacy-partner-sources/sf-build-night-seed"
-import type { LegacyPartnerSeed } from "./legacy-partner-sources/svg-helpers"
+import { oklchToHex } from "../../src/shared/src/community/theme-engine"
+import {
+  LEGACY_PACK_META,
+  LEGACY_PARTNER_PACK_IDS,
+  LEGACY_PARTNER_SEEDS,
+  LEGACY_STORYBOOK_ASSET_KEYS,
+  buildLegacySlotDecoration,
+  extractLegacyPackTokens,
+  type LegacyPartnerPackId,
+} from "./legacy-partner-sources/preview-entries"
 import {
   buildNerdconfConfig,
   buildNerdconfSlotSvgs,
@@ -32,16 +35,10 @@ import {
   type WranglerPublishCommand,
 } from "./publish"
 
-const ALLOWED_TOKEN_SET: ReadonlySet<string> = new Set(ALLOWED_PARTNER_THEME_TOKEN_KEYS)
+export { LEGACY_PARTNER_PACK_IDS, type LegacyPartnerPackId }
+
 const RUNTIME_OPACITY = MAX_PARTNER_THEME_DECORATION_OPACITY
 const ALPHA_BOOST = 1 / RUNTIME_OPACITY
-
-export const LEGACY_PARTNER_PACK_IDS = [
-  "ai-builders",
-  "ai-agents-berlin",
-  "sf-build-night",
-] as const
-export type LegacyPartnerPackId = (typeof LEGACY_PARTNER_PACK_IDS)[number]
 
 export const PARTNER_SEED_PACK_IDS = [
   ...LEGACY_PARTNER_PACK_IDS,
@@ -49,128 +46,86 @@ export const PARTNER_SEED_PACK_IDS = [
 ] as const
 export type PartnerSeedPackId = (typeof PARTNER_SEED_PACK_IDS)[number]
 
-interface LegacyPackMeta {
-  readonly id: LegacyPartnerPackId
-  readonly label: string
-  readonly description: string
-  readonly sortOrder: number
-  readonly swatch: PartnerThemeSwatch
+export function extractPackCssTokens(packId: LegacyPartnerPackId) {
+  return extractLegacyPackTokens(packId)
 }
 
-const LEGACY_PACK_META: Readonly<Record<LegacyPartnerPackId, LegacyPackMeta>> = {
-  "ai-builders": {
-    id: "ai-builders",
-    label: "AI Builders",
-    description: "Architectural canvas with geometric AI and Singapore Marina Bay backdrops.",
-    sortOrder: 20,
-    swatch: {
-      light: {
-        background: "#f7faff",
-        sidebar: "#eef3fb",
-        primary: "#132238",
-        accent: "#2563eb",
-        foreground: "#0c1424",
-      },
-      dark: {
-        background: "#07090e",
-        sidebar: "#030508",
-        primary: "#4a9eff",
-        accent: "#93c5fd",
-        foreground: "#e8e8e6",
-      },
-    },
-  },
-  "ai-agents-berlin": {
-    id: "ai-agents-berlin",
-    label: "AI Agents Berlin",
-    description: "Berlin Bauhaus exhibition poster palette with kinetic diagonal spectrum.",
-    sortOrder: 30,
-    swatch: {
-      light: {
-        background: "#f4f3ef",
-        sidebar: "#eae8e2",
-        primary: "#2d2de6",
-        accent: "#a80fb3",
-        foreground: "#0b0f2a",
-      },
-      dark: {
-        background: "#090b12",
-        sidebar: "#101322",
-        primary: "#6372ff",
-        accent: "#e122fe",
-        foreground: "#f4f5fb",
-      },
-    },
-  },
-  "sf-build-night": {
-    id: "sf-build-night",
-    label: "SF Build Night",
-    description: "Runware modular GPU studio and brutalist Founder Social Club aesthetic.",
-    sortOrder: 40,
-    swatch: {
-      light: {
-        background: "#f5f6f1",
-        sidebar: "#ebede5",
-        primary: "#1d7430",
-        accent: "#8be07a",
-        foreground: "#141512",
-      },
-      dark: {
-        background: "#0e0f0f",
-        sidebar: "#151716",
-        primary: "#afff9f",
-        accent: "#5ec454",
-        foreground: "#f3f5f0",
-      },
-    },
-  },
-}
+const OKLCH_COLOR_RE =
+  /^oklch\(\s*(0|1|0?\.\d+)\s+(0|0?\.\d+)\s+(\d{1,3}(?:\.\d+)?)(?:\s*\/\s*(0|1|0?\.\d+|\d{1,3}(?:\.\d+)?%))?\s*\)$/
 
-const LEGACY_PARTNER_SEEDS: Readonly<Record<LegacyPartnerPackId, LegacyPartnerSeed>> = {
-  "ai-builders": AI_BUILDERS_SEED,
-  "ai-agents-berlin": AI_AGENTS_BERLIN_SEED,
-  "sf-build-night": SF_BUILD_NIGHT_SEED,
-}
-
-export function extractPackCssTokens(packId: LegacyPartnerPackId): {
-  readonly lightAll: Record<string, string>
-  readonly darkAll: Record<string, string>
-  readonly lightAllowed: Partial<Record<PartnerThemeTokenKey, string>>
-  readonly darkAllowed: Partial<Record<PartnerThemeTokenKey, string>>
-} {
-  const seed = LEGACY_PARTNER_SEEDS[packId]
-  const lightAll: Record<string, string> = { ...seed.tokens.light }
-  const darkAll: Record<string, string> = { ...seed.tokens.light, ...seed.tokens.dark }
-  const pickAllowed = (all: Record<string, string>) => {
-    const out: Partial<Record<PartnerThemeTokenKey, string>> = {}
-    for (const [k, v] of Object.entries(all)) {
-      if (ALLOWED_TOKEN_SET.has(k)) out[k as PartnerThemeTokenKey] = v
-    }
-    return out
+function resolveSvgVarColor(rawValue: string): string {
+  const trimmed = rawValue.trim()
+  const match = OKLCH_COLOR_RE.exec(trimmed)
+  if (match) {
+    return oklchToHex({
+      l: Number(match[1]),
+      c: Number(match[2]),
+      h: Number(match[3]),
+    })
   }
-  return {
-    lightAll,
-    darkAll,
-    lightAllowed: pickAllowed(lightAll),
-    darkAllowed: pickAllowed(darkAll),
-  }
+  return trimmed
 }
 
-function bakeSvgForMode(rawSvg: string, vars: Record<string, string>): string {
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+export function bakeSvgForMode(rawSvg: string, vars: Record<string, string>): string {
   const viewBoxMatch = /viewBox="0 0 (\d+(?:\.\d+)?) (\d+(?:\.\d+)?)"/.exec(rawSvg)
   const w = viewBoxMatch ? Math.round(Number(viewBoxMatch[1])) : 640
   const h = viewBoxMatch ? Math.round(Number(viewBoxMatch[2])) : 480
   let svg = rawSvg
     .replace(/var\(--font-mono\)/g, "ui-monospace")
-    .replace(/var\((--[a-z0-9-]+)\)/g, (_, name: string) => vars[name] ?? "#888888")
+    .replace(/var\((--[a-z0-9-]+)\)/g, (_, name: string) => {
+      const value = vars[name]
+      return value ? resolveSvgVarColor(value) : "#888888"
+    })
+    .replace(/\bclass="[^"]*"/g, "")
+
+  // Protect <mask> elements and any <defs> gradient referenced by url(#id) inside a <mask>
+  // so radial/linear vignette fade stops are never distorted by ALPHA_BOOST.
+  const preservedBlocks: string[] = []
+  const maskGradientIds = new Set<string>()
+  const stash = (block: string) => {
+    const token = `__ALOOK_MASK_PRESERVE_${preservedBlocks.length}__`
+    preservedBlocks.push(block)
+    return token
+  }
+  svg = svg.replace(/<mask\b[\s\S]*?<\/mask>/g, (maskBlock) => {
+    for (const ref of maskBlock.matchAll(/url\(#([^)\s"']+)\)/g)) {
+      if (ref[1]) maskGradientIds.add(ref[1])
+    }
+    return stash(maskBlock)
+  })
+  for (const gradId of maskGradientIds) {
+    const escaped = escapeRegExp(gradId)
+    const gradRe = new RegExp(
+      `<(linear|radial)Gradient\\b[^>]*\\bid="${escaped}"[^>]*>[\\s\\S]*?<\\/\\1Gradient>`,
+      "g",
+    )
+    svg = svg.replace(gradRe, (gradBlock) => stash(gradBlock))
+  }
+
+  svg = svg
     .replace(
-      /\b(fill-opacity|stroke-opacity|stop-opacity)="([0-9.]+)"/g,
+      /\b(fill-opacity|stroke-opacity|stop-opacity|opacity)="([0-9.]+)"/g,
       (_, attr: string, num: string) => {
         const boosted = Math.min(1, Number(num) * ALPHA_BOOST)
         return `${attr}="${boosted.toFixed(3)}"`
       },
     )
-    .replace(/\bclass="[^"]*"/g, "")
+    .replace(
+      /rgba\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*([0-9.]+)\s*\)/g,
+      (_, r: string, g: string, b: string, a: string) => {
+        const boosted = Math.min(1, Number(a) * ALPHA_BOOST)
+        return `rgba(${r}, ${g}, ${b}, ${boosted.toFixed(3)})`
+      },
+    )
+
+  for (let i = preservedBlocks.length - 1; i >= 0; i -= 1) {
+    svg = svg.replace(`__ALOOK_MASK_PRESERVE_${i}__`, () => preservedBlocks[i]!)
+  }
+
   if (!svg.includes('xmlns="http://www.w3.org/2000/svg"')) {
     svg = svg.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"')
   }
@@ -235,6 +190,41 @@ export async function renderNerdconfStorybookAssets(
       return outPath
     }),
   )
+}
+
+export async function renderLegacyPartnerStorybookAssets(
+  publicAssetsRootDir: string,
+): Promise<readonly string[]> {
+  const tasks: Array<Promise<string>> = []
+  for (const packId of LEGACY_PARTNER_PACK_IDS) {
+    const packDir = join(publicAssetsRootDir, packId)
+    mkdirSync(packDir, { recursive: true })
+    const tokens = extractLegacyPackTokens(packId)
+    const slots = LEGACY_PARTNER_SEEDS[packId].slots
+    const slotKeys = LEGACY_STORYBOOK_ASSET_KEYS[packId]
+
+    for (const slot of ["sidebar", "conversation", "invite"] as const) {
+      const { ambient, motif } = slots[slot]()
+      const keys = slotKeys[slot]
+      const entries: Array<readonly [string, string, Record<string, string>]> = [
+        [keys.motifLight, motif, tokens.lightAll],
+        [keys.motifDark, motif, tokens.darkAll],
+        [keys.ambientLight, ambient, tokens.lightAll],
+        [keys.ambientDark, ambient, tokens.darkAll],
+      ]
+      for (const [assetKey, rawSvg, vars] of entries) {
+        const fileName = assetKey.slice(packId.length + 1)
+        tasks.push(
+          rasterizeSvg2x(bakeSvgForMode(rawSvg, vars), "webp").then((bytes) => {
+            const outPath = join(packDir, fileName)
+            writeFileSync(outPath, bytes)
+            return outPath
+          }),
+        )
+      }
+    }
+  }
+  return Promise.all(tasks)
 }
 
 async function exportNerdconfPartnerPack(options: {
@@ -304,7 +294,7 @@ export async function exportLegacyPartnerPacks(options: {
   const packs: ExportedLegacyPartnerPack[] = []
   for (const packId of LEGACY_PARTNER_PACK_IDS) {
     const meta = LEGACY_PACK_META[packId]
-    const tokens = extractPackCssTokens(packId)
+    const tokens = extractLegacyPackTokens(packId)
     const slots = LEGACY_PARTNER_SEEDS[packId].slots
     const packDir = join(options.outDir, packId)
     mkdirSync(packDir, { recursive: true })
@@ -323,32 +313,18 @@ export async function exportLegacyPartnerPacks(options: {
 
     for (const slot of ["sidebar", "conversation", "invite"] as const) {
       const { ambient, motif } = slots[slot]()
-      const assetKeyLight = await writeAsset(`${slot}-motif-light`, motif, tokens.lightAll)
-      const assetKeyDark = await writeAsset(`${slot}-motif-dark`, motif, tokens.darkAll)
-      const ambientAssetKeyLight = await writeAsset(
-        `${slot}-ambient-light`,
-        ambient,
-        tokens.lightAll,
-      )
-      const ambientAssetKeyDark = await writeAsset(
-        `${slot}-ambient-dark`,
-        ambient,
-        tokens.darkAll,
-      )
-      decoration[slot] = {
-        type: "r2-image",
-        assetKeyLight,
-        assetKeyDark,
-        ambientAssetKeyLight,
-        ambientAssetKeyDark,
-        ambientOpacityLight: RUNTIME_OPACITY,
-        ambientOpacityDark: RUNTIME_OPACITY,
-        anchor: slot === "conversation" ? "bottom-right" : "fill",
-        fit: slot === "conversation" ? "contain" : "cover",
-        ...(slot === "conversation" ? { maxWidthPx: 680 } : {}),
-        opacityLight: RUNTIME_OPACITY,
-        opacityDark: RUNTIME_OPACITY,
-      }
+      const [motifLight, motifDark, ambientLight, ambientDark] = await Promise.all([
+        writeAsset(`${slot}-motif-light`, motif, tokens.lightAll),
+        writeAsset(`${slot}-motif-dark`, motif, tokens.darkAll),
+        writeAsset(`${slot}-ambient-light`, ambient, tokens.lightAll),
+        writeAsset(`${slot}-ambient-dark`, ambient, tokens.darkAll),
+      ])
+      decoration[slot] = buildLegacySlotDecoration(packId, slot, {
+        motifLight,
+        motifDark,
+        ambientLight,
+        ambientDark,
+      })
     }
 
     const bundle = validateThemePackPublishBundle({

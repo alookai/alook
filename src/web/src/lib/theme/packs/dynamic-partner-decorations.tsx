@@ -6,6 +6,7 @@ import {
   type PartnerThemeCatalogEntry,
   type PartnerThemeDecoration,
   type PartnerThemeDecorationAnchor,
+  type PartnerThemeObjectPosition,
   type PartnerThemeTopStripDecoration,
 } from "@alook/shared/partner-theme-pack"
 import { useThemeAssetUrl } from "@/hooks/use-theme-asset-url"
@@ -43,11 +44,35 @@ function CachedThemeRasterImage({
 
 type DecorationSlot = "sidebar" | "conversation" | "invite"
 
+const OBJECT_POSITION_CSS: Readonly<Record<PartnerThemeObjectPosition, string>> = {
+  center: "center center",
+  top: "center top",
+  bottom: "center bottom",
+  left: "left center",
+  right: "right center",
+  "top-left": "left top",
+  "top-right": "right top",
+  "bottom-left": "left bottom",
+  "bottom-right": "right bottom",
+}
+
 function getAnchorClass(anchor: PartnerThemeDecorationAnchor | undefined): string {
   if (anchor === "top-right") return safeZone.anchorTopRight
   if (anchor === "bottom-left") return safeZone.anchorBottomLeft
+  if (anchor === "bottom") return safeZone.anchorBottom
+  if (anchor === "right") return safeZone.anchorRight
   if (anchor === "fill") return safeZone.anchorFill
   return safeZone.anchorBottomRight
+}
+
+function resolveMotifObjectPosition(
+  anchor: PartnerThemeDecorationAnchor,
+  position: PartnerThemeObjectPosition | undefined,
+): string | undefined {
+  if (position) return OBJECT_POSITION_CSS[position]
+  if (anchor === "bottom") return OBJECT_POSITION_CSS.bottom
+  if (anchor === "right") return OBJECT_POSITION_CSS.right
+  return undefined
 }
 
 function buildDiagonalSpectrumStyle(
@@ -97,12 +122,18 @@ function renderAmbientLayer(
     mode === "dark"
       ? (decoration.ambientOpacityDark ?? decoration.opacityDark)
       : (decoration.ambientOpacityLight ?? decoration.opacityLight)
+  const objectPosition = decoration.ambientPosition
+    ? OBJECT_POSITION_CSS[decoration.ambientPosition]
+    : undefined
   return (
     <CachedThemeRasterImage
       assetKey={ambientKey}
       ambientSlot={slot}
       className={safeZone.ambientBackdropImage}
-      style={{ opacity }}
+      style={{
+        opacity,
+        ...(objectPosition ? { objectPosition } : {}),
+      }}
     />
   )
 }
@@ -129,22 +160,40 @@ function renderDecorationContent(
   if (!R2_RASTER_ASSET_KEY_RE.test(assetKey)) return null
   const opacity = mode === "dark" ? decoration.opacityDark : decoration.opacityLight
   const anchorClass = getAnchorClass(decoration.anchor)
+  const isBoundedBox =
+    decoration.anchor === "fill"
+    || decoration.anchor === "bottom"
+    || decoration.anchor === "right"
   const imgClass =
-    decoration.fit === "cover" ? safeZone.r2CoverImage : safeZone.r2RasterImage
+    decoration.fit === "cover"
+      ? safeZone.r2CoverImage
+      : isBoundedBox
+        ? safeZone.r2ContainFillImage
+        : safeZone.r2RasterImage
+  const objectPosition = resolveMotifObjectPosition(decoration.anchor, decoration.position)
+  const wrapperMaxWidth =
+    (decoration.anchor === "right" || decoration.anchor === "bottom")
+    && decoration.maxWidthPx !== undefined
+      ? `${decoration.maxWidthPx}px`
+      : undefined
+  const imgMaxWidth =
+    !isBoundedBox && decoration.maxWidthPx !== undefined
+      ? `${decoration.maxWidthPx}px`
+      : undefined
 
   return (
     <div
       data-theme-template="r2-image"
       data-theme-slot={slot}
       className={anchorClass}
+      style={wrapperMaxWidth ? { maxWidth: wrapperMaxWidth } : undefined}
     >
       <CachedThemeRasterImage
         assetKey={assetKey}
         className={imgClass}
         style={{
-          ...(decoration.maxWidthPx !== undefined
-            ? { maxWidth: `${decoration.maxWidthPx}px` }
-            : {}),
+          ...(imgMaxWidth ? { maxWidth: imgMaxWidth } : {}),
+          ...(objectPosition ? { objectPosition } : {}),
           opacity,
         }}
       />
@@ -210,6 +259,14 @@ function createSlotBackdrop(
       : slot === "invite"
         ? safeZone.inviteSafeBox
         : safeZone.convSafeBox
+  const usesFullBleedBox =
+    decoration.type === "r2-image"
+    && (
+      decoration.anchor === "fill"
+      || decoration.anchor === "bottom"
+      || decoration.anchor === "right"
+    )
+  const boxClass = usesFullBleedBox ? safeZone.fullBleedBox : safeBoxClass
   const motifClass =
     slot === "sidebar"
       ? safeZone.sidebarMotif
@@ -229,7 +286,10 @@ function createSlotBackdrop(
         className={hostClass}
       >
         {renderAmbientLayer(decoration, mode, slot)}
-        <div className={safeBoxClass}>
+        <div
+          data-theme-box={usesFullBleedBox ? "full" : "safe"}
+          className={boxClass}
+        >
           <div data-safe-zone-motif="" className={motifClass}>
             {renderDecorationContent(decoration, mode, slot)}
           </div>

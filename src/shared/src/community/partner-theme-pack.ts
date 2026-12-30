@@ -39,12 +39,27 @@ export const PARTNER_THEME_DECORATION_ANCHORS = [
   "top-right",
   "bottom-right",
   "bottom-left",
+  "bottom",
+  "right",
   "fill",
 ] as const
 export type PartnerThemeDecorationAnchor = (typeof PARTNER_THEME_DECORATION_ANCHORS)[number]
 
 export const PARTNER_THEME_DECORATION_FITS = ["contain", "cover"] as const
 export type PartnerThemeDecorationFit = (typeof PARTNER_THEME_DECORATION_FITS)[number]
+
+const PARTNER_THEME_OBJECT_POSITIONS = [
+  "center",
+  "top",
+  "bottom",
+  "left",
+  "right",
+  "top-left",
+  "top-right",
+  "bottom-left",
+  "bottom-right",
+] as const
+export type PartnerThemeObjectPosition = (typeof PARTNER_THEME_OBJECT_POSITIONS)[number]
 
 // Explicitly excludes all 9 IMMUTABLE_THEME_TOKENS so partner themes cannot
 // override destructive, warning, approval, presence, Apple sign-in, or unread semantics.
@@ -152,6 +167,8 @@ export interface PartnerThemeDecorationR2Image {
   readonly ambientOpacityDark?: number
   readonly anchor: PartnerThemeDecorationAnchor
   readonly fit?: PartnerThemeDecorationFit
+  readonly position?: PartnerThemeObjectPosition
+  readonly ambientPosition?: PartnerThemeObjectPosition
   readonly maxWidthPx?: number
   readonly opacityLight: number
   readonly opacityDark: number
@@ -256,6 +273,8 @@ const STATUS_SET: ReadonlySet<string> = new Set(PARTNER_THEME_PACK_STATUSES)
 const SPECTRUM_ANCHOR_SET: ReadonlySet<string> = new Set(["top-right", "bottom-right", "bottom-left"])
 const R2_ANCHOR_SET: ReadonlySet<string> = new Set(PARTNER_THEME_DECORATION_ANCHORS)
 const FIT_SET: ReadonlySet<string> = new Set(PARTNER_THEME_DECORATION_FITS)
+const OBJECT_POSITION_SET: ReadonlySet<string> = new Set(PARTNER_THEME_OBJECT_POSITIONS)
+const OPTIONAL_MAX_WIDTH_ANCHORS: ReadonlySet<string> = new Set(["fill", "bottom", "right"])
 const FORBIDDEN_JSON_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"])
 
 const CONFIG_KEYS = new Set(["schemaVersion", "tokens", "swatch", "decoration"])
@@ -270,7 +289,7 @@ const DECO_SPECTRUM_KEYS = new Set([
 const DECO_R2_KEYS = new Set([
   "type", "assetKeyLight", "assetKeyDark",
   "ambientAssetKeyLight", "ambientAssetKeyDark", "ambientOpacityLight", "ambientOpacityDark",
-  "anchor", "fit", "maxWidthPx", "opacityLight", "opacityDark",
+  "anchor", "fit", "position", "ambientPosition", "maxWidthPx", "opacityLight", "opacityDark",
 ])
 const DECO_TOP_STRIP_KEYS = new Set([
   "type", "assetKeyLight", "assetKeyDark", "heightPx", "opacityLight", "opacityDark",
@@ -601,7 +620,26 @@ function validateSlotDecoration(
       addIssue(issues, `${path}.fit`, "invalid_fit", "fit must be 'contain' or 'cover'")
     }
     if (
-      (raw.anchor !== "fill" || raw.maxWidthPx !== undefined)
+      raw.position !== undefined
+      && (typeof raw.position !== "string" || !OBJECT_POSITION_SET.has(raw.position))
+    ) {
+      addIssue(issues, `${path}.position`, "invalid_position", "Invalid r2-image position")
+    }
+    if (
+      raw.ambientPosition !== undefined
+      && (typeof raw.ambientPosition !== "string" || !OBJECT_POSITION_SET.has(raw.ambientPosition))
+    ) {
+      addIssue(
+        issues,
+        `${path}.ambientPosition`,
+        "invalid_ambient_position",
+        "Invalid r2-image ambientPosition",
+      )
+    }
+    const maxWidthOptional =
+      typeof raw.anchor === "string" && OPTIONAL_MAX_WIDTH_ANCHORS.has(raw.anchor)
+    if (
+      (!maxWidthOptional || raw.maxWidthPx !== undefined)
       && !isIntInRange(raw.maxWidthPx, MIN_PARTNER_THEME_R2_MAX_WIDTH_PX, MAX_PARTNER_THEME_R2_MAX_WIDTH_PX)
     ) {
       addIssue(issues, `${path}.maxWidthPx`, "out_of_range", "maxWidthPx must be 64..720")
@@ -618,6 +656,10 @@ function validateSlotDecoration(
       ...(raw.ambientOpacityDark !== undefined ? { ambientOpacityDark: raw.ambientOpacityDark as number } : {}),
       anchor: raw.anchor as PartnerThemeDecorationAnchor,
       ...(raw.fit !== undefined ? { fit: raw.fit as PartnerThemeDecorationFit } : {}),
+      ...(raw.position !== undefined ? { position: raw.position as PartnerThemeObjectPosition } : {}),
+      ...(raw.ambientPosition !== undefined
+        ? { ambientPosition: raw.ambientPosition as PartnerThemeObjectPosition }
+        : {}),
       ...(raw.maxWidthPx !== undefined ? { maxWidthPx: raw.maxWidthPx as number } : {}),
       opacityLight: raw.opacityLight as number,
       opacityDark: raw.opacityDark as number,

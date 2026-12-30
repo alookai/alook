@@ -15821,6 +15821,78 @@
       "source": "src/storybook/stories/business/server-themes.stories.tsx"
     },
     {
+      "id": "web-business-server-themes--ai-builders-dynamic-shell-light",
+      "title": "Web/Business/Server Themes",
+      "name": "Ai Builders Dynamic Shell Light",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--ai-builders-dynamic-shell-dark",
+      "title": "Web/Business/Server Themes",
+      "name": "Ai Builders Dynamic Shell Dark",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--ai-builders-dynamic-invite-light",
+      "title": "Web/Business/Server Themes",
+      "name": "Ai Builders Dynamic Invite Light",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--ai-builders-dynamic-invite-dark",
+      "title": "Web/Business/Server Themes",
+      "name": "Ai Builders Dynamic Invite Dark",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--berlin-dynamic-shell-light",
+      "title": "Web/Business/Server Themes",
+      "name": "Berlin Dynamic Shell Light",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--berlin-dynamic-shell-dark",
+      "title": "Web/Business/Server Themes",
+      "name": "Berlin Dynamic Shell Dark",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--berlin-dynamic-invite-light",
+      "title": "Web/Business/Server Themes",
+      "name": "Berlin Dynamic Invite Light",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--berlin-dynamic-invite-dark",
+      "title": "Web/Business/Server Themes",
+      "name": "Berlin Dynamic Invite Dark",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--sf-build-night-dynamic-shell-light",
+      "title": "Web/Business/Server Themes",
+      "name": "Sf Build Night Dynamic Shell Light",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--sf-build-night-dynamic-shell-dark",
+      "title": "Web/Business/Server Themes",
+      "name": "Sf Build Night Dynamic Shell Dark",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--sf-build-night-dynamic-invite-light",
+      "title": "Web/Business/Server Themes",
+      "name": "Sf Build Night Dynamic Invite Light",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--sf-build-night-dynamic-invite-dark",
+      "title": "Web/Business/Server Themes",
+      "name": "Sf Build Night Dynamic Invite Dark",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
       "id": "web-business-service-worker-update-overlay--updating",
       "title": "Web/Business/Service worker update overlay",
       "name": "Updating",

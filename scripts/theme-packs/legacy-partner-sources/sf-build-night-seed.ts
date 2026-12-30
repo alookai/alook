@@ -216,7 +216,7 @@ function buildSidebarSlot(): LegacySlotSvgs {
   })
 
   const motif = buildMotifSvg(
-    "0 0 260 520",
+    "0 0 260 640",
     "xMidYMax slice",
     [
       "<defs>",
@@ -226,10 +226,10 @@ function buildSidebarSlot(): LegacySlotSvgs {
       '<stop offset="100%" stop-color="var(--sfbn-lime-led)" stop-opacity="0.12"/>',
       "</linearGradient>",
       "</defs>",
-      '<rect x="0" y="240" width="3" height="240" fill="url(#sfbn-sb-led)"/>',
-      renderRunwareFourTileMark("translate(12 348) scale(0.32)", 0.09, 0.28, 7),
+      '<rect x="0" y="340" width="3" height="260" fill="url(#sfbn-sb-led)"/>',
+      renderRunwareFourTileMark("translate(12 468) scale(0.32)", 0.09, 0.28, 7),
       '<g stroke="var(--sfbn-frame)" stroke-opacity="0.2" stroke-width="0.85">',
-      '<path d="M226 484 H242 M234 476 V492"/>',
+      '<path d="M226 604 H242 M234 596 V612"/>',
       "</g>",
     ].join(""),
   )
@@ -267,16 +267,16 @@ function buildConversationSlot(): LegacySlotSvgs {
   })
 
   const motif = buildMotifSvg(
-    "0 0 680 560",
-    "xMaxYMid meet",
+    "0 0 680 700",
+    "xMaxYMid slice",
     [
-      renderRunwareFourTileMark("translate(332 108) scale(0.56)", 0.06, 0.22, 5.5),
+      renderRunwareFourTileMark("translate(332 178) scale(0.56)", 0.06, 0.22, 5.5),
       '<g stroke="var(--sfbn-frame)" stroke-opacity="0.16" stroke-width="0.85">',
-      '<path d="M336 98 H350 M343 91 V105 M612 398 H626 M619 391 V405"/>',
-      '<line x1="392" y1="437" x2="620" y2="437" stroke-opacity="0.14"/>',
+      '<path d="M336 168 H350 M343 161 V175 M612 468 H626 M619 461 V475"/>',
+      '<line x1="392" y1="507" x2="620" y2="507" stroke-opacity="0.14"/>',
       "</g>",
-      '<rect x="340" y="435" width="44" height="3.5" fill="var(--sfbn-lime-led)" fill-opacity="0.52"/>',
-      '<text x="340" y="455" fill="var(--sfbn-frame)" fill-opacity="0.28"',
+      '<rect x="340" y="505" width="44" height="3.5" fill="var(--sfbn-lime-led)" fill-opacity="0.52"/>',
+      '<text x="340" y="525" fill="var(--sfbn-frame)" fill-opacity="0.28"',
       ' font-family="var(--font-mono), ui-monospace, monospace" font-size="8.5"',
       ' letter-spacing="0.14em">SF BUILD NIGHT · GPU STUDIO</text>',
     ].join(""),
