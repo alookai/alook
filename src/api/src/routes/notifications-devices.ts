@@ -19,6 +19,7 @@ import {
   notificationDirectReplySchema,
   notificationLiveActivityTokenSchema,
 } from "../services/misc-domain"
+import { isProductionMode, resolveRateLimitIpKey } from "../services/request-security"
 import { isCookieHumanSameOrigin } from "../services/session-auth"
 import type { AppEnv } from "../types"
 import { makeMessageSendDeps, parseJsonBody, tryGetExecutionCtx } from "./route-helpers"
@@ -129,6 +130,15 @@ export const notificationsDevicesRoutes = new Hono<AppEnv>()
     },
   )
   .post("/direct-reply", async (c) => {
+    const ipKey = await resolveRateLimitIpKey(c.req.raw, isProductionMode(c.env))
+    const ipRate = await checkRateLimit(c.env, "community:directReplyIp", ipKey)
+    if (!ipRate.allowed) {
+      return c.json({ error: "rate limit exceeded" }, 429, {
+        ...NO_STORE_HEADERS,
+        "Retry-After": String(ipRate.retryAfterSec),
+      })
+    }
+
     const authHeader = c.req.raw.headers.get("Authorization")
     const bearerMatch = authHeader ? DIRECT_REPLY_BEARER_RE.exec(authHeader) : null
     const rawInstallationId = c.req.raw.headers.get(PUSH_INSTALLATION_ID_HEADER)?.trim() ?? ""

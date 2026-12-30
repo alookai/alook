@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { communityPushDevice } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
@@ -32,6 +32,7 @@ const CAPABILITY_FLAG_BITS: ReadonlyArray<readonly [PushDeviceCapabilityFlag, nu
 ];
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+export const DIRECT_REPLY_TOKEN_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
 export function normalizePushDeviceCapabilityMask(value: number | null | undefined): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) return 0;
@@ -406,6 +407,31 @@ export async function clearPushDeviceDirectReplyTokenHash(
   return rows.length > 0;
 }
 
+export async function clearUserDirectReplyTokenHashes(
+  db: Database,
+  input: { userId: string; excludeInstallationId?: string; now: string },
+): Promise<number> {
+  const rows = await db
+    .update(communityPushDevice)
+    .set({
+      directReplyTokenHash: null,
+      directReplyTokenIssuedAt: null,
+      updatedAt: input.now,
+    })
+    .where(
+      and(
+        eq(communityPushDevice.userId, input.userId),
+        isNull(communityPushDevice.disabledAt),
+        isNotNull(communityPushDevice.directReplyTokenHash),
+        ...(input.excludeInstallationId
+          ? [ne(communityPushDevice.installationId, input.excludeInstallationId)]
+          : []),
+      ),
+    )
+    .returning({ id: communityPushDevice.id });
+  return rows.length;
+}
+
 export interface AuthenticatedDirectReplyDevice {
   userId: string;
   installationId: string;
@@ -414,9 +440,12 @@ export interface AuthenticatedDirectReplyDevice {
 
 export async function authenticateDirectReplyDevice(
   db: Database,
-  input: { installationId: string; tokenHash: string },
+  input: { installationId: string; tokenHash: string; now?: string },
 ): Promise<AuthenticatedDirectReplyDevice | null> {
   if (!input.installationId || !SHA256_HEX_RE.test(input.tokenHash)) return null;
+  const nowMs = input.now !== undefined ? Date.parse(input.now) : Date.now();
+  if (!Number.isFinite(nowMs)) return null;
+  const minIssuedAt = new Date(nowMs - DIRECT_REPLY_TOKEN_TTL_MS).toISOString();
   const rows = await db
     .select({
       userId: communityPushDevice.userId,
@@ -429,6 +458,8 @@ export async function authenticateDirectReplyDevice(
       and(
         eq(communityPushDevice.installationId, input.installationId),
         eq(communityPushDevice.directReplyTokenHash, input.tokenHash),
+        isNotNull(communityPushDevice.directReplyTokenIssuedAt),
+        gte(communityPushDevice.directReplyTokenIssuedAt, minIssuedAt),
         isNull(communityPushDevice.disabledAt),
         eq(user.isBot, false),
         isNull(user.deletedAt),

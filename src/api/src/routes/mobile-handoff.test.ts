@@ -743,4 +743,34 @@ describe("POST /api/auth/mobile-handoff/* routes", () => {
       ).status,
     ).toBe(503)
   })
+
+  it("enforces global 6-digit code breaker without blocking QR claims", async () => {
+    const createRes = await postHandoff("create", undefined, desktopHeaders())
+    expect(createRes.status).toBe(200)
+    const created = (await createRes.json()) as { sessionId: string; code: string; qrUrl: string }
+    const qrToken = created.qrUrl.split("#t=")[1]!
+    const challenge = await pkceChallenge(VERIFIER)
+
+    mockCheckRateLimit.mockImplementation(async (_env: unknown, policy: string) =>
+      policy === "auth:mobileHandoffCodeGlobal"
+        ? { allowed: false, retryAfterSec: 42 }
+        : { allowed: true },
+    )
+    const blockedCode = await postHandoff(
+      "claim",
+      { code: created.code, claimChallenge: challenge },
+      sameOriginHeaders({ "CF-Connecting-IP": "198.51.100.77" }),
+    )
+    expect(blockedCode.status).toBe(429)
+    expect(blockedCode.headers.get("Retry-After")).toBe("42")
+    expect(mockCheckRateLimit).toHaveBeenCalledWith(expect.anything(), "auth:mobileHandoffCodeGlobal", "global")
+
+    // High-entropy QR token claim bypasses the 6-digit global code breaker and succeeds.
+    const qrClaim = await postHandoff(
+      "claim",
+      { qrToken, claimChallenge: challenge },
+      sameOriginHeaders({ "CF-Connecting-IP": "198.51.100.78" }),
+    )
+    expect(qrClaim.status).toBe(200)
+  })
 })

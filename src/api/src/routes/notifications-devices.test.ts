@@ -479,6 +479,8 @@ describe("mobile rich notification API routes & signed push avatars", () => {
     expect(dedupRes.status).toBe(200)
     expect(await dedupRes.json()).toEqual({ ok: true, messageId: "msg_77", seq: 15, deduped: true })
 
+    // Pre-auth IP rate limit rejects before touching primary D1 authenticateDirectReplyDevice.
+    q.communityPushDevice.authenticateDirectReplyDevice.mockClear()
     const limitedEnv = makeApiEnv(SECRET, {
       wsFetch: async () => Response.json({ allowed: false, retryAfterSec: 20 }),
       overrides: { ENCRYPTION_KEY: ENC_KEY },
@@ -490,5 +492,25 @@ describe("mobile rich notification API routes & signed push avatars", () => {
     )
     expect(limitRes.status).toBe(429)
     expect(limitRes.headers.get("Retry-After")).toBe("20")
+    expect(limitRes.headers.get("Cache-Control")).toContain("private, no-store")
+    expect(q.communityPushDevice.authenticateDirectReplyDevice).not.toHaveBeenCalled()
+
+    // Per-user rate limit also returns 429 after auth passes.
+    let rlCalls = 0
+    const userLimitedEnv = makeApiEnv(SECRET, {
+      wsFetch: async () => {
+        rlCalls += 1
+        return Response.json(rlCalls === 1 ? { allowed: true } : { allowed: false, retryAfterSec: 15 })
+      },
+      overrides: { ENCRYPTION_KEY: ENC_KEY },
+    })
+    const userLimitRes = await app.request(
+      "https://alook.test/api/community/notifications/direct-reply",
+      { method: "POST", headers: drHeaders, body: JSON.stringify({ targetId: "ch_1", content: "hello" }) },
+      userLimitedEnv,
+    )
+    expect(userLimitRes.status).toBe(429)
+    expect(userLimitRes.headers.get("Retry-After")).toBe("15")
+    expect(q.communityPushDevice.authenticateDirectReplyDevice).toHaveBeenCalledTimes(1)
   })
 })

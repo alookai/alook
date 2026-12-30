@@ -807,20 +807,37 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
               deps,
             )
             const rawInstallationId = ctx?.request?.headers.get(API_PUSH_INSTALLATION_ID_HEADER)?.trim()
-            if (!rawInstallationId) return
-            const parsedInstallationId = installationIdSchema.safeParse(rawInstallationId)
-            if (!parsedInstallationId.success) return
-            try {
-              await queries.communityPushDevice.disablePushDevice(
-                primaryDbImpl(env.DB),
-                {
+            const parsedInstallationId = rawInstallationId
+              ? installationIdSchema.safeParse(rawInstallationId)
+              : null
+            const reqPath = ctx?.request?.url ? new URL(ctx.request.url).pathname : ""
+            const isRevokeOther = reqPath.endsWith("/revoke-other-sessions")
+            const isRemoteRevoke =
+              isRevokeOther || reqPath.endsWith("/revoke-sessions") || reqPath.endsWith("/revoke-session")
+            const now = new Date().toISOString()
+            const db = primaryDbImpl(env.DB)
+            if (parsedInstallationId?.success && !isRemoteRevoke) {
+              try {
+                await queries.communityPushDevice.disablePushDevice(db, {
                   userId: session.userId,
                   installationId: parsedInstallationId.data,
-                  now: new Date().toISOString(),
-                },
-              )
+                  now,
+                })
+              } catch {
+                // Best-effort cleanup scoped strictly to this signing-out installation.
+              }
+              return
+            }
+            try {
+              await queries.communityPushDevice.clearUserDirectReplyTokenHashes(db, {
+                userId: session.userId,
+                ...(isRevokeOther && parsedInstallationId?.success
+                  ? { excludeInstallationId: parsedInstallationId.data }
+                  : {}),
+                now,
+              })
             } catch {
-              // Best-effort cleanup scoped strictly to this signing-out installation.
+              // Best-effort revocation; active mobile devices re-mint on foreground launch.
             }
           },
         },
