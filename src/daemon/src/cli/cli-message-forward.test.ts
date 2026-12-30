@@ -384,5 +384,12 @@ describe("cli message forward", () => {
       expect(rejected.env.success, bad).toBeUndefined();
       expect(rejected.env.error, bad).toContain("must not contain empty refs");
     }
+
+    const blankFile = await runForward([
+      "--target", "/team#0001/digest",
+      "-m", "/team#0001/general#1",
+      "--file", "   ",
+    ]);
+    expect(blankFile.env.error).toContain("must be a non-empty file path");
   });
 });

@@ -444,6 +444,17 @@ describe("platform trigger CLI transport and zero-secret guard", () => {
         .rejects.toMatchObject({ code: "INVALID_ACTION" });
       await expect(run(["platform", "trigger", "--create", "--json", "{}", "--file", trgFile], fetchImpl))
         .rejects.toMatchObject({ code: "INVALID_ACTION" });
+      await expect(run(["platform", "trigger", "--create"], fetchImpl))
+        .rejects.toMatchObject({ code: "INVALID_ACTION" });
+      await expect(run(["platform", "trigger", "--update", "--id", "wh_1"], fetchImpl))
+        .rejects.toMatchObject({ code: "INVALID_ACTION" });
+
+      const bigFeedback = path.join(dir, "big-feedback.txt");
+      fs.writeFileSync(bigFeedback, "a".repeat(10 * 1024 + 16), "utf8");
+      await expect(run(["platform", "feedback", "--file", bigFeedback], fetchImpl))
+        .rejects.toMatchObject({ code: "FEEDBACK_TOO_LARGE" });
+      await expect(run(["platform", "feedback", "--file", path.join(dir, "missing.txt")], fetchImpl))
+        .rejects.toThrow(/cannot read file/i);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

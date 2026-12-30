@@ -2549,6 +2549,31 @@ describe("message send — required bounded stdin body contract", () => {
         { send: sendSpy },
       );
       expect(dirErr.error).toContain("regular file");
+
+      // Rejects whitespace-only --file path and empty --file on --external-ref / --ask
+      const blankFileErr = await runCli(
+        ["message", "send", "--target", "/s#0042/general", "--file", "   "],
+        { send: sendSpy },
+      );
+      expect(blankFileErr.error).toContain("must be a non-empty file path");
+
+      const emptyFile = join(dir, "empty.txt");
+      fs.writeFileSync(emptyFile, "   \r\n", "utf8");
+      const emptyMailExt = await runCli(
+        ["message", "send", "--external-ref", "ext_gm_1", "--file", emptyFile],
+        { externalSend: externalSendSpy },
+      );
+      expect(emptyMailExt.error).toContain("--file must contain non-empty email reply text");
+      const emptyImExt = await runCli(
+        ["message", "send", "--external-ref", "ext_tg_1", "--file", emptyFile],
+        { externalSend: externalSendSpy },
+      );
+      expect(emptyImExt.error).toContain("--file must contain text unless --attachment <id> is present");
+      const emptyAsk = await runCli(
+        ["message", "send", "--target", "/s#0042/general", "--ask", "--file", emptyFile],
+        { send: sendSpy },
+      );
+      expect(emptyAsk.error).toContain("--file must contain a JSON decision card payload");
     });
   });
 

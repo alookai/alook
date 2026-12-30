@@ -362,6 +362,12 @@ describe("alook mail CLI commands", () => {
         { mailDraft },
       );
       expect(conflict.error).toContain("mutually exclusive");
+
+      const blankFile = await runCli(
+        ["mail", "draft", "--to", "alice@example.com", "--file", "   "],
+        { mailDraft },
+      );
+      expect(blankFile.error).toContain("must be a non-empty file path");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

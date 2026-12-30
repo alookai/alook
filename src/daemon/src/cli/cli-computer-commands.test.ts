@@ -658,5 +658,9 @@ setTimeout(() => {
     };
     const badRes = await runCli(["computer", "run", "--stdin"], badStdin);
     expect(badRes.stdout).toContain("valid UTF-8 JavaScript");
+
+    // Whitespace-only --file path fails closed
+    const emptyFileRes = await runCli(["computer", "run", "--file", "   "]);
+    expect(emptyFileRes.stdout).toContain("must be a non-empty file path");
   });
 });
