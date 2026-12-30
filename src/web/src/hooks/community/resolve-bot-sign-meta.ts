@@ -34,9 +34,9 @@ export async function resolveBotForOwnerSign(
   const cached = client.getQueryData<BotsResourceResponse>(communityKeys.bots())
   const hit = cached?.bots.find((item) => item.id === botId)
   if (hit) return hit
-  const signingActive = isOwnerSigningActive()
-  const mustFailClosed = signingActive || getAccountProtectionEnabled() !== false
-  if (!mustFailClosed && !hasAuthorizedDeviceCertHint()) return undefined
+  const mustFailClosed =
+    isOwnerSigningActive() || getAccountProtectionEnabled() === true || hasAuthorizedDeviceCertHint()
+  if (!mustFailClosed) return undefined
   try {
     const loaded = await client.query({ ...botsOptions(), staleTime: cached ? 0 : "static" })
     const found = loaded?.bots.find((item) => item.id === botId)
@@ -63,9 +63,9 @@ export async function resolveBotWebhookForOwnerSign(
   const cached = client.getQueryData<{ webhooks: BotWebhookSummary[] }>(queryKey)
   const hit = cached?.webhooks.find((item) => item.id === webhookId)
   if (hit) return hit
-  const signingActive = isOwnerSigningActive()
-  const mustFailClosed = signingActive || getAccountProtectionEnabled() !== false
-  if (!mustFailClosed && !hasAuthorizedDeviceCertHint()) return undefined
+  const mustFailClosed =
+    isOwnerSigningActive() || getAccountProtectionEnabled() === true || hasAuthorizedDeviceCertHint()
+  if (!mustFailClosed) return undefined
   try {
     const loaded = await client.query<{ webhooks: BotWebhookSummary[] }>({
       queryKey,

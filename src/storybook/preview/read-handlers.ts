@@ -33,6 +33,10 @@ export const readHandlers = [
   http.get("*/api/community/channels/:channelId/presence", () => communityJson(CommunityPresenceReadSchema.parse({ online: [fixtureViewer, "demo-alli", "demo-shelly"], offline: [] }))),
   http.get("*/api/community/friends/presence", () => communityJson(CommunityPresenceReadSchema.parse({ online: [], offline: [] }))),
   http.get("*/api/community/machines", ({ request }) => communityJson(new URL(request.url).searchParams.get("view") === "observations" ? { quotas: [] } : { machines: [], complete: true })),
+  http.get(
+    "*/api/community/owner-security/inventory",
+    () => communityJson({ inventory: { revocationRev: 0, trustedDevices: [] }, revocationList: null }),
+  ),
   http.get("*/api/community/bots", () => communityJson({ bots: [], isFounder: false, plan: { id: "free", displayName: "Free" }, limit: 2, ownedCount: 0, activeCount: 0 })),
   http.get("*/api/community/automation/access-codes", () => communityJson({ accessCodes: [] })),
   http.get("*/api/community/users/me/notifications", () => communityJson([])),

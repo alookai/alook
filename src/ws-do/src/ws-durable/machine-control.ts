@@ -37,6 +37,7 @@ import {
   type MachineTunnelResFrame,
 } from "@alook/shared"
 import { sanitizeAnalyticsSlug } from "@alook/shared/analytics"
+import { OwnerRevocationListHostCommandSchema } from "@alook/shared/owner-auth"
 import { createDb, queries } from "@alook/shared/db"
 import { recordWsDoAnalyticsEvent } from "./analytics"
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
@@ -115,6 +116,13 @@ export async function handleMachineControlFetch(
     const command = PiiCommandSchema.safeParse(input.ok ? input.value : null)
     if (!command.success) return Response.json({ error: "invalid request" }, { status: 400 })
     return Response.json(forwardToCommunityMachine(context, JSON.stringify(command.data), "pii"))
+  }
+
+  if (url.pathname === "/owner-revocation-list" && request.method === "POST") {
+    const input = await readBoundedJsonRequest(request, 64 * 1024)
+    const command = OwnerRevocationListHostCommandSchema.safeParse(input.ok ? input.value : null)
+    if (!command.success) return Response.json({ error: "invalid request" }, { status: 400 })
+    return Response.json(forwardToCommunityMachine(context, JSON.stringify(command.data), "ownerSig"))
   }
 
   if (url.pathname === "/local-triggers" && request.method === "POST") {

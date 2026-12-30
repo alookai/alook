@@ -13,7 +13,11 @@ import {
   type SidechatRenamedFrame,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
-import type { OwnerAuthEnvelope, OwnerRevocationListHostCommand } from "@alook/shared/owner-auth"
+import type {
+  OwnerAuthEnvelope,
+  OwnerRevocationList,
+  OwnerRevocationListHostCommand,
+} from "@alook/shared/owner-auth"
 import { wsDoFetch, type ApiWsDoEnv } from "./ws-do-client"
 
 const log = createLogger({ service: "api-community-bot-push" })
@@ -185,6 +189,21 @@ export function pushMachineRuntimeUpdate(
     runtimeId,
     ...(ownerAuth !== undefined ? { ownerAuth } : {}),
   })
+}
+
+export function pushOwnerRevocationListToMachine(
+  env: ApiWsDoEnv,
+  machineId: string,
+  revocationList: OwnerRevocationList,
+): Promise<ApiMachineLifecyclePushResult> {
+  return pushMachineLifecycle(
+    env,
+    machineId,
+    "forward-owner-revocation-list",
+    "owner:revocation_list",
+    { revocationList },
+    true,
+  )
 }
 
 export async function pushMachineUpdate(

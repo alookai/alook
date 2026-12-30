@@ -39,7 +39,12 @@ import { getDb, getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe } from "../../services/fanout"
 import { generateApiId } from "../../services/member-dto"
 import type { AppEnv } from "../../types"
-import { makeFanoutDeps, parseValidatedJsonBody, resolveOwnedBotPrimary } from "../route-helpers"
+import {
+  makeFanoutDeps,
+  parseOptionalJsonBody,
+  parseValidatedJsonBody,
+  resolveOwnedBotPrimary,
+} from "../route-helpers"
 
 const enforceNoStore = async (c: { header: (k: string, v: string) => void; res: Response }, next: () => Promise<void>) => {
   await next()
@@ -159,9 +164,10 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     const webhookId = c.req.param("webhookId")
     const db = getPrimaryDb(c.env.DB)
 
-    let ownerAuth: import("@alook/shared/owner-auth").OwnerAuthEnvelope | undefined
-    const rawBody = await c.req.raw.clone().json().catch(() => null)
-    if (rawBody !== null) {
+    let ownerAuth: OwnerAuthEnvelope | undefined
+    const [rawBody, bodyErr] = await parseOptionalJsonBody<unknown>(c.req.raw, "invalid ownerAuth payload")
+    if (bodyErr) return bodyErr
+    if (rawBody !== undefined) {
       const parsedBody = OptionalOwnerAuthBodySchema.safeParse(rawBody)
       if (!parsedBody.success) return c.json({ error: "invalid ownerAuth payload" }, 400)
       ownerAuth = parsedBody.data.ownerAuth
@@ -279,14 +285,9 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     }
 
     let ownerAuth: OwnerAuthEnvelope | undefined
-    const rawBodyText = await c.req.raw.text().catch(() => "")
-    if (rawBodyText.trim().length > 0) {
-      let parsedBody: unknown
-      try {
-        parsedBody = JSON.parse(rawBodyText)
-      } catch {
-        return c.json({ error: "Invalid JSON body." }, 400)
-      }
+    const [parsedBody, bodyErr] = await parseOptionalJsonBody<unknown>(c.req.raw, "Invalid JSON body.")
+    if (bodyErr) return bodyErr
+    if (parsedBody !== undefined) {
       const parsedQrReq = ImQrStartRequestSchema.safeParse(parsedBody)
       if (!parsedQrReq.success) {
         return c.json({ error: "Invalid QR login request." }, 400)

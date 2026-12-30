@@ -118,18 +118,23 @@ describe("DaemonGateway permanent anti-regression contracts", () => {
   it("P1-3 repo-wide scan: enforces ONE DaemonGateway in create-daemon wired at WsControlChannel top", () => {
     const prodFiles = walkProdTsFiles(SRC_ROOT);
     const instantiators: string[] = [];
+    const factoryCallers: string[] = [];
     const directVerifiers: string[] = [];
 
     for (const filePath of prodFiles) {
       const rel = path.relative(SRC_ROOT, filePath).replaceAll("\\", "/");
       const content = fs.readFileSync(filePath, "utf8");
       if (content.includes("new DaemonGateway(")) instantiators.push(rel);
+      if (content.includes("createDaemonOwnerGateway(") && rel !== "auth/daemon-gateway.ts") {
+        factoryCallers.push(rel);
+      }
       if (content.includes("verifyRemoteTunnelPolicy(") || content.includes("new SecureDaemonIngress(")) {
         directVerifiers.push(rel);
       }
     }
 
-    expect(instantiators).toEqual(["daemon/create-daemon.ts"]);
+    expect(instantiators).toEqual(["auth/daemon-gateway.ts"]);
+    expect(factoryCallers).toEqual(["daemon/create-daemon.ts"]);
     expect(directVerifiers).toEqual([]);
 
     // WsControlChannel.dispatchIngressCommand MUST gate via ownerIngress.gateWsCommand BEFORE any listeners

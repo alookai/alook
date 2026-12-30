@@ -8,7 +8,7 @@ const SHELL_UNSAFE_SCHEDULE_ARG_RE = /[\r\n\t\x00-\x1f\x7f:;`|<>\\$&'"()!{}%^*?[
 const SHELL_INVISIBLE_OR_SPACE_RE =
   /[\p{Cf}\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u00AD\u034F\u061C\u115F\u1160\u180E\u3164\uFFA0]|[^\S ]/u;
 
-export function isShellSafeScheduleArg(value: string): boolean {
+function isShellSafeScheduleArg(value: string): boolean {
   return value.length > 0
     && value === value.trim()
     && !SHELL_UNSAFE_SCHEDULE_ARG_RE.test(value)
@@ -23,9 +23,9 @@ export const OwnerSchedulePinSchema = z.strictObject({
 });
 export type OwnerSchedulePin = z.infer<typeof OwnerSchedulePinSchema>;
 
-export const MAX_AUTHORIZED_SCHEDULES = 256;
-export const MAX_SEED_SCHEDULES_PER_BOT = 64;
-export const EMPTY_SCHEDULE_HASH = computeSha256HexSync("");
+const MAX_AUTHORIZED_SCHEDULES = 256;
+const MAX_SEED_SCHEDULES_PER_BOT = 64;
+const EMPTY_SCHEDULE_HASH = computeSha256HexSync("");
 
 const EXEC_LINE = "Execute this scheduled task now. Do not merely check whether the schedule exists.";
 const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
@@ -41,8 +41,8 @@ const RECURRING_CONTINUITY_RE = new RegExp(
 );
 
 export const scheduleLedgerKey = (botId: string, scheduleId: string): string => `${botId}:${scheduleId}`;
-export const hashScheduleField = (value: string): string => computeSha256HexSync(value.trim());
-export const hashBoundRef = (value: string): string => computeSha256HexSync(value.trim().toLowerCase());
+const hashScheduleField = (value: string): string => computeSha256HexSync(value.trim());
+const hashBoundRef = (value: string): string => computeSha256HexSync(value.trim().toLowerCase());
 
 export function fitSchedulePinsToByteLimit<T extends { authorizedSchedules: Record<string, OwnerSchedulePin> }>(
   record: T,
@@ -252,7 +252,8 @@ export async function fetchSchedulesForSeed(
 ): Promise<{ items: SeedScheduleItem[]; allOk: boolean }> {
   const items: SeedScheduleItem[] = [];
   let allOk = true;
-  const base = apiBaseUrl.replace(/\/+$/, "");
+  let base = apiBaseUrl;
+  while (base.endsWith("/")) base = base.slice(0, -1);
   for (const botId of botIds) {
     const key = getRunnerKey(botId);
     if (!key) {

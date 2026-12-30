@@ -10,6 +10,7 @@ import {
 import { toast } from "sonner"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { signOut } from "@/lib/auth-client"
+import { openExternalLink } from "@/lib/external-link"
 import * as deviceAuth from "@/lib/owner-auth/device-auth"
 import {
   getActiveOwnerWsSender,
@@ -599,6 +600,6 @@ export function useOwnerDeviceAuthHost(
     handleDesktopCancel,
     handleSignOut: () => { void runBusyAction("sign_out") },
     handleSwitchToThisComputer: requester?.desktopSecondary ? () => { void runBusyAction("switch") } : undefined,
-    handleUpdateApp: () => { window?.open("/download", "_blank", "noopener,noreferrer") },
+    handleUpdateApp: () => { void openExternalLink("/download") },
   }
 }

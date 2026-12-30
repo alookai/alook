@@ -405,7 +405,7 @@ export function registerDaemonWsHandlers(
       case "pii:manage":
         channel.reportPiiResult({
           type: "pii_result", botId: cmd.botId, requestId: cmd.requestId,
-          result: { status: "error", code: err.code },
+          result: { status: "error", code: "PII_INVALID_REQUEST" },
         });
         return;
       case "local_triggers:manage":
@@ -961,7 +961,7 @@ export function registerDaemonWsHandlers(
 
   channel.onCommand((cmd) => {
     const accepted = botSync.handleBotFrame(cmd);
-    if (cmd.type === "bot:added" && accepted) {
+    if (cmd.type === "bot:added" && isValidBotPiiId(cmd.botId) && accepted !== false) {
       imCommandGeneration += 1;
       requestAuthoritativeImSync();
       triggerScheduleSeed(0);

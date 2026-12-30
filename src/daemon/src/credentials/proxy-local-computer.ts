@@ -773,6 +773,24 @@ export async function handleRemoteComputerTunnelReq(
     logWarn?: (msg: string, fields?: Record<string, unknown>) => void;
   },
 ): Promise<MachineTunnelResFrame> {
+  if (!deps.isAllowedRemoteBot || !(await deps.isAllowedRemoteBot(cmd.agentId))) {
+    return {
+      type: "machine:tunnel_res",
+      requestId: cmd.requestId,
+      status: 403,
+      code: "bot_not_authorized",
+      error: "remote bot is not authorized for this machine",
+    };
+  }
+  if (!deps.isAllowedPeerMachine || !(await deps.isAllowedPeerMachine(cmd.sourceMachineId))) {
+    return {
+      type: "machine:tunnel_res",
+      requestId: cmd.requestId,
+      status: 403,
+      code: "peer_machine_not_authorized",
+      error: "source machine is not authorized for this account",
+    };
+  }
   const denied = deps.ownerIngress
     ? await deps.ownerIngress.gateTunnelIngress(cmd, deps)
     : await gateRemoteTunnelIngress(cmd, deps);

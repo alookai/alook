@@ -95,4 +95,12 @@ export const webInternalTransport = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  getOwnerSecurityInventory: <T = unknown>(opts?: AlookRequestOptions) =>
+    lazyApiFetch<T>("/api/community/owner-security/inventory", opts),
+  putOwnerSecurityInventory: <T = unknown>(payload: Record<string, unknown>, opts?: AlookRequestOptions) =>
+    lazyApiFetch<T>("/api/community/owner-security/inventory", {
+      ...opts,
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
 }

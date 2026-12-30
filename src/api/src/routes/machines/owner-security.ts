@@ -3,8 +3,8 @@ import { queries } from "@alook/shared/db"
 import { OwnerSecurityInventoryPutSchema } from "@alook/shared/owner-auth"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
-import { pushBotEventToMachine } from "../../services/bot-push"
-import { getDb } from "../../services/db"
+import { pushOwnerRevocationListToMachine } from "../../services/bot-push"
+import { getPrimaryDb } from "../../services/db"
 import { checkRateLimit } from "../../services/rate-limit"
 import { wsDoFetch } from "../../services/ws-do-client"
 import type { AppEnv } from "../../types"
@@ -77,14 +77,11 @@ export const ownerSecurityRoutes = new Hono<AppEnv>()
         ? doRes.status
         : 500
     if (status === 200 && data.revocationAdvanced === true && revocationList) {
-      const machines = await queries.communityMachine.listMachinesForUser(getDb(c.env.DB), authUser.userId)
+      const machines = await queries.communityMachine.listMachinesForUser(getPrimaryDb(c.env.DB), authUser.userId)
       const eligible = machines.filter((m) => m.status === "online" && m.ownerSecurity?.ownerSig === true)
       let pushedMachines = 0
       await mapWithConcurrency(eligible, 4, async (machine) => {
-        const { sent } = await pushBotEventToMachine(c.env, machine.id, {
-          type: "owner:revocation_list",
-          revocationList,
-        })
+        const { sent } = await pushOwnerRevocationListToMachine(c.env, machine.id, revocationList)
         if (sent > 0) pushedMachines += 1
       })
       return c.json({ ...data, pushedMachines }, 200)

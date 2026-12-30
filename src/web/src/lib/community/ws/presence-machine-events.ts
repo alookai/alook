@@ -282,16 +282,20 @@ export async function handleMachineCreated(
           || (existing.status === "online" && existing.lastSeenAt >= event.machine.lastSeenAt)
           || existing.lastSeenAt > event.machine.lastSeenAt)
       const next = prev.machines.slice()
+      const preservedOwnerSecurity = existing.ownerSecurity !== undefined
+        ? { ownerSecurity: existing.ownerSecurity }
+        : {}
       next[idx] = keepLiveStatus
         ? {
             ...event.machine,
+            ...preservedOwnerSecurity,
             status: existing.status ?? event.machine.status,
             lastSeenAt: existing.lastSeenAt ?? event.machine.lastSeenAt,
             ...(existing.availableRuntimes?.length && !event.machine.availableRuntimes.length
               ? { availableRuntimes: existing.availableRuntimes }
               : {}),
           }
-        : event.machine
+        : { ...event.machine, ...preservedOwnerSecurity }
       return replaceMachines(prev, next)
     },
   )
@@ -332,7 +336,10 @@ export async function handleMachineUpdated(
       const idx = prev.machines.findIndex((m) => m.id === event.machine.id)
       if (idx === -1) return replaceMachines(prev, [event.machine, ...prev.machines])
       const next: MachinesResponse["machines"] = prev.machines.slice()
-      next[idx] = event.machine
+      const existing = prev.machines[idx]!
+      next[idx] = existing.ownerSecurity !== undefined
+        ? { ...event.machine, ownerSecurity: existing.ownerSecurity }
+        : event.machine
       return replaceMachines(prev, next)
     },
   )

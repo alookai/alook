@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { apiFetch } from "@/lib/api/client"
+import { webInternalTransport } from "@/lib/alook-sdk"
 import {
   emitOwnerAuthRequired,
   getAccountProtectionEnabled,
@@ -14,8 +14,6 @@ import {
   type OwnerAuthRequiredEvent,
 } from "@/lib/owner-auth/egress-stub"
 import { communityKeys } from "@/lib/query-keys"
-
-const INVENTORY_URL = "/api/community/owner-security/inventory"
 
 async function ensureWebDevicePairedOnProtectedBoot(
   viewerId: string,
@@ -42,7 +40,11 @@ async function ensureWebDevicePairedOnProtectedBoot(
   emitOwnerAuthRequired({ kind: "control", scope: "owner:inventory", pathname: "/c" })
 }
 
-export function useOwnerAuthHostGate(viewerId: string, desktopHostEnabled: boolean) {
+export function useOwnerAuthHostGate(
+  viewerId: string,
+  desktopHostEnabled: boolean,
+  onlineAccount = true,
+) {
   const qc = useQueryClient()
   const [hydratedCertViewer, setHydratedCertViewer] = useState<string | null>(null)
   const [pendingAuth, setPendingAuth] = useState<{
@@ -67,10 +69,13 @@ export function useOwnerAuthHostGate(viewerId: string, desktopHostEnabled: boole
       }
       return () => { active = false }
     }
+    if (!onlineAccount) return () => { active = false }
     void qc.query<{ inventory?: { rootKeyId?: string | null } }>({
       queryKey: [...communityKeys.ownerSecurityInventory(), "server", viewerId.trim()],
       queryFn: async () => {
-        const res = await apiFetch<{ inventory?: { rootKeyId?: string | null } }>(INVENTORY_URL)
+        const res = await webInternalTransport.getOwnerSecurityInventory<{
+          inventory?: { rootKeyId?: string | null }
+        }>()
         setAccountProtectionEnabled(viewerId, Boolean(res?.inventory?.rootKeyId))
         return res
       },
@@ -84,7 +89,7 @@ export function useOwnerAuthHostGate(viewerId: string, desktopHostEnabled: boole
       }
     }).catch(() => {})
     return () => { active = false }
-  }, [desktopHostEnabled, qc, viewerId])
+  }, [desktopHostEnabled, onlineAccount, qc, viewerId])
 
   useEffect(() => {
     if (desktopHostEnabled) return

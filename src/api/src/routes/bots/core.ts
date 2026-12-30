@@ -50,6 +50,7 @@ import type { AppEnv } from "../../types"
 import {
   makeFanoutDeps,
   parseJsonBody,
+  parseOptionalJsonBody,
   resolveOwnedBotPrimary,
   runBoundedTasks,
   tryGetExecutionCtx,
@@ -496,12 +497,14 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     let ownerAuth: OwnerAuthEnvelope | undefined
     let remoteTeardownOwnerAuth: OwnerAuthEnvelope | undefined
     if (c.req.header("content-type")?.includes("application/json")) {
-      const [parsedJson, bodyErr] = await parseJsonBody<unknown>(c.req.raw)
+      const [parsedJson, bodyErr] = await parseOptionalJsonBody<unknown>(c.req.raw)
       if (bodyErr) return bodyErr
-      const parsedBody = OptionalOwnerAuthBodySchema.safeParse(parsedJson)
-      if (!parsedBody.success) return c.json({ error: "invalid request body" }, 400)
-      ownerAuth = parsedBody.data.ownerAuth
-      remoteTeardownOwnerAuth = parsedBody.data.remoteTeardownOwnerAuth
+      if (parsedJson !== undefined) {
+        const parsedBody = OptionalOwnerAuthBodySchema.safeParse(parsedJson)
+        if (!parsedBody.success) return c.json({ error: "invalid request body" }, 400)
+        ownerAuth = parsedBody.data.ownerAuth
+        remoteTeardownOwnerAuth = parsedBody.data.remoteTeardownOwnerAuth
+      }
     }
     const [ctx, err] = await resolveOwnedBotPrimary(c)
     if (err) return err

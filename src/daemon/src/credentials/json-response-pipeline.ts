@@ -15,7 +15,7 @@ function isIdentityEncoding(headerValue: string | string[] | undefined): boolean
   return !normalized || normalized === "identity";
 }
 
-export function decompressBoundedBuffer(
+function decompressBoundedBuffer(
   raw: Buffer,
   encodingHeader: string | string[] | undefined,
   maxBytes: number,

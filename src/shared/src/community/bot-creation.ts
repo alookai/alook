@@ -15,6 +15,7 @@ const BotCreationBaseShape = CommunityBotCreateRequestSchema.omit({
   greet: true,
   allowRemoteMachines: true,
   memoryMd: true,
+  botId: true,
   ownerAuth: true,
 }).shape
 

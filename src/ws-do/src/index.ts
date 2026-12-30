@@ -22,6 +22,7 @@ import {
   handleMachineNap,
   handleMachineReset,
   handleMachineLifecycleCommand,
+  handleMachineOwnerRevocationList,
   handleMachineRuntimeUpdate,
   handleMachineTunnel,
 } from "./routes/community-machine-lifecycle"
@@ -138,6 +139,8 @@ export default {
     response = await handleMachineLifecycleCommand(context)
     if (response) return response
     response = await handleMachineRuntimeUpdate(context)
+    if (response) return response
+    response = await handleMachineOwnerRevocationList(context)
     if (response) return response
     response = await handleMachineBatchReset(context)
     if (response) return response

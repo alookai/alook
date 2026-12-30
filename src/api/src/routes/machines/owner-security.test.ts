@@ -125,8 +125,8 @@ describe("owner-security API routes & message-plane viewer strip V2", () => {
             { status: 200, headers: { "content-type": "application/json" } },
           );
         }
-        if (url.pathname.endsWith("/push")) {
-          return new Response(JSON.stringify({ sent: 1 }), { status: 200 });
+        if (url.pathname.endsWith("/forward-owner-revocation-list")) {
+          return new Response(JSON.stringify({ sent: 1, unsupported: 0 }), { status: 200 });
         }
         return new Response(JSON.stringify({ ok: true }), { status: 200 });
       }),
@@ -169,9 +169,9 @@ describe("owner-security API routes & message-plane viewer strip V2", () => {
     });
     expect(putInv.status).toBe(200);
     expect((await putInv.json()) as { pushedMachines: number }).toMatchObject({ pushedMachines: 1 });
-    const pushCalls = wsCalls.filter((c) => c.path.endsWith("/push"));
+    const pushCalls = wsCalls.filter((c) => c.path.endsWith("/forward-owner-revocation-list"));
     expect(pushCalls).toHaveLength(1);
-    expect(JSON.parse(pushCalls[0]!.body!)).toMatchObject({ type: "owner:revocation_list" });
+    expect(JSON.parse(pushCalls[0]!.body!)).toMatchObject({ revocationList: SAMPLE_REV_LIST });
 
     // Rate limit enforced -> 429
     m.checkRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 15 });

@@ -211,7 +211,7 @@ export function TrustedDevicesSection({
                               onClick={() => onRemoveDevice?.(device.deviceKeyId)}
                               className="h-9 shrink-0 px-3 text-muted-foreground hover:text-destructive @sm:h-8"
                             >
-                              {m.community_machines_trusted_remove()}
+                              {m.common_action_remove()}
                             </Button>
                           ) : null
                         }

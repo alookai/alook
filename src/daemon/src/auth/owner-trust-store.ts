@@ -55,7 +55,6 @@ import {
 } from "./owner-schedule-ledger.js";
 
 export {
-  OWNER_REPLAY_MAX_ENTRIES,
   computeOwnerKeyIdSync,
   computeOwnerPayloadHashSync,
   computeSha256HexSync,

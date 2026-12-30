@@ -7,7 +7,7 @@ import { isDesktop, isTauri } from "@alook/shared/mode"
 import type { OwnerRevocationList, OwnerSecurityInventory } from "@alook/shared/owner-auth"
 import { toast } from "sonner"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
-import { apiFetch } from "@/lib/api/client"
+import { webInternalTransport } from "@/lib/alook-sdk"
 import {
   emitOwnerAuthRequired,
   getActiveOwnerUserId,
@@ -44,7 +44,6 @@ export type OwnerSecurityInventoryResponse = {
   readonly revocationList: OwnerRevocationList | null
 }
 
-const OWNER_SECURITY_INVENTORY_URL = "/api/community/owner-security/inventory"
 export const OWNER_CRL_RENEW_THRESHOLD_MS = 3.5 * 86_400_000
 const loadOwnerSigner = () => import("@/lib/owner-auth/owner-signer")
 const loadDeviceAuth = () => import("@/lib/owner-auth/device-auth")
@@ -96,7 +95,7 @@ export async function fetchOwnerSecurityServer(
   return qc.query<OwnerSecurityInventoryResponse>({
     queryKey: ownerSecurityServerQueryKey(viewerId),
     queryFn: async () => {
-      const res = await apiFetch<OwnerSecurityInventoryResponse>(OWNER_SECURITY_INVENTORY_URL)
+      const res = await webInternalTransport.getOwnerSecurityInventory<OwnerSecurityInventoryResponse>()
       setAccountProtectionEnabled(viewerId, Boolean(res?.inventory?.rootKeyId))
       return res
     },
@@ -242,18 +241,15 @@ export async function syncDesktopInventorySnapshot(
     expiresAt: d.expiresAt,
     allowedScopes: d.allowedScopes,
   }))
-  await apiFetch(OWNER_SECURITY_INVENTORY_URL, {
-    method: "PUT",
-    body: JSON.stringify({
-      rootPubKey: state.rootPubKey,
-      rootKeyId: state.rootKeyId,
-      primaryDeviceLabel: primaryLabel,
-      revocationRev: state.revocationRev,
-      trustedDevices,
-      revocationList: state.revocationList,
-      ownerAuth: state.signedInventory,
-      ...(opts?.replaceRoot ? { replaceRoot: true } : {}),
-    }),
+  await webInternalTransport.putOwnerSecurityInventory({
+    rootPubKey: state.rootPubKey,
+    rootKeyId: state.rootKeyId,
+    primaryDeviceLabel: primaryLabel,
+    revocationRev: state.revocationRev,
+    trustedDevices,
+    revocationList: state.revocationList,
+    ownerAuth: state.signedInventory,
+    ...(opts?.replaceRoot ? { replaceRoot: true } : {}),
   })
   return state.revocationList.issuedAt
 }

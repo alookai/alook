@@ -99,8 +99,14 @@ describe("resolveBotForOwnerSign & resolveBotWebhookForOwnerSign (cold-cache ens
     expect(mocks.botsQueryFn).not.toHaveBeenCalled()
     expect(mocks.listWebhooks).not.toHaveBeenCalled()
 
-    // Cold cache + unknown protection (Track B P1-1: Web/Mobile cold load) -> fetches metadata.
+    // Cold cache + unknown protection -> 0 extra network fetches (owner-signer probes /inventory if needed).
     resetOwnerStubForTest()
+    expect(await resolveBotForOwnerSign(client, "bot_1")).toBeUndefined()
+    expect(mocks.botsQueryFn).not.toHaveBeenCalled()
+
+    // Cold cache + explicitly protected -> fetches metadata.
+    rememberActiveOwnerUserId("u_protected")
+    setAccountProtectionEnabled("u_protected", true)
     mocks.botsQueryFn.mockResolvedValueOnce({ bots: [{ id: "bot_1", machineId: "cm_cold" }] })
     expect((await resolveBotForOwnerSign(client, "bot_1"))?.machineId).toBe("cm_cold")
     expect(mocks.botsQueryFn).toHaveBeenCalledTimes(1)

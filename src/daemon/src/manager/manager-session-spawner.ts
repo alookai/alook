@@ -117,9 +117,9 @@ export function spawnAgentSession(
     && timelineResolution.stalledSessionId === sessionId
     ? timelineResolution.stalledSessionId
     : null;
-  const description = runtimeConfig.instruction ?? base.config?.description;
   const agentName = base.config?.agentName ?? runtimeConfig.agentName;
   const agentHandle = base.config?.agentHandle ?? runtimeConfig.agentHandle;
+  const description = runtimeConfig.instruction ?? base.config?.description ?? agentName;
   const config: HostLaunchContext["config"] = {
     ...(base.config ?? {}),
     runtimeConfig,

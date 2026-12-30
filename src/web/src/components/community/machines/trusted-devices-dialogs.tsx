@@ -297,7 +297,7 @@ export function DeviceApprovalRequestDialog({
           className="w-full sm:w-auto"
           disabled={codeValue.length !== 6 || submittingCode}
           loading={submittingCode}
-          loadingText={m.community_machines_approve_code_verifying()}
+          loadingText={m.auth_state_verifying()}
           onClick={() => onSubmitCode?.(codeValue)}
         >
           {m.community_machines_approve_code_submit()}
@@ -513,7 +513,7 @@ export function DesktopApprovalPrompt({
         className="sm:max-w-sm"
       >
         <DialogHeader>
-          <DialogTitle>{m.community_machines_approve_desktop_code_title()}</DialogTitle>
+          <DialogTitle>{m.auth_otp_aria()}</DialogTitle>
           <DialogDescription>
             {m.community_machines_approve_desktop_code_desc({ device: deviceLabel })}
           </DialogDescription>
@@ -562,7 +562,7 @@ export function DeviceProtectionHelpDialog({
         </div>
         <DialogFooter>
           <Button type="button" onClick={() => onOpenChange(false)}>
-            {m.community_machines_protection_got_it()}
+            {m.community_billing_upgrade_got_it()}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -250,30 +250,32 @@ fn spake2_rfc9382_vectors_and_apple_2fa_pairing_lifecycle() {
     let dir = make_temp_dir("pairing");
     let ks = InMemoryKeyStore::new();
     let t0 = 1_750_000_000_000u64;
-    let state = get_state_in(&dir, "u_alice", None, &ks, t0).unwrap();
+    let owner_uid = format!("u_alice_{t0}");
+    let state = get_state_in(&dir, &owner_uid, None, &ks, t0).unwrap();
     let scopes = DeviceAllowedScopes::Preset("all_delegatable".into());
 
     // Must be primary to start pairing
-    assert!(start_pairing_in(&dir, "u_alice", "req_unprim", "iPhone", &scopes, None, &ks, t0).is_err());
-    mark_primary_in(&dir, "u_alice", Some(true), &ks).unwrap();
-    assert!(is_pending_local_rebind_in(&dir, "u_alice", &ks).unwrap());
-    mark_primary_in(&dir, "u_alice", Some(false), &ks).unwrap();
-    assert!(!is_pending_local_rebind_in(&dir, "u_alice", &ks).unwrap());
+    let unprim_req = format!("req_unprim_{t0}");
+    assert!(start_pairing_in(&dir, &owner_uid, &unprim_req, "iPhone", &scopes, None, &ks, t0).is_err());
+    mark_primary_in(&dir, &owner_uid, Some(true), &ks).unwrap();
+    assert!(is_pending_local_rebind_in(&dir, &owner_uid, &ks).unwrap());
+    mark_primary_in(&dir, &owner_uid, Some(false), &ks).unwrap();
+    assert!(!is_pending_local_rebind_in(&dir, &owner_uid, &ks).unwrap());
 
     let (dev_kp, dev_pub, dev_key_id) = kp_from_byte(0x21);
-    let req_id = "req_pair_0001";
+    let req_id = format!("req_pair_{t0}");
     let started = start_pairing_in(
-        &dir, "u_alice", req_id, "Gus iPhone", &scopes, Some("MacBook Pro"), &ks, t0,
+        &dir, &owner_uid, &req_id, "Gus iPhone", &scopes, Some("MacBook Pro"), &ks, t0,
     ).unwrap();
     let code = started["code"].as_str().unwrap().to_string();
     assert_eq!(code.len(), 6);
     assert!(code.chars().all(|c| c.is_ascii_digit()));
     let pake_a_bytes: [u8; 65] = URL_SAFE_NO_PAD.decode(started["pakeA"].as_str().unwrap()).unwrap().try_into().unwrap();
-    let (id_a, id_b, aad) = owner_auth_pake::build_pairing_context("u_alice", &state.root_key_id, req_id);
+    let (id_a, id_b, aad) = owner_auth_pake::build_pairing_context(&owner_uid, &state.root_key_id, &req_id);
 
     // Attempt 1: wrong code -> wrong_code with attemptsLeft: 2
     let wrong_code = if code == "000000" { "000001" } else { "000000" };
-    let w_wrong = owner_auth_pake::derive_spake2_password_scalar(wrong_code, req_id, "u_alice");
+    let w_wrong = owner_auth_pake::derive_spake2_password_scalar(wrong_code, &req_id, &owner_uid);
     let (p_b_wrong, kb_wrong) = owner_auth_pake::spake2_finish_b_for_test(
         &w_wrong, &pake_a_bytes, &id_a, &id_b, &aad, [0x11; 32],
     ).unwrap();
@@ -284,14 +286,14 @@ fn spake2_rfc9382_vectors_and_apple_2fa_pairing_lifecycle() {
         })).unwrap(),
     );
     let r1 = finish_pairing_in(
-        &dir, "u_alice", req_id, &dev_pub, "Gus iPhone",
+        &dir, &owner_uid, &req_id, &dev_pub, "Gus iPhone",
         &URL_SAFE_NO_PAD.encode(p_b_wrong), &bad_tag_b, None, &ks, t0 + 1_000,
     ).unwrap();
     assert_eq!(r1["status"], "wrong_code");
     assert_eq!(r1["attemptsLeft"], 2);
 
     // Attempt 2: tampered devicePubKey fails confirmB -> wrong_code with attemptsLeft: 1
-    let w_good = owner_auth_pake::derive_spake2_password_scalar(&code, req_id, "u_alice");
+    let w_good = owner_auth_pake::derive_spake2_password_scalar(&code, &req_id, &owner_uid);
     let (p_b_good, kb_good) = owner_auth_pake::spake2_finish_b_for_test(
         &w_good, &pake_a_bytes, &id_a, &id_b, &aad, [0x22; 32],
     ).unwrap();
@@ -303,7 +305,7 @@ fn spake2_rfc9382_vectors_and_apple_2fa_pairing_lifecycle() {
     );
     let (_, evil_pub, _) = kp_from_byte(0x99);
     let r2 = finish_pairing_in(
-        &dir, "u_alice", req_id, &evil_pub, "Gus iPhone",
+        &dir, &owner_uid, &req_id, &evil_pub, "Gus iPhone",
         &URL_SAFE_NO_PAD.encode(p_b_good), &tag_b_good, None, &ks, t0 + 2_000,
     ).unwrap();
     assert_eq!(r2["status"], "wrong_code");
@@ -311,17 +313,17 @@ fn spake2_rfc9382_vectors_and_apple_2fa_pairing_lifecycle() {
 
     // Attempt 3: valid code & matching devicePubKey -> approved + verifiable confirmA!
     let r3 = finish_pairing_in(
-        &dir, "u_alice", req_id, &dev_pub, "Gus iPhone",
+        &dir, &owner_uid, &req_id, &dev_pub, "Gus iPhone",
         &URL_SAFE_NO_PAD.encode(p_b_good), &tag_b_good, None, &ks, t0 + 3_000,
     ).unwrap();
     assert_eq!(r3["status"], "approved");
 
     // Own P1-1: MITM deviceLabel substitution between StartPairing (OS prompt) and FinishPairing is rejected!
-    let lbl_req = "req_lbl_spoof_1";
-    let lbl_s = start_pairing_in(&dir, "u_alice", lbl_req, "Work MacBook", &scopes, None, &ks, t0 + 3_500).unwrap();
+    let lbl_req = format!("req_lbl_spoof_{t0}");
+    let lbl_s = start_pairing_in(&dir, &owner_uid, &lbl_req, "Work MacBook", &scopes, None, &ks, t0 + 3_500).unwrap();
     let lbl_pa: [u8; 65] = URL_SAFE_NO_PAD.decode(lbl_s["pakeA"].as_str().unwrap()).unwrap().try_into().unwrap();
-    let lbl_w = owner_auth_pake::derive_spake2_password_scalar(lbl_s["code"].as_str().unwrap(), lbl_req, "u_alice");
-    let (lid1, lid2, laad1) = owner_auth_pake::build_pairing_context("u_alice", &state.root_key_id, lbl_req);
+    let lbl_w = owner_auth_pake::derive_spake2_password_scalar(lbl_s["code"].as_str().unwrap(), &lbl_req, &owner_uid);
+    let (lid1, lid2, laad1) = owner_auth_pake::build_pairing_context(&owner_uid, &state.root_key_id, &lbl_req);
     let (lbl_pb, lbl_kb) = owner_auth_pake::spake2_finish_b_for_test(
         &lbl_w, &lbl_pa, &lid1, &lid2, &laad1, [0x29; 32],
     ).unwrap();
@@ -332,7 +334,7 @@ fn spake2_rfc9382_vectors_and_apple_2fa_pairing_lifecycle() {
         })).unwrap(),
     );
     let lbl_res = finish_pairing_in(
-        &dir, "u_alice", lbl_req, &dev_pub, "Chrome on Linux",
+        &dir, &owner_uid, &lbl_req, &dev_pub, "Chrome on Linux",
         &URL_SAFE_NO_PAD.encode(lbl_pb), &spoofed_tag_b, None, &ks, t0 + 3_600,
     ).unwrap();
     assert_eq!(lbl_res["status"], "wrong_code");
@@ -347,81 +349,82 @@ fn spake2_rfc9382_vectors_and_apple_2fa_pairing_lifecycle() {
     assert_eq!(r3["confirmA"].as_str(), Some(expected_confirm_a.as_str()));
 
     // Lockout after 3 wrong attempts + off-curve rejection
-    let lock_req = "req_lock_1";
-    let lock_s = start_pairing_in(&dir, "u_alice", lock_req, "iPad", &scopes, None, &ks, t0 + 4_000).unwrap();
+    let lock_req = format!("req_lock_{t0}");
+    let lock_s = start_pairing_in(&dir, &owner_uid, &lock_req, "iPad", &scopes, None, &ks, t0 + 4_000).unwrap();
     let lock_pa: [u8; 65] = URL_SAFE_NO_PAD.decode(lock_s["pakeA"].as_str().unwrap()).unwrap().try_into().unwrap();
     let mut off_curve = [0u8; 65];
     off_curve[0] = 0x04;
     off_curve[64] = 1;
     assert!(finish_pairing_in(
-        &dir, "u_alice", lock_req, &dev_pub, "iPad",
+        &dir, &owner_uid, &lock_req, &dev_pub, "iPad",
         &URL_SAFE_NO_PAD.encode(off_curve), &tag_b_good, None, &ks, t0 + 4_500,
     ).is_err());
-    let (lid_a, lid_b, laad) = owner_auth_pake::build_pairing_context("u_alice", &state.root_key_id, lock_req);
+    let (lid_a, lid_b, laad) = owner_auth_pake::build_pairing_context(&owner_uid, &state.root_key_id, &lock_req);
     let (lpb, _) = owner_auth_pake::spake2_finish_b_for_test(
         &w_wrong, &lock_pa, &lid_a, &lid_b, &laad, [0x33; 32],
     ).unwrap();
     let _ = finish_pairing_in(
-        &dir, "u_alice", lock_req, &dev_pub, "iPad",
+        &dir, &owner_uid, &lock_req, &dev_pub, "iPad",
         &URL_SAFE_NO_PAD.encode(lpb), &bad_tag_b, None, &ks, t0 + 4_600,
     ).unwrap();
     let locked = finish_pairing_in(
-        &dir, "u_alice", lock_req, &dev_pub, "iPad",
+        &dir, &owner_uid, &lock_req, &dev_pub, "iPad",
         &URL_SAFE_NO_PAD.encode(lpb), &bad_tag_b, None, &ks, t0 + 4_700,
     ).unwrap();
     assert_eq!(locked["status"], "too_many_attempts");
     assert!(finish_pairing_in(
-        &dir, "u_alice", lock_req, &dev_pub, "iPad",
+        &dir, &owner_uid, &lock_req, &dev_pub, "iPad",
         &URL_SAFE_NO_PAD.encode(lpb), &bad_tag_b, None, &ks, t0 + 4_800,
     ).is_err());
 
     // bot:message scope pairing + silent renew + 7d CRL on revoke
     let (_, vps_pub, vps_key_id) = kp_from_byte(0x55);
     let bot_scopes = DeviceAllowedScopes::List(vec!["bot:message".into()]);
-    let vps_s = start_pairing_in(&dir, "u_alice", "req_vps_1", "VPS Worker", &bot_scopes, None, &ks, t0 + 5_000).unwrap();
+    let vps_req = format!("req_vps_{t0}");
+    let vps_s = start_pairing_in(&dir, &owner_uid, &vps_req, "VPS Worker", &bot_scopes, None, &ks, t0 + 5_000).unwrap();
     let vps_pa: [u8; 65] = URL_SAFE_NO_PAD.decode(vps_s["pakeA"].as_str().unwrap()).unwrap().try_into().unwrap();
-    let vps_w = owner_auth_pake::derive_spake2_password_scalar(vps_s["code"].as_str().unwrap(), "req_vps_1", "u_alice");
-    let (vid_a, vid_b, vaad) = owner_auth_pake::build_pairing_context("u_alice", &state.root_key_id, "req_vps_1");
+    let vps_w = owner_auth_pake::derive_spake2_password_scalar(vps_s["code"].as_str().unwrap(), &vps_req, &owner_uid);
+    let (vid_a, vid_b, vaad) = owner_auth_pake::build_pairing_context(&owner_uid, &state.root_key_id, &vps_req);
     let (vps_pb, vps_kb) = owner_auth_pake::spake2_finish_b_for_test(
         &vps_w, &vps_pa, &vid_a, &vid_b, &vaad, [0x44; 32],
     ).unwrap();
     let vps_tag = owner_auth_pake::compute_confirm_tag_b64url(
         &vps_kb.kc_b,
         &signing_input(owner_auth_pake::OWNER_PAIR_CONFIRM_B_DOMAIN, &serde_json::json!({
-            "requestId": "req_vps_1", "devicePubKey": vps_pub, "deviceLabel": "VPS Worker",
+            "requestId": vps_req, "devicePubKey": vps_pub, "deviceLabel": "VPS Worker",
         })).unwrap(),
     );
     let vps_res = finish_pairing_in(
-        &dir, "u_alice", "req_vps_1", &vps_pub, "VPS Worker",
+        &dir, &owner_uid, &vps_req, &vps_pub, "VPS Worker",
         &URL_SAFE_NO_PAD.encode(vps_pb), &vps_tag, None, &ks, t0 + 5_100,
     ).unwrap();
     let vps_cert: OwnerDeviceCert = serde_json::from_value(vps_res["cert"].clone()).unwrap();
     assert_eq!(vps_cert.allowed_scopes, bot_scopes);
-    assert_eq!(lookup_device_label_in(&dir, "u_alice", &vps_key_id, &ks).unwrap().as_deref(), Some("VPS Worker"));
-    assert!(lookup_device_label_in(&dir, "u_alice", "🚀🔥invalid-key-id", &ks).is_err());
+    assert_eq!(lookup_device_label_in(&dir, &owner_uid, &vps_key_id, &ks).unwrap().as_deref(), Some("VPS Worker"));
+    assert!(lookup_device_label_in(&dir, &owner_uid, "🚀🔥invalid-key-id", &ks).is_err());
 
     let t_renew = t0 + 13_000 + 8 * 86_400_000;
-    let r_nonce = "renew_nonce_persist_0001";
+    let r_nonce = format!("renew_nonce_persist_{t_renew}");
     let pop_in = signing_input(OWNER_AUTH_RENEW_DOMAIN, &serde_json::json!({
-        "v": 1, "ownerUserId": "u_alice", "deviceKeyId": dev_key_id, "iat": t_renew, "nonce": r_nonce,
+        "v": 1, "ownerUserId": owner_uid, "deviceKeyId": dev_key_id, "iat": t_renew, "nonce": r_nonce,
     })).unwrap();
     let pop_sig = URL_SAFE_NO_PAD.encode(dev_kp.sign(pop_in.as_bytes()).as_ref());
-    let (renewed, _) = renew_device_in(&dir, "u_alice", &cert, &pop_sig, t_renew, r_nonce, &ks, t_renew).unwrap();
+    let (renewed, _) = renew_device_in(&dir, &owner_uid, &cert, &pop_sig, t_renew, &r_nonce, &ks, t_renew).unwrap();
     assert!(renewed.expires_at > cert.expires_at);
     clear_identity_cache_for_account_switch();
     assert!(
-        renew_device_in(&dir, "u_alice", &cert, &pop_sig, t_renew, r_nonce, &ks, t_renew)
+        renew_device_in(&dir, &owner_uid, &cert, &pop_sig, t_renew, &r_nonce, &ks, t_renew)
             .unwrap_err()
             .starts_with("[renew_failed]"),
     );
 
-    let (crl, devs, rev) = revoke_device_in(&dir, "u_alice", &dev_key_id, &ks, t_renew + 1000).unwrap();
+    let (crl, devs, rev) = revoke_device_in(&dir, &owner_uid, &dev_key_id, &ks, t_renew + 1000).unwrap();
     assert_eq!(rev, 1);
     assert_eq!(devs.len(), 1);
     assert_eq!(crl.expires_at, t_renew + 1000 + OWNER_REVOCATION_LIST_TTL_MS);
 
     clear_identity_cache_for_account_switch();
-    let reloaded = get_state_in(&dir, "u_alice", None, &ks, t_renew + 2000).unwrap();
+    let reloaded = get_state_in(&dir, &owner_uid, None, &ks, t_renew + 2000).unwrap();
     assert!(reloaded.is_primary);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -285,6 +285,7 @@ async function probeOwnerInventory(
       return enabled
     })
     .catch((err) => {
+      if (err && typeof err === "object" && (err as { name?: unknown }).name === "AbortError") throw err
       if (failClosedOnError) {
         throw new OwnerEgressDeniedError(
           "OWNER_PROTECTION_CHECK_FAILED",

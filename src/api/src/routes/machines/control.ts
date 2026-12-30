@@ -28,6 +28,7 @@ import { getDb, getPrimaryDb } from "../../services/db"
 import { generateApiId } from "../../services/member-dto"
 import { checkRateLimit } from "../../services/rate-limit"
 import type { AppEnv } from "../../types"
+import { parseOptionalJsonBody } from "../route-helpers"
 import { buildMachinePairPayload } from "./core"
 
 type OwnedMachine = NonNullable<
@@ -176,12 +177,9 @@ export const machineControlRoutes = new Hono<AppEnv>()
       )
     }
     let ownerAuth: OwnerAuthEnvelope | undefined
-    const rawBodyText = await c.req.text().catch(() => "")
-    if (rawBodyText.trim().length > 0) {
-      let rawBody: unknown
-      try { rawBody = JSON.parse(rawBodyText) } catch {
-        return c.json({ error: "invalid json" }, 400)
-      }
+    const [rawBody, bodyErr] = await parseOptionalJsonBody<unknown>(c.req.raw, "invalid json")
+    if (bodyErr) return bodyErr
+    if (rawBody !== undefined) {
       const rawAuth = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
         ? (rawBody as Record<string, unknown>).ownerAuth
         : undefined
@@ -232,12 +230,9 @@ export const machineControlRoutes = new Hono<AppEnv>()
       }
 
       let ownerAuth: OwnerAuthEnvelope | undefined
-      const rawBodyText = await c.req.text().catch(() => "")
-      if (rawBodyText.trim().length > 0) {
-        let rawBody: unknown
-        try { rawBody = JSON.parse(rawBodyText) } catch {
-          return c.json({ error: "invalid json" }, 400)
-        }
+      const [rawBody, bodyErr] = await parseOptionalJsonBody<unknown>(c.req.raw, "invalid json")
+      if (bodyErr) return bodyErr
+      if (rawBody !== undefined) {
         const rawAuth = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
           ? (rawBody as Record<string, unknown>).ownerAuth
           : undefined

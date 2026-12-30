@@ -7,6 +7,17 @@ import { community_machines_action_reconnect } from "#paraglide/messages/communi
 import { community_machines_actions_label } from "#paraglide/messages/community_machines_actions_label"
 import { community_machines_menu_disconnect } from "#paraglide/messages/community_machines_menu_disconnect"
 import { community_machines_menu_install_update } from "#paraglide/messages/community_machines_menu_install_update"
+import { community_machines_protection_badge_not } from "#paraglide/messages/community_machines_protection_badge_not"
+import {
+  community_machines_protection_badge_ok_aria,
+} from "#paraglide/messages/community_machines_protection_badge_ok_aria"
+import { community_machines_protection_tip_ok } from "#paraglide/messages/community_machines_protection_tip_ok"
+import {
+  community_machines_protection_tip_unpinned,
+} from "#paraglide/messages/community_machines_protection_tip_unpinned"
+import {
+  community_machines_protection_tip_update,
+} from "#paraglide/messages/community_machines_protection_tip_update"
 import { community_machines_accounts_dialog_title } from "#paraglide/messages/community_machines_accounts_dialog_title"
 import { community_machines_action_restart } from "#paraglide/messages/community_machines_action_restart"
 import { community_machines_runtime_error_detail } from "#paraglide/messages/community_machines_runtime_error_detail"
@@ -16,7 +27,6 @@ import { community_machines_state_reconnecting } from "#paraglide/messages/commu
 import { community_machines_state_restarting } from "#paraglide/messages/community_machines_state_restarting"
 import { errors_updating } from "#paraglide/messages/errors_updating"
 import { PresenceStatus } from "../presence-status"
-import * as m from "#paraglide/messages"
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react"
 import { ArrowUp, Check, Copy, Monitor, MoreVertical, Shield, ShieldAlert } from "@/components/icons/lucide"
 import { isPresenceOnline, resolveMachineAccountPoolId } from "@alook/shared"
@@ -93,10 +103,10 @@ interface MachineCardProps {
 function ProtectionBadge({ status }: { status: "protected" | "upgrade_needed" | "unpinned" }) {
   const isProtected = status === "protected"
   const tooltip = isProtected
-    ? m.community_machines_protection_tip_ok()
+    ? community_machines_protection_tip_ok()
     : status === "unpinned"
-      ? m.community_machines_protection_tip_unpinned()
-      : m.community_machines_protection_tip_update()
+      ? community_machines_protection_tip_unpinned()
+      : community_machines_protection_tip_update()
 
   return (
     <Tooltip>
@@ -105,7 +115,7 @@ function ProtectionBadge({ status }: { status: "protected" | "upgrade_needed" | 
           isProtected ? (
             <button
               type="button"
-              aria-label={m.community_machines_protection_badge_ok_aria()}
+              aria-label={community_machines_protection_badge_ok_aria()}
               className={cn(
                 "relative inline-flex size-5 shrink-0 items-center justify-center rounded-full",
                 "bg-status-online/12 text-approval-pass transition-colors hover:bg-status-online/20",
@@ -130,7 +140,7 @@ function ProtectionBadge({ status }: { status: "protected" | "upgrade_needed" | 
         ) : (
           <>
             <ShieldAlert aria-hidden="true" />
-            <span>{m.community_machines_protection_badge_not()}</span>
+            <span>{community_machines_protection_badge_not()}</span>
           </>
         )}
       </TooltipTrigger>

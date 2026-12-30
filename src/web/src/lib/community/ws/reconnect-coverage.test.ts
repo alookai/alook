@@ -203,6 +203,7 @@ const EXEMPT_COMMUNITY_KEY_FACTORIES: ReadonlySet<CommunityKeyFactoryName> = new
   "billing",
   "bugReport",
   "memes",
+  "ownerSecurityInventory",
   "runtimeLatestVersions",
 ])
 

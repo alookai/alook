@@ -459,9 +459,13 @@ const communityProfileUpdateSchema = CommunityResourceProfileSchema.pick({
   serverId: string.optional(),
 })
 
+const CommunityMachineWsSummarySchema = z.strictObject(
+  CommunityMachineSummarySchema.omit({ ownerSecurity: true }).shape,
+)
+
 const communityMachineCreatedSchema = z.strictObject({
   type: z.literal("community:machine.created"),
-  machine: CommunityMachineSummarySchema,
+  machine: CommunityMachineWsSummarySchema,
   tokenId: string,
 })
 
@@ -474,7 +478,7 @@ const communityMachineStatusSchema = z.strictObject({
 
 const communityMachineUpdatedSchema = z.strictObject({
   type: z.literal("community:machine.updated"),
-  machine: CommunityMachineSummarySchema,
+  machine: CommunityMachineWsSummarySchema,
 })
 
 const communityMachineRemovedSchema = z.strictObject({

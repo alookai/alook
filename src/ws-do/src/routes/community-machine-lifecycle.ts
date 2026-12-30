@@ -1,5 +1,5 @@
 import { isValidLocalMachineId, MachineUpdateRuntimeCommandSchema } from "@alook/shared"
-import { OwnerAuthEnvelopeSchema } from "@alook/shared/owner-auth"
+import { OwnerAuthEnvelopeSchema, OwnerRevocationListHostCommandSchema } from "@alook/shared/owner-auth"
 import { relayTunnelToMachine } from "../ws-durable/machine-control"
 import {
   dispatchMachineCommandRoute,
@@ -69,6 +69,26 @@ export async function handleMachineRuntimeUpdate(context: RouterContext): Promis
       const parsed = MachineUpdateRuntimeCommandSchema.safeParse(
         raw && typeof raw === "object" && !Array.isArray(raw)
           ? { type: "machine:update_runtime", ...(raw as Record<string, unknown>) }
+          : null,
+      )
+      return parsed.success ? (parsed.data as unknown as Record<string, unknown>) : null
+    },
+  })
+}
+
+export async function handleMachineOwnerRevocationList(context: RouterContext): Promise<Response | null> {
+  return dispatchMachineCommandRoute(context, {
+    pattern: /^\/community-machine\/by-id\/([^/]+)\/forward-owner-revocation-list$/,
+    destination: "/owner-revocation-list",
+    gated: true,
+    invalidJsonError: "invalid json",
+    invalidPayloadError: "invalid owner revocation list payload",
+    resolveErrorLog: "failed to resolve machine doNames for owner revocation list",
+    forwardError: "failed to forward owner revocation list",
+    parseFrame: (raw) => {
+      const parsed = OwnerRevocationListHostCommandSchema.safeParse(
+        raw && typeof raw === "object" && !Array.isArray(raw)
+          ? { type: "owner:revocation_list", ...(raw as Record<string, unknown>) }
           : null,
       )
       return parsed.success ? (parsed.data as unknown as Record<string, unknown>) : null

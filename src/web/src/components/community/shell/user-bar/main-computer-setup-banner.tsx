@@ -7,7 +7,7 @@ import { ShieldAlert } from "@/components/icons/lucide"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useMachines } from "@/hooks/community/use-machines"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
-import { apiFetch } from "@/lib/api/client"
+import { webInternalTransport } from "@/lib/alook-sdk"
 import { privacyHref } from "@/lib/community/navigation/community-route"
 import { setAccountProtectionEnabled } from "@/lib/owner-auth/egress-stub"
 import { communityKeys } from "@/lib/query-keys"
@@ -15,8 +15,6 @@ import { cn } from "@/lib/utils"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { useCommunityPreviewNavigation } from "../community-preview-navigation"
-
-const OWNER_SECURITY_INVENTORY_URL = "/api/community/owner-security/inventory"
 
 type OwnerSecurityStatusResponse = {
   inventory?: { rootKeyId?: string | null } | null
@@ -73,7 +71,7 @@ export function MainComputerSetupBanner() {
   const query = useQuery({
     queryKey: [...communityKeys.ownerSecurityInventory(), "server", viewerId?.trim() || ""],
     queryFn: async () => {
-      const res = await apiFetch<OwnerSecurityStatusResponse>(OWNER_SECURITY_INVENTORY_URL)
+      const res = await webInternalTransport.getOwnerSecurityInventory<OwnerSecurityStatusResponse>()
       setAccountProtectionEnabled(viewerId, Boolean(res?.inventory?.rootKeyId))
       return res
     },

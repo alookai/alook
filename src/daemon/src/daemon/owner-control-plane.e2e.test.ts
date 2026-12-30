@@ -154,7 +154,7 @@ describe("Owner-Signed Control Plane E2E V2 (Single Ingress + Bot/IM/Revocation/
       type: "pii:manage", botId: BOT_ID, requestId: "req_pii_bad", operation: piiOp,
     });
     expect(sentFrames).toContainEqual(expect.objectContaining({
-      type: "pii_result", requestId: "req_pii_bad", result: { status: "error", code: "OWNER_SIG_REQUIRED" },
+      type: "pii_result", requestId: "req_pii_bad", result: { status: "error", code: "PII_INVALID_REQUEST" },
     }));
     await pushCommand({
       type: "pii:manage", botId: BOT_ID, requestId: "req_pii_ok", operation: piiOp,

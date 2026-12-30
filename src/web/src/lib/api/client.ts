@@ -242,7 +242,14 @@ const webTransport = createAlookTransport({
           const probeProtection = () =>
             webTransport.request<{ inventory?: { rootKeyId?: string | null } }>(
               "/api/community/owner-security/inventory",
-              { ...(options.authenticationAccount ? { authenticationAccount: options.authenticationAccount } : {}) },
+              {
+                ...(options.authenticationAccount
+                  ? { authenticationAccount: options.authenticationAccount }
+                  : {}),
+                ...(options.signal ? { signal: options.signal } : {}),
+                ...(options.onUnauthorized ? { onUnauthorized: options.onUnauthorized } : {}),
+                ...(options.assertActive ? { assertActive: options.assertActive } : {}),
+              },
             )
           const signed = await signer.prepareSignedHttpRequest(path, current, qualify, probeProtection)
           if (signed) {

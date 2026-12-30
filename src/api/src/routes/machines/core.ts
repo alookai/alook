@@ -33,7 +33,13 @@ import {
 } from "../../services/media-cleanup"
 import { checkRateLimit } from "../../services/rate-limit"
 import type { ApiEnv, AppEnv } from "../../types"
-import { makeFanoutDeps, rateLimitExceededResponse, runBoundedTasks, tryGetExecutionCtx } from "../route-helpers"
+import {
+  makeFanoutDeps,
+  parseOptionalJsonBody,
+  rateLimitExceededResponse,
+  runBoundedTasks,
+  tryGetExecutionCtx,
+} from "../route-helpers"
 
 export function buildMachinePairPayload(
   token: { tokenId: string; expiresAt: string },
@@ -147,14 +153,9 @@ export const machineCoreRoutes = new Hono<AppEnv>()
     let cascade = false
     let ownerAuth: OwnerAuthEnvelope | undefined
     let teardownAuthByBotId: Record<string, OwnerAuthEnvelope> | undefined
-    const rawDeleteText = await c.req.raw.clone().text().catch(() => "")
-    if (rawDeleteText.trim().length > 0) {
-      let rawJson: unknown
-      try {
-        rawJson = JSON.parse(rawDeleteText)
-      } catch {
-        return c.json({ error: "invalid JSON body" }, 400)
-      }
+    const [rawJson, bodyErr] = await parseOptionalJsonBody<unknown>(c.req.raw, "invalid JSON body")
+    if (bodyErr) return bodyErr
+    if (rawJson !== undefined) {
       const parsedBody = DeleteMachineBodySchema.safeParse(rawJson)
       if (!parsedBody.success) {
         return c.json({ error: "invalid machine delete payload" }, 400)

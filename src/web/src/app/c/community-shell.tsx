@@ -149,7 +149,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   const hasCanonicalSelf = canonicalSelf.success && canonicalSelf.data.id === viewerId
   const desktopHostEnabled = isDesktop()
   const [desktopBootBlocking, setDesktopBootBlocking] = useState(desktopHostEnabled)
-  const ownerAuthHostGate = useOwnerAuthHostGate(viewerId, desktopHostEnabled)
+  const ownerAuthHostGate = useOwnerAuthHostGate(viewerId, desktopHostEnabled, onlineAccount)
   const runtimeBootBlocking = desktopHostEnabled && desktopBootBlocking
   const [stallRetry, setStallRetry] = useState(0)
   const bootMeasuredViewerRef = useRef<string | null>(null)

@@ -92,7 +92,9 @@ describe("Owner Control Plane Multi-Endpoint + 4-Quadrant Rolling Upgrade V2", (
     const remoteDir = tmp.mkDir();
     const desktopStore = new OwnerTrustStore({ daemonDir: desktopDir, machineId: "cm_desktop" });
     desktopBridge = await startLocalBridgeServer({
-      socketPath: path.join(desktopDir, "local-bridge.sock"),
+      socketPath: process.platform === "win32"
+        ? `\\\\.\\pipe\\alook-owner-ep1-${process.pid}-${Date.now()}`
+        : path.join(desktopDir, "local-bridge.sock"),
       daemonDataDir: desktopDir,
       installSource: "npm",
       localServices: {
@@ -216,7 +218,9 @@ describe("Owner Control Plane Multi-Endpoint + 4-Quadrant Rolling Upgrade V2", (
     expect(routerUnpinned.buildReady().capabilities).not.toContain(OWNER_SIG_ENFORCED_CAPABILITY);
 
     desktopBridge = await startLocalBridgeServer({
-      socketPath: path.join(rootDir, "bridge.sock"),
+      socketPath: process.platform === "win32"
+        ? `\\\\.\\pipe\\alook-owner-ep2-${process.pid}-${Date.now()}`
+        : path.join(rootDir, "bridge.sock"),
       daemonDataDir: rootDir,
       installSource: "npm",
       localServices: {

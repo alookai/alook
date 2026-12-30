@@ -642,12 +642,13 @@ export async function handleReadyFrame(
       const liveBoundBots = boundBots !== undefined
         ? filterBotsAtLifecycleSeq(context, boundBots, botsLifecycleSeq)
         : undefined
+      const { ownerSecurity: _wsOmittedOwnerSecurity, ...wsSummary } = summary
       const published = await publishMachinePresence(
         context,
         identity.userId,
         {
           type: WS_EVENTS.MACHINE_UPDATED,
-          machine: summary,
+          machine: wsSummary,
         },
         becameOnline,
         liveBoundBots,
@@ -727,9 +728,9 @@ export async function fanOutMachineUpdated(
   const db = createDb(context.env.DB)
   const row = await queries.communityMachine.getMachineByIdForUser(db, userId, machineId)
   if (!row) return
-  const summary = await summaryWithOverlay(context, row)
+  const { ownerSecurity: _wsOmittedOwnerSecurity, ...wsSummary } = await summaryWithOverlay(context, row)
   await publishMachinePresence(context, userId, {
     type: WS_EVENTS.MACHINE_UPDATED,
-    machine: summary,
+    machine: wsSummary,
   })
 }
