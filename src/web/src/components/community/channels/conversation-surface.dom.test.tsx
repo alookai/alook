@@ -334,7 +334,11 @@ describe("ConversationSurface", () => {
       flushAnalyticsEvents()
       expect(sendBeacon).toHaveBeenCalledTimes(1)
       const payload = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
-      expect(payload.events).toEqual([expect.objectContaining({ kind: "operation", name: "thread.open", surface: "open", outcome: "ok" })])
+      expect(payload.events.map((e) => [e.kind, e.name, e.surface, e.outcome])).toEqual([
+        ["operation", "thread.open", "open", "ok"],
+        ["operation", "ui.span.render", "thread.open", "ok"],
+        ["operation", "ui.span.paint_gpu", "thread.open", "ok"],
+      ])
       expect(finishAnalyticsTimer("nav", { matchId: "th_child" })).toBe(false)
       view.unmount()
 
@@ -378,7 +382,11 @@ describe("ConversationSurface", () => {
       flushAnalyticsEvents()
       expect(sendBeacon).toHaveBeenCalledTimes(1)
       const samePayload = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
-      expect(samePayload.events).toEqual([expect.objectContaining({ kind: "operation", name: "inbox.jump", surface: "inbox", outcome: "ok" })])
+      expect(samePayload.events.map((e) => [e.kind, e.name, e.surface, e.outcome])).toEqual([
+        ["operation", "inbox.jump", "inbox", "ok"],
+        ["operation", "ui.span.render", "inbox.jump", "ok"],
+        ["operation", "ui.span.paint_gpu", "inbox.jump", "ok"],
+      ])
       expect(finishAnalyticsTimer("nav", { matchId: "ch_same" })).toBe(false)
       sameView.unmount()
     } finally {

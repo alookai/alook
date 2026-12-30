@@ -5,6 +5,7 @@ import { createStaticDesktopChromeAdapter } from "@/lib/desktop-chrome/tauri-chr
 import { THEME_PORTAL_HOST_ATTR } from "@/lib/theme/pack-contract"
 import { createThemeScope, ThemeScopeProvider } from "@/lib/theme/theme-scope"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { cancelAnalyticsTimer, peekAnalyticsTimerToken } from "@/lib/analytics-foundation"
 import { DesktopTabsHost } from "./desktop-tabs-host"
 import { DesktopTabBar } from "./desktop-tab-bar"
 import type { DesktopTabViewItem } from "./desktop-tab-item"
@@ -453,5 +454,21 @@ describe("DesktopTabBar", () => {
     expect(collapsedBtn.querySelector('[data-slot="desktop-pane-toggle-indicator"]')).not.toBeNull()
     fireEvent.click(collapsedBtn)
     expect(toggle).toHaveBeenCalledTimes(2)
+  })
+
+  it("starts a pointerdown channel.switch timer on inactive desktop tab press only", () => {
+    cancelAnalyticsTimer("nav")
+    const { props } = tabBarDefaults("native-frame-strip")
+    const view = render(<DesktopTabBar {...props} tabs={SAMPLE_TABS} inlinePreview />)
+    const activeTab = view.getByTestId("desktop-tab-t2")
+    const activeTrigger = activeTab.querySelector('[data-slot="desktop-tab-trigger"]')!
+    fireEvent.pointerDown(activeTrigger, { button: 0, pointerType: "mouse" })
+    expect(peekAnalyticsTimerToken("nav")).toBe(0)
+
+    const inactiveTab = view.getByTestId("desktop-tab-t1")
+    const inactiveTrigger = inactiveTab.querySelector('[data-slot="desktop-tab-trigger"]')!
+    fireEvent.pointerDown(inactiveTrigger, { button: 0, pointerType: "mouse" })
+    expect(peekAnalyticsTimerToken("nav")).toBeGreaterThan(0)
+    cancelAnalyticsTimer("nav")
   })
 })

@@ -902,7 +902,8 @@ describe("OpenArtifactSheet", () => {
       .map((e) => e.name)
     expect(firstPerfNames).toContain("page.open")
     expect(firstPerfNames).toContain("ui.span.fetch")
-    expect(firstPerfNames).toContain("ui.span.ui_paint")
+    expect(firstPerfNames).toContain("ui.span.render")
+    expect(firstPerfNames).toContain("ui.span.paint_gpu")
     for (const evt of firstEvents) {
       expect(parseAnalyticsEvent(evt)).not.toBeNull()
     }
@@ -918,7 +919,7 @@ describe("OpenArtifactSheet", () => {
     flushAnalyticsEvents()
     const secondEvents = await readBeaconEvents(sendBeacon)
     expect(secondEvents.map((e) => e.name)).toEqual(
-      expect.arrayContaining(["page.open", "ui.span.fetch", "ui.span.ui_paint"]),
+      expect.arrayContaining(["page.open", "ui.span.fetch", "ui.span.render", "ui.span.paint_gpu"]),
     )
     view.unmount()
     resetAnalyticsFoundationForTests()

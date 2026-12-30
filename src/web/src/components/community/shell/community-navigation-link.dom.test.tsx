@@ -2,6 +2,7 @@ import { createStore } from "@tanstack/react-store"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, setupUser } from "@/test/react-dom-harness"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
+import { cancelAnalyticsTimer, peekAnalyticsTimerToken } from "@/lib/analytics-foundation"
 import { CommunityNavigationLink } from "./community-navigation-link"
 
 const owner = vi.hoisted(() => ({ registry: null as CommunityDbRegistry | null, warm: vi.fn() }))
@@ -148,4 +149,30 @@ it("intercepts Cmd/Ctrl+Click (+ Shift) and middle-click in desktop tab mode", (
   fireEvent(anchor, new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }))
   expect(openInTab).toHaveBeenLastCalledWith("/c/channels/s1/c1", { activate: false })
   expect(openInTab).toHaveBeenCalledTimes(3)
+})
+
+it("starts thread.open pointerdown timers for DM and server thread links", () => {
+  cancelAnalyticsTimer("nav")
+  const channels = new Map<string, { type: string }>([
+    ["dm_th", { type: "thread" }],
+    ["srv_th", { type: "thread" }],
+  ])
+  owner.registry = {
+    queryClient: {},
+    collections: { channels },
+    runtime: { lifecycle: createStore({ active: true, generation: 0 }) },
+  } as unknown as CommunityDbRegistry
+  const view = render(
+    <>
+      <CommunityNavigationLink href="/c/me/dm_th" onActivate={vi.fn()}>DM Thread</CommunityNavigationLink>
+      <CommunityNavigationLink href="/c/channels/s1/srv_th" onActivate={vi.fn()}>Srv Thread</CommunityNavigationLink>
+    </>,
+  )
+  fireEvent.pointerDown(view.getByText("DM Thread"), { button: 0, pointerType: "mouse" })
+  expect(peekAnalyticsTimerToken("nav", "dm_th")).toBeGreaterThan(0)
+  cancelAnalyticsTimer("nav")
+
+  fireEvent.pointerDown(view.getByText("Srv Thread"), { button: 0, pointerType: "mouse" })
+  expect(peekAnalyticsTimerToken("nav", "srv_th")).toBeGreaterThan(0)
+  cancelAnalyticsTimer("nav")
 })

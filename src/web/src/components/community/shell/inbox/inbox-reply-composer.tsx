@@ -8,6 +8,8 @@ import type { CommunityChannelResource, MentionType } from "@alook/shared"
 import { ConversationActivityContext } from "@/contexts/view-activity"
 import { useScopedMentionRoster } from "@/components/community/messages/composer/use-scoped-mention-roster"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { peekAnalyticsTimerToken, startAnalyticsTimer } from "@/lib/analytics-foundation"
+import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import { isAbortError } from "@/lib/errors"
 import { runWithAutoReloadBlocker } from "@/lib/service-worker/auto-reload-guard"
 import type { MentionContext } from "@/lib/community/messages/mention-extension"
@@ -77,6 +79,8 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
     const deferEditorMount = useContext(InboxDeckStaggerContext)
     const [rosterActivated, setRosterActivated] = useState(!deferEditorMount)
     const [errorMessage, setErrorMessage] = useState<string | null>(null)
+    const [replyCommitSeq, setReplyCommitSeq] = useState(0)
+    useFinishAnalyticsTimerOnPaint("inbox.reply_optimistic", replyCommitSeq > 0, String(replyCommitSeq))
     const registry = useOptionalCommunityDbRegistry()
     const activateRoster = useCallback(() => {
       setRosterActivated(true)
@@ -112,8 +116,15 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
       (markdown: string, attachments?: SendAttachment[], mentionType?: MentionType) => {
         const replyToId = replyingTo?.id
         const nonce = generateReplyNonce()
+        if (!peekAnalyticsTimerToken("inbox.reply_optimistic")) {
+          startAnalyticsTimer("inbox.reply_optimistic", "inbox.reply_optimistic", {
+            surface: "inbox",
+            target: attachments && attachments.length > 0 ? "media" : "text",
+          })
+        }
         setErrorMessage(null)
         onCancelReply?.()
+        setReplyCommitSeq((n) => n + 1)
         const options: InboxChannelReplyOptions = {
           ...(replyToId ? { replyToId } : {}),
           ...(mentionType ? { mentionType } : {}),

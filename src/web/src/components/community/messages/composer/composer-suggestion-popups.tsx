@@ -8,6 +8,7 @@ import { usePortalContainer } from "@/lib/theme/theme-scope"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { Users } from "@/components/icons/lucide"
 import { anchoredPopoverStyle, useAnchoredPopover } from "@/hooks/use-anchored-popover"
+import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
   measureCommunityVirtualizerElement,
@@ -91,6 +92,7 @@ function SuggestionPopupShell<T>({
   const sentinelRef = useRef<HTMLDivElement>(null)
   const portalContainer = usePortalContainer()
   const geometry = useAnchoredPopover(getRect, visible)
+  useFinishAnalyticsTimerOnPaint("autocomplete.open", visible && Boolean(geometry), testId)
   const virtualized = items.length > SUGGESTION_VIRTUALIZE_THRESHOLD
   const itemCountRef = useLatestRef(items.length)
   const virtualizedRef = useLatestRef(virtualized)

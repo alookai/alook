@@ -2425,4 +2425,50 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       view.unmount()
     }
   })
+
+  it("flushes totalSize synchronously (defer=false) on width resize in following mode", () => {
+    const runWidthResize = (mode: "following" | "detached") => {
+      const scopeKey = `test:width-resize-sync-${mode}`
+      const items = makeMessageItems(`wr-${mode}`, 6)
+      for (const item of items) rowHeightByKey.set(item.key, 80)
+      scrollerSize = { width: 720, height: 640 }
+      const calls: Array<{ totalSize: number; defer: boolean }> = []
+      const control: ScrollBridgeControl = {
+        ...createMockScrollBridgeControl(),
+        getMode: () => mode,
+        notifyTotalSizeChanged: (payload) => {
+          calls.push({ totalSize: payload?.totalSize ?? 0, defer: Boolean(payload?.defer) })
+        },
+      }
+      const { view } = renderVirtualList({
+        items,
+        scopeKey,
+        deferWarmScrollAttach: false,
+        scrollBridgeControl: control,
+        scrollerStyle: overflowStyle(720, 640),
+      })
+      try {
+        const scroller = view.getByTestId("scroller")
+        const scrollerRo = findResizeObserver(scroller)
+        expect(scrollerRo).toBeDefined()
+        triggerResizeEntry(scrollerRo!, { target: scroller, contentRect: { width: 720, height: 640 } })
+        calls.length = 0
+
+        scrollerSize = { width: 390, height: 640 }
+        for (const item of items) rowHeightByKey.set(item.key, 150)
+        triggerResizeEntry(scrollerRo!, { target: scroller, contentRect: { width: 390, height: 640 } })
+        return calls
+      } finally {
+        view.unmount()
+      }
+    }
+
+    const followingResizeCalls = runWidthResize("following")
+    expect(followingResizeCalls.length).toBeGreaterThan(0)
+    expect(followingResizeCalls.every((c) => c.defer === false)).toBe(true)
+
+    const detachedResizeCalls = runWidthResize("detached")
+    expect(detachedResizeCalls.length).toBeGreaterThan(0)
+    expect(detachedResizeCalls.every((c) => c.defer === true)).toBe(true)
+  })
 })

@@ -38,6 +38,7 @@ const ERROR_OVERLAY_TEXTS = [
 type StabilityTrackers = {
   pageErrors: string[]
   serverErrors: string[]
+  clientErrors: string[]
   consoleErrors: string[]
   inflightVersionChecks: number
   navigating: boolean
@@ -47,6 +48,7 @@ function attachStabilityTrackers(page: Page): StabilityTrackers {
   const trackers: StabilityTrackers = {
     pageErrors: [],
     serverErrors: [],
+    clientErrors: [],
     consoleErrors: [],
     inflightVersionChecks: 0,
     navigating: false,
@@ -68,8 +70,11 @@ function attachStabilityTrackers(page: Page): StabilityTrackers {
     trackers.pageErrors.push(error.message)
   })
   page.on("response", (response) => {
-    if (response.status() >= 500) {
-      trackers.serverErrors.push(`${response.status()} ${response.request().method()} ${response.url()}`)
+    const status = response.status()
+    if (status >= 500) {
+      trackers.serverErrors.push(`${status} ${response.request().method()} ${response.url()}`)
+    } else if (status >= 400 && status < 500) {
+      trackers.clientErrors.push(`${status} ${response.request().method()} ${response.url()}`)
     }
   })
   page.on("console", (message) => {
@@ -289,6 +294,7 @@ test.describe("Mobile WebKit real touch core stability", () => {
     await expectNoErrorOverlays(anonPage)
     expect(publicTrackers.pageErrors).toEqual([])
     expect(publicTrackers.serverErrors).toEqual([])
+    expect(publicTrackers.clientErrors).toEqual([])
     await caseResources.closeContext(anonContext)
 
     const actors = await caseActors(["alice"])
@@ -344,6 +350,7 @@ test.describe("Mobile WebKit real touch core stability", () => {
 
     expect(authTrackers.pageErrors).toEqual([])
     expect(authTrackers.serverErrors).toEqual([])
+    expect(authTrackers.clientErrors).toEqual([])
   })
 
   test("built-in meme first-tap sends JSON builtinMemeSlug and touch long-press opens sticker context menus", async ({ caseActors }) => {
@@ -431,6 +438,7 @@ test.describe("Mobile WebKit real touch core stability", () => {
     await expectNoErrorOverlays(page)
     expect(trackers.pageErrors).toEqual([])
     expect(trackers.serverErrors).toEqual([])
+    expect(trackers.clientErrors).toEqual([])
     expect(trackers.consoleErrors).toEqual([])
   })
 
@@ -483,6 +491,7 @@ test.describe("Mobile WebKit real touch core stability", () => {
     await expectNoErrorOverlays(page)
     expect(trackers.pageErrors).toEqual([])
     expect(trackers.serverErrors).toEqual([])
+    expect(trackers.clientErrors).toEqual([])
     expect(trackers.consoleErrors).toEqual([])
   })
 
@@ -576,6 +585,7 @@ test.describe("Mobile WebKit real touch core stability", () => {
     await expectNoErrorOverlays(page)
     expect(trackers.pageErrors).toEqual([])
     expect(trackers.serverErrors).toEqual([])
+    expect(trackers.clientErrors).toEqual([])
     expect(trackers.consoleErrors).toEqual([])
   })
 
@@ -687,6 +697,7 @@ test.describe("Mobile WebKit real touch core stability", () => {
     await expectNoErrorOverlays(page)
     expect(trackers.pageErrors).toEqual([])
     expect(trackers.serverErrors).toEqual([])
+    expect(trackers.clientErrors).toEqual([])
     expect(trackers.consoleErrors).toEqual([])
   })
 
@@ -881,6 +892,7 @@ test.describe("Mobile WebKit real touch core stability", () => {
     await expectNoErrorOverlays(page)
     expect(trackers.pageErrors).toEqual([])
     expect(trackers.serverErrors).toEqual([])
+    expect(trackers.clientErrors).toEqual([])
     expect(trackers.consoleErrors).toEqual([])
   })
 })

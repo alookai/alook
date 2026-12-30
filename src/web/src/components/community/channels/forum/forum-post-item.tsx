@@ -13,6 +13,8 @@ import type { ForumThread } from "@/lib/community/models/message"
 import type { CommunityProfile } from "@/lib/community/models/people"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { tid } from "@/lib/community/testids"
+import { isPrimaryUnmodifiedPointerDown } from "@/lib/analytics-foundation"
+import { startThreadOpenTimer } from "@/lib/community/navigation/channel-switch-telemetry"
 import { cn } from "@/lib/utils"
 import { FORUM_ARCHIVE_TAG } from "@alook/shared"
 import { Avatar } from "../../community-avatar"
@@ -168,6 +170,9 @@ export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUs
       data-pinned={isPinned ? "true" : undefined}
       data-archived={isArchived ? "true" : undefined}
       data-testid={tid.forumThreadCard(p.id)}
+      onPointerDown={(event) => {
+        if (isPrimaryUnmodifiedPointerDown(event)) startThreadOpenTimer(p.id, { pointerDown: true })
+      }}
       onClick={() => onOpen(p.id)}
       onKeyDown={(event) => {
         if (!shouldActivateForumRow(event)) return

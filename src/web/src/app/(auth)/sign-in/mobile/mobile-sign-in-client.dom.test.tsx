@@ -45,6 +45,10 @@ import { SignInMobileCode } from "../sign-in-mobile-code"
 import MobileSignInClient from "./mobile-sign-in-client"
 
 const FAKE_TIMERS = ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] as const
+const nativeSetTimeout = globalThis.setTimeout.bind(globalThis)
+const nativePerformanceNow = typeof performance !== "undefined" && typeof performance.now === "function"
+  ? performance.now.bind(performance)
+  : () => Date.now()
 
 function jsonRes(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -53,17 +57,23 @@ function jsonRes(body: unknown, status = 200): Response {
   })
 }
 
-async function flushUntil<T>(read: () => T): Promise<T> {
-  for (let i = 0; i < 60; i += 1) {
+async function flushUntil<T>(read: () => T, timeoutMs = 3_000): Promise<T> {
+  const deadline = nativePerformanceNow() + timeoutMs
+  let attempt = 0
+  while (nativePerformanceNow() < deadline) {
     try {
       const value = read()
       if (value) return value
     } catch {
       // Allow WebCrypto threadpool & React microtasks to settle without advancing fake timers.
     }
+    attempt += 1
     await act(async () => {
       await new Promise<void>((resolve) => {
-        setImmediate(resolve)
+        // Yield real wall-clock slices after initial microtasks so libuv WebCrypto digests
+        // and React.lazy imports never starve under CI threadpool contention.
+        if (attempt <= 4) setImmediate(resolve)
+        else nativeSetTimeout(resolve, 4)
       })
     })
   }
@@ -151,11 +161,13 @@ describe("MobileSignInClient (/sign-in/mobile)", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_500)
     })
+    await flushUntil(() => fetchMock.mock.calls.length >= 2)
     expect(screen.getByText("Approve on desktop")).toBeTruthy()
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_500)
     })
+    await flushUntil(() => fetchMock.mock.calls.length >= 3)
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 
@@ -249,6 +261,7 @@ describe("MobileSignInClient (/sign-in/mobile)", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1_500)
       })
+      await flushUntil(() => fetchMock.mock.calls.length >= 3)
       expect(fetchMock).toHaveBeenCalledTimes(3)
 
       view.unmount()

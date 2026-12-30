@@ -297,6 +297,10 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     setContextSheetId(null)
     if (seq != null) {
       const loaded = messages.find((message) => message.seq === seq)
+      startAnalyticsTimer("anchor.jump", "anchor.jump", {
+        surface: "dm",
+        target: loaded ? "in_window" : "context_sheet",
+      })
       if (loaded) {
         setContextSheetSeq(null)
         setScrollTargetId(loaded.id)

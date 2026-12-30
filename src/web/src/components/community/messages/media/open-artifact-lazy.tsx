@@ -6,7 +6,7 @@ import {
 } from "@/components/community/pages/alook-doc-sheet-lazy"
 import { isAlookSlidesSheetSurfaceLoaded } from "@/components/community/pages/alook-slides-sheet-lazy"
 import { isAlookDashboardSheetSurfaceLoaded } from "@/components/community/pages/alook-dashboard-sheet-lazy"
-import { startAnalyticsTimer } from "@/lib/analytics-foundation"
+import { startAnalyticsTimer, startPointerDownAnalyticsTimer } from "@/lib/analytics-foundation"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 
 const openArtifactSheetLazy = createPreloadableLazy(
@@ -19,7 +19,7 @@ const openArtifactSheetLazy = createPreloadableLazy(
 export const LazyOpenArtifactSheet = openArtifactSheetLazy.Component
 export const preloadOpenArtifactSheet = openArtifactSheetLazy.preload
 
-export function startPageOpenTimer(page: { id: string; type: string }): void {
+function buildPageOpenMeta(page: { id: string; type: string }) {
   const surfaceLoaded = page.type === "docs"
     ? isAlookDocSheetSurfaceLoaded()
     : page.type === "slides"
@@ -27,9 +27,20 @@ export function startPageOpenTimer(page: { id: string; type: string }): void {
       : page.type === "dashboard"
         ? isAlookDashboardSheetSurfaceLoaded()
         : true
-  startAnalyticsTimer("page.open", "page.open", {
+  return {
     surface: page.type,
     target: openArtifactSheetLazy.isLoaded() && surfaceLoaded ? "warm" : "cold",
     matchId: page.id,
+  }
+}
+
+export function startPageOpenPointerDownTimer(page: { id: string; type: string }): number {
+  return startPointerDownAnalyticsTimer("page.open", "page.open", buildPageOpenMeta(page))
+}
+
+export function startPageOpenTimer(page: { id: string; type: string }): void {
+  startAnalyticsTimer("page.open", "page.open", {
+    ...buildPageOpenMeta(page),
+    preservePointerDown: true,
   })
 }

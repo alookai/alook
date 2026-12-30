@@ -8,6 +8,12 @@ import { useAtom, useCreateAtom, useSelector } from "@tanstack/react-store"
 
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { getQualifiedConversationScope } from "@/lib/community/navigation/conversation-entry"
+import {
+  analyticsNowMs,
+  finishAnalyticsTimer,
+  markAnalyticsTimerPhase,
+} from "@/lib/analytics-foundation"
+import { useAnalyticsOpenTimer } from "@/hooks/community/use-analytics-timer"
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import { isChannelMetadataTokenCurrent, conversationListScopeKey } from "@/lib/community/navigation/conversation-qualification"
 import { useCallback, useEffect, useMemo, useRef } from "react"
@@ -117,12 +123,14 @@ export function messageContextQueryFn(
       ? { anchorSeq: target, limit: CONTEXT_LIMIT }
       : { anchor: target, limit: CONTEXT_LIMIT }
     try {
+      markAnalyticsTimerPhase("anchor.jump", "fetch_start")
       page = await loadCommunityRequest(
         (origin) => webSdk.messages.list<MessagesReadPage>(channelId, query, origin),
         publicationToken,
         signal,
         assert,
       )
+      markAnalyticsTimerPhase("anchor.jump", "fetch_ready")
     } catch (error) {
       assert()
       if (isConversationAnchorMissingError(error)) return { notFound: true, proof: publicationToken }
@@ -172,6 +180,7 @@ export function MessageContextSheet(props: React.ComponentProps<typeof MessageCo
   const ws = useSelector(runtime.ws, state => state)
   const lifecycle = useSelector(runtime.lifecycle, state => state)
   const denied = runtime.ws.actions.isChannelAccessRevoked(props.channelId, props.serverId)
+  useAnalyticsOpenTimer("anchor.jump", props.open, props.open)
   if (!props.open || !lifecycle.active || ws.profileViewerId === null || !getCommunityDbRegistry(client)) return null
   const token = captureCommunityLiveSnapshotToken(client, props.channelId)
   const scopeKey = conversationListScopeKey({ proof: token, tag: null })
@@ -469,6 +478,7 @@ function MessageContextSheetContent({
     // deps=[open, anchorId] effect would skip the reopen.
     let cancelled = false
     let r2 = 0
+    const paintStartAt = analyticsNowMs()
     // Two rAFs: first waits for React commit + Base UI popup layout, second
     // waits one paint after that so the popup's translate transition has been
     // ticked at least once and the scroll math resolves against the settled
@@ -484,6 +494,7 @@ function MessageContextSheetContent({
         const targetTop =
           body.scrollTop + (rowRect.top - bodyRect.top) - (bodyRect.height - rowRect.height) / 2
         body.scrollTop = Math.max(0, targetTop)
+        finishAnalyticsTimer("anchor.jump", { paintStartAt })
       })
     })
     return () => {

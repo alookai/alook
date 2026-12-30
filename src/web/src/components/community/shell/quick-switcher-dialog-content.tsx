@@ -14,6 +14,7 @@ import { messagePreviewText } from "@alook/shared"
 import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/react-query"
 import { useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
+import { cancelAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { isImeConfirming } from "@/lib/ime"
 import {
   Bot,
@@ -34,7 +35,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaRoot, ScrollAreaViewport, ScrollAreaContent, ScrollBar } from "@/components/ui/scroll-area"
 import { useDms } from "@/hooks/community/use-dms"
-import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
+import { useAnalyticsOpenTimer, useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import { useDeferredOptionScroll, useProgressiveRenderLimit } from "@/hooks/use-deferred-mount"
 import { useSlidingListIndicator } from "@/hooks/use-sliding-list-indicator"
 import { useChannelRefDirectory } from "@/hooks/community/use-channel-ref-directory"
@@ -308,6 +309,8 @@ function QuickSwitcherPaletteBody({
   onClose: () => void
 }) {
   const [query, setQuery] = useState("")
+  const [querySeq, setQuerySeq] = useState(0)
+  const querySeqRef = useRef(0)
   const [activeIndex, setActiveIndex] = useState(0)
   const [inputFocused, setInputFocused] = useState(true)
   const [navigatingList, setNavigatingList] = useState(false)
@@ -343,6 +346,28 @@ function QuickSwitcherPaletteBody({
   )
 
   useSlidingListIndicator(listboxRef, indicatorRef, optionNodesRef, activeItem?.id, visibleResultsKey)
+  useAnalyticsOpenTimer("search.query", true)
+  useFinishAnalyticsTimerOnPaint(
+    "search.query",
+    isFilteredQuery && querySeq > 0,
+    String(querySeq),
+    { matchId: String(querySeq) },
+  )
+
+  const recordSearchQueryChange = useCallback((nextValue: string) => {
+    if (nextValue.trim().length > 0) {
+      const nextSeq = ++querySeqRef.current
+      startAnalyticsTimer("search.query", "search.query", {
+        surface: "quick_switcher",
+        target: "warm",
+        matchId: String(nextSeq),
+        emitPhaseSpans: false,
+      })
+      setQuerySeq(nextSeq)
+    } else {
+      cancelAnalyticsTimer("search.query")
+    }
+  }, [])
 
   const registerOptionNode = useCallback((id: string, node: HTMLElement | null) => {
     if (node) optionNodesRef.current.set(id, node)
@@ -369,15 +394,15 @@ function QuickSwitcherPaletteBody({
   }, [])
 
   const applyPrefix = useCallback((prefix: string) => {
-    setQuery((prev) => {
-      const stripped = prev.replace(/^[/#@]\s*/, "")
-      return `${prefix}${stripped}`
-    })
+    const stripped = query.replace(/^[/#@]\s*/, "")
+    const nextValue = `${prefix}${stripped}`
+    setQuery(nextValue)
+    recordSearchQueryChange(nextValue)
     setActiveIndex(0)
     setNavigatingList(false)
     setInputFocused(true)
     inputRef.current?.focus()
-  }, [inputRef])
+  }, [inputRef, query, recordSearchQueryChange])
 
   return (
     <>
@@ -412,7 +437,9 @@ function QuickSwitcherPaletteBody({
             onBlur={() => setInputFocused(false)}
             onMouseDown={() => setNavigatingList(false)}
             onChange={(event) => {
-              setQuery(event.target.value)
+              const nextValue = event.target.value
+              setQuery(nextValue)
+              recordSearchQueryChange(nextValue)
               setActiveIndex(0)
               setNavigatingList(false)
             }}
@@ -452,6 +479,7 @@ function QuickSwitcherPaletteBody({
                 tooltip="Clear search"
                 onClick={() => {
                   setQuery("")
+                  recordSearchQueryChange("")
                   setActiveIndex(0)
                   setNavigatingList(false)
                   setInputFocused(true)

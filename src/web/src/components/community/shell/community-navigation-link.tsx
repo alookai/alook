@@ -4,7 +4,13 @@ import { useCommunityPreviewNavigation } from "./community-preview-navigation"
 import { useCallback, useEffect, useRef, type ComponentProps } from "react"
 import { createStore, useSelector } from "@tanstack/react-store"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
+import {
+  startChannelSwitchPointerDownTimer,
+  startThreadOpenTimer,
+} from "@/lib/community/navigation/channel-switch-telemetry"
 import { prepareNavigationMetadata } from "@/lib/community/navigation/navigation-metadata"
+import { isPrimaryUnmodifiedPointerDown, startPointerDownAnalyticsTimer } from "@/lib/analytics-foundation"
 import { useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 
 const absentLifecycle = createStore({ active: true, generation: 0 })
@@ -40,7 +46,30 @@ export function CommunityNavigationLink({
   return <a {...props} href={href} aria-current={active ? "page" : props["aria-current"]}
     onPointerEnter={event => { onPointerEnter?.(event); if (!event.defaultPrevented) warm() }}
     onFocus={event => { onFocus?.(event); if (!event.defaultPrevented) warm() }}
-    onPointerDown={event => { onPointerDown?.(event); if (!event.defaultPrevented && event.pointerType === "touch") warm() }}
+    onPointerDown={event => {
+      onPointerDown?.(event)
+      if (!event.defaultPrevented && event.pointerType === "touch") warm()
+      if (enabled && !active && isPrimaryUnmodifiedPointerDown(event)) {
+        const main = resolveCommunityModulePlan(href).main
+        if (main.kind === "dm") {
+          const ch = registry?.collections?.channels?.get(main.dmId)
+          if (ch?.type === "thread") {
+            startThreadOpenTimer(main.dmId, { pointerDown: true })
+          } else {
+            startChannelSwitchPointerDownTimer(registry?.queryClient, "dm", main.dmId, { kind: "dm", registry })
+          }
+        } else if (main.kind === "server-conversation") {
+          const ch = registry?.collections?.channels?.get(main.leafId)
+          if (ch?.type === "thread") {
+            startThreadOpenTimer(main.leafId, { pointerDown: true })
+          } else {
+            startChannelSwitchPointerDownTimer(registry?.queryClient, "channel", main.leafId, { registry })
+          }
+        } else if (main.kind === "server-landing") {
+          startPointerDownAnalyticsTimer("nav", "channel.switch", { surface: "server" })
+        }
+      }
+    }}
     onMouseDown={event => {
       onMouseDown?.(event)
       if (!event.defaultPrevented && enabled && desktopTabs && event.button === 1) {

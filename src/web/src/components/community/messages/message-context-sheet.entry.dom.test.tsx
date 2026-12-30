@@ -8,6 +8,7 @@ import { messageReadPageFixture, messageResourceFixture } from "@/test/community
 import { captureCommunityLiveSnapshotToken, publishCommunityMessages, retireCommunityChannelReading } from "@/lib/community-db/sync"
 import { retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
 import { ApiError } from "@/lib/errors"
+import { peekAnalyticsTimerToken, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { COMMUNITY_CONVERSATION_ANCHOR_MISSING } from "@alook/shared"
 
 const load = vi.hoisted(() => vi.fn())
@@ -21,7 +22,17 @@ vi.mock("@/lib/clipboard", async (importOriginal) => ({
 vi.mock("@/lib/mobile-haptics", () => ({
   triggerMobileHaptic: (...args: unknown[]) => triggerHapticMock(...args),
 }))
-vi.mock("@/components/community/shell/community-sheet", () => ({ CommunitySheet: ({ children, title }: { children: React.ReactNode; title: React.ReactNode }) => <aside role="dialog">{title}{children}</aside> }))
+vi.mock("@/components/community/shell/community-sheet", () => ({
+  CommunitySheet: ({
+    children,
+    title,
+    bodyRef,
+  }: {
+    children: React.ReactNode
+    title: React.ReactNode
+    bodyRef?: React.Ref<HTMLDivElement>
+  }) => <aside role="dialog">{title}<div ref={bodyRef}>{children}</div></aside>,
+}))
 vi.mock("./message-row", () => ({
   MessageRow: ({
     m, onJumpToId, onOpenProfile, onCopyId,
@@ -273,5 +284,35 @@ describe("native context Query ownership", () => {
     expect(copyTextMock).toHaveBeenCalledTimes(1)
     expect(triggerHapticMock).toHaveBeenCalledWith("success")
     view.unmount()
+  })
+
+  it("finishes anchor.jump timer with fetch/render/paint_gpu spans after double-rAF and cancels on close", async () => {
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const analytics = captureAnalyticsBeaconEvents()
+    try {
+      const target = message("ctx_timer")
+      load.mockResolvedValueOnce(messageReadPageFixture({ messages: [target] }))
+      startAnalyticsTimer("anchor.jump", "anchor.jump", { surface: "channel", target: "context_sheet" })
+      expect(peekAnalyticsTimerToken("anchor.jump")).toBeGreaterThan(0)
+
+      const view = mount("ctx_timer")
+      await waitFor(() => expect(view.getByText("Body ctx_timer")).toBeInTheDocument())
+      await waitFor(() => expect(peekAnalyticsTimerToken("anchor.jump")).toBe(0))
+      const events = await analytics.flushAndRead()
+      expect(events.map((e) => [e.name, e.surface, e.target])).toEqual([
+        ["anchor.jump", "channel", "context_sheet"],
+        ["ui.span.fetch", "anchor.jump", "fetch"],
+        ["ui.span.render", "anchor.jump", "render"],
+        ["ui.span.paint_gpu", "anchor.jump", "paint_gpu"],
+      ])
+
+      startAnalyticsTimer("anchor.jump", "anchor.jump", { surface: "channel", target: "context_sheet" })
+      expect(peekAnalyticsTimerToken("anchor.jump")).toBeGreaterThan(0)
+      view.rerender(sheet("ctx_timer", false))
+      expect(peekAnalyticsTimerToken("anchor.jump")).toBe(0)
+      view.unmount()
+    } finally {
+      analytics.restore()
+    }
   })
 })

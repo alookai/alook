@@ -196,10 +196,13 @@ test("scrolling past window cap then returning to physical bottom with tall mess
   await waitForCommittedGeometry(scroller)
 
   // Scroll upward past MAX_MESSAGE_WINDOW_PAGES (8) until the newest page is evicted and Jump to present appears.
+  // Drive authentic wheel intent alongside scrollTop jumps so useNeighborhoodPageTrigger's
+  // bidirectional eviction fence never deadlocks.
   const jumpButton = page.getByRole("button", { name: "Jump to present", exact: true })
   await scroller.hover()
   for (let step = 0; step < 30; step += 1) {
     if (await jumpButton.isVisible().catch(() => false)) break
+    await page.mouse.wheel(0, -1200)
     await scroller.evaluate((el) => {
       el.scrollTop = Math.max(0, el.scrollTop - el.clientHeight * 3)
       el.dispatchEvent(new Event("scroll"))
@@ -213,6 +216,7 @@ test("scrolling past window cap then returning to physical bottom with tall mess
   // Bidirectional edge + bottom-visible triggers must load newer pages all the way to latestId.
   for (let step = 0; step < 25; step += 1) {
     if (await scroller.getByTestId(tid.message(latestId)).isVisible().catch(() => false)) break
+    await page.mouse.wheel(0, 1600)
     await scroller.evaluate((el) => {
       el.scrollTop = el.scrollHeight
       el.dispatchEvent(new Event("scroll"))
@@ -458,8 +462,7 @@ test("desktop timeline rail previews anchors safely and jumps accurately across 
   await expect(replyC).toBeVisible({ timeout: 10_000 })
   await page.mouse.wheel(0, 320)
   await waitForScrollSettled()
-  await page.waitForTimeout(220)
-  await expect(quoteTick).toHaveAttribute("data-active", "true")
+  await expect(quoteTick).toHaveAttribute("data-active", "true", { timeout: 5_000 })
 
   const threadLanding = await clickTickAndVerifyLanding(threadRootId, "top-to-middle side-thread root")
   const viewerLanding = await clickTickAndVerifyLanding(viewerRootId, "middle-to-lower viewer standalone")

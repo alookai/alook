@@ -31,8 +31,12 @@ function prefetchInboxUnreadTargets(queryClient: QueryClient, targets: readonly 
   for (const target of targets) {
     if (!communityScopeAllowsAccess(wsState, { channelId: target.channelId, serverId: target.serverId })) continue
     if ((registry.collections.readStates.get(target.channelId)?.lastReadSeq ?? 0) >= target.throughSeq) continue
+    const channelKey = communityKeys.channelMessages(target.channelId)
+    if (queryClient.getQueryCache().findAll({ queryKey: channelKey }).some((entry) => entry.isActive())) {
+      continue
+    }
     const query = queryClient.getQueryCache().find<MessageWindowData>({
-      queryKey: communityKeys.channelMessages(target.channelId),
+      queryKey: channelKey,
       exact: true,
     })
     const state = query?.state
@@ -41,8 +45,7 @@ function prefetchInboxUnreadTargets(queryClient: QueryClient, targets: readonly 
     if (first) {
       if (messageWindowNewestSeq(first, registry.collections.messages) >= target.throughSeq) continue
       const firstParam = state.data?.pageParams[0] as { mode?: string } | undefined
-      const isInactiveSingleNewest = !query?.isActive()
-        && state.data?.pages.length === 1
+      const isInactiveSingleNewest = state.data?.pages.length === 1
         && firstParam?.mode === "newest"
         && !first.hasMoreNewer
       if (!isInactiveSingleNewest) continue

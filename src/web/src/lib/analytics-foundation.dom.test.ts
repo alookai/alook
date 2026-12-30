@@ -410,14 +410,19 @@ describe("analytics-foundation client SDK", () => {
     flushAnalyticsEvents()
     const batches = await Promise.all(sendBeaconMock.mock.calls.map((c) => readBeaconPayload(c[1])))
     const events = batches.flatMap((b) => b.events)
-    expect(events.map((e) => [e.kind, e.name, e.surface, e.outcome])).toEqual([
+    const primaryEvents = events.filter((e) => !String(e.name).startsWith("ui.span."))
+    expect(primaryEvents.map((e) => [e.kind, e.name, e.surface, e.outcome])).toEqual([
       ["operation", "channel.switch", "channel", "ok"],
       ["operation", "thread.open", "create", "ok"],
       ["operation", "channel.switch", "dm", "ok"],
     ])
-    expect(Number(events[0]?.durationMs)).toBeGreaterThanOrEqual(76)
-    expect(events[0]?.value).toBe(18)
-    expect(Number(events[1]?.durationMs)).toBeGreaterThanOrEqual(25)
+    expect(events.filter((e) => String(e.name).startsWith("ui.span.")).map((e) => e.name)).toEqual([
+      "ui.span.render",
+      "ui.span.paint_gpu",
+    ])
+    expect(Number(primaryEvents[0]?.durationMs)).toBeGreaterThanOrEqual(76)
+    expect(primaryEvents[0]?.value).toBe(18)
+    expect(Number(primaryEvents[1]?.durationMs)).toBeGreaterThanOrEqual(25)
   })
 
   it("cancels double-rAF between frame 1 and frame 2, guards hidden rAF1/rAF2 + throw fallback, and emits cold phase spans", async () => {
@@ -479,7 +484,8 @@ describe("analytics-foundation client SDK", () => {
       ["page.open", "doc", "cold"],
       ["ui.span.chunk", "page.open", "chunk"],
       ["ui.span.fetch", "page.open", "fetch"],
-      ["ui.span.ui_paint", "page.open", "ui_paint"],
+      ["ui.span.render", "page.open", "render"],
+      ["ui.span.paint_gpu", "page.open", "paint_gpu"],
     ])
     for (const evt of payload.events) {
       expect(parseAnalyticsEvent(evt)).not.toBeNull()
@@ -488,8 +494,72 @@ describe("analytics-foundation client SDK", () => {
     expect(payload.events[0]?.value).toBe(27)
     expect(Number(payload.events[1]?.durationMs)).toBeGreaterThanOrEqual(40)
     expect(Number(payload.events[2]?.durationMs)).toBeGreaterThanOrEqual(110)
-    expect(Number(payload.events[3]?.durationMs)).toBeGreaterThanOrEqual(42)
-    expect(payload.events[3]?.value).toBe(27)
+    expect(Number(payload.events[3]?.durationMs)).toBeGreaterThanOrEqual(0)
+    expect(Number(payload.events[4]?.durationMs)).toBeGreaterThanOrEqual(42)
+    expect(payload.events[4]?.value).toBe(27)
+
+    // Warm open (no cold chunk/fetch) also emits render + paint_gpu spans.
+    sendBeaconMock.mockClear()
+    startAnalyticsTimer("channel.switch", "channel.switch", { surface: "channel", target: "warm", matchId: "ch_warm" })
+    vi.advanceTimersByTime(12)
+    expect(finishAnalyticsTimer("channel.switch", { afterPaint: true, matchId: "ch_warm" })).toBe(true)
+    raf.flushNext(14)
+    raf.flushNext(19)
+    flushAnalyticsEvents()
+    const warmPayload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+    expect(warmPayload.events.map((e) => [e.name, e.surface, e.target])).toEqual([
+      ["channel.switch", "channel", "warm"],
+      ["ui.span.render", "channel.switch", "render"],
+      ["ui.span.paint_gpu", "channel.switch", "paint_gpu"],
+    ])
+    expect(Number(warmPayload.events[1]?.durationMs)).toBeGreaterThanOrEqual(12)
+    expect(Number(warmPayload.events[2]?.durationMs)).toBeGreaterThanOrEqual(33)
+    expect(warmPayload.events[2]?.value).toBe(19)
+
+    // emitPhaseSpans: false emits only the primary operation event (no render/paint_gpu amplification).
+    sendBeaconMock.mockClear()
+    startAnalyticsTimer("search.query", "search.query", {
+      surface: "quick_switcher",
+      target: "warm",
+      emitPhaseSpans: false,
+    })
+    vi.advanceTimersByTime(10)
+    expect(finishAnalyticsTimer("search.query", { afterPaint: true })).toBe(true)
+    raf.flushNext(14)
+    raf.flushNext(16)
+    flushAnalyticsEvents()
+    const noSpanPayload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+    expect(noSpanPayload.events.map((e) => e.name)).toEqual(["search.query"])
+
+    // WebKit/Safari UA sends plain UTF-8 string via sendBeacon (never Blob) to avoid unload 0-byte 400s.
+    sendBeaconMock.mockClear()
+    const prevUa = Object.getOwnPropertyDescriptor(navigator, "userAgent")
+    Object.defineProperty(navigator, "userAgent", {
+      configurable: true,
+      value: "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1",
+    })
+    try {
+      trackAnalyticsEvent({ kind: "interaction", name: "ui.click", surface: "webkit", target: "save" })
+      flushAnalyticsEvents()
+      expect(typeof sendBeaconMock.mock.calls[0]?.[1]).toBe("string")
+      const wkPayload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+      expect(wkPayload.events[0]).toMatchObject({ name: "ui.click", surface: "webkit" })
+
+      // EdgiOS also runs on iOS WebKit and must use plain string sendBeacon.
+      sendBeaconMock.mockClear()
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        value: [
+          "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
+          "AppleWebKit/605.1.15 EdgiOS/120.0.0.0 Mobile/15E148",
+        ].join(" "),
+      })
+      trackAnalyticsEvent({ kind: "interaction", name: "ui.click", surface: "edgios", target: "save" })
+      flushAnalyticsEvents()
+      expect(typeof sendBeaconMock.mock.calls[0]?.[1]).toBe("string")
+    } finally {
+      if (prevUa) Object.defineProperty(navigator, "userAgent", prevUa)
+    }
 
     // rAF 2 throw falls back to frame1At without losing the event.
     sendBeaconMock.mockClear()

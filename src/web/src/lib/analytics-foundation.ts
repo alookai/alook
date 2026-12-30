@@ -24,6 +24,7 @@ const MAX_BUFFER_EVENTS = 64
 const FLUSH_INTERVAL_MS = 5_000
 const MAX_PENDING_TIMERS = 16
 const PENDING_TIMER_TTL_MS = 60_000
+const POINTERDOWN_CLICK_FALLBACK_MS = 400
 const NATIVE_PLATFORMS = new Set<string>(["macos", "windows", "linux", "ios", "android"])
 const UA_PLATFORMS: ReadonlyArray<[RegExp, AnalyticsPlatform]> = [
   [/(iphone|ipad|ipod)/i, "ios"],
@@ -47,6 +48,11 @@ export type AnalyticsTimerMeta = {
   entrySource?: string
   preserve?: string
   matchId?: string
+  /** When true, reuse an already-active pointerdown timer for the same (name, matchId) so startedAt stays at pointerdown. */
+  preservePointerDown?: boolean
+  pointerDown?: boolean
+  /** Defaults to true. Set false on high-frequency warm timers (e.g. search.query) to avoid 3x event amplification. */
+  emitPhaseSpans?: boolean
 }
 export type AnalyticsTimerPhase = "chunk_ready" | "fetch_start" | "fetch_ready"
 type PendingTimer = {
@@ -57,6 +63,9 @@ type PendingTimer = {
   target?: string
   entrySource?: string
   matchId?: string
+  pointerDown?: boolean
+  emitPhaseSpans?: boolean
+  detachPointerDown?: () => void
   chunkReadyAt?: number
   fetchStartAt?: number
   fetchReadyAt?: number
@@ -140,7 +149,15 @@ function clearFlushTimer(): void {
   }
 }
 
+function detachTimerPointerDown(entry: PendingTimer | undefined): void {
+  const detach = entry?.detachPointerDown
+  if (!detach) return
+  entry.detachPointerDown = undefined
+  detach()
+}
+
 function clearPendingTimers(): void {
+  for (const entry of pendingTimers.values()) detachTimerPointerDown(entry)
   pendingTimers.clear()
   for (const key of [...pendingRafs.keys()]) cancelPendingRaf(key)
 }
@@ -180,13 +197,23 @@ function ensureLifecycle(schedule = false): void {
   }, FLUSH_INTERVAL_MS)
 }
 
+function isWebKitBeacon(): boolean {
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent ?? "" : ""
+  if (!ua || /jsdom/i.test(ua)) return false
+  if (/(?:iPhone|iPad|iPod)/i.test(ua)) return true
+  return /AppleWebKit/i.test(ua) && !/Chrome|Chromium|Edg|Android/i.test(ua)
+}
+
 function sendBatch(events: NormalizedAnalyticsEvent[]): void {
   const body = JSON.stringify({ events })
   try {
     if (
       typeof navigator !== "undefined"
       && typeof navigator.sendBeacon === "function"
-      && navigator.sendBeacon(ENDPOINT, new Blob([body], { type: "application/json" }))
+      && navigator.sendBeacon(
+        ENDPOINT,
+        isWebKitBeacon() ? body : new Blob([body], { type: "application/json" }),
+      )
     ) {
       return
     }
@@ -338,15 +365,45 @@ export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsT
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return 0
     ensureLifecycle()
     const now = analyticsNowMs()
-    for (const [k, e] of pendingTimers) if (now - e.startedAt > PENDING_TIMER_TTL_MS) pendingTimers.delete(k)
+    for (const [k, e] of pendingTimers) {
+      if (now - e.startedAt > PENDING_TIMER_TTL_MS) {
+        detachTimerPointerDown(e)
+        pendingTimers.delete(k)
+      }
+    }
     const cur = pendingTimers.get(key)
-    if (meta?.preserve && cur?.name === name && cur.surface === meta.preserve) {
+    if (
+      meta?.preserve
+      && cur?.name === name
+      && (meta.preserve === "*" ? !cur.matchId : cur.surface === meta.preserve)
+    ) {
+      if (meta.preserve === "*" && meta.surface) cur.surface = meta.surface
       if (meta.matchId && !cur.matchId) cur.matchId = meta.matchId
       return cur.token
     }
+    if (
+      meta?.preservePointerDown
+      && cur?.pointerDown
+      && (!meta.matchId || !cur.matchId || cur.matchId === meta.matchId)
+      && now - cur.startedAt <= 2_500
+    ) {
+      cur.pointerDown = false
+      detachTimerPointerDown(cur)
+      cur.name = name
+      if (meta.surface) cur.surface = meta.surface
+      if (meta.target) cur.target = meta.target
+      if (meta.matchId && !cur.matchId) cur.matchId = meta.matchId
+      if (meta.emitPhaseSpans !== undefined) cur.emitPhaseSpans = meta.emitPhaseSpans
+      return cur.token
+    }
     cancelPendingRaf(key)
+    detachTimerPointerDown(cur)
     pendingTimers.delete(key)
-    while (pendingTimers.size >= MAX_PENDING_TIMERS) pendingTimers.delete(pendingTimers.keys().next().value!)
+    while (pendingTimers.size >= MAX_PENDING_TIMERS) {
+      const oldestKey = pendingTimers.keys().next().value!
+      detachTimerPointerDown(pendingTimers.get(oldestKey))
+      pendingTimers.delete(oldestKey)
+    }
     const token = ++timerSeq
     pendingTimers.set(key, {
       token,
@@ -356,6 +413,8 @@ export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsT
       target: meta?.target,
       entrySource: meta?.entrySource,
       matchId: meta?.matchId,
+      pointerDown: meta?.pointerDown,
+      emitPhaseSpans: meta?.emitPhaseSpans,
     })
     return token
   } catch {
@@ -374,7 +433,7 @@ export function markAnalyticsTimerPhase(
   const now = analyticsNowMs()
   if (phase === "chunk_ready") {
     entry.chunkReadyAt ??= now
-    if (entry.target === "cold") entry.coldChunk = true
+    if (entry.target === "cold" || entry.target === "cold_chunk") entry.coldChunk = true
     return
   }
   if (phase === "fetch_start") {
@@ -388,12 +447,95 @@ export function markAnalyticsTimerPhase(
 
 export function cancelAnalyticsTimer(key: string, token?: number): void {
   if (token !== undefined) {
-    if (pendingTimers.get(key)?.token === token) pendingTimers.delete(key)
+    const cur = pendingTimers.get(key)
+    if (cur?.token === token) {
+      detachTimerPointerDown(cur)
+      pendingTimers.delete(key)
+    }
     if (pendingRafs.get(key)?.token === token) cancelPendingRaf(key)
     return
   }
+  detachTimerPointerDown(pendingTimers.get(key))
   pendingTimers.delete(key)
   cancelPendingRaf(key)
+}
+
+function cancelPointerDownAnalyticsTimer(key: string, token: number): void {
+  const cur = pendingTimers.get(key)
+  if (cur?.token === token && cur.pointerDown) {
+    detachTimerPointerDown(cur)
+    pendingTimers.delete(key)
+    if (pendingRafs.get(key)?.token === token) cancelPendingRaf(key)
+  }
+}
+
+export function isPrimaryUnmodifiedPointerDown(event: {
+  button: number
+  metaKey: boolean
+  ctrlKey: boolean
+  shiftKey: boolean
+  altKey: boolean
+  defaultPrevented: boolean
+}): boolean {
+  return (
+    !event.defaultPrevented
+    && event.button === 0
+    && !event.metaKey
+    && !event.ctrlKey
+    && !event.shiftKey
+    && !event.altKey
+  )
+}
+
+export function startPointerDownAnalyticsTimer(
+  key: string,
+  name: string,
+  meta: Omit<AnalyticsTimerMeta, "pointerDown" | "preservePointerDown">,
+): number {
+  const token = startAnalyticsTimer(key, name, { ...meta, pointerDown: true })
+  if (!token || typeof window === "undefined") return token
+  let cleanupTimer: ReturnType<typeof setTimeout> | null = null
+  const detach = () => {
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pointercancel", cancelNow, true)
+      window.removeEventListener("dragstart", cancelNow, true)
+      window.removeEventListener("pointerup", scheduleFallbackCancel, true)
+      window.removeEventListener("blur", cancelNow)
+    }
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+    }
+    if (cleanupTimer !== null) {
+      clearTimeout(cleanupTimer)
+      cleanupTimer = null
+    }
+  }
+  const cancelNow = () => {
+    detach()
+    cancelPointerDownAnalyticsTimer(key, token)
+  }
+  const onVisibilityChange = () => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") cancelNow()
+  }
+  const scheduleFallbackCancel = () => {
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pointerup", scheduleFallbackCancel, true)
+    }
+    cleanupTimer = setTimeout(() => {
+      cleanupTimer = null
+      cancelNow()
+    }, POINTERDOWN_CLICK_FALLBACK_MS)
+  }
+  const entry = pendingTimers.get(key)
+  if (entry?.token === token) entry.detachPointerDown = detach
+  window.addEventListener("pointercancel", cancelNow, true)
+  window.addEventListener("dragstart", cancelNow, true)
+  window.addEventListener("pointerup", scheduleFallbackCancel, true)
+  window.addEventListener("blur", cancelNow)
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibilityChange)
+  }
+  return token
 }
 
 export function failAnalyticsTimer(key: string, error: unknown, token?: number): boolean {
@@ -413,7 +555,8 @@ function emitTimerPhaseSpans(
   paintStartAt: number | undefined,
   worstFrameValue: number | undefined,
 ): void {
-  if ((!entry.coldChunk && !entry.coldFetch) || !isUiPerfTelemetryAllowed()) return
+  if (entry.emitPhaseSpans === false || !isUiPerfTelemetryAllowed()) return
+  if (!entry.coldChunk && !entry.coldFetch && paintStartAt === undefined) return
   if (entry.coldChunk && entry.chunkReadyAt !== undefined) {
     trackAnalyticsEvent({
       kind: "operation",
@@ -442,16 +585,28 @@ function emitTimerPhaseSpans(
   }
   if (paintStartAt !== undefined) {
     const uiStartAt = entry.coldFetch
-      ? (entry.fetchReadyAt ?? paintStartAt)
-      : (entry.chunkReadyAt ?? paintStartAt)
+      ? (entry.fetchReadyAt ?? entry.chunkReadyAt ?? entry.startedAt)
+      : entry.coldChunk
+        ? (entry.chunkReadyAt ?? entry.startedAt)
+        : entry.startedAt
     trackAnalyticsEvent({
       kind: "operation",
-      name: "ui.span.ui_paint",
+      name: "ui.span.render",
       outcome: "ok",
       surface: entry.name,
-      target: "ui_paint",
+      target: "render",
       entrySource: entry.entrySource,
-      durationMs: Math.max(0, endAt - uiStartAt),
+      durationMs: Math.max(0, paintStartAt - uiStartAt),
+      value: 1,
+    })
+    trackAnalyticsEvent({
+      kind: "operation",
+      name: "ui.span.paint_gpu",
+      outcome: "ok",
+      surface: entry.name,
+      target: "paint_gpu",
+      entrySource: entry.entrySource,
+      durationMs: Math.max(0, endAt - paintStartAt),
       ...(worstFrameValue !== undefined ? { value: worstFrameValue } : {}),
     })
   }
@@ -474,6 +629,7 @@ export function finishAnalyticsTimer(
     const entry = pendingTimers.get(key)
     if (!entry) return false
     if (entry.matchId && options?.matchId !== entry.matchId) return false
+    detachTimerPointerDown(entry)
     pendingTimers.delete(key)
     const now = analyticsNowMs()
     const elapsed = now - entry.startedAt

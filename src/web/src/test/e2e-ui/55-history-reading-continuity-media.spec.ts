@@ -138,8 +138,10 @@ test("warm late New preserves a fixed DM tail through media growth, takeover and
   expect(checkpoint.status).toBe(200)
   const warmDocument = await page.evaluate(() => performance.timeOrigin)
   await root.hover()
-  await page.mouse.wheel(0, -180)
-  await expect.poll(() => root.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeGreaterThan(1)
+  await page.mouse.wheel(0, -240)
+  await expect
+    .poll(() => root.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+    .toBeGreaterThanOrEqual(80)
   await waitForCommittedGeometry(root)
   const unread = await actors.seed.seedMessage("bob", dmId, "late peer boundary")
   await expect.poll(() => proxy.frames.flatMap(communityFrameEvents).some(event =>
@@ -566,9 +568,7 @@ test("resizing viewport width preserves mounted message image previews without s
     const rowOverlaps: Array<{ width: number; prevIndex: number; nextIndex: number; prevBottom: number; nextTop: number }> = []
     for (const width of [1180, 1020, 880, 720, 580, 390, 1280]) {
       await page.setViewportSize({ width, height: 800 })
-      await page.evaluate(() => new Promise<void>((resolve) => {
-        requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-      }))
+      await waitForCommittedGeometry(root)
       const overlaps = await root.evaluate((scroller, currentWidth) => {
         const container = scroller.querySelector<HTMLElement>("[data-message-rows]")
         if (!container) return []

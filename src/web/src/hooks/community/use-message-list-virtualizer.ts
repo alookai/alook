@@ -808,9 +808,7 @@ export function useMessageListVirtualizer({
       // eliminates interleaved Read-Write forced synchronous layouts on width resize.
       const premeasuredSizes = new Map<HTMLElement, number>()
       const nodesToMeasure: HTMLElement[] = []
-      for (let i = 0; i < connectedNodes.length; i += 1) {
-        const node = connectedNodes[i]!
-        if (!node.isConnected) continue
+      for (const node of connectedNodes) {
         const idx = virtualizer.indexFromElement(node)
         const hiddenLeading = isHiddenLeadingItem(Number.isInteger(idx) ? items[idx] : undefined)
         const liveSize = hiddenLeading ? 0 : readCommunityVirtualizerElementSize(node, undefined, virtualizer)
@@ -845,20 +843,15 @@ export function useMessageListVirtualizer({
         { sizes: premeasuredSizes, scrollWidth: viewport.width, scrollVisible: true },
         { remeasuring: true, beforeMeasure: firstBucketRestore ? () => virtualizer.resizeItem(firstBucketRestore.index, firstBucketRestore.size) : undefined },
       )
-      flushTotalSizeNotification(virtualizer)
+      flushTotalSizeNotification(virtualizer, scrollBridgeControlRef.current?.getMode() !== "following")
       return
     }
 
     // Pure JS equivalence filter before touching root.clientWidth/clientHeight
     // avoids forced synchronous layouts when items gets a new array identity
     // without layout-affecting row changes.
-    const prevItemsByKey = new Map<string, FlatItem>()
-    for (let i = 0; i < prevItems.length; i += 1) {
-      const prevItem = prevItems[i]!
-      prevItemsByKey.set(prevItem.key, prevItem)
-    }
-    const nextItemKeys = new Set<string>()
-    for (let i = 0; i < items.length; i += 1) nextItemKeys.add(items[i]!.key)
+    const prevItemsByKey = new Map(prevItems.map((item) => [item.key, item]))
+    const nextItemKeys = new Set(items.map((item) => item.key))
     for (const prevKey of prevItemsByKey.keys()) {
       if (!nextItemKeys.has(prevKey)) virtualizer.itemSizeCache.delete(prevKey)
     }

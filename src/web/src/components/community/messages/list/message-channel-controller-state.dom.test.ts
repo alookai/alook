@@ -20,6 +20,7 @@ const rtlRender = (
   ),
 })
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { cancelAnalyticsTimer, peekAnalyticsTimerToken } from "@/lib/analytics-foundation"
 import { useMessageChannelController } from "./message-channel-controller-state"
 import type {
   MessageChannelControllerProps,
@@ -887,6 +888,25 @@ describe("useMessageChannelController", () => {
     expect(latest.scrollTargetId).toBe("m42")
     expect(latest.contextTarget).toBeNull()
     expect(mocks.router.replace).not.toHaveBeenCalled()
+  })
+
+  it("starts anchor.jump analytics timer on local quote jump for loaded and uncached messages", () => {
+    cancelAnalyticsTimer("anchor.jump")
+    rtlRender(React.createElement(Probe, { value: props() }))
+
+    act(() => latest.jumpToQuote({
+      sourceChannelId: null, sourceRef: null, sourceSeq: null, messageId: "m1",
+    }))
+    expect(peekAnalyticsTimerToken("anchor.jump")).toBeGreaterThan(0)
+    expect(latest.scrollTargetId).toBe("m1")
+    cancelAnalyticsTimer("anchor.jump")
+
+    act(() => latest.jumpToQuote({
+      sourceChannelId: null, sourceRef: null, sourceSeq: null, messageId: "m_remote",
+    }))
+    expect(peekAnalyticsTimerToken("anchor.jump")).toBeGreaterThan(0)
+    expect(latest.contextTarget).toMatchObject({ messageId: "m_remote" })
+    cancelAnalyticsTimer("anchor.jump")
   })
 
 })

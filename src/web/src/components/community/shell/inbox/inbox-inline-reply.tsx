@@ -2,6 +2,8 @@
 
 import { useState, type KeyboardEvent, type SubmitEvent } from "react"
 import { isImeConfirming } from "@/lib/ime"
+import { startAnalyticsTimer } from "@/lib/analytics-foundation"
+import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { useInboxInlineReplyDraftState } from "@/lib/community/inbox/inbox-todo-drafts"
 import { ComposerSendButton } from "../../messages/composer/composer-send-button"
@@ -50,6 +52,7 @@ export function InboxInlineReply({
     useInboxInlineReplyDraftState(draftKey)
   const [trackedDraftKey, setTrackedDraftKey] = useState(draftKey)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [replyCommitSeq, setReplyCommitSeq] = useState(0)
   if (trackedDraftKey !== draftKey) {
     setTrackedDraftKey(draftKey)
     setErrorMessage(null)
@@ -59,13 +62,19 @@ export function InboxInlineReply({
   const hasDraft = trimmed.length > 0
   const canSend = !disabled && hasDraft
   useAutoReloadBlocker(() => hasDraft, hasDraft)
+  useFinishAnalyticsTimerOnPaint("inbox.reply_optimistic", replyCommitSeq > 0, String(replyCommitSeq))
 
   const submit = () => {
     if (!canSend) return
+    startAnalyticsTimer("inbox.reply_optimistic", "inbox.reply_optimistic", {
+      surface: "inbox",
+      target: "todo",
+    })
     const payload = trimmed
     const nonce = generateReplyNonce()
     const submitEpoch = clearForSubmit()
     setErrorMessage(null)
+    setReplyCommitSeq((n) => n + 1)
     void runWithAutoReloadBlocker(async () => {
       try {
         const outcome = await onSend(payload, nonce)

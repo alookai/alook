@@ -1,4 +1,9 @@
 import { isBuiltinMemeUrl } from "@alook/shared"
+import {
+  cancelAnalyticsTimer,
+  peekAnalyticsTimerToken,
+  startAnalyticsTimer,
+} from "@/lib/analytics-foundation"
 import { isAbortError } from "@/lib/errors"
 import { sendNonce, tempMessageId, toAttachmentVm, type SendMessageArgs } from "@/lib/community/messages/message-send-input"
 import { zipUploadResultsWithDimensions, type UploadFileArgs, type UploadFileResult } from "@/lib/community/media/attachment-upload"
@@ -22,6 +27,14 @@ export function acceptMessageIntent(runtime: CommunityRuntime, scope: MessageStr
   if (!input.content && !input.attachments?.length) return undefined
   const content = input.content
   const nonce = input.nonce ?? sendNonce()
+  const startedToken = !peekAnalyticsTimerToken("inbox.reply_optimistic")
+    ? startAnalyticsTimer("message.send_optimistic", "message.send_optimistic", {
+      surface: scope.kind,
+      target: input.attachments?.length ? "media" : "text",
+      matchId: scope.id,
+      preserve: "*",
+    })
+    : 0
   const createdPreviewUrls: string[] = []
   const accepted = runtime.messageStream.actions.accept(scope, {
     nonce,
@@ -61,6 +74,7 @@ export function acceptMessageIntent(runtime: CommunityRuntime, scope: MessageStr
     ...(input.analyticsOperation ? { analyticsOperation: input.analyticsOperation } : {}),
   })
   if (!accepted) {
+    if (startedToken) cancelAnalyticsTimer("message.send_optimistic", startedToken)
     for (const url of createdPreviewUrls) URL.revokeObjectURL(url)
     return undefined
   }

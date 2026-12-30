@@ -22,9 +22,11 @@ function ensureNativeTimers() {
 
 beforeAll(() => {
   ensureNativeTimers()
+  globalThis.__alookResetAnalytics?.()
 })
 
 afterAll(() => {
+  globalThis.__alookResetAnalytics?.()
   vi.restoreAllMocks()
   ensureNativeTimers()
   vi.unstubAllEnvs()

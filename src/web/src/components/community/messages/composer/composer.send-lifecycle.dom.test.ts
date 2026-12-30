@@ -486,4 +486,98 @@ describe("Composer committed send lifecycle", () => {
       }),
     ])
   })
+
+  it("starts inbox.reply_optimistic on inbox draftKey deferred sends and cancels if deferredSubmit rejects", async () => {
+    const { cancelAnalyticsTimer, peekAnalyticsTimerToken } = await import("@/lib/analytics-foundation")
+    const onDeferredSubmit = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("boom"))
+    const view = render(React.createElement(Composer, {
+      channel: "general",
+      context: "channel",
+      draftKey: "inbox/ch_1",
+      members: [],
+      sendContract: "deferred",
+      onDeferredSubmit,
+    } satisfies ComposerProps))
+    try {
+      await act(async () => {
+        firstEditorOptions!.editorProps.handleKeyDown({} as never, {
+          key: "Enter", shiftKey: false, isComposing: false, preventDefault: vi.fn(),
+        } as unknown as KeyboardEvent)
+        await Promise.resolve()
+      })
+      expect(onDeferredSubmit).toHaveBeenCalledTimes(1)
+      expect(peekAnalyticsTimerToken("inbox.reply_optimistic")).toBeGreaterThan(0)
+      cancelAnalyticsTimer("inbox.reply_optimistic")
+
+      await act(async () => {
+        firstEditorOptions!.editorProps.handleKeyDown({} as never, {
+          key: "Enter", shiftKey: false, isComposing: false, preventDefault: vi.fn(),
+        } as unknown as KeyboardEvent)
+        await Promise.resolve()
+      })
+      expect(onDeferredSubmit).toHaveBeenCalledTimes(2)
+      expect(peekAnalyticsTimerToken("inbox.reply_optimistic")).toBe(0)
+    } finally {
+      cancelAnalyticsTimer("inbox.reply_optimistic")
+      view.unmount()
+    }
+  })
+
+  it("maps dm-contacts composer sends to surface dm and skips message.send_optimistic for task draftKeys", async () => {
+    const {
+      cancelAnalyticsTimer,
+      finishAnalyticsTimer,
+      peekAnalyticsTimerToken,
+    } = await import("@/lib/analytics-foundation")
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const analytics = captureAnalyticsBeaconEvents()
+    const accept = vi.fn(() => true)
+    const dmView = render(React.createElement(Composer, {
+      channel: "alice",
+      context: "dm-contacts",
+      members: [],
+      sendContract: "accepted",
+      onAcceptSend: accept,
+    } satisfies ComposerProps))
+    try {
+      await act(async () => {
+        firstEditorOptions!.editorProps.handleKeyDown({} as never, {
+          key: "Enter", shiftKey: false, isComposing: false, preventDefault: vi.fn(),
+        } as unknown as KeyboardEvent)
+        await Promise.resolve()
+      })
+      expect(peekAnalyticsTimerToken("message.send_optimistic")).toBeGreaterThan(0)
+      expect(finishAnalyticsTimer("message.send_optimistic")).toBe(true)
+      const dmEvents = await analytics.flushAndRead()
+      expect(dmEvents).toContainEqual(expect.objectContaining({
+        name: "message.send_optimistic",
+        surface: "dm",
+        target: "text",
+      }))
+      dmView.unmount()
+
+      const taskView = render(React.createElement(Composer, {
+        channel: "general",
+        context: "channel",
+        draftKey: "task/m_1",
+        members: [],
+        sendContract: "accepted",
+        onAcceptSend: accept,
+      } satisfies ComposerProps))
+      try {
+        await act(async () => {
+          firstEditorOptions!.editorProps.handleKeyDown({} as never, {
+            key: "Enter", shiftKey: false, isComposing: false, preventDefault: vi.fn(),
+          } as unknown as KeyboardEvent)
+          await Promise.resolve()
+        })
+        expect(peekAnalyticsTimerToken("message.send_optimistic")).toBe(0)
+      } finally {
+        taskView.unmount()
+      }
+    } finally {
+      cancelAnalyticsTimer("message.send_optimistic")
+      analytics.restore()
+    }
+  })
 })

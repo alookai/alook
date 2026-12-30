@@ -2,7 +2,7 @@
 
 import { useEffect } from "react"
 import { ANALYTICS_PUBLIC_MAX_VALUE, type AnalyticsEventOutcome } from "@alook/shared/analytics"
-import { analyticsNowMs, finishAnalyticsTimer } from "@/lib/analytics-foundation"
+import { analyticsNowMs, finishAnalyticsTimer, markAnalyticsTimerPhase } from "@/lib/analytics-foundation"
 import {
   cancelInboxOpenTelemetry,
   clearActiveInboxOpen,
@@ -18,6 +18,7 @@ export const MAX_INBOX_OPEN_SAMPLE_MS = 15_000
 function attachSamplers(entry: ActiveInboxOpen): void {
   if (entry.samplersAttached || typeof window === "undefined") return
   entry.samplersAttached = true
+  if (entry.coldChunk) markAnalyticsTimerPhase(INBOX_OPEN_TIMER_KEY, "chunk_ready")
   let rafId: number | null = null
   let finishRafId: number | null = null
   let observer: PerformanceObserver | null = null
@@ -126,7 +127,10 @@ export function markInboxOpenColdMessages(): void {
   const entry = getActiveInboxOpen()
   if (!entry) return
   attachSamplers(entry)
-  if (getActiveInboxOpen() === entry) entry.coldMessages = true
+  if (getActiveInboxOpen() === entry) {
+    entry.coldMessages = true
+    markAnalyticsTimerPhase(INBOX_OPEN_TIMER_KEY, "fetch_start")
+  }
 }
 
 export function completeInboxOpenTelemetry(outcome: AnalyticsEventOutcome = "ok"): boolean {
@@ -135,6 +139,8 @@ export function completeInboxOpenTelemetry(outcome: AnalyticsEventOutcome = "ok"
   attachSamplers(entry)
   if (getActiveInboxOpen() !== entry) return false
   entry.completing = true
+  if (entry.coldMessages) markAnalyticsTimerPhase(INBOX_OPEN_TIMER_KEY, "fetch_ready")
+  const paintStartAt = analyticsNowMs()
   const controls = samplerControls.get(entry)
   controls?.stopTick()
 
@@ -169,7 +175,7 @@ export function completeInboxOpenTelemetry(outcome: AnalyticsEventOutcome = "ok"
     entry.cleanup = null
     cleanup?.()
     clearActiveInboxOpen(entry)
-    finishAnalyticsTimer(INBOX_OPEN_TIMER_KEY, { outcome, target, value: worstFrameMs })
+    finishAnalyticsTimer(INBOX_OPEN_TIMER_KEY, { outcome, target, value: worstFrameMs, paintStartAt })
   }
 
   if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
@@ -195,6 +201,15 @@ export function completeInboxOpenTelemetry(outcome: AnalyticsEventOutcome = "ok"
   return true
 }
 
+function stampInboxOpenRenderPhases(readyToComplete: boolean): void {
+  const pending = getActiveInboxOpen()
+  if (!pending || pending.completing) return
+  if (pending.coldChunk) markAnalyticsTimerPhase(INBOX_OPEN_TIMER_KEY, "chunk_ready")
+  if (readyToComplete && pending.coldMessages) {
+    markAnalyticsTimerPhase(INBOX_OPEN_TIMER_KEY, "fetch_ready")
+  }
+}
+
 export function useInboxMessagesOpenTelemetry({
   accessAllowed,
   loading,
@@ -210,6 +225,9 @@ export function useInboxMessagesOpenTelemetry({
   messageCount: number
   flattenedCount: number
 }): void {
+  // Stamp phase readiness at render entry so React render/commit cost maps to ui.span.render.
+  stampInboxOpenRenderPhases(!accessAllowed || !(loading && messageCount === 0))
+
   useEffect(() => {
     if (!accessAllowed) {
       completeInboxOpenTelemetry("ok")
@@ -249,6 +267,11 @@ export function useInboxUnreadsOpenTelemetry({
   loading?: boolean
   error?: boolean
 }): void {
+  const readyToComplete = hasEntries
+    ? activeEntryKind === "todo" || !liveUnreadMessages || hasCustomRenderer
+    : hasFriendRequests || !loading
+  stampInboxOpenRenderPhases(readyToComplete)
+
   useEffect(() => () => {
     const pending = getActiveInboxOpen()
     if (pending && !pending.completing) cancelInboxOpenTelemetry()

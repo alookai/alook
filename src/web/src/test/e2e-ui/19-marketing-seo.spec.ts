@@ -868,3 +868,142 @@ test("homepage hero keeps non-overlapping typewriter, inline CTAs, no scroll cue
     }
   }
 })
+
+test(
+  "public marketing, comparison, agent, and tool routes stay overflow- and overlap-free at 375/390/430",
+  async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" })
+
+  const heroCampaignRoutes = [
+    "/chatgpt-group-chat",
+    "/discord-alternative",
+    "/ai-team-chat",
+    "/slack-alternative",
+  ] as const
+
+  const publicRoutes = [
+    "/contact",
+    "/compare",
+    "/agents",
+    "/agents/claude-code",
+    "/tools",
+    "/tools/agents-md-generator",
+  ] as const
+
+  const mobileViewports = [
+    { width: 375, height: 667 },
+    { width: 390, height: 844 },
+    { width: 430, height: 932 },
+  ] as const
+
+  const visitMobileRoutes = async (
+    routes: readonly string[],
+    readySelector: string,
+    verify: (tag: string) => Promise<void>,
+  ) => {
+    for (const route of routes) {
+      for (const vp of mobileViewports) {
+        await page.setViewportSize(vp)
+        const res = await page.goto(route)
+        expect(res?.status(), `${route} HTTP status`).toBeLessThan(400)
+        await page.waitForSelector(readySelector)
+        await page.evaluate(() => document.fonts.ready)
+        await page.evaluate(() => new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        }))
+        await verify(`${route} @ ${vp.width}x${vp.height}`)
+      }
+    }
+  }
+
+  await visitMobileRoutes(heroCampaignRoutes, ".hero-section", async (tag) => {
+    const geom = await page.evaluate(() => {
+      const hero = document.querySelector(".hero-section")
+      const box = (el: Element | null) => el?.getBoundingClientRect() ?? null
+      const h1B = box(hero?.querySelector("h1") ?? document.querySelector("h1"))
+      const sublineB = box(hero?.querySelector(".hero-intro p") ?? null)
+      const paperB = box(hero?.querySelector(".tw-paper, .tw-workspace-frame, .tw-paper-workspace") ?? null)
+      const machineB = box(hero?.querySelector(".tw-machine") ?? null)
+      const badgeB = box(hero?.querySelector('.hero-cta-row [data-slot="gold-badge"]') ?? null)
+      const ctaBoxes = Array.from(hero?.querySelectorAll(".hero-cta-row a") ?? [])
+        .map((el) => el.getBoundingClientRect())
+        .filter((r) => r.width > 0 && r.height > 0)
+      return {
+        vw: window.innerWidth,
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        hasScrollCue: hero?.querySelector(":scope > a") !== null,
+        h1Height: h1B?.height ?? 0,
+        sublineBottom: sublineB?.bottom ?? null,
+        paperTop: paperB?.top ?? null,
+        machineBottom: machineB?.bottom ?? null,
+        badgeTop: badgeB?.top ?? null,
+        ctaBoxes: ctaBoxes.map((r) => ({ left: r.left, right: r.right })),
+      }
+    })
+
+    expect(geom.overflow, `${tag} horizontal overflow`).toBeLessThanOrEqual(0)
+    expect(geom.hasScrollCue, `${tag} no scroll cue`).toBe(false)
+    expect(geom.h1Height, `${tag} visible h1`).toBeGreaterThan(0)
+    if (geom.sublineBottom !== null && geom.paperTop !== null) {
+      expect(geom.paperTop, `${tag} hero paper below subline`).toBeGreaterThanOrEqual(geom.sublineBottom - 1)
+    }
+    if (geom.machineBottom !== null && geom.badgeTop !== null) {
+      expect(geom.badgeTop, `${tag} badge below machine`).toBeGreaterThanOrEqual(geom.machineBottom - 1)
+    }
+    for (const cta of geom.ctaBoxes) {
+      expect(cta.left, `${tag} CTA inside left edge`).toBeGreaterThanOrEqual(0)
+      expect(cta.right, `${tag} CTA inside right edge`).toBeLessThanOrEqual(geom.vw + 1)
+    }
+  })
+
+  await visitMobileRoutes(publicRoutes, "main h1, h1", async (tag) => {
+    const geom = await page.evaluate(() => {
+      const vw = window.innerWidth
+      const vh = window.innerHeight
+      const h1 = document.querySelector("main h1") ?? document.querySelector("h1")
+      const header = Array.from(document.querySelectorAll("header")).find((el) => (
+        !el.closest("main") && (!h1 || !el.contains(h1)) && el.getBoundingClientRect().height > 0
+      )) ?? null
+      const headerB = header?.getBoundingClientRect() ?? null
+      const h1B = h1?.getBoundingClientRect() ?? null
+      const foldActions = Array.from(document.querySelectorAll("main a, main button"))
+        .filter((el) => {
+          const style = getComputedStyle(el)
+          if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false
+          const r = el.getBoundingClientRect()
+          return r.width > 1 && r.height > 1 && r.top >= 0 && r.bottom <= vh
+        })
+        .map((el) => el.getBoundingClientRect())
+      let actionOverlapCount = 0
+      for (let i = 0; i < foldActions.length; i += 1) {
+        for (let j = i + 1; j < foldActions.length; j += 1) {
+          const a = foldActions[i]!
+          const b = foldActions[j]!
+          if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2
+            && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2) {
+            actionOverlapCount += 1
+          }
+        }
+      }
+      return {
+        vw,
+        overflow: document.documentElement.scrollWidth - vw,
+        headerBottom: headerB && headerB.height > 0 ? headerB.bottom : null,
+        h1Top: h1B?.top ?? null,
+        h1Left: h1B?.left ?? null,
+        h1Right: h1B?.right ?? null,
+        h1Height: h1B?.height ?? 0,
+        actionOverlapCount,
+      }
+    })
+
+    expect(geom.overflow, `${tag} horizontal overflow`).toBeLessThanOrEqual(0)
+    expect(geom.h1Height, `${tag} visible h1`).toBeGreaterThan(0)
+    expect(geom.h1Left ?? 0, `${tag} h1 inside left edge`).toBeGreaterThanOrEqual(-1)
+    expect(geom.h1Right ?? 0, `${tag} h1 inside right edge`).toBeLessThanOrEqual(geom.vw + 1)
+    if (geom.headerBottom !== null && geom.h1Top !== null) {
+      expect(geom.h1Top, `${tag} h1 below fixed header`).toBeGreaterThanOrEqual(geom.headerBottom - 1)
+    }
+    expect(geom.actionOverlapCount, `${tag} no overlapping above-the-fold CTAs`).toBe(0)
+  })
+})

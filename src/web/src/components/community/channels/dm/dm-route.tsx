@@ -6,7 +6,7 @@ import {
 import { toast } from "sonner"
 import { notifLevelDisplay, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
 import type { ChannelNotifLevel } from "../channel-header"
-import { startAnalyticsTimer } from "@/lib/analytics-foundation"
+import { startThreadOpenTimer } from "@/lib/community/navigation/channel-switch-telemetry"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { DmView } from "./dm-view"
 import { DmRouteErrorFrame } from "./dm-route-error-frame"
@@ -302,7 +302,7 @@ export function DmRoute({
   ])
 
   const enterThread = useCallback((threadId: string) => {
-    if (threadId !== dmId) startAnalyticsTimer("nav", "thread.open", { surface: "open", preserve: "create", matchId: threadId })
+    if (threadId !== dmId) startThreadOpenTimer(threadId, { preserve: "create" })
     if (focusedDesktop) { openInTab?.(dmHref(threadId), { activate: true }); return }
     const push = navigation?.push ?? router.push
     push(dmHref(threadId))

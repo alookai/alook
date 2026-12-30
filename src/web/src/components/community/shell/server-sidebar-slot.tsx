@@ -13,8 +13,10 @@ import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
 import { copyTextToClipboard } from "@/lib/clipboard"
-import { startAnalyticsTimer } from "@/lib/analytics-foundation"
-import { startChannelSwitchTimer } from "@/lib/community/navigation/channel-switch-telemetry"
+import {
+  startChannelSwitchTimer,
+  startThreadOpenTimer,
+} from "@/lib/community/navigation/channel-switch-telemetry"
 import { markSwitch } from "@/lib/perf/switch-mark"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
@@ -396,7 +398,9 @@ function ServerSidebar({
     markSwitch("channel", id)
     const href = channelHref(serverId, id)
     const ui = getCommunityRuntime(queryClient).ui.get()
-    if (ui.currentChannelId !== id && (typeof window === "undefined" || window.location.pathname !== href)) startAnalyticsTimer("nav", "thread.open", { surface: "open", matchId: id })
+    if (ui.currentChannelId !== id && (typeof window === "undefined" || window.location.pathname !== href)) {
+      startThreadOpenTimer(id)
+    }
     cancelPendingNavigation()
     ui.uiHandlers.navigatePath?.(href)
   }, [cancelPendingNavigation, queryClient, serverId])

@@ -39,6 +39,12 @@ import {
   type ThemePackParityViolation,
   type ThemePackParityViolationKind,
 } from "./theme-pack-parity-audit"
+import {
+  checkGroupResponsiveParity,
+  checkTabsTriggerInlineCountBaseline,
+  type LayoutParityViolation,
+  type LayoutParityViolationKind,
+} from "./layout-parity-audit"
 
 export {
   checkKeyboardFocusGeometry,
@@ -68,6 +74,10 @@ export {
   checkThemePackParity,
   type ThemePackParityViolation,
   type ThemePackParityViolationKind,
+  checkGroupResponsiveParity,
+  checkTabsTriggerInlineCountBaseline,
+  type LayoutParityViolation,
+  type LayoutParityViolationKind,
 }
 
 export type VirtualRowOverlapViolation = {
@@ -135,6 +145,7 @@ export type GeometryAuditResult = {
   touchTargetSampled: number
   inputFontSampled: number
   themePackParityViolations: ThemePackParityViolation[]
+  layoutParityViolations: LayoutParityViolation[]
 }
 
 export type ThemeParityResult = {
@@ -361,34 +372,21 @@ export function checkActionBarBounds(
     if (!wrapper || !isElementVisible(wrapper)) continue
     const barRect = bar.getBoundingClientRect()
     const wrapperRect = wrapper.getBoundingClientRect()
-    if (barRect.height <= 0.5 || barRect.width <= 0.5) {
+    const reason = barRect.height <= 0.5 || barRect.width <= 0.5
+      ? "clipped-zero-height"
+      : barRect.top < wrapperRect.top - 1
+        ? "above-wrapper"
+        : barRect.bottom > wrapperRect.bottom + 1
+          ? "below-wrapper"
+          : null
+    if (reason) {
       violations.push({
         stage,
         barTop: Math.round(barRect.top * 10) / 10,
         barBottom: Math.round(barRect.bottom * 10) / 10,
         wrapperTop: Math.round(wrapperRect.top * 10) / 10,
         wrapperBottom: Math.round(wrapperRect.bottom * 10) / 10,
-        reason: "clipped-zero-height",
-      })
-      continue
-    }
-    if (barRect.top < wrapperRect.top - 1) {
-      violations.push({
-        stage,
-        barTop: Math.round(barRect.top * 10) / 10,
-        barBottom: Math.round(barRect.bottom * 10) / 10,
-        wrapperTop: Math.round(wrapperRect.top * 10) / 10,
-        wrapperBottom: Math.round(wrapperRect.bottom * 10) / 10,
-        reason: "above-wrapper",
-      })
-    } else if (barRect.bottom > wrapperRect.bottom + 1) {
-      violations.push({
-        stage,
-        barTop: Math.round(barRect.top * 10) / 10,
-        barBottom: Math.round(barRect.bottom * 10) / 10,
-        wrapperTop: Math.round(wrapperRect.top * 10) / 10,
-        wrapperBottom: Math.round(wrapperRect.bottom * 10) / 10,
-        reason: "below-wrapper",
+        reason,
       })
     }
   }
@@ -641,6 +639,7 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
   const keyboardFocusViolations: KeyboardFocusGeometryViolation[] = []
   const touchTargetViolations: TouchTargetViolation[] = []
   const themePackParityViolations: ThemePackParityViolation[] = []
+  const layoutParityViolations: LayoutParityViolation[] = []
   let hitTestSampled = 0
   let keyboardFocusSampled = 0
   let keyboardFocusVisibleMatched = 0
@@ -661,6 +660,10 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
     stagesChecked.push(stage)
     virtualRowOverlaps.push(...checkVirtualRowOverlaps(root, stage))
     actionBarViolations.push(...checkActionBarBounds(root, stage))
+    layoutParityViolations.push(
+      ...checkGroupResponsiveParity(root, stage),
+      ...checkTabsTriggerInlineCountBaseline(root, stage),
+    )
     if (!options.skipHorizontalOverflowCheck) {
       const overflow = checkRootHorizontalOverflow(stage, root)
       if (overflow) horizontalOverflows.push(overflow)
@@ -967,6 +970,7 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
       touchTargetSampled,
       inputFontSampled,
       themePackParityViolations,
+      layoutParityViolations,
     },
     runtime,
     performance: performanceMetrics,

@@ -285,6 +285,13 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
         `clean-warm vs technostalgia parity (${report.geometry.themePackParityViolations.length}): [${sample.stage}] ${sample.kind} ${sample.selector} cw=${sample.cleanWarmValue} tn=${sample.technostalgiaValue} (${sample.detail})`,
       )
     }
+    if (report.geometry.layoutParityViolations.length > 0) {
+      const sample = report.geometry.layoutParityViolations[0]!
+      const count = report.geometry.layoutParityViolations.length
+      hardFailures.push(
+        `layout parity (${count}): [${sample.stage}] ${sample.kind} ${sample.selector} (${sample.detail})`,
+      )
+    }
     if (report.performance.domNodeCount > MAX_SAFE_DOM_NODES) {
       hardFailures.push(
         `excessive DOM nodes: ${report.performance.domNodeCount} exceeds ceiling ${MAX_SAFE_DOM_NODES}`,

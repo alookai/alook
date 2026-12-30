@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo } from "react"
 import { createStore, useSelector } from "@tanstack/react-store"
 import { useInfiniteQuery, useMutationState, useQueryClient, replaceEqualDeep, type InfiniteData, type Query, type QueryKey, type QueryClient } from "@tanstack/react-query"
+import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { webSdk } from "@/lib/alook-sdk"
 import { toastApiError } from "@/lib/api/client"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -133,11 +134,14 @@ export const membersPageQueryFn = (serverId: string, search = "", limit?: number
     const auxiliaryReadEpoch = await registry.captureAuxiliaryReadEpoch()
     assert()
     const overlaySnapshot = registry.runtime.ws.actions.beginPresenceSnapshot()
-    const raw = await webSdk.servers.listMembers(
+    const fetchPage = () => webSdk.servers.listMembers(
       serverId,
       { cursor: pageParam || undefined, q: search || undefined, limit: limit || undefined },
       communityRequestOptions(client, token, signal, assert),
     )
+    const raw = search
+      ? await measureAnalyticsOperation("search.query", fetchPage, { surface: "members", target: "cold" })
+      : await fetchPage()
     const data = parseCommunityServerMembersRead(raw, serverId, registry.accountId!, Boolean(search))
     assert()
     if (data.hasMore && !data.cursor) throw new Error("members page missing cursor")
