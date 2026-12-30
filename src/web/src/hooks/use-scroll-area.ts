@@ -83,11 +83,37 @@ type DragState = {
   maxScroll: number
 }
 
+type TrackInsets = {
+  start: number
+  end: number
+}
+
 type CachedScrollAreaDimensions = {
   clientHeight: number | null
   clientWidth: number | null
   trackHeight: number | null
   trackWidth: number | null
+  trackInsetY: TrackInsets | null
+  trackInsetX: TrackInsets | null
+}
+
+function parseCssPx(value: string): number {
+  const parsed = Number.parseFloat(value)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+function readTrackInsets(scrollbar: HTMLDivElement, isVertical: boolean): TrackInsets {
+  const style = window.getComputedStyle(scrollbar)
+  if (isVertical) {
+    return {
+      start: parseCssPx(style.paddingTop) + parseCssPx(style.borderTopWidth),
+      end: parseCssPx(style.paddingBottom) + parseCssPx(style.borderBottomWidth),
+    }
+  }
+  return {
+    start: parseCssPx(style.paddingLeft) + parseCssPx(style.borderLeftWidth),
+    end: parseCssPx(style.paddingRight) + parseCssPx(style.borderRightWidth),
+  }
 }
 type ScrollAreaGeometrySnapshot = {
   scrollHeight: number; scrollWidth: number; clientHeight: number; clientWidth: number
@@ -265,6 +291,8 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     clientWidth: null,
     trackHeight: null,
     trackWidth: null,
+    trackInsetY: null,
+    trackInsetX: null,
   })
   const overflowEdgesRef = React.useRef<ScrollAreaOverflowEdges>({ xStart: false, xEnd: false, yStart: false, yEnd: false })
   const hiddenStateRef = React.useRef<ScrollAreaHiddenState>({ x: true, y: true })
@@ -281,6 +309,8 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     dims.clientWidth = null
     dims.trackHeight = null
     dims.trackWidth = null
+    dims.trackInsetY = null
+    dims.trackInsetX = null
   }, [])
 
   const setScrolling = React.useCallback((next: boolean) => {
@@ -303,12 +333,18 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     if (node) applyEdgeAttributes(node, overflowEdgesRef.current)
   }, [invalidateDimensions])
   const bindScrollbarYRef = React.useCallback((node: HTMLDivElement | null) => {
-    if (scrollbarYRef.current !== node) cachedDimsRef.current.trackHeight = null
+    if (scrollbarYRef.current !== node) {
+      cachedDimsRef.current.trackHeight = null
+      cachedDimsRef.current.trackInsetY = null
+    }
     scrollbarYRef.current = node
     node?.toggleAttribute("data-scrolling", scrollingRef.current)
   }, [])
   const bindScrollbarXRef = React.useCallback((node: HTMLDivElement | null) => {
-    if (scrollbarXRef.current !== node) cachedDimsRef.current.trackWidth = null
+    if (scrollbarXRef.current !== node) {
+      cachedDimsRef.current.trackWidth = null
+      cachedDimsRef.current.trackInsetX = null
+    }
     scrollbarXRef.current = node
     node?.toggleAttribute("data-scrolling", scrollingRef.current)
   }, [])
@@ -327,6 +363,22 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     }
   }, [clearScrollTimer])
 
+  const getTrackInsets = React.useCallback(
+    (scrollbar: HTMLDivElement, isVertical: boolean, forceRefresh: boolean): TrackInsets => {
+      const dims = cachedDimsRef.current
+      const cached = isVertical ? dims.trackInsetY : dims.trackInsetX
+      if (!forceRefresh && cached !== null) return cached
+      const insets = readTrackInsets(scrollbar, isVertical)
+      if (isVertical) {
+        dims.trackInsetY = insets
+      } else {
+        dims.trackInsetX = insets
+      }
+      return insets
+    },
+    [],
+  )
+
   const readThumbGeometry = React.useCallback((forceRefresh = false): ScrollAreaGeometrySnapshot | null => {
     const viewport = viewportRef.current
     if (!viewport) return null
@@ -341,27 +393,35 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     const scrollbarX = scrollbarXRef.current
     let trackHeight = 0
     if (scrollbarY) {
-      trackHeight = !forceRefresh && dims.trackHeight !== null
-        ? dims.trackHeight
-        : (scrollbarY.offsetHeight || clientHeight)
-      dims.trackHeight = trackHeight
+      if (!forceRefresh && dims.trackHeight !== null) {
+        trackHeight = dims.trackHeight
+      } else {
+        const insetsY = getTrackInsets(scrollbarY, true, forceRefresh)
+        trackHeight = Math.max(0, (scrollbarY.offsetHeight || clientHeight) - insetsY.start - insetsY.end)
+        dims.trackHeight = trackHeight
+      }
     } else {
       dims.trackHeight = null
+      dims.trackInsetY = null
     }
     let trackWidth = 0
     if (scrollbarX) {
-      trackWidth = !forceRefresh && dims.trackWidth !== null
-        ? dims.trackWidth
-        : (scrollbarX.offsetWidth || clientWidth)
-      dims.trackWidth = trackWidth
+      if (!forceRefresh && dims.trackWidth !== null) {
+        trackWidth = dims.trackWidth
+      } else {
+        const insetsX = getTrackInsets(scrollbarX, false, forceRefresh)
+        trackWidth = Math.max(0, (scrollbarX.offsetWidth || clientWidth) - insetsX.start - insetsX.end)
+        dims.trackWidth = trackWidth
+      }
     } else {
       dims.trackWidth = null
+      dims.trackInsetX = null
     }
     const { scrollTop, scrollLeft } = viewport
     return {
       scrollHeight, scrollWidth, clientHeight, clientWidth, scrollTop, scrollLeft, trackHeight, trackWidth,
     }
-  }, [])
+  }, [getTrackInsets])
 
   const applyThumbGeometry = React.useCallback((snap: ScrollAreaGeometrySnapshot) => {
     hasMeasuredOnceRef.current = true
@@ -377,7 +437,8 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     const maxScrollX = Math.max(0, scrollWidth - clientWidth)
 
     if (!hiddenY && scrollbarY && thumbY && trackHeight > 0) {
-      const thumbHeight = Math.max(MIN_THUMB_SIZE_PX, Math.min(trackHeight, Math.round((clientHeight / scrollHeight) * trackHeight)))
+      const proportionalHeight = Math.round((clientHeight / scrollHeight) * trackHeight)
+      const thumbHeight = Math.min(trackHeight, Math.max(MIN_THUMB_SIZE_PX, proportionalHeight))
       const nextHeightPx = `${thumbHeight}px`
       if (thumbY.style.height !== nextHeightPx) {
         thumbY.style.height = nextHeightPx
@@ -391,7 +452,8 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     }
 
     if (!hiddenX && scrollbarX && thumbX && trackWidth > 0) {
-      const thumbWidth = Math.max(MIN_THUMB_SIZE_PX, Math.min(trackWidth, Math.round((clientWidth / scrollWidth) * trackWidth)))
+      const proportionalWidth = Math.round((clientWidth / scrollWidth) * trackWidth)
+      const thumbWidth = Math.min(trackWidth, Math.max(MIN_THUMB_SIZE_PX, proportionalWidth))
       const nextWidthPx = `${thumbWidth}px`
       if (thumbX.style.width !== nextWidthPx) {
         thumbX.style.width = nextWidthPx
@@ -437,9 +499,9 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     return task
   }, [applyThumbGeometry, readThumbGeometry])
 
-  const syncThumbPositionNow = React.useCallback(() => {
+  const syncThumbPositionNow = React.useCallback((forceRefresh = true) => {
     if (syncTaskRef.current) cancelScrollAreaTask(syncTaskRef.current)
-    const snap = readThumbGeometry(true)
+    const snap = readThumbGeometry(forceRefresh)
     if (snap) applyThumbGeometry(snap)
   }, [applyThumbGeometry, readThumbGeometry])
 
@@ -483,8 +545,10 @@ export function useScrollAreaController(): ScrollAreaContextValue {
   const onScrollbarResize = React.useCallback((axis: "x" | "y", entries?: readonly ResizeObserverEntry[]) => {
     if (axis === "y") {
       cachedDimsRef.current.trackHeight = null
+      cachedDimsRef.current.trackInsetY = null
     } else {
       cachedDimsRef.current.trackWidth = null
+      cachedDimsRef.current.trackInsetX = null
     }
     const rect = entries?.[0]?.contentRect
     if (entries?.length && rect && (axis === "y" ? rect.height <= 0 : rect.width <= 0)) return
@@ -531,9 +595,16 @@ export function useScrollAreaController(): ScrollAreaContextValue {
           ? viewport.scrollHeight - viewport.clientHeight
           : viewport.scrollWidth - viewport.clientWidth,
       )
-      const trackSize = isVertical
+      const insets = getTrackInsets(scrollbar, isVertical, false)
+      const rawTrackSize = isVertical
         ? (scrollbar.offsetHeight || viewport.clientHeight)
         : (scrollbar.offsetWidth || viewport.clientWidth)
+      const trackSize = Math.max(0, rawTrackSize - insets.start - insets.end)
+      if (isVertical) {
+        cachedDimsRef.current.trackHeight = trackSize
+      } else {
+        cachedDimsRef.current.trackWidth = trackSize
+      }
       const thumbSize = isVertical ? thumb.offsetHeight : thumb.offsetWidth
       const maxThumbOffset = Math.max(1, trackSize - thumbSize)
 
@@ -549,7 +620,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       clearScrollTimer()
       setScrolling(true)
     },
-    [clearScrollTimer, setScrolling, syncThumbPositionNow],
+    [clearScrollTimer, getTrackInsets, setScrolling, syncThumbPositionNow],
   )
 
   const onThumbPointerMove = React.useCallback(
@@ -567,7 +638,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       } else {
         viewport.scrollLeft = nextScroll
       }
-      syncThumbPositionNow()
+      syncThumbPositionNow(false)
     },
     [syncThumbPositionNow],
   )
@@ -605,10 +676,12 @@ export function useScrollAreaController(): ScrollAreaContextValue {
 
       const rect = scrollbar.getBoundingClientRect()
       const isVertical = orientation === "vertical"
-      const trackSize = isVertical ? rect.height : rect.width
+      const insets = getTrackInsets(scrollbar, isVertical, false)
+      const trackSize = Math.max(0, (isVertical ? rect.height : rect.width) - insets.start - insets.end)
       const thumbSize = thumb ? (isVertical ? thumb.offsetHeight : thumb.offsetWidth) : 0
       const maxThumbOffset = Math.max(1, trackSize - thumbSize)
-      const pointerOffset = (isVertical ? event.clientY - rect.top : event.clientX - rect.left) - thumbSize / 2
+      const pointerPos = isVertical ? event.clientY - rect.top : event.clientX - rect.left
+      const pointerOffset = pointerPos - insets.start - thumbSize / 2
       const ratio = Math.max(0, Math.min(1, pointerOffset / maxThumbOffset))
       const maxScroll = Math.max(
         0,
@@ -623,7 +696,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       }
       syncThumbPositionNow()
     },
-    [syncThumbPositionNow],
+    [getTrackInsets, syncThumbPositionNow],
   )
 
   return React.useMemo(
