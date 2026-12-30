@@ -9121,7 +9121,10 @@
       "application": "Web",
       "candidates": [
         "DpaAnnexes",
-        "FieldRow"
+        "DpaEntityValue",
+        "DpaFieldList",
+        "DpaRichText",
+        "PartyCard"
       ],
       "kind": "composition",
       "examples": [
@@ -9136,8 +9139,9 @@
       "source": "src/web/src/components/dpa/dpa-content.tsx",
       "application": "Web",
       "candidates": [
+        "ClauseBody",
         "DpaContent",
-        "SecurityEmailLink"
+        "ListTag"
       ],
       "kind": "composition",
       "examples": [
