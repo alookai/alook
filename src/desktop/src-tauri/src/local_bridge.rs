@@ -1703,10 +1703,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    struct ActiveAccountTestGuard<'a> {
+        _lock: tokio::sync::MutexGuard<'a, ()>,
+    }
+
+    impl ActiveAccountTestGuard<'_> {
+        fn lock_blocking() -> Self {
+            let lock = ACTIVE_ACCOUNT_TEST_LOCK.blocking_lock();
+            let _ = set_active_account_user_id(None);
+            Self { _lock: lock }
+        }
+
+        async fn lock_async() -> Self {
+            let lock = ACTIVE_ACCOUNT_TEST_LOCK.lock().await;
+            let _ = set_active_account_user_id(None);
+            Self { _lock: lock }
+        }
+    }
+
+    impl Drop for ActiveAccountTestGuard<'_> {
+        fn drop(&mut self) {
+            let _ = set_active_account_user_id(None);
+        }
+    }
+
     #[test]
     fn active_account_snapshot_fails_closed_when_empty_or_changed() {
-        let _lock = ACTIVE_ACCOUNT_TEST_LOCK.blocking_lock();
-        let _ = set_active_account_user_id(None);
+        let _guard = ActiveAccountTestGuard::lock_blocking();
         assert!(require_active_account_snapshot().is_err());
 
         let gen1 = set_active_account_user_id(Some("u_alice".to_string()));
@@ -1770,7 +1793,7 @@ mod tests {
             }
         });
 
-        let _lock = ACTIVE_ACCOUNT_TEST_LOCK.lock().await;
+        let _guard = ActiveAccountTestGuard::lock_async().await;
         let gen1 = set_active_account_user_id(Some("u_alice".to_string()));
         let target = ResolvedBridgeTarget {
             endpoint: sock.to_string_lossy().into_owned(),
@@ -1846,7 +1869,7 @@ mod tests {
 
     #[test]
     fn active_account_session_atomic_snapshot_never_tears_under_concurrency() {
-        let _lock = ACTIVE_ACCOUNT_TEST_LOCK.blocking_lock();
+        let _guard = ActiveAccountTestGuard::lock_blocking();
         use std::sync::{Arc, Barrier};
         let barrier = Arc::new(Barrier::new(2));
         let b2 = barrier.clone();
@@ -1865,6 +1888,32 @@ mod tests {
             }
         }
         writer.join().unwrap();
+    }
+
+    #[test]
+    fn active_account_test_guard_resets_state_on_entry_drop_and_panic() {
+        let result = std::panic::catch_unwind(|| {
+            let _guard = ActiveAccountTestGuard::lock_blocking();
+            assert!(require_active_account_snapshot().is_err());
+            let _ = set_active_account_user_id(Some("u_leaked".to_string()));
+            panic!("simulated test failure while holding guard");
+        });
+        assert!(result.is_err());
+
+        // Subsequent acquisition must observe a clean reset state even after a prior panic.
+        let _guard = ActiveAccountTestGuard::lock_blocking();
+        assert!(require_active_account_snapshot().is_err());
+    }
+
+    #[tokio::test]
+    async fn active_account_test_guard_async_resets_state_on_entry_and_drop() {
+        {
+            let _guard = ActiveAccountTestGuard::lock_async().await;
+            assert!(require_active_account_snapshot().is_err());
+            let _ = set_active_account_user_id(Some("u_async_leaked".to_string()));
+        }
+        let _guard = ActiveAccountTestGuard::lock_async().await;
+        assert!(require_active_account_snapshot().is_err());
     }
 
     #[test]
@@ -2249,7 +2298,7 @@ mod tests {
             }
         });
 
-        let _lock = ACTIVE_ACCOUNT_TEST_LOCK.lock().await;
+        let _guard = ActiveAccountTestGuard::lock_async().await;
         let gen1 = set_active_account_user_id(Some("u_alice".to_string()));
         let target = ResolvedBridgeTarget {
             endpoint: sock.to_string_lossy().into_owned(),
@@ -2265,7 +2314,6 @@ mod tests {
         )
         .await;
         assert_eq!(res, LocalBridgeReprobeResult::unavailable());
-        let _ = set_active_account_user_id(None);
         let _ = server.await;
         assert!(!saw_bytes.load(AtomicOrdering::SeqCst));
         let _ = std::fs::remove_dir_all(&dir);
