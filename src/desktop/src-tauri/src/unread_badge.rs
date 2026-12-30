@@ -11,16 +11,16 @@ pub const MAIN_TRAY_ID: &str = "main-tray";
 
 const MAX_BADGE_COUNT: u32 = 99_999;
 
-#[cfg(desktop)]
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 const COLOR_TRAY_ICON_BYTES: &[u8] = include_bytes!("../icons/tray-windows-linux-color.png");
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 const MACOS_TEMPLATE_TRAY_ICON_BYTES: &[u8] = include_bytes!("../icons/tray-macos-template.png");
 
-#[cfg(desktop)]
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 const BADGE_RED: [u8; 4] = [229, 72, 77, 255];
 #[cfg(any(target_os = "windows", test))]
 const BADGE_WHITE: [u8; 4] = [255, 255, 255, 255];
-#[cfg(desktop)]
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 const BADGE_HALO: [u8; 4] = [20, 20, 24, 210];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -94,12 +94,14 @@ static LAST_DESKTOP_BADGE: Mutex<DesktopBadgeCache> = Mutex::new(DesktopBadgeCac
     last: None,
     exited: false,
 });
-#[cfg(desktop)]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 static UNREAD_COLOR_TRAY_ICON: OnceLock<Image<'static>> = OnceLock::new();
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 static BASE_COLOR_TRAY_ICON: OnceLock<Image<'static>> = OnceLock::new();
 #[cfg(target_os = "macos")]
 static MACOS_BASE_TRAY_ICON: OnceLock<Image<'static>> = OnceLock::new();
+#[cfg(target_os = "macos")]
+static MACOS_UNREAD_TRAY_ICON: OnceLock<Image<'static>> = OnceLock::new();
 
 #[cfg(any(target_os = "macos", test))]
 fn macos_dock_badge_label(state: UnreadBadgeState) -> Option<String> {
@@ -123,7 +125,7 @@ fn linux_badge_count(state: UnreadBadgeState) -> Option<i64> {
     }
 }
 
-#[cfg(desktop)]
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 fn blend_pixel(dst: &mut [u8], src: [u8; 4], coverage: f32) {
     let alpha = ((src[3] as f32 / 255.0) * coverage).clamp(0.0, 1.0);
     if alpha <= 0.0 {
@@ -144,7 +146,7 @@ fn blend_pixel(dst: &mut [u8], src: [u8; 4], coverage: f32) {
     dst[3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
 }
 
-#[cfg(desktop)]
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 fn compose_unread_tray_rgba(base_rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
     let mut out = base_rgba.to_vec();
     if width == 0 || height == 0 || out.len() < (width as usize) * (height as usize) * 4 {
@@ -173,6 +175,45 @@ fn compose_unread_tray_rgba(base_rgba: &[u8], width: u32, height: u32) -> Vec<u8
             if dot_cov > 0.0 {
                 blend_pixel(pixel, BADGE_RED, dot_cov);
             }
+        }
+    }
+    out
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn compose_macos_unread_template_rgba(base_rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
+    let mut out = base_rgba.to_vec();
+    if width == 0 || height == 0 || out.len() < (width as usize) * (height as usize) * 4 {
+        return out;
+    }
+    let w = width as f32;
+    let h = height as f32;
+    let dim = w.min(h);
+    // Calibrated for the 44x44 Retina template canvas (36x36 centered artwork):
+    // top-right monochrome dot with an anti-aliased transparent alpha knockout moat.
+    let cx = w * 0.785;
+    let cy = h * 0.215;
+    let dot_r = (dim * (4.6 / 44.0)).max(2.5);
+    let knockout_r = (dim * (6.9 / 44.0)).max(dot_r + 1.5);
+
+    for y in 0..height {
+        for x in 0..width {
+            let dx = (x as f32 + 0.5) - cx;
+            let dy = (y as f32 + 0.5) - cy;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist > knockout_r + 0.5 {
+                continue;
+            }
+            let idx = ((y * width + x) as usize) * 4;
+            let base_a = out[idx + 3] as f32 / 255.0;
+            let knockout_cov = (knockout_r + 0.5 - dist).clamp(0.0, 1.0);
+            let carved_a = base_a * (1.0 - knockout_cov);
+            let dot_cov = (dot_r + 0.5 - dist).clamp(0.0, 1.0);
+            let out_a = (carved_a + dot_cov * (1.0 - carved_a)).clamp(0.0, 1.0);
+            out[idx] = 0;
+            out[idx + 1] = 0;
+            out[idx + 2] = 0;
+            out[idx + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
         }
     }
     out
@@ -258,7 +299,7 @@ fn render_windows_overlay_rgba(state: UnreadBadgeState) -> Option<Vec<u8>> {
     Some(rgba)
 }
 
-#[cfg(desktop)]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 fn unread_color_tray_icon() -> &'static Image<'static> {
     UNREAD_COLOR_TRAY_ICON.get_or_init(|| {
         let base = Image::from_bytes(COLOR_TRAY_ICON_BYTES).expect("color tray icon");
@@ -283,6 +324,15 @@ fn macos_base_tray_icon() -> &'static Image<'static> {
     })
 }
 
+#[cfg(target_os = "macos")]
+fn macos_unread_tray_icon() -> &'static Image<'static> {
+    MACOS_UNREAD_TRAY_ICON.get_or_init(|| {
+        let base = Image::from_bytes(MACOS_TEMPLATE_TRAY_ICON_BYTES).expect("macOS tray icon");
+        let rgba = compose_macos_unread_template_rgba(base.rgba(), base.width(), base.height());
+        Image::new_owned(rgba, base.width(), base.height())
+    })
+}
+
 #[cfg(desktop)]
 fn apply_tray_indicator(app: &AppHandle, show_unread: bool) {
     let Some(tray) = app.tray_by_id(MAIN_TRAY_ID) else {
@@ -290,11 +340,12 @@ fn apply_tray_indicator(app: &AppHandle, show_unread: bool) {
     };
     #[cfg(target_os = "macos")]
     {
-        if show_unread {
-            let _ = tray.set_icon(Some(unread_color_tray_icon().clone()));
+        let icon = if show_unread {
+            macos_unread_tray_icon().clone()
         } else {
-            let _ = tray.set_icon_templated(Some(macos_base_tray_icon().clone()));
-        }
+            macos_base_tray_icon().clone()
+        };
+        let _ = tray.set_icon_templated(Some(icon));
     }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
@@ -505,6 +556,59 @@ mod tests {
         assert!(composed
             .chunks_exact(4)
             .any(|px| px[0] >= 220 && px[1] <= 80 && px[2] <= 85 && px[3] == 255));
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn macos_unread_template_adds_monochrome_dot_and_alpha_knockout_moat() {
+        let base = Image::from_bytes(MACOS_TEMPLATE_TRAY_ICON_BYTES).unwrap();
+        assert_eq!((base.width(), base.height()), (44, 44));
+        let width = base.width();
+        let height = base.height();
+        let composed = compose_macos_unread_template_rgba(base.rgba(), width, height);
+        assert_eq!(composed.len(), base.rgba().len());
+        assert_ne!(composed.as_slice(), base.rgba());
+
+        for px in composed.chunks_exact(4) {
+            if px[3] > 0 {
+                assert_eq!(&px[..3], &[0, 0, 0], "template icon must remain monochrome");
+            }
+        }
+
+        let center_idx = ((9 * width + 34) as usize) * 4;
+        assert_eq!(&composed[center_idx..center_idx + 4], &[0, 0, 0, 255]);
+
+        let mut solid_dot_pixels = 0_u32;
+        let mut carved_moat_pixels = 0_u32;
+        for y in 0..height {
+            for x in 0..width {
+                let idx = ((y * width + x) as usize) * 4;
+                let base_px = &base.rgba()[idx..idx + 4];
+                let comp_px = &composed[idx..idx + 4];
+
+                if x == 0 || x == width - 1 || y == 0 || y == height - 1 {
+                    assert_eq!(comp_px[3], 0, "canvas edges must remain clear");
+                }
+                if (29..=40).contains(&x) && (4..=15).contains(&y) && comp_px[3] == 255 {
+                    solid_dot_pixels += 1;
+                }
+                if base_px[3] >= 200 && comp_px[3] == 0 {
+                    carved_moat_pixels += 1;
+                }
+                if ((24..=29).contains(&x) && (15..=20).contains(&y)) || y >= 22 {
+                    assert_eq!(
+                        comp_px, base_px,
+                        "right eye and lower silhouette must remain untouched at ({x}, {y})"
+                    );
+                }
+            }
+        }
+
+        assert!(solid_dot_pixels >= 40, "expected solid top-right unread dot");
+        assert!(
+            carved_moat_pixels >= 10,
+            "expected transparent alpha knockout moat carved into top-right shoulder"
+        );
     }
 
     #[cfg(desktop)]
