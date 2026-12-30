@@ -1,6 +1,16 @@
 "use client"
 
 import { useCallback, useMemo, useRef } from "react"
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import {
+  community_shell_inbox_conversation_unavailable,
+} from "#paraglide/messages/community_shell_inbox_conversation_unavailable"
+import { community_shell_inbox_earlier_unread } from "#paraglide/messages/community_shell_inbox_earlier_unread"
+import {
+  community_shell_inbox_loading_unread_messages,
+} from "#paraglide/messages/community_shell_inbox_loading_unread_messages"
+import { community_shell_inbox_no_unread_messages } from "#paraglide/messages/community_shell_inbox_no_unread_messages"
+import { community_shell_inbox_unread_load_error } from "#paraglide/messages/community_shell_inbox_unread_load_error"
 import { FORUM_ARCHIVE_TAG, messagePreview, messagePreviewText } from "@alook/shared"
 import { useInboxMessagesOpenTelemetry } from "@/lib/community/inbox/inbox-open-telemetry"
 import { useInboxArrivalMotion } from "@/hooks/community/use-inbox-arrival-motion"
@@ -172,11 +182,21 @@ export function InboxUnreadMessages({
     flattenedCount: flattened.length,
   })
   const isForumSkeleton = isForumChannel
-  if (!query.accessAllowed) return <p className="py-1.5 text-sm text-muted-foreground">This conversation is unavailable</p>
+  if (!query.accessAllowed) {
+    return (
+      <p className="py-1.5 text-sm text-muted-foreground">
+        {community_shell_inbox_conversation_unavailable()}
+      </p>
+    )
+  }
   return <div className="flex flex-col gap-1" data-testid={tid.inboxUnreadMessages(channelId)}>
     {query.loading && messages.length === 0 && (
       isForumSkeleton
-        ? <div role="status" aria-label="Loading unread messages" className="-mx-1 flex flex-col gap-2 pb-1">
+        ? <div
+            role="status"
+            aria-label={community_shell_inbox_loading_unread_messages()}
+            className="-mx-1 flex flex-col gap-2 pb-1"
+          >
             <ForumPostListItem first>
               <ForumPostSkeleton />
             </ForumPostListItem>
@@ -187,7 +207,11 @@ export function InboxUnreadMessages({
             </div>
           </div>
         : continuation
-          ? <SkeletonGroup role="status" aria-label="Loading unread messages" className="flex flex-col gap-4 py-2">
+          ? <SkeletonGroup
+              role="status"
+              aria-label={community_shell_inbox_loading_unread_messages()}
+              className="flex flex-col gap-4 py-2"
+            >
               <div className="flex min-w-0 flex-col gap-2">
                 <Skeleton className="h-2.5 w-14 rounded opacity-70" />
                 <Skeleton className="h-3.5 w-11/12 rounded" />
@@ -202,7 +226,11 @@ export function InboxUnreadMessages({
                 <Skeleton className="h-3.5 w-1/2 rounded" />
               </div>
             </SkeletonGroup>
-          : <SkeletonGroup role="status" aria-label="Loading unread messages" className="flex flex-col gap-4 py-2">
+          : <SkeletonGroup
+              role="status"
+              aria-label={community_shell_inbox_loading_unread_messages()}
+              className="flex flex-col gap-4 py-2"
+            >
               <div className="flex items-start gap-2">
                 <Skeleton className="size-8 shrink-0 rounded-full" />
                 <div className="flex min-w-0 flex-1 flex-col gap-2">
@@ -235,9 +263,9 @@ export function InboxUnreadMessages({
     )}
     {query.failed && messages.length === 0 && (
       <div role="alert" data-slot="inbox-unread-error" className="flex items-center justify-between gap-2 rounded-xl bg-destructive/10 px-3 py-2 text-xs text-destructive">
-        <span>Couldn&apos;t load unread messages</span>
+        <span>{community_shell_inbox_unread_load_error()}</span>
         <Button type="button" variant="ghost" size="sm" className="min-h-11 px-2 text-xs text-destructive hover:bg-destructive/12 hover:text-destructive sm:h-7 sm:min-h-0" onClick={() => { void query.retry() }}>
-          Retry
+          {common_action_retry()}
         </Button>
       </div>
     )}
@@ -246,7 +274,7 @@ export function InboxUnreadMessages({
         data-slot="inbox-earlier-unread-banner"
         className="cursor-pointer rounded-lg bg-muted/60 px-2.5 py-1.5 text-center text-xs font-medium text-muted-foreground transition-colors hover:bg-muted"
       >
-        Open this chat for earlier unread messages
+        {community_shell_inbox_earlier_unread()}
       </div>
     )}
     {visibleFlattened.length > 0 && (
@@ -392,6 +420,10 @@ export function InboxUnreadMessages({
           </div>
         </MessageOverlayHostProvider>
     )}
-    {query.empty && messages.length === 0 && <p className="py-1.5 text-sm text-muted-foreground">No unread messages</p>}
+    {query.empty && messages.length === 0 && (
+      <p className="py-1.5 text-sm text-muted-foreground">
+        {community_shell_inbox_no_unread_messages()}
+      </p>
+    )}
   </div>
 }

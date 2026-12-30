@@ -13,6 +13,7 @@ import {
   type RefObject,
 } from "react"
 import { flushSync } from "react-dom"
+import { community_shell_skip_to_main } from "#paraglide/messages/community_shell_skip_to_main"
 import {
   useDefaultLayout,
   type GroupImperativeHandle,
@@ -696,7 +697,7 @@ export function CommunityShellLayout({
           href="#community-main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-90 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground focus:ring-2 focus:ring-ring focus:outline-none"
         >
-          Skip to main content
+          {community_shell_skip_to_main()}
         </a>
       )}
       {!focused && (!isMobileDetail || preserveHiddenMobileModules) && (

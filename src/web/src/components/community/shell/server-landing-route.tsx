@@ -1,5 +1,6 @@
 "use client"
 
+import { community_shell_server_no_channels } from "#paraglide/messages/community_shell_server_no_channels"
 import { overlayLoad } from "@/lib/overlay-load"
 import { createElement, useCallback, useEffect, useRef, useState } from "react"
 import { canManageServer } from "@alook/shared"
@@ -64,7 +65,7 @@ export default function ServerDefaultPage() {
       <>
         <EmptyState
           icon={Hash}
-          label="No channels yet"
+          label={community_shell_server_no_channels()}
           description={
             isAdmin
               ? "Create your first channel to start organizing conversations."

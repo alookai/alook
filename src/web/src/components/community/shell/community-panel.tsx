@@ -1,6 +1,10 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { community_shell_threads_load_failed } from "#paraglide/messages/community_shell_threads_load_failed"
+import { community_shell_threads_refresh_failed } from "#paraglide/messages/community_shell_threads_refresh_failed"
+import { community_shell_threads_retry_aria } from "#paraglide/messages/community_shell_threads_retry_aria"
 import { MessagesSquare, Users } from "@/components/icons/lucide"
 import type { CommunityRole as Role } from "@alook/shared"
 
@@ -178,12 +182,18 @@ function renderCommunityPanelBody({
 
   const failure = threadsError ? (
     <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
-      <span>Could not {threadsKnown ? "refresh" : "load"} threads.</span>
+      <span>
+        {threadsKnown ? community_shell_threads_refresh_failed() : community_shell_threads_load_failed()}
+      </span>
       <Button
-        type="button" variant="ghost" size="sm" aria-label="Retry threads"
-        disabled={!onRetryThreads} onClick={() => { void onRetryThreads?.() }}
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-label={community_shell_threads_retry_aria()}
+        disabled={!onRetryThreads}
+        onClick={() => { void onRetryThreads?.() }}
       >
-        Retry
+        {common_action_retry()}
       </Button>
     </div>
   ) : null

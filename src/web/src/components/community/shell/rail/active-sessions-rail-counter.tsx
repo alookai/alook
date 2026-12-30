@@ -1,6 +1,9 @@
 "use client"
 
 import { useCallback, useId, type CSSProperties, type ReactElement, type ReactNode } from "react"
+import {
+  community_shell_rail_active_sessions_aria,
+} from "#paraglide/messages/community_shell_rail_active_sessions_aria"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
@@ -28,7 +31,12 @@ const ACTIVE_SESSION_ROW_WIDTHS = ["w-28", "w-24", "w-32"] as const
 
 function ActiveSessionsPopoverSkeleton() {
   return (
-    <SkeletonGroup role="status" aria-label="Active sessions" aria-busy="true" className="flex flex-col p-2">
+    <SkeletonGroup
+      role="status"
+      aria-label={community_shell_rail_active_sessions_aria()}
+      aria-busy="true"
+      className="flex flex-col p-2"
+    >
       <div aria-hidden="true" className="flex min-h-7 items-center px-2">
         <Skeleton className="h-3 w-12 rounded" />
       </div>

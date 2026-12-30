@@ -2423,4 +2423,14 @@ describe("InboxPopover inline reply in Unreads", () => {
     expect(onOpenProfile).toHaveBeenNthCalledWith(1, "Helper", expect.anything(), "1234", "bot-1", null)
     expect(onOpenProfile).toHaveBeenNthCalledWith(2, "Helper", expect.anything(), "1234", "bot-1", "srv-inbox")
   })
+
+  it("renders a screen-reader-only Inbox heading when showHeaderTitle is false", () => {
+    const view = renderPopover({ showHeaderTitle: false })
+    const header = view.container.querySelector('[data-slot="inbox-header"]')
+    expect(header?.getAttribute("data-header-title-hidden")).toBe("true")
+    const heading = header?.querySelector("h2")
+    expect(heading?.className).toContain("sr-only")
+    expect(heading?.textContent).toBe("Inbox")
+    view.unmount()
+  })
 })

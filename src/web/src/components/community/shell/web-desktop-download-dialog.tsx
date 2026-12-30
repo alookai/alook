@@ -1,6 +1,27 @@
 "use client"
 
 import { useCallback, useState } from "react"
+import { auth_mobile_continue_browser } from "#paraglide/messages/auth_mobile_continue_browser"
+import { auth_welcome_aria } from "#paraglide/messages/auth_welcome_aria"
+import { community_shell_download_all_platforms } from "#paraglide/messages/community_shell_download_all_platforms"
+import {
+  community_shell_download_choice_bots_desc,
+} from "#paraglide/messages/community_shell_download_choice_bots_desc"
+import {
+  community_shell_download_choice_bots_title,
+} from "#paraglide/messages/community_shell_download_choice_bots_title"
+import {
+  community_shell_download_choice_chat_desc,
+} from "#paraglide/messages/community_shell_download_choice_chat_desc"
+import {
+  community_shell_download_choice_chat_title,
+} from "#paraglide/messages/community_shell_download_choice_chat_title"
+import { community_shell_download_smoother_desc } from "#paraglide/messages/community_shell_download_smoother_desc"
+import { community_shell_download_smoother_title } from "#paraglide/messages/community_shell_download_smoother_title"
+import { community_shell_download_start_question } from "#paraglide/messages/community_shell_download_start_question"
+import {
+  community_shell_download_terminal_command,
+} from "#paraglide/messages/community_shell_download_terminal_command"
 import { overlayLoad } from "@/lib/overlay-load"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { isTauri } from "@alook/shared/mode"
@@ -191,9 +212,9 @@ export function WebDesktopDownloadDialog({
           </div>
 
           <DialogHeader className="min-w-0 max-w-full items-center gap-2 text-center">
-            <DialogTitle>Want a smoother start?</DialogTitle>
+            <DialogTitle>{community_shell_download_smoother_title()}</DialogTitle>
             <DialogDescription className="max-w-[34ch] text-balance leading-relaxed">
-              Download the desktop app for guided step-by-step setup on your computer.
+              {community_shell_download_smoother_desc()}
             </DialogDescription>
           </DialogHeader>
         </div>
@@ -242,7 +263,7 @@ export function WebDesktopDownloadDialog({
             data-testid={tid.webDesktopDownloadContinue}
             onClick={onDismiss}
           >
-            Continue in browser
+            {auth_mobile_continue_browser()}
           </Button>
           <div className="mt-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs font-medium text-muted-foreground">
             {onUseTerminal ? (
@@ -253,7 +274,7 @@ export function WebDesktopDownloadDialog({
                 className="max-w-full cursor-pointer rounded-sm px-2 py-1 text-center leading-snug transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Terminal className="mr-1.5 inline size-3.5 align-[-0.18em]" aria-hidden="true" />
-                Connect using a terminal command
+                {community_shell_download_terminal_command()}
               </button>
             ) : null}
             {action.showAllPlatforms ? (
@@ -269,7 +290,7 @@ export function WebDesktopDownloadDialog({
                 }}
                 className="inline-flex items-center gap-1 rounded-sm px-2 py-1 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                All platforms
+                {community_shell_download_all_platforms()}
                 <ArrowUpRight className="size-3.5" aria-hidden="true" />
               </a>
             ) : null}
@@ -317,9 +338,9 @@ export function WebMobileWelcomeDialog({
           </div>
 
           <DialogHeader className="items-center gap-1.5 text-center">
-            <DialogTitle>Welcome to Alook</DialogTitle>
+            <DialogTitle>{auth_welcome_aria()}</DialogTitle>
             <DialogDescription className="max-w-[30ch] text-balance leading-relaxed">
-              How do you want to start?
+              {community_shell_download_start_question()}
             </DialogDescription>
           </DialogHeader>
         </div>
@@ -339,10 +360,10 @@ export function WebMobileWelcomeDialog({
             </span>
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="truncate text-sm font-medium leading-snug text-foreground">
-                I want to have bots
+                {community_shell_download_choice_bots_title()}
               </span>
               <span className="truncate text-xs leading-snug text-muted-foreground">
-                Connect a computer to run agents
+                {community_shell_download_choice_bots_desc()}
               </span>
             </span>
             <ChevronRight
@@ -365,10 +386,10 @@ export function WebMobileWelcomeDialog({
             </span>
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="truncate text-sm font-medium leading-snug text-foreground">
-                I just want to chat
+                {community_shell_download_choice_chat_title()}
               </span>
               <span className="truncate text-xs leading-snug text-muted-foreground">
-                Explore channels and DMs first
+                {community_shell_download_choice_chat_desc()}
               </span>
             </span>
             <ChevronRight

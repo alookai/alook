@@ -1,6 +1,12 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { community_shell_feedback_send } from "#paraglide/messages/community_shell_feedback_send"
+import { community_shell_share_load_failed } from "#paraglide/messages/community_shell_share_load_failed"
+import { community_shell_share_note_aria } from "#paraglide/messages/community_shell_share_note_aria"
+import { community_shell_share_note_placeholder } from "#paraglide/messages/community_shell_share_note_placeholder"
+import { community_shell_share_title } from "#paraglide/messages/community_shell_share_title"
 import { isImeConfirming } from "@/lib/ime"
 import {
   FileIcon,
@@ -125,7 +131,7 @@ function ShareInPreviewStrip({
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium text-foreground">{item.meta.name}</span>
                 <span className="mt-0.5 block truncate text-2xs text-destructive">
-                  Couldn’t load
+                  {community_shell_share_load_failed()}
                 </span>
               </span>
             </div>
@@ -248,7 +254,7 @@ function ShareInTargetPickerView({
         data-own-padding=""
         className="flex h-[calc(var(--app-overlay-safe-height,100dvh)*0.9)] max-h-[calc(var(--app-overlay-safe-height,100dvh)-2rem)] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-132"
       >
-        <PeoplePickerHeader title="Share to" />
+        <PeoplePickerHeader title={community_shell_share_title()} />
 
         <ConversationPickerBody
           open={open}
@@ -285,9 +291,9 @@ function ShareInTargetPickerView({
             data-testid={tid.shareInMessageInput}
             value={note}
             onChange={(event) => onNoteChange(event.target.value)}
-            placeholder="Add a note (optional)"
+            placeholder={community_shell_share_note_placeholder()}
             maxLength={500}
-            aria-label="Optional note"
+            aria-label={community_shell_share_note_aria()}
             disabled={sending}
             className="h-9 rounded-xl text-sm"
             onKeyDown={(event) => {
@@ -302,7 +308,7 @@ function ShareInTargetPickerView({
             <PickerTargetFooterSummary target={selectedTarget} />
             <div className="flex shrink-0 items-center gap-2">
               <Button type="button" variant="outline" onClick={onCancel} disabled={sending}>
-                Cancel
+                {common_action_cancel()}
               </Button>
               <Button
                 type="button"
@@ -313,7 +319,7 @@ function ShareInTargetPickerView({
                 onClick={onSend}
                 className="gap-1.5"
               >
-                <span>Send</span>
+                <span>{community_shell_feedback_send()}</span>
               </Button>
             </div>
           </DialogFooter>

@@ -1,6 +1,7 @@
 "use client"
 
 import { memo, useCallback, useId, useState, type CSSProperties } from "react"
+import { community_bots_tasks_scroll_aria } from "#paraglide/messages/community_bots_tasks_scroll_aria"
 import { TASK_RAIL_GLYPH_CLASS } from "@/components/community/tasks/task-status-indicator"
 import taskStyles from "@/components/community/tasks/message-task-pill.module.css"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -105,7 +106,7 @@ function TasksPopoverSkeleton() {
   return (
     <SkeletonGroup
       role="status"
-      aria-label="Bot tasks"
+      aria-label={community_bots_tasks_scroll_aria()}
       aria-busy="true"
       className={cn(taskStyles.overviewFixedHeight, "flex flex-col overflow-hidden px-3 pt-3.5 pb-3")}
     >

@@ -1,6 +1,7 @@
 "use client"
 
 import { memo, useCallback, useId, type Ref } from "react"
+import { home_preview_inbox } from "#paraglide/messages/home_preview_inbox"
 import { Inbox } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
 import { NumberTicker } from "@/components/ui/number-ticker"
@@ -140,7 +141,7 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
           <Inbox aria-hidden="true" className="size-4.5 shrink-0" />
         </span>
         <span data-slot="inbox-action-label" className={cn(styles.label, "relative z-1 inline-grid flex-none items-center text-sm leading-normal whitespace-nowrap", showCount ? "font-semibold" : "font-medium")}>
-          <span className="min-w-0 overflow-hidden">Inbox</span>
+          <span className="min-w-0 overflow-hidden">{home_preview_inbox()}</span>
         </span>
         <span
           data-slot="inbox-unread-indicator" data-count={String(effectiveUnreadCount)} data-unread={showCount ? "true" : "false"} data-partial={effectivePartial ? "true" : "false"} aria-hidden="true"

@@ -1,12 +1,13 @@
 "use client"
 
+import { community_shell_loading } from "#paraglide/messages/community_shell_loading"
 import { AlookLoading } from "@/components/brand/alook-loading/alook-loading"
 
 export function CommunityConnectingIndicator({ titleId }: { titleId?: string }) {
   return (
     <div
       role="status"
-      aria-label="Loading"
+      aria-label={community_shell_loading()}
       aria-live="polite"
       aria-atomic="true"
       className="community-ws-connecting-loader"

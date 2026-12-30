@@ -1,6 +1,9 @@
 "use client"
 
 import type { ReactNode } from "react"
+import {
+  community_shell_inbox_loading_unread_channels,
+} from "#paraglide/messages/community_shell_inbox_loading_unread_channels"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
 import styles from "./community-inbox-popover.module.css"
@@ -68,7 +71,7 @@ export function InboxUnreadsSkeleton({ showComposer = true }: { showComposer?: b
   return (
     <div
       role="status"
-      aria-label="Loading unread channels"
+      aria-label={community_shell_inbox_loading_unread_channels()}
       data-fanned="true"
       data-fan-depth="2"
       className={cn(styles.deckRoot, "pointer-events-none relative flex min-h-0 flex-col overflow-visible")}

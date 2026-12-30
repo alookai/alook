@@ -1,3 +1,22 @@
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { community_shell_inbox_caught_up } from "#paraglide/messages/community_shell_inbox_caught_up"
+import { community_shell_inbox_caught_up_desc } from "#paraglide/messages/community_shell_inbox_caught_up_desc"
+import {
+  community_shell_inbox_dismiss_question_aria,
+} from "#paraglide/messages/community_shell_inbox_dismiss_question_aria"
+import {
+  community_shell_inbox_friend_requests_count,
+} from "#paraglide/messages/community_shell_inbox_friend_requests_count"
+import { community_shell_inbox_no_unread_messages } from "#paraglide/messages/community_shell_inbox_no_unread_messages"
+import { community_shell_inbox_question } from "#paraglide/messages/community_shell_inbox_question"
+import { community_shell_inbox_read_status_error } from "#paraglide/messages/community_shell_inbox_read_status_error"
+import {
+  community_shell_inbox_reply_directly_placeholder,
+} from "#paraglide/messages/community_shell_inbox_reply_directly_placeholder"
+import { community_shell_inbox_tab_marked } from "#paraglide/messages/community_shell_inbox_tab_marked"
+import { community_shell_inbox_tab_unreads } from "#paraglide/messages/community_shell_inbox_tab_unreads"
+import { community_shell_pinned } from "#paraglide/messages/community_shell_pinned"
+import { home_preview_inbox } from "#paraglide/messages/home_preview_inbox"
 import { copyTextWithFeedback } from "@/lib/clipboard"
 import { CheckCheck } from "lucide-react"
 import { ArrowUpRight, Check, Inbox, LoaderCircle, X } from "@/components/icons/lucide";
@@ -22,31 +41,15 @@ import { AttentionLoadError, InboxEmptyCard, InboxPinnedTab } from "./inbox-pinn
 import { InboxMarkedTab } from "./inbox-marked-tab"
 import { formatDirectThreadTitle, normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
 import {
-  entityIconClassName,
-  InboxDeckCardScrollPreview,
-  InboxDeckCountPill,
-  InboxDmCardIdentity,
-  InboxIconAction,
-  InboxIdentityBadge,
-  InboxServerCardIdentity,
-  resolveInboxChannelLocation,
-  resolveInboxDirectCardMeta,
-  resolveIsPrivateChannel,
-  useInboxCardDirectory,
-  type InboxCardDirectory,
+  entityIconClassName, InboxDeckCardScrollPreview, InboxDeckCountPill, InboxDmCardIdentity, InboxIconAction,
+  InboxIdentityBadge, InboxServerCardIdentity, resolveInboxChannelLocation, resolveInboxDirectCardMeta,
+  resolveIsPrivateChannel, useInboxCardDirectory, type InboxCardDirectory,
 } from "./inbox-unread-indicator"
 import { InboxUnreadsSkeleton } from "./inbox-deck-placeholders"
 import {
-  buildForumUnreadOpeners,
-  buildInboxUnreadEntries,
-  collectInboxTabChannelIds,
-  collectInboxTabProfileIds,
-  groupInboxMentionsByChannel,
-  groupInboxTodos,
-  resolveMarkableUnreadTarget,
-  unreadEntryChannelId,
-  type UnreadDeckEntry,
-  type UnreadRowEntry,
+  buildForumUnreadOpeners, buildInboxUnreadEntries, collectInboxTabChannelIds, collectInboxTabProfileIds,
+  groupInboxMentionsByChannel, groupInboxTodos, resolveMarkableUnreadTarget, unreadEntryChannelId,
+  type UnreadDeckEntry, type UnreadRowEntry,
 } from "./inbox-unread-deck-entries"
 import { InboxUnreadMessages } from "./inbox-unread-messages"
 import type { ComposerHandle } from "../../messages/composer/composer"
@@ -56,19 +59,8 @@ import type { OpenProfile } from "../../social/profile-types"
 import { Avatar } from "../../community-avatar"
 import { GroupDmAvatar } from "../../group-dm-avatar"
 import type {
-  InboxChannelReplyOptions,
-  InboxFriendRequest,
-  InboxMessageReplyTarget,
-  InboxPinnedDm,
-  InboxReplyJumpTarget,
-  InboxTodo,
-  InboxUnreadMessagesInput,
-  Marked,
-  Mention,
-  UnreadChannel,
-  UnreadChild,
-  UnreadDm,
-  UnreadServer,
+  InboxChannelReplyOptions, InboxFriendRequest, InboxMessageReplyTarget, InboxPinnedDm, InboxReplyJumpTarget,
+  InboxTodo, InboxUnreadMessagesInput, Marked, Mention, UnreadChannel, UnreadChild, UnreadDm, UnreadServer,
 } from "@/lib/community/models/inbox"
 import type { FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
@@ -90,19 +82,11 @@ import { useInboxUnreadsOpenTelemetry } from "@/lib/community/inbox/inbox-open-t
 import { cancelInboxOpenTelemetry } from "@/lib/community/inbox/inbox-open-telemetry-state"
 import { useIsMobile } from "@/hooks/use-mobile"
 import styles from "./community-inbox-popover.module.css"
-import {
-  memo,
-  useCallback,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react"
+import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from "react"
 
 const EMPTY_MENTIONS: Mention[] = []
 
 export type InboxTab = "unreads" | "pinned" | "marked"
-
 const EMPTY_PINNED_DMS: InboxPinnedDm[] = []
 const NOOP = () => {}
 
@@ -310,7 +294,7 @@ function UnreadDeckCard({
           role="alert"
           className="mx-3.5 mb-1 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
         >
-          <span>Couldn&apos;t update read status</span>
+          <span>{community_shell_inbox_read_status_error()}</span>
           <Button
             variant="ghost"
             size="sm"
@@ -319,7 +303,7 @@ function UnreadDeckCard({
             aria-label={`Retry marking ${name} read`}
             onClick={() => mark(read.throughSeq)}
           >
-            Retry
+            {common_action_retry()}
           </Button>
         </div>
       )}
@@ -448,7 +432,11 @@ function UnreadsTab({
     return (
       <div data-testid={tid.inboxUnreadMessages(input.channelId)}>
         {flattened.length === 0
-          ? <p className="py-1.5 text-sm text-muted-foreground">No unread messages</p>
+          ? (
+            <p className="py-1.5 text-sm text-muted-foreground">
+              {community_shell_inbox_no_unread_messages()}
+            </p>
+          )
           : <MessageOverlayHostProvider>
               <div data-slot="inbox-card-messages" className={cn("flex min-w-0 flex-col gap-1", styles.messagesReveal)}>
                 {flattened.map((item, index) => {
@@ -839,7 +827,7 @@ function UnreadsTab({
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
               <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-foreground/6 px-2 text-xs font-medium text-muted-foreground dark:bg-white/10">
-                Question
+                {community_shell_inbox_question()}
               </span>
               {onDismissTodo && (
                 <IconButton
@@ -848,7 +836,7 @@ function UnreadsTab({
                   size="icon-sm"
                   tabIndex={meta.isActive ? undefined : -1}
                   data-testid={tid.inboxTodoDismiss(todo.messageId)}
-                  aria-label="Dismiss question"
+                  aria-label={community_shell_inbox_dismiss_question_aria()}
                   tooltip="Dismiss"
                   onClick={() => {
                     latchActiveSelection()
@@ -888,7 +876,7 @@ function UnreadsTab({
               {meta.isActive && !meta.isPreviewOnly ? (
                 <InboxInlineReply
                   draftKey={`todo:${todo.messageId}`}
-                  placeholder="Or reply directly…"
+                  placeholder={community_shell_inbox_reply_directly_placeholder()}
                   inputLabel="Reply directly to question"
                   inputTestId={tid.inboxTodoReplyInput(todo.messageId)}
                   sendTestId={tid.inboxTodoReplySend(todo.messageId)}
@@ -905,7 +893,10 @@ function UnreadsTab({
                   }}
                 />
               ) : (
-                <ComposerStaticShell placeholder="Or reply directly…" showAttach={false} />
+                <ComposerStaticShell
+                  placeholder={community_shell_inbox_reply_directly_placeholder()}
+                  showAttach={false}
+                />
               )}
             </div>
           )}
@@ -921,7 +912,7 @@ function UnreadsTab({
           <ScrollAreaViewport className="max-h-36 overflow-x-hidden overflow-y-auto overscroll-contain">
             <ScrollAreaContent className="flex flex-col gap-1.5 px-4 py-1 sm:px-24">
               <div className={cn("w-fit rounded-full px-2.5 py-0.5 text-xs font-medium text-muted-foreground", styles.floatingPill)}>
-                Friend requests — {friendRequests.length}
+                {community_shell_inbox_friend_requests_count({ count: friendRequests.length })}
               </div>
               {friendRequests.map((item) => {
                 const request = item.row
@@ -988,7 +979,14 @@ function UnreadsTab({
                 {item.error && (
                   <div role="status" aria-live="polite" className="mt-1 flex items-center justify-end gap-2 text-xs text-destructive">
                     <span>{item.error}</span>
-                    <Button variant="ghost" size="sm" className="min-h-11 min-w-11 font-medium underline sm:min-h-0 sm:min-w-0" onClick={() => onRetryFriendRequest?.(item)}>Retry</Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="min-h-11 min-w-11 font-medium underline sm:min-h-0 sm:min-w-0"
+                      onClick={() => onRetryFriendRequest?.(item)}
+                    >
+                      {common_action_retry()}
+                    </Button>
                   </div>
                 )}
               </div>
@@ -1006,8 +1004,8 @@ function UnreadsTab({
       {!loading && !error && nothingUnread && (
         <InboxEmptyCard
           icon={Check}
-          label="Caught up"
-          description="New mentions and replies land here."
+          label={community_shell_inbox_caught_up()}
+          description={community_shell_inbox_caught_up_desc()}
         />
       )}
       {unreadEntries.length > 0 && (
@@ -1238,10 +1236,12 @@ export const InboxPopover = memo(function InboxPopover({
         {showHeaderTitle ? (
           <div className="flex shrink-0 items-center gap-1.5">
             <Inbox className="size-4 shrink-0 text-muted-foreground" />
-            <h2 className="text-sm font-semibold leading-none tracking-tight text-foreground">Inbox</h2>
+            <h2 className="text-sm font-semibold leading-none tracking-tight text-foreground">
+              {home_preview_inbox()}
+            </h2>
           </div>
         ) : (
-          <h2 className="sr-only">Inbox</h2>
+          <h2 className="sr-only">{home_preview_inbox()}</h2>
         )}
         <TabsList
           data-testid={tid.inboxTabList}
@@ -1249,7 +1249,7 @@ export const InboxPopover = memo(function InboxPopover({
         >
           <TabsTrigger value="unreads">
             <span className="inline-flex items-center gap-1.5">
-              <span>Unreads</span>
+              <span>{community_shell_inbox_tab_unreads()}</span>
               {unreadDeckCount > 0 ? (
                 <TabsCount aria-label={unreadTabBadgeLabel}>
                   {unreadTabBadgeText}
@@ -1259,8 +1259,8 @@ export const InboxPopover = memo(function InboxPopover({
               ) : null}
             </span>
           </TabsTrigger>
-          <TabsTrigger value="pinned">Pinned</TabsTrigger>
-          <TabsTrigger value="marked">Marked</TabsTrigger>
+          <TabsTrigger value="pinned">{community_shell_pinned()}</TabsTrigger>
+          <TabsTrigger value="marked">{community_shell_inbox_tab_marked()}</TabsTrigger>
         </TabsList>
         {showMarkAllRead && (
           <IconButton

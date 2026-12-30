@@ -1,6 +1,7 @@
 "use client"
 
 import type { CSSProperties, ReactNode } from "react"
+import { community_shell_loading_community } from "#paraglide/messages/community_shell_loading_community"
 import { ChannelSidebarSkeleton } from "@/components/community/channels/sidebar/channel-sidebar"
 import { DmSidebarSkeleton } from "@/components/community/channels/dm/dm-sidebar-skeleton"
 import { AppSurface } from "@/components/ui/app-surface"
@@ -33,7 +34,7 @@ export function CommunitySessionPendingFrame({ pathname, children }: { pathname:
         } as CSSProperties}
         data-community-route-kind={plan.route}
         aria-busy="true"
-        aria-label="Loading community"
+        aria-label={community_shell_loading_community()}
       >
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           <AppSurface className="rounded-none border-0 bg-transparent">
@@ -67,7 +68,7 @@ export function CommunitySessionPendingFrame({ pathname, children }: { pathname:
       testId={tid.initialFrame}
       routeKind={plan.route}
       busy
-      label="Loading community"
+      label={community_shell_loading_community()}
       preserveHiddenMobileModules
     />
   )

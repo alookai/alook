@@ -1,30 +1,64 @@
 "use client"
 
 import {
-  memo,
-  useCallback,
-  useContext,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type RefObject,
+  memo, useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore, type RefObject,
 } from "react"
 import { messagePreviewText } from "@alook/shared"
+import {
+  community_shell_quick_switcher_close_aria,
+} from "#paraglide/messages/community_shell_quick_switcher_close_aria"
+import { community_shell_quick_switcher_dm } from "#paraglide/messages/community_shell_quick_switcher_dm"
+import {
+  community_shell_quick_switcher_error_desc,
+} from "#paraglide/messages/community_shell_quick_switcher_error_desc"
+import {
+  community_shell_quick_switcher_error_title,
+} from "#paraglide/messages/community_shell_quick_switcher_error_title"
+import {
+  community_shell_quick_switcher_filter_channels,
+} from "#paraglide/messages/community_shell_quick_switcher_filter_channels"
+import {
+  community_shell_quick_switcher_filter_people,
+} from "#paraglide/messages/community_shell_quick_switcher_filter_people"
+import {
+  community_shell_quick_switcher_hint_jump,
+} from "#paraglide/messages/community_shell_quick_switcher_hint_jump"
+import {
+  community_shell_quick_switcher_hint_move,
+} from "#paraglide/messages/community_shell_quick_switcher_hint_move"
+import {
+  community_shell_quick_switcher_input_aria,
+} from "#paraglide/messages/community_shell_quick_switcher_input_aria"
+import {
+  community_shell_quick_switcher_input_placeholder,
+} from "#paraglide/messages/community_shell_quick_switcher_input_placeholder"
+import {
+  community_shell_quick_switcher_loading_desc,
+} from "#paraglide/messages/community_shell_quick_switcher_loading_desc"
+import {
+  community_shell_quick_switcher_loading_title,
+} from "#paraglide/messages/community_shell_quick_switcher_loading_title"
+import { community_shell_quick_switcher_new_tab } from "#paraglide/messages/community_shell_quick_switcher_new_tab"
+import {
+  community_shell_quick_switcher_no_matches_desc,
+} from "#paraglide/messages/community_shell_quick_switcher_no_matches_desc"
+import {
+  community_shell_quick_switcher_no_matches_title,
+} from "#paraglide/messages/community_shell_quick_switcher_no_matches_title"
+import {
+  community_shell_quick_switcher_partial_error,
+} from "#paraglide/messages/community_shell_quick_switcher_partial_error"
+import {
+  community_shell_quick_switcher_results_aria,
+} from "#paraglide/messages/community_shell_quick_switcher_results_aria"
+import { community_shell_quick_switcher_title } from "#paraglide/messages/community_shell_quick_switcher_title"
+import { tools_mcp_server_trigger } from "#paraglide/messages/tools_mcp_server_trigger"
 import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/react-query"
 import { useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { cancelAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { isImeConfirming } from "@/lib/ime"
-import {
-  Bot,
-  CalendarDays,
-  Monitor,
-  Search,
-  Shield,
-  Users,
-  X,
-} from "@/components/icons/lucide"
+import { Bot, CalendarDays, Monitor, Search, Shield, Users, X } from "@/components/icons/lucide"
 import { AlookLogoMark } from "@/components/brand/alook-logo-mark"
 import { Avatar } from "@/components/community/community-avatar"
 import { EntityIcon } from "@/components/community/entity-icon"
@@ -40,27 +74,18 @@ import { useDeferredOptionScroll, useProgressiveRenderLimit } from "@/hooks/use-
 import { useSlidingListIndicator } from "@/hooks/use-sliding-list-indicator"
 import { useChannelRefDirectory } from "@/hooks/community/use-channel-ref-directory"
 import {
-  useCanonicalServersById,
-  useDmProjection,
-  useOptionalCommunityDbRegistry,
+  useCanonicalServersById, useDmProjection, useOptionalCommunityDbRegistry,
 } from "@/lib/community-db/projections"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { channelHref, dmHref, serverRootHref } from "@/lib/community/navigation/community-route"
 import {
-  getRecentCommunityRoutes,
-  recentCommunityRoutesKey,
-  recordRecentCommunityRoute,
+  getRecentCommunityRoutes, recentCommunityRoutesKey, recordRecentCommunityRoute,
 } from "@/lib/community/navigation/last-community-route"
 import { readNavigationMemory, subscribeNavigationMemory } from "@/lib/community/navigation/navigation-memory"
 import { cn } from "@/lib/utils"
 import {
-  filterQuickSwitcherItems,
-  footprintPathnameForItem,
-  fuzzyMatchField,
-  HOME_ITEMS,
-  KIND_LABELS,
-  parseQuickSwitcherQuery,
-  type QuickSwitcherItem,
+  filterQuickSwitcherItems, footprintPathnameForItem, fuzzyMatchField, HOME_ITEMS, KIND_LABELS,
+  parseQuickSwitcherQuery, type QuickSwitcherItem,
 } from "./quick-switcher-model"
 import styles from "./quick-switcher-dialog.module.css"
 
@@ -155,7 +180,11 @@ function QuickSwitcherRowMeta({ item }: { item: QuickSwitcherItem }) {
     )
   }
   if (item.kind === "dm") {
-    return <span className="truncate text-xs text-muted-foreground">Direct message</span>
+    return (
+      <span className="truncate text-xs text-muted-foreground">
+        {community_shell_quick_switcher_dm()}
+      </span>
+    )
   }
   if (item.kind === "group_dm") {
     const label = item.memberCount && item.memberCount > 0
@@ -164,7 +193,11 @@ function QuickSwitcherRowMeta({ item }: { item: QuickSwitcherItem }) {
     return <span className="truncate text-xs text-muted-foreground">{label}</span>
   }
   if (item.kind === "server") {
-    return <span className="truncate text-xs text-muted-foreground">Server</span>
+    return (
+      <span className="truncate text-xs text-muted-foreground">
+        {tools_mcp_server_trigger()}
+      </span>
+    )
   }
   return <span className="truncate text-xs text-muted-foreground">{item.subtitle ?? "Home"}</span>
 }
@@ -406,7 +439,7 @@ function QuickSwitcherPaletteBody({
 
   return (
     <>
-      <DialogTitle className="sr-only">Quick Switcher</DialogTitle>
+      <DialogTitle className="sr-only">{community_shell_quick_switcher_title()}</DialogTitle>
       <div className="shrink-0 px-3.5 pt-3.5 pb-2">
         <div
           data-slot="quick-switcher-search-well"
@@ -424,11 +457,11 @@ function QuickSwitcherPaletteBody({
             ref={inputRef}
             type="text"
             role="combobox"
-            aria-label="Jump to server, channel, or conversation"
+            aria-label={community_shell_quick_switcher_input_aria()}
             aria-expanded="true"
             aria-controls="quick-switcher-listbox"
             aria-activedescendant={activeItem ? `quick-switcher-opt-${activeItem.id}` : undefined}
-            placeholder="Jump to server, channel, thread, @user…"
+            placeholder={community_shell_quick_switcher_input_placeholder()}
             value={query}
             onFocus={() => {
               setInputFocused(true)
@@ -493,7 +526,7 @@ function QuickSwitcherPaletteBody({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close Quick Switcher"
+              aria-label={community_shell_quick_switcher_close_aria()}
               className={cn(
                 styles.keycap,
                 styles.keycapButton,
@@ -545,13 +578,21 @@ function QuickSwitcherPaletteBody({
             {flatResults.length === 0 ? (
               asyncStatus?.loading ? (
                 <div role="status" aria-busy="true" data-slot="quick-switcher-loading" className={cn("px-6 py-10 text-center", styles.sectionEnter)}>
-                  <p className="text-sm font-medium text-foreground">Loading results…</p>
-                  <p className="mt-2 text-xs text-muted-foreground">Fetching channels, direct messages, and threads.</p>
+                  <p className="text-sm font-medium text-foreground">
+                    {community_shell_quick_switcher_loading_title()}
+                  </p>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    {community_shell_quick_switcher_loading_desc()}
+                  </p>
                 </div>
               ) : asyncStatus?.error ? (
                 <div role="alert" data-slot="quick-switcher-error" className={cn("flex flex-col items-center gap-3 px-6 py-10 text-center", styles.sectionEnter)}>
-                  <p className="text-sm font-medium text-foreground">Couldn&apos;t load all results</p>
-                  <p className="text-xs text-muted-foreground">Some channels, direct messages, or threads failed to load.</p>
+                  <p className="text-sm font-medium text-foreground">
+                    {community_shell_quick_switcher_error_title()}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {community_shell_quick_switcher_error_desc()}
+                  </p>
                   {asyncStatus.onRetry && (
                     <Button type="button" variant="outline" size="sm" disabled={asyncStatus.retrying} onClick={asyncStatus.onRetry}>
                       {asyncStatus.retrying ? "Retrying…" : "Retry"}
@@ -560,9 +601,11 @@ function QuickSwitcherPaletteBody({
                 </div>
               ) : (
                 <div className={cn("px-6 py-10 text-center", styles.sectionEnter)}>
-                  <p className="text-sm font-medium text-foreground">No matches</p>
+                  <p className="text-sm font-medium text-foreground">
+                    {community_shell_quick_switcher_no_matches_title()}
+                  </p>
                   <p className="mt-2 text-xs text-muted-foreground">
-                    No servers, channels, threads, or handles match “{query.trim()}”.
+                    {community_shell_quick_switcher_no_matches_desc({ query: query.trim() })}
                   </p>
                 </div>
               )
@@ -571,7 +614,7 @@ function QuickSwitcherPaletteBody({
                 ref={listboxRef}
                 id="quick-switcher-listbox"
                 role="listbox"
-                aria-label="Quick Switcher results"
+                aria-label={community_shell_quick_switcher_results_aria()}
                 className="relative flex w-full min-w-0 flex-col gap-0.5 px-2.5 pt-1 pb-2.5"
               >
                 <div
@@ -595,7 +638,7 @@ function QuickSwitcherPaletteBody({
             )}
             {flatResults.length > 0 && asyncStatus?.error && asyncStatus.onRetry && (
               <div role="alert" data-slot="quick-switcher-partial-error" className="mx-2.5 mb-2.5 flex items-center justify-between gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                <span>Some channels, DMs, or threads couldn&apos;t load</span>
+                <span>{community_shell_quick_switcher_partial_error()}</span>
                 <Button type="button" variant="ghost" size="sm" disabled={asyncStatus.retrying} className="min-h-11 px-2 text-xs text-destructive hover:bg-destructive/12 hover:text-destructive sm:h-7 sm:min-h-0" onClick={asyncStatus.onRetry}>
                   {asyncStatus.retrying ? "Retrying…" : "Retry"}
                 </Button>
@@ -619,7 +662,7 @@ function QuickSwitcherPaletteBody({
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span className={cn(styles.keycap, styles.keycapButton)}>/</span>
-            <span>Channels</span>
+            <span>{community_shell_quick_switcher_filter_channels()}</span>
           </button>
           <button
             type="button"
@@ -627,18 +670,18 @@ function QuickSwitcherPaletteBody({
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span className={cn(styles.keycap, styles.keycapButton)}>@</span>
-            <span>People</span>
+            <span>{community_shell_quick_switcher_filter_people()}</span>
           </button>
         </div>
         <div className="flex items-center gap-3">
           <span className="inline-flex items-center gap-1">
             <kbd className={styles.keycap}>↑</kbd>
             <kbd className={styles.keycap}>↓</kbd>
-            <span className="ml-0.5">Move</span>
+            <span className="ml-0.5">{community_shell_quick_switcher_hint_move()}</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
             <kbd className={styles.keycap}>↵</kbd>
-            <span>Jump</span>
+            <span>{community_shell_quick_switcher_hint_jump()}</span>
           </span>
         </div>
       </div>
@@ -935,7 +978,12 @@ export function QuickSwitcherDialogContent({
           <>
             <div className="flex shrink-0 flex-col items-center gap-2.5 select-none">
               <AlookLogoMark className="size-11" aria-hidden="true" />
-              <h2 className="text-2xl font-semibold tracking-tight text-foreground" style={{ fontFamily: "var(--font-brand)" }}>New tab</h2>
+              <h2
+                className="text-2xl font-semibold tracking-tight text-foreground"
+                style={{ fontFamily: "var(--font-brand)" }}
+              >
+                {community_shell_quick_switcher_new_tab()}
+              </h2>
             </div>
             <div data-slot="new-tab-surface" className="flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-2xl">
               {wrappedBody}

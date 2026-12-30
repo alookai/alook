@@ -5,6 +5,16 @@ import {
   useState,
 } from "react"
 import { useQueryClient } from "@tanstack/react-query"
+import {
+  community_shell_rail_active_sessions_aria,
+} from "#paraglide/messages/community_shell_rail_active_sessions_aria"
+import {
+  community_shell_rail_active_sessions_close_aria,
+} from "#paraglide/messages/community_shell_rail_active_sessions_close_aria"
+import {
+  community_shell_rail_active_sessions_title,
+} from "#paraglide/messages/community_shell_rail_active_sessions_title"
+import { community_shell_rail_bots } from "#paraglide/messages/community_shell_rail_bots"
 import { ChevronRight, Home, X } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Avatar } from "@/components/community/community-avatar"
@@ -59,12 +69,12 @@ function ActiveSessionsLiveList({
     <ScrollAreaRoot className="min-h-0 flex-1 overflow-hidden">
       <ScrollAreaViewport
         data-slot="active-sessions-scroll"
-        aria-label="Active sessions"
+        aria-label={community_shell_rail_active_sessions_aria()}
         className="h-full max-h-[min(29rem,calc(100dvh-11rem))] w-full touch-pan-y overflow-x-hidden overflow-y-auto overscroll-y-contain rounded-b-2xl scroll-fade-y scroll-fade-4"
       >
         <ScrollAreaContent className="flex flex-col p-2">
           {hasBots && (
-            <section aria-label="Bots" className="flex flex-col">
+            <section aria-label={community_shell_rail_bots()} className="flex flex-col">
               <ul className="flex flex-col">
                 {snapshot.botGroups.map((group) => {
                   const hasTasks = group.tasks.length > 0
@@ -204,7 +214,7 @@ function ActiveSessionsPopoverBodyView({
           data-slot="active-sessions-live-heading"
           className="min-w-0 shrink-0 font-brand text-xl leading-none font-bold tracking-tight text-foreground"
         >
-          Live
+          {community_shell_rail_active_sessions_title()}
         </h3>
         {showClose && onClose && (
           <IconButton
@@ -213,7 +223,7 @@ function ActiveSessionsPopoverBodyView({
             size="icon-sm"
             data-slot="active-sessions-close"
             data-testid={tid.serverRailActiveSessionsClose}
-            aria-label="Close active sessions"
+            aria-label={community_shell_rail_active_sessions_close_aria()}
             tooltip="Close"
             className="relative isolate size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground sm:size-6"
             onClick={onClose}
