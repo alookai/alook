@@ -367,4 +367,9 @@ describe("Automation settings", () => {
     await user.click(screen.getByRole("button", { name: "Create access code" }))
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save this access code. Try again.")
   })
+  it("renders the Setup badge for onboarding access codes", () => {
+    state.data = { accessCodes: [{ ...fixture, purpose: "onboarding" }] }
+    render(<AutomationSettings userId="owner" />)
+    expect(screen.getByText("Setup")).toBeInTheDocument()
+  })
 })

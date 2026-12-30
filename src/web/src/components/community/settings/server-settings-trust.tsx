@@ -1,7 +1,25 @@
 "use client"
 
+import { community_members_owner_badge } from "#paraglide/messages/community_members_owner_badge"
+import { community_settings_server_trust_tab_defaults } from "#paraglide/messages/community_settings_server_trust_tab_defaults"
+import { community_settings_server_trust_tabs_aria } from "#paraglide/messages/community_settings_server_trust_tabs_aria"
+import { community_settings_trust_current_owner } from "#paraglide/messages/community_settings_trust_current_owner"
+import { community_settings_trust_default_notif_note } from "#paraglide/messages/community_settings_trust_default_notif_note"
+import { community_settings_trust_default_notif_title } from "#paraglide/messages/community_settings_trust_default_notif_title"
+import { community_settings_trust_invite_title } from "#paraglide/messages/community_settings_trust_invite_title"
+import { community_settings_trust_owner_control_hint } from "#paraglide/messages/community_settings_trust_owner_control_hint"
+import { community_settings_trust_owner_fallback } from "#paraglide/messages/community_settings_trust_owner_fallback"
+import { community_settings_trust_owner_only_note } from "#paraglide/messages/community_settings_trust_owner_only_note"
+import { community_settings_trust_private_channel_desc } from "#paraglide/messages/community_settings_trust_private_channel_desc"
+import { community_settings_trust_private_channel_title } from "#paraglide/messages/community_settings_trust_private_channel_title"
+import { community_settings_trust_private_stay_desc } from "#paraglide/messages/community_settings_trust_private_stay_desc"
+import { community_settings_trust_private_stay_title } from "#paraglide/messages/community_settings_trust_private_stay_title"
+import { community_settings_trust_tab_access } from "#paraglide/messages/community_settings_trust_tab_access"
+import { community_settings_trust_transfer_button } from "#paraglide/messages/community_settings_trust_transfer_button"
+import { community_settings_trust_transfer_desc } from "#paraglide/messages/community_settings_trust_transfer_desc"
+import { community_settings_trust_transfer_search } from "#paraglide/messages/community_settings_trust_transfer_search"
+import { community_settings_trust_transfer_title } from "#paraglide/messages/community_settings_trust_transfer_title"
 import { useMemo, useState } from "react"
-import * as m from "#paraglide/messages"
 import { Bell, KeyRound, MessageSquareLock, Search, Shield } from "@/components/icons/lucide"
 import type {
   ServerDefaultNotificationLevel,
@@ -160,14 +178,14 @@ export function ServerSettingsTrust({
         onValueChange={(value) => setActiveTab(value as TrustTab)}
         className="w-full gap-6"
       >
-        <TabsList scrollable aria-label={m.community_settings_server_trust_tabs_aria()}>
+        <TabsList scrollable aria-label={community_settings_server_trust_tabs_aria()}>
           <TabsTrigger
             value="access"
             data-testid={tid.serverTrustTabAccess}
             className="gap-1.5 text-xs sm:text-sm"
           >
             <Shield className="size-3.5 shrink-0" />
-            <span>Access</span>
+            <span>{community_settings_trust_tab_access()}</span>
           </TabsTrigger>
           <TabsTrigger
             value="notifications"
@@ -175,7 +193,7 @@ export function ServerSettingsTrust({
             className="gap-1.5 text-xs sm:text-sm"
           >
             <Bell className="size-3.5 shrink-0" />
-            <span>{m.community_settings_server_trust_tab_defaults()}</span>
+            <span>{community_settings_server_trust_tab_defaults()}</span>
           </TabsTrigger>
           <TabsTrigger
             value="ownership"
@@ -183,13 +201,13 @@ export function ServerSettingsTrust({
             className="gap-1.5 text-xs sm:text-sm"
           >
             <KeyRound className="size-3.5 shrink-0" />
-            <span>Owner</span>
+            <span>{community_members_owner_badge()}</span>
           </TabsTrigger>
         </TabsList>
 
         <TabsContent value="access" className="space-y-8 outline-none">
           <PolicyRadioSection
-            title="Who can invite new people"
+            title={community_settings_trust_invite_title()}
             description={`Choose who is allowed to create invite links for ${serverName || "this server"}.`}
             value={invitePolicy}
             disabled={!onUpdatePolicies || savingPolicy}
@@ -200,8 +218,8 @@ export function ServerSettingsTrust({
           />
 
           <PolicyRadioSection
-            title="Who can start private channels"
-            description="Control whether everyone or only admins can create new rooms inside private categories."
+            title={community_settings_trust_private_channel_title()}
+            description={community_settings_trust_private_channel_desc()}
             value={privateChannelCreatePolicy}
             disabled={!onUpdatePolicies || savingPolicy}
             options={POLICY_OPTIONS.map((o) => ({ value: o.value, label: o.label, hint: o.privateChannelHint }))}
@@ -213,9 +231,11 @@ export function ServerSettingsTrust({
           <div className={`flex items-start gap-3 ${SURFACE_TONAL_CLASS} px-3.5 py-3`}>
             <MessageSquareLock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
             <div className="min-w-0 space-y-1">
-              <div className="text-sm font-medium text-foreground">Private channels stay private</div>
+              <div className="text-sm font-medium text-foreground">
+                {community_settings_trust_private_stay_title()}
+              </div>
               <p className="text-xs leading-relaxed text-muted-foreground">
-                Even admins and the server owner cannot read messages in a private channel unless someone invites them in.
+                {community_settings_trust_private_stay_desc()}
               </p>
             </div>
           </div>
@@ -223,7 +243,7 @@ export function ServerSettingsTrust({
 
         <TabsContent value="notifications" className="space-y-6 outline-none">
           <PolicyRadioSection
-            title="Default notifications for members and bots"
+            title={community_settings_trust_default_notif_title()}
             description={
               `Choose the default notification level for members and bots in ${serverName || "this server"}.`
             }
@@ -236,14 +256,15 @@ export function ServerSettingsTrust({
           />
 
           <p className={`${SURFACE_TONAL_CLASS} px-3.5 py-3 text-xs leading-relaxed text-muted-foreground`}>
-            With Only @mentions, bots wake up only when @mentioned or replied to. Anyone can change their own setting in
-            Server Settings → Notifications.
+            {community_settings_trust_default_notif_note()}
           </p>
         </TabsContent>
 
         <TabsContent value="ownership" className="space-y-6 outline-none">
           <section className="space-y-3">
-            <h3 className="text-sm font-medium text-foreground">Current owner</h3>
+            <h3 className="text-sm font-medium text-foreground">
+              {community_settings_trust_current_owner()}
+            </h3>
             <div className={`flex items-center gap-3 ${SURFACE_TONAL_CLASS} px-3.5 py-3`}>
               {currentOwner ? (
                 <>
@@ -258,17 +279,18 @@ export function ServerSettingsTrust({
                       {currentOwner.name}
                     </div>
                     <div className="text-xs text-muted-foreground">
-                      Full control of this server
+                      {community_settings_trust_owner_control_hint()}
                     </div>
                   </div>
                 </>
               ) : (
                 <div className="min-w-0 flex-1 text-sm text-muted-foreground">
-                  Server owner
+                  {community_settings_trust_owner_fallback()}
                 </div>
               )}
               <Badge variant="secondary" className="shrink-0 gap-1">
-                <KeyRound className="size-3" /> Owner
+                <KeyRound className="size-3" />
+                <span>{community_members_owner_badge()}</span>
               </Badge>
             </div>
           </section>
@@ -276,9 +298,11 @@ export function ServerSettingsTrust({
           {isOwner ? (
             <section className="space-y-3">
               <div className="space-y-1">
-                <h3 className="text-sm font-medium text-foreground">Transfer ownership</h3>
+                <h3 className="text-sm font-medium text-foreground">
+                  {community_settings_trust_transfer_title()}
+                </h3>
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  Hand full control to another human member. You will become an Admin and will no longer be able to delete this server.
+                  {community_settings_trust_transfer_desc()}
                 </p>
               </div>
               <div className="relative">
@@ -290,8 +314,8 @@ export function ServerSettingsTrust({
                     setSearchQuery(next)
                     onSearchMembers?.(next)
                   }}
-                  placeholder="Search members to transfer to"
-                  aria-label="Search members to transfer to"
+                  placeholder={community_settings_trust_transfer_search()}
+                  aria-label={community_settings_trust_transfer_search()}
                   className="h-11 pl-8 sm:h-9"
                 />
               </div>
@@ -334,7 +358,7 @@ export function ServerSettingsTrust({
                           disabled={!onTransferOwnership || transferPending}
                           onClick={() => setTransferTarget(member)}
                         >
-                          Transfer
+                          {community_settings_trust_transfer_button()}
                         </Button>
                       </div>
                     ))
@@ -344,7 +368,7 @@ export function ServerSettingsTrust({
             </section>
           ) : (
             <p className={`${SURFACE_TONAL_CLASS} px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground`}>
-              Only the server owner can transfer ownership or delete this server.
+              {community_settings_trust_owner_only_note()}
             </p>
           )}
         </TabsContent>

@@ -1,5 +1,8 @@
 "use client"
 
+import { community_settings_automation_setup_prompt_desc } from "#paraglide/messages/community_settings_automation_setup_prompt_desc"
+import { community_settings_automation_setup_prompt_label } from "#paraglide/messages/community_settings_automation_setup_prompt_label"
+import { community_settings_automation_setup_prompt_toggle } from "#paraglide/messages/community_settings_automation_setup_prompt_toggle"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { ChevronDown } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
@@ -26,16 +29,16 @@ export function AutomationSetupPrompt() {
           aria-hidden="true"
           className={`size-4 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${open ? "rotate-0" : "-rotate-90"}`}
         />
-        Set up with an AI agent
+        <span>{community_settings_automation_setup_prompt_toggle()}</span>
       </Button>
       {open ? (
         <div id="automation-setup-prompt-panel" className="space-y-2.5">
           <p className="text-xs leading-5 text-muted-foreground">
-            Paste this into your AI agent so it can pick permissions and finish setup on your computer.
+            {community_settings_automation_setup_prompt_desc()}
           </p>
           <PromptCopyPreview
             value={setupPrompt}
-            label="Automation setup prompt"
+            label={community_settings_automation_setup_prompt_label()}
             copied={copyState === "copied"}
             onCopy={async () => {
               try {

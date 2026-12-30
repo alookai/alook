@@ -1,5 +1,16 @@
 "use client"
 
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { common_loading_channels } from "#paraglide/messages/common_loading_channels"
+import { common_loading_channels_aria } from "#paraglide/messages/common_loading_channels_aria"
+import { community_settings_channels_admin_only } from "#paraglide/messages/community_settings_channels_admin_only"
+import { community_settings_channels_change_hint } from "#paraglide/messages/community_settings_channels_change_hint"
+import { community_settings_channels_created_sr } from "#paraglide/messages/community_settings_channels_created_sr"
+import { community_settings_channels_creator_sr } from "#paraglide/messages/community_settings_channels_creator_sr"
+import { community_settings_channels_deleted_user } from "#paraglide/messages/community_settings_channels_deleted_user"
+import { community_settings_channels_empty } from "#paraglide/messages/community_settings_channels_empty"
+import { community_settings_channels_load_error } from "#paraglide/messages/community_settings_channels_load_error"
+import { community_settings_channels_server_default_prefix } from "#paraglide/messages/community_settings_channels_server_default_prefix"
 import { useCallback, useMemo } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { Bell, Hash, Lock } from "@/components/icons/lucide"
@@ -93,11 +104,22 @@ export function ServerSettingsChannelsView({
   if (forbidden) {
     return (
       <div role="alert" className="flex flex-1 flex-col">
-        <EmptyState icon={Lock} label="Only server admins can manage channel settings." />
+        <EmptyState icon={Lock} label={community_settings_channels_admin_only()} />
       </div>
     )
   }
-  if (isError && !channels) return <ConversationResolutionErrorFrame as="div" title="Couldn’t load channels." source="server_channels" error={error} retrying={isFetching} onRetry={onRetry ?? (() => undefined)} />
+  if (isError && !channels) {
+    return (
+      <ConversationResolutionErrorFrame
+        as="div"
+        title={community_settings_channels_load_error()}
+        source="server_channels"
+        error={error}
+        retrying={isFetching}
+        onRetry={onRetry ?? (() => undefined)}
+      />
+    )
+  }
 
   return (
     <div data-slot="community-settings-channels" data-testid={tid.settingsChannels} className={channels?.length === 0 ? "flex flex-1 flex-col gap-4" : "space-y-4"}>
@@ -112,12 +134,12 @@ export function ServerSettingsChannelsView({
             loadingText="Retrying…"
             onClick={onRetry}
           >
-            <span>Retry</span>
+            <span>{common_action_retry()}</span>
           </Button>
         </div>
       )}
       {!channels && !isError && <ServerSettingsChannelsSkeleton />}
-      {channels?.length === 0 && <EmptyState icon={Hash} label="No channels yet." />}
+      {channels?.length === 0 && <EmptyState icon={Hash} label={community_settings_channels_empty()} />}
       {channels && channels.length > 0 && (
         <div
           data-testid={tid.settingsChannelsServerDefault}
@@ -125,10 +147,14 @@ export function ServerSettingsChannelsView({
         >
           <div className="flex min-w-0 items-center gap-2">
             <Bell className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span className="text-muted-foreground">Server default:</span>
+            <span className="text-muted-foreground">
+              {community_settings_channels_server_default_prefix()}
+            </span>
             <span className="font-medium text-foreground">{serverDefaultDisplay}</span>
           </div>
-          <span className="text-muted-foreground">Change individual channels below</span>
+          <span className="text-muted-foreground">
+            {community_settings_channels_change_hint()}
+          </span>
         </div>
       )}
       {groupedChannels && groupedChannels.map(([id, group]) => {
@@ -183,13 +209,19 @@ export function ServerSettingsChannelsView({
                           <div className="min-w-0 flex-1">
                             <span title={channel.name} className="block text-sm font-semibold leading-5 text-foreground wrap-anywhere">{channel.name}</span>
                             <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground/80">
-                              <span className="sr-only">Creator: </span>
+                              <span className="sr-only">{community_settings_channels_creator_sr()}</span>
                               <span className="min-w-0 max-w-44 truncate">
-                                {channel.creator ? <MentionPill label={`@${channel.creator.handle}`}>@{channel.creator.handle}</MentionPill> : <span>Deleted user</span>}
+                                {channel.creator ? (
+                                  <MentionPill label={`@${channel.creator.handle}`}>
+                                    @{channel.creator.handle}
+                                  </MentionPill>
+                                ) : (
+                                  <span>{community_settings_channels_deleted_user()}</span>
+                                )}
                               </span>
                               <span aria-hidden="true" className="shrink-0 opacity-50">·</span>
                               <time dateTime={channel.createdAt} title={channel.createdAt} className="shrink-0 whitespace-nowrap tabular-nums">
-                                <span className="sr-only">Created: </span>
+                                <span className="sr-only">{community_settings_channels_created_sr()}</span>
                                 {channel.createdAtLabel}
                               </time>
                             </div>
@@ -285,8 +317,13 @@ const CHANNEL_SKELETON_GROUPS = [
 
 function ServerSettingsChannelsSkeleton() {
   return (
-    <div role="status" aria-label="Loading channels" aria-busy="true" className="space-y-4">
-      <span className="sr-only">Loading channels…</span>
+    <div
+      role="status"
+      aria-label={common_loading_channels_aria()}
+      aria-busy="true"
+      className="space-y-4"
+    >
+      <span className="sr-only">{common_loading_channels()}</span>
       <div aria-hidden="true" className="flex items-center justify-between gap-3 rounded-lg border border-border/50 bg-muted/35 px-3 py-2">
         <Skeleton className="h-3.5 w-44 rounded" />
         <Skeleton className="hidden h-3 w-36 rounded sm:block" />

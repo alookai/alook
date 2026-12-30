@@ -1,5 +1,16 @@
 "use client"
 
+import { community_members_bot_permissions } from "#paraglide/messages/community_members_bot_permissions"
+import { community_members_perm_read_only } from "#paraglide/messages/community_members_perm_read_only"
+import { community_pages_doc_editor_hint_prefix } from "#paraglide/messages/community_pages_doc_editor_hint_prefix"
+import { community_settings_advanced_label } from "#paraglide/messages/community_settings_advanced_label"
+import { community_settings_channel_bot_permissions_info_aria } from "#paraglide/messages/community_settings_channel_bot_permissions_info_aria"
+import { community_settings_channel_bot_permissions_tighten_note } from "#paraglide/messages/community_settings_channel_bot_permissions_tighten_note"
+import { community_settings_channel_default_notifications_label } from "#paraglide/messages/community_settings_channel_default_notifications_label"
+import { community_settings_channel_name_aria } from "#paraglide/messages/community_settings_channel_name_aria"
+import { community_settings_channel_read_only_aria } from "#paraglide/messages/community_settings_channel_read_only_aria"
+import { community_settings_channel_read_only_desc } from "#paraglide/messages/community_settings_channel_read_only_desc"
+import { community_settings_channel_type_aria } from "#paraglide/messages/community_settings_channel_type_aria"
 import { useId } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
@@ -125,16 +136,18 @@ export function CreateChannelDialog({
               <Lock className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="text-sm font-medium text-foreground">Read-only</div>
+                  <div className="text-sm font-medium text-foreground">
+                    {community_members_perm_read_only()}
+                  </div>
                   <Switch
                     data-testid={tid.channelReadOnlySwitch}
-                    aria-label="Read-only channel"
+                    aria-label={community_settings_channel_read_only_aria()}
                     checked={postingPolicy === "admins_only"}
                     onCheckedChange={(checked) => setPostingPolicy(checked ? "admins_only" : "everyone")}
                   />
                 </div>
                 <p className="text-xs leading-snug text-muted-foreground">
-                  Only admins and allowed posters can post
+                  {community_settings_channel_read_only_desc()}
                 </p>
               </div>
             </div>
@@ -145,7 +158,7 @@ export function CreateChannelDialog({
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <div id="channel-bot-permission-label" className="min-w-0 truncate text-sm font-medium text-foreground">
-                    Bot permissions
+                    {community_members_bot_permissions()}
                   </div>
                   <div className="ml-auto flex shrink-0 items-center gap-1">
                     {showBotPermissionTightenHelp && (
@@ -154,7 +167,7 @@ export function CreateChannelDialog({
                           openOnHover
                           delay={150}
                           data-testid={tid.channelBotPermissionHelp}
-                          aria-label="Bot permissions info"
+                          aria-label={community_settings_channel_bot_permissions_info_aria()}
                           className={cn(
                             buttonVariants({ variant: "ghost", size: "icon-xs" }),
                             "text-muted-foreground hover:text-foreground",
@@ -172,8 +185,7 @@ export function CreateChannelDialog({
                             data-testid={tid.channelBotPermissionTightenNote}
                             className="text-muted-foreground"
                           >
-                            Bots owned by admins keep read &amp; write access. Other bots without custom channel
-                            permissions follow this new default.
+                            {community_settings_channel_bot_permissions_tighten_note()}
                           </p>
                         </PopoverContent>
                       </Popover>
@@ -216,7 +228,12 @@ export function CreateChannelDialog({
               <Bell className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <div id="channel-default-notif-label" className="min-w-0 truncate text-sm font-medium text-foreground">Default notifications</div>
+                  <div
+                    id="channel-default-notif-label"
+                    className="min-w-0 truncate text-sm font-medium text-foreground"
+                  >
+                    {community_settings_channel_default_notifications_label()}
+                  </div>
                   <Select items={defaultNotifOptions} value={defaultNotifValue} onValueChange={(v) => { if (v) setDefaultNotificationLevel(fromChannelDefaultNotificationSelectValue(v)) }}>
                     <SelectTrigger aria-labelledby="channel-default-notif-label" data-testid={tid.channelDefaultNotifSelect} size="sm" className="shrink-0 bg-background">
                       <SelectValue>{selectedDefaultNotifOption.shortLabel}</SelectValue>
@@ -258,7 +275,7 @@ export function CreateChannelDialog({
                 onKeyDown={onEnterSubmit(submit)}
                 placeholder="new-channel"
                 autoFocus
-                aria-label="Channel name"
+                aria-label={community_settings_channel_name_aria()}
                 className={[
                   "w-full rounded-none border-0 border-b border-transparent bg-transparent p-0",
                   "text-3xl font-medium leading-tight tracking-tight shadow-none outline-none",
@@ -274,8 +291,15 @@ export function CreateChannelDialog({
           {/* Channel type = secondary: quiet vertical list, selected row tinted + check. */}
           {!editing && (
             <div>
-              <div className="mb-1 text-xs text-muted-foreground">Type</div>
-              <RadioGroup value={type} onValueChange={(value) => setType(value as ChannelType)} aria-label="Channel type" className="gap-1">
+              <div className="mb-1 text-xs text-muted-foreground">
+                {community_pages_doc_editor_hint_prefix()}
+              </div>
+              <RadioGroup
+                value={type}
+                onValueChange={(value) => setType(value as ChannelType)}
+                aria-label={community_settings_channel_type_aria()}
+                className="gap-1"
+              >
                 {options.map((o) => (
                   <FieldLabel
                     key={o.value}
@@ -315,7 +339,7 @@ export function CreateChannelDialog({
                       )}
                       aria-hidden="true"
                     />
-                    <span>Advanced</span>
+                    <span>{community_settings_advanced_label()}</span>
                   </span>
                   {!advancedOpen && advancedSummary && (
                     <span className="min-w-0 truncate font-normal text-foreground/80">
