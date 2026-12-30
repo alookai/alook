@@ -1,6 +1,7 @@
 import type { ComponentType } from "react"
+import type { PartnerThemeCatalogEntry } from "@alook/shared/partner-theme-pack"
 import technostalgia from "@/components/brand/technostalgia"
-import { DEFAULT_THEME_PACK_ID, type ThemeMode, type ThemePackId } from "./registry-core"
+import { DEFAULT_THEME_PACK_ID, type ThemeMode } from "./registry-core"
 
 interface ThemePackBackdropProps {
   mode: ThemeMode
@@ -20,14 +21,13 @@ export interface ThemePackRuntimeBundle {
 }
 
 /**
- * Pure universal runtime store for loaded theme packs.
- * Deliberately contains ZERO imports of non-default packs so Server Components
- * (e.g. `demo/page.tsx`, `pack-contract.ts`) never pull optional pack CSS into
- * SSR route manifests.
+ * Pure universal runtime store for loaded theme packs (built-in + dynamic DB partner packs).
+ * Deliberately contains ZERO imports of non-default packs, `./registry`, or Zod so Server Components,
+ * `/`, and `/c` Wave 1 never pull optional pack CSS, swatches, or Zod into initial route bundles.
  */
 export const DEFAULT_THEME_PACK_BODY_CLASS = technostalgia.theme
 
-const loadedBundles = new Map<ThemePackId, ThemePackRuntimeBundle>([
+const loadedBundles = new Map<string, ThemePackRuntimeBundle>([
   [
     DEFAULT_THEME_PACK_ID,
     {
@@ -36,6 +36,8 @@ const loadedBundles = new Map<ThemePackId, ThemePackRuntimeBundle>([
     },
   ],
 ])
+
+const dynamicPartnerPacks = new Map<string, PartnerThemeCatalogEntry>()
 
 const packLoadListeners = new Set<() => void>()
 let packLoadVersion = 0
@@ -48,12 +50,38 @@ function emitPackLoad() {
 }
 
 export function registerLoadedThemePack(
-  packId: ThemePackId,
+  packId: string,
   bundle: ThemePackRuntimeBundle,
 ): ThemePackRuntimeBundle {
   loadedBundles.set(packId, bundle)
   emitPackLoad()
   return bundle
+}
+
+export function registerPartnerThemePacks(
+  entries: readonly PartnerThemeCatalogEntry[],
+): void {
+  let changed = false
+  for (const entry of entries) {
+    const prev = dynamicPartnerPacks.get(entry.id)
+    if (
+      !prev
+      || prev.version !== entry.version
+      || prev.updatedAt !== entry.updatedAt
+      || prev.status !== entry.status
+    ) {
+      dynamicPartnerPacks.set(entry.id, entry)
+      changed = true
+    }
+  }
+  if (changed) emitPackLoad()
+}
+
+export function getDynamicPartnerThemePack(
+  packId: string | null | undefined,
+): PartnerThemeCatalogEntry | null {
+  if (!packId) return null
+  return dynamicPartnerPacks.get(packId) ?? null
 }
 
 export function subscribeThemePackLoads(listener: () => void): () => void {
@@ -67,19 +95,19 @@ export function getThemePackLoadVersion(): number {
   return packLoadVersion
 }
 
-export function isThemePackLoaded(packId: ThemePackId): boolean {
+export function isThemePackLoaded(packId: string): boolean {
   return loadedBundles.has(packId)
 }
 
-export function getLoadedThemePackBundle(packId: ThemePackId): ThemePackRuntimeBundle | null {
+export function getLoadedThemePackBundle(packId: string): ThemePackRuntimeBundle | null {
   return loadedBundles.get(packId) ?? null
 }
 
-export function getLoadedThemePackBodyClass(packId: ThemePackId): string {
+export function getLoadedThemePackBodyClass(packId: string): string {
   return loadedBundles.get(packId)?.bodyClass ?? ""
 }
 
-export function getLoadedThemePackDecorations(packId: ThemePackId): ThemePackDecorations | null {
+export function getLoadedThemePackDecorations(packId: string): ThemePackDecorations | null {
   return loadedBundles.get(packId)?.decorations ?? null
 }
 

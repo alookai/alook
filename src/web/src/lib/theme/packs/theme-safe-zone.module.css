@@ -1,0 +1,181 @@
+/* Lazy-loaded safe-zone container rules for theme pack decorative backdrops.
+ * Mounted ONLY on lazy backdrop hosts (never on ResizablePanel) so panel flex
+ * sizing stays untouched and /c Wave 1 CSS grows by +0 B.
+ * Uses unnamed @container queries against each dedicated backdrop host so CSS
+ * Modules scoping stays identical across Vite and Turbopack builds.
+ */
+
+.conversationHost {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  container-type: inline-size;
+}
+
+.sidebarHost {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  container-type: inline-size;
+}
+
+.inviteHost {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  container-type: inline-size;
+}
+
+.mainHost {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  container-type: inline-size;
+}
+
+/* Safe boxes clear fixed chrome:
+ * - Conversation: top 64px clears ChannelPinnedBar (top-2.5 + min-h-11 + 10px),
+ *   bottom 120px clears ConversationFooterShell + 40px accessory slot.
+ * - Sidebar: top 52px clears server header, bottom 76px clears UserBar (60px/68px + 8px).
+ * - Invite: 16px breathing margin around card edges.
+ */
+.convSafeBox {
+  position: absolute;
+  top: 64px;
+  right: 16px;
+  bottom: 120px;
+  left: 16px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.sidebarSafeBox {
+  position: absolute;
+  top: 52px;
+  right: 0;
+  bottom: 76px;
+  left: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.inviteSafeBox {
+  position: absolute;
+  inset: 16px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.convMotif {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.sidebarMotif {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.inviteMotif {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.mainMotif {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.anchorTopRight {
+  position: absolute;
+  top: 0;
+  right: 0;
+  pointer-events: none;
+}
+
+.anchorBottomRight {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+
+.anchorBottomLeft {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.spectrumBand {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.r2RasterImage {
+  display: block;
+  height: auto;
+  max-height: 100%;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+
+@container (max-width: 479px) {
+  .convMotif {
+    display: none;
+  }
+
+  .mainMotif {
+    display: none;
+  }
+}
+
+@container (min-width: 480px) and (max-width: 719px) {
+  .convMotif {
+    opacity: 0.65;
+  }
+
+  .convMotifCapped {
+    max-width: 140px;
+  }
+}
+
+@container (max-width: 199px) {
+  .sidebarMotif {
+    display: none;
+  }
+}
+
+@container (min-width: 200px) and (max-width: 279px) {
+  .sidebarMotif {
+    opacity: 0.72;
+  }
+}
+
+@container (max-width: 639px) {
+  .inviteMotif {
+    display: none;
+  }
+}
+
+@container (min-width: 640px) and (max-width: 1023px) {
+  .inviteMotif {
+    opacity: 0.75;
+  }
+}

@@ -1,7 +1,8 @@
 "use client"
 
-import type { ThemePackId } from "./registry-core"
+import { DEFAULT_THEME_PACK_ID } from "./registry-core"
 import {
+  getDynamicPartnerThemePack,
   getLoadedThemePackBundle,
   isThemePackLoaded,
   registerLoadedThemePack,
@@ -21,39 +22,68 @@ export {
   type ThemePackRuntimeBundle,
 } from "./pack-registry-runtime"
 
-type LazyPackLoader = () => Promise<{ default: ThemePackRuntimeBundle }>
-
 /**
  * Client-only dynamic loaders for non-default server theme packs.
- * Kept strictly behind `"use client"` so Server Components never hoist optional
- * pack CSS into initial route `<link rel="stylesheet">` manifests.
+ * Kept strictly behind `"use client"` and zero-`./registry` so Server Components
+ * and `/c` Wave 1 never hoist optional pack CSS or swatches into initial manifests.
+ * Uses an explicit switch (no dynamic property dispatch) so static analysis can
+ * verify every dynamic import target is a literal built-in pack module.
  */
-const LAZY_PACK_LOADERS: Partial<Record<ThemePackId, LazyPackLoader>> = {
-  studio: () => import("./packs/studio"),
-  forest: () => import("./packs/forest"),
-  terminal: () => import("./packs/terminal"),
-  nordic: () => import("./packs/nordic"),
-  terracotta: () => import("./packs/terracotta"),
-  shipmas: () => import("./packs/shipmas"),
-  "ai-builders": () => import("./packs/ai-builders"),
-  "ai-agents-berlin": () => import("./packs/ai-agents-berlin"),
-  "sf-build-night": () => import("./packs/sf-build-night"),
+function loadBuiltinThemePackModule(
+  packId: string,
+): Promise<{ default: ThemePackRuntimeBundle }> | null {
+  switch (packId) {
+    case "studio":
+      return import("./packs/studio")
+    case "forest":
+      return import("./packs/forest")
+    case "terminal":
+      return import("./packs/terminal")
+    case "nordic":
+      return import("./packs/nordic")
+    case "terracotta":
+      return import("./packs/terracotta")
+    case "shipmas":
+      return import("./packs/shipmas")
+    case "ai-builders":
+      return import("./packs/ai-builders")
+    case "ai-agents-berlin":
+      return import("./packs/ai-agents-berlin")
+    case "sf-build-night":
+      return import("./packs/sf-build-night")
+    default:
+      return null
+  }
 }
 
-const inFlightLoads = new Map<ThemePackId, Promise<ThemePackRuntimeBundle | null>>()
+const inFlightLoads = new Map<string, Promise<ThemePackRuntimeBundle | null>>()
 
-export function ensureThemePackLoaded(packId: ThemePackId): Promise<ThemePackRuntimeBundle | null> {
+async function loadDynamicPartnerPackBundle(
+  packId: string,
+): Promise<ThemePackRuntimeBundle | null> {
+  const existingEntry = getDynamicPartnerThemePack(packId)
+  const entry = existingEntry
+    ?? await (await import("./partner-theme-catalog")).ensurePartnerThemePackLoaded(packId)
+  if (!entry) return null
+  const { createDynamicPartnerDecorations } = await import("./packs/dynamic-partner-decorations")
+  const decorations = createDynamicPartnerDecorations(entry)
+  return registerLoadedThemePack(packId, { bodyClass: "", decorations })
+}
+
+export function ensureThemePackLoaded(packId: string): Promise<ThemePackRuntimeBundle | null> {
   const existing = getLoadedThemePackBundle(packId)
   if (existing) return Promise.resolve(existing)
 
   const inFlight = inFlightLoads.get(packId)
   if (inFlight) return inFlight
 
-  const loader = LAZY_PACK_LOADERS[packId]
-  if (!loader) return Promise.resolve(null)
-
-  const promise = loader()
-    .then((mod) => registerLoadedThemePack(packId, mod.default))
+  const builtinImport = loadBuiltinThemePackModule(packId)
+  const promise = (builtinImport
+    ? builtinImport.then((mod) => registerLoadedThemePack(packId, mod.default))
+    : packId !== DEFAULT_THEME_PACK_ID
+      ? loadDynamicPartnerPackBundle(packId)
+      : Promise.resolve(null)
+  )
     .catch((error) => {
       console.error(`[theme] Failed to load theme pack "${packId}"`, error)
       return null
@@ -66,7 +96,7 @@ export function ensureThemePackLoaded(packId: ThemePackId): Promise<ThemePackRun
   return promise
 }
 
-export function preloadThemePack(packId: ThemePackId): void {
+export function preloadThemePack(packId: string): void {
   if (isThemePackLoaded(packId) || inFlightLoads.has(packId)) return
   void ensureThemePackLoaded(packId)
 }

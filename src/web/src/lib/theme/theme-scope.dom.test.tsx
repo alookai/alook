@@ -30,6 +30,7 @@ import { ThemePackProvider, useScopedThemeHost } from "./theme-context"
 import {
   ThemeScopeProvider,
   createThemeScope,
+  resolveServerThemePackSlug,
   resolveServerThemeScope,
   setServerThemeModeOverride,
   setServerThemeOptOut,
@@ -37,6 +38,8 @@ import {
   useSyncShellActiveSidebarSeam,
   useThemeScope,
 } from "./theme-scope"
+import { useThemePackDecorations } from "./pack-decorations"
+import { usePreloadServerThemePacks } from "@/hooks/use-preload-server-theme-packs"
 
 const mocks = vi.hoisted(() => ({
   pathname: "/c",
@@ -779,5 +782,165 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     expect(rootHost?.style.colorScheme).toBe("")
     expect(rootHost?.style.getPropertyValue("--srv-a-token")).toBe("")
     rootView.unmount()
+  })
+})
+
+describe("dynamic DB partner theme packs", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it("preserves valid dynamic slugs via resolveServerThemePackSlug and clamps invalid values", () => {
+    expect(resolveServerThemePackSlug("tokyo-ai-lab")).toBe("tokyo-ai-lab")
+    const cfgJson = JSON.stringify({ v: 1, pack: "tokyo-ai-lab", mode: "inherit" })
+    expect(resolveServerThemePackSlug(cfgJson)).toBe("tokyo-ai-lab")
+    expect(resolveServerThemePackSlug("default")).toBe("technostalgia")
+    expect(resolveServerThemePackSlug(null)).toBe("technostalgia")
+    expect(resolveServerThemePackSlug("not valid!")).toBe("technostalgia")
+  })
+
+  it("hydrates dynamic partner packs, mounts safe decorations, and strips immutable tokens", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          packs: [
+            {
+              id: "tokyo-scope-pack",
+              label: "Tokyo Scope Pack",
+              description: "Dynamic partner theme test",
+              status: "active",
+              sortOrder: 10,
+              schemaVersion: 1,
+              version: 1,
+              updatedAt: "2026-12-30T00:00:00.000Z",
+              config: {
+                schemaVersion: 1,
+                tokens: {
+                  light: {
+                    "--background": "#faf8f5",
+                    "--primary": "#b83227",
+                    "--destructive": "#00ff00",
+                    "--inbox-unread": "#00ff00",
+                  },
+                  dark: {
+                    "--background": "#111115",
+                    "--primary": "#ff6b57",
+                  },
+                },
+                swatch: {
+                  light: {
+                    background: "#faf8f5",
+                    sidebar: "#f3efe7",
+                    primary: "#b83227",
+                    accent: "#3b82f6",
+                    foreground: "#17161a",
+                  },
+                  dark: {
+                    background: "#111115",
+                    sidebar: "#0d0d11",
+                    primary: "#ff6b57",
+                    accent: "#60a5fa",
+                    foreground: "#f4f1ec",
+                  },
+                },
+                decoration: {
+                  conversation: {
+                    type: "diagonal-spectrum",
+                    angleDeg: 135,
+                    stopsLight: ["#b83227", "#3b82f6"],
+                    stopsDark: ["#ff6b57", "#60a5fa"],
+                    opacityLight: 0.2,
+                    opacityDark: 0.24,
+                    anchor: "bottom-right",
+                  },
+                },
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    function DynamicServerHarness() {
+      const serverScope = useServerThemeScope("srv-dyn", "tokyo-scope-pack")
+      const decorations = useThemePackDecorations(serverScope?.packId)
+      const ConvBackdrop = decorations?.conversationBackdrop
+      return (
+        <ThemeScopeProvider scope={serverScope}>
+          <ScopeProbe />
+          {ConvBackdrop && <ConvBackdrop mode={serverScope?.mode ?? "light"} />}
+        </ThemeScopeProvider>
+      )
+    }
+
+    const view = render(
+      <ThemePackProvider>
+        <DynamicServerHarness />
+      </ThemePackProvider>,
+    )
+
+    expect(screen.getByTestId("scope-pack")).toHaveTextContent("tokyo-scope-pack")
+    await waitFor(() => {
+      const host = document.body.querySelector<HTMLDivElement>(
+        `[${THEME_PORTAL_HOST_ATTR}="server:srv-dyn"]`,
+      )
+      expect(host?.style.getPropertyValue("--primary")).toBe("#b83227")
+      expect(host?.style.getPropertyValue("--destructive")).toBe("")
+      expect(host?.style.getPropertyValue("--inbox-unread")).toBe("")
+      const decoEl = view.container.querySelector(
+        '[data-theme-decoration="tokyo-scope-pack-conversation"]',
+      )
+      expect(decoEl).not.toBeNull()
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    // accent-only and dark polarity degradation use the dynamic pack swatch primary
+    const accentOnly = resolveServerThemeScope({
+      serverId: "srv-dyn",
+      serverThemeRaw: "tokyo-scope-pack",
+      serverPolicy: "accent-only",
+      shellPackId: "technostalgia",
+      shellMode: "light",
+    })
+    expect(accentOnly.degradedToAccentOnly).toBe(true)
+    expect(accentOnly.sourcePackId).toBe("tokyo-scope-pack")
+    expect(accentOnly.inlineStyle?.["--primary"]).toBe(
+      derivePaletteTokens({ accent: "#b83227" }, "light")["--primary"],
+    )
+
+    const darkDegraded = resolveServerThemeScope({
+      serverId: "srv-dyn",
+      serverThemeRaw: JSON.stringify({ v: 1, pack: "tokyo-scope-pack", mode: "dark" }),
+      shellPackId: "technostalgia",
+      shellMode: "light",
+    })
+    expect(darkDegraded.degradedToAccentOnly).toBe(true)
+    expect(darkDegraded.mode).toBe("light")
+
+    view.unmount()
+  })
+
+  it("preloads dynamic partner pack slugs without fetching built-in default", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response("Not found", { status: 404 }),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    function PreloadProbe() {
+      usePreloadServerThemePacks([null, "technostalgia", "preload-missing-pack"])
+      return <div data-testid="preload-probe" />
+    }
+
+    const view = render(<PreloadProbe />)
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/public/theme-packs?pack=preload-missing-pack",
+      { method: "GET", headers: { Accept: "application/json" } },
+    )
+    view.unmount()
   })
 })
