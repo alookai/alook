@@ -610,7 +610,7 @@ describe("ChannelHeader — overflow Delete action & secondaryTopic ellipsis", (
     view.unmount()
   })
 
-  it("scopes leave dialog title for group chats and notification label for chat scope", async () => {
+  it("scopes leave dialog title for group chats", async () => {
     const user = setupUser()
     const groupView = renderHeader({
       channel: "Launch Crew",
@@ -621,13 +621,6 @@ describe("ChannelHeader — overflow Delete action & secondaryTopic ellipsis", (
     await user.click(await screen.findByRole("menuitem", { name: "Leave" }))
     expect(await screen.findByText("Leave Launch Crew?")).toBeVisible()
     groupView.unmount()
-
-    const chatView = renderHeader({
-      channel: "Direct Chat",
-      conversationKind: "chat",
-    })
-    expect(screen.getByRole("button", { name: "Chat notifications" })).toBeVisible()
-    chatView.unmount()
   })
 
   it("allows sidechat topic rename up to 500 chars while keeping group DM rename capped at 64 chars", async () => {

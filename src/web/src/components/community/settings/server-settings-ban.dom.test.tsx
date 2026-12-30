@@ -66,7 +66,12 @@ describe("SettingsMembers Ban / Unban UI", () => {
     )
 
     // Both Active and Banned tabs render with ban count badge (avoiding nested tabpanel "Members" collision).
-    expect(screen.getByTestId(tid.serverMembersTab).textContent).toBe("Active")
+    const activeTab = screen.getByTestId(tid.serverMembersTab)
+    expect(activeTab.textContent).toBe("Active")
+    const membersTabList = activeTab.closest('[role="tablist"]')!
+    expect(membersTabList).not.toHaveClass("w-full")
+    expect(membersTabList).not.toHaveClass("grid-cols-2")
+    expect(membersTabList.closest('[data-slot="tabs-list-scroll"]')).not.toBeNull()
     expect(screen.queryByRole("tabpanel", { name: "Members" })).toBeNull()
     const bansTab = screen.getByTestId(tid.serverBansTab)
     expect(bansTab.textContent).toContain("Banned")

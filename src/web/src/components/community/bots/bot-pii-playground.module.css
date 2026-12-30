@@ -11,7 +11,6 @@
   background: var(--tn-paper-raised, var(--card));
 }
 
-.list > li + li { border-top: 1px solid color-mix(in oklab, var(--foreground) 8%, transparent); }
 .surface[data-phase="running"] { border-color: var(--ring); }
 .surface[data-phase="blocked"],
 .surface[data-phase="error"] { border-color: color-mix(in oklab, var(--destructive) 24%, transparent); }

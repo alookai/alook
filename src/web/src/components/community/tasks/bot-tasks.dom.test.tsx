@@ -532,12 +532,15 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         document.cookie = "alook_analytics_consent=; max-age=0; Path=/"
       }
 
-      // Only active (running/other-blocked) tasks -> omits redundant Switch Group ("Say it once")
+      // Only active (running/other-blocked) tasks -> keeps Switch Group visible and stays on Needs you
       const runningOnly = [makeTask({ id: "solo", title: "Solo bot task", latestNote: null, channelType: "group_dm", channelName: "Release Ops", serverId: null })]
       view.rerender(<BotTasksOverview tasks={runningOnly} onSelectTask={onSelect} showClose onClose={onClose} />)
+      expect(view.getByTestId("overview-status-tabs")).toBeTruthy()
+      expect(view.getByTestId("overview-tab-needs_you").getAttribute("aria-selected")).toBe("true")
+      expect(view.getByText("Nothing is waiting on you right now.")).toBeTruthy()
+      fireEvent.click(view.getByTestId("overview-tab-active"))
       expect(view.getByTestId("overview-task-row-solo").textContent).toContain("Working…")
       expect(view.getByTestId("overview-task-row-solo").textContent).toContain("Group / Release Ops")
-      expect(view.queryByTestId("overview-status-tabs")).toBeNull()
 
       // Done-only & empty state
       const doneOnlyEmpty = render(<BotTasksOverview tasks={[MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1]!]} onSelectTask={onSelect} />)
@@ -632,19 +635,20 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       }
       view.unmount()
 
-      // Active + Hold (0 blocked_by_you) defaults to Active; clicking 0-count Needs you shows empty message
+      // Active + Hold (0 blocked_by_you) still defaults to Needs you; clicking Active reveals h_run
       const activeAndHold = render(
         <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
           <BotTasksOverview tasks={[running, hold1]} onSelectTask={vi.fn()} />
         </CurrentUserProvider>,
       )
+      expect(activeAndHold.getByTestId("overview-tab-needs_you").getAttribute("aria-selected")).toBe("true")
+      expect(activeAndHold.getByText("Nothing is waiting on you right now.")).toBeTruthy()
+      fireEvent.click(activeAndHold.getByTestId("overview-tab-active"))
       expect(activeAndHold.getByTestId("overview-tab-active").getAttribute("aria-selected")).toBe("true")
       expect(activeAndHold.getByTestId("overview-task-row-h_run")).toBeTruthy()
-      fireEvent.click(activeAndHold.getByTestId("overview-tab-needs_you"))
-      expect(activeAndHold.getByText("Nothing is waiting on you right now.")).toBeTruthy()
       activeAndHold.unmount()
 
-      // Stale selectedTab resets cleanly when Switch Group hides and later reappears (P2-1)
+      // Stale selectedTab resets cleanly when openCount hits 0 and tasks later reappear
       const transitionView = render(
         <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
           <BotTasksOverview tasks={[blockedByMe, running, hold1]} onSelectTask={vi.fn()} />
@@ -652,15 +656,14 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       )
       fireEvent.click(transitionView.getByTestId("overview-tab-hold"))
       expect(transitionView.getByTestId("overview-tab-hold").getAttribute("aria-selected")).toBe("true")
-      // Hide Switch Group (only active tasks remain)
+      // Clear all open tasks -> whole-card empty state resets selectedTab back to Needs you
       transitionView.rerender(
         <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-          <BotTasksOverview tasks={[running]} onSelectTask={vi.fn()} />
+          <BotTasksOverview tasks={[]} onSelectTask={vi.fn()} />
         </CurrentUserProvider>,
       )
       expect(transitionView.queryByTestId("overview-status-tabs")).toBeNull()
-      expect(transitionView.getByTestId("overview-task-row-h_run")).toBeTruthy()
-      // Re-show Switch Group when a viewer-blocked task arrives -> lands on Needs you, not stale Hold
+      // Tasks return -> lands on Needs you, not stale Hold
       transitionView.rerender(
         <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
           <BotTasksOverview tasks={[blockedByMe, running]} onSelectTask={vi.fn()} />
@@ -671,12 +674,15 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       expect(transitionView.queryByText("No tasks on hold.")).toBeNull()
       transitionView.unmount()
 
-      // Hold-only tasks default directly to On hold; clicking 0-count Active shows empty message
+      // Hold-only tasks also default to Needs you without auto-jumping; Hold reveals h_hold_1, Active shows empty
       const holdOnly = render(
         <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
           <BotTasksOverview tasks={[hold1, hold2]} onSelectTask={vi.fn()} />
         </CurrentUserProvider>,
       )
+      expect(holdOnly.getByTestId("overview-tab-needs_you").getAttribute("aria-selected")).toBe("true")
+      expect(holdOnly.getByText("Nothing is waiting on you right now.")).toBeTruthy()
+      fireEvent.click(holdOnly.getByTestId("overview-tab-hold"))
       expect(holdOnly.getByTestId("overview-tab-hold").getAttribute("aria-selected")).toBe("true")
       expect(holdOnly.getByTestId("overview-task-row-h_hold_1")).toBeTruthy()
       fireEvent.click(holdOnly.getByTestId("overview-tab-active"))
@@ -736,6 +742,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
 
     // BotTasksOverview resolves serverName O(1) from community-db servers collection (0 extra HTTP requests)
     const overviewWithServer = render(<BotTasksOverview tasks={MULTI_BOT_TASKS} onSelectTask={vi.fn()} />, { wrapper })
+    fireEvent.click(overviewWithServer.getByTestId("overview-tab-active"))
     expect(overviewWithServer.getByTestId("overview-task-row-m1").textContent).toContain("Alook / design-review")
     expect(apiFetchMock).not.toHaveBeenCalled()
     overviewWithServer.unmount()
@@ -758,6 +765,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       <BotTasksOverview tasks={[quotedTask]} onSelectTask={vi.fn()} />,
       { wrapper },
     )
+    fireEvent.click(quotedOverview.getByTestId("overview-tab-active"))
     const quotedRow = quotedOverview.getByTestId("overview-task-row-m_quote")
     expect(quotedRow.textContent).toContain("Fix “bottom shadow clips” in drawer")
     expect(quotedRow.textContent).toContain("Verified “8px clearance” on Light & Dark")
@@ -1002,7 +1010,8 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       return el
     })
     const liveHeader = livePopover.querySelector<HTMLElement>('[data-slot="active-sessions-live-header"]')!
-    expect(liveHeader.className).toContain("border-dashed")
+    expect(liveHeader.className).not.toContain("border-dashed")
+    expect(liveHeader.className).not.toContain("border-b")
     expect(liveHeader.querySelector('[class*="status-online"]')).toBeNull()
     expect(liveHeader.querySelector(".rounded-full")).toBeNull()
     expect(liveHeader.textContent?.trim()).toBe("Live")
@@ -1675,6 +1684,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         <BotTasksOverview tasks={[blockedWithOwners, MULTI_BOT_TASKS[1]!]} onSelectTask={vi.fn()} />,
         { wrapper: wrapperDel },
       )
+      fireEvent.click(overviewView.getByTestId("overview-tab-active"))
       expect(overviewView.container.querySelector('[data-slot="overview-task-waiting-on"]')?.textContent).toContain("Waiting on")
       expect(overviewView.container.querySelector('[data-slot="overview-task-waiting-on"]')?.textContent).toContain("Gus +1")
       overviewView.unmount()
@@ -2141,11 +2151,13 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(viewerView.container.querySelector('[data-slot="overview-task-waiting-on"]')?.textContent).toContain("Also waiting on")
     viewerView.unmount()
 
-    // Without viewerUserId, blocked tasks fail closed into Active (never Needs you / Blocked by you)
+    // Without viewerUserId, blocked tasks fail closed into Active while Switch Group stays on Needs you
     const anonView = render(<BotTasksOverview tasks={[coBlocked]} onSelectTask={vi.fn()} />)
+    expect(anonView.getByTestId("overview-status-tabs")).toBeTruthy()
+    expect(anonView.getByTestId("overview-tab-needs_you").getAttribute("aria-selected")).toBe("true")
+    fireEvent.click(anonView.getByTestId("overview-tab-active"))
     const anonRow = anonView.getByTestId("overview-task-row-m_co_block")
     expect(anonRow.getAttribute("data-blocked-by-you")).toBeNull()
-    expect(anonView.queryByTestId("overview-status-tabs")).toBeNull()
     expect(anonRow.querySelector('[data-slot="overview-task-waiting-on"]')?.textContent).toContain("Waiting on")
     anonView.unmount()
   })
@@ -2712,6 +2724,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       const overview = render(
         <BotTasksOverview tasks={[task]} onSelectTask={vi.fn()} />,
       )
+      fireEvent.click(overview.getByTestId("overview-tab-active"))
       const row = overview.getByTestId("overview-task-row-detail_ref_task")
       expect(row.querySelectorAll("button, a")).toHaveLength(0)
       expect(row.querySelector('[data-slot="overview-task-progress"]')?.textContent).toContain("@Maya")

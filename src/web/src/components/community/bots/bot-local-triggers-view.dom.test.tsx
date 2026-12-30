@@ -185,6 +185,8 @@ describe("BotLocalTriggersView", () => {
     mocks.liveState.triggers = []
     const view = render(<BotLocalTriggersView embedded />)
     expect(screen.getByText("No local triggers yet")).toBeVisible()
+    expect(screen.getByText("Check a custom tool")).toBeVisible()
+    expect(screen.getByText("Checks run on your schedule.")).toBeVisible()
     await user.click(screen.getByTestId("local-trigger-preset-watch-folder"))
     expect(mocks.startChat).toHaveBeenCalledWith(expect.objectContaining({ botId: "bot-1" }))
 
@@ -208,7 +210,7 @@ describe("BotLocalTriggersView", () => {
     mocks.botsPending = false
     mocks.botsError = true
     view.rerender(<BotLocalTriggersView embedded />)
-    expect(screen.getByText("Could not load your bots.")).toBeVisible()
+    expect(screen.getByText("Couldn't load your bots.")).toBeVisible()
     view.rerender(<BotLocalTriggersView />)
     await user.click(screen.getByRole("button", { name: "Retry" }))
     expect(mocks.botsRefetch).toHaveBeenCalledTimes(1)

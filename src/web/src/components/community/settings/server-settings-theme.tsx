@@ -387,7 +387,7 @@ function CollapsibleThemePackSection({
   if (options.length === 0) return null
 
   return (
-    <div className="space-y-3 border-t border-border/60 pt-2">
+    <div className="space-y-3 pt-2">
       <Button
         type="button"
         variant="ghost"
@@ -673,10 +673,18 @@ export function ServerSettingsPersonalAppearance({
               Use {serverPackLabel}&apos;s full dark theme
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              {darkOptedIn
-                ? `Viewing ${serverName} in ${serverPackLabel}'s full dark theme while keeping your `
-                  + "light sidebar and account bar."
-                : `Using your light background with ${serverPackLabel}'s accent colors.`}
+              {darkOptedIn ? (
+                <>
+                  Viewing <span className="font-medium text-foreground">{serverName}</span> in{" "}
+                  <span className="font-medium text-foreground">{serverPackLabel}</span>&apos;s full dark theme
+                  while keeping your light sidebar and account bar.
+                </>
+              ) : (
+                <>
+                  Using your light background with{" "}
+                  <span className="font-medium text-foreground">{serverPackLabel}</span>&apos;s accent colors.
+                </>
+              )}
             </p>
           </div>
           <Switch
@@ -694,12 +702,24 @@ export function ServerSettingsPersonalAppearance({
       <div className={`flex items-start gap-2.5 ${SURFACE_TONAL_CLASS} px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground`}>
         <Eye className="mt-0.5 size-3.5 shrink-0" />
         <span>
-          {hasCustomServerTheme
-            ? optedOut
-              ? `Custom theme hidden — viewing ${serverName} in your personal theme.`
-              : `${serverName} uses the ${serverPackLabel} theme.`
-            : `${serverName} currently uses the default Alook theme. If an admin sets a custom `
-              + "theme later, this switch controls whether you see it."}
+          {hasCustomServerTheme ? (
+            optedOut ? (
+              <>
+                Custom theme hidden — viewing{" "}
+                <span className="font-medium text-foreground">{serverName}</span> in your personal theme.
+              </>
+            ) : (
+              <>
+                <span className="font-medium text-foreground">{serverName}</span> uses the{" "}
+                <span className="font-medium text-foreground">{serverPackLabel}</span> theme.
+              </>
+            )
+          ) : (
+            <>
+              <span className="font-medium text-foreground">{serverName}</span> currently uses the default
+              Alook theme. If an admin sets a custom theme later, this switch controls whether you see it.
+            </>
+          )}
         </span>
       </div>
     </div>

@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, type CSSProperties } from "react"
+import { community_machines_this_computer } from "#paraglide/messages"
 import {
   hasNewerSemver,
   resolveMachineAccountPoolId,
@@ -144,7 +145,14 @@ export function HealthyRuntimePopoverChip({
             {supportsAuto && Boolean(latestLabel) ? <span> · Up to date</span> : null}
           </p>
         ) : !currentLabel ? (
-          <p className="text-xs text-muted-foreground">Installed on {machineName || "this computer"}</p>
+          <p className="text-xs text-muted-foreground">
+            Installed on{" "}
+            {machineName ? (
+              <span className="font-medium text-foreground">{machineName}</span>
+            ) : (
+              <span>{community_machines_this_computer()}</span>
+            )}
+          </p>
         ) : null}
         {hasAccountsPanel ? (
           (supportsAuto && Boolean(latestLabel) && !hasUpdate) || methodCaption ? (

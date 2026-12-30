@@ -17,7 +17,7 @@ import { buildMobileAppTrampolineUrl, MOBILE_STORE_URLS } from "@/lib/mobile-han
 import { NATIVE_APP_HOME_PATH } from "@/lib/native-app-routes"
 import { publicTid } from "@/lib/public-testids"
 
-const NOTICE = "flex w-full flex-col items-center gap-2 rounded-xl border border-border/80 bg-muted/30 p-5"
+const NOTICE = "flex w-full flex-col items-center gap-2 rounded-xl bg-muted/40 p-5"
 const BADGE = "inline-flex size-10 items-center justify-center rounded-full border border-border/70 bg-background"
 const STORE_LINK = "inline-flex items-center gap-1 font-medium text-foreground hover:underline"
 const PAGE = "app-safe-auth-page relative flex flex-col items-center justify-center px-4 py-8"
@@ -140,7 +140,7 @@ export default function MobileSignInClient({ previewMode, previewToken, previewC
                     {m.auth_mobile_continue_browser()}
                   </Button>
                 </div>
-                <div className="flex w-full flex-col items-center gap-2 border-t border-border/60 pt-4">
+                <div className="flex w-full flex-col items-center gap-2 pt-3">
                   <p className="text-xs text-muted-foreground">{m.auth_mobile_get_app()}</p>
                   <div className="flex items-center justify-center gap-3 text-xs">
                     <StoreLink href={MOBILE_STORE_URLS.ios} label={m.download_store_app_store()} />

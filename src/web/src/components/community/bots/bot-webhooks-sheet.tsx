@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, type ComponentProps } from "react"
+import * as m from "#paraglide/messages"
 import type { z } from "zod"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import {
@@ -20,10 +21,7 @@ import {
   type BotWebhookUpdateInput,
   type EmailConnectRequest,
 } from "@alook/shared"
-import {
-  ChevronLeft,
-  Play,
-} from "@/components/icons/lucide"
+import { ChevronLeft, Play } from "@/components/icons/lucide"
 import { toast } from "sonner"
 import { AgentAvatar } from "@/components/avatar"
 import { Button } from "@/components/ui/button"
@@ -166,7 +164,7 @@ function describeWebhookConfirmAction(
     return "The current link and security key will stop working right away. Update the other app with the new details."
   }
   if ((meta.secretMode === "external" || target.category === "im") && target.hasSigningSecret) {
-    return "The current link will stop working right away. Your saved credentials stay unchanged."
+    return m.community_bots_webhooks_rotate_external_desc()
   }
   return "The current link will stop working right away. Update the other app with the new link."
 }

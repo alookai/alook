@@ -341,7 +341,7 @@ export function ScheduleEmptyCatalog({
               </button>
 
               {isExpanded && onAskBot ? (
-                <div className="flex flex-wrap items-center gap-1.5 border-t border-border/50 px-4 py-2.5">
+                <div className="flex flex-wrap items-center gap-1.5 bg-muted/35 px-4 py-2.5">
                   <span className="mr-1 text-xs text-muted-foreground">Choose bot:</span>
                   {bots.map((bot) => (
                     <Button

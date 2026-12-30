@@ -5,7 +5,7 @@ import { community_shell_rail_usage_low_badge } from "#paraglide/messages/commun
 import { community_shell_rail_usage_low_title } from "#paraglide/messages/community_shell_rail_usage_low_title"
 import { community_shell_rail_usage_low_view } from "#paraglide/messages/community_shell_rail_usage_low_view"
 import { tools_shell_dismiss } from "#paraglide/messages/tools_shell_dismiss"
-import { ArrowRight, Gauge } from "@/components/icons/lucide"
+import { ArrowRight, Gauge, Monitor } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -101,7 +101,7 @@ export function GentleRemindersRailAlert({
         data-slot="community-server-rail-gentle-reminders-popover"
         className="flex max-h-[min(34rem,calc(var(--app-overlay-safe-height)-2rem))] w-[calc(100vw-1.5rem)] max-w-96 flex-col overflow-hidden p-0 sm:w-96"
       >
-        <div className="flex items-baseline justify-between gap-2 border-b border-border/60 px-4 py-3">
+        <div className="flex items-baseline justify-between gap-2 px-4 pt-3.5 pb-1">
           <h2 className="truncate text-sm font-medium text-foreground">
             {community_shell_rail_usage_low_title()}
           </h2>
@@ -112,8 +112,8 @@ export function GentleRemindersRailAlert({
 
         <ScrollArea
           className="flex min-h-0 flex-1 flex-col"
-          viewportClassName="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
-          contentClassName="flex flex-col gap-3 p-4"
+          viewportClassName="min-h-0 flex-1 overflow-x-hidden overflow-y-auto scroll-fade-y scroll-fade-4"
+          contentClassName="flex flex-col gap-3 px-4 py-2.5"
         >
           {reminders.map((item) => (
             <div
@@ -121,8 +121,11 @@ export function GentleRemindersRailAlert({
               data-testid={tid.serverRailGentleReminderRow(item.id)}
               className="flex min-w-0 flex-col gap-1.5"
             >
-              <div className="flex items-center justify-between gap-2 px-0.5 text-xs text-muted-foreground">
-                <span className="truncate font-medium">{item.machineName}</span>
+              <div className="flex items-center justify-between gap-2 px-0.5 text-xs">
+                <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
+                  <Monitor className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span className="truncate">{item.machineName}</span>
+                </span>
                 <button
                   type="button"
                   data-testid={tid.serverRailGentleReminderDismiss(item.id)}
@@ -148,7 +151,7 @@ export function GentleRemindersRailAlert({
           ))}
         </ScrollArea>
 
-        <div className="border-t border-border/60 p-2">
+        <div className="px-3 pt-1 pb-3">
           <Button
             type="button"
             variant="secondary"

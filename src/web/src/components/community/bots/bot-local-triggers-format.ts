@@ -50,8 +50,8 @@ export function buildLocalTriggerStarterPresets(): readonly PrivacyStarterPreset
       m.community_bots_local_triggers_preset_tool_title(),
       m.community_bots_local_triggers_preset_tool_desc(),
       Globe,
-      "poll a custom tool or API on a schedule and wake you up when something changes",
-      "what endpoint or command to check",
+      "check a custom tool or app on a schedule and wake you up when something changes",
+      "which app, URL, or command to check",
     ),
   ]
 }

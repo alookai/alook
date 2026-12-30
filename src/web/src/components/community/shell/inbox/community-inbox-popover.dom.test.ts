@@ -2433,4 +2433,12 @@ describe("InboxPopover inline reply in Unreads", () => {
     expect(heading?.textContent).toBe("Inbox")
     view.unmount()
   })
+
+  it("passes scrollable shrink props to Inbox tabs and exposes header title slot for narrow mobile compaction", () => {
+    const view = renderQueryUnreads({ onMarkAllRead: vi.fn() })
+    const tabList = view.getByTestId(tid.inboxTabList)
+    expect(tabList.getAttribute("scrollable")).not.toBeNull()
+    expect(view.container.querySelector('[data-slot="inbox-header-title"]')).toHaveTextContent("Inbox")
+    view.unmount()
+  })
 })

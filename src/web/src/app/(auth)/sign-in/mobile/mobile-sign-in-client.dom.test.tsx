@@ -128,7 +128,8 @@ describe("MobileSignInClient (/sign-in/mobile)", () => {
     window.history.replaceState(null, "", `/sign-in/mobile#t=${VALID_TOKEN}`)
 
     render(<MobileSignInClient />)
-    await flushUntil(() => screen.getByTestId(publicTid.signInMobileTrampoline))
+    const trampoline = await flushUntil(() => screen.getByTestId(publicTid.signInMobileTrampoline))
+    expect(trampoline.innerHTML).not.toMatch(/\bborder-t\b/)
 
     expect(window.location.hash).toBe("")
     expect(screen.getByRole("button", { name: "Open Alook" }).getAttribute("href")).toBe(
@@ -184,6 +185,9 @@ describe("MobileSignInClient (/sign-in/mobile)", () => {
 
     const v3 = render(<MobileSignInClient previewMode="invalid-link" />)
     expect(screen.getByText("Link expired")).toBeTruthy()
+    const noticeBox = v3.container.querySelector('[class*="bg-muted/40"]')
+    expect(noticeBox).not.toBeNull()
+    expect(noticeBox?.className).not.toMatch(/\bborder\b/)
     v3.unmount()
   })
 

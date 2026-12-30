@@ -346,7 +346,7 @@ describe("LocalhostSidepanelPane", () => {
     m.invoke.mockRejectedValueOnce(new Error("Connection refused"))
     const view = renderInPane(<LocalhostSidepanelPane targetUrl="http://localhost:3000/" onClose={vi.fn()} />)
     fireEvent.click(view.getAllByRole("button", { name: "Open preview" }).at(-1)!)
-    await expectAlert("Couldn't reach this local server.")
+    await expectAlert("Couldn't reach this local app.")
 
     let resolveLate!: (s: ReturnType<typeof makeSession>) => void
     m.invoke.mockImplementationOnce(() => new Promise((r) => { resolveLate = r }))

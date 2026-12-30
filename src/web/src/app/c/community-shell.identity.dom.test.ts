@@ -337,7 +337,7 @@ it.each(["read-error", "malformed"])("offers retry without mounting missing-self
   await waitFor(() => expect(selfProfileCalls()).toHaveLength(2), { timeout: 5_000 })
   const retry = await waitFor(() => view.getByRole("button", { name: "Try again" }), { timeout: 5_000 })
   expect(view.queryByText("content")).toBeNull()
-  expect(view.getByRole("alert").textContent).toContain("Could not load your profile")
+  expect(view.getByRole("alert").textContent).toContain("Couldn't load your profile")
   expect(registries.get("user-a")!.collections.profiles.get("user-a")).toBeUndefined()
   fixtures.fetch.mockImplementation(normal)
   fireEvent.click(retry)
@@ -356,7 +356,7 @@ it("offers a reload exit for a reported native self projection failure", async (
   fireEvent.click(view.getByRole("button", { name: "Reload" }))
   expect(reload).toHaveBeenCalledOnce()
   vi.stubGlobal("window", browserWindow)
-  expect(view.getByRole("alert").textContent).toContain("Could not load your profile")
+  expect(view.getByRole("alert").textContent).toContain("Couldn't load your profile")
 })
 
 
@@ -440,7 +440,7 @@ it("times out a stalled self-profile request and offers Try again recovery", asy
     await waitFor(() => expect(selfProfileCalls()).toHaveLength(1))
     await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
     const retry = await waitFor(() => view.getByRole("button", { name: "Try again" }))
-    expect(view.getByRole("alert").textContent).toContain("Could not load your profile")
+    expect(view.getByRole("alert").textContent).toContain("Couldn't load your profile")
     expect(selfProfileCalls()).toHaveLength(1)
     fixtures.fetch.mockImplementation(normal)
     fireEvent.click(retry)
@@ -488,7 +488,7 @@ it("surfaces Try again and Reload when the self-profile boot gate stalls beyond 
     await waitFor(() => expect(selfProfileCalls()).toHaveLength(1))
     await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
     const alert = await waitFor(() => view.getByRole("alert"))
-    expect(alert.textContent).toContain("Could not load your profile")
+    expect(alert.textContent).toContain("Couldn't load your profile")
     const retryBtn = view.getByRole("button", { name: "Try again" })
     expect(retryBtn).toBeEnabled()
     expect(view.getByRole("button", { name: "Reload" })).toBeEnabled()
@@ -707,7 +707,7 @@ it("P2-3: pauses the 20s profile stall timeout while Desktop runtime boot screen
       await vi.advanceTimersByTimeAsync(25_000)
     })
     // Still showing Desktop boot screen — never renders profile error alert while runtimeBoot.blocking is true.
-    expect(view.queryByText("Could not load your profile.")).toBeNull()
+    expect(view.queryByText("Couldn't load your profile.")).toBeNull()
     expect(selfProfileCalls()).toHaveLength(1)
 
     // Unblock Desktop runtime boot -> triggers 1-shot refetch after TimeoutError and recovers smoothly to content.
@@ -774,7 +774,7 @@ it("exempts BusinessSchemaMismatch from bootstrapFailed error screen and retries
     await act(async () => { await vi.advanceTimersByTimeAsync(25_000) })
     expect(registries.get("user-a")!.queryClient.getQueryState(communityKeys.selfProfile())?.status).toBe("error")
     expect(selfProfileCalls()).toHaveLength(1)
-    expect(view.queryByText("Could not load your profile.")).toBeNull()
+    expect(view.queryByText("Couldn't load your profile.")).toBeNull()
     expect(view.queryByRole("button", { name: "Try again" })).toBeNull()
   } finally {
     view.unmount()

@@ -1,4 +1,6 @@
 "use client"
+import { community_settings_server_members_tabs_aria } from "#paraglide/messages"
+import { community_settings_server_overview_tabs_aria } from "#paraglide/messages"
 import { observeVisibilitySentinel } from "@/lib/observe-visibility-sentinel"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useEffect, useMemo, useRef } from "react"
@@ -324,14 +326,14 @@ function SettingsOverview({
         onValueChange={(value) => setOverviewTab(value as "general" | "theme")}
         className="w-full gap-6"
       >
-        <TabsList className="grid w-full grid-cols-2">
-          <TabsTrigger value="general" className="min-w-0 gap-1.5 text-xs sm:text-sm">
+        <TabsList scrollable aria-label={community_settings_server_overview_tabs_aria()}>
+          <TabsTrigger value="general" className="gap-1.5 text-xs sm:text-sm">
             <Settings className="size-3.5 shrink-0" />
-            <span className="truncate">General</span>
+            <span>General</span>
           </TabsTrigger>
-          <TabsTrigger value="theme" className="min-w-0 gap-1.5 text-xs sm:text-sm">
+          <TabsTrigger value="theme" className="gap-1.5 text-xs sm:text-sm">
             <Palette className="size-3.5 shrink-0" />
-            <span className="truncate">Theme</span>
+            <span>Theme</span>
           </TabsTrigger>
         </TabsList>
 
@@ -704,11 +706,11 @@ export function SettingsMembers({
           onValueChange={(value) => setTab(value as "members" | "banned")}
           className="flex min-h-0 flex-1 flex-col gap-4"
         >
-          <TabsList className="grid w-full shrink-0 grid-cols-2">
-            <TabsTrigger value="members" data-testid={tid.serverMembersTab} className="min-w-0 justify-center! gap-1.5 text-xs sm:text-sm">
+          <TabsList scrollable aria-label={community_settings_server_members_tabs_aria()} scrollClassName="shrink-0">
+            <TabsTrigger value="members" data-testid={tid.serverMembersTab} className="gap-1.5 text-xs sm:text-sm">
               Active
             </TabsTrigger>
-            <TabsTrigger value="banned" data-testid={tid.serverBansTab} className="min-w-0 justify-center! gap-1.5 text-xs sm:text-sm">
+            <TabsTrigger value="banned" data-testid={tid.serverBansTab} className="gap-1.5 text-xs sm:text-sm">
               <span>Banned</span>
               {banRows.length > 0 && <TabsCount>{banRows.length}</TabsCount>}
             </TabsTrigger>

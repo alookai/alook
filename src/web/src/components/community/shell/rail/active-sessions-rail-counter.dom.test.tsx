@@ -482,7 +482,8 @@ describe("ActiveSessionsRailCounterView", () => {
     expect(popover.querySelector('[data-slot="active-sessions-section-heading"]')).toBeNull()
     expect(popover.querySelectorAll('[data-slot="active-sessions-section-count"]')).toHaveLength(0)
     const liveHeader = popover.querySelector<HTMLElement>('[data-slot="active-sessions-live-header"]')!
-    expect(liveHeader.className).toContain("border-dashed")
+    expect(liveHeader.className).not.toContain("border-dashed")
+    expect(liveHeader.className).not.toContain("border-b")
     expect(liveHeader.textContent?.trim()).toBe("Live")
     expect(liveHeader.querySelector('[data-slot="active-sessions-live-heading"]')?.className).toContain("font-brand")
     expect(popover.className).toContain("w-80")

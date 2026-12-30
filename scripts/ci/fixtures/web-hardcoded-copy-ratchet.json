@@ -49,7 +49,7 @@
     "src/web/src/components/community/schedule/schedule-workspace.tsx": 11,
     "src/web/src/components/community/settings/account-deletion-flow.tsx": 9,
     "src/web/src/components/community/settings/appearance-settings.tsx": 5,
-    "src/web/src/components/community/settings/automation-settings.tsx": 26,
+    "src/web/src/components/community/settings/automation-settings.tsx": 24,
     "src/web/src/components/community/settings/automation-setup-prompt.tsx": 3,
     "src/web/src/components/community/settings/category-settings-dialog.tsx": 3,
     "src/web/src/components/community/settings/computer-use-permissions.tsx": 7,

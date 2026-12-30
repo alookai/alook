@@ -272,7 +272,7 @@ export function BotTasksOverview({
   })
   const contextViewerId = useOptionalCurrentUserId()
   const resolvedViewerId = viewerUserId !== undefined ? viewerUserId : contextViewerId
-  const [selectedTab, setSelectedTab] = useState<OverviewTabKey | null>(null)
+  const [selectedTab, setSelectedTab] = useState<OverviewTabKey>("needs_you")
   const [expandedTabs, setExpandedTabs] = useState<ReadonlySet<OverviewTabKey>>(() => new Set())
   const serversById = useCanonicalServersById()
   const serverNameFor = (task: BotTask) =>
@@ -293,16 +293,10 @@ export function BotTasksOverview({
   }, [tasks, resolvedViewerId])
 
   const openCount = buckets.needs_you.length + buckets.active.length + buckets.hold.length
-  const showSwitchGroup = buckets.needs_you.length > 0 || buckets.hold.length > 0
-  if (!showSwitchGroup && selectedTab !== null) {
-    setSelectedTab(null)
+  if (openCount === 0 && selectedTab !== "needs_you") {
+    setSelectedTab("needs_you")
   }
-  const defaultTab: OverviewTabKey = buckets.needs_you.length > 0
-    ? "needs_you"
-    : buckets.active.length > 0
-      ? "active"
-      : "hold"
-  const activeTab: OverviewTabKey = showSwitchGroup ? (selectedTab ?? defaultTab) : "active"
+  const activeTab: OverviewTabKey = openCount > 0 ? selectedTab : "needs_you"
 
   const handleTabChange = (nextValue: unknown) => {
     if (!isOverviewTabKey(nextValue) || nextValue === activeTab) return
@@ -434,7 +428,7 @@ export function BotTasksOverview({
             <EmptyState compact icon={ClipboardCheck} label={m.community_bots_tasks_empty()} />
           </div>,
         )
-      ) : showSwitchGroup ? (
+      ) : (
         <Tabs
           value={activeTab}
           onValueChange={handleTabChange}
@@ -484,8 +478,6 @@ export function BotTasksOverview({
             </TabsContent>,
           )}
         </Tabs>
-      ) : (
-        renderScrollBody(renderTaskList("active"))
       )}
     </div>
   )

@@ -167,7 +167,7 @@ describe("useBotLocalTriggers", () => {
         "error",
         "Your computer took too long to respond. Reload to try again.",
       ],
-      [new Error("boom"), "error", "Could not load local triggers. Reload to try again."],
+      [new Error("boom"), "error", "Couldn't load local triggers. Reload to try again."],
     ]
     for (const [err, field, expected] of listCases) {
       mocks.runLocalTriggersOperation.mockRejectedValueOnce(err)
@@ -215,7 +215,7 @@ describe("useBotLocalTriggers", () => {
     mocks.runLocalTriggersOperation.mockRejectedValueOnce(new Error("mutate_failed"))
     await act(async () => { expect(await mutateFail.result.current.setEnabled("lt_build_1", false)).toBe(false) })
     await waitFor(() =>
-      expect(mutateFail.result.current.error).toBe("Could not confirm the change. Reload to refresh the list."),
+      expect(mutateFail.result.current.error).toBe("Couldn't confirm the change. Reload to refresh the list."),
     )
   })
 

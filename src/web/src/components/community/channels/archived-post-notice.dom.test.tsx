@@ -60,7 +60,7 @@ describe("ArchivedPostNotice & ArchivedForumPostNotice", () => {
     ).toBeInTheDocument()
     fireEvent.click(screen.getByTestId(tid.archivedPostRestoreConfirm))
     expect(await screen.findByText("Only post authors or admins can restore posts")).toBeInTheDocument()
-    expect(toastSpy).toHaveBeenCalledWith(apiErr, "Failed to restore post")
+    expect(toastSpy).toHaveBeenCalledWith(apiErr, "Couldn't restore post")
     expect(trackSpy).not.toHaveBeenCalled()
 
     // Second confirm succeeds -> valid analytics event emitted once and dialog closes cleanly.
