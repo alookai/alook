@@ -1804,6 +1804,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "community-architecture-contract",
         "css-testid-prefix-collision-contract",
         "d1-deprecated-column-contract",
+        "d1-destructive-migration-contract",
         "desktop-keepalive-listener-contract",
         "dom-translation-safety-contract",
         "ime-keydown-contract",
@@ -1835,6 +1836,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "brand-font-ssot-contract",
         "canonical-ref-contract",
         "d1-deprecated-column-contract",
+        "d1-destructive-migration-contract",
         "d1-dynamic-bind-contract",
         "message-preview-hygiene-contract",
         "rate-limit-policy-contract",
@@ -1852,6 +1854,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "brand-font-ssot-contract",
         "css-testid-prefix-collision-contract",
         "d1-deprecated-column-contract",
+        "d1-destructive-migration-contract",
         "d1-mutation-primary-session-contract",
         "desktop-keepalive-listener-contract",
         "dom-translation-safety-contract",
@@ -1876,6 +1879,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "community-architecture-contract",
         "css-testid-prefix-collision-contract",
         "d1-deprecated-column-contract",
+        "d1-destructive-migration-contract",
         "d1-mutation-primary-session-contract",
         "desktop-keepalive-listener-contract",
         "dom-translation-safety-contract",
@@ -1904,6 +1908,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "canonical-ref-contract",
         "cli-cold-start-contract",
         "d1-deprecated-column-contract",
+        "d1-destructive-migration-contract",
         "daemon-security-contract",
         "subprocess-env-hygiene-contract",
       ),
@@ -1917,6 +1922,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "brand-font-ssot-contract",
         "css-testid-prefix-collision-contract",
         "d1-deprecated-column-contract",
+        "d1-destructive-migration-contract",
         "desktop-keepalive-listener-contract",
         "dom-translation-safety-contract",
         "ime-keydown-contract",
@@ -1938,6 +1944,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "brand-font-ssot-contract",
         "css-testid-prefix-collision-contract",
         "d1-deprecated-column-contract",
+        "d1-destructive-migration-contract",
         "desktop-keepalive-listener-contract",
         "dom-translation-safety-contract",
         "ime-keydown-contract",
@@ -1959,6 +1966,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "brand-font-ssot-contract",
         "canonical-ref-contract",
         "d1-deprecated-column-contract",
+        "d1-destructive-migration-contract",
         "d1-mutation-primary-session-contract",
         "message-preview-hygiene-contract",
         "rate-limit-policy-contract",
@@ -1990,6 +1998,35 @@ describe("compatibility and CLI fail-closed behavior", () => {
     const result = plan([path])
     expect(result.full).toBe(false)
     expect(result.suites.ci_contracts).toContain("scripts/ci/contracts/soft-delete-message-fk-contract.test.ts")
+  })
+
+  it.each([
+    "src/web/migrations/0187_drop_community_server_official.sql",
+    "src/shared/src/db/community-schema.ts",
+    "scripts/ci/contracts/d1-destructive-migration-contract.ts",
+    "scripts/ci/contracts/d1-destructive-migration-contract.test.ts",
+  ])("selects d1-destructive-migration-contract in affected mode for single-file change %s", (path) => {
+    const result = plan([path])
+    expect(result.full).toBe(false)
+    expect(result.suites.ci_contracts).toContain(
+      "scripts/ci/contracts/d1-destructive-migration-contract.test.ts",
+    )
+  })
+
+  it.each([
+    "src/daemon/src/credentials/proxy-local-mail.ts",
+    "src/daemon/src/im/email/smtp-client.ts",
+    "src/daemon/src/daemon/daemon-ws-handlers.ts",
+    "src/daemon/src/clones/runtime.ts",
+    "src/ws-do/src/ws-durable/machine-ready.ts",
+    "scripts/ci/contracts/write-fence-contract.ts",
+    "scripts/ci/contracts/write-fence-contract.test.ts",
+  ])("selects write-fence-contract in affected mode for single-file change %s", (path) => {
+    const result = plan([path])
+    expect(result.full).toBe(false)
+    expect(result.suites.ci_contracts).toContain(
+      "scripts/ci/contracts/write-fence-contract.test.ts",
+    )
   })
 
   it.each([

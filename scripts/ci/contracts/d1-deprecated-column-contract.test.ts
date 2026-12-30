@@ -194,4 +194,33 @@ describe("D1 deprecated column contract", () => {
 
     expect(violations).toEqual([])
   })
+
+  it("Rule B: resolves indirect SQL constants and string concatenations passed to .prepare/.exec/sql.raw", () => {
+    const violations = scanDeprecatedColumnViolations(root, [botBindingEntry], [
+      {
+        file: "src/ws-do/src/ws-durable/provider-telemetry-persistence.ts",
+        source: `
+          import { sql } from "drizzle-orm"
+          const COL = "instruction"
+          const READ_SQL = \`SELECT \${COL} FROM other_table; SELECT \${COL} FROM community_bot_binding\`
+          const EXEC_SQL = ["UPDATE community_bot_binding", "SET instruction = ?"].join(" ")
+          const RAW_SQL = \`SELECT b.instruction FROM community_bot_binding b\`
+
+          export function indirectSql(d1: any, dyn: string) {
+            return [
+              d1.prepare(READ_SQL),
+              d1.exec(EXEC_SQL),
+              sql.raw(RAW_SQL),
+              sql\`SELECT \${COL} FROM community_bot_binding\`,
+              d1.prepare("SELECT" + dyn + "instruction FROM community_bot_binding"),
+              d1.prepare(["SELECT", dyn, "instruction FROM community_bot_binding"].join("")),
+            ]
+          }
+        `,
+      },
+    ])
+
+    expect(violations).toHaveLength(6)
+    expect(violations.every((v) => v.rule === "B")).toBe(true)
+  })
 })

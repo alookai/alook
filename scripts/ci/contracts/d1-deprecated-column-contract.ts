@@ -1,7 +1,12 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { relative, resolve } from "node:path"
 import ts from "typescript"
-import { escapeRegExp, toPosix as toPosixPath, unwrap as unwrapExpression } from "./ast-scan-helpers"
+import {
+  escapeRegExp,
+  resolveLexicalDecl,
+  toPosix as toPosixPath,
+  unwrap as unwrapExpression,
+} from "./ast-scan-helpers"
 
 export type DeprecatedColumnMode = "write-mirror-only" | "zero-refs"
 
@@ -47,7 +52,8 @@ export const DEPRECATED_COLUMN_SCAN_ROOTS = [
 
 const TEST_OR_DECLARATION_RE = /\.(?:test|spec)\.tsx?$|\.d\.ts$/
 const SCHEMA_FILE_RE = /^src\/shared\/src\/db\/[^/]+-schema\.ts$/
-const SQL_STATEMENT_HINT_RE = /\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|WITH|FROM|JOIN|SET|WHERE|INTO|RETURNING)\b/i
+export const SQL_STATEMENT_HINT_RE =
+  /\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|WITH|FROM|JOIN|SET|WHERE|INTO|RETURNING|TABLE)\b/i
 const SQL_KEYWORDS = new Set([
   "AS",
   "ON",
@@ -436,7 +442,7 @@ function findDeprecatedWriteNodes(
   return hits
 }
 
-function extractTemplateText(template: ts.TemplateLiteral): string {
+export function extractTemplateText(template: ts.TemplateLiteral): string {
   if (ts.isNoSubstitutionTemplateLiteral(template)) {
     return template.text
   }
@@ -446,6 +452,49 @@ function extractTemplateText(template: ts.TemplateLiteral): string {
     parts.push(span.literal.text)
   }
   return parts.join("")
+}
+
+export function resolveStaticSqlExpr(
+  expr: ts.Expression,
+  visited = new Set<string>(),
+): string | null {
+  const u = unwrapExpression(expr)
+  if (ts.isStringLiteral(u) || ts.isNoSubstitutionTemplateLiteral(u)) return u.text
+  if (ts.isTemplateExpression(u)) {
+    const parts = [u.head.text]
+    for (const span of u.templateSpans) {
+      parts.push(resolveStaticSqlExpr(span.expression, visited) ?? " ? ", span.literal.text)
+    }
+    return parts.join("")
+  }
+  if (ts.isBinaryExpression(u) && u.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const left = resolveStaticSqlExpr(u.left, visited)
+    const right = resolveStaticSqlExpr(u.right, visited)
+    if (left !== null && right !== null) return `${left}${right}`
+    if (left !== null || right !== null) return `${left ?? " ? "}${right ?? " ? "}`
+    return null
+  }
+  if (ts.isIdentifier(u)) {
+    if (visited.has(u.text)) return null
+    const decl = resolveLexicalDecl(u, u.text)
+    if (decl?.kind === "var" && ts.isIdentifier(decl.decl.name) && decl.decl.initializer) {
+      visited.add(u.text)
+      try {
+        return resolveStaticSqlExpr(decl.decl.initializer, visited)
+      } finally {
+        visited.delete(u.text)
+      }
+    }
+    return null
+  }
+  if (ts.isCallExpression(u) && ts.isPropertyAccessExpression(u.expression) && u.expression.name.text === "join") {
+    const arr = unwrapExpression(u.expression.expression)
+    if (!ts.isArrayLiteralExpression(arr)) return null
+    const sep = u.arguments[0] ? (resolveStaticSqlExpr(u.arguments[0], visited) ?? " ") : ","
+    const parts = arr.elements.map((el) => (ts.isExpression(el) ? resolveStaticSqlExpr(el, visited) : null))
+    return parts.some((p) => p !== null) ? parts.map((p) => p ?? " ? ").join(sep) : null
+  }
+  return null
 }
 
 function stripSqlComments(sqlText: string): string {
@@ -566,7 +615,7 @@ function inspectRawSqlText(
   return null
 }
 
-function isSqlTag(tag: ts.Expression): boolean {
+export function isSqlTag(tag: ts.Expression): boolean {
   const unwrapped = unwrapExpression(tag)
   if (ts.isIdentifier(unwrapped)) return unwrapped.text === "sql"
   if (ts.isPropertyAccessExpression(unwrapped)) return unwrapped.name.text === "sql"
@@ -722,7 +771,7 @@ function scanSourceForEntry(
 
     // Rule B: raw SQL tagged template sql`...`
     if (ts.isTaggedTemplateExpression(node) && isSqlTag(node.tag)) {
-      const sqlText = extractTemplateText(node.template)
+      const sqlText = resolveStaticSqlExpr(node.template) ?? extractTemplateText(node.template)
       const hit = inspectRawSqlText(sqlText, entry, relativeFile, allowedWriteFiles, false)
       if (hit) {
         recordViolation(node, hit.rule, hit.reason)
@@ -737,12 +786,7 @@ function scanSourceForEntry(
       const isPrepareOrExec = (method === "prepare" || method === "exec") && !ts.isRegularExpressionLiteral(receiver)
       if (isSqlRaw || isPrepareOrExec) {
         const arg0 = unwrapExpression(node.arguments[0])
-        let rawSql: string | undefined
-        if (ts.isStringLiteral(arg0)) {
-          rawSql = arg0.text
-        } else if (ts.isTemplateLiteral(arg0)) {
-          rawSql = extractTemplateText(arg0)
-        }
+        const rawSql = resolveStaticSqlExpr(arg0)
         if (rawSql) {
           const hit = inspectRawSqlText(rawSql, entry, relativeFile, allowedWriteFiles, !isSqlRaw)
           if (hit) {

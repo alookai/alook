@@ -34,6 +34,7 @@ export const NO_COVERAGE_CI_CONTRACT_SPECS = new Set([
   "scripts/ci/contracts/community-architecture-contract.test.ts",
   "scripts/ci/contracts/css-testid-prefix-collision-contract.test.ts",
   "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
+  "scripts/ci/contracts/d1-destructive-migration-contract.test.ts",
   "scripts/ci/contracts/d1-dynamic-bind-contract.test.ts",
   "scripts/ci/contracts/d1-mutation-primary-session-contract.test.ts",
   "scripts/ci/contracts/daemon-vitest-shared-alias-contract.test.ts",
@@ -66,6 +67,7 @@ export const NO_COVERAGE_CI_CONTRACT_SPECS = new Set([
   "scripts/ci/contracts/worker-cron-contract.test.ts",
   "scripts/ci/contracts/worker-github-api-egress-contract.test.ts",
   "scripts/ci/contracts/workers-stream-and-r2-contract.test.ts",
+  "scripts/ci/contracts/write-fence-contract.test.ts",
   "scripts/ci/contracts/ws-socket-io-contract.test.ts",
 ])
 

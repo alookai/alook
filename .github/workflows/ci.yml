@@ -663,6 +663,25 @@ jobs:
       - name: Build native unit prerequisites
         if: needs.scope.outputs.unit_build_tasks != '[]'
         run: node scripts/ci/runners/run-turbo.mjs --plan-group unit_build_tasks
+      - name: Fetch latest live release tag for migration contracts
+        run: |
+          set -euo pipefail
+          need_tag=$(node -e '
+            const fs = require("node:fs");
+            const p = fs.existsSync(".ci/execution-plan.json")
+              ? JSON.parse(fs.readFileSync(".ci/execution-plan.json", "utf8")) : null;
+            const list = [...(p?.suites?.ci_contracts ?? []), ...(p?.suites?.smoke ?? [])];
+            const ok = !p || p.execution_mode === "full"
+              || list.some((f) => f.includes("d1-destructive-migration-contract"));
+            process.stdout.write(ok ? "1" : "0");
+          ')
+          if [[ "$need_tag" != "1" ]]; then exit 0; fi
+          latest_tag=$(git ls-remote --tags --refs origin 'refs/tags/v[0-9]*.[0-9]*.*' \
+            | awk '$2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/ { sub("^refs/tags/", "", $2); print $2 }' \
+            | sort -t. -k1.2,1n -k2,2n -k3,3n | tail -n 1)
+          if [[ -n "$latest_tag" ]]; then
+            git fetch --no-tags --depth=1 origin "refs/tags/${latest_tag}:refs/tags/${latest_tag}"
+          fi
       - name: Run selected unit files
         env:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
