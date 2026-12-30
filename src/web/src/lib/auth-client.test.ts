@@ -8,6 +8,9 @@ const mocks = vi.hoisted(() => ({
   readPending: vi.fn(),
   clearDesktop: vi.fn(),
   clearMobile: vi.fn(),
+  clearDirectReply: vi.fn(),
+  resetLiveActivityCache: vi.fn(),
+  clearLiveStatus: vi.fn(),
   clearWeb: vi.fn(),
   clearUnreadBadge: vi.fn(),
   discardAllShareIn: vi.fn(),
@@ -53,11 +56,17 @@ vi.mock("@/lib/community/notifications/desktop-system-notification", () => ({
 }))
 
 vi.mock("@/lib/community/notifications/mobile-system-notification", () => ({
+  clearMobileDirectReplyToken: mocks.clearDirectReply,
   clearMobileSystemNotificationsForViewer: mocks.clearMobile,
   readPendingMobileSystemNotificationUnregistration: mocks.readPending,
+  resetMobileLiveActivityTokenSyncCache: mocks.resetLiveActivityCache,
   resumeMobileSystemNotificationRegistration: mocks.resume,
   suspendMobileSystemNotificationRegistration: mocks.suspend,
   unregisterCurrentMobileSystemNotification: mocks.unregister,
+}))
+
+vi.mock("@/lib/community/notifications/mobile-live-status-sync", () => ({
+  clearMobileLiveStatus: mocks.clearLiveStatus,
 }))
 
 import { PUSH_INSTALLATION_ID_HEADER } from "@/lib/community/notifications/notification-device-schema"
@@ -68,6 +77,8 @@ beforeEach(() => {
   mocks.unregister.mockResolvedValue(undefined)
   mocks.clearDesktop.mockResolvedValue(undefined)
   mocks.clearMobile.mockResolvedValue(undefined)
+  mocks.clearDirectReply.mockResolvedValue(undefined)
+  mocks.clearLiveStatus.mockResolvedValue(undefined)
   mocks.clearWeb.mockResolvedValue(undefined)
   mocks.clearUnreadBadge.mockResolvedValue(undefined)
   mocks.discardAllShareIn.mockResolvedValue(undefined)
@@ -141,6 +152,9 @@ describe("auth client sign out", () => {
     expect(mocks.clearDesktop).toHaveBeenCalledWith("viewer_1")
     expect(mocks.clearMobile).toHaveBeenCalledWith("viewer_1")
     expect(mocks.clearWeb).toHaveBeenCalledWith("viewer_1")
+    expect(mocks.clearDirectReply).toHaveBeenCalledOnce()
+    expect(mocks.resetLiveActivityCache).toHaveBeenCalledOnce()
+    expect(mocks.clearLiveStatus).toHaveBeenCalledWith("viewer_1")
   })
 
   it("expires alook_ft on successful sign-out only", async () => {

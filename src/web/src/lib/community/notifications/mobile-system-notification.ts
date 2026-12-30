@@ -3,13 +3,25 @@ import {
   type NotificationActivationDrainOutcomeEvent,
 } from "./notification-activation-drain"
 import { NOTIFICATION_UUID_RE } from "./system-notification-route"
-import { isMobile, isTauri, tauriInvoke } from "@alook/shared"
+import { isMobile, isTauri, isValidLiveStatusDeepLink, tauriInvoke } from "@alook/shared"
 import { webInternalTransport } from "@/lib/alook-sdk"
 import { createStore } from "@tanstack/store"
 import { QueryClient } from "@tanstack/react-query"
 import type { TauriWindow } from "@/lib/native-window-lifecycle"
 
 export type MobileSystemNotificationPermission = "granted" | "denied" | "prompt"
+
+type MobilePushCapabilityFlag =
+  | "rich_ios"
+  | "direct_reply_android"
+  | "live_activity_ios"
+  | "live_updates_android"
+
+type MobileSystemNotificationCapabilitiesState = {
+  capabilities: readonly MobilePushCapabilityFlag[]
+  liveStatusCapable: boolean
+  promotedNotificationsEnabled: boolean | null
+}
 
 export type MobileSystemNotificationRegistration = {
   installationId: string
@@ -18,6 +30,10 @@ export type MobileSystemNotificationRegistration = {
   providerToken?: string
   previousProviderToken?: string
   appVersion?: string
+  capabilities?: MobilePushCapabilityFlag[]
+  liveActivityStartToken?: string | null
+  liveActivityPushToken?: string | null
+  promotedNotificationsEnabled?: boolean
 }
 
 type MobileSystemNotificationTargetKind = "dm" | "server"
@@ -30,15 +46,47 @@ export type MobileSystemNotificationActivation = {
   serverId?: string
   viewerUserId?: string
   seq?: number
+  deepLinkPath?: string
 }
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/
 const UUID = NOTIFICATION_UUID_RE
+const LIVE_ACTIVITY_HEX_TOKEN_RE = /^[0-9a-fA-F]{64,512}$/
+const DIRECT_REPLY_TOKEN_RE = /^adr_[0-9a-f]{64}$/
+const MOBILE_PUSH_CAPABILITIES = new Set<MobilePushCapabilityFlag>([
+  "rich_ios",
+  "direct_reply_android",
+  "live_activity_ios",
+  "live_updates_android",
+])
+const REGISTRATION_BASE_KEYS = [
+  "installationId",
+  "platform",
+  "providerEnvironment",
+  "providerToken",
+  "previousProviderToken",
+  "appVersion",
+] as const
+const REGISTRATION_ALLOWED_KEYS = new Set<string>([
+  ...REGISTRATION_BASE_KEYS,
+  "capabilities",
+  "liveActivityStartToken",
+  "liveActivityPushToken",
+  "promotedNotificationsEnabled",
+])
 const PENDING_UNREGISTRATION_STORAGE_KEY = "alook:mobile-push-pending-unregister:v1"
 const MOBILE_PUSH_INSTALLATION_ID_HEADER = "X-Alook-Push-Installation-Id"
 const registrationClient = new QueryClient()
 const registrationPolicy = createStore({ suppressed: false })
+const syncedLiveActivityTokens = new Map<string, string | null>()
 let cachedMobileInstallationId: string | null = null
+
+export const mobileSystemNotificationCapabilitiesStore =
+  createStore<MobileSystemNotificationCapabilitiesState>({
+    capabilities: [],
+    liveStatusCapable: false,
+    promotedNotificationsEnabled: null,
+  })
 
 export function withMobilePushInstallationHeader<T extends { headers?: HeadersInit }>(
   options?: T,
@@ -172,17 +220,55 @@ export function parseMobileSystemNotificationPermission(
     : null
 }
 
+function parseOptionalCapabilities(
+  value: unknown,
+): MobilePushCapabilityFlag[] | undefined | false {
+  if (value === null || value === undefined) return undefined
+  if (!Array.isArray(value) || value.length > MOBILE_PUSH_CAPABILITIES.size) return false
+  const out: MobilePushCapabilityFlag[] = []
+  const seen = new Set<MobilePushCapabilityFlag>()
+  for (const item of value) {
+    if (typeof item !== "string" || !MOBILE_PUSH_CAPABILITIES.has(item as MobilePushCapabilityFlag)) {
+      return false
+    }
+    const flag = item as MobilePushCapabilityFlag
+    if (!seen.has(flag)) {
+      seen.add(flag)
+      out.push(flag)
+    }
+  }
+  return out
+}
+
+function parseOptionalLiveActivityToken(value: unknown): string | null | undefined | false {
+  if (value === undefined) return undefined
+  if (value === null) return null
+  return typeof value === "string" && LIVE_ACTIVITY_HEX_TOKEN_RE.test(value) ? value : false
+}
+
+function parseOptionalBoolean(value: unknown): boolean | undefined | false {
+  if (value === null || value === undefined) return undefined
+  return typeof value === "boolean" ? value : false
+}
+
+function isValidMobileDeepLinkPath(value: unknown): value is string {
+  return typeof value === "string"
+    && !value.includes("//")
+    && !/\s/.test(value)
+    && isValidLiveStatusDeepLink(value)
+}
+
 export function parseMobileSystemNotificationRegistration(
   value: unknown,
 ): MobileSystemNotificationRegistration | null {
-  if (!isObject(value) || !hasExactKeys(value, [
-    "installationId",
-    "platform",
-    "providerEnvironment",
-    "providerToken",
-    "previousProviderToken",
-    "appVersion",
-  ])) return null
+  if (!isObject(value)) return null
+  const keys = Object.keys(value)
+  if (
+    REGISTRATION_BASE_KEYS.some((key) => !(key in value))
+    || keys.some((key) => !REGISTRATION_ALLOWED_KEYS.has(key))
+  ) {
+    return null
+  }
   if (typeof value.installationId !== "string" || !UUID.test(value.installationId)) return null
   if (value.platform !== "ios" && value.platform !== "android") return null
   if (value.providerEnvironment !== "sandbox" && value.providerEnvironment !== "production") return null
@@ -196,7 +282,21 @@ export function parseMobileSystemNotificationRegistration(
       && candidate.length >= 1
       && candidate.length <= 128,
   )
-  if (providerToken === false || previousProviderToken === false || appVersion === false) return null
+  const capabilities = parseOptionalCapabilities(value.capabilities)
+  const liveActivityStartToken = parseOptionalLiveActivityToken(value.liveActivityStartToken)
+  const liveActivityPushToken = parseOptionalLiveActivityToken(value.liveActivityPushToken)
+  const promotedNotificationsEnabled = parseOptionalBoolean(value.promotedNotificationsEnabled)
+  if (
+    providerToken === false
+    || previousProviderToken === false
+    || appVersion === false
+    || capabilities === false
+    || liveActivityStartToken === false
+    || liveActivityPushToken === false
+    || promotedNotificationsEnabled === false
+  ) {
+    return null
+  }
   if (providerToken !== undefined && providerToken === previousProviderToken) return null
 
   return {
@@ -206,6 +306,10 @@ export function parseMobileSystemNotificationRegistration(
     ...(providerToken === undefined ? {} : { providerToken }),
     ...(previousProviderToken === undefined ? {} : { previousProviderToken }),
     ...(appVersion === undefined ? {} : { appVersion }),
+    ...(capabilities === undefined ? {} : { capabilities }),
+    ...(liveActivityStartToken === undefined ? {} : { liveActivityStartToken }),
+    ...(liveActivityPushToken === undefined ? {} : { liveActivityPushToken }),
+    ...(promotedNotificationsEnabled === undefined ? {} : { promotedNotificationsEnabled }),
   }
 }
 
@@ -233,6 +337,7 @@ export function parseMobileSystemNotificationActivation(
     "serverId",
     "viewerUserId",
     "seq",
+    "deepLinkPath",
   ])
   const keys = Object.keys(value)
   if (
@@ -257,6 +362,8 @@ export function parseMobileSystemNotificationActivation(
   if (viewerUserId === false) return null
   const seq = parseOptionalPositiveSeq(value.seq)
   if (seq === false) return null
+  const deepLinkPath = optionalString(value.deepLinkPath, isValidMobileDeepLinkPath)
+  if (deepLinkPath === false) return null
   return {
     notificationId: value.notificationId.toLowerCase(),
     messageId: value.messageId,
@@ -265,6 +372,7 @@ export function parseMobileSystemNotificationActivation(
     ...(serverId === undefined ? {} : { serverId }),
     ...(viewerUserId === undefined ? {} : { viewerUserId }),
     ...(seq === undefined ? {} : { seq }),
+    ...(deepLinkPath === undefined ? {} : { deepLinkPath }),
   }
 }
 
@@ -290,6 +398,14 @@ export async function snapshotMobileSystemNotificationRegistration(): Promise<Mo
   )
   if (!snapshot) throw new Error("invalid_native_response")
   cachedMobileInstallationId = snapshot.installationId
+  const capabilities = snapshot.capabilities ?? []
+  mobileSystemNotificationCapabilitiesStore.setState(() => ({
+    capabilities,
+    liveStatusCapable:
+      capabilities.includes("live_activity_ios")
+      || capabilities.includes("live_updates_android"),
+    promotedNotificationsEnabled: snapshot.promotedNotificationsEnabled ?? null,
+  }))
   return snapshot
 }
 
@@ -349,6 +465,21 @@ export async function dismissMobileSystemNotificationConversation(
   await tauriInvoke("mobile_system_notification_dismiss_conversation", { viewerUserId, targetId })
 }
 
+async function setMobileDirectReplyToken(token: string): Promise<void> {
+  if (!isTauri() || !isMobile()) return
+  if (!DIRECT_REPLY_TOKEN_RE.test(token)) return
+  await tauriInvoke("mobile_direct_reply_set_token", { token }).catch(() => undefined)
+}
+
+export async function clearMobileDirectReplyToken(): Promise<void> {
+  if (!isTauri() || !isMobile()) return
+  await tauriInvoke("mobile_direct_reply_clear_token").catch(() => undefined)
+}
+
+export function resetMobileLiveActivityTokenSyncCache(): void {
+  syncedLiveActivityTokens.clear()
+}
+
 export async function postMobileSystemNotificationRegistration(
   snapshot: MobileSystemNotificationRegistration,
   fetchImpl?: typeof fetch,
@@ -368,6 +499,7 @@ export async function postMobileSystemNotificationRegistration(
           ? { previousProviderToken: snapshot.previousProviderToken }
           : {}),
         ...(snapshot.appVersion ? { appVersion: snapshot.appVersion } : {}),
+        ...(snapshot.capabilities ? { capabilities: snapshot.capabilities } : {}),
       },
       fetchImpl,
       {
@@ -378,6 +510,59 @@ export async function postMobileSystemNotificationRegistration(
     )
     options.assertActive?.()
     if (!response.ok) throw new Error("registration_failed")
+    const body = await response.json().catch(() => null)
+    if (
+      isObject(body)
+      && typeof body.directReplyToken === "string"
+      && DIRECT_REPLY_TOKEN_RE.test(body.directReplyToken)
+    ) {
+      await setMobileDirectReplyToken(body.directReplyToken)
+    }
+  })
+}
+
+export type MobileLiveActivityTokenSyncInput = {
+  installationId: string
+  kind: "start" | "update"
+  token: string | null
+}
+
+export async function postMobileLiveActivityToken(
+  input: MobileLiveActivityTokenSyncInput,
+  fetchImpl?: typeof fetch,
+  options: { signal?: AbortSignal; assertActive?: () => void; accountId?: string } = {},
+): Promise<void> {
+  if (!UUID.test(input.installationId)) throw new Error("invalid_installation_id")
+  if (input.kind !== "start" && input.kind !== "update") throw new Error("invalid_live_activity_kind")
+  if (input.token !== null && !LIVE_ACTIVITY_HEX_TOKEN_RE.test(input.token)) {
+    throw new Error("invalid_live_activity_token")
+  }
+  const normalizedId = input.installationId.toLowerCase()
+  const dedupeKey = `${options.accountId ?? ""}:${normalizedId}:${input.kind}`
+  if (syncedLiveActivityTokens.has(dedupeKey) && syncedLiveActivityTokens.get(dedupeKey) === input.token) {
+    return
+  }
+  await serializeRegistrationMutation(async () => {
+    options.assertActive?.()
+    if (registrationPolicy.get().suppressed) throw new Error("registration_suspended")
+    if (
+      syncedLiveActivityTokens.has(dedupeKey)
+      && syncedLiveActivityTokens.get(dedupeKey) === input.token
+    ) {
+      return
+    }
+    const response = await webInternalTransport.registerLiveActivityToken(
+      { installationId: normalizedId, kind: input.kind, token: input.token },
+      fetchImpl,
+      {
+        signal: options.signal,
+        credentials: "same-origin",
+        authenticationAccount: options.accountId,
+      },
+    )
+    options.assertActive?.()
+    if (!response.ok) throw new Error("live_activity_token_sync_failed")
+    syncedLiveActivityTokens.set(dedupeKey, input.token)
   })
 }
 
@@ -456,6 +641,7 @@ export type MobileSystemNotificationRegistrationDeps = {
   snapshot: () => Promise<MobileSystemNotificationRegistration>
   register: (snapshot: MobileSystemNotificationRegistration) => Promise<void>
   acknowledge: (providerToken: string) => Promise<void>
+  syncLiveActivityToken?: (input: MobileLiveActivityTokenSyncInput) => Promise<void>
   unregister: (
     installationId: string,
     proof?: MobileSystemNotificationUnregistrationProof,
@@ -514,6 +700,28 @@ export function createMobileSystemNotificationRegistrationController(
         await deps.register(snapshot);
         assert()
         await deps.acknowledge(providerToken);
+        assert()
+        if (
+            deps.syncLiveActivityToken
+            && snapshot.platform === "ios"
+            && snapshot.capabilities?.includes("live_activity_ios")
+        ) {
+            if (snapshot.liveActivityStartToken !== undefined) {
+                await deps.syncLiveActivityToken({
+                    installationId: snapshot.installationId,
+                    kind: "start",
+                    token: snapshot.liveActivityStartToken,
+                }).catch(() => undefined);
+                assert()
+            }
+            if (snapshot.liveActivityPushToken !== undefined) {
+                await deps.syncLiveActivityToken({
+                    installationId: snapshot.installationId,
+                    kind: "update",
+                    token: snapshot.liveActivityPushToken,
+                }).catch(() => undefined);
+            }
+        }
     }
     function sync(allowPrompt = false): Promise<void> {
         if (protocol.get().disposed)
@@ -585,5 +793,6 @@ export function createMobileSystemNotificationActivationController(
 }
 
 export function mobileSystemNotificationHref(activation: MobileSystemNotificationActivation): string {
+  if (activation.deepLinkPath) return activation.deepLinkPath
   return `/c/messages/${encodeURIComponent(activation.messageId)}`
 }

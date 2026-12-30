@@ -38,6 +38,8 @@ const hookMocks = vi.hoisted(() => ({
   mobilePeek: vi.fn(),
   mobileAckActivation: vi.fn(async () => undefined),
   mobileClearViewer: vi.fn(async () => undefined),
+  mobileClearDirectReply: vi.fn(async () => undefined),
+  mobilePostLiveActivityToken: vi.fn(async () => undefined),
   mobileDismiss: vi.fn(async () => undefined),
   mobileDismissConversation: vi.fn(async () => undefined),
   mobileRevalidate: vi.fn(),
@@ -87,10 +89,12 @@ vi.mock("@/lib/community/notifications/mobile-system-notification", async () => 
     requestMobileSystemNotificationPermission: hookMocks.mobileRequest,
     snapshotMobileSystemNotificationRegistration: hookMocks.mobileSnapshot,
     postMobileSystemNotificationRegistration: hookMocks.mobilePost,
+    postMobileLiveActivityToken: hookMocks.mobilePostLiveActivityToken,
     acknowledgeMobileSystemNotificationRegistration: hookMocks.mobileAck,
     deleteMobileSystemNotificationRegistration: hookMocks.mobileDelete,
     peekMobileSystemNotificationActivation: hookMocks.mobilePeek,
     ackMobileSystemNotificationActivation: hookMocks.mobileAckActivation,
+    clearMobileDirectReplyToken: hookMocks.mobileClearDirectReply,
     clearMobileSystemNotificationsForViewer: hookMocks.mobileClearViewer,
     dismissMobileSystemNotification: hookMocks.mobileDismiss,
     dismissMobileSystemNotificationConversation: hookMocks.mobileDismissConversation,
@@ -1651,6 +1655,80 @@ describe("current native conversation",()=>{
       staleReply,
     )
     expect(staleReply).toHaveBeenCalledWith({ accepted: false, reason: "unavailable" })
+  })
+
+  it("routes mobile activations with canonical deepLinkPath, syncs Live Activity tokens, and clears Direct Reply token on viewer switch", async () => {
+    hookMocks.desktop = false
+    hookMocks.mobile = true
+    const laStart = "a".repeat(64)
+    hookMocks.mobileListen.mockResolvedValue(vi.fn())
+    hookMocks.mobileCheck.mockResolvedValue("granted")
+    hookMocks.mobileSnapshot.mockResolvedValue({
+      installationId: "123e4567-e89b-42d3-a456-426614174000",
+      platform: "ios",
+      providerEnvironment: "production",
+      providerToken: "token-00000000000",
+      capabilities: ["live_activity_ios"],
+      liveActivityStartToken: laStart,
+    })
+    hookMocks.mobilePost.mockResolvedValue(undefined)
+    hookMocks.mobileAck.mockResolvedValue(undefined)
+    hookMocks.mobilePostLiveActivityToken.mockResolvedValue(undefined)
+    hookMocks.mobilePeek
+      .mockResolvedValueOnce({
+        notificationId: "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+        messageId: "msg_live",
+        targetId: "ch_1",
+        viewerUserId: "viewer",
+        deepLinkPath: "/c/me/bots",
+      })
+      .mockResolvedValue(null)
+
+    const pushImmediate = vi.fn()
+    const route = {
+      frame: { pathname: "/c/me", href: "/c/me" },
+      navigation: {
+        publishedHref: "/c/me",
+        navigationPending: false,
+        pushImmediate,
+        captureIntent: () => () => true,
+      },
+    }
+    const consumer = { current: null }
+    const owner = await createCommunityQueryOwner("viewer")
+    const rendered = renderOwnedHook(
+      ({ userId }: { userId: string }) =>
+        useNativeSystemNotifications(userId, route.frame as never, route.navigation as never, consumer),
+      {
+        initialProps: { userId: "viewer" },
+        wrapper: ({ children }: PropsWithChildren) =>
+          createElement(CommunityTestProvider, {
+            client: owner.client,
+            registry: owner.registry,
+            userId: "viewer",
+            retainOwner: true,
+          }, children),
+      },
+    )
+
+    await waitFor(() => {
+      expect(pushImmediate).toHaveBeenCalledWith("/c/me/bots")
+      expect(hookMocks.mobilePostLiveActivityToken).toHaveBeenCalledWith(
+        {
+          installationId: "123e4567-e89b-42d3-a456-426614174000",
+          kind: "start",
+          token: laStart,
+        },
+        fetch,
+        expect.objectContaining({ accountId: "viewer" }),
+      )
+    })
+
+    rendered.rerender({ userId: "viewer_2" })
+    await waitFor(() => {
+      expect(hookMocks.mobileClearDirectReply).toHaveBeenCalledTimes(1)
+    })
+    rendered.unmount()
   })
 
 })

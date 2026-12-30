@@ -40,6 +40,7 @@ import {
   ackMobileSystemNotificationActivation,
   acknowledgeMobileSystemNotificationRegistration,
   checkMobileSystemNotificationPermission,
+  clearMobileDirectReplyToken,
   clearMobileSystemNotificationsForViewer,
   clearPendingMobileSystemNotificationUnregistration,
   createMobileSystemNotificationActivationController,
@@ -49,12 +50,15 @@ import {
   dismissMobileSystemNotificationConversation,
   listenMobileSystemNotificationSignals,
   peekMobileSystemNotificationActivation,
+  postMobileLiveActivityToken,
   postMobileSystemNotificationRegistration,
   readPendingMobileSystemNotificationUnregistration,
   requestMobileSystemNotificationPermission,
+  resetMobileLiveActivityTokenSyncCache,
   resumeMobileSystemNotificationRegistration,
   snapshotMobileSystemNotificationRegistration,
 } from "@/lib/community/notifications/mobile-system-notification"
+import { useMobileLiveStatusSync } from "./use-mobile-live-status-sync"
 import {
   createNativeSystemNotificationConversationDismissalQueue,
   createNativeSystemNotificationDismissalQueue,
@@ -442,9 +446,12 @@ export function useNativeSystemNotifications(
   const registry = useOptionalCommunityDbRegistry()!
   const onlineAccount = useSelector(registry.authenticationBindings, registry.isOnlineAccount)
   const source = useCommunityViewSource(`native-notifications:${viewerUserId}`)
+  useMobileLiveStatusSync(viewerUserId)
   useEffect(() => {
     if (previousViewerRef.current && previousViewerRef.current !== viewerUserId) {
       void clearNativeSystemNotificationsForViewer(previousViewerRef.current)
+      void clearMobileDirectReplyToken()
+      resetMobileLiveActivityTokenSyncCache()
     }
     previousViewerRef.current = viewerUserId
   }, [viewerUserId])
@@ -632,6 +639,16 @@ export function useNativeSystemNotifications(
       snapshot: () => nativeRead(client, key("mobile", "registration"), original, () => snapshotMobileSystemNotificationRegistration(), true),
       register: (snapshot) => nativeCommand(client, key("mobile", "register"), original, () => postMobileSystemNotificationRegistration(snapshot, fetch, { signal: original.signal, assertActive: original, accountId: viewerUserId }), true),
       acknowledge: (token) => nativeCommand(client, key("mobile", "acknowledge"), original, () => acknowledgeMobileSystemNotificationRegistration(token), true),
+      syncLiveActivityToken: (input) => nativeCommand(
+        client,
+        key("mobile", "live-activity-token", input.installationId, input.kind),
+        original,
+        () => postMobileLiveActivityToken(input, fetch, {
+          signal: original.signal,
+          assertActive: original,
+          accountId: viewerUserId,
+        }),
+      ),
       unregister: (id, proof) => nativeCommand(client, key("mobile", "unregister", id), original, () => deleteMobileSystemNotificationRegistration(id, fetch, { signal: original.signal, assertActive: original, accountId: viewerUserId, ...proof }), true),
       readPendingUnregistration: readPendingMobileSystemNotificationUnregistration,
       clearPendingUnregistration: clearPendingMobileSystemNotificationUnregistration,
@@ -647,6 +664,7 @@ export function useNativeSystemNotifications(
       expectedViewerUserId: viewerUserId,
       resolveHref: (activation) => {
         original()
+        if (activation.deepLinkPath) return activation.deepLinkPath
         if (typeof activation.serverId === "string") {
           return systemNotificationHref({
             kind: "server",

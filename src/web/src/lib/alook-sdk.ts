@@ -12,6 +12,7 @@ export const webSdk = createAlookClient({
 })
 
 const DEVICES = "/api/community/notifications/devices"
+const LIVE_ACTIVITY_TOKEN = "/api/community/notifications/live-activity-token"
 
 export const webInternalTransport = {
   registerPushDevice: (payload: Record<string, unknown>, fetchImpl?: typeof fetch, opts?: AlookRequestOptions) =>
@@ -25,6 +26,15 @@ export const webInternalTransport = {
     ...opts,
     method: "DELETE",
     ...(proof ? { body: JSON.stringify(proof) } : {}),
+  }),
+  registerLiveActivityToken: (
+    payload: { installationId: string; kind: "start" | "update"; token: string | null },
+    fetchImpl?: typeof fetch,
+    opts?: AlookRequestOptions,
+  ) => rawFor(fetchImpl).fetchRaw(LIVE_ACTIVITY_TOKEN, {
+    ...opts,
+    method: "POST",
+    body: JSON.stringify(payload),
   }),
   postFunnelEvents: (event?: string, opts?: AlookRequestOptions) =>
     rawTransport.fetchRaw("/api/community/analytics/funnel-events", {

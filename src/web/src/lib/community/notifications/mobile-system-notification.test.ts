@@ -5,6 +5,7 @@ import {
   ackMobileSystemNotificationActivation,
   acknowledgeMobileSystemNotificationRegistration,
   checkMobileSystemNotificationPermission,
+  clearMobileDirectReplyToken,
   clearMobileSystemNotificationsForViewer,
   clearPendingMobileSystemNotificationUnregistration,
   createMobileSystemNotificationActivationController,
@@ -13,14 +14,17 @@ import {
   dismissMobileSystemNotification,
   dismissMobileSystemNotificationConversation,
   listenMobileSystemNotificationSignals,
+  mobileSystemNotificationCapabilitiesStore,
   parseMobileSystemNotificationActivation,
   parseMobileSystemNotificationPermission,
   parseMobileSystemNotificationRegistration,
   peekMobileSystemNotificationActivation,
+  postMobileLiveActivityToken,
   postMobileSystemNotificationRegistration,
   queuePendingMobileSystemNotificationUnregistration,
   readPendingMobileSystemNotificationUnregistration,
   requestMobileSystemNotificationPermission,
+  resetMobileLiveActivityTokenSyncCache,
   mobileSystemNotificationHref,
   resumeMobileSystemNotificationRegistration,
   snapshotMobileSystemNotificationRegistration,
@@ -748,5 +752,218 @@ describe("mobile notification activation", () => {
     nativeMocks.mobile = false
     const desktopOpts = { headers: { "X-Custom": "2" } }
     expect(withMobilePushInstallationHeader(desktopOpts)).toBe(desktopOpts)
+  })
+
+  it("parses optional deepLinkPath fail-closed and preserves N-1 activation compatibility", () => {
+    const base = { notificationId, messageId: "msg_1", targetId: "ch_1" }
+    expect(parseMobileSystemNotificationActivation(base)).toEqual(base)
+    expect(
+      parseMobileSystemNotificationActivation({ ...base, deepLinkPath: "/c/me/bots" }),
+    ).toEqual({ ...base, deepLinkPath: "/c/me/bots" })
+    expect(
+      parseMobileSystemNotificationActivation({
+        ...base,
+        deepLinkPath: "/c/channels/srv_1/ch_1?seq=42",
+      }),
+    ).toEqual({ ...base, deepLinkPath: "/c/channels/srv_1/ch_1?seq=42" })
+    expect(
+      mobileSystemNotificationHref({ ...base, deepLinkPath: "/c/me/bots" }),
+    ).toBe("/c/me/bots")
+
+    for (const badPath of [
+      "//evil.example/c/me/bots",
+      "https://evil.example/c/me/bots",
+      "javascript:alert(1)",
+      "/c/me/../admin",
+      "/c/me/bots?foo=bar",
+      "/c/me/bots\n",
+      "/c/me/bots extra",
+      "/settings/account",
+      "",
+    ]) {
+      expect(
+        parseMobileSystemNotificationActivation({ ...base, deepLinkPath: badPath }),
+      ).toBeNull()
+    }
+  })
+
+  it("parses additive registration capabilities, Live Activity tokens, and updates capability store", async () => {
+    const laStart = "a".repeat(64)
+    const laPush = "b".repeat(128)
+    const raw = {
+      installationId,
+      platform: "ios",
+      providerEnvironment: "production",
+      providerToken: token0,
+      previousProviderToken: null,
+      appVersion: "26.12.2903",
+      capabilities: ["rich_ios", "live_activity_ios", "rich_ios"],
+      liveActivityStartToken: laStart,
+      liveActivityPushToken: laPush,
+      promotedNotificationsEnabled: true,
+    }
+    expect(parseMobileSystemNotificationRegistration(raw)).toEqual({
+      installationId,
+      platform: "ios",
+      providerEnvironment: "production",
+      providerToken: token0,
+      appVersion: "26.12.2903",
+      capabilities: ["rich_ios", "live_activity_ios"],
+      liveActivityStartToken: laStart,
+      liveActivityPushToken: laPush,
+      promotedNotificationsEnabled: true,
+    })
+
+    // Null LA tokens are preserved for explicit clear; invalid values fail closed.
+    expect(
+      parseMobileSystemNotificationRegistration({
+        ...raw,
+        liveActivityStartToken: null,
+        liveActivityPushToken: null,
+      }),
+    ).toMatchObject({ liveActivityStartToken: null, liveActivityPushToken: null })
+    expect(
+      parseMobileSystemNotificationRegistration({ ...raw, capabilities: ["unknown_flag"] }),
+    ).toBeNull()
+    expect(
+      parseMobileSystemNotificationRegistration({ ...raw, liveActivityStartToken: "not-hex" }),
+    ).toBeNull()
+    expect(
+      parseMobileSystemNotificationRegistration({ ...raw, promotedNotificationsEnabled: "yes" }),
+    ).toBeNull()
+
+    nativeMocks.invoke.mockResolvedValueOnce(raw)
+    await snapshotMobileSystemNotificationRegistration()
+    expect(mobileSystemNotificationCapabilitiesStore.get()).toEqual({
+      capabilities: ["rich_ios", "live_activity_ios"],
+      liveStatusCapable: true,
+      promotedNotificationsEnabled: true,
+    })
+  })
+
+  it("forwards capabilities on registration, hands off Direct Reply token fail-soft, and clears safely", async () => {
+    const directReplyToken = `adr_${"c".repeat(64)}`
+    const fetchImpl = vi.fn<typeof fetch>(async () =>
+      Response.json({ device: { installationId }, directReplyToken }, { status: 200 }),
+    )
+    nativeMocks.invoke.mockResolvedValueOnce(undefined)
+
+    await postMobileSystemNotificationRegistration(
+      snapshot({
+        platform: "android",
+        providerEnvironment: "production",
+        capabilities: ["direct_reply_android", "live_updates_android"],
+      }),
+      fetchImpl,
+      { accountId: "user-1" },
+    )
+    const sentBody = JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body)) as Record<string, unknown>
+    expect(sentBody.capabilities).toEqual(["direct_reply_android", "live_updates_android"])
+    expect(nativeMocks.invoke).toHaveBeenCalledWith("mobile_direct_reply_set_token", {
+      token: directReplyToken,
+    })
+
+    // Legacy native shell without mobile_direct_reply_set_token still succeeds.
+    nativeMocks.invoke.mockRejectedValueOnce(new Error("Command mobile_direct_reply_set_token not found"))
+    await expect(
+      postMobileSystemNotificationRegistration(
+        snapshot({
+          platform: "android",
+          providerEnvironment: "production",
+          capabilities: ["direct_reply_android"],
+        }),
+        fetchImpl,
+      ),
+    ).resolves.toBeUndefined()
+
+    nativeMocks.invoke.mockResolvedValueOnce(undefined)
+    await expect(clearMobileDirectReplyToken()).resolves.toBeUndefined()
+    expect(nativeMocks.invoke).toHaveBeenLastCalledWith("mobile_direct_reply_clear_token")
+
+    nativeMocks.mobile = false
+    nativeMocks.invoke.mockClear()
+    await clearMobileDirectReplyToken()
+    expect(nativeMocks.invoke).not.toHaveBeenCalled()
+  })
+
+  it("syncs and dedupes iOS Live Activity start/update tokens and fails soft in registration controller", async () => {
+    resetMobileLiveActivityTokenSyncCache()
+    const laStart = "d".repeat(64)
+    const laPush = "e".repeat(64)
+    const fetchImpl = vi.fn<typeof fetch>(async () => Response.json({ ok: true }, { status: 200 }))
+
+    await postMobileLiveActivityToken(
+      { installationId, kind: "start", token: laStart },
+      fetchImpl,
+      { accountId: "user-1" },
+    )
+    // Exact duplicate is deduped (0 extra HTTP calls).
+    await postMobileLiveActivityToken(
+      { installationId, kind: "start", token: laStart },
+      fetchImpl,
+      { accountId: "user-1" },
+    )
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(String(fetchImpl.mock.calls[0]?.[0])).toContain(
+      "/api/community/notifications/live-activity-token",
+    )
+
+    // Clearing to null sends a new request; resetting cache allows re-sync after logout.
+    await postMobileLiveActivityToken(
+      { installationId, kind: "start", token: null },
+      fetchImpl,
+      { accountId: "user-1" },
+    )
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    resetMobileLiveActivityTokenSyncCache()
+    await postMobileLiveActivityToken(
+      { installationId, kind: "start", token: null },
+      fetchImpl,
+      { accountId: "user-1" },
+    )
+    expect(fetchImpl).toHaveBeenCalledTimes(3)
+
+    // Validation & failure do not poison dedupe cache.
+    await expect(
+      postMobileLiveActivityToken({ installationId: "bad-id", kind: "start", token: null }, fetchImpl),
+    ).rejects.toThrow("invalid_installation_id")
+    await expect(
+      postMobileLiveActivityToken({ installationId, kind: "update", token: "bad" }, fetchImpl),
+    ).rejects.toThrow("invalid_live_activity_token")
+
+    const failFetch = vi.fn<typeof fetch>(async () => Response.json({ error: "fail" }, { status: 500 }))
+    await expect(
+      postMobileLiveActivityToken({ installationId, kind: "update", token: laPush }, failFetch),
+    ).rejects.toThrow("live_activity_token_sync_failed")
+
+    // Registration controller calls syncLiveActivityToken for start/update and survives LA sync failure.
+    const syncLiveActivityToken = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("transient"))
+      .mockResolvedValueOnce(undefined)
+    const deps = registrationDeps({
+      snapshot: vi.fn(async () =>
+        snapshot({
+          platform: "ios",
+          capabilities: ["live_activity_ios"],
+          liveActivityStartToken: laStart,
+          liveActivityPushToken: laPush,
+        }),
+      ),
+      syncLiveActivityToken,
+    })
+    const controller = createMobileSystemNotificationRegistrationController(deps)
+    await controller.sync()
+    expect(syncLiveActivityToken).toHaveBeenCalledTimes(2)
+    expect(syncLiveActivityToken).toHaveBeenNthCalledWith(1, {
+      installationId,
+      kind: "start",
+      token: laStart,
+    })
+    expect(syncLiveActivityToken).toHaveBeenNthCalledWith(2, {
+      installationId,
+      kind: "update",
+      token: laPush,
+    })
   })
 })
