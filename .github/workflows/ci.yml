@@ -1588,6 +1588,8 @@ jobs:
       - run: cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -A clippy::all -D clippy::disallowed_methods
       - name: Test Windows CLI shim
         run: cargo test --locked --target x86_64-pc-windows-msvc -p alook-cli-shim
+      - name: Test Windows desktop Rust modules
+        run: cargo test --locked --target x86_64-pc-windows-msvc --lib -- local_bridge system_notifications
       - name: Build Windows CLI shim
         run: cargo build --locked --target x86_64-pc-windows-msvc -p alook-cli-shim
       - name: Build desktop binary for WebView2 smoke
