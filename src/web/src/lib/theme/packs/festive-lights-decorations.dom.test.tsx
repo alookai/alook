@@ -6,26 +6,11 @@ import { emitThemeInteraction } from "../pack-registry-runtime"
 import { THEME_PACKS } from "../registry"
 import { ensureThemePackLoaded } from "../theme-styles"
 import {
-  AiAgentsBerlinConversationBackdrop,
-  AiAgentsBerlinInviteBackdrop,
-  AiAgentsBerlinSidebarBackdrop,
-} from "./ai-agents-berlin-decorations"
-import {
-  AiBuildersConversationBackdrop,
-  AiBuildersInviteBackdrop,
-  AiBuildersSidebarBackdrop,
-} from "./ai-builders-decorations"
-import {
   FestiveLightsInviteBackdrop,
   FestiveLightsMainBackdrop,
   FestiveLightsSidebarBackdrop,
   FestiveLightsSidebarControls,
 } from "./festive-lights-decorations"
-import {
-  SfBuildNightConversationBackdrop,
-  SfBuildNightInviteBackdrop,
-  SfBuildNightSidebarBackdrop,
-} from "./sf-build-night-decorations"
 
 const BRAND_DIR = resolve(import.meta.dirname, "../../../components/brand")
 
@@ -151,9 +136,7 @@ describe("festive-lights-decorations", () => {
       }
     }
 
-    expect(checkedPackIds).toEqual(
-      expect.arrayContaining(["festive-lights", "ai-builders", "ai-agents-berlin", "sf-build-night"]),
-    )
+    expect(checkedPackIds).toEqual(["festive-lights"])
 
     for (const cssFile of brandModuleCssFiles) {
       const css = readFileSync(resolve(BRAND_DIR, cssFile), "utf8")
@@ -234,39 +217,6 @@ describe("festive-lights-decorations", () => {
     expect(ids.length).toBeGreaterThanOrEqual(28)
     expect(new Set(ids).size).toBe(ids.length)
     expect(view.container.querySelectorAll("[data-safe-zone-motif]").length).toBeGreaterThanOrEqual(2)
-    view.unmount()
-  })
-
-  it("keeps SVG defs IDs unique and mounts safe-zone motifs across all 3 partner packs on dual mount", () => {
-    const view = render(
-      <div>
-        <AiBuildersSidebarBackdrop />
-        <AiBuildersSidebarBackdrop />
-        <AiBuildersConversationBackdrop />
-        <AiBuildersConversationBackdrop />
-        <AiBuildersInviteBackdrop />
-        <AiBuildersInviteBackdrop />
-        <AiAgentsBerlinSidebarBackdrop />
-        <AiAgentsBerlinSidebarBackdrop />
-        <AiAgentsBerlinConversationBackdrop />
-        <AiAgentsBerlinConversationBackdrop />
-        <AiAgentsBerlinInviteBackdrop />
-        <AiAgentsBerlinInviteBackdrop />
-        <SfBuildNightSidebarBackdrop />
-        <SfBuildNightSidebarBackdrop />
-        <SfBuildNightConversationBackdrop />
-        <SfBuildNightConversationBackdrop />
-        <SfBuildNightInviteBackdrop />
-        <SfBuildNightInviteBackdrop />
-      </div>,
-    )
-
-    const ids = Array.from(view.container.querySelectorAll("svg [id]")).map(
-      (node) => node.getAttribute("id") ?? "",
-    )
-    expect(ids.length).toBeGreaterThan(0)
-    expect(new Set(ids).size).toBe(ids.length)
-    expect(view.container.querySelectorAll("[data-safe-zone-motif]").length).toBe(18)
     view.unmount()
   })
 })

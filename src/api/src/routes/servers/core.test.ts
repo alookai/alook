@@ -293,15 +293,15 @@ describe("community/servers core routes", () => {
       defaultNotificationLevel: "all",
       theme: null,
     })
-    q.communityServer.updateServer.mockResolvedValueOnce({ id: "srv_1", theme: "ai-agents-berlin" })
+    q.communityServer.updateServer.mockResolvedValueOnce({ id: "srv_1", theme: "festive-lights" })
     const builtinRes = await req.human("PATCH", "/api/community/servers/srv_1", {
-      body: { theme: "ai-agents-berlin" },
+      body: { theme: "festive-lights" },
       env,
     })
     expect(builtinRes.status).toBe(200)
     expect(q.communityPartnerThemePack.getPartnerThemePackById).not.toHaveBeenCalled()
 
-    // Active DB partner pack is accepted
+    // Active DB partner pack (including migrated ai-agents-berlin) is validated via D1
     q.communityMember.getMember.mockResolvedValueOnce({ id: "mem_1", userId: "human_1", role: "owner" })
     q.communityServer.getServer.mockResolvedValueOnce({
       id: "srv_1",
@@ -310,19 +310,19 @@ describe("community/servers core routes", () => {
       theme: null,
     })
     q.communityPartnerThemePack.getPartnerThemePackById.mockResolvedValueOnce({
-      id: "partner-tokyo",
+      id: "ai-agents-berlin",
       status: "active",
       eligibleServerIdsJson: null,
     })
-    q.communityServer.updateServer.mockResolvedValueOnce({ id: "srv_1", theme: "partner-tokyo" })
+    q.communityServer.updateServer.mockResolvedValueOnce({ id: "srv_1", theme: "ai-agents-berlin" })
     const activeRes = await req.human("PATCH", "/api/community/servers/srv_1", {
-      body: { theme: "partner-tokyo" },
+      body: { theme: "ai-agents-berlin" },
       env,
     })
     expect(activeRes.status).toBe(200)
     expect(q.communityPartnerThemePack.getPartnerThemePackById).toHaveBeenCalledWith(
       expect.anything(),
-      "partner-tokyo",
+      "ai-agents-berlin",
     )
 
     // Draft and unknown DB partner packs are rejected with 400

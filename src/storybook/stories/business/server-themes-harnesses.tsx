@@ -344,11 +344,11 @@ export async function assertDynamicPartnerShell(canvasElement: HTMLElement) {
   })
 }
 
-export async function assertNarrowBerlinSplitHidden(canvasElement: HTMLElement) {
+export async function assertNarrowDynamicPartnerSplitHidden(canvasElement: HTMLElement) {
   await waitFor(async () => {
-    const sidebarBackdrop = canvasElement.querySelector('[data-theme-decoration="ai-agents-berlin-sidebar"]')
+    const sidebarBackdrop = canvasElement.querySelector('[data-theme-decoration="tokyo-ai-lab-sidebar"]')
     const narrowConv = canvasElement.querySelector(
-      '[data-slot="split-primary-pane"] [data-theme-decoration="ai-agents-berlin-conversation"]',
+      '[data-slot="split-primary-pane"] [data-theme-decoration="tokyo-ai-lab-conversation"]',
     )
     await expect(sidebarBackdrop).not.toBeNull()
     await expect(narrowConv).not.toBeNull()

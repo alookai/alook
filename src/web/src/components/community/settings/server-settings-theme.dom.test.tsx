@@ -107,10 +107,59 @@ function SettingsHarness({
   )
 }
 
+const SAMPLE_DYNAMIC_PARTNER_PACKS = [
+  { id: "ai-builders", label: "AI Builders" },
+  { id: "ai-agents-berlin", label: "AI Agents Berlin" },
+  { id: "sf-build-night", label: "SF Build Night" },
+].map(({ id, label }, idx) => ({
+  id,
+  label,
+  description: `${label} partner theme.`,
+  status: "active" as const,
+  sortOrder: 20 + idx * 10,
+  schemaVersion: 1 as const,
+  version: 1,
+  updatedAt: "2026-12-30T00:00:00.000Z",
+  config: {
+    schemaVersion: 1 as const,
+    tokens: {
+      light: {
+        "--background": "#faf8f5",
+        "--foreground": "#17161a",
+        "--primary": "#2563eb",
+        "--primary-foreground": "#ffffff",
+      },
+      dark: {
+        "--background": "#111115",
+        "--foreground": "#f4f1ec",
+        "--primary": "#60a5fa",
+        "--primary-foreground": "#111115",
+      },
+    },
+    swatch: {
+      light: {
+        background: "#faf8f5",
+        sidebar: "#f3efe7",
+        primary: "#2563eb",
+        accent: "#3b82f6",
+        foreground: "#17161a",
+      },
+      dark: {
+        background: "#111115",
+        sidebar: "#0d0d11",
+        primary: "#60a5fa",
+        accent: "#93c5fd",
+        foreground: "#f4f1ec",
+      },
+    },
+  },
+}))
+
 describe("ServerSettings theme & personal appearance", () => {
   beforeEach(() => {
     window.localStorage.clear()
     resetPersonalAppearanceCacheForTest()
+    registerPartnerThemePacks(SAMPLE_DYNAMIC_PARTNER_PACKS)
   })
 
   it("lets admins switch to Overview -> Theme and select Seasonal or Partner packs", async () => {
@@ -721,8 +770,8 @@ describe("ServerSettings theme & personal appearance", () => {
     }
     const duplicateBuiltinPack = {
       ...samplePack,
-      id: "ai-agents-berlin",
-      label: "Duplicate Berlin",
+      id: "festive-lights",
+      label: "Duplicate Festive",
       status: "active" as const,
     }
 
@@ -760,7 +809,7 @@ describe("ServerSettings theme & personal appearance", () => {
         "true",
       )
       expect(screen.queryByRole("radio", { name: /^Archived Hidden$/i })).toBeNull()
-      expect(screen.queryByRole("radio", { name: /^Duplicate Berlin$/i })).toBeNull()
+      expect(screen.queryByRole("radio", { name: /^Duplicate Festive$/i })).toBeNull()
 
       const previewFrame = document.querySelector<HTMLElement>(
         '[data-slot="server-theme-split-preview"]',
@@ -819,7 +868,7 @@ describe("ServerSettings theme & personal appearance", () => {
     }
   })
 
-  it("falls back silently to built-in partner themes when catalog fetch rejects", async () => {
+  it("falls back silently to built-in themes when catalog fetch rejects", async () => {
     const user = userEvent.setup()
     const fetchMock = vi.fn<typeof fetch>().mockRejectedValueOnce(new Error("network down"))
     vi.stubGlobal("fetch", fetchMock)
@@ -829,7 +878,7 @@ describe("ServerSettings theme & personal appearance", () => {
         <SettingsHarness
           isAdmin
           initialSection="overview"
-          serverTheme="ai-builders"
+          serverTheme="studio"
           onUpdateTheme={vi.fn()}
         />,
       )
@@ -837,7 +886,7 @@ describe("ServerSettings theme & personal appearance", () => {
       await waitFor(() => {
         expect(fetchMock).toHaveBeenCalledTimes(1)
       })
-      expect(screen.getByRole("radio", { name: /^AI Builders$/i })).toBeVisible()
+      expect(screen.getByRole("radio", { name: /^Studio$/i })).toHaveAttribute("aria-checked", "true")
       view.unmount()
     } finally {
       vi.unstubAllGlobals()

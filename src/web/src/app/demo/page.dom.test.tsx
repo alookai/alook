@@ -35,14 +35,14 @@ describe("static /demo page with client searchParams", () => {
   })
 
   it("parses tn, theme, and serverTheme query params via useSearchParams()", () => {
-    mocks.searchParams = new URLSearchParams("tn=dark&theme=ai-builders&serverTheme=festive-lights:dark")
+    mocks.searchParams = new URLSearchParams("tn=dark&theme=forest&serverTheme=festive-lights:dark")
     const { container } = render(createElement(DemoPage))
     const root = container.firstElementChild as HTMLElement
     expect(root.getAttribute("data-tn-mode")).toBe("dark")
     expect(mocks.lastShellProps).toMatchObject({
       shellThemeScope: expect.objectContaining({
         scopeId: "shell",
-        packId: "ai-builders",
+        packId: "forest",
         mode: "dark",
       }),
       serverThemeMap: {

@@ -103,11 +103,14 @@ function buildValidConfig(
 }
 
 describe("partner theme pack schema and safe decorative template contract", () => {
-  it("preserves KNOWN_SERVER_THEME_PACK_IDS intact and aliases BUILTIN_SERVER_THEME_PACK_IDS", () => {
+  it("preserves KNOWN_SERVER_THEME_PACK_IDS built-ins and aliases BUILTIN_SERVER_THEME_PACK_IDS", () => {
     expect(BUILTIN_SERVER_THEME_PACK_IDS).toBe(KNOWN_SERVER_THEME_PACK_IDS)
     expect(KNOWN_SERVER_THEME_PACK_IDS).toContain("technostalgia")
-    expect(KNOWN_SERVER_THEME_PACK_IDS).toContain("ai-agents-berlin")
-    expect(KNOWN_SERVER_THEME_PACK_IDS).toContain("sf-build-night")
+    expect(KNOWN_SERVER_THEME_PACK_IDS).toContain("studio")
+    expect(KNOWN_SERVER_THEME_PACK_IDS).toContain("festive-lights")
+    expect(KNOWN_SERVER_THEME_PACK_IDS).not.toContain("ai-builders")
+    expect(KNOWN_SERVER_THEME_PACK_IDS).not.toContain("ai-agents-berlin")
+    expect(KNOWN_SERVER_THEME_PACK_IDS).not.toContain("sf-build-night")
   })
 
   it("never includes any IMMUTABLE_THEME_TOKENS in ALLOWED_PARTNER_THEME_TOKEN_KEYS", () => {

@@ -252,7 +252,7 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     expect(nestedDialog.closest("[data-base-ui-inert]")).toBeNull()
   })
 
-  it("renders native Light festive-lights and ai-builders for light users and degrades explicit forced-dark configs to light-safe accent mode until opt-in", () => {
+  it("renders native Light festive-lights and forest for light users and degrades explicit forced-dark configs to light-safe accent mode until opt-in", () => {
     const base = resolveServerThemeScope({
       serverId: "srv-2",
       serverThemeRaw: JSON.stringify({ v: 1, pack: "technostalgia", mode: "dark" }),
@@ -271,7 +271,7 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     })
     expect(overridden.mode).toBe("light")
 
-    // Native dual-mode Light Festive Lights & AI Builders for Light users
+    // Native dual-mode Light Festive Lights & Forest for Light users
     const festiveLightsLightNative = resolveServerThemeScope({
       serverId: "srv-festive-lights",
       serverThemeRaw: "festive-lights",
@@ -282,15 +282,15 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     expect(festiveLightsLightNative.mode).toBe("light")
     expect(festiveLightsLightNative.degradedToAccentOnly).toBe(false)
 
-    const aiBuildersLightNative = resolveServerThemeScope({
-      serverId: "srv-ai-builders",
-      serverThemeRaw: "ai-builders",
+    const forestLightNative = resolveServerThemeScope({
+      serverId: "srv-forest",
+      serverThemeRaw: "forest",
       shellPackId: "technostalgia",
       shellMode: "light",
     })
-    expect(aiBuildersLightNative.packId).toBe("ai-builders")
-    expect(aiBuildersLightNative.mode).toBe("light")
-    expect(aiBuildersLightNative.degradedToAccentOnly).toBe(false)
+    expect(forestLightNative.packId).toBe("forest")
+    expect(forestLightNative.mode).toBe("light")
+    expect(forestLightNative.degradedToAccentOnly).toBe(false)
 
     // Explicit forced-dark structured server config degrades cleanly for Light users until dark opt-in
     const forcedDarkFestiveLightsRaw = JSON.stringify({ v: 1, pack: "festive-lights", mode: "dark" })
@@ -309,20 +309,20 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     expect(festiveLightsLightSafe.inlineStyle?.["--tn-blue"]).toBe(expectedFestiveLightsLight["--tn-blue"])
     expect(festiveLightsLightSafe.inlineStyle?.["--background"]).toBeUndefined()
 
-    const forcedDarkAiRaw = JSON.stringify({ v: 1, pack: "ai-builders", mode: "dark" })
-    const aiBuildersLightSafe = resolveServerThemeScope({
-      serverId: "srv-ai-builders",
-      serverThemeRaw: forcedDarkAiRaw,
+    const forcedDarkForestRaw = JSON.stringify({ v: 1, pack: "forest", mode: "dark" })
+    const forestLightSafe = resolveServerThemeScope({
+      serverId: "srv-forest",
+      serverThemeRaw: forcedDarkForestRaw,
       shellPackId: "technostalgia",
       shellMode: "light",
     })
-    const expectedAiLight = derivePaletteTokens({ accent: "#2563eb" }, "light")
-    expect(aiBuildersLightSafe.packId).toBe("technostalgia")
-    expect(aiBuildersLightSafe.mode).toBe("light")
-    expect(aiBuildersLightSafe.degradedToAccentOnly).toBe(true)
-    expect(aiBuildersLightSafe.sourcePackId).toBe("ai-builders")
-    expect(aiBuildersLightSafe.inlineStyle?.["--primary"]).toBe(expectedAiLight["--primary"])
-    expect(aiBuildersLightSafe.inlineStyle?.["--tn-blue"]).toBe(expectedAiLight["--tn-blue"])
+    const expectedForestLight = derivePaletteTokens({ accent: "#245a38" }, "light")
+    expect(forestLightSafe.packId).toBe("technostalgia")
+    expect(forestLightSafe.mode).toBe("light")
+    expect(forestLightSafe.degradedToAccentOnly).toBe(true)
+    expect(forestLightSafe.sourcePackId).toBe("forest")
+    expect(forestLightSafe.inlineStyle?.["--primary"]).toBe(expectedForestLight["--primary"])
+    expect(forestLightSafe.inlineStyle?.["--tn-blue"]).toBe(expectedForestLight["--tn-blue"])
 
     const festiveLightsDarkOptIn = resolveServerThemeScope({
       serverId: "srv-festive-lights",
@@ -682,7 +682,7 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     })
     const serverB = createThemeScope({
       scopeId: "server:srv-b",
-      packId: "ai-builders",
+      packId: "forest",
       mode: "light",
       inlineStyle: { "--srv-b-token": "#00bb00" },
     })
@@ -727,7 +727,7 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     expect(unmounts).toBe(0)
     expect(screen.getByTestId("stable-dialog-probe").closest(`[${THEME_PORTAL_HOST_ATTR}]`)).toBe(initialHost)
     expect(initialHost?.getAttribute(THEME_PORTAL_HOST_ATTR)).toBe("server:srv-b")
-    expect(initialHost?.getAttribute(THEME_PACK_ATTR)).toBe("ai-builders")
+    expect(initialHost?.getAttribute(THEME_PACK_ATTR)).toBe("forest")
     expect(initialHost?.style.getPropertyValue("--srv-b-token")).toBe("#00bb00")
     expect(initialHost?.style.getPropertyValue("--srv-a-token")).toBe("")
 

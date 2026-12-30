@@ -366,14 +366,6 @@ const SEASONAL_CATEGORY_PACKS: readonly PartnerThemePickerOption[] = THEME_PACKS
     swatch: pack.swatch,
     darkSwatch: pack.darkSwatch,
   }))
-const PARTNER_CATEGORY_PACKS: readonly PartnerThemePickerOption[] = THEME_PACKS
-  .filter((pack) => pack.category === "partner")
-  .map((pack) => ({
-    id: pack.id,
-    label: pack.label,
-    swatch: pack.swatch,
-    darkSwatch: pack.darkSwatch,
-  }))
 const BUILTIN_PACK_ID_SET: ReadonlySet<string> = new Set(THEME_PACKS.map((pack) => pack.id))
 
 function CollapsibleThemePackSection({
@@ -572,14 +564,12 @@ export function ServerSettingsAdminTheme({
         darkSwatch: buildDynamicPartnerSwatch(entry.config.swatch.dark, true),
       })
     }
-    return [...PARTNER_CATEGORY_PACKS, ...dynamicOptions]
+    return dynamicOptions
   }, [activePackId, packLoadVersion])
 
   const isSeasonalActive =
     isThemePackId(activePackId) && getThemePack(activePackId).category === "seasonal"
-  const isPartnerActive = isThemePackId(activePackId)
-    ? getThemePack(activePackId).category === "partner"
-    : activePackId !== DEFAULT_THEME_PACK_ID
+  const isPartnerActive = !isThemePackId(activePackId) && activePackId !== DEFAULT_THEME_PACK_ID
   const disabled = saving || !onUpdateTheme
 
   const handleSelectPack = (packId: string) => {

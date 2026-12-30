@@ -196,30 +196,12 @@ describe("theme registry", () => {
     expect(css).not.toContain('[data-testid^="community-channel-row-"]')
   })
 
-  it("registers ai-builders as a dual-mode pack with Light+Dark swatches and zero !important hacks", () => {
-    expect(isThemePackId("ai-builders")).toBe(true)
-    expect(resolveThemePackId("ai-builders")).toBe("ai-builders")
-
-    const aiBuilders = getThemePack("ai-builders")
-    expect(aiBuilders.label).toBe("AI Builders")
-    expect(aiBuilders.supportedModes).toEqual(["light", "dark"])
-    expect(aiBuilders.defaultMode).toBe("light")
-    expect(resolveEffectiveMode(aiBuilders, "light", "light")).toBe("light")
-    expect(resolveEffectiveMode(aiBuilders, "dark", "light")).toBe("dark")
-    expect(aiBuilders.swatch.bg).toBe("#f7faff")
-    expect(aiBuilders.swatch.cta).toBe("#132238")
-    expect(aiBuilders.darkSwatch.bg).toBe("#07090e")
-    expect(aiBuilders.darkSwatch.cta).toBe("#ffffff")
+  it("treats migrated partner pack slugs as dynamic (non-built-in) packs", () => {
+    for (const id of ["ai-builders", "ai-agents-berlin", "sf-build-night"] as const) {
+      expect(isThemePackId(id)).toBe(false)
+      expect(resolveThemePackId(id)).toBe("technostalgia")
+    }
     expect(THEME_PACKS.every((pack) => pack.swatch.dots.length > 0 && pack.darkSwatch.dots.length > 0)).toBe(true)
-
-    const css = readFileSync(
-      resolve(__dirname, "../../components/brand/ai-builders.module.css"),
-      "utf8",
-    )
-    expect(css).not.toContain("!important")
-    expect(css).not.toContain("data-server-theme")
-    expect(css).toContain("--ring: #2563eb;")
-    expect(css).toContain("--ring: #4a9eff;")
   })
 
   it("keeps theme-scope.tsx pinned to the @alook/shared/server-theme subpath instead of the root barrel", () => {
@@ -228,13 +210,11 @@ describe("theme registry", () => {
     expect(source).not.toMatch(/from\s+["']@alook\/shared["']/)
   })
 
-  it("categorizes general, seasonal, and partner packs and lazily loads native Light+Dark themes", async () => {
+  it("categorizes general and seasonal built-in packs and lazily loads native Light+Dark themes", async () => {
     const defaultIds = THEME_PACKS.filter((p) => p.category === "default").map((p) => p.id)
     const seasonalIds = THEME_PACKS.filter((p) => p.category === "seasonal").map((p) => p.id)
-    const partnerIds = THEME_PACKS.filter((p) => p.category === "partner").map((p) => p.id)
     expect(defaultIds).toEqual(["technostalgia", "studio", "forest", "terminal", "nordic", "terracotta"])
     expect(seasonalIds).toEqual(["festive-lights"])
-    expect(partnerIds).toEqual(["ai-builders", "ai-agents-berlin", "sf-build-night"])
 
     const auditedPacks = [
       { id: "studio", category: "default" },
@@ -242,8 +222,6 @@ describe("theme registry", () => {
       { id: "terminal", category: "default" },
       { id: "nordic", category: "default" },
       { id: "terracotta", category: "default" },
-      { id: "ai-agents-berlin", category: "partner" },
-      { id: "sf-build-night", category: "partner" },
     ] as const
     const parseTokens = (block: string) => {
       const vars: Record<string, string> = {}
@@ -267,11 +245,6 @@ describe("theme registry", () => {
       const loaded = await ensureThemePackLoaded(id)
       expect(loaded).not.toBeNull()
       expect(typeof loaded?.bodyClass).toBe("string")
-      if (category === "partner") {
-        expect(loaded?.decorations?.sidebarBackdrop).toBeDefined()
-        expect(loaded?.decorations?.conversationBackdrop).toBeDefined()
-        expect(loaded?.decorations?.inviteBackdrop).toBeDefined()
-      }
 
       const css = readFileSync(resolve(__dirname, `../../components/brand/${id}.module.css`), "utf8")
       expect(css).not.toContain("!important")
