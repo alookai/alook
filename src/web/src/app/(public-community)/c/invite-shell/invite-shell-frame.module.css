@@ -5,3 +5,11 @@
     max(1.5rem, var(--app-safe-area-bottom), var(--alook-keyboard-bottom, 0px))
     max(1.5rem, var(--app-safe-area-left));
 }
+
+.cardSurface {
+  border-radius: var(--shell-radius, 0.75rem);
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: var(--e2);
+  padding: 2rem 1.75rem;
+}

@@ -1,6 +1,7 @@
 import {
-  BUILTIN_SERVER_THEME_PACK_IDS,
+  canSelectServerThemePack,
   createLogger,
+  isBuiltinServerThemePackId,
   isReservedServerName,
   isServerDefaultNotificationLevel,
   isServerOwner,
@@ -54,7 +55,6 @@ import {
 } from "../route-helpers"
 
 const REF_PLACEHOLDER_ID = "resolve"
-const BUILTIN_SERVER_THEME_PACK_SET: ReadonlySet<string> = new Set(BUILTIN_SERVER_THEME_PACK_IDS)
 const serverLog = createLogger({ service: "community/servers" })
 
 export const serverCoreRoutes = new Hono<AppEnv>()
@@ -301,26 +301,38 @@ export const serverCoreRoutes = new Hono<AppEnv>()
       }
       if (body.theme !== null) {
         const parsedTheme = parseServerThemeConfig(body.theme)!
-        if (!BUILTIN_SERVER_THEME_PACK_SET.has(parsedTheme.pack)) {
+        let dynamicPack:
+          | {
+              readonly id: string
+              readonly status: "draft" | "active" | "archived"
+              readonly eligibleServerIds: readonly string[] | null
+            }
+          | null = null
+        if (!isBuiltinServerThemePackId(parsedTheme.pack)) {
           const packRow = await queries.communityPartnerThemePack.getPartnerThemePackById(
             db,
             parsedTheme.pack,
           )
-          if (!packRow || packRow.status === "draft") {
-            return c.json({ error: "theme pack not available" }, 400)
-          }
-          if (packRow.status === "archived") {
-            const currentPack = parseServerThemeConfig(auth.value.server.theme)?.pack
-            if (currentPack !== parsedTheme.pack) {
-              return c.json({ error: "theme pack not available" }, 400)
-            }
-          }
-          if (packRow.eligibleServerIdsJson !== null) {
+          if (packRow) {
             const eligible = parsePartnerThemeEligibleServerIds(packRow.eligibleServerIdsJson)
-            if (!eligible.success || !eligible.data?.includes(serverId)) {
+            if (!eligible.success) {
               return c.json({ error: "theme pack not available" }, 400)
             }
+            dynamicPack = {
+              id: packRow.id,
+              status: packRow.status,
+              eligibleServerIds: eligible.data,
+            }
           }
+        }
+        const decision = canSelectServerThemePack({
+          packId: parsedTheme.pack,
+          serverId,
+          currentServerPackId: parseServerThemeConfig(auth.value.server.theme)?.pack ?? null,
+          dynamicPack,
+        })
+        if (!decision.allowed) {
+          return c.json({ error: "theme pack not available" }, 400)
         }
       }
       changes.theme = body.theme

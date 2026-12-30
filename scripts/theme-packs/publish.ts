@@ -5,17 +5,20 @@ import { tmpdir } from "node:os"
 import { extname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import {
+  MAX_PARTNER_THEME_ASSET_BYTES,
   MAX_PARTNER_THEME_CONFIG_JSON_BYTES,
   MAX_PARTNER_THEME_ELIGIBLE_SERVER_IDS_JSON_BYTES,
-  PartnerThemePackStatusSchema,
   checkPartnerThemeContrast,
+  isPartnerThemePackStatus,
   parsePartnerThemeEligibleServerIds,
   parsePartnerThemePackConfig,
+  verifyRasterAssetMagicBytes,
   type PartnerThemePackStatus,
+  type PartnerThemeRasterExtension,
 } from "../../src/shared/src/community/partner-theme-pack"
 import { SERVER_THEME_PACK_ID_RE } from "../../src/shared/src/community/server-theme"
 
-export const MAX_PARTNER_THEME_ASSET_BYTES = 128 * 1024
+export { MAX_PARTNER_THEME_ASSET_BYTES }
 const DEFAULT_D1_DATABASE = "alook-app"
 const DEFAULT_R2_BUCKET = "alook-community-media"
 const ALLOWED_SPEC_KEYS = new Set([
@@ -71,42 +74,9 @@ export interface PublishCliOptions {
   readonly r2Bucket: string
 }
 
-function hasValidRasterMagic(ext: "webp" | "png" | "avif", bytes: Uint8Array): boolean {
-  if (ext === "png") {
-    return (
-      bytes.byteLength >= 8
-      && bytes[0] === 0x89
-      && bytes[1] === 0x50
-      && bytes[2] === 0x4e
-      && bytes[3] === 0x47
-      && bytes[4] === 0x0d
-      && bytes[5] === 0x0a
-      && bytes[6] === 0x1a
-      && bytes[7] === 0x0a
-    )
-  }
-  if (ext === "webp") {
-    return (
-      bytes.byteLength >= 12
-      && bytes[0] === 0x52
-      && bytes[1] === 0x49
-      && bytes[2] === 0x46
-      && bytes[3] === 0x46
-      && bytes[8] === 0x57
-      && bytes[9] === 0x45
-      && bytes[10] === 0x42
-      && bytes[11] === 0x50
-    )
-  }
-  if (bytes.byteLength < 12) return false
-  const ftyp = String.fromCharCode(bytes[4]!, bytes[5]!, bytes[6]!, bytes[7]!)
-  const brand = String.fromCharCode(bytes[8]!, bytes[9]!, bytes[10]!, bytes[11]!)
-  return ftyp === "ftyp" && (brand === "avif" || brand === "avis" || brand === "mif1")
-}
-
 export function hashThemePackAsset(
   packId: string,
-  ext: "webp" | "png" | "avif",
+  ext: PartnerThemeRasterExtension,
   bytes: Uint8Array,
 ): HashedThemePackAsset {
   if (!SERVER_THEME_PACK_ID_RE.test(packId)) {
@@ -120,7 +90,7 @@ export function hashThemePackAsset(
       `Theme pack asset exceeds 128 KiB limit (${bytes.byteLength} > ${MAX_PARTNER_THEME_ASSET_BYTES})`,
     )
   }
-  if (!hasValidRasterMagic(ext, bytes)) {
+  if (!verifyRasterAssetMagicBytes(ext, bytes)) {
     throw new Error(`Asset bytes do not match ${ext} raster magic bytes`)
   }
   const hash16 = createHash("sha256").update(bytes).digest("hex").slice(0, 16)
@@ -157,10 +127,11 @@ export function validateThemePackPublishBundle(
   if (typeof description !== "string" || description.length > 200) {
     throw new Error("description must be a string <= 200 characters")
   }
-  const statusParsed = PartnerThemePackStatusSchema.safeParse(raw.status ?? "draft")
-  if (!statusParsed.success) {
+  const rawStatus = raw.status ?? "draft"
+  if (!isPartnerThemePackStatus(rawStatus)) {
     throw new Error("status must be 'draft', 'active', or 'archived'")
   }
+  const status: PartnerThemePackStatus = rawStatus
   const sortOrder = raw.sortOrder === undefined ? 100 : raw.sortOrder
   if (
     typeof sortOrder !== "number"
@@ -224,7 +195,7 @@ export function validateThemePackPublishBundle(
     id: raw.id,
     label,
     description,
-    status: statusParsed.data,
+    status,
     sortOrder,
     configJson: normalizedConfigJson,
     eligibleServerIdsJson,

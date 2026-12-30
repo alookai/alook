@@ -1,9 +1,14 @@
 import { createHash } from "node:crypto"
 import {
+  canListPartnerThemePackInCatalog,
+  canRenderServerThemePack,
   createLogger,
+  parsePartnerThemeEligibleServerIds,
   parsePartnerThemePackConfig,
   SERVER_THEME_PACK_ID_RE,
+  verifyRasterAssetMagicBytes,
   type PartnerThemeCatalogEntry,
+  type PartnerThemeRasterExtension,
 } from "@alook/shared"
 import { queries, withD1Retry, type PartnerThemePackRow } from "@alook/shared/db"
 import { matchesIfNoneMatch, normalizeDocEtag } from "@alook/shared/doc-storage"
@@ -21,10 +26,63 @@ const CATALOG_CACHE_CONTROL =
   "public, max-age=300, s-maxage=300, stale-while-revalidate=3600"
 const ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable"
 const ASSET_FILENAME_RE = /^[a-f0-9]{16}\.(webp|png|avif)$/
-const ASSET_CONTENT_TYPES: Readonly<Record<"webp" | "png" | "avif", string>> = {
+const ASSET_CONTENT_TYPES: Readonly<Record<PartnerThemeRasterExtension, string>> = {
   webp: "image/webp",
   png: "image/png",
   avif: "image/avif",
+}
+const MAGIC_PEEK_MIN_BYTES = 16
+
+async function peekAndVerifyRasterStream(
+  res: Response,
+  ext: PartnerThemeRasterExtension,
+): Promise<{ readonly ok: true; readonly body: ReadableStream<Uint8Array> } | { readonly ok: false }> {
+  if (!res.body) return { ok: false }
+  const reader = res.body.getReader()
+  const buffered: Uint8Array[] = []
+  let collected = 0
+  try {
+    while (collected < MAGIC_PEEK_MIN_BYTES) {
+      const step = await reader.read()
+      if (step.done) break
+      if (step.value && step.value.byteLength > 0) {
+        buffered.push(step.value)
+        collected += step.value.byteLength
+      }
+    }
+  } catch (err) {
+    void reader.cancel().catch(() => undefined)
+    throw err
+  }
+  const head = new Uint8Array(collected)
+  let offset = 0
+  for (const chunk of buffered) {
+    head.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  if (!verifyRasterAssetMagicBytes(ext, head)) {
+    void reader.cancel().catch(() => undefined)
+    return { ok: false }
+  }
+  let idx = 0
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (idx < buffered.length) {
+        controller.enqueue(buffered[idx++]!)
+        return
+      }
+      const next = await reader.read()
+      if (next.done) {
+        controller.close()
+      } else if (next.value) {
+        controller.enqueue(next.value)
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason)
+    },
+  })
+  return { ok: true, body }
 }
 
 function getEdgeDefaultCache(): Cache | null {
@@ -119,15 +177,26 @@ export const publicThemePacksRoutes = new Hono<AppEnv>()
           () => queries.communityPartnerThemePack.getPartnerThemePackById(db, packParam),
           { route: "public/theme-packs:get" },
         )
-        rows = row && row.status !== "draft" ? [row] : []
+        const canRender = row
+          ? canRenderServerThemePack({
+              packId: packParam,
+              dynamicPack: { id: row.id, status: row.status, eligibleServerIds: null },
+            })
+          : false
+        rows = row && canRender ? [row] : []
       } else {
         const listed = await withD1Retry(
           () => queries.communityPartnerThemePack.listCatalogPartnerThemePacks(db),
           { route: "public/theme-packs:list" },
         )
-        rows = listed.filter(
-          (row) => row.status !== "draft" && row.eligibleServerIdsJson === null,
-        )
+        rows = listed.filter((row) => {
+          const eligible = parsePartnerThemeEligibleServerIds(row.eligibleServerIdsJson)
+          if (!eligible.success) return false
+          return canListPartnerThemePackInCatalog(
+            { id: row.id, status: row.status, eligibleServerIds: eligible.data },
+            {},
+          )
+        })
       }
 
       const packs: PartnerThemeCatalogEntry[] = []
@@ -194,7 +263,7 @@ export const publicThemePacksRoutes = new Hono<AppEnv>()
       )
     }
 
-    const ext = filenameMatch[1] as "webp" | "png" | "avif"
+    const ext = filenameMatch[1] as PartnerThemeRasterExtension
     const contentType = ASSET_CONTENT_TYPES[ext]
     const r2Key = `theme-packs/${packId}/${filename}`
 
@@ -214,6 +283,24 @@ export const publicThemePacksRoutes = new Hono<AppEnv>()
           404,
           { "Cache-Control": "no-store" },
         )
+      }
+      if (res.status === 200 && c.req.method !== "HEAD" && res.body) {
+        const verified = await peekAndVerifyRasterStream(res, ext)
+        if (!verified.ok) {
+          log.warn("public_theme_pack_asset_invalid_magic", { packId, filename, ext })
+          return c.json(
+            { error: "theme pack asset invalid" },
+            500,
+            { "Cache-Control": "no-store" },
+          )
+        }
+        const headers = new Headers(res.headers)
+        headers.set("Content-Type", contentType)
+        headers.set("Cache-Control", ASSET_CACHE_CONTROL)
+        headers.set("Content-Disposition", "inline")
+        headers.set("Content-Security-Policy", "sandbox; default-src 'none'")
+        headers.set("X-Content-Type-Options", "nosniff")
+        return new Response(verified.body, { status: 200, headers })
       }
       if (res.status !== 304) {
         res.headers.set("Content-Type", contentType)

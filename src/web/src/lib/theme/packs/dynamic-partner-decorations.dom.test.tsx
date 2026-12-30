@@ -225,4 +225,105 @@ describe("createDynamicPartnerDecorations", () => {
     expect(tamperedView.container.querySelectorAll("img")).toHaveLength(0)
     tamperedView.unmount()
   })
+
+  it("renders conversationTopStrip as mainBackdrop and optional ambient raster layers cleanly", () => {
+    const entry = makeEntry("full-slots-pack", {
+      conversationTopStrip: {
+        type: "r2-image",
+        assetKeyLight: "full-slots-pack/0123456789abcdef.webp",
+        assetKeyDark: "full-slots-pack/fedcba9876543210.webp",
+        heightPx: 36,
+        opacityLight: 0.3,
+        opacityDark: 0.35,
+      },
+      conversation: {
+        type: "r2-image",
+        assetKeyLight: "full-slots-pack/1111111111111111.webp",
+        assetKeyDark: "full-slots-pack/2222222222222222.webp",
+        ambientAssetKeyLight: "full-slots-pack/3333333333333333.webp",
+        ambientAssetKeyDark: "full-slots-pack/4444444444444444.webp",
+        ambientOpacityLight: 0.2,
+        ambientOpacityDark: 0.28,
+        anchor: "fill",
+        fit: "cover",
+        maxWidthPx: 680,
+        opacityLight: 0.32,
+        opacityDark: 0.34,
+      },
+    })
+
+    const decorations = createDynamicPartnerDecorations(entry)!
+    expect(decorations.mainBackdrop).toBeDefined()
+    expect(decorations.conversationBackdrop).toBeDefined()
+
+    const Main = decorations.mainBackdrop!
+    const Conv = decorations.conversationBackdrop!
+    const view = render(
+      <div>
+        <Main mode="dark" />
+        <Conv mode="light" />
+      </div>,
+    )
+    const imgs = view.container.querySelectorAll("img")
+    expect(imgs).toHaveLength(3)
+    expect(imgs[0]?.getAttribute("src")).toBe(
+      "/api/public/theme-packs/assets/full-slots-pack/fedcba9876543210.webp",
+    )
+    expect(imgs[1]?.getAttribute("src")).toBe(
+      "/api/public/theme-packs/assets/full-slots-pack/3333333333333333.webp",
+    )
+    expect(imgs[2]?.getAttribute("src")).toBe(
+      "/api/public/theme-packs/assets/full-slots-pack/1111111111111111.webp",
+    )
+    view.unmount()
+
+    // Dark mode ambient opacity and fill anchor without maxWidthPx
+    const darkView = render(<Conv mode="dark" />)
+    const darkImgs = darkView.container.querySelectorAll("img")
+    expect(darkImgs).toHaveLength(2)
+    expect(darkImgs[0]?.getAttribute("src")).toBe(
+      "/api/public/theme-packs/assets/full-slots-pack/4444444444444444.webp",
+    )
+    expect(darkImgs[0]?.style.opacity).toBe("0.28")
+    darkView.unmount()
+
+    const fillNoMaxWidth = makeEntry("fill-no-maxwidth-pack", {
+      conversation: {
+        type: "r2-image",
+        assetKeyLight: "fill-no-maxwidth-pack/1111111111111111.webp",
+        assetKeyDark: "fill-no-maxwidth-pack/2222222222222222.webp",
+        ambientAssetKeyLight: "fill-no-maxwidth-pack/3333333333333333.webp",
+        ambientAssetKeyDark: "fill-no-maxwidth-pack/4444444444444444.webp",
+        anchor: "fill",
+        opacityLight: 0.25,
+        opacityDark: 0.3,
+      },
+    })
+    const FillConv = createDynamicPartnerDecorations(fillNoMaxWidth)!.conversationBackdrop!
+    const fillView = render(<FillConv mode="dark" />)
+    const fillImgs = fillView.container.querySelectorAll("img")
+    expect(fillImgs).toHaveLength(2)
+    expect(fillImgs[0]?.style.opacity).toBe("0.3")
+    expect(fillImgs[1]?.style.maxWidth).toBe("")
+    fillView.unmount()
+
+    // Tampered .svg ambient asset key must not render an ambient <img>
+    const badAmbient = makeEntry("bad-ambient-pack", {
+      conversation: {
+        type: "r2-image",
+        assetKeyLight: "bad-ambient-pack/1111111111111111.webp",
+        assetKeyDark: "bad-ambient-pack/2222222222222222.webp",
+        ambientAssetKeyLight: "bad-ambient-pack/3333333333333333.svg",
+        ambientAssetKeyDark: "bad-ambient-pack/4444444444444444.svg",
+        anchor: "bottom-right",
+        maxWidthPx: 220,
+        opacityLight: 0.2,
+        opacityDark: 0.2,
+      },
+    })
+    const BadConv = createDynamicPartnerDecorations(badAmbient)!.conversationBackdrop!
+    const badView = render(<BadConv mode="light" />)
+    expect(badView.container.querySelectorAll("img")).toHaveLength(1)
+    badView.unmount()
+  })
 })
