@@ -7,9 +7,7 @@ import { useDesktopPaneItem, useDesktopPaneRequest, useOpenDesktopPane } from "@
 import { useAnalyticsOpenTimer, useStartAnalyticsTimerOnKey } from "@/hooks/community/use-analytics-timer"
 import {
   registerOverlaySpanHooks,
-  startTaskDetailOpenPointerDownTimer,
   startTaskDetailOpenTimer,
-  type TaskDetailOpenSurface,
 } from "@/lib/community/analytics/overlay-open-spans"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { formatTaskPlainText, type BotTasksResponse } from "@/lib/community/models/bot-task"
@@ -19,9 +17,6 @@ import { communityKeys } from "@/lib/query-keys"
 
 const taskDetailSheetLazy = createPreloadableLazy(() => import("../shell/shell-overlays-bundle").then((m) => m.TaskDetailSheet))
 const ABSENT_UI_STORE = createStore<{ activeTaskMessageId: string | null }>({ activeTaskMessageId: null })
-
-export const preloadTaskDetailSheet = taskDetailSheetLazy.preload
-export { startTaskDetailOpenPointerDownTimer, startTaskDetailOpenTimer, type TaskDetailOpenSurface }
 
 registerOverlaySpanHooks("task_detail", {
   isLoaded: () => taskDetailSheetLazy.isLoaded(),

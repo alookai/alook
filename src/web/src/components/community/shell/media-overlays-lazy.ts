@@ -2,14 +2,7 @@
 
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { isDataSaverEnabled } from "@/hooks/use-service-worker-entry-warm"
-import {
-  registerOverlaySpanHooks,
-  startAttachmentPreviewOpenTimer,
-  startAttachmentPreviewPointerDownTimer,
-  startImageLightboxOpenTimer,
-  startImageLightboxPointerDownTimer,
-  type MediaPreviewSurface,
-} from "@/lib/community/analytics/overlay-open-spans"
+import { registerOverlaySpanHooks } from "@/lib/community/analytics/overlay-open-spans"
 
 const loadMediaOverlaysBundle = () => import("./media-overlays-bundle")
 
@@ -36,14 +29,6 @@ registerOverlaySpanHooks("attachment_sheet", {
   isLoaded: () => attachmentPreviewSheetLazy.isLoaded(),
   preload: () => { if (!isDataSaverEnabled()) void attachmentPreviewSheetLazy.preload().catch(() => undefined) },
 })
-
-export {
-  startAttachmentPreviewOpenTimer,
-  startAttachmentPreviewPointerDownTimer,
-  startImageLightboxOpenTimer,
-  startImageLightboxPointerDownTimer,
-  type MediaPreviewSurface,
-}
 
 export function preloadMediaOverlays(): void {
   if (isDataSaverEnabled()) return

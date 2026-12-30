@@ -1367,7 +1367,7 @@ describe("ImageLightbox", () => {
 
   it("emits media_preview.open pointerdown-to-paint E2E and split spans for image_lightbox", async () => {
     const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
-    const { startImageLightboxPointerDownTimer } = await import("../../shell/media-overlays-lazy")
+    const { startImageLightboxPointerDownTimer } = await import("@/lib/community/analytics/overlay-open-spans")
     const analytics = captureAnalyticsBeaconEvents()
 
     try {

@@ -6,8 +6,8 @@ import {
   startPointerDownAnalyticsTimer,
 } from "@/lib/analytics-foundation"
 
-export type TaskDetailOpenSurface = "tasks_card" | "message_pill" | "task_detail"
-export type MediaPreviewSurface = "image_lightbox" | "attachment_sheet"
+type TaskDetailOpenSurface = "tasks_card" | "message_pill" | "task_detail"
+type MediaPreviewSurface = "image_lightbox" | "attachment_sheet"
 
 type OverlayKey = "task_detail" | MediaPreviewSurface
 

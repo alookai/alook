@@ -3240,7 +3240,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
 
   it("emits task_detail.load pointerdown-to-paint E2E and split fetch/render/paint_gpu spans", async () => {
     const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
-    const { startTaskDetailOpenPointerDownTimer } = await import("./lazy-task-detail-sheet")
+    const { startTaskDetailOpenPointerDownTimer } = await import("@/lib/community/analytics/overlay-open-spans")
     const analytics = captureAnalyticsBeaconEvents()
 
     try {
