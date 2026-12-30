@@ -100,6 +100,7 @@ export function ConversationSurface({
           <div
             aria-hidden
             data-slot="community-main-backdrop"
+            data-pane-main-backdrop=""
             style={mainBackdropStyle}
             className="pointer-events-none absolute inset-0 z-10 overflow-hidden max-sm:hidden"
           >
