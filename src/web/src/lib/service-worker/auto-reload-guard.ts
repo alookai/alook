@@ -18,6 +18,7 @@ export function registerAutoReloadCleanlinessProbe(isClean: AutoReloadCleanlines
   notifyAutoReloadBlockerChanged()
   return () => {
     autoReloadCleanlinessProbes.delete(isClean)
+    notifyAutoReloadBlockerChanged()
   }
 }
 

@@ -1661,6 +1661,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       expect(swDebug?.timeouts).toBeGreaterThanOrEqual(1)
       expect(swDebug?.retriesScheduled).toBe(1)
       expect(swDebug?.lastStage).toBe("updated")
+      expect(Object.isFrozen(swDebug)).toBe(true)
     })
 
     // (b) Hung register("/sw.js") retries only twice (1.5s, 3s) and stops cleanly if all attempts hang
@@ -1679,6 +1680,29 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       // Bounded: no 4th attempt even after another 20s
       await advance(20_000)
       expect(alwaysHangRegister).toHaveBeenCalledTimes(3)
+    })
+
+    // (b2) Uninstalling existing registration whose update() rejects + hanging register("/sw.js")
+    //      still caps at strictly 2 retries (3 register calls total) without resetting attempt counter
+    const uninstallingReg = makeFakeRegistration({
+      update: vi.fn(async () => {
+        throw new Error("uninstalling registration")
+      }),
+    })
+    const hangAfterFallback = vi.fn(() => new Promise<ReturnType<typeof makeFakeRegistration>>(() => {}))
+    stubSwNavigator(uninstallingReg, {
+      getRegistration: vi.fn(async () => uninstallingReg),
+      register: hangAfterFallback,
+    })
+    await withMounted(<ServiceWorkerRegistration />, async () => {
+      await advance(5_000)
+      expect(hangAfterFallback).toHaveBeenCalledTimes(1)
+      await advance(1_500)
+      expect(hangAfterFallback).toHaveBeenCalledTimes(2)
+      await advance(5_000 + 3_000)
+      expect(hangAfterFallback).toHaveBeenCalledTimes(3)
+      await advance(20_000)
+      expect(hangAfterFallback).toHaveBeenCalledTimes(3)
     })
 
     // (c) Going hidden cancels pending timeout retry timer

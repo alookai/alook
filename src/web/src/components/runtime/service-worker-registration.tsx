@@ -208,7 +208,8 @@ export function ServiceWorkerRegistration() {
       if (disposed) return
       if (patch) Object.assign(swDebug, patch)
       if (typeof window !== "undefined") {
-        (window as Window & { __ALOOK_SW_DEBUG__?: Readonly<typeof swDebug> }).__ALOOK_SW_DEBUG__ = { ...swDebug }
+        (window as Window & { __ALOOK_SW_DEBUG__?: Readonly<typeof swDebug> }).__ALOOK_SW_DEBUG__ =
+          Object.freeze({ ...swDebug })
       }
     }
     updateSwDebug()
@@ -597,7 +598,6 @@ export function ServiceWorkerRegistration() {
           }
           const existing = existingResult.value
           if (existing) {
-            clearRegisterTimeoutRetry(true)
             pokeWaitingWorker(existing)
             const now = Date.now()
             if (document.visibilityState !== "hidden" && typeof existing.update === "function"
@@ -615,6 +615,7 @@ export function ServiceWorkerRegistration() {
                 } else {
                   updateSwDebug({ lastStage: "update_timeout", timeouts: swDebug.timeouts + 1 })
                 }
+                clearRegisterTimeoutRetry(true)
                 scheduleStaleControllerCheck(existing)
                 return
               } catch {
@@ -623,7 +624,8 @@ export function ServiceWorkerRegistration() {
               }
             } else {
               updateSwDebug({ lastStage: "registered" })
-              if (!disposed) scheduleStaleControllerCheck(existing)
+              clearRegisterTimeoutRetry(true)
+              scheduleStaleControllerCheck(existing)
               return
             }
           }
@@ -644,7 +646,6 @@ export function ServiceWorkerRegistration() {
         pokeWaitingWorker(registration)
         if (
           shouldForceRegister
-          && !disposed
           && registration
           && !registration.installing
           && typeof registration.update === "function"
@@ -675,7 +676,7 @@ export function ServiceWorkerRegistration() {
         }
         lastSwUpdateAtRef.current = Date.now()
         updateSwDebug({ lastStage: "registered" })
-        if (!disposed) scheduleStaleControllerCheck(registration)
+        scheduleStaleControllerCheck(registration)
       })()
         .catch((err: unknown) => {
           console.warn("Public asset service worker registration unavailable")
