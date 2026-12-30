@@ -1,3 +1,6 @@
+import * as fs from "node:fs"
+import { tmpdir } from "node:os"
+import * as path from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import { Command } from "commander"
 import {
@@ -90,8 +93,23 @@ describe("platform feedback transport", () => {
     fetchImpl.mockClear();
     await expect(run(["platform", "feedback", "--stdin"], fetchImpl, "😀".repeat(2560) + "a")).rejects.toMatchObject({ code: "FEEDBACK_TOO_LARGE" });
     await expect(run(["platform", "feedback", "--stdin"], fetchImpl, " \n")).rejects.toMatchObject({ code: "INVALID_FEEDBACK" });
-    await expect(run(["platform", "feedback"], fetchImpl)).rejects.toThrow("required option");
+    await expect(run(["platform", "feedback"], fetchImpl)).rejects.toMatchObject({ code: "INVALID_ACTION" });
     expect(fetchImpl).not.toHaveBeenCalled();
+
+    const dir = fs.mkdtempSync(path.join(tmpdir(), "alook-platform-fb-"));
+    try {
+      const fbFile = path.join(dir, "fb.txt");
+      const body = "反馈中文 🎉\r\n"; // cjk-fixture
+      fs.writeFileSync(fbFile, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(body, "utf8")]));
+      const ok = await run(["platform", "feedback", "--file", fbFile], fetchImpl);
+      expect(ok.fetchImpl).toHaveBeenCalledOnce();
+      const [, init] = ok.fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+      expect(JSON.parse(init.body as string)).toEqual({ text: body });
+      await expect(run(["platform", "feedback", "--stdin", "--file", fbFile], fetchImpl, "x"))
+        .rejects.toMatchObject({ code: "INVALID_ACTION" });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -117,6 +135,24 @@ describe("platform server setup transport", () => {
     fetchImpl.mockClear();
     await run(["platform", "server", "--stdin"], fetchImpl, JSON.stringify(spec));
     expect(fetchImpl).toHaveBeenCalledOnce();
+
+    const dir = fs.mkdtempSync(path.join(tmpdir(), "alook-platform-srv-"));
+    try {
+      const specFile = path.join(dir, "server.json");
+      fs.writeFileSync(
+        specFile,
+        Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(spec), "utf8")]),
+      );
+      fetchImpl.mockClear();
+      await run(["platform", "server", "--file", specFile], fetchImpl);
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      await expect(run(["platform", "server", "--setup", JSON.stringify(spec), "--file", specFile], fetchImpl))
+        .rejects.toMatchObject({ code: "INVALID_ACTION" });
+      await expect(run(["platform", "server", "--stdin", "--file", specFile], fetchImpl, "{}"))
+        .rejects.toMatchObject({ code: "INVALID_ACTION" });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("rejects missing reason, invalid JSON, owner injection and conflicting flags before transport", async () => {
@@ -386,5 +422,41 @@ describe("platform trigger CLI transport and zero-secret guard", () => {
       ),
     ).rejects.toMatchObject({ code: "INVALID_PROPOSAL" });
     expect(fetchImpl).toHaveBeenCalledTimes(3);
+
+    const dir = fs.mkdtempSync(path.join(tmpdir(), "alook-platform-trg-"));
+    try {
+      const trgFile = path.join(dir, "trigger.json");
+      const payload = { provider: "github", name: "中文监控", reason: "监控构建" }; // cjk-fixture
+      fs.writeFileSync(
+        trgFile,
+        Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(payload), "utf8")]),
+      );
+      fetchImpl.mockClear();
+      fetchImpl.mockResolvedValueOnce(Response.json({ kind: "bot_trigger_request", status: "pending" }));
+      await run(["platform", "trigger", "--create", "--file", trgFile], fetchImpl);
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      expect(JSON.parse((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body as string))
+        .toMatchObject({ action: "create", name: payload.name, reason: payload.reason });
+
+      await expect(run(["platform", "trigger", "--providers", "--file", trgFile], fetchImpl))
+        .rejects.toMatchObject({ code: "INVALID_ACTION" });
+      await expect(run(["platform", "trigger", "--list", "--file", trgFile], fetchImpl))
+        .rejects.toMatchObject({ code: "INVALID_ACTION" });
+      await expect(run(["platform", "trigger", "--create", "--json", "{}", "--file", trgFile], fetchImpl))
+        .rejects.toMatchObject({ code: "INVALID_ACTION" });
+      await expect(run(["platform", "trigger", "--create"], fetchImpl))
+        .rejects.toMatchObject({ code: "INVALID_ACTION" });
+      await expect(run(["platform", "trigger", "--update", "--id", "wh_1"], fetchImpl))
+        .rejects.toMatchObject({ code: "INVALID_ACTION" });
+
+      const bigFeedback = path.join(dir, "big-feedback.txt");
+      fs.writeFileSync(bigFeedback, "a".repeat(10 * 1024 + 16), "utf8");
+      await expect(run(["platform", "feedback", "--file", bigFeedback], fetchImpl))
+        .rejects.toMatchObject({ code: "FEEDBACK_TOO_LARGE" });
+      await expect(run(["platform", "feedback", "--file", path.join(dir, "missing.txt")], fetchImpl))
+        .rejects.toThrow(/cannot read file/i);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

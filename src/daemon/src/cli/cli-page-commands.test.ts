@@ -97,6 +97,26 @@ describe("CLI page state commands", () => {
       expect(pageStateSet).toHaveBeenLastCalledWith({ id: "pg_1", baseVersion: 3, patch: { fromFile: 42 } });
       expect(cap.json()).toMatchObject({ success: { version: 4 } });
       cap.restore();
+      // set --file with UTF-8 BOM
+      const bomFile = join(tmpDir, "state-bom.json");
+      const cjkLabel = "中文"; // cjk-fixture
+      await fsp.writeFile(
+        bomFile,
+        Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify({ label: cjkLabel }), "utf8")]),
+      );
+      cap = captureStdout();
+      await main(["page", "state", "set", "--id", "pg_1", "--base-version", "4", "--file", bomFile]);
+      expect(pageStateSet).toHaveBeenLastCalledWith({ id: "pg_1", baseVersion: 4, patch: { label: cjkLabel } });
+      expect(cap.json()).toMatchObject({ success: { version: 5 } });
+      cap.restore();
+
+      // set --file with invalid UTF-8 fails closed
+      const badUtf8 = join(tmpDir, "bad-utf8.json");
+      await fsp.writeFile(badUtf8, Buffer.from([0xff, 0xfe, 0x7b, 0x7d]));
+      cap = captureStdout();
+      await main(["page", "state", "set", "--id", "pg_1", "--base-version", "5", "--file", badUtf8]);
+      expect(String(cap.json().error)).toContain("valid UTF-8");
+      cap.restore();
     } finally {
       await fsp.rm(tmpDir, { recursive: true, force: true });
     }

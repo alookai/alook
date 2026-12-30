@@ -456,4 +456,108 @@ describe("ClaudeDriver", () => {
     expect(write).not.toHaveBeenCalled();
     expect(process.kill).not.toHaveBeenCalled();
   });
+
+  it("fails closed in probe() and spawn() when running as Linux root (uid=0) without IS_SANDBOX", async () => {
+    resolveClaudeCommand.mockReturnValue("/usr/local/bin/claude");
+    probeCommandVersionAsync.mockResolvedValue({ ok: true, version: "2.1.220" });
+    const rootDriver = new ClaudeDriver({ geteuid: () => 0, platform: "linux" });
+
+    const probeResult = await rootDriver.probe(undefined, true, { env: {} });
+    expect(probeResult).toEqual({
+      status: "unhealthy",
+      version: "2.1.220",
+      lastError: "claude_root_not_allowed",
+      lastErrorDetail: expect.stringContaining("IS_SANDBOX=1"),
+    });
+    expect(probeCommandOutputAsync).not.toHaveBeenCalled();
+
+    const probeFalseSandbox = await rootDriver.probe(undefined, false, { env: { IS_SANDBOX: "0" } });
+    expect(probeFalseSandbox.status).toBe("unhealthy");
+    expect(probeFalseSandbox.lastError).toBe("claude_root_not_allowed");
+
+    const workingDirectory = mkdtempSync(join(tmpdir(), "claude-root-blocked-"));
+    directories.push(workingDirectory);
+    const ctx = fakeLaunchContext("claude", workingDirectory, {
+      prompt: "hello",
+      config: {
+        runtimeConfig: {
+          model: { kind: "default" },
+          provider: { kind: "default" },
+          mode: "default",
+          command: "/custom/claude",
+        },
+      },
+    });
+    await expect(rootDriver.spawn(ctx)).rejects.toMatchObject({
+      code: "claude_root_not_allowed",
+      message: expect.stringContaining("non-root"),
+    });
+    expect(spawnAgentProcess).not.toHaveBeenCalled();
+  });
+
+  it("reports not_on_path before root check when claude binary is absent on uid=0", async () => {
+    resolveClaudeCommand.mockReturnValue(null);
+    const rootDriver = new ClaudeDriver({ geteuid: () => 0, platform: "linux" });
+    expect(await rootDriver.probe(undefined, true, { env: {} })).toEqual({
+      status: "unhealthy",
+      lastError: "not_on_path",
+    });
+    expect(probeCommandVersionAsync).not.toHaveBeenCalled();
+  });
+
+  it("allows probe() and spawn() on uid=0 when IS_SANDBOX=1 is explicitly set and preserves IS_SANDBOX", async () => {
+    resolveClaudeCommand.mockReturnValue("/usr/local/bin/claude");
+    probeCommandVersionAsync.mockResolvedValue({ ok: true, version: "2.1.220" });
+    probeCommandOutputAsync.mockResolvedValue({ ok: true, output: CLAUDE_HELP_WITH_EFFORT });
+    const rootDriver = new ClaudeDriver({ geteuid: () => 0, platform: "linux" });
+
+    const probed = await rootDriver.probe(undefined, true, { env: { IS_SANDBOX: "1" } });
+    expect(probed.status).toBe("healthy");
+    expect(probed.version).toBe("2.1.220");
+    expect(probeCommandOutputAsync).toHaveBeenCalledOnce();
+
+    const stdin = new PassThrough();
+    const child = Object.assign(new EventEmitter(), { stdin });
+    spawnAgentProcess.mockReturnValue(child);
+    const workingDirectory = mkdtempSync(join(tmpdir(), "claude-root-sandbox-"));
+    directories.push(workingDirectory);
+    const ctx = fakeLaunchContext("claude", workingDirectory, {
+      prompt: "hello",
+      config: {
+        runtimeConfig: {
+          model: { kind: "default" },
+          provider: { kind: "default" },
+          mode: "default",
+          command: "/custom/claude",
+          environment: { IS_SANDBOX: "1" },
+        },
+      },
+    });
+    rootDriver.beginTurn();
+    await expect(rootDriver.spawn(ctx)).resolves.toEqual({ process: child });
+    expect(spawnAgentProcess).toHaveBeenCalledWith(
+      "/custom/claude",
+      expect.any(Array),
+      expect.objectContaining({
+        env: expect.objectContaining({ IS_SANDBOX: "1" }),
+      }),
+    );
+  });
+
+  it("keeps non-root uid=1000 and win32 (no geteuid) healthy without IS_SANDBOX", async () => {
+    resolveClaudeCommand.mockReturnValue("/usr/local/bin/claude");
+    probeCommandVersionAsync.mockResolvedValue({ ok: true, version: "2.1.220" });
+
+    const nonRoot = new ClaudeDriver({ geteuid: () => 1000, platform: "linux" });
+    expect(await nonRoot.probe(undefined, false, { env: {} })).toEqual({
+      status: "healthy",
+      version: "2.1.220",
+    });
+
+    const winDriver = new ClaudeDriver({ geteuid: undefined, platform: "win32" });
+    expect(await winDriver.probe(undefined, false, { env: {} })).toEqual({
+      status: "healthy",
+      version: "2.1.220",
+    });
+  });
 });

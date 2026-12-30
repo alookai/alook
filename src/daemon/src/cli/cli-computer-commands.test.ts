@@ -150,12 +150,51 @@ describe("alook computer CLI commands (Code-Act schema + run + pull/push)", () =
     expect(both.json?.error).toContain("mutually exclusive");
 
     const missing = await runCli(["computer", "run"]);
-    expect(missing.json?.error).toContain("provide --code <js> or --stdin");
+    expect(missing.json?.error).toContain("provide --code <js>, --file <path>, or --stdin");
 
     const badTimeout = await runCli(["computer", "run", "--timeout", "10", "--code", "return 1;"]);
     expect(badTimeout.json?.error).toContain("--timeout");
 
+    const dir = mkdtempSync(join(tmpdir(), "alook-comp-file-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const jsFile = join(dir, "script.js");
+    writeFileSync(jsFile, Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from("return '中文';", "utf8"), // cjk-fixture
+    ]));
+    const codeAndFile = await runCli(["computer", "run", "--code", "return 1;", "--file", jsFile]);
+    expect(codeAndFile.json?.error).toContain("mutually exclusive");
+    const stdinAndFile = await runCli(
+      ["computer", "run", "--stdin", "--file", jsFile],
+      fakeStdin("return 1;"),
+    );
+    expect(stdinAndFile.json?.error).toContain("mutually exclusive");
+
+    const badUtf8File = join(dir, "bad.js");
+    writeFileSync(badUtf8File, Buffer.from([0xff, 0xfe, 0x00]));
+    const badUtf8 = await runCli(["computer", "run", "--file", badUtf8File]);
+    expect(badUtf8.json?.error).toContain("valid UTF-8 JavaScript");
+
     expect(createDriver).not.toHaveBeenCalled();
+  });
+
+  it("executes Code-Act scripts via --file with UTF-8 BOM stripped", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-comp-run-file-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const jsFile = join(dir, "bom.js");
+    writeFileSync(jsFile, Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from('return await c.status();', "utf8"),
+    ]));
+    setComputerRuntimeForTesting({
+      env: {},
+      createDriver: async () => createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" })),
+    });
+    const res = await runCli(["computer", "run", "--file", jsFile]);
+    expect(res.json?.success).toMatchObject({
+      result: { platform: "macos", available: true },
+      stepsExecuted: 1,
+    });
   });
 
   it("disposes standalone driver even on failure and formats ComputerError details", async () => {
@@ -619,5 +658,9 @@ setTimeout(() => {
     };
     const badRes = await runCli(["computer", "run", "--stdin"], badStdin);
     expect(badRes.stdout).toContain("valid UTF-8 JavaScript");
+
+    // Whitespace-only --file path fails closed
+    const emptyFileRes = await runCli(["computer", "run", "--file", "   "]);
+    expect(emptyFileRes.stdout).toContain("must be a non-empty file path");
   });
 });

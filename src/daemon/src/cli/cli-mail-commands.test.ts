@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Command, CommanderError } from "commander";
+import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import * as path from "node:path";
 import { Readable } from "node:stream";
 import {
   EMAIL_MAX_ATTACHMENTS,
@@ -327,10 +330,47 @@ describe("alook mail CLI commands", () => {
     });
     expect(env).toEqual({ success: SAMPLE_DRAFT_RES });
 
-    // Missing --stdin produces an actionable hint instead of hanging
-    const missingStdin = await runCli(["mail", "draft", "--to", "alice@example.com", "--subject", "Hi"], { mailDraft });
-    expect(missingStdin.error).toContain("--stdin is required");
-    expect(missingStdin.hint).toContain("<<'EOF'");
+    // Missing --stdin and --file produces an actionable hint instead of hanging
+    const missingBody = await runCli(
+      ["mail", "draft", "--to", "alice@example.com", "--subject", "Hi"],
+      { mailDraft },
+    );
+    expect(missingBody.error).toContain("--stdin");
+    expect(missingBody.error).toContain("--file");
+    expect(missingBody.hint).toContain("<<'EOF'");
+
+    // UTF-8 --file with BOM works cleanly and rejects --stdin + --file conflict
+    const tmpDir = fs.mkdtempSync(path.join(tmpdir(), "alook-mail-file-"));
+    try {
+      const bodyFile = path.join(tmpDir, "draft.txt");
+      const cjkBody = "你好 Alice，这是草稿正文。\r\n"; // cjk-fixture
+      fs.writeFileSync(
+        bodyFile,
+        Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(cjkBody, "utf8")]),
+      );
+      const fromFile = await runCli(
+        // cjk-fixture
+        ["mail", "draft", "--to", "alice@example.com", "--subject", "中文", "--file", bodyFile],
+        { mailDraft },
+      );
+      expect(fromFile).toEqual({ success: SAMPLE_DRAFT_RES });
+      expect(mailDraft).toHaveBeenLastCalledWith(expect.objectContaining({ text: cjkBody }));
+
+      const conflict = await runStdin(
+        ["mail", "draft", "--to", "alice@example.com", "--stdin", "--file", bodyFile],
+        "dup",
+        { mailDraft },
+      );
+      expect(conflict.error).toContain("mutually exclusive");
+
+      const blankFile = await runCli(
+        ["mail", "draft", "--to", "alice@example.com", "--file", "   "],
+        { mailDraft },
+      );
+      expect(blankFile.error).toContain("must be a non-empty file path");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
 
     // Empty body rejected cleanly
     const emptyBody = await runStdin(["mail", "draft", "--to", "alice@example.com", "--stdin"], "   \n", { mailDraft });

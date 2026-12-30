@@ -65,19 +65,27 @@ async function cmdMessageForward(
   }
 
   const ack = parseAckBeaconOption(opts.ack, "message forward");
+  const stdinSelected = opts.stdin === true;
+  const filePath = typeof opts.file === "string" && opts.file.trim() ? opts.file : undefined;
+  if (opts.file !== undefined && !filePath) {
+    throw new CliError("message forward: --file <path> must be a non-empty file path");
+  }
   let comment: string | undefined;
-  if (opts.stdin === true) {
+  if (stdinSelected || filePath !== undefined) {
     const literalText = await readLiteralInput({
       command: "message forward",
-      stdinSelected: true,
+      stdinSelected,
       stdin,
+      filePath,
+      fileOption: "--file",
       maxBytes: CLIENT_MAX_STDIN_READ_BYTES,
     });
     const text = stripMalformedAlookHeredocTail(literalText ?? "");
     const textBytes = Buffer.byteLength(text, "utf8");
+    const sourceLabel = filePath !== undefined ? "--file" : "--stdin";
     if (textBytes > BOT_FORWARD_COMMENT_MAX_BYTES) {
       throw new CliError(
-        `message forward: --stdin comment is ${textBytes} bytes; `
+        `message forward: ${sourceLabel} comment is ${textBytes} bytes; `
           + `max ${BOT_FORWARD_COMMENT_MAX_BYTES} UTF-8 bytes.`,
       );
     }
@@ -125,8 +133,12 @@ export function registerMessageForwardCommand(
     )
     .option(
       "--stdin",
-      "optional UTF-8 comment read from non-TTY stdin (max 1 KiB); "
+      "optional UTF-8 comment read from non-TTY stdin (max 1 KiB; mutually exclusive with --file); "
         + "omit to forward without a comment",
+    )
+    .option(
+      "--file <path>",
+      "optional UTF-8 comment read from a local file (max 1 KiB; mutually exclusive with --stdin)",
     )
     .option(
       "--ack <id>",

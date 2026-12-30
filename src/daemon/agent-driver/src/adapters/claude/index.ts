@@ -7,7 +7,12 @@ import { randomUUID } from "node:crypto";
 import { createProcessLane } from "../../controller/process-host.js";
 import { prepareCliTransport } from "../../internal/cli-transport.js";
 import { buildClaudeProviderIsolationEnv } from "./provider-isolation.js";
-import { buildClaudeArgs } from "./launch.js";
+import {
+  buildClaudeArgs,
+  CLAUDE_ROOT_BLOCKED_MESSAGE,
+  CLAUDE_ROOT_NOT_ALLOWED_CODE,
+  isClaudeRootBlocked,
+} from "./launch.js";
 import { ClaudeEventNormalizer } from "./normalizer.js";
 import {
   probeCommandOutputAsync,
@@ -104,6 +109,18 @@ export class ClaudeDriver implements BackendAdapter {
   private readonly turnProtocol = new ClaudeTurnProtocol();
   private readonly eventNormalizer = new ClaudeEventNormalizer(this.turnProtocol);
   private pendingInterrupt?: { input: LaneInterruptInput; process: SpawnedProcessHandle };
+  private readonly geteuid?: () => number;
+  private readonly platform: NodeJS.Platform;
+
+  constructor(deps?: {
+    readonly geteuid?: (() => number) | undefined;
+    readonly platform?: NodeJS.Platform;
+  }) {
+    this.geteuid = deps && "geteuid" in deps
+      ? deps.geteuid
+      : (typeof process.geteuid === "function" ? () => process.geteuid!() : undefined);
+    this.platform = deps?.platform ?? process.platform;
+  }
 
   discoverRecentContext(request: Parameters<typeof discoverClaudeRecentContext>[0]) {
     return discoverClaudeRecentContext(request);
@@ -116,11 +133,32 @@ export class ClaudeDriver implements BackendAdapter {
     return receipt;
   }
 
-  async probe(command?: string, includeModels = true): Promise<ProbeResult> {
-    const resolvedCommand = command?.trim() || resolveClaudeCommand();
+  async probe(
+    command?: string,
+    includeModels = true,
+    options?: { readonly env?: Readonly<Record<string, string | undefined>> },
+  ): Promise<ProbeResult> {
+    const resolvedCommand = command?.trim()
+      || (options?.env ? resolveClaudeCommand({ env: options.env as NodeJS.ProcessEnv }) : resolveClaudeCommand());
     if (!resolvedCommand) return { status: "unhealthy", lastError: "not_on_path" };
-    const versionResult = await probeCommandVersionAsync(resolvedCommand);
-    if (!versionResult.ok) return { status: "unhealthy", lastError: versionResult.error };
+    const versionResult = options?.env
+      ? await probeCommandVersionAsync(resolvedCommand, [], { baseEnv: options.env as NodeJS.ProcessEnv })
+      : await probeCommandVersionAsync(resolvedCommand);
+    if (!versionResult.ok) {
+      return {
+        status: "unhealthy",
+        lastError: versionResult.error,
+        ...(versionResult.detail ? { lastErrorDetail: versionResult.detail } : {}),
+      };
+    }
+    if (isClaudeRootBlocked(options?.env ?? process.env, this.geteuid, this.platform)) {
+      return {
+        status: "unhealthy",
+        version: versionResult.version,
+        lastError: CLAUDE_ROOT_NOT_ALLOWED_CODE,
+        lastErrorDetail: CLAUDE_ROOT_BLOCKED_MESSAGE,
+      };
+    }
     const base: ProbeResult = { status: "healthy", version: versionResult.version };
     if (!includeModels) return base;
     const efforts = await probeClaudeEffortOptions(resolvedCommand);
@@ -136,6 +174,11 @@ export class ClaudeDriver implements BackendAdapter {
     // The core materializes AGENTS.md (+ CLAUDE.md symlink) before opening the
     // lane; Claude Code auto-reads CLAUDE.md from cwd, so no CLI flag is needed.
     const { spawnEnv } = await prepareCliTransport(ctx, buildClaudeProviderIsolationEnv(ctx));
+    if (isClaudeRootBlocked(spawnEnv, this.geteuid, this.platform)) {
+      throw Object.assign(new Error(CLAUDE_ROOT_BLOCKED_MESSAGE), {
+        code: CLAUDE_ROOT_NOT_ALLOWED_CODE,
+      });
+    }
 
     // Let Claude detect it is NOT nested in another Claude Code session.
     delete spawnEnv.CLAUDECODE;

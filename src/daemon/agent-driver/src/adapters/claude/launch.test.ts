@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { buildClaudeArgs } from "./launch.js";
+import {
+  buildClaudeArgs,
+  CLAUDE_ROOT_BLOCKED_MESSAGE,
+  CLAUDE_ROOT_NOT_ALLOWED_CODE,
+  isClaudeRootBlocked,
+  isExplicitSandboxEnv,
+} from "./launch.js";
+import { scrubDriverErrorMessage, stableErrorCode } from "../../internal/errors.js";
 import type { AdapterLaunchConfig } from "../../internal/adapter.js";
 import type { ClaudeConfig } from "../../contract.js";
 
@@ -72,5 +79,35 @@ describe("buildClaudeArgs — model flag is conditional", () => {
         runtimeConfig: makeRuntimeConfig({ disallowedTools: "EnterPlanMode&calc.exe" }),
       }),
     ).toThrow(/disallowedTools/i);
+  });
+});
+
+describe("isClaudeRootBlocked & IS_SANDBOX contract", () => {
+  it("recognizes explicit IS_SANDBOX=1/true and rejects falsey or unset values", () => {
+    expect(isExplicitSandboxEnv({ IS_SANDBOX: "1" })).toBe(true);
+    expect(isExplicitSandboxEnv({ IS_SANDBOX: "true" })).toBe(true);
+    expect(isExplicitSandboxEnv({ IS_SANDBOX: " TRUE " })).toBe(true);
+    expect(isExplicitSandboxEnv({})).toBe(false);
+    expect(isExplicitSandboxEnv({ IS_SANDBOX: "" })).toBe(false);
+    expect(isExplicitSandboxEnv({ IS_SANDBOX: "0" })).toBe(false);
+    expect(isExplicitSandboxEnv({ IS_SANDBOX: "false" })).toBe(false);
+    expect(isExplicitSandboxEnv({ IS_SANDBOX: "yes" })).toBe(false);
+  });
+
+  it("blocks Linux/POSIX uid=0 without IS_SANDBOX while permitting non-root, win32, and IS_SANDBOX=1", () => {
+    expect(isClaudeRootBlocked({}, () => 0, "linux")).toBe(true);
+    expect(isClaudeRootBlocked({ IS_SANDBOX: "0" }, () => 0, "linux")).toBe(true);
+    expect(isClaudeRootBlocked({ IS_SANDBOX: "1" }, () => 0, "linux")).toBe(false);
+    expect(isClaudeRootBlocked({ IS_SANDBOX: "true" }, () => 0, "darwin")).toBe(false);
+    expect(isClaudeRootBlocked({}, () => 1000, "linux")).toBe(false);
+    expect(isClaudeRootBlocked({}, undefined, "win32")).toBe(false);
+    expect(isClaudeRootBlocked({}, () => 0, "win32")).toBe(false);
+  });
+
+  it("keeps code and remediation message stable through error scrubbing", () => {
+    expect(stableErrorCode(CLAUDE_ROOT_NOT_ALLOWED_CODE, "probe_failed")).toBe(CLAUDE_ROOT_NOT_ALLOWED_CODE);
+    expect(scrubDriverErrorMessage(CLAUDE_ROOT_BLOCKED_MESSAGE)).toBe(CLAUDE_ROOT_BLOCKED_MESSAGE);
+    expect(CLAUDE_ROOT_BLOCKED_MESSAGE).toContain("IS_SANDBOX=1");
+    expect(CLAUDE_ROOT_BLOCKED_MESSAGE).toContain("non-root");
   });
 });

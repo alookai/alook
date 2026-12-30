@@ -126,6 +126,23 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
   const ack = parseAckBeaconOption(opts.ack, "message send");
 
   const uiFile = typeof opts.ui === "string" && opts.ui.trim() ? opts.ui.trim() : undefined;
+  const stdinSelected = opts.stdin === true;
+  const rawFile = opts.file;
+  const filePath = typeof rawFile === "string" && rawFile.trim() ? rawFile : undefined;
+  if (rawFile !== undefined && !filePath) {
+    throw new CliError("message send: --file <path> must be a non-empty file path");
+  }
+  if (stdinSelected && filePath !== undefined) {
+    throw new CliError("message send: --stdin and --file are mutually exclusive");
+  }
+  if (!stdinSelected && filePath === undefined) {
+    throw new CliError(
+      "message send: pass either --stdin or --file <path> for the UTF-8 message body",
+      "Pipe via quoted heredoc (--stdin <<'EOF') or pass a UTF-8 file "
+        + "(--file <path>; recommended on Windows PowerShell).",
+    );
+  }
+  const sourceLabel = filePath !== undefined ? "--file" : "--stdin";
 
   if (externalRef && channel) {
     throw new CliError("message send: --external-ref and --target are mutually exclusive");
@@ -145,16 +162,18 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     if (!api.externalSend) throw new CliError("message send: --external-ref is unavailable in this environment");
     const literalText = await readLiteralInput({
       command: "message send --external-ref",
-      stdinSelected: opts.stdin === true,
+      stdinSelected,
       stdin,
+      filePath,
+      fileOption: "--file",
       maxBytes: maxBodyBytes,
     });
     const text = stripMalformedAlookHeredocTail(literalText ?? "").trim();
     if (!text && (isEmailRef || attachmentIds.length === 0)) {
       throw new CliError(
         isEmailRef
-          ? "message send --external-ref: --stdin must contain non-empty email reply text"
-          : "message send --external-ref: --stdin must contain text unless --attachment <id> is present",
+          ? `message send --external-ref: ${sourceLabel} must contain non-empty email reply text`
+          : `message send --external-ref: ${sourceLabel} must contain text unless --attachment <id> is present`,
       );
     }
     const sendPayload = {
@@ -226,20 +245,23 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     const { DECISION_CARD_MAX_BYTES, parseDecisionCardCliInput } = await import("@alook/shared");
     const rawBody = await readLiteralInput({
       command: "message send --ask",
-      stdinSelected: opts.stdin === true,
+      stdinSelected,
       stdin,
+      filePath,
+      fileOption: "--file",
       maxBytes: DECISION_CARD_MAX_BYTES,
       strictUtf8: true,
+      utf8ErrorLabel: "valid UTF-8 JSON",
     });
     const cleaned = stripMalformedAlookHeredocTail(rawBody ?? "").trim();
     if (!cleaned) {
-      throw new CliError("message send --ask: --stdin must contain a JSON decision card payload");
+      throw new CliError(`message send --ask: ${sourceLabel} must contain a JSON decision card payload`);
     }
     let parsedJson: unknown;
     try {
       parsedJson = JSON.parse(cleaned);
     } catch {
-      throw new CliError("message send --ask: --stdin must be valid UTF-8 JSON");
+      throw new CliError(`message send --ask: ${sourceLabel} must be valid UTF-8 JSON`);
     }
     const validated = parseDecisionCardCliInput(parsedJson);
     if (!validated.success) {
@@ -266,21 +288,23 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
   try {
     literalText = await readLiteralInput({
       command: "message send",
-      stdinSelected: opts.stdin === true,
+      stdinSelected,
       stdin,
+      filePath,
+      fileOption: "--file",
       maxBytes: stdinMaxBytes,
     });
   } catch (err) {
     if (!isLocalTarget && err instanceof CliError && err.message.includes(`exceeds ${CLIENT_MAX_STDIN_READ_BYTES} UTF-8 bytes`)) {
       throw new CliError(
-        `message send: --stdin body exceeds ${CLIENT_MAX_MESSAGE_BODY_BYTES} bytes ` +
+        `message send: ${sourceLabel} body exceeds ${CLIENT_MAX_MESSAGE_BODY_BYTES} bytes ` +
         `(read stopped at ${CLIENT_MAX_STDIN_READ_BYTES} bytes). Rewrite it before retrying.\n\n${MESSAGE_SEND_STDIN_POLICY}`,
       );
     }
     if (isLocalTarget && err instanceof CliError && err.message.includes(`exceeds ${LOCAL_CLONES_MAX_TEXT_BYTES} UTF-8 bytes`)) {
       throw new CliError(
-        `message send: --stdin body exceeds 256 KiB (${LOCAL_CLONES_MAX_TEXT_BYTES} UTF-8 bytes) limit for local clone chat. `
-          + "Write long content to a file or upload an attachment instead.",
+        `message send: ${sourceLabel} body exceeds 256 KiB (${LOCAL_CLONES_MAX_TEXT_BYTES} UTF-8 bytes) `
+          + "limit for local clone chat. Write long content to a file or upload an attachment instead.",
       );
     }
     throw err;
@@ -289,19 +313,22 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
   const textBytes = Buffer.byteLength(text, "utf8");
   if (!isLocalTarget && textBytes > CLIENT_MAX_MESSAGE_BODY_BYTES) {
     throw new CliError(
-      `message send: --stdin body is ${textBytes} bytes; max ${CLIENT_MAX_MESSAGE_BODY_BYTES}. ` +
+      `message send: ${sourceLabel} body is ${textBytes} bytes; max ${CLIENT_MAX_MESSAGE_BODY_BYTES}. ` +
         `Rewrite it before retrying.\n\n${MESSAGE_SEND_STDIN_POLICY}`,
     );
   }
   if (isLocalTarget && textBytes > LOCAL_CLONES_MAX_TEXT_BYTES) {
     throw new CliError(
-      `message send: --stdin body is ${textBytes} bytes; max 256 KiB (${LOCAL_CLONES_MAX_TEXT_BYTES} UTF-8 bytes) for local clone chat.`,
+      `message send: ${sourceLabel} body is ${textBytes} bytes; max 256 KiB `
+        + `(${LOCAL_CLONES_MAX_TEXT_BYTES} UTF-8 bytes) for local clone chat.`,
     );
   }
 
   const hasText = text.trim().length > 0;
   if (!hasText && attachmentIds.length === 0 && !uiFile) {
-    throw new CliError("message send: --stdin must contain text unless --attachment <id> or --ui <file> is present");
+    throw new CliError(
+      `message send: ${sourceLabel} must contain text unless --attachment <id> or --ui <file> is present`,
+    );
   }
 
   let page: { id: string } | undefined;
@@ -383,7 +410,15 @@ export function registerMessageSendCommand(message: Command, program: Command, s
       "--external-ref <ref>",
       "external IM (`ext_tg_*`, `ext_fs_*`, `ext_lk_*`, `ext_sl_*`, `ext_wx_*`, max 4 KiB / 4 attachments) or email reply ref (`ext_gm_*`, max 64 KiB UTF-8 / 10 attachments / 18 MiB cumulative raw bytes; replies to sender only; use `alook mail send` for Cc/Bcc/custom To or Subject; mutually exclusive with --target). Email replies return `state: \"sent\" | \"approval_pending\"` — if `approval_pending`, a confirmation card was sent to owner DM: do NOT retry, tell the owner to approve in DM (no automatic wakeup/reply is sent back to the bot after owner decision). Local PII filters check subject, body, recipients, and attachments and block on match/error (`alook pii list`). Use `alook mail draft` for safe drafts",
     )
-    .requiredOption("--stdin", "read the required UTF-8 message body from non-TTY stdin (max 1 KiB Alook, 4 KiB IM, 64 KiB email, 8 KiB JSON with --ask, or 256 KiB in /.local/*)")
+    .option(
+      "--stdin",
+      "read UTF-8 message body from non-TTY stdin (mutually exclusive with --file; "
+        + "max 1 KiB Alook, 4 KiB IM, 64 KiB email, 8 KiB JSON with --ask, or 256 KiB in /.local/*)",
+    )
+    .option(
+      "--file <path>",
+      "read UTF-8 message body from a local file (recommended on Windows PowerShell; mutually exclusive with --stdin)",
+    )
     .option(
       "--page <id>",
       "attach or forward an uploaded Alook Page (Doc, Slides, Dashboard, or static HTML) by id across channels without re-uploading",
@@ -410,7 +445,9 @@ export function registerMessageSendCommand(message: Command, program: Command, s
       [
         "",
         "Rules:",
-        "  - Always pass the body via a quoted heredoc on --stdin, never on the command line.",
+        "  - Pass the body via a quoted heredoc on --stdin or a UTF-8 --file <path>, never on the command line.",
+        "  - On Windows PowerShell 5.1, prefer --file <path> written as UTF-8, or set "
+          + "`$OutputEncoding = [System.Text.UTF8Encoding]::new($false)` before piping into --stdin.",
         "  - Strip only the trailing #N from msg_ref for --target; pass msg_ref to --reply to quote.",
         "  - Write full refs and @mentions as plain text (never backticks, never bare #N); never paste DM, /.group/<id>, or /.local/clones refs into server channels.",
         "  - On `channel not aligned`, run `alook inbox pull` (with --ack <id> if unacked) and read new messages before deciding — never chain pull/history with send.",

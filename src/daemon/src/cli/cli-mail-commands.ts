@@ -112,16 +112,33 @@ async function cmdMailCompose(mode: "draft" | "send", opts: Record<string, unkno
       'Pass --reply-ref <ext_gm_...> (or use `alook message send --external-ref <ref> --stdin`) to reply, or pass --to <addr> and --subject "<text>" with --stdin for a new email.',
     );
   }
-  if (opts.stdin !== true) {
+  const stdinSelected = opts.stdin === true;
+  const filePath = typeof opts.file === "string" && opts.file.trim() ? opts.file : undefined;
+  if (opts.file !== undefined && !filePath) {
+    throw new CliError(`${command}: --file <path> must be a non-empty file path`);
+  }
+  if (!stdinSelected && filePath === undefined) {
     throw new CliError(
-      `${command}: --stdin is required to provide the plain-text UTF-8 email body`,
-      `Pipe the body via heredoc: alook ${command} --to alice@example.com --subject "Update" --stdin <<'EOF'\nHello!\nEOF`,
+      `${command}: pass either --stdin or --file <path> for the plain-text UTF-8 email body`,
+      `Pipe via heredoc: alook ${command} --to alice@example.com --subject "Update" --stdin <<'EOF'\nHello!\nEOF\n`
+        + `Or pass a UTF-8 file: alook ${command} --to alice@example.com --subject "Update" --file body.txt`,
     );
   }
-  const literal = await readLiteralInput({ command, stdinSelected: true, stdin, maxBytes: EMAIL_BODY_MAX_LENGTH });
+  const sourceLabel = filePath !== undefined ? "--file" : "--stdin";
+  const literal = await readLiteralInput({
+    command,
+    stdinSelected,
+    stdin,
+    filePath,
+    fileOption: "--file",
+    maxBytes: EMAIL_BODY_MAX_LENGTH,
+  });
   const text = stripMalformedAlookHeredocTail(literal ?? "");
   if (text.trim().length === 0) {
-    throw new CliError(`${command}: --stdin email body must not be empty`, `Pipe a non-empty UTF-8 body into \`alook ${command} ... --stdin\`.`);
+    throw new CliError(
+      `${command}: ${sourceLabel} email body must not be empty`,
+      `Provide a non-empty UTF-8 body via \`alook ${command} ... --stdin\` or \`--file <path>\`.`,
+    );
   }
   if (Buffer.byteLength(text, "utf8") > EMAIL_BODY_MAX_LENGTH) {
     throw new CliError(`${command}: email body exceeds 64 KiB (${EMAIL_BODY_MAX_LENGTH} UTF-8 bytes)`);
@@ -172,7 +189,16 @@ function addComposeOptions(cmd: Command, isSend: boolean): Command {
     .option("--bcc <addr>", `BCC email (repeatable, max ${EMAIL_MAX_RECIPIENTS})`, collect, [] as string[])
     .option("--subject <text>", 'subject line (optional: defaults to "" for new emails or "Re: <original>" with --reply-ref; recommended for new emails)')
     .option("-a, --attachment <id>", `uploaded attachment id from \`alook message attachment upload\` (repeatable, max ${EMAIL_MAX_ATTACHMENTS}, 18 MiB cumulative raw bytes)`, collect, [] as string[])
-    .option("--stdin", `required plain-text (text/plain) UTF-8 body from non-TTY stdin (max 64 KiB / ${EMAIL_BODY_MAX_LENGTH} UTF-8 bytes)`);
+    .option(
+      "--stdin",
+      `plain-text (text/plain) UTF-8 body from non-TTY stdin `
+        + `(max 64 KiB / ${EMAIL_BODY_MAX_LENGTH} UTF-8 bytes; mutually exclusive with --file)`,
+    )
+    .option(
+      "--file <path>",
+      `plain-text (text/plain) UTF-8 body from a local file `
+        + `(max 64 KiB / ${EMAIL_BODY_MAX_LENGTH} UTF-8 bytes; mutually exclusive with --stdin)`,
+    );
 }
 
 export function registerMailCommands(program: Command, stdin: CliInputStream): void {

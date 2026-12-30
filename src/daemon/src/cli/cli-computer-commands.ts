@@ -189,8 +189,9 @@ export function registerComputerCommands(program: Command, stdin: CliInputStream
   silentCommand(computer, "run", "execute an async JavaScript Code-Act script locally or on --machine <cm_id>")
     .option("--machine <id>", 'target online machine ID ("self" or "cm_<id>"; list via `platform machine --list`)')
     .option("--timeout <ms>", "script timeout in ms (local max 90000, remote max 25000)")
-    .option("--code <js>", "inline JavaScript code (mutually exclusive with --stdin)")
-    .option("--stdin", "read JavaScript code from piped stdin (mutually exclusive with --code)")
+    .option("--code <js>", "inline JavaScript code (mutually exclusive with --file and --stdin)")
+    .option("--file <path>", "read JavaScript code from a UTF-8 file (mutually exclusive with --code and --stdin)")
+    .option("--stdin", "read JavaScript code from piped stdin (mutually exclusive with --code and --file)")
     .addHelpText("after", [
       "",
       "Notes:",
@@ -206,34 +207,40 @@ export function registerComputerCommands(program: Command, stdin: CliInputStream
       "  EOF",
     ].join("\n"))
     .action(async function (this: Command) {
-      const opts = this.opts() as { machine?: string; timeout?: string; code?: string; stdin?: boolean };
+      const opts = this.opts() as {
+        machine?: string;
+        timeout?: string;
+        code?: string;
+        file?: string;
+        stdin?: boolean;
+      };
       const hasCode = opts.code !== undefined;
       const useStdin = opts.stdin === true;
-      if (hasCode && useStdin) {
-        throw new CliError("computer run: --code and --stdin are mutually exclusive");
+      const filePath = typeof opts.file === "string" && opts.file.trim() ? opts.file : undefined;
+      if (opts.file !== undefined && !filePath) {
+        throw new CliError("computer run: --file <path> must be a non-empty file path");
+      }
+      if ([hasCode, useStdin, filePath !== undefined].filter(Boolean).length > 1) {
+        throw new CliError("computer run: --code, --file, and --stdin are mutually exclusive");
       }
       const timeoutMs = parseTimeoutOption(opts.timeout);
       let code: string | undefined;
-      if (useStdin) {
-        try {
-          code = await readLiteralInput({
-            command: "computer run",
-            stdinSelected: true,
-            stdin,
-            maxBytes: COMPUTER_STDIN_MAX_BYTES,
-            strictUtf8: true,
-          });
-        } catch (err) {
-          if (err instanceof CliError && err.message.includes("valid UTF-8 JSON")) {
-            throw new CliError("computer run: --stdin must be valid UTF-8 JavaScript");
-          }
-          throw err;
-        }
+      if (useStdin || filePath !== undefined) {
+        code = await readLiteralInput({
+          command: "computer run",
+          stdinSelected: useStdin,
+          stdin,
+          filePath,
+          fileOption: "--file",
+          maxBytes: COMPUTER_STDIN_MAX_BYTES,
+          strictUtf8: true,
+          utf8ErrorLabel: "valid UTF-8 JavaScript",
+        });
       } else if (hasCode) {
         code = String(opts.code);
       }
       if (!code || !code.trim()) {
-        throw new CliError("computer run: provide --code <js> or --stdin");
+        throw new CliError("computer run: provide --code <js>, --file <path>, or --stdin");
       }
       const payload = {
         op: "run",

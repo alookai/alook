@@ -2454,10 +2454,14 @@ describe("message send — required bounded stdin body contract", () => {
     expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ content: { text: "" } }));
   });
 
-  it("requires --stdin even when an attachment is present", async () => {
+  it("requires --stdin or --file even when an attachment is present", async () => {
     const sendSpy = vi.fn();
-    expect((await runCli(["message", "send", "--target", "/s#0042/general", "--attachment", "att_1"], { send: sendSpy })).error)
-      .toContain("required option '--stdin'");
+    const env = await runCli(
+      ["message", "send", "--target", "/s#0042/general", "--attachment", "att_1"],
+      { send: sendSpy },
+    );
+    expect(env.error).toContain("--stdin");
+    expect(env.error).toContain("--file");
     expect(sendSpy).not.toHaveBeenCalled();
   });
 
@@ -2465,6 +2469,112 @@ describe("message send — required bounded stdin body contract", () => {
     const sendSpy = vi.fn();
     expect((await runStdin(sendArgs, "", { send: sendSpy })).error).toContain("--stdin");
     expect(sendSpy).not.toHaveBeenCalled();
+  });
+
+  it("reads UTF-8 --file bodies (stripping single BOM, preserving CRLF) and guards invalid sources", async () => {
+    const cjkBody = "@alice#0001 中文测试 🎉\r\n第二行\r\n"; // cjk-fixture
+    const sendSpy = vi.fn(async () => makeSent({ seq: "#1", channel: "/s/c", text: "" }));
+    const externalSendSpy = vi.fn(async () => ({
+      state: "sent" as const,
+      externalRef: "ext_gm_1",
+      platform: "gmail" as const,
+      messageId: "msg_1",
+      accountEmail: "a@example.com",
+      triggerId: "trg_1",
+    }));
+
+    await withTempDir("alook-send-file-", async (dir) => {
+      const bomFile = join(dir, "msg.txt");
+      fs.writeFileSync(bomFile, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(cjkBody, "utf8")]));
+      await runCli(["message", "send", "--target", "/s#0042/general", "--file", bomFile], { send: sendSpy });
+      expect(sendSpy).toHaveBeenLastCalledWith(expect.objectContaining({ content: { text: cjkBody } }));
+
+      // Also strips single leading UTF-8 BOM from piped --stdin
+      await runStdin(sendArgs, `\uFEFF${cjkBody}`, { send: sendSpy });
+      expect(sendSpy).toHaveBeenLastCalledWith(expect.objectContaining({ content: { text: cjkBody } }));
+
+      // --ask JSON with UTF-8 BOM via --file parses cleanly
+      const askFile = join(dir, "ask.json");
+      const cjkSummary = "选择方案"; // cjk-fixture
+      const cjkQuestion = "下一步?"; // cjk-fixture
+      const cjkOptA = "发布"; // cjk-fixture
+      const cjkOptB = "稍后"; // cjk-fixture
+      const askJson = JSON.stringify({
+        summary: cjkSummary,
+        questions: [{
+          question: cjkQuestion,
+          options: [{ label: cjkOptA, recommended: true }, { label: cjkOptB }],
+        }],
+      });
+      fs.writeFileSync(askFile, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(askJson, "utf8")]));
+      const askEnv = await runCli(
+        ["message", "send", "--target", "/s#0042/general", "--ask", "--file", askFile],
+        { send: sendSpy },
+      );
+      expect(askEnv.error).toBeUndefined();
+      expect(sendSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+        question: expect.objectContaining({ summary: cjkSummary }),
+      }));
+
+      // Invalid UTF-8 bytes in --ask --file fail closed
+      const badUtf8File = join(dir, "bad.json");
+      fs.writeFileSync(badUtf8File, Buffer.from([0xff, 0xfe, 0x7b, 0x7d]));
+      const badUtf8Env = await runCli(
+        ["message", "send", "--target", "/s#0042/general", "--ask", "--file", badUtf8File],
+        { send: sendSpy },
+      );
+      expect(badUtf8Env.error).toContain("valid UTF-8");
+
+      // --external-ref with --file
+      await runCli(
+        ["message", "send", "--external-ref", "ext_gm_1", "--file", bomFile],
+        { externalSend: externalSendSpy },
+      );
+      expect(externalSendSpy).toHaveBeenCalledWith(expect.objectContaining({
+        externalRef: "ext_gm_1",
+        text: cjkBody.trim(),
+      }));
+
+      // Rejects --stdin + --file together
+      const conflict = await runStdin(
+        ["message", "send", "--target", "/s#0042/general", "--stdin", "--file", bomFile],
+        "hi",
+        { send: sendSpy },
+      );
+      expect(conflict.error).toContain("mutually exclusive");
+
+      // Rejects non-regular file (directory) cleanly before reading
+      const dirErr = await runCli(
+        ["message", "send", "--target", "/s#0042/general", "--file", dir],
+        { send: sendSpy },
+      );
+      expect(dirErr.error).toContain("regular file");
+
+      // Rejects whitespace-only --file path and empty --file on --external-ref / --ask
+      const blankFileErr = await runCli(
+        ["message", "send", "--target", "/s#0042/general", "--file", "   "],
+        { send: sendSpy },
+      );
+      expect(blankFileErr.error).toContain("must be a non-empty file path");
+
+      const emptyFile = join(dir, "empty.txt");
+      fs.writeFileSync(emptyFile, "   \r\n", "utf8");
+      const emptyMailExt = await runCli(
+        ["message", "send", "--external-ref", "ext_gm_1", "--file", emptyFile],
+        { externalSend: externalSendSpy },
+      );
+      expect(emptyMailExt.error).toContain("--file must contain non-empty email reply text");
+      const emptyImExt = await runCli(
+        ["message", "send", "--external-ref", "ext_tg_1", "--file", emptyFile],
+        { externalSend: externalSendSpy },
+      );
+      expect(emptyImExt.error).toContain("--file must contain text unless --attachment <id> is present");
+      const emptyAsk = await runCli(
+        ["message", "send", "--target", "/s#0042/general", "--ask", "--file", emptyFile],
+        { send: sendSpy },
+      );
+      expect(emptyAsk.error).toContain("--file must contain a JSON decision card payload");
+    });
   });
 
   it.each(["", "   "])("rejects empty or whitespace --attachment %j before calling send or externalSend", async (badId) => {
@@ -2483,18 +2593,19 @@ describe("message send — required bounded stdin body contract", () => {
     expect(externalSendSpy).not.toHaveBeenCalled();
   });
 
-  it("documents required bounded stdin and removes file/text body inputs from send help", async () => {
+  it("documents bounded --stdin/--file and Windows PowerShell UTF-8 guidance while omitting --text", async () => {
     const { out: help } = await runHelp(["message", "send", "-h"]);
     expect(help).toContain("--stdin");
+    expect(help).toContain("--file <path>");
+    expect(help).toContain("$OutputEncoding = [System.Text.UTF8Encoding]::new($false)");
     expect(help).toContain("max 1 KiB");
-    expect(help).not.toContain("--file");
     expect(help).not.toContain("--text");
   });
 
-  it.each(["--file", "--text"])("removes %s from the public parser", async (removedOption) => {
+  it("keeps --text removed from the public parser", async () => {
     const sendSpy = vi.fn();
-    expect((await runStdin([...sendArgs, removedOption, "legacy"], "hi", { send: sendSpy })).error)
-      .toContain(`unknown option '${removedOption}'`);
+    expect((await runStdin([...sendArgs, "--text", "legacy"], "hi", { send: sendSpy })).error)
+      .toContain("unknown option '--text'");
     expect(sendSpy).not.toHaveBeenCalled();
   });
 });
