@@ -64,6 +64,33 @@ internal fun mobilePushCanEvaluateForegroundPresentation(
 internal fun validMobilePushTargetKind(value: String): Boolean =
     value == "dm" || value == "server"
 
+internal fun validMobilePushDeepLinkPath(value: String): Boolean {
+    if (value.isEmpty() || value.length > 300 || value.contains("..") || value.contains("//")) {
+        return false
+    }
+    if (value.any { it.isWhitespace() || it.isISOControl() }) return false
+    val qIdx = value.indexOf('?')
+    val path = if (qIdx >= 0) value.substring(0, qIdx) else value
+    if (qIdx >= 0) {
+        val query = value.substring(qIdx + 1)
+        if (!query.startsWith("seq=")) return false
+        if (parseMobilePushPositiveSeq(query.removePrefix("seq=")) == null) return false
+    }
+    if (path == "/c/me/bots") return true
+    if (path.startsWith("/c/me/")) {
+        return validMobilePushTargetId(path.removePrefix("/c/me/"))
+    }
+    if (path.startsWith("/c/channels/")) {
+        val rest = path.removePrefix("/c/channels/")
+        val slash = rest.indexOf('/')
+        if (slash <= 0 || slash != rest.lastIndexOf('/')) return false
+        val serverId = rest.substring(0, slash)
+        val channelId = rest.substring(slash + 1)
+        return validMobilePushTargetId(serverId) && validMobilePushTargetId(channelId)
+    }
+    return false
+}
+
 internal fun mobilePushPendingQueueDecode(
     raw: String?,
     nowMs: Long,
@@ -74,12 +101,13 @@ internal fun mobilePushPendingQueueDecode(
     for (line in raw.lineSequence()) {
         if (line.isEmpty()) continue
         val parts = line.split('|')
-        if (parts.size != 7 && parts.size != 8) {
+        if (parts.size !in 7..9) {
             pruned = true
             continue
         }
         val savedAtMs = parseMobilePushPositiveSeq(parts[6])
-        val targetKind = if (parts.size == 8) parts[7].ifEmpty { null } else null
+        val targetKind = if (parts.size >= 8) parts[7].ifEmpty { null } else null
+        val deepLinkPath = if (parts.size == 9) parts[8].ifEmpty { null } else null
         val route = MobilePushRoute.create(
             parts[0],
             parts[1],
@@ -88,6 +116,7 @@ internal fun mobilePushPendingQueueDecode(
             parts[4].ifEmpty { null },
             parts[5].ifEmpty { null },
             targetKind,
+            deepLinkPath,
         )
         if (route == null || savedAtMs == null || !mobilePushActivationIsFresh(savedAtMs, nowMs)) {
             pruned = true
@@ -105,7 +134,7 @@ internal fun mobilePushPendingQueueEncode(
     entries.takeLast(MOBILE_PUSH_MAX_PENDING_ACTIVATIONS)
         .joinToString("\n") { entry ->
             val route = entry.route
-            listOf(
+            val fields = mutableListOf(
                 route.notificationId,
                 route.messageId,
                 route.targetId,
@@ -114,7 +143,11 @@ internal fun mobilePushPendingQueueEncode(
                 route.seq?.toString().orEmpty(),
                 entry.savedAtMs.toString(),
                 route.targetKind.orEmpty(),
-            ).joinToString("|")
+            )
+            if (route.deepLinkPath != null) {
+                fields += route.deepLinkPath
+            }
+            fields.joinToString("|")
         }
 
 internal fun mobilePushPendingQueueEnqueue(
@@ -245,6 +278,7 @@ data class MobilePushRoute(
     val serverId: String? = null,
     val seq: Long? = null,
     val targetKind: String? = null,
+    val deepLinkPath: String? = null,
 ) {
     companion object {
         fun create(
@@ -255,6 +289,7 @@ data class MobilePushRoute(
             serverId: String? = null,
             seqRaw: String? = null,
             targetKind: String? = null,
+            deepLinkPath: String? = null,
         ): MobilePushRoute? {
             if (notificationId == null || messageId == null || targetId == null) return null
             val canonicalNotificationId = try {
@@ -268,6 +303,7 @@ data class MobilePushRoute(
             if (serverId != null && !validMobilePushTargetId(serverId)) return null
             if (targetKind != null && !validMobilePushTargetKind(targetKind)) return null
             if (targetKind == "dm" && serverId != null) return null
+            if (deepLinkPath != null && !validMobilePushDeepLinkPath(deepLinkPath)) return null
             val parsedSeq = if (seqRaw != null) parseMobilePushPositiveSeq(seqRaw) ?: return null else null
             return MobilePushRoute(
                 canonicalNotificationId,
@@ -277,6 +313,7 @@ data class MobilePushRoute(
                 serverId,
                 parsedSeq,
                 targetKind,
+                deepLinkPath,
             )
         }
 
@@ -288,6 +325,7 @@ data class MobilePushRoute(
             values["serverId"],
             values["seq"],
             values["targetKind"],
+            values["deepLinkPath"],
         )
     }
 }

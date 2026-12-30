@@ -2,6 +2,7 @@ package ai.alook.plugin.mobilepush
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -587,5 +588,55 @@ class MobilePushRouteTest {
         assertNull(mobilePushAndroidHapticConstant("", 30))
         assertNull(mobilePushAndroidHapticConstant("heavy", 30))
         assertNull(mobilePushAndroidHapticConstant("LIGHT", 30))
+    }
+
+    @Test
+    fun routeDeepLinkPathValidatesFailClosedAndRoundTripsNinePartPendingQueue() {
+        val t0 = 1_700_000_000_000L
+        val valid = MobilePushRoute.create(
+            "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+            "live_status",
+            "live_status",
+            "viewer_a",
+            deepLinkPath = "/c/channels/srv_1/ch_1?seq=12",
+        )
+        assertNotNull(valid)
+        assertEquals("/c/channels/srv_1/ch_1?seq=12", valid!!.deepLinkPath)
+
+        val botsRoute = MobilePushRoute.create(
+            "5f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+            "live_status",
+            "live_status",
+            "viewer_a",
+            deepLinkPath = "/c/me/bots",
+        )
+        assertNotNull(botsRoute)
+
+        val encoded = mobilePushPendingQueueEncode(
+            listOf(PendingMobilePushActivation(valid, t0)),
+        )
+        val decoded = mobilePushPendingQueueDecode(encoded, t0 + 1_000L)
+        assertFalse(decoded.pruned)
+        assertEquals(valid, decoded.live.single().route)
+
+        for (bad in listOf(
+            "//evil.example/c/me/bots",
+            "https://evil.example/c/me/bots",
+            "/c/me/../admin",
+            "/c/me/bots?foo=1",
+            "/c/me/bots?seq=0",
+            "/c/me/bots bad",
+            "/settings/account",
+        )) {
+            assertNull(
+                "Expected rejection for $bad",
+                MobilePushRoute.create(
+                    "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+                    "live_status",
+                    "live_status",
+                    deepLinkPath = bad,
+                ),
+            )
+        }
     }
 }

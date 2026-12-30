@@ -1,7 +1,8 @@
 use crate::{
     AckActivationRequest, AcknowledgeRequest, Activation, ClearViewerRequest,
     DismissConversationRequest, DismissRequest, Error, ListenRequest, PermissionResponse,
-    RegistrationSnapshot, SetBadgeRequest, TriggerHapticRequest, UnlistenRequest,
+    RegistrationSnapshot, SetBadgeRequest, SetDirectReplyTokenRequest, SyncLiveStatusRequest,
+    TriggerHapticRequest, UnlistenRequest,
 };
 use serde::de::DeserializeOwned;
 use tauri::{
@@ -147,6 +148,49 @@ impl<R: Runtime> MobilePush<R> {
     pub async fn trigger_haptic(&self, style: String) -> Result<(), Error> {
         self.0
             .run_mobile_plugin_async("triggerHaptic", TriggerHapticRequest { style })
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn set_direct_reply_token(
+        &self,
+        token: Option<String>,
+        owner_user_id: Option<String>,
+        api_base_url: Option<String>,
+    ) -> Result<(), Error> {
+        self.0
+            .run_mobile_plugin_async(
+                "setDirectReplyToken",
+                SetDirectReplyTokenRequest {
+                    token,
+                    owner_user_id,
+                    api_base_url,
+                },
+            )
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn sync_live_status(
+        &self,
+        viewer_user_id: String,
+        snapshot_json: String,
+    ) -> Result<(), Error> {
+        self.0
+            .run_mobile_plugin_async(
+                "syncLiveStatus",
+                SyncLiveStatusRequest {
+                    viewer_user_id,
+                    snapshot_json,
+                },
+            )
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn open_live_status_settings(&self) -> Result<(), Error> {
+        self.0
+            .run_mobile_plugin_async("openLiveStatusSettings", ())
             .await
             .map_err(Into::into)
     }

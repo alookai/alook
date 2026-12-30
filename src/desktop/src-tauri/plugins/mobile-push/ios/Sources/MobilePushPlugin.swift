@@ -1210,6 +1210,18 @@ final class MobilePushPlugin: Plugin {
     }
   }
 
+  @objc public func setDirectReplyToken(_ invoke: Invoke) {
+    invoke.resolve()
+  }
+
+  @objc public func syncLiveStatus(_ invoke: Invoke) {
+    invoke.resolve()
+  }
+
+  @objc public func openLiveStatusSettings(_ invoke: Invoke) {
+    invoke.resolve()
+  }
+
   private func upgradeBadgeAuthorizationIfNeeded(
     center: UNUserNotificationCenter,
     completion: @escaping () -> Void

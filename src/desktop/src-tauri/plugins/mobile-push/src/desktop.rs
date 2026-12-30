@@ -71,4 +71,25 @@ impl<R: Runtime> MobilePush<R> {
     pub async fn trigger_haptic(&self, _style: String) -> Result<(), Error> {
         Err(Error::unavailable("Mobile push is unavailable"))
     }
+
+    pub async fn set_direct_reply_token(
+        &self,
+        _token: Option<String>,
+        _owner_user_id: Option<String>,
+        _api_base_url: Option<String>,
+    ) -> Result<(), Error> {
+        Err(Error::unavailable("Mobile push is unavailable"))
+    }
+
+    pub async fn sync_live_status(
+        &self,
+        _viewer_user_id: String,
+        _snapshot_json: String,
+    ) -> Result<(), Error> {
+        Err(Error::unavailable("Mobile push is unavailable"))
+    }
+
+    pub async fn open_live_status_settings(&self) -> Result<(), Error> {
+        Err(Error::unavailable("Mobile push is unavailable"))
+    }
 }
