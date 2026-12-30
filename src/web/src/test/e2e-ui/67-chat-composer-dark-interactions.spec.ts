@@ -114,7 +114,7 @@ test.describe("Slice 1: chat, thread, composer popups, and dark floating surface
     await openerRow.locator("p").first().hover()
     await openerRow.getByRole("button", { name: "More actions" }).click()
     await page.getByRole("menuitem", { name: "Pin Message", exact: true }).click()
-    const pinnedSheet = page.getByRole("dialog", { name: "Pinned Messages" })
+    const pinnedSheet = page.getByRole("dialog", { name: "Pinned messages" })
     await expect(pinnedSheet).toBeVisible({ timeout: 10_000 })
     await expect(pinnedSheet).toContainText("Thread opener anchor for sweep")
     await pinnedSheet.getByRole("button", { name: "Close", exact: true }).click()

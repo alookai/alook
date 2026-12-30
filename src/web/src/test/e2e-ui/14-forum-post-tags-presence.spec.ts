@@ -48,8 +48,8 @@ test.describe("forum post tags + participant avatars", () => {
     await tagBtn.click()
     await expect(page.getByTestId(tid.forumTagDialog)).toBeVisible({ timeout: 10_000 })
     for (const t of ["alpha", "beta"]) {
-      await page.getByPlaceholder("Add a tag…").fill(t)
-      await page.getByPlaceholder("Add a tag…").press("Enter")
+      await page.getByPlaceholder("Add a tag").fill(t)
+      await page.getByPlaceholder("Add a tag").press("Enter")
     }
     await page.keyboard.press("Escape")
     await expect(page.getByTestId(tid.forumTagDialog)).toHaveCount(0)

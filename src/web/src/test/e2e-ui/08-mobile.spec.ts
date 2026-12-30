@@ -210,7 +210,7 @@ test.describe("mobile layout", () => {
     await expect(page.getByRole("button", { name: /1 pinned/i })).toBeVisible()
     await page.getByRole("button", { name: "More channel options", exact: true }).click()
     await page.getByRole("menuitemcheckbox", { name: "Pinned messages", exact: true }).click()
-    const publishedPins = page.getByRole("dialog", { name: "Pinned Messages", exact: true })
+    const publishedPins = page.getByRole("dialog", { name: "Pinned messages", exact: true })
     await expect(publishedPins.getByText("mobile seq command target")).toBeVisible()
     await expect(publishedPins.getByRole("button", { name: "Jump", exact: true })).toBeVisible()
     await expect(page.getByTestId(tid.businessSchemaUpdate)).toHaveCount(0)

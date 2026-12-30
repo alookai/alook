@@ -232,7 +232,7 @@ test.describe("mention scope", () => {
       await page.waitForURL(new RegExp(privateForumId), { timeout: 20_000, waitUntil: "commit" })
 
       // Open the create-post form.
-      await page.getByRole("button", { name: "New Post" }).click()
+      await page.getByRole("button", { name: "New post" }).click()
       // Body is the shared community <Composer> — a ProseMirror contenteditable,
       // NOT a plain <textarea>. Locate via the composer's testid, since Tiptap
       // exposes its placeholder as `data-placeholder` (a ProseMirror decoration)
