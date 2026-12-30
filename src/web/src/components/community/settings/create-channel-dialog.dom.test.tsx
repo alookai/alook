@@ -261,4 +261,22 @@ describe("CreateChannelDialog bot permissions", () => {
       defaultNotificationLevel: null,
     })
   })
+
+  it("lets the user switch channel type to Forum before creating", async () => {
+    const user = setupUser()
+    const onCreate = vi.fn()
+    render(
+      <CreateChannelDialog
+        category="General"
+        onClose={vi.fn()}
+        onCreate={onCreate}
+      />,
+    )
+
+    await user.click(screen.getByRole("radio", { name: /Forum/i }))
+    await user.type(screen.getByLabelText("Channel name"), "ideas")
+    await user.click(screen.getByTestId(tid.createChannelSubmit))
+
+    expect(onCreate).toHaveBeenCalledWith({ name: "ideas", type: "forum" })
+  })
 })

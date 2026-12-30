@@ -10,18 +10,22 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react"
-import {
-  community_settings_server_theme_default,
-} from "#paraglide/messages/community_settings_server_theme_default"
-import {
-  community_settings_server_theme_group_label,
-} from "#paraglide/messages/community_settings_server_theme_group_label"
-import {
-  community_settings_server_theme_partner,
-} from "#paraglide/messages/community_settings_server_theme_partner"
-import {
-  community_settings_server_theme_seasonal,
-} from "#paraglide/messages/community_settings_server_theme_seasonal"
+import { community_settings_server_theme_custom_desc_suffix } from "#paraglide/messages/community_settings_server_theme_custom_desc_suffix"
+import { community_settings_server_theme_default } from "#paraglide/messages/community_settings_server_theme_default"
+import { community_settings_server_theme_group_label } from "#paraglide/messages/community_settings_server_theme_group_label"
+import { community_settings_server_theme_partner } from "#paraglide/messages/community_settings_server_theme_partner"
+import { community_settings_server_theme_preview_design } from "#paraglide/messages/community_settings_server_theme_preview_design"
+import { community_settings_server_theme_preview_general } from "#paraglide/messages/community_settings_server_theme_preview_general"
+import { community_settings_server_theme_preview_join } from "#paraglide/messages/community_settings_server_theme_preview_join"
+import { community_settings_server_theme_preview_live } from "#paraglide/messages/community_settings_server_theme_preview_live"
+import { community_settings_server_theme_preview_releases } from "#paraglide/messages/community_settings_server_theme_preview_releases"
+import { community_settings_server_theme_seasonal } from "#paraglide/messages/community_settings_server_theme_seasonal"
+import { community_settings_server_theme_show_custom } from "#paraglide/messages/community_settings_server_theme_show_custom"
+import { community_settings_server_theme_split_preview_aria } from "#paraglide/messages/community_settings_server_theme_split_preview_aria"
+import { community_settings_server_theme_use_full_dark } from "#paraglide/messages/community_settings_server_theme_use_full_dark"
+import { community_settings_server_theme_use_prefix } from "#paraglide/messages/community_settings_server_theme_use_prefix"
+import { community_settings_theme_mode_dark } from "#paraglide/messages/community_settings_theme_mode_dark"
+import { community_settings_theme_mode_light } from "#paraglide/messages/community_settings_theme_mode_light"
 import {
   canListPartnerThemePackInCatalog,
 } from "@alook/shared/partner-theme-pack"
@@ -172,13 +176,19 @@ function SplitPreviewPaneContent({
           data-active="true"
           className={styles.previewChannelActive}
         >
-          <span className={styles.previewChannelLabel}># general</span>
+          <span className={styles.previewChannelLabel}>
+            {community_settings_server_theme_preview_general()}
+          </span>
         </span>
         <span className={styles.previewChannelMuted}>
-          <span className={styles.previewChannelLabel}># design</span>
+          <span className={styles.previewChannelLabel}>
+            {community_settings_server_theme_preview_design()}
+          </span>
         </span>
         <span className={styles.previewChannelMuted}>
-          <span className={styles.previewChannelLabel}># releases</span>
+          <span className={styles.previewChannelLabel}>
+            {community_settings_server_theme_preview_releases()}
+          </span>
         </span>
       </div>
       <div className={styles.previewMain} aria-hidden="true">
@@ -186,11 +196,15 @@ function SplitPreviewPaneContent({
           <span className="truncate text-xs font-semibold leading-snug text-foreground">
             {serverName || "Server"}
           </span>
-          <span className="text-xs leading-tight text-muted-foreground">Live preview</span>
+          <span className="text-xs leading-tight text-muted-foreground">
+            {community_settings_server_theme_preview_live()}
+          </span>
         </div>
         <div className="flex items-center justify-between gap-2">
           <span className={styles.previewLink}>#general</span>
-          <span className={styles.previewCta}>Join</span>
+          <span className={styles.previewCta}>
+            {community_settings_server_theme_preview_join()}
+          </span>
         </div>
       </div>
     </>
@@ -303,13 +317,17 @@ function ServerThemeSplitPreview({
         <SplitPreviewPaneContent serverName={serverName} isBuiltinPack={isThemePackId(packId)} />
       </div>
 
-      <span className={cn(styles.previewCornerTag, "left-2")}>Light</span>
-      <span className={cn(styles.previewCornerTag, "right-2")}>Dark</span>
+      <span className={cn(styles.previewCornerTag, "left-2")}>
+        {community_settings_theme_mode_light()}
+      </span>
+      <span className={cn(styles.previewCornerTag, "right-2")}>
+        {community_settings_theme_mode_dark()}
+      </span>
 
       <button
         type="button"
         role="slider"
-        aria-label="Light and dark split preview"
+        aria-label={community_settings_server_theme_split_preview_aria()}
         aria-valuemin={10}
         aria-valuemax={90}
         aria-valuenow={split}
@@ -651,15 +669,16 @@ export function ServerSettingsPersonalAppearance({
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0 space-y-1">
           <div className="text-sm font-medium text-foreground">
-            Show this server&apos;s custom theme
+            {community_settings_server_theme_show_custom()}
           </div>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Use <span className="font-medium text-foreground">{serverName}</span>&apos;s custom theme on this device, or
-            turn off to keep your personal theme.
+            <span>{community_settings_server_theme_use_prefix()}</span>
+            <span className="font-medium text-foreground">{serverName}</span>
+            <span>{community_settings_server_theme_custom_desc_suffix()}</span>
           </p>
         </div>
         <Switch
-          aria-label="Show this server's custom theme"
+          aria-label={community_settings_server_theme_show_custom()}
           checked={!optedOut}
           onCheckedChange={(checked) => setServerThemeOptOut(serverId, !checked)}
           className="mt-0.5 shrink-0"
@@ -670,7 +689,7 @@ export function ServerSettingsPersonalAppearance({
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0 space-y-1">
             <div className="text-sm font-medium text-foreground">
-              Use {serverPackLabel}&apos;s full dark theme
+              {community_settings_server_theme_use_full_dark({ themeName: serverPackLabel })}
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
               {darkOptedIn ? (
@@ -689,7 +708,7 @@ export function ServerSettingsPersonalAppearance({
           </div>
           <Switch
             data-testid={tid.serverThemeDarkOptIn}
-            aria-label={`Use ${serverPackLabel}'s full dark theme`}
+            aria-label={community_settings_server_theme_use_full_dark({ themeName: serverPackLabel })}
             checked={darkOptedIn}
             onCheckedChange={(checked) =>
               setServerThemeModeOverride(serverId, checked ? "dark" : "inherit")

@@ -1,5 +1,37 @@
 "use client"
-import * as m from "#paraglide/messages"
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { common_action_clear } from "#paraglide/messages/common_action_clear"
+import { common_notifications_aria } from "#paraglide/messages/common_notifications_aria"
+import { community_bots_avatar_change_photo } from "#paraglide/messages/community_bots_avatar_change_photo"
+import { community_settings_advanced_sections_aria } from "#paraglide/messages/community_settings_advanced_sections_aria"
+import { community_settings_build_version } from "#paraglide/messages/community_settings_build_version"
+import { community_settings_computer_use_tab } from "#paraglide/messages/community_settings_computer_use_tab"
+import { community_settings_profile_about_label } from "#paraglide/messages/community_settings_profile_about_label"
+import { community_settings_profile_about_placeholder } from "#paraglide/messages/community_settings_profile_about_placeholder"
+import { community_settings_profile_delete_account_desc } from "#paraglide/messages/community_settings_profile_delete_account_desc"
+import { community_settings_profile_name_aria } from "#paraglide/messages/community_settings_profile_name_aria"
+import { community_settings_profile_name_placeholder } from "#paraglide/messages/community_settings_profile_name_placeholder"
+import { community_settings_profile_status_label } from "#paraglide/messages/community_settings_profile_status_label"
+import { community_settings_save_changes } from "#paraglide/messages/community_settings_save_changes"
+import { community_settings_saved_label } from "#paraglide/messages/community_settings_saved_label"
+import { community_settings_startup_tab } from "#paraglide/messages/community_settings_startup_tab"
+import { community_settings_storage_clear_images_aria } from "#paraglide/messages/community_settings_storage_clear_images_aria"
+import { community_settings_storage_clear_temp_aria } from "#paraglide/messages/community_settings_storage_clear_temp_aria"
+import { community_settings_storage_clear_temp_desc } from "#paraglide/messages/community_settings_storage_clear_temp_desc"
+import { community_settings_storage_clear_temp_title } from "#paraglide/messages/community_settings_storage_clear_temp_title"
+import { community_settings_storage_clear_theme_assets } from "#paraglide/messages/community_settings_storage_clear_theme_assets"
+import { community_settings_storage_label } from "#paraglide/messages/community_settings_storage_label"
+import { community_settings_storage_saved_images_desc } from "#paraglide/messages/community_settings_storage_saved_images_desc"
+import { community_settings_storage_saved_images_label } from "#paraglide/messages/community_settings_storage_saved_images_label"
+import { community_settings_storage_temp_files_desc } from "#paraglide/messages/community_settings_storage_temp_files_desc"
+import { community_settings_storage_temp_files_label } from "#paraglide/messages/community_settings_storage_temp_files_label"
+import { community_settings_storage_theme_assets_desc } from "#paraglide/messages/community_settings_storage_theme_assets_desc"
+import { community_settings_storage_theme_assets_label } from "#paraglide/messages/community_settings_storage_theme_assets_label"
+import { community_settings_user_label } from "#paraglide/messages/community_settings_user_label"
+import { community_settings_web_version } from "#paraglide/messages/community_settings_web_version"
+import { community_social_profile_set_status } from "#paraglide/messages/community_social_profile_set_status"
+import { home_feature_automation_tab } from "#paraglide/messages/home_feature_automation_tab"
+import { legal_privacy_delete_step_delete_account } from "#paraglide/messages/legal_privacy_delete_step_delete_account"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { WEB_BUILD_ID } from "@/lib/web-build"
 import type { CommunityProfile } from "@/lib/community/models/people"
@@ -115,8 +147,10 @@ function AdvancedVersionFooter({ webVersion = process.env.NEXT_PUBLIC_APP_VERSIO
       data-testid={tid.settingsWebVersion}
       className="mt-auto pt-8 font-mono text-xs tabular-nums text-muted-foreground"
     >
-      Web v{webVersion}
-      <span className="block break-all select-text" data-web-build-id={WEB_BUILD_ID}>Build {WEB_BUILD_ID}</span>
+      {community_settings_web_version({ version: webVersion })}
+      <span className="block break-all select-text" data-web-build-id={WEB_BUILD_ID}>
+        {community_settings_build_version({ buildId: WEB_BUILD_ID })}
+      </span>
     </footer>
   )
 }
@@ -129,22 +163,24 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
       <ConfirmDialog
         open={storage.confirmTemporaryClearOpen}
         onOpenChange={(open) => { if (!open) storage.setConfirmTemporaryClearOpen(false) }}
-        title="Clear temporary files?"
-        description="Deletes saved copies on this device to free space or fix loading glitches. Your messages stay safe and reload automatically."
+        title={community_settings_storage_clear_temp_title()}
+        description={community_settings_storage_clear_temp_desc()}
         confirmLabel="Clear temporary files"
         loadingLabel="Clearing…"
         loading={storage.clearingTemporaryFiles}
         onConfirm={storage.clearTemporaryFiles}
       />
       <div className="flex min-h-full w-full flex-col">
-        <section aria-label="Storage" className="space-y-3">
+        <section aria-label={community_settings_storage_label()} className="space-y-3">
           {storage.clearError ? <Alert variant="error" compact>{storage.clearError}</Alert> : null}
           <div className="flex flex-col gap-5">
             <div className="flex items-center justify-between gap-4">
               <div className="min-w-0 space-y-0.5">
-                <span className="block text-sm font-medium text-foreground">Temporary files</span>
+                <span className="block text-sm font-medium text-foreground">
+                  {community_settings_storage_temp_files_label()}
+                </span>
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  {m.community_settings_storage_temp_files_desc()}
+                  {community_settings_storage_temp_files_desc()}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-3">
@@ -157,20 +193,22 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
                 <Button
                   variant="outline"
                   size="sm"
-                  aria-label="Clear temporary files"
+                  aria-label={community_settings_storage_clear_temp_aria()}
                   disabled={storage.clearingTemporaryFiles}
                   loading={storage.clearingTemporaryFiles}
                   onClick={() => storage.setConfirmTemporaryClearOpen(true)}
                 >
-                  <span>Clear</span>
+                  <span>{common_action_clear()}</span>
                 </Button>
               </div>
             </div>
             <div className="flex items-center justify-between gap-4">
               <div className="min-w-0 space-y-0.5">
-                <span className="block text-sm font-medium text-foreground">Saved images</span>
+                <span className="block text-sm font-medium text-foreground">
+                  {community_settings_storage_saved_images_label()}
+                </span>
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  {m.community_settings_storage_saved_images_desc()}
+                  {community_settings_storage_saved_images_desc()}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-3">
@@ -184,22 +222,22 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
                   variant="outline"
                   size="sm"
                   data-testid={tid.settingsMediaCacheClear}
-                  aria-label="Clear saved images"
+                  aria-label={community_settings_storage_clear_images_aria()}
                   disabled={storage.clearingMediaCache}
                   loading={storage.clearingMediaCache}
                   onClick={() => { void storage.clearMediaCache() }}
                 >
-                  <span>Clear</span>
+                  <span>{common_action_clear()}</span>
                 </Button>
               </div>
             </div>
             <div className="flex items-center justify-between gap-4">
               <div className="min-w-0 space-y-0.5">
                 <span className="block text-sm font-medium text-foreground">
-                  {m.community_settings_storage_theme_assets_label()}
+                  {community_settings_storage_theme_assets_label()}
                 </span>
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  {m.community_settings_storage_theme_assets_desc()}
+                  {community_settings_storage_theme_assets_desc()}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-3">
@@ -213,12 +251,12 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
                   variant="outline"
                   size="sm"
                   data-testid={tid.settingsThemeAssetsCacheClear}
-                  aria-label={m.community_settings_storage_clear_theme_assets()}
+                  aria-label={community_settings_storage_clear_theme_assets()}
                   disabled={storage.clearingThemeAssets}
                   loading={storage.clearingThemeAssets}
                   onClick={() => { void storage.clearThemeAssets() }}
                 >
-                  <span>{m.common_action_clear()}</span>
+                  <span>{common_action_clear()}</span>
                 </Button>
               </div>
             </div>
@@ -376,7 +414,7 @@ export function UserSettings({
         titleId={titleId}
         value={activeTab}
         onValueChange={setTab}
-        label="User Settings"
+        label={community_settings_user_label()}
         title={activeTab === "billing" ? "Subscription & billing" : deletionOpen ? "Delete account" : activeTab === "appearance" ? "Appearance" : activeTab === "advanced" ? "Advanced" : activeTab === "privacy" ? "Privacy Policy" : activeTab === "terms" ? "Terms of Service" : "My Profile"}
         tabs={tabs}
         onClose={onDirtyChange ? onClose : () => standaloneCloseGuard.requestClose()}
@@ -404,68 +442,83 @@ export function UserSettings({
                 <span className="block size-24 overflow-hidden rounded-full ring-1 ring-border/50">
                   <Avatar label={avatar} seed={userId ?? undefined} size={96} />
                 </span>
-                <SettingsPhotoPickerButton label="Change photo" onSelectFile={onUploadAvatar} />
+                <SettingsPhotoPickerButton
+                  label={community_bots_avatar_change_photo()}
+                  onSelectFile={onUploadAvatar}
+                />
               </div>
               {/* Display name — inline title input, borderless (name-as-heading,
                   like the agent name on the bot page). */}
               <Input variant="frameless"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Your name"
-                aria-label="Display name"
+                placeholder={community_settings_profile_name_placeholder()}
+                aria-label={community_settings_profile_name_aria()}
                 className="min-h-11 w-full rounded-sm border-0 bg-transparent px-0 py-1 text-xl font-medium leading-[1.2] tracking-tight shadow-none outline-none placeholder:font-normal placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-4 focus-visible:ring-offset-background sm:text-2xl"
               />
               {/* About — borderless auto-resizing textarea. */}
               <div className="space-y-2">
-                <div className="text-xs text-muted-foreground">About</div>
+                <div className="text-xs text-muted-foreground">
+                  {community_settings_profile_about_label()}
+                </div>
                 <AutoResizeTextarea
                   value={value}
                   onChange={(e) => setValue(e.target.value)}
-                  placeholder="Add a bit about yourself…"
+                  placeholder={community_settings_profile_about_placeholder()}
                   className="min-h-11 w-full rounded-sm border-0 bg-transparent px-0 py-1 text-sm leading-6 text-foreground shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-4 focus-visible:ring-offset-background"
                 />
               </div>
               {/* Status — quiet label + a soft chip (more formed than a bare
                   borderless button, still in the frameless language). */}
               <div className="space-y-2">
-                <div className="text-xs text-muted-foreground">Status</div>
+                <div className="text-xs text-muted-foreground">
+                  {community_settings_profile_status_label()}
+                </div>
                 <StatusEditor emoji={status.emoji} text={status.text} onChange={(emoji, text) => setStatus({ emoji, text })}>
                   <Button variant="ghost" size="sm" className="inline-flex min-h-8 items-center gap-2 rounded-full border border-border/50 px-3 text-sm transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
                     {hasStatus(status.emoji, status.text) ? (
                       <span>{status.emoji} {status.text}</span>
                     ) : (
-                      <span className="text-muted-foreground">Set a status</span>
+                      <span className="text-muted-foreground">
+                        {community_social_profile_set_status()}
+                      </span>
                     )}
                   </Button>
                 </StatusEditor>
               </div>
               <div className="flex items-center justify-end gap-2">
-                <Button variant="ghost" onClick={handleCancel} disabled={!dirty}>Cancel</Button>
+                <Button variant="ghost" onClick={handleCancel} disabled={!dirty}>
+                  {common_action_cancel()}
+                </Button>
                 <Button onClick={handleSave} loading={save.isPending} loadingText="Saving…" disabled={!dirty}>
                   {saved && !dirty ? (
                     <span className="inline-flex items-center gap-1.5">
                       <Check className="size-4" aria-hidden="true" />
-                      <span>Saved</span>
+                      <span>{community_settings_saved_label()}</span>
                     </span>
                   ) : (
-                    <span>Save changes</span>
+                    <span>{community_settings_save_changes()}</span>
                   )}
                 </Button>
               </div>
               {/* Danger zone: kept apart from the profile's primary actions via generous whitespace. */}
               <div data-slot="settings-danger-zone" className="flex items-center justify-between gap-4 pt-4">
                 <div className="min-w-0 space-y-1">
-                  <div className="text-sm font-medium">Delete account</div>
-                  <p className="text-xs text-muted-foreground">Permanently remove your account and its data.</p>
+                  <div className="text-sm font-medium">
+                    {legal_privacy_delete_step_delete_account()}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {community_settings_profile_delete_account_desc()}
+                  </p>
                 </div>
                 <Button
                   variant="ghost"
                   className="shrink-0 px-3 text-destructive hover:text-destructive"
                   onClick={() => setDeletionOpen(true)}
-                  aria-label="Delete account"
+                  aria-label={legal_privacy_delete_step_delete_account()}
                   data-testid={tid.accountDeletionOpen}
                 >
-                  Delete account
+                  {legal_privacy_delete_step_delete_account()}
                 </Button>
               </div>
             </div>
@@ -490,29 +543,33 @@ export function UserSettings({
                 }}
                 className="flex w-full flex-1 flex-col gap-6"
               >
-                <TabsList scrollable aria-label="Advanced sections" scrollClassName="shrink-0">
+                <TabsList
+                  scrollable
+                  aria-label={community_settings_advanced_sections_aria()}
+                  scrollClassName="shrink-0"
+                >
                   <TabsTrigger value="storage">
                     <Database aria-hidden="true" className="size-4" />
-                    Storage
+                    <span>{community_settings_storage_label()}</span>
                   </TabsTrigger>
                   <TabsTrigger value="automation">
                     <KeyRound aria-hidden="true" className="size-4" />
-                    Automation
+                    <span>{home_feature_automation_tab()}</span>
                   </TabsTrigger>
                   <TabsTrigger value="notifications">
                     <Bell aria-hidden="true" className="size-4" />
-                    Notifications
+                    <span>{common_notifications_aria()}</span>
                   </TabsTrigger>
                   {desktopStartupEnabled ? (
                     <TabsTrigger value="startup">
                       <Power aria-hidden="true" className="size-4" />
-                      <span>{m.community_settings_startup_tab()}</span>
+                      <span>{community_settings_startup_tab()}</span>
                     </TabsTrigger>
                   ) : null}
                   {computerUseEnabled ? (
                     <TabsTrigger value="computer_use">
                       <Monitor aria-hidden="true" className="size-4" />
-                      Computer Use
+                      <span>{community_settings_computer_use_tab()}</span>
                     </TabsTrigger>
                   ) : null}
                 </TabsList>

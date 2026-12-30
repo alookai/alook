@@ -1,5 +1,14 @@
 "use client"
 
+import { common_action_back } from "#paraglide/messages/common_action_back"
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { community_settings_account_delete_code_aria } from "#paraglide/messages/community_settings_account_delete_code_aria"
+import { community_settings_account_delete_code_dest } from "#paraglide/messages/community_settings_account_delete_code_dest"
+import { community_settings_account_delete_code_sent_prefix } from "#paraglide/messages/community_settings_account_delete_code_sent_prefix"
+import { community_settings_account_delete_code_title } from "#paraglide/messages/community_settings_account_delete_code_title"
+import { community_settings_account_delete_desc } from "#paraglide/messages/community_settings_account_delete_desc"
+import { community_settings_account_delete_irreversible } from "#paraglide/messages/community_settings_account_delete_irreversible"
+import { community_settings_account_delete_title } from "#paraglide/messages/community_settings_account_delete_title"
 import { useAtom, useCreateAtom, useCreateStore } from "@tanstack/react-store";
 import { useEffect, useLayoutEffect, useRef } from "react"
 import { MailWarning, Trash2 } from "@/components/icons/lucide"
@@ -303,15 +312,17 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
               <Trash2 className="size-5" />
             </span>
             <h2 ref={titleRef} tabIndex={-1} className="text-xl font-medium tracking-tight outline-none">
-              Delete your account?
+              {community_settings_account_delete_title()}
             </h2>
             <p className="text-sm leading-6 text-muted-foreground">
-              Your profile, messages, bots, and account data will be permanently removed.
+              {community_settings_account_delete_desc()}
             </p>
-            <p className="text-sm font-medium">This can’t be undone.</p>
+            <p className="text-sm font-medium">{community_settings_account_delete_irreversible()}</p>
           </div>
           <div className="rounded-xl bg-muted/60 p-4">
-            <div className="text-xs text-muted-foreground">Deletion code will be sent to</div>
+            <div className="text-xs text-muted-foreground">
+              {community_settings_account_delete_code_dest()}
+            </div>
             <div className="mt-1 break-all text-sm font-medium">{email}</div>
           </div>
           {error ? (
@@ -321,7 +332,7 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
           ) : null}
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <Button variant="ghost" size="lg" onClick={onCancel} disabled={sending}>
-              Cancel
+              {common_action_cancel()}
             </Button>
             <Button
               size="lg"
@@ -344,10 +355,11 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
               <MailWarning className="size-5" />
             </span>
             <h2 ref={titleRef} tabIndex={-1} className="text-xl font-medium tracking-tight outline-none">
-              Enter deletion code
+              {community_settings_account_delete_code_title()}
             </h2>
             <p className="text-sm leading-6 text-muted-foreground">
-              We sent a 6-digit code to <span className="font-medium text-foreground">{email}</span>.
+              {community_settings_account_delete_code_sent_prefix()}
+              <span className="font-medium text-foreground">{email}</span>.
             </p>
           </div>
           <InputOTP
@@ -357,7 +369,7 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
             maxLength={6}
             autoFocus
             disabled={deleting}
-            aria-label="Deletion code"
+            aria-label={community_settings_account_delete_code_aria()}
             aria-invalid={!!error}
             containerClassName="justify-center sm:justify-start"
             data-testid={tid.accountDeletionOtp}
@@ -381,7 +393,7 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
                 onClick={() => { setError(""); setStep("notice") }}
                 disabled={deleting}
               >
-                Back
+                {common_action_back()}
               </Button>
               <Button
                 variant="ghost"

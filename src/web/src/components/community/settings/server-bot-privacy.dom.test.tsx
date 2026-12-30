@@ -637,4 +637,33 @@ describe("ServerBotPrivacyView & Hide My Bots Web security invariants", () => {
       expect(cleared?.statusText).toBe("")
     })
   })
+
+  it("renders loading skeletons and retry action when owned bots are loading or fail to load", () => {
+    const onRetryBots = vi.fn()
+    const view = render(
+      <ServerBotPrivacyView
+        hideMyBots={false}
+        allowWithoutOwner={false}
+        ownedBotCount={2}
+        bots={[]}
+        botsLoading
+        onToggle={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole("status", { name: "Loading bots" })).toBeInTheDocument()
+
+    view.rerender(
+      <ServerBotPrivacyView
+        hideMyBots={false}
+        allowWithoutOwner={false}
+        ownedBotCount={2}
+        bots={[]}
+        botsError
+        onRetryBots={onRetryBots}
+        onToggle={vi.fn()}
+      />,
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+    expect(onRetryBots).toHaveBeenCalledOnce()
+  })
 })

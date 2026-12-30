@@ -1,5 +1,12 @@
 "use client"
 
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { community_bots_privacy_loading_bots } from "#paraglide/messages/community_bots_privacy_loading_bots"
+import { community_onboarding_privacy_gallery_title } from "#paraglide/messages/community_onboarding_privacy_gallery_title"
+import { community_settings_bot_privacy_empty } from "#paraglide/messages/community_settings_bot_privacy_empty"
+import { community_settings_bot_privacy_enable_all } from "#paraglide/messages/community_settings_bot_privacy_enable_all"
+import { community_settings_bot_privacy_load_error } from "#paraglide/messages/community_settings_bot_privacy_load_error"
+import { community_settings_bot_privacy_your_bots } from "#paraglide/messages/community_settings_bot_privacy_your_bots"
 import { useId, useMemo, useState } from "react"
 import type { AlookServerBotPreference, BotAccessMode } from "@alook/sdk"
 import { HelpCircle } from "@/components/icons/lucide"
@@ -261,14 +268,16 @@ export function ServerBotPrivacyView({
     <div className="flex flex-col gap-7">
       <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-xs font-medium text-muted-foreground">Enable for all</h3>
+          <h3 className="text-xs font-medium text-muted-foreground">
+            {community_settings_bot_privacy_enable_all()}
+          </h3>
           <IconButton
             type="button"
             variant="ghost"
             size="icon-sm"
             data-testid={tid.serverBotPrivacyHelp}
-            tooltip="How bot privacy works"
-            aria-label="How bot privacy works"
+            tooltip={community_onboarding_privacy_gallery_title()}
+            aria-label={community_onboarding_privacy_gallery_title()}
             onMouseEnter={preloadBotPrivacyHelpGallery}
             onFocus={preloadBotPrivacyHelpGallery}
             onClick={() => {
@@ -309,7 +318,9 @@ export function ServerBotPrivacyView({
 
       <div className="@container flex flex-col gap-2.5">
         <div className="flex items-baseline justify-between gap-2">
-          <h3 className="text-xs font-medium text-muted-foreground">Your bots in this server</h3>
+          <h3 className="text-xs font-medium text-muted-foreground">
+            {community_settings_bot_privacy_your_bots()}
+          </h3>
           {totalBots > 0 ? (
             <span className="text-2xs text-muted-foreground/80 tabular-nums">
               {totalBots} {totalBots === 1 ? "bot" : "bots"}
@@ -319,10 +330,10 @@ export function ServerBotPrivacyView({
 
         {totalBots === 0 ? (
           <p className="text-xs leading-relaxed text-muted-foreground">
-            None of your bots are in this server yet. These settings apply automatically once one joins.
+            {community_settings_bot_privacy_empty()}
           </p>
         ) : botsLoading && bots.length === 0 ? (
-          <div role="status" aria-label="Loading bots" className="flex flex-col gap-2">
+          <div role="status" aria-label={community_bots_privacy_loading_bots()} className="flex flex-col gap-2">
             {Array.from({ length: totalBots }, (_, index) => (
               <Skeleton key={index} className="h-11 w-full rounded-xl" />
             ))}
@@ -335,7 +346,9 @@ export function ServerBotPrivacyView({
                 : `${totalBots} of your bots are in this server — couldn't load their details.`}
             </span>
             {botsError && onRetryBots ? (
-              <Button type="button" variant="outline" size="xs" onClick={onRetryBots}>Retry</Button>
+              <Button type="button" variant="outline" size="xs" onClick={onRetryBots}>
+                {common_action_retry()}
+              </Button>
             ) : null}
           </div>
         ) : (
@@ -423,7 +436,7 @@ export function ServerBotPrivacyPanel({ serverId }: { serverId: string }) {
     return (
       <ConversationResolutionErrorFrame
         as="div"
-        title="Could not load bot privacy settings."
+        title={community_settings_bot_privacy_load_error()}
         source="server_bot_privacy"
         error={prefsQuery.error}
         retrying={prefsQuery.isFetching}

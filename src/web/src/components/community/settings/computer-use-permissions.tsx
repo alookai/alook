@@ -1,5 +1,12 @@
 "use client"
 
+import { community_settings_computer_use_allow_accessibility } from "#paraglide/messages/community_settings_computer_use_allow_accessibility"
+import { community_settings_computer_use_allow_screen_recording } from "#paraglide/messages/community_settings_computer_use_allow_screen_recording"
+import { community_settings_computer_use_granted } from "#paraglide/messages/community_settings_computer_use_granted"
+import { community_settings_computer_use_intro } from "#paraglide/messages/community_settings_computer_use_intro"
+import { community_settings_computer_use_reset_label } from "#paraglide/messages/community_settings_computer_use_reset_label"
+import { community_settings_computer_use_reset_title } from "#paraglide/messages/community_settings_computer_use_reset_title"
+import { community_settings_computer_use_steps_aria } from "#paraglide/messages/community_settings_computer_use_steps_aria"
 import type { ReactNode } from "react"
 import { ExternalLink, RefreshCw, RotateCcw } from "@/components/icons/lucide"
 import { Alert } from "@/components/ui/alert"
@@ -22,7 +29,7 @@ function GrantedTag() {
       className="gap-1.5 border-status-online/25 bg-status-online/10 font-medium text-status-online"
     >
       <span aria-hidden="true" className="size-1.5 rounded-full bg-status-online" />
-      <span>Granted</span>
+      <span>{community_settings_computer_use_granted()}</span>
     </Badge>
   )
 }
@@ -132,7 +139,7 @@ export function ComputerUsePermissions({
         alert
         open={resetOpen}
         onOpenChange={(open) => { if (!open && !resetting) setResetOpen(false) }}
-        title="Reset Computer Use permissions?"
+        title={community_settings_computer_use_reset_title()}
         description={resetDialogDescription}
         cancelLabel="Cancel"
         confirmLabel="Reset permissions"
@@ -145,7 +152,7 @@ export function ComputerUsePermissions({
 
       <div className="flex w-full flex-col gap-5">
         <p className="text-sm leading-6 text-muted-foreground">
-          Let your bot see and click desktop apps on this Mac. Change anytime in System Settings.
+          {community_settings_computer_use_intro()}
         </p>
 
         {loading && !status ? (
@@ -161,11 +168,11 @@ export function ComputerUsePermissions({
             ))}
           </div>
         ) : (
-          <ol aria-label="Computer Use setup steps" className="space-y-5">
+          <ol aria-label={community_settings_computer_use_steps_aria()} className="space-y-5">
             <PermissionStepRow
               step={1}
               state={step1State}
-              title="Allow Accessibility"
+              title={community_settings_computer_use_allow_accessibility()}
               description={(
                 <>
                   Turn on <span className="font-medium text-foreground">{targetAppName}</span> so your
@@ -187,7 +194,7 @@ export function ComputerUsePermissions({
             <PermissionStepRow
               step={2}
               state={step2State}
-              title="Allow Screen Recording"
+              title={community_settings_computer_use_allow_screen_recording()}
               description={(
                 <>
                   Turn on <span className="font-medium text-foreground">{targetAppName}</span> so your
@@ -246,7 +253,7 @@ export function ComputerUsePermissions({
             onClick={() => setResetOpen(true)}
           >
             <RotateCcw className="size-3.5" aria-hidden="true" />
-            <span>Reset permissions</span>
+            <span>{community_settings_computer_use_reset_label()}</span>
           </Button>
         </div>
       </div>

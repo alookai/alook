@@ -261,6 +261,26 @@ describe("Bot notification display and actual mutation admission", () => {
     ))
     await waitFor(() => expect(defaultRadio).toHaveAttribute("aria-checked", "true"))
   })
+
+  it("reports a toast when updating bot notification settings fails", async () => {
+    const user = setupUser()
+    const { wrapper } = setup()
+    api.mockImplementation((path: string, options: { method?: string } = {}) => {
+      if (path.endsWith("/my-preferences")) return Promise.resolve(myPreferencesResponse(["bot-a"]))
+      if (options.method === "PUT") return Promise.reject(new ApiError("Failed", 500))
+      return Promise.resolve({ level: "mentions" })
+    })
+
+    const view = render(<SettingsNotifications serverId="server" serverName="Acme" />, { wrapper })
+    await user.click(await view.findByRole("tab", { name: "Bot A" }))
+    const allRadio = view.getByRole("radio", { name: /All messages/ })
+    await waitFor(() => expect(allRadio).not.toHaveAttribute("aria-disabled", "true"))
+    await user.click(allRadio)
+
+    await waitFor(() => {
+      expect(toast).toHaveBeenCalledWith(expect.any(ApiError), "Failed to update bot notifications")
+    })
+  })
 })
 
 describe("SettingsMembers removal confirmation", () => {

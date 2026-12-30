@@ -1,7 +1,30 @@
 "use client"
 
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { common_action_done } from "#paraglide/messages/common_action_done"
+import { community_settings_automation_confirm_done_desc } from "#paraglide/messages/community_settings_automation_confirm_done_desc"
+import { community_settings_automation_confirm_done_title } from "#paraglide/messages/community_settings_automation_confirm_done_title"
+import { community_settings_automation_create_label } from "#paraglide/messages/community_settings_automation_create_label"
+import { community_settings_automation_created_desc } from "#paraglide/messages/community_settings_automation_created_desc"
+import { community_settings_automation_created_title } from "#paraglide/messages/community_settings_automation_created_title"
+import { community_settings_automation_delete_desc } from "#paraglide/messages/community_settings_automation_delete_desc"
+import { community_settings_automation_empty_desc } from "#paraglide/messages/community_settings_automation_empty_desc"
+import { community_settings_automation_empty_label } from "#paraglide/messages/community_settings_automation_empty_label"
+import { community_settings_automation_expiry_keep } from "#paraglide/messages/community_settings_automation_expiry_keep"
+import { community_settings_automation_heading } from "#paraglide/messages/community_settings_automation_heading"
+import { community_settings_automation_intro } from "#paraglide/messages/community_settings_automation_intro"
+import { community_settings_automation_limits_desc } from "#paraglide/messages/community_settings_automation_limits_desc"
+import { community_settings_automation_load_error } from "#paraglide/messages/community_settings_automation_load_error"
+import { community_settings_automation_loading_aria } from "#paraglide/messages/community_settings_automation_loading_aria"
+import { community_settings_automation_name_placeholder } from "#paraglide/messages/community_settings_automation_name_placeholder"
+import { community_settings_automation_period_day } from "#paraglide/messages/community_settings_automation_period_day"
+import { community_settings_automation_period_hour } from "#paraglide/messages/community_settings_automation_period_hour"
+import { community_settings_automation_permissions_desc } from "#paraglide/messages/community_settings_automation_permissions_desc"
+import { community_settings_automation_request_limits } from "#paraglide/messages/community_settings_automation_request_limits"
+import { community_settings_automation_setup_badge } from "#paraglide/messages/community_settings_automation_setup_badge"
+import { legal_privacy_personal_item_name } from "#paraglide/messages/legal_privacy_personal_item_name"
+import { tools_guardrails_mode_permissions } from "#paraglide/messages/tools_guardrails_mode_permissions"
 import type { CSSProperties } from "react"
-import * as m from "#paraglide/messages"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import {
   AUTOMATION_PERMISSION_LIMITS,
@@ -137,21 +160,59 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
       <h2 className="text-base font-medium">{code ? "Edit access code" : "Create access code"}</h2>
       <div className="space-y-4">
         <div className="space-y-2">
-          <label htmlFor="automation-name" className="text-sm font-medium">Name</label>
-          <Input id="automation-name" data-testid={tid.automationName} className={control} value={name} onChange={(event) => setName(event.target.value)} maxLength={100} required autoComplete="off" placeholder="e.g. Project setup" disabled={pending} />
+          <label htmlFor="automation-name" className="text-sm font-medium">
+            {legal_privacy_personal_item_name()}
+          </label>
+          <Input
+            id="automation-name"
+            data-testid={tid.automationName}
+            className={control}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            maxLength={100}
+            required
+            autoComplete="off"
+            placeholder={community_settings_automation_name_placeholder()}
+            disabled={pending}
+          />
         </div>
         <div className="space-y-2">
-          <label id="automation-expiry-label" className="text-sm font-medium">{code ? "Expiration" : "Expires in"}</label>
+          <label id="automation-expiry-label" className="text-sm font-medium">
+            {code ? "Expiration" : "Expires in"}
+          </label>
           <Select value={expiry} onValueChange={(value) => { if (value) setExpiry(value) }} disabled={pending}>
-            <SelectTrigger aria-labelledby="automation-expiry-label" data-testid={tid.automationExpiry} className={`${selectControl} w-full`}><SelectValue>{expiry === "keep" ? "Keep current expiration" : expiryOptions.find(([value]) => value === expiry)?.[1]}</SelectValue></SelectTrigger>
-            <SelectContent>{code ? <SelectItem value="keep" className="min-h-11 sm:min-h-8">Keep current expiration</SelectItem> : null}{expiryOptions.map(([value, label]) => <SelectItem key={value} value={value} className="min-h-11 sm:min-h-8">{label}</SelectItem>)}</SelectContent>
+            <SelectTrigger
+              aria-labelledby="automation-expiry-label"
+              data-testid={tid.automationExpiry}
+              className={`${selectControl} w-full`}
+            >
+              <SelectValue>
+                {expiry === "keep"
+                  ? community_settings_automation_expiry_keep()
+                  : expiryOptions.find(([value]) => value === expiry)?.[1]}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {code ? (
+                <SelectItem value="keep" className="min-h-11 sm:min-h-8">
+                  {community_settings_automation_expiry_keep()}
+                </SelectItem>
+              ) : null}
+              {expiryOptions.map(([value, label]) => (
+                <SelectItem key={value} value={value} className="min-h-11 sm:min-h-8">{label}</SelectItem>
+              ))}
+            </SelectContent>
           </Select>
-          {code ? <p className="text-xs leading-5 text-muted-foreground">{expiry === "keep" ? expiryLabel(code) : "The new expiration starts when you save."}</p> : null}
+          {code ? (
+            <p className="text-xs leading-5 text-muted-foreground">
+              {expiry === "keep" ? expiryLabel(code) : "The new expiration starts when you save."}
+            </p>
+          ) : null}
         </div>
       </div>
       <fieldset className="space-y-4" disabled={pending}>
-        <legend className="mb-2 text-sm font-medium">Permissions</legend>
-        <p className="text-sm text-muted-foreground">Choose what this code can do. Each permission has its own request limit.</p>
+        <legend className="mb-2 text-sm font-medium">{tools_guardrails_mode_permissions()}</legend>
+        <p className="text-sm text-muted-foreground">{community_settings_automation_permissions_desc()}</p>
         {(["Read", "Write"] as const).map((group) => <fieldset key={group} className="space-y-2">
           <legend className="mb-2 text-xs font-medium text-muted-foreground">
             {group === "Read" ? "View only (Read)" : "Take actions (Write)"}
@@ -184,15 +245,22 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
         </fieldset>)}
       </fieldset>
       <section className="space-y-4">
-        <Button type="button" variant="ghost" className={`${control} -ml-2 justify-start gap-2 px-2`} aria-expanded={advanced} aria-controls="automation-rate-limits" onClick={() => setAdvanced(!advanced)} disabled={pending}>
+        <Button
+          type="button"
+          variant="ghost"
+          className={`${control} -ml-2 justify-start gap-2 px-2`}
+          aria-expanded={advanced}
+          aria-controls="automation-rate-limits"
+          onClick={() => setAdvanced(!advanced)}
+          disabled={pending}
+        >
           <ChevronDown className={`size-4 transition-transform ${advanced ? "rotate-180" : ""}`} />
-          {m.community_settings_automation_request_limits()}
+          <span>{community_settings_automation_request_limits()}</span>
         </Button>
         {advanced ? <fieldset id="automation-rate-limits" className="@container space-y-4" disabled={pending}>
-          <legend className="sr-only">{m.community_settings_automation_request_limits()}</legend>
+          <legend className="sr-only">{community_settings_automation_request_limits()}</legend>
           <p className="text-xs leading-5 text-muted-foreground">
-            Cap how often a script can run each action (default {AUTOMATION_PERMISSION_LIMITS.hour}/hour). Full app access
-            permissions use fixed per-minute limits.
+            {community_settings_automation_limits_desc({ defaultPerHour: AUTOMATION_PERMISSION_LIMITS.hour })}
           </p>
           {permissionOptions.map(({ permission, label, fixedPerMinute }, index) => {
             const policy = policies[index]
@@ -210,8 +278,21 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
               <div className="flex shrink-0 items-center gap-2">
                 <Input type="number" aria-label={`${label} request limit`} className={`${control} w-24 font-mono tabular-nums`} min={1} max={AUTOMATION_PERMISSION_LIMITS[policy.period]} step={1} required value={policy.limit} onChange={(event) => updatePolicy(index, { limit: event.target.value })} />
                 <Select value={policy.period} onValueChange={(value) => { if (value) updatePolicy(index, { period: value }) }} disabled={pending}>
-                  <SelectTrigger className={selectControl} aria-label={`${label} limit period`}><SelectValue>{policy.period === "hour" ? "per hour" : "per day"}</SelectValue></SelectTrigger>
-                  <SelectContent><SelectItem value="hour" className="min-h-11 sm:min-h-8">per hour</SelectItem><SelectItem value="day" className="min-h-11 sm:min-h-8">per day</SelectItem></SelectContent>
+                  <SelectTrigger className={selectControl} aria-label={`${label} limit period`}>
+                    <SelectValue>
+                      {policy.period === "hour"
+                        ? community_settings_automation_period_hour()
+                        : community_settings_automation_period_day()}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="hour" className="min-h-11 sm:min-h-8">
+                      {community_settings_automation_period_hour()}
+                    </SelectItem>
+                    <SelectItem value="day" className="min-h-11 sm:min-h-8">
+                      {community_settings_automation_period_day()}
+                    </SelectItem>
+                  </SelectContent>
                 </Select>
               </div>
             </div>
@@ -220,8 +301,12 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
       </section>
       {error ? <Alert variant="error" compact>{error}</Alert> : null}
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" className={control} onClick={onCancel} disabled={pending}>Cancel</Button>
-        <Button type="submit" className={control} data-testid={tid.automationSave} disabled={pending || !dirty}>{pending ? "Saving…" : code ? "Save changes" : "Create access code"}</Button>
+        <Button type="button" variant="ghost" className={control} onClick={onCancel} disabled={pending}>
+          {common_action_cancel()}
+        </Button>
+        <Button type="submit" className={control} data-testid={tid.automationSave} disabled={pending || !dirty}>
+          {pending ? "Saving…" : code ? "Save changes" : "Create access code"}
+        </Button>
       </div>
     </form>
   )
@@ -233,8 +318,10 @@ function CreatedCode({ result, onDone }: { result: AutomationAccessCodeCreateRes
   const source = useCommunityViewSource("automation-secret")
   return <section className="space-y-8">
     <div className="space-y-2">
-      <h2 className="text-base font-medium">Access code created</h2>
-      <p className="text-sm leading-6 text-muted-foreground">Copy this code now. You cannot view it again after leaving this screen.</p>
+      <h2 className="text-base font-medium">{community_settings_automation_created_title()}</h2>
+      <p className="text-sm leading-6 text-muted-foreground">
+        {community_settings_automation_created_desc()}
+      </p>
     </div>
     <div className="space-y-2">
       <label htmlFor="automation-secret" className="block wrap-break-word text-sm font-medium">{result.accessCode.name}</label>
@@ -261,8 +348,20 @@ function CreatedCode({ result, onDone }: { result: AutomationAccessCodeCreateRes
         <span role="status" className="text-xs text-muted-foreground">{copyState === "error" ? "Copy failed. Select the code and copy it manually." : copyState === "copied" ? "Code copied" : ""}</span>
       </div>
     </div>
-    <div className="flex justify-end"><Button variant="outline" className={control} onClick={() => setConfirmDone(true)}>Done</Button></div>
-    <ConfirmDialog open={confirmDone} onOpenChange={setConfirmDone} title="Have you saved your access code?" description="You cannot view this code again after leaving this screen." confirmLabel="I've saved it" confirmVariant="default" onConfirm={onDone} />
+    <div className="flex justify-end">
+      <Button variant="outline" className={control} onClick={() => setConfirmDone(true)}>
+        {common_action_done()}
+      </Button>
+    </div>
+    <ConfirmDialog
+      open={confirmDone}
+      onOpenChange={setConfirmDone}
+      title={community_settings_automation_confirm_done_title()}
+      description={community_settings_automation_confirm_done_desc()}
+      confirmLabel="I've saved it"
+      confirmVariant="default"
+      onConfirm={onDone}
+    />
   </section>
 }
 
@@ -282,32 +381,64 @@ export function AutomationSettings({ userId }: { userId: string }) {
     ) : <>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 space-y-1">
-          <h2 className="text-base font-medium text-foreground">Access codes</h2>
+          <h2 className="text-base font-medium text-foreground">
+            {community_settings_automation_heading()}
+          </h2>
           <p className="max-w-prose text-sm text-muted-foreground">
-            Use access codes when you want external apps or scripts to read or send things in your Alook account.
+            {community_settings_automation_intro()}
           </p>
         </div>
-        <Button variant="outline" className={`${control} shrink-0`} data-testid={tid.automationCreate} onClick={() => { setError(null); setEditing("new") }}>Create access code</Button>
+        <Button
+          variant="outline"
+          className={`${control} shrink-0`}
+          data-testid={tid.automationCreate}
+          onClick={() => {
+            setError(null)
+            setEditing("new")
+          }}
+        >
+          {community_settings_automation_create_label()}
+        </Button>
       </div>
       {list.isError ? (
         <ConversationResolutionErrorFrame
-          as="div" title="Couldn't load access codes." source="automation_codes"
-          error={list.error} retrying={list.isFetching} onRetry={() => { void list.refetch() }}
+          as="div"
+          title={community_settings_automation_load_error()}
+          source="automation_codes"
+          error={list.error}
+          retrying={list.isFetching}
+          onRetry={() => { void list.refetch() }}
         />
       ) : null}
-      {list.isPending && !list.data ? <div aria-label="Loading access codes" role="status" className="space-y-4">{[0, 1].map((i) => <div key={i} className="space-y-2 py-4"><Skeleton className="h-5 w-40" /><Skeleton className="h-4 w-64 max-w-full" /><Skeleton className="h-4 w-48" /></div>)}</div>
+      {list.isPending && !list.data ? (
+        <div
+          aria-label={community_settings_automation_loading_aria()}
+          role="status"
+          className="space-y-4"
+        >
+          {[0, 1].map((i) => (
+            <div key={i} className="space-y-2 py-4">
+              <Skeleton className="h-5 w-40" />
+              <Skeleton className="h-4 w-64 max-w-full" />
+              <Skeleton className="h-4 w-48" />
+            </div>
+          ))}
+        </div>
+      )
         : !list.data ? null : !list.data.accessCodes.length ? (
           <EmptyState
             icon={KeyRound}
-            label="No access codes yet"
-            description="Create an access code when you want an external app or script to connect to Alook."
+            label={community_settings_automation_empty_label()}
+            description={community_settings_automation_empty_desc()}
           />
         )
         : <ul className="space-y-6">{list.data.accessCodes.map((code) => <li key={code.id} data-testid={tid.automationCode(code.id)} className="space-y-3">
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-1">
             <h2 className="flex min-h-11 min-w-0 items-center gap-2 text-base leading-6 font-medium sm:min-h-8">
               <span className="min-w-0 wrap-break-word">{code.name}</span>
-              {code.purpose === "onboarding" ? <Badge variant="secondary">Setup</Badge> : null}
+              {code.purpose === "onboarding" ? (
+                <Badge variant="secondary">{community_settings_automation_setup_badge()}</Badge>
+              ) : null}
             </h2>
             <div className="flex items-center gap-2">
               <IconButton variant="ghost" size="icon" className="size-11 sm:size-8" disabled={!isCurrentRead(code.id)} tooltip="Edit" aria-label={`Edit ${code.name}`} onClick={() => { setError(null); setEditing(code) }}><Pencil className="size-4" /></IconButton>
@@ -322,7 +453,15 @@ export function AutomationSettings({ userId }: { userId: string }) {
         <AutomationSetupPrompt />
       </div>
     </>}
-    <ConfirmDialog open={Boolean(deleting)} onOpenChange={(open) => { if (!open && !pending) setDeleting(null) }} title={`Delete “${deleting?.name ?? "access code"}”?`} description="Scripts using this code will lose access. This cannot be undone." confirmLabel="Delete code" loadingLabel="Deleting…" loading={pending} onConfirm={async () => {
+    <ConfirmDialog
+      open={Boolean(deleting)}
+      onOpenChange={(open) => { if (!open && !pending) setDeleting(null) }}
+      title={`Delete “${deleting?.name ?? "access code"}”?`}
+      description={community_settings_automation_delete_desc()}
+      confirmLabel="Delete code"
+      loadingLabel="Deleting…"
+      loading={pending}
+      onConfirm={async () => {
       if (!deleting || pending) return
       setError(null)
       try { await execute({ kind: "delete", id: deleting.id }); setDeleting(null) } catch (cause) {

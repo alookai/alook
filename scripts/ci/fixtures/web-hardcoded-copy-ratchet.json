@@ -1,22 +1,5 @@
 {
   "schemaVersion": 1,
   "policy": "monotonic_web_hardcoded_copy_ratchet",
-  "maxHardcodedByFile": {
-    "src/web/src/components/community/settings/account-deletion-flow.tsx": 9,
-    "src/web/src/components/community/settings/appearance-settings.tsx": 5,
-    "src/web/src/components/community/settings/automation-settings.tsx": 24,
-    "src/web/src/components/community/settings/automation-setup-prompt.tsx": 3,
-    "src/web/src/components/community/settings/category-settings-dialog.tsx": 3,
-    "src/web/src/components/community/settings/computer-use-permissions.tsx": 7,
-    "src/web/src/components/community/settings/create-category-dialog.tsx": 3,
-    "src/web/src/components/community/settings/create-channel-dialog.tsx": 11,
-    "src/web/src/components/community/settings/create-server-dialog.tsx": 4,
-    "src/web/src/components/community/settings/server-bot-privacy-panel.tsx": 7,
-    "src/web/src/components/community/settings/server-settings-channels.tsx": 11,
-    "src/web/src/components/community/settings/server-settings-theme.tsx": 14,
-    "src/web/src/components/community/settings/server-settings-trust.tsx": 19,
-    "src/web/src/components/community/settings/server-settings.tsx": 38,
-    "src/web/src/components/community/settings/slug-hint.tsx": 2,
-    "src/web/src/components/community/settings/user-settings.tsx": 31
-  }
+  "maxHardcodedByFile": {}
 }

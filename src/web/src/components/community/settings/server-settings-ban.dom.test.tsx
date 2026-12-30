@@ -137,4 +137,39 @@ describe("SettingsMembers Ban / Unban UI", () => {
     await user.click(screen.getByRole("button", { name: "Retry" }))
     expect(onRetryBans).toHaveBeenCalledOnce()
   })
+
+  it("renders a Bot badge on banned bot rows and loading-more skeletons when paging members", async () => {
+    const user = userEvent.setup()
+    renderCommunity(
+      <SettingsMembers
+        known
+        members={members}
+        hasMore
+        loadingMore
+        currentUserId="u_owner"
+        myRole="owner"
+        onBanMember={vi.fn()}
+        bans={[
+          ...bans,
+          {
+            userId: "u_spam_bot",
+            name: "SpamBot",
+            discriminator: "9000",
+            avatar: "S",
+            avatarVersion: 0,
+            isBot: true,
+            reason: null,
+            bannedBy: "u_owner",
+            bannedByName: "Alice",
+            createdAt: new Date().toISOString(),
+          },
+        ]}
+      />,
+    )
+
+    expect(screen.getByRole("status", { name: "Loading more members" })).toBeInTheDocument()
+    await user.click(screen.getByTestId(tid.serverBansTab))
+    const botRow = await screen.findByTestId(tid.serverBanRow("u_spam_bot"))
+    expect(botRow.textContent).toContain("Bot")
+  })
 })

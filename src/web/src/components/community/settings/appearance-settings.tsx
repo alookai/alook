@@ -1,5 +1,10 @@
 "use client"
 
+import { community_settings_appearance_palette_aria } from "#paraglide/messages/community_settings_appearance_palette_aria"
+import { community_settings_appearance_palette_label } from "#paraglide/messages/community_settings_appearance_palette_label"
+import { community_settings_appearance_style_label } from "#paraglide/messages/community_settings_appearance_style_label"
+import { community_settings_appearance_text_size_label } from "#paraglide/messages/community_settings_appearance_text_size_label"
+import { community_settings_theme_label } from "#paraglide/messages/community_settings_theme_label"
 import { memo, type CSSProperties } from "react"
 import { flushSync } from "react-dom"
 import { Monitor, Moon, Sun } from "@/components/icons/lucide"
@@ -91,7 +96,7 @@ function AppearanceThemeModeSection({
   return (
     <FieldSet className="min-w-0 space-y-2">
       <FieldLegend variant="label" className="mb-2 text-xs font-normal text-muted-foreground">
-        Theme
+        {community_settings_theme_label()}
       </FieldLegend>
       <div className={styles.modeGrid}>
         {THEME_OPTIONS.map(({ value, label, icon: Icon }) => (
@@ -144,9 +149,13 @@ const AppearancePaletteSection = memo(function AppearancePaletteSection({
   return (
     <FieldSet className="min-w-0 space-y-2">
       <FieldLegend variant="label" className="mb-2 text-xs font-normal text-muted-foreground">
-        Palette
+        {community_settings_appearance_palette_label()}
       </FieldLegend>
-      <div role="radiogroup" aria-label="Color palette" className={styles.paletteGrid}>
+      <div
+        role="radiogroup"
+        aria-label={community_settings_appearance_palette_aria()}
+        className={styles.paletteGrid}
+      >
         {PERSONAL_PALETTE_SPECIMENS.map((specimen) => {
           const selected = activePreset === specimen.id
           const lightColors = getPresetSwatchColors(specimen.id, "light", activeStyle)
@@ -207,7 +216,9 @@ const AppearanceSettingsForm = memo(function AppearanceSettingsForm({
   return (
     <Card className="@container gap-0 bg-card/40 py-1.5" data-slot="appearance-settings-group">
       <div className={SETTINGS_ROW_CLASS}>
-        <Label id="appearance-text-size-label" className="shrink-0">Text size</Label>
+        <Label id="appearance-text-size-label" className="shrink-0">
+          {community_settings_appearance_text_size_label()}
+        </Label>
         <Tabs
           value={activeScaleId}
           onValueChange={(nextValue) => setScaleId(nextValue as TextScaleId)}
@@ -229,7 +240,9 @@ const AppearanceSettingsForm = memo(function AppearanceSettingsForm({
       </div>
 
       <div className={SETTINGS_ROW_CLASS}>
-        <Label id="appearance-style-label" className="shrink-0">Style</Label>
+        <Label id="appearance-style-label" className="shrink-0">
+          {community_settings_appearance_style_label()}
+        </Label>
         <Tabs
           value={activeStyle}
           onValueChange={(nextValue) => {

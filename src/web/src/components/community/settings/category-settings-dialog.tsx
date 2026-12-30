@@ -1,5 +1,8 @@
 "use client"
 
+import { community_channels_category_settings } from "#paraglide/messages/community_channels_category_settings"
+import { community_settings_category_name_aria } from "#paraglide/messages/community_settings_category_name_aria"
+import { community_settings_category_name_placeholder } from "#paraglide/messages/community_settings_category_name_placeholder"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { Button } from "@/components/ui/button"
@@ -30,7 +33,7 @@ export function CategorySettingsDialog({ name, isPrivate, onClose, onSave }: {
     <CreateDialogShell
       dirty={dirty}
       onClose={onClose}
-      title="Category settings"
+      title={community_channels_category_settings()}
       footer={(requestClose) => (
         <>
           <Button variant="ghost" size="sm" onClick={requestClose}>Cancel</Button>
@@ -44,9 +47,9 @@ export function CategorySettingsDialog({ name, isPrivate, onClose, onSave }: {
           value={nameDraft}
           onChange={(e) => setNameDraft(e.target.value)}
           onKeyDown={onEnterSubmit(save)}
-          placeholder="e.g. Text channels"
+          placeholder={community_settings_category_name_placeholder()}
           autoFocus
-          aria-label="Category name"
+          aria-label={community_settings_category_name_aria()}
           className={[
             "w-full rounded-none border-0 border-b border-transparent bg-transparent p-0",
             "text-3xl font-medium leading-tight tracking-tight shadow-none outline-none",
