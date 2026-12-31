@@ -9,9 +9,14 @@ import { scrubAgentSpawnEnv } from "../../internal/probe.js";
 const PI_SDK_PACKAGE_NAME = "@earendil-works/pi-coding-agent";
 
 export interface PiSdkModule {
-  ModelRuntime: { create(): Promise<PiModelRuntime> };
-  AuthStorage?: { create(): unknown };
-  ModelRegistry?: { create(authStorage: unknown): { getAvailable(): readonly unknown[] | Promise<readonly unknown[]> } };
+  ModelRuntime?: { create(): Promise<PiModelRuntime> };
+  AuthStorage?: { create(): { setRuntimeApiKey(provider: string, apiKey: string): void } };
+  ModelRegistry?: {
+    create(authStorage: unknown): {
+      getAvailable(): readonly unknown[] | Promise<readonly unknown[]>;
+      find(provider: string, modelId: string): unknown;
+    };
+  };
   SessionManager: {
     create(cwd: string, sessionDir?: string, options?: { id?: string }): unknown;
     open(path: string, sessionDir?: string, cwdOverride?: string): unknown;
@@ -154,17 +159,31 @@ export function createPiSessionDependencies(
 
     async createAgentSession(opts: Record<string, unknown>): Promise<{ session: unknown; sessionId: string }> {
       const sdk = await loadSdk();
-      const modelRuntime = await sdk.ModelRuntime.create();
       const runtimeConfig = ctx.config.runtimeConfig;
       const provider = runtimeConfig && "provider" in runtimeConfig
         ? runtimeConfig.provider
         : undefined;
-      if (provider?.kind === "builtin") {
-        await modelRuntime.setRuntimeApiKey(provider.providerId, provider.apiKey);
-      }
-
       const parsed = parseModelString(opts.model as string | undefined);
-      const model = parsed ? modelRuntime.getModel(parsed.provider, parsed.id) : undefined;
+      let modelOptions;
+      if (sdk.ModelRuntime) {
+        const modelRuntime = await sdk.ModelRuntime.create();
+        if (provider?.kind === "builtin") {
+          await modelRuntime.setRuntimeApiKey(provider.providerId, provider.apiKey);
+        }
+        const model = parsed ? modelRuntime.getModel(parsed.provider, parsed.id) : undefined;
+        modelOptions = { model, modelRuntime };
+      } else if (sdk.AuthStorage && sdk.ModelRegistry) {
+        // Registry-only SDKs must share the same in-memory credentials through session creation.
+        const authStorage = sdk.AuthStorage.create();
+        if (provider?.kind === "builtin") {
+          authStorage.setRuntimeApiKey(provider.providerId, provider.apiKey);
+        }
+        const modelRegistry = sdk.ModelRegistry.create(authStorage);
+        const model = parsed ? modelRegistry.find(parsed.provider, parsed.id) : undefined;
+        modelOptions = { model, authStorage, modelRegistry };
+      } else {
+        throw new Error("Pi SDK is missing ModelRuntime or the AuthStorage and ModelRegistry pair");
+      }
 
       const cwd = opts.cwd as string;
       // Resume requires the exact history. Never inherit another session from this cwd.
@@ -186,9 +205,8 @@ export function createPiSessionDependencies(
 
       const { session, sessionId } = await sdk.createAgentSession({
         cwd,
-        model,
+        ...modelOptions,
         thinkingLevel: opts.thinkingLevel,
-        modelRuntime,
         sessionManager,
         customTools: [bashTool],
       });
