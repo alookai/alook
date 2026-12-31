@@ -740,11 +740,12 @@ describe("ProcessLane stop", () => {
     asyncCtx.process.emit("error", eperm);
     const admission = await startPromise;
     expect(laneErrors).toEqual([eperm]);
+    const expectedStage = process.platform === "win32" ? "supervisor_powershell" : "target_binary";
     expect(admission).toEqual({
       ok: false,
       reason: "runtime_error",
-      error: "Failed to start runtime (stage=target_binary, errno=EPERM)",
-      details: { spawnStage: "target_binary", errno: "EPERM" },
+      error: `Failed to start runtime (stage=${expectedStage}, errno=EPERM)`,
+      details: { spawnStage: expectedStage, errno: "EPERM" },
       retryable: false,
     });
 
