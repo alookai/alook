@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { performance } from "node:perf_hooks"
-import { runInNewContext } from "node:vm"
+import { runInNewContext, Script } from "node:vm"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   computeParaglideStamp,
@@ -235,7 +235,13 @@ console.log(JSON.stringify(res));`
     expect(runtimeJs).toContain("export function _t(")
     expect(runtimeJs).not.toContain("eval(")
     expect(runtimeJs).not.toContain("new Function")
+    expect(runtimeJs).not.toContain("import.meta")
     expect(runtimeJs).not.toContain("Save ZH")
+    for (const file of readdirSync(join(fixture, ".cache/paraglide/messages"))) {
+      if (!file.endsWith(".js")) continue
+      const content = readFileSync(join(fixture, ".cache/paraglide/messages", file), "utf8")
+      expect(content).not.toContain("import.meta")
+    }
 
     const compactedSimple = readFileSync(join(fixture, ".cache/paraglide/messages/common_save.js"), "utf8")
     expect(compactedSimple).toContain("import { _m } from '../runtime.js'")
@@ -280,18 +286,17 @@ console.log(JSON.stringify(res));`
     expect(tagMod.common_tag({ tag: "release" }, { locale: "en" })).toBe("#release")
     expect(tagMod.common_tag({ tag: "release" }, { locale: "ja" })).toBe("#release")
 
-    // Browser sandbox (NO process global): verifies dict script execution + fail-closed en fallback.
+    // Browser sandbox (NO process global, NO import.meta stripping): verifies CJS-safe parse + dict script + fallback.
     const zhScript = readFileSync(join(fixture, ".cache/paraglide/dicts", manifest.files["zh-CN"]!), "utf8")
-    const browserRuntimeCode = runtimeJs
+    const runtimeBody = runtimeJs
       .replaceAll("export const ", "const ")
       .replaceAll("export let ", "let ")
       .replaceAll("export function ", "function ")
-      .replaceAll("import.meta?.url", "undefined")
-      .replaceAll("import.meta.url", "undefined")
       + "\nglobalThis.__rt = { _m, _t, getLocale };"
+    expect(() => new Script(runtimeBody)).not.toThrow()
     const sandbox: Record<string, unknown> = { window: {}, document: { cookie: "" } }
     sandbox.globalThis = sandbox
-    runInNewContext(browserRuntimeCode, sandbox)
+    runInNewContext(runtimeBody, sandbox)
     const rt = sandbox.__rt as {
       _m: (id: number, en: string, o?: { locale?: string | null }) => string
       _t: (id: number, en: string, i?: Record<string, unknown>, o?: { locale?: string | null }) => string
@@ -311,6 +316,45 @@ console.log(JSON.stringify(res));`
     delete sandbox.__ALOOK_LOCALE_DICT_LOCALE__
     sandbox.__ALOOK_LOCALE_DICTS__ = { "zh-CN": { rev: "deadbeef", d: ["WRONG"] } }
     expect(rt._m(saveId, "Save")).toBe("Save")
+
+    // Node CJS evaluation (Playwright / require): resolves dicts via __dirname and process.cwd() fallbacks.
+    const emptyDir = mkdtempSync(join(tmpdir(), "alook-paraglide-empty-"))
+    tempDirs.push(emptyDir)
+    const makeNodeProcess = (cwdPath: string) => ({
+      env: {},
+      cwd: () => cwdPath,
+      getBuiltinModule: (id: string) => process.getBuiltinModule(id),
+    })
+
+    const dirnameSandbox: Record<string, unknown> = {
+      __dirname: join(fixture, ".cache/paraglide"),
+      process: makeNodeProcess(emptyDir),
+    }
+    dirnameSandbox.globalThis = dirnameSandbox
+    runInNewContext(runtimeBody, dirnameSandbox)
+    expect((dirnameSandbox.__rt as typeof rt)._m(saveId, "Save", { locale: "zh-CN" })).toBe("Save ZH")
+
+    const webCwdSandbox: Record<string, unknown> = {
+      process: makeNodeProcess(fixture),
+    }
+    webCwdSandbox.globalThis = webCwdSandbox
+    runInNewContext(runtimeBody, webCwdSandbox)
+    expect((webCwdSandbox.__rt as typeof rt)._m(saveId, "Save", { locale: "zh-CN" })).toBe("Save ZH")
+
+    const repoRootFixture = mkdtempSync(join(tmpdir(), "alook-paraglide-repo-"))
+    tempDirs.push(repoRootFixture)
+    mkdirSync(join(repoRootFixture, "src/web/.cache/paraglide/dicts"), { recursive: true })
+    writeFileSync(
+      join(repoRootFixture, "src/web/.cache/paraglide/dicts/zh-CN.json"),
+      readFileSync(join(fixture, ".cache/paraglide/dicts/zh-CN.json"), "utf8"),
+      "utf8",
+    )
+    const repoCwdSandbox: Record<string, unknown> = {
+      process: makeNodeProcess(repoRootFixture),
+    }
+    repoCwdSandbox.globalThis = repoCwdSandbox
+    runInNewContext(runtimeBody, repoCwdSandbox)
+    expect((repoCwdSandbox.__rt as typeof rt)._m(saveId, "Save", { locale: "zh-CN" })).toBe("Save ZH")
 
     // Fast-path parity: Node/SSR ignores __ALOOK_LOCALE__ in favor of ALOOK_BUILD_LOCALE,
     // { locale: null } falls back to getLocale(), and browser fast-path reads __ALOOK_LOCALE__.
