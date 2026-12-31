@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useState, type MouseEvent as Re
 import { createStore, useSelector } from "@tanstack/react-store"
 import { community_bots_tasks_title } from "#paraglide/messages/community_bots_tasks_title"
 import { community_shell_rail_bots } from "#paraglide/messages/community_shell_rail_bots"
+import { community_shell_rail_customize_dock } from "#paraglide/messages/community_shell_rail_customize_dock"
 import { community_shell_rail_dock_menu_label } from "#paraglide/messages/community_shell_rail_dock_menu_label"
 import { MoreHorizontal } from "@/components/icons/lucide"
 import {
@@ -88,7 +89,7 @@ export function RailLowerMenuView({
           <IconButton
             unstyled
             type="button"
-            tooltip="Customize bottom-left bar"
+            tooltip={community_shell_rail_customize_dock()}
             tooltipSide="right"
             data-slot="community-server-rail-lower-customize"
             data-testid={RAIL_DOCK_TID.lowerCustomize}

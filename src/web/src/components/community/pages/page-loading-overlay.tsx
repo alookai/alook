@@ -1,6 +1,10 @@
 "use client"
 
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import {
+  community_messages_block_expand_fullscreen,
+} from "#paraglide/messages/community_messages_block_expand_fullscreen"
+import { common_fullscreen_exit } from "#paraglide/messages/common_fullscreen_exit"
 import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
 import { community_pages_conflict_overwrite_mine } from "#paraglide/messages/community_pages_conflict_overwrite_mine"
 import { community_pages_conflict_reload_latest } from "#paraglide/messages/community_pages_conflict_reload_latest"
@@ -39,7 +43,16 @@ export function ArtifactWindowButtons({
   const embedded = Boolean(useDesktopPaneItem())
   return (
     <>
-      <IconButton type="button" variant="ghost" size="icon-sm" data-testid={tid.openArtifactFullscreen} tooltip={fullscreen ? "Exit full screen" : "Expand to full screen"} aria-pressed={fullscreen} onClick={onToggleFullscreen} className="hidden size-8 sm:inline-flex">
+      <IconButton
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        data-testid={tid.openArtifactFullscreen}
+        tooltip={fullscreen ? common_fullscreen_exit() : community_messages_block_expand_fullscreen()}
+        aria-pressed={fullscreen}
+        onClick={onToggleFullscreen}
+        className="hidden size-8 sm:inline-flex"
+      >
         {fullscreen ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
       </IconButton>
       {!embedded && (

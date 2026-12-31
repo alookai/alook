@@ -1,5 +1,6 @@
 "use client"
 
+import { common_action_download_image } from "#paraglide/messages/common_action_download_image"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { errors_image_unavailable } from "#paraglide/messages/errors_image_unavailable"
 import { Button } from "@/components/ui/button"
@@ -153,7 +154,7 @@ function MarkdownImageAttempt({
         <>
           <span className="pointer-events-none absolute inset-0 hidden rounded-lg bg-foreground/10 group-hover:block" />
           <FileDownloadButton
-            tooltip="Download image"
+            tooltip={common_action_download_image()}
             url={src}
             filename={src.split(/[?#]/)[0].split("/").pop() || alt || "image"}
             className="absolute right-2 bottom-2 flex size-8 cursor-pointer items-center justify-center rounded-md border border-border bg-background/90 opacity-0 shadow-sm backdrop-blur-sm transition duration-200 hover:bg-background group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

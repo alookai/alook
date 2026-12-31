@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from "react"
 import Link from "next/link"
+import { tools_common_file_agents_md } from "#paraglide/messages/tools_common_file_agents_md"
+import { tools_common_file_claude_md } from "#paraglide/messages/tools_common_file_claude_md"
 import * as m from "#paraglide/messages"
 import { ArrowRight, Check, Copy, Shield } from "@/components/icons/lucide"
 import { Badge, badgeVariants } from "@/components/ui/badge"
@@ -19,14 +21,15 @@ import { TOOL_BRIDGE_LINK_CLASS, TOOL_SPLIT_CLASS, TOOL_TABS_LIST_CLASS, TOOL_TA
 
 const EMBED_SNIPPET = buildAgentRulesEmbedCode()
 const ENV_VAR_PLACEHOLDER = "${ENV_VAR}"
+const MDC_GLOBS_PLACEHOLDER = "**/*.{ts,tsx}"
 const MODES = [
   { id: "convert", label: m.tools_common_mode_convert_sync() },
   { id: "lint", label: m.tools_rules_mode_lint() },
 ] as const
 const BUNDLE_VIEWS = [
   { id: "all", label: m.tools_rules_bundle_all() },
-  { id: "agents-md", label: "AGENTS.md" },
-  { id: "claude-md", label: "CLAUDE.md" },
+  { id: "agents-md", label: tools_common_file_agents_md() },
+  { id: "claude-md", label: tools_common_file_claude_md() },
   { id: "cursor-bridge", label: "agents-bridge.mdc" },
 ] as const
 const CLAUDE_EXPORT_MODES = [
@@ -226,8 +229,30 @@ export function AgentRulesConverterWorkbench() {
                         placeholder={m.tools_rules_mdc_desc_placeholder()}
                       />
                     </div>
-                    <div className="flex flex-col gap-1"><Label htmlFor="mdc-globs-input" className="text-xs text-muted-foreground">globs</Label><Input id="mdc-globs-input" value={mdcOptions.globs} onChange={(e) => setMdcOptions((p) => ({ ...p, globs: e.target.value }))} className="h-8 font-mono text-xs" placeholder="**/*.{ts,tsx}" /></div>
-                    <div className="flex items-end"><label htmlFor="mdc-always-apply" className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 font-mono text-xs text-foreground"><Checkbox id="mdc-always-apply" checked={mdcOptions.alwaysApply} onCheckedChange={(v) => setMdcOptions((p) => ({ ...p, alwaysApply: Boolean(v) }))} data-testid="mdc-always-apply-toggle" /><span>alwaysApply</span></label></div>
+                    <div className="flex flex-col gap-1">
+                      <Label htmlFor="mdc-globs-input" className="text-xs text-muted-foreground">globs</Label>
+                      <Input
+                        id="mdc-globs-input"
+                        value={mdcOptions.globs}
+                        onChange={(e) => setMdcOptions((p) => ({ ...p, globs: e.target.value }))}
+                        className="h-8 font-mono text-xs"
+                        placeholder={MDC_GLOBS_PLACEHOLDER}
+                      />
+                    </div>
+                    <div className="flex items-end">
+                      <label
+                        htmlFor="mdc-always-apply"
+                        className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 font-mono text-xs text-foreground"
+                      >
+                        <Checkbox
+                          id="mdc-always-apply"
+                          checked={mdcOptions.alwaysApply}
+                          onCheckedChange={(v) => setMdcOptions((p) => ({ ...p, alwaysApply: Boolean(v) }))}
+                          data-testid="mdc-always-apply-toggle"
+                        />
+                        <span translate="no">alwaysApply</span>
+                      </label>
+                    </div>
                   </div>
                 ) : null}
                 {outputTab === "claude-md" ? (

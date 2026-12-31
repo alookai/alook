@@ -72,4 +72,13 @@ describe("file download control", () => {
       expect.any(Object),
     ))
   })
+
+  it("uses localized filename aria-label when rendered icon-only without tooltip", () => {
+    const view = render(
+      <FileDownloadButton url="/api/v1/files/report.txt" filename="report.txt">
+        <span aria-hidden="true">↓</span>
+      </FileDownloadButton>,
+    )
+    expect(view.getByRole("button", { name: "Download report.txt" })).toBeInTheDocument()
+  })
 })

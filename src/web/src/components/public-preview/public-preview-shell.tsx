@@ -1,6 +1,12 @@
 "use client"
 
 import { useRef, type CSSProperties, type ReactNode } from "react"
+import { agents_preview_my_bots } from "#paraglide/messages/agents_preview_my_bots"
+import { community_schedule_heading } from "#paraglide/messages/community_schedule_heading"
+import { community_settings_server_create_title } from "#paraglide/messages/community_settings_server_create_title"
+import { community_social_friends_tab } from "#paraglide/messages/community_social_friends_tab"
+import { home_demo_invite_server_aria } from "#paraglide/messages/home_demo_invite_server_aria"
+import { home_preview_machines_heading } from "#paraglide/messages/home_preview_machines_heading"
 import * as m from "#paraglide/messages"
 import {
   Bot, CalendarDays, ChevronDown, Inbox, MessageSquare, Monitor, Plus, Settings, UserPlus, Users, X,
@@ -20,10 +26,10 @@ export type PreviewChannelCategory = {
 }
 
 const HOME_NAV = [
-  { key: "home", label: "Friends", icon: Users },
-  { key: "machine", label: "Machines", icon: Monitor },
-  { key: "bots", label: "My Bots", icon: Bot },
-  { key: "schedule", label: "Schedule", icon: CalendarDays },
+  { key: "home", label: community_social_friends_tab, icon: Users },
+  { key: "machine", label: home_preview_machines_heading, icon: Monitor },
+  { key: "bots", label: agents_preview_my_bots, icon: Bot },
+  { key: "schedule", label: community_schedule_heading, icon: CalendarDays },
 ] as const
 
 const HOME_DMS = [
@@ -139,7 +145,7 @@ export function PublicPreviewShell(props: {
               type="button"
               variant="ghost"
               size="icon"
-              tooltip="Create a server"
+              tooltip={community_settings_server_create_title()}
               data-testid="community-server-add"
               className="size-9 rounded-full border border-border text-muted-foreground"
             >
@@ -165,7 +171,7 @@ export function PublicPreviewShell(props: {
                         type="button"
                         variant="ghost"
                         size="icon-xs"
-                        tooltip="Invite to server"
+                        tooltip={home_demo_invite_server_aria()}
                         data-testid="community-invite-entry"
                         className="text-muted-foreground"
                       >
@@ -198,7 +204,7 @@ export function PublicPreviewShell(props: {
                       {HOME_NAV.map(({ key, label, icon: Icon }) => (
                         <div key={key} className={navRow(key === scene)}>
                           <Icon className="size-4 shrink-0" />
-                          <span>{label}</span>
+                          <span>{label()}</span>
                         </div>
                       ))}
                     </div>

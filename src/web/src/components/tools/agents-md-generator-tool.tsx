@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from "react"
 import Link from "next/link"
+import { tools_common_file_agents_md } from "#paraglide/messages/tools_common_file_agents_md"
+import { tools_common_file_claude_md } from "#paraglide/messages/tools_common_file_claude_md"
 import * as m from "#paraglide/messages"
 import { ArrowRight, Check, RotateCcw } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
@@ -21,8 +23,8 @@ const MODES = [
   { id: "audit", label: m.tools_agents_md_mode_audit() },
 ] as const
 const FORMAT_TABS: readonly { id: OutputFormat; label: string }[] = [
-  { id: "agents-md", label: "AGENTS.md" },
-  { id: "claude-md", label: "CLAUDE.md" },
+  { id: "agents-md", label: tools_common_file_agents_md() },
+  { id: "claude-md", label: tools_common_file_claude_md() },
   { id: "multi-tool", label: m.tools_agents_md_format_multi() },
 ]
 const SHORT_STACK_LABELS: Record<TechStackId, string> = { "nextjs-ts": "Next.js / TS", "python-fastapi": "Python / FastAPI", "go-service": "Go", rust: "Rust", "fullstack-monorepo": "Monorepo" }

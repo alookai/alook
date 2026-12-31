@@ -2,8 +2,12 @@
 
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { community_pages_doc_preparing_editor } from "#paraglide/messages/community_pages_doc_preparing_editor"
+import { community_pages_doc_state_editing } from "#paraglide/messages/community_pages_doc_state_editing"
+import { community_pages_doc_state_unsaved } from "#paraglide/messages/community_pages_doc_state_unsaved"
 import { community_pages_opening_doc } from "#paraglide/messages/community_pages_opening_doc"
+import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
 import { home_demo_edit } from "#paraglide/messages/home_demo_edit"
+import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
 import { useDesktopPaneGuard, useDesktopPaneItem } from "@/contexts/community/desktop-pane-context"
 import { useCallback, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
@@ -216,8 +220,17 @@ export function AlookDocSheetSurface({
           >
             {common_action_cancel()}
           </Button>
-          <Button type="button" variant="default" size="sm" disabled={saving || !isDirty} data-testid={tid.docSaveButton} onClick={() => { void performSave() }}
-            className={cn(actionBtn, "px-3")}>{saving ? "Saving…" : "Save"}</Button>
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
+            disabled={saving || !isDirty}
+            data-testid={tid.docSaveButton}
+            onClick={() => { void performSave() }}
+            className={cn(actionBtn, "px-3")}
+          >
+            {saving ? community_settings_saving() : tools_codex_save_prefix()}
+          </Button>
         </>
       )}
       {page && doc?.canManageShare && !editing && shareTrigger(page.id)}
@@ -227,7 +240,13 @@ export function AlookDocSheetSurface({
   const editingStatusBadge = (
     <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
       <span className={cn("size-1.5 rounded-full", isDirty ? "bg-warning" : "bg-primary")} aria-hidden="true" />
-      <span className={showEmbeddedEditHeader ? undefined : "hidden sm:inline"}>{saving ? "Saving…" : isDirty ? "Unsaved" : "Editing"}</span>
+      <span className={showEmbeddedEditHeader ? undefined : "hidden sm:inline"}>
+        {saving
+          ? community_settings_saving()
+          : isDirty
+            ? community_pages_doc_state_unsaved()
+            : community_pages_doc_state_editing()}
+      </span>
     </span>
   )
   const headerActionGroup = (

@@ -1,16 +1,35 @@
 "use client"
 
 import type { ReactNode } from "react"
+import { community_social_friends_accept } from "#paraglide/messages/community_social_friends_accept"
+import { community_social_friends_reject } from "#paraglide/messages/community_social_friends_reject"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { common_action_unpin } from "#paraglide/messages/common_action_unpin"
+import { common_action_unpin_named } from "#paraglide/messages/common_action_unpin_named"
 import { common_label_pinned } from "#paraglide/messages/common_label_pinned"
+import { common_state_retrying } from "#paraglide/messages/common_state_retrying"
+import {
+  community_social_friends_accept_aria,
+} from "#paraglide/messages/community_social_friends_accept_aria"
+import {
+  community_shell_inbox_friend_requests_count,
+} from "#paraglide/messages/community_shell_inbox_friend_requests_count"
 import { community_shell_inbox_no_pinned_chats } from "#paraglide/messages/community_shell_inbox_no_pinned_chats"
 import {
   community_shell_inbox_no_pinned_chats_desc,
 } from "#paraglide/messages/community_shell_inbox_no_pinned_chats_desc"
 import { community_shell_inbox_pinned_load_error } from "#paraglide/messages/community_shell_inbox_pinned_load_error"
+import {
+  community_social_friends_reject_aria,
+} from "#paraglide/messages/community_social_friends_reject_aria"
 import { community_shell_unread } from "#paraglide/messages/community_shell_unread"
 import { PinOff } from "lucide-react"
-import { AlertCircle, type Inbox, LoaderCircle, Pin } from "@/components/icons/lucide"
+import { AlertCircle, Check, type Inbox, LoaderCircle, Pin, X } from "@/components/icons/lucide"
+import type { ActionableFriendRequest } from "@/hooks/community/use-friend-request-action-state"
+import type { InboxFriendRequest } from "@/lib/community/models/inbox"
+import type { CommunityProfile } from "@/lib/community/models/people"
+import { readCommunityProfile } from "@/lib/community/social/profile-read"
+import { InboxIconAction } from "./inbox-unread-indicator"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
@@ -131,7 +150,7 @@ export function AttentionLoadError({
               variant="ghost"
               size="sm"
               disabled={retrying}
-              aria-label={retrying ? "Retrying…" : undefined}
+              aria-label={retrying ? common_state_retrying() : undefined}
               onClick={onRetry}
               className="h-8 rounded-full px-3 text-xs font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
             >
@@ -351,8 +370,8 @@ export function InboxPinnedTab({
                           <IconButton
                             variant="ghost"
                             size="icon-sm"
-                            tooltip="Unpin"
-                            aria-label={`Unpin ${item.name}`}
+                            tooltip={common_action_unpin()}
+                            aria-label={common_action_unpin_named({ name: item.name })}
                             data-testid={tid.inboxPinnedUnpin(item.channelId)}
                             onClick={(event) => {
                               event.stopPropagation()
@@ -374,5 +393,138 @@ export function InboxPinnedTab({
         </InboxSingleDeckFrame>
       )}
     </div>
+  )
+}
+
+export function InboxFriendRequestsSection({
+  friendRequests,
+  profilesByUserId,
+  onOpenFriendRequests,
+  onAcceptFriendRequest,
+  onRejectFriendRequest,
+  onRetryFriendRequest,
+}: {
+  friendRequests: ActionableFriendRequest<InboxFriendRequest>[]
+  profilesByUserId: ReadonlyMap<string, CommunityProfile>
+  onOpenFriendRequests?: () => void
+  onAcceptFriendRequest?: (item: ActionableFriendRequest<InboxFriendRequest>) => void
+  onRejectFriendRequest?: (item: ActionableFriendRequest<InboxFriendRequest>) => void
+  onRetryFriendRequest?: (item: ActionableFriendRequest<InboxFriendRequest>) => void
+}) {
+  return (
+    <ScrollAreaRoot className="pointer-events-auto mb-1 max-h-36 shrink-0 overflow-hidden">
+      <ScrollAreaViewport className="max-h-36 overflow-x-hidden overflow-y-auto overscroll-contain">
+        <ScrollAreaContent className="flex flex-col gap-1.5 px-4 py-1 sm:px-24">
+          <div
+            className={cn(
+              "w-fit rounded-full px-2.5 py-0.5 text-xs font-medium text-muted-foreground",
+              styles.floatingPill,
+            )}
+          >
+            {community_shell_inbox_friend_requests_count({ count: friendRequests.length })}
+          </div>
+          {friendRequests.map((item) => {
+            const request = item.row
+            if (request.pendingIdentity) {
+              return (
+                <div
+                  key={request.id}
+                  data-testid={tid.inboxFriendRequest(request.id)}
+                  className={cn("flex items-center gap-2 rounded-2xl px-3 py-2 sm:px-3.5", styles.floatingPill)}
+                >
+                  <Skeleton className="size-8 shrink-0 rounded-full" />
+                  <div className="flex min-w-0 flex-1 flex-col gap-2">
+                    <Skeleton className="h-3.5 w-28 rounded" />
+                  </div>
+                </div>
+              )
+            }
+            const profile = readCommunityProfile(profilesByUserId.get(request.userId), request.userId)
+            const pending = item.status === "pending"
+            return (
+              <div
+                key={request.id}
+                data-testid={tid.inboxFriendRequest(request.id)}
+                aria-busy={pending || undefined}
+                className={cn(
+                  "rounded-2xl px-3 py-1.5 transition-colors duration-150 motion-reduce:transition-none",
+                  "sm:px-3.5 sm:py-2",
+                  styles.floatingPill,
+                )}
+              >
+                <div className="flex items-center gap-2">
+                  <button
+                    data-testid={tid.inboxFriendRequestOpen(request.id)}
+                    onClick={onOpenFriendRequests}
+                    className={cn(
+                      "flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg text-left text-sm",
+                      "outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8",
+                    )}
+                  >
+                    <Avatar label={profile.avatar} seed={request.userId} size={32} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium">
+                        {profile.name}
+                        {profile.discriminator && (
+                          <span className="ml-1 text-xs font-normal tracking-wide text-muted-foreground">
+                            #{profile.discriminator}
+                          </span>
+                        )}
+                      </span>
+                    </span>
+                  </button>
+                  <div className="-me-1.5 flex shrink-0 gap-0.5 sm:-me-1">
+                    <InboxIconAction
+                      compact
+                      data-testid={tid.inboxFriendRequestAccept(request.id)}
+                      disabled={pending}
+                      onClick={() => onAcceptFriendRequest?.(item)}
+                      tooltip={community_social_friends_accept()}
+                      aria-label={community_social_friends_accept_aria({ name: profile.name })}
+                      className="text-muted-foreground"
+                    >
+                      {pending && item.action === "accept"
+                        ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
+                        : <Check className={pending ? "size-4" : "size-4 text-status-online"} />}
+                    </InboxIconAction>
+                    <InboxIconAction
+                      compact
+                      data-testid={tid.inboxFriendRequestReject(request.id)}
+                      disabled={pending}
+                      onClick={() => onRejectFriendRequest?.(item)}
+                      tooltip={community_social_friends_reject()}
+                      aria-label={community_social_friends_reject_aria({ name: profile.name })}
+                      className="text-muted-foreground"
+                    >
+                      {pending && item.action === "reject"
+                        ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
+                        : <X className="size-4 text-destructive" />}
+                    </InboxIconAction>
+                  </div>
+                </div>
+                {item.error && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="mt-1 flex items-center justify-end gap-2 text-xs text-destructive"
+                  >
+                    <span>{item.error}</span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="min-h-11 min-w-11 font-medium underline sm:min-h-0 sm:min-w-0"
+                      onClick={() => onRetryFriendRequest?.(item)}
+                    >
+                      {common_action_retry()}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </ScrollAreaContent>
+      </ScrollAreaViewport>
+      <ScrollBar orientation="vertical" className="right-0.5" />
+    </ScrollAreaRoot>
   )
 }

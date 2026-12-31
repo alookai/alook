@@ -1,5 +1,10 @@
 "use client"
 
+import { community_shell_quick_switcher_new_tab } from "#paraglide/messages/community_shell_quick_switcher_new_tab"
+import {
+  community_shell_tabs_collapse_side_panel,
+} from "#paraglide/messages/community_shell_tabs_collapse_side_panel"
+import { community_shell_tabs_expand_side_panel } from "#paraglide/messages/community_shell_tabs_expand_side_panel"
 import { community_shell_tabs_open_aria } from "#paraglide/messages/community_shell_tabs_open_aria"
 import { useTabStrip } from "@/contexts/community/desktop-tabs"
 import type { DesktopPaneToggleState } from "@/contexts/community/desktop-pane-context"
@@ -132,7 +137,7 @@ export function DesktopTabBar({
           ref={newTabRef}
           type="button"
           variant="ghost"
-          tooltip="New tab"
+          tooltip={community_shell_quick_switcher_new_tab()}
           tooltipSide="bottom"
           disabled={!canOpenNewTab}
           data-testid="desktop-tab-new"
@@ -156,7 +161,11 @@ export function DesktopTabBar({
             type="button"
             variant="ghost"
             size="icon-sm"
-            tooltip={sidePaneToggle.open ? "Collapse side panel" : `Expand side panel (${sidePaneToggle.count})`}
+            tooltip={
+              sidePaneToggle.open
+                ? community_shell_tabs_collapse_side_panel()
+                : community_shell_tabs_expand_side_panel({ count: String(sidePaneToggle.count) })
+            }
             tooltipSide="bottom"
             aria-pressed={sidePaneToggle.open}
             data-slot="desktop-pane-toggle"

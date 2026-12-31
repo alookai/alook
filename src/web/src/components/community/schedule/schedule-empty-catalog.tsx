@@ -2,6 +2,14 @@
 
 import { common_action_jump } from "#paraglide/messages/common_action_jump"
 import { community_bots_create_title } from "#paraglide/messages/community_bots_create_title"
+import {
+  community_bots_local_trigger_opening_chat,
+} from "#paraglide/messages/community_bots_local_trigger_opening_chat"
+import { community_schedule_ask_bot_named } from "#paraglide/messages/community_schedule_ask_bot_named"
+import { community_schedule_ask_bot_new } from "#paraglide/messages/community_schedule_ask_bot_new"
+import { community_schedule_ask_bot_schedule } from "#paraglide/messages/community_schedule_ask_bot_schedule"
+import { community_schedule_bot_empty_desc } from "#paraglide/messages/community_schedule_bot_empty_desc"
+import { community_schedule_bot_empty_title } from "#paraglide/messages/community_schedule_bot_empty_title"
 import { community_schedule_choose_bot_label } from "#paraglide/messages/community_schedule_choose_bot_label"
 import { community_schedule_empty_no_bots_desc } from "#paraglide/messages/community_schedule_empty_no_bots_desc"
 import { community_schedule_empty_no_bots_title } from "#paraglide/messages/community_schedule_empty_no_bots_title"
@@ -9,6 +17,14 @@ import { community_schedule_empty_range_title } from "#paraglide/messages/commun
 import {
   community_schedule_empty_starter_subtitle,
 } from "#paraglide/messages/community_schedule_empty_starter_subtitle"
+import { community_schedule_idea_custom_desc } from "#paraglide/messages/community_schedule_idea_custom_desc"
+import { community_schedule_idea_custom_title } from "#paraglide/messages/community_schedule_idea_custom_title"
+import { community_schedule_idea_daily_desc } from "#paraglide/messages/community_schedule_idea_daily_desc"
+import { community_schedule_idea_daily_title } from "#paraglide/messages/community_schedule_idea_daily_title"
+import { community_schedule_idea_morning_desc } from "#paraglide/messages/community_schedule_idea_morning_desc"
+import { community_schedule_idea_morning_title } from "#paraglide/messages/community_schedule_idea_morning_title"
+import { community_schedule_idea_weekly_desc } from "#paraglide/messages/community_schedule_idea_weekly_desc"
+import { community_schedule_idea_weekly_title } from "#paraglide/messages/community_schedule_idea_weekly_title"
 import { community_schedule_show_all_bots } from "#paraglide/messages/community_schedule_show_all_bots"
 import { useState } from "react"
 import { Activity, ArrowRight, Bell, Bookmark, Bot, CalendarDays, ChevronDown, FileText } from "@/components/icons/lucide"
@@ -27,8 +43,8 @@ import type { ScheduleActor } from "./schedule-types"
 const SCHEDULE_STARTER_TEMPLATES = [
   {
     id: "daily-standup",
-    title: "Daily summary",
-    description: "Summarize channel updates every weekday at 9:00 AM.",
+    title: community_schedule_idea_daily_title,
+    description: community_schedule_idea_daily_desc,
     cadence: "Weekdays · 9:00 AM",
     icon: FileText,
     prompt:
@@ -36,8 +52,8 @@ const SCHEDULE_STARTER_TEMPLATES = [
   },
   {
     id: "pr-ci-watch",
-    title: "Morning project check",
-    description: "Check open tasks and flag anything that needs attention every morning.",
+    title: community_schedule_idea_morning_title,
+    description: community_schedule_idea_morning_desc,
     cadence: "Weekdays · 10:00 AM",
     icon: Activity,
     prompt:
@@ -45,8 +61,8 @@ const SCHEDULE_STARTER_TEMPLATES = [
   },
   {
     id: "weekly-recap",
-    title: "Weekly recap",
-    description: "Compile key decisions and open threads every Friday afternoon.",
+    title: community_schedule_idea_weekly_title,
+    description: community_schedule_idea_weekly_desc,
     cadence: "Fridays · 4:00 PM",
     icon: Bookmark,
     prompt:
@@ -54,8 +70,8 @@ const SCHEDULE_STARTER_TEMPLATES = [
   },
   {
     id: "custom-reminder",
-    title: "Custom reminder",
-    description: "Create a one-time or recurring reminder in any channel or DM.",
+    title: community_schedule_idea_custom_title,
+    description: community_schedule_idea_custom_desc,
     cadence: "Flexible",
     icon: Bell,
     prompt:
@@ -188,7 +204,11 @@ export function ScheduleEmptyCatalog({
               }}
             >
               <ScheduleActorAvatar actor={directBot} size={15} />
-              <span>{askingBot ? "Opening chat…" : `Ask ${directBot.name} to schedule`}</span>
+              <span>
+                {askingBot
+                  ? community_bots_local_trigger_opening_chat()
+                  : community_schedule_ask_bot_schedule({ name: directBot.name })}
+              </span>
             </Button>
           ) : bots.length > 1 && onAskBot ? (
             <Button
@@ -201,7 +221,11 @@ export function ScheduleEmptyCatalog({
               className="h-8 gap-1 px-2.5 text-xs text-muted-foreground hover:text-foreground"
               onClick={() => setJumpBotPickerOpen((open) => !open)}
             >
-              <span>{askingBot ? "Opening chat…" : "Ask a bot to schedule something new"}</span>
+              <span>
+                {askingBot
+                  ? community_bots_local_trigger_opening_chat()
+                  : community_schedule_ask_bot_new()}
+              </span>
               <ChevronDown
                 className={cn("size-3 shrink-0 transition-transform duration-150", jumpBotPickerOpen && "rotate-180")}
                 aria-hidden="true"
@@ -282,8 +306,8 @@ export function ScheduleEmptyCatalog({
       <div className="flex flex-1 flex-col items-center justify-center px-6 py-12">
         <EmptyState
           icon={CalendarDays}
-          label={`No scheduled tasks for ${selectedBot.name} in these dates`}
-          description={`Ask ${selectedBot.name} to set up a recurring or one-time schedule, or view all bots.`}
+          label={community_schedule_bot_empty_title({ name: selectedBot.name })}
+          description={community_schedule_bot_empty_desc({ name: selectedBot.name })}
           action={
             <>
               {onAskBot ? (
@@ -298,7 +322,11 @@ export function ScheduleEmptyCatalog({
                     onAskBot(selectedBot.id)
                   }}
                 >
-                  <span>{askingBot ? "Opening chat…" : `Ask ${selectedBot.name}`}</span>
+                  <span>
+                    {askingBot
+                      ? community_bots_local_trigger_opening_chat()
+                      : community_schedule_ask_bot_named({ name: selectedBot.name })}
+                  </span>
                 </Button>
               ) : null}
               {onClearBotFilter ? (
@@ -374,14 +402,14 @@ export function ScheduleEmptyCatalog({
                 <div className="flex w-full items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
                     <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-                    {template.title}
+                    {template.title()}
                   </span>
                   <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                     {template.cadence}
                   </span>
                 </div>
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  {template.description}
+                  {template.description()}
                 </p>
               </button>
 

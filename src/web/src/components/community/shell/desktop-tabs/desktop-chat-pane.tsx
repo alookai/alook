@@ -11,6 +11,9 @@ import {
   type ReactNode,
   type RefObject,
 } from "react"
+import { community_shell_tabs_close_named } from "#paraglide/messages/community_shell_tabs_close_named"
+import { community_shell_tabs_collapse_panel } from "#paraglide/messages/community_shell_tabs_collapse_panel"
+import { community_shell_tabs_expand_side_panel } from "#paraglide/messages/community_shell_tabs_expand_side_panel"
 import { community_shell_tabs_panel_aria } from "#paraglide/messages/community_shell_tabs_panel_aria"
 import { community_shell_tabs_resize_panel_aria } from "#paraglide/messages/community_shell_tabs_resize_panel_aria"
 import { community_shell_tabs_side_panel_aria } from "#paraglide/messages/community_shell_tabs_side_panel_aria"
@@ -167,7 +170,10 @@ export function DesktopPaneTabs({
                   <span className="truncate">{item.title}</span>
                 </button>
                 <span className={styles.tabCloseWrap}>
-                  <IconButton tooltip={"Close " + item.title} tooltipSide="bottom" variant="ghost"
+                  <IconButton
+                    tooltip={community_shell_tabs_close_named({ name: item.title })}
+                    tooltipSide="bottom"
+                    variant="ghost"
                     onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); close(item.key) }}
                     className={cn(multi && styles.tabCloseButton, "flex size-5 shrink-0 items-center justify-center rounded-sm p-0 hover:bg-foreground/8 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                       multi ? (isActive ? "text-foreground/75" : "text-muted-foreground/75 group-hover/tab:text-foreground") : "text-muted-foreground/75")}>
@@ -179,7 +185,11 @@ export function DesktopPaneTabs({
           })}
         </div>
         {onCollapse && (
-          <IconButton tooltip="Collapse panel" tooltipSide="bottom" variant="ghost" size="icon-sm"
+          <IconButton
+            tooltip={community_shell_tabs_collapse_panel()}
+            tooltipSide="bottom"
+            variant="ghost"
+            size="icon-sm"
             onPointerDown={e => e.stopPropagation()} onClick={onCollapse}
             className="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
             <PanelRightClose className="size-4" aria-hidden="true" />
@@ -342,7 +352,7 @@ export const DesktopChatPane = memo(function DesktopChatPane({
             type="button"
             variant="ghost"
             size="icon-sm"
-            tooltip={`Expand side panel (${panel.items.length})`}
+            tooltip={community_shell_tabs_expand_side_panel({ count: String(panel.items.length) })}
             tooltipSide="left"
             data-slot="desktop-pane-expand"
             data-testid="desktop-pane-expand"

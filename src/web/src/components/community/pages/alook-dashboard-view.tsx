@@ -4,9 +4,23 @@ import { common_filter_all } from "#paraglide/messages/common_filter_all"
 import { community_pages_dashboard_as_of } from "#paraglide/messages/community_pages_dashboard_as_of"
 import { community_pages_dashboard_clear_filters } from "#paraglide/messages/community_pages_dashboard_clear_filters"
 import { community_pages_dashboard_filters_aria } from "#paraglide/messages/community_pages_dashboard_filters_aria"
+import {
+  community_pages_dashboard_format_error_desc,
+} from "#paraglide/messages/community_pages_dashboard_format_error_desc"
 import { community_pages_dashboard_no_matching_data } from "#paraglide/messages/community_pages_dashboard_no_matching_data"
+import { community_pages_dashboard_note } from "#paraglide/messages/community_pages_dashboard_note"
+import {
+  community_pages_dashboard_open_error_title,
+} from "#paraglide/messages/community_pages_dashboard_open_error_title"
 import { community_pages_dashboard_showing_rows } from "#paraglide/messages/community_pages_dashboard_showing_rows"
+import {
+  community_pages_dashboard_table_no_rows,
+} from "#paraglide/messages/community_pages_dashboard_table_no_rows"
+import {
+  community_pages_dashboard_table_showing_zero,
+} from "#paraglide/messages/community_pages_dashboard_table_showing_zero"
 import { community_pages_dashboard_takeaway } from "#paraglide/messages/community_pages_dashboard_takeaway"
+import { community_pages_dashboard_total } from "#paraglide/messages/community_pages_dashboard_total"
 import { community_pages_dashboard_updated } from "#paraglide/messages/community_pages_dashboard_updated"
 import { community_pages_opening_dashboard } from "#paraglide/messages/community_pages_opening_dashboard"
 import { useMemo, useState } from "react"
@@ -196,7 +210,9 @@ function PieDonutChart({ data }: { data: ComputedChartData }) {
                 <tspan x={viewBox.cx} y={(viewBox.cy ?? 0) - 4} className="fill-foreground font-mono text-lg font-bold">
                   {fmt(total)}
                 </tspan>
-                <tspan x={viewBox.cx} y={(viewBox.cy ?? 0) + 14} className="fill-muted-foreground text-xs">Total</tspan>
+                <tspan x={viewBox.cx} y={(viewBox.cy ?? 0) + 14} className="fill-muted-foreground text-xs">
+                  {community_pages_dashboard_total()}
+                </tspan>
               </text>
             ))} />
           </Pie>
@@ -377,7 +393,9 @@ function TableCardBody({
                 colSpan={Math.max(computed.columns.length, 1)}
                 className="py-8 text-center font-mono text-xs text-muted-foreground"
               >
-                {truncated ? `Showing 0 of ${computed.rows.length} rows` : "No matching rows"}
+                {truncated
+                  ? community_pages_dashboard_table_showing_zero({ total: String(computed.rows.length) })
+                  : community_pages_dashboard_table_no_rows()}
               </TableCell>
             </TableRow>
           ) : visible.map((row, rIdx) => (
@@ -631,7 +649,9 @@ function DashboardBody({
               <div key={widget.id} className={cls}>
                 <Card className="@container h-full gap-4 py-5 has-data-[slot=card-footer]:pb-0">
                   <CardHeader className="px-5">
-                    <p className="font-mono text-xs text-muted-foreground">{KICKERS[widget.type] ?? "Note"}</p>
+                    <p className="font-mono text-xs text-muted-foreground">
+                      {KICKERS[widget.type] ?? community_pages_dashboard_note()}
+                    </p>
                     {widget.title ? <CardTitle className="text-base">{widget.title}</CardTitle> : null}
                     {widget.caption ? <CardDescription className="text-xs">{widget.caption}</CardDescription> : null}
                   </CardHeader>
@@ -687,8 +707,8 @@ export function DashboardSurfaceState({
       <ArtifactErrorState
         error={{
           kind: "error",
-          title: "Couldn’t open this dashboard",
-          description: "This dashboard has a formatting problem. Try again or ask the sender to fix it.",
+          title: community_pages_dashboard_open_error_title(),
+          description: community_pages_dashboard_format_error_desc(),
           retryable: true,
         }}
         onRetry={onRetry}

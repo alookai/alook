@@ -1,6 +1,9 @@
 "use client"
 
 import { memo, useCallback, useId, type Ref } from "react"
+import {
+  community_shell_inbox_tooltip_with_desc,
+} from "#paraglide/messages/community_shell_inbox_tooltip_with_desc"
 import { home_preview_inbox } from "#paraglide/messages/home_preview_inbox"
 import { Inbox } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
@@ -105,7 +108,13 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
     <IconButton
       variant="ghost"
       size="icon-sm"
-      tooltip={open || opening ? null : questions ? `Inbox · ${srDescription}` : "Inbox"}
+      tooltip={
+        open || opening
+          ? null
+          : questions
+            ? community_shell_inbox_tooltip_with_desc({ description: srDescription })
+            : home_preview_inbox()
+      }
       ref={buttonRef}
       type="button"
       data-slot="community-inbox-action"

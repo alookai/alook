@@ -1,19 +1,27 @@
 import { DISCORD_INVITE_URL } from "@/lib/discord-invite"
 import Link from "next/link";
 import Image from "next/image";
+import { community_bots_privacy_heading } from "#paraglide/messages/community_bots_privacy_heading";
+import { nav_blog } from "#paraglide/messages/nav_blog";
+import { nav_terms } from "#paraglide/messages/nav_terms";
+import { nav_use_cases } from "#paraglide/messages/nav_use_cases";
 import * as m from "#paraglide/messages";
 import { BRAND_SLOGAN } from "@/lib/brand-copy";
 import { GithubOutboundLink } from "@/components/layout/github-outbound-link";
 
-const footerLinks = [
-  { href: "/usecases", label: "Use Cases" },
-  { href: "/blog", label: "Blog" },
+const footerLinks: ReadonlyArray<{
+  href: string;
+  label: string | (() => string);
+  external?: boolean;
+}> = [
+  { href: "/usecases", label: nav_use_cases },
+  { href: "/blog", label: nav_blog },
   { href: "/llms.txt", label: "llms.txt" },
   { href: "https://github.com/alookai/alook", label: "GitHub", external: true },
   { href: DISCORD_INVITE_URL, label: "Discord", external: true },
   { href: "https://x.com/alook_ai", label: "X", external: true },
-  { href: "/privacy", label: "Privacy" },
-  { href: "/terms", label: "Terms" },
+  { href: "/privacy", label: community_bots_privacy_heading },
+  { href: "/terms", label: nav_terms },
   { href: "/dpa", label: "DPA" },
 ];
 
@@ -143,38 +151,39 @@ export function PublicLayout({
               className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2"
               aria-label={m.nav_footer_aria()}
             >
-              {footerLinks.map((link) =>
-                link.href === "https://github.com/alookai/alook" ? (
+              {footerLinks.map((link) => {
+                const label = typeof link.label === "function" ? link.label() : link.label;
+                return link.href === "https://github.com/alookai/alook" ? (
                   <GithubOutboundLink
-                    key={link.label}
+                    key={link.href}
                     surface="public_footer"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-xs font-mono text-muted-foreground transition-opacity hover:opacity-70"
                   >
-                    {link.label}
+                    {label}
                   </GithubOutboundLink>
                 ) : link.external ? (
                   <a
-                    key={link.label}
+                    key={link.href}
                     href={link.href}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-xs font-mono text-muted-foreground transition-opacity hover:opacity-70"
                   >
-                    {link.label}
+                    {label}
                   </a>
                 ) : (
                   <ZoneLink
-                    key={link.label}
+                    key={link.href}
                     href={link.href}
                     zone={zone}
                     className="text-xs font-mono text-muted-foreground transition-opacity hover:opacity-70"
                   >
-                    {link.label}
+                    {label}
                   </ZoneLink>
-                )
-              )}
+                );
+              })}
             </nav>
 
             <span className="text-2xs font-mono text-muted-foreground">

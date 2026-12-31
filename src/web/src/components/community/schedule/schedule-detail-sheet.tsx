@@ -1,6 +1,12 @@
 "use client"
 
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import {
+  community_bots_local_trigger_opening_chat,
+} from "#paraglide/messages/community_bots_local_trigger_opening_chat"
+import { community_schedule_ask_bot_pick_chat } from "#paraglide/messages/community_schedule_ask_bot_pick_chat"
+import { community_schedule_ask_bot_update } from "#paraglide/messages/community_schedule_ask_bot_update"
+import { community_schedule_default_title } from "#paraglide/messages/community_schedule_default_title"
 import { community_schedule_detail_empty_message } from "#paraglide/messages/community_schedule_detail_empty_message"
 import { community_schedule_detail_load_error } from "#paraglide/messages/community_schedule_detail_load_error"
 import {
@@ -337,7 +343,7 @@ export function ScheduleDetailSheet({
       }}
       desktopWidth={500}
       contentTestId={tid.scheduleDetailSheet}
-      title={event?.title ?? "Scheduled task"}
+      title={event?.title ?? community_schedule_default_title()}
       description={
         scheduleSummary ? (
           <span className="font-mono text-xs tabular-nums text-muted-foreground">
@@ -364,10 +370,10 @@ export function ScheduleDetailSheet({
           }}
         >
           {askingBot
-            ? "Opening chat…"
+            ? community_bots_local_trigger_opening_chat()
             : sourceDegraded
-              ? `Ask ${event.creator.name} to pick a new chat`
-              : `Ask ${event.creator.name} to update or cancel`}
+              ? community_schedule_ask_bot_pick_chat({ name: event.creator.name })
+              : community_schedule_ask_bot_update({ name: event.creator.name })}
         </Button>
       ) : undefined}
     >

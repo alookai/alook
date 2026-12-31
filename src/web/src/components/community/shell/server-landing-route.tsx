@@ -1,5 +1,12 @@
 "use client"
 
+import { community_channels_create_channel } from "#paraglide/messages/community_channels_create_channel"
+import {
+  community_shell_server_empty_admin_desc,
+} from "#paraglide/messages/community_shell_server_empty_admin_desc"
+import {
+  community_channels_empty_member_desc,
+} from "#paraglide/messages/community_channels_empty_member_desc"
 import { community_shell_server_no_channels } from "#paraglide/messages/community_shell_server_no_channels"
 import { overlayLoad } from "@/lib/overlay-load"
 import { createElement, useCallback, useEffect, useRef, useState } from "react"
@@ -77,8 +84,8 @@ export default function ServerDefaultPage() {
           label={community_shell_server_no_channels()}
           description={
             isAdmin
-              ? "Create your first channel to start organizing conversations."
-              : "Channels will appear here once an admin adds them."
+              ? community_shell_server_empty_admin_desc()
+              : community_channels_empty_member_desc()
           }
           action={
             isAdmin ? (
@@ -92,7 +99,7 @@ export default function ServerDefaultPage() {
                 }}
               >
                 <Plus aria-hidden="true" className="size-4" />
-                Create channel
+                {community_channels_create_channel()}
               </Button>
             ) : undefined
           }

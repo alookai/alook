@@ -4,6 +4,7 @@ import { cleanup } from "@testing-library/react"
 import { fireEvent, render } from "@/test/react-dom-harness"
 import * as analyticsFoundation from "@/lib/analytics-foundation"
 import { resetEmptyStateTelemetryForTests } from "@/hooks/community/use-empty-state-telemetry"
+import { ScheduleBotNotice } from "./schedule-bot-notice"
 import { ScheduleEmptyCatalog } from "./schedule-empty-catalog"
 import type { ScheduleActor } from "./schedule-types"
 
@@ -153,5 +154,59 @@ describe("ScheduleEmptyCatalog empty-state telemetry", () => {
     fireEvent.click(multi.getByRole("button", { name: /Daily summary/i }))
     fireEvent.click(multi.getByRole("button", { name: "Ben" }))
     expect(onAskBot).toHaveBeenCalledWith("bot-b", expect.any(String))
+  })
+
+  it("shows opening-chat labels while asking a bot in empty catalog and notice banners", () => {
+    const onAskBot = vi.fn()
+    const targetDate = new Date("2026-12-31T09:00:00Z")
+    const jumpTarget = {
+      kind: "next" as const,
+      iso: targetDate.toISOString(),
+      targetDate,
+      event: { title: "Daily sync", creator: botA },
+    }
+    const singleJump = render(
+      <ScheduleEmptyCatalog
+        bots={[botA]}
+        selectedBot={null}
+        onAskBot={onAskBot}
+        askingBot
+        outsideRangeJump={jumpTarget as never}
+        onJumpToSchedule={vi.fn()}
+      />,
+    )
+    expect(singleJump.getByRole("button", { name: "Opening chat…" })).toBeDisabled()
+    singleJump.unmount()
+
+    const multiJump = render(
+      <ScheduleEmptyCatalog
+        bots={[botA, botB]}
+        selectedBot={null}
+        onAskBot={onAskBot}
+        askingBot
+        outsideRangeJump={jumpTarget as never}
+        onJumpToSchedule={vi.fn()}
+      />,
+    )
+    expect(multiJump.getByRole("button", { name: "Opening chat…" })).toBeDisabled()
+    multiJump.unmount()
+
+    const filtered = render(
+      <ScheduleEmptyCatalog bots={[botA, botB]} selectedBot={botA} onAskBot={onAskBot} askingBot />,
+    )
+    expect(filtered.getByRole("button", { name: "Opening chat…" })).toBeDisabled()
+    filtered.unmount()
+
+    const noticeSingle = render(
+      <ScheduleBotNotice bots={[botA]} selectedBot={null} onAskBot={onAskBot} askingBot />,
+    )
+    expect(noticeSingle.getByRole("button", { name: "Opening chat…" })).toBeDisabled()
+    noticeSingle.unmount()
+
+    const noticeMulti = render(
+      <ScheduleBotNotice bots={[botA, botB]} selectedBot={null} onAskBot={onAskBot} askingBot />,
+    )
+    expect(noticeMulti.getByRole("button", { name: "Opening chat…" })).toBeDisabled()
+    noticeMulti.unmount()
   })
 })

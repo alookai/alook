@@ -3,6 +3,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useRef } from "react";
 import { common_action_done } from "#paraglide/messages/common_action_done";
+import { common_bot_avatar_choose_aria } from "#paraglide/messages/common_bot_avatar_choose_aria";
 import { community_bots_avatar_change_photo } from "#paraglide/messages/community_bots_avatar_change_photo";
 import { community_bots_avatar_dialog_title } from "#paraglide/messages/community_bots_avatar_dialog_title";
 import { community_bots_avatar_shuffle } from "#paraglide/messages/community_bots_avatar_shuffle";
@@ -83,7 +84,7 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
             render={
               <button
                 type="button"
-                aria-label="Choose bot avatar"
+                aria-label={common_bot_avatar_choose_aria()}
                 data-testid={tid.botAvatarPickerTrigger}
                 className="rounded-full bg-background p-2 shadow-sm border border-border hover:border-primary/40 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />

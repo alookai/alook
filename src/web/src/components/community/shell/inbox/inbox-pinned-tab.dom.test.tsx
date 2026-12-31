@@ -2,8 +2,9 @@ import { createElement } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { fireEvent, render } from "@/test/react-dom-harness"
 import type { InboxPinnedDm } from "@/lib/community/models/inbox"
+import type { CommunityProfile } from "@/lib/community/models/people"
 import { tid } from "@/lib/community/testids"
-import { InboxPinnedTab } from "./inbox-pinned-tab"
+import { InboxFriendRequestsSection, InboxPinnedTab } from "./inbox-pinned-tab"
 
 const pinnedDmFixture: InboxPinnedDm = {
   channelId: "dm-pinned-1",
@@ -91,6 +92,58 @@ describe("InboxPinnedTab", () => {
 
     fireEvent.click(row.querySelector("a, button")!)
     expect(onOpenPinnedDm).toHaveBeenCalledWith(pinnedDmFixture)
+    view.unmount()
+  })
+
+  it("renders pending-identity skeletons and reject action states in InboxFriendRequestsSection", () => {
+    const onReject = vi.fn()
+    const view = render(createElement(InboxFriendRequestsSection, {
+      friendRequests: [
+        {
+          row: {
+            id: "fr-skel",
+            userId: "u-skel",
+            name: "",
+            avatar: "",
+            avatarVersion: null,
+            createdAt: "2026-12-30T00:00:00.000Z",
+            pendingIdentity: true,
+          },
+        },
+        {
+          row: {
+            id: "fr-idle",
+            userId: "u-idle",
+            name: "Kai",
+            avatar: "K",
+            avatarVersion: null,
+            createdAt: "2026-12-30T00:00:00.000Z",
+          },
+        },
+        {
+          row: {
+            id: "fr-rejecting",
+            userId: "u-rej",
+            name: "Lin",
+            avatar: "L",
+            avatarVersion: null,
+            createdAt: "2026-12-30T00:00:00.000Z",
+          },
+          status: "pending",
+          action: "reject",
+        },
+      ],
+      profilesByUserId: new Map<string, CommunityProfile>([
+        ["u-idle", { id: "u-idle", name: "Kai", avatar: "K", discriminator: "0001", kind: "human" }],
+        ["u-rej", { id: "u-rej", name: "Lin", avatar: "L", discriminator: "0002", kind: "human" }],
+      ]),
+      onRejectFriendRequest: onReject,
+    }))
+
+    expect(view.getByTestId(tid.inboxFriendRequest("fr-skel"))).toBeInTheDocument()
+    fireEvent.click(view.getByTestId(tid.inboxFriendRequestReject("fr-idle")))
+    expect(onReject).toHaveBeenCalledOnce()
+    expect(view.getByTestId(tid.inboxFriendRequestReject("fr-rejecting"))).toBeDisabled()
     view.unmount()
   })
 })

@@ -6,6 +6,9 @@ import { memo, useEffect, useRef } from "react";
 import { home_demo_invite_server_aria } from "#paraglide/messages/home_demo_invite_server_aria"
 import { community_shell_rail_leave_server } from "#paraglide/messages/community_shell_rail_leave_server";
 import {
+  community_channels_leave_target_title,
+} from "#paraglide/messages/community_channels_leave_target_title";
+import {
   community_shell_rail_leave_server_desc,
 } from "#paraglide/messages/community_shell_rail_leave_server_desc";
 import {
@@ -235,7 +238,7 @@ function SortableServerImpl({
             setConfirmLeave(nextOpen)
             onOverlayOpenChange?.("confirm", nextOpen)
           }}
-          title={`Leave ${server.name}?`}
+          title={community_channels_leave_target_title({ name: server.name })}
           description={community_shell_rail_leave_server_desc()}
           confirmLabel={community_shell_rail_leave_server()}
           confirmVariant="destructive"

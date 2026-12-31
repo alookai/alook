@@ -1,5 +1,12 @@
 "use client"
 
+import { community_shell_rail_server_settings } from "#paraglide/messages/community_shell_rail_server_settings"
+import {
+  community_shell_sidebar_load_channels_error,
+} from "#paraglide/messages/community_shell_sidebar_load_channels_error"
+import {
+  community_shell_sidebar_load_threads_error,
+} from "#paraglide/messages/community_shell_sidebar_load_threads_error"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { getServerDirectoryWindow } from "@/lib/community/channels/server-directory-window"
 import { readCommunityServerRailServers } from "@/lib/community-db/server-rail"
@@ -597,7 +604,11 @@ function ServerSidebar({
     <aside className="flex min-h-0 min-w-0 flex-1 flex-col">
       <ConversationResolutionErrorFrame
         as="div"
-        title={serverReadFailed && !currentServer ? "Couldn't load server channels." : "Couldn't load threads."}
+        title={
+          serverReadFailed && !currentServer
+            ? community_shell_sidebar_load_channels_error()
+            : community_shell_sidebar_load_threads_error()
+        }
         source={serverReadFailed && !currentServer ? "server_sidebar" : "server_forum_sidebar"}
         error={serverReadFailed && !currentServer ? serverReadError : forumSidebar.error}
         retrying={!routeCommitted || serverReadPending || forumSidebar.isFetching}
@@ -743,7 +754,7 @@ function ServerSettingsHost({
               fallback: (
                 <SettingsDialogSkeleton
                   onClose={() => settingsCloseGuard.requestClose()}
-                  label="Server settings"
+                  label={community_shell_rail_server_settings()}
                 />
               ),
             }}

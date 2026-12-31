@@ -2,9 +2,11 @@
 
 import { useMemo, useState } from "react"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { community_channels_threads } from "#paraglide/messages/community_channels_threads"
 import { community_shell_threads_load_failed } from "#paraglide/messages/community_shell_threads_load_failed"
 import { community_shell_threads_refresh_failed } from "#paraglide/messages/community_shell_threads_refresh_failed"
 import { community_shell_threads_retry_aria } from "#paraglide/messages/community_shell_threads_retry_aria"
+import { home_demo_members_title } from "#paraglide/messages/home_demo_members_title"
 import { MessagesSquare, Users } from "@/components/icons/lucide"
 import type { CommunityRole as Role } from "@alook/shared"
 
@@ -93,8 +95,8 @@ function CommunityPanelSheet({
   }, [displayed, threads])
   const profilesByUserId = useCanonicalIdentitiesByUserId(authorIds, displayed !== "members" && authorIds.length > 0)
   const { icon: Icon, label } = displayed === "members"
-    ? { icon: Users, label: "Members" }
-    : { icon: MessagesSquare, label: "Threads" }
+    ? { icon: Users, label: home_demo_members_title() }
+    : { icon: MessagesSquare, label: community_channels_threads() }
 
   return (
     <CommunitySheet

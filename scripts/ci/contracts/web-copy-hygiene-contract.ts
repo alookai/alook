@@ -14,7 +14,6 @@ export interface HardcodedCopyRatchet {
   schemaVersion: number
   policy: string
   maxHardcodedByFile: Record<string, number>
-  blindSpotHardcodedByFile?: Record<string, number>
 }
 
 export interface HardcodedCopyCounts {
@@ -660,20 +659,16 @@ function validateRatchetMap(
 export function validateHardcodedCopyRatchet(
   countsByFile: Readonly<Record<string, number>>,
   ratchet: HardcodedCopyRatchet,
-  blindSpotCountsByFile?: Readonly<Record<string, number>>,
 ): string[] {
   const violations = validateRatchetMap(
     countsByFile,
     ratchet.maxHardcodedByFile,
     "hardcoded-copy ratchet",
   )
-  if (blindSpotCountsByFile) {
+  if ("blindSpotHardcodedByFile" in ratchet) {
     violations.push(
-      ...validateRatchetMap(
-        blindSpotCountsByFile,
-        ratchet.blindSpotHardcodedByFile ?? {},
-        "blind-spot hardcoded-copy ratchet",
-      ),
+      'Retired "blindSpotHardcodedByFile" field is forbidden in web-hardcoded-copy-ratchet.json; '
+      + "all hardcoded UI copy classes are enforced at 0.",
     )
   }
   return violations
@@ -801,13 +796,7 @@ export function validateWebCopyHygiene(
     baseHardcodedCountsByFile[file] = counts.base
     blindSpotHardcodedCountsByFile[file] = counts.blindSpot
   }
-  violations.push(
-    ...validateHardcodedCopyRatchet(
-      baseHardcodedCountsByFile,
-      ratchet,
-      blindSpotHardcodedCountsByFile,
-    ),
-  )
+  violations.push(...validateHardcodedCopyRatchet(hardcodedCountsByFile, ratchet))
 
   return {
     scannedTsxCount: ratchetFiles.length,

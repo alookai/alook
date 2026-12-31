@@ -1,7 +1,16 @@
 "use client"
 
 import { community_bots_machine_label } from "#paraglide/messages/community_bots_machine_label"
+import {
+  community_onboarding_machine_bots_title,
+} from "#paraglide/messages/community_onboarding_machine_bots_title"
+import {
+  community_onboarding_machine_connect_title,
+} from "#paraglide/messages/community_onboarding_machine_connect_title"
 import { community_onboarding_machine_cross_alt } from "#paraglide/messages/community_onboarding_machine_cross_alt"
+import {
+  community_onboarding_machine_cross_title,
+} from "#paraglide/messages/community_onboarding_machine_cross_title"
 import { community_onboarding_machine_files_label } from "#paraglide/messages/community_onboarding_machine_files_label"
 import {
   community_onboarding_machine_gallery_desc,
@@ -12,6 +21,9 @@ import {
 import { community_onboarding_machine_local_alt } from "#paraglide/messages/community_onboarding_machine_local_alt"
 import { community_onboarding_machine_local_title } from "#paraglide/messages/community_onboarding_machine_local_title"
 import { community_onboarding_machine_multi_alt } from "#paraglide/messages/community_onboarding_machine_multi_alt"
+import {
+  community_onboarding_machine_privacy_title,
+} from "#paraglide/messages/community_onboarding_machine_privacy_title"
 import { community_onboarding_machine_work_title } from "#paraglide/messages/community_onboarding_machine_work_title"
 import { seo_home_breadcrumb } from "#paraglide/messages/seo_home_breadcrumb"
 import { cn } from "@/lib/utils"
@@ -182,25 +194,25 @@ export function MachineCrossControlTile({ idPrefix = "ot-machine-cross" }: { idP
 export const MACHINE_HELP_SLIDES: readonly HelpGallerySlide[] = [
   {
     key: "connect",
-    title: "Connect to Alook",
+    title: community_onboarding_machine_connect_title(),
     tile: MachineConnectTile,
     body: "Connect your computer once. Reach your local bots and tools from your phone or browser anywhere.",
   },
   {
     key: "privacy",
-    title: "Private by default",
+    title: community_onboarding_machine_privacy_title(),
     tile: MachinePrivacyTile,
     body: "Your files and AI tools stay on your machine. Local filters block sensitive data before anything leaves.",
   },
   {
     key: "bots",
-    title: "One machine, many bots",
+    title: community_onboarding_machine_bots_title(),
     tile: MachineBotsTile,
     body: "Run multiple bots on one machine. Each bot stays online whenever its host computer is awake.",
   },
   {
     key: "cross-control",
-    title: "Cross-machine control",
+    title: community_onboarding_machine_cross_title(),
     tile: MachineCrossControlTile,
     body: "Let a bot act on your other online machines — running commands, editing files, or using apps over an encrypted link.",
   },

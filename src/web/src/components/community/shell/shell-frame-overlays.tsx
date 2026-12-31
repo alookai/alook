@@ -1,5 +1,8 @@
 "use client"
 
+import {
+  legal_privacy_delete_step_1_user_settings,
+} from "#paraglide/messages/legal_privacy_delete_step_1_user_settings"
 import { overlayLoad } from "@/lib/overlay-load"
 import { memo, useCallback, useId, useState, type ReactNode } from "react"
 import { isDesktop, isTauri } from "@alook/shared/mode"
@@ -193,7 +196,7 @@ export const ShellFrameOverlays = memo(function ShellFrameOverlays({
                 <SettingsDialogSkeleton
                   onClose={() => controller.onUserSettingsOpenChange(false)}
                   titleId={settingsTitleId}
-                  label="User settings"
+                  label={legal_privacy_delete_step_1_user_settings()}
                 />
               ),
             }}

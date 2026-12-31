@@ -1,5 +1,9 @@
 "use client"
 
+import {
+  common_action_cancel_download_named,
+} from "#paraglide/messages/common_action_cancel_download_named"
+import { common_action_download_named } from "#paraglide/messages/common_action_download_named"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
@@ -29,7 +33,17 @@ export function FileDownloadButton({
     <Button variant="ghost" size="sm"
       {...props}
       type="button"
-      aria-label={busy ? `Cancel download ${filename}` : props["aria-label"] ?? (hasVisibleTextLabel ? undefined : (typeof tooltip === "string" ? tooltip : `Download ${filename}`))}
+      aria-label={
+        busy
+          ? common_action_cancel_download_named({ filename })
+          : props["aria-label"] ?? (
+            hasVisibleTextLabel
+              ? undefined
+              : typeof tooltip === "string"
+                ? tooltip
+                : common_action_download_named({ filename })
+          )
+      }
       title={tooltip ? undefined : (message ?? props.title)}
       onClick={event => {
         onClick?.(event)

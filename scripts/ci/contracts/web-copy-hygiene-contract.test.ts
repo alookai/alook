@@ -40,9 +40,10 @@ describe("web copy hygiene, Paraglide tree-shaking, seo-guides isolation, and ha
     ]) {
       expect(report.hardcodedCountsByFile[pilotFile]).toBe(0)
       expect(ratchet.maxHardcodedByFile[pilotFile]).toBeUndefined()
-      expect(ratchet.blindSpotHardcodedByFile?.[pilotFile]).toBeUndefined()
     }
     expect(ratchet.maxHardcodedByFile).toEqual({})
+    expect("blindSpotHardcodedByFile" in ratchet).toBe(false)
+    expect(Object.values(report.hardcodedCountsByFile).every((count) => count === 0)).toBe(true)
   })
 
   it("validates messages/en.json schema, sorting, placeholders, CJK, jargon, duplicates, and action-label caps", () => {
@@ -288,29 +289,21 @@ describe("web copy hygiene, Paraglide tree-shaking, seo-guides isolation, and ha
     )
     expect(clean).toEqual({ base: 0, blindSpot: 0, total: 0 })
 
-    const blindSpotViolations = validateHardcodedCopyRatchet(
+    const retiredRatchetViolations = validateHardcodedCopyRatchet(
       {
-        "src/web/src/components/a.tsx": 0,
-        "src/web/src/components/b.tsx": 0,
+        "src/web/src/components/a.tsx": 3,
+        "src/web/src/components/b.tsx": 1,
       },
       {
         schemaVersion: 2,
         policy: "test",
         maxHardcodedByFile: {},
-        blindSpotHardcodedByFile: {
-          "src/web/src/components/z.tsx": 0,
-          "src/web/src/components/a.tsx": 2,
-        },
-      },
-      {
-        "src/web/src/components/a.tsx": 3,
-        "src/web/src/components/b.tsx": 1,
-      },
+        blindSpotHardcodedByFile: { "src/web/src/components/a.tsx": 3 },
+      } as HardcodedCopyRatchet,
     )
-    expect(blindSpotViolations.some((v) => v.includes("sorted lexicographically"))).toBe(true)
-    expect(blindSpotViolations.some((v) => v.includes("Invalid blind-spot"))).toBe(true)
-    expect(blindSpotViolations.some((v) => v.includes("grew") && v.includes("a.tsx"))).toBe(true)
-    expect(blindSpotViolations.some((v) => v.includes("Unratcheted") && v.includes("b.tsx"))).toBe(true)
+    expect(retiredRatchetViolations.some((v) => v.includes('Retired "blindSpotHardcodedByFile"'))).toBe(true)
+    expect(retiredRatchetViolations.some((v) => v.includes("Unratcheted") && v.includes("a.tsx"))).toBe(true)
+    expect(retiredRatchetViolations.some((v) => v.includes("Unratcheted") && v.includes("b.tsx"))).toBe(true)
   })
 
   it("enforces 100% key parity, placeholder parity, non-empty, sorting, and anti-jargon on non-en locale catalogs", () => {

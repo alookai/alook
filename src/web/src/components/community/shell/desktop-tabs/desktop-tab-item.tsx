@@ -6,7 +6,9 @@ import { common_label_pinned } from "#paraglide/messages/common_label_pinned"
 import { community_shell_tabs_close } from "#paraglide/messages/community_shell_tabs_close"
 import { community_shell_tabs_close_others } from "#paraglide/messages/community_shell_tabs_close_others"
 import { community_shell_tabs_close_right } from "#paraglide/messages/community_shell_tabs_close_right"
+import { community_shell_tabs_pin } from "#paraglide/messages/community_shell_tabs_pin"
 import { community_shell_tabs_reopen_closed } from "#paraglide/messages/community_shell_tabs_reopen_closed"
+import { community_shell_tabs_unpin } from "#paraglide/messages/community_shell_tabs_unpin"
 import { community_shell_unread } from "#paraglide/messages/community_shell_unread"
 import { seo_home_breadcrumb } from "#paraglide/messages/seo_home_breadcrumb"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -309,7 +311,7 @@ export function DesktopTabItem({
             <IconButton
               type="button"
               variant="ghost"
-              tooltip="Close tab"
+              tooltip={community_shell_tabs_close()}
               tooltipSide="bottom"
               data-testid={`desktop-tab-close-${tab.id}`}
               onClick={(event) => {
@@ -332,7 +334,7 @@ export function DesktopTabItem({
           {tab.pinned
             ? <PinOff className="size-3.5" aria-hidden="true" />
             : <Pin className="size-3.5" aria-hidden="true" />}
-          <span>{tab.pinned ? "Unpin tab" : "Pin tab"}</span>
+          <span>{tab.pinned ? community_shell_tabs_unpin() : community_shell_tabs_pin()}</span>
         </ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem disabled={!canClose || tab.pinned} onClick={() => onClose(tab.id)}>

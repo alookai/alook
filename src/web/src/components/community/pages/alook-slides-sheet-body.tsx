@@ -1,15 +1,25 @@
 "use client"
 
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import {
+  community_machines_accounts_move_down,
+} from "#paraglide/messages/community_machines_accounts_move_down"
+import {
+  community_machines_accounts_move_up,
+} from "#paraglide/messages/community_machines_accounts_move_up"
 import { community_onboarding_gallery_slides } from "#paraglide/messages/community_onboarding_gallery_slides"
 import { community_pages_opening_slides } from "#paraglide/messages/community_pages_opening_slides"
 import { community_pages_slides_accent } from "#paraglide/messages/community_pages_slides_accent"
+import { community_pages_slides_accent_aria } from "#paraglide/messages/community_pages_slides_accent_aria"
+import { community_pages_slides_add } from "#paraglide/messages/community_pages_slides_add"
 import { community_pages_slides_add_image } from "#paraglide/messages/community_pages_slides_add_image"
 import { community_pages_slides_apply_to_slide } from "#paraglide/messages/community_pages_slides_apply_to_slide"
 import { community_pages_slides_background } from "#paraglide/messages/community_pages_slides_background"
+import { community_pages_slides_close_text } from "#paraglide/messages/community_pages_slides_close_text"
 import { community_pages_slides_custom_color_aria } from "#paraglide/messages/community_pages_slides_custom_color_aria"
 import { community_pages_slides_custom_theme } from "#paraglide/messages/community_pages_slides_custom_theme"
 import { community_pages_slides_deck_theme } from "#paraglide/messages/community_pages_slides_deck_theme"
+import { community_pages_slides_delete } from "#paraglide/messages/community_pages_slides_delete"
 import { community_pages_slides_font } from "#paraglide/messages/community_pages_slides_font"
 import { community_pages_slides_grid } from "#paraglide/messages/community_pages_slides_grid"
 import { community_pages_slides_image_drop_hint } from "#paraglide/messages/community_pages_slides_image_drop_hint"
@@ -19,10 +29,29 @@ import { community_pages_slides_layout_heading } from "#paraglide/messages/commu
 import { community_pages_slides_list_aria } from "#paraglide/messages/community_pages_slides_list_aria"
 import { community_pages_slides_markdown_heading } from "#paraglide/messages/community_pages_slides_markdown_heading"
 import { community_pages_slides_navigation_aria } from "#paraglide/messages/community_pages_slides_navigation_aria"
+import { community_pages_slides_next } from "#paraglide/messages/community_pages_slides_next"
+import { community_pages_slides_prev } from "#paraglide/messages/community_pages_slides_prev"
 import { community_pages_slides_reveal_bullets } from "#paraglide/messages/community_pages_slides_reveal_bullets"
 import { community_pages_slides_slide_number } from "#paraglide/messages/community_pages_slides_slide_number"
+import { community_pages_slides_style_aria } from "#paraglide/messages/community_pages_slides_style_aria"
 import { community_pages_slides_text } from "#paraglide/messages/community_pages_slides_text"
+import {
+  community_pages_slides_theme_alook_dark,
+} from "#paraglide/messages/community_pages_slides_theme_alook_dark"
+import {
+  community_pages_slides_theme_alook_light,
+} from "#paraglide/messages/community_pages_slides_theme_alook_light"
+import {
+  community_pages_slides_theme_editorial,
+} from "#paraglide/messages/community_pages_slides_theme_editorial"
+import { community_pages_slides_theme_noir } from "#paraglide/messages/community_pages_slides_theme_noir"
+import { community_pages_slides_theme_paper } from "#paraglide/messages/community_pages_slides_theme_paper"
+import { community_pages_slides_theme_swiss } from "#paraglide/messages/community_pages_slides_theme_swiss"
+import { community_pages_slides_upload_image } from "#paraglide/messages/community_pages_slides_upload_image"
+import { community_pages_slides_uploading } from "#paraglide/messages/community_pages_slides_uploading"
+import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
 import { home_demo_edit } from "#paraglide/messages/home_demo_edit"
+import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
 import { useDesktopPaneGuard, useDesktopPaneItem } from "@/contexts/community/desktop-pane-context"
 import { useCallback, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
@@ -71,13 +100,13 @@ const SLIDE_TONE_LABELS: Record<SlideTone, string> = {
   inverted: "Dark",
 }
 
-const THEME_META: Record<SlideTheme, { label: string; bg: string; accent: string }> = {
-  "alook-light": { label: "Alook Light", bg: "#faf6ee", accent: "#3d67a8" },
-  "alook-dark": { label: "Alook Dark", bg: "#0d0d0d", accent: "#5b7cff" },
-  paper: { label: "Paper", bg: "#faf6ee", accent: "#5e5446" },
-  swiss: { label: "Swiss", bg: "#ffffff", accent: "#141414" },
-  editorial: { label: "Editorial", bg: "#f7f2e7", accent: "#c84b31" },
-  noir: { label: "Noir", bg: "#12141a", accent: "#9aa1b0" },
+const THEME_META: Record<SlideTheme, { label: () => string; bg: string; accent: string }> = {
+  "alook-light": { label: community_pages_slides_theme_alook_light, bg: "#faf6ee", accent: "#3d67a8" },
+  "alook-dark": { label: community_pages_slides_theme_alook_dark, bg: "#0d0d0d", accent: "#5b7cff" },
+  paper: { label: community_pages_slides_theme_paper, bg: "#faf6ee", accent: "#5e5446" },
+  swiss: { label: community_pages_slides_theme_swiss, bg: "#ffffff", accent: "#141414" },
+  editorial: { label: community_pages_slides_theme_editorial, bg: "#f7f2e7", accent: "#c84b31" },
+  noir: { label: community_pages_slides_theme_noir, bg: "#12141a", accent: "#9aa1b0" },
 }
 
 export function AlookSlidesSheetSurface({
@@ -305,7 +334,12 @@ export function AlookSlidesSheetSurface({
                   <PopoverContent align="end" className="w-60 p-3">
                     <p className="mb-2 text-xs font-medium text-foreground">{community_pages_slides_image_heading()}</p>
                     <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleImageUpload(f); e.target.value = "" }} />
-                    <Button type="button" size="sm" variant="secondary" disabled={uploadingImg} onClick={() => fileInputRef.current?.click()} className="w-full text-xs">{uploadingImg ? "Uploading…" : "Upload image (up to 5 MB)"}</Button>
+                    <Button
+                      type="button" size="sm" variant="secondary" disabled={uploadingImg}
+                      onClick={() => fileInputRef.current?.click()} className="w-full text-xs"
+                    >
+                      {uploadingImg ? community_pages_slides_uploading() : community_pages_slides_upload_image()}
+                    </Button>
                     <p className="mt-2 text-xs text-muted-foreground">{community_pages_slides_image_drop_hint()}</p>
                   </PopoverContent>
                 </Popover>
@@ -313,7 +347,21 @@ export function AlookSlidesSheetSurface({
             )}
 
             <Popover>
-              <PopoverTrigger render={<button type="button" aria-label="Deck and slide style" data-testid={tid.slidesStyleTrigger} onClick={() => { if (!editing && doc?.canEdit) handleEnterEdit() }} className="relative inline-flex size-8 items-center justify-center rounded-full outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 max-sm:after:absolute max-sm:after:content-[''] alook-icon-touch" />}>
+              <PopoverTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label={community_pages_slides_style_aria()}
+                    data-testid={tid.slidesStyleTrigger}
+                    onClick={() => { if (!editing && doc?.canEdit) handleEnterEdit() }}
+                    className={cn(
+                      "relative inline-flex size-8 items-center justify-center rounded-full outline-none",
+                      "hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+                      "max-sm:after:absolute max-sm:after:content-[''] alook-icon-touch",
+                    )}
+                  />
+                }
+              >
                 <span className="size-4 rounded-full border border-border" style={{ background: currentSlide.accent ?? deck.accent ?? "#3D67A8" }} />
               </PopoverTrigger>
               <PopoverContent align="end" className="w-64 p-3">
@@ -332,7 +380,7 @@ export function AlookSlidesSheetSurface({
                         return (
                           <Button key={t} type="button" size="sm" variant={selected ? "default" : "outline"} aria-pressed={selected} onClick={() => { setUseCustomTheme(false); commitDeck((p) => ({ ...p, theme: t, font: p.font === defaultSlideFontForTheme(p.theme) ? defaultSlideFontForTheme(t) : p.font })) }} className="h-7 justify-start gap-1.5 px-2 text-xs">
                             <span aria-hidden="true" className="size-3 shrink-0 rounded-full border border-border/70" style={{ background: `linear-gradient(135deg, ${meta.bg} 55%, ${meta.accent} 55%)` }} />
-                            <span className="truncate">{meta.label}</span>
+                            <span className="truncate">{meta.label()}</span>
                           </Button>
                         )
                       })}
@@ -351,7 +399,23 @@ export function AlookSlidesSheetSurface({
                   <div>
                     <p className="mb-1.5 text-xs font-medium text-foreground">{community_pages_slides_accent()}</p>
                     <div className="grid grid-cols-3 justify-items-center gap-y-6 py-2 sm:flex sm:items-center sm:gap-1.5 sm:py-0">
-                      {SLIDE_ACCENT_SWATCHES.map((hex) => <button key={hex} type="button" aria-label={`Accent ${hex}`} onClick={() => commitDeck((p) => ({ ...p, accent: hex }))} className={cn("relative size-6 rounded-full border outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 max-sm:after:absolute max-sm:after:content-[''] alook-icon-touch", deck.accent?.toLowerCase() === hex.toLowerCase() ? "ring-2 ring-ring" : "border-border")} style={{ background: hex }} />)}
+                      {SLIDE_ACCENT_SWATCHES.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          aria-label={community_pages_slides_accent_aria({ hex })}
+                          onClick={() => commitDeck((p) => ({ ...p, accent: hex }))}
+                          className={cn(
+                            "relative size-6 rounded-full border outline-none focus-visible:ring-2",
+                            "focus-visible:ring-ring focus-visible:ring-offset-1",
+                            "max-sm:after:absolute max-sm:after:content-[''] alook-icon-touch",
+                            deck.accent?.toLowerCase() === hex.toLowerCase()
+                              ? "ring-2 ring-ring"
+                              : "border-border",
+                          )}
+                          style={{ background: hex }}
+                        />
+                      ))}
                     </div>
                     <div className="mt-2 flex gap-1.5">
                       <Input
@@ -424,7 +488,13 @@ export function AlookSlidesSheetSurface({
                 >
                   {common_action_cancel()}
                 </Button>
-                <Button type="button" variant="default" size="sm" disabled={saving || !isDirty} data-testid={tid.slidesSaveButton} onClick={() => { void performSave() }} className="h-8 px-2.5 text-xs font-medium">{saving ? "Saving…" : "Save"}</Button>
+                <Button
+                  type="button" variant="default" size="sm" disabled={saving || !isDirty}
+                  data-testid={tid.slidesSaveButton} onClick={() => { void performSave() }}
+                  className="h-8 px-2.5 text-xs font-medium"
+                >
+                  {saving ? community_settings_saving() : tools_codex_save_prefix()}
+                </Button>
               </>
             )}
 
@@ -469,10 +539,30 @@ export function AlookSlidesSheetSurface({
                   {community_onboarding_gallery_slides()}
                 </span>
                 <div className="flex items-center gap-0.5">
-                  <IconButton type="button" variant="ghost" size="icon-sm" tooltip="Move up" disabled={safeIdx === 0} onClick={() => handleMoveSlide(-1)} className="size-6"><ArrowUp className="size-3" /></IconButton>
-                  <IconButton type="button" variant="ghost" size="icon-sm" tooltip="Move down" disabled={safeIdx >= deck.slides.length - 1} onClick={() => handleMoveSlide(1)} className="size-6"><ArrowDown className="size-3" /></IconButton>
-                  <IconButton type="button" variant="ghost" size="icon-sm" tooltip="Add slide" onClick={handleAddSlide} className="size-6"><Plus className="size-3" /></IconButton>
-                  <IconButton type="button" variant="ghost" size="icon-sm" tooltip="Delete slide" disabled={deck.slides.length <= 1} onClick={handleDeleteSlide} className="size-6"><Trash2 className="size-3" /></IconButton>
+                  <IconButton
+                    type="button" variant="ghost" size="icon-sm" tooltip={community_machines_accounts_move_up()}
+                    disabled={safeIdx === 0} onClick={() => handleMoveSlide(-1)} className="size-6"
+                  >
+                    <ArrowUp className="size-3" />
+                  </IconButton>
+                  <IconButton
+                    type="button" variant="ghost" size="icon-sm" tooltip={community_machines_accounts_move_down()}
+                    disabled={safeIdx >= deck.slides.length - 1} onClick={() => handleMoveSlide(1)} className="size-6"
+                  >
+                    <ArrowDown className="size-3" />
+                  </IconButton>
+                  <IconButton
+                    type="button" variant="ghost" size="icon-sm" tooltip={community_pages_slides_add()}
+                    onClick={handleAddSlide} className="size-6"
+                  >
+                    <Plus className="size-3" />
+                  </IconButton>
+                  <IconButton
+                    type="button" variant="ghost" size="icon-sm" tooltip={community_pages_slides_delete()}
+                    disabled={deck.slides.length <= 1} onClick={handleDeleteSlide} className="size-6"
+                  >
+                    <Trash2 className="size-3" />
+                  </IconButton>
                 </div>
               </div>
               <ScrollArea className="min-h-0 flex-1">
@@ -511,7 +601,13 @@ export function AlookSlidesSheetSurface({
                 className={`${styles.navPill} text-foreground`}
                 aria-label={community_pages_slides_navigation_aria()}
               >
-                <IconButton type="button" variant="ghost" size="icon-sm" data-testid={tid.slidesPrev} tooltip="Previous slide" disabled={safeIdx === 0 && clickStep === 0} onClick={goPrev} className="size-7 shrink-0 rounded-full"><ChevronLeft className="size-4" /></IconButton>
+                <IconButton
+                  type="button" variant="ghost" size="icon-sm" data-testid={tid.slidesPrev}
+                  tooltip={community_pages_slides_prev()} disabled={safeIdx === 0 && clickStep === 0}
+                  onClick={goPrev} className="size-7 shrink-0 rounded-full"
+                >
+                  <ChevronLeft className="size-4" />
+                </IconButton>
                 <div className="hidden min-w-0 items-center gap-1.5 overflow-hidden px-1.5 py-1.5 sm:flex">
                   {deck.slides.map((_, idx) => (
                     <button
@@ -528,7 +624,14 @@ export function AlookSlidesSheetSurface({
                   ))}
                 </div>
                 <span className={cn("shrink-0 whitespace-nowrap px-1 font-mono text-xs tabular-nums text-muted-foreground", showHeader && "sm:hidden")}>{counterLabel}</span>
-                <IconButton type="button" variant="ghost" size="icon-sm" data-testid={tid.slidesNext} tooltip="Next slide" disabled={safeIdx === deck.slides.length - 1 && (editing || clickStep >= maxClicks)} onClick={goNext} className="size-7 shrink-0 rounded-full"><ChevronRight className="size-4" /></IconButton>
+                <IconButton
+                  type="button" variant="ghost" size="icon-sm" data-testid={tid.slidesNext}
+                  tooltip={community_pages_slides_next()}
+                  disabled={safeIdx === deck.slides.length - 1 && (editing || clickStep >= maxClicks)}
+                  onClick={goNext} className="size-7 shrink-0 rounded-full"
+                >
+                  <ChevronRight className="size-4" />
+                </IconButton>
               </nav>
             )}
           </div>
@@ -539,7 +642,12 @@ export function AlookSlidesSheetSurface({
                 <span className="font-mono text-xs font-medium text-foreground">
                   {community_pages_slides_markdown_heading()}
                 </span>
-                <IconButton type="button" variant="ghost" size="icon-sm" tooltip="Close slide text" onClick={() => setShowMd(false)} className="size-6"><XIcon className="size-3.5" /></IconButton>
+                <IconButton
+                  type="button" variant="ghost" size="icon-sm" tooltip={community_pages_slides_close_text()}
+                  onClick={() => setShowMd(false)} className="size-6"
+                >
+                  <XIcon className="size-3.5" />
+                </IconButton>
               </div>
               <textarea
                 value={activeMarkdown}

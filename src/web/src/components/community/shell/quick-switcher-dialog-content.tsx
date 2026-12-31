@@ -4,7 +4,11 @@ import {
   memo, useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore, type RefObject,
 } from "react"
 import { messagePreviewText } from "@alook/shared"
+import { community_messages_picker_clear_search } from "#paraglide/messages/community_messages_picker_clear_search"
 import { common_action_jump } from "#paraglide/messages/common_action_jump"
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { common_state_retrying } from "#paraglide/messages/common_state_retrying"
+import { seo_home_breadcrumb } from "#paraglide/messages/seo_home_breadcrumb"
 import {
   community_shell_quick_switcher_close_aria,
 } from "#paraglide/messages/community_shell_quick_switcher_close_aria"
@@ -203,7 +207,7 @@ function QuickSwitcherRowMeta({ item }: { item: QuickSwitcherItem }) {
       </span>
     )
   }
-  return <span className="truncate text-xs text-muted-foreground">{item.subtitle ?? "Home"}</span>
+  return <span className="truncate text-xs text-muted-foreground">{item.subtitle ?? seo_home_breadcrumb()}</span>
 }
 
 const HighlightMatch = memo(function HighlightMatch({
@@ -495,7 +499,7 @@ function QuickSwitcherPaletteBody({
                 type="button"
                 variant="ghost"
                 size="icon-xs"
-                tooltip="Clear search"
+                tooltip={community_messages_picker_clear_search()}
                 onClick={() => {
                   setQuery("")
                   recordSearchQueryChange("")
@@ -581,7 +585,7 @@ function QuickSwitcherPaletteBody({
                   </p>
                   {asyncStatus.onRetry && (
                     <Button type="button" variant="outline" size="sm" disabled={asyncStatus.retrying} onClick={asyncStatus.onRetry}>
-                      {asyncStatus.retrying ? "Retrying…" : "Retry"}
+                      {asyncStatus.retrying ? common_state_retrying() : common_action_retry()}
                     </Button>
                   )}
                 </div>
@@ -626,7 +630,7 @@ function QuickSwitcherPaletteBody({
               <div role="alert" data-slot="quick-switcher-partial-error" className="mx-2.5 mb-2.5 flex items-center justify-between gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
                 <span>{community_shell_quick_switcher_partial_error()}</span>
                 <Button type="button" variant="ghost" size="sm" disabled={asyncStatus.retrying} className="min-h-11 px-2 text-xs text-destructive hover:bg-destructive/12 hover:text-destructive sm:h-7 sm:min-h-0" onClick={asyncStatus.onRetry}>
-                  {asyncStatus.retrying ? "Retrying…" : "Retry"}
+                  {asyncStatus.retrying ? common_state_retrying() : common_action_retry()}
                 </Button>
               </div>
             )}

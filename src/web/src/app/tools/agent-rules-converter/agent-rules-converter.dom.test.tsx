@@ -129,10 +129,13 @@ describe("AgentRulesConverterPage", () => {
   it("supports mdc description edits, file upload, clearing, empty-input reset, and lint auto-fix", async () => {
     const { container } = render(<AgentRulesConverterPage />)
 
-    // Edit Cursor .mdc description field
+    // Edit Cursor .mdc description field & toggle alwaysApply
     fireEvent.click(screen.getByRole("tab", { name: "Cursor .mdc" }))
     fireEvent.change(screen.getByLabelText("description"), { target: { value: "Custom rule desc" } })
     expect(screen.getByTestId("rules-output-preview").textContent).toContain('description: "Custom rule desc"')
+    fireEvent.click(screen.getByTestId("mdc-always-apply-toggle"))
+    expect(screen.getByTestId("rules-output-preview").textContent).toContain("alwaysApply: false")
+    fireEvent.click(screen.getByTestId("mdc-always-apply-toggle"))
 
     // Typing empty text resets mdc options & filename
     const input = screen.getByLabelText(/CLAUDE\.md, AGENTS\.md/i)

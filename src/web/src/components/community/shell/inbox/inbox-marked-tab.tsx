@@ -5,6 +5,7 @@ import { community_shell_inbox_no_marked_messages } from "#paraglide/messages/co
 import {
   community_shell_inbox_no_marked_messages_desc,
 } from "#paraglide/messages/community_shell_inbox_no_marked_messages_desc"
+import { community_messages_menu_unmark } from "#paraglide/messages/community_messages_menu_unmark"
 import { Bookmark, X } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
 import { channelHref, dmHref } from "@/lib/community/navigation/community-route"
@@ -143,7 +144,7 @@ function MarkedDeckCard({
             variant="secondary"
             size="icon"
             tabIndex={meta.isActive ? undefined : -1}
-            tooltip="Unmark"
+            tooltip={community_messages_menu_unmark()}
             data-testid={tid.inboxUnmark(mk.m.id)}
             className="relative size-8 shrink-0 rounded-full text-muted-foreground hover:text-foreground focus-visible:ring-inset"
             onClick={(event) => {

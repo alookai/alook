@@ -1,5 +1,6 @@
 "use client"
 
+import { common_action_open_named } from "#paraglide/messages/common_action_open_named"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
@@ -266,7 +267,7 @@ function ContentImageAttempt({
       {onActivate && status !== "error" && (
         <button
           type="button"
-          aria-label={activateLabel ?? `Open ${alt}`}
+          aria-label={activateLabel ?? common_action_open_named({ name: alt })}
           onClick={onActivate}
           onPointerDown={onActivatePointerDown}
           onPointerEnter={onActivateIntent}
