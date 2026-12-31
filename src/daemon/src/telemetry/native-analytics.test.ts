@@ -22,7 +22,7 @@ import {
   WsTelemetryTracker,
 } from "./native-analytics.js";
 import { reportDaemonBootFailure } from "../cli/daemon-runner.js";
-import { buildCloneTurnTelemetryEvent, OpTelemetryBuffer } from "./op-telemetry-buffer.js";
+import { OpTelemetryBuffer } from "./op-telemetry-buffer.js";
 
 const tempDirs: string[] = [];
 
@@ -508,24 +508,5 @@ describe("native-analytics", () => {
     expect(tracker.recordConnectError("conn_timeout", true)).toMatchObject({ errorCode: "conn_timeout" });
     expect(tracker.recordConnectError("dns_not_found", true)).toBeNull();
     expect(tracker.recordConnectError("conn_timeout", true)).toBeNull();
-
-    // buildCloneTurnTelemetryEvent maps all TurnEndReason outcomes and preserves explicit errorCode
-    expect(buildCloneTurnTelemetryEvent({
-      backendId: "claude", endReason: "completed", durationMs: 10,
-    })).toMatchObject({
-      name: "daemon.agent_turn", surface: "claude", target: "clone_turn", outcome: "ok", endReason: "completed",
-    });
-    expect(buildCloneTurnTelemetryEvent({
-      backendId: null, endReason: "stall_timeout", errorCode: "stuck_turn", durationMs: 20,
-    })).toMatchObject({ surface: "unknown", outcome: "timeout", errorCode: "stuck_turn" });
-    expect(buildCloneTurnTelemetryEvent({
-      backendId: "codex-cli", endReason: "interrupted", durationMs: 5,
-    })).toMatchObject({ outcome: "cancelled", endReason: "interrupted" });
-    expect(buildCloneTurnTelemetryEvent({
-      backendId: "claude", endReason: "abnormal_exit", errorCode: "signal_sigterm", durationMs: 15,
-    })).toMatchObject({ outcome: "error", errorCode: "signal_sigterm" });
-    expect(buildCloneTurnTelemetryEvent({ backendId: "claude", endReason: "errored", durationMs: 15 })).toMatchObject({
-      outcome: "error", errorCode: "errored",
-    });
   });
 });

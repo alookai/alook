@@ -36,7 +36,6 @@ import { PiiStore } from "../pii/store.js";
 import { createMemoryTurnTracker } from "../memory/turn-diff.js";
 import { MemoryReminder } from "../memory/size-reminder.js";
 import { LocalTriggerManager } from "../triggers/manager.js";
-import { buildCloneTurnTelemetryEvent } from "../telemetry/op-telemetry-buffer.js";
 import { WsControlChannel } from "../server/ws-control-channel.js";
 import { createTimelineRecorder, sweepTimelineHistory } from "../timeline/index.js";
 import { removeManagedBotDirectory } from "../cli/daemon-storage-cleanup.js";
@@ -54,7 +53,6 @@ import {
   createDaemonManagerOptions,
   createDaemonRouter,
   createDaemonWakeCooldown,
-  createEffectiveActivitySync,
   startDaemonStatusWriter,
 } from "./daemon-manager-wiring.js";
 import { createSidechatCoordinator } from "./sidechat-coordinator.js";
@@ -190,13 +188,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       const backends = poolToBackends(pool);
       for (const b of backends) telemetryRef?.applyAccountSwitchedQuota(b, cachedObservation);
       const rolloverOpts = { immediate: reason === "auto_rate_limit" };
-      const [clones, bots] = await Promise.all([
-        localClonesRef?.runtime.rolloverIdleSessions(backends, rolloverOpts),
-        managerRef?.rolloverBackendSessions(backends, rolloverOpts),
-      ]);
+      const bots = await managerRef?.rolloverBackendSessions(backends, rolloverOpts);
+      const recoveredClones = localClonesRef?.runtime.recoverPendingRateLimitClones(backends) ?? 0;
       log.info("account_switched", {
         pool, reason, immediateBots: bots?.immediate ?? 0,
-        deferredBots: bots?.deferred ?? 0, recoveredClones: clones?.recovered ?? 0,
+        deferredBots: bots?.deferred ?? 0, recoveredClones,
       });
       accountsServiceRef?.emitAutoSwitched({ pool, previousAccountId, nextAccountId, reason });
     },
@@ -444,15 +440,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     runningLivenessClock: opts.runningLivenessClock,
     log,
   });
-  const syncEffectiveActivity = createEffectiveActivitySync({
-    isStopping: () => stopping,
-    telemetry,
-    getManager: () => managerRef,
-    getRouter: () => router,
-    getFollowWatchdog: () => followSync.getWatchdog(),
-    getLivenessReminder: () => livenessReminder,
-    getLocalClones: () => localClonesRef?.runtime ?? null,
-  });
 
   const localClonesStateRoot = opts.fsmTraceDir ?? workingDirectoryBase;
   const peerKeyPinStore = new PeerKeyPinStore(join(localClonesStateRoot, "local-clones", "peer-key-pins.json"));
@@ -467,88 +454,20 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     agentCliPath: resolvedCliPath ?? opts.agentCliPath,
     workdirFor,
     daemonSessionFactory,
+    sessionSupportsBatchPreparation: opts.sessionSupportsBatchPreparation ?? !opts.sessionFactory,
     getBot: botSync.getBot,
     ensureBotRuntime: botSync.ensureBotRuntime,
     isStopping: () => stopping,
     getEnrolledKey: botSync.getEnrolledKey,
     deliverLocalMessage: (agentId, message) => recovery.deliverLocalMessage(agentId, message),
     getManager: () => managerRef,
-    onCloneActivityChange: (clone, working) => {
-      selfSleepScheduler?.observeCloneActivity(clone.cloneKey, working);
-      const attribution = {
-        backendId: clone.backendId ?? null,
-        model: clone.model ?? null,
-      };
-      if (!working) {
-        void telemetry.activeRuntimeTracker.observeActivity(
-          clone.agentId,
-          "idle",
-          attribution,
-          clone.cloneKey,
-        );
-      }
-      if (!botSync.hasBot(clone.agentId)) return;
-      if (working) {
-        void telemetry.activeRuntimeTracker.observeActivity(
-          clone.agentId,
-          "running",
-          attribution,
-          clone.cloneKey,
-        );
-      }
-      const emitted = syncEffectiveActivity(clone.agentId, "clone", undefined, clone.backendId);
-      if (!emitted) {
-        telemetry.reportClonesSnapshot(clone.agentId);
-      }
-      if (!working) {
-        telemetry.syncDailyUsage(clone.agentId);
-        const liveParentBackendId = managerRef?.agentBackendId(clone.agentId) ?? null;
-        const parentBackendId = liveParentBackendId ?? botSync.getBot(clone.agentId)?.runtime ?? null;
-        const refreshedByIdle = emitted ? (liveParentBackendId ?? localClonesRef?.runtime.activeBackendId(clone.agentId) ?? clone.backendId) : null;
-        if (clone.backendId && clone.backendId !== parentBackendId && clone.backendId !== refreshedByIdle) {
-          telemetry.refreshMachineQuota(clone.backendId);
-        }
-      }
-    },
     onClonesChanged: (agentId) => {
       if (!botSync.hasBot(agentId)) return;
       telemetry.reportClonesSnapshot(agentId);
     },
-    onCloneTokenUsage: ({ agentId, backendId, usage, model, byModel, identity }) => {
-      if (!botSync.hasBot(agentId)) return;
-      telemetry.recordTokenUsage({
-        agentId,
-        backendId,
-        usage,
-        ...(model !== undefined ? { model } : {}),
-        ...(byModel && byModel.length > 0 ? { byModel } : {}),
-        ...(identity ? { identity } : {}),
-      });
-    },
-    onCloneProviderQuota: ({ agentId, backendId, quota, accountId }) => {
-      telemetry.handleProviderQuota({ agentId, backendId, quota, accountId });
-    },
-    onCloneTurnEnded: ({ agentId, backendId, endReason, errorCode, durationMs }) => {
-      if (!botSync.hasBot(agentId)) return;
-      telemetry.recordTurnEndReason(agentId, endReason);
-      telemetry.recordOpTelemetry(buildCloneTurnTelemetryEvent({ backendId, endReason, errorCode, durationMs }));
-    },
     onCloneMemoryTokenTelemetry: (event) =>
       telemetry.recordOpTelemetry({ kind: "operation", name: "daemon.memory_token_reminder", ...event }),
-    onOpTelemetry: telemetry.recordOpTelemetry,
-    activeAccountIdFor,
     resolveAccountEnv,
-    onRuntimeSpawnFailed: (runtimeId, reason) => {
-      router?.recordRuntimeSpawnFailure(runtimeId, reason);
-    },
-    onRuntimeSessionEstablished: (runtimeId) => {
-      router?.markRuntimeHealthy(runtimeId);
-    },
-    onRuntimeError: (info) => {
-      if (stopping) return;
-      wakeCooldown.observeRuntimeError(info);
-      void accountCoordinator.handleRuntimeError(info).catch(() => {});
-    },
     ...(opts.cloneIdleTimeoutMs !== undefined ? { idleTimeoutMs: opts.cloneIdleTimeoutMs } : {}),
     ...(opts.cloneSoftDeleteTtlMs !== undefined ? { softDeleteTtlMs: opts.cloneSoftDeleteTtlMs } : {}),
     ...(opts.cloneSoftDeleteGcIntervalMs !== undefined ? { softDeleteGcIntervalMs: opts.cloneSoftDeleteGcIntervalMs } : {}),
@@ -786,12 +705,12 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     telemetry,
     botSync,
     localClones: localClones.runtime,
-    syncEffectiveActivity: (agentId, parentState) => syncEffectiveActivity(agentId, "parent", parentState),
     selfSleepScheduler,
     diagnosticTrace,
     onRuntimeRawLine,
     resolveAccountEnv,
     activeAccountIdFor,
+    activeSessionScopeFor: (backendId, options) => resolveAccountEnv(backendId, options).sessionScope,
     wakeCooldown,
     onRuntimeError: (info) => {
       if (!stopping) void accountCoordinator.handleRuntimeError(info).catch(() => {});
@@ -806,6 +725,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getManager: () => managerRef,
     getRouter: () => router,
     getFollowWatchdog: () => followSync.getWatchdog(),
+    getLivenessReminder: () => livenessReminder,
   }));
   managerRef = manager;
   manager.start();
@@ -815,7 +735,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     statusFilePath: opts.statusFilePath,
     botSync,
     manager,
-    localClones: localClones.runtime,
   });
   opts.onDiagnosticSources?.({
     fsmTraceSource: diagnosticTrace.source,
@@ -858,7 +777,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     memoryTurnTracker.clearAgent(agentId);
     memoryReminder.clearAgent(agentId);
     telemetry.clearAgent(agentId);
-    syncEffectiveActivity.clearAgent(agentId);
+    managerRef?.clearEffectiveActivity(agentId);
     livenessReminder.clearAgent(agentId);
     followSync.clearAgent(agentId);
     wakeCooldown.clearAgent(agentId);
@@ -941,9 +860,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
           await safe(() => imConnectorManager.stopAll());
           for (const r of await Promise.allSettled([
             Promise.resolve().then(() => localTriggers.stopAll()),
-            Promise.resolve().then(() => localClones.runtime.closeAll()),
             Promise.resolve().then(() => manager.stopAll()),
           ])) if (r.status === "rejected") failures.push(r.reason);
+          await safe(() => localClones.runtime.closeAll());
           await safe(() => localPiiStore.close());
           await safe(() => computerController.dispose());
           await safe(() => localBridge?.close());
@@ -955,6 +874,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         if (failures.length) throw new AggregateError(failures, "Daemon shutdown did not complete cleanly");
       });
       manager.beginShutdown();
+      localClones.runtime.beginShutdown();
       selfSleepScheduler?.stop();
       followSync.stop();
       livenessReminder.stop();

@@ -612,6 +612,9 @@ export function pinLaunchAccountEnv(params: {
     if (err instanceof AccountStoreError) {
       return { accountId: null, hasError: true, resolveAccountEnv: () => { throw err; } };
     }
+    if (!params.resolveAccountEnv) {
+      return { accountId: null, hasError: true };
+    }
     throw err;
   }
 }

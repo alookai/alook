@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { BuiltinBackendId } from "@alook/agent-driver";
 import { createAgentDriverSdk } from "@alook/agent-driver";
 import { SAFE_MODEL_ARG_RE } from "@alook/agent-driver/adapter-author";
 import { PROVIDER_MODEL_FORMAT_ERROR } from "@alook/shared";
@@ -9,15 +10,16 @@ import { MODEL_NAME_REGEX } from "@alook/shared/runtime-config";
 import { validateCloneOverride } from "./clone-validation.js";
 import { CredentialBroker } from "../credentials/credential-broker.js";
 import type { DaemonAgentSession } from "../manager/index.js";
+import {
+  FakeCloneDaemonSession,
+  type CloneTestEvent,
+} from "../test-utils/clone-test-session.js";
 import { createDaemonLocalCloneRuntime } from "./daemon-runtime.js";
 import { buildCloneSystemPrompt } from "./prompt.js";
 import {
   LocalCloneRuntime,
-  adaptDaemonSessionForClone,
   type CloneActivityChangeEvent,
   type CloneMachineRuntimeReader,
-  type CloneManagedSession,
-  type CloneSessionEvent,
   type CloneTokenUsageEvent,
   type LocalCloneRuntimeOptions,
   type MainAgentCloneContext,
@@ -93,34 +95,7 @@ afterEach(async () => {
   }
 });
 
-class FakeCloneSession implements CloneManagedSession {
-  readonly sent: string[] = [];
-  closed = false;
-  backendId?: CloneManagedSession["backendId"];
-  configuredModel?: string | null;
-  private listeners = new Set<(e: CloneSessionEvent) => void>();
-  sendImpl?: (text: string) => Promise<void>;
-  closeImpl?: () => Promise<void>;
-
-  onEvent(listener: (event: CloneSessionEvent) => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  }
-
-  emit(event: CloneSessionEvent): void {
-    for (const l of [...this.listeners]) l(event);
-  }
-
-  async send(input: { text: string }): Promise<void> {
-    this.sent.push(input.text);
-    if (this.sendImpl) await this.sendImpl(input.text);
-  }
-
-  async close(): Promise<void> {
-    if (this.closeImpl) await this.closeImpl();
-    this.closed = true;
-  }
-}
+type FakeCloneSession = FakeCloneDaemonSession;
 
 function createGate(): { promise: Promise<void>; release: () => void } {
   let release!: () => void;
@@ -152,45 +127,6 @@ function finishTurn(session: FakeCloneSession, externalSessionId?: string): void
   session.emit({ type: "turn_completed" });
 }
 
-function makeFakeDaemonSession(opts: {
-  start?: (push: (event: Record<string, unknown>) => void) => Promise<unknown>;
-  send?: (push: (event: Record<string, unknown>) => void) => Promise<unknown>;
-  stop?: (push: (event: Record<string, unknown>) => void, end: () => void) => Promise<unknown>;
-} = {}) {
-  const queue: Array<Record<string, unknown>> = [];
-  let notify: (() => void) | null = null;
-  let done = false;
-  const pushEvent = (event: Record<string, unknown>) => {
-    queue.push(event);
-    notify?.();
-    notify = null;
-  };
-  const end = () => {
-    done = true;
-    notify?.();
-    notify = null;
-  };
-  const session = {
-    events: {
-      async *[Symbol.asyncIterator]() {
-        while (!done || queue.length > 0) {
-          if (queue.length === 0) {
-            await new Promise<void>((r) => {
-              notify = r;
-            });
-            continue;
-          }
-          yield queue.shift()!;
-        }
-      },
-    },
-    start: vi.fn(async () => (opts.start ? opts.start(pushEvent) : { status: "accepted" })),
-    send: vi.fn(async () => (opts.send ? opts.send(pushEvent) : { status: "accepted" })),
-    stop: vi.fn(async () => (opts.stop ? opts.stop(pushEvent, end) : { status: "stopped" })),
-  } as unknown as DaemonAgentSession;
-  return { session, pushEvent, end };
-}
-
 type TestCloneRuntimeOptions = Partial<Omit<LocalCloneRuntimeOptions, "stateDir" | "broker">> & {
   stateDir?: string;
   mainDir?: string;
@@ -198,7 +134,7 @@ type TestCloneRuntimeOptions = Partial<Omit<LocalCloneRuntimeOptions, "stateDir"
   broker?: CredentialBroker;
   voucherDir?: string;
   mainAgent?: Partial<MainAgentCloneContext>;
-  backendId?: CloneManagedSession["backendId"];
+  backendId?: BuiltinBackendId;
   configuredModel?: string | null;
   midTurnDelivery?: "steer";
   onSession?: (session: FakeCloneSession, input: OpenCloneSessionInput) => void | Promise<void>;
@@ -232,20 +168,23 @@ function createTestCloneRuntime(opts: TestCloneRuntimeOptions = {}) {
       runnerKey: "rk_test",
       online: true,
       workingDirectory: mainDir,
+      ...(opts.backendId ? { backendId: opts.backendId } : {}),
+      ...(opts.configuredModel !== undefined ? { model: opts.configuredModel ?? undefined } : {}),
       ...opts.mainAgent,
     })),
     openSession: opts.openSession ?? (async (input) => {
       openedInputs.push(input);
-      const session = new FakeCloneSession();
-      if (opts.backendId !== undefined) session.backendId = opts.backendId;
-      if (opts.configuredModel !== undefined) session.configuredModel = opts.configuredModel;
-      if (opts.midTurnDelivery) (session as { midTurnDelivery?: "steer" }).midTurnDelivery = opts.midTurnDelivery;
+      const session = new FakeCloneDaemonSession({
+        backend: opts.backendId ?? (input.clone.override?.backendId as BuiltinBackendId | undefined) ?? "codex-cli",
+        configuredModel: opts.configuredModel ?? null,
+        midTurnDelivery: opts.midTurnDelivery ?? "next_turn_queue",
+      });
       if (opts.onSession) await opts.onSession(session, input);
       sessions.push(session);
       const list = sessionsByHandle.get(input.clone.handle) ?? [];
       list.push(session);
       sessionsByHandle.set(input.clone.handle, list);
-      return session;
+      return session.asDaemonSession();
     }),
     deliverToMain: opts.deliverToMain ?? ((_agentId, msg) => {
       mainWakes.push(msg.text);
@@ -297,7 +236,14 @@ function createTestCloneRuntime(opts: TestCloneRuntimeOptions = {}) {
     const target = turnOpts.session ?? sessions.at(-1)!;
     await vi.waitFor(() => expect(target.sent).toHaveLength(turnOpts.expectedSent ?? 1));
     finishTurn(target, turnOpts.externalSessionId);
+    const targetAgentId = turnOpts.agentId ?? defaultAgent;
+    if (turnOpts.externalSessionId !== undefined) {
+      await vi.waitFor(() =>
+        expect(getClone(handle, targetAgentId)?.externalSessionId).toBe(turnOpts.externalSessionId),
+      );
+    }
     if (turnOpts.waitClosed) await vi.waitFor(() => expect(target.closed).toBe(true));
+    else await vi.waitFor(() => expect(runtime.hasWorkingClones(targetAgentId)).toBe(false));
     return target;
   };
 
@@ -410,47 +356,68 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("adaptDaemonSessionForClone maps command_returned and session_failed to turn_failed (P1-3)", async () => {
-    const { session: fakeDaemonSession, pushEvent, end } = makeFakeDaemonSession();
-
-    const adapted = adaptDaemonSessionForClone(fakeDaemonSession);
-    const seen: CloneSessionEvent[] = [];
-    adapted.onEvent((e) => seen.push(e));
-
-    await adapted.send({ text: "hello" });
-    pushEvent({ type: "command_returned", reason: "turn_boundary_steering_cancelled" });
-    pushEvent({ type: "session_failed", error: { code: "boom", message: "driver crashed" } });
-    end();
-
+    const errors: Array<{ code: string; message: string }> = [];
+    const { runtime, sessions, mainWakes, sendMain } = createTestCloneRuntime({
+      ...NO_TIMERS,
+      onRuntimeError: (info) => errors.push({ code: info.code, message: info.message }),
+    });
+    const created = await runtime.createClone("bot-1", "Test returned & failed");
+    sendMain(`@${created.handle} hello`);
+    const s = sessions[0]!;
+    await vi.waitFor(() => expect(s.sent).toHaveLength(1));
+    s.pushAgentEvent({
+      type: "command_returned",
+      input: { commandId: s.sentCalls[0]!.id, attemptId: s.sentCalls[0]!.id },
+      evidence: "confirmed_unconsumed",
+      retryable: true,
+      reason: "turn_boundary_steering_cancelled",
+    } as never);
+    // Retryable command_returned reverts unread and redelivers without dropping
+    await vi.waitFor(() => expect(s.sent).toHaveLength(2));
+    s.pushAgentEvent({
+      type: "session_failed",
+      error: { code: "boom", message: "driver crashed", retryable: false },
+    } as never);
+    s.emit({ type: "session_closed", reason: "driver crashed" });
     await vi.waitFor(() => {
-      expect(seen.some((e) => e.type === "turn_failed" && e.reason === "turn_boundary_steering_cancelled")).toBe(true);
-      expect(seen.some((e) => e.type === "session_closed" && e.reason === "driver crashed")).toBe(true);
+      expect(errors.some((e) => e.code === "boom" && e.message === "driver crashed")).toBe(true);
+      expect(mainWakes.some((w) => w.includes("exited unexpectedly"))).toBe(true);
     });
   });
 
   it("retries pre-turn_started command_returned without losing unread messages, and stops+notifies main when retries exhaust (P1-3 & P1-10)", async () => {
-    const fakeSession = new FakeCloneSession();
+    const fakeSession = new FakeCloneDaemonSession();
     const { runtime, mainWakes, sendMain } = createTestCloneRuntime({
       voucherDir: makeTmpDir("alook-vch-"),
-      sendRetryBaseMs: 10,
-      maxConsecutiveSendFailures: 2,
       idleTimeoutMs: 0,
       stuckTurnTimeoutMs: 0,
-      openSession: async () => fakeSession,
+      openSession: async () => fakeSession.asDaemonSession(),
     });
 
     const created = await runtime.createClone("bot-1", "Test retry");
     sendMain(`@${created.handle} do work`);
 
-    // First send accepted, then driver emits turn_failed BEFORE turn_started (simulating command_returned)
+    // First send accepted, then driver emits retryable command_returned BEFORE turn_started
     await vi.waitFor(() => expect(fakeSession.sent).toHaveLength(1));
-    fakeSession.emit({ type: "turn_failed", reason: "command_returned" });
+    fakeSession.pushAgentEvent({
+      type: "command_returned",
+      input: { commandId: fakeSession.sentCalls[0]!.id, attemptId: fakeSession.sentCalls[0]!.id },
+      evidence: "confirmed_unconsumed",
+      retryable: true,
+      reason: "turn_boundary_steering_cancelled",
+    } as never);
 
     // Second attempt retries with the SAME unread message (not lost!)
     await vi.waitFor(() => expect(fakeSession.sent).toHaveLength(2));
     expect(fakeSession.sent[1]).toContain("do work");
 
-    // Second failure exhausts maxConsecutiveSendFailures (2) -> stops clone & notifies main
-    fakeSession.emit({ type: "turn_failed", reason: "command_returned" });
+    // Fatal command_failed on the second attempt stops clone & notifies main
+    fakeSession.pushAgentEvent({
+      type: "command_failed",
+      commandId: fakeSession.sentCalls[1]!.id,
+      scope: "turn",
+      error: { code: "send_failed", message: "command_returned", retryable: false },
+    } as never);
     await vi.waitFor(() => {
       expect(fakeSession.closed).toBe(true);
       expect(mainWakes.some((w) => w.includes("failed repeatedly"))).toBe(true);
@@ -538,7 +505,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       openSession: async ({ clone }) => {
         pendingHandle = clone.handle;
         await openGate.promise;
-        return new FakeCloneSession();
+        return new FakeCloneDaemonSession().asDaemonSession();
       },
     });
 
@@ -636,7 +603,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     const jsonlPath = path.join(stateDir, "bot-1.jsonl");
     expect(fs.existsSync(jsonlPath)).toBe(true);
     const closeGate = createGate();
-    sessions[0]!.close = async () => { await closeGate.promise; };
+    sessions[0]!.closeImpl = async () => { await closeGate.promise; };
     sessions[0]!.emit({ type: "session_closed", reason: "crash" });
     const wipePromise = runtime.wipeAgent("bot-1");
     mainAvailable = false;
@@ -647,76 +614,70 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("adaptDaemonSessionForClone forwards token_usage with model_observed/configuredModel fallback, rate_limits, and drains terminal usage on close", async () => {
-    const { session: fakeDaemonSession, pushEvent } = makeFakeDaemonSession({
-      stop: async (push, end) => {
-        push({
-          type: "token_usage",
-          source: "terminal",
-          usage: { input: 9, output: 4, cache: 1 },
-        });
-        end();
-        return { status: "stopped" };
-      },
-    });
-
-    const adapted = adaptDaemonSessionForClone(fakeDaemonSession, {
+    const quotas: Array<{ backendId: string }> = [];
+    const { runtime, sessions, usageEvents, sendMain } = createTestCloneRuntime({
+      ...NO_TIMERS,
       backendId: "codex-cli",
       configuredModel: "gpt-5",
+      onCloneProviderQuota: (info) => quotas.push({ backendId: info.backendId }),
     });
-    const seen: CloneSessionEvent[] = [];
-    adapted.onEvent((e) => seen.push(e));
+    const created = await runtime.createClone("bot-1", "Token & quota forwarding");
+    const s = sessions[0]!;
+    s.closeImpl = async () => {
+      s.emit({ type: "token_usage", usage: { input: 9, output: 4, cache: 1 } });
+    };
 
-    await adapted.send({ text: "hello" });
-    pushEvent({
+    sendMain(`@${created.handle} hello`);
+    await vi.waitFor(() => expect(s.sent).toHaveLength(1));
+    s.emit({ type: "token_usage", usage: { input: 10, output: 2, cache: 0 } });
+    s.emit({ type: "model_observed", model: "gpt-5.4" });
+    s.emit({
       type: "token_usage",
-      source: "before-observed",
-      usage: { input: 10, output: 2, cache: 0 },
-    });
-    pushEvent({
-      type: "model_observed",
-      observation: { model: "gpt-5.4", source: "response" },
-      attribution: { scope: "root" },
-    });
-    pushEvent({
-      type: "token_usage",
-      source: "after-observed",
       usage: { input: 20, output: 5, cache: 3 },
       byModel: [{ model: "gpt-5.4", usage: { input: 20, output: 5, cache: 3 } }],
       identity: { source: "codex:clone-1", index: 0, occurredAt: "2026-12-12T00:00:00.000Z" },
     });
-    pushEvent({
+    s.emit({
       type: "rate_limits",
-      source: "codex",
       quota: { status: "available", sourceEpoch: "E".repeat(22), freshForSeconds: 300, limits: [] },
     });
 
-    await adapted.close();
+    await vi.waitFor(() => {
+      expect(usageEvents).toHaveLength(2);
+      expect(quotas.some((q) => q.backendId === "codex-cli")).toBe(true);
+    });
+    await runtime.hibernateAgentClones("bot-1");
 
-    const usages = seen.filter((e) => e.type === "token_usage");
-    expect(usages).toEqual([
+    expect(usageEvents.map((e) => ({
+      backendId: e.backendId,
+      usage: e.usage,
+      model: e.model,
+      ...(e.byModel ? { byModel: e.byModel } : {}),
+      ...(e.identity ? { identity: e.identity } : {}),
+    }))).toEqual([
       {
-        type: "token_usage",
         backendId: "codex-cli",
         usage: { input: 10, output: 2, cache: 0 },
         model: "gpt-5",
       },
       {
-        type: "token_usage",
         backendId: "codex-cli",
         usage: { input: 20, output: 5, cache: 3 },
         model: "gpt-5.4",
         byModel: [{ model: "gpt-5.4", usage: { input: 20, output: 5, cache: 3 } }],
-        identity: { source: "codex:clone-1", index: 0, occurredAt: "2026-12-12T00:00:00.000Z" },
+        identity: {
+          source: `clone:${created.handle}:codex:clone-1`,
+          index: 0,
+          occurredAt: "2026-12-12T00:00:00.000Z",
+        },
       },
       {
-        type: "token_usage",
         backendId: "codex-cli",
         usage: { input: 9, output: 4, cache: 1 },
         model: "gpt-5.4",
       },
     ]);
-    expect(seen.some((e) => e.type === "model_observed" && e.model === "gpt-5.4")).toBe(true);
-    expect(seen.some((e) => e.type === "rate_limits" && e.backendId === "codex-cli")).toBe(true);
+    expect(quotas.some((q) => q.backendId === "codex-cli")).toBe(true);
   });
 
   it("LocalCloneRuntime avoids dirty-queue idle flicker, tracks multi-clone working state, and preserves terminal usage on delete", async () => {
@@ -816,7 +777,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
 
     sessions[0]!.emit({ type: "turn_started" });
     sessions[0]!.emit({ type: "model_observed", model: "claude-opus-4-6" });
-    expect(runtime.activeModel("bot-1")).toBe("claude-opus-4-6");
+    await vi.waitFor(() => expect(runtime.activeModel("bot-1")).toBe("claude-opus-4-6"));
 
     sessions[0]!.emit({ type: "turn_completed" });
     const baseClone = {
@@ -825,11 +786,11 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       cloneKey: `clone:bot-1:${clone.handle}`,
       backendId: "claude",
     };
-    expect(activityEvents).toEqual([
+    await vi.waitFor(() => expect(activityEvents).toEqual([
       { clone: baseClone, working: true },
       { clone: { ...baseClone, model: "claude-opus-4-6" }, working: true },
       { clone: { ...baseClone, model: "claude-opus-4-6" }, working: false },
-    ]);
+    ]));
   });
 
   it("LocalCloneRuntime handles token_usage identity edge cases (undefined, empty/whitespace source, and source length > 256)", async () => {
@@ -857,7 +818,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     expect(longSource.length).toBeGreaterThan(256);
     sessions[0]!.emit({ type: "token_usage", usage: { input: 8, output: 4, cache: 0 }, identity: { source: longSource, index: 2, occurredAt } });
 
-    expect(usageEvents).toHaveLength(4);
+    await vi.waitFor(() => expect(usageEvents).toHaveLength(4));
     expect(usageEvents[0]!.identity).toBeUndefined();
     expect(usageEvents[1]!.identity).toEqual({ source: "", index: 0, occurredAt });
     expect(usageEvents[2]!.identity).toEqual({ source: "   ", index: 1, occurredAt });
@@ -903,7 +864,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     expect(runtime.hasWorkingClones("bot-1")).toBe(true);
 
     finishTurn(s2);
-    expect(runtime.hasWorkingClones("bot-1")).toBe(false);
+    await vi.waitFor(() => expect(runtime.hasWorkingClones("bot-1")).toBe(false));
 
     // Wait for second hibernation, then explicitly delete the hibernated clone
     await vi.waitFor(() => expect(s2.closed).toBe(true));
@@ -961,8 +922,10 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     expect(sessions[2]!.closed).toBe(true);
     expect(s3.sent[0]).toContain("after send reset");
     finishTurn(s3, "fresh-3");
-    expect(getClone(c1.handle)?.externalSessionId).toBe("fresh-3");
-    expect(runtime.hasWorkingClones("bot-1")).toBe(false);
+    await vi.waitFor(() => {
+      expect(getClone(c1.handle)?.externalSessionId).toBe("fresh-3");
+      expect(runtime.hasWorkingClones("bot-1")).toBe(false);
+    });
   });
 
   it("serializes concurrent @handle wakes and deleteClone while idle hibernation session.close() is in flight and drains terminal usage", async () => {
@@ -1051,29 +1014,24 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("adaptDaemonSessionForClone forwards session_started externalSessionId and reset_required error code", async () => {
-    const { session: fakeDaemonSession, pushEvent, end } = makeFakeDaemonSession({
-      start: async () => ({
-        status: "rejected",
-        reason: "runtime_unavailable",
-        error: { code: "reset_required", message: "missing thread" },
-      }),
+    const errors: Array<{ code: string; message: string }> = [];
+    const { runtime, sessions, sendMain, getClone } = createTestCloneRuntime({
+      ...NO_TIMERS,
+      onRuntimeError: (info) => errors.push({ code: info.code, message: info.message }),
     });
-
-    const adapted = adaptDaemonSessionForClone(fakeDaemonSession);
-    const seen: CloneSessionEvent[] = [];
-    adapted.onEvent((e) => seen.push(e));
-
-    await expect(adapted.send({ text: "resume" })).rejects.toMatchObject({
-      code: "reset_required",
-      fatal: true,
-    });
-    pushEvent({ type: "session_started", backendSessionId: "backend-sid-42" });
-    pushEvent({ type: "session_failed", error: { code: "reset_required", message: "missing thread" } });
-    end();
-
+    const created = await runtime.createClone("bot-1", "Session started & reset_required");
+    const s = sessions[0]!;
+    sendMain(`@${created.handle} resume`);
+    await vi.waitFor(() => expect(s.sent).toHaveLength(1));
+    s.emit({ type: "session_started", externalSessionId: "backend-sid-42" });
+    await vi.waitFor(() => expect(getClone(created.handle)?.externalSessionId).toBe("backend-sid-42"));
+    s.pushAgentEvent({
+      type: "session_failed",
+      error: { code: "reset_required", message: "missing thread", retryable: false },
+    } as never);
+    s.emit({ type: "session_closed", reason: "missing thread", code: "reset_required" });
     await vi.waitFor(() => {
-      expect(seen).toContainEqual({ type: "session_started", externalSessionId: "backend-sid-42" });
-      expect(seen).toContainEqual({ type: "session_closed", reason: "missing thread", code: "reset_required" });
+      expect(errors.some((e) => e.code === "reset_required" && e.message === "missing thread")).toBe(true);
     });
   });
 
@@ -1175,7 +1133,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
 
   it("P0-2 & P2-1: handles ClaudeDriver stale --resume crash (turn_started -> session_closed without session_started) with single fallback and zero dropped messages, stops looping on fresh crash, and skips fallback on auth/config errors", async () => {
     let behavior: "normal" | "claude_stale_resume" | "always_crash" | "auth_error" | "turn_failed_reason_reset" = "normal";
-    const emitQueued = (s: FakeCloneSession, events: CloneSessionEvent[]) => {
+    const emitQueued = (s: FakeCloneSession, events: CloneTestEvent[]) => {
       s.sendImpl = async () => {
         queueMicrotask(() => {
           for (const e of events) s.emit(e);
@@ -1342,29 +1300,17 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       debug: () => {},
       child: () => noopLog,
     };
-    const makeMockDaemonSession = (backendSessionId: string) =>
-      makeFakeDaemonSession({
-        start: async (push) => {
-          queueMicrotask(() => {
-            push({ type: "session_started", backendSessionId });
-            push({ type: "turn_started" });
-            push({ type: "turn_completed", result: { outcome: "completed" } });
-          });
-          return { status: "accepted" };
-        },
-        send: async (push) => {
-          queueMicrotask(() => {
-            push({ type: "turn_started" });
-            push({ type: "turn_completed", result: { outcome: "completed" } });
-          });
-          return { status: "accepted" };
-        },
-        stop: async (push, end) => {
-          push({ type: "session_closed", result: { outcome: "stopped" } });
-          end();
-          return { status: "stopped" };
-        },
-      }).session;
+    const makeMockDaemonSession = (backend: BuiltinBackendId, backendSessionId: string): DaemonAgentSession => {
+      const s = new FakeCloneDaemonSession({ backend });
+      s.sendImpl = async () => {
+        queueMicrotask(() => {
+          s.emit({ type: "session_started", externalSessionId: backendSessionId });
+          s.emit({ type: "turn_started" });
+          s.emit({ type: "turn_completed" });
+        });
+      };
+      return s.asDaemonSession();
+    };
 
     let seq = 0;
     const makeDaemonClones = () => createDaemonLocalCloneRuntime({
@@ -1377,7 +1323,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
         openedSessions.push({ sessionId: ctx.config.sessionId, runtime: runtimeConfig.runtime });
         seq += 1;
         const sid = runtimeConfig.runtime === "codex-cli" ? `th_codex_${seq}` : `claude_sid_${seq}`;
-        return makeMockDaemonSession(sid);
+        return makeMockDaemonSession(runtimeConfig.runtime as BuiltinBackendId, sid);
       },
       getBot: () => ({
         name: "Elwira",
@@ -1450,12 +1396,17 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
           });
           const idx = opened.length;
           s.sendImpl = async () => {
-            s.emit({ type: "session_started", externalSessionId: `gc-sid-${idx}` });
-            s.emit({ type: "turn_started" });
-            if (holdBusyTurn) {
-              await new Promise<void>((r) => { releaseBusyTurn = r; });
-            }
-            s.emit({ type: "turn_completed" });
+            queueMicrotask(() => {
+              s.emit({ type: "session_started", externalSessionId: `gc-sid-${idx}` });
+              s.emit({ type: "turn_started" });
+              if (holdBusyTurn) {
+                void new Promise<void>((r) => { releaseBusyTurn = r; }).then(() => {
+                  s.emit({ type: "turn_completed" });
+                });
+              } else {
+                s.emit({ type: "turn_completed" });
+              }
+            });
           };
         },
       });
@@ -1552,6 +1503,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       // 1. Hibernated clone past 6h without gcTimer firing -> sendMessage deletes it and never calls openSession
       const c1 = await runtime.createClone("bot-1", "Hibernated sleep-wake clone");
       const c1WorkDir = cloneDir(c1.handle);
+      clock.advance(40);
       await vi.waitFor(() => expect(runtime.activeCloneCount()).toBe(0));
       expect(openedInputs).toHaveLength(1);
       expect(fs.existsSync(c1WorkDir)).toBe(true);
@@ -1568,6 +1520,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
 
       // 2. Direct wakeClone on an expired hibernated clone deletes it without launching
       const c2 = await runtime.createClone("bot-1", "Direct wakeClone hibernated");
+      clock.advance(40);
       await vi.waitFor(() => expect(runtime.activeCloneCount()).toBe(0));
       expect(openedInputs).toHaveLength(2);
 
@@ -1966,6 +1919,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     expect(getAckBeacon(r1.sessions[0]!.sent[0]!)).toBeNull();
     r1.sessions[0]!.emit({ type: "session_started", externalSessionId: "evan-sess-1" });
     r1.sessions[0]!.emit({ type: "turn_started" });
+    await vi.waitFor(() => expect(r1.getClone(c1.handle)?.externalSessionId).toBe("evan-sess-1"));
 
     // Clone replies mentioning spaced mainHandle -> wakes main bot without needing --ack
     r1.sendClone(c1.handle, `@${mainHandle} all green`, { threadSeq: 1 });
@@ -2049,13 +2003,15 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     firstGate.release();
     await hibPromise;
     await vi.waitFor(() => expect(sessions).toHaveLength(3));
-    expect(sessions[1]!.closed).toBe(true);
+    const cancelledCodex = sessions.find((s) => s.backend === "codex-cli" && s !== sessions[0]);
+    const liveClaude = sessions.find((s) => s.backend === "claude")!;
+    expect(cancelledCodex?.closed).toBe(true);
     expect(openCalls[1]).toEqual({ backendId: "codex-cli", resumeSessionId: "codex-sid-1" });
     expect(openCalls[2]).toEqual({ backendId: "claude", resumeSessionId: undefined });
-    await vi.waitFor(() => expect(sessions[2]!.sent).toHaveLength(1));
-    expect(sessions[2]!.sent[0]).toContain("msg before switch");
-    expect(sessions[2]!.sent[0]).toContain("msg during cancel");
-    finishTurn(sessions[2]!);
+    await vi.waitFor(() => expect(liveClaude.sent).toHaveLength(1));
+    expect(liveClaude.sent[0]).toContain("msg before switch");
+    expect(liveClaude.sent[0]).toContain("msg during cancel");
+    finishTurn(liveClaude);
 
     // 6. Negative guard: if deleteClone runs while a cancelled in-flight start is winding down, it must NOT re-wake!
     await runtime.hibernateAgentClones("bot-1");
@@ -2127,7 +2083,13 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
 
   it("listCloneSnapshots emits explicit backend override for both live and hibernated idle clones", async () => {
     const { runtime, sessions, sendMain } = createTestCloneRuntime({
-      mainAgent: { handle: "Parent#1001", name: "Parent", runnerKey: "rk-backend", backendId: "agy" },
+      mainAgent: {
+        handle: "Parent#1001",
+        name: "Parent",
+        runnerKey: "rk-backend",
+        backendId: "agy",
+        model: "Gemini Neon (High)",
+      },
       onSession: (session, input) => {
         session.backendId = (input.clone.override?.backendId ?? "agy") as "agy" | "claude";
         session.configuredModel = input.clone.override?.model ?? "Gemini Neon (High)";
@@ -2231,10 +2193,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
           },
         });
         if (!opened.ok) throw new Error(opened.error.message);
-        return adaptDaemonSessionForClone(opened.session as unknown as DaemonAgentSession, {
-          backendId: "cursor",
-          configuredModel: "gpt-5.6-sol",
-        });
+        return opened.session as unknown as DaemonAgentSession;
       },
       onError: (_agentId, _handle, err) => errors.push(err),
     });
@@ -2614,7 +2573,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         workingDirectory: mainDir,
       }),
       onSession: async (session, input) => {
-        const effBackend = (input.clone.override?.backendId ?? parentBackendId) as CloneManagedSession["backendId"];
+        const effBackend = (input.clone.override?.backendId ?? parentBackendId) as BuiltinBackendId;
         session.backendId = effBackend;
         session.configuredModel = input.clone.override ? (input.clone.override.model ?? null) : "claude-opus-4-6";
         if (blockPinnedOpen && input.clone.override?.backendId === "codex-cli") {
@@ -2671,18 +2630,23 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     // P1-2 Problem B: same-backend default-model override emits explicit model: null when token_usage omits model
     const sameDefault = await r.runtime.createClone("bot-1", "Same backend default", { backend: "claude" });
     r.sessions.at(-1)!.emit({ type: "token_usage", usage: { input: 111, output: 22, cache: 0 } });
-    expect(r.usageEvents.at(-1)).toMatchObject({ cloneHandle: sameDefault.handle, backendId: "claude", model: null });
+    await vi.waitFor(() => expect(r.usageEvents.at(-1)).toMatchObject({
+      cloneHandle: sameDefault.handle,
+      backendId: "claude",
+      model: null,
+    }));
 
     // Cross-backend clone establishes session -> onRuntimeSessionEstablished fires & externalSessionId preserved
     const cross = await r.runtime.createClone("bot-1", "Codex audit", { backend: "codex-cli", model: "gpt-5.4" });
     expect(cross).toMatchObject({ backend: "codex-cli", model: "gpt-5.4" });
     r.sessions.at(-1)!.emit({ type: "session_started", externalSessionId: "sess_codex_keep" });
-    expect(established).toContain("codex-cli");
+    await vi.waitFor(() => expect(established).toContain("codex-cli"));
 
     // Full hibernate -> hibernated snapshot preserves override.model while inheriting clone reports null;
     // P1-3: hibernated inheriting clone follows updated main.backendId instead of stale record.backendId!
     const inherit = await r.runtime.createClone("bot-1", "Inheriting helper");
     r.sessions.at(-1)!.emit({ type: "session_started", externalSessionId: "sess_inherit_claude" });
+    await vi.waitFor(() => expect(r.getClone(inherit.handle)?.externalSessionId).toBe("sess_inherit_claude"));
     await r.runtime.hibernateAgentClones("bot-1");
     const expectActiveBackends = (inheritBackend: string) =>
       expect(r.runtime.listActiveClones("bot-1")).toEqual(expect.arrayContaining([

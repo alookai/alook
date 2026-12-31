@@ -11,6 +11,7 @@ import type {
   ActiveSpawnState,
   ActiveTurnSpan,
   DaemonAgentSession,
+  EffectiveActivityEntry,
   ManagedEvent,
   ManagedSessionLifecycle,
   PendingDeliveryTrace,
@@ -20,6 +21,8 @@ import type {
   TraceAbortCause,
   TraceTerminationCause,
   UnreadDeliveryContext,
+  WorkloadActivityMeta,
+  WorkloadSpec,
 } from "./manager-trace-types.js";
 import type { RuntimeConfig } from "../runtime-config.js";
 import type { Logger } from "../logger.js";
@@ -58,6 +61,8 @@ export interface ManagerRuntimeHost {
   readonly pendingSpawns: Map<string, Set<Promise<void>>>;
   readonly deliveryPreparationTails: Map<string, Promise<void>>;
   readonly publishedAgentActivity: Map<string, AgentActivityState>;
+  readonly workloads: Map<string, WorkloadSpec>;
+  readonly effectiveActivities: Map<string, EffectiveActivityEntry>;
   readonly nonCleanEndMarker: Map<string, { cause: "runtime_error" | "killed_stalled"; detail?: string }>;
   readonly traceProcessNonce: string;
   readonly opts: ResolvedManagerRuntimeOpts;
@@ -66,6 +71,12 @@ export interface ManagerRuntimeHost {
   shuttingDown: boolean;
   nextSpawnOrdinal(): number;
   nextDaemonTurnOrdinal(): number;
+  emitEffectiveActivity(
+    ownerAgentId: string,
+    source: "parent" | "clone",
+    parentStateOverride?: AgentActivityState,
+    workload?: WorkloadActivityMeta,
+  ): boolean;
 
   dispatch(event: ManagerEvent, capturedOwner?: ActiveSpawnState): ManagerEffect[];
   applyEffect(effect: ManagerEffect): void;
@@ -92,7 +103,10 @@ export interface ManagerRuntimeHost {
     rawMessage: string,
   ): void;
   withFooter(text: string, includeWakeFooter?: boolean): string;
-  prepareDelivery(message: AgentMsg): AgentMsg & { preparedInput: NonNullable<AgentMsg["preparedInput"]> };
+  prepareDelivery(
+    message: AgentMsg,
+    agentId?: string,
+  ): AgentMsg & { preparedInput: NonNullable<AgentMsg["preparedInput"]> };
   canSend(agentId: string): boolean;
   beginPendingDelivery(
     owner: ActiveSpawnState,
@@ -108,6 +122,7 @@ export interface ManagerRuntimeHost {
     owner: ActiveSpawnState,
     commandId: string,
     outcome?: "accepted" | "failed" | "rejected" | "skipped",
+    allowIdlePublish?: boolean,
   ): PendingDeliveryTrace | undefined;
   clearCommandHooks(owner: ActiveSpawnState, commandId: string): void;
   notifyUnreadDropped(agentId: string, launchId?: string, retryable?: boolean): void;
@@ -138,7 +153,7 @@ export interface ManagerRuntimeHost {
   ): void;
   enqueueDeliveryStep(agentId: string, step: () => Promise<void>): void;
   notifyCommandAccepted(agentId: string, owner: ActiveSpawnState, commandId: string): void;
-  canConvergeRuntimeConfigNow(agent: AgentState | undefined): boolean;
+  canConvergeRuntimeConfigNow(agent: AgentState | undefined, owner?: ActiveSpawnState): boolean;
   convergeRuntimeConfig(agentId: string, restartOnFailure?: boolean): Promise<RuntimeConfigUpdateResult>;
   restartForRuntimeConfig(
     agentId: string,
@@ -169,7 +184,7 @@ export interface ManagerRuntimeHost {
     opts?: {
       expectedSession?: DaemonAgentSession;
       skipTeardown?: boolean;
-      terminationSemantics?: "owner_request" | "idle_stop";
+      terminationSemantics?: "owner_request" | "idle_stop" | "lifecycle_reset";
     },
   ): Promise<void>;
   stopManagedSession(lifecycle: ManagedSessionLifecycle): Promise<void>;

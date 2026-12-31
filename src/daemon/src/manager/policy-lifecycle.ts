@@ -70,6 +70,14 @@ export function onSpawned(
   if (mode === "idle" && messages.length > 0) {
     agent.pendingRealWork = agent.pendingRealWork || hasRealWork(messages);
   }
+  if (
+    !leaseIsWorking(agent.execution.lease)
+    && agent.pendingAdmissions.length === 0
+    && messages.length === 0
+    && agent.idleSince === null
+  ) {
+    agent.idleSince = event.nowMs ?? Date.now();
+  }
   return commit(state, agent, messages.map((message) => ({ type: "send", agentId: event.agentId, message, mode })));
 }
 
@@ -221,10 +229,17 @@ export function onExit(state: ManagerState, event: Extract<ManagerEvent, { type:
     agent.memoryMaintenanceInFlight = false;
     releaseDailyReset = true;
   }
+  if (event.terminationSemantics === "owner_request" || event.terminationSemantics === "lifecycle_reset") {
+    agent.inbox = agent.inbox.filter((m) => !m.recovery);
+  }
   syncExecutionProjection(agent);
 
   agent.inbox = agent.inbox.filter((m) => !m.ephemeral && (!failedExit || !m.memoryMaintenance));
-  if (event.stripInboxUnread || (event.terminationSemantics === "owner_request" && !agent.resetting)) {
+  if (
+    event.stripInboxUnread
+    || ((event.terminationSemantics === "owner_request" || event.terminationSemantics === "lifecycle_reset")
+      && !agent.resetting)
+  ) {
     agent.inbox = agent.inbox.filter((m) => !m.includeWakeFooter);
   }
   if (event.spawnFailureReason != null && !agent.resetting) {

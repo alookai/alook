@@ -42,18 +42,18 @@ export class DaemonSelfSleepScheduler {
     this.arm();
   }
 
-  observeAgentActivity(agentId: string, working: boolean): void {
+  observeWorkloadActivity(workloadId: string, working: boolean): void {
     if (this.stopped) return;
     if (working) {
-      this.workingAgents.add(agentId);
+      this.workingAgents.add(workloadId);
       if (this.started) this.cancel();
       return;
     }
-    if (this.workingAgents.delete(agentId) && this.started && !this.isSuspended()) this.arm();
+    if (this.workingAgents.delete(workloadId) && this.started && !this.isSuspended()) this.arm();
   }
 
-  observeCloneActivity(cloneKey: string, active: boolean): void {
-    this.observeAgentActivity(`clone:${cloneKey}`, active);
+  observeAgentActivity(agentId: string, working: boolean): void {
+    this.observeWorkloadActivity(agentId, working);
   }
 
   setHasActiveSchedules(active: boolean): void {

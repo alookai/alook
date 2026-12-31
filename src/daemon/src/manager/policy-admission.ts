@@ -58,7 +58,7 @@ export function onAttachSession(
   agent.lastNativeActivityKind = null;
   agent.runtimePhase = "admission";
   agent.backendTurnId = null;
-  agent.idleSince = null;
+  agent.idleSince = agent.status === "idle" ? event.nowMs : null;
   syncExecutionProjection(agent);
   return commit(state, agent, effects);
 }
@@ -180,6 +180,15 @@ export function onRuntimeConfigApplied(
   const existing = state.agents[event.agentId];
   if (!existing) return { state, effects: [] };
   const agent = cloneAgent(existing);
+  if (agent.status === "idle" && !agent.resetting && agent.inbox.length > 0) {
+    agent.status = "starting";
+    const messages = drainInbox(agent);
+    syncRecoveryAttempted(agent, messages);
+    agent.pendingRealWork = hasRealWork(messages);
+    return commit(state, agent, [
+      { type: "spawn", agentId: event.agentId, messages, resumeSessionId: agent.sessionId },
+    ]);
+  }
   if (
     agent.status !== "running"
     || leaseIsWorking(agent.execution.lease)

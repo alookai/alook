@@ -197,7 +197,11 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
   function sampleKnownBotIds(): Set<string> {
     const ids = new Set<string>([...botsById.keys(), ...enrolledKeys.keys(), ...inFlightEnrollments.keys()]);
     const manager = deps.getManager();
-    if (manager) for (const id of Object.keys(manager.snapshot().agents)) ids.add(id);
+    if (manager) {
+      for (const id of Object.keys(manager.snapshot().agents)) {
+        if (!manager.isCloneWorkload?.(id)) ids.add(id);
+      }
+    }
     for (const id of deps.getLocalClones?.()?.runtime.loadedCloneAgentIds() ?? []) ids.add(id);
     return ids;
   }

@@ -12,13 +12,9 @@ import {
   ACCOUNT_ROLLOVER_IMMEDIATE_GRACE_MS,
 } from "../manager/manager-trace-types.js";
 import { fakeSession, type FakeSession } from "../test-utils/daemon-test-harness.js";
+import { FakeCloneDaemonSession, type CloneTestEvent } from "../test-utils/clone-test-session.js";
 import { createDaemonLocalCloneRuntime } from "./daemon-runtime.js";
 import { LocalCloneRuntime } from "./runtime.js";
-import {
-  adaptDaemonSessionForClone,
-  type CloneManagedSession,
-  type CloneSessionEvent,
-} from "./workspace.js";
 
 const tmpDirs: string[] = [];
 function makeTmp(prefix = "clone-rollover-"): string {
@@ -32,15 +28,13 @@ afterEach(() => {
   for (const dir of tmpDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-type MiniSession = CloneManagedSession & {
-  closed: boolean;
-  sent: string[];
-  interrupts: string[];
-  midTurnDelivery?: "steer" | "safe_boundary_queue";
+type MiniSession = FakeCloneDaemonSession & {
+  accountId?: string | null;
+  hasCustomEndpoint?: boolean;
   onSteer?: () => Promise<{ delivered: boolean }>;
   onInterrupt?: (reason: string) => Promise<void> | void;
   onClose?: () => Promise<void> | void;
-  emit(ev: CloneSessionEvent): void;
+  emit(ev: CloneTestEvent): void;
 };
 
 function makeMiniSession(opts: {
@@ -50,39 +44,22 @@ function makeMiniSession(opts: {
   midTurnDelivery?: "steer" | "safe_boundary_queue";
   omitInterrupt?: boolean;
 } = {}): MiniSession {
-  const listeners = new Set<(ev: CloneSessionEvent) => void>();
-  const s: MiniSession = {
-    backendId: opts.backendId ?? "codex-cli",
-    ...(opts.accountId !== undefined ? { accountId: opts.accountId } : {}),
-    ...(opts.hasCustomEndpoint ? { hasCustomEndpoint: true } : {}),
-    ...(opts.midTurnDelivery ? { midTurnDelivery: opts.midTurnDelivery } : {}),
-    closed: false,
-    sent: [],
-    interrupts: [],
-    emit(ev) {
-      for (const l of listeners) l(ev);
-    },
-    onEvent(l) {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    async send({ text, steer }) {
-      if (steer && s.onSteer) return s.onSteer();
-      s.sent.push(text);
-      return undefined;
-    },
-    ...(opts.omitInterrupt
-      ? {}
-      : {
-          async interrupt(reason: string) {
-            s.interrupts.push(reason);
-            if (s.onInterrupt) await s.onInterrupt(reason);
-          },
-        }),
-    async close() {
-      if (s.onClose) await s.onClose();
-      s.closed = true;
-    },
+  const s = new FakeCloneDaemonSession({
+    backend: opts.backendId ?? "codex-cli",
+    midTurnDelivery: opts.midTurnDelivery ?? "next_turn_queue",
+    omitInterrupt: opts.omitInterrupt,
+  }) as MiniSession;
+  if (opts.accountId !== undefined) s.accountId = opts.accountId;
+  if (opts.hasCustomEndpoint) s.hasCustomEndpoint = true;
+  s.sendImpl = async (_text, sendOpts) => {
+    if (sendOpts?.steer && s.onSteer) return s.onSteer();
+    return undefined;
+  };
+  s.interruptImpl = async (intOpts) => {
+    if (s.onInterrupt) await s.onInterrupt(intOpts.reason ?? "interrupt");
+  };
+  s.closeImpl = async () => {
+    if (s.onClose) await s.onClose();
   };
   return s;
 }
@@ -91,6 +68,8 @@ function makeRolloverRuntime(opts: {
   prefix: string;
   getAcct: () => string | null;
   accountRolloverGraceMs?: number;
+  activeSessionScopeFor?: ConstructorParameters<typeof LocalCloneRuntime>[0]["activeSessionScopeFor"];
+  onRuntimeError?: ConstructorParameters<typeof LocalCloneRuntime>[0]["onRuntimeError"];
   resolveMainAgent?: ConstructorParameters<typeof LocalCloneRuntime>[0]["resolveMainAgent"];
   openSession?: (
     input: Parameters<ConstructorParameters<typeof LocalCloneRuntime>[0]["openSession"]>[0],
@@ -107,6 +86,8 @@ function makeRolloverRuntime(opts: {
     }),
     ownerDmHttp: { retryDelaysMs: [], fetchImpl: async () => new Response(null, { status: 400 }) },
     ...(opts.accountRolloverGraceMs !== undefined ? { accountRolloverGraceMs: opts.accountRolloverGraceMs } : {}),
+    ...(opts.activeSessionScopeFor ? { activeSessionScopeFor: opts.activeSessionScopeFor } : {}),
+    ...(opts.onRuntimeError ? { onRuntimeError: opts.onRuntimeError } : {}),
     activeAccountIdFor: (_b, o) => (o?.hasCustomEndpoint ? null : opts.getAcct()),
     resolveMainAgent: opts.resolveMainAgent ?? (() => ({
       handle: "Maia#6751",
@@ -124,7 +105,7 @@ function makeRolloverRuntime(opts: {
       const list = sessions.get(input.clone.handle) ?? [];
       list.push(s);
       sessions.set(input.clone.handle, list);
-      return s;
+      return s.asDaemonSession();
     },
     deliverToMain: () => {},
   });
@@ -147,6 +128,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       const rt = new LocalCloneRuntime({
         stateDir,
         broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir }),
+        ownerDmHttp: { retryDelaysMs: [] },
         activeAccountIdFor: () => activeAccount,
         resolveMainAgent: () => ({
           handle: "Elwira#8700",
@@ -169,7 +151,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
             sessions.set(clone.handle, list);
             return list;
           })()).push(s);
-          return s;
+          return s.asDaemonSession();
         },
         deliverToMain: () => {},
       });
@@ -190,6 +172,11 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       r1.sessions.get(unloaded)![0]!.emit({ type: "session_started", externalSessionId: "ext-u-a" });
       r1.sessions.get(deleted)![0]!.emit({ type: "session_started", externalSessionId: "ext-d-a" });
       r1.sessions.get(bounced)![0]!.emit({ type: "session_started", externalSessionId: "ext-b-a" });
+      await vi.waitFor(() => {
+        expect(r1.rt.store.getClone("bot-1", unloaded)?.externalSessionId).toBe("ext-u-a");
+        expect(r1.rt.store.getClone("bot-1", deleted)?.externalSessionId).toBe("ext-d-a");
+        expect(r1.rt.store.getClone("bot-1", bounced)?.externalSessionId).toBe("ext-b-a");
+      });
       await r1.rt.deleteClone("bot-1", deleted);
     } finally {
       await r1.rt.closeAll();
@@ -230,14 +217,16 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
 
       // In-flight openSession during switch aborts before send and respawns on acc_e.
       await r2.rt.hibernateAgentClones("bot-1");
+      const opensBeforeHold = r2.seenOpens.length;
+      const sessionsBeforeHold = r2.sessions.get(unloaded)!.length;
       holdOpen = true;
       r2.rt.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${unloaded} during open` });
-      await vi.waitFor(() => expect(r2.seenOpens).toHaveLength(5));
+      await vi.waitFor(() => expect(r2.seenOpens).toHaveLength(opensBeforeHold + 1));
       activeAccount = "acc_e";
       releaseOpen();
-      await vi.waitFor(() => expect(r2.sessions.get(unloaded)).toHaveLength(5));
-      expect(r2.sessions.get(unloaded)![3]!.closed).toBe(true);
-      expect(r2.sessions.get(unloaded)![3]!.sent).toEqual([]);
+      await vi.waitFor(() => expect(r2.sessions.get(unloaded)).toHaveLength(sessionsBeforeHold + 2));
+      expect(r2.sessions.get(unloaded)![sessionsBeforeHold]!.closed).toBe(true);
+      expect(r2.sessions.get(unloaded)![sessionsBeforeHold]!.sent).toEqual([]);
 
       // Accidental bounce back to acc_a preserves bounced clone's acc_a sessionId!
       activeAccount = "acc_a";
@@ -261,7 +250,6 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       stateDir: makeTmp("clone-r2-state-"),
       broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: makeTmp("clone-r2-vch-") }),
       activeAccountIdFor: () => acct,
-      sendRetryBaseMs: 5_000,
       onRuntimeError: (info) => {
         errors.push({ code: info.code, accountId: info.accountId });
         if (info.code === "devin.rate_limited" && acct === "acc_1") {
@@ -281,7 +269,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       openSession: async () => {
         const s = makeMiniSession({ backendId: "devin", accountId: acct, midTurnDelivery: "steer" });
         sessions.push(s);
-        return s;
+        return s.asDaemonSession();
       },
       deliverToMain: () => {},
     });
@@ -327,7 +315,9 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
 
       // 4. send() throw under pending rollover restores dirty & respawns cleanly on acc_5; session_closed forwards
       // to onRuntimeError.
+      sessions[3]!.emit({ type: "turn_started" });
       sessions[3]!.emit({ type: "turn_completed" });
+      await vi.waitFor(() => expect(rt.hasWorkingClones("bot-r")).toBe(false));
       rt.pullInbox("bot-r", { isMain: true });
       let rejSend!: (err: Error) => void;
       sessions[3]!.send = () => new Promise((_res, rej) => { rejSend = rej; });
@@ -366,7 +356,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       }),
       openSession: async (req) => {
         legOpens.push({ handle: req.clone.handle, resumeSessionId: req.resumeSessionId });
-        return makeMiniSession({ backendId: "codex-cli", accountId: legAcct });
+        return makeMiniSession({ backendId: "codex-cli", accountId: legAcct }).asDaemonSession();
       },
       deliverToMain: () => {},
     });
@@ -612,7 +602,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
           sessions.set(clone.handle, list);
           return list;
         })()).push(s);
-        return s;
+        return s.asDaemonSession();
       },
       deliverToMain: () => {},
     });
@@ -665,6 +655,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       sNonRl2.emit({ type: "session_started", externalSessionId: "ext-nonrl-2" });
       sNonRl2.emit({ type: "turn_started" });
       sNonRl2.emit({ type: "turn_failed", code: "agy.prompt_failed", reason: "unrelated failure" });
+      await vi.waitFor(() => expect(rt.hasWorkingClones("bot-1")).toBe(false));
 
       // Switch acc_1 -> acc_2: cLive (live-idle) + cHib (hibernated) recover; cNonRl stays idle.
       acct = "acc_2";
@@ -708,11 +699,13 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       const sMan = sessions.get(cManual.handle)![0]!;
       sMan.emit({ type: "turn_started" });
       sMan.emit({ type: "turn_failed", code: "agy.prompt_failed", reason: "HTTP 429 too many requests" });
+      await vi.waitFor(() => expect(rt.hasWorkingClones("bot-2")).toBe(false));
       rt.pullInbox("bot-2", { isMain: true });
       rt.sendMessage("bot-2", { isMain: true }, { threadSeq: null, text: `@${cManual.handle} manual nudge` });
       await vi.waitFor(() => expect(sMan.sent).toHaveLength(2));
       sMan.emit({ type: "turn_started" });
       sMan.emit({ type: "turn_completed" });
+      await vi.waitFor(() => expect(rt.hasWorkingClones("bot-2")).toBe(false));
       acct = "acc_4";
       expect((await rt.rolloverIdleSessions(["agy"])).recovered).toBe(0);
 
@@ -775,7 +768,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
           sessions.set(clone.handle, list);
           return list;
         })()).push(s);
-        return s;
+        return s.asDaemonSession();
       },
       deliverToMain: () => {},
     });
@@ -788,6 +781,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       const s1 = sessions.get(cLoop.handle)![0]!;
       s1.emit({ type: "turn_started" });
       s1.emit({ type: "turn_failed", code: "agy.prompt_failed", reason: "HTTP 429 quota exceeded" });
+      await vi.waitFor(() => expect(rt.hasWorkingClones("bot-loop")).toBe(false));
 
       acct = "acc_2";
       expect((await rt.rolloverIdleSessions(["agy"])).recovered).toBe(1);
@@ -796,6 +790,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       expect(s2.sent[0]).toContain("Account switched after a rate-limit error");
       s2.emit({ type: "turn_started" });
       s2.emit({ type: "turn_failed", code: "agy.prompt_failed", reason: "HTTP 429 quota exceeded again" });
+      await vi.waitFor(() => expect(rt.hasWorkingClones("bot-loop")).toBe(false));
 
       acct = "acc_3";
       expect((await rt.rolloverIdleSessions(["agy"])).recovered).toBe(0);
@@ -830,7 +825,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       stateDir: makeTmp("clone-exp-state-"),
       broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: makeTmp("clone-exp-vch-") }),
       activeAccountIdFor: (_b, opts) => (opts?.hasCustomEndpoint ? null : acct),
-      resolveMainAgent: () => ({
+      resolveMainAgent: (agentId) => ({
         handle: "Maia#6751",
         name: "Maia",
         workingDirectory: mainDir,
@@ -838,9 +833,10 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
         online: true,
         capabilities: ["read"],
         backendId: "claude",
+        ...(agentId === "bot-edge-custom" ? { hasCustomEndpoint: true } : {}),
       }),
-      openSession: async ({ clone }) => {
-        const isCustom = clone.purpose.includes("Custom");
+      openSession: async ({ agentId, clone }) => {
+        const isCustom = agentId === "bot-edge-custom";
         const s = makeMiniSession({
           backendId: "claude",
           accountId: isCustom ? null : acct,
@@ -851,14 +847,14 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
           edgeSessions.set(clone.handle, list);
           return list;
         })()).push(s);
-        return s;
+        return s.asDaemonSession();
       },
       deliverToMain: () => {},
     });
     try {
-      const cCustom = await rtEdge.createClone("bot-edge", "Custom Claude 429");
+      const cCustom = await rtEdge.createClone("bot-edge-custom", "Custom Claude 429");
       const cExp = await rtEdge.createClone("bot-edge", "Expired Clone 429");
-      rtEdge.sendMessage("bot-edge", { isMain: true }, { threadSeq: null, text: `@${cCustom.handle} work` });
+      rtEdge.sendMessage("bot-edge-custom", { isMain: true }, { threadSeq: null, text: `@${cCustom.handle} work` });
       rtEdge.sendMessage("bot-edge", { isMain: true }, { threadSeq: null, text: `@${cExp.handle} work` });
       await vi.waitFor(() => {
         expect(edgeSessions.get(cCustom.handle)?.[0]?.sent).toHaveLength(1);
@@ -872,6 +868,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       sExp.emit({ type: "turn_failed", code: "claude.rate_limit", reason: "HTTP 429" });
 
       // Custom-endpoint Claude clone is NOT marked and NOT rolled over/recovered while live or hibernated.
+      await rtEdge.hibernateAgentClones("bot-edge-custom");
       await rtEdge.hibernateAgentClones("bot-edge");
       acct = "acc_next";
       const futureNow = Date.now() + 7 * 60 * 60_000;
@@ -1135,6 +1132,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
         acct = "acc_16";
         await rt.rolloverIdleSessions(["agy"], { immediate: true, graceMs: 500 });
         b2.emit({ type: "turn_completed", interrupted: true });
+        await vi.advanceTimersByTimeAsync(0);
         acct = "acc_15";
         expect(await rt.rolloverIdleSessions(["agy"])).toEqual({ rolledOver: 0, deferred: 0, recovered: 0 });
         await vi.advanceTimersByTimeAsync(0);
@@ -1166,6 +1164,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
         acct = "acc_18";
         await rt.rolloverIdleSessions(["agy"], { immediate: true, graceMs: 500 });
         sb1.emit({ type: "turn_completed", interrupted: true });
+        await vi.advanceTimersByTimeAsync(0);
         acct = "acc_17";
         await rt.rolloverIdleSessions(["agy"]);
         resSteer({ delivered: false });
@@ -1342,23 +1341,41 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
         vi.useRealTimers();
       }
 
-      // (g) adaptDaemonSessionForClone forwards interrupt("account_switch") and omits when absent.
-      const seenInterrupts: Array<{ requestId: string; reason: string }> = [];
-      const rawWithInt = fakeSession({ closeOnStop: true });
-      rawWithInt.interrupt = async (input) => {
-        seenInterrupts.push(input);
-        return { status: "accepted", requestId: input.requestId, turnId: "t1" };
-      };
-      const adapted = adaptDaemonSessionForClone(rawWithInt as never, { backendId: "agy" });
-      await adapted.interrupt?.("account_switch");
-      expect(seenInterrupts).toHaveLength(1);
-      expect(seenInterrupts[0]?.reason).toBe("account_switch");
-      expect(seenInterrupts[0]?.requestId).toBeTruthy();
+      // (g) Unified supervisor forwards interrupt("account_switch") with requestId and tolerates absent interrupt.
+      const seenInterrupts: Array<{ requestId: string; reason?: string }> = [];
+      let intAcct: string | null = "acc_1";
+      let intOmit = false;
+      const intRt = makeRolloverRuntime({
+        prefix: "clone-int-fwd",
+        getAcct: () => intAcct,
+        accountRolloverGraceMs: 20,
+        openSession: async () => {
+          const s = makeMiniSession({ backendId: "agy", accountId: intAcct, omitInterrupt: intOmit });
+          if (!intOmit) {
+            s.interruptImpl = async (input) => { seenInterrupts.push(input); };
+          }
+          return s;
+        },
+      });
+      try {
+        const cInt = await intRt.rt.createClone("bot-int", "Interrupt forward");
+        intRt.rt.sendMessage("bot-int", { isMain: true }, { threadSeq: null, text: `@${cInt.handle} run` });
+        await vi.waitFor(() => expect(intRt.sessions.get(cInt.handle)?.[0]?.sent).toHaveLength(1));
+        intRt.sessions.get(cInt.handle)![0]!.emit({ type: "turn_started" });
+        intAcct = "acc_2";
+        await intRt.rt.rolloverIdleSessions(["agy"], { immediate: true });
+        await vi.waitFor(() => expect(seenInterrupts).toHaveLength(1));
+        expect(seenInterrupts[0]?.reason).toBe("account_switch");
+        expect(seenInterrupts[0]?.requestId).toBeTruthy();
 
-      const rawNoInt = fakeSession({ closeOnStop: true });
-      (rawNoInt as unknown as { interrupt?: unknown }).interrupt = undefined;
-      const adaptedNoInt = adaptDaemonSessionForClone(rawNoInt as never, { backendId: "agy" });
-      expect(adaptedNoInt.interrupt).toBeUndefined();
+        intOmit = true;
+        const cNoInt = await intRt.rt.createClone("bot-int", "No interrupt");
+        intRt.rt.sendMessage("bot-int", { isMain: true }, { threadSeq: null, text: `@${cNoInt.handle} run` });
+        await vi.waitFor(() => expect(intRt.sessions.get(cNoInt.handle)?.[0]?.sent).toHaveLength(1));
+        expect(intRt.sessions.get(cNoInt.handle)![0]!.asDaemonSession().interrupt).toBeUndefined();
+      } finally {
+        await intRt.rt.closeAll();
+      }
 
       // (h) createDaemonLocalCloneRuntime.onBotCommand("stop") passes clearRecovery: true.
       let dAcct: string | null = "acc_1";
@@ -1519,6 +1536,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       const makeRt = () => new LocalCloneRuntime({
         stateDir,
         broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir }),
+        ownerDmHttp: { retryDelaysMs: [] },
         activeAccountIdFor: () => null,
         activeSessionScopeFor: () => activeScope,
         resolveMainAgent: () => ({
@@ -1541,7 +1559,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
           const list = sessions.get(clone.handle) ?? [];
           list.push(s);
           sessions.set(clone.handle, list);
-          return s;
+          return s.asDaemonSession();
         },
         deliverToMain: () => {},
       });
@@ -1556,6 +1574,10 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
         handleB = cB.handle;
         sessions.get(handleA)![0]!.emit({ type: "session_started", externalSessionId: "ext-scope-a" });
         sessions.get(handleB)![0]!.emit({ type: "session_started", externalSessionId: "ext-scope-b" });
+        await vi.waitFor(() => {
+          expect(rt1.store.getClone("bot-scope", handleA)?.externalSessionId).toBe("ext-scope-a");
+          expect(rt1.store.getClone("bot-scope", handleB)?.externalSessionId).toBe("ext-scope-b");
+        });
         await rt1.deleteClone("bot-scope", handleB);
       } finally {
         await rt1.closeAll();
@@ -1576,8 +1598,12 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
         holdClose = null;
         expect(seenOpens[3]).toEqual({ handle: handleA, resumeSessionId: "ext-scope-a" });
         const sLiveA = sessions.get(handleA)!.at(-1)!;
+        await vi.waitFor(() => expect(sLiveA.sent).toHaveLength(1));
         sLiveA.emit({ type: "turn_started" });
         sLiveA.emit({ type: "turn_completed" });
+        await vi.waitFor(() => expect(
+          rt2.listCloneSnapshots("bot-scope").find((c) => c.handle === handleA)?.status,
+        ).toBe("idle"));
 
         activeScope = undefined;
         let rolloverDone = false;
@@ -1601,83 +1627,60 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
         await rt2.closeAll();
       }
 
-      // adaptDaemonSessionForClone forwards resetsAt across turn_completed, command_failed, session_failed, send().
-      const raw = fakeSession({ closeOnStop: true, immediateStart: true });
-      const adapted = adaptDaemonSessionForClone(raw as never, {
-        backendId: "codex-cli",
-        accountId: "acc_1",
-        sessionScope: "default:isolated",
-        hasCustomEndpoint: false,
-      });
-      const events: CloneSessionEvent[] = [];
-      adapted.onEvent((ev) => events.push(ev));
-      await adapted.send({ text: "hi" });
-      await raw.pushAgentEvent({
-        type: "turn_completed",
-        turnId: "t1",
-        commandIds: [],
-        result: {
-          outcome: "failed",
-          error: {
-            category: "protocol",
-            code: "rate_limited",
-            message: "HTTP 429",
-            retryable: true,
-            details: { resetsAt: "2026-12-31T20:00:00.000Z" },
-          },
-        },
-      });
-      await raw.pushAgentEvent({
-        type: "command_failed",
-        commandId: "cmd-turn-1",
-        scope: "turn",
-        error: {
-          category: "protocol",
-          code: "cmd_429",
-          message: "quota",
-          retryable: true,
-          details: { resetsAt: "2026-12-31T21:00:00.000Z" },
-        },
-      });
-      await raw.pushAgentEvent({
-        type: "session_failed",
-        error: {
-          category: "protocol",
-          code: "sess_429",
-          message: "quota",
-          retryable: false,
-          details: { resetsAt: "2026-12-31T22:00:00.000Z" },
-        },
-      });
-      await vi.waitFor(() => expect(events.some((e) => e.type === "session_closed")).toBe(true));
-      expect(events).toEqual(expect.arrayContaining([
-        expect.objectContaining({ type: "turn_failed", code: "rate_limited", resetsAt: "2026-12-31T20:00:00.000Z" }),
-        expect.objectContaining({ type: "turn_failed", code: "cmd_429", resetsAt: "2026-12-31T21:00:00.000Z" }),
-        expect.objectContaining({
-          type: "session_closed",
-          code: "sess_429",
-          resetsAt: "2026-12-31T22:00:00.000Z",
+      // Unified supervisor forwards resetsAt across turn_completed, command_failed, session_failed, and send().
+      const seenRuntimeErrors: Array<{ code: string; resetsAt?: string; hasCustomEndpoint?: boolean }> = [];
+      const rtResets = makeRolloverRuntime({
+        prefix: "clone-resets",
+        getAcct: () => "acc_1",
+        activeSessionScopeFor: () => "default:isolated",
+        onRuntimeError: (info) => seenRuntimeErrors.push({
+          code: info.code, resetsAt: info.resetsAt, hasCustomEndpoint: info.hasCustomEndpoint,
         }),
-      ]));
-
-      const rawReject = fakeSession({ closeOnStop: true });
-      rawReject.start = async () => ({
-        status: "rejected",
-        reason: "rate_limited",
-        error: {
-          category: "protocol",
-          code: "send_429",
-          message: "HTTP 429",
-          retryable: true,
-          details: { resetsAt: "2026-12-31T23:00:00.000Z" },
-        },
-      }) as never;
-      const adaptedRej = adaptDaemonSessionForClone(rawReject as never, { backendId: "codex-cli" });
-      await expect(adaptedRej.send({ text: "boom" })).rejects.toMatchObject({
-        code: "send_429",
-        resetsAt: "2026-12-31T23:00:00.000Z",
       });
-      await adapted.close();
+      try {
+        const cr = await rtResets.rt.createClone("bot-resets", "ResetsAt forward");
+        rtResets.rt.sendMessage("bot-resets", { isMain: true }, { threadSeq: null, text: `@${cr.handle} hi` });
+        await vi.waitFor(() => expect(rtResets.sessions.get(cr.handle)?.[0]?.sent).toHaveLength(1));
+        const s0 = rtResets.sessions.get(cr.handle)![0]!;
+        s0.emit({ type: "session_started", externalSessionId: "ext-resets-1" });
+        s0.emit({ type: "turn_started" });
+        s0.emit({
+          type: "turn_failed", code: "rate_limited", reason: "HTTP 429", resetsAt: "2026-12-31T20:00:00.000Z",
+        });
+        s0.pushAgentEvent({
+          type: "command_failed", commandId: "cmd-turn-1", scope: "turn",
+          error: {
+            category: "protocol", code: "cmd_429", message: "quota", retryable: true,
+            details: { resetsAt: "2026-12-31T21:00:00.000Z" },
+          },
+        } as never);
+        s0.pushAgentEvent({
+          type: "session_failed",
+          error: {
+            category: "protocol", code: "sess_429", message: "quota", retryable: false,
+            details: { resetsAt: "2026-12-31T22:00:00.000Z" },
+          },
+        } as never);
+        await vi.waitFor(() => expect(seenRuntimeErrors).toHaveLength(3));
+        expect(seenRuntimeErrors).toEqual(expect.arrayContaining([
+          { code: "rate_limited", resetsAt: "2026-12-31T20:00:00.000Z", hasCustomEndpoint: false },
+          { code: "cmd_429", resetsAt: "2026-12-31T21:00:00.000Z", hasCustomEndpoint: false },
+          { code: "sess_429", resetsAt: "2026-12-31T22:00:00.000Z", hasCustomEndpoint: false },
+        ]));
+
+        const cr2 = await rtResets.rt.createClone("bot-resets", "ResetsAt reject send");
+        rtResets.rt.pullInbox("bot-resets", { isMain: true });
+        const s1 = rtResets.sessions.get(cr2.handle)![0]!;
+        s1.sendImpl = async () => {
+          throw Object.assign(new Error("HTTP 429"), { code: "send_429", resetsAt: "2026-12-31T23:00:00.000Z" });
+        };
+        rtResets.rt.sendMessage("bot-resets", { isMain: true }, { threadSeq: null, text: `@${cr2.handle} boom` });
+        await vi.waitFor(() => expect(seenRuntimeErrors).toContainEqual(
+          { code: "send_429", resetsAt: "2026-12-31T23:00:00.000Z", hasCustomEndpoint: false },
+        ));
+      } finally {
+        await rtResets.rt.closeAll();
+      }
     },
   );
 
@@ -1726,10 +1729,9 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
             const list = sessions.get(params.clone.handle) ?? [];
             list.push(s);
             sessions.set(params.clone.handle, list);
-            return s;
+            return s.asDaemonSession();
           },
           idleTimeoutMs: 60_000,
-          sendRetryBaseMs: 10,
           accountRolloverGraceMs: 30,
         });
 

@@ -17,7 +17,9 @@ export interface FakeSession extends TestAgentSession {
   fire(evt: string, ...args: unknown[]): Promise<void>;
   pushAgentEvent(
     event: DistributiveOmit<AgentEvent<BuiltinBackendSpecs, "codex-cli">, "sequence" | "sessionInstanceId" | "at">,
+    instOverride?: string,
   ): Promise<void>;
+  finishClosed(result: AgentSessionResult): void;
   startResolver?: () => void;
   startRejector?: (err: unknown) => void;
 }
@@ -161,6 +163,7 @@ interface FakeSessionOptions {
   readonly emitTurnStartedOnSend?: boolean;
   readonly establish?: boolean;
   readonly closeOnStop?: boolean;
+  readonly emitSessionClosedEvent?: boolean;
   readonly defaultExitRequested?: boolean;
   readonly enforceCommandIdempotency?: boolean;
   readonly onStart?: (input: { id: string; text: string }) => void;
@@ -182,12 +185,12 @@ export function fakeSession(
   let ended = false;
   let resolveClosed!: (result: AgentSessionResult) => void;
   const closed = new Promise<AgentSessionResult>((resolve) => { resolveClosed = resolve; });
-  const push = (payload: Omit<Event, "sequence" | "sessionInstanceId" | "at">) => {
-    if (ended) return;
+  const push = (payload: Omit<Event, "sequence" | "sessionInstanceId" | "at">, instOverride?: string) => {
+    if (ended && !instOverride) return;
     const event = {
       ...payload,
       sequence: ++sequence,
-      sessionInstanceId,
+      sessionInstanceId: instOverride ?? sessionInstanceId,
       at: Date.now(),
     } as Event;
     const waiter = waiters.shift();
@@ -196,7 +199,7 @@ export function fakeSession(
   };
   const closeSession = (result: AgentSessionResult) => {
     if (ended) return;
-    push({ type: "session_closed", result } as never);
+    if (opts.emitSessionClosedEvent !== false) push({ type: "session_closed", result } as never);
     ended = true;
     for (const waiter of waiters.splice(0)) waiter({ done: true, value: undefined });
     resolveClosed(result);
@@ -307,8 +310,11 @@ export function fakeSession(
     async invokeExtension() {
       return { ok: false as const, error: { category: "internal" as const, code: "unsupported", message: "unsupported", retryable: false } };
     },
-    async pushAgentEvent(event: Omit<Event, "sequence" | "sessionInstanceId" | "at">) {
-      push(event as never);
+    finishClosed(result: AgentSessionResult) {
+      closeSession(result);
+    },
+    async pushAgentEvent(event: Omit<Event, "sequence" | "sessionInstanceId" | "at">, instOverride?: string) {
+      push(event as never, instOverride);
       await Promise.resolve();
       await Promise.resolve();
     },
