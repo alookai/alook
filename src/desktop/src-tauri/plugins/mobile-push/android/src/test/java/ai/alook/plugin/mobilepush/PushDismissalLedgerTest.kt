@@ -121,4 +121,58 @@ class PushDismissalLedgerTest {
         assertTrue(mobilePushNotificationShouldCancelForDismissal(tag, 5L, "dm", null, t0, allScope))
         assertTrue(mobilePushNotificationShouldCancelForDismissal(tag, 5L, "server", "s1", t0, allScope))
     }
+
+    @Test
+    fun v3ConversationDismissActionHandlesPartialReadFullCancelScopeAndSummary() {
+        val t0 = 1_700_000_000_000L
+        val convTag = mobilePushConversationNotificationTag("viewer_1", "ch_1")
+        val otherViewerConvTag = mobilePushConversationNotificationTag("viewer_2", "ch_1")
+        val summaryTag = mobilePushAccountSummaryTag("viewer_1")
+        val stacked = listOf(
+            StackedPushMessage("00000001-5d7f-4a26-8e0e-3ddd1154f71e", "m1", 10L, "u1", "Alice", "Hi", t0 - 2_000L),
+            StackedPushMessage("00000002-5d7f-4a26-8e0e-3ddd1154f71e", "m2", 15L, "u1", "Alice", "Update", t0 - 1_000L),
+        )
+
+        // Partial read (seq=10) -> REPOST_PRUNED so seq=15 survives.
+        val partial = MobilePushDismissal("viewer_1", "ch_1", null, 10L, t0)
+        assertEquals(
+            ConversationDismissAction.REPOST_PRUNED,
+            decideConversationDismissAction(convTag, stacked, 15L, "dm", null, t0, partial),
+        )
+
+        // Full read (seq=15) -> CANCEL.
+        val full = MobilePushDismissal("viewer_1", "ch_1", null, 15L, t0)
+        assertEquals(
+            ConversationDismissAction.CANCEL,
+            decideConversationDismissAction(convTag, stacked, 15L, "dm", null, t0, full),
+        )
+
+        // Older read (seq=5) -> IGNORE.
+        val older = MobilePushDismissal("viewer_1", "ch_1", null, 5L, t0)
+        assertEquals(
+            ConversationDismissAction.IGNORE,
+            decideConversationDismissAction(convTag, stacked, 15L, "dm", null, t0, older),
+        )
+
+        // Other viewer and summary tags are never cancelled as child conversations.
+        assertEquals(
+            ConversationDismissAction.IGNORE,
+            decideConversationDismissAction(otherViewerConvTag, stacked, 15L, "dm", null, t0, full),
+        )
+        assertEquals(
+            ConversationDismissAction.IGNORE,
+            decideConversationDismissAction(summaryTag, emptyList(), null, null, null, t0, full),
+        )
+
+        // Scoped dm dismiss cancels matching dm card and ignores server card.
+        val dmScope = MobilePushDismissal("viewer_1", null, "dm", null, t0)
+        assertEquals(
+            ConversationDismissAction.CANCEL,
+            decideConversationDismissAction(convTag, stacked, 15L, "dm", null, t0, dmScope),
+        )
+        assertEquals(
+            ConversationDismissAction.IGNORE,
+            decideConversationDismissAction(convTag, stacked, 15L, "server", "srv_1", t0, dmScope),
+        )
+    }
 }

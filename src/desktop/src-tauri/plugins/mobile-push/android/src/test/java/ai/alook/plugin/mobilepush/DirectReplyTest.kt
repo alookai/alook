@@ -235,4 +235,52 @@ class DirectReplyTest {
         assertEquals(8, computeSampleSize(1024, 1024, 128))
         assertEquals(1, computeSampleSize(64, 64, 128))
     }
+
+    @Test
+    fun directReplyPreservesStackedConversationHistoryAndUpdatesMaxSeq() {
+        val route = MobilePushRoute(notifId, "m_2", "ch_1", "viewer_1", null, 20L, "dm")
+        val tag = mobilePushConversationNotificationTag("viewer_1", "ch_1")
+        val id = mobilePushConversationNotificationId("viewer_1", "ch_1")
+        val meta = DirectReplyMeta(route, "Alice", "Second msg", "Alice", tag, id)
+        val existing = listOf(
+            StackedPushMessage("00000001-5d7f-4a26-8e0e-3ddd1154f71e", "m_1", 10L, "u_a", "Alice", "First", 1000L),
+            StackedPushMessage(notifId, "m_2", 20L, "u_a", "Alice", "Second msg", 2000L),
+        )
+
+        val afterSent = applyDirectReplyOutcomeToStackedMessages(
+            existing = existing,
+            meta = meta,
+            replyText = "On my way!",
+            selfName = "You",
+            outcome = DirectReplyOutcome.Sent(seq = 25L),
+            nowMs = 3000L,
+        )
+        assertEquals(3, afterSent.size)
+        assertEquals(listOf("First", "Second msg", "On my way!"), afterSent.map { it.text })
+        assertTrue(afterSent.last().isSelf)
+        assertEquals(25L, afterSent.last().seq)
+
+        // Failure outcomes retain prior stacked messages without polluting ledger.
+        val afterTransient = applyDirectReplyOutcomeToStackedMessages(
+            existing = existing,
+            meta = meta,
+            replyText = "Failed",
+            selfName = "You",
+            outcome = DirectReplyOutcome.TransientFailure,
+            nowMs = 3000L,
+        )
+        assertEquals(existing, afterTransient)
+
+        // Swiped card fallback reconstructs original body + reply.
+        val fromSwiped = applyDirectReplyOutcomeToStackedMessages(
+            existing = emptyList(),
+            meta = meta,
+            replyText = "Got it",
+            selfName = "You",
+            outcome = DirectReplyOutcome.Sent(seq = 26L),
+            nowMs = 4000L,
+        )
+        assertEquals(2, fromSwiped.size)
+        assertEquals(listOf("Second msg", "Got it"), fromSwiped.map { it.text })
+    }
 }

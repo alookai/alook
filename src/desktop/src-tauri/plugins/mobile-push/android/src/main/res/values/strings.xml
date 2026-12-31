@@ -10,4 +10,19 @@
     <string name="alook_widget_sign_in_title">Sign in to Alook</string>
     <string name="alook_widget_sign_in_small_sub">Live sessions and tasks appear here.</string>
     <string name="alook_widget_sign_in_medium_sub">Open Alook to view live sessions and tasks.</string>
+    <string name="alook_channel_messages">Messages</string>
+    <string name="alook_push_self_name">You</string>
+    <string name="alook_push_fallback_body">New message</string>
+    <string name="alook_direct_reply_label">Reply</string>
+    <string name="alook_direct_reply_sign_in">Sign in to reply</string>
+    <string name="alook_direct_reply_retry">Couldn\'t send — tap Reply to retry</string>
+    <plurals name="alook_push_new_messages">
+        <item quantity="one">%d new message</item>
+        <item quantity="other">%d new messages</item>
+    </plurals>
+    <plurals name="alook_push_group_conversations">
+        <item quantity="one">%d conversation</item>
+        <item quantity="other">%d conversations</item>
+    </plurals>
+    <string name="alook_push_group_summary">%1$s · %2$s</string>
 </resources>
