@@ -1012,4 +1012,82 @@ describe("analytics-foundation client SDK", () => {
       && e.outcome === "ok"
     ))).toBe(true)
   })
+
+  it("emits ui.span.runtime_boot and anchors ui.span.render to max(fetchReadyAt, runtimeBootReadyAt) while keeping app.boot total intact", async () => {
+    const raf = stubFakeRafQueue()
+    // Case 1: Desktop runtime boot finishes AFTER profile fetch (4,000ms wait).
+    resetAnalyticsFoundationForTests()
+    sendBeaconMock.mockClear()
+    startAnalyticsTimer("app.boot", "app.boot", {
+      surface: "community",
+      target: "cold",
+      matchId: "u_desk",
+    })
+    markAnalyticsTimerPhase("app.boot", "fetch_start", "u_desk")
+    vi.advanceTimersByTime(300)
+    markAnalyticsTimerPhase("app.boot", "fetch_ready", "u_desk")
+    // Wrong matchId must be ignored.
+    markAnalyticsTimerPhase("app.boot", "runtime_boot_ready", "u_other")
+    vi.advanceTimersByTime(3_700)
+    markAnalyticsTimerPhase("app.boot", "runtime_boot_ready", "u_desk")
+    // Duplicate mark is idempotent (preserves first runtimeBootReadyAt).
+    vi.advanceTimersByTime(45)
+    markAnalyticsTimerPhase("app.boot", "runtime_boot_ready", "u_desk")
+    expect(finishAnalyticsTimer("app.boot", {
+      afterPaint: true,
+      matchId: "u_desk",
+      paintStartAt: performance.now(),
+    })).toBe(true)
+    raf.flushNext(16)
+    raf.flushNext(20)
+    flushAnalyticsEvents()
+
+    const payload1 = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+    expect(payload1.events.map((e) => [e.name, e.surface, e.target])).toEqual([
+      ["app.boot", "community", "cold"],
+      ["ui.span.fetch", "app.boot", "fetch"],
+      ["ui.span.runtime_boot", "app.boot", "runtime_boot"],
+      ["ui.span.render", "app.boot", "render"],
+      ["ui.span.paint_gpu", "app.boot", "paint_gpu"],
+    ])
+    for (const evt of payload1.events) {
+      expect(parseAnalyticsEvent(evt)).not.toBeNull()
+    }
+    const byName1 = Object.fromEntries(payload1.events.map((e) => [e.name, Number(e.durationMs)]))
+    expect(byName1["app.boot"]).toBeGreaterThanOrEqual(4_081)
+    expect(byName1["ui.span.fetch"]).toBe(300)
+    expect(byName1["ui.span.runtime_boot"]).toBe(4_000)
+    expect(byName1["ui.span.render"]).toBe(45)
+    expect(byName1["ui.span.paint_gpu"]).toBe(36)
+
+    // Case 2: Desktop runtime boot finishes BEFORE profile fetch -> ui.span.render anchors to fetchReadyAt.
+    resetAnalyticsFoundationForTests()
+    sendBeaconMock.mockClear()
+    startAnalyticsTimer("app.boot", "app.boot", {
+      surface: "community",
+      target: "cold",
+      matchId: "u_desk2",
+    })
+    markAnalyticsTimerPhase("app.boot", "fetch_start", "u_desk2")
+    vi.advanceTimersByTime(200)
+    markAnalyticsTimerPhase("app.boot", "runtime_boot_ready", "u_desk2")
+    vi.advanceTimersByTime(500)
+    markAnalyticsTimerPhase("app.boot", "fetch_ready", "u_desk2")
+    vi.advanceTimersByTime(30)
+    expect(finishAnalyticsTimer("app.boot", {
+      afterPaint: true,
+      matchId: "u_desk2",
+      paintStartAt: performance.now(),
+    })).toBe(true)
+    raf.flushNext(12)
+    raf.flushNext(14)
+    flushAnalyticsEvents()
+
+    const payload2 = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+    const byName2 = Object.fromEntries(payload2.events.map((e) => [e.name, Number(e.durationMs)]))
+    expect(byName2["app.boot"]).toBeGreaterThanOrEqual(756)
+    expect(byName2["ui.span.runtime_boot"]).toBe(200)
+    expect(byName2["ui.span.fetch"]).toBe(700)
+    expect(byName2["ui.span.render"]).toBe(30)
+  })
 })

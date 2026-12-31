@@ -956,4 +956,112 @@ describe("@alook/shared/client-errors", () => {
     expect(JSON.stringify(poisonedWae)).not.toContain("127.0.0.1")
     expect(JSON.stringify(poisonedWae)).not.toContain("bob")
   })
+
+  it("projects strictly allowlisted 0-PII native_exception and rust_panic summaries into blob20 without shifting blobs[0..12]", () => {
+    const iosCrash = toClientErrorWaeDataPoint(
+      normalizeClientErrorEvent(
+        {
+          platform: "ios",
+          kind: "native_exception",
+          appVersion: "26.12.3002",
+          surface: "/other",
+          boundary: "ios_metrickit",
+          name: "MXCrashDiagnostic",
+          code: "metrickit_crash",
+          message: "signal=6 exc=6 code=0 Abort trap for alice@example.com",
+          stack: [
+            "libsystem_kernel.dylib [550E8400-E29B-41D4-A716-446655440000] +0x1130",
+            "libsystem_c.dylib [550E8400-E29B-41D4-A716-446655440000] +0x74a2c",
+            "Alook [550E8400-E29B-41D4-A716-446655440000] +0x1a2b3c",
+          ],
+        },
+        { browser: "native_shell", os: "ios/26" },
+      ),
+    )
+    expect(iosCrash.blobs).toHaveLength(20)
+    expect(iosCrash.blobs.slice(0, 13)).toEqual([
+      "ios",
+      "26.12.3002",
+      "",
+      "0",
+      "/other",
+      "native_exception",
+      "ios_metrickit",
+      expect.stringMatching(/^fp_[0-9a-f]{16}$/),
+      "MXCrashDiagnostic",
+      "metrickit_crash",
+      "",
+      "native_shell",
+      "ios/26",
+    ])
+    expect(iosCrash.blobs.slice(13, 19)).toEqual(["", "", "", "", "", ""])
+    expect(iosCrash.blobs[19]).toBe("sig6:exc6:Alook+0x1a2b3c")
+    expect(iosCrash.blobs[19]!).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/i)
+    expect(iosCrash.blobs[19]!).not.toContain("alice")
+
+    // Falls back to first safe system frame when no app binary frame exists, and respects <= 64ch cap.
+    const rustPanic = toClientErrorWaeDataPoint(
+      normalizeClientErrorEvent({
+        platform: "desktop_macos",
+        kind: "rust_panic",
+        appVersion: "26.12.3002",
+        surface: "/other",
+        boundary: "rust_panic",
+        name: "RustPanic",
+        code: "panic",
+        message: "signal=11 exc=1",
+        stack: [
+          "VeryLongBinaryName12345678901234 +0xabcdef012345",
+        ],
+      }),
+    )
+    expect(rustPanic.blobs).toHaveLength(20)
+    expect(rustPanic.blobs[19]).toBe("sig11:exc1:VeryLongBinaryName12345678901234+0xabcdef012345")
+    expect(rustPanic.blobs[19]!.length).toBeLessThanOrEqual(64)
+
+    // Preserves +0x<offset> under <= 64ch cap when signal + exception + long extension name exceed 64ch.
+    const tightCap = toClientErrorWaeDataPoint(
+      normalizeClientErrorEvent({
+        platform: "ios",
+        kind: "native_exception",
+        appVersion: "26.12.3002",
+        message: "signal=123 exc=456",
+        stack: ["AlookNotificationServiceExtension +0x123456789abc"],
+      }),
+    )
+    expect(tightCap.blobs).toHaveLength(20)
+    expect(tightCap.blobs[19]!.length).toBeLessThanOrEqual(64)
+    expect(tightCap.blobs[19]).toContain("+0x123456789abc")
+
+    // Frame-only without signal/exc still emits safe binary+offset; signal-only omits frame separator.
+    const frameOnly = toClientErrorWaeDataPoint(
+      normalizeClientErrorEvent({
+        platform: "ios",
+        kind: "native_exception",
+        message: "unexpected termination",
+        stack: ["AlookLiveActivityExtension [550E8400-E29B-41D4-A716-446655440000] +0x20"],
+      }),
+    )
+    expect(frameOnly.blobs).toHaveLength(20)
+    expect(frameOnly.blobs[19]).toBe("AlookLiveActivityExtension+0x20")
+
+    // Never leaks UUIDs, file paths, raw memory addresses, emails, or arbitrary PII into blob20.
+    const poisonedCrash = toClientErrorWaeDataPoint(
+      normalizeClientErrorEvent({
+        platform: "ios",
+        kind: "native_exception",
+        appVersion: "26.12.3002",
+        message: "Crash in /var/mobile/Containers/Data/alice@example.com 550e8400-e29b-41d4-a716-446655440000 0x000000016f2a1000 iPhone-Alice",
+        stack: [
+          "/var/mobile/Containers/Alook +0x10",
+          "0x000000016f2a1000 in alice_fn",
+          "bad..binary +0x20",
+          "550e8400-e29b-41d4-a716-446655440000",
+          "C:\\Windows\\System32\\ntdll.dll +0x30",
+        ],
+      }),
+    )
+    expect(poisonedCrash.blobs).toHaveLength(13)
+    expect(poisonedCrash.blobs[19]).toBeUndefined()
+  })
 })

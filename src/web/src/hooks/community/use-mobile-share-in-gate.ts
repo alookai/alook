@@ -33,6 +33,7 @@ export function useMobileShareInGate(accountId: string) {
   const [pendingBatch, setPendingBatch] = useState<ShareInBatch | null>(null)
   const peekInFlightRef = useRef(false)
   const rerunPeekRef = useRef(false)
+  const handledBatchIdsRef = useRef(new Set<string>())
   const refreshRef = useRef<(() => Promise<void>) | null>(null)
 
   useAutoReloadBlocker(() => pendingBatch !== null)
@@ -72,7 +73,7 @@ export function useMobileShareInGate(accountId: string) {
           rerunPeekRef.current = false
           const batch = await peekMobileShareIn().catch(() => null)
           if (disposed) return
-          if (batch) {
+          if (batch && !handledBatchIdsRef.current.has(batch.batchId)) {
             setPendingBatch((current) => (current?.batchId === batch.batchId ? current : batch))
           } else {
             setPendingBatch(null)
@@ -117,12 +118,14 @@ export function useMobileShareInGate(accountId: string) {
   }, [accountId, capabilities.shareIn, onlineAccount])
 
   const completeBatch = useCallback(async (batchId: string) => {
+    handledBatchIdsRef.current.add(batchId)
     setPendingBatch((current) => (current?.batchId === batchId ? null : current))
     await ackMobileShareIn(batchId).catch(() => undefined)
     void refreshRef.current?.()
   }, [])
 
   const discardBatch = useCallback(async (batchId: string) => {
+    handledBatchIdsRef.current.add(batchId)
     setPendingBatch((current) => (current?.batchId === batchId ? null : current))
     await discardMobileShareIn(batchId).catch(() => undefined)
     void refreshRef.current?.()

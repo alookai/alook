@@ -111,8 +111,15 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-const TAURI_COMMAND_MISSING_RE =
-  /\b(?:Command\s+\S+\s+not\s+(?:found|allowed\s+by\s+ACL)|not\s+allowed\.?\s+Command\s+not\s+found)\b/i
+const TAURI_COMMAND_MISSING_RE = new RegExp(
+  `\\b(?:${[
+    "Command\\s+\\S+\\s+not\\s+(?:found|allowed\\s+by\\s+ACL)",
+    "Command\\s+not\\s+allowed\\s+on\\s+any\\s+window",
+    "\\S+\\s+not\\s+allowed\\s+on\\s+window",
+    "not\\s+allowed\\.?\\s+Command\\s+not\\s+found",
+  ].join("|")})\\b`,
+  "i",
+)
 
 function isTauriCommandNotFoundError(error: unknown, command: string): boolean {
   const { message } = readNativeErrorDetails(error)
@@ -121,6 +128,8 @@ function isTauriCommandNotFoundError(error: unknown, command: string): boolean {
   const pattern = [
     `Command\\s+${escaped}\\s+not\\s+found`,
     `Command\\s+${escaped}\\s+not\\s+allowed\\s+by\\s+ACL`,
+    `Command\\s+not\\s+allowed\\s+on\\s+any\\s+window`,
+    `${escaped}\\s+not\\s+allowed\\s+on\\s+window`,
     `${escaped}\\s+not\\s+allowed\\.?\\s+Command\\s+not\\s+found`,
   ].join("|")
   return new RegExp(`(?:^|\\b)(?:${pattern})(?:\\b|$)`, "i").test(message)

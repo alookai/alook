@@ -203,24 +203,54 @@ fn snapshot_pipe_bytes(buf: &std::sync::Arc<std::sync::Mutex<Vec<u8>>>) -> Vec<u
 }
 
 #[cfg(desktop)]
-fn read_process_pipe<R: Read + Send + 'static>(mut pipe: R) -> CapturedPipe {
+pub(crate) type LineCallback = Box<dyn FnMut(&str) + Send>;
+
+#[cfg(desktop)]
+fn read_process_pipe<R: Read + Send + 'static>(pipe: R) -> CapturedPipe {
+    read_process_pipe_with_lines(pipe, None)
+}
+
+#[cfg(desktop)]
+fn read_process_pipe_with_lines<R: Read + Send + 'static>(
+    mut pipe: R,
+    mut on_line: Option<LineCallback>,
+) -> CapturedPipe {
     let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let buf_clone = std::sync::Arc::clone(&buf);
     let handle = std::thread::spawn(move || {
         let mut chunk = [0u8; 8192];
         let mut total = 0usize;
+        let mut line_buf = Vec::<u8>::new();
         while total < MAX_CAPTURED_PIPE_BYTES {
             let max_read = (MAX_CAPTURED_PIPE_BYTES - total).min(chunk.len());
             match pipe.read(&mut chunk[..max_read]) {
                 Ok(0) => break,
                 Ok(n) => {
+                    let slice = &chunk[..n];
                     if let Ok(mut guard) = buf_clone.lock() {
-                        guard.extend_from_slice(&chunk[..n]);
+                        guard.extend_from_slice(slice);
+                    }
+                    if let Some(cb) = on_line.as_mut() {
+                        for &b in slice {
+                            if b == b'\n' {
+                                let line = String::from_utf8_lossy(&line_buf);
+                                cb(line.trim_end_matches('\r'));
+                                line_buf.clear();
+                            } else if line_buf.len() < 4096 {
+                                line_buf.push(b);
+                            }
+                        }
                     }
                     total += n;
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
+            }
+        }
+        if !line_buf.is_empty() {
+            if let Some(cb) = on_line.as_mut() {
+                let line = String::from_utf8_lossy(&line_buf);
+                cb(line.trim_end_matches('\r'));
             }
         }
     });
@@ -229,13 +259,21 @@ fn read_process_pipe<R: Read + Send + 'static>(mut pipe: R) -> CapturedPipe {
 
 #[cfg(desktop)]
 #[allow(clippy::disallowed_methods)]
-fn run_process_with_timeout(
+pub(crate) fn run_process_with_stdin_timeout(
     mut command: Command,
+    stdin_payload: Option<zeroize::Zeroizing<String>>,
     timeout: Duration,
     timeout_message: String,
+    on_stdout_line: Option<LineCallback>,
 ) -> Result<DaemonOutput, String> {
+    use std::io::Write;
+
     command
-        .stdin(Stdio::null())
+        .stdin(if stdin_payload.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -270,7 +308,7 @@ fn run_process_with_timeout(
         .inner()
         .stdout
         .take()
-        .map(read_process_pipe)
+        .map(|pipe| read_process_pipe_with_lines(pipe, on_stdout_line))
         .ok_or("failed to capture process stdout")?;
     let stderr = child
         .inner()
@@ -278,6 +316,14 @@ fn run_process_with_timeout(
         .take()
         .map(read_process_pipe)
         .ok_or("failed to capture process stderr")?;
+    let stdin_writer = stdin_payload.and_then(|secret| {
+        child.inner().stdin.take().map(|mut stdin| {
+            std::thread::spawn(move || {
+                let _ = stdin.write_all(secret.as_bytes());
+                let _ = stdin.flush();
+            })
+        })
+    });
     let deadline = Instant::now() + timeout;
 
     let mut status = None;
@@ -296,6 +342,9 @@ fn run_process_with_timeout(
         if now >= deadline {
             let _ = child.kill();
             let _ = child.wait();
+            if let Some(writer) = stdin_writer {
+                join_pipe_bounded(writer, PIPE_JOIN_AFTER_KILL_TIMEOUT);
+            }
             join_pipe_bounded(stdout.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
             join_pipe_bounded(stderr.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
             return Err(timeout_message);
@@ -313,6 +362,9 @@ fn run_process_with_timeout(
 
     let stdout_buf = stdout.buf;
     let stderr_buf = stderr.buf;
+    if let Some(writer) = stdin_writer {
+        join_pipe_bounded(writer, PIPE_JOIN_AFTER_KILL_TIMEOUT);
+    }
     join_pipe_bounded(stdout.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
     join_pipe_bounded(stderr.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
     let stdout_bytes = snapshot_pipe_bytes(&stdout_buf);
@@ -323,6 +375,36 @@ fn run_process_with_timeout(
         stdout: String::from_utf8_lossy(&stdout_bytes).trim().to_string(),
         stderr: String::from_utf8_lossy(&stderr_bytes).trim().to_string(),
     })
+}
+
+#[cfg(desktop)]
+fn run_process_with_timeout(
+    command: Command,
+    timeout: Duration,
+    timeout_message: String,
+) -> Result<DaemonOutput, String> {
+    run_process_with_stdin_timeout(command, None, timeout, timeout_message, None)
+}
+
+#[cfg(desktop)]
+pub(crate) async fn run_process_with_stdin(
+    command: Command,
+    stdin_payload: Option<zeroize::Zeroizing<String>>,
+    timeout: Duration,
+    timeout_message: String,
+    on_stdout_line: Option<LineCallback>,
+) -> Result<DaemonOutput, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_process_with_stdin_timeout(
+            command,
+            stdin_payload,
+            timeout,
+            timeout_message,
+            on_stdout_line,
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[cfg(desktop)]
@@ -1693,7 +1775,7 @@ fn daemon_argv(cfg: &DaemonConfig, extra_args: &[String]) -> Vec<String> {
 }
 
 #[cfg(desktop)]
-fn valid_machine_key(machine_key: &str) -> bool {
+pub(crate) fn valid_machine_key(machine_key: &str) -> bool {
     let value = machine_key
         .strip_prefix("cmt_")
         .or_else(|| machine_key.strip_prefix("cmk_"));
@@ -2005,17 +2087,27 @@ async fn probe_runtime_command(
 }
 
 #[cfg(desktop)]
+pub(crate) fn build_machine_key_stdin_payload(
+    machine_key: &str,
+) -> Result<zeroize::Zeroizing<String>, String> {
+    #[derive(Serialize)]
+    struct StdinMachineKeyPayload<'a> {
+        #[serde(rename = "type")]
+        kind: &'static str,
+        #[serde(rename = "machineKey")]
+        machine_key: &'a str,
+    }
+    serde_json::to_string(&StdinMachineKeyPayload { kind: "machine-key", machine_key })
+        .map(zeroize::Zeroizing::new)
+        .map_err(|err| format!("failed serializing machine key payload: {err}"))
+}
+
+#[cfg(desktop)]
 pub(crate) fn daemon_pair_stdin_args(
     machine_key: &str,
     machine_id: Option<&str>,
     is_debug: bool,
 ) -> Result<(Vec<String>, zeroize::Zeroizing<String>), String> {
-    #[derive(Serialize)]
-    struct StdinMachineKeyPayload<'a> {
-        #[serde(rename = "type")] kind: &'static str,
-        #[serde(rename = "machineKey")] machine_key: &'a str,
-    }
-
     if !valid_machine_key(machine_key) {
         return Err("invalid Community machine key".to_string());
     }
@@ -2043,14 +2135,7 @@ pub(crate) fn daemon_pair_stdin_args(
         "--ws-url".to_string(),
         ws_url.to_string(),
     ]);
-    let stdin_json = zeroize::Zeroizing::new(
-        serde_json::to_string(&StdinMachineKeyPayload {
-            kind: "machine-key",
-            machine_key,
-        })
-        .map_err(|err| format!("failed serializing machine key payload: {err}"))?,
-    );
-    Ok((args, stdin_json))
+    Ok((args, build_machine_key_stdin_payload(machine_key)?))
 }
 
 #[cfg(desktop)]
@@ -3414,5 +3499,47 @@ mod tests {
         assert!(synthesize_unix_fallback_environment_with_paths(&[], Some(&etc_paths), Some(&etc_paths_d)).is_none());
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn read_process_pipe_with_lines_handles_crlf_chunk_boundaries_and_trailing_line() {
+        struct Chunked(std::collections::VecDeque<&'static [u8]>);
+        impl Read for Chunked {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let Some(f) = self.0.pop_front() else { return Ok(0) };
+                let n = f.len().min(buf.len());
+                buf[..n].copy_from_slice(&f[..n]);
+                if n < f.len() { self.0.push_front(&f[n..]); }
+                Ok(n)
+            }
+        }
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let sc = std::sync::Arc::clone(&seen);
+        let pipe = read_process_pipe_with_lines(
+            Chunked([&b"hel"[..], b"lo\r\nwo", b"rld\nfinal-no-nl"].into()),
+            Some(Box::new(move |l: &str| sc.lock().unwrap().push(l.into()))),
+        );
+        pipe.handle.join().unwrap();
+        assert_eq!(*seen.lock().unwrap(), vec!["hello", "world", "final-no-nl"]);
+        assert_eq!(String::from_utf8(snapshot_pipe_bytes(&pipe.buf)).unwrap(), "hello\r\nworld\nfinal-no-nl");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_process_with_stdin_timeout_handles_early_broken_pipe_and_timeout_kill() {
+        let mut early = Command::new("/bin/sh");
+        early.args(["-c", "echo 'Permission denied' >&2; exit 255"]);
+        let out = run_process_with_stdin_timeout(
+            early, Some(zeroize::Zeroizing::new("x".repeat(256 * 1024))),
+            Duration::from_secs(5), "early timed out".into(), None,
+        ).unwrap();
+        assert!(!out.success && out.exit_code == Some(255) && out.stderr.contains("Permission denied"));
+        let mut slow = Command::new("/bin/sh");
+        slow.args(["-c", "sleep 30"]);
+        let err = run_process_with_stdin_timeout(
+            slow, Some(zeroize::Zeroizing::new("y".repeat(256 * 1024))),
+            Duration::from_millis(250), "custom_timeout".into(), None,
+        ).unwrap_err();
+        assert_eq!(err, "custom_timeout");
     }
 }

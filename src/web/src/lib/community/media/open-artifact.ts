@@ -126,7 +126,6 @@ const PageViewerTokenResponseSchema = z.object({
   botName: z.string().nullable().optional(),
   isLive: z.boolean().optional(),
   liveTicket: z.string().trim().min(1).nullable().optional(),
-  defaultRoomCode: z.string().trim().min(1).nullable().optional(),
   viewer: PageViewerIdentitySchema.nullable().optional(),
 })
 

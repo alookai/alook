@@ -4752,6 +4752,45 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/machines/remote-ssh-pair-panel-lazy.tsx",
+      "application": "Web",
+      "candidates": [
+        "RemoteSshPairPanelLazy"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-machines-remote-ssh--host-discovery",
+          "region": "Preloadable lazy wrapper for RemoteSshPairPanel mounted inside PairMachineSheet"
+        }
+      ],
+      "reason": "Lazy boundary wrapper keeping non-SSH /c initial bundles free of Remote SSH UI code."
+    },
+    {
+      "source": "src/web/src/components/community/machines/remote-ssh-pair-panel.tsx",
+      "application": "Web",
+      "candidates": [
+        "HostRowCard",
+        "RemoteSshPairPanel"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-machines-remote-ssh--host-discovery",
+          "region": "Remote SSH host discovery, Connected/Offline deduplication, and manual address fallback in PairMachineSheet"
+        },
+        {
+          "story": "web-business-machines-remote-ssh--progress-steps",
+          "region": "4-step Remote SSH connection progress with StepNumber states"
+        },
+        {
+          "story": "web-business-machines-remote-ssh--error-states",
+          "region": "Remote SSH error guidance card with 0px left axis and copyable recovery command"
+        }
+      ],
+      "reason": "Mounted inside PairMachineSheet Remote SSH tab across Light/Dark modes, existing-machine deduplication, 4-step progress, error guidance, and zh-CN 125% text scale."
+    },
+    {
       "source": "src/web/src/components/community/machines/trusted-devices-dialogs.tsx",
       "application": "Web",
       "candidates": [
@@ -5147,6 +5186,31 @@
       "reason": "Extracted shared target picker body rendered directly by ForwardMessageDialog and ShareInTargetPickerDialog stories."
     },
     {
+      "source": "src/web/src/components/community/messages/conversation-picker-dialog-shell.tsx",
+      "application": "Web",
+      "candidates": [
+        "ConversationPickerDialogShell",
+        "LivePickerBody",
+        "PreviewPickerBody"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-forward-message--forward-picker-dialog",
+          "region": "Shared conversation picker dialog shell rendered by ForwardMessageDialog"
+        },
+        {
+          "story": "web-business-share-in-target-picker--mobile-multi-photo",
+          "region": "Shared conversation picker dialog shell rendered by ShareInTargetPickerDialog"
+        },
+        {
+          "story": "web-business-page-share-in-chat--share-to-chat-dialog-light",
+          "region": "Shared conversation picker dialog shell with Page preview card rendered by PageShareToChatDialog"
+        }
+      ],
+      "reason": "Shared dialog chrome, picker wiring, note input, and action footer rendered directly by ForwardMessageDialog, ShareInTargetPickerDialog, and PageShareToChatDialog stories."
+    },
+    {
       "source": "src/web/src/components/community/messages/decision-card.tsx",
       "application": "Web",
       "candidates": [
@@ -5203,9 +5267,7 @@
       "application": "Web",
       "candidates": [
         "ForwardMessageDialog",
-        "ForwardMessageDialogView",
-        "LiveForwardMessageDialog",
-        "PreviewForwardMessageDialog"
+        "LiveForwardMessageDialog"
       ],
       "kind": "direct",
       "examples": [
@@ -6115,10 +6177,9 @@
       "application": "Web",
       "candidates": [
         "LivePageShareToChatDialog",
+        "PageSharePreviewCard",
         "PageShareToChatDialog",
-        "PageShareToChatDialogFrame",
-        "PageTypeIcon",
-        "PreviewPageShareToChatDialog"
+        "PageTypeIcon"
       ],
       "kind": "direct",
       "examples": [
@@ -8048,7 +8109,7 @@
       "application": "Web",
       "candidates": [
         "InboxCardHeaderSkeleton",
-        "InboxCardMessageRowsSkeleton",
+        "InboxMessageRowsSkeleton",
         "InboxUnreadsSkeleton"
       ],
       "kind": "composition",
@@ -8696,9 +8757,9 @@
         "LiveShareInTargetPickerDialog",
         "PreviewShareInTargetPickerDialog",
         "ShareInCategoryIcon",
+        "ShareInDialogShell",
         "ShareInPreviewStrip",
-        "ShareInTargetPickerDialog",
-        "ShareInTargetPickerView"
+        "ShareInTargetPickerDialog"
       ],
       "kind": "direct",
       "examples": [
@@ -15331,6 +15392,30 @@
       "title": "Web/Business/Machines CLI updates",
       "name": "Machine Local Reconnecting",
       "source": "src/storybook/stories/business/machines-cli-update.stories.tsx"
+    },
+    {
+      "id": "web-business-machines-remote-ssh--host-discovery",
+      "title": "Web/Business/Machines Remote SSH",
+      "name": "Host Discovery",
+      "source": "src/storybook/stories/business/machines-remote-ssh.stories.tsx"
+    },
+    {
+      "id": "web-business-machines-remote-ssh--progress-steps",
+      "title": "Web/Business/Machines Remote SSH",
+      "name": "Progress Steps",
+      "source": "src/storybook/stories/business/machines-remote-ssh.stories.tsx"
+    },
+    {
+      "id": "web-business-machines-remote-ssh--error-states",
+      "title": "Web/Business/Machines Remote SSH",
+      "name": "Error States",
+      "source": "src/storybook/stories/business/machines-remote-ssh.stories.tsx"
+    },
+    {
+      "id": "web-business-machines-remote-ssh--zh-cn-125",
+      "title": "Web/Business/Machines Remote SSH",
+      "name": "Zh Cn 125",
+      "source": "src/storybook/stories/business/machines-remote-ssh.stories.tsx"
     },
     {
       "id": "web-business-member-list--resting",

@@ -61,7 +61,7 @@ const qualifiedWindows = new WeakMap<Query, { resources: CommunityMessageResourc
 const inFlightEntryCutoffs = new WeakMap<Query, number | null>()
 
 export const CONVERSATION_ENTRY_DEFAULT_STALE_TIME_MS = 5_000
-export const CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS = 60_000
+export const CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS = 5 * 60_000
 
 export function getInFlightConversationEntryCutoff(
   client: QueryClient,

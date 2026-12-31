@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(unix)]
 use std::fs::OpenOptions;
 use std::{
+    collections::{HashSet, VecDeque},
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -24,6 +25,31 @@ pub const SHARE_IN_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 const SHARE_IN_MANIFEST_MAX_BYTES: u64 = 256 * 1024;
 const SHARE_IN_STAGING_GRACE_SECS: u64 = 30;
 const SHARE_IN_STAGING_PREFIX: &str = ".staging-";
+pub const SHARE_IN_MAX_CONSUMED_IDS: usize = 64;
+
+#[derive(Default)]
+pub struct ConsumedBatches {
+    order: VecDeque<String>,
+    set: HashSet<String>,
+}
+
+impl ConsumedBatches {
+    pub fn mark(&mut self, batch_id: &str) {
+        let canonical = batch_id.to_ascii_lowercase();
+        if self.set.insert(canonical.clone()) {
+            self.order.push_back(canonical);
+            while self.order.len() > SHARE_IN_MAX_CONSUMED_IDS {
+                if let Some(oldest) = self.order.pop_front() {
+                    self.set.remove(&oldest);
+                }
+            }
+        }
+    }
+
+    pub fn snapshot(&self) -> HashSet<String> {
+        self.set.clone()
+    }
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -108,6 +134,8 @@ struct StagedManifest {
     files: Vec<StagedFileEntry>,
     #[serde(default)]
     truncated_file_count: Option<u32>,
+    #[serde(default)]
+    content_fingerprint: Option<String>,
 }
 
 pub fn now_epoch_ms() -> u64 {
@@ -363,6 +391,14 @@ fn validate_staged_batch(
     }
     let text = normalize_optional_text(manifest.text.clone())?;
     let url = normalize_optional_url(manifest.url.clone())?;
+    if let Some(ref fingerprint) = manifest.content_fingerprint {
+        if fingerprint.is_empty()
+            || fingerprint.len() > 128
+            || !fingerprint.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err("invalid_manifest".into());
+        }
+    }
     if manifest.files.len() > SHARE_IN_MAX_FILES {
         return Err("invalid_manifest".into());
     }
@@ -439,14 +475,24 @@ fn is_fresh_staging_dir(dir: &Path, now_sys: SystemTime) -> bool {
     is_within_staging_grace(dir, now_sys)
 }
 
+#[cfg(test)]
 pub fn peek_oldest_valid_batch(root: &Path, now_ms: u64) -> Result<Option<ShareInBatch>, String> {
-    peek_oldest_valid_batch_at(root, now_ms, SystemTime::now())
+    peek_oldest_valid_batch_excluding(root, now_ms, &HashSet::new())
+}
+
+pub fn peek_oldest_valid_batch_excluding(
+    root: &Path,
+    now_ms: u64,
+    excluded_ids: &HashSet<String>,
+) -> Result<Option<ShareInBatch>, String> {
+    peek_oldest_valid_batch_at(root, now_ms, SystemTime::now(), excluded_ids)
 }
 
 fn peek_oldest_valid_batch_at(
     root: &Path,
     now_ms: u64,
     now_sys: SystemTime,
+    excluded_ids: &HashSet<String>,
 ) -> Result<Option<ShareInBatch>, String> {
     if !root.exists() {
         return Ok(None);
@@ -474,6 +520,9 @@ fn peek_oldest_valid_batch_at(
         }
         if !valid_uuid_v4(&name) || name != name.to_ascii_lowercase() {
             let _ = fs::remove_dir_all(&path);
+            continue;
+        }
+        if excluded_ids.contains(&name) {
             continue;
         }
         match validate_staged_batch(&path, &name, now_ms) {

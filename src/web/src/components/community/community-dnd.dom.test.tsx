@@ -16,10 +16,12 @@ import type { RailInstruction, RailState } from "@/lib/community/navigation/serv
 
 function setup(children: ReactNode) {
   let backend!: TestBackendImpl
+  let dragManager!: ReturnType<typeof useDragDropManager>
   const sources = new Map<HTMLElement, string>()
   const targets = new Map<HTMLElement, string>()
   const previews = new Map<string, { node: HTMLElement; options?: { captureDraggingState?: boolean } }>()
   const view = render(<DndProvider context={{}} backend={(manager, context) => {
+    dragManager = manager
     backend = TestBackend(manager, context) as TestBackendImpl
     Object.assign(backend, {
       connectDragSource: (id: string, node: HTMLElement) => { sources.set(node, id); return () => { sources.delete(node) } },
@@ -38,7 +40,7 @@ function setup(children: ReactNode) {
   })
   const drop = () => act(() => { backend.simulateDrop(); backend.simulateEndDrag() })
   const cancel = () => fireEvent.keyDown(window, { key: "Escape" })
-  return { ...view, node, start, hover, drop, cancel, backend, targets, sources, previews }
+  return { ...view, node, start, hover, drop, cancel, backend, manager: dragManager, targets, sources, previews }
 }
 
 const state: RailState = { serverIds: ["a", "b", "c"], folderIds: ["f"], folders: { f: ["c"] }, expanded: [] }
@@ -440,6 +442,50 @@ describe("React DnD community scopes", () => {
   it("uses the shared half-second touch activation and native HTML5 backend", () => {
     expect(communityDndOptions.backends.map((entry) => entry.id)).toEqual(["html5", "touch"])
     expect(communityDndOptions.backends[1].options).toMatchObject({ delayTouchStart: 500, touchSlop: 8 })
+  })
+  it("accepts adjacent server targets across stale top-edge offsets and commits combine on center release", () => {
+    const onDrop = vi.fn(), onPreview = vi.fn(), otherDrop = vi.fn()
+    const ui = setup(
+      <>
+        <div data-scope="first"><RailFixture onDrop={onDrop} onPreview={onPreview} /></div>
+        <div data-scope="second"><RailFixture onDrop={otherDrop} /></div>
+      </>,
+    )
+    const firstA = ui.container.querySelector<HTMLElement>('[data-scope="first"] [data-testid="rail-a"]')!
+    const firstB = ui.container.querySelector<HTMLElement>('[data-scope="first"] [data-testid="rail-b"]')!
+    const secondB = ui.container.querySelector<HTMLElement>('[data-scope="second"] [data-testid="rail-b"]')!
+    firstB.getBoundingClientRect = () => ({ top: 100, height: 40 }) as DOMRect
+    act(() => ui.backend.simulateBeginDrag([ui.sources.get(firstA)!], {
+      clientOffset: { x: 20, y: 104 }, getSourceClientOffset: () => ({ x: 0, y: 100 }),
+    }))
+    const targetBId = ui.targets.get(firstB)!
+    const targetAId = ui.targets.get(firstA)!
+    const otherTargetBId = ui.targets.get(secondB)!
+    act(() => ui.backend.simulateHover([targetBId], { clientOffset: { x: 20, y: 104 } }))
+    expect(onPreview).not.toHaveBeenCalled()
+    expect(ui.manager.getMonitor().canDropOnTarget(targetBId)).toBe(true)
+    expect(ui.manager.getMonitor().canDropOnTarget(targetAId)).toBe(false)
+    expect(ui.manager.getMonitor().canDropOnTarget(otherTargetBId)).toBe(false)
+    act(() => ui.backend.simulateHover([targetBId], { clientOffset: { x: 20, y: 120 } }))
+    expect(onPreview).toHaveBeenLastCalledWith(expect.objectContaining({ operation: "combine" }))
+    ui.drop()
+    expect(onDrop).toHaveBeenCalledExactlyOnceWith({
+      source: { kind: "server", id: "a" },
+      target: { kind: "server", id: "b" },
+      operation: "combine",
+    })
+    expect(otherDrop).not.toHaveBeenCalled()
+  })
+  it("cancels cleanly without firing onDrop when released on a no-op adjacent top edge", () => {
+    const onDrop = vi.fn(), onCancel = vi.fn(), onPreview = vi.fn()
+    const ui = setup(<RailFixture onDrop={onDrop} onCancel={onCancel} onPreview={onPreview} />)
+    ui.node("rail-b").getBoundingClientRect = () => ({ top: 100, height: 40 }) as DOMRect
+    ui.start("rail-a")
+    ui.hover("rail-b", 104)
+    expect(onPreview).not.toHaveBeenCalled()
+    ui.drop()
+    expect(onDrop).not.toHaveBeenCalled()
+    expect(onCancel).toHaveBeenCalledTimes(1)
   })
   it("commits one rail instruction on drop; Escape commits nothing", () => {
     const onDrop = vi.fn(), onCancel = vi.fn()

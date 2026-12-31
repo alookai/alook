@@ -249,7 +249,9 @@ export function RailDndBinding({ dnd, entity, element, handle }: {
   }, [dnd, element, kind, id])
   const [{ over, handlerId }, drop] = useDrop<RailDrag, RailDrop, { over: boolean; handlerId: string | symbol | null }>(() => ({
     accept: RAIL_ITEM,
-    canDrop: (item, monitor) => !!instruction(item, monitor.getClientOffset()?.y),
+    canDrop: (item) => item.owner === dnd.owner && Object.values(
+      railOperationAvailability(dnd.latest.current.getState(), item.entity, { kind, id }),
+    ).some(Boolean),
     drop: (item, monitor) => {
       if (monitor.didDrop()) return
       const next = instruction(item, monitor.getClientOffset()?.y)
@@ -259,7 +261,7 @@ export function RailDndBinding({ dnd, entity, element, handle }: {
       const over = monitor.isOver({ shallow: true })
       return { over, handlerId: monitor.getHandlerId() }
     },
-  }), [instruction])
+  }), [dnd, id, instruction, kind])
   useLayoutEffect(() => {
     const monitor = manager.getMonitor()
     if (over && monitor.getTargetIds().at(-1) === handlerId) dnd.updatePreview(instruction(monitor.getItem(), monitor.getClientOffset()?.y))

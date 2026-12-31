@@ -238,6 +238,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   )
   const [pairMode, setPairMode] = useAtom(useCreateAtom<PairMachineSheetMode>({ kind: "pair" }))
   const [pendingTokenId, setPendingTokenId] = useAtom(useCreateAtom<string | null>(null))
+  const [activePairMachineId, setActivePairMachineId] = useAtom(useCreateAtom<string | null>(null))
   const [connectedHostname, setConnectedHostname] = useAtom(useCreateAtom<string | null>(null))
   const [deleteMachineId, setDeleteMachineId] = useAtom(useCreateAtom<string | null>(null))
   const [updateMachineId, setUpdateMachineId] = useAtom(useCreateAtom<string | null>(null))
@@ -306,14 +307,24 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
 
   useEffect(() => {
     if (!pairOpen || !pendingTokenId || acceptedPairing?.tokenId !== pendingTokenId) return
-    if (pairMode.kind === "reconnect" && acceptedPairing.machineId !== pairMode.machineId) return
+    if (activePairMachineId && acceptedPairing.machineId !== activePairMachineId) return
     const justConnected = machines.find((machine) => machine.id === acceptedPairing.machineId
       && machine.lastSeenAt && isPresenceOnline(machine.status))
     if (justConnected && !connectedHostname) {
       latchOnboardingForAccount(getCommunityDbRegistry(queryClient)?.accountId)
       setConnectedHostname(justConnected.hostname || "machine")
     }
-  }, [machines, acceptedPairing, pendingTokenId, pairOpen, pairMode, connectedHostname, queryClient, setConnectedHostname])
+  }, [
+    machines, acceptedPairing, pendingTokenId, pairOpen,
+    activePairMachineId, connectedHostname, queryClient, setConnectedHostname,
+  ])
+
+  const resetPairing = useCallback(() => {
+    setPendingTokenId(null)
+    setActivePairMachineId(null)
+    setConnectedHostname(null)
+    getCommunityRuntime(queryClient).ui.actions.setAcceptedMachinePairing(null)
+  }, [queryClient, setActivePairMachineId, setConnectedHostname, setPendingTokenId])
 
   const openPair = useCallback(() => {
     setPairMode({ kind: "pair" })
@@ -328,30 +339,14 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         return
       }
     }
-    setPendingTokenId(null)
-    setConnectedHostname(null)
-    getCommunityRuntime(queryClient).ui.actions.setAcceptedMachinePairing(null)
+    resetPairing()
     setPairOpen(true)
-  }, [
-    capacity,
-    isSelfHosted,
-    machinesError,
-    queryClient,
-    setConnectedHostname,
-    setLimitOpen,
-    setPairMode,
-    setPairOpen,
-    setPendingTokenId,
-  ])
+  }, [capacity, isSelfHosted, machinesError, queryClient, resetPairing, setLimitOpen, setPairMode, setPairOpen])
 
   const closePair = useCallback((open: boolean) => {
     setPairOpen(open)
-    if (!open) {
-      setPendingTokenId(null)
-      setConnectedHostname(null)
-      getCommunityRuntime(queryClient).ui.actions.setAcceptedMachinePairing(null)
-    }
-  }, [queryClient, setConnectedHostname, setPairOpen, setPendingTokenId])
+    if (!open) resetPairing()
+  }, [resetPairing, setPairOpen])
 
   const onLimitReached = useCallback(async () => {
     const assert = source.capture()
@@ -373,11 +368,10 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
       machineId: machine.id,
       hostname: machine.hostname || "machine",
     })
-    setPendingTokenId(null)
-    setConnectedHostname(null)
-    getCommunityRuntime(queryClient).ui.actions.setAcceptedMachinePairing(null)
+    resetPairing()
+    setActivePairMachineId(machine.id)
     setPairOpen(true)
-  }, [queryClient, setConnectedHostname, setPairMode, setPairOpen, setPendingTokenId])
+  }, [resetPairing, setActivePairMachineId, setPairMode, setPairOpen])
 
   const openReconnect = useCallback((machine: MachineSummary) => {
     if (!(isTauri() && isDesktop())) {
@@ -437,9 +431,10 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     }
   }
 
-  const handleSetPendingTokenId = useCallback((tokenId: string | null) => {
+  const handleSetPendingTokenId = useCallback((tokenId: string | null, expectedMachineId?: string | null) => {
     setPendingTokenId(tokenId)
-  }, [setPendingTokenId])
+    if (expectedMachineId !== undefined) setActivePairMachineId(expectedMachineId)
+  }, [setActivePairMachineId, setPendingTokenId])
 
   const onMachineUpdateFailure = useCallback((_machineId: string, reason: string, wasActive: boolean) => {
     if (wasActive) toast.error(reason)
@@ -929,8 +924,10 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         onOpenChange={closePair}
         pendingTokenId={pendingTokenId}
         setPendingTokenId={handleSetPendingTokenId}
+        onResetPairing={resetPairing}
         connectedHostname={connectedHostname}
         daemonVersion={latestVersion}
+        existingMachines={machines}
         mode={pairMode}
       />
       <MachineRefreshDialog

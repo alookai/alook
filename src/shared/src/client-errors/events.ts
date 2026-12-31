@@ -219,6 +219,13 @@ export const CLIENT_ERROR_MAX_REQUEST_BYTES = 8 * 1024
 export const CLIENT_ERROR_MAX_INDEX_BYTES = 96
 
 const AGENT_TOKEN_RE = /^[a-z0-9_]{2,16}(?:\/[1-9]\d{0,2})?$/
+const NATIVE_CRASH_SIGNAL_RE = /\bsignal=(\d{1,3})\b/
+const NATIVE_CRASH_EXC_RE = /\bexc=(\d{1,3})\b/
+const NATIVE_CRASH_FRAME_RE =
+  /^([A-Za-z0-9][A-Za-z0-9._-]{0,47})(?:\s+\[[0-9A-Fa-f-]{16,40}\])?\s+\+0x([0-9a-fA-F]{1,12})$/
+const NATIVE_APP_BINARY_RE =
+  /^alook(?:[-._][a-z0-9._-]+|liveactivityextension|notificationserviceextension|shareextension)?$/i
+const SAFE_CRASH_DETAIL_RE = /^[A-Za-z0-9._:+-]{1,64}$/
 
 export interface NormalizedClientErrorEvent {
   platform: ClientErrorPlatform
@@ -387,6 +394,46 @@ export function normalizeClientErrorEvent(
   }
 }
 
+function parseSafeNativeCrashFrame(raw: string): { bin: string; offset: string } | null {
+  const match = NATIVE_CRASH_FRAME_RE.exec(raw.trim())
+  if (!match) return null
+  const bin = match[1]!
+  if (bin.includes("..")) return null
+  return { bin, offset: match[2]!.toLowerCase() }
+}
+
+function formatNativeCrashWaeDetail(e: NormalizedClientErrorEvent): string {
+  const prefixParts: string[] = []
+  const sigMatch = NATIVE_CRASH_SIGNAL_RE.exec(e.message)
+  if (sigMatch) prefixParts.push(`sig${sigMatch[1]}`)
+  const excMatch = NATIVE_CRASH_EXC_RE.exec(e.message)
+  if (excMatch) prefixParts.push(`exc${excMatch[1]}`)
+
+  let chosenFrame: { bin: string; offset: string } | null = null
+  for (const rawFrame of e.stack) {
+    const parsed = parseSafeNativeCrashFrame(rawFrame)
+    if (!parsed) continue
+    if (NATIVE_APP_BINARY_RE.test(parsed.bin)) {
+      chosenFrame = parsed
+      break
+    }
+    if (!chosenFrame) chosenFrame = parsed
+  }
+
+  const prefix = prefixParts.join(":")
+  let detail = prefix
+  if (chosenFrame) {
+    const offSuffix = `+0x${chosenFrame.offset}`
+    const sep = prefix ? ":" : ""
+    const binBudget = 64 - prefix.length - sep.length - offSuffix.length
+    if (binBudget >= 1) {
+      detail = `${prefix}${sep}${chosenFrame.bin.slice(0, binBudget)}${offSuffix}`
+    }
+  }
+  const bounded = detail.slice(0, 64)
+  return SAFE_CRASH_DETAIL_RE.test(bounded) ? bounded : ""
+}
+
 export function toClientErrorWaeDataPoint(e: NormalizedClientErrorEvent): ClientErrorWaeDataPoint {
   const point: ClientErrorWaeDataPoint = {
     indexes: [`${e.platform}:${e.appVersion || "unknown"}:${e.kind}`.slice(0, CLIENT_ERROR_MAX_INDEX_BYTES)],
@@ -429,6 +476,11 @@ export function toClientErrorWaeDataPoint(e: NormalizedClientErrorEvent): Client
     const bootDetail = (stage && reason ? `${stage}:${reason}` : (reason || stage)).slice(0, 64)
     if (bootDetail) {
       point.blobs.push("", "", "", "", "", "", bootDetail)
+    }
+  } else if (e.kind === "native_exception" || e.kind === "rust_panic") {
+    const crashDetail = formatNativeCrashWaeDetail(e)
+    if (crashDetail) {
+      point.blobs.push("", "", "", "", "", "", crashDetail)
     }
   }
   return point

@@ -264,7 +264,7 @@ fn preserves_fresh_in_flight_staging_dir_and_purges_stale_or_invalid_manifests()
     fs::create_dir_all(&invalid_dir).unwrap();
     fs::write(invalid_dir.join("manifest.json"), b"{not-valid-json").unwrap();
 
-    assert!(peek_oldest_valid_batch_at(&root, now_ms, now_sys)
+    assert!(peek_oldest_valid_batch_at(&root, now_ms, now_sys, &HashSet::new())
         .unwrap()
         .is_none());
     assert!(in_flight_dir.exists());
@@ -272,13 +272,13 @@ fn preserves_fresh_in_flight_staging_dir_and_purges_stale_or_invalid_manifests()
     assert!(!invalid_dir.exists());
 
     let skewed_now = now_sys - Duration::from_secs(10);
-    assert!(peek_oldest_valid_batch_at(&root, now_ms, skewed_now)
+    assert!(peek_oldest_valid_batch_at(&root, now_ms, skewed_now, &HashSet::new())
         .unwrap()
         .is_none());
     assert!(in_flight_dir.exists());
 
     let stale_now = now_sys + Duration::from_secs(SHARE_IN_STAGING_GRACE_SECS + 1);
-    assert!(peek_oldest_valid_batch_at(&root, now_ms, stale_now)
+    assert!(peek_oldest_valid_batch_at(&root, now_ms, stale_now, &HashSet::new())
         .unwrap()
         .is_none());
     assert!(!in_flight_dir.exists());
@@ -315,7 +315,7 @@ fn preserves_fresh_dot_staging_dir_even_with_manifest_and_prunes_stale() {
     let bogus_staging = root.join(".staging-not-a-uuid");
     fs::create_dir_all(&bogus_staging).unwrap();
 
-    assert!(peek_oldest_valid_batch_at(&root, now_ms, now_sys)
+    assert!(peek_oldest_valid_batch_at(&root, now_ms, now_sys, &HashSet::new())
         .unwrap()
         .is_none());
     assert!(active_dir.exists());
@@ -323,14 +323,14 @@ fn preserves_fresh_dot_staging_dir_even_with_manifest_and_prunes_stale() {
     assert!(!bogus_staging.exists());
 
     let skewed_now = now_sys - Duration::from_secs(10);
-    assert!(peek_oldest_valid_batch_at(&root, now_ms, skewed_now)
+    assert!(peek_oldest_valid_batch_at(&root, now_ms, skewed_now, &HashSet::new())
         .unwrap()
         .is_none());
     assert!(active_dir.exists());
     assert!(pre_rename_dir.exists());
 
     let stale_now = now_sys + Duration::from_secs(SHARE_IN_STAGING_GRACE_SECS + 1);
-    assert!(peek_oldest_valid_batch_at(&root, now_ms, stale_now)
+    assert!(peek_oldest_valid_batch_at(&root, now_ms, stale_now, &HashSet::new())
         .unwrap()
         .is_none());
     assert!(!active_dir.exists());
@@ -364,4 +364,109 @@ fn matches_only_valid_share_in_deep_links_without_oauth_collision() {
         let parsed = url::Url::parse(&raw).unwrap();
         assert!(!is_share_in_deep_link(&parsed), "{raw}");
     }
+}
+
+#[test]
+fn accepts_optional_content_fingerprint_and_rejects_malformed_fingerprint() {
+    let root = temp_root("fingerprint");
+    let now = 1_700_000_000_000u64;
+    let valid_fp_id = "99999999-9999-4999-8999-999999999999";
+    let legacy_no_fp_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let bad_fp_id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+    write_staged_batch(
+        &root,
+        valid_fp_id,
+        json!({
+            "batchId": valid_fp_id,
+            "receivedAtMs": now - 2_000,
+            "text": "With fingerprint",
+            "contentFingerprint": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        }),
+        &[],
+    );
+    write_staged_batch(
+        &root,
+        legacy_no_fp_id,
+        json!({
+            "batchId": legacy_no_fp_id,
+            "receivedAtMs": now - 1_000,
+            "text": "Legacy without fingerprint"
+        }),
+        &[],
+    );
+    write_staged_batch(
+        &root,
+        bad_fp_id,
+        json!({
+            "batchId": bad_fp_id,
+            "receivedAtMs": now - 3_000,
+            "text": "Malformed fingerprint",
+            "contentFingerprint": "not-valid-hex!!"
+        }),
+        &[],
+    );
+
+    let first = peek_oldest_valid_batch(&root, now).unwrap().unwrap();
+    assert_eq!(first.batch_id, valid_fp_id);
+    assert!(!root.join(bad_fp_id).exists());
+
+    let excluded = HashSet::from([valid_fp_id.to_owned()]);
+    let second = peek_oldest_valid_batch_excluding(&root, now, &excluded)
+        .unwrap()
+        .unwrap();
+    assert_eq!(second.batch_id, legacy_no_fp_id);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn consumed_batches_excludes_in_flight_deletes_and_evicts_fifo_at_cap() {
+    let root = temp_root("consumed-lock");
+    let now = 1_700_000_000_000u64;
+    let first_id = "11111111-1111-4111-8111-111111111111";
+    let second_id = "22222222-2222-4222-8222-222222222222";
+    write_staged_batch(
+        &root,
+        first_id,
+        json!({ "batchId": first_id, "receivedAtMs": now, "text": "First" }),
+        &[],
+    );
+    write_staged_batch(
+        &root,
+        second_id,
+        json!({ "batchId": second_id, "receivedAtMs": now + 1_000, "text": "Second" }),
+        &[],
+    );
+
+    let mut consumed = ConsumedBatches::default();
+    let initial = peek_oldest_valid_batch_excluding(&root, now + 5_000, &consumed.snapshot())
+        .unwrap()
+        .unwrap();
+    assert_eq!(initial.batch_id, first_id);
+
+    // Case-insensitive mark hides first_id even before disk delete completes.
+    consumed.mark(&first_id.to_ascii_uppercase());
+    let next = peek_oldest_valid_batch_excluding(&root, now + 5_000, &consumed.snapshot())
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.batch_id, second_id);
+
+    // Marking second_id yields None while both files remain on disk.
+    consumed.mark(second_id);
+    assert!(
+        peek_oldest_valid_batch_excluding(&root, now + 5_000, &consumed.snapshot())
+            .unwrap()
+            .is_none()
+    );
+
+    // Bounded FIFO eviction at SHARE_IN_MAX_CONSUMED_IDS.
+    for idx in 0..(SHARE_IN_MAX_CONSUMED_IDS + 5) {
+        consumed.mark(&format!("00000000-0000-4000-8000-{idx:012x}"));
+    }
+    let snap = consumed.snapshot();
+    assert_eq!(snap.len(), SHARE_IN_MAX_CONSUMED_IDS);
+    assert!(!snap.contains(first_id));
+
+    let _ = fs::remove_dir_all(&root);
 }

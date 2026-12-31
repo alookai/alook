@@ -14,6 +14,7 @@ import {
   PSEUDO_LOCALE_TAG,
   createStorybookPseudoLocalePlugin,
 } from "../web/scripts/pseudo-locale.mjs"
+import { createParaglideVirtualPlugin } from "../web/scripts/paraglide-virtual-plugin.mjs"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const webRoot = resolve(here, "../web")
@@ -89,6 +90,7 @@ export default defineConfig({
             },
           },
           ...(pseudoLocaleEnabled ? [createStorybookPseudoLocalePlugin(webRoot)] : []),
+          createParaglideVirtualPlugin(webRoot),
           storybookTest({
             configDir: resolve(here, ".storybook"),
             disableAddonDocs: false,
@@ -131,6 +133,7 @@ export default defineConfig({
           stubStorybookZoneUtilitiesPlugin(),
           createStorybookLocaleDictsPlugin(webRoot),
           ...(pseudoLocaleEnabled ? [createStorybookPseudoLocalePlugin(webRoot)] : []),
+          createParaglideVirtualPlugin(webRoot),
         ],
         resolve: {
           alias: [...storybookResolveAliases],

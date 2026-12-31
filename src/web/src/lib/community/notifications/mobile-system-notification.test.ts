@@ -1030,21 +1030,27 @@ describe("mobile notification activation legacy N-1 fallback and peek error clas
       "mobile_system_notification_take_activation",
     ])
 
-    // Debug-build ACL command-missing format also falls back and caches legacy mode on null.
-    resetMobileSystemNotificationLegacyModeForTests()
-    nativeMocks.invoke.mockReset()
-    nativeMocks.invoke
-      .mockRejectedValueOnce("mobile_system_notification_peek_activation not allowed. Command not found")
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(null)
+    // Debug-build ACL command-missing format and Tauri v2 release window ACL strings also fall back.
+    for (const aclError of [
+      "mobile_system_notification_peek_activation not allowed. Command not found",
+      "Command not allowed on any window",
+      "mobile_system_notification_peek_activation not allowed on window",
+    ]) {
+      resetMobileSystemNotificationLegacyModeForTests()
+      nativeMocks.invoke.mockReset()
+      nativeMocks.invoke
+        .mockRejectedValueOnce(aclError)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
 
-    await expect(peekMobileSystemNotificationActivation()).resolves.toBeNull()
-    await expect(peekMobileSystemNotificationActivation()).resolves.toBeNull()
-    expect(nativeMocks.invoke.mock.calls.map((c) => c[0])).toEqual([
-      "mobile_system_notification_peek_activation",
-      "mobile_system_notification_take_activation",
-      "mobile_system_notification_take_activation",
-    ])
+      await expect(peekMobileSystemNotificationActivation()).resolves.toBeNull()
+      await expect(peekMobileSystemNotificationActivation()).resolves.toBeNull()
+      expect(nativeMocks.invoke.mock.calls.map((c) => c[0])).toEqual([
+        "mobile_system_notification_peek_activation",
+        "mobile_system_notification_take_activation",
+        "mobile_system_notification_take_activation",
+      ])
+    }
   })
 
   it("classifies ACL rejection as command_not_found when take_activation fallback also rejects", async () => {
@@ -1079,11 +1085,14 @@ describe("mobile notification activation legacy N-1 fallback and peek error clas
     ])
   })
 
-  it("never falls back to take_activation on store_unavailable, untrusted_caller, or runtime errors", async () => {
+  it("never falls back to take_activation on store_unavailable, untrusted_caller, invalid args, or unrelated command errors", async () => {
     for (const err of [
       new Error("store_unavailable"),
       new Error("untrusted_caller"),
       new Error("Command other_command not found"),
+      new Error("other_command not allowed on window"),
+      new Error("invalid args"),
+      new Error("Command mobile_system_notification_peek_activation: invalid args"),
       new Error("ipc timeout"),
     ]) {
       nativeMocks.invoke.mockReset()
@@ -1098,10 +1107,16 @@ describe("mobile notification activation legacy N-1 fallback and peek error clas
     nativeMocks.invoke
       .mockRejectedValueOnce(new Error("Command mobile_system_notification_ack_activation not found"))
       .mockRejectedValueOnce("Command mobile_system_notification_ack_activation not allowed by ACL")
+      .mockRejectedValueOnce("Command not allowed on any window")
+      .mockRejectedValueOnce("mobile_system_notification_ack_activation not allowed on window")
+      .mockRejectedValueOnce(new Error("Command mobile_system_notification_ack_activation: invalid args"))
       .mockRejectedValueOnce(new Error("store_unavailable"))
 
     await expect(ackMobileSystemNotificationActivation(notificationId)).resolves.toBeUndefined()
     await expect(ackMobileSystemNotificationActivation(notificationId)).resolves.toBeUndefined()
+    await expect(ackMobileSystemNotificationActivation(notificationId)).resolves.toBeUndefined()
+    await expect(ackMobileSystemNotificationActivation(notificationId)).resolves.toBeUndefined()
+    await expect(ackMobileSystemNotificationActivation(notificationId)).rejects.toThrow("invalid args")
     await expect(ackMobileSystemNotificationActivation(notificationId)).rejects.toThrow("store_unavailable")
   })
 
@@ -1109,7 +1124,11 @@ describe("mobile notification activation legacy N-1 fallback and peek error clas
     const cases: Array<[unknown, string]> = [
       [new Error("Command mobile_system_notification_peek_activation not found"), "command_not_found"],
       ["Command mobile_system_notification_peek_activation not allowed by ACL", "command_not_found"],
+      ["Command not allowed on any window", "command_not_found"],
+      ["mobile_system_notification_peek_activation not allowed on window", "command_not_found"],
       ["mobile_system_notification_peek_activation not allowed. Command not found", "command_not_found"],
+      [new Error("invalid args"), "unknown"],
+      [new Error("Command mobile_system_notification_peek_activation: invalid args"), "unknown"],
       [{ code: "store_unavailable", message: "Native push storage is unavailable" }, "store_unavailable"],
       [{ code: "untrusted_caller", message: "Caller is not trusted" }, "untrusted_caller"],
       [{ code: "invalid_native_response", message: "malformed payload" }, "invalid_native_response"],

@@ -320,6 +320,8 @@ fn open_regular_file_nofollow(path: &Path) -> std::io::Result<Option<fs::File>> 
         use std::os::unix::fs::OpenOptionsExt;
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         const O_NOFOLLOW: i32 = 0x0100;
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        const O_NONBLOCK: i32 = 0x0004;
         #[cfg(all(any(target_os = "android", target_os = "linux"), any(target_arch = "aarch64", target_arch = "arm")))]
         const O_NOFOLLOW: i32 = 0o0100000;
         #[cfg(all(
@@ -327,7 +329,10 @@ fn open_regular_file_nofollow(path: &Path) -> std::io::Result<Option<fs::File>> 
             not(any(target_arch = "aarch64", target_arch = "arm"))
         ))]
         const O_NOFOLLOW: i32 = 0o0400000;
-        match fs::OpenOptions::new().read(true).custom_flags(O_NOFOLLOW).open(path) {
+        #[cfg(any(target_os = "android", target_os = "linux"))]
+        const O_NONBLOCK: i32 = 0o0004000;
+        // O_NONBLOCK prevents opening a FIFO/named pipe from hanging indefinitely before `is_file()` rejects it.
+        match fs::OpenOptions::new().read(true).custom_flags(O_NOFOLLOW | O_NONBLOCK).open(path) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => {
@@ -999,6 +1004,19 @@ fn is_complete_staged_entry(path: &Path, require_executable: bool) -> bool {
     true
 }
 
+pub(crate) fn publish_rename_error_token(err: &io::Error) -> &'static str {
+    match err.raw_os_error() {
+        Some(5) => "publish_access_denied",
+        Some(32) => "publish_sharing_lock",
+        Some(112) => "disk_full",
+        _ => match err.kind() {
+            io::ErrorKind::PermissionDenied => "publish_access_denied",
+            io::ErrorKind::StorageFull => "disk_full",
+            _ => "publish_rename_failed",
+        },
+    }
+}
+
 /// Atomically publish a health-verified staged daemon slot into `<managedRoot>/slots/<version>`.
 pub(crate) fn publish_staged_managed_slot(
     stage_dir: &Path,
@@ -1019,7 +1037,8 @@ pub(crate) fn publish_staged_managed_slot(
         rename_dir_with_retry(&final_slot_dir, &backup_dir).map_err(|err| {
             let _ = fs::remove_dir_all(stage_dir);
             format!(
-                "failed moving aside broken slot {}: {err}",
+                "{}: failed moving aside broken slot {}: {err}",
+                publish_rename_error_token(&err),
                 final_slot_dir.display()
             )
         })?;
@@ -1027,7 +1046,8 @@ pub(crate) fn publish_staged_managed_slot(
             let _ = rename_dir_with_retry(&backup_dir, &final_slot_dir);
             let _ = fs::remove_dir_all(stage_dir);
             return Err(format!(
-                "failed replacing slot {}: {err}",
+                "{}: failed replacing slot {}: {err}",
+                publish_rename_error_token(&err),
                 final_slot_dir.display()
             ));
         }
@@ -1042,7 +1062,8 @@ pub(crate) fn publish_staged_managed_slot(
             return Ok(final_slot_dir);
         }
         return Err(format!(
-            "failed publishing staged slot to {}: {err}",
+            "{}: failed publishing staged slot to {}: {err}",
+            publish_rename_error_token(&err),
             final_slot_dir.display()
         ));
     }
@@ -1176,7 +1197,8 @@ pub(crate) fn publish_staged_managed_node(
         rename_dir_with_retry(&final_node_dir, &backup_dir).map_err(|err| {
             let _ = fs::remove_dir_all(stage_dir);
             format!(
-                "failed moving aside broken Node runtime {}: {err}",
+                "{}: failed moving aside broken Node runtime {}: {err}",
+                publish_rename_error_token(&err),
                 final_node_dir.display()
             )
         })?;
@@ -1184,7 +1206,8 @@ pub(crate) fn publish_staged_managed_node(
             let _ = rename_dir_with_retry(&backup_dir, &final_node_dir);
             let _ = fs::remove_dir_all(stage_dir);
             return Err(format!(
-                "failed replacing Node runtime {}: {err}",
+                "{}: failed replacing Node runtime {}: {err}",
+                publish_rename_error_token(&err),
                 final_node_dir.display()
             ));
         }
@@ -1199,7 +1222,8 @@ pub(crate) fn publish_staged_managed_node(
             return Ok(final_bin);
         }
         return Err(format!(
-            "failed publishing Node runtime to {}: {err}",
+            "{}: failed publishing Node runtime to {}: {err}",
+            publish_rename_error_token(&err),
             final_node_dir.display()
         ));
     }
@@ -2744,6 +2768,19 @@ mod tests {
         );
         let win_stage = extract_minimal_node_zip_to_staging(&node_zip, &root, "22.25.0").unwrap();
         let repaired_win = publish_staged_managed_node(&win_stage, &root, "22.25.0", true, true).unwrap();
+
+        // Publish rename error token mapping covers Windows AV/lock/disk-full codes with <= 24ch slugs.
+        assert_eq!(publish_rename_error_token(&io::Error::from_raw_os_error(5)), "publish_access_denied");
+        assert_eq!(publish_rename_error_token(&io::Error::from_raw_os_error(32)), "publish_sharing_lock");
+        assert_eq!(publish_rename_error_token(&io::Error::from_raw_os_error(112)), "disk_full");
+        assert_eq!(publish_rename_error_token(&io::Error::new(io::ErrorKind::PermissionDenied, "denied")), "publish_access_denied");
+        assert_eq!(publish_rename_error_token(&io::Error::new(io::ErrorKind::StorageFull, "full")), "disk_full");
+        assert_eq!(publish_rename_error_token(&io::Error::other("rename failed")), "publish_rename_failed");
+        let missing_stage = root.join("staging/does-not-exist");
+        let slot_err = publish_staged_managed_slot(&missing_stage, &root, "0.1.999", false).unwrap_err();
+        assert!(slot_err.starts_with("publish_rename_failed:"), "unexpected slot publish err: {slot_err}");
+        let node_err = publish_staged_managed_node(&missing_stage, &root, "22.99.0", false, false).unwrap_err();
+        assert!(node_err.starts_with("publish_rename_failed:"), "unexpected node publish err: {node_err}");
         assert_eq!(fs::read(&repaired_win).unwrap(), b"MZ-healthy");
 
         let _ = fs::remove_dir_all(&root);

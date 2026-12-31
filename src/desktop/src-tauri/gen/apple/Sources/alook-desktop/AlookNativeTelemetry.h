@@ -9,6 +9,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)submitEventJson:(NSString *)eventJson;
 + (void)submitAnalyticsJson:(NSString *)eventJson;
 + (void)flushPendingCrashAtPath:(NSString *)filePath;
++ (NSArray<NSString *> *)extractCallStackFramesFromJSONData:(nullable NSData *)jsonData;
 
 @end
 

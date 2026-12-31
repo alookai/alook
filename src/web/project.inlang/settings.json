@@ -4,7 +4,9 @@
   "locales": [
     "en",
     "zh-CN",
-    "zh-TW"
+    "zh-TW",
+    "ja",
+    "ko"
   ],
   "modules": [
     "./node_modules/@inlang/plugin-message-format/dist/index.js"

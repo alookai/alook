@@ -3585,6 +3585,24 @@
     ],
     "reason": "Extracted shared target picker body rendered directly by ForwardMessageDialog and ShareInTargetPickerDialog stories."
   },
+  "src/web/src/components/community/messages/conversation-picker-dialog-shell.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-forward-message--forward-picker-dialog",
+        "region": "Shared conversation picker dialog shell rendered by ForwardMessageDialog"
+      },
+      {
+        "story": "web-business-share-in-target-picker--mobile-multi-photo",
+        "region": "Shared conversation picker dialog shell rendered by ShareInTargetPickerDialog"
+      },
+      {
+        "story": "web-business-page-share-in-chat--share-to-chat-dialog-light",
+        "region": "Shared conversation picker dialog shell with Page preview card rendered by PageShareToChatDialog"
+      }
+    ],
+    "reason": "Shared dialog chrome, picker wiring, note input, and action footer rendered directly by ForwardMessageDialog, ShareInTargetPickerDialog, and PageShareToChatDialog stories."
+  },
   "src/web/src/components/community/messages/forward-message-dialog.tsx": {
     "kind": "direct",
     "examples": [
@@ -8401,5 +8419,33 @@
       }
     ],
     "reason": "Official shadcn base-nova table primitive mounted inside AlookDashboardView."
+  },
+  "src/web/src/components/community/machines/remote-ssh-pair-panel.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-machines-remote-ssh--host-discovery",
+        "region": "Remote SSH host discovery, Connected/Offline deduplication, and manual address fallback in PairMachineSheet"
+      },
+      {
+        "story": "web-business-machines-remote-ssh--progress-steps",
+        "region": "4-step Remote SSH connection progress with StepNumber states"
+      },
+      {
+        "story": "web-business-machines-remote-ssh--error-states",
+        "region": "Remote SSH error guidance card with 0px left axis and copyable recovery command"
+      }
+    ],
+    "reason": "Mounted inside PairMachineSheet Remote SSH tab across Light/Dark modes, existing-machine deduplication, 4-step progress, error guidance, and zh-CN 125% text scale."
+  },
+  "src/web/src/components/community/machines/remote-ssh-pair-panel-lazy.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-machines-remote-ssh--host-discovery",
+        "region": "Preloadable lazy wrapper for RemoteSshPairPanel mounted inside PairMachineSheet"
+      }
+    ],
+    "reason": "Lazy boundary wrapper keeping non-SSH /c initial bundles free of Remote SSH UI code."
   }
 }

@@ -399,13 +399,15 @@ describe("useMobileShareInGate", () => {
       await waitFor(() => expect(mocks.ackMock).toHaveBeenCalledWith(batch3Id))
       await waitFor(() => expect(screen.getByTestId("batch-id").textContent).toBe("none"))
 
-      // Visibility change re-peeks cleanly
-      mocks.peekMock.mockResolvedValueOnce(batch1)
+      // Visibility change re-peeks cleanly for a fresh queued batch
+      const batch4Id = "423e4567-e89b-42d3-a456-426614174000"
+      const batch4: ShareInBatch = { batchId: batch4Id, receivedAtMs: 1_766_900_003_000, text: "Fourth", files: [] }
+      mocks.peekMock.mockResolvedValueOnce(batch4)
       await act(async () => {
         Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
         document.dispatchEvent(new Event("visibilitychange"))
       })
-      await waitFor(() => expect(screen.getByTestId("batch-id").textContent).toBe(BATCH_ID))
+      await waitFor(() => expect(screen.getByTestId("batch-id").textContent).toBe(batch4Id))
 
       // Re-entrant peek queues rerun and null peek clears active batch
       let resolveFirstPeek!: (value: ShareInBatch | null) => void
@@ -419,12 +421,74 @@ describe("useMobileShareInGate", () => {
         triggerSignal?.()
       })
       await act(async () => {
-        resolveFirstPeek(batch1)
+        resolveFirstPeek(batch4)
       })
       await waitFor(() => expect(screen.getByTestId("batch-id").textContent).toBe("none"))
     } finally {
       unregister()
     }
+  })
+
+  it("never re-opens a batch when concurrent re-peek resolves during in-flight ack or discard", async () => {
+    let triggerSignal: (() => void) | undefined
+    mocks.listenMock.mockImplementation(async (cb: () => void) => {
+      triggerSignal = cb
+      return () => undefined
+    })
+    const batch1: ShareInBatch = { batchId: BATCH_ID, receivedAtMs: 1_766_900_000_000, text: "First", files: [] }
+    const batch2Id = "223e4567-e89b-42d3-a456-426614174000"
+    const batch2: ShareInBatch = { batchId: batch2Id, receivedAtMs: 1_766_900_001_000, text: "Second", files: [] }
+
+    let resolveAck!: () => void
+    mocks.ackMock.mockImplementationOnce(() => new Promise<void>((resolve) => {
+      resolveAck = resolve
+    }))
+    let resolveDiscard!: () => void
+    mocks.discardMock.mockImplementationOnce(() => new Promise<void>((resolve) => {
+      resolveDiscard = resolve
+    }))
+
+    mocks.peekMock.mockResolvedValueOnce(batch1)
+    installMobileEnv(true)
+
+    render(<GateHarness accountId="acct-1" />)
+    await waitFor(() => expect(screen.getByTestId("batch-id").textContent).toBe(BATCH_ID))
+
+    // Start completing batch1; before ack resolves, both visibilitychange and signal re-peek batch1.
+    mocks.peekMock.mockResolvedValue(batch1)
+    fireEvent.click(screen.getByText("complete"))
+    expect(screen.getByTestId("batch-id").textContent).toBe("none")
+
+    await act(async () => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+      document.dispatchEvent(new Event("visibilitychange"))
+      triggerSignal?.()
+    })
+    expect(screen.getByTestId("batch-id").textContent).toBe("none")
+
+    // Once ack finishes and the next distinct batch is peeked, batch2 opens cleanly.
+    mocks.peekMock.mockResolvedValueOnce(batch2)
+    await act(async () => {
+      resolveAck()
+    })
+    await waitFor(() => expect(screen.getByTestId("batch-id").textContent).toBe(batch2Id))
+
+    // Same guard during in-flight discard: stale re-peek of batch2 stays suppressed.
+    mocks.peekMock.mockResolvedValue(batch2)
+    fireEvent.click(screen.getByText("discard"))
+    expect(screen.getByTestId("batch-id").textContent).toBe("none")
+
+    await act(async () => {
+      triggerSignal?.()
+    })
+    expect(screen.getByTestId("batch-id").textContent).toBe("none")
+
+    mocks.peekMock.mockResolvedValueOnce(null)
+    await act(async () => {
+      resolveDiscard()
+    })
+    await waitFor(() => expect(mocks.discardMock).toHaveBeenCalledWith(batch2Id))
+    expect(screen.getByTestId("batch-id").textContent).toBe("none")
   })
 
   it("handles late listen resolution after unmount and listen rejection cleanly", async () => {

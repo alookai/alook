@@ -174,6 +174,20 @@ describe("client-errors-report.mjs CLI & WAE SQL builder", () => {
     expect(bootDetailDp.blobs).toHaveLength(20)
     expect(bootDetailDp.blobs[19]).toBe("bridge_verify:bridge_unavailable")
     expect(baseQuery).toContain("blob20 AS boot_detail")
+
+    const crashDetailDp = toClientErrorWaeDataPoint(normalizeClientErrorEvent({
+      platform: "ios",
+      kind: "native_exception",
+      appVersion: "26.12.3002",
+      surface: "/other",
+      boundary: "ios_metrickit",
+      name: "MXCrashDiagnostic",
+      code: "metrickit_crash",
+      message: "signal=6 exc=6 code=0",
+      stack: ["Alook [550E8400-E29B-41D4-A716-446655440000] +0x1a2b3c"],
+    }))
+    expect(crashDetailDp.blobs).toHaveLength(20)
+    expect(crashDetailDp.blobs[19]).toBe("sig6:exc6:Alook+0x1a2b3c")
   })
 
   it("rejects SQL injection, invalid filters, >90-day windows, and unknown flags", () => {
