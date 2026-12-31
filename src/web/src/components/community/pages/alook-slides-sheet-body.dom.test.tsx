@@ -175,4 +175,52 @@ describe("AlookSlidesSheetSurface", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close slide text" }))
     expect(screen.queryByLabelText("Slide text")).not.toBeInTheDocument()
   })
+
+  it("renders Slides toolbar inside shared ArtifactActionBar with concentric rounded-full ghost controls", () => {
+    render(
+      <AlookSlidesSheetSurface
+        openNonce={1}
+        page={{ kind: "alook_page", id: "page_slides_1", title: "Q4 Deck", type: "slides" }}
+        open
+        fullscreen={false}
+        onToggleFullscreen={vi.fn()}
+        onClose={vi.fn()}
+        titleSlot={(title) => <span data-slides-title>{title}</span>}
+        shareTrigger={() => null}
+      />,
+    )
+
+    const header = screen.getByTestId(tid.slidesHeader)
+    expect(header.getAttribute("data-slides-editing")).toBeNull()
+    const bar = header.querySelector('[data-slot="artifact-action-bar"]')
+    expect(bar).not.toBeNull()
+    expect(bar).toHaveClass("rounded-full", "bg-popover", "p-1")
+
+    const gridBtn = screen.getByTestId(tid.slidesGridTrigger)
+    const mdBtn = screen.getByTestId(tid.slidesMdTrigger)
+    expect(gridBtn).toHaveAttribute("aria-pressed", "false")
+    expect(gridBtn).toHaveAttribute("data-variant", "ghost")
+    expect(gridBtn).toHaveClass("h-8", "rounded-full", "aria-pressed:bg-accent")
+
+    fireEvent.click(gridBtn)
+    expect(gridBtn).toHaveAttribute("aria-pressed", "true")
+    expect(gridBtn).toHaveAttribute("data-variant", "ghost")
+
+    fireEvent.click(mdBtn)
+    expect(mdBtn).toHaveAttribute("aria-pressed", "true")
+    expect(mdBtn).toHaveAttribute("data-variant", "ghost")
+    expect(mdBtn).toHaveClass("size-8", "rounded-full", "alook-btn-touch")
+    expect(mdBtn.className).not.toContain("max-sm:after:-inset-1.5")
+
+    fireEvent.click(screen.getByTestId(tid.slidesEditButton))
+    expect(header).toHaveAttribute("data-slides-editing", "true")
+    expect(screen.getByTestId(tid.slidesLayoutTrigger)).toHaveClass("size-8", "rounded-full")
+    expect(screen.getByTestId(tid.slidesImageTrigger)).toHaveClass("size-8", "rounded-full")
+    const styleTrigger = screen.getByTestId(tid.slidesStyleTrigger)
+    expect(styleTrigger).toHaveAttribute("data-slot", "button")
+    expect(styleTrigger).toHaveAttribute("data-variant", "ghost")
+    expect(styleTrigger).toHaveClass("size-8", "rounded-full", "alook-icon-touch")
+    expect(screen.getByTestId(tid.slidesCancelButton)).toHaveClass("h-8", "rounded-full")
+    expect(screen.getByTestId(tid.slidesSaveButton)).toHaveClass("h-8", "rounded-full")
+  })
 })

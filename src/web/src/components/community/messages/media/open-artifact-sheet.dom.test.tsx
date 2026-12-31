@@ -1128,4 +1128,75 @@ describe("OpenArtifactSheet", () => {
       expect.objectContaining({ headers: { "If-None-Match": '"etag-1:abc"' } }),
     )
   })
+
+  it("unifies Page/Dashboard/Doc/Slides onto concentric rounded-full ArtifactActionBar with 0 dividers", async () => {
+    const longTitle = "Unified Toolbar Spec"
+    const docMd = `# ${longTitle}\n\n## Alpha\n\n## Beta\n\n## Gamma`
+    const docAst = stripLeadingMatchingTitleHeading(markdownToDocJson(docMd), longTitle)
+    const docHeadings = extractDocHeadings(docAst)
+
+    vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce({
+      id: "pg_unify_doc",
+      type: "docs",
+      title: longTitle,
+      markdown: docMd,
+      doc: docAst,
+      headings: docHeadings,
+      etag: "etag_u1",
+      updatedAt: "2026-12-31T10:00:00.000Z",
+      canEdit: true,
+      canManageShare: true,
+    })
+
+    const docView = renderCommunity(
+      <OpenArtifactSheet
+        page={{ kind: "alook_page", id: "pg_unify_doc", type: "docs", title: longTitle }}
+        open
+        onOpenChange={vi.fn()}
+      />,
+    )
+    await waitFor(() => screen.getByTestId(tid.docEditButton))
+    const docSheet = screen.getByTestId(tid.openArtifactSheet)
+    const docHeader = docSheet.querySelector("header")
+    expect(docHeader).not.toBeNull()
+    expect(docHeader!.className).not.toContain("border-b")
+
+    const docBar = docHeader!.querySelector('[data-slot="artifact-action-bar"]')
+    expect(docBar).not.toBeNull()
+    expect(docBar).toHaveClass("rounded-full", "bg-popover", "p-1")
+
+    const tocBtn = screen.getByTestId(tid.docTocTrigger)
+    const editBtn = screen.getByTestId(tid.docEditButton)
+    const shareBtn = screen.getByTestId(tid.openArtifactShareTrigger)
+    const closeBtn = screen.getByRole("button", { name: "Close doc" })
+    for (const btn of [tocBtn, editBtn, shareBtn, closeBtn]) {
+      expect(btn).toHaveClass("rounded-full")
+      expect(btn.className).not.toContain("h-11")
+      expect(btn.className).not.toContain("size-11")
+    }
+    expect(shareBtn).toHaveClass("size-8", "alook-btn-touch", "aria-expanded:bg-accent")
+    expect(shareBtn.className).not.toContain("max-sm:after:-inset-1.5")
+    expect(shareBtn).toHaveAttribute("aria-label", "Share")
+    expect(closeBtn).toHaveClass("size-8", "alook-icon-touch")
+
+    fireEvent.click(editBtn)
+    const cancelBtn = await waitFor(() => screen.getByTestId(tid.docCancelButton))
+    const saveBtn = screen.getByTestId(tid.docSaveButton)
+    expect(cancelBtn).toHaveClass("h-8", "rounded-full")
+    expect(saveBtn).toHaveClass("h-8", "rounded-full")
+    docView.unmount()
+
+    const { ArtifactConflictBanner } = await import("@/components/community/pages/page-loading-overlay")
+    const bannerView = renderCommunity(
+      <ArtifactConflictBanner
+        message="Updated elsewhere"
+        saving={false}
+        onReload={vi.fn()}
+        onOverwrite={vi.fn()}
+      />,
+    )
+    const banner = screen.getByTestId(tid.docConflictBanner)
+    expect(banner.className).not.toContain("border-b")
+    bannerView.unmount()
+  })
 })

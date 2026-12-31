@@ -2194,6 +2194,7 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
     }
 
     .alook-btn-touch::after,
+    [data-slot="artifact-action-bar"] .alook-icon-touch::after,
     [data-slot="button-group"] .alook-icon-touch::after {
       inset-inline: 0;
     }
@@ -2208,6 +2209,7 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
     }
 
     .alook-btn-touch::after,
+    [data-slot="artifact-action-bar"] .alook-icon-touch::after,
     [data-slot="button-group"] .alook-icon-touch::after {
       inset-inline: 0;
     }

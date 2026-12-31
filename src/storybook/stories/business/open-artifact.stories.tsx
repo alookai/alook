@@ -1,13 +1,21 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { useState } from "react"
-import { expect, fn, waitFor } from "storybook/test"
+import { expect, fn, userEvent, waitFor } from "storybook/test"
 import { AccountFixtures } from "../../preview/business-fixtures"
+import festiveLights from "@/components/brand/festive-lights.module.css"
 import { Message } from "@/components/community/messages/message"
 import { OpenArtifactCard } from "@/components/community/messages/media/open-artifact-card"
 import { OpenArtifactSheet } from "@/components/community/messages/media/open-artifact-sheet"
 import { AlookDocEditor } from "@/components/community/pages/alook-doc-editor"
 import { AlookDocReader } from "@/components/community/pages/alook-doc-reader"
-import { PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
+import {
+  ARTIFACT_TOOLBAR_BTN_CLASS,
+  ARTIFACT_TOOLBAR_ICON_BTN_CLASS,
+  ARTIFACT_TOOLBAR_PRIMARY_BTN_CLASS,
+  ArtifactActionBar,
+  PageLoadingOverlay,
+} from "@/components/community/pages/page-loading-overlay"
+import { Button } from "@/components/ui/button"
 import {
   extractDocHeadings,
   markdownToDocJson,
@@ -129,6 +137,157 @@ function OpenSheetExample({ page }: { page: AlookPageEmbed }) {
   )
 }
 
+async function assertUnifiedToolbarGeometry(opts: {
+  expectedTheme: "light" | "dark"
+  minButtons: number
+  waitForTestId: string
+  expectBorderlessHeader?: boolean
+  openShare?: boolean
+  editAndCheckSave?: { editTestId: string; saveTestId: string }
+  checkScale125?: boolean
+  narrowWidthPx?: number
+}) {
+  await expect(document.documentElement.getAttribute("data-tn-mode")).toBe(opts.expectedTheme)
+  const sheet = await waitFor(() => {
+    const el = document.querySelector<HTMLElement>(`[data-testid="${tid.openArtifactSheet}"]`)
+    const ready = document.querySelector<HTMLElement>(`[data-testid="${opts.waitForTestId}"]`)
+    if (!el || !ready) throw new Error("Artifact sheet toolbar not ready")
+    return el
+  }, { timeout: 8000 })
+
+  const assertBar = async (scale = 1) => {
+    const bar = sheet.querySelector<HTMLElement>('[data-slot="artifact-action-bar"]')
+    await expect(bar).not.toBeNull()
+    const sheetRect = sheet.getBoundingClientRect()
+    const barRect = bar!.getBoundingClientRect()
+    const barStyle = getComputedStyle(bar!)
+    await expect(barRect.height).toBeGreaterThanOrEqual(38 * scale)
+    await expect(barRect.height).toBeLessThanOrEqual(42 * scale)
+    await expect(barRect.left).toBeGreaterThanOrEqual(sheetRect.left - 1)
+    await expect(barRect.right).toBeLessThanOrEqual(sheetRect.right + 1)
+    await expect(parseFloat(barStyle.borderTopLeftRadius)).toBeGreaterThanOrEqual(18 * scale)
+    await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth + 1)
+    await expect(sheet.scrollWidth).toBeLessThanOrEqual(sheet.clientWidth + 1)
+
+    const visibleButtons = Array.from(bar!.querySelectorAll<HTMLButtonElement>("button")).filter(
+      (btn) => {
+        const r = btn.getBoundingClientRect()
+        return r.width > 0 && r.height > 0
+      },
+    )
+    await expect(visibleButtons.length).toBeGreaterThanOrEqual(opts.minButtons)
+    const isNarrow = window.innerWidth < 640
+    for (const btn of visibleButtons) {
+      const r = btn.getBoundingClientRect()
+      const cs = getComputedStyle(btn)
+      await expect(r.height).toBeGreaterThanOrEqual(30 * scale)
+      await expect(r.height).toBeLessThanOrEqual(34 * scale)
+      await expect(parseFloat(cs.borderTopLeftRadius)).toBeGreaterThanOrEqual(14 * scale)
+      await expect(r.right).toBeLessThanOrEqual(sheetRect.right + 1)
+      const midY = r.top + r.height / 2
+      if (!btn.disabled) {
+        for (const probeX of [r.left + 2, r.left + r.width / 2, r.right - 2]) {
+          const hit = document.elementFromPoint(probeX, midY)
+          await expect(hit).not.toBeNull()
+          await expect(btn.contains(hit)).toBe(true)
+        }
+      } else {
+        for (const probeX of [r.left + 2, r.right - 2]) {
+          const hit = document.elementFromPoint(probeX, midY)
+          for (const sibling of visibleButtons) {
+            if (sibling !== btn) await expect(sibling.contains(hit)).toBe(false)
+          }
+        }
+      }
+      if (isNarrow) {
+        const after = getComputedStyle(btn, "::after")
+        const parsePx = (v: string) => (v.endsWith("px") ? parseFloat(v) : 0)
+        const active = after.content !== "none" && after.content !== "normal"
+        const top = active ? parsePx(after.top) : 0
+        const bottom = active ? parsePx(after.bottom) : 0
+        await expect(r.height - top - bottom).toBeGreaterThanOrEqual(43.9)
+      }
+    }
+    return bar!
+  }
+
+  await waitFor(async () => {
+    await assertBar(1)
+  })
+
+  if (opts.expectBorderlessHeader) {
+    const header = sheet.querySelector<HTMLElement>("header")
+    await expect(header).not.toBeNull()
+    await expect(getComputedStyle(header!).borderBottomWidth).toBe("0px")
+  }
+
+  const prevFontSize = document.documentElement.style.fontSize
+  const prevWidth = sheet.style.width
+  const prevMaxWidth = sheet.style.maxWidth
+  const activeScale = opts.checkScale125 ? 1.25 : 1
+  if (opts.checkScale125) {
+    document.documentElement.style.fontSize = "20px"
+  }
+  if (opts.narrowWidthPx) {
+    sheet.style.width = `${opts.narrowWidthPx}px`
+    sheet.style.maxWidth = `${opts.narrowWidthPx}px`
+  }
+  try {
+    if (opts.checkScale125 || opts.narrowWidthPx) {
+      await waitFor(async () => {
+        await assertBar(activeScale)
+      })
+    }
+
+    if (opts.openShare) {
+      const shareBtn = sheet.querySelector<HTMLButtonElement>(
+        `[data-testid="${tid.openArtifactShareTrigger}"]`,
+      )
+      await expect(shareBtn).not.toBeNull()
+      await userEvent.click(shareBtn!)
+      await waitFor(async () => {
+        await expect(shareBtn!.getAttribute("aria-expanded")).toBe("true")
+        const sr = shareBtn!.getBoundingClientRect()
+        await expect(sr.height).toBeLessThanOrEqual(34 * activeScale)
+        await expect(
+          parseFloat(getComputedStyle(shareBtn!).borderTopLeftRadius),
+        ).toBeGreaterThanOrEqual(14 * activeScale)
+        await assertBar(activeScale)
+      })
+      await userEvent.keyboard("{Escape}")
+    }
+
+    if (opts.editAndCheckSave) {
+      const editBtn = sheet.querySelector<HTMLButtonElement>(
+        `[data-testid="${opts.editAndCheckSave.editTestId}"]`,
+      )
+      await expect(editBtn).not.toBeNull()
+      await userEvent.click(editBtn!)
+      const saveBtn = await waitFor(() => {
+        const el = sheet.querySelector<HTMLButtonElement>(
+          `[data-testid="${opts.editAndCheckSave!.saveTestId}"]`,
+        )
+        if (!el) throw new Error("Save button not rendered yet")
+        return el
+      }, { timeout: 8000 })
+      await expect(saveBtn.disabled).toBe(true)
+      const beforeStyle = getComputedStyle(saveBtn, "::before")
+      await expect(
+        beforeStyle.display === "none" || beforeStyle.content === "none",
+      ).toBe(true)
+      await assertBar(activeScale)
+    }
+  } finally {
+    if (opts.checkScale125) {
+      document.documentElement.style.fontSize = prevFontSize
+    }
+    if (opts.narrowWidthPx) {
+      sheet.style.width = prevWidth
+      sheet.style.maxWidth = prevMaxWidth
+    }
+  }
+}
+
 const meta = {
   title: "Web/Business/Open Artifact",
   tags: ["ai-generated"],
@@ -151,6 +310,14 @@ export const Cards: Story = {
 
 export const SideContainer: Story = {
   render: () => <OpenSheetExample page={docPage} />,
+  play: async () => {
+    await assertUnifiedToolbarGeometry({
+      expectedTheme: "light",
+      minButtons: 3,
+      waitForTestId: tid.openArtifactShareTrigger,
+      openShare: true,
+    })
+  },
 }
 
 export const RevokedState: Story = {
@@ -261,10 +428,33 @@ export const EditableDocSheet: Story = {
 
     const headerRect = header.getBoundingClientRect()
     const titleRect = visibleTitle!.getBoundingClientRect()
-    await expect(Math.round(headerRect.height)).toBe(48)
+    await expect(Math.round(headerRect.height)).toBe(56)
     await expect(titleRect.height).toBeLessThanOrEqual(24)
     await expect(titleRect.top).toBeGreaterThanOrEqual(headerRect.top)
     await expect(titleRect.bottom).toBeLessThanOrEqual(headerRect.bottom)
+
+    await assertUnifiedToolbarGeometry({
+      expectedTheme: "light",
+      minButtons: 4,
+      waitForTestId: tid.docEditButton,
+      expectBorderlessHeader: true,
+    })
+  },
+}
+
+export const EditableDocSheetMobileDark: Story = {
+  globals: { theme: "dark", viewport: { value: "mobile2" } },
+  parameters: { layout: "fullscreen" },
+  render: () => <OpenSheetExample page={editableLongTitleDocPage} />,
+  play: async () => {
+    await assertUnifiedToolbarGeometry({
+      expectedTheme: "dark",
+      minButtons: 3,
+      waitForTestId: tid.docEditButton,
+      expectBorderlessHeader: true,
+      editAndCheckSave: { editTestId: tid.docEditButton, saveTestId: tid.docSaveButton },
+      checkScale125: true,
+    })
   },
 }
 
@@ -276,6 +466,31 @@ export const ReadonlyDocSheet: Story = {
 export const EditableSlidesSheet: Story = {
   parameters: { layout: "fullscreen" },
   render: () => <OpenSheetExample page={slidesPage} />,
+  play: async () => {
+    await assertUnifiedToolbarGeometry({
+      expectedTheme: "light",
+      minButtons: 6,
+      waitForTestId: tid.slidesEditButton,
+      expectBorderlessHeader: true,
+    })
+  },
+}
+
+export const EditableSlidesSheetMobileDark: Story = {
+  globals: { theme: "dark", viewport: { value: "mobile2" } },
+  parameters: { layout: "fullscreen" },
+  render: () => <OpenSheetExample page={slidesPage} />,
+  play: async () => {
+    await assertUnifiedToolbarGeometry({
+      expectedTheme: "dark",
+      minButtons: 4,
+      waitForTestId: tid.slidesEditButton,
+      expectBorderlessHeader: true,
+      editAndCheckSave: { editTestId: tid.slidesEditButton, saveTestId: tid.slidesSaveButton },
+      checkScale125: true,
+      narrowWidthPx: 375,
+    })
+  },
 }
 
 const customThemeSlidesPage: AlookPageEmbed = {
@@ -305,4 +520,110 @@ export const AlookDarkSlides: Story = {
 export const CustomThemeSlides: Story = {
   parameters: { layout: "fullscreen" },
   render: () => <OpenSheetExample page={customThemeSlidesPage} />,
+}
+
+const dashboardSheetPage: AlookPageEmbed = {
+  kind: "alook_page",
+  id: "storybook-page-dashboard",
+  type: "dashboard",
+  title: "Q4 Product Pulse",
+}
+
+export const DashboardSheet: Story = {
+  parameters: { layout: "fullscreen" },
+  render: () => <OpenSheetExample page={dashboardSheetPage} />,
+  play: async () => {
+    await assertUnifiedToolbarGeometry({
+      expectedTheme: "light",
+      minButtons: 3,
+      waitForTestId: tid.openArtifactShareTrigger,
+      openShare: true,
+    })
+    const viewport = document.querySelector<HTMLElement>(
+      `[data-testid="${tid.openArtifactSheet}"] [data-slot="scroll-area-viewport"]`,
+    )
+    await expect(viewport).not.toBeNull()
+    await expect(parseFloat(getComputedStyle(viewport!).borderTopLeftRadius)).toBeGreaterThanOrEqual(12)
+  },
+}
+
+export const DashboardSheetMobileDark: Story = {
+  globals: { theme: "dark", viewport: { value: "mobile2" } },
+  parameters: { layout: "fullscreen" },
+  render: () => <OpenSheetExample page={dashboardSheetPage} />,
+  play: async () => {
+    await assertUnifiedToolbarGeometry({
+      expectedTheme: "dark",
+      minButtons: 2,
+      waitForTestId: tid.openArtifactShareTrigger,
+      openShare: true,
+      checkScale125: true,
+    })
+  },
+}
+
+export const ShipmasToolbarConcentricity: Story = {
+  parameters: { layout: "fullscreen", isolatedThemeSurface: true },
+  render: () => (
+    <div className="grid grid-cols-1 gap-4 p-6 sm:grid-cols-2">
+      {(["light", "dark"] as const).map((mode) => (
+        <div
+          key={mode}
+          data-shipmas-toolbar-panel={mode}
+          data-tn-mode={mode}
+          data-theme-mode={mode}
+          className={`alook-tn ${festiveLights.theme} flex items-center justify-between rounded-xl p-6`}
+        >
+          <span className="text-sm font-medium text-foreground">Shipmas {mode}</span>
+          <ArtifactActionBar>
+            <Button type="button" variant="ghost" size="sm" className={ARTIFACT_TOOLBAR_BTN_CLASS}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              className={ARTIFACT_TOOLBAR_PRIMARY_BTN_CLASS}
+            >
+              Save
+            </Button>
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              disabled
+              className={ARTIFACT_TOOLBAR_PRIMARY_BTN_CLASS}
+            >
+              Saved
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={`Close ${mode}`}
+              className={ARTIFACT_TOOLBAR_ICON_BTN_CLASS}
+            >
+              ×
+            </Button>
+          </ArtifactActionBar>
+        </div>
+      ))}
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    for (const mode of ["light", "dark"] as const) {
+      const panel = canvasElement.querySelector<HTMLElement>(
+        `[data-shipmas-toolbar-panel="${mode}"]`,
+      )
+      await expect(panel).not.toBeNull()
+      const buttons = Array.from(panel!.querySelectorAll<HTMLButtonElement>("button"))
+      await expect(buttons.length).toBe(4)
+      for (const btn of buttons) {
+        const cs = getComputedStyle(btn)
+        await expect(parseFloat(cs.borderTopLeftRadius)).toBeGreaterThanOrEqual(14)
+        await expect(cs.boxShadow).not.toContain("3px 3px 0px")
+        await expect(parseFloat(cs.borderTopWidth)).toBeLessThanOrEqual(1)
+      }
+    }
+  },
 }
