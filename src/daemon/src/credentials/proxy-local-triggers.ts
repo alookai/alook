@@ -1,122 +1,105 @@
-import type * as http from "node:http";
-import type { URL } from "node:url";
 import type { LocalTriggerManager } from "../triggers/manager.js";
 import { LOCAL_TRIGGER_LIMITS as L, LocalTriggerError } from "../triggers/types.js";
-import type { InternalRegistration } from "./credential-broker.js";
-import { readBoundedJsonObject, writeJson } from "./proxy-body-helpers.js";
-import type { MatchedProxyRoute } from "./route-policy.js";
+import type {
+  LocalBodyPolicy,
+  LocalRouteContext,
+  LocalRouteHandlerDef,
+  LocalRouteResult,
+} from "./local-capability-host.js";
+import { LocalHttpError } from "./proxy-body-helpers.js";
 
 const BODY_MAX_BYTES = L.sourceMaxBytes + 16 * 1024;
-
-export interface LocalTriggersRouteContext {
-  req: http.IncomingMessage;
-  res: http.ServerResponse;
-  requestUrl: URL;
-  matched: MatchedProxyRoute;
-  reg: InternalRegistration;
-  localTriggers: LocalTriggerManager | undefined;
-  assertWriteAlive?: () => boolean;
-}
-
-const BODY_ERRORS = {
-  too_large: [413, `Request body exceeds ${BODY_MAX_BYTES} byte limit`],
-  aborted: [400, "Request body was aborted"],
-  empty: [400, "Request body must be a JSON object"],
-  invalid_json: [400, "Request body must be valid JSON"],
-  not_object: [400, "Request body must be an object"],
-} as const;
-
-async function readJsonBody(req: http.IncomingMessage, allowEmpty = false): Promise<Record<string, unknown>> {
-  const res = await readBoundedJsonObject(req, BODY_MAX_BYTES, allowEmpty);
-  if (res.ok) return res.value;
-  const [status, message] = BODY_ERRORS[res.reason];
-  throw new LocalTriggerError("invalid_argument", status, message);
-}
+const UNAVAILABLE: LocalRouteResult = {
+  status: 503,
+  body: { error: "Local triggers service unavailable", code: "trigger_unavailable" },
+};
 
 function opt<T extends "boolean" | "number" | "string">(
-  obj: Record<string, unknown>, key: string, expected: T,
+  obj: Record<string, unknown>,
+  key: string,
+  expected: T,
 ): (T extends "boolean" ? boolean : T extends "number" ? number : string) | undefined {
   const value = obj[key];
   if (value === undefined) return undefined;
-  if (typeof value !== expected) throw new LocalTriggerError("invalid_argument", 400, `${key} must be a ${expected}`);
+  if (typeof value !== expected) {
+    throw new LocalTriggerError("invalid_argument", 400, `${key} must be a ${expected}`);
+  }
   return value as never;
 }
 
-export async function handleLocalTriggersRoute(ctx: LocalTriggersRouteContext): Promise<void> {
-  const { req, res, requestUrl, matched, reg, localTriggers, assertWriteAlive } = ctx;
-  if (!localTriggers) {
-    req.resume();
-    return writeJson(res, 503, { error: "Local triggers service unavailable", code: "trigger_unavailable" });
-  }
-  try {
-    const id = matched.params.id!;
-    const route = matched.spec.id;
-    const noBody = (status: number, body: unknown) => {
-      req.resume();
-      if (res.destroyed || res.writableEnded) return;
-      writeJson(res, status, body);
-    };
-    if (route === "local.triggers.list") return noBody(200, localTriggers.status(reg.agentId));
-    if (route === "local.triggers.detail") {
-      const includeSource = requestUrl.searchParams.get("source") === "1";
-      return noBody(200, localTriggers.status(reg.agentId, id, { includeSource }));
-    }
-    if (route === "local.triggers.stop") return noBody(200, { trigger: await localTriggers.stop(reg.agentId, id) });
-    if (route === "local.triggers.delete") return noBody(200, await localTriggers.delete(reg.agentId, id));
+export function createTriggerRoutes(localTriggers?: LocalTriggerManager): LocalRouteHandlerDef[] {
+  const route = (
+    id: string,
+    body: LocalBodyPolicy,
+    fn: (mgr: LocalTriggerManager, ctx: LocalRouteContext) => Promise<LocalRouteResult> | LocalRouteResult,
+  ): LocalRouteHandlerDef => ({
+    id,
+    body,
+    preCheck: () => (localTriggers ? undefined : UNAVAILABLE),
+    handler: async (ctx) => {
+      try {
+        return await fn(localTriggers!, ctx);
+      } catch (err) {
+        if (err instanceof LocalHttpError || err instanceof LocalTriggerError) throw err;
+        throw new LocalHttpError(
+          500, "trigger_unavailable", err instanceof Error ? err.message : "Local trigger operation failed",
+        );
+      }
+    },
+  });
 
-    const b = await readJsonBody(req, route === "local.triggers.start" || route === "local.triggers.test");
-    if (assertWriteAlive && !assertWriteAlive()) return;
-    if (route === "local.triggers.add") {
-      return writeJson(res, 201, {
-        trigger: localTriggers.add(reg.agentId, {
-          name: b.name as string, description: opt(b, "description", "string"), intervalSec: b.intervalSec as number,
-          timeoutSec: opt(b, "timeoutSec", "number"), source: b.source as string, start: opt(b, "start", "boolean"),
+  const strict: LocalBodyPolicy = { kind: "json", maxBytes: BODY_MAX_BYTES, rejectEncoded: true };
+  const optJson: LocalBodyPolicy = { kind: "json", maxBytes: BODY_MAX_BYTES, allowEmpty: true, rejectEncoded: true };
+  const sharedFields = (b: Record<string, unknown>) => ({
+    description: opt(b, "description", "string"),
+    timeoutSec: opt(b, "timeoutSec", "number"),
+    name: b.name as string,
+    intervalSec: b.intervalSec as number,
+    source: b.source as string,
+  });
+  const runTest = (withId: boolean) => async (mgr: LocalTriggerManager, ctx: LocalRouteContext) => ({
+    status: 200,
+    body: await mgr.test(ctx.reg.agentId, {
+      ...(withId
+        ? { id: ctx.params.id! }
+        : { source: opt(ctx.body, "source", "string"), name: opt(ctx.body, "name", "string") }),
+      timeoutSec: opt(ctx.body, "timeoutSec", "number"),
+      deliver: opt(ctx.body, "deliver", "boolean"),
+      commitState: opt(ctx.body, "commitState", "boolean"),
+      signal: ctx.signal,
+    }),
+  });
+
+  return [
+    route("local.triggers.list", { kind: "none" }, (m, c) => ({ status: 200, body: m.status(c.reg.agentId) })),
+    route("local.triggers.add", strict, (m, c) => ({
+      status: 201,
+      body: { trigger: m.add(c.reg.agentId, { ...sharedFields(c.body), start: opt(c.body, "start", "boolean") }) },
+    })),
+    route("local.triggers.testDraft", strict, runTest(false)),
+    route("local.triggers.detail", { kind: "none" }, (m, c) => ({
+      status: 200,
+      body: m.status(c.reg.agentId, c.params.id!, { includeSource: c.requestUrl.searchParams.get("source") === "1" }),
+    })),
+    route("local.triggers.update", strict, (m, c) => ({
+      status: 200,
+      body: {
+        trigger: m.update(c.reg.agentId, c.params.id!, {
+          ...sharedFields(c.body),
+          resetState: opt(c.body, "resetState", "boolean"),
         }),
-      });
-    }
-    if (route === "local.triggers.update") {
-      return writeJson(res, 200, {
-        trigger: localTriggers.update(reg.agentId, id, {
-          name: b.name as string | undefined, description: opt(b, "description", "string"),
-          intervalSec: b.intervalSec as number | undefined, timeoutSec: opt(b, "timeoutSec", "number"),
-          source: b.source as string | undefined, resetState: opt(b, "resetState", "boolean"),
-        }),
-      });
-    }
-    if (route === "local.triggers.start") {
-      return writeJson(res, 200, {
-        trigger: localTriggers.start(reg.agentId, id, { immediate: opt(b, "immediate", "boolean") }),
-      });
-    }
-    const reqAbort = new AbortController();
-    const onClose = () => {
-      if (!res.writableEnded) reqAbort.abort();
-    };
-    res.once("close", onClose);
-    try {
-      const result = await localTriggers.test(reg.agentId, {
-        ...(route === "local.triggers.test"
-          ? { id } : { source: opt(b, "source", "string"), name: opt(b, "name", "string") }),
-        timeoutSec: opt(b, "timeoutSec", "number"),
-        deliver: opt(b, "deliver", "boolean"),
-        commitState: opt(b, "commitState", "boolean"),
-        signal: reqAbort.signal,
-      });
-      if (res.destroyed || res.writableEnded) return;
-      return writeJson(res, 200, result);
-    } finally {
-      res.off("close", onClose);
-    }
-  } catch (error) {
-    req.resume();
-    if (res.destroyed || res.writableEnded) return;
-    if (error instanceof LocalTriggerError) {
-      return writeJson(res, error.status, {
-        error: error.message, code: error.code, ...(error.hint ? { hint: error.hint } : {}),
-      });
-    }
-    writeJson(res, 500, {
-      error: error instanceof Error ? error.message : "Local trigger operation failed", code: "trigger_unavailable",
-    });
-  }
+      },
+    })),
+    route("local.triggers.delete", { kind: "none" }, async (m, c) => ({
+      status: 200, body: await m.delete(c.reg.agentId, c.params.id!),
+    })),
+    route("local.triggers.start", optJson, (m, c) => ({
+      status: 200,
+      body: { trigger: m.start(c.reg.agentId, c.params.id!, { immediate: opt(c.body, "immediate", "boolean") }) },
+    })),
+    route("local.triggers.stop", { kind: "none" }, async (m, c) => ({
+      status: 200, body: { trigger: await m.stop(c.reg.agentId, c.params.id!) },
+    })),
+    route("local.triggers.test", optJson, runTest(true)),
+  ];
 }

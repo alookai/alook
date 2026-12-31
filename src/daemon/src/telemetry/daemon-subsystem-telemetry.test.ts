@@ -12,8 +12,10 @@ import { AccountStore } from "../accounts/account-store.js";
 import { loadOrCreateMachineE2eeKey, sealTunnelReq } from "../clones/e2ee.js";
 import { PeerKeyPinStore, TunnelReplayGuard } from "../clones/e2ee-trust.js";
 import { CredentialBroker } from "../credentials/credential-broker.js";
+import { LocalCapabilityHost } from "../credentials/local-capability-host.js";
 import { handleRemoteComputerTunnelReq, type ComputerProxyController } from "../credentials/proxy-local-computer.js";
-import { EmailOutboundRateLimiter, handleLocalMailRoute } from "../credentials/proxy-local-mail.js";
+import { createMailRoutes, EmailOutboundRateLimiter } from "../credentials/proxy-local-mail.js";
+import { matchProxyRoute } from "../credentials/route-policy.js";
 import { registerDaemonWsHandlers } from "../daemon/daemon-ws-handlers.js";
 import { WakeCooldownController } from "../daemon/wake-cooldown.js";
 import { GmailConnector } from "../im/email/gmail-connector.js";
@@ -281,20 +283,23 @@ describe("daemon subsystem anomaly telemetry (triggers, IM, remote CUA, cooldown
     }
 
     // Local mail proxy 502 + POST /drafts malformed JSON negative test
-    const fakeRes = {
-      destroyed: false,
-      writableEnded: false,
-      headersSent: false,
-      writeHead: vi.fn(),
-      end: vi.fn(),
-    } as unknown as http.ServerResponse;
-    await handleLocalMailRoute({
-      req: {} as http.IncomingMessage,
-      res: fakeRes,
-      method: "GET",
-      requestUrl: new URL(`http://127.0.0.1${LOCAL_MAIL_PATH}/messages`),
-      reg: { agentId: "bot_g", runnerKey: "rk", capabilities: new Set(["read"]), voucher: "v" } as never,
-      broker: new CredentialBroker({ upstreamBaseUrl: "https://alook.ai" }),
+    const makeFakeRes = () =>
+      Object.assign(new EventEmitter(), {
+        destroyed: false,
+        writableEnded: false,
+        headersSent: false,
+        writeHead: vi.fn(),
+        end: vi.fn(),
+      }) as unknown as http.ServerResponse;
+    const mailBroker = new CredentialBroker({
+      upstreamBaseUrl: "https://alook.ai",
+      voucherDir: path.join(dir, "vouchers"),
+    });
+    const mailReg = mailBroker.mint("bot_g", "l_g", ["read", "send"], "rk");
+    const mailHost = new LocalCapabilityHost({
+      broker: mailBroker,
+      onOpTelemetry: (e) => events.push(e),
+    }).register(...createMailRoutes({
       imConnectorManager: {
         resolveGmailConnector: () => ({
           triggerConfig: { enabled: true },
@@ -302,24 +307,39 @@ describe("daemon subsystem anomaly telemetry (triggers, IM, remote CUA, cooldown
         }),
       } as never,
       rateLimiter: new EmailOutboundRateLimiter(),
-      onOpTelemetry: (e) => events.push(e),
+    }));
+    const mailMsgPath = `${LOCAL_MAIL_PATH}/messages`;
+    await mailHost.handleLocalOnly({
+      req: { headers: { authorization: `Bearer ${mailReg.voucher}` } } as http.IncomingMessage,
+      res: makeFakeRes(),
+      method: "GET",
+      pathname: mailMsgPath,
+      requestUrl: new URL(`http://127.0.0.1${mailMsgPath}`),
+      matched: matchProxyRoute("GET", mailMsgPath, mailMsgPath)!,
     });
     expect(events).toContainEqual(expect.objectContaining({
       name: "daemon.im", surface: "gmail", target: "poll", outcome: "error", errorCode: "imap_error",
     }));
 
     const beforeDraftEvents = events.length;
-    const badDraftReq = new EventEmitter() as http.IncomingMessage;
-    const draftPromise = handleLocalMailRoute({
-      req: badDraftReq,
-      res: fakeRes,
-      method: "POST",
-      requestUrl: new URL(`http://127.0.0.1${LOCAL_MAIL_PATH}/drafts`),
-      reg: { agentId: "bot_g", runnerKey: "rk", capabilities: new Set(["send"]), voucher: "v" } as never,
-      broker: new CredentialBroker({ upstreamBaseUrl: "https://alook.ai" }),
+    const badDraftReq = Object.assign(new EventEmitter(), {
+      headers: { authorization: `Bearer ${mailReg.voucher}` },
+    }) as unknown as http.IncomingMessage;
+    const mailDraftHost = new LocalCapabilityHost({
+      broker: mailBroker,
+      onOpTelemetry: (e) => events.push(e),
+    }).register(...createMailRoutes({
       imConnectorManager: { resolveGmailConnector: () => null } as never,
       rateLimiter: new EmailOutboundRateLimiter(),
-      onOpTelemetry: (e) => events.push(e),
+    }));
+    const mailDraftPath = `${LOCAL_MAIL_PATH}/drafts`;
+    const draftPromise = mailDraftHost.handleLocalOnly({
+      req: badDraftReq,
+      res: makeFakeRes(),
+      method: "POST",
+      pathname: mailDraftPath,
+      requestUrl: new URL(`http://127.0.0.1${mailDraftPath}`),
+      matched: matchProxyRoute("POST", mailDraftPath, mailDraftPath)!,
     });
     badDraftReq.emit("data", Buffer.from("{bad-json"));
     badDraftReq.emit("end");

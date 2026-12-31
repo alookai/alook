@@ -1,12 +1,28 @@
 import { createHash } from "node:crypto";
 import * as path from "node:path";
+export { LOCAL_MAIL_PATH } from "@alook/shared/email-trigger-contract";
 
 export const LOCAL_MEMORY_COMMIT_PATH = "/__alook/local/commit";
 export const LOCAL_PII_PATH = "/__alook/local/pii";
 export const LOCAL_CLONES_PATH = "/__alook/local/clones";
 export const LOCAL_COMPUTER_PATH = "/__alook/local/computer";
-export const LOCAL_MAIL_PATH = "/__alook/local/mail";
 export const LOCAL_TRIGGERS_PATH = "/__alook/local/triggers";
+
+export const communityProxyRoutes = {
+  channelMessages: (channelId: string) => `/api/community/channels/${channelId}/messages`,
+  externalSend: "/api/community/messages/external-send",
+  messageForward: "/api/community/messages/forward",
+  messageProperties: (messageId: string) => `/api/community/messages/${messageId}/properties`,
+  inboxPull: "/api/community/users/me/inbox/pull",
+  inboxAck: "/api/community/users/me/inbox/ack",
+  inboxSnapshot: "/api/community/users/me/inbox/snapshot",
+  profile: "/api/community/users/me/profile",
+  avatar: "/api/community/users/me/avatar",
+  marks: "/api/community/users/me/marks",
+  notifications: "/api/community/users/me/notifications",
+  notificationChannel: (channelId: string) => `/api/community/users/me/notifications/channel/${channelId}`,
+  notificationServer: (serverId: string) => `/api/community/users/me/notifications/server/${serverId}`,
+} as const;
 
 export const LOCAL_BRIDGE_PATH_ENV = "ALOOK_LOCAL_BRIDGE_PATH";
 const LOCAL_BRIDGE_TOKEN_PATH_ENV = "ALOOK_LOCAL_BRIDGE_TOKEN_PATH";

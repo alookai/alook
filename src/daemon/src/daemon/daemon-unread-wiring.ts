@@ -232,7 +232,7 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
 export interface DaemonCredentialProxyCallbacksDeps {
   localServices: DaemonLocalServices;
   timeline: ReturnType<typeof createTimelineRecorder>;
-  inboxAckBeacons: InboxAckBeaconStore;
+  inboxAckBeacons?: InboxAckBeaconStore;
   memoryTurnTracker?: MemoryTurnTracker;
   log: Logger;
   getManager: () => AgentProcessManager | null;
@@ -274,7 +274,7 @@ export function createDaemonCredentialProxyOptions(
         : null;
       const channel = deps.getChannel();
       if (emptyPull && (!pullToken || !channel || channel.isPullTokenCurrent(agentId, pullToken))) {
-        deps.inboxAckBeacons.clearActiveTurn(agentId);
+        (deps.inboxAckBeacons ?? deps.localServices.ackBeacons)?.clearActiveTurn(agentId);
       }
       if (pullToken) channel?.recordPullSettled(agentId, pullToken, { hasMore, drained });
     },
