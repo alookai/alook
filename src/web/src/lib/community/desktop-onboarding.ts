@@ -1,4 +1,10 @@
 import {
+  community_onboarding_desktop_butler_bio,
+} from "#paraglide/messages/community_onboarding_desktop_butler_bio"
+import {
+  community_onboarding_desktop_butler_wake_prompt,
+} from "#paraglide/messages/community_onboarding_desktop_butler_wake_prompt"
+import {
   AuditLogErrorPayloadSchema,
   classifyBotErrorAlert,
   extractBotErrorFromEmbeds,
@@ -34,14 +40,13 @@ export const DESKTOP_ONBOARDING_PROGRESS_MILESTONES_SEC = [5, 10, 20, 30] as con
 
 export type DesktopOnboardingConnectStage = "initial" | "calm" | "patient" | "skip-ready"
 
-export const MANUAL_BUTLER_BIO =
-  "Your personal Alook butler — helps coordinate your work, add specialist bots, and set up shared workspaces."
+export function getManualButlerBio(): string {
+  return community_onboarding_desktop_butler_bio()
+}
 
-export const MANUAL_BUTLER_WAKE_PROMPT =
-  "Hi! You're my first Alook assistant. Take a quick look at what I've been working on here "
-  + "(or ask me one short question), then suggest one easy way you can help right now — like "
-  + "working in the background, checking in from my phone, setting up a schedule, or adding "
-  + "a helper bot — with a quick button to start."
+export function getManualButlerWakePrompt(): string {
+  return community_onboarding_desktop_butler_wake_prompt()
+}
 
 export type DesktopOnboardingButlerCheckpoint = {
   botId?: string
@@ -118,7 +123,7 @@ export async function initializeDesktopOnboardingButler({
       if (isAborted?.()) return null
       created = await createBot({
         name: randomBotName(),
-        description: MANUAL_BUTLER_BIO,
+        description: getManualButlerBio(),
         machineId,
         runtime,
         ...(model ? { model } : {}),
@@ -168,7 +173,7 @@ export async function initializeDesktopOnboardingButler({
   let wakeResult: unknown
   try {
     wakeResult = await sendWake(dmChannelId, {
-      content: MANUAL_BUTLER_WAKE_PROMPT,
+      content: getManualButlerWakePrompt(),
       nonce: `onboard-butler-wake:${botId}`,
     })
   } catch (err) {

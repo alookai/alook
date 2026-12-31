@@ -16,7 +16,18 @@ import { community_settings_notif_bot_off_hint } from "#paraglide/messages/commu
 import {
   community_settings_notif_bot_refresh_error,
 } from "#paraglide/messages/community_settings_notif_bot_refresh_error"
+import {
+  community_settings_notif_bot_update_error,
+} from "#paraglide/messages/community_settings_notif_bot_update_error"
+import {
+  community_settings_notif_bots_load_error,
+} from "#paraglide/messages/community_settings_notif_bots_load_error"
 import { community_settings_notif_for_bot_aria } from "#paraglide/messages/community_settings_notif_for_bot_aria"
+import { community_settings_notif_human_all_hint } from "#paraglide/messages/community_settings_notif_human_all_hint"
+import {
+  community_settings_notif_human_mentions_hint,
+} from "#paraglide/messages/community_settings_notif_human_mentions_hint"
+import { community_settings_notif_this_bot } from "#paraglide/messages/community_settings_notif_this_bot"
 import { community_bots_pii_status_off } from "#paraglide/messages/community_bots_pii_status_off"
 import {
   community_settings_notif_use_server_default,
@@ -52,6 +63,7 @@ import {
 } from "@/hooks/community/use-notification-settings"
 import { useServerMyPreferences } from "@/hooks/community/use-server-preferences"
 import { getErrorMessage, toastApiError } from "@/lib/api/client"
+import { getNotifLevelCopy } from "@/lib/community/channels/notif-level-copy"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { serverNotificationActorDescription } from "./settings-types"
 
@@ -99,7 +111,7 @@ export function SettingsNotifications({
     : showServerDefaultOption && !hasServerOverride
       ? USE_SERVER_DEFAULT
       : resolveServerNotificationDisplayLevel(level, serverDefaultNotificationLevel)
-  const botDisplayName = selectedBot?.name ?? "This bot"
+  const botDisplayName = selectedBot?.name ?? community_settings_notif_this_bot()
   const serverDefaultLabel =
     serverDefaultNotificationLevel === "mentions"
       ? community_settings_trust_notif_mentions()
@@ -119,8 +131,8 @@ export function SettingsNotifications({
     },
   } as const
   const humanHint: Partial<Record<"all" | "mentions" | "nothing", string>> = {
-    all: "Alert for every new message on this server",
-    mentions: "Only alert when someone mentions @you or replies",
+    all: community_settings_notif_human_all_hint(),
+    mentions: community_settings_notif_human_mentions_hint(),
   }
   const levels: Array<{
     value: string
@@ -136,19 +148,22 @@ export function SettingsNotifications({
           hint: community_settings_notif_use_server_default_hint(),
         }]
       : []),
-    ...NOTIF_LEVELS.map((l) => ({
-      value: l.display,
-      raw: l.value,
-      label: botId ? botCopy[l.value].label : l.label,
-      hint: botId ? botCopy[l.value].hint : (humanHint[l.value] ?? l.hint),
-    })),
+    ...NOTIF_LEVELS.map((l) => {
+      const copy = getNotifLevelCopy(l.value)
+      return {
+        value: l.display,
+        raw: l.value,
+        label: botId ? botCopy[l.value].label : copy.label,
+        hint: botId ? botCopy[l.value].hint : (humanHint[l.value] ?? copy.hint),
+      }
+    }),
   ]
   const update = (display: string, raw: "all" | "mentions" | "nothing" | null) => {
     if (!botId) return onSetLevel?.(display)
     if (!botSetting.confirmed) return
     setBotSetting.mutate(
       { botId, scope: { kind: "server", id: serverId }, level: raw, assertActive: notificationView.capture() },
-      { onError: (error) => toastApiError(error, "Failed to update bot notifications") },
+      { onError: (error) => toastApiError(error, community_settings_notif_bot_update_error()) },
     )
   }
 
@@ -161,7 +176,7 @@ export function SettingsNotifications({
       )}
       {bots.length > 0 && prefsQuery.isError && !prefsQuery.data && (
         <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
-          <span>{getErrorMessage(prefsQuery.error, "Couldn't load your bots for this server.")}</span>
+          <span>{getErrorMessage(prefsQuery.error, community_settings_notif_bots_load_error())}</span>
           <Button
             variant="ghost"
             size="sm"

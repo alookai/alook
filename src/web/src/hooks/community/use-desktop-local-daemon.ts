@@ -1,5 +1,5 @@
 "use client"
-
+import * as msg from "#paraglide/messages"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { isDesktop, isPresenceOnline, isTauri } from "@alook/shared"
 import { recordClientErrorBreadcrumb } from "@alook/shared/client-errors/collector"
@@ -899,7 +899,7 @@ export function useDesktopRuntimeBoot({
 function errorMessage(error: unknown): string {
   if (typeof error === "string" && error.trim()) return error.trim()
   if (error instanceof Error && error.message) return error.message
-  return "Couldn't connect this computer."
+  return msg.community_machines_pair_connect_failed()
 }
 
 export function useDesktopLocalReconnect({
@@ -931,7 +931,7 @@ export function useDesktopLocalReconnect({
           return {
             status: "fallback",
             reason: capability?.reason
-              ?? "Automatic setup isn't available on this computer. Try restarting Alook or reconnect manually.",
+              ?? msg.community_onboarding_desktop_reconnect_auto_unavailable(),
           }
         }
 
@@ -946,10 +946,10 @@ export function useDesktopLocalReconnect({
         const legacyOutdatedShell = isDesktopAccountSyncOutdated()
         if (legacyOutdatedShell) {
           if (!accountId) {
-            return { status: "fallback", reason: "Active desktop account is required to reconnect." }
+            return { status: "fallback", reason: msg.community_onboarding_desktop_reconnect_account_required() }
           }
         } else if (!synced || !synced.userId || (accountId && synced.userId !== accountId)) {
-          return { status: "fallback", reason: "Active desktop account is required to reconnect." }
+          return { status: "fallback", reason: msg.community_onboarding_desktop_reconnect_account_required() }
         }
 
         finish = beginLocalMachineReconnect(machineId)
@@ -975,13 +975,13 @@ export function useDesktopLocalReconnect({
         if (!result.success) {
           finish()
           if (result.busy) return { status: "already_in_progress" }
-          const reason = result.message || "Couldn't connect this computer."
+          const reason = result.message || msg.community_machines_pair_connect_failed()
           toast.error(reason)
           return { status: "fallback", reason }
         }
         finish({ keepUntilOnlineMs: LOCAL_RECONNECT_SETTLE_MS })
         void refreshLocalBridgeStatus()
-        toast.success("Reconnecting machine…")
+        toast.success(msg.community_machines_pair_reconnecting())
         return { status: "started" }
       } catch (error) {
         finish?.()

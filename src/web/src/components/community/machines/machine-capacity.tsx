@@ -1,10 +1,17 @@
 "use client"
 
+import { community_billing_founder_name } from "#paraglide/messages/community_billing_founder_name"
 import { community_billing_upgrade_view_plan } from "#paraglide/messages/community_billing_upgrade_view_plan"
 import { community_machines_capacity_aria } from "#paraglide/messages/community_machines_capacity_aria"
 import {
   community_machines_capacity_loading_aria,
 } from "#paraglide/messages/community_machines_capacity_loading_aria"
+import {
+  community_machines_capacity_online_count,
+} from "#paraglide/messages/community_machines_capacity_online_count"
+import {
+  community_machines_capacity_slots_used_aria,
+} from "#paraglide/messages/community_machines_capacity_slots_used_aria"
 import { home_preview_machines_heading } from "#paraglide/messages/home_preview_machines_heading"
 import { ArrowRight } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
@@ -28,7 +35,7 @@ export function MachineCapacityUsage({ summary, onViewPlan }: { summary: Machine
   const online = summary?.onlineCount ?? 0
   const owned = summary?.ownedCount ?? 0
   const limit = summary?.limit ?? 0
-  const name = summary?.isFounder ? "Founder" : summary?.plan.displayName
+  const name = summary?.isFounder ? community_billing_founder_name() : summary?.plan.displayName
   return (
     <Popover>
       <PopoverTrigger
@@ -61,8 +68,8 @@ export function MachineCapacityUsage({ summary, onViewPlan }: { summary: Machine
           planName={name}
           inUse={owned}
           limit={limit}
-          inUseAriaLabel={`${owned} of ${limit} machine slots used`}
-          ownedLabel={`${online} online`}
+          inUseAriaLabel={community_machines_capacity_slots_used_aria({ used: owned, limit })}
+          ownedLabel={community_machines_capacity_online_count({ count: online })}
           footer={
             <PopoverClose
               onClick={onViewPlan}

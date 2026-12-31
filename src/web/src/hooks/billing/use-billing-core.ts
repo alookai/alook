@@ -1,5 +1,14 @@
 "use client"
 
+import {
+  community_billing_err_cancel_change,
+} from "#paraglide/messages/community_billing_err_cancel_change"
+import {
+  community_billing_err_open_checkout,
+} from "#paraglide/messages/community_billing_err_open_checkout"
+import {
+  community_billing_err_open_portal,
+} from "#paraglide/messages/community_billing_err_open_portal"
 import { useEffect, useLayoutEffect, useCallback, useMemo } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { parseBillingRedirectResponse, parseBillingSummary } from "@/lib/billing/public-billing-parsers"
@@ -263,8 +272,8 @@ export function useBillingCore(
       try { original.assertView() } catch { return }
       if (isAbortError(error) || ui.get().lock !== lock) return
       const fallback = action.kind === "checkout"
-        ? "Couldn't open checkout. Try again."
-        : "Couldn't open billing management."
+        ? community_billing_err_open_checkout()
+        : community_billing_err_open_portal()
       ui.setState((prev) => ({
         ...prev,
         lock: null,
@@ -308,7 +317,7 @@ export function useBillingCore(
     } catch (error) {
       try { original.assertView() } catch { return }
       if (!isAbortError(error) && ui.get().lock === lock) {
-        const message = getErrorMessage(error, "Couldn't cancel the scheduled plan change.")
+        const message = getErrorMessage(error, community_billing_err_cancel_change())
         ui.setState((prev) => ({ ...prev, actionError: message }))
         void query.refetch({ cancelRefetch: false })
       }

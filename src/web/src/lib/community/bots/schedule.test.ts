@@ -1,5 +1,7 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { QueryClient } from "@tanstack/react-query"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { handleScheduleChanged } from "@/lib/community/ws/schedule-events"
 import { communityKeys } from "@/lib/query-keys"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
@@ -18,6 +20,7 @@ import {
 const apiFetchMock = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => apiFetchMock(...args) }))
 beforeEach(() => { apiFetchMock.mockReset() })
+afterEach(() => { setLocale("en", { reload: false }) })
 
 describe("schedule client mapping", () => {
   it("formats recurring rules into readable summaries", () => {
@@ -342,5 +345,79 @@ describe("schedule client mapping", () => {
     const byId = await client.query(scheduleSourceMessageQueryOptions("msg_7"))
     expect(byId.id).toBe("msg_7")
     expect(apiFetchMock.mock.calls[1]?.[0]).toBe("/api/community/messages/msg_7")
+  })
+
+  it("localizes every recurrence frequency, interval, weekday, until, and count branch", () => {
+    for (const locale of ["en", "zh-CN"] as const) {
+      setLocale(locale, { reload: false })
+
+      expect(formatScheduleRecurrence({ freq: "hourly", interval: 1 })).toEqual({
+        recurring: true,
+        label: m.community_schedule_recurrence_hourly(),
+        ruleText: null,
+      })
+      expect(formatScheduleRecurrence({ freq: "hourly", interval: 3 })).toEqual({
+        recurring: true,
+        label: m.community_schedule_recurrence_every_hours({ count: 3 }),
+        ruleText: null,
+      })
+      expect(formatScheduleRecurrence({ freq: "daily", interval: 1 })).toEqual({
+        recurring: true,
+        label: m.community_schedule_recurrence_daily(),
+        ruleText: null,
+      })
+      expect(formatScheduleRecurrence({ freq: "weekly", interval: 1, byWeekday: [] })).toEqual({
+        recurring: true,
+        label: m.community_schedule_recurrence_weekly(),
+        ruleText: null,
+      })
+      const allDays = [
+        m.community_schedule_weekday_sun(),
+        m.community_schedule_weekday_mon(),
+        m.community_schedule_weekday_tue(),
+        m.community_schedule_weekday_wed(),
+        m.community_schedule_weekday_thu(),
+        m.community_schedule_weekday_fri(),
+        m.community_schedule_weekday_sat(),
+      ].join(", ")
+      expect(
+        formatScheduleRecurrence({
+          freq: "weekly",
+          interval: 2,
+          byWeekday: [0, 1, 2, 3, 4, 5, 6],
+          count: 1,
+        }),
+      ).toEqual({
+        recurring: true,
+        label: `${m.community_schedule_recurrence_every_weeks({ count: 2 })} · ${allDays}`,
+        ruleText: m.community_schedule_recurrence_count_one(),
+      })
+      expect(formatScheduleRecurrence({ freq: "weekly", interval: 2 })).toEqual({
+        recurring: true,
+        label: m.community_schedule_recurrence_every_weeks({ count: 2 }),
+        ruleText: null,
+      })
+      expect(
+        formatScheduleRecurrence({
+          freq: "monthly",
+          interval: 1,
+          untilAt: "2026-12-31T00:00:00.000Z",
+        }),
+      ).toMatchObject({
+        recurring: true,
+        label: m.community_schedule_recurrence_monthly(),
+      })
+      expect(
+        formatScheduleRecurrence({
+          freq: "monthly",
+          interval: 3,
+          untilAt: "not-a-date",
+        }),
+      ).toEqual({
+        recurring: true,
+        label: m.community_schedule_recurrence_every_months({ count: 3 }),
+        ruleText: null,
+      })
+    }
   })
 })

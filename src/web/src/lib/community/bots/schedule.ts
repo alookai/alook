@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+import { getLocale } from "#paraglide/runtime"
 import { queryOptions } from "@tanstack/react-query"
 import {
   assertNever,
@@ -117,7 +119,27 @@ export type ScheduleOccurrenceItem = {
 
 export type ScheduleListResponseDto = ScheduleListResponse
 
-const WEEKDAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
+const WEEKDAY_LABEL_GETTERS = [
+  () => m.community_schedule_weekday_sun(),
+  () => m.community_schedule_weekday_mon(),
+  () => m.community_schedule_weekday_tue(),
+  () => m.community_schedule_weekday_wed(),
+  () => m.community_schedule_weekday_thu(),
+  () => m.community_schedule_weekday_fri(),
+  () => m.community_schedule_weekday_sat(),
+] as const
+
+const untilDateFmtCache = new Map<string, Intl.DateTimeFormat>()
+
+function formatUntilDate(date: Date): string {
+  const locale = getLocale()
+  let fmt = untilDateFmtCache.get(locale)
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", year: "numeric" })
+    untilDateFmtCache.set(locale, fmt)
+  }
+  return fmt.format(date)
+}
 
 export function formatScheduleRecurrence(recurrence: ScheduleRecurrenceRule | null): {
   recurring: boolean
@@ -125,27 +147,35 @@ export function formatScheduleRecurrence(recurrence: ScheduleRecurrenceRule | nu
   ruleText: string | null
 } {
   if (!recurrence) {
-    return { recurring: false, label: "One-time", ruleText: null }
+    return { recurring: false, label: m.community_schedule_recurrence_one_time(), ruleText: null }
   }
   const interval = Math.max(1, Math.floor(recurrence.interval || 1))
   let base: string
   switch (recurrence.freq) {
     case "hourly":
-      base = interval === 1 ? "Hourly" : `Every ${interval} hours`
+      base = interval === 1
+        ? m.community_schedule_recurrence_hourly()
+        : m.community_schedule_recurrence_every_hours({ count: interval })
       break
     case "daily":
-      base = interval === 1 ? "Daily" : `Every ${interval} days`
+      base = interval === 1
+        ? m.community_schedule_recurrence_daily()
+        : m.community_bots_local_triggers_every_days({ count: interval })
       break
     case "weekly": {
       const days = (recurrence.byWeekday ?? [])
         .filter((d) => d >= 0 && d <= 6)
-        .map((d) => WEEKDAY_LABELS[d])
-      const prefix = interval === 1 ? "Weekly" : `Every ${interval} weeks`
+        .map((d) => WEEKDAY_LABEL_GETTERS[d]!())
+      const prefix = interval === 1
+        ? m.community_schedule_recurrence_weekly()
+        : m.community_schedule_recurrence_every_weeks({ count: interval })
       base = days.length > 0 ? `${prefix} · ${days.join(", ")}` : prefix
       break
     }
     case "monthly":
-      base = interval === 1 ? "Monthly" : `Every ${interval} months`
+      base = interval === 1
+        ? m.community_schedule_recurrence_monthly()
+        : m.community_schedule_recurrence_every_months({ count: interval })
       break
   }
 
@@ -153,13 +183,15 @@ export function formatScheduleRecurrence(recurrence: ScheduleRecurrenceRule | nu
   if (recurrence.untilAt) {
     const until = new Date(recurrence.untilAt)
     if (!Number.isNaN(until.getTime())) {
-      limits.push(
-        `until ${new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(until)}`,
-      )
+      limits.push(m.community_schedule_recurrence_until({ date: formatUntilDate(until) }))
     }
   }
   if (recurrence.count && recurrence.count > 0) {
-    limits.push(`${recurrence.count} ${recurrence.count === 1 ? "time" : "times"}`)
+    limits.push(
+      recurrence.count === 1
+        ? m.community_schedule_recurrence_count_one()
+        : m.community_schedule_recurrence_count_other({ count: recurrence.count }),
+    )
   }
 
   return {
@@ -239,11 +271,11 @@ function unavailableSourceReason(kind: ScheduleSourceKind, botName: string): str
     case "private_active":
       return null
     case "message_deleted":
-      return "The original message was deleted."
+      return m.community_messages_original_deleted()
     case "cannot_post":
-      return `This chat is archived or read-only for ${botName}.`
+      return m.community_schedule_source_cannot_post_body({ botName })
     case "lost_access":
-      return `${botName} lost access to this chat, or it was deleted.`
+      return m.community_schedule_source_lost_body({ botName })
     default:
       return assertNever(kind, "ScheduleSourceKind")
   }
@@ -355,7 +387,7 @@ export function presentScheduleBoundMessage(read: Pick<CommunityMessageRead, "me
   const profilesById = new Map((read.profiles ?? []).map((profile) => [profile.id, profile]))
   const presented = presentCanonicalMessage(read.message)
   const authorProfile = read.message.authorId ? profilesById.get(read.message.authorId) : undefined
-  const authorName = authorProfile?.name ?? presented.authorName ?? "Unknown"
+  const authorName = authorProfile?.name ?? presented.authorName ?? m.community_channels_forum_count_unknown()
   const authorAvatar = authorProfile?.avatar ?? presented.authorAvatar ?? avatarInitial(authorName)
 
   return {

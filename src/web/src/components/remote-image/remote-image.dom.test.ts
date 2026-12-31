@@ -1,3 +1,7 @@
+import {
+  community_messages_share_external_image,
+} from "#paraglide/messages/community_messages_share_external_image"
+import { setLocale } from "#paraglide/runtime"
 import React from "react"
 import { ImageOff } from "@/components/icons/lucide";
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -794,6 +798,22 @@ it("renders an inline static fallback chip without an img when a share markdown 
   const chip = rendered.container.querySelector('[data-share-image-fallback="unavailable"]')!
   expect(chip).toBeInTheDocument()
   expect(chip).toHaveTextContent("Build status")
+
+  try {
+    for (const locale of ["en", "zh-CN"] as const) {
+      setLocale(locale, { reload: false })
+      const hostless = render(React.createElement(
+        ShareImageResolvedAssetsContext,
+        { value: new Map<string, string | null>([["data:image/png;base64,AAA", null]]) },
+        React.createElement(RemoteMarkdownImage, { src: "data:image/png;base64,AAA", alt: "" }),
+      ))
+      const fallbackChip = hostless.container.querySelector('[data-share-image-fallback="unavailable"]')!
+      expect(fallbackChip).toHaveTextContent(community_messages_share_external_image())
+      hostless.unmount()
+    }
+  } finally {
+    setLocale("en", { reload: false })
+  }
 })
 
 it("guards live and byte-backed RemoteIdentityImage nodes against drag, callout, and pointer interception", () => {

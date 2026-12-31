@@ -18,11 +18,17 @@ import { community_billing_keeping_plan } from "#paraglide/messages/community_bi
 import { community_billing_loading_aria } from "#paraglide/messages/community_billing_loading_aria"
 import { community_billing_loading_plans } from "#paraglide/messages/community_billing_loading_plans"
 import { community_billing_manage } from "#paraglide/messages/community_billing_manage"
+import { community_billing_offer_price } from "#paraglide/messages/community_billing_offer_price"
 import { community_billing_offer_stub_bots } from "#paraglide/messages/community_billing_offer_stub_bots"
 import { community_billing_past_due_notice } from "#paraglide/messages/community_billing_past_due_notice"
+import { community_billing_period_month_one } from "#paraglide/messages/community_billing_period_month_one"
+import { community_billing_period_month_other } from "#paraglide/messages/community_billing_period_month_other"
+import { community_billing_period_year_one } from "#paraglide/messages/community_billing_period_year_one"
+import { community_billing_period_year_other } from "#paraglide/messages/community_billing_period_year_other"
 import { community_billing_permanent_access } from "#paraglide/messages/community_billing_permanent_access"
 import { community_billing_plans_unavailable } from "#paraglide/messages/community_billing_plans_unavailable"
 import { community_billing_questions_prompt } from "#paraglide/messages/community_billing_questions_prompt"
+import { community_billing_refresh_error } from "#paraglide/messages/community_billing_refresh_error"
 import { community_billing_return_cancel } from "#paraglide/messages/community_billing_return_cancel"
 import { community_billing_return_default } from "#paraglide/messages/community_billing_return_default"
 import { community_billing_return_pending } from "#paraglide/messages/community_billing_return_pending"
@@ -45,6 +51,7 @@ import { pricing_contact_link } from "#paraglide/messages/pricing_contact_link"
 import { pricing_limit_machine_plural } from "#paraglide/messages/pricing_limit_machine_plural"
 import { pricing_limit_machine_singular } from "#paraglide/messages/pricing_limit_machine_singular"
 import { pricing_limit_prefix } from "#paraglide/messages/pricing_limit_prefix"
+import { getLocale } from "#paraglide/runtime"
 import { captureAnalyticsOwner } from "@/lib/analytics-owner"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
@@ -68,16 +75,39 @@ import { toAnalyticsCurrentPlan, toAnalyticsPlanId, trackPricingCtaClick } from 
 import { trackPaywallUpgradeClick, useTrackPaywallHit } from "@/hooks/community/use-analytics-timer"
 import { handleMessageExternalLinkClick } from "@/components/community/messages/markdown/message-external-link"
 
+const billingDateFmtCache = new Map<string, Intl.DateTimeFormat>()
+
+function formatOfferPeriod(interval: string, count: number): string {
+  if (interval === "month") {
+    return count === 1
+      ? community_billing_period_month_one()
+      : community_billing_period_month_other({ count })
+  }
+  if (interval === "year") {
+    return count === 1
+      ? community_billing_period_year_one()
+      : community_billing_period_year_other({ count })
+  }
+  return count === 1 ? interval : `${count} ${interval}s`
+}
+
 function formatOffer(offer: BillingSummary["offers"][number]) {
   const currency = offer.currency.toUpperCase()
   const digits = new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 2
-  const amount = new Intl.NumberFormat(undefined, { style: "currency", currency }).format(offer.unitAmount / 10 ** digits)
-  const period = offer.intervalCount === 1 ? offer.interval : `${offer.intervalCount} ${offer.interval}s`
-  return `${amount} ${currency} / ${period}`
+  const amount = new Intl.NumberFormat(getLocale(), { style: "currency", currency })
+    .format(offer.unitAmount / 10 ** digits)
+  const period = formatOfferPeriod(offer.interval, offer.intervalCount)
+  return community_billing_offer_price({ amount, currency, period })
 }
 
 function dateLabel(value: string) {
-  return new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" }).format(new Date(value))
+  const locale = getLocale()
+  let fmt = billingDateFmtCache.get(locale)
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric" })
+    billingDateFmtCache.set(locale, fmt)
+  }
+  return fmt.format(new Date(value))
 }
 
 export function BillingContent({ billing }: { billing: BillingController }) {
@@ -91,7 +121,7 @@ export function BillingContent({ billing }: { billing: BillingController }) {
   const currentOffer = summary?.offers.find((offer) => offer.plan.id === summary.plan.id)
   const checkoutPending = billing.returnFrom === "checkout" && (summary?.isFounder || !subscription || subscription.plan.id !== summary?.plan.id)
   const errorMessage = billing.actionError
-    ?? (billing.isError ? getErrorMessage(billing.error, "Couldn't refresh your plan.") : null)
+    ?? (billing.isError ? getErrorMessage(billing.error, community_billing_refresh_error()) : null)
   const chooseOffer = (offer: BillingSummary["offers"][number]) => {
     if (!summary || !billing.isCurrentRead()) return
     const planId = toAnalyticsPlanId(offer.plan.id)

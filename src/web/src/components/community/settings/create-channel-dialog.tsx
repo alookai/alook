@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { community_channels_create_channel } from "#paraglide/messages/community_channels_create_channel"
 import { community_members_bot_permissions } from "#paraglide/messages/community_members_bot_permissions"
@@ -99,11 +100,15 @@ export function CreateChannelDialog({
       || (canEditDefaultNotificationLevel && defaultNotificationLevel !== initialDefaultNotif)
 
   const options: { value: ChannelType; label: string; desc: string }[] = [
-    { value: "text", label: community_pages_slides_text(), desc: "Send messages, images, emoji, and opinions" },
+    {
+      value: "text",
+      label: community_pages_slides_text(),
+      desc: m.community_settings_channel_create_text_desc(),
+    },
     {
       value: "forum",
       label: community_settings_channel_type_forum(),
-      desc: "Create a space for organized discussions",
+      desc: m.community_settings_channel_create_forum_desc(),
     },
   ]
   const selectedBotPermissionOption =
@@ -114,12 +119,12 @@ export function CreateChannelDialog({
   const showBotPermissionTightenHelp =
     editing && initialBotDefaultPermission === "write" && botDefaultPermission !== "write"
   const advancedSummary = [
-    canEditPostingPolicy && postingPolicy === "admins_only" ? "Read-only" : null,
+    canEditPostingPolicy && postingPolicy === "admins_only" ? community_members_perm_read_only() : null,
     canEditBotDefaultPermission && botDefaultPermission !== "write"
-      ? `Bots: ${selectedBotPermissionOption.label}`
+      ? m.community_settings_channel_create_summary_bots({ label: selectedBotPermissionOption.label })
       : null,
     canEditDefaultNotificationLevel && defaultNotificationLevel !== null
-      ? `Notifications: ${selectedDefaultNotifOption.shortLabel}`
+      ? m.community_settings_channel_create_summary_notifs({ label: selectedDefaultNotifOption.shortLabel })
       : null,
   ].filter(Boolean).join(" · ")
 
@@ -265,7 +270,13 @@ export function CreateChannelDialog({
     <CreateDialogShell
       dirty={dirty}
       onClose={onClose}
-      title={`${editing ? "Edit channel" : "New channel"}${category ? ` in ${category}` : ""}`}
+      title={editing
+        ? category
+          ? m.community_settings_channel_create_edit_in_category({ category })
+          : m.community_channels_edit_channel()
+        : category
+          ? m.community_settings_channel_create_new_in_category({ category })
+          : m.community_settings_channel_create_new_title()}
       footer={(requestClose) => (
         <>
           <Button variant="ghost" size="sm" onClick={requestClose}>

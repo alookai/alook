@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+import { getLocale } from "#paraglide/runtime"
 import { isSelfHostedPlan, type BillingOffer } from "@alook/shared"
 
 export type PlanCapacityKind = "bot" | "machine"
@@ -31,9 +33,22 @@ export function formatOfferCompactPrice(offer: BillingOffer): string {
   const currency = offer.currency.toUpperCase()
   const digits = new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 2
   const value = offer.unitAmount / 10 ** digits
-  const amount = new Intl.NumberFormat("en", { style: "currency", currency, maximumFractionDigits: Number.isInteger(value) ? 0 : digits }).format(value)
-  const unit = offer.interval === "month" ? "mo" : offer.interval === "year" ? "yr" : offer.interval
-  return `${amount}/${offer.intervalCount === 1 ? unit : `${offer.intervalCount} ${offer.interval}s`}`
+  const amount = new Intl.NumberFormat(getLocale(), {
+    style: "currency",
+    currency,
+    maximumFractionDigits: Number.isInteger(value) ? 0 : digits,
+  }).format(value)
+  if (offer.intervalCount === 1) {
+    if (offer.interval === "month") return m.community_billing_compact_month({ amount })
+    if (offer.interval === "year") return m.community_billing_compact_year({ amount })
+    return m.community_billing_compact_interval({ amount, period: offer.interval })
+  }
+  const period = offer.interval === "month"
+    ? m.community_billing_period_month_other({ count: offer.intervalCount })
+    : offer.interval === "year"
+      ? m.community_billing_period_year_other({ count: offer.intervalCount })
+      : `${offer.intervalCount} ${offer.interval}s`
+  return m.community_billing_compact_interval({ amount, period })
 }
 
 export function resolveUpgradeTiers(kind: PlanCapacityKind, summary?: PlanCapacityRef | null, offers?: readonly BillingOffer[]): PlanUpgradeTier[] {

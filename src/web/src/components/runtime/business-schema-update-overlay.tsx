@@ -3,14 +3,23 @@
 import type { RefObject } from "react"
 import { common_action_try_again } from "#paraglide/messages/common_action_try_again"
 import {
+  community_onboarding_no_agents_refreshing,
+} from "#paraglide/messages/community_onboarding_no_agents_refreshing"
+import {
   community_shell_daemon_update_status_updating,
 } from "#paraglide/messages/community_shell_daemon_update_status_updating"
 import { errors_reload_now } from "#paraglide/messages/errors_reload_now"
 import { errors_update_failed } from "#paraglide/messages/errors_update_failed"
 import { errors_update_paused } from "#paraglide/messages/errors_update_paused"
 import { errors_update_progress_aria } from "#paraglide/messages/errors_update_progress_aria"
+import {
+  errors_update_retries_paused_reload,
+} from "#paraglide/messages/errors_update_retries_paused_reload"
 import { errors_update_retry_background } from "#paraglide/messages/errors_update_retry_background"
 import { errors_update_retry_paused } from "#paraglide/messages/errors_update_retry_paused"
+import {
+  errors_update_taking_longer_reload,
+} from "#paraglide/messages/errors_update_taking_longer_reload"
 import { errors_updating } from "#paraglide/messages/errors_updating"
 import { AlookLoading } from "@/components/brand/alook-loading/alook-loading"
 import { RefreshCwIcon as RefreshCw } from "@/components/icons/animateicons/refresh-cw"
@@ -68,11 +77,11 @@ function BusinessSchemaUpdateProgress({
   })
   const showReloadAction = !ready && (showTimeoutFallback || budgetExhausted) && Boolean(onReload)
   const statusCopy = ready
-    ? "Refreshing…"
+    ? community_onboarding_no_agents_refreshing()
     : budgetExhausted
-      ? "Automatic retries paused to prevent a loop. Reload to try again."
+      ? errors_update_retries_paused_reload()
       : showTimeoutFallback
-        ? "This is taking longer than expected — you can reload now."
+        ? errors_update_taking_longer_reload()
         : ""
 
   return (

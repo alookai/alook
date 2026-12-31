@@ -38,6 +38,9 @@ import { community_settings_storage_theme_assets_label } from "#paraglide/messag
 import { community_settings_tab_appearance } from "#paraglide/messages/community_settings_tab_appearance"
 import { community_settings_tab_billing } from "#paraglide/messages/community_settings_tab_billing"
 import {
+  community_settings_user_save_profile_error,
+} from "#paraglide/messages/community_settings_user_save_profile_error"
+import {
   legal_privacy_delete_step_1_my_profile,
 } from "#paraglide/messages/legal_privacy_delete_step_1_my_profile"
 import {
@@ -443,7 +446,8 @@ export function UserSettings({
       setValue((current) => current === submitted.rawAbout ? submitted.aboutMe : current)
       setSaved(true)
     },
-    onError: (error, submitted) => toastApiError(error, "Failed to save profile", submitted.assertActive),
+    onError: (error, submitted) =>
+      toastApiError(error, community_settings_user_save_profile_error(), submitted.assertActive),
   })
   const handleSave = () => {
     if (!dirty || save.isPending) return

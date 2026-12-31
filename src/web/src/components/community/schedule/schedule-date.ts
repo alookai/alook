@@ -1,4 +1,19 @@
+import * as m from "#paraglide/messages"
+import { getLocale } from "#paraglide/runtime"
 import type { ScheduleEventItem, ScheduleOccurrenceItem } from "./schedule-types"
+
+const dtfCache = new Map<string, Intl.DateTimeFormat>()
+
+function getDtf(key: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const locale = getLocale()
+  const cacheKey = `${locale}:${key}`
+  let fmt = dtfCache.get(cacheKey)
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale, options)
+    dtfCache.set(cacheKey, fmt)
+  }
+  return fmt
+}
 
 const DEFAULT_WEEK_STARTS_ON = 1
 const ROLLING_WEEK_LEAD_DAYS = 2
@@ -127,23 +142,18 @@ export function findOutsideRangeScheduleJump(
 export function formatScheduleJumpTime(iso: string, now = new Date()): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ""
-  const time = new Intl.DateTimeFormat(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(date)
+  const time = getDtf("time", { hour: "2-digit", minute: "2-digit", hour12: false }).format(date)
   const diffDays = Math.round(
     (startOfLocalDay(date).getTime() - startOfLocalDay(now).getTime()) / 86_400_000,
   )
-  if (diffDays === 0) return `Today, ${time}`
-  if (diffDays === 1) return `Tomorrow, ${time}`
-  if (diffDays === -1) return `Yesterday, ${time}`
+  if (diffDays === 0) return m.community_schedule_date_today_time({ time })
+  if (diffDays === 1) return m.community_schedule_date_tomorrow_time({ time })
+  if (diffDays === -1) return m.community_schedule_date_yesterday_time({ time })
   const sameYear = date.getFullYear() === now.getFullYear()
-  const dayLabel = new Intl.DateTimeFormat(
-    undefined,
+  const dayLabel = (
     sameYear
-      ? { month: "short", day: "numeric" }
-      : { month: "short", day: "numeric", year: "numeric" },
+      ? getDtf("md", { month: "short", day: "numeric" })
+      : getDtf("mdy", { month: "short", day: "numeric", year: "numeric" })
   ).format(date)
   return `${dayLabel}, ${time}`
 }
@@ -171,15 +181,14 @@ export function formatWeekRangeLabel(days: readonly Date[]): string {
   const sameMonth = sameYear && first.getMonth() === last.getMonth()
 
   if (sameMonth) {
-    const month = new Intl.DateTimeFormat(undefined, { month: "short" }).format(first)
+    const month = getDtf("mShort", { month: "short" }).format(first)
     return `${month} ${first.getDate()} – ${last.getDate()}, ${last.getFullYear()}`
   }
   if (sameYear) {
-    const startLabel = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(first)
-    const endLabel = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(last)
-    return `${startLabel} – ${endLabel}, ${last.getFullYear()}`
+    const mdFmt = getDtf("md", { month: "short", day: "numeric" })
+    return `${mdFmt.format(first)} – ${mdFmt.format(last)}, ${last.getFullYear()}`
   }
-  const full = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" })
+  const full = getDtf("mdy", { month: "short", day: "numeric", year: "numeric" })
   return `${full.format(first)} – ${full.format(last)}`
 }
 
@@ -193,17 +202,18 @@ export function formatMonthHeadingParts(days: readonly Date[], anchorDate: Date)
   const last = days[days.length - 1] ?? anchorDate
   const sameYear = first.getFullYear() === last.getFullYear()
   const sameMonth = sameYear && first.getMonth() === last.getMonth()
-  const month = new Intl.DateTimeFormat(undefined, { month: "long" }).format(anchorDate)
-  const monthShort = new Intl.DateTimeFormat(undefined, { month: "short" }).format(anchorDate)
+  const month = getDtf("mLong", { month: "long" }).format(anchorDate)
+  const monthShort = getDtf("mShort", { month: "short" }).format(anchorDate)
   const year = String(anchorDate.getFullYear())
+  const mdFmt = getDtf("md", { month: "short", day: "numeric" })
   const rangeShort = sameMonth
-    ? `${new Intl.DateTimeFormat(undefined, { month: "short" }).format(first)} ${first.getDate()} – ${last.getDate()}`
-    : `${new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(first)} – ${new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(last)}`
+    ? `${getDtf("mShort", { month: "short" }).format(first)} ${first.getDate()} – ${last.getDate()}`
+    : `${mdFmt.format(first)} – ${mdFmt.format(last)}`
   return { month, monthShort, year, rangeShort }
 }
 
 export function formatWeekdayShort(date: Date): string {
-  return new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(date)
+  return getDtf("wdShort", { weekday: "short" }).format(date)
 }
 
 export function formatLocalTimeZoneShort(date = new Date()): string {
@@ -214,11 +224,11 @@ export function formatLocalTimeZoneShort(date = new Date()): string {
   } catch {
     // Fall back to Local below.
   }
-  return "Local"
+  return m.community_onboarding_machine_local_title()
 }
 
 export function formatLocalTimeZoneFull(): string {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone || "Local"
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || m.community_onboarding_machine_local_title()
 }
 
 export function formatMobileDayHeading(date: Date, now: Date): string {
@@ -233,11 +243,7 @@ export function formatHourLabel(hour: number): string {
 function formatTimeShort(iso: string): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ""
-  return new Intl.DateTimeFormat(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(date)
+  return getDtf("time", { hour: "2-digit", minute: "2-digit", hour12: false }).format(date)
 }
 
 export function resolveOccurrenceAck(occurrence: ScheduleOccurrenceItem): {
@@ -283,7 +289,7 @@ export function resolveOccurrenceEndAt(occurrence: ScheduleOccurrenceItem): stri
 }
 
 function formatDateTimeShort(date: Date): string {
-  return new Intl.DateTimeFormat(undefined, {
+  return getDtf("mdTime", {
     month: "short",
     day: "numeric",
     hour: "2-digit",
@@ -324,22 +330,18 @@ export function formatAgendaDayLabel(date: Date, now: Date): {
   const today = startOfLocalDay(now)
   const target = startOfLocalDay(date)
   const diffDays = Math.round((target.getTime() - today.getTime()) / 86_400_000)
-  const secondary = new Intl.DateTimeFormat(undefined, {
+  const secondary = getDtf("wdMd", {
     weekday: "short",
     month: "short",
     day: "numeric",
   }).format(target)
 
-  if (diffDays === 0) return { primary: "Today", secondary, isToday: true }
-  if (diffDays === 1) return { primary: "Tomorrow", secondary, isToday: false }
-  if (diffDays === -1) return { primary: "Yesterday", secondary, isToday: false }
+  if (diffDays === 0) return { primary: m.home_demo_today(), secondary, isToday: true }
+  if (diffDays === 1) return { primary: m.community_schedule_date_tomorrow(), secondary, isToday: false }
+  if (diffDays === -1) return { primary: m.common_time_yesterday(), secondary, isToday: false }
   return {
-    primary: new Intl.DateTimeFormat(undefined, {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    }).format(target),
-    secondary: new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(target),
+    primary: getDtf("mdy", { month: "short", day: "numeric", year: "numeric" }).format(target),
+    secondary: getDtf("wdLong", { weekday: "long" }).format(target),
     isToday: false,
   }
 }

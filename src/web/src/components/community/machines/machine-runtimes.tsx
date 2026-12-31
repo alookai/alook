@@ -24,6 +24,9 @@ import {
 } from "#paraglide/messages/community_machines_runtimes_unavailable_fix_aria"
 import { community_machines_state_restarting } from "#paraglide/messages/community_machines_state_restarting"
 import { community_shell_daemon_update_action } from "#paraglide/messages/community_shell_daemon_update_action"
+import {
+  community_machines_runtime_accounts_count_aria,
+} from "#paraglide/messages/community_machines_runtime_accounts_count_aria"
 import { community_machines_runtime_app_managed } from "#paraglide/messages/community_machines_runtime_app_managed"
 import {
   community_machines_runtime_copy_update_command,
@@ -45,7 +48,11 @@ import {
   community_machines_runtime_technical_details,
 } from "#paraglide/messages/community_machines_runtime_technical_details"
 import { community_machines_runtime_up_to_date } from "#paraglide/messages/community_machines_runtime_up_to_date"
+import {
+  community_machines_runtime_update_available_aria,
+} from "#paraglide/messages/community_machines_runtime_update_available_aria"
 import { community_machines_this_computer } from "#paraglide/messages/community_machines_this_computer"
+import { community_messages_copy_failed } from "#paraglide/messages/community_messages_copy_failed"
 import { useState, type CSSProperties } from "react"
 import {
   hasNewerSemver,
@@ -136,16 +143,20 @@ export function HealthyRuntimePopoverChip({
       await copyTextToClipboard(manualCommand)
       setCopiedCmd(true)
     } catch {
-      toast.error("Copy failed")
+      toast.error(community_messages_copy_failed())
     }
   }
 
+  const runtimeNameWithVersion = currentLabel ? `${label} ${currentLabel}` : label
   const baseAriaLabel = hasUpdate && latestLabel
-    ? `${label}${currentLabel ? ` ${currentLabel}` : ""} — update available to ${latestLabel}`
-    : currentLabel
-      ? `${label} ${currentLabel}`
-      : label
-  const ariaLabel = hasMultipleAccounts ? `${baseAriaLabel} · ${accountCount} accounts` : baseAriaLabel
+    ? community_machines_runtime_update_available_aria({
+        name: runtimeNameWithVersion,
+        version: latestLabel,
+      })
+    : runtimeNameWithVersion
+  const ariaLabel = hasMultipleAccounts
+    ? community_machines_runtime_accounts_count_aria({ name: baseAriaLabel, count: accountCount })
+    : baseAriaLabel
 
   const handleTrigger = async () => {
     if (!machineId || !onTriggerUpdate || isPending) return
@@ -487,7 +498,7 @@ function UnhealthyRuntimePopoverChip({
       await copyTextToClipboard(fixPrompt)
       setCopied(true)
     } catch {
-      toast.error("Copy failed")
+      toast.error(community_messages_copy_failed())
     }
   }
 

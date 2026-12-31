@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useLayoutEffect } from "react"
 import { useAtom, useCreateAtom, useCreateStore } from "@tanstack/react-store"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -33,8 +34,8 @@ function formatClearError(error: unknown, label: string, suggestClosingTabs: boo
       : ""
   if (!rawMsg || /indexeddb|cachestorage/i.test(rawMsg)) {
     return suggestClosingTabs
-      ? `Couldn’t finish clearing ${label}. Close other Alook tabs or refresh the page and try again.`
-      : `Couldn’t finish clearing ${label}. Refresh the page and try again.`
+      ? m.community_settings_storage_clear_error_tabs({ label })
+      : m.community_settings_storage_clear_error_refresh({ label })
   }
   return rawMsg
 }
@@ -129,20 +130,20 @@ export function useStorageSettings() {
     clearTemporaryFiles: () => runClear({
       queryKey: CACHE_SIZE_QUERY_KEY,
       mutate: () => clearTemporaryMutation.mutateAsync(),
-      label: "temporary files",
+      label: m.community_settings_storage_item_temp_files(),
       suggestClosingTabs: true,
       closeConfirm: true,
     }),
     clearMediaCache: () => runClear({
       queryKey: MEDIA_CACHE_SIZE_QUERY_KEY,
       mutate: () => clearMediaMutation.mutateAsync(),
-      label: "saved images",
+      label: m.community_settings_storage_item_saved_images(),
       suggestClosingTabs: false,
     }),
     clearThemeAssets: () => runClear({
       queryKey: THEME_ASSETS_CACHE_SIZE_QUERY_KEY,
       mutate: () => clearThemeAssetsMutation.mutateAsync(),
-      label: "theme assets",
+      label: m.community_settings_storage_item_theme_assets(),
       suggestClosingTabs: false,
     }),
   }

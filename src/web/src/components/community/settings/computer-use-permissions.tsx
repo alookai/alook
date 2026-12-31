@@ -13,11 +13,17 @@ import { community_settings_computer_use_allow_accessibility } from "#paraglide/
 import { community_settings_computer_use_allow_screen_recording } from "#paraglide/messages/community_settings_computer_use_allow_screen_recording"
 import { community_settings_computer_use_checking } from "#paraglide/messages/community_settings_computer_use_checking"
 import { community_settings_computer_use_granted } from "#paraglide/messages/community_settings_computer_use_granted"
+import {
+  community_settings_computer_use_helper_app,
+} from "#paraglide/messages/community_settings_computer_use_helper_app"
 import { community_settings_computer_use_intro } from "#paraglide/messages/community_settings_computer_use_intro"
 import { community_settings_computer_use_open_settings } from "#paraglide/messages/community_settings_computer_use_open_settings"
 import { community_settings_computer_use_ready_desc } from "#paraglide/messages/community_settings_computer_use_ready_desc"
 import { community_settings_computer_use_ready_title } from "#paraglide/messages/community_settings_computer_use_ready_title"
 import { community_settings_computer_use_refresh } from "#paraglide/messages/community_settings_computer_use_refresh"
+import {
+  community_settings_computer_use_reset_desc,
+} from "#paraglide/messages/community_settings_computer_use_reset_desc"
 import { community_settings_computer_use_reset_label } from "#paraglide/messages/community_settings_computer_use_reset_label"
 import { community_settings_computer_use_reset_title } from "#paraglide/messages/community_settings_computer_use_reset_title"
 import { community_settings_computer_use_resetting } from "#paraglide/messages/community_settings_computer_use_resetting"
@@ -133,10 +139,10 @@ export function ComputerUsePermissions({
   const axGranted = status?.accessibility === "granted"
   const scGranted = status?.screenRecording === "granted"
   const allGranted = axGranted && scGranted
-  const targetAppName = status?.helperBundled === false ? "Alook" : "Alook Computer Use"
-  const resetDialogDescription =
-    `Clears saved Mac permissions for ${targetAppName} so you can turn them on fresh`
-    + " — useful if they stop working after an update."
+  const targetAppName = status?.helperBundled === false
+    ? "Alook"
+    : community_settings_computer_use_helper_app()
+  const resetDialogDescription = community_settings_computer_use_reset_desc({ app: targetAppName })
 
   const step1State: StepNumberState = axGranted ? "done" : "active"
   const step2State: StepNumberState = scGranted ? "done" : axGranted ? "active" : "pending"

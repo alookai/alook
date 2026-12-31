@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useCallback, useId, useState } from "react"
 import { isDesktop, isTauri } from "@alook/shared"
 import { common_action_back } from "#paraglide/messages/common_action_back"
@@ -118,11 +119,11 @@ import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { useCommunityPreviewNavigation } from "./community-preview-navigation"
 
-const CONNECT_STAGE_COPY: Record<DesktopOnboardingConnectStage, string | null> = {
+const CONNECT_STAGE_COPY: Record<DesktopOnboardingConnectStage, (() => string) | null> = {
   initial: null,
-  calm: "First-time setup can take a little while…",
-  patient: "Still getting things ready on this computer…",
-  "skip-ready": "Taking longer than usual. You can keep waiting or skip for now.",
+  calm: () => m.community_onboarding_desktop_stage_calm(),
+  patient: () => m.community_onboarding_desktop_stage_patient(),
+  "skip-ready": () => m.community_onboarding_desktop_stage_skip_ready(),
 }
 
 function DesktopOnboardingEmblem() {
@@ -219,7 +220,7 @@ export function DesktopOnboardingDialog({
     ? Math.min(1, Math.max(0, state.progress ?? 0.22))
     : 0
   const connectProgressPercent = Math.round(connectProgress * 100)
-  const connectReassurance = CONNECT_STAGE_COPY[connectStage]
+  const connectReassurance = CONNECT_STAGE_COPY[connectStage]?.() ?? null
   const isSkipReady = isConnecting && connectStage === "skip-ready"
   const dismissible = isNoAgents || state.kind === "error" || isSkipReady
   const isPicking = state.kind === "pick-agent"
@@ -234,10 +235,10 @@ export function DesktopOnboardingDialog({
         outcome: "ok",
       })
       setCopiedAgentId(agentId)
-      toast.success("Install command copied")
+      toast.success(m.community_onboarding_desktop_install_cmd_copied())
     } catch (error) {
       if (!(error instanceof DOMException && error.name === "AbortError")) {
-        toast.error("Copy failed")
+        toast.error(m.community_messages_copy_failed())
       }
     }
   }

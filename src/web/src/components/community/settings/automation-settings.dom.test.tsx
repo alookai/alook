@@ -387,4 +387,9 @@ describe("Automation settings", () => {
     render(<AutomationSettings userId="owner" />)
     expect(screen.getByText("Setup")).toBeInTheDocument()
   })
+  it("renders expired access code timestamps cleanly", () => {
+    state.data = { accessCodes: [{ ...fixture, expiresAt: "2020-01-01T00:00:00.000Z" }] }
+    render(<AutomationSettings userId="owner" />)
+    expect(screen.getByText(/Expired/i)).toBeInTheDocument()
+  })
 })

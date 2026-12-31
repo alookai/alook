@@ -9,14 +9,7 @@ import { useCommunityViewSource } from "@/hooks/community/use-community-view-sou
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import {
-  Check,
-  ChevronDown,
-  ChevronRight,
-  CircleHelp,
-  Copy,
-  RefreshCw,
-  Share,
-  TerminalIcon,
+  Check, ChevronDown, ChevronRight, CircleHelp, Copy, RefreshCw, Share, TerminalIcon,
 } from "@/components/icons/lucide"
 import { isDesktop, isTauri } from "@alook/shared"
 import { useDownloadEnvironment } from "@/hooks/use-download-environment"
@@ -71,21 +64,17 @@ const MachinePairMessageDiagram = createPreloadableLazy(
 // Only ever called once `pendingTokenId` is set, which happens from a
 // client-only effect — safe to touch `location` in the local branch.
 const SEMVER_VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
-
 function resolveDaemonTag(daemonVersion?: string | null): string {
   const trimmed = daemonVersion?.trim()
   return trimmed && SEMVER_VERSION_RE.test(trimmed) ? trimmed : "latest"
 }
-
 export type PairCommandEndpoints = {
   wsPort?: number
   selfHosted?: boolean
   ownerPubKey?: string | null
   ownerHandle?: string | null
 }
-
 const SAFE_OWNER_HANDLE_RE = /^[A-Za-z0-9._-]+#[0-9]{4,}$/
-
 export function buildPairCommand(
   machineKey: string,
   machineId?: string,
@@ -203,7 +192,7 @@ export function PairMachineSheet({
     generation.variables?.assert.signal === source.signal
     && generation.isError
     && !(generation.error instanceof DOMException && generation.error.name === "AbortError")
-      ? getErrorMessage(generation.error, "Couldn't generate a key.")
+      ? getErrorMessage(generation.error, m.community_machines_pair_key_error())
       : null
   const mutateGeneration = generation.mutateAsync
   const generate = useCallback(async (): Promise<string | null> => {
@@ -277,8 +266,10 @@ export function PairMachineSheet({
     machineId: mode.kind === "reconnect" ? mode.machineId : null,
     pendingTokenId,
     connectedHostname,
-    successMessage: isReconnect ? "Reconnecting machine…" : "This computer is connecting",
-    errorFallback: "Couldn't connect this computer automatically. Run the command below in a terminal instead.",
+    successMessage: isReconnect
+      ? m.community_machines_pair_reconnecting()
+      : m.community_machines_pair_computer_connecting(),
+    errorFallback: m.community_machines_pair_auto_failed_fallback(),
   })
   const pairCommandOptions: PairCommandEndpoints | undefined =
     pairMeta || ownerPubKey
@@ -296,8 +287,16 @@ export function PairMachineSheet({
     if (!command) return
     const assert = source.capture()
     assert()
-    try { await copyTextToClipboard(command); assert(); toast.success("Command copied") }
-    catch (error) { try { assert() } catch { return }; if (!(error instanceof DOMException && error.name === "AbortError")) toast.error("Copy failed") }
+    try {
+      await copyTextToClipboard(command)
+      assert()
+      toast.success(m.security_cmd_copied_aria())
+    } catch (error) {
+      try { assert() } catch { return }
+      if (!(error instanceof DOMException && error.name === "AbortError")) {
+        toast.error(m.community_messages_copy_failed())
+      }
+    }
   }
 
   const handleResetSshPairing = useCallback(() => {
@@ -339,10 +338,10 @@ export function PairMachineSheet({
       await copyTextToClipboard(agentPrompt)
       assert()
       setPromptCopied(true)
-      toast.success("Prompt copied")
+      toast.success(m.common_prompt_copied())
     } catch {
       try { assert() } catch { return }
-      toast.error("Copy failed")
+      toast.error(m.community_messages_copy_failed())
     }
   }
 
@@ -354,13 +353,13 @@ export function PairMachineSheet({
     if (outcome === "shared") {
       trackMobilePairingAction("pair_sheet", "desktop_link_share")
       setShareFeedback("shared")
-      toast.success("Desktop link shared")
+      toast.success(m.community_machines_desktop_link_shared())
     } else if (outcome === "copied") {
       trackMobilePairingAction("pair_sheet", "desktop_link_copy")
       setShareFeedback("copied")
-      toast.success("Desktop link copied")
+      toast.success(m.community_machines_desktop_link_copied())
     } else if (outcome === "failed") {
-      toast.error("Couldn't copy link")
+      toast.error(m.community_messages_markdown_copy_link_error())
     }
   }
 
@@ -469,8 +468,8 @@ export function PairMachineSheet({
                 {m.community_machines_pair_agent_step_title()}
               </h3>
               <MachinePairHelpPopover
-                triggerLabel="Is this safe?"
-                popoverTitle="Is this safe? What will it do?"
+                triggerLabel={m.community_machines_pair_is_safe_trigger()}
+                popoverTitle={m.community_machines_pair_is_safe_title()}
               />
             </header>
             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-2">
@@ -677,7 +676,7 @@ function GenerationErrorBanner({
 }
 
 function MachinePairHelpPopover({
-  triggerLabel = "Why do I need to run this command?",
+  triggerLabel = m.community_machines_pair_why_run_command(),
   popoverTitle,
 }: {
   triggerLabel?: string
@@ -775,8 +774,10 @@ function Step1({
               : m.community_machines_pair_run_in_terminal()}
         </Heading>
         <MachinePairHelpPopover
-          triggerLabel={concise ? "Why do I need to run this command?" : "Why run this?"}
-          popoverTitle="Why do I need to run this command?"
+          triggerLabel={
+            concise ? m.community_machines_pair_why_run_command() : m.community_machines_pair_why_run_short()
+          }
+          popoverTitle={m.community_machines_pair_why_run_command()}
         />
       </header>
       {showDesktopAutoConnect ? (

@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { isPresenceOnline, requiresExplicitModel, RuntimeModelDiscoveryResultSchema } from "@alook/shared"
@@ -46,7 +47,6 @@ import { useAcceptedMachinePairing, useUiHandlers } from "@/stores/community"
 export const DESKTOP_ONBOARDING_DIALOG_MARKER = "desktop-onboarding-dialog"
 const DESKTOP_DIALOG_MARKERS = [DESKTOP_ONBOARDING_DIALOG_MARKER] as const
 const EXPLICIT_MODEL_DISCOVERY_TIMEOUT_MS = 15_000
-const EXPLICIT_MODEL_DISCOVERY_ERROR = "Couldn't load a model for this agent. Try again."
 
 async function discoverExplicitDefaultModel(
   machineId: string,
@@ -195,7 +195,9 @@ export function useDesktopOnboarding({
   }, [acceptedPairing, activeSession, logoAutoPairedOnlineMachine, machinesQuery.machines, sessionActive])
 
   const connectedHostname = connectedMachine
-    ? connectedMachine.hostname || connectedMachine.displayName || "This computer"
+    ? connectedMachine.hostname
+      || connectedMachine.displayName
+      || m.community_onboarding_desktop_this_computer()
     : null
 
   if (sessionActive && connectedMachine) {
@@ -231,8 +233,8 @@ export function useDesktopOnboarding({
     origin,
     source,
     connectedHostname,
-    successMessage: "Connected",
-    errorFallback: "Couldn't finish setup.",
+    successMessage: m.community_bots_trigger_connected(),
+    errorFallback: m.community_onboarding_desktop_setup_error(),
   })
 
   const autoConnectSignalRef = useRef<AbortSignal | null>(null)
@@ -288,7 +290,7 @@ export function useDesktopOnboarding({
       if (currentSignal.aborted) return
       if (!launched) {
         setPairSession((current) => (current?.signal === currentSignal ? null : current))
-        setConnectSilentError("Couldn't finish setup.")
+        setConnectSilentError(m.community_onboarding_desktop_setup_error())
         return
       }
       setPairSession((current) =>
@@ -299,7 +301,7 @@ export function useDesktopOnboarding({
     } catch (err) {
       if (currentSignal.aborted) return
       setPairSession((current) => (current?.signal === currentSignal ? null : current))
-      setConnectSilentError(getErrorMessage(err, "Couldn't finish setup."))
+      setConnectSilentError(getErrorMessage(err, m.community_onboarding_desktop_setup_error()))
     } finally {
       connectInFlightRef.current = false
     }
@@ -530,7 +532,7 @@ export function useDesktopOnboarding({
               errorCode: "model_discovery_failed",
               durationMs: Math.max(0, Date.now() - startedAtMs),
             })
-            setLaunchAgentError(EXPLICIT_MODEL_DISCOVERY_ERROR)
+            setLaunchAgentError(m.community_onboarding_desktop_model_load_error())
             return
           }
           failedDiscoveryKeysRef.current.delete(checkpointKey)
@@ -601,9 +603,9 @@ export function useDesktopOnboarding({
           errorCode,
           durationMs: elapsedMs,
         })
-        const message = getErrorMessage(cause, "Couldn't start this agent. Try again.")
+        const message = getErrorMessage(cause, m.community_onboarding_desktop_start_agent_retry())
         setLaunchAgentError(message)
-        toastApiError(cause, "Couldn't start this agent")
+        toastApiError(cause, m.community_onboarding_desktop_start_agent_error())
       } finally {
         pickInFlightRef.current = false
         setStartingAgentId(null)
@@ -659,13 +661,13 @@ export function useDesktopOnboarding({
     }
     const retrying = connecting || fetchingRuntime || retryingRuntime
     const errorMessage = !source.online
-      ? "You're offline. Check your connection and try again."
+      ? m.community_onboarding_desktop_err_offline()
       : hadConnectedMachine && !connecting
-        ? "Lost connection to this computer. Try again."
+        ? m.community_onboarding_desktop_err_connection_lost()
         : !checkingRuntime && runtimeCapability && !runtimeCapability.available
-          ? (runtimeCapability.reason ?? "Automatic setup isn't available on this computer. Try again.")
+          ? (runtimeCapability.reason ?? m.community_onboarding_desktop_err_auto_unavailable())
           : launchError
-            ?? (connectTimedOut ? "Setup took too long. Try again." : connectSilentError)
+            ?? (connectTimedOut ? m.community_onboarding_desktop_err_timeout() : connectSilentError)
     if (errorMessage) {
       return { kind: "error", message: errorMessage, retrying }
     }

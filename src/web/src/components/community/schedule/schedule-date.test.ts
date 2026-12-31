@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   findOutsideRangeScheduleJump,
   formatAgendaDayLabel,
+  formatLocalTimeZoneFull,
+  formatLocalTimeZoneShort,
   formatMobileDayHeading,
   formatOccurrenceTime,
   formatScheduleJumpTime,
@@ -51,6 +55,9 @@ function makeOccurrence(
 }
 
 describe("schedule-date", () => {
+  afterEach(() => {
+    setLocale("en", { reload: false })
+  })
   it("computes rolling [anchor - 2, anchor + 4] week days and [-2d, +30d] agenda range across month boundaries", () => {
     const wed = new Date(2026, 10, 25)
     expect(localDayKey(startOfWeek(wed, 1))).toBe("2026-11-23")
@@ -318,5 +325,33 @@ describe("schedule-date", () => {
     expect(byId.get("long")?.heightPx).toBe(90)
     expect(byId.get("inc")?.columnCount).toBe(1)
     expect(byId.get("short")?.columnCount).toBe(1)
+  })
+
+  it("localizes same-month and cross-year week ranges and timezone fallbacks", () => {
+    const sameMonthDays = [new Date(2026, 10, 2), new Date(2026, 10, 8)]
+    const crossYearDays = [new Date(2026, 11, 29), new Date(2027, 0, 4)]
+
+    expect(formatWeekRangeLabel(sameMonthDays)).toContain("2026")
+    expect(formatWeekRangeLabel(crossYearDays)).toContain("2027")
+
+    setLocale("zh-CN", { reload: false })
+    expect(formatWeekRangeLabel(sameMonthDays)).toContain("2026")
+    expect(formatWeekRangeLabel(crossYearDays)).toContain("2027")
+
+    const origDtf = Intl.DateTimeFormat
+    vi.spyOn(Intl, "DateTimeFormat").mockImplementation((() => ({
+      formatToParts: () => [],
+      resolvedOptions: () => ({ timeZone: "" }),
+    })) as unknown as typeof Intl.DateTimeFormat)
+    try {
+      expect(formatLocalTimeZoneShort(new Date(2026, 10, 2))).toBe(
+        m.community_onboarding_machine_local_title(),
+      )
+      expect(formatLocalTimeZoneFull()).toBe(m.community_onboarding_machine_local_title())
+    } finally {
+      vi.restoreAllMocks()
+      expect(Intl.DateTimeFormat).toBe(origDtf)
+      setLocale("en", { reload: false })
+    }
   })
 })

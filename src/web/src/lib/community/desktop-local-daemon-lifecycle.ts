@@ -1,3 +1,4 @@
+import * as msg from "#paraglide/messages"
 import type { BootIpcFailureReason } from "@alook/shared/client-errors"
 import type { QueryClient } from "@tanstack/react-query"
 import { webSdk } from "@/lib/alook-sdk"
@@ -24,8 +25,8 @@ import {
   type LocalBridgeUnavailableReason,
 } from "./notifications/desktop-local-bridge"
 
-const OFFLINE_BOOT_ERROR_MESSAGE = "You’re offline. Reconnect and try again."
-const GENERIC_BOOT_ERROR_MESSAGE = "Check your connection and try again."
+const getOfflineBootErrorMessage = () => msg.community_onboarding_desktop_boot_offline()
+const getGenericBootErrorMessage = () => msg.errors_view_recovery_check_connection()
 
 export const DESKTOP_BOOT_STALL_STAGES = [
   "boot_listen",
@@ -208,13 +209,13 @@ function isNonBlockingLocalBootStage(stage: LocalBootStage): boolean {
 }
 
 export function makeOfflineBootErrorStage(): LocalBootStage {
-  return { kind: "error", message: OFFLINE_BOOT_ERROR_MESSAGE, offline: true }
+  return { kind: "error", message: getOfflineBootErrorMessage(), offline: true }
 }
 
 export function makeGenericBootErrorStage(reason?: string): LocalBootStage {
   return {
     kind: "error",
-    message: GENERIC_BOOT_ERROR_MESSAGE,
+    message: getGenericBootErrorMessage(),
     offline: false,
     ...(reason ? { reason } : {}),
   }
@@ -246,11 +247,11 @@ export function buildDesktopRuntimeBootState({
   }
   if (nativeSnapshot.phase === "downloading" || nativeSnapshot.phase === "verifying" || nativeSnapshot.phase === "checking" || nativeSnapshot.phase === "error") {
     const offline = isBrowserOffline()
-    const errorMessage = offline ? OFFLINE_BOOT_ERROR_MESSAGE : nativeSnapshot.errorMessage
+    const errorMessage = offline ? getOfflineBootErrorMessage() : nativeSnapshot.errorMessage
     return {
       ...base, blocking: true, phase: nativeSnapshot.phase, offline, errorMessage, checkingRevealed,
       connectionOutcome: nativeSnapshot.phase === "error"
-        ? { kind: "error", message: errorMessage ?? GENERIC_BOOT_ERROR_MESSAGE, offline }
+        ? { kind: "error", message: errorMessage ?? getGenericBootErrorMessage(), offline }
         : { kind: "pending", step: "checking" },
     }
   }
@@ -268,7 +269,7 @@ export function buildDesktopRuntimeBootState({
   return {
     ...base, blocking: true, phase: "error", connectionOutcome: localStage, checkingRevealed,
     offline: isError ? localStage.offline : false,
-    errorMessage: isError ? localStage.message : GENERIC_BOOT_ERROR_MESSAGE,
+    errorMessage: isError ? localStage.message : getGenericBootErrorMessage(),
   }
 }
 

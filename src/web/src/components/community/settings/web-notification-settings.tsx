@@ -10,13 +10,13 @@ import { tid } from "@/lib/community/testids"
 
 function descriptionForSnapshot(snapshot: WebNotificationSettingsSnapshot): string {
   if (snapshot.support === "ios_install_required") {
-    return "Add to Home Screen to enable."
+    return m.community_settings_web_notif_ios_install()
   }
   if (snapshot.support === "unsupported" || snapshot.support === "native") {
-    return "Not supported in this browser."
+    return m.community_settings_web_notif_unsupported()
   }
   if (snapshot.permission === "denied") {
-    return "Blocked in browser settings."
+    return m.community_settings_web_notif_blocked()
   }
   return m.community_settings_notifications_browser_desc()
 }

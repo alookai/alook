@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { QueryClient } from "@tanstack/react-query"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -13,6 +15,7 @@ import {
   DAEMON_UPDATE_TIMEOUT_MS,
   beginMachineUpdates,
   clearMachineUpdates,
+  formatMachineUpdateRequestError,
   getMachineUpdateSnapshot,
   handleMachineUpdateStatus,
   reconcileMachineUpdates,
@@ -21,6 +24,7 @@ import {
 
 describe("machine-update-status-events Web telemetry", () => {
   afterEach(() => {
+    setLocale("en", { reload: false })
     mocks.reportClientError.mockReset()
     vi.unstubAllGlobals()
   })
@@ -219,6 +223,48 @@ describe("machine-update-status-events Web telemetry", () => {
       { queryClient: qc, accountId: "u_alice" } as never,
     )
     expect(getMachineUpdateSnapshot(qc).get("cm_future_code")?.reason).toContain("Update didn’t finish")
+    clearMachineUpdates(qc)
+  })
+
+  it("localizes every daemon update status code and request error helper across locales", () => {
+    const qc = new QueryClient()
+    const codes = [
+      "permission_denied",
+      "not_newer",
+      "npm_not_found",
+      "network_error",
+      "helper_timeout",
+      "ownership_mismatch",
+      "node_unsupported",
+      "rollback_ready",
+      "replacement_failed",
+      "minisign_failed",
+      "sha256_mismatch",
+      "size_mismatch",
+      "downgrade_rejected",
+      "slot_health_failed",
+      "slot_lock_timeout",
+      "helper_started",
+      "update_failed",
+    ] as const
+    for (const locale of ["en", "zh-CN"] as const) {
+      setLocale(locale, { reload: false })
+      for (const code of codes) {
+        const machineId = `cm_${locale}_${code}`
+        beginMachineUpdates(qc, [{ id: machineId, daemonVersion: "0.1.114" }])
+        handleMachineUpdateStatus(
+          { type: "community:machine.update_status", machineId, phase: "failed", code },
+          { queryClient: qc, accountId: "u_alice" } as never,
+        )
+        expect(getMachineUpdateSnapshot(qc).get(machineId)?.reason?.length).toBeGreaterThan(0)
+      }
+      expect(formatMachineUpdateRequestError({ name: "TimeoutError" })).toBe(
+        m.community_machines_update_err_request_timeout(),
+      )
+      expect(formatMachineUpdateRequestError(null)).toBe(
+        m.community_machines_update_err_not_started(),
+      )
+    }
     clearMachineUpdates(qc)
   })
 })

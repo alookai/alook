@@ -9,8 +9,8 @@ import { CurrentUserProvider } from "@/contexts/community/current-user"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { clearAccountLocalStorage } from "@/lib/community/account-local-storage"
 import {
-  MANUAL_BUTLER_BIO,
-  MANUAL_BUTLER_WAKE_PROMPT,
+  getManualButlerBio,
+  getManualButlerWakePrompt,
   clearDesktopOnboardingSetupReplies,
   isDesktopOnboardingCompleted,
   markDesktopOnboardingCompleted,
@@ -381,7 +381,7 @@ describe("DesktopOnboardingPrompt", () => {
 
     await waitFor(() => {
       expect(mocks.createBotMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
-        description: MANUAL_BUTLER_BIO,
+        description: getManualButlerBio(),
         machineId: "machine-local",
         runtime: "claude",
         image: expect.stringMatching(/^avatar:beam:/),
@@ -395,7 +395,7 @@ describe("DesktopOnboardingPrompt", () => {
         "/api/community/channels/dm_butler_1/messages",
         expect.objectContaining({
           method: "POST",
-          body: JSON.stringify({ content: MANUAL_BUTLER_WAKE_PROMPT, nonce: "onboard-butler-wake:bot_butler_1" }),
+          body: JSON.stringify({ content: getManualButlerWakePrompt(), nonce: "onboard-butler-wake:bot_butler_1" }),
         }),
       )
     })
@@ -487,6 +487,11 @@ describe("DesktopOnboardingPrompt", () => {
       await waitFor(() => {
         expect(writeText).toHaveBeenCalledWith("curl -fsSL https://claude.ai/install.sh | bash")
         expect(screen.getByText("Copied to clipboard")).toBeVisible()
+      })
+      writeText.mockRejectedValueOnce(new Error("clipboard denied"))
+      fireEvent.click(copyBtn)
+      await waitFor(() => {
+        expect(writeText).toHaveBeenCalledTimes(2)
       })
       expectLifecycleEvent(trackSpy, { surface: "no_agents_copy", target: "claude", outcome: "ok" })
 
@@ -732,7 +737,7 @@ describe("DesktopOnboardingPrompt", () => {
       "/api/community/channels/dm_open_2/messages",
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ content: MANUAL_BUTLER_WAKE_PROMPT, nonce: "onboard-butler-wake:bot_open_2" }),
+        body: JSON.stringify({ content: getManualButlerWakePrompt(), nonce: "onboard-butler-wake:bot_open_2" }),
       }),
     )
     expect(isDesktopOnboardingCompleted("acct-desktop")).toBe(true)

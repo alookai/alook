@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useCallback, useMemo, useState } from "react"
 import { useCommunityModuleLocation } from "@/contexts/community/module-route"
 import { useBots } from "@/hooks/community/use-bots"
@@ -25,9 +26,6 @@ import type {
   ScheduleSourceMessageView,
 } from "./schedule-types"
 import { ScheduleWorkspace } from "./schedule-workspace"
-
-const ASK_BOT_SCHEDULE_PROMPT =
-  "Help me set up a recurring or one-time schedule for yourself. First ask me what task I want scheduled, when it should run, and which conversation to post in."
 
 export default function MeSchedulePage() {
   const handlers = useUiHandlers()
@@ -141,9 +139,9 @@ export default function MeSchedulePage() {
     (botId: string, prompt?: string) => {
       void startBotChat({
         botId,
-        content: prompt ?? ASK_BOT_SCHEDULE_PROMPT,
+        content: prompt ?? m.community_schedule_ask_bot_prompt(),
         mode: "draft",
-        errorMessage: "Couldn’t open the schedule chat. Try again.",
+        errorMessage: m.community_schedule_open_chat_error(),
       })
     },
     [startBotChat],
@@ -155,7 +153,7 @@ export default function MeSchedulePage() {
   }, [handlers, router])
 
   const loadError = scheduleQuery.isError && !scheduleQuery.data
-    ? "Couldn’t load your schedule — check your connection and retry."
+    ? m.community_schedule_load_error()
     : null
 
   return (

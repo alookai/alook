@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
+import { afterEach, describe, expect, it } from "vitest"
 import type { BillingOffer } from "@alook/shared"
 import { canUpgradePlan, formatOfferCompactPrice, resolveUpgradeTiers } from "./plan-upgrade"
 
@@ -29,12 +31,35 @@ const HOUSE_OFFER: BillingOffer = {
 const HOUSE_YEARLY: BillingOffer = { ...HOUSE_OFFER, priceId: "price_house_yr", unitAmount: 40000, interval: "year" }
 
 describe("plan-upgrade", () => {
+  afterEach(() => {
+    setLocale("en", { reload: false })
+  })
+
   it("formats compact prices across whole, fractional, annual, and multi-interval offers", () => {
     expect(formatOfferCompactPrice(STUDIO_OFFER)).toBe("$20/mo")
     expect(formatOfferCompactPrice(HOUSE_OFFER)).toBe("$40/mo")
     expect(formatOfferCompactPrice({ ...STUDIO_OFFER, unitAmount: 1999 })).toBe("$19.99/mo")
     expect(formatOfferCompactPrice({ ...STUDIO_OFFER, unitAmount: 19900, interval: "year" })).toBe("$199/yr")
     expect(formatOfferCompactPrice({ ...STUDIO_OFFER, intervalCount: 3 })).toBe("$20/3 months")
+    expect(formatOfferCompactPrice({ ...STUDIO_YEARLY, intervalCount: 2 })).toBe("$200/2 years")
+    expect(formatOfferCompactPrice({ ...STUDIO_OFFER, interval: "week" as never, intervalCount: 1 })).toBe("$20/week")
+    expect(
+      formatOfferCompactPrice({ ...STUDIO_OFFER, interval: "week" as never, intervalCount: 2 }),
+    ).toBe("$20/2 weeks")
+
+    setLocale("zh-CN", { reload: false })
+    expect(formatOfferCompactPrice(STUDIO_OFFER)).toBe(
+      m.community_billing_compact_month({ amount: "US$20" }),
+    )
+    expect(formatOfferCompactPrice(STUDIO_YEARLY)).toBe(
+      m.community_billing_compact_year({ amount: "US$200" }),
+    )
+    expect(formatOfferCompactPrice({ ...STUDIO_YEARLY, intervalCount: 2 })).toBe(
+      m.community_billing_compact_interval({
+        amount: "US$200",
+        period: m.community_billing_period_year_other({ count: 2 }),
+      }),
+    )
   })
 
   it("falls back to static Studio and House tiers before live offers load", () => {

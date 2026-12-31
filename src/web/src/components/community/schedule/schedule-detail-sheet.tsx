@@ -7,6 +7,9 @@ import {
 import { community_schedule_ask_bot_pick_chat } from "#paraglide/messages/community_schedule_ask_bot_pick_chat"
 import { community_schedule_ask_bot_update } from "#paraglide/messages/community_schedule_ask_bot_update"
 import { community_schedule_default_title } from "#paraglide/messages/community_schedule_default_title"
+import {
+  community_schedule_detail_degraded_prompt,
+} from "#paraglide/messages/community_schedule_detail_degraded_prompt"
 import { community_schedule_detail_empty_message } from "#paraglide/messages/community_schedule_detail_empty_message"
 import { community_schedule_detail_load_error } from "#paraglide/messages/community_schedule_detail_load_error"
 import {
@@ -19,6 +22,9 @@ import {
 } from "#paraglide/messages/community_schedule_detail_replies_here_hint"
 import { community_schedule_detail_result_label } from "#paraglide/messages/community_schedule_detail_result_label"
 import { community_schedule_detail_scheduled_by } from "#paraglide/messages/community_schedule_detail_scheduled_by"
+import {
+  community_schedule_detail_update_prompt,
+} from "#paraglide/messages/community_schedule_detail_update_prompt"
 import {
   community_schedule_detail_where_it_replies,
 } from "#paraglide/messages/community_schedule_detail_where_it_replies"
@@ -33,6 +39,7 @@ import { community_messages_original_deleted } from "#paraglide/messages/communi
 import { community_schedule_source_lost_badge } from "#paraglide/messages/community_schedule_source_lost_badge"
 import { community_schedule_source_lost_body } from "#paraglide/messages/community_schedule_source_lost_body"
 import { community_schedule_source_private_body } from "#paraglide/messages/community_schedule_source_private_body"
+import { getLocale } from "#paraglide/runtime"
 import { useState } from "react"
 import { assertNever } from "@alook/shared"
 import { Check, TriangleAlertIcon } from "@/components/icons/lucide"
@@ -70,10 +77,23 @@ import type {
 } from "./schedule-types"
 import styles from "./schedule.module.css"
 
+const detailDtfCache = new Map<string, Intl.DateTimeFormat>()
+
+function getDetailDtf(kind: "full" | "date", options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const locale = getLocale()
+  const key = `${locale}:${kind}`
+  let fmt = detailDtfCache.get(key)
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale, options)
+    detailDtfCache.set(key, fmt)
+  }
+  return fmt
+}
+
 function formatFullDateTime(iso: string): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return iso
-  return new Intl.DateTimeFormat(undefined, {
+  return getDetailDtf("full", {
     weekday: "short",
     month: "short",
     day: "numeric",
@@ -87,7 +107,7 @@ function formatFullDateTime(iso: string): string {
 function formatDateOnly(iso: string): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return iso
-  return new Intl.DateTimeFormat(undefined, {
+  return getDetailDtf("date", {
     weekday: "short",
     month: "short",
     day: "numeric",
@@ -362,10 +382,8 @@ export function ScheduleDetailSheet({
           aria-busy={askingBot}
           onClick={() => {
             const prompt = sourceDegraded
-              ? `The linked chat for your scheduled task "${event.title}" can no longer receive replies. `
-                + "Please update it to reply in an active conversation, or cancel it if no longer needed."
-              : `Help me update or cancel your scheduled task "${event.title}". `
-                + "First ask me what I want to change (time, schedule, destination, or cancel)."
+              ? community_schedule_detail_degraded_prompt({ title: event.title })
+              : community_schedule_detail_update_prompt({ title: event.title })
             onAskBot?.(event.creator.id, prompt)
           }}
         >

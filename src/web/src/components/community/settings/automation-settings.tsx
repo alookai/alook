@@ -1,5 +1,7 @@
 "use client"
 
+import * as m from "#paraglide/messages"
+import { getLocale } from "#paraglide/runtime"
 import { common_action_copy } from "#paraglide/messages/common_action_copy"
 import { common_state_copied } from "#paraglide/messages/common_state_copied"
 import {
@@ -146,7 +148,11 @@ import { tagColorClassName } from "@/lib/community/channels/tag-color"
 import { AutomationSetupPrompt } from "./automation-setup-prompt"
 
 const expiryOptions = [
-  ["1h", "1 hour"], ["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"], ["forever", "Never expires"],
+  ["1h", () => m.community_social_invite_expiry_hour_one()],
+  ["24h", () => m.community_social_invite_expiry_hours({ count: 24 })],
+  ["7d", () => m.community_social_invite_expiry_days({ count: 7 })],
+  ["30d", () => m.community_social_invite_expiry_days({ count: 30 })],
+  ["forever", () => m.community_social_invite_never_expires()],
 ] as const
 const permissionOptions: ReadonlyArray<{
   permission: AutomationPermission
@@ -205,9 +211,12 @@ const control = "h-11 sm:h-8"
 const selectControl = "data-[size=default]:h-11 sm:data-[size=default]:h-8"
 
 function expiryLabel(code: AutomationAccessCode) {
-  if (!code.expiresAt) return "Never expires"
+  if (!code.expiresAt) return m.community_social_invite_never_expires()
   const time = new Date(code.expiresAt)
-  return `${time.getTime() <= Date.now() ? "Expired" : "Expires"} ${time.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`
+  const formatted = time.toLocaleString(getLocale(), { dateStyle: "medium", timeStyle: "short" })
+  return time.getTime() <= Date.now()
+    ? m.community_settings_automation_expired_at({ date: formatted })
+    : m.community_settings_automation_expires_at({ date: formatted })
 }
 
 type DraftPolicy = { enabled: boolean; limit: string; period: AutomationPermissionPolicy["period"] }
@@ -257,9 +266,16 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
         name, expiresIn: expiry === "keep" ? "24h" : expiry,
         permissions: policies.flatMap((policy, index) => policy.enabled ? [{ permission: permissionOptions[index].permission, limit: Number(policy.limit), period: policy.period }] : []),
       })
-      if (!parsed.success) { if (parsed.error.issues.some((issue) => issue.path.includes("limit"))) setAdvanced(true); setError(`Enter a name, select at least one permission, and use a whole-number limit from 1–${AUTOMATION_PERMISSION_LIMITS.hour} per hour or 1–${AUTOMATION_PERMISSION_LIMITS.day.toLocaleString("en-US")} per day.`); return }
+      if (!parsed.success) {
+        if (parsed.error.issues.some((issue) => issue.path.includes("limit"))) setAdvanced(true)
+        setError(m.community_settings_automation_validation_error({
+          maxPerHour: AUTOMATION_PERMISSION_LIMITS.hour.toLocaleString(getLocale()),
+          maxPerDay: AUTOMATION_PERMISSION_LIMITS.day.toLocaleString(getLocale()),
+        }))
+        return
+      }
       try { await onSave(parsed.data, expiry !== "keep") } catch (cause) {
-        if (!isAbortError(cause)) setError(getErrorMessage(cause, "Couldn't save this access code. Try again."))
+        if (!isAbortError(cause)) setError(getErrorMessage(cause, m.community_settings_automation_save_error()))
       }
     }}>
       <h2 className="text-base font-medium">
@@ -298,7 +314,7 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
               <SelectValue>
                 {expiry === "keep"
                   ? community_settings_automation_expiry_keep()
-                  : expiryOptions.find(([value]) => value === expiry)?.[1]}
+                  : expiryOptions.find(([value]) => value === expiry)?.[1]()}
               </SelectValue>
             </SelectTrigger>
             <SelectContent>
@@ -307,8 +323,8 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
                   {community_settings_automation_expiry_keep()}
                 </SelectItem>
               ) : null}
-              {expiryOptions.map(([value, label]) => (
-                <SelectItem key={value} value={value} className="min-h-11 sm:min-h-8">{label}</SelectItem>
+              {expiryOptions.map(([value, getLabel]) => (
+                <SelectItem key={value} value={value} className="min-h-11 sm:min-h-8">{getLabel()}</SelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -336,7 +352,7 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
           const policy = policies[index]
           const blockedByOnboarding = isOnboarding && isSdkPermission(permission)
           const detail = blockedByOnboarding
-            ? "This setup code can't grant full app access — create a new access code instead."
+            ? m.community_settings_automation_onboarding_blocked()
             : getDescription?.()
           const descId = detail ? `automation-perm-desc-${permission}` : undefined
           return <div key={permission} className="space-y-0.5">
@@ -633,14 +649,20 @@ export function AutomationSettings({ userId }: { userId: string }) {
                 )
                 .map(({ permission, getLabel }) => {
                   const label = getLabel()
+                  const groupTitle = group === "Read"
+                    ? community_settings_automation_group_read()
+                    : community_settings_automation_group_write()
+                  const badgeAria = group === "Read"
+                    ? m.community_settings_automation_perm_badge_read_aria({ label })
+                    : m.community_settings_automation_perm_badge_write_aria({ label })
                   return (
                     <Badge
                       key={permission}
                       variant="secondary"
                       className={group === "Write" ? "automation-write-color" : tagColorClassName}
                       style={permissionColors[group]}
-                      aria-label={`${group}: ${label}`}
-                      title={group}
+                      aria-label={badgeAria}
+                      title={groupTitle}
                     >
                       {label}
                     </Badge>
@@ -670,7 +692,7 @@ export function AutomationSettings({ userId }: { userId: string }) {
       try { await execute({ kind: "delete", id: deleting.id }); setDeleting(null) } catch (cause) {
         if (!isAbortError(cause)) {
           setDeleting(null)
-          setError(getErrorMessage(cause, "Couldn't delete this access code. Try again."))
+          setError(getErrorMessage(cause, m.community_settings_automation_delete_error()))
         }
       }
     }} />

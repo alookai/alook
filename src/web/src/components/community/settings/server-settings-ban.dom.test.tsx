@@ -172,4 +172,20 @@ describe("SettingsMembers Ban / Unban UI", () => {
     const botRow = await screen.findByTestId(tid.serverBanRow("u_spam_bot"))
     expect(botRow.textContent).toContain("Bot")
   })
+
+  it("shows localized member search matches count when filtering members", async () => {
+    const user = userEvent.setup()
+    renderCommunity(
+      <SettingsMembers
+        known
+        members={members}
+        currentUserId="u_owner"
+        myRole="owner"
+        onSearch={vi.fn()}
+      />,
+    )
+    const search = screen.getByPlaceholderText("Search members")
+    await user.type(search, "Bob")
+    expect(screen.getByText("2 matching members")).toBeInTheDocument()
+  })
 })

@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useCallback, useRef, useState, useSyncExternalStore } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
@@ -141,7 +142,7 @@ export function useDesktopMachinePair({
 
   const runtimeCapability = capability.data ?? (capability.error ? {
     available: false,
-    reason: desktopPairErrorMessage(capability.error, "Alook couldn't check automatic setup on this computer."),
+    reason: desktopPairErrorMessage(capability.error, m.community_machines_pair_check_auto_error()),
     nodeVersion: null,
   } : null)
   const checkingRuntime = enabled && capability.isPending
@@ -177,7 +178,9 @@ export function useDesktopMachinePair({
       }
       const result = await pairLocalDaemon(machineKey, machineId)
       assert()
-      if (!result.success) throw new DesktopDaemonPairError(result.message || "Couldn't connect this computer.")
+      if (!result.success) {
+        throw new DesktopDaemonPairError(result.message || m.community_machines_pair_connect_failed())
+      }
       return { key: machineKey }
     },
   })

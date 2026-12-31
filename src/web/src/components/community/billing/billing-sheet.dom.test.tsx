@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import React from "react"
 import { QueryClient } from "@tanstack/react-query"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
@@ -488,5 +490,36 @@ it("opens the /contact link via Tauri opener instead of raw target=_blank in nat
     expect(openUrl).toHaveBeenCalledExactlyOnceWith(link.href)
   } finally {
     delete (window as Window & { __TAURI__?: unknown }).__TAURI__
+  }
+})
+
+it("localizes multi-month, annual, multi-year, and fallback offer billing periods", () => {
+  try {
+    for (const locale of ["en", "zh-CN"] as const) {
+      setLocale(locale, { reload: false })
+      const baseOffer = free.offers[0]!
+      const ui = view(
+        state({
+          data: {
+            ...free,
+            offers: [
+              { ...baseOffer, priceId: "p_3m", interval: "month", intervalCount: 3 },
+              { ...baseOffer, priceId: "p_1y", interval: "year", intervalCount: 1 },
+              { ...baseOffer, priceId: "p_2y", interval: "year", intervalCount: 2 },
+              { ...baseOffer, priceId: "p_1w", interval: "week" as never, intervalCount: 1 },
+              { ...baseOffer, priceId: "p_2w", interval: "week" as never, intervalCount: 2 },
+            ],
+          },
+        }),
+      )
+      expect(ui.container.textContent).toContain(m.community_billing_period_month_other({ count: 3 }))
+      expect(ui.container.textContent).toContain(m.community_billing_period_year_one())
+      expect(ui.container.textContent).toContain(m.community_billing_period_year_other({ count: 2 }))
+      expect(ui.container.textContent).toContain("week")
+      expect(ui.container.textContent).toContain("2 weeks")
+      ui.unmount()
+    }
+  } finally {
+    setLocale("en", { reload: false })
   }
 })

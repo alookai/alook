@@ -1,52 +1,5 @@
 "use client"
 import * as msg from "#paraglide/messages"
-import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
-import { common_action_copy } from "#paraglide/messages/common_action_copy"
-import { common_action_retry } from "#paraglide/messages/common_action_retry"
-import { common_notifications_aria } from "#paraglide/messages/common_notifications_aria"
-import { community_bots_privacy_bot_label } from "#paraglide/messages/community_bots_privacy_bot_label"
-import { community_bots_tasks_active } from "#paraglide/messages/community_bots_tasks_active"
-import { community_channels_bot_privacy } from "#paraglide/messages/community_channels_bot_privacy"
-import { community_channels_invites } from "#paraglide/messages/community_channels_invites"
-import { community_channels_overview } from "#paraglide/messages/community_channels_overview"
-import { community_channels_trust } from "#paraglide/messages/community_channels_trust"
-import { community_members_loading_more_aria } from "#paraglide/messages/community_members_loading_more_aria"
-import { community_members_search_placeholder } from "#paraglide/messages/community_members_search_placeholder"
-import { community_settings_members_tabs } from "#paraglide/messages/community_settings_members_tabs"
-import { community_settings_nav_group_admin } from "#paraglide/messages/community_settings_nav_group_admin"
-import { community_settings_nav_group_personal } from "#paraglide/messages/community_settings_nav_group_personal"
-import { community_settings_overview_tabs } from "#paraglide/messages/community_settings_overview_tabs"
-import { community_settings_save_changes } from "#paraglide/messages/community_settings_save_changes"
-import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
-import { community_settings_server_ban_confirm_desc } from "#paraglide/messages/community_settings_server_ban_confirm_desc"
-import { community_settings_server_ban_reason_label } from "#paraglide/messages/community_settings_server_ban_reason_label"
-import { community_settings_server_ban_reason_placeholder } from "#paraglide/messages/community_settings_server_ban_reason_placeholder"
-import { community_settings_server_banned_by } from "#paraglide/messages/community_settings_server_banned_by"
-import { community_settings_server_bans_empty_desc } from "#paraglide/messages/community_settings_server_bans_empty_desc"
-import { community_settings_server_bans_empty_label } from "#paraglide/messages/community_settings_server_bans_empty_label"
-import { community_settings_server_bans_load_error } from "#paraglide/messages/community_settings_server_bans_load_error"
-import { community_settings_server_change_icon } from "#paraglide/messages/community_settings_server_change_icon"
-import { community_settings_server_danger_zone } from "#paraglide/messages/community_settings_server_danger_zone"
-import { community_settings_server_delete_label } from "#paraglide/messages/community_settings_server_delete_label"
-import { community_settings_server_delete_warning } from "#paraglide/messages/community_settings_server_delete_warning"
-import { community_settings_server_desc_placeholder } from "#paraglide/messages/community_settings_server_desc_placeholder"
-import { community_settings_server_invite_disable_desc } from "#paraglide/messages/community_settings_server_invite_disable_desc"
-import { community_settings_server_invite_disable_title } from "#paraglide/messages/community_settings_server_invite_disable_title"
-import { community_settings_server_invites_empty_desc } from "#paraglide/messages/community_settings_server_invites_empty_desc"
-import { community_settings_server_invites_empty_label } from "#paraglide/messages/community_settings_server_invites_empty_label"
-import { community_settings_server_invites_load_error } from "#paraglide/messages/community_settings_server_invites_load_error"
-import { community_settings_server_kick_confirm_desc } from "#paraglide/messages/community_settings_server_kick_confirm_desc"
-import { community_settings_server_name_aria } from "#paraglide/messages/community_settings_server_name_aria"
-import { community_settings_server_tab_banned } from "#paraglide/messages/community_settings_server_tab_banned"
-import { community_settings_server_tab_general } from "#paraglide/messages/community_settings_server_tab_general"
-import { community_settings_server_unban_confirm_desc } from "#paraglide/messages/community_settings_server_unban_confirm_desc"
-import { community_settings_server_unban_label } from "#paraglide/messages/community_settings_server_unban_label"
-import { community_settings_tab_appearance } from "#paraglide/messages/community_settings_tab_appearance"
-import { community_settings_theme_label } from "#paraglide/messages/community_settings_theme_label"
-import { community_shell_quick_switcher_filter_channels } from "#paraglide/messages/community_shell_quick_switcher_filter_channels"
-import { download_state_loading } from "#paraglide/messages/download_state_loading"
-import { home_demo_field_description } from "#paraglide/messages/home_demo_field_description"
-import { home_demo_members_title } from "#paraglide/messages/home_demo_members_title"
 import { observeVisibilitySentinel } from "@/lib/observe-visibility-sentinel"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useEffect, useMemo, useRef } from "react"
@@ -153,24 +106,24 @@ export function ServerSettings({
       ? [
           {
             value: "overview" as const,
-            label: community_channels_overview(),
+            label: msg.community_channels_overview(),
             icon: Settings,
-            groupLabel: community_settings_nav_group_admin(),
+            groupLabel: msg.community_settings_nav_group_admin(),
           },
-          { value: "trust" as const, label: community_channels_trust(), icon: Shield },
-          { value: "members" as const, label: home_demo_members_title(), icon: Users },
-          { value: "channels" as const, label: community_shell_quick_switcher_filter_channels(), icon: Hash },
-          { value: "invites" as const, label: community_channels_invites(), icon: Link2 },
+          { value: "trust" as const, label: msg.community_channels_trust(), icon: Shield },
+          { value: "members" as const, label: msg.home_demo_members_title(), icon: Users },
+          { value: "channels" as const, label: msg.community_shell_quick_switcher_filter_channels(), icon: Hash },
+          { value: "invites" as const, label: msg.community_channels_invites(), icon: Link2 },
         ]
       : []),
     {
       value: "notifications",
-      label: common_notifications_aria(),
+      label: msg.common_notifications_aria(),
       icon: Bell,
-      groupLabel: community_settings_nav_group_personal(),
+      groupLabel: msg.community_settings_nav_group_personal(),
     },
-    { value: "bot-privacy", label: community_channels_bot_privacy(), icon: Bot },
-    { value: "appearance", label: community_settings_tab_appearance(), icon: Eye },
+    { value: "bot-privacy", label: msg.community_channels_bot_privacy(), icon: Bot },
+    { value: "appearance", label: msg.community_settings_tab_appearance(), icon: Eye },
   ]
   const visibleTitle = nav.find((tab) => tab.value === visibleSection)?.label ?? visibleSection
   return (
@@ -180,8 +133,8 @@ export function ServerSettings({
           open={confirmDelete}
           onOpenChange={setConfirmDelete}
           title={msg.community_bots_webhook_delete_quoted_title({ name: serverName })}
-          description={community_settings_server_delete_warning()}
-          confirmLabel={community_settings_server_delete_label()}
+          description={msg.community_settings_server_delete_warning()}
+          confirmLabel={msg.community_settings_server_delete_label()}
           confirmVariant="destructive"
           onConfirm={() => { setConfirmDelete(false); onDeleteServer?.() }}
         />
@@ -267,7 +220,7 @@ export function ServerSettings({
           <SettingsShellPanel value="invites" fill>{invitesFailed && invites.length === 0 ? (
             <ConversationResolutionErrorFrame
               as="div"
-              title={community_settings_server_invites_load_error()}
+              title={msg.community_settings_server_invites_load_error()}
               source="server_invites"
               error={invitesQuery.error}
               retrying={invitesFetching}
@@ -278,7 +231,9 @@ export function ServerSettings({
               <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
                 <span>{getErrorMessage(
                   invitesQuery.error,
-                  invitesKnown ? "Couldn't refresh invites." : "Couldn't load invites.",
+                  invitesKnown
+                    ? msg.community_settings_server_invites_refresh_error()
+                    : msg.community_settings_server_invites_load_error(),
                 )}</span>
                 <Button
                   variant="ghost"
@@ -286,7 +241,7 @@ export function ServerSettings({
                   loading={invitesFetching}
                   loadingText={msg.common_state_retrying()}
                   onClick={() => { void retryInvites() }}
-                ><span>{common_action_retry()}</span></Button>
+                ><span>{msg.common_action_retry()}</span></Button>
               </div>
             )}
             <SettingsInvites invites={invites} loading={invitesLoading} onRevokeInvite={invitesQuery.observed && onRevokeInvite ? code => { if (invitesQuery.isCurrentRead()) onRevokeInvite(code) } : undefined} onCopyInvite={invitesQuery.observed && onCopyInvite ? code => { if (invitesQuery.isCurrentRead()) onCopyInvite(code) } : undefined} />
@@ -365,9 +320,9 @@ function SettingsOverview({
       if (!accepted) return
       try {
         assert()
-        toast.success("Server updated")
+        toast.success(msg.community_settings_server_updated_toast())
       } catch {}
-    }, (error) => toastApiError(error, "Failed to update server", assert))
+    }, (error) => toastApiError(error, msg.community_settings_server_update_error(), assert))
   }
   return (
     <div className="w-full space-y-6">
@@ -376,14 +331,14 @@ function SettingsOverview({
         onValueChange={(value) => setOverviewTab(value as "general" | "theme")}
         className="w-full gap-6"
       >
-        <TabsList scrollable aria-label={community_settings_overview_tabs()}>
+        <TabsList scrollable aria-label={msg.community_settings_overview_tabs()}>
           <TabsTrigger value="general" className="gap-1.5 text-xs sm:text-sm">
             <Settings className="size-3.5 shrink-0" />
-            <span>{community_settings_server_tab_general()}</span>
+            <span>{msg.community_settings_server_tab_general()}</span>
           </TabsTrigger>
           <TabsTrigger value="theme" className="gap-1.5 text-xs sm:text-sm">
             <Palette className="size-3.5 shrink-0" />
-            <span>{community_settings_theme_label()}</span>
+            <span>{msg.community_settings_theme_label()}</span>
           </TabsTrigger>
         </TabsList>
 
@@ -395,7 +350,7 @@ function SettingsOverview({
                 <ServerIcon id={serverId} name={name} initial={avatarInitial(name)} icon={serverIcon} size={96} className="rounded-2xl" />
               </span>
               <SettingsPhotoPickerButton
-                label={community_settings_server_change_icon()}
+                label={msg.community_settings_server_change_icon()}
                 onSelectFile={onUploadIcon}
               />
             </div>
@@ -404,8 +359,8 @@ function SettingsOverview({
               <Input variant="frameless"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder={community_settings_server_name_aria()}
-                aria-label={community_settings_server_name_aria()}
+                placeholder={msg.community_settings_server_name_aria()}
+                aria-label={msg.community_settings_server_name_aria()}
                 data-testid={tid.serverSettingsName}
                 className="min-h-11 w-full rounded-sm border-0 bg-transparent px-0 py-1 text-xl font-medium leading-tight tracking-tight shadow-none outline-none placeholder:font-normal placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-4 focus-visible:ring-offset-background sm:text-2xl"
               />
@@ -413,25 +368,25 @@ function SettingsOverview({
             </div>
             {/* Description — borderless auto-resizing textarea. */}
             <div className="space-y-2">
-              <div className="text-xs text-muted-foreground">{home_demo_field_description()}</div>
+              <div className="text-xs text-muted-foreground">{msg.home_demo_field_description()}</div>
               <AutoResizeTextarea
                 value={desc}
                 onChange={(e) => setDesc(e.target.value)}
-                placeholder={community_settings_server_desc_placeholder()}
+                placeholder={msg.community_settings_server_desc_placeholder()}
                 className="min-h-11 w-full rounded-sm border-0 bg-transparent px-0 py-1 text-sm leading-6 text-foreground shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-4 focus-visible:ring-offset-background"
               />
             </div>
             <div className="flex items-center justify-end gap-2 pt-1">
               <Button variant="ghost" onClick={cancel} disabled={!dirty}>
-                {common_action_cancel()}
+                {msg.common_action_cancel()}
               </Button>
               <Button
                 onClick={save}
                 loading={editor.pending}
-                loadingText={community_settings_saving()}
+                loadingText={msg.community_settings_saving()}
                 disabled={!dirty || namePreview.invalid}
               >
-                <span>{community_settings_save_changes()}</span>
+                <span>{msg.community_settings_save_changes()}</span>
               </Button>
             </div>
           </section>
@@ -439,16 +394,16 @@ function SettingsOverview({
           {onRequestDelete && (
             <section className="space-y-3 pt-2">
               <h2 className="text-base font-medium tracking-tight text-destructive">
-                {community_settings_server_danger_zone()}
+                {msg.community_settings_server_danger_zone()}
               </h2>
               {/* Unframed — the red heading + destructive button carry the signal;
                   the extra border/box just added weight. */}
               <p className="text-sm leading-6 text-muted-foreground">
-                {community_settings_server_delete_warning()}
+                {msg.community_settings_server_delete_warning()}
               </p>
               <Button variant="destructive" onClick={onRequestDelete}>
                 <Trash2 className="size-4" />
-                <span>{community_settings_server_delete_label()}</span>
+                <span>{msg.community_settings_server_delete_label()}</span>
               </Button>
             </section>
           )}
@@ -565,9 +520,16 @@ export function SettingsMembers({
     <div className="flex min-h-0 flex-1 flex-col">
       {failed && (
         <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
-          <span>{getErrorMessage(error, known ? "Couldn't refresh members." : "Couldn't load members.")}</span>
+          <span>
+            {getErrorMessage(
+              error,
+              known
+                ? msg.community_members_list_refresh_failed()
+                : msg.community_members_list_load_failed(),
+            )}
+          </span>
           <Button variant="ghost" size="sm" disabled={!onRetry || retrying} onClick={onRetry}>
-            {retrying ? msg.common_state_retrying() : common_action_retry()}
+            {retrying ? msg.common_state_retrying() : msg.common_action_retry()}
           </Button>
         </div>
       )}
@@ -576,7 +538,7 @@ export function SettingsMembers({
           <Search className="absolute left-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             className="h-11 pl-8 sm:h-9"
-            placeholder={community_members_search_placeholder()}
+            placeholder={msg.community_members_search_placeholder()}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -585,8 +547,8 @@ export function SettingsMembers({
       <div className="mb-4 shrink-0 text-sm tabular-nums text-muted-foreground">
         {known
           ? query
-            ? `${members.length} matches`
-            : `${shownCount} members`
+            ? msg.community_settings_server_member_matches({ count: members.length })
+            : msg.community_social_invite_member_count_many({ count: shownCount })
           : msg.community_settings_server_members_unavailable()}
       </div>
       <ScrollArea className="min-h-0 flex-1" viewportRef={scrollRef}>
@@ -702,11 +664,11 @@ export function SettingsMembers({
             {loadingMore && (
               <div
                 role="status"
-                aria-label={community_members_loading_more_aria()}
+                aria-label={msg.community_members_loading_more_aria()}
                 aria-busy="true"
                 className="space-y-2"
               >
-                <span className="sr-only">{download_state_loading()}</span>
+                <span className="sr-only">{msg.download_state_loading()}</span>
                 {[0, 1].map((i) => (
                   <div key={i} aria-hidden="true" className="flex items-center gap-3 rounded-md px-2 py-2">
                     <Skeleton className="size-11 shrink-0 rounded-full sm:size-8" />
@@ -732,7 +694,7 @@ export function SettingsMembers({
       as="div"
       source="server_bans"
       error={bansError}
-      title={community_settings_server_bans_load_error()}
+      title={msg.community_settings_server_bans_load_error()}
       retrying={Boolean(bansRetrying)}
       onRetry={() => onRetryBans?.()}
     />
@@ -740,8 +702,8 @@ export function SettingsMembers({
     <div className="flex flex-1 flex-col">
       <EmptyState
         icon={Shield}
-        label={community_settings_server_bans_empty_label()}
-        description={community_settings_server_bans_empty_desc()}
+        label={msg.community_settings_server_bans_empty_label()}
+        description={msg.community_settings_server_bans_empty_desc()}
       />
     </div>
   ) : (
@@ -760,7 +722,7 @@ export function SettingsMembers({
                 <span className="shrink-0 font-mono text-xs text-muted-foreground">#{row.discriminator}</span>
                 {row.isBot && (
                   <Badge variant="outline" className="text-xs">
-                    {community_bots_privacy_bot_label()}
+                    {msg.community_bots_privacy_bot_label()}
                   </Badge>
                 )}
               </div>
@@ -768,7 +730,7 @@ export function SettingsMembers({
                 <div className="truncate text-xs text-foreground/80">{row.reason}</div>
               )}
               <div className="text-xs text-muted-foreground" suppressHydrationWarning>
-                {community_settings_server_banned_by({
+                {msg.community_settings_server_banned_by({
                   name: row.bannedByName,
                   time: formatRelativeTime(row.createdAt),
                 })}
@@ -781,7 +743,7 @@ export function SettingsMembers({
               disabled={!onUnbanMember}
               onClick={() => setUnbanningUser(row)}
             >
-              {community_settings_server_unban_label()}
+              {msg.community_settings_server_unban_label()}
             </Button>
           </div>
         ))}
@@ -797,20 +759,20 @@ export function SettingsMembers({
           onValueChange={(value) => setTab(value as "members" | "banned")}
           className="flex min-h-0 flex-1 flex-col gap-4"
         >
-          <TabsList scrollable aria-label={community_settings_members_tabs()} scrollClassName="shrink-0">
+          <TabsList scrollable aria-label={msg.community_settings_members_tabs()} scrollClassName="shrink-0">
             <TabsTrigger
               value="members"
               data-testid={tid.serverMembersTab}
               className="gap-1.5 text-xs sm:text-sm"
             >
-              {community_bots_tasks_active()}
+              {msg.community_bots_tasks_active()}
             </TabsTrigger>
             <TabsTrigger
               value="banned"
               data-testid={tid.serverBansTab}
               className="gap-1.5 text-xs sm:text-sm"
             >
-              <span>{community_settings_server_tab_banned()}</span>
+              <span>{msg.community_settings_server_tab_banned()}</span>
               {banRows.length > 0 && <TabsCount>{banRows.length}</TabsCount>}
             </TabsTrigger>
           </TabsList>
@@ -831,7 +793,7 @@ export function SettingsMembers({
         title={msg.community_members_remove_from_server_title({
           name: removingMember?.name ?? msg.community_members_this_member(),
         })}
-        description={community_settings_server_kick_confirm_desc()}
+        description={msg.community_settings_server_kick_confirm_desc()}
         confirmLabel={msg.common_action_remove()}
         confirmVariant="destructive"
         onConfirm={() => {
@@ -851,7 +813,7 @@ export function SettingsMembers({
         title={msg.community_settings_server_ban_confirm_title({
           name: banningMember?.name ?? msg.community_members_this_member(),
         })}
-        description={community_settings_server_ban_confirm_desc()}
+        description={msg.community_settings_server_ban_confirm_desc()}
         confirmLabel={msg.community_settings_server_ban_member_confirm()}
         confirmVariant="destructive"
         confirmTestId={tid.serverBanConfirm}
@@ -865,7 +827,7 @@ export function SettingsMembers({
       >
         <div className="space-y-1.5">
           <label htmlFor="server-ban-reason" className="text-xs font-medium text-muted-foreground">
-            {community_settings_server_ban_reason_label()}
+            {msg.community_settings_server_ban_reason_label()}
           </label>
           <Input
             id="server-ban-reason"
@@ -873,7 +835,7 @@ export function SettingsMembers({
             value={banReason}
             maxLength={MAX_SERVER_BAN_REASON_LENGTH}
             onChange={(e) => setBanReason(e.target.value)}
-            placeholder={community_settings_server_ban_reason_placeholder()}
+            placeholder={msg.community_settings_server_ban_reason_placeholder()}
           />
         </div>
       </ConfirmDialog>
@@ -884,8 +846,8 @@ export function SettingsMembers({
         title={msg.community_settings_server_unban_confirm_title({
           name: unbanningUser?.name ?? msg.community_settings_this_user(),
         })}
-        description={community_settings_server_unban_confirm_desc()}
-        confirmLabel={community_settings_server_unban_label()}
+        description={msg.community_settings_server_unban_confirm_desc()}
+        confirmLabel={msg.community_settings_server_unban_label()}
         onConfirm={() => {
           if (unbanningUser) onUnbanMember?.(unbanningUser.userId)
           setUnbanningUser(null)
@@ -913,8 +875,8 @@ function SettingsInvites({
       {invites.length === 0 && (
         <EmptyState
           icon={Link2}
-          label={community_settings_server_invites_empty_label()}
-          description={community_settings_server_invites_empty_desc()}
+          label={msg.community_settings_server_invites_empty_label()}
+          description={msg.community_settings_server_invites_empty_desc()}
         />
       )}
       {invites.map((iv) => (
@@ -937,7 +899,7 @@ function SettingsInvites({
             data-testid={tid.inviteCopy}
             onClick={() => onCopyInvite?.(iv.code)}
           >
-            {common_action_copy()}
+            {msg.common_action_copy()}
           </Button>
           <IconButton
             disabled={!onRevokeInvite}
@@ -954,8 +916,8 @@ function SettingsInvites({
       <ConfirmDialog
         open={revokingCode !== null}
         onOpenChange={(o) => { if (!o) setRevokingCode(null) }}
-        title={community_settings_server_invite_disable_title()}
-        description={community_settings_server_invite_disable_desc()}
+        title={msg.community_settings_server_invite_disable_title()}
+        description={msg.community_settings_server_invite_disable_desc()}
         confirmLabel={msg.community_settings_server_invite_disable_label()}
         onConfirm={() => { if (revokingCode) onRevokeInvite?.(revokingCode); setRevokingCode(null) }}
       />

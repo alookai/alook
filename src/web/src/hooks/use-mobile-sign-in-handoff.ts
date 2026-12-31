@@ -1,5 +1,6 @@
 "use client"
 
+import { auth_mobile_device_fallback } from "#paraglide/messages/auth_mobile_device_fallback"
 import { isMobile } from "@alook/shared/mode"
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import {
@@ -91,7 +92,7 @@ export function useDesktopMobileSignIn(open: boolean, previewState?: DesktopHand
       if (status === "scanned") {
         const deadline = confirmExpiresAt ?? expiresAt
         updateCurrent((cur) => (cur.phase === "confirm" && cur.sessionId === activeSessionId ? cur : {
-          phase: "confirm", sessionId: activeSessionId, deviceHint: deviceHint || "Mobile device",
+          phase: "confirm", sessionId: activeSessionId, deviceHint: deviceHint || auth_mobile_device_fallback(),
           expiresAt: deadline, remainingSec: remainingSeconds(deadline), approving: false,
         }))
         return true

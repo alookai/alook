@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { getLocale } from "#paraglide/runtime"
 import * as RechartsPrimitive from "recharts"
 import type { TooltipValueType } from "recharts"
 import { cn } from "@/lib/utils"
@@ -104,7 +105,7 @@ function ChartTooltipContent({
                   <span className="text-muted-foreground">{itemConfig?.label ?? item.name}</span>
                   {item.value != null ? (
                     <span className="font-mono font-medium text-foreground tabular-nums">
-                      {typeof item.value === "number" ? item.value.toLocaleString() : String(item.value)}
+                      {typeof item.value === "number" ? item.value.toLocaleString(getLocale()) : String(item.value)}
                     </span>
                   ) : null}
                 </div>
