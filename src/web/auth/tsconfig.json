@@ -9,6 +9,6 @@
     "plugins": [],
     "types": ["node"]
   },
-  "include": ["**/*.ts", "../cloudflare-env.d.ts", "../src/raw.d.ts"],
+  "include": ["**/*.ts", "../src/raw.d.ts"],
   "exclude": ["node_modules"]
 }
