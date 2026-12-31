@@ -109,6 +109,17 @@ pub(crate) struct ResolvedBridgeTarget {
     pub(crate) expected_owner: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalBridgeUnavailableReason {
+    NoActiveAccount,
+    NoDataDir,
+    PipeNotFound,
+    SocketNotFound,
+    AccountChanged,
+    IpcError,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalBridgeStatus {
@@ -118,16 +129,19 @@ pub struct LocalBridgeStatus {
     pub owner_user_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable_reason: Option<LocalBridgeUnavailableReason>,
 }
 
 impl LocalBridgeStatus {
-    fn unavailable() -> Self {
+    fn unavailable_with(reason: LocalBridgeUnavailableReason) -> Self {
         Self {
             available: false,
             protocol_version: None,
             machine_id: None,
             owner_user_id: None,
             install_source: None,
+            unavailable_reason: Some(reason),
         }
     }
 }
@@ -966,20 +980,33 @@ fn evaluate_health_ipc_outcome(
 ) -> (LocalBridgeStatus, Option<BridgeTelemetryOutcome>) {
     let fail = |code: &'static str| {
         (
-            LocalBridgeStatus::unavailable(),
+            LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::IpcError),
             Some(BridgeTelemetryOutcome::error(code)),
         )
     };
     let response = match ipc {
         IpcHttpOutcome::Response(response) => response,
-        IpcHttpOutcome::Error(
-            IpcErrorKind::PipeNotFound
-            | IpcErrorKind::SocketNotFound
-            | IpcErrorKind::AccountChanged,
-        ) => return (LocalBridgeStatus::unavailable(), None),
+        IpcHttpOutcome::Error(IpcErrorKind::PipeNotFound) => {
+            return (
+                LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::PipeNotFound),
+                None,
+            );
+        }
+        IpcHttpOutcome::Error(IpcErrorKind::SocketNotFound) => {
+            return (
+                LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::SocketNotFound),
+                None,
+            );
+        }
+        IpcHttpOutcome::Error(IpcErrorKind::AccountChanged) => {
+            return (
+                LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::AccountChanged),
+                None,
+            );
+        }
         IpcHttpOutcome::Error(kind) => {
             return (
-                LocalBridgeStatus::unavailable(),
+                LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::IpcError),
                 Some(BridgeTelemetryOutcome::from_ipc_error(kind)),
             );
         }
@@ -1021,6 +1048,7 @@ fn evaluate_health_ipc_outcome(
             machine_id: Some(machine_id),
             owner_user_id,
             install_source,
+            unavailable_reason: None,
         },
         None,
     )
@@ -1033,7 +1061,11 @@ async fn fetch_health_outcome_for_target(
 ) -> (LocalBridgeStatus, Option<BridgeTelemetryOutcome>, u64) {
     if let Some((owner, generation)) = auth_guard {
         if ensure_active_account_unchanged(owner, generation).is_err() {
-            return (LocalBridgeStatus::unavailable(), None, 0);
+            return (
+                LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::AccountChanged),
+                None,
+                0,
+            );
         }
     }
     let token = read_bridge_token_for_target(target);
@@ -1056,7 +1088,11 @@ async fn fetch_health_outcome_for_target(
     let elapsed_ms = started.elapsed().as_millis() as u64;
     if let Some((owner, generation)) = auth_guard {
         if ensure_active_account_unchanged(owner, generation).is_err() {
-            return (LocalBridgeStatus::unavailable(), None, elapsed_ms);
+            return (
+                LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::AccountChanged),
+                None,
+                elapsed_ms,
+            );
         }
     }
     let (status, telemetry) = evaluate_health_ipc_outcome(ipc, target.expected_owner.as_deref());
@@ -1115,9 +1151,11 @@ pub(crate) async fn fetch_health_at(endpoint: &str, timeout: Duration) -> LocalB
 
 async fn resolve_active_bridge_target_and_status(
     timeout: Duration,
-) -> Option<(ResolvedBridgeTarget, LocalBridgeStatus, String, u64)> {
-    let (expected_owner, auth_gen) = require_active_account_snapshot().ok()?;
-    let target = resolve_bridge_target(Some(expected_owner.as_str()))?;
+) -> Result<(ResolvedBridgeTarget, LocalBridgeStatus, String, u64), LocalBridgeUnavailableReason> {
+    let (expected_owner, auth_gen) = require_active_account_snapshot()
+        .map_err(|_| LocalBridgeUnavailableReason::NoActiveAccount)?;
+    let target = resolve_bridge_target(Some(expected_owner.as_str()))
+        .ok_or(LocalBridgeUnavailableReason::NoDataDir)?;
     let status = fetch_health_for_target_with_guard(
         &target,
         timeout,
@@ -1125,10 +1163,13 @@ async fn resolve_active_bridge_target_and_status(
     )
     .await;
     if !status.available {
-        return None;
+        return Err(status
+            .unavailable_reason
+            .unwrap_or(LocalBridgeUnavailableReason::IpcError));
     }
-    ensure_active_account_unchanged(&expected_owner, auth_gen).ok()?;
-    Some((target, status, expected_owner, auth_gen))
+    ensure_active_account_unchanged(&expected_owner, auth_gen)
+        .map_err(|_| LocalBridgeUnavailableReason::AccountChanged)?;
+    Ok((target, status, expected_owner, auth_gen))
 }
 
 pub(crate) async fn push_wakes_for_target(
@@ -1205,9 +1246,12 @@ pub(crate) async fn push_wakes_at(
 #[tauri::command]
 pub async fn daemon_local_bridge_status(window: WebviewWindow) -> Result<LocalBridgeStatus, String> {
     crate::native_command_guard::guard(&window)?;
-    Ok(resolve_active_bridge_target_and_status(STATUS_TIMEOUT)
-        .await
-        .map_or_else(LocalBridgeStatus::unavailable, |(_, status, _, _)| status))
+    Ok(
+        match resolve_active_bridge_target_and_status(STATUS_TIMEOUT).await {
+            Ok((_, status, _, _)) => status,
+            Err(reason) => LocalBridgeStatus::unavailable_with(reason),
+        },
+    )
 }
 
 #[tauri::command]
@@ -1217,7 +1261,7 @@ pub async fn daemon_local_bridge_push_wakes(
     frames: Vec<serde_json::Value>,
 ) -> Result<LocalBridgePushResult, String> {
     crate::native_command_guard::guard(&window)?;
-    let Some((target, _, owner, auth_gen)) =
+    let Ok((target, _, owner, auth_gen)) =
         resolve_active_bridge_target_and_status(STATUS_TIMEOUT).await
     else {
         return Ok(LocalBridgePushResult::undelivered());
@@ -1342,7 +1386,7 @@ pub async fn daemon_local_bridge_reprobe_runtimes(
     if trimmed_id.is_empty() || trimmed_id.len() > 128 {
         return Ok(LocalBridgeReprobeResult::unavailable());
     }
-    let Some((target, status, owner, auth_gen)) =
+    let Ok((target, status, owner, auth_gen)) =
         resolve_active_bridge_target_and_status(STATUS_TIMEOUT).await
     else {
         return Ok(LocalBridgeReprobeResult::unavailable());
@@ -1626,6 +1670,7 @@ mod tests {
                 machine_id: Some("cm_localtest1".to_string()),
                 owner_user_id: Some("u_owner_9".to_string()),
                 install_source: None,
+                unavailable_reason: None,
             }
         );
 
@@ -1669,7 +1714,10 @@ mod tests {
         .await;
         let slow_status =
             fetch_health_at(&slow_path.to_string_lossy(), Duration::from_millis(25)).await;
-        assert_eq!(slow_status, LocalBridgeStatus::unavailable());
+        assert_eq!(
+            slow_status,
+            LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::IpcError)
+        );
         slow_handle.abort();
         let _ = std::fs::remove_file(&slow_path);
 
@@ -1678,7 +1726,7 @@ mod tests {
         let bad_endpoint = bad_path.to_string_lossy().into_owned();
         assert_eq!(
             fetch_health_at(&bad_endpoint, STATUS_TIMEOUT).await,
-            LocalBridgeStatus::unavailable()
+            LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::IpcError)
         );
         assert_eq!(
             push_wakes_at(
@@ -1755,7 +1803,7 @@ mod tests {
         // Without token file -> 401 -> unavailable (clean cloud fallback for older Desktop clients).
         assert_eq!(
             fetch_health_at(&endpoint, STATUS_TIMEOUT).await,
-            LocalBridgeStatus::unavailable()
+            LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::IpcError)
         );
 
         // With matching token file -> 200 OK.
@@ -1769,6 +1817,7 @@ mod tests {
                 machine_id: Some("cm_auth_ok".to_string()),
                 owner_user_id: Some("u_1".to_string()),
                 install_source: None,
+                unavailable_reason: None,
             }
         );
 
@@ -1821,6 +1870,7 @@ mod tests {
                 machine_id: Some("cm_managed1".to_string()),
                 owner_user_id: Some("u_alice".to_string()),
                 install_source: Some("managed-slot".to_string()),
+                unavailable_reason: None,
             }
         );
 
@@ -1832,7 +1882,7 @@ mod tests {
         };
         assert_eq!(
             fetch_health_for_target(&bob_target, STATUS_TIMEOUT).await,
-            LocalBridgeStatus::unavailable()
+            LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::IpcError)
         );
 
         // Unsupported protocol version fails closed.
@@ -1843,7 +1893,7 @@ mod tests {
         };
         assert_eq!(
             fetch_health_for_target(&unsupported_target, STATUS_TIMEOUT).await,
-            LocalBridgeStatus::unavailable()
+            LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::IpcError)
         );
 
         // Missing ownerUserId also fails closed when expected_owner is set.
@@ -1854,7 +1904,7 @@ mod tests {
         };
         assert_eq!(
             fetch_health_for_target(&carol_target, STATUS_TIMEOUT).await,
-            LocalBridgeStatus::unavailable()
+            LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::IpcError)
         );
 
         handle.abort();
@@ -2669,14 +2719,14 @@ mod tests {
         assert!(ok_status.available);
         assert_eq!(ok_tel, None);
 
-        for suppressed in [
-            IpcErrorKind::PipeNotFound,
-            IpcErrorKind::SocketNotFound,
-            IpcErrorKind::AccountChanged,
+        for (suppressed, expected_reason) in [
+            (IpcErrorKind::PipeNotFound, LocalBridgeUnavailableReason::PipeNotFound),
+            (IpcErrorKind::SocketNotFound, LocalBridgeUnavailableReason::SocketNotFound),
+            (IpcErrorKind::AccountChanged, LocalBridgeUnavailableReason::AccountChanged),
         ] {
             let (status, tel) =
                 evaluate_health_ipc_outcome(IpcHttpOutcome::Error(suppressed), Some("u_alice"));
-            assert_eq!(status, LocalBridgeStatus::unavailable());
+            assert_eq!(status, LocalBridgeStatus::unavailable_with(expected_reason));
             assert_eq!(tel, None, "expected suppression for {suppressed:?}");
         }
 
@@ -2726,7 +2776,10 @@ mod tests {
         ];
         for (ipc, expected_owner, expected_outcome, expected_code) in error_cases {
             let (status, tel) = evaluate_health_ipc_outcome(ipc, expected_owner);
-            assert_eq!(status, LocalBridgeStatus::unavailable());
+            assert_eq!(
+                status,
+                LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::IpcError)
+            );
             assert_eq!(
                 tel,
                 Some(BridgeTelemetryOutcome {
@@ -2798,7 +2851,10 @@ mod tests {
             fetch_health_outcome_for_target(&target, STATUS_TIMEOUT, Some(("u_alice", gen1)))
                 .await;
         let gen2 = switch_task.await.unwrap();
-        assert_eq!(status, LocalBridgeStatus::unavailable());
+        assert_eq!(
+            status,
+            LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::AccountChanged)
+        );
         assert_eq!(tel, None);
 
         // 2. Stale auth_guard aborts before IPC with AccountChanged and emits zero health telemetry.
@@ -2817,12 +2873,54 @@ mod tests {
         let (stale_status, stale_tel, _) =
             fetch_health_outcome_for_target(&target, STATUS_TIMEOUT, Some(("u_alice", gen1)))
                 .await;
-        assert_eq!(stale_status, LocalBridgeStatus::unavailable());
+        assert_eq!(
+            stale_status,
+            LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::AccountChanged)
+        );
         assert_eq!(stale_tel, None);
         assert!(gen2 > gen1);
 
         handle.abort();
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn unavailable_reason_serializes_closed_snake_case_and_omits_when_available() {
+        let healthy = LocalBridgeStatus {
+            available: true,
+            protocol_version: Some(1),
+            machine_id: Some("cm_ok".to_string()),
+            owner_user_id: Some("u_alice".to_string()),
+            install_source: None,
+            unavailable_reason: None,
+        };
+        let healthy_json = serde_json::to_value(&healthy).unwrap();
+        assert!(healthy_json.get("unavailableReason").is_none());
+
+        for (reason, expected_wire) in [
+            (LocalBridgeUnavailableReason::NoActiveAccount, "no_active_account"),
+            (LocalBridgeUnavailableReason::NoDataDir, "no_data_dir"),
+            (LocalBridgeUnavailableReason::PipeNotFound, "pipe_not_found"),
+            (LocalBridgeUnavailableReason::SocketNotFound, "socket_not_found"),
+            (LocalBridgeUnavailableReason::AccountChanged, "account_changed"),
+            (LocalBridgeUnavailableReason::IpcError, "ipc_error"),
+        ] {
+            let status = LocalBridgeStatus::unavailable_with(reason);
+            let json = serde_json::to_value(&status).unwrap();
+            assert_eq!(json["available"], false);
+            assert_eq!(json["unavailableReason"], expected_wire);
+            let decoded: LocalBridgeStatus = serde_json::from_value(json).unwrap();
+            assert_eq!(decoded, status);
+        }
+    }
+
+    #[tokio::test]
+    async fn resolve_active_bridge_target_and_status_reports_no_active_account() {
+        let _guard = ActiveAccountTestGuard::lock_async().await;
+        assert_eq!(
+            resolve_active_bridge_target_and_status(STATUS_TIMEOUT).await,
+            Err(LocalBridgeUnavailableReason::NoActiveAccount)
+        );
     }
 
     #[cfg(unix)]

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { COMMUNITY_BOT_ACTOR_HEADER } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { createBudgetedD1 } from "../../../shared/test/helpers/budget-d1"
 import type { ApiEnv } from "../types"
 import { pkceChallenge } from "../services/native-oauth"
@@ -824,5 +825,338 @@ describe("POST /api/auth/mobile-handoff/* routes", () => {
       analyticsEnv,
     )
     expect(qrClaim.status).toBe(200)
+  })
+
+  it("emits 0-PII WAE telemetry for all mobile-handoff error and cancel branches", async () => {
+    vi.useFakeTimers()
+    const start = 1_790_000_000_000
+    vi.setSystemTime(start)
+    const points: Array<{ indexes: string[]; blobs: string[]; doubles: number[] }> = []
+    const envWithWae = {
+      ...testEnv,
+      ANALYTICS: {
+        writeDataPoint: (dp: { indexes: string[]; blobs: string[]; doubles: number[] }) => {
+          points.push(dp)
+        },
+      },
+    } as unknown as ApiEnv
+    const brokenD1 = {
+      withSession: () => brokenD1,
+      prepare: () => ({
+        bind: () => ({
+          all: async () => { throw new Error("d1 down") },
+          first: async () => { throw new Error("d1 down") },
+          run: async () => { throw new Error("d1 down") },
+          raw: async () => { throw new Error("d1 down") },
+        }),
+      }),
+      batch: async () => { throw new Error("d1 down") },
+    } as unknown as D1Database
+    const brokenWaeEnv = { ...envWithWae, DB: brokenD1 } as ApiEnv
+    const challenge = await pkceChallenge(VERIFIER)
+    const expectPoint = (name: string, surface: string, outcome: string, errorCode = "") => {
+      expect(points).toContainEqual(
+        expect.objectContaining({
+          blobs: expect.arrayContaining([name, surface, outcome, errorCode]),
+        }),
+      )
+    }
+    const statusOf = async (
+      path: string,
+      body?: unknown,
+      headers: Record<string, string> = sameOriginHeaders(),
+      env: ApiEnv = envWithWae,
+    ) => (await postHandoff(path, body, headers, env)).status
+    const createHandoffSession = async () =>
+      (await (await postHandoff("create", undefined, desktopHeaders(), envWithWae)).json()) as {
+        sessionId: string
+        code: string
+        qrUrl: string
+      }
+
+    // 1. /create, /status, /claim, /decision, /exchange config_missing (!cfg -> 503)
+    const noUrlEnv = { ...envWithWae, BETTER_AUTH_URL: "" }
+    expect(await statusOf("create", undefined, desktopHeaders(), noUrlEnv)).toBe(503)
+    expectPoint("qr_auth.create", "mobile_handoff", "error", "config_missing")
+
+    const created = await createHandoffSession()
+    const qrToken = created.qrUrl.split("#t=")[1]!
+
+    expect(
+      await statusOf("status", { sessionId: created.sessionId }, desktopHeaders(), noUrlEnv),
+    ).toBe(503)
+    expectPoint("qr_auth.status", "mobile_handoff_status", "error", "config_missing")
+    expect(
+      await statusOf("claim", { qrToken, claimChallenge: challenge }, sameOriginHeaders(), noUrlEnv),
+    ).toBe(503)
+    expectPoint("qr_auth.scan", "mobile_handoff", "error", "config_missing")
+    expect(
+      await statusOf(
+        "decision",
+        { sessionId: created.sessionId, action: "approve" },
+        desktopHeaders(),
+        noUrlEnv,
+      ),
+    ).toBe(503)
+    expectPoint("qr_auth.decision", "mobile_handoff", "error", "config_missing")
+    expect(
+      await statusOf(
+        "exchange",
+        { claimId: created.sessionId, claimVerifier: VERIFIER },
+        sameOriginHeaders(),
+        noUrlEnv,
+      ),
+    ).toBe(503)
+    expectPoint("qr_auth.exchange", "mobile_handoff", "error", "config_missing")
+
+    // 2. /status rate_limited + db_unavailable
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 10 })
+    expect(
+      await statusOf("status", { sessionId: created.sessionId }, desktopHeaders()),
+    ).toBe(429)
+    expectPoint("qr_auth.status", "mobile_handoff_status", "error", "rate_limited")
+    expect(
+      await statusOf("status", { sessionId: created.sessionId }, desktopHeaders(), brokenWaeEnv),
+    ).toBe(503)
+    expectPoint("qr_auth.status", "mobile_handoff_status", "error", "db_unavailable")
+
+    // 3. /claim IP rate_limited + db_unavailable
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 12 })
+    expect(await statusOf("claim", { qrToken, claimChallenge: challenge })).toBe(429)
+    expectPoint("qr_auth.scan", "mobile_handoff_qr", "error", "rate_limited")
+    expect(
+      await statusOf("claim", { qrToken, claimChallenge: challenge }, sameOriginHeaders(), brokenWaeEnv),
+    ).toBe(503)
+    expectPoint("qr_auth.scan", "mobile_handoff_qr", "error", "db_unavailable")
+
+    // 4. /decision rate_limited, reject db/cancelled/invalid_state, approve db/invalid_state/confirm_expired
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 15 })
+    expect(
+      await statusOf("decision", { sessionId: created.sessionId, action: "approve" }, desktopHeaders()),
+    ).toBe(429)
+    expectPoint("qr_auth.decision", "mobile_handoff_approve", "error", "rate_limited")
+
+    expect(
+      await statusOf(
+        "decision",
+        { sessionId: created.sessionId, action: "reject" },
+        desktopHeaders(),
+        brokenWaeEnv,
+      ),
+    ).toBe(503)
+    expectPoint("qr_auth.decision", "mobile_handoff_reject", "error", "db_unavailable")
+    expect(
+      await statusOf("decision", { sessionId: created.sessionId, action: "reject" }, desktopHeaders()),
+    ).toBe(200)
+    expectPoint("qr_auth.decision", "mobile_handoff_reject", "cancelled", "")
+    expect(
+      await statusOf("decision", { sessionId: created.sessionId, action: "reject" }, desktopHeaders()),
+    ).toBe(409)
+    expectPoint("qr_auth.decision", "mobile_handoff_reject", "error", "invalid_state")
+
+    expect(
+      await statusOf(
+        "decision",
+        { sessionId: created.sessionId, action: "approve" },
+        desktopHeaders(),
+        brokenWaeEnv,
+      ),
+    ).toBe(503)
+    expectPoint("qr_auth.decision", "mobile_handoff_approve", "error", "db_unavailable")
+    expect(
+      await statusOf("decision", { sessionId: created.sessionId, action: "approve" }, desktopHeaders()),
+    ).toBe(409)
+    expectPoint("qr_auth.decision", "mobile_handoff_approve", "error", "invalid_state")
+
+    // Expired scanned handoff -> confirm_expired
+    const expCreated = await createHandoffSession()
+    await postHandoff(
+      "claim",
+      { qrToken: expCreated.qrUrl.split("#t=")[1]!, claimChallenge: challenge },
+      sameOriginHeaders(),
+      envWithWae,
+    )
+    vi.setSystemTime(start + 100_000)
+    expect(
+      await statusOf("decision", { sessionId: expCreated.sessionId, action: "approve" }, desktopHeaders()),
+    ).toBe(409)
+    expectPoint("qr_auth.decision", "mobile_handoff_approve", "error", "confirm_expired")
+
+    // Approve DB write error + race-null invalid_state
+    const ottVerifyHeaders = new Headers()
+    ottVerifyHeaders.append(
+      "Set-Cookie",
+      "__Secure-better-auth.session_token=mob.sig; Path=/; HttpOnly; Secure",
+    )
+    mockGetAuth.mockReturnValue({
+      api: {
+        generateOneTimeToken: vi.fn(async () => ({
+          response: { token: "ott_mh_secret_0123456789" },
+          headers: new Headers(),
+        })),
+        verifyOneTimeToken: vi.fn(async () => ({
+          response: { user: { id: "human_1" } },
+          headers: ottVerifyHeaders,
+        })),
+      },
+    })
+    const apCreated = await createHandoffSession()
+    await postHandoff(
+      "claim",
+      { qrToken: apCreated.qrUrl.split("#t=")[1]!, claimChallenge: challenge },
+      sameOriginHeaders(),
+      envWithWae,
+    )
+    const approveErrSpy = vi
+      .spyOn(queries.mobileHandoff, "approveHandoff")
+      .mockRejectedValueOnce(new Error("d1 down"))
+    expect(
+      await statusOf("decision", { sessionId: apCreated.sessionId, action: "approve" }, desktopHeaders()),
+    ).toBe(503)
+    approveErrSpy.mockRestore()
+    const approveNullSpy = vi
+      .spyOn(queries.mobileHandoff, "approveHandoff")
+      .mockResolvedValueOnce(null)
+    expect(
+      await statusOf("decision", { sessionId: apCreated.sessionId, action: "approve" }, desktopHeaders()),
+    ).toBe(409)
+    approveNullSpy.mockRestore()
+
+    // 5. /exchange rate_limited, db_unavailable, invalid_handoff, pkce_mismatch, invalid_state,
+    //    claimExchange db/null, ott_decrypt_failed, ott_hash_mismatch, finalizeExchange db/null
+    expect(
+      await statusOf("decision", { sessionId: apCreated.sessionId, action: "approve" }, desktopHeaders()),
+    ).toBe(200)
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 9 })
+    expect(
+      await statusOf("exchange", { claimId: apCreated.sessionId, claimVerifier: VERIFIER }),
+    ).toBe(429)
+    expectPoint("qr_auth.exchange", "mobile_handoff", "error", "rate_limited")
+
+    expect(
+      await statusOf(
+        "exchange",
+        { claimId: apCreated.sessionId, claimVerifier: VERIFIER },
+        sameOriginHeaders(),
+        brokenWaeEnv,
+      ),
+    ).toBe(503)
+    expectPoint("qr_auth.exchange", "mobile_handoff", "error", "db_unavailable")
+
+    expect(
+      await statusOf("exchange", { claimId: "z".repeat(22), claimVerifier: VERIFIER }),
+    ).toBe(400)
+    expectPoint("qr_auth.exchange", "mobile_handoff", "error", "invalid_handoff")
+
+    expect(
+      await statusOf("exchange", { claimId: apCreated.sessionId, claimVerifier: WRONG_VERIFIER }),
+    ).toBe(400)
+    expectPoint("qr_auth.exchange", "mobile_handoff", "error", "pkce_mismatch")
+
+    const claimErrSpy = vi
+      .spyOn(queries.mobileHandoff, "claimExchange")
+      .mockRejectedValueOnce(new Error("d1 down"))
+    expect(
+      await statusOf("exchange", { claimId: apCreated.sessionId, claimVerifier: VERIFIER }),
+    ).toBe(503)
+    claimErrSpy.mockRestore()
+
+    const claimNullSpy = vi
+      .spyOn(queries.mobileHandoff, "claimExchange")
+      .mockResolvedValueOnce(null)
+    expect(
+      await statusOf("exchange", { claimId: apCreated.sessionId, claimVerifier: VERIFIER }),
+    ).toBe(400)
+    claimNullSpy.mockRestore()
+    expectPoint("qr_auth.exchange", "mobile_handoff", "error", "invalid_state")
+
+    // Finalize DB error + finalize null (409) + already-consumed invalid_state (400)
+    const finErrSpy = vi
+      .spyOn(queries.mobileHandoff, "finalizeExchange")
+      .mockRejectedValueOnce(new Error("d1 down"))
+    expect(
+      await statusOf("exchange", { claimId: apCreated.sessionId, claimVerifier: VERIFIER }),
+    ).toBe(503)
+    finErrSpy.mockRestore()
+
+    activeSqlite
+      .prepare("UPDATE mobile_signin_handoff SET status = 'approved' WHERE id = ?")
+      .run(apCreated.sessionId)
+    const finNullSpy = vi
+      .spyOn(queries.mobileHandoff, "finalizeExchange")
+      .mockResolvedValueOnce(null)
+    expect(
+      await statusOf("exchange", { claimId: apCreated.sessionId, claimVerifier: VERIFIER }),
+    ).toBe(409)
+    finNullSpy.mockRestore()
+
+    activeSqlite
+      .prepare(
+        "UPDATE mobile_signin_handoff SET status = 'consumed', ott_ciphertext = NULL, consumed_at = ? WHERE id = ?",
+      )
+      .run(Date.now(), apCreated.sessionId)
+    expect(
+      await statusOf("exchange", { claimId: apCreated.sessionId, claimVerifier: VERIFIER }),
+    ).toBe(400)
+
+    // OTT decrypt failure + OTT hash mismatch
+    const cDec = await createHandoffSession()
+    await postHandoff(
+      "claim",
+      { qrToken: cDec.qrUrl.split("#t=")[1]!, claimChallenge: challenge },
+      sameOriginHeaders(),
+      envWithWae,
+    )
+    await postHandoff(
+      "decision",
+      { sessionId: cDec.sessionId, action: "approve" },
+      desktopHeaders(),
+      envWithWae,
+    )
+    activeSqlite
+      .prepare("UPDATE mobile_signin_handoff SET ott_ciphertext = ? WHERE id = ?")
+      .run(`v1.${"a".repeat(16)}.${"b".repeat(40)}`, cDec.sessionId)
+    expect(
+      await statusOf("exchange", { claimId: cDec.sessionId, claimVerifier: VERIFIER }),
+    ).toBe(400)
+    expectPoint("qr_auth.exchange", "mobile_handoff", "error", "ott_decrypt_failed")
+
+    const cHash = await createHandoffSession()
+    await postHandoff(
+      "claim",
+      { qrToken: cHash.qrUrl.split("#t=")[1]!, claimChallenge: challenge },
+      sameOriginHeaders(),
+      envWithWae,
+    )
+    await postHandoff(
+      "decision",
+      { sessionId: cHash.sessionId, action: "approve" },
+      desktopHeaders(),
+      envWithWae,
+    )
+    activeSqlite
+      .prepare("UPDATE mobile_signin_handoff SET ott_hash = ? WHERE id = ?")
+      .run("0".repeat(64), cHash.sessionId)
+    expect(
+      await statusOf("exchange", { claimId: cHash.sessionId, claimVerifier: VERIFIER }),
+    ).toBe(400)
+    expectPoint("qr_auth.exchange", "mobile_handoff", "error", "ott_hash_mismatch")
+
+    // Strictly 0-PII across every emitted qr_auth.* WAE point
+    const qrPoints = points.filter((p) => p.blobs[1]?.startsWith("qr_auth."))
+    expect(qrPoints.length).toBeGreaterThanOrEqual(20)
+    const serialized = JSON.stringify(qrPoints)
+    const secrets = [
+      "human_1",
+      "alice@example.com",
+      VERIFIER,
+      WRONG_VERIFIER,
+      qrToken,
+      created.code,
+      "ott_mh_secret_0123456789",
+    ]
+    for (const secret of secrets) {
+      expect(serialized).not.toContain(secret)
+    }
   })
 })

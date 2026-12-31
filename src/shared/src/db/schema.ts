@@ -368,6 +368,7 @@ export const qrSigninSession = sqliteTable(
     rejectedAt: integer("rejected_at"),
     cancelledAt: integer("cancelled_at"),
     failedAt: integer("failed_at"),
+    timeoutReportedAt: integer("timeout_reported_at"),
   },
   (t) => [
     uniqueIndex("uq_qr_signin_session_qr_hash").on(t.qrTokenHash),

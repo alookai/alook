@@ -1,4 +1,4 @@
-import { and, eq, gt, lt, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import {
   QR_SIGNIN_CONFIRM_GRACE_MS,
   QR_SIGNIN_MAX_FAILED_ATTEMPTS,
@@ -291,6 +291,31 @@ export async function failQrSigninExchange(
   now = Date.now(),
 ): Promise<QrSigninSessionRow | null> {
   return finalizeQrSigninExchange(db, sessionId, "failed", now);
+}
+
+// Atomically latches timeout_reported_at once so repeated or concurrent expired /poll calls emit <= 1 timeout metric.
+export async function claimQrSigninExpiredTimeout(
+  db: Database,
+  data: { sessionId: string; pkceChallenge: string },
+  now = Date.now(),
+): Promise<boolean> {
+  const rows = await db
+    .update(qrSigninSession)
+    .set({ timeoutReportedAt: now, updatedAt: now })
+    .where(and(
+      eq(qrSigninSession.id, data.sessionId),
+      eq(qrSigninSession.pkceChallenge, data.pkceChallenge),
+      isNull(qrSigninSession.timeoutReportedAt),
+      sql`(
+        (${qrSigninSession.status} = 'pending' AND ${qrSigninSession.expiresAt} <= ${now})
+        OR (
+          ${qrSigninSession.status} IN ('scanned', 'approved', 'exchanging')
+          AND coalesce(${qrSigninSession.confirmExpiresAt}, ${qrSigninSession.expiresAt}) <= ${now}
+        )
+      )`,
+    ))
+    .returning({ id: qrSigninSession.id });
+  return rows.length === 1;
 }
 
 // Guards failed_attempts < 5 in WHERE so rapid retries never violate the SQLite CHECK constraint.

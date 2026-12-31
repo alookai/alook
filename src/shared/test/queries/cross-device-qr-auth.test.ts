@@ -384,4 +384,141 @@ describe("qr_signin_session migration 0189 and unified queries", () => {
       sqlite.close();
     }
   });
+
+  it("latches timeout_reported_at atomically once per expired session across all non-terminal statuses", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      // 1. Live pending session cannot be latched before expires_at; expired pending latches once.
+      await qrAuthQueries.createQrSigninSession(db, makeCreateInput({ id: SESSION_A, qrTokenHash: QR_HASH_A }), NOW);
+      await expect(
+        qrAuthQueries.claimQrSigninExpiredTimeout(
+          db,
+          { sessionId: SESSION_A, pkceChallenge: PKCE },
+          NOW + QR_SIGNIN_SCAN_TTL_MS - 1,
+        ),
+      ).resolves.toBe(false);
+      await expect(
+        qrAuthQueries.claimQrSigninExpiredTimeout(
+          db,
+          { sessionId: SESSION_A, pkceChallenge: "z".repeat(43) },
+          NOW + QR_SIGNIN_SCAN_TTL_MS,
+        ),
+      ).resolves.toBe(false);
+      await expect(
+        qrAuthQueries.claimQrSigninExpiredTimeout(
+          db,
+          { sessionId: SESSION_A, pkceChallenge: PKCE },
+          NOW + QR_SIGNIN_SCAN_TTL_MS,
+        ),
+      ).resolves.toBe(true);
+      await expect(
+        qrAuthQueries.claimQrSigninExpiredTimeout(
+          db,
+          { sessionId: SESSION_A, pkceChallenge: PKCE },
+          NOW + QR_SIGNIN_SCAN_TTL_MS + 5_000,
+        ),
+      ).resolves.toBe(false);
+      const latchedA = await qrAuthQueries.getQrSigninForRequester(db, SESSION_A);
+      expect(latchedA?.status).toBe("pending");
+      expect(latchedA?.timeoutReportedAt).toBe(NOW + QR_SIGNIN_SCAN_TTL_MS);
+
+      // 2. Expired scanned session latches once after confirm_expires_at.
+      await qrAuthQueries.createQrSigninSession(db, makeCreateInput({ id: SESSION_B, qrTokenHash: QR_HASH_B }), NOW);
+      const scannedB = await qrAuthQueries.scanPendingQrSignin(
+        db,
+        { qrTokenHash: QR_HASH_B, userId: "user_2", scannerClientType: "mobile_app", requireNumberMatch: false },
+        NOW + 80_000,
+      );
+      const confirmDeadline = scannedB!.confirmExpiresAt!;
+      await expect(
+        qrAuthQueries.claimQrSigninExpiredTimeout(
+          db,
+          { sessionId: SESSION_B, pkceChallenge: PKCE },
+          confirmDeadline - 1,
+        ),
+      ).resolves.toBe(false);
+      await expect(
+        qrAuthQueries.claimQrSigninExpiredTimeout(
+          db,
+          { sessionId: SESSION_B, pkceChallenge: PKCE },
+          confirmDeadline,
+        ),
+      ).resolves.toBe(true);
+      await expect(
+        qrAuthQueries.claimQrSigninExpiredTimeout(
+          db,
+          { sessionId: SESSION_B, pkceChallenge: PKCE },
+          confirmDeadline + 1_000,
+        ),
+      ).resolves.toBe(false);
+
+      // 3. Expired approved and exchanging sessions latch once.
+      await qrAuthQueries.createQrSigninSession(db, makeCreateInput({ id: SESSION_C, qrTokenHash: QR_HASH_C }), NOW);
+      await qrAuthQueries.scanPendingQrSignin(
+        db,
+        { qrTokenHash: QR_HASH_C, userId: "user_3", scannerClientType: "mobile_web", requireNumberMatch: false },
+        NOW + 10_000,
+      );
+      await qrAuthQueries.approveQrSignin(
+        db,
+        { sessionId: SESSION_C, userId: "user_3", pkceChallenge: PKCE, ottCiphertext: OTT_CIPHER, ottHash: OTT_HASH },
+        NOW + 12_000,
+      );
+      await expect(
+        qrAuthQueries.claimQrSigninExpiredTimeout(
+          db,
+          { sessionId: SESSION_C, pkceChallenge: PKCE },
+          NOW + QR_SIGNIN_SCAN_TTL_MS,
+        ),
+      ).resolves.toBe(true);
+      await expect(
+        qrAuthQueries.claimQrSigninExpiredTimeout(
+          db,
+          { sessionId: SESSION_C, pkceChallenge: PKCE },
+          NOW + QR_SIGNIN_SCAN_TTL_MS + 500,
+        ),
+      ).resolves.toBe(false);
+
+      await qrAuthQueries.createQrSigninSession(db, makeCreateInput({ id: SESSION_D, qrTokenHash: QR_HASH_D }), NOW);
+      await qrAuthQueries.scanPendingQrSignin(
+        db,
+        { qrTokenHash: QR_HASH_D, userId: "user_4", scannerClientType: "mobile_app", requireNumberMatch: false },
+        NOW + 10_000,
+      );
+      await qrAuthQueries.approveQrSignin(
+        db,
+        { sessionId: SESSION_D, userId: "user_4", pkceChallenge: PKCE, ottCiphertext: OTT_CIPHER, ottHash: OTT_HASH },
+        NOW + 12_000,
+      );
+      await qrAuthQueries.claimQrSigninExchange(
+        db,
+        { sessionId: SESSION_D, pkceChallenge: PKCE },
+        NOW + 13_000,
+      );
+      await expect(
+        qrAuthQueries.claimQrSigninExpiredTimeout(
+          db,
+          { sessionId: SESSION_D, pkceChallenge: PKCE },
+          NOW + QR_SIGNIN_SCAN_TTL_MS,
+        ),
+      ).resolves.toBe(true);
+      await expect(
+        qrAuthQueries.claimQrSigninExpiredTimeout(
+          db,
+          { sessionId: SESSION_D, pkceChallenge: PKCE },
+          NOW + QR_SIGNIN_SCAN_TTL_MS + 500,
+        ),
+      ).resolves.toBe(false);
+
+      // 4. Migration 0190 CHECK constraint rejects invalid timeout_reported_at values.
+      expect(() =>
+        sqlite.prepare("UPDATE qr_signin_session SET timeout_reported_at = -1 WHERE id = ?").run(SESSION_A),
+      ).toThrow();
+      expect(() =>
+        sqlite.prepare("UPDATE qr_signin_session SET timeout_reported_at = 'bad' WHERE id = ?").run(SESSION_A),
+      ).toThrow();
+    } finally {
+      sqlite.close();
+    }
+  });
 });

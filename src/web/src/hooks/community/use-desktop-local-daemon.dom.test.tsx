@@ -3614,12 +3614,73 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
   })
 
   it(
-    "bridge_verify: pipes all 4 bridge_verify probeReasons through real collector.ts and parseApiClientErrorBatch",
+    "bridge_verify: pipes all bridge_verify probeReasons (incl. 6 unavailableReason sub-reasons) through real collector.ts and parseApiClientErrorBatch",
     async () => {
-    const cases: Array<{ reason: string; setup: () => void }> = [
-      { reason: "bridge_unavailable", setup: () => mockBridgeUnavailable() },
+    const cases: Array<{ reason: string; expectedAttempts: number; setup: () => void }> = [
+      { reason: "bridge_unavailable", expectedAttempts: 2, setup: () => mockBridgeUnavailable() },
+      {
+        reason: "bridge_no_active_account",
+        expectedAttempts: 2,
+        setup: () => {
+          mocks.refreshLocalBridgeStatus.mockResolvedValue({
+            ...UNAVAILABLE_BRIDGE,
+            unavailableReason: "no_active_account",
+          })
+        },
+      },
+      {
+        reason: "bridge_no_data_dir",
+        expectedAttempts: 2,
+        setup: () => {
+          mocks.refreshLocalBridgeStatus.mockResolvedValue({
+            ...UNAVAILABLE_BRIDGE,
+            unavailableReason: "no_data_dir",
+          })
+        },
+      },
+      {
+        reason: "bridge_pipe_not_found",
+        expectedAttempts: 2,
+        setup: () => {
+          mocks.refreshLocalBridgeStatus.mockResolvedValue({
+            ...UNAVAILABLE_BRIDGE,
+            unavailableReason: "pipe_not_found",
+          })
+        },
+      },
+      {
+        reason: "bridge_socket_not_found",
+        expectedAttempts: 2,
+        setup: () => {
+          mocks.refreshLocalBridgeStatus.mockResolvedValue({
+            ...UNAVAILABLE_BRIDGE,
+            unavailableReason: "socket_not_found",
+          })
+        },
+      },
+      {
+        reason: "bridge_account_changed",
+        expectedAttempts: 2,
+        setup: () => {
+          mocks.refreshLocalBridgeStatus.mockResolvedValue({
+            ...UNAVAILABLE_BRIDGE,
+            unavailableReason: "account_changed",
+          })
+        },
+      },
+      {
+        reason: "bridge_ipc_error",
+        expectedAttempts: 2,
+        setup: () => {
+          mocks.refreshLocalBridgeStatus.mockResolvedValue({
+            ...UNAVAILABLE_BRIDGE,
+            unavailableReason: "ipc_error",
+          })
+        },
+      },
       {
         reason: "bridge_refresh_error",
+        expectedAttempts: 2,
         setup: () => {
           mockBridgeUnavailable()
           mocks.refreshLocalBridgeStatus
@@ -3629,6 +3690,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       },
       {
         reason: "bridge_owner_mismatch",
+        expectedAttempts: 0,
         setup: () => {
           mockBridgeUnavailable()
           mocks.refreshLocalBridgeStatus
@@ -3638,6 +3700,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       },
       {
         reason: "bridge_machine_mismatch",
+        expectedAttempts: 0,
         setup: () => {
           mockBridgeUnavailable()
           mocks.refreshLocalBridgeStatus
@@ -3671,7 +3734,11 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
         expect(events[0]).toMatchObject({
           kind: "native_boot_failed",
           code: "discovery_unknown",
-          state: expect.objectContaining({ probeReason: item.reason, stallStage: "bridge_verify" }),
+          state: expect.objectContaining({
+            probeReason: item.reason,
+            stallStage: "bridge_verify",
+            recoveryAttempt: item.expectedAttempts,
+          }),
         })
         expect(events[1]).toMatchObject({
           kind: "ui_retry",
@@ -3679,6 +3746,13 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
           message: `Desktop runtime boot retry (${item.reason})`,
           state: expect.objectContaining({ probeReason: item.reason, stallStage: "bridge_verify" }),
         })
+        const parsedFail = parseApiClientErrorBatch({ events: [events[0]] })
+        expect(parsedFail.ok).toBe(true)
+        if (parsedFail.ok) {
+          const failWae = toClientErrorWaeDataPoint(parsedFail.events[0]!)
+          expect(failWae.blobs).toHaveLength(20)
+          expect(failWae.blobs[19]).toBe(`bridge_verify:${item.reason}`)
+        }
         const parsedRetry = parseApiClientErrorBatch({ events: [events[1]] })
         expect(parsedRetry.ok).toBe(true)
         if (parsedRetry.ok) {

@@ -74,6 +74,35 @@ async function failExchange(db: ReturnType<typeof getPrimaryDb>, sessionId: stri
   return qrAuthErrJson("invalid_handoff", 400)
 }
 
+async function emitQrSigninExpiredOnce(
+  c: Context<AppEnv>,
+  db: ReturnType<typeof getPrimaryDb>,
+  candidate: NonNullable<Awaited<ReturnType<typeof queries.crossDeviceQrAuth.getQrSigninForRequester>>>,
+  challenge: string,
+): Promise<void> {
+  if (candidate.timeoutReportedAt !== null) return
+  let claimed = false
+  try {
+    claimed = await queries.crossDeviceQrAuth.claimQrSigninExpiredTimeout(db, {
+      sessionId: candidate.id,
+      pkceChallenge: challenge,
+    })
+  } catch {
+    qrLog.warn("qr signin expired timeout claim unavailable")
+    return
+  }
+  if (!claimed) return
+  recordQrAuthMetric(c.env, {
+    kind: "operation",
+    name: "qr_auth.exchange",
+    surface: reqSurface(candidate.clientType),
+    target: candidate.scannerClientType ?? "qr",
+    outcome: "timeout",
+    errorCode: candidate.scannedAt ? "session_expired_before_confirm" : "session_expired_before_scan",
+    durationMs: Math.max(0, Date.now() - candidate.createdAt),
+  })
+}
+
 async function handleApprovedExchange(
   c: Context<AppEnv>,
   db: ReturnType<typeof getPrimaryDb>,
@@ -102,9 +131,11 @@ async function handleApprovedExchange(
         requireNumberMatch: latest.requireNumberMatch === 1,
       } satisfies QrSigninPollResponse)
     }
-    return latestEff === "expired"
-      ? nativeOauthJson({ status: "expired" } satisfies QrSigninPollResponse)
-      : qrAuthErrJson("invalid_handoff", 400)
+    if (latest && latestEff === "expired") {
+      await emitQrSigninExpiredOnce(c, db, latest, challenge)
+      return nativeOauthJson({ status: "expired" } satisfies QrSigninPollResponse)
+    }
+    return qrAuthErrJson("invalid_handoff", 400)
   }
 
   const aad = claimed.userId ? buildQrSigninOttAad(claimed.id, claimed.userId, challenge) : ""
@@ -456,12 +487,7 @@ export const qrSigninRoutes = new Hono<AppEnv>()
       } satisfies QrSigninPollResponse)
     }
     if (effective === "expired") {
-      recordQrAuthMetric(c.env, {
-        kind: "operation", name: "qr_auth.exchange", surface, target: candidate.scannerClientType ?? "qr",
-        outcome: "timeout",
-        errorCode: candidate.scannedAt ? "session_expired_before_confirm" : "session_expired_before_scan",
-        durationMs: Math.max(0, Date.now() - candidate.createdAt),
-      })
+      await emitQrSigninExpiredOnce(c, db, candidate, challenge)
       return nativeOauthJson({ status: "expired" } satisfies QrSigninPollResponse)
     }
     if (effective === "rejected" || effective === "cancelled" || effective === "failed") {

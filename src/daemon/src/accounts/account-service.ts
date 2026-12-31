@@ -86,7 +86,7 @@ function summarizePoolSamples(
     if (sample.durationMs > maxDurationMs) maxDurationMs = sample.durationMs;
     if (!errorCode) {
       if (sample.observation?.status === "error") errorCode = sample.observation.code;
-      else if (sample.observation === null) errorCode = sample.threw ? "unavailable" : "no_credentials";
+      else if (sample.observation === null && sample.threw) errorCode = "unavailable";
     }
   }
   return {

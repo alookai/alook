@@ -1103,4 +1103,81 @@ describe("MachineAccountsService & WS contract", () => {
     await new Promise((r) => setTimeout(r, 25));
     expect(probeQuota.mock.calls.length).toBe(probesBeforeDisposedList);
   });
+
+  it("emits outcome ok without errorCode for no_credentials pools while preserving real provider errors", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    // Pool 1 (claude): default + extra, both return null without throwing (no credentials configured).
+    store.addOrUpdateAccount("claude", { id: "cl_unconfigured", label: "Unconfigured" });
+    // Pool 2 (codex): default returns null (no credentials), extra returns real provider error ("network").
+    store.addOrUpdateAccount("codex", { id: "cx_err", label: "Broken" });
+    // Pool 3 (agy): default returns null (no credentials), extra throws (unavailable).
+    store.addOrUpdateAccount("agy", { id: "ag_throw", label: "Throws" });
+
+    const telemetryEvents: DaemonOpEvent[] = [];
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      isPoolInstalled: (pool) => pool === "claude" || pool === "codex" || pool === "agy",
+      probeQuota: async (pool, accountId) => {
+        if (pool === "claude") return null;
+        if (pool === "codex") {
+          return accountId === "cx_err"
+            ? { status: "error", sourceEpoch: "E".repeat(22), code: "network", retryable: true }
+            : null;
+        }
+        if (pool === "agy" && accountId === "ag_throw") {
+          throw new Error("probe crashed");
+        }
+        return null;
+      },
+    });
+    const loginManager = new AccountLoginManager({ store, hostHomeDir: root, spawn: () => fakeLoginChild() });
+    const service = new MachineAccountsService({
+      store,
+      coordinator,
+      loginManager,
+      readDefaultAgyEmail: async () => undefined,
+      onOpTelemetry: (ev) => { telemetryEvents.push(ev); },
+    });
+
+    await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_no_creds_refresh",
+      operation: { type: "list", refreshQuota: true },
+    });
+
+    const quotaEvents = telemetryEvents.filter((e) => e.name === "daemon.quota_probe");
+    const claudeEv = quotaEvents.find((e) => e.target === "claude");
+    const codexEv = quotaEvents.find((e) => e.target === "codex");
+    const agyEv = quotaEvents.find((e) => e.target === "agy");
+
+    expect(claudeEv).toMatchObject({
+      kind: "operation",
+      name: "daemon.quota_probe",
+      surface: "accounts_refresh",
+      target: "claude",
+      outcome: "ok",
+      value: 2,
+    });
+    expect(claudeEv?.errorCode).toBeUndefined();
+
+    // Real provider error and thrown probe must NOT be masked by an earlier null no_credentials sample.
+    expect(codexEv).toMatchObject({
+      target: "codex",
+      outcome: "error",
+      errorCode: "network",
+      value: 2,
+    });
+    expect(agyEv).toMatchObject({
+      target: "agy",
+      outcome: "error",
+      errorCode: "unavailable",
+      value: 2,
+    });
+
+    for (const ev of telemetryEvents) {
+      expect(parseAnalyticsEvent(ev, { actorId: "u_test", clientType: "daemon", platform: "macos" })).not.toBeNull();
+    }
+    service.dispose();
+  });
 });
