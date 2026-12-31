@@ -89,12 +89,14 @@ export function chunkEncodedCommunityBodies(
   bodies: readonly string[],
   maxItems: number,
   maxBytes = COMMUNITY_BULK_BODY_MAX_BYTES,
+  byteCosts?: readonly number[],
 ): string[][] {
   const chunks: string[][] = []
   let current: string[] = []
   let currentBytes = 16
-  for (const body of bodies) {
-    const nextBytes = utf8ByteLength(body) + 1
+  for (let i = 0; i < bodies.length; i += 1) {
+    const body = bodies[i]!
+    const nextBytes = byteCosts?.[i] ?? utf8ByteLength(body) + 1
     if (current.length > 0 && (current.length >= maxItems || currentBytes + nextBytes > maxBytes)) {
       chunks.push(current)
       current = []
@@ -107,26 +109,32 @@ export function chunkEncodedCommunityBodies(
   return chunks
 }
 
-export function createInternalCommunityUserBundleRequest(
-  targetUserId: string,
+export function serializeInternalCommunityUserBundleBody(
   operationId: string,
   operationDigest: string,
-  events: readonly unknown[],
+  preEncodedEventBodies: readonly string[],
   contract: CommunityContract = BUSINESS_SCHEMA_VERSION,
-  preEncodedEventBodies?: readonly string[],
+): string {
+  return `{"operationId":${JSON.stringify(operationId)},`
+    + `"operationDigest":${JSON.stringify(operationDigest)},`
+    + `"events":[${preEncodedEventBodies.join(",")}],`
+    + `"communityContract":${JSON.stringify(contract)}}`
+}
+
+export function createPreparedInternalCommunityUserBundleRequest(
+  targetUserId: string,
+  serializedBundleBody: string,
+  contract: CommunityContract = BUSINESS_SCHEMA_VERSION,
 ): Request {
   const headers = new Headers({
     "content-type": "application/json",
     [INTERNAL_USER_TARGET_HEADER]: encodeURIComponent(targetUserId),
   })
   headers.set(COMMUNITY_CONTRACT_HEADER, String(contract))
-  const body = preEncodedEventBodies !== undefined
-    ? `{"operationId":${JSON.stringify(operationId)},"operationDigest":${JSON.stringify(operationDigest)},"events":[${preEncodedEventBodies.join(",")}],"communityContract":${JSON.stringify(contract)}}`
-    : JSON.stringify({ operationId, operationDigest, events, communityContract: contract })
   return new Request("http://internal/community-broadcast-bundle", {
     method: "POST",
     headers,
-    body,
+    body: serializedBundleBody,
   })
 }
 

@@ -1,4 +1,5 @@
 import { buildSlideAssetUrl, parseSlideAssetPath } from "./slide-markdown"
+import { utf8ByteLength } from "../lib/utf8"
 
 export const SLIDE_THEME_CSS_MAX_BYTES = 64 * 1024
 
@@ -114,23 +115,6 @@ function rewriteAnimationRefs(val: string, keyframePrefix: string, declaredKeyfr
   return val.replace(/[A-Za-z_-][A-Za-z0-9_-]*/g, (ident) => (declaredKeyframes.has(ident) ? `${keyframePrefix}${ident}` : ident))
 }
 
-function hasUnquotedBraces(src: string): boolean {
-  for (let i = 0; i < src.length; i++) {
-    const ch = src[i]!
-    if (ch === "\\" && i + 1 < src.length) { i++; continue }
-    if (ch === '"' || ch === "'") {
-      const end = scanQuotedEnd(src, i)
-      if (end >= 0) { i = end; continue }
-      const nl = src.indexOf("\n", i + 1)
-      if (nl < 0) break
-      i = nl
-      continue
-    }
-    if (ch === "{" || ch === "}") return true
-  }
-  return false
-}
-
 const BLOCKED_GLOBAL_PROPS = new Set(["all", "contain", "isolation", "content-visibility"])
 const BLOCKED_ROOT_PROPS = new Set([
   "overflow",
@@ -172,17 +156,35 @@ function sanitizeDeclarations(
     }
     if (DANGEROUS_DECL_RE.test(unescapeCssForCheck(`${prop}:${val}`))) continue
     let blocked = false
-    const safeTokens: string[] = []
-    let rewrittenVal = val.replace(/url\(([^)]*)\)/gi, (_, inner: string) => {
-      const name = parseSlideAssetPath(inner.trim().replace(/^["']|["']$/g, "").trim())
-      if (!name) { blocked = true; return "none" }
-      const safe = `url("${buildSlideAssetUrl(name, assetBaseUrl)}")`
-      safeTokens.push(safe)
-      return safe
-    })
+    let rewrittenVal = val
+    let remainder = val
+    if (/url\(/i.test(val)) {
+      const rewrittenParts: string[] = []
+      const remainderParts: string[] = []
+      const urlRe = /url\(([^)]*)\)/gi
+      let lastIdx = 0
+      let match: RegExpExecArray | null
+      while ((match = urlRe.exec(val)) !== null) {
+        const plain = val.slice(lastIdx, match.index)
+        rewrittenParts.push(plain)
+        remainderParts.push(plain)
+        const name = parseSlideAssetPath(match[1]!.trim().replace(/^["']|["']$/g, "").trim())
+        if (!name) {
+          blocked = true
+          break
+        }
+        rewrittenParts.push(`url("${buildSlideAssetUrl(name, assetBaseUrl)}")`)
+        lastIdx = urlRe.lastIndex
+      }
+      if (!blocked) {
+        const tail = val.slice(lastIdx)
+        rewrittenParts.push(tail)
+        remainderParts.push(tail)
+        rewrittenVal = rewrittenParts.join("")
+        remainder = remainderParts.join("")
+      }
+    }
     if (blocked || /[<>]/.test(rewrittenVal)) continue
-    let remainder = rewrittenVal
-    for (const tok of safeTokens) remainder = remainder.replace(tok, "")
     if (DANGEROUS_VAL_RE.test(unescapeCssForCheck(remainder))) continue
     if (lowerProp === "animation" || lowerProp === "animation-name" || lowerProp === "-webkit-animation" || lowerProp === "-webkit-animation-name") {
       rewrittenVal = rewriteAnimationRefs(rewrittenVal, keyframePrefix, declaredKeyframes)
@@ -303,9 +305,13 @@ function processCssBlocks(
   assetBaseUrl: string,
   keyframePrefix: string,
   declaredKeyframes: ReadonlySet<string>,
-  insideKeyframes = false,
 ): string {
-  const out: string[] = []
+  interface CssFrame {
+    kind: "root" | "keyframes" | "conditional" | "skip"
+    prefix: string
+    out: string[]
+  }
+  const stack: CssFrame[] = [{ kind: "root", prefix: "", out: [] }]
   for (let i = 0, len = css.length; i < len; ) {
     while (i < len && /\s/.test(css[i]!)) i++
     if (i >= len) break
@@ -323,9 +329,43 @@ function processCssBlocks(
     }
     if (i >= len) break
     const prelude = css.slice(start, i).trim()
-    if (css[i] === ";" || css[i] === "}") { i++; continue }
+    if (css[i] === ";") {
+      i++
+      continue
+    }
+    if (css[i] === "}") {
+      i++
+      if (stack.length > 1) {
+        const done = stack.pop()!
+        if (done.kind !== "skip" && done.out.length > 0) {
+          stack[stack.length - 1]!.out.push(`${done.prefix}{${done.out.join("\n")}}`)
+        }
+      }
+      continue
+    }
     const bodyStart = ++i
+    const current = stack[stack.length - 1]!
+    if (current.kind === "skip" || !prelude || BLOCKED_AT_RULE_RE.test(prelude)) {
+      stack.push({ kind: "skip", prefix: "", out: [] })
+      continue
+    }
+    if (prelude.startsWith("@")) {
+      const kfMatch = KEYFRAMES_PRELUDE_RE.exec(prelude)
+      if (kfMatch) {
+        stack.push({
+          kind: "keyframes",
+          prefix: `@${kfMatch[1] ?? ""}keyframes ${keyframePrefix}${kfMatch[2]!}`,
+          out: [],
+        })
+      } else if (isSafeConditionalPrelude(prelude)) {
+        stack.push({ kind: "conditional", prefix: prelude, out: [] })
+      } else {
+        stack.push({ kind: "skip", prefix: "", out: [] })
+      }
+      continue
+    }
     let depth = 1
+    let sawNestedBrace = false
     for (; i < len && depth > 0; i++) {
       if (css[i] === "\\" && i + 1 < len) { i++; continue }
       if (css[i] === '"' || css[i] === "'") {
@@ -335,44 +375,39 @@ function processCssBlocks(
         i = nl < 0 ? len - 1 : nl
         continue
       }
-      if (css[i] === "{") depth++
-      else if (css[i] === "}") depth--
+      if (css[i] === "{") {
+        depth++
+        sawNestedBrace = true
+      } else if (css[i] === "}") {
+        depth--
+      }
     }
     if (depth !== 0) break
+    if (sawNestedBrace) continue
     const blockBody = css.slice(bodyStart, Math.max(bodyStart, i - 1))
-    if (!prelude || BLOCKED_AT_RULE_RE.test(prelude)) continue
-    if (prelude.startsWith("@")) {
-      const kfMatch = KEYFRAMES_PRELUDE_RE.exec(prelude)
-      if (kfMatch) {
-        const inner = processCssBlocks(blockBody, scopeSelector, assetBaseUrl, keyframePrefix, declaredKeyframes, true)
-        if (inner) out.push(`@${kfMatch[1] ?? ""}keyframes ${keyframePrefix}${kfMatch[2]!}{${inner}}`)
-      } else if (isSafeConditionalPrelude(prelude)) {
-        const inner = processCssBlocks(blockBody, scopeSelector, assetBaseUrl, keyframePrefix, declaredKeyframes, false)
-        if (inner) out.push(`${prelude}{${inner}}`)
-      }
-      continue
-    }
-    if (hasUnquotedBraces(blockBody)) continue
+    const insideKeyframes = current.kind === "keyframes"
     const isRootScope = insideKeyframes || targetsRootScope(prelude)
     const decls = sanitizeDeclarations(blockBody, assetBaseUrl, keyframePrefix, declaredKeyframes, isRootScope)
     if (!decls) continue
     if (insideKeyframes) {
-      if (/^(?:from|to|\d+(?:\.\d+)?%)(?:\s*,\s*(?:from|to|\d+(?:\.\d+)?%))*$/i.test(prelude)) out.push(`${prelude}{${decls}}`)
+      if (/^(?:from|to|\d+(?:\.\d+)?%)(?:\s*,\s*(?:from|to|\d+(?:\.\d+)?%))*$/i.test(prelude)) {
+        current.out.push(`${prelude}{${decls}}`)
+      }
     } else {
       const scoped = scopeSelectorList(prelude, scopeSelector)
-      if (scoped) out.push(`${scoped}{${decls}}`)
+      if (scoped) current.out.push(`${scoped}{${decls}}`)
     }
   }
-  return out.join("\n")
+  return stack[0]!.out.join("\n")
 }
 
 export function scopeSlideThemeCss(rawCss: string, scopeSelector: string, assetBaseUrl: string): string {
   const scope = scopeSelector.trim()
   if (!rawCss || !scope) return ""
-  if (new TextEncoder().encode(rawCss).byteLength > SLIDE_THEME_CSS_MAX_BYTES) return ""
+  if (utf8ByteLength(rawCss) > SLIDE_THEME_CSS_MAX_BYTES) return ""
   const normalized = rawCss.replace(/\r\n?/g, "\n").replace(/\f/g, "\n")
   const stripped = stripCommentsAndTagBreaks(normalized)
   const scopeToken = /"([A-Za-z0-9_-]{1,32})"/.exec(scope)?.[1] ?? "s"
   const keyframePrefix = `akf-${scopeToken}-`
-  return processCssBlocks(stripped, scope, assetBaseUrl, keyframePrefix, collectDeclaredKeyframes(stripped), false)
+  return processCssBlocks(stripped, scope, assetBaseUrl, keyframePrefix, collectDeclaredKeyframes(stripped))
 }

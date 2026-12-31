@@ -9,6 +9,11 @@ import { EmailSendApprovalEmbedSchema } from "../contracts/email-trigger-contrac
 import type { OwnerAuthEnvelope } from "../contracts/owner-auth-contract"
 import { z } from "zod"
 import {
+  isNonEmptyWellFormedUtf8WithinBytes,
+  isWellFormedUnicode,
+  utf8ByteLength,
+} from "../lib/utf8"
+import {
   COMMUNITY_BROWSER_EVENT_MAX_BYTES,
   COMMUNITY_CONTRACT_VERSION,
   isCommunityEventCandidate,
@@ -913,35 +918,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-const textEncoder = new TextEncoder()
-
-export function utf8ByteLength(value: string): number {
-  return textEncoder.encode(value).byteLength
-}
+export { isWellFormedUnicode, utf8ByteLength }
 
 export function isCommunityEventType(value: unknown): value is CommunityWsEvent["type"] {
   return typeof value === "string" && COMMUNITY_EVENT_TYPES.has(value)
 }
 
-export function isWellFormedUnicode(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    const codeUnit = value.charCodeAt(index)
-    if (codeUnit >= 0xd800 && codeUnit <= 0xdbff) {
-      const next = value.charCodeAt(index + 1)
-      if (!Number.isInteger(next) || next < 0xdc00 || next > 0xdfff) return false
-      index += 1
-    } else if (codeUnit >= 0xdc00 && codeUnit <= 0xdfff) {
-      return false
-    }
-  }
-  return true
-}
-
 export function isValidCommunityUserTarget(value: unknown): value is string {
   return typeof value === "string"
-    && value.length > 0
-    && isWellFormedUnicode(value)
-    && utf8ByteLength(value) <= COMMUNITY_USER_TARGET_MAX_BYTES
+    && isNonEmptyWellFormedUtf8WithinBytes(value, COMMUNITY_USER_TARGET_MAX_BYTES)
 }
 
 export function encodeCommunityUserTargetPathSegment(target: string): string {

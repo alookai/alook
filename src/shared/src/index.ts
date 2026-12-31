@@ -559,6 +559,7 @@ export {
   deriveCommunityDeliveryOperationId,
   computeCommunityDeliveryDigestFromBodies,
   prepareCommunityDeliveryEvent,
+  prepareValidatedCommunityDeliveryEvent,
   finalizePreparedCommunityDeliveryEvents,
   prepareCommunityDeliveryEvents,
   prepareValidatedCommunityDeliveryEvents,

@@ -130,9 +130,14 @@ function sameArray(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
-function sameSet(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length && new Set(left).size === left.length
-    && right.every((value) => left.includes(value));
+export function sameSet(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) return false;
+  const leftSet = new Set(left);
+  if (leftSet.size !== left.length) return false;
+  for (const value of right) {
+    if (!leftSet.delete(value)) return false;
+  }
+  return leftSet.size === 0;
 }
 
 function parentByServer(state: ServerRailState): Map<string, string | null> {
@@ -152,7 +157,8 @@ function validateFinalState(
   options: { allowFolderOverflow?: boolean } = {},
 ): string | null {
   if (hasDuplicates(state.serverIds)) return "serverIds must be unique";
-  if (hasDuplicates(state.folderIds)) return "folderIds must be unique";
+  const folderIdSet = new Set(state.folderIds);
+  if (folderIdSet.size !== state.folderIds.length) return "folderIds must be unique";
   if (!options.allowFolderOverflow && state.folderIds.length > MAX_SERVER_RAIL_FOLDERS) {
     return "folder limit reached";
   }
@@ -169,14 +175,19 @@ function validateFinalState(
       claimed.add(serverId);
     }
   }
-  if (Object.keys(state.folders).some((folderId) => !state.folderIds.includes(folderId))) {
+  if (Object.keys(state.folders).some((folderId) => !folderIdSet.has(folderId))) {
     return "folder state contains unordered folders";
   }
   return null;
 }
 
-function sameState(left: ServerRailState, right: ServerRailState): boolean {
-  if (!sameArray(serverRailTopOrder(left).map((entry) => `${entry.kind}:${entry.id}`), serverRailTopOrder(right).map((entry) => `${entry.kind}:${entry.id}`))) return false;
+function sameState(
+  left: ServerRailState,
+  right: ServerRailState,
+  leftTopKeys: readonly string[],
+  rightTopKeys: readonly string[],
+): boolean {
+  if (!sameArray(leftTopKeys, rightTopKeys)) return false;
   if (!sameSet(left.serverIds, right.serverIds)) return false;
   if (!sameSet(left.folderIds, right.folderIds)) return false;
   return left.folderIds.every((folderId) => {
@@ -260,17 +271,22 @@ export function projectServerRailCommit(
     }
   }
 
+  let afterTopOrderKeys: string[];
   if (requestedTopOrder) {
     const entries = requestedTopOrder.map((entry) => entry.kind === "folder" ? { ...entry, id: createdFolderIds[entry.id] ?? entry.id } : entry);
+    const entryKeys = entries.map((entry) => `${entry.kind}:${entry.id}`);
     const expected = serverRailTopOrder(after).map((entry) => `${entry.kind}:${entry.id}`);
-    if (!sameSet(entries.map((entry) => `${entry.kind}:${entry.id}`), expected)) {
+    if (!sameSet(entryKeys, expected)) {
       return { ok: false, error: "top-level entries must match current servers and folders", status: 400 };
     }
     after.topOrder = entries;
+    afterTopOrderKeys = entryKeys;
   } else {
     after.topOrder = serverRailTopOrder(after);
+    afterTopOrderKeys = after.topOrder.map((entry) => `${entry.kind}:${entry.id}`);
   }
-  const reorderTopLevel = !sameArray(serverRailTopOrder(snapshot).map((entry) => `${entry.kind}:${entry.id}`), serverRailTopOrder(after).map((entry) => `${entry.kind}:${entry.id}`));
+  const beforeTopOrderKeys = serverRailTopOrder(snapshot).map((entry) => `${entry.kind}:${entry.id}`);
+  const reorderTopLevel = !sameArray(beforeTopOrderKeys, afterTopOrderKeys);
   const folderCountImproved = after.folderIds.length < snapshot.folderIds.length;
   if (recoveringFolderOverflow && !folderCountImproved) {
     return { ok: false, error: "folder limit recovery must reduce the folder count", status: 400 };
@@ -279,7 +295,9 @@ export function projectServerRailCommit(
     allowFolderOverflow: recoveringFolderOverflow && folderCountImproved,
   });
   if (afterError) return { ok: false, error: afterError, status: afterError.includes("not found") ? 404 : 400 };
-  if (sameState(snapshot, after)) return { ok: false, error: "rail command is a no-op", status: 400 };
+  if (sameState(snapshot, after, beforeTopOrderKeys, afterTopOrderKeys)) {
+    return { ok: false, error: "rail command is a no-op", status: 400 };
+  }
 
   const beforeParents = parentByServer(snapshot);
   const afterParents = parentByServer(after);

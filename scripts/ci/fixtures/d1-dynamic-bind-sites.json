@@ -849,6 +849,12 @@
     "key": "src/shared/src/db/queries/community/notification-eligibility.ts:matchUser:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/notification-target.ts:getPushNotificationTargetsByIds:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/notification-target.ts:getPushNotificationTargetsByIds:inArray:2"
+  },
+  {
     "key": "src/shared/src/db/queries/community/page.ts:listBotPublishableHouseholdResources:inArray:1"
   },
   {

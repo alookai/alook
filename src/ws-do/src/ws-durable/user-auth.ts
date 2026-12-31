@@ -332,7 +332,7 @@ export async function handleWebSocketMessage(
   }
   if (!isMachine) {
     const limit = isPreAuthUser ? MAX_UNAUTH_USER_FRAME_BYTES : MAX_AUTH_USER_FRAME_BYTES
-    if (message.length > limit || utf8ByteLength(message) > limit) {
+    if (message.length > limit || (message.length * 3 > limit && utf8ByteLength(message) > limit)) {
       safeCloseWebSocket(ws, 1009, "Message too big")
       return
     }

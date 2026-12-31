@@ -20,6 +20,7 @@ import {
   isCommunityDeliveryOperationId,
   prepareCommunityDeliveryEvent,
   prepareCommunityDeliveryEvents,
+  prepareValidatedCommunityDeliveryEvent,
   utf8ByteLength,
   WS_EVENTS,
   type CommunityBotAuditEvent,
@@ -365,5 +366,14 @@ describe("current full-resource delivery codec", () => {
     tampered.events[0].message.attachments.reverse()
     expect(await admitCommunityBrowserEventBatch(tampered)).toMatchObject({ ok: false })
     for (const type of ["community:events.batch", "community:events.batch.v2", "community:events.batch.v3"]) expect(await admitCommunityBrowserEventBatch({ ...encoded.batch, type })).toMatchObject({ ok: false })
+
+    const validatedSingle = prepareValidatedCommunityDeliveryEvent(prepared.prepared.events[0]!)
+    expect(validatedSingle.ok).toBe(true)
+    const oversizedSingle = prepareValidatedCommunityDeliveryEvent({
+      type: WS_EVENTS.PRESENCE_UPDATE,
+      userId: "x".repeat(COMMUNITY_BROWSER_EVENT_BATCH_MAX_BYTES),
+      online: true,
+    })
+    expect(oversizedSingle).toMatchObject({ ok: false, reason: "oversized-child" })
   })
 })

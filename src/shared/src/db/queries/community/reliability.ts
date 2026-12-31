@@ -10,7 +10,7 @@ import {
 import { isProtectedBuiltinMemeR2Key } from "../../../community/meme"
 import { chunk, maxRowsPerInsert } from "../chunk"
 import { jsonTextSet } from "../json-set"
-import { runBatch } from "../../batch"
+import { runBatch, runChunkedBatchDynamic } from "../../batch"
 
 export const MEDIA_CLEANUP_RETRY_BASE_MS = 5 * 60_000
 export const MEDIA_CLEANUP_RETRY_MAX_MS = 24 * 60 * 60_000
@@ -161,22 +161,24 @@ export async function enqueuePendingMediaCleanupKeys(
   if (uniqueKeys.length === 0) return 0
   const nowIso = input.nowIso ?? new Date().toISOString()
   const lastError = input.lastError ?? null
-  let insertedCount = 0
-  for (const batch of chunk(uniqueKeys, maxRowsPerInsert(5))) {
-    const rows = batch.map((r2Key) => ({
-      r2Key,
-      attempts: 0,
-      nextRetryAt: nowIso,
-      lastError,
-      createdAt: nowIso,
-    }))
-    const inserted = await db
+  const statements = chunk(uniqueKeys, maxRowsPerInsert(5)).map((batch) =>
+    db
       .insert(communityMediaCleanupPending)
-      .values(rows)
+      .values(
+        batch.map((r2Key) => ({
+          r2Key,
+          attempts: 0,
+          nextRetryAt: nowIso,
+          lastError,
+          createdAt: nowIso,
+        })),
+      )
       .onConflictDoNothing({ target: communityMediaCleanupPending.r2Key })
-      .returning({ r2Key: communityMediaCleanupPending.r2Key })
-    insertedCount += inserted.length
-  }
+      .returning({ r2Key: communityMediaCleanupPending.r2Key }),
+  )
+  const results = (await runChunkedBatchDynamic(db, statements)) as Array<Array<{ r2Key: string }>>
+  let insertedCount = 0
+  for (const inserted of results) insertedCount += inserted.length
   return insertedCount
 }
 

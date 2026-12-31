@@ -3,18 +3,22 @@ import {
   MESSAGE_DELIVERY_BODY_MAX_BYTES,
   WS_EVENTS,
   type CommunityContract,
+  type CommunityDeliveryDigest,
   type CommunityDeliveryEventPrepareResult,
   deriveCommunityDeliveryOperationId,
   finalizePreparedCommunityDeliveryEvents,
   isCommunityDeliveryOperationId,
   parseMessageDeliveryBatch,
-  prepareCommunityDeliveryEvent,
+  prepareValidatedCommunityDeliveryEvent,
   type CommunityDeliveryOperationId,
   type CommunityWsEvent,
   type PreparedCommunityDeliveryEvent,
 } from "@alook/shared"
 import { readBoundedJsonRequest } from "../community-browser-event-ingress"
-import { createInternalCommunityUserBundleRequest } from "../internal-user-broadcast"
+import {
+  createPreparedInternalCommunityUserBundleRequest,
+  serializeInternalCommunityUserBundleBody,
+} from "../internal-user-broadcast"
 import type { RouterContext } from "../router-context"
 import { settleWithConcurrency } from "../settle-in-batches"
 
@@ -25,8 +29,13 @@ type TargetResult =
   | { ok: false; kind: "throw" | "non-ok" | "invalid-json" | "invalid-receipt" }
 
 type BundleItem =
-  | { kind: "prepared"; result: CommunityDeliveryEventPrepareResult }
+  | { kind: "prepared"; sharedKey: string; result: CommunityDeliveryEventPrepareResult }
   | { kind: "raw"; event: CommunityWsEvent }
+
+type SerializedTargetBundle = {
+  digest: CommunityDeliveryDigest
+  body: string
+}
 
 function addBundleItem(
   bundles: Map<string, BundleItem[]>,
@@ -46,34 +55,67 @@ function addEvent(
   addBundleItem(bundles, userId, { kind: "raw", event })
 }
 
+async function buildSerializedTargetBundle(
+  items: readonly BundleItem[],
+  operationId: CommunityDeliveryOperationId,
+  contract: CommunityContract,
+): Promise<SerializedTargetBundle | null> {
+  const preparedItems: PreparedCommunityDeliveryEvent[] = []
+  for (const item of items) {
+    const result = item.kind === "prepared"
+      ? item.result
+      : prepareValidatedCommunityDeliveryEvent(item.event, contract)
+    if (!result.ok) return null
+    preparedItems.push(result.prepared)
+  }
+  const prepared = await finalizePreparedCommunityDeliveryEvents(preparedItems, contract)
+  if (!prepared.ok) return null
+  return {
+    digest: prepared.prepared.digest,
+    body: serializeInternalCommunityUserBundleBody(
+      operationId,
+      prepared.prepared.digest,
+      prepared.prepared.bodies,
+      contract,
+    ),
+  }
+}
+
+function sharedBundleCacheKey(items: readonly BundleItem[]): string | null {
+  let key = ""
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!
+    if (item.kind !== "prepared") return null
+    key = i === 0 ? item.sharedKey : `${key}|${item.sharedKey}`
+  }
+  return key
+}
+
 async function deliverTarget(
   env: Env,
   userId: string,
   items: readonly BundleItem[],
   operationId: CommunityDeliveryOperationId,
   contract: CommunityContract,
+  sharedBundleCache: Map<string, Promise<SerializedTargetBundle | null>>,
 ): Promise<TargetResult> {
-  const preparedItems: PreparedCommunityDeliveryEvent[] = []
-  for (const item of items) {
-    const result = item.kind === "prepared"
-      ? item.result
-      : prepareCommunityDeliveryEvent(item.event, contract)
-    if (!result.ok) return { ok: false, kind: "invalid-receipt" }
-    preparedItems.push(result.prepared)
+  const cacheKey = sharedBundleCacheKey(items)
+  let serialized: SerializedTargetBundle | null
+  if (cacheKey !== null) {
+    let pending = sharedBundleCache.get(cacheKey)
+    if (!pending) {
+      pending = buildSerializedTargetBundle(items, operationId, contract)
+      sharedBundleCache.set(cacheKey, pending)
+    }
+    serialized = await pending
+  } else {
+    serialized = await buildSerializedTargetBundle(items, operationId, contract)
   }
-  const prepared = await finalizePreparedCommunityDeliveryEvents(preparedItems, contract)
-  if (!prepared.ok) return { ok: false, kind: "invalid-receipt" }
+  if (!serialized) return { ok: false, kind: "invalid-receipt" }
   try {
     const id = env.WS_DO.idFromName(`user:${userId}`)
     const response = await env.WS_DO.get(id).fetch(
-      createInternalCommunityUserBundleRequest(
-        userId,
-        operationId,
-        prepared.prepared.digest,
-        prepared.prepared.envelopes,
-        contract,
-        prepared.prepared.bodies,
-      ),
+      createPreparedInternalCommunityUserBundleRequest(userId, serialized.body, contract),
     )
     if (!response.ok) return { ok: false, kind: "non-ok" }
     let receipt: unknown
@@ -92,7 +134,7 @@ async function deliverTarget(
       && r.reason === "access-revoked"
       && r.targetUserId === userId
       && r.operationId === operationId
-      && r.operationDigest === prepared.prepared.digest
+      && r.operationDigest === serialized.digest
       && r.eventCount === items.length
     ) {
       return { ok: true, outcome: "cancelled" }
@@ -100,7 +142,7 @@ async function deliverTarget(
     if (
       r.status !== "complete"
       || r.operationId !== operationId
-      || r.operationDigest !== prepared.prepared.digest
+      || r.operationDigest !== serialized.digest
       || r.eventCount !== items.length
       || (typeof r.failed === "number" && r.failed > 0)
     ) {
@@ -122,7 +164,9 @@ export async function handleMessageDelivery(
   if (!parsedBody.ok) {
     return Response.json({ error: "invalid message delivery", reason: parsedBody.reason }, { status: 400 })
   }
-  const parsed = parseMessageDeliveryBatch(parsedBody.value)
+  const parsed = parseMessageDeliveryBatch(parsedBody.value, {
+    knownByteLength: parsedBody.byteCount,
+  })
   if (!parsed.ok) {
     const status = parsed.reason === "invalid-contract" ? 503 : 400
     return Response.json({ error: "invalid message delivery", reason: parsed.reason }, { status })
@@ -156,16 +200,17 @@ export async function handleMessageDelivery(
     const hasMessageNonce = baseEvent.message.clientNonce !== null
     let authorItem: BundleItem | null = null
     let redactedItem: BundleItem | null = null
-    const prepare = (event: CommunityWsEvent): BundleItem => ({
+    const prepare = (sharedKey: string, event: CommunityWsEvent): BundleItem => ({
       kind: "prepared",
-      result: prepareCommunityDeliveryEvent(event, batch.communityContract),
+      sharedKey,
+      result: prepareValidatedCommunityDeliveryEvent(event, batch.communityContract),
     })
     for (const userId of batch.contentUserIds) {
       if (!hasMessageNonce || userId === authorId) {
-        authorItem ??= prepare(baseEvent)
+        authorItem ??= prepare("a", baseEvent)
         addBundleItem(bundles, userId, authorItem)
       } else {
-        redactedItem ??= prepare({
+        redactedItem ??= prepare("r", {
           ...baseEvent,
           message: { ...baseEvent.message, clientNonce: null },
         })
@@ -173,18 +218,21 @@ export async function handleMessageDelivery(
       }
     }
   }
-  const unreadBase = {
-    type: WS_EVENTS.UNREAD_BUMP,
-    channelId: batch.messageEvent.channelId,
-    ...(batch.messageEvent.serverId
-      ? {
-          serverId: batch.messageEvent.serverId,
-          railChannelId: batch.messageEvent.parentChannelId ?? batch.messageEvent.channelId,
-        }
-      : {}),
-  } as const
+  const unreadServerFields = batch.messageEvent.serverId
+    ? {
+        serverId: batch.messageEvent.serverId,
+        railChannelId: batch.messageEvent.parentChannelId ?? batch.messageEvent.channelId,
+      }
+    : null
   const addUnreadBump = (userId: string, isMention: boolean, passive?: true) => {
-    addEvent(bundles, userId, { ...unreadBase, userId, isMention, ...(passive ? { passive } : {}) })
+    addEvent(bundles, userId, {
+      type: WS_EVENTS.UNREAD_BUMP,
+      userId,
+      channelId: batch.messageEvent.channelId,
+      ...(unreadServerFields ?? {}),
+      isMention,
+      ...(passive ? { passive } : {}),
+    })
   }
   for (const userId of batch.unreadPlainUserIds) addUnreadBump(userId, false)
   for (const userId of batch.unreadMentionUserIds) addUnreadBump(userId, true)
@@ -213,7 +261,8 @@ export async function handleMessageDelivery(
       } else {
         preparedRosterRefreshItem ??= {
           kind: "prepared",
-          result: prepareCommunityDeliveryEvent({
+          sharedKey: "f",
+          result: prepareValidatedCommunityDeliveryEvent({
             type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE, channelId: batch.messageEvent.channelId,
             serverId: batch.messageEvent.serverId ?? null, userId: batch.rosterRefreshUserId,
             relation: "notify", present: true,
@@ -226,7 +275,8 @@ export async function handleMessageDelivery(
   if (batch.parentProjection && batch.parentProjectionUserIds && batch.parentProjectionUserIds.length > 0) {
     const preparedParentProjectionItem: BundleItem = {
       kind: "prepared",
-      result: prepareCommunityDeliveryEvent(batch.parentProjection, batch.communityContract),
+      sharedKey: "p",
+      result: prepareValidatedCommunityDeliveryEvent(batch.parentProjection, batch.communityContract),
     }
     for (const userId of batch.parentProjectionUserIds) {
       addBundleItem(bundles, userId, preparedParentProjectionItem)
@@ -234,10 +284,12 @@ export async function handleMessageDelivery(
   }
 
   const entries = [...bundles.entries()]
+  const sharedBundleCache = new Map<string, Promise<SerializedTargetBundle | null>>()
   const startedAt = Date.now()
   const results = await settleWithConcurrency(
     entries,
-    ([userId, items]) => deliverTarget(env, userId, items, operationId, batch.communityContract),
+    ([userId, items]) =>
+      deliverTarget(env, userId, items, operationId, batch.communityContract, sharedBundleCache),
     targetDeliveryConcurrency,
   )
   const failedUserIds: string[] = []

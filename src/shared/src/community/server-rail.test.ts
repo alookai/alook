@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   projectServerRailCommit,
+  sameSet,
   serverRailTopOrder,
   serverRailServerIds,
   serverRailCommitRequestSchema,
@@ -115,4 +116,11 @@ it("rejects obsolete independent order commands and flattens only canonical root
   for (const kind of ["reorder-servers", "reorder-folders"]) expect(serverRailCommitRequestSchema.safeParse({ commands: [{ kind, serverIds: ["a"], folderIds: [] }] }).success).toBe(false);
   const state = { ...snapshot(), topOrder: [{ kind: "folder" as const, id: "two" }, { kind: "server" as const, id: "b" }, { kind: "folder" as const, id: "one" }, { kind: "server" as const, id: "a" }] };
   expect(serverRailServerIds(state)).toEqual(["e", "b", "c", "d", "a"]);
+});
+
+it("sameSet rejects duplicates in either left or right arrays", () => {
+  expect(sameSet(["a", "b"], ["b", "a"])).toBe(true);
+  expect(sameSet(["a", "b"], ["a", "a"])).toBe(false);
+  expect(sameSet(["a", "a"], ["a", "b"])).toBe(false);
+  expect(sameSet(["a"], ["a", "b"])).toBe(false);
 });

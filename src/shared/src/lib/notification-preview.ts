@@ -1,7 +1,9 @@
 import { isMentionEndBoundary, isMentionStartBoundary } from "./community-mentions"
 import {
+  createBacktickScanState,
+  findCodeFenceEnd,
   findMatchingBacktickClose,
-  getCodeFenceOpener,
+  getCodeFenceOpenerAt,
   isHorizontalSpace,
   skipLeadingIndent,
 } from "./chat-markdown-scan"
@@ -162,32 +164,6 @@ function matchHtmlTagEnd(
   return null
 }
 
-function findCodeFenceEnd(text: string, lineStart: number, fenceChar: number, fenceLen: number): number {
-  const n = text.length
-  let pos = text.indexOf("\n", lineStart)
-  if (pos === -1) return n
-  pos += 1
-  while (pos < n) {
-    const nextNl = text.indexOf("\n", pos)
-    const lineEnd = nextNl === -1 ? n : nextNl
-    const indent = skipLeadingIndent(text, pos, lineEnd)
-    if (indent - pos <= 3 && indent < lineEnd && text.charCodeAt(indent) === fenceChar) {
-      let run = 0
-      while (indent + run < lineEnd && text.charCodeAt(indent + run) === fenceChar) run += 1
-      if (run >= fenceLen) {
-        let rest = indent + run
-        while (rest < lineEnd && isHorizontalSpace(text.charCodeAt(rest))) rest += 1
-        if (rest === lineEnd || text.charCodeAt(rest) === 13) {
-          return nextNl === -1 ? n : nextNl + 1
-        }
-      }
-    }
-    if (nextNl === -1) return n
-    pos = nextNl + 1
-  }
-  return n
-}
-
 /**
  * Strips HTML comments and (when `stripTags` is true) raw HTML tags in O(n)
  * while keeping fenced code, inline code, math, and autolinks intact.
@@ -203,6 +179,7 @@ export function stripHtmlMarkup(
   const n = cleaned.length
   const lastCommentClose = cleaned.includes("<!--") ? cleaned.lastIndexOf("-->") : -1
   const lastGt = stripTags ? cleaned.lastIndexOf(">") : -1
+  const backticks = createBacktickScanState()
   let out = ""
   let plainStart = 0
   let i = 0
@@ -217,8 +194,8 @@ export function stripHtmlMarkup(
       const nextNl = cleaned.indexOf("\n", i)
       const lineEnd = nextNl === -1 ? n : nextNl
       const indent = skipLeadingIndent(cleaned, i, lineEnd)
-      const fence = getCodeFenceOpener(cleaned.slice(i, lineEnd), indent - i)
-      if (fence && indent - i <= 3) {
+      const fence = indent - i <= 3 ? getCodeFenceOpenerAt(cleaned, indent, lineEnd) : null
+      if (fence) {
         const fenceEnd = findCodeFenceEnd(cleaned, i, fence.charCode, fence.len)
         i = fenceEnd
         atLineStart = true
@@ -234,7 +211,7 @@ export function stripHtmlMarkup(
     if (c === 96) {
       let run = 0
       while (i + run < n && cleaned.charCodeAt(i + run) === 96) run += 1
-      const closeEnd = findMatchingBacktickClose(cleaned, i + run, run)
+      const closeEnd = findMatchingBacktickClose(cleaned, i + run, run, backticks)
       if (closeEnd !== -1) {
         i = closeEnd
         continue
@@ -290,6 +267,7 @@ const PREVIEW_MARKER_PREFIXES = ["[alook-html-preview](", "[alook-ui]("] as cons
 export function stripOrphanPreviewMarkers(content: string): string {
   if (!content.includes("[alook-html-preview]") && !content.includes("[alook-ui]")) return content
   const n = content.length
+  const backticks = createBacktickScanState()
   let out = ""
   let plainStart = 0
   let i = 0
@@ -304,8 +282,8 @@ export function stripOrphanPreviewMarkers(content: string): string {
       const nextNl = content.indexOf("\n", i)
       const lineEnd = nextNl === -1 ? n : nextNl
       const indent = skipLeadingIndent(content, i, lineEnd)
-      const fence = getCodeFenceOpener(content.slice(i, lineEnd), indent - i)
-      if (fence && indent - i <= 3) {
+      const fence = indent - i <= 3 ? getCodeFenceOpenerAt(content, indent, lineEnd) : null
+      if (fence) {
         i = findCodeFenceEnd(content, i, fence.charCode, fence.len)
         atLineStart = true
         continue
@@ -320,7 +298,7 @@ export function stripOrphanPreviewMarkers(content: string): string {
     if (c === 96) {
       let run = 0
       while (i + run < n && content.charCodeAt(i + run) === 96) run += 1
-      const closeEnd = findMatchingBacktickClose(content, i + run, run)
+      const closeEnd = findMatchingBacktickClose(content, i + run, run, backticks)
       i = closeEnd !== -1 ? closeEnd : i + run
       continue
     }
@@ -361,6 +339,7 @@ export function stripOrphanPreviewMarkers(content: string): string {
 export function stripMentionDiscriminators(text: string): string {
   if (!text.includes("@") || !text.includes("#")) return text
   const n = text.length
+  const backticks = createBacktickScanState()
   let out = ""
   let plainStart = 0
   let i = 0
@@ -375,8 +354,8 @@ export function stripMentionDiscriminators(text: string): string {
       const nextNl = text.indexOf("\n", i)
       const lineEnd = nextNl === -1 ? n : nextNl
       const indent = skipLeadingIndent(text, i, lineEnd)
-      const fence = getCodeFenceOpener(text.slice(i, lineEnd), indent - i)
-      if (fence && indent - i <= 3) {
+      const fence = indent - i <= 3 ? getCodeFenceOpenerAt(text, indent, lineEnd) : null
+      if (fence) {
         i = findCodeFenceEnd(text, i, fence.charCode, fence.len)
         atLineStart = true
         continue
@@ -391,7 +370,7 @@ export function stripMentionDiscriminators(text: string): string {
     if (c === 96) {
       let run = 0
       while (i + run < n && text.charCodeAt(i + run) === 96) run += 1
-      const closeEnd = findMatchingBacktickClose(text, i + run, run)
+      const closeEnd = findMatchingBacktickClose(text, i + run, run, backticks)
       i = closeEnd !== -1 ? closeEnd : i + run
       continue
     }

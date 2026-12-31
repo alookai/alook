@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -381,4 +381,246 @@ describe("agy native session activity", () => {
     const actReader = new NativeSessionActivityReader(geminiDir, "slot-sess", "1.5.18", undefined, relSlot);
     expect(await actReader.activity()).toBe("idle");
   });
+
+  it.skipIf(Number(process.versions.node.split(".")[0]) < 22)(
+    "persistent NativeSessionActivityReader observes live WAL writes, schema upgrades, and DB file replacement",
+    async () => {
+      const module = "node:sqlite";
+      const { DatabaseSync } = await import(module);
+      const root = mkdtempSync(join(tmpdir(), "agy-persistent-"));
+      roots.push(root);
+      const directory = join(root, "antigravity-cli");
+      mkdirSync(directory);
+      const dbPath = join(directory, "conversation_summaries.db");
+      const db = new DatabaseSync(dbPath);
+      const reader = new NativeSessionActivityReader(root, "root-sess", "1.5.18", undefined, undefined, true);
+      try {
+        db.exec("PRAGMA journal_mode=WAL;");
+        db.exec(
+          "CREATE TABLE conversation_summaries("
+          + "conversation_id TEXT PRIMARY KEY,status TEXT,not_fully_idle INTEGER)",
+        );
+        db.prepare("INSERT INTO conversation_summaries VALUES(?,?,?)").run("root-sess", "CASCADE_RUN_STATUS_IDLE", 0);
+        expect(await reader.activity()).toBe("idle");
+        expect(await reader.childProgress()).toBeNull();
+
+        // Live WAL update visible on reused handle
+        db.prepare("UPDATE conversation_summaries SET status=?,not_fully_idle=1 WHERE conversation_id=?")
+          .run("CASCADE_RUN_STATUS_RUNNING", "root-sess");
+        expect(await reader.activity()).toBe("running");
+
+        // Schema upgrade detected via PRAGMA schema_version -> child columns become queryable
+        db.exec(
+          "ALTER TABLE conversation_summaries ADD COLUMN parent_conversation_id TEXT;"
+          + "ALTER TABLE conversation_summaries ADD COLUMN step_count INTEGER;"
+          + "ALTER TABLE conversation_summaries ADD COLUMN last_modified_time;",
+        );
+        db.prepare("INSERT INTO conversation_summaries VALUES(?,?,?,?,?,?)")
+          .run("child-1", "CASCADE_RUN_STATUS_RUNNING", 1, "root-sess", 4, "2026-12-31T00:00:00Z");
+        db.prepare("INSERT INTO conversation_summaries VALUES(?,?,?,?,?,?)")
+          .run("child-2", "CASCADE_RUN_STATUS_RUNNING", 1, "root-sess", -1, 1735603200);
+        db.prepare("INSERT INTO conversation_summaries VALUES(?,?,?,?,?,?)")
+          .run("", "CASCADE_RUN_STATUS_RUNNING", 1, "root-sess", 1, null);
+        expect(await reader.activity()).toBe("running");
+        expect(await reader.childProgress()).toEqual([
+          { conversationId: "child-1", stepCount: 4, lastModifiedTime: "2026-12-31T00:00:00Z" },
+          { conversationId: "child-2", stepCount: 0, lastModifiedTime: "1735603200" },
+        ]);
+      } finally {
+        db.close();
+      }
+
+      // Atomic rename replacement with new inode while handle is still cached -> triggers inode-mismatch reopen
+      const stagedPath = join(directory, "staged.db");
+      const staged = new DatabaseSync(stagedPath);
+      try {
+        staged.exec(
+          "CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY,status TEXT,not_fully_idle INTEGER)",
+        );
+        staged.prepare("INSERT INTO conversation_summaries VALUES(?,?,?)")
+          .run("root-sess", "CASCADE_RUN_STATUS_IDLE", 0);
+      } finally {
+        staged.close();
+      }
+      rmSync(`${dbPath}-wal`, { force: true });
+      rmSync(`${dbPath}-shm`, { force: true });
+      renameSync(stagedPath, dbPath);
+      expect(await reader.activity()).toBe("idle");
+
+      // Missing DB file closes cached handle cleanly
+      rmSync(dbPath, { force: true });
+      expect(await reader.childProgress()).toBeNull();
+      await expect(reader.activity()).rejects.toThrow();
+
+      // Non-SQLite file triggers open/PRAGMA error cleanup cleanly
+      writeFileSync(dbPath, "not-a-sqlite-file");
+      expect(await reader.childProgress()).toBeNull();
+      await expect(reader.activity()).rejects.toThrow();
+      rmSync(dbPath, { force: true });
+
+      const replacement = new DatabaseSync(dbPath);
+      try {
+        replacement.exec(
+          "CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY,status TEXT)",
+        );
+        expect(await reader.activity()).toBe("unknown");
+        replacement.exec("ALTER TABLE conversation_summaries ADD COLUMN not_fully_idle INTEGER");
+        replacement.prepare("INSERT INTO conversation_summaries VALUES(?,?,?)")
+          .run("root-sess", "CASCADE_RUN_STATUS_IDLE", 0);
+        expect(await reader.activity()).toBe("idle");
+
+        // Windows platform guard disables persistent handle caching safely
+        const origPlatform = process.platform;
+        Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+        try {
+          const winReader = new NativeSessionActivityReader(root, "root-sess", "1.5.18", undefined, undefined, true);
+          expect(await winReader.activity()).toBe("idle");
+          expect(await winReader.childProgress()).toBeNull();
+          winReader.close();
+        } finally {
+          Object.defineProperty(process, "platform", { value: origPlatform, configurable: true });
+        }
+      } finally {
+        reader.close();
+        replacement.close();
+      }
+    },
+  );
+
+  it.skipIf(process.platform === "win32" || Number(process.versions.node.split(".")[0]) < 22)(
+    "coalesces concurrent cold opens and closes handle if close() races mid-open",
+    async () => {
+      const module = "node:sqlite";
+      const { DatabaseSync } = await import(module);
+      const root = mkdtempSync(join(tmpdir(), "agy-open-race-"));
+      roots.push(root);
+      const directory = join(root, "antigravity-cli");
+      mkdirSync(directory);
+      const dbPath = join(directory, "conversation_summaries.db");
+      const seed = new DatabaseSync(dbPath);
+      try {
+        seed.exec(
+          "CREATE TABLE conversation_summaries("
+          + "conversation_id TEXT PRIMARY KEY,status TEXT,not_fully_idle INTEGER,"
+          + "parent_conversation_id TEXT,step_count INTEGER,last_modified_time TEXT)",
+        );
+        seed.prepare("INSERT INTO conversation_summaries VALUES(?,?,?,?,?,?)")
+          .run("root-sess", "CASCADE_RUN_STATUS_RUNNING", 1, null, 2, "2026-12-31T00:00:00Z");
+        seed.prepare("INSERT INTO conversation_summaries VALUES(?,?,?,?,?,?)")
+          .run("child-1", "CASCADE_RUN_STATUS_RUNNING", 1, "root-sess", 3, "2026-12-31T00:00:01Z");
+      } finally {
+        seed.close();
+      }
+
+      // Case 1: concurrent activity() + childProgress() share one openDatabase() call.
+      let openCount = 0;
+      let releaseOpen!: () => void;
+      const openGate = new Promise<void>((resolve) => {
+        releaseOpen = resolve;
+      });
+      const reader = new NativeSessionActivityReader(
+        root,
+        "root-sess",
+        "1.5.18",
+        async (targetPath) => {
+          openCount += 1;
+          await openGate;
+          return openNativeExecutionDatabase(targetPath);
+        },
+        undefined,
+        true,
+      );
+      try {
+        const pActivity = reader.activity();
+        const pChildren = reader.childProgress();
+        releaseOpen();
+        const [status, children] = await Promise.all([pActivity, pChildren]);
+        expect(openCount).toBe(1);
+        expect(status).toBe("running");
+        expect(children).toHaveLength(1);
+      } finally {
+        reader.close();
+      }
+
+      // Case 2: close() called while openDatabase() is in flight closes resolved handle immediately.
+      let closedCount = 0;
+      let releaseRace!: () => void;
+      const raceGate = new Promise<void>((resolve) => {
+        releaseRace = resolve;
+      });
+      const racingReader = new NativeSessionActivityReader(
+        root,
+        "root-sess",
+        "1.5.18",
+        async (targetPath) => {
+          await raceGate;
+          const realDb = await openNativeExecutionDatabase(targetPath);
+          return {
+            prepare: (sqlText: string) => realDb.prepare(sqlText),
+            close: () => {
+              closedCount += 1;
+              realDb.close();
+            },
+          };
+        },
+        undefined,
+        true,
+      );
+      const pendingActivity = racingReader.activity();
+      racingReader.close();
+      releaseRace();
+      await expect(pendingActivity).rejects.toThrow("closed during open");
+      expect(closedCount).toBe(1);
+
+      // Case 3: query and PRAGMA errors on a cached handle close and recover cleanly.
+      let failSchemaOnce = false;
+      let failActivityOnce = false;
+      let failChildOnce = false;
+      const flakyReader = new NativeSessionActivityReader(
+        root,
+        "root-sess",
+        "1.5.18",
+        async (targetPath) => {
+          const realDb = await openNativeExecutionDatabase(targetPath);
+          return {
+            prepare: (sqlText: string) => {
+              const stmt = realDb.prepare(sqlText);
+              return {
+                all: (...params: unknown[]) => {
+                  if (failSchemaOnce && sqlText.includes("schema_version")) {
+                    failSchemaOnce = false;
+                    throw new Error("schema pragma failed");
+                  }
+                  if (failActivityOnce && sqlText.includes("not_fully_idle")) {
+                    failActivityOnce = false;
+                    throw new Error("activity query failed");
+                  }
+                  if (failChildOnce && sqlText.includes("parent_conversation_id")) {
+                    failChildOnce = false;
+                    throw new Error("child query failed");
+                  }
+                  return stmt.all(...params);
+                },
+              };
+            },
+            close: () => realDb.close(),
+          };
+        },
+        undefined,
+        true,
+      );
+      try {
+        expect(await flakyReader.activity()).toBe("running");
+        failSchemaOnce = true;
+        expect(await flakyReader.activity()).toBe("running");
+        failActivityOnce = true;
+        await expect(flakyReader.activity()).rejects.toThrow("activity query failed");
+        failChildOnce = true;
+        expect(await flakyReader.childProgress()).toBeNull();
+        expect(await flakyReader.childProgress()).toHaveLength(1);
+      } finally {
+        flakyReader.close();
+      }
+    },
+  );
 });

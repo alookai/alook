@@ -92,11 +92,39 @@ export async function readFirstLine(filePath: string, maxBytes = 65_536): Promis
   }
 }
 
+const JSONL_STAT_CONCURRENCY = 32;
+const JSONL_RESOLVE_BATCH_MAX = 8;
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  let cursor = 0;
+  let failed = false;
+  const workerCount = Math.min(concurrency, items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (!failed && cursor < items.length) {
+        const idx = cursor;
+        cursor += 1;
+        try {
+          await worker(items[idx]!);
+        } catch (error) {
+          failed = true;
+          throw error;
+        }
+      }
+    }),
+  );
+}
+
 async function collectJsonlFileCandidates(
   root: string,
   options: JsonlScanOptions = {},
 ): Promise<JsonlFileCandidate[]> {
   const candidates: JsonlFileCandidate[] = [];
+  const filePaths: string[] = [];
   const readDirectory = options.readDirectory
     ?? ((directory: string) => readdir(directory, { withFileTypes: true }));
   const statPath = options.statPath ?? stat;
@@ -109,22 +137,32 @@ async function collectJsonlFileCandidates(
       if (isMissingPathError(error)) return;
       throw error;
     }
-    await Promise.all(entries.map(async (entry) => {
+    const subdirs: string[] = [];
+    for (const entry of entries) {
       const entryPath = path.join(directory, entry.name);
       if (entry.isDirectory() && remainingDepth > 0) {
-        await visit(entryPath, remainingDepth - 1, true);
+        subdirs.push(entryPath);
       } else if (includeFiles && entry.isFile() && entry.name.endsWith(".jsonl")) {
-        try {
-          const metadata = await statPath(entryPath);
-          if (metadata.isFile()) candidates.push({ filePath: entryPath, modifiedAt: metadata.mtime });
-        } catch (error) {
-          if (!isMissingPathError(error)) throw error;
-        }
+        filePaths.push(entryPath);
       }
-    }));
+    }
+    if (subdirs.length > 0) {
+      await runWithConcurrency(subdirs, JSONL_STAT_CONCURRENCY, (subdir) =>
+        visit(subdir, remainingDepth - 1, true));
+    }
   };
 
   await visit(root, options.maxDepth ?? Number.POSITIVE_INFINITY, options.includeRootFiles ?? true);
+  if (filePaths.length > 0) {
+    await runWithConcurrency(filePaths, JSONL_STAT_CONCURRENCY, async (entryPath) => {
+      try {
+        const metadata = await statPath(entryPath);
+        if (metadata.isFile()) candidates.push({ filePath: entryPath, modifiedAt: metadata.mtime });
+      } catch (error) {
+        if (!isMissingPathError(error)) throw error;
+      }
+    });
+  }
   return candidates;
 }
 
@@ -140,15 +178,27 @@ export async function discoverJsonlRecentContext(
   if (collector.satisfied) return collector.result();
   const candidates = await collectJsonlFileCandidates(options.root, options.scanOptions);
   candidates.sort((left, right) => right.modifiedAt.getTime() - left.modifiedAt.getTime());
-  for (const candidate of candidates) {
-    const projectPath = await options.resolveProjectPath(candidate.filePath);
-    if (!projectPath) continue;
-    collector.add({
-      sessionFilePath: candidate.filePath,
-      projectPath,
-      modifiedAt: candidate.modifiedAt,
-    });
-    if (collector.satisfied) break;
+  const batchSize = Math.min(
+    JSONL_RESOLVE_BATCH_MAX,
+    Math.max(2, request.recentProjectsTopK, request.recentSessionFilesTopK),
+  );
+  for (let start = 0; start < candidates.length && !collector.satisfied; start += batchSize) {
+    const slice = candidates.slice(start, start + batchSize);
+    const settled = await Promise.allSettled(
+      slice.map((candidate) => options.resolveProjectPath(candidate.filePath)),
+    );
+    for (let i = 0; i < slice.length; i += 1) {
+      const outcome = settled[i]!;
+      if (outcome.status === "rejected") throw outcome.reason;
+      const projectPath = outcome.value;
+      if (!projectPath) continue;
+      collector.add({
+        sessionFilePath: slice[i]!.filePath,
+        projectPath,
+        modifiedAt: slice[i]!.modifiedAt,
+      });
+      if (collector.satisfied) break;
+    }
   }
   return collector.result();
 }

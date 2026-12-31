@@ -350,4 +350,43 @@ describe("community notification target query", () => {
     const forumTarget = await getPushNotificationTarget(db, "msg-forum-root");
     expect(forumTarget?.canDirectReply).toBe(false);
   });
+
+  it("batch-hydrates serverSetup, botTrigger, and multi-attachment ordering across messages", async () => {
+    await seedMessages(db, [
+      { id: "msg-setup", authorId: "author-1", content: "setup", channelId: "dm-1", seq: 21 },
+      { id: "msg-trigger", authorId: "author-1", content: "trigger", channelId: "dm-1", seq: 22 },
+    ]);
+    sqlite.prepare(
+      "INSERT INTO community_server_setup_request (id, message_id, channel_id, requester_id, owner_id,"
+      + " status, spec, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, '2026-09-12T00:00:00Z')",
+    ).run("ssr-1", "msg-setup", "dm-1", "author-1", "author-1", JSON.stringify({ name: "Ops Hub" }));
+    sqlite.prepare(
+      "INSERT INTO community_bot_trigger_request (id, message_id, channel_id, requester_id, owner_id,"
+      + " status, spec, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, '2026-09-12T00:00:00Z')",
+    ).run(
+      "btr-1",
+      "msg-trigger",
+      "dm-1",
+      "author-1",
+      "author-1",
+      JSON.stringify({ targetName: "Nightly", action: "create" }),
+    );
+    const batch = await getPushNotificationTargetsByIds(db, [
+      "message-channel",
+      "msg-setup",
+      "msg-trigger",
+      "missing",
+    ]);
+    expect(batch.get("message-channel")?.attachments?.map((a) => a.id)).toEqual([
+      "attachment-1",
+      "attachment-2",
+    ]);
+    expect(batch.get("msg-setup")?.serverSetup).toEqual({ requestId: "ssr-1", name: "Ops Hub" });
+    expect(batch.get("msg-trigger")?.botTrigger).toEqual({
+      requestId: "btr-1",
+      targetName: "Nightly",
+      action: "create",
+    });
+    expect(batch.get("missing")).toBeNull();
+  });
 });

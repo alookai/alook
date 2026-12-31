@@ -111,6 +111,16 @@ describe("notification preview sanitizer", () => {
     expect(stripHtmlMarkupForNotification(`<div ${"a='".repeat(5_000)}>`).length).toBeGreaterThan(0)
     expect(stripOrphanPreviewMarkers("[alook-ui](".repeat(10_000)).length).toBe(110_000)
     expect(stripNotificationMentionDiscriminators(`${"@".repeat(10_000)}#1234`).length).toBeGreaterThan(0)
+    const runs = Array.from({ length: 80 }, (_, i) => `${"`".repeat(i + 2)} x `).join("")
+    const distinctBackticks = `${runs}${"a".repeat(8_000)} @Alice#1234 <b>tag</b>`
+    expect(stripHtmlMarkupForNotification(distinctBackticks)).not.toContain("<b>")
+    expect(stripNotificationMentionDiscriminators(distinctBackticks)).toContain("@Alice")
+    expect(stripNotificationMentionDiscriminators(distinctBackticks)).not.toContain("#1234")
+    const quoted = messagePreviewText({
+      content: `${runs} \`[[> "in-code"]]\` and [[> "quoted text"]]`,
+    })
+    expect(quoted).toContain("quoted text")
+    expect(quoted).toContain('[[> "in-code"]]')
     expect(performance.now() - start).toBeLessThan(1500)
   })
 })
