@@ -590,11 +590,11 @@ describe("DM sidebar pure-reuse sidechats", () => {
   })
 
   it("preserves tall expanded DM row measured height across dmOrderKey reorder without collapsing to 48px", () => {
-    const dmTall = makeDm({ id: "dm-tall", userId: "bot-tall", userName: "Alli", hasSidechats: true })
+    const dmTall = makeDm({ id: "dm-tall", userId: "bot-tall", name: "Alli", hasSidechats: true })
     const dmSecond = makeDm({
       id: "dm-second",
       userId: "user-2",
-      userName: "Bob",
+      name: "Bob",
       userIsBot: false,
       hasSidechats: false,
     })

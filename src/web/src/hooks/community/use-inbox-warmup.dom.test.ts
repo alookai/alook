@@ -467,10 +467,10 @@ describe("useInboxWarmup", () => {
         { client: owner.client },
         createElement(CommunityDbProvider, { registry: owner.registry }, children),
       )
+    type WarmupTarget = { channelId: string; throughSeq: number; serverId?: string }
     const hook = renderHook(
-      ({ targets }: { targets: Array<{ channelId: string; throughSeq: number; serverId?: string }> }) =>
-        useInboxWarmup(owner.client, targets, preloadChunk),
-      { initialProps: { targets: [] }, wrapper: Wrapper },
+      ({ targets }: { targets: WarmupTarget[] }) => useInboxWarmup(owner.client, targets, preloadChunk),
+      { initialProps: { targets: [] as WarmupTarget[] }, wrapper: Wrapper },
     )
     try {
       await act(async () => {
