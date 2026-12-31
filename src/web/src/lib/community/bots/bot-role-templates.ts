@@ -1,4 +1,5 @@
 import type { BotTemplateId } from "@alook/shared/bot-templates"
+import * as m from "#paraglide/messages"
 
 export type BotRoleTemplateId = BotTemplateId
 
@@ -15,48 +16,78 @@ export interface BotRoleUiMeta {
 export const BOT_ROLE_UI_META: readonly BotRoleUiMeta[] = [
   {
     id: "design-frontend",
-    role: "Design & Frontend",
+    get role() { return m.community_bots_roles_design_role() },
     avatarSeed: "role-design-studio",
     statusEmoji: "🎨",
-    statusText: "Visual previews",
-    shortSummary: "UI design, visual previews, and frontend code.",
-    tags: ["UI polish", "Visual diffs", "Frontend"],
+    get statusText() { return m.community_bots_roles_design_status() },
+    get shortSummary() { return m.community_bots_roles_design_summary() },
+    get tags(): readonly [string, string, string] {
+      return [
+        m.community_bots_roles_design_tag_ui(),
+        m.community_bots_roles_design_tag_diffs(),
+        m.community_bots_roles_design_tag_frontend(),
+      ]
+    },
   },
   {
     id: "architect-backend",
-    role: "Architect & Backend",
+    get role() { return m.community_bots_roles_architect_role() },
     avatarSeed: "role-architect-backend",
     statusEmoji: "🧱",
-    statusText: "Systems & PRs",
-    shortSummary: "System design, backend code, tests, and code review.",
-    tags: ["Architecture", "Code review", "Tests"],
+    get statusText() { return m.community_bots_roles_architect_status() },
+    get shortSummary() { return m.community_bots_roles_architect_summary() },
+    get tags(): readonly [string, string, string] {
+      return [
+        m.community_bots_roles_architect_tag_arch(),
+        m.community_bots_roles_architect_tag_review(),
+        m.community_bots_roles_architect_tag_tests(),
+      ]
+    },
   },
   {
     id: "ops-monitoring",
-    role: "Ops & Monitoring",
+    get role() { return m.community_bots_roles_ops_role() },
     avatarSeed: "role-ops-monitoring",
     statusEmoji: "📡",
-    statusText: "Live ops",
-    shortSummary: "Live logs, alerts, daily digests, and speed checks.",
-    tags: ["Alerts", "Daily digest", "Performance"],
+    get statusText() { return m.community_bots_roles_ops_status() },
+    get shortSummary() { return m.community_bots_roles_ops_summary() },
+    get tags(): readonly [string, string, string] {
+      return [
+        m.community_bots_roles_ops_tag_alerts(),
+        m.community_bots_roles_ops_tag_digest(),
+        m.community_bots_roles_ops_tag_perf(),
+      ]
+    },
   },
   {
     id: "personal-assistant",
-    role: "Personal Assistant",
+    get role() { return m.community_bots_roles_assistant_role() },
     avatarSeed: "role-personal-assistant",
     statusEmoji: "✉️",
-    statusText: "Daily helper",
-    shortSummary: "Email drafts, tidy files, notes, and daily reminders.",
-    tags: ["Email", "Local files", "Reminders"],
+    get statusText() { return m.community_bots_roles_assistant_status() },
+    get shortSummary() { return m.community_bots_roles_assistant_summary() },
+    get tags(): readonly [string, string, string] {
+      return [
+        m.common_email(),
+        m.community_bots_roles_assistant_tag_files(),
+        m.community_bots_roles_assistant_tag_reminders(),
+      ]
+    },
   },
   {
     id: "content-writer",
-    role: "Content Writer",
+    get role() { return m.community_bots_roles_writer_role() },
     avatarSeed: "role-writer-press",
     statusEmoji: "✍️",
-    statusText: "Drafts & docs",
-    shortSummary: "Blog posts, landing pages, docs, and release notes.",
-    tags: ["Blog & copy", "Docs", "Release notes"],
+    get statusText() { return m.community_bots_roles_writer_status() },
+    get shortSummary() { return m.community_bots_roles_writer_summary() },
+    get tags(): readonly [string, string, string] {
+      return [
+        m.community_bots_roles_writer_tag_blog(),
+        m.community_shell_onboarding_docs(),
+        m.changelog_release_notes(),
+      ]
+    },
   },
 ] as const
 

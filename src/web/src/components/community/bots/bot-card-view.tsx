@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactNode } from "react"
+import * as m from "#paraglide/messages"
 import { common_status_online } from "#paraglide/messages/common_status_online"
 import { community_bots_card_chat_aria } from "#paraglide/messages/community_bots_card_chat_aria"
 import { community_bots_card_chat_memory } from "#paraglide/messages/community_bots_card_chat_memory"
@@ -10,6 +10,7 @@ import { community_bots_card_status_unknown } from "#paraglide/messages/communit
 import {
   community_shell_daemon_update_status_offline,
 } from "#paraglide/messages/community_shell_daemon_update_status_offline"
+import type { MouseEvent, ReactNode } from "react"
 import {
   currentModelObservation,
   formatModelLabel,
@@ -84,9 +85,14 @@ export function BotCardView({
   const isContextCritical = hasContextLimit && displayContextPct >= 90
   const contextTitle = hasContext
     ? hasContextLimit
-      ? `Chat memory: ${displayContextPct}% full (${formatExactTokens(contextUsage.used)} / `
-        + `${formatExactTokens(contextUsage.limit!)} tokens)`
-      : `Chat memory: ${formatExactTokens(contextUsage.used)} tokens`
+      ? m.community_bots_card_chat_memory_full({
+          pct: displayContextPct,
+          used: formatExactTokens(contextUsage.used),
+          max: formatExactTokens(contextUsage.limit!),
+        })
+      : m.community_bots_card_chat_memory_tokens({
+          used: formatExactTokens(contextUsage.used),
+        })
     : undefined
   const observed = bot.machineId && bot.runtimeConfigRevision !== undefined
     ? currentModelObservation({ ...bot, machineId: bot.machineId, runtimeConfigRevision: bot.runtimeConfigRevision }, bot.modelObservation)
@@ -99,11 +105,18 @@ export function BotCardView({
     selected &&
     !isObservedModelMatchingSelection(bot.runtime, observed?.model ?? null, bot.modelName, bot.reasoningEffort),
   )
-  const label = actual ?? selected ?? "Default"
+  const label = actual ?? selected ?? m.community_settings_server_theme_default()
+  const baseTitle = observed?.model
+    ?? bot.modelName
+    ?? m.community_bots_card_model_default_title({ runtime: runtimeLabel(bot.runtime) })
   const title = different
-    ? `Currently using ${observed?.model} · Switching to ${bot.modelName} on next reply`
-    : (observed?.model ?? bot.modelName ?? `Default — ${runtimeLabel(bot.runtime)} chooses the model`)
-      + (pending ? " · Applying next" : "")
+    ? m.community_bots_card_model_switching_title({
+        actual: observed?.model ?? "",
+        selected: bot.modelName ?? "",
+      })
+    : pending
+      ? `${baseTitle} · ${community_bots_card_model_applying_next()}`
+      : baseTitle
   const handleClick = onClick
     ? (event: MouseEvent<HTMLDivElement>) => {
         if (!shouldActivateCardClick(event)) return

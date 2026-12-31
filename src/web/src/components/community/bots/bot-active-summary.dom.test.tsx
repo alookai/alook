@@ -1,6 +1,12 @@
-import { describe, expect, it, vi } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { render, setupUser } from "@/test/react-dom-harness"
-import { BotActiveSummary } from "./bot-active-summary"
+import { BotActiveSummary, CapacityUsageTriggerContent } from "./bot-active-summary"
+
+afterEach(() => {
+  setLocale("en", { reload: false })
+})
 
 const summary = {
   isFounder: false,
@@ -69,5 +75,34 @@ describe("BotActiveSummary", () => {
     const planSpan = view.getByText("· Free")
     expect(unitSpan).toHaveClass("hidden", "sm:inline")
     expect(planSpan).toHaveClass("hidden", "sm:inline")
+  })
+
+  it("localizes singular/plural bot and machine trigger labels across locales", () => {
+    const oneMachine = render(
+      <CapacityUsageTriggerContent
+        kind="machine"
+        summary={{ ownedCount: 1, limit: 1, isFounder: true, plan: { id: "free", displayName: "Free" } }}
+        inUse={1}
+        loadingLabel="Machines"
+      />,
+    )
+    expect(oneMachine.container.textContent).toContain("1/1 machine")
+    expect(oneMachine.container.textContent).toContain(m.community_billing_founder_name())
+
+    const multiMachine = render(
+      <CapacityUsageTriggerContent
+        kind="machine"
+        summary={{ ownedCount: 2, limit: 5, isFounder: false, plan: { id: "pro", displayName: "Pro" } }}
+        inUse={2}
+        loadingLabel="Machines"
+      />,
+    )
+    expect(multiMachine.container.textContent).toContain("2/5 machines")
+
+    setLocale("zh-CN", { reload: false })
+    const zhBot = render(
+      <BotActiveSummary summary={{ ...summary, activeCount: 1, ownedCount: 1, limit: 1 }} />,
+    )
+    expect(zhBot.getByRole("button")).toHaveTextContent(m.community_bots_summary_unit_bot_one())
   })
 })

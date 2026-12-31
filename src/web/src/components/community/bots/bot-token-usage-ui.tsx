@@ -23,10 +23,6 @@ export { modelLogoProvider }
 const METER_BLOCKS = 10
 const RANK_BADGE_VARIANTS = { 1: "default", 2: "secondary", 3: "outline" } as const
 
-export function pluralCount(count: number, singular: string, plural = `${singular}s`): string {
-  return `${count} ${count === 1 ? singular : plural}`
-}
-
 export function formatOrdinalRank(rank: number): string {
   const mod100 = rank % 100
   if (mod100 >= 11 && mod100 <= 13) return `${rank}th`

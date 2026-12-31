@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
+import { afterEach, describe, expect, it } from "vitest"
 import { RUNTIME_UPDATE_CAPABILITY } from "@alook/shared"
 import {
   canShowManualRuntimeUpdate,
@@ -36,8 +38,20 @@ describe("runtime-updates selectors & formatters", () => {
     expect(formatRuntimeVersion("v2.1.0-beta.1")).toBe("v2.1.0-beta.1")
     expect(formatRuntimeVersion(null)).toBeNull()
     expect(formatInstallMethodLabel("npm")).toBe("Installed via npm")
+    expect(formatInstallMethodLabel("pnpm")).toBe("Installed via pnpm")
     expect(formatInstallMethodLabel("brew")).toBe("Installed via Homebrew")
+    expect(formatInstallMethodLabel("native")).toBe("Installed natively")
+    expect(formatInstallMethodLabel("app_managed")).toBe("Managed by its desktop app")
     expect(formatInstallMethodLabel("unknown")).toBeNull()
+    expect(formatInstallMethodLabel(null)).toBeNull()
+
+    setLocale("zh-CN", { reload: false })
+    expect(formatInstallMethodLabel("npm")).toBe(m.community_bots_runtime_install_npm())
+    expect(formatInstallMethodLabel("pnpm")).toBe(m.community_bots_runtime_install_pnpm())
+    expect(formatInstallMethodLabel("brew")).toBe(m.community_bots_runtime_install_brew())
+    expect(formatInstallMethodLabel("native")).toBe(m.community_bots_runtime_install_native())
+    expect(formatInstallMethodLabel("app_managed")).toBe(m.community_machines_runtime_app_managed())
+    setLocale("en", { reload: false })
     expect(getManualRuntimeUpdateCommand("claude", "brew")).toBe("brew upgrade --cask claude-code")
     expect(getManualRuntimeUpdateCommand("codex-cli", "brew")).toBe("brew upgrade codex")
     expect(getManualRuntimeUpdateCommand("devin", "brew")).toBe("brew upgrade --cask devin-cli")
@@ -145,4 +159,8 @@ describe("runtime-updates selectors & formatters", () => {
     expect(getUpgradableRuntimeIds({ ...twoOutdated, capabilities: [] }, latest)).toEqual([])
     expect(getUpgradableRuntimeIds(twoOutdated, undefined)).toEqual([])
   })
+})
+
+afterEach(() => {
+  setLocale("en", { reload: false })
 })

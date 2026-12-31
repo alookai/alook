@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import {
   community_bots_token_usage_active_day_tooltip,
 } from "#paraglide/messages/community_bots_token_usage_active_day_tooltip"
@@ -130,10 +131,14 @@ export function InteractiveUsageChart({
 
   const headlineValue = isActiveMode
     ? (selected
-        ? (selected.activeUnavailable ? "No data" : formatActiveDuration(selected.activeMs))
+        ? (selected.activeUnavailable
+            ? m.community_bots_quota_no_data()
+            : formatActiveDuration(selected.activeMs))
         : (hasActiveTimeData ? formatActiveDuration(totalActiveMs) : "—"))
     : (selected
-        ? (selected.unavailable ? "No data" : formatCompactTokens(selected.total))
+        ? (selected.unavailable
+            ? m.community_bots_quota_no_data()
+            : formatCompactTokens(selected.total))
         : (hasKnownData ? formatCompactTokens(total) : "—"))
 
   const exactSelected = !isActiveMode && selected && !selected.unavailable ? formatExactTokens(selected.total) : null
@@ -165,8 +170,12 @@ export function InteractiveUsageChart({
     : null
   const inlineTokensLabel = isActiveMode
     ? (selected
-        ? (!selected.unavailable && selected.total > 0 ? `${formatCompactTokens(selected.total)} tokens` : null)
-        : (hasKnownData && total > 0 ? `${formatCompactTokens(total)} tokens` : null))
+        ? (!selected.unavailable && selected.total > 0
+            ? m.community_bots_usage_tokens_count({ tokens: formatCompactTokens(selected.total) })
+            : null)
+        : (hasKnownData && total > 0
+            ? m.community_bots_usage_tokens_count({ tokens: formatCompactTokens(total) })
+            : null))
     : null
 
   return (
@@ -221,7 +230,9 @@ export function InteractiveUsageChart({
               </>
             ) : (
               <>
-                {showPeriodLabel && <span>{community_bots_token_usage_last_days({ days: windowDays })}</span>}
+                {showPeriodLabel && (
+                  <span>{community_bots_token_usage_last_days({ days: windowDays })}</span>
+                )}
                 {hasModeData && (
                   <>
                     <span>
@@ -288,8 +299,18 @@ export function InteractiveUsageChart({
               const rawDay = rawDaysByKey?.get(day.day)
               const dayLabel = formatUsageDayLabel(day.day)
               const label = isActiveMode
-                ? `${dayLabel}: ${day.activeUnavailable ? "No agent time" : `${formatActiveDuration(day.activeMs)} agent time`}`
-                : `${dayLabel}: ${day.unavailable ? "No data" : `${formatCompactTokens(day.total)} tokens`}`
+                ? (day.activeUnavailable
+                    ? m.community_bots_usage_bar_no_agent_time_aria({ day: dayLabel })
+                    : m.community_bots_usage_bar_agent_time_aria({
+                        day: dayLabel,
+                        duration: formatActiveDuration(day.activeMs),
+                      }))
+                : (day.unavailable
+                    ? m.community_bots_quota_day_no_data_aria({ day: dayLabel })
+                    : m.community_bots_usage_bar_tokens_aria({
+                        day: dayLabel,
+                        tokens: formatCompactTokens(day.total),
+                      }))
 
               return (
                 <Tooltip key={day.day}>
@@ -364,7 +385,11 @@ export function InteractiveUsageChart({
         <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
           <span>{firstDay ? formatUsageDayLabel(firstDay.day) : ""}</span>
           <span>
-            {lastDay ? (lastDay.period === "in_progress" ? home_demo_today() : formatUsageDayLabel(lastDay.day)) : ""}
+            {lastDay
+              ? (lastDay.period === "in_progress"
+                  ? home_demo_today()
+                  : formatUsageDayLabel(lastDay.day))
+              : ""}
           </span>
         </div>
       </div>

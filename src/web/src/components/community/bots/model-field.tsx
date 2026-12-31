@@ -1,6 +1,6 @@
 "use client"
 
-import { useAtom, useCreateAtom } from "@tanstack/react-store";
+import * as m from "#paraglide/messages"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { community_bots_model_custom_aria } from "#paraglide/messages/community_bots_model_custom_aria"
 import { community_bots_model_custom_option } from "#paraglide/messages/community_bots_model_custom_option"
@@ -13,6 +13,7 @@ import {
 } from "#paraglide/messages/community_bots_model_provider_placeholder"
 import { community_bots_model_required_label } from "#paraglide/messages/community_bots_model_required_label"
 import { tools_codex_model_label } from "#paraglide/messages/tools_codex_model_label"
+import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useId, useMemo } from "react"
 import { isImeConfirming } from "@/lib/ime"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -110,22 +111,24 @@ export function ModelField({
     : undefined
   const effectiveError = error ?? liveFormatError
   const helperCopy = isLegacyOutOfCatalog
-    ? "Current model isn't in this machine's list. Choose a listed model to switch."
+    ? m.community_bots_model_hint_legacy()
     : requiresProviderModel
       ? showCustomInput
-        ? "Use provider/model format (e.g. anthropic/claude-sonnet-4-5 or openai/gpt-5)."
+        ? m.community_bots_model_hint_provider_custom()
         : allowCustom
-          ? "Choose a model or enter provider/model (e.g. anthropic/claude-sonnet-4-5)."
-          : "Choose a model before saving."
-      : "Choose a model before saving."
+          ? m.community_bots_model_hint_provider_choose()
+          : m.community_bots_model_hint_choose()
+      : m.community_bots_model_hint_choose()
   const showHint = Boolean(
     effectiveError
     || isLegacyOutOfCatalog
     || required
     || (requiresProviderModel && showCustomInput),
   )
-  const defaultLabel = runtime ? `Default (${runtimeLabel(runtime.id)}'s own default)` : "Default"
-  const placeholder = required ? "Select a model" : defaultLabel
+  const defaultLabel = runtime
+    ? m.community_bots_model_default_runtime({ runtime: runtimeLabel(runtime.id) })
+    : m.community_settings_server_theme_default()
+  const placeholder = required ? m.community_bots_model_select_placeholder() : defaultLabel
   const normalizedFilter = filterQuery.trim().toLowerCase()
   const filteredModels = normalizedFilter
     ? models.filter((model) => model.id.toLowerCase().includes(normalizedFilter)

@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { community_bots_plan_capacity_avg_legend } from "#paraglide/messages/community_bots_plan_capacity_avg_legend"
 import { community_bots_plan_capacity_based_on } from "#paraglide/messages/community_bots_plan_capacity_based_on"
 import { community_bots_plan_capacity_collecting } from "#paraglide/messages/community_bots_plan_capacity_collecting"
@@ -28,6 +29,7 @@ import { community_bots_plan_capacity_title } from "#paraglide/messages/communit
 import { community_bots_plan_capacity_tooltip } from "#paraglide/messages/community_bots_plan_capacity_tooltip"
 import { community_bots_token_usage_avg } from "#paraglide/messages/community_bots_token_usage_avg"
 import { home_demo_today } from "#paraglide/messages/home_demo_today"
+import { getLocale } from "#paraglide/runtime"
 import { useId, useMemo, useState } from "react"
 import { calendarDayKeyDaysAgo, formatEstimatedUsd } from "@alook/shared"
 import { InfoIcon } from "@/components/icons/lucide"
@@ -133,7 +135,7 @@ export function formatCycleUnit(windowLabel: string): string {
 
 function formatAxisUsd(usd: number): string {
   if (!Number.isFinite(usd) || usd <= 0) return "$0"
-  if (usd >= 10) return `$${Math.round(usd).toLocaleString("en-US")}`
+  if (usd >= 10) return `$${Math.round(usd).toLocaleString(getLocale())}`
   return usd >= 1 ? `$${Number.isInteger(usd) ? usd.toFixed(0) : usd.toFixed(1)}` : `$${usd.toFixed(2)}`
 }
 
@@ -142,7 +144,12 @@ function formatBadgeMetric(est: PlanTokenCapacityEstimate): { text: string; isUs
     const partial = est.costCoverage === "partial" ? "+" : ""
     return { text: `~${formatEstimatedUsd(est.estimatedUsdPerFullPlan)}${partial}${formatCycleUnit(est.windowLabel)}`, isUsd: true }
   }
-  return { text: est.status === "collecting" ? "Collecting" : "No pricing", isUsd: false }
+  return {
+    text: est.status === "collecting"
+      ? community_bots_plan_capacity_collecting_badge()
+      : community_bots_plan_capacity_no_pricing_badge(),
+    isUsd: false,
+  }
 }
 
 function computeChartDomain(values: readonly number[]): { min: number; mid: number; max: number } {
@@ -244,9 +251,22 @@ function formatDayAriaLabel(entry: DayEntry, isMulti: boolean): string {
   }
   if (!isMulti) {
     const f = fmt(entry.items[0]!.series, entry.items[0]!.plotted)
-    return `${dayLabel}: ${f.usd} (${f.spent} for ${f.pct} of limit)`
+    return m.community_bots_capacity_day_single_aria({
+      day: dayLabel,
+      usd: f.usd,
+      spent: f.spent,
+      pct: f.pct,
+    })
   }
-  return `${dayLabel}: ${entry.items.map(({ series, plotted }) => { const f = fmt(series, plotted); return `${agentDisplayName(series.estimate)} ${f.usd} (${f.pct} of limit)` }).join(", ")}`
+  const items = entry.items.map(({ series, plotted }) => {
+    const f = fmt(series, plotted)
+    return m.community_bots_capacity_day_multi_item({
+      name: agentDisplayName(series.estimate),
+      usd: f.usd,
+      pct: f.pct,
+    })
+  }).join(", ")
+  return m.community_bots_capacity_day_multi_aria({ day: dayLabel, items })
 }
 
 function DashedLegend({ label, mono = false }: { label: string; mono?: boolean }) {
@@ -395,8 +415,13 @@ function PlanCapacityComparisonPanel({
   const firstDay = chart?.timelineDays[0] ?? null
   const lastDay = chart?.timelineDays.at(-1) ?? null
   const chartAriaLabel = isMulti
-    ? `Daily estimated value comparison across ${readyEstimates.map(agentDisplayName).join(", ")}`
-    : `${single.label} daily estimated value trend, 30-day average ${formatBadgeMetric(single).text}`
+    ? m.community_bots_capacity_chart_multi_aria({
+        names: readyEstimates.map(agentDisplayName).join(", "),
+      })
+    : m.community_bots_capacity_chart_single_aria({
+        name: single.label,
+        avg: formatBadgeMetric(single).text,
+      })
 
   return (
     <div className="flex min-w-0 flex-col gap-2.5">

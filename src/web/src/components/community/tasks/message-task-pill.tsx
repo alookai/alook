@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { ArrowUpRight } from "@/components/icons/lucide"
 import { InlineMarkdown } from "@/components/community/messages/markdown/inline-marks"
 import { isPrimaryUnmodifiedPointerDown } from "@/lib/analytics-foundation"
@@ -8,6 +9,7 @@ import {
   formatTaskBlockerLabel,
   formatTaskBlockerTooltip,
   formatTaskBotLabel,
+  formatTaskHolderTooltip,
   formatTaskPlainText,
   formatTaskPreviewText,
   formatTaskTitle,
@@ -31,17 +33,30 @@ export function MessageTaskPill({ task, onOpen, hideSummary = false, className }
   const plainSummary = rawNote
     ? formatTaskPlainText(rawNote)
     : formatTaskPlainText(task.title, task.participants.map((p) => p.botName))
-  const botLabel = formatTaskBotLabel(task.participants) || "Bot"
+  const botLabel = formatTaskBotLabel(task.participants) || m.community_bots_privacy_bot_label()
   const blockerLabel = task.status === "blocked" ? formatTaskBlockerLabel(task.blockedBy) : ""
   const blockerTooltip = task.status === "blocked" ? formatTaskBlockerTooltip(task.blockedBy) : undefined
   const holderLabel = task.status === "hold" ? formatTaskBlockerLabel(task.holdBy) : ""
-  const holderTooltip = task.status === "hold" ? formatTaskBlockerTooltip(task.holdBy, "Held by") : undefined
-  const actorSuffix = blockerLabel
-    ? `, waiting on ${blockerLabel}`
+  const holderTooltip = task.status === "hold" ? formatTaskHolderTooltip(task.holdBy) : undefined
+  const ariaLabel = blockerLabel
+    ? m.community_bots_task_pill_aria_waiting({
+        bot: botLabel,
+        status: meta.label,
+        actor: blockerLabel,
+        summary: plainSummary,
+      })
     : holderLabel
-      ? `, held by ${holderLabel}`
-      : ""
-  const ariaLabel = `${botLabel} task: ${meta.label}${actorSuffix}. ${plainSummary}`
+      ? m.community_bots_task_pill_aria_held({
+          bot: botLabel,
+          status: meta.label,
+          actor: holderLabel,
+          summary: plainSummary,
+        })
+      : m.community_bots_task_pill_aria({
+          bot: botLabel,
+          status: meta.label,
+          summary: plainSummary,
+        })
 
   return (
     <div data-slot="message-task-pill-wrap" className={cn("@container -mt-0.5 flex w-full min-w-0 items-start", className)}>

@@ -1,6 +1,6 @@
 "use client"
 
-import { useAtom, useCreateAtom } from "@tanstack/react-store"
+import * as m from "#paraglide/messages"
 import {
   community_bots_quota_daily_remaining_aria,
 } from "#paraglide/messages/community_bots_quota_daily_remaining_aria"
@@ -16,6 +16,8 @@ import {
   community_shell_rail_active_sessions_title,
 } from "#paraglide/messages/community_shell_rail_active_sessions_title"
 import { pricing_action_unavailable } from "#paraglide/messages/pricing_action_unavailable"
+import { getLocale } from "#paraglide/runtime"
+import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { ChevronRight, Gauge } from "@/components/icons/lucide"
 import {
   calendarDayKeyDaysAgo,
@@ -48,22 +50,22 @@ import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import type { MachineBackendQuota } from "@/hooks/community/use-machines"
 
-const RESET_FMT = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-})
+const resetFormatters = new Map<string, Intl.DateTimeFormat>()
+const dayLabelFormatters = new Map<string, Intl.DateTimeFormat>()
+const observedTimeFormatters = new Map<string, Intl.DateTimeFormat>()
 
-const DAY_LABEL_FMT = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "numeric",
-})
-
-const OBSERVED_TIME_FMT = new Intl.DateTimeFormat(undefined, {
-  hour: "2-digit",
-  minute: "2-digit",
-})
+function getCachedDateFmt(
+  cache: Map<string, Intl.DateTimeFormat>,
+  options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  const locale = getLocale()
+  let formatter = cache.get(locale)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, options)
+    cache.set(locale, formatter)
+  }
+  return formatter
+}
 
 export {
   quotaBucketIdentity,
@@ -74,7 +76,7 @@ export {
 }
 
 function percentLabel(limit: QuotaLimit): string {
-  return `${remainingPercent(limit)}% left`
+  return community_bots_quota_percent_left({ percent: remainingPercent(limit) })
 }
 
 function dailyHistoryWindowPriority(limit: QuotaLimit): number {
@@ -104,16 +106,21 @@ function productLabel(limit: QuotaLimit): string {
 function modelLabel(limit: QuotaLimit): string | null {
   const model = limit.bucket.model
   if (model.kind === "not_applicable") return null
-  return model.kind === "unknown" ? "Model unavailable" : model.id
+  return model.kind === "unknown" ? m.community_bots_quota_model_unavailable() : model.id
 }
 
 export function quotaRowWindowLabel(limit: QuotaLimit): string {
   const raw = limit.bucket.window.displayName.trim()
-  if (/^five\s+hour\s+limit(?:\s+remaining)?$/i.test(raw)) return "5h limit"
+  if (/^five\s+hour\s+limit(?:\s+remaining)?$/i.test(raw)) {
+    return m.community_bots_quota_window_5h()
+  }
   const periodLimit = /^(weekly|daily|monthly|session)\s+limit(?:\s+remaining)?$/i.exec(raw)
   if (periodLimit) {
-    const period = periodLimit[1]!
-    return `${period[0]!.toUpperCase()}${period.slice(1).toLowerCase()} limit`
+    const period = periodLimit[1]!.toLowerCase()
+    if (period === "weekly") return m.community_bots_quota_window_weekly()
+    if (period === "daily") return m.community_bots_quota_window_daily()
+    if (period === "monthly") return m.community_bots_quota_window_monthly()
+    return m.community_bots_quota_window_session()
   }
   return raw.replace(/\s+remaining$/i, "").trim() || raw
 }
@@ -134,18 +141,30 @@ function quotaLimitCompactLabel(limit: QuotaLimit): string {
 function resetExactLabel(limit: QuotaLimit): string | undefined {
   if (!limit.resetsAt) return undefined
   const parsed = new Date(limit.resetsAt)
-  return Number.isNaN(parsed.getTime()) ? undefined : `Resets ${RESET_FMT.format(parsed)}`
+  if (Number.isNaN(parsed.getTime())) return undefined
+  const when = getCachedDateFmt(resetFormatters, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(parsed)
+  return m.community_bots_quota_resets_at({ when })
 }
 
 function formatDayShort(day: string): string {
   const parsed = new Date(`${day}T12:00:00Z`)
-  return Number.isNaN(parsed.getTime()) ? day : DAY_LABEL_FMT.format(parsed)
+  if (Number.isNaN(parsed.getTime())) return day
+  return getCachedDateFmt(dayLabelFormatters, { month: "short", day: "numeric" }).format(parsed)
 }
 
 function formatObservedClock(observedAt: string | null | undefined): string | null {
   if (!observedAt) return null
   const parsed = new Date(observedAt)
-  return Number.isNaN(parsed.getTime()) ? null : OBSERVED_TIME_FMT.format(parsed)
+  if (Number.isNaN(parsed.getTime())) return null
+  return getCachedDateFmt(observedTimeFormatters, {
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(parsed)
 }
 
 function quotaToneTextClass(remainingPct: number): string {
@@ -193,18 +212,22 @@ function hasQuotaLimits(entry: MachineBackendQuota): boolean {
 
 function quotaPlaceholder(entries: MachineBackendQuota[] | undefined): string | null {
   if (entries?.some(hasQuotaLimits)) return null
-  if (!entries?.length) return "Usage limits unavailable"
+  if (!entries?.length) return community_bots_quota_unavailable()
   if (entries.some((entry) => entry.capability === "supported" && entry.snapshot.status === "pending")) {
-    return "Checking usage limits…"
+    return m.community_bots_quota_checking()
   }
-  if (entries.every((entry) => entry.capability === "unsupported")) return "Usage limits not supported"
-  return "Usage limits unavailable"
+  if (entries.every((entry) => entry.capability === "unsupported")) {
+    return m.community_bots_quota_not_supported()
+  }
+  return community_bots_quota_unavailable()
 }
 
 function backendPlaceholder(entry: MachineBackendQuota): string {
-  if (entry.capability === "unsupported") return "Not supported"
-  if (entry.capability === "supported" && entry.snapshot.status === "pending") return "Pending"
-  return "Unavailable"
+  if (entry.capability === "unsupported") return m.community_bots_quota_backend_not_supported()
+  if (entry.capability === "supported" && entry.snapshot.status === "pending") {
+    return m.community_settings_computer_use_checking()
+  }
+  return pricing_action_unavailable()
 }
 
 type BackendQuotaSummary = {
@@ -287,9 +310,10 @@ function QuotaHistoryBarStrip({
             const pct = point.primaryRemainingPct
             const barHeight = pct !== null ? Math.max(10, Math.round(pct)) : 0
             const observed = formatObservedClock(point.entry?.observedAt)
+            const dayLabel = formatDayShort(point.day)
             const ariaLabel = pct !== null
-              ? `${formatDayShort(point.day)}: ${pct}% usage left`
-              : `${formatDayShort(point.day)}: No data`
+              ? m.community_bots_quota_day_left_aria({ day: dayLabel, pct })
+              : m.community_bots_quota_day_no_data_aria({ day: dayLabel })
 
             return (
               <Tooltip key={point.day}>
@@ -601,8 +625,11 @@ export function MachineQuotaSummary({
       : count
   ), 0)
   const summary = backendSummaries.map(({ entry, limit }) => {
-    const stale = entry.snapshot.status === "stale" ? ", outdated" : ""
-    return `${backendLabel(entry.scope.agentBackendId)} ${percentLabel(limit)}${stale}`
+    const backend = backendLabel(entry.scope.agentBackendId)
+    const percent = percentLabel(limit)
+    return entry.snapshot.status === "stale"
+      ? m.community_bots_quota_summary_item_outdated({ backend, percent })
+      : `${backend} ${percent}`
   }).join("; ")
   const providerSummaries = placeholder
     ? summaryEntries.map((entry) => ({
@@ -613,9 +640,13 @@ export function MachineQuotaSummary({
       }))
     : backendSummaries.map(({ entry, limit }) => {
         const stale = entry.snapshot.status === "stale"
+        const backend = backendLabel(entry.scope.agentBackendId)
+        const percent = percentLabel(limit)
         return {
           id: entry.scope.agentBackendId,
-          title: `${backendLabel(entry.scope.agentBackendId)}: ${percentLabel(limit)}${stale ? " (outdated)" : ""}`,
+          title: stale
+            ? m.community_bots_quota_provider_title_outdated({ backend, percent })
+            : `${backend}: ${percent}`,
           remaining: remainingPercent(limit),
           stale,
         }
@@ -629,10 +660,25 @@ export function MachineQuotaSummary({
     .filter((item): item is typeof item & { remaining: number } => item.remaining !== null)
     .map((item) => `${item.remaining}%`)
   const quotaAriaLabel = placeholder
-    ? `Quota details: ${summaryEntries.map((entry) => backendLabel(entry.scope.agentBackendId)).join(", ")}. ${placeholder}`
+    ? m.community_bots_quota_aria_placeholder({
+        backends: summaryEntries.map((entry) => backendLabel(entry.scope.agentBackendId)).join(", "),
+        status: placeholder,
+      })
     : visiblePercentList.length > 1
-      ? `Quota details: ${visiblePercentList.join(" ")} — ${summary}. ${limitCount} ${limitCount === 1 ? "limit" : "limits"}`
-      : `Quota details: ${summary}. ${limitCount} ${limitCount === 1 ? "limit" : "limits"}`
+      ? (limitCount === 1
+          ? m.community_bots_quota_aria_multi_one({
+              percents: visiblePercentList.join(" "),
+              summary,
+              count: limitCount,
+            })
+          : m.community_bots_quota_aria_multi_other({
+              percents: visiblePercentList.join(" "),
+              summary,
+              count: limitCount,
+            }))
+      : (limitCount === 1
+          ? m.community_bots_quota_aria_single_one({ summary, count: limitCount })
+          : m.community_bots_quota_aria_single_other({ summary, count: limitCount }))
 
   return (
     <Popover

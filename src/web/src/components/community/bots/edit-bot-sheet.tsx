@@ -1,6 +1,6 @@
 "use client"
 
-import { createStore, useAtom, useCreateAtom } from "@tanstack/react-store";
+import * as m from "#paraglide/messages"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { community_bots_edit_description } from "#paraglide/messages/community_bots_edit_description"
 import { community_bots_edit_title } from "#paraglide/messages/community_bots_edit_title"
@@ -22,6 +22,7 @@ import {
 } from "#paraglide/messages/community_bots_privacy_reconnect_machine"
 import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
 import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
+import { createStore, useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useQueryClient } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
 import { isAbortError } from "@/lib/errors"
@@ -223,7 +224,7 @@ export function EditBotSheet({
     const assert = source.capture()
     assert()
     if (!name.trim()) {
-      setNameError("Name is required")
+      setNameError(m.community_bots_form_name_required())
       return
     }
     const nextModelError = modelOrRuntimeChanged
@@ -268,40 +269,44 @@ export function EditBotSheet({
           try { assert() } catch { return }
           if (isAbortError(e)) return
           avatarFailed = true
-          toastApiError(e, "Bot updated, but the avatar photo failed to upload", assert)
+          toastApiError(e, m.community_bots_edit_avatar_failed(), assert)
         }
       }
       if (!avatarFailed) {
         if ((runtimeChanged || modelChanged) && result.application === "saved_not_applied") {
-          toast.success("AI agent settings saved — applies when the bot comes online.")
+          toast.success(m.community_bots_edit_runtime_saved_offline())
         } else if (runtimeChanged) {
-          toast.success(`Switched AI agent to ${runtimeLabel(runtime)}`)
+          toast.success(m.community_bots_edit_runtime_switched({ runtime: runtimeLabel(runtime) }))
         } else if (modelChanged) {
-          toast.success(`Model saved: ${model ?? "Default"}`)
+          toast.success(
+            m.community_bots_edit_model_saved({
+              model: model ?? m.community_settings_server_theme_default(),
+            }),
+          )
         } else if (reasoningEffortChanged) {
           toast.success(
             result.application === "next_turn"
-              ? "Thinking effort saved — applies on the next reply."
-              : "Thinking effort saved — applies when the bot comes online.",
+              ? m.community_bots_edit_effort_next_reply()
+              : m.community_bots_edit_effort_offline(),
           )
         } else if (remoteMachinesChanged && !allowRemoteMachines) {
-          toast.success("Stopped this bot from working on other machines.")
+          toast.success(m.community_bots_edit_remote_stopped())
         } else {
-          toast.success("Bot updated")
+          toast.success(m.community_bots_edit_updated())
         }
       }
       assert()
       handleOpenChange(false)
     } catch (e) {
       if (isAbortError(e)) return
-      toastApiError(e, "Update failed", assert)
+      toastApiError(e, m.community_bots_edit_failed(), assert)
     }
   }
 
   function submit() {
     if (!bot || !dirty) return
     if (!name.trim()) {
-      setNameError("Name is required")
+      setNameError(m.community_bots_form_name_required())
       return
     }
     const nextModelError = modelOrRuntimeChanged

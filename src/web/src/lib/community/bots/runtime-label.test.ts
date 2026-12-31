@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
+import { afterEach, describe, expect, it } from "vitest"
 import {
   compactRuntimeLabel,
   runtimeLabel,
@@ -35,4 +37,21 @@ describe("Codex source choices", () => {
     expect(compactRuntimeLabel("custom-backend")).toBe("custom-backend")
     expect(runtimeLabel("codex")).toBe("Codex (automatic)")
   })
+
+  it("localizes parenthetical runtime suffixes dynamically when switching locale", () => {
+    try {
+      setLocale("zh-CN", { reload: false })
+      expect(runtimeLabel("codex")).toBe(m.community_bots_runtime_codex_auto())
+      expect(runtimeLabel("cursor-sdk")).toBe(m.community_bots_runtime_cursor_builtin())
+      expect(runtimeLabel("pi-durable")).toBe(m.community_bots_runtime_pi_background())
+      expect(runtimeLabel("codex")).not.toBe("Codex (automatic)")
+      expect(runtimeLabel("claude")).toBe("Claude")
+    } finally {
+      setLocale("en", { reload: false })
+    }
+  })
+})
+
+afterEach(() => {
+  setLocale("en", { reload: false })
 })

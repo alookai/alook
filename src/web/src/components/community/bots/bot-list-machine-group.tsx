@@ -4,7 +4,9 @@ import {
   community_bots_list_activation_unknown,
 } from "#paraglide/messages/community_bots_list_activation_unknown"
 import { community_bots_list_bring_online } from "#paraglide/messages/community_bots_list_bring_online"
+import { community_bots_list_collapse_machine } from "#paraglide/messages/community_bots_list_collapse_machine"
 import { community_bots_list_deactivate } from "#paraglide/messages/community_bots_list_deactivate"
+import { community_bots_list_expand_machine } from "#paraglide/messages/community_bots_list_expand_machine"
 import { community_bots_list_report_problem } from "#paraglide/messages/community_bots_list_report_problem"
 import { community_bots_list_restart_all } from "#paraglide/messages/community_bots_list_restart_all"
 import {
@@ -83,7 +85,11 @@ export function renderBotMachineGroup(
             type="button"
             className="flex min-w-0 items-center gap-2 rounded-md text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             aria-expanded={!collapsed}
-            aria-label={`${collapsed ? "Expand" : "Collapse"} ${label}`}
+            aria-label={
+              collapsed
+                ? community_bots_list_expand_machine({ machine: label })
+                : community_bots_list_collapse_machine({ machine: label })
+            }
             onClick={() => {
               const expanding = collapsed
               controller.setCollapsedMachines((current) => {

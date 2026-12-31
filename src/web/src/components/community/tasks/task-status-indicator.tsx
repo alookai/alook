@@ -4,6 +4,9 @@ import { common_action_done } from "#paraglide/messages/common_action_done"
 import { community_bots_tasks_blocked } from "#paraglide/messages/community_bots_tasks_blocked"
 import { community_bots_tasks_hold } from "#paraglide/messages/community_bots_tasks_hold"
 import { community_bots_tasks_running } from "#paraglide/messages/community_bots_tasks_running"
+import {
+  community_bots_tasks_waiting_on_target,
+} from "#paraglide/messages/community_bots_tasks_waiting_on_target"
 import { CircleAlert, CircleCheck, Pause } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/community-avatar"
 import { BotTaskSpinner } from "@/components/community/channels/dm/bot-task-spinner"
@@ -97,7 +100,7 @@ type TaskWaitingOnProps = {
 export function TaskWaitingOn({
   blockers,
   dataSlot,
-  prefix = "Waiting on",
+  prefix,
   suffix,
   avatarSize = 14,
   className,
@@ -105,20 +108,28 @@ export function TaskWaitingOn({
 }: TaskWaitingOnProps) {
   const namedBlockers = blockers?.filter((b) => b.name.trim().length > 0)
   if (!namedBlockers?.length) return null
+  const useDefaultAffixes = prefix === undefined && suffix === undefined
+  const [defaultPrefixRaw = "", defaultSuffixRaw = ""] = useDefaultAffixes
+    ? community_bots_tasks_waiting_on_target({ target: "\u0000" }).split("\u0000")
+    : []
+  const resolvedPrefix = useDefaultAffixes ? defaultPrefixRaw.trim() : prefix
+  const resolvedSuffix = useDefaultAffixes ? (defaultSuffixRaw.trim() || undefined) : suffix
   const label = formatTaskBlockerLabel(namedBlockers)
-  const tooltip = suffix
-    ? `${prefix ? `${prefix} ` : ""}${formatTaskBlockerLabel(namedBlockers)} ${suffix}`.trim()
-    : formatTaskBlockerTooltip(namedBlockers, prefix)
+  const tooltip = useDefaultAffixes
+    ? formatTaskBlockerTooltip(namedBlockers)
+    : resolvedSuffix
+      ? `${resolvedPrefix ? `${resolvedPrefix} ` : ""}${label} ${resolvedSuffix}`.trim()
+      : formatTaskBlockerTooltip(namedBlockers, resolvedPrefix)
   return (
     <span
       data-slot={dataSlot}
       title={tooltip}
       className={cn("inline-flex min-w-0 items-center gap-1.5", className)}
     >
-      {prefix ? <span className="shrink-0">{prefix}</span> : null}
+      {resolvedPrefix ? <span className="shrink-0">{resolvedPrefix}</span> : null}
       <BlockerAvatarStack blockers={namedBlockers} size={avatarSize} max={2} />
       <span className={cn("min-w-0 truncate font-medium", nameClassName)}>{label}</span>
-      {suffix ? <span className="shrink-0">{suffix}</span> : null}
+      {resolvedSuffix ? <span className="shrink-0">{resolvedSuffix}</span> : null}
     </span>
   )
 }

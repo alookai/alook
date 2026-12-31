@@ -29,14 +29,18 @@ import {
 import { community_social_bot_creation_approving_one } from "#paraglide/messages/community_social_bot_creation_approving_one"
 import { community_social_bot_creation_proposed_aria } from "#paraglide/messages/community_social_bot_creation_proposed_aria"
 import { community_social_bot_creation_request_aria } from "#paraglide/messages/community_social_bot_creation_request_aria"
-import { community_social_waiting_bot_owner_approval } from "#paraglide/messages/community_social_waiting_bot_owner_approval"
+import {
+  community_social_bot_creation_config_aria,
+} from "#paraglide/messages/community_social_bot_creation_config_aria"
+import {
+  community_social_bot_trigger_reason_aria,
+} from "#paraglide/messages/community_social_bot_trigger_reason_aria"
+import {
+  community_social_waiting_bot_owner_approval,
+} from "#paraglide/messages/community_social_waiting_bot_owner_approval"
 import { Monitor, Box, Gauge } from "@/components/icons/lucide";
 import { ScrollArea } from "@base-ui/react/scroll-area"
-import {
-  formatReasoningEffortLabel,
-  type BotCreationItem,
-  type BotCreationPayload,
-} from "@alook/shared"
+import type { BotCreationItem, BotCreationPayload } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import { Badge } from "@/components/ui/badge"
@@ -46,6 +50,7 @@ import { ProfileAvatar, SeededBackdrop } from "@/components/avatar"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { useBotCreationDecision } from "@/hooks/community/mutations/bot-creation"
 import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
+import { getReasoningEffortLabel } from "@/lib/community/bots/reasoning-effort-copy"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { isAbortError } from "@/lib/errors"
 import { isOwnerSignCancelled } from "@/lib/owner-auth/egress-stub"
@@ -203,14 +208,20 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
       )}
       <OverlayScrollArea
         className="mt-1 flex min-h-0 flex-1 flex-col"
-        viewportProps={{ tabIndex: 0, "aria-label": `${name} reason` }}
+        viewportProps={{
+          tabIndex: 0,
+          "aria-label": community_social_bot_trigger_reason_aria({ name }),
+        }}
         viewportClassName="min-h-0 flex-1 overscroll-y-contain rounded-sm pr-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <p className="wrap-anywhere whitespace-pre-wrap text-xs leading-5 text-muted-foreground">{bot.reason}</p>
       </OverlayScrollArea>
       <OverlayScrollArea
         className="mt-2 shrink-0"
-        viewportProps={{ tabIndex: 0, "aria-label": `${name} configuration` }}
+        viewportProps={{
+          tabIndex: 0,
+          "aria-label": community_social_bot_creation_config_aria({ name }),
+        }}
         viewportClassName={
           "max-h-12 overscroll-y-contain rounded-sm outline-none" +
           " focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
@@ -250,11 +261,11 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
             variant="secondary"
             className={badgeClass}
             title={community_social_bot_creation_effort_title({
-              effort: formatReasoningEffortLabel(bot.reasoningEffort),
+              effort: getReasoningEffortLabel(bot.reasoningEffort),
             })}
           >
             <Gauge aria-hidden className="shrink-0" />
-            <span className="truncate">{formatReasoningEffortLabel(bot.reasoningEffort)}</span>
+            <span className="truncate">{getReasoningEffortLabel(bot.reasoningEffort)}</span>
           </Badge>
         )}
       </OverlayScrollArea>

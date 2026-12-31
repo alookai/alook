@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useCallback } from "react"
 import { queryOptions, useQueryClient } from "@tanstack/react-query"
 import {
@@ -23,12 +24,12 @@ import { communityKeys } from "@/lib/query-keys"
 import type { MachineSummary } from "./machines"
 import { runtimeLabel } from "./runtime-label"
 
-const INSTALL_LABELS: Partial<Record<RuntimeInstallMethod, string>> = {
-  npm: "Installed via npm",
-  pnpm: "Installed via pnpm",
-  brew: "Installed via Homebrew",
-  native: "Installed natively",
-  app_managed: "Managed by its desktop app",
+const INSTALL_LABEL_GETTERS: Partial<Record<RuntimeInstallMethod, () => string>> = {
+  npm: m.community_bots_runtime_install_npm,
+  pnpm: m.community_bots_runtime_install_pnpm,
+  brew: m.community_bots_runtime_install_brew,
+  native: m.community_bots_runtime_install_native,
+  app_managed: m.community_machines_runtime_app_managed,
 }
 
 const MANUAL_BREW_COMMANDS: Readonly<Record<string, string>> = {
@@ -62,7 +63,8 @@ export interface RuntimeUpdateTarget {
 }
 
 export function formatInstallMethodLabel(method: RuntimeInstallMethod | null | undefined): string | null {
-  return method ? (INSTALL_LABELS[method] ?? null) : null
+  const getter = method ? INSTALL_LABEL_GETTERS[method] : undefined
+  return getter ? getter() : null
 }
 
 export function formatRuntimeVersion(version: string | null | undefined): string | null {
@@ -176,12 +178,14 @@ export function useTriggerRuntimeUpdate() {
   const triggerUpdate = useCallback(async (input: RuntimeUpdateTarget): Promise<boolean> => {
     try {
       await postRuntimeUpdate(input.machineId, input.runtimeId)
-      toast.success(`Update requested for ${runtimeLabel(input.runtimeId)} — version refreshes once installed.`)
+      toast.success(
+        m.community_bots_runtime_update_requested({ runtime: runtimeLabel(input.runtimeId) }),
+      )
       void client.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
       return true
     } catch (error) {
       if (isOwnerSignCancelled(error)) return false
-      toast.error(getErrorMessage(error, "Couldn’t start the update — check this machine is online and try again."))
+      toast.error(getErrorMessage(error, m.community_bots_runtime_update_start_failed()))
       return false
     }
   }, [client, postRuntimeUpdate])
@@ -195,18 +199,24 @@ export function useTriggerRuntimeUpdate() {
     const nonCancelledFailure = failures.find((result) => !isOwnerSignCancelled(result.reason))
     if (succeeded > 0) void client.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
     if (failures.length === 0) {
-      toast.success(`Update requested for ${succeeded} agents — versions refresh once installed.`)
+      toast.success(m.community_bots_runtime_update_batch_requested({ count: succeeded }))
       return true
     }
     if (!nonCancelledFailure) return succeeded > 0
     if (succeeded > 0) {
-      toast.error(`Started ${succeeded} of ${runtimeIds.length} agent updates — ${runtimeIds.length - succeeded} couldn’t start.`)
+      toast.error(
+        m.community_bots_runtime_update_batch_partial({
+          succeeded,
+          total: runtimeIds.length,
+          failed: runtimeIds.length - succeeded,
+        }),
+      )
       return false
     }
     toast.error(
       getErrorMessage(
         nonCancelledFailure.reason,
-        "Couldn’t start agent updates — check this machine is online and try again.",
+        m.community_bots_runtime_update_batch_failed(),
       ),
     )
     return false

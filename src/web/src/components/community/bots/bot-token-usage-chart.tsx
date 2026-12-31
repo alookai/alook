@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { common_action_next } from "#paraglide/messages/common_action_next"
 import { community_bots_token_usage_active_time } from "#paraglide/messages/community_bots_token_usage_active_time"
 import { community_bots_token_usage_by_agent } from "#paraglide/messages/community_bots_token_usage_by_agent"
@@ -53,7 +54,6 @@ import {
   LeaderboardRowButton,
   ProviderBadgeIcon,
   modelLogoProvider,
-  pluralCount,
 } from "./bot-token-usage-ui"
 import { BotUsageDetailDialogs, type UsageDetailTarget } from "./bot-token-usage-dialogs"
 
@@ -61,39 +61,53 @@ const LEADERBOARD_PAGE_SIZE = 5
 
 type BoardTab = "bot" | "machine" | "agent" | "model"
 
+const formatBotCount = (count: number) =>
+  count === 1 ? m.community_billing_cap_unit_bot_one() : m.community_billing_cap_unit_bot_other({ count })
+
+const formatMachineCount = (count: number) =>
+  count === 1
+    ? m.community_billing_cap_unit_machine_one()
+    : m.community_billing_cap_unit_machine_other({ count })
+
+const formatAgentCount = (count: number) =>
+  count === 1 ? m.community_bots_usage_count_agent_one() : m.community_bots_usage_count_agent_other({ count })
+
+const formatModelCount = (count: number) =>
+  count === 1 ? m.community_bots_usage_count_model_one() : m.community_bots_usage_count_model_other({ count })
+
 const BOARD_TABS: ReadonlyArray<{
   value: BoardTab
   readonly label: string
-  columnLabel: string
-  countUnit: string
+  readonly columnLabel: string
+  formatCount: (count: number) => string
   icon: typeof BotIcon
 }> = [
   {
     value: "bot",
     get label() { return community_bots_token_usage_by_bot() },
-    columnLabel: "Bot",
-    countUnit: "bots",
+    get columnLabel() { return m.community_bots_privacy_bot_label() },
+    formatCount: formatBotCount,
     icon: BotIcon,
   },
   {
     value: "machine",
     get label() { return community_bots_token_usage_by_machine() },
-    columnLabel: "Machine",
-    countUnit: "machines",
+    get columnLabel() { return m.community_bots_machine_label() },
+    formatCount: formatMachineCount,
     icon: Monitor,
   },
   {
     value: "agent",
     get label() { return community_bots_token_usage_by_agent() },
-    columnLabel: "AI agent",
-    countUnit: "AI agents",
+    get columnLabel() { return m.agents_hub_dir_heading_accent() },
+    formatCount: formatAgentCount,
     icon: Terminal,
   },
   {
     value: "model",
     get label() { return community_bots_token_usage_by_model() },
-    columnLabel: "Model",
-    countUnit: "models",
+    get columnLabel() { return m.tools_codex_model_label() },
+    formatCount: formatModelCount,
     icon: Brain,
   },
 ]
@@ -196,7 +210,7 @@ export function BotTokenUsagePanel({
               {community_bots_token_usage_total_title()}
             </h2>
             <span className="text-xs text-muted-foreground">
-              {pluralCount(machines.length, "machine")} · {pluralCount(rollup.supportedBotCount, "bot")}
+              {formatMachineCount(machines.length)} · {formatBotCount(rollup.supportedBotCount)}
             </span>
           </div>
           <Tabs
@@ -227,7 +241,7 @@ export function BotTokenUsagePanel({
           heightClass="h-24"
           barTestId={tid.botUsageOverviewDay}
           summaryTestId={tid.botUsageOverviewSummary}
-          ariaLabel={`Total token usage over the last ${windowDays} days`}
+          ariaLabel={m.community_bots_usage_total_aria({ days: windowDays })}
         />
       </Card>
 
@@ -308,7 +322,9 @@ export function BotTokenUsagePanel({
             <span>{activeBoardMeta.columnLabel}</span>
             <span className="hidden text-right sm:block">{tools_cost_usage_col_share()}</span>
             <span className="text-right">
-              {isBotActiveTimeBoard ? community_bots_token_usage_active_time() : tools_cost_usage_col_tokens()}
+              {isBotActiveTimeBoard
+                ? community_bots_token_usage_active_time()
+                : tools_cost_usage_col_tokens()}
             </span>
           </div>
 
@@ -336,7 +352,11 @@ export function BotTokenUsagePanel({
                 const group = groupById.get(item.machineId)
                 const hasStatus = group?.machine?.status !== undefined
                 const online = isPresenceOnline(group?.machine?.status)
-                const statusLabel = hasStatus ? (online ? "Online" : "Offline") : null
+                const statusLabel = hasStatus
+                  ? (online
+                      ? m.common_status_online()
+                      : m.community_shell_daemon_update_status_offline())
+                  : null
                 return (
                   <LeaderboardRowButton
                     key={item.machineId}
@@ -361,7 +381,7 @@ export function BotTokenUsagePanel({
                         />
                       </span>
                     )}
-                    subtitle={[statusLabel, pluralCount(item.botCount, "bot")].filter(Boolean).join(" · ")}
+                    subtitle={[statusLabel, formatBotCount(item.botCount)].filter(Boolean).join(" · ")}
                     total={item.total}
                     peak={machines[0]?.total ?? 0}
                     cost={item.estimatedCost}
@@ -377,7 +397,7 @@ export function BotTokenUsagePanel({
                   rank={startIndex + idx + 1}
                   icon={<ProviderBadgeIcon provider={item.backendId} size="md" />}
                   title={item.label}
-                  subtitle={`${pluralCount(item.modelCount, "model")} · ${pluralCount(item.botCount, "bot")}`}
+                  subtitle={`${formatModelCount(item.modelCount)} · ${formatBotCount(item.botCount)}`}
                   total={item.total}
                   peak={breakdowns.byAgent[0]?.total ?? 0}
                   cost={item.estimatedCost}
@@ -392,11 +412,11 @@ export function BotTokenUsagePanel({
                   rank={startIndex + idx + 1}
                   icon={<ProviderBadgeIcon provider={modelLogoProvider(item.model, item.backendId)} size="md" />}
                   title={item.label}
-                  subtitle={`${item.backendLabel} · ${pluralCount(item.botCount, "bot")}`}
+                  subtitle={`${item.backendLabel} · ${formatBotCount(item.botCount)}`}
                   total={item.total}
                   peak={breakdowns.byModel[0]?.total ?? 0}
                   cost={item.estimatedCost}
-                  unpricedLabel={item.pricing ? undefined : "Unpriced"}
+                  unpricedLabel={item.pricing ? undefined : m.community_bots_usage_unpriced()}
                   onClick={() => setDetailTarget({ kind: "model", modelKey: item.key })}
                 />
               ))
@@ -417,7 +437,7 @@ export function BotTokenUsagePanel({
             <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
               {community_bots_token_usage_page({ page: safePage, total: totalPages })}
               <span className="hidden sm:inline">
-                {" "}· {activeRowsCount} {activeBoardMeta.countUnit}
+                {` · ${activeBoardMeta.formatCount(activeRowsCount)}`}
               </span>
             </span>
             <div className="flex items-center gap-2">

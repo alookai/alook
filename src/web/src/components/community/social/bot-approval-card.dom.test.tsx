@@ -1,11 +1,18 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { fireEvent, render, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { FriendApprovalPayload } from "@alook/shared"
 
 const mocks = vi.hoisted(() => ({
   mutateAsync: vi.fn(async () => undefined),
   triggerMobileHaptic: vi.fn(),
+  toast: vi.fn(),
+}))
+
+vi.mock("sonner", () => ({
+  toast: mocks.toast,
 }))
 
 vi.mock("@/hooks/community/mutations/friends", () => ({
@@ -36,6 +43,11 @@ describe("BotApprovalCard haptics", () => {
   beforeEach(() => {
     mocks.mutateAsync.mockReset().mockResolvedValue(undefined)
     mocks.triggerMobileHaptic.mockReset()
+    mocks.toast.mockReset()
+  })
+
+  afterEach(() => {
+    setLocale("en", { reload: false })
   })
 
   it("triggers success haptic on approve and warning haptic on deny", async () => {
@@ -57,5 +69,30 @@ describe("BotApprovalCard haptics", () => {
       expect(mocks.mutateAsync).toHaveBeenCalledWith({ friendshipId: "fr_1", decision: "deny" })
       expect(mocks.triggerMobileHaptic).toHaveBeenCalledWith("warning")
     })
+  })
+
+  it("localizes error fallback and waiting states in English and zh-CN", async () => {
+    setLocale("zh-CN", { reload: false })
+    mocks.mutateAsync.mockRejectedValueOnce("opaque-failure")
+    const client = new QueryClient()
+    const view = render(
+      <QueryClientProvider client={client}>
+        <BotApprovalCard approval={approval} />
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(view.getByRole("button", { name: m.auth_mobile_action_approve() }))
+    await waitFor(() => {
+      expect(mocks.toast).toHaveBeenCalledWith(m.community_social_bot_approval_error())
+    })
+
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <BotApprovalCard
+          approval={{ ...approval, waitingOn: "addressee", waitingOnProfile: null }}
+        />
+      </QueryClientProvider>,
+    )
+    expect(view.getByText(m.community_social_bot_approval_waiting_other())).toBeTruthy()
   })
 })

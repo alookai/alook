@@ -1,6 +1,9 @@
 "use client"
 
 import { common_filter_all } from "#paraglide/messages/common_filter_all"
+import { common_time_yesterday } from "#paraglide/messages/common_time_yesterday"
+import { home_demo_today } from "#paraglide/messages/home_demo_today"
+import { getLocale } from "#paraglide/runtime"
 import { community_bots_activity_empty_desc } from "#paraglide/messages/community_bots_activity_empty_desc"
 import { community_bots_activity_empty_label } from "#paraglide/messages/community_bots_activity_empty_label"
 import { community_bots_activity_filter_aria } from "#paraglide/messages/community_bots_activity_filter_aria"
@@ -120,7 +123,7 @@ export function BotActivityModal({
     if (element) {
       element.tabIndex = 0
       element.setAttribute("role", "region")
-      element.setAttribute("aria-label", "Activity log")
+      element.setAttribute("aria-label", community_bots_activity_log_label())
     }
     setScrollRoot(element)
   }, [setScrollRoot])
@@ -345,19 +348,38 @@ function dayKey(iso: string): string {
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`
 }
 
+const weekdayFormatters = new Map<string, Intl.DateTimeFormat>()
+const monthDayFormatters = new Map<string, Intl.DateTimeFormat>()
+const monthDayYearFormatters = new Map<string, Intl.DateTimeFormat>()
+
+function getCachedDateFormatter(
+  cache: Map<string, Intl.DateTimeFormat>,
+  options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  const locale = getLocale()
+  let formatter = cache.get(locale)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, options)
+    cache.set(locale, formatter)
+  }
+  return formatter
+}
+
 function formatDayLabel(iso: string): string {
   const d = new Date(iso)
   const now = new Date()
   const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
   const days = Math.round((startOfDay(now) - startOfDay(d)) / 86_400_000)
-  if (days === 0) return "Today"
-  if (days === 1) return "Yesterday"
+  if (days === 0) return home_demo_today()
+  if (days === 1) return common_time_yesterday()
   if (days < 7) {
-    return d.toLocaleDateString(undefined, { weekday: "long" })
+    return getCachedDateFormatter(weekdayFormatters, { weekday: "long" }).format(d)
   }
-  return d.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: d.getFullYear() === now.getFullYear() ? undefined : "numeric",
-  })
+  return d.getFullYear() === now.getFullYear()
+    ? getCachedDateFormatter(monthDayFormatters, { month: "short", day: "numeric" }).format(d)
+    : getCachedDateFormatter(monthDayYearFormatters, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      }).format(d)
 }
