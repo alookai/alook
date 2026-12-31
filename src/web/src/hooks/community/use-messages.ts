@@ -5,6 +5,15 @@ import { useConversationPresentation } from "@/contexts/view-activity"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createStore, useSelector } from "@tanstack/react-store"
 import { CancelledError, hashKey, useInfiniteQuery, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query"
+import { HISTORY_PAGINATE_OLDER_EVENT } from "@alook/shared/analytics"
+import {
+  cancelAnalyticsTimer,
+  failAnalyticsTimer,
+  markAnalyticsTimerPhase,
+  peekAnalyticsTimerToken,
+  startAnalyticsTimer,
+} from "@/lib/analytics-foundation"
+import { useFinishAnalyticsTimerOnPaint } from "./use-analytics-timer"
 import { captureChannelMetadataToken, isChannelMetadataTokenCurrent } from "@/lib/community/navigation/conversation-qualification"
 import { useConversationEntry } from "./use-conversation-entry"
 import { useConversationTimeline } from "./use-conversation-timeline"
@@ -264,6 +273,21 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
   const onReadingRange = useCallback((topMessageId: string, bottomMessageId?: string) => {
     updateReadingRange(topMessageId, bottomMessageId)
   }, [updateReadingRange])
+  const [olderPaginateSettledKey, setOlderPaginateSettledKey] = useState<string | null>(null)
+  const activeOlderPaginateTokenRef = useRef(0)
+  const olderPaginateSeqRef = useRef(0)
+  useEffect(() => () => {
+    if (activeOlderPaginateTokenRef.current) {
+      cancelAnalyticsTimer(HISTORY_PAGINATE_OLDER_EVENT, activeOlderPaginateTokenRef.current)
+      activeOlderPaginateTokenRef.current = 0
+    }
+  }, [channelId])
+  useFinishAnalyticsTimerOnPaint(
+    HISTORY_PAGINATE_OLDER_EVENT,
+    Boolean(olderPaginateSettledKey),
+    olderPaginateSettledKey ?? undefined,
+    { matchId: olderPaginateSettledKey ?? undefined },
+  )
   const fetchPage = useCallback((direction: "older" | "newer", underfill = false): MessageRequest => {
     const original = committed.current
     if (!channelId || !original?.enabled || !original.query || original !== owner
@@ -278,6 +302,31 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
     }
     if (direction === "older" ? !query.hasNextPage || query.isFetchingNextPage : !query.hasPreviousPage || query.isFetchingPreviousPage) return { accepted: false }
     original.pendingDirection[direction] = true
+    const paginateMatchId = direction === "older" ? `${channelId}:${++olderPaginateSeqRef.current}` : null
+    const paginateToken = paginateMatchId
+      ? startAnalyticsTimer(HISTORY_PAGINATE_OLDER_EVENT, HISTORY_PAGINATE_OLDER_EVENT, {
+        surface: serverId === null ? "dm" : "channel",
+        target: underfill ? "underfill" : "scroll_up",
+        matchId: paginateMatchId,
+        preserve: "*",
+      })
+      : 0
+    if (paginateToken && paginateMatchId) {
+      activeOlderPaginateTokenRef.current = paginateToken
+      markAnalyticsTimerPhase(HISTORY_PAGINATE_OLDER_EVENT, "fetch_start", paginateMatchId)
+    }
+    const settlePaginate = (status: "ok" | "error" | "cancel", error?: unknown) => {
+      if (!paginateToken || !paginateMatchId) return
+      if (activeOlderPaginateTokenRef.current === paginateToken) activeOlderPaginateTokenRef.current = 0
+      if (status === "cancel") {
+        cancelAnalyticsTimer(HISTORY_PAGINATE_OLDER_EVENT, paginateToken)
+      } else if (status === "error") {
+        failAnalyticsTimer(HISTORY_PAGINATE_OLDER_EVENT, error, paginateToken)
+      } else if (peekAnalyticsTimerToken(HISTORY_PAGINATE_OLDER_EVENT, paginateMatchId) === paginateToken) {
+        markAnalyticsTimerPhase(HISTORY_PAGINATE_OLDER_EVENT, "fetch_ready", paginateMatchId)
+        setOlderPaginateSettledKey(paginateMatchId)
+      }
+    }
     const token = captureChannelMetadataToken(client, channelId)
     const isCurrent = () => committed.current === original && isChannelMetadataTokenCurrent(token)
       && client.getQueryCache().get(original.query!.queryHash) === original.query
@@ -307,11 +356,14 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
       }
       return committedWindow
     }
+    let fetchedOlderPage = false
+    let paginateError: unknown = null
     const fetch = async (): Promise<MessageRequestResult> => {
       try {
         if (underfill) {
           const window = await original.query!.fetch(undefined, { cancelRefetch: false, meta: viewportFillFetchMeta })
           if (!isCurrent()) return { status: "retired" }
+          fetchedOlderPage = true
           return { status: "success", window: reconcileSettledTail(window) }
         }
         const beforeWaitData = original.query!.state.data as MessageWindowData | undefined
@@ -345,15 +397,37 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
         const result = direction === "older" ? await query.fetchNextPage({ cancelRefetch: false })
           : await query.fetchPreviousPage({ cancelRefetch: false })
         if (!isCurrent()) return { status: "retired" }
-        if (result.isError || !result.data) return { status: "error" }
+        if (result.isError || !result.data) {
+          paginateError = result.error ?? new Error("Older history fetch failed")
+          return { status: "error" }
+        }
+        fetchedOlderPage = true
         const nextWindow = reconcileSettledTail(result.data)
         return { status: "success", window: nextWindow }
       } finally {
         original.pendingDirection[direction] = false
       }
     }
-    return { accepted: true, completed: fetch().catch(error => ({ status: error instanceof CancelledError ? "retired" : "error" })) }
-  }, [channelId, client, initial.mode, options, owner, query, queryKey, repairQuery, tag])
+    return {
+      accepted: true,
+      completed: fetch().then(
+        (res) => {
+          if (res.status === "success" && fetchedOlderPage) settlePaginate("ok")
+          else if (res.status === "error") settlePaginate("error", paginateError)
+          else settlePaginate("cancel")
+          return res
+        },
+        (error) => {
+          if (error instanceof CancelledError) {
+            settlePaginate("cancel")
+            return { status: "retired" as const }
+          }
+          settlePaginate("error", error)
+          return { status: "error" as const }
+        },
+      ),
+    }
+  }, [channelId, client, initial.mode, options, owner, query, queryKey, repairQuery, serverId, tag])
   const fetchOlder = useCallback(() => fetchPage("older"), [fetchPage])
   const fillHistory = useCallback(() => fetchPage("older", true), [fetchPage])
   const fetchNewer = useCallback(() => fetchPage("newer"), [fetchPage])

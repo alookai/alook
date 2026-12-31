@@ -8,10 +8,11 @@ import type {
   BotTaskEvent,
   TaskDetailMsg,
 } from "@/lib/community/models/bot-task"
-import { ApiError, CommunityResourceError } from "@/lib/errors"
 import {
   cancelBotTaskDetailRefresh,
   fetchBotTaskDetailPage,
+  isBotTaskDetailNotFoundError,
+  isBotTaskDetailQueryNotFound,
   scheduleBotTaskDetailNewestRefresh,
 } from "@/lib/community/ws/bot-task-detail-refresh"
 import { communityKeys } from "@/lib/query-keys"
@@ -72,13 +73,16 @@ export function useBotTaskDetail(messageId: string | null | undefined) {
       lastPage.hasMoreOlder && lastPage.nextBeforeCursor ? lastPage.nextBeforeCursor : undefined,
     staleTime: 0,
     // Avoid serial multi-page refetch across all historical pages when reopening a
-    // multi-page task; mount effect schedules a single head-page merge instead.
-    refetchOnMount: (query) => (query.state.data?.pages.length ?? 0) <= 1 ? "always" : false,
+    // multi-page task, and never re-poll a terminal 404 task on remount.
+    refetchOnMount: (query) =>
+      isBotTaskDetailQueryNotFound(query)
+        ? false
+        : (query.state.data?.pages.length ?? 0) <= 1
+          ? "always"
+          : false,
     refetchOnWindowFocus: false,
     retry: (failureCount, err) => {
-      if ((err instanceof ApiError || err instanceof CommunityResourceError) && err.status === 404) {
-        return false
-      }
+      if (isBotTaskDetailNotFoundError(err)) return false
       const defaultRetry = queryClient.getDefaultOptions().queries?.retry
       return defaultRetry === false ? false : failureCount < (typeof defaultRetry === "number" ? defaultRetry : 1)
     },

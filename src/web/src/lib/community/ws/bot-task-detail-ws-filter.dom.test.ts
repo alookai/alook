@@ -10,10 +10,15 @@ import { communityKeys } from "@/lib/query-keys"
 import { handleMessageCreate, handleMessageDelete, handleMessageUpdated } from "./message-events"
 
 const scheduleRefreshMock = vi.hoisted(() => vi.fn())
+const markNotFoundMock = vi.hoisted(() => vi.fn())
 
 vi.mock("./bot-task-detail-refresh", async () => {
   const actual = await vi.importActual<typeof import("./bot-task-detail-refresh")>("./bot-task-detail-refresh")
-  return { ...actual, scheduleBotTaskDetailNewestRefresh: (...args: unknown[]) => scheduleRefreshMock(...args) }
+  return {
+    ...actual,
+    scheduleBotTaskDetailNewestRefresh: (...args: unknown[]) => scheduleRefreshMock(...args),
+    markBotTaskDetailNotFound: (...args: unknown[]) => markNotFoundMock(...args),
+  }
 })
 
 function makePage(overrides?: Record<string, unknown>) {
@@ -107,6 +112,7 @@ function setupOpenDetail(pageOverrides?: Record<string, unknown>) {
 describe("bot-task-detail WS parent-channel refresh filter", () => {
   beforeEach(() => {
     scheduleRefreshMock.mockReset()
+    markNotFoundMock.mockReset()
   })
 
   it.each([
@@ -210,7 +216,7 @@ describe("bot-task-detail WS parent-channel refresh filter", () => {
     }
   })
 
-  it("invalidates multi-page TaskDetailSheet query when background refresh returns 404 (e.g. blockedBy-owner task exited)", async () => {
+  it("transitions multi-page TaskDetailSheet query directly to terminal 404 without duplicate fetch and stops polling until re-marked", async () => {
     vi.useFakeTimers()
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const key = communityKeys.botTaskDetail("m_blk_exit")
@@ -241,6 +247,21 @@ describe("bot-task-detail WS parent-channel refresh filter", () => {
       const actual = await vi.importActual<typeof import("./bot-task-detail-refresh")>("./bot-task-detail-refresh")
       actual.scheduleBotTaskDetailNewestRefresh(client, "m_blk_exit")
       await vi.advanceTimersByTimeAsync(300)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(invalidateSpy).not.toHaveBeenCalled()
+      expect(query.state.status).toBe("error")
+      expect(actual.isBotTaskDetailQueryNotFound(query)).toBe(true)
+
+      // Subsequent ordinary refreshes (channel messages, done updates, reconnects) must NOT re-poll a terminal 404 task.
+      actual.scheduleBotTaskDetailNewestRefresh(client, "m_blk_exit")
+      actual.scheduleBotTaskDetailNewestRefresh(client, "m_blk_exit", { delayMs: 0 })
+      await vi.advanceTimersByTimeAsync(600)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(invalidateSpy).not.toHaveBeenCalled()
+
+      // Explicit active re-mark recovery (allowNotFoundRecovery: true) is allowed to invalidate once.
+      actual.scheduleBotTaskDetailNewestRefresh(client, "m_blk_exit", { allowNotFoundRecovery: true, delayMs: 0 })
+      await vi.advanceTimersByTimeAsync(10)
       expect(invalidateSpy).toHaveBeenCalledWith(
         { queryKey: key, exact: true, refetchType: "active" },
         { cancelRefetch: false },
@@ -250,6 +271,27 @@ describe("bot-task-detail WS parent-channel refresh filter", () => {
       query.removeObserver(fakeObserver as never)
       fetchSpy.mockRestore()
       vi.useRealTimers()
+    }
+  })
+
+  it("marks deleted task source message as terminal 404 without scheduling a doomed refresh", () => {
+    const h = setupOpenDetail()
+    try {
+      handleMessageDelete(
+        {
+          type: "community:message.delete",
+          channelId: "ch_parent",
+          messageId: "m_root",
+          seq: 1,
+          deletedAt: "2026-12-22T01:35:00.000Z",
+          lastMessageAt: null,
+        } as never,
+        h.ctx as never,
+      )
+      expect(markNotFoundMock).toHaveBeenCalledWith(h.client, "m_root")
+      expect(scheduleRefreshMock.mock.calls.some(([, mid]) => mid === "m_root")).toBe(false)
+    } finally {
+      h.cleanup()
     }
   })
 

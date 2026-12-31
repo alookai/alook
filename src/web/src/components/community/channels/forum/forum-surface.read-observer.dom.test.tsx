@@ -605,7 +605,12 @@ describe("ForumSurface real read observer and Inbox sync", () => {
 
     const freshPacket = makeForumEntryWithPosts(posts, 2, "opener-2")
     freshPacket.readStateRevision = 1
-    const { readCalls, resolveEntry } = mockForumReadApi(freshPacket, { deferEntry: true, changed: false, revision: 1, targetSeq: 2 })
+    const { readCalls, resolveEntry } = mockForumReadApi(freshPacket, {
+      deferEntry: true,
+      changed: false,
+      revision: 1,
+      targetSeq: 2,
+    })
 
     const view = render(
       <CommunityTestProvider {...owner}>
@@ -625,6 +630,63 @@ describe("ForumSurface real read observer and Inbox sync", () => {
       expect(readCalls).toEqual([])
 
       // Once entry=1 resolves with lastReadSeq=2, projecting its readState keeps PUT /read suppressed.
+      await act(async () => {
+        resolveEntry(freshPacket)
+        await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 100)
+      })
+      await intersectAndFlushRead(card!, 100)
+      expect(readCalls).toEqual([])
+    } finally {
+      view.unmount()
+      owner.client.clear()
+    }
+  })
+
+  it("does not emit a duplicate PUT /read when a stale persisted conversationEntry resource is refetching", async () => {
+    const owner = await createCommunityQueryOwner("viewer")
+    const posts = [
+      { threadId: "thread-2", openerId: "opener-2", seq: 2, authorId: "peer", title: "Second post" },
+      { threadId: "thread-1", openerId: "opener-1", seq: 1, authorId: "peer", title: "First post" },
+    ]
+    const stalePacket = makeForumEntryWithPosts(posts, 0, null)
+    stalePacket.readStateRevision = 0
+    const seeded = await seedConversationEntry(owner.client, stalePacket, {
+      channelId: "forum-1",
+      serverId: "s1",
+      tag: null,
+    })
+    // Keep the stale persisted conversationEntry in cache (as IndexedDB hydration does on reload)
+    // while marking it stale so entry=1 refetches in flight.
+    owner.client.setQueryData(seeded.queryKey, seeded.resource, {
+      updatedAt: Date.now() - (CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS + 1_000),
+    })
+
+    const freshPacket = makeForumEntryWithPosts(posts, 2, "opener-2")
+    freshPacket.readStateRevision = 1
+    const { readCalls, resolveEntry } = mockForumReadApi(freshPacket, {
+      deferEntry: true,
+      changed: false,
+      revision: 1,
+      targetSeq: 2,
+    })
+
+    const view = render(
+      <CommunityTestProvider {...owner}>
+        <ForumSurface serverId="s1" forumChannelId="forum-1" routeTag="" members={[]} onOpenPost={() => {}} />
+      </CommunityTestProvider>,
+    )
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      await flushResize()
+
+      const root = view.getByTestId("community-forum-post-list")
+      const card = root.querySelector<HTMLElement>('[data-msg-id="opener-2"]')
+      expect(card).not.toBeNull()
+
+      // Stale persisted entry resource must NOT let snapshotStatus turn ready before entry=1 confirms lastReadSeq=2.
+      await intersectAndFlushRead(card!, 100)
+      expect(readCalls).toEqual([])
+
       await act(async () => {
         resolveEntry(freshPacket)
         await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 100)

@@ -27,6 +27,11 @@ import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-
 import { useBotTaskDetail } from "@/hooks/community/use-bot-task-detail"
 import { classifyOperationError } from "@/lib/analytics-foundation"
 import {
+  cancelBotSteerAck,
+  finishBotSteerAck,
+  startBotSteerAck,
+} from "@/lib/community/analytics/bot-interaction-spans"
+import {
   assertCommunityLiveSnapshotTokenCurrent,
   captureCommunityLiveSnapshotToken,
 } from "@/lib/community-db/sync"
@@ -191,7 +196,7 @@ export function TaskDetailSheet({
   )
 
   const runTaskIntent = useCallback(
-    (nonce: string, targetTask: BotTask, targetChannelId: string, scope: MessageStreamScope) => {
+    (nonce: string, targetTask: BotTask, targetChannelId: string, scope: MessageStreamScope, steerToken = 0) => {
       if (!registry) return
       const token = captureCommunityLiveSnapshotToken(queryClient, targetChannelId)
       const assertCommand = () =>
@@ -212,13 +217,24 @@ export function TaskDetailSheet({
         try {
           assertCommand()
         } catch {
+          if (steerToken) cancelBotSteerAck(targetTask.messageId, steerToken)
           return
         }
         const inOutbox = registry.runtime.messageStream
           .get()
           .entries.get(messageScopeKey(scope))
           ?.state.outboxByNonce.has(nonce)
-        if (inOutbox) return
+        if (inOutbox) {
+          if (steerToken) {
+            finishBotSteerAck(targetTask.messageId, {
+              outcome: "error",
+              errorCode: "send_failed",
+              token: steerToken,
+            })
+          }
+          return
+        }
+        if (steerToken) finishBotSteerAck(targetTask.messageId, { token: steerToken })
         for (const row of registry.collections.messages.values()) {
           if (row.channelId !== targetChannelId || row.clientNonce !== nonce) continue
           const replyRow = row.replyToId
@@ -274,7 +290,12 @@ export function TaskDetailSheet({
         replyTo: safeReplyTo,
       })
       if (!nonce) return false
-      runTaskIntent(nonce, task, targetChannelId, scope)
+      const steerToken = startBotSteerAck({
+        surface: "task_detail",
+        target: "task_reply",
+        matchId: task.messageId,
+      })
+      runTaskIntent(nonce, task, targetChannelId, scope, steerToken)
       return true
     },
     [onPreviewSend, previewData, registry, replyChannelId, runTaskIntent, scopeForChannel, task, viewer],

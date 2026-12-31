@@ -1,13 +1,16 @@
 import { messageReadPageFixture } from "@/test/community-resource-fixtures"
 import { messageResourceFixture } from "@/test/community-resource-fixtures"
 import { messageWindowOptions } from "@/lib/community/messages/message-window"
-import { conversationEntryFromChannel } from "@/test/conversation-entry-fixtures"
+import { conversationEntryFixture, conversationEntryFromChannel } from "@/test/conversation-entry-fixtures"
 import { CommunityTestProvider as QueryClientProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { createElement, type PropsWithChildren } from "react"
 import { CancelledError, type InfiniteData } from "@tanstack/react-query"
+import { HISTORY_PAGINATE_OLDER_EVENT } from "@alook/shared/analytics"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
+import { captureAnalyticsBeaconEvents } from "@/test/analytics-test-helpers"
+import { peekAnalyticsTimerToken } from "@/lib/analytics-foundation"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CONVERSATION_READ_TIMEOUT_MS, ConversationReadTimeoutError } from "@/lib/community/navigation/conversation-read"
 import { communityKeys } from "@/lib/query-keys"
@@ -464,5 +467,118 @@ describe("bounded messages publication", () => {
     const registry = getCommunityDbRegistry(client)!
     expect(registry.collections.messages.get("late_message")).toBeUndefined()
     expect(registry.collections.profiles.get("late_author")).toBeUndefined()
+  })
+})
+
+describe("J16 history.paginate_older analytics span", () => {
+  it("emits history.paginate_older with fetch/render/paint_gpu spans on ok, error on failure, and cancels on unmount", async () => {
+    const capture = captureAnalyticsBeaconEvents()
+    try {
+      const { useMessages } = await loadHook()
+      const { client } = await createCommunityQueryOwner("viewer")
+      const wrapper = ({ children }: PropsWithChildren) =>
+        createElement(QueryClientProvider, { client }, children)
+      const baseEntry = conversationEntryFixture()
+      const olderMsg = {
+        ...baseEntry.messages[0]!,
+        id: "m0",
+        seq: 0,
+        content: "older",
+        createdAt: "2026-10-01T00:00:00.000Z",
+      }
+      apiFetchMock.mockResolvedValueOnce(baseEntry)
+
+      const { result, unmount } = renderHook(
+        () => useMessages("c1", { serverId: "s1", viewerUserId: "viewer" }),
+        { wrapper },
+      )
+      await waitFor(() => {
+        expect(result.current.positionDataState).toBe("ready")
+        expect(result.current.messages).toHaveLength(1)
+        expect(result.current.hasMoreOlder).toBe(true)
+      })
+
+      // 1. Successful scroll-up pagination emits ok + fetch/render/paint_gpu spans
+      apiFetchMock.mockResolvedValueOnce(
+        messageReadPageFixture({
+          messages: [olderMsg],
+          hasMoreOlder: true,
+          hasMoreNewer: false,
+          olderCursor: "older_2",
+          latestSeq: 1,
+        }),
+      )
+      let req!: ReturnType<typeof result.current.fetchOlder>
+      await act(async () => {
+        req = result.current.fetchOlder()
+        expect(req.accepted).toBe(true)
+        if (req.accepted) await req.completed
+      })
+      await waitFor(async () => {
+        const events = await capture.flushAndRead()
+        expect(events).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            kind: "operation",
+            name: HISTORY_PAGINATE_OLDER_EVENT,
+            surface: "channel",
+            target: "scroll_up",
+            outcome: "ok",
+          }),
+          expect.objectContaining({
+            kind: "operation",
+            name: "ui.span.fetch",
+            surface: HISTORY_PAGINATE_OLDER_EVENT,
+            target: "fetch",
+            outcome: "ok",
+          }),
+          expect.objectContaining({
+            kind: "operation",
+            name: "ui.span.render",
+            surface: HISTORY_PAGINATE_OLDER_EVENT,
+            target: "render",
+            outcome: "ok",
+          }),
+          expect.objectContaining({
+            kind: "operation",
+            name: "ui.span.paint_gpu",
+            surface: HISTORY_PAGINATE_OLDER_EVENT,
+            target: "paint_gpu",
+            outcome: "ok",
+          }),
+        ]))
+      })
+
+      // 2. Failed scroll-up pagination emits error outcome under the same operation event
+      apiFetchMock.mockRejectedValueOnce(new Error("history unavailable"))
+      await act(async () => {
+        const failed = result.current.fetchOlder()
+        expect(failed.accepted).toBe(true)
+        if (failed.accepted) expect(await failed.completed).toEqual({ status: "error" })
+      })
+      const errorEvents = await capture.flushAndRead()
+      expect(errorEvents).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          kind: "operation",
+          name: HISTORY_PAGINATE_OLDER_EVENT,
+          surface: "channel",
+          target: "scroll_up",
+          outcome: "error",
+        }),
+      ]))
+
+      // 3. Unmounting mid-flight cancels the pending pagination timer without emitting
+      apiFetchMock.mockReturnValueOnce(new Promise(() => {}))
+      act(() => {
+        const inflight = result.current.fetchOlder()
+        expect(inflight.accepted).toBe(true)
+      })
+      expect(peekAnalyticsTimerToken(HISTORY_PAGINATE_OLDER_EVENT, "c1:3")).toBeGreaterThan(0)
+      unmount()
+      expect(peekAnalyticsTimerToken(HISTORY_PAGINATE_OLDER_EVENT, "c1:3")).toBe(0)
+      expect(await capture.flushAndRead()).toEqual([])
+      void client
+    } finally {
+      capture.restore()
+    }
   })
 })

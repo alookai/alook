@@ -61,6 +61,7 @@ import { useOptionalCommunityDbRegistry, useCanonicalCommunityProfile } from "@/
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { tid } from "@/lib/community/testids"
 import { communityWsInterruptAgent } from "@/hooks/community/use-community-ws"
+import { finishBotSteerAck, startBotSteerAck } from "@/lib/community/analytics/bot-interaction-spans"
 import {
   isOwnedBotRuntimeOnline,
   resolveScopedMemberBotState,
@@ -348,7 +349,14 @@ function ProfileCardContent({
   const interruptAgent = () => {
     if (!registry?.runtime.lifecycle.get().active || !data.userId || interruptPending) return
     setInterruptPending(true)
-    communityWsInterruptAgent(registry.runtime, data.userId)
+    const steerToken = startBotSteerAck({
+      surface: "profile_card",
+      target: "stop_turn",
+      matchId: data.userId,
+    })
+    if (communityWsInterruptAgent(registry.runtime, data.userId) === false) {
+      finishBotSteerAck(data.userId, { outcome: "error", errorCode: "ws_disconnected", token: steerToken })
+    }
   }
   const card = (
     <>

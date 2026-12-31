@@ -640,7 +640,11 @@ export function useMessageListVirtualizer({
     }
     flushPendingMeasured()
     if (isRemeasuringRef.current || suppressSizeNotifyRef.current || isCommittingRowsRef.current) return
-    flushTotalSizeNotification(instance, scrollBridgeControlRef.current?.getMode() !== "following")
+    flushTotalSizeNotification(
+      instance,
+      scrollBridgeControlRef.current?.getMode() !== "following"
+        || Boolean(scrollBridgeControlRef.current?.isInitialTailPending?.()),
+    )
   }, [flushPendingMeasured, flushTotalSizeNotification])
 
   const virtualizerRef = useRef<Virtualizer<HTMLDivElement, HTMLElement> | null>(null)
@@ -728,7 +732,6 @@ export function useMessageListVirtualizer({
       const isWarmMount = hasWarmTailCache || switchedScope || hadPreviousScopeRef.current || compactOverscan
       const isColdWarmupBatch = coldDesktopSwitchOnMount
         && !coldSwitchExpandedRef.current
-        && isSameItemsMount
         && !isDetached
       if (isColdWarmupBatch && warmSwitchOverscanReady) coldSwitchExpandedRef.current = true
       const canDeferInitialRowRead = ((deferInitialRowRead && !hasExplicitJumpTarget) || coldDesktopSwitchOnMount) && (isFirstRowBatchForScope || isColdWarmupBatch)
@@ -781,7 +784,11 @@ export function useMessageListVirtualizer({
         })
       }
     }
-    flushTotalSizeNotification(virtualizer, scrollBridgeControlRef.current?.getMode() !== "following")
+    flushTotalSizeNotification(
+      virtualizer,
+      scrollBridgeControlRef.current?.getMode() !== "following"
+        || Boolean(scrollBridgeControlRef.current?.isInitialTailPending?.()),
+    )
   }, [applyPremeasuredBatch, coldDesktopSwitchOnMount, compactOverscan, deferInitialRowRead, flushTotalSizeNotification, hasExplicitJumpTarget, hasWarmTailCache, readScrollViewportRect, renderGeneration, scopeKey, scopeObserved.hasObserved, virtualizer, warmSwitchOverscanReady])
 
   useLayoutEffect(() => {

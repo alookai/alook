@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useId, type CSSProperties, type ReactElement, type ReactNode } from "react"
+import { useCallback, useId, useMemo, useRef, type CSSProperties, type ReactElement, type ReactNode } from "react"
 import {
   community_shell_rail_active_running_aria,
 } from "#paraglide/messages/community_shell_rail_active_running_aria"
@@ -269,6 +269,22 @@ export function RailMeterPopover({
 }) {
   const isMobile = useIsMobile()
   const hoverCapable = useHoverCapable()
+  const triggerWrapRef = useRef<HTMLDivElement | null>(null)
+  const anchorRectRef = useRef<DOMRect | null>(null)
+  const captureDesktopAnchorRect = useCallback(() => {
+    if (isMobile) return
+    const triggerEl = triggerWrapRef.current?.firstElementChild ?? triggerWrapRef.current
+    if (triggerEl) anchorRectRef.current = triggerEl.getBoundingClientRect()
+  }, [isMobile])
+  const desktopAnchor = useMemo(
+    () => ({
+      getBoundingClientRect: () =>
+        anchorRectRef.current
+        ?? (triggerWrapRef.current?.firstElementChild ?? triggerWrapRef.current)?.getBoundingClientRect()
+        ?? new DOMRect(0, 0, 0, 0),
+    }),
+    [],
+  )
   const {
     open,
     pinned,
@@ -303,9 +319,14 @@ export function RailMeterPopover({
       details?.cancel?.()
       return
     }
-    if (nextOpen) startOpenTimer()
+    if (nextOpen) {
+      if (!anchorRectRef.current) captureDesktopAnchorRect()
+      startOpenTimer()
+    } else {
+      anchorRectRef.current = null
+    }
     handleOpenChange(nextOpen, details)
-  }, [handleOpenChange, popoverSuppressed, startOpenTimer])
+  }, [captureDesktopAnchorRect, handleOpenChange, popoverSuppressed, startOpenTimer])
 
   const state: RailMeterRenderState = {
     open: effectiveOpen,
@@ -319,9 +340,12 @@ export function RailMeterPopover({
   return (
     <Popover open={effectiveOpen} onOpenChange={handlePopoverOpenChange} modal={false} dismissOutside={isMobile}>
       <div
+        ref={triggerWrapRef}
         className="relative flex w-full justify-center"
+        onPointerDown={captureDesktopAnchorRect}
         onPointerEnter={(e) => {
           if (!popoverSuppressed && e.pointerType !== "touch") {
+            captureDesktopAnchorRect()
             onPreload()
             if (hoverCapable && !isMobile) startOpenTimer()
             handlePointerEnter(e)
@@ -333,6 +357,8 @@ export function RailMeterPopover({
       </div>
 
       <PopoverContent
+        anchor={isMobile ? undefined : desktopAnchor}
+        disableAnchorTracking={!isMobile}
         side={isMobile ? "top" : "right"}
         align={isMobile ? "start" : "end"}
         sideOffset={isMobile ? 8 : 10}

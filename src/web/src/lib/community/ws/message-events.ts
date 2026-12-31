@@ -1,5 +1,8 @@
 import { communityKeys, isBotTaskDetailKey } from "@/lib/query-keys"
-import { scheduleBotTaskDetailNewestRefresh } from "./bot-task-detail-refresh"
+import {
+  markBotTaskDetailNotFound,
+  scheduleBotTaskDetailNewestRefresh,
+} from "./bot-task-detail-refresh"
 import { invalidateBotSurfaces } from "@/hooks/community/use-bots"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { getCommunityRuntime } from "@/stores/community/runtime"
@@ -44,6 +47,7 @@ import {
 import { channelMetadataOptions } from "@/lib/community/channels/channel-metadata"
 import { projectCommunityWsEventToDb } from "@/lib/community-db/sync"
 import { observeDesktopOnboardingSetupReplies } from "@/lib/community/desktop-onboarding-bridge"
+import { observeBotReplyFirstDelta } from "@/lib/community/analytics/bot-interaction-spans"
 
 function warmLiveForumChildOwner(
   queryClient: CommunityWsHandlerContext["queryClient"],
@@ -213,7 +217,11 @@ function invalidateOpenChannelBotTaskDetails(
 ) {
   const directMessageId = event.kind === "create" ? event.replyToId : event.messageId
   if (directMessageId) {
-    scheduleBotTaskDetailNewestRefresh(queryClient, directMessageId)
+    if (event.kind === "delete") {
+      markBotTaskDetailNotFound(queryClient, directMessageId)
+    } else {
+      scheduleBotTaskDetailNewestRefresh(queryClient, directMessageId)
+    }
   }
   const registry = getCommunityDbRegistry(queryClient)
   const parentMsgId = registry?.collections.channels.get(event.channelId)?.parentMessageId
@@ -356,6 +364,7 @@ export function handleMessageCreate(
   // Replayed messages must not clear current typing; only the first delivery does.
   if (hasSeenMessage) return
   wsStore.actions.markSeenMessage(event.message.id)
+  observeBotReplyFirstDelta(queryClient, event.channelId, event.message.authorId, viewerId)
 
   if (
     viewerId

@@ -39,6 +39,7 @@ import {
   type BotTaskOverviewGroupKey,
 } from "@/lib/community/models/bot-task"
 import { RAIL_DOCK_TID } from "@/lib/community/rail/rail-dock-preference"
+import { usePostFrameReady } from "@/hooks/use-hydrated-client"
 import { cn } from "@/lib/utils"
 import styles from "./message-task-pill.module.css"
 import { TaskStatusGlyph, TaskWaitingOn } from "./task-status-indicator"
@@ -299,6 +300,7 @@ export function BotTasksOverview({
   const resolvedViewerId = viewerUserId !== undefined ? viewerUserId : contextViewerId
   const [selectedTab, setSelectedTab] = useState<OverviewTabKey>("needs_you")
   const [expandedTabs, setExpandedTabs] = useState<ReadonlySet<OverviewTabKey>>(() => new Set())
+  const indicatorReady = usePostFrameReady()
   const serversById = useCanonicalServersById()
   const serverNameFor = (task: BotTask) =>
     (task.serverId ? serversById.get(task.serverId)?.name : undefined)
@@ -445,6 +447,7 @@ export function BotTasksOverview({
             aria-label={m.community_bots_tasks_close_aria()}
             tooltip={m.community_bots_tasks_close_tooltip()}
             className="relative isolate size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground sm:size-6"
+            onMouseDown={(event) => event.preventDefault()}
             onClick={onClose}
           >
             <X className="size-3.5" />
@@ -469,6 +472,7 @@ export function BotTasksOverview({
             <TabsList
               size="sm"
               scrollable
+              deferIndicator={!indicatorReady}
               data-testid="overview-status-tabs"
               aria-label={m.community_bots_tasks_tabs_aria()}
             >

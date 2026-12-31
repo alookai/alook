@@ -107,12 +107,13 @@ export function communityWsReleaseSecondaryChannel(runtime: CommunityRuntime, ow
   runtime.ui.actions.releaseSecondaryChannel(owner)
 }
 
-export function communityWsInterruptAgent(runtime: CommunityRuntime, agentId: string) {
-  if (!runtime.lifecycle.get().active || !runtime.transport.send || !agentId) return
+export function communityWsInterruptAgent(runtime: CommunityRuntime, agentId: string): boolean {
+  if (!runtime.lifecycle.get().active || !runtime.transport.send || !agentId) return false
   runtime.transport.send({
     type: "agent:interrupt",
     agentId,
   } satisfies AgentInterruptRequest)
+  return true
 }
 
 /**

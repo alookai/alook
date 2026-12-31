@@ -27,6 +27,18 @@ type RefreshSlot = {
   delayMs?: number
   controller?: AbortController
   pending: boolean
+  allowNotFoundRecovery?: boolean
+}
+
+export function isBotTaskDetailNotFoundError(err: unknown): boolean {
+  if (err instanceof ApiError || err instanceof CommunityResourceError) return err.status === 404
+  return typeof err === "object" && err !== null && (err as { status?: unknown }).status === 404
+}
+
+export function isBotTaskDetailQueryNotFound(
+  query: { state: { status: string; error: unknown } } | undefined,
+): boolean {
+  return Boolean(query && query.state.status === "error" && isBotTaskDetailNotFoundError(query.state.error))
 }
 
 function normalizeTaskDetailMessage(raw: RawTaskDetailMessage | null | undefined): TaskDetailMsg {
@@ -190,6 +202,34 @@ export function cancelBotTaskDetailRefresh(queryClient: QueryClient, messageId?:
   slots.clear()
 }
 
+export function markBotTaskDetailNotFound(
+  queryClient: QueryClient,
+  messageId: string,
+  error?: unknown,
+): void {
+  cancelBotTaskDetailRefresh(queryClient, messageId)
+  const key = communityKeys.botTaskDetail(messageId)
+  const query = queryClient.getQueryCache().find({ queryKey: key, exact: true })
+  if (!query || isBotTaskDetailQueryNotFound(query)) return
+  const notFoundError = error instanceof Error && isBotTaskDetailNotFoundError(error)
+    ? error
+    : new ApiError("task not found", 404)
+  if (query.state.fetchStatus === "fetching") void query.cancel({ revert: false })
+  query.setState({
+    ...query.state,
+    data: undefined,
+    error: notFoundError,
+    errorUpdateCount: query.state.errorUpdateCount + 1,
+    errorUpdatedAt: Date.now(),
+    fetchFailureCount: 0,
+    fetchFailureReason: null,
+    fetchMeta: null,
+    fetchStatus: "idle",
+    isInvalidated: false,
+    status: "error",
+  })
+}
+
 function getOrCreateSlots(queryClient: QueryClient): Map<string, RefreshSlot> {
   let slots = slotsByClient.get(queryClient)
   if (!slots) {
@@ -218,6 +258,10 @@ function armRefreshTimer(
       slots.delete(messageId)
       return
     }
+    if (!slot.allowNotFoundRecovery && isBotTaskDetailQueryNotFound(query)) {
+      slots.delete(messageId)
+      return
+    }
     // Never interrupt an in-flight fetchNextPage or active query fetch; retry after debounce.
     if (query.state.fetchStatus === "fetching") {
       armRefreshTimer(queryClient, messageId, slot)
@@ -236,6 +280,7 @@ function armRefreshTimer(
 
     const controller = new AbortController()
     slot.controller = controller
+    slot.allowNotFoundRecovery = false
     void fetchBotTaskDetailPage(messageId, null, controller.signal, "refresh")
       .then((freshPage0) => {
         if (controller.signal.aborted || slotsByClient.get(queryClient)?.get(messageId) !== slot) return
@@ -262,11 +307,10 @@ function armRefreshTimer(
       })
       .catch((err) => {
         if (controller.signal.aborted || slotsByClient.get(queryClient)?.get(messageId) !== slot) return
-        if ((err instanceof ApiError || err instanceof CommunityResourceError) && err.status === 404) {
-          void queryClient.invalidateQueries(
-            { queryKey: key, exact: true, refetchType: "active" },
-            { cancelRefetch: false },
-          )
+        if (isBotTaskDetailNotFoundError(err)) {
+          slot.pending = false
+          slotsByClient.get(queryClient)?.delete(messageId)
+          markBotTaskDetailNotFound(queryClient, messageId, err)
         }
       })
       .finally(() => {
@@ -274,7 +318,12 @@ function armRefreshTimer(
         if (activeSlots?.get(messageId) !== slot) return
         slot.controller = undefined
         const latestQuery = queryClient.getQueryCache().find({ queryKey: key, exact: true })
-        if (slot.pending && latestQuery && latestQuery.getObserversCount() > 0) {
+        if (
+          slot.pending
+          && latestQuery
+          && latestQuery.getObserversCount() > 0
+          && (slot.allowNotFoundRecovery || !isBotTaskDetailQueryNotFound(latestQuery))
+        ) {
           slot.pending = false
           armRefreshTimer(queryClient, messageId, slot)
         } else {
@@ -287,11 +336,21 @@ function armRefreshTimer(
 export function scheduleBotTaskDetailNewestRefresh(
   queryClient: QueryClient,
   messageId: string,
-  options?: { delayMs?: number },
+  options?: { delayMs?: number; allowNotFoundRecovery?: boolean },
 ): void {
   const key = communityKeys.botTaskDetail(messageId)
   const query = queryClient.getQueryCache().find({ queryKey: key, exact: true })
-  if (!query || query.getObserversCount() === 0) return
+  if (!query) return
+  if (query.getObserversCount() === 0) {
+    if (options?.allowNotFoundRecovery && isBotTaskDetailQueryNotFound(query)) {
+      queryClient.removeQueries({ queryKey: key, exact: true })
+    }
+    return
+  }
+  if (!options?.allowNotFoundRecovery && isBotTaskDetailQueryNotFound(query)) {
+    cancelBotTaskDetailRefresh(queryClient, messageId)
+    return
+  }
 
   const slots = getOrCreateSlots(queryClient)
   let slot = slots.get(messageId)
@@ -299,6 +358,7 @@ export function scheduleBotTaskDetailNewestRefresh(
     slot = { pending: false }
     slots.set(messageId, slot)
   }
+  if (options?.allowNotFoundRecovery) slot.allowNotFoundRecovery = true
   if (slot.controller) {
     slot.pending = true
     return

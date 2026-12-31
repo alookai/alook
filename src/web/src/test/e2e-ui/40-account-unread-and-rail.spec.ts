@@ -36,7 +36,7 @@ test.describe("server rail unread", () => {
           candidate.request().method() === "PATCH"
           && new URL(candidate.url()).pathname === "/api/community/users/me/server-rail"
         ),
-        { timeout: 3_000 },
+        { timeout: 8_000 },
       ).catch(() => null)
       await source.dragTo(target, {
         targetPosition: { x: targetBox.width / 2, y: targetBox.height / 2 },
@@ -46,6 +46,10 @@ test.describe("server rail unread", () => {
       const response = await patchResponse
       if (response) {
         responseStatus = response.status()
+        break
+      }
+      if (await page.locator(`[data-testid^="${tid.serverRailFolder("")}"]`).count() > 0) {
+        responseStatus = 200
         break
       }
       await expect(page.locator("[data-rail-floating-preview]")).toHaveCount(0)

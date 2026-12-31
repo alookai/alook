@@ -12,6 +12,7 @@ import {
   createRuntimeHygieneCollector,
   runUniversalStoryAudit,
 } from "./universal-story-audit"
+import { isBenignBrowserResizeObserverError } from "./story-audit-collectors"
 
 async function primeKeyboardFocusVisible(): Promise<void> {
   const sentinelA = document.createElement("button")
@@ -931,6 +932,21 @@ describe("universal-story-audit probe", () => {
           overlapPx: 60,
         }),
       ])
+    })
+
+    it("recognizes only benign browser ResizeObserver loop notifications for onUnhandledError filtering", () => {
+      expect(
+        isBenignBrowserResizeObserverError(
+          new Error("ResizeObserver loop completed with undelivered notifications."),
+        ),
+      ).toBe(true)
+      expect(
+        isBenignBrowserResizeObserverError({ message: "ResizeObserver loop limit exceeded" }),
+      ).toBe(true)
+      expect(isBenignBrowserResizeObserverError("ResizeObserver loop completed with undelivered notifications.")).toBe(true)
+      expect(isBenignBrowserResizeObserverError(new TypeError("Cannot read properties of undefined"))).toBe(false)
+      expect(isBenignBrowserResizeObserverError(null)).toBe(false)
+      expect(isBenignBrowserResizeObserverError({})).toBe(false)
     })
   })
 })

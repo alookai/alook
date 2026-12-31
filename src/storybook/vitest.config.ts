@@ -6,6 +6,7 @@ import { defineConfig } from "vitest/config"
 import { storybookTest } from "@storybook/addon-vitest/vitest-plugin"
 import { playwright } from "@vitest/browser-playwright"
 import { StorybookAuditReporter } from "./audit/vitest-audit-reporter.ts"
+import { isBenignBrowserResizeObserverError } from "./audit/story-audit-collectors.ts"
 import {
   storybookResolveAliases,
   stubStorybookZoneUtilitiesPlugin,
@@ -63,6 +64,9 @@ export default defineConfig({
   test: {
     fileParallelism: true,
     maxWorkers: browserContextWorkers,
+    onUnhandledError(error) {
+      if (isBenignBrowserResizeObserverError(error)) return false
+    },
     reporters: [
       "default",
       new StorybookAuditReporter(resolve(here, ".audit-report")),
