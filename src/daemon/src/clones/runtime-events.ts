@@ -7,6 +7,7 @@ import {
   emitBotTtft,
   type DaemonOpEvent,
 } from "../telemetry/op-telemetry-buffer.js";
+import { sanitizeCloneErrorCode } from "../telemetry/native-analytics.js";
 import { isPoolRateLimitError } from "../accounts/account-autoswitch.js";
 import { clampTimeoutMs } from "../util/security.js";
 import {
@@ -275,6 +276,7 @@ export function emitCloneTurnEnd(
   host: CloneEventHost,
   entry: ActiveCloneEntry,
   endReason: TurnEndReason,
+  errorCode?: string,
 ): void {
   if (entry.turnEndRecorded) return;
   entry.turnEndRecorded = true;
@@ -289,6 +291,7 @@ export function emitCloneTurnEnd(
       cloneHandle: entry.handle,
       backendId: entry.backendId,
       endReason,
+      ...(errorCode ? { errorCode } : {}),
       durationMs,
     });
   } catch {
@@ -302,7 +305,7 @@ function armEntryStuckTurnTimer(host: CloneEventHost, entry: ActiveCloneEntry): 
   entry.stuckTurnTimer = setTimeout(() => {
     entry.stuckTurnTimer = null;
     if (entry.stopping || !entry.busy) return;
-    emitCloneTurnEnd(host, entry, "stall_timeout");
+    emitCloneTurnEnd(host, entry, "stall_timeout", "stuck_turn");
     void host.terminateCloneWithNotice(
       entry.agentId,
       entry.handle,
@@ -559,7 +562,7 @@ export function handleCloneSessionEvent(
         host.fallbackFromStaleResume(entry);
         return;
       }
-      emitCloneTurnEnd(host, entry, "errored");
+      emitCloneTurnEnd(host, entry, "errored", sanitizeCloneErrorCode(errCode, "errored"));
       entry.spawnStartedAtMs = undefined;
       entry.pendingCommit = null;
       entry.busy = false;
@@ -622,7 +625,12 @@ export function handleCloneSessionEvent(
         return;
       }
       if (entry.busy) {
-        emitCloneTurnEnd(host, entry, "abnormal_exit");
+        emitCloneTurnEnd(
+          host,
+          entry,
+          "abnormal_exit",
+          sanitizeCloneErrorCode(event.code, "abnormal_exit"),
+        );
       }
       void host.terminateCloneWithNotice(
         entry.agentId,

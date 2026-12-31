@@ -383,6 +383,29 @@ describe("POST /api/analytics/events and recordAnalyticsEvent", () => {
         events: [
           { kind: "operation", name: "native.boot", actorId: "anon_spoofed", clientType: "desktop", platform: "macos", outcome: "ok", durationMs: 180 },
           { kind: "lifecycle", name: "native.update", actorId: "usr_spoofed", clientType: "mobile", platform: "ios", outcome: "error", errorCode: "dl_fail" },
+          {
+            kind: "lifecycle",
+            name: "daemon.crash",
+            actorId: "usr_spoofed",
+            clientType: "daemon",
+            platform: "linux",
+            surface: "daemon_cli",
+            target: "runtime",
+            outcome: "error",
+            errorCode: "uncaught_exception",
+          },
+          {
+            kind: "operation",
+            name: "daemon.boot",
+            clientType: "daemon",
+            platform: "windows",
+            surface: "daemon_cli",
+            target: "lock",
+            outcome: "error",
+            errorCode: "lock_busy",
+          },
+          { kind: "activity", name: "daemon.activity", clientType: "daemon", platform: "macos" },
+          { kind: "operation", name: "daemon.server_plat", clientType: "daemon", platform: "server" },
           { kind: "feature", name: "feature.use", clientType: "desktop", platform: "macos" },
           { kind: "activity", name: "session.active", clientType: "mobile", platform: "android" },
           { kind: "operation", name: "op.web", clientType: "web", platform: "web" },
@@ -391,10 +414,15 @@ describe("POST /api/analytics/events and recordAnalyticsEvent", () => {
       },
     })
     expect(validNative.status).toBe(204)
-    expect(writeDataPoint).toHaveBeenCalledTimes(2)
+    expect(writeDataPoint).toHaveBeenCalledTimes(4)
     expect(writeDataPoint.mock.calls.map((c) => c[0].blobs)).toEqual([
       ["operation", "native.boot", "", "desktop", "macos", "", "", "", "ok", "", ""],
       ["lifecycle", "native.update", "", "mobile", "ios", "", "", "", "error", "dl_fail", ""],
+      [
+        "lifecycle", "daemon.crash", "", "daemon", "linux", "", "daemon_cli",
+        "runtime", "error", "uncaught_exception", "",
+      ],
+      ["operation", "daemon.boot", "", "daemon", "windows", "", "daemon_cli", "lock", "error", "lock_busy", ""],
     ])
 
     writeDataPoint.mockClear()

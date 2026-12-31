@@ -145,6 +145,175 @@ describe("daemon runner secure log initialization", () => {
     expect(JSON.stringify(failure)).not.toContain("/Users/alice/private/socket");
     expect(releaseOwnership).toHaveBeenCalledOnce();
     expect(onReady).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(daemonDir, "pending-crash.json"))).toBe(true);
+  });
+
+  it("flushes pending-crash.json on boot and guards crash marker against secondary shutdown clobber", async () => {
+    const daemonDir = fs.mkdtempSync(path.join(os.tmpdir(), "daemon-runner-crash-"));
+    dirs.push(daemonDir);
+    fs.chmodSync(daemonDir, 0o700);
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const snapshotListeners = () => ({
+      unc: [...process.listeners("uncaughtException")],
+      rej: [...process.listeners("unhandledRejection")],
+      int: [...process.listeners("SIGINT")],
+      term: [...process.listeners("SIGTERM")],
+    });
+    const cleanupNewListeners = (before: ReturnType<typeof snapshotListeners>) => {
+      for (const fn of process.listeners("uncaughtException")) {
+        if (!before.unc.includes(fn)) {
+          process.removeListener("uncaughtException", fn as NodeJS.UncaughtExceptionListener);
+        }
+      }
+      for (const fn of process.listeners("unhandledRejection")) {
+        if (!before.rej.includes(fn)) {
+          process.removeListener("unhandledRejection", fn as NodeJS.UnhandledRejectionListener);
+        }
+      }
+      for (const fn of process.listeners("SIGINT")) {
+        if (!before.int.includes(fn)) process.removeListener("SIGINT", fn as NodeJS.SignalsListener);
+      }
+      for (const fn of process.listeners("SIGTERM")) {
+        if (!before.term.includes(fn)) process.removeListener("SIGTERM", fn as NodeJS.SignalsListener);
+      }
+    };
+    const before1 = snapshotListeners();
+    try {
+      let capturedReady: (() => void) | undefined;
+      createDaemonMock.mockResolvedValueOnce({
+        proxyUrl: "http://127.0.0.1:0",
+        onOpen: () => {},
+        reportMachineUpdateStatus: () => true,
+        stop: async () => {},
+        localBridge: null,
+      });
+      void runPreparedDaemon(preparedFor(daemonDir), {
+        foreground: true,
+        releaseOwnership: vi.fn(),
+        onReady: () => { capturedReady?.(); },
+      });
+      await new Promise<void>((resolve) => { capturedReady = resolve; });
+      await new Promise((r) => setImmediate(r));
+      const newUnc = process.listeners("uncaughtException").find((fn) => !before1.unc.includes(fn));
+      const newRej = process.listeners("unhandledRejection").find((fn) => !before1.rej.includes(fn));
+      expect(newUnc).toBeTypeOf("function");
+      expect(newRej).toBeTypeOf("function");
+      // Primary uncaughtException writes marker; secondary unhandledRejection during shutdown MUST NOT clobber it
+      (newUnc as (err: Error) => void)(new Error("boom uncaught"));
+      (newRej as (reason: unknown, promise: Promise<unknown>) => void)("secondary string rejection", Promise.resolve());
+      await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(1));
+      expect(JSON.parse(fs.readFileSync(path.join(daemonDir, "pending-crash.json"), "utf8"))).toMatchObject({
+        name: "daemon.crash",
+        stage: "runtime",
+        errorCode: "uncaught_exception",
+      });
+    } finally {
+      cleanupNewListeners(before1);
+    }
+
+    // Fresh runner: non-Error unhandledRejection writes unhandled_rejection marker safely
+    const daemonDir2 = fs.mkdtempSync(path.join(os.tmpdir(), "daemon-runner-rej-"));
+    dirs.push(daemonDir2);
+    fs.chmodSync(daemonDir2, 0o700);
+    const before2 = snapshotListeners();
+    try {
+      exitSpy.mockClear();
+      let capturedReady2: (() => void) | undefined;
+      createDaemonMock.mockResolvedValueOnce({
+        proxyUrl: "http://127.0.0.1:0",
+        onOpen: () => {},
+        reportMachineUpdateStatus: () => true,
+        stop: async () => {},
+        localBridge: null,
+      });
+      void runPreparedDaemon(preparedFor(daemonDir2), {
+        foreground: true,
+        releaseOwnership: vi.fn(),
+        onReady: () => { capturedReady2?.(); },
+      });
+      await new Promise<void>((resolve) => { capturedReady2 = resolve; });
+      const newRej2 = process.listeners("unhandledRejection").find((fn) => !before2.rej.includes(fn));
+      expect(newRej2).toBeTypeOf("function");
+      (newRej2 as (reason: unknown, promise: Promise<unknown>) => void)("non-error-rejection", Promise.resolve());
+      await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(1));
+      expect(JSON.parse(fs.readFileSync(path.join(daemonDir2, "pending-crash.json"), "utf8"))).toMatchObject({
+        name: "daemon.crash",
+        stage: "runtime",
+        errorCode: "unhandled_rejection",
+      });
+    } finally {
+      cleanupNewListeners(before2);
+      exitSpy.mockRestore();
+    }
+  });
+
+  it("P1-1 & P1-2: invokes onInitFailed and sends 0 HTTP requests when analyticsServerUrl is empty", async () => {
+    const daemonDir = fs.mkdtempSync(path.join(os.tmpdir(), "daemon-runner-ws-only-"));
+    dirs.push(daemonDir);
+    fs.chmodSync(daemonDir, 0o700);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }));
+    const onInitFailed = vi.fn();
+    createDaemonMock.mockRejectedValueOnce(new Error("init boom"));
+
+    await expect(runPreparedDaemon({ ...preparedFor(daemonDir), analyticsServerUrl: "" }, {
+      foreground: false,
+      onInitFailed,
+      releaseOwnership: vi.fn(),
+    })).rejects.toThrow("init boom");
+    expect(onInitFailed).toHaveBeenCalledOnce();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(daemonDir, "pending-crash.json"))).toBe(false);
+
+    // Crash path with analyticsServerUrl: "" also writes no crash marker and makes 0 HTTP requests
+    const daemonDir2 = fs.mkdtempSync(path.join(os.tmpdir(), "daemon-runner-ws-only-crash-"));
+    dirs.push(daemonDir2);
+    fs.chmodSync(daemonDir2, 0o700);
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const beforeUnc = [...process.listeners("uncaughtException")];
+    const beforeRej = [...process.listeners("unhandledRejection")];
+    const beforeInt = [...process.listeners("SIGINT")];
+    const beforeTerm = [...process.listeners("SIGTERM")];
+    try {
+      let capturedReady: (() => void) | undefined;
+      createDaemonMock.mockResolvedValueOnce({
+        proxyUrl: "http://127.0.0.1:0",
+        onOpen: () => {},
+        reportMachineUpdateStatus: () => true,
+        stop: async () => {},
+        localBridge: null,
+      });
+      void runPreparedDaemon({ ...preparedFor(daemonDir2), analyticsServerUrl: "" }, {
+        foreground: true,
+        releaseOwnership: vi.fn(),
+        onReady: () => { capturedReady?.(); },
+      });
+      await new Promise<void>((resolve) => { capturedReady = resolve; });
+      expect(createDaemonMock).toHaveBeenLastCalledWith(expect.objectContaining({ analyticsServerUrl: "" }));
+      const newUnc = process.listeners("uncaughtException").find((fn) => !beforeUnc.includes(fn));
+      (newUnc as (err: Error) => void)(new Error("ws-only crash"));
+      await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(1));
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(fs.existsSync(path.join(daemonDir2, "pending-crash.json"))).toBe(false);
+    } finally {
+      for (const fn of process.listeners("uncaughtException")) {
+        if (!beforeUnc.includes(fn)) {
+          process.removeListener("uncaughtException", fn as NodeJS.UncaughtExceptionListener);
+        }
+      }
+      for (const fn of process.listeners("unhandledRejection")) {
+        if (!beforeRej.includes(fn)) {
+          process.removeListener("unhandledRejection", fn as NodeJS.UnhandledRejectionListener);
+        }
+      }
+      for (const fn of process.listeners("SIGINT")) {
+        if (!beforeInt.includes(fn)) process.removeListener("SIGINT", fn as NodeJS.SignalsListener);
+      }
+      for (const fn of process.listeners("SIGTERM")) {
+        if (!beforeTerm.includes(fn)) process.removeListener("SIGTERM", fn as NodeJS.SignalsListener);
+      }
+      exitSpy.mockRestore();
+      fetchSpy.mockRestore();
+    }
   });
 });
 

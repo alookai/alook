@@ -26,18 +26,20 @@ import type { LocalCloneRuntime } from "../clones/runtime.js";
 import { injectSystemProxyEnv } from "./system-proxy.js";
 import type { Logger } from "../logger.js";
 import type { AgentProcessManager, AgentRouter } from "../manager/index.js";
-import type { WsControlChannel } from "../server/ws-control-channel.js";
+import type { WsControlChannel, WsControlTelemetryEvent } from "../server/ws-control-channel.js";
 import {
   ActiveRuntimeTracker,
   DailyTokenUsageStore,
   OpTelemetryBuffer,
   parentRuntimeWorkerKey,
+  recordWsControlTelemetryEvent,
   type DaemonOpEvent,
 } from "../telemetry/index.js";
 import type { CreateDaemonOptions } from "./daemon-types.js";
 
 export interface DaemonTelemetryDeps {
-  opts: Pick<CreateDaemonOptions, "providerQuotaReader" | "sessionFactory" | "runtimeReport" | "activityReassertMs">;
+  opts: Pick<CreateDaemonOptions, "providerQuotaReader" | "sessionFactory" | "runtimeReport" | "activityReassertMs">
+    & Partial<Pick<CreateDaemonOptions, "serverUrl" | "analyticsServerUrl" | "daemonVersion">>;
   workingDirectoryBase: string;
   telemetryDir?: string;
   legacyTelemetryDir?: string;
@@ -87,9 +89,7 @@ export interface DaemonTelemetryController {
   recordOpTelemetry: (event: DaemonOpEvent) => void;
   incrementOpCounter: (key: string, base: Omit<DaemonOpEvent, "value">, delta?: number) => void;
   recordPiiTelemetry: (event: { outcome: "blocked" | "timeout" | "error"; code?: string }) => void;
-  recordWsControlTelemetry: (
-    event: { kind: "reconnect"; attempt: number; durationMs: number } | { kind: "pong_timeout" },
-  ) => void;
+  recordWsControlTelemetry: (event: WsControlTelemetryEvent) => void;
   flushOpTelemetry: () => boolean;
   startOpTelemetryTimer: () => void;
   stopOpTelemetryTimer: () => void;
@@ -835,11 +835,10 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     },
     recordWsControlTelemetry: (ev) => {
       if (deps.isStopping()) return;
-      if (ev.kind === "reconnect") {
-        opTelemetry.record({ kind: "lifecycle", name: "daemon.ws_reconnect", surface: "control_ws", target: "reconnect", outcome: "ok", durationMs: ev.durationMs, value: ev.attempt });
-      } else {
-        opTelemetry.record({ kind: "lifecycle", name: "daemon.ws_reconnect", surface: "control_ws", target: "heartbeat", outcome: "timeout", errorCode: "pong_timeout" });
-      }
+      recordWsControlTelemetryEvent(ev, opTelemetry, {
+        serverUrl: opts.analyticsServerUrl ?? opts.serverUrl,
+        appVersion: opts.daemonVersion,
+      });
     },
     flushOpTelemetry,
     startOpTelemetryTimer: () => { if (!opTelemetryTimer) { opTelemetryTimer = setInterval(flushOpTelemetry, 60_000); opTelemetryTimer.unref?.(); } },

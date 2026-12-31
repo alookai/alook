@@ -38,12 +38,22 @@ import {
   acquireLaunchLock,
   credentialFilePathByMachineId,
   daemonDirById,
+  DEFAULT_BASE_DIR,
   readCredentialFile,
   removeOwnedFile,
 } from "./daemon-state.js";
+import { readDaemonVersion } from "../version.js";
 import { resolveDaemonInstallSource, type DaemonInstallSource } from "./daemon-install-source.js";
 import { createStartupReceiptWriter, type DaemonStartupBootTiming } from "./daemon-startup-receipt.js";
 import { refreshPathSnapshotInBackground } from "./path-snapshot-cache.js";
+import {
+  classifyDaemonStartError,
+  flushPendingCrashMarker,
+  reportBootOrCrashFailure,
+  resolveAnalyticsServerUrl,
+  writePendingCrashMarker,
+  type DaemonBootOrCrashCode,
+} from "../telemetry/native-analytics.js";
 
 const CAPABILITIES = ["send", "read", "mentions", "tasks", "reactions", "server", "channels", "knowledge", "attach", "friend", "profile"];
 export const DAEMON_LOG_MAX_BYTES = 8 * 1024 * 1024;
@@ -56,6 +66,7 @@ export interface PreparedDaemon {
   ownerUserId?: string;
   machineKey: string;
   serverUrl: string;
+  analyticsServerUrl?: string;
   wsUrl: string;
   baseDir: string;
   daemonDir: string;
@@ -87,6 +98,7 @@ export interface DaemonReadyReceipt {
 export interface RunPreparedDaemonOptions {
   foreground: boolean;
   onAccepted?: () => void;
+  onInitFailed?: () => Promise<void> | void;
   onReady?: (receipt: DaemonReadyReceipt) => void;
   releaseOwnership: () => void;
 }
@@ -337,10 +349,32 @@ export function handleAuthRejectedPostStop(args: {
   }
 }
 
+export async function reportDaemonBootFailure(
+  opts: { baseDir?: string; serverUrl?: string; analyticsServerUrl?: string; wsUrl?: string; machineKey: string },
+  error: unknown,
+): Promise<boolean> {
+  const targetUrl = opts.analyticsServerUrl !== undefined
+    ? opts.analyticsServerUrl.trim()
+    : resolveAnalyticsServerUrl({ serverUrl: opts.serverUrl, wsUrl: opts.wsUrl });
+  if (!targetUrl || (!opts.machineKey.startsWith("cmt_") && !opts.machineKey.startsWith("cmk_"))) return false;
+  const baseDir = opts.baseDir || process.env.ALOOK_DATA_DIR || DEFAULT_BASE_DIR;
+  const { stage, errorCode } = classifyDaemonStartError(error);
+  return reportBootOrCrashFailure({
+    baseDir,
+    serverUrl: targetUrl,
+    appVersion: readDaemonVersion(),
+    name: "daemon.boot",
+    stage,
+    errorCode,
+    timeoutMs: 1_000,
+  });
+}
+
 export async function runPreparedDaemon(
   prepared: PreparedDaemon,
   opts: RunPreparedDaemonOptions,
 ): Promise<never> {
+  const analyticsServerUrl = prepared.analyticsServerUrl ?? prepared.serverUrl;
   const installSource = resolveDaemonInstallSource({ explicit: prepared.installSource });
   const startupReceipt = createStartupReceiptWriter({
     receiptPath: prepared.startupReceiptPath,
@@ -428,7 +462,7 @@ export async function runPreparedDaemon(
 
   const shutdown = async (
     exitCode: number,
-    options: { kind: DaemonShutdownKind; authRejected?: AuthRejectedInfo },
+    options: { kind: DaemonShutdownKind; authRejected?: AuthRejectedInfo; crashCode?: DaemonBootOrCrashCode },
   ): Promise<never> => {
     if (shuttingDown) return await new Promise<never>(() => {});
     shuttingDown = true;
@@ -465,6 +499,17 @@ export async function runPreparedDaemon(
             log.warn("auth_rejected post-stop handler failed", safeDaemonError(error));
           }
         }
+        if (options.kind === "crash" && options.crashCode) {
+          await reportBootOrCrashFailure({
+            baseDir: prepared.baseDir,
+            serverUrl: analyticsServerUrl,
+            appVersion: prepared.daemonVersion,
+            name: "daemon.crash",
+            stage: "runtime",
+            errorCode: options.crashCode,
+            timeoutMs: 1_500,
+          });
+        }
         daemonLogSource.close();
         process.exit(actualExitCode);
       }
@@ -473,11 +518,21 @@ export async function runPreparedDaemon(
 
   process.once("uncaughtException", (error) => {
     log.error("uncaught exception", safeDaemonError(error));
-    void shutdown(1, { kind: "crash" });
+    if (!shuttingDown && analyticsServerUrl) {
+      writePendingCrashMarker(prepared.baseDir, {
+        name: "daemon.crash", stage: "runtime", errorCode: "uncaught_exception",
+      });
+    }
+    void shutdown(1, { kind: "crash", crashCode: "uncaught_exception" });
   });
   process.once("unhandledRejection", (reason) => {
     log.error("unhandled rejection", safeDaemonError(reason));
-    void shutdown(1, { kind: "crash" });
+    if (!shuttingDown && analyticsServerUrl) {
+      writePendingCrashMarker(prepared.baseDir, {
+        name: "daemon.crash", stage: "runtime", errorCode: "unhandled_rejection",
+      });
+    }
+    void shutdown(1, { kind: "crash", crashCode: "unhandled_rejection" });
   });
   process.once("SIGINT", () => { void shutdown(0, { kind: "stop" }); });
   process.once("SIGTERM", () => { void shutdown(0, { kind: "stop" }); });
@@ -513,6 +568,7 @@ export async function runPreparedDaemon(
       accountsDir: path.join(process.env.ALOOK_HOME || path.join(os.homedir(), ".alook"), "accounts"),
       machineKey: prepared.machineKey,
       serverUrl: prepared.serverUrl,
+      analyticsServerUrl,
       serverWsUrl: prepared.wsUrl,
       webSocketFactory: (url, headers) => new WebSocket(url, { headers, handshakeTimeout: 30_000 }),
       runtimeReport: prepared.runtimeReport,
@@ -606,8 +662,17 @@ export async function runPreparedDaemon(
     await diagnosticLifecycle.coordinator?.shutdown().catch(() => {});
     const safeErr = safeDaemonError(error);
     startupReceipt.writePhase("failed", { error: { errorClass: safeErr.errorClass, error: safeErr.error } });
+    await reportBootOrCrashFailure({
+      baseDir: prepared.baseDir,
+      serverUrl: analyticsServerUrl,
+      appVersion: prepared.daemonVersion,
+      name: "daemon.boot",
+      stage: "runner",
+      errorCode: "init_failed",
+    });
     log.error("daemon runner initialization failed", safeErr);
     opts.releaseOwnership();
+    await opts.onInitFailed?.();
     throw error;
   }
 
@@ -625,6 +690,11 @@ export async function runPreparedDaemon(
   logDaemonUp(log, daemon.proxyUrl, prepared.wsUrl);
   setImmediate(() => {
     try { cleanupOwnStaleDaemonLogs({ baseDir: prepared.baseDir, machineId: prepared.machineId }); } catch {}
+    void flushPendingCrashMarker({
+      baseDir: prepared.baseDir,
+      serverUrl: analyticsServerUrl,
+      appVersion: prepared.daemonVersion,
+    });
     if (process.env.NODE_ENV !== "test") {
       void refreshPathSnapshotInBackground({
         baseDir: prepared.baseDir,

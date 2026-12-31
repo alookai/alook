@@ -851,4 +851,100 @@ describe("managed-slot-update", () => {
     await expect(runPrep(sameRoot, sameFetch)).rejects.toThrow(/tarball SHA-256 mismatch/);
     expect(tarFetches).toBe(1);
   });
+
+  it("tags slot_health_failed and downgrade_rejected on health check and security floor violations", async () => {
+    const kp = generateMinisignKeypair();
+    const version = "0.1.116";
+    const baseUrl = "https://releases.alook.ai";
+    const tarUrl = `${baseUrl}/daemon/v${version}/alook-daemon-${version}.tar.gz`;
+    const sigUrl = `${tarUrl}.minisig`;
+    const tarball = buildTarGz([
+      { name: "package.json", content: JSON.stringify({ name: "@alook/daemon", version }) },
+      { name: "dist/cli/index.js", content: "console.log('0.1.999');\n" },
+      { name: "dist/assets/quickjs/package.json", content: "{}" },
+    ]);
+    const sha256 = crypto.createHash("sha256").update(tarball).digest("hex");
+    const manifestObj = {
+      schemaVersion: 1,
+      channel: "stable",
+      publishedAt: "2026-12-30T00:00:00.000Z",
+      daemon: {
+        version,
+        minSecurityVersion: "0.1.112",
+        tag: `daemon-v${version}`,
+        url: tarUrl,
+        sigUrl,
+        sha256,
+        sizeBytes: tarball.length,
+      },
+    };
+    const manifestBuf = Buffer.from(JSON.stringify(manifestObj), "utf8");
+    const manifestSig = signMinisign(
+      manifestBuf,
+      kp,
+      `timestamp:1766000900\tfile:manifest.json\tversion:${version}\tmin_security_version:0.1.112\thashed`,
+    );
+    const tarSig = signMinisign(
+      tarball,
+      kp,
+      `timestamp:1766000900\tfile:alook-daemon-${version}.tar.gz\tversion:${version}\thashed`,
+    );
+    const root = makeTempDir("health-fail");
+    seedManagedCurrentJson(root, { currentSlot: "0.1.114", minSecurityVersion: "0.1.112" });
+    const mockFetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/manifest.json")) return new Response(manifestBuf, { status: 200 });
+      if (url.endsWith("/manifest.json.minisig")) return new Response(manifestSig, { status: 200 });
+      if (url === sigUrl) return new Response(tarSig, { status: 200 });
+      if (url === tarUrl) return new Response(tarball, { status: 200 });
+      return new Response("not found", { status: 404 });
+    }) as unknown as typeof fetch;
+
+    await expect(prepareManagedSlotUpdate({
+      managedRoot: root,
+      runningVersion: "0.1.114",
+      env: { ALOOK_RELEASE_BASE_URL: baseUrl, ALOOK_RELEASE_CHANNEL: "stable" },
+      fetchFn: mockFetch,
+      publicKeys: [kp.publicKeyB64],
+    })).rejects.toMatchObject({ code: "slot_health_failed" });
+
+    // Non-zero exit from health check binary also tags slot_health_failed
+    await expect(prepareManagedSlotUpdate({
+      managedRoot: root,
+      runningVersion: "0.1.114",
+      env: { ALOOK_RELEASE_BASE_URL: baseUrl, ALOOK_RELEASE_CHANNEL: "stable" },
+      fetchFn: mockFetch,
+      publicKeys: [kp.publicKeyB64],
+      nodePath: "/nonexistent-node-binary-for-health-test",
+    })).rejects.toMatchObject({ code: "slot_health_failed" });
+
+    // minSecurityVersion downgrade in prepareManagedSlotUpdate + commitManagedSlotPointer
+    const downRoot = makeTempDir("sec-downgrade");
+    seedManagedCurrentJson(downRoot, { currentSlot: "0.1.114", minSecurityVersion: "0.1.114" });
+    await expect(prepareManagedSlotUpdate({
+      managedRoot: downRoot,
+      runningVersion: "0.1.114",
+      env: { ALOOK_RELEASE_BASE_URL: baseUrl, ALOOK_RELEASE_CHANNEL: "stable" },
+      fetchFn: mockFetch,
+      publicKeys: [kp.publicKeyB64],
+      skipHealthCheck: true,
+    })).rejects.toMatchObject({ code: "downgrade_rejected" });
+
+    await expect(commitManagedSlotPointer({
+      managedRoot: downRoot,
+      livePriorVersion: "0.1.114",
+      nextVersion: "0.1.115",
+      minSecurityVersion: "0.1.112",
+      manifestTimestamp: 1766000900,
+      publishedAt: "2026-12-30T00:00:00.000Z",
+    })).rejects.toMatchObject({ code: "downgrade_rejected" });
+    await expect(commitManagedSlotPointer({
+      managedRoot: downRoot,
+      livePriorVersion: "0.1.114",
+      nextVersion: "0.1.113",
+      minSecurityVersion: "0.1.114",
+      manifestTimestamp: 1766000900,
+      publishedAt: "2026-12-30T00:00:00.000Z",
+    })).rejects.toMatchObject({ code: "downgrade_rejected" });
+  });
 });

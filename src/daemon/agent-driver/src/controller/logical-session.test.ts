@@ -2996,11 +2996,54 @@ describe("LogicalAgentSession generic transient cold-start retry", () => {
       };
     });
     const enoentReceipt = await enoentSession.start({ id: "m-enoent", kind: "user", text: "hello" });
-    expect(enoentReceipt).toMatchObject({ status: "rejected", reason: "runtime_unavailable", error: { code: "failed_to_start" } });
+    expect(enoentReceipt).toMatchObject({
+      status: "rejected",
+      reason: "runtime_unavailable",
+      error: { code: "enoent" },
+    });
     expect(enoentLanes).toHaveLength(1);
+
+    for (const preservedCode of [
+      "acp_init_timeout",
+      "acp_session_new_timeout",
+      "acp_rpc_timeout",
+      "acp_pre_ready_exit",
+      "acp_no_session_id",
+      "not_installed",
+      "eacces",
+      "claude_root_not_allowed",
+      "unsafe_windows_shell_args",
+    ]) {
+      const { session } = makeRetrySession((lane) => {
+        lane.startImpl = async () => {
+          throw Object.assign(new Error(`boom ${preservedCode}`), { code: preservedCode.toUpperCase() });
+        };
+      });
+      const rec = await session.start({ id: `m-${preservedCode}`, kind: "user", text: "hello" });
+      expect(rec).toMatchObject({
+        status: "rejected",
+        reason: "runtime_unavailable",
+        error: { code: preservedCode },
+      });
+    }
+
+    const { session: spawnDetailsSession } = makeRetrySession((lane) => {
+      lane.startAdmission = {
+        ok: false,
+        reason: "runtime_error",
+        error: "permission denied",
+        details: { spawnStage: "target_binary", errno: "EACCES" },
+        retryable: false,
+      };
+    });
+    expect(await spawnDetailsSession.start({ id: "m-eacces-details", kind: "user", text: "hello" })).toMatchObject({
+      status: "rejected",
+      reason: "runtime_unavailable",
+      error: { code: "eacces", retryable: false },
+    });
   });
 
-  it("surfaces retryable failed_to_start on retry exhaustion and cancels backoff immediately on stop()", async () => {
+  it("surfaces transient_start_failure on retry exhaustion and cancels backoff on stop()", async () => {
     const { session: exhausted, lanes: exhaustedLanes } = makeRetrySession((lane) => {
       lane.startAdmission = { ok: false, reason: "transient_start_failure", error: "catalog temporarily unavailable" };
     });
@@ -3010,7 +3053,7 @@ describe("LogicalAgentSession generic transient cold-start retry", () => {
       reason: "runtime_unavailable",
       error: {
         category: "process",
-        code: "failed_to_start",
+        code: "transient_start_failure",
         retryable: true,
         message: "catalog temporarily unavailable",
       },

@@ -14,6 +14,7 @@ import {
   type MailMessagesResponse,
 } from "@alook/shared";
 import type { Logger } from "../logger.js";
+import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import type {
   DaemonImDeliveryReport,
   DaemonImTriggerConfig,
@@ -105,6 +106,7 @@ export interface ImConnectorManagerOpts {
   gmailImapTestTransport?: ImapTransportOverride;
   gmailSmtpTestTransport?: SmtpTransportOverride;
   disableEmailBackgroundLoop?: boolean;
+  onOpTelemetry?: (event: DaemonOpEvent) => void;
   logger?: Pick<Logger, "debug" | "info" | "warn" | "error">;
 }
 
@@ -162,6 +164,7 @@ export class ImConnectorManager {
         pollIntervalMs: this.opts.qrPollIntervalMs,
         pollTimeoutMs: this.opts.pollTimeoutMs,
         inboundRetryDelayMs: this.opts.inboundRetryDelayMs,
+        onOpTelemetry: this.opts.onOpTelemetry,
         logger: this.opts.logger,
       });
     }
@@ -189,6 +192,7 @@ export class ImConnectorManager {
         imapTestTransport: this.opts.gmailImapTestTransport,
         smtpTestTransport: this.opts.gmailSmtpTestTransport,
         disableBackgroundLoop: this.opts.disableEmailBackgroundLoop,
+        onOpTelemetry: this.opts.onOpTelemetry,
         logger: this.opts.logger,
       });
     }

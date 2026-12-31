@@ -29,7 +29,9 @@ import {
   validateComputerScriptInput,
 } from "./computer-script-runner.js";
 import type { InternalRegistration } from "./credential-broker.js";
-import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
+import {
+  emitOpError, emitRemoteTransferOp, sanitizeAnalyticsSlug, type DaemonOpEvent,
+} from "../telemetry/op-telemetry-buffer.js";
 import { readBoundedRawBody, writeJson } from "./proxy-body-helpers.js";
 import type { RemoteTunnelClient } from "./proxy-remote-tunnel.js";
 import {
@@ -92,7 +94,9 @@ async function scrubRemoteTransferError(
   err: unknown,
   piiProxy: PiiProxy | undefined,
   subjectIds: readonly string[],
+  onPiiError?: (error: unknown) => void,
 ): Promise<ComputerHttpResult> {
+  if (err instanceof PiiError) onPiiError?.(err);
   const mapped = errorToHttpResult(err);
   if (piiProxy && !(err instanceof PiiError)) {
     const texts = collectComputerPiiTexts(mapped.body);
@@ -100,6 +104,7 @@ async function scrubRemoteTransferError(
       try {
         await checkRemoteTunnelPiiTexts(piiProxy, subjectIds, texts);
       } catch (piiErr) {
+        onPiiError?.(piiErr);
         return errorToHttpResult(piiErr);
       }
     }
@@ -277,6 +282,7 @@ export async function executeComputerPayload(
     allowMutations: boolean;
     controller: ComputerProxyController;
     isRemote?: boolean;
+    target?: "local_proxy" | "remote_tunnel";
     signal?: AbortSignal;
     onOpTelemetry?: (event: DaemonOpEvent) => void;
   },
@@ -286,14 +292,15 @@ export async function executeComputerPayload(
   if (!validated.ok) return validated.result;
   const opLabel = validated.kind;
   const finish = (result: ComputerHttpResult): ComputerHttpResult => {
-    const code = result.status >= 400 && typeof result.body.code === "string" ? result.body.code : undefined;
+    const rawCode = result.status >= 400 && typeof result.body.code === "string" ? result.body.code : undefined;
+    const code = sanitizeAnalyticsSlug(rawCode);
     const isTimeout = code === "action_timeout" || code === "wait_timeout" || result.status === 408;
     try {
       opts.onOpTelemetry?.({
         kind: "operation",
         name: "daemon.computer_exec",
         surface: opLabel,
-        target: "local_proxy",
+        target: opts.target ?? "local_proxy",
         outcome: result.status < 400 ? "ok" : isTimeout ? "timeout" : "error",
         ...(code ? { errorCode: code } : {}),
         durationMs: Math.max(0, Date.now() - startedAt),
@@ -769,12 +776,16 @@ export async function handleRemoteComputerTunnelReq(
     isAllowedRemoteBot?: (agentId: string) => boolean | Promise<boolean>;
     isAllowedPeerMachine?: (machineId: string) => boolean | Promise<boolean>;
     ownerIngress?: DaemonGateway;
+    onOpTelemetry?: (event: DaemonOpEvent) => void;
+    onPiiError?: (error: unknown) => void;
     signal?: AbortSignal;
     logWarn?: (msg: string, fields?: Record<string, unknown>) => void;
   },
 ): Promise<MachineTunnelResFrame> {
   const deny = (status: number, code: string, msg: string) => {
     deps.ownerIngress?.recordTunnelIngressReject(code);
+    const slug = sanitizeAnalyticsSlug(code) ?? "remote_tunnel_denied";
+    emitOpError(deps.onOpTelemetry, "daemon.computer_exec", "run", "remote_tunnel", slug);
     return tunnelErrFrame(cmd.requestId, status, code, msg);
   };
   if (cmd.kind !== "rpc") return deny(400, "INVALID_TUNNEL", "invalid tunnel rpc frame");
@@ -801,135 +812,173 @@ export async function handleRemoteComputerTunnelReq(
   const denied = deps.ownerIngress
     ? await deps.ownerIngress.gateTunnelIngress(cmd, deps)
     : await gateRemoteTunnelIngress(cmd, deps);
-  if (denied) return denied;
+  if (denied) {
+    const slug = sanitizeAnalyticsSlug(denied.code) ?? "remote_tunnel_denied";
+    emitOpError(deps.onOpTelemetry, "daemon.computer_exec", "run", "remote_tunnel", slug);
+    return denied;
+  }
   const peerKeyPinStore = deps.peerKeyPinStore!;
   const replayGuard = deps.replayGuard!;
 
-  return openAndSealTunnel<Record<string, unknown>, { status: number; body: unknown }>({
+  const errRes = (status: number, code: string, error: string) => ({ status, body: { error, code } });
+  const handleInner = async (inner: Record<string, unknown>): Promise<{ status: number; body: unknown }> => {
+    if (!isPlainObject(inner)) return errRes(400, "unsupported_operation", "unsupported remote tunnel payload");
+    const piiSubjects = deps.piiProxy ? resolveRemoteTunnelPiiSubjects(deps.piiProxy, cmd.agentId) : [];
+    peerKeyPinStore.pin(cmd.agentId, cmd.sourceMachineId, cmd.sourcePubKey, true);
+
+    if (inner.kind === "file_pull") {
+      const spec = parseBlobSpec(inner.transfer, "upload");
+      if (!spec || typeof inner.path !== "string") {
+        return errRes(400, "invalid_argument", "invalid file_pull transfer request");
+      }
+      if (!deps.serverBaseUrl) {
+        return errRes(503, "helper_unavailable", "transfer server URL is not configured on target machine");
+      }
+      try {
+        if (deps.piiProxy) await checkRemoteTunnelPiiTexts(deps.piiProxy, piiSubjects, [inner.path]);
+        const src = await readBinaryFileForTransfer(
+          inner.path,
+          "path",
+          "readFile",
+          Math.min(spec.maxBytes, REMOTE_TRANSFER_MAX_BYTES),
+          deps.piiProxy ? { proxy: deps.piiProxy, subjectIds: piiSubjects } : undefined,
+        );
+        if (src.bytes.byteLength === 0) {
+          const empty = { path: src.path, bytes: 0, sha256: src.sha256, inlineEmpty: true };
+          return { status: 200, body: { success: empty } };
+        }
+        await sealAndUploadBlob(deps.serverBaseUrl, spec, src.bytes, deps.fetchBlob);
+        return { status: 200, body: { success: { path: src.path, bytes: src.bytes.byteLength, sha256: src.sha256 } } };
+      } catch (err) {
+        return scrubRemoteTransferError(err, deps.piiProxy, piiSubjects, deps.onPiiError);
+      }
+    }
+
+    if (inner.kind === "file_push") {
+      if (inner.allowMutations !== true) {
+        return errRes(
+          403, "permission_denied", 'Voucher lacks write capability required for computer operation "push".',
+        );
+      }
+      const bytes = inner.bytes;
+      const expectedSha = inner.sha256;
+      if (
+        typeof inner.path !== "string" || typeof bytes !== "number" || !Number.isInteger(bytes)
+        || bytes < 0 || bytes > REMOTE_TRANSFER_MAX_BYTES || typeof expectedSha !== "string"
+      ) {
+        return errRes(400, "invalid_argument", "invalid file_push transfer request");
+      }
+      try {
+        let plaintext: Buffer;
+        if (bytes === 0) {
+          plaintext = Buffer.alloc(0);
+          if (sha256Hex(plaintext) !== expectedSha) {
+            throw transferError("verification_failed", "Empty file SHA-256 mismatch.");
+          }
+        } else {
+          const spec = parseBlobSpec(inner.transfer, "download");
+          if (!spec) return errRes(400, "invalid_argument", "missing file_push transfer ticket");
+          if (!deps.serverBaseUrl) {
+            return errRes(503, "helper_unavailable", "transfer server URL is not configured on target machine");
+          }
+          plaintext = await downloadAndOpenBlob(
+            deps.serverBaseUrl, spec,
+            { bytes, sha256: expectedSha, maxCipherBytes: REMOTE_TRANSFER_MAX_CIPHER_BYTES },
+            deps.fetchBlob,
+          );
+        }
+        const sourceFilename = typeof inner.sourceFilename === "string"
+          ? sanitizeTransferFilename(inner.sourceFilename) : undefined;
+        const written = await atomicWriteBinaryFile(inner.path, plaintext, "path", "writeFile", {
+          sourceFilename,
+          mkdirp: inner.mkdirp === true,
+          defaultMode: 0o600,
+        });
+        if (deps.piiProxy) await checkRemoteTunnelPiiTexts(deps.piiProxy, piiSubjects, [written.path]);
+        return {
+          status: 200,
+          body: { success: { path: written.path, bytesWritten: written.bytesWritten, sha256: expectedSha } },
+        };
+      } catch (err) {
+        return scrubRemoteTransferError(err, deps.piiProxy, piiSubjects, deps.onPiiError);
+      }
+    }
+
+    if (inner.kind !== "computer" || inner.payload === undefined) {
+      return {
+        status: 400,
+        body: {
+          error: "unsupported remote tunnel payload",
+          code: "unsupported_operation",
+          hint: "Use `alook computer run --machine <cm_id>`.",
+        },
+      };
+    }
+    const out = await executeComputerPayload(inner.payload, {
+      actorKey: `remote:${cmd.agentId}:${cmd.sourceMachineId}`,
+      allowMutations: inner.allowMutations === true,
+      isRemote: true,
+      target: "remote_tunnel",
+      controller: deps.computerController,
+      signal: deps.signal,
+      onOpTelemetry: deps.onOpTelemetry,
+    });
+    if (deps.piiProxy) {
+      const texts = collectComputerPiiTexts(out.body);
+      if (texts.length > 0) {
+        try {
+          await checkRemoteTunnelPiiTexts(deps.piiProxy, piiSubjects, texts);
+        } catch (err) {
+          deps.onPiiError?.(err);
+          return errorToHttpResult(err);
+        }
+      }
+    }
+    const overflowSpec = deps.serverBaseUrl ? parseBlobSpec(inner.screenshotTransfer, "upload") : null;
+    const verifiedHashes = isPlainObject(out.body) ? getVerifiedScreenshotHashes(out.body.success) : undefined;
+    try {
+      await inlineRemoteScreenshots(
+        out.body,
+        out.status === 200,
+        overflowSpec
+          ? {
+              maxBytes: overflowSpec.maxBytes,
+              upload: (bytes) => sealAndUploadBlob(deps.serverBaseUrl!, overflowSpec, bytes, deps.fetchBlob),
+            }
+          : undefined,
+        verifiedHashes,
+        deps.piiProxy
+          ? async (bytes, filename) => {
+              for (const subjectId of piiSubjects) {
+                await scanAttachmentForPii(deps.piiProxy!, subjectId, { bytes, filename });
+              }
+            }
+          : undefined,
+      );
+    } catch (err) {
+      if (err instanceof PiiError) deps.onPiiError?.(err);
+      return errorToHttpResult(err);
+    }
+    return out;
+  };
+
+  const res = await openAndSealTunnel<Record<string, unknown>, { status: number; body: unknown }>({
     cmd,
     selfMachineId: deps.selfMachineId,
     e2eeKey: deps.e2eeKey!,
     replayGuard,
     handle: async (inner) => {
-      if (!isPlainObject(inner)) {
-        return { status: 400, body: { error: "unsupported remote tunnel payload", code: "unsupported_operation" } };
-      }
-      const piiSubjects = deps.piiProxy ? resolveRemoteTunnelPiiSubjects(deps.piiProxy, cmd.agentId) : [];
-      peerKeyPinStore.pin(cmd.agentId, cmd.sourceMachineId, cmd.sourcePubKey, true);
-
-      if (inner.kind === "file_pull") {
-        const spec = parseBlobSpec(inner.transfer, "upload");
-        if (!spec || typeof inner.path !== "string") return { status: 400, body: { error: "invalid file_pull transfer request", code: "invalid_argument" } };
-        if (!deps.serverBaseUrl) return { status: 503, body: { error: "transfer server URL is not configured on target machine", code: "helper_unavailable" } };
-        try {
-          if (deps.piiProxy) await checkRemoteTunnelPiiTexts(deps.piiProxy, piiSubjects, [inner.path]);
-          const src = await readBinaryFileForTransfer(
-            inner.path,
-            "path",
-            "readFile",
-            Math.min(spec.maxBytes, REMOTE_TRANSFER_MAX_BYTES),
-            deps.piiProxy ? { proxy: deps.piiProxy, subjectIds: piiSubjects } : undefined,
-          );
-          if (src.bytes.byteLength === 0) {
-            return { status: 200, body: { success: { path: src.path, bytes: 0, sha256: src.sha256, inlineEmpty: true } } };
-          }
-          await sealAndUploadBlob(deps.serverBaseUrl, spec, src.bytes, deps.fetchBlob);
-          return { status: 200, body: { success: { path: src.path, bytes: src.bytes.byteLength, sha256: src.sha256 } } };
-        } catch (err) {
-          return scrubRemoteTransferError(err, deps.piiProxy, piiSubjects);
-        }
-      }
-
-      if (inner.kind === "file_push") {
-        if (inner.allowMutations !== true) {
-          return {
-            status: 403,
-            body: {
-              error: 'Voucher lacks write capability required for computer operation "push".',
-              code: "permission_denied",
-            },
-          };
-        }
-        const bytes = inner.bytes;
-        const expectedSha = inner.sha256;
-        if (typeof inner.path !== "string" || typeof bytes !== "number" || !Number.isInteger(bytes) || bytes < 0 || bytes > REMOTE_TRANSFER_MAX_BYTES || typeof expectedSha !== "string") {
-          return { status: 400, body: { error: "invalid file_push transfer request", code: "invalid_argument" } };
-        }
-        try {
-          let plaintext: Buffer;
-          if (bytes === 0) {
-            plaintext = Buffer.alloc(0);
-            if (sha256Hex(plaintext) !== expectedSha) throw transferError("verification_failed", "Empty file SHA-256 mismatch.");
-          } else {
-            const spec = parseBlobSpec(inner.transfer, "download");
-            if (!spec) return { status: 400, body: { error: "missing file_push transfer ticket", code: "invalid_argument" } };
-            if (!deps.serverBaseUrl) return { status: 503, body: { error: "transfer server URL is not configured on target machine", code: "helper_unavailable" } };
-            plaintext = await downloadAndOpenBlob(deps.serverBaseUrl, spec, { bytes, sha256: expectedSha, maxCipherBytes: REMOTE_TRANSFER_MAX_CIPHER_BYTES }, deps.fetchBlob);
-          }
-          const written = await atomicWriteBinaryFile(inner.path, plaintext, "path", "writeFile", {
-            sourceFilename: typeof inner.sourceFilename === "string" ? sanitizeTransferFilename(inner.sourceFilename) : undefined,
-            mkdirp: inner.mkdirp === true,
-            defaultMode: 0o600,
-          });
-          if (deps.piiProxy) await checkRemoteTunnelPiiTexts(deps.piiProxy, piiSubjects, [written.path]);
-          return { status: 200, body: { success: { path: written.path, bytesWritten: written.bytesWritten, sha256: expectedSha } } };
-        } catch (err) {
-          return scrubRemoteTransferError(err, deps.piiProxy, piiSubjects);
-        }
-      }
-
-      if (inner.kind !== "computer" || inner.payload === undefined) {
-        return {
-          status: 400,
-          body: {
-            error: "unsupported remote tunnel payload",
-            code: "unsupported_operation",
-            hint: "Use `alook computer run --machine <cm_id>`.",
-          },
-        };
-      }
-      const out = await executeComputerPayload(inner.payload, {
-        actorKey: `remote:${cmd.agentId}:${cmd.sourceMachineId}`,
-        allowMutations: inner.allowMutations === true,
-        isRemote: true,
-        controller: deps.computerController,
-        signal: deps.signal,
-      });
-      if (deps.piiProxy) {
-        const texts = collectComputerPiiTexts(out.body);
-        if (texts.length > 0) {
-          try {
-            await checkRemoteTunnelPiiTexts(deps.piiProxy, piiSubjects, texts);
-          } catch (err) {
-            return errorToHttpResult(err);
-          }
-        }
-      }
-      const overflowSpec = deps.serverBaseUrl ? parseBlobSpec(inner.screenshotTransfer, "upload") : null;
-      const verifiedHashes = isPlainObject(out.body) ? getVerifiedScreenshotHashes(out.body.success) : undefined;
-      try {
-        await inlineRemoteScreenshots(
-          out.body,
-          out.status === 200,
-          overflowSpec
-            ? {
-                maxBytes: overflowSpec.maxBytes,
-                upload: (bytes) => sealAndUploadBlob(deps.serverBaseUrl!, overflowSpec, bytes, deps.fetchBlob),
-              }
-            : undefined,
-          verifiedHashes,
-          deps.piiProxy
-            ? async (bytes, filename) => {
-                for (const subjectId of piiSubjects) {
-                  await scanAttachmentForPii(deps.piiProxy!, subjectId, { bytes, filename });
-                }
-              }
-            : undefined,
-        );
-      } catch (err) {
-        return errorToHttpResult(err);
-      }
-      return out;
+      const transfer = isPlainObject(inner)
+        ? (inner.kind === "file_pull" ? "pull" : inner.kind === "file_push" ? "push" : null) : null;
+      const startedAt = transfer ? Date.now() : 0;
+      const innerRes = await handleInner(inner);
+      if (transfer) emitRemoteTransferOp(deps.onOpTelemetry, transfer, innerRes, startedAt);
+      return innerRes;
     },
   });
+  if (res.status >= 400) {
+    const slug = sanitizeAnalyticsSlug(res.code) ?? "remote_tunnel_denied";
+    emitOpError(deps.onOpTelemetry, "daemon.computer_exec", "run", "remote_tunnel", slug);
+  }
+  return res;
 }

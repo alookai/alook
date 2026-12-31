@@ -17,6 +17,7 @@ import type { DaemonBot } from "../daemon/daemon-types.js";
 import { ALOOK_RICH_FORMAT_GUIDE_CONTENT, ALOOK_RICH_FORMAT_GUIDE_FILENAME } from "../drivers/workspace-guides.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
 import type { DaemonAgentSession } from "../manager/index.js";
+import { sanitizeExitErrorCode } from "../telemetry/native-analytics.js";
 import { sanitizePathSegment } from "../util/security.js";
 
 export type CloneSessionEvent =
@@ -98,6 +99,7 @@ export interface CloneTurnEndedEvent {
   cloneHandle: string;
   backendId: BuiltinBackendId | null;
   endReason: TurnEndReason;
+  errorCode?: string;
   durationMs: number;
 }
 
@@ -477,7 +479,15 @@ export function adaptDaemonSessionForClone(
             case "session_closed":
               if (!closed) {
                 closed = true;
-                emit({ type: "session_closed", reason: event.result.outcome });
+                const exitCode = "exitCode" in event.result ? event.result.exitCode : null;
+                const signal = "signal" in event.result ? event.result.signal : null;
+                const abnormal = !event.result.requested
+                  && (signal !== null || (exitCode !== null && exitCode !== 0));
+                emit({
+                  type: "session_closed",
+                  reason: event.result.outcome,
+                  ...(abnormal ? { code: sanitizeExitErrorCode(signal, exitCode) } : {}),
+                });
               }
               break;
             default:

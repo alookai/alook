@@ -19,6 +19,8 @@ import {
   type MailSendResponse,
 } from "@alook/shared";
 import { sanitizeEmailTransportError, validateEmailHeaders } from "../im/email/email-protocol.js";
+import { classifyImError } from "../telemetry/native-analytics.js";
+import { emitOpError, type DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import type { ResolvedApprovalAttachment } from "../im/email/email-store.js";
 import type { GmailConnector, ResolvedOutboundTarget } from "../im/email/gmail-connector.js";
 import type { ImConnectorManager } from "../im/im-connector-manager.js";
@@ -106,6 +108,7 @@ export interface LocalMailRouteContext {
   piiAlertCooldowns?: Map<string, number>;
   piiErrorAlertCooldownMs?: number;
   sendOwnerApprovalCard?: SendOwnerApprovalCardFn;
+  onOpTelemetry?: (event: DaemonOpEvent) => void;
   log?: PiiLogSink;
   assertWriteAlive?: () => boolean;
   isWriteAlive?: () => boolean;
@@ -614,6 +617,8 @@ export async function handleLocalMailRoute(ctx: LocalMailRouteContext): Promise<
           writeOutboundFailure(res, fenced);
           return;
         }
+        const { outcome, errorCode } = classifyImError(err, { protocol: "imap" });
+        emitOpError(ctx.onOpTelemetry, "daemon.im", "gmail", "send", errorCode, outcome);
         throw err;
       }
       const postDraftFenced = checkMailOutboundFence(ctx, prep.connector);
@@ -639,6 +644,10 @@ export async function handleLocalMailRoute(ctx: LocalMailRouteContext): Promise<
     writeJson(res, 404, { error: "unknown mail route", code: "not_found" });
   } catch (err) {
     if (ctx.assertWriteAlive && !ctx.assertWriteAlive()) return;
+    if (method === "GET") {
+      const { outcome, errorCode } = classifyImError(err, { protocol: "imap" });
+      emitOpError(ctx.onOpTelemetry, "daemon.im", "gmail", "poll", errorCode, outcome);
+    }
     writeJson(res, 502, { error: sanitizeEmailTransportError(err), code: "mail_operation_failed" });
   }
 }

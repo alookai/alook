@@ -1,15 +1,16 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
+import { pendingCrashMarkerPath, reportBootOrCrashFailure } from "../telemetry/native-analytics.js";
 
 const boundary = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", async (original) => ({ ...await original<typeof import("node:child_process")>(), spawn: boundary.spawn }));
 vi.mock("../discovery.js", async (original) => ({ ...await original<typeof import("../discovery.js")>(),
   detectRuntimes: vi.fn(async () => []), resolveAlookCliPathWithFallback: vi.fn(() => undefined) }));
-import { daemonResume, daemonStart, daemonStartById } from "./daemon-start";
+import { daemonResume, daemonRunFromIpc, daemonStart, daemonStartById } from "./daemon-start";
 import { writePathSnapshot } from "./path-snapshot-cache";
 import { detectRuntimes } from "../discovery.js";
 import { readDaemonVersion } from "../version";
@@ -383,4 +384,252 @@ it("daemonStartById uses actual invocation installSource instead of inheriting s
   expect(preparedInstallSource).toBe("npm");
   const updatedCred = JSON.parse(readFileSync(recordPath, "utf8"));
   expect(updatedCred.installSource).toBe("npm");
+});
+
+it("P1-1: avoids double-reporting or clobbering runner/init_failed when background child reports failure", async () => {
+  const machineId = "cm_single_owner_init";
+  seedCredential(machineId, "cmk_single_owner_init", {
+    serverUrl: "http://127.0.0.1:45199",
+    wsUrl: "ws://127.0.0.1:45199/ws",
+  });
+  const postedEvents: Array<Record<string, unknown>> = [];
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+    const body = JSON.parse(String(init?.body)) as { events: Array<Record<string, unknown>> };
+    postedEvents.push(...body.events);
+    return new Response(null, { status: 204 });
+  });
+
+  // 1. Online: child reports runner/init_failed and sends daemon:init_failed -> parent emits 0 extra events
+  boundary.spawn.mockReturnValueOnce(
+    makeSpawnChild(machineId, 424271, {
+      autoAck: false,
+      onPrepared: (message, child) => {
+        void (async () => {
+          child.emit("message", { type: "daemon:accepted", pid: child.pid, machineId });
+          await reportBootOrCrashFailure({
+            baseDir,
+            serverUrl: message.prepared.analyticsServerUrl,
+            appVersion: message.prepared.daemonVersion,
+            name: "daemon.boot",
+            stage: "runner",
+            errorCode: "init_failed",
+          });
+          child.emit("message", { type: "daemon:init_failed", pid: child.pid, machineId });
+          (child as { exitCode: number | null }).exitCode = 1;
+          child.emit("exit", 1, null);
+        })();
+      },
+    }),
+  );
+  await expect(daemonStart({
+    machineKey: "cmk_single_owner_init",
+    serverUrl: "http://127.0.0.1:45199",
+    wsUrl: "ws://127.0.0.1:45199/ws",
+    baseDir,
+  })).rejects.toThrow(/daemon child exited before ready/);
+  expect(postedEvents).toHaveLength(1);
+  expect(postedEvents[0]).toMatchObject({ name: "daemon.boot", target: "runner", errorCode: "init_failed" });
+
+  // 2. Offline: child writes runner/init_failed marker -> parent does NOT clobber it with spawn/spawn_failed
+  fetchSpy.mockImplementation(async () => new Response(null, { status: 503 }));
+  boundary.spawn.mockReturnValueOnce(
+    makeSpawnChild(machineId, 424272, {
+      autoAck: false,
+      onPrepared: (message, child) => {
+        void (async () => {
+          child.emit("message", { type: "daemon:accepted", pid: child.pid, machineId });
+          await reportBootOrCrashFailure({
+            baseDir,
+            serverUrl: message.prepared.analyticsServerUrl,
+            appVersion: message.prepared.daemonVersion,
+            name: "daemon.boot",
+            stage: "runner",
+            errorCode: "init_failed",
+          });
+          child.emit("message", { type: "daemon:init_failed", pid: child.pid, machineId });
+          (child as { exitCode: number | null }).exitCode = 1;
+          child.emit("exit", 1, null);
+        })();
+      },
+    }),
+  );
+  await expect(daemonStart({
+    machineKey: "cmk_single_owner_init",
+    serverUrl: "http://127.0.0.1:45199",
+    wsUrl: "ws://127.0.0.1:45199/ws",
+    baseDir,
+  })).rejects.toThrow(/daemon child exited before ready/);
+  expect(JSON.parse(readFileSync(pendingCrashMarkerPath(baseDir), "utf8"))).toMatchObject({
+    name: "daemon.boot", stage: "runner", errorCode: "init_failed",
+  });
+
+  // 3. Genuine pre-init child exit (without daemon:init_failed) & !child.pid are still reported by parent
+  boundary.spawn.mockReturnValueOnce(
+    makeSpawnChild(machineId, 424273, {
+      autoAck: false,
+      onPrepared: (_message, child) => {
+        queueMicrotask(() => {
+          (child as { exitCode: number | null }).exitCode = 1;
+          child.emit("exit", 1, null);
+        });
+      },
+    }),
+  );
+  await expect(daemonStart({
+    machineKey: "cmk_single_owner_init",
+    serverUrl: "http://127.0.0.1:45199",
+    wsUrl: "ws://127.0.0.1:45199/ws",
+    baseDir,
+  })).rejects.toThrow(/daemon child exited before ready/);
+  expect(JSON.parse(readFileSync(pendingCrashMarkerPath(baseDir), "utf8"))).toMatchObject({
+    name: "daemon.boot", stage: "spawn", errorCode: "spawn_failed",
+  });
+
+  rmSync(pendingCrashMarkerPath(baseDir), { force: true });
+  boundary.spawn.mockReturnValueOnce({ pid: undefined } as unknown as ChildProcess);
+  await expect(daemonStart({
+    machineKey: "cmk_single_owner_init",
+    serverUrl: "http://127.0.0.1:45199",
+    wsUrl: "ws://127.0.0.1:45199/ws",
+    baseDir,
+  })).rejects.toThrow("failed to spawn daemon child");
+  expect(JSON.parse(readFileSync(pendingCrashMarkerPath(baseDir), "utf8"))).toMatchObject({
+    name: "daemon.boot", stage: "spawn", errorCode: "spawn_failed",
+  });
+  fetchSpy.mockRestore();
+});
+
+it("P1-2: passes empty analyticsServerUrl and makes 0 HTTP requests in --ws-url-only mode", async () => {
+  const machineId = "cm_self_hosted_ws_only";
+  seedCredential(machineId, "cmk_self_hosted_ws_only", {
+    ownerUserId: "u_self",
+    serverUrl: "https://alook.ai",
+    wsUrl: "wss://self-hosted.example/ws",
+  });
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }));
+  let observedAnalyticsUrl: string | undefined;
+  boundary.spawn.mockReturnValueOnce(
+    makeSpawnChild(machineId, 424280, {
+      autoAck: false,
+      onPrepared: (message, child) => {
+        observedAnalyticsUrl = message.prepared.analyticsServerUrl;
+        queueMicrotask(() => {
+          (child as { exitCode: number | null }).exitCode = 1;
+          child.emit("exit", 1, null);
+        });
+      },
+    }),
+  );
+  await expect(daemonStart({
+    machineKey: "cmk_self_hosted_ws_only",
+    wsUrl: "wss://self-hosted.example/ws",
+    baseDir,
+  })).rejects.toThrow(/daemon child exited before ready/);
+  expect(observedAnalyticsUrl).toBe("");
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(existsSync(pendingCrashMarkerPath(baseDir))).toBe(false);
+
+  boundary.spawn.mockReturnValueOnce({ pid: undefined } as unknown as ChildProcess);
+  await expect(daemonStart({
+    machineKey: "cmk_self_hosted_ws_only",
+    wsUrl: "wss://self-hosted.example/ws",
+    baseDir,
+  })).rejects.toThrow("failed to spawn daemon child");
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(existsSync(pendingCrashMarkerPath(baseDir))).toBe(false);
+  fetchSpy.mockRestore();
+});
+
+it("handles IPC edge cases (missing IPC, invalid ack/receipt) and daemonRunFromIpc init_failed", async () => {
+  const machineId = "cm_ipc_edge_cases";
+  seedCredential(machineId, "cmk_ipc_edge_cases", {
+    ownerUserId: "u_ipc",
+    serverUrl: "http://127.0.0.1:45199",
+    wsUrl: "ws://127.0.0.1:45199/ws",
+  });
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }));
+  try {
+    // 1. Child with no IPC send method
+    const noIpcChild = Object.assign(new EventEmitter(), {
+      pid: 424290, exitCode: 1, signalCode: null, kill: vi.fn(), unref: vi.fn(),
+    }) as unknown as ChildProcess;
+    boundary.spawn.mockReturnValueOnce(noIpcChild);
+    await expect(daemonStart({
+      machineKey: "cmk_ipc_edge_cases", serverUrl: "http://127.0.0.1:45199", wsUrl: "ws://127.0.0.1:45199/ws", baseDir,
+    })).rejects.toThrow(/no IPC channel/);
+
+    // 2. Child returns invalid prepared ack
+    boundary.spawn.mockReturnValueOnce(makeSpawnChild(machineId, 424291, {
+      autoAck: false,
+      onPrepared: (_m, child) => {
+        queueMicrotask(() => {
+          child.emit("message", { type: "daemon:accepted", pid: 999, machineId });
+          (child as { exitCode: number | null }).exitCode = 1;
+        });
+      },
+    }));
+    await expect(daemonStart({
+      machineKey: "cmk_ipc_edge_cases", serverUrl: "http://127.0.0.1:45199", wsUrl: "ws://127.0.0.1:45199/ws", baseDir,
+    })).rejects.toThrow(/invalid prepared acknowledgment/);
+
+    // 3. Child returns invalid start receipt
+    boundary.spawn.mockReturnValueOnce(makeSpawnChild(machineId, 424292, {
+      autoAck: false,
+      onPrepared: (_m, child) => {
+        queueMicrotask(() => {
+          child.emit("message", { pid: 999, machineId, startedAt: "wrong", logPath: "x.log" });
+          (child as { exitCode: number | null }).exitCode = 1;
+        });
+      },
+    }));
+    await expect(daemonStart({
+      machineKey: "cmk_ipc_edge_cases", serverUrl: "http://127.0.0.1:45199", wsUrl: "ws://127.0.0.1:45199/ws", baseDir,
+    })).rejects.toThrow(/invalid start receipt/);
+
+    // 4. Real daemonRunFromIpc sends daemon:init_failed when runPreparedDaemon fails
+    const sentMsgs: unknown[] = [];
+    const fakeIpc = Object.assign(new EventEmitter(), {
+      pid: process.pid,
+      connected: true,
+      disconnect: vi.fn(),
+      send: vi.fn((msg: unknown, cb?: () => void) => {
+        sentMsgs.push(msg);
+        cb?.();
+        return true;
+      }),
+    });
+    const daemonDir = join(baseDir, "daemons", machineId);
+    const ownerToken = "tok_ipc_init_fail";
+    writeFileSync(join(daemonDir, "daemon.pid"), JSON.stringify({
+      pid: process.pid, machineId, startedAt: "2026-12-31T00:00:00.000Z", ownerToken,
+    }));
+    const runPromise = daemonRunFromIpc(fakeIpc as unknown as typeof process);
+    fakeIpc.emit("message", {
+      type: "daemon:prepared",
+      prepared: {
+        machineId,
+        machineKey: "cmk_ipc_edge_cases",
+        serverUrl: "http://127.0.0.1:45199",
+        analyticsServerUrl: "",
+        wsUrl: "not-a-valid-ws-url",
+        baseDir,
+        daemonDir,
+        statusFilePath: join(daemonDir, "status.json"),
+        agentCliPath: undefined,
+        runtimeReport: [],
+        healthyRuntimeIds: [],
+        hostname: "h",
+        platform: process.platform,
+        arch: process.arch,
+        osRelease: "1",
+        daemonVersion: readDaemonVersion(),
+        ownerToken,
+        startedAt: "2026-12-31T00:00:00.000Z",
+      },
+    });
+    await expect(runPromise).rejects.toThrow();
+    expect(sentMsgs).toContainEqual({ type: "daemon:init_failed", pid: process.pid, machineId });
+  } finally {
+    fetchSpy.mockRestore();
+  }
 });

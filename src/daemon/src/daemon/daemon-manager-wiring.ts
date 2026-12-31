@@ -600,6 +600,7 @@ export function createDaemonWakeCooldown(args: {
   };
   getManager: () => AgentProcessManager | null;
   activeAccountIdFor: (backendId: string, options?: { hasCustomEndpoint?: boolean }) => string | null;
+  onOpTelemetry?: (event: import("../telemetry/op-telemetry-buffer.js").DaemonOpEvent) => void;
   now?: () => number;
   log: Logger;
 }): WakeCooldownController {
@@ -620,6 +621,7 @@ export function createDaemonWakeCooldown(args: {
     },
     getCachedQuotaResetAt: (pool, accountId) =>
       args.accountCoordinator.getCachedQuota(pool, accountId)?.earliestResetAt ?? undefined,
+    ...(args.onOpTelemetry ? { onOpTelemetry: args.onOpTelemetry } : {}),
     ...(args.now ? { now: args.now } : {}),
     log: args.log.child("cooldown"),
   });

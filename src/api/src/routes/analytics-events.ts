@@ -22,7 +22,7 @@ import { resolveCachedHumanSessionUserId } from "../services/session-auth"
 import type { AppEnv } from "../types"
 
 const PUBLIC_CLIENT_TYPE_SET = new Set<string>(ANALYTICS_PUBLIC_CLIENT_TYPES)
-const NATIVE_CLIENT_TYPE_SET = new Set<string>(["desktop", "mobile"])
+const NATIVE_CLIENT_TYPE_SET = new Set<string>(["desktop", "mobile", "daemon"])
 const NATIVE_PLATFORM_SET = new Set<string>(["macos", "windows", "linux", "ios", "android"])
 
 export const analyticsEventsRoutes = new Hono<AppEnv>().post("/events", async (c) => {

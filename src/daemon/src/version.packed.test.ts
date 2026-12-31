@@ -39,6 +39,11 @@ describe("packed daemon version", () => {
       const chunks: Buffer[] = [];
       request.on("data", (chunk: Buffer) => chunks.push(chunk));
       request.on("end", () => {
+        if (request.url?.includes("/analytics/events")) {
+          response.writeHead(204);
+          response.end();
+          return;
+        }
         activationBody = JSON.parse(Buffer.concat(chunks).toString("utf8"));
         response.writeHead(400, { "content-type": "application/json" });
         response.end(JSON.stringify({ error: "stop after version capture" }));

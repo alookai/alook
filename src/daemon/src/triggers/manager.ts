@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
+import { emitOpError, type DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import { MAX_TIMEOUT_MS } from "../util/security.js";
 import { compileTriggerSource, executeTriggerScript, type ValidatedTriggerOutcome } from "./runner.js";
 import { LocalTriggerStore, sha256Hex } from "./store.js";
@@ -15,6 +16,7 @@ export interface LocalTriggerManagerOptions {
   canDeliverScheduledWake?: (agentId: string) => boolean;
   deliverWake: (agentId: string, message: { id: string; text: string }) => boolean | Promise<boolean>;
   onActiveCountChange?: (activeCount: number) => void;
+  onOpTelemetry?: (event: DaemonOpEvent) => void;
   log?: { info(m: string, f?: Record<string, unknown>): void; warn(m: string, f?: Record<string, unknown>): void };
   now?: () => number;
   maxConcurrentRuns?: number;
@@ -190,10 +192,18 @@ export class LocalTriggerManager {
     }
   }
 
+  private recordTriggerError(
+    outcome: "error" | "timeout",
+    errorCode: "paused_failures" | "script_timeout" | "script_error" | "wake_deliver_failed" | "persist_failed",
+  ): void {
+    emitOpError(this.options.onOpTelemetry, "daemon.local_trigger", "scheduler", "tick", errorCode, outcome);
+  }
+
   private safePersistAgent(agentId: string, triggerId: string): void {
     try {
       this.persistAgent(agentId);
     } catch (err) {
+      this.recordTriggerError("error", "persist_failed");
       this.options.log?.warn("local_trigger_persist_failed", {
         agentId, triggerId, error: err instanceof Error ? err.message : String(err),
       });
@@ -288,10 +298,12 @@ export class LocalTriggerManager {
     kind: "timeout" | "error",
     error: string,
     oneShot = false,
+    telemetryCode?: "script_timeout" | "script_error" | "wake_deliver_failed",
   ) {
     r.consecutiveFailures += 1;
     r.lastError = error;
     r.lastSummary = null;
+    this.recordTriggerError(kind, telemetryCode ?? (kind === "timeout" ? "script_timeout" : "script_error"));
     if (!oneShot && r.consecutiveFailures >= this.maxFailures()) {
       r.lastStatus = "paused_failures";
       r.enabled = false;
@@ -299,6 +311,7 @@ export class LocalTriggerManager {
       this.setSlotRunning(slot, false);
       slot.pendingImmediate = false;
       clearTimer(slot);
+      this.recordTriggerError("error", "paused_failures");
       this.options.log?.warn("local trigger auto-paused after consecutive failures", {
         agentId, triggerId: r.id, consecutiveFailures: r.consecutiveFailures, error,
       });
@@ -380,7 +393,9 @@ export class LocalTriggerManager {
         const ok = await this.deliverWakePrompt(agentId, "local-trigger", record.id, record.name, firedAt, outcome);
         if (isStale()) return;
         markRun();
-        if (!ok) return this.finishErr(agentId, record, slot, "error", "wake delivery failed", oneShot);
+        if (!ok) {
+          return this.finishErr(agentId, record, slot, "error", "wake delivery failed", oneShot, "wake_deliver_failed");
+        }
         if (outcome.hasState && outcome.state) this.store.writeState(agentId, triggerId, outcome.state);
         record.lastFiredAt = firedAt;
         record.lastFiredDedupeKey = outcome.dedupeKey ?? null;

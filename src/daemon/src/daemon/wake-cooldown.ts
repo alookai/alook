@@ -1,8 +1,9 @@
-import type { BuiltinBackendId } from "@alook/agent-driver";
+import { PRESERVED_SPAWN_ERROR_CODES, type BuiltinBackendId } from "@alook/agent-driver";
 import { classifyClaudeError, classifyDevinRateLimitError } from "@alook/agent-driver/host";
 import { backendToAccountPool, type AccountPool } from "../accounts/account-store.js";
 import type { Logger } from "../logger.js";
 import type { RuntimeConfig } from "../runtime-config.js";
+import { emitOpError, sanitizeAnalyticsSlug, type DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 
 export const WAKE_COOLDOWN_BACKOFF_MS = [
   5 * 60_000,
@@ -89,6 +90,7 @@ export interface WakeCooldownRuntimeError {
 export interface WakeCooldownOptions {
   readonly resolveScope: (agentId: string) => BotCooldownScope;
   readonly getCachedQuotaResetAt?: (pool: AccountPool, accountId: string | null) => string | undefined;
+  readonly onOpTelemetry?: (event: DaemonOpEvent) => void;
   readonly now?: () => number;
   readonly log?: Pick<Logger, "info" | "warn" | "debug">;
 }
@@ -170,7 +172,7 @@ export class WakeCooldownController {
       ?? (RATE_LIMIT_MESSAGE_RE.test(info.message) ? "rate_limit" : null);
 
     if (!auth && !rateOrUsageKind) {
-      if (info.code !== "failed_to_start") return null;
+      if (info.code !== "failed_to_start" && !PRESERVED_SPAWN_ERROR_CODES.has(info.code)) return null;
       const key = agentScopeKey(info.agentId);
       const errno = info.errno?.trim().toUpperCase();
       const prevRapid = this.rapidSpawnFailures.get(key);
@@ -190,6 +192,13 @@ export class WakeCooldownController {
         consecutiveFailures: nextFailures,
       };
       this.entries.set(key, entry);
+      emitOpError(
+        this.opts.onOpTelemetry,
+        "daemon.wake_cooldown",
+        info.backendId,
+        entry.kind,
+        sanitizeAnalyticsSlug(entry.code) ?? entry.kind,
+      );
       this.opts.log?.info("background wake cooldown armed", {
         agentId: info.agentId,
         backendId: info.backendId,
@@ -238,6 +247,7 @@ export class WakeCooldownController {
       consecutiveFailures: nextFailures,
     };
     this.entries.set(key, entry);
+    emitOpError(this.opts.onOpTelemetry, "daemon.wake_cooldown", info.backendId, entry.kind, entry.kind);
     this.opts.log?.info("background wake cooldown armed", {
       agentId: info.agentId,
       backendId: info.backendId,

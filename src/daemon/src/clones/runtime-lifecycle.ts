@@ -31,6 +31,7 @@ import {
 } from "./workspace.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
 import { clampTimeoutMs, MAX_TIMEOUT_MS } from "../util/security.js";
+import { sanitizeCloneErrorCode } from "../telemetry/native-analytics.js";
 
 export interface OpenCloneSessionInput {
   agentId: string;
@@ -535,6 +536,23 @@ export async function launchCloneSession(
             ?? { ...record, externalSessionId: undefined, backendId: undefined };
           resumeSessionId = undefined;
           continue;
+        }
+        if (!inFlight.cancelled && !host.isClosing()) {
+          const rawCode = openErr && typeof openErr === "object" && "code" in openErr
+            ? (openErr as { code?: unknown }).code
+            : undefined;
+          const errorCode = sanitizeCloneErrorCode(rawCode, "clone_spawn_failed");
+          try {
+            host.eventHost.onOpTelemetry?.({
+              kind: "operation",
+              name: "daemon.agent_turn",
+              surface: effectiveBackendId ?? "unknown",
+              target: "clone_spawn",
+              outcome: "error",
+              errorCode,
+              durationMs: Math.max(0, Math.round(performance.now() - launchStartedAtMs)),
+            });
+          } catch {}
         }
         throw openErr;
       }

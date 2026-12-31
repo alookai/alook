@@ -3,6 +3,7 @@ import { pipelineBounded } from "@alook/shared/concurrency";
 import type { DaemonImTriggerConfig } from "../server/contract.js";
 import {
   ILINK_CHANNEL_VERSION,
+  RATE_LIMIT_ERRCODE,
   SESSION_EXPIRED_ERRCODE,
   type IlinkApiErrorLike,
   type WeChatLogger,
@@ -11,6 +12,8 @@ import {
   type WeChatSendResult,
   type WeChatStoredState,
 } from "./wechat-ilink-types.js";
+import { classifyImError } from "../telemetry/native-analytics.js";
+import { emitOpError, type DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import {
   hasIlinkApiError,
   ilinkPostHeaders,
@@ -27,6 +30,7 @@ export interface WeChatOutboundContext {
   cdnBaseUrl: string;
   logger: WeChatLogger | null;
   onSessionExpired: () => void;
+  onOpTelemetry?: (event: DaemonOpEvent) => void;
   isStopped?: () => boolean;
   isWriteAlive?: () => boolean;
   signal?: AbortSignal;
@@ -90,9 +94,11 @@ async function postSendMessageItems(
           continue;
         }
         if (data?.errcode === SESSION_EXPIRED_ERRCODE || data?.ret === SESSION_EXPIRED_ERRCODE) {
+          emitOpError(ctx.onOpTelemetry, "daemon.im", "wechat", "send", "auth_failed");
           ctx.onSessionExpired();
           return { ok: false, status: 409, error: "WeChat session expired" };
         }
+        emitOpError(ctx.onOpTelemetry, "daemon.im", "wechat", "send", "api_error");
         return {
           ok: false,
           status: 409,
@@ -101,6 +107,13 @@ async function postSendMessageItems(
       }
 
       if (!res.ok || hasIlinkApiError(data)) {
+        const isRateLimit = data?.errcode === RATE_LIMIT_ERRCODE || data?.ret === RATE_LIMIT_ERRCODE;
+        const classified = isRateLimit
+          ? { outcome: "error" as const, errorCode: "rate_limited" as const }
+          : !res.ok
+            ? classifyImError(null, { httpStatus: res.status, protocol: "http" })
+            : { outcome: "error" as const, errorCode: "api_error" as const };
+        emitOpError(ctx.onOpTelemetry, "daemon.im", "wechat", "send", classified.errorCode, classified.outcome);
         ctx.logger?.warn("wechat sendmessage failed", {
           triggerId: ctx.getConfig().triggerId,
           status: res.status,
@@ -118,6 +131,8 @@ async function postSendMessageItems(
     } catch (err) {
       const blockedErr = checkWeChatOutboundAlive(ctx);
       if (blockedErr) return blockedErr;
+      const classified = classifyImError(err, { protocol: "http" });
+      emitOpError(ctx.onOpTelemetry, "daemon.im", "wechat", "send", classified.errorCode, classified.outcome);
       return {
         ok: false,
         status: 502,

@@ -14,6 +14,7 @@ import {
 } from "../../testing/acp-harness.js";
 import { fakeLaunchContext } from "../../testing/adapter-fixture.js";
 import { createFakeAgentDriverHost } from "../../testing/fake-host.js";
+import { WINDOWS_RUNNER_SPAWN_ERROR_PREFIX } from "../../internal/kill-tree.js";
 import { GrokAcpLane } from "./acp-lane.js";
 import { GrokDriver } from "./index.js";
 
@@ -782,7 +783,95 @@ describe("Grok ACP persistent lane", () => {
       { handshakeTimeoutMs: 5 },
     );
     eventsFrom(timeoutLane);
-    await expect(timeoutLane.start({ text: "timeout" })).rejects.toThrow("initialize timed out");
+    await expect(timeoutLane.start({ text: "timeout" })).rejects.toMatchObject({
+      code: "acp_init_timeout",
+      message: expect.stringContaining("initialize timed out"),
+    });
+
+    const sessionNewTimeoutProc = fakeProcess((proc, message) => {
+      if (message.method === "initialize") {
+        send(proc, {
+          id: message.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { loadSession: true },
+            authMethods: [{ id: "cached_token" }],
+          },
+        });
+      } else if (message.method === "authenticate") {
+        send(proc, { id: message.id, result: {} });
+      }
+    });
+    const sessionNewTimeoutLane = new GrokAcpLane(
+      { spawn: async () => ({ process: sessionNewTimeoutProc }) },
+      context(),
+      { handshakeTimeoutMs: 5 },
+    );
+    eventsFrom(sessionNewTimeoutLane);
+    await expect(sessionNewTimeoutLane.start({ text: "new timeout" })).rejects.toMatchObject({
+      code: "acp_session_new_timeout",
+    });
+
+    const loadTimeoutProc = fakeProcess((proc, message) => {
+      if (message.method === "initialize") {
+        send(proc, {
+          id: message.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { loadSession: true },
+            authMethods: [{ id: "cached_token" }],
+          },
+        });
+      } else if (message.method === "authenticate") {
+        send(proc, { id: message.id, result: {} });
+      }
+    });
+    const loadTimeoutLane = new GrokAcpLane(
+      { spawn: async () => ({ process: loadTimeoutProc }) },
+      context(),
+      { handshakeTimeoutMs: 5 },
+    );
+    eventsFrom(loadTimeoutLane);
+    await expect(loadTimeoutLane.start({ text: "load timeout", sessionId: "existing_sess" })).rejects.toMatchObject({
+      code: "acp_rpc_timeout",
+    });
+
+    const preReadyExitServer = installServer({
+      onSessionResponse: () => {
+        preReadyExitServer.process.emit("exit", 1, null);
+      },
+    });
+    const preReadyExitLane = new GrokAcpLane(
+      { spawn: async () => ({ process: preReadyExitServer.process }) },
+      context(),
+    );
+    eventsFrom(preReadyExitLane);
+    await expect(preReadyExitLane.start({ text: "exit during handshake" })).rejects.toMatchObject({
+      code: "acp_pre_ready_exit",
+    });
+
+    // P0-1: Windows supervisor spawnFailureDetails MUST survive acp_pre_ready_exit
+    const winSpawnErrServer = installServer({
+      onSessionResponse: () => {
+        const marker = `${WINDOWS_RUNNER_SPAWN_ERROR_PREFIX}${JSON.stringify({
+          stage: "target_binary",
+          errno: "ENOENT",
+        })}\n`;
+        winSpawnErrServer.process.stderr.write(marker);
+        winSpawnErrServer.process.emit("exit", 1, null);
+      },
+    });
+    const winSpawnErrLane = new GrokAcpLane(
+      { spawn: async () => ({ process: winSpawnErrServer.process }) },
+      context(),
+    );
+    eventsFrom(winSpawnErrLane);
+    await expect(winSpawnErrLane.start({ text: "win supervisor exit" })).resolves.toMatchObject({
+      ok: false,
+      reason: "runtime_error",
+      details: { spawnStage: "target_binary", errno: "ENOENT" },
+      retryable: false,
+    });
 
     const unwritable = fakeProcess(() => {});
     unwritable.stdin.end();

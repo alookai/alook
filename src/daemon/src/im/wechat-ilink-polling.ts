@@ -1,9 +1,12 @@
 import type { DaemonImTriggerConfig } from "../server/contract.js";
+import { classifyImError } from "../telemetry/native-analytics.js";
+import { emitOpError, type DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import {
   ILINK_CHANNEL_VERSION,
   MAX_ILINK_POLL_TIMEOUT_MS,
   MAX_INBOUND_DELIVERY_ATTEMPTS,
   MIN_ILINK_POLL_TIMEOUT_MS,
+  RATE_LIMIT_ERRCODE,
   type IlinkGetUpdatesResponse,
   type WeChatAdapterCallbacks,
   type WeChatInboundEvent,
@@ -38,6 +41,22 @@ export interface WeChatPollContext {
   callbacks: Pick<WeChatAdapterCallbacks, "onInboundMessage" | "onBlockedMessage">;
   saveState: () => void;
   onSessionExpired: () => void;
+  onOpTelemetry?: (event: DaemonOpEvent) => void;
+}
+
+function recordWeChatPollError(
+  ctx: WeChatPollContext,
+  err: unknown,
+  opts?: { httpStatus?: number; rateLimited?: boolean; authFailed?: boolean; apiError?: boolean },
+): void {
+  const classified = opts?.authFailed
+    ? { outcome: "error" as const, errorCode: "auth_failed" as const }
+    : opts?.rateLimited
+      ? { outcome: "error" as const, errorCode: "rate_limited" as const }
+      : opts?.apiError
+        ? { outcome: "error" as const, errorCode: "api_error" as const }
+        : classifyImError(err, { httpStatus: opts?.httpStatus, protocol: "http" });
+  emitOpError(ctx.onOpTelemetry, "daemon.im", "wechat", "poll", classified.errorCode, classified.outcome);
 }
 
 async function deliverInboundWithRetry(
@@ -141,11 +160,18 @@ export async function runWeChatPollLoop(
           errcode: data?.errcode ?? null,
           errmsg: data?.errmsg ?? data?.msg ?? null,
         });
+        recordWeChatPollError(ctx, null, { authFailed: true });
         ctx.onSessionExpired();
         return;
       }
 
       if (!res.ok || hasIlinkApiError(data)) {
+        const rateLimited = data?.errcode === RATE_LIMIT_ERRCODE || data?.ret === RATE_LIMIT_ERRCODE;
+        recordWeChatPollError(ctx, null, {
+          httpStatus: !res.ok ? res.status : undefined,
+          rateLimited,
+          apiError: res.ok && !rateLimited && hasIlinkApiError(data),
+        });
         ctx.logger?.warn("wechat getupdates error response", {
           triggerId: config.triggerId,
           status: res.status,
@@ -292,6 +318,7 @@ export async function runWeChatPollLoop(
         backoffMs = 2_000;
         continue;
       }
+      recordWeChatPollError(ctx, err);
       ctx.logger?.warn("wechat getupdates network error", {
         triggerId: config.triggerId,
         backoffMs,

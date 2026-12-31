@@ -62,6 +62,13 @@ export interface AuthRejectedInfo {
 
 export type MachineIdentityVerificationResult = "valid" | "unauthorized" | "transient";
 
+export type WsControlTelemetryEvent =
+  | { kind: "reconnect"; attempt: number; durationMs: number }
+  | { kind: "pong_timeout" }
+  | { kind: "connect_error"; errorCode: string; consecutivePreOpenFailures: number; nativeOnly?: boolean }
+  | { kind: "close"; errorCode: string; consecutivePreOpenFailures?: number; nativeOnly?: boolean }
+  | { kind: "auth_rejected"; errorCode: string };
+
 export interface WsControlChannelOpts {
   url: string;
   /** Auth headers (e.g. Authorization, X-Agent-Id) — host-supplied. */
@@ -83,7 +90,7 @@ export interface WsControlChannelOpts {
   verifyMachineIdentity?: () => Promise<MachineIdentityVerificationResult>;
   /** Called on explicit `AUTH_REJECTED` frame or confirmed `verifyMachineIdentity()` 401. */
   onAuthRejected?: (info?: AuthRejectedInfo) => void;
-  onTelemetry?: (event: { kind: "reconnect"; attempt: number; durationMs: number } | { kind: "pong_timeout" }) => void;
+  onTelemetry?: (event: WsControlTelemetryEvent) => void;
   /** When true, bypass main-bot WakeCoordinator and dispatch wake directly (e.g. bound Owner DM child thread). */
   shouldBypassWakeCoordinator?: (cmd: Extract<HostCommand, { type: "agent:wake" }>) => boolean;
   ownerIngress?: DaemonGateway;

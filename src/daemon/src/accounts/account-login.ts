@@ -24,6 +24,7 @@ import {
 } from "./account-env.js";
 import { AccountStoreError, DEFAULT_ACCOUNT_ID, MAX_ACCOUNTS, type AccountPool, type AccountStore } from "./account-store.js";
 import { injectSystemProxyEnv } from "../daemon/system-proxy.js";
+import { emitOpError, sanitizeAnalyticsSlug, type DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import { scrubStrictChildEnv } from "../util/security.js";
 
 const execFileAsync = promisify(execFile);
@@ -116,6 +117,7 @@ export class AccountLoginManager {
     onUpdate?: (pool: AccountPool, flow: MachineAccountLoginFlow) => void;
     onCompleted?: (pool: AccountPool, accountId: string) => void;
     onAgyVersionObserved?: (version: string | null) => void;
+    onOpTelemetry?: (event: DaemonOpEvent) => void;
     onLog?: (level: "warn" | "info", message: string, fields?: Record<string, unknown>) => void;
   }) {
     this.hostHomeDir = opts.hostHomeDir ?? opts.store.hostHomeDir;
@@ -278,11 +280,15 @@ export class AccountLoginManager {
     this.startingPools.add(pool);
     try {
       const probeSpec = this.resolvePoolSpawn(pool, ["--help"]);
-      if (!probeSpec) return { ok: false, code: "LOGIN_START_FAILED", error: `${pool} CLI is not installed on this machine` };
+      if (!probeSpec) {
+        emitOpError(this.opts.onOpTelemetry, "daemon.account_login", pool, "oauth", "login_start_failed");
+        return { ok: false, code: "LOGIN_START_FAILED", error: `${pool} CLI is not installed on this machine` };
+      }
       if (pool === "agy") {
         const ver = await this.probeAgy();
         if (!ver || !isAgyVersionAtLeast(ver, MIN_AGY_ACCOUNT_VERSION)) {
           const min = MIN_AGY_ACCOUNT_VERSION.join(".");
+          emitOpError(this.opts.onOpTelemetry, "daemon.account_login", pool, "oauth", "agy_version_unsupported");
           return { ok: false, code: "AGY_VERSION_UNSUPPORTED", error: ver ? `Antigravity multi-account login requires agy >= ${min} (found ${ver})` : `Antigravity multi-account login requires agy >= ${min}` };
         }
       }
@@ -347,6 +353,7 @@ export class AccountLoginManager {
       } catch {
         if (prep.stagingDir) rmSync(prep.stagingDir, { recursive: true, force: true });
         if (!isReauth && prep.accountDir) try { this.opts.store.removeAccountDirUnsafe(pool, accountId); } catch {}
+        emitOpError(this.opts.onOpTelemetry, "daemon.account_login", pool, "oauth", "login_start_failed");
         return { ok: false, code: "LOGIN_START_FAILED", error: `Failed to launch ${pool} login process` };
       }
 
@@ -559,7 +566,11 @@ export class AccountLoginManager {
     await Promise.allSettled([...this.activeLogins.keys()].map((pool) => this.cancelLogin(pool)));
   }
 
-  private finishSettled(active: ActiveLogin, status: "completed" | "failed" | "cancelled", error?: string): void {
+  private finishSettled(
+    active: ActiveLogin,
+    status: "completed" | "failed" | "cancelled",
+    error?: MachineAccountsErrorCode,
+  ): void {
     active.settled = true;
     clearTimeout(active.timer);
     if (active.exitDrainTimer) {
@@ -569,12 +580,23 @@ export class AccountLoginManager {
     if (this.activeLogins.get(active.pool) === active) this.activeLogins.delete(active.pool);
     active.flow.status = status;
     if (error) active.flow.error = error.slice(0, 300);
+    if (status === "failed") {
+      emitOpError(
+        this.opts.onOpTelemetry, "daemon.account_login", active.pool, "oauth",
+        sanitizeAnalyticsSlug(error) ?? "login_failed",
+      );
+    }
     const finalFlow = { ...active.flow };
     this.opts.onUpdate?.(active.pool, finalFlow);
     active.resolveDone(finalFlow);
   }
 
-  private async abortAndSettle(active: ActiveLogin, status: "failed" | "cancelled", error: string | undefined, shouldTerminate: boolean): Promise<void> {
+  private async abortAndSettle(
+    active: ActiveLogin,
+    status: "failed" | "cancelled",
+    error: MachineAccountsErrorCode | undefined,
+    shouldTerminate: boolean,
+  ): Promise<void> {
     if (active.settled) return;
     active.settled = true;
     clearTimeout(active.timer);

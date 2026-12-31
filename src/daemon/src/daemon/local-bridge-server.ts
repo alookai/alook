@@ -15,6 +15,7 @@ import { ensurePrivateDir } from "../cli/private-json-file.js";
 import type { DaemonInstallSource } from "../cli/daemon-install-source.js";
 import { resolveLocalBridgeTokenPath } from "../credentials/local-paths.js";
 import type { Logger } from "../logger.js";
+import { emitOpError, type DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import type { DaemonLocalServices, LocalWakeCounters } from "./local-services.js";
 
 const LOCAL_BRIDGE_PROTOCOL_VERSION = 1;
@@ -44,6 +45,7 @@ export interface LocalBridgeServerOptions {
     | "recordLocalWakeError"
   >;
   logger?: Pick<Logger, "info" | "warn" | "debug">;
+  onOpTelemetry?: (event: DaemonOpEvent) => void;
   socketTimeoutMs?: number;
   reprobeTimeoutMs?: number;
   maxBodyBytes?: number;
@@ -118,23 +120,34 @@ function probeUnixSocketAlive(socketPath: string): Promise<boolean> {
   });
 }
 
+type LocalBridgeBindErrorCode = "shared_temp_dir" | "not_socket" | "already_served" | "bind_err";
+type LocalBridgeRequestErrorCode =
+  | "unauthorized"
+  | "owner_mismatch"
+  | "machine_mismatch"
+  | "payload_too_large"
+  | "bad_json"
+  | "invalid_frame"
+  | "reprobe_timeout"
+  | "internal_error";
+
 async function prepareUnixSocketPath(
   socketPath: string,
   logger?: Pick<Logger, "warn">,
-): Promise<boolean> {
+): Promise<{ ok: true } | { ok: false; code: LocalBridgeBindErrorCode }> {
   const parentDir = path.dirname(socketPath);
   if (isSharedSystemTempDir(parentDir)) {
     logger?.warn("local bridge socket parent directory is a shared temp dir; refusing bind", {
       socketPath,
     });
-    return false;
+    return { ok: false, code: "shared_temp_dir" };
   }
   try {
     ensurePrivateDir(parentDir, { label: "local bridge parent dir", rejectWritable: true });
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code) throw err;
     logger?.warn(err instanceof Error ? err.message : String(err), { socketPath });
-    return false;
+    return { ok: false, code: "bind_err" };
   }
 
   let stat: fs.Stats | null = null;
@@ -146,12 +159,12 @@ async function prepareUnixSocketPath(
     }
   }
 
-  if (!stat) return true;
+  if (!stat) return { ok: true };
   if (!stat.isSocket()) {
     logger?.warn("local bridge path exists and is not a socket; skipping bind", {
       socketPath,
     });
-    return false;
+    return { ok: false, code: "not_socket" };
   }
 
   const alive = await probeUnixSocketAlive(socketPath);
@@ -159,7 +172,7 @@ async function prepareUnixSocketPath(
     logger?.warn("local bridge socket already served by a live listener; skipping bind", {
       socketPath,
     });
-    return false;
+    return { ok: false, code: "already_served" };
   }
 
   try {
@@ -169,7 +182,7 @@ async function prepareUnixSocketPath(
       throw err;
     }
   }
-  return true;
+  return { ok: true };
 }
 
 class PayloadTooLargeError extends Error {}
@@ -338,12 +351,22 @@ export async function startLocalBridgeServer(
       daemonDataDir: options.daemonDataDir,
     });
 
+  const recordBridgeError = (
+    target: "bind" | "request",
+    errorCode: LocalBridgeBindErrorCode | LocalBridgeRequestErrorCode,
+    outcome: "error" | "timeout" = "error",
+  ): void => emitOpError(options.onOpTelemetry, "daemon.local_bridge", "server", target, errorCode, outcome);
+
   try {
     if (!isPipe) {
       const ready = await prepareUnixSocketPath(socketPath, logger);
-      if (!ready) return null;
+      if (!ready.ok) {
+        recordBridgeError("bind", ready.code);
+        return null;
+      }
     }
   } catch (err) {
+    recordBridgeError("bind", "bind_err");
     logger?.warn("local bridge path preparation failed; degrading without local bridge", {
       err: err instanceof Error ? err.message : String(err),
     });
@@ -364,6 +387,7 @@ export async function startLocalBridgeServer(
     void (async () => {
       if (isRemoteCallerDisallowed(req)) {
         localServices.recordLocalWakeError?.();
+        recordBridgeError("request", "unauthorized");
         writeJson(res, 403, { error: "local callers only" });
         req.resume();
         return;
@@ -371,6 +395,7 @@ export async function startLocalBridgeServer(
 
       if (!isAuthorizedBearer(req, authToken)) {
         localServices.recordLocalWakeError?.();
+        recordBridgeError("request", "unauthorized");
         writeJson(res, 401, { error: "unauthorized" });
         req.resume();
         return;
@@ -379,6 +404,7 @@ export async function startLocalBridgeServer(
       const ownerCheck = checkExpectedOwnerHeader(req, localServices.ownerUserId, requireOwnerHeader);
       if (!ownerCheck.ok) {
         localServices.recordLocalWakeError?.();
+        recordBridgeError("request", "owner_mismatch");
         writeJson(res, 403, { error: ownerCheck.code, code: ownerCheck.code });
         req.resume();
         return;
@@ -404,8 +430,10 @@ export async function startLocalBridgeServer(
         } catch (err) {
           localServices.recordLocalWakeError?.();
           if (err instanceof PayloadTooLargeError) {
+            recordBridgeError("request", "payload_too_large");
             writeJson(res, 413, { error: "payload too large" });
           } else {
+            recordBridgeError("request", "bad_json");
             writeJson(res, 400, { error: "failed to read body" });
           }
           return null;
@@ -415,11 +443,13 @@ export async function startLocalBridgeServer(
           parsed = JSON.parse(rawBody.toString("utf8"));
         } catch {
           localServices.recordLocalWakeError?.();
+          recordBridgeError("request", "bad_json");
           writeJson(res, 400, { error: "invalid JSON body" });
           return null;
         }
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
           localServices.recordLocalWakeError?.();
+          recordBridgeError("request", "bad_json");
           writeJson(res, 400, { error: "invalid request body" });
           return null;
         }
@@ -435,12 +465,14 @@ export async function startLocalBridgeServer(
           || record.machineId !== localServices.machineId
         ) {
           localServices.recordLocalWakeError?.();
+          recordBridgeError("request", "machine_mismatch");
           writeJson(res, 409, { error: "machineId mismatch" });
           return;
         }
 
         if (!Array.isArray(record.frames) || record.frames.length > MAX_LOCAL_BRIDGE_WAKE_FRAMES) {
           localServices.recordLocalWakeError?.();
+          recordBridgeError("request", "invalid_frame");
           writeJson(res, 400, { error: "invalid frames array" });
           return;
         }
@@ -462,6 +494,7 @@ export async function startLocalBridgeServer(
           if (!parsedFrame?.success) {
             rejected += 1;
             localServices.recordLocalWakeError?.();
+            recordBridgeError("request", "invalid_frame");
             continue;
           }
           const lane = lanesByAgent.get(parsedFrame.data.agentId);
@@ -500,11 +533,13 @@ export async function startLocalBridgeServer(
         const keys = Object.keys(record);
         if (keys.length !== 1 || keys[0] !== "machineId" || typeof record.machineId !== "string") {
           localServices.recordLocalWakeError?.();
+          recordBridgeError("request", "invalid_frame");
           writeJson(res, 400, { error: "invalid request body" });
           return;
         }
         if (!localServices.machineId || record.machineId !== localServices.machineId) {
           localServices.recordLocalWakeError?.();
+          recordBridgeError("request", "machine_mismatch");
           writeJson(res, 409, { error: "machineId mismatch" });
           return;
         }
@@ -517,6 +552,7 @@ export async function startLocalBridgeServer(
         try {
           const outcome = await Promise.race([localServices.reprobeRuntimes(), timeoutPromise]);
           if (outcome === "timeout") {
+            recordBridgeError("request", "reprobe_timeout", "timeout");
             writeJson(res, 504, { error: "reprobe timed out" });
             return;
           }
@@ -570,6 +606,7 @@ export async function startLocalBridgeServer(
       writeJson(res, 404, { error: "not found" });
     })().catch((err) => {
       localServices.recordLocalWakeError?.();
+      recordBridgeError("request", "internal_error");
       logger?.warn("local bridge request failed", {
         err: err instanceof Error ? err.message : String(err),
       });
@@ -628,6 +665,7 @@ export async function startLocalBridgeServer(
     } catch {
       // Ignore close error on failed bind.
     }
+    recordBridgeError("bind", "bind_err");
     logger?.warn("local bridge bind failed; degrading without local bridge", {
       err: err instanceof Error ? err.message : String(err),
     });

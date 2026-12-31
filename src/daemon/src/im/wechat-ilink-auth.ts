@@ -1,4 +1,6 @@
 import type { DaemonImTriggerConfig, ImStatusFrame } from "../server/contract.js";
+import { classifyImError } from "../telemetry/native-analytics.js";
+import { emitOpError, type DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import {
   ILINK_QR_TTL_MS,
   type WeChatLogger,
@@ -22,6 +24,7 @@ export interface WeChatQrLoginContext {
   saveState: () => void;
   onConfirmed: () => void;
   onFinished?: () => void;
+  onOpTelemetry?: (event: DaemonOpEvent) => void;
 }
 
 function emitWeChatStatus(
@@ -71,6 +74,8 @@ export async function runWeChatQrLogin(
       ? data.qrcode_img_content.trim()
       : null;
     if (!res.ok || !qrcode || !qrUrl) {
+      const classified = classifyImError(null, { httpStatus: !res.ok ? res.status : 502, protocol: "http" });
+      emitOpError(ctx.onOpTelemetry, "daemon.im", "wechat", "connect", classified.errorCode, classified.outcome);
       ctx.logger?.warn("wechat qr start failed", {
         triggerId: config.triggerId,
         status: res.status,
@@ -104,6 +109,8 @@ export async function runWeChatQrLogin(
   } catch (err) {
     ctx.onFinished?.();
     if (signal.aborted || ctx.isStopped()) return;
+    const classified = classifyImError(err, { protocol: "http" });
+    emitOpError(ctx.onOpTelemetry, "daemon.im", "wechat", "connect", classified.errorCode, classified.outcome);
     const currentConfig = ctx.getConfig();
     ctx.logger?.warn("wechat qr start threw", {
       triggerId: currentConfig.triggerId,
