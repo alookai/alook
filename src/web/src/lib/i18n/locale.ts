@@ -65,7 +65,7 @@ export function isSupportedLocale(value: unknown): value is SupportedLocale {
   )
 }
 
-const ACTIVE_LOCALES: readonly SupportedLocale[] =
+export const ACTIVE_LOCALES: readonly SupportedLocale[] =
   configuredLocales.filter(isSupportedLocale)
 
 export function isLocalePreference(value: unknown): value is LocalePreference {
@@ -89,6 +89,7 @@ export function normalizeLocaleTag(rawTag: unknown): SupportedLocale | null {
     normalized === "zh-tw"
     || normalized === "zh-hk"
     || normalized === "zh-mo"
+    || normalized === "zh-cht"
     || normalized === "zh-hant"
     || normalized.startsWith("zh-hant-")
   ) {
@@ -420,8 +421,8 @@ export function buildLocaleBootstrapScript(
     + `if(l)de=l,sr="local_storage";else for(let x of navigator.languages||[]){`
     + `t=String(x||"").trim().toLowerCase().replace(/_/g,"-");`
     + `n=/^en(?:-|$)/.test(t)?"en"`
-    + `:/^zh-(?:tw|hk|mo|hant(?:-|$))$/.test(t)?"zh-TW"`
-    + `:/^zh(?:-(?:cn|sg|chs|hans(?:-|$)))?$/.test(t)?"zh-CN"`
+    + `:/^zh-(?:(?:tw|hk|mo|cht)(?:$|-)|hant(?:$|-))/.test(t)?"zh-TW"`
+    + `:/^zh(?:$|-(?:cn|sg|chs)(?:$|-)|-hans(?:$|-))/.test(t)?"zh-CN"`
     + `:/^ja(?:-|$)/.test(t)?"ja"`
     + `:/^ko(?:-|$)/.test(t)?"ko":0;`
     + `if(n&&ok(n)){de=n;sr="navigator";break}}}`
@@ -520,7 +521,7 @@ export function applyLocalePreference(
       : Date.now()
   ))
   const startedAt = now()
-  const surface = options.surface ?? "appearance_settings"
+  const surface = options.surface ?? "language_settings"
   const emit = options.trackEvent ?? emitTelemetryFallback
 
   if (!isLocalePreference(nextPreference)) {

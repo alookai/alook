@@ -21,6 +21,7 @@ export type ForwardedMessagesPreviewTarget = {
 export type UserSettingsInitialTab =
   | "profile"
   | "appearance"
+  | "language"
   | "advanced"
   | "privacy"
   | "terms"

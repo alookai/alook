@@ -17,6 +17,7 @@ import {
   COMMUNITY_BROWSER_EVENT_MAX_BYTES,
   COMMUNITY_CONTRACT_VERSION,
   isCommunityEventCandidate,
+  isRecord,
   type CommunityBrowserEventFailureReason,
 } from "./contract"
 import { BotContextUsageSchema, CommunityMachineSummarySchema, RuntimeModelDiscoveryResultSchema } from "../schemas"
@@ -913,10 +914,6 @@ export type CommunityBrowserEventEncodeResult<Event = CommunityWsEvent> =
       type: CommunityWsEvent["type"] | "unknown"
       byteLength?: number
     }
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 export { isWellFormedUnicode, utf8ByteLength }
 

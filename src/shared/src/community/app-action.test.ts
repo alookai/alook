@@ -21,13 +21,23 @@ describe("unified App Action 0-Zod SSOT", () => {
     expect(isValidAppActionPanelId("unknown")).toBe(false)
     expect(isValidAppActionPanelId(123)).toBe(false)
 
+    const appearanceIndex = APP_ACTION_USER_SETTINGS_TABS.indexOf("appearance")
+    expect(appearanceIndex).toBeGreaterThanOrEqual(0)
+    expect(APP_ACTION_USER_SETTINGS_TABS[appearanceIndex + 1]).toBe("language")
+
     const validActions = [
       { type: "none" },
       { type: "open_settings", tab: APP_ACTION_USER_SETTINGS_TABS[0] },
+      { type: "open_settings", tab: "language" },
       {
         type: "open_server_settings",
         tab: APP_ACTION_SERVER_SETTINGS_TABS[0],
         fallbackTab: "appearance",
+      },
+      {
+        type: "open_server_settings",
+        tab: APP_ACTION_SERVER_SETTINGS_TABS[0],
+        fallbackTab: "language",
       },
       { type: "open_dialog", dialogId: APP_ACTION_DIALOG_IDS[0] },
       { type: "open_panel", panelId: "tasks" },

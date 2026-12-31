@@ -13,9 +13,9 @@ import {
 } from "./manager-trace-types.js";
 import { createSessionLifecycleHandlers } from "./manager-session-teardown.js";
 import { abortUnreadForAccountRollover } from "./manager-delivery-pipeline.js";
-import { isSessionAccountMismatch } from "./manager-runtime-config.js";
 import {
   hasCustomEndpointProvider,
+  isSessionAccountMismatch,
   pinLaunchAccountEnv,
   tryActiveAccountId,
 } from "../accounts/account-env.js";

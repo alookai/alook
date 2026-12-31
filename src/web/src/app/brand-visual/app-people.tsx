@@ -3,7 +3,16 @@
 import { useState, type CSSProperties, type ReactNode } from "react"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
-import { buildBotErrorEmbed, formatBotErrorFallbackContent, type BotCreationItem, type BotCreationPayload, type BotTriggerRequestPayload, type FriendApprovalPayload, type NotifLevel } from "@alook/shared"
+import {
+  buildBotErrorEmbed,
+  formatBotErrorFallbackContent,
+  type BotCreationItem,
+  type BotCreationPayload,
+  type BotTriggerRequestPayload,
+  type FriendApprovalPayload,
+  type NotifLevel,
+  type ServerSetupPayload,
+} from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { DateDivider } from "@/components/community/dividers"
 import { Message } from "@/components/community/messages/message"
@@ -22,6 +31,7 @@ import { CommunityInviteCard } from "@/components/community/social/community-inv
 import { BotApprovalCard } from "@/components/community/social/bot-approval-card"
 import { BotCreationRequestCard } from "@/components/community/social/bot-creation-request-card"
 import { BotTriggerRequestCard } from "@/components/community/social/bot-trigger-request-card"
+import { ServerSetupRequestCard } from "@/components/community/social/server-setup-request-card"
 import { BotMarkStickerView } from "@/components/community/social/bot-mark-sticker"
 import { BotAuditPreview } from "@/components/community/social/bot-audit-preview"
 import { AddMembersDialog, type AddableCandidate } from "@/components/community/members/add-members-dialog"
@@ -431,7 +441,12 @@ function InviteSpecimens() {
                   <span>Or, send a server invite link to a friend</span>
                 </div>
                 <div className="mt-2.5 flex items-center gap-2">
-                  <Input readOnly value="https://alook.ai/c/invite/festive-lights-2026" className="h-9 font-mono text-xs" />
+                  <Input
+                    readOnly
+                    data-alook-touch-audit-ignore=""
+                    value="https://alook.ai/c/invite/festive-lights-2026"
+                    className="h-9 font-mono text-xs"
+                  />
                   <Button size="sm">Copy</Button>
                 </div>
               </footer>
@@ -506,6 +521,22 @@ function BotCardSpecimens() {
           <BotCreationRequestCard request={REQ_DECLINED} messageId="msg-bcr-4" viewerUserId="demo-gus" />
         </div>
       </Pad></Specimen>
+      <Specimen label="Server setup request" note="Pending and approved">
+        <Pad>
+          <div data-demo-section="server-setup-cards" style={{ ...stack, gap: 12 }}>
+            <ServerSetupRequestCard
+              request={SERVER_SETUP_PENDING}
+              messageId="msg-ss-1"
+              viewerUserId="demo-gus"
+            />
+            <ServerSetupRequestCard
+              request={SERVER_SETUP_APPROVED}
+              messageId="msg-ss-2"
+              viewerUserId="demo-gus"
+            />
+          </div>
+        </Pad>
+      </Specimen>
       <Specimen label="Bot trigger request — create (IM & Webhook)" note="Inline owner secrets + 1-click approve">
         <Pad>
           <Fixtures accountId="demo-gus">
@@ -523,6 +554,16 @@ function BotCardSpecimens() {
         <Pad>
           <Fixtures accountId="demo-gus">
             <div data-demo-section="bot-trigger-actions" style={{ ...stack, gap: 16 }}>
+              <BotTriggerRequestCard
+                request={TRIGGER_REQ_GITHUB_ROTATE}
+                messageId="msg-btr-gh-rot"
+                viewerUserId="demo-gus"
+              />
+              <BotTriggerRequestCard
+                request={TRIGGER_REQ_GITHUB_APPROVED}
+                messageId="msg-btr-gh-ok"
+                viewerUserId="demo-gus"
+              />
               <BotTriggerRequestCard request={TRIGGER_REQ_UPDATE} messageId="msg-btr-upd" viewerUserId="demo-gus" />
               <BotTriggerRequestCard request={TRIGGER_REQ_ALLOW} messageId="msg-btr-allow" viewerUserId="demo-gus" />
               <BotTriggerRequestCard request={TRIGGER_REQ_DELETE} messageId="msg-btr-del" viewerUserId="demo-gus" />
@@ -534,6 +575,38 @@ function BotCardSpecimens() {
       </Specimen>
     </>
   )
+}
+
+const SERVER_SETUP_PENDING: ServerSetupPayload = {
+  requestId: "ssr-demo-1",
+  status: "pending",
+  requesterId: "demo-maia",
+  ownerUserId: "demo-gus",
+  createdAt: iso(6),
+  resolvedAt: null,
+  name: "Release Ops",
+  description: "CI triage and release coordination",
+  reason: "Keep build checks and deploy sign-offs in one dedicated workspace.",
+  members: [
+    { userId: "demo-gus", name: "Gus", discriminator: "1813", image: null, avatarVersion: 0, isBot: false },
+    { userId: "demo-maia", name: "Maia", discriminator: "0002", image: null, avatarVersion: 0, isBot: true },
+  ],
+  createdServer: null,
+}
+
+const SERVER_SETUP_APPROVED: ServerSetupPayload = {
+  ...SERVER_SETUP_PENDING,
+  requestId: "ssr-demo-2",
+  status: "approved",
+  resolvedAt: iso(2),
+  createdServer: {
+    id: "srv-demo-1",
+    name: "release-ops",
+    discriminator: "4096",
+    handle: "release-ops#4096",
+    defaultChannelId: "ch-demo-1",
+    channels: [],
+  },
 }
 
 const TRIGGER_REQ_BASE = {
@@ -630,6 +703,49 @@ const TRIGGER_REQ_WECHAT: BotTriggerRequestPayload = {
   create: {
     name: "WeChat Personal",
     instruction: "",
+  },
+}
+
+const TRIGGER_REQ_GITHUB_ROTATE: BotTriggerRequestPayload = {
+  ...TRIGGER_REQ_BASE,
+  requestId: "btr-demo-gh-rot",
+  action: "update",
+  provider: "github",
+  category: "webhook",
+  transport: "cloud_webhook",
+  targetTriggerId: "wh-demo-gh",
+  targetName: "alook CI",
+  reason: "Rotate the GitHub webhook link and signing key after updating repository settings.",
+  update: {
+    updateCredentials: true,
+  },
+}
+
+const TRIGGER_REQ_GITHUB_APPROVED: BotTriggerRequestPayload = {
+  ...TRIGGER_REQ_GITHUB,
+  requestId: "btr-demo-gh-approved",
+  status: "approved",
+  resolvedAt: iso(3),
+  create: {
+    name: "alook CI",
+    eventFilter: ["workflow_run.completed", "pull_request.opened"],
+    payloadFilter: {
+      match: "all",
+      rules: [
+        { path: "workflow_run.conclusion", op: "eq", value: "failure" },
+        { path: "workflow_run.name", op: "neq", value: "Cache Cleanup" },
+      ],
+    },
+    coalesce: { windowSec: 60, keyPath: "workflow_run.name" },
+    instruction: "Summarize failing jobs and link the exact failing step.",
+  },
+  result: {
+    triggerId: "wh-demo-gh",
+    name: "alook CI",
+    provider: "github",
+    category: "webhook",
+    transport: "cloud_webhook",
+    connectionStatus: "connected",
   },
 }
 

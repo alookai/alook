@@ -862,9 +862,22 @@ describe("community bots webhook and IM trigger routes", () => {
     })
     expect((await allowSender("wh_gm_scope", "cto@example.test")).status).toBe(200)
 
-    // P2: reject signingSecret / rotateCredentials on email triggers
+    // Reject signingSecret / rotateCredentials on daemon_poll (email & wechat) triggers
     expect((await patchWh("wh_gm_scope", { rotateCredentials: true })).status).toBe(400)
     expect((await patchWh("wh_gm_scope", { signingSecret: "whsec_1234567890" })).status).toBe(400)
+
+    const wechatRow = makeWebhookRow({
+      id: "wh_wx_1",
+      provider: "wechat",
+      category: "im",
+      transport: "daemon_poll",
+      signingSecretEnc: null,
+      outboundCredsEnc: null,
+    })
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(wechatRow)
+    expect((await patchWh("wh_wx_1", { rotateCredentials: true })).status).toBe(400)
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(wechatRow)
+    expect((await patchWh("wh_wx_1", { signingSecret: "whsec_1234567890" })).status).toBe(400)
   })
 
   it("rotates generated/optional signing secrets and returns 503 when encryption keys are unavailable", async () => {

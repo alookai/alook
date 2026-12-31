@@ -1,14 +1,111 @@
 "use client"
 
+import { common_action_copy } from "#paraglide/messages/common_action_copy"
+import { common_state_copied } from "#paraglide/messages/common_state_copied"
 import { community_bots_trigger_connect_in } from "#paraglide/messages/community_bots_trigger_connect_in"
-import { ChevronDown } from "@/components/icons/lucide"
+import { community_bots_trigger_copy_err_manual } from "#paraglide/messages/community_bots_trigger_copy_err_manual"
+import { security_cmd_copy_aria } from "#paraglide/messages/security_cmd_copy_aria"
+import { useState } from "react"
+import { Check, ChevronDown, Copy } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
+import { copyTextToClipboard } from "@/lib/clipboard"
+import { isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
 
 export const TRIGGER_CONTROL_CLASS = "h-11 sm:h-8"
 export const TRIGGER_COMPACT_CONTROL_CLASS = "h-10 sm:h-8"
+
+export function useCopyText(sourceKey: string) {
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle")
+  const source = useCommunityViewSource(sourceKey)
+
+  const copy = async (text: string) => {
+    const assert = source.capture()
+    try {
+      assert()
+      await copyTextToClipboard(text)
+      assert()
+      setCopyState("copied")
+    } catch (cause) {
+      if (!isAbortError(cause)) {
+        try {
+          assert()
+          setCopyState("error")
+        } catch {
+          return
+        }
+      }
+    }
+  }
+
+  return { copyState, setCopyState, copy }
+}
+
+export function CopyableWellField({
+  id,
+  label,
+  value,
+  testId,
+  compact = false,
+}: {
+  id: string
+  label: string
+  value: string
+  testId: string
+  compact?: boolean
+}) {
+  const { copyState, copy } = useCopyText(`webhook-copy:${id}`)
+  const wellControl = compact ? "h-8" : "h-9 sm:h-8"
+
+  return (
+    <div
+      data-slot="invite-link-well"
+      className={compact ? "space-y-1 rounded-lg p-2" : "space-y-1.5 rounded-xl p-2.5"}
+    >
+      <Label htmlFor={id} className="text-xs text-muted-foreground">
+        {label}
+      </Label>
+      <div className={compact ? "flex items-center gap-1.5" : "flex items-center gap-2"}>
+        <Input
+          id={id}
+          data-testid={testId}
+          data-alook-touch-audit-ignore=""
+          className={`${wellControl} min-w-0 flex-1 font-mono text-xs`}
+          readOnly
+          value={value}
+          autoComplete="off"
+          spellCheck={false}
+          onFocus={(event) => event.target.select()}
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          size={compact ? "sm" : undefined}
+          className={cn(wellControl, "shrink-0 gap-1.5", compact ? "px-2" : "px-2.5")}
+          aria-label={security_cmd_copy_aria({ command: label })}
+          onClick={() => {
+            void copy(value)
+          }}
+        >
+          {copyState === "copied" ? (
+            <Check className={compact ? "size-3.5" : "size-4"} aria-hidden />
+          ) : (
+            <Copy className={compact ? "size-3.5" : "size-4"} aria-hidden />
+          )}
+          <span>{copyState === "copied" ? common_state_copied() : common_action_copy()}</span>
+        </Button>
+      </div>
+      {copyState === "error" ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          {community_bots_trigger_copy_err_manual()}
+        </p>
+      ) : null}
+    </div>
+  )
+}
 
 export function DisclosureToggle({
   open,

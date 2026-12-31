@@ -103,7 +103,7 @@ export async function stopOrDeliverFreshSession(
         skipTeardown: true,
         terminationSemantics: opts.terminationSemantics,
       })
-    : host.stop(agentId);
+    : host.stop(agentId, { skipTeardown: true });
   if (!opts.awaitStop) {
     void stopPromise.catch(() => {});
     return;

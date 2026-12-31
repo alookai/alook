@@ -22,7 +22,8 @@ import {
   type Page,
   type SendResponse,
 } from "../server/contract.js";
-import { formatLocalUnreadPrompt } from "./prompt.js";
+import type { ActiveSessionScopeForFn } from "../accounts/account-env.js";
+import { formatLocalUnreadPrompt } from "../manager/unread-delivery.js";
 import {
   canSteerEntry,
   cloneEntryKey as entryKey,
@@ -129,6 +130,7 @@ export interface LocalCloneRuntimeOptions {
   onMemoryTokenTelemetry?: (event: MemoryTokenTelemetryEvent) => void;
   onOpTelemetry?: CloneEventHost["onOpTelemetry"];
   activeAccountIdFor?: (backendId: BuiltinBackendId, options?: { hasCustomEndpoint?: boolean }) => string | null;
+  activeSessionScopeFor?: ActiveSessionScopeForFn;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
   onRuntimeSessionEstablished?: (runtimeId: string) => void;
   onRuntimeError?: CloneEventHost["onRuntimeError"];
@@ -255,6 +257,7 @@ export class LocalCloneRuntime {
       resolveMainAgent: (agentId) => this.opts.resolveMainAgent(agentId),
       openSession: (input) => this.opts.openSession(input),
       activeAccountIdFor: opts.activeAccountIdFor,
+      activeSessionScopeFor: opts.activeSessionScopeFor,
       onCloneActivityChange: opts.onCloneActivityChange,
       onClonesChanged: opts.onClonesChanged,
       onError: opts.onError,
@@ -955,7 +958,7 @@ export class LocalCloneRuntime {
   rolloverIdleSessions(
     backends: readonly BuiltinBackendId[],
     options?: RolloverBackendSessionsOptions,
-  ): CloneRolloverResult {
+  ): Promise<CloneRolloverResult> {
     return rolloverIdleCloneSessions(this.lifecycleHost, backends, options);
   }
 

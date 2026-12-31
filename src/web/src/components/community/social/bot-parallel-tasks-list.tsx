@@ -1,5 +1,8 @@
 "use client"
 
+import {
+  community_social_bot_parallel_empty_label,
+} from "#paraglide/messages/community_social_bot_parallel_empty_label"
 import { community_social_parallel_task_idle } from "#paraglide/messages/community_social_parallel_task_idle"
 import { community_social_parallel_task_working } from "#paraglide/messages/community_social_parallel_task_working"
 import { community_social_parallel_tasks_heading } from "#paraglide/messages/community_social_parallel_tasks_heading"
@@ -24,7 +27,7 @@ export function BotParallelTasksList({
   nowMs,
   fallbackModelProvider = null,
   fallbackModelLabel = null,
-  emptyLabel = "No parallel tasks",
+  emptyLabel = community_social_bot_parallel_empty_label(),
   emptyDescription,
   compact = false,
   className,

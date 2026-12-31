@@ -2,9 +2,50 @@
 :global(.dark) .shell[data-theme="alook-light"], :global([data-color-mode="dark"]) .shell[data-theme="alook-light"] { --slide-stage-bg: #0d0d0d; --slide-stage-ink: #ededed; }
 :global(.dark) .shell:is([data-theme="paper"], [data-theme="swiss"], [data-theme="editorial"]), :global([data-color-mode="dark"]) .shell:is([data-theme="paper"], [data-theme="swiss"], [data-theme="editorial"]) { --slide-stage-bg: #111216; --slide-stage-ink: #f2f3f5; }
 
-.floatingHeader { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px 4px; flex-shrink: 0; z-index: 30; }
+.floatingHeader {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 12px 4px;
+  flex-shrink: 0;
+  z-index: 30;
+}
+@media (min-width: 640px) {
+  .floatingHeader {
+    padding: 12px 12px 4px 16px;
+  }
+}
 .floatingTitle { color: var(--slide-stage-ink, var(--foreground)); }
-.floatingTitle [data-slides-title] { font-family: var(--slide-display-font); font-weight: var(--slide-h-weight, 700); letter-spacing: var(--slide-h-tracking, -0.02em); font-size: 1.15rem; line-height: 1.2; }
+.floatingTitle [data-slides-title] {
+  font-family: var(--slide-display-font);
+  font-weight: var(--slide-h-weight, 700);
+  letter-spacing: var(--slide-h-tracking, -0.02em);
+  font-size: 0.9375rem;
+  line-height: 1.35;
+}
+@media (min-width: 640px) {
+  .floatingTitle [data-slides-title] {
+    font-size: 1.0625rem;
+  }
+}
+@media (max-width: 639px) {
+  .floatingHeader[data-slides-editing="true"] {
+    justify-content: flex-end;
+    gap: 0;
+    padding-inline: 8px;
+  }
+
+  .floatingHeader[data-slides-editing="true"] .floatingTitle {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
 .workspace { position: relative; display: flex; flex: 1; min-height: 0; overflow: hidden; z-index: 0; isolation: isolate; }
 .filmstrip { width: 148px; flex-shrink: 0; border-right: 1px solid var(--border); background: var(--card); display: none; flex-direction: column; min-height: 0; }
 @media (min-width: 640px) { .filmstrip { display: flex; } }

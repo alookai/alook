@@ -14,6 +14,9 @@ import { toast } from "sonner"
 import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { FileText, Pencil } from "@/components/icons/lucide"
 import {
+  ARTIFACT_TOOLBAR_BTN_CLASS,
+  ARTIFACT_TOOLBAR_PRIMARY_BTN_CLASS,
+  ArtifactActionBar,
   ArtifactConflictBanner,
   ArtifactCornerActions,
   ArtifactErrorState,
@@ -195,14 +198,14 @@ export function AlookDocSheetSurface({
   const embedded = Boolean(useDesktopPaneItem())
   const showHeader = !embedded && Boolean(doc?.canEdit)
   const showEmbeddedEditHeader = embedded && editing
-  const actionBtn = "h-11 px-2.5 text-xs font-medium sm:h-8"
+  const showTopHeader = showEmbeddedEditHeader || showHeader
   const docActions = (
     <>
       {!editing && !fullscreen && headings.length >= 3 && tocTrigger(headings)}
       {doc?.canEdit && !editing && (
         <Button type="button" variant="ghost" size="sm" data-testid={tid.docEditButton}
           onPointerEnter={warmEditorChunk} onPointerDown={warmEditorChunk} onFocus={warmEditorChunk} onClick={handleEnterEdit}
-          className={cn(actionBtn, "gap-1.5")}>
+          className={ARTIFACT_TOOLBAR_BTN_CLASS}>
           <Pencil className="size-3.5 shrink-0" aria-hidden="true" />
           <span>{home_demo_edit()}</span>
         </Button>
@@ -216,7 +219,7 @@ export function AlookDocSheetSurface({
             disabled={saving}
             data-testid={tid.docCancelButton}
             onClick={handleCancelEdit}
-            className={actionBtn}
+            className={ARTIFACT_TOOLBAR_BTN_CLASS}
           >
             {common_action_cancel()}
           </Button>
@@ -227,7 +230,7 @@ export function AlookDocSheetSurface({
             disabled={saving || !isDirty}
             data-testid={tid.docSaveButton}
             onClick={() => { void performSave() }}
-            className={cn(actionBtn, "px-3")}
+            className={ARTIFACT_TOOLBAR_PRIMARY_BTN_CLASS}
           >
             {saving ? community_settings_saving() : tools_codex_save_prefix()}
           </Button>
@@ -249,38 +252,34 @@ export function AlookDocSheetSurface({
       </span>
     </span>
   )
-  const headerActionGroup = (
-    <div className="flex shrink-0 items-center gap-1">
-      {docActions}
-      <ArtifactWindowButtons
-        fullscreen={fullscreen}
-        onToggleFullscreen={onToggleFullscreen}
-        onClose={onClose}
-        closeTooltip="Close doc"
-      />
-    </div>
-  )
 
   return (
     <>
-      {showEmbeddedEditHeader ? (
-        <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-4">
-          <div className="sr-only">{titleSlot(displayTitle, true)}</div>
-          {editingStatusBadge}
-          {headerActionGroup}
-        </header>
-      ) : showHeader ? (
-        <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-3 sm:px-4">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted/70 text-foreground/80">
-              <FileText className="size-3.5 shrink-0" aria-hidden="true" />
-            </span>
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              {titleSlot(displayTitle, false)}
-              {editing && editingStatusBadge}
-            </div>
+      {showTopHeader ? (
+        <header className="flex shrink-0 items-center justify-between gap-2 px-3 pt-3 pb-1 sm:pr-3 sm:pl-4">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            {showEmbeddedEditHeader ? (
+              <>
+                <div className="sr-only">{titleSlot(displayTitle, true)}</div>
+                {editingStatusBadge}
+              </>
+            ) : (
+              <>
+                <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                {titleSlot(displayTitle, false)}
+                {editing && editingStatusBadge}
+              </>
+            )}
           </div>
-          {headerActionGroup}
+          <ArtifactActionBar>
+            {docActions}
+            <ArtifactWindowButtons
+              fullscreen={fullscreen}
+              onToggleFullscreen={onToggleFullscreen}
+              onClose={onClose}
+              closeTooltip="Close doc"
+            />
+          </ArtifactActionBar>
         </header>
       ) : (
         <>

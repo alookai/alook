@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
+  ACTIVE_LOCALES,
   BASE_LOCALE,
   LOCALE_COOKIE_NAME,
   LOCALE_ENDONYMS,
@@ -36,9 +37,11 @@ describe("i18n locale resolver", () => {
     for (const tag of ["zh", "zh-CN", "zh-cn", "zh_CN", "zh-SG", "zh-Hans", "zh-Hans-CN", "zh-Hans-SG", "zh-chs"]) {
       expect(normalizeLocaleTag(tag), tag).toBe("zh-CN")
     }
-    for (const tag of ["zh-TW", "zh-HK", "zh-MO", "zh-Hant", "zh-Hant-TW"]) {
+    for (const tag of ["zh-TW", "zh-HK", "zh-MO", "zh-CHT", "zh-cht", "zh-Hant", "zh-Hant-TW", "zh-Hant-HK"]) {
       expect(normalizeLocaleTag(tag), tag).toBe("zh-TW")
     }
+    expect(ACTIVE_LOCALES).toContain("en")
+    expect(ACTIVE_LOCALES).toContain("zh-CN")
     for (const tag of ["ja", "ja-JP", "JA_jp"]) {
       expect(normalizeLocaleTag(tag), tag).toBe("ja")
     }

@@ -1,3 +1,5 @@
+import { isRecord } from "./contract"
+
 export type BotWakeQueueTaskV1 = {
   version: 1
   kind: "bot-wake"
@@ -87,10 +89,6 @@ export type QueueTaskParseResult =
 export type QueueTaskBatchParseResult =
   | { ok: true; tasks: AlookQueueTask[] }
   | { ok: false; reason: QueueTaskRejectReason; itemIndex: number | null }
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 function hasOwn(value: Record<string, unknown>, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(value, key)

@@ -195,6 +195,81 @@ export const previewNetworkHandlers = [
         canManageShare: !isReadonly,
       })
     }
+    if (id === "storybook-page-dashboard") {
+      const dashboardJson = JSON.stringify({
+        description: "Weekly revenue, team retention, and regional pipeline health across core markets.",
+        filters: [
+          { id: "region", label: "Region", field: "region", type: "select" },
+          { id: "search", label: "Search regions…", type: "search" },
+        ],
+        datasets: {
+          quarterly: {
+            asOf: "Dec 26 · 13:15 UTC",
+            columns: [
+              { key: "quarter", label: "Quarter", type: "text" },
+              { key: "region", label: "Region", type: "text" },
+              { key: "mrr", label: "Total MRR", type: "currency", currency: "USD" },
+              { key: "target", label: "Target", type: "currency", currency: "USD" },
+              { key: "teams", label: "Active Teams", type: "number" },
+              { key: "churn", label: "Churn Rate", type: "percent" },
+            ],
+            rows: [
+              ["Q3 26", "North America", 107200, 110000, 715, 2.1],
+              ["Q3 26", "Europe", 53400, 56000, 390, 2.0],
+              ["Q4 26", "North America", 124200, 120000, 830, 1.7],
+              ["Q4 26", "Europe", 62700, 65000, 455, 1.8],
+            ],
+          },
+        },
+        widgets: [
+          {
+            id: "kpi-mrr",
+            type: "metric",
+            title: "Total MRR",
+            dataset: "quarterly",
+            value: "mrr",
+            compareBy: "quarter",
+          },
+          {
+            id: "kpi-teams",
+            type: "metric",
+            title: "Active Teams",
+            dataset: "quarterly",
+            value: "teams",
+            compareBy: "quarter",
+          },
+          {
+            id: "kpi-churn",
+            type: "metric",
+            title: "Monthly Churn",
+            dataset: "quarterly",
+            value: "churn",
+            compareBy: "quarter",
+            aggregate: "avg",
+            higherIsBetter: false,
+          },
+          {
+            id: "chart-goals",
+            type: "progress",
+            title: "Q4 Goal Attainment",
+            dataset: "quarterly",
+            x: "region",
+            value: "mrr",
+            target: "target",
+          },
+        ],
+      })
+      return communityJson({
+        id,
+        type: "dashboard",
+        title: "Q4 Product Pulse",
+        markdown: dashboardJson,
+        etag: "etag_dashboard_1",
+        updatedAt: "2026-12-26T13:15:00.000Z",
+        canEdit: false,
+        canManageShare: true,
+      })
+    }
     const docMarkdown = [
       "# Alook In-House Docs Spec",
       "",

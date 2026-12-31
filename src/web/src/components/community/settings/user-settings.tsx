@@ -5,6 +5,9 @@ import { common_notifications_aria } from "#paraglide/messages/common_notificati
 import { community_bots_avatar_change_photo } from "#paraglide/messages/community_bots_avatar_change_photo"
 import { community_settings_advanced_label } from "#paraglide/messages/community_settings_advanced_label"
 import { community_settings_advanced_sections_aria } from "#paraglide/messages/community_settings_advanced_sections_aria"
+import {
+  community_settings_appearance_language_label,
+} from "#paraglide/messages/community_settings_appearance_language_label"
 import { community_settings_build_version } from "#paraglide/messages/community_settings_build_version"
 import { community_settings_computer_use_tab } from "#paraglide/messages/community_settings_computer_use_tab"
 import { community_settings_logout } from "#paraglide/messages/community_settings_logout"
@@ -62,6 +65,7 @@ import {
   User,
   LogOut,
   Palette,
+  Languages,
   Database,
   Check,
   Shield,
@@ -98,6 +102,7 @@ import { AccountDeletionFlow } from "./account-deletion-flow"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { AppearanceSettings } from "./appearance-settings"
+import { LanguageSettings } from "./language-settings"
 import { SettingsPhotoPickerButton } from "./settings-photo-picker-button"
 import { ComputerUsePermissions } from "./computer-use-permissions"
 import { DesktopStartupSettings } from "./desktop-startup-settings"
@@ -117,7 +122,7 @@ import type { UserSettingsInitialTab } from "@/stores/community/ui-store"
 
 export type { UserSettingsInitialTab } from "@/stores/community/ui-store"
 
-type UserSettingsTab = "profile" | "appearance" | "advanced" | "privacy" | "terms" | "billing"
+type UserSettingsTab = "profile" | "appearance" | "language" | "advanced" | "privacy" | "terms" | "billing"
 type AdvancedSubTab = "storage" | "automation" | "notifications" | "startup" | "computer_use"
 
 function resolveInitialTabs(
@@ -148,6 +153,7 @@ function getUserSettingsTabs(): SettingsShellTab<UserSettingsTab>[] {
     { value: "profile", label: legal_privacy_delete_step_1_my_profile(), icon: User },
     { value: "billing", label: community_settings_tab_billing(), icon: CreditCard },
     { value: "appearance", label: community_settings_tab_appearance(), icon: Palette },
+    { value: "language", label: community_settings_appearance_language_label(), icon: Languages },
     { value: "advanced", label: community_settings_advanced_label(), icon: Database },
     { value: "privacy", label: legal_privacy_title(), icon: Shield },
     { value: "terms", label: legal_terms_title(), icon: FileText },
@@ -586,6 +592,9 @@ export function UserSettings({
           </SettingsShellPanel>
           <SettingsShellPanel value="appearance">
             <AppearanceSettings />
+          </SettingsShellPanel>
+          <SettingsShellPanel value="language">
+            <LanguageSettings />
           </SettingsShellPanel>
           <SettingsShellPanel value="advanced" fill className="h-full">
             <div className="flex min-h-full w-full flex-1 flex-col">

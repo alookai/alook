@@ -9,6 +9,7 @@ import { page } from "vitest/browser"
 import dmSansUrl from "../../web/src/app/fonts/dm-sans-latin.woff2?url"
 import caveatUrl from "../../web/src/app/fonts/caveat-latin.woff2?url"
 import { injectBrandCjkFontStylesheet } from "@/lib/brand-cjk-font"
+import { ACTIVE_LOCALES, type SupportedLocale } from "@/lib/i18n/locale"
 import { localeDicts } from "virtual:alook-locale-dicts"
 
 vi.mock("next/navigation", () => ({
@@ -27,7 +28,7 @@ vi.mock("next/navigation", () => ({
 import SignInPageClient from "@/app/(auth)/sign-in/sign-in-client"
 import { LandingPageShell } from "@/components/home/landing-page"
 
-type AuditedLocale = "en" | "zh-CN"
+type AuditedLocale = SupportedLocale
 
 type LocaleDictMap = Record<string, { rev: string; d: ReadonlyArray<string | 0> }>
 const globalLocale = globalThis as typeof globalThis & {
@@ -91,7 +92,7 @@ async function mountAtViewport(
   unmountActive()
   globalLocale.__ALOOK_LOCALE__ = locale
   document.documentElement.lang = locale
-  if (locale === "zh-CN") injectBrandCjkFontStylesheet()
+  if (locale === "zh-CN" || locale === "zh-TW") injectBrandCjkFontStylesheet()
   await page.viewport(viewport.width, viewport.height)
   document.body.style.margin = "0"
   const host = document.createElement("div")
@@ -160,7 +161,7 @@ afterEach(async () => {
 })
 
 describe("Hero and /sign-in i18n collision and overflow layout gate (real Chromium)", () => {
-  it.each(["en", "zh-CN"] as const)(
+  it.each(ACTIVE_LOCALES)(
     "keeps desktop (1280x800) Hero headline collision-free against artwork in %s",
     async (locale) => {
       const host = await mountAtViewport(
@@ -205,7 +206,7 @@ describe("Hero and /sign-in i18n collision and overflow layout gate (real Chromi
     },
   )
 
-  it.each(["en", "zh-CN"] as const)(
+  it.each(ACTIVE_LOCALES)(
     "keeps mobile (390x844) Hero headline inside viewport with zero overflow in %s",
     async (locale) => {
       const host = await mountAtViewport(
@@ -221,7 +222,7 @@ describe("Hero and /sign-in i18n collision and overflow layout gate (real Chromi
     },
   )
 
-  it.each(["en", "zh-CN"] as const)(
+  it.each(ACTIVE_LOCALES)(
     "keeps /sign-in overflow-free on desktop (1280x800) and mobile (390x844) in %s",
     async (locale) => {
       for (const viewport of [

@@ -8,7 +8,14 @@ import {
 import {
   community_social_bot_trigger_connection_ready,
 } from "#paraglide/messages/community_social_bot_trigger_connection_ready"
+import {
+  community_social_bot_trigger_approve_reconnect,
+} from "#paraglide/messages/community_social_bot_trigger_approve_reconnect"
+import {
+  community_social_bot_trigger_approve_rotate,
+} from "#paraglide/messages/community_social_bot_trigger_approve_rotate"
 import { community_social_bot_trigger_removed } from "#paraglide/messages/community_social_bot_trigger_removed"
+import { community_social_bot_trigger_rotating } from "#paraglide/messages/community_social_bot_trigger_rotating"
 import {
   community_social_bot_trigger_retry_connect,
 } from "#paraglide/messages/community_social_bot_trigger_retry_connect"
@@ -112,7 +119,7 @@ function actionEyebrow(request: BotTriggerRequestPayload, providerLabel: string)
 }
 
 function approveButtonLabel(
-  request: Pick<BotTriggerRequestPayload, "action" | "category" | "update">,
+  request: Pick<BotTriggerRequestPayload, "action" | "category" | "provider" | "update">,
   pending: boolean,
 ): string {
   if (
@@ -120,6 +127,22 @@ function approveButtonLabel(
     (request.action === "create" || (request.action === "update" && Boolean(request.update?.updateCredentials)))
   ) {
     return pending ? "Connecting…" : "Approve & connect"
+  }
+  if (request.action === "update") {
+    const meta = BOT_WEBHOOK_PROVIDER_META[request.provider]
+    if (request.provider === "wechat" && Boolean(request.update?.updateCredentials)) {
+      return pending
+        ? community_machines_state_connecting()
+        : community_social_bot_trigger_approve_reconnect()
+    }
+    if (
+      Boolean(request.update?.rotateCredentials) ||
+      (Boolean(request.update?.updateCredentials) && meta.secretMode === "generated")
+    ) {
+      return pending
+        ? community_social_bot_trigger_rotating()
+        : community_social_bot_trigger_approve_rotate()
+    }
   }
   switch (request.action) {
     case "create":
@@ -374,6 +397,14 @@ export function BotTriggerRequestCard({
         )
         return
       }
+      if (
+        effectiveRequest.provider === "slack" &&
+        trimmedBotToken.length > 0 &&
+        !trimmedBotToken.startsWith("xoxb-")
+      ) {
+        setValidationError("Enter your Slack Bot Token (starts with xoxb-).")
+        return
+      }
       const anyCredentialProvided = Boolean(
         validatedEmailConnect ||
           trimmedBotToken ||
@@ -383,7 +414,14 @@ export function BotTriggerRequestCard({
           trimmedFeishuVerifyToken ||
           trimmedFeishuEncryptKey,
       )
-      if (!anyCredentialProvided && effectiveRequest.update && !hasOtherUpdateFields(effectiveRequest.update)) {
+      const serverOrQrRotatedUpdate =
+        meta.secretMode === "generated" || effectiveRequest.provider === "wechat"
+      if (
+        !serverOrQrRotatedUpdate &&
+        !anyCredentialProvided &&
+        effectiveRequest.update &&
+        !hasOtherUpdateFields(effectiveRequest.update)
+      ) {
         setValidationError("Fill in at least one updated field before approving.")
         return
       }
@@ -440,7 +478,8 @@ export function BotTriggerRequestCard({
       if (
         res.botTrigger.status === "approved" &&
         res.botTrigger.provider === "wechat" &&
-        res.botTrigger.action === "create" &&
+        (res.botTrigger.action === "create" ||
+          (res.botTrigger.action === "update" && isUpdateCredentials)) &&
         createdTriggerId
       ) {
         setQrOpen(true)
@@ -506,12 +545,12 @@ export function BotTriggerRequestCard({
 
   const cardBody = (
     <article
-      className="relative flex w-full min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-3.5"
+      className="relative flex w-full min-w-0 flex-col gap-2.5 rounded-xl border border-border bg-card p-3"
       aria-label={displayName}
     >
-      <div className="flex items-start gap-3">
-        <div className="grid size-10 shrink-0 place-items-center rounded-xl border border-border/70 bg-secondary/50">
-          <WebhookProviderIcon provider={effectiveRequest.provider} className="size-5" />
+      <div className="flex items-start gap-2.5">
+        <div className="grid size-9 shrink-0 place-items-center rounded-lg border border-border/70 bg-secondary/50">
+          <WebhookProviderIcon provider={effectiveRequest.provider} className="size-4" />
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex items-center justify-between gap-2">
@@ -542,7 +581,7 @@ export function BotTriggerRequestCard({
           </div>
           <p
             title={displayName}
-            className="truncate text-base font-semibold leading-snug tracking-tight text-foreground"
+            className="truncate text-sm font-semibold leading-snug tracking-tight text-foreground"
           >
             {displayName}
           </p>
@@ -552,9 +591,12 @@ export function BotTriggerRequestCard({
       <OverlayScrollArea
         className="flex min-h-0 flex-col"
         viewportProps={{ tabIndex: 0, "aria-label": `${displayName} reason` }}
-        viewportClassName="max-h-24 overscroll-y-contain rounded-sm pr-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        viewportClassName={
+          "max-h-20 overscroll-y-contain rounded-sm pr-1 outline-none " +
+          "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        }
       >
-        <p className="wrap-anywhere whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
+        <p className="wrap-anywhere whitespace-pre-wrap text-xs leading-5 text-muted-foreground">
           {effectiveRequest.reason}
         </p>
       </OverlayScrollArea>
@@ -895,7 +937,7 @@ export function BotTriggerRequestCard({
           <div className="flex justify-start gap-2" aria-busy={isBusy}>
             <Button
               type="submit"
-              size="lg"
+              size="default"
               variant={effectiveRequest.action === "delete" ? "destructive" : "default"}
               disabled={isBusy}
               data-testid={tid.botTriggerApprove}
@@ -907,7 +949,7 @@ export function BotTriggerRequestCard({
             </Button>
             <Button
               type="button"
-              size="lg"
+              size="default"
               variant="ghost"
               disabled={isBusy}
               data-testid={tid.botTriggerDecline}

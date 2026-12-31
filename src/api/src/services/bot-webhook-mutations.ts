@@ -605,7 +605,15 @@ export async function executeUpdateBotWebhook(
         error: "Email triggers do not support signing secrets or credential rotation here.",
       }
     }
-  } else if (existing.provider !== "wechat") {
+  } else if (existing.provider === "wechat") {
+    if (body.signingSecret !== undefined || body.rotateCredentials === true) {
+      return {
+        ok: false,
+        status: 400,
+        error: "WeChat triggers do not support signing secrets or credential rotation here.",
+      }
+    }
+  } else {
     if (body.signingSecret !== undefined) {
       const enc = await encryptSecretOrFail(env, body.signingSecret)
       if (!enc.ok) return enc

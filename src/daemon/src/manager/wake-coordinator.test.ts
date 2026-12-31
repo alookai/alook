@@ -331,4 +331,37 @@ describe("WakeCoordinator (0-Map 1-bit UnreadDoorbell + monotonic sessionEpoch)"
     expect(coord.recordAccepted("a1", coord.modelSeenGeneration("a1"), { launchId: "stale_old_launch", fallback: true })).toBe(false);
     expect(coord.isPullTokenCurrent("a1", pullBeforeStale)).toBe(true);
   });
+
+  it("releaseInFlight flushes non-retryable dirty wakes while active, but defers retryable until idle", async () => {
+    const coord = new WakeCoordinator();
+    const dispatched: WakeCommand[] = [];
+    const dispatch = (cmd: WakeCommand) => { dispatched.push(cmd); };
+
+    coord.recordAgentActivity("a1", "running");
+    expect(await coord.run(wake("a1", "/s/c", 1, "l1"), dispatch)).toEqual({ state: "accepted" });
+    expect(dispatched.map((w) => w.launchId)).toEqual(["l1"]);
+
+    // Newer wake arrives while l1 is in-flight -> coalesced as dirty.
+    expect(await coord.run(wake("a1", "/s/c", 2, "l2"), dispatch)).toEqual({ state: "suppressed", coveredSeq: 2 });
+    expect(dispatched).toHaveLength(1);
+
+    // Non-retryable release (e.g. stopped fence) flushes genuinely newer dirty wake immediately while active.
+    coord.releaseInFlight("a1", "l1", false);
+    await tick();
+    expect(dispatched).toHaveLength(2);
+    expect(dispatched[1]!.unreadNotice.latestSeq).toBe(2);
+    expect(dispatched[1]!.launchId).toMatch(/^doorbell-/);
+
+    // Retryable release while active MUST NOT spin-loop; it stays dirty until the agent returns to idle.
+    const replayId = dispatched[1]!.launchId;
+    coord.releaseInFlight("a1", replayId, true);
+    await tick();
+    expect(dispatched).toHaveLength(2);
+
+    // Once active turn completes ("idle"), the dirty wake flushes exactly once.
+    coord.recordAgentActivity("a1", "idle");
+    await tick();
+    expect(dispatched).toHaveLength(3);
+    expect(dispatched[2]!.unreadNotice.latestSeq).toBe(2);
+  });
 });

@@ -3,6 +3,7 @@ import type { RouterContext } from "../router-context"
 import {
   COMMUNITY_BULK_BODY_MAX_BYTES,
   COMMUNITY_CONTRACT_HEADER,
+  isRecord,
   isValidCommunityUserTarget,
   type CommunityContract,
 } from "@alook/shared"
@@ -39,10 +40,6 @@ type BulkTargetResult =
   | { ok: false; failureKind: "non-ok" | "invalid-json" | "invalid-sent"; status: number }
 
 type BulkFailureKind = "throw" | "non-ok" | "invalid-json" | "invalid-sent"
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 function isBulkBroadcastBody(value: unknown): value is BulkBroadcastBody {
   if (!isRecord(value) || !Array.isArray(value.userIds)) return false

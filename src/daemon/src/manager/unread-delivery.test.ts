@@ -1,10 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
-import { formatLocalUnreadPrompt } from "../clones/prompt.js";
 import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import { createPrepareUnreadDelivery } from "../daemon/daemon-unread-wiring.js";
 import {
   buildAckCursorsForMessages,
   formatInlinedUnreadWakePrompt,
+  formatLocalUnreadPrompt,
 } from "./unread-delivery.js";
 import type { Message } from "../server/contract.js";
 
@@ -311,5 +311,30 @@ describe("unreadDelivery", () => {
     p6.onAccepted?.();
     expect(prepare.hasStashed("a1")).toBe(false);
     expect(returnedCalls.length).toBe(prevReturnedLen);
+  });
+
+  it("formatLocalUnreadPrompt enforces the 32 KiB inline byte cap with inbox pull fallback", () => {
+    expect(formatLocalUnreadPrompt([], false, null)).toBe("");
+
+    const small = [msg(1, "hello", "/.local/clones")];
+    const inline = formatLocalUnreadPrompt(small, false, "ab12");
+    expect(inline).toContain("hello");
+    expect(inline).toContain("[ack:ab12]");
+
+    // Single >32 KiB message falls back to inbox pull prompt instead of inlining oversized payload.
+    const huge = [msg(2, "x".repeat(40_000), "/.local/clones")];
+    const fallback = formatLocalUnreadPrompt(huge, false, "cd34");
+    expect(fallback).toContain("inbox pull --ack cd34");
+    expect(fallback).not.toContain("x".repeat(5_000));
+
+    // Multi-message batch exceeding 32 KiB truncates cleanly and instructs inbox pull for remaining messages.
+    const batch = [
+      msg(3, "a".repeat(20_000), "/.local/clones"),
+      msg(4, "b".repeat(20_000), "/.local/clones"),
+    ];
+    const truncated = formatLocalUnreadPrompt(batch, false, null);
+    expect(truncated).toContain("a".repeat(100));
+    expect(truncated).not.toContain("b".repeat(100));
+    expect(truncated).toContain("More unread remain. Run `inbox pull` to read the rest.");
   });
 });

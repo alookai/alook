@@ -1,6 +1,12 @@
 "use client"
 
 import { auth_state_sending } from "#paraglide/messages/auth_state_sending"
+import {
+  community_social_bot_trigger_hide_details,
+} from "#paraglide/messages/community_social_bot_trigger_hide_details"
+import {
+  community_social_bot_trigger_show_details,
+} from "#paraglide/messages/community_social_bot_trigger_show_details"
 import { community_social_email_attachment_many } from "#paraglide/messages/community_social_email_attachment_many"
 import { community_social_email_attachment_one } from "#paraglide/messages/community_social_email_attachment_one"
 import { community_social_email_declined_not_sent } from "#paraglide/messages/community_social_email_declined_not_sent"
@@ -28,6 +34,7 @@ import { Check, CircleCheck, FileText, TriangleAlertIcon, X } from "@/components
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ScrollArea as OverlayScrollArea } from "@/components/ui/scroll-area"
+import { DisclosureToggle } from "@/components/community/bots/bot-trigger-shared"
 import { WebhookProviderIcon } from "@/components/community/bots/webhook-provider-icon"
 import { useEmailSendApprovalDecision } from "@/hooks/community/mutations/bot-trigger-request"
 import { formatRelativeTime } from "@/lib/community/format-time"
@@ -66,6 +73,8 @@ export function EmailSendApprovalCard({
 }) {
   const [submitting, setSubmitting] = useState<"approve" | "reject" | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [expandedApprovalId, setExpandedApprovalId] = useState<string | null>(null)
+  const detailsOpen = expandedApprovalId === embed.approvalId
 
   const { summary, status } = embed
   const providerLabel = BOT_WEBHOOK_PROVIDER_META.gmail.label
@@ -75,6 +84,13 @@ export function EmailSendApprovalCard({
   const eyebrow = /^re:/i.test(subjectTitle) ? `Reply via ${providerLabel}` : "Send email approval"
   const resolvedLabel = embed.decidedAt ? formatRelativeTime(embed.decidedAt) : null
   const previewText = summary.snippet?.trim() || "(No preview text)"
+  const attachmentSummaryLabel =
+    summary.attachmentCount === 1
+      ? community_social_email_attachment_one()
+      : summary.attachmentCount > 1
+        ? community_social_email_attachment_many({ count: summary.attachmentCount })
+        : null
+  const showFullBody = pending || detailsOpen
 
   const runAction = async (decision: "approve" | "reject") => {
     if (submitting) return
@@ -106,21 +122,26 @@ export function EmailSendApprovalCard({
       data-approval-status={status}
       data-message-interactive-surface=""
     >
-      <article className="relative flex w-full min-w-0 flex-col gap-3.5 rounded-xl border border-border bg-card p-3.5" aria-label={subjectTitle}>
-        <div className="flex items-start gap-3">
-          <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-secondary/50">
-            <WebhookProviderIcon provider="gmail" className="size-5" />
+      <article
+        className="relative flex w-full min-w-0 flex-col gap-2.5 rounded-xl border border-border bg-card p-3"
+        aria-label={subjectTitle}
+      >
+        <div className="flex items-start gap-2.5">
+          <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-secondary/50">
+            <WebhookProviderIcon provider="gmail" className="size-4" />
           </div>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <div className="flex items-center justify-between gap-2">
               <span className="truncate text-xs font-medium text-muted-foreground">{eyebrow}</span>
               {status === "approved" ? (
                 <Badge variant="secondary" className="shrink-0 gap-1 text-approval-pass">
-                  <Check aria-hidden className="size-3" />{community_social_email_status_sent()}
+                  <Check aria-hidden className="size-3" />
+                  <span>{community_social_email_status_sent()}</span>
                 </Badge>
               ) : status === "rejected" ? (
                 <Badge variant="secondary" className="shrink-0 gap-1 text-destructive">
-                  <X aria-hidden className="size-3" />{community_social_email_status_declined()}
+                  <X aria-hidden className="size-3" />
+                  <span>{community_social_email_status_declined()}</span>
                 </Badge>
               ) : status === "expired" ? (
                 <Badge variant="secondary" className="shrink-0 text-muted-foreground">
@@ -128,7 +149,10 @@ export function EmailSendApprovalCard({
                 </Badge>
               ) : null}
             </div>
-            <p title={subjectTitle} className="truncate text-base font-semibold leading-snug tracking-tight text-foreground">
+            <p
+              title={subjectTitle}
+              className="truncate text-sm font-semibold leading-snug tracking-tight text-foreground"
+            >
               {subjectTitle}
             </p>
             <p className="truncate text-xs text-muted-foreground">
@@ -137,59 +161,110 @@ export function EmailSendApprovalCard({
           </div>
         </div>
 
-        <dl className="space-y-1.5 rounded-lg bg-muted/40 p-2.5 text-xs">
-          <div className="flex items-baseline gap-2">
-            <dt className="w-10 shrink-0 text-muted-foreground">{community_social_email_from()}</dt>
-            <dd className="min-w-0 flex-1 truncate font-mono text-foreground">{embed.accountEmail}</dd>
-          </div>
-          <EnvelopeRecipientRow label={common_label_to()} addresses={summary.to} />
-          <EnvelopeRecipientRow label={community_social_email_cc()} addresses={summary.cc} />
-          <EnvelopeRecipientRow label={community_social_email_bcc()} addresses={summary.bcc} />
-        </dl>
-
-        <OverlayScrollArea
-          className="flex min-h-0 flex-col"
-          viewportProps={{ tabIndex: 0, "aria-label": "Email message preview" }}
-          viewportClassName="max-h-40 overscroll-y-contain rounded-sm pr-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          <p className="wrap-anywhere whitespace-pre-wrap text-sm leading-relaxed text-foreground/90">{previewText}</p>
-        </OverlayScrollArea>
-
-        {summary.bodyTruncated ? (
-          <div
-            role="note"
-            className="flex items-center gap-1.5 rounded-lg border border-warning/35 bg-warning/10 px-2.5 py-1.5 text-xs font-medium text-warning"
-          >
-            <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
-            <span>{community_social_email_preview_truncated({ count: summary.bodyCharLength.toLocaleString() })}</span>
+        {!pending ? (
+          <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-muted-foreground">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              {summary.to.length > 0 ? (
+                <span className="max-w-full truncate font-mono text-foreground">
+                  {`${common_label_to()}: ${summary.to.join(", ")}`}
+                </span>
+              ) : null}
+              {attachmentSummaryLabel ? (
+                <span
+                  className={
+                    "inline-flex items-center gap-1 rounded-md bg-muted/40 " +
+                    "px-1.5 py-0.5 tabular-nums text-foreground"
+                  }
+                >
+                  <FileText aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                  <span>{attachmentSummaryLabel}</span>
+                </span>
+              ) : null}
+            </div>
+            <DisclosureToggle
+              open={detailsOpen}
+              onToggle={() =>
+                setExpandedApprovalId((current) =>
+                  current === embed.approvalId ? null : embed.approvalId,
+                )
+              }
+              label={
+                detailsOpen
+                  ? community_social_bot_trigger_hide_details()
+                  : community_social_bot_trigger_show_details()
+              }
+              compact
+            />
           </div>
         ) : null}
 
-        {summary.attachments.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
-            {summary.attachments.map((file, idx) => (
-              <div
-                key={`${file.filename}:${file.size}:${idx}`}
-                title={`${file.filename} (${file.contentType})`}
-                className="flex max-w-full items-center gap-1.5 rounded-lg bg-muted/40 px-2.5 py-1 text-xs"
-              >
-                <FileText aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 truncate font-medium text-foreground">{file.filename}</span>
-                <span className="shrink-0 tabular-nums text-muted-foreground">{formatAttachmentSize(file.size)}</span>
+        {showFullBody ? (
+          <>
+            <dl className="space-y-1 rounded-lg bg-muted/40 p-2 text-xs">
+              <div className="flex items-baseline gap-2">
+                <dt className="w-10 shrink-0 text-muted-foreground">{community_social_email_from()}</dt>
+                <dd className="min-w-0 flex-1 truncate font-mono text-foreground">{embed.accountEmail}</dd>
               </div>
-            ))}
-          </div>
-        ) : summary.attachmentCount > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
-            <div className="flex items-center gap-1.5 rounded-lg bg-muted/40 px-2.5 py-1 text-xs">
-              <FileText aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="font-medium tabular-nums text-foreground">
-                {summary.attachmentCount === 1
-                  ? community_social_email_attachment_one()
-                  : community_social_email_attachment_many({ count: summary.attachmentCount })}
-              </span>
-            </div>
-          </div>
+              <EnvelopeRecipientRow label={common_label_to()} addresses={summary.to} />
+              <EnvelopeRecipientRow label={community_social_email_cc()} addresses={summary.cc} />
+              <EnvelopeRecipientRow label={community_social_email_bcc()} addresses={summary.bcc} />
+            </dl>
+
+            <OverlayScrollArea
+              className="flex min-h-0 flex-col"
+              viewportProps={{ tabIndex: 0, "aria-label": "Email message preview" }}
+              viewportClassName={
+                "max-h-28 overscroll-y-contain rounded-sm pr-1 outline-none " +
+                "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              }
+            >
+              <p className="wrap-anywhere whitespace-pre-wrap text-xs leading-5 text-foreground/90">
+                {previewText}
+              </p>
+            </OverlayScrollArea>
+
+            {summary.bodyTruncated ? (
+              <div
+                role="note"
+                className={
+                  "flex items-center gap-1.5 rounded-lg border border-warning/35 " +
+                  "bg-warning/10 px-2.5 py-1.5 text-xs font-medium text-warning"
+                }
+              >
+                <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+                <span>
+                  {community_social_email_preview_truncated({
+                    count: summary.bodyCharLength.toLocaleString(),
+                  })}
+                </span>
+              </div>
+            ) : null}
+
+            {summary.attachments.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {summary.attachments.map((file, idx) => (
+                  <div
+                    key={`${file.filename}:${file.size}:${idx}`}
+                    title={`${file.filename} (${file.contentType})`}
+                    className="flex max-w-full items-center gap-1.5 rounded-lg bg-muted/40 px-2 py-1 text-xs"
+                  >
+                    <FileText aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 truncate font-medium text-foreground">{file.filename}</span>
+                    <span className="shrink-0 tabular-nums text-muted-foreground">
+                      {formatAttachmentSize(file.size)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : pending && attachmentSummaryLabel ? (
+              <div className="flex flex-wrap gap-1.5">
+                <div className="flex items-center gap-1.5 rounded-lg bg-muted/40 px-2 py-1 text-xs">
+                  <FileText aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="font-medium tabular-nums text-foreground">{attachmentSummaryLabel}</span>
+                </div>
+              </div>
+            ) : null}
+          </>
         ) : null}
 
         {status === "approved" ? (
@@ -216,7 +291,7 @@ export function EmailSendApprovalCard({
           <div className="flex justify-start gap-2" aria-busy={Boolean(submitting)}>
             <Button
               type="button"
-              size="lg"
+              size="default"
               disabled={Boolean(submitting)}
               data-testid={tid.emailSendApprove}
               onClick={() => { void runAction("approve") }}
@@ -227,7 +302,7 @@ export function EmailSendApprovalCard({
             </Button>
             <Button
               type="button"
-              size="lg"
+              size="default"
               variant="ghost"
               disabled={Boolean(submitting)}
               data-testid={tid.emailSendDecline}

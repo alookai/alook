@@ -12,6 +12,51 @@ export const MAX_INLINE_UNREAD_MESSAGES = 20;
 export const MAX_INLINE_UNREAD_BYTES = 32 * 1024;
 export const JIT_INBOX_PULL_TIMEOUT_MS = 8_000;
 
+function formattedUnreadMessageBytes(message: Message): number {
+  return Buffer.byteLength(JSON.stringify(formatAgentMessage(message)), "utf8");
+}
+
+export function selectInlinedUnreadBatch<T>(
+  entries: readonly T[],
+  messages: readonly Message[],
+  maxBytes: number,
+  trailingNotice?: Message,
+): {
+  batch: T[];
+  messages: Message[];
+  oversizedSingle: boolean;
+  trailingIncluded: boolean;
+} {
+  const batch: T[] = [];
+  const selected: Message[] = [];
+  let inlinedBytes = 0;
+  let oversizedSingle = false;
+  for (let i = 0; i < entries.length; i += 1) {
+    const msg = messages[i]!;
+    const lineBytes = formattedUnreadMessageBytes(msg) + (selected.length > 0 ? 1 : 0);
+    if (inlinedBytes + lineBytes > maxBytes) {
+      if (selected.length === 0) {
+        oversizedSingle = true;
+        batch.push(entries[i]!);
+        selected.push(msg);
+      }
+      break;
+    }
+    batch.push(entries[i]!);
+    selected.push(msg);
+    inlinedBytes += lineBytes;
+  }
+  let trailingIncluded = false;
+  if (trailingNotice && !oversizedSingle) {
+    const noticeBytes = formattedUnreadMessageBytes(trailingNotice) + (selected.length > 0 ? 1 : 0);
+    if (inlinedBytes + noticeBytes <= maxBytes || selected.length === 0) {
+      selected.push(trailingNotice);
+      trailingIncluded = true;
+    }
+  }
+  return { batch, messages: selected, oversizedSingle, trailingIncluded };
+}
+
 export type FormattedUnreadDelivery =
   | { kind: "empty" }
   | { kind: "fallback"; text: string; includeWakeFooter: true }
@@ -167,4 +212,24 @@ export function formatInlinedUnreadWakePrompt(
     ...(ackBeaconId ? { ackBeaconId } : {}),
     truncated,
   };
+}
+
+export function formatLocalUnreadPrompt(
+  messages: readonly Message[],
+  hasMore: boolean,
+  ackBeaconId: string | null,
+  options: { maxBytes?: number } = {},
+): string {
+  const fallbackText = ackBeaconId
+    ? `You have unread messages [ack:${ackBeaconId}]. Run \`inbox pull --ack ${ackBeaconId}\` to read them.`
+    : "You have unread messages. Run `inbox pull` to read them.";
+  const formatted = formatInlinedUnreadWakePrompt(
+    { messages: [...messages], hasMore, markedCount: 0 },
+    {
+      maxBytes: options.maxBytes ?? MAX_INLINE_UNREAD_BYTES,
+      fallbackText,
+      ...(ackBeaconId ? { issueAckBeacon: () => ackBeaconId } : {}),
+    },
+  );
+  return formatted.kind === "empty" ? "" : formatted.text;
 }

@@ -312,11 +312,15 @@ export function estimateFlatItemSize(
     return state === "loading" ? 64 : 174
   }
   if (item.kind === "trailing") return 56
-  if (item.kind === "divider") return item.dateLabel ? 34 : 24
+  if (item.kind === "divider") return item.dateLabel ? Math.round(34 * scale) : Math.round(24 * scale)
   if (item.kind === "private_event" || item.kind === "private_event_fold") {
     const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
     const padBottom = item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX
-    return Math.round(20 * scale) + padTop + padBottom
+    const narrowMobile = viewportWidth > 0 && Number.isFinite(viewportWidth) && viewportWidth < 640
+    const rowHeight = item.kind === "private_event" && item.event.memoryUpdate && narrowMobile
+      ? Math.round(24 * scale)
+      : Math.round(20 * scale)
+    return rowHeight + padTop + padBottom
   }
   if (item.kind === "bot_error_fold") {
     const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX

@@ -70,7 +70,7 @@ const BASE_COPY_JSX_ATTRS = new Set(["placeholder", "title", "aria-label", "alt"
 const EXTENDED_COPY_JSX_ATTRS = new Set([
   ...BASE_COPY_JSX_ATTRS,
   "confirmLabel", "cancelLabel", "loadingLabel", "loadingText", "tooltip",
-  "emptyTitle", "emptyDescription", "heading", "subline", "ctaLabel",
+  "emptyLabel", "emptyTitle", "emptyDescription", "heading", "subline", "ctaLabel",
   "primaryCtaLabel", "webCtaLabel",
 ])
 const UI_CONFIG_OBJ_PROPS = new Set([

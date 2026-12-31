@@ -8,8 +8,11 @@ import {
   computeWarmTailRowLimit, isFlatItemLayoutEquivalent, resolveItemCacheKey as defaultResolveItemCacheKey,
 } from "@/lib/community/messages/message-list-height-key"
 import {
-  COMMUNITY_VIRTUALIZER_REACT_OPTIONS, measureCommunityVirtualizerElementWithStatus,
-  observeCommunityVirtualizerRect, readCommunityVirtualizerElementSize,
+  COMMUNITY_VIRTUALIZER_REACT_OPTIONS, invalidateVirtualizerMeasurements,
+  measureCommunityVirtualizerElementWithStatus, observeCommunityVirtualizerRect,
+  premeasureConnectedVirtualNodes, prepositionCommitVirtualRow, pruneDisconnectedItemKeys,
+  readCommunityVirtualizerElementSize, readVirtualizerHoldOffset, reconcileUnmountedBucketSizes,
+  syncVirtualizerHoldPositions,
 } from "./virtualizer-react-options"
 import { useAnimationFrameStage } from "@/hooks/use-deferred-mount"
 import type { ScrollBridgeControl } from "./use-conversation-scroll"
@@ -186,6 +189,7 @@ export function useMessageListVirtualizer({
   const heightCacheRef = useRef<MessageListHeightCacheAdapter>(heightCache)
   const lastTotalSizeRef = useRef<number>(-1)
   const prevWidthBucketRef = useRef<number | undefined>(undefined)
+  const coldBucketRefreshRef = useRef(false)
   const prevNarrowViewportRef = useRef<boolean | null>(null)
   const hasObservedInitialRectRef = useRef(false)
   const prevRemeasureRevisionRef = useRef(0)
@@ -198,6 +202,7 @@ export function useMessageListVirtualizer({
   const renderGenerationRef = useRef(0)
   const pendingMountNodesRef = useRef<HTMLElement[]>([])
   const pendingEstimatedKeysRef = useRef<Set<string | number>>(new Set())
+  const expandedMemoryKeysRef = useRef<Set<string>>(new Set())
   const resolvingEstimatedKeyRef = useRef<string | number | null>(null)
   const measuredScopeKeyRef = useRef<string | null>(null)
   const hadPreviousScopeRef = useRef(false)
@@ -301,6 +306,7 @@ export function useMessageListVirtualizer({
           const node = nodes[i]!
           if (node.isConnected) instance.measureElement(node)
         }
+        syncVirtualizerHoldPositions(instance, nodes)
         flushPendingMeasured()
       } finally {
         premeasuredBatchRef.current = null
@@ -368,6 +374,10 @@ export function useMessageListVirtualizer({
                 return !scrollEl || (scrollEl.clientWidth > 0 && scrollEl.clientHeight > 0)
               })()
         const skipHeightCache = Boolean(element.querySelector('[data-memory-update-expanded="true"]'))
+        if (item) {
+          if (skipHeightCache) expandedMemoryKeysRef.current.add(item.key)
+          else expandedMemoryKeysRef.current.delete(item.key)
+        }
         if (scrollVisible && item && size > 0 && !skipHeightCache) {
           const cacheKey = resolveItemCacheKey(heightCacheRef.current, item)
           if (cacheKey !== null) {
@@ -409,10 +419,12 @@ export function useMessageListVirtualizer({
         let willRemeasure = false
         if (isInitialObservation) {
           const allItemsMounted = instance.getVirtualItems().length >= itemsRef.current.length
+          const defaultBucket = heightCacheRef.current.normalizeViewportWidthBucket(undefined)
           if (prevBucket === nextBucket || allItemsMounted) {
             prevWidthBucketRef.current = nextBucket
           } else {
-            if (prevBucket !== undefined) prevWidthBucketRef.current = prevBucket
+            coldBucketRefreshRef.current = prevBucket === undefined
+            prevWidthBucketRef.current = prevBucket ?? (nextBucket === defaultBucket ? undefined : defaultBucket)
             willRemeasure = true
           }
         } else if (prevBucket !== nextBucket || breakpointChanged) {
@@ -514,9 +526,13 @@ export function useMessageListVirtualizer({
           syncInitialOffset(currentTop)
         }
       }
+      let wasScrolling = false
       const unsub = observeElementOffset(instance, (offset, isScrolling) => {
         if (isScrolling) scrollBridgeControlRef.current?.onBeforeVirtualizerScroll?.()
+        const settled = !isScrolling && wasScrolling
+        wasScrolling = isScrolling
         cb(offset, false)
+        if (settled && readVirtualizerHoldOffset(instance) !== 0) cb(offset, false)
       })
       return () => {
         if (syncOffsetCbRef.current === cb) syncOffsetCbRef.current = null
@@ -665,16 +681,14 @@ export function useMessageListVirtualizer({
         // Pre-position newly mounted rows during React ref attachment (before
         // virtualizer._willUpdate() runs) so warm measureElement writes match
         // the existing inline top and avoid dirtying styles before syncLayout.
-        const idx = Number(node.getAttribute(virtualizer.options.indexAttribute))
-        const measurement = Number.isInteger(idx) ? virtualizer.measurementsCache[idx] : undefined
-        if (measurement && measurement.key === virtualizer.options.getItemKey(idx)) {
-          const nextTop = `${measurement.start - virtualizer.options.scrollMargin}px`
-          if (node.style.top !== nextTop) node.style.top = nextTop
-        }
+        prepositionCommitVirtualRow(virtualizer, node)
         pendingMountNodesRef.current.push(node)
         return
       }
       virtualizer.measureElement(node)
+      if (node === null && expandedMemoryKeysRef.current.size > 0) {
+        pruneDisconnectedItemKeys(virtualizer, expandedMemoryKeysRef.current)
+      }
     },
     [virtualizer],
   )
@@ -803,46 +817,29 @@ export function useMessageListVirtualizer({
         wasHiddenRef.current = true
         return
       }
-
-      // Pure read phase before measureElement() writes
-      // eliminates interleaved Read-Write forced synchronous layouts on width resize.
-      const premeasuredSizes = new Map<HTMLElement, number>()
-      const nodesToMeasure: HTMLElement[] = []
-      for (const node of connectedNodes) {
-        const idx = virtualizer.indexFromElement(node)
-        const hiddenLeading = isHiddenLeadingItem(Number.isInteger(idx) ? items[idx] : undefined)
-        const liveSize = hiddenLeading ? 0 : readCommunityVirtualizerElementSize(node, undefined, virtualizer)
-        if (hiddenLeading || liveSize > 0) {
-          premeasuredSizes.set(node, liveSize)
-          nodesToMeasure.push(node)
-        }
-      }
-
-      let firstBucketRestore: { index: number; size: number } | null = null
-      if (widthBucketChanged) {
-        const measurements = virtualizer.measurementsCache
-        const getCached = heightCacheRef.current.getCachedItemSize
-        for (let i = 0; i < measurements.length; i += 1) {
-          const measurement = measurements[i]!
-          const cacheKey = items[i] ? resolveItemCacheKey(heightCacheRef.current, items[i]!) : null
-          const cached = cacheKey !== null ? getCached?.(scopeKeyRef.current, cacheKey, liveWidthBucket) : undefined
-          if (cached !== undefined && cached > 0) {
-            if ((virtualizer.itemSizeCache.get(measurement.key) ?? measurement.size) !== cached) {
-              if (firstBucketRestore === null) firstBucketRestore = { index: i, size: cached }
-              else virtualizer.itemSizeCache.set(measurement.key, cached)
-            }
-          } else if (measurement.size > 0 && !virtualizer.itemSizeCache.has(measurement.key)) {
-            virtualizer.itemSizeCache.set(measurement.key, measurement.size)
-          }
-        }
-      }
-
-      applyPremeasuredBatch(
-        virtualizer,
-        nodesToMeasure,
-        { sizes: premeasuredSizes, scrollWidth: viewport.width, scrollVisible: true },
-        { remeasuring: true, beforeMeasure: firstBucketRestore ? () => virtualizer.resizeItem(firstBucketRestore.index, firstBucketRestore.size) : undefined },
+      const { sizes: premeasuredSizes, nodes: nodesToMeasure } = premeasureConnectedVirtualNodes(
+        virtualizer, connectedNodes, (idx) => isHiddenLeadingItem(items[idx]),
       )
+      const getCached = heightCacheRef.current.getCachedItemSize
+      const isColdBucketRefresh = coldBucketRefreshRef.current
+      coldBucketRefreshRef.current = false
+      const invalidateUnmountedBucket = widthBucketChanged && reconcileUnmountedBucketSizes(
+        virtualizer, nodesToMeasure, (i) => {
+          const cacheKey = items[i] ? resolveItemCacheKey(heightCacheRef.current, items[i]!) : null
+          return cacheKey !== null ? getCached?.(scopeKeyRef.current, cacheKey, liveWidthBucket) : undefined
+        }, !isColdBucketRefresh,
+      )
+      applyPremeasuredBatch(
+        virtualizer, nodesToMeasure,
+        { sizes: premeasuredSizes, scrollWidth: viewport.width, scrollVisible: true },
+        {
+          remeasuring: true,
+          beforeMeasure: invalidateUnmountedBucket
+            ? () => invalidateVirtualizerMeasurements(virtualizer, (idx) => itemsRef.current[idx]?.key ?? idx)
+            : undefined,
+        },
+      )
+      if (invalidateUnmountedBucket && nodesToMeasure.length === 0) virtualizer.options.onChange?.(virtualizer, false)
       flushTotalSizeNotification(virtualizer, scrollBridgeControlRef.current?.getMode() !== "following")
       return
     }
@@ -886,12 +883,17 @@ export function useMessageListVirtualizer({
       const prevItem = prevItemsByKey.get(item.key)
       if (prevItem && !isFlatItemLayoutEquivalent(prevItem, item)) {
         virtualizer.itemSizeCache.delete(item.key)
-        virtualizer.resizeItem(i, virtualizer.options.estimateSize(i))
         unmountedChanged = true
       }
     }
+    if (unmountedChanged) {
+      invalidateVirtualizerMeasurements(virtualizer, (idx) => itemsRef.current[idx]?.key ?? idx)
+    }
     if (candidateNodes.length === 0) {
-      if (unmountedChanged) flushTotalSizeNotification(virtualizer)
+      if (unmountedChanged) {
+        virtualizer.options.onChange?.(virtualizer, false)
+        flushTotalSizeNotification(virtualizer)
+      }
       return
     }
 
@@ -942,12 +944,17 @@ export function useMessageListVirtualizer({
         if (index < 0 || index >= currentItems.length) return null
         const item = getMeasurements()[index]
         if (!item) return null
-        return { start: item.start, end: item.end, size: item.size }
+        const hold = readVirtualizerHoldOffset(virtualizer)
+        return { start: item.start - hold, end: item.end - hold, size: item.size }
       },
-      findLastIndexAbove: (contentOffset) =>
-        findLastVirtualIndexAbove(getMeasurements(), itemsRef.current.length, contentOffset),
-      findFirstMessageAtOrBelow: (contentOffset) =>
-        findFirstVirtualMessageAtOrBelow(itemsRef.current, getMeasurements(), contentOffset),
+      findLastIndexAbove: (contentOffset) => {
+        const rawOffset = contentOffset + readVirtualizerHoldOffset(virtualizer)
+        return findLastVirtualIndexAbove(getMeasurements(), itemsRef.current.length, rawOffset)
+      },
+      findFirstMessageAtOrBelow: (contentOffset) => {
+        const rawOffset = contentOffset + readVirtualizerHoldOffset(virtualizer)
+        return findFirstVirtualMessageAtOrBelow(itemsRef.current, getMeasurements(), rawOffset)
+      },
       estimatePrefixHeight: (nextItems, count) => {
         const limit = Math.min(nextItems.length, count)
         const currentScopeKey = scopeKeyRef.current

@@ -1,15 +1,7 @@
 import appearanceStylesCss from "./appearance-settings.module.css?raw"
-import { tools_common_auto } from "#paraglide/messages/tools_common_auto"
-import { renderToString } from "react-dom/server"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { act, fireEvent, render, screen, within } from "@/test/react-dom-harness"
+import { fireEvent, render, screen, within } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
-import {
-  LOCALE_COOKIE_NAME,
-  LOCALE_ENDONYMS,
-  LOCALE_STORAGE_KEY,
-  type ApplyLocalePreferenceOptions,
-} from "@/lib/i18n/locale"
 import {
   PERSONAL_APPEARANCE_STORAGE_KEY,
   THEME_SWITCHING_ATTR,
@@ -25,8 +17,6 @@ const state = vi.hoisted(() => ({
   theme: "system" as string | undefined,
   resolvedTheme: undefined as string | undefined,
   setTheme: vi.fn(),
-  localeTrackEvent: vi.fn(),
-  applyLocaleCalls: [] as string[],
 }))
 
 vi.mock("next-themes", () => ({
@@ -36,24 +26,6 @@ vi.mock("next-themes", () => ({
     setTheme: state.setTheme,
   }),
 }))
-
-vi.mock("@/lib/i18n/locale", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/i18n/locale")>()
-  return {
-    ...actual,
-    applyLocalePreference: (
-      nextPreference: string,
-      options?: ApplyLocalePreferenceOptions,
-    ) => {
-      state.applyLocaleCalls.push(nextPreference)
-      return actual.applyLocalePreference(nextPreference, {
-        ...options,
-        reload: false,
-        trackEvent: state.localeTrackEvent,
-      })
-    },
-  }
-})
 
 function resetRootThemeState() {
   document.documentElement.classList.remove("light", "dark")
@@ -66,19 +38,11 @@ function resetRootThemeState() {
   resetThemeRippleStateForTest()
 }
 
-function resetLocaleState() {
-  window.localStorage.removeItem(LOCALE_STORAGE_KEY)
-  document.cookie = `${LOCALE_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`
-}
-
 beforeEach(() => {
   state.theme = "system"
   state.resolvedTheme = undefined
   state.setTheme.mockReset()
-  state.localeTrackEvent.mockReset()
-  state.applyLocaleCalls.length = 0
   resetRootThemeState()
-  resetLocaleState()
   window.localStorage.removeItem(TEXT_SCALE_STORAGE_KEY)
   window.localStorage.removeItem(PERSONAL_APPEARANCE_STORAGE_KEY)
   resetPersonalAppearanceCacheForTest()
@@ -87,7 +51,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks()
   resetRootThemeState()
-  resetLocaleState()
   window.localStorage.removeItem(TEXT_SCALE_STORAGE_KEY)
   window.localStorage.removeItem(PERSONAL_APPEARANCE_STORAGE_KEY)
   resetPersonalAppearanceCacheForTest()
@@ -474,13 +437,13 @@ it("keeps Appearance settings rows synchronized under one @container breakpoint 
   expect(card!).toHaveClass("@container")
 
   const rows = Array.from(card!.children) as HTMLElement[]
-  expect(rows).toHaveLength(3)
+  expect(rows).toHaveLength(2)
   for (const row of rows) {
     expect(row).toHaveClass("flex-col", "@md:flex-row")
     expect(row).not.toHaveClass("flex-wrap")
     expect(row.className).not.toMatch(/\bborder-[tb]\b|\bdivide-y\b/)
   }
-  expect(within(rows[2]!).getByTestId(tid.appearanceLanguageSelect)).toBeInTheDocument()
+  expect(screen.queryByTestId(tid.settingsLanguageSelect)).not.toBeInTheDocument()
 
   for (const listName of ["Text size", "Style"]) {
     const tablist = screen.getByRole("tablist", { name: listName })
@@ -554,89 +517,4 @@ it("isolates Theme mode re-renders from Text size and Style Tabs to avoid TabsIn
     computedSpy.mockRestore()
     view.unmount()
   }
-})
-
-it("renders the Language selector with endonyms and persists selection via applyLocalePreference", async () => {
-  const selectOption = async (trigger: HTMLElement, optionName: string) => {
-    fireEvent.click(trigger)
-    await act(async () => {})
-    const option = screen.getByRole("option", { name: optionName })
-    fireEvent.pointerDown(option)
-    fireEvent.pointerUp(option)
-    fireEvent.click(option)
-    await act(async () => {})
-  }
-
-  const view = render(<AppearanceSettings />)
-  const trigger = screen.getByTestId(tid.appearanceLanguageSelect)
-  expect(trigger).toHaveAccessibleName("Language")
-  expect(trigger).toHaveTextContent("Auto")
-
-  fireEvent.click(trigger)
-  await act(async () => {})
-  const options = screen.getAllByRole("option")
-  expect(options.map((opt) => opt.textContent?.trim())).toEqual([
-    "Auto",
-    LOCALE_ENDONYMS.en,
-    LOCALE_ENDONYMS["zh-CN"],
-  ])
-
-  // Re-selecting the active Auto option is a no-op.
-  const autoOpt = screen.getByRole("option", { name: "Auto" })
-  fireEvent.pointerDown(autoOpt)
-  fireEvent.pointerUp(autoOpt)
-  fireEvent.click(autoOpt)
-  await act(async () => {})
-  expect(state.applyLocaleCalls).toEqual([])
-
-  // Selecting Simplified Chinese persists cookie + localStorage and emits telemetry.
-  await selectOption(trigger, LOCALE_ENDONYMS["zh-CN"])
-  expect(state.applyLocaleCalls).toEqual(["zh-CN"])
-  expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("zh-CN")
-  expect(document.cookie).toContain(`${LOCALE_COOKIE_NAME}=zh-CN`)
-  expect(trigger).toHaveTextContent(LOCALE_ENDONYMS["zh-CN"])
-  expect(state.localeTrackEvent).toHaveBeenCalledWith(expect.objectContaining({
-    name: "i18n.locale_switch",
-    surface: "appearance_settings",
-    target: "zh-cn",
-    outcome: "ok",
-  }))
-
-  // Selecting Auto clears both localStorage and the explicit cookie override.
-  state.applyLocaleCalls.length = 0
-  await selectOption(trigger, tools_common_auto())
-  expect(state.applyLocaleCalls).toEqual(["auto"])
-  expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBeNull()
-  expect(document.cookie).not.toContain(`${LOCALE_COOKIE_NAME}=zh-CN`)
-  expect(trigger).toHaveTextContent(tools_common_auto())
-
-  view.unmount()
-})
-
-it("hydrates stored language preference safely and syncs cross-tab storage updates", () => {
-  // Server render always uses the deterministic "Auto" snapshot.
-  const ssrHtml = renderToString(<AppearanceSettings />)
-  expect(ssrHtml).toContain("Language")
-  expect(ssrHtml).toContain("Auto")
-
-  window.localStorage.setItem(LOCALE_STORAGE_KEY, "en")
-  const view = render(<AppearanceSettings />)
-  const trigger = screen.getByTestId(tid.appearanceLanguageSelect)
-  expect(trigger).toHaveTextContent(LOCALE_ENDONYMS.en)
-
-  // Unrelated storage keys do not alter the selector.
-  fireEvent(window, new StorageEvent("storage", { key: "other-key", newValue: "zh-CN" }))
-  expect(trigger).toHaveTextContent(LOCALE_ENDONYMS.en)
-
-  // Matching key update reflects immediately.
-  window.localStorage.setItem(LOCALE_STORAGE_KEY, "zh-CN")
-  fireEvent(window, new StorageEvent("storage", { key: LOCALE_STORAGE_KEY, newValue: "zh-CN" }))
-  expect(trigger).toHaveTextContent(LOCALE_ENDONYMS["zh-CN"])
-
-  // Storage clear (key === null) resets back to Auto.
-  window.localStorage.removeItem(LOCALE_STORAGE_KEY)
-  fireEvent(window, new StorageEvent("storage", { key: null, newValue: null }))
-  expect(trigger).toHaveTextContent("Auto")
-
-  view.unmount()
 })

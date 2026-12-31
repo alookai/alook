@@ -173,7 +173,7 @@ export class WakeCoordinator {
     const state = this.agents.get(agentId);
     if (!state || !this.clearInFlight(state, launchId)) return;
     if (retryable) this.markDirty(state, true);
-    if (!state.active) this.flushIfReady(state);
+    if (!retryable || !state.active) this.flushIfReady(state);
   }
 
   recordDeliveryAck(agentId: string, launchId: string, status: "ok" | "error"): void {

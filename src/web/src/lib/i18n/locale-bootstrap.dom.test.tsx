@@ -15,6 +15,7 @@ import {
   buildClientShellDictBootstrapScript,
   buildLocaleBootstrapScript,
   getDocumentSsrLocale,
+  normalizeLocaleTag,
   readStoredLocalePreference,
   type LocaleBootRecord,
 } from "./locale"
@@ -327,5 +328,54 @@ describe("i18n pre-hydration bootstrap and cookie-blocked hydration guard", () =
 
     view.unmount()
     injected?.remove()
+  })
+
+  it("matches Safari BCP-47 tags consistently in inline bootstrap and normalizeLocaleTag", () => {
+    Object.defineProperty(document, "cookie", {
+      configurable: true,
+      get: () => "",
+      set: () => {},
+    })
+    const origLocation = window.location
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { pathname: "/c", protocol: "https:", reload: vi.fn() },
+    })
+
+    const allActive = ["en", "zh-CN", "zh-TW", "ja", "ko"] as const
+    const cases: ReadonlyArray<readonly [string, "zh-TW" | "zh-CN" | "ja" | "ko" | "en"]> = [
+      ["zh-Hant-TW", "zh-TW"],
+      ["zh-Hant-HK", "zh-TW"],
+      ["zh-CHT", "zh-TW"],
+      ["zh-Hans-CN", "zh-CN"],
+      ["zh-Hans-SG", "zh-CN"],
+      ["ja-JP", "ja"],
+      ["ko-KR", "ko"],
+      ["en-US", "en"],
+    ]
+
+    try {
+      const script = buildLocaleBootstrapScript("en", allActive)
+      for (const [tag, expected] of cases) {
+        expect(normalizeLocaleTag(tag), `normalizeLocaleTag(${tag})`).toBe(expected)
+        Object.defineProperty(window.navigator, "languages", {
+          configurable: true,
+          value: [tag],
+        })
+        new Function(script)()
+        expect((window as BootWindow).__ALOOK_LOCALE__, `bootstrap ${tag}`).toBe(expected)
+        expect((window as BootWindow).__ALOOK_LOCALE_BOOT__?.desired, `desired ${tag}`).toBe(
+          expected,
+        )
+        expect((window as BootWindow).__ALOOK_LOCALE_BOOT__?.source, `source ${tag}`).toBe(
+          "navigator",
+        )
+      }
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: origLocation,
+      })
+    }
   })
 })

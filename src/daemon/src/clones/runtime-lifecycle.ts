@@ -17,8 +17,12 @@ import {
   type ActiveCloneEntry,
   type CloneEventHost,
 } from "./runtime-events.js";
-import { tryActiveAccountId } from "../accounts/account-env.js";
-import { isCloneAccountMismatch } from "./jsonl-log.js";
+import {
+  isSessionAccountMismatch,
+  tryActiveAccountId,
+  tryActiveSessionScope,
+  type ActiveSessionScopeForFn,
+} from "../accounts/account-env.js";
 import { LocalClonesError, type LocalCloneRecord, type LocalClonesStore } from "./store.js";
 import {
   cleanupCloneWorkspace,
@@ -54,6 +58,7 @@ export interface MainAgentCloneContext {
   workingDirectory: string;
   backendId?: string;
   hasCustomEndpoint?: boolean;
+  envVars?: Readonly<Record<string, string>>;
   model?: string | null;
   hostConfig?: HostLaunchContext["config"];
 }
@@ -111,6 +116,7 @@ export interface CloneLifecycleHost {
   resolveMainAgent: (agentId: string) => MainAgentCloneContext | null;
   openSession: (input: OpenCloneSessionInput) => Promise<CloneManagedSession>;
   activeAccountIdFor?: (backendId: BuiltinBackendId, options?: { hasCustomEndpoint?: boolean }) => string | null;
+  activeSessionScopeFor?: ActiveSessionScopeForFn;
   onCloneActivityChange?: (clone: CloneActivityChangeEvent, working: boolean) => void;
   onClonesChanged?: (agentId: string) => void;
   onError?: (agentId: string, cloneHandle: string, error: unknown) => void;
@@ -399,12 +405,13 @@ export async function wakeOrCreateSidechatCloneInHost(
 export function resolveCloneEffectiveBackend(
   clone: LocalCloneRecord,
   main: MainAgentCloneContext,
-): { backendId: string | undefined; hasCustomEndpoint: boolean } {
-  const backendId = clone.override?.backendId ?? main.backendId;
-  const hasCustomEndpoint = Boolean(
-    main.hasCustomEndpoint && (!clone.override || clone.override.backendId === main.backendId),
-  );
-  return { backendId, hasCustomEndpoint };
+): { backendId: string | undefined; hasCustomEndpoint: boolean; userEnv?: Readonly<Record<string, string>> } {
+  const sameAsMain = !clone.override || clone.override.backendId === main.backendId;
+  return {
+    backendId: clone.override?.backendId ?? main.backendId,
+    hasCustomEndpoint: Boolean(main.hasCustomEndpoint && sameAsMain),
+    ...(sameAsMain && main.envVars ? { userEnv: main.envVars } : {}),
+  };
 }
 
 export async function launchCloneSession(
@@ -464,8 +471,11 @@ export async function launchCloneSession(
       },
     });
 
-    const { backendId: effectiveBackendId, hasCustomEndpoint: effectiveHasCustomEndpoint } =
-      resolveCloneEffectiveBackend(record, main);
+    const {
+      backendId: effectiveBackendId,
+      hasCustomEndpoint: effectiveHasCustomEndpoint,
+      userEnv: effectiveUserEnv,
+    } = resolveCloneEffectiveBackend(record, main);
     const preLaunchAccountId = effectiveBackendId
       ? tryActiveAccountId(
           host.activeAccountIdFor,
@@ -473,14 +483,33 @@ export async function launchCloneSession(
           effectiveHasCustomEndpoint,
         )
       : undefined;
+    const preLaunchScopeRes = effectiveBackendId
+      ? tryActiveSessionScope(host.activeSessionScopeFor, effectiveBackendId as BuiltinBackendId, {
+          hasCustomEndpoint: effectiveHasCustomEndpoint,
+          ...(effectiveUserEnv ? { userEnv: effectiveUserEnv } : {}),
+        })
+      : { ok: false as const };
     let resumeSessionId = !isCreate ? record.externalSessionId : undefined;
+    const accountMismatch = Boolean(
+      resumeSessionId
+      && preLaunchAccountId !== undefined
+      && isSessionAccountMismatch(
+        record,
+        resumeSessionId,
+        preLaunchAccountId,
+        preLaunchScopeRes.ok ? preLaunchScopeRes.scope : record.sessionScope,
+      ),
+    );
+    const scopeOnlyMismatch = Boolean(
+      resumeSessionId
+      && preLaunchAccountId === undefined
+      && preLaunchScopeRes.ok
+      && record.sessionScope !== preLaunchScopeRes.scope,
+    );
     if (
       resumeSessionId
       && effectiveBackendId
-      && (
-        record.backendId !== effectiveBackendId
-        || (preLaunchAccountId !== undefined && isCloneAccountMismatch(record.accountId, preLaunchAccountId))
-      )
+      && (record.backendId !== effectiveBackendId || accountMismatch || scopeOnlyMismatch)
     ) {
       host.store.setCloneExternalSessionId(agentId, record.handle, null);
       record = host.store.getClone(agentId, record.handle)!;
@@ -586,8 +615,27 @@ export async function launchCloneSession(
       : effectiveBackendId
         ? (preLaunchAccountId ?? null)
         : (postOpenAccountId ?? null);
+    const entrySessionScope = session.sessionScope !== undefined
+      ? session.sessionScope
+      : preLaunchScopeRes.ok
+        ? preLaunchScopeRes.scope
+        : undefined;
+    const postOpenScopeRes = resolvedBackendId
+      ? tryActiveSessionScope(host.activeSessionScopeFor, resolvedBackendId, {
+          hasCustomEndpoint: entryHasCustomEndpoint,
+          ...(effectiveUserEnv ? { userEnv: effectiveUserEnv } : {}),
+        })
+      : { ok: false as const };
     const switchedDuringOpen = Boolean(
-      resolvedBackendId && postOpenAccountId !== undefined && postOpenAccountId !== entryAccountId,
+      resolvedBackendId
+      && (
+        (postOpenAccountId !== undefined && postOpenAccountId !== entryAccountId)
+        || (
+          postOpenScopeRes.ok
+          && (session.sessionScope !== undefined || preLaunchScopeRes.ok)
+          && postOpenScopeRes.scope !== entrySessionScope
+        )
+      ),
     );
     const entry: ActiveCloneEntry = {
       agentId,
@@ -597,6 +645,8 @@ export async function launchCloneSession(
       session,
       backendId: resolvedBackendId,
       accountId: entryAccountId,
+      ...(entrySessionScope !== undefined ? { sessionScope: entrySessionScope } : {}),
+      ...(effectiveUserEnv ? { userEnv: effectiveUserEnv } : {}),
       ...(entryHasCustomEndpoint ? { hasCustomEndpoint: true } : {}),
       ...(switchedDuringOpen ? { pendingAccountRollover: true } : {}),
       configuredModel: session.configuredModel ?? null,

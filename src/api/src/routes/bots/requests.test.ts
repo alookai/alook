@@ -562,4 +562,244 @@ describe("community bots creation-requests and trigger-requests routes", () => {
     expect(fallbackCardRes.status).toBe(201)
     await expect(fallbackCardRes.json()).resolves.toMatchObject({ cardMessageId: "msg_card_fb", approvalRef: null })
   })
+
+  it(
+    "rotates generated webhook credentials once on updateCredentials (github/gitlab) and omits secrets on replay",
+    async () => {
+    for (const provider of ["github", "gitlab"] as const) {
+      const targetId = `wh-${provider}-1`
+      const reqId = `tr-${provider}-rot`
+      const existing = makeStoredWebhook({ id: targetId, provider, name: `${provider} CI` })
+      const spec = {
+        action: "update" as const,
+        provider,
+        category: "webhook" as const,
+        transport: "cloud_webhook" as const,
+        targetTriggerId: targetId,
+        targetName: `${provider} CI`,
+        update: { updateCredentials: true, ...(provider === "gitlab" ? { name: "GitLab CI v2" } : {}) },
+      }
+      q.communityBotTriggerRequest.claimBotTriggerRequestForApproval.mockResolvedValueOnce({
+        kind: "claimed",
+        decisionNonce: `nonce-${provider}`,
+        row: { id: reqId, requesterId: "bot-1", channelId: "dm-1", messageId: `msg-${reqId}`, spec },
+      })
+      q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", machineId: "mach-1" })
+      q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(existing)
+      q.communityBotWebhook.updateBotWebhook.mockImplementationOnce(
+        async (_db, _o, _b, _id, patch) => ({
+          ...existing,
+          ...(patch.name ? { name: patch.name } : {}),
+          tokenHash: patch.tokenHash ?? existing.tokenHash,
+          signingSecretEnc: patch.signingSecretEnc ?? existing.signingSecretEnc,
+        }),
+      )
+      q.communityBotWebhook.getLatestDeliveryForWebhook.mockResolvedValueOnce(null)
+      q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce(ONLINE_MACHINE)
+      q.communityBotTriggerRequest.finalizeBotTriggerRequestApproval.mockResolvedValueOnce({
+        changed: true,
+        row: { id: reqId, requesterId: "bot-1", channelId: "dm-1", messageId: `msg-${reqId}`, spec },
+      })
+      const projected = {
+        requestId: reqId,
+        status: "approved",
+        requesterId: "bot-1",
+        ownerUserId: "owner-1",
+        createdAt: "2026-12-31T10:00:00.000Z",
+        resolvedAt: "2026-12-31T10:01:00.000Z",
+        action: "update",
+        provider,
+        category: "webhook",
+        transport: "cloud_webhook",
+        targetTriggerId: targetId,
+        targetName: `${provider} CI`,
+        reason: "Rotate webhook secret",
+        result: {
+          triggerId: targetId,
+          name: provider === "gitlab" ? "GitLab CI v2" : `${provider} CI`,
+          provider,
+          category: "webhook",
+          transport: "cloud_webhook",
+        },
+      }
+      q.communityBotTriggerRequest.projectBotTriggerRequest.mockReturnValueOnce(projected)
+
+      const res = await req.human("PATCH", `/api/community/bots/trigger-requests/${reqId}`, {
+        body: { decision: "approve" },
+      })
+      expect(res.status).toBe(200)
+      expect(res.headers.get("Cache-Control")).toContain("no-store")
+      const json = (await res.json()) as {
+        webhookUrl?: string
+        signingSecret?: string | null
+        webhook?: { name: string }
+      }
+      expect(json.webhookUrl).toMatch(/\/api\/webhooks\/bot\/bwh_/)
+      expect(json.signingSecret).toMatch(/^whsec_/)
+      if (provider === "gitlab") expect(json.webhook?.name).toBe("GitLab CI v2")
+
+      const storedResult = q.communityBotTriggerRequest.finalizeBotTriggerRequestApproval.mock.calls.at(-1)?.[4]
+      expect(JSON.stringify(storedResult)).not.toContain(json.signingSecret!)
+
+      // Replay after decision returns 200 with no rotated secret or URL
+      q.communityBotTriggerRequest.claimBotTriggerRequestForApproval.mockResolvedValueOnce({
+        kind: "already_decided",
+        row: { id: reqId, requesterId: "bot-1", channelId: "dm-1", messageId: `msg-${reqId}`, spec },
+      })
+      q.communityBotTriggerRequest.projectBotTriggerRequest.mockReturnValueOnce(projected)
+      const replay = await req.human("PATCH", `/api/community/bots/trigger-requests/${reqId}`, {
+        body: { decision: "approve" },
+      })
+      expect(replay.status).toBe(200)
+      const replayJson = (await replay.json()) as Record<string, unknown>
+      expect(replayJson.signingSecret).toBeUndefined()
+      expect(replayJson.webhookUrl).toBeUndefined()
+    }
+  })
+
+  it("approves wechat updateCredentials-only requests and rejects blank external/optional/IM updates", async () => {
+    const wechatWebhook = makeStoredWebhook({
+      id: "wh-wx-1",
+      name: "WeChat Personal",
+      provider: "wechat",
+      category: "im",
+      transport: "daemon_poll",
+      signingSecretEnc: null,
+      outboundCredsEnc: null,
+      config: { ...DEFAULT_BOT_IM_CONFIG, daemonStatus: "session_expired" },
+    })
+    const wxSpec = {
+      action: "update" as const,
+      provider: "wechat" as const,
+      category: "im" as const,
+      transport: "daemon_poll" as const,
+      targetTriggerId: "wh-wx-1",
+      targetName: "WeChat Personal",
+      update: { updateCredentials: true },
+    }
+    q.communityBotTriggerRequest.claimBotTriggerRequestForApproval.mockResolvedValueOnce({
+      kind: "claimed",
+      decisionNonce: "nonce-wx-1",
+      row: { id: "tr-wx-1", requesterId: "bot-1", channelId: "dm-1", messageId: "msg-wx-1", spec: wxSpec },
+    })
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", machineId: "mach-1" })
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(wechatWebhook)
+    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce(ONLINE_MACHINE)
+    q.communityBotTriggerRequest.finalizeBotTriggerRequestApproval.mockResolvedValueOnce({
+      changed: true,
+      row: { id: "tr-wx-1", requesterId: "bot-1", channelId: "dm-1", messageId: "msg-wx-1", spec: wxSpec },
+    })
+    q.communityBotTriggerRequest.projectBotTriggerRequest.mockReturnValueOnce({ id: "tr-wx-1", status: "approved" })
+
+    const wxApproved = await req.human("PATCH", "/api/community/bots/trigger-requests/tr-wx-1", {
+      body: { decision: "approve" },
+    })
+    expect(wxApproved.status).toBe(200)
+    await expect(wxApproved.json()).resolves.toMatchObject({
+      webhook: { id: "wh-wx-1", provider: "wechat", machineOnline: true },
+    })
+
+    // Missing WeChat trigger returns 404 and releases claim
+    q.communityBotTriggerRequest.claimBotTriggerRequestForApproval.mockResolvedValueOnce({
+      kind: "claimed",
+      decisionNonce: "nonce-wx-miss",
+      row: { id: "tr-wx-miss", requesterId: "bot-1", channelId: "dm-1", messageId: "msg-wx-miss", spec: wxSpec },
+    })
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", machineId: "mach-1" })
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(null)
+    const wxMissing = await req.human("PATCH", "/api/community/bots/trigger-requests/tr-wx-miss", {
+      body: { decision: "approve" },
+    })
+    expect(wxMissing.status).toBe(404)
+    expect(q.communityBotTriggerRequest.releaseBotTriggerRequestClaim).toHaveBeenCalledWith(
+      expect.anything(),
+      "owner-1",
+      "tr-wx-miss",
+      "nonce-wx-miss",
+    )
+
+    // Blank credentials on updateCredentials-only for external/optional/slack fail closed with 400
+    for (const [provider, category] of [
+      ["stripe", "webhook"],
+      ["generic", "webhook"],
+      ["slack", "im"],
+    ] as const) {
+      const id = `tr-blank-${provider}`
+      q.communityBotTriggerRequest.claimBotTriggerRequestForApproval.mockResolvedValueOnce({
+        kind: "claimed",
+        decisionNonce: `nonce-${id}`,
+        row: {
+          id,
+          requesterId: "bot-1",
+          channelId: "dm-1",
+          messageId: `msg-${id}`,
+          spec: {
+            action: "update",
+            provider,
+            category,
+            transport: "cloud_webhook",
+            targetTriggerId: `wh-${provider}`,
+            targetName: provider,
+            update: { updateCredentials: true },
+          },
+        },
+      })
+      q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", machineId: "mach-1" })
+      const blankRes = await req.human("PATCH", `/api/community/bots/trigger-requests/${id}`, {
+        body: { decision: "approve" },
+      })
+      expect(blankRes.status).toBe(400)
+      expect(q.communityBotTriggerRequest.releaseBotTriggerRequestClaim).toHaveBeenCalledWith(
+        expect.anything(),
+        "owner-1",
+        id,
+        `nonce-${id}`,
+      )
+    }
+
+    // Valid external secret rotation on stripe succeeds and preserves non-secret fields
+    const stripeWebhook = makeStoredWebhook({
+      id: "wh-stripe-1",
+      name: "Billing alerts",
+      provider: "stripe",
+      instruction: "Keep existing instruction",
+    })
+    const stripeSpec = {
+      action: "update" as const,
+      provider: "stripe" as const,
+      category: "webhook" as const,
+      transport: "cloud_webhook" as const,
+      targetTriggerId: "wh-stripe-1",
+      targetName: "Billing alerts",
+      update: { updateCredentials: true },
+    }
+    q.communityBotTriggerRequest.claimBotTriggerRequestForApproval.mockResolvedValueOnce({
+      kind: "claimed",
+      decisionNonce: "nonce-stripe-ok",
+      row: { id: "tr-stripe-ok", requesterId: "bot-1", channelId: "dm-1", messageId: "msg-st-ok", spec: stripeSpec },
+    })
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", machineId: "mach-1" })
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(stripeWebhook)
+    q.communityBotWebhook.updateBotWebhook.mockImplementationOnce(async (_db, _o, _b, _id, patch) => ({
+      ...stripeWebhook,
+      signingSecretEnc: patch.signingSecretEnc ?? stripeWebhook.signingSecretEnc,
+    }))
+    q.communityBotWebhook.getLatestDeliveryForWebhook.mockResolvedValueOnce(null)
+    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce(ONLINE_MACHINE)
+    q.communityBotTriggerRequest.finalizeBotTriggerRequestApproval.mockResolvedValueOnce({
+      changed: true,
+      row: { id: "tr-stripe-ok", requesterId: "bot-1", channelId: "dm-1", messageId: "msg-st-ok", spec: stripeSpec },
+    })
+    q.communityBotTriggerRequest.projectBotTriggerRequest.mockReturnValueOnce({
+      id: "tr-stripe-ok",
+      status: "approved",
+    })
+    const stripeRes = await req.human("PATCH", "/api/community/bots/trigger-requests/tr-stripe-ok", {
+      body: { decision: "approve", signingSecret: "whsec_rotated_external_999" },
+    })
+    expect(stripeRes.status).toBe(200)
+    await expect(stripeRes.json()).resolves.toMatchObject({
+      webhook: { id: "wh-stripe-1", instruction: "Keep existing instruction", hasSigningSecret: true },
+    })
+  })
 })

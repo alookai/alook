@@ -868,5 +868,70 @@ describe("stabilizeFirstRowGrouping", () => {
     ], undefined, false, false, false, undefined, undefined, undefined, false, undefined, undefined, true)
     expect(unfoldedForInbox.some((item) => item.kind === "private_event_fold")).toBe(false)
     expect(unfoldedForInbox.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["m1", "m2", "m3", "m4"])
+    expect(folded.find((item) => item.kind === "private_event_fold")).toMatchObject({
+      hiddenMessageIds: ["m1", "m2"],
+    })
+  })
+
+  it("collapses tail background private_event runs into one stable fold row with zero visible tail swaps", () => {
+    const baseMessages = [
+      msg({ id: "c1", authorId: "bot-1", createdAt: "2026-01-01T10:00:00.000Z", content: "Done." }),
+    ]
+    const makeEv = (n: number) => ({
+      id: `tail-pe-${n}`,
+      eventKind: "schedule" as const,
+      source: "Schedule",
+      summary: `Background job ${n}`,
+      createdAt: `2026-01-01T10:${String(n).padStart(2, "0")}:00.000Z`,
+    })
+
+    // 1 tail event stays a single compact row.
+    const one = flattenMessageItems(
+      baseMessages, undefined, false, false, true, undefined, undefined, [makeEv(1)], false,
+    )
+    expect(one.filter((item) => item.kind === "private_event")).toHaveLength(1)
+    expect(one.some((item) => item.kind === "private_event_fold")).toBe(false)
+
+    // 2..20 tail background events collapse into a single stable fold pill (VISIBLE_TAIL = 0, collapseAll = true).
+    const two = flattenMessageItems(
+      baseMessages, undefined, false, false, true, undefined, undefined, [makeEv(1), makeEv(2)], false,
+    )
+    const twenty = flattenMessageItems(
+      baseMessages, undefined, false, false, true, undefined, undefined,
+      Array.from({ length: 20 }, (_, i) => makeEv(i + 1)), false,
+    )
+    expect(two.filter((item) => item.kind === "private_event")).toHaveLength(0)
+    expect(twenty.filter((item) => item.kind === "private_event")).toHaveLength(0)
+    expect(two.length).toBe(one.length)
+    expect(twenty.length).toBe(two.length)
+    expect(two.at(-1)).toMatchObject({
+      kind: "private_event_fold",
+      key: "private-event-fold:tail-pe-1",
+      groupId: "tail-pe-1",
+      count: 2,
+      collapseAll: true,
+      expanded: false,
+      paddingTop: 4,
+      paddingBottom: 4,
+    })
+    expect(twenty.at(-1)).toMatchObject({
+      kind: "private_event_fold",
+      key: "private-event-fold:tail-pe-1",
+      groupId: "tail-pe-1",
+      count: 20,
+      collapseAll: true,
+      expanded: false,
+      paddingTop: 4,
+      paddingBottom: 4,
+    })
+
+    // Expanding reveals all tail background events in chronological order.
+    const expanded = flattenMessageItems(
+      baseMessages, undefined, false, false, true, undefined,
+      new Set(["tail-pe-1"]), [makeEv(1), makeEv(2), makeEv(3)], false,
+    )
+    expect(expanded.filter((item) => item.kind === "private_event").map((item) => item.event.id)).toEqual([
+      "tail-pe-1", "tail-pe-2", "tail-pe-3",
+    ])
   })
 })
