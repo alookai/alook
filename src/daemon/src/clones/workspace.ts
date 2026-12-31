@@ -28,8 +28,8 @@ export type CloneSessionEvent =
   | { type: "turn_activity"; output?: boolean }
   | { type: "turn_completed"; interrupted?: boolean }
   | { type: "steer_returned"; reason: string; commandId?: string }
-  | { type: "turn_failed"; reason: string; code?: string }
-  | { type: "session_closed"; reason: string; code?: string }
+  | { type: "turn_failed"; reason: string; code?: string; resetsAt?: string }
+  | { type: "session_closed"; reason: string; code?: string; resetsAt?: string }
   | {
       type: "token_usage_status";
       backendId?: BuiltinBackendId;
@@ -52,6 +52,7 @@ export type CloneSessionEvent =
 export interface CloneManagedSession {
   readonly backendId?: BuiltinBackendId;
   readonly accountId?: string | null;
+  readonly sessionScope?: string;
   readonly hasCustomEndpoint?: boolean;
   readonly configuredModel?: string | null;
   readonly midTurnDelivery?: "steer" | "safe_boundary_queue" | "next_turn_queue";
@@ -64,6 +65,7 @@ export interface CloneManagedSession {
 export interface CloneSessionAdapterMeta {
   backendId?: BuiltinBackendId;
   accountId?: string | null;
+  sessionScope?: string;
   hasCustomEndpoint?: boolean;
   configuredModel?: string | null;
 }
@@ -313,6 +315,12 @@ export function buildBotHostConfig(
   };
 }
 
+function extractResetsAt(details: unknown): string | undefined {
+  if (!details || typeof details !== "object") return undefined;
+  const value = (details as { resetsAt?: unknown }).resetsAt;
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
 export function adaptDaemonSessionForClone(
   session: DaemonAgentSession,
   meta?: CloneSessionAdapterMeta,
@@ -338,6 +346,19 @@ export function adaptDaemonSessionForClone(
     for (const listener of [...listeners]) {
       try { listener(event); } catch { /* isolate listener errors */ }
     }
+  };
+  const emitErrorEvent = (
+    type: "turn_failed" | "session_closed",
+    err: { code?: string; message?: string; details?: unknown } | undefined,
+    fallback: string,
+  ) => {
+    const resetsAt = extractResetsAt(err?.details);
+    emit({
+      type,
+      reason: err?.message ?? err?.code ?? fallback,
+      ...(err?.code ? { code: err.code } : {}),
+      ...(resetsAt ? { resetsAt } : {}),
+    });
   };
 
   const ensurePump = () => {
@@ -423,11 +444,7 @@ export function adaptDaemonSessionForClone(
               break;
             case "turn_completed":
               if (event.result?.outcome === "failed") {
-                emit({
-                  type: "turn_failed",
-                  reason: event.result.error?.message ?? event.result.error?.code ?? "turn_failed",
-                  ...(event.result.error?.code ? { code: event.result.error.code } : {}),
-                });
+                emitErrorEvent("turn_failed", event.result.error, "turn_failed");
               } else {
                 emit({
                   type: "turn_completed",
@@ -449,11 +466,7 @@ export function adaptDaemonSessionForClone(
                 }
                 break;
               }
-              emit({
-                type: "turn_failed",
-                reason: event.error?.message ?? event.error?.code ?? "command_failed",
-                ...(event.error?.code ? { code: event.error.code } : {}),
-              });
+              emitErrorEvent("turn_failed", event.error, "command_failed");
               break;
             }
             case "command_returned": {
@@ -469,11 +482,7 @@ export function adaptDaemonSessionForClone(
             case "session_failed":
               if (!closed) {
                 closed = true;
-                emit({
-                  type: "session_closed",
-                  reason: event.error?.message ?? event.error?.code ?? "session_failed",
-                  ...(event.error?.code ? { code: event.error.code } : {}),
-                });
+                emitErrorEvent("session_closed", event.error, "session_failed");
               }
               break;
             case "session_closed":
@@ -512,6 +521,7 @@ export function adaptDaemonSessionForClone(
   return {
     ...(meta?.backendId ? { backendId: meta.backendId } : {}),
     ...(meta?.accountId !== undefined ? { accountId: meta.accountId } : {}),
+    ...(meta?.sessionScope !== undefined ? { sessionScope: meta.sessionScope } : {}),
     ...(meta?.hasCustomEndpoint ? { hasCustomEndpoint: true } : {}),
     ...(meta?.configuredModel !== undefined ? { configuredModel: meta.configuredModel } : {}),
     ...(midTurnDelivery ? { midTurnDelivery } : {}),
@@ -549,6 +559,7 @@ export function adaptDaemonSessionForClone(
       if (receipt.status === "rejected" || receipt.status === "skipped") {
         const reason = "reason" in receipt && typeof receipt.reason === "string" ? receipt.reason : undefined;
         const code = "error" in receipt && typeof receipt.error?.code === "string" ? receipt.error.code : undefined;
+        const resetsAt = "error" in receipt ? extractResetsAt(receipt.error?.details) : undefined;
         const msgText = ("error" in receipt && (receipt.error?.message || receipt.error?.code))
           || reason
           || `clone send ${receipt.status}`;
@@ -556,6 +567,7 @@ export function adaptDaemonSessionForClone(
           new Error(msgText),
           !started ? { fatal: true } : {},
           code ? { code } : {},
+          resetsAt ? { resetsAt } : {},
         );
       }
       started = true;

@@ -91,8 +91,8 @@ export interface WsControlChannelOpts {
   /** Called on explicit `AUTH_REJECTED` frame or confirmed `verifyMachineIdentity()` 401. */
   onAuthRejected?: (info?: AuthRejectedInfo) => void;
   onTelemetry?: (event: WsControlTelemetryEvent) => void;
-  /** When true, bypass main-bot WakeCoordinator and dispatch wake directly (e.g. bound Owner DM child thread). */
-  shouldBypassWakeCoordinator?: (cmd: Extract<HostCommand, { type: "agent:wake" }>) => boolean;
+  /** Pre-WakeCoordinator wake interceptor (e.g. Owner DM sidechat). Return true when fully handled. */
+  onInterceptWake?: (cmd: Extract<HostCommand, { type: "agent:wake" }>) => boolean | Promise<boolean>;
   ownerIngress?: DaemonGateway;
   /** True when daemon runs from a Minisign-verified managed-slot binary (allows unsigned `machine:update`). */
   managedSlotUpdate?: boolean;

@@ -8,6 +8,7 @@ import {
 } from "../telemetry/op-telemetry-buffer.js";
 import type { ManagerEvent } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
+import { hasCustomEndpointProvider } from "../accounts/account-env.js";
 import { enqueueAccountSwitchRecoveryIfIdle } from "./manager-runtime-config.js";
 import {
   SESSION_STOP_GRACE_MS,
@@ -63,7 +64,7 @@ export function handleAgentEvent(
         ? runtimeError.details.resetsAt
         : undefined;
       const runtimeCfg = host.appliedRuntimeConfigs.get(agentId) ?? host.runtimeConfigs.get(agentId);
-      const hasCustomEndpoint = runtimeCfg?.provider?.kind === "custom";
+      const hasCustomEndpoint = hasCustomEndpointProvider(runtimeCfg);
       host.opts.onRuntimeError?.({
         agentId,
         backendId: runtimeId,

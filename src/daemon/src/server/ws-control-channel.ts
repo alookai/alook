@@ -793,11 +793,13 @@ export class WsControlChannel implements HostControlChannel {
       return;
     }
     if (cmd.type === "agent:wake") {
-      if (this.opts.shouldBypassWakeCoordinator?.(cmd)) {
-        if (source === "local") this.wakeCounters.localWin += 1;
-        else this.wakeCounters.wsWin += 1;
-        await this.dispatchListeners(cmd);
-        return "accepted";
+      if (this.opts.onInterceptWake) {
+        const intercepted = this.opts.onInterceptWake(cmd);
+        if (intercepted === true || (intercepted !== false && (await intercepted))) {
+          if (source === "local") this.wakeCounters.localWin += 1;
+          else this.wakeCounters.wsWin += 1;
+          return "accepted";
+        }
       }
       const result = await this.wakeCoordinator.run(cmd, (accepted) =>
         this.dispatchListeners(accepted), (advanced) => {

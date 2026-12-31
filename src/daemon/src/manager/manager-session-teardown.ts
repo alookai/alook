@@ -1,5 +1,6 @@
 import type { AgentMessage, AgentSessionResult, BuiltinBackendId } from "@alook/agent-driver";
 import type { TurnEndReason } from "@alook/shared";
+import { hasCustomEndpointProvider } from "../accounts/account-env.js";
 import { sanitizeExitErrorCode } from "../telemetry/native-analytics.js";
 import type { AgentMsg, ManagerEvent } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
@@ -156,7 +157,7 @@ export function createSessionLifecycleHandlers(
     if (reason !== "reset_required" && reason !== "incompatible_configuration") {
       try {
         const runtimeCfg = host.appliedRuntimeConfigs.get(agentId) ?? host.runtimeConfigs.get(agentId);
-        const hasCustomEndpoint = runtimeCfg?.provider?.kind === "custom";
+        const hasCustomEndpoint = hasCustomEndpointProvider(runtimeCfg);
         host.opts.onRuntimeError?.({
           agentId,
           backendId: driverId,
@@ -357,7 +358,7 @@ export function createSessionLifecycleHandlers(
     // Single-point post-exit sweep: covers handleFailedCommand, unexpected clean exits,
     // and any clone created during the 2s stop grace window (while preserving active clones
     // when the main bot merely idles to sleep).
-    if (!host.shuttingDown && state.terminationSemantics !== "idle_stop") {
+    if (!host.shuttingDown && !state.superseded && state.terminationSemantics !== "idle_stop") {
       const teardownReason = state.terminationSemantics === "owner_request"
         ? "stop"
         : state.terminationSemantics === "killed_stalled"

@@ -2,7 +2,11 @@ import * as path from "node:path";
 import type { BuiltinBackendId } from "@alook/agent-driver";
 import { makeRuntimeConfig, resolveModelConfig } from "@alook/shared";
 import { formatHandle } from "@alook/shared/lib/discriminator";
-import { hasCustomEndpointProvider, pinLaunchAccountEnv } from "../accounts/account-env.js";
+import {
+  hasCustomEndpointProvider,
+  isSessionAccountMismatch,
+  pinLaunchAccountEnv,
+} from "../accounts/account-env.js";
 import type { ResolveAccountEnvFn } from "../accounts/account-store.js";
 import type { MemoryTokenTelemetryEvent } from "../memory/size-reminder.js";
 import type { CredentialBroker } from "../credentials/credential-broker.js";
@@ -16,7 +20,6 @@ import {
 import type { Logger } from "../logger.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
 import { isActivelyWorking, type AgentProcessManager, type SessionFactory } from "../manager/index.js";
-import { isCloneAccountMismatch } from "./jsonl-log.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
 import { runtimeModelName, type RuntimeConfig } from "../runtime-config.js";
 import {
@@ -69,6 +72,29 @@ export interface CreateDaemonLocalClonesRuntimeDeps {
 }
 
 type BotCloneCommand = "stop" | "model_switch" | "removed";
+
+export type CloneLifecycleTeardownReason =
+  | BotCloneCommand
+  | "stalled"
+  | "force_exit"
+  | "crash"
+  | "reset"
+  | "nap"
+  | "runtime_config"
+  | "idle_stop";
+
+export async function applyCloneLifecycleTeardown(
+  runtime: Pick<LocalCloneRuntime, "hibernateAgentClones" | "wipeAgent">,
+  agentId: string,
+  reason: CloneLifecycleTeardownReason,
+): Promise<void> {
+  if (reason === "stop") await runtime.hibernateAgentClones(agentId, { clearRecovery: true });
+  else if (reason === "model_switch") await runtime.hibernateAgentClones(agentId, { skipPinned: true });
+  else if (reason === "removed") await runtime.wipeAgent(agentId);
+  else if (reason === "stalled" || reason === "force_exit" || reason === "crash") {
+    await runtime.hibernateAgentClones(agentId);
+  }
+}
 
 export interface DaemonLocalClonesRuntime {
   readonly runtime: LocalCloneRuntime;
@@ -163,6 +189,7 @@ export function createDaemonLocalCloneRuntime(
         ...(hasCustomEndpointProvider(managerRuntimeConfig ?? undefined)
           ? { hasCustomEndpoint: true }
           : {}),
+        ...(managerRuntimeConfig?.envVars ? { envVars: managerRuntimeConfig.envVars } : {}),
         model: activeModel,
         hostConfig: buildBotHostConfig(botMeta),
       };
@@ -246,7 +273,8 @@ export function createDaemonLocalCloneRuntime(
       const effectiveResumeSessionId =
         resumeSessionId
         && clone.backendId === activeRuntime.runtime
-        && !isCloneAccountMismatch(clone.accountId, pinned.accountId)
+        && !pinned.hasError
+        && !isSessionAccountMismatch(clone, resumeSessionId, pinned.accountId, pinned.sessionScope)
           ? resumeSessionId
           : undefined;
       const ctx: HostLaunchContext = {
@@ -286,6 +314,7 @@ export function createDaemonLocalCloneRuntime(
         backendId,
         configuredModel,
         ...(pinned.hasError ? {} : { accountId: pinned.accountId }),
+        ...(!pinned.hasError && pinned.sessionScope !== undefined ? { sessionScope: pinned.sessionScope } : {}),
         hasCustomEndpoint,
       });
     },
@@ -298,6 +327,11 @@ export function createDaemonLocalCloneRuntime(
     onMemoryTokenTelemetry: deps.onCloneMemoryTokenTelemetry,
     onOpTelemetry: deps.onOpTelemetry,
     activeAccountIdFor: deps.activeAccountIdFor,
+    ...(deps.resolveAccountEnv
+      ? {
+          activeSessionScopeFor: (backendId, options) => deps.resolveAccountEnv!(backendId, options).sessionScope,
+        }
+      : {}),
     onRuntimeSpawnFailed: deps.onRuntimeSpawnFailed,
     onRuntimeSessionEstablished: deps.onRuntimeSessionEstablished,
     onRuntimeError: deps.onRuntimeError,
@@ -316,22 +350,7 @@ export function createDaemonLocalCloneRuntime(
       proxyUrlRef = url;
     },
     deliverLocalPromptToMain,
-    async onBotCommand(agentId: string, command: BotCloneCommand): Promise<void> {
-      switch (command) {
-        case "stop":
-          await runtime.hibernateAgentClones(agentId, { clearRecovery: true });
-          return;
-        case "model_switch":
-          await runtime.hibernateAgentClones(agentId, { skipPinned: true });
-          return;
-        case "removed":
-          await runtime.wipeAgent(agentId);
-          return;
-        default: {
-          const exhaustive: never = command;
-          throw new Error(`Unhandled bot clone command: ${String(exhaustive)}`);
-        }
-      }
-    },
+    onBotCommand: (agentId: string, command: BotCloneCommand) =>
+      applyCloneLifecycleTeardown(runtime, agentId, command),
   };
 }
