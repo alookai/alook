@@ -54,6 +54,8 @@ export type AnalyticsTimerMeta = {
   pointerDown?: boolean
   /** Defaults to true. Set false on high-frequency warm timers (e.g. search.query) to avoid 3x event amplification. */
   emitPhaseSpans?: boolean
+  /** Optional explicit chunk-cold flag so warm chunks with cold data never emit bogus ui.span.chunk. */
+  coldChunk?: boolean
   /** Optional pre-mount elapsed ms anchored at navigationStart (emitted as ui.span.pre_mount on ok). */
   preMountMs?: number
 }
@@ -76,7 +78,7 @@ type PendingTimer = {
   coldChunk?: boolean
   coldFetch?: boolean
 }
-type PendingRafEntry = { token: number; cancel: () => void }
+type PendingRafEntry = { token: number; matchId?: string; cancel: () => void }
 
 const buffer: NormalizedAnalyticsEvent[] = []
 const pendingTimers = new Map<string, PendingTimer>()
@@ -397,7 +399,8 @@ export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsT
       detachTimerPointerDown(cur)
       cur.name = name
       if (meta.surface) cur.surface = meta.surface
-      if (meta.target) cur.target = meta.target
+      if (meta.coldChunk !== undefined && cur.coldChunk === undefined) cur.coldChunk = meta.coldChunk
+      if (meta.target && !(cur.coldChunk && meta.target === "warm")) cur.target = meta.target
       if (meta.matchId && !cur.matchId) cur.matchId = meta.matchId
       if (meta.emitPhaseSpans !== undefined) cur.emitPhaseSpans = meta.emitPhaseSpans
       return cur.token
@@ -421,6 +424,7 @@ export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsT
       matchId: meta?.matchId,
       pointerDown: meta?.pointerDown,
       emitPhaseSpans: meta?.emitPhaseSpans,
+      coldChunk: meta?.coldChunk,
       preMountMs: meta?.preMountMs,
     })
     return token
@@ -439,32 +443,39 @@ export function markAnalyticsTimerPhase(
   if (entry.matchId && matchId !== entry.matchId) return
   const now = analyticsNowMs()
   if (phase === "chunk_ready") {
-    entry.chunkReadyAt ??= now
-    if (entry.target === "cold" || entry.target === "cold_chunk") entry.coldChunk = true
+    if (entry.coldChunk === undefined && (entry.target === "cold" || entry.target === "cold_chunk")) {
+      entry.coldChunk = true
+    }
+    if (entry.coldChunk) entry.chunkReadyAt ??= now
     return
   }
   if (phase === "fetch_start") {
     entry.coldFetch = true
     entry.fetchStartAt ??= now
-    if (!entry.target) entry.target = "cold"
+    if (!entry.target || entry.target === "warm") entry.target = "cold"
     return
   }
   if (entry.coldFetch) entry.fetchReadyAt ??= now
 }
 
-export function cancelAnalyticsTimer(key: string, token?: number): void {
-  if (token !== undefined) {
-    const cur = pendingTimers.get(key)
-    if (cur?.token === token) {
-      detachTimerPointerDown(cur)
-      pendingTimers.delete(key)
-    }
-    if (pendingRafs.get(key)?.token === token) cancelPendingRaf(key)
-    return
+export function cancelAnalyticsTimer(key: string, token?: number, matchId?: string): void {
+  const cur = pendingTimers.get(key)
+  const matchesCur = token !== undefined
+    ? cur?.token === token
+    : matchId !== undefined
+      ? cur?.matchId === matchId
+      : Boolean(cur)
+  if (matchesCur) {
+    detachTimerPointerDown(cur)
+    pendingTimers.delete(key)
   }
-  detachTimerPointerDown(pendingTimers.get(key))
-  pendingTimers.delete(key)
-  cancelPendingRaf(key)
+  const raf = pendingRafs.get(key)
+  const matchesRaf = token !== undefined
+    ? raf?.token === token
+    : matchId !== undefined
+      ? raf?.matchId === matchId
+      : Boolean(raf)
+  if (matchesRaf) cancelPendingRaf(key)
 }
 
 function cancelPointerDownAnalyticsTimer(key: string, token: number): void {
@@ -559,11 +570,18 @@ export function failAnalyticsTimer(key: string, error: unknown, token?: number):
 export function readInitialBootPreMountMs(): number | undefined {
   try {
     if (bootPreMountConsumed || typeof window === "undefined") return undefined
-    if (typeof document !== "undefined" && document.visibilityState === "hidden") return undefined
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      bootPreMountConsumed = true
+      return undefined
+    }
     if (typeof performance === "undefined" || typeof performance.now !== "function") return undefined
     const nav = performance.getEntriesByType?.("navigation")?.[0] as PerformanceNavigationTiming | undefined
-    const ms = nav && Number.isFinite(nav.startTime) ? performance.now() - nav.startTime : performance.now()
     bootPreMountConsumed = true
+    if (nav?.name) {
+      const initialPath = new URL(nav.name, window.location.origin).pathname
+      if (initialPath !== "/c" && !initialPath.startsWith("/c/")) return undefined
+    }
+    const ms = nav && Number.isFinite(nav.startTime) ? performance.now() - nav.startTime : performance.now()
     if (!Number.isFinite(ms) || ms < 0 || ms > PENDING_TIMER_TTL_MS) return undefined
     return Math.round(ms)
   } catch {
@@ -574,6 +592,14 @@ export function readInitialBootPreMountMs(): number | undefined {
 export function markAccountSwitchPending(mode: "in_app" | "reload" = "in_app"): void {
   try {
     const nowEpoch = Date.now()
+    if (
+      mode === "in_app"
+      && pendingAccountSwitch
+      && nowEpoch - pendingAccountSwitch.startedAtEpochMs >= 0
+      && nowEpoch - pendingAccountSwitch.startedAtEpochMs <= PENDING_TIMER_TTL_MS
+    ) {
+      return
+    }
     pendingAccountSwitch = { startedAtEpochMs: nowEpoch, mode }
     if (mode === "reload" && typeof window !== "undefined") {
       window.sessionStorage?.setItem(ACCOUNT_SWITCH_KEY, String(nowEpoch))
@@ -611,7 +637,7 @@ export function claimAccountSwitchTimer(viewerId: string): number {
     })
     const entry = pendingTimers.get("account_switch.converge")
     if (entry && entry.token === token) {
-      entry.startedAt = Math.max(0, entry.startedAt - elapsedMs)
+      entry.startedAt -= elapsedMs
     }
     return token
   } catch {
@@ -761,7 +787,7 @@ export function finishAnalyticsTimer(
         clearIfOwn,
         paintStartAt,
       )
-      pendingRafs.set(key, { token: entry.token, cancel })
+      pendingRafs.set(key, { token: entry.token, matchId: entry.matchId, cancel })
     } else {
       emit(now, options?.paintStartAt)
     }

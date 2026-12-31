@@ -22,6 +22,7 @@ import { useSendMessage } from "@/hooks/community/mutations/messages"
 import { useUploadFile } from "@/hooks/community/mutations/uploads"
 import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import { useBotTaskDetail } from "@/hooks/community/use-bot-task-detail"
+import { classifyOperationError } from "@/lib/analytics-foundation"
 import {
   assertCommunityLiveSnapshotTokenCurrent,
   captureCommunityLiveSnapshotToken,
@@ -95,6 +96,7 @@ export function TaskDetailSheet({
   const detail = useBotTaskDetail(open && !previewData ? messageId : null)
   const resolved = previewData ?? detail.data
   const trackTaskDetail = Boolean(open && !previewData && messageId)
+  const detailError = detail.isError ? classifyOperationError(detail.error) : null
   useFinishAnalyticsTimerOnPaint(
     "task_detail.load",
     trackTaskDetail && (Boolean(resolved) || detail.isError),
@@ -103,7 +105,7 @@ export function TaskDetailSheet({
       matchId: messageId ?? undefined,
       chunkReady: trackTaskDetail,
       waiting: trackTaskDetail && !resolved && !detail.isError,
-      ...(detail.isError ? { outcome: "error" as const } : {}),
+      ...(detailError ? { outcome: detailError.outcome, errorCode: detailError.errorCode } : {}),
     },
   )
   const cached = messageId

@@ -7,7 +7,7 @@ import { resolveStickerDisplayUrl, useSaveAttachmentToMemes } from "@/hooks/comm
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { isPrimaryUnmodifiedPointerDown } from "@/lib/analytics-foundation"
 import { useOptionalMediaOverlaysPreload } from "@/stores/community/runtime"
-import { startImageLightboxPointerDownTimer } from "@/lib/community/analytics/overlay-open-spans"
+import { startMediaPreviewOpen } from "@/lib/community/analytics/overlay-open-spans"
 import type { Attachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { captureFlightRect, findLightboxSourceRect, type FlightRect } from "@/lib/motion/lightbox-flight"
@@ -55,7 +55,7 @@ export function MessageImageAttachment({
   const handleActivatePointerDown = handleActivate
     ? (e: React.PointerEvent<HTMLButtonElement>) => {
         if (isPrimaryUnmodifiedPointerDown(e)) {
-          startImageLightboxPointerDownTimer(sourceKey ?? attachment.url)
+          startMediaPreviewOpen("image_lightbox", sourceKey ?? attachment.url, { pointerDown: true })
         }
       }
     : undefined

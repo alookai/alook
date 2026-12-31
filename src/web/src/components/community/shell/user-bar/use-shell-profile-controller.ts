@@ -32,10 +32,7 @@ import { userProfileQueryFn, PROFILE_STALE_TIME_MS } from "@/hooks/community/use
 import { useOwnedImageCropTask } from "@/hooks/community/use-owned-image-crop-task"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
 import { startPageOpenTimer } from "@/components/community/messages/media/open-artifact-lazy"
-import {
-  startAttachmentPreviewOpenTimer,
-  startImageLightboxOpenTimer,
-} from "@/lib/community/analytics/overlay-open-spans"
+import { startMediaPreviewOpen } from "@/lib/community/analytics/overlay-open-spans"
 import { peekAnalyticsTimerToken } from "@/lib/analytics-foundation"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import type { ForwardedMessagesPreviewTarget } from "@/stores/community"
@@ -477,12 +474,12 @@ export function useShellProfileController({
   }, [openProfileAt, profile])
 
   const previewImage = useCallback((image: ImagePreview) => {
-    startImageLightboxOpenTimer(image.key ?? image.originalUrl)
+    startMediaPreviewOpen("image_lightbox", image.key ?? image.originalUrl)
     setPreview(image)
   }, [setPreview])
   const previewAttachment = useCallback(
     (attachment: FileAttachment) => {
-      startAttachmentPreviewOpenTimer(attachment.id ?? attachment.url)
+      startMediaPreviewOpen("attachment_sheet", attachment.id ?? attachment.url)
       setAttachmentPreview(attachment)
     },
     [setAttachmentPreview],

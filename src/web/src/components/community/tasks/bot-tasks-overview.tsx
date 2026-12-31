@@ -23,7 +23,7 @@ import {
   type EmptyStateVariantMap,
 } from "@/hooks/community/use-empty-state-telemetry"
 import { isPrimaryUnmodifiedPointerDown, trackAnalyticsEvent } from "@/lib/analytics-foundation"
-import { startTaskDetailOpenPointerDownTimer } from "@/lib/community/analytics/overlay-open-spans"
+import { startTaskDetailOpen } from "@/lib/community/analytics/overlay-open-spans"
 import { useCanonicalServersById } from "@/lib/community-db/projections"
 import { formatRelativeTime } from "@/lib/community/format-time"
 import { avatarInitial } from "@/lib/community/media/avatar"
@@ -169,10 +169,13 @@ function FlatTaskRow({
       title={rowTooltip}
       onPointerDown={(event) => {
         if (!isPreview && isPrimaryUnmodifiedPointerDown(event)) {
-          startTaskDetailOpenPointerDownTimer(task.messageId, "tasks_card")
+          startTaskDetailOpen(task.messageId, { surface: "tasks_card", pointerDown: true })
         }
       }}
-      onClick={onSelect}
+      onClick={() => {
+        if (!isPreview) startTaskDetailOpen(task.messageId, { surface: "tasks_card" })
+        onSelect()
+      }}
       className={styles.overviewRow}
     >
       <span

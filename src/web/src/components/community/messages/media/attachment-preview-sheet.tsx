@@ -333,7 +333,7 @@ export function AttachmentPreviewSheet({
     : content.isError ? { status: "error", content: null, error: content.error instanceof Error ? content.error.message : "Couldn’t load this attachment" }
     : content.data ?? { status: "loading", content: null, error: null }
   const previewMatchId = selected ? (selected.id ?? selected.url) : undefined
-  useAnalyticsOpenTimer("media_preview.open", open)
+  useAnalyticsOpenTimer("media_preview.open", open, true, previewMatchId)
   useFinishAnalyticsTimerOnPaint(
     "media_preview.open",
     Boolean(open && selected && (preview.status === "ready" || preview.status === "error")),

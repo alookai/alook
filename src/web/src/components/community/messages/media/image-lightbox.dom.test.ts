@@ -1367,11 +1367,11 @@ describe("ImageLightbox", () => {
 
   it("emits media_preview.open pointerdown-to-paint E2E and split spans for image_lightbox", async () => {
     const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
-    const { startImageLightboxPointerDownTimer } = await import("@/lib/community/analytics/overlay-open-spans")
+    const { startMediaPreviewOpen } = await import("@/lib/community/analytics/overlay-open-spans")
     const analytics = captureAnalyticsBeaconEvents()
 
     try {
-      startImageLightboxPointerDownTimer("/span-photo.png")
+      startMediaPreviewOpen("image_lightbox", "/span-photo.png", { pointerDown: true })
       const { renderer } = renderLightbox({ originalUrl: "/span-photo.png", name: "span-photo.png" })
       await loadImage(image(renderer, tid.imageLightboxOriginal), 800, 600)
       await act(async () => {

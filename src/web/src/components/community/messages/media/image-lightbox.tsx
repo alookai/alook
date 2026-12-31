@@ -613,7 +613,8 @@ function PreviewGallery({ image, onClose, registerCloseRunner, closing }: {
 
 export function ImageLightbox({ image, onClose }: { image: ImagePreview | null; onClose: () => void }) {
   const popupRef = useRef<HTMLDivElement>(null)
-  useAnalyticsOpenTimer("media_preview.open", image !== null)
+  const matchId = image ? (image.key ?? image.originalUrl) : undefined
+  useAnalyticsOpenTimer("media_preview.open", image !== null, true, matchId)
   const { displayed, closing, generation, registerCloseRunner, requestClose, onOpenChangeComplete } = useLightboxSession(image, onClose)
 
   if (!displayed) return null

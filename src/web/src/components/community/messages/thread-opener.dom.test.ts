@@ -436,4 +436,29 @@ describe("ThreadOpener image attachment layout", () => {
     const renderer = renderOpenerInAct({ parentMessageId: "opener_blocks" })
     expect(renderer.container.querySelectorAll('[data-slot="message-block-action-bar-header"]')).toHaveLength(2)
   })
+
+  it("P2-3: aligns thread-opener image pointerdown sourceKey with onPreviewImage key", async () => {
+    const {
+      peekAnalyticsTimerToken,
+      resetAnalyticsFoundationForTests,
+    } = await import("@/lib/analytics-foundation")
+    resetAnalyticsFoundationForTests()
+    const onPreviewImage = vi.fn()
+    mockOpenerMessage({
+      id: "opener_img_1",
+      content: "Image opener",
+      attachments: [{ kind: "image", name: "shot.png", url: "/shot.png", width: 320, height: 240 }],
+    })
+    const renderer = renderOpenerInAct({ parentMessageId: "opener_img_1", onPreviewImage })
+    try {
+      const trigger = renderer.getByRole("button", { name: /shot\.png/i })
+      fireEvent.pointerDown(trigger, { button: 0 })
+      expect(peekAnalyticsTimerToken("media_preview.open", "opener_img_1:0")).toBeGreaterThan(0)
+      fireEvent.click(trigger)
+      expect(onPreviewImage).toHaveBeenCalledWith(expect.objectContaining({ key: "opener_img_1:0" }))
+    } finally {
+      renderer.unmount()
+      resetAnalyticsFoundationForTests()
+    }
+  })
 })

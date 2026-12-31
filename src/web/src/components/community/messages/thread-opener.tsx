@@ -230,6 +230,7 @@ export function ThreadOpener({
                     return (
                       <MessageImageAttachment
                         key={`${msg.id}:${i}`}
+                        sourceKey={`${msg.id}:${i}`}
                         testId={tid.threadOpenerImage(i)}
                         attachment={a}
                         onOpen={onPreviewImage && (() => onPreviewImage(withImageGallery({

@@ -887,9 +887,90 @@ describe("analytics-foundation client SDK", () => {
       expect(claimAccountSwitchTimer("user_d")).toBeGreaterThan(0)
       expect(sessionStorage.getItem("alook:account-switch-started-at")).toBeNull()
       cancelAnalyticsTimer("account_switch.converge")
+
+      // 4. P1-3(a): Reload handoff preserves full elapsedMs even when elapsedMs > performance.now()
+      const perfNowSpy = vi.spyOn(performance, "now").mockReturnValue(300)
+      try {
+        resetAnalyticsFoundationForTests()
+        markAccountSwitchPending("reload")
+        const reloadStarted = sessionStorage.getItem("alook:account-switch-started-at")!
+        vi.advanceTimersByTime(1_200)
+        resetAnalyticsFoundationForTests()
+        sessionStorage.setItem("alook:account-switch-started-at", reloadStarted)
+        expect(claimAccountSwitchTimer("user_reload_long")).toBeGreaterThan(0)
+        perfNowSpy.mockReturnValue(340)
+        expect(finishAnalyticsTimer("account_switch.converge", {
+          matchId: "user_reload_long",
+          afterPaint: true,
+          paintStartAt: 330,
+        })).toBe(true)
+        perfNowSpy.mockReturnValue(356)
+        raf.flushNext(0)
+        perfNowSpy.mockReturnValue(372)
+        raf.flushNext(0)
+        flushAnalyticsEvents()
+        const longReloadPayload = await readBeaconPayload(sendBeaconMock.mock.calls.at(-1)?.[1])
+        const longSwitch = longReloadPayload.events.find((e) => e.name === "account_switch.converge")
+        expect(longSwitch?.target).toBe("reload")
+        expect(Number(longSwitch?.durationMs)).toBeGreaterThanOrEqual(1_250)
+
+        // 5. P1-3(b): Repeated markAccountSwitchPending("in_app") preserves the earlier t0 timestamp
+        resetAnalyticsFoundationForTests()
+        perfNowSpy.mockReturnValue(500)
+        markAccountSwitchPending("in_app")
+        vi.advanceTimersByTime(260)
+        markAccountSwitchPending("in_app")
+        expect(claimAccountSwitchTimer("user_preserve_t0")).toBeGreaterThan(0)
+        perfNowSpy.mockReturnValue(520)
+        expect(finishAnalyticsTimer("account_switch.converge", {
+          matchId: "user_preserve_t0",
+          afterPaint: false,
+        })).toBe(true)
+        flushAnalyticsEvents()
+        const preservedPayload = await readBeaconPayload(sendBeaconMock.mock.calls.at(-1)?.[1])
+        const preservedSwitch = preservedPayload.events.find((e) => e.name === "account_switch.converge")
+        expect(Number(preservedSwitch?.durationMs)).toBeGreaterThanOrEqual(270)
+      } finally {
+        perfNowSpy.mockRestore()
+      }
     } finally {
       vi.unstubAllGlobals()
       sessionStorage.clear()
+    }
+  })
+
+  it("P2-2: skips ui.span.pre_mount for non-/c SPA entries and consumes initial hidden-tab loads", () => {
+    const perfNowSpy = vi.spyOn(performance, "now").mockReturnValue(5_000)
+    const getEntriesSpy = vi.spyOn(performance, "getEntriesByType")
+    const origVis = Object.getOwnPropertyDescriptor(document, "visibilityState")
+    try {
+      // Non-/c landing or /sign-in SPA entry returns undefined and consumes once
+      resetAnalyticsFoundationForTests()
+      getEntriesSpy.mockReturnValue([{ name: "https://alook.ai/sign-in", startTime: 0 } as PerformanceEntry])
+      expect(readInitialBootPreMountMs()).toBeUndefined()
+
+      // /contact must NOT falsely match /c prefix
+      resetAnalyticsFoundationForTests()
+      getEntriesSpy.mockReturnValue([{ name: "https://alook.ai/contact", startTime: 0 } as PerformanceEntry])
+      expect(readInitialBootPreMountMs()).toBeUndefined()
+
+      // Real /c/channels/... entry reports pre_mount ms once
+      resetAnalyticsFoundationForTests()
+      getEntriesSpy.mockReturnValue([{ name: "https://alook.ai/c/channels/c1", startTime: 0 } as PerformanceEntry])
+      expect(readInitialBootPreMountMs()).toBe(5_000)
+      expect(readInitialBootPreMountMs()).toBeUndefined()
+
+      // Initial hidden tab consumes bootPreMountConsumed so later visibility does not log dwell time
+      resetAnalyticsFoundationForTests()
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+      expect(readInitialBootPreMountMs()).toBeUndefined()
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+      expect(readInitialBootPreMountMs()).toBeUndefined()
+    } finally {
+      if (origVis) Object.defineProperty(document, "visibilityState", origVis)
+      else Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+      getEntriesSpy.mockRestore()
+      perfNowSpy.mockRestore()
     }
   })
 })

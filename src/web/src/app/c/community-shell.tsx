@@ -8,6 +8,7 @@ import { CommunitySelfProfileReadSchema, parseCommunitySelfProfileRead } from "@
 import {
   analyticsNowMs,
   claimAccountSwitchTimer,
+  classifyOperationError,
   failAnalyticsTimer,
   finishAnalyticsTimer,
   markAnalyticsTimerPhase,
@@ -44,6 +45,7 @@ import {
   type CurrentUserIdentity,
 } from "@/contexts/community/current-user"
 import { useCommunityWs } from "@/hooks/community/use-community-ws"
+import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
 import { useWarmSafeAreaBoundary } from "@/hooks/use-safe-area-boundary"
 import { useAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
@@ -132,6 +134,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   const readStateConverged = !onlineAccount
     || Boolean(attentionQuery?.isSuccess && attentionQuery?.hasEmbeddedReadState)
     || Boolean(readStateQuery?.isSuccess)
+  const readStateFailed = needsReadStateFallback && Boolean(readStateQuery?.isError)
 
   const projection = useCanonicalProfilesProjection([viewerId])
   const projectedSelf = canonicalSelfProfileSchema.safeParse(projection.resourceProfiles.get(viewerId))
@@ -143,7 +146,8 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   const runtimeBootBlocking = desktopHostEnabled && desktopBootBlocking
   const [stallRetry, setStallRetry] = useState(0)
   const bootMeasuredViewerRef = useRef<string | null>(null)
-  const accountSwitchClaimedViewerRef = useRef<string | null>(null)
+  useState(() => claimAccountSwitchTimer(viewerId))
+  const accountSwitchClaimedViewerRef = useRef<string | null>(viewerId)
   const selfFetchedViewerRef = useRef<string | null>(null)
   const { isSuccess, isFetching, isError, error: selfProfileError, fetchStatus, refetch } = useQuery({
     queryKey: communityKeys.selfProfile(),
@@ -196,10 +200,6 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
             preMountMs: readInitialBootPreMountMs(),
           })
         }
-        if (accountSwitchClaimedViewerRef.current !== viewerId) {
-          accountSwitchClaimedViewerRef.current = viewerId
-          claimAccountSwitchTimer(viewerId)
-        }
         if (peekAnalyticsTimerToken("account_switch.converge", viewerId) > 0) {
           markAnalyticsTimerPhase("account_switch.converge", "fetch_start", viewerId)
         }
@@ -231,9 +231,6 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
         ) {
           failAnalyticsTimer("app.boot", effectiveError)
         }
-        if (peekAnalyticsTimerToken("account_switch.converge", viewerId) > 0) {
-          failAnalyticsTimer("account_switch.converge", effectiveError)
-        }
         throw effectiveError
       } finally {
         clearTimeout(timer)
@@ -250,6 +247,24 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
     staleTime: hasCanonicalSelf ? 5 * 60_000 : 0,
   })
   const schemaUpdating = selfProfileError instanceof BusinessSchemaMismatch
+  const selfBootstrapFailed = !selfReady && isError && !schemaUpdating
+  const accountSwitchFailed = !runtimeBootBlocking && (selfBootstrapFailed || (selfReady && readStateFailed))
+  const accountSwitchReady = !runtimeBootBlocking && ((selfReady && readStateConverged) || accountSwitchFailed)
+  const accountSwitchError = accountSwitchFailed
+    ? classifyOperationError(selfBootstrapFailed ? selfProfileError : (readStateQuery?.error ?? attentionQuery?.error))
+    : null
+  useFinishAnalyticsTimerOnPaint(
+    "account_switch.converge",
+    accountSwitchReady,
+    viewerId,
+    {
+      matchId: viewerId,
+      waiting: !accountSwitchReady && (attentionFetching || readStateFetching || isFetching),
+      ...(accountSwitchError
+        ? { outcome: accountSwitchError.outcome, errorCode: accountSwitchError.errorCode }
+        : {}),
+    },
+  )
   const stalled = useBootGateTimeout(
     !runtimeBootBlocking && !selfReady && !projection.isError && !isError && !schemaUpdating,
     SELF_PROFILE_BOOT_STALL_TIMEOUT_MS,
@@ -288,19 +303,6 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
       accountSwitchClaimedViewerRef.current = viewerId
       claimAccountSwitchTimer(viewerId)
     }
-    if (peekAnalyticsTimerToken("account_switch.converge", viewerId)) {
-      if (attentionFetching || readStateFetching) {
-        markAnalyticsTimerPhase("account_switch.converge", "fetch_start", viewerId)
-      }
-      if (!runtimeBootBlocking && selfReady && readStateConverged) {
-        markAnalyticsTimerPhase("account_switch.converge", "fetch_ready", viewerId)
-        finishAnalyticsTimer("account_switch.converge", {
-          afterPaint: true,
-          matchId: viewerId,
-          paintStartAt: analyticsNowMs(),
-        })
-      }
-    }
     if (!runtimeBootBlocking && selfReady && peekAnalyticsTimerToken("app.boot", viewerId)) {
       finishAnalyticsTimer("app.boot", {
         target: selfFetchedViewerRef.current === viewerId ? "cold" : "warm",
@@ -327,7 +329,6 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
       void refetch()
     }
   }, [
-    attentionFetching,
     hasCanonicalSelf,
     isError,
     isFetching,
@@ -335,8 +336,6 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
     onlineAccount,
     projection.isError,
     projection.isReady,
-    readStateConverged,
-    readStateFetching,
     refetch,
     runtimeBootBlocking,
     selfProfileError,

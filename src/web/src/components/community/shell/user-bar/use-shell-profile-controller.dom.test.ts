@@ -1789,21 +1789,18 @@ describe("useShellProfileController", () => {
 
   it("starts media_preview.open timers in previewImage and previewAttachment and preserves pointerdown handoff", async () => {
     await import("../media-overlays-lazy")
-    const {
-      startAttachmentPreviewPointerDownTimer,
-      startImageLightboxPointerDownTimer,
-    } = await import("@/lib/community/analytics/overlay-open-spans")
+    const { startMediaPreviewOpen } = await import("@/lib/community/analytics/overlay-open-spans")
     resetAnalyticsFoundationForTests()
     const hook = await renderController({ view: "server", activeServerId: "s1" })
     try {
-      const imgPtrToken = startImageLightboxPointerDownTimer("img_1")
+      const imgPtrToken = startMediaPreviewOpen("image_lightbox", "img_1", { pointerDown: true })
       expect(imgPtrToken).toBeGreaterThan(0)
       await act(async () => {
         hook.current.previewImage({ key: "img_1", originalUrl: "/img/1.png", name: "1.png" })
       })
       expect(peekAnalyticsTimerToken("media_preview.open", "img_1")).toBe(imgPtrToken)
 
-      const attPtrToken = startAttachmentPreviewPointerDownTimer("att_1")
+      const attPtrToken = startMediaPreviewOpen("attachment_sheet", "att_1", { pointerDown: true })
       expect(attPtrToken).toBeGreaterThan(0)
       await act(async () => {
         hook.current.previewAttachment({

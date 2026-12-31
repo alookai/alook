@@ -8,103 +8,56 @@ import {
 
 type TaskDetailOpenSurface = "tasks_card" | "message_pill" | "task_detail"
 type MediaPreviewSurface = "image_lightbox" | "attachment_sheet"
-
 type OverlayKey = "task_detail" | MediaPreviewSurface
+type OverlayLoader = { isLoaded: () => boolean; preload: () => void }
 
-const overlayLoadedChecks = new Map<OverlayKey, () => boolean>()
-const overlayPreloaders = new Map<OverlayKey, () => void>()
+const loaders = new Map<OverlayKey, OverlayLoader>()
 
-export function registerOverlaySpanHooks(
-  key: OverlayKey,
-  hooks: { isLoaded: () => boolean; preload: () => void },
-): void {
-  overlayLoadedChecks.set(key, hooks.isLoaded)
-  overlayPreloaders.set(key, hooks.preload)
+export function registerOverlayLoader(key: OverlayKey, loader: OverlayLoader): void {
+  loaders.set(key, loader)
 }
 
-function isOverlayLoaded(key: OverlayKey): boolean {
-  return overlayLoadedChecks.get(key)?.() ?? false
-}
-
-function preloadOverlay(key: OverlayKey): void {
-  overlayPreloaders.get(key)?.()
-}
-
-function buildTaskDetailOpenMeta(
-  messageId: string,
-  surface: TaskDetailOpenSurface,
-  hasCachedDetail = false,
-) {
-  return {
-    surface,
-    target: isOverlayLoaded("task_detail") && hasCachedDetail ? "warm" : "cold",
-    matchId: messageId,
-  }
-}
-
-export function startTaskDetailOpenPointerDownTimer(
-  messageId: string,
-  surface: Exclude<TaskDetailOpenSurface, "task_detail">,
-  hasCachedDetail = false,
+function startOverlayOpen(
+  key: "task_detail.load" | "media_preview.open",
+  surface: string,
+  matchId: string,
+  loader: OverlayLoader | undefined,
+  pointerDown?: boolean,
 ): number {
-  preloadOverlay("task_detail")
-  return startPointerDownAnalyticsTimer(
-    "task_detail.load",
-    "task_detail.load",
-    buildTaskDetailOpenMeta(messageId, surface, hasCachedDetail),
-  )
-}
-
-export function startTaskDetailOpenTimer(
-  messageId: string,
-  surface?: TaskDetailOpenSurface,
-  hasCachedDetail = false,
-): void {
-  const hasPending = peekAnalyticsTimerToken("task_detail.load", messageId) > 0
-  startAnalyticsTimer("task_detail.load", "task_detail.load", {
-    ...(surface ? { surface } : hasPending ? {} : { surface: "task_detail" }),
-    target: isOverlayLoaded("task_detail") && hasCachedDetail ? "warm" : "cold",
-    matchId: messageId,
-    preservePointerDown: true,
-  })
-}
-
-function buildMediaPreviewMeta(surface: MediaPreviewSurface, matchId: string) {
-  return {
-    surface,
-    target: isOverlayLoaded(surface) ? "warm" : "cold",
-    matchId,
+  const loaded = loader?.isLoaded() ?? false
+  const meta = { surface, target: loaded ? "warm" : "cold", coldChunk: !loaded, matchId }
+  if (pointerDown) {
+    loader?.preload()
+    return startPointerDownAnalyticsTimer(key, key, meta)
   }
+  return startAnalyticsTimer(key, key, { ...meta, preservePointerDown: true })
 }
 
-export function startImageLightboxPointerDownTimer(matchId: string): number {
-  preloadOverlay("image_lightbox")
-  return startPointerDownAnalyticsTimer(
-    "media_preview.open",
-    "media_preview.open",
-    buildMediaPreviewMeta("image_lightbox", matchId),
+export function startTaskDetailOpen(
+  messageId: string,
+  opts?: { surface?: TaskDetailOpenSurface; pointerDown?: boolean },
+): number {
+  const pendingToken = !opts?.pointerDown ? peekAnalyticsTimerToken("task_detail.load", messageId) : 0
+  if (pendingToken > 0 && !opts?.surface) return pendingToken
+  return startOverlayOpen(
+    "task_detail.load",
+    opts?.surface ?? "task_detail",
+    messageId,
+    loaders.get("task_detail"),
+    opts?.pointerDown,
   )
 }
 
-export function startImageLightboxOpenTimer(matchId: string): void {
-  startAnalyticsTimer("media_preview.open", "media_preview.open", {
-    ...buildMediaPreviewMeta("image_lightbox", matchId),
-    preservePointerDown: true,
-  })
-}
-
-export function startAttachmentPreviewPointerDownTimer(matchId: string): number {
-  preloadOverlay("attachment_sheet")
-  return startPointerDownAnalyticsTimer(
+export function startMediaPreviewOpen(
+  surface: MediaPreviewSurface,
+  matchId: string,
+  opts?: { pointerDown?: boolean; loader?: OverlayLoader },
+): number {
+  return startOverlayOpen(
     "media_preview.open",
-    "media_preview.open",
-    buildMediaPreviewMeta("attachment_sheet", matchId),
+    surface,
+    matchId,
+    opts?.loader ?? loaders.get(surface),
+    opts?.pointerDown,
   )
-}
-
-export function startAttachmentPreviewOpenTimer(matchId: string): void {
-  startAnalyticsTimer("media_preview.open", "media_preview.open", {
-    ...buildMediaPreviewMeta("attachment_sheet", matchId),
-    preservePointerDown: true,
-  })
 }

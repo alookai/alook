@@ -1,5 +1,6 @@
 import { createStore } from "@tanstack/store"
 import { notifyAutoReloadBlockerChanged } from "@/lib/service-worker/auto-reload-guard"
+import { startTaskDetailOpen } from "@/lib/community/analytics/overlay-open-spans"
 import type React from "react"
 import type { ForwardedMessageEmbed } from "@alook/shared"
 import type { Attachment, FileAttachment, ImagePreview, ReplyTarget } from "@/lib/community/models/message"
@@ -257,6 +258,7 @@ export function createCommunityStore() {
 
   setActiveTaskMessageId: (messageId) => {
     if (get().activeTaskMessageId === messageId) return
+    if (messageId) startTaskDetailOpen(messageId)
     setState((state) => ({ ...state, activeTaskMessageId: messageId }))
   },
 
