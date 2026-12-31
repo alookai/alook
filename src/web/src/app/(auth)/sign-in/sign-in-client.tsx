@@ -23,9 +23,10 @@ import { Input } from "@/components/ui/input"
 import {
   LazySignInMobileCode,
   LazySignInOtpField,
-  preloadSignInMobileCode,
+  LazySignInPhoneQr,
   preloadSignInOtpField,
   SignInEmailField,
+  SignInSecondaryTrigger,
   SignInSteps,
   TurnstileSlot,
 } from "./sign-in-fields"
@@ -35,9 +36,9 @@ import { SignInMobileTypewriter } from "./sign-in-mobile-typewriter"
 import { GradientBackground } from "@/components/brand/gradient-background"
 import { Logo } from "@/components/brand/logo"
 import { DEV_PASSWORD } from "@alook/shared/constants"
-import { isTauri } from "@alook/shared/mode"
+import { getClientPlatform, isMobile, isTauri } from "@alook/shared/mode"
 import type { NativeOauthProvider } from "@alook/shared/native-oauth"
-import { ArrowLeft, CircleCheck, KeyRound, Mail } from "lucide-react"
+import { ArrowLeft, CircleCheck, Mail } from "lucide-react"
 
 const LazySignInProductGallery = lazy(() =>
   import("./sign-in-gallery").then((module) => ({
@@ -101,6 +102,7 @@ function SignInForm({
   initialLastUsedMethod = null,
   oauthError = null,
   oauthProvider = null,
+  previewPlatform,
 }: {
   postLoginUrl: string
   isProd: boolean
@@ -116,6 +118,7 @@ function SignInForm({
   initialLastUsedMethod?: LoginMethod | null
   oauthError?: string | null
   oauthProvider?: NativeOauthProvider | null
+  previewPlatform?: "desktop" | "mobile"
 }) {
   const hydrated = useHydratedClient()
   const entrySourceRef = useRef<AuthEntrySource>(
@@ -559,12 +562,21 @@ function SignInForm({
     else if (viewState === "sliding-to-email" || viewState === "sliding-from-methods") finishSlide("email")
   }
 
-  const [mobileCodeOpen, setMobileCodeOpen] = useAtom(useCreateAtom(false))
+  const [secondaryPane, setSecondaryPane] = useAtom(
+    useCreateAtom<"none" | "mobile-code" | "phone-qr">("none"),
+  )
+  const isMobilePlatform = previewPlatform
+    ? previewPlatform === "mobile"
+    : hydrated && (isMobile() || getClientPlatform() === "mobile")
 
-  if (mobileCodeOpen) {
+  if (secondaryPane !== "none") {
     return (
       <div className="app-auth-form-viewport scrollbar-none relative flex min-h-0 w-full flex-1 overflow-x-clip">
-        <LazySignInMobileCode onBack={() => setMobileCodeOpen(false)} />
+        {secondaryPane === "mobile-code" ? (
+          <LazySignInMobileCode onBack={() => setSecondaryPane("none")} />
+        ) : (
+          <LazySignInPhoneQr postLoginUrl={postLoginUrl} onBack={() => setSecondaryPane("none")} />
+        )}
       </div>
     )
   }
@@ -676,27 +688,12 @@ function SignInForm({
                     )}>{m.auth_last_used()}</span>
                   ) : null}
                 </div>
-                <Button
-                  variant="outline"
-                  size="lg"
-                  type="button"
+                <SignInSecondaryTrigger
+                  isMobilePlatform={isMobilePlatform}
                   disabled={!hydrated}
-                  data-testid={publicTid.signInMobileCodeOpen}
-                  className="h-11 w-full justify-start px-4 text-sm font-medium"
-                  onPointerEnter={preloadSignInMobileCode}
-                  onFocus={preloadSignInMobileCode}
-                  onClick={() => {
-                    preloadSignInMobileCode()
-                    setMobileCodeOpen(true)
-                  }}
-                >
-                  <span className="flex items-center gap-2">
-                    <span className="grid h-9 w-6 place-items-center">
-                      <KeyRound className="size-4" aria-hidden />
-                    </span>
-                    {m.auth_mobile_use_code_cta()}
-                  </span>
-                </Button>
+                  onOpenMobileCode={() => setSecondaryPane("mobile-code")}
+                  onOpenPhoneQr={() => setSecondaryPane("phone-qr")}
+                />
                 {!selfHosted ? (
                   <p className="pt-1 text-left text-xs leading-relaxed text-muted-foreground">
                     {m.auth_free_start_note()}
@@ -903,6 +900,7 @@ export default function SignInPageClient({
   turnstileSiteKey,
   localPasswordRequired: initialLocalPasswordRequired,
   selfHosted: initialSelfHosted,
+  previewPlatform,
 }: {
   isProd?: boolean
   appleEnabled?: boolean
@@ -912,6 +910,7 @@ export default function SignInPageClient({
   turnstileSiteKey?: string
   localPasswordRequired?: boolean
   selfHosted?: boolean
+  previewPlatform?: "desktop" | "mobile"
 } = {}) {
   const searchParams = useSearchParams()
   const postLoginUrl = safeRedirectUrl(searchParams.get("redirect"))
@@ -969,6 +968,7 @@ export default function SignInPageClient({
                 initialLastUsedMethod={initialLastUsedMethod}
                 oauthError={oauthError}
                 oauthProvider={oauthProvider}
+                previewPlatform={previewPlatform}
               />
               <div className="relative hidden min-h-124 overflow-hidden bg-muted sm:block">
                 <ProductGallery />

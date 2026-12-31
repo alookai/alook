@@ -666,6 +666,21 @@
       "reason": "Next.js Suspense route wrapper rendering MobileSignInClient."
     },
     {
+      "source": "src/web/src/app/(auth)/sign-in/mobile/qr-sign-in-approval.tsx",
+      "application": "Web",
+      "candidates": [
+        "QrSignInApproval"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-mobile-sign-in-handoff--mobile-reverse-approval-sheet",
+          "region": "Signed-in mobile 1-tap, 2-digit 3-choice, approved, blocked, and expired approval states"
+        }
+      ],
+      "reason": "The authored story mounts QrSignInApproval through MobileSignInClient across all reverse approval states."
+    },
+    {
       "source": "src/web/src/app/(auth)/sign-in/page.tsx",
       "application": "Web",
       "candidates": [
@@ -705,9 +720,12 @@
       "candidates": [
         "LazyMobileCode",
         "LazyOtpField",
+        "LazyPhoneQr",
         "LazySignInMobileCode",
         "LazySignInOtpField",
+        "LazySignInPhoneQr",
         "SignInEmailField",
+        "SignInSecondaryTrigger",
         "SignInSteps",
         "TurnstileSlot"
       ],
@@ -780,6 +798,21 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/app/(auth)/sign-in/sign-in-phone-qr.tsx",
+      "application": "Web",
+      "candidates": [
+        "SignInPhoneQr"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-mobile-sign-in-handoff--desktop-vs-mobile-sign-in",
+          "region": "Lazy /sign-in phone QR pane in waiting, scanned 1-tap, scanned 2-digit step-up, and expired states"
+        }
+      ],
+      "reason": "The authored story mounts SignInPhoneQr directly inside a sign-in card frame across all states."
     },
     {
       "source": "src/web/src/app/(auth)/sign-in/sign-in-terms.tsx",
@@ -1978,6 +2011,25 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/auth/qr-code-svg.tsx",
+      "application": "Web",
+      "candidates": [
+        "QrCodeSvg"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-mobile-sign-in-handoff--modal-four-states",
+          "region": "Shared SVG QR code rendered in desktop-to-mobile dialog"
+        },
+        {
+          "story": "web-business-mobile-sign-in-handoff--desktop-vs-mobile-sign-in",
+          "region": "Shared SVG QR code rendered in SignInPhoneQr waiting state"
+        }
+      ],
+      "reason": "The authored stories mount QrCodeSvg through both MobileSignInDialogBody and SignInPhoneQr."
     },
     {
       "source": "src/web/src/components/avatar/agent-avatar.tsx",
@@ -15164,6 +15216,18 @@
       "id": "web-business-mobile-sign-in-handoff--sign-in-six-digit-and-notice",
       "title": "Web/Business/Mobile Sign-In Handoff",
       "name": "Sign In Six Digit And Notice",
+      "source": "src/storybook/stories/business/mobile-sign-in.stories.tsx"
+    },
+    {
+      "id": "web-business-mobile-sign-in-handoff--desktop-vs-mobile-sign-in",
+      "title": "Web/Business/Mobile Sign-In Handoff",
+      "name": "Desktop Vs Mobile Sign In",
+      "source": "src/storybook/stories/business/mobile-sign-in.stories.tsx"
+    },
+    {
+      "id": "web-business-mobile-sign-in-handoff--mobile-reverse-approval-sheet",
+      "title": "Web/Business/Mobile Sign-In Handoff",
+      "name": "Mobile Reverse Approval Sheet",
       "source": "src/storybook/stories/business/mobile-sign-in.stories.tsx"
     },
     {

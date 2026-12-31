@@ -3,13 +3,16 @@
 import { isMobile } from "@alook/shared/mode"
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import {
+  CROSS_DEVICE_QR_TICK_MS,
+  remainingSeconds,
+  startSerializedQrPoll,
+} from "@/hooks/use-cross-device-qr-poll"
+import {
   claimMobileHandoff, consumeMobileHandoffFragment, createMobileHandoff, createMobileHandoffPkce,
   decideMobileHandoff, exchangeMobileHandoff, getMobileHandoffStatus, listenNativeMobileHandoff,
   takeNativeMobileHandoffToken, type MobileHandoffApiErrorCode,
 } from "@/lib/mobile-handoff-client"
 
-const POLL_MS = 1500
-const TICK_MS = 1000
 const APPROVED = new Set(["approved", "exchanging", "consumed"])
 const REJECTED = new Set(["rejected", "cancelled", "replaced", "failed"])
 
@@ -29,33 +32,6 @@ export type MobileClaimState =
   | { phase: "waiting"; claimId: string; claimVerifier: string; expiresAt: number }
   | { phase: "authenticated"; redirectPath: string }
   | { phase: "terminal"; reason: "expired" | "rejected" | "error"; code?: MobileHandoffApiErrorCode }
-
-const remainingSeconds = (expiresAt: number) => Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000))
-
-function startSerializedPoll(signal: AbortSignal, step: () => Promise<boolean>): () => void {
-  let timer: ReturnType<typeof setTimeout> | null = null
-  let inFlight = false
-  let stopped = false
-  const schedule = () => {
-    if (stopped || signal.aborted) return
-    timer = setTimeout(() => {
-      if (stopped || signal.aborted || inFlight) return
-      inFlight = true
-      void step()
-        .then((keepGoing) => { if (!keepGoing) stopped = true })
-        .catch(() => {})
-        .finally(() => {
-          inFlight = false
-          if (!stopped && !signal.aborted) schedule()
-        })
-    }, POLL_MS)
-  }
-  schedule()
-  return () => {
-    stopped = true
-    if (timer !== null) clearTimeout(timer)
-  }
-}
 
 export function useDesktopMobileSignIn(open: boolean, previewState?: DesktopHandoffState) {
   const [runNonce, setRunNonce] = useState(0)
@@ -106,8 +82,8 @@ export function useDesktopMobileSignIn(open: boolean, previewState?: DesktopHand
         if (next <= 0) return { phase: "terminal", reason: "expired" }
         return cur.remainingSec === next ? cur : { ...cur, remainingSec: next }
       })
-    }, TICK_MS)
-    const stopPoll = startSerializedPoll(controller.signal, async () => {
+    }, CROSS_DEVICE_QR_TICK_MS)
+    const stopPoll = startSerializedQrPoll(controller.signal, async () => {
       const res = await getMobileHandoffStatus(activeSessionId, controller.signal)
       if (controller.signal.aborted) return false
       if (!res.ok) return true
@@ -189,7 +165,7 @@ export function useMobileCodeSignIn({ onAuthenticated, previewState, autoClaimQr
   useEffect(() => {
     if (!waiting) return
     const controller = new AbortController()
-    const stopPoll = startSerializedPoll(controller.signal, async () => {
+    const stopPoll = startSerializedQrPoll(controller.signal, async () => {
       if (Date.now() >= waiting.expiresAt) {
         setState({ phase: "terminal", reason: "expired" })
         return false

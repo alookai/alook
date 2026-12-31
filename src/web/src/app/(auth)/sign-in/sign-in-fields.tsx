@@ -1,13 +1,17 @@
+import { auth_mobile_use_code_cta } from "#paraglide/messages/auth_mobile_use_code_cta"
+import { auth_qr_use_phone_cta } from "#paraglide/messages/auth_qr_use_phone_cta"
 import * as m from "#paraglide/messages"
 import { Fragment, lazy, Suspense, type ComponentProps, type RefObject } from "react"
-import { ArrowRight } from "lucide-react"
+import { ArrowRight, KeyRound, QrCode } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Kbd } from "@/components/ui/kbd"
+import { publicTid } from "@/lib/public-testids"
 import { cn } from "@/lib/utils"
 import type { SignInMobileCode } from "./sign-in-mobile-code"
 import type { SignInOtpField } from "./sign-in-otp-field"
+import type { SignInPhoneQr } from "./sign-in-phone-qr"
 import stepsStyles from "./sign-in-steps.module.css"
 
 const loadSignInOtpField = () =>
@@ -24,12 +28,23 @@ const loadSignInMobileCode = () =>
 
 const LazyMobileCode = lazy(loadSignInMobileCode)
 
+const loadSignInPhoneQr = () =>
+  import("./sign-in-phone-qr").then((module) => ({
+    default: module.SignInPhoneQr,
+  }))
+
+const LazyPhoneQr = lazy(loadSignInPhoneQr)
+
 export function preloadSignInOtpField(): void {
   void loadSignInOtpField().catch(() => {})
 }
 
-export function preloadSignInMobileCode(): void {
+function preloadSignInMobileCode(): void {
   void loadSignInMobileCode().catch(() => {})
+}
+
+function preloadSignInPhoneQr(): void {
+  void loadSignInPhoneQr().catch(() => {})
 }
 
 export function LazySignInMobileCode(props: ComponentProps<typeof SignInMobileCode>) {
@@ -41,6 +56,60 @@ export function LazySignInMobileCode(props: ComponentProps<typeof SignInMobileCo
     >
       <LazyMobileCode {...props} />
     </Suspense>
+  )
+}
+
+export function LazySignInPhoneQr(props: ComponentProps<typeof SignInPhoneQr>) {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-(--app-auth-available-height) w-full shrink-0 sm:min-h-124" />
+      }
+    >
+      <LazyPhoneQr {...props} />
+    </Suspense>
+  )
+}
+
+export function SignInSecondaryTrigger({
+  isMobilePlatform,
+  disabled,
+  onOpenMobileCode,
+  onOpenPhoneQr,
+}: {
+  isMobilePlatform: boolean
+  disabled: boolean
+  onOpenMobileCode: () => void
+  onOpenPhoneQr: () => void
+}) {
+  const handlePreload = isMobilePlatform ? preloadSignInMobileCode : preloadSignInPhoneQr
+  const handleClick = () => {
+    handlePreload()
+    if (isMobilePlatform) onOpenMobileCode()
+    else onOpenPhoneQr()
+  }
+
+  return (
+    <Button
+      variant="outline"
+      size="lg"
+      type="button"
+      disabled={disabled}
+      data-testid={isMobilePlatform ? publicTid.signInMobileCodeOpen : publicTid.signInPhoneQrOpen}
+      className="h-11 w-full justify-start px-4 text-sm font-medium"
+      onPointerEnter={handlePreload}
+      onFocus={handlePreload}
+      onClick={handleClick}
+    >
+      <span className="flex items-center gap-2">
+        <span className="grid h-9 w-6 place-items-center">
+          {isMobilePlatform
+            ? <KeyRound className="size-4" aria-hidden />
+            : <QrCode className="size-4" aria-hidden />}
+        </span>
+        {isMobilePlatform ? auth_mobile_use_code_cta() : auth_qr_use_phone_cta()}
+      </span>
+    </Button>
   )
 }
 

@@ -423,3 +423,251 @@ describe("SignInMobileCode (/sign-in 6-digit fallback)", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })
+
+const REVERSE_TOKEN_1 = `d_${"A".repeat(43)}`
+const REVERSE_TOKEN_2 = `d_${"B".repeat(43)}`
+const REVERSE_TOKEN_3 = `d_${"C".repeat(43)}`
+
+describe("MobileSignInClient reverse QR sign-in (/sign-in/mobile#t=d_...)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.useFakeTimers({ toFake: [...FAKE_TIMERS] })
+    vi.setSystemTime(1_790_000_000_000)
+    mocks.isMobile.mockReturnValue(false)
+    mocks.tauriInvoke.mockReset()
+    mocks.useSession.mockReturnValue({ data: null, isPending: false, error: null })
+    window.history.replaceState(null, "", "/sign-in/mobile")
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it("renders unauthenticated Mobile Web reverse trampoline with Open Alook, Sign in, and store links", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    vi.stubGlobal("fetch", fetchMock)
+    window.history.replaceState(null, "", `/sign-in/mobile#t=${REVERSE_TOKEN_1}`)
+
+    render(<MobileSignInClient />)
+    await flushUntil(() => screen.getByTestId(publicTid.signInMobileQrReverseTrampoline))
+
+    expect(window.location.hash).toBe("")
+    expect(screen.getByRole("button", { name: "Open Alook" }).getAttribute("href")).toBe(
+      `ai.alook://sign-in/mobile#t=${REVERSE_TOKEN_1}`,
+    )
+    expect(screen.getByRole("button", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in")
+    expect(screen.getByRole("link", { name: "App Store" }).getAttribute("href")).toContain("apps.apple.com")
+    expect(screen.getByRole("link", { name: "Google Play" }).getAttribute("href")).toContain("ai.alook.android")
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("shows Sign in first on unauthenticated native Mobile App without auto-claiming d_ tokens", async () => {
+    mocks.isMobile.mockReturnValue(true)
+    const fetchMock = vi.fn<typeof fetch>()
+    vi.stubGlobal("fetch", fetchMock)
+    mocks.tauriInvoke.mockResolvedValueOnce(REVERSE_TOKEN_1)
+
+    render(<MobileSignInClient />)
+    await flushUntil(() => screen.getByText("Sign in first"))
+
+    expect(screen.getByRole("button", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in")
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("completes 1-tap same-city confirm and cancel flows when signed in", async () => {
+    const start = Date.now()
+    mocks.useSession.mockReturnValue({
+      data: { user: { id: "human_1", isBot: false, deletedAt: null } },
+      isPending: false,
+      error: null,
+    })
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonRes({
+          sessionId: "s".repeat(22),
+          clientType: "desktop",
+          deviceHint: "Alook Desktop (macOS)",
+          locationHint: "San Francisco, US",
+          expiresAt: start + 30_000,
+          requireNumberMatch: false,
+        }),
+      )
+      .mockResolvedValueOnce(jsonRes({ status: "approved", expiresAt: start + 30_000 }))
+      .mockResolvedValueOnce(
+        jsonRes({
+          sessionId: "r".repeat(22),
+          clientType: "web",
+          deviceHint: "Chrome (macOS)",
+          locationHint: null,
+          expiresAt: start + 30_000,
+          requireNumberMatch: false,
+        }),
+      )
+      .mockResolvedValueOnce(jsonRes({ status: "rejected" }))
+    vi.stubGlobal("fetch", fetchMock)
+
+    window.history.replaceState(null, "", `/sign-in/mobile#t=${REVERSE_TOKEN_1}`)
+    const view1 = render(<MobileSignInClient />)
+    await flushUntil(() => screen.getByTestId(publicTid.signInMobileQrConfirm))
+
+    expect(screen.getByText("Alook Desktop (macOS) · San Francisco, US")).toBeTruthy()
+    expect(screen.getByText("Only confirm if you scanned this code.")).toBeTruthy()
+    fireEvent.click(screen.getByTestId(publicTid.signInMobileQrConfirm))
+    await flushUntil(() => screen.getByText("Signed in"))
+    expect(screen.getByRole("button", { name: "Done" }).getAttribute("href")).toBe("/c/me")
+    view1.unmount()
+
+    window.history.replaceState(null, "", `/sign-in/mobile#t=${REVERSE_TOKEN_2}`)
+    const view2 = render(<MobileSignInClient />)
+    await flushUntil(() => screen.getByTestId(publicTid.signInMobileQrCancel))
+    expect(screen.getByText("Chrome (macOS)")).toBeTruthy()
+    fireEvent.click(screen.getByTestId(publicTid.signInMobileQrCancel))
+    await flushUntil(() => screen.getByText("Sign-in cancelled"))
+    view2.unmount()
+  })
+
+  it("handles 2-digit 3-choice geo-mismatch, 1-strike kill, and Q2 state reset on warm re-scan", async () => {
+    mocks.isMobile.mockReturnValue(true)
+    const start = Date.now()
+    mocks.useSession.mockReturnValue({
+      data: { user: { id: "human_native", isBot: false, deletedAt: null } },
+      isPending: false,
+      error: null,
+    })
+    class FakeChannel {
+      onmessage: (payload?: unknown) => void = () => {}
+    }
+    const prevTauri = (window as unknown as { __TAURI__?: unknown }).__TAURI__
+    ;(window as unknown as { __TAURI__?: unknown }).__TAURI__ = {
+      core: { Channel: FakeChannel },
+    }
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonRes({
+          sessionId: "a".repeat(22),
+          clientType: "web",
+          deviceHint: "Chrome (macOS)",
+          locationHint: "Tokyo, JP",
+          expiresAt: start + 30_000,
+          requireNumberMatch: true,
+          numberChoices: ["19", "47", "82"],
+        }),
+      )
+      .mockResolvedValueOnce(jsonRes({ status: "failed", reason: "number_mismatch" }, 400))
+      .mockResolvedValueOnce(
+        jsonRes({
+          sessionId: "b".repeat(22),
+          clientType: "desktop",
+          deviceHint: "Alook Desktop (macOS)",
+          locationHint: "San Francisco, US",
+          expiresAt: start + 30_000,
+          requireNumberMatch: true,
+          numberChoices: ["12", "47", "90"],
+        }),
+      )
+      .mockResolvedValueOnce(jsonRes({ status: "approved", expiresAt: start + 30_000 }))
+      .mockResolvedValueOnce(jsonRes({ error: "invalid_or_expired" }, 400))
+    vi.stubGlobal("fetch", fetchMock)
+    mocks.tauriInvoke
+      .mockResolvedValueOnce(REVERSE_TOKEN_1)
+      .mockResolvedValueOnce(21)
+      .mockResolvedValueOnce(REVERSE_TOKEN_2)
+      .mockResolvedValueOnce(REVERSE_TOKEN_3)
+      .mockResolvedValueOnce(undefined)
+
+    try {
+      const view = render(<MobileSignInClient />)
+      await flushUntil(() => screen.getByTestId(publicTid.signInMobileQrChoice("19")))
+      expect(screen.getByText("Different location detected")).toBeTruthy()
+
+      // Wrong choice kills the session immediately (1-strike).
+      fireEvent.click(screen.getByTestId(publicTid.signInMobileQrChoice("19")))
+      await flushUntil(() => screen.getByText("Sign-in blocked"))
+
+      // Q2: warm re-scan delivers REVERSE_TOKEN_2 -> resets blocked state & scans cleanly.
+      const listenCall = mocks.tauriInvoke.mock.calls.find(([cmd]) => cmd === "mobile_handoff_listen")
+      const activeChannel = (listenCall?.[1] as { channel: FakeChannel } | undefined)?.channel
+      act(() => { activeChannel?.onmessage() })
+      await flushUntil(() => screen.getByTestId(publicTid.signInMobileQrChoice("47")))
+
+      fireEvent.click(screen.getByTestId(publicTid.signInMobileQrChoice("47")))
+      await flushUntil(() => screen.getByText("Signed in"))
+
+      // Q2: second warm re-scan after approved resets approved state & handles expired token.
+      act(() => { activeChannel?.onmessage() })
+      await flushUntil(() => screen.getByText("Link expired"))
+
+      // Zero forward /claim requests ever sent for reverse tokens.
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/mobile-handoff/claim"))).toBe(false)
+      view.unmount()
+    } finally {
+      ;(window as unknown as { __TAURI__?: unknown }).__TAURI__ = prevTauri
+    }
+  })
+
+  it("treats malformed d_ tokens as expired without hitting mobile-handoff claim", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    vi.stubGlobal("fetch", fetchMock)
+    window.history.replaceState(null, "", `/sign-in/mobile#t=d_${"x".repeat(32)}`)
+
+    render(<MobileSignInClient />)
+    await flushUntil(() => screen.getByText("Link expired"))
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("handles approval countdown expiry, decision 409 invalid_state, and scan/decision rate limits", async () => {
+    const start = Date.now()
+    mocks.useSession.mockReturnValue({
+      data: { user: { id: "human_1", isBot: false, deletedAt: null } },
+      isPending: false,
+      error: null,
+    })
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonRes({
+          sessionId: "e".repeat(22),
+          clientType: "desktop",
+          deviceHint: "Alook Desktop (macOS)",
+          locationHint: "San Francisco, US",
+          expiresAt: start + 2_000,
+          requireNumberMatch: false,
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonRes({
+          sessionId: "f".repeat(22),
+          clientType: "desktop",
+          deviceHint: "Alook Desktop (macOS)",
+          locationHint: "San Francisco, US",
+          expiresAt: start + 30_000,
+          requireNumberMatch: false,
+        }),
+      )
+      .mockResolvedValueOnce(jsonRes({ error: "invalid_state" }, 409))
+      .mockResolvedValueOnce(jsonRes({ error: "rate_limited" }, 429))
+    vi.stubGlobal("fetch", fetchMock)
+
+    window.history.replaceState(null, "", `/sign-in/mobile#t=${REVERSE_TOKEN_1}`)
+    const view1 = render(<MobileSignInClient />)
+    await flushUntil(() => screen.getByTestId(publicTid.signInMobileQrConfirm))
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_100) })
+    await flushUntil(() => screen.getByText("Link expired"))
+    view1.unmount()
+
+    window.history.replaceState(null, "", `/sign-in/mobile#t=${REVERSE_TOKEN_2}`)
+    const view2 = render(<MobileSignInClient />)
+    await flushUntil(() => screen.getByTestId(publicTid.signInMobileQrConfirm))
+    fireEvent.click(screen.getByTestId(publicTid.signInMobileQrConfirm))
+    await flushUntil(() => screen.getByText("Link expired"))
+    view2.unmount()
+
+    window.history.replaceState(null, "", `/sign-in/mobile#t=${REVERSE_TOKEN_3}`)
+    const view3 = render(<MobileSignInClient />)
+    await flushUntil(() => screen.getByText("Too many attempts. Try again later."))
+    view3.unmount()
+  })
+})
