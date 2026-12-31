@@ -5,7 +5,7 @@ import { isOutdatedNativeError } from "../native-error"
 const HEALTHY_TTL_MS = 15_000
 const UNAVAILABLE_TTL_MS = 5_000
 
-export const LOCAL_BRIDGE_UNAVAILABLE_REASONS = [
+const LOCAL_BRIDGE_UNAVAILABLE_REASONS = [
   "no_active_account",
   "no_data_dir",
   "pipe_not_found",
