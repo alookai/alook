@@ -45,7 +45,7 @@ export function AlookDashboardSheetSurface({
         fullscreen={fullscreen} onToggleFullscreen={onToggleFullscreen} onClose={onClose} closeTooltip="Close dashboard"
         leading={page && doc?.canManageShare ? shareTrigger(page.id) : undefined}
       />
-      <div className="relative flex min-h-0 flex-1 flex-col bg-background">
+      <div className="relative flex min-h-0 flex-1 flex-col alook-rounded-inherit bg-background">
         <DashboardSurfaceState
           loading={docQuery.isPending}
           loadingTestId={tid.openArtifactStatus}

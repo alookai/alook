@@ -916,8 +916,20 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
       () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
       { timeout: 10_000 },
     ).toBeLessThanOrEqual(1)
-    const editBox = await page.getByTestId(tid.docEditButton).boundingBox()
-    expectMinTouchTarget(editBox?.height)
+    const editMetrics = await page.getByTestId(tid.docEditButton).evaluate((element) => {
+      const box = element.getBoundingClientRect()
+      const after = getComputedStyle(element, "::after")
+      const active = after.content !== "none" && after.content !== "normal"
+      const parsePx = (value: string) => (value.endsWith("px") ? parseFloat(value) : 0)
+      const top = active ? parsePx(after.top) : 0
+      const bottom = active ? parsePx(after.bottom) : 0
+      return {
+        visualHeight: box.height,
+        touchHeight: box.height - top - bottom,
+      }
+    })
+    expect(editMetrics.visualHeight).toBeCloseTo(32, 2)
+    expectMinTouchTarget(editMetrics.touchHeight)
   })
 
   test("inline HTML preview works across initial render, retry, and warm remount while blocking top-level navigation and unsafe chat links", async ({ caseActors }) => {

@@ -37,26 +37,77 @@ export function PageLoadingOverlay({
   )
 }
 
+const TOOLBAR_GHOST_TONE = cn(
+  "rounded-full text-foreground/85 hover:bg-control-ghost-hover hover:text-foreground",
+  "aria-expanded:bg-accent aria-expanded:text-foreground",
+  "aria-pressed:bg-accent aria-pressed:text-foreground",
+)
+
+export const ARTIFACT_TOOLBAR_ICON_BTN_CLASS = cn("size-8", TOOLBAR_GHOST_TONE)
+
+export const ARTIFACT_TOOLBAR_BTN_CLASS = cn(
+  "h-8 gap-1.5 px-2.5 text-xs font-medium",
+  TOOLBAR_GHOST_TONE,
+)
+
+export const ARTIFACT_TOOLBAR_ICON_OR_LABEL_BTN_CLASS = cn(
+  "size-8 gap-1.5 px-0 text-xs font-medium sm:w-auto sm:px-2.5",
+  TOOLBAR_GHOST_TONE,
+)
+
+export const ARTIFACT_TOOLBAR_PRIMARY_BTN_CLASS = "h-8 rounded-full px-3 text-xs font-medium"
+
+export function ArtifactActionBar({
+  className,
+  testId,
+  children,
+}: {
+  className?: string
+  testId?: string
+  children: React.ReactNode
+}) {
+  return (
+    <div
+      data-slot="artifact-action-bar"
+      data-testid={testId}
+      className={cn(
+        "inline-flex shrink-0 items-center gap-0.5 rounded-full bg-popover p-1",
+        "text-popover-foreground shadow-(--e1) ring-1 ring-inset ring-border/80 dark:ring-white/15",
+        className,
+      )}
+    >
+      {children}
+    </div>
+  )
+}
+
 export function ArtifactWindowButtons({
-  fullscreen, onToggleFullscreen, onClose, closeTooltip, compactClose = false,
-}: { fullscreen: boolean; onToggleFullscreen: () => void; onClose: () => void; closeTooltip: string; compactClose?: boolean }) {
+  fullscreen, onToggleFullscreen, onClose, closeTooltip,
+}: { fullscreen: boolean; onToggleFullscreen: () => void; onClose: () => void; closeTooltip: string }) {
   const embedded = Boolean(useDesktopPaneItem())
   return (
     <>
       <IconButton
         type="button"
         variant="ghost"
-        size="icon-sm"
+        size="icon"
         data-testid={tid.openArtifactFullscreen}
         tooltip={fullscreen ? common_fullscreen_exit() : community_messages_block_expand_fullscreen()}
         aria-pressed={fullscreen}
         onClick={onToggleFullscreen}
-        className="hidden size-8 sm:inline-flex"
+        className={cn("hidden sm:inline-flex", ARTIFACT_TOOLBAR_ICON_BTN_CLASS)}
       >
         {fullscreen ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
       </IconButton>
       {!embedded && (
-        <IconButton type="button" variant="ghost" size="icon-sm" tooltip={closeTooltip} onClick={onClose} className={compactClose ? "size-8" : "size-11 sm:size-8"}>
+        <IconButton
+          type="button"
+          variant="ghost"
+          size="icon"
+          tooltip={closeTooltip}
+          onClick={onClose}
+          className={ARTIFACT_TOOLBAR_ICON_BTN_CLASS}
+        >
           <XIcon className="size-4" />
         </IconButton>
       )}
@@ -68,10 +119,10 @@ export function ArtifactCornerActions({
   fullscreen, onToggleFullscreen, onClose, closeTooltip, leading,
 }: { fullscreen: boolean; onToggleFullscreen: () => void; onClose: () => void; closeTooltip: string; leading?: React.ReactNode }) {
   return (
-    <div data-testid={tid.sheetCornerActions} className="absolute top-3 right-3 z-30 flex items-center gap-0.5 rounded-full border border-border bg-card p-1 text-foreground shadow-sm">
+    <ArtifactActionBar testId={tid.sheetCornerActions} className="absolute top-3 right-3 z-30">
       {leading}
       <ArtifactWindowButtons fullscreen={fullscreen} onToggleFullscreen={onToggleFullscreen} onClose={onClose} closeTooltip={closeTooltip} />
-    </div>
+    </ArtifactActionBar>
   )
 }
 
@@ -132,7 +183,11 @@ export function ArtifactConflictBanner({
   message, saving, onReload, onOverwrite,
 }: { message: string; saving: boolean; onReload: () => void; onOverwrite: () => void }) {
   return (
-    <div role="alert" data-testid={tid.docConflictBanner} className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/70 px-4 py-2 text-xs">
+    <div
+      role="alert"
+      data-testid={tid.docConflictBanner}
+      className="flex flex-wrap items-center justify-between gap-2 bg-muted/70 px-4 py-2 text-xs"
+    >
       <p className="text-foreground">{message}</p>
       <div className="flex items-center gap-2">
         <Button

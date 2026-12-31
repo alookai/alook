@@ -53,6 +53,8 @@ import {
   Shield,
 } from "@/components/icons/lucide"
 import {
+  ARTIFACT_TOOLBAR_ICON_BTN_CLASS,
+  ARTIFACT_TOOLBAR_ICON_OR_LABEL_BTN_CLASS,
   ArtifactCornerActions,
   ArtifactErrorState,
   PageLoadingOverlay,
@@ -122,11 +124,11 @@ function DocTocPopover({ headings }: { headings: DocHeading[] }) {
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-sm"
+                  size="icon"
                   ref={trigger}
                   aria-label={community_messages_artifact_contents()}
                   data-testid={tid.docTocTrigger}
-                  className="size-11 sm:size-8"
+                  className={ARTIFACT_TOOLBAR_ICON_BTN_CLASS}
                 />
               }
             />
@@ -234,8 +236,9 @@ function PageSharePopover({ pageId }: { pageId: string }) {
             type="button"
             variant="ghost"
             size="sm"
+            aria-label={common_action_share()}
             data-testid={tid.openArtifactShareTrigger}
-            className="h-11 gap-1.5 px-2.5 text-xs font-medium sm:h-8"
+            className={ARTIFACT_TOOLBAR_ICON_OR_LABEL_BTN_CLASS}
           />
         }
       >
@@ -404,7 +407,7 @@ export function OpenArtifactSheet({
               <>
                 <SheetTitle className="sr-only">{title}</SheetTitle>
                 {!srOnly && (
-                  <span className="truncate text-sm font-medium text-foreground">
+                  <span className="truncate text-sm font-medium leading-snug text-foreground">
                     {title}
                   </span>
                 )}
