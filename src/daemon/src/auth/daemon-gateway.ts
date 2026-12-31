@@ -356,7 +356,7 @@ export class DaemonGateway {
   }
 
   isPinned(): boolean { return this.store?.isPinned() === true; }
-  tagPinnedServerFields(body: Record<string, unknown>, kind: "properties" | "channels"): boolean {
+  tagPinnedServerFields(body: Record<string, unknown>, kind: "properties" | "channels" | "schedules"): boolean {
     return this.isPinned() ? tagPinnedServerFields(body, kind) : false;
   }
   getPinnedOwnerHandle(): string | undefined {
@@ -416,6 +416,9 @@ export class DaemonGateway {
   removeAuthorizedSchedule(botId: string, scheduleId: string): void {
     this.store?.removeAuthorizedSchedule(botId, scheduleId);
   }
+  consumeOneTimeSchedule(botId: string, scheduleId: string): void {
+    this.store?.consumeOneTimeSchedule(botId, scheduleId);
+  }
   async seedExistingSchedulesFromCloud(
     apiBaseUrl: string,
     botIds: readonly string[],
@@ -425,12 +428,12 @@ export class DaemonGateway {
     if (!this.store?.needsScheduleSeed()) return true;
     if (botIds.length === 0) {
       if (!shouldMarkSeeded()) return false;
-      this.store.seedAuthorizedSchedules([], true);
+      this.store.seedAuthorizedSchedules([]);
       return true;
     }
     const { items, allOk } = await fetchSchedulesForSeed(apiBaseUrl, botIds, getRunnerKey);
     const canMark = allOk && shouldMarkSeeded();
-    if (items.length > 0 || canMark) this.store.seedAuthorizedSchedules(items, canMark);
+    if (canMark) this.store.seedAuthorizedSchedules(items);
     return canMark;
   }
 

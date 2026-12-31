@@ -116,6 +116,7 @@ export interface DaemonLocalServicesDeps {
   e2eeKey?: MachineE2eeKeyPair;
   peerKeyPinStore?: PeerKeyPinStore;
   ownerIngress?: DaemonGateway;
+  protectedTransferDirs?: DaemonLocalServices["protectedTransferDirs"];
   onOwnerTrustChanged?: (change?: { readyChanged?: boolean; trustRootChanged?: boolean }) => void;
   getOwnerTrustSeeds?: () => {
     seedBotIds: string[];
@@ -217,6 +218,7 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
     ...(deps.e2eeKey ? { e2eeKey: deps.e2eeKey } : {}),
     ...(deps.peerKeyPinStore ? { peerKeyPinStore: deps.peerKeyPinStore } : {}),
     ...(deps.ownerIngress ? { ownerIngress: deps.ownerIngress } : {}),
+    ...(deps.protectedTransferDirs ? { protectedTransferDirs: deps.protectedTransferDirs } : {}),
     ...(deps.onOwnerTrustChanged ? { onOwnerTrustChanged: deps.onOwnerTrustChanged } : {}),
     ...(deps.getOwnerTrustSeeds ? { getOwnerTrustSeeds: deps.getOwnerTrustSeeds } : {}),
     wakeIngress: (frame) => {

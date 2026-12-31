@@ -23,6 +23,7 @@ import {
 } from "./computer-host-ops.js";
 import * as L from "./computer-codeact-schema.js";
 import { COMPUTER_SCRIPT_WORKER_SOURCE, GUEST_HELPERS } from "./computer-script-worker.js";
+import type { TransferProtectedDirs } from "./remote-transfer.js";
 
 export { REMOTE_SCRIPT_MAX_TIMEOUT_MS, SCRIPT_MAX_SCREENSHOTS, describeComputerCodeActSchema } from "./computer-codeact-schema.js";
 
@@ -180,6 +181,7 @@ export interface ExecuteComputerScriptOptions {
   allowMutations: boolean;
   controller: ComputerScriptExecutor;
   signal?: AbortSignal;
+  protectedDirs?: TransferProtectedDirs;
 }
 
 const SCRIPT_API_METHODS: readonly string[] = [
@@ -426,6 +428,7 @@ interface ScriptRunState {
   actorKey: string;
   allowMutations: boolean;
   controller: ComputerScriptExecutor;
+  protectedDirs?: TransferProtectedDirs;
   scriptAbort: AbortController;
   logs: string[];
   logBytes: number;
@@ -470,7 +473,10 @@ async function runHostBridgeCall(
     callParams.signal = state.scriptAbort.signal;
   }
   const val = isHostComputerOp(normalized.op)
-    ? await executeHostComputerOp(normalized.op, callParams, { signal: state.scriptAbort.signal })
+    ? await executeHostComputerOp(normalized.op, callParams, {
+        signal: state.scriptAbort.signal,
+        protectedDirs: state.protectedDirs,
+      })
     : await state.controller.execute(
         state.actorKey,
         callParams !== undefined ? { op: normalized.op, params: callParams } : { op: normalized.op },
@@ -667,6 +673,7 @@ export async function executeComputerScript(
       actorKey: options.actorKey,
       allowMutations: options.allowMutations,
       controller: options.controller,
+      protectedDirs: options.protectedDirs,
       scriptAbort: new AbortController(),
       logs: [],
       logBytes: 0,

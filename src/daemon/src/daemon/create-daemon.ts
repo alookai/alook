@@ -533,6 +533,13 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     ...opts.runtimeReprobe,
   });
 
+  const protectedTransferDirs = {
+    baseDirs: opts.daemonDataDir ? [opts.daemonDataDir] : [],
+    daemonDirs: [
+      ...(opts.daemonDir ? [opts.daemonDir] : []),
+      ...(opts.fsmTraceDir && opts.fsmTraceDir !== opts.daemonDir ? [opts.fsmTraceDir] : []),
+    ],
+  };
   const installSource = resolveDaemonInstallSource({ explicit: opts.installSource });
   const localServices = createDaemonLocalServices({
     machineId: opts.machineId,
@@ -540,6 +547,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     hostFingerprint,
     ownerUserId: opts.ownerUserId,
     installSource,
+    protectedTransferDirs,
     localMachineService,
     localClones: localClones.runtime,
     localTriggers,
@@ -793,6 +801,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   wsHandlersRef = registerDaemonWsHandlers({
     opts, channel, imConnectorManager, runtimeUpdater, accountsService, localPiiStore, localTriggers, inboxAckBeacons,
     selfMachineId: opts.machineId, e2eeKey, peerKeyPinStore, replayGuard: tunnelReplayGuard,
+    protectedTransferDirs,
     ...(ownerIngress ? { ownerIngress } : {}),
     onOpTelemetry: telemetry.recordOpTelemetry,
     recordPiiTelemetry: telemetry.recordPiiTelemetry,

@@ -19,6 +19,7 @@ import type { BotWriteFence } from "./daemon-bot-sync.js";
 import type { RuntimeReprobeResult } from "./runtime-self-heal.js";
 import type { OwnerBotProfilePin } from "../auth/owner-trust-store.js";
 import type { DaemonGateway } from "../auth/daemon-gateway.js";
+import type { TransferProtectedDirs } from "../credentials/remote-transfer.js";
 
 interface LocalMemoryService {
   commit: (
@@ -72,6 +73,7 @@ export interface DaemonLocalServices {
   e2eeKey?: MachineE2eeKeyPair;
   peerKeyPinStore?: PeerKeyPinStore;
   ownerIngress?: DaemonGateway;
+  protectedTransferDirs?: TransferProtectedDirs;
   onOwnerTrustChanged?: (change?: { readyChanged?: boolean; trustRootChanged?: boolean }) => void;
   getOwnerTrustSeeds?: () => {
     seedBotIds: string[];

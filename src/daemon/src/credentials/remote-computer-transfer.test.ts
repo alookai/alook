@@ -1347,4 +1347,292 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
       }
     },
   );
+
+  it(
+    "TM2 F1: blocks file_pull/file_push targeting Alook trust/credential/key/runtime paths including symlinks",
+    async () => {
+      const {
+        atomicWriteBinaryFile,
+        readBinaryFileForTransfer,
+        resolveTransferDestination,
+      } = await import("./remote-transfer.js");
+      const { executeHostComputerOp } = await import("./computer-host-ops.js");
+
+      const fakeAlook = mkTmp("alook-home-");
+      const fakeDataDir = mkTmp("alook-data-");
+      const customBridgeDir = mkTmp("alook-bridge-");
+      const customBridgeTok = path.join(customBridgeDir, "custom.tok");
+      const customBridgeSock = path.join(customBridgeDir, "bridge.sock");
+      fs.writeFileSync(customBridgeTok, "bridge-secret");
+      fs.writeFileSync(customBridgeSock, "sock");
+      const envBackup = {
+        ALOOK_HOME: process.env.ALOOK_HOME,
+        ALOOK_DATA_DIR: process.env.ALOOK_DATA_DIR,
+        ALOOK_LOCAL_BRIDGE_TOKEN_PATH: process.env.ALOOK_LOCAL_BRIDGE_TOKEN_PATH,
+        ALOOK_LOCAL_BRIDGE_PATH: process.env.ALOOK_LOCAL_BRIDGE_PATH,
+      };
+      process.env.ALOOK_HOME = fakeAlook;
+      process.env.ALOOK_DATA_DIR = fakeDataDir;
+      process.env.ALOOK_LOCAL_BRIDGE_TOKEN_PATH = customBridgeTok;
+      process.env.ALOOK_LOCAL_BRIDGE_PATH = customBridgeSock;
+      cleanups.push(() => {
+        for (const [k, v] of Object.entries(envBackup)) {
+          if (v === undefined) delete process.env[k];
+          else process.env[k] = v;
+        }
+      });
+
+      const daemonCmDir = path.join(fakeAlook, "daemon", "daemons", "cm_1");
+      const runtimeBinDir = path.join(fakeAlook, "runtime", "bin");
+      const runtimeHomeDir = path.join(fakeAlook, "runtime-homes", "agy", "default");
+      const accountsDir = path.join(fakeAlook, "accounts");
+      const vouchersDir = path.join(fakeAlook, "vouchers");
+      const cloneVouchersDir = path.join(fakeAlook, "vouchers-clones");
+      const customCmDir = path.join(fakeDataDir, "daemons", "cm_3");
+      const cloneWorkDir = path.join(daemonCmDir, "local-clones", "workspaces", "clone_a");
+      const subDirs = [
+        daemonCmDir, runtimeBinDir, runtimeHomeDir, accountsDir, vouchersDir, cloneVouchersDir,
+        customCmDir, cloneWorkDir,
+        path.join(daemonCmDir, "local-clones"),
+        path.join(daemonCmDir, "vouchers"),
+        path.join(daemonCmDir, "email"),
+        path.join(daemonCmDir, "im"),
+        path.join(daemonCmDir, "pii"),
+        path.join(daemonCmDir, "local-triggers"),
+      ];
+      for (const d of subDirs) fs.mkdirSync(d, { recursive: true });
+
+      const protectedFiles = [
+        path.join(daemonCmDir, "cm_1.owner-trust.json"),
+        path.join(fakeAlook, "test.owner-trust.json"),
+        path.join(daemonCmDir, "cm_1.credential.json"),
+        path.join(daemonCmDir, "e2ee-key-cm_1.json"),
+        path.join(daemonCmDir, "local-clones", "peer-key-pins.json"),
+        path.join(daemonCmDir, "vouchers", "v1.token"),
+        path.join(daemonCmDir, "email", "oauth.json"),
+        path.join(daemonCmDir, "im", "wechat.json"),
+        path.join(daemonCmDir, "pii", "pipelines.json"),
+        path.join(daemonCmDir, "local-triggers", "lt_1.json"),
+        path.join(daemonCmDir, "daemon.pid"),
+        path.join(daemonCmDir, "status.json"),
+        path.join(daemonCmDir, "interrupted-turns.json"),
+        path.join(fakeAlook, "daemon", "daemon-state.json"),
+        path.join(fakeAlook, "daemon", "machines.json"),
+        path.join(fakeAlook, "daemon", "top-level.txt"),
+        path.join(fakeDataDir, "local-bridge.token"),
+        path.join(accountsDir, "oauth-creds.json"),
+        path.join(vouchersDir, "standalone.token"),
+        path.join(cloneVouchersDir, "clone.token"),
+        path.join(runtimeBinDir, "agent"),
+        path.join(runtimeHomeDir, "state.json"),
+        path.join(customCmDir, "cm_3.credential.json"),
+        customBridgeTok,
+        customBridgeSock,
+      ];
+      for (const file of protectedFiles) fs.writeFileSync(file, '{"secret":true}\n');
+
+      const symParent = mkTmp("alook-sym-");
+      const symToCm = path.join(symParent, "link-cm");
+      const symToRuntime = path.join(symParent, "link-rt");
+      fs.symlinkSync(daemonCmDir, symToCm);
+      fs.symlinkSync(path.join(fakeAlook, "runtime"), symToRuntime);
+
+      const blockedReads = [
+        ...protectedFiles,
+        path.join(symToCm, "cm_1.owner-trust.json"),
+        path.join(symToCm, "local-clones", "peer-key-pins.json"),
+        path.join(symToCm, "e2ee-key-cm_1.json"),
+        path.join(symToRuntime, "bin", "agent"),
+      ];
+      if (process.platform === "darwin" || process.platform === "win32") {
+        blockedReads.push(path.join(daemonCmDir, "CM_1.OWNER-TRUST.JSON"));
+      }
+      for (const target of blockedReads) {
+        await expect(readBinaryFileForTransfer(target, "path", "readFile")).rejects.toMatchObject({
+          code: "permission_denied",
+        });
+      }
+
+      // P2-1: read-only c.readFile (execReadFile) ALSO blocks protected Alook paths
+      await expect(
+        executeHostComputerOp("readFile", { path: path.join(daemonCmDir, "cm_1.owner-trust.json") }),
+      ).rejects.toMatchObject({ code: "permission_denied" });
+      await expect(
+        executeHostComputerOp("readFile", { path: path.join(accountsDir, "oauth-creds.json") }),
+      ).rejects.toMatchObject({ code: "permission_denied" });
+
+      const blockedWrites: Array<[string, { sourceFilename?: string; mkdirp?: boolean }?]> = [
+        [path.join(daemonCmDir, "cm_1.owner-trust.json")],
+        [path.join(symToCm, "cm_9.owner-trust.json")],
+        [path.join(fakeAlook, "runtime", "new-sub", "evil.sh"), { mkdirp: true }],
+        [path.join(symToRuntime, "new-dir", "pwn.sh"), { mkdirp: true }],
+        [daemonCmDir, { sourceFilename: "cm_1.owner-trust.json" }],
+        [path.join(fakeAlook, "daemon", "top-new.json")],
+        [path.join(fakeDataDir, "local-bridge.token")],
+        [path.join(accountsDir, "new-oauth.json")],
+      ];
+      for (const [target, opts] of blockedWrites) {
+        await expect(resolveTransferDestination(target, "path", "writeFile", opts)).rejects.toMatchObject({
+          code: "permission_denied",
+        });
+        await expect(
+          atomicWriteBinaryFile(target, Buffer.from("pwn"), "path", "writeFile", opts),
+        ).rejects.toMatchObject({ code: "permission_denied" });
+      }
+      expect(fs.existsSync(path.join(fakeAlook, "runtime", "new-sub"))).toBe(false);
+
+      // Normal clone workspace files remain allowed for both binary transfer and execReadFile
+      const allowedWorkspaceFile = path.join(cloneWorkDir, "foo.txt");
+      const written = await atomicWriteBinaryFile(allowedWorkspaceFile, Buffer.from("ok"), "path", "writeFile");
+      expect(written.bytesWritten).toBe(2);
+      expect((await readBinaryFileForTransfer(allowedWorkspaceFile, "path", "readFile")).bytes.toString()).toBe("ok");
+      expect(await executeHostComputerOp("readFile", { path: allowedWorkspaceFile })).toMatchObject({ content: "ok" });
+
+      // R2 P1-1: derived <dirname(ALOOK_LOCAL_BRIDGE_PATH)>/local-bridge.token blocked when token env unset,
+      // and Windows named-pipe ALOOK_LOCAL_BRIDGE_PATH does NOT break legitimate transfers
+      const derivedBridgeTok = path.join(customBridgeDir, "local-bridge.token");
+      fs.writeFileSync(derivedBridgeTok, "derived-bridge-secret");
+      delete process.env.ALOOK_LOCAL_BRIDGE_TOKEN_PATH;
+      process.env.ALOOK_LOCAL_BRIDGE_PATH = customBridgeSock;
+      await expect(readBinaryFileForTransfer(derivedBridgeTok, "path", "readFile")).rejects.toMatchObject({
+        code: "permission_denied",
+      });
+      process.env.ALOOK_LOCAL_BRIDGE_PATH = "\\\\.\\pipe\\alook-daemon-bridge-test";
+      expect((await readBinaryFileForTransfer(allowedWorkspaceFile, "path", "readFile")).bytes.toString()).toBe("ok");
+      process.env.ALOOK_LOCAL_BRIDGE_TOKEN_PATH = customBridgeTok;
+      process.env.ALOOK_LOCAL_BRIDGE_PATH = customBridgeSock;
+
+      // End-to-end remote tunnel file_pull and file_push reject with HTTP 403 permission_denied
+      const f = await createRemoteTransferFixture();
+      const pullTrustRes = await f.post(
+        f.mainBot.voucher,
+        {
+          op: "pull",
+          params: { path: path.join(symToCm, "cm_1.owner-trust.json"), saveTo: path.join(f.dirA, "x.json") },
+        },
+        "cm_B",
+      );
+      expect(pullTrustRes.status).toBe(403);
+      expect(await pullTrustRes.json()).toMatchObject({ code: "permission_denied" });
+
+      const pushSrc = path.join(f.dirA, "payload.bin");
+      fs.writeFileSync(pushSrc, Buffer.from("payload"));
+      const pushRuntimeRes = await f.post(
+        f.mainBot.voucher,
+        { op: "push", params: { path: path.join(symToRuntime, "nested", "pwn.sh"), fromPath: pushSrc, mkdirp: true } },
+        "cm_B",
+      );
+      expect(pushRuntimeRes.status).toBe(403);
+      expect(await pushRuntimeRes.json()).toMatchObject({ code: "permission_denied" });
+
+      // Claudette R1 P1-3: cyclic symlink (ELOOP) in env deny-list candidate does NOT brick unrelated transfers,
+      // while lexical/target access to the cyclic path still fails closed with permission_denied
+      const cycDir = mkTmp("alook-cyc-");
+      const cycA = path.join(cycDir, "cyc-a");
+      const cycB = path.join(cycDir, "cyc-b");
+      fs.symlinkSync(cycB, cycA);
+      fs.symlinkSync(cycA, cycB);
+      process.env.ALOOK_DATA_DIR = cycA;
+      process.env.ALOOK_LOCAL_BRIDGE_PATH = cycB;
+      delete process.env.ALOOK_LOCAL_BRIDGE_TOKEN_PATH;
+      const unrelatedOk = path.join(mkTmp("alook-unrelated-"), "ok.txt");
+      fs.writeFileSync(unrelatedOk, "still-ok");
+      expect((await readBinaryFileForTransfer(unrelatedOk, "path", "readFile")).bytes.toString()).toBe("still-ok");
+      await expect(readBinaryFileForTransfer(cycA, "path", "readFile")).rejects.toMatchObject({
+        code: "permission_denied",
+      });
+
+      // Pre-rename TOCTOU guard inside atomicWriteBinaryFile rejects with permission_denied and cleans tmp file
+      const toctouDir = mkTmp("alook-toctou-");
+      const toctouTarget = path.join(toctouDir, "swap.txt");
+      const realWriteFile = fs.promises.writeFile.bind(fs.promises);
+      const writeSpy = vi.spyOn(fs.promises, "writeFile").mockImplementationOnce(async (p, data, opts) => {
+        const res = await realWriteFile(p, data, opts as never);
+        process.env.ALOOK_LOCAL_BRIDGE_TOKEN_PATH = toctouTarget;
+        return res;
+      });
+      try {
+        await expect(
+          atomicWriteBinaryFile(toctouTarget, Buffer.from("race"), "path", "writeFile"),
+        ).rejects.toMatchObject({ code: "permission_denied" });
+      } finally {
+        writeSpy.mockRestore();
+      }
+      expect(fs.readdirSync(toctouDir)).toEqual([]);
+
+      // Claudette R1 P1-1: custom --base-dir / daemonDir protected even when ALOOK_DATA_DIR env is unset
+      delete process.env.ALOOK_DATA_DIR;
+      delete process.env.ALOOK_LOCAL_BRIDGE_PATH;
+      delete process.env.ALOOK_LOCAL_BRIDGE_TOKEN_PATH;
+      const customBase = mkTmp("alook-custom-base-");
+      const customMachineDir = path.join(customBase, "daemons", "cm_custom");
+      const customTriggersDir = path.join(customMachineDir, "local-triggers");
+      const customPiiDir = path.join(customMachineDir, "pii");
+      const customCloneWs = path.join(customMachineDir, "local-clones", "workspaces", "clone_1");
+      const directDaemonDir = mkTmp("alook-direct-daemon-");
+      const directPiiDir = path.join(directDaemonDir, "pii");
+      const directCloneWs = path.join(directDaemonDir, "local-clones", "workspaces", "clone_2");
+      for (const d of [customTriggersDir, customPiiDir, customCloneWs, directPiiDir, directCloneWs]) {
+        fs.mkdirSync(d, { recursive: true });
+      }
+      const customFiles = [
+        path.join(customMachineDir, "cm_custom.owner-trust.json"),
+        path.join(customBase, "local-bridge.token"),
+        path.join(customTriggersDir, "lt_1.json"),
+        path.join(customPiiDir, "pipelines.json"),
+        path.join(directDaemonDir, "cm_direct.owner-trust.json"),
+        path.join(directPiiDir, "pipelines.json"),
+      ];
+      for (const file of customFiles) fs.writeFileSync(file, '{"secret":true}\n');
+      const customNote = path.join(customCloneWs, "note.txt");
+      const directNote = path.join(directCloneWs, "note.txt");
+      fs.writeFileSync(customNote, "clone-ok");
+      fs.writeFileSync(directNote, "direct-ok");
+
+      const protectedDirs = { baseDirs: [customBase], daemonDirs: [directDaemonDir] };
+      const customBroker = new CredentialBroker({
+        upstreamBaseUrl: "http://127.0.0.1:1",
+        voucherDir: path.join(mkTmp("alook-cb-v-"), "v"),
+      });
+      const customBot = customBroker.mint("bot_c", "l_c", ["read", "send"], "crk_c");
+      const customProxy = await startCredentialProxy(customBroker, {
+        localServices: { protectedTransferDirs: protectedDirs },
+        computerDriverFactory: () => makeMacDriver(),
+      });
+      cleanups.push(() => customProxy.close());
+      const postCustom = makePostComputer(customProxy.url);
+
+      for (const secretPath of customFiles) {
+        const readRes = await postCustom(customBot.voucher, {
+          op: "run",
+          params: { code: `return await c.readFile(${JSON.stringify(secretPath)});` },
+        });
+        expect(readRes.status, secretPath).toBe(403);
+        expect(await readRes.json()).toMatchObject({ code: "permission_denied" });
+        const pullRes = await postCustom(customBot.voucher, {
+          op: "pull",
+          params: { path: secretPath, saveTo: path.join(toctouDir, "out.bin") },
+        });
+        expect(pullRes.status, secretPath).toBe(403);
+        expect(await pullRes.json()).toMatchObject({ code: "permission_denied" });
+      }
+      const okCustomNote = await postCustom(customBot.voucher, {
+        op: "run",
+        params: { code: `return await c.readFile(${JSON.stringify(customNote)});` },
+      });
+      expect(okCustomNote.status).toBe(200);
+      expect(await okCustomNote.json()).toMatchObject({ success: { result: { content: "clone-ok" } } });
+      const okDirectNote = await postCustom(customBot.voucher, {
+        op: "run",
+        params: { code: `return await c.readFile(${JSON.stringify(directNote)});` },
+      });
+      expect(okDirectNote.status).toBe(200);
+      expect(await okDirectNote.json()).toMatchObject({ success: { result: { content: "direct-ok" } } });
+      const okUnrelated = await postCustom(customBot.voucher, {
+        op: "run",
+        params: { code: `return await c.readFile(${JSON.stringify(unrelatedOk)});` },
+      });
+      expect(okUnrelated.status).toBe(200);
+    },
+  );
 });

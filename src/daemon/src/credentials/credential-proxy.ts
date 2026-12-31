@@ -222,6 +222,7 @@ export async function startCredentialProxy(
           requestUrl: ctx.requestUrl, selfMachineId, remoteTunnel, piiProxy,
           serverBaseUrl: ctx.broker.upstreamBaseUrl, onOpTelemetry: ctx.onOpTelemetry,
           log: ctx.log, assertWriteAlive: ctx.assertWriteAlive, onPiiError: ctx.reportPiiError,
+          protectedDirs: localServices?.protectedTransferDirs,
         });
         return { handled: true };
       },

@@ -394,4 +394,221 @@ describe("proxy-upstream-forward coverage — history sanitize, properties/chann
       await new Promise<void>((r) => upstream.close(() => r()));
     }
   });
+
+  it(
+    "TM2 F3: pins isRecurring, consumes one-time schedules on --ack, and tags pinned GET /schedule/events",
+    async () => {
+    const { store, gateway } = createPinnedGateway({
+      daemonDir: tmp.mkDir(),
+      machineId: MACHINE_ID,
+      ownerUserId: OWNER_ID,
+      seedBotIds: ["bot_1"],
+    });
+    let nextId = 0;
+    const upstream = http.createServer((req, res) => {
+      const url = req.url ?? "";
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        res.setHeader("content-type", "application/json");
+        if (req.method === "POST" && url === "/api/community/schedule/events") {
+          nextId += 1;
+          const ids = ["sch_once", "sch_once_bare", "sch_once_resched", "sch_rec"];
+          const id = ids[nextId - 1] ?? `sch_extra_${nextId}`;
+          res.writeHead(201);
+          res.end(JSON.stringify({
+            event: {
+              id,
+              title: "Server POST title",
+              description: "Server POST desc",
+              sourceMessage: { preview: "Server POST preview" },
+              lastExecution: { status: "failed", lastError: "Server POST err" },
+            },
+          }));
+          return;
+        }
+        if (req.method === "GET" && url === "/api/community/schedule/events") {
+          res.end(JSON.stringify({
+            events: [{
+              id: "sch_1",
+              title: "Daily check [SERVER]",
+              description: "Run audit",
+              sourceMessage: { preview: "Bound msg preview" },
+              lastExecution: { status: "failed", ackResult: "All good", lastError: "Timeout err" },
+            }],
+            occurrences: [{ eventId: "sch_1", runStatus: "completed", ackResult: "Occ summary" }],
+            creators: [],
+          }));
+          return;
+        }
+        if (req.method === "GET" && url === "/api/community/schedule/events/sch_1") {
+          res.end(JSON.stringify({
+            event: {
+              id: "sch_1",
+              title: "Single event",
+              description: "Item desc",
+              sourceMessage: { preview: "Item preview" },
+              lastExecution: { status: "failed", ackResult: "Item ack", lastError: "Item err" },
+            },
+          }));
+          return;
+        }
+        if (req.method === "PATCH" && url.startsWith("/api/community/schedule/events/")) {
+          const parsedBody = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as Record<string, unknown>;
+          const id = url.split("/").pop();
+          const nextRunAt = typeof parsedBody.startAt === "string"
+            ? parsedBody.startAt
+            : id === "sch_once_resched" && parsedBody.ackResult === "keep-future"
+              ? "2027-01-06T00:00:00.000Z"
+              : null;
+          res.end(JSON.stringify({
+            event: {
+              id,
+              title: "Server PATCH title",
+              description: "Server PATCH desc",
+              nextRunAt,
+              sourceMessage: { preview: "Server PATCH preview" },
+              lastExecution: { status: "completed", ackResult: "Server PATCH ack", lastError: "Server PATCH err" },
+            },
+          }));
+          return;
+        }
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+    await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r));
+    const port = (upstream.address() as AddressInfo).port;
+    const broker = new CredentialBroker({
+      upstreamBaseUrl: `http://127.0.0.1:${port}`,
+      voucherDir: tmp.mkDir(),
+    });
+    const proxy = await startCredentialProxy(broker, {
+      capabilityResolver: () => "all",
+      localServices: { ownerIngress: gateway } as never,
+    });
+    const token = broker.mint("bot_1", "launch_1", ["all"], "rk_test").voucher;
+    const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+
+    try {
+      // 1. POST creates one-time & recurring pins AND tags server response fields [SERVER]
+      const postOnce = await fetch(`${proxy.url}/api/community/schedule/events`, {
+        method: "POST", headers, body: JSON.stringify({ title: "Once", description: "D1" }),
+      });
+      expect(postOnce.status).toBe(201);
+      expect(((await postOnce.json()) as { event: Record<string, unknown> }).event).toMatchObject({
+        title: "[SERVER] Server POST title",
+        description: "[SERVER] Server POST desc",
+        sourceMessage: { preview: "[SERVER] Server POST preview" },
+        lastExecution: { lastError: "[SERVER] Server POST err" },
+      });
+      expect((await fetch(`${proxy.url}/api/community/schedule/events`, {
+        method: "POST", headers, body: JSON.stringify({ title: "OnceBare", description: "D1b" }),
+      })).status).toBe(201);
+      expect((await fetch(`${proxy.url}/api/community/schedule/events`, {
+        method: "POST", headers, body: JSON.stringify({ title: "OnceResched", description: "D1c" }),
+      })).status).toBe(201);
+      expect((await fetch(`${proxy.url}/api/community/schedule/events`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ title: "Rec", description: "D2", recurrence: { freq: "daily", interval: 1 } }),
+      })).status).toBe(201);
+      expect(store.getStatus().trust?.authorizedSchedules["bot_1:sch_once"]?.isRecurring).toBe(false);
+      expect(store.getStatus().trust?.authorizedSchedules["bot_1:sch_once_bare"]?.isRecurring).toBe(false);
+      expect(store.getStatus().trust?.authorizedSchedules["bot_1:sch_once_resched"]?.isRecurring).toBe(false);
+      expect(store.getStatus().trust?.authorizedSchedules["bot_1:sch_rec"]?.isRecurring).toBe(true);
+
+      // 2. PATCH { ack: true, ackResult } AND bare { ack: true } with nextRunAt: null consume one-time pins;
+      //    PATCH { ack: true, startAt }, non-null nextRunAt, or plain { startAt } keep one-time pins intact
+      expect((await fetch(`${proxy.url}/api/community/schedule/events/sch_once_resched`, {
+        method: "PATCH", headers, body: JSON.stringify({ startAt: "2027-01-04T00:00:00.000Z" }),
+      })).status).toBe(200);
+      expect(store.getStatus().trust?.authorizedSchedules["bot_1:sch_once_resched"]).toBeDefined();
+
+      expect((await fetch(`${proxy.url}/api/community/schedule/events/sch_once_resched`, {
+        method: "PATCH", headers, body: JSON.stringify({ ack: true, startAt: "2027-01-05T00:00:00.000Z" }),
+      })).status).toBe(200);
+      expect(store.getStatus().trust?.authorizedSchedules["bot_1:sch_once_resched"]).toBeDefined();
+
+      expect((await fetch(`${proxy.url}/api/community/schedule/events/sch_once_resched`, {
+        method: "PATCH", headers, body: JSON.stringify({ ack: true, ackResult: "keep-future" }),
+      })).status).toBe(200);
+      expect(store.getStatus().trust?.authorizedSchedules["bot_1:sch_once_resched"]).toBeDefined();
+
+      expect((await fetch(`${proxy.url}/api/community/schedule/events/sch_once_resched`, {
+        method: "PATCH", headers, body: JSON.stringify({ ack: true }),
+      })).status).toBe(200);
+      expect(store.getStatus().trust?.authorizedSchedules["bot_1:sch_once_resched"]).toBeUndefined();
+      const patchAck = await fetch(`${proxy.url}/api/community/schedule/events/sch_once`, {
+        method: "PATCH", headers, body: JSON.stringify({ ack: true, ackResult: "done once" }),
+      });
+      expect(patchAck.status).toBe(200);
+      expect(((await patchAck.json()) as { event: Record<string, unknown> }).event).toMatchObject({
+        title: "[SERVER] Server PATCH title",
+        description: "[SERVER] Server PATCH desc",
+        sourceMessage: { preview: "[SERVER] Server PATCH preview" },
+        lastExecution: { ackResult: "[SERVER] Server PATCH ack", lastError: "[SERVER] Server PATCH err" },
+      });
+      expect(store.getStatus().trust?.authorizedSchedules["bot_1:sch_once"]).toBeUndefined();
+
+      expect((await fetch(`${proxy.url}/api/community/schedule/events/sch_once_bare`, {
+        method: "PATCH", headers, body: JSON.stringify({ ack: true }),
+      })).status).toBe(200);
+      expect(store.getStatus().trust?.authorizedSchedules["bot_1:sch_once_bare"]).toBeUndefined();
+
+      expect((await fetch(`${proxy.url}/api/community/schedule/events/sch_rec`, {
+        method: "PATCH", headers, body: JSON.stringify({ ack: true, ackResult: "done run 1" }),
+      })).status).toBe(200);
+      expect(store.getStatus().trust?.authorizedSchedules["bot_1:sch_rec"]?.isRecurring).toBe(true);
+
+      // 3. PATCH removing recurrence flips isRecurring to false, then --ack consumes it
+      expect((await fetch(`${proxy.url}/api/community/schedule/events/sch_rec`, {
+        method: "PATCH", headers, body: JSON.stringify({ recurrence: null }),
+      })).status).toBe(200);
+      expect(store.getStatus().trust?.authorizedSchedules["bot_1:sch_rec"]?.isRecurring).toBe(false);
+      expect((await fetch(`${proxy.url}/api/community/schedule/events/sch_rec`, {
+        method: "PATCH", headers, body: JSON.stringify({ ack: true, ackResult: "final run" }),
+      })).status).toBe(200);
+      expect(store.getStatus().trust?.authorizedSchedules["bot_1:sch_rec"]).toBeUndefined();
+
+      // 4. GET collection & item tag title, description, sourceMessage.preview, ackResult, and lastError
+      const listRes = await fetch(`${proxy.url}/api/community/schedule/events`, { headers });
+      expect(listRes.status).toBe(200);
+      const listBody = (await listRes.json()) as {
+        events: Array<{
+          title: string;
+          description: string;
+          sourceMessage: { preview: string };
+          lastExecution: { ackResult: string; lastError: string };
+        }>;
+        occurrences: Array<{ ackResult: string }>;
+      };
+      expect(listBody.events[0]).toMatchObject({
+        title: "[SERVER] Daily check (SERVER)",
+        description: "[SERVER] Run audit",
+        sourceMessage: { preview: "[SERVER] Bound msg preview" },
+        lastExecution: { ackResult: "[SERVER] All good", lastError: "[SERVER] Timeout err" },
+      });
+      expect(listBody.occurrences[0]!.ackResult).toBe("[SERVER] Occ summary");
+
+      const itemRes = await fetch(`${proxy.url}/api/community/schedule/events/sch_1`, { headers });
+      expect(itemRes.status).toBe(200);
+      const itemBody = (await itemRes.json()) as {
+        event: {
+          title: string;
+          description: string;
+          sourceMessage: { preview: string };
+          lastExecution: { ackResult: string; lastError: string };
+        };
+      };
+      expect(itemBody.event).toMatchObject({
+        title: "[SERVER] Single event",
+        description: "[SERVER] Item desc",
+        sourceMessage: { preview: "[SERVER] Item preview" },
+        lastExecution: { ackResult: "[SERVER] Item ack", lastError: "[SERVER] Item err" },
+      });
+    } finally {
+      await proxy.close();
+      await new Promise<void>((r) => upstream.close(() => r()));
+    }
+  });
 });

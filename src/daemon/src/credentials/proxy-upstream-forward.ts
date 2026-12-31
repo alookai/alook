@@ -108,7 +108,7 @@ function prepareScheduleLedgerAudit(args: {
   filteredBody: Buffer | undefined;
   ownerIngress?: DaemonGateway;
   agentId: string;
-}): { transform?: JsonResponseTransform; onDeleteSuccess?: () => void; requireFailClosed: boolean } {
+}): { transform?: JsonResponseTransform; onSuccess?: () => void; requireFailClosed: boolean } {
   const { matched, method, requestUrl, filteredBody, ownerIngress, agentId } = args;
   if (!ownerIngress) return { requireFailClosed: false };
   const op = matched?.spec.id === "schedule.events.collection" && method === "POST"
@@ -129,25 +129,37 @@ function prepareScheduleLedgerAudit(args: {
   if (op === "delete") {
     return {
       requireFailClosed: false,
-      ...(pathId ? { onDeleteSuccess: () => ownerIngress.removeAuthorizedSchedule(agentId, pathId!) } : {}),
+      ...(pathId ? { onSuccess: () => ownerIngress.removeAuthorizedSchedule(agentId, pathId!) } : {}),
     };
   }
   if (!filteredBody) return { requireFailClosed: false };
-  let patch: { title?: string; description?: string; sourceMessageRef?: string } | null = null;
+  let patch: { title?: string; description?: string; sourceMessageRef?: string; isRecurring?: boolean } | null = null;
+  let hasAck = false;
+  let hasStartAt = false;
   try {
     const parsed = JSON.parse(filteredBody.toString("utf8")) as Record<string, unknown>;
+    hasAck = op === "update" && parsed.ack === true;
+    hasStartAt = op === "update" && Object.hasOwn(parsed, "startAt");
+    const isRecurring = op === "create"
+      ? Boolean(parsed.recurrence)
+      : Object.hasOwn(parsed, "recurrence")
+        ? parsed.recurrence !== null
+        : undefined;
     patch = {
       ...(typeof parsed.title === "string" ? { title: parsed.title } : {}),
       ...(typeof parsed.description === "string" ? { description: parsed.description } : {}),
       ...(typeof parsed.sourceMessageRef === "string" ? { sourceMessageRef: parsed.sourceMessageRef } : {}),
+      ...(isRecurring !== undefined ? { isRecurring } : {}),
     };
   } catch {
     return { requireFailClosed: false };
   }
   const active = op === "create"
     ? patch.title !== undefined
-    : patch.title !== undefined || patch.description !== undefined || patch.sourceMessageRef !== undefined;
-  if (!active) return { requireFailClosed: false };
+    : patch.title !== undefined || patch.description !== undefined
+      || patch.sourceMessageRef !== undefined || patch.isRecurring !== undefined;
+  const shouldConsumeOnAck = hasAck && !hasStartAt;
+  if (!active && !shouldConsumeOnAck) return { requireFailClosed: false };
   const reqPatch = patch;
   return {
     requireFailClosed: ownerIngress.isPinned(),
@@ -157,14 +169,18 @@ function prepareScheduleLedgerAudit(args: {
         : ctx.body;
       const scheduleId = pathId ?? (typeof evObj.id === "string" ? evObj.id : null);
       if (!scheduleId || !SAFE_SCHEDULE_ID_RE.test(scheduleId)) return;
-      const next = op === "create"
-        ? {
-          title: reqPatch.title,
-          description: reqPatch.description ?? "",
-          sourceMessageRef: reqPatch.sourceMessageRef ?? "",
-        }
-        : reqPatch;
-      ownerIngress.recordAuthorizedSchedule(agentId, scheduleId, next, op === "create");
+      if (active) {
+        const next = op === "create"
+          ? {
+            title: reqPatch.title,
+            description: reqPatch.description ?? "",
+            sourceMessageRef: reqPatch.sourceMessageRef ?? "",
+            isRecurring: reqPatch.isRecurring,
+          }
+          : reqPatch;
+        ownerIngress.recordAuthorizedSchedule(agentId, scheduleId, next, op === "create");
+      }
+      if (shouldConsumeOnAck && evObj.nextRunAt == null) ownerIngress.consumeOneTimeSchedule(agentId, scheduleId);
     },
   };
 }
@@ -300,22 +316,25 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
       if (result.changed) ctx.bodyModified = true;
     });
   }
-  const externalTagKind: "properties" | "channels" | null = isPinned
+  const scheduleAudit = prepareScheduleLedgerAudit({
+    matched, method, requestUrl, filteredBody, ownerIngress, agentId: reg.agentId,
+  });
+  if (scheduleAudit.transform) responseTransforms.push(scheduleAudit.transform);
+  const externalTagKind: "properties" | "channels" | "schedules" | null = isPinned
     ? matched?.spec.id === "messages.properties" && method === "GET"
       ? "properties"
       : matched?.spec.id === "servers.channels.all" || matched?.spec.id === "servers.channels.one"
         ? "channels"
-        : null
+        : (matched?.spec.id === "schedule.events.collection" && (method === "GET" || method === "POST"))
+          || (matched?.spec.id === "schedule.events.item" && (method === "GET" || method === "PATCH"))
+          ? "schedules"
+          : null
     : null;
   if (externalTagKind && ownerIngress) {
     responseTransforms.push((ctx) => {
       if (ownerIngress.tagPinnedServerFields(ctx.body, externalTagKind)) ctx.bodyModified = true;
     });
   }
-  const scheduleAudit = prepareScheduleLedgerAudit({
-    matched, method, requestUrl, filteredBody, ownerIngress, agentId: reg.agentId,
-  });
-  if (scheduleAudit.transform) responseTransforms.push(scheduleAudit.transform);
   const requiresScheduleLedger = scheduleAudit.requireFailClosed;
   if (requiresClampedSync && ownerIngress) {
     responseTransforms.push((ctx) => {
@@ -458,7 +477,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
         return;
       }
       if (res_.statusCode !== undefined && res_.statusCode >= 200 && res_.statusCode < 300) {
-        scheduleAudit.onDeleteSuccess?.();
+        scheduleAudit.onSuccess?.();
       }
       releaseInFlightPull?.();
 

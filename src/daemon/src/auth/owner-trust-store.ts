@@ -681,13 +681,12 @@ export class OwnerTrustStore {
       return next ? fitSchedulePinsToByteLimit({ ...t, authorizedSchedules: next }, OWNER_TRUST_MAX_BYTES) : null;
     });
   }
-  seedAuthorizedSchedules(items: readonly SeedScheduleItem[], markSeeded = true): void {
+  seedAuthorizedSchedules(items: readonly SeedScheduleItem[]): void {
     this.updatePinnedTrust((t) => {
       if (t.schedulesSeeded) return null;
       const next = seedSchedulePins(t.authorizedSchedules, items);
-      if (!next && !markSeeded) return null;
       return fitSchedulePinsToByteLimit(
-        { ...t, ...(next ? { authorizedSchedules: next } : {}), ...(markSeeded ? { schedulesSeeded: true } : {}) },
+        { ...t, ...(next ? { authorizedSchedules: next } : {}), schedulesSeeded: true },
         OWNER_TRUST_MAX_BYTES,
       );
     });
@@ -696,6 +695,15 @@ export class OwnerTrustStore {
     const key = scheduleLedgerKey(botId, scheduleId);
     this.updatePinnedTrust((t) => {
       if (!Object.hasOwn(t.authorizedSchedules, key)) return null;
+      const { [key]: _removed, ...rest } = t.authorizedSchedules;
+      return { ...t, authorizedSchedules: rest };
+    });
+  }
+  consumeOneTimeSchedule(botId: string, scheduleId: string): void {
+    const key = scheduleLedgerKey(botId, scheduleId);
+    this.updatePinnedTrust((t) => {
+      const pin = t.authorizedSchedules[key];
+      if (!pin || pin.isRecurring !== false) return null;
       const { [key]: _removed, ...rest } = t.authorizedSchedules;
       return { ...t, authorizedSchedules: rest };
     });

@@ -23,6 +23,7 @@ export const OwnerSchedulePinSchema = z.strictObject({
   titleHash: z.string().regex(/^[0-9a-f]{64}$/),
   descHash: z.string().regex(/^[0-9a-f]{64}$/),
   boundRefHash: z.string().regex(/^[0-9a-f]{64}$/),
+  isRecurring: z.boolean().optional(),
 });
 export type OwnerSchedulePin = z.infer<typeof OwnerSchedulePinSchema>;
 
@@ -66,6 +67,7 @@ export interface SchedulePinPatch {
   title?: string;
   description?: string;
   sourceMessageRef?: string;
+  isRecurring?: boolean;
 }
 
 export function upsertSchedulePin(
@@ -78,11 +80,13 @@ export function upsertSchedulePin(
   if (!botId || !SAFE_SCHEDULE_ID_RE.test(scheduleId) || !isValidScheduleSource(patch.sourceMessageRef)) return null;
   const hasField = patch.title !== undefined
     || patch.description !== undefined
-    || patch.sourceMessageRef !== undefined;
+    || patch.sourceMessageRef !== undefined
+    || patch.isRecurring !== undefined;
   const key = scheduleLedgerKey(botId, scheduleId);
   const prev = current[key];
   if (!isCreate && (!hasField || !prev)) return null;
   if (isCreate && !patch.title?.trim()) return null;
+  const isRecurring = patch.isRecurring !== undefined ? patch.isRecurring : (isCreate ? undefined : prev?.isRecurring);
   const pin: OwnerSchedulePin = {
     id: scheduleId,
     titleHash: patch.title !== undefined ? hashScheduleField(patch.title) : prev!.titleHash,
@@ -92,11 +96,13 @@ export function upsertSchedulePin(
     boundRefHash: patch.sourceMessageRef !== undefined
       ? hashBoundRef(patch.sourceMessageRef)
       : (isCreate ? EMPTY_SCHEDULE_HASH : prev!.boundRefHash),
+    ...(isRecurring !== undefined ? { isRecurring } : {}),
   };
   if (
     pin.titleHash === EMPTY_SCHEDULE_HASH
     || (prev && prev.id === pin.id && prev.titleHash === pin.titleHash
-      && prev.descHash === pin.descHash && prev.boundRefHash === pin.boundRefHash)
+      && prev.descHash === pin.descHash && prev.boundRefHash === pin.boundRefHash
+      && prev.isRecurring === pin.isRecurring)
   ) {
     return null;
   }
@@ -115,6 +121,7 @@ export interface SeedScheduleItem {
   title: string;
   description: string;
   sourceMessageRef: string;
+  isRecurring?: boolean;
 }
 
 export function seedSchedulePins(
@@ -139,6 +146,7 @@ export function seedSchedulePins(
       titleHash: hashScheduleField(item.title),
       descHash: hashScheduleField(item.description),
       boundRefHash: hashBoundRef(item.sourceMessageRef),
+      ...(item.isRecurring !== undefined ? { isRecurring: item.isRecurring } : {}),
     };
     perBot.set(item.botId, count + 1);
     changed = true;
@@ -167,6 +175,7 @@ export function verifyScheduledTaskPrompt(
     if (!recMatch || !RECURRENCE_DESC_RE.test(recMatch[1]!)) return false;
     isRecurring = true;
   }
+  if (pin.isRecurring !== undefined && pin.isRecurring !== isRecurring) return false;
 
   const timeMatch = (lines[3] ?? "").match(/^Scheduled time \(UTC\): (.+)$/);
   if (!timeMatch || !ISO_UTC_RE.test(timeMatch[1]!)) return false;
@@ -284,6 +293,10 @@ export async function fetchSchedulesForSeed(
           || !SAFE_SCHEDULE_ID_RE.test(r.id)
           || typeof r.title !== "string"
         ) continue;
+        const lastExec = r.lastExecution && typeof r.lastExecution === "object"
+          ? (r.lastExecution as Record<string, unknown>)
+          : null;
+        if (!r.recurrence && r.nextRunAt === null && lastExec?.status === "completed") continue;
         const src = r.sourceMessage && typeof r.sourceMessage === "object"
           ? (r.sourceMessage as Record<string, unknown>)
           : null;
@@ -295,6 +308,7 @@ export async function fetchSchedulesForSeed(
           title: r.title,
           description: typeof r.description === "string" ? r.description : "",
           sourceMessageRef,
+          isRecurring: Boolean(r.recurrence),
         });
         addedForBot += 1;
       }
