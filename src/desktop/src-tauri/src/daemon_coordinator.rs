@@ -431,7 +431,7 @@ impl NativeBootFailureStage {
     }
 }
 
-struct BootProvisionFailure {
+pub(crate) struct BootProvisionFailure {
     stage: NativeBootFailureStage,
     host_url: Option<String>,
     versions: (Option<String>, Option<String>, Option<String>),
@@ -1041,6 +1041,80 @@ pub(crate) fn resolve_release_channel() -> ManagedReleaseChannel {
     } else {
         ManagedReleaseChannel::Stable
     }
+}
+
+pub(crate) struct FetchedDaemonManifest {
+    pub(crate) verified: crate::daemon_manifest::VerifiedDaemonManifest,
+    pub(crate) client: reqwest::Client,
+    pub(crate) channel: ManagedReleaseChannel,
+    pub(crate) allow_local: bool,
+    pub(crate) manifest_url: String,
+}
+
+pub(crate) async fn fetch_verified_daemon_manifest(
+    min_ts: Option<u64>,
+    min_sec: Option<&str>,
+) -> Result<FetchedDaemonManifest, Box<BootProvisionFailure>> {
+    let channel = resolve_release_channel();
+    let (base_url, allow_local) = resolve_release_base_url();
+    let manifest_url = format!("{base_url}/daemon/{}", channel.manifest_filename());
+    let sig_url = format!("{manifest_url}.minisig");
+    let client = build_no_redirect_http_client().map_err(|err| {
+        Box::new(BootProvisionFailure::new(
+            NativeBootFailureStage::ManifestFetch,
+            None,
+            err,
+        ))
+    })?;
+    let manifest_bytes =
+        fetch_small_text(&client, &manifest_url, MANIFEST_MAX_BYTES, allow_local)
+            .await
+            .map_err(|err| {
+                Box::new(BootProvisionFailure::new(
+                    NativeBootFailureStage::ManifestFetch,
+                    Some(manifest_url.clone()),
+                    err,
+                ))
+            })?;
+    let sig_bytes = fetch_small_text(&client, &sig_url, MINISIG_MAX_BYTES, allow_local)
+        .await
+        .map_err(|err| {
+            Box::new(BootProvisionFailure::new(
+                NativeBootFailureStage::ManifestFetch,
+                Some(sig_url.clone()),
+                err,
+            ))
+        })?;
+    let sig_text = String::from_utf8(sig_bytes).map_err(|_| {
+        Box::new(BootProvisionFailure::new(
+            NativeBootFailureStage::Verification,
+            Some(sig_url),
+            "manifest signature is not valid UTF-8",
+        ))
+    })?;
+    let verified = verify_signed_daemon_manifest(
+        &manifest_bytes,
+        &sig_text,
+        channel,
+        DAEMON_MINISIGN_PUBLIC_KEYS,
+        min_ts,
+        min_sec,
+        allow_local,
+    )
+    .map_err(|err| {
+        Box::new(BootProvisionFailure::new(
+            NativeBootFailureStage::Verification,
+            Some(manifest_url.clone()),
+            err,
+        ))
+    })?;
+    Ok(FetchedDaemonManifest {
+        verified,
+        client,
+        channel,
+        allow_local,
+        manifest_url,
+    })
 }
 
 fn resolve_release_base_url() -> (String, bool) {
@@ -1658,58 +1732,8 @@ async fn provision_or_upgrade_managed_runtime(
     .await
     .map_err(|err| BootProvisionFailure::new(NativeBootFailureStage::CurrentPointer, None, err))?;
     let min_sec = min_sec_owned.as_deref();
-
-    let channel = resolve_release_channel();
-    let (base_url, allow_local) = resolve_release_base_url();
-    let manifest_file = channel.manifest_filename();
-    let manifest_url = format!("{base_url}/daemon/{manifest_file}");
-    let sig_url = format!("{manifest_url}.minisig");
-
-    let client = build_no_redirect_http_client()
-        .map_err(|err| BootProvisionFailure::new(NativeBootFailureStage::ManifestFetch, None, err))?;
-    let manifest_bytes =
-        fetch_small_text(&client, &manifest_url, MANIFEST_MAX_BYTES, allow_local)
-            .await
-            .map_err(|err| {
-                BootProvisionFailure::new(
-                    NativeBootFailureStage::ManifestFetch,
-                    Some(manifest_url.clone()),
-                    err,
-                )
-            })?;
-    let sig_bytes = fetch_small_text(&client, &sig_url, MINISIG_MAX_BYTES, allow_local)
-        .await
-        .map_err(|err| {
-            BootProvisionFailure::new(
-                NativeBootFailureStage::ManifestFetch,
-                Some(sig_url.clone()),
-                err,
-            )
-        })?;
-    let sig_text = String::from_utf8(sig_bytes).map_err(|_| {
-        BootProvisionFailure::new(
-            NativeBootFailureStage::Verification,
-            Some(sig_url.clone()),
-            "manifest signature is not valid UTF-8",
-        )
-    })?;
-
-    let verified = verify_signed_daemon_manifest(
-        &manifest_bytes,
-        &sig_text,
-        channel,
-        DAEMON_MINISIGN_PUBLIC_KEYS,
-        min_ts,
-        min_sec,
-        allow_local,
-    )
-    .map_err(|err| {
-        BootProvisionFailure::new(
-            NativeBootFailureStage::Verification,
-            Some(manifest_url.clone()),
-            err,
-        )
-    })?;
+    let FetchedDaemonManifest { verified, client, channel, allow_local, manifest_url } =
+        fetch_verified_daemon_manifest(min_ts, min_sec).await.map_err(|e| *e)?;
 
     if background_upgrade_only {
         match background_manifest_action(
@@ -3066,6 +3090,7 @@ pub async fn desktop_set_active_account(
 ) -> Result<u64, String> {
     crate::native_command_guard::guard(&window)?;
     crate::local_preview_proxy::close_all(window.app_handle());
+    crate::ssh_remote_pair::retire(window.app_handle());
     #[cfg(target_os = "macos")]
     if crate::autostart::is_silent_boot_active() {
         crate::autostart::schedule_macos_silent_boot_activity_release();

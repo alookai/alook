@@ -8401,5 +8401,33 @@
       }
     ],
     "reason": "Official shadcn base-nova table primitive mounted inside AlookDashboardView."
+  },
+  "src/web/src/components/community/machines/remote-ssh-pair-panel.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-machines-remote-ssh--host-discovery",
+        "region": "Remote SSH host discovery, Connected/Offline deduplication, and manual address fallback in PairMachineSheet"
+      },
+      {
+        "story": "web-business-machines-remote-ssh--progress-steps",
+        "region": "4-step Remote SSH connection progress with StepNumber states"
+      },
+      {
+        "story": "web-business-machines-remote-ssh--error-states",
+        "region": "Remote SSH error guidance card with 0px left axis and copyable recovery command"
+      }
+    ],
+    "reason": "Mounted inside PairMachineSheet Remote SSH tab across Light/Dark modes, existing-machine deduplication, 4-step progress, error guidance, and zh-CN 125% text scale."
+  },
+  "src/web/src/components/community/machines/remote-ssh-pair-panel-lazy.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-machines-remote-ssh--host-discovery",
+        "region": "Preloadable lazy wrapper for RemoteSshPairPanel mounted inside PairMachineSheet"
+      }
+    ],
+    "reason": "Lazy boundary wrapper keeping non-SSH /c initial bundles free of Remote SSH UI code."
   }
 }

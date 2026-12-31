@@ -132,7 +132,7 @@ fn is_trusted_absolute_path(path: &Path, managed_root: Option<&Path>, env: &[(St
     }
     !temps.into_iter().any(|r| is_inside_dir(path, &r))
 }
-fn is_executable_file(path: &Path) -> bool {
+pub(crate) fn is_executable_file(path: &Path) -> bool {
     let Ok(m) = fs::metadata(path) else { return false };
     if !m.is_file() { return false; }
     #[cfg(unix)]

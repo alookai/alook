@@ -9,6 +9,7 @@ import {
   ANALYTICS_MAX_VALUE,
   ANALYTICS_PUBLIC_CLIENT_TYPES,
   ANALYTICS_PUBLIC_MAX_VALUE,
+  NATIVE_SSH_ENROLL_EVENT,
   isPrivacyOptOutExempt,
   isValidAnalyticsSlug,
   isValidAnonymousActorId,
@@ -265,5 +266,60 @@ describe("unified analytics contract", () => {
     for (const ev of invalidEvents) {
       expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).toBeNull()
     }
+  })
+
+  it("enforces strict 0-PII allowlist for machine.ssh_enroll events", () => {
+    const defaults = {
+      actorId: "u_123",
+      clientType: "desktop" as const,
+      platform: "macos" as const,
+      appVersion: "0.1.125",
+    }
+    const base = { kind: "operation", name: "machine.ssh_enroll", surface: "pair_sheet" }
+    const valid = [
+      { ...base, target: "ssh_config", outcome: "ok", durationMs: 1420 },
+      { ...base, target: "known_hosts", outcome: "error", errorCode: "host_key_changed", durationMs: 310 },
+      { ...base, target: "manual", outcome: "error", errorCode: "untrusted_server_url", durationMs: 50 },
+      { ...base, target: "ssh_config", outcome: "error", errorCode: "busy", durationMs: 12 },
+    ]
+    for (const ev of valid) expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).not.toBeNull()
+
+    const invalid = [
+      { ...base, target: "prod-gpu-01", outcome: "ok" },
+      { ...base, target: "10.0.1.42", outcome: "ok" },
+      { ...base, surface: "other_surface", target: "manual", outcome: "ok" },
+      { ...base, target: "manual", outcome: "error", errorCode: "permission_denied_ubuntu" },
+      { ...base, kind: "interaction", target: "ssh_config", outcome: "ok" },
+      { ...base, target: "ssh_config" },
+    ]
+    for (const ev of invalid) expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).toBeNull()
+  })
+
+  it("enforces strict 0-PII allowlist for native.ssh_enroll events", () => {
+    const defaults = {
+      actorId: "u_123",
+      clientType: "desktop" as const,
+      platform: "macos" as const,
+      appVersion: "26.12.3002",
+    }
+    const base = { kind: "operation", name: NATIVE_SSH_ENROLL_EVENT, surface: "ssh_remote_pair" }
+    const valid = [
+      { ...base, target: "prepare", outcome: "ok", durationMs: 850 },
+      { ...base, target: "prepare", outcome: "cancelled", errorCode: "cancelled", durationMs: 120 },
+      { ...base, target: "activate", outcome: "ok", durationMs: 410 },
+      { ...base, target: "activate", outcome: "error", errorCode: "activation_failed", durationMs: 220 },
+    ]
+    for (const ev of valid) expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).not.toBeNull()
+
+    const invalid = [
+      { ...base, surface: "prepare", target: "prepare", outcome: "ok" },
+      { ...base, surface: "other", target: "activate", outcome: "ok" },
+      { ...base, target: "prod-gpu-01", outcome: "ok" },
+      { ...base, target: "discover", outcome: "ok" },
+      { ...base, target: "prepare", outcome: "error", errorCode: "raw_stderr_leak" },
+      { ...base, kind: "interaction", target: "prepare", outcome: "ok" },
+      { ...base, target: "activate" },
+    ]
+    for (const ev of invalid) expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).toBeNull()
   })
 })
