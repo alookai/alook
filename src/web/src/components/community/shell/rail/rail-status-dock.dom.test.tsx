@@ -785,4 +785,164 @@ describe("RailStatusDock & RailLowerMenu", () => {
     expect(live.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
     live.unmount()
   })
+
+  it("opens and closes RailMeterPopover on Desktop and Mobile list when tasksPanelOpen toggles", async () => {
+    const { registry, element } = wrapWithProviders(
+      <RailLowerMenuView showCombo showTasks onToggleCombo={vi.fn()} onToggleTasks={vi.fn()}>
+        <RailStatusDock railVisible />
+      </RailLowerMenuView>,
+    )
+    const view = render(element)
+    expect(view.queryByTestId(RAIL_DOCK_TID.tasksPopover)).toBeNull()
+
+    act(() => {
+      registry.runtime.ui.actions.openTasksPanel()
+    })
+    await waitFor(() => expect(view.getByTestId(RAIL_DOCK_TID.tasksPopover)).toBeTruthy())
+
+    act(() => {
+      registry.runtime.ui.actions.closeTasksPanel()
+    })
+    await waitFor(() => expect(view.queryByTestId(RAIL_DOCK_TID.tasksPopover)).toBeNull())
+    view.unmount()
+
+    // Mobile: railVisible=false on detail defers opening until /c/me list surface becomes visible.
+    mockMobile.isMobile = true
+    const mobile = wrapWithProviders(
+      <RailLowerMenuView showCombo showTasks onToggleCombo={vi.fn()} onToggleTasks={vi.fn()}>
+        <RailStatusDock railVisible={false} />
+      </RailLowerMenuView>,
+    )
+    act(() => {
+      mobile.registry.runtime.ui.actions.openTasksPanel()
+    })
+    const mobileView = render(mobile.element)
+    expect(mobileView.queryByTestId(RAIL_DOCK_TID.tasksPopover)).toBeNull()
+
+    mobileView.rerender(
+      <QueryClientProvider client={mobile.registry.queryClient}>
+        <CommunityDbProvider registry={mobile.registry}>
+          <CurrentUserProvider initialUser={{ id: "viewer-1", email: "gus@example.com" }}>
+            <TooltipProvider>
+              <RailLowerMenuView showCombo showTasks onToggleCombo={vi.fn()} onToggleTasks={vi.fn()}>
+                <RailStatusDock railVisible />
+              </RailLowerMenuView>
+            </TooltipProvider>
+          </CurrentUserProvider>
+        </CommunityDbProvider>
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(mobileView.getByTestId(RAIL_DOCK_TID.tasksPopover)).toBeTruthy())
+    // P1-3: Leaving Mobile /c/me list surface while popover is open closes tasksPanelOpen cleanly.
+    mobileView.rerender(
+      <QueryClientProvider client={mobile.registry.queryClient}>
+        <CommunityDbProvider registry={mobile.registry}>
+          <CurrentUserProvider initialUser={{ id: "viewer-1", email: "gus@example.com" }}>
+            <TooltipProvider>
+              <RailLowerMenuView showCombo showTasks onToggleCombo={vi.fn()} onToggleTasks={vi.fn()}>
+                <RailStatusDock railVisible={false} />
+              </RailLowerMenuView>
+            </TooltipProvider>
+          </CurrentUserProvider>
+        </CommunityDbProvider>
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(mobile.registry.runtime.ui.get().tasksPanelOpen).toBe(false))
+    expect(mobileView.queryByTestId(RAIL_DOCK_TID.tasksPopover)).toBeNull()
+    mobileView.unmount()
+  })
+
+  it("mounts open when tasksPanelOpen is already true and clears tasksPanelOpen on closeSignal", async () => {
+    // P1-1: Mounting RailStatusDock when tasksPanelOpen is already true opens popover immediately.
+    const mounted = wrapWithProviders(
+      <RailLowerMenuView showCombo showTasks onToggleCombo={vi.fn()} onToggleTasks={vi.fn()}>
+        <RailStatusDock railVisible closeSignal={0} />
+      </RailLowerMenuView>,
+    )
+    act(() => {
+      mounted.registry.runtime.ui.actions.openTasksPanel()
+    })
+    const view = render(mounted.element)
+    await waitFor(() => expect(view.getByTestId(RAIL_DOCK_TID.tasksPopover)).toBeTruthy())
+
+    // P1-2: closeSignal (e.g. clicking Bots counter or bumping closeSignal) resets tasksPanelOpen.
+    view.rerender(
+      <QueryClientProvider client={mounted.registry.queryClient}>
+        <CommunityDbProvider registry={mounted.registry}>
+          <CurrentUserProvider initialUser={{ id: "viewer-1", email: "gus@example.com" }}>
+            <TooltipProvider>
+              <RailLowerMenuView showCombo showTasks onToggleCombo={vi.fn()} onToggleTasks={vi.fn()}>
+                <RailStatusDock railVisible closeSignal={1} />
+              </RailLowerMenuView>
+            </TooltipProvider>
+          </CurrentUserProvider>
+        </CommunityDbProvider>
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(mounted.registry.runtime.ui.get().tasksPanelOpen).toBe(false))
+    expect(view.queryByTestId(RAIL_DOCK_TID.tasksPopover)).toBeNull()
+
+    // Reopening via openTasksPanel works immediately (never wedged).
+    act(() => {
+      mounted.registry.runtime.ui.actions.openTasksPanel()
+    })
+    await waitFor(() => expect(view.getByTestId(RAIL_DOCK_TID.tasksPopover)).toBeTruthy())
+    view.unmount()
+  })
+
+  it("temporarily mounts TasksRailTrigger & RailMeterPopover when 0 tasks or showTasks=false, then unmounts on dismiss", async () => {
+    // Case 1: openTasksCount === 0 (also verifies statusDock mounts from null and unmounts back to null)
+    mockBotTasks.tasks = []
+    setRailDockPreference({ showCombo: false, showTasks: true }, "viewer-empty-tasks")
+    const empty = wrapWithProviders(
+      <RailLowerMenuView showCombo={false} showTasks onToggleCombo={vi.fn()} onToggleTasks={vi.fn()}>
+        <RailStatusDock railVisible />
+      </RailLowerMenuView>,
+      "viewer-empty-tasks",
+    )
+    const emptyView = render(empty.element)
+    expect(emptyView.queryByTestId(RAIL_DOCK_TID.tasks)).toBeNull()
+    expect(emptyView.queryByTestId(RAIL_DOCK_TID.statusDock)).toBeNull()
+
+    act(() => {
+      empty.registry.runtime.ui.actions.openTasksPanel()
+    })
+    const emptyTrigger = await waitFor(() => emptyView.getByTestId(RAIL_DOCK_TID.tasks))
+    expect(emptyTrigger).toHaveAttribute("aria-label", "0 open tasks")
+    const emptyPopover = await waitFor(() => emptyView.getByTestId(RAIL_DOCK_TID.tasksPopover))
+    await waitFor(() => expect(emptyPopover.querySelector('[data-slot="bot-tasks-overview-empty"]')).not.toBeNull())
+
+    fireEvent.click(emptyView.getByTestId(RAIL_DOCK_TID.tasksClose))
+    await waitFor(() => expect(empty.registry.runtime.ui.get().tasksPanelOpen).toBe(false))
+    expect(emptyView.queryByTestId(RAIL_DOCK_TID.tasksPopover)).toBeNull()
+    expect(emptyView.queryByTestId(RAIL_DOCK_TID.tasks)).toBeNull()
+    expect(emptyView.queryByTestId(RAIL_DOCK_TID.statusDock)).toBeNull()
+    emptyView.unmount()
+
+    // Case 2: showTasks === false in rail dock preference
+    mockBotTasks.tasks = [BLOCKED_BY_YOU_TASK]
+    setRailDockPreference({ showCombo: false, showTasks: false }, "viewer-1")
+    const hidden = wrapWithProviders(
+      <RailLowerMenuView showCombo={false} showTasks={false} onToggleCombo={vi.fn()} onToggleTasks={vi.fn()}>
+        <RailStatusDock railVisible />
+      </RailLowerMenuView>,
+      "viewer-1",
+    )
+    const hiddenView = render(hidden.element)
+    expect(hiddenView.queryByTestId(RAIL_DOCK_TID.tasks)).toBeNull()
+    expect(mockBotTasks.enabledCalls.at(-1)).toBe(false)
+
+    act(() => {
+      hidden.registry.runtime.ui.actions.openTasksPanel()
+    })
+    await waitFor(() => expect(hiddenView.getByTestId(RAIL_DOCK_TID.tasks)).toBeTruthy())
+    expect(mockBotTasks.enabledCalls.at(-1)).toBe(true)
+    await waitFor(() => expect(hiddenView.getByTestId("overview-task-row-t-you")).toBeTruthy())
+
+    fireEvent.click(hiddenView.getByTestId(RAIL_DOCK_TID.tasksClose))
+    await waitFor(() => expect(hidden.registry.runtime.ui.get().tasksPanelOpen).toBe(false))
+    expect(hiddenView.queryByTestId(RAIL_DOCK_TID.tasksPopover)).toBeNull()
+    expect(hiddenView.queryByTestId(RAIL_DOCK_TID.tasks)).toBeNull()
+    hiddenView.unmount()
+  })
 })

@@ -238,7 +238,9 @@ export function RailMeterPopover({
   initialOpen = false,
   popoverSuppressed = false,
   closeSignal = 0,
+  externalOpen = false,
   onOpen,
+  onExternalClose,
   openTimer,
   onPreload,
   popoverTestId,
@@ -251,7 +253,9 @@ export function RailMeterPopover({
   initialOpen?: boolean
   popoverSuppressed?: boolean
   closeSignal?: number
+  externalOpen?: boolean
   onOpen?: () => void
+  onExternalClose?: () => void
   openTimer?: { key: string; surface: string; target: "warm" | "cold" }
   onPreload: () => void
   popoverTestId: string
@@ -262,8 +266,23 @@ export function RailMeterPopover({
 }) {
   const isMobile = useIsMobile()
   const hoverCapable = useHoverCapable()
-  const { open, pinned, transition, close, handlePointerEnter, handlePointerLeave, handleOpenChange } = useActiveSessionsMeterInteraction({
-    total, enableHover: hoverCapable && !isMobile, persistWhenPinned: !isMobile, initialOpen, closeSignal, onOpen,
+  const {
+    open,
+    pinned,
+    transition,
+    close,
+    handlePointerEnter,
+    handlePointerLeave,
+    handleOpenChange,
+  } = useActiveSessionsMeterInteraction({
+    total,
+    enableHover: hoverCapable && !isMobile,
+    persistWhenPinned: !isMobile,
+    initialOpen,
+    closeSignal,
+    externalOpen,
+    onOpen,
+    onExternalClose,
   })
   const effectiveOpen = open && !popoverSuppressed
   useAnalyticsOpenTimer(openTimer?.key ?? "", effectiveOpen, Boolean(openTimer))

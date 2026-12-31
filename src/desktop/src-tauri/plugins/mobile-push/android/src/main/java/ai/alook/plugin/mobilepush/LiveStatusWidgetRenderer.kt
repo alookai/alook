@@ -57,10 +57,13 @@ internal fun resolveWidgetAvatarSlots(
     return WidgetAvatarSlotLayout(true, shown, max(1, liveCount - shown.size))
 }
 
+internal fun sanitizeWidgetTitle(title: String): String =
+    clampLiveStatusCopy(title, 24)
+
 internal fun sanitizeWidgetSubtitle(subtitle: String): String {
-    val trimmed = subtitle.trim()
-    if (trimmed.isEmpty() || trimmed.equals("Waiting on you", ignoreCase = true)) return ""
-    return trimmed
+    val cleaned = clampLiveStatusCopy(subtitle, 36)
+    if (cleaned.isEmpty() || cleaned.equals("Waiting on you", ignoreCase = true)) return ""
+    return cleaned
 }
 
 internal fun formatWidgetTasksPill(snapshot: MobileLiveStatusSnapshot, compact: Boolean): String {

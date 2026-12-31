@@ -732,12 +732,26 @@ final class MobilePushPluginTests: XCTestCase {
 
   func testLiveStatusDeepLinkTrustedMediaAndRevisionGuard() {
     XCTAssertTrue(alookIsValidLiveStatusDeepLink("/c/me/bots"))
+    XCTAssertTrue(alookIsValidLiveStatusDeepLink(alookOpenTasksPanelDeepLink))
     XCTAssertTrue(alookIsValidLiveStatusDeepLink("/c/channels/s1/c2?seq=9"))
     XCTAssertFalse(alookIsValidLiveStatusDeepLink("//evil.example/c/me/bots"))
     XCTAssertFalse(alookIsValidLiveStatusDeepLink("/c/me/../admin"))
+    XCTAssertFalse(alookIsValidLiveStatusDeepLink("/c/me"))
+    XCTAssertFalse(alookIsValidLiveStatusDeepLink("/c/me?panel=unknown"))
+    XCTAssertFalse(alookIsValidLiveStatusDeepLink("/c/me?panel=tasks&extra=1"))
+    XCTAssertFalse(alookIsValidLiveStatusDeepLink("/c/me?panel=tasks|pipe"))
+    XCTAssertFalse(alookIsValidLiveStatusDeepLink("/c/me?panel=tasks#frag"))
     XCTAssertEqual(
       alookLiveStatusDeepLinkURL("/c/me/bots").absoluteString,
       "ai.alook://live?path=/c/me/bots"
+    )
+    XCTAssertEqual(
+      alookLiveStatusDeepLinkURL(alookOpenTasksPanelDeepLink).absoluteString,
+      "ai.alook://live?path=/c/me?panel%3Dtasks"
+    )
+    XCTAssertEqual(
+      alookLiveStatusDeepLinkURL("/bad").absoluteString,
+      "ai.alook://live?path=/c/me?panel%3Dtasks"
     )
 
     XCTAssertNotNil(alookLiveStatusTrustedMediaURL("https://alook.ai/api/community/users/u1/avatar?sig=abc"))
@@ -811,12 +825,12 @@ final class MobilePushPluginTests: XCTestCase {
       reloadHandler: { reloads += 1 }
     )
 
-    // Initial state is signed out with default deep link.
+    // Initial state is signed out with unified tasks panel deep link.
     XCTAssertNil(store.read())
     XCTAssertEqual(alookHomeWidgetResolveDisplayMode(store.read()), .signedOut)
     XCTAssertEqual(
       alookHomeWidgetPrimaryDeepLink(.signedOut).absoluteString,
-      "ai.alook://live?path=/c/me/bots"
+      "ai.alook://live?path=/c/me?panel%3Dtasks"
     )
 
     let activeState = AlookLiveStatusContentState(
@@ -878,7 +892,7 @@ final class MobilePushPluginTests: XCTestCase {
     XCTAssertEqual(alookHomeWidgetResolveDisplayMode(store.read()), .empty)
     XCTAssertEqual(
       alookHomeWidgetPrimaryDeepLink(.empty).absoluteString,
-      "ai.alook://live?path=/c/me/bots"
+      "ai.alook://live?path=/c/me?panel%3Dtasks"
     )
 
     // Sign-out wipes cached snapshot and reloads once.

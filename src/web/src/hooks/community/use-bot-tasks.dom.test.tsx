@@ -190,4 +190,33 @@ describe("useBotTasks & BotTasksShellSubscription (R2-P1-11 & R2-P1-12)", () => 
       }
     },
   )
+
+  it("fetches /bots/tasks eagerly when explicitly opened before WS runtime hydration", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const registry = createCommunityDbRegistry(client, "viewer-1")
+    const unregister = registerCommunityDbRegistry(registry)
+    const wrapper = makeWrapper(client, registry)
+    const activeBot = { id: "bot_1", name: "Alli", isActive: true }
+    let listTasksCalls = 0
+    apiFetchMock.mockImplementation((path: string) => {
+      if (path === "/api/community/bots") return Promise.resolve({ bots: [activeBot] })
+      if (path === "/api/community/bots/tasks") {
+        listTasksCalls += 1
+        return Promise.resolve({
+          tasks: [makeTask({ id: "t_eager", channelId: "ch_1" })],
+        })
+      }
+      return Promise.resolve({})
+    })
+    try {
+      client.setQueryData(communityKeys.bots(), { bots: [activeBot] })
+      const probe = renderHook(() => useBotTasks({ enabled: true, eager: true }), { wrapper })
+      await waitFor(() => expect(probe.result.current.tasks).toHaveLength(1))
+      expect(listTasksCalls).toBe(1)
+      probe.unmount()
+    } finally {
+      unregister()
+      client.clear()
+    }
+  })
 })

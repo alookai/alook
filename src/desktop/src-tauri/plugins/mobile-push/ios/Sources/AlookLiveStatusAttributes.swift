@@ -7,6 +7,7 @@ public let alookLiveStatusAppGroupId = "group.ai.alook.ios"
 public let alookLiveStatusMaxBytes = 1536
 public let alookLiveStatusMaxLiveBots = 4
 public let alookLiveStatusMaxItems = 2
+public let alookOpenTasksPanelDeepLink = "/c/me?panel=tasks"
 
 public struct AlookLiveStatusBot: Codable, Hashable, Identifiable, Sendable {
   public let id: String
@@ -95,13 +96,41 @@ public func alookLiveStatusFormatCompactCount(_ count: Int) -> String {
   return clamped > 99 ? "99+" : "\(clamped)"
 }
 
+private func alookClampLiveStatusText(_ raw: String, maxChars: Int) -> String {
+  let collapsed = raw
+    .components(separatedBy: .whitespacesAndNewlines)
+    .filter { !$0.isEmpty }
+    .joined(separator: " ")
+  guard !collapsed.isEmpty else { return "" }
+  if collapsed.count <= maxChars { return collapsed }
+  let budget = max(1, maxChars - 1)
+  let sliced = String(collapsed.prefix(budget))
+  if let spaceIdx = sliced.lastIndex(of: " "),
+     sliced.distance(from: sliced.startIndex, to: spaceIdx) >= (budget * 55) / 100
+  {
+    return "\(sliced[..<spaceIdx])…"
+  }
+  return "\(sliced)…"
+}
+
 public func alookLiveStatusSanitizedSubtitle(_ subtitle: String) -> String {
-  let trimmed = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
-  guard !trimmed.isEmpty else { return "" }
-  if trimmed.caseInsensitiveCompare("Waiting on you") == .orderedSame {
+  let collapsed = subtitle
+    .components(separatedBy: .whitespacesAndNewlines)
+    .filter { !$0.isEmpty }
+    .joined(separator: " ")
+  guard !collapsed.isEmpty else { return "" }
+  if collapsed.caseInsensitiveCompare("Waiting on you") == .orderedSame {
     return ""
   }
-  return trimmed
+  return alookClampLiveStatusText(collapsed, maxChars: 36)
+}
+
+public func alookLiveStatusFormatRowLine(title: String, subtitle: String) -> String {
+  let cleanTitle = alookClampLiveStatusText(title, maxChars: 24)
+  let cleanSub = alookLiveStatusSanitizedSubtitle(subtitle)
+  if cleanTitle.isEmpty { return cleanSub }
+  if cleanSub.isEmpty { return cleanTitle }
+  return "\(cleanTitle) · \(cleanSub)"
 }
 
 public func alookLiveStatusRelativeTime(updatedAtMs: Int64, nowMs: Int64) -> String {
@@ -112,24 +141,36 @@ public func alookLiveStatusRelativeTime(updatedAtMs: Int64, nowMs: Int64) -> Str
   return "\(elapsedSec / 86_400)d"
 }
 
+private let alookAllowedPanelIds: Set<String> = ["tasks"]
 private let alookDeepLinkPattern =
   "^/c/(?:me/bots|me/[A-Za-z0-9_-]{1,128}|channels/[A-Za-z0-9_-]{1,128}/[A-Za-z0-9_-]{1,128})"
   + "(?:\\?seq=[1-9]\\d*)?$"
 private let alookDeepLinkRegex = try! NSRegularExpression(pattern: alookDeepLinkPattern)
 
 public func alookIsValidLiveStatusDeepLink(_ path: String) -> Bool {
-  guard !path.isEmpty, path.utf8.count <= 300, !path.contains("..") else { return false }
+  guard !path.isEmpty,
+        path.utf8.count <= 300,
+        !path.contains(".."),
+        !path.contains("//"),
+        !path.contains("|"),
+        !path.contains("#"),
+        path.unicodeScalars.allSatisfy({ !CharacterSet.whitespacesAndNewlines.contains($0) && !CharacterSet.controlCharacters.contains($0) })
+  else { return false }
+  if path.hasPrefix("/c/me?panel=") {
+    let panelId = String(path.dropFirst("/c/me?panel=".count))
+    return alookAllowedPanelIds.contains(panelId)
+  }
   let range = NSRange(path.startIndex..<path.endIndex, in: path)
   return alookDeepLinkRegex.firstMatch(in: path, range: range)?.range == range
 }
 
 public func alookLiveStatusDeepLinkURL(_ path: String) -> URL {
-  let safePath = alookIsValidLiveStatusDeepLink(path) ? path : "/c/me/bots"
+  let safePath = alookIsValidLiveStatusDeepLink(path) ? path : alookOpenTasksPanelDeepLink
   var components = URLComponents()
   components.scheme = "ai.alook"
   components.host = "live"
   components.queryItems = [URLQueryItem(name: "path", value: safePath)]
-  return components.url ?? URL(string: "ai.alook://live?path=%2Fc%2Fme%2Fbots")!
+  return components.url ?? URL(string: "ai.alook://live?path=%2Fc%2Fme%3Fpanel%3Dtasks")!
 }
 
 public func alookLiveStatusDecodeSnapshot(_ json: String) -> AlookLiveStatusContentState? {

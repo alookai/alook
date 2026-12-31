@@ -22,6 +22,9 @@ import { conversationEntryOptions, type ConversationEntryResource } from "@/lib/
 import { cachedConversationNavigationHref } from "@/lib/community/navigation/navigation-metadata"
 import { useCommunityRouteFrame, type NativeNotificationConversationConsumer, type CommunityNavigationController } from "@/contexts/community/route-frame"
 import { isDesktop, isMobile } from "@alook/shared"
+import { parseOpenPanelDeepLink } from "@alook/shared/app-action"
+import { dispatchAppAction } from "@/lib/community/app-action-dispatch"
+import { getCommunityRuntime } from "@/stores/community/runtime"
 import {
   ackDesktopSystemNotificationActivation,
   clearDesktopSystemNotificationsForViewer,
@@ -709,6 +712,18 @@ export function useNativeSystemNotifications(
       },
       navigate: (href) => {
         original()
+        const openPanel = parseOpenPanelDeepLink(href)
+        if (openPanel) {
+          dispatchAppAction(openPanel, {
+            source: "live_status",
+            isMobile: true,
+            currentPathname: normalizeCommunityHref(currentRoute.current.navigation.publishedHref).pathname,
+            openTasksPanel: () => getCommunityRuntime(client).ui.actions.openTasksPanel(),
+            navigate: (path) => currentRoute.current.navigation.pushImmediate(path),
+          })
+          dismissPending()
+          return
+        }
         currentRoute.current.navigation.pushImmediate(href)
         dismissPending()
       },

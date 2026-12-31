@@ -49,9 +49,9 @@ struct AlookHomeWidgetProvider: TimelineProvider {
       items: [
         AlookLiveStatusRow(
           kind: "task",
-          title: "Ship release",
-          subtitle: "#release",
-          deepLink: "/c/me/bots",
+          title: "Alli",
+          subtitle: "Working",
+          deepLink: alookOpenTasksPanelDeepLink,
           accent: "green",
           updatedAtMs: nowMs - 120_000
         ),
@@ -116,7 +116,10 @@ private struct AlookSmallWidgetView: View {
       let isAttention = state.needsYouCount > 0
       let layout = alookLiveStatusAvatarSlots(liveCount: state.liveCount, liveBots: state.liveBots)
       let firstRow = state.items.first
-      let stripTitle = firstRow?.title
+      let formattedRow = firstRow.map {
+        alookLiveStatusFormatRowLine(title: $0.title, subtitle: $0.subtitle)
+      }
+      let stripTitle = (formattedRow?.isEmpty == false ? formattedRow : nil)
         ?? (state.liveCount > 0 ? "\(state.liveCount) live" : "Open Tasks")
       let stripAmber = isAttention || firstRow?.kind == "needs_you" || firstRow?.accent == "amber"
       let stripBg = stripAmber

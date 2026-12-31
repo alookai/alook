@@ -1,6 +1,7 @@
 "use client"
 
 import { createContext, useCallback, useContext, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react"
+import { createStore, useSelector } from "@tanstack/react-store"
 import { community_bots_tasks_title } from "#paraglide/messages/community_bots_tasks_title"
 import { community_shell_rail_bots } from "#paraglide/messages/community_shell_rail_bots"
 import { community_shell_rail_dock_menu_label } from "#paraglide/messages/community_shell_rail_dock_menu_label"
@@ -16,7 +17,11 @@ import {
 import { IconButton } from "@/components/ui/icon-button"
 import { Separator } from "@/components/ui/separator"
 import { useOptionalCurrentUserId } from "@/contexts/community/current-user"
-import { useActiveSessions } from "@/hooks/community/use-active-sessions"
+import { useDesktopSlotId } from "@/contexts/community/desktop-tabs"
+import {
+  useActiveSessions,
+  useCloseTasksPanelOnOwnershipDrop,
+} from "@/hooks/community/use-active-sessions"
 import { useBotTasks } from "@/hooks/community/use-bot-tasks"
 import { useRailDockPreference } from "@/hooks/community/use-rail-dock-preference"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
@@ -31,6 +36,7 @@ import { ActiveSessionsRailCounterView } from "./active-sessions-rail-counter"
 import { TasksRailTriggerView } from "./tasks-rail-trigger"
 
 const RailLowerMenuContext = createContext({ menuOpen: false, closeSignal: 0 })
+const ABSENT_UI_STORE = createStore<{ tasksPanelOpen: boolean }>({ tasksPanelOpen: false })
 
 export function useRailLowerMenuOpen(): boolean {
   return useContext(RailLowerMenuContext).menuOpen
@@ -175,7 +181,9 @@ export function RailStatusDockView({
   onOpenBot,
   onSelectTask,
   closeSignal: externalCloseSignal = 0,
+  externalTasksOpen = false,
   onPopoverOpen,
+  onExternalTasksClose,
   initialComboOpen = false,
   initialTasksOpen = false,
 }: {
@@ -188,7 +196,9 @@ export function RailStatusDockView({
   onOpenBot?: (botId: string) => void
   onSelectTask?: (task: BotTask) => void
   closeSignal?: number
+  externalTasksOpen?: boolean
   onPopoverOpen?: () => void
+  onExternalTasksClose?: () => void
   initialComboOpen?: boolean
   initialTasksOpen?: boolean
 }) {
@@ -204,7 +214,7 @@ export function RailStatusDockView({
     onPopoverOpen?.()
   }, [onPopoverOpen])
   const showComboVisible = showCombo && snapshot.total > 0
-  const showTasksVisible = showTasks && countOpenBotTasks(tasks) > 0
+  const showTasksVisible = (showTasks && countOpenBotTasks(tasks) > 0) || externalTasksOpen
 
   if (!showComboVisible && !showTasksVisible) return null
 
@@ -240,7 +250,9 @@ export function RailStatusDockView({
             viewerUserId={viewerUserId}
             popoverSuppressed={menuOpen}
             closeSignal={menuCloseSignal + externalCloseSignal + tasksCloseToken}
+            externalOpen={externalTasksOpen}
             onOpen={handleOpenTasks}
+            onExternalClose={onExternalTasksClose}
             initialOpen={initialTasksOpen}
             onSelectTask={onSelectTask}
           />
@@ -252,22 +264,41 @@ export function RailStatusDockView({
 
 export function RailStatusDock({
   closeSignal = 0,
+  railVisible = true,
   onPopoverOpen,
 }: {
   closeSignal?: number
+  railVisible?: boolean
   onPopoverOpen?: () => void
 } = {}) {
   const isPreview = useCommunityPreviewNavigation()
   const hydratedClient = useHydratedClient()
+  const slotId = useDesktopSlotId()
   const registry = useOptionalCommunityDbRegistry()
   const currentUserId = useOptionalCurrentUserId()
   const enabled = !isPreview && hydratedClient && Boolean(registry)
   const { showCombo, showTasks } = useRailDockPreference(currentUserId)
+  const tasksPanelOpen = useSelector(
+    registry?.runtime?.ui ?? ABSENT_UI_STORE,
+    (s) => s.tasksPanelOpen,
+  )
   const snapshot = useActiveSessions({ enabled: enabled && showCombo })
-  const { tasks } = useBotTasks({ enabled: enabled && showTasks })
+  const { tasks } = useBotTasks({
+    enabled: enabled && (showTasks || tasksPanelOpen),
+    eager: tasksPanelOpen,
+  })
   const handleSelectTask = useCallback((task: BotTask) => {
-    registry?.runtime.ui.actions.setActiveTaskMessageId(task.messageId)
+    registry?.runtime?.ui.actions.setActiveTaskMessageId(task.messageId)
   }, [registry])
+  const handleExternalTasksClose = useCallback(() => {
+    registry?.runtime?.ui.actions.closeTasksPanel()
+  }, [registry])
+  const railOwnsTasksPopover = enabled && railVisible && slotId === null
+  useCloseTasksPanelOnOwnershipDrop(
+    railOwnsTasksPopover,
+    tasksPanelOpen,
+    handleExternalTasksClose,
+  )
 
   if (!enabled) return null
 
@@ -280,7 +311,9 @@ export function RailStatusDock({
       live
       viewerUserId={currentUserId}
       closeSignal={closeSignal}
+      externalTasksOpen={railOwnsTasksPopover && tasksPanelOpen}
       onPopoverOpen={onPopoverOpen}
+      onExternalTasksClose={handleExternalTasksClose}
       onSelectTask={handleSelectTask}
     />
   )

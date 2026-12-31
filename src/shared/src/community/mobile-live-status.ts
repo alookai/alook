@@ -1,3 +1,5 @@
+import { parseOpenPanelDeepLink } from "./app-action";
+
 export const LIVE_STATUS_SCHEMA_VERSION = 1 as const;
 export const LIVE_STATUS_MAX_BYTES = 1536;
 export const LIVE_STATUS_MAX_ITEMS = 2;
@@ -9,6 +11,7 @@ export const LIVE_STATUS_MAX_SUBTITLE_CHARS = 36;
 export type LiveStatusTasksGlyphState = "running" | "blocked_by_you" | "blocked" | "idle";
 export type LiveStatusPhase = "active" | "ended";
 export type LiveStatusRowKind = "needs_you" | "task" | "live_bot";
+export type LiveStatusProgressKind = "needs_you" | "blocked" | "running" | "live_bot";
 export type LiveStatusRowAccent = "amber" | "green" | "neutral";
 
 export interface LiveStatusBotV1 {
@@ -83,6 +86,16 @@ const HAS_DISCRIMINATOR_RE = /#\d{4}\b/;
 const CONTROL_AND_BIDI_RE = /[\u0000-\u001F\u007F-\u009F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 const HAS_CONTROL_AND_BIDI_RE = /[\u0000-\u001F\u007F-\u009F\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
 const WHITESPACE_RE = /\s+/g;
+const MARKDOWN_LINK_RE = /\[([^\]\r\n]+)\]\((?:https?:\/\/|mailto:)[^)\s]+\)/g;
+const URL_RE = /https?:\/\/\S+/gi;
+const INLINE_MARKDOWN_RE = /[*_`~#>]+/g;
+const WAITING_ON_YOU_FILLER_RE = /^waiting on you[.!?]*$/i;
+const PROGRESS_FALLBACK_LABELS: Readonly<Record<LiveStatusProgressKind, string>> = {
+  needs_you: "Review ready",
+  blocked: "Blocked",
+  running: "Working",
+  live_bot: "Live",
+};
 const textEncoder = new TextEncoder();
 
 function clampNonNegativeInt(value: number): number {
@@ -119,12 +132,64 @@ export function sanitizeLiveStatusText(raw: string, maxChars: number): string {
   return `${chars.slice(0, Math.max(1, maxChars - 1)).join("").trimEnd()}…`;
 }
 
+function clipLiveStatusClause(raw: string, maxChars: number): string {
+  const chars = Array.from(raw);
+  if (chars.length <= maxChars) return raw;
+  const budget = Math.max(1, maxChars - 1);
+  const sliced = chars.slice(0, budget).join("");
+  const lastSpace = sliced.lastIndexOf(" ");
+  const boundary = lastSpace >= Math.floor(budget * 0.55) ? sliced.slice(0, lastSpace) : sliced;
+  return `${boundary.trimEnd()}…`;
+}
+
+export function formatLiveStatusRowCopy(input: {
+  kind: LiveStatusProgressKind;
+  botNames: readonly string[];
+  note?: string | null;
+  activeSessions?: number;
+}): { title: string; subtitle: string } {
+  const uniqueBots: string[] = [];
+  const seen = new Set<string>();
+  for (const rawName of input.botNames) {
+    const clean = sanitizeLiveStatusText(rawName, LIVE_STATUS_MAX_BOT_NAME_CHARS);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    uniqueBots.push(clean);
+  }
+  const title = uniqueBots.length === 0
+    ? "Alook"
+    : uniqueBots.length === 1
+      ? uniqueBots[0]!
+      : sanitizeLiveStatusText(`${uniqueBots[0]!} +${uniqueBots.length - 1}`, LIVE_STATUS_MAX_TITLE_CHARS);
+
+  if (input.kind === "live_bot" && typeof input.activeSessions === "number" && input.activeSessions > 1) {
+    return { title, subtitle: `${Math.floor(input.activeSessions)} active` };
+  }
+
+  const rawNote = typeof input.note === "string"
+    ? input.note
+        .replace(MARKDOWN_LINK_RE, "$1")
+        .replace(URL_RE, "")
+        .replace(INLINE_MARKDOWN_RE, " ")
+    : "";
+  const sanitizedNote = sanitizeLiveStatusText(rawNote, LIVE_STATUS_MAX_SUBTITLE_CHARS * 2);
+  const usableNote = sanitizedNote && !WAITING_ON_YOU_FILLER_RE.test(sanitizedNote)
+    ? clipLiveStatusClause(sanitizedNote, LIVE_STATUS_MAX_SUBTITLE_CHARS)
+    : "";
+
+  return {
+    title,
+    subtitle: usableNote || PROGRESS_FALLBACK_LABELS[input.kind],
+  };
+}
+
 export function isValidLiveStatusDeepLink(path: string): boolean {
-  return typeof path === "string"
-    && path.length > 0
-    && path.length <= 300
-    && !path.includes("..")
-    && CANONICAL_DEEP_LINK_RE.test(path);
+  if (typeof path !== "string" || path.length === 0 || path.length > 300 || path.includes("..")) {
+    return false;
+  }
+  return CANONICAL_DEEP_LINK_RE.test(path) || parseOpenPanelDeepLink(path) !== null;
 }
 
 /**

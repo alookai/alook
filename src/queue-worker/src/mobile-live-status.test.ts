@@ -330,7 +330,7 @@ describe("mobile-live-status coalescing, projection, and delivery", () => {
     expect(snap.tasksCount).toBe(2)
     expect(snap.needsYouCount).toBe(1)
     expect(snap.tasksGlyphState).toBe("blocked_by_you")
-    // Zero mixed rows: 100% pure Tasks rows, needs_you pinned top with empty subtitle (no filler)
+    // Zero mixed rows: 100% pure Tasks rows, needs_you pinned top with Bot attribution + concise progress.
     expect(
       snap.items.map((item) => ({
         kind: item.kind,
@@ -341,17 +341,18 @@ describe("mobile-live-status coalescing, projection, and delivery", () => {
     ).toEqual([
       {
         kind: "needs_you",
-        title: "Approve deploy for @Alli",
-        subtitle: "",
+        title: "Alli",
+        subtitle: "Review ready",
         deepLink: "/c/channels/srv_1/ch_1?seq=42",
       },
       {
         kind: "task",
-        title: "Verify push tests",
+        title: "Cecilia",
         subtitle: "Running unit suite",
         deepLink: "/c/me/dm_9?seq=7",
       },
     ])
+    expect(JSON.stringify(snap)).not.toContain("Approve deploy")
 
     const fcmCall = sendFcmLiveStatus.mock.calls[0]?.[0]
     expect(fcmCall?.highPriority).toBe(true)

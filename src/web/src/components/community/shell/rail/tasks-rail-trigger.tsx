@@ -330,7 +330,9 @@ export function TasksRailTriggerView({
   initialOpen = false,
   popoverSuppressed = false,
   closeSignal = 0,
+  externalOpen = false,
   onOpen,
+  onExternalClose,
 }: {
   tasks: readonly BotTask[]
   onSelectTask?: (task: BotTask) => void
@@ -338,7 +340,9 @@ export function TasksRailTriggerView({
   initialOpen?: boolean
   popoverSuppressed?: boolean
   closeSignal?: number
+  externalOpen?: boolean
   onOpen?: () => void
+  onExternalClose?: () => void
 }) {
   const contextViewerId = useOptionalCurrentUserId()
   const isPreview = useCommunityPreviewNavigation()
@@ -353,17 +357,19 @@ export function TasksRailTriggerView({
     }
 
   const openTasksCount = countOpenBotTasks(tasks)
-  if (openTasksCount <= 0) return null
+  if (openTasksCount <= 0 && !externalOpen) return null
 
   const state = resolveTasksRailGlyphState(tasks, resolvedViewerId)
 
-  const triggerAriaLabel = state === "blocked-by-you"
-    ? `${openTasksCount} open ${openTasksCount === 1 ? "task" : "tasks"}, waiting on you`
-    : state === "blocked"
-      ? `${openTasksCount} open ${openTasksCount === 1 ? "task" : "tasks"}, blocked`
-      : state === "hold"
-        ? `${openTasksCount} ${openTasksCount === 1 ? "task" : "tasks"} on hold`
-        : `${openTasksCount} open ${openTasksCount === 1 ? "task" : "tasks"}`
+  const triggerAriaLabel = openTasksCount <= 0
+    ? "0 open tasks"
+    : state === "blocked-by-you"
+      ? `${openTasksCount} open ${openTasksCount === 1 ? "task" : "tasks"}, waiting on you`
+      : state === "blocked"
+        ? `${openTasksCount} open ${openTasksCount === 1 ? "task" : "tasks"}, blocked`
+        : state === "hold"
+          ? `${openTasksCount} ${openTasksCount === 1 ? "task" : "tasks"} on hold`
+          : `${openTasksCount} open ${openTasksCount === 1 ? "task" : "tasks"}`
 
   return (
     <RailMeterPopover
@@ -371,7 +377,9 @@ export function TasksRailTriggerView({
       initialOpen={initialOpen}
       popoverSuppressed={popoverSuppressed}
       closeSignal={closeSignal}
+      externalOpen={externalOpen}
       onOpen={onOpen}
+      onExternalClose={onExternalClose}
       openTimer={openTimer}
       onPreload={preload}
       popoverTestId={RAIL_DOCK_TID.tasksPopover}

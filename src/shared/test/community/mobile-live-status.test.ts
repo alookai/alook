@@ -6,6 +6,7 @@ import {
   LIVE_STATUS_MAX_SUBTITLE_CHARS,
   LIVE_STATUS_MAX_TITLE_CHARS,
   buildLiveStatusSnapshot,
+  formatLiveStatusRowCopy,
   hashLiveStatusSnapshot,
   isValidLiveStatusAvatarUrl,
   isValidLiveStatusDeepLink,
@@ -108,10 +109,68 @@ describe("mobile live status projection contract", () => {
     expect(Array.from(clipped).length).toBe(LIVE_STATUS_MAX_TITLE_CHARS);
     expect(clipped.endsWith("…")).toBe(true);
     expect(sanitizeLiveStatusText("   \u0000  ", 12)).toBe("");
+
+    // Concise Bot + progress formatter: bot attribution in title, sanitized note or locked fallback.
+    expect(
+      formatLiveStatusRowCopy({
+        kind: "needs_you",
+        botNames: ["Alli#1234"],
+        note: null,
+      }),
+    ).toEqual({ title: "Alli", subtitle: "Review ready" });
+
+    expect(
+      formatLiveStatusRowCopy({
+        kind: "needs_you",
+        botNames: ["Alli#1234", "alli#9999", "Cecilia#5678"],
+        note: "Waiting on you",
+      }),
+    ).toEqual({ title: "Alli +1", subtitle: "Review ready" });
+
+    expect(
+      formatLiveStatusRowCopy({
+        kind: "blocked",
+        botNames: ["Milo"],
+        note: "",
+      }),
+    ).toEqual({ title: "Milo", subtitle: "Blocked" });
+
+    expect(
+      formatLiveStatusRowCopy({
+        kind: "running",
+        botNames: [],
+        note: "Check [build log](https://example.com/run/1) **now** and verify android shade output",
+      }),
+    ).toEqual({ title: "Alook", subtitle: "Check build log now and verify…" });
+
+    expect(
+      formatLiveStatusRowCopy({
+        kind: "running",
+        botNames: ["Alli"],
+        note: null,
+      }),
+    ).toEqual({ title: "Alli", subtitle: "Working" });
+
+    expect(
+      formatLiveStatusRowCopy({
+        kind: "live_bot",
+        botNames: ["Alli#1234"],
+        activeSessions: 1,
+      }),
+    ).toEqual({ title: "Alli", subtitle: "Live" });
+
+    expect(
+      formatLiveStatusRowCopy({
+        kind: "live_bot",
+        botNames: ["Alli#1234"],
+        activeSessions: 3,
+      }),
+    ).toEqual({ title: "Alli", subtitle: "3 active" });
   });
 
   it("validates canonical Alook deep-link and user-scoped avatar URLs fail-closed", () => {
     expect(isValidLiveStatusDeepLink("/c/me/bots")).toBe(true);
+    expect(isValidLiveStatusDeepLink("/c/me?panel=tasks")).toBe(true);
     expect(isValidLiveStatusDeepLink("/c/me/dm_123")).toBe(true);
     expect(isValidLiveStatusDeepLink("/c/me/dm_123?seq=9")).toBe(true);
     expect(isValidLiveStatusDeepLink("/c/channels/srv_1/ch_2?seq=15")).toBe(true);
@@ -121,6 +180,11 @@ describe("mobile live status projection contract", () => {
       "https://alook.ai/c/me/bots",
       "//evil.example/c/me/bots",
       "/c/me/../admin",
+      "/c/me",
+      "/c/me?panel=unknown",
+      "/c/me?panel=tasks&extra=1",
+      "/c/me?panel=tasks|pipe",
+      "/c/me?panel=tasks#frag",
       "/c/channels/srv_1/ch_2?seq=0",
       "/c/channels/srv_1/ch_2?msg=raw",
       "/settings",

@@ -15,4 +15,28 @@ describe("pending reply identity", () => {
     store.actions.setPendingReply(null)
     expect(store.get().pendingReply).toBeNull()
   })
+
+  it("toggles tasksPanelOpen idempotently and clears on reset", () => {
+    const store = createCommunityStore()
+    expect(store.get().tasksPanelOpen).toBe(false)
+
+    store.actions.openTasksPanel()
+    expect(store.get().tasksPanelOpen).toBe(true)
+    const opened = store.get()
+    store.actions.openTasksPanel()
+    store.actions.setTasksPanelOpen(true)
+    expect(store.get()).toBe(opened)
+
+    store.actions.closeTasksPanel()
+    expect(store.get().tasksPanelOpen).toBe(false)
+    const closed = store.get()
+    store.actions.closeTasksPanel()
+    store.actions.setTasksPanelOpen(false)
+    expect(store.get()).toBe(closed)
+
+    store.actions.setTasksPanelOpen(true)
+    expect(store.get().tasksPanelOpen).toBe(true)
+    store.actions.reset()
+    expect(store.get().tasksPanelOpen).toBe(false)
+  })
 })

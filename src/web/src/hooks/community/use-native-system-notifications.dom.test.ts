@@ -1690,4 +1690,48 @@ describe("current native conversation",()=>{
     rendered.unmount()
   })
 
+  it("dispatches open_panel(tasks) deep-links to /c/me and opens the shell Tasks panel", async () => {
+    hookMocks.desktop = false
+    hookMocks.mobile = true
+    hookMocks.mobilePeek
+      .mockReset()
+      .mockResolvedValueOnce({
+        notificationId: "9f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+        messageId: "live_status",
+        targetId: "live_status",
+        viewerUserId: "viewer",
+        deepLinkPath: "/c/me?panel=tasks",
+      })
+      .mockResolvedValue(null)
+
+    const pushImmediate = vi.fn()
+    const panelRoute = {
+      frame: { pathname: "/c/channels/srv_1/ch_1", href: "/c/channels/srv_1/ch_1" },
+      navigation: {
+        publishedHref: "/c/channels/srv_1/ch_1",
+        navigationPending: false,
+        pushImmediate,
+        captureIntent: () => () => true,
+      },
+    }
+    const consumer = { current: null }
+    const owner = await createCommunityQueryOwner("viewer")
+    const rendered = renderOwnedHook(
+      () =>
+        useNativeSystemNotifications(
+          "viewer",
+          panelRoute.frame as never,
+          panelRoute.navigation as never,
+          consumer,
+        ),
+      { wrapper: makeOwnedWrapper(owner, { userId: "viewer", withRoute: false }) },
+    )
+
+    await waitFor(() => {
+      expect(pushImmediate).toHaveBeenCalledWith("/c/me")
+      expect(owner.registry.runtime.ui.get().tasksPanelOpen).toBe(true)
+    })
+    rendered.unmount()
+  })
+
 })

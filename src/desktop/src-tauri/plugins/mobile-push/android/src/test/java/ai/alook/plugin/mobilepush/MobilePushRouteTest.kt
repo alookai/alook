@@ -603,6 +603,22 @@ class MobilePushRouteTest {
         assertNotNull(valid)
         assertEquals("/c/channels/srv_1/ch_1?seq=12", valid!!.deepLinkPath)
 
+        val tasksPanelRoute = MobilePushRoute.create(
+            "6f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+            "live_status",
+            "live_status",
+            "viewer_a",
+            deepLinkPath = MOBILE_PUSH_OPEN_TASKS_DEEP_LINK,
+        )
+        assertNotNull(tasksPanelRoute)
+        assertEquals("/c/me?panel=tasks", tasksPanelRoute!!.deepLinkPath)
+        val panelDecoded = mobilePushPendingQueueDecode(
+            mobilePushPendingQueueEncode(listOf(PendingMobilePushActivation(tasksPanelRoute, t0))),
+            t0 + 1_000L,
+        )
+        assertFalse(panelDecoded.pruned)
+        assertEquals(tasksPanelRoute, panelDecoded.live.single().route)
+
         val botsRoute = MobilePushRoute.create(
             "5f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
             "live_status",
@@ -623,6 +639,11 @@ class MobilePushRouteTest {
             "//evil.example/c/me/bots",
             "https://evil.example/c/me/bots",
             "/c/me/../admin",
+            "/c/me",
+            "/c/me?panel=unknown",
+            "/c/me?panel=tasks&extra=1",
+            "/c/me?panel=tasks|pipe",
+            "/c/me?panel=tasks#frag",
             "/c/me/bots?foo=1",
             "/c/me/bots?seq=0",
             "/c/me/bots bad",

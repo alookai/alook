@@ -2,11 +2,15 @@ import { describe, expect, it } from "vitest"
 import {
   APP_ACTION_DIALOG_IDS,
   APP_ACTION_INTERNAL_PATHS,
+  APP_ACTION_PANEL_BASE_PATH,
   APP_ACTION_PANEL_IDS,
   APP_ACTION_SERVER_SETTINGS_TABS,
   APP_ACTION_USER_SETTINGS_TABS,
+  appActionToDeepLink,
   isValidAppActionInternalPath,
   isValidAppActionPanelId,
+  openPanelDeepLink,
+  parseOpenPanelDeepLink,
   validateAppAction,
 } from "./app-action"
 
@@ -61,5 +65,43 @@ describe("unified App Action 0-Zod SSOT", () => {
     expect(isValidAppActionInternalPath("/download")).toBe(true)
     expect(isValidAppActionInternalPath("https://alook.ai/download")).toBe(false)
     expect(isValidAppActionInternalPath("/c/me\n/download")).toBe(false)
+  })
+
+  it("serializes and parses open_panel deep-links fail-closed with zero pipe chars", () => {
+    expect(APP_ACTION_PANEL_BASE_PATH).toBe("/c/me")
+    expect(openPanelDeepLink("tasks")).toBe("/c/me?panel=tasks")
+    expect(openPanelDeepLink("tasks").includes("|")).toBe(false)
+    expect(appActionToDeepLink({ type: "open_panel", panelId: "tasks" })).toBe("/c/me?panel=tasks")
+    expect(appActionToDeepLink({ type: "navigate_internal", path: "/c/me/bots" })).toBe("/c/me/bots")
+    expect(appActionToDeepLink({ type: "none" })).toBeNull()
+    expect(appActionToDeepLink({ type: "open_dialog", dialogId: "quick-switcher" })).toBeNull()
+
+    expect(parseOpenPanelDeepLink("/c/me?panel=tasks")).toEqual({
+      type: "open_panel",
+      panelId: "tasks",
+    })
+
+    for (const bad of [
+      null,
+      123,
+      "",
+      "/c/me",
+      "/c/me/bots",
+      "/c?panel=tasks",
+      "/c/me?panel=unknown",
+      "/c/me?panel=tasks&extra=1",
+      "/c/me?panel=tasks#frag",
+      "/c/me?panel=tasks|pipe",
+      "/c/me?seq=1",
+      "/c/me?panel=tasks?dup=1",
+      "//evil.example/c/me?panel=tasks",
+      "/c/me/../me?panel=tasks",
+      "/c/me\\?panel=tasks",
+      "/c/me?panel=tasks\n",
+      "/c/me?panel=tasks ",
+      `/c/me?panel=${"a".repeat(300)}`,
+    ]) {
+      expect(parseOpenPanelDeepLink(bad)).toBeNull()
+    }
   })
 })

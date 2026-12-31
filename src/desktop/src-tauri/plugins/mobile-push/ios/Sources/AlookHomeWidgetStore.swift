@@ -55,7 +55,7 @@ public func alookHomeWidgetPrimaryDeepLink(_ mode: AlookHomeWidgetDisplayMode) -
   if case .active(let state) = mode, let first = state.items.first {
     return alookLiveStatusDeepLinkURL(first.deepLink)
   }
-  return alookLiveStatusDeepLinkURL("/c/me/bots")
+  return alookLiveStatusDeepLinkURL(alookOpenTasksPanelDeepLink)
 }
 
 public final class AlookHomeWidgetStore: @unchecked Sendable {

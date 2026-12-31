@@ -3,9 +3,9 @@ import {
   buildLiveStatusSnapshot,
   canonicalCommunityUserImage,
   createLogger,
+  formatLiveStatusRowCopy,
   isValidLiveStatusDeepLink,
   mapWithConcurrency,
-  messagePreviewCoreText,
   type LiveStatusBotV1,
   type LiveStatusRowV1,
   type LiveStatusSnapshotV1,
@@ -245,19 +245,12 @@ function buildTaskDeepLink(input: {
   return isValidLiveStatusDeepLink(candidate) ? candidate : "/c/me/bots"
 }
 
-function extractTaskTitle(content: string | null | undefined): string {
-  return (
-    messagePreviewCoreText({ content }, { multiline: true, maxLines: 1, maxLineLength: 120 })
-    || "Task"
-  )
-}
-
 type TaskBucket = {
   messageId: string
   serverId: string | null
   channelId: string
   messageSeq: number
-  title: string
+  botNames: string[]
   hasNeedsYou: boolean
   hasBlocked: boolean
   hasRunning: boolean
@@ -303,6 +296,7 @@ async function projectViewerLiveStatusSnapshot(
   }
 
   const ownedBotIds = new Set(ownedBots.map((bot) => bot.id))
+  const ownedBotNameById = new Map(ownedBots.map((bot) => [bot.id, bot.name]))
   const [runtimeBots, taskData] = await Promise.all([
     dependencies.fetchOwnedBotRuntime(env, task.viewerUserId),
     anchorScope.anchorChannelIds.length > 0
@@ -373,7 +367,7 @@ async function projectViewerLiveStatusSnapshot(
         serverId: mark.serverId,
         channelId: mark.channelId,
         messageSeq: mark.messageSeq,
-        title: extractTaskTitle(mark.messageContent),
+        botNames: [],
         hasNeedsYou: false,
         hasBlocked: false,
         hasRunning: false,
@@ -384,6 +378,8 @@ async function projectViewerLiveStatusSnapshot(
       }
       buckets.set(mark.messageId, bucket)
     }
+    const botName = ownedBotNameById.get(mark.botId)
+    if (botName) bucket.botNames.push(botName)
     if (markUpdatedAtMs > bucket.updatedAtMs) bucket.updatedAtMs = markUpdatedAtMs
     if (isNeedsYou) {
       bucket.hasNeedsYou = true
@@ -412,12 +408,15 @@ async function projectViewerLiveStatusSnapshot(
     const deepLink = buildTaskDeepLink(bucket)
     if (bucket.hasNeedsYou) {
       needsYouCount += 1
-      // Never synthesize filler copy; emit only an actual real status note if present.
-      const realNote = bucket.latestNeedsYouNote?.note ?? ""
+      const copy = formatLiveStatusRowCopy({
+        kind: "needs_you",
+        botNames: bucket.botNames,
+        note: bucket.latestNeedsYouNote?.note,
+      })
       taskRows.push({
         kind: "needs_you",
-        title: bucket.title,
-        subtitle: realNote,
+        title: copy.title,
+        subtitle: copy.subtitle,
         deepLink,
         accent: "amber",
         updatedAtMs: bucket.updatedAtMs,
@@ -425,20 +424,30 @@ async function projectViewerLiveStatusSnapshot(
     } else if (bucket.hasBlocked) {
       activeTasksCount += 1
       blockedOtherCount += 1
+      const copy = formatLiveStatusRowCopy({
+        kind: "blocked",
+        botNames: bucket.botNames,
+        note: bucket.latestBlockedNote?.note,
+      })
       taskRows.push({
         kind: "task",
-        title: bucket.title,
-        subtitle: bucket.latestBlockedNote?.note ?? "",
+        title: copy.title,
+        subtitle: copy.subtitle,
         deepLink,
         accent: "neutral",
         updatedAtMs: bucket.updatedAtMs,
       })
     } else {
       activeTasksCount += 1
+      const copy = formatLiveStatusRowCopy({
+        kind: "running",
+        botNames: bucket.botNames,
+        note: bucket.latestRunningNote?.note,
+      })
       taskRows.push({
         kind: "task",
-        title: bucket.title,
-        subtitle: bucket.latestRunningNote?.note ?? "",
+        title: copy.title,
+        subtitle: copy.subtitle,
         deepLink,
         accent: "green",
         updatedAtMs: bucket.updatedAtMs,
@@ -454,14 +463,21 @@ async function projectViewerLiveStatusSnapshot(
   const hasTasks = activeTasksCount > 0 || needsYouCount > 0
   const items: LiveStatusRowV1[] = hasTasks
     ? taskRows
-    : liveCandidates.map((entry) => ({
-        kind: "live_bot" as const,
-        title: entry.bot.name,
-        subtitle: entry.sessions > 1 ? `${entry.sessions} active` : "",
-        deepLink: "/c/me/bots",
-        accent: "green" as const,
-        updatedAtMs: nowMs,
-      }))
+    : liveCandidates.map((entry) => {
+        const copy = formatLiveStatusRowCopy({
+          kind: "live_bot",
+          botNames: [entry.bot.name],
+          activeSessions: entry.sessions,
+        })
+        return {
+          kind: "live_bot" as const,
+          title: copy.title,
+          subtitle: copy.subtitle,
+          deepLink: "/c/me/bots",
+          accent: "green" as const,
+          updatedAtMs: nowMs,
+        }
+      })
 
   return buildLiveStatusSnapshot({
     revision: task.revision,

@@ -1,6 +1,7 @@
 import {
   LIVE_STATUS_MAX_LIVE_BOTS,
   buildLiveStatusSnapshot,
+  formatLiveStatusRowCopy,
   hashLiveStatusSnapshot,
   isMobile,
   isTauri,
@@ -12,8 +13,6 @@ import {
   type LiveStatusSnapshotV1,
 } from "@alook/shared"
 import {
-  formatTaskPlainText,
-  formatTaskTitle,
   isTaskBlockedByViewer,
   type BotTask,
 } from "@/lib/community/models/bot-task"
@@ -98,16 +97,20 @@ export function projectForegroundLiveStatusSnapshot(
     const isNeedsYou = isTaskBlockedByViewer(task, input.viewerUserId)
     const isBlockedOther = task.status === "blocked" && !isNeedsYou
     const taskUpdatedAtMs = parseTimestampMs(task.updatedAt, updatedAtMs)
-    const title = formatTaskTitle(task) || "Task"
-    const subtitle = task.latestNote ? formatTaskPlainText(task.latestNote) : ""
+    const botNames = task.participants.map((p) => p.botName)
+    const copy = formatLiveStatusRowCopy({
+      kind: isNeedsYou ? "needs_you" : isBlockedOther ? "blocked" : "running",
+      botNames,
+      note: task.latestNote,
+    })
     const deepLink = buildTaskDeepLink(task)
 
     if (isNeedsYou) {
       needsYouCount += 1
       taskRows.push({
         kind: "needs_you",
-        title,
-        subtitle,
+        title: copy.title,
+        subtitle: copy.subtitle,
         deepLink,
         accent: "amber",
         updatedAtMs: taskUpdatedAtMs,
@@ -117,8 +120,8 @@ export function projectForegroundLiveStatusSnapshot(
       blockedOtherCount += 1
       taskRows.push({
         kind: "task",
-        title,
-        subtitle,
+        title: copy.title,
+        subtitle: copy.subtitle,
         deepLink,
         accent: "neutral",
         updatedAtMs: taskUpdatedAtMs,
@@ -127,8 +130,8 @@ export function projectForegroundLiveStatusSnapshot(
       activeTasksCount += 1
       taskRows.push({
         kind: "task",
-        title,
-        subtitle,
+        title: copy.title,
+        subtitle: copy.subtitle,
         deepLink,
         accent: "green",
         updatedAtMs: taskUpdatedAtMs,
@@ -146,10 +149,15 @@ export function projectForegroundLiveStatusSnapshot(
     ? taskRows
     : input.activeSessions.botGroups.map((group) => {
         const sessions = group.tasks.length + Number(group.isWorking)
+        const copy = formatLiveStatusRowCopy({
+          kind: "live_bot",
+          botNames: [group.name],
+          activeSessions: sessions,
+        })
         return {
           kind: "live_bot" as const,
-          title: group.name,
-          subtitle: sessions > 1 ? `${sessions} active` : "",
+          title: copy.title,
+          subtitle: copy.subtitle,
           deepLink: "/c/me/bots",
           accent: "green" as const,
           updatedAtMs,
