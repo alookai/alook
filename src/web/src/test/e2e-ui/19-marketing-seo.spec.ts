@@ -1051,7 +1051,7 @@ test("homepage and /sign-in stay collision-free and overflow-free across en and 
           }
           node = walker.nextNode()
         }
-        const badge = h1.querySelector<HTMLElement>('[data-testid="landing-hero-backend"]')
+        const badge = h1.querySelector<HTMLElement>("[data-provider]")
         if (badge) rects.push(badge.getBoundingClientRect())
         return {
           maxRight: rects.reduce((acc, r) => Math.max(acc, r.right), 0),
