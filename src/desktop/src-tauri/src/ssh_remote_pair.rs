@@ -27,7 +27,7 @@ const MAX_CONFIRMED_RUNS: usize = 32;
 const CONFIRMED_RUN_TTL: Duration = Duration::from_secs(300);
 const STAGE1_CONNECTED_MARKER: &str = "ALOOK_SSH_STAGE1_CONNECTED";
 const STAGE1_OK_MARKER: &str = "ALOOK_SSH_STAGE1_OK";
-#[cfg(test)]
+#[cfg(all(test, unix))]
 const STAGE1_REUSED_MARKER: &str = "ALOOK_SSH_STAGE1_REUSED=1";
 const STAGE1_SCRIPT_TEMPLATE: &str = include_str!("../scripts/ssh-stage1.sh");
 const COMMIT_CURRENT_JSON_JS: &str = include_str!("../scripts/ssh-commit-current.js");
