@@ -13,6 +13,7 @@ import {
 import { useCommunityBootStageSignal, useCommunityBootStallMonitor } from "@/hooks/use-community-boot-stall"
 import { notFound, usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useDocumentAttribute } from "@/hooks/use-document-attribute"
+import { useLocaleDocumentTitle } from "@/hooks/use-locale-document-title"
 import { useSession } from "@/lib/auth-session"
 import { signOut } from "@/lib/auth-client"
 import { capturePersistedAccountIdentity } from "@/lib/persisted-account-identity"
@@ -35,6 +36,7 @@ export function CommunityLayoutClient() {
   const pathname = usePathname()
   const unknownRoute = hydrated && resolveCommunityModulePlan(pathname).route === "unknown"
   useDocumentAttribute("data-community-shell-active", "true", { notifyThemeSurface: true })
+  useLocaleDocumentTitle()
   useCommunityBootStallMonitor(hydrated ? "session_check" : "hydration", unknownRoute)
   if (!hydrated) return <CommunityAccountPendingFrame pathname="/c" />
   if (unknownRoute) notFound()

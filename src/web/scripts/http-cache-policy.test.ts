@@ -108,12 +108,20 @@ describe("HTTP cache configuration", () => {
       "/agents/claude-code.md",
       "/compare/alook-vs-slack.md",
       "/contact/gus-photo.jpeg",
+      "/c/me.txt",
+      "/c/me/bots.txt",
+      "/c/me/machines.txt",
+      "/c/__next._tree.txt",
     ]) {
       expect(matchesWorkerFirst(rules!, staticAsset), staticAsset).toBe(false)
     }
     for (const workerRoute of [
       "/",
       "/index.txt",
+      "/c",
+      "/c/me",
+      "/c/me/bots",
+      "/c/me/machines",
       "/pricing",
       "/pricing.txt",
       "/pricing/__next.pricing.__PAGE__.txt",

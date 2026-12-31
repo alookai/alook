@@ -60,8 +60,13 @@ describe("complete build shell and worker staging", () => {
     } })
   })
   it("retains only the current shell, core community boot assets, build manifests, and favicon while excluding non-boot and private assets", async () => {
-    await stageServiceWorker(fixture())
+    const root = fixture()
+    mkdirSync(resolve(root, "out/_locales/zh-CN/c"), { recursive: true })
+    writeFileSync(resolve(root, "out/_locales/zh-CN/c.html"), html)
+    writeFileSync(resolve(root, "out/_locales/zh-CN/c/invite-shell.html"), html)
+    await stageServiceWorker(root)
     const options = mocks.options as RouteOptions | null
+    expect(options?.globPatterns?.some((pattern) => pattern.includes("_locales"))).toBe(false)
     const urls = [
       ".next/static/chunks/app-a.js",
       ".next/static/chunks/styles-a.css",
@@ -73,6 +78,9 @@ describe("complete build shell and worker staging", () => {
     ]
     const publicEntries = urls.map((url, i) => ({ url, revision: `public-${i}`, size: i + 1 }))
     const excluded = [
+      "out/_locales/zh-CN/c.html",
+      "out/_locales/zh-CN/c/invite-shell.html",
+      "/_locales/zh-CN/c.html",
       ".next/static/chunks/lazy-feature.js",
       ".next/static/chunks/lazy-feature.css",
       ".next/static/media/non-boot-font.woff2",
