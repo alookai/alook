@@ -28,7 +28,7 @@
       "home_module_routes"
     ],
     "overlay:src/web/src/components/community/machines/trusted-devices-dialogs.tsx": [
-      "home_module_routes"
+      "device_protection_help_dialog"
     ],
     "overlay:src/web/src/components/community/messages/composer/composer-view.tsx": [
       "composer_typing"

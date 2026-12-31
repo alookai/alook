@@ -891,13 +891,6 @@ export async function runHomeModuleRoutesProbe({
         '[data-testid="community-machine-mobile-sign-in-open"]:visible',
         '[data-testid="community-machine-mobile-sign-in-dialog"]',
       )
-    } else if (href === '/c/me/privacy') {
-      await clickFirstVisible('[data-testid="privacy-tab-devices"]')
-      await exerciseDialog(
-        'button[aria-label="How device protection works"]:visible',
-        '[data-testid="device-protection-help-dialog"]',
-      )
-      await clickFirstVisible('[data-testid="privacy-tab-filters"]')
     } else if (href === '/c/me/bots') {
       await exerciseDialog(
         BOTS_ROLES_TRIGGER,
@@ -965,6 +958,22 @@ export async function runHomeModuleRoutesProbe({
     scenarioTraces.push(analysis)
   } finally {
     if (routed && typeof page.unroute === 'function') await page.unroute(isEmptyBotsOverrideUrl, emptyBotsHandler)
+  }
+
+  const devicesTab = page.locator('[data-testid="privacy-tab-devices"]:visible').first()
+  if ((await devicesTab.count()) > 0) {
+    await devicesTab.click()
+    await settleFramesFn(page, 2)
+    const helpTriggerSel = 'button[aria-label="How device protection works"]:visible'
+    const helpDialogSel = '[data-testid="device-protection-help-dialog"]'
+    if ((await page.locator(helpTriggerSel).first().count()) > 0) {
+      await exerciseDialog(helpTriggerSel, helpDialogSel)
+      coveredSurfaces.add('device_protection_help_dialog')
+      const { analysis: helpAnalysis } = await withCdpTraceFn(cdp, page, 'device_protection_help_dialog', () =>
+        exerciseDialog(helpTriggerSel, helpDialogSel),
+      )
+      scenarioTraces.push(helpAnalysis)
+    }
   }
 
   const triggersTab = page.locator('[data-testid="privacy-tab-triggers"]:visible').first()
