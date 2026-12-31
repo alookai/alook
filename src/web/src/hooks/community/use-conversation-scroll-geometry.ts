@@ -97,7 +97,11 @@ export function findMessageIndex(items: FlatItem[], messageId: string): number |
   for (let i = 0; i < items.length; i++) {
     const item = items[i]
     if (item.kind === "message" && item.m.id === messageId) return i
-    if ((item.kind === "bot_error_fold" || item.kind === "message_chain_fold") && !item.expanded && item.hiddenMessageIds.includes(messageId)) return i
+    if (
+      (item.kind === "bot_error_fold" || item.kind === "message_chain_fold" || item.kind === "private_event_fold")
+      && !item.expanded
+      && item.hiddenMessageIds?.includes(messageId)
+    ) return i
   }
   return null
 }
@@ -129,16 +133,27 @@ export function isLeadingFirstKeyFoldTransition(
       sawDividerAfterFirstMsg = true
       continue
     }
-    if (item.kind !== "message_chain_fold" && item.kind !== "bot_error_fold") continue
+    if (
+      item.kind !== "message_chain_fold" &&
+      item.kind !== "bot_error_fold" &&
+      item.kind !== "private_event_fold"
+    ) continue
+    const hiddenMessageIds = item.hiddenMessageIds
+    if (!hiddenMessageIds?.length) continue
     if (!item.expanded) {
-      const firstHiddenId = item.hiddenMessageIds[0]
+      const firstHiddenId = hiddenMessageIds[0]
       if (!firstHiddenId || `msg:id:${firstHiddenId}` !== prevFirstKey) continue
       if (i < firstMsgIdx) return true
       if (!sawDividerAfterFirstMsg && item.kind === "message_chain_fold" && Boolean(item.replyTo)) return true
       continue
     }
-    if (i < firstMsgIdx && firstMsg.kind === "message" && firstMsg.key === currentFirstKey && item.hiddenMessageIds.includes(firstMsg.m.id)) {
-      const hidden = new Set(item.hiddenMessageIds)
+    if (
+      i < firstMsgIdx &&
+      firstMsg.kind === "message" &&
+      firstMsg.key === currentFirstKey &&
+      hiddenMessageIds.includes(firstMsg.m.id)
+    ) {
+      const hidden = new Set(hiddenMessageIds)
       for (let j = firstMsgIdx + 1; j < items.length; j += 1) {
         const next = items[j]!
         if (next.kind !== "message" || hidden.has(next.m.id)) continue
@@ -336,7 +351,12 @@ export function resolveAnchorBounds(
     ?? (anchor.anchorKey ? props.items.findIndex((item) => item.key === anchor.anchorKey) : -1)
   if (idx !== null && idx >= 0) {
     const item = props.items[idx]
-    if (item && (item.kind === "message_chain_fold" || item.kind === "bot_error_fold")) {
+    if (
+      item &&
+      (item.kind === "message_chain_fold" ||
+        item.kind === "bot_error_fold" ||
+        item.kind === "private_event_fold")
+    ) {
       const foldEl = queryRowByKey(root, item.key)
       if (foldEl) return messageContentBounds(foldEl)
     }
@@ -703,7 +723,9 @@ export function tryDetachedPureTailAppendGeometry(params: {
     return null
   }
   const prepended = firstKey !== null && hadPrevFirst !== null && firstKey !== hadPrevFirst
-  const appended = tailKey !== undefined && hadPrevTail !== undefined && tailKey !== hadPrevTail
+  const tailItem = items.at(-1)
+  const tailPrivateUpdate = tailItem?.kind === "private_event" || tailItem?.kind === "private_event_fold"
+  const appended = (tailKey !== undefined && hadPrevTail !== undefined && tailKey !== hadPrevTail) || tailPrivateUpdate
   if (prepended || !appended || firstKey !== lastSyncedLayout.firstKey) return null
   const totalSize = bridge.getTotalSize()
   if (totalSize < 0 || totalSize < lastSyncedLayout.totalSize) return null

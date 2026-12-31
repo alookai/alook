@@ -481,3 +481,88 @@ it("loads wake_trigger private events separately from chat messages and appends 
   expect(queryClient.getQueryData(wakeKey)).toBeUndefined()
   expect(queryClient.getQueryData(otherWakeKey)).toBeDefined()
 })
+
+it("ignores non-renderable wake_trigger rows, coalesces bursts, and preserves privateEvents identity", async () => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+  const makeSchedule = (id: string, sec: number): AuditEvent => ({
+    id,
+    kind: "wake_trigger",
+    sessionId: null,
+    launchId: `run_${id}`,
+    createdAt: `2026-11-30T06:00:${String(sec).padStart(2, "0")}.000Z`,
+    payload: { reason: "schedule", scheduleId: "sch_1", runId: `run_${id}`, title: `Job ${id}` },
+  })
+  const makeChatWake = (id: string, reason: "unread" | "mention", sec: number): AuditEvent => ({
+    id,
+    kind: "wake_trigger",
+    sessionId: null,
+    launchId: null,
+    createdAt: `2026-11-30T06:01:${String(sec).padStart(2, "0")}.000Z`,
+    payload: {
+      reason,
+      messageId: `m_${id}`,
+      channel: "/demo#1234/general",
+      seq: sec,
+      senderId: "u1",
+      senderHandle: "@gus#1813",
+    },
+  })
+
+  mockApiFetch.mockResolvedValueOnce({
+    events: [makeSchedule("old-1", 10), makeChatWake("chat-0", "unread", 11)],
+    nextCursor: null,
+  })
+  function Wrapper({ children }: PropsWithChildren) {
+    return createElement(QueryClientProvider, { client: queryClient }, children)
+  }
+  const { result } = renderHook(() => useBotPrivateEvents("bot-burst", true), { wrapper: Wrapper })
+  await waitFor(() => expect(result.current.map((event) => event.id)).toEqual(["old-1"]))
+  const initialRef = result.current
+  const wakeKey = communityKeys.botWakeTriggers("bot-burst")
+  const initialCacheRef = queryClient.getQueryData(wakeKey)
+
+  // Non-renderable unread/mention wakes never mutate botWakeTriggers or change useBotPrivateEvents reference.
+  act(() => {
+    appendBotAuditEvent(queryClient, "bot-burst", makeChatWake("chat-1", "unread", 12))
+    appendBotAuditEvent(queryClient, "bot-burst", makeChatWake("chat-2", "mention", 13))
+  })
+  await act(async () => { await Promise.resolve() })
+  expect(queryClient.getQueryData(wakeKey)).toBe(initialCacheRef)
+  expect(result.current).toBe(initialRef)
+
+  // Rapid burst of renderable wakes coalesces into one cache update via microtask batching.
+  let wakeCacheWrites = 0
+  const unsub = queryClient.getQueryCache().subscribe((event) => {
+    if (
+      event.type === "updated" &&
+      event.action.type !== "fetch" &&
+      JSON.stringify(event.query.queryKey) === JSON.stringify(wakeKey)
+    ) {
+      wakeCacheWrites += 1
+    }
+  })
+  act(() => {
+    appendBotAuditEvent(queryClient, "bot-burst", makeSchedule("burst-1", 20))
+    appendBotAuditEvent(queryClient, "bot-burst", makeSchedule("burst-2", 21))
+    appendBotAuditEvent(queryClient, "bot-burst", makeSchedule("burst-3", 22))
+  })
+  await waitFor(() =>
+    expect(result.current.map((event) => event.id)).toEqual(["burst-3", "burst-2", "burst-1", "old-1"]),
+  )
+  expect(wakeCacheWrites).toBe(1)
+
+  // Single-page refetch preserves older confirmed rows (no truncation) and skips double-write.
+  wakeCacheWrites = 0
+  const stableBeforeRefetch = result.current
+  mockApiFetch.mockResolvedValueOnce({
+    events: [makeSchedule("burst-3", 22), makeSchedule("burst-2", 21), makeChatWake("chat-3", "mention", 25)],
+    nextCursor: null,
+  })
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey: wakeKey, exact: true })
+  })
+  expect(result.current.map((event) => event.id)).toEqual(["burst-3", "burst-2", "burst-1", "old-1"])
+  expect(result.current[0]).toBe(stableBeforeRefetch[0])
+  expect(wakeCacheWrites).toBe(1)
+  unsub()
+})

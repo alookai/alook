@@ -135,6 +135,7 @@ export function renderMessageListRow(
         <MutedSystemEventFoldRow
           count={item.count}
           expanded={item.expanded}
+          collapseAll={item.collapseAll}
           groupId={item.groupId}
           memberGroupIds={item.memberGroupIds}
           onToggleGroup={controller.togglePrivateEventGroup}

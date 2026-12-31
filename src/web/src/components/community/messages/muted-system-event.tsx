@@ -489,6 +489,7 @@ export const MutedSystemEventRow = memo(function MutedSystemEventRow({
 export const MutedSystemEventFoldRow = memo(function MutedSystemEventFoldRow({
   count,
   expanded,
+  collapseAll = false,
   avatarSize = 40,
   groupId,
   memberGroupIds,
@@ -497,6 +498,7 @@ export const MutedSystemEventFoldRow = memo(function MutedSystemEventFoldRow({
 }: {
   count: number
   expanded: boolean
+  collapseAll?: boolean
   avatarSize?: number
   groupId?: string
   memberGroupIds?: readonly string[]
@@ -504,9 +506,10 @@ export const MutedSystemEventFoldRow = memo(function MutedSystemEventFoldRow({
   onToggleGroup?: (groupId: string, memberGroupIds?: readonly string[]) => void
 }) {
   const noun = count === 1 ? "event" : "events"
+  const qualifier = collapseAll ? "" : " earlier"
   const label = expanded
-    ? `Hide ${count} earlier ${noun}`
-    : `${count} earlier ${noun}`
+    ? `Hide ${count}${qualifier} ${noun}`
+    : `${count}${qualifier} ${noun}`
 
   return (
     <div

@@ -2008,10 +2008,10 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     expect(measureElementSpy).toHaveBeenCalledTimes(1)
     expect(measureElementSpy).toHaveBeenCalledWith(row1)
     expect(virtInstance.itemSizeCache.get(m1.key)).toBe(122)
-    // Offscreen row's stale itemSizeCache entry (88) was evicted and resized to the new hasBotTask estimate
+    // Offscreen row's stale itemSizeCache entry (88) was evicted without poisoning itemSizeCache with raw estimate
     const expectedOffscreenSize = resolveItemSize(scopeKey, offscreenWithTask, 640)
     expect(expectedOffscreenSize).not.toBe(88)
-    expect(virtInstance.itemSizeCache.get(offscreenPlain.key)).toBe(expectedOffscreenSize)
+    expect(virtInstance.itemSizeCache.get(offscreenPlain.key)).toBeUndefined()
     expect(virtInstance.measurementsCache[offscreenIdx]!.size).toBe(expectedOffscreenSize)
 
     measureElementSpy.mockRestore()
@@ -2470,5 +2470,170 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     const detachedResizeCalls = runWidthResize("detached")
     expect(detachedResizeCalls.length).toBeGreaterThan(0)
     expect(detachedResizeCalls.every((c) => c.defer === true)).toBe(true)
+  })
+
+  it("refreshes cold-mobile unmounted 640px estimates to 384px bucket without poisoning itemSizeCache", () => {
+    const scopeKey = "test:cold-mobile-width-bucket-refresh"
+    const longText = "Long mobile message content that wraps across extra lines at narrow phone widths. ".repeat(4)
+    const items: FlatItem[] = Array.from({ length: 40 }, (_, i) => ({
+      kind: "message" as const,
+      key: `msg:cold-${i}`,
+      m: {
+        id: `cold-${i}`,
+        seq: i + 1,
+        type: "chat" as const,
+        authorId: "u1",
+        authorName: "Alice",
+        content: longText,
+        createdAt: `2026-01-01T10:00:${String(i).padStart(2, "0")}.000Z`,
+        grouped: false,
+      },
+    }))
+    scrollerSize = { width: 390, height: 640 }
+    const { view, getVirtualizer } = renderVirtualList({
+      items,
+      scopeKey,
+      deferWarmScrollAttach: false,
+      scrollerStyle: overflowStyle(390, 640),
+    })
+    try {
+      const virtualizer = getVirtualizer()!
+      const scroller = view.getByTestId("scroller")
+      const scrollerRo = findResizeObserver(scroller)
+      expect(scrollerRo).toBeDefined()
+
+      triggerResizeEntry(scrollerRo!, { target: scroller, contentRect: { width: 390, height: 640 } })
+      const unmountedIdx = 39
+      const expectedMobile = HEIGHT_CACHE.resolveItemSize(scopeKey, items[unmountedIdx]!, 384)
+      const desktopEstimate = HEIGHT_CACHE.resolveItemSize(scopeKey, items[unmountedIdx]!, 640)
+      expect(expectedMobile).toBeGreaterThan(desktopEstimate)
+      expect(virtualizer.measurementsCache[unmountedIdx]?.size).toBe(expectedMobile)
+      expect(virtualizer.itemSizeCache.has(items[unmountedIdx]!.key)).toBe(false)
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it("clears stale expanded memory-update itemSizeCache entries on unmount and keeps 0 isScrolling rerenders", () => {
+    const scopeKey = "test:expanded-memory-unmount-cleanup"
+    const items: FlatItem[] = Array.from({ length: 30 }, (_, i) => ({
+      kind: "message" as const,
+      key: `msg:mem-${i}`,
+      m: {
+        id: `mem-${i}`,
+        seq: i + 1,
+        type: "chat" as const,
+        authorId: "bot-1",
+        authorName: "Bot",
+        content: i === 0 ? "Updated memory" : `Row ${i}`,
+        createdAt: `2026-01-01T10:00:${String(i).padStart(2, "0")}.000Z`,
+        grouped: false,
+        ...(i === 0 ? {
+          botMemoryUpdate: {
+            kind: "bot_memory_updated" as const,
+            version: 1 as const,
+            botId: "bot-1",
+            eventId: "ev-mem-unmount",
+            occurredAt: "2026-01-01T10:00:00.000Z",
+            memoryChanged: true,
+            addedLines: 2,
+            removedLines: 0,
+            piiFiltered: false,
+            truncated: false,
+            sections: [],
+            experiences: [],
+          },
+        } : {}),
+      },
+    }))
+    let renderCount = 0
+    for (let i = 0; i < items.length; i += 1) {
+      rowHeightByKey.set(items[i]!.key, i === 0 ? 220 : 80)
+    }
+    const scroller = createPreScrolledRoot(0)
+    scrollerSize = { width: 390, height: 480 }
+    const { view, getVirtualizer } = renderVirtualList({
+      items,
+      scopeKey,
+      scrollElement: scroller,
+      deferWarmScrollAttach: false,
+      onRender: () => { renderCount += 1 },
+      onRowRef: (el, measureRowElement) => {
+        if (el && el.getAttribute("data-row-key") === "msg:mem-0") {
+          let marker = el.querySelector("[data-memory-update-expanded='true']") as HTMLDivElement | null
+          if (!marker) {
+            marker = document.createElement("div")
+            marker.setAttribute("data-memory-update-expanded", "true")
+            el.appendChild(marker)
+          }
+        }
+        measureRowElement(el)
+      },
+    })
+    try {
+      const virtualizer = getVirtualizer()!
+      expect(virtualizer.itemSizeCache.get("msg:mem-0")).toBe(220)
+
+      // Small scroll inside same range produces 0 extra isScrolling rerenders.
+      const beforeScrollRenders = renderCount
+      act(() => {
+        scroller.scrollTop = 10
+        scroller.dispatchEvent(new Event("scroll"))
+      })
+      expect(virtualizer.isScrolling).toBe(false)
+      expect(renderCount).toBe(beforeScrollRenders)
+
+      // Scrolling far past row 0 unmounts it and clears its stale expanded height from itemSizeCache.
+      act(() => {
+        scroller.scrollTop = 2000
+        scroller.dispatchEvent(new Event("scroll"))
+      })
+      expect(virtualizer.itemSizeCache.has("msg:mem-0")).toBe(false)
+    } finally {
+      view.unmount()
+      scroller.remove()
+    }
+  })
+
+  it("keeps liveBridge bounds and row top styling aligned with active hold offset", () => {
+    const scopeKey = "test:hold-offset-bridge-alignment"
+    const items = makeMessageItems("ho", 10)
+    for (const item of items) rowHeightByKey.set(item.key, 80)
+    const bridgeProxy = createVirtualizerBridgeProxy()
+    const scroller = createPreScrolledRoot(0)
+    scrollerSize = { width: 390, height: 640 }
+    const { view, getVirtualizer } = renderVirtualList({
+      items,
+      scopeKey,
+      bridgeProxy,
+      scrollElement: scroller,
+      deferWarmScrollAttach: false,
+    })
+    try {
+      const virtualizer = getVirtualizer()!
+      const rawBefore = virtualizer.measurementsCache[3]!
+      const origGetVirtualItems = virtualizer.getVirtualItems.bind(virtualizer)
+      const holdDelta = 24
+      vi.spyOn(virtualizer, "getVirtualItems").mockImplementation(() =>
+        origGetVirtualItems().map((row) => ({
+          ...row,
+          start: row.start - holdDelta,
+          end: row.end - holdDelta,
+        })),
+      )
+
+      const bounds = bridgeProxy.getItemBounds(3)
+      expect(bounds).toEqual({
+        start: rawBefore.start - holdDelta,
+        end: rawBefore.end - holdDelta,
+        size: rawBefore.size,
+      })
+      expect(bridgeProxy.findLastIndexAbove(rawBefore.start - holdDelta - 5)).toBe(2)
+      expect(bridgeProxy.findLastIndexAbove(rawBefore.start - holdDelta + 5)).toBe(3)
+      expect(bridgeProxy.findFirstMessageAtOrBelow(rawBefore.start - holdDelta + 5)).toBe(3)
+    } finally {
+      view.unmount()
+      scroller.remove()
+    }
   })
 })

@@ -127,15 +127,20 @@ export function useMessageListController({
   const targetRevealMatchesBotError = Boolean(
     targetRevealId && messages.some((message) => message.id === targetRevealId && Boolean(message.botError)),
   )
+  const pinFoldRowAnchorRef = useRef<((rowKey: string) => void) | null>(null)
   const {
     groups: expandedPrivateEventGroups,
-    toggleGroup: togglePrivateEventGroup,
+    toggleGroup: togglePrivateEventGroupRaw,
     expandGroup: expandPrivateEventGroupKey,
   } = useRememberedFoldGroups(
     rememberedPrivateEventGroups,
     scopeKey,
     targetRevealMatchesMutedMsg && targetRevealId ? `sys:${targetRevealId}` : null,
   )
+  const togglePrivateEventGroup = useCallback((groupId: string, memberGroupIds?: readonly string[]) => {
+    pinFoldRowAnchorRef.current?.(`private-event-fold:${groupId}`)
+    togglePrivateEventGroupRaw(groupId, memberGroupIds)
+  }, [togglePrivateEventGroupRaw])
   const expandPrivateEventGroup = useCallback((messageId: string) => {
     expandPrivateEventGroupKey(`sys:${messageId}`)
   }, [expandPrivateEventGroupKey])
@@ -148,7 +153,6 @@ export function useMessageListController({
     scopeKey,
     targetRevealMatchesBotError ? targetRevealId : null,
   )
-  const pinFoldRowAnchorRef = useRef<((rowKey: string) => void) | null>(null)
   const toggleBotErrorGroup = useCallback((groupId: string, memberIds?: readonly string[]) => {
     pinFoldRowAnchorRef.current?.(`bot-error-fold:${groupId}`)
     toggleBotErrorGroupRaw(groupId, memberIds)

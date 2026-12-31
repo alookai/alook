@@ -2,12 +2,18 @@ import { describe, expect, it, vi } from "vitest"
 import type { Virtualizer } from "@tanstack/react-virtual"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
+  invalidateVirtualizerMeasurements,
   measureCommunityVirtualizerElement,
   measureCommunityVirtualizerElementFromResizeObserver,
   measureCommunityVirtualizerElementWithStatus,
   observeCommunityVirtualizerRect,
   observeCommunityVirtualizerRectFromResizeObserver,
+  premeasureConnectedVirtualNodes,
+  pruneDisconnectedItemKeys,
+  readVirtualizerHoldOffset,
+  reconcileUnmountedBucketSizes,
   scrollCommunityVirtualizerElement,
+  syncVirtualizerHoldPositions,
 } from "./virtualizer-react-options"
 
 function makeElement(offsetHeight: number, index = 0): HTMLElement {
@@ -216,5 +222,77 @@ describe("observeCommunityVirtualizerRect", () => {
 
     scrollCommunityVirtualizerElement(120, {}, mkInstance(0, 0))
     expect(scrollTo).toHaveBeenCalledTimes(3)
+  })
+
+  it("aligns hold offsets, prunes disconnected expanded keys, and refreshes cold unmounted buckets", () => {
+    const node0 = { isConnected: true, style: { top: "500px" }, offsetHeight: 40 } as unknown as HTMLElement
+    const node1 = { isConnected: false, style: { top: "540px" }, offsetHeight: 200 } as unknown as HTMLElement
+    const itemSizeCache = new Map<string | number, number>([["k0", 40], ["k1", 200]])
+    const elementsCache = new Map<string | number, HTMLElement>([["k0", node0], ["k1", node1]])
+    const setOptions = vi.fn()
+    const instance = {
+      options: {
+        scrollMargin: 0,
+        getItemKey: (idx: number) => `k${idx}`,
+        horizontal: false,
+      },
+      measurementsCache: [
+        { index: 0, key: "k0", start: 500, end: 540, size: 40 },
+        { index: 1, key: "k1", start: 540, end: 740, size: 200 },
+        { index: 2, key: "k2", start: 740, end: 820, size: 80 },
+      ],
+      getVirtualItems: () => [{ index: 0, key: "k0", start: 650, end: 690, size: 40 }],
+      indexFromElement: (el: HTMLElement) => (el === node0 ? 0 : 1),
+      itemSizeCache,
+      elementsCache,
+      setOptions,
+    } as unknown as Virtualizer<HTMLDivElement, HTMLElement>
+
+    // hold = raw.start (500) - virtual.start (650) = -150 -> synced top = 500 - (-150) = 650px.
+    expect(readVirtualizerHoldOffset(instance)).toBe(-150)
+    syncVirtualizerHoldPositions(instance, [node0, node1])
+    expect(node0.style.top).toBe("650px")
+    expect(node1.style.top).toBe("540px")
+
+    const tracked = new Set(["k0", "k1"])
+    pruneDisconnectedItemKeys(instance, tracked)
+    expect(itemSizeCache.has("k1")).toBe(false)
+    expect(itemSizeCache.has("k0")).toBe(true)
+    expect(tracked.has("k1")).toBe(false)
+
+    // Cold bucket refresh invalidates unmeasured k2 without copying old 80px size into itemSizeCache.
+    expect(reconcileUnmountedBucketSizes(instance, [node0], () => undefined, false)).toBe(true)
+    expect(itemSizeCache.has("k2")).toBe(false)
+
+    // Mounted rows without an itemSizeCache entry preserve their positive measured size across width-bucket changes
+    // so zero-delta remeasures do not let them collapse back to estimates after unmounting.
+    const mountedCache = new Map<string | number, number>()
+    const mountedZeroNode = { isConnected: true, offsetHeight: 0 } as unknown as HTMLElement
+    const mountedRowNode = { isConnected: true, offsetHeight: 108 } as unknown as HTMLElement
+    const bucketInstance = {
+      options: {
+        scrollMargin: 0,
+        getItemKey: (idx: number) => `b${idx}`,
+        horizontal: false,
+      },
+      measurementsCache: [
+        { index: 0, key: "b0", start: 0, end: 0, size: 0 },
+        { index: 1, key: "b1", start: 0, end: 108, size: 108 },
+        { index: 2, key: "b2", start: 108, end: 188, size: 80 },
+      ],
+      indexFromElement: (el: HTMLElement) => (el === mountedZeroNode ? 0 : 1),
+      itemSizeCache: mountedCache,
+    } as unknown as Virtualizer<HTMLDivElement, HTMLElement>
+    expect(
+      reconcileUnmountedBucketSizes(bucketInstance, [mountedZeroNode, mountedRowNode], () => undefined, true),
+    ).toBe(false)
+    expect(mountedCache.has("b0")).toBe(false)
+    expect(mountedCache.get("b1")).toBe(108)
+    expect(mountedCache.get("b2")).toBe(80)
+
+    const pre = premeasureConnectedVirtualNodes(instance, [node0], () => false)
+    expect(pre.sizes.get(node0)).toBe(40)
+    invalidateVirtualizerMeasurements(instance, (idx) => `k${idx}`)
+    expect(setOptions).toHaveBeenCalledOnce()
   })
 })

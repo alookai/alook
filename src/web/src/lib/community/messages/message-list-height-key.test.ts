@@ -4,6 +4,7 @@ import type { FlatItem } from "./message-list-items"
 import {
   computeWarmTailRowLimit,
   isFlatItemLayoutEquivalent,
+  resolveItemHeightFingerprint,
   summarizeMessageAttachments,
 } from "./message-list-height-key"
 
@@ -120,6 +121,16 @@ describe("isFlatItemLayoutEquivalent & computeWarmTailRowLimit", () => {
     }
     expect(isFlatItemLayoutEquivalent(chainFold, { ...chainFold })).toBe(true)
     expect(isFlatItemLayoutEquivalent(chainFold, { ...chainFold, expanded: true })).toBe(false)
+
+    // Fixed-height fold/event rows stay layout-equivalent across count/summary/repeatCount ticks.
+    expect(isFlatItemLayoutEquivalent(privFold, { ...privFold, count: 120 })).toBe(true)
+    expect(resolveItemHeightFingerprint(privFold)).toBe(resolveItemHeightFingerprint({ ...privFold, count: 120 }))
+    expect(isFlatItemLayoutEquivalent(errFold, { ...errFold, count: 50 })).toBe(true)
+    expect(resolveItemHeightFingerprint(errFold)).toBe(resolveItemHeightFingerprint({ ...errFold, count: 50 }))
+    expect(isFlatItemLayoutEquivalent(chainFold, { ...chainFold, count: 30 })).toBe(true)
+    expect(resolveItemHeightFingerprint(chainFold)).toBe(resolveItemHeightFingerprint({ ...chainFold, count: 30 }))
+    const privRepeated = { ...priv, event: { ...priv.event, summary: "longer summary text", repeatCount: 15 } }
+    expect(resolveItemHeightFingerprint(priv)).toBe(resolveItemHeightFingerprint(privRepeated))
   })
 
   it("budgets warm tail rows strictly for fold-containing tails and caps at [5, 14]", () => {

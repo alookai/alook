@@ -293,17 +293,17 @@ export function resolveItemHeightFingerprint(item: FlatItem): string | null {
     return `div:${item.dateLabel ? 1 : 0}:${item.newDivider ? 1 : 0}`
   }
   if (item.kind === "private_event") {
-    return `pe:${item.event.summary.length}:${item.event.repeatCount ?? 1}`
+    return "pe"
   }
   if (item.kind === "private_event_fold") {
-    return `pef:${item.expanded ? 1 : 0}:${item.count}`
+    return `pef:${item.expanded ? 1 : 0}`
   }
   if (item.kind === "bot_error_fold") {
-    return `bef:${item.expanded ? 1 : 0}:${item.collapseAll ? 1 : 0}:${item.count}:${item.dateRangeLabel ? 1 : 0}`
+    return `bef:${item.expanded ? 1 : 0}:${item.collapseAll ? 1 : 0}:${item.dateRangeLabel ? 1 : 0}`
   }
   if (item.kind === "message_chain_fold") {
     if (item.expanded || !item.foldedAttachments?.length) {
-      return `mcf:${item.expanded ? 1 : 0}:${item.count}:${item.participants.length}:${item.replyTo ? 1 : 0}`
+      return `mcf:${item.expanded ? 1 : 0}:${item.participants.length}:${item.replyTo ? 1 : 0}`
     }
     const summary = summarizeFoldedAttachments(item.foldedAttachments)
     const imgSig = summary.imageCount === 1
@@ -311,7 +311,7 @@ export function resolveItemHeightFingerprint(item: FlatItem): string | null {
       : `${summary.imageCount > 1 ? 2 : 0}`
     const cappedFiles = Math.min(MAX_FOLDED_FILE_CARDS, summary.fileCount)
     const fileSig = `${cappedFiles}${summary.fileCount > MAX_FOLDED_FILE_CARDS ? "+" : ""}`
-    return `mcf:0:${item.count}:${item.participants.length}:${item.replyTo ? 1 : 0}:a=${imgSig}:${fileSig}`
+    return `mcf:0:${item.participants.length}:${item.replyTo ? 1 : 0}:a=${imgSig}:${fileSig}`
   }
 
   const { m } = item
@@ -393,13 +393,13 @@ export function isFlatItemLayoutEquivalent(prev: FlatItem, next: FlatItem): bool
     case "private_event":
       return next.kind === "private_event" && prev.paddingTop === next.paddingTop && prev.paddingBottom === next.paddingBottom
     case "private_event_fold":
-      return next.kind === "private_event_fold" && prev.count === next.count && prev.expanded === next.expanded
+      return next.kind === "private_event_fold" && prev.expanded === next.expanded
         && prev.paddingTop === next.paddingTop && prev.paddingBottom === next.paddingBottom
     case "bot_error_fold":
-      return next.kind === "bot_error_fold" && prev.count === next.count && prev.expanded === next.expanded
+      return next.kind === "bot_error_fold" && prev.expanded === next.expanded
         && prev.collapseAll === next.collapseAll && prev.paddingTop === next.paddingTop && prev.paddingBottom === next.paddingBottom
     case "message_chain_fold":
-      return next.kind === "message_chain_fold" && prev.count === next.count && prev.expanded === next.expanded
+      return next.kind === "message_chain_fold" && prev.expanded === next.expanded
         && prev.participants.length === next.participants.length
         && resolveItemHeightFingerprint(prev) === resolveItemHeightFingerprint(next)
         && prev.replyTo?.id === next.replyTo?.id && prev.replyTo?.text === next.replyTo?.text
