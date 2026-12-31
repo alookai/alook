@@ -1,5 +1,6 @@
 import { createElement, useReducer } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import * as clientErrorsCollector from "@alook/shared/client-errors/collector"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { act, render as rtlRender } from "@/test/react-dom-harness"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
@@ -541,9 +542,9 @@ describe("useShellDaemonUpdateController", () => {
     expect(hook.current.state.active).toBe("update")
   })
 
-  it("transitions updating into retry at 180s even if wall clock steps backward, and clears on late completion", async () => {
+  it("transitions updating into retry at 210s even if wall clock steps backward, and clears on late completion", async () => {
     vi.useFakeTimers()
-    expect(DAEMON_UPDATE_TIMEOUT_MS).toBe(180_000)
+    expect(DAEMON_UPDATE_TIMEOUT_MS).toBe(210_000)
     mocks.machines = { machines: [machine("machine-1")], isSuccess: true }
     const requestUpdate = vi.fn(async () => {})
     const hook = await renderController({ initialState: activeUpdateState(), requestUpdate })
@@ -562,6 +563,29 @@ describe("useShellDaemonUpdateController", () => {
       failedMachineIds: ["machine-1"],
       failureReasons: { "machine-1": "Update didn’t finish." },
     })
+
+    // A late WS failed event arriving after client timeout updates the UI reason without double-reporting daemon_update_outcome.
+    const reportSpy = vi.spyOn(clientErrorsCollector, "reportClientError").mockImplementation(() => true)
+    await act(async () => {
+      handleMachineUpdateStatus(
+        {
+          type: "community:machine.update_status",
+          machineId: "machine-1",
+          phase: "failed",
+          code: "network_error",
+        },
+        { queryClient: owner.client, accountId: "user-1" } as never,
+      )
+    })
+    expect(hook.current.controller.update).toMatchObject({
+      phase: "retry",
+      failedMachineIds: ["machine-1"],
+      failureReasons: {
+        "machine-1": "Network error while downloading the update. Check your connection and try again.",
+      },
+    })
+    expect(reportSpy).not.toHaveBeenCalled()
+    reportSpy.mockRestore()
 
     await act(async () => hook.current.controller.request())
     expect(requestUpdate).toHaveBeenCalledTimes(2)
