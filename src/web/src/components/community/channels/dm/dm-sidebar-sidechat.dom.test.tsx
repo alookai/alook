@@ -595,7 +595,7 @@ describe("DM sidebar pure-reuse sidechats", () => {
       id: "dm-second",
       userId: "user-2",
       name: "Bob",
-      userIsBot: false,
+      peerKind: "human",
       hasSidechats: false,
     })
     const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")
