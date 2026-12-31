@@ -514,9 +514,10 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     const isSignedPush = c.req.query("exp") !== undefined || c.req.query("sig") !== undefined
     const state = await queries.user.getLiveUserAvatarState(getDb(c.env.DB), userId)
     if (!state) return c.json({ error: "not found" }, 404)
+    const normalizedImage = state.image?.split("?", 1)[0] ?? null
     const validImage =
-      state.image === communityUserAvatarUrl(userId)
-      || (state.isBot && state.image === communityBotAvatarUrl(userId))
+      normalizedImage === communityUserAvatarUrl(userId)
+      || (state.isBot && normalizedImage === communityBotAvatarUrl(userId))
     if (!validImage) return c.json({ error: "not found" }, 404)
 
     if (isSignedPush) {

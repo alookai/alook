@@ -135,6 +135,7 @@ final class NotificationService: UNNotificationServiceExtension {
       if let senderName, !senderName.isEmpty {
         self.applyCommunicationIntent(
           to: mutable,
+          targetKind: userInfo["targetKind"] as? String,
           senderId: userInfo["senderId"] as? String,
           senderName: senderName,
           targetId: userInfo["targetId"] as? String,
@@ -199,19 +200,7 @@ final class NotificationService: UNNotificationServiceExtension {
   }
 
   private func trustedMediaURL(_ raw: String?) -> URL? {
-    guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
-          !raw.isEmpty,
-          raw.utf8.count <= 2048,
-          let url = URL(string: raw),
-          url.scheme?.lowercased() == "https",
-          url.user == nil,
-          url.password == nil,
-          let host = url.host?.lowercased(),
-          host == "alook.ai" || host.hasSuffix(".alook.ai"),
-          url.port == nil || url.port == 443,
-          !url.path.contains("/api/community/bots/")
-    else { return nil }
-    return url
+    alookPushTrustedMediaURL(raw)
   }
 
   private func downloadBounded(url: URL, completion: @escaping (Data?) -> Void) {
@@ -283,12 +272,18 @@ final class NotificationService: UNNotificationServiceExtension {
 
   private func applyCommunicationIntent(
     to content: UNMutableNotificationContent,
+    targetKind: String?,
     senderId: String?,
     senderName: String,
     targetId: String?,
     avatarData: Data?,
     completion: @escaping (UNNotificationContent) -> Void
   ) {
+    let spec = alookResolveCommunicationIntentSpec(
+      targetKind: targetKind,
+      contentTitle: content.title,
+      senderName: senderName
+    )
     let handle = INPersonHandle(value: senderId ?? senderName, type: .unknown)
     let avatar = avatarData.map { INImage(imageData: $0) }
     let sender = INPerson(
@@ -303,14 +298,19 @@ final class NotificationService: UNNotificationServiceExtension {
       recipients: nil,
       outgoingMessageType: .outgoingMessageText,
       content: content.body,
-      speakableGroupName: content.title.isEmpty ? nil : INSpeakableString(spokenPhrase: content.title),
+      speakableGroupName: spec.speakableGroupName.map { INSpeakableString(spokenPhrase: $0) },
       conversationIdentifier: targetId ?? content.threadIdentifier,
       serviceName: "Alook",
       sender: sender,
       attachments: nil
     )
     if let avatar {
-      intent.setImage(avatar, forParameterNamed: \.sender)
+      if spec.bindsSenderAvatar {
+        intent.setImage(avatar, forParameterNamed: \.sender)
+      }
+      if spec.bindsGroupAvatar {
+        intent.setImage(avatar, forParameterNamed: \.speakableGroupName)
+      }
     }
     let interaction = INInteraction(intent: intent, response: nil)
     interaction.direction = .incoming

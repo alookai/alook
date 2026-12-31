@@ -65,6 +65,9 @@ max_retries = 1
 binding = "TASK_QUEUE"
 queue = "alook-queue"
 
+[vars]
+ALOOK_PUBLIC_URL = "https://alook.ai"
+
 [triggers]
 crons = []
 
@@ -103,3 +106,6 @@ max_retries = 1
 [[env.staging.queues.producers]]
 binding = "TASK_QUEUE"
 queue = "alook-queue-staging"
+
+[env.staging.vars]
+ALOOK_PUBLIC_URL = "https://staging.alook.ai"
